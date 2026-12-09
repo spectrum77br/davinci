@@ -127,9 +127,10 @@ async function run() {
     assert.equal(button('Excel').disabled, true)
     assert.match(document.querySelector('[role="alert"]').textContent, /vídeo pendente/)
     const atalho = new URL(document.querySelector('[role="alert"] a').getAttribute('href'), 'http://localhost')
-    assert.equal(atalho.pathname, '/erp-pedidos')
-    assert.equal(atalho.searchParams.get('aba'), 'operacao')
-    assert.equal(atalho.searchParams.get('subaba'), 'pedidos')
+    // 09/12/2026 (Marco): a Operação saiu de dentro de Pedidos; o atalho abre o Controle de Estoque › Pedidos.
+    assert.equal(atalho.pathname, '/controle-estoque')
+    assert.equal(atalho.searchParams.get('aba'), 'pedidos')
+    assert.equal(atalho.searchParams.get('subaba'), null)
     assert.ok(atalho.searchParams.get('data_inicio'))
     assert.ok(atalho.searchParams.get('data_fim'))
     const linkVideo = 'https://mega.nz/file/Exemplo#CHAVE_DE_TESTE_1234567890123456'
@@ -151,7 +152,7 @@ async function run() {
     assert.match(corpo.textContent, /Nº 123/)
     assert.ok(!corpo.textContent.includes(linkVideo))
     assert.equal(corpo.querySelector('a[target="_blank"]').getAttribute('href'), linkVideo)
-    assert.match(corpo.querySelector('a[title*="etiqueta"]').href, /subaba=pedidos.*pedido=MP-45/)
+    assert.match(corpo.querySelector('a[title*="etiqueta"]').href, /\/controle-estoque\?aba=pedidos.*pedido=MP-45/)
     button('Excel').click()
     const xmlOperacao = await abrirPlanilha(blob)
     assert.match(xmlOperacao, />Ver vídeo</)

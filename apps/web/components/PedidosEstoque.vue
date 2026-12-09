@@ -186,11 +186,12 @@ function celula(item: Item, campo: Campo): string | number {
   if (campo === 'loja' && item.flex) return `${valor} · Flex`
   return valor
 }
+// 09/12/2026 (Marco): a Operação saiu de dentro de Pedidos; o atalho abre a aba Pedidos do Controle de Estoque.
 function caminhoOperacao(item?: Item) {
-  const params = new URLSearchParams({ aba: 'operacao', subaba: 'pedidos', data_inicio: inicio.value, data_fim: fim.value })
+  const params = new URLSearchParams({ aba: 'pedidos', data_inicio: inicio.value, data_fim: fim.value })
   const numero = item?.pedido_marketplace || item?.pedido_bling
   if (numero) params.set('pedido', String(numero))
-  return `/erp-pedidos?${params}`
+  return `/controle-estoque?${params}`
 }
 const linhas = computed(() => {
   if (!permitidas.value.length) return []

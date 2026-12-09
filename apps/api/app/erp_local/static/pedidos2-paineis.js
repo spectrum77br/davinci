@@ -210,8 +210,8 @@ function pvSituacoesHtml(p){
 
 // ─── Status do pedido N (01/12/2026) ─────────────────────────────────────────────────────────────
 // O que o Raio-X da Logística mostra do pedido, agora também aqui (a Logística segue igual, por enquanto
-// as duas mostram): o status na plataforma aberto campo a campo, o envio com a localização, a regra da
-// aba Status e o chamado. Vem de GET /api/pedidos-venda/{numero}/logistica, que monta com o mesmo código
+// as duas mostram): o status na plataforma aberto campo a campo, o envio (a localização virou coluna do
+// Layout em 09/12/2026), a regra da aba Status e o chamado. Vem de GET /api/pedidos-venda/{numero}/logistica, que monta com o mesmo código
 // da Logística. SÓ LEITURA: atualizar status e localização, editar o caso e as ações da regra continuam lá.
 // Pedido sem caso na Logística (cancelado, cópia antiga, venda ainda sem número): só o que o ERP leu.
 async function pvLerStatus(p){
@@ -238,7 +238,7 @@ function pvStatusHtml(p){
  const situacaoNome=v.bling_situation!==null&&v.bling_situation!==undefined&&v.bling_situation!==''?String(pvNames()[String(v.bling_situation)]||v.bling_situation):'';
  if(!c){
   const rastreio=v.rastreio||pvTracking.get(key)||'';
-  return `<section class="pv-grupo"><h3 class="pv-grupo-titulo">Status na plataforma</h3>${naConta||pvCampo('Na conta',pvDash)}${pvNota('A Logística não acompanha este pedido: sem linha do tempo nem localização.')}</section>`
+  return `<section class="pv-grupo"><h3 class="pv-grupo-titulo">Status na plataforma</h3>${naConta||pvCampo('Na conta',pvDash)}${pvNota('A Logística não acompanha este pedido: sem linha do tempo.')}</section>`
    +`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Envio</h3>${pvCampo('Rastreio',rastreio?`<span class="pv-mono">${esc(rastreio)}</span>${pvCopiarBotao(rastreio,'o rastreio')}`:pvDash)}${previsao}</section>`
    +(situacaoNome?`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Situação</h3>${pvCampo('Situação',esc(situacaoNome))}</section>`:'');
  }
@@ -246,15 +246,15 @@ function pvStatusHtml(p){
  const temLinhas=Array.isArray(c.status_linhas)&&c.status_linhas.some(l=>l&&typeof l==='object');
  const chave=c.status&&temLinhas?pvCampo('Chave',`<span>${esc(c.status)}</span>${pvCopiarBotao(c.status,'a chave do status')}`):'';
  const status=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Status na plataforma</h3>${pvStatusLinhasHtml(c)}${chave}${c.status_lido_em?pvCampo('Lido em',esc(c.status_lido_em)):''}</section>`;
- // Envio: a devolução (se houver pacote voltando), o rastreio, a localização e de onde ela veio.
+ // Envio: a devolução (se houver pacote voltando), o rastreio e quando os Correios foram lidos. A
+ // localização saiu daqui em 09/12/2026 (Marco): é a coluna Localização do Layout (pedidos2.js).
  const volta=c.volta&&typeof c.volta==='object'?c.volta:null,ida=volta?' (ida)':'';
  const voltaTexto=volta?[volta.rastreio,volta.localizacao].filter(Boolean).join(' — ')+(volta.em?` (${volta.em})`:''):'';
  const rastreio=c.rastreio||v.rastreio||pvTracking.get(key)||'';
- const lido=c.correios?(c.localizacao_em?`Correios · lido em ${c.rastreio_lido_em||c.localizacao_em} · último movimento ${c.localizacao_em}`:'Sem leitura dos Correios ainda.'):c.localizacao?'Pela plataforma: é a situação do envio lá, não o local físico.':'';
+ const lido=c.correios?(c.localizacao_em?`Correios · lido em ${c.rastreio_lido_em||c.localizacao_em} · último movimento ${c.localizacao_em}`:'Sem leitura dos Correios ainda.'):'';
  const envio=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Envio</h3>`
   +(volta?pvCampo('Devolução',`<span${volta.grave?' class="pv-grave"':''}>${esc(voltaTexto)}</span>`):'')
   +pvCampo(`Rastreio${ida}`,rastreio?`<span class="pv-mono">${esc(rastreio)}</span>${pvCopiarBotao(rastreio,'o rastreio')}`:pvDash)
-  +pvCampo(`Localização${ida}`,`<span data-pv-localizacao>${pvTexto(c.localizacao)}</span>`)
   +(lido?`<p class="pv-status-rodape">${esc(lido)}</p>`:'')
   +(c.servico_envio?pvCampo('Serviço de envio',esc(c.servico_envio)):'')
   +(c.postagem?pvCampo('Postagem',esc(c.postagem)):'')

@@ -82,6 +82,11 @@ const pvColumns=[
  // (a mesma leitura do DaVinci): o que a plataforma disse e, onde ela não diz, a Impressão cadastrada
  // na conta (em cinza, e a dica diz que veio do cadastro). Só na tela, como o Status.
  ['envio','Envio',104],
+ // 09/12/2026 (Marco: "a localização do status tem que ser um campo do Layout, se desvincular do Status,
+ // como na Logística"): onde o envio está, que só se via abrindo o painel "Status do pedido N". É a mesma
+ // leitura do Status (o que a Logística guarda do pedido); a linha saiu do painel e virou esta coluna, que
+ // a pessoa marca ou não no Layout. Começa desmarcada e é só da tela, como Status, Envio e Logística.
+ ['localizacao','Localização',220],
  // 03/12/2026 (pedido do dono: "a parte de logística toda vai para dentro de Layout, com a mesma regra que
  // já é hoje, a pessoa escolhe se quer que apareça a coluna ou não"): o filtro "Logística" saiu da barra e
  // virou esta coluna, com o "Filtrar" dela no Layout. A célula diz em quais grupos da Logística o pedido
@@ -111,7 +116,7 @@ const pvColumns=[
 ].map(([key,label,width,head])=>({key,label,width,head:head||label}));
 const PV_PICK_COL=34,PV_NUMBER_COL=214;
 const pvDefault=new Set(['data','cliente','total','situacao','status','envio','previsao_entrega','conta','imprimir']);
-const PV_SO_NA_TELA=new Set(['status','envio','logistica','corte','imprimir','impressao','video_envio','video_devolucao']);
+const PV_SO_NA_TELA=new Set(['status','envio','localizacao','logistica','corte','imprimir','impressao','video_envio','video_devolucao']);
 // M-469 (04/12/2026): o Layout, a tabela e o Excel na ordem da pessoa (app.js, ordemLista), arrastando a linha no Layout;
 // a de fábrica é a de pvColumns. Caixinha e Pedido marketplace ficam parados. A escolha fica neste navegador.
 const PV_ORDEM={attr:'data-pv-ordem',colunas:['erp.pedidos2.colunas_ordem',()=>pvColumns],desenhar:()=>pvRender()};
@@ -340,6 +345,8 @@ function pvStatusEnsure(){
  .finally(()=>{if(seq===pvStatus.seq&&pvOnList())pvRender();});
 }
 const pvStatusOf=s=>{const c=s?.bling_number?pvStatus.pedidos[String(s.bling_number)]:null;return c&&typeof c==='object'?c:null;};
+// A coluna Localização (09/12/2026): a dica da linha dela no Layout diz de onde o texto vem.
+const PV_LOCALIZACAO_DICA='Onde o envio está: o último movimento dos Correios ou, sem Correios, a situação do envio na plataforma (não o local físico)';
 // O texto da célula: o da Logística; sem caso, o que o ERP leu na conta (nas cópias ele vem vazio).
 const pvStatusTexto=s=>String(pvStatusOf(s)?.status||s?.status_nome||'');
 // O modo de envio do pedido ({modo, nome, detalhe, fonte}), ou null quando ninguém disse.
@@ -758,7 +765,7 @@ function pvLayoutMenu(){
  const row=c=>{
   const filter=PV_FILTERABLE.has(c.key)&&(!consulta||PV_CONSULTA_FILTRA.has(c.key)),on=filter&&pvLayoutOn(c.key),expanded=filter&&pvLayoutOpen.has(c.key);
   const link=filter?`<button type="button" class="p2-layout-link${on?' is-on':''}" data-pv-layout-filter="${c.key}" aria-expanded="${expanded}" aria-label="${on?'Filtro ligado':'Filtrar'}: ${esc(c.label)}">${on?'Filtro ligado':'Filtrar'}</button>`:'';
-  return `<div class="p2-layout-row" data-pv-layout-row="${c.key}">${ordemAlca(PV_ORDEM,c.key)}<label${c.key==='logistica'?pvTip(PV_LOGISTICA_DICA):''}><input type="checkbox" data-pv-column="${c.key}" ${pvShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?pvLayoutBox(c.key):''}`;
+  return `<div class="p2-layout-row" data-pv-layout-row="${c.key}">${ordemAlca(PV_ORDEM,c.key)}<label${c.key==='logistica'?pvTip(PV_LOGISTICA_DICA):c.key==='localizacao'?pvTip(PV_LOCALIZACAO_DICA):''}><input type="checkbox" data-pv-column="${c.key}" ${pvShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?pvLayoutBox(c.key):''}`;
  };
  const menu=open?`<div class="catalog-bar-menu p2-layout-menu lst-menu pv-menu" data-pv-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-pv-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-layout-none>Limpar</button>${ordemOriginal(PV_ORDEM)}</div><div class="p2-layout-options">${pvLayoutColumns().map(row).join('')}</div></div>`:'';
  return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${pvLayoutFiltered()?' is-filtered':''}" data-pv-menu="layout" aria-haspopup="true" aria-expanded="${open}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
@@ -817,8 +824,14 @@ function pvCell(c,s,key){
    if(!texto&&!caso)return `<td>${pvDash}</td>`;
    // Sem a rota (API antiga ou fora do ar) não há o que abrir: só o texto.
    if(pvStatus.state==='erro')return `<td${pvTip(texto)}>${esc(texto)}</td>`;
-   const dica=`${texto||'Sem status'}${caso?.localizacao?` · ${caso.localizacao}`:''} — clique para ver o envio e a localização`;
+   // 09/12/2026: a localização saiu daqui (da dica e do painel) e é a coluna Localização do Layout.
+   const dica=`${texto||'Sem status'} — clique para ver o status e o envio`;
    return `<td><button type="button" class="pv-link pv-status" data-pv-status="${esc(key)}" title="${esc(dica)}">${esc(texto||pvDash)}</button></td>`;
+  }
+  case 'localizacao':{
+   // A mesma leitura do Status (pvStatusEnsure). A célula corta o texto comprido; a dica o traz inteiro.
+   const onde=String(pvStatusOf(s)?.localizacao||'');
+   return onde?`<td class="pv-localizacao"${pvTip(onde)}>${esc(onde)}</td>`:`<td>${pvDash}</td>`;
   }
   case 'envio':{
    const e=pvEnvioOf(s);if(!e)return `<td>${pvDash}</td>`;
@@ -963,7 +976,7 @@ function storeSalesPage(){
  const need=key=>pvShown(key)||pvMenu==='layout'&&pvLayoutOpen.has(key);
  if(PV_RULE_COLUMNS.some(need))pvRulesEnsure();
  if(need('chamado'))pvChamadosEnsure();
- if(pvShown('status')||pvShown('envio'))pvStatusEnsure();
+ if(pvShown('status')||pvShown('envio')||pvShown('localizacao'))pvStatusEnsure();
  if(PV_EXP_COLUNAS.some(pvShown))pvExpEnsure();
  // Os casos do Flex só são lidos quando o menu Situação abre (ou com um grupo do Flex marcado, em loadStoreSales).
  pvUrgEnsure();pvFlexAcesso();if(pvMenu==='situacao')pvFlexEnsure();

@@ -21,11 +21,9 @@ const soProdutos = computed(() => !portalEstoque && !completo.value && auth.user
 const soMovimentacao = computed(() => !portalEstoque && !completo.value && (auth.user?.erp_movimentacao === true || soProdutos.value))
 const soPedidos = computed(() => !portalEstoque && !completo.value && auth.user?.erp_pedidos === true &&
   auth.user?.erp_pedidos_estoque !== true && auth.user?.permissions?.controle_estoque?.view !== true)
+// 09/12/2026 (Marco): saíram as abas Estoque e Operação de dentro de Pedidos; o endereço não esconde mais a tela.
 const atual = computed(() => {
-  if (route.path === '/erp-pedidos') {
-    if (soPedidos.value) return route.path
-    if (route.query?.aba === 'operacao' || route.query?.aba === 'estoque') return ''
-  }
+  if (route.path === '/erp-pedidos' && soPedidos.value) return route.path
   return TELAS[route.path] && (completo.value || (soMovimentacao.value && route.path === '/erp-produtos')) ? route.path : ''
 })
 const abertas = ref<string[]>([])
