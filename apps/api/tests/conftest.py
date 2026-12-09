@@ -648,6 +648,7 @@ _CLEANUP_TABLES = (
     "sync_logs",
     "oauth_states",
     "cadastros_stores",
+    "adspower_servidor_auto",  # 0594: FK SET NULL -> cadastros
     "cadastros",
     "product_links",
     "products",
