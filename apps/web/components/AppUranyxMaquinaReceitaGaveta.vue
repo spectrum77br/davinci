@@ -13,14 +13,21 @@
 // criada aqui, se apaga; a do fornecedor só se oculta (desmarcar "Publicada").
 // Enquanto salva, traduz ou apaga, as outras versões não abrem; e a resposta
 // que chega depois de a gaveta trocar de versão não cai na versão nova.
-import { Languages, Trash2 } from 'lucide-vue-next'
+// Contrato 2 (API do app com `revisao`): a situação vira o seletor de 3
+// posições (Oculta, Em teste, Publicada; PUT situacao com a revisão) no lugar
+// da caixa "Publicada", a foto principal pode ser trocada pela nossa (e voltar
+// à original) e "Duplicar como receita nossa" abre o diálogo da receita nova.
+// A receita nossa não se edita aqui: o aviso leva ao editor.
+import { Copy, Languages, PencilLine, Trash2 } from 'lucide-vue-next'
 import { Button } from '~/components/ui/button'
 import { useAppUranyx } from '~/composables/useAppUranyx'
 import {
-  carregarCategoriasMaquina, corpoReceitaMaquina, dataHora, erroAppUranyx, formReceitaMaquina, IDIOMA_MAQUINA_LABEL,
-  linhasDoErro, MODO_PASSO_MAQUINA_LABEL, opcoesDificuldadeMaquina, ORIGEM_RECEITA_MAQUINA_LABEL, parametrosTexto,
-  receitaDoFornecedor, rotulo, textoMaquina, urlArquivoMaquina, UTENSILIO_MAQUINA_LABEL,
-  type AlvoReceitaMaquina, type CategoriaMaquina, type FormReceitaMaquina, type ReceitaMaquina,
+  carregarCategoriasMaquina, conflitoMaquina, corpoReceitaMaquina, dataHora, erroAppUranyx, formReceitaMaquina,
+  IDIOMA_MAQUINA_LABEL, linhasDoErro, MODO_PASSO_MAQUINA_LABEL, opcoesDificuldadeMaquina, ORIGEM_RECEITA_MAQUINA_LABEL,
+  parametrosTexto, receitaDoFornecedor, receitaNossa, rotulo, rotuloSituacaoLinhaMaquina, situacaoDaLinhaMaquina,
+  textoMaquina, urlArquivoMaquina, UTENSILIO_MAQUINA_LABEL,
+  type AlvoReceitaMaquina, type CategoriaMaquina, type FormReceitaMaquina, type ReceitaLocalMaquina, type ReceitaMaquina,
+  type SituacaoLinhaMaquina,
 } from '~/lib/appUranyx'
 
 // `recuo`: o recuo de idioma do servidor IoT (do resumo). Na tradução pt-BR, as
@@ -32,9 +39,13 @@ const emit = defineEmits<{
   (e: 'apagada', a: AlvoReceitaMaquina): void
   (e: 'traduzida', r: ReceitaMaquina): void
   (e: 'abrir', a: AlvoReceitaMaquina): void
+  // Contrato 2: duplicar esta versão como receita nossa (o diálogo da receita
+  // nova) e abrir a receita nossa no editor.
+  (e: 'duplicar', r: ReceitaMaquina): void
+  (e: 'editar', a: AlvoReceitaMaquina): void
 }>()
 
-const { chamar } = useAppUranyx()
+const { chamar, trocarFotoMaquina } = useAppUranyx()
 const toasts = useToasts()
 
 const receita = ref<ReceitaMaquina | null>(null)
@@ -105,7 +116,103 @@ const podeTraduzir = computed(() => receita.value?.idioma === 'pt-PT' && !(recei
 const mudou = computed(() => (receita.value ? Object.keys(corpoReceitaMaquina(receita.value, form).corpo).length > 0 : false))
 const imagem = computed(() => urlArquivoMaquina(receita.value?.imagem))
 
-const ocupado = computed(() => salvando.value || traduzindo.value || apagando.value)
+const mudandoSituacao = ref(false)
+const trocandoFoto = ref(false)
+const ocupado = computed(() => salvando.value || traduzindo.value || apagando.value || mudandoSituacao.value || trocandoFoto.value)
+
+// API do app do contrato 2: a linha traz a `revisao` (trava da situação e da foto).
+const comRevisao = computed(() => typeof receita.value?.revisao === 'number')
+const situacao = computed<SituacaoLinhaMaquina>(() => situacaoDaLinhaMaquina(receita.value ?? {}))
+const nossa = computed(() => receitaNossa(receita.value))
+const fotoOriginal = computed(() => urlArquivoMaquina(receita.value?.foto_original))
+
+// A resposta da API do app depois de mudar a situação ou a foto: só esses
+// campos entram (os textos que a pessoa está editando ficam como estão).
+// A do PUT situacao vem no formato da receita nossa (`foto`, sem `imagem`):
+// a foto só entra na resposta do PUT foto (`comFoto`).
+type LinhaDaResposta = Partial<Pick<ReceitaMaquina, 'revisao' | 'versao' | 'editada' | 'atualizado_em' | 'editada_em' | 'imagem' | 'foto_trocada' | 'foto_original'>>
+  & { situacao?: SituacaoLinhaMaquina | null }
+function juntarLinha(r: ReceitaMaquina, resp: LinhaDaResposta, comFoto = false): ReceitaMaquina {
+  const s = resp.situacao ? situacaoDaLinhaMaquina(resp) : null
+  const nova: ReceitaMaquina = {
+    ...r,
+    revisao: typeof resp.revisao === 'number' ? resp.revisao : r.revisao,
+    versao: resp.versao ?? r.versao,
+    editada: resp.editada ?? r.editada,
+    atualizado_em: resp.atualizado_em ?? r.atualizado_em,
+    editada_em: resp.editada_em ?? r.editada_em,
+  }
+  if (s) {
+    nova.situacao = s
+    nova.publicada = s === 'publicada'
+    nova.em_teste = s === 'teste'
+  }
+  if (comFoto) {
+    nova.imagem = resp.imagem ?? null
+    nova.foto_trocada = !!resp.foto_trocada
+    nova.foto_original = resp.foto_original ?? null
+  }
+  return nova
+}
+
+// O erro de situação ou de foto: 409 = outra pessoa mexeu antes (recarregar).
+function mostrarErroLinha(titulo: string, e: unknown) {
+  const er = erroAppUranyx(e, titulo)
+  const linhas = conflitoMaquina(er) === 'revisao'
+    ? ['Outra pessoa mudou esta receita depois que ela abriu aqui. Feche e abra de novo para ver como ela está.']
+    : [er.texto, ...linhasDoErro(er)]
+  erros.value = linhas
+  toasts.error(titulo, linhas)
+}
+
+async function mudarSituacao(s: SituacaoLinhaMaquina) {
+  const r = receita.value
+  if (!r || ocupado.value || typeof r.revisao !== 'number' || s === situacao.value) return
+  mudandoSituacao.value = true
+  erros.value = []
+  const meu = seq
+  try {
+    const resp = await chamar<ReceitaLocalMaquina>(`maquina/receitas/${r.id}/situacao`, {
+      method: 'PUT',
+      query: { idioma: r.idioma },
+      body: { situacao: s, revisao: r.revisao },
+    })
+    const nova = juntarLinha(r, resp ?? {})
+    if (meu === seq) {
+      receita.value = nova
+      form.publicada = !!nova.publicada
+    }
+    emit('salva', nova)
+    const avisos = (resp?.problemas ?? []).filter((p) => p.campo === 'situacao').map((p) => p.mensagem)
+    toasts.success(`${rotuloSituacaoLinhaMaquina(s, false)}: ${r.nome} (${r.idioma})`, avisos.length ? avisos : undefined)
+  } catch (e: any) {
+    if (meu === seq) mostrarErroLinha('Não deu para mudar a situação', e)
+  } finally {
+    mudandoSituacao.value = false
+  }
+}
+
+// "Trocar foto" (a foto já foi enviada pelo AppUranyxMaquinaFotoMaquina) e
+// "Voltar à original" (`null`).
+async function trocarFoto(caminho: string | null) {
+  const r = receita.value
+  if (!r || ocupado.value || typeof r.revisao !== 'number') return
+  if (caminho === null && !window.confirm('Voltar à foto original do fornecedor?')) return
+  trocandoFoto.value = true
+  erros.value = []
+  const meu = seq
+  try {
+    const resp = await trocarFotoMaquina(r.id, r.idioma, caminho, r.revisao)
+    const nova = juntarLinha(r, resp ?? {}, true)
+    if (meu === seq) receita.value = nova
+    emit('salva', nova)
+    toasts.success(caminho ? 'Foto trocada' : 'Foto original de volta', `${r.nome} (${r.idioma})`)
+  } catch (e: any) {
+    if (meu === seq) mostrarErroLinha('Não deu para trocar a foto', e)
+  } finally {
+    trocandoFoto.value = false
+  }
+}
 
 const subtitulo = computed(() => {
   const r = receita.value
@@ -115,7 +222,9 @@ const subtitulo = computed(() => {
     rotulo(ORIGEM_RECEITA_MAQUINA_LABEL, r.origem),
     r.sumiu
       ? 'saiu do fornecedor: não aparece na máquina'
-      : r.publicada ? 'aparece na máquina' : 'oculta: não aparece na máquina',
+      : r.publicada
+        ? 'aparece na máquina'
+        : situacaoDaLinhaMaquina(r) === 'teste' ? 'em teste: só as máquinas de teste' : 'oculta: não aparece na máquina',
   ]
   return partes.filter((p) => p && p !== '—').join(' · ')
 })
@@ -236,7 +345,9 @@ const pequeno = 'h-8 w-full rounded-md border bg-background px-2 text-sm'
       <span v-if="receita?.editada" class="pill-warning" title="Editada aqui: a máquina recebe a cópia daqui (parâmetros de cozimento inclusive) e a sincronização com o fornecedor não troca">editada</span>
       <span v-if="receita?.mudou_no_fornecedor" class="pill-danger">mudou no fornecedor</span>
       <span v-if="receita?.sumiu" class="pill-danger">saiu do fornecedor</span>
+      <span v-else-if="receita && situacao === 'teste'" class="pill-warning" title="Só as máquinas de teste recebem">em teste</span>
       <span v-else-if="receita && !receita.publicada" class="pill-muted">oculta</span>
+      <span v-if="receita?.foto_trocada" class="pill-info" title="A foto principal é a nossa (a do fornecedor continua guardada)">foto nossa</span>
     </template>
 
     <p v-if="carregando" class="py-10 text-center text-sm text-muted-foreground">Carregando a receita…</p>
@@ -246,6 +357,12 @@ const pequeno = 'h-8 w-full rounded-md border bg-background px-2 text-sm'
     </div>
 
     <template v-else-if="receita">
+      <div v-if="nossa" class="flex flex-wrap items-center gap-2 rounded-md border border-sky-300 bg-sky-50 px-3 py-2 text-sm text-sky-900 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-200">
+        <span class="flex-1">Receita nossa: ela se edita por inteiro (passos, ingredientes, foto) no editor.</span>
+        <Button size="sm" variant="outline" @click="emit('editar', { id: receita.id, idioma: receita.idioma })">
+          <PencilLine class="mr-1 size-4" /> Abrir no editor
+        </Button>
+      </div>
       <div v-if="erros.length" ref="caixaErros" class="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
         <p v-for="(l, i) in erros" :key="i">{{ l }}</p>
       </div>
@@ -292,6 +409,55 @@ const pequeno = 'h-8 w-full rounded-md border bg-background px-2 text-sm'
         <Button v-if="podeTraduzir" size="sm" variant="outline" class="ml-auto" :disabled="ocupado" @click="traduzir">
           <Languages class="mr-1 size-4" /> {{ traduzindo ? 'Traduzindo…' : 'Traduzir para pt-BR' }}
         </Button>
+        <Button
+          v-if="!nossa"
+          size="sm"
+          variant="outline"
+          :class="podeTraduzir ? '' : 'ml-auto'"
+          :disabled="ocupado"
+          title="Cria OUTRA receita, nossa, a partir desta: as duas aparecem na máquina"
+          @click="emit('duplicar', receita)"
+        >
+          <Copy class="mr-1 size-4" /> Duplicar como receita nossa
+        </Button>
+      </section>
+
+      <section v-if="comRevisao" class="space-y-1.5">
+        <span class="text-sm text-muted-foreground">Situação</span>
+        <div class="flex flex-wrap items-center gap-2">
+          <AppUranyxMaquinaSituacao
+            :valor="situacao"
+            :editavel="nossa"
+            :ocupado="mudandoSituacao"
+            :desabilitado="ocupado && !mudandoSituacao"
+            @escolher="mudarSituacao"
+          />
+          <span class="text-xs text-muted-foreground">Muda na hora (não depende do Salvar).</span>
+        </div>
+      </section>
+
+      <section v-if="comRevisao && !nossa" class="space-y-1.5">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-sm text-muted-foreground">Foto principal</span>
+          <span v-if="receita.foto_trocada" class="text-xs text-muted-foreground">a nossa, no lugar da do fornecedor</span>
+        </div>
+        <div class="flex flex-wrap items-start gap-3">
+          <AppUranyxMaquinaFotoMaquina
+            class="min-w-0 flex-1"
+            :caminho="receita.imagem"
+            rotulo="Foto principal"
+            :pode-tirar="!!receita.foto_trocada"
+            rotulo-tirar="Voltar à original"
+            :vale-ao-salvar="false"
+            :desabilitado="ocupado"
+            @update:caminho="trocarFoto"
+          />
+          <figure v-if="receita.foto_trocada && fotoOriginal" class="w-28 shrink-0 space-y-1">
+            <img :src="fotoOriginal" alt="A foto original do fornecedor" class="aspect-[3/2] w-full rounded-md border object-cover" loading="lazy" />
+            <figcaption class="text-[10px] text-muted-foreground">a original</figcaption>
+          </figure>
+        </div>
+        <p class="text-xs text-muted-foreground">Troca na hora: a máquina recebe a foto nova na próxima conferência.</p>
       </section>
 
       <section class="space-y-3">
@@ -320,7 +486,7 @@ const pequeno = 'h-8 w-full rounded-md border bg-background px-2 text-sm'
               <option v-for="d in dificuldades" :key="d.valor" :value="d.valor">{{ d.label }}</option>
             </select>
           </label>
-          <label class="flex items-end gap-2 pb-2 text-sm">
+          <label v-if="!comRevisao" class="flex items-end gap-2 pb-2 text-sm">
             <input v-model="form.publicada" type="checkbox" class="size-4" />
             Publicada (aparece na máquina)
           </label>
@@ -418,7 +584,9 @@ const pequeno = 'h-8 w-full rounded-md border bg-background px-2 text-sm'
       >
         <Trash2 class="mr-1 size-4" /> {{ receita.origem === 'traducao' ? 'Apagar tradução' : 'Apagar esta versão' }}
       </Button>
-      <span v-else-if="receita" class="text-xs text-muted-foreground">A do fornecedor não se apaga: desmarque "Publicada" para ocultar.</span>
+      <span v-else-if="receita" class="text-xs text-muted-foreground">
+        A do fornecedor não se apaga: {{ comRevisao ? 'ponha em "Oculta" para tirar da máquina.' : 'desmarque "Publicada" para ocultar.' }}
+      </span>
       <Button variant="ghost" class="ml-auto" @click="emit('update:open', false)">Cancelar</Button>
       <Button :disabled="ocupado || !receita" @click="salvar">{{ salvando ? 'Salvando…' : 'Salvar' }}</Button>
     </template>

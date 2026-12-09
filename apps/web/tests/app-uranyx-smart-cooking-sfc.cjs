@@ -39,6 +39,15 @@
 //  · as categorias (PUT só do que mudou, com o ?idioma= da LISTA: em pt-BR a
 //    que vem do pt-PT ganha a cópia pt-BR), a troca de idioma que falha não
 //    deixa a lista anterior editável, e o histórico.
+//  · contrato 2 (receitas nossas) na lista e na gaveta: a receita nossa abre
+//    no editor (a do fornecedor, na gaveta); "Duplicar como receita nossa" abre
+//    o diálogo já com a origem; o salvo/a situação nova voltam para a linha; o
+//    aviso pt-PT → pt-BR e a faixa das rotas desligadas; na gaveta com
+//    `revisao`, o seletor de situação (PUT situacao com a revisão, 409 sem
+//    perder o que se digitou) e a troca de foto (PUT foto; null = original) no
+//    lugar da caixa "Publicada", que fica para a API do app de antes; o resumo
+//    com "Em teste"/"Nossas" e o aviso de recipe/categories desligada.
+//    O editor e os helpers novos têm o seu teste: app-uranyx-smart-cooking-editor-sfc.cjs.
 // Só dados FALSOS aqui; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -504,10 +513,13 @@ async function testarPagina() {
   const desmontar = []
   const nomes = ['resumo', 'receitas', 'categorias', 'filtradas', 'idioma', 'categoria', 'busca', 'situacao', 'erro', 'contagem',
     'carregar', 'sincronizar', 'acompanhando', 'sincronizacaoNaTela', 'erroSync', 'abrir', 'alvo', 'gavetaAberta', 'aoSalvar', 'aoAbrir', 'rotuloIdioma',
-    'abrirHistorico', 'erroHistorico', 'historico', 'outrasCategorias']
+    'abrirHistorico', 'erroHistorico', 'historico', 'outrasCategorias',
+    'emTeste', 'avisoPreferenciaPt', 'rotasDesligadas', 'contrato2', 'editar', 'novaReceita', 'novaAberta', 'origemNova', 'idiomasNova', 'duplicar', 'aoCriar']
+  const rotas = []
   const tela = rodarScript(pagina, nomes, {
     useToasts: () => toasts,
     useAppUranyx: () => ({ indisponivel: Vue.ref(null), chamar: api.chamar }),
+    useRouter: () => ({ push: (r) => { rotas.push(r) } }),
     setTimeout: r.setTimeout,
     clearTimeout: r.clearTimeout,
     onBeforeUnmount: (fn) => desmontar.push(fn),
@@ -602,6 +614,69 @@ async function testarPagina() {
   tela.aoSalvar({ ...LISTA_PT[1], nome: 'Pão de ló de Ovar', categoria_id: 1, categorias: [1], categoria_nome: undefined, publicada: true, editada: true, versao: 6 })
   const salva = tela.receitas.value.find((x) => x.id === 9)
   assert.deepEqual([salva.nome, salva.categoria_nome, salva.categorias, salva.publicada, salva.versao], ['Pão de ló de Ovar', 'Aperitivos e Saladas', [1], true, 6])
+  // Contrato 2: a situação mudada na gaveta (em teste), a revisão e a foto nossa voltam para a linha.
+  tela.aoSalvar({ ...LISTA_PT[0], publicada: false, situacao: 'teste', em_teste: true, revisao: 5, foto_trocada: true })
+  const emTeste = tela.receitas.value.find((x) => x.id === 3)
+  assert.deepEqual([emTeste.situacao, emTeste.revisao, emTeste.foto_trocada, emTeste.publicada], ['teste', 5, true, false])
+  assert.equal(tela.emTeste.value, 1)
+  tela.situacao.value = 'em_teste'
+  assert.deepEqual(tela.filtradas.value.map((x) => x.id), [3])
+  tela.situacao.value = 'ocultas'
+  assert.ok(tela.filtradas.value.some((x) => x.id === 3), 'em teste conta como oculta, como a API do app')
+  tela.situacao.value = ''
+
+  // A receita nossa abre no editor (não na gaveta), na versão da linha ou na de outro idioma.
+  tela.gavetaAberta.value = false
+  const nossa = { ...LISTA_PT[0], id: 20000, idioma: 'pt-BR', origem: 'local', editavel: true, idiomas: ['pt-BR', 'en-US'] }
+  tela.abrir(nossa)
+  tela.abrir(nossa, 'en-US')
+  assert.deepEqual(rotas, [
+    { path: '/app-uranyx/maquina-receita/20000', query: { idioma: 'pt-BR' } },
+    { path: '/app-uranyx/maquina-receita/20000', query: { idioma: 'en-US' } },
+  ])
+  assert.equal(tela.gavetaAberta.value, false)
+  // API do app de antes (sem `editavel`): pela origem.
+  tela.abrir({ id: 20001, idioma: 'pt-BR', origem: 'local' })
+  assert.deepEqual(rotas.at(-1), { path: '/app-uranyx/maquina-receita/20001', query: { idioma: 'pt-BR' } })
+  // A gaveta pede o editor ("Abrir no editor" numa nossa).
+  tela.gavetaAberta.value = true
+  tela.editar({ id: 20000, idioma: 'pt-BR' })
+  assert.equal(tela.gavetaAberta.value, false)
+  assert.deepEqual(rotas.at(-1), { path: '/app-uranyx/maquina-receita/20000', query: { idioma: 'pt-BR' } })
+
+  // "Nova receita" (em branco) e "Duplicar como receita nossa" (da gaveta: já com a origem).
+  tela.novaReceita()
+  assert.deepEqual([tela.novaAberta.value, tela.origemNova.value], [true, null])
+  tela.novaAberta.value = false
+  tela.gavetaAberta.value = true
+  tela.duplicar({ ...LISTA_PT[0], nome: 'Salada de cenouras com maçã' })
+  assert.equal(tela.gavetaAberta.value, false)
+  assert.equal(tela.novaAberta.value, true)
+  assert.deepEqual(tela.origemNova.value, { id: 3, idioma: 'pt-PT', nome: 'Salada de cenouras com maçã', origem: 'fornecedor' })
+  assert.deepEqual(tela.idiomasNova.value, ['pt-BR', 'pt-PT', 'en-US', 'es-ES'], 'API do app de antes: os 4 idiomas')
+  tela.aoCriar({ id: 20002, idioma: 'pt-BR' })
+  assert.deepEqual(rotas.at(-1), { path: '/app-uranyx/maquina-receita/20002', query: { idioma: 'pt-BR' } })
+
+  // Sem os campos do contrato 2 no resumo: nada de aviso pt-PT nem da faixa das rotas.
+  assert.equal(tela.avisoPreferenciaPt.value, null)
+  assert.equal(tela.rotasDesligadas.value, false)
+  assert.equal(tela.contrato2.value, false)
+  tela.resumo.value = L.normalizarResumoMaquina({
+    ...RESUMO,
+    idiomas: [...RESUMO.idiomas, { idioma: 'pt-BR', receitas: 4, publicadas: 2, editadas: 0, em_teste: 1, locais: 3 }],
+    idiomas_preferencia: { 'pt-PT': ['pt-BR'] },
+    idiomas_receita_local: ['pt-BR', 'pt-PT', 'en-US', 'es-ES'],
+    rotas_receitas_locais: false,
+  })
+  assert.equal(tela.avisoPreferenciaPt.value, '3 receitas em pt-BR chegam às máquinas em português (preferência pt-PT → pt-BR).')
+  assert.equal(tela.rotasDesligadas.value, true)
+  assert.equal(tela.contrato2.value, true)
+  tela.resumo.value = { ...tela.resumo.value, rotas_receitas_locais: true, idiomas_preferencia: {} }
+  assert.equal(tela.avisoPreferenciaPt.value, null, 'sem a preferência pt-PT → pt-BR: sem aviso')
+  assert.equal(tela.rotasDesligadas.value, false)
+  tela.situacao.value = 'nossas'
+  assert.deepEqual(tela.filtradas.value, [], 'nenhuma nossa no pt-PT')
+  tela.situacao.value = ''
 
   // Histórico que não abriu: o erro fica até a próxima abertura.
   const sincronizacoesOk = api.respostas['maquina/sincronizacoes']
@@ -700,6 +775,7 @@ async function testarPaginaAcompanhaAoAbrir() {
   const tela = rodarScript(pagina, ['acompanhando', 'sincronizacaoNaTela'], {
     useToasts: fakeToasts,
     useAppUranyx: () => ({ indisponivel: Vue.ref(null), chamar: api.chamar }),
+    useRouter: () => ({ push: () => {} }),
     setTimeout: r.setTimeout,
     clearTimeout: r.clearTimeout,
   })
@@ -884,7 +960,12 @@ async function testarGaveta() {
   api.respostas['maquina/receitas/3'] = (o) => (o.method === 'DELETE' ? null : copia(versoes[o.query.idioma]))
 
   // Na tela (SSR): modo, utensílio e parâmetros para ler; o botão de traduzir no pt-PT.
-  const componentes = { AppUranyxGaveta: caixaFalsa(), Button: caixaFalsa('button') }
+  const componentes = {
+    AppUranyxGaveta: caixaFalsa(),
+    Button: caixaFalsa('button'),
+    AppUranyxMaquinaSituacao: caixaFalsa('situacao'),
+    AppUranyxMaquinaFotoMaquina: caixaFalsa('foto'),
+  }
   ALIAS['~/composables/useAppUranyx'] = { useAppUranyx: () => ({ chamar: api.chamar }) }
   const htmlPt = await renderizarCarregado(dg, { open: true, alvo: { id: 3, idioma: 'pt-PT' } }, componentes)
   assert.match(htmlPt, /Traduzir para pt-BR/)
@@ -921,6 +1002,117 @@ async function testarGaveta() {
   assert.match(htmlMudou, /saiu do fornecedor: não aparece na máquina/)
   assert.match(htmlMudou, /O fornecedor tirou esta receita: a máquina não a recebe/)
   assert.ok(!/· aparece na máquina/.test(htmlMudou))
+}
+
+// ---------------------------------------------------------------- gaveta, contrato 2
+// API do app com `revisao`: a situação pelo seletor (PUT situacao com a
+// revisão; a resposta vem no formato da receita nossa e só a situação e a
+// revisão entram, o que se digitou fica); 409 = outra pessoa mexeu; a foto
+// nossa (PUT foto, null = a original); "Duplicar"; e a receita nossa leva ao editor.
+async function testarGavetaContrato2() {
+  const dg = d['AppUranyxMaquinaReceitaGaveta.vue']
+  const linha = { ...copia(RECEITA), situacao: 'publicada', editavel: false, revisao: 4, em_teste: false, foto_trocada: false, foto_original: null }
+  const api = apiFalsa({
+    'maquina/receitas/3': () => copia(linha),
+    'maquina/categorias': (o) => copia(CATEGORIAS[o.query.idioma] ?? []),
+    // A resposta do PUT situacao é a ReceitaLocal (seção 6.12): `foto`, `porcao`, sem `imagem`.
+    'maquina/receitas/3/situacao': (o) => ({ id: 3, idioma: 'pt-PT', situacao: o.body.situacao, revisao: o.body.revisao + 1, versao: 4, foto: 'uploads/20260815/e5c9.jpg', porcao: {}, problemas: [{ campo: 'situacao', nivel: 'aviso', codigo: 'sem_maquina_teste', mensagem: 'nenhuma máquina de teste cadastrada: ninguém recebe' }] }),
+  })
+  const fotos = []
+  const props = Vue.reactive({ open: true, alvo: { id: 3, idioma: 'pt-PT' } })
+  const emitidos = []
+  const toasts = fakeToasts()
+  let confirmar = true
+  const g = rodarScript(dg, ['receita', 'form', 'mudou', 'situacao', 'comRevisao', 'nossa', 'mudarSituacao', 'trocarFoto', 'erros', 'ocupado', 'salvar'], {
+    defineProps: () => props,
+    defineEmits: () => (ev, v) => emitidos.push([ev, v]),
+    useToasts: () => toasts,
+    useAppUranyx: () => ({
+      chamar: api.chamar,
+      trocarFotoMaquina: async (id, idioma, foto, revisao) => {
+        fotos.push([id, idioma, foto, revisao])
+        return { ...copia(linha), imagem: foto ?? linha.imagem, foto_trocada: !!foto, foto_original: foto ? linha.imagem : null, revisao: revisao + 1 }
+      },
+    }),
+    window: { confirm: () => confirmar },
+  })
+  await tick()
+  await tick()
+  assert.equal(g.comRevisao.value, true)
+  assert.equal(g.situacao.value, 'publicada')
+  assert.equal(g.nossa.value, false)
+
+  // Digita o nome e põe em teste: o PUT situacao leva a revisão; o nome digitado fica.
+  g.form.nome = 'Salada nova'
+  await g.mudarSituacao('teste')
+  const put = api.pedidos.at(-1)
+  assert.deepEqual([put.caminho, put.opts.method, put.opts.query, put.opts.body], ['maquina/receitas/3/situacao', 'PUT', { idioma: 'pt-PT' }, { situacao: 'teste', revisao: 4 }])
+  assert.deepEqual([g.receita.value.situacao, g.receita.value.revisao, g.receita.value.publicada, g.receita.value.em_teste], ['teste', 5, false, true])
+  assert.equal(g.receita.value.imagem, 'uploads/20260815/e5c9.jpg', 'a resposta sem `imagem` não apaga a foto')
+  assert.equal(g.form.nome, 'Salada nova', 'o que se digitou fica')
+  assert.equal(g.form.publicada, false)
+  const salva = emitidos.find(([ev]) => ev === 'salva')[1]
+  assert.deepEqual([salva.situacao, salva.revisao], ['teste', 5])
+  assert.equal(toasts.log.at(-1).kind, 'success')
+  assert.deepEqual(toasts.log.at(-1).lines, ['nenhuma máquina de teste cadastrada: ninguém recebe'])
+  // O PUT dos textos não leva mais `publicada` (a situação já está gravada).
+  api.respostas['maquina/receitas/3'] = (o) => (o.method === 'PUT' ? { ...copia(linha), ...o.body, revisao: 6 } : copia(linha))
+  await g.salvar()
+  const putTextos = api.pedidos.at(-1)
+  assert.deepEqual(Object.keys(putTextos.opts.body), ['nome'])
+
+  // 409 (outra pessoa mexeu): a frase de recarregar, nada muda.
+  api.respostas['maquina/receitas/3/situacao'] = () => { throw Object.assign(new Error('409'), { status: 409, data: { erro: 'conflito', mensagem: 'Revisão desatualizada.' } }) }
+  const antes = g.receita.value.situacao
+  await g.mudarSituacao('rascunho')
+  assert.equal(g.receita.value.situacao, antes)
+  assert.match(g.erros.value[0], /Outra pessoa mudou esta receita/)
+  assert.equal(toasts.log.at(-1).kind, 'error')
+
+  // Foto nossa: a foto já enviada entra pelo PUT foto com a revisão; null volta à original.
+  emitidos.length = 0
+  const rev = g.receita.value.revisao
+  await g.trocarFoto('uploads/local/20261209/3f9c0b1e2d3c4b5a69788796a5b4c3d2.jpg')
+  assert.deepEqual(fotos.at(-1), [3, 'pt-PT', 'uploads/local/20261209/3f9c0b1e2d3c4b5a69788796a5b4c3d2.jpg', rev])
+  assert.deepEqual([g.receita.value.foto_trocada, g.receita.value.imagem, g.receita.value.foto_original], [true, 'uploads/local/20261209/3f9c0b1e2d3c4b5a69788796a5b4c3d2.jpg', 'uploads/20260815/e5c9.jpg'])
+  assert.equal(emitidos.find(([ev]) => ev === 'salva')[1].foto_trocada, true)
+  confirmar = false
+  await g.trocarFoto(null)
+  assert.equal(fotos.length, 1, 'quem desistiu não volta à original')
+  confirmar = true
+  await g.trocarFoto(null)
+  assert.deepEqual(fotos.at(-1).slice(2), [null, rev + 1])
+  assert.deepEqual([g.receita.value.foto_trocada, g.receita.value.foto_original], [false, null])
+
+  // Na tela (SSR): o seletor no lugar da caixa "Publicada", "Duplicar" e a foto.
+  const componentes = {
+    AppUranyxGaveta: caixaFalsa(),
+    Button: caixaFalsa('button'),
+    AppUranyxMaquinaSituacao: caixaFalsa('situacao'),
+    AppUranyxMaquinaFotoMaquina: caixaFalsa('foto'),
+  }
+  ALIAS['~/composables/useAppUranyx'] = { useAppUranyx: () => ({ chamar: api.chamar }) }
+  api.respostas['maquina/receitas/3'] = () => ({ ...copia(linha), situacao: 'teste', publicada: false, em_teste: true, foto_trocada: true, foto_original: 'uploads/20260815/orig.jpg' })
+  const html = await renderizarCarregado(dg, { open: true, alvo: { id: 3, idioma: 'pt-PT' } }, componentes)
+  assert.match(html, /<situacao/)
+  assert.ok(!/Publicada \(aparece na máquina\)/.test(html), 'sem a caixa "Publicada"')
+  assert.match(html, /Duplicar como receita nossa/)
+  assert.match(html, /<foto/)
+  assert.match(html, /pill-warning" title="Só as máquinas de teste recebem">em teste</)
+  assert.match(html, />foto nossa</)
+  assert.match(html, /maquina\/arquivo\/uploads\/20260815\/orig\.jpg/, 'a original pequena ao lado')
+  assert.match(html, /ponha em &quot;Oculta&quot; para tirar da máquina/)
+  assert.match(html, /em teste: só as máquinas de teste/)
+  // API do app de antes (sem revisao): a caixa "Publicada" de sempre, sem seletor nem troca de foto.
+  api.respostas['maquina/receitas/3'] = () => copia(RECEITA)
+  const antigo = await renderizarCarregado(dg, { open: true, alvo: { id: 3, idioma: 'pt-PT' } }, componentes)
+  assert.match(antigo, /Publicada \(aparece na máquina\)/)
+  assert.ok(!/<situacao|<foto/.test(antigo))
+  // Receita nossa aberta na gaveta: o aviso leva ao editor; nada de "Duplicar".
+  api.respostas['maquina/receitas/20000'] = () => ({ ...copia(linha), id: 20000, idioma: 'pt-BR', origem: 'local', editavel: true, situacao: 'rascunho', publicada: false })
+  const nossa = await renderizarCarregado(dg, { open: true, alvo: { id: 20000, idioma: 'pt-BR' } }, componentes)
+  assert.match(nossa, /Abrir no editor/)
+  assert.ok(!/Duplicar como receita nossa/.test(nossa))
 }
 
 // ---------------------------------------------------------------- SSR
@@ -1009,6 +1201,23 @@ async function testarResumo() {
   assert.match(naFila, /na fila/, 'acompanhando sem a linha no histórico ainda: na fila')
   assert.ok(!/ainda não rodou/.test(naFila))
 
+  // Contrato 2: "Em teste" e "Nossas" só quando há; as listas de receita ligadas sem
+  // recipe/categories: o aviso de ligar as duas juntas.
+  assert.ok(!/>Em teste<|>Nossas</.test(html), 'API do app de antes: sem as colunas novas')
+  const c2 = await renderizar(dr, {
+    resumo: L.normalizarResumoMaquina({
+      ...RESUMO,
+      idiomas: [...RESUMO.idiomas, { idioma: 'pt-BR', receitas: 3, publicadas: 1, editadas: 0, em_teste: 1, locais: 2 }],
+      rotas_locais: ['recipe', 'recipes', 'recipe/detail', 'recipe/collect'],
+    }),
+    sincronizacao: null,
+  })
+  assert.match(c2, />Em teste</)
+  assert.match(c2, />Nossas</)
+  assert.match(c2, /mas <code>recipe\/categories<\/code> não/)
+  assert.ok(!/ainda não estão ligadas/.test(c2))
+  assert.ok(!/recipe\/categories<\/code> não/.test(ligado), 'com as duas ligadas: sem aviso')
+
   const semResumo = await renderizar(dr, { resumo: null, sincronizacao: null, carregando: true, erro: 'Não deu para carregar o resumo: sem conexão.' })
   assert.match(semResumo, /carregando…/)
   assert.match(semResumo, /Não deu para carregar o resumo/)
@@ -1016,7 +1225,12 @@ async function testarResumo() {
 
 async function testarSincronizacoes() {
   const ds = d['AppUranyxMaquinaSincronizacoes.vue']
-  const componentes = { AppUranyxGaveta: caixaFalsa(), Button: caixaFalsa('button') }
+  const componentes = {
+    AppUranyxGaveta: caixaFalsa(),
+    Button: caixaFalsa('button'),
+    AppUranyxMaquinaSituacao: caixaFalsa('situacao'),
+    AppUranyxMaquinaFotoMaquina: caixaFalsa('foto'),
+  }
   const html = await renderizar(ds, {
     open: true,
     lista: [
@@ -1113,6 +1327,7 @@ async function testarCategorias() {
 testarPagina()
   .then(testarPaginaAcompanhaAoAbrir)
   .then(testarGaveta)
+  .then(testarGavetaContrato2)
   .then(testarResumo)
   .then(testarSincronizacoes)
   .then(testarCategorias)

@@ -9,7 +9,9 @@
 // aparece na própria ação, com a frase da API do DaVinci. Tempo esgotado numa
 // alteração não quer dizer "nada foi alterado" (ela pode ter sido feita).
 import {
-  erroAppUranyx, normalizarRelatorio, type ArquivoEnviado, type RelatorioSync, type RelatorioSyncApi,
+  comprimirFoto, erroAppUranyx, FOTO_MAQUINA_LADO_REDUZIDO, FOTO_MAQUINA_MAX_BYTES, FOTO_MAQUINA_QUALIDADE_REDUZIDA,
+  normalizarRelatorio, precisaReduzirFotoMaquina,
+  type ArquivoEnviado, type FotoMaquinaEnviada, type ReceitaMaquina, type RelatorioSync, type RelatorioSyncApi,
 } from '~/lib/appUranyx'
 
 export function useAppUranyx() {
@@ -39,6 +41,36 @@ export function useAppUranyx() {
     return chamar<ArquivoEnviado>('arquivos', { method: 'POST', body: fd })
   }
 
+  // POST /admin/maquina/fotos (multipart `arquivo`) → {caminho, largura, altura,
+  // tamanho, sha256, ja_existia}: a foto da receita da máquina (Smart Cooking,
+  // contrato 2, seção 6.5). A API do app recorta 3:2 e grava JPEG 1200×800: a
+  // foto vai como está, sem o `comprimirFoto` de 1600 px. Só acima de 15 MB (o
+  // teto dela) o navegador reduz para 3000 px antes. O erro de reduzir (no
+  // navegador) vem com `local: true` e a frase pronta.
+  async function subirFotoMaquina(arquivo: File): Promise<FotoMaquinaEnviada> {
+    let final = arquivo
+    if (precisaReduzirFotoMaquina(arquivo)) {
+      try {
+        final = await comprimirFoto(arquivo, FOTO_MAQUINA_LADO_REDUZIDO, FOTO_MAQUINA_QUALIDADE_REDUZIDA)
+      } catch (e: any) {
+        throw Object.assign(new Error(e?.message || 'Não deu para reduzir a foto.'), { local: true })
+      }
+      if (final.size > FOTO_MAQUINA_MAX_BYTES) {
+        throw Object.assign(new Error('Mesmo reduzida, a foto passa de 15 MB. Escolha outra.'), { local: true })
+      }
+    }
+    const fd = new FormData()
+    fd.append('arquivo', final, final.name)
+    return chamar<FotoMaquinaEnviada>('maquina/fotos', { method: 'POST', body: fd })
+  }
+
+  // PUT /admin/maquina/receitas/{id}/foto?idioma= (seção 6.16): troca a foto
+  // principal de uma receita do fornecedor (ou de uma tradução) pela foto já
+  // enviada; `null` volta à original. Responde a receita no formato do GET.
+  function trocarFotoMaquina(id: number, idioma: string, foto: string | null, revisao: number): Promise<ReceitaMaquina> {
+    return chamar<ReceitaMaquina>(`maquina/receitas/${id}/foto`, { method: 'PUT', query: { idioma }, body: { foto, revisao } })
+  }
+
   // GET /admin/catalogo/sincronizacao: o relatório da última cópia do site.
   // `null` quando a cópia nunca rodou (a API responde 404 ou vazio).
   async function ultimoRelatorio(): Promise<RelatorioSync | null> {
@@ -50,5 +82,5 @@ export function useAppUranyx() {
     }
   }
 
-  return { chamar, subirArquivo, ultimoRelatorio, indisponivel }
+  return { chamar, subirArquivo, subirFotoMaquina, trocarFotoMaquina, ultimoRelatorio, indisponivel }
 }

@@ -4,9 +4,12 @@
 // tela está acompanhando), as rotas da máquina que o NOSSO servidor já
 // responde (IOT_ROTAS_LOCAIS; vazia = tudo vai ao fornecedor, e as edições
 // daqui ainda não chegam à máquina) e as máquinas vistas nos últimos 7 dias.
+// Contrato 2: por idioma, também as em teste e as nossas; e o aviso quando as
+// listas de receita estão ligadas mas `recipe/categories` não (a máquina só vê
+// receita nossa com as duas, seção 7.0).
 import { AlertTriangle, CheckCircle2, Cpu, History, Loader2, Server } from 'lucide-vue-next'
 import {
-  dataHora, IDIOMA_MAQUINA_LABEL, linhasResumoSincronizacao, rotulo, seloSincronizacao,
+  dataHora, IDIOMA_MAQUINA_LABEL, linhasResumoSincronizacao, ROTA_CATEGORIAS_MAQUINA, rotulo, seloSincronizacao,
   SITUACAO_SINCRONIZACAO_LABEL, type ResumoMaquina, type SincronizacaoMaquina,
 } from '~/lib/appUranyx'
 
@@ -32,6 +35,10 @@ const linhasSync = computed(() => linhasResumoSincronizacao(props.sincronizacao?
 // As rotas de receita andam juntas (recipe, recipes, recipe/detail, recipe/collect):
 // sem elas ligadas, a máquina recebe as receitas do fornecedor, não as daqui.
 const receitasLigadas = computed(() => (props.resumo?.rotas_locais ?? []).some((r) => r === 'recipe' || r === 'recipes'))
+const categoriasLigadas = computed(() => (props.resumo?.rotas_locais ?? []).includes(ROTA_CATEGORIAS_MAQUINA))
+// Colunas do contrato 2 só quando há o que mostrar (API do app de antes: tudo 0).
+const temEmTeste = computed(() => (props.resumo?.idiomas ?? []).some((i) => i.em_teste > 0))
+const temNossas = computed(() => (props.resumo?.idiomas ?? []).some((i) => i.locais > 0))
 
 const MAQUINAS_NA_TELA = 6
 const maquinas = computed(() => (props.resumo?.maquinas_7d ?? []).slice(0, MAQUINAS_NA_TELA))
@@ -54,6 +61,8 @@ const maquinas = computed(() => (props.resumo?.maquinas_7d ?? []).slice(0, MAQUI
             <th class="py-0.5 text-right font-normal">Receitas</th>
             <th class="py-0.5 text-right font-normal">Publicadas</th>
             <th class="py-0.5 text-right font-normal">Editadas</th>
+            <th v-if="temEmTeste" class="py-0.5 text-right font-normal" title="Só as máquinas de teste recebem">Em teste</th>
+            <th v-if="temNossas" class="py-0.5 text-right font-normal" title="Receitas criadas aqui">Nossas</th>
           </tr>
         </thead>
         <tbody>
@@ -62,6 +71,8 @@ const maquinas = computed(() => (props.resumo?.maquinas_7d ?? []).slice(0, MAQUI
             <td class="py-0.5 text-right tabular-nums">{{ i.receitas }}</td>
             <td class="py-0.5 text-right tabular-nums">{{ i.publicadas }}</td>
             <td class="py-0.5 text-right tabular-nums">{{ i.editadas }}</td>
+            <td v-if="temEmTeste" class="py-0.5 text-right tabular-nums">{{ i.em_teste }}</td>
+            <td v-if="temNossas" class="py-0.5 text-right tabular-nums">{{ i.locais }}</td>
           </tr>
         </tbody>
       </table>
@@ -112,6 +123,10 @@ const maquinas = computed(() => (props.resumo?.maquinas_7d ?? []).slice(0, MAQUI
         <p v-if="!receitasLigadas" class="rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
           As rotas de receita ainda não estão ligadas: a máquina recebe as receitas do fornecedor, e o que se edita aqui só
           chega nela quando forem ligadas (IOT_ROTAS_LOCAIS na API do app).
+        </p>
+        <p v-else-if="!categoriasLigadas" class="rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
+          As listas de receita estão ligadas, mas <code>recipe/categories</code> não: a máquina não sabe que as listas
+          mudaram e as receitas nossas não aparecem nela. Ligue as duas juntas.
         </p>
       </template>
       <p v-else class="text-xs text-muted-foreground">{{ carregando ? 'carregando…' : '—' }}</p>

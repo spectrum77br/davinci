@@ -160,6 +160,22 @@ async def test_liberado_passa(client, thorfinn, app_falso):
         "maquina/sincronizar",
         "maquina/sincronizacoes",
         "maquina/arquivo/uploads/20260815/e5c9af0f14038bab9e06c27cb4abdd87.jpg",
+        # Smart Cooking, contrato 2 (receitas nossas): a mesma raiz `maquina`
+        "maquina/modos",
+        "maquina/utensilios",
+        "maquina/ingredientes",
+        "maquina/ingredientes/categorias",
+        "maquina/fotos",
+        "maquina/receitas/20000/completa",
+        "maquina/receitas/20000/validar",
+        "maquina/receitas/20000/previa",
+        "maquina/receitas/20000/situacao",
+        "maquina/receitas/20000/versoes",
+        "maquina/receitas/3/foto",
+        "maquina/maquinas-teste",
+        "maquina/maquinas-teste/CCC4B262080D",
+        "maquina/forcar-atualizacao",
+        "maquina/arquivo/uploads/local/20261209/3f9c0b1e2d3c4b5a69788796a5b4c3d2.jpg",
     ],
 )
 def test_rotas_do_contrato_passam(rota_permitida):
@@ -402,6 +418,133 @@ async def test_maquina_arquivo_passa_a_imagem(client, thorfinn, app_falso):
     assert app_falso.ultimo.url.raw_path == (
         b"/api/app/v1/admin/maquina/arquivo/uploads/20260815/e5c9af0f14038bab9e06c27cb4abdd87.jpg"
     )
+
+
+async def test_maquina_foto_multipart_chega_igual(client, thorfinn, app_falso, log):
+    """Contrato 2, seção 8.4: o POST multipart da foto da receita (`maquina/fotos`) chega
+    à API do app com o MESMO Content-Type (o boundary do navegador) e os mesmos bytes, em
+    60 s; o 422 `arquivo_invalido` (com `campos.arquivo`) volta como veio."""
+    resposta = {
+        "caminho": "uploads/local/20261209/3f9c0b1e2d3c4b5a69788796a5b4c3d2.jpg",
+        "largura": 1200,
+        "altura": 800,
+        "tamanho": 214533,
+        "sha256": "a" * 64,
+        "ja_existia": False,
+    }
+    app_falso.responder = lambda _r: httpx.Response(201, json=resposta)
+    jpg = b"\xff\xd8\xff\xe0" + bytes(range(256)) * 40 + b"\xff\xd9"
+    corpo = (
+        b"--fronteira-davinci-123\r\n"
+        b'Content-Disposition: form-data; name="arquivo"; filename="bolo.jpg"\r\n'
+        b"Content-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n--fronteira-davinci-123--\r\n"
+    )
+    tipo = "multipart/form-data; boundary=fronteira-davinci-123"
+    r = await client.post(
+        "/api/app-uranyx/maquina/fotos", content=corpo, headers={"Content-Type": tipo}
+    )
+    assert r.status_code == 201, r.text
+    assert r.json() == resposta
+    p = app_falso.ultimo
+    assert (p.method, str(p.url)) == ("POST", f"{BASE}/admin/maquina/fotos")
+    assert p.headers["content-type"] == tipo
+    assert p.content == corpo
+    assert p.headers["authorization"] == f"Bearer {TOKEN}"
+    assert app_falso.tempos == [60.0]
+
+    erro = {
+        "erro": "arquivo_invalido",
+        "mensagem": "Confira o arquivo.",
+        "campos": {
+            "arquivo": (
+                "Use JPEG, PNG ou WebP (no iPhone: Ajustes › Câmera › Formatos › Mais compatível)."
+            )
+        },
+    }
+    app_falso.responder = lambda _r: httpx.Response(422, json=erro)
+    r = await client.post(
+        "/api/app-uranyx/maquina/fotos",
+        files={"arquivo": ("IMG_0001.heic", b"ftypheic" + b"x" * 100, "image/heic")},
+    )
+    assert r.status_code == 422
+    assert r.json() == erro
+    assert app_falso.ultimo.headers["content-type"].startswith("multipart/form-data; boundary=")
+
+    # A foto não tem `id`: o registro não inventa um.
+    acoes = [
+        (kw["status"], kw.get("id_criado")) for ev, kw in log.linhas if ev == "app_uranyx_acao"
+    ]
+    assert acoes == [(201, None), (422, None)]
+
+
+async def test_maquina_receita_nossa_put_completo_e_situacao(client, thorfinn, app_falso, log):
+    """Contrato 2: o PUT da receita inteira (JSON de ~100 KB, abaixo dos 2 MB) passa como
+    veio, com a query; o 409 de revisão e o 422 `receita_incompleta` voltam como vieram;
+    o POST que cria registra o id novo (20000 em diante)."""
+    passos = [
+        {
+            "modo": "manual",
+            "utensilio_id": 12,
+            "descricao": "Misture bem os ingredientes até ficar homogêneo. " * 18,
+            "foto": None,
+            "tempo_s": 60,
+            "temperatura": 0,
+            "velocidade": 2,
+        }
+        for _ in range(80)
+    ]
+    corpo = {"revisao": 7, "nome": "Teste Uranyx 01 (só água)", "porcao": {"passos": passos}}
+    tamanho = len(json.dumps(corpo).encode())
+    assert 60_000 < tamanho < rota.JSON_MAX_BYTES
+    app_falso.responder = lambda _r: httpx.Response(200, json={"id": 20000, "revisao": 8})
+    r = await client.put("/api/app-uranyx/maquina/receitas/20000/completa?idioma=pt-BR", json=corpo)
+    assert r.status_code == 200, r.text
+    p = app_falso.ultimo
+    assert (p.method, str(p.url)) == (
+        "PUT",
+        f"{BASE}/admin/maquina/receitas/20000/completa?idioma=pt-BR",
+    )
+    assert json.loads(p.content) == corpo
+    assert app_falso.tempos == [10.0]
+
+    conflito = {"erro": "conflito", "mensagem": "Outra pessoa salvou esta receita.", "campos": {}}
+    app_falso.responder = lambda _r: httpx.Response(409, json=conflito)
+    r = await client.put(
+        "/api/app-uranyx/maquina/receitas/20000/situacao?idioma=pt-BR",
+        json={"situacao": "teste", "revisao": 7},
+    )
+    assert r.status_code == 409
+    assert r.json() == conflito
+
+    incompleta = {
+        "erro": "receita_incompleta",
+        "mensagem": "Corrija os erros antes de pôr em teste ou publicar.",
+        "campos": {
+            "porcao.passos.0.temperatura": "Manual: temperatura 0 (sem aquecer) ou de 37 a 200 °C."
+        },
+    }
+    app_falso.responder = lambda _r: httpx.Response(422, json=incompleta)
+    r = await client.put(
+        "/api/app-uranyx/maquina/receitas/20000/situacao?idioma=pt-BR",
+        json={"situacao": "publicada", "revisao": 8},
+    )
+    assert r.status_code == 422
+    assert r.json() == incompleta
+
+    app_falso.responder = lambda _r: httpx.Response(201, json={"id": 20001, "idioma": "pt-BR"})
+    r = await client.post("/api/app-uranyx/maquina/receitas", json={"idioma": "pt-BR"})
+    assert r.status_code == 201, r.text
+    acoes = [
+        (kw["metodo"], kw["caminho"], kw["status"], kw.get("id_criado"))
+        for ev, kw in log.linhas
+        if ev == "app_uranyx_acao"
+    ]
+    assert acoes == [
+        ("PUT", "/maquina/receitas/20000/completa", 200, None),
+        ("PUT", "/maquina/receitas/20000/situacao", 409, None),
+        ("PUT", "/maquina/receitas/20000/situacao", 422, None),
+        ("POST", "/maquina/receitas", 201, "20001"),
+    ]
 
 
 # ─── Upload ────────────────────────────────────────────────────────────────────

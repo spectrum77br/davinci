@@ -44,7 +44,15 @@ logger = structlog.get_logger()
 # serve à máquina (contrato do Smart Cooking, seção 5): resumo, categorias,
 # receitas (editar, traduzir, apagar a tradução), sincronizar com o fornecedor
 # (202, vai para a fila do worker: não é rota longa), histórico e as imagens
-# espelhadas (`maquina/arquivo/<caminho>`).
+# espelhadas (`maquina/arquivo/<caminho>`). Contrato 2 (receitas nossas, mesma
+# raiz `maquina`, nada novo aqui): catálogos `modos`, `utensilios`,
+# `ingredientes` e `ingredientes/categorias`; `fotos` (upload multipart da foto
+# da receita: o mesmo caminho do multipart de sempre, até 25 MB e 60 s);
+# `receitas` (POST cria), `receitas/{id}/completa` (GET/PUT, o JSON da receita
+# inteira, bem abaixo dos 2 MB), `/validar`, `/previa`, `/situacao`,
+# `/versoes` e `/foto` (a foto nossa numa receita do fornecedor);
+# `maquinas-teste` (GET, e PUT/DELETE `maquinas-teste/{device_id}`) e
+# `forcar-atualizacao`.
 ROTAS = frozenset(
     {
         "catalogo",
