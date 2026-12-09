@@ -75,7 +75,8 @@ const maquinas = computed(() => (props.resumo?.maquinas_7d ?? []).slice(0, MAQUI
       <div class="flex flex-wrap items-center gap-2">
         <h2 class="text-sm font-semibold">Sincronização com o fornecedor</h2>
         <span v-if="selo === 'andamento'" class="pill-info"><Loader2 class="size-3 animate-spin" /> {{ rotulo(SITUACAO_SINCRONIZACAO_LABEL, sincronizacao?.situacao || 'na_fila') }}</span>
-        <span v-else-if="selo === 'ok'" class="pill-success"><CheckCircle2 class="size-3" /> deu certo</span>
+        <span v-else-if="selo === 'ok'" class="pill-success"><CheckCircle2 class="size-3" /> {{ rotulo(SITUACAO_SINCRONIZACAO_LABEL, sincronizacao?.situacao || 'ok') }}</span>
+        <span v-else-if="selo === 'parcial'" class="pill-warning" title="Terminou, mas parte ficou como estava: veja os avisos"><AlertTriangle class="size-3" /> {{ rotulo(SITUACAO_SINCRONIZACAO_LABEL, sincronizacao?.situacao || 'parcial') }}</span>
         <span v-else-if="selo === 'falhou'" class="pill-danger"><AlertTriangle class="size-3" /> {{ rotulo(SITUACAO_SINCRONIZACAO_LABEL, sincronizacao?.situacao || 'falhou') }}</span>
         <span v-else-if="resumo" class="pill-muted">ainda não rodou</span>
       </div>
@@ -84,7 +85,7 @@ const maquinas = computed(() => (props.resumo?.maquinas_7d ?? []).slice(0, MAQUI
       </p>
       <p v-else-if="!resumo && carregando" class="text-xs text-muted-foreground">carregando…</p>
       <ul v-if="linhasSync.length" class="space-y-0.5 text-xs">
-        <li v-for="(l, i) in linhasSync" :key="i">{{ l }}</li>
+        <li v-for="(l, i) in linhasSync" :key="i" :class="{ 'text-amber-700 dark:text-amber-400': l.startsWith('Aviso: ') }">{{ l }}</li>
       </ul>
       <p v-if="sincronizacao?.erro" class="rounded-md border border-red-300 bg-red-50 px-2 py-1 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
         {{ sincronizacao.erro }}

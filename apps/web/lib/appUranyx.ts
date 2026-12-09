@@ -787,8 +787,10 @@ export function garantiaTexto(p: Pick<ProdutoCatalogo, 'meses_hardware' | 'meses
 // receita existe por (id, idioma). O pt-BR não existe no fornecedor (a máquina
 // recua do pt-BR para o pt-PT): nasce aqui, no "Traduzir para pt-BR". Só os
 // TEXTOS mudam no painel; os parâmetros de cozimento (tempo, temperatura,
-// velocidade) são do fornecedor e só se leem. A sincronização com o fornecedor
-// não apaga o que foi editado aqui (`editada`).
+// velocidade) não se editam. Mas a primeira edição (ou a tradução) copia a
+// receita INTEIRA, parâmetros inclusive: dali em diante a máquina recebe essa
+// cópia e a sincronização com o fornecedor só atualiza a dele. Se lá mudar
+// depois, a API do app avisa com `mudou_no_fornecedor`.
 export type IdiomaMaquina = 'pt-BR' | 'pt-PT' | 'en-US' | 'es-ES'
 
 export const IDIOMAS_MAQUINA: IdiomaMaquina[] = ['pt-BR', 'pt-PT', 'en-US', 'es-ES']
@@ -804,12 +806,27 @@ export const IDIOMA_MAQUINA_LABEL: Record<string, string> = {
 // as de pt-BR são as traduções feitas aqui.
 export const IDIOMA_MAQUINA_PADRAO: IdiomaMaquina = 'pt-PT'
 
-export type SituacaoReceitaMaquina = 'publicadas' | 'ocultas' | 'editadas'
+// O recuo de idioma do servidor IoT (IOT_IDIOMAS_RECUO na API do app; o resumo
+// traz o que vale lá). A máquina em pt-BR recebe o pt-PT do que não tem pt-BR,
+// receita e categoria.
+export const RECUO_IDIOMA_MAQUINA_PADRAO: Record<string, string[]> = { 'pt-BR': ['pt-PT'] }
+
+// O idioma e os de recuo, sem repetir: pt-BR → [pt-BR, pt-PT].
+export function cadeiaIdiomaMaquina(idioma: string, recuo?: Record<string, string[]> | null): string[] {
+  const r = recuo ?? RECUO_IDIOMA_MAQUINA_PADRAO
+  return [...new Set([idioma, ...(Array.isArray(r[idioma]) ? r[idioma] : [])])]
+}
+
+// Publicadas e ocultas como a API do app conta (resumo e `situacao=`): a que
+// sumiu do fornecedor não vai para a máquina, mesmo marcada como publicada.
+// `mudou_no_fornecedor` só existe aqui (a lista é filtrada na tela).
+export type SituacaoReceitaMaquina = 'publicadas' | 'ocultas' | 'editadas' | 'mudou_no_fornecedor'
 
 export const SITUACAO_RECEITA_MAQUINA_LABEL: Record<SituacaoReceitaMaquina, string> = {
   publicadas: 'Publicadas',
   ocultas: 'Ocultas',
   editadas: 'Editadas aqui',
+  mudou_no_fornecedor: 'Mudaram no fornecedor',
 }
 
 export type IdiomaResumoMaquina = { idioma: string; receitas: number; publicadas: number; editadas: number }
@@ -834,6 +851,8 @@ export type ResumoMaquina = {
   rotas_locais: string[]
   maquinas_7d: MaquinaVista[]
   url_publica: string | null
+  // O recuo de idioma que vale no servidor IoT (`cadeiaIdiomaMaquina`).
+  idiomas_recuo: Record<string, string[]>
 }
 
 export type CategoriaMaquina = {
@@ -843,6 +862,12 @@ export type CategoriaMaquina = {
   ordem: number
   ativa: boolean
   editada: boolean
+  origem?: string | null
+  nome_fornecedor?: string | null
+  // Saiu da lista do fornecedor: a máquina não a mostra mais.
+  sumiu?: boolean
+  // Quantas receitas do idioma estão nela (todas as categorias de cada receita).
+  receitas?: number
 }
 
 export type ReceitaMaquinaResumo = {
@@ -851,6 +876,9 @@ export type ReceitaMaquinaResumo = {
   nome: string
   categoria_id: number | null
   categoria_nome: string | null
+  // Todas as categorias em que a máquina mostra a receita (a principal e as
+  // outras em que o fornecedor a lista).
+  categorias?: number[]
   dificuldade: string | null
   // Caminho relativo da imagem espelhada (`uploads/20260815/x.jpg`): a tela
   // pede pela rota maquina/arquivo/<caminho> (`urlArquivoMaquina`).
@@ -862,16 +890,26 @@ export type ReceitaMaquinaResumo = {
   origem: string | null
   idiomas: string[]
   atualizado_em: string | null
+  // Sumiu do fornecedor (na tradução: a de origem sumiu). A máquina não recebe
+  // mais, mesmo com `publicada`.
+  sumiu?: boolean
+  // Editada aqui (ou traduzida) e o fornecedor mudou a receita depois: a
+  // máquina continua com a cópia daqui, parâmetros de cozimento inclusive.
+  mudou_no_fornecedor?: boolean
+  versao?: number | null
 }
 
 export type IngredienteMaquina = { nome: string; quantidade: string; unidade: string }
 export type GrupoMaquina = { nome: string; ingredientes: IngredienteMaquina[] }
 export type PassoMaquina = {
   numero: number
+  // Já traduzido pela API do app ("Descrição", "Balança"…); o original em `modo_fornecedor`.
   modo: string | null
+  modo_fornecedor?: string | null
   utensilio: string | null
   descricao: string
-  // `cooking_params` do fornecedor ([{hours, minutes, seconds, temperature, speed}]): só leitura.
+  // `cooking_params` com as chaves em português pela API do app ([{horas,
+  // minutos, segundos, temperatura, velocidade}]): só leitura.
   parametros: unknown
 }
 export type PorcaoMaquina = {
@@ -887,6 +925,11 @@ export type ReceitaMaquina = ReceitaMaquinaResumo & {
   descricao: string
   dica_do_chef: string
   porcoes: PorcaoMaquina[]
+  // Na tradução: o idioma de onde ela saiu.
+  idioma_origem?: string | null
+  editada_em?: string | null
+  // Os textos que o fornecedor tem AGORA (só na versão que veio dele).
+  fornecedor?: { nome: string; descricao: string; dica_do_chef: string } | null
 }
 
 // Qual receita a gaveta abre: o id e o idioma da versão.
@@ -927,7 +970,68 @@ export function normalizarResumoMaquina(r: any): ResumoMaquina {
       .filter((m: any) => m && m.device_id)
       .map((m: any) => ({ device_id: String(m.device_id), ultima_chamada: m.ultima_chamada ?? null, chamadas: numeroOuZero(m.chamadas) })),
     url_publica: typeof o.url_publica === 'string' && o.url_publica ? o.url_publica : null,
+    idiomas_recuo: recuoDoResumo(o.idiomas_recuo),
   }
+}
+
+function recuoDoResumo(v: unknown): Record<string, string[]> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return { ...RECUO_IDIOMA_MAQUINA_PADRAO }
+  const out: Record<string, string[]> = {}
+  for (const [k, lista] of Object.entries(v as Record<string, unknown>)) {
+    if (Array.isArray(lista)) out[k] = lista.filter((x): x is string => typeof x === 'string' && !!x)
+  }
+  return out
+}
+
+// As categorias que a máquina vê num idioma, uma lista por idioma da cadeia
+// (`cadeiaIdiomaMaquina`, na mesma ordem): vale a do primeiro idioma que tem a
+// categoria. Em pt-BR, a que ainda não tem nome pt-BR vem do pt-PT (com
+// `idioma` 'pt-PT'); o PUT com ?idioma=pt-BR cria a cópia pt-BR.
+export function juntarCategoriasMaquina(listas: CategoriaMaquina[][]): CategoriaMaquina[] {
+  const porId = new Map<number, CategoriaMaquina>()
+  for (const lista of listas) {
+    for (const c of Array.isArray(lista) ? lista : []) {
+      if (c && !porId.has(c.id)) porId.set(c.id, c)
+    }
+  }
+  return [...porId.values()]
+}
+
+// As categorias de um idioma como a máquina as vê (`juntarCategoriasMaquina`),
+// um GET por idioma da cadeia.
+export async function carregarCategoriasMaquina(
+  chamar: <T>(caminho: string, opts?: Record<string, any>) => Promise<T>,
+  idioma: string,
+  recuo?: Record<string, string[]> | null,
+): Promise<CategoriaMaquina[]> {
+  const listas = await Promise.all(
+    cadeiaIdiomaMaquina(idioma, recuo).map((i) => chamar<CategoriaMaquina[]>('maquina/categorias', { query: { idioma: i } })),
+  )
+  return juntarCategoriasMaquina(listas)
+}
+
+// Todas as categorias da receita inativas (na lista do idioma, com o recuo): a
+// máquina não a mostra, mesmo publicada (o servidor IoT só lista receita em
+// categoria ativa).
+export function emCategoriaInativaMaquina(
+  r: Pick<ReceitaMaquinaResumo, 'categoria_id' | 'categorias'>,
+  categorias: Pick<CategoriaMaquina, 'id' | 'ativa'>[],
+): boolean {
+  const ids = categoriasDaReceitaMaquina(r)
+  if (!ids.length) return false
+  return ids.every((id) => categorias.find((c) => c.id === id)?.ativa === false)
+}
+
+// Em que categorias a máquina mostra a receita: `categorias` da API do app
+// (todas); de uma API sem o campo, só a principal.
+export function categoriasDaReceitaMaquina(r: Pick<ReceitaMaquinaResumo, 'categoria_id' | 'categorias'>): number[] {
+  if (Array.isArray(r.categorias) && r.categorias.length) return r.categorias
+  return r.categoria_id == null ? [] : [r.categoria_id]
+}
+
+// Vai para a máquina: publicada e ainda no fornecedor.
+export function naMaquina(r: Pick<ReceitaMaquinaResumo, 'publicada' | 'sumiu'>): boolean {
+  return !!r.publicada && !r.sumiu
 }
 
 function decodificado(p: string): string {
@@ -959,15 +1063,17 @@ export function urlArquivoMaquina(caminho: string | null | undefined): string | 
 export type FiltroReceitasMaquina = { categoria?: string; busca?: string; situacao?: '' | SituacaoReceitaMaquina }
 
 // Filtro da lista (na tela, sobre a lista do idioma): categoria (o id, como
-// texto do <select>), busca sem acento no nome, na categoria e no número, e a
-// situação.
+// texto do <select>; vale qualquer categoria em que a máquina mostra a
+// receita, como o `categoria_id=` da API do app), busca sem acento no nome, na
+// categoria e no número, e a situação.
 export function filtrarReceitasMaquina<T extends ReceitaMaquinaResumo>(lista: T[], f: FiltroReceitasMaquina): T[] {
   const q = semAcento((f.busca || '').trim())
   return lista.filter((r) => {
-    if (f.categoria && String(r.categoria_id ?? '') !== f.categoria) return false
-    if (f.situacao === 'publicadas' && !r.publicada) return false
-    if (f.situacao === 'ocultas' && r.publicada) return false
+    if (f.categoria && !categoriasDaReceitaMaquina(r).some((c) => String(c) === f.categoria)) return false
+    if (f.situacao === 'publicadas' && !naMaquina(r)) return false
+    if (f.situacao === 'ocultas' && naMaquina(r)) return false
     if (f.situacao === 'editadas' && !r.editada) return false
+    if (f.situacao === 'mudou_no_fornecedor' && !r.mudou_no_fornecedor) return false
     if (!q) return true
     return semAcento(r.nome).includes(q) || semAcento(r.categoria_nome).includes(q) || String(r.id) === q
   })
@@ -993,7 +1099,9 @@ export function opcoesDificuldadeMaquina(atual: string | null | undefined): { va
   return out
 }
 
-// O modo de cada passo e os utensílios vêm em chinês do fornecedor (mesmo em pt-PT).
+// O modo de cada passo e os utensílios vêm em chinês do fornecedor (mesmo em
+// pt-PT). O modo a API do app já traduz (este mapa só pega o que ela deixar em
+// chinês); o utensílio vem cru.
 export const MODO_PASSO_MAQUINA_LABEL: Record<string, string> = {
   描述: 'Só instrução',
   自定义: 'Personalizado',
@@ -1019,25 +1127,45 @@ function doisDigitos(n: number): string {
   return String(n).padStart(2, '0')
 }
 
+// Cada parâmetro de cozimento pelas chaves da API do app (português) e, por
+// garantia, pelas do fornecedor.
+const CHAVES_PARAMETRO = {
+  horas: ['horas', 'hours'],
+  minutos: ['minutos', 'minutes'],
+  segundos: ['segundos', 'seconds'],
+  temperatura: ['temperatura', 'temperature'],
+  velocidade: ['velocidade', 'speed'],
+} as const
+const CHAVES_PARAMETRO_CONHECIDAS: string[] = Object.values(CHAVES_PARAMETRO).flat()
+
+function parametro(p: Record<string, unknown>, qual: keyof typeof CHAVES_PARAMETRO): number {
+  for (const k of CHAVES_PARAMETRO[qual]) {
+    if (k in p) return numeroOuZero(p[k])
+  }
+  return 0
+}
+
 // Os parâmetros de cozimento de um passo, para ler: "11 min · 100 °C · velocidade 6".
-// Zeros não aparecem; campo que a tela não conhece aparece cru.
+// Zeros não aparecem; campo que a tela não conhece (o `sentido`) aparece cru.
 export function parametrosTexto(parametros: unknown): string[] {
   const lista = Array.isArray(parametros) ? parametros : parametros && typeof parametros === 'object' ? [parametros] : []
   const out: string[] = []
   for (const p of lista as any[]) {
     if (!p || typeof p !== 'object') continue
     const partes: string[] = []
-    const h = numeroOuZero(p.hours)
-    const m = numeroOuZero(p.minutes)
-    const s = numeroOuZero(p.seconds)
+    const h = parametro(p, 'horas')
+    const m = parametro(p, 'minutos')
+    const s = parametro(p, 'segundos')
     if (h || m || s) {
       if (h) partes.push(`${h} h${m || s ? ` ${doisDigitos(m)} min` : ''}${s ? ` ${doisDigitos(s)} s` : ''}`)
       else partes.push(`${m ? `${m} min` : ''}${m && s ? ' ' : ''}${s ? `${s} s` : ''}`)
     }
-    if (numeroOuZero(p.temperature)) partes.push(`${p.temperature} °C`)
-    if (numeroOuZero(p.speed)) partes.push(`velocidade ${p.speed}`)
+    const temperatura = parametro(p, 'temperatura')
+    if (temperatura) partes.push(`${temperatura} °C`)
+    const velocidade = parametro(p, 'velocidade')
+    if (velocidade) partes.push(`velocidade ${velocidade}`)
     for (const [k, v] of Object.entries(p)) {
-      if (['hours', 'minutes', 'seconds', 'temperature', 'speed'].includes(k)) continue
+      if (CHAVES_PARAMETRO_CONHECIDAS.includes(k)) continue
       if (v === null || v === undefined || v === '' || v === 0) continue
       partes.push(`${k.replace(/_/g, ' ')} ${typeof v === 'object' ? JSON.stringify(v) : v}`)
     }
@@ -1067,7 +1195,9 @@ export const SITUACAO_SINCRONIZACAO_LABEL: Record<string, string> = {
 const SITUACOES_ANDAMENTO = ['na_fila', 'pendente', 'rodando', 'executando', 'em_andamento']
 const SITUACOES_FALHA = ['falhou', 'erro', 'cancelada']
 
-export type SeloSincronizacao = 'nunca' | 'andamento' | 'ok' | 'falhou'
+// 'parcial': a cópia terminou com avisos (um idioma ficou como estava, imagens
+// que não vieram…): não é sucesso nem falha.
+export type SeloSincronizacao = 'nunca' | 'andamento' | 'ok' | 'parcial' | 'falhou'
 
 // Situação que a tela não conhece: terminou se tem `fim` (com erro = falhou).
 export function seloSincronizacao(s: Pick<SincronizacaoMaquina, 'situacao' | 'fim' | 'erro'> | null | undefined): SeloSincronizacao {
@@ -1075,6 +1205,7 @@ export function seloSincronizacao(s: Pick<SincronizacaoMaquina, 'situacao' | 'fi
   const sit = String(s.situacao || '').toLowerCase()
   if (SITUACOES_FALHA.includes(sit)) return 'falhou'
   if (SITUACOES_ANDAMENTO.includes(sit)) return 'andamento'
+  if (sit === 'parcial') return s.erro ? 'falhou' : 'parcial'
   if (!s.fim) return 'andamento'
   return s.erro ? 'falhou' : 'ok'
 }
@@ -1099,25 +1230,120 @@ function rotuloResumo(k: string): string {
   return RESUMO_SYNC_LABEL[k] ?? IDIOMA_MAQUINA_LABEL[k] ?? k.replace(/_/g, ' ')
 }
 
+function vazioResumo(v: unknown): boolean {
+  if (v === null || v === undefined || v === '') return true
+  if (Array.isArray(v)) return v.length === 0
+  return typeof v === 'object' && Object.keys(v as object).length === 0
+}
+
 function valorResumo(v: unknown): string {
   if (Array.isArray(v)) return v.every((x) => typeof x !== 'object') ? v.join(', ') : String(v.length)
   if (v && typeof v === 'object') {
     return Object.entries(v as Record<string, unknown>)
-      .map(([k, x]) => `${rotuloResumo(k)} ${x && typeof x === 'object' ? JSON.stringify(x) : String(x)}`)
+      .filter(([, x]) => !vazioResumo(x))
+      .map(([k, x]) => `${rotuloResumo(k)} ${x && typeof x === 'object' ? valorResumo(x) : String(x)}`)
       .join(', ')
   }
   if (typeof v === 'boolean') return v ? 'sim' : 'não'
   return String(v)
 }
 
-// O resumo da sincronização em linhas ("receitas: 227", "pt-PT: receitas 179, imagens 180").
+function quantos(n: number, um: string, varios: string): string {
+  return `${n} ${n === 1 ? um : varios}`
+}
+
+function numeroResumo(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null
+}
+
+// O que muda numa sincronização, por idioma (só o que não é zero).
+const CONTAS_IDIOMA_SYNC: [string, string, string][] = [
+  ['novas', 'nova', 'novas'],
+  ['atualizadas', 'atualizada', 'atualizadas'],
+  ['sumiram', 'sumiu', 'sumiram'],
+  ['fora_das_categorias', 'fora das categorias', 'fora das categorias'],
+  ['categorias_novas', 'categoria nova', 'categorias novas'],
+  ['categorias_sumiram', 'categoria sumiu', 'categorias sumiram'],
+]
+
+// Um idioma do resumo (`idiomas` da cópia): "pt-PT: 179 receitas · 2 atualizadas · 14 categorias · 8 utensílios".
+function linhaIdiomaSync(idioma: string, info: unknown): string {
+  if (!info || typeof info !== 'object' || Array.isArray(info)) return `${idioma}: ${valorResumo(info)}`
+  const i = info as Record<string, unknown>
+  const partes: string[] = []
+  const receitas = numeroResumo(i.receitas)
+  if (receitas !== null) partes.push(quantos(receitas, 'receita', 'receitas'))
+  for (const [k, um, varios] of CONTAS_IDIOMA_SYNC) {
+    const n = numeroResumo(i[k])
+    if (n) partes.push(quantos(n, um, varios))
+  }
+  const categorias = numeroResumo(i.categorias)
+  if (categorias !== null) partes.push(quantos(categorias, 'categoria', 'categorias'))
+  const utensilios = numeroResumo(i.utensilios)
+  if (utensilios !== null) partes.push(quantos(utensilios, 'utensílio', 'utensílios'))
+  if (i.lista_completa === false) partes.push('a lista completa não veio (nada marcado como sumido)')
+  return partes.length ? `${idioma}: ${partes.join(' · ')}` : `${idioma}: ${valorResumo(info)}`
+}
+
+// As imagens da cópia: "Imagens: 236 · 12 baixadas · 2 falharam".
+function linhaImagensSync(im: Record<string, unknown>): string {
+  const partes: string[] = []
+  const total = numeroResumo(im.referenciadas)
+  if (total !== null) partes.push(String(total))
+  const baixadas = numeroResumo(im.baixadas)
+  if (baixadas) partes.push(quantos(baixadas, 'baixada agora', 'baixadas agora'))
+  else if (baixadas === 0) partes.push('nenhuma nova')
+  const falharam = numeroResumo(im.falharam)
+  if (falharam) partes.push(quantos(falharam, 'falhou', 'falharam'))
+  const fora = numeroResumo(im.fora_da_lista)
+  if (fora) partes.push(`${fora} fora dos hosts do fornecedor`)
+  return partes.length ? `Imagens: ${partes.join(' · ')}` : `Imagens: ${valorResumo(im)}`
+}
+
+// Os avisos da cópia (situação 'parcial'): o que ficou como estava e por quê.
+export function avisosSincronizacao(resumo: unknown): string[] {
+  const a = resumo && typeof resumo === 'object' && !Array.isArray(resumo) ? (resumo as Record<string, unknown>).avisos : null
+  return Array.isArray(a) ? a.filter((x) => typeof x === 'string' && x).map(String) : []
+}
+
+// O resumo da sincronização em linhas. A cópia da API do app grava
+// `{idiomas: {'pt-PT': {...}}, idiomas_sem_receitas, imagens: {...}, chamadas,
+// retentativas, avisos}`: um idioma por linha, as imagens, as chamadas e cada
+// aviso. Chave que a tela não conhece sai como "rótulo: valor"; vazio não sai.
 export function linhasResumoSincronizacao(resumo: unknown): string[] {
   if (resumo == null || resumo === '') return []
   if (typeof resumo === 'string') return [resumo]
   if (typeof resumo !== 'object' || Array.isArray(resumo)) return [valorResumo(resumo)]
-  return Object.entries(resumo as Record<string, unknown>)
-    .filter(([, v]) => v !== null && v !== undefined && v !== '')
-    .map(([k, v]) => `${rotuloResumo(k)}: ${valorResumo(v)}`)
+  const r = resumo as Record<string, unknown>
+  const out: string[] = []
+  const feitas = new Set(['avisos'])
+  if (r.idiomas && typeof r.idiomas === 'object' && !Array.isArray(r.idiomas)) {
+    feitas.add('idiomas')
+    const idiomas = r.idiomas as Record<string, unknown>
+    const ordem = [...IDIOMAS_MAQUINA.filter((i) => i in idiomas), ...Object.keys(idiomas).filter((i) => !(IDIOMAS_MAQUINA as string[]).includes(i))]
+    for (const i of ordem) out.push(linhaIdiomaSync(i, idiomas[i]))
+  }
+  if (Array.isArray(r.idiomas_sem_receitas)) {
+    feitas.add('idiomas_sem_receitas')
+    if (r.idiomas_sem_receitas.length) out.push(`Sem receitas no fornecedor: ${r.idiomas_sem_receitas.join(', ')}`)
+  }
+  if (r.imagens && typeof r.imagens === 'object' && !Array.isArray(r.imagens)) {
+    feitas.add('imagens')
+    out.push(linhaImagensSync(r.imagens as Record<string, unknown>))
+  }
+  const chamadas = numeroResumo(r.chamadas)
+  if (chamadas !== null) {
+    feitas.add('chamadas')
+    feitas.add('retentativas')
+    const repetidas = numeroResumo(r.retentativas)
+    out.push(`Chamadas ao fornecedor: ${chamadas}${repetidas ? ` (${quantos(repetidas, 'repetida', 'repetidas')})` : ''}`)
+  }
+  for (const [k, v] of Object.entries(r)) {
+    if (feitas.has(k) || vazioResumo(v)) continue
+    out.push(`${rotuloResumo(k)}: ${valorResumo(v)}`)
+  }
+  for (const a of avisosSincronizacao(r)) out.push(`Aviso: ${a}`)
+  return out
 }
 
 // ─── Smart Cooking: a gaveta da receita ─────────────────────────────────────
@@ -1151,9 +1377,20 @@ export type FormReceitaMaquina = {
 }
 
 // O fornecedor mistura \r\n e espaço no fim; o <textarea> devolve só \n.
-// Comparar e mandar assim não marca como "mudado" o que ninguém tocou.
+// Comparar assim não marca como "mudado" o que ninguém tocou.
 export function textoMaquina(v: unknown): string {
   return v == null ? '' : String(v).replace(/\r\n?/g, '\n').trim()
+}
+
+// O texto que MUDOU vai como está no campo, só com o \r\n virando \n: a
+// quebra de linha e o espaço do fim que o fornecedor tinha e ninguém apagou
+// continuam (a API do app não tira espaços: eles contam na máquina).
+function textoEnviado(v: unknown): string {
+  return v == null ? '' : String(v).replace(/\r\n?/g, '\n')
+}
+
+function mudouTexto(novo: unknown, antes: unknown): boolean {
+  return textoMaquina(novo) !== textoMaquina(antes)
 }
 
 export function formReceitaMaquina(r: ReceitaMaquina): FormReceitaMaquina {
@@ -1176,31 +1413,68 @@ export function formReceitaMaquina(r: ReceitaMaquina): FormReceitaMaquina {
   }
 }
 
-// Os textos das porções, na forma do PUT (posição por posição; os parâmetros
-// de cozimento nunca vão). A quantidade da porção que veio número volta número.
-function textosDasPorcoes(form: FormPorcaoMaquina[], originais: PorcaoMaquina[]) {
-  return form.map((p, i) => {
-    const qtdOriginal = originais[i]?.quantidade
-    const q = textoMaquina(p.quantidade)
-    const quantidade = typeof qtdOriginal === 'number' && /^\d+$/.test(q) ? Number(q) : q
-    return {
-      quantidade,
-      unidade: textoMaquina(p.unidade),
-      grupos: p.grupos.map((g) => ({
-        nome: textoMaquina(g.nome),
-        ingredientes: g.ingredientes.map((x) => ({
-          nome: textoMaquina(x.nome),
-          quantidade: textoMaquina(x.quantidade),
-          unidade: textoMaquina(x.unidade),
-        })),
-      })),
-      passos: p.passos.map((s) => ({ descricao: textoMaquina(s.descricao) })),
-    }
-  })
+// Lista posicional do PUT (a API do app casa item a item e pula o que vem
+// `{}`): vai até o último item que mudou; nada mudou = null.
+function ateOUltimoMudado<T extends object>(itens: T[]): T[] | null {
+  let fim = itens.length
+  while (fim > 0 && !Object.keys(itens[fim - 1]).length) fim--
+  return fim ? itens.slice(0, fim) : null
 }
 
-// O corpo do PUT maquina/receitas/{id}: só o que mudou (nada mudou = `{}`). As
-// porções vão inteiras (só os textos) quando qualquer texto delas mudou.
+// Os textos das porções que mudaram, na forma do PUT (posição por posição; os
+// parâmetros de cozimento nunca vão). Só o campo que mudou vai: o PUT grava
+// todo texto que recebe, e mandar de novo o que ninguém tocou trocaria o texto
+// do fornecedor (o \r\n, o espaço e a quebra de linha do fim). A quantidade
+// da porção que veio número volta número.
+function porcoesMudadas(form: FormPorcaoMaquina[], antes: FormPorcaoMaquina[], originais: PorcaoMaquina[], problemas: string[]) {
+  const varias = form.length > 1
+  const porcoes = form.map((p, i) => {
+    const a = antes[i]
+    const porcao = varias ? `Porção ${i + 1}, ` : ''
+    const item: Record<string, unknown> = {}
+    if (mudouTexto(p.quantidade, a?.quantidade)) {
+      const q = textoMaquina(p.quantidade)
+      if (typeof originais[i]?.quantidade === 'number') {
+        if (/^\d+$/.test(q)) item.quantidade = Number(q)
+        else problemas.push(`${porcao}quantidade: use um número inteiro (ex.: 4).`)
+      } else {
+        item.quantidade = q
+      }
+    }
+    if (mudouTexto(p.unidade, a?.unidade)) item.unidade = textoEnviado(p.unidade)
+    const grupos = ateOUltimoMudado(p.grupos.map((g, gi) => {
+      const ag = a?.grupos[gi]
+      const grupo: Record<string, unknown> = {}
+      if (mudouTexto(g.nome, ag?.nome)) grupo.nome = textoEnviado(g.nome)
+      const ingredientes = ateOUltimoMudado(g.ingredientes.map((x, xi) => {
+        const ax = ag?.ingredientes[xi]
+        const ing: Record<string, string> = {}
+        for (const k of ['nome', 'quantidade', 'unidade'] as const) {
+          if (mudouTexto(x[k], ax?.[k])) ing[k] = textoEnviado(x[k])
+        }
+        if ('nome' in ing && !textoMaquina(x.nome) && textoMaquina(ax?.nome)) {
+          problemas.push(`${porcao}${textoMaquina(g.nome) || `grupo ${gi + 1}`}, ingrediente ${xi + 1}: o nome não pode ficar vazio.`)
+        }
+        return ing
+      }))
+      if (ingredientes) grupo.ingredientes = ingredientes
+      return grupo
+    }))
+    if (grupos) item.grupos = grupos
+    const passos = ateOUltimoMudado(p.passos.map((s, si) => {
+      const ap = a?.passos[si]
+      if (!mudouTexto(s.descricao, ap?.descricao)) return {}
+      if (!textoMaquina(s.descricao) && textoMaquina(ap?.descricao)) problemas.push(`${porcao}passo ${si + 1}: a descrição não pode ficar vazia.`)
+      return { descricao: textoEnviado(s.descricao) }
+    }))
+    if (passos) item.passos = passos
+    return item
+  })
+  return ateOUltimoMudado(porcoes)
+}
+
+// O corpo do PUT maquina/receitas/{id}: só o que mudou (nada mudou = `{}`).
+// Nas porções, só os campos que mudaram, na posição deles (`porcoesMudadas`).
 // `problemas`: o que não sai daqui (nome curto, texto que tinha conteúdo e
 // ficou vazio, quantidade da porção que não é número).
 export function corpoReceitaMaquina(r: ReceitaMaquina, f: FormReceitaMaquina): { corpo: Record<string, unknown>; problemas: string[] } {
@@ -1214,34 +1488,13 @@ export function corpoReceitaMaquina(r: ReceitaMaquina, f: FormReceitaMaquina): {
     corpo.nome = nome
   }
   for (const k of ['descricao', 'dica_do_chef'] as const) {
-    if (textoMaquina(f[k]) !== textoMaquina(antes[k])) corpo[k] = textoMaquina(f[k])
+    if (mudouTexto(f[k], antes[k])) corpo[k] = textoEnviado(f[k])
   }
   if ((f.dificuldade || '') !== (antes.dificuldade || '') && f.dificuldade) corpo.dificuldade = f.dificuldade
   if (f.categoria_id !== antes.categoria_id && f.categoria_id) corpo.categoria_id = Number(f.categoria_id)
   if (f.publicada !== antes.publicada) corpo.publicada = f.publicada
 
-  const originais = r.porcoes ?? []
-  const novas = textosDasPorcoes(f.porcoes, originais)
-  if (JSON.stringify(novas) !== JSON.stringify(textosDasPorcoes(antes.porcoes, originais))) {
-    const velhas = textosDasPorcoes(antes.porcoes, originais)
-    novas.forEach((p, i) => {
-      const v = velhas[i]
-      const porcao = novas.length > 1 ? `Porção ${i + 1}, ` : ''
-      if (typeof originais[i]?.quantidade === 'number' && typeof p.quantidade !== 'number') {
-        problemas.push(`${porcao}quantidade: use um número inteiro (ex.: 4).`)
-      }
-      p.grupos.forEach((g, gi) => {
-        g.ingredientes.forEach((x, xi) => {
-          if (!x.nome && v?.grupos[gi]?.ingredientes[xi]?.nome) {
-            problemas.push(`${porcao}${g.nome || `grupo ${gi + 1}`}, ingrediente ${xi + 1}: o nome não pode ficar vazio.`)
-          }
-        })
-      })
-      p.passos.forEach((s, si) => {
-        if (!s.descricao && v?.passos[si]?.descricao) problemas.push(`${porcao}passo ${si + 1}: a descrição não pode ficar vazia.`)
-      })
-    })
-    corpo.porcoes = novas
-  }
+  const porcoes = porcoesMudadas(f.porcoes, antes.porcoes, r.porcoes ?? [], problemas)
+  if (porcoes) corpo.porcoes = porcoes
   return { corpo, problemas }
 }

@@ -3,22 +3,29 @@
 // (id + idioma). Edita só os TEXTOS (nome, descrição, dica do chef,
 // dificuldade, categoria, publicada e, em cada porção, quantidade/unidade,
 // grupos, ingredientes e a descrição dos passos); o modo, o utensílio e os
-// parâmetros de cozimento de cada passo são do fornecedor e só se leem. O PUT
-// leva só o que mudou (as porções vão inteiras quando algum texto delas mudou).
+// parâmetros de cozimento de cada passo só se leem. O PUT leva só o que mudou
+// (nas porções, só o campo que mudou, na posição dele). A primeira edição
+// copia a receita inteira (parâmetros inclusive) e a máquina passa a receber
+// essa cópia: quando o fornecedor muda a receita depois, a gaveta avisa
+// (`mudou_no_fornecedor`) e mostra os textos de lá.
 // Na versão pt-PT, "Traduzir para pt-BR" cria a cópia editável e abre ela
 // aqui (409 = a cópia já existe: abre a que existe). A tradução, ou a receita
 // criada aqui, se apaga; a do fornecedor só se oculta (desmarcar "Publicada").
+// Enquanto salva, traduz ou apaga, as outras versões não abrem; e a resposta
+// que chega depois de a gaveta trocar de versão não cai na versão nova.
 import { Languages, Trash2 } from 'lucide-vue-next'
 import { Button } from '~/components/ui/button'
 import { useAppUranyx } from '~/composables/useAppUranyx'
 import {
-  corpoReceitaMaquina, dataHora, erroAppUranyx, formReceitaMaquina, IDIOMA_MAQUINA_LABEL, linhasDoErro,
-  MODO_PASSO_MAQUINA_LABEL, opcoesDificuldadeMaquina, ORIGEM_RECEITA_MAQUINA_LABEL, parametrosTexto,
-  receitaDoFornecedor, rotulo, urlArquivoMaquina, UTENSILIO_MAQUINA_LABEL,
+  carregarCategoriasMaquina, corpoReceitaMaquina, dataHora, erroAppUranyx, formReceitaMaquina, IDIOMA_MAQUINA_LABEL,
+  linhasDoErro, MODO_PASSO_MAQUINA_LABEL, opcoesDificuldadeMaquina, ORIGEM_RECEITA_MAQUINA_LABEL, parametrosTexto,
+  receitaDoFornecedor, rotulo, textoMaquina, urlArquivoMaquina, UTENSILIO_MAQUINA_LABEL,
   type AlvoReceitaMaquina, type CategoriaMaquina, type FormReceitaMaquina, type ReceitaMaquina,
 } from '~/lib/appUranyx'
 
-const props = defineProps<{ open: boolean; alvo: AlvoReceitaMaquina | null }>()
+// `recuo`: o recuo de idioma do servidor IoT (do resumo). Na tradução pt-BR, as
+// categorias que ainda não têm nome pt-BR vêm do pt-PT.
+const props = defineProps<{ open: boolean; alvo: AlvoReceitaMaquina | null; recuo?: Record<string, string[]> | null }>()
 const emit = defineEmits<{
   (e: 'update:open', v: boolean): void
   (e: 'salva', r: ReceitaMaquina): void
@@ -66,7 +73,7 @@ async function carregar() {
     const [r, c] = await Promise.all([
       chamar<ReceitaMaquina>(`maquina/receitas/${a.id}`, { query: { idioma: a.idioma } }),
       // Sem as categorias a receita ainda abre (a dela continua na lista).
-      chamar<CategoriaMaquina[]>('maquina/categorias', { query: { idioma: a.idioma } }).catch(() => [] as CategoriaMaquina[]),
+      carregarCategoriasMaquina(chamar, a.idioma, props.recuo).catch(() => [] as CategoriaMaquina[]),
     ])
     if (meu !== seq) return
     categorias.value = c
@@ -98,27 +105,43 @@ const podeTraduzir = computed(() => receita.value?.idioma === 'pt-PT' && !(recei
 const mudou = computed(() => (receita.value ? Object.keys(corpoReceitaMaquina(receita.value, form).corpo).length > 0 : false))
 const imagem = computed(() => urlArquivoMaquina(receita.value?.imagem))
 
+const ocupado = computed(() => salvando.value || traduzindo.value || apagando.value)
+
 const subtitulo = computed(() => {
   const r = receita.value
   if (!r) return props.alvo ? `${props.alvo.idioma} · carregando…` : ''
   const partes = [
     `${r.idioma} · ${IDIOMA_MAQUINA_LABEL[r.idioma] ?? r.idioma}`,
     rotulo(ORIGEM_RECEITA_MAQUINA_LABEL, r.origem),
-    r.publicada ? 'aparece na máquina' : 'oculta: não aparece na máquina',
+    r.sumiu
+      ? 'saiu do fornecedor: não aparece na máquina'
+      : r.publicada ? 'aparece na máquina' : 'oculta: não aparece na máquina',
   ]
   return partes.filter((p) => p && p !== '—').join(' · ')
 })
 
+// Os textos do fornecedor que diferem desta versão (quando lá mudou depois da edição).
+const textosDoFornecedor = computed(() => {
+  const r = receita.value
+  const f = r?.fornecedor
+  if (!r || !f) return []
+  return [
+    { campo: 'Nome', texto: f.nome, igual: textoMaquina(f.nome) === textoMaquina(r.nome) },
+    { campo: 'Descrição', texto: f.descricao, igual: textoMaquina(f.descricao) === textoMaquina(r.descricao) },
+    { campo: 'Dica do chef', texto: f.dica_do_chef, igual: textoMaquina(f.dica_do_chef) === textoMaquina(r.dica_do_chef) },
+  ].filter((x) => !x.igual && textoMaquina(x.texto))
+})
+
 function trocarIdioma(idioma: string) {
   const r = receita.value
-  if (!r || idioma === r.idioma) return
+  if (!r || idioma === r.idioma || ocupado.value) return
   if (mudou.value && !window.confirm('As mudanças não salvas nesta versão se perdem. Abrir a outra assim mesmo?')) return
   emit('abrir', { id: r.id, idioma })
 }
 
 async function salvar() {
   const r = receita.value
-  if (!r || salvando.value) return
+  if (!r || ocupado.value) return
   const { corpo, problemas } = corpoReceitaMaquina(r, form)
   erros.value = problemas
   if (problemas.length) return
@@ -127,15 +150,19 @@ async function salvar() {
     return
   }
   salvando.value = true
+  // A gaveta pode ter trocado de versão (ou recarregado) até a resposta chegar:
+  // aí ela não fecha nem mostra o erro na versão que está aberta agora.
+  const meu = seq
   try {
     const resp = await chamar<ReceitaMaquina>(`maquina/receitas/${r.id}`, { method: 'PUT', query: { idioma: r.idioma }, body: corpo })
     const nova: ReceitaMaquina = { ...r, ...(resp && typeof resp === 'object' ? resp : {}) }
     emit('salva', nova)
     toasts.success('Receita salva', nova.publicada ? `${nova.nome} (${nova.idioma})` : `${nova.nome} (${nova.idioma}): oculta, não aparece na máquina.`)
-    emit('update:open', false)
+    if (meu === seq) emit('update:open', false)
   } catch (e: any) {
     const er = erroAppUranyx(e, 'Não deu para salvar a receita')
-    erros.value = [er.texto, ...linhasDoErro(er)]
+    if (meu === seq) erros.value = [er.texto, ...linhasDoErro(er)]
+    else toasts.error(`Não deu para salvar ${r.nome} (${r.idioma})`, [er.texto, ...linhasDoErro(er)])
   } finally {
     salvando.value = false
   }
@@ -143,9 +170,10 @@ async function salvar() {
 
 async function traduzir() {
   const r = receita.value
-  if (!r || traduzindo.value) return
+  if (!r || ocupado.value) return
   if (mudou.value && !window.confirm('As mudanças não salvas nesta versão (pt-PT) se perdem. Traduzir assim mesmo?')) return
   traduzindo.value = true
+  const meu = seq
   try {
     const copia = await chamar<ReceitaMaquina>(`maquina/receitas/${r.id}/traduzir`, {
       method: 'POST',
@@ -158,12 +186,12 @@ async function traduzir() {
         ? 'Revise os textos para o português do Brasil, marque "Publicada" e salve: até lá a máquina segue com o pt-PT.'
         : 'Revise os textos para o português do Brasil e salve.',
     )
-    emit('abrir', { id: copia?.id ?? r.id, idioma: copia?.idioma || 'pt-BR' })
+    if (meu === seq) emit('abrir', { id: copia?.id ?? r.id, idioma: copia?.idioma || 'pt-BR' })
   } catch (e: any) {
     const er = erroAppUranyx(e, 'Não deu para traduzir')
     if (er.status === 409) {
-      toasts.info('Já existe a versão pt-BR', 'Abrindo ela para editar.')
-      emit('abrir', { id: r.id, idioma: 'pt-BR' })
+      toasts.info('Já existe a versão pt-BR', meu === seq ? 'Abrindo ela para editar.' : `${r.nome}: abra a versão pt-BR para editar.`)
+      if (meu === seq) emit('abrir', { id: r.id, idioma: 'pt-BR' })
     } else {
       toasts.error('Não deu para traduzir', [er.texto, ...linhasDoErro(er)])
     }
@@ -174,16 +202,17 @@ async function traduzir() {
 
 async function apagar() {
   const r = receita.value
-  if (!r || doFornecedor.value || apagando.value) return
+  if (!r || doFornecedor.value || ocupado.value) return
   const oQue = r.origem === 'traducao' ? `a tradução ${r.idioma} de` : `a versão ${r.idioma} de`
   const volta = r.idioma === 'pt-BR' && (r.idiomas ?? []).includes('pt-PT') ? ' A máquina volta a mostrar a versão pt-PT.' : ''
   if (!window.confirm(`Apagar ${oQue} "${r.nome}"? Não dá para desfazer.${volta}`)) return
   apagando.value = true
+  const meu = seq
   try {
     await chamar(`maquina/receitas/${r.id}`, { method: 'DELETE', query: { idioma: r.idioma } })
     emit('apagada', { id: r.id, idioma: r.idioma })
     toasts.success('Tradução apagada', `${r.nome} (${r.idioma})`)
-    emit('update:open', false)
+    if (meu === seq) emit('update:open', false)
   } catch (e: any) {
     toasts.error('Não deu para apagar', erroAppUranyx(e, 'Não deu para apagar').texto)
   } finally {
@@ -204,8 +233,10 @@ const pequeno = 'h-8 w-full rounded-md border bg-background px-2 text-sm'
     @update:open="(v) => emit('update:open', v)"
   >
     <template #cabecalho-extra>
-      <span v-if="receita?.editada" class="pill-warning" title="Texto editado aqui: a sincronização com o fornecedor não troca">editada</span>
-      <span v-if="receita && !receita.publicada" class="pill-muted">oculta</span>
+      <span v-if="receita?.editada" class="pill-warning" title="Editada aqui: a máquina recebe a cópia daqui (parâmetros de cozimento inclusive) e a sincronização com o fornecedor não troca">editada</span>
+      <span v-if="receita?.mudou_no_fornecedor" class="pill-danger">mudou no fornecedor</span>
+      <span v-if="receita?.sumiu" class="pill-danger">saiu do fornecedor</span>
+      <span v-else-if="receita && !receita.publicada" class="pill-muted">oculta</span>
     </template>
 
     <p v-if="carregando" class="py-10 text-center text-sm text-muted-foreground">Carregando a receita…</p>
@@ -219,6 +250,31 @@ const pequeno = 'h-8 w-full rounded-md border bg-background px-2 text-sm'
         <p v-for="(l, i) in erros" :key="i">{{ l }}</p>
       </div>
 
+      <div v-if="receita.mudou_no_fornecedor" class="space-y-1 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
+        <p v-if="receita.origem === 'traducao'">
+          A receita de origem ({{ receita.idioma_origem || 'pt-PT' }}) mudou no fornecedor depois desta tradução. Esta versão
+          continua com os textos e os parâmetros de cozimento (tempos, temperaturas, velocidades) de quando foi traduzida:
+          confira a de origem.
+        </p>
+        <p v-else>
+          O fornecedor mudou esta receita depois da edição feita aqui. A máquina continua recebendo a versão editada, com os
+          parâmetros de cozimento (tempos, temperaturas, velocidades) de quando ela foi editada: a sincronização não mexe nela.
+        </p>
+        <details v-if="textosDoFornecedor.length" class="text-xs">
+          <summary class="cursor-pointer">Os textos do fornecedor agora</summary>
+          <dl class="mt-1 space-y-1">
+            <div v-for="t in textosDoFornecedor" :key="t.campo">
+              <dt class="font-semibold">{{ t.campo }}</dt>
+              <dd class="whitespace-pre-line">{{ t.texto }}</dd>
+            </div>
+          </dl>
+        </details>
+      </div>
+      <div v-if="receita.sumiu" class="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+        O fornecedor tirou {{ receita.origem === 'traducao' ? 'a receita de origem' : 'esta receita' }}: a máquina não a recebe
+        mais, mesmo marcada como publicada. Se ela voltar ao fornecedor, volta à máquina.
+      </div>
+
       <section class="flex flex-wrap items-center gap-2">
         <span class="text-sm text-muted-foreground">Versões:</span>
         <button
@@ -227,13 +283,13 @@ const pequeno = 'h-8 w-full rounded-md border bg-background px-2 text-sm'
           type="button"
           :class="i === receita.idioma ? 'pill-info' : 'pill-muted'"
           class="font-mono"
-          :disabled="i === receita.idioma"
+          :disabled="i === receita.idioma || ocupado"
           :title="IDIOMA_MAQUINA_LABEL[i] ?? i"
           @click="trocarIdioma(i)"
         >
           {{ i }}
         </button>
-        <Button v-if="podeTraduzir" size="sm" variant="outline" class="ml-auto" :disabled="traduzindo" @click="traduzir">
+        <Button v-if="podeTraduzir" size="sm" variant="outline" class="ml-auto" :disabled="ocupado" @click="traduzir">
           <Languages class="mr-1 size-4" /> {{ traduzindo ? 'Traduzindo…' : 'Traduzir para pt-BR' }}
         </Button>
       </section>
@@ -316,7 +372,15 @@ const pequeno = 'h-8 w-full rounded-md border bg-background px-2 text-sm'
         <div class="space-y-3">
           <h4 class="text-sm font-semibold">Passos</h4>
           <p class="text-xs text-muted-foreground">
-            O modo, o utensílio e os parâmetros de cozimento são do fornecedor e não mudam aqui; só a descrição.
+            O modo, o utensílio e os parâmetros de cozimento não mudam aqui; só a descrição.
+            <template v-if="receita.editada">
+              Esta versão é uma cópia feita {{ receita.origem === 'traducao' ? 'na tradução' : 'na primeira edição' }}: os parâmetros
+              são os do fornecedor naquele dia, e a sincronização não os atualiza.
+            </template>
+            <template v-else-if="doFornecedor">
+              Ao salvar a primeira edição, a máquina passa a receber a cópia daqui, parâmetros inclusive; o que o fornecedor
+              mudar depois não chega nela (a aba avisa com "mudou no fornecedor").
+            </template>
           </p>
           <div v-for="(s, si) in p.passos" :key="si" class="space-y-1 rounded-md border p-2">
             <div class="flex flex-wrap items-center gap-1.5 text-xs">
@@ -324,7 +388,7 @@ const pequeno = 'h-8 w-full rounded-md border bg-background px-2 text-sm'
               <span
                 v-if="receita.porcoes[pi]?.passos[si]?.modo"
                 class="pill-muted"
-                :title="receita.porcoes[pi]?.passos[si]?.modo || ''"
+                :title="receita.porcoes[pi]?.passos[si]?.modo_fornecedor || receita.porcoes[pi]?.passos[si]?.modo || ''"
               >{{ rotulo(MODO_PASSO_MAQUINA_LABEL, receita.porcoes[pi]?.passos[si]?.modo) }}</span>
               <span
                 v-if="receita.porcoes[pi]?.passos[si]?.utensilio"
@@ -349,14 +413,14 @@ const pequeno = 'h-8 w-full rounded-md border bg-background px-2 text-sm'
         v-if="receita && !doFornecedor"
         variant="ghost"
         class="text-red-600 hover:text-red-700"
-        :disabled="apagando"
+        :disabled="ocupado"
         @click="apagar"
       >
         <Trash2 class="mr-1 size-4" /> {{ receita.origem === 'traducao' ? 'Apagar tradução' : 'Apagar esta versão' }}
       </Button>
       <span v-else-if="receita" class="text-xs text-muted-foreground">A do fornecedor não se apaga: desmarque "Publicada" para ocultar.</span>
       <Button variant="ghost" class="ml-auto" @click="emit('update:open', false)">Cancelar</Button>
-      <Button :disabled="salvando || !receita" @click="salvar">{{ salvando ? 'Salvando…' : 'Salvar' }}</Button>
+      <Button :disabled="ocupado || !receita" @click="salvar">{{ salvando ? 'Salvando…' : 'Salvar' }}</Button>
     </template>
   </AppUranyxGaveta>
 </template>

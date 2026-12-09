@@ -41,6 +41,7 @@ const emit = defineEmits<{ (e: 'update:open', v: boolean): void }>()
         <div class="flex flex-wrap items-center gap-2">
           <span v-if="seloSincronizacao(s) === 'andamento'" class="pill-info"><Loader2 class="size-3 animate-spin" /> {{ rotulo(SITUACAO_SINCRONIZACAO_LABEL, s.situacao || 'na_fila') }}</span>
           <span v-else-if="seloSincronizacao(s) === 'ok'" class="pill-success"><CheckCircle2 class="size-3" /> {{ rotulo(SITUACAO_SINCRONIZACAO_LABEL, s.situacao || 'ok') }}</span>
+          <span v-else-if="seloSincronizacao(s) === 'parcial'" class="pill-warning"><AlertTriangle class="size-3" /> {{ rotulo(SITUACAO_SINCRONIZACAO_LABEL, s.situacao || 'parcial') }}</span>
           <span v-else class="pill-danger"><AlertTriangle class="size-3" /> {{ rotulo(SITUACAO_SINCRONIZACAO_LABEL, s.situacao || 'falhou') }}</span>
           <span class="text-xs text-muted-foreground">nº {{ s.id }}</span>
           <span class="ml-auto text-xs text-muted-foreground">
@@ -48,7 +49,7 @@ const emit = defineEmits<{ (e: 'update:open', v: boolean): void }>()
           </span>
         </div>
         <ul v-if="linhasResumoSincronizacao(s.resumo).length" class="space-y-0.5 text-xs">
-          <li v-for="(l, i) in linhasResumoSincronizacao(s.resumo)" :key="i">{{ l }}</li>
+          <li v-for="(l, i) in linhasResumoSincronizacao(s.resumo)" :key="i" :class="{ 'text-amber-700 dark:text-amber-400': l.startsWith('Aviso: ') }">{{ l }}</li>
         </ul>
         <p v-if="s.erro" class="text-xs text-red-700 dark:text-red-300">{{ s.erro }}</p>
       </li>

@@ -12,9 +12,10 @@ import { ChefHat, ImageOff, ListOrdered, RefreshCw, Search } from 'lucide-vue-ne
 import { Button } from '~/components/ui/button'
 import { useAppUranyx } from '~/composables/useAppUranyx'
 import {
-  DIFICULDADE_MAQUINA_LABEL, erroAppUranyx, filtrarReceitasMaquina, IDIOMA_MAQUINA_LABEL, IDIOMA_MAQUINA_PADRAO,
-  IDIOMAS_MAQUINA, linhasDoErro, linhasResumoSincronizacao, normalizarResumoMaquina, rotulo, seloSincronizacao,
-  SITUACAO_RECEITA_MAQUINA_LABEL, TABS_APP_URANYX, urlArquivoMaquina,
+  avisosSincronizacao, carregarCategoriasMaquina, categoriasDaReceitaMaquina, DIFICULDADE_MAQUINA_LABEL,
+  emCategoriaInativaMaquina, erroAppUranyx, filtrarReceitasMaquina, IDIOMA_MAQUINA_LABEL, IDIOMA_MAQUINA_PADRAO,
+  IDIOMAS_MAQUINA, linhasDoErro, linhasResumoSincronizacao, naMaquina, normalizarResumoMaquina, rotulo,
+  seloSincronizacao, SITUACAO_RECEITA_MAQUINA_LABEL, TABS_APP_URANYX, urlArquivoMaquina,
   type AlvoReceitaMaquina, type CategoriaMaquina, type IdiomaMaquina, type ReceitaMaquina, type ReceitaMaquinaResumo,
   type ResumoMaquina, type SincronizacaoMaquina, type SituacaoReceitaMaquina,
 } from '~/lib/appUranyx'
@@ -31,6 +32,10 @@ const erroResumo = ref<string | null>(null)
 
 // ─── lista (um idioma por vez) ──────────────────────────────────────────────
 const idioma = ref<IdiomaMaquina>(IDIOMA_MAQUINA_PADRAO)
+// De que idioma são as receitas e categorias na tela (troca só quando chegam).
+const idiomaDaLista = ref<string | null>(null)
+// As categorias como a máquina as vê no idioma: em pt-BR, as que ainda não têm
+// nome pt-BR vêm do pt-PT (recuo).
 const categorias = ref<CategoriaMaquina[]>([])
 const receitas = ref<ReceitaMaquinaResumo[]>([])
 const carregando = ref(false)
@@ -90,14 +95,22 @@ async function carregarLista() {
   const qual = idioma.value
   carregando.value = true
   erro.value = null
+  // Outro idioma: a lista do anterior sai já (carregando, ou se o pedido
+  // falhar, a tela não mostra receitas de um idioma com o seletor em outro).
+  if (idiomaDaLista.value !== qual) {
+    receitas.value = []
+    categorias.value = []
+    idiomaDaLista.value = null
+  }
   try {
     const [c, r] = await Promise.all([
-      chamar<CategoriaMaquina[]>('maquina/categorias', { query: { idioma: qual } }),
+      carregarCategoriasMaquina(chamar, qual, resumo.value?.idiomas_recuo),
       chamar<ReceitaMaquinaResumo[]>('maquina/receitas', { query: { idioma: qual } }),
     ])
     if (meu !== seqLista) return
     categorias.value = c
     receitas.value = r
+    idiomaDaLista.value = qual
     // A categoria escolhida pode não existir no outro idioma.
     if (categoria.value && !c.some((x) => String(x.id) === categoria.value)) categoria.value = ''
   } catch (e: any) {
@@ -129,11 +142,24 @@ function limparFiltros() {
   situacao.value = ''
 }
 
+// "Ocultas" como a API do app conta: fora da máquina (oculta ou sumiu do fornecedor).
 const contagem = computed(() => ({
   total: receitas.value.length,
-  ocultas: receitas.value.filter((r) => !r.publicada).length,
+  ocultas: receitas.value.filter((r) => !naMaquina(r)).length,
   editadas: receitas.value.filter((r) => r.editada).length,
+  mudaram: receitas.value.filter((r) => r.mudou_no_fornecedor).length,
 }))
+
+// As outras categorias em que a máquina mostra a receita (além da principal).
+function outrasCategorias(r: ReceitaMaquinaResumo): string[] {
+  return categoriasDaReceitaMaquina(r)
+    .filter((id) => id !== r.categoria_id)
+    .map((id) => categorias.value.find((c) => c.id === id)?.nome ?? `nº ${id}`)
+}
+
+function categoriaInativa(r: ReceitaMaquinaResumo): boolean {
+  return emCategoriaInativaMaquina(r, categorias.value)
+}
 
 // Quantas receitas cada idioma tem (do resumo), para o <select>.
 function rotuloIdioma(i: string): string {
@@ -183,9 +209,14 @@ async function consultarSincronizacao() {
   if (s && seloSincronizacao(s) !== 'andamento') {
     acompanhando.value = false
     terminadas.add(String(s.id))
-    if (seloSincronizacao(s) === 'ok') {
+    const selo = seloSincronizacao(s)
+    if (selo === 'ok') {
       const linhas = linhasResumoSincronizacao(s.resumo)
       toasts.success('Sincronização com o fornecedor concluída', linhas.length ? linhas : 'As receitas da máquina estão em dia.')
+    } else if (selo === 'parcial') {
+      // Terminou, mas parte ficou como estava (um idioma, imagens…): os avisos dizem o quê.
+      const avisos = avisosSincronizacao(s.resumo)
+      toasts.warning('Sincronização terminou em parte', avisos.length ? avisos : 'Veja o histórico.')
     } else {
       toasts.error('A sincronização com o fornecedor falhou', s.erro || 'Veja o histórico.')
     }
@@ -235,9 +266,10 @@ const sincronizacaoNaTela = computed<SincronizacaoMaquina | null>(() => {
 
 async function abrirHistorico() {
   historicoAberto.value = true
+  // O erro de uma abertura anterior não fica em cima da lista viva do acompanhamento.
+  erroHistorico.value = null
   if (acompanhando.value) return
   carregandoHistorico.value = true
-  erroHistorico.value = null
   try {
     historico.value = await chamar<SincronizacaoMaquina[]>('maquina/sincronizacoes')
   } catch (e: any) {
@@ -272,12 +304,16 @@ function aoSalvar(r: ReceitaMaquina) {
       nome: r.nome ?? antes.nome,
       categoria_id: r.categoria_id ?? antes.categoria_id,
       categoria_nome: r.categoria_nome ?? categorias.value.find((c) => c.id === r.categoria_id)?.nome ?? antes.categoria_nome,
+      categorias: r.categorias ?? antes.categorias,
       dificuldade: r.dificuldade ?? antes.dificuldade,
       imagem: r.imagem ?? antes.imagem,
       publicada: r.publicada ?? antes.publicada,
       editada: r.editada ?? true,
       idiomas: r.idiomas ?? antes.idiomas,
       atualizado_em: r.atualizado_em ?? antes.atualizado_em,
+      sumiu: r.sumiu ?? antes.sumiu,
+      mudou_no_fornecedor: r.mudou_no_fornecedor ?? antes.mudou_no_fornecedor,
+      versao: r.versao ?? antes.versao,
     })
   }
   void carregarResumo()
@@ -305,7 +341,7 @@ onMounted(() => {
     <RouteTabs :tabs="TABS_APP_URANYX" legado />
     <PageHeader
       title="Smart Cooking"
-      description="As receitas que a máquina Smart Cooking (JS6008) mostra, copiadas do fornecedor. Aqui se editam os textos, se traduz para pt-BR e se escolhe o que aparece; os parâmetros de cozimento são do fornecedor."
+      description="As receitas que a máquina Smart Cooking (JS6008) mostra, copiadas do fornecedor. Aqui se editam os textos, se traduz para pt-BR e se escolhe o que aparece; os parâmetros de cozimento não se editam."
     >
       <template #actions>
         <Button size="sm" variant="ghost" :disabled="carregando" @click="carregar()">
@@ -344,7 +380,7 @@ onMounted(() => {
         </div>
         <select v-model="categoria" class="h-9 rounded-md border bg-background px-2 text-sm" aria-label="Categoria">
           <option value="">Categoria: todas</option>
-          <option v-for="c in categoriasOrdenadas" :key="c.id" :value="String(c.id)">{{ c.nome }}{{ c.ativa ? '' : ' (inativa)' }}</option>
+          <option v-for="c in categoriasOrdenadas" :key="c.id" :value="String(c.id)">{{ c.nome }}{{ c.sumiu ? ' (saiu do fornecedor)' : c.ativa ? '' : ' (inativa)' }}</option>
         </select>
         <select v-model="situacao" class="h-9 rounded-md border bg-background px-2 text-sm" aria-label="Situação">
           <option value="">Situação: todas</option>
@@ -355,6 +391,7 @@ onMounted(() => {
           {{ filtradas.length }} de {{ contagem.total }}
           <template v-if="contagem.ocultas"> · {{ contagem.ocultas }} ocultas</template>
           <template v-if="contagem.editadas"> · {{ contagem.editadas }} editadas</template>
+          <template v-if="contagem.mudaram"> · {{ contagem.mudaram }} mudaram no fornecedor</template>
         </span>
       </div>
 
@@ -379,7 +416,8 @@ onMounted(() => {
             <tr v-else-if="!filtradas.length">
               <td colspan="6" class="py-10 text-center text-muted-foreground">
                 <ChefHat class="mx-auto mb-2 size-6 opacity-50" />
-                <template v-if="temFiltro">Nada com esses filtros.</template>
+                <template v-if="erro && !receitas.length">A lista deste idioma não carregou (o erro está acima).</template>
+                <template v-else-if="temFiltro">Nada com esses filtros.</template>
                 <template v-else-if="idioma === 'pt-BR'">Nenhuma receita em pt-BR ainda. Abra uma em pt-PT e use "Traduzir para pt-BR".</template>
                 <template v-else>Nenhuma receita neste idioma. Use "Sincronizar com o fornecedor" para trazer as receitas.</template>
               </td>
@@ -402,11 +440,23 @@ onMounted(() => {
                 <div class="font-medium">{{ r.nome }}</div>
                 <div class="mt-0.5 flex flex-wrap items-center gap-1">
                   <span class="text-xs text-muted-foreground">nº {{ r.id }}</span>
-                  <span v-if="r.editada" class="pill-warning whitespace-nowrap" title="Texto editado aqui: a sincronização com o fornecedor não troca">editada</span>
+                  <span v-if="r.editada" class="pill-warning whitespace-nowrap" title="Editada aqui: a máquina recebe a cópia daqui (parâmetros de cozimento inclusive) e a sincronização com o fornecedor não troca">editada</span>
+                  <span
+                    v-if="r.mudou_no_fornecedor"
+                    class="pill-danger whitespace-nowrap"
+                    title="O fornecedor mudou a receita depois da edição (ou da tradução) feita aqui: a máquina continua com a cópia daqui, com os tempos e temperaturas de antes. Abra para conferir."
+                  >mudou no fornecedor</span>
                   <span v-if="!r.publicada" class="pill-muted whitespace-nowrap" title="Não aparece na máquina">oculta</span>
                 </div>
               </td>
-              <td class="text-muted-foreground">{{ r.categoria_nome || '—' }}</td>
+              <td class="text-muted-foreground">
+                {{ r.categoria_nome || '—' }}
+                <span
+                  v-if="outrasCategorias(r).length"
+                  class="pill-muted whitespace-nowrap"
+                  :title="`A máquina também mostra esta receita em: ${outrasCategorias(r).join(', ')}`"
+                >+{{ outrasCategorias(r).length }}</span>
+              </td>
               <td class="whitespace-nowrap">{{ rotulo(DIFICULDADE_MAQUINA_LABEL, r.dificuldade) }}</td>
               <td>
                 <div class="flex flex-wrap gap-1">
@@ -424,8 +474,10 @@ onMounted(() => {
                 </div>
               </td>
               <td>
-                <span v-if="r.publicada" class="pill-success">publicada</span>
-                <span v-else class="pill-muted">oculta</span>
+                <span v-if="r.sumiu" class="pill-danger whitespace-nowrap" title="O fornecedor tirou esta receita: a máquina não a recebe mais, mesmo publicada">saiu do fornecedor</span>
+                <span v-else-if="!r.publicada" class="pill-muted">oculta</span>
+                <span v-else-if="categoriaInativa(r)" class="pill-warning whitespace-nowrap" title="Publicada, mas todas as categorias dela estão inativas: a máquina não a mostra">categoria inativa</span>
+                <span v-else class="pill-success">publicada</span>
               </td>
             </tr>
           </tbody>
@@ -436,12 +488,13 @@ onMounted(() => {
     <AppUranyxMaquinaReceitaGaveta
       v-model:open="gavetaAberta"
       :alvo="alvo"
+      :recuo="resumo?.idiomas_recuo"
       @salva="aoSalvar"
       @apagada="aoMudarVersoes"
       @traduzida="aoMudarVersoes"
       @abrir="aoAbrir"
     />
-    <AppUranyxMaquinaCategorias v-model:open="categoriasAbertas" :idioma="idioma" @mudou="carregarLista" />
+    <AppUranyxMaquinaCategorias v-model:open="categoriasAbertas" :idioma="idioma" :recuo="resumo?.idiomas_recuo" @mudou="carregarLista" />
     <AppUranyxMaquinaSincronizacoes
       v-model:open="historicoAberto"
       :lista="historico"

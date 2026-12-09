@@ -3,14 +3,17 @@
 // idioma (GET maquina/categorias?idioma=). Muda o nome, a ordem e se está
 // ativa (PUT maquina/categorias/{id}?idioma=, só o que mudou). A
 // sincronização com o fornecedor não desfaz o que foi editado aqui.
+// O pt-BR não vem do fornecedor: a lista mostra as categorias como a máquina
+// em pt-BR as vê (as que não têm nome pt-BR vêm do pt-PT, pelo recuo) e o PUT
+// com ?idioma=pt-BR cria a cópia pt-BR (a API do app copia do pt-PT).
 import { Button } from '~/components/ui/button'
 import { useAppUranyx } from '~/composables/useAppUranyx'
 import {
-  diferencas, erroAppUranyx, IDIOMA_MAQUINA_LABEL, IDIOMAS_MAQUINA, inteiroOuNull, linhasDoErro,
-  type CategoriaMaquina,
+  carregarCategoriasMaquina, diferencas, erroAppUranyx, IDIOMA_MAQUINA_LABEL, IDIOMAS_MAQUINA, inteiroOuNull,
+  linhasDoErro, type CategoriaMaquina,
 } from '~/lib/appUranyx'
 
-const props = defineProps<{ open: boolean; idioma: string }>()
+const props = defineProps<{ open: boolean; idioma: string; recuo?: Record<string, string[]> | null }>()
 const emit = defineEmits<{ (e: 'update:open', v: boolean): void; (e: 'mudou'): void }>()
 
 const { chamar } = useAppUranyx()
@@ -19,6 +22,8 @@ const toasts = useToasts()
 type Linha = { nome: string; ordem: string | number; ativa: boolean }
 
 const idiomaAtual = ref(props.idioma)
+// De que idioma é a lista na tela (troca só quando ela chega): o PUT vai nele.
+const idiomaDaLista = ref<string | null>(null)
 const lista = ref<CategoriaMaquina[]>([])
 const forms = reactive<Record<string, Linha>>({})
 const erros = reactive<Record<string, string[]>>({})
@@ -31,17 +36,30 @@ function preencher(c: CategoriaMaquina) {
   erros[String(c.id)] = []
 }
 
+function limpar() {
+  lista.value = []
+  for (const k of Object.keys(forms)) delete forms[k]
+  for (const k of Object.keys(erros)) delete erros[k]
+}
+
 let seq = 0
 async function carregar() {
   const meu = ++seq
+  const qual = idiomaAtual.value
   carregando.value = true
   erro.value = null
+  // Outro idioma: a lista do anterior sai já (não fica editável com o seletor no novo).
+  if (idiomaDaLista.value !== qual) {
+    limpar()
+    idiomaDaLista.value = null
+  }
   try {
-    const r = await chamar<CategoriaMaquina[]>('maquina/categorias', { query: { idioma: idiomaAtual.value } })
+    const r = await carregarCategoriasMaquina(chamar, qual, props.recuo)
     if (meu !== seq) return
+    limpar()
     lista.value = [...r].sort((a, b) => a.ordem - b.ordem || a.nome.localeCompare(b.nome, 'pt-BR'))
-    for (const k of Object.keys(forms)) delete forms[k]
     for (const c of lista.value) preencher(c)
+    idiomaDaLista.value = qual
   } catch (e: any) {
     if (meu !== seq) return
     erro.value = erroAppUranyx(e, 'Não deu para carregar as categorias').texto
@@ -81,27 +99,39 @@ function mudou(c: CategoriaMaquina): boolean {
   return Object.keys(corpoDe(c).corpo).length > 0
 }
 
+// A categoria veio do idioma de recuo (em pt-BR, a que ainda não tem nome pt-BR).
+function doRecuo(c: CategoriaMaquina): boolean {
+  return !!idiomaDaLista.value && !!c.idioma && c.idioma !== idiomaDaLista.value
+}
+
 async function salvar(c: CategoriaMaquina) {
-  if (salvando.value !== null) return
+  const idioma = idiomaDaLista.value
+  if (salvando.value !== null || !idioma) return
   const { corpo, problemas } = corpoDe(c)
   erros[String(c.id)] = problemas
   if (problemas.length || !Object.keys(corpo).length) return
   salvando.value = c.id
   try {
+    // No idioma da LISTA (não no da categoria): a que veio do pt-PT na lista
+    // pt-BR ganha a cópia pt-BR, e o pt-PT fica como está.
     const nova = await chamar<CategoriaMaquina>(`maquina/categorias/${c.id}`, {
       method: 'PUT',
-      query: { idioma: c.idioma || idiomaAtual.value },
+      query: { idioma },
       body: corpo,
     })
-    const atual: CategoriaMaquina = { ...c, ...(nova && typeof nova === 'object' ? nova : {}) }
-    const i = lista.value.findIndex((x) => x.id === c.id)
-    if (i >= 0) lista.value.splice(i, 1, atual)
-    preencher(atual)
-    toasts.success('Categoria salva', atual.nome)
+    const atual: CategoriaMaquina = { ...c, idioma, ...(nova && typeof nova === 'object' ? nova : {}) }
+    // A lista trocou de idioma enquanto salvava: o salvo não entra na outra.
+    if (idiomaDaLista.value === idioma) {
+      const i = lista.value.findIndex((x) => x.id === c.id)
+      if (i >= 0) lista.value.splice(i, 1, atual)
+      preencher(atual)
+    }
+    toasts.success('Categoria salva', `${atual.nome} (${idioma})`)
     emit('mudou')
   } catch (e: any) {
     const er = erroAppUranyx(e, 'Não deu para salvar a categoria')
-    erros[String(c.id)] = [er.texto, ...linhasDoErro(er)]
+    if (idiomaDaLista.value === idioma) erros[String(c.id)] = [er.texto, ...linhasDoErro(er)]
+    else toasts.error(`Não deu para salvar a categoria ${c.nome} (${idioma})`, [er.texto, ...linhasDoErro(er)])
   } finally {
     salvando.value = null
   }
@@ -114,7 +144,7 @@ const pequeno = 'h-8 w-full rounded-md border bg-background px-2 text-sm'
   <AppUranyxGaveta
     :open="open"
     titulo="Categorias das receitas da máquina"
-    subtitulo="Nome, ordem e se aparece na máquina, por idioma. A sincronização com o fornecedor não desfaz o que mudar aqui."
+    subtitulo="Nome, ordem e se aparece na máquina, por idioma. A sincronização com o fornecedor não desfaz o que mudar aqui. Em pt-BR, a categoria sem nome pt-BR mostra o do pt-PT; salvar cria o pt-BR."
     largura="md"
     @update:open="(v) => emit('update:open', v)"
   >
@@ -140,9 +170,15 @@ const pequeno = 'h-8 w-full rounded-md border bg-background px-2 text-sm'
             <input v-model="forms[String(c.id)].ativa" type="checkbox" class="size-4" /> ativa
           </label>
         </div>
-        <div class="flex items-center gap-2">
-          <span class="text-xs text-muted-foreground">nº {{ c.id }}</span>
-          <span v-if="c.editada" class="pill-warning">editada</span>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs text-muted-foreground">nº {{ c.id }}<template v-if="typeof c.receitas === 'number' && !doRecuo(c)"> · {{ c.receitas }} {{ c.receitas === 1 ? 'receita' : 'receitas' }}</template></span>
+          <span
+            v-if="doRecuo(c)"
+            class="pill-muted"
+            :title="`Sem nome em ${idiomaDaLista}: a máquina mostra o do ${c.idioma}. Salvar cria o ${idiomaDaLista}.`"
+          >do {{ c.idioma }}</span>
+          <span v-else-if="c.editada" class="pill-warning">editada</span>
+          <span v-if="c.sumiu" class="pill-danger" title="Saiu da lista do fornecedor: a máquina não a mostra mais">saiu do fornecedor</span>
           <Button size="sm" variant="outline" class="ml-auto h-7" :disabled="salvando !== null || !mudou(c)" @click="salvar(c)">
             {{ salvando === c.id ? 'Salvando…' : 'Salvar' }}
           </Button>
