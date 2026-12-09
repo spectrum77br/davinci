@@ -31,6 +31,7 @@ from app.erp_local import (
     ml_shipping,
     native_ingest,
     stock_check,
+    stock_consult,
     stock_families,
     store_objects,
     store_sales,
@@ -1163,6 +1164,16 @@ def _page(db, chosen, offset, limit, outside=frozenset()):
     return out
 
 
+def com_estoque(item, catalogo):
+    """Projeta em uma cópia do item: a linha compartilhada com os filtros continua imutável."""
+    p = catalogo.get(item["sku"])
+    return {
+        **item,
+        "nome": p["nome"] if p else item["nome"],
+        "estoque": p["disponivel"] if p else None,
+    }
+
+
 def lista(db, body=None):
     """POST /api/erp-local/store-sales/lista: the page, the total and the options of the menus."""
     f = filters(body)
@@ -1176,8 +1187,12 @@ def lista(db, body=None):
         raise _fail("página")
     built = rows(db)
     chosen, outside = _chosen(built["rows"], f)
+    items = _page(db, chosen, offset, limit, outside)
+    catalogo = stock_consult.dos_pedidos(db, items)
+    for row in items:
+        row["itens"] = [com_estoque(i, catalogo) for i in row["itens"]]
     return {
-        "items": _page(db, chosen, offset, limit, outside),
+        "items": items,
         "total": len(chosen),
         # Sales shown only because their whole number was searched (the screen says so).
         "fora_do_filtro": len(outside),

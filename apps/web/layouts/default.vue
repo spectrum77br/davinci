@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 const route = useRoute()
+const auth = useAuthStore()
+// Os iframes guardam dados carregados. Uma troca de usuário ou nível de acesso descarta os quadros.
+const erpSessionKey = computed(() => [
+  auth.user?.id, auth.user?.erp, auth.user?.erp_produtos, auth.user?.erp_movimentacao, auth.user?.erp_pedidos_estoque,
+  ...(auth.user?.stock_tags ?? []),
+].join('|'))
 // A página em "tela cheia" (useTelaCheia): sem menu, sem barra do topo, sem respiro.
 const telaCheia = useTelaCheia()
 // Tema do menu (M-236, 02/12/2026): no Noite, `dark` só na raiz do menu lateral e da barra de
@@ -99,7 +105,7 @@ onBeforeUnmount(() => {
       <AppAjudaPainel v-if="!telaCheia" />
       <main class="app-main flex-1 min-w-0" :class="telaCheia ? 'app-main--tela-cheia' : 'px-3 py-4 sm:px-4 lg:px-6 lg:py-6'">
         <slot />
-        <ClientOnly><ErpTelas /></ClientOnly>
+        <ClientOnly><ErpTelas :key="erpSessionKey" /></ClientOnly>
       </main>
     </div>
   </div>

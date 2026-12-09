@@ -50,16 +50,20 @@ function middleware(rel, auth) {
   assert.equal(erp(OPERADOR_PI, '/erp-produtos'), undefined, 'só Movimentação: o Estoque abre')
   assert.equal(erp(SUPERVISOR, '/erp-produtos'), undefined)
   assert.equal(erp(SO_PRODUTOS, '/erp-produtos'), undefined, 'só a Produtos de consulta: o Estoque abre')
-  assert.deepEqual(erp(SO_PRODUTOS, '/erp-pedidos'), { para: '/403' })
-  assert.deepEqual(erp(OPERADOR_PI, '/erp-pedidos'), { para: '/403' }, 'só Movimentação: o Pedidos não')
+  assert.equal(erp(SO_PRODUTOS, '/erp-pedidos'), undefined, 'o Controle já autorizado abre sob Pedidos')
+  assert.equal(erp(OPERADOR_PI, '/erp-pedidos'), undefined)
+  assert.deepEqual(erp(SO_ESTOQUE, '/erp-pedidos'), { para:'/403' }, 'só Produtos não concede operações de Pedidos')
+  const comPedidos = { ...OPERADOR_SEM, erp_pedidos_estoque: true }
+  assert.equal(erp(comPedidos, '/erp-pedidos'), undefined)
+  assert.deepEqual(erp(comPedidos, '/erp-produtos'), { para: '/403' })
   for (const u of [ADMIN_FORA, OPERADOR_SEM]) {
     assert.deepEqual(erp(u, '/erp-produtos'), { para: '/403' })
-    assert.deepEqual(erp(u, '/erp-pedidos'), { para: '/403' })
+    assert.equal(erp(u, '/erp-pedidos'), undefined, 'operações do Controle já autorizadas')
   }
   assert.deepEqual(erp(null, '/erp-produtos'), { para: '/login' })
   // A página do Estoque deixa o middleware erp decidir (sem o 'admin'); a do Pedidos continua com os dois.
   assert.match(ler('../pages/erp-produtos.vue'), /definePageMeta\(\{ middleware: \['erp'\] \}\)/)
-  assert.match(ler('../pages/erp-pedidos.vue'), /definePageMeta\(\{ middleware: \['admin', 'erp'\] \}\)/)
+  assert.match(ler('../pages/erp-pedidos.vue'), /definePageMeta\(\{ middleware: \['erp'\] \}\)/)
   // A ajuda: quem não tem `erp` (só a Movimentação) vê sempre a da Movimentação (nada de custo, Incluir, cadastro).
   assert.match(ler('../pages/erp-produtos.vue'), /useAjuda\(\(\) => \(auth\.user\?\.erp !== true \? \(auth\.user\?\.erp_produtos === true && telaProdutos\.value !== 'movimentacao' \? AJUDA_CONSULTA : AJUDA_MOVIMENTACAO\) : /)
   // A moldura: só o Estoque nesse nível, e ele não abre cadastro, pedido nem fotos (M-304 item 8).
@@ -99,28 +103,37 @@ function montarMenu(user, { host, servidor } = {}) {
 }
 const rotas = (u, o) => montarMenu(u, o).visibleSections.value.flatMap((s) => s.items.map((i) => i.to))
 function menu() {
-  assert.deepEqual(rotas(OPERADOR_PI), ['/controle-estoque', '/erp-produtos', '/nf-cadastros'], 'o operador ganha só o item Estoque')
+  assert.deepEqual(rotas(OPERADOR_PI), ['/erp-pedidos', '/erp-produtos', '/nf-cadastros'], 'o operador ganha só o item Estoque')
   assert.deepEqual(rotas(SO_ESTOQUE), ['/erp-produtos'], 'sem o Controle de Estoque, só o Estoque')
-  assert.deepEqual(montarMenu(OPERADOR_PI).visibleSections.value[0].items.map((i) => i.label), ['Controle de Estoque', 'Estoque', 'Faturador'])
-  assert.deepEqual(rotas(OPERADOR_SEM), ['/controle-estoque', '/nf-cadastros'], 'sem erp_movimentacao: como hoje')
-  assert.deepEqual(rotas(SO_PRODUTOS), ['/controle-estoque', '/erp-produtos', '/nf-cadastros'], 'a permissão nova não abre o menu inteiro')
-  assert.deepEqual(rotas(OPERADOR_PI, { host: 'gestaoestoque.com' }), ['/controle-estoque', '/nf-cadastros'], 'gestaoestoque.com: sem o item')
-  assert.deepEqual(rotas(OPERADOR_PI, { host: 'www.gestaoestoque.com' }), ['/controle-estoque', '/nf-cadastros'])
+  assert.deepEqual(montarMenu(OPERADOR_PI).visibleSections.value[0].items.map((i) => i.label), ['Pedidos', 'Estoque', 'Faturador'])
+  assert.deepEqual(rotas(OPERADOR_SEM), ['/erp-pedidos', '/nf-cadastros'], 'sem erp_movimentacao: como hoje')
+  assert.deepEqual(rotas(SO_PRODUTOS), ['/erp-pedidos', '/erp-produtos', '/nf-cadastros'], 'a permissão nova não abre o menu inteiro')
+  assert.deepEqual(rotas(OPERADOR_PI, { host: 'gestaoestoque.com' }), ['/erp-pedidos', '/nf-cadastros'], 'gestaoestoque.com: sem o item')
+  assert.deepEqual(rotas(OPERADOR_PI, { host: 'www.gestaoestoque.com' }), ['/erp-pedidos', '/nf-cadastros'])
   // SSR: o servidor desenha o mesmo menu que o navegador (sem window; o host da requisição).
   assert.equal(typeof globalThis.window, 'undefined')
-  assert.deepEqual(rotas(OPERADOR_PI, { servidor: 'gestaoestoque.com' }), ['/controle-estoque', '/nf-cadastros'], 'SSR no gestaoestoque.com: sem o item')
-  assert.deepEqual(rotas(OPERADOR_PI, { servidor: 'app.hadken.com' }), ['/controle-estoque', '/erp-produtos', '/nf-cadastros'], 'SSR no app: com o item')
+  assert.deepEqual(rotas(OPERADOR_PI, { servidor: 'gestaoestoque.com' }), ['/erp-pedidos', '/nf-cadastros'], 'SSR no gestaoestoque.com: sem o item')
+  assert.deepEqual(rotas(OPERADOR_PI, { servidor: 'app.hadken.com' }), ['/erp-pedidos', '/erp-produtos', '/nf-cadastros'], 'SSR no app: com o item')
   // O useRequestURL vale mesmo com um window de outro host (o do Nuxt manda).
-  assert.deepEqual(rotas(OPERADOR_PI, { servidor: 'gestaoestoque.com', host: 'app.hadken.com' }), ['/controle-estoque', '/nf-cadastros'])
-  // Quem tem outras permissões (o menu inteiro) também vê o Estoque, mas não o Pedidos.
+  assert.deepEqual(rotas(OPERADOR_PI, { servidor: 'gestaoestoque.com', host: 'app.hadken.com' }), ['/erp-pedidos', '/nf-cadastros'])
+  // O perfil com outros módulos conserva o Estoque e a operação de Pedidos.
+  assert.ok(rotas({ ...OPERADOR_PI, erp_pedidos_estoque: true })[0] === '/erp-pedidos')
+  assert.ok(rotas({ ...OPERADOR_PI, erp_pedidos_estoque: true }, { host: 'gestaoestoque.com' })[0] === '/erp-pedidos')
   const sup = rotas(SUPERVISOR)
-  assert.ok(sup.includes('/erp-produtos') && !sup.includes('/erp-pedidos'), JSON.stringify(sup))
+  assert.ok(sup.includes('/erp-produtos') && sup.includes('/erp-pedidos'), JSON.stringify(sup))
   assert.ok(!rotas(SUPERVISOR, { host: 'gestaoestoque.com' }).includes('/erp-produtos'))
-  // O completo, como hoje: Estoque e Pedidos; o administrador fora da lista, nenhum dos dois.
+  // O administrador sem ERP chega à operação de Pedidos. O portal de estoque não monta o ERP.
+  assert.ok(!rotas(P({permissions:{}})).includes('/erp-pedidos'))
+  assert.deepEqual(rotas(P({stock_tags:['sp'], permissions:{}})), [])
+  assert.ok(!rotas(ADMIN_LIBERADO, {servidor:'gestaoestoque.com'}).includes('/erp-produtos'))
+  for (const usuario of [ADMIN_LIBERADO, ADMIN_FORA, SUPERVISOR, OPERADOR_PI]) {
+    assert.equal(rotas(usuario).filter(p => p === '/erp-pedidos').length,1)
+    assert.ok(!rotas(usuario).includes('/controle-estoque'))
+  }
   const adm = rotas(ADMIN_LIBERADO)
   assert.ok(adm.includes('/erp-produtos') && adm.includes('/erp-pedidos'))
   const fora = rotas(ADMIN_FORA)
-  assert.ok(!fora.includes('/erp-produtos') && !fora.includes('/erp-pedidos'))
+  assert.ok(!fora.includes('/erp-produtos') && fora.includes('/erp-pedidos'))
 }
 
 // ═══════════════════════════════════════════════ middleware/auth.global.ts (o operador de estoque)
@@ -137,14 +150,14 @@ function menu() {
   ]).then(([estoque, pedidos, tarefas, semNivel, controle, produtos, produtosFora, soEstoque, semNada]) => {
     const casa = { para: '/erp-produtos' }
     assert.deepEqual(soEstoque, [undefined, casa, casa, undefined], 'sem o Controle de Estoque: vai ao Estoque, e o /403 não volta em círculo')
-    assert.deepEqual(semNada, [{ para: '/controle-estoque' }, undefined], 'sem nada: para no /403')
+    assert.deepEqual(semNada, [{ para: '/403' }, undefined], 'sem nada: para no /403')
     assert.equal(produtos, undefined, 'com a Produtos de consulta também')
-    assert.deepEqual(produtosFora, { para: '/controle-estoque' }, 'e continua preso às telas de estoque')
+    assert.deepEqual(produtosFora, { para: '/erp-pedidos' }, 'e continua preso às telas de estoque')
     assert.equal(estoque, undefined, 'o operador com a Movimentação abre o Estoque')
-    assert.deepEqual(pedidos, { para: '/controle-estoque' }, 'e nenhuma outra página')
-    assert.deepEqual(tarefas, { para: '/controle-estoque' })
-    assert.deepEqual(semNivel, { para: '/controle-estoque' }, 'sem erp_movimentacao, como hoje')
-    assert.equal(controle, undefined)
+    assert.equal(pedidos, undefined, 'abre as operações autorizadas')
+    assert.deepEqual(tarefas, { para: '/erp-pedidos' })
+    assert.deepEqual(semNivel, { para: '/erp-pedidos' }, 'sem erp_movimentacao, como hoje')
+    assert.deepEqual(controle, { para: { path:'/erp-pedidos', query:{ aba:'operacao', subaba:'estoque' } } })
   }).then(menu).then(() => console.log('ok erp-movimentacao-tag')).catch((e) => { console.error(e); process.exit(1) })
 }
 

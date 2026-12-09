@@ -113,6 +113,7 @@ async function layout() {
     const telaCheia = Vue.ref(false)
     const comp = avaliar(script, {
       useRoute: () => Vue.reactive({ path: '/erp-pedidos', fullPath: '/erp-pedidos' }),
+      useAuthStore: () => ({ user: { id: 'usuario-do-teste', erp: true } }),
       useTelaCheia: () => telaCheia,
       useTema: () => ({ noite: Vue.ref(noite) }),
     }, (n) => (n === 'vue' ? Vue : require(n))).default

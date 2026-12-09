@@ -126,7 +126,7 @@ const CAN = requerer('~/composables/useCan')
   assert.deepEqual(nav.allowedTabs(nav.TABS_USUARIOS, VENDAS), [])
   assert.ok(!nav.TABS_CADASTROS_GRUPO.some((t) => t.label.startsWith('Usuários') || t.to.includes('usuarios')), 'fora das sub-abas do grupo Cadastros')
   // Configurações: sem Usuários nem Permissões; Tarefas é aba direta (só na barra do administrador).
-  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CONFIGURACOES, ADMIN)), ['Configurações', 'Tarefas', 'Faturas'])
+  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CONFIGURACOES, ADMIN)), ['Configurações', 'Tarefas'])
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CONFIGURACOES, VENDAS)), ['Configurações'])
   assert.ok(nav.TABS_CONFIGURACOES.every((t) => !t.abas), 'Configurações sem fileira de dentro')
 }

@@ -124,7 +124,7 @@ def periodo(de: str | None, ate: str | None) -> tuple[date, date] | None:
     return dias[0], dias[1]
 
 
-async def ler_erp(rota: str, params: dict[str, str]) -> dict:
+async def ler_erp(rota: str, params: dict[str, str | list[str]]) -> dict:
     """GET numa rota só de leitura do ERP, pela rede interna. Como services/produto_cadastros.py:
     o ERP confia em X-ERP-Actor/X-ERP-Role só porque o Caddy os apaga do navegador; aqui a API
     se apresenta como uma pessoa comum (papel "user"), que só lê."""

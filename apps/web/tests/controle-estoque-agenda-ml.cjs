@@ -52,6 +52,7 @@ async function page(role = 'admin') {
   const component = evaluate(script.content, {
     definePageMeta: (value) => { meta = value },
     useAuthStore: () => auth,
+    useRoute: () => ({ query: {} }),
     useApi: () => {
       instance = Vue.getCurrentInstance()
       return { api: async (url, options) => {

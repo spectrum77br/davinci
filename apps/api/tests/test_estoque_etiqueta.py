@@ -447,15 +447,15 @@ async def test_flag_compartilhado_ignora_a_cerca_de_tag(
 
 
 @pytest.mark.asyncio
-async def test_serve_etiqueta_inteira_mesmo_pro_operador_cercado(
+async def test_nega_etiqueta_inteira_ao_operador_com_apenas_uma_tag(
     client: AsyncClient, user_sa: User,
     auth_as: Callable[[User | None], None], pedido_dividido: None,
 ):
-    """A etiqueta do pedido dividido sai INTEIRA (sem recorte por armazém)."""
+    """Só um operador que cobre o pacote inteiro pode baixar sua etiqueta."""
     auth_as(user_sa)
     r = await client.get("/api/estoque/pedidos/940001/etiqueta")
-    assert r.status_code == 200, r.text
-    assert _paginas_texto(r.content) == ["ETIQUETA DIVIDIDA"]
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["pedidos"] == ["940001"]
 
 
 @pytest.mark.asyncio
@@ -621,12 +621,12 @@ async def test_pedido_fake_mantem_a_declaracao_do_marketplace(
 
 
 @pytest.mark.asyncio
-async def test_operador_cercado_imprime_declaracao_com_todos_os_itens(
+async def test_operador_com_as_duas_tags_imprime_declaracao_com_todos_os_itens(
     client: AsyncClient, db: AsyncSession, user_sa: User,
     auth_as: Callable[[User | None], None],
 ):
-    """A cerca de tag só filtra a LISTA: a declaração que vai na caixa leva
-    os itens dos dois armazéns."""
+    """O operador autorizado nos dois armazéns imprime a declaração integral."""
+    user_sa.stock_tags = ["sa", "ci"]
     d = date(2026, 6, 3)
     for i, (sku, desc) in enumerate((
         ("a055.sa", "Cadeado TSA - Preto"),

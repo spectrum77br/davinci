@@ -12,7 +12,7 @@ here. Only reads: nothing changes.
 import io
 from decimal import Decimal, InvalidOperation
 
-from app.erp_local import store_sales_filtros
+from app.erp_local import stock_consult, store_sales_filtros
 from app.erp_local.core import ERPError
 
 COLUMNS = {
@@ -27,6 +27,8 @@ COLUMNS = {
     "produtos": ("Produtos", 48),
     "sku": ("Código", 26),
     "qtd": ("Quantidade", 12),
+    "estoque": ("Estoque", 12),
+    "categoria_venda": ("Categoria de venda", 20),
     "produtos_categoria": ("Produtos categoria", 20),
     "produtos_condicoes": ("Produtos condições", 20),
     "centro_custo": ("Centro de custo", 20),
@@ -121,14 +123,24 @@ def _quantity(items):
     return _lines([i["quantidade"] for i in items])
 
 
+def _stock_cell(items):
+    if len(items) == 1 and items[0]["estoque"] is not None:
+        return Decimal(items[0]["estoque"])
+    return _lines(
+        [i["estoque"].replace(".", ",") if i["estoque"] is not None else EMPTY for i in items]
+    )
+
+
 def _lines(values):
     shown = [v or EMPTY for v in values]
     return "\n".join(shown) if shown else EMPTY
 
 
-def _cells(row, keys, situations, por_sku, chamados):
+def _cells(row, keys, situations, por_sku, chamados, catalogo):
     items = row["itens"]
-    cost, terms = por_sku
+    cost, terms, sale_categories = por_sku
+    if catalogo is not None:
+        items = [store_sales_filtros.com_estoque(i, catalogo) for i in items]
 
     def per_item(text_of):
         return _lines([text_of(i) for i in items])
@@ -151,6 +163,10 @@ def _cells(row, keys, situations, por_sku, chamados):
         "produtos": lambda: per_item(lambda i: _times(i["quantidade"]) + (i["nome"] or i["sku"])),
         "sku": lambda: per_item(lambda i: _times(i["quantidade"]) + i["sku"] if i["sku"] else ""),
         "qtd": lambda: _quantity(items),
+        "estoque": lambda: _stock_cell(items),
+        "categoria_venda": lambda: per_item(
+            lambda i: sale_categories.get(store_sales_filtros.fold(i["sku"]), "")
+        ),
         "produtos_categoria": lambda: per_item(lambda i: i["categoria"]),
         "produtos_condicoes": lambda: per_item(
             lambda i: terms.get(store_sales_filtros.fold(i["sku"]), "")
@@ -190,6 +206,7 @@ def workbook(db, body):
     maps = (
         _texts(por_sku.get("centro_custo"), "centro de custo", MAX_SKUS),
         _texts(por_sku.get("condicoes"), "condições", MAX_SKUS),
+        _texts(por_sku.get("categoria_venda"), "categoria de venda", MAX_SKUS),
     )
     chamados = _texts(body.get("chamados"), "chamados", MAX_MARKED * 2)
     wanted = store_sales_filtros.filters(body)
@@ -200,6 +217,11 @@ def workbook(db, body):
         chosen = [r for r in built["rows"] if (r["channel"], r["store_id"], r["number"]) in picked]
     # 08/12/2026: the rows come in the order of the screen (the header clicked there).
     chosen = store_sales_filtros.ordered(chosen, wanted["ordem"])
+    catalogo = (
+        stock_consult.dos_pedidos(db, chosen)
+        if {"produtos", "estoque"}.intersection(keys)
+        else None
+    )
     situations = built["situations"]
     book = Workbook(write_only=True)
     sheet = book.create_sheet("Pedidos de venda")
@@ -215,7 +237,7 @@ def workbook(db, body):
     sheet.append(header)
     total_at = keys.index("total") if "total" in keys else None
     for row in chosen:
-        values = _cells(row, keys, situations, maps, chamados)
+        values = _cells(row, keys, situations, maps, chamados, catalogo)
         cells = []
         for index, value in enumerate(values):
             cell = WriteOnlyCell(sheet, value=value)

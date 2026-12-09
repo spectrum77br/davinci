@@ -210,7 +210,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.deepEqual(itens(com, 'Admin'), ['Configurações', 'Tarefas'])
   assert.equal(secao(com, 'Admin').items[0].to, '/configuracoes')
   assert.deepEqual(itens(com, 'Cadastros'), ['Imobilizado'], 'sem Integrações, o Cadastros dele não muda')
-  assert.deepEqual(montarMenu(OPERADOR).visibleSections.value.flatMap((s) => s.items.map((i) => i.to)), ['/controle-estoque', '/nf-cadastros'])
+  assert.deepEqual(montarMenu(OPERADOR).visibleSections.value.flatMap((s) => s.items.map((i) => i.to)), ['/erp-pedidos', '/nf-cadastros'])
 
   // M-117: "Dashboard" e "Primeiros passos" saíram do menu; ele começa em Operação › Produtos,
   // sem bloco sem título no alto.

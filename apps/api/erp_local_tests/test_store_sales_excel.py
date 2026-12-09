@@ -148,6 +148,29 @@ def test_excel_qtd_is_a_number_for_one_item_and_a_line_per_item_for_several(base
     ]
 
 
+def test_lista_e_excel_leem_estoque_atual_por_item_da_tabela_nova(base):
+    query = {"situacoes": [6, 9, "sem"], "colunas": ["produtos", "estoque", "categoria_venda"]}
+    query["por_sku"] = {"categoria_venda": {"B007.20": "Viagem"}}
+    with base.connection() as db:
+        db.execute("INSERT INTO balances VALUES ('b007.20','geral','4.5','2')")
+        db.execute("INSERT INTO balances VALUES ('dg090.pi','geral','11','3')")
+        db.execute("INSERT INTO balances VALUES ('a001.pi','geral','6','3')")
+        tela = store_sales_filtros.lista(db, query)
+        itens = {p["number"]: p["itens"] for p in tela["items"]}
+        assert [(i["quantidade"], i["estoque"]) for i in itens["V2"]] == [("2", "2.5")]
+        assert [i["estoque"] for i in itens["261130KQCTTCRB"]] == ["3"]
+        assert [i["estoque"] for i in itens["2000016301250687"]] == [None, "0"]
+        db.execute("UPDATE balances SET physical='2' WHERE sku='b007.20'")
+        db.execute("UPDATE products SET name='Nome atual' WHERE sku='b007.20'")
+        atualizada = store_sales_filtros.lista(db, query)
+        [v2] = [p["itens"][0] for p in atualizada["items"] if p["number"] == "V2"]
+        assert (v2["nome"], v2["estoque"]) == ("Nome atual", "0")
+        planilha = {r[0]: r[1:] for r in sheet_of(store_sales_excel.workbook(db, query)[0])}
+        assert planilha["V2"] == ["2× Nome atual", 0, "Viagem"]
+        assert planilha["261130KQCTTCRB"][1:] == [3, "—"]
+        assert planilha["2000016301250687"][1:] == ["—\n0", "—\n—"]
+
+
 def test_excel_rows_come_in_the_order_of_the_screen(base):
     """08/12/2026: the header clicked on the screen (`ordem`) orders the spreadsheet too, the
     marked ones included."""

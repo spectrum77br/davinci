@@ -39,7 +39,7 @@ from zoneinfo import ZoneInfo
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Date, and_, case, cast, exists, false, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -64,6 +64,7 @@ from app.models.logistica import Logistica
 from app.models.nf import NfEtiquetaArquivo
 from app.models.stock_check import StockCheck
 from app.models.stock_movement import StockMovement
+from app.services import erp_acesso, pedidos_estoque_catalogo
 from app.services.bling_situacoes import (
     SITUACOES_ENVIADO_ETIQUETA_STR as _SITUACOES_ENVIADO_ETIQUETA,
 )
@@ -220,11 +221,10 @@ def _pedidos_todas_tags(user: User) -> bool:
     etiquetas do time inteiro, então a aba Pedidos precisa listar tudo.
 
     Flag: permissions['controle_estoque_pedidos_todas_tags']=true.
-    Vale SÓ para a listagem de pedidos (e, por consequência, pros botões
-    de imprimir — que já não cercam por tag). Estoque, Envios e
+    Vale para pedidos e suas etiquetas. Estoque, Envios e
     conferências continuam cercados pelas stock_tags do usuário."""
     perms = user.permissions or {}
-    return bool(perms.get("controle_estoque_pedidos_todas_tags", False))
+    return perms.get("controle_estoque_pedidos_todas_tags") is True
 
 
 def _parse_tag_override(override: str | None) -> list[str]:
@@ -338,6 +338,74 @@ async def _exigir_pedido_da_equipe(session: AsyncSession, user: User, pedidos: l
         raise HTTPException(403, detail={"code": "pedido_de_outra_equipe", "pedidos": fora})
 
 
+async def _numeros_visiveis_operacao(
+    session: AsyncSession, user: User, pedidos: list[str],
+) -> set[str]:
+    """Combina as lojas e as tags para ações operacionais; preserva o gerente de etiquetas."""
+    lojas = await _lojas_da_equipe(session, user)
+    tags = _tags_pedidos(user, None)
+    if lojas is None and tags is None:
+        return set(pedidos)
+    return await _pedidos_na_cerca(session, pedidos, tags, lojas=lojas)
+
+
+async def _exigir_pedidos_visiveis(session: AsyncSession, user: User, pedidos: list[str]) -> None:
+    dentro = await _numeros_visiveis_operacao(session, user, pedidos)
+    fora = [p for p in pedidos if p not in dentro]
+    if fora:
+        raise HTTPException(403, detail={"code": "pedido_de_outra_equipe", "pedidos": fora})
+
+
+async def _filtro_itens_de_pedido(session: AsyncSession, coluna, tags, condicoes):
+    """Filtra agregados em SQL usando o classificador do estoque para os kits no período."""
+    codigos = (await session.scalars(
+        select(coluna).where(*condicoes, coluna.contains("+")).distinct()
+    )).all()
+    centros = await z_do_centro(session) if codigos else {}
+    kits = [sku for sku in codigos if _classify_sku_tag(sku, centros) in tags]
+    simples = and_(~coluna.contains("+"), or_(*[_sql_clause_for_tag(coluna, t) for t in tags]))
+    return or_(simples, coluna.in_(kits)) if kits else simples
+
+
+def _item_na_operacao(
+    sku: str | None, loja: str | None, tags: list[str] | None,
+    lojas: set[str] | None, centros: dict[str, str],
+) -> bool:
+    return (lojas is None or loja in lojas) and (
+        tags is None or _classify_sku_tag(sku, centros) in tags
+    )
+
+
+async def _exigir_pacotes_visiveis(
+    session: AsyncSession, user: User, numeros: list[str], *, consulta_fiscal: bool = False,
+) -> None:
+    """O PDF é indivisível: etiqueta, declaração e NF podem identificar qualquer item do pacote."""
+    lojas = await _lojas_da_equipe(session, user)
+    # O auditor fiscal sem atribuição de galpão já consulta a etiqueta via Notas Fiscais.
+    # É um direito independente, apenas de leitura. Um operador mantém a própria cerca.
+    fiscal = ((user.permissions or {}).get("notas_fiscais") or {}).get("view") is True
+    if consulta_fiscal and fiscal and not user.stock_tags:
+        tags = None
+    else:
+        tags = _tags_pedidos(user, None)
+    if tags is None and lojas is None:
+        return
+    itens = (await session.execute(
+        select(BlingOrder.numero, BlingOrder.item_codigo, BlingOrder.loja)
+        .where(BlingOrder.numero.in_(numeros)).distinct()
+    )).all()
+    centros = await z_do_centro(session) if tags is not None else {}
+    encontrados = set()
+    impedidos = set()
+    for numero, sku, loja in itens:
+        encontrados.add(numero)
+        if not _item_na_operacao(sku, loja, tags, lojas, centros):
+            impedidos.add(numero)
+    fora = [n for n in numeros if n not in encontrados or n in impedidos]
+    if fora:
+        raise HTTPException(403, detail={"code": "pedido_de_outra_equipe", "pedidos": fora})
+
+
 def _resolve_dates(
     data_inicio: date | None, data_fim: date | None
 ) -> tuple[date, date]:
@@ -363,6 +431,43 @@ def _stock_filter_clause(estoque_filter: str | None):
     return None  # 'all' or unset
 
 
+async def _produtos_do_espelho(session, tags, estoque_filter, is_historical):
+    where: list = [
+        *_active_simple_product_clauses(),
+        Product.sku.notlike("%+%"),
+        *_baseline_sku_exclusions(Product.sku),
+    ]
+    if tags is not None:
+        # OR across each tag's pattern — operator with [ci, ra] sees
+        # products ending in .ci OR .ra.
+        where.append(or_(*[_sql_clause_for_tag(Product.sku, t) for t in tags]))
+    # Em dia passado o saldo efetivo vem do congelado, então o filtro
+    # com/sem-estoque roda em Python (abaixo), sobre o saldo congelado — não
+    # no SQL sobre products.stock (ao vivo). Hoje: filtra no SQL, ao vivo.
+    stock_clause = _stock_filter_clause(estoque_filter)
+    if stock_clause is not None and not is_historical:
+        where.append(stock_clause)
+
+    produtos = (
+        await session.execute(
+            select(
+                Product.sku, Product.name,
+                Product.stock, Product.reserved_stock,
+            )
+            .where(and_(*where))
+            .order_by(Product.sku)
+        )
+    ).all()
+    return [
+        {
+            "sku": p.sku, "produto": p.name, "disponivel": int(p.stock or 0),
+            "reserva": int(p.reserved_stock or 0),
+            "fisico": int(p.stock or 0) + int(p.reserved_stock or 0),
+        }
+        for p in produtos
+    ]
+
+
 @router.get("/produtos")
 async def list_estoque_produtos(
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -383,43 +488,39 @@ async def list_estoque_produtos(
     today = datetime.now(_BRT).date()
     is_historical = data_fim < today
 
-    # `formato='S'` should already exclude kits, but prod data has some
-    # compound SKUs ("x009.ci+a001.ci") sneaking through with the
-    # simples flag set incorrectly. Belt-and-suspenders: drop anything
-    # whose SKU contains a '+' character regardless of `formato`.
-    where: list = [
-        *_active_simple_product_clauses(),
-        Product.sku.notlike("%+%"),
-        *_baseline_sku_exclusions(Product.sku),
-    ]
-    if tags is not None:
-        # OR across each tag's pattern — operator with [ci, ra] sees
-        # products ending in .ci OR .ra.
-        where.append(or_(*[_sql_clause_for_tag(Product.sku, t) for t in tags]))
-    # Em dia passado o saldo efetivo vem do congelado, então o filtro
-    # com/sem-estoque roda em Python (abaixo), sobre o saldo congelado — não
-    # no SQL sobre products.stock (ao vivo). Hoje: filtra no SQL, ao vivo.
-    stock_clause = _stock_filter_clause(estoque_filter)
-    if stock_clause is not None and not is_historical:
-        where.append(stock_clause)
-
-    products = (
-        await session.execute(
-            select(
-                Product.id, Product.sku, Product.name,
-                Product.stock, Product.reserved_stock,
-            )
-            .where(and_(*where))
-            .order_by(Product.sku)
+    migrado = pedidos_estoque_catalogo.usa_catalogo(user)
+    if migrado and data_fim == today:
+        products = await pedidos_estoque_catalogo.da_equipe(
+            session, user, tags=tags, estoque_filter=estoque_filter,
         )
-    ).all()
+    else:
+        products = await _produtos_do_espelho(session, tags, estoque_filter, is_historical)
+
+    # Um SKU exclusivo do novo catálogo pode nunca ter existido no espelho do Bling.
+    # A fotografia contém o nome, a tag e os saldos do dia, inclusive nulos e decimais.
+    fotografias = {}
+    if migrado and is_historical:
+        stmt = select(StockCheck.estoque_catalogo).where(
+            StockCheck.section == "estoque", StockCheck.reference_date == data_fim,
+            StockCheck.conferido.is_(True), StockCheck.estoque_catalogo.is_not(None),
+        ).order_by(StockCheck.updated_at)
+        if not _user_sees_all_checks(user):
+            stmt = stmt.where(StockCheck.user_id == user.id)
+        for foto in await session.scalars(stmt):
+            if tags is None or foto["tag"] in tags:
+                fotografias[foto["sku"]] = foto
+        if fotografias:
+            products = sorted(
+                [p for p in products if p["sku"] not in fotografias] + list(fotografias.values()),
+                key=lambda p: p["sku"] or "",
+            )
     if not products:
         return {
             "data": [],
             "periodo": {"inicio": str(data_inicio), "fim": str(data_fim)},
         }
 
-    skus = [p.sku for p in products if p.sku]
+    skus = [p["sku"] for p in products if p["sku"]]
 
     # Dia passado: puxa o saldo CONGELADO na conferência daquele dia. Só
     # existe pros SKUs que foram ticados conferido (a rotina confere tudo
@@ -508,6 +609,8 @@ async def list_estoque_produtos(
         StockCheck.reference_date >= data_inicio,
         StockCheck.reference_date <= data_fim,
     ]
+    if migrado and data_fim == today:
+        check_where.append(StockCheck.reference_date == today)
     if _user_sees_all_checks(user):
         # Admin: dia conferido se QUALQUER usuário marcou conferido.
         checks_rows = (await session.execute(
@@ -528,29 +631,21 @@ async def list_estoque_produtos(
 
     result: list[dict[str, Any]] = []
     for p in products:
-        slot = by_sku.get(p.sku, {})
-        # Dia passado + SKU conferido → saldo CONGELADO daquele dia.
-        # Senão (hoje, ou dia passado sem conferência) → saldo ao vivo.
-        congelado = p.sku in frozen  # `frozen` só é populado em dia passado
-        if congelado:
-            virtual, reserved = frozen[p.sku]
+        sku = p["sku"]
+        slot = by_sku.get(sku, {})
+        congelado = sku in fotografias or sku in frozen
+        if sku in frozen and sku not in fotografias:
+            virtual, reserved = frozen[sku]
+            saldo_fisico = virtual + reserved
         else:
-            virtual = int(p.stock or 0)
-            reserved = int(p.reserved_stock or 0)
-        # Dia passado: com/sem-estoque filtra pelo saldo EFETIVO (o clause
-        # SQL sobre products.stock foi pulado lá em cima justamente por isto).
-        if is_historical and estoque_filter == "com" and virtual <= 0:
-            continue
-        if is_historical and estoque_filter == "sem" and virtual > 0:
-            continue
-        # Grade Saldo (Vinicius, 23/09/2026): Atual = FÍSICO do Bling
-        # (virtual + reserva), Reserva = pedidos em aberto (físico − virtual;
-        # negativa = pedido de entrada em aberto), Final = `Product.stock`,
-        # o VIRTUAL (Bling saldoVirtualTotal) — disponível pra vender.
-        saldo_fisico = virtual + reserved
+            virtual, reserved, saldo_fisico = p["disponivel"], p["reserva"], p["fisico"]
+        if is_historical:
+            com_saldo = virtual is not None and virtual > 0
+            if (estoque_filter == "com" and not com_saldo) or (estoque_filter == "sem" and com_saldo):
+                continue
         result.append({
-            "sku": p.sku,
-            "nome": p.name,
+            "sku": sku,
+            "nome": p["produto"],
             "entradas": slot.get("entradas") or [],
             "saidas": slot.get("saidas") or [],
             "saida_qty_total": int(slot.get("saida_qty_total", 0)),
@@ -558,7 +653,7 @@ async def list_estoque_produtos(
             "saldo_fisico": saldo_fisico,
             "saldo_virtual": virtual,
             "reserva": reserved,
-            "conferido": checks.get(p.sku, False),
+            "conferido": checks.get(sku, False),
             "saldo_congelado": congelado,
         })
 
@@ -603,6 +698,18 @@ async def list_estoque_pedidos(
     # Gerente de etiquetas: sem cerca de tag AQUI (e só aqui — o /produtos
     # e o /envios continuam passando por _resolve_tags).
     tags = _tags_pedidos(user, tag)
+    # A pendência bloqueia a tabela inteira, inclusive se a pessoa selecionar só outra tag.
+    # A consulta e a resposta da própria solicitação continuam disponíveis.
+    if user.video_trava_tags and erp_acesso.ve_pedidos_estoque(user):
+        videos = await list_videos_pendentes(session, user, tag=None)
+        if videos.get("total_trava"):
+            raise HTTPException(
+                409,
+                detail={
+                    "code": "video_pendente",
+                    "message": "Responda às solicitações de vídeo pendentes para abrir os pedidos.",
+                },
+            )
     # Equipe de vendas (30/10/2026): só as lojas da equipe, por cima da tag.
     lojas = await _lojas_da_equipe(session, user)
     cerca_equipe = _na_equipe(BlingOrder.loja, lojas)
@@ -649,11 +756,6 @@ async def list_estoque_pedidos(
         BlingOrder.marketplace_ship_deadline < _fim_janela_brt,
     )
     where: list = [or_(pendente_clause, enviado_clause, previsao_clause)]
-    if tags is not None:
-        # Same OR-pattern as the produtos endpoint, but applied to
-        # BlingOrder.item_codigo since pedidos are filtered by the
-        # ordered item's SKU.
-        where.append(or_(*[_sql_clause_for_tag(BlingOrder.item_codigo, t) for t in tags]))
     if cerca_equipe is not None:
         where.append(cerca_equipe)
 
@@ -709,6 +811,9 @@ async def list_estoque_pedidos(
     else:
         # status='todos' ou None → mostra ambos, sort por effective_date.
         order_by = effective_date.desc()
+
+    if tags is not None:
+        where.append(await _filtro_itens_de_pedido(session, BlingOrder.item_codigo, tags, where))
 
     orders = (
         await session.execute(
@@ -841,17 +946,21 @@ async def list_estoque_pedidos(
     # só vê o próprio item na listagem, mas o aviso precisa considerar o
     # pedido inteiro.
     compartilhado_por_pedido: set[str] = set()
+    etiquetas_restritas: set[str] = set()
     if numeros:
         sku_rows = (
             await session.execute(
-                select(BlingOrder.numero, BlingOrder.item_codigo)
+                select(BlingOrder.numero, BlingOrder.item_codigo, BlingOrder.loja)
                 .where(BlingOrder.numero.in_(numeros))
                 .distinct()
             )
         ).all()
         tags_por_pedido: dict[str, set[str]] = {}
         do_centro = await z_do_centro(session)
-        for num, sku in sku_rows:
+        tags_autorizadas = _tags_pedidos(user, None)
+        for num, sku, loja in sku_rows:
+            if not _item_na_operacao(sku, loja, tags_autorizadas, lojas, do_centro):
+                etiquetas_restritas.add(num)
             t = _classify_sku_tag(sku, do_centro)
             if t:
                 tags_por_pedido.setdefault(num, set()).add(t)
@@ -996,7 +1105,8 @@ async def list_estoque_pedidos(
             "conferido": check["conferido"],
             "observacao": check["observacao"],
             "bling_id": o.bling_id,
-            "etiqueta_disponivel": bool(o.numero) and o.numero in etiquetas_por_pedido,
+            "etiqueta_disponivel": o.numero in etiquetas_por_pedido and o.numero not in etiquetas_restritas,
+            "etiqueta_restrita": o.numero in etiquetas_restritas,
             # A impressão leva também a NF de 100% (última página) que vai
             # dentro da caixa — a tela avisa; o papel não tem marca.
             "nf_caixa": bool(o.numero) and o.numero in com_nf_caixa,
@@ -1075,13 +1185,14 @@ async def list_estoque_pedidos(
         BlingOrder.situacao.in_(_SITUACOES_ENVIADO_ETIQUETA),
         BlingOrder.em_andamento_data.isnot(None),
         BlingOrder.em_andamento_data < today_brt,
-        BlingOrder.item_index == 0,
         BlingOrder.bling_id.isnot(None),
     ]
-    if tags is not None:
-        atr_where.append(or_(*[_sql_clause_for_tag(BlingOrder.item_codigo, t) for t in tags]))
     if cerca_equipe is not None:
         atr_where.append(cerca_equipe)
+    if tags is not None:
+        atr_where.append(
+            await _filtro_itens_de_pedido(session, BlingOrder.item_codigo, tags, atr_where)
+        )
     atrasados_rows = (await session.execute(
         select(
             BlingOrder.em_andamento_data,
@@ -1258,13 +1369,9 @@ async def marcar_previsoes_impressas(
     imprimir o papel pode carimbar — não é edição de dado de negócio.
     """
     numeros = sorted({(n or "").strip() for n in payload.pedidos} - {""})
-    lojas = await _lojas_da_equipe(session, user)
-    if lojas is not None and numeros:
-        # Equipe (30/10/2026): só carimba o papel das lojas dela — o carimbo
-        # aparece na tela da outra equipe como "já separado". Pula em vez de
-        # recusar: o papel já saiu e a tela não espera resposta.
-        da_equipe = await _pedidos_na_cerca(session, numeros, None, lojas=lojas)
-        numeros = [n for n in numeros if n in da_equipe]
+    # O papel já saiu: carimbe só os pedidos que ainda estão no escopo da pessoa.
+    dentro = await _numeros_visiveis_operacao(session, user, numeros)
+    numeros = [n for n in numeros if n in dentro]
     if not numeros:
         return {"marcados": 0}
     stmt = (
@@ -1290,7 +1397,7 @@ class EtiquetasLoteIn(BaseModel):
 
 
 async def _linhas_relatorio(
-    session: AsyncSession, pedidos: list[str],
+    session: AsyncSession, pedidos: list[str], user: User,
 ) -> list[dict[str, Any]]:
     """Monta as linhas do relatório dos pedidos (1 linha por item).
 
@@ -1309,6 +1416,11 @@ async def _linhas_relatorio(
             )
         )
     ).scalars().all()
+    tags = _tags_pedidos(user, None)
+    lojas = await _lojas_da_equipe(session, user)
+    if tags is not None or lojas is not None:
+        centros = await z_do_centro(session) if tags is not None else {}
+        orders = [o for o in orders if _item_na_operacao(o.item_codigo, o.loja, tags, lojas, centros)]
     if not orders:
         return []
 
@@ -1386,7 +1498,7 @@ async def get_pedidos_etiquetas_lote(
     """
     # dict.fromkeys: dedupe preservando a ordem da seleção.
     pedidos = [p for p in dict.fromkeys(payload.pedidos) if p]
-    await _exigir_pedido_da_equipe(session, user, pedidos)
+    await _exigir_pacotes_visiveis(session, user, pedidos)
     rows = (
         await session.execute(
             select(NfEtiquetaArquivo).where(
@@ -1429,7 +1541,7 @@ async def get_pedidos_etiquetas_lote(
         ]
         if payload.incluir_relatorio:
             impressos = [r.pedido_bling for r in ordenados]
-            linhas = await _linhas_relatorio(session, impressos)
+            linhas = await _linhas_relatorio(session, impressos, user)
             if linhas:
                 hoje = datetime.now(_BRT).strftime("%d/%m/%Y")
                 partes.append(relatorio_pedidos_pdf(
@@ -1482,7 +1594,7 @@ async def get_pedido_etiqueta(
     nova e o browser manda o cookie sozinho. 404 se ainda não há etiqueta
     (a etapa de visualização da NF automática não rodou pra este pedido).
     Quem tem equipe só abre etiqueta de pedido das lojas dela (403)."""
-    await _exigir_pedido_da_equipe(session, user, [pedido_bling])
+    await _exigir_pacotes_visiveis(session, user, [pedido_bling], consulta_fiscal=not carimbar)
     row = (
         await session.execute(
             select(NfEtiquetaArquivo).where(
@@ -1762,6 +1874,7 @@ async def list_estoque_envios(
     data_inicio: date | None = Query(None),
     data_fim: date | None = Query(None),
     tag: str | None = Query(None),
+    estoque_filter: str | None = Query(None, pattern="^(all|com|sem)$"),
     conferido_filter: str | None = Query(
         None,
         alias="conferido",
@@ -1779,6 +1892,13 @@ async def list_estoque_envios(
     else:
         data_inicio, data_fim = _resolve_dates(data_inicio, data_fim)
 
+    catalogo_hoje = None
+    if data_inicio <= today <= data_fim and erp_acesso.ve_pedidos_estoque(user):
+        catalogo_hoje = await _conferencia_catalogo_hoje(session, user, today, tags, estoque_filter)
+        total, conferidos = catalogo_hoje
+        if user.email != "maconer06@tuta.com" and (not total or conferidos != total):
+            raise HTTPException(409, detail={"code": "conferencia_estoque_pendente"})
+
     # Contagem de envios pelo ledger de eventos (oficial desde o cutover):
     # conta o EVENTO de entrada na situação 15, bucketizado por `shipping_day`
     # (corte 10:00 BRT — migrations 0156/0158), imune ao recarimbo de
@@ -1787,10 +1907,6 @@ async def list_estoque_envios(
         BlingEnvioEvento.shipping_day >= data_inicio,
         BlingEnvioEvento.shipping_day <= data_fim,
     ]
-    if tags is not None:
-        ledger_where.append(
-            or_(*[_sql_clause_for_tag(BlingEnvioEvento.item_codigo, t) for t in tags])
-        )
     if lojas is not None:
         # Equipe (30/10/2026): o ledger não guarda a loja — o evento é da
         # equipe quando o pedido dele (mesmo bling_id) é de loja dela. Vale
@@ -1800,6 +1916,10 @@ async def list_estoque_envios(
                 BlingOrder.bling_id == BlingEnvioEvento.bling_id,
                 _na_equipe(BlingOrder.loja, lojas),
             )
+        )
+    if tags is not None:
+        ledger_where.append(
+            await _filtro_itens_de_pedido(session, BlingEnvioEvento.item_codigo, tags, ledger_where)
         )
     ledger_rows = (
         await session.execute(
@@ -1848,6 +1968,8 @@ async def list_estoque_envios(
         session, user_id=user.id, data_inicio=data_inicio, data_fim=data_fim,
         tags=tags, is_admin=_user_sees_all_checks(user),
     )
+    if catalogo_hoje is not None:
+        denom_by_day[today.isoformat()], estoque_checks_by_day[today.isoformat()] = catalogo_hoje
     # Dias travados como "total" (admin já tinha ticado CONFERIDO no
     # envio). Sem essa trava, o badge regredia pra "parcial" assim que
     # entrasse produto novo na tag. Migration 0134.
@@ -1858,6 +1980,19 @@ async def list_estoque_envios(
     )).all()}
 
     locks_str = {d.isoformat() for d in locks}
+    dia_hoje = today.isoformat()
+    sem_catalogo_hoje = False
+    if (user.role == UserRole.ADMIN and dia_hoje in ledger_by_day and dia_hoje not in locks_str
+            and pedidos_estoque_catalogo.usa_catalogo(user)):
+        # O admin consulta Envios mesmo quando o ERP estiver fora; só o indicador depende dele.
+        try:
+            denom_by_day[dia_hoje], estoque_checks_by_day[dia_hoje] = await _conferencia_catalogo_hoje(
+                session, user, today, tags, estoque_filter,
+            )
+        except HTTPException as exc:
+            if exc.status_code != 503:
+                raise
+            sem_catalogo_hoje = True
     # Vídeos da embalagem por dia (18/09): pedidos do dia com mais de 1
     # unidade × link salvo. Mesma cerca de tag dos envios.
     videos_by_day = await _videos_por_dia(session, ledger_where)
@@ -1884,6 +2019,8 @@ async def list_estoque_envios(
         if dia_str in locks_str:
             # Dia travado: ignora o count de produtos.
             conferencia_estoque = "total"
+        elif dia_str == dia_hoje and sem_catalogo_hoje:
+            conferencia_estoque = "indisponivel"
         elif denom_dia == 0:
             conferencia_estoque = "nenhuma"
         elif estoque_conferidos >= denom_dia:
@@ -2087,6 +2224,22 @@ async def _count_estoque_checks_by_day(
     return {str(r.reference_date): int(r.n or 0) for r in rows}
 
 
+async def _conferencia_catalogo_hoje(session, user, hoje, tags, estoque_filter):
+    produtos = await pedidos_estoque_catalogo.da_equipe(
+        session, user, tags=tags, estoque_filter=estoque_filter,
+    )
+    skus = {p["sku"] for p in produtos}
+    if not skus:
+        return 0, 0
+    stmt = select(func.count(func.distinct(StockCheck.reference_id))).where(
+        StockCheck.section == "estoque", StockCheck.reference_date == hoje,
+        StockCheck.conferido.is_(True), StockCheck.reference_id.in_(skus),
+    )
+    if not _user_sees_all_checks(user):
+        stmt = stmt.where(StockCheck.user_id == user.id)
+    return len(skus), int(await session.scalar(stmt) or 0)
+
+
 @router.get("/conferencia-hoje")
 async def conferencia_estoque_hoje(
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -2099,16 +2252,24 @@ async def conferencia_estoque_hoje(
     Envios (só libera quando o dia atual está 100%)."""
     tags = _resolve_tags(user, tag)
     today = datetime.now(_BRT).date()
-    total = await _count_active_products(session, tags, estoque_filter=estoque_filter)
-    by_day = await _count_estoque_checks_by_day(
-        session, user_id=user.id, data_inicio=today, data_fim=today,
-        tags=tags, estoque_filter=estoque_filter,
-    )
-    conferido = by_day.get(today.isoformat(), 0)
+    migrado = pedidos_estoque_catalogo.usa_catalogo(user)
+    if migrado:
+        total, conferido = await _conferencia_catalogo_hoje(
+            session, user, today, tags, estoque_filter,
+        )
+    else:
+        total = await _count_active_products(session, tags, estoque_filter=estoque_filter)
+        by_day = await _count_estoque_checks_by_day(
+            session, user_id=user.id, data_inicio=today, data_fim=today,
+            tags=tags, estoque_filter=estoque_filter,
+        )
+        conferido = by_day.get(today.isoformat(), 0)
     if total == 0:
         percent = 0
     else:
         percent = min(100, int(round(100 * conferido / total)))
+        if migrado and conferido < total:
+            percent = min(99, percent)
     return {
         "data": today.isoformat(),
         "total": total,
@@ -2118,6 +2279,57 @@ async def conferencia_estoque_hoje(
 
 
 # ─── TOGGLE CONFERIDO ────────────────────────────────────────────────────
+
+
+class ConferenciaLote(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    skus: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        min_length=1, max_length=20000,
+    )
+    reference_date: date
+
+
+def _inteiro_legado(valor):
+    # A fotografia conserva inclusive decimais ou desconhecidos; os campos legados são int4.
+    return valor if isinstance(valor, int) and -(2**31) <= valor < 2**31 else None
+
+
+@router.post("/check/lote")
+async def conferir_estoque_lote(
+    body: ConferenciaLote,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("controle_estoque", "edit"))],
+) -> dict:
+    if not pedidos_estoque_catalogo.usa_catalogo(user):
+        raise HTTPException(403, detail={"code": "pedidos_estoque_sem_acesso"})
+    if body.reference_date != datetime.now(_BRT).date():
+        raise HTTPException(422, detail={"code": "conferencia_lote_somente_hoje"})
+    skus = set(body.skus)
+    fotos = {p["sku"]: p for p in await pedidos_estoque_catalogo.da_equipe(session, user)}
+    if not skus.issubset(fotos):
+        raise HTTPException(403, detail={"code": "tag_not_allowed"})
+    # Ordem estável para lotes concorrentes. Um commit único, inclusive acima do limite
+    # de parâmetros por comando do Postgres. Repetir o lote preserva o primeiro ✓.
+    linhas = [
+        {
+            "user_id": user.id, "section": "estoque", "reference_date": body.reference_date,
+            "reference_id": sku, "conferido": True, "estoque_catalogo": fotos[sku],
+            "saldo_virtual": _inteiro_legado(fotos[sku]["disponivel"]),
+            "reserved": _inteiro_legado(fotos[sku]["reserva"]),
+        }
+        for sku in sorted(skus)
+    ]
+    for inicio in range(0, len(linhas), 1000):
+        stmt = pg_insert(StockCheck).values(linhas[inicio:inicio + 1000])
+        await session.execute(stmt.on_conflict_do_update(
+            constraint="uq_stock_checks_user_section_ref_date",
+            set_={"conferido": True, "updated_at": func.now(),
+                  "estoque_catalogo": stmt.excluded.estoque_catalogo,
+                  "saldo_virtual": stmt.excluded.saldo_virtual, "reserved": stmt.excluded.reserved},
+            where=StockCheck.conferido.is_(False),
+        ))
+    await session.commit()
+    return {"ok": True, "total": len(skus)}
 
 
 @router.post("/check")
@@ -2136,20 +2348,51 @@ async def toggle_estoque_check(
         raise HTTPException(403, detail={"code": "admin_only"})
     # M-258: quem não é administrador só confere SKU das SUAS tags na aba Estoque — a mesma cláusula
     # da lista (list_estoque_produtos). Antes o ✓ aceitava qualquer reference_id.
-    if section == "estoque" and user.role != UserRole.ADMIN:
-        tags = _resolve_tags(user, None)
-        dentro = (
-            await session.execute(
-                select(Product.id)
-                .where(
-                    Product.sku == reference_id,
-                    or_(*[_sql_clause_for_tag(Product.sku, t) for t in tags or []]),
-                )
-                .limit(1)
-            )
-        ).first()
-        if dentro is None:
+    fotografia = None
+    migrado = pedidos_estoque_catalogo.usa_catalogo(user)
+    if section == "estoque" and migrado and reference_date == datetime.now(_BRT).date():
+        fotos = await pedidos_estoque_catalogo.da_equipe(session, user, sku=reference_id)
+        if not fotos:
             raise HTTPException(403, detail={"code": "tag_not_allowed"})
+        fotografia = fotos[0]
+    elif section == "estoque" and (migrado or user.role != UserRole.ADMIN):
+        tags = _resolve_tags(user, None)
+        if migrado:
+            # Para um registro histórico novo, preserva o saldo da conferência original.
+            stmt = select(StockCheck.estoque_catalogo).where(
+                StockCheck.user_id == user.id, StockCheck.section == "estoque",
+                StockCheck.reference_date == reference_date,
+                StockCheck.reference_id == reference_id,
+            )
+            foto_anterior = await session.scalar(stmt)
+            if foto_anterior is not None and (tags is None or foto_anterior["tag"] in tags):
+                fotografia = foto_anterior
+        if fotografia is None and tags is not None:
+            dentro = await session.scalar(
+                select(Product.id).where(
+                    Product.sku == reference_id,
+                    or_(*[_sql_clause_for_tag(Product.sku, t) for t in tags]),
+                ).limit(1)
+            )
+            if dentro is None:
+                raise HTTPException(403, detail={"code": "tag_not_allowed"})
+
+    if section == "pedido" and user.role != UserRole.ADMIN:
+        # Observação e conferência são do ITEM. Poder ver outro item do mesmo pedido não basta.
+        try:
+            item_id = UUID(reference_id)
+        except ValueError:
+            raise HTTPException(403, detail={"code": "pedido_fora_da_sua_tag"}) from None
+        lojas = await _lojas_da_equipe(session, user)
+        stmt = select(BlingOrder.item_codigo).where(BlingOrder.id == item_id)
+        if lojas is not None:
+            stmt = stmt.where(BlingOrder.loja.in_(lojas))
+        item = (await session.execute(stmt)).first()
+        tags = _tags_pedidos(user, None)
+        if item is None or (
+            tags is not None and _classify_sku_tag(item.item_codigo, await z_do_centro(session)) not in tags
+        ):
+            raise HTTPException(403, detail={"code": "pedido_fora_da_sua_tag"})
 
     # Congela o saldo no ato da conferência da aba Estoque: products.stock /
     # reserved_stock são AO VIVO, então sem isto um dia passado mostraria o
@@ -2158,7 +2401,11 @@ async def toggle_estoque_check(
     # vivo. Só section='estoque' (pedido/envio não têm coluna de saldo).
     frozen_virtual: int | None = None
     frozen_reserved: int | None = None
-    if section == "estoque" and conferido:
+    if fotografia is not None and conferido:
+        # As colunas antigas são inteiras; o valor exato está na fotografia.
+        frozen_virtual = _inteiro_legado(fotografia["disponivel"])
+        frozen_reserved = _inteiro_legado(fotografia["reserva"])
+    elif section == "estoque" and conferido:
         prod = (
             await session.execute(
                 select(Product.stock, Product.reserved_stock).where(
@@ -2170,38 +2417,26 @@ async def toggle_estoque_check(
             frozen_virtual = int(prod.stock or 0)
             frozen_reserved = int(prod.reserved_stock or 0)
 
-    existing = (
-        await session.execute(
-            select(StockCheck).where(
-                StockCheck.user_id == user.id,
-                StockCheck.section == section,
-                StockCheck.reference_id == reference_id,
-                StockCheck.reference_date == reference_date,
-            )
-        )
-    ).scalar_one_or_none()
-
-    if existing is None:
-        session.add(
-            StockCheck(
-                user_id=user.id,
-                section=section,
-                reference_id=reference_id,
-                reference_date=reference_date,
-                conferido=conferido,
-                observacao=observacao,
-                saldo_virtual=frozen_virtual,
-                reserved=frozen_reserved,
-            )
-        )
-    else:
-        existing.conferido = conferido
-        if observacao is not None:
-            existing.observacao = observacao or None
-        if section == "estoque":
-            # Recongela ao (re)confirmar; limpa (None) ao destickar.
-            existing.saldo_virtual = frozen_virtual
-            existing.reserved = frozen_reserved
+    valores = {
+        "user_id": user.id, "section": section, "reference_id": reference_id,
+        "reference_date": reference_date, "conferido": conferido, "observacao": observacao or None,
+    }
+    atualizar = {"conferido": conferido, "updated_at": func.now()}
+    if observacao is not None:
+        atualizar["observacao"] = observacao or None
+    if section == "estoque":
+        saldos = {"saldo_virtual": frozen_virtual, "reserved": frozen_reserved,
+                  "estoque_catalogo": fotografia}
+        valores.update(saldos)
+        atualizar.update(saldos)
+    stmt = pg_insert(StockCheck).values(**valores)
+    mudou = [
+        getattr(StockCheck, campo).is_distinct_from(stmt.excluded[campo])
+        for campo in atualizar if campo != "updated_at"
+    ]
+    await session.execute(stmt.on_conflict_do_update(
+        constraint="uq_stock_checks_user_section_ref_date", set_=atualizar, where=or_(*mudou),
+    ))
 
     # Trava permanente do badge `conferencia_estoque` quando admin
     # finaliza o dia (✓ em section='envio'). Migration 0134. Lock NÃO
@@ -2351,6 +2586,12 @@ async def sync_stocks(
 # ─── SKU NOTE UPSERT (operator obs on no-movement day) ───────────────────
 
 
+async def _exigir_tag_da_observacao(session: AsyncSession, user: User, sku: str | None) -> None:
+    tags = _resolve_tags(user, None)
+    if tags is not None and _classify_sku_tag(sku, await z_do_centro(session)) not in tags:
+        raise HTTPException(403, detail={"code": "tag_not_allowed"})
+
+
 @router.post("/sku-obs")
 async def upsert_sku_obs(
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -2374,6 +2615,7 @@ async def upsert_sku_obs(
 
     Returns the resolved movement_id so the FE can reuse the
     movement-level PATCH endpoint on subsequent edits."""
+    await _exigir_tag_da_observacao(session, user, sku)
     obs = (observacao or "").strip() or None
     window_start = datetime.combine(reference_date, time.min, tzinfo=UTC)
     window_end = datetime.combine(reference_date, time.max, tzinfo=UTC)
@@ -2440,13 +2682,11 @@ async def patch_movement_obs(
 ) -> dict[str, Any]:
     """Bling's estoque webhook doesn't carry the 'observação' field that
     the operator's planilha shows in the 'Responsável' column. This
-    endpoint lets the operator write that value in. Soft validation —
-    we only require the movement to exist and the user to have edit
-    permission; tag-scoping is enforced by /api/estoque/produtos which
-    is the only way the operator discovers movement IDs."""
+    endpoint lets the warehouse team update a movement within its assigned stock tags."""
     m = await session.get(StockMovement, movement_id)
     if m is None:
         raise HTTPException(404, detail={"code": "movement_not_found"})
+    await _exigir_tag_da_observacao(session, user, m.sku)
     m.observacao = (observacao or "").strip() or None
     await session.commit()
     return {"ok": True, "movement_id": str(m.id), "observacao": m.observacao}
@@ -2753,11 +2993,17 @@ async def _pedidos_na_cerca(
     if not pedidos:
         return set()
     where = [BlingOrder.numero.in_(pedidos)]
-    if tags is not None:
-        where.append(or_(*[_sql_clause_for_tag(BlingOrder.item_codigo, t) for t in tags]))
     cerca_equipe = _na_equipe(BlingOrder.loja, lojas)
     if cerca_equipe is not None:
         where.append(cerca_equipe)
+    if tags is not None:
+        # O lote de números já é limitado pelo chamador. Classificar o código inteiro
+        # também nos kits mistos mantém a mesma tag que a lista e o saldo do Estoque.
+        itens = (await session.execute(
+            select(BlingOrder.numero, BlingOrder.item_codigo).where(and_(*where)).distinct()
+        )).all()
+        centros = await z_do_centro(session)
+        return {n for n, sku in itens if n and _classify_sku_tag(sku, centros) in tags}
     rows = (
         await session.execute(select(BlingOrder.numero).where(and_(*where)).distinct())
     ).scalars().all()
@@ -2808,6 +3054,13 @@ async def list_videos_pendentes(
             .order_by(BlingOrder.numero, BlingOrder.item_index)
         )
     ).scalars().all()
+    centros = await z_do_centro(session)
+    tags_autorizadas = _tags_pedidos(user, None)
+    etiquetas_restritas = {
+        o.numero for o in orders
+        if not _item_na_operacao(o.item_codigo, o.loja, tags_autorizadas, lojas, centros)
+    }
+    orders = [o for o in orders if _item_na_operacao(o.item_codigo, o.loja, tags, lojas, centros)]
     store_ids: set[int] = set()
     for o in orders:
         try:
@@ -2868,11 +3121,10 @@ async def list_videos_pendentes(
                 or (o.loja or ""),
             }
     data = []
-    do_centro = await z_do_centro(session)
     for r in pendentes:
         cab = cabecalho.get(r.pedido_bling, {})
         itens = itens_por_pedido.get(r.pedido_bling, [])
-        tags_pedido = {_classify_sku_tag(i["sku"], do_centro) for i in itens} - {None}
+        tags_pedido = {_classify_sku_tag(i["sku"], centros) for i in itens} - {None}
         data.append({
             "pedido_bling": r.pedido_bling,
             "pedido_marketplace": cab.get("pedido_marketplace", ""),
@@ -2884,7 +3136,8 @@ async def list_videos_pendentes(
                 solicitantes.get(r.video_solicitado_por) if r.video_solicitado_por else None
             ),
             "refazer_motivo": r.video_refazer_motivo,
-            "etiqueta_disponivel": r.pedido_bling in com_etiqueta,
+            "etiqueta_disponivel": r.pedido_bling in com_etiqueta and r.pedido_bling not in etiquetas_restritas,
+            "etiqueta_restrita": r.pedido_bling in etiquetas_restritas,
             # Tranca a aba deste usuário? Só se algum item cai numa tag marcada
             # em "Trava de vídeo" no cadastro dele.
             "trava": bool(tags_pedido & trava_tags),
@@ -3103,7 +3356,7 @@ async def salvar_video_pedido(
     equipe de vendas só mexe em pedido das lojas dela (403)."""
     pedido_bling = pedido_bling.strip()
     link = normalizar_link_mega(body.link)
-    await _exigir_pedido_da_equipe(session, user, [pedido_bling])
+    await _exigir_pedidos_visiveis(session, user, [pedido_bling])
     existe = (
         await session.execute(
             select(BlingOrder.numero).where(BlingOrder.numero == pedido_bling).limit(1)
@@ -3137,7 +3390,7 @@ async def remover_video_pedido(
 ) -> Response:
     """Tira o link (colado no pedido errado, por exemplo). Equipe: só de
     pedido das lojas dela (403), checado antes de dizer se há vídeo."""
-    await _exigir_pedido_da_equipe(session, user, [pedido_bling.strip()])
+    await _exigir_pedidos_visiveis(session, user, [pedido_bling.strip()])
     row = await session.get(EstoquePedidoVideo, pedido_bling.strip())
     if row is None:
         raise HTTPException(404, detail={"code": "video_nao_encontrado"})

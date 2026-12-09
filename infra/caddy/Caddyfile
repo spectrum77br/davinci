@@ -1,10 +1,8 @@
 # DaVinci prod reverse proxy.
 # Path-based routing on two hostnames:
 #   {$DOMAIN_APP}             — full app (admin + operator)
-#   gestaoestoque.com         — operator-only portal: locked to
-#                               /controle-estoque by a Nuxt middleware,
-#                               root redirected here by Caddy. Same
-#                               backend containers.
+#   gestaoestoque.com         — stock portal. Nuxt chooses the landing page
+#                               according to the signed-in operator’s access.
 #
 # Caddy handles TLS automatically via Let's Encrypt HTTP-01.
 # Email used for ACME registration is set via {$ACME_EMAIL} env var.
@@ -96,11 +94,7 @@ gestaoestoque.com, www.gestaoestoque.com {
 
 	encode zstd gzip
 
-	# Root → operator's only page. Saves a round-trip vs letting the
-	# Nuxt middleware redirect on the client.
-	@root path /
-	redir @root /controle-estoque
-
+	# A página inicial do portal é escolhida pelo Nuxt conforme o acesso a Pedidos.
 	@api path /api /api/*
 	handle @api {
 		reverse_proxy api:8000
