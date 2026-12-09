@@ -1,6 +1,8 @@
 // App Uranyx (06/10/2026): o módulo do DaVinci que cuida do app dos clientes
 // Uranyx — catálogo (cópia do site conferida contra o DaVinci), manuais,
-// receitas, apps recomendados, contas, "Não fui eu" e a fila do SAC.
+// receitas, apps recomendados, contas, "Não fui eu" e a fila do SAC. Desde
+// 09/12/2026 também as receitas da máquina Smart Cooking JS6008 (aba Smart
+// Cooking, rotas /admin/maquina/*).
 //
 // As telas chamam /api/app-uranyx/* (a API do DaVinci repassa para /admin/*
 // da API do app, mesmos caminhos, com o token da equipe guardado no servidor:
@@ -19,6 +21,7 @@ export const TABS_APP_URANYX: RouteTab[] = [
   { to: '/app-uranyx/catalogo', label: 'Catálogo', adminOnly: true },
   { to: '/app-uranyx/excecoes', label: 'Exceções', adminOnly: true },
   { to: '/app-uranyx/receitas', label: 'Receitas', adminOnly: true },
+  { to: '/app-uranyx/smart-cooking', label: 'Smart Cooking', adminOnly: true },
   { to: '/app-uranyx/apps', label: 'Apps recomendados', adminOnly: true },
   { to: '/app-uranyx/contas', label: 'Contas', adminOnly: true },
   { to: '/app-uranyx/fila', label: 'Fila do SAC', adminOnly: true },
@@ -471,10 +474,42 @@ const CAMPO_LABEL: Record<string, string> = {
   arquivo: 'Arquivo',
   arquivo_id: 'Arquivo',
   nota: 'Nota',
+  // Smart Cooking (receitas da máquina)
+  dica_do_chef: 'Dica do chef',
+  categoria_id: 'Categoria',
+  publicada: 'Publicada',
+  ativa: 'Ativa',
+  porcoes: 'Porções',
+}
+
+// Os pedaços do caminho de um campo das porções da receita da máquina
+// (`porcoes.0.grupos.1.ingredientes.2.nome`).
+const PEDACO_PORCAO: Record<string, string> = {
+  porcoes: 'Porção',
+  grupos: 'Grupo',
+  ingredientes: 'Ingrediente',
+  passos: 'Passo',
+  nome: 'Nome',
+  quantidade: 'Quantidade',
+  unidade: 'Unidade',
+  descricao: 'Descrição',
 }
 
 export function campoLabel(campo: string): string {
   if (CAMPO_LABEL[campo]) return CAMPO_LABEL[campo]
+  // `porcoes.0.passos.2.descricao` → "Porção 1 › Passo 3 › Descrição"
+  if (/^porcoes\.\d/.test(campo)) {
+    const p = campo.split('.')
+    const out: string[] = []
+    for (let i = 0; i < p.length; i++) {
+      const rotuloPedaco = PEDACO_PORCAO[p[i]] ?? p[i]
+      if (/^\d+$/.test(p[i + 1] ?? '')) {
+        out.push(`${rotuloPedaco} ${Number(p[i + 1]) + 1}`)
+        i++
+      } else out.push(rotuloPedaco)
+    }
+    return out.join(' › ')
+  }
   // `ingredientes.3` → "Ingredientes (item 4)"
   const m = campo.match(/^(.+)\.(\d+)$/)
   if (m && CAMPO_LABEL[m[1]]) return `${CAMPO_LABEL[m[1]]} (item ${Number(m[2]) + 1})`
@@ -743,4 +778,470 @@ export function dataCurta(v: string | null | undefined): string {
 export function garantiaTexto(p: Pick<ProdutoCatalogo, 'meses_hardware' | 'meses_software_extra'>): string {
   const hw = `${p.meses_hardware} ${p.meses_hardware === 1 ? 'mês' : 'meses'}`
   return p.meses_software_extra > 0 ? `${hw} + ${p.meses_software_extra} de software` : hw
+}
+
+// ─── Smart Cooking JS6008 (09/12/2026) ──────────────────────────────────────
+// As receitas que o servidor IoT próprio (iot.uranyx.com.br) serve à máquina
+// Smart Cooking, copiadas do fornecedor para o banco da API do app. Rotas
+// /admin/maquina/* da API do app (contrato do Smart Cooking, seção 5). Cada
+// receita existe por (id, idioma). O pt-BR não existe no fornecedor (a máquina
+// recua do pt-BR para o pt-PT): nasce aqui, no "Traduzir para pt-BR". Só os
+// TEXTOS mudam no painel; os parâmetros de cozimento (tempo, temperatura,
+// velocidade) são do fornecedor e só se leem. A sincronização com o fornecedor
+// não apaga o que foi editado aqui (`editada`).
+export type IdiomaMaquina = 'pt-BR' | 'pt-PT' | 'en-US' | 'es-ES'
+
+export const IDIOMAS_MAQUINA: IdiomaMaquina[] = ['pt-BR', 'pt-PT', 'en-US', 'es-ES']
+
+export const IDIOMA_MAQUINA_LABEL: Record<string, string> = {
+  'pt-BR': 'Português (Brasil)',
+  'pt-PT': 'Português (Portugal)',
+  'en-US': 'Inglês (EUA)',
+  'es-ES': 'Espanhol (Espanha)',
+}
+
+// A aba abre no pt-PT: é onde estão as receitas do fornecedor (179 em 09/12);
+// as de pt-BR são as traduções feitas aqui.
+export const IDIOMA_MAQUINA_PADRAO: IdiomaMaquina = 'pt-PT'
+
+export type SituacaoReceitaMaquina = 'publicadas' | 'ocultas' | 'editadas'
+
+export const SITUACAO_RECEITA_MAQUINA_LABEL: Record<SituacaoReceitaMaquina, string> = {
+  publicadas: 'Publicadas',
+  ocultas: 'Ocultas',
+  editadas: 'Editadas aqui',
+}
+
+export type IdiomaResumoMaquina = { idioma: string; receitas: number; publicadas: number; editadas: number }
+
+export type SincronizacaoMaquina = {
+  id: number | string
+  inicio: string | null
+  fim: string | null
+  situacao: string
+  resumo: unknown
+  erro?: string | null
+}
+
+export type MaquinaVista = { device_id: string; ultima_chamada: string | null; chamadas: number }
+
+export type ResumoMaquina = {
+  idiomas: IdiomaResumoMaquina[]
+  categorias: number
+  ultima_sincronizacao: SincronizacaoMaquina | null
+  // As rotas da máquina que o nosso servidor responde do banco (IOT_ROTAS_LOCAIS);
+  // vazia = tudo repassado ao fornecedor.
+  rotas_locais: string[]
+  maquinas_7d: MaquinaVista[]
+  url_publica: string | null
+}
+
+export type CategoriaMaquina = {
+  id: number
+  idioma: string
+  nome: string
+  ordem: number
+  ativa: boolean
+  editada: boolean
+}
+
+export type ReceitaMaquinaResumo = {
+  id: number
+  idioma: string
+  nome: string
+  categoria_id: number | null
+  categoria_nome: string | null
+  dificuldade: string | null
+  // Caminho relativo da imagem espelhada (`uploads/20260815/x.jpg`): a tela
+  // pede pela rota maquina/arquivo/<caminho> (`urlArquivoMaquina`).
+  imagem: string | null
+  publicada: boolean
+  editada: boolean
+  // De onde veio esta versão: do fornecedor, ou daqui (tradução/criação). A do
+  // fornecedor não se apaga, só se oculta (publicada = false).
+  origem: string | null
+  idiomas: string[]
+  atualizado_em: string | null
+}
+
+export type IngredienteMaquina = { nome: string; quantidade: string; unidade: string }
+export type GrupoMaquina = { nome: string; ingredientes: IngredienteMaquina[] }
+export type PassoMaquina = {
+  numero: number
+  modo: string | null
+  utensilio: string | null
+  descricao: string
+  // `cooking_params` do fornecedor ([{hours, minutes, seconds, temperature, speed}]): só leitura.
+  parametros: unknown
+}
+export type PorcaoMaquina = {
+  quantidade: number | string | null
+  unidade: string
+  preparo_min: number | null
+  cozimento_min: number | null
+  grupos: GrupoMaquina[]
+  passos: PassoMaquina[]
+}
+
+export type ReceitaMaquina = ReceitaMaquinaResumo & {
+  descricao: string
+  dica_do_chef: string
+  porcoes: PorcaoMaquina[]
+}
+
+// Qual receita a gaveta abre: o id e o idioma da versão.
+export type AlvoReceitaMaquina = { id: number; idioma: string }
+
+// Busca sem acento e sem caixa ("maca" acha "Maçã").
+export function semAcento(s: string | null | undefined): string {
+  return (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+}
+
+function numeroOuZero(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0
+}
+
+// O resumo pode chegar incompleto (API do app de outra versão): a tela sempre
+// recebe os 4 idiomas da máquina, na ordem, mais qualquer outro que vier.
+export function normalizarResumoMaquina(r: any): ResumoMaquina {
+  const o = r && typeof r === 'object' ? r : {}
+  const veio: IdiomaResumoMaquina[] = (Array.isArray(o.idiomas) ? o.idiomas : [])
+    .filter((i: any) => i && typeof i.idioma === 'string')
+    .map((i: any) => ({
+      idioma: i.idioma,
+      receitas: numeroOuZero(i.receitas),
+      publicadas: numeroOuZero(i.publicadas),
+      editadas: numeroOuZero(i.editadas),
+    }))
+  const idiomas = [
+    ...IDIOMAS_MAQUINA.map((idioma) => veio.find((i) => i.idioma === idioma) ?? { idioma, receitas: 0, publicadas: 0, editadas: 0 }),
+    ...veio.filter((i) => !(IDIOMAS_MAQUINA as string[]).includes(i.idioma)),
+  ]
+  const ult = o.ultima_sincronizacao
+  return {
+    idiomas,
+    categorias: Array.isArray(o.categorias) ? o.categorias.length : numeroOuZero(o.categorias),
+    ultima_sincronizacao: ult && typeof ult === 'object' && ult.id != null ? ult : null,
+    rotas_locais: (Array.isArray(o.rotas_locais) ? o.rotas_locais : []).filter((x: unknown) => typeof x === 'string' && x),
+    maquinas_7d: (Array.isArray(o.maquinas_7d) ? o.maquinas_7d : [])
+      .filter((m: any) => m && m.device_id)
+      .map((m: any) => ({ device_id: String(m.device_id), ultima_chamada: m.ultima_chamada ?? null, chamadas: numeroOuZero(m.chamadas) })),
+    url_publica: typeof o.url_publica === 'string' && o.url_publica ? o.url_publica : null,
+  }
+}
+
+function decodificado(p: string): string {
+  try {
+    return decodeURIComponent(p)
+  } catch {
+    return p
+  }
+}
+
+// A imagem espelhada pela rota do painel (passa pelo repasse do DaVinci, com o
+// cookie da sessão). Aceita o caminho relativo do contrato ou, por garantia, a
+// URL inteira (só o caminho vale). Pedaço "." ou ".." não sai daqui.
+export function urlArquivoMaquina(caminho: string | null | undefined): string | null {
+  let c = (caminho || '').trim()
+  if (!c) return null
+  if (/^https?:\/\//i.test(c)) {
+    try {
+      c = new URL(c).pathname
+    } catch {
+      return null
+    }
+  }
+  const partes = c.split('/').filter(Boolean).map(decodificado)
+  if (!partes.length || partes.some((p) => p === '.' || p === '..')) return null
+  return `/api/app-uranyx/maquina/arquivo/${partes.map((p) => encodeURIComponent(p)).join('/')}`
+}
+
+export type FiltroReceitasMaquina = { categoria?: string; busca?: string; situacao?: '' | SituacaoReceitaMaquina }
+
+// Filtro da lista (na tela, sobre a lista do idioma): categoria (o id, como
+// texto do <select>), busca sem acento no nome, na categoria e no número, e a
+// situação.
+export function filtrarReceitasMaquina<T extends ReceitaMaquinaResumo>(lista: T[], f: FiltroReceitasMaquina): T[] {
+  const q = semAcento((f.busca || '').trim())
+  return lista.filter((r) => {
+    if (f.categoria && String(r.categoria_id ?? '') !== f.categoria) return false
+    if (f.situacao === 'publicadas' && !r.publicada) return false
+    if (f.situacao === 'ocultas' && r.publicada) return false
+    if (f.situacao === 'editadas' && !r.editada) return false
+    if (!q) return true
+    return semAcento(r.nome).includes(q) || semAcento(r.categoria_nome).includes(q) || String(r.id) === q
+  })
+}
+
+// O fornecedor manda easy/medium/hard; a API do app pode devolver assim ou já
+// em português. A gaveta oferece as opções no MESMO vocabulário da receita
+// (é o que a API do app aceita de volta).
+export const DIFICULDADE_MAQUINA_LABEL: Record<string, string> = {
+  easy: 'Fácil',
+  medium: 'Média',
+  hard: 'Difícil',
+  facil: 'Fácil',
+  media: 'Média',
+  dificil: 'Difícil',
+}
+
+export function opcoesDificuldadeMaquina(atual: string | null | undefined): { valor: string; label: string }[] {
+  const pt = ['facil', 'media', 'dificil']
+  const valores = atual && pt.includes(atual) ? pt : ['easy', 'medium', 'hard']
+  const out = valores.map((valor) => ({ valor, label: DIFICULDADE_MAQUINA_LABEL[valor] }))
+  if (atual && !valores.includes(atual)) out.push({ valor: atual, label: atual })
+  return out
+}
+
+// O modo de cada passo e os utensílios vêm em chinês do fornecedor (mesmo em pt-PT).
+export const MODO_PASSO_MAQUINA_LABEL: Record<string, string> = {
+  描述: 'Só instrução',
+  自定义: 'Personalizado',
+  称重: 'Pesagem',
+  开放式: 'Cozinhar (tampa aberta)',
+  发酵: 'Fermentação',
+  蒸煮: 'Vapor',
+  定时: 'Temporizador',
+}
+
+export const UTENSILIO_MAQUINA_LABEL: Record<string, string> = {
+  全能刀: 'Lâmina multiuso',
+  搅拌器: 'Batedor',
+  '3D搅拌器': 'Batedor 3D',
+  切菜配件: 'Acessório de corte',
+  蒸篮: 'Cesto de vapor',
+  大蒸笼: 'Vaporeira grande',
+  刮刀铲: 'Espátula',
+  锅塞: 'Copo medidor (tampa)',
+}
+
+function doisDigitos(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+// Os parâmetros de cozimento de um passo, para ler: "11 min · 100 °C · velocidade 6".
+// Zeros não aparecem; campo que a tela não conhece aparece cru.
+export function parametrosTexto(parametros: unknown): string[] {
+  const lista = Array.isArray(parametros) ? parametros : parametros && typeof parametros === 'object' ? [parametros] : []
+  const out: string[] = []
+  for (const p of lista as any[]) {
+    if (!p || typeof p !== 'object') continue
+    const partes: string[] = []
+    const h = numeroOuZero(p.hours)
+    const m = numeroOuZero(p.minutes)
+    const s = numeroOuZero(p.seconds)
+    if (h || m || s) {
+      if (h) partes.push(`${h} h${m || s ? ` ${doisDigitos(m)} min` : ''}${s ? ` ${doisDigitos(s)} s` : ''}`)
+      else partes.push(`${m ? `${m} min` : ''}${m && s ? ' ' : ''}${s ? `${s} s` : ''}`)
+    }
+    if (numeroOuZero(p.temperature)) partes.push(`${p.temperature} °C`)
+    if (numeroOuZero(p.speed)) partes.push(`velocidade ${p.speed}`)
+    for (const [k, v] of Object.entries(p)) {
+      if (['hours', 'minutes', 'seconds', 'temperature', 'speed'].includes(k)) continue
+      if (v === null || v === undefined || v === '' || v === 0) continue
+      partes.push(`${k.replace(/_/g, ' ')} ${typeof v === 'object' ? JSON.stringify(v) : v}`)
+    }
+    if (partes.length) out.push(partes.join(' · '))
+  }
+  return out
+}
+
+// ─── Smart Cooking: sincronização com o fornecedor ─────────────────────────
+// O POST maquina/sincronizar põe a cópia na fila do worker (202 `{id}`); a tela
+// acompanha pelo histórico (GET maquina/sincronizacoes) até ela terminar.
+export const SITUACAO_SINCRONIZACAO_LABEL: Record<string, string> = {
+  na_fila: 'na fila',
+  pendente: 'na fila',
+  rodando: 'rodando',
+  executando: 'rodando',
+  em_andamento: 'rodando',
+  ok: 'deu certo',
+  concluida: 'deu certo',
+  sucesso: 'deu certo',
+  parcial: 'em parte',
+  falhou: 'falhou',
+  erro: 'falhou',
+  cancelada: 'cancelada',
+}
+
+const SITUACOES_ANDAMENTO = ['na_fila', 'pendente', 'rodando', 'executando', 'em_andamento']
+const SITUACOES_FALHA = ['falhou', 'erro', 'cancelada']
+
+export type SeloSincronizacao = 'nunca' | 'andamento' | 'ok' | 'falhou'
+
+// Situação que a tela não conhece: terminou se tem `fim` (com erro = falhou).
+export function seloSincronizacao(s: Pick<SincronizacaoMaquina, 'situacao' | 'fim' | 'erro'> | null | undefined): SeloSincronizacao {
+  if (!s) return 'nunca'
+  const sit = String(s.situacao || '').toLowerCase()
+  if (SITUACOES_FALHA.includes(sit)) return 'falhou'
+  if (SITUACOES_ANDAMENTO.includes(sit)) return 'andamento'
+  if (!s.fim) return 'andamento'
+  return s.erro ? 'falhou' : 'ok'
+}
+
+const RESUMO_SYNC_LABEL: Record<string, string> = {
+  receitas: 'receitas',
+  categorias: 'categorias',
+  utensilios: 'utensílios',
+  imagens: 'imagens',
+  novas: 'novas',
+  novos: 'novos',
+  atualizadas: 'atualizadas',
+  atualizados: 'atualizados',
+  mantidas_editadas: 'editadas mantidas',
+  editadas_mantidas: 'editadas mantidas',
+  ignoradas: 'ignoradas',
+  erros: 'erros',
+  idiomas: 'idiomas',
+}
+
+function rotuloResumo(k: string): string {
+  return RESUMO_SYNC_LABEL[k] ?? IDIOMA_MAQUINA_LABEL[k] ?? k.replace(/_/g, ' ')
+}
+
+function valorResumo(v: unknown): string {
+  if (Array.isArray(v)) return v.every((x) => typeof x !== 'object') ? v.join(', ') : String(v.length)
+  if (v && typeof v === 'object') {
+    return Object.entries(v as Record<string, unknown>)
+      .map(([k, x]) => `${rotuloResumo(k)} ${x && typeof x === 'object' ? JSON.stringify(x) : String(x)}`)
+      .join(', ')
+  }
+  if (typeof v === 'boolean') return v ? 'sim' : 'não'
+  return String(v)
+}
+
+// O resumo da sincronização em linhas ("receitas: 227", "pt-PT: receitas 179, imagens 180").
+export function linhasResumoSincronizacao(resumo: unknown): string[] {
+  if (resumo == null || resumo === '') return []
+  if (typeof resumo === 'string') return [resumo]
+  if (typeof resumo !== 'object' || Array.isArray(resumo)) return [valorResumo(resumo)]
+  return Object.entries(resumo as Record<string, unknown>)
+    .filter(([, v]) => v !== null && v !== undefined && v !== '')
+    .map(([k, v]) => `${rotuloResumo(k)}: ${valorResumo(v)}`)
+}
+
+// ─── Smart Cooking: a gaveta da receita ─────────────────────────────────────
+export const ORIGEM_RECEITA_MAQUINA_LABEL: Record<string, string> = {
+  fornecedor: 'do fornecedor',
+  traducao: 'tradução feita aqui',
+  local: 'criada aqui',
+}
+
+// A do fornecedor não se apaga (só se oculta, desmarcando "Publicada").
+export function receitaDoFornecedor(r: Pick<ReceitaMaquinaResumo, 'origem'> | null | undefined): boolean {
+  return r?.origem === 'fornecedor'
+}
+
+export type FormPorcaoMaquina = {
+  quantidade: string
+  unidade: string
+  grupos: { nome: string; ingredientes: IngredienteMaquina[] }[]
+  passos: { descricao: string }[]
+}
+
+export type FormReceitaMaquina = {
+  nome: string
+  descricao: string
+  dica_do_chef: string
+  dificuldade: string
+  // id da categoria como texto do <select> ('' = sem categoria).
+  categoria_id: string
+  publicada: boolean
+  porcoes: FormPorcaoMaquina[]
+}
+
+// O fornecedor mistura \r\n e espaço no fim; o <textarea> devolve só \n.
+// Comparar e mandar assim não marca como "mudado" o que ninguém tocou.
+export function textoMaquina(v: unknown): string {
+  return v == null ? '' : String(v).replace(/\r\n?/g, '\n').trim()
+}
+
+export function formReceitaMaquina(r: ReceitaMaquina): FormReceitaMaquina {
+  return {
+    nome: r.nome ?? '',
+    descricao: r.descricao ?? '',
+    dica_do_chef: r.dica_do_chef ?? '',
+    dificuldade: r.dificuldade ?? '',
+    categoria_id: r.categoria_id == null ? '' : String(r.categoria_id),
+    publicada: !!r.publicada,
+    porcoes: (r.porcoes ?? []).map((p) => ({
+      quantidade: p.quantidade == null ? '' : String(p.quantidade),
+      unidade: p.unidade ?? '',
+      grupos: (p.grupos ?? []).map((g) => ({
+        nome: g.nome ?? '',
+        ingredientes: (g.ingredientes ?? []).map((i) => ({ nome: i.nome ?? '', quantidade: i.quantidade ?? '', unidade: i.unidade ?? '' })),
+      })),
+      passos: (p.passos ?? []).map((s) => ({ descricao: s.descricao ?? '' })),
+    })),
+  }
+}
+
+// Os textos das porções, na forma do PUT (posição por posição; os parâmetros
+// de cozimento nunca vão). A quantidade da porção que veio número volta número.
+function textosDasPorcoes(form: FormPorcaoMaquina[], originais: PorcaoMaquina[]) {
+  return form.map((p, i) => {
+    const qtdOriginal = originais[i]?.quantidade
+    const q = textoMaquina(p.quantidade)
+    const quantidade = typeof qtdOriginal === 'number' && /^\d+$/.test(q) ? Number(q) : q
+    return {
+      quantidade,
+      unidade: textoMaquina(p.unidade),
+      grupos: p.grupos.map((g) => ({
+        nome: textoMaquina(g.nome),
+        ingredientes: g.ingredientes.map((x) => ({
+          nome: textoMaquina(x.nome),
+          quantidade: textoMaquina(x.quantidade),
+          unidade: textoMaquina(x.unidade),
+        })),
+      })),
+      passos: p.passos.map((s) => ({ descricao: textoMaquina(s.descricao) })),
+    }
+  })
+}
+
+// O corpo do PUT maquina/receitas/{id}: só o que mudou (nada mudou = `{}`). As
+// porções vão inteiras (só os textos) quando qualquer texto delas mudou.
+// `problemas`: o que não sai daqui (nome curto, texto que tinha conteúdo e
+// ficou vazio, quantidade da porção que não é número).
+export function corpoReceitaMaquina(r: ReceitaMaquina, f: FormReceitaMaquina): { corpo: Record<string, unknown>; problemas: string[] } {
+  const problemas: string[] = []
+  const antes = formReceitaMaquina(r)
+  const corpo: Record<string, unknown> = {}
+
+  const nome = textoMaquina(f.nome)
+  if (nome !== textoMaquina(antes.nome)) {
+    if (nome.length < 2) problemas.push('Nome: use pelo menos 2 letras.')
+    corpo.nome = nome
+  }
+  for (const k of ['descricao', 'dica_do_chef'] as const) {
+    if (textoMaquina(f[k]) !== textoMaquina(antes[k])) corpo[k] = textoMaquina(f[k])
+  }
+  if ((f.dificuldade || '') !== (antes.dificuldade || '') && f.dificuldade) corpo.dificuldade = f.dificuldade
+  if (f.categoria_id !== antes.categoria_id && f.categoria_id) corpo.categoria_id = Number(f.categoria_id)
+  if (f.publicada !== antes.publicada) corpo.publicada = f.publicada
+
+  const originais = r.porcoes ?? []
+  const novas = textosDasPorcoes(f.porcoes, originais)
+  if (JSON.stringify(novas) !== JSON.stringify(textosDasPorcoes(antes.porcoes, originais))) {
+    const velhas = textosDasPorcoes(antes.porcoes, originais)
+    novas.forEach((p, i) => {
+      const v = velhas[i]
+      const porcao = novas.length > 1 ? `Porção ${i + 1}, ` : ''
+      if (typeof originais[i]?.quantidade === 'number' && typeof p.quantidade !== 'number') {
+        problemas.push(`${porcao}quantidade: use um número inteiro (ex.: 4).`)
+      }
+      p.grupos.forEach((g, gi) => {
+        g.ingredientes.forEach((x, xi) => {
+          if (!x.nome && v?.grupos[gi]?.ingredientes[xi]?.nome) {
+            problemas.push(`${porcao}${g.nome || `grupo ${gi + 1}`}, ingrediente ${xi + 1}: o nome não pode ficar vazio.`)
+          }
+        })
+      })
+      p.passos.forEach((s, si) => {
+        if (!s.descricao && v?.passos[si]?.descricao) problemas.push(`${porcao}passo ${si + 1}: a descrição não pode ficar vazia.`)
+      })
+    })
+    corpo.porcoes = novas
+  }
+  return { corpo, problemas }
 }
