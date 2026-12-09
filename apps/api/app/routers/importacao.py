@@ -44,6 +44,12 @@ hora — a situação "deleted" vem do cadastro do ERP (o CSV do acerto da Venda
 o número com todos os códigos excluídos sai da lista e da contagem, fora a
 linha com quantidade em lote aberto. POST /previa-exclusao (só leitura, quem
 exclui produto no ERP): o que a lixeira faria na Compras.
+
+M-673 (09/12/2026): GET /products devolve `descricao`, `codigo` e `cor_cadastro` — a
+Descrição (o products.name do cadastro do ERP), o Código sem a tag de envio e a Cor
+do cadastro, como o Estoque › Produtos mostra, pelo código exato com a tag; a
+leitura do ERP é a mesma da M-615 e a das cores é uma consulta a mais, as duas na
+vista guardada 60 s (services/importacao_estoque.campos_do_cadastro). Não lido = null.
 """
 from __future__ import annotations
 
@@ -701,6 +707,8 @@ async def list_products(
             lote_target_skus=target_sku_by_pair.get(p.id, {}),
             lote_item_ids=item_id_by_pair.get(p.id, {}),
             dica_compras=importacao_estoque.dica_da_linha(vista, p.sku, p.id in abertos),
+            # M-673: Descrição, Código (sem a tag) e Cor como o Estoque › Produtos mostra.
+            **importacao_estoque.campos_do_cadastro(vista, do_estoque["codigo_estoque"]),
             created_at=p.created_at, updated_at=p.updated_at,
         ))
     return out

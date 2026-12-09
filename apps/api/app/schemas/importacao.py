@@ -193,6 +193,14 @@ class ImportProductOut(ImportProductBase):
     # M-519 (06/12/2026): "Compras desligado; fica até o lote fechar" na linha de Compras = Não
     # (ou kit) que só fica por ter quantidade em lote aberto; None nas outras.
     dica_compras: str | None = None
+    # M-673 (09/12/2026): a Descrição, o Código e a Cor como o Estoque › Produtos mostra, pelo
+    # código exato com a tag (services/importacao_estoque.campos_do_cadastro), só no GET /products.
+    # `descricao`: o products.name do cadastro do ERP; `codigo`: o código sem a tag de envio
+    # (a019.cd → a019); `cor_cadastro`: a Cor do cadastro (sem cor, ""). None = não deu para ler:
+    # a tela mostra o valor de antes (nome_estoque, codigo_estoque, cor) só nesse campo.
+    descricao: str | None = None
+    codigo: str | None = None
+    cor_cadastro: str | None = None
     created_at: datetime
     updated_at: datetime
 

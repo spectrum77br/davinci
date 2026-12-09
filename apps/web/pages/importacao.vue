@@ -70,6 +70,14 @@
 // quantidade em lote aberto continua, com a dica "Compras desligado; fica até o lote fechar"
 // (dica_compras) e o ícone âmbar na Descrição. A contagem da barra, o Excel da lista e a
 // Cotação do Celular saem das linhas que o servidor manda: só as à vista. Nada é apagado.
+//
+// M-673 (09/12/2026): Descrição, Código e Cor iguais ao Estoque › Produtos — o servidor manda
+// `descricao` (o nome do cadastro), `codigo` (o código sem a tag de envio: a019.cd → a019) e
+// `cor_cadastro` (a Cor do cadastro), e a tabela mostra como vieram, sem o tituloLimpo: a
+// célula, a dica, a ordem A–Z, a largura, o Excel da lista e o filtro Cor acompanham. Campo
+// null (o servidor não leu): só nele vale o de antes (nome_estoque, codigo_estoque, cor). O
+// código com a tag continua por dentro (lotes, Cotação, Frete, o Excel de um lote, a dica do
+// Estoque e a busca).
 import { computed, onMounted, reactive, ref, toRaw, watch } from 'vue'
 import {
   Pencil, Plus, Trash2, Search, Download, X, AlertCircle, ChevronDown,
@@ -321,6 +329,12 @@ type Product = {
   // M-519 (06/12/2026): "Compras desligado; fica até o lote fechar" na linha de Compras = Não
   // (ou kit) que só fica por ter quantidade em lote aberto; null nas outras.
   dica_compras?: string | null
+  // M-673 (09/12/2026): como o Estoque › Produtos mostra, pelo código exato com a tag —
+  // descricao = o nome do cadastro; codigo = o código sem a tag de envio; cor_cadastro = a
+  // Cor do cadastro (sem cor, ""). null/ausente = não lido: vale o de antes só nesse campo.
+  descricao?: string | null
+  codigo?: string | null
+  cor_cadastro?: string | null
 }
 type CotacaoParams = {
   categoria: string
@@ -682,7 +696,7 @@ const ehFiltroNomes = (f: ChaveFiltro): f is FiltroNomes => (FILTROS_NOMES as re
 const opcoesNomes = computed<Record<FiltroNomes, OpcaoFiltro[]>>(() => ({
   produto_modelo: opcoesDeNomes(products.value.map((p) => p.produto_modelo)),
   produto_modelo_fabricante: opcoesDeNomes(products.value.map((p) => p.produto_modelo_fabricante)),
-  cor: opcoesDeNomes(products.value.map((p) => p.cor)),
+  cor: opcoesDeNomes(products.value.map((p) => corDaLinha(p))),
 }))
 // M-668: todos os lotes do departamento (abertos e fechados) contam no filtro Lote: desmarcado
 // pelo nome, mesmo escondido pela Situação, liga o filtro dos produtos. As caixas do menu Lotes
@@ -740,7 +754,8 @@ function chaveDaLinha(p: Product, f: FiltroCaixas): string | null {
   if (f === 'reposicao') return chaveReposicao(reposicaoDe(p)?.valor)
   // Lote: a linha cabe em vários; '' = passa (id de lote nunca é vazio).
   if (f === 'lote') return linhasDosLotes.value?.has(p.id) ? '' : null
-  return chaveNome(p[f])
+  // M-673: o filtro Cor confere a Cor que a célula mostra (a do cadastro).
+  return chaveNome(f === 'cor' ? corDaLinha(p) : p[f])
 }
 const custoDaLinha = (p: Product): number | null =>
   p.custo_bling == null || p.custo_bling === '' ? null : Number(p.custo_bling)
@@ -933,8 +948,8 @@ function celulaExcel(row: Product, chave: ChaveColuna): CelulaPlanilha {
     case 'descricao': return descricaoDaLinha(row)
     case 'produto_modelo': return row.produto_modelo ?? ''
     case 'produto_modelo_fabricante': return row.produto_modelo_fabricante ?? ''
-    case 'cor': return row.cor ?? ''
-    case 'codigo': return row.codigo_estoque ?? ''
+    case 'cor': return corDaLinha(row)
+    case 'codigo': return codigoDaLinha(row)
     case 'custo': return centavosOuVazio(row.custo_bling)
     case 'estoque': return numeroOuVazio(row.estoque_bling)
     case 'vendas_30d': return numeroOuVazio(row.vendas_30d)
@@ -1091,7 +1106,11 @@ function tituloCabecalho(chave: ChaveColuna): string | undefined {
 // característica), só com as colunas Produto modelo e Produto modelo
 // fabricante à vista; escondida alguma, a Descrição de antes. Aqui só há
 // produto simples (nunca o "Kit Malas").
+// M-673 (09/12/2026): com a `descricao` do servidor (o nome do cadastro do Estoque › Produtos), a
+// Descrição é ela como veio, sem o tituloLimpo e sem depender das colunas à vista; a regra de
+// cima só vale na linha em que o servidor não leu o cadastro (descricao null).
 function descricaoDe(row: Product, { comCor = true, comChina = true, comModelo = true } = {}): string {
+  if (row.descricao != null) return row.descricao
   const nome = (row.nome_estoque ?? '').trim()
   if (!nome) return ''
   const produto = comModelo && comChina ? { modelo: row.produto_modelo, centro: row.centro_custo, composto: false } : null
@@ -1106,10 +1125,20 @@ const descricoes = computed(() => new Map(products.value.map((p) => [p.id, descr
 function descricaoDaLinha(row: Product): string {
   return descricoes.value.get(row.id) ?? descricaoDe(row, opcoesDescricao.value)
 }
-// A dica da Descrição: o nome inteiro do Estoque e, na linha de Compras desligado que fica pelo
-// lote aberto (M-519), a dica dela embaixo. Sem nenhum dos dois, sem dica.
+// A dica da Descrição: o texto da célula (M-673; sem a `descricao` do servidor, o nome inteiro de
+// antes) e, na linha de Compras desligado que fica pelo lote aberto (M-519), a dica dela embaixo.
+// Sem nenhum dos dois, sem dica.
 function tituloDescricao(row: Product): string | undefined {
-  return [row.nome_estoque, row.dica_compras].filter(Boolean).join('\n') || undefined
+  const texto = row.descricao != null ? descricaoDaLinha(row) : row.nome_estoque
+  return [texto, row.dica_compras].filter(Boolean).join('\n') || undefined
+}
+// M-673: o Código e a Cor da célula, da dica, do Excel da lista, da ordem e do filtro Cor — os
+// do cadastro (`codigo` sem a tag de envio, `cor_cadastro`); null = não lido: os de antes.
+function codigoDaLinha(row: Product): string {
+  return row.codigo != null ? row.codigo : (row.codigo_estoque ?? '')
+}
+function corDaLinha(row: Product): string {
+  return row.cor_cadastro != null ? row.cor_cadastro : (row.cor ?? '')
 }
 // Custo do Estoque (custo_bling), só leitura: "630,00", sem R$; vazio "—".
 function textoCusto(row: Product): string {
@@ -1139,8 +1168,8 @@ function compararLinhas(a: Product, b: Product): number {
   const db = descricaoDaLinha(b)
   if (!da !== !db) return da ? -1 : 1
   return ordemTexto.compare(da, db)
-    || ordemTexto.compare(a.cor ?? '', b.cor ?? '')
-    || ordemTexto.compare(a.codigo_estoque || a.sku || '', b.codigo_estoque || b.sku || '')
+    || ordemTexto.compare(corDaLinha(a), corDaLinha(b))
+    || ordemTexto.compare(codigoDaLinha(a) || a.sku || '', codigoDaLinha(b) || b.sku || '')
 }
 const produtosEmOrdem = computed(() => [...products.value].sort(compararLinhas))
 
@@ -2788,8 +2817,8 @@ watch(tab, () => fecharPainelLote())
                 </td>
                 <td v-else-if="col.chave === 'produto_modelo'"><div class="texto-corte" :title="row.produto_modelo || undefined">{{ row.produto_modelo || '—' }}</div></td>
                 <td v-else-if="col.chave === 'produto_modelo_fabricante'"><div class="texto-corte" :title="row.produto_modelo_fabricante || undefined">{{ row.produto_modelo_fabricante || '—' }}</div></td>
-                <td v-else-if="col.chave === 'cor'"><div class="texto-corte" :title="row.cor || undefined">{{ row.cor || '—' }}</div></td>
-                <td v-else-if="col.chave === 'codigo'"><div class="texto-corte" :title="row.codigo_estoque || undefined">{{ row.codigo_estoque || '—' }}</div></td>
+                <td v-else-if="col.chave === 'cor'"><div class="texto-corte" :title="corDaLinha(row) || undefined">{{ corDaLinha(row) || '—' }}</div></td>
+                <td v-else-if="col.chave === 'codigo'"><div class="texto-corte" :title="codigoDaLinha(row) || undefined">{{ codigoDaLinha(row) || '—' }}</div></td>
                 <td v-else-if="col.chave === 'custo'" class="whitespace-nowrap">{{ textoCusto(row) }}</td>
                 <td v-else-if="col.chave === 'estoque'" :title="tituloEstoque(row)">{{ row.estoque_bling ?? '—' }}</td>
                 <td v-else-if="col.chave === 'vendas_30d'">{{ row.vendas_30d ?? '—' }}</td>
