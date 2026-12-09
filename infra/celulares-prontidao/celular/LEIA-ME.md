@@ -1,0 +1,271 @@
+# Celulares de prontidão: preparar o celular
+
+Plano aprovado em 09/12/2026 (`relatorios/celulares_prontidao/plano.md`, fora do git).
+
+Este guia é para quem prepara o celular **no escritório, uma vez**. A pessoa em casa não faz nada disso.
+
+**O que não muda:** o IP da loja no celular (link, Hiddify, Cortar agora, Soltar o IP) continua igual.
+
+## Como funciona
+
+- **droidVNC-NG** mostra a tela. Atende só **dentro do celular** (127.0.0.1:5900), com senha. Não liga sozinho no boot.
+- **Termux** mantém um túnel cifrado (SSH) até o servidor: `tunel@app.hadken.com`, porta **2222**. O túnel leva duas portas:
+  - **15900 + número do celular**: a tela;
+  - **16900 + número do celular**: o controle.
+- **Controle** (127.0.0.1:5901 no celular): o DaVinci manda `start`, `stop` ou `status`. Nada mais é aceito.
+- **Vigia**: a cada 30 s, para a tela se ela ficar ligada mais de 30 min ou se escutar fora do celular.
+- **Hiddify**: só o Chrome passa pelo IP da loja. O túnel usa a internet da casa.
+
+Exemplo: o celular nº 7 usa as portas 15907 (tela) e 16907 (controle).
+
+## Antes de começar (uma vez por Mac)
+
+1. **adb** instalado: `brew install android-platform-tools`.
+2. **APKs oficiais.** Precisa de ~400 MB livres.
+   ```
+   infra/celulares-prontidao/celular/baixar_apks.sh
+   ```
+   Eles vão para `~/.davinci-celulares/apks/`. O script confere o sha256 e a assinatura de cada um contra `apks.manifesto`:
+   - Termux 0.118.3 e Termux:Boot 0.8.1, do F-Droid;
+   - droidVNC-NG 2.22.3, do GitHub do autor;
+   - Hiddify 5.9.15 arm64, do GitHub.
+3. **Chave do servidor do túnel.** Só depois que o serviço `celulares_tunel` estiver no ar (`infra/celulares-prontidao/tunel/README.md`). Salve em `~/.davinci-celulares/servidor_tunel_ed25519.pub` por um destes caminhos:
+   - no DaVinci, tela Celulares: a linha "known_hosts" do servidor (`GET /api/celulares/servidor`). Pode colar a linha inteira, com o `davinci-tunel` na frente;
+   - ou quem tem acesso ao servidor:
+     ```
+     ssh -i ~/.ssh/coolify root@46.225.188.20 cat /opt/davinci/data/celulares-tunel/publico/ssh_host_ed25519_key.pub \
+       > ~/.davinci-celulares/servidor_tunel_ed25519.pub
+     ```
+   - Nunca use `ssh-keyscan`: a chave tem que vir por um acesso já autenticado.
+   - O preparo mostra a impressão digital. Compare com a do servidor.
+
+## Checklist no escritório (por celular, ~45 min)
+
+### No celular, antes do script
+
+- [ ] Android 14 ou mais novo, do modelo testado na Etapa 1.
+- [ ] Se veio de outro titular: **zerar** (restaurar de fábrica). 1 celular = 1 titular.
+- [ ] No assistente inicial: **pular** a conta Google. Nunca pôr conta Google.
+- [ ] Tela de bloqueio: **Nenhum**. O script recusa celular com senha, PIN ou padrão.
+- [ ] Samsung: desligar o **Auto Blocker** (Configurações › Segurança e privacidade). Ele bloqueia o cabo.
+- [ ] Ligar a **depuração USB**:
+  - Sobre o telefone › tocar 7× em "Número da versão";
+  - Opções do desenvolvedor › Depuração USB;
+  - ligar no Mac e tocar em "Sempre permitir".
+- [ ] Wi-Fi do escritório (o Termux baixa pacotes).
+
+### No DaVinci
+
+- [ ] Celulares › cadastrar: nome e titular. **Anote o número** (id).
+
+### No Mac
+
+```
+infra/celulares-prontidao/celular/preparar_celular.sh --id 7
+```
+
+O script:
+1. confere o Android, a tela sem senha e que não há outro app de VPN;
+2. instala os 4 apps pelo cabo, só se o sha256 e a assinatura baterem;
+3. ajusta o celular:
+   - tira os apps da economia de bateria;
+   - desliga o "phantom process killer";
+   - tela apaga em 10 min;
+   - localização desligada;
+   - câmera do Chrome liberada e localização do Chrome negada;
+   - atualização automática do sistema desligada;
+4. droidVNC-NG:
+   - permissão fixa de ver a tela;
+   - acessibilidade (toque e digitação);
+   - `defaults.json` com: só dentro do celular, senha, chave de acesso e não ligar no boot;
+5. cria no Mac a chave do túnel, a senha da tela e a chave de acesso, em `~/.davinci-celulares/celular-7/` (só você lê);
+6. **Termux, a única parte com você:**
+   - o Termux abre no celular;
+   - quando aparecer o `$`, aperte Enter no Mac;
+   - o script digita o comando e acompanha;
+   - os segredos vão pelo cabo e não passam pela memória compartilhada do celular;
+7. testa:
+   - o controle responde;
+   - a tela liga e responde como VNC;
+   - ela escuta só dentro do celular;
+   - ela para;
+   - o celular reinicia e o controle volta sozinho, com a tela desligada;
+8. mostra a **chave pública** e copia a **senha da tela**, para colar no DaVinci;
+9. pergunta se ficou verde. Se ficou, **desliga a depuração USB** e as opções do desenvolvedor.
+
+Para rodar de novo (atualizar apps ou scripts), religue a depuração USB e rode o mesmo comando. O que já está certo fica igual. A chave e a senha continuam as mesmas.
+
+### No celular, depois do script
+
+- [ ] **Hiddify:**
+  - Região = Outro;
+  - DNS falso ligado;
+  - Roteamento por aplicativo = incluir **só o Chrome** ("Apenas proxy");
+  - **não** ligar "VPN sempre ativa" nem "Bloquear conexões sem VPN": cortaria o túnel.
+- [ ] **Chrome:**
+  - abrir uma vez e "Usar sem conta";
+  - desligar "Salvar senhas" e o preenchimento automático;
+  - nunca usar aba anônima.
+- [ ] Navegador separado só para o link do IP da loja (plano, item 1).
+- [ ] Limite de carga em 85%:
+  - Samsung: Bateria › Proteção da bateria;
+  - Motorola: Otimizar carregamento.
+- [ ] Atualização do sistema no menu do fabricante. Samsung: Atualização de software › baixar automaticamente por Wi-Fi = desligado.
+- [ ] Troca automática de Wi-Fi para 4G desligada. Samsung: Wi-Fi › Intelligent Wi-Fi.
+- [ ] Samsung: Bateria › Limites de uso em segundo plano › **Apps que nunca dormem**:
+  - Termux;
+  - Termux:Boot;
+  - droidVNC-NG;
+  - Hiddify.
+- [ ] Wi-Fi da casa gravado, se tiver a senha, e chip 4G.
+- [ ] Etiqueta com o nome do titular: "Só para a facial, não mexer".
+- [ ] Opcional: religar o Auto Blocker. Para preparar de novo, desligue antes.
+
+## Como testar
+
+- **O script já testa** controle, tela, portas e reinício.
+- **Verde no DaVinci:** depois de colar a chave, a bolinha fica verde em até 2 min.
+- **Reinício à mão:** desligue e ligue o celular. Tem que voltar a verde em até 3 min, sem ninguém tocar nele.
+- **Rede da casa:** de outro aparelho no mesmo Wi-Fi, `nc -vz <IP do celular> 5900` tem que ser **recusado**.
+- **De ponta a ponta:**
+  - no DaVinci, Abrir;
+  - a tela aparece;
+  - tocar e digitar no Chrome;
+  - Encerrar;
+  - a notificação do droidVNC-NG some.
+
+## O que a pessoa em casa nunca faz
+
+- Não abre o droidVNC-NG nem o Termux.
+- Não toca em **Exit** na notificação do Termux.
+- Não desliga a acessibilidade, mesmo se o Android avisar que o app "tem controle total".
+- Não atualiza nem instala apps.
+- Não põe senha de tela.
+- Não liga VPN, nem "Secure Wi-Fi".
+- Não tira o celular da tomada nem do Wi-Fi.
+
+Ela só atende o telefone, aperta o botão de ligar se a tela estiver apagada e faz a facial.
+
+## Tirar um celular (perdido, roubado, troca de titular)
+
+1. **No DaVinci:** Celulares › desativar o celular. A chave sai do servidor e ele não conecta mais.
+   - A conexão que já estava aberta cai em até ~5 s (a vigia do túnel derruba).
+2. **No Mac:** apagar a pasta do celular, que tem a chave privada e a senha da tela.
+   ```
+   rm -rf ~/.davinci-celulares/celular-7
+   ```
+3. **Se o celular voltar:** zerar e preparar do zero.
+
+**Só trocar a chave** (suspeita de vazamento):
+```
+preparar_celular.sh --id 7 --nova-chave --pular-apks
+```
+Depois, cole a nova chave no DaVinci. Com `--nova-senha`, troca também a senha da tela.
+
+## Não ficou verde
+
+1. **A chave colada é a mesma?** Compare a impressão digital que o script mostrou.
+2. **A porta 2222 passa no firewall?** De um celular no 4G: `nc -vz app.hadken.com 2222`.
+   - Recusado ou conectado = passa.
+   - Tempo esgotado = falta a regra no firewall da Hetzner.
+3. **O controle está de pé?** Com a depuração ligada:
+   ```
+   preparar_celular.sh --id 7 --so-testar --sem-reiniciar --manter-depuracao
+   ```
+4. **Logs no celular**, no Termux:
+   - `tail ~/.davinci/log/tunel.log`
+     - "Permission denied" = chave não cadastrada;
+     - "remote port forwarding failed" = número ou portas trocados;
+     - "Host key verification failed" = chave do servidor errada.
+   - `bash ~/.davinci/supervisor.sh --conferir`
+
+## Por dentro (para quem mexe no DaVinci)
+
+| Onde | O quê |
+|---|---|
+| Mac `~/.davinci-celulares/celular-N/` | `id_ed25519` (+`.pub`), `senha_vnc`, `chave_acesso`, `info.txt`. Pasta 700, arquivos 600. |
+| Celular, Termux `~/.davinci/` | `celular.conf`, `segredos`, `id_ed25519`, `known_hosts` (servidor fixo como `davinci-tunel`), `comum.sh`, `controle.sh`, `supervisor.sh`, `log/`, `run/` |
+| Celular, `~/.termux/boot/10-davinci-celular` | Pega o wake lock e sobe o supervisor no boot |
+| Celular, `Android/data/net.christianbeier.droidvnc_ng/files/defaults.json` | `interfaceName=lo`, porta 5900, senha, chave de acesso, `startOnBoot=false`, sem transferência de arquivo. Só o app e o adb leem. |
+
+**Túnel.** O celular roda:
+
+```
+ssh -N -p 2222 … -R 0.0.0.0:<15900+id>:127.0.0.1:5900 -R 0.0.0.0:<16900+id>:127.0.0.1:5901 tunel@app.hadken.com
+```
+
+- Opções: `ExitOnForwardFailure`, `ServerAliveInterval=15` × 3, chave do servidor fixa (`HostKeyAlias=davinci-tunel`, só ssh-ed25519).
+- Se cair, tenta de novo: espera 5 s, dobrando até 2 min.
+- A linha que o servidor precisa no `authorized_keys`:
+  ```
+  restrict,port-forwarding,permitlisten="0.0.0.0:<15900+id>",permitlisten="0.0.0.0:<16900+id>" <chave pública colada>
+  ```
+
+**Controle.** ASCII, uma linha de cada lado, e a conexão fecha.
+
+| Pedido | Respostas | Demora máxima |
+|---|---|---|
+| `status` | `ok ligado`, `ok desligado` | ~1 s (até 2 s) |
+| `start` | `ok ligado`, `erro nao_ligou`, `erro ocupado` | ~21 s |
+| `stop` | `ok desligado`, `erro nao_desligou`, `erro ocupado` | ~9 s |
+
+A api espera 3, 25 e 10 s (`apps/api/app/celulares/controle.py`). `erro ocupado` = outro `start`/`stop` do mesmo celular em andamento há mais de 4 s.
+
+Qualquer pedido também pode receber:
+- `erro exposto`: a tela escutava fora do celular, e o controle já mandou parar;
+- `erro comando_invalido`, `erro tempo`, `erro config`, `erro sem_chave`.
+
+Regras para o DaVinci:
+- **Verde = o controle responde `ok …`** ao `status`.
+  - Não sondar a porta da tela para saber se está online. Com a tela parada nada escuta lá.
+  - Com a tela ligada, cada sonda conta como cliente e acende a tela.
+- Mandar `start` antes de abrir a tela e `stop` ao encerrar. Os dois podem ser repetidos sem problema.
+- `start` com a tela já ligada responde `ok ligado` sem fazer nada.
+- **Senha da tela:** 8 letras ou números. O VNC só usa os 8 primeiros caracteres.
+- **A chave de acesso** só precisa existir no celular. O DaVinci não usa.
+
+## Testes
+
+No Mac, sem celular e sem servidor:
+
+```
+infra/celulares-prontidao/celular/testes/testar_celular.sh            # controle, supervisor, ajudante
+infra/celulares-prontidao/celular/testes/testar_celular.sh --com-sshd  # + túnel com um sshd descartável
+```
+
+- `--com-sshd` confere três coisas: a chave fixa, o `permitlisten` e o `ExitOnForwardFailure`.
+- `APKS_TESTE=<pasta>` confere também os APKs que estiverem na pasta.
+
+## O que só um celular de verdade confirma (Etapa 1)
+
+Testado só com simulação no Mac.
+
+**O Termux ligando a tela sozinho:**
+- o Termux liga o droidVNC-NG em segundo plano (`am startservice` + lista de bateria) no Android 14/15, em Samsung e Motorola;
+- a permissão fixa de tela (`PROJECT_MEDIA`) pula o pedido "Começar a gravar?", inclusive com a **tela apagada**. Se travar, a pessoa aperta o botão de ligar, ou usamos "manter acesa na tomada".
+
+**O que o preparo grava:**
+- a acessibilidade ligada pelo cabo continua ligada. Atenção: `am force-stop` no droidVNC-NG a desliga. O script só faz isso **antes** de ligá-la;
+- o droidVNC-NG lê o `defaults.json`. O preparo confere pelo logcat e para se não ler;
+- o desligamento do phantom process killer e a tela sem bloqueio continuam depois de desligar as opções do desenvolvedor.
+
+**Leituras que o controle faz no celular:**
+- o Termux consegue ler `/proc/net/tcp`. Sem isso:
+  - o controle usa a sonda e a marca "ligada desde";
+  - o vigia de "escutando fora do celular" fica cego. O preparo confere as portas pelo `ss` do adb.
+
+**O passo do Termux no preparo:**
+- o `input text` digita no Termux;
+- o `adb reverse` com `/dev/tcp` do bash funciona no Termux;
+- o Termux:Boot sobe o supervisor depois do reinício, sem ninguém desbloquear.
+
+**Comandos que mudam por fabricante:**
+- o texto de `locksettings verify`;
+- o formato de `cmd package query-services`.
+
+**No dia a dia:**
+- Android 15: a proteção de tela compartilhada pode esconder o código do ML nas notificações e campos de senha durante a transmissão. A permissão fixa não isenta. O ajuste `disable_screen_share_protections_for_apps_and_notifications` existe, mas o script **não** liga. Decidir depois do teste;
+- o Hiddify ligado no Chrome não derruba o túnel;
+- o tempo para reconectar na troca Wi-Fi ↔ 4G (~1 min esperado);
+- a demora da tela (Alemanha ↔ Brasil);
+- o túnel fica estável dias seguidos com a tela apagada (wake lock na tomada).

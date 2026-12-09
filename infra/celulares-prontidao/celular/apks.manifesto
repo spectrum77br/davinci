@@ -1,0 +1,20 @@
+# APKs dos celulares de prontidão — fontes oficiais, conferidas em 09/12/2026.
+# Os arquivos NÃO ficam no git. Baixe com ./baixar_apks.sh (ou à mão, pelos links abaixo)
+# para ~/.davinci-celulares/apks/. O preparar_celular.sh recusa qualquer arquivo cujo
+# sha256 OU certificado de assinatura não bata com esta lista.
+#
+# Regras:
+#   - Termux e Termux:Boot SEMPRE do F-Droid (mesma assinatura, mesmo sharedUserId).
+#     Os builds do GitHub do Termux usam uma chave de teste pública: NÃO usar.
+#   - droidVNC-NG do GitHub do autor (a chave do F-Droid é outra; nunca misturar fontes,
+#     senão a atualização falha).
+#   - Hiddify v5.9.15 do GitHub, arm64 (a v6.0.0 é pré-lançamento: NÃO usar).
+#   - Para atualizar: trocar a linha aqui (versão, sha256, link), baixar e rodar o preparo
+#     de novo com o celular no escritório. O certificado não deve mudar.
+#
+# Ordem = ordem de instalação (Termux antes do Termux:Boot).
+# pacote|arquivo|versão|sha256 do arquivo|sha256 do certificado|link oficial
+com.termux|com.termux_1002.apk|0.118.3|e6265a57eb5ca363808488e3b01955958bed93bc0c8a0d281849b363b11027ec|228fb2cfe90831c1499ec3ccaf61e96e8e1ce70766b9474672ce427334d41c42|https://f-droid.org/repo/com.termux_1002.apk
+com.termux.boot|com.termux.boot_1000.apk|0.8.1|6f7cf9b94f539d3efd4af3544ff819947b49395275d8cfa7e5f80de14f3d9cf8|228fb2cfe90831c1499ec3ccaf61e96e8e1ce70766b9474672ce427334d41c42|https://f-droid.org/repo/com.termux.boot_1000.apk
+net.christianbeier.droidvnc_ng|droidvnc-ng-2.22.3.apk|2.22.3|71c752dab6c948c0e1ea06916f2ffd484bbc7c57a48af0ee05a718aca3adab8b|79a7b6922e8a4f32050c93665f671736b5879f98a773031e55a19efffc36aeb9|https://github.com/bk138/droidVNC-NG/releases/download/v2.22.3/droidvnc-ng-2.22.3.apk
+app.hiddify.com|Hiddify-Android-arm64.apk|5.9.15|d769cc01418df7b3871f4930b57527c00b4bc58ea10522d674b30c35e37f8bd9|454bf1f622d0fd5ebf93d4ce51fe5d4a93083b710bf2a01480cd570254c73d92|https://github.com/hiddify/hiddify-app/releases/download/v5.9.15/Hiddify-Android-arm64.apk
