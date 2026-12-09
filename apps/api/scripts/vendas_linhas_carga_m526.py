@@ -17,8 +17,8 @@ DE ONDE VEM CADA CAMPO (o que o Produtos 2 mostra):
     Vendas: produto_regras.lista (a função da lista do Produtos 2), com a linha achada como o ERP
     acha (importacao_estoque.linha_do_codigo). A Categoria de venda e a Garantia são as do produto
     desde a carga da M-525: sem ela gravada o roteiro PARA.
-  * Descrição: o título limpo da lista e do Excel (estoque_movimentacao.titulo_limpo, com a Cor, a
-    Condição, os dados da China e a regra da mala da M-515).
+  * Descrição: o texto gravado no cadastro, como está (desde 09/12/2026; antes, o título limpo da
+    lista — linhas_do_cadastro_leitura.descricao_do_cadastro).
 
 SIMULAR (o padrão): conexão com default_transaction_read_only=on (o banco recusa qualquer escrita).
 Por departamento: linhas antes/depois (com o que o Excel de 05/12 esperava), o de-para, os códigos

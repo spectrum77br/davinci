@@ -173,7 +173,8 @@ def departamento_do_centro(centro: str | None, raiz: str | None) -> str | None:
 class Codigo:
     """Um código do Produtos 2 com o que a regra olha. `departamento` = celular/mala/eletro pelo
     Centro de custo (None = fora da tela Vendas); `kit` = Formato Composto (Tipo kit no ERP);
-    `descricao` = a Descrição da lista (o título limpo); `condicao` = as condições, A–Z."""
+    `descricao` = a Descrição gravada no cadastro (até 09/12/2026, o título limpo); `condicao` =
+    as condições, A–Z."""
 
     codigo: str
     numero: str
