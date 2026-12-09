@@ -151,6 +151,15 @@ async def test_liberado_passa(client, thorfinn, app_falso):
         "contas/busca",
         "reclamacoes/x/decidir",
         "fila/c1/reenviar",
+        # Smart Cooking JS6008 (contrato do Smart Cooking, seção 5)
+        "maquina/resumo",
+        "maquina/categorias/4",
+        "maquina/receitas",
+        "maquina/receitas/3",
+        "maquina/receitas/3/traduzir",
+        "maquina/sincronizar",
+        "maquina/sincronizacoes",
+        "maquina/arquivo/uploads/20260815/e5c9af0f14038bab9e06c27cb4abdd87.jpg",
     ],
 )
 def test_rotas_do_contrato_passam(rota_permitida):
@@ -172,6 +181,11 @@ def test_rotas_do_contrato_passam(rota_permitida):
         "catalogo/%2e%2e/%2E%2E/perfil",
         "catalogo/./x",
         "catalogo/abc/skus/dg300%2F..",  # %2F que vira ".." depois de decodificado
+        "maquina-x",
+        "maquinas/resumo",
+        "maquin%61/resumo",
+        "maquina/arquivo/../../perfil",
+        "maquina/arquivo/uploads/%2e%2e/%2e%2e/perfil",
     ],
 )
 def test_o_resto_nao_passa(rota_proibida):
@@ -186,6 +200,7 @@ def test_o_resto_nao_passa(rota_proibida):
         "/api/app-uranyx/_dev/emails",
         "/api/app-uranyx/catalogo-x",
         "/api/app-uranyx/catalogo/%2e%2e/%2e%2e/perfil",
+        "/api/app-uranyx/maquina/arquivo/%2e%2e/%2e%2e/perfil",
         "/api/app-uranyx/",
     ],
 )
@@ -286,6 +301,107 @@ async def test_sincronizar_tem_60_s(client, thorfinn, app_falso):
     await client.post("/api/app-uranyx/catalogo/sincronizar")
     await client.get("/api/app-uranyx/catalogo/sincronizacao")
     assert app_falso.tempos == [60.0, 10.0]
+
+
+# ─── Smart Cooking JS6008 (maquina/*) ─────────────────────────────────────────
+
+
+async def test_maquina_leitura_passa_com_a_query(client, thorfinn, app_falso):
+    """Lista de receitas da máquina: idioma, categoria, busca e situação vão como vieram."""
+    lista = [{"id": 3, "idioma": "pt-PT", "nome": "Salada de cenouras", "idiomas": ["pt-PT"]}]
+    app_falso.responder = lambda _r: httpx.Response(200, json=lista)
+    r = await client.get(
+        "/api/app-uranyx/maquina/receitas?idioma=pt-PT&categoria_id=1&busca=ma%C3%A7%C3%A3"
+        "&situacao=editadas"
+    )
+    assert r.status_code == 200, r.text
+    assert r.json() == lista
+    p = app_falso.ultimo
+    assert p.method == "GET"
+    assert str(p.url) == (
+        f"{BASE}/admin/maquina/receitas?idioma=pt-PT&categoria_id=1&busca=ma%C3%A7%C3%A3"
+        "&situacao=editadas"
+    )
+    assert p.headers["authorization"] == f"Bearer {TOKEN}"
+    assert app_falso.tempos == [10.0]
+
+
+async def test_maquina_put_e_traduzir_e_apagar(client, thorfinn, app_falso, log):
+    """PUT dos textos, POST traduzir (sem corpo, de/para na query) e DELETE da tradução."""
+    app_falso.responder = lambda r: httpx.Response(200, json={"id": 3, "idioma": "pt-BR"})
+    corpo = {"nome": "Salada de cenoura", "porcoes": [{"passos": [{"descricao": "Rale."}]}]}
+    r = await client.put("/api/app-uranyx/maquina/receitas/3?idioma=pt-BR", json=corpo)
+    assert r.status_code == 200, r.text
+    p = app_falso.ultimo
+    assert (p.method, str(p.url)) == ("PUT", f"{BASE}/admin/maquina/receitas/3?idioma=pt-BR")
+    assert json.loads(p.content) == corpo
+
+    r = await client.post("/api/app-uranyx/maquina/receitas/3/traduzir?de=pt-PT&para=pt-BR")
+    assert r.status_code == 200, r.text
+    p = app_falso.ultimo
+    assert p.method == "POST"
+    assert str(p.url) == f"{BASE}/admin/maquina/receitas/3/traduzir?de=pt-PT&para=pt-BR"
+    assert p.content == b""
+
+    # A tradução que já existe: o 409 da API do app passa como veio.
+    conflito = {"erro": "conflito", "mensagem": "Já existe a tradução pt-BR.", "campos": {}}
+    app_falso.responder = lambda _r: httpx.Response(409, json=conflito)
+    r = await client.post("/api/app-uranyx/maquina/receitas/3/traduzir?de=pt-PT&para=pt-BR")
+    assert r.status_code == 409
+    assert r.json() == conflito
+
+    app_falso.responder = lambda _r: httpx.Response(204)
+    r = await client.delete("/api/app-uranyx/maquina/receitas/3?idioma=pt-BR")
+    assert r.status_code == 204
+    assert str(app_falso.ultimo.url) == f"{BASE}/admin/maquina/receitas/3?idioma=pt-BR"
+
+    acoes = [(a["metodo"], a["caminho"], a["status"]) for ev, a in log.linhas]
+    assert acoes == [
+        ("PUT", "/maquina/receitas/3", 200),
+        ("POST", "/maquina/receitas/3/traduzir", 200),
+        ("POST", "/maquina/receitas/3/traduzir", 409),
+        ("DELETE", "/maquina/receitas/3", 204),
+    ]
+
+
+async def test_maquina_sincronizar_e_202_na_fila(client, thorfinn, app_falso, log):
+    """A sincronização com o fornecedor vai para a fila do worker: 202 `{id}` na hora
+    (10 s, não é rota longa), e o registro guarda o id da sincronização."""
+    app_falso.responder = lambda _r: httpx.Response(202, json={"id": 41})
+    r = await client.post("/api/app-uranyx/maquina/sincronizar")
+    assert r.status_code == 202, r.text
+    assert r.json() == {"id": 41}
+    assert app_falso.ultimo.method == "POST"
+    assert app_falso.tempos == [10.0]
+    acoes = [kw for ev, kw in log.linhas if ev == "app_uranyx_acao"]
+    assert acoes == [
+        {
+            "email": THORFINN,
+            "metodo": "POST",
+            "caminho": "/maquina/sincronizar",
+            "status": 202,
+            "id_criado": "41",
+        }
+    ]
+
+
+async def test_maquina_arquivo_passa_a_imagem(client, thorfinn, app_falso):
+    """A miniatura do painel: a imagem espelhada volta com o tipo dela e o nosniff."""
+    jpg = b"\xff\xd8\xff\xe0" + b"x" * 64
+    app_falso.responder = lambda _r: httpx.Response(
+        200, content=jpg, headers={"Content-Type": "image/jpeg", "Cache-Control": "max-age=86400"}
+    )
+    r = await client.get(
+        "/api/app-uranyx/maquina/arquivo/uploads/20260815/e5c9af0f14038bab9e06c27cb4abdd87.jpg"
+    )
+    assert r.status_code == 200
+    assert r.content == jpg
+    assert r.headers["content-type"] == "image/jpeg"
+    assert r.headers["cache-control"] == "max-age=86400"
+    _nosniff(r)
+    assert app_falso.ultimo.url.raw_path == (
+        b"/api/app/v1/admin/maquina/arquivo/uploads/20260815/e5c9af0f14038bab9e06c27cb4abdd87.jpg"
+    )
 
 
 # ─── Upload ────────────────────────────────────────────────────────────────────

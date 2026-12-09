@@ -1,7 +1,8 @@
 """App Uranyx (06/10/2026): o painel do app dos clientes da Uranyx, por dentro do DaVinci.
 
 Contrato: `docs/integracao/conteudo-e-catalogo-v1.md`, seção 6, no repositório
-app-uranyx. Uma rota só, que repassa para a API do app:
+app-uranyx (e, para `maquina/*`, o contrato do Smart Cooking JS6008, seção 5).
+Uma rota só, que repassa para a API do app:
 
   /api/app-uranyx/<resto>  →  {APP_URANYX_API_URL}/admin/<resto>
 
@@ -151,8 +152,12 @@ async def _corpo(request: Request, tipo: str | None) -> bytes:
 
 
 def _id_criado(resp: repasse.Resposta) -> str | None:
-    """O id do que acabou de ser criado (o caminho do POST ainda não o tem)."""
-    if resp.status not in (200, 201) or not repasse.e_json(resp.cabecalhos.get("content-type")):
+    """O id do que acabou de ser criado (o caminho do POST ainda não o tem). O 202
+    é o "Sincronizar com o fornecedor" da Smart Cooking: o id é o da sincronização
+    que entrou na fila."""
+    if resp.status not in (200, 201, 202) or not repasse.e_json(
+        resp.cabecalhos.get("content-type")
+    ):
         return None
     try:
         dados = json.loads(resp.conteudo)

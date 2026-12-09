@@ -90,7 +90,8 @@ const REQUERENTE = {
 }
 
 // ---------------------------------------------------------------- todos os SFCs do módulo
-const PAGINAS = ['catalogo', 'excecoes', 'receitas', 'apps', 'contas', 'fila']
+// smart-cooking (09/12/2026): a aba das receitas da máquina; o teste dela é o app-uranyx-smart-cooking-sfc.cjs.
+const PAGINAS = ['catalogo', 'excecoes', 'receitas', 'smart-cooking', 'apps', 'contas', 'fila']
 const COMPONENTES = fs.readdirSync(path.join(__dirname, '../components')).filter((f) => f.startsWith('AppUranyx'))
 assert.ok(COMPONENTES.length >= 10, 'componentes do módulo presentes')
 const descritores = {}
