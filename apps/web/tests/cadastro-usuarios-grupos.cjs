@@ -458,31 +458,30 @@ const celula = (linha, i) => linha[i]
     assert.match(t.$('[data-acao="atualizar"]').className, /\bbtn-primary\b/)
     assert.doesNotMatch(t.$('[data-acao="incluir"]').className, /btn-primary/, '+ Incluir branco')
     // As colunas, a caixinha na frente e o Editar (cheio, na cor do tema) no fim.
-    assert.deepEqual(t.titulos(), ['', 'Nome', 'E-mail', 'Grupos', 'Equipe', 'Tags de estoque', 'Tuta', 'UpSeller', 'Bling', 'AdsPower', 'Duoke', 'Threema', 'Papel', 'Status', 'Último login', ''])
+    // 09/12/2026 (Marco): sem Papel (os Grupos já dizem quem é administrador), Duoke, Tuta e Equipe.
+    assert.deepEqual(t.titulos(), ['', 'Nome', 'E-mail', 'Grupos', 'Tags de estoque', 'UpSeller', 'Bling', 'AdsPower', 'Threema', 'Status', 'Último login', ''])
     assert.match(t.$('table').className, /^tabela-padrao /)
     assert.match(t.$('thead').className, /sticky top-0/)
     const linhas = t.corpo()
     assert.deepEqual(linhas.map((l) => celula(l, 1)), ['Admin de sempre', 'israel', 'londres', 'novata', 'paris'], 'A–Z pelo nome')
     assert.deepEqual(linhas.map((l) => celula(l, 3)), ['Tudo (administrador)', 'Sem grupo', 'Sem grupo', 'Sem grupo', 'Estoque'])
-    assert.deepEqual(linhas.map((l) => celula(l, 4)), ['—', 'Equipe 2', 'Equipe 1', '—', '—'])
-    assert.equal(celula(linhas[4], 5), 'SP, CI')
-    assert.deepEqual(linhas.map((l) => celula(l, 12)), ['Administrador', 'Usuário', 'Usuário', 'Usuário', 'Usuário'])
-    assert.equal(celula(linhas[3], 13), 'PendenteAprovar', 'o Aprovar ao lado do Status de quem está pendente')
+    assert.equal(celula(linhas[4], 4), 'SP, CI')
+    assert.equal(celula(linhas[3], 9), 'PendenteAprovar', 'o Aprovar ao lado do Status de quem está pendente')
     assert.ok(linhas.every((l) => l.at(-1) === 'Editar'))
     assert.match(t.$('tbody [data-acao="editar"]').className, /btn btn-sm btn-primary h-6/)
     assert.equal(t.contador(), '5 usuários · 0 selecionados')
-    // O cabeçalho arrasta (a peça comum) e o Layout tem as 14 colunas, com "Filtrar" só nas 5 de poucos valores.
-    assert.equal(t.$$('thead th[data-ordem-th]').length, 14)
+    // O cabeçalho arrasta (a peça comum) e o Layout tem as 10 colunas, com "Filtrar" só nas 3 de poucos valores.
+    assert.equal(t.$$('thead th[data-ordem-th]').length, 10)
     const itens = t.$$('[data-menu-layout] [data-ordem-item]')
-    assert.equal(itens.length, 14)
+    assert.equal(itens.length, 10)
     assert.deepEqual(itens.filter((i) => [...i.querySelectorAll('button')].some((b) => t.texto(b) === 'Filtrar')).map((i) => t.texto(i).replace(/\s*Filtrar$/, '')),
-      ['Grupos', 'Equipe', 'Tags de estoque', 'Papel', 'Status'])
+      ['Grupos', 'Tags de estoque', 'Status'])
     // Esconder uma coluna guarda as ESCONDIDAS neste navegador.
-    await t.clicar(itens.find((i) => t.texto(i) === 'Tuta').querySelector('input[type="checkbox"]'))
-    assert.ok(!t.titulos().includes('Tuta'))
-    assert.equal(armazem.get('cadastroUsuarios.colunasOcultas'), 'tuta')
-    await t.clicar(t.$$('[data-menu-layout] [data-ordem-item]').find((i) => t.texto(i) === 'Tuta').querySelector('input[type="checkbox"]'))
-    assert.ok(t.titulos().includes('Tuta'))
+    await t.clicar(itens.find((i) => t.texto(i) === 'UpSeller').querySelector('input[type="checkbox"]'))
+    assert.ok(!t.titulos().includes('UpSeller'))
+    assert.equal(armazem.get('cadastroUsuarios.colunasOcultas'), 'upseller')
+    await t.clicar(t.$$('[data-menu-layout] [data-ordem-item]').find((i) => t.texto(i) === 'UpSeller').querySelector('input[type="checkbox"]'))
+    assert.ok(t.titulos().includes('UpSeller'))
     // A busca procura em todas as colunas (o grupo também).
     await t.digitar(t.$('[data-campo="busca"]'), 'estoque')
     assert.deepEqual(t.corpo().map((l) => celula(l, 1)), ['paris'])
@@ -524,7 +523,7 @@ const celula = (linha, i) => linha[i]
     // Aprovar quem está pendente.
     await t.clicar('tr[data-usuario="novata"] [data-acao="aprovar"]')
     assert.deepEqual(t.calls.filter(([m]) => m === 'PATCH').at(-1), ['PATCH', '/api/users/novata', { status: 'active' }])
-    assert.equal(celula(t.corpo()[3], 13), 'Ativo')
+    assert.equal(celula(t.corpo()[3], 9), 'Ativo')
 
     // A linha abre a janela da pessoa; a caixinha, o Threema e o Editar não abrem pela linha.
     assert.equal(t.$('[data-usuario-editar]'), null)
