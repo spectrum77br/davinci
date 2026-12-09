@@ -19,7 +19,7 @@ export type ColunasDoGrupo = Record<string, ColunasDaTabela>
 /** `servidor`: desligada, o servidor nem envia o dado (as outras só somem da tela). */
 export type ColunaDaTabela = { chave: string, rotulo: string, servidor: boolean }
 /** Uma tabela com colunas que o grupo pode desligar; `tela` = a permissão que a abre. */
-export type TabelaDoGrupo = { chave: string, tela: string, nome: string, colunas: ColunaDaTabela[] }
+export type TabelaDoGrupo = { chave: string, tela: string, nome: string, colunas: ColunaDaTabela[], layout?: boolean }
 export type Grupo = { id: number, nome: string, descricao: string, permissoes: Matriz, colunas: ColunasDoGrupo, telas: number, pessoas: PessoaDoGrupo[] }
 export type ListaDeGrupos = { grupos: Grupo[], telas: string[], fora_dos_grupos: string[], tabelas: TabelaDoGrupo[] }
 export type MudancaDaPessoa = Mudancas & { id: string, nome: string }

@@ -43,6 +43,9 @@ class Tabela:
     tela: str  # o recurso de permissão que abre a tabela
     nome: str  # como aparece na janela do grupo
     colunas: tuple[Coluna, ...]
+    # A tela tem o botão Layout para a pessoa? Sem ele (colunas paradas), o grupo só liga e desliga
+    # colunas: não há Layout para tirar.
+    layout: bool = True
 
     @property
     def chaves(self) -> tuple[str, ...]:
@@ -85,7 +88,50 @@ _CONTAS = Tabela(
     ),
 )
 
-TABELAS: tuple[Tabela, ...] = (_CONTAS,)
+# Operação › Estoque › aba Movimentação (erp_local/static/product-movement.js, movColunas), de quem
+# entra pelo Controle de Estoque "ver" e as tags de estoque (services/erp_acesso.so_movimentacao).
+# A Descrição fica sempre. Coluna desligada some da lista, do Layout e do Excel; o dado continua na
+# resposta de /api/estoque/movimentacao (a tela precisa dele para as contas e os quadros).
+_ESTOQUE_MOVIMENTACAO = Tabela(
+    chave="estoque_movimentacao",
+    tela="controle_estoque",
+    nome="Estoque › Movimentação",
+    colunas=(
+        Coluna("produto_modelo", "Produto modelo"),
+        Coluna("cor", "Cor"),
+        Coluna("condicao", "Condição"),
+        Coluna("code", "Código (SKU)"),
+        Coluna("centro_custo", "Centro de custo"),
+        Coluna("categoria", "Produto categoria"),
+        Coluna("estoque", "Estoque"),
+        Coluna("entrada", "Entrada"),
+        Coluna("saida", "Saída"),
+        Coluna("saldo", "Saldo"),
+        Coluna("reserva", "Reserva"),
+        Coluna("pedidos_enviados", "Pedidos enviados"),
+        Coluna("pedidos_conferidos", "Pedidos conferidos"),
+        Coluna("conferido", "Conferido"),
+    ),
+)
+
+# Operação › Estoque › aba Produtos de quem só consulta (erp_local/static/product-consulta.js;
+# permissão estoque_produtos). Colunas paradas, sem Layout. A Descrição fica sempre.
+_ESTOQUE_PRODUTOS = Tabela(
+    chave="estoque_produtos",
+    tela="estoque_produtos",
+    nome="Estoque › Produtos",
+    layout=False,
+    colunas=(
+        Coluna("produto_modelo", "Produto modelo"),
+        Coluna("cor", "Cor"),
+        Coluna("condicao", "Condição"),
+        Coluna("code", "Código"),
+        Coluna("estoque", "Estoque"),
+        Coluna("fotos", "Fotos"),
+    ),
+)
+
+TABELAS: tuple[Tabela, ...] = (_CONTAS, _ESTOQUE_MOVIMENTACAO, _ESTOQUE_PRODUTOS)
 POR_CHAVE: dict[str, Tabela] = {t.chave: t for t in TABELAS}
 
 
@@ -96,6 +142,7 @@ def para_a_tela() -> list[dict[str, Any]]:
             "chave": t.chave,
             "tela": t.tela,
             "nome": t.nome,
+            "layout": t.layout,
             "colunas": [
                 {"chave": c.chave, "rotulo": c.rotulo, "servidor": bool(c.campos)}
                 for c in t.colunas
@@ -128,7 +175,7 @@ def _uma(tabela: Tabela, valor: Any) -> dict[str, Any]:
     pedidas = set(pedidas) if isinstance(pedidas, list) else set()
     return {
         "ocultas": [c for c in tabela.chaves if c in pedidas],  # na ordem da tabela
-        "sem_layout": valor.get("sem_layout") is True,
+        "sem_layout": tabela.layout and valor.get("sem_layout") is True,
     }
 
 

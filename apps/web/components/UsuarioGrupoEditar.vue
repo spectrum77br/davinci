@@ -313,7 +313,9 @@ const CAMPO = 'h-8 w-full rounded border border-input bg-background px-2 text-sm
                             <Lock v-if="c.servidor" class="size-3 shrink-0 text-muted-foreground" aria-label="o servidor corta" />
                           </label>
                         </div>
+                        <!-- Tabela de colunas paradas (sem o botão Layout na tela): não há Layout para tirar. -->
                         <label
+                          v-if="tab.layout !== false"
                           class="mt-1 flex h-6 cursor-pointer items-center gap-2 border-t px-1 pt-1 text-xs"
                           title="Com o Layout, a pessoa arruma a ordem, esconde e filtra as colunas liberadas. Sem ele, ela vê as liberadas como estão."
                         >

@@ -67,7 +67,7 @@ function tabelasDoServidor() {
     const campo = (nome) => new RegExp(`^    ${nome}="([^"]+)",$`, 'm').exec(bloco)[1]
     const colunas = [...bloco.matchAll(/^        Coluna\("([^"]+)", "([^"]+)"(, campos=\(([^)]*)\))?\),$/gm)].map((m) => ({ chave: m[1], rotulo: m[2], servidor: !!m[3] }))
     assert.equal(colunas.length, (bloco.split(/^TABELAS/m)[0].match(/^        Coluna\(/gm) || []).length, 'todas as colunas lidas')
-    tabelas.push({ chave: campo('chave'), tela: campo('tela'), nome: campo('nome'), colunas })
+    tabelas.push({ chave: campo('chave'), tela: campo('tela'), nome: campo('nome'), layout: !/^    layout=False,$/m.test(bloco), colunas })
   }
   return tabelas
 }
@@ -839,6 +839,39 @@ const celula = (linha, i) => linha[i]
     assert.equal(j(), null)
     assert.deepEqual(banco.grupos[0].colunas, {})
     assert.equal(celula(t.corpo()[0], 4), '—')
+
+    // O Estoque (09/12/2026): a Movimentação na tela que a abre (Controle de Estoque), com o Layout;
+    // a aba Produtos de consulta na dela, de colunas paradas (sem Layout para tirar).
+    assert.deepEqual(TABELAS.map((x) => [x.chave, x.tela, x.nome, x.layout, x.colunas.length]), [
+      ['contas', 'lojas_info', 'Contas', true, 26],
+      ['estoque_movimentacao', 'controle_estoque', 'Estoque › Movimentação', true, 14],
+      ['estoque_produtos', 'estoque_produtos', 'Estoque › Produtos', false, 6],
+    ])
+    await t.clicar('[data-acao="incluir"]')
+    for (const [tela, nome] of [['controle_estoque', 'Controle de Estoque'], ['estoque_produtos', CAN.RESOURCE_LABELS.estoque_produtos]]) {
+      await t.clicar(j().querySelector(`tr[data-tela="${tela}"] input[aria-label="Ver: ${nome}"]`))
+      await t.clicar(j().querySelector(`[data-colunas-de="${tela}"]`))
+    }
+    const mov = j().querySelector('[data-colunas-quadro="controle_estoque"] [data-tabela="estoque_movimentacao"]')
+    assert.match(t.texto(mov), /^Estoque › MovimentaçãoMarcar todas·Limpartodas as 14 colunas à vista/)
+    assert.deepEqual([...mov.querySelectorAll('input[data-coluna]')].map((c) => c.dataset.coluna).slice(0, 4), ['produto_modelo', 'cor', 'condicao', 'code'])
+    assert.ok(mov.querySelector('[data-campo="layout"]').checked)
+    assert.equal(mov.querySelectorAll('[data-icone="Lock"]').length, 0, 'só somem da tela: sem cadeado')
+    const cons = j().querySelector('[data-colunas-quadro="estoque_produtos"] [data-tabela="estoque_produtos"]')
+    assert.deepEqual([...cons.querySelectorAll('input[data-coluna]')].map((c) => c.dataset.coluna), ['produto_modelo', 'cor', 'condicao', 'code', 'estoque', 'fotos'])
+    assert.equal(cons.querySelector('[data-campo="layout"]'), null, 'colunas paradas: sem a caixinha do Layout')
+    await t.clicar(mov.querySelector('[data-coluna="saldo"]'))
+    await t.clicar(cons.querySelector('[data-coluna="fotos"]'))
+    assert.equal(t.texto(j().querySelector('[data-colunas-de="controle_estoque"]')), '13 de 14')
+    assert.equal(t.texto(j().querySelector('[data-colunas-de="estoque_produtos"]')), '5 de 6')
+    await t.digitar(j().querySelector('[data-campo="nome"]'), 'Estoque')
+    await salvar()
+    assert.deepEqual(banco.grupos.find((g) => g.nome === 'Estoque').colunas, {
+      estoque_movimentacao: { ocultas: ['saldo'], sem_layout: false }, estoque_produtos: { ocultas: ['fotos'], sem_layout: false },
+    })
+    assert.equal(celula(t.corpo()[0], 4), 'Estoque › Movimentação: sem Saldo; Estoque › Produtos: sem Fotos')
+    banco.grupos = banco.grupos.filter((g) => g.nome !== 'Estoque')
+    await t.clicar('[data-acao="atualizar"]')
 
     // Excluir: grupo com pessoas é recusado com o motivo; vazio, sai.
     banco.grupos.push({ id: banco.proximo++, nome: 'Antigo', descricao: '', permissoes: {}, membros: [] })

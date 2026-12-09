@@ -57,5 +57,22 @@ const erpTagTexto=t=>ERP_TAGS_SUFIXO.includes(t)?`.${t}`:ERP_TAGS_PREFIXO.includ
 function erpPessoaDe(me){
  const validas=[...ERP_TAGS_SUFIXO,...ERP_TAGS_PREFIXO,...ERP_TAGS_NOME];
  const tags=[...new Set((Array.isArray(me?.stock_tags)?me.stock_tags:[]).filter(t=>typeof t==='string').map(t=>t.trim().toLowerCase()).filter(t=>validas.includes(t)))];
- return {editar:me?.permissions?.controle_estoque?.edit===true,tags,produtos:me?.erp_produtos===true,movimentacao:me?.erp_movimentacao===true};
+ return {editar:me?.permissions?.controle_estoque?.edit===true,tags,produtos:me?.erp_produtos===true,movimentacao:me?.erp_movimentacao===true,
+  colunas:me?.colunas&&typeof me.colunas==='object'?me.colunas:{}};
+}
+// 09/12/2026 (Marco: "ele não terá essa ideia de Layout: poderá ver o que for permitido para o grupo dele"): as
+// colunas que os grupos da pessoa fecham numa tabela (Cadastros › Usuários grupos › Editar; as tabelas e as chaves
+// são as de apps/api/app/services/acesso_colunas.py; o /me traz o resultado em `colunas`). Só para quem não é
+// administrador (o completo vê tudo, sempre com Layout). {ocultas: Set das chaves fechadas, semLayout: sem o botão
+// Layout nesta tabela — valem as liberadas, na ordem de fábrica}.
+const ERP_SEM_COLUNAS_FECHADAS={ocultas:new Set(),semLayout:false};
+let erpColunasLidas=null,erpColunasDe=null;
+function erpColunasDoGrupo(tabela){
+ if(erpNivel!=='movimentacao'||!erpPessoa)return ERP_SEM_COLUNAS_FECHADAS;
+ if(erpColunasDe!==erpPessoa){erpColunasDe=erpPessoa;erpColunasLidas=new Map();}
+ if(!erpColunasLidas.has(tabela)){
+  const r=erpPessoa.colunas?.[tabela];
+  erpColunasLidas.set(tabela,{ocultas:new Set(Array.isArray(r?.ocultas)?r.ocultas.map(String):[]),semLayout:r?.sem_layout===true});
+ }
+ return erpColunasLidas.get(tabela);
 }

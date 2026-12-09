@@ -696,6 +696,37 @@ def test_colunas_o_que_o_servidor_corta_e_administrador_ve_tudo():
     assert "platform" not in marcadas and "account_name" not in marcadas
 
 
+def test_colunas_do_estoque_cada_tabela_na_tela_que_a_abre():
+    """09/12/2026 (Marco): as tabelas do Estoque também entram na janela do grupo."""
+    mov = acesso_colunas.POR_CHAVE["estoque_movimentacao"]
+    cons = acesso_colunas.POR_CHAVE["estoque_produtos"]
+    assert (mov.tela, mov.layout) == ("controle_estoque", True)
+    assert (cons.tela, cons.layout) == ("estoque_produtos", False)
+    for t in (mov, cons):
+        assert t.tela in RESOURCES and len(set(t.chaves)) == len(t.chaves)
+        # Só somem da tela (o dado é o mesmo do estoque): nada para o servidor cortar.
+        assert all(not c.campos for c in t.colunas)
+    estoque = {"controle_estoque": VER, "estoque_produtos": VER}
+    pedido = {
+        "estoque_movimentacao": {"ocultas": ["saldo", "code"], "sem_layout": True},
+        "estoque_produtos": {"ocultas": ["fotos"], "sem_layout": True},
+    }
+    # A de colunas paradas não tem Layout para tirar: o "sem_layout" dela não fica gravado.
+    assert acesso_colunas.limpar(pedido, estoque) == {
+        "estoque_movimentacao": {"ocultas": ["code", "saldo"], "sem_layout": True},
+        "estoque_produtos": {"ocultas": ["fotos"], "sem_layout": False},
+    }
+    assert acesso_colunas.limpar({"estoque_produtos": {"sem_layout": True}}, estoque) == {}
+    # Cada tabela segue a tela dela: quem só abre a Movimentação não leva a regra da consulta.
+    assert acesso_colunas.limpar(pedido, {"controle_estoque": VER}) == {
+        "estoque_movimentacao": {"ocultas": ["code", "saldo"], "sem_layout": True}
+    }
+    na_tela = {t["chave"]: t for t in acesso_colunas.para_a_tela()}
+    com_layout = {chave: t["layout"] for chave, t in na_tela.items()}
+    assert com_layout == {"contas": True, "estoque_movimentacao": True, "estoque_produtos": False}
+    assert not any(c["servidor"] for c in na_tela["estoque_movimentacao"]["colunas"])
+
+
 async def test_colunas_do_grupo_gravar_recusar_e_recalcular_as_pessoas(
     client, make_user, auth_as, db
 ):
