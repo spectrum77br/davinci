@@ -220,7 +220,7 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   margem: 'Margem',
   conciliacao: 'Conciliação — pedido × financeiro das contas (view) e marcar/finalizar (edit)',
   faturamento: 'Faturamento (desde 13/11/2026 é o botão Faturamento da tela Vendas)',
-  controle_estoque: 'Controle de Estoque',
+  controle_estoque: 'Pedidos — Operação de estoque',
   financeiro_consorcio: 'Consórcio',
   financeiro_suprimentos: 'Certificações',
   imobilizado: 'Imobilizado (patrimônio)',

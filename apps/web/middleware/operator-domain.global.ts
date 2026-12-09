@@ -12,8 +12,7 @@ export default defineNuxtRouteMiddleware((to) => {
     if (user?.role === 'admin' || user?.permissions?.controle_estoque?.view === true) return
   }
 
-  // /403: quem não tem o Controle de Estoque para ali (sem ele, o desvio não teria fim).
-  const allowedPrefixes = ['/controle-estoque', '/403', '/login', '/pending-approval', '/privacidade', '/exclusao-de-dados']
+  const allowedPrefixes = ['/403', '/login', '/pending-approval', '/privacidade', '/exclusao-de-dados']
   if (allowedPrefixes.some((p) => to.path === p || to.path.startsWith(p + '/'))) return
 
   return navigateTo(podeAbrirPedidos ? '/erp-pedidos' : '/403')

@@ -68,7 +68,7 @@ function middleware(rel, auth, host = 'app.hadken.com') {
   assert.deepEqual(erp(null, '/erp-produtos'), { para: '/login' })
   // As duas páginas deixam o middleware erp decidir (sem o 'admin'; a do Pedidos, desde 09/12/2026).
   assert.match(ler('../pages/erp-produtos.vue'), /definePageMeta\(\{ middleware: \['erp'\] \}\)/)
-  assert.match(ler('../pages/erp-pedidos.vue'), /definePageMeta\(\{ middleware: \['erp'\] \}\)/)
+  assert.match(ler('../pages/erp-pedidos.vue'), /middleware:\s*\['erp'\]/)
   // A ajuda: quem não tem `erp` (só a Movimentação) vê sempre a da Movimentação (nada de custo, Incluir, cadastro).
   assert.match(ler('../pages/erp-produtos.vue'), /useAjuda\(\(\) => \(auth\.user\?\.erp !== true \? \(auth\.user\?\.erp_produtos === true && telaProdutos\.value !== 'movimentacao' \? AJUDA_CONSULTA : AJUDA_MOVIMENTACAO\) : /)
   // A moldura: só o Estoque nesse nível, e ele não abre cadastro, pedido nem fotos (M-304 item 8).
@@ -155,7 +155,7 @@ function menu() {
 {
   const global = (u, path) => middleware('../middleware/auth.global.ts', {
     user: u, fetched: true, isAuthenticated: !!u, fetchMe: async () => {},
-  })({ path, fullPath: path })
+  })({ path, fullPath: path, hash: '' })
   Promise.all([
     global(OPERADOR_PI, '/erp-produtos'), global(OPERADOR_PI, '/erp-pedidos'), global(OPERADOR_PI, '/tarefas'),
     global(OPERADOR_SEM, '/erp-produtos'), global(OPERADOR_PI, '/controle-estoque'),
@@ -178,7 +178,7 @@ function menu() {
     assert.equal(pedidos, undefined, 'abre as operações autorizadas')
     assert.deepEqual(tarefas, { para: '/erp-pedidos' })
     assert.deepEqual(semNivel, { para: '/erp-pedidos' }, 'sem erp_movimentacao, como hoje')
-    assert.deepEqual(controle, { para: { path:'/erp-pedidos', query:{ aba:'operacao', subaba:'estoque' } } })
+    assert.deepEqual(controle, { para: { path:'/erp-pedidos', query:{ aba:'operacao', subaba:'estoque' }, hash:'' } })
   }).then(menu).then(() => console.log('ok erp-movimentacao-tag')).catch((e) => { console.error(e); process.exit(1) })
 }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Controle de Estoque — operator-facing planilha.
+// Conferência, pedidos e envios da equipe de estoque em Pedidos › Operação.
 //
 // Filter model: SINGLE-DAY everywhere. The backend still accepts a
 // date range (data_inicio / data_fim) so admin tooling can probe wider
@@ -25,11 +25,6 @@ import { isoDateBrt, isoDaysAgo, isoToday } from '~/lib/date'
 import { avisoEtiquetaRestrita, corteTitulo, horaExpedicaoBrt as _HORA_BRT, podeImprimirEtiqueta, previsaoDia } from '~/lib/expedicaoPedido'
 import { erroLinkMega } from '~/lib/linkMega'
 
-definePageMeta({
-  middleware: ['permission'],
-  permission: { resource: 'controle_estoque', action: 'view' },
-})
-
 const { api } = useApi()
 // De onde o motoboy do Flex sai (aba Flex › Local de saída; São Bernardo do
 // Campo / .sp de fábrica): o selo "Flex" diz de onde separar. Só quem vê o
@@ -49,7 +44,6 @@ function flexSelo(row: { flex_saida?: { cidade: string; lote: string } }): strin
   return `Envio Flex: sai de ${cidade} (estoque .${lote}) e é entregue no mesmo dia ou no dia seguinte. Separe a peça do .${lote}.`
 }
 const auth = useAuthStore()
-const emPedidos = useRoute().path === '/erp-pedidos'
 
 // ── Types ─────────────────────────────────────────────────────────────
 type EntradaMov = { movement_id: string; qty: number; obs: string }
@@ -185,7 +179,7 @@ type Tab = 'estoque' | 'pedidos' | 'envios'
 const parametros = useRoute().query
 const emOperacao = parametros.aba === 'operacao'
 const somentePedidos = computed(() =>
-  emPedidos && auth.user?.erp_pedidos_estoque === true && !auth.user.stock_tags?.length,
+  auth.user?.erp_pedidos_estoque === true && !auth.user.stock_tags?.length,
 )
 const tab = ref<Tab>(somentePedidos.value ? 'pedidos' : emOperacao
   ? (parametros.subaba === 'estoque' || parametros.subaba === 'envios' ? parametros.subaba : 'pedidos')
@@ -494,7 +488,7 @@ const videoSemMotivoDraft = reactive<Record<string, string>>({})
 const videoSemAberto = ref<Set<string>>(new Set())
 const videoEnviando = ref<Set<string>>(new Set())
 const videoErro = ref<string | null>(null)
-const validaVideos = computed(() => emPedidos && auth.user?.erp_pedidos_estoque === true)
+const validaVideos = computed(() => auth.user?.erp_pedidos_estoque === true)
 const consultaVideos = ref<'carregando' | 'ok' | 'erro'>('carregando')
 const acessoListaPedidos = ref<'carregando' | 'ok' | 'trava' | 'erro'>('carregando')
 let ultimaConsultaVideos = 0
@@ -2084,7 +2078,7 @@ async function conferirTodos() {
   conferindoTodos.value = true
   erroConferencia.value = ''
   try {
-    if (emPedidos && auth.user?.erp_pedidos_estoque === true && data === isoToday()) {
+    if (auth.user?.erp_pedidos_estoque === true && data === isoToday()) {
       const skus = new Set(pendentes.map(p => p.sku))
       const r = await api<{ ok: boolean; total: number }>('/api/estoque/check/lote', {
         method: 'POST', body: { skus: [...skus], reference_date: data },
@@ -2115,12 +2109,7 @@ async function conferirTodos() {
 
 <template>
   <div class="controle-estoque min-w-0 space-y-3 p-4" :class="{ 'stock-as-table': mobileTable }">
-    <!-- Header: título à esquerda, botões de ação à direita -->
     <div class="stock-header flex flex-wrap items-center gap-3">
-      <div v-if="!emPedidos" class="stock-title flex items-center gap-2">
-        <Boxes class="h-5 w-5 text-primary" />
-        <h1 class="text-xl font-semibold">Controle de Estoque</h1>
-      </div>
       <button
         class="ml-auto inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
         :disabled="syncing"
@@ -2173,7 +2162,7 @@ async function conferirTodos() {
     <!-- Abas — na linha de baixo do título, alinhadas à esquerda, com o mesmo
          desenho das sub-abas da Tabela de Preços (13/11/2026: antes ficavam
          no fim da linha dos botões e pareciam mais um botão). -->
-    <div class="stock-tabs flex flex-wrap gap-1 rounded-md bg-muted/40 p-1 w-fit" aria-label="Áreas do controle de estoque">
+    <div class="stock-tabs flex flex-wrap gap-1 rounded-md bg-muted/40 p-1 w-fit" aria-label="Áreas da operação de pedidos">
       <button
         v-for="t in visibleTabs"
         :key="t"
@@ -2187,7 +2176,7 @@ async function conferirTodos() {
         <ClipboardList v-else-if="t === 'pedidos'" class="h-4 w-4" />
         <Truck v-else class="h-4 w-4" />
         {{
-          t === 'estoque' ? (emPedidos ? 'Conferência de estoque' : 'Estoque') :
+          t === 'estoque' ? 'Conferência de estoque' :
           t === 'pedidos' ? 'Pedidos' :
           'Envios'
         }}
@@ -3735,12 +3724,6 @@ async function conferirTodos() {
   .stock-header {
     gap: 0.5rem;
   }
-  .stock-title {
-    flex-basis: 100%;
-  }
-  .stock-title h1 {
-    font-size: 1.125rem;
-  }
   .stock-header > button {
     flex: 1 1 auto;
     min-height: 2.75rem;
@@ -3885,9 +3868,6 @@ async function conferirTodos() {
 @media (min-width: 640px) and (max-width: 1023px) {
   .stock-mobile-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .stock-title {
-    flex: 1 1 auto;
   }
   .stock-filters > input[type='search'] {
     flex: 1 1 14rem;

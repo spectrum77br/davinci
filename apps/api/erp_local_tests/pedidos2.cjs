@@ -1985,7 +1985,7 @@ test('08/12: Etiqueta gains the hour the label got ready beside its word (its cl
  // Vídeos: um link que só abre (noutra aba); o que não é endereço não vira link.
  const envio=e.cell(ML,'Vídeo envio').querySelector('a');
  assert.deepEqual([envio.textContent,envio.getAttribute('href'),envio.target,envio.rel,envio.className],['Abrir','https://mega.nz/file/abc#chave','_blank','noopener noreferrer','pv-selo']);
- assert.equal(envio.title,'Abrir o vídeo da embalagem (salvo no Controle de Estoque em 30/11/2026 07:50 por Empacotador)');assert.equal(e.css(envio).textDecorationLine||e.css(envio).textDecoration,'none');
+ assert.equal(envio.title,'Abrir o vídeo da embalagem (registrado pela equipe de estoque em 30/11/2026 07:50 por Empacotador)');assert.equal(e.css(envio).textDecorationLine||e.css(envio).textDecoration,'none');
  assert.equal(e.cell(KIT,'Vídeo envio').textContent,'—');assert.equal(e.cell(KIT,'Vídeo envio').querySelector('a'),null);
  assert.equal(e.cell(COPIA,'Vídeo envio').querySelector('a').title,'Abrir o vídeo da embalagem (guardado na Devolução)');
  const volta=e.cell(ML,'Vídeo devolução').querySelector('a');assert.deepEqual([volta.textContent,volta.getAttribute('href'),volta.target],['Abrir','https://mega.nz/file/volta#chave','_blank']);

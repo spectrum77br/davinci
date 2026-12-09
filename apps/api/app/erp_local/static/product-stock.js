@@ -531,7 +531,7 @@ async function submitTransfer(form){
   const line=(r.linhas||[]).find(l=>String(l.origem||'').toLowerCase()===form.dataset.sku.toLowerCase())||(r.linhas||[])[0];
   if(r.estado==='ok'&&line?.saida_status==='ok'&&line?.entrada_status==='ok')await stockLaunched(key,transferDone(),{numero:Number.isInteger(r.numero)?`T${r.numero}`:'',data:meta.date,nota:String(r.observacao??'').trim()||transferNote(text,par)});
   else if(['ok','andamento'].includes(r.estado)){provDropPaint(key);await afterStockWrite(transferDone());}
-  else{provDropPaint(key);await afterStockWrite((r.linhas||[]).map(l=>l.texto).filter(Boolean).join(' ')||'Confira a transferência em Controle de Estoque.',true);}
+  else{provDropPaint(key);await afterStockWrite((r.linhas||[]).map(l=>l.texto).filter(Boolean).join(' ')||'Confira a transferência em Pedidos → Operação → Transferir estoque.',true);}
  }catch(error){provFailed(key,url,body,scope,form);sideStockFailed(form,error);}
  finally{provSending.delete(key);sideStockBusy=false;}
 }

@@ -107,7 +107,7 @@ _ONDE_INFORMAR = {
     "devolucoes_auto": "Devoluções › Informar (aviso do prazo de resposta)",
     "chamados_ia": "Chamados › IA de Chamado › quem recebe o aviso",
     "juridico": "Chamados › quem recebe o Encaminhar ao jurídico",
-    "controle_estoque": "Controle de Estoque › Informar",
+    "controle_estoque": "Pedidos › Operação › Informar",
     "margem": "Margem › Informar",
     "margem_auto": "Margem › Informar (aviso automático)",
     "denuncia_relatorio": "Denúncia › Robô › quem recebe o relatório",

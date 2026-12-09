@@ -624,7 +624,7 @@ const celula = (linha, i) => linha[i]
     assert.equal(j().querySelector('[data-grupos-sem]'), null)
     assert.equal(j().querySelector('[data-grupo="2"] input').checked, true)
     await t.clicar(j().querySelector('[data-grupo="1"] input'))
-    assert.equal(t.texto(j().querySelector('[data-grupos-ganha]')), 'Passa a ter: Controle de Estoque (ver, editar)')
+    assert.equal(t.texto(j().querySelector('[data-grupos-ganha]')), 'Passa a ter: Pedidos — Operação de estoque (ver, editar)')
     assert.equal(j().querySelector('[data-grupos-perde]'), null)
     n0 = confirmacoes.length
     await salvar()
@@ -849,7 +849,7 @@ const celula = (linha, i) => linha[i]
       ['pedidos', 'erp_pedidos', 'Pedidos', true, 20],
     ])
     await t.clicar('[data-acao="incluir"]')
-    for (const [tela, nome] of [['controle_estoque', 'Controle de Estoque'], ['estoque_produtos', CAN.RESOURCE_LABELS.estoque_produtos], ['erp_pedidos', CAN.RESOURCE_LABELS.erp_pedidos]]) {
+    for (const [tela, nome] of [['controle_estoque', 'Pedidos — Operação de estoque'], ['estoque_produtos', CAN.RESOURCE_LABELS.estoque_produtos], ['erp_pedidos', CAN.RESOURCE_LABELS.erp_pedidos]]) {
       await t.clicar(j().querySelector(`tr[data-tela="${tela}"] input[aria-label="Ver: ${nome}"]`))
       await t.clicar(j().querySelector(`[data-colunas-de="${tela}"]`))
     }
