@@ -28,7 +28,10 @@ seguem como estão; o Pedidos 2 só LÊ o que eles já guardam, uma vez por pág
                                 abertura" da Devolução: `devolutions.link_abertura`)
        }}} só com os números que têm algum desses dados. As horas vão em ISO (UTC).
 
-Quem pode: quem vê o Pedidos 2 (`deps.erp.require_erp_pedidos`). SÓ LEITURA, SÓ BANCO: nenhuma
+Quem pode: quem lê os pedidos (`deps.erp.require_pedidos_ler`): o Pedidos 2 inteiro ou, desde
+09/12/2026, o de consulta dos grupos (a permissão `erp_pedidos`), que só recebe os pedidos da cerca
+dele (services/pedidos_consulta.numeros_na_cerca: tags de estoque e lojas da equipe; os outros
+números saem da resposta como se não tivessem dado nenhum). SÓ LEITURA, SÓ BANCO: nenhuma
 chamada de fora e nenhuma consulta por pedido (cada tabela é lida uma vez, com os números da
 página). Salvar o vídeo e pedir vídeo continuam nas telas de origem. O número é o do pedido no
 sistema (`bling_orders.numero`, só dígitos).
@@ -53,7 +56,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.deps.erp import require_erp_pedidos
+from app.deps.erp import require_pedidos_ler
 from app.models import (
     BlingOrder,
     DevolucaoRastreio,
@@ -62,7 +65,7 @@ from app.models import (
     NfEtiquetaArquivo,
     User,
 )
-from app.services import ml_agenda_envio
+from app.services import erp_acesso, ml_agenda_envio, pedidos_consulta
 from app.services.bling_situacoes import SITUACAO_EM_ABERTO, SITUACOES_ENVIADO_ETIQUETA_STR
 from app.services.sku_tags import classify_sku_tag, z_do_centro
 
@@ -70,7 +73,7 @@ router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 logger = structlog.get_logger()
 
 Sessao = Annotated[AsyncSession, Depends(get_session)]
-Quem = Annotated[User, Depends(require_erp_pedidos)]
+Quem = Annotated[User, Depends(require_pedidos_ler)]
 MAX_NUMEROS = 200
 _NUMERO = re.compile(r"[0-9]{1,20}")
 _LINK = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -243,8 +246,10 @@ async def _videos(
 
 
 @router.post("/expedicao")
-async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, _user: Quem) -> dict[str, Any]:
+async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, user: Quem) -> dict[str, Any]:
     numeros = sorted({n.strip() for n in body.numeros if _NUMERO.fullmatch(n.strip())})
+    if numeros and not erp_acesso.liberado(user):
+        numeros = await pedidos_consulta.numeros_na_cerca(session, user, numeros)
     if not numeros:
         return {"pedidos": {}}
     etiquetas = await _etiquetas(session, numeros)

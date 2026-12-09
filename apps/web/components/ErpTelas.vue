@@ -17,8 +17,15 @@ const completo = computed(() => auth.user?.erp === true)
 // 05/12/2026: ou a aba Produtos só para consultar (erp_produtos), que também abre as fotos, só para ver.
 const soProdutos = computed(() => !completo.value && auth.user?.erp_produtos === true)
 const soMovimentacao = computed(() => !completo.value && (auth.user?.erp_movimentacao === true || soProdutos.value))
+// 09/12/2026: ou o Pedidos só para consultar (erp_pedidos): monta só o Pedidos (e o Estoque, se a pessoa o tiver).
+const soPedidos = computed(() => !completo.value && auth.user?.erp_pedidos === true)
 const atual = computed(() =>
-  TELAS[route.path] && (completo.value || (soMovimentacao.value && route.path === '/erp-produtos')) ? route.path : '',
+  TELAS[route.path]
+  && (completo.value
+    || (soMovimentacao.value && route.path === '/erp-produtos')
+    || (soPedidos.value && route.path === '/erp-pedidos'))
+    ? route.path
+    : '',
 )
 const abertas = ref<string[]>([])
 watch(
@@ -288,7 +295,7 @@ onBeforeUnmount(pararDeAcompanhar)
 </script>
 
 <template>
-  <template v-if="completo || soMovimentacao">
+  <template v-if="completo || soMovimentacao || soPedidos">
     <iframe
       v-for="caminho in abertas"
       v-show="atual === caminho"

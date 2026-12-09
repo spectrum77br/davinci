@@ -1,0 +1,46 @@
+"""Operação › Pedidos para quem não é administrador (09/12/2026, Marco) — só leitura.
+
+  POST /api/pedidos-consulta/lista   o mesmo corpo de POST /api/erp-local/store-sales/lista
+       (busca, filtros, ordem, offset e limit) → a mesma resposta ({items, total, offset, limit,
+       fora_do_filtro, situations, opcoes}), só com os pedidos da cerca da pessoa e sem os campos
+       das colunas que os grupos dela fecham. Regras em services/pedidos_consulta.py.
+
+Quem pode: quem lê os pedidos (`deps.erp.require_pedidos_ler`): a permissão `erp_pedidos` dos
+grupos (não administrador, com tag de estoque) ou o Pedidos inteiro (administrador liberado, sem
+cerca, para conferir).
+
+Recusas: 403 erp_sem_acesso; 403 no_stock_tag (sem tag de estoque); 422 filtro_invalido (a
+mensagem do ERP); 503 pedidos_indisponiveis "Não foi possível ler os pedidos agora." (ERP fora:
+nunca uma lista vazia no lugar).
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Body, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_session
+from app.deps.erp import require_pedidos_ler
+from app.models import User
+from app.services import pedidos_consulta as svc
+
+router = APIRouter(prefix="/api/pedidos-consulta", tags=["pedidos"])
+
+Sessao = Annotated[AsyncSession, Depends(get_session)]
+Quem = Annotated[User, Depends(require_pedidos_ler)]
+
+
+@router.post("/lista")
+async def lista(
+    session: Sessao, user: Quem, corpo: Annotated[dict[str, Any] | None, Body()] = None
+) -> dict[str, Any]:
+    try:
+        return await svc.lista(session, user, corpo)
+    except svc.FiltroInvalidoError as e:
+        raise HTTPException(422, detail={"code": "filtro_invalido", "message": str(e)}) from None
+    except svc.ErpForaError:
+        raise HTTPException(
+            503, detail={"code": "pedidos_indisponiveis", "message": svc.ERP_FORA}
+        ) from None

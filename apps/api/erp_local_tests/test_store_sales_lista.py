@@ -739,9 +739,75 @@ def test_the_page_is_cut_after_the_order_and_the_search_by_number_follows_it(bas
     assert numbers(reply) == ["2000016301250687"] and reply["fora_do_filtro"] == 1
 
 
+# 09/12/2026 (Marco: Pedidos for the groups): the fence DaVinci asks for someone who is not an
+# administrator. 311299 is of the .pi (team 2), 310854 and V2 are suitcases (310854 of team 1, V2
+# of an account without a team) and V3 has a code of no tag.
+@pytest.mark.parametrize(
+    ("cerca", "expected"),
+    [
+        ({}, ["V2", "261130KQCTTCRB", "2000016301250687", "V3"]),
+        ({"tags": ["pi"]}, ["261130KQCTTCRB"]),
+        ({"tags": ["PI", "ra"]}, ["261130KQCTTCRB"]),
+        ({"tags": ["mala"]}, ["V2", "2000016301250687"]),
+        ({"tags": ["mala", "pi"]}, ["V2", "261130KQCTTCRB", "2000016301250687"]),
+        ({"tags": ["mala"], "equipes": ["1"]}, ["2000016301250687"]),
+        ({"equipes": ["2"]}, ["261130KQCTTCRB"]),
+        ({"equipes": ["1", "2"]}, ["261130KQCTTCRB", "2000016301250687"]),
+        ({"tags": ["sp"]}, []),
+        ({"tags": []}, []),
+        ({"equipes": []}, []),
+    ],
+)
+def test_the_fence_holds_for_everything(base, cerca, expected):
+    reply = lista(base, {"cerca": cerca})
+    assert numbers(reply) == expected and reply["total"] == len(expected)
+    with base.connection() as db:
+        inside = store_sales_filtros.filtered(db, {"cerca": cerca})
+    assert [r["number"] for r in inside] == expected
+
+
+def test_the_search_by_the_whole_number_does_not_go_around_the_fence(base):
+    # Without a fence, a sale of another situation is found by its whole number (30/11/2026).
+    reply = lista(base, {"situacoes": [6], "q": "310854"})
+    assert numbers(reply) == ["2000016301250687"] and reply["fora_do_filtro"] == 1
+    # Inside the person's fence it still is; outside it, never.
+    reply = lista(base, {"situacoes": [6], "q": "310854", "cerca": {"tags": ["mala"]}})
+    assert numbers(reply) == ["2000016301250687"] and reply["fora_do_filtro"] == 1
+    for cerca in ({"tags": ["pi"]}, {"equipes": ["2"]}, {"tags": ["mala"], "equipes": ["2"]}):
+        reply = lista(base, {"situacoes": [6], "q": "310854", "cerca": cerca})
+        assert reply["items"] == [] and reply["total"] == 0 and reply["fora_do_filtro"] == 0
+        reply = lista(base, {"q": "2000016301250687", "cerca": cerca})
+        assert reply["items"] == [] and reply["total"] == 0
+    # The filters go on working inside the fence.
+    reply = lista(base, {"situacoes": [6], "cerca": {"tags": ["mala", "pi"]}})
+    assert numbers(reply) == ["261130KQCTTCRB"]
+
+
+def test_the_fence_reads_the_codes_the_order_has_in_the_system_and_the_center_of_a_z(erp):
+    catalog(erp)
+    account(erp, "shopee", VORTAN, "vortan")
+    # The system's order has the .ra code; the store's sale still says the .pi one.
+    sale(erp, "shopee", VORTAN, "TROCA", "READY_TO_SHIP", [("dg090.pi", 1)])
+    mirror(erp, "TROCA", "311500", "6", [("dg090.ra", "1")])
+    # A z without a tag is of the used ones, unless its Centro de custo says Mala.
+    sale(erp, "shopee", VORTAN, "SALVADO", "READY_TO_SHIP", [("z2837", 1)])
+    assert numbers(lista(erp, {"cerca": {"tags": ["ra"]}})) == ["TROCA"]
+    assert numbers(lista(erp, {"cerca": {"tags": ["pi"]}})) == []
+    assert numbers(lista(erp, {"cerca": {"tags": ["us"]}})) == ["SALVADO"]
+    centro = {"tags": ["mala"], "z_centro": {"z2837": "mala"}}
+    assert numbers(lista(erp, {"cerca": centro})) == ["SALVADO"]
+    assert numbers(lista(erp, {"cerca": {"tags": ["us"], "z_centro": {"z2837": "mala"}}})) == []
+
+
 @pytest.mark.parametrize(
     "body",
     [
+        {"cerca": "pi"},
+        {"cerca": ["pi"]},
+        {"cerca": {"tags": "pi"}},
+        {"cerca": {"equipes": "1"}},
+        {"cerca": {"tags": [True]}},
+        {"cerca": {"z_centro": "mala"}},
         {"ordem": "cliente_asc"},
         {"ordem": "DATA_ASC"},
         {"ordem": 1},

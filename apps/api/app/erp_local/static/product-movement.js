@@ -510,14 +510,23 @@ function movRender(){if(movNaTela()&&(movSo()||typeof state!=='undefined'&&state
 // Voltar e F5 não levam a outra (o render do app.js vem direto para cá; o menu e o cabeçalho do ERP
 // ficam escondidos e sem clique, nivel.js).
 function movSoAbrir(){
- page='products';productsView=erpPessoa?.produtos?CONS_VIEW:'movimentacao';editingProduct=null;
  document.body.classList.add('embedded','so-movimentacao');
  document.getElementById('abertura')?.remove();
+ // 09/12/2026: quem tem o Pedidos de consulta (erp_pedidos) e veio por ele (#orders), ou não tem o Estoque, abre o
+ // Pedidos (pedidos2.js, pvConsultaAbrir; se o arquivo ainda não rodou, assim que rodar).
+ const estoque=!!(erpPessoa?.produtos||erpPessoa?.movimentacao);
+ if(erpPessoa?.pedidos&&(!estoque||location.hash.slice(1).split('/')[0]==='orders')){
+  if(typeof pvConsultaAbrir==='function')pvConsultaAbrir();else document.addEventListener('DOMContentLoaded',()=>pvConsultaAbrir(),{once:true});
+  return;
+ }
+ page='products';productsView=erpPessoa?.produtos?CONS_VIEW:'movimentacao';editingProduct=null;
  try{history.replaceState(null,'',`${location.pathname}${location.search}#products`);}catch(_){}
  if(erpPessoa?.produtos)consLer();
  render();
 }
 function movSoRender(){
+ // 09/12/2026: no Pedidos de consulta, o desenho é o dele (pedidos2.js).
+ if(page==='orders'&&typeof pvConsulta==='function'&&pvConsulta()){pvConsultaDesenhar();return;}
  // 05/12/2026: com a permissão estoque_produtos, também a aba Produtos de consulta (product-consulta.js).
  const consulta=!!erpPessoa?.produtos&&(productsView===CONS_VIEW||!erpPessoa.movimentacao);
  // 07/12/2026 (M-634): quem vê a Movimentação vê também a Conferência, logo depois dela (product-conferencia.js).

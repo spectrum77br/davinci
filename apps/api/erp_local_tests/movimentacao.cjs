@@ -1735,6 +1735,14 @@ function tabelasDoServidor(){
  }
  return tabelas;
 }
+test('09/12: quem tem o Estoque e o Pedidos de consulta (erp_pedidos) e veio pelo Estoque abre o Estoque de sempre, sem pedir nada do Pedidos; quem veio pelo endereço do Pedidos sem tê-lo, também',async()=>{
+ const e=await setupPortao({...EU,erp_pedidos:true});
+ assert.deepEqual(e.abas(),['Movimentação','Conferência']);assert.equal(e.d.getElementById('title').textContent,'Estoque');
+ assert.ok(e.caminhos().every(c=>PERMITIDAS.includes(c)),JSON.stringify(e.caminhos()));
+ const semPedidos=await setupPortao(EU,{hash:'orders/store'});
+ assert.deepEqual(semPedidos.abas(),['Movimentação','Conferência']);assert.equal(semPedidos.d.getElementById('title').textContent,'Estoque');
+ assert.ok(semPedidos.caminhos().every(c=>PERMITIDAS.includes(c)),JSON.stringify(semPedidos.caminhos()));
+});
 test('colunas por grupo: o registro do servidor tem as mesmas colunas (chave e nome do Layout) das duas tabelas do Estoque',()=>{
  const t=tabelasDoServidor(),fonte=nome=>fs.readFileSync(path.join(assets,nome),'utf8');
  const mov=fonte('product-movement.js'),lista=mov.slice(mov.indexOf('const movColunas=['),mov.indexOf('].map(([key,label,head,width])'));

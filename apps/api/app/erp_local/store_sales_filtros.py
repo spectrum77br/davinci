@@ -1070,7 +1070,55 @@ def filters(body):
     v = _list(body, "numeros_fora")
     f["numeros_fora"] = None if v is None else set(v) - {""}
     f["ordem"] = _order(body)
+    f["cerca"] = _fence(body.get("cerca"))
     return f
+
+
+def _fence(cerca):
+    """09/12/2026 (Marco: Pedidos for the groups, Cadastros › Usuários grupos): the fence DaVinci
+    puts around the list for someone who is not an administrator (services/pedidos_consulta): the
+    person's stock tags and the teams whose stores they see, the same two of Controle de Estoque ›
+    Pedidos. Unlike the filters it holds for everything: the search by the whole number does not
+    go around it and the Excel follows it. The browser never reaches this route for them (the
+    proxy only lets administrators in); DaVinci's API asks on the inner network.
+
+    {"tags": ["pi", …] | None, "equipes": ["1", …] | None, "z_centro": {sku: "mala"|"eletro"}}:
+    None = no fence on that side; an empty list = nothing passes."""
+    if cerca is None:
+        return None
+    if not isinstance(cerca, dict):
+        raise _fail("cerca")
+    tags, teams = _list(cerca, "tags"), _list(cerca, "equipes")
+    centros = cerca.get("z_centro") or {}
+    if not isinstance(centros, dict) or len(centros) > MAX_LIST:
+        raise _fail("cerca")
+    return {
+        "tags": None if tags is None else {t.lower() for t in tags},
+        "equipes": None if teams is None else set(teams),
+        "centros": {str(k): str(v) for k, v in centros.items()},
+        "memo": {},
+    }
+
+
+def within(row, cerca):
+    """Whether the sale is inside the person's fence. The tag is DaVinci's own (services/sku_tags,
+    the one of Controle de Estoque), looked at in the codes the order has in the system (the
+    copy's) and, without them, in the sale's: one code of the person's tags is enough."""
+    if cerca is None:
+        return True
+    if cerca["equipes"] is not None and (row["equipe"] or "") not in cerca["equipes"]:
+        return False
+    if cerca["tags"] is None:
+        return True
+    from app.services.sku_tags import classify_sku_tag
+
+    memo = cerca["memo"]
+    for sku in row.get("bling_skus") or row["skus"]:
+        if sku not in memo:
+            memo[sku] = classify_sku_tag(sku, cerca["centros"])
+        if memo[sku] in cerca["tags"]:
+            return True
+    return False
 
 
 def passes(row, f):
@@ -1126,6 +1174,8 @@ def _chosen(rows, f):
     number was not found when it was in another situation. Only the whole number counts (the
     marketplace's or the system's): no two sales share one (40,449 of 40,449 on 30/11/2026) and
     none is another's (the system's has 6 digits, the shortest marketplace's has 14)."""
+    if f.get("cerca") is not None:  # before everything: nothing outside it is ever found
+        rows = [r for r in rows if within(r, f["cerca"])]
     chosen = [r for r in rows if passes(r, f)]
     if not f["q"]:
         return ordered(chosen, f["ordem"]), frozenset()

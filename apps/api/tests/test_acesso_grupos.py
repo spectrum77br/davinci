@@ -723,8 +723,31 @@ def test_colunas_do_estoque_cada_tabela_na_tela_que_a_abre():
     }
     na_tela = {t["chave"]: t for t in acesso_colunas.para_a_tela()}
     com_layout = {chave: t["layout"] for chave, t in na_tela.items()}
-    assert com_layout == {"contas": True, "estoque_movimentacao": True, "estoque_produtos": False}
+    assert com_layout == {
+        "contas": True,
+        "estoque_movimentacao": True,
+        "estoque_produtos": False,
+        "pedidos": True,
+    }
     assert not any(c["servidor"] for c in na_tela["estoque_movimentacao"]["colunas"])
+
+
+def test_colunas_do_pedidos_de_consulta():
+    """09/12/2026 (Marco): o Pedidos só para consultar (a tela erp_pedidos) também entra na janela
+    do grupo; Cliente, Total e CEP o servidor também deixa de mandar."""
+    t = acesso_colunas.POR_CHAVE["pedidos"]
+    assert (t.tela, t.nome, t.layout) == ("erp_pedidos", "Pedidos", True)
+    assert t.tela in RESOURCES and len(t.chaves) == 20 == len(set(t.chaves))
+    cortes = {c.chave: c.campos for c in t.colunas if c.campos}
+    assert cortes == {"cliente": ("buyer",), "total": ("total",), "cep": ("cep",)}
+    pedido = {"pedidos": {"ocultas": ["cep", "cliente", "status"], "sem_layout": True}}
+    # "status" não é coluna desta tabela: sai; sem a tela, a regra inteira sai.
+    assert acesso_colunas.limpar(pedido, {"erp_pedidos": VER}) == {
+        "pedidos": {"ocultas": ["cliente", "cep"], "sem_layout": True}
+    }
+    assert acesso_colunas.limpar(pedido, {"controle_estoque": VER}) == {}
+    na_tela = {x["chave"]: x for x in acesso_colunas.para_a_tela()}["pedidos"]
+    assert [c["chave"] for c in na_tela["colunas"] if c["servidor"]] == ["cliente", "total", "cep"]
 
 
 async def test_colunas_do_grupo_gravar_recusar_e_recalcular_as_pessoas(

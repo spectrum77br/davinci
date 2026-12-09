@@ -20,3 +20,13 @@ async def require_erp_pedidos(user: Annotated[User, Depends(require_active_user)
     if not erp_acesso.liberado(user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
     return user
+
+
+async def require_pedidos_ler(user: Annotated[User, Depends(require_active_user)]) -> User:
+    """Quem LÊ os pedidos: o Pedidos inteiro (`liberado`) ou o de consulta (09/12/2026, a
+    permissão `erp_pedidos` dos grupos, `erp_acesso.ve_pedidos`). Só para rotas de leitura que
+    passam a resposta pela cerca da pessoa (services/pedidos_consulta); as que mudam o pedido
+    seguem em `require_erp_pedidos`."""
+    if not (erp_acesso.liberado(user) or erp_acesso.ve_pedidos(user)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
+    return user

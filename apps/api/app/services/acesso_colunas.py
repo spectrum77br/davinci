@@ -131,7 +131,38 @@ _ESTOQUE_PRODUTOS = Tabela(
     ),
 )
 
-TABELAS: tuple[Tabela, ...] = (_CONTAS, _ESTOQUE_MOVIMENTACAO, _ESTOQUE_PRODUTOS)
+# Operação › Pedidos para quem não é administrador (erp_local/static/pedidos2.js: pvColumns, as de
+# PV_CONSULTA; routers/pedidos_consulta.py). Cliente, CEP e Total o servidor também deixa de
+# mandar (services/pedidos_consulta.lista).
+_PEDIDOS = Tabela(
+    chave="pedidos",
+    tela="erp_pedidos",
+    nome="Pedidos",
+    colunas=(
+        Coluna("data", "Data"),
+        Coluna("cliente", "Cliente", campos=("buyer",)),
+        Coluna("total", "Total (R$)", campos=("total",)),
+        Coluna("situacao", "Situação"),
+        Coluna("previsao_entrega", "Previsão de entrega"),
+        Coluna("conta", "Conta"),
+        Coluna("corte", "Horário de corte"),
+        Coluna("numero", "Número"),
+        Coluna("produtos", "Produtos"),
+        Coluna("sku", "Código"),
+        Coluna("qtd", "Quantidade"),
+        Coluna("produtos_categoria", "Produtos categoria"),
+        Coluna("tag_envio", "Tag de envio"),
+        Coluna("cep", "CEP", campos=("cep",)),
+        Coluna("imprimir", "Imprimir etiqueta"),
+        Coluna("etiqueta", "Etiqueta"),
+        Coluna("impressao", "Impressão"),
+        Coluna("rastreamento", "Rastreamento"),
+        Coluna("video_envio", "Vídeo envio"),
+        Coluna("video_devolucao", "Vídeo devolução"),
+    ),
+)
+
+TABELAS: tuple[Tabela, ...] = (_CONTAS, _ESTOQUE_MOVIMENTACAO, _ESTOQUE_PRODUTOS, _PEDIDOS)
 POR_CHAVE: dict[str, Tabela] = {t.chave: t for t in TABELAS}
 
 

@@ -4,6 +4,7 @@ export type Resource =
   | 'produtos'
   | 'anuncios'
   | 'estoque_produtos'
+  | 'erp_pedidos'
   | 'marketing'
   | 'marketing_criativos'
   | 'marketing_lives'
@@ -79,6 +80,10 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
       // Estoque › aba Produtos só para consultar (05/12/2026): só o view vale, e só nas tags de
       // estoque da pessoa. Mesmo nome em apps/api/app/schemas/permissions.py.
       'estoque_produtos',
+      // Operação › Pedidos só para consultar (09/12/2026, Marco): só o view vale, para quem não é
+      // administrador e tem tag de estoque; a pessoa vê os pedidos das suas tags e das lojas da
+      // sua equipe. Mesmo nome em apps/api/app/schemas/permissions.py.
+      'erp_pedidos',
       'marketing',
       'marketing_criativos',
       // Só a aba Lives do Marketing (03/12/2026): quem tem só esta vê e cadastra
@@ -199,6 +204,7 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   produtos: 'Produtos',
   anuncios: 'Anúncios (desde 13/11/2026 é a aba Anúncios de Produtos)',
   estoque_produtos: 'Estoque — aba Produtos (só ver, nas tags de estoque da pessoa, sem Custo)',
+  erp_pedidos: 'Pedidos (só ver, nas tags de estoque e nas lojas da equipe da pessoa)',
   marketing: 'Marketing (Ads)',
   marketing_criativos: 'Marketing — Criativos',
   marketing_lives: 'Marketing — só a aba Lives',

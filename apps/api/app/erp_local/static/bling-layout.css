@@ -1094,6 +1094,9 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-grid .pv-pick input{width:16px;height:16px;min-height:16px;margin:0;vertical-align:middle;accent-color:var(--tema-caixa)}
 .pv-grid>thead>tr>.pv-right,.pv-grid>tbody>tr>.pv-right{text-align:right;font-variant-numeric:tabular-nums}
 .pv-pedido{display:flex;align-items:center;gap:4px;min-width:0}
+/* 09/12/2026: o Pedidos de consulta sem a caixinha de marcar (quem não imprime): o número encosta na borda. */
+.pv-sem-pick .pv-grid>thead>tr>.pv-numero,.pv-sem-pick .pv-grid>tbody>tr>.pv-numero{left:0}
+.pv-consulta .pv-pedido>.pv-num{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pv-copiar{flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin:0;padding:0;border:0;border-radius:4px;background:none;color:rgb(156,163,175);cursor:pointer;box-shadow:none;vertical-align:middle}
 .pv-copiar:hover,.pv-copiar:focus-visible{color:var(--tema-texto);background:var(--tema-50)}
 .pv-copiar .ui-icon{width:13px;height:13px}

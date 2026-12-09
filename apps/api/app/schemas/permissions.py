@@ -40,6 +40,12 @@ Resource = Literal[
     "conciliacao",
     "faturamento",
     "controle_estoque",
+    # Operação › Pedidos (a tela de pedidos do ERP) para quem não é administrador (09/12/2026,
+    # Marco: os grupos de Cadastros › Usuários grupos; "pedidos também poderá ver"): só consulta,
+    # com a cerca do Controle de Estoque › Pedidos (as tags de estoque da pessoa e as lojas da
+    # equipe dela) e as colunas que o grupo deixa. Só o `view` vale. Lida em
+    # services/erp_acesso.ve_pedidos e routers/pedidos_consulta.py; mesmo nome no useCan.ts.
+    "erp_pedidos",
     "devolucoes",
     # Devoluções › mover o pedido entre os painéis Devoluções e Fraude
     # (Cairo, 10/11/2026: a equipe ficava passando pedido de um painel pro
