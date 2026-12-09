@@ -118,9 +118,12 @@ SERV_PID=""
 PORTA_REVERSE=""
 PREP_NO_CELULAR=0
 FORWARDS=()
+TELA_ACESA_NO_CABO=0
 
 limpar() {
     set +e
+    # devolve o "tela acesa no cabo" (só se fomos nós que ligamos)
+    [ "$TELA_ACESA_NO_CABO" = 1 ] && S svc power stayon false >/dev/null 2>&1
     [ -n "$SERV_PID" ] && kill "$SERV_PID" 2>/dev/null
     [ -n "$PORTA_REVERSE" ] && A reverse --remove "tcp:$PORTA_REVERSE" >/dev/null 2>&1
     [ "$PREP_NO_CELULAR" = 1 ] && S rm -rf "$DIR_PREP" >/dev/null 2>&1
@@ -302,8 +305,21 @@ instalar_apks() {
     passo "Apps (conferidos pelo sha256 e pela assinatura)"
     local pacote arquivo versao sha cert fonte motivo atual saida
     [ -d "$APKS" ] || pare "falta a pasta $APKS (rode ./baixar_apks.sh)"
+    # Tela acesa enquanto está no cabo: o aviso do Play Protect some se a tela apaga
+    # (FOSSiBOT S7, 09/12: a tela apagava em 15 s e a instalação era recusada sozinha).
+    S svc power stayon usb >/dev/null 2>&1 && TELA_ACESA_NO_CABO=1
+    S input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
+    diga "Fique com o celular na mão. Se aparecer \"App de risco bloqueado\" (Play Protect) para"
+    diga "Termux, Termux:Boot ou droidVNC-NG: toque em \"Mais detalhes\" › \"Instalar assim mesmo\"."
+    diga "(o aviso é porque o app não veio da Play Store; o arquivo já foi conferido acima)"
     while IFS='|' read -r pacote arquivo versao sha cert fonte; do
         case $pacote in '' | '#'*) continue ;; esac
+        # Hiddify da Play Store (mesmo app oficial, assinatura da Play): fica como está.
+        # Trocar pelo do GitHub exigiria desinstalar e perder o link já importado.
+        if [ "$pacote" = "$PKG_HIDDIFY" ] && case $(S pm list packages -i "$pacote" 2>/dev/null || true) in *"package:$pacote "*"installer=com.android.vending"*) true ;; *) false ;; esac; then
+            diga "$pacote: já instalado pela Play Store (fica como está)"
+            continue
+        fi
         motivo=$(py conferir-apk --apk "$APKS/$arquivo" --sha256 "$sha" --cert "$cert" || true)
         [ "$motivo" = ok ] || pare "$arquivo: $motivo (baixe de novo de $fonte)"
         atual=$(sha_instalado "$pacote")
@@ -320,6 +336,10 @@ instalar_apks() {
             ;;
         *VERSION_DOWNGRADE*)
             pare "o celular tem um $pacote mais novo que o da lista; atualize apks.manifesto ou desinstale"
+            ;;
+        *VERIFICATION_FAILURE*)
+            diga "$saida"
+            pare "o Play Protect recusou $arquivo (ninguém tocou em \"Mais detalhes › Instalar assim mesmo\" a tempo). Rode de novo com o celular na mão."
             ;;
         *)
             diga "$saida"
@@ -391,6 +411,61 @@ ajustes_permissoes() {
         diga "Chrome: câmera liberada, localização negada"
         ;;
     *) aviso "o Chrome não está instalado: a facial do ML abre no Chrome; instale e rode de novo" ;;
+    esac
+}
+
+esperar_acessibilidade_ligada() { # até 60 s pelo serviço de toque ATIVO (não só configurado)
+    local n=0 saida
+    # (sem "| grep -q": com pipefail, o grep saindo cedo faria o pipe falhar)
+    while :; do
+        saida=$(S dumpsys accessibility 2>/dev/null || true)
+        [ "$(printf '%s\n' "$saida" | grep -c "Bound services:.*label=droidVNC-NG" || true)" -gt 0 ] && break
+        sleep 2
+        n=$((n + 1))
+        [ "$n" -lt 30 ] || pare "o toque do droidVNC-NG (acessibilidade) está configurado mas não ligou em 60 s; desligue e ligue em Configurações › Acessibilidade › droidVNC-NG"
+    done
+    diga "droidVNC-NG: toque (acessibilidade) ativo"
+}
+
+# O droidVNC-NG oficial não grava log (a versão do GitHub sai sem). Para saber se o
+# defaults.json valeu, lemos a tela de ajustes dele: senha da tela com o tamanho certo
+# e "Iniciar no arranque" desligado.
+conferir_defaults_na_tela() {
+    local xml r tam=0 tela larg alt
+    [ -f "$PASTA/senha_vnc" ] && tam=$(tr -d '\n' <"$PASTA/senha_vnc" | wc -c | tr -d ' ')
+    tela=$(S wm size 2>/dev/null | awk '/size/ {print $NF}' | tail -1)
+    larg=${tela%x*}
+    alt=${tela#*x}
+    case "$larg$alt" in '' | *[!0-9]*) larg=720 alt=1600 ;; esac
+    S am start -n "$PKG_VNC/.MainActivity" >/dev/null 2>&1 || true
+    sleep 3
+    S input swipe $((larg / 2)) $((alt * 3 / 10)) $((larg / 2)) $((alt * 9 / 10)) 300 >/dev/null 2>&1 || true
+    S input swipe $((larg / 2)) $((alt * 3 / 10)) $((larg / 2)) $((alt * 9 / 10)) 300 >/dev/null 2>&1 || true
+    sleep 1
+    S uiautomator dump /sdcard/dvprep_ui.xml >/dev/null 2>&1 || true
+    xml=$(S cat /sdcard/dvprep_ui.xml 2>/dev/null || true)
+    S rm -f /sdcard/dvprep_ui.xml >/dev/null 2>&1 || true
+    S input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
+    r=$(printf '%s' "$xml" | /usr/bin/env python3 -I -c '
+import re, sys
+x = sys.stdin.read(); tam = int(sys.argv[1])
+def no(rid):
+    m = re.search(r"<node [^>]*resource-id=\"net\.christianbeier\.droidvnc_ng:id/" + rid + r"\"[^>]*>", x)
+    return m.group(0) if m else None
+p, b = no("settings_password"), no("settings_start_on_boot")
+if not p or not b:
+    print("nao_achei_os_campos"); sys.exit()
+senha = re.search(r" text=\"([^\"]*)\"", p).group(1)
+if re.search(r" checked=\"([^\"]*)\"", b).group(1) != "false":
+    print("liga_sozinho_no_boot")
+elif not senha or (tam and len(senha) != tam):
+    print("senha_diferente")
+else:
+    print("ok")
+' "$tam" || true)
+    case $r in
+    ok) diga "droidVNC-NG: defaults.json valendo (senha da tela e \"não ligar sozinho\")" ;;
+    *) pare "o droidVNC-NG não está com a configuração do preparo ($r) — sem ela o app pode ligar sozinho, sem senha, na rede da casa" ;;
     esac
 }
 
@@ -543,23 +618,19 @@ testes() {
         diga "controle › stop: $r"
     fi
 
-    S logcat -c >/dev/null 2>&1 || true
+    # O toque (acessibilidade) liga alguns segundos depois do settings put. Sem ele ligado,
+    # o droidVNC-NG tenta abrir uma janela por trás e o Android 14+ bloqueia (FOSSiBOT,
+    # Android 16, 09/12: "Background activity launch blocked" → erro nao_ligou).
+    esperar_acessibilidade_ligada
+
+    conferir_defaults_na_tela
+
     r=$(controle start 45)
     diga "controle › start: $r"
     if [ "$r" != "ok ligado" ]; then
         diga "Olhe a tela do celular: se apareceu um pedido de permissão, a permissão fixa não pegou."
         pare "a tela não ligou pelo controle"
     fi
-
-    log=$(S logcat -d -s Defaults:V 2>/dev/null || true)
-    case $log in
-    *"Loading defaults from json file"*) diga "droidVNC-NG leu o defaults.json" ;;
-    *)
-        controle stop 20 >/dev/null
-        diga "$log"
-        pare "o droidVNC-NG NÃO leu o defaults.json — sem ele o app pode ligar sozinho no boot, sem senha, na rede da casa"
-        ;;
-    esac
 
     r=$(py banner --porta "$FWD_VNC" --tempo 5 || true)
     diga "tela › cumprimento: $r"

@@ -114,7 +114,24 @@ shell)
         [ "$n" -ge 2 ] && echo "SEGREDOS recebidos pelo cabo"
         [ "$n" -ge 3 ] && echo "PRONTO $(ssh-keygen -lf "$CEL/../base/celular-7/id_ed25519.pub" | awk '{print $2}')"
         ;;
-    "logcat -d -s Defaults:V") echo "12-09 10:00:00.000 I Defaults: Loading defaults from json file" ;;
+    "dumpsys accessibility")
+        # como no Android: o serviço só fica "Bound" se estiver ligado nas configurações
+        if grep -q "net.christianbeier.droidvnc_ng/.InputService" "$CEL/acess" 2>/dev/null; then
+            echo "     Bound services:{Service[label=droidVNC-NG, feedbackType[], capabilities=177]}"
+        else
+            echo "     Bound services:{}"
+        fi
+        ;;
+    "wm size") echo "Physical size: 720x1600" ;;
+    "cat /sdcard/dvprep_ui.xml")
+        # tela de ajustes do droidVNC-NG, montada a partir do defaults.json enviado
+        python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+print("<hierarchy><node index=\"0\" text=\"%s\" resource-id=\"net.christianbeier.droidvnc_ng:id/settings_password\" checked=\"false\" />" % ("•" * len(d.get("password", ""))))
+print("<node index=\"1\" text=\"\" resource-id=\"net.christianbeier.droidvnc_ng:id/settings_start_on_boot\" checked=\"%s\" /></hierarchy>" % str(bool(d.get("startOnBoot", True))).lower())
+' "$CEL/push.defaults.json" 2>/dev/null
+        ;;
     "(ss -ltn || netstat -ltn) 2>/dev/null || echo SEM_FERRAMENTA")
         echo "State Recv-Q Send-Q Local Peer"
         [ "$(cat "$CEL/vnc")" = ligado ] && echo "LISTEN 0 50 127.0.0.1:5900 0.0.0.0:*" && echo "LISTEN 0 50 [::1]:5900 [::]:*"
@@ -205,6 +222,8 @@ ver "entrega.conf enviado" '[ -f "$T/cel/push.entrega.conf" ]'
 ver "nenhum segredo nos arquivos do /sdcard" '[ -n "$SENHA_ENSAIO" ] && ! grep -lqF "$SENHA_ENSAIO" "$T"/cel/push.{celular.conf,known_hosts,entrega.conf,instalar.sh}'
 ver "comando digitado no Termux" 'grep -q "bash%s/sdcard/Download/dvprep/instalar.sh" "$T/cel/digitado"'
 ver "testou start/stop e reinício" 'case $saida in *"Reinício ok"*) true ;; *) false ;; esac'
+ver "esperou o toque (acessibilidade) ficar ativo" 'case $saida in *"toque (acessibilidade) ativo"*) true ;; *) false ;; esac'
+ver "conferiu o defaults.json pela tela de ajustes" 'case $saida in *"defaults.json valendo"*) true ;; *) false ;; esac'
 ver "senha copiada (pbcopy falso) e depois limpa" '[ -f "$T/clipboard" ] && [ ! -s "$T/clipboard" ]'
 ver "desligou a depuração USB" 'grep -q "shell settings put global adb_enabled 0" "$T/cel/adb.log"'
 ver "removeu a pasta dvprep do celular" 'grep -q "shell rm -rf /sdcard/Download/dvprep" "$T/cel/adb.log"'

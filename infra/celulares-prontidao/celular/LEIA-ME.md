@@ -28,7 +28,7 @@ Exemplo: o celular nº 7 usa as portas 15907 (tela) e 16907 (controle).
    Eles vão para `~/.davinci-celulares/apks/`. O script confere o sha256 e a assinatura de cada um contra `apks.manifesto`:
    - Termux 0.118.3 e Termux:Boot 0.8.1, do F-Droid;
    - droidVNC-NG 2.22.3, do GitHub do autor;
-   - Hiddify 5.9.15 arm64, do GitHub.
+   - Hiddify 5.9.15 arm64, do GitHub. Se o celular já tem o Hiddify **da Play Store**, o script deixa como está (é o mesmo app oficial; trocar apagaria o link já importado).
 3. **Chave do servidor do túnel.** Só depois que o serviço `celulares_tunel` estiver no ar (`infra/celulares-prontidao/tunel/README.md`). Salve em `~/.davinci-celulares/servidor_tunel_ed25519.pub` por um destes caminhos:
    - no DaVinci, tela Celulares: a linha "known_hosts" do servidor (`GET /api/celulares/servidor`). Pode colar a linha inteira, com o `davinci-tunel` na frente;
    - ou quem tem acesso ao servidor:
@@ -53,6 +53,7 @@ Exemplo: o celular nº 7 usa as portas 15907 (tela) e 16907 (controle).
   - Opções do desenvolvedor › Depuração USB;
   - ligar no Mac e tocar em "Sempre permitir".
 - [ ] Wi-Fi do escritório (o Termux baixa pacotes).
+- [ ] **Fique com o celular na mão durante a instalação.** O Play Protect mostra "App de risco bloqueado" para Termux, Termux:Boot e droidVNC-NG (não vieram da Play Store). Toque em **"Mais detalhes" › "Instalar assim mesmo"**. Se ninguém tocar em ~1 min, a instalação é recusada e é só rodar de novo. O script deixa a tela acesa enquanto está no cabo e devolve ao normal no fim.
 
 ### No DaVinci
 
@@ -242,7 +243,16 @@ infra/celulares-prontidao/celular/testes/testar_celular.sh --com-sshd  # + túne
 
 ## O que só um celular de verdade confirma (Etapa 1)
 
-Testado só com simulação no Mac.
+**09/12/2026 — testado num FOSSiBOT S7, Android 16 (SDK 36), pelo cabo:**
+- ligar pelo controle em ~5 s, **sem nenhum pedido de permissão**; senha da tela aceita; imagem em 0,1 s; tecla Início pelo VNC funcionou; desligar em ~3 s;
+- a tela só escuta em 127.0.0.1/::1 e, depois do stop, nada fica escutando;
+- depois de reiniciar, o controle voltou sozinho em < 1 min (Termux:Boot sem desbloquear), com a tela desligada e o toque (acessibilidade) ativo;
+- o droidVNC-NG oficial **não grava log**: a conferência do `defaults.json` passou a ser pela tela de ajustes dele (senha com o tamanho certo e "Iniciar no arranque" desligado);
+- logo depois do preparo, o toque (acessibilidade) leva alguns segundos para ficar ativo. Sem ele, o droidVNC-NG tenta abrir uma janela por trás e o Android 14+ bloqueia ("Background activity launch blocked" → `erro nao_ligou`). O teste agora espera o toque ficar ativo;
+- a tela de ajustes do droidVNC-NG mostra a interface como "Qualquer" mesmo com `lo` no defaults.json. O controle sempre manda `lo` ao ligar (conferido: só loopback). Não aperte "COMEÇAR" no app do celular;
+- a resolução padrão sai em 360×800 (escala 0,5). Se ficar difícil de ler no DaVinci, subir a escala.
+
+Ainda falta com o túnel publicado: verde no DaVinci, demora Alemanha ↔ Brasil, Wi-Fi ↔ 4G, Hiddify ligado junto e a facial de verdade. O resto abaixo era o que faltava antes do teste:
 
 **O Termux ligando a tela sozinho:**
 - o Termux liga o droidVNC-NG em segundo plano (`am startservice` + lista de bateria) no Android 14/15, em Samsung e Motorola;
@@ -250,7 +260,7 @@ Testado só com simulação no Mac.
 
 **O que o preparo grava:**
 - a acessibilidade ligada pelo cabo continua ligada. Atenção: `am force-stop` no droidVNC-NG a desliga. O script só faz isso **antes** de ligá-la;
-- o droidVNC-NG lê o `defaults.json`. O preparo confere pelo logcat e para se não ler;
+- o droidVNC-NG lê o `defaults.json`. O preparo confere pela tela de ajustes dele e para se não valer (o app oficial não grava log);
 - o desligamento do phantom process killer e a tela sem bloqueio continuam depois de desligar as opções do desenvolvedor.
 
 **Leituras que o controle faz no celular:**
