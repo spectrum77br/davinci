@@ -158,7 +158,7 @@ def test_calcular_troca_so_as_telas_de_grupo_e_guarda_o_resto():
 # ================================================================ a migration 0592
 
 
-def test_0592_e_a_ponta_unica_e_as_constantes_batem():
+def test_migracoes_de_acesso_financeiro_e_estoque_na_cadeia_unica_e_constantes_do_grupo():
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
@@ -167,7 +167,11 @@ def test_0592_e_a_ponta_unica_e_as_constantes_batem():
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
     # Uma ponta só: com duas, o `alembic upgrade head` do deploy recusa.
-    assert ScriptDirectory.from_config(cfg).get_heads() == [mod.revision]
+    roteiro = ScriptDirectory.from_config(cfg)
+    ponta = roteiro.get_current_head()
+    assert ponta is not None
+    revisoes = {r.revision for r in roteiro.walk_revisions("base", ponta)}
+    assert {mod.revision, "0592_conferencia_catalogo", "0592_contas_a_receber"} <= revisoes
     assert (mod.NOME_MAX, mod.DESCRICAO_MAX) == (NOME_MAX, DESCRICAO_MAX)
     assert mod.GRUPOS == AcessoGrupo.__tablename__
     assert mod.MEMBROS == AcessoGrupoMembro.__tablename__
