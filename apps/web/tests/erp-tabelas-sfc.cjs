@@ -25,12 +25,7 @@ for (const [file, src] of [
   if (src === null) {
     // M-258: o Estoque abre também para quem tem só a aba Movimentação (o middleware erp decide).
     // 09/12/2026: o Pedidos, também para quem o tem só para consultar (erp_pedidos); o middleware erp decide.
-    assert.match(source, /definePageMeta\(\{[^}]*middleware:\s*\['erp'\][^}]*\}\)/, file)
-    if (file === 'pages/erp-pedidos.vue') {
-      assert.equal(fs.existsSync(path.join(root, 'pages/controle-estoque.vue')), false, 'a antiga tela independente foi retirada')
-      assert.match(source, /alias:\s*\[?['"]\/controle-estoque['"]/, 'o marcador antigo é um alias de Pedidos')
-      assert.match(source, /PedidosEstoqueOperacao/, 'as operações de estoque ficam na página Pedidos')
-    }
+    assert.match(source, /definePageMeta\(\{ middleware: \['erp'\] \}\)/, file)
     continue
   }
   // A tela fica no layout e só some da vista (v-show): voltar não recarrega o ERP.

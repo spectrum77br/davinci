@@ -1921,7 +1921,7 @@ const lidoHa = computed(() => {
                       <template v-else>sem vídeo ainda</template>
                     </div>
                     <div v-if="canEdit" class="mt-1.5 flex gap-1.5">
-                      <button v-if="pedidoItem.video_status !== 'pendente'" type="button" class="rounded-md border px-2 py-1 text-[11px] font-semibold hover:bg-muted disabled:opacity-50" :disabled="!!salvando" title="A equipe do SKU recebe a solicitação em Pedidos → Operação" @click="solicitarVideo()">{{ pedidoItem.video_status === 'sem_video' ? 'pedir de novo' : 'solicitar vídeo' }}</button>
+                      <button v-if="pedidoItem.video_status !== 'pendente'" type="button" class="rounded-md border px-2 py-1 text-[11px] font-semibold hover:bg-muted disabled:opacity-50" :disabled="!!salvando" title="A equipe do SKU vê o pedido na aba Pedidos do Controle de Estoque" @click="solicitarVideo()">{{ pedidoItem.video_status === 'sem_video' ? 'pedir de novo' : 'solicitar vídeo' }}</button>
                       <button v-else type="button" class="rounded-md border px-2 py-1 text-[11px] font-semibold hover:bg-muted disabled:opacity-50" :disabled="!!salvando" @click="cancelarVideo">cancelar pedido</button>
                     </div>
                     <!-- Quem já tem o link (MEGA) cola aqui, uma vez só: vale pro pedido inteiro. -->

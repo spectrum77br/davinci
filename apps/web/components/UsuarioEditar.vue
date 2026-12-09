@@ -529,7 +529,7 @@ const LOGINS = [
               </label>
             </div>
             <p class="mt-1 text-[11px] text-muted-foreground">
-              As tags definem quais produtos e itens de pedidos a equipe de estoque pode ver em Pedidos.
+              A pessoa vê os produtos e os pedidos das tags marcadas. Quem não é administrador e só tem tags (sem outra tela) fica só no Controle de Estoque.
             </p>
           </div>
           <div>
@@ -547,7 +547,7 @@ const LOGINS = [
               </label>
             </div>
             <p class="mt-1 text-[11px] text-muted-foreground">
-              Em Pedidos → Operação, uma solicitação de vídeo de Devoluções para essas tags bloqueia a lista de pedidos até a pessoa responder. Deixe todas desmarcadas para desativar a trava.
+              Uma solicitação de vídeo (tela Devoluções) para pedido dessas tags tranca a aba Pedidos do Controle de Estoque desta pessoa até ela responder. Vazio = nunca tranca.
             </p>
           </div>
         </section>

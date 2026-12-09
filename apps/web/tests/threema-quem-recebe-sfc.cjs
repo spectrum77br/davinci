@@ -410,7 +410,7 @@ const leve = (extra = {}) => ({
     const [amazon, geral] = modais
     assert.match(amazon, /contexto="logistica_amazon"\s+chave="logistica\.amazon_informar"\s+chave-auto="logistica\.amazon_prazos"/)
     assert.match(geral, /contexto="logistica"\s+chave="logistica\.informar"/)
-    const estoque = fs.readFileSync(path.resolve(__dirname, '../components/PedidosEstoqueOperacao.vue'), 'utf8')
+    const estoque = fs.readFileSync(path.resolve(__dirname, '../pages/controle-estoque.vue'), 'utf8')
     const modaisEstoque = estoque.match(/<InformarThreemaModal[\s\S]*?\/>/g)
     assert.equal(modaisEstoque.length, 1)
     assert.match(modaisEstoque[0], /contexto="controle_estoque"\s+chave="controle_estoque\.informar"/)

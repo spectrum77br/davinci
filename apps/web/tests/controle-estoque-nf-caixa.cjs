@@ -13,7 +13,7 @@ const path = require('node:path')
 const requireWeb = createRequire(path.resolve(__dirname, '../package.json'))
 const { parse, compileTemplate } = requireWeb('vue/compiler-sfc')
 
-const filename = path.resolve(__dirname, '../components/PedidosEstoqueOperacao.vue')
+const filename = path.resolve(__dirname, '../pages/controle-estoque.vue')
 const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filename })
 assert.deepEqual(errors, [])
 assert.deepEqual(compileTemplate({ source: descriptor.template.content, filename, id: 'ce' }).errors, [])

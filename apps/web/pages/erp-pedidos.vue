@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 
-definePageMeta({ middleware: ['erp'], alias: '/controle-estoque' })
+definePageMeta({ middleware: ['erp'] })
 const auth = useAuthStore()
 const route = useRoute()
 const host = useRequestURL().hostname.toLowerCase()
@@ -12,6 +12,7 @@ const somenteConsulta = computed(() => !portalEstoque && !tabelaComercial.value 
   auth.user?.erp_pedidos === true && auth.user?.permissions?.controle_estoque?.view !== true)
 const temTabela = computed(() => tabelaComercial.value || tabelaOperacional.value)
 const podeOperar = computed(() => auth.user?.role === 'admin' || auth.user?.permissions?.controle_estoque?.view === true)
+const Operacao = defineAsyncComponent(() => import('./controle-estoque.vue'))
 const escopo = computed(() => [
   auth.user?.id, JSON.stringify(auth.user?.stock_tags), JSON.stringify(auth.user?.sales_teams), JSON.stringify(auth.user?.video_trava_tags),
   auth.user?.erp_pedidos_estoque, JSON.stringify(auth.user?.permissions), JSON.stringify(auth.user?.colunas),
@@ -42,7 +43,7 @@ const abas = computed(() => [
     </nav>
     <PedidosEstoque v-if="abaAtual === 'pedidos' && tabelaOperacional" :usuario-id="auth.user.id" />
     <PedidosEstoqueCatalogo v-else-if="abaAtual === 'estoque'" />
-    <LazyPedidosEstoqueOperacao v-else-if="abaAtual === 'operacao' && podeOperar" :key="route.fullPath" />
+    <Operacao v-else-if="abaAtual === 'operacao' && podeOperar" :key="route.fullPath" />
   </section>
   <div v-else />
 </template>

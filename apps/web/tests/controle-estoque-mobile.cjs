@@ -9,7 +9,7 @@ const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { parse, compileScript, compileTemplate, compileStyle } = require('vue/compiler-sfc')
 
-const filename = path.resolve(__dirname, '../components/PedidosEstoqueOperacao.vue')
+const filename = path.resolve(__dirname, '../pages/controle-estoque.vue')
 const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filename })
 assert.deepEqual(errors, [])
 const script = compileScript(descriptor, { id: 'stock-mobile' })
@@ -36,7 +36,6 @@ const render = evaluate(template.code).render
 function app(component) {
   return Vue.createSSRApp(component)
     .component('InformarThreemaModal', { render: () => null })
-    .component('TransferirEstoqueModal', { render: () => null })
     .component('NuxtLink', { props: ['to'], setup: (props, { slots }) => () => {
       const href = typeof props.to === 'string' ? props.to
         : `${props.to.path}${props.to.query ? `?${new URLSearchParams(props.to.query)}` : ''}`
@@ -45,12 +44,14 @@ function app(component) {
 }
 async function page(role = 'admin', query = {}, conferencia = () => ({ total: 1, conferido: 1, percent: 100 }), usuario = {}, gravarLote, responderApi) {
   let instance
+  let meta
   const calls = []
   const auth = Vue.reactive({ user: { role, name: 'Teste mobile', email: 'mobile@example.invalid', permissions: {}, ...usuario } })
   const component = evaluate(script.content, {
+    definePageMeta: (value) => { meta = value },
     window: { confirm: () => true },
     useAuthStore: () => auth,
-    useRoute: () => ({ path: '/erp-pedidos', query }),
+    useRoute: () => ({ path: query.aba === 'operacao' ? '/erp-pedidos' : '/controle-estoque', query }),
     useApi: () => {
       instance = Vue.getCurrentInstance()
       return { api: async (url, options) => {
@@ -64,6 +65,7 @@ async function page(role = 'admin', query = {}, conferencia = () => ({ total: 1,
   }).default
   component.render = render
   await renderToString(app(component))
+  assert.deepEqual(meta, { middleware: ['permission'], permission: { resource: 'controle_estoque', action: 'view' } })
   const state = instance.setupState
   return { state, calls, auth, html: () => renderToString(app({ setup: () => state, render })) }
 }
@@ -278,23 +280,21 @@ async function run() {
   assert.equal(operacao.search, 'MP-45')
   assert.deepEqual(operacao.pedidosPeriodo, { inicio:'2026-12-01', fim:'2026-12-08' })
   assert.equal((await page('user', { aba:'operacao', subaba:'envios' })).state.tab, 'envios')
-  assert.equal((await page('user', { aba: 'operacao', subaba: 'pedidos', pedido: 'V-1' })).state.tab, 'pedidos', 'o atalho de vídeo abre a aba que atende a solicitação')
+  assert.equal((await page('user', { aba: 'pedidos' })).state.tab, 'pedidos', 'o atalho de vídeo abre a aba que atende a solicitação')
   assert.equal(admin.state.mobileTable, false, 'compact list is the default')
   admin.state.produtos = [structuredClone(PRODUCT)]
   let html = await admin.html()
   // 13/11/2026: as abas descem para a linha de baixo do título — saem do
   // cabeçalho (título + botões) e ficam entre ele e a barra de filtros.
   const header = html.match(/<div class="stock-header[\s\S]*?Transferir estoque\s*<\/button><\/div>/)
-  assert.ok(header, 'o cabeçalho mantém os botões de ação')
-  assert.doesNotMatch(html, /<h1\b/, 'Pedidos fornece o único título da página')
-  assert.match(html, /aria-label="Áreas da operação de pedidos"/)
+  assert.ok(header, 'header keeps title and action buttons together')
   assert.doesNotMatch(header[0], /stock-tabs|Upload NF/, 'tabs are no longer inside the header row')
   const posTabs = html.indexOf('class="stock-tabs')
   assert.ok(posTabs > header.index + header[0].length, 'tabs come right after the header')
   assert.ok(posTabs < html.indexOf('class="stock-filters'), 'tabs come before the filters')
   assert.deepEqual(
     [...html.slice(posTabs, html.indexOf('class="stock-filters')).matchAll(/<button type="button" aria-pressed="(true|false)"[^>]*>[\s\S]*?<\/(?:svg|i)>\s*([^<]+?)\s*<\/button>/g)].map((m) => m[2]),
-    ['Conferência de estoque', 'Pedidos', 'Envios'],
+    ['Estoque', 'Pedidos', 'Envios'],
   )
   let mobile = section(html, 'Produtos em estoque')
   assert.deepEqual(tags(mobile, 'h2'), [PRODUCT.nome])

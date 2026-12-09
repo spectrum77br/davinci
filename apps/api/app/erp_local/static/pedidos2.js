@@ -409,7 +409,7 @@ function pvVideoCell(s,qual){
  let dica='Abrir o vídeo da abertura do pacote que voltou (guardado na Devolução)';
  if(qual==='video_envio'){
   const salvo=`${v.em?` em ${pvDiaAnoHora(v.em)}`:''}${v.por?` por ${v.por}`:''}`;
-  dica=v.origem==='controle_estoque'?`Abrir o vídeo da embalagem (registrado pela equipe de estoque${salvo})`:`Abrir o vídeo da embalagem (guardado na Devolução${salvo})`;
+  dica=v.origem==='controle_estoque'?`Abrir o vídeo da embalagem (salvo no Controle de Estoque${salvo})`:`Abrir o vídeo da embalagem (guardado na Devolução${salvo})`;
  }
  return `<td><a class="pv-selo" data-pv-video="${qual}" href="${esc(v.link)}" target="_blank" rel="noopener noreferrer" title="${esc(dica)}">Abrir</a></td>`;
 }

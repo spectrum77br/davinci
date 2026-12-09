@@ -431,7 +431,7 @@ def _servidor() -> list[EnvioDef]:
         # ── Controle de Estoque e Produtos ─────────────────────────────────
         E(
             K.CONTROLE_ESTOQUE_INFORMAR, "Controle de Estoque", None,
-            "Informar da operação de estoque em Pedidos",
+            "Informar do Controle de Estoque",
             "Botão Informar: os pedidos movidos para Aguardando Cancelamento por falta de "
             "estoque que continuam lá no Bling.",
             "manual", "botão Informar › Enviar agora", "servidor", "controle_estoque",

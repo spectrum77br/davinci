@@ -11,7 +11,7 @@ const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { parse, compileScript, compileTemplate, compileStyle } = require('vue/compiler-sfc')
 
-const filename = path.resolve(__dirname, '../components/PedidosEstoqueOperacao.vue')
+const filename = path.resolve(__dirname, '../pages/controle-estoque.vue')
 const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filename })
 assert.deepEqual(errors, [])
 const script = compileScript(descriptor, { id: 'stock-agenda' })
@@ -38,7 +38,6 @@ const render = evaluate(template.code).render
 function app(component) {
   return Vue.createSSRApp(component)
     .component('InformarThreemaModal', { render: () => null })
-    .component('TransferirEstoqueModal', { render: () => null })
     .component('NuxtLink', { props: ['to'], setup: (props, { slots }) => () => {
       const href = typeof props.to === 'string' ? props.to
         : `${props.to.path}${props.to.query ? `?${new URLSearchParams(props.to.query)}` : ''}`
@@ -47,11 +46,13 @@ function app(component) {
 }
 async function page(role = 'admin') {
   let instance
+  let meta
   const calls = []
   const auth = Vue.reactive({ user: { role, name: 'Teste agenda', email: 'agenda@example.invalid', permissions: {} } })
   const component = evaluate(script.content, {
+    definePageMeta: (value) => { meta = value },
     useAuthStore: () => auth,
-    useRoute: () => ({ path: '/erp-pedidos', query: { aba: 'operacao', subaba: 'pedidos' } }),
+    useRoute: () => ({ query: {} }),
     useApi: () => {
       instance = Vue.getCurrentInstance()
       return { api: async (url, options) => {
@@ -63,6 +64,7 @@ async function page(role = 'admin') {
   }).default
   component.render = render
   await renderToString(app(component))
+  assert.deepEqual(meta, { middleware: ['permission'], permission: { resource: 'controle_estoque', action: 'view' } })
   const state = instance.setupState
   return { state, calls, auth, html: () => renderToString(app({ setup: () => state, render })) }
 }

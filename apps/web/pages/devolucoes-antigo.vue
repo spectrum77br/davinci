@@ -1898,7 +1898,7 @@ async function solicitarVideo(row: AcompanhamentoRow, motivo?: string) {
     pushToast({
       kind: 'success',
       title: motivo ? 'Link apagado — equipe vai refazer' : 'Vídeo solicitado',
-      lines: [`Pedido ${row.pedido_bling}: a equipe do SKU recebe a solicitação em Pedidos → Operação`],
+      lines: [`Pedido ${row.pedido_bling}: a equipe do SKU vê no Controle de Estoque`],
     })
   } catch (e: any) {
     pushToast({ kind: 'error', title: 'Erro ao solicitar o vídeo', lines: [apiError(e)] })
@@ -3114,7 +3114,7 @@ onMounted(() => {
               <!-- Vídeo (17/09): vídeo da expedição do pedido. "solicitar" trava
                    a aba Pedidos da equipe do SKU no Controle de Estoque até ela
                    colar o link; apagar o link (com motivo) devolve pra refazer. -->
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[120px] bg-emerald-50 dark:bg-emerald-900/20" title="A equipe do SKU responde em Pedidos → Operação com o link ou com o motivo da falta do vídeo. Se a trava de vídeo estiver ativa, a resposta libera os pedidos. Apagar o link com um motivo solicita um novo vídeo.">Vídeo</th>
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[120px] bg-emerald-50 dark:bg-emerald-900/20" title="Vídeo da expedição do pedido. Solicitar = a equipe do SKU fica travada na aba Pedidos do Controle de Estoque até colar o link (ou responder que não tem o vídeo). Apagar o link, com motivo, devolve pra equipe refazer.">Vídeo</th>
               <th class="px-2 py-1 text-center font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[95px] bg-emerald-50 dark:bg-emerald-900/20">Lançada</th>
               <!-- Painel (17/09): botão pra mover o pedido pro outro painel quando a
                    plataforma classificou errado (a regra automática não mexe mais). -->
@@ -3308,7 +3308,7 @@ onMounted(() => {
                 <div v-else-if="row.video_status === 'pendente'" class="flex items-center gap-1">
                   <span
                     class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300 whitespace-nowrap"
-                    :title="`Pedido por ${row.video_solicitado_por || '?'} em ${fmtDateTime(row.video_solicitado_em)}${row.video_refazer_motivo ? ' — refazer: ' + row.video_refazer_motivo : ''}. A equipe do SKU recebe a solicitação em Pedidos → Operação.`"
+                    :title="`Pedido por ${row.video_solicitado_por || '?'} em ${fmtDateTime(row.video_solicitado_em)}${row.video_refazer_motivo ? ' — refazer: ' + row.video_refazer_motivo : ''}. A equipe do SKU vê no Controle de Estoque.`"
                   >
                     <Clock class="size-3" />
                     {{ row.video_refazer_motivo ? 'refazer' : 'solicitado' }} {{ fmtDate(row.video_solicitado_em) }}
@@ -3348,7 +3348,7 @@ onMounted(() => {
                   variant="outline"
                   class="h-6 px-2 text-[11px]"
                   :disabled="!canEdit || isSavingRastreio(row.pedido_bling, 'video')"
-                  title="Pedir o vídeo à equipe do SKU em Pedidos → Operação"
+                  title="Pedir o vídeo da expedição deste pedido à equipe do SKU (Controle de Estoque)"
                   @click="solicitarVideo(row)"
                 >
                   <Video class="size-3 mr-1" />

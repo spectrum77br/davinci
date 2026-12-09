@@ -184,7 +184,7 @@ const SEM_LOTES = { items: [], mais: false }
       usuario: { id: 'u', nome: 'cairo sa', tem_threema: true },
       envios: [
         { chave: 'a', nome: 'Prazo de contestação', painel: 'Devoluções', onde_roda: 'servidor', via: 'legado', unico: false, grupo: null, onde: 'lista fixa no servidor, só o técnico muda (.env do servidor: THREEMA_RECIPIENTS)' },
-        { chave: 'b', nome: 'Kit', painel: 'Controle de Estoque', onde_roda: 'servidor', via: 'legado', unico: false, grupo: null, onde: 'Pedidos › Operação › Informar' },
+        { chave: 'b', nome: 'Kit', painel: 'Controle de Estoque', onde_roda: 'servidor', via: 'legado', unico: false, grupo: null, onde: 'Controle de Estoque › Informar' },
         { chave: 'c', nome: 'Relatório da noite', painel: 'Chamados', onde_roda: 'mac', via: 'mac_env', unico: false, grupo: null },
         { chave: 'd', nome: 'Vigia migrado', painel: 'Logística', onde_roda: 'servidor', via: 'cadastro', unico: true, grupo: null },
       ],
@@ -194,7 +194,7 @@ const SEM_LOTES = { items: [], mais: false }
     assert.match(t, /^cairo sa recebe 3 envios do Threema\./, 'o do Mac (lista de lá) não conta')
     assert.match(t, /Em 1 ela é a única da lista: esses avisos deixam de chegar a qualquer pessoa — Vigia migrado\./)
     assert.match(t, /2 usam a configuração antiga \(Prazo de contestação, Kit\): o ID dela continua nessas listas e ela CONTINUA recebendo \(suspender aqui não tira\)\./)
-    assert.match(t, /Para tirar: Pedidos › Operação › Informar; lista fixa no servidor, só o técnico muda \(THREEMA_RECIPIENTS\)\./)
+    assert.match(t, /Para tirar: Controle de Estoque › Informar; lista fixa no servidor, só o técnico muda \(THREEMA_RECIPIENTS\)\./)
     // os robôs da Ouvidoria e as listas fixas viram uma linha cada
     const varios = {
       ...r,

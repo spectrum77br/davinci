@@ -38,11 +38,9 @@ export default defineNuxtRouteMiddleware(async (to) => {
   const host = typeof useRequestURL === 'function' ? useRequestURL().hostname : ''
   const portalEstoque = /^(?:www\.)?gestaoestoque\.com$/i.test(host)
   const temPedidos = temOperacao || (!portalEstoque && auth.user?.erp_pedidos === true)
-  // Favoritos do módulo retirado abrem a mesma atividade dentro de Pedidos.
-  if (to.path.toLowerCase().replace(/\/+$/, '') === '/controle-estoque') {
-    if (!temOperacao) return navigateTo('/403', { replace: true })
+  if (temOperacao && to.path === '/controle-estoque') {
     const subaba = to.query?.aba === 'pedidos' || to.query?.aba === 'envios' ? to.query.aba : 'estoque'
-    return navigateTo({ path: '/erp-pedidos', query: { ...to.query, aba: 'operacao', subaba }, hash: to.hash }, { replace: true })
+    return navigateTo({ path: '/erp-pedidos', query: { ...to.query, aba: 'operacao', subaba } }, { replace: true })
   }
   const telaDoOperador = temOperacao ? '/erp-pedidos' : temEstoque ? '/erp-produtos' : temPedidos ? '/erp-pedidos' : '/403'
   if (
@@ -51,6 +49,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
     && auth.user.role !== 'admin'
     && (auth.user.stock_tags?.length ?? 0) > 0
     && !hasOtherGrant
+    && to.path !== '/controle-estoque'
     && !(temControle && to.path === '/nf-cadastros')
     // M-258: quem tem a aba Movimentação (erp_movimentacao) ou a Produtos (erp_produtos) também abre o Estoque.
     && !(temEstoque && to.path === '/erp-produtos')
