@@ -4,7 +4,7 @@ import {
   ContactRound,
   Package, DollarSign, Undo2,
   Receipt, Settings, BarChart3,
-  ClipboardList, ChevronDown, ChevronLeft, ChevronRight,
+  ClipboardList, ChevronDown, ChevronLeft, ChevronRight, Warehouse,
   Coins, Ship, Landmark, Headset,
   ReceiptText, MessagesSquare, Radar, Flag, Inbox, Smartphone, ShieldCheck, X, Scale, Gavel,
   GitPullRequest, ShoppingCart,
@@ -182,6 +182,10 @@ function groupItem(
   }
 }
 
+const itemControleEstoque: Item = {
+  to: '/controle-estoque', label: 'Controle de Estoque', icon: Warehouse,
+  resource: 'controle_estoque', soComPermissao: true,
+}
 const itemPedidos: Item = { to: '/erp-pedidos', label: 'Pedidos', icon: ShoppingCart, pedidos: true }
 const itemFaturadorUpload: Item = { to: '/nf-cadastros', label: 'Faturador', icon: ReceiptText }
 
@@ -212,6 +216,7 @@ const sections = computed<Section[]>(() => [
       // 19/10 (Vinicius): a Margem saiu do menu — já é aba da Conciliação. Quem só tem
       // Margem continua chegando por aqui (a página aceita conciliacao OU margem).
       { to: '/conciliacao', label: 'Conciliação', icon: Scale, resource: 'conciliacao', tambemCom: ['margem'], soComPermissao: true },
+      itemControleEstoque,
       // 02/12/2026 (pedido do dono): o item "DaVinci ERP" saiu do menu. As telas dele que se usam
       // estão aqui dentro (Estoque e Pedidos); o endereço /erp continua abrindo para quem entra no ERP.
     ],
@@ -366,6 +371,7 @@ const visibleSections = computed(() => {
     return [
       {
         items: [
+          ...(auth.user?.permissions?.controle_estoque?.view === true ? [itemControleEstoque] : []),
           ...(temPedidos.value ? [itemPedidos] : []),
           // M-258: o operador de estoque ganha só o item e a página "Estoque" (a aba Movimentação).
           ...(soMovimentacao.value ? [{ to: '/erp-produtos', label: 'Estoque', icon: Package }] : []),

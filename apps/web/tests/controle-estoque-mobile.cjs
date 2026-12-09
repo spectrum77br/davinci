@@ -116,8 +116,7 @@ const ORDERS = [
 ]
 const SHIPMENT = { data: '2026-10-05', envios: 12, conferido: false, conferencia_estoque: 'parcial',
   videos: { necessarios: 2, feitos: 1, pendentes: ['101'], status: 'parcial' } }
-async function testeConferenciaEmLote() {
-  const contexto = { aba: 'operacao', subaba: 'estoque' }
+async function testeConferenciaEmLote(contexto) {
   const acesso = { stock_tags: ['mala'], erp_pedidos_estoque: true, permissions: { controle_estoque: { view: true, edit: true } } }
   let liberar
   let falhar = false
@@ -168,9 +167,9 @@ async function testeConferenciaEmLote() {
   assert.match(html, /<input[^>]*disabled[^>]*aria-label="Conferido: b001"/)
   assert.deepEqual(leitura.state.produtos.map(p => p.conferido), [false,false,true])
 }
-async function testeTravaVideosMigrada() {
+async function testeTravaVideos(contexto) {
   let responder
-  const equipe = await page('user', {aba:'operacao',subaba:'pedidos'}, undefined,
+  const equipe = await page('user', contexto, undefined,
     {erp_pedidos_estoque:true, stock_tags:['sp'], permissions:{controle_estoque:{view:true},controle_estoque_pedidos_todas_tags:true}},
     undefined, (url, opcoes) => responder(url, opcoes))
   const dados = equipe.state
@@ -270,8 +269,12 @@ async function testeObservacaoPedido() {
   assert.ok(campos(await edicao.html()).every(item => !item.includes('readonly')))
 }
 async function run() {
-  await testeConferenciaEmLote()
-  await testeTravaVideosMigrada()
+  for (const contexto of [{ aba: 'estoque' }, { aba: 'operacao', subaba: 'estoque' }]) {
+    await testeConferenciaEmLote(contexto)
+  }
+  for (const contexto of [{ aba: 'pedidos' }, { aba: 'operacao', subaba: 'pedidos' }]) {
+    await testeTravaVideos(contexto)
+  }
   await testeObservacaoPedido()
   const admin = await page()
   assert.equal(admin.state.tab, 'estoque')
@@ -280,7 +283,11 @@ async function run() {
   assert.equal(operacao.search, 'MP-45')
   assert.deepEqual(operacao.pedidosPeriodo, { inicio:'2026-12-01', fim:'2026-12-08' })
   assert.equal((await page('user', { aba:'operacao', subaba:'envios' })).state.tab, 'envios')
-  assert.equal((await page('user', { aba: 'pedidos' })).state.tab, 'pedidos', 'o atalho de vídeo abre a aba que atende a solicitação')
+  const atalho = await page('user', { aba: 'pedidos', data_inicio:'2026-12-01', data_fim:'2026-12-08', pedido:'MP-45' })
+  assert.equal(atalho.state.tab, 'pedidos', 'o atalho de vídeo abre a aba que atende a solicitação')
+  assert.equal(atalho.state.search, 'MP-45')
+  assert.deepEqual(atalho.state.pedidosPeriodo, operacao.pedidosPeriodo)
+  assert.equal((await page('user', { aba:'envios' })).state.tab, 'envios')
   assert.equal(admin.state.mobileTable, false, 'compact list is the default')
   admin.state.produtos = [structuredClone(PRODUCT)]
   let html = await admin.html()
@@ -418,11 +425,16 @@ async function run() {
   assert.match(mobile, />101<\/li>/)
   assert.match(mobile, /type="checkbox"/, 'admin can confirm shipments')
 
-  const etiquetador = await page('user', {aba:'operacao',subaba:'estoque'}, undefined, {stock_tags:[],erp_pedidos_estoque:true,permissions:{controle_estoque_pedidos_todas_tags:true}})
-  assert.deepEqual(etiquetador.state.visibleTabs,['pedidos'])
-  assert.equal(etiquetador.state.tab,'pedidos')
-  await etiquetador.state.refreshConferenciaHoje()
-  assert.ok(!etiquetador.calls.some(c => c.url.includes('conferencia-hoje')))
+  for (const contexto of [{ aba: 'envios' }, { aba: 'operacao', subaba: 'estoque' }]) {
+    const etiquetador = await page('user', contexto, undefined, {
+      stock_tags: [], erp_pedidos_estoque: true,
+      permissions: { controle_estoque: { view: true }, controle_estoque_pedidos_todas_tags: true },
+    })
+    assert.deepEqual(etiquetador.state.visibleTabs, ['pedidos'])
+    assert.equal(etiquetador.state.tab, 'pedidos')
+    await etiquetador.state.refreshConferenciaHoje()
+    assert.ok(!etiquetador.calls.some(c => c.url.includes('conferencia-hoje')))
+  }
   const reader = await page('user')
   reader.state.tab = 'pedidos'
   reader.state.pedidos = ORDERS.filter(o => o.pedido_bling === '101').map(o => ({
@@ -456,6 +468,17 @@ async function run() {
   mobile = section(await reader.html(), 'Envios por dia')
   assert.doesNotMatch(mobile, /type="checkbox"/, 'reader cannot confirm shipments')
   assert.match(mobile, /Envios não conferidos/)
+  for (const query of [{ aba: 'envios' }, { aba: 'operacao', subaba: 'envios' }]) {
+    let conferido = 0
+    const aberta = await page('user', query, () => ({ total: 1, conferido, percent: 100 * conferido }))
+    assert.equal(aberta.state.tab, 'envios')
+    for (const contagem of [0, 1, 0]) {
+      conferido = contagem
+      aberta.state.autoRefreshTick()
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(aberta.state.canAccessEnvios, Boolean(contagem), 'a aba de Envios aberta acompanha a conferência feita em outra tela')
+    }
+  }
   const semConsulta = await page('user', {}, () => { throw new Error('indisponível') })
   semConsulta.state.tab = 'envios'
   semConsulta.state.conferenciaHoje = { total: 1, conferido: 1, percent: 100 }

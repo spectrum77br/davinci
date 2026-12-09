@@ -183,13 +183,14 @@ type VideoPendente = {
 // ── State ─────────────────────────────────────────────────────────────
 type Tab = 'estoque' | 'pedidos' | 'envios'
 const parametros = useRoute().query
-const emOperacao = parametros.aba === 'operacao'
+const emOperacao = emPedidos && parametros.aba === 'operacao'
+const atalhoPedidos = emOperacao || parametros.aba === 'pedidos'
 const somentePedidos = computed(() =>
-  emPedidos && auth.user?.erp_pedidos_estoque === true && !auth.user.stock_tags?.length,
+  auth.user?.erp_pedidos_estoque === true && !auth.user.stock_tags?.length,
 )
 const tab = ref<Tab>(somentePedidos.value ? 'pedidos' : emOperacao
   ? (parametros.subaba === 'estoque' || parametros.subaba === 'envios' ? parametros.subaba : 'pedidos')
-  : (parametros.aba === 'pedidos' ? 'pedidos' : 'estoque'))
+  : (parametros.aba === 'pedidos' || parametros.aba === 'envios' ? parametros.aba : 'estoque'))
 
 // Single-day filter for Estoque. Envios uses a 7-day window
 // that auto-resets on first activation (see watch below) — operators
@@ -202,7 +203,7 @@ const enviosFim = ref(isoToday())
 // e previsão contam como HOJE no backend: só aparecem se o período incluir
 // hoje.
 function dataDoAtalho(valor: unknown): string {
-  if (!emOperacao || typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return isoToday()
+  if (!atalhoPedidos || typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return isoToday()
   const dia = new Date(valor + 'T00:00:00Z')
   return Number.isFinite(dia.getTime()) && dia.toISOString().slice(0, 10) === valor ? valor : isoToday()
 }
@@ -417,7 +418,7 @@ const etiquetaFilter = ref<'all' | 'impressa' | 'nao_impressa' | 'sem'>('all')
 const lojaFilter = ref('')
 const plataformaFilter = ref('')
 const conferidoFilter = ref<'all' | 'conferidos' | 'nao_conferidos'>('all')
-const search = ref(emOperacao && tab.value === 'pedidos' && typeof parametros.pedido === 'string' ? parametros.pedido.slice(0, 120) : '')
+const search = ref(atalhoPedidos && tab.value === 'pedidos' && typeof parametros.pedido === 'string' ? parametros.pedido.slice(0, 120) : '')
 // Busca e período ficam à mão; os demais filtros podem ser abertos no celular.
 const mobileFiltersOpen = ref(false)
 const mobileTable = ref(false)
@@ -494,7 +495,7 @@ const videoSemMotivoDraft = reactive<Record<string, string>>({})
 const videoSemAberto = ref<Set<string>>(new Set())
 const videoEnviando = ref<Set<string>>(new Set())
 const videoErro = ref<string | null>(null)
-const validaVideos = computed(() => emPedidos && auth.user?.erp_pedidos_estoque === true)
+const validaVideos = computed(() => auth.user?.erp_pedidos_estoque === true)
 const consultaVideos = ref<'carregando' | 'ok' | 'erro'>('carregando')
 const acessoListaPedidos = ref<'carregando' | 'ok' | 'trava' | 'erro'>('carregando')
 let ultimaConsultaVideos = 0
@@ -995,16 +996,20 @@ function autoRefreshTick() {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
   }
   void loadCurrentTab()
+  // A conferência que libera Envios pode ter sido concluída em outra aba.
+  if (tab.value === 'envios') void refreshConferenciaHoje()
   // Solicitação nova de vídeo (Devoluções) aparece sem recarregar a página.
   if (tab.value === 'pedidos') void refreshVideosPendentes()
 }
 
 onMounted(() => {
   autoRefreshTimer = window.setInterval(autoRefreshTick, AUTO_REFRESH_MS)
+  document.addEventListener('visibilitychange', autoRefreshTick)
 })
 onBeforeUnmount(() => {
   if (autoRefreshTimer !== null) window.clearInterval(autoRefreshTimer)
   autoRefreshTimer = null
+  document.removeEventListener('visibilitychange', autoRefreshTick)
 })
 
 // ── Horário de corte ("despachar até" do marketplace) ─────────────────
@@ -2084,7 +2089,7 @@ async function conferirTodos() {
   conferindoTodos.value = true
   erroConferencia.value = ''
   try {
-    if (emPedidos && auth.user?.erp_pedidos_estoque === true && data === isoToday()) {
+    if (auth.user?.erp_pedidos_estoque === true && data === isoToday()) {
       const skus = new Set(pendentes.map(p => p.sku))
       const r = await api<{ ok: boolean; total: number }>('/api/estoque/check/lote', {
         method: 'POST', body: { skus: [...skus], reference_date: data },

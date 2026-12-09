@@ -70,9 +70,9 @@ const destino = async (rel, path_, opts) => {
     assert.equal(await destino(auth, '/login', { user: u }), '/', 'logado em /login → / (que abre Tarefas)')
     assert.equal(await destino(auth, '/pending-approval', { user: u }), '/', 'conta aprovada em /pending-approval → /')
   }
-  // Operador de estoque: Pedidos tem prioridade, também em / e /onboarding.
+  // Operador de estoque: o Controle de Estoque tem prioridade, também em / e /onboarding.
   for (const r of ['/', '/onboarding', '/tarefas']) {
-    assert.equal(await destino(auth, r, { user: OPERADOR }), '/erp-pedidos', `operador em ${r}`)
+    assert.equal(await destino(auth, r, { user: OPERADOR }), '/controle-estoque', `operador em ${r}`)
     assert.equal(await destino(auth, r, { user: PENDENTE }), '/pending-approval', `pendente em ${r}`)
   }
   // Sem login: vai ao login guardando o ?next=.
@@ -81,24 +81,28 @@ const destino = async (rel, path_, opts) => {
   // O portal abre a operação para quem já tinha acesso ao Controle.
   const dominio = '../middleware/operator-domain.global.ts'
   assert.equal(await destino(auth, '/nf-cadastros', { user: OPERADOR }), undefined, 'operador acessa o Upload NF no Faturador')
-  assert.equal(await destino(auth, '/nf-faturamento', { user: OPERADOR }), '/erp-pedidos')
+  assert.equal(await destino(auth, '/nf-faturamento', { user: OPERADOR }), '/controle-estoque')
   for (const user of [ADMIN, OPERADOR]) {
     assert.equal(await destino(dominio, '/nf-cadastros', { user, host: 'gestaoestoque.com' }), undefined)
-    assert.equal(await destino(dominio, '/nf-faturamento', { user, host: 'gestaoestoque.com' }), '/erp-pedidos')
+    assert.equal(await destino(dominio, '/nf-faturamento', { user, host: 'gestaoestoque.com' }), '/controle-estoque')
   }
   const OPERADOR_PEDIDOS = { ...OPERADOR, erp_pedidos_estoque: true }
-  assert.equal(await destino(auth, '/', { user: OPERADOR_PEDIDOS }), '/erp-pedidos')
-  assert.deepEqual(await destino(auth, '/controle-estoque', { user: OPERADOR_PEDIDOS }),
-    { path: '/erp-pedidos', query: { aba: 'operacao', subaba: 'estoque' } })
-  assert.deepEqual(await destino(auth, '/controle-estoque?aba=envios&pedido=123', { user: OPERADOR_PEDIDOS }),
-    { path: '/erp-pedidos', query: { aba: 'operacao', subaba: 'envios', pedido: '123' } })
+  assert.equal(await destino(auth, '/', { user: OPERADOR_PEDIDOS }), '/controle-estoque')
+  for (const atalho of ['/controle-estoque', '/controle-estoque/?aba=envios#lista', '/Controle-Estoque?aba=pedidos&pedido=123']) {
+    assert.equal(await destino(auth, atalho, { user: OPERADOR_PEDIDOS }), undefined, 'o favorito continua na própria tela')
+    assert.equal(await destino(dominio, atalho, { user: OPERADOR_PEDIDOS, host: 'gestaoestoque.com' }), undefined)
+    assert.equal(await destino(auth, atalho, { user: PENDENTE }), '/pending-approval')
+    assert.equal(await destino(auth, atalho, {}), `/login?next=${encodeURIComponent(atalho)}`)
+  }
+  const permissao = carregar('../middleware/permission.ts', {user:COMUM})
+  assert.equal(permissao({meta:{permission:{resource:'controle_estoque',action:'view'}}}).redirect, '/403')
   assert.equal(await destino(auth, '/erp-pedidos', { user: OPERADOR_PEDIDOS }), undefined)
-  assert.equal(await destino(dominio, '/', { user: OPERADOR_PEDIDOS, host: 'gestaoestoque.com' }), '/erp-pedidos')
+  assert.equal(await destino(dominio, '/', { user: OPERADOR_PEDIDOS, host: 'gestaoestoque.com' }), '/controle-estoque')
   assert.equal(await destino(dominio, '/erp-pedidos', { user: OPERADOR_PEDIDOS, host: 'gestaoestoque.com' }), undefined)
   const SO_FATURADOR = { ...COMUM, permissions: { nf_faturador: { view: true } } }
   assert.equal(await destino(dominio, '/nf-cadastros', { user: SO_FATURADOR, host: 'gestaoestoque.com' }), '/403')
   for (const r of ['/', '/onboarding', '/tarefas']) {
-    assert.equal(await destino(dominio, r, { user: ADMIN, host: 'gestaoestoque.com' }), '/erp-pedidos', `gestaoestoque.com${r}`)
+    assert.equal(await destino(dominio, r, { user: ADMIN, host: 'gestaoestoque.com' }), '/controle-estoque', `gestaoestoque.com${r}`)
     assert.equal(await destino(dominio, r, { user: ADMIN }), undefined, `outro domínio${r}: sem desvio`)
   }
 

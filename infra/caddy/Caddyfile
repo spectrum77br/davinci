@@ -94,7 +94,7 @@ gestaoestoque.com, www.gestaoestoque.com {
 
 	encode zstd gzip
 
-	# A página inicial do portal é escolhida pelo Nuxt conforme o acesso a Pedidos.
+	# O Nuxt encaminha o operador autorizado à página de Controle de Estoque.
 	@api path /api /api/*
 	handle @api {
 		reverse_proxy api:8000
