@@ -42,7 +42,7 @@ function app(component) {
       return Vue.h('a', { href }, slots.default?.())
     } })
 }
-async function page(role = 'admin', query = {}, conferencia = () => ({ total: 1, conferido: 1, percent: 100 }), usuario = {}, gravarLote) {
+async function page(role = 'admin', query = {}, conferencia = () => ({ total: 1, conferido: 1, percent: 100 }), usuario = {}, gravarLote, responderApi) {
   let instance
   let meta
   const calls = []
@@ -56,6 +56,7 @@ async function page(role = 'admin', query = {}, conferencia = () => ({ total: 1,
       instance = Vue.getCurrentInstance()
       return { api: async (url, options) => {
         calls.push({ url, options })
+        if (responderApi) return responderApi(url, options)
         if (url === '/api/estoque/check/lote') return gravarLote(options.body)
         if (url.includes('conferencia-hoje')) return conferencia()
         return { data: [], total: 0 }
@@ -167,8 +168,111 @@ async function testeConferenciaEmLote() {
   assert.match(html, /<input[^>]*disabled[^>]*aria-label="Conferido: b001"/)
   assert.deepEqual(leitura.state.produtos.map(p => p.conferido), [false,false,true])
 }
+async function testeTravaVideosMigrada() {
+  let responder
+  const equipe = await page('user', {aba:'operacao',subaba:'pedidos'}, undefined,
+    {erp_pedidos_estoque:true, stock_tags:['sp'], permissions:{controle_estoque:{view:true},controle_estoque_pedidos_todas_tags:true}},
+    undefined, (url, opcoes) => responder(url, opcoes))
+  const dados = equipe.state
+  assert.equal(dados.canAccessPedidos,false)
+  let liberar
+  responder = () => new Promise(resolve => { liberar = resolve })
+  const leitura = dados.loadPedidos()
+  assert.match(await equipe.html(), /Carregando pedidos/)
+  assert.doesNotMatch(await equipe.html(), /aria-label="Tabela de pedidos"/)
+  liberar({ data:[structuredClone(BASE_ORDER)] })
+  await leitura
+  assert.equal(dados.canAccessPedidos,true)
+  responder = () => { throw Error('avisos indisponíveis') }
+  await dados.refreshVideosPendentes()
+  assert.equal(dados.canAccessPedidos,true,'o sucesso da listagem protegida basta para ver os pedidos')
+  responder = url => url.startsWith('/api/estoque/videos-pendentes')
+    ? { data: [{pedido_bling:'999', itens:[], trava:true}] }
+    : new Promise(resolve => { liberar = resolve })
+  const anterior = dados.loadPedidos()
+  await dados.refreshVideosPendentes()
+  liberar({ data:[structuredClone(BASE_ORDER)] })
+  await anterior
+  assert.equal(dados.canAccessPedidos,false,'um pedido solicitado antes da notificação não desfaz a trava')
+  assert.doesNotMatch(await equipe.html(), /aria-label="Tabela de pedidos"/)
+  responder = () => { throw Error('indisponível') }
+  await dados.refreshVideosPendentes()
+  assert.equal(dados.canAccessPedidos,false,'uma falha de avisos não pode desfazer a trava já confirmada')
+  await dados.loadPedidos()
+  assert.equal(dados.canAccessPedidos,false)
+  assert.equal(dados.pedidos.length,0)
+  assert.doesNotMatch(await equipe.html(), /aria-label="Tabela de pedidos"/)
+  assert.match(await equipe.html(), /Tentar novamente/)
+  dados.tagsSelecionadas = ['sp']
+  responder = url => {
+    if (url.startsWith('/api/estoque/videos-pendentes')) {
+      assert.equal(url,'/api/estoque/videos-pendentes')
+      return {data:[{pedido_bling:'999', itens:[], trava:true}]}
+    }
+    throw {status:409, data:{detail:{code:'video_pendente'}}}
+  }
+  await dados.loadPedidos()
+  assert.equal(dados.canAccessPedidos,false)
+  assert.match(await equipe.html(), /Envie o link do vídeo do pedido abaixo/)
+  assert.doesNotMatch(await equipe.html(), /aria-label="Tabela de pedidos"/)
+  responder = url => url.startsWith('/api/estoque/videos-pendentes') ? {data:[]} : {data:[structuredClone(BASE_ORDER)]}
+  await dados.refreshVideosPendentes()
+  await dados.loadPedidos()
+  assert.equal(dados.canAccessPedidos,true)
+  assert.match(await equipe.html(), /aria-label="Tabela de pedidos"/)
+}
+async function testeObservacaoPedido() {
+  const query = { aba: 'operacao', subaba: 'pedidos' }
+  const perfil = edit => ({ erp_pedidos_estoque: true, stock_tags: ['sp'], permissions: { controle_estoque: { view: true, edit } } })
+  const leitura = await page('user', query, undefined, perfil(false))
+  const preparar = tela => {
+    tela.state.acessoListaPedidos = 'ok'
+    tela.state.pedidos = [structuredClone(ORDERS[0])]
+    return tela.state.pedidos[0]
+  }
+  const campos = html => (html.match(/<input\b[^>]*>/g) || []).filter(campo => /placeholder="(?:Adicionar observação|observação)"/.test(campo))
+  const linhaLeitura = preparar(leitura)
+  const somenteLeitura = campos(await leitura.html())
+  assert.equal(somenteLeitura.length, 2, 'campo de observação do celular e da tabela')
+  assert.ok(somenteLeitura.every(campo => campo.includes('readonly')))
+  const campoLeitura = { value: 'Alteração indevida' }
+  await leitura.state.patchPedidoObs(linhaLeitura, { currentTarget: campoLeitura })
+  assert.equal(campoLeitura.value, linhaLeitura.observacao)
+  assert.ok(!leitura.calls.some(call => call.options?.method === 'POST'))
+
+  let responder
+  const edicao = await page('user', query, undefined, perfil(true), undefined, (url, opcoes) => responder(url, opcoes))
+  const linha = preparar(edicao)
+  assert.ok(campos(await edicao.html()).every(campo => !campo.includes('readonly')))
+  let confirmar
+  responder = (url, opcoes) => {
+    const params = new URL(url, 'https://teste.invalid').searchParams
+    assert.equal(params.get('section'), 'pedido')
+    assert.equal(params.get('reference_id'), linha.id)
+    assert.equal(params.get('observacao'), 'Embalagem revisada')
+    assert.equal(opcoes.method, 'POST')
+    return new Promise(resolve => { confirmar = resolve })
+  }
+  const campo = { value: 'Embalagem revisada' }
+  const gravacao = edicao.state.patchPedidoObs(linha, { currentTarget: campo })
+  assert.equal(linha.observacao, ORDERS[0].observacao)
+  assert.ok(campos(await edicao.html()).every(item => item.includes('readonly')))
+  confirmar({ ok: true })
+  await gravacao
+  assert.equal(linha.observacao, 'Embalagem revisada')
+
+  responder = () => { throw Error('Falha na gravação') }
+  campo.value = 'Alteração que falhou'
+  await edicao.state.patchPedidoObs(linha, { currentTarget: campo })
+  assert.equal(campo.value, 'Embalagem revisada')
+  assert.equal(linha.observacao, 'Embalagem revisada')
+  assert.match(await edicao.html(), /Não foi possível salvar a observação/)
+  assert.ok(campos(await edicao.html()).every(item => !item.includes('readonly')))
+}
 async function run() {
   await testeConferenciaEmLote()
+  await testeTravaVideosMigrada()
+  await testeObservacaoPedido()
   const admin = await page()
   assert.equal(admin.state.tab, 'estoque')
   const operacao = (await page('user', { aba:'operacao', subaba:'pedidos', data_inicio:'2026-12-01', data_fim:'2026-12-08', pedido:'MP-45' })).state

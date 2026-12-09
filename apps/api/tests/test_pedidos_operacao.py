@@ -95,6 +95,10 @@ async def test_cerca_antes_de_catalogo_e_projecao_da_resposta(client, equipe, mo
     )
     assert linhas["historico.pi"]["disponivel"] is None
     assert linhas["kit.pi+brinde.ci"]["disponivel"] == 3
+    # A tela de operação do estoque exibe a data de envio. A data de criação da
+    # venda, usada apenas na ordenação do legado, também fica fora do Layout/Excel.
+    assert "data" not in data["colunas"] and all("data" not in row for row in linhas.values())
+    assert linhas["item.pi"]["data_envio"] == DIA.isoformat()
     assert linhas["item.pi"]["pedido_marketplace"] == "MK961001"
     assert linhas["item.pi"]["etiqueta_restrita"] is True
     assert linhas["historico.pi"]["etiqueta_restrita"] is False
@@ -172,8 +176,10 @@ async def test_perm_tag_e_estado_do_catalogo(client, make_user, equipe, db, auth
 
 
 async def test_trava_de_video_antes_da_projecao(client, equipe, db, monkeypatch):
+    equipe.stock_tags = ["pi", "ci"]
+    equipe.permissions = {"controle_estoque": {"view": True, "edit": True}}
     equipe.video_trava_tags = ["pi"]
-    db.add(DevolucaoRastreio(pedido_bling="961001", video_solicitado_em=datetime.now(UTC)))
+    db.add(DevolucaoRastreio(pedido_bling="961003", video_solicitado_em=datetime.now(UTC)))
     await db.commit()
     catalogo = AsyncMock()
     monkeypatch.setattr(pedidos_estoque_catalogo, "por_sku", catalogo)
@@ -181,6 +187,23 @@ async def test_trava_de_video_antes_da_projecao(client, equipe, db, monkeypatch)
     assert resp.status_code == 409
     assert resp.json()["detail"]["code"] == "video_pendente"
     catalogo.assert_not_awaited()
+    # O filtro visual e o período da lista antiga não dispensam a resposta pendente.
+    antiga = "/api/estoque/pedidos"
+    bloqueada = await client.get(antiga, params={**PERIODO, "tag": "ci"})
+    assert bloqueada.status_code == 409
+    assert bloqueada.json()["detail"]["code"] == "video_pendente"
+    pendentes = await client.get("/api/estoque/videos-pendentes")
+    assert pendentes.status_code == 200 and pendentes.json()["total_trava"] == 1
+    resposta = await client.post(
+        "/api/estoque/videos-pendentes/961003",
+        json={
+            "sem_video_motivo": "Não houve gravação disponível no teste",
+        },
+    )
+    assert resposta.status_code == 200, resposta.text
+    assert (await client.get(antiga, params=PERIODO)).status_code == 200
+    catalogo.return_value = {}
+    assert (await client.get(URL, params=PERIODO)).status_code == 200
 
 
 async def test_etiqueta_individual_e_lote_validam_tags_antes_de_imprimir(client, equipe):

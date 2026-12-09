@@ -494,21 +494,36 @@ const videoSemMotivoDraft = reactive<Record<string, string>>({})
 const videoSemAberto = ref<Set<string>>(new Set())
 const videoEnviando = ref<Set<string>>(new Set())
 const videoErro = ref<string | null>(null)
+const validaVideos = computed(() => emPedidos && auth.user?.erp_pedidos_estoque === true)
+const consultaVideos = ref<'carregando' | 'ok' | 'erro'>('carregando')
+const acessoListaPedidos = ref<'carregando' | 'ok' | 'trava' | 'erro'>('carregando')
+let ultimaConsultaVideos = 0
 async function refreshVideosPendentes() {
+  const consulta = ++ultimaConsultaVideos
+  if (validaVideos.value) consultaVideos.value = 'carregando'
   try {
     const params = new URLSearchParams()
-    if ((canUseTagFilter.value || isGerenteEtiquetas.value) && tagOverride.value)
+    // No painel da equipe, o bloqueio considera todas as suas tags, mesmo com a lista filtrada.
+    if (!validaVideos.value && (canUseTagFilter.value || isGerenteEtiquetas.value) && tagOverride.value)
       params.set('tag', tagOverride.value)
     const r = await api<{ data: VideoPendente[]; total: number }>(
       `/api/estoque/videos-pendentes${params.toString() ? `?${params.toString()}` : ''}`,
     )
-    videosPendentes.value = r.data || []
+    if (consulta !== ultimaConsultaVideos) return
+    if (!Array.isArray(r?.data)) throw new Error()
+    videosPendentes.value = r.data
+    consultaVideos.value = 'ok'
+    if (validaVideos.value && r.data.some(v => v.trava)) acessoListaPedidos.value = 'trava'
   } catch {
-    // não-fatal: mantém a lista anterior (a trava cai pro lado seguro).
+    if (consulta === ultimaConsultaVideos) {
+      consultaVideos.value = 'erro'
+      if (validaVideos.value) videosPendentes.value = []
+    }
   }
 }
 const canAccessPedidos = computed(() => {
   if (isAdmin.value) return true
+  if (validaVideos.value && acessoListaPedidos.value !== 'ok') return false
   return !videosPendentes.value.some((v) => v.trava)
 })
 // Há pendência que NÃO tranca junto com as que trancam? Aí vale explicar
@@ -556,7 +571,7 @@ async function responderVideo(p: VideoPendente, modo: 'link' | 'sem') {
     delete videoLinkDraft[p.pedido_bling]
     delete videoSemMotivoDraft[p.pedido_bling]
     // A aba destrava sozinha quando a última pendência sai — carrega os pedidos.
-    if (tab.value === 'pedidos' && !videosPendentes.value.length) void loadPedidos()
+    if (tab.value === 'pedidos' && !videosPendentes.value.some(v => v.trava)) void loadPedidos()
   } catch (e: any) {
     const code = e?.data?.detail?.code
     videoErro.value = String(code || '').startsWith('video_link_')
@@ -612,7 +627,17 @@ async function loadEstoque() {
   }
 }
 
+let ultimaConsultaPedidos = 0
+function limparPedidos() {
+  pedidos.value = []
+  pedidosAtrasadosRaw.value = []
+  equipeNomes.value = []
+  etiquetasSel.value = new Set()
+  previsoesSel.value = new Set()
+}
 async function loadPedidos() {
+  const consulta = ++ultimaConsultaPedidos
+  acessoListaPedidos.value = 'carregando'
   loading.value = true
   errorText.value = null
   try {
@@ -630,15 +655,28 @@ async function loadPedidos() {
       atrasados?: { date: string; count: number }[]
       equipe?: EquipeInfo
     }>(`/api/estoque/pedidos?${qs.join('&')}`)
+    if (consulta !== ultimaConsultaPedidos) return
+    if (validaVideos.value && videosPendentes.value.some(v => v.trava)) {
+      acessoListaPedidos.value = 'trava'
+      limparPedidos()
+      return
+    }
+    acessoListaPedidos.value = 'ok'
     pedidos.value = r.data || []
     pedidosAtrasadosRaw.value = r.atrasados || []
     equipeNomes.value = r.equipe?.nomes || []
   } catch (e: any) {
-    errorText.value = e?.data?.detail?.code || e?.message || 'load_failed'
-    pedidos.value = []
-    pedidosAtrasadosRaw.value = []
+    if (consulta !== ultimaConsultaPedidos) return
+    limparPedidos()
+    if (validaVideos.value && e?.data?.detail?.code === 'video_pendente') {
+      acessoListaPedidos.value = 'trava'
+      await refreshVideosPendentes()
+    } else {
+      acessoListaPedidos.value = 'erro'
+      errorText.value = validaVideos.value ? 'Não foi possível carregar os pedidos.' : e?.data?.detail?.code || e?.message || 'load_failed'
+    }
   } finally {
-    loading.value = false
+    if (consulta === ultimaConsultaPedidos) loading.value = false
   }
 }
 
@@ -764,12 +802,31 @@ async function togglePedido(row: PedidoRow) {
     row.conferido = !next
   }
 }
-async function patchPedidoObs(row: PedidoRow, newObs: string) {
-  row.observacao = newObs
-  const refDate = (row.data_envio || isoToday()).slice(0, 10)
+const observacoesGravando = reactive(new Set<string>())
+const errosObservacao = reactive(new Set<string>())
+
+async function patchPedidoObs(row: PedidoRow, evento: Event) {
+  const input = evento.currentTarget as HTMLInputElement
+  const anterior = row.observacao ?? ''
+  const nova = input.value
+  if (!podeEditarEstoque.value || observacoesGravando.has(row.id)) {
+    input.value = anterior
+    return
+  }
+  if (nova === anterior) return
+  observacoesGravando.add(row.id)
+  errosObservacao.delete(row.id)
   try {
-    await toggleCheck('pedido', row.id, refDate, row.conferido, newObs)
-  } catch { /* next reload reverts */ }
+    const refDate = (row.data_envio || isoToday()).slice(0, 10)
+    await toggleCheck('pedido', row.id, refDate, row.conferido, nova)
+    const atual = pedidos.value.find(item => item.id === row.id)
+    if (atual) atual.observacao = nova
+  } catch {
+    input.value = pedidos.value.find(item => item.id === row.id)?.observacao ?? anterior
+    errosObservacao.add(row.id)
+  } finally {
+    observacoesGravando.delete(row.id)
+  }
 }
 
 // ── Vídeo da embalagem (botão antes de Obs, 18/09) ────────────────────
@@ -2546,6 +2603,15 @@ async function conferirTodos() {
          enquanto houver pedido de vídeo de tag marcada em "Trava de vídeo" no
          cadastro dele, a aba só mostra esta lista (canAccessPedidos). O resto
          da cerca dele (e o admin) vê a mesma lista só como aviso. -->
+    <div v-if="tab === 'pedidos' && validaVideos && !canAccessPedidos && !videosPendentes.some(v => v.trava)"
+      class="rounded-md border p-3 text-sm" role="status">
+      <span v-if="acessoListaPedidos === 'carregando'">Carregando pedidos…</span>
+      <span v-else-if="acessoListaPedidos === 'trava' && consultaVideos === 'carregando'">Verificando as solicitações de vídeo…</span>
+      <template v-else>
+        {{ acessoListaPedidos === 'erro' ? 'Não foi possível carregar os pedidos.' : consultaVideos === 'erro' ? 'Não foi possível consultar o vídeo pendente.' : 'Há uma solicitação de vídeo pendente.' }}
+        <button class="btn btn-sm" type="button" @click="loadPedidos">Tentar novamente</button>
+      </template>
+    </div>
     <div
       v-if="tab === 'pedidos' && videosPendentes.length"
       class="stock-pending-videos border rounded-md overflow-x-auto"
@@ -2867,7 +2933,14 @@ async function conferirTodos() {
           </label>
           <label v-for="item in group.itens" :key="`obs-${item.id}`" class="mt-3 block text-xs">
             <span class="mb-1 block text-muted-foreground">Observação{{ group.itens.length > 1 ? ` · ${item.sku || 'item'}` : '' }}</span>
-            <input :value="item.observacao || ''" class="w-full min-w-0 rounded-md border bg-background px-2 py-2" placeholder="Adicionar observação" @blur="(e) => patchPedidoObs(item, (e.target as HTMLInputElement).value)" />
+            <input
+              :value="item.observacao || ''"
+              :readonly="!podeEditarEstoque || observacoesGravando.has(item.id)"
+              class="w-full min-w-0 rounded-md border bg-background px-2 py-2"
+              placeholder="Adicionar observação"
+              @change="patchPedidoObs(item, $event)"
+            />
+            <span v-if="errosObservacao.has(item.id)" role="alert">Não foi possível salvar a observação. Tente novamente.</span>
           </label>
         </div>
       </article>
@@ -3051,8 +3124,10 @@ async function conferirTodos() {
                 :value="row.observacao || ''"
                 placeholder="observação"
                 class="w-full h-6 border rounded px-1 bg-background text-[11px]"
-                @blur="(e) => patchPedidoObs(row, (e.target as HTMLInputElement).value)"
+                :readonly="!podeEditarEstoque || observacoesGravando.has(row.id)"
+                @change="patchPedidoObs(row, $event)"
               />
+              <span v-if="errosObservacao.has(row.id)" role="alert">Não foi possível salvar a observação. Tente novamente.</span>
             </td>
             <td class="text-center">
               <a

@@ -698,6 +698,18 @@ async def list_estoque_pedidos(
     # Gerente de etiquetas: sem cerca de tag AQUI (e só aqui — o /produtos
     # e o /envios continuam passando por _resolve_tags).
     tags = _tags_pedidos(user, tag)
+    # A pendência bloqueia a tabela inteira, inclusive se a pessoa selecionar só outra tag.
+    # A consulta e a resposta da própria solicitação continuam disponíveis.
+    if user.video_trava_tags and erp_acesso.ve_pedidos_estoque(user):
+        videos = await list_videos_pendentes(session, user, tag=None)
+        if videos.get("total_trava"):
+            raise HTTPException(
+                409,
+                detail={
+                    "code": "video_pendente",
+                    "message": "Responda às solicitações de vídeo pendentes para abrir os pedidos.",
+                },
+            )
     # Equipe de vendas (30/10/2026): só as lojas da equipe, por cima da tag.
     lojas = await _lojas_da_equipe(session, user)
     cerca_equipe = _na_equipe(BlingOrder.loja, lojas)

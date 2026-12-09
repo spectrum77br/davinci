@@ -20,7 +20,6 @@ router = APIRouter(prefix="/api/estoque/pedidos", tags=["estoque"])
 COLUNAS = (
     "pedido_marketplace",
     "pedido_bling",
-    "data",
     "data_envio",
     "loja",
     "cliente",
@@ -78,17 +77,6 @@ async def pedidos_operacao(
     inicio, fim = estoque._resolve_dates(periodo.data_inicio, periodo.data_fim)
     if fim < inicio:
         raise HTTPException(422, detail={"code": "periodo_invalido"})
-    if user.video_trava_tags:
-        videos = await estoque.list_videos_pendentes(session, user, tag=None)
-        if videos.get("total_trava"):
-            raise HTTPException(
-                409,
-                detail={
-                    "code": "video_pendente",
-                    "message": "Responda às solicitações de vídeo pendentes para abrir os pedidos.",
-                },
-            )
-
     pedidos = await estoque.list_estoque_pedidos(
         session, user, data_inicio=inicio, data_fim=fim, status_filter=None, tag=None
     )

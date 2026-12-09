@@ -62,7 +62,7 @@ async function abrirPlanilha(blob) {
     return execFileSync('unzip', ['-p', arquivo, 'xl/worksheets/sheet1.xml'], { encoding: 'utf8' })
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 }
-const response = { colunas: [...columns, 'total'], data: [row] }
+const response = { colunas: [...columns, 'total', 'data'], data: [row] }
 const calls = []
 let responder = async () => response
 const filename = 'components/PedidosEstoque.vue'
@@ -76,7 +76,7 @@ const tick = async () => { await new Promise(r => setImmediate(r)); await Vue.ne
 const headings = () => [...document.querySelectorAll('th')].map(el => el.textContent)
 const button = text => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text)
 async function run() {
-  localStorage.setItem('pedidos.estoque.teste.ordem', JSON.stringify(['total','centro_custo','disponivel','quantidade','produto','pedido_marketplace']))
+  localStorage.setItem('pedidos.estoque.teste.ordem', JSON.stringify(['total','centro_custo','data','disponivel','quantidade','produto','pedido_marketplace']))
   localStorage.setItem('pedidos.estoque.teste.ocultas', JSON.stringify(['quantidade','centro_custo']))
   const app = Vue.createApp(component, { usuarioId: 'teste' })
   app.component('NuxtLink', { props: ['to'], setup: (p, { slots }) => () => Vue.h('a', { href: p.to }, slots.default()) })
@@ -95,7 +95,7 @@ async function run() {
     assert.deepEqual(headings(), ['Pedido marketplace','Saldo disponível','Quantidade','Produto'])
     const ordemSalva = JSON.parse(localStorage.getItem('pedidos.estoque.teste.ordem'))
     assert.deepEqual(ordemSalva.filter(k => columns.includes(k)), ['pedido_marketplace','disponivel','quantidade','produto'])
-    assert.doesNotMatch(document.body.textContent, /privado|Centro de custo|previsao/)
+    assert.doesNotMatch(document.body.textContent, /privado|Centro de custo|Data do pedido|previsao/)
     const search = document.querySelector('input[type=search]')
     search.value = 'privado'; search.dispatchEvent(new window.Event('input')); await tick()
     assert.match(document.querySelector('tbody').textContent, /Nenhum item/)
@@ -111,7 +111,7 @@ async function run() {
     assert.match(sheet, />Saldo disponível</)
     assert.match(sheet, /<c r="A2" t="inlineStr">.*?>1234</)
     assert.match(sheet, /<c r="B2"><v>0<\/v>/)
-    assert.doesNotMatch(sheet, /Produto A|privado|Centro de custo/)
+    assert.doesNotMatch(sheet, /Produto A|privado|Centro de custo|Data do pedido/)
     responder = async () => ({ colunas: ['sku'], data: [{ id: 'novo', sku: '=SOMA(1+2)' }] })
     search.value = ''; search.dispatchEvent(new window.Event('input'))
     button('Atualizar').click(); await tick()

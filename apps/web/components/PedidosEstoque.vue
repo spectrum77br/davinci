@@ -12,7 +12,6 @@ const props = defineProps<{ usuarioId: string }>()
 const colunasOperacionais = [
   { chave: 'pedido_marketplace', rotulo: 'Pedido marketplace' },
   { chave: 'pedido_bling', rotulo: 'Pedido Bling' },
-  { chave: 'data', rotulo: 'Data do pedido' },
   { chave: 'data_envio', rotulo: 'Data de envio' },
   { chave: 'loja', rotulo: 'Conta' },
   { chave: 'cliente', rotulo: 'Cliente' },
@@ -183,7 +182,7 @@ function celula(item: Item, campo: Campo): string | number {
   if (valor == null || valor === '') return '—'
   if (typeof valor === 'number') return valor
   if (campo === 'status') return statusEnvio(item)
-  if (campo === 'data' || campo === 'data_envio') return valor.slice(0, 10).split('-').reverse().join('/')
+  if (campo === 'data_envio') return valor.slice(0, 10).split('-').reverse().join('/')
   if (campo === 'loja' && item.flex) return `${valor} · Flex`
   return valor
 }
