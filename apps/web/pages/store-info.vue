@@ -497,8 +497,23 @@ function lerColunasOcultas(texto: unknown): string[] {
   return [...new Set(lidas)]
 }
 const colunasOcultas = ref<string[]>([])
+// 09/12/2026 (Marco): as colunas que os grupos da pessoa fecham (Cadastros › Usuários grupos) não
+// aparecem em lugar nenhum (tabela, Arquivadas, cartão do celular e menu Layout), e o servidor nem
+// manda o dado das de acesso e cadastro. Com o Layout tirado pelo grupo, valem as liberadas na
+// ordem de fábrica (o que a pessoa escondeu antes neste navegador não conta). Administrador: tudo.
+// A regra é a de lib/acessoGrupos (colunasDaPessoa), lida do /me (`colunas.contas`).
+const regraDoGrupo = computed(() => {
+  const u = useAuthStore().user
+  const r = u && u.role !== 'admin' ? u.colunas?.contas : undefined
+  return { ocultas: new Set<string>(r?.ocultas ?? []), semLayout: r?.sem_layout === true }
+})
+const doGrupo = {
+  ve: (chave: string) => !regraDoGrupo.value.ocultas.has(chave),
+  semLayout: computed(() => regraDoGrupo.value.semLayout),
+}
 function vis(chave: string): boolean {
-  return !colunasOcultas.value.includes(chave)
+  if (!doGrupo.ve(chave)) return false
+  return doGrupo.semLayout.value || !colunasOcultas.value.includes(chave)
 }
 function mostrarColuna(chave: string, sim: boolean) {
   const resto = colunasOcultas.value.filter((c) => c !== chave)
@@ -519,7 +534,9 @@ const {
   dica: dicaDaAlca,
   cabecalho: cabecalhoDaColuna,
 } = useOrdemColunas(COLUNAS, { chave: 'storeInfo.colunasOrdem' })
-const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => vis(c.chave)))
+// As linhas do menu Layout: só as colunas liberadas para a pessoa.
+const colunasDoLayout = computed(() => colunasOrdenadas.value.filter((c) => doGrupo.ve(c.chave)))
+const colunasVisiveis = computed(() => (doGrupo.semLayout.value ? COLUNAS : colunasOrdenadas.value).filter((c) => vis(c.chave)))
 // + 1: a coluna da caixinha de seleção (a 1ª, sem título; M-568 — antes era a dos botões, a
 // última), sempre à vista. É o colSpan das linhas de grupo, de "carregando…" e de nenhuma conta.
 const totalColunas = computed(() => colunasVisiveis.value.length + 1)
@@ -1350,7 +1367,7 @@ await load()
              cheio na cor do tema. O menu abre alinhado à esquerda do botão, sem sair da tela.
              Arrastar a linha muda a ordem das colunas (M-472); a caixa aberta do Filtrar anda junto
              (o mesmo bloco). -->
-        <PopoverRoot>
+        <PopoverRoot v-if="!doGrupo.semLayout.value">
           <PopoverTrigger as-child>
             <button
               type="button"
@@ -1381,7 +1398,7 @@ await load()
               </div>
               <div class="border-t pt-1">
                 <div
-                  v-for="c in colunasOrdenadas"
+                  v-for="c in colunasDoLayout"
                   :key="c.chave"
                   :class="classeDaColuna(c.chave)"
                   :style="estiloDaColuna(c.chave)"
@@ -1565,7 +1582,7 @@ await load()
                  M-568: a 1ª é a da caixinha de seleção (sem título, sempre à vista); saiu a última,
                  a dos botões. -->
             <th class="px-2 py-2 w-8" aria-label="Seleção" data-coluna="selecao"></th>
-            <th v-for="c in colunasVisiveis" :key="c.chave" class="px-2 py-2" :class="c.th" :title="c.dica" v-bind="cabecalhoDaColuna(c.chave)">{{ c.rotulo }}</th>
+            <th v-for="c in colunasVisiveis" :key="c.chave" class="px-2 py-2" :class="c.th" :title="c.dica" v-bind="doGrupo.semLayout.value ? {} : cabecalhoDaColuna(c.chave)">{{ c.rotulo }}</th>
           </tr>
         </thead>
         <tbody>

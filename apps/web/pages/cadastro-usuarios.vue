@@ -7,10 +7,13 @@
 //   Barra: Buscar | Layout ▾ (colunas, "Filtrar" e a ordem; também arrastando o cabeçalho) | Excel |
 //   Atualizar | + Incluir e, à direita, a peça de seleção (M-550/M-574): Selecionar todos | lixeira
 //   (DESABILITA os marcados, não apaga) | "17 usuários · 0 selecionados" ×.
-//   Tabela (.tabela-padrao): Nome | E-mail | Grupos | Equipe | Tags de estoque | os logins (Tuta,
-//   UpSeller, Bling, AdsPower, Duoke, Threema) | Papel | Status | Último login e, no fim, o botão
-//   Editar. Clicar na linha também abre o Editar (components/UsuarioEditar.vue): os grupos, os
-//   dados, as lojas, o estoque, o marketing e a senha da pessoa numa janela só.
+//   Tabela (.tabela-padrao): Nome | E-mail | Grupos | Tags de estoque | os logins (UpSeller, Bling,
+//   AdsPower, Threema) | Status | Último login e, no fim, o botão Editar. Clicar na linha também
+//   abre o Editar (components/UsuarioEditar.vue): os grupos, os dados, as lojas, o estoque, o
+//   marketing e a senha da pessoa numa janela só.
+//   09/12/2026 (Marco): saíram da tabela (do Layout e do Excel junto) Papel (os Grupos já dizem
+//   quem é administrador), Duoke (hoje é o Atendimento), Tuta e Equipe. Os quatro continuam no
+//   cadastro da pessoa (Editar); só não são mais colunas.
 //   O que já existia e continua: o lápis do Threema na própria célula (tarefa 16), o Aprovar de
 //   quem está pendente ao lado do Status e os avisos do Threema na janela do Desabilitar.
 // Endereços de antes: /users vem para cá e /users/<id> abre aqui o Editar da pessoa (?editar=<id>).
@@ -20,7 +23,7 @@ import { normalizarThreema, textoAvisoPessoa, threemaIdValido, type EnviosDaPess
 import { caixasLigado, opcoesDeNomes, passaBusca, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
-import { PAPEIS, STATUS, csvDoExcel, erroDaApi, nomeDaEquipe, nomesDasTags, textoDosGrupos } from '~/lib/acessoGrupos'
+import { STATUS, csvDoExcel, erroDaApi, nomesDasTags, textoDosGrupos } from '~/lib/acessoGrupos'
 import { isoToday } from '~/lib/date'
 import { TABS_USUARIOS } from '~/lib/navGroups'
 
@@ -71,7 +74,7 @@ useAjuda({
       titulo: 'Barra de botões',
       itens: [
         { termo: 'Buscar', texto: 'procura em todas as colunas.' },
-        { termo: 'Layout', texto: 'escolhe as colunas e, em "Filtrar", filtra por Grupos, Equipe, Tags, Papel e Status. Arraste a linha (ou o cabeçalho da tabela) para mudar a ordem.' },
+        { termo: 'Layout', texto: 'escolhe as colunas e, em "Filtrar", filtra por Grupos, Tags e Status. Arraste a linha (ou o cabeçalho da tabela) para mudar a ordem.' },
         { termo: 'Excel', texto: 'baixa todos os usuários.' },
         { termo: '+ Incluir', texto: 'cadastra a pessoa e abre o Editar dela, para marcar os grupos.' },
         { termo: 'Lixeira', texto: 'DESABILITA os usuários marcados (não apaga): deixam de entrar e o cadastro continua guardado.' },
@@ -106,15 +109,11 @@ const COLUNAS = [
   { chave: 'nome', rotulo: 'Nome' },
   { chave: 'email', rotulo: 'E-mail' },
   { chave: 'grupos', rotulo: 'Grupos' },
-  { chave: 'equipe', rotulo: 'Equipe' },
   { chave: 'tags', rotulo: 'Tags de estoque' },
-  { chave: 'tuta', rotulo: 'Tuta' },
   { chave: 'upseller', rotulo: 'UpSeller' },
   { chave: 'bling', rotulo: 'Bling' },
   { chave: 'adspower', rotulo: 'AdsPower' },
-  { chave: 'duoke', rotulo: 'Duoke' },
   { chave: 'threema', rotulo: 'Threema' },
-  { chave: 'papel', rotulo: 'Papel' },
   { chave: 'status', rotulo: 'Status' },
   { chave: 'ultimo_login', rotulo: 'Último login' },
 ] as const
@@ -132,15 +131,11 @@ function texto(u: UserRow, c: Campo): string {
     case 'nome': return u.name || ''
     case 'email': return u.email
     case 'grupos': return textoDosGrupos(u)
-    case 'equipe': return nomeDaEquipe(u.commercial_team)
     case 'tags': return nomesDasTags(u.stock_tags)
-    case 'tuta': return u.tuta || ''
     case 'upseller': return u.upseller || ''
     case 'bling': return u.bling_login || ''
     case 'adspower': return u.adspower || ''
-    case 'duoke': return u.duoke || ''
     case 'threema': return u.threema || ''
-    case 'papel': return PAPEIS[u.role] ?? u.role
     case 'status': return STATUS[u.status] ?? u.status
     case 'ultimo_login': return fmtData(u.last_login_at)
   }
@@ -169,7 +164,7 @@ onMounted(() => {
 const busca = ref('')
 // O "Filtrar" guarda as desmarcadas (tudo marcado = sem filtro). Só nas colunas de poucos valores;
 // Grupos e Tags têm vários por pessoa: a linha passa se ALGUM deles está marcado.
-const FILTRAVEIS: Campo[] = ['grupos', 'equipe', 'tags', 'papel', 'status']
+const FILTRAVEIS: Campo[] = ['grupos', 'tags', 'status']
 function valores(u: UserRow, c: Campo): string[] {
   if (c === 'grupos') return u.role === 'admin' || !u.grupos?.length ? [textoDosGrupos(u)] : u.grupos.map((g) => g.nome)
   if (c === 'tags') return u.stock_tags?.length ? u.stock_tags.map((t) => nomesDasTags([t])) : ['']

@@ -65,7 +65,7 @@ function lib(nome) {
 }
 const tick = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)) }
 
-async function mount({ admin = true, guardado, ordemGuardada, contas = ATIVAS } = {}) {
+async function mount({ admin = true, guardado, ordemGuardada, contas = ATIVAS, colunasDoGrupo } = {}) {
   const banco = structuredClone(contas), arquivadas = structuredClone(ARQUIVADAS)
   const calls = [], montados = []
   const armazenado = new Map([[CHAVE, guardado], [CHAVE_ORDEM, ordemGuardada]].filter(([, v]) => v !== undefined))
@@ -75,7 +75,7 @@ async function mount({ admin = true, guardado, ordemGuardada, contas = ATIVAS } 
     setItem: (k, v) => { armazenado.set(k, String(v)) },
     removeItem: (k) => { armazenado.delete(k) },
   }
-  const auth = Vue.reactive({ user: { role: admin ? 'admin' : 'user', status: 'active', permissions: { lojas_info: { view: true } } } })
+  const auth = Vue.reactive({ user: { role: admin ? 'admin' : 'user', status: 'active', permissions: { lojas_info: { view: true } }, colunas: colunasDoGrupo ?? {} } })
   const globals = {
     ref: Vue.ref, reactive: Vue.reactive, computed: Vue.computed, watch: Vue.watch, nextTick: Vue.nextTick,
     onMounted: (f) => montados.push(f), onBeforeUnmount: () => {}, definePageMeta: () => {},
@@ -557,6 +557,40 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
       assert.ok(ler('assets/css/ordemColunas.css').includes(`hsl(var(${cor}))`), cor)
       for (const tema of ['amarelo', 'azul']) assert.match(temas, new RegExp(`\\[data-tema="${tema}"\\] \\{[^}]*${cor}: `), `${tema}: ${cor}`)
     }
+  }
+  // ─────────────── 09/12/2026: as colunas que os grupos da pessoa fecham (Cadastros › Usuários grupos)
+  {
+    const nomes = (h) => [...h.match(/<thead[\s\S]*?<\/thead>/)[0].matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1].trim()).filter(Boolean)
+    const todas = nomes(await (await mount({ admin: false })).html())
+    assert.equal(todas.length, 26)
+    // Coluna fechada pelo grupo: some da tabela e do menu Layout; o resto fica com o Layout da pessoa.
+    const fechadas = { contas: { ocultas: ['password', 'email'], sem_layout: false } }
+    const p = await mount({ admin: false, colunasDoGrupo: fechadas, guardado: 'cnpj' })
+    let h = await p.html()
+    assert.deepEqual(nomes(h), todas.filter((n) => !['Senha', 'E-mail', 'CNPJ'].includes(n)), 'as do grupo e a que a pessoa escondeu')
+    assert.deepEqual(ordemDe(h), ['busca', 'layout', 'atualizar', 'arquivadas'])
+    assert.match(h.match(/<thead[\s\S]*?<\/thead>/)[0], /data-ordem-th="platform"/, 'com o Layout, o título arrasta')
+    assert.deepEqual(itensDe(h).map((m) => m[2]), todas.filter((n) => !['Senha', 'E-mail'].includes(n)), 'o menu só lista as liberadas')
+    assert.ok(!p.s.vis('password') && !p.s.vis('email') && !p.s.vis('cnpj') && p.s.vis('phone'))
+    // "Marcar todas" não traz de volta a que o grupo fechou.
+    p.s.marcarColunas(true)
+    await tick()
+    assert.deepEqual(nomes(await p.html()), todas.filter((n) => !['Senha', 'E-mail'].includes(n)))
+    // Sem o Layout (tirado pelo grupo): sem o botão, as liberadas na ordem de fábrica, e o que a
+    // pessoa tinha escondido ou reordenado neste navegador não conta; o título não arrasta.
+    const semLayout = { contas: { ocultas: ['password'], sem_layout: true } }
+    const FAB = p.s.COLUNAS.map((c) => c.chave)
+    const q = await mount({ admin: false, colunasDoGrupo: semLayout, guardado: 'cnpj,email', ordemGuardada: JSON.stringify([...FAB].reverse()) })
+    h = await q.html()
+    assert.deepEqual(ordemDe(h), ['busca', 'atualizar', 'arquivadas'], 'sem o Layout')
+    assert.doesNotMatch(h, /data-layout-item=/)
+    assert.deepEqual(nomes(h), todas.filter((n) => n !== 'Senha'), 'na ordem de fábrica, com o que a pessoa escondia')
+    assert.doesNotMatch(h.match(/<thead[\s\S]*?<\/thead>/)[0], /data-ordem-th|ordem-th/, 'o título não arrasta')
+    // Administrador: tudo, com Layout, mesmo que o /me viesse com algo.
+    const adm = await mount({ admin: true, colunasDoGrupo: semLayout })
+    h = await adm.html()
+    assert.equal(nomes(h).length, 26)
+    assert.ok(ordemDe(h).includes('layout'))
   }
   console.log('store-info-layout-m444: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

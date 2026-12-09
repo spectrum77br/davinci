@@ -351,7 +351,7 @@ async def test_situacao_inativa_desativa_e_ativa_de_novo_reativa_o_mesmo_id(
 async def test_descricao_nova_vai_para_linha_nova_e_o_historico_diz_de_onde_veio(
     db: AsyncSession, carregada
 ):
-    troca = {"dg115.ci": _mudado("dg115.ci", descricao="Uranyx A18 Pro 8.256 - Preto")}
+    troca = {"dg115.ci": _mudado("dg115.ci", descricao="Uranyx A18 Pro 8.256")}
     r, depois = await _acertar(db, _produtos(troca=troca))
     assert r.feito == Counter({ldc.REAPROVEITAR: 1, ldc.CRIAR: 1, "eventos no Histórico": 2})
     assert depois[carregada.linha["a17"]]["sku"] == "dg052,dg053,dg054"
@@ -428,7 +428,7 @@ async def test_linha_nova_do_acerto_herda_da_origem_e_a_reativada_fica_com_os_de
     assert _herdados(depois[c2]) == da_c2
     # Linha nova: o dg115 com Descrição própria nasce da A17 e herda dela (o EAN por código
     # continua achando o do dg115; a data da contagem do MEGA não vai).
-    troca = {"dg115.ci": _mudado("dg115.ci", descricao="Uranyx A18 Pro 8.256 - Preto")}
+    troca = {"dg115.ci": _mudado("dg115.ci", descricao="Uranyx A18 Pro 8.256")}
     r, depois = await _acertar(db, _produtos(troca=troca))
     assert r.feito[ldc.CRIAR] == 1
     _, nova = _uma(depois, "dg115")
@@ -442,7 +442,7 @@ async def test_linha_nova_do_acerto_herda_da_origem_e_a_reativada_fica_com_os_de
 async def test_descricao_nova_reativa_a_linha_velha_do_numero(db: AsyncSession, carregada):
     """O dg054 estava na “A17 avulso” (desativada pela carga): com Descrição própria, ela volta."""
     a17b = carregada.linha["a17b"]
-    troca = {"dg054.ci": _mudado("dg054.ci", descricao="Uranyx A18 Pro 8.256 - Preto")}
+    troca = {"dg054.ci": _mudado("dg054.ci", descricao="Uranyx A18 Pro 8.256")}
     r, depois = await _acertar(db, _produtos(troca=troca))
     assert r.feito == Counter({ldc.REAPROVEITAR: 1, "reativada": 1, "eventos no Histórico": 2})
     assert (depois[a17b]["is_active"], depois[a17b]["sku"], depois[a17b]["name"]) == (
@@ -464,7 +464,7 @@ async def test_produto_modelo_junta_a_cor_na_linha_do_outro_modelo(db: AsyncSess
     é o que separa)."""
     p8, troca = (
         carregada.linha["p8"],
-        {"b202.20.ci": _mudado("b202.20.ci", descricao="Mala P7 Onda tamanho 20 - Azul")},
+        {"b202.20.ci": _mudado("b202.20.ci", descricao="Mala P7 Onda tamanho 20")},
     )
     # Só o nome muda (o modelo ainda é o P8 Sinal): a Descrição fica outra, linha própria.
     _, depois = await _acertar(db, _produtos(troca=troca))
@@ -472,11 +472,12 @@ async def test_produto_modelo_junta_a_cor_na_linha_do_outro_modelo(db: AsyncSess
     propria, linha = _uma(depois, "b202.20")
     assert linha["name"] == "Mala P7 Onda tamanho 20"
     do_p7, _ = _uma(depois, "b301.20")
-    # Produto modelo P7 Onda: a Descrição volta a "Mala tamanho 20" e ela junta com o P7 20. As duas
-    # linhas têm 1 número do grupo (empate, mesma Condição e Categoria): fica a de menor id, e a
-    # outra sai.
+    # Produto modelo P7 Onda e a Descrição de volta a "Mala tamanho 20" no cadastro (09/12/2026: a
+    # linha mostra a Descrição gravada, não limpa mais o modelo do nome): ela junta com o P7 20. As
+    # duas linhas têm 1 número do grupo (empate, mesma Condição e Categoria): fica a de menor id, e
+    # a outra sai.
     await _regra(db, "b202.20", produto_modelo_id=await _id_do_cadastro(db, "P7 Onda"))
-    r, depois = await _acertar(db, _produtos(troca=troca))
+    r, depois = await _acertar(db, p1._produtos())
     assert r.feito == Counter({ldc.REAPROVEITAR: 1, ldc.DESATIVAR: 1, "eventos no Histórico": 2})
     fica, sai = sorted((propria, do_p7), key=str)
     assert (depois[fica]["sku"], depois[fica]["name"], depois[fica]["is_active"]) == (
@@ -583,7 +584,7 @@ async def test_produto_criado_vira_linha_nova(db: AsyncSession, carregada):
     )
     db.add(ProdutoRegraCondicao(sku_base="dg1100", condicao_id=novo))
     await db.commit()
-    extra = (("dg1100.ci", "Uranyx X1 6+128 - Preto", "simple", "active", "Celular", "300.00"),)
+    extra = (("dg1100.ci", "Uranyx X1 6+128", "simple", "active", "Celular", "300.00"),)
     r, depois = await _acertar(db, _produtos(extra=extra))
     assert r.feito == Counter({ldc.CRIAR: 1, "eventos no Histórico": 1})
     _, nova = _uma(depois, "dg1100")
@@ -628,7 +629,7 @@ async def test_linha_protegida_nao_e_desativada_e_vira_pendencia(db: AsyncSessio
 async def test_numero_com_duas_descricoes_segura_so_a_linha_dele(db: AsyncSession, carregada):
     """O dg054 com duas Descrições: a linha do A17 fica como está (nem o custo novo entra); o C50,
     que não tem nada com ele, acerta."""
-    extra = (("dg054.sp", f"{A17[:-4]}.256 - Preto", "simple", "active", "Celular", "660.00"),)
+    extra = (("dg054.sp", f"{A17[:-4]}.256", "simple", "active", "Celular", "660.00"),)
     await _regra(db, "dg1029", categoria_venda_id=carregada.folha["Robusto"])
     antes = await p1._linhas(db)
     r, depois = await _acertar(db, _produtos(troca=_custo_do_a17("660.00"), extra=extra))
@@ -1214,7 +1215,7 @@ async def test_m617_acao_ignora_codigo_que_nao_esta_excluido(db: AsyncSession, c
     """Código que não está "deleted" no cadastro (a exclusão foi recusada, ou ainda não chegou) e
     número com outro código ativo (a regra é por número) não tiram a linha."""
     await _fixar(db, carregada, "c2")
-    extra = (("dg1032.sp", "Uranyx C2 4+256 - Preto", "simple", "active", "Celular", "600.00"),)
+    extra = (("dg1032.sp", "Uranyx C2 4+256", "simple", "active", "Celular", "600.00"),)
     antes = await p1._linhas(db)
     r = await acerto.acertar_excluidos(db, ["dg1032.ci"], _produtos())
     assert r.situacao == acerto.EM_DIA
@@ -1278,7 +1279,7 @@ def test_m617_a_rede_esta_ligada_pelo_padrao():
 
 async def test_m617_previa_so_le_e_diz_o_que_acontece(db: AsyncSession, carregada):
     await _fixar(db, carregada, "c2")
-    extra = (("dg1029.sp", "Uranyx C50 4+128 - Preto", "simple", "active", "Celular", "500.00"),)
+    extra = (("dg1029.sp", "Uranyx C50 4+128", "simple", "active", "Celular", "500.00"),)
     produtos = _produtos(extra=extra)
     antes = await p1._linhas(db)
     p = await acerto.previa_exclusao(
@@ -1345,8 +1346,8 @@ async def test_m617_job_depois_da_exclusao_vendas_com_os_pontos_vazios(
 ):
     await _fixar(db, carregada, "c2")
     csv = p1._csv_do_erp().replace(
-        "dg1032.ci;Uranyx C2 4+256 - Preto;simple;active",
-        ("dg1032.ci;Uranyx C2 4+256 - Preto;simple;deleted"),
+        "dg1032.ci;Uranyx C2 4+256;simple;active",
+        ("dg1032.ci;Uranyx C2 4+256;simple;deleted"),
     )
 
     async def _erp():

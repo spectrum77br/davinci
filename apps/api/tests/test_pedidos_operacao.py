@@ -145,6 +145,44 @@ async def test_gerente_ve_pedidos_mas_saldo_so_das_tags(client, db, equipe, monk
     assert recebidos == {"item.pi", "historico.pi", "kit.pi+brinde.ci"}
 
 
+async def test_consulta_e_estoque_juntos_usam_apenas_a_operacao_com_as_colunas_do_grupo(
+    client, db, equipe, monkeypatch
+):
+    equipe.permissions = {**PERMISSAO, "erp_pedidos": {"view": True}}
+    equipe.colunas_grupo = {
+        "pedidos": {"ocultas": ["cliente", "sku", "corte", "numero"], "sem_layout": True}
+    }
+    await db.commit()
+    catalogo = AsyncMock(return_value={})
+    monkeypatch.setattr(pedidos_estoque_catalogo, "por_sku", catalogo)
+    me = (await client.get("/api/auth/me")).json()
+    assert me["erp_pedidos_estoque"] and not me["erp_pedidos"]
+    assert me["sales_teams"] == [101] and me["stock_tags"] == ["pi"]
+    for rota, corpo in (
+        ("/api/pedidos-consulta/lista", {}),
+        ("/api/pedidos-venda/expedicao", {"numeros": ["961001"]}),
+    ):
+        assert (await client.post(rota, json=corpo)).status_code == 403
+    assert (await client.get("/api/erp-gate/authorize")).status_code == 403
+    resposta = await client.get(URL, params=PERIODO)
+    assert resposta.status_code == 200, resposta.text
+    operacao = resposta.json()
+    assert operacao["sem_layout"]
+    assert catalogo.await_args.args[0] == {"item.pi", "historico.pi", "kit.pi+brinde.ci"}
+    campos = {"sku", "cliente", "pedido_bling", "pedido_marketplace", "bling_id",
+              "ship_deadline", "ship_deadline_agenda"}
+    assert not campos.intersection(operacao["colunas"])
+    antiga = await client.get("/api/estoque/pedidos", params=PERIODO)
+    assert antiga.status_code == 200, antiga.text
+    for lista in (operacao["data"], antiga.json()["data"]):
+        assert len(lista) == 3 and all(not campos.intersection(linha) for linha in lista)
+    equipe.permissions = {"erp_pedidos": {"view": True}}
+    await db.commit()
+    me = (await client.get("/api/auth/me")).json()
+    assert me["erp_pedidos"] and not me["erp_pedidos_estoque"]
+    assert (await client.get(URL, params=PERIODO)).status_code == 403
+
+
 async def test_grupo_e_troca_de_tags_valem_na_sessao_ja_aberta(
     client, equipe, make_user, auth_as, monkeypatch
 ):

@@ -80,11 +80,28 @@ def ve_pedidos_estoque(user: User) -> bool:
     )
 
 
+# 09/12/2026 (Marco, os grupos de Cadastros › Usuários grupos: "pedidos também poderá ver"): a
+# tela Operação › Pedidos só para consultar, dada pela permissão `erp_pedidos` ("ver") a quem não
+# é administrador. A cerca é a do Controle de Estoque › Pedidos (services/pedidos_consulta.cerca):
+# as tags de estoque da pessoa (ou todas, para o gerente de etiquetas) e as lojas da equipe dela;
+# sem tag e sem ser gerente de etiquetas não há o que mostrar, então nem entra. Pela mesma porta
+# da Movimentação (a tela, sem nenhum dado do ERP no navegador: quem lê é a API do DaVinci).
+def ve_pedidos(user: User) -> bool:
+    if user.role == UserRole.ADMIN or getattr(user, "status", None) != UserStatus.ACTIVE:
+        return False
+    permissoes = user.permissions or {}
+    # Com acesso operacional, a separação é por item. A consulta de pedidos inteiros
+    # pode conter itens de outras tags do mesmo pedido.
+    if (permissoes.get("erp_pedidos") or {}).get("view") is not True or ve_pedidos_estoque(user):
+        return False
+    return _tem_tag(user) or permissoes.get("controle_estoque_pedidos_todas_tags") is True
+
+
 def nivel(user: User) -> str | None:
-    """"completo" (o ERP inteiro), "movimentacao" (só as abas Produtos, de consulta, e/ou
-    Movimentação, das tags da pessoa) ou None (nada)."""
+    """"completo" (o ERP inteiro), "movimentacao" (só o que é da pessoa: as abas Produtos, de
+    consulta, e/ou Movimentação do Estoque, das tags dela, e/ou o Pedidos de consulta) ou None."""
     if liberado(user):
         return "completo"
-    if so_movimentacao(user) or ve_produtos(user):
+    if so_movimentacao(user) or ve_produtos(user) or ve_pedidos(user):
         return "movimentacao"
     return None

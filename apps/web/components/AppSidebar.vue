@@ -318,11 +318,12 @@ const sections = computed<Section[]>(() => [
       // Configurações — as duas só para admin, como antes. Quem não vê
       // nenhuma aba continua vendo o item, que leva ao 403 como antes.
       // 08/12/2026: Usuários e Permissões foram para Cadastros (Usuários e
-      // Usuários grupos); em Configurações ficaram Tarefas e Faturas.
+      // Usuários grupos). 09/12/2026: Tarefas também (3ª aba de Cadastros ›
+      // Usuários); em Configurações ficou Faturas.
       groupItem(TABS_CONFIGURACOES, { label: 'Configurações', icon: Settings })
         ?? { to: '/configuracoes', label: 'Configurações', icon: Settings, resource: 'configuracoes' },
       // Não-admin segue com o item próprio de Tarefas (vê só as dele).
-      // Admin acessa via aba de Configurações.
+      // Admin acessa pela aba Tarefas de Cadastros › Usuários.
       { to: '/tarefas', label: 'Tarefas', icon: ClipboardList, hideForAdmin: true },
     ],
   },
@@ -338,7 +339,7 @@ const isOperator = computed(() => {
   if (!(auth.user?.stock_tags?.length ?? 0)) return false
   const perms = auth.user?.permissions ?? {}
   const hasOtherAccess = Object.entries(perms).some(
-    ([key, val]) => key !== 'controle_estoque' && key !== 'estoque_produtos' && (val as any)?.view === true,
+    ([key, val]) => key !== 'controle_estoque' && key !== 'estoque_produtos' && key !== 'erp_pedidos' && (val as any)?.view === true,
   )
   return !hasOtherAccess
 })
@@ -356,8 +357,9 @@ const naGestaoEstoque = hostAtual().toLowerCase().endsWith('gestaoestoque.com')
 // 05/12/2026: ou só a aba Produtos de consulta (erp_produtos).
 const soMovimentacao = computed(() => auth.user?.erp !== true && (auth.user?.erp_movimentacao === true || auth.user?.erp_produtos === true) && !naGestaoEstoque)
 
+const soPedidos = computed(() => !naGestaoEstoque && auth.user?.erp_pedidos === true)
 const temPedidos = computed(() => auth.isAdmin || auth.user?.erp_pedidos_estoque === true ||
-  auth.user?.permissions?.controle_estoque?.view === true || (auth.user?.erp === true && !naGestaoEstoque))
+  auth.user?.permissions?.controle_estoque?.view === true || soPedidos.value || (auth.user?.erp === true && !naGestaoEstoque))
 
 const visibleSections = computed(() => {
   if (isOperator.value) {

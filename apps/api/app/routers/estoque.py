@@ -64,7 +64,7 @@ from app.models.logistica import Logistica
 from app.models.nf import NfEtiquetaArquivo
 from app.models.stock_check import StockCheck
 from app.models.stock_movement import StockMovement
-from app.services import erp_acesso, pedidos_estoque_catalogo
+from app.services import acesso_colunas, erp_acesso, pedidos_estoque_catalogo
 from app.services.bling_situacoes import (
     SITUACOES_ENVIADO_ETIQUETA_STR as _SITUACOES_ENVIADO_ETIQUETA,
 )
@@ -674,6 +674,19 @@ async def list_estoque_pedidos(
     data_fim: date | None = Query(None),
     status_filter: str | None = Query(None, alias="status"),  # enviado | nao_enviado | previsao
     tag: str | None = Query(None),
+) -> dict[str, Any]:
+    resultado = await itens_do_estoque(session, user, data_inicio, data_fim, status_filter, tag)
+    cortados = acesso_colunas.campos_fechados_na_operacao(user)
+    if cortados:
+        for item in resultado["data"]:
+            for campo in cortados:
+                item.pop(campo, None)
+    return resultado
+
+
+async def itens_do_estoque(
+    session: AsyncSession, user: User, data_inicio: date | None, data_fim: date | None,
+    status_filter: str | None, tag: str | None,
 ) -> dict[str, Any]:
     """Lista pedidos da aba via 3 caminhos paralelos:
       * PREVISÃO: situacao=6 (Em aberto) + corte até AMANHÃ (inclui

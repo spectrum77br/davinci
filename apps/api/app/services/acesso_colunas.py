@@ -1,0 +1,326 @@
+"""As colunas das tabelas por grupo (Cadastros › Usuários grupos, 09/12/2026).
+
+Pedido do Marco (08 e 09/12/2026): além das telas, o grupo diz QUAIS COLUNAS de cada tabela as
+pessoas dele veem ("ele não terá essa ideia de Layout: poderá ver o que for permitido para o
+grupo dele"), de um jeito simples de ver e ligar. Administrador segue vendo tudo.
+
+O que fica gravado:
+- no grupo (`acesso_grupos.colunas`): só o que foge do padrão, por tabela —
+  {"contas": {"ocultas": ["password", "email"], "sem_layout": true}}. Tabela que não está ali =
+  todas as colunas, com o Layout da pessoa, como sempre foi (coluna nova nasce à vista);
+- na pessoa (`users.colunas_grupo`): o RESULTADO, regravado junto com `users.permissions`
+  (services/acesso_grupos). Vale o mais aberto entre os grupos que liberam a tela da tabela: a
+  coluna só some se TODOS a desligam; o Layout só sai se TODOS o tiram.
+
+Coluna desligada some da tela (no web: lib/acessoGrupos.colunasDaPessoa e a página da tabela). As
+que têm `campos` o servidor também deixa de mandar (`cortar`), e a rota que revela o dado recusa
+(a da Senha de Contas, routers/pricing). Para uma tabela entrar aqui: a lista das colunas (a mesma
+chave e o mesmo nome do Layout da tela; o teste do web confere) e a tela (o recurso de permissão)
+que a abre.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from app.models import User, UserRole
+
+
+@dataclass(frozen=True)
+class Coluna:
+    chave: str
+    rotulo: str
+    # Campos da resposta que o servidor apaga quando a coluna está desligada. Vazio = a coluna só
+    # some da tela (o dado continua na resposta).
+    campos: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Tabela:
+    chave: str
+    tela: str  # o recurso de permissão que abre a tabela
+    nome: str  # como aparece na janela do grupo
+    colunas: tuple[Coluna, ...]
+    # A tela tem o botão Layout para a pessoa? Sem ele (colunas paradas), o grupo só liga e desliga
+    # colunas: não há Layout para tirar.
+    layout: bool = True
+
+    @property
+    def chaves(self) -> tuple[str, ...]:
+        return tuple(c.chave for c in self.colunas)
+
+
+# Cadastros › Contas (pages/store-info.vue, COLUNAS). Os dados de acesso e de cadastro da conta o
+# servidor corta (routers/pricing.list_store_info); a Senha também fecha a rota que a revela.
+_CONTAS = Tabela(
+    chave="contas",
+    tela="lojas_info",
+    nome="Contas",
+    colunas=(
+        Coluna("platform", "Plataforma"),
+        Coluna("account_name", "Conta"),
+        Coluna("nf_faturador_id", "Faturador"),
+        Coluna("nf_faturador_produto_id", "Faturador produto"),
+        Coluna("nf_etiqueta_id", "Etiqueta"),
+        Coluna("etiqueta_horarios", "Horário Etiqueta"),
+        Coluna("nf_impressao_id", "Impressão"),
+        Coluna("cpf_name", "Responsável", campos=("cpf_name",)),
+        Coluna("commercial_team", "Equipe"),
+        Coluna("server", "Servidor", campos=("server",)),
+        Coluna("cnpj", "CNPJ", campos=("cnpj",)),
+        Coluna("banco", "Banco", campos=("banco_id", "banco_nome")),
+        Coluna("email", "E-mail", campos=("email",)),
+        Coluna("phone", "Fone", campos=("phone",)),
+        Coluna("password", "Senha", campos=("has_password",)),
+        Coluna("shipping_address", "End. Envio", campos=("shipping_address",)),
+        Coluna("return_address", "End. Devolução", campos=("return_address",)),
+        Coluna("flex_tag", "Flex"),
+        Coluna("observation", "Obs", campos=("observation",)),
+        Coluna("departments", "Tipo"),
+        Coluna("has_pricing", "Vendas"),
+        Coluna("has_integration", "Integração"),
+        Coluna("bling_store_id", "Bling ID", campos=("bling_store_id",)),
+        Coluna("upseseller", "Upseller"),
+        Coluna("uf_restrictions", "Restrição"),
+        Coluna("excecoes", "Exceções"),
+    ),
+)
+
+# Operação › Estoque › aba Movimentação (erp_local/static/product-movement.js, movColunas), de quem
+# entra pelo Controle de Estoque "ver" e as tags de estoque (services/erp_acesso.so_movimentacao).
+# A Descrição fica sempre. Coluna desligada some da lista, do Layout e do Excel; o dado continua na
+# resposta de /api/estoque/movimentacao (a tela precisa dele para as contas e os quadros).
+_ESTOQUE_MOVIMENTACAO = Tabela(
+    chave="estoque_movimentacao",
+    tela="controle_estoque",
+    nome="Estoque › Movimentação",
+    colunas=(
+        Coluna("produto_modelo", "Produto modelo"),
+        Coluna("cor", "Cor"),
+        Coluna("condicao", "Condição"),
+        Coluna("code", "Código (SKU)"),
+        Coluna("centro_custo", "Centro de custo"),
+        Coluna("categoria", "Produto categoria"),
+        Coluna("estoque", "Estoque"),
+        Coluna("entrada", "Entrada"),
+        Coluna("saida", "Saída"),
+        Coluna("saldo", "Saldo"),
+        Coluna("reserva", "Reserva"),
+        Coluna("pedidos_enviados", "Pedidos enviados"),
+        Coluna("pedidos_conferidos", "Pedidos conferidos"),
+        Coluna("conferido", "Conferido"),
+    ),
+)
+
+# Operação › Estoque › aba Produtos de quem só consulta (erp_local/static/product-consulta.js;
+# permissão estoque_produtos). Colunas paradas, sem Layout. A Descrição fica sempre.
+_ESTOQUE_PRODUTOS = Tabela(
+    chave="estoque_produtos",
+    tela="estoque_produtos",
+    nome="Estoque › Produtos",
+    layout=False,
+    colunas=(
+        Coluna("produto_modelo", "Produto modelo"),
+        Coluna("cor", "Cor"),
+        Coluna("condicao", "Condição"),
+        Coluna("code", "Código"),
+        Coluna("estoque", "Estoque"),
+        Coluna("fotos", "Fotos"),
+    ),
+)
+
+# Operação › Pedidos para quem não é administrador (erp_local/static/pedidos2.js: pvColumns, as de
+# PV_CONSULTA; routers/pedidos_consulta.py). Cliente, CEP e Total o servidor também deixa de
+# mandar (services/pedidos_consulta.lista).
+_PEDIDOS = Tabela(
+    chave="pedidos",
+    tela="erp_pedidos",
+    nome="Pedidos",
+    colunas=(
+        Coluna("data", "Data"),
+        Coluna("cliente", "Cliente", campos=("buyer",)),
+        Coluna("total", "Total (R$)", campos=("total",)),
+        Coluna("situacao", "Situação"),
+        Coluna("previsao_entrega", "Previsão de entrega"),
+        Coluna("conta", "Conta"),
+        Coluna("corte", "Horário de corte"),
+        Coluna("numero", "Número"),
+        Coluna("produtos", "Produtos"),
+        Coluna("sku", "Código"),
+        Coluna("qtd", "Quantidade"),
+        Coluna("produtos_categoria", "Produtos categoria"),
+        Coluna("tag_envio", "Tag de envio"),
+        Coluna("cep", "CEP", campos=("cep",)),
+        Coluna("imprimir", "Imprimir etiqueta"),
+        Coluna("etiqueta", "Etiqueta"),
+        Coluna("impressao", "Impressão"),
+        Coluna("rastreamento", "Rastreamento"),
+        Coluna("video_envio", "Vídeo envio"),
+        Coluna("video_devolucao", "Vídeo devolução"),
+    ),
+)
+
+TABELAS: tuple[Tabela, ...] = (_CONTAS, _ESTOQUE_MOVIMENTACAO, _ESTOQUE_PRODUTOS, _PEDIDOS)
+POR_CHAVE: dict[str, Tabela] = {t.chave: t for t in TABELAS}
+
+
+def para_a_tela() -> list[dict[str, Any]]:
+    """As tabelas como a janela do grupo as desenha (`servidor` = o servidor corta o dado)."""
+    return [
+        {
+            "chave": t.chave,
+            "tela": t.tela,
+            "nome": t.nome,
+            "layout": t.layout,
+            "colunas": [
+                {"chave": c.chave, "rotulo": c.rotulo, "servidor": bool(c.campos)}
+                for c in t.colunas
+            ],
+        }
+        for t in TABELAS
+    ]
+
+
+def desconhecidas(colunas: Any) -> list[str]:
+    """O que não existe (a rota recusa o grupo que trouxer): tabela ou "tabela.coluna"."""
+    if not isinstance(colunas, Mapping):
+        return []
+    sobra: list[str] = []
+    for chave, valor in colunas.items():
+        tabela = POR_CHAVE.get(str(chave))
+        if tabela is None:
+            sobra.append(str(chave))
+            continue
+        ocultas = valor.get("ocultas") if isinstance(valor, Mapping) else None
+        for c in ocultas if isinstance(ocultas, list) else []:
+            if c not in tabela.chaves:
+                sobra.append(f"{chave}.{c}")
+    return sorted(sobra)
+
+
+def _uma(tabela: Tabela, valor: Any) -> dict[str, Any]:
+    valor = valor if isinstance(valor, Mapping) else {}
+    pedidas = valor.get("ocultas")
+    pedidas = set(pedidas) if isinstance(pedidas, list) else set()
+    return {
+        "ocultas": [c for c in tabela.chaves if c in pedidas],  # na ordem da tabela
+        "sem_layout": tabela.layout and valor.get("sem_layout") is True,
+    }
+
+
+def _telas_abertas(permissoes: Any) -> set[str]:
+    if not isinstance(permissoes, Mapping):
+        return set()
+    return {
+        str(tela)
+        for tela, p in permissoes.items()
+        if isinstance(p, Mapping) and any(p.get(a) is True for a in ("view", "edit", "delete"))
+    }
+
+
+def limpar(colunas: Any, permissoes: Any) -> dict[str, dict[str, Any]]:
+    """As colunas de um grupo como ficam gravadas: só as tabelas das telas que ele abre e só o
+    que foge do padrão (alguma coluna desligada ou o Layout tirado)."""
+    if not isinstance(colunas, Mapping):
+        return {}
+    abertas = _telas_abertas(permissoes)
+    saida: dict[str, dict[str, Any]] = {}
+    for tabela in TABELAS:
+        if tabela.tela not in abertas or tabela.chave not in colunas:
+            continue
+        uma = _uma(tabela, colunas[tabela.chave])
+        if uma["ocultas"] or uma["sem_layout"]:
+            saida[tabela.chave] = uma
+    return saida
+
+
+def resultado(grupos: Iterable[tuple[Any, Any]]) -> dict[str, dict[str, Any]] | None:
+    """O `users.colunas_grupo` da pessoa a partir dos (telas, colunas) dos grupos dela.
+
+    Por tabela, contam só os grupos que abrem a tela dela; vale o mais aberto: a coluna some se
+    todos a desligam e o Layout sai se todos o tiram. None = nada fechado."""
+    pares = [(_telas_abertas(p), limpar(c, p)) for p, c in grupos]
+    saida: dict[str, dict[str, Any]] = {}
+    for tabela in TABELAS:
+        dos_que_abrem = [c.get(tabela.chave) for abertas, c in pares if tabela.tela in abertas]
+        if not dos_que_abrem:
+            continue
+        comuns = set(tabela.chaves)
+        for uma in dos_que_abrem:
+            comuns &= set(uma["ocultas"]) if uma else set()
+        sem_layout = all(uma is not None and uma["sem_layout"] for uma in dos_que_abrem)
+        if comuns or sem_layout:
+            saida[tabela.chave] = {
+                "ocultas": [c for c in tabela.chaves if c in comuns],
+                "sem_layout": sem_layout,
+            }
+    return saida or None
+
+
+def da_pessoa(user: User | None) -> dict[str, dict[str, Any]]:
+    """O que o /me manda para a tela: por tabela, as colunas desligadas e se o Layout saiu.
+    Administrador (e quem não tem nada fechado): vazio."""
+    if user is None or user.role == UserRole.ADMIN:
+        return {}
+    guardado = user.colunas_grupo
+    if not isinstance(guardado, Mapping):
+        return {}
+    saida: dict[str, dict[str, Any]] = {}
+    for tabela in TABELAS:
+        if tabela.chave in guardado:
+            uma = _uma(tabela, guardado[tabela.chave])
+            if uma["ocultas"] or uma["sem_layout"]:
+                saida[tabela.chave] = uma
+    return saida
+
+
+def ocultas(user: User | None, tabela: str) -> frozenset[str]:
+    """As colunas da tabela desligadas para a pessoa."""
+    return frozenset(da_pessoa(user).get(tabela, {}).get("ocultas", ()))
+
+
+def campos_cortados(user: User | None, tabela: str) -> frozenset[str]:
+    """Os campos da resposta que a pessoa não recebe nesta tabela."""
+    fechadas = ocultas(user, tabela)
+    if not fechadas:
+        return frozenset()
+    return frozenset(
+        campo for c in POR_CHAVE[tabela].colunas if c.chave in fechadas for campo in c.campos
+    )
+
+
+# Uma mesma coluna dos grupos pode reunir mais de um campo na separação de pedidos.
+_PEDIDOS_OPERACIONAIS = {
+    "data": ("data", "data_pedido", "data_envio"),
+    "cliente": ("cliente",),
+    "situacao": ("status",),
+    "conta": ("loja",),
+    "corte": ("ship_deadline", "ship_deadline_agenda"),
+    "numero": ("pedido_bling", "pedido_marketplace", "bling_id"),
+    "produtos": ("produto",),
+    "sku": ("sku",),
+    "qtd": ("quantidade",),
+    "tag_envio": ("tag",),
+    "imprimir": ("etiqueta_disponivel", "etiqueta_restrita", "nf_caixa", "estoque_compartilhado"),
+    "etiqueta": ("etiqueta_em",),
+    "impressao": ("etiqueta_impressa_em", "previsao_impressa_em"),
+    "video_envio": ("video", "pede_video"),
+}
+
+
+def campos_fechados_na_operacao(user: User) -> frozenset[str]:
+    return frozenset(
+        campo for coluna in ocultas(user, "pedidos")
+        for campo in _PEDIDOS_OPERACIONAIS.get(coluna, ())
+    )
+
+
+def cortar(saida: Any, campos: frozenset[str]) -> Any:
+    """Apaga da resposta (um schema do pydantic) os campos cortados: o booleano vira False, o
+    resto vira None. Devolve a própria resposta."""
+    for campo in campos:
+        atual = getattr(saida, campo, None)
+        setattr(saida, campo, False if isinstance(atual, bool) else None)
+    return saida

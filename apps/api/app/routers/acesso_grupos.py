@@ -13,6 +13,10 @@ libera. As regras e o que fica gravado: services/acesso_grupos. Tudo aqui é só
   permissões de cada pessoa do grupo (a soma dos grupos dela); a resposta traz `mudancas`, o que
   cada uma ganhou e perdeu. Com `?so_conferir=true`, só devolve as `mudancas` (nada é gravado),
   para a tela avisar antes.
+- As colunas das tabelas (09/12/2026): `colunas` no POST e no PATCH, só o que foge do padrão —
+  {"contas": {"ocultas": ["password"], "sem_layout": true}}; o GET traz `tabelas` (as tabelas, a
+  tela de cada uma e as colunas, com `servidor` nas que o servidor corta). Mudar as colunas ou as
+  telas regrava `users.colunas_grupo` de cada pessoa do grupo (services/acesso_colunas).
 - POST  /api/acesso/grupos/excluir-varios (a peça da M-550): os grupos marcados; o que ainda tem
   pessoas é recusado ("Tem 3 pessoas…"), os outros saem. Com `so_conferir`, só o uso de cada um.
 
@@ -36,6 +40,7 @@ from app.db import get_session, is_unique_violation
 from app.deps.auth import require_admin
 from app.models import AcessoGrupo, AcessoGrupoMembro, User, UserRole
 from app.models.acesso_grupo import DESCRICAO_MAX, NOME_MAX
+from app.services import acesso_colunas
 from app.services import acesso_grupos as svc
 from app.services.excluir_varios import LoteIn, id_inteiro, responder_lote
 
@@ -48,10 +53,16 @@ def _erro(code: str, message: str, status_code: int = 400, **extra: Any) -> HTTP
     return HTTPException(status_code, detail={"code": code, "message": message, **extra})
 
 
+class ColunasDaTabela(BaseModel):
+    ocultas: list[str] = []
+    sem_layout: bool = False
+
+
 class GrupoIn(BaseModel):
     nome: str
     descricao: str | None = None
     permissoes: dict[str, dict[str, bool]] | None = None
+    colunas: dict[str, ColunasDaTabela] | None = None
     copiar_de: UUID | None = None
 
 
@@ -59,6 +70,7 @@ class GrupoPatch(BaseModel):
     nome: str | None = None
     descricao: str | None = None
     permissoes: dict[str, dict[str, bool]] | None = None
+    colunas: dict[str, ColunasDaTabela] | None = None
 
 
 def _texto(valor: str | None, maximo: int, code: str, campo: str) -> str:
@@ -85,6 +97,13 @@ def _telas(permissoes: dict | None) -> dict:
     return svc.limpar(permissoes)
 
 
+def _colunas(colunas: dict | None, permissoes: dict) -> dict:
+    """As colunas como ficam gravadas (só das tabelas das telas que o grupo abre)."""
+    if sobra := acesso_colunas.desconhecidas(colunas):
+        raise _erro("coluna_desconhecida", f"Tabela ou coluna que não existe: {', '.join(sobra)}.")
+    return acesso_colunas.limpar(colunas, permissoes)
+
+
 def _pessoas(n: int) -> str:
     return "1 pessoa" if n == 1 else f"{n} pessoas"
 
@@ -97,6 +116,8 @@ def _saida(g: AcessoGrupo, pessoas: list[User]) -> dict:
         # Todas as telas de grupo, ligadas ou não (a tela desenha as caixinhas direto).
         "permissoes": svc.soma([g.permissoes]),
         "telas": svc.telas_ligadas(g.permissoes),
+        # Só o que foge do padrão: {tabela: {ocultas, sem_layout}} (services/acesso_colunas).
+        "colunas": acesso_colunas.limpar(g.colunas, g.permissoes),
         "pessoas": [
             {"id": str(p.id), "nome": p.name or p.email, "ativo": p.disabled_at is None}
             for p in pessoas
@@ -146,6 +167,8 @@ async def listar(
         "grupos": [_saida(g, pessoas[g.id]) for g in grupos],
         "telas": list(svc.TELAS),
         "fora_dos_grupos": list(svc.FORA_DOS_GRUPOS),
+        # As tabelas com colunas que um grupo pode desligar (cada uma na tela que a abre).
+        "tabelas": acesso_colunas.para_a_tela(),
     }
 
 
@@ -169,7 +192,8 @@ async def criar(
             )
         permissoes = svc.limpar(pessoa.permissions)
     await _nome_livre(session, nome)
-    g = AcessoGrupo(nome=nome, descricao=descricao, permissoes=permissoes)
+    colunas = _colunas(corpo.model_dump()["colunas"], permissoes)
+    g = AcessoGrupo(nome=nome, descricao=descricao, permissoes=permissoes, colunas=colunas)
     session.add(g)
     try:
         await session.commit()
@@ -193,6 +217,9 @@ async def alterar(
     g = await _achar(session, grupo_id)
     dados = corpo.model_dump(exclude_unset=True)
     mudancas: list[dict] = []
+    # As colunas pedidas são conferidas antes de qualquer gravação (a recusa não deixa nada).
+    if "colunas" in dados and (sobra := acesso_colunas.desconhecidas(dados["colunas"])):
+        raise _erro("coluna_desconhecida", f"Tabela ou coluna que não existe: {', '.join(sobra)}.")
     if "permissoes" in dados:
         permissoes = _telas(dados["permissoes"])
         mudancas = await svc.mudancas_do_grupo(session, g, permissoes, gravar=not so_conferir)
@@ -202,6 +229,11 @@ async def alterar(
         g.permissoes = permissoes
     elif so_conferir:
         return {"mudancas": []}
+    if "permissoes" in dados or "colunas" in dados:
+        # As colunas seguem as telas: a tabela de uma tela que o grupo deixou de abrir sai junto.
+        colunas = _colunas(dados["colunas"] if "colunas" in dados else g.colunas, g.permissoes)
+        await svc.regravar_colunas_do_grupo(session, g, g.permissoes, colunas)
+        g.colunas = colunas
     if "nome" in dados:
         nome = _nome(dados["nome"])
         if nome.lower() != g.nome.lower():

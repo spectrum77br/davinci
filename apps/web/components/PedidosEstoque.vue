@@ -49,7 +49,7 @@ type Item = Partial<Record<Exclude<Campo, 'video' | 'chamado_atraso' | 'etiqueta
   flex_saida?: { cidade?: string; lote?: string } | null
   ship_deadline_agenda?: { vendido_ate: string; envie_ate: string } | null
 }
-type Pagina = { colunas: string[]; data: Item[] }
+type Pagina = { colunas: string[]; data: Item[]; sem_layout?: boolean }
 
 const { api } = useApi()
 const inicio = ref(isoToday())
@@ -127,7 +127,7 @@ onMounted(() => {
 function mostrar(campo: Campo, visivel: boolean) {
   ocultas.value = visivel ? ocultas.value.filter(k => k !== campo) : [...ocultas.value, campo]
 }
-const visiveis = computed(() => permitidas.value.filter(c => !ocultas.value.includes(c.chave)))
+const visiveis = computed(() => pagina.value?.sem_layout ? colunasOperacionais.filter(c => pagina.value?.colunas.includes(c.chave)) : permitidas.value.filter(c => !ocultas.value.includes(c.chave)))
 const situacoes: Record<string, string> = { enviado: 'Enviado', nao_enviado: 'Não enviado', previsao: 'Previsão' }
 const formatoHora = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -218,7 +218,7 @@ function excel() {
       </label>
       <label class="flex items-center gap-1">Expedição de <input v-model="inicio" type="date" class="h-8 rounded-md border bg-background px-2" aria-label="Expedição de"></label>
       <label class="flex items-center gap-1">até <input v-model="fim" type="date" class="h-8 rounded-md border bg-background px-2" aria-label="Expedição até"></label>
-      <PopoverRoot>
+      <PopoverRoot v-if="!pagina?.sem_layout">
         <PopoverTrigger as-child>
           <button type="button" class="btn btn-sm h-8" :disabled="!permitidas.length">Layout <ChevronDown class="ml-1 size-3" /></button>
         </PopoverTrigger>
@@ -256,7 +256,7 @@ function excel() {
     <div v-else class="overflow-x-auto rounded-md border">
       <table class="grid-table w-full text-xs" aria-label="Pedidos do estoque">
         <thead class="bg-muted"><tr>
-          <th v-for="c in visiveis" :key="c.chave" v-bind="ordem.cabecalho(c.chave)" scope="col" class="whitespace-nowrap px-3 py-2 text-left">{{ c.rotulo }}</th>
+          <th v-for="c in visiveis" :key="c.chave" v-bind="pagina?.sem_layout ? {} : ordem.cabecalho(c.chave)" scope="col" class="whitespace-nowrap px-3 py-2 text-left">{{ c.rotulo }}</th>
         </tr></thead>
         <tbody class="divide-y">
           <tr v-for="item in linhas" :key="item.id" class="hover:bg-muted/40">

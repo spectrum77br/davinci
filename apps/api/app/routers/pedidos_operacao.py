@@ -11,7 +11,7 @@ from app.db import get_session
 from app.deps.auth import require_active_user
 from app.models import User, UserRole
 from app.routers import estoque
-from app.services import erp_acesso, pedidos_estoque_catalogo
+from app.services import acesso_colunas, erp_acesso, pedidos_estoque_catalogo
 from app.services.estoque_movimentacao import ErpForaError
 from app.services.sku_tags import VALID_TAGS, classify_sku_tag, z_do_centro
 
@@ -77,7 +77,7 @@ async def pedidos_operacao(
     inicio, fim = estoque._resolve_dates(periodo.data_inicio, periodo.data_fim)
     if fim < inicio:
         raise HTTPException(422, detail={"code": "periodo_invalido"})
-    pedidos = await estoque.list_estoque_pedidos(
+    pedidos = await estoque.itens_do_estoque(
         session, user, data_inicio=inicio, data_fim=fim, status_filter=None, tag=None
     )
     tags_saldo = {t.lower() for t in user.stock_tags or [] if isinstance(t, str)} & VALID_TAGS
@@ -117,7 +117,16 @@ async def pedidos_operacao(
             item["produto"] = produto["nome"] or item["produto"]
             item["disponivel"] = produto["disponivel"]
 
-    return {"colunas": COLUNAS, "data": itens, "periodo": {"inicio": inicio, "fim": fim}}
+    cortados = acesso_colunas.campos_fechados_na_operacao(user)
+    if cortados:
+        for item in itens:
+            for campo in cortados:
+                item.pop(campo, None)
+    return {
+        "colunas": [coluna for coluna in COLUNAS if coluna not in cortados],
+        "sem_layout": acesso_colunas.da_pessoa(user).get("pedidos", {}).get("sem_layout", False),
+        "data": itens, "periodo": {"inicio": inicio, "fim": fim},
+    }
 
 
 @router.get("/catalogo")

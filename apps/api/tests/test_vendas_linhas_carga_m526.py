@@ -661,22 +661,26 @@ class _Comandos:
 
 ESCRITA = {"INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "ALTER", "TRUNCATE"}
 
-# O CSV de produtos do ERP (Código;Descrição;Tipo;Situação;Categoria;Custo inicial).
+# O CSV de produtos do ERP (Código;Descrição;Tipo;Situação;Categoria;Custo inicial). A Descrição é a
+# GRAVADA no cadastro (depois da M-646: sem a cor e sem o Produto modelo, que têm coluna
+# própria) — desde 09/12/2026 a linha da Vendas mostra esse texto como está, sem limpar de novo
+# (linhas_do_cadastro_leitura.descricao_do_cadastro). Antes a cena tinha os nomes do Bling
+# ("… - Preto", "Mala P8 Sinal tamanho 20 - Preto") e contava com a limpeza.
 ERP = [
     # Celular: o A17 (duas cores, o dg053 em duas tags), o Salvado, os kits 1 e 2.
-    ("dg052.ci", f"{A17} - Preto", "simple", "active", "Celular", "650.00"),
-    ("dg053.ci", f"{A17} - Azul", "simple", "active", "Celular", "650.00"),
-    ("dg053.sp", f"{A17} - Azul", "simple", "active", "Celular", "650.00"),
-    ("dg054.ci", f"{A17} - Preto", "simple", "active", "Celular", "650.00"),
-    ("dg115.ci", f"{A17} - Preto", "simple", "active", "Celular", "650.00"),
-    ("z2825.ci", f"{A17} - Preto", "simple", "active", "Celular", "665.00"),
+    ("dg052.ci", A17, "simple", "active", "Celular", "650.00"),
+    ("dg053.ci", A17, "simple", "active", "Celular", "650.00"),
+    ("dg053.sp", A17, "simple", "active", "Celular", "650.00"),
+    ("dg054.ci", A17, "simple", "active", "Celular", "650.00"),
+    ("dg115.ci", A17, "simple", "active", "Celular", "650.00"),
+    ("z2825.ci", A17, "simple", "active", "Celular", "665.00"),
     ("dg052+a001.ci", f"{A17} + Carregador", "kit", "active", "Celular", "654.50"),
     ("dg052+a003.ci", f"{A17} + Relogio", "kit", "active", "Celular", "700.00"),
     ("dg053+a003.ci", f"{A17} + Relogio", "kit", "active", "Celular", "702.00"),
     # C50 e o kit 3; o C2 (o Oukitel inativo); o WP200 + Tag (Composto sem Kit N).
-    ("dg1029.ci", "Uranyx C50 4+128 - Preto", "simple", "active", "Celular", "500.00"),
+    ("dg1029.ci", "Uranyx C50 4+128", "simple", "active", "Celular", "500.00"),
     ("dg1029+a004.ci", "Uranyx C50 4+128 + Fone", "kit", "active", "Celular", "560.00"),
-    ("dg1032.ci", "Uranyx C2 4+256 - Preto", "simple", "active", "Celular", "600.00"),
+    ("dg1032.ci", "Uranyx C2 4+256", "simple", "active", "Celular", "600.00"),
     ("dg1033.ci", "Oukitel C2 4.256", "simple", "inactive", "Celular", "600.00"),
     ("dg1056+a019.ci", "Uranyx WP200 PRO 36.512 + Tag", "kit", "active", "Celular", "2000.00"),
     # Insumos; os inativos das linhas Velho e Fixado; um serviço (fora).
@@ -685,10 +689,10 @@ ERP = [
     ("dg901.ci", "Fixado", "simple", "inactive", "Celular", "100.00"),
     ("s001", "Frete", "service", "active", "", ""),
     # Mala: P8 Sinal 20 em duas cores, P8 Sinal 24, P7 Onda 20.
-    ("b201.20.ci", "Mala P8 Sinal tamanho 20 - Preto", "simple", "active", "Mala", "200.00"),
-    ("b202.20.ci", "Mala P8 Sinal tamanho 20 - Azul", "simple", "active", "Mala", "200.00"),
-    ("b201.24.ci", "Mala P8 Sinal tamanho 24 - Preto", "simple", "active", "Mala", "250.00"),
-    ("b301.20.ci", "Mala P7 Onda tamanho 20 - Preto", "simple", "active", "Mala", "200.00"),
+    ("b201.20.ci", "Mala tamanho 20", "simple", "active", "Mala", "200.00"),
+    ("b202.20.ci", "Mala tamanho 20", "simple", "active", "Mala", "200.00"),
+    ("b201.24.ci", "Mala tamanho 24", "simple", "active", "Mala", "250.00"),
+    ("b301.20.ci", "Mala tamanho 20", "simple", "active", "Mala", "200.00"),
     # Eletro: o pote e a airfryer na mesma linha hoje.
     ("uaf001m1.6l.ci", "Pote 6L", "simple", "active", "Eletro", "50.00"),
     ("uaf001m1.220.ci", "Airfryer vidro 220v", "simple", "active", "Eletro", "400.00"),
@@ -1513,7 +1517,7 @@ async def test_numero_com_duas_descricoes_para_e_nada_e_gravado(
 ):
     antes = await _linhas(db)
     arquivo = tmp_path / "produtos.csv"
-    extra = (("dg054.sp", f"{A17[:-4]}.256 - Preto", "simple", "active", "Celular", "650.00"),)
+    extra = (("dg054.sp", f"{A17[:-4]}.256", "simple", "active", "Celular", "650.00"),)
     arquivo.write_text(_csv_do_erp(extra), encoding="utf-8")
     args = carga._argumentos(["--produtos-csv", str(arquivo), "--gravar"])
     assert await carga._rodar(args) == 3

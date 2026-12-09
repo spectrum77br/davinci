@@ -91,15 +91,22 @@ const MOV_TAG_COL=50,movTagsNa=c=>c.key==='estoque'?movTagsVistas().length:0,mov
 const movFina=c=>c.width<90?' mov-fina':'';
 const MOV_COLUNAS_KEY='erp.produtos2.movimentacao.colunas';
 let movColunaEscolha=null;
-function movColunaVista(key){
+// 09/12/2026: as colunas que os grupos da pessoa fecham (nivel.js, erpColunasDoGrupo; tabela estoque_movimentacao).
+// A fechada some da lista, do Layout e do Excel; sem o Layout (tirado pelo grupo), valem as liberadas, na ordem de
+// fábrica, e o que a pessoa escondeu ou reordenou neste navegador não conta (nem é apagado).
+const movDoGrupo=()=>erpColunasDoGrupo('estoque_movimentacao');
+const movOrdemDasColunas=()=>movDoGrupo().semLayout?movColunas:ordemLista(MOV_ORDEM);
+const movColunaVista=key=>!movDoGrupo().ocultas.has(key)&&(movDoGrupo().semLayout||movColunaEscolhida(key));
+// A escolha da própria pessoa (o que fica guardado neste navegador).
+function movColunaEscolhida(key){
  if(!movColunaEscolha){movColunaEscolha={};try{const s=JSON.parse(localStorage.getItem(MOV_COLUNAS_KEY)||'{}');if(s&&typeof s==='object')for(const c of movColunas)if(typeof s[c.key]==='boolean')movColunaEscolha[c.key]=s[c.key];}catch(_){}}
  return movColunaEscolha[key]??true;
 }
 function movColunasMarcar(keys,vista){
- movColunaVista('');for(const k of keys)movColunaEscolha[k]=vista;
- try{localStorage.setItem(MOV_COLUNAS_KEY,JSON.stringify(Object.fromEntries(movColunas.map(c=>[c.key,movColunaVista(c.key)]))));}catch(_){}
+ movColunaEscolhida('');for(const k of keys)movColunaEscolha[k]=vista;
+ try{localStorage.setItem(MOV_COLUNAS_KEY,JSON.stringify(Object.fromEntries(movColunas.map(c=>[c.key,movColunaEscolhida(c.key)]))));}catch(_){}
 }
-const movColunasVisiveis=()=>ordemLista(MOV_ORDEM).filter(c=>movColunaVista(c.key));
+const movColunasVisiveis=()=>movOrdemDasColunas().filter(c=>movColunaVista(c.key));
 // M-388 (03/12/2026): cada tag de envio tem a caixinha dela no Layout, embaixo de Estoque. Neste navegador ficam só as
 // ESCONDIDAS, em chave própria (a tag nova nasce à vista). A tag desmarcada no filtro também fica sem a coluna.
 const MOV_TAGS_KEY='erp.produtos2.movimentacao.tags_escondidas';
@@ -112,7 +119,8 @@ function movTagsMarcar(tags,vista){
  const fora=movTagsEscondidas();for(const t of tags)vista?fora.delete(t):fora.add(t);
  try{localStorage.setItem(MOV_TAGS_KEY,JSON.stringify([...fora]));}catch(_){}
 }
-const movTagsVistas=()=>ordemLista(MOV_ORDEM,'tags').filter(t=>!movTagsEscondidas().has(t)&&!movOff.tag.has(t));
+// Sem o Layout (tirado pelo grupo): todas as tags, na ordem de fábrica (a caixinha de cada uma fica no Layout).
+const movTagsVistas=()=>(movDoGrupo().semLayout?movTags:ordemLista(MOV_ORDEM,'tags')).filter(t=>(movDoGrupo().semLayout||!movTagsEscondidas().has(t))&&!movOff.tag.has(t));
 
 // ─── As linhas ───────────────────────────────────────────────────────────────────────────────────
 const movTexto=v=>v===null||v===undefined?'':String(v).trim();
@@ -400,9 +408,10 @@ const movLinhaHtml=(l,cols)=>`<tr data-mov-row="${esc(l.chave)}"${movQuadro&&mov
 // M-383: com o Estoque à vista, dois andares de 24px ("Estoque" em cima das tags e do Total); os outros
 // títulos ocupam os dois.
 function movCabeca(cols){
- const dois=cols.some(c=>c.key==='estoque'),alto=dois?' rowspan="2"':'';
- const th=c=>`<th class="p2-num${movFina(c)}"${c.key==='estoque'?` colspan="${movTagsNa(c)+1}"`:alto} data-column="${c.key}"${ordemTh(MOV_ORDEM,c.key)}>${esc(c.head)}</th>`;
- const saldo=t=>`<th class="p2-num mov-fina" data-mov-saldo="${esc(t)}"${t==='Total'?'':ordemTh(MOV_ORDEM,t,'tags')}>${esc(t)}</th>`;
+ // Sem o Layout (tirado pelo grupo da pessoa), a coluna não muda de lugar pelo cabeçalho.
+ const dois=cols.some(c=>c.key==='estoque'),alto=dois?' rowspan="2"':'',arrasta=!movDoGrupo().semLayout;
+ const th=c=>`<th class="p2-num${movFina(c)}"${c.key==='estoque'?` colspan="${movTagsNa(c)+1}"`:alto} data-column="${c.key}"${arrasta?ordemTh(MOV_ORDEM,c.key):''}>${esc(c.head)}</th>`;
+ const saldo=t=>`<th class="p2-num mov-fina" data-mov-saldo="${esc(t)}"${t==='Total'||!arrasta?'':ordemTh(MOV_ORDEM,t,'tags')}>${esc(t)}</th>`;
  return `<thead><tr><th class="mov-desc"${alto}>Descrição</th>${cols.map(th).join('')}</tr>${dois?`<tr>${[...movTagsVistas(),'Total'].map(saldo).join('')}</tr>`:''}</thead>`;
 }
 // M-628 (07/12/2026): a linha de Total, a última da tabela, em todas as páginas: a lista filtrada inteira (a do contador,
@@ -454,13 +463,14 @@ function movDataMenu(){
 const movTagSaldo=t=>movRows?qty(movRows.reduce((n,r)=>r.tag_envio===t?n+movDisponivel(r):n,0)):'';
 const movLayoutTags=()=>ordemLista(MOV_ORDEM,'tags').map(t=>`<div class="p2-layout-row p2-layout-tag">${ordemAlca(MOV_ORDEM,t,'tags')}<label><input type="checkbox" data-mov-coluna-tag="${esc(t)}" ${movTagsEscondidas().has(t)?'':'checked'}>${esc(t)}</label><span data-mov-tag-saldo="${esc(t)}">${movTagSaldo(t)}</span></div>`).join('');
 function movLayoutMenu(){
+ if(movDoGrupo().semLayout)return ''; // o grupo da pessoa tirou o Layout desta tabela
  const aberto=movMenu==='layout',ligado=Object.values(movFiltrar).some(movFiltroLigado);
  const linha=c=>{
   const k=c.key==='estoque'&&movTagFixa()?'':movFiltrar[c.key],on=!!k&&movFiltroLigado(k),quadro=!!k&&movFiltrarAbertos.has(c.key),texto=on?'Filtro ligado':'Filtrar';
   const link=k?`<button type="button" class="p2-layout-link${on?' is-on':''}" data-mov-filtrar="${c.key}" aria-expanded="${quadro}" aria-label="${texto}: ${esc(c.label)}">${texto}</button>`:'';
   return `<div class="p2-layout-row" data-mov-coluna-row="${c.key}">${ordemAlca(MOV_ORDEM,c.key)}<label><input type="checkbox" data-mov-coluna="${c.key}" ${movColunaVista(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${c.key==='estoque'?movLayoutTags():''}${quadro?`<div class="p2-layout-filter" data-mov-filtrar-box="${c.key}" role="group" aria-label="Filtrar ${esc(c.label)}">${movOpcoesTopo(k)}<div class="p2-layout-values" data-mov-rola="${c.key}">${movOpcoesCaixas(k)}</div></div>`:''}`;
  };
- const menu=aberto?`<div class="catalog-bar-menu p2-layout-menu lst-menu" data-mov-menu-box="layout" data-mov-rola="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-mov-colunas-todas>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-mov-colunas-limpar>Limpar</button>${ordemOriginal(MOV_ORDEM)}</div><div class="p2-layout-options">${ordemLista(MOV_ORDEM).map(linha).join('')}</div></div>`:'';
+ const menu=aberto?`<div class="catalog-bar-menu p2-layout-menu lst-menu" data-mov-menu-box="layout" data-mov-rola="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-mov-colunas-todas>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-mov-colunas-limpar>Limpar</button>${ordemOriginal(MOV_ORDEM)}</div><div class="p2-layout-options">${ordemLista(MOV_ORDEM).filter(c=>!movDoGrupo().ocultas.has(c.key)).map(linha).join('')}</div></div>`:'';
  return `<div class="catalog-bar-filter" data-mov-menu-wrap><button type="button" class="catalog-bar-button${ligado?' is-filtered':''}" data-mov-menu="layout" aria-haspopup="true" aria-expanded="${aberto}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
 }
 // O contador: a lista filtrada inteira, sempre pelo total da linha. M-386: o pedido que está em duas linhas conta uma vez.
@@ -500,14 +510,23 @@ function movRender(){if(movNaTela()&&(movSo()||typeof state!=='undefined'&&state
 // Voltar e F5 não levam a outra (o render do app.js vem direto para cá; o menu e o cabeçalho do ERP
 // ficam escondidos e sem clique, nivel.js).
 function movSoAbrir(){
- page='products';productsView=erpPessoa?.produtos?CONS_VIEW:'movimentacao';editingProduct=null;
  document.body.classList.add('embedded','so-movimentacao');
  document.getElementById('abertura')?.remove();
+ // 09/12/2026: quem tem o Pedidos de consulta (erp_pedidos) e veio por ele (#orders), ou não tem o Estoque, abre o
+ // Pedidos (pedidos2.js, pvConsultaAbrir; se o arquivo ainda não rodou, assim que rodar).
+ const estoque=!!(erpPessoa?.produtos||erpPessoa?.movimentacao);
+ if(erpPessoa?.pedidos&&(!estoque||location.hash.slice(1).split('/')[0]==='orders')){
+  if(typeof pvConsultaAbrir==='function')pvConsultaAbrir();else document.addEventListener('DOMContentLoaded',()=>pvConsultaAbrir(),{once:true});
+  return;
+ }
+ page='products';productsView=erpPessoa?.produtos?CONS_VIEW:'movimentacao';editingProduct=null;
  try{history.replaceState(null,'',`${location.pathname}${location.search}#products`);}catch(_){}
  if(erpPessoa?.produtos)consLer();
  render();
 }
 function movSoRender(){
+ // 09/12/2026: no Pedidos de consulta, o desenho é o dele (pedidos2.js).
+ if(page==='orders'&&typeof pvConsulta==='function'&&pvConsulta()){pvConsultaDesenhar();return;}
  // 05/12/2026: com a permissão estoque_produtos, também a aba Produtos de consulta (product-consulta.js).
  const consulta=!!erpPessoa?.produtos&&(productsView===CONS_VIEW||!erpPessoa.movimentacao);
  // 07/12/2026 (M-634): quem vê a Movimentação vê também a Conferência, logo depois dela (product-conferencia.js).
@@ -600,7 +619,7 @@ document.addEventListener('click',e=>{
  const todas=t.closest('[data-mov-todas],[data-mov-nenhuma]');
  if(todas){const k=todas.dataset.movTodas||todas.dataset.movNenhuma;movOff[k]=todas.hasAttribute('data-mov-todas')?new Set():new Set(movOpcoes(k).map(([v])=>v));movFiltrou();return;}
  const colunas=t.closest('[data-mov-colunas-todas],[data-mov-colunas-limpar]');
- if(colunas){const vista=colunas.hasAttribute('data-mov-colunas-todas');movColunasMarcar(movColunas.map(c=>c.key),vista);movTagsMarcar(movTags,vista);movRender();return;}
+ if(colunas){const vista=colunas.hasAttribute('data-mov-colunas-todas');movColunasMarcar(movColunas.filter(c=>!movDoGrupo().ocultas.has(c.key)).map(c=>c.key),vista);movTagsMarcar(movTags,vista);movRender();return;}
  if(t.closest('[data-mov-data-limpar]')){movAtalhoMarcar('hoje');return;}
  const pagina=t.closest('[data-mov-pagina]');
  if(pagina){if(!pagina.disabled){movOffset=Math.max(0,movOffset+MOV_PAGINA*Number(pagina.dataset.movPagina));movRender();}return;}

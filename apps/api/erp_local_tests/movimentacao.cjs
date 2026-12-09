@@ -1272,15 +1272,16 @@ test('M-468: quem só tem a aba Movimentação (M-258) também muda a ordem, e n
 
 // ─── M-258: atrás do portão, o /me decide; quem não é administrador vê só a Movimentação das suas tags ───
 const EU={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true}},stock_tags:['pi'],erp:false,erp_movimentacao:true};
-async function setupPortao(me,{hash='products',status,prepara}={}){
+async function setupPortao(me,{hash='products',status,prepara,antes}={}){
  const pagina=html.replace('<body>','<body data-erp-portao="1" class="embedded">');
  const dom=new JSDOM(pagina,{url:`http://127.0.0.1:8765/erp?embed=1#${hash}`,runScripts:'outside-only'});doms.add(dom);
  const w=dom.window,d=w.document,f=fake();f.me=me;if(status!==undefined)f.meStatus=status;prepara?.(f);
  w.Date=class extends w.Date{constructor(...a){if(a.length)super(...a);else super(Date.parse(f.agora));}static now(){return Date.parse(f.agora);}};
  w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};
  w.fetch=(url,options)=>f.handle(url,options);
+ antes?.({w,f}); // antes de a tela abrir (o que já estava guardado neste navegador)
  w.eval(code+`
-;window.__nivel={nivel:()=>erpNivel,barrados:()=>erpBarrados.slice()};`);
+;window.__nivel={nivel:()=>erpNivel,barrados:()=>erpBarrados.slice(),colunas:t=>{const r=erpColunasDoGrupo(t);return {ocultas:[...r.ocultas],semLayout:r.semLayout};}};`);
  await settle(12);
  const e={dom,w,d,f,n:w.__nivel};
  e.caminhos=()=>f.calls.map(c=>c.path);
@@ -1722,4 +1723,86 @@ test('M-644/M-658: Movimentação search keeps model, maker and colour after sho
   for(const [q,wanted] of [['me1',[rows[0].sku]],['dtlg014',[rows[1].sku]],['m2 lisa',[rows[2].sku,rows[1].sku]],['cinza',[rows[3].sku]],['branco',[rows[1].sku]]]){await search(q);assert.deepEqual(e.skus().sort(),wanted.sort());assert.equal(e.d.querySelector('table.mov-grid').style.minWidth,width);}
   if(shortened){await search('branca');assert.deepEqual(e.skus(),[]);}
  }
+});
+
+// ─── 09/12/2026 (Marco): as colunas das tabelas por grupo (Cadastros › Usuários grupos) ───────────────────────────
+// O /me traz em `colunas` o que os grupos da pessoa fecham em cada tabela (apps/api/app/services/acesso_colunas.py).
+function tabelasDoServidor(){
+ const fonte=fs.readFileSync(path.resolve(__dirname,'../app/services/acesso_colunas.py'),'utf8'),tabelas={};
+ for(const bloco of fonte.split(/^_[A-Z0-9_]+ = Tabela\(/m).slice(1)){
+  const campo=nome=>new RegExp(`^    ${nome}="([^"]+)",$`,'m').exec(bloco)[1];
+  tabelas[campo('chave')]={tela:campo('tela'),layout:!/^    layout=False,$/m.test(bloco),colunas:[...bloco.split(/^TABELAS/m)[0].matchAll(/^        Coluna\("([^"]+)", "([^"]+)"/gm)].map(m=>[m[1],m[2]])};
+ }
+ return tabelas;
+}
+test('09/12: quem tem o Estoque e o Pedidos de consulta (erp_pedidos) e veio pelo Estoque abre o Estoque de sempre, sem pedir nada do Pedidos; quem veio pelo endereço do Pedidos sem tê-lo, também',async()=>{
+ const e=await setupPortao({...EU,erp_pedidos:true});
+ assert.deepEqual(e.abas(),['Movimentação','Conferência']);assert.equal(e.d.getElementById('title').textContent,'Estoque');
+ assert.ok(e.caminhos().every(c=>PERMITIDAS.includes(c)),JSON.stringify(e.caminhos()));
+ const semPedidos=await setupPortao(EU,{hash:'orders/store'});
+ assert.deepEqual(semPedidos.abas(),['Movimentação','Conferência']);assert.equal(semPedidos.d.getElementById('title').textContent,'Estoque');
+ assert.ok(semPedidos.caminhos().every(c=>PERMITIDAS.includes(c)),JSON.stringify(semPedidos.caminhos()));
+});
+test('colunas por grupo: o registro do servidor tem as mesmas colunas (chave e nome do Layout) das duas tabelas do Estoque',()=>{
+ const t=tabelasDoServidor(),fonte=nome=>fs.readFileSync(path.join(assets,nome),'utf8');
+ const mov=fonte('product-movement.js'),lista=mov.slice(mov.indexOf('const movColunas=['),mov.indexOf('].map(([key,label,head,width])'));
+ assert.deepEqual(t.estoque_movimentacao.colunas,[...lista.matchAll(/\['([a-z_]+)','([^']+)','[^']+',\d+\]/g)].map(m=>[m[1],m[2]]));
+ assert.deepEqual([t.estoque_movimentacao.tela,t.estoque_movimentacao.layout],['controle_estoque',true]);
+ const cons=/^const CONS_COLUNAS=(\[.*\]);$/m.exec(fonte('product-consulta.js'))[1];
+ assert.deepEqual(t.estoque_produtos.colunas,[...[...cons.matchAll(/\['([a-z_]+)','([^']+)',\d+\]/g)].map(m=>[m[1],m[2]]),['estoque','Estoque'],['fotos','Fotos']]);
+ assert.deepEqual([t.estoque_produtos.tela,t.estoque_produtos.layout],['estoque_produtos',false],'colunas paradas: sem Layout para tirar');
+});
+test('colunas por grupo, Movimentação: a coluna fechada some da lista e do Layout; "Marcar todas" não a traz; a escolha da pessoa não muda',async()=>{
+ const todas=(await setupPortao(EU)).heads(),CHAVE='erp.produtos2.movimentacao.colunas';
+ const fechadas={estoque_movimentacao:{ocultas:['code','saldo','reserva'],sem_layout:false}};
+ const e=await setupPortao({...EU,colunas:fechadas}),{d,w}=e,sem=['Código','Saldo','Reserva'];
+ assert.deepEqual(plain(e.n.colunas('estoque_movimentacao')),{ocultas:['code','saldo','reserva'],semLayout:false});
+ assert.deepEqual(e.heads(),todas.filter(h=>!sem.includes(h)));
+ d.querySelector('[data-mov-menu=layout]').click();await settle();
+ const linhas=()=>[...d.querySelectorAll('[data-mov-coluna-row]')].map(r=>r.dataset.movColunaRow);
+ assert.deepEqual(linhas(),['produto_modelo','cor','condicao','centro_custo','categoria','estoque','entrada','saida','pedidos_enviados','pedidos_conferidos','conferido'],'o Layout só lista as liberadas');
+ d.querySelector('[data-mov-colunas-limpar]').click();await settle();assert.deepEqual(e.heads(),['Descrição']);
+ // O "Limpar" guarda só a escolha das liberadas: as do grupo ficam como estavam (à vista, se o grupo um dia abrir).
+ const guardado=()=>JSON.parse(w.localStorage.getItem(CHAVE));
+ assert.deepEqual([guardado().cor,guardado().code,guardado().saldo,guardado().reserva],[false,true,true,true]);
+ d.querySelector('[data-mov-colunas-todas]').click();await settle();
+ assert.deepEqual(e.heads(),todas.filter(h=>!sem.includes(h)),'"Marcar todas": só as liberadas');
+ assert.ok(d.querySelector('table.mov-grid thead th[data-ordem-th]'),'com o Layout, o cabeçalho arrasta');
+ // Tabela que o grupo não fecha: tudo como sempre.
+ assert.deepEqual(plain(e.n.colunas('estoque_produtos')),{ocultas:[],semLayout:false});
+});
+test('colunas por grupo, Movimentação sem o Layout: sem o botão, as liberadas na ordem de fábrica, e o que a pessoa guardou neste navegador não conta',async()=>{
+ const todas=(await setupPortao(EU)).heads();
+ const antes=({w})=>{
+  w.localStorage.setItem('erp.produtos2.movimentacao.colunas',JSON.stringify({cor:false,entrada:false}));
+  w.localStorage.setItem('erp.produtos2.movimentacao.colunas_ordem',JSON.stringify(['conferido','saldo','cor']));
+ };
+ // Com o Layout: a escolha e a ordem guardadas valem.
+ const com=await setupPortao(EU,{antes});
+ assert.ok(!com.heads().includes('Cor')&&!com.heads().includes('Entrada'));assert.notDeepEqual(com.heads().filter(h=>todas.includes(h)),todas.filter(h=>com.heads().includes(h)));
+ const e=await setupPortao({...EU,colunas:{estoque_movimentacao:{ocultas:['reserva'],sem_layout:true}}},{antes}),{d,w}=e;
+ assert.equal(d.querySelector('[data-mov-menu=layout]'),null,'sem o botão Layout');
+ assert.deepEqual(e.heads(),todas.filter(h=>h!=='Reserva'),'de fábrica, menos a fechada');
+ assert.equal(d.querySelector('table.mov-grid thead th[data-ordem-th]'),null,'o cabeçalho não arrasta');
+ assert.deepEqual(JSON.parse(w.localStorage.getItem('erp.produtos2.movimentacao.colunas')),{cor:false,entrada:false},'o guardado fica como estava');
+ // Os outros botões da barra seguem (Data, Excel, Atualizar).
+ assert.ok(d.querySelector('[data-mov-menu=data]'));
+});
+test('colunas por grupo, Estoque › Produtos (consulta): a coluna fechada some; sem o Estoque, um andar só no cabeçalho; administrador vê tudo',async()=>{
+ const linhas=d=>[...d.querySelectorAll('[data-cons-row]')].map(tr=>[...tr.children].map(td=>td.textContent).join(' | '));
+ const a=await comConsulta({colunas:{estoque_produtos:{ocultas:['cor','fotos'],sem_layout:false}}});
+ assert.deepEqual(a.heads(),['Descrição','Produto modelo','Condição','Código','.ci','.pi','Total']);
+ assert.deepEqual(linhas(a.d),['Fone A001 | A001 | Novo | a001 | 422 | 5 | 427','Kit <b>Fone</b> | — | — | a001+b002 | — | — | —','Mala B009 | — | — | b009 | — | 0 | 0']);
+ assert.equal(a.d.querySelector('[data-cons-fotos]'),null);
+ const b=await comConsulta({colunas:{estoque_produtos:{ocultas:['estoque','code'],sem_layout:false}}});
+ assert.deepEqual(b.heads(),['Descrição','Produto modelo','Cor','Condição','Fotos']);
+ assert.equal(b.d.querySelectorAll('table.cons-grid thead tr').length,1,'sem o Estoque: um andar só');assert.equal(a.d.querySelectorAll('table.cons-grid thead tr').length,2);
+ assert.equal(b.d.querySelector('table.cons-grid thead th').getAttribute('rowspan'),null);
+ assert.deepEqual(linhas(b.d),['Fone A001 | A001 | Preto | Novo | 3 fotos','Kit <b>Fone</b> | — | — | — | —','Mala B009 | — | — | — | —']);
+ assert.equal(b.d.querySelectorAll('table.cons-grid colgroup col').length,5,'uma largura por coluna à vista');
+ // A Movimentação ao lado não é desta tabela: fica inteira.
+ b.d.querySelector('[data-so-aba=movimentacao]').click();await settle();assert.ok(b.heads().includes('Código'));
+ // Administrador (o ERP inteiro): o que vier no /me não fecha nada.
+ const adm=await setupPortao({...EU,role:'admin',erp:true,erp_movimentacao:false,colunas:{estoque_movimentacao:{ocultas:['saldo'],sem_layout:true}}});
+ assert.equal(adm.n.nivel(),'completo');assert.deepEqual(plain(adm.n.colunas('estoque_movimentacao')),{ocultas:[],semLayout:false});
 });

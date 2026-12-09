@@ -19,8 +19,13 @@ const completo = computed(() => !portalEstoque && auth.user?.erp === true)
 // 05/12/2026: ou a aba Produtos só para consultar (erp_produtos), que também abre as fotos, só para ver.
 const soProdutos = computed(() => !portalEstoque && !completo.value && auth.user?.erp_produtos === true)
 const soMovimentacao = computed(() => !portalEstoque && !completo.value && (auth.user?.erp_movimentacao === true || soProdutos.value))
+const soPedidos = computed(() => !portalEstoque && !completo.value && auth.user?.erp_pedidos === true &&
+  auth.user?.erp_pedidos_estoque !== true && auth.user?.permissions?.controle_estoque?.view !== true)
 const atual = computed(() => {
-  if (route.path === '/erp-pedidos' && (route.query?.aba === 'operacao' || route.query?.aba === 'estoque')) return ''
+  if (route.path === '/erp-pedidos') {
+    if (soPedidos.value) return route.path
+    if (route.query?.aba === 'operacao' || route.query?.aba === 'estoque') return ''
+  }
   return TELAS[route.path] && (completo.value || (soMovimentacao.value && route.path === '/erp-produtos')) ? route.path : ''
 })
 const abertas = ref<string[]>([])
@@ -291,7 +296,7 @@ onBeforeUnmount(pararDeAcompanhar)
 </script>
 
 <template>
-  <template v-if="completo || soMovimentacao">
+  <template v-if="completo || soMovimentacao || soPedidos">
     <iframe
       v-for="caminho in abertas"
       v-show="atual === caminho"

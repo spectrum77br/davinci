@@ -132,6 +132,23 @@ def test_excel_marked_ones_ignore_filters_and_the_account_number_comes_first(bas
     ]
 
 
+def test_excel_holds_the_fence_for_the_filtered_and_for_the_marked_ones(base):
+    # 09/12/2026: the fence of who is not an administrator (store_sales_filtros.within). The marked
+    # ones ignore the filters, never the fence.
+    def numbers(body):
+        with base.connection() as db:
+            content, count = store_sales_excel.workbook(db, {"colunas": ["sku"], **body})
+        rows = sheet_of(content)[1:]
+        assert count == len(rows)
+        return [r[0] for r in rows]
+
+    assert numbers({"cerca": {"tags": ["pi"]}}) == ["261130KQCTTCRB"]
+    marked = [{"channel": "shopee", "store_id": SEM_EQUIPE, "number": "V2"}]
+    assert numbers({"marcados": marked, "cerca": {"tags": ["mala"]}}) == ["V2"]
+    assert numbers({"marcados": marked, "cerca": {"tags": ["pi"]}}) == []
+    assert numbers({"marcados": marked, "cerca": {"tags": ["mala"], "equipes": ["1"]}}) == []
+
+
 def test_excel_qtd_is_a_number_for_one_item_and_a_line_per_item_for_several(base):
     """08/12/2026 (Marco, beside the QTD of Controle de Estoque): the Qtd column of the Layout, and
     the rows in its order (the sale with more units first)."""

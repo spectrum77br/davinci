@@ -24,8 +24,9 @@ const {VORTAN,FORPAPER,MARQUEZINI,ALTERACAO,NOITE,COPIA_LIDA,RESUMO,fake}=requir
 
 async function setup(opts={}){
  const address=opts.address||'http://127.0.0.1:8765/erp?embed=1#orders/store';
- const dom=new JSDOM(html,{url:address,runScripts:'outside-only'});doms.add(dom);
- const w=dom.window,d=w.document,f=fake(opts);
+ // `portao`: atrás do portão do DaVinci (o /me decide o nível); `prepara`: o dublê antes de a tela abrir; `cauda`: código a mais no mesmo eval.
+ const dom=new JSDOM(opts.portao?html.replace('<body>','<body data-erp-portao="1" class="embedded">'):html,{url:address,runScripts:'outside-only'});doms.add(dom);
+ const w=dom.window,d=w.document,f=fake(opts);opts.prepara?.(f);
  w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};w.scrollTo=()=>{};
  const downloads=[];w.URL.createObjectURL=()=>'blob:x';w.URL.revokeObjectURL=()=>{};
  w.HTMLAnchorElement.prototype.click=function(){downloads.push(this.download);};
@@ -37,7 +38,7 @@ async function setup(opts={}){
  for(const p of opts.hold||[])f.hold(p);
  // `guardado`: o que o navegador da pessoa já tinha (as escolhas do Layout).
  for(const [k,v] of Object.entries(opts.guardado||{}))w.localStorage.setItem(k,v);
- w.eval(code);
+ w.eval(code+(opts.cauda||''));
  await settle();
  const e={dom,w,d,f,downloads};
  e.pai=pai?pai.window.document.documentElement:null;e.tema=()=>d.documentElement.getAttribute('data-tema');e.cor=nome=>w.getComputedStyle(d.documentElement).getPropertyValue(nome).trim();
@@ -2171,4 +2172,178 @@ test('M-658: Pedidos — every item of the Produtos column shows whole with no "
  // A coluna: o maior item da página no lugar dos 300px.
  const maior=Math.max(...[...d.querySelectorAll('table.pv-grid td.desc-inteira>.pv-linha')].map(s=>s.textContent.length));
  assert.equal(d.querySelector('table.pv-grid col.pv-col-produtos').style.width,`${Math.max(300,Math.ceil(maior*6.5)+18)}px`);
+});
+
+// ─── 09/12/2026 (Marco): o Pedidos de consulta, para quem não é administrador (a permissão erp_pedidos dos grupos) ───
+// "O pessoal de estoque será do grupo de estoque (...) ao invés de controle de estoque (...) pedidos também poderá
+// ver, na aba de usuários escolhendo as tabelas que poderão ser vistas por ele." Atrás do portão, o /me decide: com
+// erp_pedidos a tela abre só a lista, lida do DaVinci (POST /api/pedidos-consulta/lista, já na cerca da pessoa), com
+// as colunas que os grupos dela deixam; nada de /api/erp-local, de painel, de Excel ou de etiqueta lida na conta.
+const CONSULTA_ROTA='/api/pedidos-consulta/lista',LOTE_ROTA='/api/estoque/pedidos/etiquetas';
+const EU_PEDIDOS={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true},erp_pedidos:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
+const CONSULTA_OPCOES={plataformas:[{id:'ml',nome:'Mercado Livre'},{id:'shopee',nome:'Shopee'}],contas:[{channel:'ml',store_id:FORPAPER,nome:'forpaper',plataforma:'Mercado Livre',equipe:'2'},{channel:'shopee',store_id:VORTAN,nome:'vortan',plataforma:'Shopee',equipe:'1'}],
+ equipes:['1','2'],situacoes:[{id:6,nome:'Em aberto'},{id:21,nome:'Em digitação'}],categorias:['Mala','Celular'],tags:['.ci','.pi','.sp']};
+async function setupConsulta(me=EU_PEDIDOS,opts={}){
+ const resposta=(status,data)=>({ok:status<400,status,headers:{get:()=>null},json:async()=>JSON.parse(JSON.stringify(data)),blob:async()=>new Blob(['%PDF'])});
+ const rotas=({u,body,f})=>{
+  if(u.pathname==='/api/auth/me')return resposta(200,f.me);
+  if(u.pathname!==CONSULTA_ROTA)return null;
+  if(f.consultaResp)return resposta(...f.consultaResp);
+  const vazia=body.q==='nada';
+  return resposta(200,{items:vazia?[]:f.vendas,total:vazia?0:f.total,offset:body.offset,limit:body.limit,situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:f.opcoes});
+ };
+ const e=await setup({portao:true,rotas,address:'http://127.0.0.1:8765/erp?embed=1#orders/store',...opts,
+  prepara:f=>{f.me=me;f.opcoes=CONSULTA_OPCOES;opts.prepara?.(f);},
+  cauda:';window.__nivel={nivel:()=>erpNivel,barrados:()=>erpBarrados.slice(),colunas:()=>pvColumns.filter(c=>PV_CONSULTA.has(c.key)).map(c=>[c.key,c.label]),filtra:()=>[...PV_CONSULTA_FILTRA]};'});
+ await settle(12);
+ const cru=e.w.__nivel,daqui=v=>JSON.parse(JSON.stringify(v));
+ e.n={nivel:()=>cru.nivel(),barrados:()=>daqui(cru.barrados()),colunas:()=>daqui(cru.colunas()),filtra:()=>daqui(cru.filtra())};
+ e.consultas=()=>e.calls(CONSULTA_ROTA);
+ e.ultima=()=>e.consultas().at(-1).body;
+ e.caminhos=()=>[...new Set(e.f.calls.map(c=>c.path))];
+ e.linhas=()=>[...e.d.querySelectorAll('[data-pv-layout-row]')].map(r=>r.dataset.pvLayoutRow);
+ return e;
+}
+// As colunas da tabela "pedidos" no registro do servidor (apps/api/app/services/acesso_colunas.py).
+function pedidosDoServidor(){
+ const fonte=fs.readFileSync(path.resolve(__dirname,'../app/services/acesso_colunas.py'),'utf8');
+ const bloco=fonte.split(/^_PEDIDOS = Tabela\(/m)[1].split(/^TABELAS/m)[0];
+ return {tela:/^    tela="([^"]+)",$/m.exec(bloco)[1],colunas:[...bloco.matchAll(/^        Coluna\("([^"]+)", "([^"]+)"/gm)].map(m=>[m[1],m[2]])};
+}
+const SO_PEDIDOS=[CONSULTA_ROTA,EXP_ROTA,LOTE_ROTA,'/api/auth/me'];
+const CLICAVEIS='[data-store-sale],[data-pv-resumo],[data-pv-situacoes],[data-pv-status],[data-pv-envio],[data-pv-label],[data-pv-rastreio],[data-pv-excel],[data-pv-dica]';
+
+test('09/12 consulta: with erp_pedidos the screen opens only the list, read from DaVinci inside the person\'s fence — no ERP route, no panel, no Excel, no label read at the account; the columns are the ones of the server registry; filters, Atualizar and the kept label (button and marked ones) work',async()=>{
+ const e=await setupConsulta(EU_PEDIDOS,{expedicao:EXPEDICAO}),d=e.d,ML='2000019863142634',KIT='2000016301250687';
+ assert.equal(e.n.nivel(),'movimentacao');
+ assert.equal(d.body.dataset.screen,'orders');assert.equal(d.body.dataset.ordersView,'store');
+ assert.ok(d.body.classList.contains('so-movimentacao')&&d.body.classList.contains('embedded'));
+ assert.equal(d.getElementById('title').textContent,'Pedidos');assert.equal(e.w.location.hash,'#orders/store');
+ assert.ok(d.querySelector('section.pv-consulta[data-pv-consulta]'));
+ // Só o /me, a lista do DaVinci e o que ele guarda dos pedidos da página.
+ assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA,EXP_ROTA]);
+ assert.deepEqual(e.consultas().map(c=>[c.method,c.body,c.credentials]),[['POST',{situacoes:[6],offset:0,limit:50},'same-origin']]);
+ assert.equal(e.consultas()[0].headers['X-ERP-Local'],undefined);
+ assert.deepEqual(e.calls(EXP_ROTA).map(c=>c.body),[{numeros:['303455','310854','311214','311299']}]);
+ // A barra: sem Envio e sem Excel; a contagem de sempre.
+ assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Layout','Atualizar']);
+ assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos · 0 selecionados');
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Prev. entrega','Conta','Imprimir']);
+ // O Layout: as colunas do registro do servidor, na ordem, com o mesmo nome; "Filtrar" só nas quatro que não pedem o cadastro do ERP.
+ const registro=pedidosDoServidor();
+ assert.equal(registro.tela,'erp_pedidos');assert.equal(registro.colunas.length,20);
+ assert.deepEqual(e.n.colunas(),registro.colunas);
+ d.querySelector('[data-pv-menu="layout"]').click();
+ assert.deepEqual(e.linhas(),registro.colunas.map(c=>c[0]));
+ assert.deepEqual([...d.querySelectorAll('[data-pv-layout-row] label')].map(l=>l.textContent),registro.colunas.map(c=>c[1]));
+ assert.deepEqual([...d.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),['produtos_categoria','tag_envio','etiqueta','rastreamento']);
+ assert.deepEqual(e.n.filtra().sort(),['etiqueta','produtos_categoria','rastreamento','tag_envio']);
+ e.columns(['etiqueta','rastreamento']);await settle();
+ // Número, cliente e situação são só texto; a etiqueta da conta não baixa; nada de "Ler na conta".
+ const numero=e.row(ML).querySelector('.pv-numero .pv-num');
+ assert.equal(numero.tagName,'SPAN');assert.equal(numero.textContent,ML);assert.equal(numero.title,`${ML} · Pronto para envio`);
+ assert.equal(e.row(ML).querySelector('[data-copy]').dataset.copy,ML);
+ assert.equal(e.cell(ML,'Cliente').textContent,'Cliente Forpaper');assert.equal(e.cell(ML,'Cliente').querySelector('button'),null);
+ assert.equal(e.cell(ML,'Situação').textContent,'Em aberto');assert.equal(e.cell(ML,'Situação').querySelector('button'),null);
+ assert.match(e.cell(ML,'Etiqueta').textContent,/^Disponível /);assert.equal(e.cell(ML,'Etiqueta').querySelector('button'),null);
+ assert.equal(e.cell(ML,'Rastreamento').textContent,'—');assert.equal(e.cell(KIT,'Rastreamento').textContent,'AE117561356BR');
+ assert.equal(d.querySelector(CLICAVEIS),null);
+ // A etiqueta guardada no sistema: o botão de sempre, pela rota do Controle de Estoque.
+ assert.equal(e.cell(ML,'Imprimir').querySelector('a.pv-imprimir').getAttribute('href'),'/api/estoque/pedidos/311214/etiqueta');
+ // Filtros: a Situação e o "Filtrar" da Tag de envio mandam o corpo de sempre para a rota do DaVinci.
+ e.menu('situacao');d.querySelector('[data-pv-none="situacao"]').click();await settle();
+ assert.deepEqual(e.ultima(),{offset:0,limit:50});
+ e.change(e.filter('tag_envio').querySelector('input[value=".ci"]'),false);await settle();
+ assert.deepEqual(e.ultima(),{tags:['.pi','.sp','sem'],offset:0,limit:50});
+ d.querySelector('[data-pv-lall="tag_envio"]').click();await settle();
+ // Atualizar: só a lista e o que o DaVinci guarda, de novo; nunca o estado do ERP.
+ const antes=[e.consultas().length,e.calls(EXP_ROTA).length];
+ d.querySelector('[data-pv-refresh]').click();await settle();
+ assert.deepEqual([e.consultas().length,e.calls(EXP_ROTA).length],[antes[0]+1,antes[1]+1]);
+ // As marcadas num PDF só, pela rota do Controle de Estoque.
+ e.change(e.row(ML).querySelector('[data-pv-pick]'),true);
+ assert.equal(d.querySelector('[data-pv-count]').textContent.replace('×',''),'197 pedidos · 1 selecionado');
+ d.querySelector('[data-pv-etiquetas="etiquetas"]').click();await settle();
+ for(let i=0;i<4&&!e.calls(LOTE_ROTA).length;i++){d.querySelector('[data-fx-sim]')?.click();await settle();}
+ assert.deepEqual(e.calls(LOTE_ROTA).map(c=>c.body),[{pedidos:['311214'],incluir_relatorio:false}]);
+ // Do começo ao fim: nada do ERP foi pedido, nada foi barrado.
+ assert.ok(e.caminhos().every(c=>SO_PEDIDOS.includes(c)),JSON.stringify(e.caminhos()));
+ assert.deepEqual(e.n.barrados(),[]);
+});
+
+test('09/12 consulta: the columns the person\'s groups close leave the table and the Layout ("Marcar todas" does not bring them, what was saved in this browser does not either); a group that takes the Layout away shows every open column in factory order, with no Layout button and no header to drag',async()=>{
+ const guardado={'erp.pedidos2.colunas':JSON.stringify({cliente:true,total:true,data:false}),'erp.pedidos2.colunas_ordem':JSON.stringify(['conta','data'])};
+ const e=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['cliente','total','cep'],sem_layout:false}}},{guardado}),d=e.d;
+ // O que a pessoa guardou vale para o que está aberto: a Conta na frente (as que vinham depois dela seguem com ela,
+ // M-469), a Data desligada, sem Cliente nem Total.
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Conta','Imprimir','Situação','Prev. entrega']);
+ d.querySelector('[data-pv-menu="layout"]').click();
+ assert.equal(e.linhas().length,17);
+ for(const k of ['cliente','total','cep','status','envio','logistica','centro_custo','produtos_condicoes','chamado'])assert.ok(!e.linhas().includes(k),k);
+ d.querySelector('[data-pv-layout-all]').click();await settle();
+ assert.equal(e.headers().length,19);
+ for(const h of ['Cliente','Total (R$)','CEP','Status','Envio','Logística'])assert.ok(!e.headers().includes(h),h);
+ assert.ok(d.querySelector('th[data-column="data"]').hasAttribute('data-ordem-th'),'com Layout, o cabeçalho arrasta');
+ // Sem Layout: todas as abertas, na ordem de fábrica; o que estava guardado neste navegador não muda nada.
+ const s=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['cliente','total','cep'],sem_layout:true}}},{guardado});
+ assert.deepEqual(s.headers(),['','Pedido marketplace','Data','Situação','Prev. entrega','Conta','Corte','Número','Produtos','Código','Qtd','Produtos categoria','Tag de envio','Imprimir','Etiqueta','Impressão','Rastreamento','Vídeo envio','Vídeo devolução']);
+ assert.deepEqual(s.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Atualizar']);
+ assert.equal(s.d.querySelector('[data-pv-menu="layout"]'),null);
+ assert.equal(s.d.querySelector('th[data-ordem-th]'),null);
+ assert.equal(s.w.localStorage.getItem('erp.pedidos2.colunas'),guardado['erp.pedidos2.colunas'],'a escolha guardada fica como estava');
+ // Uma tabela que o grupo não fechou (ou outra tabela fechada) não muda o Pedidos.
+ const t=await setupConsulta({...EU_PEDIDOS,colunas:{estoque_movimentacao:{ocultas:['code'],sem_layout:true}}});
+ assert.deepEqual(t.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Prev. entrega','Conta','Imprimir']);
+ assert.ok(t.d.querySelector('[data-pv-menu="layout"]'));
+});
+
+test('09/12 consulta: without Controle de Estoque "ver" there is nothing to print — no box to mark, no Imprimir column, no label read; with one team only the Equipes filter leaves; an error of the route says why and "Tentar de novo" reads again',async()=>{
+ const semImprimir={...EU_PEDIDOS,permissions:{erp_pedidos:{view:true}}};
+ const e=await setupConsulta(semImprimir,{prepara:f=>{f.opcoes={...CONSULTA_OPCOES,equipes:['1']};}}),d=e.d;
+ assert.deepEqual(e.headers(),['Pedido marketplace','Data','Cliente','Total (R$)','Situação','Prev. entrega','Conta']);
+ assert.ok(d.querySelector('section.pv-consulta.pv-sem-pick'));
+ assert.equal(d.querySelector('[data-pv-pick],[data-pv-pick-all],col.pv-col-pick,[data-pv-imprimir],[data-pv-etiquetas]'),null);
+ assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos');
+ assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA],'sem coluna que peça a leitura da etiqueta');
+ assert.deepEqual(e.bar(),['Plataforma','Contas','Situação (1)','Data','Layout','Atualizar']);
+ d.querySelector('[data-pv-menu="layout"]').click();
+ assert.ok(!e.linhas().includes('imprimir'));assert.equal(e.linhas().length,19);
+ // O número encosta na borda (não há a caixinha de 34px antes dele).
+ assert.equal(e.css(d.querySelector('td.pv-numero')).left,'0px');
+ // Erros da rota: o motivo e o "Tentar de novo".
+ const erro=async resp=>{const x=await setupConsulta(EU_PEDIDOS,{prepara:f=>{f.consultaResp=resp;}});return x;};
+ const semTag=await erro([403,{detail:{code:'no_stock_tag'}}]);
+ assert.equal(semTag.d.querySelector('.lst-erro').firstChild.textContent.trim(),'Você não tem tag de estoque: peça a um administrador.');
+ assert.equal((await erro([403,{detail:{code:'erp_sem_acesso'}}])).d.querySelector('.lst-erro').firstChild.textContent.trim(),'Você não tem acesso aos pedidos.');
+ assert.equal((await erro([401,{detail:'Not authenticated'}])).d.querySelector('.lst-erro').firstChild.textContent.trim(),'Sua sessão terminou. Entre de novo no DaVinci.');
+ assert.equal((await erro([422,{detail:{code:'filtro_invalido',message:'Filtro inválido: situacoes.'}}])).d.querySelector('.lst-erro').firstChild.textContent.trim(),'Filtro inválido: situacoes.');
+ const fora=await erro([503,{detail:{code:'pedidos_indisponiveis',message:'Não foi possível ler os pedidos agora.'}}]);
+ assert.equal(fora.d.querySelector('.lst-erro').firstChild.textContent.trim(),'Não foi possível ler os pedidos agora.');
+ assert.equal(fora.d.querySelectorAll('tr[data-pv-row]').length,0);
+ fora.f.consultaResp=null;fora.d.querySelector('[data-pv-retry]').click();await settle();
+ assert.equal(fora.d.querySelector('.lst-erro'),null);assert.equal(fora.d.querySelectorAll('tr[data-pv-row]').length,5);
+});
+
+test('09/12 consulta: which screen opens — Pedidos for who came by it (#orders) or has no Estoque; the ERP menus, the back button and the quick search do nothing; without erp_pedidos nothing of it is asked',async()=>{
+ // Com o Estoque e o Pedidos, vindo pelo Pedidos: a lista (e nada da Movimentação é pedido).
+ const dois=await setupConsulta({...EU_PEDIDOS,erp_movimentacao:true});
+ assert.equal(dois.d.getElementById('title').textContent,'Pedidos');
+ assert.deepEqual(dois.caminhos(),['/api/auth/me',CONSULTA_ROTA,EXP_ROTA]);
+ // Só com o Pedidos, vindo por outro endereço: a lista, e o endereço passa a ser o dela.
+ const so=await setupConsulta(EU_PEDIDOS,{address:'http://127.0.0.1:8765/erp?embed=1#products'});
+ assert.equal(so.d.getElementById('title').textContent,'Pedidos');assert.equal(so.w.location.hash,'#orders/store');
+ assert.equal(so.d.querySelectorAll('tr[data-pv-row]').length,5);
+ // Menu, Voltar, Atualizar do canto e busca rápida do ERP: nada abre, nada é pedido.
+ const antes=so.f.calls.length;
+ for(const sel of ['nav [data-page="products"]','#back','#refresh','[data-top-menu]'])so.d.querySelector(sel)?.click();
+ await settle();
+ assert.equal(so.d.getElementById('title').textContent,'Pedidos');assert.equal(so.f.calls.length,antes);
+ // Uma rota do ERP pedida por engano nem sai do navegador.
+ await assert.rejects(so.w.fetch('/api/erp-local/state'),/Fora do acesso desta tela/);
+ await assert.rejects(so.w.fetch('/api/erp-local/store-sales/lista',{method:'POST',body:'{}'}),/Fora do acesso desta tela/);
+ assert.deepEqual(so.n.barrados(),['/api/erp-local/state','/api/erp-local/store-sales/lista']);
+ // Sem o erp_pedidos (e sem o resto): nada abre e a rota não é pedida.
+ const nada=await setupConsulta({...EU_PEDIDOS,erp_pedidos:false});
+ assert.equal(nada.n.nivel(),'nenhum');assert.deepEqual(nada.caminhos(),['/api/auth/me']);
+ assert.equal(nada.d.querySelector('table.pv-grid'),null);
 });

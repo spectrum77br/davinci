@@ -7,6 +7,8 @@
 //   Configurações: Configurações › Usuários e Configurações › Faturas.
 //   08/12/2026: Usuários e Permissões saíram de Configurações e viraram Cadastros › Usuários e
 //   Cadastros › Usuários grupos (só administrador); Tarefas ficou aba direta de Configurações.
+//   09/12/2026 (Marco: "as tarefas que ficaram ali em configs também têm que se encaixar nessa
+//   aba de usuários"): Tarefas virou a 3ª aba de Cadastros › Usuários; em Configurações, Faturas.
 // As rotas não mudam (o padrão de lib/navGroups): o link antigo abre a página
 // já no lugar novo, com as abas e o menu marcando o grupo. As permissões
 // também não: as páginas têm o mesmo middleware de antes, e o teste monta o
@@ -92,18 +94,26 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
       'Integrações', 'Legendas', 'Threema', 'Usuários',
     ], 'admin: Threema e Usuários no fim')
   }
-  assert.deepEqual(rotulos(nav.TABS_CONFIGURACOES), ['Configurações', 'Tarefas'])
-  const [cfg, tar] = nav.TABS_CONFIGURACOES
+  assert.deepEqual(rotulos(nav.TABS_CONFIGURACOES), ['Configurações'])
+  const [cfg] = nav.TABS_CONFIGURACOES
   assert.equal(cfg.resource, 'configuracoes')
-  // A aba Tarefas é só de admin NA BARRA (a tela é de todos: quem não é admin tem o item próprio).
-  assert.ok(tar.adminOnly && tar.to === '/tarefas' && !tar.abas, 'Tarefas: aba direta, sem grupo dentro')
+  // 09/12/2026: Tarefas é a 3ª aba de Cadastros › Usuários. Só de admin NA BARRA (a tela é de
+  // todos: quem não é admin tem o item próprio no menu).
+  assert.deepEqual(rotulos(nav.TABS_USUARIOS), ['Usuários', 'Usuários grupos', 'Tarefas'])
+  const tar = nav.TABS_USUARIOS[2]
+  assert.ok(tar.adminOnly && tar.to === '/tarefas' && !tar.abas, 'Tarefas: aba de dentro de Usuários')
   assert.ok(nav.TABS_CONFIGURACOES.every((t) => !t.abas), 'a fileira Usuários › Permissões › Tarefas saiu de Configurações')
+  const abaUsuarios = nav.TABS_CADASTROS.find((t) => t.label === 'Usuários')
+  assert.deepEqual(nav.tabRoutes(abaUsuarios), ['/usuarios', '/usuarios-grupos', '/tarefas'])
+  assert.deepEqual(nav.tabPontos(abaUsuarios), ['tarefas'], 'a bolinha das tarefas sobe para a aba Usuários')
   assert.deepEqual(nav.tabRoutes(tar), ['/tarefas'])
   assert.deepEqual(nav.tabPontos(tar), ['tarefas'])
 
   // Abas de Configurações por perfil.
-  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CONFIGURACOES, ADMIN)), ['/configuracoes', '/tarefas'])
-  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CONFIGURACOES, GESTOR)), ['/configuracoes'], 'quem não é admin não vê Tarefas (na barra)')
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CONFIGURACOES, ADMIN)), ['/configuracoes'])
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CONFIGURACOES, GESTOR)), ['/configuracoes'])
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_USUARIOS, ADMIN)), ['/usuarios', '/usuarios-grupos', '/tarefas'])
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_USUARIOS, GESTOR)), [], 'quem não é admin não vê Tarefas na barra (tem o item do menu)')
   assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CONFIGURACOES, COMUM)), [])
   // Abas de Integrações: o Histórico só com a chave do /me, nem todo admin.
   assert.deepEqual(tos(nav.allowedTabs(nav.TABS_INTEGRACOES, ADMIN)), ['/integrations', '/sincronizacoes', '/alertas', '/historico'])
@@ -153,7 +163,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
     }
     assert.equal(secao(m, 'Sistema'), undefined, 'Sistema some (só a Auditoria do dono ficou)')
   }
-  // Admin: Configurações agrupa Tarefas; Cadastros agrupa Integrações (e Usuários).
+  // Cadastros agrupa Integrações e Usuários, incluindo Tarefas.
   const adm = montarMenu(ADMIN)
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_NF, OPERADOR)), ['Faturador'])
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_NF, COMUM)), [])
@@ -162,7 +172,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.deepEqual(itens(adm, 'Admin'), ['Configurações'])
   const cfgItem = secao(adm, 'Admin').items[0]
   assert.equal(cfgItem.to, '/configuracoes')
-  assert.deepEqual(cfgItem.match, ['/configuracoes', '/tarefas'])
+  assert.deepEqual(cfgItem.match, ['/configuracoes'])
   const cad = secao(adm, 'Cadastros').items.find((i) => i.label === 'Cadastros')
   // M-147: o item abre a primeira aba em A–Z que a pessoa vê (era Empresas; agora Cadastros).
   // M-148: a aba Cadastros é grupo — o item abre a primeira sub-aba dela (admin: Centro de custo).
@@ -197,8 +207,8 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   }
   assert.deepEqual(ativo(ADMIN, '/usuarios'), ['Cadastros'], 'Usuários marca o item Cadastros')
   assert.deepEqual(ativo(ADMIN, '/usuarios-grupos'), ['Cadastros'])
-  assert.deepEqual(ativo(ADMIN, '/tarefas'), ['Configurações'])
-  assert.deepEqual(ativo(GESTOR, '/tarefas'), ['Tarefas'], 'quem não é admin: só o item Tarefas, não Configurações')
+  assert.deepEqual(ativo(ADMIN, '/tarefas'), ['Cadastros'], 'Tarefas (09/12/2026) marca o item Cadastros do administrador')
+  assert.deepEqual(ativo(GESTOR, '/tarefas'), ['Tarefas'], 'quem não é admin: só o item Tarefas, nem Configurações nem Cadastros')
   assert.deepEqual(ativo(GESTOR, '/alertas'), ['Cadastros'])
 
   // Quem não é admin: igual a antes (Configurações + Tarefas), e Integrações em Cadastros.
@@ -227,8 +237,8 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
 
   // Cada aviso acompanha o item correspondente.
   const comPend = montarMenu(ADMIN, { tarefas: 2, faturas: 1 })
-  assert.equal(comPend.pontoDe(secao(comPend, 'Admin').items[0]), '2 tarefas pendentes')
-  assert.equal(comPend.pontoDe(secao(comPend, 'Cadastros').items[0]), null)
+  assert.equal(comPend.pontoDe(secao(comPend, 'Admin').items[0]), null)
+  assert.equal(comPend.pontoDe(secao(comPend, 'Cadastros').items[0]), '2 tarefas pendentes')
   const so1 = montarMenu(ADMIN, { faturas: 1 })
   assert.equal(so1.pontoDe(secao(so1, 'Financeiro').items.find(i => i.label === 'Contas a pagar')), '1 fatura vencendo')
   const gesPend = montarMenu(GESTOR, { tarefas: 1, faturas: 3 })
@@ -264,10 +274,18 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
     const m = montar(nav.TABS_CADASTROS, ADMIN, sub.to)
     assert.deepEqual(m.visible.value.filter((t) => m.isActive(t)).map((t) => t.label), ['Cadastros'], sub.to)
   }
-  const s = montar(nav.TABS_CONFIGURACOES, ADMIN, '/tarefas', { tarefas: 3 })
-  const [cfg, tar] = s.visible.value
-  assert.ok(s.isActive(tar) && !s.isActive(cfg), 'Tarefas é aba direta de Configurações')
-  assert.ok(s.temPonto(tar) && !s.temPonto(cfg))
+  // 09/12/2026: em /tarefas a aba Usuários de Cadastros fica marcada, com a bolinha das tarefas, e
+  // na fileira de dentro, a aba Tarefas.
+  const s = montar(nav.TABS_CADASTROS, ADMIN, '/tarefas', { tarefas: 3 })
+  const abaUsu = s.visible.value.find((t) => t.label === 'Usuários')
+  assert.deepEqual(s.visible.value.filter((t) => s.isActive(t)).map((t) => t.label), ['Usuários'])
+  assert.ok(s.temPonto(abaUsu), 'a bolinha das tarefas na aba Usuários')
+  const dentro = montar(nav.TABS_USUARIOS, ADMIN, '/tarefas', { tarefas: 3 })
+  const [usu, gru, tar] = dentro.visible.value
+  assert.ok(dentro.isActive(tar) && !dentro.isActive(usu) && !dentro.isActive(gru), 'Tarefas é a 3ª aba de Usuários')
+  assert.ok(dentro.temPonto(tar) && !dentro.temPonto(usu) && !dentro.temPonto(gru))
+  const semTarefa = montar(nav.TABS_CONFIGURACOES, ADMIN, '/configuracoes', { tarefas: 3 })
+  assert.ok(semTarefa.visible.value.every((t) => !semTarefa.temPonto(t)), 'Configurações não tem mais a bolinha das tarefas')
   assert.equal(montar(nav.TABS_CONFIGURACOES, GESTOR, '/configuracoes').visible.value.length, 1, 'uma aba só: a barra não aparece')
   assert.match(descriptor.template.content, /<nav\s+v-if="visible\.length > 1"/)
 }
@@ -280,10 +298,16 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
     assert.match(pagina(`../${p}`), /<CadastrosTopo[^>]*>\s*<RouteTabs :tabs="TABS_INTEGRACOES" sub \/>/, `${p}: Cadastros e, embaixo, Integrações`)
   }
   for (const p of ['sincronizacoes.vue', 'alertas.vue', 'historico.vue']) assert.match(pagina(p), /<IntegracoesTopo\s+titulo="/, p)
-  for (const p of ['tarefas.vue', 'configuracoes.vue']) {
+  {
+    const p = 'configuracoes.vue'
     assert.match(pagina(p), /<RouteTabs :tabs="TABS_CONFIGURACOES" \/>/, p)
     assert.doesNotMatch(pagina(p), /TABS_USUARIOS/, `${p}: sem a fileira de Usuários`)
   }
+  // 09/12/2026: Tarefas no topo de Cadastros, na fileira de Usuários, só para o administrador (os
+  // outros seguem sem barra, com o título da página).
+  assert.match(pagina('tarefas.vue'), /<CadastrosTopo v-if="isAdmin"><RouteTabs :tabs="TABS_USUARIOS" sub \/><\/CadastrosTopo>/)
+  assert.match(pagina('tarefas.vue'), /<h1 v-if="!isAdmin" [^>]*>Tarefas<\/h1>/)
+  assert.doesNotMatch(pagina('tarefas.vue'), /TABS_CONFIGURACOES/)
   // 08/12/2026: as duas telas no topo de Cadastros, só de admin: a aba Usuários da primeira fileira
   // e, embaixo, a fileira de dentro dela (Usuários · Usuários grupos), como Integrações. Os
   // endereços de antes levam a elas.

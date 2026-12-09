@@ -8,14 +8,15 @@
 //   Barra: Buscar | Layout ▾ | Excel | Atualizar | + Incluir e, à direita, a peça de seleção
 //   (M-550): Selecionar todos | lixeira | "3 grupos · 0 selecionados" ×. A lixeira mostra o uso de
 //   cada grupo ("Sem pessoas", "3 pessoas"); o grupo que ainda tem pessoas não sai.
-//   Tabela (.tabela-padrao): Grupo | Descrição | Telas | Pessoas e, no fim, o botão Editar (a linha
-//   também abre): components/UsuarioGrupoEditar.vue, com as caixinhas das telas.
+//   Tabela (.tabela-padrao): Grupo | Descrição | Telas | Colunas fechadas | Pessoas e, no fim, o
+//   botão Editar (a linha também abre): components/UsuarioGrupoEditar.vue, com as caixinhas das
+//   telas e, desde 09/12/2026, as colunas das tabelas de cada tela (o que o grupo desliga).
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Download, Plus, RefreshCw, Search } from 'lucide-vue-next'
 import { caixasLigado, opcoesDeNomes, passaBusca, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
-import { csvDoExcel, erroDaApi, type Grupo, type ListaDeGrupos } from '~/lib/acessoGrupos'
+import { csvDoExcel, erroDaApi, textoDasColunas, type Grupo, type ListaDeGrupos, type TabelaDoGrupo } from '~/lib/acessoGrupos'
 import { isoToday } from '~/lib/date'
 import { TABS_USUARIOS } from '~/lib/navGroups'
 
@@ -54,6 +55,8 @@ useAjuda({
 type PessoaParaCopiar = { id: string, nome: string, permissions: Record<string, any> }
 const grupos = ref<Grupo[]>([])
 const telas = ref<string[]>([])
+// As tabelas com colunas que um grupo pode desligar (09/12/2026), para a janela e a coluna Colunas.
+const tabelas = ref<TabelaDoGrupo[]>([])
 const pessoas = ref<PessoaParaCopiar[]>([])
 const carregando = ref(false)
 const lido = ref(false)
@@ -65,6 +68,7 @@ async function carregar() {
     const r = await api<ListaDeGrupos>('/api/acesso/grupos')
     grupos.value = r.grupos
     telas.value = r.telas
+    tabelas.value = r.tabelas ?? []
     lido.value = true
   } catch (e) {
     erro.value = erroDaApi(e, 'Não consegui carregar os grupos.')
@@ -88,6 +92,8 @@ const COLUNAS = [
   { chave: 'nome', rotulo: 'Grupo' },
   { chave: 'descricao', rotulo: 'Descrição' },
   { chave: 'telas', rotulo: 'Telas' },
+  // 09/12/2026: o que o grupo fecha nas tabelas ("Contas: sem Senha · sem Layout"); vazio = tudo à vista.
+  { chave: 'colunas', rotulo: 'Colunas fechadas' },
   { chave: 'pessoas', rotulo: 'Pessoas' },
 ] as const
 type Campo = (typeof COLUNAS)[number]['chave']
@@ -98,6 +104,7 @@ function texto(g: Grupo, c: Campo): string {
     case 'nome': return g.nome
     case 'descricao': return g.descricao
     case 'telas': return `${g.telas} ${g.telas === 1 ? 'tela' : 'telas'}`
+    case 'colunas': return textoDasColunas(g, tabelas.value)
     case 'pessoas': return nomesDasPessoas(g).join(', ')
   }
 }
@@ -265,6 +272,7 @@ await carregar()
       :key="editando ? editando.id : 'novo'"
       :grupo="editando"
       :telas="telas"
+      :tabelas="tabelas"
       :pessoas="pessoas"
       @fechar="editando = false"
       @salvo="carregar"

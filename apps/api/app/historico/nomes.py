@@ -785,6 +785,9 @@ CAMPOS: dict[str, str] = {
     "phone": "Telefone",
     "telefone": "Telefone",
     "permissions": "Permissões",
+    # 09/12/2026 (migration 0593): as colunas das tabelas por grupo e o resultado na pessoa.
+    "colunas": "Colunas das tabelas",
+    "colunas_grupo": "Colunas das tabelas (pelos grupos)",
     "role": "Papel",
     "is_active": "Ativo",
     "ativo": "Ativo",

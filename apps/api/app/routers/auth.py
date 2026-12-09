@@ -1,6 +1,6 @@
 import re
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Any
 
 import structlog
 from arq.connections import ArqRedis
@@ -23,7 +23,7 @@ from app.security.otp import (
     verify_code,
 )
 from app.security.password import dummy_verify, verify_password
-from app.services import erp_acesso, sistema_mudancas
+from app.services import acesso_colunas, erp_acesso, sistema_mudancas
 from app.services.app_uranyx import acesso as app_uranyx_acesso
 from app.services.atendimento import acesso as atendimento_acesso
 from app.services.rate_limit import RateLimitError, sliding_window_check
@@ -392,9 +392,13 @@ async def me(
     except Exception:  # noqa: BLE001
         logger.warning("historico_me_falhou")
         ve = False
-    extra: dict[str, bool] = {}
+    extra: dict[str, Any] = {}
     if ve:
         extra["historico"] = True
+    # As colunas das tabelas fechadas pelos grupos da pessoa (09/12/2026): por tabela, as
+    # desligadas e se o Layout saiu. Vem SEMPRE; vazio para administrador e para quem não tem
+    # nada fechado (composables/useColunasDoGrupo, no web).
+    extra["colunas"] = acesso_colunas.da_pessoa(user)
     # /atendimento: a mesma regra da trava da API (menu e página leem isto).
     # Fase de observação (07/10/2026): `atendimento` = vê a caixa (toda pessoa
     # ativa, menos o operador de estoque); `atendimento_mexe` = responde e muda
@@ -417,6 +421,10 @@ async def me(
     # 05/12/2026: a aba Produtos do Estoque só para consultar (estoque_produtos). Vem SEMPRE.
     extra["erp_produtos"] = erp_acesso.ve_produtos(user)
     extra["erp_pedidos_estoque"] = erp_acesso.ve_pedidos_estoque(user)
+    extra["sales_teams"] = user.sales_teams or None
+    extra["video_trava_tags"] = user.video_trava_tags or None
+    # 09/12/2026: Operação › Pedidos só para consultar (erp_pedidos, pelos grupos). Vem SEMPRE.
+    extra["erp_pedidos"] = erp_acesso.ve_pedidos(user)
     # Sistema › Mudanças (17/11/2026): como o Histórico, a chave só aparece
     # para quem aprova; falha aqui nunca tranca o login.
     try:

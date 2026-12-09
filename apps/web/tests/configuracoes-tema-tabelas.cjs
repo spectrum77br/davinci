@@ -102,9 +102,10 @@ for (const [rel, marca] of Object.entries(TELAS)) {
 }
 
 // Título da tela 22px/600, −0,55px (Configurações já vem do PageHeader).
-for (const [rel, nome] of [['tarefas.vue', 'Tarefas'], ['../components/ContasAPagarTabela.vue', 'Contas a pagar']]) {
-  assert.match(ler(rel), new RegExp(`<h1 class="text-\\[22px\\] font-semibold tracking-\\[-0\\.55px\\]">${nome}</h1>`), rel)
-}
+assert.match(ler('../components/ContasAPagarTabela.vue'), /<h1 class="text-\[22px\] font-semibold tracking-\[-0\.55px\]">Contas a pagar<\/h1>/)
+// 09/12/2026: Tarefas é a 3ª aba de Cadastros › Usuários; o título fica só para quem não é
+// administrador (que não tem o topo de Cadastros).
+assert.match(ler('tarefas.vue'), /<h1 v-if="!isAdmin" class="text-\[22px\] font-semibold tracking-\[-0\.55px\]">Tarefas<\/h1>/)
 assert.match(ler('configuracoes.vue'), /<PageHeader title="/)
 
 // Configurações: as seções são lista em pé (uma embaixo da outra, em qualquer largura): ficam como
@@ -118,11 +119,15 @@ assert.match(ler('configuracoes.vue'), /<PageHeader title="/)
 // A fileira do RouteTabs nas duas telas (08/12/2026: uma só; a segunda, de Usuários › Permissões ›
 // Tarefas, saiu com as duas telas): o desenho é do próprio RouteTabs (M-241); a página não põe nada
 // em volta (sem fundo, borda, sublinhado nem classe própria) e não usa o `legado`.
-for (const rel of ['tarefas.vue', 'configuracoes.vue']) {
+{
+  const rel = 'configuracoes.vue'
   assert.match(ler(rel), /<div class="space-y-[45]">\s*<RouteTabs :tabs="TABS_CONFIGURACOES" \/>/, rel)
   assert.deepEqual(ler(rel).match(/<RouteTabs\b[^>]*>/g), ['<RouteTabs :tabs="TABS_CONFIGURACOES" />'], rel)
   assert.doesNotMatch(ler(rel), /TABS_USUARIOS/, rel)
 }
+// 09/12/2026: Tarefas foi para Cadastros › Usuários (a fileira de dentro, no topo de Cadastros).
+assert.deepEqual(ler('tarefas.vue').match(/<RouteTabs\b[^>]*>/g), ['<RouteTabs :tabs="TABS_USUARIOS" sub />'])
+assert.match(ler('tarefas.vue'), /<CadastrosTopo v-if="isAdmin"><RouteTabs :tabs="TABS_USUARIOS" sub \/><\/CadastrosTopo>/)
 // As telas de antes não existem mais (os endereços redirecionam: tests/cadastro-usuarios-grupos.cjs).
 for (const rel of ['users/index.vue', 'permissoes.vue']) assert.equal(fs.existsSync(path.resolve(__dirname, '../pages', rel)), false, rel)
 assert.doesNotMatch(ler('../components/ContasAPagarTabela.vue'), /RouteTabs|TABS_CONFIGURACOES/)

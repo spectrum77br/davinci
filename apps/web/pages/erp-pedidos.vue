@@ -8,11 +8,14 @@ const host = useRequestURL().hostname.toLowerCase()
 const portalEstoque = host === 'gestaoestoque.com' || host === 'www.gestaoestoque.com'
 const tabelaComercial = computed(() => auth.user?.erp === true && !portalEstoque)
 const tabelaOperacional = computed(() => auth.user?.erp_pedidos_estoque === true)
+const somenteConsulta = computed(() => !portalEstoque && !tabelaComercial.value && !tabelaOperacional.value &&
+  auth.user?.erp_pedidos === true && auth.user?.permissions?.controle_estoque?.view !== true)
 const temTabela = computed(() => tabelaComercial.value || tabelaOperacional.value)
+const podeOperar = computed(() => auth.user?.role === 'admin' || auth.user?.permissions?.controle_estoque?.view === true)
 const Operacao = defineAsyncComponent(() => import('./controle-estoque.vue'))
 const escopo = computed(() => [
-  auth.user?.id, ...(auth.user?.stock_tags ?? []),
-  auth.user?.permissions?.controle_estoque_pedidos_todas_tags,
+  auth.user?.id, JSON.stringify(auth.user?.stock_tags), JSON.stringify(auth.user?.sales_teams), JSON.stringify(auth.user?.video_trava_tags),
+  auth.user?.erp_pedidos_estoque, JSON.stringify(auth.user?.permissions), JSON.stringify(auth.user?.colunas),
 ].join('|'))
 const podeVerSaldos = computed(() => tabelaComercial.value || (tabelaOperacional.value && Boolean(auth.user?.stock_tags?.length)))
 const abaAtual = computed(() => {
@@ -28,7 +31,7 @@ const abas = computed(() => [
 </script>
 
 <template>
-  <section v-if="auth.user?.status === 'active'" :key="escopo" class="space-y-3">
+  <section v-if="auth.user?.status === 'active' && !somenteConsulta" :key="escopo" class="space-y-3">
     <h1 class="text-xl font-semibold tracking-tight">Pedidos</h1>
     <nav v-if="abas.length > 1" aria-label="Áreas de Pedidos" class="flex flex-wrap gap-2">
       <NuxtLink v-for="aba in abas" :key="aba.chave" :to="aba.destino"
@@ -40,7 +43,7 @@ const abas = computed(() => [
     </nav>
     <PedidosEstoque v-if="abaAtual === 'pedidos' && tabelaOperacional" :usuario-id="auth.user.id" />
     <PedidosEstoqueCatalogo v-else-if="abaAtual === 'estoque'" />
-    <Operacao v-else-if="abaAtual === 'operacao'" :key="route.fullPath" />
+    <Operacao v-else-if="abaAtual === 'operacao' && podeOperar" :key="route.fullPath" />
   </section>
   <div v-else />
 </template>

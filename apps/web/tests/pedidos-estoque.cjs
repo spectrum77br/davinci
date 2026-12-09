@@ -167,6 +167,17 @@ async function run() {
     assert.match(document.querySelector('tbody').textContent, /Impressão pela equipe autorizada/)
     button('Excel').click()
     assert.match(await abrirPlanilha(blob), /Impressão pela equipe autorizada/)
+    // Troca de grupo na mesma sessão. A política do servidor prevalece sobre o layout já salvo.
+    responder = async () => ({ sem_layout: true, colunas: ['quantidade', 'produto'], data: [row] })
+    button('Atualizar').click(); await tick()
+    assert.equal(button('Layout'), undefined)
+    assert.equal(document.querySelector('[data-ordem-th], [data-ordem-item]'), null)
+    assert.deepEqual(headings(), ['Produto', 'Quantidade'])
+    button('Excel').click()
+    const xmlGrupo = await abrirPlanilha(blob)
+    assert.match(xmlGrupo, />Produto<.*>Quantidade</s)
+    assert.match(xmlGrupo, /Produto A/)
+    assert.doesNotMatch(xmlGrupo, /1234|Saldo disponível|valor privado|centro privado/)
     let liberarAntiga
     responder = () => new Promise(resolve => { liberarAntiga = resolve })
     button('Atualizar').click()

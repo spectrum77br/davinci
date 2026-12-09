@@ -12,8 +12,9 @@ DE ONDE VEM CADA CAMPO (o que o Produtos 2 mostra):
   * Centro de custo, Cor, Condição, Produto modelo, Composição, Categoria de venda, Garantia e
     Vendas: produto_regras.lista (a função da lista do Produtos 2), com a linha achada como o ERP
     acha (importacao_estoque.linha_do_codigo).
-  * Descrição: o título limpo da lista e do Excel (estoque_movimentacao.titulo_limpo, com a Cor, a
-    Condição, os dados da China e a regra da mala da M-515).
+  * Descrição: o texto gravado no cadastro, como está (`descricao_do_cadastro`). Até 09/12/2026
+    era o título limpo (estoque_movimentacao.titulo_limpo); desde a M-646/M-647 o Nome do cadastro
+    É a Descrição e as telas do Estoque a mostram sem limpar de novo — a Vendas também.
 "Anúncio ativo" = vínculo vivo (sem morto_desde) e não encerrado nem inativo.
 """
 
@@ -53,7 +54,7 @@ from app.models.pricing_ads import PricingAdsProduto
 from app.models.pricing_conferencia import SITUACAO_CONFERIDA
 from app.services import produto_compras_vendas as pcv
 from app.services import produto_regras as pregras
-from app.services.estoque_movimentacao import titulo_limpo, titulo_norm
+from app.services.estoque_movimentacao import titulo_norm
 from app.services.importacao_estoque import (
     centro_do_produto,
     ler_indice_de_linhas,
@@ -173,6 +174,16 @@ async def _raizes_dos_centros(session: AsyncSession) -> dict[str, str]:
     return {titulo_norm(n): s for n, s in linhas if s}
 
 
+def descricao_do_cadastro(nome: str | None) -> str:
+    """A Descrição da linha da Vendas: o texto gravado no cadastro, como está (só sem espaço
+    sobrando). 09/12/2026: antes passava pelo título limpo, que tira do texto o que a coluna
+    Produto modelo já diz — o dono escreveu "Mala ME1 20" e "Mala ME2 20" para separar as duas
+    (custos diferentes, duas linhas) e a Vendas mostrava "Mala 20" nas duas. Depois da M-646 o
+    cadastro já guarda a Descrição pronta (a limpeza não muda mais nenhum outro produto ativo) e a
+    M-647 fez as telas do Estoque mostrarem o texto gravado; aqui é a mesma coisa."""
+    return " ".join(str(nome or "").split())
+
+
 async def carregar_codigos(
     session: AsyncSession, produtos: Sequence[ProdutoErp]
 ) -> list[ldc.Codigo]:
@@ -241,13 +252,7 @@ async def carregar_codigos(
         else:
             categoria_id = None
         condicoes = list(d.get("condicao_nomes") or [])
-        descricao = titulo_limpo(
-            p.nome,
-            d.get("cor"),
-            condicoes,
-            d.get("china"),
-            {"modelo": d.get("produto_modelo"), "centro": centro, "composto": kit},
-        )
+        descricao = descricao_do_cadastro(p.nome)
         out.append(
             ldc.Codigo(
                 codigo=p.sku,

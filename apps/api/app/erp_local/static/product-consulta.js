@@ -9,6 +9,10 @@
 // visuais são as da lista e as da Movimentação; os atributos (data-cons-…) e o estado são só daqui.
 const CONS_VIEW='consulta',CONS_ERRO='Não foi possível ler os produtos.',CONS_SEM_ACESSO='Você não tem acesso aos produtos do Estoque.',CONS_PAGINA=100;
 const CONS_COLUNAS=[['produto_modelo','Produto modelo',118],['cor','Cor',88],['condicao','Condição',88],['code','Código',104]];
+// 09/12/2026: as colunas que os grupos da pessoa fecham (nivel.js, erpColunasDoGrupo; tabela estoque_produtos: as
+// quatro acima, "estoque" — as tags e o Total — e "fotos"). A Descrição fica sempre; aqui não há Layout.
+const consVe=k=>!erpColunasDoGrupo('estoque_produtos').ocultas.has(k);
+const consColunas=()=>CONS_COLUNAS.filter(([k])=>consVe(k));
 const CONS_FILTROS={estoque:'Estoque',tag:'Tags',categoria:'Categoria'};
 // consRows: null = ainda não leu. consOff: o que foi DESMARCADO em cada filtro.
 let consRows=null,consTags=[],consErro='',consSeq=0,consQuery='',consOffset=0,consMenu='';
@@ -59,19 +63,21 @@ function consFotos(l){
 }
 function consLinha(l,tags){
  const tag=t=>{const r=l.codigos.find(r=>r.tag_envio===t);return r?`<td class="p2-num mov-fina" title="${esc(r.sku)}">${qty(r.disponivel)}</td>`:`<td class="p2-num mov-fina">${MOV_TRACO}</td>`;};
- return `<tr data-cons-row="${esc(l.codigos[0].sku)}"><td class="mov-desc desc-inteira"${l.nome?` title="${esc(l.nome)}"`:''}>${esc(l.descricao||l.nome||MOV_TRACO)}</td>${CONS_COLUNAS.map(([k,,w])=>movCelulaTexto(l[k],`p2-num${movFina({width:w})}`)).join('')}${tags.map(tag).join('')}<td class="p2-num mov-fina mov-total">${qty(l.total)}</td>${consFotos(l)}</tr>`;
+ return `<tr data-cons-row="${esc(l.codigos[0].sku)}"><td class="mov-desc desc-inteira"${l.nome?` title="${esc(l.nome)}"`:''}>${esc(l.descricao||l.nome||MOV_TRACO)}</td>${consColunas().map(([k,,w])=>movCelulaTexto(l[k],`p2-num${movFina({width:w})}`)).join('')}${consVe('estoque')?`${tags.map(tag).join('')}<td class="p2-num mov-fina mov-total">${qty(l.total)}</td>`:''}${consVe('fotos')?consFotos(l):''}</tr>`;
 }
 function consCorpo(linhas){
  if(consErro)return `<p class="lst-erro" role="alert" data-cons-erro>${esc(consErro)}${consErro===CONS_ERRO?' <button type="button" class="lst-link" data-cons-atualizar>Tentar de novo</button>':''}</p>`;
  if(consOffset>=linhas.length)consOffset=0;
- const tags=consTagsVistas(),pagina=linhas.slice(consOffset,consOffset+CONS_PAGINA),n=linhas.length;
+ const estoque=consVe('estoque'),fotos=consVe('fotos'),cols=consColunas();
+ const tags=estoque?consTagsVistas():[],pagina=linhas.slice(consOffset,consOffset+CONS_PAGINA),n=linhas.length;
  // M-658 (08/12/2026): a Descrição inteira, sem "…": os 240px de sempre ou a largura do maior texto de todos
  // os produtos lidos (não só os da busca, dos filtros ou da página); descLargura, product-list.js.
- const min=descLargura('consulta',(consRows||[]).map(r=>r.descricao||r.nome),MOV_DESC_MIN)+CONS_COLUNAS.reduce((s,[,,w])=>s+w,0)+tags.length*MOV_TAG_COL+64+88;
- const col=c=>`<col class="mov-col-${c}">`,th=([k,t,w])=>`<th class="p2-num${movFina({width:w})}" rowspan="2" data-column="${k}">${t}</th>`;
- return `<div class="p2-frame p2-list-frame mov-frame"><table class="p2-grid p2-list mov-grid cons-grid" style="min-width:${min}px"><colgroup>${col('desc')}${CONS_COLUNAS.map(([k])=>col(k)).join('')}${col('tag').repeat(tags.length)}${col('estoque')}<col class="cons-col-fotos"></colgroup>
- <thead><tr><th class="mov-desc" rowspan="2">Descrição</th>${CONS_COLUNAS.map(th).join('')}<th class="p2-num mov-fina" colspan="${tags.length+1}" data-column="estoque">Estoque</th><th class="p2-num" rowspan="2" data-column="fotos">Fotos</th></tr><tr>${[...tags,'Total'].map(t=>`<th class="p2-num mov-fina">${esc(t)}</th>`).join('')}</tr></thead>
- <tbody>${pagina.map(l=>consLinha(l,tags)).join('')||empty(CONS_COLUNAS.length+tags.length+3,consRows?'Nenhum produto corresponde à pesquisa.':'Carregando…')}</tbody></table></div>
+ const min=descLargura('consulta',(consRows||[]).map(r=>r.descricao||r.nome),MOV_DESC_MIN)+cols.reduce((s,[,,w])=>s+w,0)+(estoque?tags.length*MOV_TAG_COL+64:0)+(fotos?88:0);
+ const alto=estoque?' rowspan="2"':''; // sem o Estoque (fechado pelo grupo), o cabeçalho tem um andar só
+ const col=c=>`<col class="mov-col-${c}">`,th=([k,t,w])=>`<th class="p2-num${movFina({width:w})}"${alto} data-column="${k}">${t}</th>`;
+ return `<div class="p2-frame p2-list-frame mov-frame"><table class="p2-grid p2-list mov-grid cons-grid" style="min-width:${min}px"><colgroup>${col('desc')}${cols.map(([k])=>col(k)).join('')}${estoque?col('tag').repeat(tags.length)+col('estoque'):''}${fotos?'<col class="cons-col-fotos">':''}</colgroup>
+ <thead><tr><th class="mov-desc"${alto}>Descrição</th>${cols.map(th).join('')}${estoque?`<th class="p2-num mov-fina" colspan="${tags.length+1}" data-column="estoque">Estoque</th>`:''}${fotos?`<th class="p2-num"${alto} data-column="fotos">Fotos</th>`:''}</tr>${estoque?`<tr>${[...tags,'Total'].map(t=>`<th class="p2-num mov-fina">${esc(t)}</th>`).join('')}</tr>`:''}</thead>
+ <tbody>${pagina.map(l=>consLinha(l,tags)).join('')||empty(cols.length+(estoque?tags.length+1:0)+(fotos?1:0)+1,consRows?'Nenhum produto corresponde à pesquisa.':'Carregando…')}</tbody></table></div>
  <div class="reference-pager p2-pager mov-pager"><span>${Math.min(consOffset+1,n)}–${Math.min(consOffset+CONS_PAGINA,n)} de ${n}</span><div><button type="button" class="action" data-cons-pagina="-1" ${consOffset?'':'disabled'}>Anterior</button><button type="button" class="action" data-cons-pagina="1" ${consOffset+CONS_PAGINA>=n?'disabled':''}>Próxima</button></div></div>`;
 }
 function consRotulo(k){const op=consOpcoes(k),on=op.filter(([v])=>!consOff[k].has(v)).length;return {ligado:on<op.length,texto:on<op.length?`${CONS_FILTROS[k]} (${on})`:CONS_FILTROS[k]};}

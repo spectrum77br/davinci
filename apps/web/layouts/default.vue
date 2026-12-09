@@ -5,8 +5,9 @@ const route = useRoute()
 const auth = useAuthStore()
 // Os iframes guardam dados carregados. Uma troca de usuário ou nível de acesso descarta os quadros.
 const erpSessionKey = computed(() => [
-  auth.user?.id, auth.user?.erp, auth.user?.erp_produtos, auth.user?.erp_movimentacao, auth.user?.erp_pedidos_estoque,
-  ...(auth.user?.stock_tags ?? []),
+  auth.user?.id, auth.user?.status, auth.user?.role, auth.user?.erp, auth.user?.erp_produtos, auth.user?.erp_movimentacao,
+  auth.user?.erp_pedidos, auth.user?.erp_pedidos_estoque, JSON.stringify(auth.user?.permissions), JSON.stringify(auth.user?.colunas),
+  JSON.stringify(auth.user?.stock_tags), JSON.stringify(auth.user?.sales_teams), JSON.stringify(auth.user?.video_trava_tags),
 ].join('|'))
 // A página em "tela cheia" (useTelaCheia): sem menu, sem barra do topo, sem respiro.
 const telaCheia = useTelaCheia()

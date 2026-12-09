@@ -28,17 +28,21 @@ export default defineNuxtRouteMiddleware(async (to) => {
   const hasOtherGrant = Object.entries(perms).some(
     ([key, val]) =>
       // estoque_produtos (05/12/2026) é só mais uma aba do Estoque: não vira supervisor.
-      key !== 'controle_estoque' && key !== 'estoque_produtos'
+      // erp_pedidos (09/12/2026), o Pedidos de consulta do pessoal de estoque, também não.
+      key !== 'controle_estoque' && key !== 'estoque_produtos' && key !== 'erp_pedidos'
       && Boolean(val?.view || val?.edit || val?.delete),
   )
   const temControle = perms.controle_estoque?.view === true
   const temEstoque = auth.user?.erp_movimentacao === true || auth.user?.erp_produtos === true
-  const temPedidos = auth.user?.status === 'active' && (auth.user.role === 'admin' || temControle)
-  if (temPedidos && to.path === '/controle-estoque') {
+  const temOperacao = auth.user?.status === 'active' && (auth.user.role === 'admin' || temControle)
+  const host = typeof useRequestURL === 'function' ? useRequestURL().hostname : ''
+  const portalEstoque = /^(?:www\.)?gestaoestoque\.com$/i.test(host)
+  const temPedidos = temOperacao || (!portalEstoque && auth.user?.erp_pedidos === true)
+  if (temOperacao && to.path === '/controle-estoque') {
     const subaba = to.query?.aba === 'pedidos' || to.query?.aba === 'envios' ? to.query.aba : 'estoque'
     return navigateTo({ path: '/erp-pedidos', query: { ...to.query, aba: 'operacao', subaba } }, { replace: true })
   }
-  const telaDoOperador = temPedidos ? '/erp-pedidos' : temEstoque ? '/erp-produtos' : '/403'
+  const telaDoOperador = temOperacao ? '/erp-pedidos' : temEstoque ? '/erp-produtos' : temPedidos ? '/erp-pedidos' : '/403'
   if (
     auth.isAuthenticated
     && auth.user?.status === 'active'
@@ -46,10 +50,10 @@ export default defineNuxtRouteMiddleware(async (to) => {
     && (auth.user.stock_tags?.length ?? 0) > 0
     && !hasOtherGrant
     && to.path !== '/controle-estoque'
-    && !(temPedidos && to.path === '/erp-pedidos')
     && !(temControle && to.path === '/nf-cadastros')
     // M-258: quem tem a aba Movimentação (erp_movimentacao) ou a Produtos (erp_produtos) também abre o Estoque.
     && !(temEstoque && to.path === '/erp-produtos')
+    && !(temPedidos && to.path === '/erp-pedidos')
     && !(!temControle && to.path === '/403')
     && !to.path.startsWith('/login')
   ) {

@@ -15,6 +15,12 @@
 // O servidor confere tudo de novo (o Caddy, o /api/estoque/*): isto só evita chamar o que não é da pessoa.
 // 07/12/2026 (M-634): e a da aba Conferência (GET /api/estoque/conferencia, a mesma permissão e a mesma cerca por tag).
 const ERP_ROTAS_MOVIMENTACAO=['/api/auth/me','/api/estoque/consulta','/api/estoque/movimentacao','/api/estoque/movimentacao/entradas','/api/estoque/movimentacao/saidas','/api/estoque/check','/api/estoque/conferencia'];
+// 09/12/2026 (Marco, os grupos de Cadastros › Usuários grupos: "pedidos também poderá ver"): o Pedidos só para
+// consultar (o /me traz erp_pedidos: true; a permissão erp_pedidos de quem não é administrador, pedidos2.js:
+// pvConsulta). A lista vem do DaVinci, já dentro da cerca da pessoa (POST /api/pedidos-consulta/lista), com a
+// etiqueta, o corte e os vídeos dos pedidos da página (POST /api/pedidos-venda/expedicao) e o PDF das etiquetas
+// marcadas (POST /api/estoque/pedidos/etiquetas, de quem tem o Controle de Estoque "ver"). Só para quem o tem.
+const ERP_ROTAS_PEDIDOS=['/api/pedidos-consulta/lista','/api/pedidos-venda/expedicao','/api/estoque/pedidos/etiquetas'];
 const erpAtrasDoPortao=()=>document.body?.dataset?.erpPortao==='1';
 // null = ainda lendo o /me; 'completo' | 'movimentacao' | 'nenhum'.
 let erpNivel=erpAtrasDoPortao()?null:'completo';
@@ -30,7 +36,7 @@ const erpBarrados=[];
  document.body.classList.add('erp-nivel-lendo');
  const real=window.fetch.bind(window);
  const caminho=url=>{try{return new URL(String(url?.url??url),location.href).pathname;}catch(_){return '';}};
- const pode=(nivel,c)=>nivel==='completo'||nivel==='movimentacao'&&ERP_ROTAS_MOVIMENTACAO.includes(c);
+ const pode=(nivel,c)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c));
  const barrar=c=>{erpBarrados.push(c);return Promise.reject(new TypeError('Fora do acesso desta tela.'));};
  window.fetch=function(url,options){
   const c=caminho(url);
@@ -57,5 +63,24 @@ const erpTagTexto=t=>ERP_TAGS_SUFIXO.includes(t)?`.${t}`:ERP_TAGS_PREFIXO.includ
 function erpPessoaDe(me){
  const validas=[...ERP_TAGS_SUFIXO,...ERP_TAGS_PREFIXO,...ERP_TAGS_NOME];
  const tags=[...new Set((Array.isArray(me?.stock_tags)?me.stock_tags:[]).filter(t=>typeof t==='string').map(t=>t.trim().toLowerCase()).filter(t=>validas.includes(t)))];
- return {editar:me?.permissions?.controle_estoque?.edit===true,tags,produtos:me?.erp_produtos===true,movimentacao:me?.erp_movimentacao===true};
+ return {editar:me?.permissions?.controle_estoque?.edit===true,tags,produtos:me?.erp_produtos===true,movimentacao:me?.erp_movimentacao===true,
+  // 09/12/2026: o Pedidos de consulta; `imprime` = Controle de Estoque "ver" (as rotas da etiqueta são as de lá).
+  pedidos:me?.erp_pedidos===true,imprime:me?.permissions?.controle_estoque?.view===true,
+  colunas:me?.colunas&&typeof me.colunas==='object'?me.colunas:{}};
+}
+// 09/12/2026 (Marco: "ele não terá essa ideia de Layout: poderá ver o que for permitido para o grupo dele"): as
+// colunas que os grupos da pessoa fecham numa tabela (Cadastros › Usuários grupos › Editar; as tabelas e as chaves
+// são as de apps/api/app/services/acesso_colunas.py; o /me traz o resultado em `colunas`). Só para quem não é
+// administrador (o completo vê tudo, sempre com Layout). {ocultas: Set das chaves fechadas, semLayout: sem o botão
+// Layout nesta tabela — valem as liberadas, na ordem de fábrica}.
+const ERP_SEM_COLUNAS_FECHADAS={ocultas:new Set(),semLayout:false};
+let erpColunasLidas=null,erpColunasDe=null;
+function erpColunasDoGrupo(tabela){
+ if(erpNivel!=='movimentacao'||!erpPessoa)return ERP_SEM_COLUNAS_FECHADAS;
+ if(erpColunasDe!==erpPessoa){erpColunasDe=erpPessoa;erpColunasLidas=new Map();}
+ if(!erpColunasLidas.has(tabela)){
+  const r=erpPessoa.colunas?.[tabela];
+  erpColunasLidas.set(tabela,{ocultas:new Set(Array.isArray(r?.ocultas)?r.ocultas.map(String):[]),semLayout:r?.sem_layout===true});
+ }
+ return erpColunasLidas.get(tabela);
 }

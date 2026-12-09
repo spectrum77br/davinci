@@ -12,6 +12,8 @@ export type AuthUser = {
   // Tags que delimitam os produtos e as operações de estoque do usuário.
   // Slugs: ci|pi|ra|sa|sp|us|cd|fake|mala|eletro|insumos.
   stock_tags?: string[] | null
+  sales_teams?: number[] | null
+  video_trava_tags?: string[] | null
   // Sistema › Histórico (25/09/2026): só vem (true) para quem o Eduardo
   // liberou. Para os outros, inclusive admin, a chave nem existe.
   historico?: boolean
@@ -42,6 +44,13 @@ export type AuthUser = {
   erp_produtos?: boolean
   // Pedidos de expedição: projeção por equipe, sem acesso ao ERP completo.
   erp_pedidos_estoque?: boolean
+  // 09/12/2026: Operação › Pedidos só para consultar (permissão erp_pedidos, pelos grupos): os pedidos
+  // das tags de estoque e das lojas da equipe da pessoa. Nunca junto com `erp`.
+  erp_pedidos?: boolean
+  // 09/12/2026: as colunas das tabelas que os grupos da pessoa fecham (Cadastros › Usuários
+  // grupos): por tabela, as desligadas e se o Layout saiu. Vem sempre; vazio para administrador
+  // e para quem não tem nada fechado. Quem lê: lib/acessoGrupos (colunasDaPessoa) e a tela da tabela.
+  colunas?: Record<string, { ocultas: string[]; sem_layout: boolean }>
 }
 
 export const useAuthStore = defineStore('auth', {
