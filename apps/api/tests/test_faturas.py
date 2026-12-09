@@ -16,6 +16,7 @@ import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.security import senha_extra
 from app.models import User, UserRole, UserStatus
 
 
@@ -56,6 +57,7 @@ async def test_crud_lifecycle(
     auth_as: Callable[[User | None], None],
 ):
     auth_as(admin)
+    client.headers["X-Valuation-Token"] = senha_extra.fazer_token("valuation")[0]
     venc = (date.today() + timedelta(days=30)).isoformat()
 
     # Cria.
@@ -99,6 +101,7 @@ async def test_detalhes_round_trip(
     """`detalhes` é coluna separada do provedor (servico). Persiste no create,
     volta na lista e no patch; string vazia vira NULL."""
     auth_as(admin)
+    client.headers["X-Valuation-Token"] = senha_extra.fazer_token("valuation")[0]
     venc = (date.today() + timedelta(days=30)).isoformat()
 
     r = await client.post(
@@ -138,6 +141,7 @@ async def test_vencendo_count(
     """Conta só as que vencem até amanhã (hoje+1). Uma daqui a 10 dias fica
     de fora."""
     auth_as(admin)
+    client.headers["X-Valuation-Token"] = senha_extra.fazer_token("valuation")[0]
     for dias in (-2, 0, 1, 10):  # vencida, hoje, amanhã (contam), 10d (não)
         r = await client.post(
             "/api/faturas",
@@ -176,8 +180,28 @@ async def test_patch_not_found(
     auth_as: Callable[[User | None], None],
 ):
     auth_as(admin)
+    client.headers["X-Valuation-Token"] = senha_extra.fazer_token("valuation")[0]
     r = await client.patch(
         f"/api/faturas/{uuid.uuid4()}", json={"servico": "z"}
     )
     assert r.status_code == 404
     assert r.json()["detail"]["code"] == "fatura_not_found"
+
+
+@pytest.mark.asyncio
+async def test_contas_protegidas_ate_para_admin(client, admin, auth_as):
+    auth_as(admin)
+    uid = uuid.uuid4()
+    for method, url in [
+        ("GET", "/api/faturas"),
+        ("POST", "/api/faturas"),
+        ("PATCH", f"/api/faturas/{uid}"),
+        ("DELETE", f"/api/faturas/{uid}"),
+        ("POST", "/api/faturas/excluir-varios"),
+    ]:
+        r = await client.request(method, url, json={})
+        assert r.status_code == 401, (method, url, r.text)
+        assert r.json()["detail"]["code"] == "valuation_locked"
+    r = await client.get("/api/faturas", headers={"X-Valuation-Token": senha_extra.fazer_token("empresas")[0]})
+    assert r.status_code == 401
+    assert (await client.get("/api/faturas/vencendo-count")).json() == {"count": 0}

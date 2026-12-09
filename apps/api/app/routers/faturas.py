@@ -22,6 +22,7 @@ from app.db import get_session
 from app.deps.auth import require_admin
 from app.models import Fatura, User
 from app.schemas.faturas import FaturaCreate, FaturaOut, FaturaPatch
+from app.security.senha_extra import require_valuation_unlock
 from app.services.excluir_varios import LoteIn, responder_lote
 
 logger = structlog.get_logger()
@@ -65,6 +66,7 @@ async def vencendo_count(
 async def list_faturas(
     session: Annotated[AsyncSession, Depends(get_session)],
     _admin: Annotated[User, Depends(require_admin)],
+    _liberado: Annotated[None, Depends(require_valuation_unlock)],
 ) -> list[FaturaOut]:
     # Mais perto do vencimento primeiro.
     stmt = select(Fatura).order_by(asc(Fatura.data_vencimento), asc(Fatura.servico))
@@ -77,6 +79,7 @@ async def create_fatura(
     body: FaturaCreate,
     session: Annotated[AsyncSession, Depends(get_session)],
     admin: Annotated[User, Depends(require_admin)],
+    _liberado: Annotated[None, Depends(require_valuation_unlock)],
 ) -> FaturaOut:
     f = Fatura(
         servico=body.servico.strip(),
@@ -99,6 +102,7 @@ async def patch_fatura(
     body: FaturaPatch,
     session: Annotated[AsyncSession, Depends(get_session)],
     _admin: Annotated[User, Depends(require_admin)],
+    _liberado: Annotated[None, Depends(require_valuation_unlock)],
 ) -> FaturaOut:
     f = (
         await session.execute(select(Fatura).where(Fatura.id == fatura_id))
@@ -128,6 +132,7 @@ async def delete_fatura(
     fatura_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
     _admin: Annotated[User, Depends(require_admin)],
+    _liberado: Annotated[None, Depends(require_valuation_unlock)],
 ) -> None:
     f = (
         await session.execute(select(Fatura).where(Fatura.id == fatura_id))
@@ -206,6 +211,7 @@ async def excluir_varias_faturas(
     body: LoteIn,
     session: Annotated[AsyncSession, Depends(get_session)],
     _admin: Annotated[User, Depends(require_admin)],
+    _liberado: Annotated[None, Depends(require_valuation_unlock)],
 ) -> dict:
     """Excluir as faturas marcadas (até 1.000), cada uma pelo "remover" de hoje."""
 

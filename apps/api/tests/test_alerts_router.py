@@ -261,3 +261,25 @@ async def test_last_daily_sync_empty_when_no_job(
 async def test_alerts_require_auth(client: AsyncClient) -> None:
     r = await client.get("/api/alerts")
     assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_vencimento_antigo_nao_expoe_servico_antes_da_senha(client, auth_as, db, make_user):
+    admin = await make_user(role=UserRole.ADMIN)
+    antigo = Alert(
+        escopo="adm", type=AlertType.GENERIC, severity=AlertSeverity.WARNING,
+        title="Fatura vence hoje: fornecedor-exemplo", message="fornecedor-exemplo (plano-exemplo)",
+        payload={"servico": "fornecedor-exemplo"}, dedupe_key=f"fatura_venc:{uuid.uuid4()}:2030-12-31",
+    )
+    db.add(antigo)
+    await db.commit()
+    auth_as(admin)
+    lista = await client.get("/api/alerts", params={"q": "conta a pagar"})
+    assert lista.status_code == 200
+    item, = lista.json()["items"]
+    assert item["id"] == str(antigo.id)
+    assert item["payload"] == {}
+    assert "fornecedor-exemplo" not in lista.text
+    assert "plano-exemplo" not in lista.text
+    filtrada = await client.get("/api/alerts", params={"q": "fornecedor-exemplo"})
+    assert filtrada.json()["encontrados"] == 0

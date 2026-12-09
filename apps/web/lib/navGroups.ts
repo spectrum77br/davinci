@@ -26,7 +26,7 @@ export type RouteTab = {
    *  (destinoDoGrupo). No máximo uma por grupo. */
   entrada?: boolean
   /** Bolinha vermelha da aba (as pendências que o menu lateral já conta). */
-  ponto?: 'tarefas' | 'faturas'
+  ponto?: 'tarefas'
 }
 
 type UserLike = {
@@ -77,17 +77,10 @@ export function tabPontos(t: RouteTab): NonNullable<RouteTab['ponto']>[] {
   return [...(t.ponto ? [t.ponto] : []), ...(t.abas ?? []).flatMap(tabPontos)]
 }
 
-// ── Configurações (17/11/2026, Novos procedimentos 10): Usuários e Faturas
-// saíram do menu e viraram abas de Configurações. Desde 08/12/2026 Usuários e
-// Permissões saíram daqui: são Cadastros › Usuários e Cadastros › Usuários grupos
-// (TABS_CADASTROS_GRUPO), e Tarefas, que morava dentro de Usuários, é aba direta.
-// A aba Tarefas é `adminOnly` só na BARRA: a tela é de todos, e quem não é admin
-// continua com o item "Tarefas" próprio no menu (sem a barra). Faturas é o painel
-// das faturas a pagar, não o Faturamento das vendas.
+// Configurações reúne a configuração geral e a aba de tarefas do administrador.
 export const TABS_CONFIGURACOES: RouteTab[] = [
   { to: '/configuracoes', label: 'Configurações', resource: 'configuracoes' },
   { to: '/tarefas', label: 'Tarefas', adminOnly: true, ponto: 'tarefas' },
-  { to: '/faturas', label: 'Faturas', adminOnly: true, ponto: 'faturas' },
 ]
 
 // ── Integrações (17/11/2026, Novos procedimentos 9): era o item Integrações

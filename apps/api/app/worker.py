@@ -50,6 +50,7 @@ from app.services import (
     threema_registro,
 )
 from app.services.advisory_lock import release_stale_sync_locks, try_user_sync_lock
+from app.services.alertas_cerca import MENSAGEM_VENCIMENTO, PREFIXO_VENCIMENTO, TITULO_VENCIMENTO
 from app.services.alerts import emit_alert
 from app.services.audit.runner import run_audit
 from app.services.auto_link import run_auto_link
@@ -5805,22 +5806,16 @@ async def faturas_vencimento_scan(ctx: dict) -> None:
         emitted = 0
         for f in faturas:
             venc = f.data_vencimento
-            quando = "vence amanhã" if venc == tomorrow else "vence hoje"
-            plano = f" ({f.plano})" if f.plano else ""
             # M-19 (23/11/2026): UM alerta ADM por fatura, que todo
             # administrador vê (antes, uma cópia por administrador).
             a = await emit_alert(
                 s,
                 type=AlertType.GENERIC,
                 severity=AlertSeverity.WARNING,
-                title=f"Fatura {quando}: {f.servico}",
-                message=f"{f.servico}{plano} {quando} ({venc.isoformat()}).",
-                payload={
-                    "fatura_id": str(f.id),
-                    "servico": f.servico,
-                    "data_vencimento": venc.isoformat(),
-                },
-                dedupe_key=f"fatura_venc:{f.id}:{venc.isoformat()}",
+                title=TITULO_VENCIMENTO,
+                message=MENSAGEM_VENCIMENTO,
+                payload={},
+                dedupe_key=f"{PREFIXO_VENCIMENTO}{f.id}:{venc.isoformat()}",
                 escopo=ESCOPO_ADM,
             )
             if a is not None:

@@ -69,9 +69,7 @@ const enableMarketing = computed(() => Boolean(runtimeConfig.public.enableMarket
 const { api } = useApi()
 // useState: a barra de abas (RouteTabs) mostra a mesma bolinha na aba.
 const pendingTarefasCount = useState<number>('davinci.pendentes.tarefas', () => 0)
-// Red dot on "Faturas" (admin only) when there are faturas vencidas/vencendo
-// (data_vencimento <= hoje+1). Polls /api/faturas/vencendo-count. Desde
-// 17/11/2026 Faturas é aba de Configurações: a bolinha fica em Configurações.
+// Contas a pagar mostra ao administrador o alerta de vencimento das faturas.
 const pendingFaturasCount = useState<number>('davinci.pendentes.faturas', () => 0)
 
 async function fetchPendingTarefas() {
@@ -254,6 +252,8 @@ const sections = computed<Section[]>(() => [
     items: [
       { to: '/financeiro/valuation', label: 'Valuation', icon: Landmark, adminOnly: true },
       { to: '/financeiro/consorcio', label: 'Consórcio', icon: Coins, resource: 'financeiro_consorcio' },
+      { to: '/financeiro/contas-a-pagar', label: 'Contas a pagar', icon: ReceiptText, adminOnly: true },
+      { to: '/financeiro/contas-a-receber', label: 'Contas a receber', icon: DollarSign, adminOnly: true },
     ],
   },
   {
@@ -392,14 +392,14 @@ const visibleSections = computed(() => {
 })
 
 // Bolinha vermelha do item: tarefas pendentes (item Tarefas ou o grupo que a
-// contém) e faturas vencendo (o grupo com a aba Faturas, só admin busca).
+// contém) e vencimentos em Contas a pagar.
 function pontoDe(it: Item): string | null {
   const rotas = it.match ?? [it.to]
   const partes: string[] = []
   const t = pendingTarefasCount.value
   const f = pendingFaturasCount.value
   if (rotas.includes('/tarefas') && t > 0) partes.push(`${t} tarefa${t === 1 ? '' : 's'} pendente${t === 1 ? '' : 's'}`)
-  if (rotas.includes('/faturas') && f > 0) partes.push(`${f} fatura${f === 1 ? '' : 's'} vencendo`)
+  if (rotas.includes('/financeiro/contas-a-pagar') && f > 0) partes.push(`${f} fatura${f === 1 ? '' : 's'} vencendo`)
   return partes.length ? partes.join(' · ') : null
 }
 

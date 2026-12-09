@@ -20,7 +20,7 @@ import aiofiles
 import fitz
 import httpx
 import structlog
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy import ColumnElement, desc, select, text
 from sqlalchemy.exc import IntegrityError
@@ -75,6 +75,7 @@ from app.schemas.financeiro import (
     ValuationUnlockOut,
 )
 from app.security import senha_extra
+from app.security.senha_extra import require_valuation_unlock
 from app.services import bancos
 from app.services.bling_situacoes import SITUACOES_ENVIADO_ETIQUETA_STR
 from app.services.certificacao_produto import (
@@ -1567,18 +1568,6 @@ def _agg_to_secoes(
 def _make_valuation_token() -> tuple[str, int]:
     """Devolve (token, expires_in_seconds). Formato `<ts>.<sig_hex>`."""
     return senha_extra.fazer_token("valuation")
-
-
-def _valid_valuation_token(token: str | None) -> bool:
-    return senha_extra.token_valido(token, "valuation")
-
-
-def require_valuation_unlock(
-    x_valuation_token: Annotated[str | None, Header(alias="X-Valuation-Token")] = None,
-) -> None:
-    """Trava em cima do require_permission: exige header com token válido."""
-    if not _valid_valuation_token(x_valuation_token):
-        raise HTTPException(401, detail={"code": "valuation_locked"})
 
 
 @router.get("/valuation", response_model=ValuationReportOut)
