@@ -90,10 +90,12 @@ O script:
    - ela escuta só dentro do celular;
    - ela para;
    - o celular reinicia e o controle volta sozinho, com a tela desligada;
-8. mostra a **chave pública** e copia a **senha da tela**, para colar no DaVinci;
-9. pergunta se ficou verde. Se ficou, **desliga a depuração USB** e as opções do desenvolvedor.
+8. mostra a **chave pública** e copia a **senha da tela**, para colar no DaVinci: Celulares › no cartão do celular, **Editar** › "Chave do celular" e "Senha da tela" › **segundo código** (a mesma senha extra do Abrir) › Salvar;
+9. pergunta se ficou verde. Se ficou:
+   - **apaga do Mac** a chave privada do túnel, a senha da tela e a chave de acesso (ficam só no celular e, a senha, no DaVinci). Antes, confira que o cartão não diz "Falta a senha da tela". Para guardar, digite `guardar`;
+   - **desliga a depuração USB** e as opções do desenvolvedor.
 
-Para rodar de novo (atualizar apps ou scripts), religue a depuração USB e rode o mesmo comando. O que já está certo fica igual. A chave e a senha continuam as mesmas.
+Para rodar de novo (atualizar apps ou scripts), religue a depuração USB e rode o mesmo comando. O que já está certo fica igual. Como a chave e a senha foram apagadas do Mac, o script cria **novas**: cole as duas de novo no DaVinci (Editar, com o segundo código). Com `--pular-termux` ele para, porque a chave nova precisa ir para o celular.
 
 ### No celular, depois do script
 
@@ -150,17 +152,19 @@ Ela só atende o telefone, aperta o botão de ligar se a tela estiver apagada e 
 
 1. **No DaVinci:** Celulares › desativar o celular. A chave sai do servidor e ele não conecta mais.
    - A conexão que já estava aberta cai em até ~5 s (a vigia do túnel derruba).
-2. **No Mac:** apagar a pasta do celular, que tem a chave privada e a senha da tela.
+2. **No Mac:** apagar a pasta do celular (depois do verde ela só tem a chave pública e o `info.txt`; se alguém digitou `guardar`, tem também a chave privada e a senha da tela).
    ```
    rm -rf ~/.davinci-celulares/celular-7
    ```
 3. **Se o celular voltar:** zerar e preparar do zero.
 
-**Só trocar a chave** (suspeita de vazamento):
+**Só trocar a chave** (suspeita de vazamento, ou a tela Celulares mostra "Chave usada em dois lugares"):
 ```
 preparar_celular.sh --id 7 --nova-chave --pular-apks
 ```
-Depois, cole a nova chave no DaVinci. Com `--nova-senha`, troca também a senha da tela.
+Depois, cole a nova chave no DaVinci (Editar, com o segundo código). Com `--nova-senha`, troca também a senha da tela.
+
+**"Chave usada em dois lugares"** na tela Celulares: a vigia do túnel viu a chave deste celular em duas conexões ao mesmo tempo, ou tentando entrar de outro lugar enquanto ele estava conectado. O Abrir fica bloqueado, porque a tela que abriria pode ser de outra máquina (alguém que copiou a chave do Termux). O certo é preparar de novo com `--nova-chave`. Se for um engano conhecido (ex.: preparou o mesmo número em dois aparelhos), Editar › "Já conferi: liberar o Abrir" › segundo código.
 
 ## Não ficou verde
 
@@ -183,7 +187,7 @@ Depois, cole a nova chave no DaVinci. Com `--nova-senha`, troca também a senha 
 
 | Onde | O quê |
 |---|---|
-| Mac `~/.davinci-celulares/celular-N/` | `id_ed25519` (+`.pub`), `senha_vnc`, `chave_acesso`, `info.txt`. Pasta 700, arquivos 600. |
+| Mac `~/.davinci-celulares/celular-N/` | Durante o preparo: `id_ed25519` (+`.pub`), `senha_vnc`, `chave_acesso`, `info.txt`. Depois do verde: só `id_ed25519.pub` e `info.txt`. Pasta 700, arquivos 600. |
 | Celular, Termux `~/.davinci/` | `celular.conf`, `segredos`, `id_ed25519`, `known_hosts` (servidor fixo como `davinci-tunel`), `comum.sh`, `controle.sh`, `supervisor.sh`, `log/`, `run/` |
 | Celular, `~/.termux/boot/10-davinci-celular` | Pega o wake lock e sobe o supervisor no boot |
 | Celular, `Android/data/net.christianbeier.droidvnc_ng/files/defaults.json` | `interfaceName=lo`, porta 5900, senha, chave de acesso, `startOnBoot=false`, sem transferência de arquivo. Só o app e o adb leem. |

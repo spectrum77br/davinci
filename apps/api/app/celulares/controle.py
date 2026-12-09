@@ -11,7 +11,7 @@ Protocolo do controle (o script do celular segue este contrato):
 - o celular responde UMA linha e fecha:
     "ok ligado"     → a tela está sendo servida em 127.0.0.1:5900;
     "ok desligado"  → nada escuta em 127.0.0.1:5900 (captura parada);
-    "erro <motivo>" → não conseguiu (ex.: "erro sem_tela": pediu o start e a
+    "erro <motivo>" → não conseguiu (ex.: "erro nao_ligou": pediu o start e a
                       porta 5900 não abriu a tempo).
 - "start" e "stop" são idempotentes ("start" com a tela já ligada = "ok ligado").
 
@@ -39,7 +39,9 @@ PORTA_CTL_BASE = 16900
 ID_MAX = 999
 
 CONECTAR_S = 4.0
-ESPERA_S = {"start": 25.0, "stop": 10.0, "status": 3.0}
+# O celular leva até ~21 s no start e ~9 s no stop (infra/celulares-prontidao/celular/termux/
+# comum.sh) mais a ida e volta Alemanha↔Brasil: folga de ~9 s e ~6 s. O front espera 45 s e 25 s.
+ESPERA_S = {"start": 30.0, "stop": 15.0, "status": 3.0}
 LINHA_MAX = 200
 # A lista é recarregada pela tela a cada poucos segundos: a resposta do "status"
 # vale este tempo (não martela os celulares nem o túnel).

@@ -1,8 +1,10 @@
 """Admin › Celulares (09/12/2026): a tela do celular de prontidão.
 
 O que estes testes seguram (plano do dono em relatorios/celulares_prontidao/plano.md):
-- só o dono e os admins de CELULARES_USUARIOS entram (todo admin NÃO);
-- "Abrir" pede o segundo código (a senha extra), conta os erros e freia;
+- só o dono e os admins de CELULARES_USUARIOS (pelo id) entram (todo admin
+  NÃO); trocar e-mail não dá a ninguém o lugar do dono nem o do admin da lista;
+- "Abrir" pede o segundo código (a senha extra), conta os erros e freia; gravar
+  chave/senha da tela, reativar e liberar o aviso também pedem;
 - o ticket é de uso único, vence em 60 s e só vale para a pessoa e o celular;
 - uma sessão por celular; a mesma pessoa abrindo de novo substitui a velha;
 - a ponte passa os bytes nos dois sentidos (servidor RFB de mentira);
@@ -10,7 +12,10 @@ O que estes testes seguram (plano do dono em relatorios/celulares_prontidao/plan
 - tempo máximo, sem uso, celular caindo e desativação fecham a sessão;
 - o authorized_keys: só "restrict,port-forwarding" + as DUAS portas do celular,
   desativado sai, chave com opções/quebra de linha é recusada;
-- o Histórico: abrir, falhas, encerrar e o fim da sessão, com quem e qual celular.
+- o Histórico: abrir, falhas, encerrar e o fim da sessão, com quem e qual celular;
+- a vigia do túnel (vigia.sh) com /proc, log e relógio de mentira: derruba a
+  conexão sem túnel, avisa a mesma chave em dois lugares e a disputa, e o aviso
+  bloqueia o Abrir até alguém liberar.
 
 Nada de banco ou Redis de verdade: o Redis é de mentira (com relógio), e o
 controle e a tela do celular são servidores TCP de mentira em 127.0.0.1.
@@ -26,8 +31,11 @@ import logging
 import os
 import socket
 import struct
+import subprocess
 import threading
 import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -221,7 +229,6 @@ def amb(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(senha_extra, "get_settings", lambda: cfg)
     s = get_settings()
-    monkeypatch.setattr(s, "celulares_usuarios", "Confianca@davinci-test.com")
     monkeypatch.setattr(s, "celulares_chaves_dir", str(tmp_path / "chaves"))
     monkeypatch.setattr(s, "celulares_publico_dir", str(tmp_path / "publico"))
     ctl = Servidor(_tratar_controle)
@@ -243,8 +250,8 @@ def amb(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-async def gente(make_user):
-    return SimpleNamespace(
+async def gente(make_user, monkeypatch):
+    g = SimpleNamespace(
         dono=await make_user(email="owner@davinci-test.com", role=UserRole.ADMIN),
         confianca=await make_user(email="confianca@davinci-test.com", role=UserRole.ADMIN),
         admin=await make_user(role=UserRole.ADMIN),
@@ -252,6 +259,9 @@ async def gente(make_user):
             role=UserRole.USER, permissions={"celulares": {"view": True, "edit": True}}
         ),
     )
+    # A lista leva o ID (o e-mail se troca na tela de Usuários).
+    monkeypatch.setattr(get_settings(), "celulares_usuarios", f" {str(g.confianca.id).upper()} ")
+    return g
 
 
 def _tc(user=None) -> TestClient:
@@ -266,6 +276,9 @@ def _cadastrar(tc: TestClient, nome="Atlas 1", semente=7, **extra) -> dict:
     corpo = {"nome": nome, "titular": "Maria", "senha_vnc": "Ab3dE5gH", **extra}
     if semente is not None:
         corpo.setdefault("chave_publica", _chave_pub(semente))
+    if corpo.get("senha_vnc") is None:
+        corpo.pop("senha_vnc")
+    corpo.setdefault("password", SENHA)
     r = tc.post("/api/celulares", json=corpo)
     assert r.status_code == 201, r.text
     return r.json()
@@ -336,12 +349,16 @@ def test_regra_de_acesso(monkeypatch):
         id="2", open_id="email:o@y", email="o@y", role=UserRole.ADMIN, status=UserStatus.ACTIVE
     )
     assert acesso.liberado(dono) and not acesso.liberado(outro)  # lista vazia = só o dono
+    # E-mail na lista NÃO vale (se troca na tela de Usuários); só o id.
     monkeypatch.setattr(s, "celulares_usuarios", " O@Y , 3 ")
-    assert acesso.liberado(outro)
+    assert not acesso.liberado(outro)
+    uid = "3f1c0a5e-7d22-4f7b-9a63-0c1d2e3f4a5b"
     pelo_id = SimpleNamespace(
-        id="3", open_id="email:z@y", email="z@y", role=UserRole.ADMIN, status=UserStatus.ACTIVE
+        id=uid, open_id="email:z@y", email="z@y", role=UserRole.ADMIN, status=UserStatus.ACTIVE
     )
-    assert acesso.liberado(pelo_id)
+    assert not acesso.liberado(pelo_id)
+    monkeypatch.setattr(s, "celulares_usuarios", f"o@y, {uid.upper()}")
+    assert acesso.liberado(pelo_id) and not acesso.liberado(outro)
     comum = SimpleNamespace(**{**vars(outro), "role": UserRole.USER})
     suspenso = SimpleNamespace(**{**vars(outro), "status": UserStatus.SUSPENDED})
     dono_suspenso = SimpleNamespace(**{**vars(dono), "status": UserStatus.SUSPENDED})
@@ -442,7 +459,13 @@ async def test_cadastro_edicao_e_desativacao_reescrevem_o_arquivo(amb, gente, db
     assert a["porta_vnc"] == 15900 + a["id"] and a["porta_ctl"] == 16900 + a["id"]
 
     r = tc.patch(f"/api/celulares/{b['id']}", json={"chave_publica": _chave_pub(8)})
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "codigo_obrigatorio"
+    assert len(linhas()) == 1  # sem o segundo código, nada muda
+    r = tc.patch(
+        f"/api/celulares/{b['id']}", json={"chave_publica": _chave_pub(8), "password": SENHA}
+    )
     assert r.status_code == 200 and r.json()["tem_chave"] is True
+    assert r.json()["chaves_gravadas"] is True
     assert len(linhas()) == 2
     r = tc.patch(f"/api/celulares/{a['id']}", json={"ativo": False})
     assert r.status_code == 200 and r.json()["estado"] == "inativo"
@@ -451,7 +474,9 @@ async def test_cadastro_edicao_e_desativacao_reescrevem_o_arquivo(amb, gente, db
     assert r.status_code == 200 and r.json()["tem_chave"] is False
     assert linhas() == []
     r = tc.patch(f"/api/celulares/{a['id']}", json={"ativo": True})
-    assert len(linhas()) == 1
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "codigo_obrigatorio"
+    r = tc.patch(f"/api/celulares/{a['id']}", json={"ativo": True, "password": SENHA})
+    assert r.status_code == 200 and len(linhas()) == 1
 
     # Recusas: chave com opção/injeção, chave repetida, nome repetido, senha da tela.
     r = tc.post(
@@ -468,24 +493,47 @@ async def test_cadastro_edicao_e_desativacao_reescrevem_o_arquivo(amb, gente, db
         "/api/celulares",
         json={"nome": "X", "titular": "Y", "chave_publica": _chave_pub(7, "outro-comentario")},
     )
+    # O código vem antes: sem ele, nem se diz se a chave já existe.
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "codigo_obrigatorio"
+    r = tc.post(
+        "/api/celulares",
+        json={
+            "nome": "X",
+            "titular": "Y",
+            "chave_publica": _chave_pub(7, "outro-comentario"),
+            "password": SENHA,
+        },
+    )
     assert r.status_code == 409 and r.json()["detail"]["code"] == "chave_repetida"
     r = tc.post("/api/celulares", json={"nome": "atlas 1", "titular": "Y"})
     assert r.status_code == 409 and r.json()["detail"]["code"] == "nome_repetido"
     r = tc.post("/api/celulares", json={"nome": "X", "titular": "Y", "senha_vnc": "123456789"})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "senha_vnc_invalida"
-    r = tc.post("/api/celulares", json={"nome": "X", "titular": "Y", "chave_acesso": "a b"})
-    assert r.status_code == 422 and r.json()["detail"]["code"] == "chave_acesso_invalida"
+    # A chave de acesso do droidVNC-NG fica só no celular: o campo nem existe.
+    assert "chave_acesso" not in rota.CelularIn.model_fields
+    assert "chave_acesso" not in rota.CelularEditar.model_fields
+    # Chave ou senha da tela no cadastro também pedem o segundo código.
+    r = tc.post(
+        "/api/celulares", json={"nome": "X", "titular": "Y", "chave_publica": _chave_pub(9)}
+    )
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "codigo_obrigatorio"
+    r = tc.post(
+        "/api/celulares",
+        json={"nome": "X", "titular": "Y", "senha_vnc": "Ab3dE5gH", "password": "errado"},
+    )
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "wrong_password"
     assert len(linhas()) == 1
 
 
 async def test_lista_nao_mostra_segredo_e_le_o_controle(amb, gente, db):
     tc = _tc(gente.dono)
-    a = _cadastrar(tc, chave_acesso="3f1c0a5e-7d22-4f7b-9a63-0c1d2e3f4a5b")
+    a = _cadastrar(tc)
     r = tc.get("/api/celulares")
     assert r.status_code == 200
-    assert "Ab3dE5gH" not in r.text and "3f1c0a5e" not in r.text
+    assert "Ab3dE5gH" not in r.text and SENHA not in r.text
     item = r.json()[0]
-    assert item["tem_senha_vnc"] and item["tem_chave_acesso"] and item["tem_chave"]
+    assert item["tem_senha_vnc"] and item["tem_chave"] and "tem_chave_acesso" not in item
+    assert item["alerta"] is None
     assert item["estado"] == "pronto" and item["online"] is True and item["tela_ligada"] is False
     assert item["ultimo_sinal_em"] is not None
     assert amb.ctl.comandos == ["status"]
@@ -515,7 +563,7 @@ async def test_lista_nao_mostra_segredo_e_le_o_controle(amb, gente, db):
         .all()
     )
     texto = repr([(x.antes, x.depois) for x in alt])
-    assert "Ab3dE5gH" not in texto and "3f1c0a5e" not in texto
+    assert "Ab3dE5gH" not in texto and SENHA not in texto
 
 
 async def test_servidor_mostra_a_chave_do_tunel(amb, gente):
@@ -702,7 +750,6 @@ async def test_ticket_preso_a_pessoa_e_ao_celular(amb, gente):
 async def test_tela_sem_origem_sem_login_ou_fora_da_lista(amb, gente):
     dono = _tc(gente.dono)
     c = _cadastrar(dono)
-    d = _abrir(dono, c["id"]).json()
     casos = [
         (dono, None),
         (dono, "https://site-malvado.example"),
@@ -711,29 +758,34 @@ async def test_tela_sem_origem_sem_login_ou_fora_da_lista(amb, gente):
         (_tc(gente.comum), ORIGEM),
     ]
     for tc, origem in casos:
+        d = _abrir(dono, c["id"]).json()
         with pytest.raises(WebSocketDisconnect) as e:
             with _ws(tc, c["id"], d["ticket"], origem=origem):
                 pass
         assert e.value.code == 1008
-    # Nenhuma recusa antes de aceitar gastou o ticket.
+        # Toda recusa gasta o ticket: o que o Caddy grava no log (o cabeçalho
+        # do subprotocolo) já está morto.
+        with _ws(dono, c["id"], d["ticket"]) as ws:
+            assert _receber_ate_fechar(ws).code == 4401
+    d = _abrir(dono, c["id"]).json()
     with _ws(dono, c["id"], d["ticket"]) as ws:
         assert ws.receive_bytes() == BANNER
         ws.close()
         assert await _esperar(lambda: "stop" in amb.ctl.comandos)
 
 
-async def test_ticket_pelo_endereco_funciona_e_some_do_log(amb, gente, db):
+async def test_ticket_pelo_endereco_e_gasto_e_some_do_log(amb, gente, db):
     tc = _tc(gente.dono)
     c = _cadastrar(tc)
     d = _abrir(tc, c["id"]).json()
     with tc.websocket_connect(
         f"/api/celulares/{c['id']}/tela?ticket={d['ticket']}", headers={"origin": ORIGEM}
     ) as ws:
-        assert ws.accepted_subprotocol is None
-        assert ws.receive_bytes() == BANNER
-        ws.close()
-        assert await _esperar(lambda: "stop" in amb.ctl.comandos)
-        await _esperar_evento(db, historico.FECHOU)
+        assert _receber_ate_fechar(ws).code == 4401
+    # Gasto: nem pelo subprotocolo vale mais.
+    with _ws(tc, c["id"], d["ticket"]) as ws:
+        assert _receber_ate_fechar(ws).code == 4401
+    assert amb.tela.recebido == bytearray()
 
     rota.mascarar_ticket_no_log()
     rota.mascarar_ticket_no_log()  # duas vezes não duplica
@@ -869,16 +921,41 @@ async def test_celular_caiu_fecha_a_tela(amb, gente, db):
     assert "o celular caiu" in evs[0].itens_texto
 
 
-async def test_tela_do_celular_nao_abre(amb, gente, db):
+def _tratar_sshd_sem_tela(srv: Servidor, c: socket.socket):
+    """Como o sshd do túnel quando o droidVNC-NG não serve: aceita e fecha sem byte."""
+    c.close()
+
+
+async def test_tela_do_celular_nao_abre(amb, gente, db, monkeypatch):
+    """Túnel de pé (o sshd aceita) e a tela do celular não serve: 4502."""
+    tc = _tc(gente.dono)
+    c = _cadastrar(tc)
+    d = _abrir(tc, c["id"]).json()
+    sshd = Servidor(_tratar_sshd_sem_tela)
+    monkeypatch.setattr(controle, "endereco_vnc", lambda cid: ("127.0.0.1", sshd.porta))
+    try:
+        with _ws(tc, c["id"], d["ticket"]) as ws:
+            e = _receber_ate_fechar(ws)
+            assert e.code == 4502 and e.reason == "A tela do celular não abriu"
+            assert await _esperar(lambda: amb.ctl.comandos == ["start", "stop"])
+            evs = await _esperar_evento(db, historico.FECHOU)
+    finally:
+        sshd.fechar()
+    assert "a tela do celular não abriu" in evs[0].itens_texto
+
+
+async def test_porta_da_tela_recusada_e_o_celular_caido(amb, gente, db):
+    """Ninguém segura a porta 15900+id (o ssh do celular caiu): 4503, não 4502."""
     tc = _tc(gente.dono)
     c = _cadastrar(tc)
     d = _abrir(tc, c["id"]).json()
     amb.tela.fechar()
     with _ws(tc, c["id"], d["ticket"]) as ws:
-        assert _receber_ate_fechar(ws).code == 4502
+        e = _receber_ate_fechar(ws)
+        assert e.code == 4503 and e.reason == "O celular caiu"
         assert await _esperar(lambda: amb.ctl.comandos == ["start", "stop"])
         evs = await _esperar_evento(db, historico.FECHOU)
-    assert "a tela do celular não abriu" in evs[0].itens_texto
+    assert "o celular caiu" in evs[0].itens_texto
 
 
 async def test_desativar_derruba_a_sessao(amb, gente, db):
@@ -897,7 +974,7 @@ async def test_desativar_derruba_a_sessao(amb, gente, db):
     ]
     assert linhas == []
     # E com a trava só reservada (sem tela aberta), a desativação manda o stop.
-    tc.patch(f"/api/celulares/{c['id']}", json={"ativo": True})
+    tc.patch(f"/api/celulares/{c['id']}", json={"ativo": True, "password": SENHA})
     _abrir(tc, c["id"])
     tc.patch(f"/api/celulares/{c['id']}", json={"ativo": False})
     assert amb.ctl.comandos == ["start", "stop", "start", "stop"]
@@ -944,3 +1021,366 @@ def test_vigia_e_sshd_do_tunel_seguem_o_contrato():
     assert "PermitListen" not in linhas  # quem limita é o permitlisten de cada chave
     prod = open(os.path.join(raiz, "docker-compose.prod.yml")).read()
     assert '"0.0.0.0:2222:2222"' in prod
+
+
+# --------------------------------------------------------------- revisão (09/12/2026)
+
+
+async def test_trocar_email_nao_vira_dono_nem_confianca(amb, gente, monkeypatch):
+    """Um admin fora da lista não vira o dono nem o admin de confiança trocando e-mails."""
+    m = _tc(gente.admin)
+    # O e-mail de OUTRO administrador só ele mesmo troca (como a senha).
+    r = m.patch(f"/api/users/{gente.confianca.id}", json={"email": "livre@davinci-test.com"})
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "cannot_edit_admin_email"
+    r = m.patch(f"/api/users/{gente.dono.id}", json={"email": "livre@davinci-test.com"})
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "cannot_edit_admin_email"
+    # O e-mail do dono ninguém toma (nem para si mesmo, nem para um usuário comum).
+    r = m.patch(f"/api/users/{gente.admin.id}", json={"email": "owner@davinci-test.com"})
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "email_reservado"
+    r = m.patch(f"/api/users/{gente.comum.id}", json={"email": "owner@davinci-test.com"})
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "email_reservado"
+    # O e-mail de um usuário comum o admin continua trocando.
+    r = m.patch(f"/api/users/{gente.comum.id}", json={"email": "comum2@davinci-test.com"})
+    assert r.status_code == 200
+    # Pôr em si o e-mail do admin de confiança não adianta: a lista é por id.
+    r = m.patch(f"/api/users/{gente.admin.id}", json={"email": "confianca2@davinci-test.com"})
+    assert r.status_code == 200
+    eu = SimpleNamespace(
+        id=gente.admin.id,
+        open_id="email:confianca2@davinci-test.com",
+        email="confianca2@davinci-test.com",
+        role=UserRole.ADMIN,
+        status=UserStatus.ACTIVE,
+    )
+    monkeypatch.setattr(get_settings(), "celulares_usuarios", "confianca2@davinci-test.com")
+    assert not acesso.liberado(eu)
+    # O próprio administrador continua trocando o dele (e continua liberado: é o id).
+    monkeypatch.setattr(get_settings(), "celulares_usuarios", str(gente.confianca.id))
+    r = _tc(gente.confianca).patch(
+        f"/api/users/{gente.confianca.id}", json={"email": "confianca3@davinci-test.com"}
+    )
+    assert r.status_code == 200 and acesso.liberado(gente.confianca)
+
+
+async def test_editar_com_nome_ou_chave_de_outro_da_409(amb, gente):
+    """O PATCH confere os repetidos antes de mexer no objeto (sem autoflush → sem 500)."""
+    tc = _tc(gente.dono)
+    a = _cadastrar(tc, "Atlas 1", 7)
+    b = _cadastrar(tc, "Fiore 2", 8)
+    r = tc.patch(f"/api/celulares/{b['id']}", json={"nome": "ATLAS 1"})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "nome_repetido"
+    r = tc.patch(
+        f"/api/celulares/{b['id']}",
+        json={"chave_publica": _chave_pub(7, "colada-errada"), "password": SENHA},
+    )
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "chave_repetida"
+    # Nada mudou; e o próprio nome (outra caixa) passa.
+    assert tc.get(f"/api/celulares/{b['id']}").json()["nome"] == "Fiore 2"
+    r = tc.patch(f"/api/celulares/{a['id']}", json={"nome": "atlas 1"})
+    assert r.status_code == 200 and r.json()["nome"] == "atlas 1"
+    # Só nome/lojas/observação: sem o segundo código.
+    r = tc.patch(f"/api/celulares/{a['id']}", json={"lojas": "Atlas", "observacao": "sala"})
+    assert r.status_code == 200 and r.json()["chaves_gravadas"] is None
+
+
+async def test_arquivo_de_chaves_nao_gravado_avisa_e_trava_o_abrir(amb, gente, monkeypatch):
+    tc = _tc(gente.dono)
+    c = _cadastrar(tc)
+    arq = amb.pasta / "authorized_keys"
+    antes = arq.read_text()
+
+    def _disco_cheio(texto, pasta):
+        raise OSError(28, "No space left on device")
+
+    gravar_de_verdade = chaves.gravar
+    monkeypatch.setattr(chaves, "gravar", _disco_cheio)
+    r = tc.patch(
+        f"/api/celulares/{c['id']}", json={"chave_publica": _chave_pub(9), "password": SENHA}
+    )
+    assert r.status_code == 200 and r.json()["chaves_gravadas"] is False
+    assert arq.read_text() == antes  # a chave velha continua no arquivo
+    r = _abrir(tc, c["id"])
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "chaves_desatualizadas"
+    assert amb.ctl.comandos == []
+    # O disco voltou: o Abrir regrava o arquivo e abre.
+    monkeypatch.setattr(chaves, "gravar", gravar_de_verdade)
+    r = _abrir(tc, c["id"])
+    assert r.status_code == 200, r.text
+    assert _chave_pub(9).split(" ")[1] in arq.read_text()
+
+
+def _escrever_aviso(amb, chave: str, quando: datetime, motivo="disputa") -> None:
+    pasta = amb.tmp / "publico"
+    pasta.mkdir(exist_ok=True)
+    imp = chaves.impressao(chaves.normalizar(chave))
+    with open(pasta / "alertas", "a") as f:
+        f.write(f"{int(quando.timestamp())} {imp} {motivo}\n")
+
+
+async def test_aviso_de_chave_em_dois_lugares_trava_o_abrir(amb, gente, db):
+    tc = _tc(gente.dono)
+    c = _cadastrar(tc)
+    outro = _cadastrar(tc, "Fiore 2", 8)
+    _escrever_aviso(amb, _chave_pub(7), datetime.now(UTC) - timedelta(minutes=2))
+    with open(amb.tmp / "publico" / "alertas", "a") as f:
+        f.write("lixo qualquer\n1 SHA256:x disputa\n")
+    lista = {x["id"]: x for x in tc.get("/api/celulares").json()}
+    assert lista[c["id"]]["alerta"]["motivo"] == "disputa"
+    assert "outro lugar" in lista[c["id"]]["alerta"]["texto"]
+    assert lista[outro["id"]]["alerta"] is None
+    r = _abrir(tc, c["id"])
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "chave_em_dois_lugares"
+    assert "start" not in amb.ctl.comandos
+    (ev,) = await _eventos(db, historico.NAO_ABRIU)
+    assert "dois lugares" in ev.itens_texto
+    # Liberar pede o segundo código.
+    r = tc.patch(f"/api/celulares/{c['id']}", json={"liberar_alerta": True})
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "codigo_obrigatorio"
+    r = tc.patch(f"/api/celulares/{c['id']}", json={"liberar_alerta": True, "password": SENHA})
+    assert r.status_code == 200 and r.json()["alerta"] is None
+    assert _abrir(tc, c["id"]).status_code == 200
+    tc.post(f"/api/celulares/{c['id']}/encerrar")
+    # Aviso novo depois do "liberar": trava de novo. Chave nova (preparo de novo): sai.
+    _escrever_aviso(amb, _chave_pub(7), datetime.now(UTC) + timedelta(seconds=5), "duas_conexoes")
+    assert tc.get(f"/api/celulares/{c['id']}").json()["alerta"]["motivo"] == "duas_conexoes"
+    r = tc.patch(
+        f"/api/celulares/{c['id']}", json={"chave_publica": _chave_pub(17), "password": SENHA}
+    )
+    assert r.status_code == 200 and r.json()["alerta"] is None
+
+
+async def test_abrir_sem_a_tela_conectar_para_a_captura(amb, gente, db, monkeypatch):
+    """O Abrir ligou a captura e o WebSocket nunca chegou: o servidor manda o stop."""
+    fundo = []
+    monkeypatch.setattr(rota, "_em_segundo_plano", fundo.append)
+    monkeypatch.setattr(rota, "NAO_CONECTOU_S", 0)
+    tc = _tc(gente.dono)
+    c = _cadastrar(tc)
+    assert _abrir(tc, c["id"]).status_code == 200
+    assert len(fundo) == 1 and amb.ctl.comandos == ["start"]
+    await fundo.pop()
+    assert amb.ctl.comandos == ["start", "stop"]
+    assert await sessao.ler_trava(c["id"]) is None
+    (ev,) = await _eventos(db, historico.FECHOU)
+    assert "não conectou" in ev.itens_texto and ev.ator_id == gente.dono.id
+
+    # Com a tela aberta (trava "ativa"), a conferência não mexe em nada.
+    d = _abrir(tc, c["id"]).json()
+    with _ws(tc, c["id"], d["ticket"]) as ws:
+        assert ws.receive_bytes() == BANNER
+        await fundo.pop()
+        assert amb.ctl.comandos == ["start", "stop", "start"]
+        ws.close()
+        assert await _esperar(lambda: amb.ctl.comandos[-1:] == ["stop"])
+        await _esperar_evento(db, historico.FECHOU, n=2)
+    # Reaberta pela mesma pessoa (outra sessão): a conferência da velha também não mexe.
+    _abrir(tc, c["id"])
+    _abrir(tc, c["id"])
+    assert len(fundo) == 2
+    velha = fundo.pop(0)
+    await velha
+    assert amb.ctl.comandos.count("stop") == 2 and await sessao.ler_trava(c["id"]) is not None
+    for coro in fundo:
+        coro.close()
+
+
+async def test_start_sem_resposta_manda_stop_depois(amb, gente, monkeypatch):
+    fundo = []
+    monkeypatch.setattr(rota, "_em_segundo_plano", fundo.append)
+    monkeypatch.setattr(rota, "PARAR_PAUSA_S", 0)
+    tc = _tc(gente.dono)
+    c = _cadastrar(tc)
+    amb.ctl.respostas["start"] = None
+    assert _abrir(tc, c["id"]).status_code == 504
+    assert len(fundo) == 1 and amb.ctl.comandos == ["start"]
+    await fundo.pop()
+    assert amb.ctl.comandos == ["start", "stop"]
+    # O celular ocupado (o start ainda rodando lá): tenta de novo.
+    amb.ctl.respostas["stop"] = "erro ocupado"
+    _abrir(tc, c["id"])
+    await fundo.pop()
+    assert amb.ctl.comandos.count("stop") == 4
+    # Alguém abriu nesse meio tempo: não mexe.
+    amb.ctl.respostas["stop"] = "ok desligado"
+    _abrir(tc, c["id"])
+    amb.ctl.respostas["start"] = "ok ligado"
+    assert _abrir(tc, c["id"]).status_code == 200
+    antes = list(amb.ctl.comandos)
+    await fundo.pop(0)
+    assert amb.ctl.comandos == antes
+    for coro in fundo:
+        coro.close()
+    assert controle.ESPERA_S["start"] == 30.0 and controle.ESPERA_S["stop"] == 15.0
+
+
+# --------------------------------------------------------------- vigia do túnel
+
+VIGIA = Path(__file__).resolve().parents[3] / "infra/celulares-prontidao/tunel/vigia.sh"
+FP = "SHA256:ApwGLCIJIJEmXH5JF1iPWPMWVMorez3xijHsmIbM+oA"
+FP2 = "SHA256:Bpw" + "x" * 40
+
+
+def _ip_hex(ip: str) -> str:
+    return "".join(f"{int(x):02X}" for x in reversed(ip.split(".")))
+
+
+class Tunel:
+    """/proc, log do sshd e relógio de mentira para UMA volta da vigia.sh."""
+
+    def __init__(self, raiz: Path):
+        self.raiz = raiz
+        self.tcp: list[str] = []
+        self.socks: dict[int, list[int]] = {}
+        for p in ("tmp", "publico"):
+            (raiz / p).mkdir(parents=True, exist_ok=True)
+        (raiz / "ak").write_text("")
+        (raiz / "sshd.log").write_text("")
+
+    def escuta(self, porta: int, inode: int, pid: int):
+        todas = "0.0.0.0"  # noqa: S104 - texto do /proc/net/tcp de mentira
+        self.tcp.append(self._linha(todas, porta, todas, 0, "0A", inode))
+        self.socks.setdefault(pid, []).append(inode)
+
+    def conexao(self, ip: str, porta: int, inode: int, *pids: int):
+        self.tcp.append(self._linha("172.18.0.2", 2222, ip, porta, "01", inode))
+        for p in pids:
+            self.socks.setdefault(p, []).append(inode)
+
+    @staticmethod
+    def _linha(lip, lp, rip, rp, st, inode):
+        return (
+            f"   0: {_ip_hex(lip)}:{lp:04X} {_ip_hex(rip)}:{rp:04X} {st} 00000000:00000000 "
+            f"00:00000000 00000000 10022        0 {inode} 1 0000000000000000 100 0 0 10 0"
+        )
+
+    def entrou(self, ip: str, porta: int, fp: str = FP):
+        with open(self.raiz / "sshd.log", "a") as f:
+            f.write(f"Accepted publickey for tunel from {ip} port {porta} ssh2: ED25519 {fp}\r\n")
+
+    def volta(self, agora: int, ak: str | None = None) -> SimpleNamespace:
+        proc = self.raiz / f"proc{agora}"
+        (proc / "net").mkdir(parents=True)
+        cab = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt"
+        (proc / "net" / "tcp").write_text(cab + "\n" + "\n".join(self.tcp) + "\n")
+        for pid, inodes in self.socks.items():
+            fd = proc / str(pid) / "fd"
+            fd.mkdir(parents=True)
+            os.symlink("/dev/null", fd / "0")
+            for n, i in enumerate(inodes):
+                os.symlink(f"socket:[{i}]", fd / str(n + 3))
+        if ak is not None:
+            (self.raiz / "ak").write_text(ak)
+        mortos = self.raiz / "mortos"
+        mortos.unlink(missing_ok=True)
+        env = {
+            "PATH": "/usr/bin:/bin",
+            "VIGIA_PROC": str(proc),
+            "VIGIA_TMP": str(self.raiz / "tmp"),
+            "VIGIA_LOG": str(self.raiz / "sshd.log"),
+            "VIGIA_ALERTAS": str(self.raiz / "publico" / "alertas"),
+            "VIGIA_ARQ": str(self.raiz / "ak"),
+            "VIGIA_AGORA": str(agora),
+            "VIGIA_UMA_VEZ": "1",
+            "VIGIA_MATAR": str(mortos),
+        }
+        r = subprocess.run(  # noqa: S603 - o script do repositório
+            ["/bin/sh", str(VIGIA)], env=env, capture_output=True, text=True, timeout=60
+        )
+        assert r.returncode == 0, r.stderr
+        alertas_arq = self.raiz / "publico" / "alertas"
+        return SimpleNamespace(
+            log=r.stderr,
+            mortos=sorted(int(x) for x in mortos.read_text().split()) if mortos.exists() else [],
+            alertas=alertas_arq.read_text().splitlines() if alertas_arq.exists() else [],
+        )
+
+
+def test_vigia_duas_conexoes_da_mesma_chave(tmp_path):
+    t = Tunel(tmp_path)
+    t.escuta(2222, 100, 10)
+    t.escuta(15907, 201, 21)
+    t.escuta(16907, 202, 21)
+    t.conexao("1.2.3.4", 40000, 300, 20, 21)  # o celular, segurando as portas
+    t.conexao("5.6.7.8", 50000, 400, 30, 31)  # a cópia da chave, parada
+    t.entrou("1.2.3.4", 40000)
+    t.entrou("5.6.7.8", 50000)
+    with open(tmp_path / "sshd.log", "a") as f:
+        f.write("linha que o sshd ainda escreve")  # sem o fim: fica para a próxima
+    v = t.volta(1000)
+    assert v.mortos == [] and v.alertas == []  # uma volta só não basta
+    assert "Accepted publickey for tunel from 5.6.7.8" in v.log and "\r" not in v.log
+    assert "linha que o sshd" not in v.log
+    v = t.volta(1006)
+    assert v.alertas == [f"1006 {FP} duas_conexoes"]
+    assert v.mortos == [20, 21, 30, 31]
+    # O aviso não se repete a cada volta.
+    v = t.volta(1012)
+    assert v.alertas == [f"1006 {FP} duas_conexoes"]
+
+
+def test_vigia_derruba_conexao_parada_sem_tunel(tmp_path):
+    t = Tunel(tmp_path)
+    t.escuta(15907, 201, 21)
+    t.escuta(16907, 202, 21)
+    t.conexao("1.2.3.4", 40000, 300, 20, 21)
+    t.conexao("9.9.9.9", 50000, 500, 40, 41)  # autenticou e não pediu porta nenhuma
+    t.entrou("1.2.3.4", 40000)
+    assert t.volta(1000).mortos == []
+    assert t.volta(1029).mortos == []
+    v = t.volta(1031)
+    assert v.mortos == [40, 41] and v.alertas == []
+    assert "9.9.9.9:50000 autenticada sem túnel" in v.log
+
+
+def test_vigia_disputa_e_a_queda_normal(tmp_path):
+    # Queda normal: o celular volta por outra rede enquanto a conexão velha ainda
+    # segura as portas; o sshd a solta em ≤ 60 s e o celular entra. Sem aviso.
+    t = Tunel(tmp_path / "normal")
+    t.escuta(15907, 201, 21)
+    t.conexao("1.2.3.4", 40000, 300, 20, 21)
+    t.entrou("1.2.3.4", 40000)
+    t.volta(1000)
+    for i, agora in enumerate((1100, 1105, 1115, 1135)):
+        t.entrou("7.7.7.7", 41000 + i)  # tentativa que falha (porta ocupada) e sai na hora
+        v = t.volta(agora)
+    t.tcp.clear()
+    t.socks.clear()
+    t.escuta(15907, 202, 51)
+    t.conexao("7.7.7.7", 41009, 600, 50, 51)
+    t.entrou("7.7.7.7", 41009)
+    v = t.volta(1175)
+    assert v.alertas == [] and v.mortos == []
+
+    # Disputa: outra conexão da mesma chave segura as portas e não solta.
+    t = Tunel(tmp_path / "disputa")
+    t.escuta(15907, 201, 21)
+    t.conexao("5.6.7.8", 50000, 400, 20, 21)
+    t.entrou("5.6.7.8", 50000)
+    t.volta(1000)
+    for i, agora in enumerate((1100, 1105, 1115, 1135, 1175)):
+        t.entrou("1.2.3.4", 41000 + i)
+        v = t.volta(agora)
+        assert v.alertas == []
+    t.entrou("1.2.3.4", 41010)
+    v = t.volta(1255)
+    assert v.alertas == [f"1255 {FP} disputa"] and v.mortos == []
+    assert "segura as portas" in v.log
+
+
+def test_vigia_derruba_quem_saiu_do_arquivo(tmp_path):
+    t = Tunel(tmp_path)
+    t.escuta(15907, 201, 21)
+    t.escuta(16907, 202, 21)
+    t.escuta(15903, 211, 61)
+    t.conexao("1.2.3.4", 40000, 300, 20, 21)
+    t.conexao("3.3.3.3", 40001, 310, 60, 61)
+    t.entrou("1.2.3.4", 40000)
+    t.entrou("3.3.3.3", 40001, FP2)
+    l7 = 'restrict,port-forwarding,permitlisten="0.0.0.0:15907",permitlisten="0.0.0.0:16907" k 7'
+    l3 = 'restrict,port-forwarding,permitlisten="0.0.0.0:15903",permitlisten="0.0.0.0:16903" k 3'
+    (tmp_path / "ak").write_text(f"# cabeçalho\n{l3}\n{l7}\n")
+    t.volta(1000)
+    v = t.volta(1005, ak=f"# cabeçalho\n{l3}\n")
+    assert v.mortos == [21] and "a porta 15907 saiu" in v.log
+    v = t.volta(1010, ak="# cabeçalho\n")
+    assert v.mortos == [61]

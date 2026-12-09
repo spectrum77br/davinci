@@ -14,6 +14,11 @@ as respostas saem com `Cache-Control: no-store`.
 - POST   /api/celulares/{id}/abrir         segundo código → liga a captura e devolve o ticket
 - POST   /api/celulares/{id}/encerrar      para a captura e fecha a sessão
 - WS     /api/celulares/{id}/tela          a tela (noVNC); ticket no subprotocolo "tkt.<ticket>"
+
+O segundo código (a senha extra) vale para o Abrir e também para tudo que muda
+para ONDE a tela leva: cadastrar ou trocar a chave do túnel ou a senha da tela,
+reativar e liberar o aviso de "chave usada em dois lugares". Sem isso, um
+cookie roubado bastaria para apontar as portas de um celular para outra máquina.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ import contextlib
 import logging
 import re
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
@@ -36,7 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 import app.db as _db
-from app.celulares import acesso, chaves, controle, historico, ponte, sessao
+from app.celulares import acesso, alertas, chaves, controle, historico, ponte, sessao
 from app.config import get_settings
 from app.db import get_session
 from app.deps.auth import require_admin
@@ -65,7 +71,12 @@ HOST_KEY_ALIAS = "davinci-tunel"
 CHAVE_SERVIDOR_ARQUIVO = "ssh_host_ed25519_key.pub"
 
 _RX_SENHA_VNC = re.compile(r"^[\x21-\x7e]{6,8}$")
-_RX_CHAVE_ACESSO = re.compile(r"^[A-Za-z0-9._-]{8,128}$")
+# Reserva que não virou tela (o WebSocket nunca chegou): passado isto do Abrir,
+# o servidor manda o "stop" e grava o fim (o ticket vence em 60 s).
+NAO_CONECTOU_S = sessao.TICKET_S + 15
+# Start sem resposta: o celular pode ligar a tela depois; o "stop" vai em
+# segundo plano, com esta pausa entre as tentativas.
+PARAR_PAUSA_S = 5.0
 
 # Origens aceitas no WebSocket (o cookie vai junto em qualquer site: sem esta
 # conferência, outra página poderia abrir a tela com a sessão de quem a visita).
@@ -105,6 +116,8 @@ def _erro(status: int, code: str, **extra: Any) -> HTTPException:
 
 
 class CelularIn(BaseModel):
+    """`password` = o segundo código, obrigatório quando vem chave ou senha da tela."""
+
     model_config = ConfigDict(extra="forbid")
 
     nome: str = Field(max_length=60)
@@ -113,12 +126,13 @@ class CelularIn(BaseModel):
     observacao: str | None = Field(default=None, max_length=1000)
     chave_publica: str | None = Field(default=None, max_length=1000)
     senha_vnc: str | None = Field(default=None, max_length=64)
-    chave_acesso: str | None = Field(default=None, max_length=200)
+    password: str | None = Field(default=None, max_length=200)
 
 
 class CelularEditar(BaseModel):
     """Campo ausente ou null = fica como está. "" = apaga (lojas, observação,
-    chave_publica, senha_vnc, chave_acesso)."""
+    chave_publica, senha_vnc). `password` = o segundo código, obrigatório para
+    trocar a chave ou a senha da tela, reativar e `liberar_alerta`."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -128,8 +142,9 @@ class CelularEditar(BaseModel):
     observacao: str | None = Field(default=None, max_length=1000)
     chave_publica: str | None = Field(default=None, max_length=1000)
     senha_vnc: str | None = Field(default=None, max_length=64)
-    chave_acesso: str | None = Field(default=None, max_length=200)
     ativo: bool | None = None
+    liberar_alerta: bool | None = None
+    password: str | None = Field(default=None, max_length=200)
 
 
 class SessaoOut(BaseModel):
@@ -137,6 +152,14 @@ class SessaoOut(BaseModel):
     desde: str | None = None
     estado: str | None = None
     minha: bool = False
+
+
+class AlertaOut(BaseModel):
+    """A vigia do túnel viu a chave deste celular em dois lugares."""
+
+    quando: datetime
+    motivo: str
+    texto: str
 
 
 class CelularOut(BaseModel):
@@ -149,7 +172,6 @@ class CelularOut(BaseModel):
     tem_chave: bool
     impressao_chave: str | None = None
     tem_senha_vnc: bool
-    tem_chave_acesso: bool
     porta_vnc: int
     porta_ctl: int
     # inativo | sem_chave | offline | sem_resposta | pronto | em_uso | nao_sondado
@@ -158,6 +180,11 @@ class CelularOut(BaseModel):
     tela_ligada: bool | None = None
     ultimo_sinal_em: datetime | None = None
     sessao: SessaoOut | None = None
+    # Aviso da vigia ainda não conferido: o Abrir fica bloqueado.
+    alerta: AlertaOut | None = None
+    # Só no cadastro/edição: False = o authorized_keys do túnel NÃO foi gravado
+    # (a chave antiga pode continuar valendo); None = não se aplica.
+    chaves_gravadas: bool | None = None
     criado_em: datetime | None = None
     atualizado_em: datetime | None = None
 
@@ -229,12 +256,6 @@ def _senha_vnc(texto: str) -> bytes:
     return encrypt_bytes(texto.encode())
 
 
-def _chave_acesso(texto: str) -> bytes:
-    if not _RX_CHAVE_ACESSO.match(texto):
-        raise _erro(422, "chave_acesso_invalida")
-    return encrypt_bytes(texto.encode())
-
-
 async def _carregar(session: AsyncSession, celular_id: int) -> Celular:
     c = await session.get(Celular, celular_id)
     if c is None:
@@ -242,18 +263,117 @@ async def _carregar(session: AsyncSession, celular_id: int) -> Celular:
     return c
 
 
-async def _conferir_repetidos(session: AsyncSession, c: Celular) -> None:
-    q = select(Celular.id).where(func.lower(Celular.nome) == c.nome.lower())
-    if c.id is not None:
-        q = q.where(Celular.id != c.id)
+async def _conferir_repetidos(
+    session: AsyncSession, nome: str, chave: str | None, *, fora: int | None = None
+) -> None:
+    """Roda ANTES de mexer no objeto da sessão: com ele já alterado, o autoflush
+    mandaria o UPDATE antes do SELECT e o Postgres recusaria pelo índice único
+    (erro 500 em vez do 409)."""
+    q = select(Celular.id).where(func.lower(Celular.nome) == nome.lower())
+    if fora is not None:
+        q = q.where(Celular.id != fora)
     if (await session.execute(q)).first():
         raise _erro(409, "nome_repetido")
-    if c.chave_publica:
-        q = select(Celular.id).where(Celular.chave_publica == c.chave_publica)
-        if c.id is not None:
-            q = q.where(Celular.id != c.id)
+    if chave:
+        q = select(Celular.id).where(Celular.chave_publica == chave)
+        if fora is not None:
+            q = q.where(Celular.id != fora)
         if (await session.execute(q)).first():
             raise _erro(409, "chave_repetida")
+
+
+async def _conferir_codigo(senha: str | None, user: User) -> None:
+    """O segundo código (a senha extra, escopo "celulares"). 403 e não 401: 401
+    derruba a sessão no navegador (mesmo motivo do certificado em
+    company_certificates). Vazio = 403 codigo_obrigatorio (não conta como erro)."""
+    if not (senha or "").strip():
+        raise _erro(403, "codigo_obrigatorio")
+    try:
+        await senha_extra.conferir_senha(senha, user_id=user.id, escopo="celulares")
+    except HTTPException as e:
+        code = (e.detail or {}).get("code") if isinstance(e.detail, dict) else None
+        raise _erro(429 if e.status_code == 429 else 403, code or "wrong_password") from None
+
+
+_TAREFAS: set[asyncio.Task] = set()
+
+
+def _em_segundo_plano(coro) -> None:
+    """Roda depois da resposta, sem segurar o pedido (os testes trocam esta função)."""
+    t = asyncio.create_task(coro)
+    _TAREFAS.add(t)
+    t.add_done_callback(_TAREFAS.discard)
+
+
+async def _depois(segundos: float, fazer) -> None:
+    try:
+        await asyncio.sleep(segundos)
+        await fazer()
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:  # noqa: BLE001 - tarefa de fundo: só o log
+        logger.warning("celulares_tarefa_falhou", erro=type(e).__name__)
+
+
+async def _parar_com_insistencia(celular_id: int, *, tentativas: int = 3) -> bool:
+    """Depois de um "start" sem resposta: o celular pode ter ligado a tela depois.
+    Manda "stop" (o celular aceita repetido); "erro ocupado" (o start ainda
+    rodando lá) → espera e tenta de novo. Se alguém abriu o celular nesse meio
+    tempo (trava nova), não mexe."""
+    for i in range(tentativas):
+        if i:
+            await asyncio.sleep(PARAR_PAUSA_S)
+        if await _trava(celular_id) is not None:
+            return False
+        try:
+            await controle.comando(celular_id, "stop")
+            return True
+        except controle.ControleError as e:
+            if e.code == "celular_offline":
+                return False
+        finally:
+            controle.esquecer(celular_id)
+    logger.warning("celulares_stop_sem_resposta", celular_id=celular_id)
+    return False
+
+
+async def _conferir_reserva(celular_id: int, sid: str, *, user, celular, ip: str | None) -> bool:
+    """O Abrir ligou a captura, mas a tela nunca conectou (aba fechada na espera,
+    rede caiu, navegador travou): solta a reserva, manda o "stop" e grava o fim.
+    Devolve se havia o que fechar."""
+    trava = await _trava(celular_id)
+    if not trava or trava.get("sid") != sid or trava.get("estado") != "reservada":
+        return False
+    if not await sessao.soltar(celular_id, sid):
+        return False
+    erro = None
+    try:
+        await controle.comando(celular_id, "stop")
+    except controle.ControleError as e:
+        erro = e.code
+    finally:
+        controle.esquecer(celular_id)
+    inicio = _quando(trava.get("inicio"))
+    fim = datetime.now(UTC)
+    itens = [
+        f"{historico.hora(inicio)}–{historico.hora(fim)}",
+        historico.duracao(inicio, fim),
+        historico.MOTIVOS["nao_conectou"],
+    ]
+    if erro:
+        motivo_stop = historico.MOTIVOS.get(erro, erro)
+        itens.append(f"{historico.MOTIVOS['desligar_falhou']} ({motivo_stop})")
+    await historico.registrar(
+        user=user,
+        acao=historico.FECHOU,
+        celular=celular,
+        status=200,
+        itens=itens,
+        rota="/api/celulares/{celular_id}/abrir",
+        caminho=f"/api/celulares/{celular_id}/abrir",
+        ip=ip,
+    )
+    return True
 
 
 def _integridade(e: IntegrityError) -> HTTPException:
@@ -275,8 +395,21 @@ async def _trava(celular_id: int) -> dict | None:
         return None
 
 
+def _alerta(c: Celular, avisos: dict[str, alertas.Alerta]) -> AlertaOut | None:
+    a = alertas.do_celular(c, avisos)
+    if a is None:
+        return None
+    return AlertaOut(quando=a.quando, motivo=a.motivo, texto=alertas.TEXTOS.get(a.motivo, a.motivo))
+
+
 def _saida(
-    c: Celular, *, user: User, trava: dict | None, sinal: controle.Sinal | None
+    c: Celular,
+    *,
+    user: User,
+    trava: dict | None,
+    sinal: controle.Sinal | None,
+    avisos: dict[str, alertas.Alerta] | None = None,
+    chaves_gravadas: bool | None = None,
 ) -> CelularOut:
     if not c.ativo:
         estado, online, tela = "inativo", False, None
@@ -298,7 +431,6 @@ def _saida(
         tem_chave=bool(c.chave_publica),
         impressao_chave=chaves.impressao(c.chave_publica),
         tem_senha_vnc=c.senha_vnc_enc is not None,
-        tem_chave_acesso=c.chave_acesso_enc is not None,
         porta_vnc=controle.porta_vnc(c.id),
         porta_ctl=controle.porta_ctl(c.id),
         estado=estado,
@@ -315,6 +447,8 @@ def _saida(
             if trava
             else None
         ),
+        alerta=_alerta(c, avisos if avisos is not None else alertas.ler()),
+        chaves_gravadas=chaves_gravadas,
         criado_em=c.criado_em,
         atualizado_em=c.atualizado_em,
     )
@@ -360,7 +494,11 @@ async def _com_sinal(
         except Exception:  # noqa: BLE001 - o sinal é só informação
             await session.rollback()
             logger.warning("celulares_sinal_nao_gravado")
-    return [_saida(c, user=user, trava=travas[i], sinal=sinais[i]) for i, c in enumerate(lista)]
+    avisos = alertas.ler()
+    return [
+        _saida(c, user=user, trava=travas[i], sinal=sinais[i], avisos=avisos)
+        for i, c in enumerate(lista)
+    ]
 
 
 def _host_publico() -> str:
@@ -419,17 +557,22 @@ async def listar(session: Sessao, user: Liberado, sondar: bool = True) -> list[C
 
 @router.post("", response_model=CelularOut, status_code=201)
 async def cadastrar(body: CelularIn, session: Sessao, user: Liberado) -> CelularOut:
+    nome = _obrigatorio(body.nome, "nome_vazio")
+    titular = _obrigatorio(body.titular, "titular_vazio")
+    chave = _chave(body.chave_publica) if _limpo(body.chave_publica) else None
+    senha = _senha_vnc(body.senha_vnc) if body.senha_vnc else None
+    if chave or senha:
+        await _conferir_codigo(body.password, user)
+    await _conferir_repetidos(session, nome, chave)
     c = Celular(
-        nome=_obrigatorio(body.nome, "nome_vazio"),
-        titular=_obrigatorio(body.titular, "titular_vazio"),
+        nome=nome,
+        titular=titular,
         lojas=_limpo(body.lojas),
         observacao=_limpo(body.observacao),
-        chave_publica=_chave(body.chave_publica) if _limpo(body.chave_publica) else None,
-        senha_vnc_enc=_senha_vnc(body.senha_vnc) if body.senha_vnc else None,
-        chave_acesso_enc=_chave_acesso(body.chave_acesso) if body.chave_acesso else None,
+        chave_publica=chave,
+        senha_vnc_enc=senha,
         ativo=True,
     )
-    await _conferir_repetidos(session, c)
     session.add(c)
     try:
         await session.commit()
@@ -437,8 +580,18 @@ async def cadastrar(body: CelularIn, session: Sessao, user: Liberado) -> Celular
         await session.rollback()
         raise _integridade(e) from None
     await session.refresh(c)
-    await chaves.sincronizar(session)
-    return _saida(c, user=user, trava=None, sinal=None)
+    gravou = await chaves.sincronizar(session)
+    return _saida(
+        c, user=user, trava=None, sinal=None, chaves_gravadas=_gravou(gravou, bool(chave))
+    )
+
+
+def _gravou(gravou: bool, importa: bool) -> bool | None:
+    """O que vai em `chaves_gravadas`: só diz algo quando a chave/ativo mudou e
+    a pasta do túnel está configurada (na máquina local não há arquivo)."""
+    if not importa or chaves.pasta_configurada() is None:
+        return None
+    return gravou
 
 
 @router.get("/servidor", response_model=ServidorOut)
@@ -469,23 +622,39 @@ async def editar(
 ) -> CelularOut:
     c = await _carregar(session, celular_id)
     chave_antes, ativo_antes = c.chave_publica, c.ativo
-    if body.nome is not None:
-        c.nome = _obrigatorio(body.nome, "nome_vazio")
-    if body.titular is not None:
-        c.titular = _obrigatorio(body.titular, "titular_vazio")
+    # Tudo conferido ANTES de mexer no objeto (ver _conferir_repetidos).
+    nome = _obrigatorio(body.nome, "nome_vazio") if body.nome is not None else c.nome
+    titular = _obrigatorio(body.titular, "titular_vazio") if body.titular is not None else None
+    chave = chave_antes
+    if body.chave_publica is not None:
+        chave = _chave(body.chave_publica) if _limpo(body.chave_publica) else None
+    senha = None
+    if body.senha_vnc:
+        senha = _senha_vnc(body.senha_vnc)
+    sensivel = (
+        (chave is not None and chave != chave_antes)
+        or senha is not None
+        or (body.ativo is True and not ativo_antes)
+        or body.liberar_alerta is True
+    )
+    if sensivel:
+        await _conferir_codigo(body.password, user)
+    await _conferir_repetidos(session, nome, chave, fora=c.id)
+
+    c.nome = nome
+    if titular is not None:
+        c.titular = titular
     if body.lojas is not None:
         c.lojas = _limpo(body.lojas)
     if body.observacao is not None:
         c.observacao = _limpo(body.observacao)
-    if body.chave_publica is not None:
-        c.chave_publica = _chave(body.chave_publica) if _limpo(body.chave_publica) else None
+    c.chave_publica = chave
     if body.senha_vnc is not None:
-        c.senha_vnc_enc = _senha_vnc(body.senha_vnc) if body.senha_vnc else None
-    if body.chave_acesso is not None:
-        c.chave_acesso_enc = _chave_acesso(body.chave_acesso) if body.chave_acesso else None
+        c.senha_vnc_enc = senha
     if body.ativo is not None:
         c.ativo = body.ativo
-    await _conferir_repetidos(session, c)
+    if body.liberar_alerta is True:
+        c.alerta_liberado_em = datetime.now(UTC)
     try:
         await session.commit()
     except IntegrityError as e:
@@ -496,8 +665,17 @@ async def editar(
         # Desativado ou com a chave trocada: a sessão aberta cai já (o túnel
         # derruba a conexão SSH antiga quando o arquivo muda).
         await _encerrar_sessao(c.id, "desativado", por=_nome(user))
-    await chaves.sincronizar(session)
-    return _saida(c, user=user, trava=await _trava(c.id), sinal=None)
+    gravou = await chaves.sincronizar(session)
+    mexeu = chave_antes != c.chave_publica or ativo_antes != c.ativo
+    if mexeu and not gravou and chaves.pasta_configurada() is not None:
+        logger.error("celulares_chave_trocada_sem_arquivo", celular_id=c.id)
+    return _saida(
+        c,
+        user=user,
+        trava=await _trava(c.id),
+        sinal=None,
+        chaves_gravadas=_gravou(gravou, mexeu),
+    )
 
 
 @router.post("/{celular_id}/abrir", response_model=AbrirOut)
@@ -527,18 +705,24 @@ async def abrir(
     if not await sessao.contar_abertura(user.id, limite=ABRIR_LIMITE, janela_s=ABRIR_JANELA_S):
         raise await falha(429, "muitas_aberturas")
     try:
-        await senha_extra.conferir_senha(body.password, user_id=user.id, escopo="celulares")
+        await _conferir_codigo(body.password, user)
     except HTTPException as e:
-        code = (e.detail or {}).get("code") if isinstance(e.detail, dict) else None
-        # 403 e não 401: 401 derruba a sessão no navegador (mesmo motivo do
-        # certificado em company_certificates).
-        raise await falha(429 if e.status_code == 429 else 403, code or "wrong_password") from None
+        raise await falha(e.status_code, e.detail["code"]) from None
     if not c.ativo:
         raise await falha(409, "inativo")
     if not c.chave_publica:
         raise await falha(409, "sem_chave")
     if c.senha_vnc_enc is None:
         raise await falha(409, "sem_senha_vnc")
+    if alertas.do_celular(c, alertas.ler()) is not None:
+        # A vigia do túnel viu esta chave em dois lugares: a tela pode ser de outra máquina.
+        raise await falha(409, "chave_em_dois_lugares")
+    if chaves.linha_em_dia(c) is False:
+        # O authorized_keys do túnel não bate com o cadastro deste celular (a
+        # gravação falhou): uma chave velha pode estar valendo. Tenta de novo.
+        await chaves.sincronizar(session)
+        if chaves.linha_em_dia(c) is False:
+            raise await falha(409, "chaves_desatualizadas")
     try:
         senha_vnc = decrypt_bytes(c.senha_vnc_enc).decode()
     except Exception:  # noqa: BLE001
@@ -566,6 +750,10 @@ async def abrir(
     except controle.ControleError as e:
         with contextlib.suppress(Exception):
             await sessao.soltar(c.id, trava["sid"])
+        if e.code in ("celular_sem_resposta", "celular_resposta_invalida"):
+            # Pode ter ligado a tela depois do tempo: manda o "stop" sem segurar a resposta.
+            cid = c.id
+            _em_segundo_plano(_depois(0, lambda: _parar_com_insistencia(cid)))
         status = 504 if e.code == "celular_sem_resposta" else 502
         raise await falha(status, e.code, detalhe=e.detalhe or None) from None
     finally:
@@ -585,6 +773,16 @@ async def abrir(
         rota="/api/celulares/{celular_id}/abrir",
         caminho=caminho,
         ip=ip,
+    )
+    # Se a tela nunca conectar, a captura não fica ligada até o celular parar sozinho.
+    sid = trava["sid"]
+    quem = SimpleNamespace(id=user.id, name=user.name, email=user.email)
+    qual = SimpleNamespace(id=c.id, nome=c.nome, titular=c.titular)
+    _em_segundo_plano(
+        _depois(
+            NAO_CONECTOU_S,
+            lambda: _conferir_reserva(qual.id, sid, user=quem, celular=qual, ip=ip),
+        )
     )
     return AbrirOut(
         ticket=ticket,
@@ -698,19 +896,36 @@ def _ip_ws(ws: WebSocket) -> str | None:
 async def tela(websocket: WebSocket, celular_id: int) -> None:
     rota = "/api/celulares/{celular_id}/tela"
     caminho = f"/api/celulares/{celular_id}/tela"
+    # O ticket só vale no subprotocolo ("tkt.<t>"). Um que venha no endereço
+    # (?ticket=) é gasto e recusado: o endereço vai para os logs.
+    protocolos = list(websocket.scope.get("subprotocols") or [])
+    do_protocolo = next((p for p in protocolos if p.startswith("tkt.")), None)
+    ticket = do_protocolo[4:] if do_protocolo else None
+    no_endereco = websocket.query_params.get("ticket")
+
+    async def gastar() -> None:
+        # Toda recusa gasta o ticket apresentado: o que o Caddy grava no log
+        # dele (o cabeçalho do subprotocolo) já está morto.
+        for t in (ticket, no_endereco):
+            if t:
+                with contextlib.suppress(Exception):
+                    await sessao.usar_ticket(t)
+
     # Antes de aceitar: origem e pessoa. Recusa aqui = o navegador vê 403.
     if not (1 <= celular_id <= controle.ID_MAX) or not origem_permitida(
         websocket.headers.get("origin")
     ):
+        await gastar()
         await websocket.close(code=1008)
         return
     user = await _usuario_do_cookie(websocket.cookies.get(get_settings().cookie_name))
     if not acesso.liberado(user):
+        await gastar()
         await websocket.close(code=1008)
         return
-    protocolos = list(websocket.scope.get("subprotocols") or [])
-    do_protocolo = next((p for p in protocolos if p.startswith("tkt.")), None)
-    ticket = do_protocolo[4:] if do_protocolo else websocket.query_params.get("ticket")
+    if no_endereco:
+        await gastar()
+        ticket = None
     escolhido = "binary" if "binary" in protocolos else do_protocolo
     await websocket.accept(subprotocol=escolhido)
     ip = _ip_ws(websocket)
@@ -809,9 +1024,10 @@ _RX_TICKET_LOG = re.compile(r"((?:[?&]ticket=)|(?:tkt\.))[A-Za-z0-9_-]+")
 
 
 def mascarar_ticket_no_log() -> None:
-    """O ticket (uso único, 60 s) nunca deve aparecer em log. O jeito certo é o
-    subprotocolo, mas se vier no endereço (?ticket=), o uvicorn escreve o
-    endereço ao aceitar o WebSocket (logger "uvicorn.error") e no log de acesso."""
+    """O ticket (uso único, 60 s) nunca deve aparecer em log. Ele só vale no
+    subprotocolo; se alguém o puser no endereço (?ticket=), a rota o gasta e
+    recusa, e aqui o uvicorn o escreve mascarado (logger "uvicorn.error" ao
+    aceitar o WebSocket e o log de acesso)."""
 
     class _Mascara(logging.Filter):
         def filter(self, record: logging.LogRecord) -> bool:

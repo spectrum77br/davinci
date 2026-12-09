@@ -69,4 +69,6 @@ Banner none
 
 # VERBOSE: o log mostra a impressão digital da chave de cada conexão aceita
 # (dá para saber qual celular entrou e ver uma 2ª conexão da mesma chave).
+# O entrypoint manda o log para /tmp/sshd.log (-E): a vigia.sh lê dali, passa
+# para o log do contêiner e avisa a mesma chave em dois lugares.
 LogLevel VERBOSE

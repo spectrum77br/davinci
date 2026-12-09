@@ -10,7 +10,7 @@
 //
 // O que NÃO muda: o IP da loja no celular (Empresas › Usar este IP no celular).
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Check, ChevronDown, Copy, Loader2, MonitorSmartphone, Pencil, Plus, Power, RefreshCw, Smartphone, X } from 'lucide-vue-next'
+import { Check, ChevronDown, Copy, Loader2, MonitorSmartphone, Pencil, Plus, Power, RefreshCw, Smartphone, TriangleAlert, X } from 'lucide-vue-next'
 import {
   type Abertura, type Celular, type Encerramento, type Servidor,
   bolinhaVerde, dicaEstado, haQuanto, hora, mensagemErro, podeAbrir, textoEstado, textoArquivoChaves,
@@ -149,7 +149,7 @@ async function encerrarCartao(c: Celular) {
   if (dono && !window.confirm(`Fechar a sessão de ${dono}? A tela de ${c.nome} para na hora.`)) return
   encerrandoId.value = c.id
   try {
-    const r = await api<Encerramento>(`/api/celulares/${c.id}/encerrar`, { method: 'POST', timeout: 20000, retry: 0 })
+    const r = await api<Encerramento>(`/api/celulares/${c.id}/encerrar`, { method: 'POST', timeout: 25000, retry: 0 })
     mostrar(r.parou
       ? { tipo: 'ok', texto: `Encerrado. A tela de ${c.nome} parou.` }
       : { tipo: 'erro', texto: `${c.nome} não confirmou que parou. Ele para sozinho em até 30 min.` })
@@ -163,12 +163,20 @@ async function encerrarCartao(c: Celular) {
 
 function salvo(c: Celular, novo: boolean) {
   editando.value = null
-  mostrar({
-    tipo: 'ok',
-    texto: novo
-      ? `Cadastrado: ${c.nome} é o nº ${c.id}. No preparo, use --id ${c.id}.`
-      : `${c.nome} salvo.`,
-  })
+  if (c.chaves_gravadas === false) {
+    // O banco salvou, mas o authorized_keys do túnel não: a chave antiga pode continuar valendo.
+    mostrar({
+      tipo: 'erro',
+      texto: `${c.nome} salvo, mas o servidor NÃO gravou o arquivo de chaves: a chave antiga pode continuar valendo e o Abrir fica bloqueado. Salve de novo em 1 min; se repetir, chame o suporte.`,
+    })
+  } else {
+    mostrar({
+      tipo: 'ok',
+      texto: novo
+        ? `Cadastrado: ${c.nome} é o nº ${c.id}. No preparo, use --id ${c.id}.`
+        : `${c.nome} salvo.`,
+    })
+  }
   void carregar(true)
 }
 
@@ -295,6 +303,10 @@ onBeforeUnmount(() => {
           </p>
           <p v-if="dicaEstado(c)" class="text-xs text-muted-foreground">{{ dicaEstado(c) }}</p>
           <p v-if="c.tem_chave && !c.tem_senha_vnc" class="text-xs text-amber-700 dark:text-amber-400">Falta a senha da tela (Editar).</p>
+          <p v-if="c.alerta" data-alerta class="flex items-start gap-1.5 rounded-md bg-red-50 px-2 py-1.5 text-xs font-medium text-red-800 dark:bg-red-950/40 dark:text-red-200">
+            <TriangleAlert class="mt-px size-3.5 shrink-0" />
+            <span>Chave usada em dois lugares às {{ hora(c.alerta.quando) }}. Abrir bloqueado: prepare de novo ou libere em Editar.</span>
+          </p>
           <p v-if="c.observacao" class="line-clamp-2 text-xs text-muted-foreground" :title="c.observacao">{{ c.observacao }}</p>
         </div>
 
@@ -338,7 +350,7 @@ onBeforeUnmount(() => {
         <li v-for="c in inativos" :key="c.id" :data-inativo="c.id" class="flex items-center gap-3 px-4 py-2 text-sm">
           <span class="size-3 shrink-0 rounded-full bg-zinc-300 dark:bg-zinc-600" aria-hidden="true" />
           <span class="min-w-0 flex-1 truncate"><b>{{ c.nome }}</b> · {{ c.titular }} <span class="text-muted-foreground">· nº {{ c.id }}</span></span>
-          <Button variant="outline" size="sm" @click="editando = c">Editar</Button>
+          <Button data-acao="editar" variant="outline" size="sm" @click="editando = c">Editar</Button>
         </li>
       </ul>
     </details>
@@ -352,8 +364,8 @@ onBeforeUnmount(() => {
         <ol class="list-decimal space-y-1 pl-5">
           <li>Cadastre aqui (nome e titular) e anote o nº.</li>
           <li>No Mac, com o celular no cabo: <code class="rounded bg-muted px-1">preparar_celular.sh --id N</code></li>
-          <li>Em Editar, cole a chave e a senha da tela que o preparo mostrou.</li>
-          <li>Em até 2 min a bolinha fica verde.</li>
+          <li>Em Editar, cole a chave e a senha da tela que o preparo mostrou e digite o segundo código.</li>
+          <li>Em até 2 min a bolinha fica verde. Responda "s" no Mac: ele apaga de lá a chave privada e a senha.</li>
         </ol>
         <p v-if="erroServidor" role="alert" class="text-red-700 dark:text-red-400">{{ erroServidor }}</p>
         <div v-else-if="servidor" class="space-y-2 rounded-lg bg-muted/40 p-3">

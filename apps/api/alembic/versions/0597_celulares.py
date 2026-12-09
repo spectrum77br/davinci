@@ -11,8 +11,12 @@ ESTRUTURA (só aditiva, uma tabela nova):
   apagado, para a porta dele nunca ir para outro aparelho.
   - `chave_publica`: a chave SSH do celular ("ssh-ed25519 AAAA…", única). A api escreve o
     authorized_keys do túnel a partir daqui (só os ativos com chave).
-  - `senha_vnc_enc` / `chave_acesso_enc`: cifradas (security/cipher), o Histórico mascara.
+  - `senha_vnc_enc`: a senha da tela, cifrada (security/cipher); o Histórico mascara. A chave de
+    acesso do droidVNC-NG fica só no celular (o DaVinci não a usa, então não guarda).
   - `ultimo_sinal_em`: a última vez que o controle do celular respondeu.
+  - `alerta_liberado_em`: a vigia do túnel avisa quando a chave do celular aparece em dois
+    lugares (cópia da chave) e o Abrir fica bloqueado; quem conferiu libera (com o segundo
+    código) e os avisos até esta hora deixam de valer.
 - Sem FK para `users` de propósito: quem abriu e quem mudou fica no Histórico.
 
 DADOS: nada muda. A tabela nasce vazia; cada celular entra pela tela. O Histórico põe o gatilho
@@ -22,11 +26,12 @@ O código de antes roda igual com a tabela (não a lê).
 
 DOWNGRADE: apaga a tabela (com ela, o authorized_keys perde as linhas na próxima gravação).
 
-ENCADEAMENTO: vem depois da 0595 (a ponta do main em 09/12/2026). Se outra migration entrar antes,
+ENCADEAMENTO: vem depois da 0596_financeiro_estoque_flex (a ponta do main em 09/12/2026, que junta
+a 0594_financeiro_estoque_grupos e a 0595_flex_robo_nao_mexe). Se outra migration entrar antes,
 quem publicar por último troca o `down_revision` (só essa linha e o "Revises" abaixo).
 
-Revision ID: 0596_celulares
-Revises: 0595_flex_robo_nao_mexe
+Revision ID: 0597_celulares
+Revises: 0596_financeiro_estoque_flex
 Create Date: 2026-12-09
 """
 
@@ -36,8 +41,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0596_celulares"
-down_revision: str | None = "0595_flex_robo_nao_mexe"
+revision: str = "0597_celulares"
+down_revision: str | None = "0596_financeiro_estoque_flex"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -56,9 +61,9 @@ def upgrade() -> None:
         sa.Column("observacao", sa.Text(), nullable=True),
         sa.Column("chave_publica", sa.Text(), nullable=True),
         sa.Column("senha_vnc_enc", sa.LargeBinary(), nullable=True),
-        sa.Column("chave_acesso_enc", sa.LargeBinary(), nullable=True),
         sa.Column("ativo", sa.Boolean(), server_default=sa.text("true"), nullable=False),
         sa.Column("ultimo_sinal_em", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("alerta_liberado_em", sa.DateTime(timezone=True), nullable=True),
         sa.Column(
             "criado_em", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False
         ),

@@ -14,6 +14,9 @@ export type Estado = 'inativo' | 'sem_chave' | 'offline' | 'sem_resposta' | 'pro
 
 export type SessaoCelular = { por: string | null; desde: string | null; estado: string | null; minha: boolean }
 
+/** Aviso da vigia do túnel: a chave deste celular apareceu em dois lugares (Abrir bloqueado). */
+export type AlertaChave = { quando: string; motivo: string; texto: string }
+
 export type Celular = {
   id: number
   nome: string
@@ -24,7 +27,6 @@ export type Celular = {
   tem_chave: boolean
   impressao_chave: string | null
   tem_senha_vnc: boolean
-  tem_chave_acesso: boolean
   porta_vnc: number
   porta_ctl: number
   estado: Estado
@@ -32,6 +34,9 @@ export type Celular = {
   tela_ligada: boolean | null
   ultimo_sinal_em: string | null
   sessao: SessaoCelular | null
+  alerta?: AlertaChave | null
+  /** Só na resposta do cadastro/edição: false = o servidor NÃO gravou o arquivo de chaves. */
+  chaves_gravadas?: boolean | null
   criado_em: string | null
   atualizado_em: string | null
 }
@@ -123,6 +128,7 @@ export function podeAbrir(c: Celular): { pode: boolean; motivo: string | null } 
   if (!c.ativo) return { pode: false, motivo: 'Celular desativado.' }
   if (!c.tem_chave) return { pode: false, motivo: 'Falta a chave (Editar).' }
   if (!c.tem_senha_vnc) return { pode: false, motivo: 'Falta a senha da tela (Editar).' }
+  if (c.alerta) return { pode: false, motivo: 'Chave usada em dois lugares (Editar).' }
   if (c.estado === 'em_uso' && c.sessao && !c.sessao.minha) {
     return { pode: false, motivo: textoEstado(c) + '.' }
   }
@@ -141,6 +147,7 @@ const ERROS: Record<string, string> = {
   wrong_password: 'Código errado.',
   muitas_tentativas: 'Muitas tentativas erradas. Espere 15 minutos.',
   senha_nao_configurada: 'O segundo código ainda não foi configurado.',
+  codigo_obrigatorio: 'Digite o segundo código.',
   muitas_aberturas: 'Muitas aberturas seguidas. Espere alguns minutos.',
   // celular
   inativo: 'Celular desativado.',
@@ -151,11 +158,12 @@ const ERROS: Record<string, string> = {
   celular_sem_resposta: 'O celular não respondeu a tempo. Tente de novo.',
   celular_resposta_invalida: 'O celular respondeu algo estranho. Tente de novo.',
   decrypt_failed: 'Não deu para ler a senha da tela salva. Cole de novo em Editar.',
+  chave_em_dois_lugares: 'A chave deste celular foi usada em dois lugares. Abrir bloqueado: prepare o celular de novo ou libere em Editar.',
+  chaves_desatualizadas: 'O arquivo de chaves do servidor está desatualizado. Salve o celular de novo em Editar; se repetir, chame o suporte.',
   // cadastro
   nome_vazio: 'Preencha o nome.',
   titular_vazio: 'Preencha o titular.',
   senha_vnc_invalida: 'Senha da tela: de 6 a 8 letras, números ou símbolos, sem espaço nem acento.',
-  chave_acesso_invalida: 'Chave de acesso inválida.',
   nome_repetido: 'Já existe um celular com esse nome.',
   chave_repetida: 'Essa chave já é de outro celular.',
   limite_celulares: 'Chegou ao limite de celulares (999).',
@@ -298,6 +306,9 @@ export type FormCelular = {
   observacao: string
   chave_publica: string
   senha_vnc: string
+  /** O segundo código (a senha extra): pedido para gravar chave/senha da tela e liberar o aviso. */
+  codigo?: string
+  liberar_alerta?: boolean
 }
 
 /** Junta as linhas da chave colada (o terminal às vezes quebra a linha longa). */
@@ -317,12 +328,19 @@ export function conferirForm(f: FormCelular): string | null {
   if (f.senha_vnc && !/^[\x21-\x7e]{6,8}$/.test(f.senha_vnc)) {
     return 'Senha da tela: de 6 a 8 letras, números ou símbolos, sem espaço nem acento.'
   }
+  if (precisaCodigo(f) && !(f.codigo ?? '').trim()) return 'Digite o segundo código para salvar a chave, a senha da tela ou liberar o aviso.'
   return null
 }
 
+/** O segundo código é pedido para gravar a chave ou a senha da tela e para liberar o aviso
+ *  (mudam para onde a tela leva). Reativar também pede, no próprio botão. */
+export function precisaCodigo(f: FormCelular): boolean {
+  return !!limparChave(f.chave_publica) || !!f.senha_vnc || !!f.liberar_alerta
+}
+
 /** Corpo do POST (novo) ou do PATCH (editar): no editar, vazio = fica como está. */
-export function corpoForm(f: FormCelular, novo: boolean): Record<string, string> {
-  const corpo: Record<string, string> = {
+export function corpoForm(f: FormCelular, novo: boolean): Record<string, string | boolean> {
+  const corpo: Record<string, string | boolean> = {
     nome: f.nome.trim(),
     titular: f.titular.trim(),
     lojas: f.lojas.trim(),
@@ -331,6 +349,8 @@ export function corpoForm(f: FormCelular, novo: boolean): Record<string, string>
   const chave = limparChave(f.chave_publica)
   if (chave || novo) corpo.chave_publica = chave
   if (f.senha_vnc) corpo.senha_vnc = f.senha_vnc
+  if (!novo && f.liberar_alerta) corpo.liberar_alerta = true
+  if (precisaCodigo(f)) corpo.password = (f.codigo ?? '').trim()
   return corpo
 }
 

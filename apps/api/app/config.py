@@ -1508,8 +1508,9 @@ class Settings(BaseSettings):
     # fica na casa do titular (droidVNC-NG + túnel SSH). Plano em
     # relatorios/celulares_prontidao/plano.md. Nada aqui muda o IP da loja.
     # Quem abre: o dono SEMPRE (owner_open_id) e, além dele, os admins desta
-    # lista (e-mails ou ids de usuário, separados por vírgula). Vazia = só o
-    # dono. Não é a permissão dos grupos: lá todo admin passa.
+    # lista: o ID (UUID) do usuário, separados por vírgula. E-mail NÃO vale
+    # (se troca na tela de Usuários). Vazia = só o dono. Não é a permissão dos
+    # grupos: lá todo admin passa.
     celulares_usuarios: str = ""
     # Pasta onde a api grava o authorized_keys do túnel (volume dividido com o
     # serviço `celulares_tunel`, que o lê só para leitura). Vazia = a api não

@@ -39,6 +39,10 @@ FECHOU = "a tela do celular fechou"
 # Motivo (código) → texto da coluna "itens".
 MOTIVOS = {
     "wrong_password": "código errado",
+    "codigo_obrigatorio": "sem o segundo código",
+    "chave_em_dois_lugares": "chave do celular usada em dois lugares (aviso do túnel)",
+    "chaves_desatualizadas": "arquivo de chaves do túnel desatualizado",
+    "nao_conectou": "a tela não conectou (aba fechada ou rede caiu)",
     "muitas_tentativas": "código errado demais (travado 15 min)",
     "senha_nao_configurada": "segundo código não configurado no servidor",
     "muitas_aberturas": "aberturas demais seguidas",

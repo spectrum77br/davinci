@@ -185,6 +185,31 @@ async def sincronizar(session: AsyncSession) -> bool:
     return True
 
 
+def linha_em_dia(celular: Celular) -> bool | None:
+    """A linha DESTE celular no authorized_keys bate com o cadastro? None = sem
+    pasta configurada (máquina local). False também quando o arquivo não existe
+    ou não se lê: o Abrir tenta regravar e, se não der, recusa (uma chave velha
+    poderia continuar valendo)."""
+    pasta = pasta_configurada()
+    if pasta is None:
+        return None
+    try:
+        atual = (pasta / ARQUIVO).read_text(encoding="ascii")
+    except (OSError, UnicodeDecodeError):
+        return False
+    sufixo = f" davinci-celular-{int(celular.id)}"
+    achadas = [x for x in atual.splitlines() if x.endswith(sufixo) and not x.startswith("#")]
+    try:
+        esperado = (
+            [linha(celular.id, celular.chave_publica)]
+            if celular.ativo and celular.chave_publica
+            else []
+        )
+    except ChaveInvalidaError:
+        esperado = []
+    return achadas == esperado
+
+
 def situacao_arquivo(esperado: str | None = None) -> str:
     """ "sem_pasta" | "sem_arquivo" | "ok" | "diferente" | "erro" (para a tela)."""
     pasta = pasta_configurada()

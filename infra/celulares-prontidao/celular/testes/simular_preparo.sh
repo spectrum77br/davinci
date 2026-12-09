@@ -142,6 +142,7 @@ respostas = [
     ("aperte Enter aqui", "\n"),          # o $ apareceu no Termux
     ("digite p para pular", "\n"),        # copiar a senha
     ("Ficou verde? (s/n)", "s\n"),
+    ("(ou digite guardar)", "\n"),       # apagar os segredos do Mac
     ("(ou digite manter)", "\n"),         # desligar a depuração
 ]
 pid, fd = pty.fork()
@@ -174,6 +175,10 @@ PYEOF
 saida=$(PATH="$T/bin:$PATH" DAVINCI_CELULARES_DIR="$T/base" \
     python3 -I "$T/dirigir.py" bash "$AQUI/preparar_celular.sh" --id 7 --pular-apks 2>&1)
 rc=$?
+# De novo, pulando o Termux: a chave privada só está no celular, então tem que parar.
+saida2=$(PATH="$T/bin:$PATH" DAVINCI_CELULARES_DIR="$T/base" \
+    python3 -I "$T/dirigir.py" bash "$AQUI/preparar_celular.sh" --id 7 --pular-apks --pular-termux 2>&1)
+rc2=$?
 
 FALHAS=0
 ver() { # ver <nome> <condição>
@@ -185,15 +190,19 @@ ver() { # ver <nome> <condição>
 echo "== ensaio do preparo (adb falso)"
 ver "terminou sem erro" '[ "$rc" = 0 ]'
 ver "chegou ao fim" 'case $saida in *"Celular nº 7 preparado"*) true ;; *) false ;; esac'
+ver "diz onde colar a chave" 'case $saida in *"Editar › cole em \"Chave do celular\""*) true ;; *) false ;; esac'
 ver "pasta do celular 700" '[ "$(ls -ld "$T/base/celular-7" | cut -c1-10)" = drwx------ ]'
-ver "chave privada 600" '[ "$(ls -l "$T/base/celular-7/id_ed25519" | cut -c1-10)" = -rw------- ]'
-ver "senha da tela 600" '[ "$(ls -l "$T/base/celular-7/senha_vnc" | cut -c1-10)" = -rw------- ]'
+ver "chave pública fica (600)" '[ "$(ls -l "$T/base/celular-7/id_ed25519.pub" | cut -c1-10)" = -rw------- ]'
+ver "de novo com --pular-termux: para e explica" '[ "$rc2" != 0 ] && case $saida2 in *"rode sem --pular-termux"*) true ;; *) false ;; esac'
+ver "chave privada apagada do Mac depois do verde" '[ ! -e "$T/base/celular-7/id_ed25519" ]'
+ver "senha da tela e chave de acesso apagadas do Mac" '[ ! -e "$T/base/celular-7/senha_vnc" ] && [ ! -e "$T/base/celular-7/chave_acesso" ]'
+SENHA_ENSAIO=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["password"])' "$T/cel/push.defaults.json" 2>/dev/null)
 ver "acessibilidade ligada no fim (depois do force-stop)" 'grep -q "net.christianbeier.droidvnc_ng/.InputService" "$T/cel/acess"'
 ver "defaults.json enviado" '[ -f "$T/cel/push.defaults.json" ]'
 ver "celular.conf com portas 15907/16907" 'grep -q "^porta_vnc=15907$" "$T/cel/push.celular.conf" && grep -q "^porta_ctl=16907$" "$T/cel/push.celular.conf"'
 ver "known_hosts com a chave fixa" 'grep -q "^davinci-tunel ssh-ed25519 " "$T/cel/push.known_hosts"'
 ver "entrega.conf enviado" '[ -f "$T/cel/push.entrega.conf" ]'
-ver "nenhum segredo nos arquivos do /sdcard" '! grep -lq "$(cat "$T/base/celular-7/senha_vnc")" "$T"/cel/push.{celular.conf,known_hosts,entrega.conf,instalar.sh}'
+ver "nenhum segredo nos arquivos do /sdcard" '[ -n "$SENHA_ENSAIO" ] && ! grep -lqF "$SENHA_ENSAIO" "$T"/cel/push.{celular.conf,known_hosts,entrega.conf,instalar.sh}'
 ver "comando digitado no Termux" 'grep -q "bash%s/sdcard/Download/dvprep/instalar.sh" "$T/cel/digitado"'
 ver "testou start/stop e reinício" 'case $saida in *"Reinício ok"*) true ;; *) false ;; esac'
 ver "senha copiada (pbcopy falso) e depois limpa" '[ -f "$T/clipboard" ] && [ ! -s "$T/clipboard" ]'

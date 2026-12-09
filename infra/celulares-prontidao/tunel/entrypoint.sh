@@ -3,8 +3,12 @@
 # 1. Gera a chave do servidor na PRIMEIRA vez (volume persistente: os celulares
 #    a fixam no preparo — nunca apagar a pasta hostkeys).
 # 2. Deixa a parte PÚBLICA na pasta "publico" (a api mostra na tela Celulares).
-# 3. Liga a vigia (derruba o celular desativado / com a chave trocada).
-# 4. Roda o sshd em primeiro plano (o log vai para o docker logs).
+# 3. Liga a vigia (derruba o celular desativado / com a chave trocada, a
+#    conexão parada sem túnel e avisa chave usada em dois lugares). Se cair,
+#    volta em 2 s.
+# 4. Roda o sshd em primeiro plano. O log dele vai para /tmp/sshd.log (a vigia
+#    lê para saber qual chave entrou em cada conexão) e a vigia o repassa ao
+#    docker logs.
 set -eu
 
 CONF=/etc/celulares-tunel/sshd_config
@@ -36,5 +40,13 @@ if [ ! -r /etc/celulares-tunel/chaves/authorized_keys ]; then
 fi
 
 /usr/sbin/sshd -t -f "$CONF"
-/usr/local/bin/vigia.sh &
-exec /usr/sbin/sshd -D -e -f "$CONF"
+: > /tmp/sshd.log
+(
+  set +e
+  while :; do
+    /usr/local/bin/vigia.sh
+    echo "celulares_tunel: a vigia parou; de novo em 2 s." >&2
+    sleep 2
+  done
+) &
+exec /usr/sbin/sshd -D -E /tmp/sshd.log -f "$CONF"

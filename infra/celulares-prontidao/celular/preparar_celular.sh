@@ -7,8 +7,10 @@
 # Antes: cadastre o celular no DaVinci (Celulares) para saber o número (id), baixe os
 # APKs (./baixar_apks.sh) e salve a chave pública de host do túnel (ver LEIA-ME.md).
 #
-# Pode rodar de novo no mesmo celular: o que já está certo fica como está. A chave do
-# túnel e a senha da tela continuam as mesmas (a não ser com --nova-chave/--nova-senha).
+# Pode rodar de novo no mesmo celular: o que já está certo fica como está. Depois do
+# verde o script APAGA do Mac a chave privada do túnel, a senha da tela e a chave de
+# acesso (ficam só no celular e, a senha, no DaVinci): rodar de novo o preparo inteiro
+# cria chave e senha NOVAS, que se colam de novo no DaVinci.
 #
 # Opções:
 #   --id N               número do celular no DaVinci (1 a 999)            [obrigatório]
@@ -20,7 +22,7 @@
 #   --nova-chave         gera outra chave do túnel (tem que colar de novo no DaVinci)
 #   --nova-senha         gera outra senha da tela e chave de acesso (atualizar no DaVinci)
 #   --pular-apks         não mexe nos apps instalados
-#   --pular-termux       não refaz a parte do Termux
+#   --pular-termux       não refaz a parte do Termux (só com a chave e a senha de antes no Mac)
 #   --so-testar          só os testes (controle, tela, reinício)
 #   --sem-reiniciar      pula o teste de reinício
 #   --manter-depuracao   no fim, NÃO desliga a depuração USB
@@ -244,16 +246,26 @@ preparar_pasta() {
     passo "Pasta deste celular no Mac: $PASTA"
     mkdir -p "$PASTA"
     chmod 700 "$PASTA"
+    # Chave ou senha novas só valem indo para o Termux (o celular guarda as dele).
+    if [ "$PULAR_TERMUX" = 1 ] && { [ "$NOVA_CHAVE" = 1 ] || [ "$NOVA_SENHA" = 1 ] ||
+        [ ! -f "$PASTA/id_ed25519" ] || [ ! -f "$PASTA/senha_vnc" ] || [ ! -f "$PASTA/chave_acesso" ]; }; then
+        pare "chave ou senha novas precisam ir para o celular (a do preparo anterior foi apagada do Mac depois do verde): rode sem --pular-termux"
+    fi
     if [ "$NOVA_CHAVE" = 1 ] && [ -f "$PASTA/id_ed25519" ]; then
         mv -f "$PASTA/id_ed25519" "$PASTA/id_ed25519.antiga"
         mv -f "$PASTA/id_ed25519.pub" "$PASTA/id_ed25519.pub.antiga"
         aviso "chave antiga guardada como id_ed25519.antiga; a nova precisa ser colada no DaVinci"
     fi
+    if [ ! -f "$PASTA/id_ed25519" ] && [ -f "$PASTA/id_ed25519.pub" ]; then
+        # Depois do verde o Mac apaga a privada (só o celular a tem): chave nova.
+        mv -f "$PASTA/id_ed25519.pub" "$PASTA/id_ed25519.pub.antiga"
+        aviso "a chave privada deste celular não está mais no Mac (apagada depois do verde): vou criar uma NOVA; cole a nova no DaVinci"
+    fi
     if [ ! -f "$PASTA/id_ed25519" ]; then
         ssh-keygen -q -t ed25519 -N "" -C "davinci-celular-$ID" -f "$PASTA/id_ed25519"
         diga "Chave do túnel criada."
     fi
-    if [ "$NOVA_SENHA" = 1 ] || [ ! -f "$PASTA/senha_vnc" ]; then
+    if [ "$NOVA_SENHA" = 1 ] || [ ! -f "$PASTA/senha_vnc" ] || [ ! -f "$PASTA/chave_acesso" ]; then
         py aleatorio --tipo senha --tam 8 >"$PASTA/senha_vnc"
         py aleatorio --tipo hex --tam 32 >"$PASTA/chave_acesso"
         diga "Senha da tela e chave de acesso criadas."
@@ -602,7 +614,7 @@ resultado() {
     passo "Cadastro no DaVinci"
     diga "Celular nº $ID — túnel $USUARIO_TUNEL@$HOST:$PORTA_TUNEL, portas $PORTA_VNC (tela) e $PORTA_CTL (controle)"
     diga ""
-    diga "1) Cole esta chave pública em Celulares › nº $ID › Chave:"
+    diga "1) No DaVinci: Celulares › no cartão nº $ID, Editar › cole em \"Chave do celular\" esta linha:"
     diga ""
     cat "$PASTA/id_ed25519.pub"
     diga ""
@@ -614,7 +626,7 @@ resultado() {
         diga "   Copiada. Cole no campo \"Senha da tela\" do DaVinci."
     fi
     diga ""
-    diga "3) Salve no DaVinci e espere a bolinha ficar verde (até 2 min)."
+    diga "3) Digite o segundo código (a senha extra do Abrir), Salve e espere a bolinha ficar verde (até 2 min)."
     read -r -p "   Ficou verde? (s/n) " r
     printf '' | pbcopy
     if [ "$r" != s ] && [ "$r" != S ]; then
@@ -625,6 +637,24 @@ resultado() {
     else
         FICOU_VERDE=1
     fi
+}
+
+# A chave privada e a chave de acesso já estão no celular; a senha da tela, no DaVinci.
+# Uma cópia no Mac é mais um lugar de onde a chave pode vazar (e quem tem a chave
+# serve uma tela falsa no lugar do celular).
+apagar_segredos() {
+    [ "$FICOU_VERDE" = 1 ] || return 0
+    passo "Apagar do Mac a chave privada e a senha da tela"
+    diga "Confira antes: no DaVinci o cartão do nº $ID NÃO diz \"Falta a senha da tela\"."
+    diga "Depois de apagar, preparar de novo cria chave e senha NOVAS (cola de novo no DaVinci)."
+    local r
+    read -r -p "Aperte Enter para apagar (ou digite guardar): " r
+    if [ "$r" = guardar ]; then
+        aviso "segredos guardados em $PASTA (id_ed25519, senha_vnc, chave_acesso). Apague assim que der."
+        return 0
+    fi
+    rm -f "$PASTA/id_ed25519" "$PASTA/id_ed25519.antiga" "$PASTA/senha_vnc" "$PASTA/chave_acesso"
+    diga "Apagados. Ficaram só id_ed25519.pub e info.txt (nada secreto)."
 }
 
 desligar_depuracao() {
@@ -671,6 +701,7 @@ fi
 testes
 [ "$SEM_REINICIAR" = 1 ] || teste_reinicio
 resultado
+apagar_segredos
 desligar_depuracao
 passo "Fim"
 diga "Celular nº $ID preparado. Falta o que é à mão: LEIA-ME.md › Checklist (Hiddify, Chrome, etiqueta)."

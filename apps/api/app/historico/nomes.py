@@ -627,7 +627,7 @@ PARAMETROS_SECRETOS = {"token", "secret", "state"}
 
 # --- o que mudou -------------------------------------------------------------
 TABELAS: dict[str, str] = {
-    # Admin › Celulares (09/12/2026, migration 0596).
+    # Admin › Celulares (09/12/2026, migration 0597).
     "celulares": "Celular",
     "pricing_overrides": "Preço da célula",
     "pricing_accounts": "Conta (Vendas)",
@@ -983,12 +983,12 @@ CAMPOS: dict[str, str] = {
     # users mostra o nome, não o id).
     "informativo_tipo": "Informativo",
     "informativo_usuario_id": "Usuário do informativo",
-    # Admin › Celulares (09/12/2026, migration 0596).
+    # Admin › Celulares (09/12/2026, migration 0597).
     "titular": "Titular",
     "chave_publica": "Chave do celular",
     "senha_vnc_enc": "Senha da tela",
-    "chave_acesso_enc": "Chave de acesso",
     "ultimo_sinal_em": "Último sinal",
+    "alerta_liberado_em": "Aviso de chave conferido em",
 }
 # M-93: as 10 posições de margem/frete da conta (services/pricing/posicoes).
 for _i in POSICOES:

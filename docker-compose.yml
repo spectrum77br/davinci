@@ -396,8 +396,10 @@ services:
     init: true
     user: "10022:10022"
     read_only: true
+    # /tmp: o log do sshd que a vigia lê (recomeça ao passar de 1 MB) e o
+    # estado dela.
     tmpfs:
-      - /tmp:size=1m,mode=1777
+      - /tmp:size=8m,mode=1777
       - /run:size=1m,mode=0755
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

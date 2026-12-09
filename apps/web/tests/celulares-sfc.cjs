@@ -59,6 +59,7 @@ new Function('exports', 'require', transpile(ler('../lib/celulares.ts')))(lib, r
   assert.equal(lib.podeAbrir({ ...base, estado: 'sem_resposta', online: false }).pode, true, 'não responde: deixa tentar')
   assert.equal(lib.podeAbrir({ ...base, estado: 'offline', online: false }).motivo, 'Sem sinal.')
   assert.equal(lib.podeAbrir({ ...base, tem_senha_vnc: false }).motivo, 'Falta a senha da tela (Editar).')
+  assert.deepEqual(lib.podeAbrir({ ...base, alerta: { quando: '2026-12-09T17:02:00Z', motivo: 'disputa', texto: 'x' } }), { pode: false, motivo: 'Chave usada em dois lugares (Editar).' })
   assert.equal(lib.podeAbrir({ ...base, estado: 'em_uso', sessao: { por: 'Ana', minha: false } }).pode, false)
   assert.equal(lib.podeAbrir({ ...base, estado: 'em_uso', sessao: { por: 'Eu', minha: true } }).pode, true, 'a minha: abre de novo')
 
@@ -78,9 +79,15 @@ new Function('exports', 'require', transpile(ler('../lib/celulares.ts')))(lib, r
 
   // O formulário: a chave colada com quebra de linha vira uma linha; vazio no editar = mantém.
   const CHAVE = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeFakeFakeFakeFakeFakeFakeFakeFakeFake davinci-celular-7'
-  const f = { nome: ' Celular Ana ', titular: 'Ana', lojas: '', observacao: '', chave_publica: CHAVE.replace(' davinci', '\ndavinci'), senha_vnc: 'Ab3dE6g8' }
+  const f0 = { nome: ' Celular Ana ', titular: 'Ana', lojas: '', observacao: '', chave_publica: CHAVE.replace(' davinci', '\ndavinci'), senha_vnc: 'Ab3dE6g8' }
+  // Chave ou senha da tela pedem o segundo código (mudam para onde a tela leva).
+  assert.match(lib.conferirForm(f0), /segundo código/)
+  assert.equal(lib.precisaCodigo(f0), true)
+  const f = { ...f0, codigo: ' codigo-certo ' }
   assert.equal(lib.conferirForm(f), null)
-  assert.deepEqual(lib.corpoForm(f, true), { nome: 'Celular Ana', titular: 'Ana', lojas: '', observacao: '', chave_publica: CHAVE, senha_vnc: 'Ab3dE6g8' })
+  assert.deepEqual(lib.corpoForm(f, true), { nome: 'Celular Ana', titular: 'Ana', lojas: '', observacao: '', chave_publica: CHAVE, senha_vnc: 'Ab3dE6g8', password: 'codigo-certo' })
+  assert.deepEqual(lib.corpoForm({ ...f, chave_publica: '', senha_vnc: '', liberar_alerta: true }, false), { nome: 'Celular Ana', titular: 'Ana', lojas: '', observacao: '', liberar_alerta: true, password: 'codigo-certo' })
+  assert.equal(lib.precisaCodigo({ ...f0, chave_publica: '', senha_vnc: '' }), false, 'nome/lojas: sem código')
   assert.deepEqual(lib.corpoForm({ ...f, chave_publica: '', senha_vnc: '' }, false), { nome: 'Celular Ana', titular: 'Ana', lojas: '', observacao: '' })
   assert.deepEqual(lib.corpoForm({ ...f, chave_publica: '', senha_vnc: '' }, true).chave_publica, '', 'no cadastro a chave pode ficar para depois')
   assert.match(lib.conferirForm({ ...f, nome: '  ' }), /nome/)
@@ -277,7 +284,7 @@ const Botao = { props: ['variant', 'size', 'as', 'asChild'], setup: (_, { slots 
 
 const CHAVE = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeFakeFakeFakeFakeFakeFakeFakeFakeFake davinci-celular-7'
 const celular = (o) => ({
-  lojas: null, observacao: null, ativo: true, tem_chave: true, impressao_chave: 'SHA256:falsa', tem_senha_vnc: true, tem_chave_acesso: true,
+  lojas: null, observacao: null, ativo: true, tem_chave: true, impressao_chave: 'SHA256:falsa', tem_senha_vnc: true, alerta: null,
   online: false, tela_ligada: null, ultimo_sinal_em: null, sessao: null, criado_em: null, atualizado_em: null,
   porta_vnc: 15900 + o.id, porta_ctl: 16900 + o.id, ...o,
 })
@@ -287,6 +294,7 @@ const LISTA = () => [
   celular({ id: 3, nome: 'Celular Carla', titular: 'Carla Teste', estado: 'em_uso', online: true, sessao: { por: 'Outra Pessoa', desde: '2026-12-09T17:02:00Z', estado: 'ativa', minha: false } }),
   celular({ id: 4, nome: 'Celular Davi', titular: 'Davi Teste', estado: 'sem_chave', tem_chave: false, impressao_chave: null, tem_senha_vnc: false }),
   celular({ id: 5, nome: 'Celular Velho', titular: 'Ex Titular', estado: 'inativo', ativo: false }),
+  celular({ id: 6, nome: 'Celular Fábio', titular: 'Fábio Teste', estado: 'pronto', online: true, alerta: { quando: '2026-12-09T17:05:00Z', motivo: 'disputa', texto: 'A chave deste celular tentou entrar de outro lugar enquanto ele estava conectado.' } }),
 ]
 const recusa = (status, detail) => Object.assign(new Error(`[API] ${status}`), { statusCode: status, data: { detail } })
 const ABERTURA = (id) => ({
@@ -295,7 +303,7 @@ const ABERTURA = (id) => ({
 })
 
 function servidor() {
-  const estado = { lista: LISTA(), chamadas: [], codigo: 'codigo-certo', abrir: null, eventos: [] }
+  const estado = { lista: LISTA(), chamadas: [], codigo: 'codigo-certo', abrir: null, eventos: [], chavesGravadas: true }
   const api = async (url, opts = {}) => {
     const metodo = opts.method ?? 'GET'
     const corpo = opts.body ? structuredClone(opts.body) : undefined
@@ -313,6 +321,8 @@ function servidor() {
     }
     m = /^\/api\/celulares\/(\d+)\/encerrar$/.exec(url)
     if (m && metodo === 'POST') return { ok: true, parou: true, erro: null, havia_sessao: true }
+    const sensivel = corpo && (corpo.chave_publica || corpo.senha_vnc || corpo.liberar_alerta || corpo.ativo === true)
+    if (sensivel && corpo.password !== estado.codigo) throw recusa(403, { code: corpo.password ? 'wrong_password' : 'codigo_obrigatorio' })
     if (metodo === 'POST' && url === '/api/celulares') {
       const c = celular({ id: 7, ...corpo, estado: 'nao_sondado', tem_chave: !!corpo.chave_publica, tem_senha_vnc: !!corpo.senha_vnc })
       estado.lista.push(c)
@@ -322,7 +332,10 @@ function servidor() {
     if (m && metodo === 'PATCH') {
       const c = estado.lista.find((x) => x.id === Number(m[1]))
       Object.assign(c, corpo.ativo === false ? { ativo: false, estado: 'inativo' } : {})
-      return structuredClone(c)
+      if (corpo.ativo === true) Object.assign(c, { ativo: true, estado: 'nao_sondado' })
+      if (corpo.liberar_alerta) c.alerta = null
+      // A chave trocada com o disco do servidor cheio: o banco salvou, o arquivo não.
+      return { ...structuredClone(c), chaves_gravadas: corpo.chave_publica ? estado.chavesGravadas : null }
     }
     throw recusa(404, { code: 'nao_existe' })
   }
@@ -417,6 +430,9 @@ async function montar({ user = { status: 'active', role: 'admin', celulares: tru
   assert.equal(t.noCartao(1, '[data-acao="encerrar"]'), null)
   assert.match(texto(t.cartao(4)), /Falta a chave/)
   assert.equal(t.noCartao(4, '[data-acao="abrir"]').disabled, true)
+  assert.match(texto(t.noCartao(6, '[data-alerta]')), /Chave usada em dois lugares às 14:05/)
+  assert.equal(t.noCartao(6, '[data-acao="abrir"]').disabled, true, 'aviso de chave: Abrir desligado')
+  assert.equal(t.noCartao(1, '[data-alerta]'), null)
   assert.equal(t.cartao(5), null, 'desativado fora dos cartões')
   assert.ok(t.$('[data-inativo="5"]'), 'desativado na lista de baixo')
 
@@ -594,12 +610,52 @@ async function montar({ user = { status: 'active', role: 'admin', celulares: tru
   await t.enviar('[data-janela="celular"]')
   assert.deepEqual(t.chamadas('PATCH', /^\/api\/celulares\/1$/)[0].corpo, { nome: 'Celular Ana', titular: 'Ana Teste', lojas: 'Loja Falsa 2', observacao: '' })
   await t.clicar(t.noCartao(1, '[data-acao="editar"]'))
+  assert.equal(t.$('[data-campo="codigo-form"]'), null, 'sem chave nem senha: sem o código')
   await t.digitar('[data-campo="chave"]', CHAVE.replace(' davinci', '\ndavinci'))
   await t.digitar('[data-campo="senha"]', 'Zz9yX8w7')
+  assert.ok(t.$('[data-campo="codigo-form"]'), 'chave/senha: pede o segundo código')
+  const patches1 = t.chamadas('PATCH', /^\/api\/celulares\/1$/).length
+  await t.enviar('[data-janela="celular"]')
+  assert.match(texto(t.$('[data-erro="form"]')), /segundo código/)
+  assert.equal(t.chamadas('PATCH', /^\/api\/celulares\/1$/).length, patches1, 'sem o código: nem manda')
+  await t.digitar('[data-campo="codigo-form"]', 'errado')
+  await t.enviar('[data-janela="celular"]')
+  assert.equal(texto(t.$('[data-erro="form"]')), 'Código errado.')
+  assert.equal(t.$('[data-campo="codigo-form"]').value, '', 'o código errado sai do campo')
+  t.srv.estado.chavesGravadas = false
+  await t.digitar('[data-campo="codigo-form"]', 'codigo-certo')
   await t.enviar('[data-janela="celular"]')
   const ultimo = t.chamadas('PATCH', /^\/api\/celulares\/1$/).at(-1).corpo
   assert.equal(ultimo.chave_publica, CHAVE)
   assert.equal(ultimo.senha_vnc, 'Zz9yX8w7')
+  assert.equal(ultimo.password, 'codigo-certo')
+  assert.match(texto(t.$('[data-aviso="erro"]')), /NÃO gravou o arquivo de chaves/, 'arquivo de chaves não gravado: aviso vermelho')
+  t.srv.estado.chavesGravadas = true
+
+  // Aviso de chave em dois lugares: Editar › "Já conferi" pede o código e libera o Abrir.
+  await t.clicar(t.noCartao(6, '[data-acao="editar"]'))
+  assert.match(texto(t.$('[data-alerta-form]')), /tentou entrar de outro lugar/)
+  t.$('[data-campo="liberar"]').click()
+  await esperar()
+  await t.digitar('[data-campo="codigo-form"]', 'codigo-certo')
+  await t.enviar('[data-janela="celular"]')
+  const lib6 = t.chamadas('PATCH', /^\/api\/celulares\/6$/).at(-1).corpo
+  assert.equal(lib6.liberar_alerta, true)
+  assert.equal(lib6.password, 'codigo-certo')
+  await esperar()
+  assert.equal(t.noCartao(6, '[data-alerta]'), null)
+  assert.equal(t.noCartao(6, '[data-acao="abrir"]').disabled, false)
+
+  // Reativar pede o código no próprio botão.
+  await t.clicar('[data-inativo="5"] [data-acao="editar"]')
+  assert.ok(t.$('[data-campo="codigo-form"]'), 'desativado: o campo do código já aparece')
+  const patches5 = t.chamadas('PATCH', /^\/api\/celulares\/5$/).length
+  await t.clicar('[data-acao="reativar"]')
+  assert.match(texto(t.$('[data-erro="form"]')), /segundo código para reativar/)
+  assert.equal(t.chamadas('PATCH', /^\/api\/celulares\/5$/).length, patches5)
+  await t.digitar('[data-campo="codigo-form"]', 'codigo-certo')
+  await t.clicar('[data-acao="reativar"]')
+  assert.deepEqual(t.chamadas('PATCH', /^\/api\/celulares\/5$/).at(-1).corpo, { ativo: true, password: 'codigo-certo' })
 
   // Desativar (confirma).
   await t.clicar(t.noCartao(2, '[data-acao="editar"]'))

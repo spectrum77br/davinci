@@ -274,6 +274,27 @@ async def patch_user(
     if "email" in data and data["email"]:
         new_email = data["email"].lower().strip()
         if new_email != u.email:
+            # O e-mail é a identidade (vira o open_id). Um admin não troca o e-mail de OUTRO admin
+            # (mesma regra da senha, cannot_set_admin_password) e ninguém toma o e-mail do dono:
+            # senão um admin poderia virar o dono, ou o admin de confiança de uma regra por e-mail
+            # (Admin › Celulares, 09/12/2026).
+            if u.role == UserRole.ADMIN and u.id != admin.id:
+                raise HTTPException(
+                    403,
+                    detail={
+                        "code": "cannot_edit_admin_email",
+                        "mensagem": "Só o próprio administrador troca o e-mail dele.",
+                    },
+                )
+            dono = _settings.owner_open_id
+            if f"email:{new_email}" == dono and u.open_id != dono:
+                raise HTTPException(
+                    403,
+                    detail={
+                        "code": "email_reservado",
+                        "mensagem": "Este e-mail é do dono da conta.",
+                    },
+                )
             dup = await session.execute(select(User).where(User.email == new_email))
             if dup.scalar_one_or_none():
                 raise HTTPException(409, detail={"code": "email_exists"})

@@ -17,12 +17,13 @@ O controle (ligar/desligar a captura) vai pela porta 16900+id até um ouvinte
 do Termux no celular (127.0.0.1:5901) que entende "start", "stop" e "status".
 
 Módulos:
-- `acesso`: quem pode (o dono e os admins de CELULARES_USUARIOS).
+- `acesso`: quem pode (o dono e os admins de CELULARES_USUARIOS, por id).
 - `chaves`: confere a chave SSH colada e escreve o authorized_keys do túnel.
 - `controle`: as portas e a conversa com o controle do celular.
 - `sessao`: o ticket de uso único e a trava de uma sessão por celular (Redis).
 - `ponte`: a sessão em si (WebSocket ⇄ TCP), com tempo máximo e sem uso.
 - `historico`: o que fica no Histórico (abrir, encerrar, falhas, fim da sessão).
+- `alertas`: os avisos da vigia do túnel (chave do celular usada em dois lugares).
 
 O IP da loja no celular (app/ip_celular, porta 21080) não muda em nada.
 """

@@ -22,7 +22,17 @@ dentro da rede `celulares_net` (api + túnel). Só a porta **2222** é publicada
 - Nada de shell, terminal, `-L`, agente, X11 (sshd_config). Conferido com o OpenSSH 10.3 em
   09/12: túnel certo funciona; outra porta, outro endereço, `-L`, comando, chave
   desconhecida, chave tirada do arquivo e 2ª conexão com a mesma chave são recusados.
-- A `vigia.sh` derruba a conexão do celular que saiu do arquivo (desativado ou chave trocada).
+- A `vigia.sh` (a cada 5 s, lendo o `/proc` e o log do sshd em `/tmp/sshd.log`):
+  - derruba a conexão do celular que saiu do arquivo (desativado ou chave trocada);
+  - derruba a conexão que autenticou e ficou 30 s sem segurar porta nenhuma (quem tem uma
+    cópia da chave e fica esperando a porta do celular soltar);
+  - **avisa** quando a mesma chave aparece em dois lugares: duas conexões vivas ao mesmo
+    tempo (derruba as duas) ou tentativas de entrar por mais de 90 s enquanto outra conexão
+    dela segura as portas. O aviso vai para `data/celulares-tunel/publico/alertas`
+    (`<epoch> SHA256:<impressão> <motivo>`); a tela Celulares mostra "Chave usada em dois
+    lugares" e bloqueia o Abrir daquele celular até prepará-lo de novo ou alguém liberar
+    (Editar, com o segundo código). Tudo o que ela faz aparece no `docker logs` com
+    `celulares_tunel vigia:`.
 - A chave do servidor fica em `data/celulares-tunel/hostkeys` (os celulares a fixam). **Nunca
   apagar**: sem ela, todos param até serem preparados de novo. A parte pública vai para
   `data/celulares-tunel/publico` e aparece em `GET /api/celulares/servidor`.
@@ -39,13 +49,16 @@ O `davinci-deploy` recusa mudança em `docker-compose*.yml` e `infra/`. Como no 
    install -d -m 0700 -o 10022 -g 10022 data/celulares-tunel/hostkeys
    install -d -m 0755 -o 10022 -g 10022 data/celulares-tunel/publico
    ```
-4. No `.env`, opcional: `CELULARES_USUARIOS=<e-mail do admin de confiança>` (vazio = só o dono).
-5. Build, migration (0596) com a imagem nova e `up -d` sem listar serviços (o roteiro de sempre).
+4. No `.env`, opcional: `CELULARES_USUARIOS=<id do admin de confiança>` (vazio = só o dono).
+   É o **id** (UUID) do usuário, não o e-mail (o e-mail se troca na tela de Usuários):
+   `select id from users where email = '…';`. E-mail na lista é ignorado (fica no log).
+5. Build, migration (0597) com a imagem nova e `up -d` sem listar serviços (o roteiro de sempre).
    A api é recriada: entra na `celulares_net` e ganha os volumes.
 6. Conferir:
    - `docker compose ps celulares_tunel` = healthy; `docker logs davinci-celulares_tunel-1`;
    - `cat data/celulares-tunel/publico/ssh_host_ed25519_key.pub` (a chave que os celulares fixam);
    - `cat data/celulares-tunel/chaves/authorized_keys` (só o cabeçalho até cadastrar celulares);
+   - `data/celulares-tunel/publico/alertas` não existe (só aparece com um aviso da vigia);
    - `docker exec davinci-celulares_tunel-1 id -u` = 10022; de dentro, `pg18` e `redis7` não resolvem;
    - de fora (do 4G, não do escritório): `nc -vz app.hadken.com 2222` conecta. A regra TCP 2222
      já existe no Firewall da Hetzner: conferir que a origem é "Any IPv4".

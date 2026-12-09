@@ -474,7 +474,9 @@ const LOGINS = [
           <h3 class="text-sm font-semibold">Dados</h3>
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label class="text-xs">Nome<input v-model="form.name" type="text" autocomplete="off" :class="CAMPO" /></label>
-            <label class="text-xs">E-mail<input v-model="form.email" type="email" autocomplete="off" :class="CAMPO" /></label>
+            <!-- O e-mail é a identidade (entra com ele): o de OUTRO administrador só ele mesmo troca
+                 (o servidor recusa, cannot_edit_admin_email, como a senha). -->
+            <label class="text-xs">E-mail<input v-model="form.email" type="email" autocomplete="off" :class="CAMPO" :disabled="isAdminUser && !isSelf" :title="isAdminUser && !isSelf ? 'Só o próprio administrador troca o e-mail dele.' : undefined" /></label>
             <label class="text-xs">Status
               <select v-model="form.status" :class="CAMPO" data-campo="status">
                 <option v-for="(nome, valor) in STATUS" :key="valor" :value="valor">{{ nome }}</option>

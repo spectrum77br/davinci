@@ -1,4 +1,4 @@
-"""Celulares de prontidão (0596, 09/12/2026): o celular da empresa que fica na
+"""Celulares de prontidão (0597, 09/12/2026): o celular da empresa que fica na
 casa do titular, aberto pelo DaVinci (Admin › Celulares). Ver app/celulares.
 
 O `id` decide as portas do túnel (15900+id para a tela, 16900+id para o
@@ -36,12 +36,16 @@ class Celular(Base):
     # "ssh-ed25519 AAAA…" sem comentário (a api normaliza). Vazia = celular
     # ainda não preparado: fica fora do authorized_keys.
     chave_publica: Mapped[str | None] = mapped_column(Text, nullable=True, unique=True)
-    # Cifradas (security/cipher.encrypt_bytes). O Histórico mascara os *_enc.
+    # Cifrada (security/cipher.encrypt_bytes). O Histórico mascara os *_enc. A chave de
+    # acesso do droidVNC-NG fica só no celular (o DaVinci não a usa).
     senha_vnc_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
-    chave_acesso_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     ativo: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     # Última vez que o controle do celular respondeu (a lista grava, no máximo 1×/min).
     ultimo_sinal_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Avisos da vigia do túnel ("chave usada em dois lugares") até esta hora já foram conferidos.
+    alerta_liberado_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     criado_em: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

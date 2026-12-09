@@ -17,6 +17,15 @@ Códigos de fechamento do WebSocket (o navegador mostra o texto):
   4001 Sessão encerrada · 4002 Tempo máximo · 4003 Sem uso · 4004 Aberta de
   novo em outra aba · 4005 Encerrada em outra tela · 4502 A tela do celular não
   abriu · 4503 O celular caiu · 4500 Erro na ponte.
+
+4502 × 4503 atrás do sshd do túnel: com o túnel de pé, a porta 15900+id é do
+sshd, que ACEITA a conexão e só então pede ao celular; se o droidVNC-NG não
+está servindo, o celular recusa e o sshd fecha sem mandar nada. Então:
+- conexão recusada ou sem resposta = ninguém segura a porta = o túnel do
+  celular caiu (4503);
+- aceitou e fechou antes do 1º byte (o cumprimento "RFB 003.008") = o túnel
+  está de pé, mas a tela não abriu (4502);
+- fechou depois de já ter passado tela = o celular caiu (4503).
 """
 
 from __future__ import annotations
@@ -82,7 +91,7 @@ async def rodar(
     try:
         leitor, escritor = await asyncio.wait_for(asyncio.open_connection(host, porta), 5)
     except (OSError, TimeoutError):
-        motivo = "sem_tela"
+        motivo = "celular_caiu"
         await _fechar(ws, motivo)
         await _finalizar(viva, motivo, ao_terminar)
         return motivo
@@ -107,10 +116,12 @@ async def rodar(
             await escritor.drain()
 
     async def do_celular() -> str:
+        recebeu = False
         while True:
             dados = await leitor.read(LEITURA)
             if not dados:
-                return "celular_caiu"
+                return "celular_caiu" if recebeu else "sem_tela"
+            recebeu = True
             await ws.send_bytes(dados)
 
     async def vigia() -> str:

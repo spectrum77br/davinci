@@ -208,7 +208,7 @@ async function encerrar() {
   let res: Encerramento | null = null
   let erro = ''
   try {
-    res = await api<Encerramento>(`/api/celulares/${props.celular.id}/encerrar`, { method: 'POST', timeout: 20000, retry: 0 })
+    res = await api<Encerramento>(`/api/celulares/${props.celular.id}/encerrar`, { method: 'POST', timeout: 25000, retry: 0 })
   } catch (e) {
     erro = mensagemErro(e)
   }
@@ -225,7 +225,7 @@ async function encerrar() {
 function pararSeFicouLigada() {
   if (!pararAoSair) return
   pararAoSair = false
-  api(`/api/celulares/${props.celular.id}/encerrar`, { method: 'POST', timeout: 20000, retry: 0 }).catch(() => {})
+  api(`/api/celulares/${props.celular.id}/encerrar`, { method: 'POST', timeout: 25000, retry: 0 }).catch(() => {})
 }
 
 function voltar() {
