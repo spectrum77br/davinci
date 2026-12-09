@@ -16,7 +16,7 @@ from test_store_sales_lista import (  # noqa: F401 - fixtures
     reference,
 )
 
-from app.erp_local import store_sales_resumo
+from app.erp_local import bling_mirror, store_sales_resumo
 from app.erp_local.core import ERPError
 
 
@@ -92,6 +92,54 @@ def test_resumo_writes_nothing(base):
         before = db.total_changes
         store_sales_resumo.resumo(db, "shopee", VORTAN, "261130KQCTTCRB")
         assert db.total_changes == before
+
+
+def test_copia_da_referencia_preserva_descricao_e_preco_quando_o_cadastro_muda(erp):
+    catalog(erp)
+    number = "PO-029-08888714599033690"
+    reference(
+        erp,
+        "orders",
+        [
+            {
+                "id": "t1",
+                "number": "303455",
+                "store_number": number,
+                "situation": "15",
+                "store": "205925390",
+                "date": "2026-11-09",
+                "total": "40.00",
+                "items": [
+                    {"sku": "a001.pi", "name": "Nome na cópia", "quantity": 1, "unit_price": "10"},
+                    {"sku": "a001.pi", "name": "Outro item", "quantity": 1, "unit_price": "30"},
+                ],
+            }
+        ],
+    )
+    with erp.connection() as db:
+        db.execute("UPDATE products SET name='Cadastro alterado' WHERE sku='a001.pi'")
+        original = store_sales_resumo.resumo(db, "temu", "205925390", number)
+        assert [p["nome"] for p in original["produtos"]] == ["Nome na cópia", "Outro item"]
+        assert [p["valor_total"] for p in original["produtos"]] == ["10.00", "30.00"]
+    bling_mirror.apply_orders(
+        erp,
+        [
+            {
+                "store_number": number,
+                "number": "303455",
+                "situation": "15",
+                "display_items": [
+                    {"sku": "a001.pi", "quantity": "1", "name": "Com desconto", "price": "10"},
+                    {"sku": "a001.pi", "quantity": "1", "name": "Outra linha"},
+                ],
+            }
+        ],
+    )
+    with erp.connection() as db:
+        corrigida = store_sales_resumo.resumo(db, "temu", "205925390", number)
+    assert [p["nome"] for p in corrigida["produtos"]] == ["Com desconto", "Outra linha"]
+    assert [p["valor_total"] for p in corrigida["produtos"]] == ["10.00", None]
+    assert corrigida["totais"] == original["totais"]
 
 
 def test_route_of_the_resumo(tmp_path, monkeypatch):

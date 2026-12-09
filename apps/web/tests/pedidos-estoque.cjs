@@ -168,10 +168,45 @@ async function run() {
     assert.match(document.querySelector('tbody').textContent, /Impressão pela equipe autorizada/)
     button('Excel').click()
     assert.match(await abrirPlanilha(blob), /Impressão pela equipe autorizada/)
+    // Mesmo SKU repetido em um pedido e vendido em outro: conserva cada item e conta o pedido só uma vez.
+    const itensRepetidos = [
+      { id: 'venda-A-1', pedido_bling: '801', sku: 'Item.pi', produto: 'Nome da venda A', loja: 'Conta A' },
+      { id: 'venda-A-2', pedido_bling: '801', sku: 'Item.pi', produto: 'Nome da venda B', loja: 'Conta A' },
+      { id: 'venda-B-1', pedido_bling: '802', sku: 'Item.pi', produto: 'Nome da venda C', loja: 'Conta B' },
+    ]
+    const contagem = () => document.querySelector('[aria-label="Contagem da lista"]').textContent.replace(/\s+/g, ' ').trim()
+    responder = async () => ({ colunas: ['pedido_bling', 'sku', 'produto', 'loja'], data: itensRepetidos })
+    button('Marcar todas').click()
+    button('Atualizar').click()
+    await tick()
+    assert.equal(document.querySelectorAll('tbody tr').length, 3)
+    assert.equal(contagem(), '2 pedidos · 3 itens')
+    const planilhaItens = async () => {
+      button('Excel').click()
+      return abrirPlanilha(blob)
+    }
+    const exportados = await planilhaItens()
+    assert.equal((exportados.match(/>Item\.pi</g) || []).length, 3)
+    for (const item of itensRepetidos) assert.ok(exportados.includes(item.produto))
+    search.value = 'conta a'; search.dispatchEvent(new window.Event('input')); await tick()
+    assert.equal(contagem(), '1 pedido · 2 itens')
+    search.value = 'venda c'; search.dispatchEvent(new window.Event('input')); await tick()
+    assert.equal(contagem(), '1 pedido · 1 item')
+    search.value = ''; search.dispatchEvent(new window.Event('input'))
+    const de = document.querySelector('[aria-label="Expedição de"]')
+    const ate = document.querySelector('[aria-label="Expedição até"]')
+    de.value = '2030-06-12'; de.dispatchEvent(new window.Event('input'))
+    ate.value = '2030-06-10'; ate.dispatchEvent(new window.Event('input'))
+    await tick()
+    assert.deepEqual(calls.at(-1).opts.query, { data_inicio: '2030-06-10', data_fim: '2030-06-12' })
+    const operar = new URL([...document.querySelectorAll('a')].find(a => a.textContent.trim() === 'Operar pedidos').href)
+    assert.equal(operar.searchParams.get('data_inicio'), '2030-06-10')
+    assert.equal(operar.searchParams.get('data_fim'), '2030-06-12')
     // Troca de grupo na mesma sessão. A política do servidor prevalece sobre o layout já salvo.
     responder = async () => ({ sem_layout: true, colunas: ['quantidade', 'produto'], data: [row] })
     button('Atualizar').click(); await tick()
     assert.equal(button('Layout'), undefined)
+    assert.equal(contagem(), '1 item', 'a contagem de pedidos só aparece quando o grupo pode ver o número')
     assert.equal(document.querySelector('[data-ordem-th], [data-ordem-item]'), null)
     assert.deepEqual(headings(), ['Produto', 'Quantidade'])
     button('Excel').click()

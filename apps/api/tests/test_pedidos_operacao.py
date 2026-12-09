@@ -4,8 +4,9 @@ from datetime import UTC, date, datetime
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy import select
 
-from app.models import BlingOrder, DevolucaoRastreio, StoreInfo, UserRole
+from app.models import BlingOrder, DevolucaoRastreio, StockCheck, StoreInfo, UserRole
 from app.routers import pedidos_operacao
 from app.services import pedidos_estoque_catalogo
 from app.services.estoque_movimentacao import ErpForaError
@@ -68,7 +69,7 @@ async def test_cerca_antes_de_catalogo_e_projecao_da_resposta(client, equipe, mo
     catalogo = AsyncMock(
         return_value={
             "item.pi": {
-                "sku": "item.pi",
+                "sku": "ITEM.PI",
                 "nome": "Nome do novo Estoque",
                 "disponivel": 0,
                 "custo": 999,
@@ -90,7 +91,7 @@ async def test_cerca_antes_de_catalogo_e_projecao_da_resposta(client, equipe, mo
     assert set(linhas) == {"item.pi", "historico.pi", "kit.pi+brinde.ci"}
     catalogo.assert_awaited_once_with(set(linhas))
     assert (linhas["item.pi"]["produto"], linhas["item.pi"]["disponivel"]) == (
-        "Nome do novo Estoque",
+        "Vendido item.pi",
         0,
     )
     assert linhas["historico.pi"]["disponivel"] is None
@@ -105,30 +106,60 @@ async def test_cerca_antes_de_catalogo_e_projecao_da_resposta(client, equipe, mo
     assert all(
         set(r) == {*pedidos_operacao.METADADOS, *pedidos_operacao.COLUNAS} for r in linhas.values()
     )
-    legado = (await client.get("/api/estoque/pedidos", params=PERIODO)).json()["data"]
-    assert {r["id"] for r in legado} == {r["id"] for r in linhas.values()}
-    for original in legado:
-        atual = linhas[original["sku"]]
-        assert atual["cliente"] == "Comprador da equipe"
-        for k in (
-            "pedido_bling",
-            "loja",
-            "cliente",
-            "etiqueta_em",
-            "etiqueta_impressa_em",
-            "status",
-            "video",
-            "observacao",
-            "chamado_atraso",
-            "etiqueta_disponivel",
-            "etiqueta_restrita",
-        ):
-            assert atual[k] == original[k], k
     assert "Cliente de outra equipe" not in resp.text and "Centro secreto" not in resp.text
     assert not (
         {"categoria_venda", "centro_custo", "custo", "total", "margem", "cpf", "endereco"}
         & set(data["colunas"])
     )
+
+
+@pytest.mark.parametrize(
+    ("equipe_vendas", "tags", "pedidos", "linhas"),
+    [
+        (101, ["pi"], 3, 3),
+        (101, ["ci"], 2, 2),
+        (101, ["ci", "pi"], 4, 5),
+        (102, ["pi"], 1, 1),
+        (102, ["ci"], 0, 0),
+    ],
+)
+async def test_paridade_dos_itens_e_agregados_por_equipe(
+    client, db, equipe, monkeypatch, equipe_vendas, tags, pedidos, linhas
+):
+    equipe.sales_teams = [equipe_vendas]
+    equipe.stock_tags = tags
+    item = await db.scalar(select(BlingOrder).where(BlingOrder.item_codigo == "item.pi"))
+    item.item_quantidade = 3
+    item.situacao = "21"
+    db.add(StockCheck(
+        user_id=equipe.id, section="pedido", reference_id=str(item.id),
+        reference_date=DIA, conferido=True, observacao="Separado",
+    ))
+    await db.commit()
+
+    async def saldos_atuais(codigos):
+        return {
+            codigo: {"sku": codigo.upper(), "nome": "Nome atual", "disponivel": 4.5}
+            for codigo in codigos
+        }
+
+    monkeypatch.setattr(pedidos_estoque_catalogo, "por_sku", saldos_atuais)
+    controle = await client.get("/api/estoque/pedidos", params=PERIODO)
+    resposta = await client.get(URL, params=PERIODO)
+    assert controle.status_code == resposta.status_code == 200
+    referencia, atual = controle.json(), resposta.json()
+    assert atual["periodo"] == referencia["periodo"]
+    original = {r["id"]: r for r in referencia["data"]}
+    assert len(atual["data"]) == len(original) == linhas
+    assert len({r["pedido_bling"] for r in atual["data"]}) == pedidos
+    assert {r["id"] for r in atual["data"]} == original.keys()
+    for r in atual["data"]:
+        assert r["disponivel"] == 4.5 and r["tag"] in tags
+        for campo, valor in r.items():
+            if campo not in {"tag", "disponivel"}:
+                assert valor == original[r["id"]].get(campo), campo
+        if r["sku"] == "item.pi":
+            assert (r["quantidade"], r["observacao"]) == (3, "Separado")
 
 
 async def test_gerente_ve_pedidos_mas_saldo_so_das_tags(client, db, equipe, monkeypatch):

@@ -4,7 +4,7 @@ import { ChevronDown, Download, RefreshCw, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { isoToday } from '~/lib/date'
-import { avisoEtiquetaRestrita, corteTitulo, podeImprimirEtiqueta, previsaoDia } from '~/lib/expedicaoPedido'
+import { avisoEtiquetaRestrita, corteTitulo, periodoExpedicao, podeImprimirEtiqueta, previsaoDia } from '~/lib/expedicaoPedido'
 import { erroLinkMega } from '~/lib/linkMega'
 import { gerarXlsx, TIPO_XLSX } from '~/lib/planilhaXlsx'
 
@@ -54,6 +54,7 @@ type Pagina = { colunas: string[]; data: Item[]; sem_layout?: boolean }
 const { api } = useApi()
 const inicio = ref(isoToday())
 const fim = ref(inicio.value)
+const periodo = computed(() => periodoExpedicao(inicio.value, fim.value))
 const busca = ref('')
 const pagina = shallowRef<Pagina | null>(null)
 const carregando = ref(false)
@@ -68,16 +69,10 @@ async function atualizar() {
   consulta = atual
   erro.value = ''
   videoPendente.value = false
-  if (!inicio.value || !fim.value || inicio.value > fim.value) {
-    pagina.value = null
-    carregando.value = false
-    erro.value = 'Escolha um período válido para a expedição.'
-    return
-  }
   carregando.value = true
   try {
     const resposta = await api<Pagina>('/api/estoque/pedidos/operacao', {
-      query: { data_inicio: inicio.value, data_fim: fim.value }, signal: atual.signal,
+      query: { data_inicio: periodo.value.inicio, data_fim: periodo.value.fim }, signal: atual.signal,
     })
     if (atual.signal.aborted) return
     if (!Array.isArray(resposta?.colunas) || !Array.isArray(resposta?.data)) throw Error()
@@ -188,7 +183,7 @@ function celula(item: Item, campo: Campo): string | number {
 }
 // 09/12/2026 (Marco): a Operação saiu de dentro de Pedidos; o atalho abre a aba Pedidos do Controle de Estoque.
 function caminhoOperacao(item?: Item) {
-  const params = new URLSearchParams({ aba: 'pedidos', data_inicio: inicio.value, data_fim: fim.value })
+  const params = new URLSearchParams({ aba: 'pedidos', data_inicio: periodo.value.inicio, data_fim: periodo.value.fim })
   const numero = item?.pedido_marketplace || item?.pedido_bling
   if (numero) params.set('pedido', String(numero))
   return `/controle-estoque?${params}`
@@ -199,12 +194,16 @@ const linhas = computed(() => {
   const termo = busca.value.trim().toLocaleLowerCase('pt-BR')
   return termo ? itens.filter(item => permitidas.value.some(c => String(celula(item, c.chave)).toLocaleLowerCase('pt-BR').includes(termo))) : itens
 })
+const quantidadePedidos = computed(() => {
+  if (!pagina.value?.colunas.includes('pedido_bling')) return null
+  return new Set(linhas.value.map(item => item.pedido_bling).filter(Boolean)).size
+})
 function excel() {
   if (!visiveis.value.length || !linhas.value.length) return
   const dados = [visiveis.value.map(c => c.rotulo), ...linhas.value.map(item => visiveis.value.map(c => celula(item, c.chave)))]
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([gerarXlsx(dados, 'Pedidos') as BlobPart], { type: TIPO_XLSX }))
-  link.download = `pedidos-estoque-${inicio.value}-${fim.value}.xlsx`
+  link.download = `pedidos-estoque-${periodo.value.inicio}-${periodo.value.fim}.xlsx`
   link.click()
   URL.revokeObjectURL(link.href)
 }
@@ -247,7 +246,10 @@ function excel() {
       <button type="button" class="btn btn-sm h-8" :disabled="!linhas.length || !visiveis.length" @click="excel"><Download class="mr-1 size-3.5" /> Excel</button>
       <button type="button" class="btn btn-primary btn-sm h-8" :disabled="carregando" @click="atualizar"><RefreshCw class="mr-1 size-3.5" /> Atualizar</button>
       <NuxtLink class="btn btn-sm h-8" :to="caminhoOperacao()" title="Separação, impressão de etiquetas e registro de vídeos">Operar pedidos</NuxtLink>
-      <span v-if="pagina" class="ml-auto text-muted-foreground">{{ linhas.length }} {{ linhas.length === 1 ? 'item' : 'itens' }}</span>
+      <span v-if="pagina" class="ml-auto text-muted-foreground" aria-label="Contagem da lista">
+        <template v-if="quantidadePedidos !== null">{{ quantidadePedidos }} {{ quantidadePedidos === 1 ? 'pedido' : 'pedidos' }} · </template>
+        {{ linhas.length }} {{ linhas.length === 1 ? 'item' : 'itens' }}
+      </span>
     </div>
     <p v-if="erro" role="alert" class="text-sm text-destructive">
       {{ erro }} <NuxtLink v-if="videoPendente" :to="caminhoOperacao()" class="underline">Responder à solicitação de vídeo</NuxtLink>

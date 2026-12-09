@@ -397,3 +397,27 @@ def test_nothing_about_the_buyer_is_kept(erp):
     assert "Fulano" not in kept and "01310100" not in kept
     for word in ("nome", "cpf", "cnpj", "documento", "endereco", "cep", "telefone", "email"):
         assert word not in bling_old_orders.SQL.lower()
+
+
+def test_copia_antiga_rele_descricao_por_linha_sem_reescrever_origem(base):
+    stores(base)
+    order = raw("ANTIGO", "700001", items=[{"sku": "b007.20", "quantity": "2", "price": "23.00"}])
+    read(base, [order])
+    with base.connection() as db:
+        original = bling_old_orders.one(db, "ANTIGO")
+        before = store_sales_resumo.resumo(db, "shopee", VORTAN, "ANTIGO")["totais"]
+    old_item = by_number(lista(base))["ANTIGO"]["itens"][0]
+    assert old_item["nome"] == "Mala Escudo tamanho 20 - Preta"
+    order["display_items"] = [
+        {"sku": "b007.20", "name": "Mala antiga", "quantity": "1", "price": "23.00"},
+        {"sku": "b007.20", "name": "Mala personalizada", "quantity": "1", "price": "23.00"},
+    ]
+    assert read(base, [order], NOW + timedelta(hours=1))["changed"]
+    with base.connection() as db:
+        db.execute("UPDATE products SET name='Cadastro atual' WHERE sku='b007.20'")
+        assert bling_old_orders.one(db, "ANTIGO")[:6] == original
+        atual = store_sales_resumo.resumo(db, "shopee", VORTAN, "ANTIGO")
+    assert atual["totais"] == before
+    nomes = ["Mala antiga", "Mala personalizada"]
+    assert [p["nome"] for p in atual["produtos"]] == nomes
+    assert [i["nome"] for i in by_number(lista(base))["ANTIGO"]["itens"]] == nomes

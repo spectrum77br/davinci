@@ -1,5 +1,12 @@
 import { isoDateBrt, isoDaysAgo, isoToday } from '~/lib/date'
 
+// As duas listas consultam o mesmo período de expedição, inclusive com os limites invertidos.
+export function periodoExpedicao(de: string, ate: string) {
+  const inicio = de || isoToday()
+  const fim = ate || isoToday()
+  return inicio <= fim ? { inicio, fim } : { inicio: fim, fim: inicio }
+}
+
 type CortePedido = {
   loja?: string | null
   ship_deadline?: string | null
