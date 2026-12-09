@@ -9,6 +9,10 @@ e abre o que a soma deles libera. O administrador segue com acesso total, sem gr
   só as telas ligadas).
 - `acesso_grupo_membros`: quem está em cada grupo.
 
+- `acesso_grupos.colunas` (09/12/2026, migration 0593): as colunas das tabelas que o grupo
+  desliga e as tabelas em que ele tira o Layout; o resultado por pessoa fica em
+  `users.colunas_grupo` (services/acesso_colunas).
+
 O que cada rota confere continua sendo `users.permissions`: ela vira o RESULTADO da soma dos
 grupos da pessoa, regravada quando o grupo ou os grupos da pessoa mudam
 (services/acesso_grupos). Quem não entrou em nenhum grupo fica com o que já tinha.
@@ -41,6 +45,11 @@ class AcessoGrupo(Base, TimestampMixin):
         String(DESCRICAO_MAX), nullable=False, default="", server_default=""
     )
     permissoes: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    # As colunas das tabelas (09/12/2026, migration 0593): só o que foge do padrão, por tabela —
+    # {"contas": {"ocultas": ["password"], "sem_layout": true}} (services/acesso_colunas).
+    colunas: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
 

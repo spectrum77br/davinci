@@ -1,6 +1,6 @@
 import re
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Any
 
 import structlog
 from arq.connections import ArqRedis
@@ -23,7 +23,7 @@ from app.security.otp import (
     verify_code,
 )
 from app.security.password import dummy_verify, verify_password
-from app.services import erp_acesso, sistema_mudancas
+from app.services import acesso_colunas, erp_acesso, sistema_mudancas
 from app.services.app_uranyx import acesso as app_uranyx_acesso
 from app.services.atendimento import acesso as atendimento_acesso
 from app.services.rate_limit import RateLimitError, sliding_window_check
@@ -392,9 +392,13 @@ async def me(
     except Exception:  # noqa: BLE001
         logger.warning("historico_me_falhou")
         ve = False
-    extra: dict[str, bool] = {}
+    extra: dict[str, Any] = {}
     if ve:
         extra["historico"] = True
+    # As colunas das tabelas fechadas pelos grupos da pessoa (09/12/2026): por tabela, as
+    # desligadas e se o Layout saiu. Vem SEMPRE; vazio para administrador e para quem não tem
+    # nada fechado (composables/useColunasDoGrupo, no web).
+    extra["colunas"] = acesso_colunas.da_pessoa(user)
     # /atendimento: a mesma regra da trava da API (menu e página leem isto).
     # Fase de observação (07/10/2026): `atendimento` = vê a caixa (toda pessoa
     # ativa, menos o operador de estoque); `atendimento_mexe` = responde e muda

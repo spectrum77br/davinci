@@ -91,7 +91,13 @@ from app.schemas.pricing import (
 )
 from app.schemas.products import JobCreatedOut
 from app.security.cipher import decrypt, encrypt
-from app.services import bancos, garantia_prazo, produto_ean, store_info_flex
+from app.services import (
+    acesso_colunas,
+    bancos,
+    garantia_prazo,
+    produto_ean,
+    store_info_flex,
+)
 from app.services import centros_custo as centros_svc
 from app.services.certificacao_produto import (
     MODELO_SO_LEITURA,
@@ -3729,6 +3735,8 @@ async def list_store_info(
         if iname:
             integ_keys.add((iname.strip().lower(), iplat_val.lower()))
 
+    # As colunas que os grupos da pessoa desligam em Contas (09/12/2026): o dado nem sai daqui.
+    cortados = acesso_colunas.campos_cortados(user, "contas")
     out_list: list[StoreInfoOut] = []
     for r in rows:
         sname = (r.account_name or "").strip().lower()
@@ -3743,6 +3751,8 @@ async def list_store_info(
                 nomes_bancos=nomes_bancos,
             )
         )
+        if cortados:
+            acesso_colunas.cortar(out_list[-1], cortados)
     return out_list
 
 
@@ -4113,6 +4123,15 @@ async def reveal_store_info_password(
             )
         )
     ).scalar_one_or_none()
+    # A coluna Senha desligada pelos grupos da pessoa (09/12/2026): a senha não é revelada.
+    if "password" in acesso_colunas.ocultas(user, "contas"):
+        raise HTTPException(
+            403,
+            detail={
+                "code": "coluna_fechada",
+                "message": "A coluna Senha não está liberada para o seu grupo.",
+            },
+        )
     if row is None:
         raise HTTPException(404, detail={"code": "store_info_not_found"})
     if not row.password_enc:

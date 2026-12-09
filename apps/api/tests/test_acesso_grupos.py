@@ -16,6 +16,9 @@ grupos; a pessoa entra em um ou mais e abre a SOMA deles; administrador segue co
   grupo; quem nunca entrou em grupo não muda; administrador não entra em grupo;
 - as caixinhas antigas (PATCH /api/users/{id}/permissions): recusadas para quem está em grupo e
   sem apagar as chaves soltas de quem não está.
+- as colunas das tabelas (09/12/2026, migration 0593, services/acesso_colunas): o grupo guarda só
+  o que foge do padrão; na pessoa vale o mais aberto entre os grupos que abrem a tela; o /me
+  manda o resultado; em Contas o servidor corta o dado e não revela a senha.
 Só usuários e grupos criados pelo próprio teste (banco de teste).
 """
 
@@ -30,14 +33,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.deps.auth import require_admin
 from app.historico import nomes
 from app.main import app
-from app.models import AcessoGrupo, AcessoGrupoMembro, User, UserRole
+from app.models import AcessoGrupo, AcessoGrupoMembro, StoreInfo, User, UserRole
 from app.models.acesso_grupo import DESCRICAO_MAX, NOME_MAX
 from app.models.base import Base
 from app.schemas.permissions import RESOURCES
+from app.security.cipher import encrypt
+from app.services import acesso_colunas
 from app.services import acesso_grupos as svc
 
 _RAIZ = Path(__file__).resolve().parents[1]
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0592_acesso_grupos.py"
+_MIGRATION_COLUNAS = _RAIZ / "alembic" / "versions" / "0593_acesso_grupos_colunas.py"
 URL = "/api/acesso/grupos"
 
 VER = {"view": True, "edit": False, "delete": False}
@@ -46,8 +52,8 @@ TUDO = {"view": True, "edit": True, "delete": True}
 NADA = {"view": False, "edit": False, "delete": False}
 
 
-def _carregar():
-    spec = importlib.util.spec_from_file_location("migration_0592", _MIGRATION)
+def _carregar(arquivo: Path = _MIGRATION):
+    spec = importlib.util.spec_from_file_location(f"migration_{arquivo.stem[:4]}", arquivo)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -166,8 +172,15 @@ def test_0592_e_a_ponta_unica_e_as_constantes_batem():
     assert mod.revision == "0592_acesso_grupos"
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
-    # Uma ponta só: com duas, o `alembic upgrade head` do deploy recusa.
-    assert ScriptDirectory.from_config(cfg).get_heads() == [mod.revision]
+    # Uma ponta só: com duas, o `alembic upgrade head` do deploy recusa. Desde 09/12/2026 a ponta
+    # é a 0593 (as colunas das tabelas por grupo), logo depois desta.
+    colunas = _carregar(_MIGRATION_COLUNAS)
+    assert colunas.revision == "0593_acesso_grupos_colunas"
+    assert colunas.down_revision == mod.revision
+    assert ScriptDirectory.from_config(cfg).get_heads() == [colunas.revision]
+    assert colunas.GRUPOS == AcessoGrupo.__tablename__ and colunas.USUARIOS == User.__tablename__
+    assert colunas.COLUNAS in AcessoGrupo.__table__.columns
+    assert colunas.COLUNAS_DA_PESSOA in User.__table__.columns
     assert (mod.NOME_MAX, mod.DESCRICAO_MAX) == (NOME_MAX, DESCRICAO_MAX)
     assert mod.GRUPOS == AcessoGrupo.__tablename__
     assert mod.MEMBROS == AcessoGrupoMembro.__tablename__
@@ -211,23 +224,38 @@ async def _amarras(db: AsyncSession, schema: str) -> list[tuple]:
 
 async def test_0592_sobe_igual_ao_model_nao_mexe_em_ninguem_e_so_desce_vazia(db: AsyncSession):
     mod = _carregar()
+    mod93 = _carregar(_MIGRATION_COLUNAS)  # a 0593, as colunas das tabelas (09/12/2026)
     modelo = Base.metadata.schema
     rascunho = f"{modelo}_m0592"
 
-    async def passo(nome: str) -> None:
+    async def passo(nome: str, de=mod) -> None:
         from alembic.migration import MigrationContext
         from alembic.operations import Operations
 
         def rodar(conn) -> None:
             with Operations.context(MigrationContext.configure(conn)):
-                getattr(mod, nome)()
+                getattr(de, nome)()
 
         await (await db.connection()).run_sync(rodar)
         await db.commit()
 
+    async def coluna_da_pessoa() -> tuple | None:
+        linha = await db.execute(
+            text(
+                "SELECT udt_name, is_nullable FROM information_schema.columns"
+                " WHERE table_schema = :s AND table_name = 'users'"
+                " AND column_name = 'colunas_grupo'"
+            ),
+            {"s": rascunho},
+        )
+        achada = linha.first()
+        return tuple(achada) if achada else None
+
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{rascunho}"'))
     await db.execute(text(f'CREATE TABLE "{rascunho}".users (LIKE "{modelo}".users INCLUDING ALL)'))
+    # O users do rascunho nasce do model de hoje; a coluna da 0593 sai para ela mesma criar.
+    await db.execute(text(f'ALTER TABLE "{rascunho}".users DROP COLUMN colunas_grupo'))
     quem = uuid.uuid4()
     await db.execute(
         text(
@@ -238,9 +266,13 @@ async def test_0592_sobe_igual_ao_model_nao_mexe_em_ninguem_e_so_desce_vazia(db:
         {"id": quem},
     )
     await db.commit()
-    mod.SCHEMA = rascunho
+    mod.SCHEMA = mod93.SCHEMA = rascunho
     try:
         await passo("upgrade")
+        assert await coluna_da_pessoa() is None
+        await passo("upgrade", mod93)
+        assert await coluna_da_pessoa() == ("jsonb", "YES")
+        assert await db.scalar(text(f'SELECT colunas_grupo FROM "{rascunho}".users')) is None
         assert await _colunas(db, rascunho) == await _colunas(db, modelo)
         assert await _amarras(db, rascunho) == await _amarras(db, modelo)
         # Nenhum grupo nasce e a pessoa fica como estava.
@@ -255,8 +287,23 @@ async def test_0592_sobe_igual_ao_model_nao_mexe_em_ninguem_e_so_desce_vazia(db:
                 text(f"INSERT INTO \"{rascunho}\".acesso_grupos (nome) VALUES ('VENDAS')")
             )
         await db.rollback()
+        # O grupo nasce sem coluna desligada; com alguma, a 0593 não desce.
+        assert await db.scalar(text(f'SELECT colunas FROM "{rascunho}".acesso_grupos')) == {}
+        await db.execute(
+            text(
+                f'UPDATE "{rascunho}".acesso_grupos SET colunas ='
+                " '{\"contas\": {\"ocultas\": [\"password\"], \"sem_layout\": false}}'::jsonb"
+            )
+        )
+        await db.commit()
+        with pytest.raises(RuntimeError, match="0593 não desce"):
+            await passo("downgrade", mod93)
+        await db.rollback()
+        assert await coluna_da_pessoa() == ("jsonb", "YES")
+        await db.execute(text(f"UPDATE \"{rascunho}\".acesso_grupos SET colunas = '{{}}'::jsonb"))
+        await db.commit()
         # Com grupo cadastrado não desce (e nada muda).
-        with pytest.raises(RuntimeError, match="não desce"):
+        with pytest.raises(RuntimeError, match="0592 não desce"):
             await passo("downgrade")
         await db.rollback()
         assert await db.scalar(text(f'SELECT count(*) FROM "{rascunho}".acesso_grupos')) == 1
@@ -271,10 +318,14 @@ async def test_0592_sobe_igual_ao_model_nao_mexe_em_ninguem_e_so_desce_vazia(db:
         await db.execute(text(f'DELETE FROM "{rascunho}".acesso_grupos'))
         await db.commit()
         assert await db.scalar(text(f'SELECT count(*) FROM "{rascunho}".acesso_grupo_membros')) == 0
-        # Vazia, desce e sobe de novo.
+        # Vazia, desce (a 0593 primeiro) e sobe de novo.
+        await passo("downgrade", mod93)
+        assert await coluna_da_pessoa() is None
+        assert "colunas" not in {c[1] for c in await _colunas(db, rascunho)}
         await passo("downgrade")
         assert await _colunas(db, rascunho) == []
         await passo("upgrade")
+        await passo("upgrade", mod93)
         assert await _colunas(db, rascunho) == await _colunas(db, modelo)
     finally:
         await db.rollback()
@@ -566,6 +617,210 @@ async def test_as_caixinhas_antigas_recusam_quem_esta_em_grupo_e_guardam_as_chav
     )
     assert (r.status_code, r.json()["detail"]["code"]) == (409, "usuario_em_grupos")
     assert (await _relida(db, solta)).permissions["chamados"] == NADA
+
+
+# ================================================================ as colunas das tabelas
+
+SO_SENHA = {"contas": {"ocultas": ["password"], "sem_layout": False}}
+CONTAS_VER = {"lojas_info": VER}
+
+
+def test_colunas_limpar_guarda_so_o_que_foge_do_padrao():
+    contas = acesso_colunas.POR_CHAVE["contas"]
+    assert contas.tela == "lojas_info" and contas.tela in RESOURCES
+    assert len(set(contas.chaves)) == len(contas.chaves)
+    # A ordem é a da tabela; coluna repetida conta uma vez; o que não é lista vira nada.
+    pedido = {"contas": {"ocultas": ["phone", "password", "phone"], "sem_layout": False}}
+    assert acesso_colunas.limpar(pedido, CONTAS_VER) == {
+        "contas": {"ocultas": ["phone", "password"], "sem_layout": False}
+    }
+    # Nada desligado e o Layout no lugar = nem fica gravado.
+    assert acesso_colunas.limpar({"contas": {"ocultas": [], "sem_layout": False}}, CONTAS_VER) == {}
+    assert acesso_colunas.limpar({"contas": {"ocultas": "password"}}, CONTAS_VER) == {}
+    assert acesso_colunas.limpar({"contas": {"sem_layout": True}}, CONTAS_VER) == {
+        "contas": {"ocultas": [], "sem_layout": True}
+    }
+    # A tabela de uma tela que o grupo não abre sai.
+    assert acesso_colunas.limpar(SO_SENHA, {"chamados": TUDO}) == {}
+    assert acesso_colunas.limpar(SO_SENHA, {"lojas_info": NADA}) == {}
+    assert acesso_colunas.limpar(None, CONTAS_VER) == {}
+    # O que não existe é apontado (tabela ou "tabela.coluna").
+    assert acesso_colunas.desconhecidas(SO_SENHA) == []
+    assert acesso_colunas.desconhecidas(
+        {"contas": {"ocultas": ["nao_existe", "email"]}, "outra": {"ocultas": []}}
+    ) == ["contas.nao_existe", "outra"]
+
+
+def test_colunas_da_pessoa_vale_o_mais_aberto_entre_os_grupos_que_abrem_a_tela():
+    senha_e_fone = {"contas": {"ocultas": ["password", "phone"], "sem_layout": True}}
+    # Um grupo só: o que ele fecha.
+    assert acesso_colunas.resultado([(CONTAS_VER, senha_e_fone)]) == {
+        "contas": {"ocultas": ["phone", "password"], "sem_layout": True}
+    }
+    # Dois que abrem a tela: só some o que os dois desligam; o Layout só sai se os dois tiram.
+    assert acesso_colunas.resultado([(CONTAS_VER, senha_e_fone), (CONTAS_VER, SO_SENHA)]) == {
+        "contas": {"ocultas": ["password"], "sem_layout": False}
+    }
+    # O outro abre a tela sem fechar nada: a pessoa vê tudo.
+    assert acesso_colunas.resultado([(CONTAS_VER, senha_e_fone), (CONTAS_VER, {})]) is None
+    # O outro grupo não abre a tela: não conta.
+    assert acesso_colunas.resultado([(CONTAS_VER, SO_SENHA), ({"chamados": TUDO}, {})]) == SO_SENHA
+    # Nenhum grupo, ou nenhum que abra a tela: nada fechado.
+    assert acesso_colunas.resultado([]) is None
+    assert acesso_colunas.resultado([({"chamados": TUDO}, SO_SENHA)]) is None
+
+
+def test_colunas_o_que_o_servidor_corta_e_administrador_ve_tudo():
+    pessoa = User(role=UserRole.USER, colunas_grupo={
+        "contas": {"ocultas": ["password", "banco", "platform"], "sem_layout": False},
+        "tabela_que_saiu": {"ocultas": ["x"], "sem_layout": True},
+    })
+    assert acesso_colunas.da_pessoa(pessoa) == {
+        "contas": {"ocultas": ["platform", "banco", "password"], "sem_layout": False}
+    }
+    assert acesso_colunas.ocultas(pessoa, "contas") == {"password", "banco", "platform"}
+    # Plataforma só some da tela; Banco e Senha o servidor também corta.
+    assert acesso_colunas.campos_cortados(pessoa, "contas") == {
+        "has_password", "banco_id", "banco_nome"
+    }
+    admin = User(role=UserRole.ADMIN, colunas_grupo=dict(pessoa.colunas_grupo))
+    assert acesso_colunas.da_pessoa(admin) == {}
+    assert acesso_colunas.campos_cortados(admin, "contas") == frozenset()
+    for sem in (User(role=UserRole.USER, colunas_grupo=None), None):
+        assert acesso_colunas.da_pessoa(sem) == {}
+    # A janela do grupo recebe as tabelas com a marca do que o servidor corta.
+    (contas,) = [t for t in acesso_colunas.para_a_tela() if t["chave"] == "contas"]
+    assert contas["tela"] == "lojas_info" and contas["nome"] == "Contas"
+    marcadas = {c["chave"] for c in contas["colunas"] if c["servidor"]}
+    assert {"password", "email", "phone", "cnpj", "banco"} <= marcadas
+    assert "platform" not in marcadas and "account_name" not in marcadas
+
+
+async def test_colunas_do_grupo_gravar_recusar_e_recalcular_as_pessoas(
+    client, make_user, auth_as, db
+):
+    await _admin(make_user, auth_as)
+    # A lista traz as tabelas; o grupo nasce com as colunas pedidas (só o que foge do padrão).
+    lista = (await client.get(URL)).json()
+    assert [t["chave"] for t in lista["tabelas"]] == list(acesso_colunas.POR_CHAVE)
+    vendas = await _grupo(client, _nome(), CONTAS_VER, colunas=SO_SENHA)
+    assert vendas["colunas"] == SO_SENHA
+    sem_nada = await _grupo(client, _nome(), CONTAS_VER)
+    assert sem_nada["colunas"] == {}
+    # Tabela de tela que o grupo não abre não fica; coluna que não existe é recusada.
+    assert (await _grupo(client, _nome(), {"chamados": VER}, colunas=SO_SENHA))["colunas"] == {}
+    r = await client.post(
+        URL,
+        json={"nome": _nome(), "permissoes": CONTAS_VER, "colunas": {"contas": {"ocultas": ["x"]}}},
+    )
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "coluna_desconhecida"
+    r = await client.patch(f"{URL}/{vendas['id']}", json={"colunas": {"nada": {"ocultas": []}}})
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "coluna_desconhecida"
+
+    # Entrar no grupo fecha a coluna para a pessoa; quem está fora não muda.
+    ana = await _pessoa(make_user)
+    de_fora = await _pessoa(make_user, permissions={"lojas_info": VER})
+    r = await client.put(f"/api/users/{ana.id}/grupos", json={"grupo_ids": [vendas["id"]]})
+    assert r.status_code == 200
+    assert (await _relida(db, ana)).colunas_grupo == SO_SENHA
+    assert (await _relida(db, de_fora)).colunas_grupo is None
+
+    # Mudar as colunas do grupo regrava a pessoa (sem mexer nas telas dela).
+    antes = (await _relida(db, ana)).permissions
+    novas = {"contas": {"ocultas": ["email", "password"], "sem_layout": True}}
+    r = await client.patch(f"{URL}/{vendas['id']}", json={"colunas": novas})
+    assert r.status_code == 200, r.text
+    assert r.json()["colunas"] == {"contas": {"ocultas": ["email", "password"], "sem_layout": True}}
+    assert r.json()["mudancas"] == []
+    relida = await _relida(db, ana)
+    fechadas = {"contas": {"ocultas": ["email", "password"], "sem_layout": True}}
+    assert relida.colunas_grupo == fechadas
+    assert relida.permissions == antes
+    # O "só conferir" não grava as colunas.
+    r = await client.patch(f"{URL}/{vendas['id']}?so_conferir=true", json={"colunas": {}})
+    assert r.status_code == 200 and r.json() == {"mudancas": []}
+    assert (await _relida(db, ana)).colunas_grupo == relida.colunas_grupo
+    # Mudar só o nome não mexe nas colunas.
+    r = await client.patch(f"{URL}/{vendas['id']}", json={"nome": _nome()})
+    assert r.json()["colunas"] == novas | fechadas
+
+    # Outro grupo que abre a tela sem fechar nada: a pessoa volta a ver tudo.
+    r = await client.put(
+        f"/api/users/{ana.id}/grupos", json={"grupo_ids": [vendas["id"], sem_nada["id"]]}
+    )
+    assert r.status_code == 200, r.text
+    assert (await _relida(db, ana)).colunas_grupo is None
+    # Esse outro passa a desligar a Senha e tirar o Layout: some só o que os dois fecham.
+    r = await client.patch(
+        f"{URL}/{sem_nada['id']}",
+        json={"colunas": {"contas": {"ocultas": ["password", "phone"], "sem_layout": True}}},
+    )
+    assert r.status_code == 200, r.text
+    assert (await _relida(db, ana)).colunas_grupo == {
+        "contas": {"ocultas": ["password"], "sem_layout": True}
+    }
+
+    # O grupo deixa de abrir a tela: as colunas dela saem do grupo, e a pessoa fica com o outro.
+    r = await client.patch(f"{URL}/{sem_nada['id']}", json={"permissoes": {"chamados": VER}})
+    assert r.status_code == 200, r.text
+    assert r.json()["colunas"] == {}
+    assert (await _relida(db, ana)).colunas_grupo == {
+        "contas": {"ocultas": ["email", "password"], "sem_layout": True}
+    }
+    # Sair de todos os grupos: nada fechado (e nenhuma tela de grupo).
+    r = await client.put(f"/api/users/{ana.id}/grupos", json={"grupo_ids": []})
+    assert r.status_code == 200
+    assert (await _relida(db, ana)).colunas_grupo is None
+
+
+async def test_colunas_no_me_e_o_corte_em_contas(client, make_user, auth_as, db):
+    admin = await _admin(make_user, auth_as)
+    conta = StoreInfo(
+        user_id=admin.id, platform="shopee", account_name=f"conta-{uuid.uuid4().hex[:6]}",
+        email="loja@davinci-test.com", phone="11 90000-0000", cnpj="00.000.000/0001-00",
+        cpf_name="Fulano", password_enc=encrypt("segredo-de-teste"),
+    )
+    db.add(conta)
+    await db.commit()
+    fechadas = {"contas": {"ocultas": ["password", "email", "platform"], "sem_layout": True}}
+    grupo = await _grupo(client, _nome(), CONTAS_VER, colunas=fechadas)
+    ana = await _pessoa(make_user)
+    livre = await _pessoa(make_user, permissions={"lojas_info": VER})
+    r = await client.put(f"/api/users/{ana.id}/grupos", json={"grupo_ids": [grupo["id"]]})
+    assert r.status_code == 200
+
+    def a_conta(resposta) -> dict:
+        assert resposta.status_code == 200, resposta.text
+        (achada,) = [c for c in resposta.json() if c["id"] == str(conta.id)]
+        return achada
+
+    # Administrador: tudo, e o /me sem coluna fechada.
+    visto = a_conta(await client.get("/api/pricing/store-info"))
+    assert visto["email"] == "loja@davinci-test.com" and visto["has_password"] is True
+    assert (await client.get("/api/auth/me")).json()["colunas"] == {}
+    r = await client.get(f"/api/pricing/store-info/{conta.id}/password")
+    assert r.status_code == 200 and r.json() == {"password": "segredo-de-teste"}
+
+    # Quem está no grupo: o /me diz o que fechou; o servidor não manda o e-mail nem a senha.
+    auth_as(await _relida(db, ana))
+    assert (await client.get("/api/auth/me")).json()["colunas"] == {
+        "contas": {"ocultas": ["platform", "email", "password"], "sem_layout": True}
+    }
+    visto = a_conta(await client.get("/api/pricing/store-info"))
+    assert visto["email"] is None and visto["has_password"] is False
+    # O que continua ligado vem; Plataforma só some da tela (o dado segue na resposta).
+    assert visto["phone"] == "11 90000-0000" and visto["cnpj"] == "00.000.000/0001-00"
+    assert visto["cpf_name"] == "Fulano" and visto["platform"] == "shopee"
+    r = await client.get(f"/api/pricing/store-info/{conta.id}/password")
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "coluna_fechada"
+
+    # Quem nunca entrou em grupo segue como estava.
+    auth_as(await _relida(db, livre))
+    assert (await client.get("/api/auth/me")).json()["colunas"] == {}
+    visto = a_conta(await client.get("/api/pricing/store-info"))
+    assert visto["email"] == "loja@davinci-test.com" and visto["has_password"] is True
+    r = await client.get(f"/api/pricing/store-info/{conta.id}/password")
+    assert r.status_code == 200 and r.json() == {"password": "segredo-de-teste"}
 
 
 def test_nomes_no_historico():

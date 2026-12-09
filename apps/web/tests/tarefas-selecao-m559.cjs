@@ -84,6 +84,8 @@ const { comp: Resultado } = componente('../components/SelecaoLoteResultado.vue')
 const nada = { render: () => null }
 const STUBS = {
   RouteTabs: nada,
+  // 09/12/2026: Tarefas é a 3ª aba de Cadastros › Usuários (o topo de Cadastros, só do administrador).
+  CadastrosTopo: { setup: (_p, { slots }) => () => Vue.h('div', { 'data-cadastros-topo': '' }, slots.default?.()) },
   Button: { props: ['disabled', 'size', 'variant', 'type'], setup: (p, { slots, attrs }) => () => Vue.h('button', { ...attrs, type: 'button', disabled: p.disabled }, slots.default?.()) },
   Label: { setup: (_p, { slots }) => () => Vue.h('label', slots.default?.()) },
   Input: {
@@ -250,9 +252,13 @@ const ANA = { id: 'p-ana', role: 'user', email: 'ana@teste', permissions: {} }
   {
     const w = mundo({ user: ADMIN })
     const t = await montar(w)
-    const barra = t.$('h1').parentElement
+    // 09/12/2026: o administrador vê a tela dentro de Cadastros › Usuários (o topo de Cadastros dá o
+    // título e as abas): sem o título "Tarefas" na barra.
+    assert.ok(t.$('[data-cadastros-topo]'), 'o topo de Cadastros')
+    assert.equal(t.$('h1'), null, 'sem o título próprio: é a aba Tarefas de Cadastros › Usuários')
+    const barra = t.$('[data-acao="recarregar"]').parentElement
     const filhos = [...barra.children].map((c) => c.matches('[data-selecao]') ? 'peça' : c.tagName === 'SELECT' ? 'select' : texto(c))
-    assert.deepEqual(filhos, ['Tarefas', 'recarregar', 'Incluir', 'select', 'Conector do Claude', 'peça'])
+    assert.deepEqual(filhos, ['recarregar', 'Incluir', 'select', 'Conector do Claude', 'peça'])
     const incluir = t.$('[data-acao="incluir"]')
     assert.equal(incluir.className, 'btn btn-sm h-7 py-0', 'branco, no tamanho da barra do molde')
     assert.ok(incluir.querySelector('[data-icone="Plus"]'), '"+ Incluir"')

@@ -14,6 +14,10 @@ regravada quando um administrador troca os grupos da pessoa ou muda um grupo em 
   (`FORA_DOS_GRUPOS`: quem liga é Atendimento › E-mail › Administração, por pessoa) e as chaves
   soltas (`controle_estoque_see_all`, `controle_estoque_pedidos_todas_tags` e as antigas).
 
+As colunas das tabelas (09/12/2026): o grupo também diz quais colunas as pessoas dele veem
+(services/acesso_colunas); o resultado por pessoa (`users.colunas_grupo`) é regravado nos mesmos
+momentos que `users.permissions`.
+
 As lojas e as tags de estoque continuam por pessoa (a decisão de 08/12/2026): o grupo diz O QUE a
 pessoa abre; a pessoa, DE QUAIS lojas e tags.
 """
@@ -30,6 +34,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.models import AcessoGrupo, AcessoGrupoMembro, User
 from app.schemas.permissions import RESOURCES
+from app.services import acesso_colunas
 
 ACOES: tuple[str, ...] = ("view", "edit", "delete")
 # Telas que não entram em grupo: quem liga é Atendimento › E-mail › Administração, por pessoa
@@ -149,6 +154,14 @@ def _gravar(pessoa: User, novo: dict) -> None:
     flag_modified(pessoa, "permissions")
 
 
+def _gravar_colunas(pessoa: User, pares: Iterable[tuple[Any, Any]]) -> None:
+    """As colunas fechadas para a pessoa pelos (telas, colunas) dos grupos dela (09/12/2026)."""
+    novo = acesso_colunas.resultado(pares)
+    if novo != pessoa.colunas_grupo:
+        pessoa.colunas_grupo = novo
+        flag_modified(pessoa, "colunas_grupo")
+
+
 async def trocar_grupos(
     session: AsyncSession, pessoa: User, grupos: list[AcessoGrupo], *, gravar: bool
 ) -> dict[str, Any]:
@@ -175,6 +188,7 @@ async def trocar_grupos(
         for gid in sorted(querem - tem):
             session.add(AcessoGrupoMembro(grupo_id=gid, user_id=pessoa.id))
         _gravar(pessoa, novo)
+        _gravar_colunas(pessoa, [(g.permissoes, g.colunas) for g in grupos])
     return {**mudou, "permissions": novo}
 
 
@@ -198,3 +212,20 @@ async def mudancas_do_grupo(
             if gravar:
                 _gravar(pessoa, novo)
     return saida
+
+
+async def regravar_colunas_do_grupo(
+    session: AsyncSession, grupo: AcessoGrupo, permissoes: Any, colunas: Any
+) -> None:
+    """As colunas fechadas de cada pessoa do grupo, com ele passando a ter estas telas e estas
+    colunas (os outros grupos dela como estão). Não mexe no grupo nem faz commit."""
+    pessoas = (await pessoas_dos_grupos(session, [grupo.id]))[grupo.id]
+    dos_outros = await grupos_das_pessoas(session, [p.id for p in pessoas])
+    for pessoa in pessoas:
+        _gravar_colunas(
+            pessoa,
+            [
+                (permissoes, colunas) if g.id == grupo.id else (g.permissoes, g.colunas)
+                for g in dos_outros[pessoa.id]
+            ],
+        )

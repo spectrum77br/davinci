@@ -317,11 +317,12 @@ const sections = computed<Section[]>(() => [
       // Configurações — as duas só para admin, como antes. Quem não vê
       // nenhuma aba continua vendo o item, que leva ao 403 como antes.
       // 08/12/2026: Usuários e Permissões foram para Cadastros (Usuários e
-      // Usuários grupos); em Configurações ficaram Tarefas e Faturas.
+      // Usuários grupos). 09/12/2026: Tarefas também (3ª aba de Cadastros ›
+      // Usuários); em Configurações ficou Faturas.
       groupItem(TABS_CONFIGURACOES, { label: 'Configurações', icon: Settings })
         ?? { to: '/configuracoes', label: 'Configurações', icon: Settings, resource: 'configuracoes' },
       // Não-admin segue com o item próprio de Tarefas (vê só as dele).
-      // Admin acessa via aba de Configurações.
+      // Admin acessa pela aba Tarefas de Cadastros › Usuários.
       { to: '/tarefas', label: 'Tarefas', icon: ClipboardList, hideForAdmin: true },
     ],
   },

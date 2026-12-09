@@ -79,8 +79,8 @@ function tabelas(t) {
     const hs = await html(nav.TABS_INTEGRACOES, '/historico', true)
     assert.match(hs, /<nav aria-label="Seções dentro desta aba" class="abas-padrao max-w-full flex-nowrap overflow-x-auto">/, 'a sub: mesma fileira, sem quebrar')
     assert.match(hs, /href="\/historico" class="aba-padrao shrink-0 aba-ativa" aria-current="page"/)
-    const hc = await html(nav.TABS_CONFIGURACOES, '/tarefas')
-    // 08/12/2026: Tarefas é aba direta de Configurações (Usuários e Permissões foram para Cadastros).
+    // 09/12/2026: Tarefas é a 3ª aba de Cadastros › Usuários (a fileira de dentro).
+    const hc = await html(nav.TABS_USUARIOS, '/tarefas', true)
     assert.match(hc, /href="\/tarefas" class="aba-padrao shrink-0 aba-ativa"[^>]*>Tarefas <span class="inline-block size-2 rounded-full bg-red-500"/, 'ponto vermelho dentro da aba')
     // `legado` (App Uranyx): exatamente o HTML de antes da M-241 (aqui com as abas de Configurações).
     const hu = await html(nav.TABS_CONFIGURACOES, '/configuracoes', false, true)
@@ -196,7 +196,8 @@ function resto() {
   // Textos compridos à esquerda: cabeçalho junto com o corpo, em todas as telas.
   for (const [rel, re] of [
     // M-472: um laço só, na ordem do Layout ▾; a largura e o lado de cada título estão na lista de colunas.
-    ['pages/store-info.vue', /<th v-for="c in colunasVisiveis" :key="c\.chave" class="px-2 py-2" :class="c\.th" :title="c\.dica" v-bind="cabecalhoDaColuna\(c\.chave\)">\{\{ c\.rotulo \}\}<\/th>/],
+    // 09/12/2026: sem o Layout (tirado pelo grupo da pessoa), o título não arrasta.
+    ['pages/store-info.vue', /<th v-for="c in colunasVisiveis" :key="c\.chave" class="px-2 py-2" :class="c\.th" :title="c\.dica" v-bind="doGrupo\.semLayout\.value \? \{\} : cabecalhoDaColuna\(c\.chave\)">\{\{ c\.rotulo \}\}<\/th>/],
     ['pages/companies/index.vue', /<th class="px-3 py-2 text-left">obs<\/th>/],
     ['pages/redes-sociais.vue', /v-for="col in MARCA_TEXT_COLS"\s+:key="col\.key"\s+class="px-2 py-2 text-left"/],
     ['pages/sincronizacoes.vue', /<th class="px-3 py-2\.5 text-left">Erro<\/th>/],

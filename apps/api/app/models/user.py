@@ -59,6 +59,9 @@ class User(Base, TimestampMixin):
     permissions: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
+    # As colunas das tabelas fechadas pelos grupos da pessoa (09/12/2026, migration 0593): o
+    # RESULTADO, regravado junto com `permissions` (services/acesso_grupos). NULL = nada fechado.
+    colunas_grupo: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

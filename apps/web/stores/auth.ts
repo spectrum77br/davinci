@@ -41,6 +41,10 @@ export type AuthUser = {
   erp_movimentacao?: boolean
   // 05/12/2026: a aba Produtos do Estoque só para consultar (permissão estoque_produtos).
   erp_produtos?: boolean
+  // 09/12/2026: as colunas das tabelas que os grupos da pessoa fecham (Cadastros › Usuários
+  // grupos): por tabela, as desligadas e se o Layout saiu. Vem sempre; vazio para administrador
+  // e para quem não tem nada fechado. Quem lê: lib/acessoGrupos (colunasDaPessoa) e a tela da tabela.
+  colunas?: Record<string, { ocultas: string[]; sem_layout: boolean }>
 }
 
 export const useAuthStore = defineStore('auth', {

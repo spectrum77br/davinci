@@ -11,8 +11,17 @@ export type Matriz = Record<string, Tela>
 export type Mudanca = { tela: string, acao: Acao }
 export type Mudancas = { ganha: Mudanca[], perde: Mudanca[] }
 export type PessoaDoGrupo = { id: string, nome: string, ativo: boolean }
-export type Grupo = { id: number, nome: string, descricao: string, permissoes: Matriz, telas: number, pessoas: PessoaDoGrupo[] }
-export type ListaDeGrupos = { grupos: Grupo[], telas: string[], fora_dos_grupos: string[] }
+// As colunas das tabelas por grupo (09/12/2026; as regras: apps/api/app/services/acesso_colunas.py).
+// No grupo fica só o que foge do padrão: as colunas DESLIGADAS de cada tabela e se a pessoa fica
+// sem o Layout nela. Tabela que não aparece = todas as colunas, com o Layout de sempre.
+export type ColunasDaTabela = { ocultas: string[], sem_layout: boolean }
+export type ColunasDoGrupo = Record<string, ColunasDaTabela>
+/** `servidor`: desligada, o servidor nem envia o dado (as outras só somem da tela). */
+export type ColunaDaTabela = { chave: string, rotulo: string, servidor: boolean }
+/** Uma tabela com colunas que o grupo pode desligar; `tela` = a permissão que a abre. */
+export type TabelaDoGrupo = { chave: string, tela: string, nome: string, colunas: ColunaDaTabela[] }
+export type Grupo = { id: number, nome: string, descricao: string, permissoes: Matriz, colunas: ColunasDoGrupo, telas: number, pessoas: PessoaDoGrupo[] }
+export type ListaDeGrupos = { grupos: Grupo[], telas: string[], fora_dos_grupos: string[], tabelas: TabelaDoGrupo[] }
 export type MudancaDaPessoa = Mudancas & { id: string, nome: string }
 
 export const ACOES: Acao[] = ['view', 'edit', 'delete']
@@ -70,6 +79,69 @@ export function resumoDasMudancas(lista: readonly Mudanca[], rotulos: Record<str
   return [...porTela.entries()]
     .map(([tela, acoes]) => `${rotulos[tela] ?? tela} (${ACOES.filter((a) => acoes.includes(a)).map((a) => NOME_DA_ACAO[a]).join(', ')})`)
     .join(' · ')
+}
+
+const TUDO_A_VISTA: ColunasDaTabela = { ocultas: [], sem_layout: false }
+/** A escolha do grupo para a tabela (sem nada guardado: tudo à vista, com o Layout). */
+export function escolhaDaTabela(colunas: ColunasDoGrupo | null | undefined, tabela: string): ColunasDaTabela {
+  const c = colunas?.[tabela]
+  return c ? { ocultas: [...(c.ocultas ?? [])], sem_layout: !!c.sem_layout } : { ...TUDO_A_VISTA, ocultas: [] }
+}
+
+/** Liga ou desliga uma coluna da tabela; devolve a escolha nova (as desligadas na ordem da tabela). */
+export function comColuna(tabela: TabelaDoGrupo, escolha: ColunasDaTabela, chave: string, ligar: boolean): ColunasDaTabela {
+  const fora = new Set(escolha.ocultas)
+  if (ligar) fora.delete(chave)
+  else fora.add(chave)
+  return { ocultas: tabela.colunas.map((c) => c.chave).filter((c) => fora.has(c)), sem_layout: escolha.sem_layout }
+}
+
+/** O que vai para o servidor: só as tabelas das telas que o grupo abre e só o que foge do padrão. */
+export function colunasParaGravar(colunas: ColunasDoGrupo, tabelas: readonly TabelaDoGrupo[], matriz: Record<string, Partial<Tela> | undefined>): ColunasDoGrupo {
+  const saida: ColunasDoGrupo = {}
+  for (const t of tabelas) {
+    if (!matriz[t.tela]?.view) continue
+    const e = escolhaDaTabela(colunas, t.chave)
+    const ocultas = t.colunas.map((c) => c.chave).filter((c) => e.ocultas.includes(c))
+    if (ocultas.length || e.sem_layout) saida[t.chave] = { ocultas, sem_layout: e.sem_layout }
+  }
+  return saida
+}
+
+/** Quantas colunas da tabela ficam à vista: "todas as 26" ou "23 de 26". */
+export function contagemDasColunas(tabela: TabelaDoGrupo, escolha: ColunasDaTabela): string {
+  const total = tabela.colunas.length
+  const fora = tabela.colunas.filter((c) => escolha.ocultas.includes(c.chave)).length
+  return fora ? `${total - fora} de ${total}` : `todas as ${total}`
+}
+
+/** O botão da tela: a contagem, mais "sem Layout" quando o grupo o tira. */
+export function resumoDaTabela(tabela: TabelaDoGrupo, escolha: ColunasDaTabela): string {
+  const colunas = contagemDasColunas(tabela, escolha)
+  return escolha.sem_layout ? `${colunas} · sem Layout` : colunas
+}
+
+/** Quantas colunas o grupo desliga ao todo (nas tabelas das telas que ele abre). */
+export function colunasDesligadas(colunas: ColunasDoGrupo | null | undefined, tabelas: readonly TabelaDoGrupo[], matriz: Record<string, Partial<Tela> | undefined>): number {
+  return Object.values(colunasParaGravar(colunas ?? {}, tabelas, matriz)).reduce((n, e) => n + e.ocultas.length, 0)
+}
+
+/** A coluna "Colunas" da lista de grupos: "Contas: sem Senha, E-mail · sem Layout"; vazio = tudo à vista. */
+export function textoDasColunas(g: Pick<Grupo, 'colunas' | 'permissoes'>, tabelas: readonly TabelaDoGrupo[]): string {
+  const gravado = colunasParaGravar(g.colunas ?? {}, tabelas, g.permissoes ?? {})
+  return tabelas.filter((t) => gravado[t.chave]).map((t) => {
+    const e = gravado[t.chave]
+    const nomes = t.colunas.filter((c) => e.ocultas.includes(c.chave)).map((c) => c.rotulo)
+    const partes = [...(nomes.length ? [`sem ${nomes.join(', ')}`] : []), ...(e.sem_layout ? ['sem Layout'] : [])]
+    return `${t.nome}: ${partes.join(' · ')}`
+  }).join('; ')
+}
+
+type PessoaComColunas = { role?: string | null, colunas?: Record<string, Partial<ColunasDaTabela> | undefined> | null } | null | undefined
+/** O que os grupos da pessoa fecham nesta tabela (o `colunas` do /me). Administrador: nada. */
+export function colunasDaPessoa(user: PessoaComColunas, tabela: string): ColunasDaTabela {
+  const c = user && user.role !== 'admin' ? user.colunas?.[tabela] : undefined
+  return { ocultas: Array.isArray(c?.ocultas) ? [...c.ocultas] : [], sem_layout: c?.sem_layout === true }
 }
 
 export const semMudanca = (m: Mudancas | null | undefined) => !m || (!m.ganha.length && !m.perde.length)

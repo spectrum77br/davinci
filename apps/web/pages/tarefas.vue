@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { TABS_CONFIGURACOES } from '~/lib/navGroups'
+import { TABS_USUARIOS } from '~/lib/navGroups'
 import { computed, ref } from 'vue'
 import { Plus, RefreshCw, X, Bot, Copy, Check, Loader2 } from 'lucide-vue-next'
 import { isoToday } from '~/lib/date'
@@ -341,12 +341,15 @@ function userLabel(u: UserOption) {
 
 <template>
   <div class="space-y-4">
-    <RouteTabs :tabs="TABS_CONFIGURACOES" />
+    <!-- 09/12/2026 (Marco): Tarefas saiu de Configurações e virou a 3ª aba de Cadastros › Usuários
+         (Usuários | Usuários grupos | Tarefas). O topo de Cadastros é só de administrador, que é
+         quem vê essas abas; os outros seguem com o item Tarefas do menu, sem barra e com o título. -->
+    <CadastrosTopo v-if="isAdmin"><RouteTabs :tabs="TABS_USUARIOS" sub /></CadastrosTopo>
     <!-- M-559: à esquerda, recarregar | + Incluir | Todos responsáveis | Conector do Claude (o
          "+ Incluir" branco, no tamanho da barra do molde, abre a janela do "Nova tarefa" de hoje,
          que saiu da direita); à direita, a peça da M-550: Selecionar todos | lixeira | contador. -->
     <div class="flex flex-wrap items-center gap-3">
-      <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Tarefas</h1>
+      <h1 v-if="!isAdmin" class="text-[22px] font-semibold tracking-[-0.55px]">Tarefas</h1>
       <Button size="sm" variant="ghost" :disabled="loading" data-acao="recarregar" @click="recarregar">
         <RefreshCw class="size-4 mr-1" /> recarregar
       </Button>

@@ -80,13 +80,11 @@ export function tabPontos(t: RouteTab): NonNullable<RouteTab['ponto']>[] {
 // ── Configurações (17/11/2026, Novos procedimentos 10): Usuários e Faturas
 // saíram do menu e viraram abas de Configurações. Desde 08/12/2026 Usuários e
 // Permissões saíram daqui: são Cadastros › Usuários e Cadastros › Usuários grupos
-// (TABS_CADASTROS_GRUPO), e Tarefas, que morava dentro de Usuários, é aba direta.
-// A aba Tarefas é `adminOnly` só na BARRA: a tela é de todos, e quem não é admin
-// continua com o item "Tarefas" próprio no menu (sem a barra). Faturas é o painel
-// das faturas a pagar, não o Faturamento das vendas.
+// (TABS_USUARIOS). Desde 09/12/2026 (Marco: "as tarefas que ficaram ali em configs também têm
+// que se encaixar nessa aba de usuários") Tarefas voltou para junto de Usuários: é a 3ª aba de
+// Cadastros › Usuários. Faturas é o painel das faturas a pagar, não o Faturamento das vendas.
 export const TABS_CONFIGURACOES: RouteTab[] = [
   { to: '/configuracoes', label: 'Configurações', resource: 'configuracoes' },
-  { to: '/tarefas', label: 'Tarefas', adminOnly: true, ponto: 'tarefas' },
   { to: '/faturas', label: 'Faturas', adminOnly: true, ponto: 'faturas' },
 ]
 
@@ -179,6 +177,9 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = abasEmOrdemAZ([
 export const TABS_USUARIOS: RouteTab[] = [
   { to: '/usuarios', label: 'Usuários', adminOnly: true },
   { to: '/usuarios-grupos', label: 'Usuários grupos', adminOnly: true },
+  // Tarefas (09/12/2026, veio de Configurações): `adminOnly` só na BARRA. A tela é de todos, e
+  // quem não é admin continua com o item "Tarefas" próprio no menu (sem a barra, só as dele).
+  { to: '/tarefas', label: 'Tarefas', adminOnly: true, ponto: 'tarefas' },
 ]
 
 // M-147 (Harry 28/11/2026, regra do dono: "Sempre obedecer a regra de ordenação de A a Z"): a
@@ -219,7 +220,8 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   { to: '/bancos', label: 'Banco', adminOnly: true },
   // Integrações (17/11/2026): Integrações · Sincronizações · Alertas · Histórico.
   { to: '/integrations', label: 'Integrações', abas: TABS_INTEGRACOES },
-  // Usuários (08/12/2026): Usuários · Usuários grupos. Só admin; por último na fileira (A–Z).
+  // Usuários (08/12/2026): Usuários · Usuários grupos · Tarefas (esta desde 09/12/2026). Só
+  // admin; por último na fileira (A–Z).
   { to: '/usuarios', label: 'Usuários', adminOnly: true, abas: TABS_USUARIOS },
 ])
 
