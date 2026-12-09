@@ -997,6 +997,8 @@ def nome_tabela(t: str) -> str:
 # continua com o nome de sempre).
 CAMPOS_TABELA: dict[tuple[str, str], str] = {
     ("produto_regras", "compras"): "Compras (interruptor)",
+    # M-674 (09/12/2026, migration 0597): a caixinha "Compras" de Cadastros › Centro de custo.
+    ("centros_custo", "compras"): "Compras",
     ("produto_regras", "vendas"): "Vendas (interruptor)",
     ("produto_regras", "garantia_meses"): "Garantia (meses)",
     # M-532 (06/12/2026, migration 0581): o Código de Cadastros › Origem fiscal.

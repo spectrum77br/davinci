@@ -28,6 +28,12 @@ marcar cria, numa transação só, a raiz ativa em Segmentos com o nome do centr
 categoria de venda, conta ou linha, e apaga a raiz vazia. A lixeira de um centro novo marcado faz a
 mesma conferência (dentro da de sempre) e o mesmo fim da raiz. Regras em services/centros_custo.
 
+M-674 (Harry 09/12/2026): cada centro vem também com `compras` (a caixinha "Compras" da tela:
+quais centros têm aba na Compras; verdadeira e travada em Celular, Eletro e Mala). PATCH
+/{id}/compras {compras} (só administrador), como o tabela-precos: recusa desmarcar um fixo (409
+`centro_fixo_compras`) e devolve o centro inteiro. Só grava a marca (migration 0597): a Compras
+ainda não lê a chave (2º pedido).
+
 M-552 (06/12/2026, pedido do dono): excluir vários de uma vez (a peça comum da M-550,
 services/excluir_varios). POST /excluir-varios, só administrador (como o DELETE): os ids marcados,
 até 1.000; cada um pelas MESMAS travas do DELETE de um só (`svc.bloqueio_exclusao`, depois
@@ -55,7 +61,13 @@ from app.db import get_session, is_unique_violation
 from app.deps.auth import require_admin, require_permission
 from app.models import CentroCusto, Segment, User
 from app.routers.produto_cadastros import tabela_contas
-from app.schemas.centros_custo import CentroCustoIn, CentroCustoOut, TabelaPrecosIn, UsoCentroOut
+from app.schemas.centros_custo import (
+    CentroCustoIn,
+    CentroCustoOut,
+    ComprasIn,
+    TabelaPrecosIn,
+    UsoCentroOut,
+)
 from app.services import centros_custo as svc
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 
@@ -74,6 +86,7 @@ def _out(c: CentroCusto) -> CentroCustoOut:
         segment_id=c.segment_id,
         tabela_contas=tabela_contas(c.nome) if c.segment_id is not None else None,
         tabela_precos=svc.marcado(c),
+        compras=svc.compras_marcado(c),
     )
 
 
@@ -197,6 +210,21 @@ async def tabela_precos(
                 },
             ) from e
         raise
+    await session.refresh(centro)
+    return _out(centro)
+
+
+@router.patch("/{centro_id}/compras", response_model=CentroCustoOut)
+async def compras(
+    centro_id: UUID,
+    body: ComprasIn,
+    _admin: Annotated[User, Depends(require_admin)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> CentroCustoOut:
+    """M-674: a caixinha "Compras". Grava ao clicar; os fixos ficam sempre marcados."""
+    centro = await svc.travar(session, centro_id)
+    svc.gravar_compras(centro, body.compras)
+    await session.commit()
     await session.refresh(centro)
     return _out(centro)
 

@@ -21,6 +21,10 @@ recebe Categoria de venda (services/categorias_venda.centro_para_nova_categoria)
   conta ou linha) limpa `segment_id` e apaga a raiz vazia. Assim, centro novo marcado ⇔ tem raiz.
   Etapa 1 (services/centros_custo.segmentos_fora_do_produto): a raiz de centro não fixo e os
   filhos dela não vão para o produto (tela Produtos) nem para a linha da Tabela de Preços.
+- `compras` (M-674, Harry 09/12/2026, migration 0597): a caixinha "Compras" da tela — quais centros
+  têm aba na Compras (/importacao; a Compras passa a ler a chave num 2º pedido). Verdadeira (e
+  travada) em Celular, Eletro e Mala; centro novo nasce desmarcado e só o administrador marca
+  (PATCH /api/centros-custo/{id}/compras). Só a marca: não cria raiz nem mexe em outra tabela.
 """
 
 from datetime import datetime
@@ -56,6 +60,9 @@ class CentroCusto(Base):
         Boolean, nullable=False, default=False, server_default=text("false")
     )
     tabela_precos: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    compras: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
     criado_em: Mapped[datetime] = mapped_column(

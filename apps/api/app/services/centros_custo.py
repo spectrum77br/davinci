@@ -62,6 +62,8 @@ MSG_FIXO_NOME = (
 # fixo só para a tela, como o tipo "Categoria de venda". Só para ver (sem lápis nem lixeira).
 TIPO_CONTA_ID = UUID("3b8e2f64-89a1-4c7d-a2e5-1f0c4b9d7a89")
 MSG_FIXO_TABELA = "Celular, Eletro e Mala ficam sempre na tela Vendas."
+# M-674: a caixinha "Compras" dos fixos (a mesma frase da tela).
+MSG_FIXO_COMPRAS = "Celular, Eletro e Mala ficam sempre na tela Compras."
 # M-153, etapa 1: as travas que protegem a DUIMP e a mensagem da nota fiscal.
 MSG_FORA_DO_PRODUTO = (
     "O segmento de um centro de custo novo (e as categorias de venda dele) ainda não vai para o "
@@ -547,6 +549,23 @@ async def desmarcar_tabela_precos(session: AsyncSession, centro: CentroCusto) ->
     if centro.fixo:
         raise _recusa(status.HTTP_409_CONFLICT, "centro_fixo_tabela", MSG_FIXO_TABELA)
     await tirar_da_tabela(session, centro)
+
+
+def compras_marcado(centro: CentroCusto) -> bool:
+    """M-674: a caixinha "Compras" — sempre marcada em Celular, Eletro e Mala (a 0597 grava
+    verdadeiro neles e o servidor recusa desmarcar); nos outros, o que está gravado."""
+    return bool(centro.fixo or centro.compras)
+
+
+def gravar_compras(centro: CentroCusto, marcar: bool) -> None:
+    """M-674: marca ou desmarca a caixinha "Compras" (quem chama faz o commit). Só a marca: não
+    cria raiz nem mexe em outra tabela. Os fixos não desmarcam (409 `centro_fixo_compras`)."""
+    if centro.fixo:
+        if not marcar:
+            raise _recusa(status.HTTP_409_CONFLICT, "centro_fixo_compras", MSG_FIXO_COMPRAS)
+        centro.compras = True
+        return
+    centro.compras = marcar
 
 
 async def segmentos_fora_do_produto(session: AsyncSession) -> set[UUID]:
