@@ -127,6 +127,7 @@ from app.models import (
     FlexEmergencia,
     FlexLog,
     FlexPedido,
+    FlexRoboNaoMexe,
     Integration,
     IntegrationPlatform,
     Listing,
@@ -206,6 +207,10 @@ MOTIVO_DESLIGADO_POR_PESSOA = "desligado por uma pessoa na tela"
 # Começo do motivo na trilha quando o próprio sistema aprova LIGAR ("Aprovar
 # sozinho", 13/11/2026) — a tela mostra "aprovado pelo sistema".
 MOTIVO_APROVADO_SOZINHO = "aprovado sozinho pelo sistema (tudo certo)"
+# Anúncio da lista `flex_robo_nao_mexe` (0595, pedido do dono em 09/12/2026):
+# o robô só lê — a regra "quer" o que a plataforma mostra, e nada é escrito
+# (rodada, passe rápido, venda sem peça). Começo do motivo na tela/trilha.
+MOTIVO_ROBO_NAO_MEXE = "o robô não mexe neste anúncio (pedido do dono)"
 # A conta pode ter Flex? (assinatura do ML / canal da loja Shopee): vale por
 # 1 h — a assinatura muda raramente e é uma chamada por conta.
 _VALIDADE_CONTA = timedelta(hours=1)
@@ -441,6 +446,9 @@ class Anuncio:
     modelos_tentativa_em: datetime | None = None
     # A tag em uso da conta (M-370); None = o local de saída.
     tag: flex_local.TagDaConta | None = None
+    # Na lista `flex_robo_nao_mexe` (0595): o porquê; None = o robô segue a
+    # regra. Ver `MOTIVO_ROBO_NAO_MEXE`.
+    nao_mexe: str | None = None
 
     @property
     def chave(self) -> tuple[UUID, str]:
@@ -565,6 +573,18 @@ def decidir(
     `decidir_lote`). Pura: nada de banco, nada de API. `tag`: a da conta
     (M-365) ou a em uso (M-370); sem ela, o local de saída."""
     tag = tag or anuncio.tag
+    if anuncio.nao_mexe:
+        # O dono pediu para o robô não mexer (0595): a regra "quer" o que a
+        # plataforma mostra — nada a ligar nem a desligar, nada a aprovar, e a
+        # tela não acusa "deveria desligar". O que a regra diria fica no motivo.
+        base = decidir(replace(anuncio, nao_mexe=None), saldos, cfg, tag)
+        return Decisao(
+            _estado_atual(anuncio),
+            f"{MOTIVO_ROBO_NAO_MEXE} — {anuncio.nao_mexe}; pela regra: {base.motivo}",
+            base.familias,
+            base.saldo,
+            base.skus_sp,
+        )
     if anuncio.bloqueio:
         # A conta não pode ter Flex: nada por anúncio adianta (nem pedir
         # aprovação — a aprovação não ligaria nada). A decisão e o motivo são
@@ -1493,6 +1513,28 @@ async def _fotos_dos_estados(
         )
         for e in linhas
     }
+
+
+async def robo_nao_mexe(
+    session: AsyncSession, ids: Collection[UUID]
+) -> dict[tuple[UUID, str], str]:
+    """Os anúncios das contas `ids` em que o robô não mexe (0595) → o porquê."""
+    if not ids:
+        return {}
+    rows = await session.execute(
+        select(
+            FlexRoboNaoMexe.integration_id, FlexRoboNaoMexe.external_id, FlexRoboNaoMexe.motivo
+        ).where(FlexRoboNaoMexe.integration_id.in_(list(ids)))
+    )
+    return {(iid, str(ext)): (motivo or "").strip() or "sem motivo" for iid, ext, motivo in rows}
+
+
+def _com_nao_mexe(
+    anuncios: Iterable[Anuncio], nao_mexe: Mapping[tuple[UUID, str], str]
+) -> list[Anuncio]:
+    return [
+        replace(a, nao_mexe=nao_mexe[a.chave]) if a.chave in nao_mexe else a for a in anuncios
+    ]
 
 
 # Escrita aceita e ainda sem confirmação (Shopee "confirmando", ou erro de rede
@@ -2716,6 +2758,7 @@ async def _gravar(
                 and est.observado == DESLIGADO
                 and d.desejado == LIGADO
                 and est.desligado_mao_em is None
+                and not a.nao_mexe
             ):
                 est.desligado_mao_em = agora
                 est.desligado_mao_por = None
@@ -2729,6 +2772,7 @@ async def _gravar(
             if (
                 aprova_sozinho
                 and not a.bloqueio
+                and not a.nao_mexe
                 and (a.plataforma != flex_envio.PLATAFORMA_SHOPEE or shopee_escreve)
                 and d.desejado == LIGADO
                 and est.observado == DESLIGADO
@@ -2763,7 +2807,10 @@ async def _gravar(
             # sabe (nas contas "in" o Flex já está ligado na maioria) — pedir
             # ali era um aviso falso, e aprovar deixava a aprovação pendurada.
             precisa = (
-                d.desejado == LIGADO and est.observado == DESLIGADO and est.aprovado_em is None
+                d.desejado == LIGADO
+                and est.observado == DESLIGADO
+                and est.aprovado_em is None
+                and not a.nao_mexe
             )
             pediu_agora = precisa and not est.aguardando_aprovacao
             if est.aguardando_aprovacao != precisa:
@@ -2833,6 +2880,10 @@ async def _gravar(
             # Escrita possível nesta rodada? Conta que não pode ter Flex: nada
             # por anúncio (nem desligar — não há Flex na conta para tirar).
             if a.bloqueio:
+                continue
+            # O dono pediu para o robô não mexer (0595): só lê.
+            if a.nao_mexe:
+                resumo["robo_nao_mexe"] = resumo.get("robo_nao_mexe", 0) + 1
                 continue
             if est.proxima_tentativa is not None and est.proxima_tentativa > agora:
                 if (est.observado == LIGADO and d.desejado != LIGADO) or (
@@ -3917,6 +3968,7 @@ async def _rodada(
         estados = await _fotos_dos_estados(s, integracoes.keys())
         anuncios = _com_estado(await montar_anuncios(s, integracoes), estados)
         anuncios = [a for a in anuncios if a.integration_id in integracoes]
+        anuncios = _com_nao_mexe(anuncios, await robo_nao_mexe(s, integracoes.keys()))
         anuncios = _com_status(anuncios, vistos, agora)
         anuncios = _com_contas(
             anuncios, contas_flex, shopee_escreve=flex_config.shopee_escrita()
@@ -4232,13 +4284,41 @@ async def desligar_pela_venda(
                 integ = (await integracoes_permitidas(s, {integration_id})).get(integration_id)
                 conta = await s.get(FlexConta, integration_id)
             pelo_sku = await anuncios_do_pedido(s, integration_id, plataforma, codigos)
+            nao_mexe = await robo_nao_mexe(s, {integration_id})
         do_pedido = {_id_anuncio(plataforma, a) for a in anuncios} - {""}
         externos = sorted(do_pedido | set(pelo_sku))
+    else:
+        nao_mexe = {}
     feitos = set(pular)
     if (externos and feitos.issuperset(externos)) or (not externos and None in feitos):
         out["resultado"] = VENDA_NADA
         return out
     externos = [e for e in externos if e not in feitos]
+    # O dono pediu para o robô não mexer (0595): nem a venda desliga. Fica a
+    # trilha `ignorado` com o pedido (é por ela que o pedido conta como tratado).
+    poupados = [e for e in externos if (integration_id, e) in nao_mexe]
+    if poupados:
+        async with session_scope() as s:
+            for ext in poupados:
+                s.add(
+                    _log(
+                        acao="desligar",
+                        modo=m,
+                        resultado="ignorado",
+                        integration_id=integration_id,
+                        external_id=ext,
+                        plataforma=plataforma,
+                        estado_depois=DESLIGADO,
+                        sku=", ".join(sorted(codigos)) or None,
+                        motivo=f"{motivo}: {MOTIVO_ROBO_NAO_MEXE}",
+                        bling_id=bling_id,
+                    )
+                )
+        out["anuncios"] = [(ext, "ignorado") for ext in poupados]
+        externos = [e for e in externos if e not in poupados]
+        if not externos:
+            out["resultado"] = VENDA_NADA
+            return out
     # Por que não chama a plataforma (None = chama).
     parar: tuple[str, str, str] | None = None
     if m == flex_config.MODO_DESLIGADO:
@@ -4285,7 +4365,7 @@ async def desligar_pela_venda(
                         bling_id=bling_id,
                     )
                 )
-        out["anuncios"] = [(ext, resultado) for ext in externos]
+        out["anuncios"] += [(ext, resultado) for ext in externos]
         return out
     cli = await _cliente(integ, {})
     out["resultado"] = "escreveu"

@@ -152,6 +152,7 @@ from app.models.flex import (
     FlexLocal,
     FlexLog,
     FlexPedido,
+    FlexRoboNaoMexe,
     FlexTagConta,
     FlexTagLeitura,
 )
@@ -553,6 +554,7 @@ __all__ = [
     "FlexLocal",
     "FlexLog",
     "FlexPedido",
+    "FlexRoboNaoMexe",
     "FlexTagConta",
     "FlexTagLeitura",
     "Logistica",

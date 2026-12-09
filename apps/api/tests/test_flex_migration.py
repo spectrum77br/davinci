@@ -45,6 +45,8 @@ _MIGRATION_TAG_CONTA = _VERSOES / "0558_flex_tag_conta.py"
 _MIGRATION_PEDIDO_TAG = _VERSOES / "0560_flex_pedido_tag.py"
 # 0588 (07/12/2026): os anúncios que venderam o pedido Flex.
 _MIGRATION_PEDIDO_ANUNCIOS = _VERSOES / "0588_flex_pedido_anuncios.py"
+# 0595 (09/12/2026): os anúncios em que o robô não mexe (pedido do dono).
+_MIGRATION_NAO_MEXE = _VERSOES / "0595_flex_robo_nao_mexe.py"
 TABELAS = [
     "flex_ajuste",  # 0474: os ajustes da tela (editados por pessoas)
     "flex_anuncio_estado",
@@ -53,6 +55,7 @@ TABELAS = [
     "flex_local",  # 0385: o local de saída do Flex (editado por pessoas)
     "flex_log",
     "flex_pedido",
+    "flex_robo_nao_mexe",  # 0595: decisão do dono, anúncio a anúncio
     "flex_tag_conta",
     "flex_tag_leitura",
 ]
@@ -165,6 +168,8 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
     )
     pedido_anuncios = _carregar(_MIGRATION_PEDIDO_ANUNCIOS)
     assert pedido_anuncios.revision == "0588_flex_pedido_anuncios"
+    nao_mexe = _carregar(_MIGRATION_NAO_MEXE)
+    assert nao_mexe.revision == "0595_flex_robo_nao_mexe"
 
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{rascunho}"'))
@@ -194,6 +199,7 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
                 tag_conta,
                 pedido_tag,
                 pedido_anuncios,
+                nao_mexe,
             ]
             for m in ordem if passo == "upgrade" else list(reversed(ordem)):
                 getattr(m, passo)()
@@ -208,6 +214,7 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
     tag_conta.SCHEMA = rascunho
     pedido_tag.SCHEMA = rascunho
     pedido_anuncios.SCHEMA = rascunho
+    nao_mexe.SCHEMA = rascunho
     try:
         conn = await db.connection()
         await conn.run_sync(_rodar, "upgrade")
@@ -328,7 +335,12 @@ def test_historico_fica_fora_das_tabelas_do_flex():
     # As da máquina ficam fora; o local de saída e os ajustes (trocados por
     # uma pessoa na aba Flex) ficam COM o gatilho — o Histórico mostra quem trocou.
     nomes = [*TABELAS, "logistica"]
-    assert hsql.a_cobrir(nomes) == ["flex_ajuste", "flex_local", "logistica"]
+    assert hsql.a_cobrir(nomes) == [
+        "flex_ajuste",
+        "flex_local",
+        "flex_robo_nao_mexe",
+        "logistica",
+    ]
 
 
 def test_alembic_tem_uma_ponta_so():

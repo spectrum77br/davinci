@@ -685,6 +685,7 @@ _CLEANUP_TABLES = (
     "background_job_details",
     "background_jobs",
     # Flex (0367): FK → integrations (CASCADE/SET NULL) e users (SET NULL).
+    "flex_robo_nao_mexe",  # 0595: anúncios em que o robô não mexe
     "flex_emergencia",
     "flex_local",  # o local de saída que um teste trocou volta ao de fábrica
     "flex_ajuste",  # o modo / a Shopee / o pedido no .sp que um teste trocou
