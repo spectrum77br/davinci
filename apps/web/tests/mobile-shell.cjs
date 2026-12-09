@@ -157,7 +157,7 @@ async function run() {
   auth.user.permissions = { controle_estoque: { view: true } }
   assert.deepEqual(
     sidebar.visibleSections.value.flatMap((section) => section.items.map((item) => item.to)),
-    ['/erp-pedidos', '/nf-cadastros'],
+    ['/controle-estoque', '/erp-pedidos', '/nf-cadastros'],
     'restricted stock operator keeps existing navigation scope on mobile',
   )
 
