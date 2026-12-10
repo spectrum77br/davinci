@@ -64,6 +64,9 @@ grava se deu certo"):
   NF (`routers/nf._conferir_sem_estoque`: no saldo negativo, os mais novos é que ficam sem a
   peça); em Aguardando/Verificar Cancelamento (83955/83962), que NÃO guardam reserva (medido em
   23/11 e 30/11: a reserva é só das unidades em 6 e 21), falta = saldo < quantidade.
+  M-708 (10/12/2026): com o Estoque de venda em Ligado (services/saldo_lojas_erp), a mesma conta
+  da trava da NF pelo Estoque: o Disponível do Estoque e o FIFO dos pedidos que ele reserva (6, 21
+  e 83962); no 83955, Disponível < quantidade. Desligado e Observar: como acima, letra por letra.
 - BUSCA COM SALDO (`buscar_com_estoque`): produtos ativos com `products.stock` (o saldo virtual
   que o aviso de estoque manda; o mesmo número do Disponível do ERP) ≥ quantidade. Quem grava
   confere AO VIVO.
@@ -583,6 +586,10 @@ async def _fifo_do_pedido(session: AsyncSession, numero: str) -> tuple[set[str],
     return {_chave(s) for s in falta}, {_chave(s) for s in res.adiados.get(numero, [])}
 
 
+# M-708: "ler a leitura do Estoque de venda" (o padrão de `estoque_do_pedido`); quem já leu passa.
+_LER = object()
+
+
 async def estoque_do_pedido(
     session: AsyncSession,
     p: PedidoNoSistema,
@@ -590,6 +597,7 @@ async def estoque_do_pedido(
     *,
     situacao: str | None = None,
     skus: Sequence[str] | None = None,
+    leitura: Any = _LER,
 ) -> dict[str, dict[str, Any]]:
     """{código do pedido: {"disponivel": int | None, "falta": bool | None}} — AO VIVO.
 
@@ -598,9 +606,19 @@ async def estoque_do_pedido(
     `falta` para ESTE pedido: Em aberto (6) pela conta FIFO (`_fifo_do_pedido`); nas outras
     (83955/83962, que não guardam reserva), saldo < quantidade do pedido. Sem leitura do saldo (ou
     a conta FIFO sem leitura do código): os dois None. Erro da conta FIFO SOBE (quem chama
-    decide)."""
+    decide).
+
+    M-708: com o Estoque de venda em Ligado, a mesma conta da trava da NF pelo Estoque
+    (`_estoque_pelo_estoque_de_venda`); em Desligado e Observar, isto, letra por letra. `leitura`:
+    a do Estoque já lida (`routers/nf._leitura_estoque_venda`), para não ler duas vezes."""
     from app.routers import nf as nf_router
 
+    if leitura is _LER:
+        leitura = await nf_router._leitura_estoque_venda()
+    if leitura is not None and leitura.ligado:
+        return await _estoque_pelo_estoque_de_venda(
+            session, p, leitura, situacao=situacao, skus=skus
+        )
     alvo = {_chave(s) for s in skus} if skus is not None else None
     itens = [i for i in p.itens if alvo is None or _chave(i["sku"]) in alvo]
     out: dict[str, dict[str, Any]] = {i["sku"]: {"disponivel": None, "falta": None} for i in itens}
@@ -627,6 +645,50 @@ async def estoque_do_pedido(
         else:
             falta = float(saldo) < float(i.get("quantidade") or 1)
         out[i["sku"]] = {"disponivel": math.floor(float(saldo)), "falta": falta}
+    return out
+
+
+async def _estoque_pelo_estoque_de_venda(
+    session: AsyncSession,
+    p: PedidoNoSistema,
+    leitura: Any,
+    *,
+    situacao: str | None = None,
+    skus: Sequence[str] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """M-708 item 5, Ligado: o `estoque_do_pedido` pela conta da trava da NF no Estoque.
+
+    `disponivel`: o Disponível do código no Estoque (Físico − Reservado; o kit, a peça mais curta).
+    `falta` para ESTE pedido: nas situações que o Estoque reserva (6, 21 e 83962 — o Disponível já
+    desconta a reserva dele) pela conta FIFO do Estoque (`routers/nf._conferir_pelo_estoque`); nas
+    outras (83955), Disponível < quantidade. Leitura incompleta, código sem registro no Estoque ou
+    que espera a volta seguinte (troca recente, estrutura do kit): os dois None. Nunca lê o
+    Bling."""
+    from app.routers import nf as nf_router
+
+    alvo = {_chave(s) for s in skus} if skus is not None else None
+    itens = [i for i in p.itens if alvo is None or _chave(i["sku"]) in alvo]
+    out: dict[str, dict[str, Any]] = {i["sku"]: {"disponivel": None, "falta": None} for i in itens}
+    if not itens or not leitura.completa:
+        return out
+    sit = str(situacao if situacao is not None else p.situacao or "").strip()
+    reserva = sit in nf_router._SITUACOES_QUE_O_ESTOQUE_RESERVA
+    falta_fifo: set[str] = set()
+    nao_sei: set[str] = set()
+    if reserva:
+        res = await nf_router._conferir_pelo_estoque(session, [p.numero], leitura)
+        falta_fifo = {_chave(s) for s in res.lote.get(p.numero, [])}
+        nao_sei = {_chave(s) for s in res.adiados.get(p.numero, [])}
+    for i in itens:
+        k = _chave(i["sku"])
+        disponivel = leitura.disponivel(k)
+        if disponivel is None or k in nao_sei:
+            continue
+        if reserva:
+            falta = k in falta_fifo
+        else:
+            falta = disponivel < int(i.get("quantidade") or 1)
+        out[i["sku"]] = {"disponivel": int(disponivel), "falta": falta}
     return out
 
 
@@ -938,19 +1000,34 @@ async def _conferir_estoque_da_troca(
 ) -> None:
     """M-190 item 3, logo depois de ler o produto novo ao vivo: o novo com saldo (`stock` do
     `find_active_product_by_sku`) ≥ a quantidade do item, e o antigo SEM estoque para este pedido
-    (`estoque_do_pedido`, a mesma conta do GET). Sem leitura = `indisponivel`."""
+    (`estoque_do_pedido`, a mesma conta do GET). Sem leitura = `indisponivel`.
+
+    M-708 item 5: com o Estoque de venda em Ligado, o saldo do novo é o Disponível dele no Estoque
+    (sem registro no Estoque: sem estoque) e o antigo, a conta da trava da NF pelo Estoque; leitura
+    incompleta = `indisponivel`. Desligado e Observar: como acima."""
+    from app.routers import nf as nf_router
+
     sku_novo = str(prod.get("sku") or "").strip()
     quantidade = max(1, int(item.get("quantidade") or 1))
-    saldo = prod.get("stock")
-    try:
-        tem = saldo is not None and float(saldo) >= quantidade
-    except (TypeError, ValueError):
-        tem = False
+    leitura = await nf_router._leitura_estoque_venda()
+    if leitura is not None and leitura.ligado:
+        if not leitura.completa:
+            raise AlteracaoRecusada("indisponivel")
+        disponivel = leitura.disponivel(_chave(sku_novo))
+        tem = disponivel is not None and disponivel >= quantidade
+    else:
+        saldo = prod.get("stock")
+        try:
+            tem = saldo is not None and float(saldo) >= quantidade
+        except (TypeError, ValueError):
+            tem = False
     if not tem:
         raise AlteracaoRecusada("sem_estoque", _frase("sem_estoque", sku_novo))
     try:
         async with session.begin_nested():
-            estoque = await estoque_do_pedido(session, p, cliente, skus=[item["sku"]])
+            estoque = await estoque_do_pedido(
+                session, p, cliente, skus=[item["sku"]], leitura=leitura
+            )
     except Exception as e:  # noqa: BLE001 — 429/timeout/5xx: não sei
         logger.info("pedido_alteracao_estoque_sem_leitura", numero=numero, err=type(e).__name__)
         raise AlteracaoRecusada("indisponivel") from e

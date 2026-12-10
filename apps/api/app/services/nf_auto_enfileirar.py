@@ -57,6 +57,17 @@ componentes; a peça fica com os pedidos mais ANTIGOS — FIFO, ver
                    `import_avulsa` (source='auto') — daí a cadeia normal segue
                    (import → emitir_nf_upseller → imprimir_etiqueta).
 
+ESTOQUE DE VENDA (M-708, 10/12/2026; chave da M-705, a mesma da Prioridade e do
+Flex): em Desligado, tudo acima letra por letra. Em Ligado, a conferência do
+passo 1 é a do Estoque (`routers/nf.py::_conferir_pelo_estoque`: o Disponível do
+Estoque, uma leitura por volta, depois da Prioridade; FIFO pelos pedidos em 6, 21
+e 83962; kit pela estrutura do Estoque) — a 83955, as Observações, a marca e os
+avisos de quem vai são os de sempre; quem espera (leitura incompleta, troca
+recente, estrutura do kit) fica sem marca, com o motivo no painel, e o Bling não é
+lido. Em Observar, a conferência de hoje segue e o que o Estoque faria só fica
+anotado no motivo do painel. O pedido do Mercado Livre segue sem conferência (a
+NF dele sai fora do DaVinci), mas a Prioridade troca o item dele.
+
 MERGE do backlog: comandos `import_avulsa` pending (source='auto') que o
 executor ainda não leaseou são FUNDIDOS com os candidatos novos do tick — o
 faturador recebe UM xlsx com tudo em vez de N arquivos de 1 pedido ("se tiver
@@ -109,6 +120,7 @@ from app.services import (
 )
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.prioridade_estoque import aplicar_prioridade_estoque
+from app.services.saldo_lojas_erp import LIGADO, OBSERVAR
 from app.services.sku_tags import classify_sku_tag, z_do_centro
 from app.services.threema_catalogo import K
 
@@ -402,6 +414,7 @@ async def run_auto_enfileirar_nf() -> dict:
 
         # Helpers do endpoint manual — mesma regra, mesmo comportamento.
         from app.routers.nf import (
+            _anotar_estoque_venda,
             _em_fila,
             _marcar_aguardando_cancelamento,
             _marcar_faturamento,
@@ -518,6 +531,16 @@ async def run_auto_enfileirar_nf() -> dict:
         #    PRIMEIRO, situação (PATCH 83955) DEPOIS.
         conferencia = await _sem_estoque_fifo(session, numeros) if numeros else None
         sem_estoque = conferencia.lote if conferencia else {}
+        # M-708: a posição do Estoque de venda nesta volta (None = Desligado, a conta de hoje). Em
+        # Ligado a conferência foi a do Estoque: quem espera não é "sem leitura do Bling" (nem
+        # relógio, nem o aviso de 30 min); em Observar, as anotações do que o Estoque faria. As
+        # anotações vão ao motivo do painel no fim da volta (`notas`).
+        posicao = conferencia.estoque_venda if conferencia else None
+        notas = conferencia.notas if conferencia else {}
+        if posicao is not None:
+            summary["estoque_venda"] = posicao
+            if posicao == OBSERVAR and notas:
+                summary["observar_83955"] = len(notas)
         # Sem leitura no Bling de algum produto do pedido: ADIADO (nem 83955,
         # nem fila, nem marca) — igual à prioridade quando o Bling não responde.
         adiados_estoque = set(conferencia.adiados) if conferencia else set()
@@ -539,7 +562,9 @@ async def run_auto_enfileirar_nf() -> dict:
         # pedido segue adiado, sem marca, e entra sozinho quando o Bling volta.
         # Nunca 83955, nunca 'erro'.
         longos = (
-            await _sem_leitura_longa(session, numeros, conferencia.adiados)
+            await _sem_leitura_longa(
+                session, numeros, {} if posicao == LIGADO else conferencia.adiados
+            )
             if conferencia
             else {}
         )
@@ -633,6 +658,7 @@ async def run_auto_enfileirar_nf() -> dict:
             if n not in sem_estoque and n not in adiados_estoque and n not in duvidas
         ]
         if not restantes and not fragmentado:
+            await _anotar_estoque_venda(session, notas)
             return summary
 
         # 2) Planilha por faturador + comandos de import (cadeia normal).
@@ -740,6 +766,8 @@ async def run_auto_enfileirar_nf() -> dict:
             summary["comandos"] += 1
             total_ok += len(bloco.numeros)
         summary["enfileirados"] = total_ok
+        # M-708: depois do 'processando' (que limpa o motivo), a anotação do Estoque de venda.
+        await _anotar_estoque_venda(session, notas)
     # session_scope commita na saída — tudo numa transação só (o advisory
     # xact lock vive até aqui).
     return summary

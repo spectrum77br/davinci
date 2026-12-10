@@ -43,6 +43,11 @@ virtual manda pra 83955, o físico deixa".
 disputa a dg075.pi com o simples). Kit com composição conhecida conta SEMPRE
 pelos componentes — o saldo do próprio kit não decide nada. Cálculo PURO —
 quem chama busca os saldos e os pedidos e decide o que fazer com o resultado.
+
+M-708 (10/12/2026): com o Estoque de venda em Ligado (services/saldo_lojas_erp), a trava da NF
+usa a mesma conta (`negativos_fifo`) com o Disponível do Estoque (Físico − Reservado) no lugar do
+saldo virtual e a estrutura do kit do Estoque; sem o físico (a dúvida físico × virtual não roda) e
+com `pecas_incertas` deixando para a volta seguinte a peça de uma troca recente.
 """
 from __future__ import annotations
 
@@ -181,3 +186,31 @@ def conferir_fifo(
     virtual = negativos_fifo(saldos, pedidos)
     fisico = negativos_fifo(saldos, pedidos, fisicos) if fisicos else virtual
     return ConferenciaFifo(pelo_fisico=fisico, pelo_virtual=virtual)
+
+
+def pecas_incertas(
+    saldos: Mapping[str, float],
+    entradas: Mapping[str, float],
+    saidas: Mapping[str, float],
+) -> set[str]:
+    """M-708 item 4 (Estoque de venda em Ligado): as peças em que uma troca de código recente
+    (Prioridade, Alterar, troca do Atendimento) pode mudar a decisão da conferência.
+
+    Logo depois da troca, o pedido trocado ainda segura a peça no código antigo até o Estoque
+    refazer a reserva; sem saber se já refez, o Disponível lido pode estar contando o pedido duas
+    vezes (no antigo) ou ainda não contar (no novo). `saldos`: peça → Disponível lido; `entradas` /
+    `saidas`: peça → unidades que as trocas recentes puseram / tiraram dela. A peça fica para a
+    volta seguinte quando a decisão não é a mesma nos dois casos (refeita ou não):
+      * saiu do código antigo e o Disponível está negativo (pode ser só o pedido contado duas
+        vezes: ninguém vai para Aguardando Cancelamento por ela agora);
+      * entrou no código novo e o Disponível não cobre a reserva que ainda pode chegar
+        (Disponível − entradas < 0: pode estar faltando sem o Disponível mostrar).
+    Saiu e o Disponível é 0 ou mais, ou entrou e cobre: a decisão é a mesma, a peça vale. Peça fora
+    de `saldos` (sem registro no Estoque) já é "não sei" e não entra aqui. PURA."""
+    out: set[str] = set()
+    for p in set(entradas) | set(saidas):
+        if p not in saldos or saldos[p] is None:
+            continue
+        if float(saldos[p]) - float(entradas.get(p, 0.0)) < -_EPS:
+            out.add(p)
+    return out

@@ -8,6 +8,9 @@ depois — aqui é só o CRUD do cadastro.
 
 import asyncio
 import base64
+import csv
+import dataclasses
+import io
 import json
 import re
 import secrets
@@ -17,6 +20,7 @@ from typing import Annotated, NamedTuple
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+import httpx
 import structlog
 from fastapi import (
     APIRouter,
@@ -41,6 +45,7 @@ from app.deps.auth import require_admin, require_permission
 from app.models import (
     BlingKitComponent,
     BlingOrder,
+    MargemAudit,
     NfCatalogoMala,
     NfCommand,
     NfEtiqueta,
@@ -53,6 +58,7 @@ from app.models import (
     StoreInfo,
     User,
 )
+from app.models.pedido_situacao import TIPO_PRODUTO_TROCADO, PedidoAlteracao
 from app.schemas.nf import (
     ConferirFreteAutoIn,
     ConferirFreteAutoOut,
@@ -90,12 +96,13 @@ from app.services import (
     nf_segurar_duimp_ncm,
     nf_upseller,
     nf_xml,
+    saldo_lojas_erp,
 )
 from app.services.bling_situacoes import SITUACAO_ENVIADO_ETIQUETA as _SITUACAO_ENVIADO_ETIQUETA
 from app.services.bling_situacoes import (
     SITUACOES_ENVIADO_ETIQUETA_STR as _SITUACOES_ENVIADO_ETIQUETA_STR,
 )
-from app.services.estoque_fifo import PedidoPecas, conferir_fifo
+from app.services.estoque_fifo import PedidoPecas, conferir_fifo, negativos_fifo, pecas_incertas
 from app.services.excluir_varios import LoteIn, responder_lote
 from app.services.melhor_envio import (
     MelhorEnvioApiError,
@@ -1446,6 +1453,18 @@ class _SemEstoque(NamedTuple):
     # a peça): regra do físico; com kit sem composição suspeito, a do virtual.
     vencem_83955: frozenset[str] = frozenset()
     duvida_pelo_virtual: bool = False
+    # M-708 (Estoque de venda, `_sem_estoque_fifo`): a posição da chave usada nesta volta —
+    # None = Desligado (a conta de hoje, letra por letra); "ligada" = a conta pelo Estoque
+    # (`_conferir_pelo_estoque`); "observar" = a conta de hoje + as `notas` do que o Estoque faria.
+    estoque_venda: str | None = None
+    # numero → por que o pedido espera a volta seguinte pela conta do Estoque (leitura incompleta,
+    # troca recente, estrutura do kit): o texto dos pulados do Enfileirar (sem citar o Bling).
+    motivos: dict[str, str] = {}  # noqa: RUF012 — nunca mutado
+    # numero → a anotação no motivo do painel (`_anotar_estoque_venda`, à frente do de hoje).
+    notas: dict[str, str] = {}  # noqa: RUF012 — nunca mutado
+    # numero → {peça curta: Disponível} de quem vai (Ligado) ou iria (Observar) para 83955 pelo
+    # Estoque.
+    disponiveis: dict[str, dict[str, int]] = {}  # noqa: RUF012 — nunca mutado
 
 
 def _nada() -> _SemEstoque:
@@ -1471,10 +1490,20 @@ async def _sem_estoque_fifo(
     `prazo=False`: só confere (nada no Redis) — a dúvida volta crua em
     `duvidas`, sem o relógio decidir (conferência de quem só olha). Ver
     `_conferir_sem_estoque` (a regra) e `_aplicar_prazo_duvida` (o prazo).
+
+    M-708 (Estoque de venda): com a chave em Desligado, exatamente isto (nada é lido do Estoque).
+    Em Ligado a conta é a do Estoque (`_conferir_pelo_estoque`, uma leitura por volta, depois da
+    Prioridade); em Observar, a de hoje e, além disso, as `notas` do que o Estoque faria.
     """
-    res = await _conferir_sem_estoque(session, numeros)
+    leitura = await _leitura_estoque_venda() if numeros else None
+    if leitura is not None and leitura.ligado:
+        res = await _conferir_pelo_estoque_seguro(session, numeros, leitura)
+    else:
+        res = await _conferir_sem_estoque(session, numeros)
     if prazo and numeros:
         res = await _aplicar_prazo_duvida(numeros, res)
+    if leitura is not None and leitura.observar:
+        res = await _observar_pelo_estoque(session, numeros, leitura, res)
     return res
 
 
@@ -1820,6 +1849,573 @@ async def _aplicar_prazo_duvida(numeros: list[str], res: _SemEstoque) -> _SemEst
     )
 
 
+# --------------------------------------------------------------------------- Estoque de venda
+# M-708 (10/12/2026; pedido do dono: "A Prioridade, o Flex, os anúncios e a trava da nota passam a
+# usar o Estoque do DaVinci, todos juntos"). A trava da NF (o robô a cada 2 min e o Enfileirar) e o
+# Alterar do pedido (services/pedido_alteracoes) seguem a chave do Estoque de venda
+# (services/saldo_lojas_erp, M-705), a mesma da Prioridade e do Flex:
+#   * Desligado: nada daqui roda — a conta de hoje, pelo Bling, letra por letra.
+#   * Ligado (`_conferir_pelo_estoque`): o Disponível do Estoque (Físico − Reservado, uma leitura
+#     por volta, depois da Prioridade) por código do item; o kit pela estrutura dele no Estoque (as
+#     peças no armazém do kit). O Disponível já desconta a reserva do próprio pedido (M-540): 0 ou
+#     mais passa; −k: os pedidos mais novos do código que somam k unidades vão para Aguardando
+#     Cancelamento (o FIFO de sempre, `estoque_fifo.negativos_fifo`, sem o físico: a dúvida
+#     físico × virtual não roda). Contam os pedidos que o Estoque reserva — em 6, 21 e 83962, sem a
+#     janela de 30 dias. Código sem registro no Estoque = "não sei": ninguém vai para Aguardando
+#     Cancelamento por ele. A troca recente de código fica para a volta seguinte
+#     (`estoque_fifo.pecas_incertas`). Leitura incompleta ou erro na conta: ninguém vai para
+#     Aguardando Cancelamento, o Bling não é lido e o pedido espera a volta seguinte, com o motivo.
+#   * Observar: a conta de hoje e, além disso, a do Estoque decide e só anota, no motivo do painel:
+#     "Observar · pelo Estoque iria para Aguardando Cancelamento (dg056.ci: Disponível −1)".
+
+# Em Aberto, Em digitação e Verificar Cancelamento: os pedidos que o Estoque reserva (o Bling não
+# reservava o 83962; erp_local/reserva_pedidos.VIVAS_FIXAS).
+_SITUACOES_QUE_O_ESTOQUE_RESERVA = frozenset({"6", "21", "83962"})
+# Item 4: troca de código mais nova que isto pode ainda não estar refeita na reserva do Estoque. O
+# Estoque refaz em ~60 s depois de ver o pedido trocado, mas a hora da trilha (margem_audit) é a do
+# começo da transação de quem trocou, e a volta da NF fala com o Bling por minutos antes do commit.
+_TROCA_RECENTE = timedelta(minutes=10)
+# A estrutura dos kits no Estoque: o CSV de estrutura do ERP, com cópia no Redis.
+_ROTA_ESTRUTURA = "/api/erp-local/products-structure.csv"
+_ESTRUTURA_CHAVE = "nf:estoque_venda:estrutura"
+_ESTRUTURA_VALIDADE_S = 600
+_KIT_NIVEIS = 20
+# Os testes ligam aqui o próprio app do ERP; em produção, a rede.
+_TRANSPORTE_ERP: httpx.AsyncBaseTransport | None = None
+# As anotações no motivo do painel (`erro_faturamento`), à frente do motivo de hoje.
+_PREFIXO_OBSERVAR = "Observar · "
+_PREFIXO_ESPERA = "Estoque de venda: "
+_SEPARADOR_NOTA = " | "
+
+
+async def _leitura_estoque_venda() -> saldo_lojas_erp.Leitura | None:
+    """A leitura do Estoque de venda desta volta, ou None = Desligado (a conta de hoje).
+
+    A posição guardada (Redis, a da última leitura completa, a mesma que a Prioridade e o Flex do
+    anúncio veem) decide se lê: Desligado = None, sem chamada nenhuma. Senão, UMA leitura fresca do
+    ERP (`ler_saldos`); ele dizendo Desligado agora (a chave voltou ou um motor parou) também é
+    None. ERP sem resposta: a leitura vem incompleta na posição guardada — em Ligado ninguém decide
+    nada com ela."""
+    try:
+        if await saldo_lojas_erp.estado() == saldo_lojas_erp.DESLIGADO:
+            return None
+    except Exception:  # noqa: BLE001 — a chave nunca derruba a conta de hoje
+        logger.exception("nf_estoque_venda_estado_falhou")
+        return None
+    try:
+        leitura = await saldo_lojas_erp.ler_saldos()
+    except Exception:  # noqa: BLE001
+        logger.exception("nf_estoque_venda_leitura_falhou")
+        posicao = await saldo_lojas_erp.estado()
+        leitura = saldo_lojas_erp.Leitura(estado=posicao, chave=posicao, motivo="erro na leitura")
+    return None if leitura.estado == saldo_lojas_erp.DESLIGADO else leitura
+
+
+def _erp_estoque() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        base_url=get_settings().erp_interno_url,
+        timeout=30,
+        transport=_TRANSPORTE_ERP,
+        headers={
+            "X-ERP-Local": "1",
+            "X-ERP-Role": "admin",
+            "X-ERP-Actor": "trava da nf",  # só letras simples
+        },
+    )
+
+
+def _celula(valor: str | None) -> str:
+    """O CSV do ERP põe um apóstrofo na frente do valor que começa com = + - @."""
+    v = (valor or "").strip()
+    return v[1:] if v.startswith("'") and v[1:2] in ("=", "+", "-", "@") else v
+
+
+def estrutura_do_csv(texto: str) -> dict[str, list[tuple[str, float]]]:
+    """{kit em minúsculas: [(componente em minúsculas, quantidade)]} do CSV de estrutura do ERP
+    (Código;Descrição;Tipo de estoque;Componente;Quantidade). Só a estrutura "virtual" (a do kit,
+    a que a reserva do Estoque abre — erp_local/product_structures.expand); a receita "physical"
+    de montagem não reserva peça e fica de fora. PURA."""
+    out: dict[str, list[tuple[str, float]]] = {}
+    leitor = csv.reader(io.StringIO(texto), delimiter=";")
+    next(leitor, None)  # o cabeçalho
+    for linha in leitor:
+        if len(linha) < 5 or _celula(linha[2]).lower() != "virtual":
+            continue
+        kit, peca = _celula(linha[0]).lower(), _celula(linha[3]).lower()
+        try:
+            q = float(_celula(linha[4]).replace(",", "."))
+        except ValueError:
+            continue
+        if kit and peca and q > 0:
+            out.setdefault(kit, []).append((peca, q))
+    return out
+
+
+async def _estrutura_dos_kits(*, fresca: bool = False) -> dict[str, list[tuple[str, float]]] | None:
+    """A estrutura dos kits no Estoque (`estrutura_do_csv`), com cópia de 10 min no Redis.
+    `fresca`: lê do ERP mesmo com cópia (kit criado depois dela). None = não deu para ler."""
+    from app.redis_client import redis as _redis
+
+    if not fresca:
+        try:
+            bruto = await _redis.get(_ESTRUTURA_CHAVE)
+            if bruto:
+                return {
+                    k: [(str(p), float(q)) for p, q in v] for k, v in json.loads(bruto).items()
+                }
+        except Exception as exc:  # noqa: BLE001 — sem cópia: lê do ERP
+            logger.info("nf_estoque_venda_estrutura_sem_copia", erro=type(exc).__name__)
+    try:
+        async with _erp_estoque() as erp:
+            r = await erp.get(_ROTA_ESTRUTURA)
+        r.raise_for_status()
+        estrutura = estrutura_do_csv(r.content.decode("utf-8-sig"))
+    except Exception as exc:  # noqa: BLE001 — ERP fora, resposta estranha: não sei
+        logger.warning("nf_estoque_venda_estrutura_falhou", erro=str(exc)[:200])
+        return None
+    try:
+        await _redis.set(_ESTRUTURA_CHAVE, json.dumps(estrutura), ex=_ESTRUTURA_VALIDADE_S)
+    except Exception as exc:  # noqa: BLE001 — só a cópia
+        logger.info("nf_estoque_venda_estrutura_sem_copia", erro=type(exc).__name__)
+    return estrutura
+
+
+def abrir_kit(
+    codigo: str, estrutura: dict[str, list[tuple[str, float]]]
+) -> dict[str, float] | None:
+    """As peças (minúsculas) de UMA unidade do kit pela estrutura do Estoque, abrindo kit dentro de
+    kit como a reserva do Estoque faz (product_structures.expand). None = sem estrutura, ciclo ou
+    fundo demais. PURA."""
+    out: dict[str, float] = {}
+
+    def andar(c: str, q: float, caminho: tuple[str, ...]) -> bool:
+        partes = estrutura.get(c)
+        if not partes or len(caminho) > _KIT_NIVEIS:
+            return False
+        for p, qp in partes:
+            if p in estrutura:
+                if p in caminho or not andar(p, q * qp, (*caminho, p)):
+                    return False
+            else:
+                out[p] = out.get(p, 0.0) + q * qp
+        return True
+
+    return out if andar(codigo, 1.0, (codigo,)) and out else None
+
+
+def _com_sinal(valor: float) -> str:
+    v = int(valor)
+    return f"−{abs(v)}" if v < 0 else str(v)
+
+
+def nota_observar(disponiveis: dict[str, int]) -> str:
+    """"Observar · pelo Estoque iria para Aguardando Cancelamento (dg056.ci: Disponível −1)"."""
+    pecas = "; ".join(f"{p}: Disponível {_com_sinal(v)}" for p, v in sorted(disponiveis.items()))
+    return f"{_PREFIXO_OBSERVAR}pelo Estoque iria para Aguardando Cancelamento ({pecas})"
+
+
+def _motivo_espera(razao: str) -> str:
+    return f"{_PREFIXO_ESPERA}{razao} — o pedido espera a próxima volta"
+
+
+async def _trocas_recentes(session: AsyncSession) -> dict[tuple[str, str, str], float]:
+    """(numero, código antigo, código novo) → unidades das trocas de código dos últimos
+    `_TROCA_RECENTE`: a trilha da Margem (`acao='sku'`: a Prioridade, o Flex e a troca do
+    Atendimento) e as ALTERAÇÕES do pedido (o Alterar e a Prioridade do número, M-295; a mesma
+    troca nas duas conta uma vez). Unidades: as do Alterar; sem elas, as do item novo no espelho;
+    sem item, 1."""
+    desde = datetime.now(UTC) - _TROCA_RECENTE
+    feitas: dict[tuple[str, str, str], float | None] = {}
+
+    def _chave(numero, antigo, novo) -> tuple[str, str, str] | None:
+        c = (str(numero or "").strip(), _sku_min(antigo), _sku_min(novo))
+        return c if all(c) and c[1] != c[2] else None
+
+    for numero, antigo, novo in (
+        await session.execute(
+            select(MargemAudit.pedido_bling, MargemAudit.valor_antigo, MargemAudit.valor_novo)
+            .where(MargemAudit.acao == "sku", MargemAudit.created_at >= desde)
+        )
+    ).all():
+        if (c := _chave(numero, antigo, novo)) is not None:
+            feitas.setdefault(c, None)
+    for numero, antes, depois, dados in (
+        await session.execute(
+            select(
+                PedidoAlteracao.numero,
+                PedidoAlteracao.sku_antes,
+                PedidoAlteracao.sku_depois,
+                PedidoAlteracao.dados,
+            ).where(
+                PedidoAlteracao.tipo == TIPO_PRODUTO_TROCADO, PedidoAlteracao.quando >= desde
+            )
+        )
+    ).all():
+        if (c := _chave(numero, antes, depois)) is None:
+            continue
+        q = _num((dados or {}).get("quantidade")) if isinstance(dados, dict) else None
+        feitas[c] = feitas.get(c) or (q if q and q > 0 else None)
+    sem_qtd = {n for (n, _a, _b), q in feitas.items() if q is None}
+    atuais: dict[tuple[str, str], float] = {}
+    if sem_qtd:
+        rows = (
+            await session.execute(
+                select(
+                    BlingOrder.numero,
+                    BlingOrder.bling_id,
+                    BlingOrder.item_index,
+                    BlingOrder.item_codigo,
+                    BlingOrder.item_quantidade,
+                    BlingOrder.situacao,
+                    BlingOrder.updated_at,
+                )
+                .where(BlingOrder.numero.in_(sem_qtd), BlingOrder.item_codigo.is_not(None))
+                .distinct()
+            )
+        ).all()
+        for numero, (_dono, rs) in _linhas_vivas(rows).items():
+            for r in rs:
+                k = (numero, _sku_min(r.item_codigo))
+                atuais[k] = atuais.get(k, 0.0) + float(r.item_quantidade or 1)
+    return {c: (q or atuais.get((c[0], c[2])) or 1.0) for c, q in feitas.items()}
+
+
+def _sku_min(sku) -> str:
+    return str(sku or "").strip().lower()
+
+
+async def _conferir_pelo_estoque(
+    session: AsyncSession, numeros: list[str], leitura: saldo_lojas_erp.Leitura
+) -> _SemEstoque:
+    """Quem fica sem a peça pelo Estoque de venda (M-708, Ligado; Observar só anota com isto).
+
+    `lote` (vão para Aguardando Cancelamento, com os códigos do pedido que levam a peça curta),
+    `fora_do_lote` (o FIFO aponta um pedido fora desta volta: aviso, como hoje), `adiados` +
+    `motivos` + `notas` (esperam a volta seguinte, sem marca) e `disponiveis` (as peças curtas de
+    quem vai). Nunca lê o Bling. Ver o bloco acima e `estoque_fifo`."""
+    base = _nada()._replace(estoque_venda=leitura.estado)
+    if not numeros:
+        return base
+    colunas = (
+        BlingOrder.numero,
+        BlingOrder.bling_id,
+        BlingOrder.item_index,
+        BlingOrder.item_codigo,
+        BlingOrder.item_produto_id,
+        BlingOrder.item_quantidade,
+        BlingOrder.situacao,
+        BlingOrder.updated_at,
+    )
+    vivos_lote = _linhas_vivas(
+        (
+            await session.execute(
+                select(*colunas)
+                .where(BlingOrder.numero.in_(numeros))
+                .where(BlingOrder.item_codigo.is_not(None))
+                .distinct()
+            )
+        ).all()
+    )
+    linhas: dict[str, list] = {n: rs for n, (_d, rs) in vivos_lote.items() if rs}
+    lote_ordem = [n for n in dict.fromkeys(numeros) if n in linhas]
+    if not lote_ordem:
+        return base
+
+    def _codigos(numero: str) -> list[str]:
+        return list(dict.fromkeys(r.item_codigo for r in linhas.get(numero, [])))
+
+    def _esperam(pedidos: dict[str, list[str]], razao) -> _SemEstoque:
+        motivos = {n: _motivo_espera(razao(n, s)) for n, s in pedidos.items()}
+        return base._replace(adiados=pedidos, motivos=motivos, notas=motivos)
+
+    if not leitura.completa:
+        esperam = {n: _codigos(n) for n in lote_ordem}
+        logger.warning(
+            "nf_estoque_venda_leitura_incompleta",
+            motivo=leitura.motivo,
+            pedidos=sorted(esperam),
+        )
+        return _esperam(
+            esperam, lambda _n, _s: f"leitura incompleta ({leitura.motivo or 'sem detalhe'})"
+        )
+
+    estrutura: dict[str, list[tuple[str, float]]] | None = None
+    leu = {"estrutura": False, "fresca": False}
+
+    async def _estrutura() -> dict[str, list[tuple[str, float]]] | None:
+        nonlocal estrutura
+        if not leu["estrutura"]:
+            estrutura = await _estrutura_dos_kits()
+            leu["estrutura"] = True
+        return estrutura
+
+    pecas_cache: dict[str, dict[str, float] | None] = {}
+    sem_registro: set[str] = set()
+
+    async def _pecas_do_codigo(
+        codigo: str | None, *, do_lote: bool = True
+    ) -> dict[str, float] | None:
+        """{peça: unidades por unidade do código}. {} = "não sei" (sem registro e sem estrutura
+        no Estoque: ninguém vai para 83955 por ele); None = kit do Estoque cuja estrutura não deu
+        para ler (quem o leva espera)."""
+        nonlocal estrutura
+        c = _sku_min(codigo)
+        if not c:
+            return {}
+        if c in pecas_cache:
+            return pecas_cache[c]
+        cv = leitura.codigos.get(c)
+        if cv is not None and not cv.kit:
+            out: dict[str, float] | None = {c: 1.0}
+        else:
+            if cv is None and do_lote:
+                sem_registro.add(c)
+            est = await _estrutura()
+            out = abrir_kit(c, est) if est is not None else None
+            if out is None and est is not None and cv is not None and not leu["fresca"]:
+                leu["fresca"] = True  # kit criado depois da cópia: lê de novo, uma vez por volta
+                estrutura = await _estrutura_dos_kits(fresca=True) or est
+                out = abrir_kit(c, estrutura)
+            if out is None and cv is None:
+                out = {}
+        pecas_cache[c] = out
+        return out
+
+    pecas_item: dict[tuple, dict[str, float] | None] = {}
+
+    async def _pecas_do_item(r, *, do_lote: bool = True) -> dict[str, float] | None:
+        chave = (r.numero, r.bling_id, r.item_index, r.item_codigo)
+        if chave not in pecas_item:
+            qtd = float(r.item_quantidade) if r.item_quantidade is not None else 1.0
+            unidade = await _pecas_do_codigo(r.item_codigo, do_lote=do_lote)
+            pecas_item[chave] = (
+                None if unidade is None
+                else {} if qtd <= 0
+                else {p: q * qtd for p, q in unidade.items()}
+            )
+        return pecas_item[chave]
+
+    def _skus_com(numero: str, alvo: set[str]) -> list[str]:
+        out: list[str] = []
+        for r in linhas.get(numero, []):
+            pecas = pecas_item.get((r.numero, r.bling_id, r.item_index, r.item_codigo)) or {}
+            if alvo & set(pecas) and r.item_codigo not in out:
+                out.append(r.item_codigo)
+        return out
+
+    sem_estrutura: dict[str, list[str]] = {}
+    for n in lote_ordem:
+        for r in linhas[n]:
+            if await _pecas_do_item(r) is None and r.item_codigo not in sem_estrutura.get(n, []):
+                sem_estrutura.setdefault(n, []).append(r.item_codigo)
+    pecas_lote = {p for v in pecas_item.values() if v for p in v}
+    saldos: dict[str, float] = {
+        p: float(d) for p in pecas_lote if (d := leitura.disponivel(p)) is not None
+    }
+    entradas: dict[str, float] = {}
+    saidas: dict[str, float] = {}
+    for (_n, antigo, novo), q in (await _trocas_recentes(session)).items():
+        for codigo, destino in ((antigo, saidas), (novo, entradas)):
+            for p, u in ((await _pecas_do_codigo(codigo, do_lote=False)) or {}).items():
+                destino[p] = destino.get(p, 0.0) + u * q
+    incertas = pecas_incertas(saldos, entradas, saidas)
+    curtas = {p for p, v in saldos.items() if v < 0 and p not in incertas}
+    if sem_registro:
+        logger.info("nf_estoque_venda_sem_registro", codigos=sorted(sem_registro))
+
+    lote = set(lote_ordem)
+    donos = {n: d for n, (d, _rs) in vivos_lote.items()}
+    negativos: dict[str, set[str]] = {}
+    sem_kits = False
+    if curtas:
+        est = await _estrutura()
+        if est is None:
+            sem_kits = True  # quem segura a peça curta pelo kit: não dá para saber
+        else:
+            kits_com = {k for k in est if set(abrir_kit(k, est) or {}) & curtas}
+            codigos = sorted(curtas | kits_com)
+            excluido = aliased(BlingOrder)
+            seguram = (
+                await session.execute(
+                    select(*colunas)
+                    .where(BlingOrder.situacao.in_(_SITUACOES_QUE_O_ESTOQUE_RESERVA))
+                    .where(
+                        ~exists().where(
+                            excluido.bling_id == BlingOrder.bling_id,
+                            excluido.situacao == "excluido",
+                        )
+                    )
+                    .where(BlingOrder.item_codigo.is_not(None))
+                    .where(func.lower(func.btrim(BlingOrder.item_codigo)).in_(codigos))
+                    .distinct()
+                )
+            ).all()
+            vivos_fora = _linhas_vivas(r for r in seguram if r.numero not in lote)
+            for n, (d, rs) in vivos_fora.items():
+                linhas[n] = rs
+                donos[n] = d
+            pecas_pedido: dict[str, dict[str, float]] = {}
+            for n, rs in linhas.items():
+                soma = pecas_pedido.setdefault(n, {})
+                for r in rs:
+                    for p, q in ((await _pecas_do_item(r, do_lote=n in lote)) or {}).items():
+                        if p in curtas:
+                            soma[p] = soma.get(p, 0.0) + q
+            na_fila = {
+                n
+                for n, st in (
+                    await session.execute(
+                        select(NfFaturamento.pedido_bling, NfFaturamento.status_faturamento)
+                        .where(NfFaturamento.pedido_bling.in_(set(pecas_pedido) - lote))
+                    )
+                ).all()
+                if st in _STATUS_PECA_GARANTIDA
+            }
+            negativos = negativos_fifo(
+                {p: saldos[p] for p in curtas},
+                [
+                    PedidoPecas(
+                        numero=n,
+                        ordem=int(donos[n].bling_id) if donos[n].bling_id else None,
+                        pecas=p,
+                        reserva=str(donos[n].situacao or "") in _SITUACOES_QUE_O_ESTOQUE_RESERVA,
+                        garantido=(
+                            str(donos[n].situacao or "") in _SITUACOES_ENVIADO_ETIQUETA_STR
+                            or n in na_fila
+                        ),
+                    )
+                    for n, p in pecas_pedido.items()
+                    if p
+                ],
+            )
+
+    faltando = {n: s for n in lote_ordem if n in negativos and (s := _skus_com(n, negativos[n]))}
+    disponiveis = {
+        n: {p: int(saldos[p]) for p in sorted(negativos[n])} for n in faltando
+    }
+    fora = {
+        n: s for n in sorted(set(negativos) - lote) if (s := _skus_com(n, negativos[n]))
+    }
+    razoes: dict[str, str] = {}
+    esperam: dict[str, list[str]] = {}
+    for n in lote_ordem:
+        if n in faltando:
+            continue
+        if sem_estrutura.get(n):
+            esperam[n] = sem_estrutura[n]
+            razoes[n] = f"estrutura do kit não lida ({', '.join(sem_estrutura[n])})"
+        elif s := _skus_com(n, incertas):
+            esperam[n] = s
+            razoes[n] = f"troca de produto ainda não refeita no Estoque ({', '.join(s)})"
+        elif sem_kits and (s := _skus_com(n, {p for p in saldos if saldos[p] < 0})):
+            esperam[n] = s
+            razoes[n] = f"estrutura dos kits não lida ({', '.join(s)})"
+    if faltando:
+        logger.info(
+            "nf_estoque_venda_sem_estoque",
+            estado=leitura.estado,
+            pedidos=faltando,
+            disponiveis=disponiveis,
+        )
+    if fora:
+        logger.warning(
+            "nf_estoque_venda_negativo_fora_do_lote", estado=leitura.estado, pedidos=fora
+        )
+    if esperam:
+        logger.warning("nf_estoque_venda_espera", estado=leitura.estado, pedidos=razoes)
+    motivos = {n: _motivo_espera(r) for n, r in razoes.items()}
+    return base._replace(
+        lote=faltando,
+        fora_do_lote=fora,
+        adiados=esperam,
+        motivos=motivos,
+        notas=motivos,
+        disponiveis=disponiveis,
+    )
+
+
+async def _conferir_pelo_estoque_seguro(
+    session: AsyncSession, numeros: list[str], leitura: saldo_lojas_erp.Leitura
+) -> _SemEstoque:
+    """`_conferir_pelo_estoque` que nunca cai na conta do Bling: erro na conta = a leitura vale
+    como incompleta (ninguém vai para 83955 e o pedido espera a volta seguinte, item 7)."""
+    try:
+        async with session.begin_nested():
+            return await _conferir_pelo_estoque(session, numeros, leitura)
+    except Exception:  # noqa: BLE001
+        logger.exception("nf_estoque_venda_conferencia_falhou")
+    falhou = dataclasses.replace(leitura, completa=False, motivo="erro na conferência")
+    return await _conferir_pelo_estoque(session, numeros, falhou)
+
+
+async def _observar_pelo_estoque(
+    session: AsyncSession,
+    numeros: list[str],
+    leitura: saldo_lojas_erp.Leitura,
+    res: _SemEstoque,
+) -> _SemEstoque:
+    """Observar (item 6): `res` (a conta de hoje) segue igual; a conta do Estoque decide e só
+    anota quem ela mandaria para Aguardando Cancelamento (`notas`). Nada muda no pedido por ela;
+    falha nela só vai para o log."""
+    res = res._replace(estoque_venda=leitura.estado)
+    if not leitura.completa:
+        logger.info(
+            "nf_estoque_venda_observar_sem_leitura", motivo=leitura.motivo, pedidos=len(numeros)
+        )
+        return res
+    try:
+        async with session.begin_nested():
+            novo = await _conferir_pelo_estoque(session, numeros, leitura)
+    except Exception:  # noqa: BLE001
+        logger.exception("nf_estoque_venda_observar_falhou")
+        return res
+    notas = {n: nota_observar(novo.disponiveis.get(n) or {}) for n in novo.lote}
+    if notas or novo.fora_do_lote or novo.adiados:
+        logger.info(
+            "nf_estoque_venda_observar",
+            iria_83955=novo.lote,
+            disponiveis=novo.disponiveis,
+            fora_do_lote=novo.fora_do_lote,
+            esperaria=novo.motivos,
+            hoje_83955=sorted(res.lote),
+        )
+    return res._replace(notas=notas, disponiveis=novo.disponiveis)
+
+
+def _sem_anotacao(texto: str | None) -> str:
+    """O motivo de hoje sem a anotação do Estoque de venda que estava na frente."""
+    t = texto or ""
+    if t.startswith((_PREFIXO_OBSERVAR, _PREFIXO_ESPERA)):
+        _nota, sep, resto = t.partition(_SEPARADOR_NOTA)
+        return resto if sep else ""
+    return t
+
+
+async def _anotar_estoque_venda(session: AsyncSession, notas: dict[str, str]) -> None:
+    """Põe a anotação da conta do Estoque (M-708: a de Observar e o motivo de quem espera em
+    Ligado) no motivo do painel (`nf_faturamento.erro_faturamento`, o texto do selo do
+    Faturamento), À FRENTE do motivo de hoje — quem lê os códigos depois de "saldo negativo:"
+    continua achando. Não mexe no status (o pedido sem marca segue candidato); a anotação anterior
+    é trocada, não somada."""
+    if not notas:
+        return
+    existentes = {
+        f.pedido_bling: f
+        for f in (
+            await session.execute(
+                select(NfFaturamento).where(NfFaturamento.pedido_bling.in_(list(notas)))
+            )
+        ).scalars().all()
+    }
+    for numero, nota in notas.items():
+        row = existentes.get(numero)
+        if row is None:
+            row = NfFaturamento(pedido_bling=numero)
+            session.add(row)
+        resto = _sem_anotacao(row.erro_faturamento)
+        row.erro_faturamento = f"{nota}{_SEPARADOR_NOTA}{resto}" if resto else nota
+
+
 async def _marcar_aguardando_cancelamento(
     session: AsyncSession, numeros: list[str]
 ) -> set[str]:
@@ -2149,7 +2745,12 @@ async def enfileirar_importacao(
     Em aberto com "erro") sai ANTES de tudo — da prioridade, que escreve no pedido, e da
     conferência de estoque —, sem marca, nos pulados {numero, motivo, bloqueado: true}. Os
     outros seguem; nenhum saiu: o 422 de hoje, com a lista. M-406: o que espera a DUIMP do produto
-    que não deu para ler também sai nos pulados, sem marca."""
+    que não deu para ler também sai nos pulados, sem marca.
+
+    M-708 (Estoque de venda; Desligado = tudo acima, letra por letra): em Ligado a conferência é a
+    do Estoque (`_sem_estoque_fifo` → `_conferir_pelo_estoque`) e quem espera sai nos pulados com
+    o motivo dela; em Observar a de hoje segue e o que o Estoque faria vai nos `avisos`. As duas
+    anotações ficam no motivo do painel (`_anotar_estoque_venda`)."""
     # M-302: a falta de DUIMP/NCM (chaves desligadas: tudo livre, sem consulta).
     sep = await nf_segurar_duimp_ncm.separar(session, body.numeros)
     if sep.avisou:
@@ -2238,7 +2839,8 @@ async def enfileirar_importacao(
     ] + [
         {
             "numero": numero,
-            "motivo": (
+            # M-708, Ligado: o motivo da conta do Estoque (leitura incompleta, troca recente...).
+            "motivo": conferencia.motivos.get(numero) or (
                 f"o Bling não respondeu o saldo de {', '.join(skus)}"
                 " — tente de novo em alguns minutos"
             ),
@@ -2270,8 +2872,17 @@ async def enfileirar_importacao(
     pulados = sep.pulados + pulados_adiados + pulados_estoque + [
         {"numero": p.numero, "motivo": p.motivo} for p in res.pulados
     ] + [{"numero": n, "motivo": m} for n, m in esperam.items()]
+    # M-708: Observar só anota o que o Estoque faria (vai nos avisos); em Ligado, o motivo de quem
+    # espera. As duas ficam no motivo do painel (`_anotar_estoque_venda`). Desligado: nada.
+    avisos_estoque = (
+        [{"numero": n, "motivo": m} for n, m in conferencia.notas.items()]
+        if conferencia.estoque_venda == saldo_lojas_erp.OBSERVAR
+        else []
+    )
     if not res.blocos:
-        if esperam:
+        if conferencia.notas:
+            await _anotar_estoque_venda(session, conferencia.notas)
+        if esperam or conferencia.notas:
             await session.commit()  # a troca pela prioridade já foi ao Bling: a cópia fica com ela
         raise HTTPException(
             422,
@@ -2297,8 +2908,10 @@ async def enfileirar_importacao(
             session, bloco.numeros, status_txt="processando", erro=None
         )
         total_ok += len(bloco.numeros)
+    if conferencia.notas:
+        await _anotar_estoque_venda(session, conferencia.notas)
     await session.commit()
-    avisos = [{"numero": a.numero, "motivo": a.motivo} for a in res.avisos]
+    avisos = [{"numero": a.numero, "motivo": a.motivo} for a in res.avisos] + avisos_estoque
     logger.info(
         "nf_importacao_enfileirada",
         comandos=len(res.blocos),
