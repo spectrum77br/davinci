@@ -52,6 +52,12 @@ const DATA = (() => {
   new Function('require', 'module', 'exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/date.ts'), 'utf8')))(require, mod, mod.exports)
   return mod.exports
 })()
+// lib/gerentes.ts: quem vê a aba Gerente (M-723; a página importa o podeVerGerente)
+const GERENTES = (() => {
+  const mod = { exports: {} }
+  new Function('require', 'module', 'exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/gerentes.ts'), 'utf8')))(require, mod, mod.exports)
+  return mod.exports
+})()
 const cache = new Map()
 const icone =(nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) })
 const icones = new Proxy({}, { get: (_, nome) => icone(nome) })
@@ -1155,6 +1161,8 @@ async function montarPagina({ canEdit = true, rotas = {}, itens = [PEDIDO()] } =
     useApi: () => ({ api: falsa.api }),
     useCan: (recurso) => Vue.ref(recurso === 'conciliacao' ? canEdit : true),
     useToasts: () => toasts,
+    podeVerGerente: GERENTES.podeVerGerente,
+    useAuthStore: () => ({ user: { role: 'user', permissions: { conciliacao: { view: true } } } }),
     useRouter: () => ({ replace: async () => {}, resolve: () => ({ href: '' }) }),
     useRoute: () => ({ query: {} }),
     confirm: () => true,

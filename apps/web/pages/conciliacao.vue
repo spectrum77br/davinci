@@ -34,6 +34,7 @@ import {
   type RateioRecebido,
 } from '~/lib/conciliacao'
 import { isoDateBrt } from '~/lib/date'
+import { podeVerGerente } from '~/lib/gerentes'
 
 definePageMeta({
   middleware: ['permission'],
@@ -168,7 +169,12 @@ const { api } = useApi()
 const canEdit = useCan('conciliacao', 'edit')
 // aba Margem só pra quem vê a Margem (a API dela exige margem:view)
 const podeMargem = useCan('margem', 'view')
-const visoesVisiveis = computed(() => VISOES.filter((v) => v.key !== 'margem' || podeMargem.value))
+// M-723 (10/12/2026): a aba Gerente para quem vê a Conciliação (`conciliacao` ver; quem só tem a
+// Margem não vê). Incluir, editar e excluir, só o administrador (a tela da Vendas e as rotas).
+const auth = useAuthStore()
+const podeGerente = computed(() => podeVerGerente(auth.user, 'conciliacao'))
+const visoesVisiveis = computed(() => VISOES.filter((v) =>
+  (v.key !== 'margem' || podeMargem.value) && (v.key !== 'gerente' || podeGerente.value)))
 const toasts = useToasts()
 
 const MARKETPLACES = [
@@ -179,13 +185,17 @@ const MARKETPLACES = [
   // 17/11: Temu lida da tela pelo robô do Mac mini (piloto na Eron)
   { key: 'temu', label: 'Temu', ativo: true },
 ]
-type Visao = 'resumo' | 'pedidos' | 'extrato' | 'margem' | 'fechamento'
+type Visao = 'resumo' | 'pedidos' | 'extrato' | 'margem' | 'fechamento' | 'gerente'
 const VISOES: Array<{ key: Visao; label: string; ativo: boolean }> = [
   { key: 'resumo', label: 'Resumo', ativo: true },
   { key: 'pedidos', label: 'Pedidos', ativo: true },
   { key: 'extrato', label: 'Extrato do dia', ativo: true },
   // 16/10 (Vinicius): a Margem (antes de enviar) vira aba da Conciliação, depois do Extrato
   { key: 'margem', label: 'Margem', ativo: true },
+  // M-723 (10/12/2026, Prévia 135): o Gerente (Tarefas e Resumo) da Conciliação, depois da Margem,
+  // com a lista PRÓPRIA (area = 'conciliacao'). A sub-aba "Resumo" dele não é a aba Resumo daqui:
+  // o endereço é ?visao=gerente&gerente=resumo (o ?visao=resumo continua sendo o Resumo da faixa).
+  { key: 'gerente', label: 'Gerente', ativo: true },
   // 15/10: Fechamento do mês escondido por enquanto (pedido do Vinicius); o componente fica.
 ]
 const tab = ref('ml')
@@ -200,8 +210,10 @@ function escolherMarketplace(key: string) {
   if (semMarketplace.value) visao.value = 'pedidos'
 }
 // Resumo (todos os marketplaces) e Margem (filtro próprio de plataforma): nenhuma aba de
-// marketplace fica marcada em cima
-const semMarketplace = computed(() => visao.value === 'resumo' || visao.value === 'margem')
+// marketplace fica marcada em cima. M-723: o Gerente também (nem a conta, nem o Sincronizar).
+const semMarketplace = computed(() => visao.value === 'resumo' || visao.value === 'margem' || visao.value === 'gerente')
+// M-723: a sub-aba do Gerente (Tarefas ou Resumo), no endereço para o F5 voltar a ela.
+const gerenteAba = ref<'tarefas' | 'resumo'>('tarefas')
 const extratoDia = ref('')
 const lojas = ref<Loja[]>([])
 const loja = ref('')
@@ -892,9 +904,10 @@ watch(visao, (v) => {
 // 16/10 à noite: a URL acompanha a visão/aba/loja — o F5 volta pro mesmo lugar (antes
 // caía sempre no Resumo)
 const router = useRouter()
-watch([visao, tab, loja, extratoDia], ([v, t, l, d]) => {
+watch([visao, tab, loja, extratoDia, gerenteAba], ([v, t, l, d, g]) => {
   const query: Record<string, string> = { visao: v }
-  if (v !== 'resumo' && v !== 'margem') {
+  if (v === 'gerente') query.gerente = g
+  if (v !== 'resumo' && v !== 'margem' && v !== 'gerente') {
     query.tab = t
     if (l) query.loja = l
   }
@@ -936,6 +949,9 @@ if (q0.visao === 'extrato') {
   visao.value = 'pedidos'
 } else if (q0.visao === 'margem' && podeMargem.value) {
   visao.value = 'margem'
+} else if (q0.visao === 'gerente' && podeGerente.value) {
+  gerenteAba.value = q0.gerente === 'resumo' ? 'resumo' : 'tarefas'
+  visao.value = 'gerente'
 }
 await carregar()
 </script>
@@ -998,10 +1014,10 @@ await carregar()
         </label>
         <span v-else-if="!semMarketplace && loja === TODAS" class="text-muted-foreground"><b>{{ lojaRotulo }}</b></span>
         <span v-else-if="!semMarketplace && lojaAtual" class="text-muted-foreground">conta <b>{{ loja }}</b></span>
-        <button v-if="canEdit && tab === 'amazon'" type="button" class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-semibold hover:bg-muted" title="Token do Melhor Envio (frete pago nos envios próprios)" @click="abrirTokenMe()">
+        <button v-if="canEdit && tab === 'amazon' && visao !== 'gerente'" type="button" class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-semibold hover:bg-muted" title="Token do Melhor Envio (frete pago nos envios próprios)" @click="abrirTokenMe()">
           <KeyRound class="size-3.5" /> Melhor Envio
         </button>
-        <button v-if="canEdit && tab === 'amazon' && lojasUpload.length" type="button" class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-semibold hover:bg-muted" title="Enviar o CSV de transações da conta que a Amazon não deixa ler pela API" @click="abrirUpload()">
+        <button v-if="canEdit && tab === 'amazon' && lojasUpload.length && visao !== 'gerente'" type="button" class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-semibold hover:bg-muted" title="Enviar o CSV de transações da conta que a Amazon não deixa ler pela API" @click="abrirUpload()">
           <Upload class="size-3.5" /> Enviar transações
         </button>
         <button
@@ -1024,6 +1040,9 @@ await carregar()
     <ConciliacaoFechamento v-if="visao === 'fechamento'" v-model:loja="loja" :lojas="lojas" @abrir-extrato="abrirExtrato" />
 
     <MargemPainel v-if="visao === 'margem'" embutido />
+
+    <!-- M-723: o Gerente da Conciliação (a mesma tela da Vendas › Gerente, com a lista da área). -->
+    <GerenteArea v-if="visao === 'gerente'" v-model:aba="gerenteAba" area="conciliacao" />
 
     <template v-if="visao === 'pedidos'">
     <div v-if="avisoPedido" class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/20 dark:text-amber-300">{{ avisoPedido }}</div>

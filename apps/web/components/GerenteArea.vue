@@ -22,9 +22,16 @@ const auth = useAuthStore()
 const verTarefas = computed(() => podeVerTarefas(auth.user, props.area))
 const verResumo = computed(() => podeVerResumo(auth.user, props.area))
 
-const escolhida = ref(props.aba === 'resumo' ? 'resumo' : 'tarefas')
+// M-723: a sub-aba escolhida volta para quem usa (v-model:aba), para o endereço acompanhar (o F5
+// da Conciliação volta ao Resumo do Gerente). Quem não liga o v-model não muda nada.
+const emit = defineEmits<{ (e: 'update:aba', v: 'tarefas' | 'resumo'): void }>()
+
+const escolhida = ref<'tarefas' | 'resumo'>(props.aba === 'resumo' ? 'resumo' : 'tarefas')
 watch(() => props.aba, (v) => {
   if (v === 'resumo' || v === 'tarefas') escolhida.value = v
+})
+watch(escolhida, (v) => {
+  if (v !== props.aba) emit('update:aba', v)
 })
 // A sub-aba da tela: a escolhida, se a pessoa a vê; senão, a outra.
 const aba = computed<'tarefas' | 'resumo' | ''>(() => {

@@ -366,7 +366,8 @@ async def test_o_resumo_e_a_melhoria_de_cada_area(
 
 
 def test_regras_das_areas():
-    assert gerentes.AREAS_COM_TELA == ("vendas", "estoque")
+    # M-723: + a Conciliação (tests/test_gerentes_conciliacao_m723.py).
+    assert gerentes.AREAS_COM_TELA[:2] == ("vendas", "estoque")
     assert gerentes.REGRAS["estoque"].tarefas is gerentes.ve_o_estoque
     assert gerentes.REGRAS["estoque"].resumo is gerentes.ve_o_estoque
     assert gerentes.aviso_so_quem_ve("estoque") and not gerentes.aviso_so_quem_ve("vendas")

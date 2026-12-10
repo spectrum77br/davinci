@@ -7,7 +7,8 @@
 //
 // tests/gerentes-m718.cjs roda estas funções soltas.
 
-export type AreaGerente = 'estoque'
+// M-723: + a Conciliação.
+export type AreaGerente = 'estoque' | 'conciliacao'
 export type Permissoes = Record<string, { view?: boolean } | undefined> | null | undefined
 // O que /api/auth/me devolve e a regra usa: as permissões e as chaves do ERP (services/erp_acesso).
 export type Pessoa = {
@@ -33,8 +34,12 @@ type RegraDaArea = {
 export const veOEstoque: Regra = (p) =>
   p.erp === true || p.erp_movimentacao === true || p.erp_produtos === true
 
+// M-723: quem tem o ver de `conciliacao` (quem só tem a Margem entra na tela, mas não vê o Gerente).
+export const veAConciliacao: Regra = (p) => p.permissions?.conciliacao?.view === true
+
 export const REGRAS_GERENTE: Record<AreaGerente, RegraDaArea> = {
   estoque: { doNome: 'do Estoque', tarefas: veOEstoque, resumo: veOEstoque },
+  conciliacao: { doNome: 'da Conciliação', tarefas: veAConciliacao, resumo: veAConciliacao },
 }
 
 export function ehAreaGerente(v: unknown): v is AreaGerente {
