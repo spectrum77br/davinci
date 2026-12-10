@@ -50,27 +50,40 @@ function p2StructureDimensions(product){
  return values.includes('—')?'—':values.join(' × ');
 }
 const p2StructureWeight=product=>p2StructureMeasure(product?.details?.gross_weight_kg);
-function p2StructureRow(part,index,consulta,novo=false){
+// 10/12/2026, Marco: a Estrutura mostra o código sem o armazém (dg126, a004 e, na linha do composto, dg126+a004),
+// como o resto da página. O produto é um só na base; quem põe o armazém é o retrato que o servidor entrega de cada
+// armazém (o composto aberto no .ci vem como dg126.ci+a004.ci, com as peças no .ci). A peça só segue com o armazém
+// quando ele é OUTRO que não o do composto aberto (a peça presa a outro armazém: bp001+a019+a020 usa a019.pi) — a
+// tag só entra quando necessário. Só a exibição: o campo escondido e o que grava seguem com o código inteiro.
+function p2StructureCode(sku,kitSku){
+ const tags=numeroTags(),tag=p2TagOf(sku,tags);
+ if(!tag)return String(sku??'');
+ const kit=numeroLer(kitSku,'',tags);
+ return kit.escrita&&kit.tag===tag?numeroEscrito(sku,tags):String(sku??'');
+}
+const p2StructureOptions=(selected,kitSku)=>state.products.map(p=>`<option value="${esc(p.sku)}"${p.sku===selected?' selected':''}>${esc(p.name)} · ${esc(p2StructureCode(p.sku,kitSku))}</option>`).join('');
+function p2StructureRow(part,index,consulta,novo=false,kitSku=''){
  const f=p2PartFigures(part.sku,part.quantity),off=consulta?' disabled':'',name=f.part?.name||part.sku;
- const comp=novo?`<select name="sku" aria-label="Componente"${off}>${options(state.products,part.sku)}</select>`:`<span class="p2-estrutura-nome" title="${esc(name)}">${esc(name)}</span><input type="hidden" name="sku" value="${esc(part.sku)}">`;
- return `<tr data-p2-estrutura-linha data-quantidade="${esc(part.quantity)}"><td class="p2-estrutura-n">${index+1}</td><td class="p2-estrutura-comp${novo?'':' desc-inteira'}">${comp}</td><td data-p2-estrutura-sku>${esc(part.sku)}</td><td class="num"><input name="quantity" class="p2-estrutura-qtde" inputmode="decimal" autocomplete="off" aria-label="Qtde" value="${esc(p2Num(f.q))}"${off}></td><td class="num" data-p2-estrutura-medida>${p2StructureDimensions(f.part)}</td><td class="num" data-p2-estrutura-peso>${p2StructureWeight(f.part)}</td><td class="num" data-p2-estrutura-estoque>${p2Num(f.stock)}</td><td class="num" data-p2-estrutura-custo>${p2Num(f.cost)}</td><td class="num" data-p2-estrutura-total>${p2Num(f.total)}</td><td class="p2-estrutura-acao"><button type="button" class="p2-estrutura-del" data-p2-estrutura-del aria-label="Tirar a peça" title="Tirar a peça"${off}>${icon('trash')}</button></td></tr>`;
+ const comp=novo?`<select name="sku" aria-label="Componente"${off}>${p2StructureOptions(part.sku,kitSku)}</select>`:`<span class="p2-estrutura-nome" title="${esc(name)}">${esc(name)}</span><input type="hidden" name="sku" value="${esc(part.sku)}">`;
+ return `<tr data-p2-estrutura-linha data-quantidade="${esc(part.quantity)}"><td class="p2-estrutura-n">${index+1}</td><td class="p2-estrutura-comp${novo?'':' desc-inteira'}">${comp}</td><td data-p2-estrutura-sku>${esc(p2StructureCode(part.sku,kitSku))}</td><td class="num"><input name="quantity" class="p2-estrutura-qtde" inputmode="decimal" autocomplete="off" aria-label="Qtde" value="${esc(p2Num(f.q))}"${off}></td><td class="num" data-p2-estrutura-medida>${p2StructureDimensions(f.part)}</td><td class="num" data-p2-estrutura-peso>${p2StructureWeight(f.part)}</td><td class="num" data-p2-estrutura-estoque>${p2Num(f.stock)}</td><td class="num" data-p2-estrutura-custo>${p2Num(f.cost)}</td><td class="num" data-p2-estrutura-total>${p2Num(f.total)}</td><td class="p2-estrutura-acao"><button type="button" class="p2-estrutura-del" data-p2-estrutura-del aria-label="Tirar a peça" title="Tirar a peça"${off}>${icon('trash')}</button></td></tr>`;
 }
 function productStructureEditor(product,consulta,tipo){
  const structure=productStructureOf(product),rows=p2StructureOrder(product.sku,structure.components);
  let total=0,cap=null;
  for(const c of rows){const f=p2PartFigures(c.sku,c.quantity);total+=f.total;cap=cap===null?f.cap:Math.min(cap,f.cap);}
  const head=['nº','Componente','Código (SKU)','Qtde','Medida (cm)','Peso (kg)','Estoque','Preço custo','Preço custo total',''].map((h,i)=>`<th${i===0?' class="p2-estrutura-n"':i>=3&&i<=8?' class="num"':''}>${h}</th>`).join('');
- const history=structure.history?.length?`<details class="p2-estrutura-historico"><summary>Histórico da estrutura (${structure.history.length} registros recentes)</summary>${table(['Versão','Quando','Responsável','Motivo','Componentes'],structure.history.map(h=>`<tr><td>${h.version}</td><td>${when(h.created_at)}</td><td>${esc(h.data.actor||'Base anterior')}</td><td>${esc(h.data.reason||'Composição anterior')}</td><td>${h.data.components.map(i=>`${qty(i.quantity)} × ${esc(i.sku)}`).join('<br>')}</td></tr>`).join(''))}</details>`:'';
- return `<div class="p2-estrutura-tipo-linha"><div class="product-head-cell" data-campo="tipo_estoque">${tipo||''}</div></div><div class="p2-estrutura-moldura"><table class="p2-estrutura"><thead><tr>${head}</tr></thead><tbody data-p2-estrutura-linhas>${rows.map((c,i)=>p2StructureRow(c,i,consulta)).join('')}</tbody><tfoot><tr class="p2-estrutura-kit" data-p2-estrutura-kit><td></td><td>Produto composto</td><td>${esc(product.sku)}</td><td></td><td class="num" data-p2-estrutura-kit-medida>${p2StructureDimensions(product)}</td><td class="num" data-p2-estrutura-kit-peso>${p2StructureWeight(product)}</td><td class="num" data-p2-estrutura-kit-estoque>${p2Num(cap??0)}</td><td></td><td class="num" data-p2-estrutura-kit-total>${p2Num(total)}</td><td></td></tr></tfoot></table></div><button type="button" class="p2-estrutura-add" data-p2-estrutura-add${consulta?' disabled':''}>+ Adicionar outro item</button>${history}`;
+ const history=structure.history?.length?`<details class="p2-estrutura-historico"><summary>Histórico da estrutura (${structure.history.length} registros recentes)</summary>${table(['Versão','Quando','Responsável','Motivo','Componentes'],structure.history.map(h=>`<tr><td>${h.version}</td><td>${when(h.created_at)}</td><td>${esc(h.data.actor||'Base anterior')}</td><td>${esc(h.data.reason||'Composição anterior')}</td><td>${h.data.components.map(i=>`${qty(i.quantity)} × <span data-p2-estrutura-cod="${esc(i.sku)}">${esc(p2StructureCode(i.sku,product.sku))}</span>`).join('<br>')}</td></tr>`).join(''))}</details>`:'';
+ return `<div class="p2-estrutura-tipo-linha"><div class="product-head-cell" data-campo="tipo_estoque">${tipo||''}</div></div><div class="p2-estrutura-moldura"><table class="p2-estrutura"><thead><tr>${head}</tr></thead><tbody data-p2-estrutura-linhas data-p2-estrutura-de="${esc(product.sku)}">${rows.map((c,i)=>p2StructureRow(c,i,consulta,false,product.sku)).join('')}</tbody><tfoot><tr class="p2-estrutura-kit" data-p2-estrutura-kit><td></td><td>Produto composto</td><td data-p2-estrutura-kit-sku>${esc(numeroEscrito(product.sku))}</td><td></td><td class="num" data-p2-estrutura-kit-medida>${p2StructureDimensions(product)}</td><td class="num" data-p2-estrutura-kit-peso>${p2StructureWeight(product)}</td><td class="num" data-p2-estrutura-kit-estoque>${p2Num(cap??0)}</td><td></td><td class="num" data-p2-estrutura-kit-total>${p2Num(total)}</td><td></td></tr></tfoot></table></div><button type="button" class="p2-estrutura-add" data-p2-estrutura-add${consulta?' disabled':''}>+ Adicionar outro item</button>${history}`;
 }
 // Refaz as contas na hora (Qtde mudada, peça trocada, incluída ou tirada).
 function p2StructureRecalc(section){
  if(!section)return;
  let total=0,cap=null;
+ const kitSku=section.querySelector('[data-p2-estrutura-linhas]')?.dataset.p2EstruturaDe||'';
  [...section.querySelectorAll('[data-p2-estrutura-linha]')].forEach((row,i)=>{
   const sku=row.querySelector('[name=sku]').value,f=p2PartFigures(sku,p2RowQuantity(row));
   row.querySelector('.p2-estrutura-n').textContent=String(i+1);
-  row.querySelector('[data-p2-estrutura-sku]').textContent=sku;
+  row.querySelector('[data-p2-estrutura-sku]').textContent=p2StructureCode(sku,kitSku);
   row.querySelector('[data-p2-estrutura-medida]').textContent=p2StructureDimensions(f.part);
   row.querySelector('[data-p2-estrutura-peso]').textContent=p2StructureWeight(f.part);
   row.querySelector('[data-p2-estrutura-estoque]').textContent=p2Num(f.stock);
@@ -81,10 +94,21 @@ function p2StructureRecalc(section){
  section.querySelector('[data-p2-estrutura-kit-estoque]').textContent=p2Num(cap??0);
  section.querySelector('[data-p2-estrutura-kit-total]').textContent=p2Num(total);
 }
+// As tags de Cadastros chegaram depois de a aba ser desenhada: os códigos da Estrutura são relidos (a linha do
+// composto, o histórico e o seletor da linha nova; as peças, pelo p2StructureRecalc). Nada do que foi digitado muda.
+function p2StructureTagsChegaram(){
+ const section=document.querySelector('#product-edit-form [data-product-section=structure]'),body=section?.querySelector('[data-p2-estrutura-linhas]');
+ if(!body)return;
+ const kitSku=body.dataset.p2EstruturaDe||'',kit=section.querySelector('[data-p2-estrutura-kit-sku]');
+ if(kit)kit.textContent=numeroEscrito(kitSku);
+ for(const c of section.querySelectorAll('[data-p2-estrutura-cod]'))c.textContent=p2StructureCode(c.dataset.p2EstruturaCod,kitSku);
+ for(const sel of body.querySelectorAll('select[name=sku]'))sel.innerHTML=p2StructureOptions(sel.value,kitSku);
+ p2StructureRecalc(section);
+}
 document.addEventListener('click',e=>{
  const section=e.target.closest?.('[data-product-section=structure]');if(!section)return;
  const add=e.target.closest('[data-p2-estrutura-add]');
- if(add){if(add.disabled)return;const body=section.querySelector('[data-p2-estrutura-linhas]'),first=state.products[0]?.sku||'';body.insertAdjacentHTML('beforeend',p2StructureRow({sku:first,quantity:'1'},body.children.length,false,true));p2StructureRecalc(section);return;}
+ if(add){if(add.disabled)return;const body=section.querySelector('[data-p2-estrutura-linhas]'),first=state.products[0]?.sku||'';body.insertAdjacentHTML('beforeend',p2StructureRow({sku:first,quantity:'1'},body.children.length,false,true,body.dataset.p2EstruturaDe||''));p2StructureRecalc(section);return;}
  const del=e.target.closest('[data-p2-estrutura-del]');
  if(del&&!del.disabled){del.closest('[data-p2-estrutura-linha]').remove();p2StructureRecalc(section);}
 });
@@ -1351,6 +1375,7 @@ function productMenuCells(product){
 // M-366: as tags de Cadastros chegaram ou mudaram com o cadastro aberto (loadCatalogLists).
 function productTagsChegaram(){
  const codigo=document.querySelector('#product-edit-form [data-campo=codigo] input');if(codigo)codigo.value=numeroEscrito(editingProduct);
+ p2StructureTagsChegaram();
  refreshProductMenuCells();
 }
 function refreshProductMenuCells(){

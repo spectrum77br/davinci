@@ -2052,10 +2052,12 @@ test('M-111: Estrutura only in a kit, like Bling — Tipo de estoque Virtual onl
   assert.deepEqual([...sec.querySelectorAll('thead th')].map(th=>th.textContent),['nº','Componente','Código (SKU)','Qtde','Medida (cm)','Peso (kg)','Estoque','Preço custo','Preço custo total','']);
   const linha=tr=>[...tr.cells].filter((_,i)=>i!==4&&i!==5).map(td=>td.querySelector('input:not([type=hidden])')?.value??td.textContent);
   assert.deepEqual([...sec.querySelectorAll('tbody tr')].map(linha),[
-    ['1','Uranyx A17 Pro Max 12.128 - Branco','dg054.sp','1,00','193,00','630,00','630,00',''],
-    ['2','Relógio Uranyx USW10','a004.sp','1,00','116,00','65,00','65,00',''],
-    ['3','Uranyx Tag IOS/Android UAT001','a019.sp','1,00','98,00','22,00','22,00','']]);
-  assert.deepEqual(linha(sec.querySelector('tfoot tr')),['','Produto composto','dg054.sp+a004.sp+a019.sp','','98,00','','717,00','']);
+    ['1','Uranyx A17 Pro Max 12.128 - Branco','dg054','1,00','193,00','630,00','630,00',''],
+    ['2','Relógio Uranyx USW10','a004','1,00','116,00','65,00','65,00',''],
+    ['3','Uranyx Tag IOS/Android UAT001','a019','1,00','98,00','22,00','22,00','']]);
+  // 10/12/2026: o código sem o armazém, nas peças e na linha do composto (o que grava segue inteiro).
+  assert.deepEqual(linha(sec.querySelector('tfoot tr')),['','Produto composto','dg054+a004+a019','','98,00','','717,00','']);
+  assert.deepEqual([...sec.querySelectorAll('tbody [name=sku]')].map(i=>i.value),['dg054.sp','a004.sp','a019.sp']);
   for(const tr of sec.querySelectorAll('tbody tr'))assert.ok(tr.querySelector('[data-p2-estrutura-del] svg'));
   // e) o botão logo abaixo da tabela.
   assert.equal(sec.querySelector('.p2-estrutura-moldura').nextElementSibling.textContent,'+ Adicionar outro item');
@@ -2065,7 +2067,7 @@ test('M-111: Estrutura only in a kit, like Bling — Tipo de estoque Virtual onl
   // Peça fora do código do kit vai depois, por ordem de código.
   const extra=await menusEditor(kit054({structure:{version:3,mode:'virtual',components:[{sku:'z9.sp',quantity:'1'},{sku:'a019.sp',quantity:'1'},{sku:'b1.sp',quantity:'1'},{sku:'dg054.sp',quantity:'1'}],expanded:[]}}),{rules:regrasKit054(),others:pecas054()});
   extra.document.querySelector('[data-product-edit-tab=structure]').click();
-  assert.deepEqual([...extra.document.querySelectorAll('[data-product-section=structure] [data-p2-estrutura-sku]')].map(td=>td.textContent),['dg054.sp','a019.sp','b1.sp','z9.sp']);
+  assert.deepEqual([...extra.document.querySelectorAll('[data-product-section=structure] [data-p2-estrutura-sku]')].map(td=>td.textContent),['dg054','a019','b1','z9']);
   // Produto simples: sem a aba Estrutura (a composição guardada fica).
   const s=await menusEditor(dg115(),{rules:regrasDg115()});
   assert.equal(s.document.querySelector('[data-product-edit-tab=structure]'),null);assert.equal(s.document.querySelector('[data-campo=tipo_estoque]'),null);
@@ -2088,7 +2090,7 @@ test('M-111: Qtde, adding or removing a part redo the sums at once; saving asks 
   const nova=sec().querySelectorAll('tbody tr')[2],sel=nova.querySelector('select[name=sku]');
   assert.ok(sel);assert.equal(nova.cells[0].textContent,'3');assert.ok(sel.closest('.p2-estrutura-comp'));
   sel.value='a019.sp';sel.dispatchEvent(new e.w.Event('change',{bubbles:true}));
-  assert.deepEqual([...nova.cells].filter((_,i)=>i!==4&&i!==5).slice(2,7).map(td=>td.querySelector('input')?.value??td.textContent),['a019.sp','1,00','98,00','22,00','22,00']);
+  assert.deepEqual([...nova.cells].filter((_,i)=>i!==4&&i!==5).slice(2,7).map(td=>td.querySelector('input')?.value??td.textContent),['a019','1,00','98,00','22,00','22,00']);
   assert.deepEqual(kit(),['58,00','782,00']);
   assert.equal(mudouM362(e),true);
   // Fechar: o motivo na janela; vai a composição com a quantidade guardada de quem não mudou.
@@ -2168,6 +2170,37 @@ test('M-358: Envio opens first and only one tab shows at a time; switching tabs 
   assert.deepEqual(abertasM358(d),['shipping']);
 });
 
+// 10/12/2026, Marco: "a gente abre 1 estrutura de um produto composto e ainda aparece o codigo com armazen no final".
+// O produto é um só na base; o armazém vinha do retrato que o servidor entrega de cada armazém. A Estrutura mostra o
+// código sem ele (peças, linha do composto, histórico e seletor da linha nova); só a peça de OUTRO armazém segue com ele.
+test('Estrutura 10/12: the code without the armazém in the parts, the Produto composto line, the history and the new-row selector; a part of another armazém keeps it',async()=>{
+  const outras=()=>[...pecas054(),pecaM111('a019.pi','Uranyx Tag IOS/Android UAT001',7,'22.0000')];
+  const historia=[{version:2,created_at:'2026-12-01T12:00:00Z',data:{actor:'ana',reason:'Troca',components:[{sku:'dg054.sp',quantity:'1.000'},{sku:'a019.pi',quantity:'2.000'}]}}];
+  const pecas=[{sku:'dg054.sp',quantity:'1.000'},{sku:'a004.sp',quantity:'1.000'},{sku:'a019.pi',quantity:'1.000'}];
+  const e=await menusEditor(kit054({components:pecas,structure:{version:3,mode:'virtual',components:pecas,expanded:[],history:historia}}),{rules:regrasKit054(),others:outras()});
+  const d=e.document;d.querySelector('[data-product-edit-tab=structure]').click();
+  const sec=d.querySelector('[data-product-section=structure]'),cods=()=>[...sec.querySelectorAll('[data-p2-estrutura-sku]')].map(td=>td.textContent);
+  assert.deepEqual(cods(),['dg054','a004','a019.pi']);
+  assert.equal(sec.querySelector('[data-p2-estrutura-kit-sku]').textContent,'dg054+a004+a019');
+  assert.deepEqual([...sec.querySelectorAll('[data-p2-estrutura-cod]')].map(c=>c.textContent),['dg054','a019.pi']);
+  assert.doesNotMatch(sec.querySelector('table.p2-estrutura').textContent.replace('a019.pi',''),/\.(sp|ci|pi|cd|ra|dv)\b/);
+  // O que grava segue com o código inteiro (o servidor é quem lê o armazém).
+  assert.deepEqual([...sec.querySelectorAll('tbody [name=sku]')].map(i=>i.value),['dg054.sp','a004.sp','a019.pi']);
+  // A linha nova: a peça do mesmo armazém sem ele; a de outro armazém, com ele. Trocar a peça refaz o código.
+  sec.querySelector('[data-p2-estrutura-add]').click();
+  const sel=sec.querySelector('tbody tr:last-child select[name=sku]'),rotulo=v=>[...sel.options].find(o=>o.value===v).textContent;
+  assert.equal(rotulo('a004.sp'),'Relógio Uranyx USW10 · a004');assert.equal(rotulo('a019.pi'),'Uranyx Tag IOS/Android UAT001 · a019.pi');
+  sel.value='a019.sp';sel.dispatchEvent(new e.w.Event('change',{bubbles:true}));
+  assert.deepEqual(cods(),['dg054','a004','a019.pi','a019']);
+  // O composto sem armazém (mala): a peça presa a um armazém segue com ele, como antes.
+  const mala=[{sku:'bp001',quantity:'1.000'},{sku:'a019.pi',quantity:'1.000'}];
+  const m=await menusEditor(kit054({sku:'bp001+a019',components:mala,structure:{version:1,mode:'virtual',components:mala,expanded:[]}}),{rules:regrasKit054({sku:'bp001+a019',sku_base:'bp001+a019'}),others:[pecaM111('bp001','Mala P',3,'90.0000'),...outras()]});
+  m.document.querySelector('[data-product-edit-tab=structure]').click();
+  const ms=m.document.querySelector('[data-product-section=structure]');
+  assert.deepEqual([...ms.querySelectorAll('[data-p2-estrutura-sku]')].map(td=>td.textContent),['bp001','a019.pi']);
+  assert.equal(ms.querySelector('[data-p2-estrutura-kit-sku]').textContent,'bp001+a019');
+});
+
 test('M-358: the tabs, the selos and the Estrutura table with the real CSS — tabs like the ones on top of the list, "3 fotos" and "4 vídeos" 12px/500 with 8px between, the theme header, everything centred but Componente, Qtde without a box',async()=>{
   const e=await menusEditor(kitM358(),{rules:regrasDg115({sku:'dg054.sp+a003.sp+a004.sp',sku_base:'dg054+a003+a004'}),others:pecasM358()});const d=e.document;
   withRealCss(d);const css=el=>e.w.getComputedStyle(el);
@@ -2178,7 +2211,7 @@ test('M-358: the tabs, the selos and the Estrutura table with the real CSS — t
   assert.deepEqual([css(aba('structure')).backgroundColor,css(aba('structure')).borderTopColor],['rgb(255, 255, 255)','rgb(229, 231, 235)']);
   aba('structure').click();assert.deepEqual(abertasM358(d),['structure']);
   const t=d.querySelector('table.p2-estrutura'),texto=tr=>[...tr.cells].map(td=>td.querySelector('input:not([type=hidden])')?.value??td.textContent);
-  assert.equal(t.tBodies[0].rows.length,3);assert.deepEqual(texto(t.tFoot.rows[0]),['','Produto composto','dg054.sp+a003.sp+a004.sp','','17 × 9 × 5','0,45','103,00','','735,00','']);
+  assert.equal(t.tBodies[0].rows.length,3);assert.deepEqual(texto(t.tFoot.rows[0]),['','Produto composto','dg054+a003+a004','','17 × 9 × 5','0,45','103,00','','735,00','']);
   for(const tr of t.rows)assert.deepEqual([...tr.cells].map(c=>css(c).textAlign),['center','left','center','center','center','center','center','center','center','center']);
   assert.deepEqual([css(t.tHead.rows[0]).height,css(t.tHead.rows[0].cells[1]).fontSize,css(t.tHead.rows[0].cells[1]).fontWeight],['28px','11px','700']);
   assert.deepEqual([...t.tFoot.rows[0].cells].map(c=>[css(c).fontWeight,css(c).backgroundColor]),Array(10).fill(['700','rgb(255, 255, 255)']));
