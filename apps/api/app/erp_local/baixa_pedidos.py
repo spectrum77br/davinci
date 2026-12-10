@@ -17,7 +17,9 @@ estoque e Lançar estoque continuam cadastro, para o estoque físico em outro pe
   Item com quantidade negativa (pedido de troca) entra em vez de sair, como no Bling.
 - Armazém: o item do pedido traz o código com a Tag de envio (dg117.ci+a003.ci); a saída é nesse
   código, peça a peça (kit Composto pela estrutura de agora), nunca no número do produto nem em
-  outra tag.
+  outra tag. O item que chega sem o armazém (10/12/2026: dg019+a001, que o Estoque não tem) sai do
+  registro do armazém em que a reserva do pedido ficou; sem reserva, do de maior Disponível, com o
+  Flex da conta e o celular fora de .cd e .dv (reserva_pedidos._sem_armazem).
 - O livro (`baixa_pedidos`) guarda o que cada pedido baixou; a volta devolve exatamente isso.
   Pedido que já tinha saído antes do corte (`desde`) não tem linha: o Físico copiado do Bling já
   veio sem ele; se for estornado depois, devolve as peças dos itens de agora.
@@ -183,16 +185,22 @@ def antes_do_corte(pedido) -> bool:
     return primeiro is not None and str(primeiro) not in NAO_SAIU
 
 
-def _pecas(db, itens) -> dict[str, Decimal]:
-    """As peças Simples dos itens, somadas, no código que o pedido traz (com a Tag de envio). Item
+def _pecas(db, itens, bling_id=None) -> dict[str, Decimal]:
+    """As peças Simples dos itens, somadas, no código que o pedido traz (com a Tag de envio); o
+    item que veio sem o armazém sai do armazém em que a reserva do pedido ficou (`bling_id`,
+    reserva_pedidos.saidas_do_livro) e, sem reserva, do que a mesma regra escolhe agora. Item
     com quantidade negativa (pedido de troca) fica negativo: entra em vez de sair; quantidade zero
     não conta. Item que não dá para baixar segura o pedido inteiro (ERPError), salvo serviço, que
     não tem estoque. O código que só muda nas maiúsculas é o do ERP (como movement_report.code)."""
     from app.erp_local import reserva_pedidos
 
+    reservadas = reserva_pedidos.saidas_do_livro(db, bling_id) if bling_id is not None else {}
     lidos = []
     for item in itens or []:
         item, sinal = dict(item or {}), 1
+        ficou = reservadas.get(reserva_pedidos._chave_item(item))
+        if ficou:
+            item = {**item, "armazem": ficou.pop(0), "regra": reserva_pedidos.REGRA_RESERVA}
         try:
             quantidade = Decimal(str(item.get("quantidade")).strip())
         except (InvalidOperation, ValueError):
@@ -226,21 +234,21 @@ def _pecas(db, itens) -> dict[str, Decimal]:
     return {sku: quantidade for sku, quantidade in sorted(total.items()) if quantidade}
 
 
-def planejar(db, livro, antes, acao, itens) -> tuple[str, dict[str, Decimal]]:
+def planejar(db, livro, antes, acao, itens, bling_id=None) -> tuple[str, dict[str, Decimal]]:
     """O que a troca faz no Físico: ("baixa" | "volta" | "nada", peças). `livro` é a linha do
     pedido no livro (ou None: vale `antes`, se já tinha saído antes do corte)."""
     lancado = livro["estado"] == "baixada" if livro else bool(antes)
     if acao == "baixa":
         if lancado:
             return "nada", {}
-        pecas = _pecas(db, itens)
+        pecas = _pecas(db, itens, bling_id)
         return ("baixa", pecas) if pecas else ("nada", {})
     if not lancado:
         return "nada", {}
     if livro:
         pecas = {sku: Decimal(q) for sku, q in json.loads(livro["pecas"]).items()}
     else:
-        pecas = _pecas(db, itens)
+        pecas = _pecas(db, itens, bling_id)
     return ("volta", pecas) if pecas else ("nada", {})
 
 
@@ -274,7 +282,7 @@ def _comando_pedido(erp, db, key, p):
     except (KeyError, TypeError, ValueError):
         raise ERPError("baixa_campos", "Campos da baixa do pedido inválidos.") from None
     livro = _livro(db, bling_id)
-    feito, pecas = planejar(db, livro, p.get("antes"), acao, p.get("itens"))
+    feito, pecas = planejar(db, livro, p.get("antes"), acao, p.get("itens"), bling_id)
     if feito == "nada":
         return {"feito": "nada", "bling_id": bling_id, "numero": numero}
     agora = erp.now()
@@ -429,6 +437,8 @@ def sql_rodada(schema, cursor, inicio, desde, pendentes=()) -> str:
     no histórico); e os pedidos que saíram depois do corte sem troca que lance estoque
     (`sem_registro`, só para avisar: os que o DaVinci viu ir para Em andamento e os criados já num
     destino de Lançar estoque). Só números nossos no texto."""
+    from app.erp_local import reserva_pedidos
+
     s = _ident(schema)
     cursor, inicio = int(cursor), int(inicio)
     pares = sorted({(int(b), int(h)) for b, h in pendentes or ()})
@@ -457,14 +467,16 @@ def sql_rodada(schema, cursor, inicio, desde, pendentes=()) -> str:
         f"'nomes', (SELECT json_object_agg(id,nome) FROM {s}.situacao_bling),"
         "'pedidos', (SELECT coalesce(json_agg(p),'[]') FROM ("
         "SELECT o.bling_id, min(o.numero) numero, min(o.situacao) situacao,"
-        " json_agg(json_build_object('codigo',o.item_codigo,'quantidade',o.item_quantidade)"
+        " json_agg("
+        f"{reserva_pedidos.ITEM_SQL}"
         " ORDER BY o.item_index) FILTER (WHERE o.item_codigo IS NOT NULL) itens,"
         " (SELECT (y.acoes_previstas->>'lancar_estoque')='true'"
         f" FROM {s}.pedido_situacao_historico y WHERE y.bling_id=o.bling_id AND y.id <= {inicio}"
         f" AND {efeito_y} ORDER BY y.quando DESC,y.id DESC LIMIT 1) antes_efeito,"
         f" (SELECT y.de_id FROM {s}.pedido_situacao_historico y WHERE y.bling_id=o.bling_id"
         " ORDER BY y.quando,y.id LIMIT 1) primeiro_de"
-        f" FROM {s}.bling_orders o WHERE o.bling_id IN (SELECT bling_id FROM h)"
+        f" FROM {s}.bling_orders o{reserva_pedidos.flex_sql(s)}"
+        " WHERE o.bling_id IN (SELECT bling_id FROM h)"
         " GROUP BY o.bling_id) p),"
         "'sem_registro', (SELECT coalesce(json_agg(t),'[]') FROM ("
         "SELECT min(c.numero) numero, min(c.quando) quando FROM ("
@@ -688,7 +700,12 @@ class _Virtual:
     def aplicar(self, pedido, linha, acao, numero, texto) -> str:
         bling_id, hist_id = int(pedido["bling_id"]), int(linha["id"])
         feito, pecas = planejar(
-            self.db, self.livro.get(bling_id), antes_do_corte(pedido), acao, pedido.get("itens")
+            self.db,
+            self.livro.get(bling_id),
+            antes_do_corte(pedido),
+            acao,
+            pedido.get("itens"),
+            bling_id,
         )
         if feito != "nada":
             sinal = -1 if feito == "baixa" else 1

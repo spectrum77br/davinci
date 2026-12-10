@@ -969,11 +969,166 @@ def _em_conferencia(db, sku) -> bool:
     return data.get("catalog_state") != "ready" or data.get("stock_state") != "known"
 
 
+# Pedido sem o armazém no código (10/12/2026, Marco): "o pedido chega sem e escolhe o armazém com
+# maior qt pra dar baixa"; continuam valendo "pedido Flex sai do armazém Flex da conta" e "celular
+# não sai de .cd nem .dv". Só entra quando o código do item não existe no Estoque e é o número de
+# um produto que tem registro por armazém (dg019+a001 → dg019.ra+a001.ra, dg019.sp+a001.sp): o
+# item que chega com o armazém, e a mala e o eletro (o código sem armazém É o registro), seguem
+# como eram.
+FORA_DO_CELULAR = frozenset({".cd", ".dv"})
+REGRA_MAIOR, REGRA_PEDIDO, REGRA_RESERVA = "maior", "pedido", "reserva"
+
+
+def _ativo(db, sku) -> bool:
+    row = db.execute("SELECT data FROM product_details WHERE sku=?", (sku,)).fetchone()
+    if row and row[0]:
+        return (json.loads(row[0]).get("status") or "active") == "active"
+    row = db.execute("SELECT data FROM catalog_origin WHERE sku=?", (sku,)).fetchone()
+    return bool(json.loads(row[0]).get("sellable", True)) if row and row[0] else True
+
+
+def _celular(db, sku) -> bool:
+    row = db.execute(
+        "SELECT c.name FROM own_product_categories p JOIN own_categories c ON c.id=p.category_id"
+        " WHERE p.sku=?",
+        (sku,),
+    ).fetchone()
+    return bool(row) and str(row[0] or "").strip().lower().startswith("celular")
+
+
+_FIM_FORA = re.compile(r".\.[a-z]{2}$")  # fim fora do cadastro (.us, .sa): não é número sem armazém
+
+
+def _no_armazem(codigo, tag, tags) -> str | None:
+    """O código no armazém `tag`, peça a peça e na mesma ordem (dg019+a001 → dg019.ra+a001.ra);
+    None quando alguma peça já traz um armazém da lista, termina num fim fora do cadastro (.us)
+    ou está vazia."""
+    pecas = [p.strip() for p in str(codigo or "").split("+")]
+    for peca in pecas:
+        baixa = peca.lower()
+        com_armazem = any(len(baixa) > len(t) and baixa.endswith(t) for t in tags)
+        if not peca or com_armazem or _FIM_FORA.search(baixa):
+            return None
+    return "+".join(p + tag for p in pecas)
+
+
+def armazens_do_item(db, codigo) -> dict[str, str]:
+    """{armazém: código do registro} dos registros ativos do número `codigo`, que veio sem o
+    armazém; {} quando o código traz armazém, tem fim fora do cadastro (.us) ou não há a lista de
+    Cadastros › Tag de envio (tags_envio.lidas)."""
+    from app.erp_local import tags_envio
+
+    tags = tuple(t for t in tags_envio.lidas(db) if str(t).startswith("."))
+    out = {}
+    for tag in sorted(tags):
+        nome = _no_armazem(codigo, tag, tags)
+        if nome is None:
+            return {}
+        achado = sku_taken(db, nome)
+        if achado and _ativo(db, achado):
+            out[tag] = achado
+    return out
+
+
+def _folga(db, lido) -> Decimal:
+    """Quantas unidades do item cabem no Disponível (Físico − Reservado) das peças dele: no kit, a
+    menor peça."""
+    q = Decimal(lido["quantidade"])
+    menor = None
+    for peca in lido.get("pecas") or []:
+        row = db.execute(
+            "SELECT physical,reserved FROM balances WHERE sku=? AND depot=?", (peca["sku"], DEPOT)
+        ).fetchone()
+        disponivel = Decimal(str(row[0])) - Decimal(str(row[1])) if row else Decimal(0)
+        por_unidade = Decimal(peca["quantidade"]) / q if q > 0 else Decimal(1)
+        cabem = disponivel / por_unidade if por_unidade > 0 else disponivel
+        menor = cabem if menor is None else min(menor, cabem)
+    return menor if menor is not None else Decimal(0)
+
+
+def _sem_armazem(db, item, codigo, bruto, grafo) -> dict | None:
+    """O item cujo código não tem o armazém, aberto no registro de um armazém do número: o que o
+    pedido diz (`armazem` no item: o Flex da conta, ou o que a reserva já tinha escolhido, para a
+    baixa); sem isso, o de maior Disponível para o item (empate: o primeiro em ordem alfabética),
+    fora .cd e .dv no celular. Devolve o item lido nesse registro com `saida` = {armazem, codigo,
+    regra, pedido}; None quando o número não tem registro por armazém."""
+    registros = armazens_do_item(db, codigo)
+    if not registros:
+        return None
+    grafo = grafo or _Grafo(db)
+
+    def abrir(tag):
+        return pecas_do_item(db, {"codigo": registros[tag], "quantidade": bruto}, grafo)
+
+    pedido = str((item or {}).get("armazem") or "").strip().lower()
+    if pedido in registros:
+        tag, regra = pedido, (item or {}).get("regra") or REGRA_PEDIDO
+        lido = abrir(tag)
+    else:
+        candidatos = sorted(registros)
+        if any(_celular(db, registros[t]) for t in candidatos):
+            candidatos = [t for t in candidatos if t not in FORA_DO_CELULAR]
+        if not candidatos:
+            return {
+                "resultado": "nao_encontrado",
+                "dica": None,
+                "motivo": "só há registro no .cd ou no .dv, que não recebem pedido de celular",
+            }
+        lidos = {t: abrir(t) for t in candidatos}
+        bons = [t for t in candidatos if lidos[t]["resultado"] == "pecas"]
+        tag = max(bons, key=lambda t: _folga(db, lidos[t])) if bons else candidatos[0]
+        regra, lido = REGRA_MAIOR, lidos[tag]
+    saida = {"armazem": tag, "codigo": registros[tag], "regra": regra, "pedido": pedido}
+    return {k: v for k, v in lido.items() if k not in ("codigo", "quantidade")} | {"saida": saida}
+
+
+def _mudou_saida(davinci, livro) -> bool:
+    """O pedido passou a dizer de onde sai (o Flex da conta, lido depois de a reserva nascer) e o
+    item do livro foi aberto, sem o armazém no código, com outra indicação."""
+    saida = (livro or {}).get("saida")
+    if not isinstance(saida, dict):
+        return False
+    return str((davinci or {}).get("armazem") or "").strip().lower() != (saida.get("pedido") or "")
+
+
+def saidas_do_livro(db, bling_id) -> dict[tuple[str, str], list[str]]:
+    """{(código, quantidade): [armazém, …]} dos itens que a reserva do pedido abriu sem o armazém
+    no código: a baixa sai do mesmo armazém em que a reserva ficou."""
+    try:
+        livro = _livro(db, bling_id)
+    except sqlite3.OperationalError:  # base sem as tabelas da reserva
+        return {}
+    out = defaultdict(list)
+    for item in (livro or {}).get("itens") or []:
+        saida = item.get("saida")
+        if isinstance(saida, dict) and saida.get("armazem"):
+            out[_chave_item(item)].append(saida["armazem"])
+    return out
+
+
+ITEM_SQL = (
+    "json_strip_nulls(json_build_object('codigo',o.item_codigo,"
+    "'quantidade',o.item_quantidade,'armazem','.'||lower(btrim(f.lote))))"
+)
+
+
+def flex_sql(s) -> str:
+    """A junção que dá ao item do pedido (ITEM_SQL), nas leituras da reserva e da baixa, o armazém
+    de onde o pedido Flex sai: `flex_pedido.lote`, menos o de conta que não sai da cidade da tag
+    dela (`tag_da_conta` falsa). Uma linha por pedido (a chave de flex_pedido é o bling_id): não
+    repete item. Sem Flex, o item é o de sempre: {codigo, quantidade}."""
+    return (
+        f" LEFT JOIN {s}.flex_pedido f ON f.bling_id=o.bling_id"
+        " AND coalesce((to_jsonb(f)->>'tag_da_conta')::boolean,true)"
+    )
+
+
 def pecas_do_item(db, item, grafo=None) -> dict:
     """Um item do DaVinci ({codigo, quantidade}) como o livro o guarda: o resultado e, quando
     reserva, as peças Simples × quantidade (kit Composto pela estrutura de AGORA, que é o momento
     do nascer; Simples, inclusive kit com "+" ainda Simples, no próprio código). Código exato,
-    tirando só os espaços das pontas (D5)."""
+    tirando só os espaços das pontas (D5); o código sem o armazém, que o Estoque não tem, abre no
+    registro de um armazém do número (`_sem_armazem`) e guarda qual em `saida`."""
     codigo = str((item or {}).get("codigo") or "").strip()
     bruto = (item or {}).get("quantidade")
     q = _quantidade(bruto)
@@ -985,6 +1140,10 @@ def pecas_do_item(db, item, grafo=None) -> dict:
     row = db.execute("SELECT sku,kind FROM products WHERE sku=?", (codigo,)).fetchone()
     if not row:
         dica = sku_taken(db, codigo)
+        if dica is None:
+            escolhido = _sem_armazem(db, item, codigo, bruto, grafo)
+            if escolhido is not None:
+                return {**out, **escolhido}
         return {**out, "resultado": "nao_encontrado", "dica": dica if dica != codigo else None}
     if row["kind"] == "service":
         return {**out, "tipo": "servico", "resultado": "servico"}
@@ -1054,10 +1213,20 @@ def _chave_item(item) -> tuple[str, str]:
 
 
 def itens_diferem(davinci, livro) -> bool:
-    """O multiconjunto (código, quantidade) dos itens do DaVinci difere do livro."""
-    return Counter(_chave_item(i) for i in davinci or []) != Counter(
+    """O multiconjunto (código, quantidade) dos itens do DaVinci difere do livro, ou o pedido
+    passou a dizer outro armazém para um item aberto sem o armazém no código (`_mudou_saida`)."""
+    if Counter(_chave_item(i) for i in davinci or []) != Counter(
         _chave_item(i) for i in livro or []
-    )
+    ):
+        return True
+    fila = defaultdict(list)
+    for item in davinci or []:
+        fila[_chave_item(item)].append(item)
+    for antigo in livro or []:
+        iguais = fila.get(_chave_item(antigo))
+        if iguais and _mudou_saida(iguais.pop(0), antigo):
+            return True
+    return False
 
 
 def casar_itens(davinci, livro) -> dict:
@@ -1069,9 +1238,14 @@ def casar_itens(davinci, livro) -> dict:
     for item in livro or []:
         sobra[_chave_item(item)].append(item)
     plano = {"ordem": [], "mantidos": [], "reabrir": [], "novos": [], "sumidos": []}
+    trocados = []  # o pedido passou a dizer outro armazém: o do livro sai e o item abre de novo
     for item in davinci or []:
         chave = _chave_item(item)
-        if sobra.get(chave):
+        if sobra.get(chave) and _mudou_saida(item, sobra[chave][0]):
+            trocados.append(sobra[chave].pop(0))
+            plano["novos"].append(item)
+            plano["ordem"].append(("novos", item))
+        elif sobra.get(chave):
             antigo = sobra[chave].pop(0)
             tipo = "mantidos" if antigo.get("resultado") == "pecas" else "reabrir"
             plano[tipo].append(antigo if tipo == "mantidos" else item)
@@ -1079,7 +1253,7 @@ def casar_itens(davinci, livro) -> dict:
         else:
             plano["novos"].append(item)
             plano["ordem"].append(("novos", item))
-    plano["sumidos"] = [i for itens in sobra.values() for i in itens]
+    plano["sumidos"] = [*trocados, *(i for itens in sobra.values() for i in itens)]
     return plano
 
 
@@ -1667,7 +1841,8 @@ def sql_rodada(schema, desde=0, vivas=(), replay=()) -> str:
         "'pedidos', (SELECT coalesce(json_agg(p),'[]') FROM ("
         "SELECT o.bling_id, min(o.numero) numero, min(o.situacao) situacao,"
         " min(o.created_at) criado_em, max(o.updated_at) atualizado_em,"
-        " json_agg(json_build_object('codigo',o.item_codigo,'quantidade',o.item_quantidade)"
+        " json_agg("
+        f"{ITEM_SQL}"
         " ORDER BY o.item_index) FILTER (WHERE o.item_codigo IS NOT NULL) itens,"
         f" (SELECT json_build_object('id',x.id,'de',x.de_id) FROM {s}.pedido_situacao_historico x"
         " WHERE x.bling_id=o.bling_id ORDER BY x.quando,x.id LIMIT 1) primeiro,"
@@ -1678,7 +1853,8 @@ def sql_rodada(schema, desde=0, vivas=(), replay=()) -> str:
         " (SELECT json_agg(json_build_object('id',x.id,'de',x.de_id,'para',x.para_id,"
         "'quando',x.quando,'acoes_previstas',x.acoes_previstas) ORDER BY x.quando,x.id)"
         f" FROM {s}.pedido_situacao_historico x WHERE x.bling_id=o.bling_id) END linhas"
-        f" FROM {s}.bling_orders o WHERE o.bling_id IN (SELECT bling_id FROM alvo)"
+        f" FROM {s}.bling_orders o{flex_sql(s)}"
+        " WHERE o.bling_id IN (SELECT bling_id FROM alvo)"
         " GROUP BY o.bling_id) p))"
     )
 
@@ -1708,9 +1884,11 @@ def sql_correcao(schema) -> str:
         "'pedidos', (SELECT coalesce(json_agg(p ORDER BY p.bling_id),'[]') FROM ("
         "SELECT o.bling_id, min(o.numero) numero, min(o.situacao) situacao,"
         " min(o.created_at) criado_em, max(o.updated_at) atualizado_em,"
-        " json_agg(json_build_object('codigo',o.item_codigo,'quantidade',o.item_quantidade)"
+        " json_agg("
+        f"{ITEM_SQL}"
         " ORDER BY o.item_index) FILTER (WHERE o.item_codigo IS NOT NULL) itens"
-        f" FROM {s}.bling_orders o WHERE o.bling_id IN (SELECT bling_id FROM alvo)"
+        f" FROM {s}.bling_orders o{flex_sql(s)}"
+        " WHERE o.bling_id IN (SELECT bling_id FROM alvo)"
         " GROUP BY o.bling_id) p))"
     )
 
@@ -1804,6 +1982,16 @@ def _dica(final: Efeito) -> str:
     return "alerta" if final.acao == "alerta" else final.acao
 
 
+def _item_do_comando(item) -> dict:
+    """O item como vai no comando: código e quantidade e, só quando o pedido diz de onde sai (o
+    Flex da conta), o armazém. Sem isso o comando é o de sempre."""
+    out = {"codigo": item.get("codigo"), "quantidade": item.get("quantidade")}
+    armazem = str(item.get("armazem") or "").strip().lower()
+    if armazem:
+        out["armazem"] = armazem
+    return out
+
+
 def _payload(gravacao, bling_id, numero, acao, versao, itens, troca, devido=None) -> dict:
     out = {
         "bling_id": bling_id,
@@ -1811,9 +1999,7 @@ def _payload(gravacao, bling_id, numero, acao, versao, itens, troca, devido=None
         "gravacao": gravacao,
         "acao": acao,
         "versao": versao,
-        "itens": [
-            {"codigo": i.get("codigo"), "quantidade": i.get("quantidade")} for i in itens or []
-        ],
+        "itens": [_item_do_comando(i) for i in itens or []],
         "troca": troca,
     }
     if devido is not None:

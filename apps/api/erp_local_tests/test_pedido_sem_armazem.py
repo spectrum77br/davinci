@@ -1,0 +1,238 @@
+"""Pedido sem o armazém no código (10/12/2026, Marco): "o pedido chega sem e escolhe o armazém com
+maior qt pra dar baixa"; continuam valendo "pedido Flex sai do armazém Flex da conta" e "celular
+não sai de .cd nem .dv" (app/erp_local/reserva_pedidos._sem_armazem e baixa_pedidos._pecas).
+
+O item que chega com o armazém, e a mala e o eletro (o código sem armazém É o registro), seguem
+como eram: os testes de test_reserva_pedidos.py e test_baixa_pedidos.py não mudaram.
+
+Cada teste diz quais registros existem em cada armazém; a lista de armazéns (Cadastros › Tag de
+envio, que o robô do ERP lê e guarda) entra depois deles.
+"""
+
+import json
+from decimal import Decimal
+
+import pytest
+from test_reserva_pedidos import (
+    Davinci,
+    kit,
+    ligar,
+    livro,
+    pecas,
+    produto,
+    reservado,
+    rodar,
+)
+
+from app.erp_local import baixa_pedidos as bp
+from app.erp_local import reserva_pedidos as rp
+
+ARMAZENS = [".cd", ".ci", ".dv", ".pi", ".ra", ".sp"]
+
+
+def armazens(erp, nomes=ARMAZENS):
+    with erp.connection() as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS envio_tags (id INTEGER PRIMARY KEY CHECK(id=1),"
+            " nomes TEXT NOT NULL, lida_em TEXT NOT NULL)"
+        )
+        db.execute("INSERT OR REPLACE INTO envio_tags VALUES (1,?,'agora')", (json.dumps(nomes),))
+
+
+def celular(erp, *skus):
+    with erp.connection() as db:
+        db.execute(
+            "INSERT OR IGNORE INTO own_categories VALUES ('cel',NULL,'Celular Kit','active',1,'{}',"
+            "'x')"
+        )
+        for sku in skus:
+            db.execute("INSERT INTO own_product_categories VALUES (?, 'cel', 1, 'x')", (sku,))
+
+
+def entrada(erp, sku, quantidade):
+    erp.command(
+        "entrada-" + sku,
+        "stock.own.post",
+        {"sku": sku, "type": "E", "quantity": quantidade, "note": None},
+    )
+
+
+def item(erp, bid, codigo="dg9"):
+    return next(i for i in livro(erp, bid)["itens"] if i["codigo"] == codigo)
+
+
+@pytest.fixture
+def cena(erp):
+    produto(erp, "dg9.ra", 3)
+    produto(erp, "dg9.sp", 8)
+    armazens(erp)
+    ligar(erp)
+    return Davinci()
+
+
+def test_item_sem_armazem_reserva_no_de_maior_disponivel_e_guarda_qual(erp, cena):
+    dv = cena
+    dv.pedido(1001, "6", itens=(("dg9", 1),), numero="313692")
+    rodar(erp, dv)
+    assert (reservado(erp, "dg9.sp"), reservado(erp, "dg9.ra")) == (1, 0)
+    lido = item(erp, 1001)
+    assert lido["resultado"] == "pecas" and lido["codigo"] == "dg9"
+    assert lido["saida"] == {"armazem": ".sp", "codigo": "dg9.sp", "regra": "maior", "pedido": ""}
+    assert pecas(erp, 1001) == {"dg9.sp": "1"}
+
+
+def test_a_reserva_fica_no_armazem_em_que_nasceu_mesmo_se_outro_passar_a_ter_mais(erp, cena):
+    dv = cena
+    dv.pedido(1001, "6", itens=(("dg9", 1),))
+    rodar(erp, dv)
+    entrada(erp, "dg9.ra", 50)
+    rodar(erp, dv)
+    assert (reservado(erp, "dg9.sp"), reservado(erp, "dg9.ra")) == (1, 0)
+
+
+def test_o_disponivel_conta_o_reservado_o_segundo_pedido_vai_para_o_outro(erp, cena):
+    dv = cena
+    dv.pedido(1001, "6", itens=(("dg9", 6),))
+    rodar(erp, dv)  # .sp 8 − 6 = 2 disponíveis; .ra 3
+    dv.pedido(1002, "6", itens=(("dg9", 1),))
+    rodar(erp, dv)
+    assert (reservado(erp, "dg9.sp"), reservado(erp, "dg9.ra")) == (6, 1)
+
+
+def test_empate_fica_no_primeiro_em_ordem_alfabetica(erp):
+    produto(erp, "dg9.sp", 4)
+    produto(erp, "dg9.pi", 4)
+    armazens(erp)
+    ligar(erp)
+    dv = Davinci()
+    dv.pedido(1001, "6", itens=(("dg9", 1),))
+    rodar(erp, dv)
+    assert item(erp, 1001)["saida"]["armazem"] == ".pi"
+
+
+def test_kit_sem_armazem_vale_a_menor_peca_e_reserva_as_pecas_do_mesmo_armazem(erp):
+    for sku, fisico in (("dg9.ra", 3), ("dg9.sp", 8), ("a7.ra", 10), ("a7.sp", 1)):
+        produto(erp, sku, fisico)
+    kit(erp, "dg9.ra+a7.ra", ("dg9.ra", 1), ("a7.ra", 1))
+    kit(erp, "dg9.sp+a7.sp", ("dg9.sp", 1), ("a7.sp", 1))
+    armazens(erp)
+    ligar(erp)
+    dv = Davinci()
+    dv.pedido(1001, "6", itens=(("dg9+a7", 2),))
+    rodar(erp, dv)  # .ra: menor peça 3; .sp: menor peça 1
+    lido = item(erp, 1001, "dg9+a7")
+    assert lido["saida"]["codigo"] == "dg9.ra+a7.ra" and lido["tipo"] == "kit"
+    assert pecas(erp, 1001) == {"a7.ra": "2", "dg9.ra": "2"}
+
+
+def test_celular_nao_sai_do_cd_nem_do_dv_e_o_resto_sai(erp):
+    saldos = {"dg9.cd": 100, "dg9.dv": 90, "dg9.ci": 2, "a8.cd": 100, "a8.ci": 2}
+    for sku, fisico in saldos.items():
+        produto(erp, sku, fisico)
+    celular(erp, "dg9.cd", "dg9.dv", "dg9.ci")
+    armazens(erp)
+    ligar(erp)
+    dv = Davinci()
+    dv.pedido(1001, "6", itens=(("dg9", 1), ("a8", 1)))
+    rodar(erp, dv)
+    assert item(erp, 1001)["saida"]["armazem"] == ".ci"
+    assert item(erp, 1001, "a8")["saida"]["armazem"] == ".cd"
+
+
+def test_celular_so_com_registro_no_cd_nao_reserva_e_diz_por_que(erp):
+    produto(erp, "dg9.cd", 100)
+    celular(erp, "dg9.cd")
+    armazens(erp)
+    ligar(erp)
+    dv = Davinci()
+    dv.pedido(1001, "6", itens=(("dg9", 1),))
+    rodar(erp, dv)
+    lido = item(erp, 1001)
+    assert lido["resultado"] == "nao_encontrado" and ".cd" in lido["motivo"]
+    assert reservado(erp, "dg9.cd") == 0
+
+
+def test_pedido_flex_sai_do_armazem_da_conta_mesmo_com_mais_em_outro(erp, cena):
+    dv = cena
+    dv.pedido(1001, "6", itens=(("dg9", 1),))
+    dv.pedidos[1001]["itens"][0]["armazem"] = ".ra"
+    rodar(erp, dv)
+    assert (reservado(erp, "dg9.ra"), reservado(erp, "dg9.sp")) == (1, 0)
+    assert item(erp, 1001)["saida"] == {
+        "armazem": ".ra",
+        "codigo": "dg9.ra",
+        "regra": "pedido",
+        "pedido": ".ra",
+    }
+
+
+def test_flex_lido_depois_de_a_reserva_nascer_leva_a_reserva_para_o_armazem_da_conta(erp, cena):
+    dv = cena
+    dv.pedido(1001, "6", itens=(("dg9", 1),))
+    rodar(erp, dv)
+    assert reservado(erp, "dg9.sp") == 1
+    dv.pedidos[1001]["itens"][0]["armazem"] = ".ra"
+    rodar(erp, dv)
+    assert (reservado(erp, "dg9.ra"), reservado(erp, "dg9.sp")) == (1, 0)
+    rodar(erp, dv)  # e fica: a rodada seguinte não refaz de novo
+    assert (reservado(erp, "dg9.ra"), reservado(erp, "dg9.sp")) == (1, 0)
+    assert item(erp, 1001)["saida"]["regra"] == "pedido"
+
+
+def test_flex_num_armazem_sem_registro_cai_na_regra_geral_e_nao_refaz_a_cada_rodada(erp, cena):
+    dv = cena
+    dv.pedido(1001, "6", itens=(("dg9", 1),))
+    dv.pedidos[1001]["itens"][0]["armazem"] = ".pi"
+    rodar(erp, dv)
+    versao = livro(erp, 1001)["versao"]
+    rodar(erp, dv)
+    assert item(erp, 1001)["saida"]["armazem"] == ".sp"
+    assert livro(erp, 1001)["versao"] == versao and reservado(erp, "dg9.sp") == 1
+
+
+def test_o_que_nao_e_numero_de_produto_com_armazem_segue_nao_encontrado(erp):
+    for sku, fisico in (("dg9.ra", 3), ("dg9.sp", 8), ("b11", 5)):  # b11: mala, sem armazém
+        produto(erp, sku, fisico)
+    armazens(erp)
+    ligar(erp)
+    dv = Davinci()
+    dv.pedido(1001, "6", itens=(("zz9", 1), ("dg9.pi", 1), ("dg9.us", 1), ("b11", 1)))
+    rodar(erp, dv)
+    por_codigo = {i["codigo"]: i for i in livro(erp, 1001)["itens"]}
+    assert [por_codigo[c]["resultado"] for c in ("zz9", "dg9.pi", "dg9.us")] == [
+        "nao_encontrado"
+    ] * 3
+    assert "saida" not in por_codigo["b11"] and reservado(erp, "b11") == 1
+
+
+def test_sem_a_lista_de_armazens_nada_muda(erp):
+    produto(erp, "dg9.sp", 8)
+    ligar(erp)
+    dv = Davinci()
+    dv.pedido(1001, "6", itens=(("dg9", 1),))
+    rodar(erp, dv)
+    assert item(erp, 1001)["resultado"] == "nao_encontrado" and reservado(erp, "dg9.sp") == 0
+
+
+def test_a_baixa_sai_do_armazem_da_reserva_e_sem_reserva_escolhe_pela_mesma_regra(erp, cena):
+    dv = cena
+    dv.pedido(1001, "6", itens=(("dg9", 1),))
+    rodar(erp, dv)  # reserva no .sp (8 contra 3)
+    entrada(erp, "dg9.ra", 50)
+    itens = [{"codigo": "dg9", "quantidade": 1}]
+    with erp.connection() as db:
+        assert bp._pecas(db, itens, 1001) == {"dg9.sp": Decimal(1)}
+        assert bp._pecas(db, itens, 9999) == {"dg9.ra": Decimal(1)}
+        assert bp._pecas(db, itens) == {"dg9.ra": Decimal(1)}
+        flex = [{"codigo": "dg9", "quantidade": 1, "armazem": ".sp"}]
+        assert bp._pecas(db, flex, 9999) == {"dg9.sp": Decimal(1)}
+
+
+def test_as_leituras_trazem_o_armazem_do_pedido_flex_e_so_dele(erp):
+    for sql in (
+        rp.sql_rodada("davinci"),
+        rp.sql_correcao("davinci"),
+        bp.sql_rodada("davinci", 0, 0, "2026-12-03T13:26:23+00:00"),
+    ):
+        assert 'bling_orders o LEFT JOIN "davinci".flex_pedido f ON f.bling_id=o.bling_id' in sql
+        assert "json_strip_nulls(json_build_object('codigo',o.item_codigo" in sql
