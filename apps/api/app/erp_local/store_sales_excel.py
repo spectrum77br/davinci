@@ -7,6 +7,14 @@ names; "Número" always comes first. One row per sale, its items one per line in
 Centro de custo, Produtos condições and Chamado live in DaVinci: the browser already has them (it
 read them for the list) and sends them along (`por_sku`, `chamados`); the ERP does not read DaVinci
 here. Only reads: nothing changes.
+
+M-696 (10/12/2026): and Reembolso, right after Total: the repair value typed in the Manutenção entry of
+the order in DaVinci's Devolução (`devolutions.custo_manutencao`). The browser reads every order that
+has one (POST /api/pedidos-venda/reembolso with `numeros: null`, a few dozen) and sends them in
+`reembolsos` ({system or marketplace number: value}). A number in the cell, like Total; an order
+without a value gets an EMPTY cell, not "—" (the owner's rule for this column). It enters no other sum.
+M-693 (10/12/2026): the screen is "Pedidos" now ("Pedidos de venda" left every place): the sheet
+and the file too.
 """
 
 import io
@@ -20,6 +28,7 @@ COLUMNS = {
     "data": ("Data", 12),
     "cliente": ("Cliente", 32),
     "total": ("Total (R$)", 13),
+    "reembolso": ("Reembolso", 13),
     "situacao": ("Situação", 18),
     "previsao_entrega": ("Previsão de entrega", 18),
     "conta": ("Conta", 26),
@@ -46,7 +55,7 @@ FORMULA_START = ("=", "+", "-", "@")
 MAX_MARKED = 20000
 MAX_SKUS = 100000
 MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-FILENAME = "pedidos-de-venda.xlsx"
+FILENAME = "pedidos.xlsx"
 
 
 def _fail(code, message):
@@ -103,6 +112,26 @@ def _texts(value, name, limit):
     return out
 
 
+def _values(value, name, limit):
+    """A map of numbers sent by the browser ({number of the order: value}), as `_texts`."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or len(value) > limit:
+        raise _fail("excel_invalido", f"Dados do Excel inválidos: {name}.")
+    out = {}
+    for key, number in value.items():
+        if (
+            isinstance(number, bool)
+            or not isinstance(number, (int, float))
+            or number != number  # NaN
+            or abs(number) > 1e12
+            or len(str(key)) > 120
+        ):
+            raise _fail("excel_invalido", f"Dados do Excel inválidos: {name}.")
+        out[store_sales_filtros.fold(str(key).strip())] = float(number)
+    return out
+
+
 def _times(quantity):
     try:
         many = Decimal(str(quantity).replace(",", ".")) > 1
@@ -136,7 +165,7 @@ def _lines(values):
     return "\n".join(shown) if shown else EMPTY
 
 
-def _cells(row, keys, situations, por_sku, chamados, catalogo):
+def _cells(row, keys, situations, por_sku, chamados, catalogo, reembolsos):
     items = row["itens"]
     cost, terms, sale_categories = por_sku
     if catalogo is not None:
@@ -152,6 +181,11 @@ def _cells(row, keys, situations, por_sku, chamados, catalogo):
         "data": lambda: "/".join(reversed(day.split("-"))) if day else EMPTY,
         "cliente": lambda: row["buyer"] or EMPTY,
         "total": lambda: float(row["total"]) if row["total"] not in (None, "") else EMPTY,
+        # M-696: by the system's number first, then the marketplace's (as Chamado); none = empty cell.
+        "reembolso": lambda: reembolsos.get(
+            store_sales_filtros.fold(row["bling_number"]),
+            reembolsos.get(store_sales_filtros.fold(row["number"])),
+        ),
         "situacao": lambda: (
             EMPTY
             if situation is None
@@ -209,6 +243,7 @@ def workbook(db, body):
         _texts(por_sku.get("categoria_venda"), "categoria de venda", MAX_SKUS),
     )
     chamados = _texts(body.get("chamados"), "chamados", MAX_MARKED * 2)
+    reembolsos = _values(body.get("reembolsos"), "reembolso", MAX_MARKED * 2)
     wanted = store_sales_filtros.filters(body)
     built = store_sales_filtros.rows(db)
     visible = store_sales_filtros.scoped_rows(built["rows"], wanted["cerca"])
@@ -229,7 +264,7 @@ def workbook(db, body):
     )
     situations = built["situations"]
     book = Workbook(write_only=True)
-    sheet = book.create_sheet("Pedidos de venda")
+    sheet = book.create_sheet("Pedidos")
     for index, key in enumerate(keys, 1):
         sheet.column_dimensions[get_column_letter(index)].width = COLUMNS[key][1]
     sheet.freeze_panes = "B2"
@@ -240,16 +275,16 @@ def workbook(db, body):
         cell.font = bold
         header.append(cell)
     sheet.append(header)
-    total_at = keys.index("total") if "total" in keys else None
+    money_at = {keys.index(k) for k in ("total", "reembolso") if k in keys}
     for row in chosen:
-        values = _cells(row, keys, situations, maps, chamados, catalogo)
+        values = _cells(row, keys, situations, maps, chamados, catalogo, reembolsos)
         cells = []
         for index, value in enumerate(values):
             cell = WriteOnlyCell(sheet, value=value)
             if isinstance(value, str) and value.lstrip().startswith(FORMULA_START):
                 cell.data_type = "s"  # openpyxl takes every text starting with "=" as a formula
                 cell.quotePrefix = True
-            if index == total_at and isinstance(value, float):
+            if index in money_at and isinstance(value, float):
                 cell.number_format = "#,##0.00"
             elif isinstance(value, str) and "\n" in value:
                 cell.alignment = wrap

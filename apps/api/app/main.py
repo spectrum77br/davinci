@@ -108,6 +108,7 @@ from app.routers import pedido_alteracoes as pedido_alteracoes_router
 from app.routers import pedido_frete as pedido_frete_router
 from app.routers import pedido_logistica as pedido_logistica_router
 from app.routers import pedido_expedicao as pedido_expedicao_router
+from app.routers import pedido_reembolso as pedido_reembolso_router
 from app.routers import pedidos_consulta as pedidos_consulta_router
 from app.routers import pedido_situacoes as pedido_situacoes_router
 from app.routers import pedido_transicoes as pedido_transicoes_router
@@ -392,6 +393,8 @@ app.include_router(pedido_logistica_router.router)
 # 08/12/2026: etiqueta, impressão, horário de corte e vídeos no Pedidos 2 (lê o Controle de Estoque
 # e a Devolução).
 app.include_router(pedido_expedicao_router.router)
+# M-696 (10/12/2026): a coluna Reembolso no Pedidos (o valor do conserto, lido da Devolução).
+app.include_router(pedido_reembolso_router.router)
 app.include_router(pedidos_consulta_router.router)
 app.include_router(pedido_frete_router.router)
 app.include_router(garantias_router.router)

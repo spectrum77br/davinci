@@ -97,7 +97,8 @@ test('03/12: a aba "Pedidos Flex" saiu do Pedidos: ninguém vê a linha de vista
  const e=await setup({tela:'pedidos'}),d=e.d,listas=()=>e.calls('/api/erp-local/store-sales/lista').length;
  assert.equal(d.querySelector('.pv-vistas'),null,'a linha de vistas saiu da tela');assert.equal(d.querySelector('[data-pv-vista]'),null);
  assert.doesNotMatch(d.getElementById('content').textContent,/Pedidos Flex|Todos os pedidos/);
- assert.equal(d.querySelector('.pv-list').firstElementChild,d.querySelector('[data-pv-dica]'),'a dica fica no topo, acima da barra');
+ // M-693 (10/12/2026): a dica saiu; no topo, acima da barra, ficam as subabas Manutenção | Pedidos.
+ assert.equal(d.querySelector('[data-pv-dica]'),null);assert.equal(d.querySelector('.pv-list').firstElementChild,d.getElementById('pv-subabas'),'as subabas ficam no topo, acima da barra');
  assert.ok(d.getElementById('pv-bar'));assert.ok(d.querySelector('table.pv-grid'));
  assert.equal(e.calls('/api/flex/acesso').length,1,'o acesso segue lido: libera o grupo Flex do filtro Situação e o Raio-X do painel');
  assert.equal(e.calls('/api/logistica').length,0,'nada do Flex é lido antes de precisar');assert.equal(e.calls('/api/flex/pedidos').length,0);
@@ -428,9 +429,10 @@ test('Pedidos Flex reads Logística\'s Flex cases and draws them in the Produtos
 test('03/12: no Pedidos, clicar no Envio "Flex" abre no painel do lado o Raio-X do caso (status, envio, chamado) com as ações de quem pode agir; os casos do Flex só são lidos nessa hora; quem só vê não age; os outros envios mostram o caso da Logística',async()=>{
  const e=await setup({tela:'pedidos'}),d=e.d,envio=nome=>[...d.querySelectorAll('button[data-pv-envio]')].find(b=>b.textContent===nome);
  e.fx.casos[1].pedido_bling='311214';e.fx.casos[1].rastreio='AB123456789BR';
- // A dica fica numa linha antes da barra (a aba Pedidos Flex saiu) e a lista vai até o fim (sem a coluna do lado).
- const dica=d.querySelector('[data-pv-dica]');assert.equal(dica.textContent,'Clique no pedido, na situação, no status ou no envio para ver os detalhes');
- assert.equal(d.querySelector('.pv-vistas'),null);assert.equal(d.querySelector('.pv-list').firstElementChild,dica);assert.equal(dica.nextElementSibling,d.getElementById('pv-bar'));assert.equal(d.querySelector('.pv-lado'),null);
+ // As subabas ficam numa linha antes da barra (a aba Pedidos Flex saiu) e a lista vai até o fim (sem a coluna do lado).
+ // M-693 (10/12/2026): no lugar da dica ("Clique no pedido, na situação…"), que saiu, as subabas Manutenção | Pedidos.
+ const subabas=d.getElementById('pv-subabas');assert.equal(d.querySelector('[data-pv-dica]'),null);assert.equal(subabas.querySelector('.active').textContent,'Pedidos');
+ assert.equal(d.querySelector('.pv-vistas'),null);assert.equal(d.querySelector('.pv-list').firstElementChild,subabas);assert.equal(subabas.nextElementSibling,d.getElementById('pv-bar'));assert.equal(d.querySelector('.pv-lado'),null);
  assert.equal(e.calls('/api/logistica').length,0);
  envio('Flex').click();await settle();
  const p=()=>d.getElementById('pv-painel'),raio=()=>p().querySelector('[data-pv-raio]');

@@ -1021,7 +1021,7 @@ header .header-actions #product-edit-aviso.is-solto{position:fixed;z-index:95;to
 .pxa-conta-n{flex:none;font-variant-numeric:tabular-nums}
 /* M-176…M-180 (29/11/2026): Pedidos 2 (a lista das contas, pedidos2.js e pedidos2-paineis.js), no padrão
    do Produtos 2 — a mesma barra (.catalog-bar…), a mesma grade (.p2-grid) e o mesmo Layout (.p2-layout…).
-   Só na vista das contas (body[data-orders-view=store]): título "Pedidos de venda" 22px/600 (linha
+   Só na vista das contas (body[data-orders-view=store]): título "Pedidos" (M-693; era "Pedidos de venda") 22px/600 (linha
    27,5px, −0,55px) sem o "…" e sem a frase, sem o Atualizar do canto e sem o painel da direita (a lista
    usa a largura toda). A faixa do modo sai só dentro do DaVinci; no ERP aberto sozinho ela continua, com
    o menu lateral, o de cima e o rodapé. */
@@ -1029,6 +1029,9 @@ body[data-screen=orders][data-orders-view=store] header h1,body.embedded[data-sc
 body[data-screen=orders][data-orders-view=store] header h1:before,body.embedded[data-screen=orders] header h1:before{content:none}
 body[data-screen=orders][data-orders-view=store] #subtitle,body[data-screen=orders][data-orders-view=store] header #refresh,body[data-screen=orders][data-orders-view=store] #action-rail{display:none!important}
 body[data-screen=orders][data-orders-view=store] .workspace header{padding-right:14px}
+/* M-693 (10/12/2026): o cabeçalho com recuo esquerdo de 10px (era 14px, o título ficava 4px à direita): o "P" de
+   "Pedidos" alinha com as subabas, a barra e a lista, que começam nos 10px do #content. Nas duas subabas. */
+body[data-screen=orders][data-orders-view=store] .workspace header,body.embedded[data-screen=orders] .workspace header{padding-left:10px}
 body[data-screen=orders][data-orders-view=store] #content{padding-right:14px}
 body[data-screen=orders][data-orders-view=store] #notice{margin-right:14px}
 body[data-screen=orders][data-orders-view=store] footer{padding-right:14px}
@@ -1069,9 +1072,10 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
    inteiro: de 150px (como era) até 320px. 1360px = as outras colunas padrão (1312) + as margens da tela; com o
    painel do lado aberto a lista perde 480px. Tela estreita fica como era, sem rolagem a mais.
    03/12/2026 (Logística no Layout): as "outras colunas" são as que estão à vista (--pv-outras, gravada na
-   tabela pelo pvAfterRender; 1312px = as padrão, se faltar; eram 1208 até o "Imprimir etiqueta" de 08/12): com uma coluna a mais ligada o Status encolhe
+   tabela pelo pvAfterRender; 1408px = as padrão, se faltar; eram 1208 até o "Imprimir etiqueta" de 08/12 e 1312
+   até o Reembolso da M-696, de 96px, de 10/12): com uma coluna a mais ligada o Status encolhe
    em vez de a lista rolar para o lado. 48px = as margens da tela; 528px = elas + o painel de 480px. */
-.pv-grid .pv-col-status{width:150px;width:clamp(150px,calc(100vw - var(--pv-outras,1312px) - 48px),320px)}body[data-painel-lateral] .pv-grid .pv-col-status{width:150px;width:clamp(150px,calc(100vw - var(--pv-outras,1312px) - 528px),320px)}.pv-grid .pv-col-envio{width:104px}.pv-grid td.pv-envio.is-flex{font-weight:600}.pv-grid td.pv-envio.is-cadastro{color:rgb(100,116,139)}.pv-grid .pv-col-previsao_entrega{width:96px}.pv-grid .pv-col-total{width:96px}.pv-grid .pv-col-situacao{width:196px}.pv-grid .pv-col-conta{width:170px}.pv-grid .pv-col-pedido_marketplace{width:214px}
+.pv-grid .pv-col-status{width:150px;width:clamp(150px,calc(100vw - var(--pv-outras,1408px) - 48px),320px)}body[data-painel-lateral] .pv-grid .pv-col-status{width:150px;width:clamp(150px,calc(100vw - var(--pv-outras,1408px) - 528px),320px)}.pv-grid .pv-col-envio{width:104px}.pv-grid td.pv-envio.is-flex{font-weight:600}.pv-grid td.pv-envio.is-cadastro{color:rgb(100,116,139)}.pv-grid .pv-col-previsao_entrega{width:96px}.pv-grid .pv-col-total,.pv-grid .pv-col-reembolso{width:96px}.pv-grid .pv-col-situacao{width:196px}.pv-grid .pv-col-conta{width:170px}.pv-grid .pv-col-pedido_marketplace{width:214px}
 .pv-grid .pv-col-produtos{width:300px}.pv-grid .pv-col-sku{width:170px}.pv-grid .pv-col-qtd{width:64px}
 .pv-grid .pv-col-estoque{width:84px}.pv-grid .pv-col-categoria_venda{width:150px}
 .pv-grid .pv-col-resto{width:auto}.pv-grid>thead>tr>.pv-resto,.pv-grid>tbody>tr>.pv-resto{padding:0}
@@ -1130,12 +1134,23 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .catalog-bar .p2-layout-values label.pv-log-grave{color:rgb(190,18,60);font-weight:500}
 .catalog-bar .pv-menu .pv-log-nota{max-width:240px;margin-top:4px;padding:6px 4px 2px;border-top:.75px solid rgb(229,231,235);white-space:normal}
 .pv-fora-do-filtro{margin:0 0 8px;font-size:12px;line-height:16px;color:rgb(107,114,128)}
-/* 03/12/2026 (pedido do dono): com o painel fechado a lista vai até o fim da tela (como a de Estoque) e a
-   dica fica numa linha embaixo das abas. Aberto o painel, o #content recua 480px e a lista encolhe. Em tela
-   estreita o painel abre por cima. */
+/* 03/12/2026 (pedido do dono): com o painel fechado a lista vai até o fim da tela (como a de Estoque). Aberto o
+   painel, o #content recua 480px e a lista encolhe. Em tela estreita o painel abre por cima. A dica de antes
+   da barra (.pv-dica) saiu na M-693. */
 .pv-split{display:grid;grid-template-columns:minmax(0,1fr);align-items:start}
 .pv-split-list{min-width:0}
-.pv-dica{margin:0 0 8px;font-size:12px;line-height:16px;color:rgb(107,114,128)}
+/* M-693 (10/12/2026): as subabas Manutenção | Pedidos, no lugar da dica, com o desenho das abas do Estoque
+   (#products-view-tabs dentro do DaVinci): letra 14px/400, 34px de altura, recuo 6px 12px, raio 8px, borda fina
+   cinza, 8px entre elas; a ligada cheia na cor do tema (letra preta no Amarelo: --tema-sobre), também com o
+   mouse em cima; 16px da fileira até a barra. Valem no DaVinci e no ERP aberto sozinho (lá, o Azul). */
+.pv-subabas{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.pv-subabas button{display:inline-flex;align-items:center;height:34px;min-height:34px;margin:0;padding:6px 12px;border:1px solid rgb(229,231,235);border-radius:8px;background:#fff;color:rgb(15,23,41);box-shadow:none;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:14px;font-weight:400;line-height:20px;letter-spacing:0;white-space:nowrap}
+.pv-subabas button:hover{background:rgb(243,244,246);filter:none}
+.pv-subabas button.active,.pv-subabas button.active:hover{background:var(--tema);border-color:var(--tema);color:var(--tema-sobre);filter:none}
+.pv-subabas button:focus-visible{outline-offset:-3px}
+.pv-subabas button.active:focus-visible{outline-color:var(--tema-sobre);outline-offset:-5px}
+/* A subaba Manutenção até a lista dela (M-694): só o aviso, na letra das notas da lista. */
+.pv-manutencao-espera{margin:0;padding:24px 0;font-size:12px;line-height:16px;color:rgb(107,114,128)}
 /* O painel de 480px (M-178/M-179): à direita, de cima a baixo, fundo branco, borda esquerda de 0,75px;
    o corpo rola por dentro. A lista encolhe 480px (14px + 480px de recuo à direita). */
 body[data-screen=orders][data-orders-view=store][data-painel-lateral] #content{padding-right:494px}

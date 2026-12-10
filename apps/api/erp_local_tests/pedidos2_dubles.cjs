@@ -124,6 +124,10 @@ function fake(opts={}){
  // 08/12/2026: etiqueta, impressão, horário de corte e vídeos (POST /api/pedidos-venda/expedicao), por número
  // do sistema (`expedicao`); `expedicaoErro` = a rota não existe (a API antiga).
  f.expedicao=plain(opts.expedicao||{});f.expedicaoErro=opts.expedicaoErro===true;
+ // M-696 (10/12/2026): a coluna Reembolso (POST /api/pedidos-venda/reembolso), os pedidos com o Valor do conserto
+ // digitado na Manutenção ({chave: {valor, pedido_bling, pedido_marketplace}}); `numeros` (do sistema ou do
+ // marketplace) escolhe os da página e `null`, todos (o Excel). `reembolsoErro` = a rota não existe (a API antiga).
+ f.reembolso=plain(opts.reembolso||{});f.reembolsoErro=opts.reembolsoErro===true;
  // A impressão em lote do Controle de Estoque (POST /api/estoque/pedidos/etiquetas): o PDF com as etiquetas
  // pedidas; `etiquetasResp` = outra resposta (404 sem etiqueta, 403 de outra equipe).
  f.etiquetasResp=null;
@@ -146,6 +150,11 @@ function fake(opts={}){
   if(u.pathname==='/api/pedidos-venda/logistica/urgentes')return f.urgentesErro?reply(503,{}):f.urgentes?reply(200,f.urgentes):reply(404,{});
   if(u.pathname==='/api/pedidos-venda/logistica')return f.logisticaErro?reply(404,{}):reply(200,{...(f.envios?{envios:Object.fromEntries(body.numeros.filter(n=>f.envios[n]).map(n=>[n,f.envios[n]]))}:{}),pedidos:Object.fromEntries(body.numeros.filter(n=>f.logistica[n]).map(n=>[n,f.logistica[n]]))});
   if(u.pathname==='/api/pedidos-venda/expedicao')return f.expedicaoErro?reply(404,{}):reply(200,{pedidos:Object.fromEntries(body.numeros.filter(n=>f.expedicao[n]).map(n=>[n,f.expedicao[n]]))});
+  if(u.pathname==='/api/pedidos-venda/reembolso'){
+   if(f.reembolsoErro)return reply(404,{});
+   const so=Array.isArray(body?.numeros)?new Set(body.numeros):null;
+   return reply(200,{pedidos:Object.fromEntries(Object.entries(f.reembolso).filter(([k,v])=>!so||[k,v.pedido_bling,v.pedido_marketplace].some(n=>so.has(n))))});
+  }
   if(u.pathname==='/api/estoque/pedidos/etiquetas')return f.etiquetasResp?reply(...f.etiquetasResp):reply(200,{},{'X-Etiquetas-Total':String(body.pedidos.length)});
   if(u.pathname==='/api/erp-local/store-sales/lista'){
    // `numeros` (o filtro "Logística"): só os pedidos com um desses números, do sistema ou da conta.

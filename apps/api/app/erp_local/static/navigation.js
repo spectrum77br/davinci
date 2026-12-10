@@ -2,15 +2,17 @@
 // the browser's back (and the Voltar button) returns to where the person was, not to the start.
 // Filters, searches and the minute refresh are not steps. The page name stays in the address
 // (#pagina), so F5 reopens the same page.
+// M-693 (10/12/2026): a subaba da tela Pedidos (Manutenção | Pedidos, pedidos2.js: pvSubaba) também é um passo,
+// como salesView: o Voltar volta à subaba de antes. F5 e a porta da tela (menu) abrem na Pedidos.
 const navigationSteps=[];
 let navigationIndex=-1, navigationRestoring=false;
 function navigationPlace(){
-  return {page,productsView,editingProduct,productEditTab,salesView,storeSaleDetail,editingSale,logisticsView,selectedShipment,
+  return {page,productsView,editingProduct,productEditTab,salesView,storeSaleDetail,pvSubaba,editingSale,logisticsView,selectedShipment,
     integrationTab,selectedPolicy,selectedStockSku,contactEditing,depotEditing,categoryEditing,priceListEditing,paymentEditing,
     productionEditing,proposalEditing,sellerEditing,purchaseEditing,selectedReturn,inboundOpen,cashSelected,referenceKind};
 }
 function navigationRestore(p){
-  ({page,productsView,editingProduct,productEditTab,salesView,storeSaleDetail,editingSale,logisticsView,selectedShipment,
+  ({page,productsView,editingProduct,productEditTab,salesView,storeSaleDetail,pvSubaba,editingSale,logisticsView,selectedShipment,
     integrationTab,selectedPolicy,selectedStockSku,contactEditing,depotEditing,categoryEditing,priceListEditing,paymentEditing,
     productionEditing,proposalEditing,sellerEditing,purchaseEditing,selectedReturn,inboundOpen,cashSelected,referenceKind}=p);
 }

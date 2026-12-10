@@ -29,7 +29,8 @@ def sheet_of(content):
     from openpyxl import load_workbook
 
     book = load_workbook(io.BytesIO(content))
-    return [[c.value for c in row] for row in book["Pedidos de venda"].iter_rows()]
+    # M-693 (10/12/2026): a tela é "Pedidos" e a planilha também (era "Pedidos de venda").
+    return [[c.value for c in row] for row in book["Pedidos"].iter_rows()]
 
 
 def test_excel_has_the_layout_columns_in_the_screen_order(base):
@@ -121,6 +122,41 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
         "MEL123BR",
         "Resolvido",
     ]
+
+
+def test_excel_reembolso_right_after_total_a_number_or_an_empty_cell(base):
+    """M-696 (10/12/2026): Reembolso, the repair value typed in the Manutenção entry of the order in
+    DaVinci's Devolução, comes from the browser (`reembolsos`, by the system's or the marketplace's
+    number). A number with the Total's format; an order without a value gets an empty cell, never "—".
+    """
+    from openpyxl import load_workbook
+
+    body = {
+        "situacoes": [6, 9],
+        "colunas": ["total", "reembolso", "numero"],
+        # The system's number wins over the marketplace's (the screen looks them up in this order).
+        "reembolsos": {"310854": 70.0, "2000016301250687": 999.0},
+    }
+    with base.connection() as db:
+        content, count = store_sales_excel.workbook(db, body)
+    assert count == 2
+    assert sheet_of(content) == [
+        ["Pedido marketplace", "Total (R$)", "Reembolso", "Número"],
+        ["261130KQCTTCRB", 3095.0, None, "311299"],
+        ["2000016301250687", 3095.0, 70.0, "310854"],
+    ]
+    cells = list(load_workbook(io.BytesIO(content))["Pedidos"].iter_rows(min_row=3))[0]
+    assert (cells[2].data_type, cells[2].number_format) == ("n", "#,##0.00")
+    # Only the marketplace's number (no case): found too.
+    body["reembolsos"] = {"261130kqcttcrb": 1234.56}
+    with base.connection() as db:
+        content, _ = store_sales_excel.workbook(db, body)
+    assert [r[2] for r in sheet_of(content)] == ["Reembolso", 1234.56, None]
+    # Without the column, the values sent change nothing.
+    body["colunas"] = ["total"]
+    with base.connection() as db:
+        content, _ = store_sales_excel.workbook(db, body)
+    assert sheet_of(content)[0] == ["Pedido marketplace", "Total (R$)"]
 
 
 def test_excel_marked_ones_ignore_filters_and_the_account_number_comes_first(base):
@@ -282,6 +318,9 @@ def test_excel_without_marked_has_no_limit_of_200(erp, volume):
         ({"colunas": "numero"}, "colunas_invalidas"),
         ({"marcados": [{"channel": "ml"}]}, "marcados_invalidos"),
         ({"por_sku": {"centro_custo": ["x"]}}, "excel_invalido"),
+        ({"reembolsos": {"310854": "70,00"}}, "excel_invalido"),
+        ({"reembolsos": {"310854": True}}, "excel_invalido"),
+        ({"reembolsos": ["310854"]}, "excel_invalido"),
         ({"situacoes": ["x"]}, "filtro_invalido"),
     ],
 )
@@ -329,7 +368,7 @@ def test_route_of_the_excel_answers_while_in_consulta(tmp_path, monkeypatch):
         sheet = c.post("/api/erp-local/store-sales/excel", json={"colunas": ["sku"]}, headers=LOCAL)
         assert sheet.status_code == 200, sheet.text
         assert sheet.headers["content-type"] == store_sales_excel.MEDIA
-        assert 'filename="pedidos-de-venda.xlsx"' in sheet.headers["content-disposition"]
+        assert 'filename="pedidos.xlsx"' in sheet.headers["content-disposition"]  # M-693
         head, first = sheet_of(sheet.content)[:2]
         # The order's number at the account names the row; the system's own number is not there.
         assert head == ["Pedido marketplace", "Código"]

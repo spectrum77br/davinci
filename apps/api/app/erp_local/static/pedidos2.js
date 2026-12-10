@@ -17,6 +17,10 @@
 // Pedidos próprios: no modo consulta e dentro do DaVinci a tela é só esta lista (vazia até a troca); no
 // ERP aberto sozinho fora do modo consulta (banco local, homologação) as abas continuam, para os testes
 // da operação própria.
+// M-693 (Prévia 130, Parte A, aprovada pelo dono em 09/12/2026: "Troque o nome da tabela de pedidos de venda
+// para pedidos. Tire a observação embaixo de pedidos de venda. Crie subaba pedidos e manutenção."): o título é
+// "Pedidos" (app.js, chrome.js), sai a frase de baixo dele e, no lugar dela, as subabas Manutenção | Pedidos
+// (pvSubabas, abaixo). A subaba Pedidos é esta lista, sem mudança; a Manutenção ganha a lista dela na M-694.
 const PV_PAGE=50,PV_QUERY_MAX=300,PV_SKU_MAX=150;
 const pvOwnTab=()=>!state?.consulta?.active&&!document.body.classList.contains('embedded');
 // ─── Pedidos de consulta (09/12/2026, Marco: os grupos de Cadastros › Usuários grupos) ───────────────────────────
@@ -50,7 +54,36 @@ const pvColunaAberta=key=>!pvConsulta()||PV_CONSULTA.has(key)&&!pvDoGrupo().ocul
 let pvVista='todos';
 const pvNaTela=()=>page==='orders'&&salesView==='store'&&!storeSaleDetail;
 function pvNoFlex(){return pvNaTela()&&pvVista==='flex'&&typeof flexAcesso!=='undefined'&&flexAcesso.ok&&typeof flexPedidosPage==='function';}
-const pvOnList=()=>pvNaTela()&&!pvNoFlex();
+// ─── Subabas Manutenção | Pedidos (M-693, 10/12/2026) ────────────────────────────────────────────
+// A fileira fica no lugar da frase de baixo do título, antes da barra, nas duas subabas e também no modo
+// consulta (quem vê a Pedidos vê as duas, sem permissão nova). Em ordem A–Z, sem símbolo e sem contagem. A
+// escolhida vai no passo da navegação (navigation.js, como salesView): o Voltar do navegador volta à subaba de
+// antes. Mas entrar pela porta da tela abre SEMPRE na Pedidos (pvSubabaDoMenu): o menu Vendas › Gestão e o da
+// esquerda do ERP (chrome.js, app.js), o "V 310306" do estoque (product-stock.js) e o menu do DaVinci, que
+// guarda a tela carregada e avisa quando a pessoa entra de novo (components/ErpTelas.vue, 'erp-entrou-pedidos').
+// pvOnList (a lista à vista) vale só na Pedidos: o que chega da lista ou do DaVinci com a Manutenção aberta não
+// redesenha a tela, e os cliques da lista não agem lá.
+const PV_SUBABAS=[['manutencao','Manutenção'],['pedidos','Pedidos']];
+let pvSubaba='pedidos';
+const pvOnList=()=>pvNaTela()&&!pvNoFlex()&&pvSubaba==='pedidos';
+function pvSubabas(){
+ return `<div id="pv-subabas" class="pv-subabas" role="tablist" aria-label="Pedidos">${PV_SUBABAS.map(([id,nome])=>`<button type="button" role="tab" data-pv-subaba="${id}" aria-selected="${pvSubaba===id}" class="${pvSubaba===id?'active':''}">${nome}</button>`).join('')}</div>`;
+}
+// Troca de subaba: fecha o que estava aberto na que sai (menu da barra, painel do lado) e desenha a outra.
+function pvTrocarSubaba(nova){
+ nova=nova==='manutencao'?'manutencao':'pedidos';if(nova===pvSubaba||!pvNaTela())return;
+ pvSubaba=nova;pvMenu='';if(typeof pvPainelFechar==='function')pvPainelFechar();
+ pvRender();
+}
+// Entrar pela porta da tela: a subaba Pedidos (quem chama desenha depois).
+function pvSubabaDoMenu(){if(pvSubaba==='pedidos')return;pvSubaba='pedidos';pvMenu='';if(typeof pvPainelFechar==='function')pvPainelFechar();}
+// A subaba Manutenção nesta etapa: só a fileira e o aviso. A lista (os lançamentos Manutenção da Devolução,
+// com Código, Custo, Técnico, Serviço e Valor, a barra, o Layout e o Excel dela) é a M-694, que entra no mesmo
+// deploy e troca o aviso; o Finalizar é a M-695. No modo consulta ela também será só consulta.
+const PV_MANUTENCAO_ESPERA='A lista da Manutenção vem na próxima parte.';
+function pvManutencaoPage(){
+ return `<section class="native-list pv-list pv-manutencao${pvConsulta()?' pv-consulta':''}" data-pv-manutencao>${!pvConsulta()&&pvOwnTab()?salesTabs():''}${pvSubabas()}<p class="pv-manutencao-espera" data-pv-manutencao-espera>${esc(PV_MANUTENCAO_ESPERA)}</p></section>`;
+}
 const pvPresencial=s=>s?.channel==='presencial';
 const pvNumeroDaVenda=s=>pvPresencial(s)?s.bling_number:s.number;
 const pvSaleKey=s=>`${s.channel}|${s.store_id}|${pvNumeroDaVenda(s)}`;
@@ -74,7 +107,14 @@ function pvReplyText(d,fallback){
 // dois andam em paralelo. As outras na ordem da tela, com a largura do pedido (a mesma do
 // .pv-col-<chave> do bling-layout.css). As chaves são as do Excel (contrato §7.2).
 const pvColumns=[
- ['data','Data',88],['cliente','Cliente',210],['total','Total (R$)',96],['situacao','Situação',196],
+ ['data','Data',88],['cliente','Cliente',210],['total','Total (R$)',96],
+ // M-696 (Prévia 130, Parte D, aprovada pelo dono em 09/12/2026: "Crie uma coluna reembolso em pedidos e vamos
+ // colocar esse custo em reembolso"): o Valor do conserto digitado na Manutenção, logo depois do Total, com a
+ // largura e o alinhamento dele. "Reembolso" é a palavra do dono. Já ligada; vai ao Excel como número. Só mostra
+ // (pvReembolsoEnsure, abaixo) e não entra em conta nenhuma (Total, margem, relatórios). Não é o "Reembolso
+ // cliente" nem o "Reembolso (R$)" da Prévia 123, que são outras colunas.
+ ['reembolso','Reembolso',96],
+ ['situacao','Situação',196],
  // 01/12/2026: o status do pedido NA PLATAFORMA, o mesmo da coluna "Status Plataforma" da Logística (lido
  // de lá para os pedidos da página). O clique abre o painel "Status do pedido N", com o envio e a
  // localização. Só na tela: o Excel não leva esta coluna (PV_SO_NA_TELA).
@@ -117,7 +157,7 @@ const pvColumns=[
  ['video_envio','Vídeo envio',96],['video_devolucao','Vídeo devolução',116],
 ].map(([key,label,width,head])=>({key,label,width,head:head||label}));
 const PV_PICK_COL=34,PV_NUMBER_COL=214;
-const pvDefault=new Set(['data','cliente','total','situacao','status','envio','previsao_entrega','conta','imprimir']);
+const pvDefault=new Set(['data','cliente','total','reembolso','situacao','status','envio','previsao_entrega','conta','imprimir']);
 const PV_SO_NA_TELA=new Set(['status','envio','localizacao','logistica','corte','imprimir','impressao','video_envio','video_devolucao']);
 // M-469 (04/12/2026): o Layout, a tabela e o Excel na ordem da pessoa (app.js, ordemLista), arrastando a linha no Layout;
 // a de fábrica é a de pvColumns. Caixinha e Pedido marketplace ficam parados. A escolha fica neste navegador.
@@ -421,6 +461,54 @@ function pvVideoCell(s,qual){
   dica=v.origem==='controle_estoque'?`Abrir o vídeo da embalagem (salvo no Controle de Estoque${salvo})`:`Abrir o vídeo da embalagem (guardado na Devolução${salvo})`;
  }
  return `<td><a class="pv-selo" data-pv-video="${qual}" href="${esc(v.link)}" target="_blank" rel="noopener noreferrer" title="${esc(dica)}">Abrir</a></td>`;
+}
+// ─── Reembolso (M-696, DaVinci, POST /api/pedidos-venda/reembolso) ──────────────────────────────
+// 10/12/2026: o custo_manutencao do lançamento Manutenção do pedido na Devolução (a tabela devolutions), o
+// mesmo número da Devolução, da subaba Manutenção (M-694) e do débito da tela Reembolso. Lido sempre de lá,
+// sem cópia no pedido: uma leitura para os pedidos da página à vista, a cada leitura do state (o Atualizar
+// traz o valor novo), e só com a coluna ligada, como o Horário de corte (pvExpEnsure). A página manda o número
+// do sistema e o do marketplace de cada pedido (o lançamento guarda os dois, como o Chamado) e a célula procura
+// pelo do sistema primeiro. Os da leitura anterior ficam na tela até a nova chegar. Sem a rota (API antiga ou
+// fora do ar), "—" com o motivo na dica. O Excel lê todos os pedidos com valor (pvReembolsosTodos).
+const PV_REEMBOLSO_ROTA='/api/pedidos-venda/reembolso';
+const PV_REEMBOLSO_DICA='Valor digitado na Manutenção';
+const PV_REEMBOLSO_ERRO='Não foi possível ler o Reembolso agora.';
+let pvReemb={key:'',state:'',valores:new Map(),seq:0};
+const pvNumerosDaPagina=()=>[...new Set((storeSales?.items||[]).flatMap(s=>[s.bling_number,s.number]).map(n=>String(n??'').trim()).filter(n=>n&&n.length<=60))].sort();
+// {chave: {valor, pedido_bling, pedido_marketplace}} → número (do sistema ou do marketplace) → valor.
+function pvReembolsoValores(d){
+ if(!d||typeof d.pedidos!=='object'||!d.pedidos)throw new Error('formato');
+ const valores=new Map(),put=(n,v)=>{if(n!==null&&n!==undefined&&n!=='')valores.set(String(n),v);};
+ for(const [k,p] of Object.entries(d.pedidos)){
+  const v=Number(p?.valor);if(!p||typeof p!=='object'||p.valor===null||p.valor===undefined||!Number.isFinite(v))continue;
+  put(k,v);put(p.pedido_bling,v);put(p.pedido_marketplace,v);
+ }
+ return valores;
+}
+function pvReembolsoEnsure(){
+ if(typeof davinciPost!=='function'||!storeSales)return;
+ const numeros=pvNumerosDaPagina(),key=`${stateAt?.getTime?.()||''}|${numeros.join(',')}`;
+ if(key===pvReemb.key)return;
+ // Lido antes do primeiro estado (a lista chegou antes dele): vale para ele, não é lido de novo.
+ if(stateAt&&pvReemb.state!=='erro'&&pvReemb.key===`|${numeros.join(',')}`){pvReemb.key=key;return;}
+ const seq=++pvReemb.seq;
+ if(!numeros.length){pvReemb={key,state:'ok',valores:new Map(),seq};return;}
+ pvReemb={...pvReemb,key,state:pvReemb.state==='ok'?'ok':'loading',seq};
+ davinciPost(PV_REEMBOLSO_ROTA,{numeros}).then(d=>{
+  if(seq!==pvReemb.seq)return;
+  pvReemb={...pvReemb,state:'ok',valores:pvReembolsoValores(d)};
+ }).catch(()=>{if(seq===pvReemb.seq)pvReemb={...pvReemb,state:'erro',valores:new Map()};})
+ .finally(()=>{if(seq===pvReemb.seq&&pvOnList())pvRender();});
+}
+// O valor do pedido (pelo número do sistema, depois pelo do marketplace), ou null sem valor digitado.
+function pvReembolsoOf(s){
+ for(const n of [s?.bling_number,s?.number]){const k=String(n??'').trim();if(k&&pvReemb.valores.has(k))return pvReemb.valores.get(k);}
+ return null;
+}
+// O Excel: todos os pedidos com valor ({número: valor}), lidos na hora (a lista filtrada passa de uma página).
+async function pvReembolsosTodos(){
+ let d;try{d=await davinciPost(PV_REEMBOLSO_ROTA,{numeros:null});}catch(_){throw new Error(PV_REEMBOLSO_ERRO);}
+ try{return Object.fromEntries(pvReembolsoValores(d));}catch(_){throw new Error(PV_REEMBOLSO_ERRO);}
 }
 // ─── Logística (DaVinci, GET /api/pedidos-venda/logistica/urgentes) ──────────────────────────────
 // 01/12/2026 (pedido do dono: "tem alguns que estão em problemas e tem que ter algo pra filtrar eles, por
@@ -767,7 +855,7 @@ function pvLayoutMenu(){
  const row=c=>{
   const filter=PV_FILTERABLE.has(c.key)&&(!consulta||PV_CONSULTA_FILTRA.has(c.key)),on=filter&&pvLayoutOn(c.key),expanded=filter&&pvLayoutOpen.has(c.key);
   const link=filter?`<button type="button" class="p2-layout-link${on?' is-on':''}" data-pv-layout-filter="${c.key}" aria-expanded="${expanded}" aria-label="${on?'Filtro ligado':'Filtrar'}: ${esc(c.label)}">${on?'Filtro ligado':'Filtrar'}</button>`:'';
-  return `<div class="p2-layout-row" data-pv-layout-row="${c.key}">${ordemAlca(PV_ORDEM,c.key)}<label${c.key==='logistica'?pvTip(PV_LOGISTICA_DICA):c.key==='localizacao'?pvTip(PV_LOCALIZACAO_DICA):''}><input type="checkbox" data-pv-column="${c.key}" ${pvShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?pvLayoutBox(c.key):''}`;
+  return `<div class="p2-layout-row" data-pv-layout-row="${c.key}">${ordemAlca(PV_ORDEM,c.key)}<label${c.key==='logistica'?pvTip(PV_LOGISTICA_DICA):c.key==='localizacao'?pvTip(PV_LOCALIZACAO_DICA):c.key==='reembolso'?pvTip(PV_REEMBOLSO_DICA):''}><input type="checkbox" data-pv-column="${c.key}" ${pvShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?pvLayoutBox(c.key):''}`;
  };
  const menu=open?`<div class="catalog-bar-menu p2-layout-menu lst-menu pv-menu" data-pv-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-pv-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-layout-none>Limpar</button>${ordemOriginal(PV_ORDEM)}</div><div class="p2-layout-options">${pvLayoutColumns().map(row).join('')}</div></div>`:'';
  return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${pvLayoutFiltered()?' is-filtered':''}" data-pv-menu="layout" aria-haspopup="true" aria-expanded="${open}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
@@ -820,6 +908,12 @@ function pvCell(c,s,key){
    return `<td><button type="button" class="pv-link pv-cliente" data-store-sale='${esc(JSON.stringify({channel:s.channel,store:s.store_id,number:s.number}))}' title="Abrir a venda">${buyer}</button></td>`;
   }
   case 'total':return `<td class="pv-right">${pvMoney(s.total)}</td>`;
+  // M-696: o Valor do conserto (1.234,56), com a classe e o alinhamento do Total; sem valor, "—".
+  case 'reembolso':{
+   const v=pvReembolsoOf(s);
+   if(v===null)return `<td class="pv-right"${pvReemb.state==='erro'?pvTip(PV_REEMBOLSO_ERRO):''}>${pvDash}</td>`;
+   return `<td class="pv-right" data-pv-reembolso title="${esc(PV_REEMBOLSO_DICA)}">${pvMoney(v)}</td>`;
+  }
   case 'previsao_entrega':return `<td>${s.previsao_entrega?esc(s.previsao_entrega):pvDash}</td>`;
   case 'status':{
    const caso=pvStatusOf(s),texto=pvStatusTexto(s);
@@ -931,16 +1025,17 @@ function pvRow(s){
 // 30/11/2026: a coluna do resto. As colunas à vista ficam com as larguras pedidas e esta, vazia e sem
 // largura, leva o que sobrar da moldura: o cabeçalho cinza e as linhas vão até a borda (antes a tabela
 // parava na última coluna e sobrava branco à direita). Em tela estreita ela some (0 px) e a moldura rola.
-// 03/12/2026 (pedido do dono): com o painel fechado a lista vai até o fim da tela, como a de Estoque, e a
-// dica fica numa linha antes da barra (embaixo das abas, enquanto existiram). Aberto o painel
-// (480px à direita), o conteúdo recua e a lista encolhe. De 30/11 até aqui a lista guardava o lugar do
+// 03/12/2026 (pedido do dono): com o painel fechado a lista vai até o fim da tela, como a de Estoque. Aberto o
+// painel (480px à direita), o conteúdo recua e a lista encolhe. De 30/11 até aqui a lista guardava o lugar do
 // painel mesmo fechado, com a dica nele.
-const PV_DICA='<p class="pv-dica" data-pv-dica>Clique no pedido, na situação, no status ou no envio para ver os detalhes</p>';
+// M-693 (10/12/2026): a dica ("Clique no pedido, na situação, no status ou no envio para ver os detalhes"), que
+// ficava numa linha antes da barra, saiu (regra 9 do padrão: sem frase embaixo do título); no lugar dela, as
+// subabas Manutenção | Pedidos (pvSubabas).
 const PV_RESTO_TD='<td class="pv-resto" aria-hidden="true"></td>';
 function pvTable(){
  const cols=pvVisible(),rows=storeSales?.items||[],keys=rows.map(pvSaleKey),all=keys.length>0&&keys.every(k=>pvPicks.has(k));
  const marca=pvImprime(),arrasta=!pvSemLayout();
- const head=`${marca?`<th class="pv-pick"><input type="checkbox" data-pv-pick-all ${all?'checked':''} aria-label="Marcar os pedidos desta página"></th>`:''}<th class="pv-numero">Pedido marketplace</th>${cols.map(c=>`<th data-column="${c.key}"${arrasta?ordemTh(PV_ORDEM,c.key):''}${['total'].includes(c.key)?' class="pv-right"':''}${c.head!==c.label?` title="${esc(c.label)}"`:''}${pvOrdemDe(c.key)?` aria-sort="${pvOrdemDe(c.key)==='asc'?'ascending':'descending'}"`:''}>${pvCabecalho(c)}</th>`).join('')}<th class="pv-resto" aria-hidden="true"></th>`;
+ const head=`${marca?`<th class="pv-pick"><input type="checkbox" data-pv-pick-all ${all?'checked':''} aria-label="Marcar os pedidos desta página"></th>`:''}<th class="pv-numero">Pedido marketplace</th>${cols.map(c=>`<th data-column="${c.key}"${arrasta?ordemTh(PV_ORDEM,c.key):''}${['total','reembolso'].includes(c.key)?' class="pv-right"':''}${c.key==='reembolso'?pvTip(PV_REEMBOLSO_DICA):c.head!==c.label?` title="${esc(c.label)}"`:''}${pvOrdemDe(c.key)?` aria-sort="${pvOrdemDe(c.key)==='asc'?'ascending':'descending'}"`:''}>${pvCabecalho(c)}</th>`).join('')}<th class="pv-resto" aria-hidden="true"></th>`;
  const vazio=storeSales?'Nenhum pedido com estes filtros.':pvLoad.error?'':'Carregando os pedidos…';
  const body=rows.length?rows.map(pvRow).join(''):`<tr class="pv-vazio"><td colspan="${cols.length+(marca?3:2)}">${esc(vazio)}</td></tr>`;
  return `<div class="p2-frame p2-list-frame pv-frame" data-pv-frame><table class="p2-grid pv-grid"><colgroup>${marca?'<col class="pv-col-pick">':''}<col class="pv-col-pedido_marketplace">${cols.map(c=>`<col class="pv-col-${c.key}">`).join('')}<col class="pv-col-resto"></colgroup><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
@@ -961,12 +1056,14 @@ function pvFlexAcesso(){if(typeof flexAcessoEnsure==='function')flexAcessoEnsure
 // O acesso chegou depois do primeiro desenho: a tela redesenha (o menu Situação ganha o grupo do Flex).
 function pvVistaChegou(){if(pvNaTela())pvRender();}
 function storeSalesPage(){
+ // M-693: a subaba Manutenção (também no modo consulta); o painel do pedido e a ficha da venda são da Pedidos.
+ if(pvSubaba==='manutencao'&&(pvConsulta()||!storeSaleDetail))return pvManutencaoPage();
  if(pvConsulta()){
   // Quem só consulta: a lista e o que o DaVinci guarda dos pedidos da página; nada da Logística, do Flex ou do ERP.
   loadStoreSales();
   if(PV_EXP_COLUNAS.some(pvShown))pvExpEnsure();
   const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
-  return `<section class="native-list pv-list pv-consulta${pvImprime()?'':' pv-sem-pick'}${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}" data-pv-consulta>${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div></div></section>`;
+  return `<section class="native-list pv-list pv-consulta${pvImprime()?'':' pv-sem-pick'}${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}" data-pv-consulta>${pvSubabas()}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div></div></section>`;
  }
  if(storeSaleDetail)return storeSaleDetailPage(storeSaleDetail);
  if(pvNoFlex()){
@@ -981,10 +1078,11 @@ function storeSalesPage(){
  if(need('chamado'))pvChamadosEnsure();
  if(pvShown('status')||pvShown('envio')||pvShown('localizacao'))pvStatusEnsure();
  if(PV_EXP_COLUNAS.some(pvShown))pvExpEnsure();
+ if(pvShown('reembolso'))pvReembolsoEnsure();
  // Os casos do Flex só são lidos quando o menu Situação abre (ou com um grupo do Flex marcado, em loadStoreSales).
  pvUrgEnsure();pvFlexAcesso();if(pvMenu==='situacao')pvFlexEnsure();
  const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
- return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${PV_DICA}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div></div></section>`;
+ return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvSubabas()}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div></div></section>`;
 }
 
 // ─── Desenho, foco e rolagem ─────────────────────────────────────────────────────────────────────
@@ -1110,9 +1208,11 @@ async function pvExcel(){
   if(cols.includes('produtos_condicoes'))porSku.condicoes=pvPorSku('condicoes');
   if(Object.keys(porSku).length)body.por_sku=porSku;
   if(cols.includes('chamado'))body.chamados=pvChamadosPorNumero();
+  // M-696: o Reembolso de todos os pedidos com valor (o ERP põe o número na linha de cada um; sem valor, célula vazia).
+  if(cols.includes('reembolso')){const valores=await pvReembolsosTodos();if(Object.keys(valores).length)body.reembolsos=valores;}
   const r=await storePost('/api/erp-local/store-sales/excel',body);
   if(!r.ok){const d=await r.json().catch(()=>null);throw new Error(pvReplyText(d,'Não foi possível montar a planilha.'));}
-  await downloadBlob(r,'pedidos-de-venda.xlsx');
+  await downloadBlob(r,'pedidos.xlsx'); // M-693: a tela é "Pedidos" (era pedidos-de-venda.xlsx)
   message(pvPicks.size?`Planilha com ${plural(pvPicks.size,'pedido marcado','pedidos marcados')} baixada.`:`Planilha com ${plural(Number(storeSales?.total||0),'pedido','pedidos')} baixada.`);
  }catch(e){message(e?.message||'Não foi possível montar a planilha.',true);}
  finally{pvExcelBusy=false;if(pvOnList())pvRender();}
@@ -1200,6 +1300,15 @@ async function pvRastreio(key){
 }
 
 // ─── Eventos ─────────────────────────────────────────────────────────────────────────────────────
+// M-693: as subabas valem nas duas vistas (o clique da lista, logo abaixo, só age na Pedidos).
+document.addEventListener('click',e=>{const aba=e.target.closest('[data-pv-subaba]');if(aba&&pvNaTela())pvTrocarSubaba(aba.dataset.pvSubaba);});
+// M-693: o DaVinci guarda a tela carregada enquanto a pessoa anda pelo menu dele; quando ela entra de novo em
+// Pedidos pelo menu, a moldura (components/ErpTelas.vue) avisa e a tela volta para a subaba Pedidos. Só a
+// mensagem do próprio site, vinda da janela em volta.
+window.addEventListener('message',e=>{
+ if(e.origin!==location.origin||e.source!==window.parent||window.parent===window||e.data?.tipo!=='erp-entrou-pedidos'||pvSubaba==='pedidos')return;
+ pvSubabaDoMenu();if(pvNaTela())pvRender();
+});
 document.addEventListener('click',e=>{
  if(!pvOnList())return;
  // Clique fora fecha o menu aberto (sem redesenhar: o clique segue para onde foi).

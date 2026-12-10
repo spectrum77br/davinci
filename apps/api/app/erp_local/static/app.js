@@ -26,8 +26,8 @@ const titles = {
   // M-382 (03/12/2026): o título da tela é "Estoque", nas quatro abas (a aba Produtos continua "Produtos").
   products: ['Estoque', 'Produtos simples e kits com as mesmas peças do Bling, com os dados da tela Vendas, vínculos e anúncios.'],
   stock: ['Estoque', 'Saldo físico, reservado e disponível por produto, igual ao do Bling até a troca.'],
-  // M-176 (29/11/2026): sem frase embaixo do título.
-  orders: ['Pedidos de venda', ''],
+  // M-176 (29/11/2026): sem frase embaixo do título. M-693 (10/12/2026): "Pedidos" (era "Pedidos de venda").
+  orders: ['Pedidos', ''],
   logistics: ['Logística', 'Separação, conferência, volumes, documentos, remessas e retornos na base própria.'],
   release: ['Preparação para produção', 'Consistência da base própria e etapas para liberar a operação.'],
   purchases: ['Pedidos de compra', 'Cadastre a compra e teste estoque e contas em etapas separadas.'],
@@ -473,7 +473,8 @@ document.addEventListener('click',event=>{
   const flow=event.target.closest('[data-flow-action]');
   if(flow){flowAction(flow.dataset.flowAction);return;}
   const nav=event.target.closest('[data-page]');
-  if(nav){page=nav.dataset.page;notice.hidden=true;render();if(page==='reference')loadReference().catch(e=>message(e.message,true));return;}
+  // M-693: entrar no Pedidos pelo menu da esquerda abre sempre na subaba Pedidos.
+  if(nav){page=nav.dataset.page;if(page==='orders'&&typeof pvSubabaDoMenu==='function')pvSubabaDoMenu();notice.hidden=true;render();if(page==='reference')loadReference().catch(e=>message(e.message,true));return;}
   const refKind=event.target.closest('[data-reference-kind]');
   if(refKind){referenceKind=refKind.dataset.referenceKind;referenceOffset=0;loadReference().catch(e=>message(e.message,true));return;}
   const refOffset=event.target.closest('[data-reference-offset]');

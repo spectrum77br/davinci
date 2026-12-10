@@ -60,6 +60,14 @@ function aoMensagem(evento: MessageEvent) {
 }
 onMounted(() => window.addEventListener('message', aoMensagem))
 onBeforeUnmount(() => window.removeEventListener('message', aoMensagem))
+// M-693 (10/12/2026): a tela Pedidos tem as subabas Manutenção | Pedidos e "o menu Pedidos abre sempre na
+// subaba Pedidos". O quadro fica carregado enquanto a pessoa anda pelo DaVinci; quando ela entra de novo em
+// Pedidos (pelo menu), a moldura avisa o quadro, que volta para a subaba Pedidos (pedidos2.js). Na primeira
+// visita o quadro ainda não existe: ele já nasce na Pedidos.
+watch(atual, (caminho, antes) => {
+  if (caminho !== PEDIDOS || antes === PEDIDOS) return
+  quadros[PEDIDOS]?.contentWindow?.postMessage({ tipo: 'erp-entrou-pedidos' }, window.location.origin)
+})
 
 // Fotos e Embalagem do cadastro do produto (M-72, 26/11/2026): abrem aqui, na moldura, a MESMA
 // janela da Tabela de Preços › Produtos (MidiasProdutoDrawer). O quadro do Produtos 2 manda só o id

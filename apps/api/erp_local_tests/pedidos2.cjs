@@ -64,7 +64,8 @@ async function setup(opts={}){
 }
 
 // A largura do Status como o jsdom a devolve (ele não resolve var(); o navegador dá 150 a 320px).
-const PV_STATUS_LARGURA='clamp(150px,calc(100vw - var(--pv-outras,1312px) - 48px),320px)';
+// M-696 (10/12/2026): 1408px = as outras colunas padrão com o Reembolso (eram 1312).
+const PV_STATUS_LARGURA='clamp(150px,calc(100vw - var(--pv-outras,1408px) - 48px),320px)';
 test('Vendas presenciais distintas abrem e exportam pelo número do Bling, sem preencher Pedido marketplace',async()=>{
  const store='205975478',numeros=['812311','812312'];
  const e=await setup({prepara(f){
@@ -110,7 +111,8 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  assert.ok(d.querySelector('[data-pv-refresh]').classList.contains('catalog-bar-primary'));
  assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos · 0 selecionados');
  // Saem: faixa, "…", frase, "Todas as lojas", Atualizar do canto, painel da direita, abas.
- assert.equal(d.getElementById('title').textContent,'Pedidos de venda');assert.equal(d.getElementById('subtitle').textContent,'');
+ // M-693 (10/12/2026): o título é "Pedidos" (era "Pedidos de venda").
+ assert.equal(d.getElementById('title').textContent,'Pedidos');assert.equal(d.getElementById('subtitle').textContent,'');
  assert.equal(e.css(d.getElementById('environment')).display,'none');assert.equal(e.css(d.getElementById('refresh')).display,'none');
  assert.equal(e.css(d.getElementById('subtitle')).display,'none');assert.equal(e.css(d.getElementById('action-rail')).display,'none');
  assert.equal(d.getElementById('action-rail').innerHTML,'');assert.equal(d.getElementById('header-store'),null);
@@ -121,38 +123,42 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  // o Número do sistema virou coluna do Layout, desmarcada).
  // 01/12/2026: "Previsão de entrega" (o dia que a loja promete ao comprador) entra depois de Situação, já marcada.
  // 01/12/2026: "Status" (o status na plataforma, da Logística) entra entre Situação e a previsão, já marcada.
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Prev. entrega','Conta','Imprimir']);
+ // M-696 (10/12/2026): "Reembolso" (o Valor do conserto da Manutenção) logo depois do Total, já marcada.
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Reembolso','Situação','Status','Envio','Prev. entrega','Conta','Imprimir']);
  assert.equal(d.querySelector('table.pv-grid th[data-column="previsao_entrega"]').title,'Previsão de entrega','o nome inteiro na dica');
  assert.equal(d.querySelector('table.pv-grid th[data-column="status"]').title,'Status na plataforma');
  // 30/11/2026: a soma das colunas é a largura MÍNIMA (abaixo dela a moldura rola); a tabela ocupa a moldura
  // inteira e a sobra vai toda para a coluna do resto (a última, vazia e sem largura): o cabeçalho e as
  // linhas vão até a borda da moldura e as larguras pedidas valem em qualquer tela.
  const tabela=d.querySelector('table.pv-grid');
- assert.equal(tabela.style.minWidth,`${34+214+88+210+96+104+196+150+96+170+104}px`);assert.equal(tabela.style.width,'100%');
- // O Status (7ª) usa a sobra das outras colunas à vista (--pv-outras): o jsdom não resolve var() e devolve a
- // regra; num navegador de verdade ela dá 150 a 320px (medido no E2E da Logística no Layout, 03/12/2026).
+ // M-696: +96px do Reembolso (a largura do Total).
+ assert.equal(tabela.style.minWidth,`${34+214+88+210+96+96+104+196+150+96+170+104}px`);assert.equal(tabela.style.width,'100%');
+ // O Status (8ª desde o Reembolso da M-696) usa a sobra das outras colunas à vista (--pv-outras): o jsdom não
+ // resolve var() e devolve a regra; num navegador de verdade ela dá 150 a 320px (medido no E2E da Logística no
+ // Layout, 03/12/2026).
  const larguras=[...tabela.querySelectorAll('col')].map(c=>e.css(c).width);
- assert.deepEqual(larguras.filter((_,i)=>i!==6),['34px','214px','88px','210px','96px','196px','104px','96px','170px','104px','auto']);assert.equal(larguras[6],PV_STATUS_LARGURA);
+ assert.deepEqual(larguras.filter((_,i)=>i!==7),['34px','214px','88px','210px','96px','96px','196px','104px','96px','170px','104px','auto']);assert.equal(larguras[7],PV_STATUS_LARGURA);
+ assert.equal(tabela.style.getPropertyValue('--pv-outras'),`${34+214+88+210+96+96+196+104+96+170+104}px`,'as outras colunas padrão: 1408px');
  assert.equal(tabela.querySelector('col:last-child').className,'pv-col-resto');
  const ultimas=[tabela.querySelector('thead tr'),...tabela.querySelectorAll('tbody tr')].map(tr=>tr.lastElementChild);
  assert.equal(ultimas.length,6);assert.ok(ultimas.every(c=>c.classList.contains('pv-resto')&&c.textContent===''&&c.getAttribute('aria-hidden')==='true'&&e.css(c).paddingLeft==='0px'));
- assert.ok([...tabela.querySelectorAll('tr')].every(tr=>tr.children.length===12),'uma célula por coluna');
+ assert.ok([...tabela.querySelectorAll('tr')].every(tr=>tr.children.length===13),'uma célula por coluna');
  // 03/12/2026 (pedido do dono): com o painel fechado a lista vai até o fim da tela (como a de Estoque), sem
- // lugar guardado para o painel; a dica fica numa linha antes da barra (embaixo das abas, quando há). Aberto
- // o painel, o conteúdo recua 480px e a lista encolhe; fechado, volta.
- const split=d.querySelector('.pv-list > .pv-split'),dica=d.querySelector('.pv-list > [data-pv-dica]'),recuo=()=>e.css(d.getElementById('content')).paddingRight;
+ // lugar guardado para o painel. Aberto o painel, o conteúdo recua 480px e a lista encolhe; fechado, volta.
+ // M-693 (10/12/2026): a dica de antes da barra saiu; no lugar dela, as subabas Manutenção | Pedidos.
+ const split=d.querySelector('.pv-list > .pv-split'),subabas=d.querySelector('.pv-list > #pv-subabas'),recuo=()=>e.css(d.getElementById('content')).paddingRight;
  assert.equal(e.css(split).gridTemplateColumns,'minmax(0,1fr)');assert.equal(split.children.length,1,'sem coluna guardada para o painel');assert.equal(d.querySelector('.pv-lado'),null);
  assert.ok(split.querySelector(':scope > .pv-split-list > [data-pv-frame]')&&split.querySelector(':scope > .pv-split-list > .pv-pager'));
  assert.equal(d.getElementById('pv-bar').closest('.pv-split'),null,'a barra fica fora do corte');
- assert.equal(dica.tagName,'P');assert.equal(dica.textContent,'Clique no pedido, na situação, no status ou no envio para ver os detalhes');
- assert.equal(dica.nextElementSibling,d.getElementById('pv-bar'),'a dica fica antes da barra');assert.equal(e.css(dica).color,'rgb(107, 114, 128)');
+ assert.equal(d.querySelector('[data-pv-dica]'),null);assert.doesNotMatch(d.getElementById('content').textContent,/Clique no pedido/);
+ assert.equal(subabas.nextElementSibling,d.getElementById('pv-bar'),'as subabas ficam antes da barra');
  const fechado=recuo();assert.notEqual(fechado,'494px');
  e.cell('2000019863142634','Situação').querySelector('[data-pv-situacoes]').click();await settle();
- assert.equal(recuo(),'494px','com o painel aberto a lista encolhe');assert.equal(e.css(d.querySelector('.pv-split')).gridTemplateColumns,'minmax(0,1fr)');assert.ok(d.querySelector('.pv-list > [data-pv-dica]'),'a dica segue no lugar');
+ assert.equal(recuo(),'494px','com o painel aberto a lista encolhe');assert.equal(e.css(d.querySelector('.pv-split')).gridTemplateColumns,'minmax(0,1fr)');assert.ok(d.querySelector('.pv-list > #pv-subabas'),'as subabas seguem no lugar');
  d.querySelector('[data-pv-painel-fechar]').click();assert.equal(recuo(),fechado,'fechado, a lista volta até o fim');
  assert.equal(e.css(d.querySelector('td.pv-pick')).position,'sticky');assert.equal(e.css(d.querySelector('td.pv-numero')).left,'34px');
  // A linha do exemplo do dono: 311299, Alex Douglas Oliveira Pinto, 3.095,00, Em aberto, [Shopee] vortan, 261130KQCTTCRB.
- assert.deepEqual([...e.row('261130KQCTTCRB').children].filter(td=>!td.classList.contains('pv-resto')).slice(1).map(td=>(td.querySelector('.pv-conta-nome')||td).textContent.trim()),['261130KQCTTCRB','29/11/2026','Alex Douglas Oliveira Pinto','3.095,00','Em aberto','Pronto p/ envio','Correios','05/12/2026','vortan','—']);
+ assert.deepEqual([...e.row('261130KQCTTCRB').children].filter(td=>!td.classList.contains('pv-resto')).slice(1).map(td=>(td.querySelector('.pv-conta-nome')||td).textContent.trim()),['261130KQCTTCRB','29/11/2026','Alex Douglas Oliveira Pinto','3.095,00','—','Em aberto','Pronto p/ envio','Correios','05/12/2026','vortan','—']);
  // A loja que não diz o dia (TikTok, cópias, venda ainda sem leitura) mostra "—".
  assert.equal(e.cell('2000019863142634','Prev. entrega').textContent,'03/12/2026');assert.equal(e.cell('PO-029-1','Prev. entrega').textContent,'—');assert.equal(e.cell('2611SEMNUMERO','Prev. entrega').textContent,'—');
  assert.doesNotMatch(d.querySelector('.pv-grid').textContent,/311299/,'o número do sistema não aparece na lista');
@@ -468,17 +474,18 @@ test('M-177: Layout has the 29 columns in table order (M-469; the 10 of M-177, L
  const e=await setup({labels:true}),d=e.d;
  const box=e.menu('layout');
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-row]')].map(r=>[r.querySelector('label').textContent,r.querySelector('input').checked]),[
-  ['Data',true],['Cliente',true],['Total (R$)',true],['Situação',true],['Status na plataforma',true],['Envio',true],['Localização',false],['Logística',false],['Previsão de entrega',true],['Conta',true],['Horário de corte',false],['Número',false],['Produtos',false],['Código',false],['Quantidade',false],['Estoque',false],
+  ['Data',true],['Cliente',true],['Total (R$)',true],['Reembolso',true],['Situação',true],['Status na plataforma',true],['Envio',true],['Localização',false],['Logística',false],['Previsão de entrega',true],['Conta',true],['Horário de corte',false],['Número',false],['Produtos',false],['Código',false],['Quantidade',false],['Estoque',false],
   ['Produtos categoria',false],['Categoria de venda',false],['Produtos condições',false],['Centro de custo',false],['Tag de envio',false],['CEP',false],['Imprimir etiqueta',true],['Etiqueta',false],['Impressão',false],['Rastreamento',false],['Chamado',false],['Vídeo envio',false],['Vídeo devolução',false]]);
  // "Filtrar" nas novas menos CEP, e na Logística (03/12/2026: o filtro dela saiu da barra); as de antes filtram pela barra.
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['categoria_venda','centro_custo','chamado','etiqueta','logistica','produtos','produtos_categoria','produtos_condicoes','rastreamento','sku','tag_envio']);
  d.querySelector('[data-pv-layout-all]').click();await settle();await settle();
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Localização','Logística','Prev. entrega','Conta','Corte','Número','Produtos','Código','Qtd','Estoque','Produtos categoria','Categoria de venda','Produtos condições','Centro de custo','Tag de envio','CEP','Imprimir','Etiqueta','Impressão','Rastreamento','Chamado','Vídeo envio','Vídeo devolução']);
+ // M-696 (10/12/2026): o Reembolso, marcado, logo depois do Total (por isso as larguras abaixo começam na 8ª).
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Reembolso','Situação','Status','Envio','Localização','Logística','Prev. entrega','Conta','Corte','Número','Produtos','Código','Qtd','Estoque','Produtos categoria','Categoria de venda','Produtos condições','Centro de custo','Tag de envio','CEP','Imprimir','Etiqueta','Impressão','Rastreamento','Chamado','Vídeo envio','Vídeo devolução']);
  // M-658 (08/12/2026): a coluna Produtos tem os 300px ou a largura do maior item da página (sem tela, 6,5px por letra + 18).
  const maiorItem=Math.max(...[...d.querySelectorAll('table.pv-grid td.desc-inteira>.pv-linha')].map(s=>s.textContent.length)),produtos=Math.max(300,Math.ceil(maiorItem*6.5)+18);
  assert.ok(produtos>300,'o maior item da página passa dos 300px');
- assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(7).map(c=>e.css(c).width),['104px','220px','170px','96px','170px','96px','78px',`${produtos}px`,'170px','64px','84px','130px','150px','130px','130px','130px','90px','104px','156px','96px','170px','104px','96px','116px','auto']);
- assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+196+150+104+220+170+96+170+96+78+produtos+170+64+84+150+130*4+90+104+156+96+170+104+96+116}px`);assert.equal(d.querySelector('table.pv-grid').style.width,'100%');
+ assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(8).map(c=>e.css(c).width),['104px','220px','170px','96px','170px','96px','78px',`${produtos}px`,'170px','64px','84px','130px','150px','130px','130px','130px','90px','104px','156px','96px','170px','104px','96px','116px','auto']);
+ assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+96+196+150+104+220+170+96+170+96+78+produtos+170+64+84+150+130*4+90+104+156+96+170+104+96+116}px`);assert.equal(d.querySelector('table.pv-grid').style.width,'100%');
  assert.equal(e.cell('261130KQCTTCRB','Número').textContent,'311299','marcado no Layout, o número do sistema aparece');
  assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).chamado,true,'a escolha fica neste navegador');
  // 310854: dois kits, um por linha, "2× " no de quantidade 2; kit numa linha com os de dentro na dica.
@@ -521,7 +528,8 @@ test('M-177: Layout has the 29 columns in table order (M-469; the 10 of M-177, L
 // M-469 (04/12/2026): a ordem das colunas pelo Layout, com a função comum da M-466 (app.js; o arrasto em si está no
 // ui.cjs). O jsdom não tem tela: o menu ganha aqui linhas de 24px, uma embaixo da outra.
 const M469_ORDEM='erp.pedidos2.colunas_ordem',M469_COLUNAS='erp.pedidos2.colunas',M469_PRODUTOS='["cost","condicao"]';
-const m469Fabrica=['data','cliente','total','situacao','status','envio','localizacao','logistica','previsao_entrega','conta','corte','numero','produtos','sku','qtd','estoque','produtos_categoria','categoria_venda','produtos_condicoes','centro_custo','tag_envio','cep','imprimir','etiqueta','impressao','rastreamento','chamado','video_envio','video_devolucao'];
+// M-696 (10/12/2026): o Reembolso, marcado, logo depois do Total.
+const m469Fabrica=['data','cliente','total','reembolso','situacao','status','envio','localizacao','logistica','previsao_entrega','conta','corte','numero','produtos','sku','qtd','estoque','produtos_categoria','categoria_venda','produtos_condicoes','centro_custo','tag_envio','cep','imprimir','etiqueta','impressao','rastreamento','chamado','video_envio','video_devolucao'];
 const m469Antes=(chave,de)=>{const r=m469Fabrica.filter(k=>k!==chave);r.splice(r.indexOf(de),0,chave);return r;};
 async function m469(opts={}){
  const e=await setup({...opts,guardado:{'erp.produtos2.colunas_ordem':M469_PRODUTOS,...opts.guardado}}),{w,d}=e;
@@ -550,7 +558,7 @@ async function m469(opts={}){
 test('M-469: Conta dragged before Data — menu, titles, widths, cells and Excel follow at once; the box and Pedido marketplace stay first; no new reading; page, selection, filters and the open menu stay; the other keys are untouched',async()=>{
  const e=await m469({guardado:{[M469_COLUNAS]:'{"cliente":false,"total":false,"produtos":true}'}}),{d,w}=e;
  assert.deepEqual(e.linhas(),m469Fabrica);assert.equal(e.guardado(),null,'abrir não grava');
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Situação','Status','Envio','Prev. entrega','Conta','Produtos','Imprimir']);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Reembolso','Situação','Status','Envio','Prev. entrega','Conta','Produtos','Imprimir']);
  assert.deepEqual([...e.layout().querySelectorAll(':scope > .catalog-bar-menu-head button')].map(b=>[b.textContent,b.type]),[['Marcar todas','button'],['Limpar','button'],['Ordem original','button']]);
  assert.doesNotMatch(e.layout().outerHTML,/\s(style|on\w+)=/);
  d.querySelector('[data-pv-page="1"]').click();await settle();e.change(e.row('261130KQCTTCRB').querySelector('[data-pv-pick]'),true);
@@ -559,13 +567,13 @@ test('M-469: Conta dragged before Data — menu, titles, widths, cells and Excel
  const antes=largura(),fica=()=>[e.f.calls.length,d.querySelector('[data-pv-count]').textContent,d.querySelector('.pv-pager span').textContent,d.querySelectorAll('[data-pv-pick]:checked').length,d.querySelector('[data-pv-menu="situacao"]').textContent,w.localStorage.getItem(M469_COLUNAS),w.localStorage.getItem('erp.produtos2.colunas_ordem')],igual=fica();
  await e.leva(e.alca('conta'),'data');
  const ordem=['conta',...m469Fabrica.filter(k=>k!=='conta')];
- assert.deepEqual(e.headers(),['','Pedido marketplace','Conta','Data','Situação','Status','Envio','Prev. entrega','Produtos','Imprimir']);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Conta','Data','Reembolso','Situação','Status','Envio','Prev. entrega','Produtos','Imprimir']);
  assert.deepEqual(largura(),antes,'a largura vai com a coluna');assert.equal(d.querySelector('table.pv-grid col:last-child').className,'pv-col-resto');
  assert.equal(e.cell('261130KQCTTCRB','Conta').title,'Shopee · vortan');assert.equal(e.cell('261130KQCTTCRB','Data').textContent,'29/11/2026');
  assert.deepEqual([e.linhas(),JSON.parse(e.guardado())],[ordem,ordem]);
  assert.deepEqual(fica(),igual);assert.equal(e.layout().scrollTop,90,'a rolagem do menu');assert.equal(d.querySelector('[data-pv-frame]').scrollLeft,40);
  assert.ok(d.querySelector('[data-pv-column="data"]').checked,'o clique de soltar não desmarca');assert.ok(!d.querySelector('[data-pv-menu="layout"]').classList.contains('is-filtered'),'a ordem não acende o Layout');
- d.querySelector('[data-pv-picks-clear]').click();assert.deepEqual(await e.excel(),['pedido_marketplace','conta','data','situacao','previsao_entrega','produtos']);
+ d.querySelector('[data-pv-picks-clear]').click();assert.deepEqual(await e.excel(),['pedido_marketplace','conta','data','reembolso','situacao','previsao_entrega','produtos']);
  // A escondida guarda o lugar; recarregar mantém.
  e.nome('conta').click();assert.equal(e.colunas()[0],'data');e.nome('conta').click();assert.equal(e.colunas()[0],'conta');
  const outra=await m469({guardado:{...w.localStorage}});assert.deepEqual([outra.headers(),outra.linhas()],[e.headers(),ordem]);
@@ -611,7 +619,8 @@ test('08/12: a column is also dragged by its own header — after 4px, with the 
  const traco=()=>d.querySelector('.ordem-traco-th'),naMao=()=>d.querySelectorAll('.ordem-levantada,.ordem-traco').length;
  // Solta, e o navegador manda o clique em seguida no que estava apertado.
  const solta=async(k,x)=>{pt('pointerup',d.body,x);bt(k).click();await settle();};
- const vistas=['data','cliente','total','situacao','status','envio','previsao_entrega','conta','imprimir'];
+ // M-696 (10/12/2026): o Reembolso (à vista) entre o Total e a Situação; os pontos de soltar andaram 100px.
+ const vistas=['data','cliente','total','reembolso','situacao','status','envio','previsao_entrega','conta','imprimir'];
  // As que se movem levam a marca (e a mão do CSS); a caixinha, o Pedido marketplace e a sobra, não.
  assert.deepEqual(e.colunas(),vistas);assert.deepEqual([...d.querySelectorAll('table.pv-grid th[data-ordem-th]')].map(t=>t.getAttribute('data-pv-ordem-th')),vistas);
  assert.equal(d.querySelectorAll('table.pv-grid thead th').length,vistas.length+3);
@@ -620,28 +629,28 @@ test('08/12: a column is also dragged by its own header — after 4px, with the 
  pt('pointerdown',bt('data'),250);pt('pointermove',bt('data'),252);assert.equal(naMao(),0,'menos de 4px não levanta');
  await solta('data',252);assert.equal(e.last().ordem,'data_asc');assert.equal(e.guardado(),null);
  bt('data').click();await settle();assert.equal('ordem' in e.last(),false);
- // A Data até a Situação: o título levantado, o traço em pé no vão (500px), do cabeçalho ao fim da tabela.
+ // A Data até a Situação: o título levantado, o traço em pé no vão (600px), do cabeçalho ao fim da tabela.
  const leituras=e.lists().length;
- pt('pointerdown',bt('data'),250);pt('pointermove',bt('data'),495);
+ pt('pointerdown',bt('data'),250);pt('pointermove',bt('data'),595);
  assert.ok(th('data').classList.contains('ordem-levantada'));assert.equal(naMao(),2);
- assert.deepEqual([traco().hidden,traco().style.left,traco().style.top,traco().style.height,traco().parentElement],[false,'500px','10px','600px',d.body]);
+ assert.deepEqual([traco().hidden,traco().style.left,traco().style.top,traco().style.height,traco().parentElement],[false,'600px','10px','600px',d.body]);
  assert.equal(e.guardado(),null,'só grava ao soltar');
  // No próprio lugar (o vão de antes ou o de depois dela) não há traço.
  pt('pointermove',bt('data'),215);assert.equal(traco().hidden,true);pt('pointermove',bt('data'),290);assert.equal(traco().hidden,true);
- pt('pointermove',bt('data'),495);await solta('data',495);
- assert.deepEqual(e.colunas(),['cliente','total','data','situacao','status','envio','previsao_entrega','conta','imprimir']);assert.equal(naMao(),0);
+ pt('pointermove',bt('data'),595);await solta('data',595);
+ assert.deepEqual(e.colunas(),['cliente','total','reembolso','data','situacao','status','envio','previsao_entrega','conta','imprimir']);assert.equal(naMao(),0);
  assert.deepEqual(JSON.parse(e.guardado()),m469Antes('data','situacao'));
  assert.equal(e.lists().length,leituras,'nenhuma leitura');assert.equal('ordem' in e.last(),false,'o clique de soltar não ordena');
  assert.equal(th('data').getAttribute('aria-sort'),'descending');
  // O menu Layout segue a mesma ordem (é a mesma chave).
  assert.deepEqual(e.linhas(),m469Antes('data','situacao'));d.querySelector('[data-pv-menu="layout"]').click();await settle();
  // No fim: depois da última à vista (Imprimir etiqueta); as desmarcadas (Logística, Número…) ficam onde estavam.
- pt('pointerdown',th('cliente'),250);pt('pointermove',th('cliente'),1098);assert.equal(traco().style.left,'1100px');await solta('cliente',1098);
+ pt('pointerdown',th('cliente'),250);pt('pointermove',th('cliente'),1198);assert.equal(traco().style.left,'1200px');await solta('cliente',1198);
  const fim=m469Antes('data','situacao').filter(k=>k!=='cliente');fim.splice(fim.indexOf('imprimir')+1,0,'cliente');
- assert.deepEqual(JSON.parse(e.guardado()),fim);assert.deepEqual(e.colunas(),['total','data','situacao','status','envio','previsao_entrega','conta','imprimir','cliente']);
+ assert.deepEqual(JSON.parse(e.guardado()),fim);assert.deepEqual(e.colunas(),['total','reembolso','data','situacao','status','envio','previsao_entrega','conta','imprimir','cliente']);
  assert.deepEqual(fim.slice(fim.indexOf('envio'),fim.indexOf('envio')+4),['envio','localizacao','logistica','previsao_entrega']);
  // O Excel sai na ordem nova.
- assert.deepEqual(await e.excel(),['pedido_marketplace','total','data','situacao','previsao_entrega','conta','cliente']);
+ assert.deepEqual(await e.excel(),['pedido_marketplace','total','reembolso','data','situacao','previsao_entrega','conta','cliente']);
  // Esc no meio cancela (e o clique de soltar não ordena); o toque não arrasta; soltar no mesmo lugar não grava.
  const antes=e.guardado();
  pt('pointerdown',bt('data'),350);pt('pointermove',bt('data'),800);assert.equal(naMao(),2);e.key(d.body,'Escape');assert.equal(naMao(),0);await solta('data',800);
@@ -731,9 +740,11 @@ test('M-176: Excel takes the marked (or the filtered) with the Layout columns in
  const e=await setup(),d=e.d;
  d.querySelector('[data-pv-excel]').click();await settle();
  let x=e.calls('/api/erp-local/store-sales/excel').at(-1);
- assert.deepEqual(x.body,{situacoes:[6],colunas:['pedido_marketplace','data','cliente','total','situacao','previsao_entrega','conta']});
+ // M-696 (10/12/2026): o Reembolso vai junto, logo depois do Total; sem pedido com valor, sem `reembolsos` (células vazias).
+ assert.deepEqual(x.body,{situacoes:[6],colunas:['pedido_marketplace','data','cliente','total','reembolso','situacao','previsao_entrega','conta']});
  assert.equal(x.headers['X-ERP-Local'],'1');
- assert.deepEqual(e.downloads,['pedidos-de-venda.xlsx']);assert.equal(e.notice(),'Planilha com 197 pedidos baixada.');
+ // M-693 (10/12/2026): a planilha se chama "pedidos.xlsx" (era pedidos-de-venda.xlsx).
+ assert.deepEqual(e.downloads,['pedidos.xlsx']);assert.equal(e.notice(),'Planilha com 197 pedidos baixada.');
  // Marcados: só eles (a seleção vale entre páginas); colunas do DaVinci com os valores lidos.
  e.change(e.row('2000016301250687').querySelector('[data-pv-pick]'),true);
  e.change(e.row('261130KQCTTCRB').querySelector('[data-pv-pick]'),true);
@@ -743,7 +754,7 @@ test('M-176: Excel takes the marked (or the filtered) with the Layout columns in
  d.querySelector('[data-pv-excel]').click();await settle();await settle();
  x=e.calls('/api/erp-local/store-sales/excel').at(-1).body;
  assert.deepEqual(x.marcados,[{channel:'ml',store_id:MARQUEZINI,number:'2000016301250687'},{channel:'shopee',store_id:VORTAN,number:'261130KQCTTCRB'}]);
- assert.deepEqual(x.colunas,['pedido_marketplace','data','cliente','total','situacao','previsao_entrega','conta','estoque','categoria_venda','produtos_condicoes','centro_custo','cep','chamado']);
+ assert.deepEqual(x.colunas,['pedido_marketplace','data','cliente','total','reembolso','situacao','previsao_entrega','conta','estoque','categoria_venda','produtos_condicoes','centro_custo','cep','chamado']);
  assert.equal(x.por_sku.categoria_venda['b112.16.20.24'],'Viagem');
  assert.equal(x.por_sku.centro_custo['b112.16.20.24'],'Mala');assert.equal(x.por_sku.condicoes['b112.16.20.24'],'Novo, Avulso');assert.equal(x.por_sku.condicoes['a001.pi'],undefined);
  assert.deepEqual(x.chamados,{'311214':'Aberto','306472':'Resolvido'});
@@ -1431,8 +1442,9 @@ test('01/12: Status shows what Logística keeps of each order on the page (the a
  assert.deepEqual(lote().map(c=>[c.method,c.body,c.credentials]),[['POST',{numeros:['303455','310854','311214','311299']},'same-origin']]);
  assert.equal(e.css(d.querySelector('table.pv-grid col.pv-col-status')).width,PV_STATUS_LARGURA);
  // 03/12/2026: num navegador de verdade o Status usa a sobra da tela (150 a 320px); com o painel aberto desconta os 480px dele.
- // (Logística no Layout) A sobra é a das colunas à vista (--pv-outras, gravada pelo pvAfterRender; 1312px = as padrão).
- assert.match(realCss,/\.pv-grid \.pv-col-status\{width:150px;width:clamp\(150px,calc\(100vw - var\(--pv-outras,1312px\) - 48px\),320px\)\}body\[data-painel-lateral\] \.pv-grid \.pv-col-status\{width:150px;width:clamp\(150px,calc\(100vw - var\(--pv-outras,1312px\) - 528px\),320px\)\}/);
+ // (Logística no Layout) A sobra é a das colunas à vista (--pv-outras, gravada pelo pvAfterRender; 1408px = as padrão,
+ // com o Reembolso da M-696; eram 1312px).
+ assert.match(realCss,/\.pv-grid \.pv-col-status\{width:150px;width:clamp\(150px,calc\(100vw - var\(--pv-outras,1408px\) - 48px\),320px\)\}body\[data-painel-lateral\] \.pv-grid \.pv-col-status\{width:150px;width:clamp\(150px,calc\(100vw - var\(--pv-outras,1408px\) - 528px\),320px\)\}/);
  const b=e.cell('2000016301250687','Status').querySelector('[data-pv-status]');
  assert.equal(b.textContent,'Pago | Enviado');assert.equal(b.title,'Pago | Enviado — clique para ver o status e o envio');
  assert.equal(e.cell('2000019863142634','Status').textContent,'Pago | Pronto para enviar | Etiqueta impressa');
@@ -1672,10 +1684,11 @@ test('03/12: the Logística column (off by default, after Envio, 170px) says whi
  const e=await setup(),d=e.d;
  assert.equal(e.headers().includes('Logística'),false,'começa desmarcada');
  e.columns(['logistica']);await settle();
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Logística','Prev. entrega','Conta','Imprimir']);
+ // M-696 (10/12/2026): o Reembolso (96px, padrão) depois do Total.
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Reembolso','Situação','Status','Envio','Logística','Prev. entrega','Conta','Imprimir']);
  assert.equal(e.css(d.querySelector('table.pv-grid col.pv-col-logistica')).width,'170px');
- assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),`${1312+170}px`,'com a Logística à vista o Status conta com ela');
- assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+196+150+104+170+96+170+104}px`);
+ assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),`${1408+170}px`,'com a Logística à vista o Status conta com ela');
+ assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+96+196+150+104+170+96+170+104}px`);
  assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).logistica,true,'a escolha fica neste navegador');
  assert.equal(e.calls('/api/pedidos-venda/logistica/urgentes').length,1,'a mesma leitura do filtro; ligar a coluna não lê de novo');
  const linhas=n=>[...e.cell(n,'Logística').querySelectorAll('.pv-linha')];
@@ -1741,11 +1754,12 @@ test('01/12: Pedidos 2 draws at once and asks for its list together with the sta
  assert.deepEqual(e.f.calls.slice(0,2).map(c=>c.path),['/api/erp-local/state','/api/erp-local/store-sales/lista']);
  assert.deepEqual(e.lists().map(c=>c.body),[{situacoes:[6],offset:0,limit:50}]);
  assert.ok(d.body.classList.contains('embedded'));assert.equal(d.body.dataset.screen,'orders');assert.equal(d.body.dataset.ordersView,'store');
- assert.equal(d.querySelector('header h1').textContent,'Pedidos de venda');assert.ok(d.getElementById('pv-bar'));
+ // M-693/M-696 (10/12/2026): o título "Pedidos" e o Reembolso (96px) depois do Total.
+ assert.equal(d.querySelector('header h1').textContent,'Pedidos');assert.ok(d.getElementById('pv-bar'));
  assert.equal(d.querySelectorAll('tr[data-pv-row]').length,5,'a lista aparece sem esperar o estado');
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Prev. entrega','Conta','Imprimir']);
- assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+104+196+150+96+170+104}px`);
- assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),'1312px','as outras colunas padrão, fora o Status');
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Reembolso','Situação','Status','Envio','Prev. entrega','Conta','Imprimir']);
+ assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+96+104+196+150+96+170+104}px`);
+ assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),'1408px','as outras colunas padrão, fora o Status');
  assert.equal(e.cell('261130KQCTTCRB','Situação').textContent,'Em aberto','os nomes das situações vêm com a lista');
  assert.equal(e.cell('2000016301250687','Status').textContent,'Pago | Enviado');assert.equal(e.calls('/api/pedidos-venda/logistica').length,1);
  assert.equal(e.notice(),'');

@@ -133,7 +133,7 @@ function applyBlingLayout(){
 
 const topMenuEntries={
   cadastros:[['Cadastros'],['Usuários e perfis','access'],['Produtos','products'],['Clientes e fornecedores','contacts'],['Vendedores','sellers'],['Formas de pagamento','payment_methods'],['Ferramentas'],['Categorias de produtos','categories'],['Listas de preços','price_lists']],
-  vendas:[['Gestão'],['Pedidos de venda','orders'],['Notas fiscais de saída','fiscal'],['NFC-e'],['Frente de caixa','pos'],['Importar pedidos manualmente','channels'],['Propostas comerciais','proposals'],['Logística'],['Objetos de postagem','logistics','objects'],['Logística reversa','returns'],['Checkout de pedidos','logistics']],
+  vendas:[['Gestão'],['Pedidos','orders'],['Notas fiscais de saída','fiscal'],['NFC-e'],['Frente de caixa','pos'],['Importar pedidos manualmente','channels'],['Propostas comerciais','proposals'],['Logística'],['Objetos de postagem','logistics','objects'],['Logística reversa','returns'],['Checkout de pedidos','logistics']],
   estoque:[['Compras'],['Pedidos de compra','purchases'],['Notas fiscais de entrada','inbound'],['Fornecedores','contacts','supplier'],['Estoque'],['Lançamentos de estoque','stock'],['Conferência de estoque','inventory'],['Ordens de produção','production'],['Depósitos','deposits'],['Multiempresa','companies']],
   financeiro:[['Gestão financeira'],['Contas a pagar','accounts','payable'],['Contas a receber','accounts','receivable'],['Contas financeiras','accounts','bank-form'],['Conciliação de extrato','accounts','reconcile-form'],['Comissões','commissions'],['Controle de caixa','cash_register'],['Tributos e contabilidade'],['GNRE e DARE-SP','guides']],
 };
@@ -165,6 +165,8 @@ document.addEventListener('click',e=>{
     if(target==='accounts'&&['payable','receivable'].includes(context)){financeLedgerKind=context;financeSelection.clear();}
     if(target==='contacts'){contactRole=context==='supplier'?'supplier':'';contactOffset=0;}
     if(target==='logistics')logisticsView=context==='objects'?'objects':'own';
+    // M-693 (10/12/2026): Vendas › Gestão › "Pedidos" (era "Pedidos de venda") abre sempre na subaba Pedidos.
+    if(target==='orders'&&typeof pvSubabaDoMenu==='function')pvSubabaDoMenu();
     page=target;render();if(context.endsWith('-form'))document.querySelector(`[data-open-form="${context}"]`)?.click();
     if(context==='depot-form'){const form=document.getElementById(context);form?.closest('.panel').classList.add('form-open');form?.scrollIntoView({behavior:'smooth'});}
   }else if(!e.target.closest('.top-menu-popover'))closeTopMenus();
