@@ -639,6 +639,10 @@ _CLEANUP_TABLES = (
     "valuation_estoque_bling_diario",
     "pricing_products",
     "pricing_accounts",
+    # 0607 (M-727): as contas do Financeiro apontam para o centro de custo e para o cadastro
+    # Financeiro (RESTRICT): saem antes dos dois; o cadastro (0606, M-726) logo depois.
+    "financeiro_contas",
+    "financeiro_agentes",
     # 0514 (M-76): o centro de custo aponta para a raiz (RESTRICT): sai antes dos segmentos.
     "centros_custo",
     "segments",

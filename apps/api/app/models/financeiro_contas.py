@@ -1,4 +1,5 @@
-"""Financeiro: os cadastros de Fornecedor e Cliente (M-726, Prévia 137, 10/12/2026).
+"""Financeiro: os cadastros de Fornecedor e Cliente (M-726) e as Contas (M-727), Prévia 137,
+10/12/2026.
 
 Cadastros › Financeiro › Fornecedor e › Cliente. Os dois são iguais: uma tabela só
 (`financeiro_agentes`), separada pelo `papel`. É o "Agente" da Contas (Pagar/Receber) e da aba
@@ -10,11 +11,24 @@ Gerente da Contas.
 - `inscricao_estadual`: só PJ — números ou "isento".
 - `origem`: 'carga_m726' nos nomes criados pela carga inicial (scripts/financeiro_carga.py), para o
   --desfazer achar só o que ela criou; vazio no que a tela cria.
+
+M-727: Financeiro › Contas (abas Pagar e Receber) numa tabela só (`financeiro_contas`), separada
+pelo `tipo`. Cada linha é UMA conta; o Parcelamento e a Frequência lançam várias de uma vez (o mesmo
+`grupo_id`), cada uma com a sua posição:
+- `parcela_tipo` 'so_conta' (Parcela "—"), 'parcelamento' ("3/12") ou 'frequencia' ("Pagamento
+  mensal · dez.26", o texto sai do vencimento: services/financeiro_contas.rotulo_parcela);
+- `agente_id`: o Fornecedor (Pagar) ou o Cliente (Receber) do cadastro da M-726 — o papel certo é
+  conferido no servidor; RESTRICT: o cadastro usado não sai;
+- `centro_custo_id`: Cadastros › Centro de custo; RESTRICT (o centro em uso não sai);
+- `origem`: 'fatura' ou 'conta_a_receber' nas contas copiadas das telas antigas pela carga (o `id`
+  é o mesmo da linha de lá); vazio no que a tela cria.
 """
 
+from datetime import date
+from decimal import Decimal
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, Index, Text, text
+from sqlalchemy import CheckConstraint, Date, ForeignKey, Index, Integer, Numeric, Text, text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -52,4 +66,52 @@ class FinanceiroAgente(Base, TimestampMixin):
     email: Mapped[str | None] = mapped_column(Text)
     telefone: Mapped[str | None] = mapped_column(Text)
     contato: Mapped[str | None] = mapped_column(Text)
+    origem: Mapped[str | None] = mapped_column(Text)
+
+
+TIPOS_CONTA = ("pagar", "receber")
+PARCELA_TIPOS = ("so_conta", "parcelamento", "frequencia")
+FREQUENCIAS = ("semanal", "quinzenal", "mensal", "semestral", "anual")
+# O papel do cadastro de cada aba.
+PAPEL_DO_TIPO = {"pagar": "fornecedor", "receber": "cliente"}
+
+
+class FinanceiroConta(Base, TimestampMixin):
+    __tablename__ = "financeiro_contas"
+    __table_args__ = (
+        CheckConstraint("tipo IN ('pagar', 'receber')", name="tipo_valido"),
+        CheckConstraint(
+            "(parcela_tipo = 'so_conta' AND parcela_numero IS NULL AND parcela_total IS NULL"
+            " AND frequencia IS NULL)"
+            " OR (parcela_tipo = 'parcelamento' AND frequencia IS NULL"
+            " AND parcela_numero IS NOT NULL AND parcela_total IS NOT NULL"
+            " AND parcela_numero BETWEEN 1 AND parcela_total)"
+            " OR (parcela_tipo = 'frequencia' AND frequencia IS NOT NULL"
+            " AND frequencia IN ('semanal', 'quinzenal', 'mensal', 'semestral', 'anual')"
+            " AND parcela_numero IS NOT NULL AND parcela_total IS NOT NULL"
+            " AND parcela_numero BETWEEN 1 AND parcela_total)",
+            name="parcela_coerente",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    tipo: Mapped[str] = mapped_column(Text)
+    centro_custo_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("centros_custo.id", ondelete="RESTRICT"), index=True
+    )
+    agente_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("financeiro_agentes.id", ondelete="RESTRICT"), index=True
+    )
+    observacao: Mapped[str | None] = mapped_column(Text)
+    emissao: Mapped[date | None] = mapped_column(Date)
+    vencimento: Mapped[date] = mapped_column(Date, index=True)
+    valor: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    parcela_tipo: Mapped[str] = mapped_column(Text, default="so_conta", server_default="so_conta")
+    parcela_numero: Mapped[int | None] = mapped_column(Integer)
+    parcela_total: Mapped[int | None] = mapped_column(Integer)
+    frequencia: Mapped[str | None] = mapped_column(Text)
+    grupo_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), index=True)
+    created_by: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
     origem: Mapped[str | None] = mapped_column(Text)

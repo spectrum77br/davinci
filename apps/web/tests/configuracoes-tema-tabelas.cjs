@@ -16,7 +16,7 @@ const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
 const ler = (rel) => fs.readFileSync(path.resolve(__dirname, '../pages', rel), 'utf8')
 
 // Compila de verdade (parse + script + template), sem erro.
-for (const rel of ['tarefas.vue', '../components/ContasAPagarTabela.vue', 'configuracoes.vue']) {
+for (const rel of ['tarefas.vue', '../components/ContasTabela.vue', 'financeiro/contas.vue', 'configuracoes.vue']) {
   const filename = path.resolve(__dirname, '../pages', rel)
   const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filename })
   assert.deepEqual(errors, [], rel)
@@ -41,7 +41,8 @@ const linhasDoCorpo = (t) => (t.split('<tbody>')[1] || '').match(/<tr\b[\s\S]*?>
 
 const TELAS = {
   'tarefas.vue': '<table class="tabela-padrao w-full text-sm min-w-[900px]">',
-  '../components/ContasAPagarTabela.vue': '<table class="tabela-padrao w-full text-sm min-w-[700px] border-collapse">',
+  // M-727: Financeiro › Contas (Pagar e Receber, a mesma tabela).
+  '../components/ContasTabela.vue': '<table class="tabela-padrao w-full text-sm min-w-[700px] border-collapse"',
 }
 
 for (const [rel, marca] of Object.entries(TELAS)) {
@@ -55,10 +56,10 @@ for (const [rel, marca] of Object.entries(TELAS)) {
   assert.match(t, /<thead>/, `${rel}: <thead> sem classe`)
   for (const th of t.match(/<th\b[^>]*>[^<]*/g)) {
     // M-559: em Tarefas a 1ª coluna virou a caixinha de seleção; o Responsável segue à esquerda com
-    // o próprio text-left. M-575: em Faturas, o mesmo com o Serviço.
+    // o próprio text-left. M-575/M-727: na Contas, o mesmo com o Fornecedor/Cliente e a Observação.
     const longo = /^<th class="px-3 py-2 whitespace-nowrap text-left">(Tarefa|Observação|Detalhes)$/.test(th) ||
       (rel === 'tarefas.vue' && th === '<th class="px-3 py-2 whitespace-nowrap text-left">Responsável') ||
-      (rel === '../components/ContasAPagarTabela.vue' && th.includes(":class=\"{ 'text-left': coluna.esquerda }\""))
+      (rel === '../components/ContasTabela.vue' && th.includes(":class=\"{ 'text-left': coluna.esquerda }\""))
     assert.doesNotMatch(longo ? th.replace('text-left', '') : th, /text-(left|right|center)|bg-|uppercase|tracking-|font-(medium|semibold|bold)|text-muted-foreground|text-xs/, `${rel}: ${th}`)
   }
   // O cabeçalho não quebra linha, como hoje: a classe comum põe white-space: normal direto no th
@@ -89,20 +90,22 @@ for (const [rel, marca] of Object.entries(TELAS)) {
   assert.match(src, /border-emerald-500\/60 bg-emerald-500\/15 text-emerald-700/, 'Concluída verde fica')
 }
 
-// Faturas: Serviço sem negrito, Valor sem mono e no centro; selos de Status ficam.
+// Contas (M-727): Fornecedor/Cliente e Observação à esquerda (as quebras da Observação ficam);
+// Valor sem mono e no centro; o Status (dias) saiu.
 {
-  const src = ler('../components/ContasAPagarTabela.vue')
+  const src = ler('../components/ContasTabela.vue')
+  const lib = ler('../lib/financeiroContas.ts')
   assert.match(src, /aria-label="Seleção" data-coluna="selecao"><\/th>/)
-  assert.match(src, /chave: 'servico', rotulo: 'Serviço', esquerda: true/)
-  assert.match(src, /chave: 'detalhes', rotulo: 'Detalhes', esquerda: true/)
-  assert.match(src, /chave: 'valor', rotulo: 'Valor', texto: .*fmtValor\(f\.valor\)/)
-  assert.match(src, /v-for="coluna in layout.visiveis"/)
-  assert.match(src, /v-for="\(detalhe, i\) in splitDetalhes\(f.detalhes\)"/)
-  assert.match(src, /cls: 'border-red-500 text-red-500'/)
+  assert.match(lib, /\{ chave: 'agente', rotulo: ABAS\[tipo\]\.agente, esquerda: true \}/)
+  assert.match(lib, /\{ chave: 'observacao', rotulo: 'Observação', esquerda: true \}/)
+  assert.match(lib, /\{ chave: 'valor', rotulo: 'Valor' \}/)
+  assert.match(src, /v-for="coluna in colunasVisiveis"/)
+  assert.match(src, /<span v-if="coluna\.chave === 'observacao'" class="whitespace-pre-line">/)
+  assert.doesNotMatch(src + lib, /statusOf|chave: 'status'|rotulo: 'Status'/, 'sem a coluna Status (dias)')
 }
 
 // Título da tela 22px/600, −0,55px (Configurações já vem do PageHeader).
-assert.match(ler('../components/ContasAPagarTabela.vue'), /<h1 class="text-\[22px\] font-semibold tracking-\[-0\.55px\]">Contas a pagar<\/h1>/)
+assert.match(ler('financeiro/contas.vue'), /<h1 class="text-\[22px\] font-semibold tracking-\[-0\.55px\]">Contas<\/h1>/)
 // 09/12/2026: Tarefas é a 3ª aba de Cadastros › Usuários; o título fica só para quem não é
 // administrador (que não tem o topo de Cadastros).
 assert.match(ler('tarefas.vue'), /<h1 v-if="!isAdmin" class="text-\[22px\] font-semibold tracking-\[-0\.55px\]">Tarefas<\/h1>/)
@@ -130,6 +133,7 @@ assert.deepEqual(ler('tarefas.vue').match(/<RouteTabs\b[^>]*>/g), ['<RouteTabs :
 assert.match(ler('tarefas.vue'), /<CadastrosTopo v-if="isAdmin"><RouteTabs :tabs="TABS_USUARIOS" sub \/><\/CadastrosTopo>/)
 // As telas de antes não existem mais (os endereços redirecionam: tests/cadastro-usuarios-grupos.cjs).
 for (const rel of ['users/index.vue', 'permissoes.vue']) assert.equal(fs.existsSync(path.resolve(__dirname, '../pages', rel)), false, rel)
-assert.doesNotMatch(ler('../components/ContasAPagarTabela.vue'), /RouteTabs|TABS_CONFIGURACOES/)
+assert.doesNotMatch(ler('../components/ContasTabela.vue'), /RouteTabs|TABS_CONFIGURACOES/)
+assert.deepEqual(ler('financeiro/contas.vue').match(/<RouteTabs\b[^>]*>/g), ['<RouteTabs :tabs="TABS_CONTAS" />'], 'M-727: Pagar | Receber')
 
 console.log('configuracoes-tema-tabelas: ok')

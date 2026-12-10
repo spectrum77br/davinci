@@ -1,0 +1,252 @@
+"""M-727: Financeiro › Contas — abas Pagar e Receber (Prévia 137, 10/12/2026).
+
+Uma tabela só (`financeiro_contas`), separada pelo tipo da rota (`pagar` | `receber`). Substitui
+as telas Contas a pagar (/api/faturas) e Contas a receber (/api/financeiro/contas-a-receber): as
+linhas de lá são copiadas pelo roteiro scripts/financeiro_carga.py, com o OK do Eduardo.
+
+- GET    /api/financeiro/contas/vencendo-count  → a bolinha do menu Contas (só a Pagar);
+- GET    /api/financeiro/contas/{tipo}           → as contas, mais perto do vencimento primeiro;
+- POST   /api/financeiro/contas/{tipo}/previa    → a lista que o Incluir vai lançar (não grava);
+- POST   /api/financeiro/contas/{tipo}           → lança (uma ou várias, numa transação só);
+- PATCH  /api/financeiro/contas/{tipo}/{id}      → edita UMA conta;
+- DELETE /api/financeiro/contas/{tipo}/{id}      → exclui uma;
+- POST   /api/financeiro/contas/{tipo}/excluir-varios → a lixeira (a peça da M-550).
+
+Quem vê e mexe: só administrador, como as duas telas de hoje (o menu é só de administrador).
+"""
+
+from datetime import date, timedelta
+from typing import Annotated
+from uuid import UUID, uuid4
+
+import structlog
+from fastapi import APIRouter, Depends, status
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_session
+from app.deps.auth import require_admin
+from app.models import User
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.schemas.financeiro_contas import ContaIn, ContaOut, ContaPatch, PreviaItem, TipoConta
+from app.security.senha_extra import require_valuation_unlock
+from app.services import financeiro_contas as regras
+from app.services.excluir_varios import LoteIn, responder_lote
+
+logger = structlog.get_logger()
+router = APIRouter(prefix="/api/financeiro/contas", tags=["financeiro"])
+Sessao = Annotated[AsyncSession, Depends(get_session)]
+Admin = Annotated[User, Depends(require_admin)]
+# A senha extra das contas (valuation_locked, 15 minutos), como nas duas telas de hoje.
+Liberado = Annotated[None, Depends(require_valuation_unlock)]
+
+MSG_NAO_ENCONTRADA = "Conta não encontrada."
+
+
+def _nao_encontrada():
+    return regras.recusa("conta_nao_encontrada", MSG_NAO_ENCONTRADA, 404)
+
+
+async def _saida(session: AsyncSession, contas: list[FinanceiroConta]) -> list[ContaOut]:
+    centros, agentes = await regras.nomes_dos_cadastros(session, contas)
+    return [
+        ContaOut(
+            id=c.id,
+            tipo=c.tipo,  # type: ignore[arg-type]
+            centro_custo_id=c.centro_custo_id,
+            centro_custo=centros.get(c.centro_custo_id) if c.centro_custo_id else None,
+            agente_id=c.agente_id,
+            agente=agentes.get(c.agente_id) if c.agente_id else None,
+            observacao=c.observacao,
+            emissao=c.emissao,
+            vencimento=c.vencimento,
+            valor=c.valor,
+            parcela=regras.rotulo_da_conta(c),
+            parcela_tipo=c.parcela_tipo,
+            parcela_numero=c.parcela_numero,
+            parcela_total=c.parcela_total,
+            frequencia=c.frequencia,
+            grupo_id=c.grupo_id,
+            origem=c.origem,
+            created_at=c.created_at,
+            updated_at=c.updated_at,
+        )
+        for c in contas
+    ]
+
+
+@router.get("/vencendo-count")
+async def vencendo_count(session: Sessao, _admin: Admin) -> dict[str, int]:
+    """Contas a PAGAR vencidas ou vencendo (vencimento até amanhã): a bolinha do item Contas do
+    menu (antes, do item Contas a pagar). Continua contando a vencida até ela sair ou mudar de
+    data, como antes."""
+    limite = date.today() + timedelta(days=1)
+    n = (
+        await session.execute(
+            select(func.count())
+            .select_from(FinanceiroConta)
+            .where(FinanceiroConta.tipo == "pagar", FinanceiroConta.vencimento <= limite)
+        )
+    ).scalar_one()
+    return {"count": int(n or 0)}
+
+
+@router.get("/{tipo}", response_model=list[ContaOut])
+async def listar(tipo: TipoConta, session: Sessao, _admin: Admin, _l: Liberado) -> list[ContaOut]:
+    q = (
+        select(FinanceiroConta)
+        .outerjoin(FinanceiroAgente, FinanceiroAgente.id == FinanceiroConta.agente_id)
+        .where(FinanceiroConta.tipo == tipo)
+        .order_by(
+            FinanceiroConta.vencimento,
+            func.lower(FinanceiroAgente.nome),
+            FinanceiroConta.parcela_numero,
+            FinanceiroConta.id,
+        )
+    )
+    return await _saida(session, list((await session.scalars(q)).all()))
+
+
+async def _conferir(session: AsyncSession, tipo: str, body: ContaIn) -> list[regras.Lancamento]:
+    await regras.conferir_agente(session, tipo, body.agente_id)
+    await regras.conferir_centro(session, body.centro_custo_id)
+    regras.conferir_valor(tipo, body.valor)
+    return regras.lancamentos(body.vencimento, body.valor, body.repeticao)
+
+
+@router.post("/{tipo}/previa", response_model=list[PreviaItem])
+async def previa(
+    tipo: TipoConta, body: ContaIn, session: Sessao, _admin: Admin, _l: Liberado
+) -> list[PreviaItem]:
+    """A lista que a janela mostra antes de lançar (Parcela, Vencimento, Valor). Não grava."""
+    return [
+        PreviaItem(parcela=x.rotulo(tipo), vencimento=x.vencimento, valor=x.valor)
+        for x in await _conferir(session, tipo, body)
+    ]
+
+
+@router.post("/{tipo}", response_model=list[ContaOut], status_code=status.HTTP_201_CREATED)
+async def incluir(
+    tipo: TipoConta, body: ContaIn, session: Sessao, admin: Admin, _l: Liberado
+) -> list[ContaOut]:
+    lista = await _conferir(session, tipo, body)
+    grupo = uuid4() if len(lista) > 1 else None
+    contas = [
+        FinanceiroConta(
+            tipo=tipo,
+            centro_custo_id=body.centro_custo_id,
+            agente_id=body.agente_id,
+            observacao=body.observacao,
+            emissao=body.emissao,
+            vencimento=x.vencimento,
+            valor=x.valor,
+            parcela_tipo=x.parcela_tipo,
+            parcela_numero=x.numero,
+            parcela_total=x.total,
+            frequencia=x.frequencia,
+            grupo_id=grupo,
+            created_by=admin.id,
+        )
+        for x in lista
+    ]
+    session.add_all(contas)
+    await session.flush()
+    for c in contas:
+        await session.refresh(c)
+    saida = await _saida(session, contas)
+    await session.commit()
+    logger.info("financeiro_contas_incluidas", tipo=tipo, n=len(contas), grupo=str(grupo))
+    return saida
+
+
+async def _buscar(session: AsyncSession, tipo: str, id_: UUID) -> FinanceiroConta:
+    conta = await session.get(FinanceiroConta, id_, with_for_update=True)
+    if conta is None or conta.tipo != tipo:
+        raise _nao_encontrada()
+    return conta
+
+
+@router.patch("/{tipo}/{id_}", response_model=ContaOut)
+async def editar(
+    tipo: TipoConta, id_: UUID, body: ContaPatch, session: Sessao, _admin: Admin, _l: Liberado
+) -> ContaOut:
+    conta = await _buscar(session, tipo, id_)
+    mudou = body.model_dump(exclude_unset=True)
+    if "agente_id" in mudou:
+        await regras.conferir_agente(session, tipo, mudou["agente_id"])
+    if "centro_custo_id" in mudou:
+        await regras.conferir_centro(session, mudou["centro_custo_id"])
+    if "valor" in mudou:
+        regras.conferir_valor(tipo, mudou["valor"])
+    for campo, valor in mudou.items():
+        if getattr(conta, campo) != valor:
+            setattr(conta, campo, valor)
+    await session.flush()
+    await session.refresh(conta)
+    (saida,) = await _saida(session, [conta])
+    await session.commit()
+    return saida
+
+
+async def _remover(session: AsyncSession, conta: FinanceiroConta) -> None:
+    """Apaga a conta de vez (não há lixeira para voltar). O Histórico registra pelo gatilho."""
+    id_ = conta.id
+    await session.delete(conta)
+    await session.commit()
+    logger.info("financeiro_conta_excluida", id=str(id_))
+
+
+@router.delete("/{tipo}/{id_}", status_code=status.HTTP_204_NO_CONTENT)
+async def excluir(tipo: TipoConta, id_: UUID, session: Sessao, _admin: Admin, _l: Liberado) -> None:
+    await _remover(session, await _buscar(session, tipo, id_))
+
+
+async def _nomes(session: AsyncSession, tipo: str, ids: list[str]) -> dict[str, str]:
+    uids: dict[UUID, str] = {}
+    for id_ in ids:
+        try:
+            uids[UUID(str(id_))] = id_
+        except ValueError:
+            continue
+    if not uids:
+        return {}
+    contas = list(
+        (
+            await session.scalars(
+                select(FinanceiroConta).where(
+                    FinanceiroConta.id.in_(list(uids)), FinanceiroConta.tipo == tipo
+                )
+            )
+        ).all()
+    )
+    _centros, agentes = await regras.nomes_dos_cadastros(session, contas)
+    return {
+        uids[c.id]: regras.nome_da_conta(
+            agentes.get(c.agente_id) if c.agente_id else None,
+            regras.rotulo_da_conta(c),
+            c.vencimento,
+        )
+        for c in contas
+    }
+
+
+@router.post("/{tipo}/excluir-varios")
+async def excluir_varios(
+    tipo: TipoConta, body: LoteIn, session: Sessao, _admin: Admin, _l: Liberado
+) -> dict:
+    """Excluir as contas marcadas (até 1.000), cada uma pela exclusão de uma só. A janela mostra
+    o que já está na tela (sem detalhe por conta): o "só conferir" não apaga nada."""
+
+    async def fazer_um(id_: str) -> None:
+        try:
+            uid = UUID(str(id_))
+        except (ValueError, TypeError, AttributeError) as e:
+            raise _nao_encontrada() from e
+        await _remover(session, await _buscar(session, tipo, uid))
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        sessao=session,
+        nomes=lambda ids: _nomes(session, tipo, ids),
+    )

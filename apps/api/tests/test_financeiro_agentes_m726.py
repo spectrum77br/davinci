@@ -6,7 +6,7 @@ from uuid import uuid4
 from sqlalchemy import delete, select
 
 from app.models import ContaAReceber, Fatura, UserRole
-from app.models.financeiro_contas import FinanceiroAgente
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.services import financeiro_carga as carga
 
 FORN = "/api/financeiro/agentes/fornecedor"
@@ -194,7 +194,7 @@ def test_plano_com_os_servicos_de_hoje():
 
 async def test_carga_grava_uma_vez_e_desfaz(db, make_user):
     # O banco de teste não se limpa entre os testes: começa sem faturas, contas e cadastros.
-    for modelo in (FinanceiroAgente, ContaAReceber, Fatura):
+    for modelo in (FinanceiroConta, FinanceiroAgente, ContaAReceber, Fatura):
         await db.execute(delete(modelo))
     for s in ("canva", "company hero - endereço fiscal", "company hero - endereço fiscal"):
         db.add(Fatura(servico=s, data_vencimento=date(2027, 1, 1)))
@@ -206,7 +206,7 @@ async def test_carga_grava_uma_vez_e_desfaz(db, make_user):
     db.add(FinanceiroAgente(papel="fornecedor", nome="Canva"))
     await db.commit()
 
-    plano = await carga.ler_plano_agentes(db)
+    plano, _ = await carga.planejar(db)
     assert [(n.nome, n.ja_existe) for n in plano.nomes] == [
         ("Cliente A", False),
         ("canva", True),
@@ -214,7 +214,7 @@ async def test_carga_grava_uma_vez_e_desfaz(db, make_user):
     ]
     assert await carga.gravar_agentes(db, plano) == 2
     await db.commit()
-    assert await carga.gravar_agentes(db, await carga.ler_plano_agentes(db)) == 0, "rodar de novo"
+    assert await carga.gravar_agentes(db, (await carga.planejar(db))[0]) == 0, "rodar de novo"
     linhas = (
         await db.execute(
             select(FinanceiroAgente.papel, FinanceiroAgente.nome, FinanceiroAgente.origem).order_by(
@@ -237,7 +237,8 @@ async def test_carga_grava_uma_vez_e_desfaz(db, make_user):
     plano_d = await carga.planejar_desfazer(db)
     assert plano_d.sair == [("cliente", "Cliente A")]
     assert plano_d.ficam == [("fornecedor", "company hero", "editado pela equipe")]
-    assert await carga.desfazer_agentes(db, plano_d) == 1
+    # M-727: o desfazer apaga primeiro as contas copiadas (nenhuma aqui) e devolve as duas contas.
+    assert await carga.desfazer(db, plano_d) == (0, 1)
     await db.commit()
     nomes = sorted((await db.scalars(select(FinanceiroAgente.nome))).all())
     assert nomes == ["Canva", "company hero"], "o de antes e o editado ficam"

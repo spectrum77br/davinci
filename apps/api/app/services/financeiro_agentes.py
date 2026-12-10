@@ -108,9 +108,11 @@ async def conferir_repetidos(
 
 
 async def usos(session: AsyncSession, agente_id: UUID) -> int:
-    """Em quantos lugares o cadastro é usado (a lixeira só tira o que não tem uso). Na M-726 ainda
-    não há quem use; a Contas (M-727) entra aqui."""
-    return 0
+    """Em quantas contas (Financeiro › Contas, M-727) o cadastro é o Fornecedor ou o Cliente. A
+    lixeira só tira o que não tem uso (e a chave do banco, RESTRICT, também não deixa)."""
+    from app.services.financeiro_contas import contas_do_agente
+
+    return await contas_do_agente(session, agente_id)
 
 
 def texto_dos_usos(n: int) -> str:

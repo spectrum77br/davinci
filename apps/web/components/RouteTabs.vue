@@ -25,6 +25,8 @@ const route = useRoute()
 // As mesmas contagens da bolinha do menu lateral (AppSidebar busca a cada 15 s).
 const pendentes = {
   tarefas: useState<number>('davinci.pendentes.tarefas', () => 0),
+  // M-727: as contas a pagar vencidas ou vencendo (a bolinha do item Contas).
+  contas: useState<number>('davinci.pendentes.contas', () => 0),
 }
 
 const visible = computed(() => allowedTabs(props.tabs, auth.user as any))

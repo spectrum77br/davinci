@@ -129,14 +129,14 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
 }
 
 // ═══════════════════════════════════════════════ menu lateral (AppSidebar de verdade)
-function montarMenu(user, { rota = '/', tarefas = 0, faturas = 0, abasCadastros = nav.TABS_CADASTROS } = {}) {
+function montarMenu(user, { rota = '/', tarefas = 0, contas = 0, abasCadastros = nav.TABS_CADASTROS } = {}) {
   const { descriptor } = parse(ler('../components/AppSidebar.vue'))
   let src = descriptor.scriptSetup.content
   const icones = src.match(/import\s*\{([^}]*)\}\s*from\s*'lucide-vue-next'/)[1].split(',').map((s) => s.trim()).filter(Boolean)
   assert.match(src, /import \{ allowedTabs, destinoDoGrupo, tabRoutes, TABS_CADASTROS, TABS_CONFIGURACOES, TABS_NF \} from '~\/lib\/navGroups'/)
   src = src.replace(/^import[\s\S]*?from\s+'[^']+'\s*$/gm, '').replace(/import\.meta\.client/g, 'false')
   // O watch do usuário zera as contagens ao montar; elas chegam depois (o poll).
-  const estado = { 'davinci.pendentes.tarefas': Vue.ref(0), 'davinci.pendentes.faturas': Vue.ref(0) }
+  const estado = { 'davinci.pendentes.tarefas': Vue.ref(0), 'davinci.pendentes.contas': Vue.ref(0) }
   const params = {
     computed: Vue.computed, ref: Vue.ref, watch: Vue.watch, nextTick: Vue.nextTick, onMounted: () => {}, onScopeDispose: () => {},
     ...nav, TABS_CADASTROS: abasCadastros, useState: (k, ini) => estado[k] ?? Vue.ref(ini()),
@@ -149,7 +149,7 @@ function montarMenu(user, { rota = '/', tarefas = 0, faturas = 0, abasCadastros 
   const m = new Function(...nomes, transpile(src, ts.ModuleKind.ESNext) + '\nreturn { visibleSections, isActive, pontoDe }')(
     ...nomes.map((n) => params[n]))
   estado['davinci.pendentes.tarefas'].value = tarefas
-  estado['davinci.pendentes.faturas'].value = faturas
+  estado['davinci.pendentes.contas'].value = contas
   return m
 }
 const secao = (m, label) => m.visibleSections.value.find((s) => s.label === label)
@@ -200,11 +200,11 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.deepEqual(ativo(ADMIN, '/envios-threema'), ['Cadastros'], 'Threema marca o item Cadastros do menu')
   assert.deepEqual(ativo(ADMIN, '/bancos'), ['Cadastros'], 'Banco também')
   assert.deepEqual(ativo(ADMIN, '/sincronizacoes'), ['Cadastros'])
-  for (const [caminho, nome] of [['/financeiro/contas-a-pagar', 'Contas a pagar'], ['/financeiro/contas-a-receber', 'Contas a receber']]) {
-    assert.deepEqual(ativo(ADMIN, caminho), [nome])
-    assert.ok(itens(adm, 'Financeiro').includes(nome))
-    assert.ok(!itens(montarMenu(GESTOR), 'Financeiro').includes(nome))
-  }
+  // M-727: um item só, "Contas", no lugar de Contas a pagar e Contas a receber; marcado nas duas abas.
+  for (const caminho of ['/financeiro/contas/pagar', '/financeiro/contas/receber']) assert.deepEqual(ativo(ADMIN, caminho), ['Contas'], caminho)
+  assert.ok(itens(adm, 'Financeiro').includes('Contas'))
+  assert.ok(!itens(adm, 'Financeiro').some((i) => /^Contas a /.test(i)), 'Contas a pagar e Contas a receber saíram')
+  assert.ok(!itens(montarMenu(GESTOR), 'Financeiro').includes('Contas'), 'só administrador')
   assert.deepEqual(ativo(ADMIN, '/usuarios'), ['Cadastros'], 'Usuários marca o item Cadastros')
   assert.deepEqual(ativo(ADMIN, '/usuarios-grupos'), ['Cadastros'])
   assert.deepEqual(ativo(ADMIN, '/tarefas'), ['Cadastros'], 'Tarefas (09/12/2026) marca o item Cadastros do administrador')
@@ -236,12 +236,14 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.doesNotMatch(ler('../components/AppSidebar.vue'), /\b(LayoutDashboard|Rocket)\b/, 'os ícones sem uso saíram do import')
 
   // Cada aviso acompanha o item correspondente.
-  const comPend = montarMenu(ADMIN, { tarefas: 2, faturas: 1 })
+  const comPend = montarMenu(ADMIN, { tarefas: 2, contas: 1 })
   assert.equal(comPend.pontoDe(secao(comPend, 'Admin').items[0]), null)
   assert.equal(comPend.pontoDe(secao(comPend, 'Cadastros').items[0]), '2 tarefas pendentes')
-  const so1 = montarMenu(ADMIN, { faturas: 1 })
-  assert.equal(so1.pontoDe(secao(so1, 'Financeiro').items.find(i => i.label === 'Contas a pagar')), '1 fatura vencendo')
-  const gesPend = montarMenu(GESTOR, { tarefas: 1, faturas: 3 })
+  const so1 = montarMenu(ADMIN, { contas: 1 })
+  assert.equal(so1.pontoDe(secao(so1, 'Financeiro').items.find(i => i.label === 'Contas')), '1 conta vencendo', 'M-727: a bolinha passa para o Contas')
+  const so3 = montarMenu(ADMIN, { contas: 3 })
+  assert.equal(so3.pontoDe(secao(so3, 'Financeiro').items.find(i => i.label === 'Contas')), '3 contas vencendo')
+  const gesPend = montarMenu(GESTOR, { tarefas: 1, contas: 3 })
   assert.equal(gesPend.pontoDe(secao(gesPend, 'Admin').items[0]), null, 'Configurações dele não tem Tarefas nem Faturas')
   assert.equal(gesPend.pontoDe(secao(gesPend, 'Admin').items[1]), '1 tarefa pendente')
 }
@@ -325,9 +327,12 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.match(regras, /'\/cadastros\/usuarios-grupos': \{ redirect: '\/usuarios-grupos' \},/)
   assert.match(pagina('users/[id].vue'), /navigateTo\(\s*\{ path: '\/usuarios', query: \{ editar: String\(to\.params\.id\) \} \},\s*\{ replace: true \},\s*\)/)
   // Permissões das páginas: as mesmas de antes.
-  assert.match(pagina('faturas.vue'), /\/financeiro\/contas-a-pagar/)
-  for (const p of ['financeiro/contas-a-pagar.vue', 'financeiro/contas-a-receber.vue']) {
-    assert.match(pagina(p), /middleware:\s*\['admin'\]/)
+  // M-727: /faturas e os dois endereços antigos levam à aba certa de Financeiro › Contas.
+  assert.match(pagina('faturas.vue'), /\/financeiro\/contas\/pagar/)
+  assert.match(pagina('financeiro/contas-a-pagar.vue'), /\/financeiro\/contas\/pagar/)
+  assert.match(pagina('financeiro/contas-a-receber.vue'), /\/financeiro\/contas\/receber/)
+  for (const p of ['financeiro/contas-a-pagar.vue', 'financeiro/contas-a-receber.vue', 'financeiro/contas.vue']) {
+    assert.match(pagina(p), /middleware:\s*\[\s*'admin',/, `${p}: só administrador (antes do redirecionamento)`)
     assert.doesNotMatch(pagina(p), /TABS_CONFIGURACOES/)
   }
   for (const p of ['envios-threema.vue', 'bancos.vue']) assert.match(pagina(p), /definePageMeta\(\{ middleware: \['admin'\] \}\)/, p)
@@ -358,8 +363,8 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
     ['/usuarios', 'Cadastros › Usuários'], ['/usuarios-grupos', 'Cadastros › Usuários grupos'],
     ['/cadastros/usuarios', 'Cadastros › Usuários'], ['/cadastros/usuarios-grupos', 'Cadastros › Usuários grupos'],
     ['/api/acesso/grupos', 'Cadastros › Usuários grupos'],
-    ['/faturas', 'Financeiro › Contas a pagar'], ['/configuracoes', 'Configurações'], ['/api/historico', 'Integrações › Histórico'],
-    ['/api/users', 'Cadastros › Usuários'], ['/api/faturas', 'Financeiro › Contas a pagar'], ['/api/settings', 'Configurações'],
+    ['/faturas', 'Financeiro › Contas › Pagar'], ['/configuracoes', 'Configurações'], ['/api/historico', 'Integrações › Histórico'],
+    ['/api/users', 'Cadastros › Usuários'], ['/api/financeiro/contas/pagar', 'Financeiro › Contas › Pagar'], ['/api/settings', 'Configurações'],
     ['/envios-threema', 'Cadastros › Threema'], ['/api/threema', 'Cadastros › Threema'],
   ]) assert.ok(nomes.includes(`    "${rota}": "${nome}",`), `nomes.py: ${rota} → ${nome}`)
   assert.doesNotMatch(nomes, /"Sistema › Histórico"|"Admin › (Usuários|Permissões|Faturas|Configurações)"/)

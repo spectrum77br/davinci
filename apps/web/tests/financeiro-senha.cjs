@@ -52,16 +52,16 @@ test('a senha do Valuation protege as duas tabelas por pessoa e prazo', async (t
 
   const pagar = abrir()
   assert.equal(pagar.el.textContent, 'senha')
-  await assert.rejects(pagar.trava.api('/api/faturas'))
+  await assert.rejects(pagar.trava.api('/api/financeiro/contas/pagar'))
   pagar.trava.senha.value = 'errada'
   assert.equal(await pagar.trava.desbloquear(), false)
   assert.equal(pagar.trava.token.value, null)
   await digitar(pagar.trava)
-  assert.equal(await pagar.trava.api('/api/faturas'), 'dados fictícios')
+  assert.equal(await pagar.trava.api('/api/financeiro/contas/pagar'), 'dados fictícios')
   pagar.fechar()
 
   const receber = abrir()
-  assert.equal(await receber.trava.api('/api/financeiro/contas-a-receber'), 'dados fictícios')
+  assert.equal(await receber.trava.api('/api/financeiro/contas/receber'), 'dados fictícios')
   assert.equal(quantosDesbloqueios, 2)
   t.mock.timers.tick(15 * 60 * 1000)
   await Vue.nextTick()
@@ -69,7 +69,7 @@ test('a senha do Valuation protege as duas tabelas por pessoa e prazo', async (t
   await digitar(receber.trava)
   let responder
   proximaResposta = () => new Promise(resolve => { responder = resolve })
-  const pendente = receber.trava.api('/api/financeiro/contas-a-receber')
+  const pendente = receber.trava.api('/api/financeiro/contas/receber')
   auth.user.id = 'pessoa-b'
   responder('lançamentos de outra pessoa')
   await assert.rejects(pendente)
@@ -77,7 +77,7 @@ test('a senha do Valuation protege as duas tabelas por pessoa e prazo', async (t
   assert.equal(receber.el.textContent, 'senha')
   await digitar(receber.trava)
   proximaResposta = () => { throw { response: { status: 401 } } }
-  await assert.rejects(receber.trava.api('/api/financeiro/contas-a-receber'))
+  await assert.rejects(receber.trava.api('/api/financeiro/contas/receber'))
   assert.equal(receber.trava.token.value, null)
   receber.fechar()
 })

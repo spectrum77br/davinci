@@ -235,7 +235,10 @@ async def excluir(
     admin: Annotated[User, Depends(require_admin)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> Response:
-    centro = await svc.obter(session, centro_id)
+    # Travado (FOR UPDATE) antes de contar os usos: quem lança uma conta com este centro ao mesmo
+    # tempo (Financeiro › Contas trava o centro com FOR KEY SHARE) termina antes, e o uso dela
+    # entra na conta → 409 "em uso", nunca o erro 500 da chave.
+    centro = await svc.travar(session, centro_id)
     u, code, mensagem = await svc.bloqueio_exclusao(session, centro, admin)
     if code is not None:
         raise HTTPException(

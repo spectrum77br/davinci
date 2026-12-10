@@ -37,7 +37,9 @@ CHAVES_INTERNAS = ("_m19_user_id",)
 # gravado pela versão antiga com o nome do serviço e o plano.
 PREFIXO_VENCIMENTO = "fatura_venc:"
 TITULO_VENCIMENTO = "Vencimento de conta a pagar"
-MENSAGEM_VENCIMENTO = "Consulte o vencimento em Financeiro › Contas a pagar."
+# M-727: a Contas a pagar virou a aba Pagar de Financeiro › Contas (vale também para os alertas
+# já gravados: o texto é trocado na leitura).
+MENSAGEM_VENCIMENTO = "Consulte o vencimento em Financeiro › Contas › Pagar."
 
 
 def e_admin(user: User) -> bool:

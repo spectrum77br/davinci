@@ -43,8 +43,13 @@ PAGINAS: dict[str, str] = {
     # /notas-fiscais redireciona para /logistica?tab=notas).
     "/notas-fiscais": "Logística › Notas fiscais",
     "/chamados": "Chamados",
-    "/financeiro/contas-a-pagar": "Financeiro › Contas a pagar",
-    "/financeiro/contas-a-receber": "Financeiro › Contas a receber",
+    # M-727 (10/12/2026): Contas a pagar e Contas a receber viraram as abas Pagar e Receber de
+    # Financeiro › Contas; os endereços antigos levam à aba certa.
+    "/financeiro/contas": "Financeiro › Contas",
+    "/financeiro/contas/pagar": "Financeiro › Contas › Pagar",
+    "/financeiro/contas/receber": "Financeiro › Contas › Receber",
+    "/financeiro/contas-a-pagar": "Financeiro › Contas › Pagar",
+    "/financeiro/contas-a-receber": "Financeiro › Contas › Receber",
     "/financeiro/valuation": "Valuation",
     "/financeiro/consorcio": "Consórcio",
     "/financeiro/suprimentos": "Certificações",
@@ -137,7 +142,7 @@ PAGINAS: dict[str, str] = {
     "/permissoes": "Cadastros › Usuários grupos",
     "/tarefas": "Tarefas",
     "/configuracoes": "Configurações",
-    "/faturas": "Financeiro › Contas a pagar",
+    "/faturas": "Financeiro › Contas › Pagar",
     "/onboarding": "Primeiros passos",
 }
 
@@ -171,7 +176,11 @@ API: dict[str, str] = {
     "/api/notas-fiscais": "Logística › Notas fiscais",
     "/api/chamados": "Chamados",
     "/api/informar": "Informar (Threema)",
-    "/api/financeiro/contas-a-receber": "Financeiro › Contas a receber",
+    # M-727: /api/financeiro/contas/{pagar|receber} (antes /api/faturas e
+    # /api/financeiro/contas-a-receber, que saíram).
+    "/api/financeiro/contas": "Financeiro › Contas",
+    "/api/financeiro/contas/pagar": "Financeiro › Contas › Pagar",
+    "/api/financeiro/contas/receber": "Financeiro › Contas › Receber",
     "/api/financeiro/valuation": "Valuation",
     "/api/financeiro/consorcio": "Consórcio",
     "/api/financeiro/suprimentos": "Certificações",
@@ -232,7 +241,6 @@ API: dict[str, str] = {
     # Zap (Onda 4, 27/10/2026): a tela ficava em Atendimento › Lojas e modo; desde a M-731
     # (10/12/2026), em Cadastros › Atendimento › Zap (o nome de antes em TELAS_RENOMEADAS).
     "/api/atendimento/zap": "Cadastros › Atendimento › Zap",
-    "/api/faturas": "Financeiro › Contas a pagar",
     # M-726 (10/12/2026): Cadastros › Financeiro › Fornecedor e Cliente.
     "/api/financeiro/agentes/fornecedor": "Cadastros › Financeiro › Fornecedor",
     "/api/financeiro/agentes/cliente": "Cadastros › Financeiro › Cliente",
@@ -301,6 +309,9 @@ TELAS_RENOMEADAS: dict[str, str] = {
     "Cadastros › Venda categoria": "Cadastros › Venda › Categoria",
     # M-731 (10/12/2026): os números do WhatsApp foram para Cadastros › Atendimento › Zap.
     "Atendimento › Números do WhatsApp": "Cadastros › Atendimento › Zap",
+    # M-727 (10/12/2026): Contas a pagar e Contas a receber viraram abas de Financeiro › Contas.
+    "Financeiro › Contas a pagar": "Financeiro › Contas › Pagar",
+    "Financeiro › Contas a receber": "Financeiro › Contas › Receber",
 }
 
 
@@ -788,8 +799,11 @@ TABELAS: dict[str, str] = {
     "garantia_atendimento_anexos": "Anexo do atendimento da garantia",
     "garantia_log": "Log da garantia",
     "imobilizado_historico": "Histórico do imobilizado",
+    # Faturas e Contas a receber: as tabelas de antes da M-727 (ficam de reserva; a carga copia).
     "faturas": "Fatura",
     "financeiro_contas_a_receber": "Conta a receber",
+    # M-727: Financeiro › Contas (o tipo diz se é a pagar ou a receber).
+    "financeiro_contas": "Conta (Financeiro › Contas)",
     # M-726: Cadastros › Financeiro (o papel diz se é fornecedor ou cliente).
     "financeiro_agentes": "Fornecedor / Cliente (Cadastros › Financeiro)",
     "integrations": "Integração",

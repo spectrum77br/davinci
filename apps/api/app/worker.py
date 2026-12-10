@@ -23,7 +23,7 @@ from app.models import (
     BackgroundJob,
     BackgroundJobStatus,
     BackgroundJobType,
-    Fatura,
+    FinanceiroConta,
     Integration,
     IntegrationPlatform,
     Product,
@@ -5782,36 +5782,31 @@ async def low_stock_polling(ctx: dict) -> None:
 
 
 async def faturas_vencimento_scan(ctx: dict) -> None:
-    """Avisa 1 dia antes do vencimento de cada fatura (assinatura recorrente).
-    Também pega o próprio dia do vencimento como rede de segurança, caso o
-    aviso da véspera tenha sido perdido. Alerta só na tela.
+    """Avisa 1 dia antes do vencimento de cada conta a PAGAR (Financeiro › Contas › Pagar; até a
+    M-727, as faturas da Contas a pagar). Também pega o próprio dia do vencimento como rede de
+    segurança, caso o aviso da véspera tenha sido perdido. Alerta só na tela.
 
-    O dedupe_key inclui a `data_vencimento` (não a data de hoje): garante um
-    único aviso por ciclo. Ao renovar, o admin move a data → a chave muda e o
-    próximo aviso dispara no ciclo seguinte. Notifica todos os admins."""
+    O dedupe_key inclui o vencimento (não a data de hoje): garante um único aviso por conta e
+    vencimento; mudar a data gera o próximo aviso. As contas copiadas das faturas guardam o MESMO
+    id (scripts/financeiro_carga.py), então quem já foi avisado não é avisado de novo. Um alerta
+    ADM por conta, que todo administrador vê (M-19)."""
     today = datetime.now(UTC).date()
     tomorrow = today + timedelta(days=1)
     async with session_scope() as s:
-        faturas = (
-            (
-                await s.execute(
-                    select(Fatura).where(
-                        Fatura.data_vencimento >= today,
-                        Fatura.data_vencimento <= tomorrow,
-                    )
+        contas = (
+            await s.execute(
+                select(FinanceiroConta.id, FinanceiroConta.vencimento).where(
+                    FinanceiroConta.tipo == "pagar",
+                    FinanceiroConta.vencimento >= today,
+                    FinanceiroConta.vencimento <= tomorrow,
                 )
             )
-            .scalars()
-            .all()
-        )
-        if not faturas:
+        ).all()
+        if not contas:
             logger.debug("faturas_vencimento_scan_noop")
             return
         emitted = 0
-        for f in faturas:
-            venc = f.data_vencimento
-            # M-19 (23/11/2026): UM alerta ADM por fatura, que todo
-            # administrador vê (antes, uma cópia por administrador).
+        for conta_id, venc in contas:
             a = await emit_alert(
                 s,
                 type=AlertType.GENERIC,
@@ -5819,14 +5814,14 @@ async def faturas_vencimento_scan(ctx: dict) -> None:
                 title=TITULO_VENCIMENTO,
                 message=MENSAGEM_VENCIMENTO,
                 payload={},
-                dedupe_key=f"{PREFIXO_VENCIMENTO}{f.id}:{venc.isoformat()}",
+                dedupe_key=f"{PREFIXO_VENCIMENTO}{conta_id}:{venc.isoformat()}",
                 escopo=ESCOPO_ADM,
             )
             if a is not None:
                 emitted += 1
         logger.info(
             "faturas_vencimento_scan_done",
-            faturas=len(faturas),
+            contas=len(contas),
             emitted=emitted,
         )
 

@@ -2,7 +2,7 @@
 definePageMeta({
   middleware: [
     'admin',
-    to => navigateTo({ path: '/financeiro/contas-a-pagar', query: to.query, hash: to.hash }, { replace: true }),
+    to => navigateTo({ path: '/financeiro/contas/pagar', query: to.query, hash: to.hash }, { replace: true }),
   ],
 })
 </script>

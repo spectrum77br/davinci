@@ -1,11 +1,15 @@
-"""Operações de duas pessoas na mesma conta, na ordem em que chegam ao banco."""
+"""Operações de duas pessoas na mesma conta, na ordem em que chegam ao banco.
+
+M-727 (10/12/2026): Financeiro › Contas (Pagar e Receber numa tabela só, financeiro_contas), no
+lugar de /api/faturas e /api/financeiro/contas-a-receber."""
 
 import asyncio
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 
-from app.models import ContaAReceber, Fatura, UserRole
+from app.models import UserRole
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.security.senha_extra import fazer_token
 
 
@@ -30,29 +34,23 @@ async def esperar_fila(db, quantidade):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("rota", "modelo", "dados", "edicao", "lote"),
-    [
-        (
-            "/api/faturas", Fatura,
-            {"servico": "Fatura teste", "data_vencimento": "2030-01-01", "valor": "2.09"},
-            {"plano": "Plano atualizado"}, "excluir-varios",
-        ),
-        (
-            "/api/financeiro/contas-a-receber", ContaAReceber,
-            {"descricao": "Conta teste", "vencimento": "2030-01-01", "valor": "2.09"},
-            {"pagador": "Pagador atualizado"}, "excluir-varias",
-        ),
-    ],
-)
-async def test_editar_excluir_e_repetir_exclusao(
-    db, client, auth_as, make_user, rota, modelo, dados, edicao, lote
-):
+@pytest.mark.parametrize(("tipo", "papel"), [("pagar", "fornecedor"), ("receber", "cliente")])
+async def test_editar_excluir_e_repetir_exclusao(db, client, auth_as, make_user, tipo, papel):
+    await db.execute(delete(FinanceiroConta))
+    await db.execute(delete(FinanceiroAgente))
+    agente = FinanceiroAgente(papel=papel, nome="Agente teste")
+    db.add(agente)
+    await db.commit()
+    rota = f"/api/financeiro/contas/{tipo}"
+    modelo = FinanceiroConta
+    dados = {"agente_id": str(agente.id), "vencimento": "2030-01-01", "valor": "2.09"}
+    edicao = {"observacao": "Observação atualizada"}
+    lote = "excluir-varios"
     auth_as(await make_user(role=UserRole.ADMIN))
     client.headers["X-Valuation-Token"] = fazer_token("valuation")[0]
     criada = await client.post(rota, json=dados)
     assert criada.status_code == 201
-    uid = criada.json()["id"]
+    uid = criada.json()[0]["id"]
     destino = f"{rota}/{uid}"
     await db.execute(select(modelo.id).where(modelo.id == uid).with_for_update())
     operacoes = []

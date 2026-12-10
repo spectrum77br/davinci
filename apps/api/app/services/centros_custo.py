@@ -49,6 +49,7 @@ from app.models.centro_custo import NOME_MAX
 from app.models.produto_cadastro import CHAVE_COMPOSICAO, CHAVE_MODELO
 from app.schemas.segments import _slugify
 from app.services.categorias_ordem import posicao_categoria
+from app.services.financeiro_contas import contas_do_centro
 from app.services.produto_cadastros import igual, normalizar, ordem
 from app.services.store_departments import resolve_store_departments
 
@@ -208,6 +209,8 @@ class UsoCentro:
     # (a mesma coluna; contados à parte para o aviso dizer o que é cada um).
     composicoes_produto: int = 0
     modelos_produto: int = 0
+    # M-727: contas de Financeiro › Contas (Pagar e Receber) com este centro.
+    contas_financeiro: int = 0
 
     @property
     def produtos(self) -> int:
@@ -223,6 +226,7 @@ class UsoCentro:
             + self.contas
             + self.lojas
             + self.produtos
+            + self.contas_financeiro
         )
 
     def texto(self) -> str:
@@ -243,6 +247,14 @@ class UsoCentro:
             partes.append(_qtd(self.contas, "conta", "contas"))
         if self.lojas:
             partes.append(_qtd(self.lojas, "loja", "lojas"))
+        if self.contas_financeiro:
+            partes.append(
+                _qtd(
+                    self.contas_financeiro,
+                    "conta do Financeiro › Contas",
+                    "contas do Financeiro › Contas",
+                )
+            )
         if self.produtos_tabela:
             partes.append(
                 _qtd(
@@ -326,6 +338,8 @@ async def uso_do_centro(session: AsyncSession, centro: CentroCusto, quem: User) 
         "categorias_produto": categorias_produto,
         "composicoes_produto": composicoes_produto,
         "modelos_produto": modelos_produto,
+        # M-727: as contas do Financeiro com o centro (vale também para centro sem raiz).
+        "contas_financeiro": await contas_do_centro(session, centro.id),
     }
     if centro.segment_id is None:
         return UsoCentro(0, 0, 0, 0, 0, produtos_centro, **cadastros)
