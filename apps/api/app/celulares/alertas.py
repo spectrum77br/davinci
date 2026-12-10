@@ -18,6 +18,12 @@ Enquanto houver aviso mais novo que `alerta_liberado_em`, o Abrir daquele
 celular fica bloqueado. Sai de duas formas: preparar o celular de novo (chave
 nova, a impressão muda) ou alguém conferir e liberar (Editar, com o segundo
 código).
+
+O túnel de São Paulo (app/celulares/sp.py) roda a mesma vigia, que escreve no
+disco de lá: a ponte da SP manda o arquivo inteiro a cada minuto (POST
+/api/celulares-sp/estado) e os avisos dela contam aqui como os daqui (a mesma
+chave serve nos dois túneis). Ficam só na memória: a api reiniciou = sem os
+avisos da SP até o próximo relato (a SP também não é oferecida até lá).
 """
 
 from __future__ import annotations
@@ -51,23 +57,10 @@ class Alerta:
     motivo: str
 
 
-def ler() -> dict[str, Alerta]:
-    """Impressão da chave → o aviso mais novo dela. Sem pasta ou sem arquivo = nada."""
-    pasta = (get_settings().celulares_publico_dir or "").strip()
-    if not pasta:
-        return {}
-    try:
-        with open(Path(pasta) / ARQUIVO, "rb") as f:
-            f.seek(0, 2)
-            tam = f.tell()
-            f.seek(max(0, tam - LER_MAX))
-            texto = f.read().decode("ascii", "replace")
-    except FileNotFoundError:
-        return {}
-    except OSError:
-        logger.warning("celulares_alertas_ilegivel")
-        return {}
-    avisos: dict[str, Alerta] = {}
+def interpretar(texto: str, avisos: dict[str, Alerta] | None = None) -> dict[str, Alerta]:
+    """Impressão da chave → o aviso mais novo dela (linha fora do formato é
+    ignorada). Com `avisos`, junta neles."""
+    avisos = {} if avisos is None else avisos
     for linha in texto.splitlines():
         m = _RX.match(linha.strip())
         if not m:
@@ -77,6 +70,39 @@ def ler() -> dict[str, Alerta]:
         if atual is None or a.quando >= atual.quando:
             avisos[m.group(2)] = a
     return avisos
+
+
+# Os avisos da vigia do túnel de São Paulo, como a ponte de lá relatou por último.
+_DA_SP: dict[str, Alerta] = {}
+
+
+def guardar_da_sp(texto: str) -> None:
+    """O arquivo de avisos do túnel de São Paulo (substitui o relato anterior)."""
+    global _DA_SP
+    _DA_SP = interpretar(texto[-LER_MAX:])
+
+
+def _do_arquivo() -> str:
+    pasta = (get_settings().celulares_publico_dir or "").strip()
+    if not pasta:
+        return ""
+    try:
+        with open(Path(pasta) / ARQUIVO, "rb") as f:
+            f.seek(0, 2)
+            tam = f.tell()
+            f.seek(max(0, tam - LER_MAX))
+            return f.read().decode("ascii", "replace")
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        logger.warning("celulares_alertas_ilegivel")
+        return ""
+
+
+def ler() -> dict[str, Alerta]:
+    """Impressão da chave → o aviso mais novo dela, da vigia daqui (sem pasta ou
+    sem arquivo = nada) e da de São Paulo (o último relato)."""
+    return interpretar(_do_arquivo(), dict(_DA_SP))
 
 
 def do_celular(celular, avisos: dict[str, Alerta]) -> Alerta | None:

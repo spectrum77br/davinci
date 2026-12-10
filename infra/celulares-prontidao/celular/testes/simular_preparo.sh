@@ -4,6 +4,10 @@
 #
 #   testes/simular_preparo.sh
 #
+# Dois preparos completos: o de hoje (só Alemanha) e com --sp-host (2º túnel, só da tela,
+# até São Paulo). Nos dois, o supervisor.sh que foi para o celular confere (--conferir) e
+# mostra (--mostrar-ssh) o que o celular.conf e o known_hosts enviados pedem.
+#
 # O pbcopy também é falso (a área de transferência do Mac não é tocada).
 # Tudo fica numa pasta temporária apagada no fim.
 set -u
@@ -228,9 +232,99 @@ ver "senha copiada (pbcopy falso) e depois limpa" '[ -f "$T/clipboard" ] && [ ! 
 ver "desligou a depuração USB" 'grep -q "shell settings put global adb_enabled 0" "$T/cel/adb.log"'
 ver "removeu a pasta dvprep do celular" 'grep -q "shell rm -rf /sdcard/Download/dvprep" "$T/cel/adb.log"'
 ver "tirou os adb forward no fim" 'grep -q "forward --remove" "$T/cel/adb.log"'
+
+# ~/.davinci falso com o que o preparo mandou ao celular (scripts, celular.conf,
+# known_hosts). Os segredos e a chave chegam pelo cabo no Termux, que o ensaio não roda:
+# aqui são de mentira (o supervisor só confere que existem).
+montar_dv() { # montar_dv <pasta com os push.*> <pasta nova>
+    local f
+    mkdir -p "$2"
+    for f in comum.sh controle.sh supervisor.sh celular.conf known_hosts; do
+        cp "$1/push.$f" "$2/$f"
+    done
+    printf 'chave_acesso=0123456789abcdef0123456789abcdef\nsenha_vnc=Ab3dE6gH\n' >"$2/segredos"
+    : >"$2/id_ed25519"
+}
+sup() { DV_DIR=$1 bash "$1/supervisor.sh" "$2" 2>&1; } # sup <pasta> <--conferir|--mostrar-ssh>
+linhas() { printf '%s\n' "$1" | grep -c .; }
+
+echo "== sem São Paulo (como hoje)"
+mkdir -p "$T/sem_sp"
+mv "$T"/cel/push.* "$T/sem_sp/"
+montar_dv "$T/sem_sp" "$T/dv_sem_sp"
+conf_sem=$(sup "$T/dv_sem_sp" --conferir)
+rc_conf_sem=$?
+ssh_sem=$(sup "$T/dv_sem_sp" --mostrar-ssh)
+ver "celular.conf sem sp_host/sp_porta" '! grep -q "^sp_" "$T/sem_sp/push.celular.conf"'
+ver "known_hosts só com a linha da Alemanha" '[ "$(linhas "$(cat "$T/sem_sp/push.known_hosts")")" = 1 ]'
+ver "supervisor --conferir ok" '[ "$rc_conf_sem" = 0 ] && case $conf_sem in "ok: celular 7, túnel tunel@app.hadken.com:2222, portas 15907 (tela) e 16907 (controle)") true ;; *) false ;; esac'
+ver "supervisor --mostrar-ssh: um túnel só" '[ "$(linhas "$ssh_sem")" = 1 ]'
+ver "  com a tela e o controle" 'case $ssh_sem in *"-R 0.0.0.0:15907:127.0.0.1:5900 -R 0.0.0.0:16907:127.0.0.1:5901 tunel@app.hadken.com"*) true ;; *) false ;; esac'
+ver "  chave fixa davinci-tunel" 'case $ssh_sem in *"HostKeyAlias=davinci-tunel -o"*) true ;; *) false ;; esac'
+ver "resumo diz que não há túnel de São Paulo" 'case $saida in *"São Paulo — sem túnel"*) true ;; *) false ;; esac'
+
+echo "== com São Paulo (--sp-host)"
+# Chave do servidor de lá no formato da linha do known_hosts (o .pub puro também vale).
+ssh-keygen -q -t ed25519 -N "" -f "$T/host_sp"
+printf 'davinci-tunel-sp %s\n' "$(awk '{print $1" "$2}' "$T/host_sp.pub")" >"$T/base/servidor_tunel_sp_ed25519.pub"
+echo 0 >"$T/cel/leituras"
+saida3=$(PATH="$T/bin:$PATH" DAVINCI_CELULARES_DIR="$T/base" \
+    python3 -I "$T/dirigir.py" bash "$AQUI/preparar_celular.sh" --id 7 --pular-apks --sp-host tela-sp.hadken.com 2>&1)
+rc3=$?
+ver "terminou sem erro" '[ "$rc3" = 0 ] && case $saida3 in *"Celular nº 7 preparado"*) true ;; *) false ;; esac'
+ver "mostrou a impressão da chave de São Paulo" 'case $saida3 in *"Chave fixa do servidor de São Paulo"*"$(ssh-keygen -lf "$T/host_sp.pub" | awk "{print \$2}")"*) true ;; *) false ;; esac'
+ver "celular.conf com sp_host e sp_porta (padrão 2222)" 'grep -q "^sp_host=tela-sp.hadken.com$" "$T/cel/push.celular.conf" && grep -q "^sp_porta=2222$" "$T/cel/push.celular.conf"'
+ver "celular.conf: o resto igual ao de hoje" '[ "$(grep -v "^sp_" "$T/cel/push.celular.conf")" = "$(cat "$T/sem_sp/push.celular.conf")" ]'
+ver "known_hosts: Alemanha + davinci-tunel-sp" '[ "$(linhas "$(cat "$T/cel/push.known_hosts")")" = 2 ] && grep -q "^davinci-tunel ssh-ed25519 " "$T/cel/push.known_hosts"'
+ver "  a linha de São Paulo é a chave de lá" 'grep -qxF "davinci-tunel-sp $(awk "{print \$1\" \"\$2}" "$T/host_sp.pub")" "$T/cel/push.known_hosts"'
+ver "resumo mostra o túnel de São Paulo" 'case $saida3 in *"São Paulo — túnel tunel@tela-sp.hadken.com:2222, porta 15907 (só a tela"*) true ;; *) false ;; esac'
+ver "info.txt com São Paulo" 'grep -q "^sao paulo tela-sp.hadken.com:2222 porta 15907" "$T/base/celular-7/info.txt"'
+SENHA_SP=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["password"])' "$T/cel/push.defaults.json" 2>/dev/null)
+ver "nenhum segredo nos arquivos do /sdcard" '[ -n "$SENHA_SP" ] && ! grep -lqF "$SENHA_SP" "$T"/cel/push.{celular.conf,known_hosts,entrega.conf,instalar.sh}'
+montar_dv "$T/cel" "$T/dv_sp"
+conf_sp=$(sup "$T/dv_sp" --conferir)
+rc_conf_sp=$?
+ssh_sp=$(sup "$T/dv_sp" --mostrar-ssh)
+ssh_sp1=$(printf '%s\n' "$ssh_sp" | sed -n 1p)
+ssh_sp2=$(printf '%s\n' "$ssh_sp" | sed -n 2p)
+ssh_sp1_mesma_pasta=$(printf '%s\n' "$ssh_sp1" | sed "s#/dv_sp/#/dv_sem_sp/#g")
+ver "supervisor --conferir ok com os dois" '[ "$rc_conf_sp" = 0 ] && [ "$(printf "%s\n" "$conf_sp" | sed -n 1p)" = "$conf_sem" ]'
+ver "  e mostra São Paulo" 'case $conf_sp in *"ok: São Paulo tunel@tela-sp.hadken.com:2222, porta 15907 (só a tela)"*) true ;; *) false ;; esac'
+ver "supervisor --mostrar-ssh: dois túneis" '[ "$(linhas "$ssh_sp")" = 2 ]'
+ver "  o da Alemanha igual ao de hoje" '[ "$ssh_sp1_mesma_pasta" = "$ssh_sem" ]'
+ver "  São Paulo: só a tela" 'case $ssh_sp2 in *"-R 0.0.0.0:15907:127.0.0.1:5900 tunel@tela-sp.hadken.com "*) true ;; *) false ;; esac && case $ssh_sp2 in *16907*) false ;; *) true ;; esac'
+ver "  São Paulo: porta e chave fixa davinci-tunel-sp" 'case $ssh_sp2 in *"-p 2222 "*"StrictHostKeyChecking=yes"*"HostKeyAlias=davinci-tunel-sp -o"*"ExitOnForwardFailure=yes"*) true ;; *) false ;; esac'
+ver "  São Paulo: mesma chave do celular e o known_hosts dele" 'case $ssh_sp2 in *"-i $T/dv_sp/id_ed25519 "*"UserKnownHostsFile=$T/dv_sp/known_hosts "*) true ;; *) false ;; esac'
+printf 'davinci-tunel %s\n' "$(awk '{print $1" "$2}' "$T/host.pub")" >"$T/dv_sp/known_hosts"
+ver "--conferir recusa São Paulo sem a chave de lá" '! r=$(sup "$T/dv_sp" --conferir) && case $r in *"sem a chave fixa do servidor de São Paulo"*) true ;; *) false ;; esac'
+
+echo "== com São Paulo: o que o preparo recusa"
+envios_antes=$(grep -c "^-s FAKE123 push " "$T/cel/adb.log")
+# param antes de mexer no celular (sem perguntas: não precisa do terminal)
+neg() { PATH="$T/bin:$PATH" DAVINCI_CELULARES_DIR="$T/base" bash "$AQUI/preparar_celular.sh" --id 7 --pular-apks "$@" </dev/null 2>&1; }
+ver "--sp-porta sem --sp-host" '! r=$(neg --sp-porta 2222) && case $r in *"falta o --sp-host"*) true ;; *) false ;; esac'
+ver "--sp-host inválido" '! r=$(neg --sp-host "tela-sp.hadken.com;id") && case $r in *"--sp-host inválido"*) true ;; *) false ;; esac'
+ver "--sp-porta inválida" '! r=$(neg --sp-host tela-sp.hadken.com --sp-porta 70000) && case $r in *"--sp-porta inválida"*) true ;; *) false ;; esac'
+ver "São Paulo igual à Alemanha" '! r=$(neg --sp-host app.hadken.com) && case $r in *"iguais ao túnel da Alemanha"*) true ;; *) false ;; esac'
+ver "--sp-host com --pular-termux" '! r=$(neg --sp-host tela-sp.hadken.com --pular-termux) && case $r in *"rode sem --pular-termux"*) true ;; *) false ;; esac'
+# param na conferência da chave (depois das perguntas do Mac: pelo terminal)
+cp "$T/base/servidor_tunel_ed25519.pub" "$T/igual_de.pub"
+printf 'davinci-tunel %s\n' "$(awk '{print $1" "$2}' "$T/host_sp.pub")" >"$T/apelido_trocado.pub"
+saida_igual=$(PATH="$T/bin:$PATH" DAVINCI_CELULARES_DIR="$T/base" python3 -I "$T/dirigir.py" \
+    bash "$AQUI/preparar_celular.sh" --id 7 --pular-apks --sp-host tela-sp.hadken.com --sp-chave-servidor "$T/igual_de.pub" 2>&1)
+rc_igual=$?
+ver "chave de São Paulo igual à da Alemanha" '[ "$rc_igual" != 0 ] && case $saida_igual in *"é a mesma da Alemanha"*) true ;; *) false ;; esac'
+saida_apelido=$(PATH="$T/bin:$PATH" DAVINCI_CELULARES_DIR="$T/base" python3 -I "$T/dirigir.py" \
+    bash "$AQUI/preparar_celular.sh" --id 7 --pular-apks --sp-host tela-sp.hadken.com --sp-chave-servidor "$T/apelido_trocado.pub" 2>&1)
+rc_apelido=$?
+ver "linha com o apelido da Alemanha no arquivo de São Paulo" '[ "$rc_apelido" != 0 ] && case $saida_apelido in *"não é uma chave ssh-ed25519"*) true ;; *) false ;; esac'
+ver "nada foi para o celular nas recusas" '[ "$envios_antes" -gt 0 ] && [ "$(grep -c "^-s FAKE123 push " "$T/cel/adb.log")" = "$envios_antes" ]'
+
 if [ "$FALHAS" != 0 ] || [ -n "${MOSTRAR:-}" ]; then
     echo "---- saída do preparo ----"
     printf '%s\n' "$saida" | tail -"${MOSTRAR:-40}"
+    echo "---- saída do preparo com São Paulo ----"
+    printf '%s\n' "$saida3" | tail -"${MOSTRAR:-40}"
 fi
 echo "$FALHAS falhas"
 [ "$FALHAS" = 0 ]

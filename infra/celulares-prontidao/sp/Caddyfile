@@ -1,0 +1,34 @@
+# Ponte de São Paulo (10/12/2026). Ver README.md desta pasta.
+#
+# Só o caminho da tela (/tela/<id>, WebSocket) vai para a ponte; o resto é 404
+# (o /saude da ponte fica só na rede interna). TLS automático (Let's Encrypt):
+# o DNS de tela-sp.hadken.com aponta direto para este servidor (sem o proxy do
+# Cloudflare) e as portas 80/443 ficam abertas.
+#
+# SEM access log (nenhuma diretiva `log` no site): o cabeçalho do subprotocolo
+# do WebSocket leva o ticket da sessão. Pelo mesmo motivo os registros de erro
+# do proxy ficam de fora do log padrão (o Caddy põe os cabeçalhos do pedido
+# neles). O que importa (aberturas, recusas, fim) sai no log da ponte, sem o
+# ticket.
+{
+	log default {
+		output stdout
+		format json
+		exclude http.log.error http.handlers.reverse_proxy
+	}
+	servers {
+		# Sem HTTP/3: a UDP 443 fica fechada no firewall.
+		protocols h1 h2
+	}
+}
+
+tela-sp.hadken.com {
+	# `handle`: o `respond` sozinho viria antes do `reverse_proxy` na ordem do
+	# Caddy e responderia 404 a tudo.
+	handle /tela/* {
+		reverse_proxy ponte_sp:8080
+	}
+	handle {
+		respond 404
+	}
+}

@@ -12,7 +12,11 @@
 //    fecha; as mensagens de cada código de fechamento da ponte; o Encerrar quando a ponte nem rodou;
 //  - o cadastro: POST/PATCH com os campos do contrato (vazio = mantém a chave e a senha), a chave
 //    colada com quebra de linha, a senha da tela conferida antes, Desativar;
-//  - o noVNC copiado em public/vendor/novnc: versão, licenças e todo import do core existe.
+//  - o noVNC copiado em public/vendor/novnc: versão, licenças e todo import do core existe;
+//  - a ponte de São Paulo (10/12/2026): com ws_url_sp tenta a SP com os mesmos subprotocolos; abriu =
+//    usa a SP (o noVNC criado na mesma volta do "open") e mostra "via São Paulo"; recusou antes de
+//    abrir ou passou de 8 s = cai na de sempre (Alemanha) com o MESMO ticket e mostra "via Alemanha";
+//    sem ws_url_sp = direto, e a barra fica como sempre foi (sem "via").
 // Os códigos de erro e de fechamento são lidos da API de verdade (routers/celulares.py, ponte.py).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -73,6 +77,14 @@ new Function('exports', 'require', transpile(ler('../lib/celulares.ts')))(lib, r
   assert.equal(lib.keysymDoCaractere('\u0007'), null)
   assert.equal(lib.enderecoTela('/api/celulares/3/tela', { protocol: 'https:', host: 'app.hadken.com' }), 'wss://app.hadken.com/api/celulares/3/tela')
   assert.equal(lib.enderecoTela('/api/celulares/3/tela', { protocol: 'http:', host: 'localhost:3000' }), 'ws://localhost:3000/api/celulares/3/tela')
+  // A SP (10/12/2026): só um WebSocket de verdade, sem ?/# (nada é posto no endereço).
+  assert.equal(lib.ESPERA_SP_MS, 8000)
+  assert.deepEqual(lib.TEXTO_VIA, { sp: 'via São Paulo', de: 'via Alemanha' })
+  assert.equal(lib.enderecoSp('wss://tela-sp.hadken.com/tela/3'), 'wss://tela-sp.hadken.com/tela/3')
+  assert.equal(lib.enderecoSp(' ws://localhost:8080/tela/3 '), 'ws://localhost:8080/tela/3')
+  for (const ruim of [null, undefined, '', 'https://tela-sp.hadken.com/tela/3', 'wss://tela-sp.hadken.com', 'wss://tela-sp.hadken.com/tela/3?ticket=x', 'wss://tela-sp.hadken.com/tela/3#x', 'javascript:alert(1)', 'wss://a b/tela/3']) {
+    assert.equal(lib.enderecoSp(ruim), null, String(ruim))
+  }
   assert.equal(lib.faltaTexto(18 * 60000 - 1), 'Fecha em 18 min')
   assert.equal(lib.faltaTexto(40000), 'Fecha em 40 s')
   assert.equal(lib.faltaTexto(0), 'Fechando…')
@@ -122,9 +134,23 @@ new Function('exports', 'require', transpile(ler('../lib/celulares.ts')))(lib, r
   const ponte = fs.readFileSync(path.join(RAIZ, 'apps/api/app/celulares/ponte.py'), 'utf8')
   const fech = new Set([...ponte.matchAll(/\((4\d\d\d), "/g)].map((m) => Number(m[1])))
   for (const m of rota.matchAll(/recusar\("[a-z_]+", (4\d\d\d)/g)) fech.add(Number(m[1]))
+  // 10/12/2026: as recusas da rota tela viraram a tabela RECUSAS_TELA (a ponte de São Paulo usa a mesma).
+  for (const m of rota.matchAll(/"[a-z_]+": \((4\d\d\d), "/g)) fech.add(Number(m[1]))
+  for (const c of [4401, 4404, 4409]) assert.ok(fech.has(c), `recusa ${c} achada na API`)
   assert.ok(fech.size >= 9, `códigos de fechamento: ${[...fech]}`)
   const padrao = lib.mensagemFechou(1234)
   for (const c of fech) assert.notEqual(lib.mensagemFechou(c), padrao, `fechamento ${c}`)
+  // A ponte de São Paulo (infra/celulares-prontidao/sp) fecha com os mesmos códigos (contrato de
+  // 10/12/2026) e repassa os da Alemanha: todos têm frase. Pares "(código, texto)" do arquivo dela também.
+  for (const c of [4001, 4002, 4003, 4004, 4005, 4502, 4503, 4500, 4401, 4404, 4409]) {
+    assert.notEqual(lib.mensagemFechou(c), padrao, `fechamento ${c} (ponte de São Paulo)`)
+  }
+  const ponteSp = path.join(RAIZ, 'infra/celulares-prontidao/sp/ponte/ponte_sp.py')
+  if (fs.existsSync(ponteSp)) {
+    for (const m of fs.readFileSync(ponteSp, 'utf8').matchAll(/\b(4[0-5]\d\d)\s*[,:]\s*["']/g)) {
+      assert.notEqual(lib.mensagemFechou(Number(m[1])), padrao, `fechamento ${m[1]} da ponte de São Paulo`)
+    }
+  }
   assert.equal(lib.mensagemFechou(4002, { max_min: 20 }), 'Passou do tempo máximo (20 min). Abra de novo se precisar.')
   assert.equal(lib.podeReabrir(4004), false)
   assert.equal(lib.podeReabrir(4003), true)
@@ -238,6 +264,16 @@ class WSFalso extends window.EventTarget {
     sockets.push(this)
   }
   close() { this.fechados++; this.readyState = 3 }
+  // O servidor aceitou a ligação.
+  abrir() {
+    this.readyState = 1
+    this.dispatchEvent(new window.Event('open'))
+  }
+  // O servidor recusou antes de aceitar (resposta HTTP): o navegador dá "error" e fecha com 1006.
+  recusar() {
+    this.dispatchEvent(new window.Event('error'))
+    this.fechar(1006)
+  }
   fechar(code) {
     this.readyState = 3
     const e = new window.Event('close')
@@ -297,13 +333,14 @@ const LISTA = () => [
   celular({ id: 6, nome: 'Celular Fábio', titular: 'Fábio Teste', estado: 'pronto', online: true, alerta: { quando: '2026-12-09T17:05:00Z', motivo: 'disputa', texto: 'A chave deste celular tentou entrar de outro lugar enquanto ele estava conectado.' } }),
 ]
 const recusa = (status, detail) => Object.assign(new Error(`[API] ${status}`), { statusCode: status, data: { detail } })
-const ABERTURA = (id) => ({
+const ABERTURA = (id, sp = null) => ({
   ticket: 'TICKETFALSO', senha_vnc: 'Ab3dE6g8', ws_path: `/api/celulares/${id}/tela`, subprotocolos: ['binary', 'tkt.TICKETFALSO'],
   sessao_id: `s${Math.random()}`, ticket_expira_s: 60, sessao_max_s: 1200, ocioso_s: 300, substituiu: false,
+  ws_url_sp: sp ? `${sp}/${id}` : null,
 })
 
 function servidor() {
-  const estado = { lista: LISTA(), chamadas: [], codigo: 'codigo-certo', abrir: null, eventos: [], chavesGravadas: true }
+  const estado = { lista: LISTA(), chamadas: [], codigo: 'codigo-certo', abrir: null, eventos: [], chavesGravadas: true, sp: null }
   const api = async (url, opts = {}) => {
     const metodo = opts.method ?? 'GET'
     const corpo = opts.body ? structuredClone(opts.body) : undefined
@@ -317,10 +354,13 @@ function servidor() {
     if (m && metodo === 'POST') {
       if (estado.abrir) throw estado.abrir
       if (corpo.password !== estado.codigo) throw recusa(403, { code: 'wrong_password' })
-      return ABERTURA(Number(m[1]))
+      return ABERTURA(Number(m[1]), estado.sp)
     }
     m = /^\/api\/celulares\/(\d+)\/encerrar$/.exec(url)
-    if (m && metodo === 'POST') return { ok: true, parou: true, erro: null, havia_sessao: true }
+    if (m && metodo === 'POST') {
+      estado.aoEncerrar?.()
+      return { ok: true, parou: true, erro: null, havia_sessao: true }
+    }
     const sensivel = corpo && (corpo.chave_publica || corpo.senha_vnc || corpo.liberar_alerta || corpo.ativo === true)
     if (sensivel && corpo.password !== estado.codigo) throw recusa(403, { code: corpo.password ? 'wrong_password' : 'codigo_obrigatorio' })
     if (metodo === 'POST' && url === '/api/celulares') {
@@ -401,6 +441,108 @@ async function montar({ user = { status: 'active', role: 'admin', celulares: tru
 }
 
 ;(async () => {
+  // ─── lib: abrirLigacao (São Paulo × Alemanha), com o WebSocket de mentira
+  {
+    const LOCAL = { protocol: 'https:', host: 'app.hadken.com' }
+    const AB = { ws_path: '/api/celulares/3/tela', subprotocolos: ['binary', 'tkt.TICKETFALSO'] }
+    const SP3 = 'wss://tela-sp.hadken.com/tela/3'
+    const DE3 = 'wss://app.hadken.com/api/celulares/3/tela'
+    const fabrica = (recusa = () => false) => {
+      const feitos = []
+      const criar = (url, protocolos) => {
+        if (recusa(url)) throw new Error('SecurityError')
+        const s = new WSFalso(url, protocolos)
+        feitos.push(s)
+        return s
+      }
+      return { feitos, criar, urls: () => feitos.map((s) => s.url) }
+    }
+    const ligar = (ab, f, extra = {}) => lib.abrirLigacao(ab, { local: LOCAL, criar: f.criar, esperaMs: 50, ...extra })
+    const semTicket = (f) => f.feitos.forEach((s) => assert.ok(!s.url.includes('TICKET'), `o ticket não vai no endereço: ${s.url}`))
+
+    // Sem SP (ou endereço estranho): direto a de sempre, conectando, como antes.
+    for (const sp of [undefined, null, '', 'https://tela-sp.hadken.com/tela/3', `${SP3}?ticket=x`]) {
+      const f = fabrica()
+      const lig = await ligar({ ...AB, ws_url_sp: sp }, f)
+      assert.equal(lig.via, 'de', String(sp))
+      assert.deepEqual(f.urls(), [DE3], String(sp))
+      assert.equal(lig.ws, f.feitos[0])
+      assert.deepEqual(lig.ws.protocolos, AB.subprotocolos)
+      assert.notEqual(lig.ws.protocolos, AB.subprotocolos, 'cópia: a lista da abertura não é a do socket')
+      assert.equal(lig.ws.readyState, 0)
+    }
+    // A SP abriu: usa a SP (aberta), sem abrir a outra.
+    {
+      const f = fabrica()
+      const p = ligar({ ...AB, ws_url_sp: SP3 }, f, { esperaMs: 1000 })
+      assert.deepEqual(f.urls(), [SP3], 'a tentativa pela SP sai na hora')
+      assert.deepEqual(f.feitos[0].protocolos, AB.subprotocolos, 'os mesmos subprotocolos')
+      await esperar(10)
+      f.feitos[0].abrir()
+      assert.deepEqual(await p, { ws: f.feitos[0], via: 'sp' })
+      assert.equal(f.feitos[0].fechados, 0)
+      assert.deepEqual(f.urls(), [SP3])
+    }
+    // A SP recusou antes de abrir (error e depois close 1006): UMA de sempre, com o mesmo ticket.
+    {
+      const f = fabrica()
+      const p = ligar({ ...AB, ws_url_sp: SP3 }, f)
+      f.feitos[0].recusar()
+      const lig = await p
+      assert.equal(lig.via, 'de')
+      assert.deepEqual(f.urls(), [SP3, DE3])
+      assert.equal(lig.ws, f.feitos[1])
+      assert.deepEqual(lig.ws.protocolos, ['binary', 'tkt.TICKETFALSO'])
+      semTicket(f)
+    }
+    // Só o close (sem error) também cai.
+    {
+      const f = fabrica()
+      const p = ligar({ ...AB, ws_url_sp: SP3 }, f)
+      f.feitos[0].fechar(1006)
+      assert.equal((await p).via, 'de')
+      assert.deepEqual(f.urls(), [SP3, DE3])
+    }
+    // Passou do tempo: fecha a tentativa e cai na de sempre.
+    {
+      const f = fabrica()
+      const lig = await ligar({ ...AB, ws_url_sp: SP3 }, f, { esperaMs: 20 })
+      assert.equal(f.feitos[0].fechados, 1, 'fechou a tentativa pela SP')
+      assert.equal(lig.via, 'de')
+      assert.deepEqual(f.urls(), [SP3, DE3])
+    }
+    // O navegador recusou o endereço da SP (conteúdo misto, por exemplo): a de sempre.
+    {
+      const f = fabrica((url) => url.startsWith('wss://tela-sp'))
+      const lig = await ligar({ ...AB, ws_url_sp: SP3 }, f)
+      assert.equal(lig.via, 'de')
+      assert.deepEqual(f.urls(), [DE3])
+    }
+    // Erro ao criar a de sempre: a promessa falha (a tela mostra o erro, como antes).
+    {
+      await assert.rejects(ligar(AB, fabrica(() => true)), /SecurityError/)
+      const f = fabrica((url) => url === DE3)
+      const p = ligar({ ...AB, ws_url_sp: SP3 }, f)
+      f.feitos[0].recusar()
+      await assert.rejects(p, /SecurityError/)
+    }
+    // Desistiu no meio da espera (saiu da tela): fecha a tentativa e não abre a outra.
+    {
+      const f = fabrica()
+      const ac = new AbortController()
+      const p = ligar({ ...AB, ws_url_sp: SP3 }, f, { sinal: ac.signal, esperaMs: 1000 })
+      ac.abort()
+      assert.equal(await p, null)
+      assert.equal(f.feitos[0].fechados, 1)
+      assert.deepEqual(f.urls(), [SP3])
+      const f2 = fabrica()
+      assert.equal(await ligar({ ...AB, ws_url_sp: SP3 }, f2, { sinal: ac.signal }), null, 'já desistido: nada')
+      assert.equal(await ligar(AB, f2, { sinal: ac.signal }), null)
+      assert.deepEqual(f2.urls(), [])
+    }
+    sockets.length = 0
+  }
+
   // ─── quem entra: sem a chave do /me, 404 (como página inexistente)
   {
     const t = await montar()
@@ -461,6 +603,7 @@ async function montar({ user = { status: 'active', role: 'admin', celulares: tru
   let rfb = rfbs.at(-1)
   let ws = sockets.at(-1)
   assert.equal(ws.url, 'ws://localhost/api/celulares/1/tela', 'o ticket não vai no endereço')
+  assert.equal(sockets.length, 1, 'sem ws_url_sp: direto a da Alemanha, sem tentar a SP')
   assert.deepEqual(ws.protocolos, ['binary', 'tkt.TICKETFALSO'])
   assert.equal(ws.binaryType, 'arraybuffer')
   assert.equal(rfb.canal, ws, 'o noVNC recebe o WebSocket aberto pela tela')
@@ -474,6 +617,9 @@ async function montar({ user = { status: 'active', role: 'admin', celulares: tru
   await esperar()
   assert.doesNotMatch(texto(t.$('[data-tela]')), /Ligando a tela/)
   assert.match(texto(t.$('[data-tela] header')), /Celular Ana ?Ana Teste · Fecha em 20 min/)
+  // Sem a SP (CELULARES_SP_WS_URL vazio) a barra fica como sempre foi: nada de "via".
+  assert.equal(t.$('[data-via]'), null, 'sem ws_url_sp: não houve escolha, sem "via" na barra')
+  assert.doesNotMatch(texto(t.$('[data-tela] header')), /via (São Paulo|Alemanha)/)
   assert.equal(rfb.focos > 0, true, 'o teclado vai para o celular')
 
   // Só olhar
@@ -581,6 +727,140 @@ async function montar({ user = { status: 'active', role: 'admin', celulares: tru
   assert.equal(t.$('[data-botao="reabrir"]'), null)
   await t.clicar('[data-botao="voltar-lista"]')
 
+  // ─── a ponte de São Paulo (10/12/2026)
+  const SP = 'wss://tela-sp.hadken.com/tela'
+  // Só microtarefas (nenhum setTimeout): a 1ª mensagem do celular chegaria na próxima volta.
+  const microtarefas = async () => { for (let i = 0; i < 30; i++) await Promise.resolve() }
+  // Abre com a SP ligada; devolve a tentativa pela SP (ainda conectando).
+  async function abrirComSp(tt = t, id = 1) {
+    tt.srv.estado.sp = SP
+    const nRfb = rfbs.length
+    const nSock = sockets.length
+    await tt.clicar(tt.noCartao(id, '[data-acao="abrir"]'))
+    await tt.digitar('[data-campo="codigo"]', 'codigo-certo')
+    await tt.enviar('[data-janela="codigo"]')
+    assert.equal(sockets.length, nSock + 1, 'primeiro só a tentativa pela SP')
+    const sp = sockets.at(-1)
+    assert.equal(sp.url, `${SP}/${id}`, 'SP: o ticket não vai no endereço')
+    assert.deepEqual(sp.protocolos, ['binary', 'tkt.TICKETFALSO'], 'SP: os mesmos subprotocolos')
+    assert.equal(sp.binaryType, 'arraybuffer')
+    assert.equal(rfbs.length, nRfb, 'esperando a SP: o noVNC ainda não nasceu')
+    assert.match(texto(tt.$('[data-tela]')), /Ligando a tela/)
+    assert.equal(tt.$('[data-via]'), null)
+    return { sp, nRfb, nSock }
+  }
+  // Depois da tentativa pela SP: a da Alemanha, com o MESMO ticket, entregue ao noVNC.
+  function caiuNaAlemanha({ nRfb, nSock }) {
+    assert.equal(sockets.length, nSock + 2, 'caiu na da Alemanha')
+    const de = sockets.at(-1)
+    assert.equal(de.url, 'ws://localhost/api/celulares/1/tela')
+    assert.deepEqual(de.protocolos, ['binary', 'tkt.TICKETFALSO'], 'o mesmo ticket (a SP não gastou)')
+    assert.equal(de.binaryType, 'arraybuffer')
+    assert.equal(rfbs.length, nRfb + 1, 'um noVNC só')
+    assert.equal(rfbs.at(-1).canal, de)
+    assert.equal(texto(t.$('[data-via]')), '· via Alemanha')
+    return [rfbs.at(-1), de]
+  }
+
+  // A SP abriu: usa a SP, com o noVNC criado na mesma volta do "open" e "via São Paulo".
+  {
+    const { sp, nRfb, nSock } = await abrirComSp()
+    sp.abrir()
+    await microtarefas()
+    assert.equal(rfbs.length, nRfb + 1, 'o noVNC nasce na mesma volta do "open" da SP')
+    rfb = rfbs.at(-1)
+    assert.equal(rfb.canal, sp, 'o noVNC recebe a ligação da SP (já aberta)')
+    assert.equal(sockets.length, nSock + 1, 'abriu pela SP: não abre a da Alemanha')
+    assert.deepEqual(rfb.opcoes.credentials, { password: 'Ab3dE6g8' })
+    await esperar()
+    assert.equal(texto(t.$('[data-via]')), '· via São Paulo')
+    rfb.conectar()
+    await esperar()
+    assert.match(texto(t.$('[data-tela] header')), /Fecha em 20 min · via São Paulo/)
+    // Mesmos códigos de fechamento (a ponte da SP fecha igual à da Alemanha).
+    const enc = t.chamadas('POST', /\/encerrar$/).length
+    rfb.cair(4002)
+    await esperar()
+    assert.equal(texto(t.$('[data-motivo]')), 'Passou do tempo máximo (20 min). Abra de novo se precisar.')
+    await t.clicar('[data-botao="voltar-lista"]')
+    assert.equal(t.chamadas('POST', /\/encerrar$/).length, enc, 'a ponte da SP rodou: ela manda o stop')
+  }
+
+  // A SP aceitou mas a Alemanha recusou o ticket (ok:false): fecha com o código dela, sem a outra.
+  {
+    const { sp, nSock } = await abrirComSp()
+    sp.abrir()
+    await esperar()
+    rfb = rfbs.at(-1)
+    const enc = t.chamadas('POST', /\/encerrar$/).length
+    rfb.cair(4401)
+    await esperar()
+    assert.equal(texto(t.$('[data-motivo]')), 'O acesso venceu. Clique em Abrir de novo.')
+    assert.equal(sockets.length, nSock + 1, 'aceitou e fechou: não tenta a da Alemanha')
+    await t.clicar('[data-botao="voltar-lista"]')
+    assert.equal(t.chamadas('POST', /\/encerrar$/).length, enc + 1, 'a ponte nem rodou: a tela manda o Encerrar')
+  }
+
+  // A SP recusou antes de abrir (sem túnel lá, 503): cai na da Alemanha com o mesmo ticket.
+  {
+    const antes = await abrirComSp()
+    antes.sp.recusar()
+    await esperar()
+    ;[rfb, ws] = caiuNaAlemanha(antes)
+    rfb.conectar()
+    await esperar()
+    assert.match(texto(t.$('[data-tela] header')), /Fecha em 20 min · via Alemanha/)
+    rfb.cair(4003)
+    await esperar()
+    assert.equal(texto(t.$('[data-motivo]')), 'Fechou por falta de uso (5 min sem tocar).', 'o 1006 da SP não vira o motivo')
+    await t.clicar('[data-botao="voltar-lista"]')
+  }
+
+  // A SP demorou mais de 8 s: fecha a tentativa e cai na da Alemanha (relógio de mentira só p/ os 8 s).
+  {
+    const esperas = []
+    const [st, ct] = [globalThis.setTimeout, globalThis.clearTimeout]
+    globalThis.setTimeout = (fn, ms, ...a) => (ms === lib.ESPERA_SP_MS ? (esperas.push(fn), { espera: esperas.length }) : st(fn, ms, ...a))
+    globalThis.clearTimeout = (id) => (id && id.espera ? undefined : ct(id))
+    try {
+      const antes = await abrirComSp()
+      assert.equal(esperas.length, 1, 'esperando a SP por 8 s')
+      await esperar(30)
+      assert.equal(rfbs.length, antes.nRfb, 'antes dos 8 s: ainda esperando a SP')
+      assert.equal(antes.sp.fechados, 0)
+      esperas.shift()()
+      await esperar()
+      assert.equal(antes.sp.fechados, 1, 'passou de 8 s: fechou a tentativa pela SP')
+      ;[rfb, ws] = caiuNaAlemanha(antes)
+      rfb.conectar()
+      await esperar()
+      assert.match(texto(t.$('[data-tela] header')), /via Alemanha/)
+      await t.clicar('[data-botao="encerrar"]')
+      assert.equal(t.$('[data-tela]'), null)
+    } finally {
+      globalThis.setTimeout = st
+      globalThis.clearTimeout = ct
+    }
+  }
+
+  // Encerrar enquanto espera a SP: desiste dela e não abre a da Alemanha.
+  {
+    const { sp, nRfb, nSock } = await abrirComSp()
+    const enc = t.chamadas('POST', /^\/api\/celulares\/1\/encerrar$/).length
+    let noPost = null
+    t.srv.estado.aoEncerrar = () => { noPost = { fechados: sp.fechados, sockets: sockets.length } }
+    await t.clicar('[data-botao="encerrar"]')
+    await esperar()
+    t.srv.estado.aoEncerrar = null
+    assert.deepEqual(noPost, { fechados: 1, sockets: nSock + 1 }, 'já no POST /encerrar a tentativa pela SP estava fechada')
+    assert.equal(sp.fechados, 1, 'Encerrar na espera: fechou a tentativa pela SP')
+    assert.equal(sockets.length, nSock + 1, 'e não abriu a da Alemanha')
+    assert.equal(rfbs.length, nRfb)
+    assert.equal(t.chamadas('POST', /^\/api\/celulares\/1\/encerrar$/).length, enc + 1)
+    assert.equal(t.$('[data-tela]'), null)
+  }
+  t.srv.estado.sp = null
+
   // Encerrar pelo cartão (sessão de outra pessoa): confirma e manda.
   await t.clicar(t.noCartao(3, '[data-acao="encerrar"]'))
   assert.equal(t.chamadas('POST', /^\/api\/celulares\/3\/encerrar$/).length, 1)
@@ -670,6 +950,16 @@ async function montar({ user = { status: 'active', role: 'admin', celulares: tru
   t.fechar()
   assert.equal(rfb.desligou, 1)
   assert.equal(t.chamadas('POST', /\/encerrar$/).length, encerrarFinal)
+
+  // Saiu da página esperando a SP: fecha a tentativa e não abre a da Alemanha.
+  {
+    const t2 = await montar()
+    const { sp, nSock } = await abrirComSp(t2)
+    t2.fechar()
+    await esperar()
+    assert.equal(sp.fechados, 1)
+    assert.equal(sockets.length, nSock + 1)
+  }
 
   console.log('celulares-sfc: ok')
   process.exit(0)

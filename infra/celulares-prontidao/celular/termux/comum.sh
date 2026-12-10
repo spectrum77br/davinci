@@ -3,10 +3,12 @@
 # supervisor.sh). Escrito para funcionar também no bash 3.2 do Mac, onde rodam os testes.
 #
 # Arquivos em $DV_DIR (padrão ~/.davinci, só o Termux lê):
-#   celular.conf   id, portas e endereço do túnel (sem segredo)
+#   celular.conf   id, portas e endereço do túnel (sem segredo); sp_host/sp_porta opcionais
+#                  ligam o 2º túnel, só da tela, até o servidor de São Paulo
 #   segredos       chave_acesso= e senha_vnc= (600)
-#   id_ed25519     chave do túnel deste celular (600)
-#   known_hosts    chave FIXA do servidor (nunca aprendida pela rede)
+#   id_ed25519     chave do túnel deste celular (600; a mesma nos dois servidores)
+#   known_hosts    chave FIXA de cada servidor (nunca aprendida pela rede):
+#                  davinci-tunel (Alemanha) e, com São Paulo, davinci-tunel-sp
 #   run/           pids, trava e marca "tela ligada desde"
 #   log/           logs pequenos (giram sozinhos)
 
@@ -49,6 +51,7 @@ girar_log() { # copia e esvazia (o ssh continua escrevendo no mesmo arquivo)
 carregar_config() {
     local arq=$DV_DIR/celular.conf ln chave valor
     CEL_ID="" PORTA_VNC="" PORTA_CTL="" TUNEL_HOST="" TUNEL_PORTA="" TUNEL_USUARIO="" MAX_SESSAO_MIN=""
+    SP_HOST="" SP_PORTA=""
     [ -r "$arq" ] || return 1
     while IFS= read -r ln || [ -n "$ln" ]; do
         ln=${ln%$'\r'}
@@ -63,6 +66,8 @@ carregar_config() {
         tunel_porta) TUNEL_PORTA=$valor ;;
         tunel_usuario) TUNEL_USUARIO=$valor ;;
         max_sessao_min) MAX_SESSAO_MIN=$valor ;;
+        sp_host) SP_HOST=$valor ;;
+        sp_porta) SP_PORTA=$valor ;;
         *) return 1 ;;
         esac
     done <"$arq"
@@ -78,8 +83,19 @@ carregar_config() {
     [ "$TUNEL_PORTA" -le 65535 ] || return 1
     [[ $TUNEL_USUARIO =~ $re_usuario ]] || return 1
     [[ $MAX_SESSAO_MIN =~ $re_id ]] || return 1
+    # São Paulo (opcional): as duas chaves ou nenhuma. Sem elas, tudo como antes.
+    if [ -n "$SP_HOST" ] || [ -n "$SP_PORTA" ]; then
+        [[ $SP_HOST =~ $re_host ]] || return 1
+        [[ $SP_PORTA =~ $re_porta ]] || return 1
+        [ "$SP_PORTA" -le 65535 ] || return 1
+        # o mesmo servidor da Alemanha veria a chave deste celular em duas conexões
+        # ("Chave usada em dois lugares")
+        [ "$SP_HOST:$SP_PORTA" != "$TUNEL_HOST:$TUNEL_PORTA" ] || return 1
+    fi
     return 0
 }
+
+tem_sp() { [ -n "${SP_HOST:-}" ]; } # depois do carregar_config
 
 carregar_segredos() {
     local arq=$DV_DIR/segredos ln chave valor

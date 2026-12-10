@@ -12,6 +12,10 @@ Este guia é para quem prepara o celular **no escritório, uma vez**. A pessoa e
 - **Termux** mantém um túnel cifrado (SSH) até o servidor: `tunel@app.hadken.com`, porta **2222**. O túnel leva duas portas:
   - **15900 + número do celular**: a tela;
   - **16900 + número do celular**: o controle.
+- **São Paulo (opcional, `--sp-host`)**: um **2º túnel**, com a mesma chave do celular, até `tunel@tela-sp.hadken.com`, porta **2222**. Leva **só a tela** (15900 + número do celular). Serve para a imagem andar só pelo Brasil, sem ir até a Alemanha e voltar.
+  - O controle, o verde e toda a regra (quem abre, Encerrar, Histórico) continuam pela Alemanha.
+  - Se o túnel de São Paulo cair ou não conectar, o DaVinci mostra a tela pela Alemanha, como antes, sem ninguém fazer nada.
+  - Sem `--sp-host` o celular fica como sempre foi (só Alemanha).
 - **Controle** (127.0.0.1:5901 no celular): o DaVinci manda `start`, `stop` ou `status`. Nada mais é aceito.
 - **Vigia**: a cada 30 s, para a tela se ela ficar ligada mais de 30 min ou se escutar fora do celular.
 - **Hiddify**: só o Chrome passa pelo IP da loja. O túnel usa a internet da casa.
@@ -38,6 +42,10 @@ Exemplo: o celular nº 7 usa as portas 15907 (tela) e 16907 (controle).
      ```
    - Nunca use `ssh-keyscan`: a chave tem que vir por um acesso já autenticado.
    - O preparo mostra a impressão digital. Compare com a do servidor.
+4. **Chave do servidor de São Paulo** (só para preparar com `--sp-host`). Depois que o servidor de São Paulo estiver no ar (`infra/celulares-prontidao/sp/README.md`), quem tem acesso a ele copia `/opt/celulares-sp/data/publico/ssh_host_ed25519_key.pub` para `~/.davinci-celulares/servidor_tunel_sp_ed25519.pub`.
+   - Vale o `.pub` puro ou a linha `davinci-tunel-sp ssh-ed25519 …`. A linha `davinci-tunel …` (a da Alemanha) é recusada.
+   - Cada servidor tem a sua chave: se as duas forem iguais, o preparo para (arquivo trocado).
+   - Nunca `ssh-keyscan`. O preparo mostra a impressão digital: compare com a que o `instalar.sh` de São Paulo mostrou.
 
 ## Checklist no escritório (por celular, ~45 min)
 
@@ -62,8 +70,12 @@ Exemplo: o celular nº 7 usa as portas 15907 (tela) e 16907 (controle).
 ### No Mac
 
 ```
-infra/celulares-prontidao/celular/preparar_celular.sh --id 7
+infra/celulares-prontidao/celular/preparar_celular.sh --id 7 --sp-host tela-sp.hadken.com
 ```
+
+- `--sp-host` liga o 2º túnel, só da tela, até São Paulo (porta 2222; outra com `--sp-porta`). Sem ele, o celular fica só com a Alemanha, como antes.
+- **Celular já preparado, para ligar São Paulo:** religue a depuração USB e rode o mesmo comando com `--pular-apks`. Como a chave foi apagada do Mac depois do verde, sai uma chave **nova**: cole no DaVinci (Editar, com o segundo código). A mesma chave vale nos dois servidores: o DaVinci manda para São Paulo sozinho, em até 1 min.
+- `--sp-host` não combina com `--pular-termux` nem com `--so-testar`: a configuração de São Paulo só chega ao celular no passo do Termux.
 
 O script:
 1. confere o Android, a tela sem senha e que não há outro app de VPN;
@@ -91,7 +103,7 @@ O script:
    - ela escuta só dentro do celular;
    - ela para;
    - o celular reinicia e o controle volta sozinho, com a tela desligada;
-8. mostra a **chave pública** e copia a **senha da tela**, para colar no DaVinci: Celulares › no cartão do celular, **Editar** › "Chave do celular" e "Senha da tela" › **segundo código** (a mesma senha extra do Abrir) › Salvar;
+8. mostra a **chave pública** e copia a **senha da tela**, para colar no DaVinci: Celulares › no cartão do celular, **Editar** › "Chave do celular" e "Senha da tela" › **segundo código** (a mesma senha extra do Abrir) › Salvar. O resumo diz também se o celular tem o túnel de São Paulo;
 9. pergunta se ficou verde. Se ficou:
    - **apaga do Mac** a chave privada do túnel, a senha da tela e a chave de acesso (ficam só no celular e, a senha, no DaVinci). Antes, confira que o cartão não diz "Falta a senha da tela". Para guardar, digite `guardar`;
    - **desliga a depuração USB** e as opções do desenvolvedor.
@@ -132,7 +144,7 @@ Para rodar de novo (atualizar apps ou scripts), religue a depuração USB e rode
 - **Rede da casa:** de outro aparelho no mesmo Wi-Fi, `nc -vz <IP do celular> 5900` tem que ser **recusado**.
 - **De ponta a ponta:**
   - no DaVinci, Abrir;
-  - a tela aparece;
+  - a tela aparece. Com `--sp-host`, a barra de cima diz "via São Paulo" (até 1 min depois de salvar a chave no DaVinci, ainda pode não dizer: aí não aparece "via" nenhum, ou aparece "via Alemanha");
   - tocar e digitar no Chrome;
   - Encerrar;
   - a notificação do droidVNC-NG some.
@@ -153,6 +165,7 @@ Ela só atende o telefone, aperta o botão de ligar se a tela estiver apagada e 
 
 1. **No DaVinci:** Celulares › desativar o celular. A chave sai do servidor e ele não conecta mais.
    - A conexão que já estava aberta cai em até ~5 s (a vigia do túnel derruba).
+   - Em São Paulo a chave sai em até ~1 min (a ponte de lá busca a lista no DaVinci a cada 60 s) e a vigia de lá derruba o 2º túnel.
 2. **No Mac:** apagar a pasta do celular (depois do verde ela só tem a chave pública e o `info.txt`; se alguém digitou `guardar`, tem também a chave privada e a senha da tela).
    ```
    rm -rf ~/.davinci-celulares/celular-7
@@ -184,12 +197,25 @@ Depois, cole a nova chave no DaVinci (Editar, com o segundo código). Com `--nov
      - "Host key verification failed" = chave do servidor errada.
    - `bash ~/.davinci/supervisor.sh --conferir`
 
+## A tela não vai por São Paulo (a barra não diz "via São Paulo")
+
+O verde é só da Alemanha (o controle). São Paulo leva só a tela: quando ele falha, a tela abre pela Alemanha, mais lenta, mas abre. A barra diz "via Alemanha" quando São Paulo foi tentado e não abriu; não diz "via" nenhum quando o DaVinci nem ofereceu São Paulo (São Paulo sem a chave deste celular em dia, sem notícia de São Paulo há mais de 2 min ou aviso de chave em dois lugares).
+
+1. **O celular foi preparado com `--sp-host`?** O resumo do preparo e o `info.txt` da pasta do celular no Mac dizem. No Termux, `bash ~/.davinci/supervisor.sh --conferir` mostra uma linha "ok: São Paulo …".
+2. **Acabou de salvar a chave no DaVinci?** São Paulo a recebe em até 1 min.
+3. **A porta 2222 de São Paulo passa?** Do 4G: `nc -vz tela-sp.hadken.com 2222`.
+4. **Log no celular**, no Termux: `tail ~/.davinci/log/tunel_sp.log`. Mesmas mensagens do `tunel.log`:
+   - "Permission denied" = a chave ainda não chegou a São Paulo (ou o celular está desativado);
+   - "remote port forwarding failed" = número ou porta trocados;
+   - "Host key verification failed" = chave de São Paulo errada no preparo (`servidor_tunel_sp_ed25519.pub`).
+
 ## Por dentro (para quem mexe no DaVinci)
 
 | Onde | O quê |
 |---|---|
-| Mac `~/.davinci-celulares/celular-N/` | Durante o preparo: `id_ed25519` (+`.pub`), `senha_vnc`, `chave_acesso`, `info.txt`. Depois do verde: só `id_ed25519.pub` e `info.txt`. Pasta 700, arquivos 600. |
-| Celular, Termux `~/.davinci/` | `celular.conf`, `segredos`, `id_ed25519`, `known_hosts` (servidor fixo como `davinci-tunel`), `comum.sh`, `controle.sh`, `supervisor.sh`, `log/`, `run/` |
+| Mac `~/.davinci-celulares/celular-N/` | Durante o preparo: `id_ed25519` (+`.pub`), `senha_vnc`, `chave_acesso`, `info.txt`. Depois do verde: só `id_ed25519.pub` e `info.txt` (com a linha `sao paulo …` se tiver o 2º túnel). Pasta 700, arquivos 600. |
+| Mac `~/.davinci-celulares/` | `servidor_tunel_ed25519.pub` (Alemanha) e, para `--sp-host`, `servidor_tunel_sp_ed25519.pub` (São Paulo) |
+| Celular, Termux `~/.davinci/` | `celular.conf` (com São Paulo: `sp_host=` e `sp_porta=`, as duas ou nenhuma), `segredos`, `id_ed25519`, `known_hosts` (servidor fixo como `davinci-tunel` e, com São Paulo, `davinci-tunel-sp`), `comum.sh`, `controle.sh`, `supervisor.sh`, `log/` (`tunel.log`, `tunel_sp.log`, …), `run/` (`ssh.pid`, `ssh_sp.pid`, …) |
 | Celular, `~/.termux/boot/10-davinci-celular` | Pega o wake lock e sobe o supervisor no boot |
 | Celular, `Android/data/net.christianbeier.droidvnc_ng/files/defaults.json` | `interfaceName=lo`, porta 5900, senha, chave de acesso, `startOnBoot=false`, sem transferência de arquivo. Só o app e o adb leem. |
 
@@ -205,6 +231,22 @@ ssh -N -p 2222 … -R 0.0.0.0:<15900+id>:127.0.0.1:5900 -R 0.0.0.0:<16900+id>:12
   ```
   restrict,port-forwarding,permitlisten="0.0.0.0:<15900+id>",permitlisten="0.0.0.0:<16900+id>" <chave pública colada>
   ```
+
+**Túnel de São Paulo** (só com `sp_host` no `celular.conf`). Um 4º laço do supervisor roda, ao lado do da Alemanha:
+
+```
+ssh -N -p 2222 … -o HostKeyAlias=davinci-tunel-sp -R 0.0.0.0:<15900+id>:127.0.0.1:5900 tunel@tela-sp.hadken.com
+```
+
+- As mesmas opções e a mesma chave do celular do túnel da Alemanha; só muda a chave fixa do servidor (`davinci-tunel-sp`) e que leva **só a tela**.
+- Reconecta sozinho com a mesma espera crescente. Pid em `run/ssh_sp.pid`, log em `log/tunel_sp.log` (gira junto com os outros). Cair, ou nunca conectar, não mexe no túnel da Alemanha.
+- `supervisor.sh --parar` derruba os dois. Cada ssh só morre pelo seu pidfile, conferindo o apelido no comando dele (o de um nunca casa com o do outro).
+- `supervisor.sh --mostrar-ssh` mostra os dois comandos (o de São Paulo na 2ª linha).
+- A linha que São Paulo tem no `authorized_keys` (a ponte de lá grava com o que o DaVinci manda):
+  ```
+  restrict,port-forwarding,permitlisten="0.0.0.0:<15900+id>" <chave pública colada>
+  ```
+- Um celular com `sp_host` precisa dos scripts novos: os antigos recusam o `celular.conf` ("chave desconhecida"). O preparo sempre manda os dois juntos.
 
 **Controle.** ASCII, uma linha de cada lado, e a conexão fecha.
 
@@ -236,9 +278,11 @@ No Mac, sem celular e sem servidor:
 ```
 infra/celulares-prontidao/celular/testes/testar_celular.sh            # controle, supervisor, ajudante
 infra/celulares-prontidao/celular/testes/testar_celular.sh --com-sshd  # + túnel com um sshd descartável
+infra/celulares-prontidao/celular/testes/simular_preparo.sh           # o preparo inteiro com um adb falso
 ```
 
-- `--com-sshd` confere três coisas: a chave fixa, o `permitlisten` e o `ExitOnForwardFailure`.
+- `--com-sshd` confere três coisas: a chave fixa, o `permitlisten` e o `ExitOnForwardFailure`. E o túnel de São Paulo: fica de pé com a linha que só libera a tela, traz a tela e recusa outra chave de servidor.
+- `simular_preparo.sh` prepara duas vezes, sem e com `--sp-host`, e roda o `supervisor.sh --conferir`/`--mostrar-ssh` com o `celular.conf` e o `known_hosts` que iriam para o celular. Também confere o que o preparo recusa com `--sp-host`.
 - `APKS_TESTE=<pasta>` confere também os APKs que estiverem na pasta.
 
 ## O que só um celular de verdade confirma (Etapa 1)
@@ -282,4 +326,5 @@ Ainda falta com o túnel publicado: verde no DaVinci, demora Alemanha ↔ Brasil
 - o Hiddify ligado no Chrome não derruba o túnel;
 - o tempo para reconectar na troca Wi-Fi ↔ 4G (~1 min esperado);
 - a demora da tela (Alemanha ↔ Brasil);
-- o túnel fica estável dias seguidos com a tela apagada (wake lock na tomada).
+- o túnel fica estável dias seguidos com a tela apagada (wake lock na tomada);
+- com São Paulo: a demora da tela "via São Paulo", e os dois túneis juntos estáveis (inclusive na troca Wi-Fi ↔ 4G).

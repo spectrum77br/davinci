@@ -11,7 +11,8 @@ Frases (coluna "ação"):
 - "abriu a tela do celular"
 - "não abriu a tela do celular" (itens: o motivo)
 - "encerrou a tela do celular" (botão Encerrar)
-- "a tela do celular fechou" (tempo máximo, sem uso, aba fechada, celular caiu…)
+- "a tela do celular fechou" (tempo máximo, sem uso, aba fechada, celular caiu…;
+  com "via São Paulo" quando a tela passou pela ponte de São Paulo)
 """
 
 from __future__ import annotations
@@ -35,6 +36,8 @@ ABRIU = "abriu a tela do celular"
 NAO_ABRIU = "não abriu a tela do celular"
 ENCERROU = "encerrou a tela do celular"
 FECHOU = "a tela do celular fechou"
+# Item a mais no FECHOU quando os bytes passaram pela ponte de São Paulo.
+VIA_SP = "via São Paulo"
 
 # Motivo (código) → texto da coluna "itens".
 MOTIVOS = {
@@ -67,6 +70,8 @@ MOTIVOS = {
     "desativado": "celular desativado/alterado",
     "erro": "erro na ponte",
     "desligar_falhou": "o celular não confirmou que parou a tela",
+    "ponte_sp_parou": "a ponte de São Paulo parou de responder",
+    "captura_de_outra_sessao": "a tela não foi parada: o celular já estava aberto em outra sessão",
 }
 
 

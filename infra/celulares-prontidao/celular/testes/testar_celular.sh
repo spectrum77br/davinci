@@ -2,10 +2,12 @@
 # Testes do lado do celular, rodando no Mac (bash 3.2), sem celular e sem servidor.
 #
 #   testes/testar_celular.sh            controle.sh com "am" e /proc/net falsos,
-#                                       supervisor --conferir/--mostrar-ssh, ajuda_preparo.py
+#                                       supervisor --conferir/--mostrar-ssh (com e sem o
+#                                       túnel de São Paulo), supervisor rodando com ssh/socat
+#                                       falsos, ajuda_preparo.py
 #   testes/testar_celular.sh --com-sshd também sobe um sshd descartável em 127.0.0.1 e testa
 #                                       o comando ssh do supervisor (chave fixa, -R permitido
-#                                       e -R recusado)
+#                                       e -R recusado) e o de São Paulo (só a tela)
 #   APKS_TESTE=pasta                    confere também os APKs reais que estiverem na pasta
 #
 # Tudo fica numa pasta temporária apagada no fim.
@@ -163,6 +165,24 @@ escrever_config 7
 printf 'comando=rm -rf /\n' >>"$DV_DIR/celular.conf"
 igual "chave desconhecida na config" "erro config" "$(pedir 'status\n')"
 escrever_config 7
+printf 'sp_host=tela-sp.hadken.com\n' >>"$DV_DIR/celular.conf"
+igual "sp_host sem sp_porta" "erro config" "$(pedir 'status\n')"
+escrever_config 7
+printf 'sp_porta=2222\n' >>"$DV_DIR/celular.conf"
+igual "sp_porta sem sp_host" "erro config" "$(pedir 'status\n')"
+escrever_config 7
+printf 'sp_host=tela-sp.hadken.com;rm\nsp_porta=2222\n' >>"$DV_DIR/celular.conf"
+igual "sp_host com ;" "erro config" "$(pedir 'status\n')"
+escrever_config 7
+printf 'sp_host=tela-sp.hadken.com\nsp_porta=70000\n' >>"$DV_DIR/celular.conf"
+igual "sp_porta fora do limite" "erro config" "$(pedir 'status\n')"
+escrever_config 7
+printf 'sp_host=app.hadken.com\nsp_porta=2222\n' >>"$DV_DIR/celular.conf"
+igual "São Paulo igual à Alemanha" "erro config" "$(pedir 'status\n')"
+escrever_config 7
+printf 'sp_host=tela-sp.hadken.com\nsp_porta=2222\n' >>"$DV_DIR/celular.conf"
+igual "com São Paulo o controle responde" "ok desligado" "$(pedir 'status\n')"
+escrever_config 7
 igual "am nunca chamado com arquivo ruim" "0 0" "$(n_start) $(n_stop)"
 
 echo "== controle: liga e para"
@@ -260,6 +280,121 @@ mv "$DV_DIR/known_hosts.ruim" "$DV_DIR/known_hosts"
 contem "--conferir recusa known_hosts sem ed25519" "known_hosts sem a chave fixa" "$(bash "$DV_DIR/supervisor.sh" --conferir)"
 mv -f "$DV_DIR/known_hosts.bom" "$DV_DIR/known_hosts"
 contem "--parar sem supervisor" "não está rodando" "$(bash "$DV_DIR/supervisor.sh" --parar)"
+igual "sem São Paulo: --mostrar-ssh com 1 linha" "1" "$(printf '%s\n' "$cmd" | grep -c .)"
+
+echo "== supervisor: túnel de São Paulo (só a tela)"
+ssh-keygen -q -t ed25519 -N "" -f "$T/host_sp_ed25519"
+cp "$DV_DIR/known_hosts" "$T/known_hosts.so_de"
+printf 'davinci-tunel-sp %s\n' "$(awk '{print $1" "$2}' "$T/host_sp_ed25519.pub")" >>"$DV_DIR/known_hosts"
+printf 'sp_host=tela-sp.hadken.com\nsp_porta=2222\n' >>"$DV_DIR/celular.conf"
+conf=$(bash "$DV_DIR/supervisor.sh" --conferir)
+contem "--conferir: Alemanha" "ok: celular 7, túnel tunel@app.hadken.com:2222" "$conf"
+contem "--conferir: São Paulo" "ok: São Paulo tunel@tela-sp.hadken.com:2222, porta 15907 (só a tela)" "$conf"
+cmd2=$(bash "$DV_DIR/supervisor.sh" --mostrar-ssh)
+igual "--mostrar-ssh com 2 linhas" "2" "$(printf '%s\n' "$cmd2" | grep -c .)"
+igual "o da Alemanha não mudou" "$cmd" "$(printf '%s\n' "$cmd2" | sed -n 1p)"
+sp=$(printf '%s\n' "$cmd2" | sed -n 2p)
+contem "SP: só a tela" "-R 0.0.0.0:15907:127.0.0.1:$DV_VNC_PORTA tunel@tela-sp.hadken.com" "$sp"
+case $sp in *16907* | *127.0.0.1:5901*) ruim "SP: levou o controle" ;; *) ok "SP: sem o controle" ;; esac
+contem "SP: chave fixa de lá" "HostKeyAlias=davinci-tunel-sp -o" "$sp"
+contem "SP: mesma chave do celular" "-i $DV_DIR/id_ed25519" "$sp"
+contem "SP: cai se o -R for recusado" "ExitOnForwardFailure=yes" "$sp"
+contem "SP: porta" "-p 2222" "$sp"
+cp "$T/known_hosts.so_de" "$DV_DIR/known_hosts"
+contem "--conferir recusa São Paulo sem a chave de lá" "sem a chave fixa do servidor de São Paulo" "$(bash "$DV_DIR/supervisor.sh" --conferir)"
+printf 'davinci-tunel-sp %s\n' "$(awk '{print $1" "$2}' "$T/host_sp_ed25519.pub")" >>"$DV_DIR/known_hosts"
+
+echo "== supervisor: cada ssh só pelo seu pidfile"
+# /proc falso: dois processos de verdade (sleep, fora deste shell para não virarem
+# zumbis), com o comando de um ssh da Alemanha e de um de São Paulo
+PROC=$T/proc_falso
+mkdir -p "$PROC" "$DV_DIR/run"
+solto() { (sleep 300 </dev/null >/dev/null 2>&1 & echo $!); }
+vivo() { kill -0 "$1" 2>/dev/null && echo vivo || echo morto; }
+comando_falso() { # comando_falso <pid> <apelido>
+    mkdir -p "$PROC/$1"
+    printf 'ssh\0-N\0-o\0HostKeyAlias=%s\0-o\0HostKeyAlgorithms=ssh-ed25519\0tunel@x\0' "$2" >"$PROC/$1/cmdline"
+}
+supervisor_falso() { # um "supervisor" vivo, para o --parar chegar a limpar os ssh
+    local p
+    p=$(solto)
+    PIDS+=("$p")
+    mkdir -p "$PROC/$p"
+    printf 'bash\0%s\0' "$DV_DIR/supervisor.sh" >"$PROC/$p/cmdline"
+    echo "$p" >"$DV_DIR/run/supervisor.pid"
+}
+p_de=$(solto)
+p_sp=$(solto)
+PIDS+=("$p_de" "$p_sp")
+comando_falso "$p_de" davinci-tunel
+comando_falso "$p_sp" davinci-tunel-sp
+# pidfiles trocados (pid reusado): ninguém pode morrer
+echo "$p_sp" >"$DV_DIR/run/ssh.pid"
+echo "$p_de" >"$DV_DIR/run/ssh_sp.pid"
+supervisor_falso
+DV_PROC=$PROC bash "$DV_DIR/supervisor.sh" --parar >/dev/null
+igual "ssh.pid com o pid do ssh de SP: não mata" "vivo vivo" "$(vivo "$p_de") $(vivo "$p_sp")"
+igual "pidfiles apagados" "nao nao" "$([ -e "$DV_DIR/run/ssh.pid" ] && echo sim || echo nao) $([ -e "$DV_DIR/run/ssh_sp.pid" ] && echo sim || echo nao)"
+# cada um no seu: os dois morrem
+echo "$p_de" >"$DV_DIR/run/ssh.pid"
+echo "$p_sp" >"$DV_DIR/run/ssh_sp.pid"
+supervisor_falso
+DV_PROC=$PROC bash "$DV_DIR/supervisor.sh" --parar >/dev/null
+sleep 0.3
+igual "--parar mata o ssh da Alemanha e o de São Paulo" "morto morto" "$(vivo "$p_de") $(vivo "$p_sp")"
+
+echo "== supervisor rodando (ssh e socat falsos)"
+cat >"$FAKE/ssh" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >>"$FAKE/ssh.log"
+exec sleep 300
+EOF
+cat >"$FAKE/socat" <<'EOF'
+#!/bin/bash
+exec sleep 300
+EOF
+chmod 700 "$FAKE/ssh" "$FAKE/socat"
+rodar_supervisor() { # solto (fora deste shell), como o Termux:Boot
+    (DV_SSH=$FAKE/ssh DV_SOCAT=$FAKE/socat DV_PROC=$T/proc_vazio \
+        bash "$DV_DIR/supervisor.sh" </dev/null >/dev/null 2>&1 &)
+}
+esperar_ssh() { # esperar_ssh <quantos>: até 5 s pelas chamadas do ssh falso
+    local i=0
+    while [ "$i" -lt 25 ]; do
+        [ "$(grep -c . "$FAKE/ssh.log" 2>/dev/null || true)" -ge "$1" ] && return 0
+        sleep 0.2
+        i=$((i + 1))
+    done
+    return 1
+}
+parar_supervisor() { DV_PROC=$T/proc_vazio bash "$DV_DIR/supervisor.sh" --parar; }
+: >"$FAKE/ssh.log"
+rodar_supervisor
+esperar_ssh 2
+sleep 0.5
+igual "com São Paulo: dois ssh" "2" "$(grep -c . "$FAKE/ssh.log")"
+contem "um para a Alemanha" "HostKeyAlias=davinci-tunel -o" "$(grep -v davinci-tunel-sp "$FAKE/ssh.log")"
+contem "outro para São Paulo" "tunel@tela-sp.hadken.com" "$(grep davinci-tunel-sp "$FAKE/ssh.log")"
+igual "pidfiles ssh.pid e ssh_sp.pid" "sim sim" "$([ -s "$DV_DIR/run/ssh.pid" ] && echo sim || echo nao) $([ -s "$DV_DIR/run/ssh_sp.pid" ] && echo sim || echo nao)"
+contem "log do túnel de São Paulo" "conectando em tela-sp.hadken.com:2222" "$(cat "$DV_DIR/log/tunel_sp.log" 2>/dev/null)"
+p_de=$(cat "$DV_DIR/run/ssh.pid" 2>/dev/null)
+p_sp=$(cat "$DV_DIR/run/ssh_sp.pid" 2>/dev/null)
+inicio=$(date +%s)
+contem "--parar" "supervisor parado" "$(parar_supervisor)"
+igual "--parar rápido (sem esperar o sono de 30 s)" "sim" "$([ $(($(date +%s) - inicio)) -le 4 ] && echo sim || echo nao)"
+sleep 0.3
+igual "--parar derrubou os dois ssh" "morto morto" "$(vivo "$p_de") $(vivo "$p_sp")"
+contem "supervisor.log: parado" "parado" "$(tail -1 "$DV_DIR/log/supervisor.log")"
+escrever_config 7
+cp "$T/known_hosts.so_de" "$DV_DIR/known_hosts"
+: >"$FAKE/ssh.log"
+rodar_supervisor
+esperar_ssh 1
+sleep 1
+igual "sem São Paulo: um ssh só" "1" "$(grep -c . "$FAKE/ssh.log")"
+igual "sem São Paulo: sem ssh_sp.pid" "nao" "$([ -e "$DV_DIR/run/ssh_sp.pid" ] && echo sim || echo nao)"
+contem "--parar sem São Paulo" "supervisor parado" "$(parar_supervisor)"
+rm -f "$FAKE/ssh.log"
 
 echo "== ajuda_preparo.py"
 PY="python3 -I $AQUI/ajuda_preparo.py"
@@ -423,6 +558,57 @@ except OSError as e: print("sem")' 2>/dev/null)
         ok "túnel: portas de outro celular recusadas (ssh saiu)"
     fi
     contem "túnel: motivo no log" "forwarding failed" "$(cat "$S/ssh3.log")"
+    # 4) São Paulo: o sshd daqui faz o papel do de lá, com a linha que a api manda para
+    #    São Paulo (só a porta da tela). O ssh de SP tem que ficar de pé com ela (não pede
+    #    o controle) e trazer a tela.
+    printf 'restrict,port-forwarding,permitlisten="127.0.0.1:16897" %s\n' \
+        "$(cat "$DV_DIR/id_ed25519.pub")" >"$S/authorized_keys"
+    escrever_config 997 127.0.0.1 "$(porta_livre)" "$eu" # Alemanha: não conecta neste passo
+    printf 'sp_host=127.0.0.1\nsp_porta=%s\n' "$porta_sshd" >>"$DV_DIR/celular.conf"
+    printf 'davinci-tunel %s\ndavinci-tunel-sp %s\n' "$(awk '{print $1" "$2}' "$T/outra_host.pub")" \
+        "$(awk '{print $1" "$2}' "$T/host_ed25519.pub")" >"$DV_DIR/known_hosts"
+    python3 -I "$FAKE/rfb.py" "$DV_VNC_PORTA" "RFB 003.008" >/dev/null 2>&1 &
+    PIDS+=($!)
+    cmd_sp=$(DV_TUNEL_BIND=127.0.0.1 bash "$DV_DIR/supervisor.sh" --mostrar-ssh | sed -n 2p)
+    eval "set -- $cmd_sp"
+    "$@" 2>"$S/ssh_sp.log" &
+    sp=$!
+    PIDS+=($sp)
+    ler_porta() { python3 -I -c 'import socket,sys
+try:
+    c=socket.create_connection(("127.0.0.1",int(sys.argv[1])),timeout=2);c.settimeout(3);print(c.recv(64).decode().strip())
+except OSError as e: print("sem")' "$1" 2>/dev/null; }
+    r=""
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 0.5
+        r=$(ler_porta 16897)
+        [ "$r" = "RFB 003.008" ] && break
+    done
+    igual "SP: a tela do celular chega pelo servidor de São Paulo" "RFB 003.008" "$r"
+    sleep 1
+    if kill -0 "$sp" 2>/dev/null; then ok "SP: continua de pé (pediu só a porta da tela)"; else ruim "SP: caiu: $(tail -3 "$S/ssh_sp.log")"; fi
+    igual "SP: a porta do controle não existe lá" "sem" "$(ler_porta 17897)"
+    kill "$sp" 2>/dev/null
+    wait "$sp" 2>/dev/null
+    # chave fixa de São Paulo errada (a da Alemanha certa não serve para lá): não conecta
+    printf 'davinci-tunel %s\ndavinci-tunel-sp %s\n' "$(awk '{print $1" "$2}' "$T/host_ed25519.pub")" \
+        "$(awk '{print $1" "$2}' "$T/outra_host.pub")" >"$DV_DIR/known_hosts"
+    eval "set -- $cmd_sp"
+    "$@" 2>"$S/ssh_sp2.log" & # em segundo plano: se conectar (erro), não trava o teste
+    sp=$!
+    PIDS+=($sp)
+    n=0
+    while kill -0 "$sp" 2>/dev/null && [ "$n" -lt 20 ]; do sleep 0.5; n=$((n + 1)); done
+    if kill -0 "$sp" 2>/dev/null; then
+        kill "$sp" 2>/dev/null
+        wait "$sp" 2>/dev/null
+        ruim "SP: conectou num servidor com outra chave"
+    else
+        wait "$sp"
+        rc=$?
+        if [ "$rc" != 0 ] && grep -qi "host key\|IDENTIFICATION" "$S/ssh_sp2.log"; then ok "SP: recusa servidor com outra chave (apelido davinci-tunel-sp)"; else ruim "SP: aceitou outra chave (rc=$rc)"; fi
+    fi
+    printf 'davinci-tunel %s\n' "$(awk '{print $1" "$2}' "$T/host_ed25519.pub")" >"$DV_DIR/known_hosts"
     escrever_config 7
 fi
 

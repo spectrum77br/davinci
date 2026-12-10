@@ -51,6 +51,9 @@ export type Abertura = {
   sessao_max_s: number
   ocioso_s: number
   substituiu: boolean
+  /** A tela pelo servidor de São Paulo (10/12/2026), ex. wss://tela-sp.hadken.com/tela/3.
+   *  null/ausente = SP desligada: só a ligação de sempre (ws_path, pela Alemanha). */
+  ws_url_sp?: string | null
 }
 
 export type Encerramento = { ok: boolean; parou: boolean; erro: string | null; havia_sessao: boolean }
@@ -254,6 +257,112 @@ export function podeReabrir(codigo: number): boolean {
 export function enderecoTela(wsPath: string, local: { protocol: string; host: string }): string {
   const proto = local.protocol === 'https:' ? 'wss:' : 'ws:'
   return `${proto}//${local.host}${wsPath.startsWith('/') ? wsPath : `/${wsPath}`}`
+}
+
+// ---------------------------------------------------------------- por onde a tela passa (SP × DE)
+//
+// 10/12/2026: os bytes da tela podem ir navegador ⇄ São Paulo ⇄ celular (tudo no Brasil) em vez
+// de cruzar o Atlântico até a Alemanha (app.hadken.com). A regra (ticket, trava, Encerrar,
+// Histórico) continua na Alemanha; a SP só leva os bytes. Se a SP não serve aquele celular (sem
+// túnel lá, fora do ar, DNS), ela recusa ANTES de aceitar e o navegador cai na ligação de sempre
+// com o MESMO ticket (a SP não gastou). Contrato: infra/celulares-prontidao/sp/README.md.
+
+/** "sp" = pelo servidor de São Paulo; "de" = a ligação de sempre, pela Alemanha. */
+export type Via = 'sp' | 'de'
+
+export const TEXTO_VIA: Record<Via, string> = { sp: 'via São Paulo', de: 'via Alemanha' }
+
+/** Quanto esperar a de São Paulo abrir antes de desistir dela e abrir a da Alemanha. */
+export const ESPERA_SP_MS = 8000
+
+/** O pedaço do WebSocket que a escolha usa (o de verdade serve; nos testes, um de mentira). */
+export interface SocketTela {
+  readonly readyState: number
+  addEventListener(tipo: 'open' | 'close' | 'error', fn: () => void): void
+  removeEventListener(tipo: 'open' | 'close' | 'error', fn: () => void): void
+  close(): void
+}
+
+/** O pedaço do AbortSignal usado para desistir no meio da espera (saiu da tela). */
+export interface SinalDesistir {
+  readonly aborted: boolean
+  addEventListener(tipo: 'abort', fn: () => void): void
+  removeEventListener(tipo: 'abort', fn: () => void): void
+}
+
+export type Ligacao<W> = { ws: W; via: Via }
+
+export type OpcoesLigacao<W> = {
+  /** A página (window.location): a ligação de sempre é na mesma origem. */
+  local: { protocol: string; host: string }
+  /** Abre um WebSocket (na tela: new WebSocket). */
+  criar: (url: string, protocolos: string[]) => W
+  esperaMs?: number
+  /** Desistiu no meio da espera: fecha a tentativa e não abre a outra (devolve null). */
+  sinal?: SinalDesistir
+}
+
+/** O endereço da SP só se for um WebSocket de verdade (wss:// ou ws://), sem ?/# (o ticket
+ *  nunca vai no endereço; nada é acrescentado ao que a API mandou). */
+export function enderecoSp(url: string | null | undefined): string | null {
+  const u = (url ?? '').trim()
+  return /^wss?:\/\/[^\s?#/]+\/[^\s?#]*$/.test(u) ? u : null
+}
+
+/**
+ * Abre a ligação da tela. Com ws_url_sp: tenta a de São Paulo com os MESMOS subprotocolos; se
+ * ela abrir em até `esperaMs` (8 s), usa essa (via "sp", o socket volta JÁ ABERTO: crie o noVNC
+ * na mesma volta, sem setTimeout no meio, para não perder a 1ª mensagem do celular). Se ela
+ * fechar/der erro antes de abrir, não puder nem ser criada, ou passar do tempo (aí fecha a
+ * tentativa), abre a de sempre (enderecoTela(ws_path)) e usa (via "de", o socket volta
+ * conectando, como sempre foi). Sem ws_url_sp: direto a de sempre. O ticket vai só no
+ * subprotocolo, nunca no endereço. Erro ao criar a de sempre = a promessa falha (como antes).
+ */
+export async function abrirLigacao<W extends SocketTela>(
+  ab: Pick<Abertura, 'ws_path' | 'subprotocolos' | 'ws_url_sp'>,
+  op: OpcoesLigacao<W>,
+): Promise<Ligacao<W> | null> {
+  const deSempre = (): Ligacao<W> | null => (op.sinal?.aborted
+    ? null
+    : { ws: op.criar(enderecoTela(ab.ws_path, op.local), [...ab.subprotocolos]), via: 'de' })
+  const sp = enderecoSp(ab.ws_url_sp)
+  if (!sp || op.sinal?.aborted) return deSempre()
+
+  let tentativa: W
+  try {
+    tentativa = op.criar(sp, [...ab.subprotocolos])
+  } catch {
+    // Endereço recusado pelo navegador (conteúdo misto, por exemplo): a de sempre.
+    return deSempre()
+  }
+  const abriu = await new Promise<boolean>((fim) => {
+    let relogio: ReturnType<typeof setTimeout> | undefined
+    let acabou = false
+    const acabar = (ok: boolean) => {
+      if (acabou) return
+      acabou = true
+      clearTimeout(relogio)
+      tentativa.removeEventListener('open', aoAbrir)
+      tentativa.removeEventListener('close', aoFalhar)
+      tentativa.removeEventListener('error', aoFalhar)
+      op.sinal?.removeEventListener('abort', aoDesistir)
+      if (!ok) { try { tentativa.close() } catch { /* já fechada */ } }
+      fim(ok)
+    }
+    const aoAbrir = () => acabar(true)
+    const aoFalhar = () => acabar(false)
+    const aoDesistir = () => acabar(false)
+    tentativa.addEventListener('open', aoAbrir)
+    tentativa.addEventListener('close', aoFalhar)
+    tentativa.addEventListener('error', aoFalhar)
+    op.sinal?.addEventListener('abort', aoDesistir)
+    relogio = setTimeout(() => acabar(false), op.esperaMs ?? ESPERA_SP_MS)
+    // 1 = OPEN (o WebSocket de verdade nunca nasce aberto; vale para um canal já aberto).
+    if (tentativa.readyState === 1) acabar(true)
+  })
+  if (abriu && !op.sinal?.aborted) return { ws: tentativa, via: 'sp' }
+  if (abriu) { try { tentativa.close() } catch { /* já fechada */ } }
+  return deSempre()
 }
 
 /** "Fecha em 18 min" / "Fecha em 40 s". */

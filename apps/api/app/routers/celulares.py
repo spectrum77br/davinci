@@ -15,6 +15,14 @@ as respostas saem com `Cache-Control: no-store`.
 - POST   /api/celulares/{id}/encerrar      para a captura e fecha a sessão
 - WS     /api/celulares/{id}/tela          a tela (noVNC); ticket no subprotocolo "tkt.<ticket>"
 
+Com a ponte de São Paulo ligada (CELULARES_SP_*) e em dia com este celular
+(app/celulares/sp.py `fora_de_dia`), o Abrir devolve também
+`ws_url_sp`: o navegador tenta a tela por lá primeiro (os bytes ficam no
+Brasil) e, se não abrir, cai na de cima com o mesmo ticket. A SP gasta o
+ticket e devolve o fim pelas rotas de máquina /api/celulares-sp
+(routers/celulares_sp.py), que usam as mesmas conferências e o mesmo fim de
+sessão daqui (`_conferir_entrada`, `_fim_da_tela`).
+
 O segundo código (a senha extra) vale para o Abrir e também para tudo que muda
 para ONDE a tela leva: cadastrar ou trocar a chave do túnel ou a senha da tela,
 reativar e liberar o aviso de "chave usada em dois lugares". Sem isso, um
@@ -27,6 +35,7 @@ import asyncio
 import contextlib
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Annotated, Any
@@ -42,7 +51,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 import app.db as _db
-from app.celulares import acesso, alertas, chaves, controle, historico, ponte, sessao
+from app.celulares import acesso, alertas, chaves, controle, historico, ponte, sessao, sp
 from app.config import get_settings
 from app.db import get_session
 from app.deps.auth import require_admin
@@ -205,6 +214,9 @@ class AbrirOut(BaseModel):
     sessao_max_s: int
     ocioso_s: int
     substituiu: bool
+    # A mesma tela pela ponte de São Paulo (wss://…/<id>, mesmos subprotocolos).
+    # None = SP desligada: só a de cima.
+    ws_url_sp: str | None = None
 
 
 class EncerrarOut(BaseModel):
@@ -794,6 +806,7 @@ async def abrir(
         sessao_max_s=max(1, s.celulares_sessao_max_min) * 60,
         ocioso_s=max(1, s.celulares_ocioso_min) * 60,
         substituiu=anterior is not None,
+        ws_url_sp=sp.ws_url(c),
     )
 
 
@@ -892,10 +905,130 @@ def _ip_ws(ws: WebSocket) -> str | None:
     return ws.client.host if ws.client else None
 
 
+ROTA_TELA = "/api/celulares/{celular_id}/tela"
+# Recusas depois de aceitar a tela (aqui ou na ponte de São Paulo):
+# código do Histórico → (código do WebSocket, texto, status do Histórico).
+RECUSAS_TELA: dict[str, tuple[int, str, int]] = {
+    "ticket_invalido": (4401, "Ticket inválido", 403),
+    "inativo": (4404, "Celular desativado", 404),
+    "sessao_trocada": (4409, "Sessão não está mais reservada", 409),
+}
+
+
+def _conferir_entrada(
+    celular_id: int, *, dados: dict | None, trava: dict | None, user, celular
+) -> str | None:
+    """O ticket (já gasto) é desta pessoa e deste celular, o celular está
+    ativo e a trava ainda é da sessão do ticket? None = pode abrir; senão o
+    código da recusa (RECUSAS_TELA)."""
+    if not dados or dados.get("u") != str(user.id) or dados.get("c") != celular_id:
+        return "ticket_invalido"
+    if celular is None or not celular.ativo:
+        return "inativo"
+    if not trava or trava.get("sid") != dados.get("s"):
+        return "sessao_trocada"
+    return None
+
+
+async def _nao_abriu_na_tela(
+    *, user, celular, celular_id: int, code: str, status: int, ip: str | None
+) -> None:
+    await historico.registrar(
+        user=user,
+        acao=historico.NAO_ABRIU,
+        celular=celular or Celular(id=celular_id, nome=f"celular {celular_id}", titular=""),
+        status=status,
+        itens=[historico.MOTIVOS.get(code, code)],
+        rota=ROTA_TELA,
+        caminho=f"/api/celulares/{celular_id}/tela",
+        metodo="GET",
+        ip=ip,
+    )
+
+
+def _sessao_viva(celular_id: int, trava: dict, user) -> sessao.SessaoViva:
+    return sessao.SessaoViva(
+        celular_id=celular_id,
+        sid=trava["sid"],
+        user_id=str(user.id),
+        nome=_nome(user),
+        inicio=_quando(trava.get("inicio")) or datetime.now(UTC),
+    )
+
+
+async def _trava_de_outra_sessao(celular_id: int, sid: str) -> bool:
+    """A trava (já solta a desta sessão) é de outra sessão? Redis fora = não
+    (sem Redis ninguém abre o celular: o "stop" segue)."""
+    try:
+        trava = await sessao.ler_trava(celular_id)
+    except Exception:  # noqa: BLE001
+        return False
+    return trava is not None and trava.get("sid") != sid
+
+
+def _fim_da_tela(
+    viva: sessao.SessaoViva, *, user, celular, ip: str | None, via_sp: bool = False
+) -> Callable[[str], Awaitable[None]]:
+    """O fim de uma sessão de tela (a ponte daqui ou a de São Paulo): manda o
+    "stop" e grava o FECHOU. `via_sp` põe "via São Paulo" no Histórico."""
+    celular_id = viva.celular_id
+
+    async def ao_terminar(motivo: str) -> None:
+        fim = datetime.now(UTC)
+        erro_stop = None
+        de_outra = False
+        # Substituída: a sessão nova da mesma pessoa usa a captura. Botão: o
+        # "Encerrar" já mandou o stop.
+        if motivo != "substituida" and viva.parar_motivo != "botao":
+            # Pela SP a sessão pode ficar muda até a trava vencer (a vigia só a
+            # fecha passados 30 s sem pulso, e o /fim pode chegar atrasado):
+            # se outra sessão abriu o celular nesse meio tempo, a captura é dela.
+            de_outra = via_sp and await _trava_de_outra_sessao(celular_id, viva.sid)
+            if not de_outra:
+                try:
+                    await controle.comando(celular_id, "stop")
+                except controle.ControleError as e:
+                    erro_stop = e.code
+                finally:
+                    controle.esquecer(celular_id)
+        if motivo == "botao":
+            return  # o "Encerrar" já gravou no Histórico
+        texto = historico.MOTIVOS.get(motivo, motivo)
+        if motivo == "tempo_maximo":
+            texto += f" ({get_settings().celulares_sessao_max_min} min)"
+        elif motivo == "ocioso":
+            texto += f" por {get_settings().celulares_ocioso_min} min"
+        elif viva.por and motivo in ("desativado", "substituida"):
+            texto += f" por {viva.por}"
+        itens = [
+            f"{historico.hora(viva.inicio)}–{historico.hora(fim)}",
+            historico.duracao(viva.inicio, fim),
+            texto,
+        ]
+        if via_sp:
+            itens.append(historico.VIA_SP)
+        if de_outra:
+            itens.append(historico.MOTIVOS["captura_de_outra_sessao"])
+        if erro_stop:
+            motivo_stop = historico.MOTIVOS.get(erro_stop, erro_stop)
+            itens.append(f"{historico.MOTIVOS['desligar_falhou']} ({motivo_stop})")
+        await historico.registrar(
+            user=user,
+            acao=historico.FECHOU,
+            celular=celular,
+            status=200,
+            itens=itens,
+            rota=ROTA_TELA,
+            caminho=f"/api/celulares/{celular_id}/tela",
+            metodo="GET",
+            ip=ip,
+        )
+
+    return ao_terminar
+
+
 @router_tela.websocket("/{celular_id}/tela")
 async def tela(websocket: WebSocket, celular_id: int) -> None:
-    rota = "/api/celulares/{celular_id}/tela"
-    caminho = f"/api/celulares/{celular_id}/tela"
     # O ticket só vale no subprotocolo ("tkt.<t>"). Um que venha no endereço
     # (?ticket=) é gasto e recusado: o endereço vai para os logs.
     protocolos = list(websocket.scope.get("subprotocols") or [])
@@ -932,21 +1065,6 @@ async def tela(websocket: WebSocket, celular_id: int) -> None:
 
     c = await _celular(celular_id)
 
-    async def recusar(code: str, ws_code: int, texto: str, status: int) -> None:
-        await historico.registrar(
-            user=user,
-            acao=historico.NAO_ABRIU,
-            celular=c or Celular(id=celular_id, nome=f"celular {celular_id}", titular=""),
-            status=status,
-            itens=[historico.MOTIVOS.get(code, code)],
-            rota=rota,
-            caminho=caminho,
-            metodo="GET",
-            ip=ip,
-        )
-        with contextlib.suppress(Exception):
-            await websocket.close(code=ws_code, reason=texto)
-
     try:
         dados = await sessao.usar_ticket(ticket)
         trava = await sessao.ler_trava(celular_id)
@@ -954,67 +1072,20 @@ async def tela(websocket: WebSocket, celular_id: int) -> None:
         logger.warning("celulares_redis_indisponivel")
         await websocket.close(code=4500, reason="Erro na ponte")
         return
-    if not dados or dados.get("u") != str(user.id) or dados.get("c") != celular_id:
-        await recusar("ticket_invalido", 4401, "Ticket inválido", 403)
-        return
-    if c is None or not c.ativo:
-        await recusar("inativo", 4404, "Celular desativado", 404)
-        return
-    if not trava or trava.get("sid") != dados.get("s"):
-        await recusar("sessao_trocada", 4409, "Sessão não está mais reservada", 409)
+    code = _conferir_entrada(celular_id, dados=dados, trava=trava, user=user, celular=c)
+    if code is not None:
+        ws_code, texto, status = RECUSAS_TELA[code]
+        await _nao_abriu_na_tela(
+            user=user, celular=c, celular_id=celular_id, code=code, status=status, ip=ip
+        )
+        with contextlib.suppress(Exception):
+            await websocket.close(code=ws_code, reason=texto)
         return
     with contextlib.suppress(Exception):
         await sessao.renovar(celular_id, trava["sid"])
 
-    viva = sessao.SessaoViva(
-        celular_id=celular_id,
-        sid=trava["sid"],
-        user_id=str(user.id),
-        nome=_nome(user),
-        inicio=_quando(trava.get("inicio")) or datetime.now(UTC),
-    )
-
-    async def ao_terminar(motivo: str) -> None:
-        fim = datetime.now(UTC)
-        erro_stop = None
-        # Substituída: a sessão nova da mesma pessoa usa a captura. Botão: o
-        # "Encerrar" já mandou o stop.
-        if motivo != "substituida" and viva.parar_motivo != "botao":
-            try:
-                await controle.comando(celular_id, "stop")
-            except controle.ControleError as e:
-                erro_stop = e.code
-            finally:
-                controle.esquecer(celular_id)
-        if motivo == "botao":
-            return  # o "Encerrar" já gravou no Histórico
-        texto = historico.MOTIVOS.get(motivo, motivo)
-        if motivo == "tempo_maximo":
-            texto += f" ({get_settings().celulares_sessao_max_min} min)"
-        elif motivo == "ocioso":
-            texto += f" por {get_settings().celulares_ocioso_min} min"
-        elif viva.por and motivo in ("desativado", "substituida"):
-            texto += f" por {viva.por}"
-        itens = [
-            f"{historico.hora(viva.inicio)}–{historico.hora(fim)}",
-            historico.duracao(viva.inicio, fim),
-            texto,
-        ]
-        if erro_stop:
-            motivo_stop = historico.MOTIVOS.get(erro_stop, erro_stop)
-            itens.append(f"{historico.MOTIVOS['desligar_falhou']} ({motivo_stop})")
-        await historico.registrar(
-            user=user,
-            acao=historico.FECHOU,
-            celular=c,
-            status=200,
-            itens=itens,
-            rota=rota,
-            caminho=caminho,
-            metodo="GET",
-            ip=ip,
-        )
-
+    viva = _sessao_viva(celular_id, trava, user)
+    ao_terminar = _fim_da_tela(viva, user=user, celular=c, ip=ip)
     await ponte.rodar(websocket, viva=viva, ao_terminar=ao_terminar)
 
 

@@ -90,3 +90,29 @@ ssh -N -T -p 2222 -i ~/.ssh/id_davinci \
 - Controle (ouvinte em 127.0.0.1:5901): lê uma linha (`start`, `stop` ou `status`), responde uma
   linha e fecha: `ok ligado`, `ok desligado` ou `erro <motivo>`. Detalhes em
   `apps/api/app/celulares/controle.py`.
+
+### 2º túnel: São Paulo, só a tela (opcional)
+
+Celular preparado com `--sp-host` (`sp_host=`/`sp_porta=` no `celular.conf`) roda, ao lado do
+de cima e sem mexer nele, um 2º ssh até o MESMO contêiner deste túnel publicado em São Paulo
+(`infra/celulares-prontidao/sp`, `tela-sp.hadken.com:2222`):
+
+```
+ssh -N -T -p 2222 -i ~/.ssh/id_davinci \
+  … (as mesmas opções de cima) \
+  -o HostKeyAlias=davinci-tunel-sp \
+  -R 0.0.0.0:<15900+id>:127.0.0.1:5900 \
+  tunel@tela-sp.hadken.com
+```
+
+- A **mesma chave** do celular. O `authorized_keys` de lá vem da DE
+  (`GET /api/celulares-sp/chaves`) e libera só a porta da tela:
+  `restrict,port-forwarding,permitlisten="0.0.0.0:<15900+id>" …`. Pedir o controle lá derrubaria
+  o túnel (`ExitOnForwardFailure`): o controle é só pela DE.
+- Chave fixa própria: o `known_hosts` do celular ganha a linha
+  `davinci-tunel-sp ssh-ed25519 AAAA…` (a pública de `/opt/celulares-sp/data/publico`), além da
+  `davinci-tunel`. Cada servidor tem a sua.
+- Laço e espera crescente iguais aos de cima, com pid e log próprios no celular
+  (`run/ssh_sp.pid`, `log/tunel_sp.log`). Se ele cair, a tela abre pela DE como antes.
+- A vigia deste contêiner em São Paulo só vê as conexões de lá: a mesma chave na DE e em São
+  Paulo ao mesmo tempo é o normal, não "chave usada em dois lugares".

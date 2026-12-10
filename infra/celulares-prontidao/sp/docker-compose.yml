@@ -1,0 +1,137 @@
+# Ponte de São Paulo para a tela dos celulares de prontidão (10/12/2026).
+# Ver README.md desta pasta. No servidor de São Paulo fica em /opt/celulares-sp
+# (o instalar.sh copia esta pasta e a do túnel e sobe); NÃO é o compose da DE.
+#
+#   celular ── ssh -R 0.0.0.0:<15900+id>:127.0.0.1:5900 ──► tunel_sp (porta 2222)
+#   navegador ── wss://tela-sp.hadken.com/tela/<id> ──► caddy ──► ponte_sp ──► tunel_sp:<15900+id>
+#   ponte_sp ── HTTPS (Bearer) ──► https://app.hadken.com/api/celulares-sp/* (a DE decide tudo)
+#
+# Redes: web_net = caddy + ponte; sp_net = ponte + túnel. O Caddy não alcança
+# as portas dos celulares; o túnel (exposto na 2222) não alcança o Caddy.
+name: celulares-sp
+
+networks:
+  web_net:
+    driver: bridge
+  # Não é `internal`: o Docker não publica porta (a 2222 do túnel) em rede interna.
+  sp_net:
+    driver: bridge
+
+services:
+  # O MESMO contêiner do túnel da DE (infra/celulares-prontidao/tunel): sshd sem
+  # root, só túnel reverso, uma chave por celular. Aqui cada chave só abre a
+  # porta da TELA (15900+id); quem escreve o authorized_keys é a ponte (com o
+  # que a DE manda). A chave do servidor (hostkeys) é DESTE servidor: os
+  # celulares a fixam como "davinci-tunel-sp" — nunca apagar a pasta.
+  # Sem .env. No servidor, o docker-compose.override.yml (gerado pelo
+  # instalar.sh) troca o context para ./tunel.
+  tunel_sp:
+    build:
+      context: ../tunel
+    restart: unless-stopped
+    # tini como PID 1: a vigia roda ao lado do sshd e os processos de cada
+    # conexão são recolhidos.
+    init: true
+    user: "10022:10022"
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1777
+      - /run:size=1m,mode=0755
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 96m
+    cpus: 0.5
+    pids_limit: 128
+    ports:
+      - "0.0.0.0:2222:2222"
+    volumes:
+      - ./data/chaves:/etc/celulares-tunel/chaves:ro
+      - ./data/hostkeys:/var/lib/celulares-tunel/hostkeys
+      - ./data/publico:/var/lib/celulares-tunel/publico
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks: [sp_net]
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':2222 '"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # O cano: WebSocket do navegador ⇄ TCP do túnel, com pulso na DE. Como o
+  # sshd, roda como 10022: o authorized_keys que ela grava em data/chaves é do
+  # mesmo dono e passa no StrictModes. data/publico (só leitura): os avisos da
+  # vigia do túnel SP, que ela relata à DE junto com o authorized_keys (sem o
+  # relato a DE não oferece a SP). .env (modo 600): DE_URL, SP_TOKEN, ORIGENS,
+  # TUNEL_HOST.
+  ponte_sp:
+    build:
+      context: ./ponte
+    restart: unless-stopped
+    init: true
+    user: "10022:10022"
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    env_file: .env
+    mem_limit: 128m
+    cpus: 0.75
+    pids_limit: 64
+    # Desligando, a ponte fecha as sessões e avisa o fim à DE (até ~10 s).
+    stop_grace_period: 15s
+    volumes:
+      - ./data/chaves:/chaves
+      - ./data/publico:/publico:ro
+    depends_on: [tunel_sp]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks: [web_net, sp_net]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request,sys;
+          sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/saude',timeout=4).status==200 else 1)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # TLS (Let's Encrypt) e só /tela/* para a ponte. SEM access log: o cabeçalho
+  # do subprotocolo do WebSocket leva o ticket (ver Caddyfile).
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    pids_limit: 64
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificados e conta ACME: persistentes (recriar = pedir tudo de novo).
+      - ./data/caddy/data:/data
+      - ./data/caddy/config:/config
+    depends_on: [ponte_sp]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks: [web_net]

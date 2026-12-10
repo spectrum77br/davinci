@@ -24,6 +24,8 @@ Módulos:
 - `ponte`: a sessão em si (WebSocket ⇄ TCP), com tempo máximo e sem uso.
 - `historico`: o que fica no Histórico (abrir, encerrar, falhas, fim da sessão).
 - `alertas`: os avisos da vigia do túnel (chave do celular usada em dois lugares).
+- `sp`: a ponte de São Paulo (10/12/2026): os bytes da tela passam navegador ⇄
+  SP ⇄ celular (tudo no Brasil); a regra continua aqui (rotas /api/celulares-sp).
 
 O IP da loja no celular (app/ip_celular, porta 21080) não muda em nada.
 """

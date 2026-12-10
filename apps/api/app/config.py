@@ -1527,6 +1527,18 @@ class Settings(BaseSettings):
     # Uma sessão de tela dura no máximo isto e cai sozinha sem toque/tecla.
     celulares_sessao_max_min: int = 20
     celulares_ocioso_min: int = 5
+    # Ponte de São Paulo (10/12/2026, app/celulares/sp.py): os BYTES da tela
+    # passam navegador ⇄ SP ⇄ celular (tudo no Brasil); a regra (ticket, trava,
+    # Encerrar, Histórico, stop) continua aqui, pelas rotas /api/celulares-sp.
+    # Endereço do WebSocket da SP (ex. wss://tela-sp.hadken.com/tela); o Abrir
+    # devolve <endereço>/<id> (só com o relato da SP em dia com aquele celular:
+    # POST /api/celulares-sp/estado). Vazio = SP desligada (tudo como antes).
+    celulares_sp_ws_url: str = ""
+    # Segredo dividido com a ponte da SP (Bearer, 32 caracteres ou mais). Vazio
+    # ou curto = as rotas /api/celulares-sp respondem 404 e o Abrir não oferece a SP.
+    celulares_sp_token: str = ""
+    # IPs de onde a SP chama (vírgulas, ex. 216.238.120.147). Vazio = não confere.
+    celulares_sp_ips: str = ""
 
     @property
     def is_prod(self) -> bool:

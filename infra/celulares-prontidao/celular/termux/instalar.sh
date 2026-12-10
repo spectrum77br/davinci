@@ -6,7 +6,9 @@
 # O que faz:
 #   1. busca os segredos no Mac pelo cabo (adb reverse) — eles NÃO passam pelo /sdcard
 #   2. instala openssh e socat
-#   3. grava ~/.davinci (scripts, config, chave fixa do servidor) e o script de boot
+#   3. grava ~/.davinci (scripts, config, chave fixa do servidor) e o script de boot.
+#      Com São Paulo, o celular.conf traz sp_host/sp_porta e o known_hosts uma 2ª linha
+#      (davinci-tunel-sp); o supervisor --conferir confere as duas
 #   4. sobe o supervisor e confere que o controle responde
 # Progresso em /sdcard/Download/dvprep/progresso.txt (o Mac acompanha; sem segredos).
 set -eEu
@@ -139,6 +141,9 @@ esperado=$(awk '{print $1" "$2}' "$DV_DIR/id_ed25519.pub")
 [ "$calc" = "$esperado" ] || falha "a chave privada não é o par da pública"
 
 bash "$DV_DIR/supervisor.sh" --conferir || falha "configuração incompleta"
+if grep -q '^sp_host=' "$DV_DIR/celular.conf"; then
+    etapa "SAO PAULO: 2º túnel, só da tela, configurado"
+fi
 
 # ------------------------------------------------------------ 4. liga e confere
 

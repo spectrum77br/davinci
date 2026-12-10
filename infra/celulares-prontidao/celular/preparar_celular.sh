@@ -5,7 +5,8 @@
 #   infra/celulares-prontidao/celular/preparar_celular.sh --id 7
 #
 # Antes: cadastre o celular no DaVinci (Celulares) para saber o número (id), baixe os
-# APKs (./baixar_apks.sh) e salve a chave pública de host do túnel (ver LEIA-ME.md).
+# APKs (./baixar_apks.sh) e salve a chave pública de host do túnel (ver LEIA-ME.md) e,
+# para a tela também por São Paulo (--sp-host), a do servidor de lá.
 #
 # Pode rodar de novo no mesmo celular: o que já está certo fica como está. Depois do
 # verde o script APAGA do Mac a chave privada do túnel, a senha da tela e a chave de
@@ -18,6 +19,11 @@
 #   --host H             endereço do túnel (padrão app.hadken.com)
 #   --porta P            porta do túnel (padrão 2222)
 #   --chave-servidor F   chave pública de host do túnel (padrão ~/.davinci-celulares/servidor_tunel_ed25519.pub)
+#   --sp-host H          liga o 2º túnel, SÓ da tela, até o servidor de São Paulo (ex. tela-sp.hadken.com);
+#                        sem esta opção, nada de São Paulo (o celular fica como antes)
+#   --sp-porta P         porta do túnel de São Paulo (padrão 2222)
+#   --sp-chave-servidor F  chave pública de host do túnel de São Paulo
+#                        (padrão ~/.davinci-celulares/servidor_tunel_sp_ed25519.pub)
 #   --apks DIR           pasta com os APKs (padrão ~/.davinci-celulares/apks)
 #   --nova-chave         gera outra chave do túnel (tem que colar de novo no DaVinci)
 #   --nova-senha         gera outra senha da tela e chave de acesso (atualizar no DaVinci)
@@ -41,6 +47,10 @@ HOST=app.hadken.com
 PORTA_TUNEL=2222
 USUARIO_TUNEL=tunel
 CHAVE_SERVIDOR=$BASE/servidor_tunel_ed25519.pub
+SP_HOST=""
+SP_PORTA=2222
+CHAVE_SERVIDOR_SP=$BASE/servidor_tunel_sp_ed25519.pub
+SP_OPCAO=0
 APKS=$BASE/apks
 NOVA_CHAVE=0
 NOVA_SENHA=0
@@ -82,6 +92,9 @@ while [ $# -gt 0 ]; do
     --host) HOST=${2:-}; shift 2 ;;
     --porta) PORTA_TUNEL=${2:-}; shift 2 ;;
     --chave-servidor) CHAVE_SERVIDOR=${2:-}; shift 2 ;;
+    --sp-host) SP_HOST=${2:-}; SP_OPCAO=1; shift 2 ;;
+    --sp-porta) SP_PORTA=${2:-}; SP_OPCAO=1; shift 2 ;;
+    --sp-chave-servidor) CHAVE_SERVIDOR_SP=${2:-}; SP_OPCAO=1; shift 2 ;;
     --apks) APKS=${2:-}; shift 2 ;;
     --nova-chave) NOVA_CHAVE=1; shift ;;
     --nova-senha) NOVA_SENHA=1; shift ;;
@@ -101,6 +114,17 @@ re_porta='^[1-9][0-9]{0,4}$'
 [[ $ID =~ $re_id ]] || pare "informe --id com o número do celular no DaVinci (1 a 999)"
 [[ $HOST =~ $re_host ]] || pare "--host inválido"
 [[ $PORTA_TUNEL =~ $re_porta ]] && [ "$PORTA_TUNEL" -le 65535 ] || pare "--porta inválida"
+if [ -n "$SP_HOST" ]; then
+    [[ $SP_HOST =~ $re_host ]] || pare "--sp-host inválido"
+    [[ $SP_PORTA =~ $re_porta ]] && [ "$SP_PORTA" -le 65535 ] || pare "--sp-porta inválida"
+    # o servidor da Alemanha veria a chave do celular em duas conexões ("Chave usada em dois lugares")
+    [ "$SP_HOST:$SP_PORTA" != "$HOST:$PORTA_TUNEL" ] || pare "--sp-host/--sp-porta iguais ao túnel da Alemanha (--host/--porta)"
+    # a configuração de São Paulo só chega ao celular no passo do Termux
+    [ "$PULAR_TERMUX" = 0 ] && [ "$SO_TESTAR" = 0 ] ||
+        pare "o túnel de São Paulo vai para o celular no passo do Termux: rode sem --pular-termux e sem --so-testar"
+elif [ "$SP_OPCAO" = 1 ]; then
+    pare "falta o --sp-host (endereço de São Paulo): --sp-porta e --sp-chave-servidor só valem com ele"
+fi
 PORTA_VNC=$((15900 + ID))
 PORTA_CTL=$((16900 + ID))
 PASTA=$BASE/celular-$ID
@@ -276,20 +300,38 @@ preparar_pasta() {
     chmod 600 "$PASTA"/id_ed25519 "$PASTA"/id_ed25519.pub "$PASTA"/senha_vnc "$PASTA"/chave_acesso
     printf 'celular %s\naparelho %s\npreparado em %s\nportas %s (tela) %s (controle)\n' \
         "$ID" "$INFO_APARELHO" "$(date '+%d/%m/%Y %H:%M')" "$PORTA_VNC" "$PORTA_CTL" >"$PASTA/info.txt"
+    if [ -n "$SP_HOST" ]; then
+        printf 'sao paulo %s:%s porta %s (só a tela)\n' "$SP_HOST" "$SP_PORTA" "$PORTA_VNC" >>"$PASTA/info.txt"
+    fi
+}
+
+# ler_chave_servidor <arquivo> <apelido>: põe em LINHA_KH a linha do known_hosts
+# ("<apelido> ssh-ed25519 AAAA…") e mostra a impressão digital.
+ler_chave_servidor() {
+    local arq=$1 apelido=$2 linha
+    [ -r "$arq" ] || pare "falta $arq (chave pública de host do túnel; ver LEIA-ME.md › Antes de começar). Nunca use ssh-keyscan."
+    # aceita o .pub do servidor ou a linha "known_hosts" (<apelido> ssh-ed25519 …); a linha
+    # com o apelido do OUTRO servidor não passa (davinci-tunel × davinci-tunel-sp)
+    linha=$(sed "s/^$apelido //" "$arq" |
+        grep -E '^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5[0-9A-Za-z+/]+={0,2}( .*)?$' | head -1 || true)
+    [ -n "$linha" ] || pare "$arq não é uma chave ssh-ed25519"
+    LINHA_KH="$apelido $(printf '%s\n' "$linha" | awk '{print $1" "$2}')"
+    printf '%s\n' "$linha" >"$TMP/servidor.pub"
+    diga "Impressão digital: $(ssh-keygen -lf "$TMP/servidor.pub" | awk '{print $2}')"
+    diga "(compare com a que o dono do servidor informou)"
 }
 
 conferir_chave_servidor() {
     passo "Chave fixa do servidor do túnel"
-    [ -r "$CHAVE_SERVIDOR" ] || pare "falta $CHAVE_SERVIDOR (chave pública de host do túnel; ver LEIA-ME.md › Antes de começar). Nunca use ssh-keyscan."
-    local linha
-    # aceita o .pub do servidor ou a linha "known_hosts" da tela Celulares (davinci-tunel ssh-ed25519 …)
-    linha=$(sed 's/^davinci-tunel //' "$CHAVE_SERVIDOR" |
-        grep -E '^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5[0-9A-Za-z+/]+={0,2}( .*)?$' | head -1 || true)
-    [ -n "$linha" ] || pare "$CHAVE_SERVIDOR não é uma chave ssh-ed25519"
-    KNOWN_HOSTS_LINHA="davinci-tunel $(printf '%s\n' "$linha" | awk '{print $1" "$2}')"
-    printf '%s\n' "$linha" >"$TMP/servidor.pub"
-    diga "Impressão digital: $(ssh-keygen -lf "$TMP/servidor.pub" | awk '{print $2}')"
-    diga "(compare com a que o dono do servidor informou)"
+    ler_chave_servidor "$CHAVE_SERVIDOR" davinci-tunel
+    KNOWN_HOSTS_LINHA=$LINHA_KH
+    [ -n "$SP_HOST" ] || return 0
+    passo "Chave fixa do servidor de São Paulo (só a tela)"
+    ler_chave_servidor "$CHAVE_SERVIDOR_SP" davinci-tunel-sp
+    KNOWN_HOSTS_LINHA_SP=$LINHA_KH
+    # cada servidor gera a sua: chave igual = arquivo trocado (o túnel de lá nunca subiria)
+    [ "${KNOWN_HOSTS_LINHA_SP#davinci-tunel-sp }" != "${KNOWN_HOSTS_LINHA#davinci-tunel }" ] ||
+        pare "a chave de São Paulo ($CHAVE_SERVIDOR_SP) é a mesma da Alemanha: confira os arquivos"
 }
 
 # ------------------------------------------------------------------ 3. apps
@@ -511,6 +553,11 @@ termux() {
     printf 'id=%s\nporta_vnc=%s\nporta_ctl=%s\ntunel_host=%s\ntunel_porta=%s\ntunel_usuario=%s\nmax_sessao_min=%s\n' \
         "$ID" "$PORTA_VNC" "$PORTA_CTL" "$HOST" "$PORTA_TUNEL" "$USUARIO_TUNEL" "$MAX_SESSAO_MIN" >"$TMP/dvprep/celular.conf"
     printf '%s\n' "$KNOWN_HOSTS_LINHA" >"$TMP/dvprep/known_hosts"
+    if [ -n "$SP_HOST" ]; then
+        # 2º túnel, só da tela, até São Paulo (o supervisor sobe um laço a mais)
+        printf 'sp_host=%s\nsp_porta=%s\n' "$SP_HOST" "$SP_PORTA" >>"$TMP/dvprep/celular.conf"
+        printf '%s\n' "$KNOWN_HOSTS_LINHA_SP" >>"$TMP/dvprep/known_hosts"
+    fi
 
     # entrega dos segredos pelo cabo: o Mac escuta em 127.0.0.1, o adb reverse liga o
     # 127.0.0.1 do celular a ele. Só quem sabe o token leva, e só uma vez.
@@ -684,6 +731,11 @@ teste_reinicio() {
 resultado() {
     passo "Cadastro no DaVinci"
     diga "Celular nº $ID — túnel $USUARIO_TUNEL@$HOST:$PORTA_TUNEL, portas $PORTA_VNC (tela) e $PORTA_CTL (controle)"
+    if [ -n "$SP_HOST" ]; then
+        diga "São Paulo — túnel $USUARIO_TUNEL@$SP_HOST:$SP_PORTA, porta $PORTA_VNC (só a tela; a mesma chave do celular)"
+    elif [ "$SO_TESTAR" = 0 ]; then
+        diga "São Paulo — sem túnel (a tela só pela Alemanha; para ligar: --sp-host)"
+    fi
     diga ""
     diga "1) No DaVinci: Celulares › no cartão nº $ID, Editar › cole em \"Chave do celular\" esta linha:"
     diga ""
@@ -751,6 +803,8 @@ desligar_depuracao() {
 
 INFO_APARELHO=""
 KNOWN_HOSTS_LINHA=""
+KNOWN_HOSTS_LINHA_SP=""
+LINHA_KH=""
 FICOU_VERDE=0
 
 conferir_mac

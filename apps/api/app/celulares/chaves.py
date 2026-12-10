@@ -20,6 +20,10 @@ Linha gravada para o celular 7 (portas 15907 e 16907):
 O arquivo é reescrito inteiro a partir do banco (ativos com chave), num
 arquivo temporário + rename (o sshd lê a cada conexão, sem recarregar). A
 pasta é um volume dividido com o contêiner do túnel, que monta só leitura.
+
+O túnel de São Paulo (app/celulares/sp.py) recebe o mesmo arquivo, montado
+aqui com `so_tela=True`: só a porta da TELA (lá não há controle), e a ponte
+da SP o busca em GET /api/celulares-sp/chaves.
 """
 
 from __future__ import annotations
@@ -108,22 +112,22 @@ def impressao(chave: str | None) -> str | None:
     return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
 
 
-def linha(celular_id: int, chave: str) -> str:
+def linha(celular_id: int, chave: str, *, so_tela: bool = False) -> str:
+    """A linha do celular. `so_tela` = só a porta da tela (o túnel de São Paulo)."""
     chave = normalizar(chave)
     cid = int(celular_id)
-    return (
-        f'restrict,port-forwarding,permitlisten="0.0.0.0:{porta_vnc(cid)}",'
-        f'permitlisten="0.0.0.0:{porta_ctl(cid)}" {chave} davinci-celular-{cid}'
-    )
+    portas = [porta_vnc(cid)] if so_tela else [porta_vnc(cid), porta_ctl(cid)]
+    opcoes = ",".join(f'permitlisten="0.0.0.0:{p}"' for p in portas)
+    return f"restrict,port-forwarding,{opcoes} {chave} davinci-celular-{cid}"
 
 
-def conteudo(celulares: Iterable[Celular]) -> str:
+def conteudo(celulares: Iterable[Celular], *, so_tela: bool = False) -> str:
     linhas = []
     for c in sorted(celulares, key=lambda x: x.id):
         if not c.ativo or not c.chave_publica:
             continue
         try:
-            linhas.append(linha(c.id, c.chave_publica))
+            linhas.append(linha(c.id, c.chave_publica, so_tela=so_tela))
         except ChaveInvalidaError:
             # Não deve acontecer (a api confere antes de gravar); sem a linha,
             # o celular só não conecta.
@@ -185,6 +189,23 @@ async def sincronizar(session: AsyncSession) -> bool:
     return True
 
 
+def bate(texto: str, celular: Celular, *, so_tela: bool = False) -> bool:
+    """As linhas DESTE celular em `texto` (um authorized_keys) são exatamente a
+    do cadastro (nenhuma, se desativado ou sem chave)? `so_tela` = o arquivo
+    do túnel de São Paulo."""
+    sufixo = f" davinci-celular-{int(celular.id)}"
+    achadas = [x for x in texto.splitlines() if x.endswith(sufixo) and not x.startswith("#")]
+    try:
+        esperado = (
+            [linha(celular.id, celular.chave_publica, so_tela=so_tela)]
+            if celular.ativo and celular.chave_publica
+            else []
+        )
+    except ChaveInvalidaError:
+        esperado = []
+    return achadas == esperado
+
+
 def linha_em_dia(celular: Celular) -> bool | None:
     """A linha DESTE celular no authorized_keys bate com o cadastro? None = sem
     pasta configurada (máquina local). False também quando o arquivo não existe
@@ -197,17 +218,7 @@ def linha_em_dia(celular: Celular) -> bool | None:
         atual = (pasta / ARQUIVO).read_text(encoding="ascii")
     except (OSError, UnicodeDecodeError):
         return False
-    sufixo = f" davinci-celular-{int(celular.id)}"
-    achadas = [x for x in atual.splitlines() if x.endswith(sufixo) and not x.startswith("#")]
-    try:
-        esperado = (
-            [linha(celular.id, celular.chave_publica)]
-            if celular.ativo and celular.chave_publica
-            else []
-        )
-    except ChaveInvalidaError:
-        esperado = []
-    return achadas == esperado
+    return bate(atual, celular)
 
 
 def situacao_arquivo(esperado: str | None = None) -> str:

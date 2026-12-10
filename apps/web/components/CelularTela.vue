@@ -8,11 +8,17 @@
 // "Encerrar" chama o POST /encerrar ANTES de fechar a ligação (contrato da API):
 // a captura para no celular. Fechar a aba ou sair da página também para (a ponte
 // manda o "stop" quando a ligação cai).
+//
+// 10/12/2026: com ws_url_sp na abertura, tenta antes a ligação por São Paulo (os bytes
+// ficam no Brasil); se ela não abrir, cai sozinha na de sempre, pela Alemanha, com o
+// mesmo ticket (lib/celulares.ts abrirLigacao). A barra de cima mostra por onde foi; sem a
+// SP (ws_url_sp vazio, CELULARES_SP_WS_URL desligado) não houve escolha e a barra fica como
+// sempre foi, sem o "via".
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { ClipboardPaste, Eye, Hand, House, Layers, Loader2, Power, Undo2, X } from 'lucide-vue-next'
 import {
-  BOTOES_ANDROID, NOVNC_RFB, type Abertura, type Celular, type Encerramento, type Tecla,
-  enderecoTela, faltaTexto, keysymDoCaractere, mensagemErro, mensagemFechou, podeReabrir,
+  BOTOES_ANDROID, NOVNC_RFB, TEXTO_VIA, type Abertura, type Celular, type Encerramento, type Tecla, type Via,
+  abrirLigacao, enderecoSp, faltaTexto, keysymDoCaractere, mensagemErro, mensagemFechou, podeReabrir,
 } from '~/lib/celulares'
 
 const props = defineProps<{ celular: Celular; abertura: Abertura }>()
@@ -32,12 +38,15 @@ const colarAberto = ref(false)
 const texto = ref('')
 const digitando = ref(false)
 const avisoColar = ref('')
+const via = ref<Via | null>(null)
 const alvo = ref<HTMLDivElement | null>(null)
 const caixaTexto = ref<HTMLTextAreaElement | null>(null)
 // O objeto RFB do noVNC (sem tipos: vem de um módulo carregado em tempo de execução).
 const rfb = shallowRef<any>(null)
 
 let ws: WebSocket | null = null
+// Saiu da tela no meio da espera pela de São Paulo: desiste dela e não abre a outra.
+const desistir = new AbortController()
 let codigoFechou = 0
 let falhaSenha = false
 let porBotao = false
@@ -85,13 +94,31 @@ async function conectar() {
   }
   if (desmontado || !alvo.value) return
   fase.value = 'conectando'
+  let lig: { ws: WebSocket; via: Via } | null
   try {
-    ws = new WebSocket(enderecoTela(props.abertura.ws_path, window.location), props.abertura.subprotocolos)
+    lig = await abrirLigacao(props.abertura, {
+      local: window.location,
+      criar: (url, protocolos) => {
+        const s = new WebSocket(url, protocolos)
+        s.binaryType = 'arraybuffer'
+        return s
+      },
+      sinal: desistir.signal,
+    })
   } catch {
     fechou(0, 'Não deu para abrir a ligação com a tela. Abra de novo.')
     return
   }
-  ws.binaryType = 'arraybuffer'
+  // Daqui até o new RFB tudo roda na mesma volta (sem await): a de São Paulo já chega
+  // aberta e o noVNC tem de estar ouvindo antes da 1ª mensagem do celular.
+  if (!lig) return
+  if (desmontado || porBotao || !alvo.value) {
+    try { lig.ws.close() } catch { /* já fechada */ }
+    return
+  }
+  ws = lig.ws
+  // O "via" só quando houve escolha (a SP foi oferecida); sem SP, a barra de sempre.
+  via.value = enderecoSp(props.abertura.ws_url_sp) ? lig.via : null
   // Registrado antes do noVNC: roda antes do "disconnect" dele.
   ws.addEventListener('close', (e) => { codigoFechou = e.code })
   const r = new RFB(alvo.value, ws, { credentials: { password: senha }, shared: true })
@@ -195,6 +222,8 @@ function copiar() {
 async function encerrar() {
   if (fase.value === 'encerrando') return
   porBotao = true
+  // Ainda esperando a de São Paulo: desiste dela (e não abre a outra).
+  desistir.abort()
   fase.value = 'encerrando'
   colarAberto.value = false
   const r = rfb.value
@@ -246,6 +275,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   desmontado = true
+  desistir.abort()
   document.body.style.overflow = ''
   clearInterval(relogio)
   clearTimeout(tempoAviso)
@@ -280,6 +310,7 @@ onBeforeUnmount(() => {
             <div class="truncate text-xs text-white/60">
               {{ celular.titular }}
               <template v-if="aoVivo"> · <span :class="falta < 120000 ? 'font-semibold text-amber-300' : ''">{{ faltaTexto(falta) }}</span></template>
+              <span v-if="via" data-via :title="via === 'sp' ? 'A tela passa pelo servidor de São Paulo.' : 'A tela passa pelo servidor da Alemanha.'" class="text-[11px] text-white/40"> · {{ TEXTO_VIA[via] }}</span>
             </div>
           </div>
         </div>

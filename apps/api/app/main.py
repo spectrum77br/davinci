@@ -40,6 +40,7 @@ from app.routers import automacoes as automacoes_router
 from app.routers import bancos as bancos_router
 from app.routers import cadastros as cadastros_router
 from app.routers import celulares as celulares_router
+from app.routers import celulares_sp as celulares_sp_router
 from app.routers import chamados as chamados_router
 from app.routers import chamados_emails as chamados_emails_router
 from app.routers import chamados_ia as chamados_ia_router
@@ -297,6 +298,9 @@ ip_celular_router.mascarar_codigo_no_access_log()  # código de uso único fora 
 app.include_router(celulares_router.router)
 app.include_router(celulares_router.router_tela)
 celulares_router.mascarar_ticket_no_log()  # ticket de uso único fora dos logs do uvicorn
+# Ponte de São Paulo (10/12/2026): as rotas de máquina da SP (Bearer, fora do openapi;
+# 404 sem CELULARES_SP_TOKEN). A regra da tela continua aqui; lá passam só os bytes.
+app.include_router(celulares_sp_router.router_sp)
 app.include_router(adspower_agent_router.router)
 app.include_router(stores_router.router)
 app.include_router(cadastros_router.router)
