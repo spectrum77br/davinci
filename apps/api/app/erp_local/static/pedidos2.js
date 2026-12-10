@@ -940,7 +940,8 @@ function pvDescricao(i){
  const numero=numeroDoCodigo(sku,m.tags?m.tags.split(' '):[]),kit=i.kit===true||sku.includes('+');
  return (m.porNumero.get(`${kit}|${numero}`)||m.porNumero.get(`${!kit}|${numero}`))?.nome||'';
 }
-const pvProdutoText=i=>`${pvTimes(i)}${pvDescricao(i)||i.nome||i.sku||pvDash}`;
+// A do servidor (`descricao`, o registro do item na lista) vem primeiro: quem só consulta não lê o cadastro.
+const pvProdutoText=i=>`${pvTimes(i)}${String(i.descricao||'').trim()||pvDescricao(i)||i.nome||i.sku||pvDash}`;
 // O rastreio que a pessoa leu agora no selo "Ler na conta" (até a próxima leitura da lista trazê-lo).
 const pvTracking=new Map();
 const pvLabel={aguardando:'Aguardando',disponivel:'Disponível'};

@@ -45,6 +45,8 @@ const VENDAS_M743=[
  venda(313801,[item('b051.24','Mala de Bordo ABS 24 Polegadas')]),
  venda(313802,[item('zz123','Produto sem cadastro XYZ')]),
  venda(313803,[item('x999','Título do anúncio do excluído')]),
+ // A lista do servidor já traz a Descrição do registro do item (`descricao`): vale primeiro (quem só consulta não lê o cadastro).
+ venda(313804,[{...item('zz777','Título do anúncio Z'),descricao:'Descrição do registro (servidor)'}]),
 ];
 
 async function setup(opts={}){
@@ -83,6 +85,7 @@ test('M-743: the column is "Descrição" (header and Layout; the key stays "prod
  // Sem produto no cadastro (ou só excluído): o título do anúncio, como antes, nunca vazio.
  assert.deepEqual(e.linhas(313802),[['Produto sem cadastro XYZ','Anúncio: Produto sem cadastro XYZ (zz123)']]);
  assert.deepEqual(e.linhas(313803),[['Título do anúncio do excluído','Anúncio: Título do anúncio do excluído (x999)']]);
+ assert.deepEqual(e.linhas(313804),[['Descrição do registro (servidor)','Anúncio: Título do anúncio Z (zz777)']]);
  // O Código segue com a dica de antes (sem "Anúncio:").
  assert.equal(e.cell(313759,'Código').querySelector('.pv-linha').title,`${OUKITEL} (dg010)`);
  // A célula segue com o texto inteiro (desc-inteira), como a M-658.

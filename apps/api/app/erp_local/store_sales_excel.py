@@ -176,6 +176,8 @@ def _cells(row, keys, situations, por_sku, chamados, catalogo, reembolsos):
 
     def descricao(i):
         # M-743: a Descrição do produto no cadastro (o registro do item); sem ele, o título do anúncio.
+        if i.get("descricao"):
+            return i["descricao"]
         p = catalogo.get(stock_consult.registro_do_item(i)) if catalogo is not None else None
         return (p or {}).get("nome") or i["nome"] or i["sku"]
 

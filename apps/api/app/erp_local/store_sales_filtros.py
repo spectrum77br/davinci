@@ -1403,6 +1403,9 @@ def com_estoque(item, catalogo):
         **item,
         "nome": item["nome"] or (p["nome"] if p else ""),
         "estoque": p["disponivel"] if p else None,
+        # M-743: a Descrição do cadastro (do registro do item) para a coluna Descrição, também de quem
+        # só consulta (a tela dele não lê o cadastro do ERP); sem cadastro, "".
+        "descricao": p["nome"] if p else "",
     }
 
 

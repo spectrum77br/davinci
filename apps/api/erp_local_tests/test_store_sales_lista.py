@@ -559,6 +559,7 @@ def test_each_sale_brings_cep_items_kit_parts_tag_label_and_tracking(base):
     (kit,) = example["itens"]
     assert kit == {
         "estoque": "0",
+        "descricao": "Kit Celular Doogee 90 com fone",  # M-743: a Descrição do cadastro
         "sku": "dg090.pi+a001.pi",
         "nome": "Kit Celular Doogee 90 com fone",
         "quantidade": "1",
@@ -594,6 +595,7 @@ def test_each_sale_brings_cep_items_kit_parts_tag_label_and_tracking(base):
     assert [i["sku"] for i in suitcases] == ["b115.16.20.24", "b112.16.20.24"]
     assert suitcases[0] == {
         "estoque": None,
+        "descricao": "",  # M-743: sem cadastro (b115.16.20.24 fora do registro deste exemplo)
         "sku": "b115.16.20.24",
         "nome": "",
         "quantidade": "1",
