@@ -167,7 +167,8 @@ const tela = (rel) => fs.readFileSync(path.resolve(__dirname, '../components', r
 {
   const r = rodarSetup(tela('AtendimentoMetricas.vue'), 'AtendimentoMetricas.vue')
   assert.equal(r.ok, true, `o setup do AtendimentoMetricas quebrou: ${r.erro?.stack || r.erro}`)
-  for (const n of ['carregar', 'grupos', 'visaoAdmin', 'lojasTempo', 'totais', 'tempo']) {
+  // M-729 (10/12/2026): a tabela por conta, com a barra (Data, Layout, Excel) e o total.
+  for (const n of ['carregar', 'visaoAdmin', 'lojasTempo', 'naTela', 'total', 'colunasVisiveis', 'mudarData', 'aplicarDatas', 'baixarExcel', 'filtrar']) {
     assert.ok(n in r.ligacoes, `AtendimentoMetricas: ${n} não chegou ao template`)
   }
 }

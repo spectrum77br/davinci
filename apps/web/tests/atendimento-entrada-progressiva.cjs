@@ -153,7 +153,7 @@ async function run() {
     freshSummary.resolve({ lojas: [], nao_lidas_duoke: 0 }); freshEmail.resolve({ aguardando: 0, chamados: 0 })
     await summaryRefresh; await emailRefresh; await settle()
     oldSummary.resolve({ lojas: [], nao_lidas_duoke: 9 }); oldEmail.resolve({ aguardando: 8, chamados: 0 }); await settle()
-    assert.equal(m.state.naoLidasDuoke, 0, 'resumo antigo não reintroduz avisos após a leitura')
+    assert.equal(m.state.resumo.nao_lidas_duoke, 0, 'resumo antigo não reintroduz avisos após a leitura')
     assert.equal(m.state.emailEsperando, 0, 'contagem antiga de e-mail também é ignorada')
     assert.equal(m.state.resumoErro, null)
     m.stop()
@@ -176,7 +176,7 @@ async function run() {
     assert.equal(lists, 2, 'lista em voo é descartada e conferida novamente após a leitura')
     assert.equal(m.state.itens[0].numero_duoke, 0, 'nova consulta confirma o visto recebido do detalhe')
     assert.equal(m.state.itens[0].visto_em, '2026-10-19T15:00:00Z')
-    assert.equal(m.state.naoLidasDuoke, 0)
+    assert.equal(m.state.resumo.nao_lidas_duoke, 0)
     m.stop()
   }
   {

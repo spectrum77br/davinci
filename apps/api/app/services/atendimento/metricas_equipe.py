@@ -311,6 +311,11 @@ class Numeros:
             "tempo_medio_min": round(sum(self.tempos) / n, 1) if n else None,
             # Para BAIXO (16/11/2026): 89,95% não pode virar "90%" na tela.
             "pct_no_prazo": (1000 * self.no_prazo // decididas) / 10 if decididas else None,
+            # M-729 (10/12/2026): as contas por trás do tempo médio e do no prazo, para a linha
+            # "Todas as contas" da tabela somar SÓ as contas que o filtro deixa na tela.
+            "tempo_soma_min": round(sum(self.tempos), 1),
+            "no_prazo": self.no_prazo,
+            "vencidas": self.vencidas,
         }
 
 
@@ -419,17 +424,20 @@ async def resumo(
     agora: datetime | None = None,
     turnos: Mapping[tuple[UUID | None, str, UUID | None], Mapping[str, Any]] | None = None,
     nomes_das_lojas: Mapping[UUID, str] | None = None,
+    desde: datetime | None = None,
 ) -> dict:
     """As equipes (com as % somadas das lojas delas), "sem equipe" e as lojas todas, no período.
 
     `turnos` = os de `routers.atendimento._turnos_das_lojas` no mesmo período (o tempo de
     resposta; sem eles, nada de tempo); `nomes_das_lojas` = o nome de hoje de cada loja (o da
-    Caixa), no lugar do nome da integração.
+    Caixa), no lugar do nome da integração. O período vai de `desde` (sem ele, `dias` antes de
+    `agora`) até `agora` — nas "Datas específicas" da Métricas (M-729), `agora` é o fim do dia
+    escolhido.
     """
     from app.models import Integration
 
     agora = agora or datetime.now(UTC)
-    desde = agora - timedelta(days=dias)
+    desde = desde or agora - timedelta(days=dias)
     por_loja = await numeros_por_loja(session, desde, agora)
     for (integ, _plataforma, _robo), t in (turnos or {}).items():
         if integ is None:

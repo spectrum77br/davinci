@@ -357,20 +357,19 @@ async function principal() {
     assert.match(html, /mostrar mais/)
   }
 
-  // ------------------------------------------------ a página: a aba só para admin
+  // ------------------------------------------------ a página: a aba SAIU da tela (M-729)
+  // 10/12/2026, o dono: "Excluir abas manual do agente, automático, banco de respostas" e
+  // "Deixe como está por trás da tela" — o componente e as rotas ficam, só a aba saiu.
   {
     const pagina = web('pages/atendimento.vue')
     const { descriptor } = parse(pagina, { filename: 'atendimento.vue' })
     const setup = descriptor.scriptSetup.content
     const tplPagina = descriptor.template.content
-    assert.match(setup, /import \{[^}]*\bLibrary\b[^}]*\} from 'lucide-vue-next'/)
-    assert.match(setup, /type Aba = [^\n]*\| 'banco'\n/)
-    const abas = [...(setup.match(/const ABAS[\s\S]*?\n\]/) || [''])[0].matchAll(/value: '([a-z]+)', label: '([^']+)', icon: (\w+)/g)].map((m) => [m[1], m[2], m[3]])
-    assert.deepEqual(abas.at(-1), ['banco', 'Banco de respostas', 'Library'], 'a última aba')
-    assert.match(setup, /function abasDe\(veEmail: boolean\) \{\n {2}return ABAS\.filter\(\(a\) => \(a\.value !== 'mail' \|\| veEmail\) && \(a\.value !== 'banco' \|\| ehAdmin\.value\)\)\n\}/)
-    assert.match(setup, /banco: 'Banco',\n\}/, 'o nome curto na barra da tela cheia')
-    assert.match(tplPagina, /<LazyAtendimentoBanco v-if="aba === 'banco' && ehAdmin" :pode-revisar="isAdmin" \/>/)
-    assert.match(setup, /const isAdmin = computed\(\(\) => mexe\.value && ehAdmin\.value\)/, 'revisa = admin que mexe (a API pede o mesmo)')
+    const abas = [...(setup.match(/const ABAS[\s\S]*?\n\]/) || [''])[0].matchAll(/value: '([a-z]+)'/g)].map((m) => m[1])
+    assert.ok(!abas.includes('banco'), 'o Banco de respostas não é mais aba')
+    assert.doesNotMatch(tplPagina, /AtendimentoBanco/, 'a tela não monta mais o Banco')
+    assert.ok(fs.existsSync(path.join(__dirname, '../components/AtendimentoBanco.vue')), 'o componente fica no código')
+    assert.match(setup, /const isAdmin = computed\(\(\) => mexe\.value && ehAdmin\.value\)/, 'mexer = admin que mexe (a API pede o mesmo)')
   }
   console.log('ok — atendimento-banco')
 }

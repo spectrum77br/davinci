@@ -6554,12 +6554,20 @@ def _p90(valores: list[float]) -> float:
 
 
 async def _turnos_das_lojas(
-    session: AsyncSession, scope: TeamScope, desde: datetime, agora: datetime
+    session: AsyncSession,
+    scope: TeamScope,
+    desde: datetime,
+    agora: datetime,
+    ate: datetime | None = None,
 ) -> dict[tuple[UUID | None, str, UUID | None], dict[str, Any]]:
     """Os turnos do cliente por loja, a conta de `_metricas_lojas` (ver lá): por (integração,
     plataforma, canal do robô), {"conta", "recebidas", "tempos" (os minutos de cada primeira
     resposta), "no_prazo", "vencidas"}. A aba Métricas das equipes (16/11/2026) soma os
     `tempos` de cada equipe para o tempo médio (`metricas_equipe.resumo`).
+
+    `ate` (M-729, 10/12/2026: as "Datas específicas" da Métricas): só conta a espera que
+    COMEÇOU antes dele (a resposta pode vir depois, como a de antes do período não entra). Sem
+    `ate`, a conta de sempre (até agora). A vencida continua pelo relógio de `agora`.
 
     16/11/2026 (o tempo "calculado certinho"): as réguas da espera são de
     `metricas_equipe` — o que a fala do comprador é (`fala_do_comprador`: cartão, cortesia ou
@@ -6671,6 +6679,8 @@ async def _turnos_das_lojas(
         # vira um jeito de apagar a vencida, e o bloqueio por reclamação é falha da loja.
         aberta_conta = not info.sem_resposta_necessaria
         for inicio, fim in regua.esperas(msgs, clique):
+            if ate is not None and inicio >= ate:
+                continue  # começou depois do fim do período escolhido
             if fim is not None:
                 _contar_resposta(loja, inicio, fim, prazo, desde)
             elif inicio >= desde and aberta_conta:

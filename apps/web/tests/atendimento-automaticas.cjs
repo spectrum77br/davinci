@@ -1415,17 +1415,18 @@ async function principal() {
 // ------------------------------------------------ a página e a conversa
 {
   const pagina = web('pages/atendimento.vue')
-  // A Caixa Humano (09/10/2026) logo depois da Caixa; o E-mail (08/10/2026) depois.
-  assert.match(pagina, /type Aba = 'caixa' \| 'humano' \| 'mail' \| 'lojas' \| 'manual' \| 'modelos' \| 'automaticas' \| 'metricas'/)
-  const abas = [...(pagina.match(/const ABAS[\s\S]*?\n\]/) || [''])[0].matchAll(/value: '([a-z]+)', label: '([^']+)', icon: (\w+)/g)].map((m) => [m[1], m[2], m[3]])
-  assert.deepEqual(abas.map((a) => a[0]), ['caixa', 'humano', 'mail', 'lojas', 'manual', 'modelos', 'automaticas', 'metricas'], 'entre "Respostas prontas" e "Métricas"')
-  assert.deepEqual(abas[6], ['automaticas', 'Automáticas', 'Bot'])
-  assert.match(pagina, /import \{[^}]*\bBot\b[^}]*\} from 'lucide-vue-next'/)
-  // `?tab=automaticas` abre direto (a regra geral das abas).
-  // (27/10/2026: as abas à mostra — a aba E-mail só para admin; 28/10: ou a permissão atendimento_email.)
+  // A aba Automáticas SAIU SÓ DA TELA (M-729, Prévia 138, 10/12/2026; o dono: "Deixe como está
+  // por trás da tela"): o motor (teto de 400/dia), as rotas e o componente continuam; a lista de
+  // abas é Caixa | E-mail | Contas e modo | Métricas | Gerente, sem símbolo.
+  const abas = [...(pagina.match(/const ABAS[\s\S]*?\n\]/) || [''])[0].matchAll(/value: '([a-z]+)', label: '([^']+)'/g)].map((m) => [m[1], m[2]])
+  assert.deepEqual(abas.map((a) => a[0]), ['caixa', 'mail', 'lojas', 'metricas', 'gerente'], 'sem a aba Automáticas')
+  assert.doesNotMatch(pagina, /LazyAtendimentoAutomaticas/, 'a aba não monta mais o componente')
+  assert.ok(fs.existsSync(path.resolve(__dirname, '../components/AtendimentoAutomaticas.vue')), 'o componente fica no código')
+  // `?tab=automaticas` (link antigo) abre a Caixa: a regra geral só aceita as abas à mostra.
   assert.match(pagina, /const aba = ref<Aba>\(abasDe\(veAbaEmail\.value\)\.some\(\(a\) => a\.value === abaQuery\) \? \(abaQuery as Aba\) : 'caixa'\)/)
-  assert.match(pagina, /<LazyAtendimentoAutomaticas v-if="aba === 'automaticas'" :can-edit="canEdit" @abrir-conversa="abrirConversaNaCaixa" \/>/)
+  // A função que abre a conversa na Caixa fica: os Brindes ainda a usam.
   assert.match(pagina, /function abrirConversaNaCaixa\(id: string\) \{\n {2}aba\.value = 'caixa'\n {2}selecionar\(id\)\n\}/)
+  assert.match(pagina, /<AtendimentoBrindesLista @abrir-conversa="abrirConversaNaCaixa" \/>/)
   // A mesma trava da página (fase de observação, 07/10/2026: toda pessoa
   // ativa vê, só ATENDIMENTO_USUARIOS mexe — `canEdit`): a aba não abre nada novo.
   assert.match(pagina, /definePageMeta\(\{ middleware: \['atendimento'\] \}\)/)

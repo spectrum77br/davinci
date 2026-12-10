@@ -92,8 +92,9 @@ const M = requerer('~/components/AtendimentoManual.vue')
   // A API: quem mexeu por último.
   assert.match(api('schemas/atendimento.py'), /class RegraOut\(BaseModel\):[\s\S]*?atualizado_por_nome: str \| None = None/)
   assert.match(api('routers/atendimento.py'), /atualizado_por_nome=\(nomes or \{\}\)\.get\(r\.atualizado_por\)/)
-  // A aba.
-  assert.match(web('pages/atendimento.vue'), /\{ value: 'manual', label: 'Manual do agente', icon: BookOpen \}/)
+  // A aba SAIU da tela (M-729, 10/12/2026: "Excluir abas manual do agente…"; "Deixe como está
+  // por trás da tela"): o componente, as 49 regras e as rotas ficam.
+  assert.doesNotMatch(web('pages/atendimento.vue'), /value: 'manual'|AtendimentoManual/)
 }
 
 // ------------------------------------------------ as funções puras

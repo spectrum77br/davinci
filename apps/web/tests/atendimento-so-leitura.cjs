@@ -157,7 +157,7 @@ const pagina = sfc('../pages/atendimento.vue')
   assert.deepEqual(meta, { middleware: ['atendimento'] }, 'página: só o middleware `atendimento` (sem o `admin`)')
 
   // As chaves de mexer da página, para cada pessoa.
-  const js = trecho(setup, 'const mexe = computed', 'const agora = useRelogio()') + '\nreturn { mexe, soLeitura, canEdit, canDelete, isAdmin, canSugerir }'
+  const js = trecho(setup, 'const mexe = computed', 'const agora = useRelogio()') + '\nreturn { mexe, soLeitura, canEdit, isAdmin, canSugerir }'
   const flags = (u) => {
     const auth = { user: u }
     const useCanFalso = (resource, action) => Vue.computed(() => u.role === 'admin' || u.permissions?.[resource]?.[action] === true)
@@ -166,9 +166,9 @@ const pagina = sfc('../pages/atendimento.vue')
     )
     return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.value]))
   }
-  assert.deepEqual(flags(DONO), { mexe: true, soLeitura: false, canEdit: true, canDelete: true, isAdmin: true, canSugerir: true })
+  assert.deepEqual(flags(DONO), { mexe: true, soLeitura: false, canEdit: true, isAdmin: true, canSugerir: true })
   for (const u of [ADMIN_FORA, COMUM, COM_RECURSO]) {
-    assert.deepEqual(flags(u), { mexe: false, soLeitura: true, canEdit: false, canDelete: false, isAdmin: false, canSugerir: true }, u.id)
+    assert.deepEqual(flags(u), { mexe: false, soLeitura: true, canEdit: false, isAdmin: false, canSugerir: true }, u.id)
   }
   // 28/10/2026: quem RESPONDE (o /me com `atendimento_responde`) cuida da conversa, sem configurar a caixa.
   const responde = (u) => {
@@ -187,9 +187,10 @@ const pagina = sfc('../pages/atendimento.vue')
   assert.match(tela, /<AtendimentoConversa[\s\S]*?:can-edit="canResponder"\s+:can-sugerir="canSugerir"/)
   assert.doesNotMatch(tela, /<AtendimentoConversa[^>]*:can-edit="canEdit"/)
   assert.match(tela, /<LazyAtendimentoCanais v-if="aba === 'lojas'" :can-edit="canEdit" :is-admin="isAdmin"/)
-  assert.match(tela, /<LazyAtendimentoManual v-if="aba === 'manual'" :can-edit="canEdit" :can-delete="canDelete" \/>/)
-  assert.match(tela, /<LazyAtendimentoModelos v-if="aba === 'modelos'" :can-edit="canEdit" :can-delete="canDelete"/)
-  assert.match(tela, /<LazyAtendimentoAutomaticas v-if="aba === 'automaticas'" :can-edit="canEdit"/)
+  // M-729 (10/12/2026): o Manual do agente, as Automáticas, o Banco de respostas e as Respostas
+  // prontas saíram SÓ DA TELA (o `canDelete` ia só para elas e saiu junto).
+  assert.doesNotMatch(tela, /LazyAtendimento(Manual|Modelos|Automaticas|Banco)\b/)
+  assert.doesNotMatch(setup, /const canDelete\b/)
 }
 
 // ------------------------------------------------ components/AppSidebar.vue (o menu)

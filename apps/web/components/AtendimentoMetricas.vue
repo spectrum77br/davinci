@@ -1,44 +1,41 @@
 <script lang="ts">
-// Aba "Métricas" do Atendimento. Refeita em 13/11/2026 ("por equipe e não mais por loja; traz as
-// %; faz o agente 1 vez por dia trazer uma análise geral") e de novo em 16/11/2026 — o Eduardo:
-// "uma lista em cima a % de mensagens enviadas automático, daí a lista mostrando tempo de resposta
-// de cada equipe pegando a média geral mesmo, e se abrir mostra específico; em lista, tirando esse
-// bloco". Para o ADMIN:
-// 1. a "Análise do dia" que o agente escreve às 07:40 (GET /metricas/analise), com o negrito do
-//    texto dele (o **…**) virando negrito de verdade;
-// 2. o período (24 h, 7, 15, 30 dias) e "atualizar";
-// 3. no topo, SAIU SOZINHO: das respostas das lojas no chat (pela IA, pela equipe no DaVinci e
-//    por fora), quantas a IA mandou sozinha — sem as mensagens automáticas (a meta do dono: 60%);
-// 4. a LISTA das equipes (Londres, Israel, Marrocos; "sem equipe" e "todas as lojas" no fim), cada
-//    linha com o que saiu sozinho, o TEMPO MÉDIO da primeira resposta (a média das esperas
-//    respondidas), o no prazo e a aprovação da IA (a régua do envio sozinho, 75%); clicar abre as
-//    lojas dela, com os mesmos números (GET /metricas/equipes; a conta é de
-//    apps/api/app/services/atendimento/metricas_equipe.py).
-// Saíram os cartões grandes e o select "Ver lojas…" (16/11).
-// O tempo "calculado certinho" (16/11/2026, a auditoria com os dados de produção): a espera vai
-// do comprador ESCREVER até a resposta de verdade da loja (pessoa ou IA) ou o "Não precisa de
-// resposta" — o cartão do produto e o "ok/obrigado" não abrem, o recibo da foto não fecha, a
-// conversa fechada não fica vencida, só o chat entra (a conta é do backend; a tela só explica).
-// O "no prazo" aparece para BAIXO e a cor sai do mesmo número (`noPrazoNaTela`).
-// QUEM NÃO É ADMIN (as rotas das equipes e da análise são só de admin: 403 `admin_only`) vê só a
-// tabela das lojas do GET /metricas — o tempo de resposta, no escopo dele —, como antes. O admin
-// que levar 403 ali (o papel mudou) cai na mesma tabela, sem erro na tela.
+// Aba "Métricas" do Atendimento. M-729 (Prévia 138, 10/12/2026), pedido do dono: "métricas:
+// plataforma, conta, equipe, IA resposta (só o percentual), tempo-resposta, tempo resposta no prazo,
+// IA aprovação; filtro por plataforma, conta, data (datas específicas ou 7, 15, 30 dias), layout
+// (visualizar e filtrar) e Excel"; "visual semelhante à tabela de vendas".
+// Saíram da tela a Análise do dia (o agente continua gerando às 07:40; a rota
+// /metricas/analise fica), o Período (24 h/7/15/30), o card "N% das respostas saíram sozinhas" e a
+// tabela "Por equipe". Entrou UMA tabela por CONTA com o que o GET /metricas/equipes já devolve em
+// `lojas[]` (a conta é de apps/api/app/services/atendimento/metricas_equipe.py):
+//   Plataforma | Conta | Equipe | IA resposta (o que a IA respondeu sozinha: só o %, verde a
+//   partir da meta de 60%, vermelho abaixo) | Tempo de resposta (o tempo médio, "3 h 57 min") |
+//   Resposta no prazo (%) | IA aprovação (%; "—" sem decisão).
+// A última linha, em negrito: "Todas as contas (N)", a soma das N contas que estão na tela (com a
+// busca e os filtros de agora) — as contas por trás de cada % (respostas, decisões, esperas)
+// vêm de cada linha, então a soma é a conta certa, não a média das %.
+// Ordem: Plataforma e depois Conta. Barra: Buscar conta… | Plataforma | Conta | Data (7, 15 ou 30
+// dias — padrão 30 — ou "Datas específicas" De/Até com Aplicar; a API aceita `de`/`ate`) | Layout
+// (a caixinha de cada coluna e o "Filtrar" em TODAS, o padrão da M-721) | Excel (o que está na
+// tela: as linhas filtradas e as colunas visíveis, com a linha do total) | Atualizar e, à direita,
+// "N contas".
+// QUEM NÃO É ADMIN (as rotas das equipes são só de admin: 403 `admin_only`, a mesma permissão de
+// hoje) continua vendo a tabela das contas do GET /metricas — o tempo de resposta, no escopo dele —
+// com a Data de 7, 15 ou 30 dias. O admin que levar 403 ali (o papel mudou) cai na mesma tabela.
+import { duracao, plataformaInfo } from '~/components/AtendimentoPlataforma.vue'
 
+export type Periodo = { dias: number; de?: string | null; ate?: string | null }
+export const PERIODOS = [7, 15, 30]
+export const DIAS_PADRAO = 30
+// As "Datas específicas": no máximo o mesmo tanto que a API aceita (MAX_DIAS do router).
+export const MAX_DIAS = 90
 export const ROTAS = {
   lojas: (dias: number) => `/api/atendimento/metricas?dias=${dias}`,
-  equipes: (dias: number) => `/api/atendimento/metricas/equipes?dias=${dias}`,
-  analise: '/api/atendimento/metricas/analise',
+  contas: (p: Periodo) => (p.de && p.ate
+    ? `/api/atendimento/metricas/equipes?de=${p.de}&ate=${p.ate}`
+    : `/api/atendimento/metricas/equipes?dias=${p.dias}`),
 }
-export const PERIODOS = [1, 7, 15, 30]
-// A régua do envio sozinho (`regua.LIMIAR_PADRAO`, 75% desde a virada de 13/11/2026): verde a
-// partir dela; âmbar de 60%.
-export const REGUA = 0.75
-export const ATENCAO = 0.6
-// A meta do que sai sozinho (13/11/2026, o dono: "o foco é chegar em 60% pelo menos auto").
+// A meta do que a IA responde sozinha (13/11/2026, o dono: "o foco é chegar em 60% pelo menos auto").
 export const META_SOZINHO = 0.6
-export const FUSO = 'America/Sao_Paulo'
-// O cron `atendimento_analise_diaria` (apps/api/app/worker.py): 07:40 de São Paulo.
-export const HORA_ANALISE = '07:40'
 
 export type Numeros = {
   decisoes: number
@@ -46,19 +43,18 @@ export type Numeros = {
   aprovacao?: number | null
   ia_enviou: number
   equipe_enviou: number
-  // 16/11/2026: as respostas das lojas no chat, as por fora, a parte da IA, as esperas
-  // respondidas, o tempo médio da primeira resposta (minutos) e o no prazo (0–100).
   respostas?: number
-  fora?: number
   pct_sozinho?: number | null
   respondidas?: number
   tempo_medio_min?: number | null
   pct_no_prazo?: number | null
+  // M-729: as contas por trás do tempo médio e do no prazo (a soma da linha "Todas as contas").
+  tempo_soma_min?: number
+  no_prazo?: number
+  vencidas?: number
 }
-export type EquipeMetrica = Numeros & { equipe: string; lojas: number }
-export type LojaDaEquipe = Numeros & { integration_id: string; loja: string; plataforma: string | null; equipe: string | null }
-export type MetricasEquipes = { dias: number; equipes: EquipeMetrica[]; sem_equipe?: Numeros & { lojas: number }; lojas: LojaDaEquipe[]; total: Numeros }
-export type Analise = { dia: string; texto: string; gerada_em: string; modelo?: string | null }
+export type LinhaConta = Numeros & { integration_id: string; loja: string; plataforma: string | null; equipe: string | null }
+export type MetricasContas = { dias: number; lojas: LinhaConta[]; total: Numeros; de?: string; ate?: string }
 export type LojaMetrica = {
   integration_id?: string | null
   conta: string | null
@@ -70,119 +66,141 @@ export type LojaMetrica = {
   pct_no_prazo: number | null
 }
 export type MetricasLojas = { dias: number; lojas: LojaMetrica[] }
-export type Grupo = { chave: string; nome: string; lojas: number; numeros: Numeros; total?: boolean }
-export type Trecho = { texto: string; negrito: boolean }
 
-// A aprovação (0–1) pelas contagens; sem decisão, null.
-export function aprovacao(n: Pick<Numeros, 'decisoes' | 'acertos'> | null | undefined): number | null {
-  if (!n || !n.decisoes) return null
-  return (n.acertos || 0) / n.decisoes
-}
-// Para BAIXO: 74,5% aparece "74%" (âmbar) — nunca "75%" sem ter batido a régua.
-export function pctAprovacao(a: number | null): string {
-  return a === null ? '—' : `${Math.floor(a * 100 + 1e-6)}%`
-}
-export function corAprovacao(a: number | null): string {
-  if (a === null) return 'text-muted-foreground'
-  if (a >= REGUA) return 'text-emerald-700 dark:text-emerald-300'
-  if (a >= ATENCAO) return 'text-amber-700 dark:text-amber-300'
-  return 'text-red-600 dark:text-red-400'
-}
-// "no prazo" (0–100) como aparece na tela: o número inteiro, para BAIXO como as outras % daqui
-// (16/11/2026: 89,6% aparecia "90%" em âmbar — o número arredondado para cima e a cor pelo valor
-// cru discordavam; o backend manda 1 casa, e 89,47 virava 89,5 e depois "90%"). Nunca "90%"
-// sem ter batido a régua da Amazon; a cor e o número saem DESTE mesmo inteiro.
-export function noPrazoNaTela(v: number | null | undefined): number | null {
-  if (v === null || v === undefined || Number.isNaN(Number(v))) return null
-  return Math.floor(Number(v) + 1e-6)
-}
-// A cor do "no prazo": a régua da Amazon (90%), sobre o número que aparece.
-export function corPrazo(v: number | null | undefined): string {
-  const n = noPrazoNaTela(v)
-  if (n === null) return 'text-muted-foreground'
-  if (n >= 90) return 'text-emerald-700 dark:text-emerald-300'
-  if (n >= 75) return 'text-amber-700 dark:text-amber-300'
-  return 'font-semibold text-red-600 dark:text-red-400'
-}
-// O que saiu sozinho (0–1): o do backend; sem ele, a conta; sem resposta, null.
+// As colunas, na ordem de fábrica (a do "Ordem original" do Layout).
+export const COLUNAS = [
+  { chave: 'plataforma', rotulo: 'Plataforma' },
+  { chave: 'conta', rotulo: 'Conta' },
+  { chave: 'equipe', rotulo: 'Equipe' },
+  { chave: 'ia_resposta', rotulo: 'IA resposta' },
+  { chave: 'tempo', rotulo: 'Tempo de resposta' },
+  { chave: 'no_prazo', rotulo: 'Resposta no prazo' },
+  { chave: 'ia_aprovacao', rotulo: 'IA aprovação' },
+] as const
+export type ChaveColuna = (typeof COLUNAS)[number]['chave']
+export const COLUNAS_DE_TEXTO: ChaveColuna[] = ['plataforma', 'conta', 'equipe']
+export const VAZIO = '—'
+
+// O que a IA respondeu sozinha (0–1): o do backend; sem ele, a conta; sem resposta, null.
 export function sozinho(n: Pick<Numeros, 'pct_sozinho' | 'ia_enviou' | 'respostas'> | null | undefined): number | null {
   if (!n) return null
   if (n.pct_sozinho !== undefined && n.pct_sozinho !== null) return n.pct_sozinho
   return n.respostas ? Math.min(1, (n.ia_enviou || 0) / n.respostas) : null
 }
-// Para baixo também: 59,6% aparece "59%" — nunca a meta sem ter batido.
-export function pctSozinho(a: number | null): string {
-  return a === null ? '—' : `${Math.floor(a * 100 + 1e-6)}%`
+// Para BAIXO: 59,6% aparece "59%" — nunca a meta sem ter batido.
+export function pct(a: number | null | undefined): string {
+  return a === null || a === undefined || Number.isNaN(Number(a)) ? VAZIO : `${Math.floor(Number(a) * 100 + 1e-6)}%`
 }
+// Verde a partir da meta (60%), vermelho abaixo; sem número, sem cor.
 export function corSozinho(a: number | null): string {
-  if (a === null) return 'text-muted-foreground'
-  return a >= META_SOZINHO ? 'text-emerald-700 dark:text-emerald-300' : ''
+  if (a === null) return ''
+  return a >= META_SOZINHO ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600 dark:text-red-400'
 }
+// A aprovação (0–1) pelas contagens; sem decisão, null ("—").
+export function aprovacao(n: Pick<Numeros, 'decisoes' | 'acertos'> | null | undefined): number | null {
+  if (!n || !n.decisoes) return null
+  return (n.acertos || 0) / n.decisoes
+}
+// "no prazo" (0–100) como aparece: o inteiro, para BAIXO (89,6% é "89%").
 export function pctPrazo(v: number | null | undefined): string {
-  const n = noPrazoNaTela(v)
-  return n === null ? '—' : `${n}%`
+  if (v === null || v === undefined || Number.isNaN(Number(v))) return VAZIO
+  return `${Math.floor(Number(v) + 1e-6)}%`
+}
+export function tempoTexto(min: number | null | undefined): string {
+  return min === null || min === undefined || Number.isNaN(Number(min)) ? VAZIO : duracao(Number(min))
+}
+export function nomePlataforma(codigo: string | null | undefined): string {
+  return codigo ? plataformaInfo(codigo).nome : ''
 }
 
-function hhmm(d: Date): string {
-  return d.toLocaleTimeString('pt-BR', { timeZone: FUSO, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-}
-// "gerada às 07:40 de 13/11" (a hora de São Paulo).
-export function quandoGerada(iso: string | null | undefined): string {
-  const d = iso ? new Date(iso) : null
-  if (!d || Number.isNaN(d.getTime())) return ''
-  return `gerada às ${hhmm(d)} de ${d.toLocaleDateString('pt-BR', { timeZone: FUSO, day: '2-digit', month: '2-digit' })}`
-}
-// Quando sai a próxima (sem nenhuma ainda): hoje, antes das 07:40 de São Paulo; senão amanhã.
-export function proximaAnalise(agora: Date = new Date()): string {
-  return `${hhmm(agora) < HORA_ANALISE ? 'hoje' : 'amanhã'} às ${HORA_ANALISE}`
-}
-
-// O texto da análise em linhas, com o negrito do modelo (**assim**) separado — sem v-html. O
-// título com "#" vira linha comum; o "* " ou "- " do começo, "• "; o "**" que sobrar some.
-export function linhasDaAnalise(texto: string | null | undefined): Trecho[][] {
-  return (texto || '').split('\n').map((bruta) => {
-    const linha = bruta.replace(/^\s*#{1,6}\s+/, '').replace(/^(\s*)[*-]\s+/, '$1• ')
-    const partes: Trecho[] = []
-    const negrito = /\*\*(.+?)\*\*/g
-    let i = 0
-    let m: RegExpExecArray | null
-    while ((m = negrito.exec(linha))) {
-      if (m.index > i) partes.push({ texto: linha.slice(i, m.index), negrito: false })
-      partes.push({ texto: m[1], negrito: true })
-      i = m.index + m[0].length
-    }
-    if (i < linha.length) partes.push({ texto: linha.slice(i), negrito: false })
-    return partes.map((p) => ({ ...p, texto: p.texto.replace(/\*\*/g, '') })).filter((p) => p.texto)
-  })
-}
-
-// As lojas de uma linha da lista: 'todas'; 'sem' (sem equipe); 'e:<nome>'. As de mais
-// respostas primeiro (as que pesam); empate: mais decisões, depois o nome.
-export function lojasDaEquipe(lojas: LojaDaEquipe[], chave: string): LojaDaEquipe[] {
-  const lista = chave === 'todas'
-    ? lojas
-    : chave === 'sem'
-      ? lojas.filter((l) => !l.equipe)
-      : lojas.filter((l) => chave.startsWith('e:') && l.equipe === chave.slice(2))
-  return [...lista].sort((a, b) => (b.respostas || 0) - (a.respostas || 0) || b.decisoes - a.decisoes || (a.loja || '').localeCompare(b.loja || '', 'pt-BR'))
-}
-
-// As linhas da lista: as equipes, "sem equipe" (só com movimento) e "todas as lojas" no fim.
-export function gruposDaLista(m: MetricasEquipes | null | undefined): Grupo[] {
-  if (!m) return []
-  const grupos: Grupo[] = m.equipes.map((e) => ({ chave: `e:${e.equipe}`, nome: e.equipe, lojas: e.lojas, numeros: e }))
-  const sem = m.sem_equipe
-  if (sem && sem.lojas && (sem.respostas || sem.decisoes || sem.respondidas)) {
-    grupos.push({ chave: 'sem', nome: 'Sem equipe', lojas: sem.lojas, numeros: sem })
+// O texto de cada célula: a tela, a busca, o "Filtrar" e o Excel ('' = "—" na tela).
+export function textoDaCelula(l: LinhaConta | Numeros, c: ChaveColuna): string {
+  const linha = l as Partial<LinhaConta>
+  switch (c) {
+    case 'plataforma': return nomePlataforma(linha.plataforma)
+    case 'conta': return linha.loja && linha.loja !== VAZIO ? linha.loja : ''
+    case 'equipe': return linha.equipe || ''
+    case 'ia_resposta': { const t = pct(sozinho(l)); return t === VAZIO ? '' : t }
+    case 'tempo': { const t = tempoTexto(l.tempo_medio_min); return t === VAZIO ? '' : t }
+    case 'no_prazo': { const t = pctPrazo(l.pct_no_prazo); return t === VAZIO ? '' : t }
+    case 'ia_aprovacao': { const t = pct(aprovacao(l)); return t === VAZIO ? '' : t }
   }
-  grupos.push({ chave: 'todas', nome: 'Todas as contas', lojas: m.lojas.length, numeros: m.total, total: true })
-  return grupos
+}
+
+const AZ = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' })
+// Plataforma (pelo nome que aparece) e depois Conta.
+export function ordenarContas(lojas: readonly LinhaConta[]): LinhaConta[] {
+  return [...lojas].sort((a, b) =>
+    AZ.compare(nomePlataforma(a.plataforma), nomePlataforma(b.plataforma))
+    || AZ.compare(a.loja || '', b.loja || '')
+    || AZ.compare(a.integration_id, b.integration_id))
+}
+
+// A linha "Todas as contas (N)": a soma das contas (nunca a média das %). O tempo médio é a soma
+// dos minutos sobre as esperas respondidas; o no prazo, as no prazo sobre as respondidas e as
+// vencidas, para BAIXO com 1 casa (a mesma conta do backend, `Numeros.para_json`).
+export function somarContas(lojas: readonly Numeros[]): Numeros {
+  const t = { decisoes: 0, acertos: 0, ia_enviou: 0, equipe_enviou: 0, respostas: 0, respondidas: 0, tempo_soma_min: 0, no_prazo: 0, vencidas: 0 }
+  for (const l of lojas) {
+    const respondidas = l.respondidas || 0
+    t.decisoes += l.decisoes || 0
+    t.acertos += l.acertos || 0
+    t.ia_enviou += l.ia_enviou || 0
+    t.equipe_enviou += l.equipe_enviou || 0
+    t.respostas += l.respostas || 0
+    t.respondidas += respondidas
+    // A API de antes (sem a soma): o médio vezes as respondidas.
+    t.tempo_soma_min += l.tempo_soma_min ?? (l.tempo_medio_min ?? 0) * respondidas
+    t.no_prazo += l.no_prazo || 0
+    t.vencidas += l.vencidas || 0
+  }
+  const decididas = t.respondidas + t.vencidas
+  return {
+    ...t,
+    pct_sozinho: t.respostas ? Math.min(1, t.ia_enviou / t.respostas) : null,
+    aprovacao: t.decisoes ? t.acertos / t.decisoes : null,
+    tempo_medio_min: t.respondidas ? Math.round((t.tempo_soma_min / t.respondidas) * 10) / 10 : null,
+    pct_no_prazo: decididas ? Math.floor((1000 * t.no_prazo) / decididas) / 10 : null,
+  }
+}
+export function rotuloTotal(n: number): string {
+  return `Todas as contas (${n})`
+}
+export function contasTexto(n: number): string {
+  return `${n} conta${n === 1 ? '' : 's'}`
+}
+
+// "AAAA-MM-DD" de verdade (o input date manda assim).
+export function dataValida(v: string | null | undefined): boolean {
+  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
+  const d = new Date(`${v}T12:00:00Z`)
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v
+}
+// O que falta para o Aplicar das datas (null = pode aplicar).
+export function problemaDasDatas(de: string | null | undefined, ate: string | null | undefined): string | null {
+  if (!dataValida(de) || !dataValida(ate)) return 'Escolha as datas De e Até.'
+  const dias = Math.round((Date.parse(`${ate}T12:00:00Z`) - Date.parse(`${de}T12:00:00Z`)) / 86_400_000) + 1
+  if (dias < 1) return 'A data Até vem antes da De.'
+  if (dias > MAX_DIAS) return `Escolha no máximo ${MAX_DIAS} dias entre De e Até.`
+  return null
+}
+// "01/12 a 09/12" (o período das datas no nome do Excel e no título).
+export function periodoTexto(p: Periodo): string {
+  if (p.de && p.ate) {
+    const br = (v: string) => `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}`
+    return `${br(p.de)} a ${br(p.ate)}`
+  }
+  return `${p.dias} dias`
 }
 </script>
 
 <script setup lang="ts">
-import { ChevronRight, Loader2, RotateCcw, Sparkles } from 'lucide-vue-next'
-import { duracao, erroDaApi, statusDoErro } from '~/components/AtendimentoPlataforma.vue'
+import { Download, Loader2, RefreshCw, Search } from 'lucide-vue-next'
+import { erroDaApi, statusDoErro } from '~/components/AtendimentoPlataforma.vue'
+import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { csvDoExcel } from '~/lib/acessoGrupos'
+import { isoToday } from '~/lib/date'
+import { chaveNome, opcoesDeNomes, passaBusca, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 
 const { api } = useApi()
 const ehAdmin = useIsAdmin()
@@ -190,29 +208,30 @@ const ehAdmin = useIsAdmin()
 const semAcesso = ref(false)
 const visaoAdmin = computed(() => ehAdmin.value && !semAcesso.value)
 
-const dias = ref(7)
+// ── o período ────────────────────────────────────────────────────────────────
+// A escolha da barra: 7, 15, 30 ou 'datas'. O período APLICADO (o que está na tela) só muda com
+// os dias ou com o Aplicar das datas.
+const escolhaData = ref<string>(String(DIAS_PADRAO))
+const periodo = ref<Periodo>({ dias: DIAS_PADRAO })
+const de = ref('')
+const ate = ref('')
+const problemaData = ref<string | null>(null)
+function mudarData() {
+  problemaData.value = null
+  if (escolhaData.value === 'datas') return // espera o Aplicar
+  periodo.value = { dias: Number(escolhaData.value) || DIAS_PADRAO }
+}
+function aplicarDatas() {
+  problemaData.value = problemaDasDatas(de.value, ate.value)
+  if (problemaData.value) return
+  periodo.value = { dias: periodo.value.dias, de: de.value, ate: ate.value }
+}
+
+// ── o que vem do servidor ────────────────────────────────────────────────────
+const contas = ref<MetricasContas | null>(null)
 const lojas = ref<MetricasLojas | null>(null)
-const equipes = ref<MetricasEquipes | null>(null)
 const carregando = ref(false)
 const erro = ref<string | null>(null)
-const analise = ref<Analise | null>(null)
-const analiseLida = ref(false)
-const erroAnalise = ref<string | null>(null)
-// As linhas abertas da lista (as lojas delas aparecem embaixo).
-const abertas = ref<string[]>([])
-
-// O 403 das rotas de admin não é erro: vira a tela de quem não é admin.
-async function soDeAdmin<T>(caminho: string): Promise<T | null> {
-  try {
-    return await api<T>(caminho)
-  } catch (e: any) {
-    if (statusDoErro(e) === 403) {
-      semAcesso.value = true
-      return null
-    }
-    throw e
-  }
-}
 
 let geracao = 0
 async function carregar() {
@@ -221,13 +240,19 @@ async function carregar() {
   erro.value = null
   try {
     if (visaoAdmin.value) {
-      const e = await soDeAdmin<MetricasEquipes>(ROTAS.equipes(dias.value))
-      if (g !== geracao) return
-      equipes.value = e
-      if (e) return
+      try {
+        const r = await api<MetricasContas>(ROTAS.contas(periodo.value))
+        if (g !== geracao) return
+        contas.value = r
+        return
+      } catch (e: any) {
+        // O 403 das rotas de admin não é erro: vira a tela de quem não é admin.
+        if (statusDoErro(e) !== 403) throw e
+        semAcesso.value = true
+      }
     }
-    // Quem não é admin (ou o admin que levou 403): a tabela das lojas de sempre.
-    const l = await api<MetricasLojas>(ROTAS.lojas(dias.value))
+    // Quem não é admin (ou o admin que levou 403): a tabela das contas de sempre, pelos dias.
+    const l = await api<MetricasLojas>(ROTAS.lojas(periodo.value.de ? DIAS_PADRAO : periodo.value.dias))
     if (g !== geracao) return
     lojas.value = l
   } catch (e: any) {
@@ -237,206 +262,236 @@ async function carregar() {
     if (g === geracao) carregando.value = false
   }
 }
-async function carregarAnalise() {
-  if (!visaoAdmin.value) return
+onMounted(carregar)
+watch(periodo, () => void carregar(), { deep: true })
+
+// ── colunas (Layout) ─────────────────────────────────────────────────────────
+// As escondidas ficam neste navegador (guarda as ESCONDIDAS: coluna nova nasce à vista).
+const CHAVE_OCULTAS = 'atendimento.metricas.colunasOcultas'
+const colunasOcultas = ref<string[]>([])
+const ordem = useOrdemColunas(COLUNAS, { chave: 'atendimento.metricas.colunasOrdem' })
+const colunasOrdenadas = ordem.lista
+const cabecalhoDaColuna = ordem.cabecalho
+const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => !colunasOcultas.value.includes(c.chave)))
+onMounted(() => {
   try {
-    const r = await soDeAdmin<{ analise: Analise | null }>(ROTAS.analise)
-    analise.value = r?.analise ?? null
-    erroAnalise.value = null
-  } catch (e: any) {
-    erroAnalise.value = erroDaApi(e, 'Não consegui carregar a análise do dia').texto
-  } finally {
-    analiseLida.value = true
-  }
+    const guardadas = (localStorage.getItem(CHAVE_OCULTAS) ?? '').split(',')
+    colunasOcultas.value = guardadas.filter((chave) => COLUNAS.some((c) => c.chave === chave))
+  } catch { /* navegador sem armazenamento: tudo à vista */ }
+  watch(colunasOcultas, (v) => {
+    try {
+      localStorage.setItem(CHAVE_OCULTAS, v.join(','))
+    } catch { /* vale só nesta visita */ }
+  })
+})
+
+// ── busca e filtros ──────────────────────────────────────────────────────────
+const busca = ref('')
+const plataforma = ref('')
+const conta = ref('')
+const todas = computed(() => ordenarContas(contas.value?.lojas || []))
+const plataformasDaTabela = computed(() => [...new Set(todas.value.map((l) => l.plataforma || ''))]
+  .filter(Boolean)
+  .map((p) => ({ value: p, nome: nomePlataforma(p) }))
+  .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
+// As contas do menu Conta: as da plataforma escolhida (ou todas).
+const contasDoMenu = computed(() => todas.value
+  .filter((l) => !plataforma.value || l.plataforma === plataforma.value)
+  .map((l) => ({ value: l.integration_id, nome: plataforma.value ? l.loja : `${l.loja} · ${nomePlataforma(l.plataforma)}` })))
+watch(plataforma, () => {
+  if (conta.value && !contasDoMenu.value.some((c) => c.value === conta.value)) conta.value = ''
+})
+// O "Filtrar" do Layout em todas as colunas: guarda as DESMARCADAS (tudo marcado = sem filtro).
+const filtros = reactive<Record<string, string[]>>({})
+const opcoes = computed(() => Object.fromEntries(
+  COLUNAS.map((c) => [c.chave, opcoesDeNomes(todas.value.map((l) => textoDaCelula(l, c.chave)))]),
+) as Record<string, OpcaoFiltro[]>)
+function filtrar(coluna: string, desmarcados: string[]) {
+  filtros[coluna] = desmarcados
 }
+function passaFiltros(l: LinhaConta): boolean {
+  return COLUNAS.every((c) => passaCaixas(chaveNome(textoDaCelula(l, c.chave)), filtros[c.chave], opcoes.value[c.chave] ?? []))
+}
+const naTela = computed(() => todas.value.filter((l) =>
+  (!plataforma.value || l.plataforma === plataforma.value)
+  && (!conta.value || l.integration_id === conta.value)
+  && passaBusca([l.loja, nomePlataforma(l.plataforma), l.equipe], busca.value)
+  && passaFiltros(l)))
+const total = computed(() => somarContas(naTela.value))
+
+// ── Excel ────────────────────────────────────────────────────────────────────
+// O que está na tela: as linhas filtradas, as colunas visíveis (na ordem do Layout) e o total.
+function baixarExcel() {
+  const colunas = colunasVisiveis.value
+  if (!colunas.length || !naTela.value.length) return
+  const linhas: string[][] = [
+    colunas.map((c) => c.rotulo),
+    ...naTela.value.map((l) => colunas.map((c) => textoDaCelula(l, c.chave) || VAZIO)),
+  ]
+  const primeiraDeTexto = colunas.find((c) => COLUNAS_DE_TEXTO.includes(c.chave))?.chave
+  linhas.push(colunas.map((c) => (COLUNAS_DE_TEXTO.includes(c.chave)
+    ? (c.chave === primeiraDeTexto ? rotuloTotal(naTela.value.length) : '')
+    : textoDaCelula(total.value, c.chave) || VAZIO)))
+  const url = URL.createObjectURL(new Blob([csvDoExcel(linhas)], { type: 'text/csv;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `atendimento-metricas-${isoToday()}.csv`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
 function atualizar() {
   void carregar()
-  void carregarAnalise()
 }
-onMounted(atualizar)
-watch(dias, () => void carregar())
 
-const grupos = computed(() => gruposDaLista(equipes.value))
-const total = computed(() => equipes.value?.total || null)
-const linhasAnalise = computed(() => linhasDaAnalise(analise.value?.texto))
-const noPeriodo = computed(() => (dias.value === 1 ? 'nas últimas 24 h' : `nos últimos ${dias.value} dias`))
-function aberta(chave: string) {
-  return abertas.value.includes(chave)
-}
-function alternar(chave: string) {
-  abertas.value = aberta(chave) ? abertas.value.filter((c) => c !== chave) : [...abertas.value, chave]
-}
-function lojasDe(chave: string) {
-  return lojasDaEquipe(equipes.value?.lojas || [], chave)
-}
+// A linha do total: o rótulo na primeira coluna de texto visível.
+const primeiraColunaDeTexto = computed(() => colunasVisiveis.value.find((c) => COLUNAS_DE_TEXTO.includes(c.chave))?.chave)
 
 // Quem não é admin: a tabela de sempre, a pior no prazo primeiro.
 const lojasTempo = computed(() =>
   (lojas.value?.lojas || []).slice().sort((a, b) => (a.pct_no_prazo ?? 101) - (b.pct_no_prazo ?? 101) || b.recebidas - a.recebidas),
 )
-const totais = computed(() => {
-  const ls = lojas.value?.lojas || []
-  return { recebidas: ls.reduce((s, l) => s + (l.recebidas || 0), 0), respondidas: ls.reduce((s, l) => s + (l.respondidas || 0), 0) }
-})
-function tempo(min: number | null | undefined) {
-  return min === null || min === undefined ? '—' : duracao(Number(min))
-}
 </script>
 
 <template>
-  <div class="space-y-4">
-    <!-- a análise que o agente escreve uma vez por dia (só admin) -->
-    <section v-if="visaoAdmin" class="rounded-lg border bg-card px-3 py-2.5" data-analise>
-      <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <h3 class="flex items-center gap-1.5 text-sm font-semibold"><Sparkles class="size-4 text-muted-foreground" /> Análise do dia</h3>
-        <span v-if="analise" class="text-xs text-muted-foreground">{{ quandoGerada(analise.gerada_em) }}</span>
-      </div>
-      <div v-if="analise" class="mt-1.5 space-y-0.5 text-sm leading-relaxed" data-analise-texto>
-        <p v-for="(linha, i) in linhasAnalise" :key="i" :class="linha.length ? '' : 'h-1.5'">
-          <template v-for="(t, j) in linha" :key="j">
-            <strong v-if="t.negrito" class="font-semibold">{{ t.texto }}</strong>
-            <template v-else>{{ t.texto }}</template>
-          </template>
-        </p>
-      </div>
-      <p v-else-if="erroAnalise" class="mt-1 text-xs text-red-600 dark:text-red-400">{{ erroAnalise }}</p>
-      <p v-else-if="analiseLida" class="mt-1 text-sm text-muted-foreground">A primeira análise sai {{ proximaAnalise() }}.</p>
-    </section>
-
-    <div class="flex flex-wrap items-center gap-2">
-      <span class="text-sm text-muted-foreground">Período:</span>
-      <div class="flex gap-1 rounded-md bg-muted/40 p-1">
-        <button
-          v-for="d in PERIODOS"
-          :key="d"
-          type="button"
-          class="rounded px-2.5 py-1 text-xs transition-colors"
-          :class="dias === d ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'"
-          @click="dias = d"
-        >{{ d === 1 ? '24 h' : `${d} dias` }}</button>
-      </div>
-      <Button size="sm" variant="outline" class="ml-auto" :disabled="carregando" @click="atualizar">
-        <RotateCcw class="mr-1.5 size-4" :class="{ 'animate-spin': carregando }" /> atualizar
-      </Button>
+  <div class="space-y-3">
+    <!-- A barra, no padrão da Vendas: 28px (h-7), da esquerda; à direita, "N contas". -->
+    <div class="flex flex-wrap items-center gap-2" data-barra-metricas>
+      <template v-if="visaoAdmin">
+        <div class="relative min-w-[180px] max-w-xs flex-1" data-campo-busca>
+          <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <input
+            v-model="busca"
+            type="text"
+            autocomplete="off"
+            placeholder="Buscar conta…"
+            aria-label="Buscar conta"
+            class="h-7 w-full rounded border border-input bg-background py-0 pl-7 pr-2 text-sm"
+          />
+        </div>
+        <select v-model="plataforma" class="h-7 rounded border border-input bg-background px-2 text-sm" aria-label="Plataforma" data-filtro="plataforma">
+          <option value="">Plataforma</option>
+          <option v-for="p in plataformasDaTabela" :key="p.value" :value="p.value">{{ p.nome }}</option>
+        </select>
+        <select v-model="conta" class="h-7 max-w-[220px] rounded border border-input bg-background px-2 text-sm" aria-label="Conta" data-filtro="conta">
+          <option value="">Conta</option>
+          <option v-for="c in contasDoMenu" :key="c.value" :value="c.value">{{ c.nome }}</option>
+        </select>
+      </template>
+      <select v-model="escolhaData" class="h-7 rounded border border-input bg-background px-2 text-sm" aria-label="Data" data-filtro="data" @change="mudarData">
+        <option v-for="d in PERIODOS" :key="d" :value="String(d)">{{ d }} dias</option>
+        <option v-if="visaoAdmin" value="datas">Datas específicas</option>
+      </select>
+      <template v-if="visaoAdmin && escolhaData === 'datas'">
+        <label class="flex items-center gap-1 text-sm">De
+          <input v-model="de" type="date" class="h-7 rounded border border-input bg-background px-1.5 text-sm" data-campo="de" />
+        </label>
+        <label class="flex items-center gap-1 text-sm">Até
+          <input v-model="ate" type="date" class="h-7 rounded border border-input bg-background px-1.5 text-sm" data-campo="ate" />
+        </label>
+        <button type="button" class="btn btn-sm h-7 py-0" data-acao="aplicar-datas" @click="aplicarDatas">Aplicar</button>
+      </template>
+      <template v-if="visaoAdmin">
+        <LayoutColunasMenu v-model:ocultas="colunasOcultas" :colunas="colunasOrdenadas" :filtros="filtros" :opcoes="opcoes" :ordem="ordem" @filtrar="filtrar" />
+        <button type="button" class="btn btn-sm h-7 py-0" :disabled="!naTela.length || !colunasVisiveis.length" title="Baixar o que está na tela (linhas filtradas e colunas visíveis)" data-acao="excel" @click="baixarExcel">
+          <Download class="mr-1 h-4 w-4" /> Excel
+        </button>
+      </template>
+      <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="atualizar">
+        <RefreshCw class="mr-1 size-4" :class="{ 'animate-spin': carregando }" /> Atualizar
+      </button>
+      <span v-if="visaoAdmin" class="ml-auto text-sm text-muted-foreground tabular-nums" data-contador>{{ contasTexto(naTela.length) }}</span>
     </div>
+    <p v-if="problemaData" class="text-xs text-red-600 dark:text-red-400" role="alert" data-erro-datas>{{ problemaData }}</p>
 
-    <div v-if="erro" class="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400">
+    <div v-if="erro" class="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400" role="alert">
       {{ erro }} <button type="button" class="ml-2 text-xs underline" @click="atualizar">tentar de novo</button>
     </div>
-    <div v-if="carregando && !lojas && !equipes" class="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 class="size-4 animate-spin" /> carregando…</div>
 
-    <!-- ADMIN: o que saiu sozinho no topo e a lista das equipes (abre as lojas) -->
-    <template v-if="visaoAdmin">
-      <section v-if="total" class="rounded-lg border bg-card px-3 py-2.5" data-sozinho>
-        <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <span class="text-3xl font-semibold tabular-nums leading-9" :class="corSozinho(sozinho(total))">{{ pctSozinho(sozinho(total)) }}</span>
-          <span class="text-sm font-medium">das respostas saíram sozinhas, pela IA</span>
-          <span class="text-xs text-muted-foreground">(meta {{ Math.round(META_SOZINHO * 100) }}%)</span>
-        </div>
-        <p class="mt-0.5 text-xs text-muted-foreground tabular-nums">
-          {{ total.ia_enviou }} pela IA · {{ total.equipe_enviou }} pela equipe no DaVinci · {{ total.fora ?? 0 }} por fora (Duoke, central da plataforma) — de {{ total.respostas ?? 0 }} respostas no chat {{ noPeriodo }}. Mensagem automática (menu, campanha, cartão da plataforma) não conta.
-        </p>
-      </section>
+    <!-- ADMIN: a tabela por conta (.tabela-padrao, a mesma da Vendas) -->
+    <div v-if="visaoAdmin" class="overflow-x-auto rounded border-[0.75px] lg:max-h-[max(240px,calc(100vh-260px))] lg:overflow-auto" data-tabela-contas>
+      <table class="tabela-padrao w-full border-collapse">
+        <thead class="sticky top-0 z-10">
+          <tr>
+            <th
+              v-for="c in colunasVisiveis"
+              :key="c.chave"
+              class="h-[34px] whitespace-nowrap px-2 py-[5px]"
+              :class="c.chave === 'conta' ? 'text-left' : 'text-center'"
+              v-bind="cabecalhoDaColuna(c.chave)"
+            >{{ c.rotulo }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-if="!naTela.length">
+            <td :colspan="Math.max(1, colunasVisiveis.length)" class="py-6 text-center text-muted-foreground">
+              <template v-if="carregando && !contas"><Loader2 class="mr-1.5 inline size-4 animate-spin" />Carregando...</template>
+              <template v-else-if="contas && !contas.lojas.length">Nenhuma conta com movimento no período.</template>
+              <template v-else>Nenhuma linha</template>
+            </td>
+          </tr>
+          <tr v-for="l in naTela" :key="l.integration_id" :data-conta="l.integration_id">
+            <td
+              v-for="c in colunasVisiveis"
+              :key="c.chave"
+              class="h-[34px] whitespace-nowrap px-2 py-0 tabular-nums"
+              :class="[c.chave === 'conta' ? 'text-left' : 'text-center', c.chave === 'ia_resposta' ? corSozinho(sozinho(l)) : '']"
+              :data-celula="c.chave"
+              :title="c.chave === 'ia_aprovacao' && l.decisoes ? `${l.acertos} de ${l.decisoes} decisões` : c.chave === 'ia_resposta' && l.respostas ? `${l.ia_enviou} de ${l.respostas} respostas` : undefined"
+            >{{ textoDaCelula(l, c.chave) || VAZIO }}</td>
+          </tr>
+          <!-- Todas as contas (N): a soma das que estão na tela, em negrito -->
+          <tr v-if="naTela.length" class="font-semibold" :title="rotuloTotal(naTela.length)" data-total>
+            <td
+              v-for="c in colunasVisiveis"
+              :key="c.chave"
+              class="h-[34px] whitespace-nowrap px-2 py-0 tabular-nums"
+              :class="[c.chave === 'conta' ? 'text-left' : 'text-center', c.chave === 'ia_resposta' ? corSozinho(sozinho(total)) : '']"
+              :data-celula="c.chave"
+            >
+              <template v-if="COLUNAS_DE_TEXTO.includes(c.chave)">{{ c.chave === primeiraColunaDeTexto ? rotuloTotal(naTela.length) : '' }}</template>
+              <template v-else>{{ textoDaCelula(total, c.chave) || VAZIO }}</template>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
 
-      <section v-if="equipes" class="space-y-2" data-equipes>
-        <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <h3 class="text-sm font-semibold">Por equipe</h3>
-          <span class="text-xs text-muted-foreground">Clique na equipe para ver as contas. Tempo médio = da primeira mensagem escrita do comprador até a resposta de verdade da loja (pessoa ou IA) ou o "Não precisa de resposta", na média das esperas respondidas — o cartão do produto e o "ok/obrigado" sozinhos não abrem espera; robô, campanha e o recibo da foto não são resposta. Aprovação = das decisões da equipe sobre a sugestão da IA, quantas a aprovaram (o assunto sai sozinho com 75%; 85% nos sensíveis).</span>
-        </div>
-        <div class="overflow-x-auto rounded-lg border">
-          <table class="w-full min-w-[620px] text-xs">
-            <thead class="bg-muted/40 text-[11px] text-muted-foreground">
-              <tr class="text-left">
-                <th class="px-3 py-2 font-semibold">Equipe</th>
-                <th class="px-2 py-2 text-right font-semibold" title="das respostas das lojas no chat, quantas a IA mandou sozinha">Saiu sozinho</th>
-                <th class="px-2 py-2 text-right font-semibold" title="da primeira mensagem escrita do comprador até a resposta de verdade da loja, na média das esperas respondidas">Tempo médio</th>
-                <th class="px-2 py-2 text-right font-semibold" title="respondidas dentro do prazo da conta, sobre as respondidas e as que venceram sem resposta (Amazon cobra 90% em 24 h)">No prazo</th>
-                <th class="px-3 py-2 text-right font-semibold" title="das decisões da equipe sobre a sugestão da IA, quantas a aprovaram (igual ou só a forma)">Aprovação da IA</th>
-              </tr>
-            </thead>
-            <tbody v-for="g in grupos" :key="g.chave" class="border-t" :data-grupo="g.chave">
-              <tr class="cursor-pointer hover:bg-muted/30" :class="g.total ? 'bg-muted/20' : ''" @click="alternar(g.chave)">
-                <td class="px-3 py-2">
-                  <button type="button" class="flex items-center gap-1.5 text-left" :aria-expanded="aberta(g.chave)" @click.stop="alternar(g.chave)">
-                    <ChevronRight class="size-3.5 shrink-0 text-muted-foreground transition-transform" :class="aberta(g.chave) ? 'rotate-90' : ''" />
-                    <span class="font-semibold">{{ g.nome }}</span>
-                    <span class="text-muted-foreground">{{ g.lojas }} conta{{ g.lojas === 1 ? '' : 's' }}</span>
-                  </button>
-                </td>
-                <td class="px-2 py-2 text-right tabular-nums">
-                  <span class="font-semibold" :class="corSozinho(sozinho(g.numeros))">{{ pctSozinho(sozinho(g.numeros)) }}</span>
-                  <span class="ml-1 text-[10px] text-muted-foreground">{{ g.numeros.ia_enviou }} de {{ g.numeros.respostas ?? 0 }}</span>
-                </td>
-                <td class="px-2 py-2 text-right font-semibold tabular-nums">{{ tempo(g.numeros.tempo_medio_min) }}</td>
-                <td class="px-2 py-2 text-right tabular-nums" :class="corPrazo(g.numeros.pct_no_prazo)">{{ pctPrazo(g.numeros.pct_no_prazo) }}</td>
-                <td class="px-3 py-2 text-right font-semibold tabular-nums" :class="corAprovacao(aprovacao(g.numeros))" :title="`${g.numeros.acertos} de ${g.numeros.decisoes} decisões`">{{ pctAprovacao(aprovacao(g.numeros)) }}</td>
-              </tr>
-              <template v-if="aberta(g.chave)">
-                <tr v-for="l in lojasDe(g.chave)" :key="l.integration_id" class="bg-muted/10 hover:bg-muted/30" :data-loja="l.integration_id">
-                  <td class="py-1.5 pl-9 pr-3">
-                    <div class="flex items-center gap-1.5">
-                      <AtendimentoPlataforma :codigo="l.plataforma" />
-                      <span>{{ l.loja || '—' }}</span>
-                      <span v-if="g.chave === 'todas'" class="text-muted-foreground">· {{ l.equipe || 'sem equipe' }}</span>
-                    </div>
-                  </td>
-                  <td class="px-2 py-1.5 text-right tabular-nums">
-                    <span :class="corSozinho(sozinho(l))">{{ pctSozinho(sozinho(l)) }}</span>
-                    <span class="ml-1 text-[10px] text-muted-foreground">{{ l.ia_enviou }} de {{ l.respostas ?? 0 }}</span>
-                  </td>
-                  <td class="px-2 py-1.5 text-right tabular-nums">{{ tempo(l.tempo_medio_min) }}</td>
-                  <td class="px-2 py-1.5 text-right tabular-nums" :class="corPrazo(l.pct_no_prazo)">{{ pctPrazo(l.pct_no_prazo) }}</td>
-                  <td class="px-3 py-1.5 text-right tabular-nums" :class="corAprovacao(aprovacao(l))" :title="`${l.acertos} de ${l.decisoes} decisões`">{{ pctAprovacao(aprovacao(l)) }}</td>
-                </tr>
-                <tr v-if="!lojasDe(g.chave).length">
-                  <td colspan="5" class="py-3 pl-9 text-muted-foreground">Nenhuma conta com movimento no período.</td>
-                </tr>
-              </template>
-            </tbody>
-          </table>
-        </div>
-        <p v-if="!equipes.equipes.length" class="text-xs text-muted-foreground">Nenhuma equipe (Londres, Israel, Marrocos) com contas marcadas ainda (Usuários › Contas no atendimento).</p>
-      </section>
-    </template>
-
-    <!-- quem não é admin: a tabela das lojas de sempre (o tempo de resposta, no escopo dele) -->
+    <!-- quem não é admin: a tabela das contas de sempre (o tempo de resposta, no escopo dele) -->
     <section v-else-if="lojas" class="space-y-2" data-lojas-tempo>
-      <div class="flex flex-wrap items-baseline gap-2">
-        <h3 class="text-sm font-semibold">Por conta</h3>
-        <span class="text-xs text-muted-foreground">{{ totais.recebidas }} vez(es) em que o comprador esperou resposta · {{ totais.respondidas }} respondida(s). Uma "vez" junta as mensagens seguidas do comprador até a loja responder — a mesma conversa pode contar mais de uma. Tempo = da primeira mensagem escrita dessas até a primeira resposta de verdade da loja (pelo DaVinci ou por fora) ou o "Não precisa de resposta". O cartão do produto ou do pedido e o "ok/obrigado" sozinhos não abrem espera. Mensagem automática não é resposta: o robô e as campanhas do Duoke (inclusive o "já segue nossa loja" e a figurinha da campanha), os cartões que a própria Shopee põe na conversa (cupom, logística, pedido de avaliação), o que o DaVinci manda sozinho (senha da devolução) e o recibo da foto ("a equipe analisa e responde por aqui") não contam. Conversa fechada ou bloqueada não fica vencida; avaliação, reclamação, comentário e carrinho não entram.</span>
-      </div>
-      <div class="overflow-x-auto rounded-lg border">
-        <table class="w-full min-w-[720px] text-xs">
-          <thead class="bg-muted/40 text-[11px] text-muted-foreground">
-            <tr class="text-left">
-              <th class="px-3 py-2 font-semibold">Conta</th>
-              <th class="px-2 py-2 text-right font-semibold" title="vezes em que o comprador falou e ficou esperando resposta (não é número de conversas: uma conversa com 3 idas e vindas conta 3)">Esperas</th>
-              <th class="px-2 py-2 text-right font-semibold" title="dessas vezes, quantas a loja já respondeu">Respondidas</th>
-              <th class="px-2 py-2 text-right font-semibold" title="metade das esperas foi respondida em até este tempo">Tempo típico</th>
-              <th class="px-2 py-2 text-right font-semibold" title="9 em cada 10 esperas foram respondidas em até este tempo">9 em 10 até</th>
-              <th class="px-3 py-2 text-right font-semibold" title="respondidas dentro do prazo da conta, sobre as respondidas e as que venceram sem resposta (Amazon cobra 90% em 24 h)">No prazo</th>
+      <div class="overflow-x-auto rounded border-[0.75px]">
+        <table class="tabela-padrao w-full min-w-[720px] border-collapse">
+          <thead>
+            <tr>
+              <th class="h-[34px] px-2 py-[5px] text-left">Conta</th>
+              <th class="h-[34px] px-2 py-[5px] text-center" title="vezes em que o comprador falou e ficou esperando resposta (não é número de conversas: uma conversa com 3 idas e vindas conta 3)">Esperas</th>
+              <th class="h-[34px] px-2 py-[5px] text-center" title="dessas vezes, quantas a loja já respondeu">Respondidas</th>
+              <th class="h-[34px] px-2 py-[5px] text-center" title="metade das esperas foi respondida em até este tempo">Tempo típico</th>
+              <th class="h-[34px] px-2 py-[5px] text-center" title="9 em cada 10 esperas foram respondidas em até este tempo">9 em 10 até</th>
+              <th class="h-[34px] px-2 py-[5px] text-center" title="respondidas dentro do prazo da conta, sobre as respondidas e as que venceram sem resposta (Amazon cobra 90% em 24 h)">No prazo</th>
             </tr>
           </thead>
-          <tbody class="divide-y">
+          <tbody>
             <tr v-if="!lojasTempo.length">
-              <td colspan="6" class="py-8 text-center text-muted-foreground">Sem conversas no período.</td>
+              <td colspan="6" class="py-6 text-center text-muted-foreground">Sem conversas no período.</td>
             </tr>
-            <tr v-for="(l, i) in lojasTempo" :key="`${l.plataforma}-${l.conta}-${i}`" class="hover:bg-muted/30">
-              <td class="px-3 py-2">
+            <tr v-for="(l, i) in lojasTempo" :key="`${l.plataforma}-${l.conta}-${i}`">
+              <td class="h-[34px] px-2 py-0 text-left">
                 <div class="flex items-center gap-1.5">
                   <AtendimentoPlataforma :codigo="l.plataforma" />
-                  <span class="font-medium">{{ l.conta || '—' }}</span>
+                  <span>{{ l.conta || VAZIO }}</span>
                 </div>
               </td>
-              <td class="px-2 py-2 text-right tabular-nums">{{ l.recebidas }}</td>
-              <td class="px-2 py-2 text-right tabular-nums">{{ l.respondidas }}</td>
-              <td class="px-2 py-2 text-right tabular-nums">{{ tempo(l.mediana_primeira_resposta_min) }}</td>
-              <td class="px-2 py-2 text-right tabular-nums">{{ tempo(l.p90_primeira_resposta_min) }}</td>
-              <td class="px-3 py-2 text-right tabular-nums" :class="corPrazo(l.pct_no_prazo)">{{ pctPrazo(l.pct_no_prazo) }}</td>
+              <td class="h-[34px] px-2 py-0 text-center tabular-nums">{{ l.recebidas }}</td>
+              <td class="h-[34px] px-2 py-0 text-center tabular-nums">{{ l.respondidas }}</td>
+              <td class="h-[34px] px-2 py-0 text-center tabular-nums">{{ tempoTexto(l.mediana_primeira_resposta_min) }}</td>
+              <td class="h-[34px] px-2 py-0 text-center tabular-nums">{{ tempoTexto(l.p90_primeira_resposta_min) }}</td>
+              <td class="h-[34px] px-2 py-0 text-center tabular-nums">{{ pctPrazo(l.pct_no_prazo) }}</td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
+    <div v-else-if="carregando" class="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 class="size-4 animate-spin" /> carregando…</div>
   </div>
 </template>

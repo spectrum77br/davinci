@@ -229,12 +229,9 @@ async function renderizados() {
   // O menu e a barra: o número do Duoke na Caixa, o da Caixa Humano nela.
   assert.match(pagina, /<AtendimentoFiltroPlataforma v-if="naCaixa" v-model:filtros="filtros" :resumo="resumo" :numero="emHumano \? 'humano' : 'nao_lidas_duoke'" \/>/)
   assert.match(pagina, /<AtendimentoLojas\s+v-model:filtros="filtros"\s+v-model:recolhida="lojasRecolhidas"\s+v-model:emails-abertos="lojasEmailsAbertos"\s+v-model:grupos-abertos="gruposEmailsAbertos"\s+:resumo="resumo"\s+:numero="emHumano \? 'humano' : 'nao_lidas_duoke'"/)
-  // A aba Caixa: o total do Duoke, vermelho (a API antiga não manda: sem número).
-  assert.match(pagina, /const naoLidasDuoke = computed\(\(\) => Number\(resumo\.value\?\.nao_lidas_duoke\) \|\| 0\)/)
-  assert.match(pagina, /v-if="a\.value === 'caixa' && naoLidasDuoke"[\s\S]{0,600}data-marca-caixa\s*>\{\{ naoLidasDuoke > 99 \? '99\+' : naoLidasDuoke \}\}<\/span>/)
-  assert.match(pagina, /:title="`\$\{naoLidasDuoke\} mensagem\(ns\) não lida\(s\)/)
-  // A aba Caixa Humano continua com o número dela.
-  assert.match(pagina, /v-if="a\.value === 'humano' && resumo\?\.humano"[\s\S]{0,500}data-marca-humano\s*>\{\{ resumo\.humano > 99 \? '99\+' : resumo\.humano \}\}<\/span>/)
+  // A aba Caixa SEM o número (M-729, Prévia 138, 10/12/2026; o dono: "excluir as informações dos
+  // 4 quadros em vermelho"): o total do Duoke continua no menu Plataforma da Caixa (acima).
+  assert.doesNotMatch(pagina, /naoLidasDuoke|data-marca-caixa|data-marca-humano|data-marca-email|data-marca-leitura-parada/)
   // Marcou como lida ao abrir (o não lido mudou): relê o /resumo na hora.
   const aoMudar = (pagina.match(/function aoMudarConversa\([\s\S]*?\n}\n/) || [])[0] || ''
   assert.match(aoMudar, /c\.nao_lidas !== undefined && \(Number\(antes\.nao_lidas\) \|\| 0\) !== \(Number\(c\.nao_lidas\) \|\| 0\)/)

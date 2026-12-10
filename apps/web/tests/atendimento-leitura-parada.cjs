@@ -209,9 +209,10 @@ async function principal() {
   const iFaixa = pagina.indexOf('<AtendimentoLeituraParada')
   const iCaixa = pagina.indexOf('<!-- Caixa: lojas | fila | conversa + pedido -->')
   assert.ok(iTopo > 0 && iTopo < iFaixa && iFaixa < iCaixa)
-  // A marca com a contagem na aba "Lojas e modo".
-  assert.match(pagina, /v-if="a\.value === 'lojas' && semLer\.length"[\s\S]{0,400}data-marca-leitura-parada\s*>\{\{ semLer\.length \}\}<\/span>/)
-  assert.match(pagina, /:title="tituloLeituraParada\(semLer\)"/)
+  // M-729 (10/12/2026): as abas sem contadores — a marca com a contagem na aba saiu (a faixa
+  // com o link continua).
+  assert.doesNotMatch(pagina, /data-marca-leitura-parada/)
+  assert.doesNotMatch(pagina, /tituloLeituraParada/)
   // Some sozinha: o resumo é relido a cada 30 s na Caixa e também na aba Lojas.
   assert.match(pagina, /if \(aba\.value === 'lojas'\) return carregarResumo\(\)\n\s+if \(!naCaixa\.value\) return\n\s+await Promise\.all\(\[atualizarLista\(\), carregarResumo\(\)\]\)/)
 }

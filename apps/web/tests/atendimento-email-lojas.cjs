@@ -943,13 +943,17 @@ async function principal() {
       const leitor = montarAbas(false, 'mail')
       // Sem a Caixa Humano (13/11/2026): o `?tab=humano` antigo também cai na Caixa.
       // Sem as Respostas prontas (13/11/2026): a aba saiu.
-      assert.deepEqual(leitor.abasVisiveis.value.map((a) => a.value), ['caixa', 'lojas', 'manual', 'automaticas', 'metricas'])
+      // M-729 (10/12/2026): sem o Manual do agente, as Automáticas e o Banco de respostas; a
+      // Gerente (M-730) ainda escondida.
+      assert.deepEqual(leitor.abasVisiveis.value.map((a) => a.value), ['caixa', 'lojas', 'metricas'])
       assert.equal(montarAbas(true, 'humano').aba.value, 'caixa')
       assert.equal(leitor.aba.value, 'caixa', 'o ?tab=mail de quem não é admin cai na Caixa')
       assert.equal(montarAbas(false, 'lojas').aba.value, 'lojas')
-      // O Banco de respostas (13/11/2026): só admin — a permissão da aba E-mail não o abre.
-      assert.deepEqual(admin.abasVisiveis.value.map((a) => a.value), ['caixa', 'mail', 'lojas', 'manual', 'automaticas', 'metricas', 'banco'])
-      assert.equal(montarAbas(true, 'banco').aba.value, 'banco')
+      assert.deepEqual(admin.abasVisiveis.value.map((a) => a.value), ['caixa', 'mail', 'lojas', 'metricas'])
+      // Os links antigos das abas que saíram (M-729) abrem a Caixa, até para o admin.
+      for (const velha of ['banco', 'manual', 'automaticas', 'gerente']) {
+        assert.equal(montarAbas(true, velha).aba.value, 'caixa', `?tab=${velha}`)
+      }
       assert.equal(montarAbas(false, 'banco').aba.value, 'caixa', 'o ?tab=banco de quem não é admin cai na Caixa')
       const soEmail = montarAbas(false, 'banco', true)
       assert.ok(soEmail.abasVisiveis.value.some((a) => a.value === 'mail') && !soEmail.abasVisiveis.value.some((a) => a.value === 'banco'))
@@ -1008,8 +1012,8 @@ async function principal() {
 
     // ── o bloco dos e-mails na Caixa (a página de verdade, com dublês, sem rede)
     const ini = pagina.indexOf('// ─── os E-MAILS de cada loja na Caixa (27/10/2026)')
-    // Até a tela cheia (03/11/2026), o bloco seguinte (atendimento-tela-cheia).
-    const fim = pagina.indexOf('// ─── tela cheia (03/11/2026)', ini)
+    // Até o aviso de que a tela cheia saiu (M-729), o bloco seguinte.
+    const fim = pagina.indexOf('// ─── tela cheia: SAIU', ini)
     assert.ok(ini > 0 && fim > ini)
     function bloco({ usuario = 'u1', guardado = new Map(), quebrado = false, largura = 1440, admin = false, sites = [] } = {}) {
       const aba = Vue.ref('caixa')

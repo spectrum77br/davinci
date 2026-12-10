@@ -337,8 +337,9 @@ const paginaTpl = paginaSfc.descriptor.template.content
   // A Caixa Humano SAIU (13/11/2026, o Eduardo: "deixaremos só a caixa normal"): sem a
   // aba nem o número dela; um link antigo `?tab=humano` abre a Caixa (a aba do link só
   // vale se estiver na lista). O que pede a pessoa agir: o filtro "Precisa de ação".
-  const abas = [...(pagina.match(/const ABAS[\s\S]*?\n\]/) || [''])[0].matchAll(/value: '([a-z]+)', label: '([^']+)', icon: (\w+)/g)].map((m) => [m[1], m[2], m[3]])
-  assert.deepEqual(abas[0], ['caixa', 'Caixa', 'Inbox'])
+  // M-729 (10/12/2026): as abas só com o nome, sem símbolo.
+  const abas = [...(pagina.match(/const ABAS[\s\S]*?\n\]/) || [''])[0].matchAll(/value: '([a-z]+)', label: '([^']+)'/g)].map((m) => [m[1], m[2]])
+  assert.deepEqual(abas[0], ['caixa', 'Caixa'])
   assert.ok(!abas.some((a) => a[0] === 'humano'), 'sem a aba Caixa Humano')
   assert.doesNotMatch(pagina, /\bUserRound\b/)
   assert.doesNotMatch(paginaTpl, /data-marca-humano/)

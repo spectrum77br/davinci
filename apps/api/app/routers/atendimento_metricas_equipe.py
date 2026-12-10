@@ -7,10 +7,11 @@ por dia. Só admin (o dono vê as equipes).
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
@@ -26,21 +27,65 @@ router = APIRouter(
 )
 
 
+# As "Datas específicas" (M-729, 10/12/2026): os dias de São Paulo, De e Até inteiros, no máximo
+# o mesmo tanto do `dias` (90).
+FUSO = ZoneInfo("America/Sao_Paulo")
+MAX_DIAS = 90
+
+
+def periodo_das_datas(de: date, ate: date, agora: datetime) -> tuple[datetime, datetime, int]:
+    """De 00:00 do `de` até 00:00 do dia seguinte ao `ate` (São Paulo), sem passar de `agora`;
+    e quantos dias são. 422 se Até vem antes de De ou passa de 90 dias. PURA."""
+    if ate < de:
+        raise HTTPException(
+            422, detail={"code": "periodo_invertido", "detail": "A data Até vem antes da De."}
+        )
+    dias = (ate - de).days + 1
+    if dias > MAX_DIAS:
+        raise HTTPException(
+            422,
+            detail={
+                "code": "periodo_longo",
+                "detail": f"Escolha no máximo {MAX_DIAS} dias entre De e Até.",
+            },
+        )
+    desde = datetime.combine(de, time(0), tzinfo=FUSO).astimezone(UTC)
+    fim = datetime.combine(ate + timedelta(days=1), time(0), tzinfo=FUSO).astimezone(UTC)
+    return desde, min(fim, agora), dias
+
+
 @router.get("/equipes")
 async def por_equipe(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_admin)],
-    dias: Annotated[int, Query(ge=1, le=90)] = 7,
+    dias: Annotated[int, Query(ge=1, le=MAX_DIAS)] = 7,
+    de: Annotated[date | None, Query()] = None,
+    ate: Annotated[date | None, Query()] = None,
 ) -> dict:
     """As equipes com o que saiu sozinho, o tempo médio de resposta, o no prazo e a aprovação
-    da IA; "sem equipe"; as lojas (16/11/2026: a conta de turnos do GET /metricas, do admin)."""
+    da IA; "sem equipe"; as lojas (16/11/2026: a conta de turnos do GET /metricas, do admin).
+
+    M-729 (10/12/2026): com `de` e `ate` (AAAA-MM-DD, os dois juntos), o período é o das datas
+    (`periodo_das_datas`) no lugar dos `dias` — a tabela por conta da aba Métricas."""
     agora = datetime.now(UTC)
+    if (de is None) != (ate is None):
+        raise HTTPException(
+            422, detail={"code": "periodo_incompleto", "detail": "Escolha as datas De e Até."}
+        )
+    if de is not None and ate is not None:
+        desde, fim, dias = periodo_das_datas(de, ate, agora)
+    else:
+        desde, fim = agora - timedelta(days=dias), agora
     scope = await escopo_do_atendimento(session, user)
-    turnos = await _turnos_das_lojas(session, scope, agora - timedelta(days=dias), agora)
+    # A vencida continua pelo relógio de agora; o fim do período corta as esperas novas.
+    turnos = await _turnos_das_lojas(session, scope, desde, agora, ate=fim if fim < agora else None)
     nomes = await _nomes_das_lojas(session, {integ for integ, _, _ in turnos})
-    return await metricas_equipe.resumo(
-        session, dias=dias, agora=agora, turnos=turnos, nomes_das_lojas=nomes
+    saida = await metricas_equipe.resumo(
+        session, dias=dias, agora=fim, desde=desde, turnos=turnos, nomes_das_lojas=nomes
     )
+    if de is not None and ate is not None:
+        saida["de"], saida["ate"] = de.isoformat(), ate.isoformat()
+    return saida
 
 
 @router.get("/analise")

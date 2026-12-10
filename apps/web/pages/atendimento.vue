@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BarChart3, BookOpen, Bot, Eye, Fullscreen, Inbox, Library, Mail, Maximize2, MessageSquareText, Minimize2, RotateCcw, Store, TriangleAlert } from 'lucide-vue-next'
+import { Eye, Inbox, Mail, MessageSquareText, RotateCcw, TriangleAlert } from 'lucide-vue-next'
 import { useResizeObserver, useWindowSize } from '@vueuse/core'
 import {
   AVISO_SO_LEITURA,
@@ -11,7 +11,6 @@ import {
   leiturasParadas,
   podeCosturar,
   registrarCategorias,
-  tituloLeituraParada,
   useRelogio,
   usePollingVisivel,
   vemDepoisNaLista,
@@ -84,24 +83,27 @@ definePageMeta({ middleware: ['atendimento'] })
 //   chega à aba E-mail (um link de dentro da conversa) vai para a Caixa, e a
 //   de e-mail que chega à Caixa pelo id (`?conversa=`) vem para a aba E-mail.
 
-type Aba = 'caixa' | 'humano' | 'mail' | 'lojas' | 'manual' | 'modelos' | 'automaticas' | 'metricas' | 'banco'
-const ABAS: { value: Aba; label: string; icon: any }[] = [
-  { value: 'caixa', label: 'Caixa', icon: Inbox },
-  // A Caixa Humano SAIU (13/11/2026, o Eduardo: "deixaremos só a caixa normal"): tudo fica na
-  // Caixa, com o rascunho da IA escrito, e o que pede a pessoa agir na plataforma tem o filtro
-  // "Precisa de ação" (`filtro=acao`). Um link antigo com `?tab=humano` abre a Caixa.
-  { value: 'mail', label: 'E-mail', icon: Inbox },
-  { value: 'lojas', label: 'Contas e modo', icon: Store },
-  { value: 'manual', label: 'Manual do agente', icon: BookOpen },
-  // As RESPOSTAS PRONTAS SAÍRAM (13/11/2026, o Eduardo: "não terá mais respostas prontas — o que
-  // ele não souber, a pessoa corrige ali e manda, e na próxima ele acerta"): a sugestão da IA é a
-  // caixa e o banco de respostas aprende com a correção. Os dados ficam guardados (a tabela não
-  // muda); a aba, o botão da conversa e o "/" somem (a lista nem é carregada).
-  { value: 'automaticas', label: 'Automáticas', icon: Bot },
-  { value: 'metricas', label: 'Métricas', icon: BarChart3 },
-  // O BANCO DE RESPOSTAS (13/11/2026, o Eduardo): a revisão diária do que a IA mandou sozinha
-  // (👍/👎 e a correção, que entra no banco) e a busca no banco. Só admin (`abasDe`), como a API.
-  { value: 'banco', label: 'Banco de respostas', icon: Library },
+type Aba = 'caixa' | 'humano' | 'mail' | 'lojas' | 'manual' | 'modelos' | 'automaticas' | 'metricas' | 'banco' | 'gerente'
+// M-729 (Prévia 138, 10/12/2026), pedido do dono: as abas no padrão da Vendas (.abas-padrao, a
+// ativa na cor do tema), só o nome — sem símbolo e sem os contadores (56, 99+, 7):
+//   Caixa | E-mail | Contas e modo | Métricas | Gerente.
+// "Excluir abas manual do agente, automático, banco de respostas": o Manual do agente, as
+// Automáticas e o Banco de respostas saíram SÓ DA TELA ("Deixe como está por trás da tela"): as
+// 49 regras do manual, o banco que a IA usa, a revisão do dia (👍/👎 na régua), o motor das
+// automáticas (teto de 400/dia), as rotas e os robôs continuam iguais; os componentes ficam no
+// código. Um link antigo com `?tab=manual`, `?tab=automaticas` ou `?tab=banco` abre a Caixa.
+// A Caixa Humano SAIU (13/11/2026, o Eduardo: "deixaremos só a caixa normal"): um link antigo com
+// `?tab=humano` abre a Caixa. As RESPOSTAS PRONTAS saíram no mesmo dia (`modelos`).
+// "Contas e modo" fica até a M-731 (Cadastros › Atendimento) entrar no ar.
+// A aba "Gerente" é a M-730 (Prévia 138, 2 de 3): o lugar dela é depois de Métricas. Fica
+// escondida (`ABA_GERENTE_NA_TELA`) até a tela dela existir.
+const ABA_GERENTE_NA_TELA = false
+const ABAS: { value: Aba; label: string }[] = [
+  { value: 'caixa', label: 'Caixa' },
+  { value: 'mail', label: 'E-mail' },
+  { value: 'lojas', label: 'Contas e modo' },
+  { value: 'metricas', label: 'Métricas' },
+  { value: 'gerente', label: 'Gerente' },
 ]
 
 const { api } = useApi()
@@ -115,7 +117,6 @@ const mexe = computed(() => auth.user?.atendimento_mexe === true)
 // O aviso de "só leitura" some para quem responde (28/10/2026).
 const soLeitura = computed(() => !mexe.value && auth.user?.atendimento_responde !== true)
 const podeEditar = useCan('atendimento', 'edit')
-const podeApagar = useCan('atendimento', 'delete')
 const ehAdmin = useIsAdmin()
 const canEdit = computed(() => mexe.value && podeEditar.value)
 // Responder e cuidar da CONVERSA (28/10/2026, o Eduardo: "ative resposta pra
@@ -123,7 +124,6 @@ const canEdit = computed(() => mexe.value && podeEditar.value)
 // abas de configuração (Lojas e modo, Manual, Respostas prontas, Automáticas)
 // e o "Zerar não lidas" continuam no `canEdit` (quem mexe).
 const canResponder = computed(() => canEdit.value || auth.user?.atendimento_responde === true)
-const canDelete = computed(() => mexe.value && podeApagar.value)
 const isAdmin = computed(() => mexe.value && ehAdmin.value)
 // "Sugerir agora" e 👍/👎: todo mundo que vê a caixa (é o feedback que o dono quer).
 const canSugerir = computed(() => auth.user?.atendimento === true)
@@ -145,7 +145,7 @@ const veAbaEmail = computed(() => ehAdmin.value || podeVerAbaEmail.value || pode
 // permissão da aba, nas lojas dele (a mesma conta de `acesso.le_filas_email`).
 const leFilasEmail = computed(() => (mexe.value && ehAdmin.value) || (!ehAdmin.value && podeVerAbaEmail.value))
 function abasDe(veEmail: boolean) {
-  return ABAS.filter((a) => (a.value !== 'mail' || veEmail) && (a.value !== 'banco' || ehAdmin.value))
+  return ABAS.filter((a) => (a.value !== 'mail' || veEmail) && (a.value !== 'gerente' || ABA_GERENTE_NA_TELA))
 }
 const abasVisiveis = computed(() => abasDe(veAbaEmail.value))
 
@@ -206,10 +206,8 @@ async function carregarResumo() {
     resumoErro.value = erroDaApi(e, 'Não consegui carregar o resumo do atendimento').texto
   }
 }
-// O número da aba Caixa (14/10/2026): o do DUOKE — a soma das mensagens não
-// lidas das conversas de chat esperando resposta, de todas as plataformas
-// (o "Todas" do menu Plataforma). A API antiga não manda: sem número.
-const naoLidasDuoke = computed(() => Number(resumo.value?.nao_lidas_duoke) || 0)
+// O número da aba Caixa (o do Duoke, 14/10/2026) saiu da aba na M-729 (10/12/2026, o dono:
+// "excluir as informações dos 4 quadros em vermelho"): ele continua no menu Plataforma da Caixa.
 
 // "Zerar não lidas" (15/10/2026) — o "Limpar não lidas" do Duoke: as conversas
 // de chat da loja escolhida, da plataforma do filtro ou de todas ficam como
@@ -258,7 +256,8 @@ const emailSitesNaBarra = ref<SiteDaBarra[]>([])
 const emailDias = ref(30)
 const emailContagensProntas = ref(false)
 const emailEsperando = computed(() => emailContagens.value?.aguardando || 0)
-const emailNaoLidas = computed(() => emailContagens.value?.nao_lidas?.total || 0)
+// O número da aba E-mail (as não lidas) saiu da aba na M-729 (10/12/2026); a contagem segue
+// servindo às Filas e às caixas da barra.
 // Sobe a cada tique do polling: as Filas da aba E-mail se releem junto com o número.
 const emailTique = ref(0)
 // A seção da aba E-mail que a pessoa escolheu nesta visita (Caixas | Filas):
@@ -309,7 +308,8 @@ const avisos = computed(() => {
   // Com a exceção (ex.: Amazon real no teste local), a faixa diz onde CHEGA.
   const sim = avisoSimulador(f)
   if (sim) out.push({ chave: 'simulador', ...sim, forte: true })
-  if (f.auto_ativo) out.push({ chave: 'auto', curto: 'Envio automático ligado', texto: 'Envio automático ligado — a IA responde sozinha nas contas em modo Automático, só nas categorias liberadas.' })
+  // M-729 (10/12/2026): o aviso "Envio automático ligado" saiu da tela (o dono: "excluir
+  // informações … dentro do quadro vermelho"). O envio automático continua funcionando igual.
   return out
 })
 const avisosAbertos = ref(false)
@@ -808,8 +808,7 @@ const alturaCaixa = computed(() => {
 // ela ficar logo abaixo da barra do topo (uma vez — depois ela já cabe).
 function mostrarCaixaInteira() {
   const el = caixaEl.value
-  // Na tela cheia a Caixa já vai do topo ao fim da janela.
-  if (!el || !naCaixa.value || telaCheiaAtiva.value) return
+  if (!el || !naCaixa.value) return
   const r = el.getBoundingClientRect()
   if (r.top >= TOPO_FIXO - 8 && r.bottom <= window.innerHeight) return
   let suave = true
@@ -1063,195 +1062,20 @@ onMounted(() => {
 watch(lojasEmailsAbertos, (v) => gravarAbertos(chaveDosEmailsAbertos(), v))
 watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
 
-// ─── tela cheia (03/11/2026) ────────────────────────────────────────────────
-// O Eduardo: "um botão pra ampliar no DaVinci pra deixar fullscreen só o
-// atendimento, parecido em dimensão com o Duoke". A equipe veio do Duoke, que
-// ocupa a tela toda: o "Tela cheia" (ou Ctrl+Shift+F) tira o menu lateral, a
-// barra do topo e o título do DaVinci (o layout, `useTelaCheia`), e as abas
-// viram a barra estreita de ícones da esquerda, como a do Duoke, com os
-// mesmos números. A Caixa fica com a largura e a altura inteiras: ícones |
-// lojas | lista | conversa (+ pedido). Sai pelo "Sair" da barra, pelo mesmo
-// atalho ou pelo Esc — menos com um menu, modal, imagem ou gaveta aberta, ou
-// digitando: aí o Esc é deles. O navegador lembra a escolha; abaixo do `lg`
-// (sem a barra de lojas) a tela é a de sempre. A tela inteira do NAVEGADOR
-// (Fullscreen API, sem as abas do Chrome) é um botão à parte na barra: pede um
-// clique e não volta sozinha ao recarregar.
-const TELA_CHEIA_KEY = 'davinci.atendimento.telaCheia'
-const telaCheia = ref(false)
-const telaCheiaAtiva = computed(() => telaCheia.value && barraDeLojasNaTela.value)
-const telaCheiaDoLayout = useTelaCheia()
-watch(telaCheiaAtiva, (v) => { telaCheiaDoLayout.value = v }, { immediate: true })
-// A barra de lojas sem escolha da pessoa: na tela cheia, com a largura que o
-// menu do DaVinci deixa, ela abre com os nomes já de 1280 px (a do Duoke tem
-// os nomes); fora, volta ao padrão de sempre (1536). A escolha salva manda.
-const LOJAS_COM_NOME_NA_TELA_CHEIA = 1280
-watch(telaCheiaAtiva, (v) => {
-  try {
-    if (localStorage.getItem(LOJAS_KEY) !== null) return
-  } catch {
-    // sem localStorage — segue o padrão pela largura
-  }
-  lojasEscolhidaPelaPessoa = false
-  lojasRecolhidas.value = window.innerWidth < (v ? LOJAS_COM_NOME_NA_TELA_CHEIA : 1536)
-  void nextTick(() => { lojasEscolhidaPelaPessoa = true })
-})
-// Os nomes curtos da barra de ícones (o nome inteiro fica no title).
-const ROTULO_NA_BARRA: Record<Aba, string> = {
-  caixa: 'Caixa', humano: 'Humano', mail: 'E-mail', lojas: 'Contas',
-  manual: 'Manual', modelos: 'Prontas', automaticas: 'Automát.', metricas: 'Métricas',
-  banco: 'Banco',
-}
-// Os números das abas de cima, na barra de ícones.
-const marcasNaBarra = computed(() => {
-  const m: Partial<Record<Aba, { n: number; titulo: string }>> = {}
-  if (naoLidasDuoke.value) m.caixa = { n: naoLidasDuoke.value, titulo: `${naoLidasDuoke.value} mensagem(ns) não lida(s): o chat de todas as plataformas` }
-  if (resumo.value?.humano) m.humano = { n: resumo.value.humano, titulo: `${resumo.value.humano} conversa(s) esperando uma pessoa: falta responder e a IA não pode` }
-  if (emailNaoLidas.value) m.mail = { n: emailNaoLidas.value, titulo: `${emailNaoLidas.value} conversa(s) de e-mail não lida(s)` }
-  if (semLer.value.length) m.lojas = { n: semLer.value.length, titulo: tituloLeituraParada(semLer.value) }
-  return m
-})
-function mudarTelaCheia(v: boolean) {
-  telaCheia.value = v
-  try {
-    localStorage.setItem(TELA_CHEIA_KEY, v ? '1' : '0')
-  } catch {
-    // sem localStorage — só não lembra
-  }
-  if (!v && naTelaDoNavegador.value) void alternarTelaDoNavegador()
-  void nextTick(medirCaixa)
-}
-const telaDoNavegadorPode = ref(false)
-const naTelaDoNavegador = ref(false)
-function lerTelaDoNavegador() {
-  naTelaDoNavegador.value = !!document.fullscreenElement
-}
-async function alternarTelaDoNavegador() {
-  try {
-    if (document.fullscreenElement) await document.exitFullscreen()
-    else await document.documentElement.requestFullscreen()
-  } catch {
-    // o navegador recusou (sem o clique, numa moldura) — fica como está
-  }
-}
-// O Esc de quem tem algo aberto por cima (menu, modal, a imagem, a gaveta do
-// pedido) ou está digitando é de lá. A escuta é na captura: vê a tela ANTES de
-// o menu ou o modal fechar com o mesmo Esc. Só conta o que está À MOSTRA: o
-// menu da plataforma, por exemplo, mora escondido na página (v-show).
-const ABERTO_POR_CIMA = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], dialog[open], .fixed.inset-0'
-function escDeOutraCoisa(e: KeyboardEvent) {
-  const alvo = e.target as HTMLElement | null
-  if (alvo?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return true
-  return [...document.querySelectorAll(ABERTO_POR_CIMA)].some((el) => el.getClientRects().length > 0)
-}
-function aoTeclarNaTelaCheia(e: KeyboardEvent) {
-  if (e.isComposing || e.repeat) return
-  if (e.code === 'KeyF' && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) {
-    if (!barraDeLojasNaTela.value) return
-    e.preventDefault()
-    mudarTelaCheia(!telaCheia.value)
-    return
-  }
-  if (e.key === 'Escape' && telaCheiaAtiva.value && !escDeOutraCoisa(e)) mudarTelaCheia(false)
-}
-onMounted(() => {
-  try {
-    telaCheia.value = localStorage.getItem(TELA_CHEIA_KEY) === '1'
-  } catch {
-    // sem localStorage — começa na tela de sempre
-  }
-  telaDoNavegadorPode.value = !!document.fullscreenEnabled
-  lerTelaDoNavegador()
-  window.addEventListener('keydown', aoTeclarNaTelaCheia, true)
-  document.addEventListener('fullscreenchange', lerTelaDoNavegador)
-})
-onBeforeUnmount(() => {
-  window.removeEventListener('keydown', aoTeclarNaTelaCheia, true)
-  document.removeEventListener('fullscreenchange', lerTelaDoNavegador)
-  // As outras páginas têm o menu e a barra do topo.
-  telaCheiaDoLayout.value = false
-})
+// ─── tela cheia: SAIU (M-729, 10/12/2026) ─────────────────────────────────────
+// O dono: "excluir … opção tela cheia". Saíram o botão, o atalho Ctrl+Shift+F e a barra de
+// ícones da esquerda (que repetia os contadores das abas). A escolha que ficou guardada no
+// navegador (`davinci.atendimento.telaCheia`) não é mais lida; o layout fica sempre o de sempre.
 </script>
 
 <template>
-  <div :class="telaCheiaAtiva ? 'flex min-h-dvh' : ''" :data-tela-cheia="telaCheiaAtiva || undefined">
-    <!-- tela cheia (03/11/2026): as abas viram a barra estreita de ícones da esquerda, como a do Duoke -->
-    <nav
-      v-if="telaCheiaAtiva"
-      class="sticky top-0 flex h-dvh w-[68px] shrink-0 flex-col gap-0.5 self-start overflow-y-auto border-r bg-muted/40 px-1 py-2"
-      aria-label="Abas do atendimento"
-      data-barra-tela-cheia
-    >
-      <button
-        v-for="a in abasVisiveis"
-        :key="a.value"
-        type="button"
-        class="relative flex flex-col items-center gap-0.5 rounded-md px-0.5 py-1.5 text-[10px] leading-tight"
-        :class="aba === a.value ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'"
-        :title="marcasNaBarra[a.value] ? `${a.label} — ${marcasNaBarra[a.value]!.titulo}` : a.label"
-        :aria-current="aba === a.value ? 'page' : undefined"
-        @click="aba = a.value"
-      >
-        <component :is="a.value === 'mail' ? Mail : a.icon" class="size-5" aria-hidden="true" />
-        <span class="max-w-full truncate">{{ ROTULO_NA_BARRA[a.value] }}</span>
-        <span
-          v-if="marcasNaBarra[a.value]"
-          class="absolute right-0.5 top-0.5 inline-flex min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-4 text-white tabular-nums"
-          :aria-label="marcasNaBarra[a.value]!.titulo"
-        >{{ marcasNaBarra[a.value]!.n > 99 ? '99+' : marcasNaBarra[a.value]!.n }}</span>
-      </button>
-      <div class="mt-auto flex flex-col gap-0.5 border-t pt-2">
-        <button
-          type="button"
-          class="flex flex-col items-center gap-0.5 rounded-md px-0.5 py-1.5 text-[10px] leading-tight text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-          :disabled="carregando"
-          title="Atualizar as conversas e os números"
-          @click="atualizarTudo"
-        >
-          <RotateCcw class="size-5" :class="{ 'animate-spin': carregando }" aria-hidden="true" />
-          <span>Atualizar</span>
-        </button>
-        <button
-          v-if="telaDoNavegadorPode"
-          type="button"
-          class="flex flex-col items-center gap-0.5 rounded-md px-0.5 py-1.5 text-[10px] leading-tight hover:bg-muted hover:text-foreground"
-          :class="naTelaDoNavegador ? 'bg-primary/10 text-primary' : 'text-muted-foreground'"
-          :title="naTelaDoNavegador ? 'Voltar a mostrar as abas e a barra do navegador' : 'Usar o monitor inteiro: esconde também as abas e a barra do navegador (como o F11)'"
-          :aria-pressed="naTelaDoNavegador"
-          data-tela-do-navegador
-          @click="alternarTelaDoNavegador"
-        >
-          <Fullscreen class="size-5" aria-hidden="true" />
-          <span>Monitor</span>
-        </button>
-        <button
-          type="button"
-          class="flex flex-col items-center gap-0.5 rounded-md px-0.5 py-1.5 text-[10px] leading-tight text-muted-foreground hover:bg-muted hover:text-foreground"
-          title="Sair da tela cheia: volta o menu do DaVinci (Esc ou Ctrl+Shift+F)"
-          data-tela-cheia-sair
-          @click="mudarTelaCheia(false)"
-        >
-          <Minimize2 class="size-5" aria-hidden="true" />
-          <span>Sair</span>
-        </button>
-      </div>
-    </nav>
-    <div :class="telaCheiaAtiva ? ['flex min-w-0 flex-1 flex-col gap-2 p-2', naCaixa ? 'h-dvh' : ''] : 'space-y-3'">
+  <div>
+    <div class="space-y-3">
     <!-- tudo acima da Caixa: medido para a Caixa ir até o fim da janela -->
-    <div ref="topoEl" :class="telaCheiaAtiva ? 'space-y-2' : 'space-y-3'">
-    <PageHeader v-if="!telaCheiaAtiva" title="Atendimento" description="Conversas de todas as contas numa caixa só, com o pedido ao lado e a resposta sugerida pela IA.">
+    <div ref="topoEl" class="space-y-3">
+    <!-- M-729 (10/12/2026): só o título e o atualizar — saíram o subtítulo e a Tela cheia -->
+    <PageHeader title="Atendimento">
       <template #actions>
-        <!-- 03/11/2026: só o atendimento na tela, como o Duoke (de notebook para cima, onde a barra de lojas aparece) -->
-        <Button
-          size="sm"
-          variant="outline"
-          class="hidden lg:inline-flex"
-          title="Só o atendimento na tela, como o Duoke: sem o menu e o cabeçalho do DaVinci (Ctrl+Shift+F; Esc sai)"
-          data-tela-cheia-entrar
-          @click="mudarTelaCheia(true)"
-        >
-          <Maximize2 class="mr-1.5 size-4" />
-          Tela cheia
-        </Button>
         <Button size="sm" variant="outline" :disabled="carregando" @click="atualizarTudo">
           <RotateCcw class="mr-1.5 size-4" :class="{ 'animate-spin': carregando }" />
           atualizar
@@ -1300,41 +1124,21 @@ onBeforeUnmount(() => {
       {{ resumoErro }}
     </div>
 
-    <!-- abas (na tela cheia, a barra de ícones da esquerda) -->
-    <div v-if="!telaCheiaAtiva" class="flex gap-1 overflow-x-auto border-b">
+    <!-- M-729 (10/12/2026): as abas no padrão da Vendas (.abas-padrao/.aba-padrao/.aba-ativa, do
+         globals.css), só o nome — sem símbolo e sem contador -->
+    <div class="abas-padrao" role="tablist" aria-label="Abas do atendimento" data-abas-atendimento>
       <button
         v-for="a in abasVisiveis"
         :key="a.value"
         type="button"
-        class="-mb-px inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-sm"
-        :class="aba === a.value ? 'border-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground'"
+        role="tab"
+        class="aba-padrao"
+        :class="aba === a.value ? 'aba-ativa' : ''"
+        :aria-selected="aba === a.value"
+        :data-aba="a.value"
         @click="aba = a.value"
       >
-        <component :is="a.icon" class="size-4" />
         {{ a.label }}
-        <!-- Caixa: o número do Duoke (mensagens não lidas esperando resposta, 14/10/2026) -->
-        <span
-          v-if="a.value === 'caixa' && naoLidasDuoke"
-          class="ml-0.5 inline-flex min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-4 text-white tabular-nums"
-          :title="`${naoLidasDuoke} mensagem(ns) não lida(s): o chat de todas as plataformas`"
-          :aria-label="`${naoLidasDuoke} mensagem(ns) não lida(s)`"
-          data-marca-caixa
-        >{{ naoLidasDuoke > 99 ? '99+' : naoLidasDuoke }}</span>
-        <span
-          v-if="a.value === 'lojas' && semLer.length"
-          class="ml-0.5 inline-flex min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-4 text-white"
-          :title="tituloLeituraParada(semLer)"
-          :aria-label="tituloLeituraParada(semLer)"
-          data-marca-leitura-parada
-        >{{ semLer.length }}</span>
-        <!-- E-mail: não lidas, independentemente de ainda faltar responder. -->
-        <span
-          v-if="a.value === 'mail' && emailNaoLidas"
-          class="ml-0.5 inline-flex min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-4 text-white tabular-nums"
-          :title="`${emailNaoLidas} conversa(s) de e-mail não lida(s): em E-mail › Filas`"
-          :aria-label="`${emailNaoLidas} conversa(s) de e-mail não lida(s)`"
-          data-marca-email
-        >{{ emailNaoLidas > 99 ? '99+' : emailNaoLidas }}</span>
       </button>
     </div>
 
@@ -1381,8 +1185,7 @@ onBeforeUnmount(() => {
       v-show="naCaixa"
       ref="caixaEl"
       class="flex min-h-[420px] overflow-hidden rounded-lg border bg-card"
-      :class="{ 'flex-1': telaCheiaAtiva }"
-      :style="telaCheiaAtiva ? undefined : { height: alturaCaixa }"
+      :style="{ height: alturaCaixa }"
     >
       <aside
         class="hidden min-h-0 shrink-0 flex-col border-r bg-muted/30 lg:flex"
@@ -1555,7 +1358,7 @@ onBeforeUnmount(() => {
           @voltar-ao-chat="voltarAoChat"
           @vinculado="aoVincularConversaDoEmail"
         />
-        <div class="flex min-h-[520px] overflow-hidden rounded-lg border bg-card" :style="{ height: telaCheiaAtiva ? 'calc(100dvh - 4.5rem)' : 'calc(100dvh - 15rem)' }">
+        <div class="flex min-h-[520px] overflow-hidden rounded-lg border bg-card" style="height: calc(100dvh - 15rem)">
           <section class="flex min-h-0 min-w-0 flex-1">
             <AtendimentoConversa
               :key="`${emailConversa}:${emailConversaVersao}`"
@@ -1594,11 +1397,9 @@ onBeforeUnmount(() => {
         @open-conversation="abrirConversaDoEmail"
       />
     </template>
-    <LazyAtendimentoManual v-if="aba === 'manual'" :can-edit="canEdit" :can-delete="canDelete" />
-    <LazyAtendimentoModelos v-if="aba === 'modelos'" :can-edit="canEdit" :can-delete="canDelete" @mudou="(l: Modelo[]) => (modelos = l)" />
-    <LazyAtendimentoAutomaticas v-if="aba === 'automaticas'" :can-edit="canEdit" @abrir-conversa="abrirConversaNaCaixa" />
+    <!-- M-729: o Manual do agente, as Automáticas e o Banco de respostas saíram só da tela -->
     <LazyAtendimentoMetricas v-if="aba === 'metricas'" />
-    <LazyAtendimentoBanco v-if="aba === 'banco' && ehAdmin" :pode-revisar="isAdmin" />
+    <!-- M-730 (sessão Gerentes): a aba Gerente entra aqui, depois de Métricas (ABA_GERENTE_NA_TELA) -->
     </div>
   </div>
 </template>
