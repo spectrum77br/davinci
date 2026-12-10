@@ -8,14 +8,18 @@
   GET   /api/pedidos-venda/manutencao/{lancamento}/finalizar   (M-695) → a prévia da janela
         "Finalizar manutenção" (o Novo com os armazéns, o Salvado com o z e o que falta)
   POST  /api/pedidos-venda/manutencao/{lancamento}/finalizar   (M-695), com `Idempotency-Key`
-        {"condicao": "Novo"|"Salvado", "codigo"?, "campos"?}
-        → 200 {"id", "finalizado", "condicao", "codigo", "estoque_status", "resumo", "situacao",
-               "mensagem"}
+        {"condicao": "Novo"|"Salvado", "armazem"?, "campos"?}
+        → 200 {"id", "finalizado", "condicao", "codigo", "armazem", "estoque_status", "resumo",
+               "situacao", "mensagem"}
+        O Novo escolhe o ARMAZÉM (a tag de envio, ".pi"; "" = o próprio produto, sem tag no código;
+        o kit misturado, ".ci+.pi"), nunca o código: o código em que a entrada é lançada sai do
+        número + armazém no servidor (pedido_manutencao.registro_do_armazem). A tela só vê o código
+        sem a tag.
 
-As regras da lista (Código e Custo pelo Estoque, os cadastros de Técnico e Serviço, o centro da
-peça) estão em services/pedido_manutencao.py. São ~60 lançamentos (09/12/2026): a lista vem
-inteira e a tela faz os filtros, a ordem (data ↓), as páginas de 50 e o Excel (xlsx.js, como
-Produtos e Anúncios).
+As regras da lista (o Código sempre sem a tag de envio, o Custo do produto pelo Estoque, os
+cadastros de Técnico e Serviço, o centro da peça) estão em services/pedido_manutencao.py. São ~60
+lançamentos (09/12/2026): a lista vem inteira e a tela faz os filtros, a ordem (data ↓), as páginas
+de 50 e o Excel (xlsx.js, como Produtos e Anúncios).
 
 Quem pode:
   - ler: quem lê os pedidos (`deps.erp.require_pedidos_ler`): o Pedidos inteiro (`liberado`) e o de
@@ -33,11 +37,11 @@ condição na Devolução); 422 tecnico_fora_do_cadastro / servico_fora_do_cadas
 Depois de finalizado (M-695), Técnico, Serviço e Valor continuam editáveis aqui (o Reembolso usa o
 Valor).
 
-M-695 (Prévia 130 Parte C): a janela "Finalizar manutenção" devolve a peça ao estoque (Novo no
-armazém de origem, Salvado num z sem kits) pelo caminho da Devolução e resolve o MESMO lançamento;
-as regras e a ordem das gravações estão em services/manutencao_finalizar.py. As duas rotas são
-de gravação (`require_erp_pedidos`): o de consulta recebe 403 até na prévia. A lista ganha
-`finalizado_resumo` (a dica da coluna Finalizado), `pode_finalizar` e `estoque_status`.
+M-695 (Prévia 130 Parte C): a janela "Finalizar manutenção" devolve a peça ao estoque (Novo num
+armazém ativo do mesmo número, Salvado num z sem kits) pelo caminho da Devolução e resolve o MESMO
+lançamento; as regras e a ordem das gravações estão em services/manutencao_finalizar.py. As duas
+rotas são de gravação (`require_erp_pedidos`): o de consulta recebe 403 até na prévia. A lista
+ganha `finalizado_resumo` (a dica da coluna Finalizado), `pode_finalizar` e `estoque_status`.
 """
 
 from __future__ import annotations
@@ -200,7 +204,7 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
     for d in linhas:
         conta = _txt(d.conta)
         p = pedidos.get(_txt(d.pedido_bling)) or {}
-        cc = pm.codigo_e_custo(d.sku, d.quantidade, d.custo_produto, estoque, tags, gravadas)
+        cc = pm.codigo_e_custo(d.sku, d.quantidade, d.custo_produto, estoque, tags)
         itens.append(
             {
                 "id": str(d.id),
@@ -212,10 +216,9 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
                 "conta": conta or _txt(p.get("apelido")) or None,
                 "data": _dia(p.get("data")),
                 "produto": _txt(d.produtos) or None,
-                "sku": _txt(d.sku) or None,
                 "quantidade": max(1, int(d.quantidade or 1)),
+                # Sempre sem a tag de envio (dg053.sp → dg053; dg023.ci+a004.ci → dg023+a004).
                 "codigo": cc.codigo,
-                "codigo_dica": cc.codigo_dica,
                 "custo": cc.custo,
                 "custo_dica": cc.custo_dica,
                 "centro": centros.get(_txt(d.sku)),
@@ -306,7 +309,9 @@ async def gravar(
 
 class FinalizarIn(BaseModel):
     condicao: str | None = Field(default=None, max_length=20)
-    codigo: str | None = Field(default=None, max_length=200)
+    # Só no Novo: a tag de envio do armazém (".pi" ou "pi"); "" = o próprio produto (sem tag); o
+    # kit misturado, as tags das peças (".ci+.pi").
+    armazem: str | None = Field(default=None, max_length=60)
     campos: dict[str, Any] | None = None
 
 
@@ -346,7 +351,7 @@ async def finalizar(
             lancamento_id,
             user,
             condicao=corpo.condicao,
-            codigo=corpo.codigo,
+            armazem=corpo.armazem,
             campos=corpo.campos,
         )
     except mf.RecusaError as e:

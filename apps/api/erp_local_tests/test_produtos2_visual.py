@@ -783,7 +783,13 @@ def test_m141_obrigatorio_vazio_sem_borda_vermelha():
     css = _css()
     assert "data-p2-obrigatorio=vazio]:not([type=checkbox])" not in css
     assert "[data-p2-obrigatorio" not in css
-    assert css.count("rgb(220,38,38)") == 1
+    # M-694 (10/12/2026): o Valor recusado da subaba Manutenção do Pedidos tem borda vermelha. É a
+    # lista de pedidos (.pm-grid), não o cadastro do Produto: as regras .pm-grid ficam fora desta
+    # conta, e fora delas o único vermelho continua sendo a lixeira da Estrutura.
+    fora_da_manutencao = re.sub(r"\.pm-grid [^{}]*\{[^{}]*\}", "", css)
+    assert fora_da_manutencao.count("rgb(220,38,38)") == 1
+    assert css.count("rgb(220,38,38)") == 2
+    assert ".pm-grid .pm-valor-campo[aria-invalid=true]{border-color:rgb(220,38,38)}" in css
     assert "border-radius:4px;background:none;color:rgb(220,38,38);" in css
     # A borda de todas as caixas do cadastro (obrigatórias ou não) continua a mesma.
     caixas = "#product-edit-form .product-head-cell input:not([type=checkbox]):not([type=hidden]){height:28px"

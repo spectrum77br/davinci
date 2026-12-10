@@ -17,12 +17,21 @@ Aqui ficam as contas da lista, sem rota (routers/pedido_manutencao.py):
   Importação: o CSV de produtos do ERP (services/pricing/linhas_do_cadastro_leitura:
   `buscar_produtos_do_erp` e `ler_produtos_csv`), com a Situação e o Custo ("Custo inicial" = o
   cost_price, o que a coluna Custo do Estoque mostra). Uma leitura por lista, nunca uma por código.
-    a) código ativo no Estoque: o código como está e o custo dele × quantidade;
-    b) inativo (ou sem cadastro), e o código sem a tag de envio ativo: o código sem a tag (dica
-       "dg023 (no pedido: dg023.ra)") e o custo dele × quantidade;
-    c) nenhum ativo: o código sem a tag e o `custo_produto` gravado no lançamento, como está.
-  a e b nunca usam o custo_produto. Sem a leitura do Estoque: o código do lançamento e o Custo "—"
-  com o motivo na dica (nunca um número velho ou o da Devolução no lugar).
+  O CÓDIGO é SEMPRE o sem a tag de envio, peça a peça (importacao_estoque.codigo_sem_tag: dg053.sp
+  → dg053; o kit dg023.ci+a004.ci → dg023+a004), também sem a leitura do Estoque (10/12/2026, a
+  ideia nova: o produto não tem armazém no código; o armazém só importa na entrada e na baixa).
+  O CUSTO é do produto (o número), não do armazém:
+    a) o produto sem a tag ativo no Estoque: o custo dele × quantidade;
+    b) senão, um registro com a tag do MESMO número ativo, onde o saldo de cada armazém mora hoje:
+       o do código do lançamento e, depois, o de cada armazém (`registro_do_armazem`, na ordem
+       das tags; também com o lançamento sem tag): o custo do primeiro ativo × quantidade;
+    c) nenhum ativo: o `custo_produto` gravado no lançamento, como está ("dg053 está inativo no
+       Estoque" só quando nenhum registro do número está ativo).
+  a e b nunca usam o custo_produto. Sem a leitura do Estoque: o Custo "—" com o motivo na dica
+  (nunca um número velho ou o da Devolução no lugar).
+* O número e o armazém (`armazem_do_codigo`, `registro_do_armazem`, `no_armazem`, PURAS): o ÚNICO
+  lugar que traduz número + armazém no código em que o saldo do armazém mora hoje (o registro com
+  a tag); a lista e o Novo do Finalizar (services/manutencao_finalizar) usam os daqui.
 * O centro de custo da peça, para o Serviço (só os serviços dele): o do cadastro do produto (M-515,
   importacao_estoque.centros_de_custo); sem cadastro, pelo começo do código (dg/z/a Celular,
   b Mala, uaf Eletro); sem centro, todos os serviços.
@@ -39,7 +48,7 @@ from typing import Any
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.produto_tag_envio import tag_de_envio
+from app.services.importacao_estoque import codigo_sem_tag
 from app.services.sku_tag_envio import tag_do_sku
 
 logger = structlog.get_logger(__name__)
@@ -174,13 +183,75 @@ async def ler_estoque() -> dict[str, NoEstoque] | None:
         return None
 
 
+# --------------------------------------------------------------- o número e o armazém
+
+
+def armazem_do_codigo(sku: str | None, tags: Sequence[str]) -> str | None:
+    """PURA. O armazém em que o código conta hoje, a tag de envio do fim: ".pi" de dg010.pi. No
+    kit, a que as peças COM tag têm (o acessório sem tag não conta, como no estoque_familia.
+    chave_familia): ".ci" de dg023.ci+a004.ci e de dg077.ci+a001. O "kit misturado" (peças com
+    tags diferentes): as tags delas na ordem das peças, juntas por "+" (".ci+.pi" de
+    dg088.ci+a003.pi). Nenhuma peça com tag (dg010, b030.18, z0391): None."""
+    lista = list(tags)
+    achadas = [t for peca in (sku or "").split("+") if (t := tag_do_sku(peca, lista))]
+    if not achadas:
+        return None
+    return achadas[0] if len(set(achadas)) == 1 else "+".join(achadas)
+
+
+def registro_do_armazem(numero: str, armazem: str | None, molde: str | None = None) -> str:
+    """PURA. O código em que o saldo de um número (o código sem a tag, `codigo_sem_tag`) mora num
+    armazém (a tag de envio, ".pi"). É o ÚNICO lugar dessa tradução. Hoje o saldo de cada armazém
+    mora num registro próprio, o número com a tag no fim das peças: dg010 + .pi → dg010.pi;
+    dg023+a004 + .ci → dg023.ci+a004.ci. Com o `molde` (o código vendido, de que o número saiu), a
+    tag vai só nas peças que têm tag nele (o acessório sem tag fica sem, como no estoque_familia.
+    irmaos): dg077+a001 + .sp, molde dg077.ci+a001 → dg077.sp+a001; molde sem tag nenhuma: todas.
+    O armazém do kit misturado (".ci+.pi", armazem_do_codigo) põe uma tag em cada peça com tag, na
+    ordem: dg088+a003 + .ci+.pi → dg088.ci+a003.pi. Sem armazém ("" ou None): o próprio número (o
+    produto sem tag, b030.18).
+    MUDA quando o estoque por armazém passar a morar no mesmo número: aí devolve o próprio número
+    e o armazém vai junto da entrada."""
+    if not armazem:
+        return numero
+    pecas = numero.split("+")
+    moldes = [m.strip() for m in (molde or "").split("+")]
+    com_tag = (
+        [len(m) > len(p.strip()) for m, p in zip(moldes, pecas, strict=True)]
+        if molde and len(moldes) == len(pecas)
+        else []
+    )
+    if not any(com_tag):
+        com_tag = [True] * len(pecas)
+    partes = armazem.split("+")
+    if len(partes) == 1:
+        partes *= sum(com_tag)
+    if len(partes) != sum(com_tag):
+        raise ValueError(f"O armazém {armazem} não cabe nas peças de {numero}.")
+    fila = iter(partes)
+    return "+".join(p + next(fila) if t else p for p, t in zip(pecas, com_tag, strict=True))
+
+
+def no_armazem(
+    numero: str, armazem: str | None, molde: str | None, estoque: Mapping[str, NoEstoque]
+) -> NoEstoque | None:
+    """PURA. O registro do número no armazém, no Estoque (registro_do_armazem): pelo molde (o
+    código vendido) e, sem ele, com a tag em todas as peças (dg077.sp+a001.sp); o ativo primeiro,
+    senão o que existir. None = o número não tem registro nesse armazém."""
+    candidatos = [registro_do_armazem(numero, armazem, molde)]
+    if "+" not in (armazem or ""):
+        candidatos.append(registro_do_armazem(numero, armazem))
+    achados = [
+        p for c in dict.fromkeys(c.lower() for c in candidatos) if (p := estoque.get(c)) is not None
+    ]
+    return next((p for p in achados if p.ativo), achados[0] if achados else None)
+
+
 @dataclass(frozen=True)
 class CodigoCusto:
     codigo: str | None
-    codigo_dica: str | None
     custo: float | None
     custo_dica: str | None
-    caso: str  # "ativo" | "sem_tag" | "devolucao" | "sem_leitura"
+    caso: str  # "produto" | "armazem" | "devolucao" | "sem_leitura"
 
 
 def brl(valor: Decimal | float) -> str:
@@ -203,47 +274,39 @@ def codigo_e_custo(
     custo_produto: float | None,
     estoque: Mapping[str, NoEstoque] | None,
     tags: Sequence[str],
-    gravadas: Mapping[str, str],
 ) -> CodigoCusto:
-    """PURA. O Código e o Custo da linha (ver o começo do arquivo). `tags`: a lista Tag de envio
-    de Cadastros; `gravadas`: a Tag de envio escolhida no cadastro dos códigos sem tag
-    (produto_tag_envio.tags_gravadas), o "armazém" do código sem a tag."""
+    """PURA. O Código (sempre sem a tag de envio) e o Custo da linha (ver o começo do arquivo).
+    `tags`: a lista Tag de envio de Cadastros (sku_tag_envio.tags_de_envio)."""
     codigo = (sku or "").strip()
     qtd = max(1, int(quantidade or 1))
     gravado = None if custo_produto is None else round(float(custo_produto), 2)
     if not codigo:
         dica = "Sem código no lançamento: custo gravado na Devolução"
-        return CodigoCusto(None, None, gravado, dica, "devolucao")
+        return CodigoCusto(None, gravado, dica, "devolucao")
+    sem = codigo_sem_tag(codigo, tags)
     if estoque is None:
-        return CodigoCusto(codigo, None, None, SEM_ESTOQUE, "sem_leitura")
+        return CodigoCusto(sem, None, SEM_ESTOQUE, "sem_leitura")
 
     def com_unidades(dica: str, unitario: Decimal | None) -> str:
         if qtd == 1 or unitario is None:
             return dica
         return f"{dica} · {qtd} unidades de {brl(unitario)}"
 
-    p = estoque.get(codigo.lower())
-    if p is not None and p.ativo:
-        custo = _vezes(p.custo, qtd)
-        return CodigoCusto(codigo, None, custo, com_unidades(DICA_ATIVO, p.custo), "ativo")
-    tag = tag_do_sku(codigo, list(tags))
-    sem = codigo[: -len(tag)] if tag else codigo
-    dica_codigo = f"{sem} (no pedido: {codigo})" if tag else None
-    if tag:
-        q = estoque.get(sem.lower())
-        if q is not None and q.ativo:
-            armazem = tag_de_envio(sem, list(tags), gravadas)
-            dica = f"{codigo} não existe mais: trocado pelo código sem a tag" + (
-                f" (custo do armazém {armazem})" if armazem else ""
-            )
-            custo = _vezes(q.custo, qtd)
-            return CodigoCusto(sem, dica_codigo, custo, com_unidades(dica, q.custo), "sem_tag")
-    if p is not None and not p.excluido:
+    # O produto sem a tag; senão, um registro com a tag do mesmo número, onde o saldo de cada
+    # armazém mora hoje: o do código do lançamento e, depois, o de cada armazém, na ordem das tags
+    # (também com o lançamento sem tag). O custo é do produto: a dica não fala de armazém.
+    registros: list[tuple[str, NoEstoque | None]] = [("produto", estoque.get(sem.lower()))]
+    if sem.lower() != codigo.lower():
+        registros.append(("armazem", estoque.get(codigo.lower())))
+    registros += [("armazem", no_armazem(sem, t, codigo, estoque)) for t in sorted(tags)]
+    for caso, p in registros:
+        if p is not None and p.ativo:
+            return CodigoCusto(sem, _vezes(p.custo, qtd), com_unidades(DICA_ATIVO, p.custo), caso)
+    if any(p is not None and not p.excluido for _c, p in registros):
         motivo = "está inativo no Estoque"
     else:
         motivo = "não tem cadastro no Estoque"
-    dica = f"{codigo} {motivo}: custo gravado na Devolução"
-    return CodigoCusto(sem, dica_codigo, gravado, dica, "devolucao")
+    return CodigoCusto(sem, gravado, f"{sem} {motivo}: custo gravado na Devolução", "devolucao")
 
 
 # --------------------------------------------------------------- o Valor e os nomes gravados

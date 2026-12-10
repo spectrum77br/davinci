@@ -2,7 +2,8 @@
 // a subaba Manutenção da tela Pedidos do ERP, com as telas de verdade (os arquivos na ordem do index.html) num
 // navegador de mentira (jsdom), como o pedidos2.cjs. A lista é a do DaVinci (GET /api/pedidos-venda/manutencao,
 // dublê em pedidos2_dubles.cjs; a rota de verdade, o Código/Custo e a gravação: tests/test_pedido_manutencao.py).
-// Aqui: a lista e a ordem; Código e Custo nos 3 casos (e sem o Estoque); o menu do Técnico com o nome fora do
+// Aqui: a lista e a ordem; o Código sempre sem a tag de envio (linha simples e kit, sem dica de armazém) e o Custo
+// (e sem o Estoque); o menu do Técnico com o nome fora do
 // cadastro; o Serviço vazio; o Valor aceito, recusado e o Esc; as larguras da M-703 e a rolagem para o lado (o que
 // dá para medir no jsdom: a lista e a medida do maior nome são de mentira); o Excel; o Layout; o modo consulta.
 const {test,afterEach}=require('node:test');
@@ -98,7 +99,7 @@ test('M-694: Manutenção lists one row per Manutenção entry from DaVinci (one
  assert.equal(pedido.querySelector('.pv-num').getAttribute('title'),'No sistema: 313500');
  assert.equal(pedido.querySelector('[data-copy]').dataset.copy,'2000018509205724');
  assert.equal(pedido.querySelector('[data-pv-resumo]'),null);
- assert.deepEqual(['Produto','Código','Custo','Técnico','Serviço','Valor','Finalizado'].map(c=>e.texto('m1',c)),['Uranyx F105 12.64 - Preto','dg010.pi','1.720,00','Ozarias','—','70,00','Finalizar']);
+ assert.deepEqual(['Produto','Código','Custo','Técnico','Serviço','Valor','Finalizado'].map(c=>e.texto('m1',c)),['Uranyx F105 12.64 - Preto','dg010','1.720,00','Ozarias','—','70,00','Finalizar']);
  // M-695: a peça ainda com o técnico mostra o botão Finalizar (pedidos2-manutencao-finalizar-m695.cjs); sem ele, "—".
  assert.ok(e.row('m1').querySelector('[data-pm-finalizar="m1"]'));
  assert.deepEqual(['Técnico','Valor','Finalizado'].map(c=>e.texto('m2',c)),['Bogota','—','09/12/2026']);
@@ -122,18 +123,24 @@ test('M-694: Manutenção lists one row per Manutenção entry from DaVinci (one
  assert.equal(v.d.querySelector('tr.pv-vazio').textContent,'Nenhum pedido em Manutenção com estes filtros.');
 });
 
-test('M-694: Código and Custo follow the Estoque — active (the code, its cost, "Custo do produto no Estoque"), inactive with the code without the tag active (dg023, "no pedido: dg023.ra", 2 × 470,00), none active (the cost recorded in the Devolução); without the Estoque, Custo "—" with the reason',async()=>{
- const e=await setup();await e.entrar();
+test('M-694: Código always without the tag (dg010, dg023, the kit dg023+a004), with no hint and no armazém; Custo of the product ("Custo do produto no Estoque", 2 × 470,00), none active (the cost recorded in the Devolução); without the Estoque, Custo "—" with the reason and the code still without the tag',async()=>{
+ const kit={...MANUTENCAO[0],id:'mk',pedido_marketplace:'261026KIT0001',codigo:'dg023+a004',custo:520,custo_dica:'Custo do produto no Estoque'};
+ const e=await setup({manutencao:[...MANUTENCAO,kit]});await e.entrar();
  const dica=(id,c)=>e.cell(id,c).getAttribute('title');
- assert.deepEqual([e.texto('m1','Código'),dica('m1','Código'),e.texto('m1','Custo'),dica('m1','Custo')],['dg010.pi',null,'1.720,00','Custo do produto no Estoque']);
- assert.deepEqual([e.texto('m2','Código'),dica('m2','Código'),e.texto('m2','Custo')],['dg023','dg023 (no pedido: dg023.ra)','940,00']);
- assert.equal(dica('m2','Custo'),'dg023.ra não existe mais: trocado pelo código sem a tag (custo do armazém .sp) · 2 unidades de 470,00');
- assert.deepEqual([e.texto('m4','Código'),e.texto('m4','Custo'),dica('m4','Custo')],['dg1017','55,50','dg1017.pi não tem cadastro no Estoque: custo gravado na Devolução']);
+ assert.deepEqual([e.texto('m1','Código'),dica('m1','Código'),e.texto('m1','Custo'),dica('m1','Custo')],['dg010',null,'1.720,00','Custo do produto no Estoque']);
+ assert.deepEqual([e.texto('m2','Código'),dica('m2','Código'),e.texto('m2','Custo')],['dg023',null,'940,00']);
+ assert.equal(dica('m2','Custo'),'Custo do produto no Estoque · 2 unidades de 470,00');
+ assert.deepEqual([e.texto('m4','Código'),e.texto('m4','Custo'),dica('m4','Custo')],['dg1017','55,50','dg1017 não tem cadastro no Estoque: custo gravado na Devolução']);
  assert.deepEqual([e.texto('m3','Código'),e.texto('m3','Custo')],['b030.18','100,00']);
- const sem=await setup({estoqueLido:false,manutencao:MANUTENCAO.map(i=>({...i,codigo:i.sku,codigo_dica:null,custo:null,custo_dica:'Não foi possível ler o Estoque agora.'}))});
+ assert.deepEqual([e.texto('mk','Código'),dica('mk','Código'),e.texto('mk','Custo')],['dg023+a004',null,'520,00']);
+ // Nenhum código com a tag de envio (nem "armazém") em toda a tabela.
+ const tabela=e.d.querySelector('table[data-pm-grid]');
+ assert.ok(!/\b[a-z]+\d+\.(cd|ci|dv|pi|ra|sp)\b/i.test(tabela.textContent+[...tabela.querySelectorAll('[title]')].map(t=>t.getAttribute('title')).join(' ')),'sem tag na tabela');
+ assert.ok(!/armazém/i.test([...tabela.querySelectorAll('.pm-custo[title]')].map(t=>t.getAttribute('title')).join(' ')));
+ const sem=await setup({estoqueLido:false,manutencao:MANUTENCAO.map(i=>({...i,custo:null,custo_dica:'Não foi possível ler o Estoque agora.'}))});
  await sem.entrar();
  assert.equal(sem.d.querySelector('[data-pm-sem-estoque]').textContent,'Não foi possível ler o Estoque agora: o Custo fica "—" até o Atualizar.');
- assert.deepEqual([sem.texto('m2','Código'),sem.texto('m2','Custo'),sem.cell('m2','Custo').getAttribute('title')],['dg023.ra','—','Não foi possível ler o Estoque agora.']);
+ assert.deepEqual([sem.texto('m2','Código'),sem.texto('m2','Custo'),sem.cell('m2','Custo').getAttribute('title')],['dg023','—','Não foi possível ler o Estoque agora.']);
 });
 
 test('M-694: the Técnico menu (256px, single choice) shows the name written in the entry marked on top with the note, then the empty registry text; closes on Esc (focus back), outside click and scroll; unchecking leaves "—"; with the registry, A–Z and choosing writes on the same entry',async()=>{
@@ -260,7 +267,7 @@ test('M-694: Excel brings the checked rows or, without, the filtered list (all p
  const [cab,...linhas]=await planilha(e.blobs[0]);
  assert.deepEqual(cab,['Pedido marketplace','Produto','Código','Custo','Técnico','Serviço','Valor','Finalizado']);
  assert.deepEqual(linhas.map(l=>l[0]),['2000018509205724','261028QWSD5BTF','261119P0T83BCG','2000019000000001','261026K38S60YH']);
- assert.deepEqual(linhas[0],['2000018509205724','Uranyx F105 12.64 - Preto','dg010.pi',1720,'Ozarias',undefined,70]);
+ assert.deepEqual(linhas[0],['2000018509205724','Uranyx F105 12.64 - Preto','dg010',1720,'Ozarias',undefined,70]);
  assert.deepEqual(linhas[1],['261028QWSD5BTF','Uranyx A17 Pro Max 12.128 - Vermelho','dg023',940,'Bogota',undefined,undefined,'09/12/2026']);
  assert.ok(!JSON.stringify(linhas).includes('—'));
  // Custo e Valor com o formato de dinheiro (o estilo 2, centralizado = 5), número de verdade.
@@ -272,10 +279,10 @@ test('M-694: Excel brings the checked rows or, without, the filtered list (all p
  d.querySelector('[data-pm-excel]').click();await settle();
  const [cab2,...so]=await planilha(e.blobs[1]);
  assert.deepEqual(cab2,['Pedido marketplace','Produto','Código','Custo','Técnico','Valor','Finalizado']);
- assert.deepEqual(so,[['2000019000000001','Liquidificador Turbo 700W','uaf012.sp',89.9,'Ozarias',25,'03/12/2026']]);
+ assert.deepEqual(so,[['2000019000000001','Liquidificador Turbo 700W','uaf012',89.9,'Ozarias',25,'03/12/2026']]);
 });
 
-test('M-694: own Layout (own keys, the Pedidos ones untouched): hide a column, "Filtrar" Técnico/Serviço ("—" + names A–Z), Finalizado ("—" + dates ↓), Código/Produto by search ("no pedido: dg023.ra"), lists by the other filters; Layout full with a filter or a hidden column; bar Plataforma/Contas "(1)" and Data',async()=>{
+test('M-694: own Layout (own keys, the Pedidos ones untouched): hide a column, "Filtrar" Técnico/Serviço ("—" + names A–Z), Finalizado ("—" + dates ↓), Código (without the tag, no note) and Produto by search, lists by the other filters; Layout full with a filter or a hidden column; bar Plataforma/Contas "(1)" and Data',async()=>{
  const ordem=JSON.stringify(['valor','produto','codigo','custo','tecnico','servico','finalizado']);
  const e=await setup({guardado:{'erp.pedidos2.manutencao.colunas_ordem':ordem}}),d=e.d;await e.entrar();
  assert.deepEqual(e.headers(),['Pedido marketplace','Valor','Produto','Código','Custo','Técnico','Serviço','Finalizado'],'a ordem guardada (M-466)');
@@ -301,12 +308,12 @@ test('M-694: own Layout (own keys, the Pedidos ones untouched): hide a column, "
  // Finalizado: "—" + as datas da mais nova à mais velha, pelos outros filtros (sem o m3/m4 do "—" do Técnico).
  d.querySelector('[data-pm-layout-filtro="finalizado"]').click();await settle();
  assert.deepEqual(opcoes('finalizado'),[['—',true],['09/12/2026',true],['03/12/2026',true]]);
- // Código: o do pedido trocado ("no pedido: dg023.ra"); a busca acha pelo código do pedido.
+ // Código: sempre sem a tag, sem nota de armazém; a busca é pelo código sem a tag.
  d.querySelector('[data-pm-layout-filtro="codigo"]').click();await settle();
- const dg023=d.querySelector('[data-pm-lvalor="codigo"][value="dg023"]').closest('label');
- assert.equal(dg023.querySelector('small').textContent,'no pedido: dg023.ra');
- e.type(d.querySelector('[data-pm-busca="codigo"]'),'dg023.ra');await settle();
- assert.deepEqual(opcoes('codigo').map(([t])=>t),['dg023no pedido: dg023.ra']);
+ assert.deepEqual(opcoes('codigo').map(([t])=>t),['dg010','dg023','uaf012']);
+ assert.equal(d.querySelector('[data-pm-lvalor="codigo"][value="dg023"]').closest('label').querySelector('small'),null);
+ e.type(d.querySelector('[data-pm-busca="codigo"]'),'dg023');await settle();
+ assert.deepEqual(opcoes('codigo').map(([t])=>t),['dg023']);
  assert.equal(d.activeElement,d.querySelector('[data-pm-busca="codigo"]'),'o foco fica na busca');
  // Serviço: "—" (e o cadastro, vazio hoje).
  d.querySelector('[data-pm-layout-filtro="servico"]').click();await settle();

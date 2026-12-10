@@ -3,8 +3,10 @@
 // pedidos2-manutencao-m694.cjs. As rotas são dublês no formato do contrato (m695_contrato.md, em pedidos2_dubles.cjs:
 // PREVIAS e finalizarDuble); a rota de verdade, a entrada no Estoque, o z e a trava ficam no pytest do servidor.
 // Aqui: a coluna Finalizado (botão, data e dica); a janela (×, "Pedido N", a linha única, as outras peças, o aviso do
-// valor vazio); as caixinhas Novo | Salvado (escolha única, obrigatória); o Novo num armazém, em vários (caixinhas,
-// origem marcada, nunca seletor com seta), excluído (reabilita), sem cadastro e já z (desligado com o motivo); o
+// valor vazio); as caixinhas Novo | Salvado (escolha única, obrigatória); o Novo num armazém, em vários (caixinhas com
+// o nome do armazém, origem marcada, nunca seletor com seta), a mala sem tag excluída (reabilita), sem cadastro, já z
+// e nenhum armazém ativo (desligado com o aviso); o código SEMPRE sem a tag de envio e o armazém à parte, só no
+// "Volta para" (a janela manda o armazém, nunca o código com a tag); o
 // Salvado criar/voltar/criar_mesmo_codigo e os campos que faltam; fechar sem gravar (×, Cancelar, Esc, fundo); o
 // envio ("Finalizando…", um envio só, a mesma Idempotency-Key no reenvio, Esc travado); o aviso final; as recusas
 // 409/422 (a mensagem do servidor); o modo consulta sem botão.
@@ -57,6 +59,8 @@ async function setup(opts={}){
  e.qa=sel=>[...(e.janela()?.querySelectorAll(sel)||[])];
  e.cond=v=>e.q(`[data-pm-fin-cond][value="${v}"]`);
  e.arm=v=>e.q(`[data-pm-fin-arm][value="${v}"]`);
+ // Nenhum código com a tag de envio na janela (texto e dicas).
+ e.semTag=()=>{const j=e.janela();const t=j.textContent+[...j.querySelectorAll('[title]')].map(x=>x.getAttribute('title')).join(' ');return !/\b[a-z]+\d+\.(cd|ci|dv|pi|ra|sp)\b/i.test(t);};
  e.ir=()=>e.q('[data-pm-fin-ir]');
  e.volta=()=>e.q('[data-pm-fin-volta]').textContent.trim();
  e.erro=()=>{const b=e.q('.p2-dialog-error');return b&&!b.hidden?b.textContent:'';};
@@ -76,7 +80,7 @@ test('M-695: Finalizado is the last column — pending shows a 24px white "Final
  assert.deepEqual([e.css(b).height,e.css(b).backgroundColor],['24px','rgb(255, 255, 255)']);
  for(const id of ['m3','m4','m6','m7','m8'])assert.ok(e.botao(id),id);
  // Finalizado: a data; a dica é o resumo (sem resumo, sem dica).
- assert.deepEqual([e.texto('m2','Finalizado'),e.cell('m2','Finalizado').getAttribute('title')],['09/12/2026','Resolvido em 09/12/2026. dg023 voltou Novo ao armazém .sp']);
+ assert.deepEqual([e.texto('m2','Finalizado'),e.cell('m2','Finalizado').getAttribute('title')],['09/12/2026','Resolvido em 09/12/2026. dg023 voltou Novo ao armazém sp']);
  assert.deepEqual([e.texto('m5','Finalizado'),e.cell('m5','Finalizado').getAttribute('title')],['03/12/2026',null]);
  assert.equal(e.botao('m2'),null);assert.equal(e.botao('m5'),null);
  // Pendente sem pode_finalizar (a entrada em conferência): "—", sem botão.
@@ -111,7 +115,7 @@ test('M-695: the window "Finalizar manutenção" — × and "Pedido N", ONE line
  assert.equal(e.qa('.pm-fin-tabela tbody tr').length,1);
  const celulas=()=>e.qa('.pm-fin-tabela tbody td');
  assert.deepEqual(celulas().slice(0,3).map(td=>td.textContent),['Uranyx F105 12.64 - Preto','dg010','1']);
- assert.equal(e.q('[data-pm-fin-outras]').textContent,'Outras peças do pedido, já lançadas na Devolução: a001.pi Novo (.pi).');
+ assert.equal(e.q('[data-pm-fin-outras]').textContent,'Outras peças do pedido, já lançadas na Devolução: a001 Novo.');
  assert.equal(e.q('[data-pm-fin-valor]'),null,'com valor, sem o aviso');
  // Caixinhas Novo | Salvado (16px, nenhuma marcada): sem condição, "Escolha a condição" e o Finalizar desligado.
  const caixas=e.qa('[data-pm-fin-cond]');
@@ -123,8 +127,9 @@ test('M-695: the window "Finalizar manutenção" — × and "Pedido N", ONE line
  assert.deepEqual([e.css(e.ir()).height,e.css(e.q('[data-pm-fin-cancelar]')).height],['28px','28px']);
  // Novo (um armazém só): o texto do armazém de origem, sem caixinhas de armazém; liga o Finalizar.
  await e.change(e.cond('Novo'),true);
- assert.equal(e.volta(),'Armazém .pi do dg010 · Entrada de 1 unidade, no armazém de origem');
+ assert.equal(e.volta(),'Armazém pi · Entrada de 1 unidade, no armazém de origem');
  assert.equal(e.qa('[data-pm-fin-arm]').length,0);assert.equal(e.ir().disabled,false);
+ assert.ok(e.semTag(),'o código sem a tag; o armazém à parte');
  assert.equal(d.activeElement,e.cond('Novo'),'o foco fica na caixinha');
  // Salvado: escolha única (o Novo sai); o texto do z que nasce.
  await e.change(e.cond('Salvado'),true);
@@ -148,35 +153,38 @@ test('M-695: the window "Finalizar manutenção" — × and "Pedido N", ONE line
  assert.equal(e.texto('m1','Finalizado'),'Finalizar');
 });
 
-test('M-695: Novo in several armazéns — 16px caixinhas (never a select) with the origin marked; another one says "…fora do armazém de origem (.ci)"; none turns Finalizar off; Finalizar sends that code, closes, shows the final notice + summary and the date in the cell (the button does not come back)',async()=>{
+test('M-695: Novo in several armazéns — 16px caixinhas with the armazém name ("ci", never a select, never the code with the tag) and the origin marked; another one says "…fora do armazém de origem (ci)"; none turns Finalizar off; Finalizar sends that armazém (not a code), closes, shows the final notice + summary and the date in the cell (the button does not come back)',async()=>{
  const e=await setup(),d=e.d;await e.entrar();
  await e.abrir('m6');
  assert.equal(e.q('.pm-fin-pedido').textContent,'Pedido 587417757030843409');
  await e.change(e.cond('Novo'),true);
  const arms=()=>e.qa('[data-pm-fin-arm]').map(c=>[c.value,c.checked]);
- assert.deepEqual(arms(),[['dg107.ci',true],['dg107.pi',false],['dg107.sp',false]],'a origem marcada');
- assert.deepEqual(e.qa('[data-pm-fin-arm]').map(c=>c.closest('label').textContent),['.ci origem','.pi','.sp']);
- assert.deepEqual([e.css(e.arm('dg107.pi')).width,e.css(e.arm('dg107.pi')).height,e.arm('dg107.pi').type],['16px','16px','checkbox']);
+ assert.deepEqual(arms(),[['.ci',true],['.pi',false],['.sp',false]],'a origem marcada');
+ assert.deepEqual(e.qa('[data-pm-fin-arm]').map(c=>c.closest('label').textContent),['ci origem','pi','sp']);
+ assert.deepEqual(e.qa('[data-pm-fin-arm]').map(c=>c.closest('label').getAttribute('title')),[null,null,null],'sem o código com a tag na dica');
+ assert.deepEqual([e.css(e.arm('.pi')).width,e.css(e.arm('.pi')).height,e.arm('.pi').type],['16px','16px','checkbox']);
  assert.equal(e.q('select'),null,'nunca seletor com seta');
- assert.equal(e.q('[data-pm-fin-texto]').textContent,'Armazém .ci do dg107 · Entrada de 1 unidade, no armazém de origem');
- await e.change(e.arm('dg107.sp'),true);
- assert.deepEqual(arms(),[['dg107.ci',false],['dg107.pi',false],['dg107.sp',true]],'escolha única');
- assert.equal(e.q('[data-pm-fin-texto]').textContent,'Armazém .sp do dg107 · Entrada de 1 unidade, fora do armazém de origem (.ci)');
+ assert.equal(e.qa('.pm-fin-tabela tbody td')[1].textContent,'dg107');
+ assert.equal(e.q('[data-pm-fin-texto]').textContent,'Armazém ci · Entrada de 1 unidade, no armazém de origem');
+ assert.ok(e.semTag());
+ await e.change(e.arm('.sp'),true);
+ assert.deepEqual(arms(),[['.ci',false],['.pi',false],['.sp',true]],'escolha única');
+ assert.equal(e.q('[data-pm-fin-texto]').textContent,'Armazém sp · Entrada de 1 unidade, fora do armazém de origem (ci)');
  assert.equal(e.ir().disabled,false);
  // Nenhuma: o Finalizar desliga.
- await e.change(e.arm('dg107.sp'),false);
+ await e.change(e.arm('.sp'),false);
  assert.deepEqual(arms().map(([,v])=>v),[false,false,false]);assert.equal(e.ir().disabled,true);
  assert.equal(e.q('[data-pm-fin-texto]').textContent,'Escolha o armazém');
- await e.change(e.arm('dg107.pi'),true);
+ await e.change(e.arm('.pi'),true);
  e.ir().click();await settle();
  const [post]=e.posts('m6');
- assert.deepEqual(post.body,{condicao:'Novo',codigo:'dg107.pi',campos:{}});
+ assert.deepEqual(post.body,{condicao:'Novo',armazem:'.pi',campos:{}});
  assert.match(post.headers['Idempotency-Key'],/^[0-9a-f-]{8,100}$/);
  // Fechou; o aviso final com o resumo; a data na célula (dica: o resumo); o botão não volta.
  assert.equal(e.janela(),null);
- assert.equal(e.notice(),`${MSG} Resolvido em 10/12/2026. dg107 voltou Novo ao armazém .pi.`);
+ assert.equal(e.notice(),`${MSG} Resolvido em 10/12/2026. dg107 voltou Novo ao armazém pi.`);
  assert.ok(!d.getElementById('notice').classList.contains('error'));
- assert.deepEqual([e.texto('m6','Finalizado'),e.cell('m6','Finalizado').getAttribute('title')],['10/12/2026','Resolvido em 10/12/2026. dg107 voltou Novo ao armazém .pi']);
+ assert.deepEqual([e.texto('m6','Finalizado'),e.cell('m6','Finalizado').getAttribute('title')],['10/12/2026','Resolvido em 10/12/2026. dg107 voltou Novo ao armazém pi']);
  assert.equal(e.botao('m6'),null);
  // Uma leitura antiga da lista (de antes do Finalizar) não traz o botão de volta.
  e.f.manutencaoResp=[200,{itens:MANUTENCAO_M695,tecnicos:[],servicos:[],estoque_lido:true,pode_editar:true}];
@@ -184,7 +192,7 @@ test('M-695: Novo in several armazéns — 16px caixinhas (never a select) with 
  assert.equal(e.botao('m6'),null);assert.equal(e.texto('m6','Finalizado'),'10/12/2026');
 });
 
-test('M-695: Novo excluído (reabilita) and the empty value warning that does not block; Salvado asks the missing fields (list as single-choice caixinhas, text as field) and only finalizes with all answered; 422 faltam_campos shows the message and the new field, keeping the answers',async()=>{
+test('M-695: the mala without tag excluída (reabilita o próprio produto: Novo sends armazem "") and the empty value warning that does not block; Salvado asks the missing fields (list as single-choice caixinhas, text as field) and only finalizes with all answered; 422 faltam_campos shows the message and the new field, keeping the answers',async()=>{
  const e=await setup();await e.entrar();
  await e.abrir('m3');
  assert.equal(e.q('[data-pm-fin-valor]').textContent,'Valor do conserto vazio: o Reembolso fica sem valor até alguém digitar.');
@@ -193,6 +201,7 @@ test('M-695: Novo excluído (reabilita) and the empty value warning that does no
  await e.change(e.cond('Novo'),true);
  assert.equal(e.volta(),'Reabilita o b030.18, que foi excluído, e dá entrada de 1 unidade');
  assert.equal(e.ir().disabled,false,'o valor vazio não impede');
+ assert.equal(e.qa('[data-pm-fin-arm]').length,0,'um armazém só: sem caixinhas');
  // Salvado: Cor (caixinhas) e NCM (campo) faltam; o Finalizar só com os dois.
  await e.change(e.cond('Salvado'),true);
  assert.equal(e.q('[data-pm-fin-faltam] .pm-fin-nota').textContent,'Para criar o z2840, falta preencher:');
@@ -213,25 +222,26 @@ test('M-695: Novo excluído (reabilita) and the empty value warning that does no
  e.ir().click();await settle();
  assert.equal(e.erro(),'Falta preencher: DUIMP padrão.');
  assert.ok(e.janela(),'a janela fica');
- assert.deepEqual(e.posts('m3').at(-1).body,{condicao:'Salvado',codigo:null,campos:{cor:'cor-1',ncm:'8517.13.00'}});
+ assert.deepEqual(e.posts('m3').at(-1).body,{condicao:'Salvado',armazem:null,campos:{cor:'cor-1',ncm:'8517.13.00'}});
  assert.ok(e.q('[data-pm-fin-campo="duimp_padrao"]'));assert.equal(ncm().value,'8517.13.00');
  assert.deepEqual(cores().map(([v,,c])=>[v,c]),[['cor-1',true],['cor-2',false]]);
  assert.equal(e.ir().disabled,true);
  e.f.finalizarResp=null;
  await e.type(e.q('[data-pm-fin-campo="duimp_padrao"]'),'  DUIMP 25BR0001  ');
  e.ir().click();await settle();
- assert.deepEqual(e.posts('m3').at(-1).body,{condicao:'Salvado',codigo:null,campos:{cor:'cor-1',ncm:'8517.13.00',duimp_padrao:'DUIMP 25BR0001'}});
+ assert.deepEqual(e.posts('m3').at(-1).body,{condicao:'Salvado',armazem:null,campos:{cor:'cor-1',ncm:'8517.13.00',duimp_padrao:'DUIMP 25BR0001'}});
  assert.equal(e.janela(),null);
  assert.equal(e.notice(),`${MSG} Resolvido em 10/12/2026. z2840 voltou Salvado (cadastro criado).`);
  assert.deepEqual([e.texto('m3','Finalizado'),e.cell('m3','Finalizado').getAttribute('title')],['10/12/2026','Resolvido em 10/12/2026. z2840 voltou Salvado (cadastro criado)']);
 });
 
-test('M-695: without registry and already z — Novo off with the reason ("…: só pode voltar como Salvado."); Salvado voltar and criar_mesmo_codigo texts; Quantidade 2; the other pieces with their condition',async()=>{
+test('M-695: without registry, already z and no active armazém — Novo off with the reason ("…: só pode voltar como Salvado." / "Nenhum armazém ativo para este produto: finalize como Salvado."); Salvado voltar and criar_mesmo_codigo texts; Quantidade 2; the other pieces with their condition',async()=>{
  const e=await setup();await e.entrar();
  await e.abrir('m4');
  assert.deepEqual([e.cond('Novo').disabled,e.cond('Novo').closest('label').getAttribute('title'),e.cond('Salvado').disabled],[true,'Sem cadastro no Estoque',false]);
  assert.equal(e.q('[data-pm-fin-motivo]').textContent,'Sem cadastro no Estoque: só pode voltar como Salvado.');
- assert.equal(e.q('[data-pm-fin-outras]').textContent,'Outras peças do pedido, já lançadas na Devolução: a001.sp Extraviado (.sp), a076 Novo.');
+ assert.equal(e.q('[data-pm-fin-outras]').textContent,'Outras peças do pedido, já lançadas na Devolução: a001 Extraviado, a076 Novo.');
+ assert.ok(e.semTag());
  assert.equal(e.q('[data-pm-fin-valor]').textContent,'Valor do conserto vazio: o Reembolso fica sem valor até alguém digitar.');
  assert.equal(e.qa('.pm-fin-tabela tbody td')[1].textContent,'dg1017');
  e.q('[data-pm-fin-cancelar]').click();await settle();
@@ -246,9 +256,18 @@ test('M-695: without registry and already z — Novo off with the reason ("…: 
  await e.change(e.cond('Salvado'),true);
  assert.equal(e.volta(),'Cria o cadastro do z0391 com o próprio código · Condição Salvado, sem kits. Entrada de 2 unidades');
  e.ir().click();await settle();
- assert.deepEqual(e.posts('m8')[0].body,{condicao:'Salvado',codigo:null,campos:{}});
+ assert.deepEqual(e.posts('m8')[0].body,{condicao:'Salvado',armazem:null,campos:{}});
  assert.equal(e.texto('m8','Finalizado'),'10/12/2026');
  assert.equal(e.cell('m8','Finalizado').getAttribute('title'),'Resolvido em 10/12/2026. z0391 voltou Salvado (cadastro criado)');
+ // Nenhum armazém ativo do número (os registros com a tag excluídos/inativos nunca são reabilitados): o Novo desligado
+ // com o aviso do DaVinci; o Salvado continua.
+ const NENHUM='Nenhum armazém ativo para este produto: finalize como Salvado.';
+ const n=await setup({prepara:x=>{x.previas.m1.novo={ligado:false,motivo:'Nenhum armazém ativo para este produto',aviso:NENHUM,armazens:[],escolha_unica:true,reabilita:false,texto:null};}});
+ await n.entrar();await n.abrir('m1');
+ assert.deepEqual([n.cond('Novo').disabled,n.cond('Salvado').disabled],[true,false]);
+ assert.equal(n.q('[data-pm-fin-motivo]').textContent,NENHUM);
+ assert.equal(n.qa('[data-pm-fin-arm]').length,0);assert.ok(n.semTag());
+ await n.change(n.cond('Salvado'),true);assert.equal(n.ir().disabled,false);
 });
 
 test('M-695: sending — "Finalizando…", a 2nd click does not send again, Esc/×/Cancelar/backdrop do not close while sending; no answer keeps the window with the message and the retry goes with the SAME Idempotency-Key; another window, another key',async()=>{
@@ -267,7 +286,8 @@ test('M-695: sending — "Finalizando…", a 2nd click does not send again, Esc/
  assert.ok(e.janela(),'× e fundo travados');
  e.f.release(caminho);await settle();
  assert.equal(e.janela(),null);assert.equal(e.posts('m1').length,1);
- assert.equal(e.notice(),`${MSG} Resolvido em 10/12/2026. dg010 voltou Novo ao armazém .pi.`);
+ assert.equal(e.notice(),`${MSG} Resolvido em 10/12/2026. dg010 voltou Novo ao armazém pi.`);
+ assert.deepEqual(e.posts('m1')[0].body,{condicao:'Novo',armazem:'.pi',campos:{}});
  assert.equal(e.botao('m1'),null);
  // Sem resposta (503): a janela fica, com a frase de repetir; o reenvio vai com a MESMA chave.
  const r=await setup();await r.entrar();
@@ -284,6 +304,7 @@ test('M-695: sending — "Finalizando…", a 2nd click does not send again, Esc/
  // A rede caiu: a mesma frase. Outra janela (fechou e abriu): outra chave.
  const n=await setup();await n.entrar();
  await n.abrir('m3');await n.change(n.cond('Novo'),true);
+ assert.equal(n.ir().disabled,false,'o próprio produto (armazem "") liga o Finalizar');
  n.f.finalizarResp=()=>{throw new Error('rede');};
  n.ir().click();await settle();
  assert.equal(n.erro(),SEM_RESPOSTA);
@@ -292,6 +313,8 @@ test('M-695: sending — "Finalizando…", a 2nd click does not send again, Esc/
  await n.abrir('m3');await n.change(n.cond('Novo'),true);n.ir().click();await settle();
  const [a,b]=n.posts('m3');
  assert.notEqual(b.headers['Idempotency-Key'],a.headers['Idempotency-Key'],'janela nova, chave nova');
+ assert.deepEqual(b.body,{condicao:'Novo',armazem:'',campos:{}});
+ assert.equal(n.janela(),null);assert.equal(n.cell('m3','Finalizado').getAttribute('title'),'Resolvido em 10/12/2026. b030.18 voltou Novo ao armazém cd');
  void d;
 });
 
@@ -312,9 +335,9 @@ test('M-695: refusals 409/422 show the server message in the window (ja_finaliza
  assert.equal(e.calls(ROTA,'GET').length,leituras+1,'a lista é lida de novo');
  e.q('[data-pm-fin-fechar]').click();await settle();
  // O recálculo não deu Resolvido: o aviso é o do servidor (qual peça ainda falta).
- e.f.finalizarResp=({body})=>[200,{id:'m6',finalizado:'2026-12-10',condicao:body.condicao,codigo:body.codigo,estoque_status:'ok',resumo:'Resolvido em 10/12/2026. dg107 voltou Novo ao armazém .ci',situacao:'Manutenção',mensagem:'Finalizado. A situação do pedido não passa para Resolvido: a001.pi ainda está pendente na Devolução.'}];
+ e.f.finalizarResp=({body})=>[200,{id:'m6',finalizado:'2026-12-10',condicao:body.condicao,codigo:'dg107',armazem:'ci',estoque_status:'ok',resumo:'Resolvido em 10/12/2026. dg107 voltou Novo ao armazém ci',situacao:'Manutenção',mensagem:'Finalizado. A situação do pedido não passa para Resolvido: ainda pendente a001 (em Manutenção).'}];
  await e.abrir('m6');await e.change(e.cond('Novo'),true);e.ir().click();await settle();
- assert.equal(e.notice(),'Finalizado. A situação do pedido não passa para Resolvido: a001.pi ainda está pendente na Devolução. Resolvido em 10/12/2026. dg107 voltou Novo ao armazém .ci.');
+ assert.equal(e.notice(),'Finalizado. A situação do pedido não passa para Resolvido: ainda pendente a001 (em Manutenção). Resolvido em 10/12/2026. dg107 voltou Novo ao armazém ci.');
  // A entrada no Estoque falhou: o aviso em vermelho (a Devolução tem o "Tentar de novo").
  e.f.finalizarResp=({body})=>[200,{id:'m7',finalizado:'2026-12-10',condicao:body.condicao,codigo:'z0399',estoque_status:'falhou',resumo:'Resolvido em 10/12/2026. z0399 voltou Salvado',situacao:'Resolvido',mensagem:'Finalizado, mas a entrada no Estoque falhou: use o Tentar de novo da Devolução.'}];
  await e.abrir('m7');await e.change(e.cond('Salvado'),true);e.ir().click();await settle();
@@ -337,11 +360,12 @@ test('M-695: refusals 409/422 show the server message in the window (ja_finaliza
  assert.equal(m.q('[data-pm-fin-salvado-erro]').textContent,'ERP fora do ar, tente de novo em instantes.');
  assert.equal(m.ir().disabled,false);
  // Já finalizado (outra aba): o resumo, nada para escolher, sem Finalizar; a lista é lida de novo (a data na linha).
- const f=await setup({prepara:x=>{x.previas.m1.finalizado={em:'2026-12-09',condicao:'Novo',codigo:'dg010.pi',resumo:'Resolvido em 09/12/2026. dg010 voltou Novo ao armazém .pi'};}});
+ const f=await setup({prepara:x=>{x.previas.m1.finalizado={em:'2026-12-09',condicao:'Novo',codigo:'dg010',armazem:'pi',resumo:'Resolvido em 09/12/2026. dg010 voltou Novo ao armazém pi'};}});
  await f.entrar();
- Object.assign(f.f.manutencao.find(i=>i.id==='m1'),{finalizado:'2026-12-09',finalizado_resumo:'Resolvido em 09/12/2026. dg010 voltou Novo ao armazém .pi',pode_finalizar:false,estoque_status:'ok'});
+ Object.assign(f.f.manutencao.find(i=>i.id==='m1'),{finalizado:'2026-12-09',finalizado_resumo:'Resolvido em 09/12/2026. dg010 voltou Novo ao armazém pi',pode_finalizar:false,estoque_status:'ok'});
  await f.abrir('m1');
- assert.equal(f.q('[data-pm-fin-feito]').textContent,'Já finalizado em 09/12/2026: Resolvido em 09/12/2026. dg010 voltou Novo ao armazém .pi.');
+ assert.equal(f.q('[data-pm-fin-feito]').textContent,'Já finalizado em 09/12/2026: Resolvido em 09/12/2026. dg010 voltou Novo ao armazém pi.');
+ assert.ok(f.semTag());
  assert.ok(f.qa('[data-pm-fin-cond]').every(c=>c.disabled));assert.equal(f.cond('Novo').checked,true);
  assert.equal(f.ir().disabled,true);
  f.q('[data-pm-fin-cancelar]').click();await settle();
@@ -371,7 +395,7 @@ test('M-695 (revisão): the Estoque could not be read (estoque_lido=false) — a
  assert.equal(e.ir().disabled,true);e.ir().click();await settle();
  assert.equal(e.posts('m1').length,0);
  // Tentar de novo: a prévia é lida de novo; com o Estoque lido, as condições voltam.
- Object.assign(e.f.previas.m1,{estoque_lido:true,novo:{ligado:true,motivo:null,armazens:[{codigo:'dg010.pi',tag:'.pi',origem:true,ativo:true}],escolha_unica:true,reabilita:false,texto:'Armazém .pi do dg010 · Entrada de 1 unidade, no armazém de origem'}});
+ Object.assign(e.f.previas.m1,{estoque_lido:true,novo:{ligado:true,motivo:null,aviso:null,armazens:[{armazem:'.pi',nome:'pi',origem:true,ativo:true,texto:'Armazém pi · Entrada de 1 unidade, no armazém de origem'}],escolha_unica:true,reabilita:false,texto:'Armazém pi · Entrada de 1 unidade, no armazém de origem'}});
  e.q('[data-pm-fin-estoque-fora] [data-pm-fin-tentar]').click();await settle();
  assert.equal(e.calls(`${ROTA}/m1/finalizar`,'GET').length,2);
  assert.equal(e.q('[data-pm-fin-estoque-fora]'),null);

@@ -1,20 +1,30 @@
 """Pedidos › Manutenção › "Finalizar manutenção" (M-695, Prévia 130 Parte C, aprovada pelo dono em
 09/12/2026). As rotas estão em routers/pedido_manutencao.py.
 
-A peça volta do técnico pela janela da subaba Manutenção do Pedidos, como Novo (no armazém de
-origem do código vendido) ou Salvado (num código z), e resolve o MESMO lançamento da Devolução
+A peça volta do técnico pela janela da subaba Manutenção do Pedidos, como Novo (num armazém ativo
+do mesmo número) ou Salvado (num código z), e resolve o MESMO lançamento da Devolução
 (`devolutions`): sem tabela nova e sem entrada nova. A condição fica na `manutencao_destino` que já
 existe ("Novo"/"Usado"; a tela chama o Usado de "Salvado"); quando e quem, nas colunas
 `manutencao_finalizada_em`/`_por` (migration 0602).
 
-NOVO (`plano_novo`, PURA): o armazém do código vendido, pelo cadastro do Estoque (o CSV do ERP, a
-mesma leitura da lista, pedido_manutencao.ler_estoque), o mesmo código da coluna Código da M-694:
-  * ativo: ele, com a origem marcada; o número em outros armazéns ativos vira escolha (caixinhas);
-  * não existe mais (inativo, excluído ou sem cadastro) e o código sem a tag ativo: o sem tag;
-  * excluído (ou inativo) e nenhum armazém do número ativo: reabilita a peça no ERP (o padrão da
-    M-636: product.restore e o Ativo pelo product.batch; só a peça, nunca os kits dela) antes de
-    gravar qualquer coisa;
+NOVO (`plano_novo`, PURA), na ideia nova de 10/12/2026 (o produto não tem armazém no código; o
+armazém só importa na entrada e na baixa): o número é o código sem a tag de envio de cada peça
+(dg010.pi → dg010; dg023.ci+a004.ci → dg023+a004), o mesmo da coluna Código da M-694. Pelo cadastro
+do Estoque (o CSV do ERP, a mesma leitura da lista, pedido_manutencao.ler_estoque):
+  * as opções de "Volta para" são os ARMAZÉNS cujo registro do número está ATIVO (o código onde a
+    entrada é lançada sai de `registro_do_armazem`, o ÚNICO lugar dessa tradução, em
+    pedido_manutencao, pelo código vendido como molde: o kit com o acessório sem tag, dg077.ci+a001,
+    é o número dg077+a001 no armazém ci e volta ao próprio registro vendido; o kit misturado,
+    dg088.ci+a003.pi, tem o armazém "ci+pi", só o dele); a origem (o armazém do código vendido)
+    vem marcada só se estiver ativa; o produto sem tag no código ativo (mala b030.18, eletro)
+    também é opção: ele é o próprio produto;
+  * NUNCA reabilita registro com tag (excluído ou inativo). Nenhum armazém ativo: desligado ("Nenhum
+    armazém ativo para este produto: finalize como Salvado."). Só o produto sem tag no código
+    vendido (mala, eletro), excluído ou inativo, é reabilitado no ERP (o padrão da M-636:
+    product.restore e o Ativo pelo product.batch; só a peça, nunca os kits dela) antes de gravar;
   * sem cadastro, ou já é um z: desligado ("Sem cadastro no Estoque" / "Produto já é salvado").
+A tela mostra sempre o código sem a tag; o armazém aparece separado, só onde é a entrada ("Volta
+para": "Armazém ci · Entrada de 1 unidade, no armazém de origem").
 SALVADO (`plano_salvado`): o "Criar novo" da Devolução (M-464/M-596): o próximo z sem tag (o número
 só é dado ao gravar), com os 11 campos obrigatórios (devolucao_produto_novo) e " SALVADO" no nome.
 O Custo é o da coluna Custo (o do cadastro no Estoque); sem cadastro, o do lançamento, e o centro
@@ -49,6 +59,7 @@ reabilitação, entrada nem z. Reembolso: nada (o `custo_manutencao` não muda; 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -65,7 +76,8 @@ from app.models import CentroCusto, Devolution, Product
 from app.services import devolucao_erp, devolucao_produto_novo
 from app.services import devolution_stock_return as dsr
 from app.services import pedido_manutencao as pm
-from app.services.produto_tag_envio import tag_de_envio, tags_gravadas
+from app.services.importacao_estoque import codigo_sem_tag
+from app.services.produto_tag_envio import tag_gravada, tags_gravadas
 from app.services.sku_tag_envio import tag_do_sku, tags_de_envio
 
 if TYPE_CHECKING:
@@ -86,6 +98,7 @@ CONDICAO_DO_DESTINO = {"Novo": NOVO, "Usado": SALVADO, "Sucata": "Sucata"}
 
 SEM_CADASTRO = "Sem cadastro no Estoque"
 JA_SALVADO = "Produto já é salvado"
+NENHUM_ATIVO = "Nenhum armazém ativo para este produto"
 # As ações do Salvado.
 CRIAR, VOLTAR, REABILITAR, CRIAR_MESMO = "criar", "voltar", "reabilitar", "criar_mesmo_codigo"
 
@@ -167,6 +180,32 @@ def numero_e_tag(sku: str | None, tags: Sequence[str]) -> tuple[str, str | None]
     return (codigo[: -len(tag)] if tag else codigo), tag
 
 
+def sem_tag(sku: str | None, tags: Sequence[str]) -> str:
+    """O código como a tela mostra: sem a tag de envio de cada peça (importacao_estoque.
+    codigo_sem_tag): dg010.pi → dg010; dg023.ci+a004.ci → dg023+a004; b030.18 e z0391 iguais."""
+    return codigo_sem_tag(_txt(sku), tags)
+
+
+# O armazém do código (".pi"; o kit com o acessório sem tag, ".ci" de dg077.ci+a001; o kit
+# misturado, ".ci+.pi") e a tradução número + armazém → o código em que a entrada é lançada: o
+# ÚNICO lugar delas é o pedido_manutencao (a mesma da coluna Custo da lista).
+armazem_do_codigo = pm.armazem_do_codigo
+registro_do_armazem = pm.registro_do_armazem
+
+
+def armazem_de(sku: str | None, tags: Sequence[str], gravadas: Mapping[str, str]) -> str | None:
+    """O armazém em que o código conta: a tag do fim (no kit, a das peças com tag; o misturado,
+    ".ci+.pi"); sem ela, a Tag de envio escolhida no cadastro do produto sem tag (M-463,
+    produto_tag_envio.tag_gravada)."""
+    return armazem_do_codigo(sku, tags) or tag_gravada(sku, list(tags), gravadas)
+
+
+def nome_do_armazem(tag: str | None) -> str | None:
+    """O armazém como a tela escreve: ".ci" → "ci"; o do kit misturado, ".ci+.pi" → "ci+pi"."""
+    nome = "+".join(p.strip().lstrip(".") for p in _txt(tag).split("+"))
+    return nome or None
+
+
 def e_z(numero: str | None) -> bool:
     return bool(dsr._Z_SEM_TAG.fullmatch(_txt(numero).lower()))
 
@@ -176,8 +215,14 @@ def e_z(numero: str | None) -> bool:
 
 @dataclass(frozen=True)
 class Armazem:
-    codigo: str
-    tag: str | None
+    # A tag de envio do armazém (".pi"); "" = o próprio produto, sem tag no código (b030.18).
+    armazem: str
+    # O código em que a entrada é lançada (registro_do_armazem), como está no Estoque. Nunca vai
+    # para a tela.
+    registro: str
+    # O que a tela mostra ("pi"); o próprio produto: o armazém dele (a Tag de envio do cadastro,
+    # M-463) ou None.
+    nome: str | None
     origem: bool
     ativo: bool
 
@@ -189,20 +234,31 @@ class PlanoNovo:
     motivo: str | None = None
     armazens: list[Armazem] = field(default_factory=list)
     reabilita: bool = False
-    # o código vendido, quando ele não existe mais e a entrada vai no sem tag
-    nao_existe: str | None = None
-    # a tag do armazém de origem (do código vendido), para "fora do armazém de origem (.pi)"
-    origem_tag: str | None = None
+    # o armazém do código vendido ("pi"), para "fora do armazém de origem (pi)"
+    origem_nome: str | None = None
     # excluído (True) ou inativo (False), para o texto do reabilitar
     excluido: bool = True
 
-    def armazem(self, codigo: str | None) -> Armazem | None:
-        alvo = _txt(codigo).lower()
-        return next((a for a in self.armazens if a.codigo.lower() == alvo), None) if alvo else None
+    def armazem(self, escolha: str | None) -> Armazem | None:
+        """A opção escolhida na janela: a tag (".pi" ou "pi"); "" = o próprio produto; None =
+        nenhuma."""
+        if escolha is None:
+            return None
+        alvo = nome_do_armazem(_txt(escolha).lower())
+        return next((a for a in self.armazens if nome_do_armazem(a.armazem) == alvo), None)
 
     @property
     def origem(self) -> Armazem | None:
         return next((a for a in self.armazens if a.origem), None)
+
+    @property
+    def aviso(self) -> str | None:
+        """A frase da janela (e da recusa do POST) com o Novo desligado."""
+        if self.ligado or not self.motivo:
+            return None
+        if self.motivo == NENHUM_ATIVO:
+            return f"{NENHUM_ATIVO}: finalize como Salvado."
+        return f"{self.motivo.rstrip('.')}: só pode voltar como Salvado."
 
     def texto(self, escolhido: Armazem | None, qtd: int) -> str | None:
         if not self.ligado or escolhido is None:
@@ -211,13 +267,14 @@ class PlanoNovo:
         if self.reabilita:
             como = "que foi excluído" if self.excluido else "que está inativo"
             return f"Reabilita o {self.numero}, {como}, e dá entrada de {n}"
-        if escolhido.origem and self.nao_existe:
-            return f"O {self.nao_existe} não existe mais. Entrada de {n}"
-        onde = f"Armazém {escolhido.tag} do {self.numero}" if escolhido.tag else escolhido.codigo
+        if not escolhido.nome:
+            return f"Volta ao {self.numero} · Entrada de {n}"
+        onde = f"Armazém {escolhido.nome} · Entrada de {n}"
         if escolhido.origem:
-            return f"{onde} · Entrada de {n}, no armazém de origem"
-        fora = f" ({self.origem_tag})" if self.origem_tag else ""
-        return f"{onde} · Entrada de {n}, fora do armazém de origem{fora}"
+            return f"{onde}, no armazém de origem"
+        if self.origem_nome and self.origem_nome != escolhido.nome:
+            return f"{onde}, fora do armazém de origem ({self.origem_nome})"
+        return onde
 
 
 def plano_novo(
@@ -229,56 +286,53 @@ def plano_novo(
     """PURA. Para onde o Novo volta (ver o começo do arquivo). `estoque` = o índice do Estoque
     (pedido_manutencao.indice_do_estoque); None = não deu para ler (desligado, com o motivo)."""
     codigo = _txt(sku)
-    numero, tag_vendida = numero_e_tag(codigo, tags)
+    numero = sem_tag(codigo, tags)
     if not codigo:
         return PlanoNovo(False, numero, SEM_CADASTRO)
     if e_z(numero):
         return PlanoNovo(False, numero, JA_SALVADO)
     if estoque is None:
         return PlanoNovo(False, numero, pm.SEM_ESTOQUE)
-
-    def tag_de(c: str) -> str | None:
-        return tag_de_envio(c, list(tags), gravadas)
-
-    def no_estoque(c: str) -> pm.NoEstoque | None:
-        return estoque.get(c.lower())
-
-    def como_esta(c: str) -> str:
-        p = no_estoque(c)
-        return (p.sku or c) if p is not None else c
-
-    candidatos: list[str] = []
-    for c in (numero, *(numero + t for t in sorted(tags))):
-        if c.lower() not in {x.lower() for x in candidatos}:
-            candidatos.append(c)
-    ativos = [como_esta(c) for c in candidatos if (p := no_estoque(c)) is not None and p.ativo]
-    vendido = no_estoque(codigo)
-    origem_tag = tag_vendida or tag_de(codigo)
-    if vendido is not None and vendido.ativo:
-        origem, nao_existe = codigo, None
-    elif codigo.lower() != numero.lower() and (n := no_estoque(numero)) and n.ativo:
-        origem, nao_existe = numero, codigo
-    else:
-        origem, nao_existe = None, None
-    if ativos:
-        alvo = (origem or "").lower()
-        armazens = [Armazem(c, tag_de(c), c.lower() == alvo, True) for c in ativos]
-        return PlanoNovo(
-            True, numero, armazens=armazens, nao_existe=nao_existe, origem_tag=origem_tag
+    # O armazém do código vendido ("" = vendido sem tag: o próprio produto; o kit com o acessório
+    # sem tag, o das peças com tag; o kit misturado, ".ci+.pi") e o do produto sem tag (a Tag de
+    # envio do cadastro, M-463).
+    vendido = armazem_do_codigo(codigo, tags) or ""
+    proprio = nome_do_armazem(tag_gravada(numero, list(tags), gravadas))
+    origem_nome = nome_do_armazem(vendido) or proprio
+    chaves = ["", *sorted(tags)]
+    if vendido not in chaves:
+        chaves.append(vendido)  # o kit misturado: só o próprio registro vendido
+    # O registro de cada armazém pelo código vendido (o molde: dg077.ci+a001 → dg077.sp+a001 no
+    # .sp), o mesmo número que a lista (pm.no_armazem).
+    registros = {a: pm.no_armazem(numero, a, codigo, estoque) for a in chaves}
+    armazens = [
+        Armazem(
+            armazem=a,
+            registro=p.sku or registro_do_armazem(numero, a, codigo),
+            nome=nome_do_armazem(a) or proprio,
+            origem=a == vendido,
+            ativo=True,
         )
-    # Nenhum armazém ativo: reabilita a peça que tem registro (a vendida; senão o sem tag).
-    for c in (codigo, numero):
-        p = no_estoque(c)
-        if p is not None:
-            a = Armazem(como_esta(c), tag_de(c), True, False)
-            return PlanoNovo(
-                True,
-                numero,
-                armazens=[a],
-                reabilita=True,
-                origem_tag=origem_tag,
-                excluido=p.excluido,
-            )
+        for a, p in registros.items()
+        if p is not None and p.ativo
+    ]
+    if armazens:
+        return PlanoNovo(True, numero, armazens=armazens, origem_nome=origem_nome)
+    # Nenhum armazém ativo. Registro com tag NUNCA é reabilitado; o produto vendido sem tag no
+    # código (mala b030.18, eletro), sim: ele é o próprio produto (kit não: só a peça).
+    p = registros[""]
+    if not vendido and "+" not in numero and p is not None:
+        a = Armazem("", p.sku or numero, proprio, True, False)
+        return PlanoNovo(
+            True,
+            numero,
+            armazens=[a],
+            reabilita=True,
+            origem_nome=origem_nome,
+            excluido=p.excluido,
+        )
+    if any(r is not None for r in registros.values()):
+        return PlanoNovo(False, numero, NENHUM_ATIVO)
     return PlanoNovo(False, numero, SEM_CADASTRO)
 
 
@@ -339,12 +393,12 @@ def custo_da_coluna(
     sku: str | None,
     estoque: Mapping[str, pm.NoEstoque] | None,
     tags: Sequence[str],
-    gravadas: Mapping[str, str],
 ) -> float | None:
-    """O custo de UMA unidade da coluna Custo da M-694 quando ele vem do Estoque (o código ativo ou
-    o sem tag ativo); None = vale o do lançamento (o caminho do "Criar novo")."""
-    cc = pm.codigo_e_custo(sku, 1, None, estoque, list(tags), gravadas)
-    if cc.caso in ("ativo", "sem_tag") and cc.custo and cc.custo > 0:
+    """O custo de UMA unidade da coluna Custo da M-694 quando ele vem do Estoque (o produto sem a
+    tag ativo; senão, o registro com a tag ativo); None = vale o do lançamento (o caminho do
+    "Criar novo")."""
+    cc = pm.codigo_e_custo(sku, 1, None, estoque, list(tags))
+    if cc.caso in ("produto", "armazem") and cc.custo and cc.custo > 0:
         return float(cc.custo)
     return None
 
@@ -591,10 +645,25 @@ def codigo_lancado(d: Devolution) -> str | None:
     return _txt(d.estoque_destino_sku) or _txt(d.estoque_conferir_sku) or None
 
 
+def lancado_e_armazem(
+    d: Devolution, tags: Sequence[str], gravadas: Mapping[str, str]
+) -> tuple[str | None, str | None]:
+    """O que a tela mostra do código em que a peça entrou (ou vai entrar): o código sem a tag e, à
+    parte, o armazém ("dg010", "pi"); o z do Salvado, ("z0400", None)."""
+    lancado = codigo_lancado(d) or _txt(d.sku)
+    if not lancado:
+        return None, None
+    numero = sem_tag(lancado, tags)
+    if _txt(d.manutencao_destino) != "Novo":
+        return numero, None
+    return numero, nome_do_armazem(armazem_de(lancado, tags, gravadas))
+
+
 def resumo(
     d: Devolution, tags: Sequence[str], gravadas: Mapping[str, str], *, criado: bool
 ) -> str | None:
-    """A dica da coluna Finalizado: "Resolvido em 09/12/2026. dg010 voltou Novo ao armazém .pi" /
+    """A dica da coluna Finalizado, com o código sem a tag e o armazém à parte: "Resolvido em
+    09/12/2026. dg010 voltou Novo ao armazém pi" /
     "Resolvido em 09/12/2026. z0391 voltou Salvado (cadastro criado)". Finalizada aqui com a
     entrada pendente: o que falta. Com o técnico: None."""
     data = dia_finalizado(d)
@@ -617,13 +686,11 @@ def resumo(
         )
     inicio = f"Resolvido em {_br(data)}."
     destino = _txt(d.manutencao_destino)
-    lancado = codigo_lancado(d) or _txt(d.sku)
-    numero, _t = numero_e_tag(lancado, tags)
+    numero, armazem = lancado_e_armazem(d, tags, gravadas)
     if destino == "Novo":
-        tag = tag_de_envio(lancado, list(tags), gravadas)
-        return f"{inicio} {numero} voltou Novo" + (f" ao armazém {tag}" if tag else f" ({lancado})")
+        return f"{inicio} {numero} voltou Novo" + (f" ao armazém {armazem}" if armazem else "")
     if destino == "Usado":
-        return f"{inicio} {lancado} voltou Salvado" + (" (cadastro criado)" if criado else "")
+        return f"{inicio} {numero} voltou Salvado" + (" (cadastro criado)" if criado else "")
     if destino == "Sucata":
         return f"{inicio} {numero} foi para Sucata"
     return inicio
@@ -684,7 +751,8 @@ async def contexto(session: AsyncSession) -> Contexto:
 async def outras_pecas(
     session: AsyncSession, row: Devolution, ctx: Contexto
 ) -> list[dict[str, Any]]:
-    """As outras peças do mesmo pedido, já lançadas na Devolução: [{codigo, condicao, tag}]."""
+    """As outras peças do mesmo pedido, já lançadas na Devolução: [{codigo, condicao}], o código
+    sem a tag ("a001 Novo"; o armazém só aparece onde é a entrada)."""
     pedido = _txt(row.pedido_bling)
     if not pedido:
         return []
@@ -697,9 +765,8 @@ async def outras_pecas(
     ).all()
     return [
         {
-            "codigo": _txt(o.sku) or None,
+            "codigo": sem_tag(o.sku, ctx.tags) or None,
             "condicao": _txt(o.condicao_produto) or None,
-            "tag": tag_de_envio(o.sku, ctx.tags, ctx.gravadas),
         }
         for o in outras
     ]
@@ -710,7 +777,7 @@ def _nome_do_cadastro(row: Devolution, ctx: Contexto, plano: PlanoNovo) -> str |
     cadastro, o do lançamento."""
     if ctx.estoque is not None:
         for c in (
-            plano.origem.codigo if plano.origem else None,
+            plano.origem.registro if plano.origem else None,
             _txt(row.sku),
             plano.numero,
         ):
@@ -724,10 +791,12 @@ def _finalizado_dict(d: Devolution, ctx: Contexto, *, criado: bool) -> dict[str,
     if d.manutencao_finalizada_em is None and not _txt(d.manutencao_destino):
         return None
     destino = _txt(d.manutencao_destino)
+    codigo, armazem = lancado_e_armazem(d, ctx.tags, ctx.gravadas)
     return {
         "em": dia_finalizado(d) or dia(d.manutencao_finalizada_em),
         "condicao": CONDICAO_DO_DESTINO.get(destino, destino or None),
-        "codigo": codigo_lancado(d) or _txt(d.sku) or None,
+        "codigo": codigo,
+        "armazem": armazem,
         "resumo": resumo(d, ctx.tags, ctx.gravadas, criado=criado),
         "estoque_status": dsr.status_estoque(d),
     }
@@ -749,13 +818,12 @@ async def previa(session: AsyncSession, row: Devolution) -> dict[str, Any]:
     )
     if precisa_ficha and pode_finalizar(row):
         ficha, _r = await ficha_do_salvado(
-            session, row, salvado, {}, custo_da_coluna(row.sku, ctx.estoque, ctx.tags, ctx.gravadas)
+            session, row, salvado, {}, custo_da_coluna(row.sku, ctx.estoque, ctx.tags)
         )
         if ficha.erp_fora:
             erro_salvado = devolucao_produto_novo.MSG_ERP_FORA
         else:
             faltam = await perguntas(session, ficha)
-    numero, _t = numero_e_tag(row.sku, ctx.tags)
     criado = bool(await criados_aqui(session, [row]))
     return {
         "id": str(row.id),
@@ -765,7 +833,7 @@ async def previa(session: AsyncSession, row: Devolution) -> dict[str, Any]:
         "pedido_marketplace": _txt(row.pedido_marketplace) or None,
         "pedido_bling": _txt(row.pedido_bling) or None,
         "produto": _nome_do_cadastro(row, ctx, novo),
-        "codigo": numero or None,
+        "codigo": novo.numero or None,  # sem a tag de envio
         "quantidade": qtd,
         "valor": row.custo_manutencao,
         "valor_vazio_aviso": row.custo_manutencao is None,
@@ -773,10 +841,14 @@ async def previa(session: AsyncSession, row: Devolution) -> dict[str, Any]:
         "novo": {
             "ligado": novo.ligado,
             "motivo": novo.motivo,
+            "aviso": novo.aviso,
+            # O armazém à parte do código: a tag (".pi"; "" = o próprio produto, sem tag no
+            # código) é a escolha que o POST manda; `nome` ("pi") é o que a tela mostra. O código
+            # com a tag em que a entrada é lançada não sai daqui (registro_do_armazem).
             "armazens": [
                 {
-                    "codigo": a.codigo,
-                    "tag": a.tag,
+                    "armazem": a.armazem,
+                    "nome": a.nome,
                     "origem": a.origem,
                     "ativo": a.ativo,
                     "texto": novo.texto(a, qtd),
@@ -804,7 +876,7 @@ async def previa(session: AsyncSession, row: Devolution) -> dict[str, Any]:
 # --------------------------------------------------------------- finalizar
 
 
-def _pendencias(rows: Sequence[Devolution], row: Devolution) -> list[str]:
+def _pendencias(rows: Sequence[Devolution], row: Devolution, tags: Sequence[str]) -> list[str]:
     """As OUTRAS peças do pedido que seguram a situação fora do Resolvido (o recálculo da
     Devolução, devolution_stock_return._order_situacao_target, com as mesmas linhas: sem as
     neutras, sem as do backfill e, com esta finalizada, sem o Extraviado, que não segura o
@@ -817,7 +889,7 @@ def _pendencias(rows: Sequence[Devolution], row: Devolution) -> list[str]:
         res = dsr._resolution_of(r)
         if res == "resolvido":
             continue
-        sku = _txt(r.sku) or "peça sem código"
+        sku = sem_tag(r.sku, tags) or "peça sem código"
         if res == "manutencao":
             porque = "em Manutenção"
         elif res == "perdimento":
@@ -830,7 +902,30 @@ def _pendencias(rows: Sequence[Devolution], row: Devolution) -> list[str]:
     return out
 
 
-async def _situacao_e_mensagem(session: AsyncSession, row: Devolution) -> tuple[str | None, str]:
+def _sem_tag_no_erro(erro: str, row: Devolution, tags: Sequence[str]) -> str:
+    """O erro da entrada (o da Devolução, que cita o registro em que ela foi lançada: "SKU dg010.pi
+    não encontrado no Bling") como a tela escreve: o código sem a tag e o armazém à parte ("SKU
+    dg010 (armazém pi) não encontrado no Bling"). O texto original fica na linha e no log."""
+    registros = {
+        _txt(c)
+        for c in (row.estoque_destino_sku, row.estoque_conferir_sku, row.estoque_mov_sku)
+        if _txt(c) and sem_tag(c, tags).lower() != _txt(c).lower()
+    }
+    for registro in sorted(registros, key=len, reverse=True):
+        armazem = nome_do_armazem(armazem_do_codigo(registro, tags))
+        tela = sem_tag(registro, tags) + (f" (armazém {armazem})" if armazem else "")
+        erro = re.sub(
+            rf"(?<![\w.+]){re.escape(registro)}(?![\w+]|\.\w)",
+            lambda _m, t=tela: t,
+            erro,
+            flags=re.IGNORECASE,
+        )
+    return erro
+
+
+async def _situacao_e_mensagem(
+    session: AsyncSession, row: Devolution, tags: Sequence[str]
+) -> tuple[str | None, str]:
     st = dsr.status_estoque(row)
     pedido = _txt(row.pedido_bling)
     rows: list[Devolution] = (
@@ -854,14 +949,17 @@ async def _situacao_e_mensagem(session: AsyncSession, row: Devolution) -> tuple[
             "pedido muda depois."
         )
     if st in dsr.ESTOQUE_PENDENTES:
-        erro = _txt(row.estoque_erro) or "O estoque não confirmou a entrada."
+        erro = _sem_tag_no_erro(_txt(row.estoque_erro), row, tags)
+        erro = erro or "O estoque não confirmou a entrada."
+        if not erro.endswith((".", "!", "?")):
+            erro += "."
         return situacao, (
             f"Finalizado, mas a entrada no estoque não entrou: {erro} Use Tentar de novo na "
             "Devolução."
         )
     if alvo == dsr.SITUACAO_RESOLVIDO:
         return situacao, "Finalizado: a situação do pedido passa para Resolvido."
-    pendentes = _pendencias(rows, row)
+    pendentes = _pendencias(rows, row, tags)
     if pendentes:
         return situacao, (
             "Finalizado. A situação do pedido não passa para Resolvido: ainda pendente "
@@ -875,13 +973,16 @@ async def _estado(session: AsyncSession, row: Devolution, ctx: Contexto | None) 
     tags = ctx.tags if ctx is not None else await tags_de_envio(session)
     gravadas = ctx.gravadas if ctx is not None else await tags_gravadas(session)
     criado = bool(await criados_aqui(session, [row]))
-    situacao, mensagem = await _situacao_e_mensagem(session, row)
+    situacao, mensagem = await _situacao_e_mensagem(session, row, tags)
     destino = _txt(row.manutencao_destino)
+    codigo, armazem = lancado_e_armazem(row, tags, gravadas)
     return {
         "id": str(row.id),
         "finalizado": dia_finalizado(row),
         "condicao": CONDICAO_DO_DESTINO.get(destino, destino or None),
-        "codigo": codigo_lancado(row),
+        # O código sem a tag e o armazém à parte (o do Novo; o z do Salvado não tem).
+        "codigo": codigo,
+        "armazem": armazem,
         "estoque_status": dsr.status_estoque(row),
         "resumo": resumo(row, tags, gravadas, criado=criado),
         "situacao": situacao,
@@ -895,7 +996,7 @@ async def finalizar(
     user: User,
     *,
     condicao: str | None,
-    codigo: str | None,
+    armazem: str | None,
     campos: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     """POST …/finalizar (ver a ordem no começo do arquivo). Recusa = nada gravado."""
@@ -929,6 +1030,8 @@ async def finalizar(
         raise RecusaError(409, "estoque_conferindo", MSG_CONFERINDO)
     if dsr.estorno_pendente(row) or st == dsr.ESTOQUE_SEM_CONFIRMACAO:
         anterior = _txt(row.estoque_mov_sku) or _txt(row.estoque_destino_sku) or _txt(row.sku)
+        # A tela mostra o código sem a tag.
+        anterior = sem_tag(anterior, await tags_de_envio(session))
         raise RecusaError(
             409,
             "entrada_anterior",
@@ -947,17 +1050,17 @@ async def finalizar(
     if cond == NOVO:
         plano = plano_novo(row.sku, ctx.estoque, ctx.tags, ctx.gravadas)
         if not plano.ligado:
-            raise RecusaError(
-                422, "novo_indisponivel", f"{plano.motivo}: só pode voltar como Salvado."
-            )
-        escolhido = plano.armazem(codigo)
+            raise RecusaError(422, "novo_indisponivel", plano.aviso or MSG_CODIGO)
+        escolhido = plano.armazem(armazem)
         if escolhido is None:
             raise RecusaError(422, "codigo_invalido", MSG_CODIGO)
         if not escolhido.ativo:
-            reabilitar = escolhido.codigo
+            # Só o produto sem tag no código (plano_novo): registro com tag nunca é reabilitado.
+            reabilitar = escolhido.registro
         mudancas: dict[str, Any] = {
             "manutencao_destino": DESTINO[NOVO],
-            "estoque_destino_sku": escolhido.codigo,
+            # O código em que a entrada é lançada (registro_do_armazem), escolhido pelo armazém.
+            "estoque_destino_sku": escolhido.registro,
             "estoque_nova_tag": None,
             "estoque_suffix": None,
             "estoque_novo_campos": None,
@@ -973,7 +1076,7 @@ async def finalizar(
             row,
             plano_s,
             respostas,
-            custo_da_coluna(row.sku, ctx.estoque, ctx.tags, ctx.gravadas),
+            custo_da_coluna(row.sku, ctx.estoque, ctx.tags),
         )
         if precisa_ficha:
             if ficha.erp_fora:

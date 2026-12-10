@@ -7,8 +7,9 @@ teste. Só dados FALSOS.
 
 - a lista: pendentes e finalizados, sem o corte de 92 dias; outra condição fica fora; pedido,
   plataforma, conta (sem o espaço da frente) e data do pedido da devolução;
-- Código e Custo nos 3 casos (ativo; inativo com o código sem a tag ativo; nenhum ativo) e sem a
-  leitura do Estoque;
+- o Código SEMPRE sem a tag de envio (linha simples e kit, também sem a leitura do Estoque); o
+  Custo do produto: o do sem tag ativo; senão, o do registro com tag ativo; nenhum ativo, o
+  gravado na Devolução; sem a dica de armazém (a ideia nova de 10/12/2026);
 - os cadastros de Técnico e Serviço vazios (P-683);
 - quem só consulta: só os pedidos da cerca, e 403 ao gravar;
 - a gravação muda só tecnico/servico/custo_manutencao, com o Histórico (gatilho + evento), sem
@@ -64,6 +65,15 @@ CSV = "\n".join(
         "dg023;Uranyx A17;simple;active;470,00",
         "b030.18;Mala Lisa M2;simple;inactive;80,00",
         "z0399;Uranyx salvado;simple;active;674,50",
+        "dg050.sp;Uranyx G50 armazém sp;simple;active;910,00",
+        "dg050;Uranyx G50;simple;active;880,00",
+        "dg023.ci+a004.ci;Kit Uranyx A17 + capa;kit;active;520,00",
+        "dg060.ci;Uranyx G60;simple;deleted;300,00",
+        "dg053.sp;Uranyx G53 armazém sp;simple;inactive;700,00",
+        "dg053.ci;Uranyx G53 armazém ci;simple;active;650,00",
+        "dg070.ci;Uranyx G70 armazém ci;simple;inactive;400,00",
+        "dg070.sp;Uranyx G70 armazém sp;simple;deleted;400,00",
+        "dg077.ci+a001;Kit Uranyx G77 + capa;kit;active;300,00",
     ]
 )
 
@@ -185,8 +195,9 @@ async def test_lista_pendentes_e_finalizados_com_codigo_e_custo_pelo_estoque(
         pedido_marketplace="261119P0T83BCG", conta="ML Fiore", sku="dg1017.pi", custo_produto=55.5
     )
     d = _lanc(pedido_marketplace="261026K38S60YH", sku="b030.18", custo_produto=100.0)
+    kit = _lanc(pedido_marketplace="261026KIT0001", sku="dg023.ci+a004.ci", custo_produto=1.0)
     fora = _lanc(pedido_bling="313509", sku="dg010.pi", condicao_produto="Novo")
-    db.add_all([a, b, c, d, fora])
+    db.add_all([a, b, c, d, kit, fora])
     await db.commit()
     auth_as(harry)
 
@@ -197,17 +208,20 @@ async def test_lista_pendentes_e_finalizados_com_codigo_e_custo_pelo_estoque(
     assert (corpo["tecnicos"], corpo["servicos"]) == ([], [])  # P-683 ainda não feito
     assert corpo["estoque_lido"] is True and corpo["pode_editar"] is True
     itens = {i["id"]: i for i in corpo["itens"]}
-    assert set(itens) == {str(x.id) for x in (a, b, c, d)}
-    ia, ib, ic, idd = (itens[str(x.id)] for x in (a, b, c, d))
+    assert set(itens) == {str(x.id) for x in (a, b, c, d, kit)}
+    ia, ib, ic, idd, ikit = (itens[str(x.id)] for x in (a, b, c, d, kit))
+    # Nenhum código com a tag de envio na lista (nem o do lançamento à parte).
+    for item in itens.values():
+        assert "sku" not in item and "codigo_dica" not in item
     assert {k: ia[k] for k in ("pedido_marketplace", "plataforma", "conta", "data")} == {
         "pedido_marketplace": "2000018509205724",
         "plataforma": "Shopee",
         "conta": "Shopee ATV",
         "data": "2026-12-07",
     }
-    assert (ia["codigo"], ia["codigo_dica"], ia["custo"], ia["custo_dica"]) == (
-        "dg010.pi",
-        None,
+    # O código sem a tag; o dg010 sem tag não existe: o custo do registro com a tag (dg010.pi).
+    assert (ia["codigo"], ia["custo"], ia["custo_dica"]) == (
+        "dg010",
         1720.0,
         "Custo do produto no Estoque",
     )
@@ -217,40 +231,41 @@ async def test_lista_pendentes_e_finalizados_com_codigo_e_custo_pelo_estoque(
         70.0,
         None,
     )
-    # b) inativo e o código sem a tag ativo: o custo dele × 2.
-    assert (ib["codigo"], ib["codigo_dica"], ib["custo"]) == (
-        "dg023",
-        "dg023 (no pedido: dg023.ra)",
-        940.0,
-    )
-    assert ib["custo_dica"] == (
-        "dg023.ra não existe mais: trocado pelo código sem a tag (custo do armazém .sp)"
-        " · 2 unidades de 470,00"
-    )
+    # O produto sem a tag ativo: o custo dele × 2, sem "custo do armazém" na dica (M-463 saiu).
+    assert (ib["codigo"], ib["custo"]) == ("dg023", 940.0)
+    assert ib["custo_dica"] == "Custo do produto no Estoque · 2 unidades de 470,00"
     assert (ib["finalizado"], ib["data"], ib["pedido_marketplace"]) == (
         "2026-12-09",
         None,
         "261028QWSD5BTF",
     )
+    # A dica da coluna Finalizado: o código sem a tag, o armazém à parte.
+    assert ib["finalizado_resumo"] == "Resolvido em 09/12/2026. dg023 voltou Novo ao armazém ra"
     # c) sem cadastro: o código sem a tag e o custo gravado; sem pedido do sistema, a conta diz a
     # plataforma.
     assert (ic["codigo"], ic["custo"], ic["custo_dica"], ic["plataforma"]) == (
         "dg1017",
         55.5,
-        "dg1017.pi não tem cadastro no Estoque: custo gravado na Devolução",
+        "dg1017 não tem cadastro no Estoque: custo gravado na Devolução",
         "Mercado Livre",
     )
-    assert (idd["codigo"], idd["codigo_dica"], idd["custo"], idd["custo_dica"]) == (
+    assert (idd["codigo"], idd["custo"], idd["custo_dica"]) == (
         "b030.18",
-        None,
         100.0,
         "b030.18 está inativo no Estoque: custo gravado na Devolução",
+    )
+    # O kit: cada peça sem a tag; o kit sem tag não existe: o custo do registro com a tag.
+    assert (ikit["codigo"], ikit["custo"], ikit["custo_dica"]) == (
+        "dg023+a004",
+        520.0,
+        "Custo do produto no Estoque",
     )
     assert (ic["centro"], idd["centro"]) == ("Celular", "Mala")
 
 
 async def test_sem_o_estoque_o_custo_fica_vazio_com_o_motivo(client, db, harry, auth_as, estoque):
     estoque["erro"] = leitura.CadastroErpError("fora do ar")
+    await _tags(db)
     db.add(_lanc(pedido_bling="313600", sku="dg023.ra", custo_produto=10.0))
     await db.commit()
     auth_as(harry)
@@ -260,26 +275,88 @@ async def test_sem_o_estoque_o_custo_fica_vazio_com_o_motivo(client, db, harry, 
     assert r.status_code == 200, r.text
     [item] = r.json()["itens"]
     assert r.json()["estoque_lido"] is False
+    # Sem o Estoque, o código continua sem a tag (a lista de tags é do DaVinci).
     assert (item["codigo"], item["custo"], item["custo_dica"]) == (
-        "dg023.ra",
+        "dg023",
         None,
         "Não foi possível ler o Estoque agora.",
     )
 
 
-def test_codigo_e_custo_os_tres_casos():
+def test_codigo_e_custo_sempre_sem_tag_e_o_custo_do_produto():
     estoque = pm.indice_do_estoque(leitura.ler_produtos_csv(CSV))
-    tags, gravadas = list(TAGS), {"dg023": ".sp"}
-    ativo = pm.codigo_e_custo("z0399", 2, 1.0, estoque, tags, gravadas)
-    assert (ativo.caso, ativo.codigo, ativo.custo) == ("ativo", "z0399", 1349.0)
-    assert ativo.custo_dica == "Custo do produto no Estoque · 2 unidades de 674,50"
-    sem_tag = pm.codigo_e_custo("dg023.ra", 1, 1.0, estoque, tags, {})
-    assert (sem_tag.caso, sem_tag.custo) == ("sem_tag", 470.0)
-    # Sem a Tag de envio no cadastro do dg023: sem o "(custo do armazém …)".
-    assert sem_tag.custo_dica == "dg023.ra não existe mais: trocado pelo código sem a tag"
-    nenhum = pm.codigo_e_custo("dg1017.pi", 3, 55.5, estoque, tags, gravadas)
+    tags = list(TAGS)
+    # O produto sem a tag ativo: o custo dele, mesmo com o registro com a tag ativo (dg050.sp).
+    produto = pm.codigo_e_custo("dg050.sp", 2, 1.0, estoque, tags)
+    assert (produto.caso, produto.codigo, produto.custo) == ("produto", "dg050", 1760.0)
+    assert produto.custo_dica == "Custo do produto no Estoque · 2 unidades de 880,00"
+    sem_tag = pm.codigo_e_custo("z0399", 1, 1.0, estoque, tags)
+    assert (sem_tag.caso, sem_tag.codigo, sem_tag.custo) == ("produto", "z0399", 674.5)
+    # Sem o produto sem a tag: o registro com a tag (o custo é do produto, não do armazém).
+    armazem = pm.codigo_e_custo("dg010.pi", 1, 1.0, estoque, tags)
+    assert (armazem.caso, armazem.codigo, armazem.custo) == ("armazem", "dg010", 1720.0)
+    assert armazem.custo_dica == "Custo do produto no Estoque"
+    kit = pm.codigo_e_custo("dg023.ci+a004.ci", 1, 1.0, estoque, tags)
+    assert (kit.caso, kit.codigo, kit.custo) == ("armazem", "dg023+a004", 520.0)
+    # O sem tag ativo vence o com tag inativo.
+    inativo = pm.codigo_e_custo("dg023.ra", 1, 1.0, estoque, tags)
+    assert (inativo.caso, inativo.codigo, inativo.custo) == ("produto", "dg023", 470.0)
+    # Nenhum ativo: o custo gravado; excluído conta como sem cadastro.
+    nenhum = pm.codigo_e_custo("dg1017.pi", 3, 55.5, estoque, tags)
     assert (nenhum.caso, nenhum.codigo, nenhum.custo) == ("devolucao", "dg1017", 55.5)
-    assert pm.codigo_e_custo("dg010.pi", 1, None, None, tags, gravadas).caso == "sem_leitura"
+    excluido = pm.codigo_e_custo("dg060.ci", 1, 12.0, estoque, tags)
+    assert (excluido.codigo, excluido.custo, excluido.custo_dica) == (
+        "dg060",
+        12.0,
+        "dg060 não tem cadastro no Estoque: custo gravado na Devolução",
+    )
+    # O lançamento sem tag (o pedido sem tag, a ideia nova): o registro do mesmo número num
+    # armazém ativo (dg010.pi), nunca "não tem cadastro".
+    sem_tag_no_pedido = pm.codigo_e_custo("dg010", 1, 55.0, estoque, tags)
+    assert (sem_tag_no_pedido.caso, sem_tag_no_pedido.codigo, sem_tag_no_pedido.custo) == (
+        "armazem",
+        "dg010",
+        1720.0,
+    )
+    # O registro vendido inativo e o mesmo número ativo em outro armazém: o custo dele (o produto
+    # não está inativo).
+    outro_armazem = pm.codigo_e_custo("dg053.sp", 1, 99.0, estoque, tags)
+    assert (outro_armazem.caso, outro_armazem.custo, outro_armazem.custo_dica) == (
+        "armazem",
+        650.0,
+        "Custo do produto no Estoque",
+    )
+    # Nenhum registro do número ativo (um inativo, um excluído): o produto está inativo.
+    todos_inativos = pm.codigo_e_custo("dg070.sp", 1, 99.0, estoque, tags)
+    assert (todos_inativos.custo, todos_inativos.custo_dica) == (
+        99.0,
+        "dg070 está inativo no Estoque: custo gravado na Devolução",
+    )
+    # O kit com o acessório sem tag: o próprio registro vendido.
+    kit_acessorio = pm.codigo_e_custo("dg077.ci+a001", 1, 9.0, estoque, tags)
+    assert (kit_acessorio.codigo, kit_acessorio.custo) == ("dg077+a001", 300.0)
+    sem_leitura = pm.codigo_e_custo("dg010.pi", 1, None, None, tags)
+    assert (sem_leitura.caso, sem_leitura.codigo, sem_leitura.custo) == (
+        "sem_leitura",
+        "dg010",
+        None,
+    )
+    # Nenhuma dica fala de armazém.
+    for c in (
+        produto,
+        sem_tag,
+        armazem,
+        kit,
+        inativo,
+        nenhum,
+        excluido,
+        sem_tag_no_pedido,
+        outro_armazem,
+        todos_inativos,
+        kit_acessorio,
+        sem_leitura,
+    ):
+        assert "armazém" not in (c.custo_dica or "")
 
 
 async def test_quem_so_consulta_le_so_a_cerca_e_nao_grava(client, db, make_user, auth_as, estoque):

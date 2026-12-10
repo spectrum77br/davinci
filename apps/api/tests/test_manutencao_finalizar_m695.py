@@ -1,7 +1,9 @@
 """M-695 (10/12/2026) — Pedidos › Manutenção › "Finalizar manutenção": a prévia da janela
 (GET /api/pedidos-venda/manutencao/{id}/finalizar) e a finalização (POST, com Idempotency-Key):
-Novo no armazém de origem, Salvado num z sem kits, pelo caminho da Devolução, resolvendo o MESMO
-lançamento; a trava do PATCH da Devolução na linha finalizada; a migration 0602.
+Novo num armazém ativo do mesmo número (a janela escolhe o armazém, nunca o código; registro com
+tag nunca é reabilitado; a mala sem tag, sim), Salvado num z sem kits, pelo caminho da Devolução,
+resolvendo o MESMO lançamento; a tela sempre com o código sem a tag de envio e o armazém à parte
+(a ideia nova de 10/12/2026); a trava do PATCH da Devolução na linha finalizada; a migration 0602.
 
 O ERP é o de verdade (SQLite temporário, atrás do portão como na produção): o Estoque da janela é
 o CSV de produtos dele (a mesma leitura da lista), a reabilitação é o product.restore e o Ativo
@@ -77,6 +79,7 @@ NO_BLING = {
     "dg020.pi": 105,
     "z0399": 106,
     "z0398": 107,
+    "b030.18": 108,
 }
 
 
@@ -331,10 +334,13 @@ async def cena(db, make_user, erp, monkeypatch):
     )
     await db.commit()
 
-    # O Estoque (ERP): dg010 em 2 armazéns; dg023.ra não existe mais, o dg023 sim; dg1022.pi e
-    # dg1022.sp excluídos; z0399 ativo, z0398 excluído; o dg020.pi sem Cor no cadastro.
+    # O Estoque (ERP): dg010 ativo em 2 armazéns (.pi e .sp) e excluído no .ci; dg023.ra não existe
+    # mais, o dg023 (sem tag) sim; dg1022.pi e dg1022.sp excluídos; z0399 ativo, z0398 excluído; o
+    # dg020.pi sem Cor no cadastro; a mala b030.18 (sem tag no código) excluída.
     _no_erp(erp, "dg010.pi", "Uranyx F105 12.64 - Preto", "1720")
     _no_erp(erp, "dg010.sp", "Uranyx F105 12.64 - Preto", "1720")
+    _no_erp(erp, "dg010.ci", "Uranyx F105 12.64 - Preto", "1720", situacao="deleted")
+    _no_erp(erp, "b030.18", "Mala Lisa M2", "80", situacao="deleted")
     _no_erp(erp, "dg023", "Uranyx A17", "470")
     _no_erp(erp, "dg023.ra", "Uranyx A17 antigo", "300", situacao="inactive")
     _no_erp(erp, "dg1022.pi", "Uranyx X9", "800", situacao="deleted")
@@ -424,7 +430,7 @@ async def _finalizar(client, row, chave=CHAVE, **corpo):
 # ================================================================ a prévia
 
 
-async def test_previa_novo_em_varios_armazens_e_o_que_nao_existe_mais(client, db, cena, auth_as):
+async def test_previa_novo_nos_armazens_ativos_com_o_codigo_sem_tag(client, db, cena, auth_as):
     vendido = await _lanc(db, "dg010.pi", custo_manutencao=None)
     sem_tag = await _lanc(db, "dg023.ra", pedido="313501", quantidade=2)
     outra = await _lanc(db, "a001.pi", condicao_produto="Novo")
@@ -441,18 +447,27 @@ async def test_previa_novo_em_varios_armazens_e_o_que_nao_existe_mais(client, db
         1,
     )
     assert (p["valor"], p["valor_vazio_aviso"]) == (None, True)
-    assert p["outras_pecas"] == [{"codigo": "a001.pi", "condicao": "Novo", "tag": ".pi"}]
+    # As outras peças: o código sem a tag e a condição ("a001 Novo"), sem armazém.
+    assert p["outras_pecas"] == [{"codigo": "a001", "condicao": "Novo"}]
     novo = p["novo"]
-    assert (novo["ligado"], novo["motivo"], novo["reabilita"]) == (True, None, False)
-    assert novo["escolha_unica"] is False  # caixinhas, a origem marcada
-    assert [(a["codigo"], a["tag"], a["origem"], a["ativo"]) for a in novo["armazens"]] == [
-        ("dg010.pi", ".pi", True, True),
-        ("dg010.sp", ".sp", False, True),
-    ]
-    assert novo["texto"] == "Armazém .pi do dg010 · Entrada de 1 unidade, no armazém de origem"
-    assert novo["armazens"][1]["texto"] == (
-        "Armazém .sp do dg010 · Entrada de 1 unidade, fora do armazém de origem (.pi)"
+    assert (novo["ligado"], novo["motivo"], novo["aviso"], novo["reabilita"]) == (
+        True,
+        None,
+        None,
+        False,
     )
+    assert novo["escolha_unica"] is False  # caixinhas, a origem marcada
+    # Só os armazéns ATIVOS do número (o .ci excluído não aparece); o armazém à parte do código.
+    assert [(a["armazem"], a["nome"], a["origem"], a["ativo"]) for a in novo["armazens"]] == [
+        (".pi", "pi", True, True),
+        (".sp", "sp", False, True),
+    ]
+    assert novo["texto"] == "Armazém pi · Entrada de 1 unidade, no armazém de origem"
+    assert novo["armazens"][1]["texto"] == (
+        "Armazém sp · Entrada de 1 unidade, fora do armazém de origem (pi)"
+    )
+    # Nenhum código com a tag na janela.
+    assert not any(c in json.dumps(p) for c in ("dg010.pi", "dg010.sp", "a001.pi"))
     salvado = p["salvado"]
     assert (salvado["acao"], salvado["codigo"], salvado["faltam"]) == ("criar", "z0400", [])
     assert salvado["texto"] == (
@@ -462,14 +477,15 @@ async def test_previa_novo_em_varios_armazens_e_o_que_nao_existe_mais(client, db
     assert (p["finalizado"], p["pode_finalizar"], p["estoque_lido"]) == (None, True, True)
     del outra
 
+    # dg023.ra não existe mais (inativo): não é opção nem origem; o produto sem tag (dg023, que
+    # conta no armazém .sp pela Tag de envio do cadastro) é.
     r = await client.get(f"{ROTA}/{sem_tag.id}/finalizar")
     novo = r.json()["novo"]
-    assert [(a["codigo"], a["tag"], a["origem"]) for a in novo["armazens"]] == [
-        ("dg023", ".sp", True)
-    ]
+    assert [(a["armazem"], a["nome"], a["origem"]) for a in novo["armazens"]] == [("", "sp", False)]
     assert novo["escolha_unica"] is True
-    assert novo["texto"] == "O dg023.ra não existe mais. Entrada de 2 unidades"
+    assert novo["texto"] == "Armazém sp · Entrada de 2 unidades, fora do armazém de origem (ra)"
     assert r.json()["codigo"] == "dg023"
+    assert "dg023.ra" not in r.text
     # Nada foi gravado nem reservado pela prévia.
     assert (
         await db.scalar(
@@ -480,6 +496,98 @@ async def test_previa_novo_em_varios_armazens_e_o_que_nao_existe_mais(client, db
     assert (await _linha(db, vendido)).manutencao_destino is None
 
 
+async def test_registro_do_armazem_e_o_unico_lugar_da_traducao():
+    """número + armazém → o código onde a entrada é lançada (hoje, o registro com a tag)."""
+    assert mf.registro_do_armazem("dg010", ".pi") == "dg010.pi"
+    assert mf.registro_do_armazem("dg023+a004", ".ci") == "dg023.ci+a004.ci"
+    assert mf.registro_do_armazem("b030.18", "") == "b030.18"
+    assert mf.registro_do_armazem("b030.18", None) == "b030.18"
+    # Com o código vendido como molde, a tag só nas peças que têm tag nele (o acessório sem tag
+    # fica sem); o kit misturado, uma tag por peça com tag, na ordem.
+    assert mf.registro_do_armazem("dg077+a001", ".sp", "dg077.ci+a001") == "dg077.sp+a001"
+    assert mf.registro_do_armazem("dg077+a001", ".ci", "dg077.ci+a001") == "dg077.ci+a001"
+    assert mf.registro_do_armazem("dg023+a004", ".ci", "dg023+a004") == "dg023.ci+a004.ci"
+    assert mf.registro_do_armazem("dg088+a003", ".ci+.pi", "dg088.ci+a003.pi") == (
+        "dg088.ci+a003.pi"
+    )
+    assert mf.registro_do_armazem("dg088+a003", ".sp", "dg088.ci+a003.pi") == "dg088.sp+a003.sp"
+    tags = list(TAGS)
+    assert mf.sem_tag("dg023.ci+a004.ci", tags) == "dg023+a004"
+    assert mf.armazem_do_codigo("dg023.ci+a004.ci", tags) == ".ci"
+    assert mf.armazem_do_codigo("dg077.ci+a001", tags) == ".ci"  # o acessório sem tag não conta
+    assert mf.armazem_do_codigo("dg023.ci+a004.sp", tags) == ".ci+.sp"  # o kit misturado
+    assert mf.nome_do_armazem(".ci+.sp") == "ci+sp"
+    assert mf.armazem_do_codigo("b030.18", tags) is None
+    # O kit: o mesmo número em cada armazém ativo, pela mesma tradução.
+    estoque = pm.indice_do_estoque(
+        leitura.ler_produtos_csv(
+            "Código;Descrição;Tipo;Situação;Custo inicial\n"
+            "dg023.ci+a004.ci;Kit;kit;active;520\n"
+            "dg023.sp+a004.sp;Kit;kit;inactive;520\n"
+        )
+    )
+    plano = mf.plano_novo("dg023.sp+a004.sp", estoque, tags, {})
+    assert (plano.ligado, plano.numero) == (True, "dg023+a004")
+    assert [(a.armazem, a.registro, a.origem) for a in plano.armazens] == [
+        (".ci", "dg023.ci+a004.ci", False)
+    ]
+    assert plano.texto(plano.armazens[0], 1) == (
+        "Armazém ci · Entrada de 1 unidade, fora do armazém de origem (sp)"
+    )
+
+
+async def test_novo_do_kit_com_acessorio_sem_tag_ou_misturado_volta_ao_proprio_kit():
+    """O kit cujas peças não têm todas a mesma tag (o acessório sem tag, dg077.ci+a001; tags
+    diferentes, dg088.ci+a003.pi e dg023.ci+a004.sp) existe no Estoque: o Novo liga com o próprio
+    kit vendido como origem, nunca "Sem cadastro" nem outro kit."""
+    tags = list(TAGS)
+    estoque = pm.indice_do_estoque(
+        leitura.ler_produtos_csv(
+            "Código;Descrição;Tipo;Situação;Custo inicial\n"
+            "dg077.ci+a001;Kit;kit;active;300\n"
+            "dg088.ci+a003.pi;Kit;kit;active;300\n"
+            "dg023.ci+a004.sp;Kit;kit;active;300\n"
+            "dg017.pi+cp01;Kit;kit;active;300\n"
+            "dg053.sp+a001;Kit;kit;active;300\n"
+            "dg053.sp+a001.sp;Kit;kit;active;310\n"
+            "dg053.ci+a001.ci;Kit;kit;active;320\n"
+        )
+    )
+    casos = {
+        "dg077.ci+a001": ("dg077+a001", [(".ci", "dg077.ci+a001", "ci", True)]),
+        "dg088.ci+a003.pi": ("dg088+a003", [(".ci+.pi", "dg088.ci+a003.pi", "ci+pi", True)]),
+        "dg023.ci+a004.sp": ("dg023+a004", [(".ci+.sp", "dg023.ci+a004.sp", "ci+sp", True)]),
+        "dg017.pi+cp01": ("dg017+cp01", [(".pi", "dg017.pi+cp01", "pi", True)]),
+        # O mesmo número com a tag também no acessório (dg053.sp+a001.sp): a entrada vai no kit
+        # vendido; o .ci, pelo registro dele.
+        "dg053.sp+a001": (
+            "dg053+a001",
+            [(".ci", "dg053.ci+a001.ci", "ci", False), (".sp", "dg053.sp+a001", "sp", True)],
+        ),
+    }
+    for vendido, (numero, opcoes) in casos.items():
+        plano = mf.plano_novo(vendido, estoque, tags, {})
+        assert (plano.ligado, plano.numero, plano.motivo) == (True, numero, None), vendido
+        assert [(a.armazem, a.registro, a.nome, a.origem) for a in plano.armazens] == opcoes
+        origem = plano.origem
+        assert plano.texto(origem, 1) == (
+            f"Armazém {origem.nome} · Entrada de 1 unidade, no armazém de origem"
+        )
+        # O POST manda o armazém com ou sem os pontos.
+        assert plano.armazem(origem.nome) is origem
+        assert plano.armazem(origem.armazem) is origem
+        # A lista mostra o custo do Estoque para o mesmo lançamento (a lista e a janela batem).
+        assert pm.codigo_e_custo(vendido, 1, 9.0, estoque, tags).custo_dica == pm.DICA_ATIVO
+    # O kit misturado inativo: nenhum armazém ativo (não "Sem cadastro"); nunca reabilita.
+    inativo = pm.indice_do_estoque(
+        leitura.ler_produtos_csv(
+            "Código;Descrição;Tipo;Situação;Custo inicial\ndg088.ci+a003.pi;Kit;kit;inactive;300\n"
+        )
+    )
+    plano = mf.plano_novo("dg088.ci+a003.pi", inativo, tags, {})
+    assert (plano.ligado, plano.motivo, plano.armazens) == (False, mf.NENHUM_ATIVO, [])
+
+
 async def test_previa_novo_desligado_sem_cadastro_e_ja_z(client, db, cena, auth_as):
     sem_cadastro = await _lanc(db, "dg1017.pi")
     ja_z = await _lanc(db, "z0399", pedido="313502")
@@ -488,6 +596,8 @@ async def test_previa_novo_desligado_sem_cadastro_e_ja_z(client, db, cena, auth_
 
     p = (await client.get(f"{ROTA}/{sem_cadastro.id}/finalizar")).json()
     assert (p["novo"]["ligado"], p["novo"]["motivo"]) == (False, "Sem cadastro no Estoque")
+    assert p["novo"]["aviso"] == "Sem cadastro no Estoque: só pode voltar como Salvado."
+    assert p["codigo"] == "dg1017"
     assert p["produto"] == "Produto dg1017.pi"  # sem cadastro: o nome do lançamento
     p = (await client.get(f"{ROTA}/{ja_z.id}/finalizar")).json()
     assert (p["novo"]["ligado"], p["novo"]["motivo"]) == (False, "Produto já é salvado")
@@ -511,7 +621,7 @@ async def test_previa_novo_desligado_sem_cadastro_e_ja_z(client, db, cena, auth_
 
     # POST Novo nos dois: 422, nada gravado.
     for row, motivo in ((sem_cadastro, "Sem cadastro no Estoque"), (ja_z, "Produto já é salvado")):
-        r = await _finalizar(client, row, condicao="Novo", codigo="dg1017.pi")
+        r = await _finalizar(client, row, condicao="Novo", armazem=".pi")
         assert r.status_code == 422, r.text
         assert r.json()["detail"] == {
             "code": "novo_indisponivel",
@@ -537,7 +647,7 @@ async def test_novo_ativo_entra_no_armazem_escolhido_e_resolve_o_lancamento(clie
     refunds_antes = await db.scalar(select(func.count()).select_from(Refund))
     _logar(client, cena.harry)
 
-    r = await _finalizar(client, row, condicao="Novo", codigo="dg010.pi")
+    r = await _finalizar(client, row, condicao="Novo", armazem=".pi")
 
     assert r.status_code == 200, r.text
     hoje = mf.dia(datetime.now(UTC))
@@ -545,12 +655,14 @@ async def test_novo_ativo_entra_no_armazem_escolhido_e_resolve_o_lancamento(clie
         "id": str(row.id),
         "finalizado": hoje,
         "condicao": "Novo",
-        "codigo": "dg010.pi",
+        "codigo": "dg010",
+        "armazem": "pi",
         "estoque_status": "ok",
-        "resumo": f"Resolvido em {mf._br(hoje)}. dg010 voltou Novo ao armazém .pi",
+        "resumo": f"Resolvido em {mf._br(hoje)}. dg010 voltou Novo ao armazém pi",
         "situacao": "Resolvido",
         "mensagem": "Finalizado: a situação do pedido passa para Resolvido.",
     }
+    # A entrada vai no registro do armazém (registro_do_armazem: dg010 + .pi), só no servidor.
     row = await _linha(db, row)
     assert (row.manutencao_destino, row.estoque_destino_sku, row.estoque_mov_sku) == (
         "Novo",
@@ -598,13 +710,16 @@ async def test_novo_ativo_entra_no_armazem_escolhido_e_resolve_o_lancamento(clie
         "ok",
     )
     assert (
-        item["finalizado_resumo"]
-        == f"Resolvido em {mf._br(hoje)}. dg010 voltou Novo ao armazém .pi"
+        item["finalizado_resumo"] == f"Resolvido em {mf._br(hoje)}. dg010 voltou Novo ao armazém pi"
     )
+    assert item["codigo"] == "dg010"
+    # A prévia de depois: o finalizado com o código sem a tag e o armazém à parte.
+    fin = (await client.get(f"{ROTA}/{row.id}/finalizar")).json()["finalizado"]
+    assert (fin["condicao"], fin["codigo"], fin["armazem"]) == ("Novo", "dg010", "pi")
 
     # O mesmo POST de novo (2º clique, outra aba, outra chave): o estado gravado, nada novo.
     r2 = await _finalizar(
-        client, row, chave={"Idempotency-Key": "outra-aba-0002"}, condicao="Novo", codigo="dg010.pi"
+        client, row, chave={"Idempotency-Key": "outra-aba-0002"}, condicao="Novo", armazem=".pi"
     )
     assert r2.status_code == 200 and r2.json()["estoque_status"] == "ok"
     assert len(cena.bling.entradas) == 1
@@ -617,64 +732,233 @@ async def test_novo_ativo_entra_no_armazem_escolhido_e_resolve_o_lancamento(clie
     assert r4.status_code == 200 and r4.json()["valor"] == 99.0
 
 
-async def test_novo_fora_do_armazem_de_origem_e_armazem_invalido(client, db, cena, auth_as):
+async def test_novo_fora_do_armazem_de_origem_e_armazem_invalido(client, db, cena, erp, auth_as):
     await _pedido(db)
     row = await _lanc(db, "dg010.pi")
     auth_as(cena.harry)
 
-    r = await _finalizar(client, row, condicao="Novo", codigo="dg010.ci")
-    assert r.status_code == 422 and r.json()["detail"]["code"] == "codigo_invalido"
+    # O .ci excluído não é opção (nunca reabilita registro com tag); sem armazém, também não.
+    for corpo in ({"armazem": ".ci"}, {}, {"armazem": ""}, {"armazem": "dg010.pi"}):
+        r = await _finalizar(client, row, condicao="Novo", **corpo)
+        assert r.status_code == 422 and r.json()["detail"]["code"] == "codigo_invalido", corpo
+    assert _situacao(erp, "dg010.ci") == "deleted"
     r = await _finalizar(client, row, condicao="Usado")
     assert r.status_code == 422 and r.json()["detail"]["code"] == "condicao_invalida"
     r = await client.post(f"{ROTA}/{row.id}/finalizar", json={"condicao": "Novo"})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "idempotency_key"
     assert (await _linha(db, row)).manutencao_finalizada_em is None
 
-    r = await _finalizar(client, row, condicao="Novo", codigo="dg010.sp")
+    # O armazém com ou sem o ponto ("sp" = ".sp").
+    r = await _finalizar(client, row, condicao="Novo", armazem="sp")
     assert r.status_code == 200, r.text
-    assert (r.json()["codigo"], r.json()["estoque_status"]) == ("dg010.sp", "ok")
+    assert (r.json()["codigo"], r.json()["armazem"], r.json()["estoque_status"]) == (
+        "dg010",
+        "sp",
+        "ok",
+    )
     assert cena.bling.entradas == [(102, 1, "E", "Manutenção finalizada · pedido 313500")]
 
 
-async def test_novo_excluido_reabilita_so_a_peca_e_da_entrada(client, db, cena, erp, auth_as):
+async def test_novo_nunca_reabilita_registro_com_tag(client, db, cena, erp, auth_as):
     await _pedido(db)
+    # Todos os armazéns do dg1022 excluídos: Novo desligado, nada reabilitado.
     row = await _lanc(db, "dg1022.pi", quantidade=2)
+    # A origem (dg010.ci) excluída: não aparece; os outros armazéns ativos, sem origem marcada.
+    origem_fora = await _lanc(db, "dg010.ci", pedido="313501")
     antes = _produtos_erp(erp)
     auth_as(cena.harry)
 
     p = (await client.get(f"{ROTA}/{row.id}/finalizar")).json()
-    assert p["novo"]["reabilita"] is True and p["novo"]["escolha_unica"] is True
-    assert [(a["codigo"], a["ativo"]) for a in p["novo"]["armazens"]] == [("dg1022.pi", False)]
-    assert p["novo"]["texto"] == "Reabilita o dg1022, que foi excluído, e dá entrada de 2 unidades"
+    aviso = "Nenhum armazém ativo para este produto: finalize como Salvado."
+    assert (p["novo"]["ligado"], p["novo"]["armazens"], p["novo"]["reabilita"]) == (
+        False,
+        [],
+        False,
+    )
+    assert (p["novo"]["motivo"], p["novo"]["aviso"]) == (
+        "Nenhum armazém ativo para este produto",
+        aviso,
+    )
+    assert p["salvado"]["acao"] == "criar"  # o Salvado continua
 
-    r = await _finalizar(client, row, condicao="Novo", codigo="dg1022.pi")
+    for armazem in (".pi", ".sp", ""):
+        r = await _finalizar(client, row, condicao="Novo", armazem=armazem)
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"] == {"code": "novo_indisponivel", "message": aviso}
+    assert (_situacao(erp, "dg1022.pi"), _situacao(erp, "dg1022.sp")) == ("deleted", "deleted")
+    assert _produtos_erp(erp) == antes
+    assert cena.bling.entradas == []
+    row = await _linha(db, row)
+    assert (row.manutencao_finalizada_em, row.manutencao_destino) == (None, None)
+
+    p = (await client.get(f"{ROTA}/{origem_fora.id}/finalizar")).json()
+    assert p["novo"]["ligado"] is True and p["novo"]["escolha_unica"] is False
+    assert [(a["armazem"], a["origem"]) for a in p["novo"]["armazens"]] == [
+        (".pi", False),
+        (".sp", False),
+    ]
+    assert p["novo"]["texto"] is None  # nenhum marcado: a janela pede o armazém
+    assert p["novo"]["armazens"][0]["texto"] == (
+        "Armazém pi · Entrada de 1 unidade, fora do armazém de origem (ci)"
+    )
+    r = await _finalizar(client, origem_fora, condicao="Novo", armazem=".ci")
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "codigo_invalido"
+    assert _situacao(erp, "dg010.ci") == "deleted"
+
+
+async def test_novo_da_mala_sem_tag_reabilita_o_proprio_produto(client, db, cena, erp, auth_as):
+    await _pedido(db)
+    row = await _lanc(db, "b030.18", quantidade=2)
+    antes = _produtos_erp(erp)
+    auth_as(cena.harry)
+
+    p = (await client.get(f"{ROTA}/{row.id}/finalizar")).json()
+    assert p["codigo"] == "b030.18"
+    assert p["novo"]["reabilita"] is True and p["novo"]["escolha_unica"] is True
+    assert [(a["armazem"], a["nome"], a["origem"], a["ativo"]) for a in p["novo"]["armazens"]] == [
+        ("", None, True, False)
+    ]
+    assert p["novo"]["texto"] == "Reabilita o b030.18, que foi excluído, e dá entrada de 2 unidades"
+
+    r = await _finalizar(client, row, condicao="Novo", armazem="")
 
     assert r.status_code == 200, r.text
-    assert r.json()["estoque_status"] == "ok"
-    # ATIVO (o restaurar sozinho deixa Inativo), só a peça: o dg1022.sp segue excluído, e
-    # nenhum produto (nem kit) nasceu no ERP.
-    assert _situacao(erp, "dg1022.pi") == "active"
-    assert _situacao(erp, "dg1022.sp") == "deleted"
+    assert (r.json()["estoque_status"], r.json()["codigo"], r.json()["armazem"]) == (
+        "ok",
+        "b030.18",
+        None,
+    )
+    assert r.json()["resumo"].endswith("b030.18 voltou Novo")
+    # ATIVO (o restaurar sozinho deixa Inativo), só a peça: nenhum produto (nem kit) nasceu no ERP.
+    assert _situacao(erp, "b030.18") == "active"
     assert _produtos_erp(erp) == antes
-    assert cena.bling.entradas == [(103, 2, "E", "Manutenção finalizada · pedido 313500")]
+    assert cena.bling.entradas == [(108, 2, "E", "Manutenção finalizada · pedido 313500")]
     # O 2º pedido do mesmo código: só a entrada (já está ativo).
-    outro = await _lanc(db, "dg1022.pi", pedido="313600")
+    outro = await _lanc(db, "b030.18", pedido="313600")
     p = (await client.get(f"{ROTA}/{outro.id}/finalizar")).json()
     assert p["novo"]["reabilita"] is False
-    assert (
-        p["novo"]["texto"] == "Armazém .pi do dg1022 · Entrada de 1 unidade, no armazém de origem"
+    assert p["novo"]["texto"] == "Volta ao b030.18 · Entrada de 1 unidade"
+
+
+async def test_novo_do_kit_vendido_entra_no_proprio_kit(client, db, cena, erp, auth_as):
+    """O kit com o acessório sem tag (dg077.ci+a001) e o kit misturado (dg088.ci+a003.pi), ativos
+    no Estoque: a janela liga o Novo com a origem marcada, sem código com tag, e a entrada é
+    lançada no próprio kit vendido."""
+    for peca in ("dg077.ci", "dg088.ci", "a001", "a003.pi"):
+        _no_erp(erp, peca, "Peça Uranyx")
+    kits = (
+        ("dg077.ci+a001", ("dg077.ci", "a001"), 109, "313520", "dg077+a001", ".ci", "ci"),
+        (
+            "dg088.ci+a003.pi",
+            ("dg088.ci", "a003.pi"),
+            110,
+            "313521",
+            "dg088+a003",
+            ".ci+.pi",
+            "ci+pi",
+        ),
     )
+    for kit, pecas, pid, pedido, *_r in kits:
+        erp.command(
+            f"c-{kit}",
+            "product.create",
+            {
+                "sku": kit,
+                "name": "Kit Uranyx com capa",
+                "kind": "kit",
+                "components": [{"sku": p, "quantity": "1"} for p in pecas],
+                "cost_price": "300",
+            },
+        )
+        cena.bling.ids[kit] = pid
+        db.add(
+            Product(
+                user_id=cena.harry.id,
+                sku=kit,
+                name="Kit Uranyx com capa",
+                stock=0,
+                min_stock=0,
+                situacao="A",
+                bling_product_id=pid,
+                category="1",
+                cost_price=50,
+            )
+        )
+        await _pedido(db, pedido, pid)
+    auth_as(cena.harry)
+
+    for kit, _pecas, pid, pedido, numero, armazem, nome in kits:
+        row = await _lanc(db, kit, pedido=pedido)
+        p = (await client.get(f"{ROTA}/{row.id}/finalizar")).json()
+        assert (p["codigo"], p["novo"]["ligado"], p["novo"]["escolha_unica"]) == (
+            numero,
+            True,
+            True,
+        )
+        assert [
+            (a["armazem"], a["nome"], a["origem"], a["ativo"]) for a in p["novo"]["armazens"]
+        ] == [(armazem, nome, True, True)]
+        assert p["novo"]["texto"] == f"Armazém {nome} · Entrada de 1 unidade, no armazém de origem"
+        assert kit not in json.dumps(p)
+        # A lista mostra, na mesma linha, o custo do Estoque (a lista e a janela batem).
+        item = next(i for i in (await client.get(ROTA)).json()["itens"] if i["id"] == str(row.id))
+        assert (item["codigo"], item["custo_dica"]) == (numero, "Custo do produto no Estoque")
+
+        r = await _finalizar(client, row, condicao="Novo", armazem=armazem)
+
+        assert r.status_code == 200, r.text
+        assert (r.json()["codigo"], r.json()["armazem"], r.json()["estoque_status"]) == (
+            numero,
+            nome,
+            "ok",
+        )
+        assert r.json()["resumo"].endswith(f"{numero} voltou Novo ao armazém {nome}")
+        assert kit not in r.text
+        row = await _linha(db, row)
+        assert (row.manutencao_destino, row.estoque_destino_sku, row.estoque_mov_sku) == (
+            "Novo",
+            kit,
+            kit,
+        )
+        assert cena.bling.entradas[-1] == (pid, 1, "E", f"Manutenção finalizada · pedido {pedido}")
+    assert len(cena.bling.entradas) == 2
+
+
+async def test_erro_da_entrada_sai_na_mensagem_com_o_codigo_sem_tag(
+    client, db, cena, auth_as, monkeypatch
+):
+    """O erro da Devolução cita o registro em que a entrada foi lançada ("SKU dg010.pi não
+    encontrado no Bling"): a mensagem da janela mostra o código sem a tag e o armazém à parte."""
+    await _pedido(db)
+    row = await _lanc(db, "dg010.pi")
+    auth_as(cena.harry)
+
+    async def _nenhum(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(dsr, "_resolve_product_id", _nenhum)
+    r = await _finalizar(client, row, condicao="Novo", armazem=".pi")
+
+    assert r.status_code == 200, r.text
+    assert r.json()["estoque_status"] == "falhou"
+    assert r.json()["mensagem"] == (
+        "Finalizado, mas a entrada no estoque não entrou: SKU dg010 (armazém pi) não encontrado "
+        "no Bling. Use Tentar de novo na Devolução."
+    )
+    assert "dg010.pi" not in r.text
+    # Na linha (a Devolução e o log), o erro como veio.
+    assert (await _linha(db, row)).estoque_erro == "SKU dg010.pi não encontrado no Bling"
 
 
 async def test_novo_com_o_erp_fora_nao_grava_nada(client, db, cena, auth_as, monkeypatch):
-    row = await _lanc(db, "dg1022.pi")
+    row = await _lanc(db, "b030.18")
     auth_as(cena.harry)
 
     async def _fora(*_a, **_k):
         raise httpx.ConnectError("fora")
 
     monkeypatch.setattr(mf, "_ler_no_erp", _fora)
-    r = await _finalizar(client, row, condicao="Novo", codigo="dg1022.pi")
+    r = await _finalizar(client, row, condicao="Novo", armazem="")
 
     assert r.status_code == 503 and r.json()["detail"]["code"] == "erp_fora_do_ar"
     row = await _linha(db, row)
@@ -705,7 +989,7 @@ async def test_estoque_fora_nao_finaliza_nem_como_salvado(
     assert (p["estoque_lido"], p["novo"]["ligado"], p["pode_finalizar"]) == (False, False, True)
 
     for lanc, corpo in (
-        (row, {"condicao": "Novo", "codigo": "dg010.pi"}),
+        (row, {"condicao": "Novo", "armazem": ".pi"}),
         (row, {"condicao": "Salvado"}),
         (z, {"condicao": "Salvado"}),
     ):
@@ -910,7 +1194,7 @@ async def test_dois_posts_juntos_sao_uma_finalizacao_uma_entrada_e_um_z(
     # O outro clique, com a outra condição ao mesmo tempo: só um vale.
     outro = await _lanc(db, "dg010.sp", pedido="313700")
     r1, r2 = await asyncio.gather(
-        _finalizar(client, outro, condicao="Novo", codigo="dg010.sp"),
+        _finalizar(client, outro, condicao="Novo", armazem=".sp"),
         _finalizar(client, outro, chave={"Idempotency-Key": "outra-aba-0003"}, condicao="Salvado"),
     )
     assert sorted((r1.status_code, r2.status_code)) == [200, 409]
@@ -931,7 +1215,7 @@ async def test_queda_no_meio_retoma_sem_outra_entrada_nem_outro_z(client, db, ce
 
     # O processo cai depois do commit 1 e da reserva do z, antes de criá-lo no Bling.
     with pytest.raises(Queda):
-        await mf.finalizar(db, row.id, cena.harry, condicao="Salvado", codigo=None, campos=None)
+        await mf.finalizar(db, row.id, cena.harry, condicao="Salvado", armazem=None, campos=None)
     await db.rollback()
     await db.refresh(cena.harry)  # o login da tela (auth_as) é este objeto
     row = await _linha(db, row)
@@ -993,7 +1277,7 @@ async def test_entrada_recusada_fica_falhou_e_a_finalizacao_nao_repete(
         raise httpx.HTTPStatusError("recusou", request=resposta.request, response=resposta)
 
     monkeypatch.setattr(cena.bling, "update_stock_by_id", _recusa)
-    r = await _finalizar(client, row, condicao="Novo", codigo="dg010.pi")
+    r = await _finalizar(client, row, condicao="Novo", armazem=".pi")
 
     assert r.status_code == 200, r.text
     assert (r.json()["estoque_status"], r.json()["finalizado"]) == ("falhou", None)
@@ -1007,7 +1291,7 @@ async def test_entrada_recusada_fica_falhou_e_a_finalizacao_nao_repete(
         return None
 
     monkeypatch.setattr(dsr, "return_product_to_bling_stock", _conta)
-    r = await _finalizar(client, row, condicao="Novo", codigo="dg010.pi")
+    r = await _finalizar(client, row, condicao="Novo", armazem=".pi")
     assert r.status_code == 200 and r.json()["estoque_status"] == "falhou"
     assert chamadas == []  # não repete a entrada
 
@@ -1024,18 +1308,18 @@ async def test_pedido_com_outra_peca_pendente_nao_vai_para_resolvido(client, db,
     await _lanc(db, "a001.sp", pedido="314000", condicao_produto="Extraviado")
     auth_as(cena.harry)
 
-    r = await _finalizar(client, row, condicao="Novo", codigo="dg010.pi")
+    r = await _finalizar(client, row, condicao="Novo", armazem=".pi")
 
     assert r.status_code == 200, r.text
     assert r.json()["situacao"] == "Manutenção"
     assert r.json()["mensagem"] == (
         "Finalizado. A situação do pedido não passa para Resolvido: ainda pendente "
-        "a001.pi (em Manutenção)."
+        "a001 (em Manutenção)."
     )
     assert cena.bling.situacoes == [(91, dsr.SITUACAO_MANUTENCAO)]
     # Com uma peça Extraviado (o 2000015342626297 da Prévia 130, item 2c): Resolvido, não
     # Extraviado/Problemas. O Extraviado não segura o Resolvido de um pedido finalizado aqui.
-    r = await _finalizar(client, extraviado, condicao="Novo", codigo="dg010.sp")
+    r = await _finalizar(client, extraviado, condicao="Novo", armazem=".sp")
     assert r.status_code == 200, r.text
     assert r.json()["situacao"] == "Resolvido"
     assert r.json()["mensagem"] == "Finalizado: a situação do pedido passa para Resolvido."
@@ -1083,7 +1367,7 @@ async def test_quem_so_consulta_recebe_403(client, db, cena, make_user, auth_as)
 
     r = await client.get(f"{ROTA}/{row.id}/finalizar")
     assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
-    r = await _finalizar(client, row, condicao="Novo", codigo="dg010.pi")
+    r = await _finalizar(client, row, condicao="Novo", armazem=".pi")
     assert r.status_code == 403
     assert (await _linha(db, row)).manutencao_finalizada_em is None
     # Lê a lista (a cerca), sem o botão de ninguém poder finalizar daqui.
@@ -1098,17 +1382,18 @@ async def test_recusas_404_409(client, db, cena, auth_as):
     r = await _finalizar(client, SimpleNamespace(id=uuid4()), condicao="Novo")
     assert r.status_code == 404
     fora = await _lanc(db, "dg010.pi", condicao_produto="Novo")
-    r = await _finalizar(client, fora, condicao="Novo", codigo="dg010.pi")
+    r = await _finalizar(client, fora, condicao="Novo", armazem=".pi")
     assert r.status_code == 409 and r.json()["detail"]["code"] == "fora_da_manutencao"
     na_devolucao = await _lanc(db, "dg010.pi", manutencao_destino="Novo", devolver_estoque=True)
-    r = await _finalizar(client, na_devolucao, condicao="Novo", codigo="dg010.pi")
+    r = await _finalizar(client, na_devolucao, condicao="Novo", armazem=".pi")
     assert r.status_code == 409 and r.json()["detail"]["code"] == "ja_finalizado"
     conferindo = await _lanc(db, "dg010.pi", estoque_status="conferindo")
-    r = await _finalizar(client, conferindo, condicao="Novo", codigo="dg010.pi")
+    r = await _finalizar(client, conferindo, condicao="Novo", armazem=".pi")
     assert r.status_code == 409 and r.json()["detail"]["code"] == "estoque_conferindo"
     anterior = await _lanc(db, "dg010.pi", estoque_mov_bling_id=101, estoque_mov_sku="dg010.pi")
-    r = await _finalizar(client, anterior, condicao="Novo", codigo="dg010.pi")
+    r = await _finalizar(client, anterior, condicao="Novo", armazem=".pi")
     assert r.status_code == 409 and r.json()["detail"]["code"] == "entrada_anterior"
+    assert "(dg010)" in r.json()["detail"]["message"]  # o código sem a tag
     assert cena.bling.entradas == []
 
 
@@ -1121,7 +1406,7 @@ async def test_patch_da_devolucao_nao_troca_o_destino_da_linha_finalizada(
     await _pedido(db)
     row = await _lanc(db, "dg010.pi")
     auth_as(cena.harry)
-    assert (await _finalizar(client, row, condicao="Novo", codigo="dg010.pi")).status_code == 200
+    assert (await _finalizar(client, row, condicao="Novo", armazem=".pi")).status_code == 200
 
     for corpo in (
         {"manutencao_destino": "Usado"},

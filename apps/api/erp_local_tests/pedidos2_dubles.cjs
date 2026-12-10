@@ -107,48 +107,52 @@ const REMOVIDO={id:3,quando:'2026-11-30T10:10:00-03:00',data:'30/11/2026',hora:'
 // leitura (baixar no Mercado Livre a marca como impressa lá). `labels: true` = a rota liberada (o que só
 // muda com o OK do dono), para os testes da impressão.
 // M-694 + M-703 (10/12/2026): a subaba Manutenção (GET /api/pedidos-venda/manutencao do DaVinci), os casos da prévia:
-// m1 ativo no Estoque (Ozarias, 70,00); m2 dg023.ra trocado pelo dg023 (2 unidades, Bogota, já finalizado); m3 a
-// mala do maior nome (b030.18 inativo: o custo da Devolução); m4 sem cadastro e sem data da venda; m5 do Eletro.
+// m1 dg010.pi (o custo do registro do armazém: Ozarias, 70,00); m2 dg023.ra (o custo do produto sem tag, 2 unidades,
+// Bogota, já finalizado); m3 a mala do maior nome (b030.18 inativo: o custo da Devolução); m4 sem cadastro e sem data
+// da venda; m5 do Eletro. O Código vem SEMPRE sem a tag de envio (a ideia nova de 10/12/2026) e sem dica; a lista não
+// traz o código do lançamento com a tag.
 // M-695 (10/12/2026): os campos novos da lista (contrato m695: finalizado_resumo, pode_finalizar, estoque_status);
-// m2 finalizado pela janela (com o resumo), m5 pela Devolução de antes (sem resumo).
+// m2 finalizado pela janela (com o resumo, o armazém à parte), m5 pela Devolução de antes (sem resumo).
 const MANUTENCAO=[
- {id:'m1',pedido_bling:'313500',pedido_marketplace:'2000018509205724',plataforma:'Mercado Livre',conta:'ML Marquezini',data:'2026-12-08',produto:'Uranyx F105 12.64 - Preto',sku:'dg010.pi',quantidade:1,codigo:'dg010.pi',codigo_dica:null,custo:1720,custo_dica:'Custo do produto no Estoque',centro:'Celular',tecnico:'Ozarias',servico:null,valor:70,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
- {id:'m2',pedido_bling:'313501',pedido_marketplace:'261028QWSD5BTF',plataforma:'Shopee',conta:'Shopee ATV',data:'2026-12-07',produto:'Uranyx A17 Pro Max 12.128 - Vermelho',sku:'dg023.ra',quantidade:2,codigo:'dg023',codigo_dica:'dg023 (no pedido: dg023.ra)',custo:940,custo_dica:'dg023.ra não existe mais: trocado pelo código sem a tag (custo do armazém .sp) · 2 unidades de 470,00',centro:'Celular',tecnico:'Bogota',servico:null,valor:null,finalizado:'2026-12-09',finalizado_resumo:'Resolvido em 09/12/2026. dg023 voltou Novo ao armazém .sp',pode_finalizar:false,estoque_status:'ok'},
- {id:'m3',pedido_bling:null,pedido_marketplace:'261119P0T83BCG',plataforma:'Shopee',conta:'Shopee Inova',data:'2026-12-05',produto:'Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14)',sku:'b030.18',quantidade:1,codigo:'b030.18',codigo_dica:null,custo:100,custo_dica:'b030.18 está inativo no Estoque: custo gravado na Devolução',centro:'Mala',tecnico:null,servico:null,valor:null,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
- {id:'m4',pedido_bling:null,pedido_marketplace:'261026K38S60YH',plataforma:'TikTok',conta:'TikTok Vortan',data:null,produto:'Uranyx salvado',sku:'dg1017.pi',quantidade:1,codigo:'dg1017',codigo_dica:'dg1017 (no pedido: dg1017.pi)',custo:55.5,custo_dica:'dg1017.pi não tem cadastro no Estoque: custo gravado na Devolução',centro:'Celular',tecnico:null,servico:null,valor:null,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
- {id:'m5',pedido_bling:'313510',pedido_marketplace:'2000019000000001',plataforma:'Mercado Livre',conta:'ML Fiore',data:'2026-12-01',produto:'Liquidificador Turbo 700W',sku:'uaf012.sp',quantidade:1,codigo:'uaf012.sp',codigo_dica:null,custo:89.9,custo_dica:'Custo do produto no Estoque',centro:'Eletro',tecnico:'Ozarias',servico:null,valor:25,finalizado:'2026-12-03',finalizado_resumo:null,pode_finalizar:false,estoque_status:'ok'},
+ {id:'m1',pedido_bling:'313500',pedido_marketplace:'2000018509205724',plataforma:'Mercado Livre',conta:'ML Marquezini',data:'2026-12-08',produto:'Uranyx F105 12.64 - Preto',quantidade:1,codigo:'dg010',custo:1720,custo_dica:'Custo do produto no Estoque',centro:'Celular',tecnico:'Ozarias',servico:null,valor:70,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
+ {id:'m2',pedido_bling:'313501',pedido_marketplace:'261028QWSD5BTF',plataforma:'Shopee',conta:'Shopee ATV',data:'2026-12-07',produto:'Uranyx A17 Pro Max 12.128 - Vermelho',quantidade:2,codigo:'dg023',custo:940,custo_dica:'Custo do produto no Estoque · 2 unidades de 470,00',centro:'Celular',tecnico:'Bogota',servico:null,valor:null,finalizado:'2026-12-09',finalizado_resumo:'Resolvido em 09/12/2026. dg023 voltou Novo ao armazém sp',pode_finalizar:false,estoque_status:'ok'},
+ {id:'m3',pedido_bling:null,pedido_marketplace:'261119P0T83BCG',plataforma:'Shopee',conta:'Shopee Inova',data:'2026-12-05',produto:'Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14)',quantidade:1,codigo:'b030.18',custo:100,custo_dica:'b030.18 está inativo no Estoque: custo gravado na Devolução',centro:'Mala',tecnico:null,servico:null,valor:null,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
+ {id:'m4',pedido_bling:null,pedido_marketplace:'261026K38S60YH',plataforma:'TikTok',conta:'TikTok Vortan',data:null,produto:'Uranyx salvado',quantidade:1,codigo:'dg1017',custo:55.5,custo_dica:'dg1017 não tem cadastro no Estoque: custo gravado na Devolução',centro:'Celular',tecnico:null,servico:null,valor:null,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
+ {id:'m5',pedido_bling:'313510',pedido_marketplace:'2000019000000001',plataforma:'Mercado Livre',conta:'ML Fiore',data:'2026-12-01',produto:'Liquidificador Turbo 700W',quantidade:1,codigo:'uaf012',custo:89.9,custo_dica:'Custo do produto no Estoque',centro:'Eletro',tecnico:'Ozarias',servico:null,valor:25,finalizado:'2026-12-03',finalizado_resumo:null,pode_finalizar:false,estoque_status:'ok'},
 ];
-// M-695 (10/12/2026): o Finalizar (contrato m695). Mais 3 lançamentos para os casos da janela: m6 sem tag em vários
-// armazéns (dg107: .ci de origem, .pi e .sp), m7 já z com cadastro (z0399: volta ao próprio z) e m8 já z sem cadastro
+// M-695 (10/12/2026): o Finalizar (contrato m695). Mais 3 lançamentos para os casos da janela: m6 em vários armazéns
+// ativos (dg107: ci de origem, pi e sp), m7 já z com cadastro (z0399: volta ao próprio z) e m8 já z sem cadastro
 // (z0391: cadastro com o próprio código). PREVIAS = a resposta do GET /api/pedidos-venda/manutencao/{id}/finalizar
-// de cada pendente: m1 Novo num armazém só (e o Salvado cria o z2840); m3 Novo excluído (reabilita) e o Salvado com
-// campos faltando; m4 sem cadastro (Novo desligado, Salvado cria o z2840 perguntando o NCM).
+// de cada pendente: m1 Novo num armazém só (e o Salvado cria o z2840); m3 a mala sem tag excluída (reabilita o próprio
+// produto) e o Salvado com campos faltando; m4 sem cadastro (Novo desligado, Salvado cria o z2840 perguntando o NCM).
+// O código sempre sem a tag; o armazém à parte (`armazem` = a escolha que o POST manda, ".pi"; "" = o próprio produto;
+// `nome` = o que a tela mostra); o código com a tag em que a entrada é lançada nunca vem do DaVinci.
 const MANUTENCAO_M695=[...MANUTENCAO,
- {id:'m6',pedido_bling:'313520',pedido_marketplace:'587417757030843409',plataforma:'TikTok',conta:'TikTok Vortan',data:'2026-12-06',produto:'Uranyx Note 13 8.256 - Azul',sku:'dg107.ci',quantidade:1,codigo:'dg107.ci',codigo_dica:null,custo:980,custo_dica:'Custo do produto no Estoque',centro:'Celular',tecnico:'Ozarias',servico:null,valor:150,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
- {id:'m7',pedido_bling:'313521',pedido_marketplace:'2000015342626300',plataforma:'Mercado Livre',conta:'ML Marquezini',data:'2026-12-04',produto:'Uranyx A17 SALVADO',sku:'z0399',quantidade:1,codigo:'z0399',codigo_dica:null,custo:300,custo_dica:'Custo do produto no Estoque',centro:'Celular',tecnico:'Bogota',servico:null,valor:90,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
- {id:'m8',pedido_bling:'313522',pedido_marketplace:'2000015342626301',plataforma:'Mercado Livre',conta:'ML Fiore',data:'2026-12-02',produto:'Uranyx F105 salvado',sku:'z0391',quantidade:2,codigo:'z0391',codigo_dica:'z0391 não tem cadastro no Estoque',custo:560,custo_dica:'z0391 não tem cadastro no Estoque: custo gravado na Devolução',centro:'Celular',tecnico:'Bogota',servico:null,valor:120,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
+ {id:'m6',pedido_bling:'313520',pedido_marketplace:'587417757030843409',plataforma:'TikTok',conta:'TikTok Vortan',data:'2026-12-06',produto:'Uranyx Note 13 8.256 - Azul',quantidade:1,codigo:'dg107',custo:980,custo_dica:'Custo do produto no Estoque',centro:'Celular',tecnico:'Ozarias',servico:null,valor:150,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
+ {id:'m7',pedido_bling:'313521',pedido_marketplace:'2000015342626300',plataforma:'Mercado Livre',conta:'ML Marquezini',data:'2026-12-04',produto:'Uranyx A17 SALVADO',quantidade:1,codigo:'z0399',custo:300,custo_dica:'Custo do produto no Estoque',centro:'Celular',tecnico:'Bogota',servico:null,valor:90,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
+ {id:'m8',pedido_bling:'313522',pedido_marketplace:'2000015342626301',plataforma:'Mercado Livre',conta:'ML Fiore',data:'2026-12-02',produto:'Uranyx F105 salvado',quantidade:2,codigo:'z0391',custo:560,custo_dica:'z0391 não tem cadastro no Estoque: custo gravado na Devolução',centro:'Celular',tecnico:'Bogota',servico:null,valor:120,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
 ];
 const SALVADO_Z2840={acao:'criar',codigo:'z2840',texto:'Cria o z2840 · Produto com a mesma Descrição, Condição Salvado, sem kits. Entrada de 1 unidade',faltam:[]};
-const OUTRAS_PECAS=[{codigo:'a001.pi',condicao:'Novo',tag:'.pi'}];
+const OUTRAS_PECAS=[{codigo:'a001',condicao:'Novo'}];
 const PREVIAS={
  m1:{id:'m1',pedido:'2000018509205724',produto:'Uranyx F105 12.64 - Preto',codigo:'dg010',quantidade:1,valor:70,valor_vazio_aviso:false,outras_pecas:OUTRAS_PECAS,
-  novo:{ligado:true,motivo:null,armazens:[{codigo:'dg010.pi',tag:'.pi',origem:true,ativo:true}],escolha_unica:true,reabilita:false,texto:'Armazém .pi do dg010 · Entrada de 1 unidade, no armazém de origem'},
+  novo:{ligado:true,motivo:null,aviso:null,armazens:[{armazem:'.pi',nome:'pi',origem:true,ativo:true,texto:'Armazém pi · Entrada de 1 unidade, no armazém de origem'}],escolha_unica:true,reabilita:false,texto:'Armazém pi · Entrada de 1 unidade, no armazém de origem'},
   salvado:SALVADO_Z2840,finalizado:null},
  m3:{id:'m3',pedido:'261119P0T83BCG',produto:'Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14)',codigo:'b030.18',quantidade:1,valor:null,valor_vazio_aviso:true,outras_pecas:[],
-  novo:{ligado:true,motivo:null,armazens:[{codigo:'b030.18',tag:'.cd',origem:true,ativo:false}],escolha_unica:true,reabilita:true,texto:'Reabilita o b030.18, que foi excluído, e dá entrada de 1 unidade'},
+  novo:{ligado:true,motivo:null,aviso:null,armazens:[{armazem:'',nome:'cd',origem:true,ativo:false,texto:'Reabilita o b030.18, que foi excluído, e dá entrada de 1 unidade'}],escolha_unica:true,reabilita:true,texto:'Reabilita o b030.18, que foi excluído, e dá entrada de 1 unidade'},
   salvado:{acao:'criar',codigo:'z2840',texto:'Cria o z2840 · Produto com a mesma Descrição, Condição Salvado, sem kits. Entrada de 1 unidade',
    faltam:[{campo:'cor',rotulo:'Cor',tipo:'lista',opcoes:[{id:'cor-1',nome:'Cinza Escuro'},{id:'cor-2',nome:'Preto'}]},{campo:'ncm',rotulo:'NCM',tipo:'texto',opcoes:[]}]},finalizado:null},
- m4:{id:'m4',pedido:'261026K38S60YH',produto:'Uranyx salvado',codigo:'dg1017',quantidade:1,valor:null,valor_vazio_aviso:true,outras_pecas:[{codigo:'a001.sp',condicao:'Extraviado',tag:'.sp'},{codigo:'a076',condicao:'Novo',tag:null}],
-  novo:{ligado:false,motivo:'Sem cadastro no Estoque',armazens:[],escolha_unica:true,reabilita:false,texto:null},
+ m4:{id:'m4',pedido:'261026K38S60YH',produto:'Uranyx salvado',codigo:'dg1017',quantidade:1,valor:null,valor_vazio_aviso:true,outras_pecas:[{codigo:'a001',condicao:'Extraviado'},{codigo:'a076',condicao:'Novo'}],
+  novo:{ligado:false,motivo:'Sem cadastro no Estoque',aviso:'Sem cadastro no Estoque: só pode voltar como Salvado.',armazens:[],escolha_unica:true,reabilita:false,texto:null},
   salvado:{acao:'criar',codigo:'z2840',texto:'Cria o z2840 · Descrição e custo do lançamento, Condição Salvado, sem kits. Entrada de 1 unidade',faltam:[{campo:'ncm',rotulo:'NCM',tipo:'texto',opcoes:[]}]},finalizado:null},
  m6:{id:'m6',pedido:'587417757030843409',produto:'Uranyx Note 13 8.256 - Azul',codigo:'dg107',quantidade:1,valor:150,valor_vazio_aviso:false,outras_pecas:OUTRAS_PECAS,
-  novo:{ligado:true,motivo:null,armazens:[{codigo:'dg107.ci',tag:'.ci',origem:true,ativo:true},{codigo:'dg107.pi',tag:'.pi',origem:false,ativo:true},{codigo:'dg107.sp',tag:'.sp',origem:false,ativo:true}],escolha_unica:false,reabilita:false,texto:'Armazém .ci do dg107 · Entrada de 1 unidade, no armazém de origem'},
+  novo:{ligado:true,motivo:null,aviso:null,armazens:[{armazem:'.ci',nome:'ci',origem:true,ativo:true,texto:'Armazém ci · Entrada de 1 unidade, no armazém de origem'},{armazem:'.pi',nome:'pi',origem:false,ativo:true,texto:'Armazém pi · Entrada de 1 unidade, fora do armazém de origem (ci)'},{armazem:'.sp',nome:'sp',origem:false,ativo:true,texto:'Armazém sp · Entrada de 1 unidade, fora do armazém de origem (ci)'}],escolha_unica:false,reabilita:false,texto:'Armazém ci · Entrada de 1 unidade, no armazém de origem'},
   salvado:SALVADO_Z2840,finalizado:null},
  m7:{id:'m7',pedido:'2000015342626300',produto:'Uranyx A17 SALVADO',codigo:'z0399',quantidade:1,valor:90,valor_vazio_aviso:false,outras_pecas:[],
-  novo:{ligado:false,motivo:'Produto já é salvado',armazens:[],escolha_unica:true,reabilita:false,texto:null},
+  novo:{ligado:false,motivo:'Produto já é salvado',aviso:'Produto já é salvado: só pode voltar como Salvado.',armazens:[],escolha_unica:true,reabilita:false,texto:null},
   salvado:{acao:'voltar',codigo:'z0399',texto:'Volta ao z0399, sem número novo · Entrada de 1 unidade',faltam:[]},finalizado:null},
  m8:{id:'m8',pedido:'2000015342626301',produto:'Uranyx F105 salvado',codigo:'z0391',quantidade:2,valor:120,valor_vazio_aviso:false,outras_pecas:[],
-  novo:{ligado:false,motivo:'Produto já é salvado',armazens:[],escolha_unica:true,reabilita:false,texto:null},
+  novo:{ligado:false,motivo:'Produto já é salvado',aviso:'Produto já é salvado: só pode voltar como Salvado.',armazens:[],escolha_unica:true,reabilita:false,texto:null},
   salvado:{acao:'criar_mesmo_codigo',codigo:'z0391',texto:'Cria o cadastro do z0391 com o próprio código · Condição Salvado, sem kits. Entrada de 2 unidades',faltam:[]},finalizado:null},
 };
 // O POST do dublê, como o contrato: confere a condição, o armazém do Novo e os campos do Salvado; grava na linha (vale
@@ -163,18 +167,18 @@ function finalizarDuble(f,id,body){
   return recusa(409,'ja_finalizado',`Este lançamento já foi finalizado em ${item.finalizado.split('-').reverse().join('/')}.`);
  }
  if(!['Novo','Salvado'].includes(body?.condicao))return recusa(422,'condicao_invalida','Escolha a condição: Novo ou Salvado.');
- let codigo,resumo;
+ let codigo,armazem=null,resumo;
  if(body.condicao==='Novo'){
-  if(!previa.novo.ligado)return recusa(422,'novo_indisponivel',`${previa.novo.motivo}: só pode voltar como Salvado.`);
-  const a=previa.novo.armazens.find(x=>x.codigo===body.codigo);
-  if(!a)return recusa(422,'codigo_invalido','Escolha um dos armazéns do produto.');
-  codigo=a.codigo;resumo=`Resolvido em ${FIN_DIA_BR}. ${previa.codigo} voltou Novo ao armazém ${a.tag}`;
+  if(!previa.novo.ligado)return recusa(422,'novo_indisponivel',previa.novo.aviso||`${previa.novo.motivo}: só pode voltar como Salvado.`);
+  const a=typeof body.armazem==='string'?previa.novo.armazens.find(x=>x.armazem===body.armazem):null;
+  if(!a)return recusa(422,'codigo_invalido','Escolha um dos armazéns da janela.');
+  codigo=previa.codigo;armazem=a.nome;resumo=`Resolvido em ${FIN_DIA_BR}. ${previa.codigo} voltou Novo${a.nome?` ao armazém ${a.nome}`:''}`;
  }else{
   const faltam=(previa.salvado.faltam||[]).filter(c=>!String(body.campos?.[c.campo]??'').trim());
   if(faltam.length)return recusa(422,'faltam_campos',`Falta preencher: ${faltam.map(c=>c.rotulo).join(', ')}.`,{faltam});
   codigo=previa.salvado.codigo;resumo=`Resolvido em ${FIN_DIA_BR}. ${codigo} voltou Salvado${previa.salvado.acao==='voltar'?'':' (cadastro criado)'}`;
  }
- item.fin={id,finalizado:FIN_DIA,condicao:body.condicao,codigo,estoque_status:'ok',resumo,situacao:'Resolvido'};
+ item.fin={id,finalizado:FIN_DIA,condicao:body.condicao,codigo,armazem,estoque_status:'ok',resumo,situacao:'Resolvido'};
  Object.assign(item,{finalizado:FIN_DIA,finalizado_resumo:resumo,pode_finalizar:false,estoque_status:'ok'});
  return [200,{...item.fin,mensagem:FIN_MSG}];
 }
@@ -242,7 +246,7 @@ function fake(opts={}){
     if(f.previaResp)return reply(...f.previaResp);
     const item=f.manutencao.find(i=>i.id===id),previa=f.previas[id];
     if(!item||!previa)return reply(404,{detail:{code:'lancamento_nao_encontrado',message:'Lançamento não encontrado: atualize a lista.'}});
-    return reply(200,{...previa,finalizado:item.fin?{em:item.fin.finalizado,condicao:item.fin.condicao,codigo:item.fin.codigo,resumo:item.fin.resumo}:previa.finalizado});
+    return reply(200,{...previa,finalizado:item.fin?{em:item.fin.finalizado,condicao:item.fin.condicao,codigo:item.fin.codigo,armazem:item.fin.armazem,resumo:item.fin.resumo}:previa.finalizado});
    }
    if(method==='POST'){
     const extra=typeof f.finalizarResp==='function'?f.finalizarResp({id,body}):f.finalizarResp;
