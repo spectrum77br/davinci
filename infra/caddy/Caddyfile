@@ -98,8 +98,33 @@ gestaoestoque.com, www.gestaoestoque.com {
 
 	# Root → operator's only page. Saves a round-trip vs letting the
 	# Nuxt middleware redirect on the client.
+	# 10/12/2026: continua /controle-estoque de propósito — o site novo leva o pessoal
+	# do estoque de lá para a tela Pedidos (/erp-pedidos, middleware
+	# operator-domain.global.ts) e o administrador fica onde está; assim a raiz não
+	# depende da ordem entre publicar o site e reiniciar o Caddy.
 	@root path /
 	redir @root /controle-estoque
+
+	# 10/12/2026: a tela Pedidos é a do ERP (iframe /erp?embed=1#orders/store dentro
+	# de /erp-pedidos). Aqui entram SÓ a página /erp e os arquivos dela
+	# (/erp/assets/*), pelo mesmo portão /authorize-tela do bloco principal (M-258):
+	# a página não traz dado nenhum; os pedidos vêm da API do DaVinci (/api/*),
+	# já na cerca da pessoa. O @erp (dados do ERP, /api/erp-local/* e o resto de
+	# /erp/*) NÃO entra no portal. Vem antes de @api. O Host do portal chega ao ERP
+	# como veio (o ERP confere Origin × Host): ele está no ERP_ALLOWED_HOSTS do
+	# serviço erp (docker-compose.prod.yml).
+	@erp_tela path /erp /erp/assets/*
+	handle @erp_tela {
+		route {
+			request_header -X-ERP-Actor
+			request_header -X-ERP-Role
+			forward_auth api:8000 {
+				uri /api/erp-gate/authorize-tela
+				copy_headers X-ERP-Actor X-ERP-Role
+			}
+			reverse_proxy erp:8765
+		}
+	}
 
 	@api path /api /api/*
 	handle @api {

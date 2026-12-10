@@ -44,7 +44,9 @@ services:
         format: raw
     environment:
       # O Caddy repassa o endereço do próprio DaVinci; o ERP só aceita os da lista.
-      ERP_ALLOWED_HOSTS: "erp,${DOMAIN_APP}"
+      # 10/12/2026: o portal do estoque (gestaoestoque.com) abre a página /erp (tela Pedidos)
+      # pelo portão /authorize-tela do Caddy; sem o Host dele aqui o ERP responde 400.
+      ERP_ALLOWED_HOSTS: "erp,${DOMAIN_APP},gestaoestoque.com,www.gestaoestoque.com"
       ERP_TRUST_PROXY: "1"
       # 03/12/2026: o Estoque não fala mais com o Bling (estoque_proprio.py). Entrada, Saída,
       # Transferir, troca de tag e cópia gravam só no ERP. Tirar a linha (aqui e no erp_worker)
