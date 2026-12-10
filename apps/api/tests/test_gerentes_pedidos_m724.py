@@ -20,6 +20,7 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
+from fastapi import HTTPException
 from httpx import AsyncClient
 from sqlalchemy import select
 
@@ -89,6 +90,35 @@ def test_quem_ve_o_gerente_da_pedidos(monkeypatch):
     )
     # E quem consulta a Pedidos não vê o Gerente do Estoque por isso.
     assert not gerentes.ve_o_estoque(_consulta("consulta"))
+
+
+def test_o_pessoal_do_estoque_nao_ve_o_gerente_da_pedidos():
+    """Coordenadora (10/12): o pessoal do estoque — Controle de Estoque "ver" e tag, sem
+    `erp_pedidos` — lê os pedidos (e, com a migração da noite, na tela Pedidos do ERP), mas o
+    Gerente da Pedidos não é dele (decisão do Eduardo; até lá, não). A tela (gerente.js,
+    gerentePedidosDe = o `erp_pedidos` do /me) e o servidor dizem o mesmo."""
+    from app.services import erp_acesso
+
+    estoque = _pessoa("estoque pi", permissions={"controle_estoque": VER})
+    estoque.stock_tags = ["pi"]
+    assert erp_acesso.ve_pedidos_estoque(estoque), "lê os pedidos pelo Controle de Estoque"
+    assert erp_acesso.so_movimentacao(estoque)
+    assert not erp_acesso.ve_pedidos(estoque), "o `erp_pedidos` do /me: falso"
+    for oque in ("tarefas", "resumo"):
+        assert not gerentes.pode_ver(estoque, AREA_PEDIDOS, oque)
+    with pytest.raises(HTTPException) as erro:
+        gerentes.exigir(estoque, AREA_PEDIDOS, "tarefas")
+    assert erro.value.status_code == 403
+    assert erro.value.detail["resource"] == "erp_pedidos"
+    # Nem se um grupo lhe der também o ver de `erp_pedidos`: quem é do Controle fica fora.
+    com_grupo = _pessoa(
+        "estoque pi + grupo", permissions={"controle_estoque": VER, "erp_pedidos": VER}
+    )
+    com_grupo.stock_tags = ["pi"]
+    assert not erp_acesso.ve_pedidos(com_grupo)
+    assert not gerentes.pode_ver(com_grupo, AREA_PEDIDOS, "resumo")
+    # O do Estoque continua dele (M-718: quem abre o Estoque).
+    assert gerentes.pode_ver(estoque, "estoque", "tarefas")
 
 
 @pytest.mark.asyncio

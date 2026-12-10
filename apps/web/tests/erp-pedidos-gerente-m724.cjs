@@ -34,6 +34,13 @@ function modulo(rel) {
 const ADMIN_ERP = { status: 'active', role: 'admin', permissions: {}, erp: true }
 const SO_PEDIDOS = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { erp_pedidos: { view: true } }, erp_pedidos: true }
 const OPERADOR = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { controle_estoque: { view: true } }, erp_movimentacao: true }
+// O pessoal do estoque (coordenadora, 10/12): Controle de Estoque "ver" + tag, sem erp_pedidos, colunas travadas; o
+// /me como a API o monta (erp_pedidos_estoque ligado: lê os pedidos pelo Controle de Estoque; erp_pedidos desligado).
+const ESTOQUE_PI = {
+  status: 'active', role: 'user', stock_tags: ['pi'], permissions: { controle_estoque: { view: true } },
+  erp: false, erp_movimentacao: true, erp_produtos: false, erp_pedidos: false, erp_pedidos_estoque: true,
+  colunas: { pedidos: { ocultas: ['cep', 'chamado', 'produtos_categoria', 'total', 'video_devolucao', 'video_envio'], sem_layout: true } },
+}
 
 async function principal() {
   // ------------------------------------------------ lib/gerentes.ts
@@ -54,6 +61,9 @@ async function principal() {
     [p({ erp_produtos: true }), false],
     [p({ permissions: { controle_estoque: { view: true } } }), false],
     [p({ permissions: { tabela_precos: { view: true }, tabela_precos_tarefas: { view: true } } }), false],
+    // O pessoal do estoque não vê o Gerente da Pedidos, mesmo lendo os pedidos (decisão do Eduardo; até lá, não).
+    [p({ erp_pedidos_estoque: true }), false],
+    [ESTOQUE_PI, false],
   ]
   for (const [pessoa, ve] of casos) {
     const tudo = [G.podeVerTarefas(pessoa, 'pedidos'), G.podeVerResumo(pessoa, 'pedidos'), G.podeVerGerente(pessoa, 'pedidos')]
@@ -61,6 +71,8 @@ async function principal() {
   }
   // Quem só consulta a Pedidos não vê o Gerente do Estoque (e o operador do Estoque não vê o da Pedidos).
   assert.equal(G.podeVerGerente(p({ erp_pedidos: true }), 'estoque'), false)
+  // O pessoal do estoque vê o do Estoque (M-718: quem abre o Estoque), não o da Pedidos.
+  assert.equal(G.podeVerGerente(ESTOQUE_PI, 'estoque'), true)
   // Item 5: as frases.
   assert.equal(G.fraseTarefasVazia('pedidos'), 'Nenhuma tarefa da Pedidos ainda. Use Incluir para criar a primeira.')
   assert.equal(G.fraseResumoVazio('pedidos'), 'Nenhuma linha. O resumo aparece quando as tarefas da Pedidos forem feitas.')

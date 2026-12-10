@@ -74,6 +74,8 @@ function erpPessoaDe(me){
   manutencao:me?.permissions?.erp_pedidos?.view===true,
   // M-718 (10/12/2026): a aba Estoque › Gerente (a regra é a do gerente.js, gerentePodeDe).
   gerente:typeof gerentePodeDe==='function'&&gerentePodeDe(me),
+  // M-724: o Gerente da Pedidos (gerente.js, gerentePedidosDe), separado de `pedidos` (quem abre a tela).
+  gerentePedidos:typeof gerentePedidosDe==='function'&&gerentePedidosDe(me),
   colunas:me?.colunas&&typeof me.colunas==='object'?me.colunas:{}};
 }
 // 09/12/2026 (Marco: "ele não terá essa ideia de Layout: poderá ver o que for permitido para o grupo dele"): as

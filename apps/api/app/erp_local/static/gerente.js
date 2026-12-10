@@ -42,13 +42,21 @@ function gerentePodeDe(me){
  if(!me||typeof me!=='object')return false;
  return me.erp===true||me.erp_movimentacao===true||me.erp_produtos===true;
 }
+// M-724: e o da Pedidos (fora do completo): o Pedidos de consulta, `erp_pedidos` do /me = erp_acesso.ve_pedidos, a
+// mesma conta de services/gerentes.ve_os_pedidos. Regra PRÓPRIA, separada de "abre a tela Pedidos"
+// (erpPessoa.pedidos): o pessoal do Controle de Estoque (erp_pedidos_estoque) pode passar a ler os pedidos nesta
+// tela e nem por isso vê o Gerente (decisão do Eduardo; até lá, não vê — o servidor também diz 403).
+function gerentePedidosDe(me){
+ if(!me||typeof me!=='object')return false;
+ return me.erp_pedidos===true;
+}
 // A aba (ou a subaba) aparece para esta pessoa? Estoque: quem abre o Estoque; Pedidos (M-724): quem vê a tela
 // Pedidos. No completo, só dentro do DaVinci (o ERP local aberto sozinho não tem a página /gerente).
 function gerenteVisivel(area){
  // (a subaba da Pedidos mora no pedidos2.js)
  if(gerenteAreaDe(area)==='pedidos'&&typeof pvNaTela!=='function')return false;
  if(erpNivel==='completo')return erpAtrasDoPortao();
- if(erpNivel==='movimentacao')return gerenteAreaDe(area)==='pedidos'?erpPessoa?.pedidos===true:erpPessoa?.gerente===true;
+ if(erpNivel==='movimentacao')return gerenteAreaDe(area)==='pedidos'?erpPessoa?.gerentePedidos===true:erpPessoa?.gerente===true;
  return false;
 }
 // A do Estoque (listings-tab.js, product-movement.js e as de antes da M-724).
