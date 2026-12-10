@@ -291,7 +291,8 @@ function excelPecas(p){
  return p2StructureOrder(p.sku,productStructureOf(p).components||[]).map(c=>{const q=Number(p2Decimal(c.quantity));return `${Number.isFinite(q)?p2Casas(q,3):excelTexto(c.quantity)} ${c.sku}`;}).join(' + ')||'—';
 }
 // Estoque, Reservado e Disponível de cada tag e do Total, como a aba Envio (M-300: sem o lançamento provisório da tela).
-const excelSaldos=({grupo,p})=>grupo?numeroSaldos(grupo):{tags:{},total:numeroSaldo(p)};
+// 10/12/2026, Marco: o composto sai "—" em toda tag e no Total, como na lista.
+const excelSaldos=({grupo,p})=>(grupo?grupo.kit:hasComposition(p))?{tags:{},total:null}:grupo?numeroSaldos(grupo):{tags:{},total:numeroSaldo(p)};
 const EXCEL_ESQUERDA=new Set(['Descrição','Origem fiscal','DUIMP padrão','Peças','Descrição curta']);
 // M-514 (06/12/2026): sem o bloco "Outros" (Modelo China e Cor China; Peças fecha o arquivo, sob "Estrutura") e o
 // Produto modelo fabricante só com o gravado (vazio, "—"; antes, o modelo da China no lugar). Os dados da China
@@ -722,12 +723,15 @@ const p2Cost=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'�
 // naquela tag, ou serviço, "—" sem clique. O Total soma o produto inteiro — o código fora das tags e o kit
 // misto só aparecem nele — e não abre nada. Os dois com o lançamento recente da tela (stockShownAvailable).
 // 10/12/2026, Marco: o simples sem registro naquele armazém mostra 0 (numeroZeraSemArmazem), sem clique: não há
-// código para abrir; o composto e o serviço seguem "—".
+// código para abrir; o serviço segue "—". O composto é sempre "—", em toda tag e no Total (Marco, 10/12/2026:
+// "os compostos não são dados baixa diretamente" — o estoque é só do produto simples; o número fica nas peças).
+// O "—" do composto continua sendo o botão do quadro dele, que mostra as peças (M-42).
+const p2StockShown=p=>hasComposition(p)?'—':qty(stockShownAvailable(p));
 function p2StockCell(p,saldo='',vazio='—'){
- const stock=!p?vazio:p.kind==='service'?'—':`<button type="button" class="p2-stock" data-stock-side="${esc(p.sku)}" title="Ver o estoque de ${esc(p.sku)}">${qty(stockShownAvailable(p))}</button>`;
+ const stock=!p?vazio:p.kind==='service'?'—':`<button type="button" class="p2-stock" data-stock-side="${esc(p.sku)}" title="Ver o estoque de ${esc(p.sku)}">${p2StockShown(p)}</button>`;
  return `<td class="p2-num p2-stock-cell${saldo}${p&&p.sku===sideStockSku?' is-open':''}">${stock}</td>`;
 }
-const p2StockTotal=grupo=>qty(numeroSaldos(grupo,p=>({disponivel:stockShownAvailable(p)})).total.disponivel);
+const p2StockTotal=grupo=>grupo.kit?'—':qty(numeroSaldos(grupo,p=>({disponivel:stockShownAvailable(p)})).total.disponivel);
 function p2StockCells(linha){
  const {grupo,p}=linha;if(!grupo)return p2StockCell(p);
  const vazio=numeroZeraSemArmazem(grupo)?'0':'—';

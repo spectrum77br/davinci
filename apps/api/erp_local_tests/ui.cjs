@@ -5838,7 +5838,7 @@ test('M-115: Layout right before Excel — one box per column in the table order
  // M-229: Certificado (o tipo), Composição, Dimensões (a Real; aqui nenhuma), DUIMP, Formato e Garantia.
  // M-363: sem a Tag de envio; vazio, em toda coluna: "—".
  assert.deepEqual(rowOf('dg115.ci'),['—','—','—','dg115.ci','USM003','07197-26-18234','Sem categoria','Regular','—','Celular','—','630,00','3 fotos','—','5','Anatel','—','—','—','Sim','Simples','12 meses','—'],'dg115.ci como no pedido');
- assert.deepEqual(rowOf('dg054.sp+a004.sp+a019.sp'),['Avulso, Salvado','—','Azul','dg054.sp+a004.sp+a019.sp','—','—','Celular Kit','—','—','Mala','até 30/11 · piso 5%','717,00','—','—','3','—','Kit 7','—','—','Não','Composto','—','—']);
+ assert.deepEqual(rowOf('dg054.sp+a004.sp+a019.sp'),['Avulso, Salvado','—','Azul','dg054.sp+a004.sp+a019.sp','—','—','Celular Kit','—','—','Mala','até 30/11 · piso 5%','717,00','—','—','—','—','Kit 7','—','—','Não','Composto','—','—']);
  assert.deepEqual(rowOf('a001.sp'),['Novo','—','—','a001.sp','—','—','Mala','Queima (inativa)','—','Mala','01/12 a 05/12 · sem piso','95,50','2 vídeos','2 arquivos','5','Isento','—','—','—','Não','Simples','—','—'],'garantia 0: "—"');
  assert.deepEqual(rowOf('x.serv'),['—','—','—','x.serv','—','—','Sem categoria','—','—','—','—','—','—','—','—','—','—','—','—','Não','—','—','—'],'serviço: Formato "—"');
  assert.deepEqual(rowOf('z2819').slice(15),['—','—','—','—','—','Simples','—','—'],'M-229/M-518: sem resposta do DaVinci, "—" (menos Dimensões, a Real, e Formato)');
@@ -6896,7 +6896,7 @@ test('M-138…M-140: the Excel file ignores the Layout filters (Fotos, Embalagem
  d.querySelector('[data-layout-filter-none=photo]').click();assert.deepEqual(listed(d),[]);
  assert.deepEqual((await e.download()).rows,before,'o arquivo não muda');
  onlyThese(e.dom,d,'stock',['Negativo','Zerado']);
- assert.deepEqual((await e.download()).rows.slice(1).map(r=>r[0]),before.slice(1).filter(r=>!(Number(r[before[0].indexOf('Total Disponível')])>0)).map(r=>r[0]),'M-371: sem os de estoque positivo, como na tela');
+ assert.deepEqual((await e.download()).rows.slice(1).map(r=>r[0]),before.slice(1).filter(r=>!(Number(r[before[0].indexOf('Total Disponível')])>0)&&r[0]!=='dg019.ra+a001.ra').map(r=>r[0]),'M-371: sem os de estoque positivo, como na tela — o composto sai "—" no arquivo (10/12/2026), e o filtro segue a conta das peças dele');
 });
 
 // M-229 (02/12/2026): Certificado, Composição, Dimensões, DUIMP, Formato e Garantia como coluna e filtro do
@@ -11937,8 +11937,8 @@ test('M-363: one row per number — the tags side by side (A–Z) and the Total,
  assert.equal(d.querySelector('.product-list table.p2-list').style.minWidth,`${32+280+110+130+90+130+156+110+6*50+64}px`);
  assert.deepEqual(c.saldos('dg054.sp'),['0','118','0','0','0','152','270']);
  assert.deepEqual(c.saldos('a019.cd'),['2.598','97','0','86','100','97','2.978']);
- assert.deepEqual(c.saldos('dg054.sp+a003.sp+a004.sp'),['—','89','—','—','—','103','192']);
- assert.deepEqual(c.saldos('dg054.ci+a003.sp'),['—','—','—','—','—','—','7'],'o kit misto só aparece no Total');
+ assert.deepEqual(c.saldos('dg054.sp+a003.sp+a004.sp'),['—','—','—','—','—','—','—']);
+ assert.deepEqual(c.saldos('dg054.ci+a003.sp'),['—','—','—','—','—','—','—'],'o composto é sempre "—", também o misto e no Total');
  assert.deepEqual(c.saldos('b025.12'),['84','0','0','0','0','0','84'],'a mala sem tag no código, no .cd');
  assert.deepEqual(c.saldos('z2827.us'),['0','0','0','0','0','0','1'],'fora das tags: 0 em cada uma e o número só no Total');
  const codigo=sku=>cellsOf(c.linha(sku))[5];
@@ -12376,7 +12376,7 @@ test('M-371 item 10: with a tag filtering, the bin, the bulk change, the tag swa
  // O Excel: as linhas da tela, só com o código daquela tag; "Só os itens selecionados", os marcados. M-487: do
  // estoque, só as três colunas da tag que filtra e as do Total.
  const planilha=async()=>{const file=await c.download();assert.deepEqual(file.rows[0].filter(t=>/ (Estoque|Reservado|Disponível)$/.test(t)),['.sp Estoque','.sp Reservado','.sp Disponível','Total Estoque','Total Reservado','Total Disponível']);return excelCampos(file,'Código','Tags','.sp Disponível','Total Disponível');};
- const daTag=[['dg054','.sp',152,270],['a019','.sp',3,'—'],['dg054+a003','.sp',50,50]];
+ const daTag=[['dg054','.sp',152,270],['a019','.sp',3,'—'],['dg054+a003','.sp','—','—']];
  assert.deepEqual(await planilha(),daTag,'os números são do produto inteiro, como na lista');
  c.change(c.openExcel().querySelector('[data-excel-selected]'),true);assert.deepEqual(await planilha(),daTag);
  // Duas tags filtrando: os códigos das duas (nunca o de uma terceira).
@@ -12620,9 +12620,9 @@ test('M-460: the Excel as the screen — only active, one row per number with th
  assert.deepEqual(['dg057+a004','b054.12.24','b001','dg080+a004','dg057+dg081'].map(k=>de(k,'Formato','Custo')[0]),[['Composto',595],['Composto',181],['Composto',180.5],['Composto',777.5],['Composto',595]]);
  assert.deepEqual(de('dg080','Custo'),[['—']],'sem custo: "—", como na lista');
  // (e) a mala sem tag no código conta no .cd, também na escolha da Tag.
- assert.deepEqual(de('b054.12.24','Tags','.cd','.sp','Total'),[['.cd',20,'—',20]]);
+ assert.deepEqual(de('b054.12.24','Tags','.cd','.sp','Total'),[['.cd','—','—','—']]);
  // (f) o kit e o simples com o mesmo número ficam em linhas separadas.
- assert.deepEqual(de('dg070','Formato','Tags','.ci','.sp','Total'),[['Simples','.sp',0,5,5],['Composto','.ci',6,'—',6]]);
+ assert.deepEqual(de('dg070','Formato','Tags','.ci','.sp','Total'),[['Simples','.sp',0,5,5],['Composto','.ci','—','—','—']]);
  // (a) e (b): o inativo fora por padrão e dentro quando marcado; o excluído nunca.
  const codigos=()=>file.rows.slice(1).map(r=>r[0]),padrao=codigos();
  assert.ok(!padrao.includes('dg090')&&!padrao.includes('dg091'));

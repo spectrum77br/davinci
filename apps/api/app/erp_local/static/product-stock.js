@@ -796,7 +796,7 @@ function stockPaintSkus(skus,panel=true){
  const want=new Set(skus),by=new Map((state.products||[]).map(p=>[p.sku,p]));
  for(const b of document.querySelectorAll('.product-list .p2-split-list button.p2-stock[data-stock-side]')){
   const p=want.has(b.dataset.stockSide)?by.get(b.dataset.stockSide):null;if(!p)continue;
-  const text=qty(stockShownAvailable(p));if(b.textContent!==text)b.textContent=text;
+  const text=p2StockShown(p);if(b.textContent!==text)b.textContent=text;
  }
  // M-363: e o Total do número de cada um.
  for(const td of document.querySelectorAll('.product-list .p2-split-list [data-stock-total]')){
