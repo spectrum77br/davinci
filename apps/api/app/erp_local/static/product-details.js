@@ -1674,7 +1674,11 @@ async function p2ChooseCondicao(sku,d,value){
 const ENVIO_SALDOS=['estoque','reservado','disponivel'];
 // O excluído não entra em grupo nenhum; aberto por ele ("Abrir produto"), valem os outros códigos do número.
 const envioGrupo=p=>p2Grupo(p)||numeroTags().length&&produtosPorNumero().grupos.find(g=>g.kit===hasComposition(p)&&g.numero===numeroDoCodigo(p.sku))||null;
-function envioSaldos(grupo){const s=grupo?numeroSaldos(grupo,stockShownSaldo):{};return {...s.tags,'':s.total};}
+// 10/12/2026, Marco: o produto simples sem registro num armazém mostra 0 nele, não "—" (numeroZeraSemArmazem).
+function envioSaldos(grupo){
+ const s=grupo?numeroSaldos(grupo,stockShownSaldo):{},zeros=numeroZeraSemArmazem(grupo)?Object.fromEntries(numeroTags().map(t=>[t,NUMERO_SALDO_ZERO])):{};
+ return {...zeros,...s.tags,'':s.total};
+}
 function productEnvio(product){
  const grupo=envioGrupo(product),saldos=envioSaldos(grupo),prioridade=envioPrioridade(product,grupo);
  const numeros=tag=>ENVIO_SALDOS.map(k=>`<td data-envio-saldo="${k}">${qty(saldos[tag]?.[k])}</td>`).join('');

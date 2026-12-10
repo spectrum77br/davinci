@@ -313,7 +313,7 @@ function excelBlocos(tags){
   ['Dimensões',medidas],
   ['Certificado',[['EAN',16,x=>campo(x,'ean_efetivo')],['Certificado',14,x=>x.c.certificado],['Modelo do certificado',22,x=>x.c.model],['Número do certificado',20,x=>x.c.number||(x.r?'—':'')],['Validade do certificado',12,x=>novo(x,x.r?.certificado_validade)],['Garantia meses',10,x=>!x.r?'':x.r.garantia_origem==='produto'?p2Numero(x.r.garantia_meses)??'—':x.r.tem_linha?p2Numero(x.r.garantia_meses)??0:'—']]],
   ['Venda',[['Centro de custo',16,x=>x.c.cost_center],['Produto categoria',18,x=>x.names.get(x.p.category?.id)||''],['Categoria de venda',18,x=>x.c.sale_category],['Condição',16,x=>x.c.condicao],['Custo',12,x=>excelCusto(x.p)],['Condição de venda',18,x=>x.c.special],['NCM',12,x=>campo(x,'ncm')],['Origem fiscal',40,x=>campo(x,'origem_fiscal_texto')],['DUIMP padrão',30,x=>tem(x,'duimp_padrao')?tx(x.r.duimp_padrao)||tx(x.r.duimp_herdada)||'—':'']]],
-  ['Envio',[['Tag de envio',10,x=>x.p.kind==='kit'||x.p.kind==='service'?'—':numeroTagGravada(x.p.sku)||'—'],['Prioridade',10,x=>{const v=x.c.chaves.prioridade[0];return v===P2_SEM_PRIORIDADE?'':v;}],...tags.flatMap(t=>saldo(t,x=>x.saldos.tags[t])),...saldo('Total',x=>x.saldos.total)]],
+  ['Envio',[['Tag de envio',10,x=>x.p.kind==='kit'||x.p.kind==='service'?'—':numeroTagGravada(x.p.sku)||'—'],['Prioridade',10,x=>{const v=x.c.chaves.prioridade[0];return v===P2_SEM_PRIORIDADE?'':v;}],...tags.flatMap(t=>saldo(t,x=>x.saldos.tags[t]||(numeroZeraSemArmazem(x.l.grupo)?NUMERO_SALDO_ZERO:null))),...saldo('Total',x=>x.saldos.total)]],
   ['Especificações',[['Fotos',8,x=>contagem(x,x.r?.fotos_count)],['Vídeos',8,x=>contagem(x,x.r?.videos_count)],['Embalagem',10,x=>contagem(x,x.r?.embalagens_count)],['Fotos salvado',10,x=>tem(x,'fotos_salvado_count')?p2Count(x.r.fotos_salvado_count)||'—':''],['Fotos medidas',10,x=>!tem(x,'fotos_medidas_count')?'':x.p.kind==='service'?'—':p2Count(x.r.fotos_medidas_count)||'—'],['Vídeos medidas',10,x=>!tem(x,'videos_medidas_url')?'':x.p.kind!=='service'&&tx(x.r.videos_medidas_url)?'Sim':'—'],['Descrição curta',60,x=>x.descricoes?(x.descricoes[x.p.sku]||'—').slice(0,32767):'']]],
   ['Estrutura',[['Peças',30,x=>excelPecas(x.p)]]],
  ];
@@ -721,14 +721,17 @@ const p2Cost=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'�
 // M-363: o número de um código é o botão do quadro de estoque dele (contorno só nesta célula); sem código
 // naquela tag, ou serviço, "—" sem clique. O Total soma o produto inteiro — o código fora das tags e o kit
 // misto só aparecem nele — e não abre nada. Os dois com o lançamento recente da tela (stockShownAvailable).
-function p2StockCell(p,saldo=''){
- const stock=!p||p.kind==='service'?'—':`<button type="button" class="p2-stock" data-stock-side="${esc(p.sku)}" title="Ver o estoque de ${esc(p.sku)}">${qty(stockShownAvailable(p))}</button>`;
+// 10/12/2026, Marco: o simples sem registro naquele armazém mostra 0 (numeroZeraSemArmazem), sem clique: não há
+// código para abrir; o composto e o serviço seguem "—".
+function p2StockCell(p,saldo='',vazio='—'){
+ const stock=!p?vazio:p.kind==='service'?'—':`<button type="button" class="p2-stock" data-stock-side="${esc(p.sku)}" title="Ver o estoque de ${esc(p.sku)}">${qty(stockShownAvailable(p))}</button>`;
  return `<td class="p2-num p2-stock-cell${saldo}${p&&p.sku===sideStockSku?' is-open':''}">${stock}</td>`;
 }
 const p2StockTotal=grupo=>qty(numeroSaldos(grupo,p=>({disponivel:stockShownAvailable(p)})).total.disponivel);
 function p2StockCells(linha){
  const {grupo,p}=linha;if(!grupo)return p2StockCell(p);
- return p2StockCols().slice(0,-1).map(t=>p2StockCell(grupo.tags[t]?.produto,' p2-saldo')).join('')+`<td class="p2-num p2-saldo p2-total" data-stock-total="${esc(p.sku)}">${p2StockTotal(grupo)}</td>`;
+ const vazio=numeroZeraSemArmazem(grupo)?'0':'—';
+ return p2StockCols().slice(0,-1).map(t=>p2StockCell(grupo.tags[t]?.produto,' p2-saldo',vazio)).join('')+`<td class="p2-num p2-saldo p2-total" data-stock-total="${esc(p.sku)}">${p2StockTotal(grupo)}</td>`;
 }
 // Uma célula da lista: texto centralizado como o Código, em uma linha e sem clique (Fotos e Embalagem têm o
 // selo da M-128). M-363: o código principal da linha, com o Código sem a tag; vazio, em toda coluna: "—".

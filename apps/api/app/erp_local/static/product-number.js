@@ -51,6 +51,10 @@ function numeroAgrupar(produtos,tags=numeroTags(),categoriaDe=numeroCategoria){
  }
  return {tags,grupos:[...grupos.values()],porCodigo};
 }
+// 10/12/2026, Marco: "produto simples que não tem ele não pode mostrar traço e sim zero" — o simples sem
+// registro num armazém mostra 0 nele (lista, Excel e aba Envio); o composto e o serviço seguem "—".
+const numeroZeraSemArmazem=grupo=>!!grupo&&!grupo.kit&&grupo.codigos.some(c=>c.produto.kind!=='service');
+const NUMERO_SALDO_ZERO=Object.freeze({estoque:0,reservado:0,disponivel:0});
 let numeroGuardado=null,numeroGuardadoDe=[];
 function produtosPorNumero(){
  const de=[state?.products,state?.categories,catalogLists];

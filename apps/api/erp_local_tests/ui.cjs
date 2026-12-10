@@ -7952,14 +7952,14 @@ test('M-463: z0218 counts in the Tag de envio of its cadastro — stock columns,
  assert.deepEqual(menuLabels(d,'tag'),opcoes,'sem "avulso" e "salvado", mesmo com Salvado na Condição');
  assert.deepEqual([...c.openExcel().querySelectorAll('[data-excel-column=tag] label')].map(l=>l.textContent.trim()),opcoes);
  // O DaVinci de antes (sem tags_produtos): só no Total.
- assert.deepEqual(c.saldos('z0218'),['—','—','—','—','—','2','7']);
+ assert.deepEqual(c.saldos('z0218'),['0','0','0','0','0','2','7']);
  assert.deepEqual([filtro('.dv'),filtro('Sem tag')],[[],['z0218','z2900','zabs-01']]);
- assert.deepEqual(await excel(),[['dg057','.sp','—','—',3,3],['z0218','.sp','—','—',2,7],['z2900','—','—','—','—',1],['zabs-01','.cd',4,'—','—',4]]);
+ assert.deepEqual(await excel(),[['dg057','.sp',0,0,3,3],['z0218','.sp',0,0,2,7],['z2900','—',0,0,0,1],['zabs-01','.cd',4,0,0,4]]);
  // Com o campo, relido ao voltar ao quadro: o z0218 no .dv; o z0218.sp e o dg057.sp seguem o fim do código.
  listas.tags_produtos={z0218:'.dv'};dom.window.dispatchEvent(new dom.window.Event('focus'));await tick(8);
- assert.deepEqual(c.saldos('z0218'),['—','—','5','—','—','2','7']);
+ assert.deepEqual(c.saldos('z0218'),['0','0','5','0','0','2','7']);
  assert.deepEqual([filtro('.dv'),filtro('.sp'),filtro('Sem tag')],[['z0218'],['dg057.sp','z0218.sp'],['z2900','zabs-01']]);
- assert.deepEqual(await excel(),[['dg057','.sp','—','—',3,3],['z0218','.dv .sp','—',5,2,7],['z2900','—','—','—','—',1],['zabs-01','.cd',4,'—','—',4]]);
+ assert.deepEqual(await excel(),[['dg057','.sp',0,0,3,3],['z0218','.dv .sp',0,5,2,7],['z2900','—',0,0,0,1],['zabs-01','.cd',4,0,0,4]]);
  c.only('tag',['.dv']);assert.deepEqual((await excel()).map(r=>r[0]),['z0218']);
 });
 
@@ -9858,7 +9858,7 @@ const SEM_RESPOSTA_M372='Não deu para confirmar. Clique em Fechar de novo.',MUD
 test('M-294/M-366/M-372: Prioridade in the Envio table — the order of the general rule and the specific one of the tag, also opened by the other tag; more than one, "N regras" with everything in the hint',async()=>{
   for(const sku of ['dg054.sp','dg054.ci']){
     const e=await envioPage(sku),d=e.document;
-    assert.deepEqual(e.envio(),['.cd — — — —','.ci 118 0 118 —','.dv — — — —','.pi — — — —','.ra — — — —','.sp 160 8 152 1º','Total 278 8 270 —'],sku);
+    assert.deepEqual(e.envio(),['.cd 0 0 0 —','.ci 118 0 118 —','.dv 0 0 0 —','.pi 0 0 0 —','.ra 0 0 0 —','.sp 160 8 152 1º','Total 278 8 270 —'],sku);
     // O "1º" do Envio e as regras: uma leitura de cada ao abrir o cadastro.
     const lidas=e.s.lists.filter(b=>b.produtos.length<5);assert.deepEqual([lidas,e.s.regrasGets],[[{produtos:[{sku:'dg054.sp'},{sku:'dg054.ci'}]}],[sku]]);
     const box=e.botao('.sp');assert.deepEqual([box.type,box.name,box.textContent,box.querySelector('svg'),box.title],['button','','1º',null,'']);
@@ -10111,31 +10111,34 @@ test('M-366: the Envio table — the examples of the request, one row per tag of
   assert.equal(d.querySelector('.p2-envio-faixa').textContent,'Regras de prioridade');assert.equal(d.querySelector('[data-campo=tag_envio]'),null);
   assert.doesNotMatch(envio.textContent,/Bling/i);
   const casos={
-    'b025.12':['.cd 84 0 84 —','Total 84 0 84 —'],
+    'b025.12':['.cd 84 0 84 —','.ci 0 0 0 —','.dv 0 0 0 —','.pi 0 0 0 —','.ra 0 0 0 —','.sp 0 0 0 —','Total 84 0 84 —'],
     'dg054.sp+a003.sp+a004.sp':['.ci 89 0 89 —','.sp 103 0 103 1º','Total 192 0 192 —'],
-    'z2827.us':['Total 1 0 1 —'],
+    'z2827.us':['.cd 0 0 0 —','.ci 0 0 0 —','.dv 0 0 0 —','.pi 0 0 0 —','.ra 0 0 0 —','.sp 0 0 0 —','Total 1 0 1 —'],
   };
   for(const [sku,linhas] of Object.entries(casos)){await e.abrirProduto(sku);assert.deepEqual(e.envio().filter(l=>!l.endsWith('— — — —')),linhas,sku);assert.equal(e.envio().length,7,sku);}
 });
 
 test('M-366: a new tag of Cadastros, an inactive and a deleted code, an unknown balance, the mixed kit, loose phones and the service',async()=>{
   const inativo={details:{version:1,status:'inactive'}},excluido={details:{version:1,status:'deleted'}};
-  const ver=async(sku,products,extra)=>(await envioPage(sku,{products,...extra})).envio().filter(l=>!l.endsWith('— — — —')||l.startsWith('Total'));
+  const ver=async(sku,products,extra)=>(await envioPage(sku,{products,...extra})).envio().filter(l=>!/ (— — —|0 0 0) —$/.test(l)||l.startsWith('Total'));
   assert.deepEqual(await ver('dg054.ci',[m366P('dg054.ci',118),m366P('dg054.mg',5,1)],{tags:[...m363Tags,'.mg'],guardada:{}}),['.ci 118 0 118 —','.mg 5 1 4 —','Total 123 1 122 —'],'tag nova');
   assert.deepEqual(await ver('dg054.ci',[m366P('dg054.ci',118),m366P('dg054.pi',7,0,inativo),m366P('dg054.ra',50,0,excluido)],{guardada:{}}),['.ci 118 0 118 —','.pi 7 0 7 —','Total 125 0 125 —'],'inativo aparece, excluído não');
   // Saldo desconhecido: "—" na tag e na soma (nunca uma soma pela metade).
   assert.deepEqual((await envioPage('dg054.ci',{products:[m366P('dg054.ci',118),m366P('dg054.sp',null)]})).envio().slice(-2),['.sp — — — 1º','Total — — — —']);
-  // Kit misto, avulso e salvado sem tag, e o serviço: as tags "—"; os números só no Total (o "1º" do kit é o da 1ª peça).
+  // Kit misto, avulso e salvado sem tag, e o serviço: os números só no Total (o "1º" do kit é o da 1ª peça). 10/12/2026, Marco:
+  // o simples sem registro no armazém mostra 0 nele; o composto e o serviço seguem "—".
   const misto=m363Kit('dg054.ci+a003.sp',7);
   assert.deepEqual(await ver('dg054.ci+a003.sp',[...m366Rows(),misto]),['.sp — — — 1º','Total 7 0 7 —']);
   assert.deepEqual(await ver('z2817.mala',[m366P('z2817.mala',3,1)]),['Total 3 1 2 —']);
   assert.deepEqual(await ver('srv.1',[m366P('srv.1',4,0,{kind:'service'})]),['Total — — — —']);
+  const cd=async(sku,products)=>(await envioPage(sku,{products})).envio()[0];
+  assert.deepEqual([await cd('z2817.mala',[m366P('z2817.mala',3,1)]),await cd('dg054.ci+a003.sp',[...m366Rows(),misto]),await cd('srv.1',[m366P('srv.1',4,0,{kind:'service'})])],['.cd 0 0 0 —','.cd — — — —','.cd — — — —']);
 });
 
 test('M-366: opened by a deleted code (Abrir produto), the Envio table shows the other tags of the number, live and with the Prioridade',async()=>{
   const excluido={details:{version:1,status:'deleted'}},kit=m363Kit('dg054.ci+a003.ci',7);
   const e=await envioPage('dg054.sp',{products:[m366P('dg054.ci',118,0,excluido),m366P('dg054.pi',7),m366P('dg054.sp',50,2),{...kit,...excluido}]});
-  const linhas=['.cd — — — —','.ci — — — —','.dv — — — —','.pi 7 0 7 —','.ra — — — —','.sp 50 2 48 1º','Total 57 2 55 —'];assert.deepEqual(e.envio(),linhas);
+  const linhas=['.cd 0 0 0 —','.ci 0 0 0 —','.dv 0 0 0 —','.pi 7 0 7 —','.ra 0 0 0 —','.sp 50 2 48 1º','Total 57 2 55 —'];assert.deepEqual(e.envio(),linhas);
   e.w.eval("openProductBySku('dg054.ci')");await tick(16);
   assert.equal(e.document.getElementById('product-edit-form').dataset.sku,'dg054.ci');assert.deepEqual(e.envio(),linhas,'o mesmo, sem a tag do excluído');
   await e.abrir('.pi');assert.deepEqual(e.tabela('geral').filter(l=>/\d/.test(l)),['.pi 7 —','.sp 48 1º']);await e.regra('fechar');
@@ -10544,7 +10547,7 @@ test('M-294/M-366/M-372: .ci as 1º in the rules of dg054 swaps the .sp for the 
  const e=await prioridadeLista({tags:['.ci','.pi','.sp']}),d=e.document;
  e.column('prioridade',true);assert.equal(e.text('dg054.ci','prioridade'),'.sp');
  d.querySelector('[data-edit-product="dg054.ci"]').click();await tick(12);
- assert.deepEqual(envioM366(d).map(l=>l.join(' ')),['.ci 117 0 117 —','.pi — — — —','.sp 155 0 155 1º','Total 272 0 272 —']);
+ assert.deepEqual(envioM366(d).map(l=>l.join(' ')),['.ci 117 0 117 —','.pi 0 0 0 —','.sp 155 0 155 1º','Total 272 0 272 —']);
  d.querySelector('[data-envio-tag=".ci"] [data-regras-abrir]').click();await tick(8);
  // .ci 1º, .sp 2º e uma específica: a lista e o Excel continuam só com o 1º.
  for(const chave of ['menu:ordem:.ci','ordem:1:.ci','menu:ordem:.sp','ordem:2:.sp','incluir','fechar']){[...d.querySelectorAll('[data-regra]')].find(n=>n.dataset.regra===chave).click();await tick(8);}
@@ -11932,12 +11935,12 @@ test('M-363: one row per number — the tags side by side (A–Z) and the Total,
  assert.ok([...andar1.children].filter(th=>th!==estoque).every(th=>th.rowSpan===2),'os outros títulos ocupam os dois andares');
  assert.deepEqual([...d.querySelectorAll('.product-list col')].slice(-7).map(x=>x.className),[...Array(6).fill('p2-col-tag'),'p2-col-total']);
  assert.equal(d.querySelector('.product-list table.p2-list').style.minWidth,`${32+280+110+130+90+130+156+110+6*50+64}px`);
- assert.deepEqual(c.saldos('dg054.sp'),['—','118','—','—','—','152','270']);
- assert.deepEqual(c.saldos('a019.cd'),['2.598','97','—','86','100','97','2.978']);
+ assert.deepEqual(c.saldos('dg054.sp'),['0','118','0','0','0','152','270']);
+ assert.deepEqual(c.saldos('a019.cd'),['2.598','97','0','86','100','97','2.978']);
  assert.deepEqual(c.saldos('dg054.sp+a003.sp+a004.sp'),['—','89','—','—','—','103','192']);
  assert.deepEqual(c.saldos('dg054.ci+a003.sp'),['—','—','—','—','—','—','7'],'o kit misto só aparece no Total');
- assert.deepEqual(c.saldos('b025.12'),['84','—','—','—','—','—','84'],'a mala sem tag no código, no .cd');
- assert.deepEqual(c.saldos('z2827.us'),['—','—','—','—','—','—','1'],'fora das tags: só o Total');
+ assert.deepEqual(c.saldos('b025.12'),['84','0','0','0','0','0','84'],'a mala sem tag no código, no .cd');
+ assert.deepEqual(c.saldos('z2827.us'),['0','0','0','0','0','0','1'],'fora das tags: 0 em cada uma e o número só no Total');
  const codigo=sku=>cellsOf(c.linha(sku))[5];
  assert.deepEqual(['dg054.sp','dg054.sp+a003.sp+a004.sp','b025.12','z2827.us','zABS-01.sp'].map(codigo),['dg054','dg054+a003+a004','b025.12','z2827.us','zABS-01']);
  // Busca: 1 linha para os dois códigos; "1 produto".
@@ -11976,7 +11979,7 @@ test('M-363: a filter that leaves one code — the numbers stay whole, and the b
  const c=await m363Page(),{dom,document:d}=c;dom.window.confirm=t=>{c.confirmado=t;return true;};
  onlyThese(dom,d,'tag',['.sp']);d.body.click();
  assert.deepEqual(listed(d),['dg054.sp','a019.sp','dg054.sp+a003.sp+a004.sp','dg054.ci+a003.sp','zABS-01.sp']);
- assert.deepEqual(c.saldos('dg054.sp'),['—','118','—','—','—','152','270'],'os números são do produto inteiro');
+ assert.deepEqual(c.saldos('dg054.sp'),['0','118','0','0','0','152','270'],'os números são do produto inteiro');
  c.pick('dg054.sp');assert.equal(c.marcados(),'dg054.sp');assert.ok(d.querySelector('[data-product-select="dg054.sp"]').checked);
  // Lixeira: diz quantos e quais, e manda só ele.
  assert.deepEqual(await c.lixeira(),{texto:'2 códigos serão excluídos: dg054.sp, dg054.sp+a003.sp+a004.sp.',itens:[{sku:'dg054.sp',version:3},{sku:'dg054.sp+a003.sp+a004.sp',version:3}]},'M-619: o kit que tem o dg054.sp como peça vai junto, pelo Sim do passo Kits' );
@@ -12050,13 +12053,13 @@ test('M-363: swapping the tag with two codes of the same number marked — that 
 test('M-363: live — the balance that changed and the recent launch move the tag AND the Total; the other cells stay',async()=>{
  const c=await m300Page({routes:{'/api/produto-cadastros/listas':{body:{categorias:['Mala'],tags_envio:m363Tags}},'/api/estoque/saidas':m300Ok('S1')}}),d=c.document;
  const linha=()=>[...d.querySelector('[data-stock-side="a900.cd"]').closest('tr').querySelectorAll('.p2-saldo')].map(td=>td.textContent);
- assert.deepEqual(linha(),['30','—','—','—','—','5','35']);
+ assert.deepEqual(linha(),['30','0','0','0','0','5','35']);
  const tr=d.querySelector('[data-stock-side="a900.cd"]').closest('tr');
  c.w.launch('a900.sp',-2);await c.tickAt(10000);
- assert.deepEqual(linha(),['30','—','—','—','—','3','33']);
+ assert.deepEqual(linha(),['30','0','0','0','0','3','33']);
  assert.equal(d.querySelector('[data-stock-side="a900.cd"]').closest('tr'),tr,'a lista não é redesenhada');
  await c.open('a900.cd');await c.send('saida',10,'avaria');
- assert.equal(c.notice(),'Saída lançada.');assert.deepEqual(linha(),['20','—','—','—','—','3','23'],'o lançamento recente');
+ assert.equal(c.notice(),'Saída lançada.');assert.deepEqual(linha(),['20','0','0','0','0','3','23'],'o lançamento recente');
  assert.equal(c.cell('a900.sp'),'3');assert.equal(d.querySelector('[data-stock-total]').querySelector('button'),null);
 });
 
@@ -12182,8 +12185,8 @@ test('M-363: the main code is the first active one (the Descrição opens it), t
  assert.ok(c.linha('dg054.sp'));assert.match(cellsOf(c.linha('dg054.sp'))[1],/Atual/);assert.equal(c.linha('dg054.ci'),undefined);
  assert.equal(c.linha('dg054.sp').querySelector('[data-edit-product]').dataset.editProduct,'dg054.sp');
  // A regra da função única: um saldo que ninguém sabe deixa a soma "—"; o serviço fica fora dela.
- assert.deepEqual(c.saldos('dg055.ci'),['—','—','—','—','—','4','—']);
- assert.deepEqual(c.saldos('dg056.sp'),['—','—','—','—','—','—','—'],'não vira 0');
+ assert.deepEqual(c.saldos('dg055.ci'),['0','—','0','0','0','4','—']);
+ assert.deepEqual(c.saldos('dg056.sp'),['0','0','0','0','0','—','—'],'o desconhecido não vira 0');
  // O quadro do código sem saldo conhecido abre, como hoje (o botão é dele).
  assert.equal(c.linha('dg055.ci').querySelector('[data-stock-side="dg055.ci"]').textContent,'—');
 });
@@ -12254,10 +12257,10 @@ test('M-371 itens 3 e 4: the box shows or hides the column of the tag (title and
  const colunas=guardado('erp.produtos2.colunas');
  c.change(caixa('.dv'),false);c.change(caixa('.ra'),false);
  assert.deepEqual(m371Cabeca(d),['.cd','.ci','.pi','.sp','Total']);assert.equal(d.querySelector('[data-column=stock]').colSpan,5);assert.equal(largura(),cheia-100);
- assert.equal(d.querySelectorAll('.product-list col.p2-col-tag').length,4);assert.deepEqual(c.saldos('dg114.sp'),['—','10','—','0','10']);
+ assert.equal(d.querySelectorAll('.product-list col.p2-col-tag').length,4);assert.deepEqual(c.saldos('dg114.sp'),['0','10','0','0','10']);
  assert.deepEqual(JSON.parse(guardado('erp.produtos2.tags_escondidas')),['.dv','.ra']);assert.equal(guardado('erp.produtos2.colunas'),colunas,'a chave das colunas fica como está');
  // O .sp escondido continua no Total.
- c.change(caixa('.sp'),false);assert.deepEqual(c.saldos('dg054.sp'),['—','118','—','270']);c.change(caixa('.sp'),true);
+ c.change(caixa('.sp'),false);assert.deepEqual(c.saldos('dg054.sp'),['0','118','0','270']);c.change(caixa('.sp'),true);
  // Estoque desmarcado esconde tudo sem perder a escolha.
  c.change(d.querySelector('[data-layout-column=stock]'),false);assert.equal(d.querySelector('.product-list .p2-saldo'),null);assert.deepEqual([caixa('.dv').checked,caixa('.sp').checked],[false,true]);
  c.change(d.querySelector('[data-layout-column=stock]'),true);assert.deepEqual(m371Cabeca(d),['.cd','.ci','.pi','.sp','Total']);
@@ -12362,7 +12365,7 @@ test('M-371 item 10: with a tag filtering, the bin, the bulk change, the tag swa
  const c=await excelPage(await m363Page({products:m371Rows()})),{dom,document:d}=c;dom.window.confirm=t=>{c.confirmado=t;return true;};
  const corpos=()=>['/api/erp-local/catalog/bulk-category','/api/erp-local/catalog/bulk-price','/api/produtos/trocar-tag/previa','/api/produtos/trocar-tag'].map(p=>c.called(p).map(x=>x.body.skus));
  onlyThese(dom,d,'stock',['.sp: Positivo']);d.body.click();
- assert.deepEqual(listed(d),['dg054.sp','a019.sp','dg054.sp+a003.sp']);assert.deepEqual(c.saldos('dg054.sp'),['—','118','—','—','—','152','270'],'os números são do produto inteiro');
+ assert.deepEqual(listed(d),['dg054.sp','a019.sp','dg054.sp+a003.sp']);assert.deepEqual(c.saldos('dg054.sp'),['0','118','0','0','0','152','270'],'os números são do produto inteiro');
  c.pick('dg054.sp');assert.equal(c.marcados(),'dg054.sp','a caixinha da linha leva só o .sp');assert.deepEqual((await c.lixeira()).itens,[{sku:'dg054.sp',version:3},{sku:'dg054.sp+a003.sp',version:3}],'e o kit dele, pelo Sim do passo Kits (M-619)');
  c.pick('dg054.sp');c.pick('a019.sp');
  assert.deepEqual(await c.massa(['category','price','tag'],{'price.amount':'10','tag.value':'.cd'}),{codigos:'a019.sp, dg054.sp',aplicar:'Aplicar aos 2 itens'});
@@ -12612,14 +12615,14 @@ test('M-460: the Excel as the screen — only active, one row per number with th
  const titulos=excelTitulosM460(...m460Tags),linhas=codigo=>file.m460.filter(r=>r[0]===codigo),de=(codigo,...colunas)=>linhas(codigo).map(r=>colunas.map(t=>r[titulos.indexOf(t)]??null));
  assert.deepEqual(file.rows[0],excelTitulos(...m460Tags));assert.deepEqual(file.m460[0],titulos);
  // (c) o a004 em uma linha, com as 5 tags e o Total.
- assert.deepEqual(linhas('a004').map(r=>r.slice(0,17)),[['a004','Produto a004.sp','—','—','Celular','Simples','.cd .ci .pi .ra .sp','—','Ativo',65,1900,89,'—',108,226,114,2437]]);
+ assert.deepEqual(linhas('a004').map(r=>r.slice(0,17)),[['a004','Produto a004.sp','—','—','Celular','Simples','.cd .ci .pi .ra .sp','—','Ativo',65,1900,89,0,108,226,114,2437]]);
  // (d) o composto é a soma das peças, com a quantidade; peça sem custo (vazio ou zero): o do cadastro do kit.
  assert.deepEqual(['dg057+a004','b054.12.24','b001','dg080+a004','dg057+dg081'].map(k=>de(k,'Formato','Custo')[0]),[['Composto',595],['Composto',181],['Composto',180.5],['Composto',777.5],['Composto',595]]);
  assert.deepEqual(de('dg080','Custo'),[['—']],'sem custo: "—", como na lista');
  // (e) a mala sem tag no código conta no .cd, também na escolha da Tag.
  assert.deepEqual(de('b054.12.24','Tags','.cd','.sp','Total'),[['.cd',20,'—',20]]);
  // (f) o kit e o simples com o mesmo número ficam em linhas separadas.
- assert.deepEqual(de('dg070','Formato','Tags','.ci','.sp','Total'),[['Simples','.sp','—',5,5],['Composto','.ci',6,'—',6]]);
+ assert.deepEqual(de('dg070','Formato','Tags','.ci','.sp','Total'),[['Simples','.sp',0,5,5],['Composto','.ci',6,'—',6]]);
  // (a) e (b): o inativo fora por padrão e dentro quando marcado; o excluído nunca.
  const codigos=()=>file.rows.slice(1).map(r=>r[0]),padrao=codigos();
  assert.ok(!padrao.includes('dg090')&&!padrao.includes('dg091'));
@@ -12751,7 +12754,7 @@ test('M-487: a004 and dg115+a004 with the numbers of the request — per-code fi
  assert.deepEqual(m487Campos(a004,'Comprimento real cm','Comprimento anúncio cm','Largura real cm','Largura anúncio cm','Altura real cm','Altura anúncio cm','Peso real kg','Peso anúncio kg'),[20,22,15,17.5,8,10,0.5,'—'],'"20.000" vira 20; zero = "—"');
  assert.deepEqual(m487Campos(a004,'EAN','Certificado','Modelo do certificado','Número do certificado','Validade do certificado','Garantia meses'),['7908855913724','Anatel','W69','06763-25-18234','06/11/2027',3]);
  assert.deepEqual(m487Campos(a004,'Centro de custo','Produto categoria','Categoria de venda','Condição','Custo','Condição de venda','NCM','DUIMP padrão'),['Celular','Acessórios','robusto','Novo',65,'—','85176277','26BR0000001-0'],'centro herdado; DUIMP em branco = o cinza da ficha');
- assert.deepEqual(m487Campos(a004,'Tag de envio','Prioridade','.cd Estoque','.ci Estoque','.ci Reservado','.ci Disponível','.sp Disponível','Total Estoque','Total Reservado','Total Disponível'),['—','—','—',90,1,89,114,204,1,203]);
+ assert.deepEqual(m487Campos(a004,'Tag de envio','Prioridade','.cd Estoque','.ci Estoque','.ci Reservado','.ci Disponível','.sp Disponível','Total Estoque','Total Reservado','Total Disponível'),['—','—',0,90,1,89,114,204,1,203]);
  assert.deepEqual(m487Campos(a004,'Fotos','Vídeos','Embalagem','Fotos salvado','Fotos medidas','Vídeos medidas','Descrição curta','Peças'),[4,0,2,'—',3,'Sim','Película de vidro 9H\nCorte preciso','—']);
  // EAN e NCM vão como texto (não viram 7,9E+12).
  const sheet=file.files['xl/worksheets/sheet1.xml'],linha=file.rows.findIndex(r=>r[0]==='a004')+2;
@@ -12782,7 +12785,7 @@ test('M-487: "—" and 0 — no Tabela de Preços line gives "—" in Fotos, Ví
  assert.deepEqual(m487Campos(z,'Comprimento real cm','Comprimento anúncio cm'),['—','—']);
  // Tag de envio: a gravada no código sem tag (z0218 → .dv); kit e código com tag, "—".
  assert.deepEqual([z,b001,dg115].map(l=>l['Tag de envio']),['.dv','—','—']);
- assert.deepEqual(m487Campos(z,'.dv Estoque','.dv Reservado','.dv Disponível','.sp Estoque','Total Disponível'),[5,0,5,'—',5],'tag sem código no número = "—"');
+ assert.deepEqual(m487Campos(z,'.dv Estoque','.dv Reservado','.dv Disponível','.sp Estoque','Total Disponível'),[5,0,5,0,5],'tag sem código no número = 0 no simples');
  // Os campos novos vazios: "—". M-514: o Produto modelo fabricante vazio é "—", mesmo com o modelo da Importação (FN-1).
  assert.deepEqual(m487Campos(z,'EAN','NCM','DUIMP padrão','Produto modelo fabricante','Vídeos medidas','Descrição curta','Peças','Fotos salvado','Fotos medidas'),['—','—','—','—','—','—','—','—','—']);
  // Sem resposta do DaVinci: as colunas dele com "—" (M-494; antes, vazias); as do ERP continuam.
@@ -12797,7 +12800,7 @@ test('M-487: a new tag in Cadastros › Tag de envio becomes three columns (Esto
  assert.deepEqual(estoque(file),['.cd','.ci','.dg','.dv','.pi','.ra','.sp','Total'].flatMap(t=>[`${t} Estoque`,`${t} Reservado`,`${t} Disponível`]));
  assert.deepEqual(file.rows[0],excelTitulos('.cd','.ci','.dg','.dv','.pi','.ra','.sp'));
  assert.deepEqual(m487Campos(c.linhaDe(file,'a004'),'.dg Estoque','.dg Reservado','.dg Disponível','Total Disponível'),[7,0,7,210]);
- assert.deepEqual(m487Campos(c.linhaDe(file,'dg115'),'.dg Estoque','.dg Reservado','.dg Disponível'),['—','—','—']);
+ assert.deepEqual(m487Campos(c.linhaDe(file,'dg115'),'.dg Estoque','.dg Reservado','.dg Disponível'),[0,0,0]);
  // Com o .dg filtrando no Estoque: só as três dele (e as do Total); a linha leva só o código da tag.
  c.only('stock',['.dg: Positivo']);file=await c.download();
  assert.deepEqual(estoque(file),['.dg Estoque','.dg Reservado','.dg Disponível','Total Estoque','Total Reservado','Total Disponível']);
