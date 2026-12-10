@@ -251,10 +251,11 @@ async function principal() {
     assert.deepEqual(r.enviados, [[{ tipo: 'erp-abrir-gerente', aba: 'resumo' }, 'https://app.exemplo.test']])
     assert.equal(r.m.gerenteInicial.value, '', 'o endereço do quadro não muda (não recarrega)')
     assert.equal(r.navegacoes.length, 1)
-    // Valor estranho, ou fora do Estoque: nada.
+    // Valor estranho, ou fora das telas do ERP: nada. (M-724: a Pedidos tem o dela,
+    // tests/erp-pedidos-gerente-m724.cjs.)
     rota.query = { gerente: '<b>x</b>' }
     await Vue.nextTick()
-    rota.path = '/erp-pedidos'
+    rota.path = '/vendas'
     rota.query = { gerente: 'resumo' }
     await Vue.nextTick()
     assert.equal(r.enviados.length, 1)

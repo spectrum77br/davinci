@@ -20,10 +20,20 @@
 // O sino do Resumo do Estoque (/erp-produtos?gerente=resumo, apps/api/app/services/gerentes.py) chega pela
 // moldura do DaVinci (components/ErpTelas.vue): a mensagem {tipo:'erp-abrir-gerente', aba} com o quadro já
 // carregado, ou o ?gerente=resumo no endereço do ERP na primeira carga.
+//
+// M-724 (10/12/2026, Prévia 136): e Pedidos › Gerente, a subaba depois de "Manutenção | Pedidos" (pedidos2.js),
+// com a lista PRÓPRIA da Pedidos (/gerente?area=pedidos). Quem vê: quem vê a tela Pedidos — o ERP inteiro (o
+// administrador liberado, dentro do DaVinci) ou, no nível restrito, o Pedidos de consulta (erpPessoa.pedidos, a
+// permissão erp_pedidos). Um quadro por área, na mesma moldura (só o da tela aparece). O sino da Pedidos
+// (/erp-pedidos?gerente=resumo) manda {tipo:'erp-abrir-gerente', aba, area:'pedidos'} ou o ?gerente=resumo no
+// endereço do quadro da Pedidos (#orders/store).
 const GERENTE_VIEW='gerente',GERENTE_AREA='estoque';
-// A sub-aba com que o quadro abre (o sino pede o Resumo).
-let gerenteAba='tarefas';
-let gerenteMoldura=null,gerenteQuadro=null;
+const GERENTE_TITULOS={estoque:'Gerente do Estoque',pedidos:'Gerente da Pedidos'};
+const gerenteAreaDe=a=>a==='pedidos'?'pedidos':GERENTE_AREA;
+// A sub-aba com que o quadro de cada área abre (o sino pede o Resumo).
+const gerenteAbas={estoque:'tarefas',pedidos:'tarefas'};
+let gerenteMoldura=null;
+const gerenteQuadros={};
 
 // A regra (decisão do Eduardo, 10/12/2026: "quem já vê a tela"), sobre a resposta do /api/auth/me: quem abre
 // o Estoque — o ERP inteiro, a Movimentação ou a Produtos. O espelho de lib/gerentes.ts (veOEstoque) e de
@@ -32,76 +42,108 @@ function gerentePodeDe(me){
  if(!me||typeof me!=='object')return false;
  return me.erp===true||me.erp_movimentacao===true||me.erp_produtos===true;
 }
-// A aba aparece para esta pessoa?
-function gerenteAbaVisivel(){
+// A aba (ou a subaba) aparece para esta pessoa? Estoque: quem abre o Estoque; Pedidos (M-724): quem vê a tela
+// Pedidos. No completo, só dentro do DaVinci (o ERP local aberto sozinho não tem a página /gerente).
+function gerenteVisivel(area){
+ // (a subaba da Pedidos mora no pedidos2.js)
+ if(gerenteAreaDe(area)==='pedidos'&&typeof pvNaTela!=='function')return false;
  if(erpNivel==='completo')return erpAtrasDoPortao();
- if(erpNivel==='movimentacao')return erpPessoa?.gerente===true;
+ if(erpNivel==='movimentacao')return gerenteAreaDe(area)==='pedidos'?erpPessoa?.pedidos===true:erpPessoa?.gerente===true;
  return false;
 }
+// A do Estoque (listings-tab.js, product-movement.js e as de antes da M-724).
+function gerenteAbaVisivel(){return gerenteVisivel(GERENTE_AREA);}
 
-// O endereço do quadro.
-const gerenteSrc=()=>`/gerente?area=${GERENTE_AREA}&aba=${gerenteAba}`;
-// O lugar do quadro no #content (products() e movSoRender). Sem a permissão (só pelo sino), o aviso.
-function gerentePage(){
- if(!gerenteAbaVisivel())return '<p class="lst-erro" role="alert" data-gerente-sem-acesso>Sem acesso ao Gerente.</p>';
- return '<div data-gerente-lugar hidden></div>';
+// O endereço do quadro da área.
+const gerenteSrc=(area=GERENTE_AREA)=>`/gerente?area=${gerenteAreaDe(area)}&aba=${gerenteAbas[gerenteAreaDe(area)]}`;
+// O lugar do quadro no #content (products(), movSoRender e, M-724, storeSalesPage). Sem a permissão (só pelo
+// sino ou por um passo antigo do Voltar), o aviso.
+function gerentePage(area=GERENTE_AREA){
+ if(!gerenteVisivel(area))return '<p class="lst-erro" role="alert" data-gerente-sem-acesso>Sem acesso ao Gerente.</p>';
+ return `<div data-gerente-lugar="${gerenteAreaDe(area)}" hidden></div>`;
 }
-const gerenteNaTela=()=>typeof page!=='undefined'&&page==='products'&&!editingProduct&&productsView===GERENTE_VIEW&&gerenteAbaVisivel()&&!!document.querySelector('[data-gerente-lugar]');
-// Depois de cada desenho: mostra o quadro (criado na primeira vez) com a aba na tela; senão, só esconde.
+// A área do Gerente que está na tela agora (ou null).
+function gerenteAreaNaTela(){
+ if(typeof page==='undefined'||!document.querySelector('[data-gerente-lugar]'))return null;
+ if(page==='products'&&!editingProduct&&productsView===GERENTE_VIEW&&gerenteVisivel('estoque'))return 'estoque';
+ if(page==='orders'&&typeof pvNaTela==='function'&&pvNaTela()&&pvSubaba==='gerente'&&gerenteVisivel('pedidos'))return 'pedidos';
+ return null;
+}
+const gerenteNaTela=()=>gerenteAreaNaTela()!==null;
+const gerenteQuadroNaTela=()=>Object.values(gerenteQuadros).find(q=>!q.hidden)||null;
+// Depois de cada desenho: mostra o quadro da área (criado na primeira vez) com a aba na tela; senão, só esconde.
 function gerenteAfterRender(){
- if(!gerenteNaTela()){if(gerenteMoldura)gerenteMoldura.hidden=true;return;}
+ const area=gerenteAreaNaTela();
+ // M-724: o #content sem a sobra de baixo com o Gerente da Pedidos na tela (bling-layout.css).
+ document.body.dataset.gerente=area||'';
+ if(!area){if(gerenteMoldura)gerenteMoldura.hidden=true;return;}
  if(!gerenteMoldura){
   gerenteMoldura=document.createElement('div');gerenteMoldura.id='gerente-moldura';
-  gerenteQuadro=document.createElement('iframe');
-  gerenteQuadro.title='Gerente do Estoque';gerenteQuadro.dataset.gerenteQuadro='';
-  gerenteQuadro.src=gerenteSrc();
-  gerenteMoldura.append(gerenteQuadro);
   content.after(gerenteMoldura);
  }
- // Os mesmos recuos do #content (mudam com a largura da janela e dentro ou fora do DaVinci).
+ if(!gerenteQuadros[area]){
+  const quadro=document.createElement('iframe');
+  quadro.title=GERENTE_TITULOS[area];quadro.dataset.gerenteQuadro=area;
+  quadro.src=gerenteSrc(area);
+  gerenteMoldura.append(quadro);gerenteQuadros[area]=quadro;
+ }
+ // Só o quadro da área na tela; o da outra só some (sem recarregar).
+ for(const [a,quadro] of Object.entries(gerenteQuadros))quadro.hidden=a!==area;
+ // Os mesmos recuos do #content (mudam com a largura da janela e dentro ou fora do DaVinci). Na Pedidos, o
+ // painel lateral de um pedido (que dá 494px à direita do #content) fecha ANTES de ler: o Voltar do navegador
+ // volta ao Gerente com o painel ainda aberto e o pvAfterRender só o fecharia depois desta leitura.
+ if(area==='pedidos'&&typeof pvPainelFechar==='function')pvPainelFechar();
  const cs=getComputedStyle(content);gerenteMoldura.style.paddingLeft=cs.paddingLeft;gerenteMoldura.style.paddingRight=cs.paddingRight;
  gerenteMoldura.hidden=false;
  gerenteAltura();
 }
 // O quadro ocupa a altura que sobra da janela (a lista rola por dentro).
 function gerenteAltura(){
- if(!gerenteQuadro||gerenteMoldura?.hidden)return;
- const topo=gerenteQuadro.getBoundingClientRect().top+(window.scrollY||0);
- gerenteQuadro.style.height=`${Math.max(420,Math.floor(window.innerHeight-topo-16))}px`;
+ const quadro=gerenteQuadroNaTela();
+ if(!quadro||gerenteMoldura?.hidden)return;
+ const topo=quadro.getBoundingClientRect().top+(window.scrollY||0);
+ quadro.style.height=`${Math.max(420,Math.floor(window.innerHeight-topo-16))}px`;
 }
 window.addEventListener('resize',()=>gerenteAltura());
 
-// Abre Estoque › Gerente na sub-aba pedida (o sino). Com o nível ainda lendo, espera por ele.
-async function gerenteAbrir(aba){
- aba=aba==='resumo'?'resumo':'tarefas';
- if(erpNivel===null){erpNivelDecidido.then(n=>{if(n!=='nenhum')gerenteAbrir(aba);});return;}
- if(!gerenteAbaVisivel())return;
+// Abre o Gerente da área (Estoque › Gerente ou, M-724, Pedidos › Gerente) na sub-aba pedida (o sino). Com o
+// nível ainda lendo, espera por ele.
+async function gerenteAbrir(aba,area=GERENTE_AREA){
+ aba=aba==='resumo'?'resumo':'tarefas';area=gerenteAreaDe(area);
+ if(erpNivel===null){erpNivelDecidido.then(n=>{if(n!=='nenhum')gerenteAbrir(aba,area);});return;}
+ if(!gerenteVisivel(area))return;
  // Um cadastro de produto aberto com alteração: a mesma pergunta do "abrir produto" (product-details.js,
  // openProductBySku). "Continuar editando" fica no cadastro.
- if(typeof editingProduct!=='undefined'&&editingProduct&&typeof productUnsaved==='function'){
+ if(area===GERENTE_AREA&&typeof editingProduct!=='undefined'&&editingProduct&&typeof productUnsaved==='function'){
   while(productSaving)await new Promise(r=>setTimeout(r,100));
   const fails=productAutoFails;productBlur();if(productUnsaved()&&!await productMayLeave(false,fails))return;
  }
- gerenteAba=aba;
+ gerenteAbas[area]=aba;
  // O quadro já aberto recarrega na sub-aba pedida (a pessoa pode ter trocado lá dentro).
- if(gerenteQuadro)gerenteQuadro.src=gerenteSrc();
- page='products';productsView=GERENTE_VIEW;editingProduct=null;
+ if(gerenteQuadros[area])gerenteQuadros[area].src=gerenteSrc(area);
+ if(area===GERENTE_AREA){page='products';productsView=GERENTE_VIEW;editingProduct=null;}
+ else{
+  // M-724: a tela Pedidos na subaba Gerente (pedidos2.js), sem o painel do pedido nem menu aberto.
+  page='orders';salesView='store';storeSaleDetail=null;pvSubaba='gerente';pvMenu='';
+  if(typeof pvPainelFechar==='function')pvPainelFechar();
+ }
  // O ?gerente= sai do endereço (um F5 não abre de novo), sem perder o passo do Voltar do ERP (history.state).
  // Pela mensagem (sem ?gerente=), o endereço fica como está.
  try{
   const q=new URLSearchParams(location.search);
-  if(q.has('gerente')){q.delete('gerente');const qs=q.toString();history.replaceState(history.state,'',`${location.pathname}${qs?'?'+qs:''}#products`);}
+  if(q.has('gerente')){q.delete('gerente');const qs=q.toString();history.replaceState(history.state,'',`${location.pathname}${qs?'?'+qs:''}${area===GERENTE_AREA?'#products':'#orders/store'}`);}
  }catch(_){}
  // No completo, com o estado do ERP ainda lendo, o primeiro desenho (refresh) já abre aqui.
  if(erpNivel==='movimentacao'||typeof state!=='undefined'&&state)render();
 }
 window.addEventListener('message',e=>{
  if(e.origin!==location.origin||e.source!==window.parent||e.data?.tipo!=='erp-abrir-gerente')return;
- gerenteAbrir(e.data.aba);
+ gerenteAbrir(e.data.aba,e.data.area);
 });
-// A primeira carga com ?gerente=resumo (a moldura ainda não tinha o quadro do Estoque). Depois de todos os
-// arquivos (o page, o state e o render são do app.js, que roda depois deste).
+// A primeira carga com ?gerente=resumo (a moldura ainda não tinha o quadro da tela). Depois de todos os
+// arquivos (o page, o state e o render são do app.js, que roda depois deste). M-724: no quadro da Pedidos
+// (#orders…), o Gerente da Pedidos.
 document.addEventListener('DOMContentLoaded',()=>{
  const aba=new URLSearchParams(location.search).get('gerente');
- if(aba==='resumo'||aba==='tarefas')gerenteAbrir(aba);
+ if(aba==='resumo'||aba==='tarefas')gerenteAbrir(aba,location.hash.startsWith('#orders')?'pedidos':GERENTE_AREA);
 },{once:true});

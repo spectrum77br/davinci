@@ -11,6 +11,7 @@ com o ver de `tabela_precos_tarefas`, o Resumo com o ver de `tabela_precos`). O 
 o Estoque (`erp_acesso`: o ERP inteiro, a Movimentação ou a Produtos). A Conciliação (M-723): quem
 tem o ver de `conciliacao` (quem só tem a Margem abre a tela, mas não o Gerente). A Marketing
 (M-722): quem abre os Criativos (`marketing_criativos`; quem só tem as Lives não vê o Gerente).
+A Pedidos (M-724): quem abre a tela Pedidos do ERP (o ERP inteiro ou o Pedidos de consulta).
 Incluir, editar e excluir continuam só do administrador, em todas. A regra é uma função (`Regra`),
 não uma lista de permissões: cabe "só administrador" e telas sem permissão própria (o ERP).
 
@@ -27,7 +28,13 @@ from typing import Literal
 from fastapi import HTTPException, status
 
 from app.models import User, UserRole
-from app.models.pricing_tarefa import AREA_CONCILIACAO, AREA_ESTOQUE, AREA_MARKETING, AREA_VENDAS
+from app.models.pricing_tarefa import (
+    AREA_CONCILIACAO,
+    AREA_ESTOQUE,
+    AREA_MARKETING,
+    AREA_PEDIDOS,
+    AREA_VENDAS,
+)
 
 Oque = Literal["tarefas", "resumo"]
 
@@ -59,6 +66,15 @@ def ve_o_estoque(user: User) -> bool:
     )
 
 
+def ve_os_pedidos(user: User) -> bool:
+    """M-724: quem abre a tela Pedidos do ERP (/erp-pedidos, a subaba Gerente fica lá): o ERP
+    inteiro (o administrador liberado) ou o Pedidos de consulta (`erp_pedidos`; quem é do Controle
+    de Estoque abre o Controle, não esta tela). A mesma conta de components/ErpTelas.vue."""
+    from app.services import erp_acesso
+
+    return erp_acesso.liberado(user) or erp_acesso.ve_pedidos(user)
+
+
 @dataclass(frozen=True)
 class RegraDaArea:
     """Quem lê a lista de tarefas e o Resumo da área (`tarefas`, `resumo`), além do administrador,
@@ -83,6 +99,11 @@ REGRAS: Mapping[str, RegraDaArea] = {
         "tabela_precos",
     ),
     AREA_ESTOQUE: RegraDaArea("Estoque", ve_o_estoque, ve_o_estoque, "estoque", "estoque", True),
+    # M-724: como no Estoque, o aviso vai só a quem abre a tela (o administrador fora do ERP não
+    # abre a Pedidos do ERP).
+    AREA_PEDIDOS: RegraDaArea(
+        "Pedidos", ve_os_pedidos, ve_os_pedidos, "erp_pedidos", "erp_pedidos", True
+    ),
     # M-722: o administrador abre a Marketing, então o aviso vai ao sino de todos eles (como na
     # Vendas). A tarefa de lá não tem centro (models/pricing_tarefa.AREAS_SEM_CENTRO).
     AREA_MARKETING: RegraDaArea(
@@ -146,6 +167,7 @@ def areas_do_resumo(user: User) -> list[str]:
 # A Conciliação (M-723): `?visao=gerente&gerente=resumo` (o `?visao=resumo` é o Resumo da faixa).
 LINKS_DO_RESUMO: Mapping[str, str] = {
     AREA_ESTOQUE: "/erp-produtos?gerente=resumo",
+    AREA_PEDIDOS: "/erp-pedidos?gerente=resumo",
     AREA_CONCILIACAO: "/conciliacao?visao=gerente&gerente=resumo",
     # M-722: a aba Gerente da Marketing (?aba=gerente) e a sub-aba Resumo.
     AREA_MARKETING: "/marketing?aba=gerente&gerente=resumo",

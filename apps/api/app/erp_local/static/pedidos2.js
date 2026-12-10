@@ -77,12 +77,29 @@ let pvSubaba='pedidos';
 // 10/12/2026: na consulta, a Manutenção (custo e valor) só para quem tem o Pedidos dos grupos (nivel.js erpPessoaDe).
 const pvComManutencao=()=>!pvConsulta()||erpPessoa?.manutencao===true;
 const pvOnList=()=>pvNaTela()&&!pvNoFlex()&&pvSubaba==='pedidos';
+// M-724 (10/12/2026, Prévia 136): + "Gerente" depois de "Pedidos" (fora do A–Z, como no pedido: Manutenção |
+// Pedidos | Gerente), para quem vê a tela Pedidos (gerente.js: gerenteVisivel). Embaixo, só as Tarefas e o Resumo
+// da Pedidos (a página /gerente?area=pedidos do DaVinci num quadro, gerente.js): sem a barra e sem a lista.
+const pvGerenteVisivel=()=>typeof gerenteVisivel==='function'&&gerenteVisivel('pedidos');
+// A fileira é montada ABA POR ABA, cada uma com a sua regra (coordenadora, 10/12, com a migração do estoque para a
+// tela Pedidos): a Manutenção, pvComManutencao (na consulta, só quem tem erp_pedidos "ver"); a Pedidos, sempre; a
+// Gerente, pvGerenteVisivel (o pessoal do estoque não vê até o Eduardo decidir; o servidor diz o mesmo,
+// services/gerentes.ve_os_pedidos). Com uma aba só (o pessoal do estoque: só a Pedidos), nem a fileira.
+const pvSubabasDaPessoa=()=>PV_SUBABAS.filter(([id])=>id!=='manutencao'||pvComManutencao()).concat(pvGerenteVisivel()?[['gerente','Gerente']]:[]);
 function pvSubabas(){
- return `<div id="pv-subabas" class="pv-subabas" role="tablist" aria-label="Pedidos">${PV_SUBABAS.map(([id,nome])=>`<button type="button" role="tab" data-pv-subaba="${id}" aria-selected="${pvSubaba===id}" class="${pvSubaba===id?'active':''}">${nome}</button>`).join('')}</div>`;
+ const abas=pvSubabasDaPessoa();
+ if(abas.length<2)return '';
+ return `<div id="pv-subabas" class="pv-subabas" role="tablist" aria-label="Pedidos">${abas.map(([id,nome])=>`<button type="button" role="tab" data-pv-subaba="${id}" aria-selected="${pvSubaba===id}" class="${pvSubaba===id?'active':''}">${nome}</button>`).join('')}</div>`;
+}
+// A subaba guardada (o Voltar do navegador, um passo antigo) que a pessoa não tem volta à Pedidos.
+function pvSubabaDaPessoa(){if(!pvSubabasDaPessoa().some(([id])=>id===pvSubaba))pvSubaba='pedidos';}
+// M-724: a subaba Gerente: as subabas e, embaixo, o lugar do quadro (gerente.js); nada da barra nem da lista.
+function pvGerentePage(consulta){
+ return `<section class="native-list pv-list pv-gerente${consulta?' pv-consulta':''}" data-pv-gerente>${!consulta&&pvOwnTab()?salesTabs():''}${pvSubabas()}${typeof gerentePage==='function'?gerentePage('pedidos'):''}</section>`;
 }
 // Troca de subaba: fecha o que estava aberto na que sai (menu da barra, painel do lado) e desenha a outra.
 function pvTrocarSubaba(nova){
- nova=nova==='manutencao'&&pvComManutencao()?'manutencao':'pedidos';if(nova===pvSubaba||!pvNaTela())return;
+ nova=nova==='manutencao'&&pvComManutencao()?'manutencao':nova==='gerente'&&pvGerenteVisivel()?'gerente':'pedidos';if(nova===pvSubaba||!pvNaTela())return;
  pvSubaba=nova;pvMenu='';if(typeof pvPainelFechar==='function')pvPainelFechar();
  if(nova==='manutencao'&&typeof pmEntrar==='function')pmEntrar(); // M-694: a lista é lida de novo ao entrar
  pvRender();
@@ -1102,8 +1119,11 @@ function pvFlexAcesso(){if(typeof flexAcessoEnsure==='function')flexAcessoEnsure
 // O acesso chegou depois do primeiro desenho: a tela redesenha (o menu Situação ganha o grupo do Flex).
 function pvVistaChegou(){if(pvNaTela())pvRender();}
 function storeSalesPage(){
+ pvSubabaDaPessoa();
  // M-693: a subaba Manutenção (também no modo consulta); o painel do pedido e a ficha da venda são da Pedidos.
  if(pvSubaba==='manutencao'&&(pvConsulta()||!storeSaleDetail))return pvManutencaoPage();
+ // M-724: a subaba Gerente (também no modo consulta), do mesmo jeito.
+ if(pvSubaba==='gerente'&&(pvConsulta()||!storeSaleDetail))return pvGerentePage(pvConsulta());
  if(pvConsulta()){
   // Quem só consulta: a lista e o que o DaVinci guarda dos pedidos da página; nada da Logística, do Flex ou do ERP.
   loadStoreSales();
@@ -1111,7 +1131,7 @@ function storeSalesPage(){
   if(pvShown('status')||pvShown('envio'))pvStatusEnsure();
   if(pvShown('chamado'))pvChamadosConsultaEnsure();
   const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
-  return `<section class="native-list pv-list pv-consulta${pvImprime()?'':' pv-sem-pick'}${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}" data-pv-consulta>${pvComManutencao()?pvSubabas():''}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div></div></section>`;
+  return `<section class="native-list pv-list pv-consulta${pvImprime()?'':' pv-sem-pick'}${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}" data-pv-consulta>${pvSubabas()}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div></div></section>`;
  }
  if(storeSaleDetail)return storeSaleDetailPage(storeSaleDetail);
  if(pvNoFlex()){
@@ -1156,6 +1176,8 @@ function pvSemEstado(){
  document.body.dataset.ordersView='store';
  content.innerHTML=storeSalesPage();
  pvAfterRender();
+ // M-724: o quadro do Gerente da Pedidos (gerente.js) aparece ou some depois de cada desenho.
+ if(typeof gerenteAfterRender==='function')gerenteAfterRender();
 }
 // O Pedidos de quem só consulta (nível "movimentacao", sem o estado do ERP): a tela é só a lista.
 function pvConsultaDesenhar(){
@@ -1165,6 +1187,8 @@ function pvConsultaDesenhar(){
  document.getElementById('title').textContent='Pedidos';document.getElementById('subtitle').textContent='';
  content.innerHTML=storeSalesPage();
  pvAfterRender();
+ // M-724: o quadro do Gerente da Pedidos (gerente.js) aparece ou some depois de cada desenho.
+ if(typeof gerenteAfterRender==='function')gerenteAfterRender();
 }
 function pvConsultaAbrir(){
  page='orders';salesView='store';storeSaleDetail=null;
@@ -1214,6 +1238,8 @@ function pvAfterRender(){
  if(salesView!=='store'||storeSaleDetail){if(typeof pvPainelFechar==='function')pvPainelFechar();return;}
  // M-694: a subaba Manutenção tem as larguras e os menus dela (pedidos2-manutencao.js).
  if(pvSubaba==='manutencao'){if(typeof pmDepois==='function')pmDepois();return;}
+ // M-724: na Gerente não há tabela nem menu desta tela (o quadro é do gerente.js).
+ if(pvSubaba==='gerente'){if(typeof pvPainelFechar==='function')pvPainelFechar();return;}
  const table=document.querySelector('table.pv-grid');
  // 03/12/2026: --pv-outras = as colunas à vista fora o Status. O Status (bling-layout.css) usa só a sobra
  // delas: ligar uma coluna no Layout (a Logística, por exemplo) encolhe o Status em vez de fazer a lista rolar.

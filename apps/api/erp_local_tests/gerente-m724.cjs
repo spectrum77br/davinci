@@ -1,0 +1,216 @@
+// M-724 (10/12/2026, Prévia 136): Pedidos › Gerente, a subaba depois de "Manutenção | Pedidos", com as telas de
+// verdade do ERP (os arquivos na ordem do index.html) num navegador de mentira (jsdom), no molde do gerente-m718.cjs
+// e do pedidos2-subabas-reembolso-m693.cjs. Nada sai daqui: o fetch dublê (pedidos2_dubles.cjs) responde o
+// /api/auth/me, o state e as rotas da Pedidos, e guarda o que a tela pediu. O quadro do Gerente (a página
+// /gerente?area=pedidos do DaVinci) não carrega no jsdom: o teste confere o endereço e que é SEMPRE o mesmo quadro.
+//   cd apps/api/erp_local_tests && PATH=/opt/homebrew/bin:$PATH node --test gerente-m724.cjs
+const {test,afterEach}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {createRequire}=require('node:module');
+const {randomUUID}=require('node:crypto');
+const webRequire=createRequire(path.resolve(__dirname,'../../web/package.json'));
+const {JSDOM}=webRequire('jsdom');
+const assets=path.resolve(__dirname,'../app/erp_local/static');
+const html=fs.readFileSync(path.join(assets,'index.html'),'utf8');
+const scripts=[...html.matchAll(/<script src="\/assets\/([^"]+)"/g)].map(m=>m[1]);
+const code=scripts.map(name=>fs.readFileSync(path.join(assets,name),'utf8')).join('\n');
+const realCss=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');
+const doms=new Set();
+afterEach(()=>{for(const dom of doms)dom.window.close();doms.clear();});
+const settle=async(n=12)=>{for(let i=0;i<n;i++)await new Promise(r=>setImmediate(r));};
+const {fake}=require('./pedidos2_dubles.cjs');
+const ORIGEM='http://127.0.0.1:8765';
+const resposta=(status,data)=>({ok:status<400,status,headers:{get:()=>null},json:async()=>JSON.parse(JSON.stringify(data))});
+const VAZIA={items:[],total:0,offset:0,limit:50,situations:{},opcoes:{plataformas:[],contas:[],equipes:[]}};
+
+// O administrador liberado (o ERP inteiro).
+const ADMIN={id:'u-adm',name:'adm',role:'admin',status:'active',permissions:{},stock_tags:[],erp:true,erp_movimentacao:false};
+// Quem só consulta a Pedidos (a permissão erp_pedidos, o nível restrito), sem nada da Vendas.
+const SO_PEDIDOS={id:'u-ped',name:'so pedidos',role:'user',status:'active',permissions:{erp_pedidos:{view:true}},stock_tags:['pi'],
+ erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
+// O operador do Estoque (a Movimentação), que não vê a Pedidos.
+const OPERADOR={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true}},stock_tags:['pi'],
+ erp:false,erp_movimentacao:true,erp_pedidos:false};
+
+// portao: atrás do portão do DaVinci (o /me decide o nível); sem ele, o ERP local aberto sozinho (completo).
+// davinci: a janela em volta é a moldura do DaVinci (components/ErpTelas.vue), que manda as mensagens.
+async function setup({me=ADMIN,portao=true,busca='?embed=1',hash='orders/store',davinci=false}={}){
+ const pagina=portao?html.replace('<body>','<body data-erp-portao="1" class="embedded">'):html;
+ const dom=new JSDOM(pagina,{url:`${ORIGEM}/erp${busca}#${hash}`,runScripts:'outside-only'});doms.add(dom);
+ const w=dom.window,d=w.document;
+ const rotas=({u,f})=>u.pathname==='/api/auth/me'?resposta(200,f.me):u.pathname==='/api/pedidos-consulta/lista'?resposta(200,VAZIA):null;
+ const f=fake({rotas});f.me=me;
+ w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};w.scrollTo=()=>{};
+ const st=d.createElement('style');st.textContent=realCss;d.head.append(st);
+ w.fetch=(url,options)=>f.handle(url,options);
+ let pai=null;
+ if(davinci){pai=new JSDOM('<!doctype html><html><body></body></html>',{url:`${ORIGEM}/erp-pedidos`});doms.add(pai);Object.defineProperty(w,'parent',{value:pai.window,configurable:true});}
+ w.eval(code+`
+;window.__g={nivel:()=>erpNivel,barrados:()=>erpBarrados.slice(),render:()=>render(),subaba:()=>pvSubaba,pagina:()=>page,vista:()=>productsView};`);
+ await settle(20);
+ const e={dom,w,d,f,g:w.__g,pai:pai?.window||null};
+ e.subabas=()=>[...d.querySelectorAll('#pv-subabas [data-pv-subaba]')].map(b=>`${b.textContent}${b.classList.contains('active')?'*':''}`);
+ e.aba=async id=>{d.querySelector(`[data-pv-subaba="${id}"]`).click();await settle();};
+ e.moldura=()=>d.getElementById('gerente-moldura');
+ e.quadro=(area='pedidos')=>d.querySelector(`#gerente-moldura iframe[data-gerente-quadro="${area}"]`);
+ e.mensagem=async(data,{origin=ORIGEM,source=e.pai||w}={})=>{w.dispatchEvent(new w.MessageEvent('message',{data,origin,source}));await settle(20);};
+ return e;
+}
+
+test('M-724 item 1: o administrador (o ERP inteiro, dentro do DaVinci) vê Manutenção | Pedidos | Gerente, sem ler nada a mais',async()=>{
+ const e=await setup(),{d,f,g}=e;
+ assert.equal(g.nivel(),'completo');
+ assert.deepEqual(e.subabas(),['Manutenção','Pedidos*','Gerente']);
+ assert.ok(d.getElementById('pv-bar'),'a Pedidos é a lista de sempre');
+ assert.equal(e.moldura(),null,'o quadro só nasce quando a pessoa entra na subaba');
+ assert.equal(f.calls.filter(c=>c.path==='/api/auth/me').length,1,'o /me do portão, só ele');
+});
+
+test('M-724: o ERP local aberto sozinho (sem o DaVinci em volta) não tem o Gerente',async()=>{
+ const e=await setup({portao:false,busca:''});
+ assert.equal(e.g.nivel(),'completo');
+ assert.deepEqual(e.subabas(),['Manutenção','Pedidos*']);
+ // Nem pela mensagem.
+ await e.mensagem({tipo:'erp-abrir-gerente',aba:'resumo',area:'pedidos'});
+ assert.equal(e.g.subaba(),'pedidos');assert.equal(e.moldura(),null);
+});
+
+test('M-724 itens 1 e 2: a subaba Gerente esconde a barra e a lista e abre o quadro da Pedidos fora do #content; trocar e redesenhar não recarrega',async()=>{
+ const e=await setup(),{d,f,g}=e;
+ const antes=f.calls.length;
+ await e.aba('gerente');
+ assert.deepEqual(e.subabas(),['Manutenção','Pedidos','Gerente*']);
+ assert.equal(g.subaba(),'gerente');
+ // Com o Gerente aceso, a barra e a lista não aparecem: só as subabas e o lugar do quadro.
+ assert.equal(d.getElementById('pv-bar'),null);assert.equal(d.querySelector('.pv-split'),null);assert.equal(d.querySelector('table.pv-grid'),null);
+ const secao=d.querySelector('[data-pv-gerente]');assert.ok(secao);
+ assert.deepEqual([...secao.children].map(el=>el.id||Object.keys(el.dataset).join(',')),['pv-subabas','gerenteLugar']);
+ assert.equal(secao.querySelector('[data-gerente-lugar]').dataset.gerenteLugar,'pedidos');
+ const content=d.getElementById('content'),moldura=e.moldura(),quadro=e.quadro();
+ assert.ok(moldura&&quadro,'o quadro nasceu');
+ assert.equal(moldura.previousElementSibling,content,'logo depois do #content, fora dele');
+ assert.equal(moldura.hidden,false);assert.equal(quadro.hidden,false);
+ assert.equal(quadro.getAttribute('src'),'/gerente?area=pedidos&aba=tarefas');
+ assert.equal(quadro.title,'Gerente da Pedidos');
+ assert.equal(d.body.dataset.gerente,'pedidos');
+ assert.ok(parseInt(quadro.style.height,10)>=420,'a altura que sobra da janela (no mínimo 420px)');
+ assert.deepEqual(f.calls.slice(antes).map(c=>c.path).filter(p=>!p.startsWith('/api/erp-local/store-sales')&&p!=='/api/pedidos-venda/reembolso'),[],'o ERP não pede nada para o Gerente: quem lê as tarefas é a página do DaVinci');
+ // O redesenho (o de cada minuto e qualquer outro) refaz o #content, nunca o quadro.
+ g.render();await settle();g.render();await settle();
+ assert.equal(e.quadro(),quadro,'o mesmo quadro');assert.equal(quadro.getAttribute('src'),'/gerente?area=pedidos&aba=tarefas');
+ assert.equal(e.moldura().hidden,false);
+ // De volta à Pedidos: a barra e a lista voltam e o quadro só some (sem recarregar).
+ await e.aba('pedidos');
+ assert.ok(d.getElementById('pv-bar'));assert.ok(d.querySelector('.pv-split'));
+ assert.equal(e.moldura().hidden,true);assert.equal(d.body.dataset.gerente,'');
+ await e.aba('manutencao');
+ assert.equal(e.moldura().hidden,true);
+ await e.aba('gerente');
+ assert.equal(e.moldura().hidden,false);assert.equal(e.quadro(),quadro);assert.equal(d.querySelectorAll('#gerente-moldura iframe').length,1);
+ // Outra tela do ERP (o menu): some também.
+ d.querySelector('nav [data-page=stock]').click();await settle();
+ assert.equal(g.pagina(),'stock');assert.equal(e.moldura().hidden,true);
+ assert.equal(g.barrados().length,0);
+});
+
+test('M-724 item 6: no nível restrito, quem vê a Pedidos (a permissão erp_pedidos) vê o Gerente, sem outra rota',async()=>{
+ const e=await setup({me:SO_PEDIDOS}),{d,f,g}=e;
+ assert.equal(g.nivel(),'movimentacao');
+ assert.deepEqual(e.subabas(),['Manutenção','Pedidos*','Gerente']);
+ await e.aba('gerente');
+ assert.deepEqual(e.subabas(),['Manutenção','Pedidos','Gerente*']);
+ assert.ok(d.querySelector('[data-pv-gerente].pv-consulta'));
+ assert.equal(d.getElementById('pv-bar'),null);assert.equal(d.querySelector('.pv-split'),null);
+ assert.equal(e.quadro().getAttribute('src'),'/gerente?area=pedidos&aba=tarefas');assert.equal(e.moldura().hidden,false);
+ assert.equal(f.calls.filter(c=>c.path==='/api/auth/me').length,1);
+ assert.equal(g.barrados().length,0,'nenhuma rota fora das da consulta');
+ const quadro=e.quadro();
+ await e.aba('pedidos');
+ assert.equal(e.moldura().hidden,true);assert.ok(d.getElementById('pv-bar'));
+ await e.aba('gerente');
+ assert.equal(e.quadro(),quadro);assert.equal(e.moldura().hidden,false);
+});
+
+test('M-724 (sino): a mensagem erp-abrir-gerente com area=pedidos abre Pedidos › Gerente › Resumo; só do próprio site e da moldura',async()=>{
+ const e=await setup({davinci:true}),{d,w,g}=e;
+ // De outro site, ou de quem não é a moldura: nada.
+ await e.mensagem({tipo:'erp-abrir-gerente',aba:'resumo',area:'pedidos'},{origin:'https://outro.exemplo'});
+ assert.equal(g.subaba(),'pedidos');assert.equal(e.moldura(),null);
+ for(const source of [new JSDOM('').window,w]){
+  await e.mensagem({tipo:'erp-abrir-gerente',aba:'resumo',area:'pedidos'},{source});
+  assert.equal(g.subaba(),'pedidos');if(source!==w)source.close();
+ }
+ // Da moldura: a subaba Gerente, no Resumo.
+ await e.mensagem({tipo:'erp-abrir-gerente',aba:'resumo',area:'pedidos'});
+ assert.equal(g.pagina(),'orders');assert.equal(g.subaba(),'gerente');
+ assert.deepEqual(e.subabas(),['Manutenção','Pedidos','Gerente*']);
+ const quadro=e.quadro();
+ assert.equal(quadro.getAttribute('src'),'/gerente?area=pedidos&aba=resumo');
+ // Da Pedidos, a mesma mensagem volta ao Gerente e o quadro (o mesmo) recarrega no Resumo.
+ await e.aba('pedidos');
+ quadro.setAttribute('src','/gerente?area=pedidos&aba=tarefas');
+ await e.mensagem({tipo:'erp-abrir-gerente',aba:'resumo',area:'pedidos'});
+ assert.equal(e.quadro(),quadro);assert.equal(quadro.getAttribute('src'),'/gerente?area=pedidos&aba=resumo');assert.equal(e.moldura().hidden,false);
+ // Sub-aba estranha = Tarefas.
+ await e.mensagem({tipo:'erp-abrir-gerente',aba:'<b>x</b>',area:'pedidos'});
+ assert.equal(quadro.getAttribute('src'),'/gerente?area=pedidos&aba=tarefas');
+ assert.match(w.location.hash,/^#orders/);
+ // A entrada pelo menu do DaVinci (erp-entrou-pedidos) volta à Pedidos, como na M-693; o quadro some.
+ await e.mensagem({tipo:'erp-entrou-pedidos'});
+ assert.equal(g.subaba(),'pedidos');assert.equal(e.moldura().hidden,true);assert.ok(d.getElementById('pv-bar'));
+});
+
+test('M-724 (sino): quem não vê a Pedidos não abre pela mensagem; sem `area`, continua sendo o do Estoque',async()=>{
+ const o=await setup({me:OPERADOR,hash:'products'});
+ await o.mensagem({tipo:'erp-abrir-gerente',aba:'resumo',area:'pedidos'});
+ assert.notEqual(o.g.pagina(),'orders');assert.equal(o.quadro('pedidos'),null);
+ // A mensagem de antes (sem área) é a do Estoque.
+ await o.mensagem({tipo:'erp-abrir-gerente',aba:'resumo'});
+ assert.equal(o.g.vista(),'gerente');assert.equal(o.quadro('estoque').getAttribute('src'),'/gerente?area=estoque&aba=resumo');
+ assert.equal(o.quadro('pedidos'),null);
+});
+
+test('M-724 (sino): a primeira carga do quadro da Pedidos com ?gerente=resumo abre o Resumo e o ?gerente= sai do endereço',async()=>{
+ for(const me of [ADMIN,SO_PEDIDOS]){
+  const e=await setup({me,busca:'?embed=1&gerente=resumo'}),{w,g}=e;
+  assert.equal(g.subaba(),'gerente',me.name);
+  assert.deepEqual(e.subabas(),['Manutenção','Pedidos','Gerente*']);
+  assert.equal(e.quadro().getAttribute('src'),'/gerente?area=pedidos&aba=resumo');
+  // (o completo guarda só a página no endereço, navigation.js: #orders)
+  assert.equal(w.location.search,'?embed=1');assert.match(w.location.hash,/^#orders/);
+ }
+});
+
+test('M-724: no mesmo ERP, o Gerente do Estoque e o da Pedidos são dois quadros na mesma moldura; só o da tela aparece',async()=>{
+ const e=await setup({hash:'products'}),{d}=e;
+ [...d.querySelectorAll('#products-view-tabs [role=tab]')].find(b=>b.textContent==='Gerente').click();await settle();
+ const estoque=e.quadro('estoque');assert.ok(estoque);assert.equal(estoque.hidden,false);
+ assert.equal(d.body.dataset.gerente,'estoque');
+ await e.mensagem({tipo:'erp-abrir-gerente',aba:'tarefas',area:'pedidos'});
+ const pedidos=e.quadro('pedidos');
+ assert.ok(pedidos);assert.equal(pedidos.hidden,false);assert.equal(estoque.hidden,true,'o do Estoque só some');
+ assert.equal(d.querySelectorAll('#gerente-moldura').length,1);assert.equal(d.querySelectorAll('#gerente-moldura iframe').length,2);
+ assert.equal(e.w.getComputedStyle(estoque).display,'none');
+ await e.mensagem({tipo:'erp-abrir-gerente',aba:'resumo'});
+ assert.equal(e.quadro('estoque'),estoque);assert.equal(estoque.hidden,false);assert.equal(pedidos.hidden,true);
+ assert.equal(estoque.getAttribute('src'),'/gerente?area=estoque&aba=resumo');
+});
+
+test('M-724 (revisão): Voltar do navegador ao Gerente com o painel de um pedido aberto — o quadro fica com o recuo do #content, não com os 494px do painel',async()=>{
+ const e=await setup(),{d,w,g}=e;
+ const padR=el=>w.getComputedStyle(el).paddingRight;
+ await e.aba('gerente');
+ const normal=e.moldura().style.paddingRight;
+ assert.equal(normal,padR(d.getElementById('content')));
+ await e.aba('pedidos');await settle(20);
+ d.querySelector('[data-pv-resumo]').click();await settle(30);
+ assert.ok(d.body.dataset.painelLateral,'o painel lateral abriu');
+ assert.equal(padR(d.getElementById('content')),'494px','com o painel, o #content dá lugar a ele');
+ w.history.back();await settle(40);
+ assert.equal(g.subaba(),'gerente','o Voltar levou ao Gerente');
+ assert.equal(d.body.dataset.painelLateral,undefined,'o painel fechou');
+ assert.equal(e.moldura().style.paddingRight,normal,'o quadro com o recuo de sempre já no desenho do Voltar');
+ assert.equal(e.moldura().style.paddingRight,padR(d.getElementById('content')));
+});

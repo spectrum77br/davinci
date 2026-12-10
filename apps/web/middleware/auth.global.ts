@@ -37,7 +37,9 @@ export default defineNuxtRouteMiddleware(async (to) => {
   const temOperacao = auth.user?.status === 'active' && (auth.user.role === 'admin' || temControle)
   const host = typeof useRequestURL === 'function' ? useRequestURL().hostname : ''
   const portalEstoque = /^(?:www\.)?gestaoestoque\.com$/i.test(host)
-  const temPedidos = temOperacao || (!portalEstoque && auth.user?.erp_pedidos === true)
+  // M-724: o Pedidos de consulta (erp_pedidos) abre também o Gerente da Pedidos (o quadro /gerente).
+  const temPedidosConsulta = !portalEstoque && auth.user?.erp_pedidos === true
+  const temPedidos = temOperacao || temPedidosConsulta
   // 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"; "para amanha ja trabalharem no
   // sistema novo"): o pessoal de estoque que já vem com erp_pedidos (não administrador, Controle de Estoque "ver" +
   // tag; services/erp_acesso.ve_pedidos) trabalha na tela Pedidos do ERP. O Controle de Estoque sai para ele em
@@ -61,7 +63,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
     && !(temEstoque && to.path === '/erp-produtos')
     // M-718: a aba Gerente do Estoque é a página /gerente num quadro dentro do Estoque; sem isto o
     // quadro abriria a tela do operador (o Controle de Estoque dentro do Estoque).
-    && !(temEstoque && /^\/gerente\/?$/.test(to.path))
+    && !((temEstoque || temPedidosConsulta) && /^\/gerente\/?$/.test(to.path))
     && !(temPedidos && to.path === '/erp-pedidos')
     && !(!temControle && to.path === '/403')
     && !to.path.startsWith('/login')

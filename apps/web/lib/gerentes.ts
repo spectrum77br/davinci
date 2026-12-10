@@ -7,8 +7,8 @@
 //
 // tests/gerentes-m718.cjs roda estas funções soltas.
 
-// M-723: + a Conciliação. M-722: + a Marketing.
-export type AreaGerente = 'estoque' | 'conciliacao' | 'marketing'
+// M-723: + a Conciliação. M-722: + a Marketing. M-724: + a Pedidos.
+export type AreaGerente = 'estoque' | 'pedidos' | 'conciliacao' | 'marketing'
 export type Permissoes = Record<string, { view?: boolean } | undefined> | null | undefined
 // O que /api/auth/me devolve e a regra usa: as permissões e as chaves do ERP (services/erp_acesso).
 export type Pessoa = {
@@ -17,6 +17,7 @@ export type Pessoa = {
   erp?: boolean | null
   erp_movimentacao?: boolean | null
   erp_produtos?: boolean | null
+  erp_pedidos?: boolean | null
 } | null | undefined
 
 // Quem, sem ser administrador, abre a lista de tarefas e o Resumo da área (o administrador vê sempre).
@@ -34,6 +35,10 @@ type RegraDaArea = {
 export const veOEstoque: Regra = (p) =>
   p.erp === true || p.erp_movimentacao === true || p.erp_produtos === true
 
+// M-724: quem abre a tela Pedidos do ERP (/erp-pedidos): o ERP inteiro ou o Pedidos de consulta
+// (`erp_pedidos`) — a conta de components/ErpTelas.vue e de services/gerentes.ve_os_pedidos.
+export const veOsPedidos: Regra = (p) => p.erp === true || p.erp_pedidos === true
+
 // M-723: quem tem o ver de `conciliacao` (quem só tem a Margem entra na tela, mas não vê o Gerente).
 export const veAConciliacao: Regra = (p) => p.permissions?.conciliacao?.view === true
 
@@ -43,6 +48,7 @@ export const veAMarketing: Regra = (p) => p.permissions?.marketing_criativos?.vi
 
 export const REGRAS_GERENTE: Record<AreaGerente, RegraDaArea> = {
   estoque: { doNome: 'do Estoque', tarefas: veOEstoque, resumo: veOEstoque },
+  pedidos: { doNome: 'da Pedidos', tarefas: veOsPedidos, resumo: veOsPedidos },
   conciliacao: { doNome: 'da Conciliação', tarefas: veAConciliacao, resumo: veAConciliacao },
   marketing: { doNome: 'da Marketing', tarefas: veAMarketing, resumo: veAMarketing },
 }

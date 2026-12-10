@@ -1638,4 +1638,8 @@ body[data-products-tab=gerente]:not([data-product-editor=true]) #content{min-hei
 #gerente-moldura{padding-bottom:16px}
 #gerente-moldura[hidden]{display:none}
 #gerente-moldura iframe{display:block;width:100%;min-height:420px;border:0;background:transparent}
+/* M-724 (10/12/2026): um quadro por área na mesma moldura (Estoque e Pedidos); só o da tela aparece. Com o
+   Gerente da Pedidos na tela (pedidos2.js, gerente.js: body[data-gerente]), o #content sem a sobra de baixo. */
+#gerente-moldura iframe[hidden]{display:none}
+body[data-gerente=pedidos] #content{min-height:0;padding-bottom:0}
 @media print{#gerente-moldura{display:none!important}}

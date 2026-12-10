@@ -51,8 +51,12 @@ const pedidoInicial = ref('')
 const produtoInicial = ref('')
 // M-718: a sub-aba do Estoque › Gerente com que o quadro do Estoque nasce (o sino antes de o Estoque abrir).
 const gerenteInicial = ref('')
+// M-724: a do Pedidos › Gerente com que o quadro da Pedidos nasce (o sino antes de a Pedidos abrir).
+const gerentePedidosInicial = ref('')
 function origem(caminho: string) {
   if (caminho === PEDIDOS && pedidoInicial.value) return `/erp?embed=1#orders/store/${pedidoInicial.value}`
+  if (caminho === PEDIDOS && gerentePedidosInicial.value)
+    return `/erp?embed=1&gerente=${gerentePedidosInicial.value}#orders/store`
   if (caminho === PRODUTOS && produtoInicial.value)
     return `/erp?embed=1#products/${encodeURIComponent(produtoInicial.value)}`
   if (caminho === PRODUTOS && gerenteInicial.value) return `/erp?embed=1&gerente=${gerenteInicial.value}#products`
@@ -175,21 +179,27 @@ watch(
 // /erp-produtos?gerente=resumo. Com o Estoque já carregado, o quadro dele recebe {tipo: 'erp-abrir-gerente', aba};
 // senão, nasce com o ?gerente= no endereço. Quem confere a permissão e abre a aba é o ERP (gerente.js). Depois, o
 // ?gerente= sai do endereço do DaVinci, para o mesmo link abrir de novo no próximo clique.
+// M-724 (10/12/2026): o mesmo para o Resumo da Pedidos (/erp-pedidos?gerente=resumo): a mensagem leva
+// `area: 'pedidos'` e o quadro da Pedidos abre a subaba Gerente. Este watch vem depois do da M-693 (o
+// 'erp-entrou-pedidos', que volta à subaba Pedidos): a ordem das mensagens é a dos watches.
 function abaDoGerente(): string {
-  if (route.path !== PRODUTOS) return ''
+  if (route.path !== PRODUTOS && route.path !== PEDIDOS) return ''
   const g = route.query?.gerente
   const aba = String((Array.isArray(g) ? g[0] : g) ?? '')
-  return aba === 'resumo' || aba === 'tarefas' ? aba : ''
+  return aba === 'resumo' || aba === 'tarefas' ? `${route.path}|${aba}` : ''
 }
 watch(
   abaDoGerente,
-  (aba) => {
-    if (!aba) return
-    const quadro = abertas.value.includes(PRODUTOS) ? quadros[PRODUTOS] : null
-    if (quadro?.contentWindow) quadro.contentWindow.postMessage({ tipo: 'erp-abrir-gerente', aba }, window.location.origin)
+  (pedido) => {
+    if (!pedido) return
+    const [caminho, aba] = pedido.split('|')
+    const quadro = abertas.value.includes(caminho) ? quadros[caminho] : null
+    const mensagem = caminho === PEDIDOS ? { tipo: 'erp-abrir-gerente', aba, area: 'pedidos' } : { tipo: 'erp-abrir-gerente', aba }
+    if (quadro?.contentWindow) quadro.contentWindow.postMessage(mensagem, window.location.origin)
+    else if (caminho === PEDIDOS) gerentePedidosInicial.value = aba
     else gerenteInicial.value = aba
     const { gerente: _gerente, ...resto } = route.query
-    navigateTo({ path: PRODUTOS, query: resto, hash: route.hash }, { replace: true })
+    navigateTo({ path: caminho, query: resto, hash: route.hash }, { replace: true })
   },
   { immediate: true },
 )
