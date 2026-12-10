@@ -9,9 +9,10 @@ continua um por armazém, e se aquele armazém está ativo) vai para `produto_ar
 O que cada tabela vira:
 - products, e o cadastro de uma linha por produto (ficha, custo, fiscal, categoria, estrutura,
   fornecedores, imagens, origem): fica a linha do registro PRINCIPAL do número (o ativo; entre
-  ativos, o de maior Físico; empate, a tag em ordem alfabética), agora no número. As linhas dos
-  outros registros, e o histórico deles, vão inteiras para a cópia `sem_armazem_copia`, no mesmo
-  banco, e saem. Nada é somado nem misturado.
+  ativos, o de maior Físico; empate, a tag em ordem alfabética), agora no número. Se o principal
+  não tem a linha de uma tabela (ou tem a lista de fornecedores vazia) e outro registro tem, fica
+  a do próximo na mesma ordem. As linhas dos outros registros, e o histórico deles, vão inteiras
+  para a cópia `sem_armazem_copia`, no mesmo banco, e saem. Nada é somado nem misturado.
 - balances, movements, inventory_values, inventory_cost_entries, stock_routes: (código, "geral")
   vira (número, armazém). Nenhuma linha some: é a mesma linha, com outro endereço.
 - catálogo de campos próprios: a união dos registros. Trilhas com número próprio (categoria,
@@ -70,14 +71,17 @@ CADASTRO = (
     "product_title_metadata",
     "catalog_origin",
 )
-# (produto, versão): fica o histórico do registro principal.
-HISTORICO = (
-    "product_details_history",
-    "product_structure_history",
-    "product_tax_history",
-    "product_supplier_history",
-    "product_image_history",
-)
+# (produto, versão): fica o histórico do mesmo registro de que ficou a linha do cadastro.
+HISTORICO_DE = {
+    "product_details_history": "product_details",
+    "product_structure_history": "product_structures",
+    "product_tax_history": "product_tax",
+    "product_supplier_history": "product_suppliers",
+    "product_image_history": "product_images",
+}
+HISTORICO = tuple(HISTORICO_DE)
+# Linha que existe mas não diz nada (a lista vazia): vale a de outro registro que diga.
+LISTA_VAZIA = ("product_suppliers", "product_images")
 # Número próprio em cada linha: todas as linhas passam para o número.
 LIVRES = ("own_product_category_history", "cost_changes", "stock_changes", "product_price_history")
 UNIAO = ("catalog_own_fields",)
@@ -148,13 +152,14 @@ def plano(db) -> dict:
         if numero in sem_tag:
             recusas.append(f"o número {numero} já existe como produto sem armazém")
     status = {sku: _status(db, sku) for sku, (_n, tag) in lidos.items() if tag}
-    principal, novo_de = {}, {}
+    principal, novo_de, ordem_de = {}, {}, {}
     for numero, por_tag in grupos.items():
         ordem = sorted(
             por_tag,
             key=lambda t, p=por_tag: (status[p[t]] != armazem.ATIVO, -fisico[p[t]], t),
         )
         principal[numero] = por_tag[ordem[0]]
+        ordem_de[numero] = [por_tag[t] for t in ordem]
         for tag, sku in por_tag.items():
             novo_de[sku] = (numero, tag)
         tipos = {produtos[sku]["kind"] for sku in por_tag.values()}
@@ -204,6 +209,7 @@ def plano(db) -> dict:
         "produtos": len(produtos),
         "novo_de": novo_de,
         "principal": principal,
+        "ordem": ordem_de,
         "grupos": {n: dict(g) for n, g in grupos.items()},
         "status": status,
         "sem_tag": len(sem_tag),
@@ -295,6 +301,32 @@ def aplicar(db, p, agora=None) -> dict:
     principais = set(principal.values())
     outros = sorted(sku for sku in novo_de if sku not in principais)
     feito = Counter()
+
+    def com_linha(nome):
+        if nome not in LISTA_VAZIA:
+            return {r[0] for r in db.execute(f"SELECT sku FROM {nome}")}
+        return {
+            r[0]
+            for r in db.execute(f"SELECT sku,data FROM {nome}")
+            if json.loads(r[1] or "[]") not in ([], {}, None)
+        }
+
+    # De que registro fica a linha de cada tabela do cadastro: o primeiro, na ordem do número,
+    # que tem a linha (com conteúdo); sem nenhum, o principal (nada a levar).
+    dono = {}
+    for nome in CADASTRO:
+        if nome in tabelas:
+            tem = com_linha(nome)
+            dono[nome] = {
+                numero: next((sku for sku in ordem if sku in tem), ordem[0])
+                for numero, ordem in p["ordem"].items()
+            }
+            feito[nome + ": de outro registro"] = sum(
+                1 for numero, sku in dono[nome].items() if sku != principal[numero]
+            )
+    for nome, cadastro in HISTORICO_DE.items():
+        if nome in tabelas and cadastro in dono:
+            dono[nome] = dono[cadastro]
     db.execute("PRAGMA defer_foreign_keys=ON")
     db.execute(COPIA_SCHEMA)
     db.execute(armazem.SCHEMA)
@@ -316,18 +348,30 @@ def aplicar(db, p, agora=None) -> dict:
     armazens_do = []
     for sku, (numero, tag) in sorted(novo_de.items()):
         armazens_do.append((numero, tag, p["status"][sku], origem.get(sku)))
-    # 2. Cadastro e histórico: fica o do principal; o dos outros vai para a cópia e sai.
-    for nome in ("products", *CADASTRO, *HISTORICO):
-        if nome not in tabelas:
-            continue
-        for sku in outros:
-            guardar(nome, sku)
+    # 2. Cadastro e histórico: fica o do registro escolhido; o dos outros vai para a cópia e sai.
+    for sku in outros:
+        guardar("products", sku)
     for nome in (*CADASTRO, *HISTORICO):
-        if nome not in tabelas:
+        if nome not in dono:
             continue
-        for sku in outros:
-            feito[nome + ": saem"] += db.execute(f"DELETE FROM {nome} WHERE sku=?", (sku,)).rowcount
-        for numero, sku in principal.items():
+        fica = set(dono[nome].values())
+        for sku in sorted(novo_de):
+            if sku not in fica:
+                guardar(nome, sku)
+                feito[nome + ": saem"] += db.execute(
+                    f"DELETE FROM {nome} WHERE sku=?", (sku,)
+                ).rowcount
+        # As peças (estrutura do kit) perdem o armazém enquanto a linha ainda diz de que armazém é.
+        coluna = JSON_DE_PECAS.get(nome)
+        for rowid, sku, data in (
+            db.execute(f"SELECT rowid,sku,{coluna} FROM {nome}").fetchall() if coluna else []
+        ):
+            novo = _json_novo(json.loads(data), novo_de, novo_de.get(sku, (None, GERAL))[1])
+            if novo != json.loads(data):
+                texto = json.dumps(novo, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+                db.execute(f"UPDATE {nome} SET {coluna}=? WHERE rowid=?", (texto, rowid))
+                feito[nome + ": peças no número"] += 1
+        for numero, sku in dono[nome].items():
             feito[nome + ": no número"] += db.execute(
                 f"UPDATE {nome} SET sku=? WHERE sku=?", (numero, sku)
             ).rowcount
@@ -360,42 +404,29 @@ def aplicar(db, p, agora=None) -> dict:
     for linha in armazens_do:
         db.execute(f"INSERT INTO {armazem.TABELA} VALUES (?,?,?,?)", linha)
     feito[armazem.TABELA] = len(armazens_do)
-    # 6. As peças dos kits (no produto, na estrutura e no histórico dela).
+    # 6. As peças dos kits, na linha do produto (as da estrutura já foram, no passo 2).
     # O armazém de onde veio a linha que ficou no número: as peças dela são todas desse armazém.
     veio_de = {numero: novo_de[sku][1] for numero, sku in principal.items()}
     for sku, components in db.execute(
         "SELECT sku,components FROM products WHERE kind='kit'"
     ).fetchall():
-        dono = veio_de.get(sku, GERAL)
         novo = json.dumps(
-            _json_novo(json.loads(components or "[]"), novo_de, dono), separators=(",", ":")
+            _json_novo(json.loads(components or "[]"), novo_de, veio_de.get(sku, GERAL)),
+            separators=(",", ":"),
         )
         if novo != components:
             db.execute("UPDATE products SET components=? WHERE sku=?", (novo, sku))
             feito["kits com as peças no número"] += 1
-    for nome, coluna in JSON_DE_PECAS.items():
-        if nome not in tabelas:
-            continue
-        for rowid, sku, data in db.execute(f"SELECT rowid,sku,{coluna} FROM {nome}").fetchall():
-            dono = veio_de.get(sku, GERAL)
-            novo = json.dumps(
-                _json_novo(json.loads(data), novo_de, dono),
-                separators=(",", ":"),
-                sort_keys=True,
-                ensure_ascii=False,
-            )
-            if json.loads(novo) != json.loads(data):
-                db.execute(f"UPDATE {nome} SET {coluna}=? WHERE rowid=?", (novo, rowid))
-                feito[nome + ": peças no número"] += 1
-    # 7. Os fornecedores do principal, numerados pelo código ("código:contato").
+    # 7. Os fornecedores que ficaram, numerados pelo código ("código:contato").
     if "compat_ids" in tabelas:
-        for numero, sku in principal.items():
+        ficam = dono.get("product_suppliers", principal)
+        for numero, sku in ficam.items():
             db.execute(
                 "UPDATE OR IGNORE compat_ids SET local_id=?||substr(local_id,?) "
                 "WHERE kind='supplier_link' AND local_id LIKE ?",
                 (numero, len(sku) + 1, sku + ":%"),
             )
-        for sku in outros:
+        for sku in sorted(set(novo_de) - set(ficam.values())):
             db.execute(
                 "DELETE FROM compat_ids WHERE kind='supplier_link' AND local_id LIKE ?",
                 (sku + ":%",),

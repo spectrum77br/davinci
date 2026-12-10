@@ -1204,15 +1204,17 @@ class LocalERP:
         if origin is None:
             origin = cls.origin(db, product["sku"])
         out = []
+        from app.erp_local import armazem
+
         for depot in deposits if product["kind"] != "service" else []:
             if product["kind"] == "kit":
-                values = [
-                    (cls.balance(db, p["sku"], depot["id"]), Decimal(p["quantity"]))
-                    for p in product["components"]
-                ]
+                # A peça presa a um armazém ("depot", armazem.py) conta o saldo dele; as outras, o
+                # do depósito que se está somando.
+                onde = [(p, p.get("depot") or depot["id"]) for p in product["components"]]
+                values = [(cls.balance(db, p["sku"], em), Decimal(p["quantity"])) for p, em in onde]
                 unknown = not values or any(
-                    (cls.origin(db, part["sku"]) or {}).get("stock_state", "known") != "known"
-                    for part in product["components"]
+                    (armazem.origem(db, p["sku"], em) or {}).get("stock_state", "known") != "known"
+                    for p, em in onde
                 )
                 # M-540: the floor, not Decimal's // (it truncates toward zero: -1 // 2 was "-0"
                 # and -3 // 2 was -1); the available of a part can be below zero now.
@@ -1257,10 +1259,20 @@ class LocalERP:
             from app.erp_local.deposits import snapshot as depot_snapshot
 
             deposits = depot_snapshot(db)
-            from app.erp_local import price_table
+            from app.erp_local import armazem, price_table
 
             lines = price_table.index(db)
             wanted = list(skus) if skus is not None else None
+            # Com a base sem o armazém no código, quem lê (as telas, a API compatível) continua
+            # recebendo um produto por armazém, com a tag no código, como antes: armazem.face. Os
+            # depósitos dos armazéns não entram na lista de depósitos (para fora, são as tags).
+            nova, pedidos, dos_armazens = armazem.nova(db), None, {}
+            if nova:
+                dos_armazens = {d["id"]: d for d in deposits if armazem.e_armazem(d["id"])}
+                deposits = [d for d in deposits if d["id"] not in dos_armazens]
+                if wanted is not None:
+                    pedidos = set(wanted)
+                    wanted = sorted({(armazem.local(db, s) or (s,))[0] for s in wanted})
             marks = ",".join("?" * len(wanted)) if wanted else ""
             product_rows = (
                 db.execute("SELECT rowid AS position,* FROM products ORDER BY sku")
@@ -1292,7 +1304,22 @@ class LocalERP:
                     product["structure"]["history"] = product_structures.history(db, product["sku"])
                 product["category"] = categories.document_snapshot(db, product["sku"])
                 product["balances"] = self.balances(db, product, deposits, product["origin"])
-                products.append(product)
+                do = armazem.do_produto(db, product["sku"]) if nova else {}
+                if not do:
+                    products.append(armazem.sem_face(product) if nova else product)
+                    continue
+                for depot, info in do.items():
+                    codigo = armazem.codigo_de(product["sku"], depot)
+                    if pedidos is not None and codigo not in pedidos:
+                        continue
+                    saldo = self.balances(db, product, [dos_armazens[depot]], info["origem"] or {})
+                    products.append(
+                        armazem.face(
+                            product, depot, info, saldo[0], price_table.for_sku(lines, codigo)
+                        )
+                    )
+            if nova:
+                products.sort(key=lambda p: p["sku"])
             documents = [
                 {**dict(r), "data": json.loads(r["data"])}
                 for r in db.execute("SELECT * FROM documents ORDER BY rowid DESC")

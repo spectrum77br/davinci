@@ -219,6 +219,39 @@ def test_a_reserva_viva_vai_junto_e_o_livro_continua_batendo_com_o_reservado(erp
         assert rp.invariante(db) == []
 
 
+def test_as_telas_e_a_api_leem_o_mesmo_retrato_depois_da_migracao(erp, cena):
+    """Para fora nada muda: um produto por armazém, com a tag no código e nas peças, a origem e a
+    situação daquele armazém e o saldo dele no "geral" (armazem.face). O que a migração junta é só
+    o cadastro (aqui, o nome: fica o do registro principal)."""
+    dv = cena
+    dv.pedido(1001, "6", itens=(("dg9+a7", 2),))
+    tr.rodar(erp, dv)
+    with erp.connection() as db:
+        inativo = json.dumps({"status": "inactive"})
+        db.execute("INSERT OR REPLACE INTO product_details VALUES ('a7.sp',1,?,'x')", (inativo,))
+    antes = erp.snapshot()
+    p = migrar(erp)
+    depois = erp.snapshot()
+    assert [d["id"] for d in depois["deposits"]] == [d["id"] for d in antes["deposits"]]
+    era = {x["sku"]: x for x in antes["products"]}
+    ficou = {x["sku"]: x for x in depois["products"]}
+    assert list(ficou) == list(era)
+    principais = set(p["principal"].values())
+    for sku, antigo in era.items():
+        novo = ficou[sku]
+        for campo in ("kind", "components", "balances", "cost_price", "origin", "category"):
+            assert novo[campo] == antigo[campo], (sku, campo)
+        assert novo["details"]["status"] == antigo["details"]["status"], sku
+        assert novo["structure"]["components"] == antigo["structure"]["components"], sku
+        if sku in principais or sku not in p["novo_de"]:
+            assert novo["name"] == antigo["name"]
+    assert ficou["a7.sp"]["details"]["status"] == "inactive"
+    geral = next(b for b in ficou["dg9.ra"]["balances"] if b["depot"] == "geral")
+    assert (geral["physical"], geral["reserved"]) == ("3", "2")  # o saldo do armazém, no "geral"
+    assert [x["sku"] for x in erp.snapshot(skus=["dg9.sp", "z1"])["products"]] == ["dg9.sp", "z1"]
+    assert erp.snapshot(skus=["dg9"])["products"] == []  # o número sozinho não é um código de fora
+
+
 # ----------------------------------------------------------------------- os pedidos na base nova
 
 

@@ -120,6 +120,52 @@ def parecido(db, codigo) -> str | None:
     return codigo_de(achado, tag) if achado and tag in do_produto(db, achado) else None
 
 
+def _na_face(valor, depot):
+    """O mesmo JSON com cada produto ("sku", "cause_sku") no código que o Bling tem naquele
+    armazém. A peça presa a outro armazém ("depot") sai no dela, e o "depot" não aparece."""
+    if isinstance(valor, list):
+        return [_na_face(v, depot) for v in valor]
+    if isinstance(valor, dict):
+        out = {k: _na_face(v, depot) for k, v in valor.items() if k != "depot"}
+        if isinstance(valor.get("sku"), str):
+            out["sku"] = codigo_de(valor["sku"], valor.get("depot") or depot)
+        if isinstance(valor.get("cause_sku"), str):
+            out["cause_sku"] = codigo_de(valor["cause_sku"], depot)
+        return out
+    return valor
+
+
+def face(product, depot, info, saldo, price_table) -> dict:
+    """O produto como as telas e a API compatível o leem naquele armazém: o mesmo retrato de
+    antes da migração (código com a tag, peças com a tag, a origem e a situação daquele armazém e
+    o saldo dele no lugar do "geral"). A tag só entra aqui, na conversa com quem está de fora.
+    `product`: o produto pronto do snapshot; `saldo`: a linha de saldo do depósito do armazém."""
+    out = dict(product)
+    out["sku"] = codigo_de(product["sku"], depot)
+    out["components"] = _na_face(product["components"], depot)
+    out["structure"] = _na_face(product["structure"], depot)
+    out["origin"] = info["origem"]
+    out["details"] = {**product["details"], "status": info["status"]}
+    out["price_table"] = price_table
+    # O saldo do armazém entra no lugar do "geral", na mesma posição da lista.
+    out["balances"] = [
+        {**saldo, "depot": GERAL, "in_total": b["in_total"], "sellable": b["sellable"]}
+        if b["depot"] == GERAL
+        else b
+        for b in product["balances"]
+    ]
+    return out
+
+
+def sem_face(product) -> dict:
+    """O produto sem armazém (mala, eletro) na base nova, como as telas o leem: só a peça presa
+    a um armazém aparece com a tag (bp001+a019+a020 usa a019.pi), como antes da migração."""
+    out = dict(product)
+    out["components"] = _na_face(product["components"], GERAL)
+    out["structure"] = _na_face(product["structure"], GERAL)
+    return out
+
+
 def nova(db) -> bool:
     """A base já está na forma nova (um produto por número)? Só a migração cria a tabela."""
     return bool(
