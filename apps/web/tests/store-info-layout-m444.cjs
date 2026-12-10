@@ -152,7 +152,7 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
 ;(async () => {
   const TITULOS = ['Plataforma', 'Conta', 'Faturador', 'Faturador produto', 'Etiqueta', 'Horário Etiqueta', 'Impressão', 'Responsável', 'Equipe',
     'Servidor', 'CNPJ', 'Banco', 'E-mail', 'Fone', 'Senha', 'End. Envio', 'End. Devolução', 'Flex', 'Obs', 'Tipo', 'Vendas', 'Integração', 'Bling ID',
-    'Upseller', 'Restrição', 'Exceções']
+    'Upseller', 'Restrição'] // M-676: a Exceções saiu (as regras ficam na janela da Restrição)
 
   // ─────────────── 1) a barra e o menu
   {
@@ -165,16 +165,16 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     assert.match(barraDe(h), /data-acao="arquivadas"[^>]*><i data-icone="Archive"[^>]*><\/i> Arquivadas/, 'o ícone de hoje')
     assert.doesNotMatch(h, /Todas plataformas|data-campo="plataforma"/, 'saiu o menu de plataforma')
 
-    // O cabeçalho de hoje (a da caixinha, M-568, + 26 colunas, com o Banco da M-446) e o menu com as 26, na ordem, sem a da caixinha.
+    // O cabeçalho de hoje (a da caixinha, M-568, + 25 colunas, com o Banco da M-446 e sem a Exceções da M-676) e o menu com as 25, na ordem, sem a da caixinha.
     assert.deepEqual(cabecalho(h), ['', ...TITULOS])
     const menu = menuDe(h)
     const itens = itensDe(h)
     assert.deepEqual(itens.map((m) => m[2]), TITULOS, 'as colunas na ordem e com o nome do cabeçalho')
     assert.deepEqual(itens.map((m) => m[1]), s.COLUNAS.map((c) => c.chave))
-    assert.equal(s.COLUNAS.length, 26, 'a coluna da caixinha não entra')
-    assert.equal((menu.match(/<input type="checkbox" class="size-4 shrink-0 accent-primary" checked>/g) || []).length, 26, 'tudo marcado')
+    assert.equal(s.COLUNAS.length, 25, 'a coluna da caixinha não entra')
+    assert.equal((menu.match(/<input type="checkbox" class="size-4 shrink-0 accent-primary" checked>/g) || []).length, 25, 'tudo marcado')
     assert.match(menu, /^<popover-content><div class="flex h-6 items-center gap-\[6px\] whitespace-nowrap px-1 text-xs"><button[^>]*>Marcar todas<\/button><span[^>]*>·<\/span><button[^>]*>Limpar<\/button><span[^>]*>·<\/span><button type="button" class="text-primary hover:underline" data-layout-colunas="ordem-original">Ordem original<\/button><\/div>/, 'no alto, numa linha, 6px entre eles: Marcar todas · Limpar · Ordem original')
-    assert.equal((menu.match(/data-layout-filtrar="[^"]+">\s*Filtrar\s*</g) || []).length, 26, '"Filtrar" em cada coluna')
+    assert.equal((menu.match(/data-layout-filtrar="[^"]+">\s*Filtrar\s*</g) || []).length, 25, '"Filtrar" em cada coluna')
 
     // Quem só vê: a mesma barra sem o + Incluir, com o Layout.
     const leitor = await mount({ admin: false })
@@ -225,18 +225,18 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     assert.equal(classeDe(h, 'layout'), 'btn btn-sm h-7 py-0 border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground', 'Layout cheio na cor do tema')
     assert.match(menuDe(h), /data-layout-filtrar="platform">\s*Filtro ligado\s*</, '"Filtro ligado"')
     assert.match(menuDe(h), /data-layout-filtrar="cnpj">\s*Filtrar\s*</)
-    assert.deepEqual(grupos(h), [['ML · 7 CONTAS', 27]], 'só o grupo do Mercado Livre, 7 contas')
+    assert.deepEqual(grupos(h), [['ML · 7 CONTAS', 26]], 'só o grupo do Mercado Livre, 7 contas')
     assert.deepEqual(linhas(h).sort(), ['ml-a', 'ml-b', 'ml-c', 'ml-d', 'ml-e', 'ml-f', 'ml-g'])
     assert.deepEqual(cartoes(h), ['ML · 7 CONTAS'], 'o cartão do celular também')
     assert.match(limpa(h), /7 contas/)
 
-    // Esconder o CNPJ: some do cabeçalho, das linhas e do cartão; o grupo fica com 26.
+    // Esconder o CNPJ: some do cabeçalho, das linhas e do cartão; o grupo fica com 25.
     s.mostrarColuna('cnpj', false)
     await tick()
     h = await p.html()
     assert.deepEqual(cabecalho(h), ['', ...TITULOS.filter((t) => t !== 'CNPJ')])
-    assert.deepEqual(grupos(h), [['ML · 7 CONTAS', 26]])
-    assert.equal(celulasDaLinha(h, 'ml-a'), 26)
+    assert.deepEqual(grupos(h), [['ML · 7 CONTAS', 25]])
+    assert.equal(celulasDaLinha(h, 'ml-a'), 25)
     assert.doesNotMatch(h, /<dt>CNPJ<\/dt>/, 'sem o CNPJ no cartão')
     assert.match(h, /<dt>E-mail<\/dt>/)
     assert.match(menuDe(h), /data-layout-item="cnpj"[^>]*><span class="ordem-alca"[^>]*><\/span><label[^>]*><input type="checkbox" class="size-4 shrink-0 accent-primary"><span/, 'caixinha desmarcada')
@@ -276,7 +276,7 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
   for (const [guardado, esperado] of [['{lixo', []], ['cnpj,,desconhecida,CNPJ, email ,cnpj', ['cnpj', 'email']], ['', []], ['banco', ['banco']]]) {
     const { s, html } = await mount({ guardado })
     assert.deepEqual(s.colunasOcultas, esperado, `guardado: ${JSON.stringify(guardado)}`)
-    assert.equal(cabecalho(await html()).length, 27 - esperado.length)
+    assert.equal(cabecalho(await html()).length, 26 - esperado.length)
   }
 
   // ─────────────── 5) Busca e filtros juntos; o filtro que esconde tudo; a linha da Nova conta
@@ -288,7 +288,7 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     await tick()
     let h = await p.html()
     assert.deepEqual(linhas(h).sort(), ['ml-b', 'ml-c', 'ml-d', 'ml-e', 'ml-f', 'ml-g'], 'busca e filtro valem juntos')
-    assert.deepEqual(grupos(h), [['ML · 6 CONTAS', 27]], '"N contas" = só as visíveis')
+    assert.deepEqual(grupos(h), [['ML · 6 CONTAS', 26]], '"N contas" = só as visíveis')
 
     // Esconder tudo: o vazio de hoje, com o colSpan das colunas à vista.
     s.mostrarColuna('cnpj', false)
@@ -298,7 +298,7 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     h = await p.html()
     assert.deepEqual(linhas(h), [])
     assert.deepEqual(grupos(h), [], 'grupo sem conta visível some')
-    assert.match(h, /<td colspan="25" class="text-center py-8 text-muted-foreground">Nenhuma conta cadastrada\.<\/td>/)
+    assert.match(h, /<td colspan="24" class="text-center py-8 text-muted-foreground">Nenhuma conta cadastrada\.<\/td>/)
     assert.match(h, /Nenhuma conta encontrada\./, 'o cartão do celular também')
 
     // A linha da Nova conta não passa pelo filtro e tem a plataforma e o nome (a Plataforma está escondida).
@@ -307,7 +307,7 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     const nova = h.match(/<tr class="bg-blue-50\/40[\s\S]*?<\/tr>/)[0]
     assert.match(nova, /<select[^>]*>[\s\S]*<\/select>/, 'o campo da plataforma fica')
     assert.match(nova, /id="new-store-account"/, 'o campo do nome fica')
-    assert.match(nova, /<td colspan="21" [^>]*data-nova-conta-larga/, 'célula larga = 25 à vista − 4 (caixinha, Plataforma, Conta e os botões)')
+    assert.match(nova, /<td colspan="20" [^>]*data-nova-conta-larga/, 'célula larga = 24 à vista (M-676) − 4 (caixinha, Plataforma, Conta e os botões)')
     const largura = [...nova.matchAll(/<td(?: colspan="(\d+)")?/g)].reduce((t, m) => t + Number(m[1] || 1), 0)
     assert.equal(largura, s.totalColunas)
     assert.doesNotMatch(h, /Nenhuma conta cadastrada/)
@@ -322,7 +322,7 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     const { s, html } = await mount({ guardado: 'cnpj,email' })
     s.items = []
     s.loading = true
-    assert.match(await html(), /<td colspan="25" class="text-center py-6 text-muted-foreground"><i[^>]*><\/i>\s*carregando…\s*<\/td>/)
+    assert.match(await html(), /<td colspan="24" class="text-center py-6 text-muted-foreground"><i[^>]*><\/i>\s*carregando…\s*<\/td>/)
   }
 
   // ─────────────── 7) editar uma conta filtrada não a some; Atualizar e Ativas/Arquivadas mantêm tudo
@@ -438,12 +438,12 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     const titulo = Object.fromEntries(ths(hf).map((th, i) => [i ? FABRICA[i - 1] : 'selecao', th]))
     const celulas = Object.fromEntries(trs(hf).map((tr) => [/store-row-([^"]+)/.exec(tr)[1], partes(tr, 'td')]))
     for (const tds of Object.values(celulas)) {
-      assert.equal(tds.length, 27)
+      assert.equal(tds.length, 26)
       assert.match(tds[0], /^<td [^>]*data-coluna="selecao"/, 'a caixinha em 1º')
       assert.deepEqual(tds.slice(1).map(lado), FABRICA.map((c) => lado(titulo[c])))
     }
     assert.deepEqual(FABRICA.filter((c) => lado(titulo[c]) === 'left'), ['platform', 'shipping_address', 'return_address', 'observation'])
-    assert.equal(new Set(celulas.cheia).size, 27, 'nenhuma célula igual a outra')
+    assert.equal(new Set(celulas.cheia).size, 26, 'nenhuma célula igual a outra')
 
     // Confere a tela inteira numa ordem: menu, cabeçalho e células, 1 para 1; o resto, como de fábrica.
     const confere = (h, ordem, visiveis = ordem) => {
@@ -527,7 +527,7 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     h = await r.html()
     assert.deepEqual(linhas(h).sort(), ['velha', 'velha-ml'])
     assert.deepEqual(ths(h), ['selecao', ...GUARDADA.filter((c) => c !== 'cnpj')].map((c) => titulo[c]))
-    assert.ok(trs(h).every((tr) => partes(tr, 'td').length === 26 && limpa(partes(tr, 'td')[1]).startsWith('velha')), 'a Conta em 1º, depois da caixinha')
+    assert.ok(trs(h).every((tr) => partes(tr, 'td').length === 25 && limpa(partes(tr, 'td')[1]).startsWith('velha')), 'a Conta em 1º, depois da caixinha')
 
     // Ordem original: a de fábrica, sem a chave nova; caixinhas e filtros ficam.
     r.s.toggleArchivedView()
@@ -562,7 +562,7 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
   {
     const nomes = (h) => [...h.match(/<thead[\s\S]*?<\/thead>/)[0].matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1].trim()).filter(Boolean)
     const todas = nomes(await (await mount({ admin: false })).html())
-    assert.equal(todas.length, 26)
+    assert.equal(todas.length, 25)
     // Coluna fechada pelo grupo: some da tabela e do menu Layout; o resto fica com o Layout da pessoa.
     const fechadas = { contas: { ocultas: ['password', 'email'], sem_layout: false } }
     const p = await mount({ admin: false, colunasDoGrupo: fechadas, guardado: 'cnpj' })
@@ -589,7 +589,7 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     // Administrador: tudo, com Layout, mesmo que o /me viesse com algo.
     const adm = await mount({ admin: true, colunasDoGrupo: semLayout })
     h = await adm.html()
-    assert.equal(nomes(h).length, 26)
+    assert.equal(nomes(h).length, 25)
     assert.ok(ordemDe(h).includes('layout'))
   }
   console.log('store-info-layout-m444: ok')

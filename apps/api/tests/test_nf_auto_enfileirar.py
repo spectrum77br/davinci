@@ -235,9 +235,14 @@ async def _seed_loja(
     etiqueta_sabado_horario: str | None = None,
     etiqueta_sabado_tags: str | None = None,
     account_name: str | None = None, faturador_id: uuid.UUID | None = None,
+    restricao_centros: list[str] | None = None,
 ) -> None:
     """`faturador_id` = usa um faturador já criado (várias lojas no MESMO
-    faturador, como as 21 Shopee + 4 Temu no "upseller 2%" de prod)."""
+    faturador, como as 21 Shopee + 4 Temu no "upseller 2%" de prod).
+    M-676: loja com Restrição e sem `restricao_centros` ganha os três
+    centros marcados (o teste de antes: barra qualquer produto)."""
+    if uf_restrictions and restricao_centros is None:
+        restricao_centros = ["celular", "eletro", "mala"]
     if faturador_id is None and com_faturador:
         f = NfFaturador(
             nome=f"faturador {bling_store_id}", modo="bling", nf_cheia=True,
@@ -263,6 +268,7 @@ async def _seed_loja(
             etiqueta_sabado_horario=etiqueta_sabado_horario,
             etiqueta_sabado_tags=etiqueta_sabado_tags,
             excecoes=excecoes, uf_restrictions=uf_restrictions,
+            restricao_centros=restricao_centros,
             sales_team=sales_team, commercial_team=commercial_team,
         )
     )
@@ -2123,6 +2129,128 @@ async def test_sweep_restricao_loja_fora_do_escopo_enfileira_normal(
     assert sorted(n for c in cmds for n in c.numeros) == [
         "830001", "830002", "830003"
     ]
+
+
+def test_avaliar_restricao_loja_por_centro_de_custo_m676():
+    """M-676: com o centro de cada item, só barra se a UF estiver marcada E
+    algum item for de um centro marcado; basta um item; nenhum centro
+    marcado não barra; centro desconhecido conta como marcado; a exceção
+    (a de valor olha o pedido inteiro) libera por cima; sem `centros_itens`,
+    a regra de antes (só a UF)."""
+    valor = [{"tipo": "valor", "valor": 1500}]
+    palavra = [{"tipo": "palavra", "termos": ["mala"]}]
+    cel = [("dg101.pi", "iPhone 13"), ("x", "Air fryer")]
+
+    def av(regras, centros_itens, centros=("celular",), uf="RS", valor_total=2000, itens=cel):
+        return avaliar_restricao_loja(
+            regras, uf_destino=uf, ufs_restricao=["RS"], valor_total=valor_total,
+            itens=itens[: len(centros_itens)] if centros_itens is not None else itens,
+            centros_restricao=list(centros) if centros is not None else None,
+            centros_itens=centros_itens,
+        )
+
+    # Celular + RS e exceção "Valor do pedido abaixo de R$ 1.500,00" (o exemplo do pedido)
+    assert av(valor, ["Celular"], valor_total=1200) is None
+    assert "não envia pro RS" in av(valor, ["Celular"], valor_total=2000)
+    assert av(valor, ["Eletro"], valor_total=2000) is None, "centro não marcado passa"
+    assert av(valor, ["Celular"], uf="SP") is None, "UF fora da Restrição"
+    # basta um item de centro marcado para barrar o pedido inteiro
+    assert av(valor, ["Eletro", "Celular"]) is not None
+    assert av(valor, ["Eletro", "Mala"]) is None
+    # nenhum centro marcado: não barra
+    assert av(valor, ["Celular"], centros=()) is None
+    assert av(valor, ["Celular"], centros=None) is None
+    # centro desconhecido (sem cadastro): na dúvida, barra
+    assert av(valor, [None]) is not None
+    assert av(valor, [""]) is not None
+    # maiúsculas/espaços não importam
+    assert av(valor, [" CELULAR "], centros=("Celular",)) is not None
+    # exceção de palavra continua liberando por cima do centro
+    assert av(palavra, ["Celular"], itens=[("m1", "Mala de bordo")]) is None
+    # loja sem exceção válida segue inerte (como antes)
+    assert av([], ["Celular"]) is None
+    # sem centros_itens: a regra de antes, só a UF (o agente; a leitura que falhou)
+    assert av(valor, None, centros=()) is not None
+
+
+@pytest.mark.asyncio
+async def test_sweep_restricao_por_centro_de_custo_m676(
+    db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
+):
+    """M-676 no sweep: loja com RJ e só Celular marcado. O pedido de eletro
+    para o RJ enfileira; o de celular vai para 83955 (restrição). O centro
+    vem do cadastro do produto (importacao_estoque.centros_de_custo)."""
+    from app.services import importacao_estoque
+
+    await _seed_loja(
+        db, admin, plataforma="shopee", bling_store_id="930001",
+        excecoes=[{"tipo": "valor", "valor": 700}],
+        uf_restrictions=["RJ"], restricao_centros=["celular"],
+    )
+    await _seed_pedido(
+        db, numero="830001", loja="930001", sku="c1", bling_id=700001,
+        uf_destino="RJ", valorbase=900,
+    )
+    await _seed_pedido(
+        db, numero="830002", loja="930001", sku="e1", bling_id=700002,
+        uf_destino="RJ", valorbase=900,
+    )
+    db.add(Product(user_id=admin.id, sku="c1", name="C1", stock=3))
+    db.add(Product(user_id=admin.id, sku="e1", name="E1", stock=3))
+    await db.commit()
+    pedidos_centro: list[list[str]] = []
+
+    async def _centros(_session, skus):
+        pedidos_centro.append(sorted(skus))
+        return {"c1": "Celular", "e1": "Eletro"}
+
+    monkeypatch.setattr(importacao_estoque, "centros_de_custo", _centros)
+    fake = _FakeBlingSituacao(orders={700001: {"id": 700001, "observacoes": ""}})
+    monkeypatch.setattr(
+        nf_emissao_gerar, "_bling_client_opt", lambda _s: _async_return(fake)
+    )
+
+    summary = await run_auto_enfileirar_nf()
+    assert summary["restricao_loja"] == 1
+    assert summary["enfileirados"] == 1
+    assert fake.chamadas == [(700001, 83955)]
+    assert pedidos_centro == [["c1", "e1"]], "uma leitura só"
+    db.expire_all()
+    cmds = (await db.execute(select(NfCommand))).scalars().all()
+    assert sorted(n for c in cmds for n in c.numeros) == ["830002"]
+
+
+@pytest.mark.asyncio
+async def test_sweep_restricao_centro_leitura_falhou_vale_a_uf_m676(
+    db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
+):
+    """M-676: se a leitura do centro falhar, vale a regra de antes (só a
+    UF): o pedido de eletro para o RJ também é barrado — nunca passa por
+    engano."""
+    from app.services import importacao_estoque
+
+    await _seed_loja(
+        db, admin, plataforma="shopee", bling_store_id="930001",
+        excecoes=[{"tipo": "valor", "valor": 700}],
+        uf_restrictions=["RJ"], restricao_centros=["celular"],
+    )
+    await _seed_pedido(
+        db, numero="830002", loja="930001", sku="e1", bling_id=700002,
+        uf_destino="RJ", valorbase=900,
+    )
+    await db.commit()
+
+    async def _quebra(_session, _skus):
+        raise RuntimeError("caiu")
+
+    monkeypatch.setattr(importacao_estoque, "centros_de_custo", _quebra)
+    fake = _FakeBlingSituacao(orders={700002: {"id": 700002, "observacoes": ""}})
+    monkeypatch.setattr(
+        nf_emissao_gerar, "_bling_client_opt", lambda _s: _async_return(fake)
+    )
+    summary = await run_auto_enfileirar_nf()
+    assert summary["restricao_loja"] == 1
+    assert fake.chamadas == [(700002, 83955)]
 
 
 @pytest.mark.asyncio

@@ -800,6 +800,21 @@ def normaliza_tags_estoque(v: str | None) -> str | None:
     return ", ".join(t for t in STOCK_TAGS if t in escolhidas) or None
 
 
+# M-676: os centros de custo que a Restrição da conta pode barrar (ordem alfabética do rótulo).
+RESTRICAO_CENTROS = ("celular", "eletro", "mala")
+
+
+def normaliza_restricao_centros(v: list[str] | None) -> list[str] | None:
+    """M-676: ["Eletro", "celular"] → ["celular", "eletro"]; vazio → None (nenhum marcado)."""
+    if v is None:
+        return None
+    escolhidos = {str(c).strip().lower() for c in v if str(c).strip()}
+    invalidos = escolhidos - set(RESTRICAO_CENTROS)
+    if invalidos:
+        raise ValueError(f"centro de custo inválido: {', '.join(sorted(invalidos))}")
+    return [c for c in RESTRICAO_CENTROS if c in escolhidos] or None
+
+
 class StoreInfoBase(BaseModel):
     platform: str = Field(min_length=1, max_length=64)
     segment: str | None = None
@@ -823,6 +838,8 @@ class StoreInfoBase(BaseModel):
     uf_restrictions: list[str] | None = None
     # Exceções de envio por loja (migration 0216) — ver StoreExcecao.
     excecoes: list[StoreExcecao] | None = None
+    # M-676 (migration 0598): os centros de custo que a Restrição barra.
+    restricao_centros: list[str] | None = None
     # Código interno de acesso (migration 0136), independente da equipe comercial.
     sales_team: int | None = None
     commercial_team: CommercialTeam | None = None
@@ -847,6 +864,7 @@ class StoreInfoBase(BaseModel):
     _norm_sabado_hora = field_validator("etiqueta_sabado_horario")(normaliza_hora_sabado)
     _norm_sabado_tags = field_validator("etiqueta_sabado_tags")(normaliza_tags_estoque)
     _norm_fat_tipo = field_validator("nf_faturador_por_tipo")(normaliza_faturador_por_tipo)
+    _norm_centros = field_validator("restricao_centros")(normaliza_restricao_centros)
 
 
 class StoreInfoCreate(StoreInfoBase):
@@ -875,6 +893,7 @@ class StoreInfoPatch(BaseModel):
     duoker: bool | None = None
     uf_restrictions: list[str] | None = None
     excecoes: list[StoreExcecao] | None = None
+    restricao_centros: list[str] | None = None
     sales_team: int | None = None
     commercial_team: CommercialTeam | None = None
     nf_faturador_id: UUID | None = None
@@ -897,6 +916,7 @@ class StoreInfoPatch(BaseModel):
     _norm_sabado_hora = field_validator("etiqueta_sabado_horario")(normaliza_hora_sabado)
     _norm_sabado_tags = field_validator("etiqueta_sabado_tags")(normaliza_tags_estoque)
     _norm_fat_tipo = field_validator("nf_faturador_por_tipo")(normaliza_faturador_por_tipo)
+    _norm_centros = field_validator("restricao_centros")(normaliza_restricao_centros)
 
 
 class StoreInfoOut(StoreInfoBase):
