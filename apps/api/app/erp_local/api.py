@@ -911,6 +911,18 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
     # worker asks for it at 08:15 BRT and warns the administrators. 404 still says the key's
     # state, so DaVinci tells "not out yet" (key on) from "off" and from an ERP without this route
     # (FastAPI's own 404, without "chave").
+    # 10/12/2026 (Marco): the item comes without the armazém in its code and the reservation
+    # chooses where it leaves from. Read only: DaVinci's worker asks every minute for what changed
+    # and keeps the armazém beside the order's item (bling_orders.item_armazem), where the
+    # separation, the label and the fence by team read it.
+    @app.get("/api/erp-local/estoque/reserva-pedidos/saidas")
+    def reserva_pedidos_saidas(depois: str = Query("", max_length=40)):
+        from app.erp_local import reserva_pedidos
+
+        with erp.connection() as db:
+            db.execute("BEGIN")
+            return reserva_pedidos.saidas_para_o_davinci(db, depois.strip())
+
     @app.get("/api/erp-local/estoque/reserva-pedidos/relatorio")
     def reserva_pedidos_report(dia: str = Query("", max_length=10)):
         from datetime import UTC, date, datetime

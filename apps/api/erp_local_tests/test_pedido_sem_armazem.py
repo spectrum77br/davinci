@@ -236,3 +236,38 @@ def test_as_leituras_trazem_o_armazem_do_pedido_flex_e_so_dele(erp):
     ):
         assert 'bling_orders o LEFT JOIN "davinci".flex_pedido f ON f.bling_id=o.bling_id' in sql
         assert "json_strip_nulls(json_build_object('codigo',o.item_codigo" in sql
+
+
+def test_o_davinci_le_o_armazem_escolhido_a_carga_inteira_e_o_que_mudou(erp, cena):
+    dv = cena
+    dv.pedido(1001, "6", itens=(("dg9", 1),), numero="313692")
+    dv.pedido(1002, "6", itens=(("dg9.ra", 1),), numero="313693")
+    rodar(erp, dv)
+    with erp.connection() as db:
+        tudo = rp.saidas_para_o_davinci(db)
+        mudou = rp.saidas_para_o_davinci(db, "2000-01-01")
+        nada = rp.saidas_para_o_davinci(db, "9999")
+    # a carga inteira traz só o pedido com item sem armazém; o que mudou traz os dois (o do item
+    # com armazém vem com a lista vazia: o DaVinci tira o armazém que tivesse guardado)
+    assert tudo["pedidos"] == [{"bling_id": 1001, "itens": [{"codigo": "dg9", "armazem": ".sp"}]}]
+    assert tudo["ate"] and tudo["ate"] <= mudou["ate"]
+    assert {p["bling_id"]: p["itens"] for p in mudou["pedidos"]} == {
+        1001: [{"codigo": "dg9", "armazem": ".sp"}],
+        1002: [],
+    }
+    assert nada == {"ate": "9999", "pedidos": []}
+
+
+def test_a_rota_do_armazem_escolhido_so_le_e_responde_vazia_sem_a_reserva(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from app.erp_local.api import create_app
+
+    with TestClient(create_app(tmp_path / "api.sqlite3"), base_url="http://127.0.0.1:8765") as c:
+        r = c.get(
+            "/api/erp-local/estoque/reserva-pedidos/saidas",
+            headers={"X-ERP-Local": "1", "X-ERP-Actor": "davinci", "X-ERP-Role": "user"},
+        )
+        assert (r.status_code, r.json()) == (200, {"ate": "", "pedidos": []})
+        r = c.post("/api/erp-local/estoque/reserva-pedidos/saidas", headers={"X-ERP-Local": "1"})
+        assert r.status_code == 405

@@ -1091,6 +1091,36 @@ def _mudou_saida(davinci, livro) -> bool:
     return str((davinci or {}).get("armazem") or "").strip().lower() != (saida.get("pedido") or "")
 
 
+def saidas_para_o_davinci(db, depois="") -> dict:
+    """Só leitura, para o DaVinci (separação, etiqueta e cerca por equipe leem o armazém pelo
+    código do item): o armazém em que ficou cada item que chegou sem o armazém no código.
+
+    {"ate": o maior `atualizado_em` lido, "pedidos": [{"bling_id", "itens": [{"codigo",
+    "armazem"}]}]}. Sem `depois` é a carga inteira: só os pedidos que têm algum item assim. Com
+    ele, todo pedido do livro mexido desde então, com a lista vazia quando não tem mais nenhum (o
+    DaVinci tira o armazém que tinha guardado)."""
+    sql = "SELECT bling_id,itens,atualizado_em FROM reserva_pedidos WHERE "
+    try:
+        if depois:
+            rows = db.execute(sql + "atualizado_em>=? ORDER BY atualizado_em", (depois,)).fetchall()
+        else:
+            rows = db.execute(sql + "instr(itens,'\"saida\"')>0 ORDER BY atualizado_em").fetchall()
+    except sqlite3.OperationalError:  # a reserva pelos pedidos nunca rodou nesta base
+        rows = []
+    pedidos, ate = [], depois or ""
+    for bling_id, itens, atualizado_em in rows:
+        escolhas = {}
+        for item in json.loads(itens) or []:
+            saida = item.get("saida") if isinstance(item, dict) else None
+            if isinstance(saida, dict) and saida.get("armazem"):
+                codigo = str(item.get("codigo") or "").strip().lower()
+                escolhas.setdefault(codigo, str(saida["armazem"]))
+        itens_ = [{"codigo": c, "armazem": a} for c, a in sorted(escolhas.items())]
+        pedidos.append({"bling_id": int(bling_id), "itens": itens_})
+        ate = max(ate, str(atualizado_em or ""))
+    return {"ate": ate, "pedidos": pedidos}
+
+
 def saidas_do_livro(db, bling_id) -> dict[tuple[str, str], list[str]]:
     """{(código, quantidade): [armazém, …]} dos itens que a reserva do pedido abriu sem o armazém
     no código: a baixa sai do mesmo armazém em que a reserva ficou."""
