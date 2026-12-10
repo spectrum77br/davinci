@@ -66,8 +66,15 @@ async def test_editar_excluir_e_repetir_exclusao(db, client, auth_as, make_user,
     alterada, removida, repetida = resultados
     assert alterada.status_code == 200
     assert edicao.items() <= alterada.json().items()
-    assert removida.status_code == 204
     assert repetida.status_code == 200
-    assert repetida.json()["excluidos"] == []
-    assert [item["id"] for item in repetida.json()["recusados"]] == [uid]
+    # O excluir e o "excluir vários" esperam pela mesma linha. A edição grava uma versão nova dela,
+    # e daí o Postgres não garante quem dos dois a pega primeiro: quem pegar apaga, e o outro não
+    # acha a conta. As duas ordens valem; a conta sai UMA vez só e nada dá erro.
+    excluidos = [str(i) for i in repetida.json()["excluidos"]]
+    recusados = [item["id"] for item in repetida.json()["recusados"]]
+    if removida.status_code == 204:
+        assert (excluidos, recusados) == ([], [uid])
+    else:
+        assert removida.status_code == 404
+        assert (excluidos, recusados) == ([uid], [])
     assert all(item["id"] != uid for item in (await client.get(rota)).json())
