@@ -12,8 +12,9 @@ Dois lados:
     (JSON-RPC 2.0 por POST, resposta JSON simples; GET => 405 porque não
     abrimos stream; DELETE => fim de sessão, sem estado aqui). Só o
     necessário: initialize, ping, tools/list, tools/call (criar, listar,
-    concluir, consultar pedido). Com freios: corpo até 64 KB, lote até 5 mensagens, 30 chamadas
-    de ferramenta por minuto.
+    concluir, consultar pedido, mudanças e, desde 10/12/2026, ler o código do
+    DaVinci — services/claude_codigo). Com freios: corpo até 64 KB, lote até 5
+    mensagens, 30 chamadas de ferramenta por minuto (60 para ler o código).
 
 O token não vai pros access logs: `mascarar_token_no_access_log` (main.py)
 troca o segmento por *** e o Caddy tem filtro equivalente.
@@ -67,11 +68,17 @@ INSTRUCOES = (
     "`pedir_mudanca` diz qual vale); `listar_mudancas` para ver em que pé estão; "
     "`perguntar_sobre_o_sistema` quando quiser saber COMO um processo do sistema funciona "
     "(um robô lê o código e responde em alguns minutos) e `ver_resposta_do_sistema` para "
-    "ler a resposta. Responda sempre com o texto devolvido pela ferramenta."
+    "ler a resposta. `ver_pastas_do_codigo`, `buscar_no_codigo` e `ler_arquivo_do_codigo` "
+    "leem o código do DaVinci que está no ar (só leitura): ANTES de `pedir_mudanca`, "
+    "confira no código como a tela ou a regra funciona hoje e se o que o usuário quer já "
+    "existe — se já existir, mostre onde em vez de pedir; se não, cite no pedido os "
+    "arquivos e linhas que você leu. Responda sempre com o texto devolvido pela ferramenta."
 )
 MAX_CORPO_BYTES = 64 * 1024
 MAX_LOTE = 5
 LIMITE_CHAMADAS_MIN = 30
+# Ler o código (10/12/2026) pede muitas chamadas seguidas: conta à parte.
+LIMITE_CODIGO_MIN = 60
 ORIGENS_PERMITIDAS_EXTRA = ("https://claude.ai", "https://claude.com")
 _RX_TOKEN_NO_PATH = re.compile(r"(/api/claude-mcp/)[0-9a-f]{16,}")
 
@@ -287,17 +294,21 @@ async def _chamar_ferramenta(
     _schema, executar = ferramenta
     if not isinstance(args, dict):
         return _rpc_error(id_, -32602, "`arguments` precisa ser um objeto")
+    codigo = str(nome) in claude_tarefas.FERRAMENTAS_CODIGO
     try:
         await sliding_window_check(
-            key=f"claude_mcp:rl:{conector.id}", limit=LIMITE_CHAMADAS_MIN, window_seconds=60
+            key=f"claude_mcp:rl:{'codigo:' if codigo else ''}{conector.id}",
+            limit=LIMITE_CODIGO_MIN if codigo else LIMITE_CHAMADAS_MIN,
+            window_seconds=60,
         )
     except RateLimitError as e:
         conector.ultimo_erro = "limite de chamadas por minuto atingido"
         await session.commit()
+        oque = "Muitas leituras do código" if codigo else "Muitas tarefas"
         return _rpc_result(
             id_,
             _texto(
-                f"Muitas tarefas em sequência; tente de novo em {e.retry_after} segundos.",
+                f"{oque} em sequência; tente de novo em {e.retry_after} segundos.",
                 erro=True,
             ),
         )

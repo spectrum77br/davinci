@@ -25,6 +25,7 @@ Regras:
 
 from __future__ import annotations
 
+import asyncio
 import re
 import unicodedata
 from contextvars import ContextVar
@@ -1341,7 +1342,11 @@ TOOL_PEDIR_MUDANCA: dict[str, Any] = {
         "`criar_tarefa`) nem para mexer em dados de um pedido/produto. Antes de chamar, "
         "garanta que o pedido está claro: o que acontece hoje, o que deve acontecer, em "
         "qual tela/menu, e um exemplo (número de pedido, produto, print descrito) se houver "
-        "— se faltar algo importante, pergunte ao usuário primeiro. Uma mudança por pedido. "
+        "— se faltar algo importante, pergunte ao usuário primeiro. ANTES de pedir, confira "
+        "no código (`buscar_no_codigo`, `ler_arquivo_do_codigo`) como a tela ou a regra "
+        "funciona hoje e se o que o usuário quer já existe: se já existir, mostre onde e "
+        "como usar em vez de pedir; se não, cite na descrição os arquivos e linhas que você "
+        "leu (ex.: apps/web/pages/pedidos.vue:120). Uma mudança por pedido. "
         "Só para administradores."
     ),
     "inputSchema": {
@@ -1385,7 +1390,9 @@ TOOL_PERGUNTAR_SISTEMA: dict[str, Any] = {
         "resposta NÃO é imediata: costuma levar alguns minutos; avise o usuário e, quando "
         "ele pedir, use `ver_resposta_do_sistema` com o código devolvido (ex.: P-12). "
         "Uma pergunta por vez, clara e com o contexto (tela, número de pedido, produto). "
-        "Para MUDAR algo no sistema use `pedir_mudanca`. Só para administradores."
+        "Para MUDAR algo no sistema use `pedir_mudanca`. Dúvida que você mesmo responde "
+        "lendo o código (`buscar_no_codigo`, `ler_arquivo_do_codigo`) não precisa esperar o "
+        "robô: leia direto. Só para administradores."
     ),
     "inputSchema": {
         "type": "object",
@@ -1564,6 +1571,162 @@ async def listar_mudancas(session: AsyncSession, *, dono: User, args: dict[str, 
     return "\n".join(sistema_mudancas.linha_para_o_claude(m, nomes) for m in itens)
 
 
+# ---- ler o código do DaVinci (Eduardo, 10/12/2026) ----------------------------
+# "ele não está conseguindo ler o código do nosso sistema … as mudanças que ele
+# está fazendo quase sempre têm problema porque não consulta o código e algumas
+# coisas já têm". Só leitura, só admin; as travas estão em services/claude_codigo.
+
+_LEITURA_DO_CODIGO = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": False,
+}
+
+TOOL_VER_PASTAS_CODIGO: dict[str, Any] = {
+    "name": "ver_pastas_do_codigo",
+    "title": "Ver as pastas do código do DaVinci",
+    "description": (
+        "Mostra como o código do DaVinci (o que está no ar) está organizado: sem `pasta`, o "
+        "mapa (telas em apps/web/pages, regras em apps/api/app/services, rotas em "
+        "apps/api/app/routers, tabelas em apps/api/app/models…); com `pasta`, o que tem "
+        "dentro dela. Só leitura. Use para se localizar antes de `buscar_no_codigo` e "
+        "`ler_arquivo_do_codigo`. Só para administradores."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "pasta": {
+                "type": "string",
+                "description": "Ex.: apps/web/pages ou apps/api/app/services (vazio = o mapa).",
+            },
+        },
+    },
+    "annotations": {"title": "Ver as pastas do código do DaVinci", **_LEITURA_DO_CODIGO},
+}
+
+TOOL_BUSCAR_CODIGO: dict[str, Any] = {
+    "name": "buscar_no_codigo",
+    "title": "Procurar no código do DaVinci",
+    "description": (
+        "Procura um texto no código do DaVinci que está no ar (tela e servidor), sem "
+        "diferenciar maiúscula nem acento, e devolve arquivo, linha e o trecho. Use ANTES "
+        "de `pedir_mudanca` para ver como a tela ou a regra funciona hoje e se o que o "
+        "usuário quer já existe — procure pelo texto que aparece na tela (nome do botão, da "
+        "coluna, do menu) ou pelo nome da regra. Depois leia em volta com "
+        "`ler_arquivo_do_codigo`. Os testes ficam de fora, a não ser com incluir_testes. "
+        "Só leitura; segredos aparecem como [oculto]. Só para administradores."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "texto": {
+                "type": "string",
+                "description": "O que procurar (2 a 200 letras), ex.: Aguardando Cancelamento.",
+            },
+            "pasta": {
+                "type": "string",
+                "description": "Só nesta pasta, ex.: apps/web/pages ou apps/api/app/services.",
+            },
+            "incluir_testes": {
+                "type": "boolean",
+                "description": "true = procura também nos testes (padrão: false).",
+            },
+        },
+        "required": ["texto"],
+    },
+    "annotations": {"title": "Procurar no código do DaVinci", **_LEITURA_DO_CODIGO},
+}
+
+TOOL_LER_ARQUIVO_CODIGO: dict[str, Any] = {
+    "name": "ler_arquivo_do_codigo",
+    "title": "Ler um arquivo do código do DaVinci",
+    "description": (
+        "Mostra um arquivo do código do DaVinci que está no ar, com o número de cada linha, "
+        "até 400 linhas por vez (use `de` e `ate` para ir por partes; aceita também "
+        "caminho:linha, ex.: apps/web/pages/pedidos.vue:120). Use para entender como a tela "
+        "ou a regra funciona antes de `pedir_mudanca` ou para responder uma dúvida do "
+        "usuário. Só leitura; segredos aparecem como [oculto]. Só para administradores."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "caminho": {
+                "type": "string",
+                "description": (
+                    "Caminho a partir de apps/api ou apps/web, como veio em "
+                    "`buscar_no_codigo`, ex.: apps/api/app/services/margem.py."
+                ),
+            },
+            "de": {"type": "integer", "description": "Primeira linha (padrão: 1)."},
+            "ate": {
+                "type": "integer",
+                "description": "Última linha (padrão: de + 399; no máximo 400 por vez).",
+            },
+        },
+        "required": ["caminho"],
+    },
+    "annotations": {"title": "Ler um arquivo do código do DaVinci", **_LEITURA_DO_CODIGO},
+}
+
+
+async def _ler_codigo(dono: User, ferramenta: str, fn: Any, **kw: Any) -> str:
+    from app.services import claude_codigo
+
+    if dono.role != UserRole.ADMIN:
+        raise TarefaInvalidaError("Ler o código do sistema é só para administradores.")
+    conector = CONECTOR_ATUAL.get()
+    try:
+        texto = await asyncio.to_thread(fn, **kw)
+    except claude_codigo.CodigoInvalidoError as exc:
+        logger.info(
+            "claude_codigo_recusado", ferramenta=ferramenta, conector=str(conector),
+            motivo=str(exc)[:200],
+        )
+        raise TarefaInvalidaError(str(exc)) from exc
+    logger.info(
+        "claude_codigo", ferramenta=ferramenta, conector=str(conector),
+        **{k: str(v)[:200] for k, v in kw.items() if v not in (None, "")},
+    )
+    return texto
+
+
+async def ver_pastas_do_codigo(session: AsyncSession, *, dono: User, args: dict[str, Any]) -> str:
+    from app.services import claude_codigo
+
+    return await _ler_codigo(
+        dono, "ver_pastas_do_codigo", claude_codigo.ver_pastas, pasta=args.get("pasta")
+    )
+
+
+async def buscar_no_codigo(session: AsyncSession, *, dono: User, args: dict[str, Any]) -> str:
+    from app.services import claude_codigo
+
+    return await _ler_codigo(
+        dono,
+        "buscar_no_codigo",
+        claude_codigo.buscar,
+        texto=args.get("texto"),
+        pasta=args.get("pasta"),
+        incluir_testes=args.get("incluir_testes") is True,
+    )
+
+
+async def ler_arquivo_do_codigo(
+    session: AsyncSession, *, dono: User, args: dict[str, Any]
+) -> str:
+    from app.services import claude_codigo
+
+    return await _ler_codigo(
+        dono,
+        "ler_arquivo_do_codigo",
+        claude_codigo.ler,
+        caminho=args.get("caminho"),
+        de=args.get("de"),
+        ate=args.get("ate"),
+    )
+
+
 FERRAMENTAS: dict[str, tuple[dict[str, Any], Any]] = {
     TOOL_CRIAR_TAREFA["name"]: (TOOL_CRIAR_TAREFA, criar_tarefa),
     TOOL_LISTAR_TAREFAS["name"]: (TOOL_LISTAR_TAREFAS, listar_tarefas),
@@ -1575,4 +1738,13 @@ FERRAMENTAS: dict[str, tuple[dict[str, Any], Any]] = {
     TOOL_LISTAR_MUDANCAS["name"]: (TOOL_LISTAR_MUDANCAS, listar_mudancas),
     TOOL_PERGUNTAR_SISTEMA["name"]: (TOOL_PERGUNTAR_SISTEMA, perguntar_sobre_o_sistema),
     TOOL_VER_RESPOSTA["name"]: (TOOL_VER_RESPOSTA, ver_resposta_do_sistema),
+    TOOL_VER_PASTAS_CODIGO["name"]: (TOOL_VER_PASTAS_CODIGO, ver_pastas_do_codigo),
+    TOOL_BUSCAR_CODIGO["name"]: (TOOL_BUSCAR_CODIGO, buscar_no_codigo),
+    TOOL_LER_ARQUIVO_CODIGO["name"]: (TOOL_LER_ARQUIVO_CODIGO, ler_arquivo_do_codigo),
 }
+
+# Ler o código pede muitas chamadas seguidas: limite por minuto próprio (o
+# roteador do MCP usa LIMITE_CODIGO_MIN para estas).
+FERRAMENTAS_CODIGO = frozenset(
+    {TOOL_VER_PASTAS_CODIGO["name"], TOOL_BUSCAR_CODIGO["name"], TOOL_LER_ARQUIVO_CODIGO["name"]}
+)
