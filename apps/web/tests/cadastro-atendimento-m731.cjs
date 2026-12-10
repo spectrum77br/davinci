@@ -59,7 +59,7 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
   // ═════════════════════════════════════════ lib/navGroups: o grupo Atendimento
   {
     const grupos = nav.TABS_CADASTROS_GRUPO.map((g) => g.label)
-    assert.deepEqual(grupos, ['Conciliação', 'Contas', 'Estoque', 'Marketing', 'Pedidos', 'Venda', 'Atendimento'], 'no fim, depois de Venda (o texto do pedido)')
+    assert.deepEqual(grupos, ['Conciliação', 'Contas', 'Estoque', 'Financeiro', 'Marketing', 'Pedidos', 'Venda', 'Atendimento'], 'no fim, depois de Venda (o texto do pedido; M-726: Financeiro na A–Z)')
     const atend = nav.TABS_CADASTROS_GRUPO.at(-1)
     assert.deepEqual(atend.abas.map((t) => [t.label, t.to, t.soComChave, !!t.adminOnly, t.resource]), [
       ['Contas', '/cadastros/atendimento-contas', 'atendimento', false, undefined],
@@ -280,7 +280,7 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
     assert.deepEqual(t.chamadas, [['GET', '/api/atendimento/canais']], 'só a leitura de sempre ao abrir')
     const f = fileiras(h)
     assert.equal(f.length, 3, 'três fileiras')
-    assert.deepEqual(f[1], ['Conciliação', 'Contas', 'Estoque', 'Marketing', 'Pedidos', 'Venda', '*Atendimento'], 'Atendimento no fim, marcado')
+    assert.deepEqual(f[1], ['Conciliação', 'Contas', 'Estoque', 'Financeiro', 'Marketing', 'Pedidos', 'Venda', '*Atendimento'], 'Atendimento no fim, marcado (administrador: com o Financeiro da M-726)')
     assert.deepEqual(f[2], ['*Contas', 'Zap'], 'SÓ 2 abas')
     assert.deepEqual(titulos(h), ['', 'Plataforma', 'Conta', 'Caixa', 'Última leitura', 'Erro', 'Agente'])
     assert.match(tabela(h), /<table class="tabela-padrao w-full min-w-\[760px\] table-fixed border-collapse">/, 'a mesma largura (table-fixed)')
