@@ -1,6 +1,8 @@
-"""Estoque › Anúncios (servidor), M-709 (10/12/2026): Estoque produto é o Estoque de venda (a soma
-de todos os armazéns da M-705) e cada linha ganha o Flex da conta dela: armazem_flex, estoque_flex,
-flex e flex_loja, com filtros, ordem e o que o Excel usa. Só mostra: nada vai à loja.
+"""Estoque › Anúncios (servidor), M-709 (10/12/2026): com `estoque_de_venda` (a tela da M-710),
+Estoque produto é o Estoque de venda (a soma de todos os armazéns da M-705), na coluna e no filtro;
+sem ele, a conta de antes (a soma M-359 que a tela de hoje mostra e filtra). Cada linha ganha o
+Flex da conta dela: armazem_flex, estoque_flex, flex e flex_loja, com filtros, ordem e o que o
+Excel usa. Só mostra: nada vai à loja.
 
 A cópia do DaVinci e o Flex lido (anuncios_flex) são montados aqui; nada é lido do DaVinci."""
 
@@ -133,6 +135,7 @@ def aba(erp):
 
 def linhas(erp, **params):
     params.setdefault("situacao", EVERY)
+    params.setdefault("estoque_de_venda", True)
     return {r["chave_id"]: r for r in listings.anuncios(erp, todas=True, **params)["rows"]}
 
 
@@ -167,7 +170,10 @@ def test_soma_com_kit_armazem_a_armazem(aba):
 def test_negativo_sem_piso(aba):
     assert linhas(aba)[EX2]["estoque_produto"] == -1
     assert (
-        listings.anuncios(aba, situacao=EVERY, estoque_produto="negativo")["total"] == 2
+        listings.anuncios(aba, situacao=EVERY, estoque_produto="negativo", estoque_de_venda=True)[
+            "total"
+        ]
+        == 2
     )  # EX2 e VAR2
 
 
@@ -423,3 +429,44 @@ def test_lista_de_tags_vazia_nao_quebra_a_aba(erp):
         ".sp",
         0,
     )
+
+
+def menos_dois(erp, sku):
+    """O código com Disponível −2 (Físico 0, Reservado 2)."""
+    with erp.connection() as db:
+        db.execute("UPDATE balances SET physical='0', reserved='2' WHERE sku=?", (sku,))
+
+
+TAGS_TELA = ".cd,.ci,.dv,.pi,.ra,.sp"
+MODOS = {
+    "codigo": {},
+    "m359": {"por_numero": True, "tags_envio": TAGS_TELA},
+    "venda": {"estoque_de_venda": True},
+    "venda_por_numero": {"estoque_de_venda": True, "por_numero": True, "tags_envio": TAGS_TELA},
+}
+
+
+def test_estoque_produto_de_cada_conta(aba):
+    # dg055.ci inativo com 4 e dg055.sp −2: a soma M-359 (a da tela de hoje, conta o inativo) dá
+    # 2; o Estoque de venda (só o ativo) dá −2; sem número, o código do anúncio (dg055.ci) dá 4.
+    menos_dois(aba, "dg055.sp")
+    valor = {
+        modo: linhas(aba, **{"estoque_de_venda": False, **params})[INATIVO]["estoque_produto"]
+        for modo, params in MODOS.items()
+    }
+    assert valor == {"codigo": 4, "m359": 2, "venda": -2, "venda_por_numero": -2}
+
+
+@pytest.mark.parametrize("modo", MODOS)
+def test_a_coluna_e_o_filtro_do_estoque_produto_sao_a_mesma_conta(aba, modo):
+    """O filtro Negativo/Positivo/Zerado traz exatamente as linhas cujo Estoque produto mostrado
+    tem esse sinal, em toda conta (antes da correção, com `por_numero` a tela mostrava a soma
+    M-359 e o filtro ia pelo Estoque de venda: dg055 aparecia 2 e caía no Negativo)."""
+    menos_dois(aba, "dg055.sp")
+    params = {"situacao": EVERY, "todas": True, **MODOS[modo]}
+    todas = listings.anuncios(aba, **params)["rows"]
+    for sinal in ("negativo", "positivo", "zerado"):
+        filtradas = listings.anuncios(aba, estoque_produto=sinal, **params)["rows"]
+        assert {r["chave_id"] for r in filtradas} == {
+            r["chave_id"] for r in todas if listings._sign(r["estoque_produto"]) == sinal
+        }, sinal

@@ -1057,10 +1057,14 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         flex: str = Query("", max_length=40),
         estoque_flex: str = Query("", max_length=40),
         ordem: str = Query("", max_length=20),
+        # M-709: Estoque produto (column and filter) as the Estoque de venda; without it, the
+        # count of the screen of today (M-359 with por_numero).
+        estoque_de_venda: int = Query(0, ge=0, le=1),
     ):
         """Produtos 2 › Anúncios (M-161/M-162): one row per listing variation, linked or not,
         from DaVinci's copy. Read only; `todas=1` brings every filtered row (Excel). M-709: each
-        row with its Estoque de venda and the Flex of its account; nothing is sent to a store."""
+        row with the Flex of its account and, with `estoque_de_venda=1`, its Estoque de venda as
+        Estoque produto; nothing is sent to a store."""
         from app.erp_local import listings
 
         # Built here (not by FastAPI's encoder): with todas=1 it is every row of the tab.
@@ -1087,6 +1091,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 flex=flex,
                 estoque_flex=estoque_flex,
                 ordem=ordem,
+                estoque_de_venda=bool(estoque_de_venda),
             )
         )
 

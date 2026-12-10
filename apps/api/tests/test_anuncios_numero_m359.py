@@ -3,12 +3,15 @@
 Com `por_numero=1` e as tags de Cadastros › Tag de envio (`tags_envio`), GET /api/erp-local/anuncios
 e /anuncios/codigos (listings.anuncios / listings.codigos):
 - cada linha ganha `produto_numero` (vazio sem produto); `produto_sku` segue com o código inteiro;
+- Estoque produto = a soma do Estoque de todos os códigos não excluídos do número (ativos e
+  inativos, todas as tags); kit soma só kits; um saldo desconhecido deixa a soma vazia;
 - "SKU diferente" compara os números ("manual" nunca);
-- o filtro Código do produto e a lista de códigos vão pelo número.
+- os filtros Estoque produto e Código do produto e a lista de códigos vão pelo número.
 Sem `por_numero`, ou sem as tags, a resposta é a de antes.
-M-709 (10/12/2026): o Estoque produto é o Estoque de venda (estoque_venda.calcular, M-705), com
-ou sem `por_numero`: a soma dos códigos ATIVOS do número, todas as tags; kit soma só kits; um
-saldo desconhecido deixa a soma vazia; o código da linha inativo ou excluído no ERP: 0.
+M-709 (10/12/2026): só com `estoque_de_venda=1` (a tela da M-710) o Estoque produto — a coluna e
+o filtro — é o Estoque de venda (estoque_venda.calcular, M-705), com ou sem `por_numero`: a soma
+dos códigos ATIVOS do número, todas as tags; kit pelos armazéns; um saldo desconhecido deixa a
+soma vazia. Sem ele, a conta de antes, a que a tela de hoje mostra (anuNumberStock) e filtra.
 A função `numero` é a mesma regra do cadastro do produto (services/produto_regras.sku_base). Só
 dados FALSOS: a cópia do DaVinci e o Estoque do ERP montados aqui, sem banco do ERP e sem rede.
 """
@@ -166,21 +169,20 @@ def test_sem_por_numero_ou_sem_tags_a_resposta_e_a_de_antes(aba):
     linhas = _linhas(antes)
     kfa = linhas["B0GXCF869N"]
     assert "produto_numero" not in kfa
-    # M-709: o Estoque de venda também sem `por_numero` (dg054.ci 118 + dg054.sp 100).
-    assert kfa["estoque_produto"] == 218
+    assert kfa["estoque_produto"] == 118
     assert kfa["sku_diferente"] is True
-    assert linhas["MLB7991021066"]["estoque_produto"] == 7
+    assert linhas["MLB7991021066"]["estoque_produto"] == 4
     assert "por_numero" not in aba  # sem tags, nada foi lido nem guardado
 
 
 def test_por_numero_soma_o_estoque_e_compara_os_numeros(aba):
     linhas = _linhas(listings.anuncios(None, situacao=TODAS, por_numero=True, tags_envio=TAGS))
     kfa = linhas["B0GXCF869N"]
-    # M-709: dg054.ci + dg054.sp; inativos e excluído no ERP não somam (antes: 770).
+    # dg054.ci + dg054.sp + dg054.ra + dg054.sa (inativos); fora só o excluído no ERP.
     assert (kfa["produto_numero"], kfa["produto_sku"], kfa["estoque_produto"]) == (
         "dg054",
         "dg054.ci",
-        218,
+        770,
     )
     assert kfa["sku_diferente"] is False  # dg054.sp × dg054.ci: só a tag muda
     assert kfa["estoque_anuncio"] == 4  # Estoque anúncio não muda
@@ -261,3 +263,21 @@ def test_uma_leitura_guardada_por_lista_de_tags(aba):
     assert aba["por_numero"][tags_da_lista(TAGS)] is guardada
     listings.anuncios(None, por_numero=True, tags_envio=".ci")
     assert len(aba["por_numero"]) == 2
+
+
+@pytest.mark.parametrize("por", [{}, {"por_numero": True, "tags_envio": TAGS}])
+def test_estoque_de_venda_e_a_coluna_e_o_filtro(aba, por):
+    """M-709: com `estoque_de_venda`, o Estoque produto é o Estoque de venda (só os ativos do
+    número: dg054.ci 118 + dg054.sp 100; o kit pelos armazéns), com ou sem `por_numero`, e o
+    filtro vai pelo mesmo número que a linha mostra."""
+    venda = {**por, "estoque_de_venda": True}
+    linhas = _linhas(listings.anuncios(None, situacao=TODAS, **venda))
+    assert linhas["B0GXCF869N"]["estoque_produto"] == 218
+    assert linhas["MLB7991021066"]["estoque_produto"] == 7
+    for modo in (por, venda):
+        todas = listings.anuncios(None, situacao=TODAS, **modo)["rows"]
+        for sinal in ("negativo", "positivo", "zerado"):
+            filtradas = listings.anuncios(None, situacao=TODAS, estoque_produto=sinal, **modo)
+            assert {r["anuncio"] for r in filtradas["rows"]} == {
+                r["anuncio"] for r in todas if listings._sign(r["estoque_produto"]) == sinal
+            }, (modo, sinal)

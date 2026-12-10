@@ -20,13 +20,16 @@ until 30/11, is still accepted), and `fora_da_lista` counts the ones left out.
 "Organizar" is gone: `listing_hidden` stays as it is, but hides nothing any more.
 
 Nothing here writes: links and the stock cap are DaVinci's, through its own routes. M-709
-(10/12/2026): "Estoque produto" is the Estoque de venda of the NÚMERO of the linked code — the code
-without its tag (dg054 and dg054.ci → dg054; new rule of 10/12, products with no tag) —, the same
-sum the stores get from M-705 (estoque_venda.calcular), without its floor 0, whatever `por_numero`
-says; an excluded code with a tag does not zero it. The armazém of a register (for Estoque Flex)
-comes from one function, estoque_venda.armazem_do_registro. With
-`por_numero` and the tags (M-359) the número still names the product (produto_numero, SKU diferente,
-Código do produto). Each row also gets the Flex of its account (_linhas_venda): the armazém of the
+(10/12/2026): with `estoque_de_venda` (the screen of M-710 asks for it), "Estoque produto" (the
+column and its filter) is the Estoque de venda of the NÚMERO of the linked code — the code without
+its tag (dg054 and dg054.ci → dg054; new rule of 10/12, products with no tag) —, the same sum the
+stores get from M-705 (estoque_venda.calcular), without its floor 0, whatever `por_numero` says;
+an excluded code with a tag does not zero it. Without it, the one of before, the one the screen of
+today shows (and filters by): with `por_numero`, the M-359 sum of the número (_number_view, the
+Total of Estoque › Produtos); without, the stock of the code. The armazém of a register (for
+Estoque Flex) comes from one function, estoque_venda.armazem_do_registro. With `por_numero` and the
+tags (M-359) the número still names the product (produto_numero, SKU diferente, Código do
+produto). Each row also gets the Flex of its account (_linhas_venda): the armazém of the
 Flex column of Cadastros › Contas, the Disponível of the product there and "Ativado"/"Desativado",
 and what the Flex robot last read at the store (anuncios_flex). Only shown: nothing is sent.
 """
@@ -832,12 +835,31 @@ def _by_number(cached, tags_envio):
 
 def _number_view(cached, tags):
     """One reading for every row (never one per row):
+    - `estoque`: per número, the sum of the Estoque (the number of the Produtos list, erp_stock)
+      of every product of the ERP with that número that is not excluded in the ERP, active or
+      inactive, any tag: the Total of Estoque › Produtos (static/product-number.js), so one only
+      excluded in DaVinci's copy, inactive here, counts too. A kit is a número of its own
+      ("dg054+a001"), so its sum is of the kits' stock only, never of the simple product. One
+      unknown stock leaves the sum unknown (None). A service has no stock: left out. It is the
+      Estoque produto of the screen of today (anuNumberStock, the same rule) and of its filter;
+      the Estoque de venda (M-709) only with `estoque_de_venda` (anuncios).
     - `linhas`: per "Vinculado" row, (its número, sku_diferente by número): dg054.sp listed for
       dg054.ci is not "SKU diferente" any more; "manual" never was (build). A row left on an
       excluded product has none.
-    - `codigos`: the list of the filter by Código do produto, by número.
-    M-709: the Estoque produto by número left this reading (it is the Estoque de venda of every
-    row now, _linhas_venda)."""
+    - `codigos`: the list of the filter by Código do produto, by número."""
+    stock = cached["stock"]
+    sums = {}
+    for p in cached["catalog"]:
+        if p["kind"] == "service" or p["status"] == "deleted":
+            continue
+        number = numero(p["sku"], tags)
+        value = stock.get(p["sku"].casefold())
+        if value is None:
+            sums[number] = None
+        elif number not in sums:
+            sums[number] = value
+        elif sums[number] is not None:
+            sums[number] += value
     lines = {}
     for row in cached["built"]["rows"]:
         if row["situacao"] != LINKED or not row["produto_sku"]:
@@ -846,6 +868,7 @@ def _number_view(cached, tags):
         different = bool(row["sku_diferente"]) and numero(row["sku_anuncio"], tags) != number
         lines[row["chave_id"]] = (number, different)
     return {
+        "estoque": sums,
         "linhas": lines,
         "codigos": _code_index(cached["built"]["rows"], lines, columns=("produto",)),
     }
@@ -1059,6 +1082,7 @@ def anuncios(
     flex="",
     estoque_flex="",
     ordem="",
+    estoque_de_venda=False,
 ):
     """GET /api/erp-local/anuncios: one page of the tab (or every filtered row, for the Excel).
     Without the Situação filter the "Nada a vincular" rows are left out and counted in
@@ -1067,19 +1091,23 @@ def anuncios(
     empty list, no row), "menos" every row but those (an empty list, every row).
     M-359: `por_numero` with the tags of Cadastros › Tag de envio (`tags_envio`, the screen reads
     them from DaVinci): each row gets `produto_numero` (the code without the tag; "" without a
-    product), "SKU diferente" compares the números, and the filter by Código do produto goes by
-    them. Without it, or without the tags, the answer is the one of before.
-    M-709: every row gets Estoque produto (the Estoque de venda), `sem_registro_estoque`,
-    `armazem_flex`, `estoque_flex`, `flex` and `flex_loja` (_linhas_venda), with or without
-    `por_numero`. `flex` (ativado, desativado, sem_flex) and `estoque_flex` (com_estoque,
-    sem_flex, zerado) keep only the checked ones, as the other filters; `ordem` sorts by
-    estoque_flex or flex ("-" in front: from the largest)."""
+    product), Estoque produto is the sum of its número (_number_view), "SKU diferente" compares
+    the números, and the filters by Estoque produto and Código do produto go by them. Without it,
+    or without the tags, the answer is the one of before.
+    M-709: every row gets `sem_registro_estoque`, `armazem_flex`, `estoque_flex`, `flex` and
+    `flex_loja` (_linhas_venda), with or without `por_numero`; with `estoque_de_venda`, Estoque
+    produto and its filter are the Estoque de venda (the screen of M-710). Without it, the column
+    and the filter stay on the same count as before (the screen of today shows the M-359 sum it
+    works out itself, anuNumberStock: the filter goes by the same). `flex` (ativado,
+    desativado, sem_flex) and `estoque_flex` (com_estoque, sem_flex, zerado) keep only the
+    checked ones, as the other filters; `ordem` sorts by estoque_flex or flex ("-" in front: from
+    the largest)."""
     code_filters = _code_filters(
         ("anuncio", codigo_anuncio_modo, codigo_anuncio),
         ("produto", codigo_produto_modo, codigo_produto),
     )
     cached = view(erp)
-    built = cached["built"]
+    built, stock = cached["built"], cached["stock"]
     fields = _linhas_venda(cached)
     by_number = _by_number(cached, tags_envio) if por_numero else None
     numbers = by_number["linhas"] if by_number is not None else None
@@ -1094,8 +1122,19 @@ def anuncios(
     visible = _accounts_view(built["accounts"], plataformas, contas, equipes)
     allowed = {a["integration_id"] for a in visible}
 
+    def product_stock(row):
+        """Estoque produto: one count for the column and its filter (M-709)."""
+        if estoque_de_venda:
+            return fields[row["chave_id"]]["estoque_produto"]
+        if not row["produto_sku"]:
+            return None
+        if numbers is not None:
+            number = (numbers.get(row["chave_id"]) or ("",))[0]
+            return by_number["estoque"].get(number) if number else None
+        return stock.get(str(row["produto_sku"]).casefold())
+
     def shown(row):
-        out = {**row, **fields[row["chave_id"]]}
+        out = {**row, **fields[row["chave_id"]], "estoque_produto": product_stock(row)}
         if numbers is not None:
             number, different = numbers.get(row["chave_id"]) or ("", False)
             out["produto_numero"] = number
@@ -1112,10 +1151,10 @@ def anuncios(
             continue
         if virtuals and ("com" if row["virtual_ligado"] else "sem") not in virtuals:
             continue
-        if product_signs or flexes or flex_stocks:
+        if product_signs and _sign(product_stock(row)) not in product_signs:
+            continue
+        if flexes or flex_stocks:
             mine = fields[row["chave_id"]]
-            if product_signs and _sign(mine["estoque_produto"]) not in product_signs:
-                continue
             if flexes and _flex_choice(mine) not in flexes:
                 continue
             if flex_stocks and _flex_stock_choice(mine) not in flex_stocks:
