@@ -34,11 +34,12 @@ function modulo(rel) {
 const ADMIN_ERP = { status: 'active', role: 'admin', permissions: {}, erp: true }
 const SO_PEDIDOS = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { erp_pedidos: { view: true } }, erp_pedidos: true }
 const OPERADOR = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { controle_estoque: { view: true } }, erp_movimentacao: true }
-// O pessoal do estoque (coordenadora, 10/12): Controle de Estoque "ver" + tag, sem erp_pedidos, colunas travadas; o
-// /me como a API o monta (erp_pedidos_estoque ligado: lê os pedidos pelo Controle de Estoque; erp_pedidos desligado).
+// O pessoal do estoque (coordenadora, 10/12): Controle de Estoque "ver" + tag, sem a permissão erp_pedidos, colunas
+// travadas; o /me como a API o monta desde a migração do estoque para a tela Pedidos (erp_acesso.ve_pedidos inclui
+// ve_pedidos_estoque): erp_pedidos E erp_pedidos_estoque ligados.
 const ESTOQUE_PI = {
   status: 'active', role: 'user', stock_tags: ['pi'], permissions: { controle_estoque: { view: true } },
-  erp: false, erp_movimentacao: true, erp_produtos: false, erp_pedidos: false, erp_pedidos_estoque: true,
+  erp: false, erp_movimentacao: true, erp_produtos: false, erp_pedidos: true, erp_pedidos_estoque: true,
   colunas: { pedidos: { ocultas: ['cep', 'chamado', 'produtos_categoria', 'total', 'video_devolucao', 'video_envio'], sem_layout: true } },
 }
 
@@ -61,9 +62,13 @@ async function principal() {
     [p({ erp_produtos: true }), false],
     [p({ permissions: { controle_estoque: { view: true } } }), false],
     [p({ permissions: { tabela_precos: { view: true }, tabela_precos_tarefas: { view: true } } }), false],
-    // O pessoal do estoque não vê o Gerente da Pedidos, mesmo lendo os pedidos (decisão do Eduardo; até lá, não).
+    // O pessoal do estoque não vê o Gerente da Pedidos, mesmo lendo os pedidos na tela (decisão do Eduardo; até
+    // lá, não) — nem com um grupo que lhe dê o erp_pedidos "ver".
     [p({ erp_pedidos_estoque: true }), false],
+    [p({ erp_pedidos: true, erp_pedidos_estoque: true }), false],
     [ESTOQUE_PI, false],
+    [{ ...ESTOQUE_PI, permissions: { controle_estoque: { view: true }, erp_pedidos: { view: true } } }, false],
+    [p({ erp: true, erp_pedidos_estoque: true }), true],
   ]
   for (const [pessoa, ve] of casos) {
     const tudo = [G.podeVerTarefas(pessoa, 'pedidos'), G.podeVerResumo(pessoa, 'pedidos'), G.podeVerGerente(pessoa, 'pedidos')]
@@ -175,6 +180,11 @@ async function principal() {
     assert.deepEqual(await global(SO_PEDIDOS, '/tarefas'), { para: '/erp-pedidos' }, 'o resto, como antes')
     assert.notEqual(await global(SO_PEDIDOS, '/gerente', 'https://gestaoestoque.com/'), undefined, 'no portal do estoque, como antes')
     assert.equal(await global(OPERADOR, '/gerente'), undefined, 'o Estoque, como na M-718')
+    // O pessoal do estoque trabalha na Pedidos (o Controle de Estoque leva a ela); a /gerente abre (o do Estoque, M-718),
+    // e lá o Gerente da Pedidos diz "Sem acesso" (lib acima; o servidor, 403).
+    assert.deepEqual(await global(ESTOQUE_PI, '/controle-estoque'), { para: '/erp-pedidos' })
+    assert.equal(await global(ESTOQUE_PI, '/erp-pedidos'), undefined)
+    assert.equal(await global(ESTOQUE_PI, '/gerente'), undefined)
   }
 
   console.log('ok: erp-pedidos-gerente-m724')

@@ -30,22 +30,21 @@ const ADMIN={id:'u-adm',name:'adm',role:'admin',status:'active',permissions:{},s
 // Quem só consulta a Pedidos (a permissão erp_pedidos, o nível restrito), sem nada da Vendas.
 const SO_PEDIDOS={id:'u-ped',name:'so pedidos',role:'user',status:'active',permissions:{erp_pedidos:{view:true}},stock_tags:['pi'],
  erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
-// O pessoal do estoque (coordenadora, 10/12): Controle de Estoque "ver" e a tag pi, sem erp_pedidos, com as
-// colunas da Pedidos travadas pelo grupo. O /me como a API o monta: erp_movimentacao (so_movimentacao) e
-// erp_pedidos_estoque (ve_pedidos_estoque) ligados; erp_pedidos desligado (ve_pedidos exclui quem é do Controle).
+// O pessoal do estoque (coordenadora, 10/12): Controle de Estoque "ver" e a tag pi, sem a permissão erp_pedidos, com
+// as colunas da Pedidos travadas pelo grupo. O /me como a API o monta desde a migração do estoque para a tela
+// Pedidos (services/erp_acesso.ve_pedidos inclui ve_pedidos_estoque): erp_pedidos E erp_pedidos_estoque ligados.
 const ESTOQUE_PI={id:'u-est',name:'estoque pi',role:'user',status:'active',permissions:{controle_estoque:{view:true}},stock_tags:['pi'],
- erp:false,erp_movimentacao:true,erp_produtos:false,erp_pedidos:false,erp_pedidos_estoque:true,
+ erp:false,erp_movimentacao:true,erp_produtos:false,erp_pedidos:true,erp_pedidos_estoque:true,
  colunas:{pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio'],sem_layout:true}}};
-// A migração do estoque para a tela Pedidos (sobe à noite, 10/12) faz essa pessoa ABRIR a tela Pedidos. Aqui,
-// simulada: quem abre a tela passa a incluir erp_pedidos_estoque. Depois do rebase, sai a simulação e vale a real.
-const ABRE_A_PEDIDOS_PELO_ESTOQUE=`{const _de=erpPessoaDe;erpPessoaDe=me=>({..._de(me),pedidos:me?.erp_pedidos===true||me?.erp_pedidos_estoque===true});}`;
+// O mesmo, com um grupo que lhe dá o erp_pedidos "ver" (a Manutenção é dele; o Gerente, ainda não).
+const ESTOQUE_PI_COM_GRUPO={...ESTOQUE_PI,id:'u-est2',name:'estoque pi + grupo',permissions:{controle_estoque:{view:true},erp_pedidos:{view:true}}};
 // O operador do Estoque (a Movimentação), que não vê a Pedidos.
 const OPERADOR={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true}},stock_tags:['pi'],
  erp:false,erp_movimentacao:true,erp_pedidos:false};
 
 // portao: atrás do portão do DaVinci (o /me decide o nível); sem ele, o ERP local aberto sozinho (completo).
 // davinci: a janela em volta é a moldura do DaVinci (components/ErpTelas.vue), que manda as mensagens.
-async function setup({me=ADMIN,portao=true,busca='?embed=1',hash='orders/store',davinci=false,simular=''}={}){
+async function setup({me=ADMIN,portao=true,busca='?embed=1',hash='orders/store',davinci=false}={}){
  const pagina=portao?html.replace('<body>','<body data-erp-portao="1" class="embedded">'):html;
  const dom=new JSDOM(pagina,{url:`${ORIGEM}/erp${busca}#${hash}`,runScripts:'outside-only'});doms.add(dom);
  const w=dom.window,d=w.document;
@@ -58,8 +57,7 @@ async function setup({me=ADMIN,portao=true,busca='?embed=1',hash='orders/store',
  if(davinci){pai=new JSDOM('<!doctype html><html><body></body></html>',{url:`${ORIGEM}/erp-pedidos`});doms.add(pai);Object.defineProperty(w,'parent',{value:pai.window,configurable:true});}
  w.eval(code+`
 ;window.__g={nivel:()=>erpNivel,barrados:()=>erpBarrados.slice(),render:()=>render(),subaba:()=>pvSubaba,pagina:()=>page,vista:()=>productsView,
- pessoa:()=>erpPessoa,gerenteVisivel:a=>gerenteVisivel(a),trocar:s=>pvTrocarSubaba(s),colunas:t=>erpColunasDoGrupo(t)};
-${simular}`);
+ pessoa:()=>erpPessoa,gerenteVisivel:a=>gerenteVisivel(a),trocar:s=>pvTrocarSubaba(s),colunas:t=>erpColunasDoGrupo(t),passo:s=>{pvSubaba=s;}};`);
  await settle(20);
  const e={dom,w,d,f,g:w.__g,pai:pai?.window||null};
  e.subabas=()=>[...d.querySelectorAll('#pv-subabas [data-pv-subaba]')].map(b=>`${b.textContent}${b.classList.contains('active')?'*':''}`);
@@ -226,36 +224,42 @@ test('M-724 (revisão): Voltar do navegador ao Gerente com o painel de um pedido
  assert.equal(e.moldura().style.paddingRight,padR(d.getElementById('content')));
 });
 
-test('M-724 (coordenadora): o pessoal do estoque (Controle de Estoque "ver" + tag, sem erp_pedidos) não vê o Gerente da Pedidos — hoje',async()=>{
- const e=await setup({me:ESTOQUE_PI}),{g}=e;
- assert.equal(g.nivel(),'movimentacao');
- assert.equal(g.pessoa().pedidos,false,'hoje ele não abre a tela Pedidos do ERP (lê pelo Controle de Estoque)');
- assert.equal(g.pessoa().gerentePedidos,false);assert.equal(g.gerenteVisivel('pedidos'),false);
- assert.notEqual(g.pagina(),'orders');
- await e.mensagem({tipo:'erp-abrir-gerente',aba:'resumo',area:'pedidos'});
- assert.equal(e.quadro('pedidos'),null,'nem pelo sino');
-});
-
-test('M-724 (coordenadora): com a tela Pedidos aberta para o pessoal do estoque (a migração da noite, simulada), a fileira não tem Gerente e nada o abre',async()=>{
+test('M-724 × migração do estoque: o pessoal do estoque (Controle de Estoque "ver" + tag, sem erp_pedidos) trabalha na Pedidos, sem fileira: nem Manutenção, nem Gerente; nada abre o Gerente',async()=>{
  for(const busca of ['?embed=1','?embed=1&gerente=resumo']){
-  const e=await setup({me:ESTOQUE_PI,busca,simular:ABRE_A_PEDIDOS_PELO_ESTOQUE}),{d,g}=e;
+  const e=await setup({me:ESTOQUE_PI,busca}),{d,g}=e;
   assert.equal(g.nivel(),'movimentacao');
-  assert.equal(g.pessoa().pedidos,true,'a simulação: ele abre a tela Pedidos');
+  assert.equal(g.pessoa().pedidos,true,'ele abre a tela Pedidos');
+  assert.equal(g.pessoa().manutencao,false);assert.equal(g.pessoa().gerentePedidos,false);
   assert.equal(g.pagina(),'orders',busca);
-  assert.ok(d.querySelector('[data-pv-subaba="pedidos"]')||d.getElementById('pv-bar'),'a lista da Pedidos na tela');
-  // O que ele vê: a Pedidos (e, hoje, a Manutenção; depois do rebase vale a regra da Manutenção da migração).
-  assert.ok(!e.subabas().some(t=>t.startsWith('Gerente')),`sem Gerente: ${e.subabas().join(' | ')}`);
-  assert.equal(d.querySelector('[data-pv-subaba="gerente"]'),null);
-  assert.equal(g.pessoa().gerentePedidos,false);assert.equal(g.gerenteVisivel('pedidos'),false);
-  assert.notEqual(g.subaba(),'gerente','o ?gerente= do sino não abre');
+  assert.ok(d.getElementById('pv-bar'),'a lista da Pedidos na tela');
+  // A fileira é montada aba por aba: sem Manutenção e sem Gerente sobra só a Pedidos, e então nem a fileira.
+  assert.deepEqual(e.subabas(),[],'sem fileira');assert.equal(d.getElementById('pv-subabas'),null);
+  assert.equal(g.gerenteVisivel('pedidos'),false);
+  assert.equal(g.subaba(),'pedidos','o ?gerente= do sino não abre');
   // Nem trocando à força, nem pela mensagem do sino.
-  g.trocar('gerente');await settle();assert.notEqual(g.subaba(),'gerente');
+  for(const sub of ['gerente','manutencao']){g.trocar(sub);await settle();assert.equal(g.subaba(),'pedidos',sub);}
   await e.mensagem({tipo:'erp-abrir-gerente',aba:'resumo',area:'pedidos'});
-  assert.notEqual(g.subaba(),'gerente');assert.equal(e.quadro('pedidos'),null);
+  assert.equal(g.subaba(),'pedidos');assert.equal(e.quadro('pedidos'),null);
   assert.equal(d.querySelector('[data-gerente-lugar="pedidos"]'),null);
   // As colunas travadas do grupo chegam à tela (o /me `colunas`): as 6 ocultas e sem o Layout.
   const c=g.colunas('pedidos');
   assert.deepEqual([...c.ocultas].sort(),['cep','chamado','produtos_categoria','total','video_devolucao','video_envio']);
   assert.equal(c.semLayout,true);
+ }
+});
+
+test('M-724 × migração do estoque: com um grupo que dá o erp_pedidos "ver", o pessoal do estoque ganha a Manutenção, não o Gerente',async()=>{
+ const e=await setup({me:ESTOQUE_PI_COM_GRUPO}),{g}=e;
+ assert.equal(g.pessoa().manutencao,true);assert.equal(g.pessoa().gerentePedidos,false);
+ assert.deepEqual(e.subabas(),['Manutenção','Pedidos*']);
+ g.trocar('gerente');await settle();assert.equal(g.subaba(),'pedidos');
+});
+
+test('M-724 × migração do estoque: um passo antigo do Voltar (subaba Gerente ou Manutenção) que a pessoa não tem volta à Pedidos',async()=>{
+ const e=await setup({me:ESTOQUE_PI}),{d,g}=e;
+ for(const sub of ['gerente','manutencao']){
+  g.passo(sub);assert.equal(g.subaba(),sub);g.render();await settle();
+  assert.equal(g.subaba(),'pedidos',sub);assert.ok(d.getElementById('pv-bar'));
+  assert.equal(d.querySelector('[data-pv-gerente],[data-pv-manutencao]'),null);
  }
 });

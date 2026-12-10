@@ -2,7 +2,7 @@
 
 A aba "Gerente" (Tarefas e Resumo) nasceu na Vendas (a antiga Vendas › Tarefas, M-717) e vai para
 outras telas, cada uma com a lista PRÓPRIA: a tarefa guarda a área (`pricing_tarefas.area`,
-migration 0604) e as rotas de /api/pricing/tarefas e /api/pricing/resumo leem e gravam uma área
+migration 0606) e as rotas de /api/pricing/tarefas e /api/pricing/resumo leem e gravam uma área
 por vez (`?area=`, ausente = a Vendas, como antes). O disparo, a cobrança e o sino são os mesmos.
 
 Quem vê (decisão do Eduardo, 10/12/2026: "quem já vê a tela"; nenhuma permissão nova): a lista de
@@ -69,12 +69,16 @@ def ve_o_estoque(user: User) -> bool:
 
 
 def ve_os_pedidos(user: User) -> bool:
-    """M-724: quem abre a tela Pedidos do ERP (/erp-pedidos, a subaba Gerente fica lá): o ERP
-    inteiro (o administrador liberado) ou o Pedidos de consulta (`erp_pedidos`; quem é do Controle
-    de Estoque abre o Controle, não esta tela). A mesma conta de components/ErpTelas.vue."""
+    """M-724: quem vê o Gerente da Pedidos do ERP (/erp-pedidos, a subaba Gerente): o ERP inteiro
+    (o administrador liberado) ou o Pedidos de consulta (`erp_pedidos` dos grupos). O pessoal do
+    estoque (`erp_acesso.ve_pedidos_estoque`: Controle de Estoque "ver" + tag), que desde 10/12 lê
+    os pedidos nesta tela, NÃO vê o Gerente até o Eduardo decidir (coordenadora, 10/12) — a mesma
+    regra de gerente.js (gerentePedidosDe) e de lib/gerentes.ts (veOsPedidos)."""
     from app.services import erp_acesso
 
-    return erp_acesso.liberado(user) or erp_acesso.ve_pedidos(user)
+    if erp_acesso.liberado(user):
+        return True
+    return erp_acesso.ve_pedidos(user) and not erp_acesso.ve_pedidos_estoque(user)
 
 
 def ve_o_atendimento(user: User) -> bool:

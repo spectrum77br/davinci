@@ -18,6 +18,7 @@ export type Pessoa = {
   erp_movimentacao?: boolean | null
   erp_produtos?: boolean | null
   erp_pedidos?: boolean | null
+  erp_pedidos_estoque?: boolean | null
   atendimento?: boolean | null
 } | null | undefined
 
@@ -36,9 +37,11 @@ type RegraDaArea = {
 export const veOEstoque: Regra = (p) =>
   p.erp === true || p.erp_movimentacao === true || p.erp_produtos === true
 
-// M-724: quem abre a tela Pedidos do ERP (/erp-pedidos): o ERP inteiro ou o Pedidos de consulta
-// (`erp_pedidos`) — a conta de components/ErpTelas.vue e de services/gerentes.ve_os_pedidos.
-export const veOsPedidos: Regra = (p) => p.erp === true || p.erp_pedidos === true
+// M-724: quem vê o Gerente da Pedidos do ERP: o ERP inteiro ou o Pedidos de consulta (`erp_pedidos`), MENOS o
+// pessoal do estoque (`erp_pedidos_estoque`, que desde 10/12 lê os pedidos na mesma tela e não vê o Gerente até o
+// Eduardo decidir) — a conta de services/gerentes.ve_os_pedidos e do gerente.js (gerentePedidosDe).
+export const veOsPedidos: Regra = (p) =>
+  p.erp === true || (p.erp_pedidos === true && p.erp_pedidos_estoque !== true)
 
 // M-723: quem tem o ver de `conciliacao` (quem só tem a Margem entra na tela, mas não vê o Gerente).
 export const veAConciliacao: Regra = (p) => p.permissions?.conciliacao?.view === true
