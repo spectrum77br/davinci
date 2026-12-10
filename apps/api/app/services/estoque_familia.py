@@ -154,15 +154,16 @@ async def saldo_publicavel(
     """
     from app.services import saldo_lojas_erp
 
-    venda = await saldo_lojas_erp.venda_do_anuncio(product)
-    if venda is not None:
-        return venda
     if product.situacao == "E":
         # SKU excluído não vende: o anúncio vai a zero mesmo que o espelho
         # guarde saldo (09/11/2026, "se tá excluído, zera o estoque"). Quem
         # tem vínculo com o Bling é reconferido no envio (`_refresh_bling`
-        # volta para 'A' se o Bling disser que está ativo).
+        # volta para 'A' se o Bling disser que está ativo). M-705: 0 também
+        # em Ligado — nem precisa ler a chave.
         return 0
+    venda = await saldo_lojas_erp.venda_do_anuncio(product)
+    if venda is not None:
+        return venda
     proprio = max(0, int(product.stock or 0))
     s = get_settings()
     if not getattr(s, "estoque_familia_ativo", False):

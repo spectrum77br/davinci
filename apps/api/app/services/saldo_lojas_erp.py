@@ -397,7 +397,9 @@ async def estado() -> str:
 
     try:
         lido = _texto(await redis.get(ESTADO))
-    except RedisError as exc:
+    except (RedisError, OSError, RuntimeError) as exc:
+        # RuntimeError: o cliente do Redis é de outro laço (asyncio.run fora do app). Sem ler a
+        # chave, Desligado — o número de sempre.
         logger.warning("saldo_lojas_erp_sem_redis", erro=type(exc).__name__)
         return DESLIGADO
     return lido if lido in POSICOES else DESLIGADO
