@@ -944,6 +944,23 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             db.execute("BEGIN")
             return reserva_pedidos.saidas_para_o_davinci(db, depois.strip())
 
+    # M-708 (10/12/2026): the NF lock (key Ligado) checks each order of its round by what the
+    # reservation by the orders holds for it (reserva_conferencia). Read only.
+    @app.get("/api/erp-local/estoque/reserva-pedidos/conferencia")
+    def reserva_pedidos_conferencia(bling_ids: str = Query("", max_length=20000)):
+        from app.erp_local import reserva_conferencia
+
+        partes = [p.strip() for p in bling_ids.split(",") if p.strip()]
+        if not all(p.isdigit() for p in partes) or len(partes) > reserva_conferencia.LIMITE:
+            raise ERPError(
+                "reserva_conferencia",
+                f"bling_ids: números separados por vírgula, até {reserva_conferencia.LIMITE}.",
+                422,
+            )
+        with erp.connection() as db:
+            db.execute("BEGIN")
+            return reserva_conferencia.conferencia(db, [int(p) for p in partes])
+
     @app.get("/api/erp-local/estoque/reserva-pedidos/relatorio")
     def reserva_pedidos_report(dia: str = Query("", max_length=10)):
         from datetime import UTC, date, datetime

@@ -8,14 +8,14 @@ depois — aqui é só o CRUD do cadastro.
 
 import asyncio
 import base64
-import csv
 import dataclasses
-import io
 import json
 import re
 import secrets
+from collections import Counter
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from typing import Annotated, NamedTuple
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -58,6 +58,7 @@ from app.models import (
     StoreInfo,
     User,
 )
+from app.models.flex import FlexPedido
 from app.models.pedido_situacao import TIPO_PRODUTO_TROCADO, PedidoAlteracao
 from app.schemas.nf import (
     ConferirFreteAutoIn,
@@ -102,7 +103,7 @@ from app.services.bling_situacoes import SITUACAO_ENVIADO_ETIQUETA as _SITUACAO_
 from app.services.bling_situacoes import (
     SITUACOES_ENVIADO_ETIQUETA_STR as _SITUACOES_ENVIADO_ETIQUETA_STR,
 )
-from app.services.estoque_fifo import PedidoPecas, conferir_fifo, negativos_fifo, pecas_incertas
+from app.services.estoque_fifo import PedidoPecas, conferir_fifo, negativos_fifo
 from app.services.excluir_varios import LoteIn, responder_lote
 from app.services.melhor_envio import (
     MelhorEnvioApiError,
@@ -1465,6 +1466,9 @@ class _SemEstoque(NamedTuple):
     # numero → {peça curta: Disponível} de quem vai (Ligado) ou iria (Observar) para 83955 pelo
     # Estoque.
     disponiveis: dict[str, dict[str, int]] = {}  # noqa: RUF012 — nunca mutado
+    # numero → SKUs: (Ligado, pela reserva) reservado num armazém sem a peça, com o número tendo
+    # saldo em outro — espera (está em `adiados`); o Alterar do pedido mostra como falta.
+    armazem_vazio: dict[str, list[str]] = {}  # noqa: RUF012 — nunca mutado
 
 
 def _nada() -> _SemEstoque:
@@ -1855,19 +1859,21 @@ async def _aplicar_prazo_duvida(numeros: list[str], res: _SemEstoque) -> _SemEst
 # Alterar do pedido (services/pedido_alteracoes) seguem a chave do Estoque de venda
 # (services/saldo_lojas_erp, M-705), a mesma da Prioridade e do Flex:
 #   * Desligado: nada daqui roda — a conta de hoje, pelo Bling, letra por letra.
-#   * Ligado (`_conferir_pelo_estoque`): o Disponível do Estoque (Físico − Reservado, uma leitura
-#     por volta, depois da Prioridade) por NÚMERO (regra nova, 10/12, produto sem tag: dg054,
-#     dg054.ci e dg054.sp são a peça dg054, e a conta é a soma de todos os registros do número; o
-#     item sem tag acha o número sozinho); o kit pela estrutura dele no Estoque (ou, sem ela, a de
-#     um registro do mesmo número), peça a peça no número. O Disponível já desconta a reserva do
-#     próprio pedido (M-540): 0 ou mais passa; −k: os pedidos mais novos do número que somam k
-#     unidades vão para Aguardando Cancelamento (o FIFO de sempre, `estoque_fifo.negativos_fifo`,
-#     sem o físico: a dúvida físico × virtual não roda). Contam os pedidos que o Estoque reserva —
-#     em 6, 21 e 83962, sem a janela de 30 dias. Número sem nenhum registro no Estoque = "não sei":
-#     ninguém vai para Aguardando Cancelamento por ele. A troca recente de código fica para a volta
-#     seguinte quando muda a peça (`estoque_fifo.pecas_incertas`; a troca de tag dentro do mesmo
-#     número se anula). Leitura incompleta ou erro na conta: ninguém vai para Aguardando
-#     Cancelamento, o Bling não é lido e o pedido espera a volta seguinte, com o motivo.
+#   * Ligado (`_conferir_pelo_estoque`; decisão do dono, 10/12 13:40): a trava confere pela
+#     RESERVA do Estoque (erp_local/reserva_conferencia), não pela soma do número. A reserva pelos
+#     pedidos chega de 2 a 55 s depois do pedido e o robô roda a cada 2 min: pela soma, 2 pedidos
+#     saíam para 1 peça. Agora o pedido que o Estoque ainda NÃO reservou (fora do livro, reserva
+#     velha, itens de antes, troca recente ainda não refeita) espera a volta seguinte, com o motivo
+#     à vista; o que o Estoque tentou reservar e não achou a peça (não encontrado, estrutura, em
+#     conferência…) fica segurado, com o motivo; o item sem produto no Bling (produto.id 0) cai na
+#     mesma regra (o Estoque reserva pelo código). O reservado confere pela reserva dele: as peças
+#     do livro no armazém em que estão; Disponível (Físico − Reservado, já sem a reserva do próprio
+#     pedido) 0 ou mais passa; −k: entre os donos da peça (todos os pedidos vivos que a seguram), os
+#     mais novos que somam k vão para Aguardando Cancelamento (o FIFO de sempre,
+#     `estoque_fifo.negativos_fifo`). Quem ficaria sem a peça mas tem o número com saldo em outro
+#     armazém (fora .cd e .dv) espera, com o motivo — nunca vai para Aguardando Cancelamento com a
+#     peça em casa. Reserva pelos pedidos fora de "ligada", ERP sem resposta, leitura incompleta ou
+#     erro na conta: ninguém vai para Aguardando Cancelamento, o Bling não é lido e todos esperam.
 #   * Observar: a conta de hoje e, além disso, a do Estoque decide e só anota, no motivo do painel:
 #     "Observar · pelo Estoque iria para Aguardando Cancelamento (dg056: Disponível −1)".
 
@@ -1878,11 +1884,21 @@ _SITUACOES_QUE_O_ESTOQUE_RESERVA = frozenset({"6", "21", "83962"})
 # Estoque refaz em ~60 s depois de ver o pedido trocado, mas a hora da trilha (margem_audit) é a do
 # começo da transação de quem trocou, e a volta da NF fala com o Bling por minutos antes do commit.
 _TROCA_RECENTE = timedelta(minutes=10)
-# A estrutura dos kits no Estoque: o CSV de estrutura do ERP, com cópia no Redis.
-_ROTA_ESTRUTURA = "/api/erp-local/products-structure.csv"
-_ESTRUTURA_CHAVE = "nf:estoque_venda:estrutura"
-_ESTRUTURA_VALIDADE_S = 600
-_KIT_NIVEIS = 20
+# O livro da reserva pelos pedidos (erp_local/reserva_conferencia), até 500 pedidos por pergunta.
+_ROTA_RESERVA = "/api/erp-local/estoque/reserva-pedidos/conferencia"
+_RESERVA_LOTE = 500
+# O que o item do livro diz sem segurar o pedido: reservou a peça, ou não leva peça (serviço).
+_RESERVA_SEM_FALTA = frozenset({"pecas", "servico"})
+_RESULTADO_DA_RESERVA = {
+    "nao_encontrado": "não está no Estoque",
+    "sem_codigo": "item sem código",
+    "quantidade": "quantidade que não reserva",
+    "estrutura": "estrutura do kit",
+    "conferencia": "em conferência",
+}
+# Decisão do dono (10/12, 13:40; o par de erp_local/estoque_venda.FORA_DA_VENDA): o .cd e o .dv
+# não entram no número; o saldo deles não conta como "o número tem em outro armazém".
+_FORA_DA_VENDA = frozenset({".cd", ".dv"})
 # Os testes ligam aqui o próprio app do ERP; em produção, a rede.
 _TRANSPORTE_ERP: httpx.AsyncBaseTransport | None = None
 # As anotações no motivo do painel (`erro_faturamento`), à frente do motivo de hoje.
@@ -1925,85 +1941,6 @@ def _erp_estoque() -> httpx.AsyncClient:
             "X-ERP-Actor": "trava da nf",  # só letras simples
         },
     )
-
-
-def _celula(valor: str | None) -> str:
-    """O CSV do ERP põe um apóstrofo na frente do valor que começa com = + - @."""
-    v = (valor or "").strip()
-    return v[1:] if v.startswith("'") and v[1:2] in ("=", "+", "-", "@") else v
-
-
-def estrutura_do_csv(texto: str) -> dict[str, list[tuple[str, float]]]:
-    """{kit em minúsculas: [(componente em minúsculas, quantidade)]} do CSV de estrutura do ERP
-    (Código;Descrição;Tipo de estoque;Componente;Quantidade). Só a estrutura "virtual" (a do kit,
-    a que a reserva do Estoque abre — erp_local/product_structures.expand); a receita "physical"
-    de montagem não reserva peça e fica de fora. PURA."""
-    out: dict[str, list[tuple[str, float]]] = {}
-    leitor = csv.reader(io.StringIO(texto), delimiter=";")
-    next(leitor, None)  # o cabeçalho
-    for linha in leitor:
-        if len(linha) < 5 or _celula(linha[2]).lower() != "virtual":
-            continue
-        kit, peca = _celula(linha[0]).lower(), _celula(linha[3]).lower()
-        try:
-            q = float(_celula(linha[4]).replace(",", "."))
-        except ValueError:
-            continue
-        if kit and peca and q > 0:
-            out.setdefault(kit, []).append((peca, q))
-    return out
-
-
-async def _estrutura_dos_kits(*, fresca: bool = False) -> dict[str, list[tuple[str, float]]] | None:
-    """A estrutura dos kits no Estoque (`estrutura_do_csv`), com cópia de 10 min no Redis.
-    `fresca`: lê do ERP mesmo com cópia (kit criado depois dela). None = não deu para ler."""
-    from app.redis_client import redis as _redis
-
-    if not fresca:
-        try:
-            bruto = await _redis.get(_ESTRUTURA_CHAVE)
-            if bruto:
-                return {
-                    k: [(str(p), float(q)) for p, q in v] for k, v in json.loads(bruto).items()
-                }
-        except Exception as exc:  # noqa: BLE001 — sem cópia: lê do ERP
-            logger.info("nf_estoque_venda_estrutura_sem_copia", erro=type(exc).__name__)
-    try:
-        async with _erp_estoque() as erp:
-            r = await erp.get(_ROTA_ESTRUTURA)
-        r.raise_for_status()
-        estrutura = estrutura_do_csv(r.content.decode("utf-8-sig"))
-    except Exception as exc:  # noqa: BLE001 — ERP fora, resposta estranha: não sei
-        logger.warning("nf_estoque_venda_estrutura_falhou", erro=str(exc)[:200])
-        return None
-    try:
-        await _redis.set(_ESTRUTURA_CHAVE, json.dumps(estrutura), ex=_ESTRUTURA_VALIDADE_S)
-    except Exception as exc:  # noqa: BLE001 — só a cópia
-        logger.info("nf_estoque_venda_estrutura_sem_copia", erro=type(exc).__name__)
-    return estrutura
-
-
-def abrir_kit(
-    codigo: str, estrutura: dict[str, list[tuple[str, float]]]
-) -> dict[str, float] | None:
-    """As peças (minúsculas) de UMA unidade do kit pela estrutura do Estoque, abrindo kit dentro de
-    kit como a reserva do Estoque faz (product_structures.expand). None = sem estrutura, ciclo ou
-    fundo demais. PURA."""
-    out: dict[str, float] = {}
-
-    def andar(c: str, q: float, caminho: tuple[str, ...]) -> bool:
-        partes = estrutura.get(c)
-        if not partes or len(caminho) > _KIT_NIVEIS:
-            return False
-        for p, qp in partes:
-            if p in estrutura:
-                if p in caminho or not andar(p, q * qp, (*caminho, p)):
-                    return False
-            else:
-                out[p] = out.get(p, 0.0) + q * qp
-        return True
-
-    return out if andar(codigo, 1.0, (codigo,)) and out else None
 
 
 def _com_sinal(valor: float) -> str:
@@ -2087,15 +2024,134 @@ def _sku_min(sku) -> str:
     return str(sku or "").strip().lower()
 
 
+def _item_da_reserva(codigo, quantidade) -> tuple[str, str]:
+    """O item do pedido como o livro da reserva o guarda (reserva_pedidos._chave_item): o código
+    sem os espaços das pontas e a quantidade como texto decimal ("1", "2.5"); a que não reserva
+    (vazia, 0, negativa) fica como veio. PURA."""
+    c = str(codigo or "").strip()
+    q = None
+    if quantidade is not None and not isinstance(quantidade, bool):
+        try:
+            q = Decimal(str(quantidade).strip())
+        except (InvalidOperation, ValueError):
+            q = None
+    if q is not None and q.is_finite() and Decimal(0) < q <= Decimal("9999999"):
+        return c, format(q.normalize(), "f")
+    return c, "" if quantidade is None else str(quantidade).strip()[:40]
+
+
+def _sem_peca(item: dict) -> str:
+    """"zz9 (não está no Estoque)" — o item que o Estoque tentou reservar e não achou a peça."""
+    rotulo = _RESULTADO_DA_RESERVA.get(str(item.get("resultado")), str(item.get("resultado")))
+    motivo = item.get("motivo")
+    return f"{item.get('codigo')} ({rotulo}{': ' + str(motivo) if motivo else ''})"
+
+
+async def _reserva_do_estoque(bling_ids: list[int]) -> dict | None:
+    """O livro da reserva pelos pedidos destes pedidos (erp_local/reserva_conferencia, só
+    leitura), em perguntas de até `_RESERVA_LOTE`. None = não deu para ler (ninguém passa)."""
+    out: dict = {"reserva": None, "pedidos": {}, "pecas": {}}
+    ids = sorted(set(bling_ids))
+    try:
+        async with _erp_estoque() as erp:
+            for i in range(0, max(len(ids), 1), _RESERVA_LOTE):
+                parte = ids[i : i + _RESERVA_LOTE]
+                r = await erp.get(
+                    _ROTA_RESERVA, params={"bling_ids": ",".join(str(b) for b in parte)}
+                )
+                r.raise_for_status()
+                lido = r.json()
+                if out["reserva"] not in (None, lido["reserva"]):
+                    raise ValueError("a reserva mudou de posição no meio da leitura")
+                out["reserva"] = lido["reserva"]
+                out["pedidos"].update(lido["pedidos"])
+                out["pecas"].update(lido["pecas"])
+    except Exception as exc:  # noqa: BLE001 — ERP fora, resposta estranha: não sei
+        logger.warning("nf_estoque_venda_reserva_falhou", erro=str(exc)[:200])
+        return None
+    return out
+
+
+def _itens_do_livro(pedido: dict) -> Counter:
+    return Counter(
+        (str(i.get("codigo") or ""), str(i.get("quantidade") or ""))
+        for i in pedido.get("itens") or []
+    )
+
+
+def _reserva_vai_mudar(
+    espelho: Counter, pedido: dict, armazem_flex: str, trocados: set[str]
+) -> str | None:
+    """Por que a reserva deste pedido no livro ainda vai mudar (o Estoque refaz em até ~60 s), ou
+    None: presa num erro do motor; itens do espelho ≠ itens do livro (reserva_pedidos.
+    itens_diferem: o multiconjunto (código, quantidade)); o Flex do pedido mudou o armazém de
+    saída de um item aberto sem o armazém no código (reserva_pedidos._mudou_saida); troca de código
+    recente que nem o livro tem ainda. `espelho`: Counter de `_item_da_reserva`."""
+    itens = pedido.get("itens") or []
+    if pedido.get("pendente"):
+        return f"o Estoque não conseguiu reservar ({pedido['pendente']})"
+    if espelho != _itens_do_livro(pedido):
+        return "a reserva do Estoque ainda tem os itens de antes"
+    if any(i.get("saida") is not None and i["saida"] != armazem_flex for i in itens):
+        return "a reserva do Estoque ainda tem o armazém do Flex de antes"
+    if novos := sorted(trocados - {_sku_min(i.get("codigo")) for i in itens}):
+        return f"troca de produto ainda não refeita no Estoque ({', '.join(novos)})"
+    return None
+
+
+async def _armazem_flex(session: AsyncSession, bling_ids) -> dict[int, str]:
+    """{bling_id: ".sp"} — de onde o pedido Flex sai, como o Estoque o lê (reserva_pedidos.flex_sql:
+    `flex_pedido.lote`, menos a conta que não sai da cidade da tag dela)."""
+    ids = sorted({int(b) for b in bling_ids})
+    if not ids:
+        return {}
+    rows = await session.execute(
+        select(FlexPedido.bling_id, FlexPedido.lote, FlexPedido.tag_da_conta).where(
+            FlexPedido.bling_id.in_(ids)
+        )
+    )
+    return {
+        int(b): "." + str(lote or "").strip().lower()
+        for b, lote, tag in rows.all()
+        if tag is not False
+    }
+
+
+def _numero_tem_em_outro_armazem(
+    leitura: saldo_lojas_erp.Leitura, itens: list[dict], curtas: set[str]
+) -> str | None:
+    """"dg054.sp tem 5": o número de um item que leva a peça curta tem, em outro registro ativo
+    (fora do .cd e do .dv), o item inteiro — o kit pelo registro de kit do armazém, que já é a
+    menor peça ali. Quem ficaria sem a peça por estar reservado no armazém vazio espera, em vez de
+    ir para Aguardando Cancelamento com o item em casa. `curtas`: os códigos das peças curtas."""
+    for item in itens:
+        try:
+            q = max(float(item.get("quantidade") or 1), 1.0)
+        except (TypeError, ValueError):
+            q = 1.0
+        c = _sku_min(item.get("codigo"))
+        for cv in leitura.do_numero(leitura.numero_de(c)):
+            if (
+                cv.sku not in curtas
+                and cv.ativo
+                and cv.armazem
+                and cv.armazem not in _FORA_DA_VENDA
+                and (cv.disponivel or 0) >= q
+            ):
+                return f"{cv.sku} tem {cv.disponivel}"
+    return None
+
+
 async def _conferir_pelo_estoque(
     session: AsyncSession, numeros: list[str], leitura: saldo_lojas_erp.Leitura
 ) -> _SemEstoque:
-    """Quem fica sem a peça pelo Estoque de venda (M-708, Ligado; Observar só anota com isto).
+    """Quem fica sem a peça pela RESERVA do Estoque (M-708, Ligado; Observar só anota com isto).
 
     `lote` (vão para Aguardando Cancelamento, com os códigos do pedido que levam a peça curta),
     `fora_do_lote` (o FIFO aponta um pedido fora desta volta: aviso, como hoje), `adiados` +
-    `motivos` + `notas` (esperam a volta seguinte, sem marca) e `disponiveis` (as peças curtas de
-    quem vai). Nunca lê o Bling. Ver o bloco acima e `estoque_fifo`."""
+    `motivos` + `notas` (esperam a volta seguinte, sem marca: não reservado ainda, reserva com os
+    itens de antes, peça que o Estoque não achou…) e `disponiveis` (as peças curtas de quem vai,
+    pelo código das telas: dg054.ci). Nunca lê o Bling. Ver o bloco acima."""
     base = _nada()._replace(estoque_venda=leitura.estado)
     if not numeros:
         return base
@@ -2123,231 +2179,205 @@ async def _conferir_pelo_estoque(
     lote_ordem = [n for n in dict.fromkeys(numeros) if n in linhas]
     if not lote_ordem:
         return base
+    esperam: dict[str, list[str]] = {}
+    razoes: dict[str, str] = {}
 
     def _codigos(numero: str) -> list[str]:
         return list(dict.fromkeys(r.item_codigo for r in linhas.get(numero, [])))
 
-    def _esperam(pedidos: dict[str, list[str]], razao) -> _SemEstoque:
-        motivos = {n: _motivo_espera(razao(n, s)) for n, s in pedidos.items()}
-        return base._replace(adiados=pedidos, motivos=motivos, notas=motivos)
+    def _resultado(**campos) -> _SemEstoque:
+        if esperam:
+            logger.warning("nf_estoque_venda_espera", estado=leitura.estado, pedidos=razoes)
+        motivos = {n: _motivo_espera(r) for n, r in razoes.items()}
+        return base._replace(adiados=esperam, motivos=motivos, notas=motivos, **campos)
+
+    def _todos_esperam(razao: str) -> _SemEstoque:
+        for n in lote_ordem:
+            esperam[n], razoes[n] = _codigos(n), razao
+        return _resultado()
 
     if not leitura.completa:
-        esperam = {n: _codigos(n) for n in lote_ordem}
-        logger.warning(
-            "nf_estoque_venda_leitura_incompleta",
-            motivo=leitura.motivo,
-            pedidos=sorted(esperam),
-        )
-        return _esperam(
-            esperam, lambda _n, _s: f"leitura incompleta ({leitura.motivo or 'sem detalhe'})"
-        )
-
-    estrutura: dict[str, list[tuple[str, float]]] | None = None
-    leu = {"estrutura": False, "fresca": False}
-
-    async def _estrutura() -> dict[str, list[tuple[str, float]]] | None:
-        nonlocal estrutura
-        if not leu["estrutura"]:
-            estrutura = await _estrutura_dos_kits()
-            leu["estrutura"] = True
-        return estrutura
-
-    pecas_cache: dict[str, dict[str, float] | None] = {}
-    sem_registro: set[str] = set()
-
-    def _em_numeros(pecas: dict[str, float]) -> dict[str, float]:
-        out: dict[str, float] = {}
-        for p, q in pecas.items():
-            n = leitura.numero_de(p)
-            out[n] = out.get(n, 0.0) + q
-        return out
-
-    async def _pecas_do_codigo(
-        codigo: str | None, *, do_lote: bool = True
-    ) -> dict[str, float] | None:
-        """{NÚMERO da peça: unidades por unidade do código} (regra nova, 10/12: a conta é pelo
-        número — dg054, dg054.ci e dg054.sp são a peça dg054 —, e o código sem tag acha o número
-        sozinho). Kit: a estrutura do Estoque do próprio código ou, sem ela, a de um registro do
-        mesmo número (dg054+a001 → a de dg054.ci+a001.ci), peça a peça no número. {} = "não sei"
-        (nenhum registro do número nem estrutura no Estoque: ninguém vai para 83955 por ele);
-        None = kit do Estoque cuja estrutura não deu para ler (quem o leva espera)."""
-        nonlocal estrutura
-        c = _sku_min(codigo)
-        if not c:
-            return {}
-        if c in pecas_cache:
-            return pecas_cache[c]
-        n = leitura.numero_de(c)
-        conhecido = leitura.venda_do_numero(n) is not None
-        if conhecido and not leitura.kit_do_numero(n):
-            out: dict[str, float] | None = {n: 1.0}
-        else:
-            candidatos = list(dict.fromkeys([c, *(cv.sku for cv in leitura.do_numero(n))]))
-
-            def _abrir(est: dict[str, list[tuple[str, float]]]) -> dict[str, float] | None:
-                for k in candidatos:
-                    if (pecas := abrir_kit(k, est)) is not None:
-                        return _em_numeros(pecas)
-                return None
-
-            est = await _estrutura()
-            out = _abrir(est) if est is not None else None
-            if out is None and est is not None and conhecido and not leu["fresca"]:
-                leu["fresca"] = True  # kit criado depois da cópia: lê de novo, uma vez por volta
-                estrutura = await _estrutura_dos_kits(fresca=True) or est
-                out = _abrir(estrutura)
-            if out is None and not conhecido:
-                out = {}
-            if not conhecido and do_lote and not out:
-                sem_registro.add(c)
-        pecas_cache[c] = out
-        return out
-
-    pecas_item: dict[tuple, dict[str, float] | None] = {}
-
-    async def _pecas_do_item(r, *, do_lote: bool = True) -> dict[str, float] | None:
-        chave = (r.numero, r.bling_id, r.item_index, r.item_codigo)
-        if chave not in pecas_item:
-            qtd = float(r.item_quantidade) if r.item_quantidade is not None else 1.0
-            unidade = await _pecas_do_codigo(r.item_codigo, do_lote=do_lote)
-            pecas_item[chave] = (
-                None if unidade is None
-                else {} if qtd <= 0
-                else {p: q * qtd for p, q in unidade.items()}
-            )
-        return pecas_item[chave]
-
-    def _skus_com(numero: str, alvo: set[str]) -> list[str]:
-        out: list[str] = []
-        for r in linhas.get(numero, []):
-            pecas = pecas_item.get((r.numero, r.bling_id, r.item_index, r.item_codigo)) or {}
-            if alvo & set(pecas) and r.item_codigo not in out:
-                out.append(r.item_codigo)
-        return out
-
-    sem_estrutura: dict[str, list[str]] = {}
-    for n in lote_ordem:
-        for r in linhas[n]:
-            if await _pecas_do_item(r) is None and r.item_codigo not in sem_estrutura.get(n, []):
-                sem_estrutura.setdefault(n, []).append(r.item_codigo)
-    pecas_lote = {p for v in pecas_item.values() if v for p in v}
-    saldos: dict[str, float] = {
-        p: float(d) for p in pecas_lote if (d := leitura.venda_do_numero(p)) is not None
+        return _todos_esperam(f"leitura incompleta ({leitura.motivo or 'sem detalhe'})")
+    bling_de = {
+        n: int(vivos_lote[n][0].bling_id) for n in lote_ordem if vivos_lote[n][0].bling_id
     }
-    entradas: dict[str, float] = {}
-    saidas: dict[str, float] = {}
-    for (_n, antigo, novo), q in (await _trocas_recentes(session)).items():
-        # Pelo número: a troca de tag dentro do mesmo número (dg054.ci → dg054.sp) não muda a soma
-        # e se anula aqui; só a diferença de peças entra ou sai.
-        sai = (await _pecas_do_codigo(antigo, do_lote=False)) or {}
-        entra = (await _pecas_do_codigo(novo, do_lote=False)) or {}
-        for p in set(sai) | set(entra):
-            d = (entra.get(p, 0.0) - sai.get(p, 0.0)) * q
-            if d > 0:
-                entradas[p] = entradas.get(p, 0.0) + d
-            elif d < 0:
-                saidas[p] = saidas.get(p, 0.0) - d
-    incertas = pecas_incertas(saldos, entradas, saidas)
-    curtas = {p for p, v in saldos.items() if v < 0 and p not in incertas}
-    if sem_registro:
-        logger.info("nf_estoque_venda_sem_registro", codigos=sorted(sem_registro))
+    livro = await _reserva_do_estoque(list(bling_de.values()))
+    if livro is None:
+        return _todos_esperam("a reserva do Estoque não respondeu")
+    if livro["reserva"] != "ligada":
+        return _todos_esperam(f"a reserva do Estoque está {livro['reserva']}")
+    trocas: dict[str, set[str]] = {}
+    for n, _antigo, novo in await _trocas_recentes(session):
+        trocas.setdefault(n, set()).add(novo)
+    flex = await _armazem_flex(session, bling_de.values())
 
-    lote = set(lote_ordem)
-    donos = {n: d for n, (d, _rs) in vivos_lote.items()}
-    negativos: dict[str, set[str]] = {}
-    sem_kits = False
-    if curtas:
-        est = await _estrutura()
-        if est is None:
-            sem_kits = True  # quem segura a peça curta pelo kit: não dá para saber
+    pedidos: dict[str, dict] = livro["pedidos"]
+    reservados: list[str] = []
+    # bling_id → numero: quem segura peça no livro com a reserva ainda por mudar (o pedido vai
+    # sair dela ou trocar de peça). Por essa peça ninguém vai para Aguardando Cancelamento agora.
+    incertos: dict[int, str] = {}
+    for n in lote_ordem:
+        p = pedidos.get(str(bling_de[n])) if n in bling_de else None
+        estado = (p or {}).get("estado")
+        itens = (p or {}).get("itens") or []
+        espelho = Counter(_item_da_reserva(r.item_codigo, r.item_quantidade) for r in linhas[n])
+        if estado is None:
+            razao = "o Estoque ainda não reservou este pedido"
+        elif estado != "viva":
+            razao = f"a reserva do Estoque deste pedido está {estado}"
+        elif muda := _reserva_vai_mudar(
+            espelho, p, flex.get(bling_de[n], ""), trocas.get(n, set())
+        ):
+            razao = muda
+            incertos[bling_de[n]] = n
+        elif sem := [i for i in itens if i.get("resultado") not in _RESERVA_SEM_FALTA]:
+            esperam[n] = list(dict.fromkeys(str(i.get("codigo") or "") for i in sem))
+            razoes[n] = "o Estoque não achou a peça: " + "; ".join(_sem_peca(i) for i in sem)
+            continue
         else:
-            # Pelo número: quem leva a peça curta com qualquer código dela (dg054, dg054.ci…) ou
-            # num kit que a tem (com ou sem tag no código do kit).
-            kits_com = {
-                k for k in est if set(_em_numeros(abrir_kit(k, est) or {})) & curtas
-            }
-            numeros_alvo = curtas | {leitura.numero_de(k) for k in kits_com}
-            codigos = sorted(
-                numeros_alvo
-                | kits_com
-                | {cv.sku for n in numeros_alvo for cv in leitura.do_numero(n)}
+            reservados.append(n)
+            continue
+        esperam[n], razoes[n] = _codigos(n), razao
+
+    pecas: dict[str, dict] = livro["pecas"]
+
+    def _disponivel(chave: str) -> float | None:
+        try:
+            return float((pecas.get(chave) or {})["disponivel"])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    curtas = {c for c in pecas if (d := _disponivel(c)) is not None and d < 0}
+    lote = set(lote_ordem)
+    numero_de_bid = {b: n for n, b in bling_de.items()}
+    donos: dict[int, tuple[str, dict[str, float]]] = {}
+    for c in sorted(curtas):
+        for d in pecas[c].get("donos") or []:
+            bid = int(d["bling_id"])
+            numero = numero_de_bid.get(bid) or str(d.get("numero") or bid)
+            if bid not in numero_de_bid and numero in lote:
+                numero = f"{numero}#{bid}"  # outro bling_id do mesmo número (excluído e refeito)
+            donos.setdefault(bid, (numero, {}))[1][c] = float(d.get("quantidade") or 0)
+    fora_ids = sorted(b for b in donos if b not in numero_de_bid)
+    situacao = {b: str(vivos_lote[n][0].situacao or "") for b, n in numero_de_bid.items()}
+    na_fila: set[str] = set()
+    if fora_ids:
+        espelho_fora: dict[int, Counter] = {}
+        numero_fora: dict[int, str] = {}
+        for r in (
+            await session.execute(
+                select(
+                    BlingOrder.bling_id,
+                    BlingOrder.numero,
+                    BlingOrder.item_codigo,
+                    BlingOrder.item_quantidade,
+                    BlingOrder.situacao,
+                ).where(BlingOrder.bling_id.in_(fora_ids))
             )
-            excluido = aliased(BlingOrder)
-            seguram = (
+        ).all():
+            bid, sit = int(r.bling_id), str(r.situacao or "")
+            if sit != "excluido" or bid not in situacao:
+                situacao[bid] = sit
+            if sit == "excluido":
+                continue
+            numero_fora[bid] = str(r.numero or "")
+            if r.item_codigo is not None:
+                espelho_fora.setdefault(bid, Counter())[
+                    _item_da_reserva(r.item_codigo, r.item_quantidade)
+                ] += 1
+        # O livro deles (uma pergunta a mais, só com peça curta fora da volta).
+        deles = await _reserva_do_estoque(fora_ids)
+        flex_fora = await _armazem_flex(session, fora_ids)
+        for bid in fora_ids:
+            p = (deles or {}).get("pedidos", {}).get(str(bid))
+            if (
+                deles is None
+                or deles["reserva"] != "ligada"
+                or not p
+                or p.get("estado") != "viva"
+                or bid not in numero_fora
+                or _reserva_vai_mudar(
+                    espelho_fora.get(bid, Counter()),
+                    p,
+                    flex_fora.get(bid, ""),
+                    trocas.get(numero_fora[bid], set()),
+                )
+            ):
+                incertos[bid] = donos[bid][0]
+        na_fila = {
+            n
+            for n, st in (
                 await session.execute(
-                    select(*colunas)
-                    .where(BlingOrder.situacao.in_(_SITUACOES_QUE_O_ESTOQUE_RESERVA))
-                    .where(
-                        ~exists().where(
-                            excluido.bling_id == BlingOrder.bling_id,
-                            excluido.situacao == "excluido",
-                        )
+                    select(NfFaturamento.pedido_bling, NfFaturamento.status_faturamento).where(
+                        NfFaturamento.pedido_bling.in_({donos[b][0] for b in fora_ids})
                     )
-                    .where(BlingOrder.item_codigo.is_not(None))
-                    .where(func.lower(func.btrim(BlingOrder.item_codigo)).in_(codigos))
-                    .distinct()
                 )
             ).all()
-            vivos_fora = _linhas_vivas(r for r in seguram if r.numero not in lote)
-            for n, (d, rs) in vivos_fora.items():
-                linhas[n] = rs
-                donos[n] = d
-            pecas_pedido: dict[str, dict[str, float]] = {}
-            for n, rs in linhas.items():
-                soma = pecas_pedido.setdefault(n, {})
-                for r in rs:
-                    for p, q in ((await _pecas_do_item(r, do_lote=n in lote)) or {}).items():
-                        if p in curtas:
-                            soma[p] = soma.get(p, 0.0) + q
-            na_fila = {
-                n
-                for n, st in (
-                    await session.execute(
-                        select(NfFaturamento.pedido_bling, NfFaturamento.status_faturamento)
-                        .where(NfFaturamento.pedido_bling.in_(set(pecas_pedido) - lote))
-                    )
-                ).all()
-                if st in _STATUS_PECA_GARANTIDA
-            }
-            negativos = negativos_fifo(
-                {p: saldos[p] for p in curtas},
-                [
-                    PedidoPecas(
-                        numero=n,
-                        ordem=int(donos[n].bling_id) if donos[n].bling_id else None,
-                        pecas=p,
-                        reserva=str(donos[n].situacao or "") in _SITUACOES_QUE_O_ESTOQUE_RESERVA,
-                        garantido=(
-                            str(donos[n].situacao or "") in _SITUACOES_ENVIADO_ETIQUETA_STR
-                            or n in na_fila
-                        ),
-                    )
-                    for n, p in pecas_pedido.items()
-                    if p
-                ],
-            )
+            if st in _STATUS_PECA_GARANTIDA
+        }
+    negativos = (
+        negativos_fifo(
+            {c: _disponivel(c) for c in curtas},
+            [
+                PedidoPecas(
+                    numero=numero,
+                    ordem=bid,
+                    pecas=pp,
+                    reserva=True,
+                    garantido=(
+                        situacao.get(bid, "") in _SITUACOES_ENVIADO_ETIQUETA_STR
+                        or numero in na_fila
+                    ),
+                )
+                for bid, (numero, pp) in donos.items()
+            ],
+        )
+        if curtas
+        else {}
+    )
 
-    faltando = {n: s for n in lote_ordem if n in negativos and (s := _skus_com(n, negativos[n]))}
-    disponiveis = {
-        n: {p: int(saldos[p]) for p in sorted(negativos[n])} for n in faltando
-    }
-    fora = {
-        n: s for n in sorted(set(negativos) - lote) if (s := _skus_com(n, negativos[n]))
-    }
-    razoes: dict[str, str] = {}
-    esperam: dict[str, list[str]] = {}
-    for n in lote_ordem:
-        if n in faltando:
+    incertas = {c for b in incertos if b in donos for c in donos[b][1]}
+    faltando: dict[str, list[str]] = {}
+    disponiveis: dict[str, dict[str, int]] = {}
+    vazio: dict[str, list[str]] = {}
+    for n in reservados:
+        if not (curta := negativos.get(n)):
             continue
-        if sem_estrutura.get(n):
-            esperam[n] = sem_estrutura[n]
-            razoes[n] = f"estrutura do kit não lida ({', '.join(sem_estrutura[n])})"
-        elif s := _skus_com(n, incertas):
-            esperam[n] = s
-            razoes[n] = f"troca de produto ainda não refeita no Estoque ({', '.join(s)})"
-        elif sem_kits and (s := _skus_com(n, {p for p in saldos if saldos[p] < 0})):
-            esperam[n] = s
-            razoes[n] = f"estrutura dos kits não lida ({', '.join(s)})"
+        itens = [
+            i for i in pedidos[str(bling_de[n])]["itens"] if set(i.get("pecas") or {}) & curta
+        ]
+        skus = list(dict.fromkeys(str(i["codigo"]) for i in itens)) or _codigos(n)
+        pelo_codigo = {
+            str(pecas[c].get("codigo") or c): int(_disponivel(c) or 0) for c in sorted(curta)
+        }
+        if duvida := curta & incertas:
+            quem = sorted(
+                {incertos[b] for b in incertos if b in donos and set(donos[b][1]) & duvida}
+            )
+            esperam[n] = skus
+            razoes[n] = (
+                "a reserva de outro pedido com a peça ainda vai mudar no Estoque ("
+                + ", ".join(quem)
+                + ")"
+            )
+            continue
+        if outro := _numero_tem_em_outro_armazem(
+            leitura, itens, {_sku_min(k) for k in pelo_codigo}
+        ):
+            esperam[n] = vazio[n] = skus
+            razoes[n] = (
+                "a reserva está num armazém sem a peça ("
+                + "; ".join(f"{k}: Disponível {_com_sinal(v)}" for k, v in pelo_codigo.items())
+                + f"), e {outro} — falta trocar o armazém do pedido"
+            )
+            continue
+        faltando[n] = skus
+        disponiveis[n] = pelo_codigo
+    fora = {
+        n: sorted({str(pecas[c].get("codigo") or c) for c in negativos[n] - incertas})
+        for n in sorted(set(negativos) - lote)
+        if negativos[n] - incertas
+    }
     if faltando:
         logger.info(
             "nf_estoque_venda_sem_estoque",
@@ -2359,16 +2389,8 @@ async def _conferir_pelo_estoque(
         logger.warning(
             "nf_estoque_venda_negativo_fora_do_lote", estado=leitura.estado, pedidos=fora
         )
-    if esperam:
-        logger.warning("nf_estoque_venda_espera", estado=leitura.estado, pedidos=razoes)
-    motivos = {n: _motivo_espera(r) for n, r in razoes.items()}
-    return base._replace(
-        lote=faltando,
-        fora_do_lote=fora,
-        adiados=esperam,
-        motivos=motivos,
-        notas=motivos,
-        disponiveis=disponiveis,
+    return _resultado(
+        lote=faltando, fora_do_lote=fora, disponiveis=disponiveis, armazem_vazio=vazio
     )
 
 

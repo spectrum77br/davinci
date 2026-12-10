@@ -661,11 +661,13 @@ async def _estoque_pelo_estoque_de_venda(
 
     `disponivel`: o Disponível do NÚMERO do código no Estoque (regra nova, 10/12: a soma de todos
     os registros do número — dg054, dg054.ci, dg054.sp —; o código sem tag acha o número sozinho).
-    `falta` para ESTE pedido: nas situações que o Estoque reserva (6, 21 e 83962 — o Disponível já
-    desconta a reserva dele) pela conta FIFO do Estoque (`routers/nf._conferir_pelo_estoque`); nas
-    outras (83955), Disponível < quantidade. Leitura incompleta, nenhum registro do número no
-    Estoque ou código que espera a volta seguinte (troca recente, estrutura do kit): os dois None.
-    Nunca lê o Bling."""
+    `falta` para ESTE pedido: nas situações que o Estoque reserva (6, 21 e 83962) pela mesma conta
+    da trava da NF, pela RESERVA do Estoque (`routers/nf._conferir_pelo_estoque`, decisão do dono
+    de 10/12 13:40): falta = iria para Aguardando Cancelamento, ou está reservado num armazém sem a
+    peça com o número tendo em outro (a troca resolve); nas outras (83955), Disponível <
+    quantidade. Leitura incompleta, nenhum registro do número no Estoque ou código que espera a
+    volta seguinte (o Estoque ainda não reservou, reserva com os itens de antes, troca recente,
+    peça que o Estoque não achou): os dois None. Nunca lê o Bling."""
     from app.routers import nf as nf_router
 
     alvo = {_chave(s) for s in skus} if skus is not None else None
@@ -679,8 +681,9 @@ async def _estoque_pelo_estoque_de_venda(
     nao_sei: set[str] = set()
     if reserva:
         res = await nf_router._conferir_pelo_estoque(session, [p.numero], leitura)
-        falta_fifo = {_chave(s) for s in res.lote.get(p.numero, [])}
-        nao_sei = {_chave(s) for s in res.adiados.get(p.numero, [])}
+        vazio = {_chave(s) for s in res.armazem_vazio.get(p.numero, [])}
+        falta_fifo = {_chave(s) for s in res.lote.get(p.numero, [])} | vazio
+        nao_sei = {_chave(s) for s in res.adiados.get(p.numero, [])} - vazio
     for i in itens:
         k = _chave(i["sku"])
         disponivel = leitura.disponivel(k)
