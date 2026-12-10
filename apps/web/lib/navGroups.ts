@@ -185,9 +185,13 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // das contas por plataforma — que depois recebem o envio automático de vídeos.
   // M-719 (10/12/2026, Prévia 133): a aba das contas por plataforma ("Redes sociais") virou "Marcas x
   // redes sociais" — só o nome; caminho (/cadastros/redes-sociais), tela e permissão ficam.
+  // M-720 (10/12/2026, Prévia 133): "Redes sociais" é o cadastro das redes (as colunas da Marcas x
+  // redes sociais), em /cadastros/redes-sociais-cadastro, com a mesma permissão (`redes_sociais`).
+  // A–Z: Marcas | Marcas x redes sociais | Redes sociais.
   { to: '/cadastros/marcas', label: 'Marketing', abas: abasEmOrdemAZ([
     { to: '/cadastros/marcas', label: 'Marcas', resource: 'marcas' },
     { to: '/cadastros/redes-sociais', label: 'Marcas x redes sociais', resource: 'redes_sociais' },
+    { to: '/cadastros/redes-sociais-cadastro', label: 'Redes sociais', resource: 'redes_sociais' },
   ]) },
   // Pedidos transições (M-172, 29/11/2026): o quadro de transições de situação dos pedidos de venda
   // (origem → destino, as ações e o Status), em paralelo ao sistema de hoje — nada é executado por

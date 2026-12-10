@@ -122,7 +122,8 @@ assert.match(tpl, /@click\.stop="startEdit\(row, 'whatsapp_verificacao_status'\)
 // (M-149: Função e Tipo saíram da tela).
 {
   const thead = tpl.slice(tpl.indexOf('<thead'), tpl.indexOf('</thead>'))
-  const pos = ['>Marca<', 'Fone / WhatsApp', 'Usuário', '>Senha<', 'v-for="p in PLATAFORMAS"', 'v-for="col in MARCA_TEXT_COLS"']
+  // M-720 (10/12/2026): as colunas de rede vêm de Cadastros › Marketing › Redes sociais (colunasRede).
+  const pos = ['>Marca<', 'Fone / WhatsApp', 'Usuário', '>Senha<', 'v-for="col in colunasRede"', 'v-for="col in MARCA_TEXT_COLS"']
     .map((s) => thead.indexOf(s))
   assert.ok(pos.every((p) => p >= 0), `cabeçalhos presentes: ${pos}`)
   assert.deepEqual([...pos].sort((a, b) => a - b), pos, 'ordem das colunas da planilha')
@@ -141,7 +142,7 @@ assert.match(tpl, /@click\.stop="startEdit\(row, 'whatsapp_verificacao_status'\)
     if (obs) assert.match(th, /class="px-2 py-2 text-left"/, 'Obs à esquerda, cabeçalho junto com o corpo')
   }
   // As seis colunas de rede com a mesma largura.
-  assert.match(thead, /v-for="p in PLATAFORMAS"[\s\S]*?w-\[128px\] min-w-\[128px\]/, 'colunas de rede com a mesma largura')
+  assert.match(thead, /v-for="col in colunasRede"[\s\S]*?w-\[128px\] min-w-\[128px\]/, 'colunas de rede com a mesma largura')
 }
 
 // M-149: título sem a frase de baixo; barra no padrão (btn btn-sm h-7).

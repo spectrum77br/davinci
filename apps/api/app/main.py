@@ -129,6 +129,7 @@ from app.routers import pricing_mega as pricing_mega_router
 from app.routers import pricing_tarefas as pricing_tarefas_router
 from app.routers import products as products_router
 from app.routers import redes_sociais as redes_sociais_router
+from app.routers import redes_sociais_cadastro as redes_sociais_cadastro_router
 from app.routers import refunds as refunds_router
 from app.routers import reprovar_margem as reprovar_margem_router
 from app.routers import segments as segments_router
@@ -371,6 +372,7 @@ app.include_router(nfse_compras_router.router)  # Contabilidade › Compra (mesm
 # 04/11/2026: robô da compra (/api/nf-cadastro/agent/compras/*), FORA da senha extra
 app.include_router(nfse_compras_router.agent_router)
 app.include_router(redes_sociais_router.router)
+app.include_router(redes_sociais_cadastro_router.router)  # M-720: prefixo próprio
 app.include_router(email_padroes_router.router)
 app.include_router(marca_emails_router.router)
 app.include_router(audit_router.router)

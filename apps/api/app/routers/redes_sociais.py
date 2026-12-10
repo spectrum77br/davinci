@@ -18,6 +18,13 @@ ainda captura IntegrityError (corrida) → 409.
 Senha: nunca em listagem, `has_senha`/`has_senha_efetiva`, GET /{id}/senha
 sob edit com log (devolve a da conta ou, sem ela, a herdada da marca — com
 `origem`).
+
+M-720 (10/12/2026, Prévia 133): as redes (as colunas da grade) vêm de Cadastros › Marketing ›
+Redes sociais (services/redes_sociais_cadastro): uma coluna por rede ligada, mais a desligada que
+ainda tem conta (marcada "desligada"), na ordem do cadastro, com o nome de lá. A rede de uma conta
+NOVA (ou da que troca de rede) tem de estar ligada no cadastro; editar a conta que já está numa
+rede desligada continua valendo. Rede nova (fora de enums.RedeSocialPlataforma) só guarda a conta:
+não conecta (token/Shopee) nem liga publicação automática nem perfil do AdsPower (422 com a frase).
 """
 
 from datetime import UTC, datetime, timedelta
@@ -38,7 +45,6 @@ from app.db import get_session, is_unique_violation
 from app.deps.auth import require_permission
 from app.historico.contexto import identificar_por_id
 from app.models import (
-    REDES_SOCIAIS_PLATAFORMAS,
     Integration,
     IntegrationPlatform,
     Marca,
@@ -54,6 +60,7 @@ from app.schemas.marcas import (
     LojaShopeeOut,
     MarcaRef,
     MarcaSocialPatch,
+    RedeColunaOut,
     RedeSocialCreate,
     RedeSocialOut,
     RedeSocialPatch,
@@ -64,6 +71,7 @@ from app.schemas.marcas import (
     ShopeeIniciarOut,
 )
 from app.security.cipher import decrypt, decrypt_json, encrypt, encrypt_json
+from app.services import redes_sociais_cadastro as cadastro_redes
 from app.services.marketing import meta_client, shopee_video, shopee_video_conta
 
 logger = structlog.get_logger()
@@ -312,18 +320,24 @@ async def redes_sociais_grid(
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(_view)],
 ) -> RedesSociaisGridOut:
-    """Linha = marca (todas, mesmo sem conta), coluna = plataforma."""
+    """Linha = marca (todas, mesmo sem conta), coluna = plataforma.
+
+    M-720: as colunas são as do cadastro das redes (as ligadas e as desligadas com conta, na
+    ordem de lá); `redes` leva o nome, se está ligada e se conecta (a tela usa no título, na
+    marca "desligada" e para esconder Conectar/Publicação automática na rede nova)."""
     marcas = (await session.execute(select(Marca).order_by(Marca.nome))).scalars().all()
     redes = (
         await session.execute(
             select(RedeSocial).order_by(RedeSocial.plataforma, RedeSocial.conta)
         )
     ).scalars().all()
+    colunas = await cadastro_redes.colunas_da_grade(session, {r.plataforma for r in redes})
+    plataformas = [c.codigo for c in colunas]
     by_id = {m.id: m for m in marcas}
     tokens = await _tokens_por_rede(session, [r.id for r in redes])
     lojas = await _nomes_das_lojas(session, list(redes))
     cells_by_marca: dict[UUID, dict[str, list[RedeSocialOut]]] = {
-        m.id: {p: [] for p in REDES_SOCIAIS_PLATAFORMAS} for m in marcas
+        m.id: {p: [] for p in plataformas} for m in marcas
     }
     for r in redes:
         cells = cells_by_marca.get(r.marca_id)
@@ -334,7 +348,14 @@ async def redes_sociais_grid(
             rede_out(r, by_id[r.marca_id], tokens.get(r.id), lojas)
         )
     rows = [RedesSociaisGridRow(marca=marca_ref(m), cells=cells_by_marca[m.id]) for m in marcas]
-    return RedesSociaisGridOut(plataformas=list(REDES_SOCIAIS_PLATAFORMAS), rows=rows)
+    return RedesSociaisGridOut(
+        plataformas=plataformas,
+        rows=rows,
+        redes=[
+            RedeColunaOut(codigo=c.codigo, nome=c.nome, ativo=c.ativo, conecta=c.conecta)
+            for c in colunas
+        ],
+    )
 
 
 @router.get("", response_model=list[RedeSocialOut])
@@ -405,6 +426,12 @@ async def create_rede_social(
     _u: Annotated[User, Depends(_edit)],
 ) -> RedeSocialOut:
     m = await _marca_or_404(session, body.marca_id)
+    # M-720: só numa rede LIGADA de Cadastros › Marketing › Redes sociais; rede nova sem perfil
+    # do AdsPower (ela não publica).
+    await cadastro_redes.validar_para_conta(session, body.plataforma)
+    cadastro_redes.recusar_publicar(
+        body.plataforma, postagem_auto=False, adspower_user_id=body.adspower_user_id
+    )
     await _checa_conflito(
         session, marca_id=body.marca_id, plataforma=body.plataforma, conta=body.conta
     )
@@ -451,6 +478,23 @@ async def patch_rede_social(
         await _marca_or_404(session, data["marca_id"])
     novo_marca_id = data.get("marca_id", r.marca_id)
     nova_plataforma = data.get("plataforma", r.plataforma)
+    if nova_plataforma != r.plataforma:
+        # M-720: trocar de rede só para uma rede LIGADA do cadastro (como a conta nova). A conta
+        # que fica na rede dela (mesmo desligada) segue editável.
+        await cadastro_redes.validar_para_conta(session, nova_plataforma)
+    # M-720: rede nova não publica — o estado FINAL da conta (também a que troca de rede; o
+    # perfil do AdsPower que não veio no corpo cai junto na troca de rede, logo abaixo).
+    if "adspower_user_id" in data:
+        adspower_final = data["adspower_user_id"]
+    elif nova_plataforma != r.plataforma:
+        adspower_final = None
+    else:
+        adspower_final = r.adspower_user_id
+    cadastro_redes.recusar_publicar(
+        nova_plataforma,
+        postagem_auto=bool(data["postagem_auto"] if "postagem_auto" in data else r.postagem_auto),
+        adspower_user_id=adspower_final,
+    )
     nova_conta = data["conta"] if "conta" in data else r.conta
     nova_loja = data["integration_id"] if "integration_id" in data else r.integration_id
     if nova_plataforma != shopee_video.PLATAFORMA_SHOPEE and "integration_id" not in data:
@@ -549,6 +593,8 @@ async def conectar_conta(
     Instagram Login, a própria conta), casa com o @ cadastrado e grava.
     """
     r = await _get_or_404(session, rede_id)
+    # M-720: rede nova (fora das 6 de hoje) não conecta — sem token, ela não entra no robô.
+    cadastro_redes.recusar_conectar(r.plataforma)
     if r.plataforma == shopee_video.PLATAFORMA_SHOPEE:
         # A Shopee não usa token colado: é o app de vídeo + o login da loja
         # (POST /{id}/shopee/iniciar). Colar aqui gravaria lixo no blob dela.

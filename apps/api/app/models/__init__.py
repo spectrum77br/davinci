@@ -233,6 +233,7 @@ from app.models.mail_atendimento import (
     MailReconciliation,
 )
 from app.models.marca import Marca, MarcaEmail, MarcaEmailPadrao, RedeSocial
+from app.models.rede_social_cadastro import RedeSocialCadastro  # M-720
 from app.models.compra import CompraPedido, CompraPedidoItem, CompraProduto, CompraVendedora
 from app.models.nfse import (
     CompanyFiscal,
@@ -675,6 +676,7 @@ __all__ = [
     "PLATFORMS",
     "REDES_SOCIAIS_PLATAFORMAS",
     "RedeSocial",
+    "RedeSocialCadastro",
     "RedeSocialToken",
     "RedeSocialPlataforma",
     "PricingAccount",

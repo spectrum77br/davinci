@@ -162,7 +162,11 @@ type ConexaoOut = {
 
 // cells tem chave pra toda plataforma (lista vazia = marca sem conta nela).
 type GridRow = { marca: MarcaRef; cells: Record<string, RedeSocialOut[]> }
-type Grid = { plataformas: string[]; rows: GridRow[] }
+// M-720 (10/12/2026): `redes` = as colunas de rede como estão em Cadastros › Marketing › Redes
+// sociais (código, nome, ligada, conecta), na ordem de lá. O servidor de antes não manda: valem as 6
+// do lib/redesSociais.ts.
+type RedeColuna = { codigo: string; nome: string; ativo: boolean; conecta: boolean }
+type Grid = { plataformas: string[]; rows: GridRow[]; redes?: RedeColuna[] }
 
 // Teto por conta: o <input type="number"> devolve number quando há valor e
 // '' quando o campo está vazio — e vazio é justamente "herda o padrão".
@@ -170,7 +174,8 @@ type Teto = string | number
 
 type Form = {
   marca_id: string
-  plataforma: Plataforma
+  // M-720: o código de qualquer rede do cadastro (as 6 de sempre ou uma nova).
+  plataforma: string
   conta: string
   usuario: string
   url: string
@@ -222,7 +227,9 @@ function horaOuNull(v: Teto | null | undefined): number | null {
 // `ativo` e os campos de postagem só no PATCH — RedeSocialCreate não tem
 // esses campos (conta nova nasce ativa, sem token e sem postagem_auto).
 // O TOKEN nunca passa por aqui: ele vai só no POST /{id}/conectar.
-function montaBody(f: Form, modo: Modo, senhaSalva: string | null): Record<string, unknown> {
+// M-720: `conecta` = a rede escolhida publica (as 6 de sempre). Rede nova não publica: a conta
+// dela vai sem publicação automática e sem perfil do AdsPower (o servidor recusa os dois).
+function montaBody(f: Form, modo: Modo, senhaSalva: string | null, conecta = true): Record<string, unknown> {
   const body: Record<string, unknown> = {
     marca_id: f.marca_id,
     plataforma: f.plataforma,
@@ -237,14 +244,14 @@ function montaBody(f: Form, modo: Modo, senhaSalva: string | null): Record<strin
   }
   // A loja só existe na Shopee Vídeo (o backend recusa nas outras redes, e
   // ao trocar a plataforma pra outra ele mesmo solta a loja).
-  if (PLATAFORMAS_DE_LOJA.includes(f.plataforma)) body.integration_id = (f.integration_id || '').trim() || null
+  if (PLATAFORMAS_DE_LOJA.includes(f.plataforma as Plataforma)) body.integration_id = (f.integration_id || '').trim() || null
   if (modo === 'edit') {
     body.ativo = f.ativo
-    body.postagem_auto = f.postagem_auto
+    body.postagem_auto = conecta ? f.postagem_auto : false
     body.postagem_max_dia = tetoOuNull(f.postagem_max_dia)
     body.postagem_intervalo_min = tetoOuNull(f.postagem_intervalo_min)
     body.postagem_hora_inicio = horaOuNull(f.postagem_hora_inicio)
-    body.adspower_user_id = (f.adspower_user_id || '').trim() || null
+    body.adspower_user_id = conecta ? (f.adspower_user_id || '').trim() || null : null
   }
   // Sem trim: espaço pode ser parte da senha (schemas/marcas.py::_senha).
   if (f.senha && f.senha !== senhaSalva) body.senha = f.senha
@@ -309,8 +316,9 @@ function contaExternaLabel(c: ContaExterna): string {
 
 // Tooltip do chip: contato EFETIVO (marcado "da marca" quando herdado) e o
 // andamento da verificação — nunca a senha, só de onde ela vem.
-function chipTitle(r: RedeSocialOut): string {
-  const partes: string[] = [PLATAFORMA_LABELS[r.plataforma as Plataforma] || r.plataforma]
+// M-720: `nome` = o nome da rede no cadastro (o título da coluna); sem ele, o de sempre.
+function chipTitle(r: RedeSocialOut, nome?: string): string {
+  const partes: string[] = [nome || PLATAFORMA_LABELS[r.plataforma as Plataforma] || r.plataforma]
   if (r.usuario) partes.push(`login: ${r.usuario}`)
   if (r.email_efetivo) partes.push(r.email ? r.email_efetivo : `${r.email_efetivo} (da marca)`)
   if (r.fone_efetivo) partes.push(`fone: ${fmtFone(r.fone_efetivo)}${r.fone ? '' : ' (da marca)'}`)
@@ -561,20 +569,28 @@ const error = ref<string | null>(null)
 const search = ref('')
 const showGuia = ref(false)
 
-// Colunas vêm da constante web (mesma ordem do enum); a lista da API só
-// serve pra avisar divergência no console — sem quebrar a tela.
-let plataformasAvisado = false
-function avisaDivergencia(daApi: string[]) {
-  if (plataformasAvisado) return
-  const a = daApi.join(',')
-  const b = PLATAFORMAS.join(',')
-  if (a === b) return
-  plataformasAvisado = true
-  console.warn(`[redes-sociais] plataformas da API (${a}) ≠ lib/redesSociais.ts (${b}) — atualizar o lib`)
+// M-720 (10/12/2026): as colunas de rede seguem Cadastros › Marketing › Redes sociais (`redes` da
+// grade): as ligadas e as desligadas que ainda têm conta (marcadas "desligada"), na ordem e com o
+// nome de lá; rede nova vira coluna. Antes, eram as 6 fixas do lib — e continuam sendo quando o
+// servidor não manda `redes` (servidor de antes da M-720).
+const colunasRede = computed<RedeColuna[]>(() => {
+  const daApi = grid.value?.redes
+  if (Array.isArray(daApi) && daApi.length) return daApi
+  return PLATAFORMAS.map((p) => ({ codigo: p, nome: PLATAFORMA_LABELS[p], ativo: true, conecta: true }))
+})
+// O nome da rede (o título da coluna); código fora da grade = o rótulo de sempre ou o próprio código.
+function nomeDaRede(codigo: string | null | undefined): string {
+  const c = codigo || ''
+  return colunasRede.value.find((x) => x.codigo === c)?.nome || PLATAFORMA_LABELS[c as Plataforma] || c
+}
+// A rede conecta e publica (as 6 de sempre); rede nova, não (só guarda a conta).
+function redeConecta(codigo: string | null | undefined): boolean {
+  const col = colunasRede.value.find((x) => x.codigo === codigo)
+  return col ? col.conecta : (PLATAFORMAS as string[]).includes(codigo || '')
 }
 
-// Marca | Fone | Usuário | Senha | plataformas… | Obs
-const colspan = computed(() => 4 + PLATAFORMAS.length + MARCA_TEXT_COLS.length)
+// Marca | Fone | Usuário | Senha | redes… | Obs
+const colspan = computed(() => 4 + colunasRede.value.length + MARCA_TEXT_COLS.length)
 
 async function load() {
   loading.value = true
@@ -585,9 +601,7 @@ async function load() {
   hideSenhaModal()
   fecharConexao()
   try {
-    const g = await api<Grid>('/api/redes-sociais/grid')
-    avisaDivergencia(g.plataformas)
-    grid.value = g
+    grid.value = await api<Grid>('/api/redes-sociais/grid')
   } catch (e: any) {
     error.value = apiErrMsg(e, MARCAS_ERROS)
   } finally {
@@ -859,7 +873,29 @@ const PLATAFORMAS_EXECUTOR_LOCAL = ['tiktok']
 const usaExecutorLocal = computed(() => PLATAFORMAS_EXECUTOR_LOCAL.includes(form.value.plataforma))
 // Shopee Vídeo: o select de loja segue o FORMULÁRIO (pode estar criando); o
 // bloco de autorização segue a conta SALVA (autorizar precisa dela gravada).
-const formDeLoja = computed(() => PLATAFORMAS_DE_LOJA.includes(form.value.plataforma))
+const formDeLoja = computed(() => PLATAFORMAS_DE_LOJA.includes(form.value.plataforma as Plataforma))
+// M-720: a rede do formulário conecta e publica? Rede nova, não: some o bloco "Publicação
+// automática" (conectar, interruptor, horário, AdsPower) e a conta vai sem eles.
+const formConecta = computed(() => redeConecta(form.value.plataforma))
+// M-720: as redes do select Plataforma: as ligadas do cadastro, na ordem de lá. A conta que já está
+// numa rede desligada continua mostrando a dela, marcada "(desligada)" (dá para editar sem trocar).
+const opcoesPlataforma = computed(() => {
+  const salva = modal.value?.rede?.plataforma
+  return colunasRede.value
+    .filter((c) => c.ativo || c.codigo === salva)
+    .map((c) => ({ codigo: c.codigo, nome: c.ativo ? c.nome : `${c.nome} (desligada)` }))
+})
+// A 1ª rede ligada (o "+ Incluir" da barra começa nela).
+function primeiraRedeLigada(): string {
+  return colunasRede.value.find((c) => c.ativo)?.codigo || PLATAFORMAS[0]
+}
+// M-720: a frase do servidor (detail.mensagem) das recusas novas (rede desligada, rede nova que não
+// publica nem conecta); o resto, pelos códigos de sempre.
+function erroComFrase(e: any, mapa: Record<string, string>): string {
+  const d = e?.data?.detail
+  if (d && typeof d === 'object' && !Array.isArray(d) && typeof d.mensagem === 'string' && d.mensagem) return d.mensagem
+  return apiErrMsg(e, mapa)
+}
 const redeDeLoja = computed(() =>
   PLATAFORMAS_DE_LOJA.includes((modal.value?.rede?.plataforma || '') as Plataforma),
 )
@@ -878,7 +914,7 @@ watch(formDeLoja, (v) => { if (v && modal.value) void carregaLojas() })
 const saving = ref(false)
 const modalErr = ref<string | null>(null)
 
-function emptyForm(marcaId = '', plataforma: Plataforma = PLATAFORMAS[0]): Form {
+function emptyForm(marcaId = '', plataforma: string = PLATAFORMAS[0]): Form {
   return {
     marca_id: marcaId,
     plataforma,
@@ -904,7 +940,7 @@ function emptyForm(marcaId = '', plataforma: Plataforma = PLATAFORMAS[0]): Form 
 }
 
 const modo = computed<Modo>(() => (modal.value?.rede ? 'edit' : 'create'))
-const plataformaLabel = computed(() => PLATAFORMA_LABELS[form.value.plataforma] || form.value.plataforma)
+const plataformaLabel = computed(() => nomeDaRede(form.value.plataforma))
 // Marca escolhida no form — dá os placeholders "herda: …" e diz se há senha
 // da marca pra herdar.
 const marcaDoForm = computed<MarcaRef | null>(() => rowDaMarca(form.value.marca_id)?.marca ?? null)
@@ -919,11 +955,11 @@ const fonePlaceholder = computed(() =>
 const urlSugerida = computed(() => perfilUrl(form.value.plataforma, form.value.conta.trim()))
 const urlAbrir = computed(() => form.value.url.trim() || urlSugerida.value)
 
-function openCreate(marcaId = '', plataforma: Plataforma = PLATAFORMAS[0]) {
+function openCreate(marcaId = '', plataforma?: string) {
   if (!canEdit.value) return
   hideSenhaModal()
   fecharConexao()
-  form.value = emptyForm(marcaId, plataforma)
+  form.value = emptyForm(marcaId, plataforma || primeiraRedeLigada())
   modalErr.value = null
   modal.value = { rede: null }
   if (formDeLoja.value) void carregaLojas()
@@ -934,7 +970,7 @@ function openEdit(r: RedeSocialOut) {
   fecharConexao()
   form.value = {
     marca_id: r.marca_id,
-    plataforma: r.plataforma as Plataforma,
+    plataforma: r.plataforma,
     conta: r.conta || '',
     usuario: r.usuario || '',
     url: r.url || '',
@@ -986,13 +1022,13 @@ async function saveRede() {
   modalErr.value = null
   try {
     const rede = modal.value.rede
-    const body = montaBody(form.value, modo.value, senhaSalva.value)
+    const body = montaBody(form.value, modo.value, senhaSalva.value, formConecta.value)
     if (rede) await api(`/api/redes-sociais/${rede.id}`, { method: 'PATCH', body })
     else await api('/api/redes-sociais', { method: 'POST', body })
     closeModal()
     await load()
   } catch (e: any) {
-    modalErr.value = apiErrMsg(e, { ...MARCAS_ERROS, ...SHOPEE_ERROS })
+    modalErr.value = erroComFrase(e, { ...MARCAS_ERROS, ...SHOPEE_ERROS })
   } finally {
     saving.value = false
   }
@@ -1002,7 +1038,7 @@ async function removeRede() {
   const rede = modal.value?.rede
   if (!rede || !canDelete.value) return
   const nome = rede.conta ? `@${rede.conta}` : 'esta linha sem conta'
-  if (!confirm(`Excluir ${nome} (${PLATAFORMA_LABELS[rede.plataforma as Plataforma] || rede.plataforma}) de ${rede.marca_nome}?`)) return
+  if (!confirm(`Excluir ${nome} (${nomeDaRede(rede.plataforma)}) de ${rede.marca_nome}?`)) return
   saving.value = true
   modalErr.value = null
   try {
@@ -1181,10 +1217,8 @@ const conexaoEscolha = ref('')
 
 // Rótulo da plataforma da conta que está sendo conectada — vem da conta
 // salva, não do select do formulário (que pode estar alterado sem salvar).
-const conexaoPlataformaLabel = computed(() => {
-  const p = conexao.value?.rede.plataforma as Plataforma | undefined
-  return (p && PLATAFORMA_LABELS[p]) || p || ''
-})
+// M-720: com o nome de Cadastros › Marketing › Redes sociais (a rede renomeada lá muda aqui também).
+const conexaoPlataformaLabel = computed(() => nomeDaRede(conexao.value?.rede.plataforma))
 
 const tokenPillTitle = computed(() => {
   const rede = modal.value?.rede
@@ -1272,7 +1306,7 @@ async function conectar() {
     })
     fecharConexao()
   } catch (e: any) {
-    conexaoErr.value = apiErrMsg(e, CONEXAO_ERROS)
+    conexaoErr.value = erroComFrase(e, CONEXAO_ERROS)
   } finally {
     conectando.value = false
   }
@@ -1506,13 +1540,18 @@ await load()
               Usuário <span>(e-mail)</span>
             </th>
             <th class="px-2 py-2 w-[90px] min-w-[90px]">Senha</th>
+            <!-- M-720 (10/12/2026): as colunas de rede de Cadastros › Marketing › Redes sociais, na
+                 ordem e com o nome de lá. A desligada que ainda tem conta fica, com "desligada"
+                 embaixo do nome (sem o "+" nas células: ela saiu do Incluir). -->
             <th
-              v-for="p in PLATAFORMAS"
-              :key="p"
+              v-for="col in colunasRede"
+              :key="col.codigo"
               class="px-2 py-2 w-[128px] min-w-[128px]"
-              data-col-rede
+              :title="col.ativo ? undefined : 'Rede desligada em Cadastros › Marketing › Redes sociais: as contas ficam, nenhuma conta nova nela.'"
+              :data-col-rede="col.codigo"
             >
-              {{ PLATAFORMA_LABELS[p] }}
+              {{ col.nome }}
+              <span v-if="!col.ativo" class="block font-normal" data-rede-desligada>desligada</span>
             </th>
             <th
               v-for="col in MARCA_TEXT_COLS"
@@ -1723,15 +1762,15 @@ await load()
                  fundo, arredondado nem recuo), uma conta por linha, sem quebrar; ao passar o
                  mouse, sublinhado. A caixa de 112px deixa as seis colunas com a mesma largura
                  (128px com o recuo). O "+" fica no canto direito, por cima, sem ocupar espaço. -->
-            <td v-for="p in PLATAFORMAS" :key="p" class="relative px-2 py-1.5 group" data-celula-rede>
+            <td v-for="col in colunasRede" :key="col.codigo" class="relative px-2 py-1.5 group" :data-celula-rede="col.codigo">
               <div class="mx-auto flex w-[112px] flex-col items-center">
                 <button
-                  v-for="r in row.cells[p] || []"
+                  v-for="r in row.cells[col.codigo] || []"
                   :key="r.id"
                   type="button"
                   class="flex max-w-full items-center gap-1 whitespace-nowrap text-xs font-normal leading-4"
                   :class="r.ativo ? 'text-foreground hover:underline' : 'line-through text-muted-foreground'"
-                  :title="chipTitle(r)"
+                  :title="chipTitle(r, col.nome)"
                   data-conta-rede
                   @click="openEdit(r)"
                 >
@@ -1755,12 +1794,12 @@ await load()
                 </button>
               </div>
               <button
-                v-if="canEdit"
+                v-if="canEdit && col.ativo"
                 type="button"
                 class="absolute right-0.5 top-0.5 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity p-0.5 rounded bg-background hover:bg-muted text-muted-foreground"
-                :title="`nova conta em ${PLATAFORMA_LABELS[p]}`"
+                :title="`nova conta em ${col.nome}`"
                 data-acao="nova-conta-celula"
-                @click="openCreate(row.marca.id, p)"
+                @click="openCreate(row.marca.id, col.codigo)"
               >
                 <Plus class="size-3" />
               </button>
@@ -1816,7 +1855,7 @@ await load()
           <div>
             <Label>Plataforma *</Label>
             <select v-model="form.plataforma" :disabled="!canEdit" class="w-full h-10 border rounded-md px-2 text-sm bg-background">
-              <option v-for="p in PLATAFORMAS" :key="p" :value="p">{{ PLATAFORMA_LABELS[p] }}</option>
+              <option v-for="o in opcoesPlataforma" :key="o.codigo" :value="o.codigo">{{ o.nome }}</option>
             </select>
           </div>
           <!-- Shopee Vídeo: a conta é DE UMA loja — o vídeo sai dentro dela, com
@@ -1930,8 +1969,9 @@ await load()
           <!-- Publicação automática (Eduardo, 15/09/2026): credencial da
                conta + interruptor do robô + tetos desta conta. Só na edição:
                conectar precisa da conta já salva e RedeSocialCreate não tem
-               esses campos (a conta nasce sem token e sem postagem_auto). -->
-          <div v-if="modal.rede" class="col-span-2 border rounded-md p-3 space-y-2">
+               esses campos (a conta nasce sem token e sem postagem_auto).
+               M-720: some na rede nova (não conecta nem publica). -->
+          <div v-if="modal.rede && formConecta" class="col-span-2 border rounded-md p-3 space-y-2">
             <div class="flex items-center gap-2 flex-wrap">
               <Send class="size-4 text-muted-foreground shrink-0" />
               <h3 class="text-sm font-semibold">Publicação automática</h3>
@@ -2098,6 +2138,9 @@ await load()
               </p>
             </div>
           </div>
+          <p v-else-if="!formConecta" class="col-span-2 text-[11px] text-muted-foreground" data-aviso="rede-nova">
+            rede nova: só guarda a conta — não conecta nem publica (publicação automática só nas redes de sempre).
+          </p>
           <p v-else class="col-span-2 text-[11px] text-muted-foreground">
             publicação automática (token e limites): configure depois de salvar a conta.
           </p>

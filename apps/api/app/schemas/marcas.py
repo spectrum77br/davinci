@@ -13,7 +13,7 @@ frames com repr(), e o repr do body pydantic carregaria a senha em claro num
 """
 
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -21,9 +21,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas.segments import _slugify
 
 InpiStatus = Literal["nao_registrado", "aguardando", "registrado", "indeferido", "expirado"]
-# As 5 redes da planilha (enums.RedeSocialPlataforma) + a Shopee Vídeo
-# (08/10/2026), no fim de propósito: a ordem é a das colunas do grid.
-Plataforma = Literal["instagram", "facebook", "twitter", "tiktok", "youtube", "shopee"]
+# O código da rede da conta. Eram só as 6 fixas (as 5 redes da planilha, enums.RedeSocialPlataforma,
+# + a Shopee Vídeo de 08/10/2026); desde a M-720 (10/12/2026) vale qualquer código LIGADO de
+# Cadastros › Marketing › Redes sociais (redes_sociais_cadastro) — aqui só o formato do código; quem
+# confere se a rede existe e está ligada é o router (services/redes_sociais_cadastro, 422).
+Plataforma = Annotated[str, Field(pattern=r"^[a-z0-9_]{1,32}$")]
 VerificacaoStatus = Literal["nao_solicitado", "em_andamento", "verificado", "recusado"]
 EmailContexto = Literal[
     "sac", "ml", "shopee", "amazon", "aliexpress", "temu", "tiktok", "shein", "magalu",
@@ -476,9 +478,23 @@ class RedesSociaisGridRow(BaseModel):
     cells: dict[str, list[RedeSocialOut]]
 
 
+class RedeColunaOut(BaseModel):
+    """M-720: uma coluna de rede da Marcas x redes sociais, como está em Cadastros › Marketing ›
+    Redes sociais. `ativo` False = rede desligada que ainda tem conta (a coluna fica, marcada
+    "desligada"); `conecta` False = rede nova (fora das 6 de hoje): não conecta nem publica."""
+
+    codigo: str
+    nome: str
+    ativo: bool = True
+    conecta: bool = True
+
+
 class RedesSociaisGridOut(BaseModel):
+    # Os códigos das colunas, na ordem (desde a M-720, a do cadastro das redes).
     plataformas: list[str]
     rows: list[RedesSociaisGridRow]
+    # M-720: as mesmas colunas com o nome do cadastro (a tela usa o nome daqui no título).
+    redes: list[RedeColunaOut] = []
 
 
 class ConectarContaIn(BaseModel):
@@ -738,6 +754,7 @@ __all__ = [
     "MarcaRefEmail",
     "MarcaSocialPatch",
     "Plataforma",
+    "RedeColunaOut",
     "RedeSocialCreate",
     "RedeSocialOut",
     "RedeSocialPatch",

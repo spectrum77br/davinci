@@ -110,6 +110,10 @@ PAGINAS: dict[str, str] = {
     # M-719 (10/12/2026): a aba "Redes sociais" virou "Marcas x redes sociais" (só o nome; o
     # caminho fica). Os dois nomes de antes vão para TELAS_RENOMEADAS.
     "/cadastros/redes-sociais": "Cadastros › Marcas x redes sociais",
+    # M-720 (10/12/2026, migration 0605b): o cadastro das redes (as colunas da Marcas x redes
+    # sociais). Com "Marketing" no meio: "Cadastros › Redes sociais" é o nome de antes da Marcas x
+    # redes sociais (TELAS_RENOMEADAS) e o filtro por tela misturaria as duas.
+    "/cadastros/redes-sociais-cadastro": "Cadastros › Marketing › Redes sociais",
     "/cadastros/tag-envio": "Cadastros › Tag de envio",
     # M-731 (10/12/2026): o grupo Atendimento, no fim de Cadastros — Contas (as caixas de todas
     # as contas, que eram a aba "Contas e modo" do Atendimento) e Zap (números do WhatsApp e
@@ -216,6 +220,9 @@ API: dict[str, str] = {
     "/api/nfse/compras": "Cadastros › Contabilidade › Compra",
     "/api/nfse": "Cadastros › Contabilidade",
     "/api/redes-sociais": "Cadastros › Marcas x redes sociais",
+    # M-720 (10/12/2026): prefixo próprio (o casamento é por trecho inteiro do caminho, então não
+    # cai no "/api/redes-sociais" de cima).
+    "/api/redes-sociais-cadastro": "Cadastros › Marketing › Redes sociais",
     "/api/marca-emails": "Cadastros › E-mails",
     "/api/email-padroes": "Cadastros › E-mails",
     "/api/marketing/legendas": "Cadastros › Legendas",
@@ -751,6 +758,8 @@ TABELAS: dict[str, str] = {
     "origens_fiscais": "Origem fiscal (Cadastros)",
     "marcas": "Marca",
     "redes_sociais": "Rede social",
+    # M-720 (10/12/2026, migration 0605b): Cadastros › Marketing › Redes sociais.
+    "redes_sociais_cadastro": "Rede social (Cadastros)",
     "marca_emails": "E-mail da marca (Tuta)",
     "users": "Usuário",
     # Cadastros › Usuários grupos (08/12/2026, migration 0592).
