@@ -312,7 +312,16 @@ class LocalERP:
             "VALUES (?,?,?,?,?,?)",
             (operation_key, fingerprint, kind, actor, dumps(payload), self.now()),
         )
-        result = self.apply(db, operation_key, kind, payload)
+        from app.erp_local import armazens
+
+        # M-686 item 2 (10/12/2026): as portas que criam ou ativam um produto marcam o código
+        # (armazens.tocar); no fim do comando, na mesma gravação, o número dele e os kits ficam em
+        # todos os armazéns. Recusa ao criar = o comando inteiro recusado.
+        with armazens.portas() as tocados:
+            result = self.apply(db, operation_key, kind, payload)
+            feitos = armazens.completar_portas(self, db, operation_key, tocados)
+        if feitos:
+            result = {**result, "armazens": feitos}
         from app.erp_local.finance import ensure_schedules
         from app.erp_local.sellers import ensure_accounts
 
@@ -720,10 +729,13 @@ class LocalERP:
 
             return notes_command(self, db, p)
 
-        from app.erp_local import estoque_proprio
+        from app.erp_local import armazens, estoque_proprio
 
         if kind in estoque_proprio.COMMANDS:
             return estoque_proprio.apply(self, db, key, kind, p)
+
+        if kind in armazens.COMMANDS:
+            return armazens.apply(self, db, key, kind, p)
 
         if kind.startswith("product."):
             from app.erp_local import product_actions
@@ -874,6 +886,13 @@ class LocalERP:
             taken = sku_taken(db, sku)
             if taken is not None:
                 raise duplicate_sku(p.get("sku"), taken)
+            # M-686 itens 4 e 5 (10/12/2026): o armazém que outro código do número já ocupa
+            # (bp003 é o .cd da mala): "O armazém .cd do bp003 já existe."
+            from app.erp_local import armazens
+
+            ocupado = armazens.ocupado(db, sku)
+            if ocupado:
+                raise ERPError("armazem_existe", ocupado, 409)
             product_kind = p.get("kind", "simple")
             if product_kind not in {"simple", "kit", "service"}:
                 raise ERPError("invalid_kind", "Escolha produto simples, kit ou serviço.")
@@ -936,6 +955,12 @@ class LocalERP:
                         },
                     },
                 )
+            # M-686 item 2 (10/12/2026): o produto novo fica em todos os armazéns de Cadastros ›
+            # Tag de envio no fim deste comando, na mesma gravação (armazens.portas).
+            from app.erp_local import armazens
+
+            if not product_actions.PARTS_PENDING.get():
+                armazens.tocar(sku)
             return {"sku": sku}
         if kind in {"stock.post", "stock.transfer"}:
             sku, depot = text(p.get("sku"), "SKU"), self.depot(db, p.get("depot"))

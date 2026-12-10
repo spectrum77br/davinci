@@ -94,6 +94,14 @@ def apply(erp, db, kind, p, key=None):
                     "operation_key,actor,created_at) VALUES (?,?,?,?,?,?)",
                     (sku, current["id"], category, key or "ERP", _actor(db, key), erp.now()),
                 )
+            if category and not current["id"]:
+                # M-686 item 2 (10/12/2026): a porta que cria a mala ou o eletro sem tag e depois
+                # dá a Categoria (API, a Devolução): só com ela o código é o .cd; no fim do comando
+                # o número fica em todos os armazéns. Código com tag, ou Categoria trocada: nada.
+                from app.erp_local import armazens
+
+                if armazens.sem_tag_escrita(db, sku):
+                    armazens.tocar(sku)
         return {"skus": sorted(seen), "external_writes": False}
     if set(p) - {"id", "version", "data"} or not isinstance(p.get("data"), dict):
         raise ERPError("category_fields", "Dados de categoria inválidos.")

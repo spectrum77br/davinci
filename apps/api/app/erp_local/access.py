@@ -89,6 +89,7 @@ ADMIN_ROUTES = (
     "/api/erp-local/estoque/trocar-tag/previa",
     "/api/erp-local/estoque/copiar",
     "/api/erp-local/estoque/copiar/previa",
+    "/api/erp-local/estoque/armazem",
 )
 # Commands for administrators only, whatever the profile (M-508, 05/12/2026: Estoque › Produtos 2,
 # the Formato of the product from Simples to Composto in its page).

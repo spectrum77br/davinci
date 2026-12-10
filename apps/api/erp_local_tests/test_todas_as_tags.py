@@ -224,10 +224,12 @@ def test_inativo_entra_e_excluido_nao(base):
     assert feito["codigos"] == ["DG054.PI", "dg054.ci", "dg054.sp"]
     assert campos(base, "dg054.sp")["status"] == "inactive"
     assert campos(base, "dg054.ra") == antes
-    # Ativar vale para todas; o excluído continua excluído.
-    salvar(base, "dg054.ci", {"status": "active"}, ["status"])
+    # Ativar vale para todas. M-686 itens 2 e 6 (10/12/2026): ativar um inativo completa os
+    # armazéns do número, e o excluído com o mesmo nome (sem saldo) volta.
+    feito = salvar(base, "dg054.ci", {"status": "active"}, ["status"])
     assert campos(base, "dg054.sp")["status"] == "active"
-    assert campos(base, "dg054.ra")["status"] == "deleted"
+    assert campos(base, "dg054.ra")["status"] == "active"
+    assert feito["armazens"]["reaproveitados"] == ["dg054.ra"]
 
 
 def excluir_na_origem(erp, sku, antes="A"):
@@ -238,6 +240,11 @@ def excluir_na_origem(erp, sku, antes="A"):
     if antes == "A":
         pedido = {"sku": sku, "status": "inactive", "source_status": "E"}
         run(erp, "catalog.follow.status", pedido)
+
+
+def sem_novo(codigos):
+    """Sem o .cd que o ativar criou (M-686 item 2: ativar completa os armazéns do número)."""
+    return [c for c in codigos if c.lower() != "dg054.cd"]
 
 
 @pytest.mark.parametrize("com_copia", [False, True])
@@ -252,7 +259,7 @@ def test_excluido_na_origem_fica_fora_mesmo_aparecendo_como_inativo(base, com_co
     assert {c["status"] for c in antes.values()} == {"inactive"}
     for campo, valor in (("status", "inactive"), ("status", "active"), ("name", "Novo")):
         feito = salvar(base, "dg054.ci", {campo: valor}, [campo])
-        assert feito["codigos"] == [
+        assert sem_novo(feito["codigos"]) == [
             s for s in ("DG054.PI", "dg054.ci", "dg054.ra", "dg054.sp") if s not in fora
         ]
     assert {s: campos(base, s) for s in fora} == antes
@@ -262,7 +269,7 @@ def test_excluido_na_origem_fica_fora_mesmo_aparecendo_como_inativo(base, com_co
     if com_copia:  # a soma (M-359) conta o que a lista mostra: o inativo entra
         with base.connection() as db:
             visto = {
-                "stock": dict.fromkeys((s.casefold() for s in CODES), 1),
+                "stock": dict.fromkeys((s.casefold() for s in (*CODES, "dg054.cd")), 1),
                 "copy_products": listings._copy(db)["products"],
                 "catalog": listings._catalog(db),
                 "built": {"rows": []},
@@ -281,7 +288,7 @@ def test_tag_nova_ou_reativada_aqui_entra_mesmo_com_um_excluido_de_mesmo_codigo(
     for situacao in ("inactive", "active"):
         feito = salvar(base, "dg054.ci", {"status": situacao}, ["status"])
         assert {campos(base, s)["status"] for s in todos} == {situacao}
-        assert feito["codigos"] == todos
+        assert sem_novo(feito["codigos"]) == todos
 
 
 def test_kit_o_campo_vai_e_as_pecas_ficam_so_no_aberto(base):

@@ -102,6 +102,8 @@ OWN_STOCK_COMMANDS = (
     "product.tag_copy",
     "stock.own.post",
     "stock.own.transfer",
+    # M-686 (10/12/2026): o registro de um armazém do número (armazens.py), saldo 0.
+    "product.armazens",
 )
 COMMANDS_PATH = "/api/erp-local/commands"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}

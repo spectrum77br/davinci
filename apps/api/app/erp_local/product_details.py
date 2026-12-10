@@ -510,6 +510,12 @@ def apply(erp, db, key, p, *, _other_tag=False):
         recalcular_kits_da_peca(erp, db, key, product["sku"])
     if current["status"] != data["status"]:
         capture_stock_changes(erp, db, key, changed_skus={product["sku"]})
+    if data["status"] == "active" and current["status"] != "active":
+        # M-686 item 2 (10/12/2026): ativar um inativo é uma porta: no fim do comando o número dele
+        # e os kits ficam em todos os armazéns (armazens.portas).
+        from app.erp_local import armazens
+
+        armazens.tocar(product["sku"])
     result = {"sku": product["sku"], "version": current["version"] + 1, "external_writes": False}
     if p.get("todas_as_tags"):
         result["codigos"] = _todas_as_tags(erp, db, key, product["sku"], raw, p["todas_as_tags"])

@@ -974,6 +974,13 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         payload = {"sku": body.get("sku"), "tag": body.get("tag"), "tags": body.get("tags")}
         return _own(request, "product.tag_copy", payload)
 
+    # M-686 (10/12/2026): the number of the code in every warehouse of Cadastros › Tag de
+    # envio (armazens.py), returning the code of the warehouse asked.
+    @app.post("/api/erp-local/estoque/armazem")
+    def own_warehouse(request: Request, body: dict = Body(...)):
+        payload = {"sku": body.get("sku"), "tag": body.get("tag")}
+        return _own(request, "product.armazens", payload)
+
     # The search of Anúncios and of the Vincular menu takes a whole listing name pasted from the
     # "Nome do anúncio" column (the longest in DaVinci has 189 letters); the boxes stop at the same.
     search_max = 300
