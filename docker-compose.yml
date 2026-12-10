@@ -343,6 +343,9 @@ services:
       IPCEL_REDIS_URL: redis://ipcel_redis:6379/0
       IPCEL_RELAY_KEY: ${IPCEL_RELAY_KEY:-}
       IPCEL_BLOQUEAR: ${IPCEL_BLOQUEAR:-}
+      # Portas do túnel dos celulares de prontidão (vazio = 2222): o destino
+      # recusado nelas vira o aviso "túnel pela VPN" da tela Celulares.
+      IPCEL_PORTAS_TUNEL: ${IPCEL_PORTAS_TUNEL:-}
       IPCEL_PORTA: "21080"
     depends_on: [ipcel_redis]
     # nobody: invadido, não é root nem dentro do contêiner.

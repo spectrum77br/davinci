@@ -182,6 +182,14 @@ async def lifespan(app: FastAPI):
                 await celulares_chaves.sincronizar(s)
     except Exception as e:  # noqa: BLE001 - nunca impede a api de subir
         logger.warning("celulares_chaves_boot_falhou", err=type(e).__name__)
+    # Celulares (10/12/2026): a vigia do "stop" que não chegou ao celular volta a
+    # rodar (sem marca, desliga sozinha) e, vencidas as travas de antes, uma
+    # varredura marca a tela que ficou ligada sem sessão (a api reiniciou no
+    # meio dela): routers/celulares.py `ligar_no_boot`. Sem esperar o Redis.
+    try:
+        celulares_router.ligar_no_boot()
+    except Exception as e:  # noqa: BLE001 - nunca impede a api de subir
+        logger.warning("celulares_pendentes_boot_falhou", err=type(e).__name__)
     yield
     await close_arq_pool()
     await engine.dispose()

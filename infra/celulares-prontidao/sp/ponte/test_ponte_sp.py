@@ -1,23 +1,34 @@
 """Testes da ponte de São Paulo (ponte_sp.py, nesta pasta).
 
 DE de mentira (aiohttp, com as cinco rotas /api/celulares-sp/*) e "celular" de
-mentira (servidor TCP que manda o cumprimento "RFB 003.008"). Rodar num venv com
-aiohttp, pytest e pytest-aiohttp (ver ../README.md):
+mentira (servidor TCP que manda o cumprimento "RFB 003.008"; o CelularRoteiro
+manda o que o teste quiser, quando quiser). Rodar num venv com aiohttp, pytest e
+pytest-aiohttp (o comando com a fila está no ../README.md), desta pasta:
 
-    python -m pytest infra/celulares-prontidao/sp/ponte/test_ponte_sp.py
+    python -m pytest -o asyncio_default_fixture_loop_scope=function test_ponte_sp.py
 
 O que se confere:
 - recusas ANTES de aceitar (o ticket fica intacto para a DE): origem, id, ticket,
   endereço com ?ticket=, não é WebSocket, limite por IP, aberturas ao mesmo
   tempo (no total e por IP) e sem túnel (503 sem chamar a DE);
+- a sonda do cumprimento VNC: sem tela (a porta fecha, fica calada, responde
+  outra coisa, cai com RST) → 503 sem chamar a DE, soltando a vaga e fechando o
+  TCP; cumprimento em 2 pedaços (dentro e fora do prazo); cumprimento colado a
+  mais bytes (nada perdido, nada repetido); o navegador que vai embora durante
+  a sonda, com o aiohttp da produção (sem cancelar a rota: 499) e o de teste
+  (cancela) → a DE não é chamada e a vaga volta;
 - castigo: 4401 seguidos da DE (ticket inventado) → o IP (IPv6: o /64) leva 429
-  sem TCP nem DE; abertura boa zera a conta; reincidente volta no 1º erro;
+  sem TCP nem DE; abertura boa zera a conta; reincidente volta no 1º erro; o
+  503 sem_tela por EOF ou cumprimento que não é VNC também conta (ticket
+  inventado contra a tela parada) e soma com o 4401; o celular calado, o RST e
+  o sem túnel, não;
 - DE fora ou lenta → 502 e solta o celular; DE recusa → aceita e fecha com o
   código e o texto dela, sem /fim;
-- a bomba passa os bytes nos dois sentidos; o /fim leva o motivo (3 tentativas);
+- a bomba passa os bytes nos dois sentidos (o cumprimento uma vez só); o /fim
+  leva o motivo (3 tentativas);
 - pulso: parar → o código daquele motivo; DE calada por `pulso_tolera_s` → erro;
-- tempo máximo; sem uso (pedido de quadro não conta); sem tela × celular caiu;
-  o Encerrar vence o "celular caiu";
+- tempo máximo; sem uso (pedido de quadro não conta); celular caiu; o Encerrar
+  vence o "celular caiu";
 - laço de chaves: grava a linha boa (0644, só se mudou), recusa o arquivo com
   linha estranha e mantém o velho;
 - relato à DE a cada volta (mesmo com a busca falhando): o authorized_keys do
@@ -33,8 +44,10 @@ import asyncio
 import base64
 import contextlib
 import json
+import os
 import socket
 import stat
+import struct
 import time
 from pathlib import Path
 
@@ -143,7 +156,9 @@ class DeFalso:
 
 class CelularFalso:
     """modo "rfb": manda o cumprimento e guarda o que chegar; "fecha_ja": aceita
-    e fecha sem mandar nada (a tela não abriu); "cai_depois": manda o
+    e fecha sem mandar nada (a tela não abriu); "mudo": aceita e não manda
+    nada (porta presa pela sessão SSH morta do celular que reiniciou);
+    "lixo": manda 12 bytes que não são o cumprimento; "cai_depois": manda o
     cumprimento e fecha (o celular caiu)."""
 
     def __init__(self) -> None:
@@ -172,6 +187,13 @@ class CelularFalso:
         try:
             if self.modo == "fecha_ja":
                 return
+            if self.modo == "mudo":
+                await leitor.read(1)  # até a ponte desistir e fechar
+                return
+            if self.modo == "lixo":
+                escritor.write(b"HTTP/1.1 200")
+                await escritor.drain()
+                return
             escritor.write(BANNER)
             await escritor.drain()
             if self.modo == "cai_depois":
@@ -183,6 +205,62 @@ class CelularFalso:
         finally:
             self.fechadas += 1
             self._escritores.discard(escritor)
+            escritor.close()
+
+
+class CelularRoteiro:
+    """Celular de mentira com roteiro: (atraso_s, bytes) mandados em ordem ao
+    conectar; depois `rst` (derruba com RST), `fechar` (fecha) ou guarda o que
+    chegar até a ponte fechar."""
+
+    def __init__(self, roteiro, *, rst: bool = False, fechar: bool = False) -> None:
+        self.roteiro = roteiro
+        self.rst = rst
+        self.fechar = fechar
+        self.recebido = bytearray()
+        self.conexoes = 0
+        self.fechadas = 0
+        self.porta = 0
+        self._servidor: asyncio.Server | None = None
+        self._tarefas: set[asyncio.Task] = set()
+
+    async def iniciar(self) -> CelularRoteiro:
+        self._servidor = await asyncio.start_server(self._atender, "127.0.0.1", 0)
+        self.porta = self._servidor.sockets[0].getsockname()[1]
+        return self
+
+    async def parar(self) -> None:
+        assert self._servidor is not None
+        self._servidor.close()
+        for t in list(self._tarefas):
+            t.cancel()
+        await asyncio.sleep(0.01)
+
+    async def _atender(self, leitor: asyncio.StreamReader, escritor: asyncio.StreamWriter) -> None:
+        self.conexoes += 1
+        tarefa = asyncio.current_task()
+        if tarefa is not None:
+            self._tarefas.add(tarefa)
+        try:
+            for atraso, dados in self.roteiro:
+                if atraso:
+                    await asyncio.sleep(atraso)
+                escritor.write(dados)
+                await escritor.drain()
+            if self.rst:
+                sock = escritor.get_extra_info("socket")
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                escritor.transport.abort()
+                return
+            if self.fechar:
+                return
+            while dados := await leitor.read(65536):
+                self.recebido += dados
+        except OSError:
+            pass
+        finally:
+            self.fechadas += 1
+            self._tarefas.discard(tarefa)
             escritor.close()
 
 
@@ -228,6 +306,41 @@ async def recusa(cli, **kw) -> int:
     with pytest.raises(aiohttp.WSServerHandshakeError) as e:
         await conectar(cli, **kw)
     return e.value.status
+
+
+async def ler_tudo(ws, ate: float = 0.4) -> list[bytes]:
+    """As mensagens binárias que chegarem até `ate` s de silêncio."""
+    msgs: list[bytes] = []
+    while True:
+        try:
+            msgs.append(await ws.receive_bytes(timeout=ate))
+        except (TimeoutError, TypeError):
+            return msgs
+
+
+def vagas_soltas(app: web.Application) -> bool:
+    estado = app[ESTADO]
+    return estado["abrindo"] == 0 and estado["abrindo_ip"] == {}
+
+
+def eventos_do_log(saida: str) -> list[dict]:
+    return [json.loads(x) for x in saida.splitlines() if x.startswith("{")]
+
+
+async def pedido_ws_cru(porta: int) -> asyncio.StreamWriter:
+    """Um pedido de WebSocket à mão (o navegador pode ir embora no meio)."""
+    _, escritor = await asyncio.open_connection("127.0.0.1", porta)
+    chave = base64.b64encode(os.urandom(16)).decode()
+    escritor.write(
+        (
+            f"GET /tela/{CID} HTTP/1.1\r\nHost: 127.0.0.1:{porta}\r\nUpgrade: websocket\r\n"
+            f"Connection: Upgrade\r\nSec-WebSocket-Key: {chave}\r\nSec-WebSocket-Version: 13\r\n"
+            f"Sec-WebSocket-Protocol: binary, tkt.{TICKET}\r\nOrigin: {ORIGEM}\r\n"
+            f"X-Forwarded-For: {IP}\r\n\r\n"
+        ).encode()
+    )
+    await escritor.drain()
+    return escritor
 
 
 # ── Fixtures ────────────────────────────────────────────────────────────────
@@ -479,7 +592,7 @@ async def test_ticket_inventado_seguido_castiga_o_ip(ponte, de, celular, capsys)
 
 
 @asincrono
-async def test_castigo_so_conta_4401_e_abertura_boa_zera(ponte, de, celular):
+async def test_castigo_das_recusas_da_de_so_conta_4401_e_abertura_boa_zera(ponte, de, celular):
     cli = await ponte(castigo_apos=2)
     invalido = {"ok": False, "ws_code": 4401, "texto": "Ticket inválido"}
     # Outras recusas da DE vêm de ticket que vale: não contam.
@@ -504,10 +617,15 @@ async def test_castigo_so_conta_4401_e_abertura_boa_zera(ponte, de, celular):
 
 
 @asincrono
-async def test_sem_tunel_503_sem_chamar_a_de(ponte, de, celular):
-    cli = await ponte(porta_base=porta_livre() - CID)
-    assert await recusa(cli) == 503
+async def test_sem_tunel_503_sem_chamar_a_de_e_sem_castigo(ponte, de, celular, capsys):
+    # Sem túnel SP é do celular (ou da SP), não de quem pede: não castiga.
+    cli = await ponte(porta_base=porta_livre() - CID, castigo_apos=2)
+    for _ in range(4):
+        assert await recusa(cli) == 503
     assert de.rota("entrar") == []
+    eventos = eventos_do_log(capsys.readouterr().out)
+    assert [e["motivo"] for e in eventos if e["evento"] == "tela_recusada"] == ["sem_tunel"] * 4
+    assert not [e for e in eventos if e["evento"] == "ip_castigado"]
 
 
 # ── Entrar na DE ────────────────────────────────────────────────────────────
@@ -739,13 +857,261 @@ async def test_sem_uso_pedido_de_quadro_nao_conta(ponte, de, celular):
 
 
 @asincrono
-async def test_sem_tela(ponte, de, celular):
+async def test_sem_tela_503_sem_gastar_o_ticket(ponte, de, celular):
+    # A porta do túnel abre, mas o VNC não cumprimenta: 503 ANTES de ir à DE
+    # (o ticket fica intacto e o navegador cai para a Alemanha).
     celular.modo = "fecha_ja"
     cli = await ponte()
+    assert await recusa(cli) == 503
+    assert de.rota("entrar") == []
+    assert de.rota("fim") == []
+    await esperar(lambda: celular.fechadas == 1)
+
+
+@asincrono
+async def test_porta_presa_pela_sessao_morta_503_no_prazo(ponte, de, celular):
+    # Celular reiniciou: o sshd ainda segura a porta da sessão morta e aceita o
+    # TCP sem resposta. A ponte desiste em conectar_s, sem gastar o ticket.
+    celular.modo = "mudo"
+    cli = await ponte(conectar_s=0.3)
+    t0 = time.monotonic()
+    assert await recusa(cli) == 503
+    assert time.monotonic() - t0 < 2.0
+    assert de.rota("entrar") == []
+    assert celular.conexoes == 1
+
+
+@asincrono
+async def test_cumprimento_que_nao_e_vnc_503(ponte, de, celular):
+    celular.modo = "lixo"
+    cli = await ponte()
+    assert await recusa(cli) == 503
+    assert de.rota("entrar") == []
+
+
+@asincrono
+async def test_cumprimento_lido_chega_ao_navegador_uma_vez_so(ponte, de, celular):
+    cli = await ponte()
     ws = await conectar(cli)
-    assert await fechamento(ws) == (4502, "A tela do celular não abriu")
-    await esperar(lambda: de.rota("fim") != [])
-    assert de.rota("fim")[0]["motivo"] == "sem_tela"
+    assert await ws.receive_bytes(timeout=5) == BANNER
+    await ws.send_bytes(PEDIDO_DE_QUADRO)
+    await esperar(lambda: bytes(celular.recebido) == PEDIDO_DE_QUADRO)
+    with pytest.raises(asyncio.TimeoutError):
+        await ws.receive_bytes(timeout=0.3)
+    await ws.close()
+
+
+# ── A sonda do cumprimento (antes de gastar o ticket) ───────────────────────
+
+
+@asincrono
+async def test_cumprimento_em_dois_pedacos_dentro_do_prazo(ponte, de):
+    cel = await CelularRoteiro([(0, b"RFB 00"), (0.3, b"3.008\n")]).iniciar()
+    try:
+        cli = await ponte(porta_base=cel.porta - CID, conectar_s=1.0)
+        ws = await conectar(cli)
+        msgs = await ler_tudo(ws)
+        # Juntado e inteiro na 1ª mensagem.
+        assert msgs == [BANNER]
+        assert len(de.rota("entrar")) == 1
+        await ws.send_bytes(PEDIDO_DE_QUADRO)
+        await esperar(lambda: bytes(cel.recebido) == PEDIDO_DE_QUADRO)
+        await ws.close()
+        await esperar(lambda: de.rota("fim") != [])
+        assert de.rota("fim")[0]["motivo"] == "fechou"
+        assert vagas_soltas(cli.app)
+    finally:
+        await cel.parar()
+
+
+@asincrono
+async def test_cumprimento_em_dois_pedacos_passando_do_prazo_503(ponte, de):
+    # conectar_s vale para o TCP e o cumprimento juntos.
+    cel = await CelularRoteiro([(0, b"RFB 00"), (0.6, b"3.008\n")]).iniciar()
+    try:
+        cli = await ponte(porta_base=cel.porta - CID, conectar_s=0.3)
+        t0 = time.monotonic()
+        assert await recusa(cli) == 503
+        assert time.monotonic() - t0 < 0.6
+        assert de.rota("entrar") == []
+        await esperar(lambda: cel.fechadas == 1)
+        assert vagas_soltas(cli.app)
+    finally:
+        await cel.parar()
+
+
+@asincrono
+async def test_cumprimento_e_mais_bytes_no_mesmo_envio_sem_perder_nem_duplicar(ponte, de):
+    extra = b"\x01\x02" + b"Z" * 5000  # colado no mesmo envio
+    cel = await CelularRoteiro([(0, BANNER + extra)]).iniciar()
+    try:
+        cli = await ponte(porta_base=cel.porta - CID)
+        ws = await conectar(cli)
+        msgs = await ler_tudo(ws)
+        assert msgs[0] == BANNER
+        assert b"".join(msgs) == BANNER + extra
+        await ws.close()
+    finally:
+        await cel.parar()
+
+
+@pytest.mark.parametrize(
+    ("roteiro", "rst", "fechar", "conectar_s", "erro"),
+    [
+        ([], False, True, 1.0, "IncompleteReadError"),  # aceita e fecha
+        ([(0, b"RFB 003")], False, True, 1.0, "IncompleteReadError"),  # metade e fecha
+        ([(0, b"RFB 003.00")], True, False, 1.0, "ConnectionResetError"),  # metade e RST
+        ([(0, b"SSH-2.0-xyz\n")], False, False, 1.0, "ValueError"),  # 12 bytes que não são VNC
+        ([(5.0, BANNER)], False, False, 0.2, "TimeoutError"),  # calado
+    ],
+    ids=["eof", "metade_eof", "metade_rst", "lixo", "mudo"],
+)
+@asincrono
+async def test_erros_da_sonda_soltam_a_vaga_e_fecham(
+    ponte, de, capsys, roteiro, rst, fechar, conectar_s, erro
+):
+    cel = await CelularRoteiro(roteiro, rst=rst, fechar=fechar).iniciar()
+    try:
+        cli = await ponte(porta_base=cel.porta - CID, conectar_s=conectar_s, max_abrindo_ip=1)
+        assert await recusa(cli) == 503
+        assert de.rota("entrar") == []
+        assert vagas_soltas(cli.app)
+        await esperar(lambda: cel.fechadas == cel.conexoes == 1)
+        # A vaga do IP voltou: a próxima chega à sonda de novo (não 429 ocupada_ip).
+        assert await recusa(cli) == 503
+        assert cel.conexoes == 2
+        recusas = [
+            e for e in eventos_do_log(capsys.readouterr().out) if e["evento"] == "tela_recusada"
+        ]
+        assert [(e["motivo"], e["erro"]) for e in recusas] == [("sem_tela", erro)] * 2
+    finally:
+        await cel.parar()
+
+
+@asincrono
+@pytest.mark.parametrize(
+    ("modo", "erro"), [("fecha_ja", "IncompleteReadError"), ("lixo", "ValueError")]
+)
+async def test_ticket_inventado_contra_tela_parada_leva_castigo(
+    ponte, de, celular, capsys, modo, erro
+):
+    # Fora de sessão o celular não escuta a tela: o sshd aceita e fecha (EOF).
+    # O ticket inventado nunca chegaria ao 4401 da DE; o sem_tela conta como ele.
+    celular.modo = modo
+    cli = await ponte(castigo_apos=3)
+    for _ in range(3):
+        assert await recusa(cli) == 503
+    assert celular.conexoes == 3
+    # Castigado: 429 antes de tudo (nem TCP até o celular, nem DE).
+    assert await recusa(cli) == 429
+    assert celular.conexoes == 3
+    assert de.rota("entrar") == []
+    # Outro IP não paga pelo castigado.
+    assert await recusa(cli, ip="200.9.9.9") == 503
+    eventos = eventos_do_log(capsys.readouterr().out)
+    assert [e["conta"] for e in eventos if e["evento"] == "ip_castigado"] == [IP]
+    assert {e["erro"] for e in eventos if e.get("motivo") == "sem_tela"} == {erro}
+
+
+@asincrono
+async def test_sem_tela_e_4401_somam_no_mesmo_castigo(ponte, de, celular):
+    cli = await ponte(castigo_apos=2)
+    celular.modo = "fecha_ja"
+    assert await recusa(cli) == 503
+    celular.modo = "rfb"
+    de.entrar_resp = {"ok": False, "ws_code": 4401, "texto": "Ticket inválido"}
+    ws = await conectar(cli)
+    assert (await fechamento(ws))[0] == 4401
+    assert await recusa(cli) == 429
+    assert len(de.rota("entrar")) == 1
+
+
+@asincrono
+async def test_celular_mudo_ou_rst_nao_castiga(ponte, de, celular, capsys):
+    # Calado = a sessão SSH morta logo depois de o celular reiniciar; RST = a
+    # rede. São do celular, não de quem pede: não contam para o castigo.
+    celular.modo = "mudo"
+    cli = await ponte(conectar_s=0.2, castigo_apos=2)
+    for _ in range(4):
+        assert await recusa(cli) == 503
+    assert celular.conexoes == 4
+    cel = await CelularRoteiro([(0, b"RFB 003.00")], rst=True).iniciar()
+    try:
+        cli = await ponte(porta_base=cel.porta - CID, castigo_apos=2)
+        for _ in range(4):
+            assert await recusa(cli) == 503
+        assert cel.conexoes == 4
+    finally:
+        await cel.parar()
+    eventos = eventos_do_log(capsys.readouterr().out)
+    assert [e["erro"] for e in eventos if e.get("motivo") == "sem_tela"] == (
+        ["TimeoutError"] * 4 + ["ConnectionResetError"] * 4
+    )
+    assert not [e for e in eventos if e["evento"] == "ip_castigado"]
+    assert de.rota("entrar") == []
+
+
+@asincrono
+@pytest.mark.parametrize("cancela", [False, True], ids=["producao", "servidor_de_teste"])
+async def test_navegador_sai_durante_a_sonda_nao_gasta_o_ticket(config, de, capsys, cancela):
+    # Na produção (web.run_app) o aiohttp NÃO cancela a rota quando a conexão
+    # cai (handler_cancellation=False, o padrão): a sonda termina e a ponte tem
+    # de notar sozinha que o navegador foi embora. No servidor de teste do
+    # aiohttp (handler_cancellation=True) a rota é cancelada no meio da sonda.
+    cel = await CelularRoteiro([(0.5, BANNER)]).iniciar()
+    app = criar_app(config(porta_base=cel.porta - CID, conectar_s=2.0))
+    # "producao" = o AppRunner sem mexer no padrão (o mesmo do web.run_app).
+    extra = {"handler_cancellation": True} if cancela else {}
+    runner = web.AppRunner(app, access_log=None, **extra)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        navegador = await pedido_ws_cru(runner.addresses[0][1])
+        await esperar(lambda: cel.conexoes == 1)
+        navegador.close()  # foi embora no meio da sonda
+        await esperar(lambda: cel.fechadas == 1)
+        await asyncio.sleep(0.7)  # o cumprimento já teria chegado
+        assert de.rota("entrar") == [] and de.rota("fim") == []
+        assert vagas_soltas(app)
+        recusas = [
+            (e["status"], e["motivo"])
+            for e in eventos_do_log(capsys.readouterr().out)
+            if e["evento"] == "tela_recusada"
+        ]
+        assert recusas == ([] if cancela else [(499, "navegador_saiu")])
+    finally:
+        await runner.cleanup()
+        await cel.parar()
+
+
+@asincrono
+async def test_navegador_que_sai_durante_a_sonda_conta_no_castigo(config, de, capsys):
+    # A sonda já abriu o TCP (e o cliente VNC) no celular: quem fecha logo depois
+    # do pedido não pode sondar um celular de tela ligada sem nunca ser castigado.
+    cel = await CelularRoteiro([(0.5, BANNER)]).iniciar()
+    app = criar_app(config(porta_base=cel.porta - CID, conectar_s=2.0, castigo_apos=2))
+    runner = web.AppRunner(app, access_log=None)  # o padrão da produção
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        for n in (1, 2):
+            navegador = await pedido_ws_cru(runner.addresses[0][1])
+            await esperar(lambda n=n: cel.conexoes == n)
+            navegador.close()
+            await esperar(lambda n=n: cel.fechadas == n)
+        await asyncio.sleep(0.7)
+        eventos = eventos_do_log(capsys.readouterr().out)
+        assert [e["motivo"] for e in eventos if e["evento"] == "tela_recusada"] == [
+            "navegador_saiu",
+            "navegador_saiu",
+        ]
+        assert [e for e in eventos if e["evento"] == "ip_castigado"]
+        assert de.rota("entrar") == []
+    finally:
+        await runner.cleanup()
+        await cel.parar()
 
 
 @asincrono

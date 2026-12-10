@@ -37,33 +37,58 @@ Memória: 96 + 128 + 128 MB no máximo (servidor de 1 GB).
 3. IP de castigo (abaixo) → 429; no máximo 30 aberturas por minuto por IP → 429 (o escritório
    divide um IP: sobra folga); no máximo 20 aberturas em andamento ao mesmo tempo → 503, e 3 do
    mesmo IP → 429. IPv6 conta pela rede /64;
-4. TCP até `tunel_sp:15900+id` (3 s). Sem túnel SP daquele celular → **503, sem gastar o ticket**;
-5. `POST /api/celulares-sp/entrar` na DE (4 s: com os 3 s do TCP, fica abaixo dos 8 s que o navegador espera a SP), com o IP do navegador (`X-Forwarded-For` do
-   Caddy) e a origem. DE fora/erro HTTP → 502 (o ticket pode ter sido gasto: o navegador cai para
-   a DE e vê "Ticket inválido"). Recusa da DE (`ok:false`) → aceita e fecha com o código e o texto
-   dela (4401, 4404, 4409, 1008, 4500).
+4. TCP até `tunel_sp:15900+id` **e o cumprimento do VNC** (`RFB 003.008`), 2 s no total. Só
+   conectar não basta: o sshd do túnel aceita a porta mesmo com a sessão do celular morta (o
+   celular reiniciou, até ~60 s) ou com a tela parada. Sem túnel SP daquele celular → 503
+   `sem_tunel`; túnel sem cumprimento (a porta fecha na hora, fica calada ou responde outra coisa)
+   → 503 `sem_tela`. Nos dois, **sem gastar o ticket**. O cumprimento lido vai ao navegador antes
+   de tudo. O navegador que foi embora durante a sonda → 499 `navegador_saiu`, sem ir à DE (na
+   produção o aiohttp não cancela a rota quando a conexão cai: sem isto, o ticket iria embora
+   para ninguém);
+5. `POST /api/celulares-sp/entrar` na DE (gasta o ticket; 4 s: com os 2 s do passo 4, fica abaixo
+   dos 8 s que o navegador espera a SP), com o IP do navegador (`X-Forwarded-For` do Caddy) e a
+   origem. DE fora/erro HTTP → 502 (o ticket pode ter sido gasto: o navegador cai para a DE e vê
+   "Ticket inválido"). **Se a DE passar dos 4 s, a ponte desiste** (502) e o navegador cai para a
+   DE com o mesmo ticket: a DE devolve o ticket se notar a desistência antes de registrar a
+   sessão e, depois disso, a Alemanha retoma a sessão que nunca pulsou. Recusa da DE (`ok:false`)
+   → aceita e fecha com o código e o texto dela (4401, 4404, 4409, 1008, 4500).
 
 Recusa antes de aceitar = o navegador vê 1006 e **cai sozinho para a ligação pela DE** com o
 mesmo ticket. Então SP fora do ar, sem túnel SP ou DNS errado não impedem ninguém de abrir.
 
 **Castigo (ticket inventado).** A ponte não tem como saber se um ticket vale (só a DE sabe), e
 quem não tem login consegue mandar um ticket qualquer com o formato certo: cada um custa um TCP
-até o celular (o droidVNC responde pelo 4G) e um "não abriu" no Histórico da DE. Então o IP (IPv6:
-o /64) que leva **4401 da DE 5 vezes seguidas** (sem nenhuma abertura boa no meio; cada uma a
-menos de 10 min da anterior) fica **10 min levando 429** logo no passo 3 — nem TCP, nem DE — e o
-log diz `ip_castigado`. Errou de novo até 10 min depois do fim do castigo = castigo de novo no 1º
-erro. Só o 4401 conta (4404/4409/1008 vêm de ticket que vale). Para quem é de verdade, o 429 só
-faz o navegador abrir pela DE (mais lento), nada quebra. O que fecha de vez o buraco é a DE não
-gravar Histórico para ticket que não identifica ninguém (ver "Pendências" no fim).
+até o celular (pelo 4G) e uma consulta à DE. A DE responde 4401 sem gravar nada no Histórico (só
+o log `celulares_sp_ticket_invalido`, sem o ticket). Contam como erro do IP (IPv6: o /64):
+
+- o **4401 da DE** (4404/4409/1008 vêm de ticket que vale: não contam);
+- o **503 `sem_tela` por EOF ou lixo**: a porta fechou sem cumprimentar (fora de sessão o
+  celular não escuta a tela; o sshd aceita e fecha) ou cumprimentou com outra coisa. Sem isso, um
+  ticket inventado contra um celular com a tela parada nunca chegaria ao 4401 e só o limite por
+  minuto o seguraria. O tempo esgotado (a sessão SSH morta logo depois de o celular reiniciar) e
+  o erro de rede (RST) **não** contam: são do celular, não de quem pede;
+- o **499 `navegador_saiu`**: a sonda já abriu o TCP (e o cliente VNC) no celular; sem isso,
+  quem fecha logo depois do pedido sondaria um celular de tela ligada sem nunca ser castigado.
+
+**5 erros seguidos** (sem nenhuma abertura boa no meio; cada um a menos de 10 min do anterior) =
+**10 min levando 429** logo no passo 3 — nem TCP, nem DE — e o log diz `ip_castigado`. Errou de
+novo até 10 min depois do fim do castigo = castigo de novo no 1º erro. Para quem é de verdade, o
+429 só faz o navegador abrir pela DE (mais lento), nada quebra (o Abrir só entrega o ticket com a
+tela já ligada, então quem é de verdade quase nunca colhe `sem_tela`). Limite conhecido: o castigo
+é por IP, e o escritório divide um IP. Um celular com defeito (a tela cai logo depois do "ok
+ligado") que alguém tente abrir 5 vezes seguidas manda o escritório inteiro para a Alemanha por
+10 min: mais lento, mas abre.
 
 ### A sessão
 
 Igual à ponte da DE (`apps/api/app/celulares/ponte.py`): os bytes passam sem mexer; tempo máximo
-e sem uso com os limites que a DE mandou no entrar (pedido de quadro não conta como uso); 4502 ×
-4503 pelo 1º byte. No lugar da trava do Redis, o **pulso**: a cada 2 s `POST /pulso` (5 s);
-`{"parar": "<motivo>"}` fecha com o código daquele motivo; 30 s seguidos sem falar com a DE →
-fecha com "erro" (4500). Quando o celular cai, uma última conferida na DE: se foi o Encerrar
-(que manda o stop), o navegador vê "Sessão encerrada", não "O celular caiu".
+e sem uso com os limites que a DE mandou no entrar (pedido de quadro não conta como uso). Como o
+cumprimento é lido **antes** de aceitar, fechar depois é, na prática, sempre 4503 (o celular
+caiu); o 4502 (a tela não abriu) só vem pela Alemanha. No lugar da trava do Redis, o **pulso**: a
+cada 2 s `POST /pulso` (5 s); `{"parar": "<motivo>"}` fecha com o código daquele motivo; 30 s
+seguidos sem falar com a DE → fecha com "erro" (4500). Quando o celular cai, uma última
+conferida na DE: se foi o Encerrar (que manda o stop), o navegador vê "Sessão encerrada", não "O
+celular caiu".
 
 No fim: fecha o TCP e o WebSocket e manda `POST /fim` com o motivo (3 tentativas em ~10 s). A
 DE solta a trava, manda o stop e grava o Histórico (com "via São Paulo"). Se o fim não chegar, a
@@ -201,7 +226,8 @@ De fora:
 - No DaVinci: abrir a tela de um celular com o túnel SP → a barra mostra "via São Paulo"; no
   log da ponte, `tela_aberta` e depois `tela_fechou` com o motivo; o Histórico da DE com "via
   São Paulo". Celular sem o túnel SP → abre "via Alemanha" (a ponte loga `tela_recusada`
-  `sem_tunel` 503).
+  `sem_tunel` 503); com o túnel SP e a tela parada → `sem_tela` 503 (o `erro` diz qual:
+  `IncompleteReadError` = a porta fechou, `TimeoutError` = calada, `ValueError` = não é VNC).
 - `docker compose logs caddy` não tem `tkt.` nem caminho `/tela/` de ninguém.
 
 ## Desfazer
@@ -226,15 +252,14 @@ uv venv --python 3.12 "$V" && uv pip install --python "$V/bin/python" aiohttp==3
 Os testes não abrem rede de fora: DE de mentira (aiohttp) e "celular" de mentira (TCP que manda
 `RFB 003.008`) em 127.0.0.1.
 
-## Pendências (fora desta pasta)
+## Pendências
 
-- **DE, `POST /api/celulares-sp/entrar`**: quando `sessao.usar_ticket` não devolve nada (ticket
-  que não identifica ninguém), responder `4401 Ticket inválido` **sem gravar** o "não abriu" no
-  Histórico (só um log agregado, sem o ticket). Hoje grava, sem pessoa e com o IP de quem pediu:
-  o castigo daqui reduz a enxurrada (por IP, ~7 linhas na 1ª vez e ~3 a cada 10 min depois, em
-  vez de 30 por minuto), mas só a DE fecha o buraco. A rota WS da DE não tem esse caminho (sem
-  cookie = 1008 antes de qualquer Histórico).
-- **Quem tem túnel SP fica visível de fora**: 503 (sem túnel) × 101 + 4401 (com túnel) diz quais
-  ids 1..999 estão com o túnel SP de pé. Vem do contrato (o TCP vem antes do entrar para não
-  gastar o ticket de quem cai para a DE); o limite por minuto e o castigo só deixam a varredura
-  lenta. Esconder exigiria a DE conferir o ticket sem gastá-lo antes do TCP (mudança de contrato).
+- **Quem tem túnel SP fica visível de fora**: o 503 junta "sem túnel" e "sem tela", mas o tempo
+  dele separa os dois: sem túnel = recusa na hora (nada escuta a porta no `tunel_sp`); com túnel
+  e tela parada = uma ida ao celular pelo 4G até o EOF (ou os 2 s inteiros, com a sessão morta).
+  E 101 + 4401 diz quais estão com a tela ligada agora. Vem do contrato (a sonda vem antes do
+  entrar para não gastar o ticket de quem cai para a DE); o limite por minuto e o castigo (que
+  agora conta também o `sem_tela` por EOF ou lixo) só deixam a varredura lenta. Esconder exigiria
+  a DE conferir o ticket sem gastá-lo antes da sonda (mudança de contrato).
+- ~~DE grava "não abriu" no Histórico para o 4401 da SP~~ — **feito**: o `entrar` responde 4401
+  sem Histórico (só o log `celulares_sp_ticket_invalido`, sem o ticket).

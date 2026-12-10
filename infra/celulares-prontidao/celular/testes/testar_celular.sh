@@ -4,7 +4,8 @@
 #   testes/testar_celular.sh            controle.sh com "am" e /proc/net falsos,
 #                                       supervisor --conferir/--mostrar-ssh (com e sem o
 #                                       túnel de São Paulo), supervisor rodando com ssh/socat
-#                                       falsos, ajuda_preparo.py
+#                                       falsos, ajuda_preparo.py (inclusive o leitor de quem a
+#                                       VPN do Hiddify leva, o vpn-apps)
 #   testes/testar_celular.sh --com-sshd também sobe um sshd descartável em 127.0.0.1 e testa
 #                                       o comando ssh do supervisor (chave fixa, -R permitido
 #                                       e -R recusado) e o de São Paulo (só a tela)
@@ -464,6 +465,67 @@ if [ -n "${APKS_TESTE:-}" ]; then
         igual "APK real confere: $arquivo" "ok" "$($PY conferir-apk --apk "$APKS_TESTE/$arquivo" --sha256 "$sha" --cert "$cert")"
     done <"$AQUI/apks.manifesto"
 fi
+
+echo "== ajuda_preparo.py: vpn-apps (quem a VPN do Hiddify leva)"
+# Como no `dumpsys connectivity` do Android 14: uma linha NetworkAgentInfo por rede e,
+# embaixo, os pedidos dos apps. Termux = 10200, Chrome = 10168, Hiddify = 10245.
+wifi() {
+    printf '  NetworkAgentInfo{network{100}  ni{WIFI CONNECTED extra: }  nc{[ Transports: WIFI Capabilities: INTERNET&NOT_VPN OwnerUid: 1000 AdminUids: [1000] SSID: "Casa"]}  factorySerialNumber=1}\n'
+    printf '    Requests: REQUEST:1 LISTEN:0 BACKGROUND_REQUEST:0 total:1\n'
+    printf '      NetworkRequest [ TRACK_DEFAULT id=55, [ Capabilities: INTERNET Uid: 10200 RequestorUid: 10200 RequestorPkg: com.termux] ]\n'
+}
+vpn_rede() { # vpn_rede <rede> <trecho com os uids> [estado]
+    printf '  NetworkAgentInfo{network{%s}  ni{VPN %s extra: VPN:app.hiddify.com}  nc{[ Transports: VPN Capabilities: INTERNET&VALIDATED %s OwnerUid: 10245 AdminUids: [10245] UnderlyingNetworks: [100]]}  factorySerialNumber=-1}\n' \
+        "$1" "${3:-CONNECTED}" "$2"
+}
+vpn_apps() { $PY vpn-apps --uid 10200 --uid 10168 | paste -sd ' ' -; }
+SO_CHROME='Uids: <{10168-10168, 20168-20168}>'
+CERTA="vpn 10168,20168 outros 0 10200 fora 10168 dentro"
+igual "vpn: só Wi-Fi" "sem_vpn" "$(wifi | vpn_apps)"
+igual "vpn: só o Chrome (certo)" "$CERTA" "$({ wifi; vpn_rede 101 "$SO_CHROME"; } | vpn_apps)"
+igual "vpn: tudo menos o Hiddify (Roteamento por aplicativo desligado)" \
+    "vpn 0-10244,10246-20244,20246-99999 outros 99994 10200 dentro 10168 dentro" \
+    "$({ wifi; vpn_rede 101 'Uids: <{0-10244, 10246-20244, 20246-99999}>'; } | vpn_apps)"
+igual "vpn: uma faixa só (Uid: N)" "vpn 10168 outros 0 10200 fora 10168 dentro" "$({ wifi; vpn_rede 101 'Uid: 10168'; } | vpn_apps)"
+igual "vpn: faixa larga que pega o Termux" "vpn 10100-10299 outros 198 10200 dentro 10168 dentro" \
+    "$({ wifi; vpn_rede 101 'Uids: <{10100-10299}>'; } | vpn_apps)"
+igual "vpn: Uids vazio (não leva ninguém)" "vpn nenhum outros 0 10200 fora 10168 fora" "$({ wifi; vpn_rede 101 'Uids: <{}>'; } | vpn_apps)"
+igual "vpn: duas VPNs, a 2ª de outro usuário" "vpn 10168,20168 + 1010000-1099999 outros 90000 10200 fora 10168 dentro" \
+    "$({ vpn_rede 101 "$SO_CHROME"; wifi; vpn_rede 102 'Uids: <{1010000-1099999}>'; } | vpn_apps)"
+igual "vpn: duas VPNs, a 2ª leva o Termux" "vpn 10168,20168 + 10200 outros 0 10200 dentro 10168 dentro" \
+    "$({ vpn_rede 101 "$SO_CHROME"; vpn_rede 102 'Uid: 10200'; } | vpn_apps)"
+igual "vpn: pedido do Termux embaixo da VPN não conta" "$CERTA" "$({
+    vpn_rede 101 "$SO_CHROME"
+    printf '    Requests: REQUEST:1 LISTEN:1 BACKGROUND_REQUEST:0 total:2\n'
+    printf '      NetworkRequest [ LISTEN id=9, [ Uid: 10200 RequestorUid: 10200 RequestorPkg: com.termux] ]\n'
+    printf '      NetworkRequest [ REQUEST id=12, [ Uids: <{10200-10200, 20200-20200}> RequestorUid: 10200] ]\n'
+} | vpn_apps)"
+igual "vpn: OwnerUid/AdminUids/AllowedUids não contam" "$CERTA" \
+    "$(vpn_rede 101 "$SO_CHROME AllowedUids: <{10200-10200}> RequestorUid: 10200" | vpn_apps)"
+igual "vpn: Uids numa linha de baixo (com linha em branco no meio)" "$CERTA" "$(printf '%s\n' \
+    '  NetworkAgentInfo{network{101}  ni{VPN CONNECTED extra: VPN:app.hiddify.com}' \
+    '    nc{[ Transports: VPN Capabilities: INTERNET OwnerUid: 10245 ]}' '' \
+    "    $SO_CHROME" '  NetworkAgentInfo{network{100}  ni{WIFI CONNECTED extra: }}' '    Uid: 10200' | vpn_apps)"
+igual "vpn: Uids antes do ni{} na mesma linha" "$CERTA" \
+    "$(printf '  NetworkAgentInfo{network{101}  nc{[ Transports: VPN %s ]}  ni{VPN CONNECTED extra: }}\n' "$SO_CHROME" | vpn_apps)"
+igual "vpn: outra rede citada embaixo não corta o bloco" "$CERTA" "$(printf '%s\n' \
+    '  NetworkAgentInfo{network{101}  ni{VPN CONNECTED extra: VPN:app.hiddify.com}}' \
+    '    Underlying: NetworkAgentInfo [WIFI () - 100]' "    nc{[ $SO_CHROME ]}" | vpn_apps)"
+igual "vpn: NetworkInfo por extenso" "$CERTA" \
+    "$(printf '  NetworkAgentInfo{network{101}  ni{[type: VPN[], state: CONNECTED/CONNECTED, reason: (unspecified)]}  nc{[ %s ]}}\n' "$SO_CHROME" | vpn_apps)"
+igual "vpn: sem NetworkAgentInfo (outro formato)" "vpn 0-10244,10246-99999 outros 99995 10200 dentro 10168 dentro" \
+    "$(printf 'VPN CONNECTED app.hiddify.com\n    Uids: <{0-10244, 10246-99999}>\nOutra coisa: Uid: 10200\n' | vpn_apps)"
+igual "vpn: ainda conectando" "sem_vpn" "$({ wifi; vpn_rede 101 "$SO_CHROME" CONNECTING; } | vpn_apps)"
+igual "vpn: desconectada" "sem_vpn" "$({ wifi; vpn_rede 101 "$SO_CHROME" DISCONNECTED; } | vpn_apps)"
+igual "vpn: só o resumo do mLegacyTypeTracker" "sem_vpn" \
+    "$({ wifi; printf 'mLegacyTypeTracker:\n  Current state:\n    17 NetworkAgentInfo [VPN () - 101]\n'; } | vpn_apps)"
+igual "vpn: sem Uids (não dá para saber)" "vpn ? outros ? 10200 desconhecido 10168 desconhecido" \
+    "$({ wifi; vpn_rede 101 'MaisNada: 1'; } | vpn_apps)"
+igual "vpn: Uids ilegível" "vpn ? outros ? 10200 desconhecido 10168 desconhecido" "$(vpn_rede 101 'Uids: <{u0a168}>' | vpn_apps)"
+igual "vpn: uma ilegível e outra com o Chrome" "vpn 10168,20168 + ? outros ? 10200 desconhecido 10168 dentro" \
+    "$({ vpn_rede 101 "$SO_CHROME"; vpn_rede 102 'Uids: <{20-10}>'; } | vpn_apps)"
+igual "vpn: \\\\r\\\\n e nome de Wi-Fi fora do UTF-8" "$CERTA" \
+    "$({ printf '  NetworkAgentInfo{network{100}  ni{WIFI CONNECTED extra: }  nc{[ SSID: "Caf\351"]}}\r\n'; vpn_rede 101 "$SO_CHROME" | awk '{ printf "%s\r\n", $0 }'; } | vpn_apps)"
 
 # ------------------------------------------------------------ sshd descartável
 

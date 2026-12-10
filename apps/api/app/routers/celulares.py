@@ -23,6 +23,17 @@ ticket e devolve o fim pelas rotas de máquina /api/celulares-sp
 (routers/celulares_sp.py), que usam as mesmas conferências e o mesmo fim de
 sessão daqui (`_conferir_entrada`, `_fim_da_tela`).
 
+Todo "stop" que falha (celular fora do ar, calado, com erro) fica pendente: a
+vigia de app/celulares/pendentes.py manda de novo quando ele voltar. A lista
+também marca a tela que a sonda vê ligada sem sessão nenhuma
+(`_marcar_sem_sessao`); depois de a api reiniciar, uma varredura única faz o
+mesmo sem ninguém abrir a lista (`ligar_no_boot`, `varrer_no_boot`).
+
+Sem sinal por causa da VPN (10/12/2026): o intermediário do "IP no celular"
+anota quando o túnel chega pelo IP de uma loja (o Hiddify levando o Termux). A
+lista mostra `vpn_suspeita` no celular sem sinal e o Abrir que falha com o
+celular fora do ar diz a causa provável (`detalhe: "vpn"`; app/celulares/vpn.py).
+
 O segundo código (a senha extra) vale para o Abrir e também para tudo que muda
 para ONDE a tela leva: cadastrar ou trocar a chave do túnel ou a senha da tela,
 reativar e liberar o aviso de "chave usada em dois lugares". Sem isso, um
@@ -35,7 +46,7 @@ import asyncio
 import contextlib
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Annotated, Any
@@ -51,7 +62,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 import app.db as _db
-from app.celulares import acesso, alertas, chaves, controle, historico, ponte, sessao, sp
+from app.celulares import (
+    acesso,
+    alertas,
+    chaves,
+    controle,
+    historico,
+    pendentes,
+    ponte,
+    sessao,
+    sp,
+    vpn,
+)
 from app.config import get_settings
 from app.db import get_session
 from app.deps.auth import require_admin
@@ -171,6 +193,17 @@ class AlertaOut(BaseModel):
     texto: str
 
 
+class VpnSuspeitaOut(BaseModel):
+    """O intermediário do "IP no celular" recusou o túnel do DaVinci chegando
+    pelo IP de uma loja depois do último sinal deste celular: a VPN do Hiddify
+    provavelmente está levando o Termux (app/celulares/vpn.py). Não dá para
+    saber QUAL celular foi: é a causa provável. `loja` = None quando não se
+    achou o nome."""
+
+    quando: datetime
+    loja: str | None = None
+
+
 class CelularOut(BaseModel):
     id: int
     nome: str
@@ -191,6 +224,9 @@ class CelularOut(BaseModel):
     sessao: SessaoOut | None = None
     # Aviso da vigia ainda não conferido: o Abrir fica bloqueado.
     alerta: AlertaOut | None = None
+    # Sem sinal e o túnel chegou pela VPN até 2 h depois do último sinal (só
+    # aviso: não bloqueia nada). Só na lista e no GET de um celular.
+    vpn_suspeita: VpnSuspeitaOut | None = None
     # Só no cadastro/edição: False = o authorized_keys do túnel NÃO foi gravado
     # (a chave antiga pode continuar valendo); None = não se aplica.
     chaves_gravadas: bool | None = None
@@ -327,25 +363,42 @@ async def _depois(segundos: float, fazer) -> None:
         logger.warning("celulares_tarefa_falhou", erro=type(e).__name__)
 
 
-async def _parar_com_insistencia(celular_id: int, *, tentativas: int = 3) -> bool:
+async def _stop_pendente(celular_id: int, erro: str | None, *, nome: str | None) -> bool:
+    """O "stop" não chegou ao celular (ControleError `erro`): marca, e a vigia
+    manda de novo quando ele voltar (app/celulares/pendentes.py). Devolve se
+    ficou marcado (vai ao Histórico de quem chamou)."""
+    if not await pendentes.stop_falhou(celular_id, erro, nome=nome):
+        return False
+    pendentes.ligar_vigia(_em_segundo_plano)
+    return True
+
+
+async def _parar_com_insistencia(
+    celular_id: int, *, tentativas: int = 3, nome: str | None = None
+) -> bool:
     """Depois de um "start" sem resposta: o celular pode ter ligado a tela depois.
     Manda "stop" (o celular aceita repetido); "erro ocupado" (o start ainda
     rodando lá) → espera e tenta de novo. Se alguém abriu o celular nesse meio
-    tempo (trava nova), não mexe."""
+    tempo (trava nova), não mexe. Desistiu (fora do ar, ou calado/ocupado nas
+    `tentativas`): marca o stop pendente (`nome` = quem clicou em Abrir)."""
+    erro = None
     for i in range(tentativas):
         if i:
             await asyncio.sleep(PARAR_PAUSA_S)
         if await _trava(celular_id) is not None:
-            return False
+            return False  # a sessão nova é dona da captura: sem marca
         try:
             await controle.comando(celular_id, "stop")
             return True
         except controle.ControleError as e:
+            erro = e.code
             if e.code == "celular_offline":
-                return False
+                break
         finally:
             controle.esquecer(celular_id)
-    logger.warning("celulares_stop_sem_resposta", celular_id=celular_id)
+    if erro != "celular_offline":
+        logger.warning("celulares_stop_sem_resposta", celular_id=celular_id)
+    await _stop_pendente(celular_id, erro, nome=nome)
     return False
 
 
@@ -365,6 +418,7 @@ async def _conferir_reserva(celular_id: int, sid: str, *, user, celular, ip: str
         erro = e.code
     finally:
         controle.esquecer(celular_id)
+    pendente = await _stop_pendente(celular_id, erro, nome=_nome(user)) if erro else False
     inicio = _quando(trava.get("inicio"))
     fim = datetime.now(UTC)
     itens = [
@@ -375,6 +429,8 @@ async def _conferir_reserva(celular_id: int, sid: str, *, user, celular, ip: str
     if erro:
         motivo_stop = historico.MOTIVOS.get(erro, erro)
         itens.append(f"{historico.MOTIVOS['desligar_falhou']} ({motivo_stop})")
+    if pendente:
+        itens.append(historico.MOTIVOS["stop_pendente"])
     await historico.registrar(
         user=user,
         acao=historico.FECHOU,
@@ -422,6 +478,7 @@ def _saida(
     sinal: controle.Sinal | None,
     avisos: dict[str, alertas.Alerta] | None = None,
     chaves_gravadas: bool | None = None,
+    suspeita: vpn.Suspeita | None = None,
 ) -> CelularOut:
     if not c.ativo:
         estado, online, tela = "inativo", False, None
@@ -460,10 +517,72 @@ def _saida(
             else None
         ),
         alerta=_alerta(c, avisos if avisos is not None else alertas.ler()),
+        vpn_suspeita=(
+            VpnSuspeitaOut(quando=suspeita.quando, loja=suspeita.loja) if suspeita else None
+        ),
         chaves_gravadas=chaves_gravadas,
         criado_em=c.criado_em,
         atualizado_em=c.atualizado_em,
     )
+
+
+async def _marcar_sem_sessao(vistos: Iterable[tuple[int, controle.Sinal | None]]) -> list[int]:
+    """Rede de segurança (10/12/2026), da lista e da varredura do boot. Recebe
+    (id, sinal) de celulares SEM trava. Tela LIGADA sem trava nenhuma = um
+    "stop" que não chegou e ninguém marcou (ex.: a api reiniciou no meio da
+    sessão): marca e a vigia para a captura. Ela age só passados ~20 s,
+    pergunta o "status" e confere a trava logo antes do "stop": a sonda pode
+    ter visto a tela no meio de um Abrir (a trava já existe quando a vigia
+    olha) ou de um Encerrar (o "status" já diz desligada). A marca que já
+    existe não muda (HSETNX: nem a idade nem as tentativas da vigia). A
+    corrida que sobra está em app/celulares/pendentes.py. Devolve os marcados."""
+    marcados = []
+    for cid, s in vistos:
+        if s is not None and s.online and s.tela_ligada and await pendentes.captura_sem_sessao(cid):
+            marcados.append(cid)
+    if marcados:
+        pendentes.ligar_vigia(_em_segundo_plano)
+    return marcados
+
+
+# A varredura única depois de a api subir: toda trava de antes já venceu (a
+# reservada dura RESERVA_S; a ativa, TRAVA_S).
+VARRER_BOOT_S = sessao.RESERVA_S + 5
+
+
+def ligar_no_boot() -> None:
+    """A api subiu (lifespan de app/main.py). Liga a vigia do stop pendente sem
+    ler o Redis antes: sem marca ela desliga sozinha na 1ª volta e, com o Redis
+    fora, tenta de novo a cada volta (a subida não espera). E agenda a
+    varredura única (`varrer_no_boot`)."""
+    pendentes.ligar_vigia(_em_segundo_plano)
+    _em_segundo_plano(_depois(VARRER_BOOT_S, varrer_no_boot))
+
+
+async def varrer_no_boot() -> list[int]:
+    """A api reiniciou: as sessões e as conferências da reserva deste processo
+    morreram sem mandar o "stop" (ex.: Abrir feito, a tela ainda sem conectar;
+    a sessão pela SP com a trava já vencida). VARRER_BOOT_S depois da subida,
+    sonda os celulares ativos, com chave e sem trava, e marca os que estão com
+    a tela LIGADA (`_marcar_sem_sessao`, a mesma da lista). Sem precisar de
+    ninguém abrir a lista. Devolve os marcados."""
+    async with _db.SessionLocal() as s:
+        ids = list(
+            (
+                await s.execute(
+                    select(Celular.id).where(
+                        Celular.ativo.is_(True), Celular.chave_publica.is_not(None)
+                    )
+                )
+            ).scalars()
+        )
+    # Redis fora: o erro sobe (só o log de _depois); marcar sem ver a trava não.
+    travas = await asyncio.gather(*(sessao.ler_trava(cid) for cid in ids))
+    alvos = [cid for cid, t in zip(ids, travas, strict=True) if t is None]
+    sinais = await asyncio.gather(*(controle.sondar(cid) for cid in alvos))
+    marcados = await _marcar_sem_sessao(zip(alvos, sinais, strict=True))
+    logger.info("celulares_varredura_do_boot", sondados=len(alvos), marcados=len(marcados))
+    return marcados
 
 
 async def _com_sinal(
@@ -480,6 +599,7 @@ async def _com_sinal(
         vistos = await asyncio.gather(*(controle.sondar(c.id) for _, c in alvos))
         for (i, _), s in zip(alvos, vistos, strict=True):
             sinais[i] = s
+    await _marcar_sem_sessao((lista[i].id, sinais[i]) for i, _ in alvos)
     agora = datetime.now(UTC)
     vistos_agora = [
         c
@@ -507,8 +627,20 @@ async def _com_sinal(
             await session.rollback()
             logger.warning("celulares_sinal_nao_gravado")
     avisos = alertas.ler()
+    # Sem sinal e sem sessão: o túnel chegou pela VPN até 2 h depois do último
+    # sinal? (o último sinal dos sem sinal não mudou acima: só os vistos agora).
+    suspeitas = await vpn.suspeitas(
+        c for i, c in enumerate(lista) if vpn.candidato(c, trava=travas[i], sinal=sinais[i])
+    )
     return [
-        _saida(c, user=user, trava=travas[i], sinal=sinais[i], avisos=avisos)
+        _saida(
+            c,
+            user=user,
+            trava=travas[i],
+            sinal=sinais[i],
+            avisos=avisos,
+            suspeita=suspeitas.get(c.id),
+        )
         for i, c in enumerate(lista)
     ]
 
@@ -534,15 +666,18 @@ def _chave_servidor() -> str | None:
 async def _encerrar_sessao(celular_id: int, motivo: str, *, por: str | None) -> bool:
     """Para a sessão aberta (se houver): marca a viva e tira a trava. Sem ponte
     rodando aqui (só reservada), manda o stop (com ponte, ela manda ao fechar).
-    Devolve se havia alguma."""
+    Devolve se havia alguma. O stop que falha fica pendente (a vigia manda de novo)."""
     viva = sessao.pedir_parada(celular_id, motivo, por=por)
     trava = None
     with contextlib.suppress(Exception):
         trava = await sessao.soltar_qualquer(celular_id)
     if viva is None and trava is not None:
-        with contextlib.suppress(controle.ControleError):
+        try:
             await controle.comando(celular_id, "stop", espera=5)
-        controle.esquecer(celular_id)
+        except controle.ControleError as e:
+            await _stop_pendente(celular_id, e.code, nome=trava.get("nome"))
+        finally:
+            controle.esquecer(celular_id)
     return viva is not None or trava is not None
 
 
@@ -698,10 +833,13 @@ async def abrir(
     ip = _client_ip(request)
     caminho = f"/api/celulares/{celular_id}/abrir"
 
-    async def falha(status: int, code: str, **extra: Any) -> HTTPException:
+    async def falha(
+        status: int, code: str, *, causa: str | None = None, **extra: Any
+    ) -> HTTPException:
+        """`causa`: texto do Histórico no lugar do `detalhe` (que vai só na resposta)."""
         motivo = historico.MOTIVOS.get(code, code)
-        if extra.get("detalhe"):
-            motivo = f"{motivo} ({extra['detalhe']})"
+        if causa or extra.get("detalhe"):
+            motivo = f"{motivo} ({causa or extra['detalhe']})"
         await historico.registrar(
             user=user,
             acao=historico.NAO_ABRIU,
@@ -764,10 +902,22 @@ async def abrir(
             await sessao.soltar(c.id, trava["sid"])
         if e.code in ("celular_sem_resposta", "celular_resposta_invalida"):
             # Pode ter ligado a tela depois do tempo: manda o "stop" sem segurar a resposta.
-            cid = c.id
-            _em_segundo_plano(_depois(0, lambda: _parar_com_insistencia(cid)))
+            cid, quem_abriu = c.id, _nome(user)
+            _em_segundo_plano(_depois(0, lambda: _parar_com_insistencia(cid, nome=quem_abriu)))
         status = 504 if e.code == "celular_sem_resposta" else 502
-        raise await falha(status, e.code, detalhe=e.detalhe or None) from None
+        extra: dict[str, Any] = {"detalhe": e.detalhe or None}
+        causa = None
+        if e.code == "celular_offline":
+            # Fora do ar e o túnel chegou pela VPN até 2 h depois do último
+            # sinal: diz a causa provável e o que fazer no Hiddify (app/celulares/vpn.py).
+            suspeita = (await vpn.suspeitas([c])).get(c.id)
+            if suspeita is not None:
+                extra = {
+                    "detalhe": "vpn",
+                    "vpn": {"quando": suspeita.quando.isoformat(), "loja": suspeita.loja},
+                }
+                causa = vpn.texto_historico(suspeita)
+        raise await falha(status, e.code, causa=causa, **extra) from None
     finally:
         controle.esquecer(c.id)
 
@@ -831,10 +981,12 @@ async def encerrar(
         controle.esquecer(c.id)
     fim = datetime.now(UTC)
     havia = viva is not None or trava is not None
+    dono = (viva.nome if viva is not None else (trava or {}).get("nome")) or ""
+    # A ponte, se houver, não manda outro stop (o motivo é o botão): a marca é daqui.
+    pendente = await _stop_pendente(c.id, erro, nome=dono or _nome(user)) if not parou else False
     itens = []
     if havia:
         itens += [f"{historico.hora(inicio)}–{historico.hora(fim)}", historico.duracao(inicio, fim)]
-        dono = (viva.nome if viva is not None else (trava or {}).get("nome")) or ""
         if dono and dono != _nome(user):
             itens.append(f"sessão de {dono}")
     else:
@@ -842,6 +994,8 @@ async def encerrar(
     if not parou:
         motivo_stop = historico.MOTIVOS.get(erro, erro)
         itens.append(f"{historico.MOTIVOS['desligar_falhou']} ({motivo_stop})")
+    if pendente:
+        itens.append(historico.MOTIVOS["stop_pendente"])
     await historico.registrar(
         user=user,
         acao=historico.ENCERROU,
@@ -991,6 +1145,11 @@ def _fim_da_tela(
                     erro_stop = e.code
                 finally:
                     controle.esquecer(celular_id)
+        # O stop não chegou (ex.: o celular perdeu a internet e por isso a
+        # sessão caiu): a vigia manda de novo quando ele voltar.
+        pendente = (
+            await _stop_pendente(celular_id, erro_stop, nome=viva.nome) if erro_stop else False
+        )
         if motivo == "botao":
             return  # o "Encerrar" já gravou no Histórico
         texto = historico.MOTIVOS.get(motivo, motivo)
@@ -1012,6 +1171,8 @@ def _fim_da_tela(
         if erro_stop:
             motivo_stop = historico.MOTIVOS.get(erro_stop, erro_stop)
             itens.append(f"{historico.MOTIVOS['desligar_falhou']} ({motivo_stop})")
+        if pendente:
+            itens.append(historico.MOTIVOS["stop_pendente"])
         await historico.registrar(
             user=user,
             acao=historico.FECHOU,
@@ -1025,6 +1186,62 @@ def _fim_da_tela(
         )
 
     return ao_terminar
+
+
+# A tela daqui com o ticket que o "entrar" da SP gastou (_retomar_da_sp): espera
+# esse "entrar" terminar até isto, olhando a cada passo.
+RETOMADA_ESPERA_S = 2.0
+RETOMADA_PASSO_S = 0.1
+
+
+async def _retomar_da_sp(
+    ticket: str, celular_id: int, user, celular
+) -> tuple[dict | None, dict | None]:
+    """O ticket não valeu aqui porque o "entrar" da ponte de São Paulo o gastou,
+    mas a ponte desistiu (4 s) e o navegador caiu para cá com ele. O marcador
+    (sessao.marcar_retomada) diz de quem era. Desta pessoa e deste celular:
+    - a sessão da SP existe e nunca pulsou: lê a trava e confere (celular
+      ativo, trava da sessão do marcador) ANTES de tirar a sessão da SP. Bateu:
+      a tela daqui fica com ela (sp.retomar, em silêncio). Não bateu (Abrir de
+      novo no meio, Encerrar, desativado): não retoma; a sessão da SP fica
+      para a vigia, que manda o "stop" (se a captura não for de outra sessão)
+      e grava o FECHOU "via São Paulo". Redis fora nessa leitura: o erro sobe
+      (a tela fecha com 4500) e a sessão da SP também fica para a vigia;
+    - ainda não existe (o "entrar" no meio): espera até RETOMADA_ESPERA_S a
+      sessão aparecer ou o ticket voltar (sessao.devolver_ticket).
+    Devolve (dados, trava): os dados como usar_ticket (None = a recusa de
+    sempre, 4401) e a trava que a tela confere (_conferir_entrada)."""
+    marca = await sessao.usar_retomada(ticket)
+    if not marca or marca.get("u") != str(user.id) or marca.get("c") != celular_id:
+        return None, None
+    sid = str(marca.get("s"))
+    passos = max(1, round(RETOMADA_ESPERA_S / RETOMADA_PASSO_S))
+    for i in range(passos + 1):
+        if i:
+            await asyncio.sleep(RETOMADA_PASSO_S)
+        trava = await sessao.ler_trava(celular_id)
+        # Daqui até o sp.retomar, nenhum await: nem a sessão da SP nem a
+        # conferência mudam no meio.
+        estado = sp.situacao_retomada(sid, celular_id)
+        if estado == "em_uso":
+            logger.warning("celulares_sp_retomada_recusada", celular_id=celular_id)
+            return None, None
+        if estado == "livre":
+            code = _conferir_entrada(
+                celular_id, dados=marca, trava=trava, user=user, celular=celular
+            )
+            if code is not None:
+                logger.warning("celulares_sp_retomada_recusada", celular_id=celular_id, motivo=code)
+                return marca, trava
+            sp.retomar(sid, celular_id)
+            logger.info("celulares_sp_retomada_na_alemanha", celular_id=celular_id)
+            return marca, trava
+        # O "entrar" viu que a SP foi embora antes de registrar: o ticket voltou.
+        dados = await sessao.usar_ticket(ticket)
+        if dados:
+            return dados, await sessao.ler_trava(celular_id)
+    logger.warning("celulares_sp_retomada_sem_sessao", celular_id=celular_id)
+    return None, None
 
 
 @router_tela.websocket("/{celular_id}/tela")
@@ -1067,7 +1284,12 @@ async def tela(websocket: WebSocket, celular_id: int) -> None:
 
     try:
         dados = await sessao.usar_ticket(ticket)
-        trava = await sessao.ler_trava(celular_id)
+        if dados is None and ticket:
+            # Gasto pelo "entrar" da SP, que desistiu sem ver a resposta? A
+            # trava vem de lá: lida antes de tirar a sessão da SP.
+            dados, trava = await _retomar_da_sp(ticket, celular_id, user, c)
+        else:
+            trava = await sessao.ler_trava(celular_id)
     except Exception:  # noqa: BLE001
         logger.warning("celulares_redis_indisponivel")
         await websocket.close(code=4500, reason="Erro na ponte")

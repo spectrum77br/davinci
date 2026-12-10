@@ -25,6 +25,21 @@ Sessão da SP sem pulso por mais de SEM_PULSO_S (a SP caiu, a rede caiu): a
 vigia daqui a fecha com "ponte_sp_parou" (solta a trava e manda o "stop", se
 ninguém abriu o celular nesse meio tempo: ver routers/celulares.py `_fim_da_tela`).
 
+A ponte desiste do "entrar" em 4 s. Se a resposta daqui chegou depois disso, a
+sessão ficou registrada sem ninguém lá: ela nunca pulsa. O navegador cai para
+a tela daqui com o MESMO ticket (já gasto) e a tela daqui a assume em silêncio
+(`retomar`, pelo marcador de sessao.py; sem "stop" nem FECHOU, a trava e a
+captura passam para lá). A tela daqui confere a trava e o celular ANTES de
+tirar a sessão daqui (routers/celulares.py `_retomar_da_sp`): o que não bate
+fica para a vigia. Se o navegador nem vier (aba fechada), a vigia fecha a
+sessão que nunca pulsou em NUNCA_PULSOU_S, com "nao_conectou" (o mesmo fim:
+solta a trava, "stop", Histórico).
+
+As sessões são deste processo (SESSOES). A api reiniciada com uma sessão
+aberta pela SP não a conhece: o pulso e o /fim dela soltam a trava e marcam a
+captura para a vigia do stop pendente (routers/celulares_sp.py
+`_sessao_desconhecida`).
+
 Configuração (app/config.py): CELULARES_SP_WS_URL (vazio = SP desligada, tudo
 como antes), CELULARES_SP_TOKEN (o Bearer da SP; vazio ou curto = as rotas
 respondem 404) e CELULARES_SP_IPS (de onde a SP chama; vazio = não confere).
@@ -50,6 +65,11 @@ logger = structlog.get_logger()
 TOKEN_MIN = 32
 # A SP manda o pulso a cada 2 s; sem nenhum por isto, a sessão é dada como perdida.
 SEM_PULSO_S = 30.0
+# A 1ª vez vem 2 s depois de a SP abrir; com a rede engasgando, a ponte tenta de
+# novo e ela chega em ~9 ou ~16 s (a SP tolera 30 s sem resposta). Sem nenhuma
+# por isto, a ponte desistiu do "entrar" (ver o começo) e o navegador não veio
+# pela Alemanha.
+NUNCA_PULSOU_S = 25.0
 VIGIA_S = 5.0
 # O tempo máximo é a SP quem fecha; se ela não fechar, o pulso manda parar
 # passado este tanto do limite.
@@ -206,6 +226,9 @@ class SessaoSP:
     ao_terminar: Callable[[str], Awaitable[None]]
     ultimo_pulso: float = field(default_factory=time.monotonic)
     renovado: float = field(default_factory=time.monotonic)
+    # Até o 1º pulso, a tela daqui pode assumir a sessão (`retomar`): a SP
+    # pode ter desistido do "entrar" sem ver a resposta.
+    pulsou: bool = False
 
 
 SESSOES: dict[str, SessaoSP] = {}
@@ -226,6 +249,7 @@ async def pulso(sid: str, celular_id: int) -> str | None:
         return "sumiu"
     agora = time.monotonic()
     s.ultimo_pulso = agora
+    s.pulsou = True
     viva = s.viva
     if viva.parar_motivo:
         return viva.parar_motivo
@@ -263,16 +287,72 @@ async def encerrar(sid: str, motivo: str) -> bool:
     return True
 
 
+# As sessões que a tela daqui assumiu (`retomar`): sid → quando. O sid e a
+# trava continuam os mesmos; um pulso ou /fim atrasado da SP com esse sid não
+# pode soltar a trava da tela daqui (ver `foi_retomada`).
+RETOMADAS: dict[str, float] = {}
+
+
+def situacao_retomada(sid: str, celular_id: int) -> str:
+    """Sem mexer em nada, o que `retomar` faria:
+    - "livre": registrada e NUNCA pulsou (a tela daqui pode assumir);
+    - "em_uso": pulsou, é de outro celular ou já tem ordem de parar (o
+      Encerrar, a desativação, aberta de novo: o fim dela segue pela vigia);
+    - "nao_existe": não registrada (o "entrar" ainda no meio, ou não registrou)."""
+    s = SESSOES.get(sid)
+    if s is None:
+        return "nao_existe"
+    if s.pulsou or s.viva.celular_id != celular_id or s.viva.parar_motivo:
+        return "em_uso"
+    return "livre"
+
+
+def retomar(sid: str, celular_id: int) -> str:
+    """A tela daqui (Alemanha) assume a sessão que o "entrar" registrou para
+    uma ponte que já tinha desistido. Só a que NUNCA pulsou: com pulso, a SP
+    está passando a tela. Quem chama confere a trava e o celular antes, sem
+    await entre a conferência e esta chamada (routers/celulares.py).
+    - "retomada": tirada em silêncio, sem ponte._finalizar (nada de "stop" nem
+      FECHOU: a trava e a captura são as que a tela daqui vai usar);
+    - "em_uso" | "nao_existe": como `situacao_retomada` (não mexe)."""
+    estado = situacao_retomada(sid, celular_id)
+    if estado != "livre":
+        return estado
+    s = SESSOES.pop(sid)
+    sessao.desregistrar(s.viva)
+    agora = time.monotonic()
+    # A tela daqui dura no máximo o tempo máximo da sessão: depois disso a trava
+    # já foi solta por ela e a guarda não serve mais.
+    guarda = ponte.limites()[0] + SEM_PULSO_S
+    for velho in [k for k, t in RETOMADAS.items() if agora - t > guarda]:
+        del RETOMADAS[velho]
+    RETOMADAS[sid] = agora
+    return "retomada"
+
+
+def foi_retomada(sid: str) -> bool:
+    """A tela daqui assumiu esta sessão (o sid e a trava agora são dela)?"""
+    return sid in RETOMADAS
+
+
 async def varrer(agora: float | None = None) -> list[str]:
-    """Fecha as sessões sem pulso há mais de SEM_PULSO_S. Devolve os sids fechados."""
+    """Fecha as sessões sem pulso há mais de SEM_PULSO_S ("ponte_sp_parou") e
+    as que nunca pulsaram em NUNCA_PULSOU_S ("nao_conectou"). Devolve os sids
+    fechados."""
     agora = time.monotonic() if agora is None else agora
-    vencidas = [sid for sid, s in SESSOES.items() if agora - s.ultimo_pulso > SEM_PULSO_S]
-    for sid in vencidas:
+    vencidas: list[tuple[str, str]] = []
+    for sid, s in SESSOES.items():
+        # Sem pulso nenhum, ultimo_pulso é a hora em que a sessão nasceu.
+        if not s.pulsou and agora - s.ultimo_pulso > NUNCA_PULSOU_S:
+            vencidas.append((sid, "nao_conectou"))
+        elif agora - s.ultimo_pulso > SEM_PULSO_S:
+            vencidas.append((sid, "ponte_sp_parou"))
+    for sid, motivo in vencidas:
         try:
-            await encerrar(sid, "ponte_sp_parou")
+            await encerrar(sid, motivo)
         except Exception as e:  # noqa: BLE001 - uma sessão com erro não segura as outras
             logger.warning("celulares_sp_vigia_falhou", erro=type(e).__name__)
-    return vencidas
+    return [sid for sid, _ in vencidas]
 
 
 _vigia_ligada = False

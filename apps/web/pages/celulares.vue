@@ -13,7 +13,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Check, ChevronDown, Copy, Loader2, MonitorSmartphone, Pencil, Plus, Power, RefreshCw, Smartphone, TriangleAlert, X } from 'lucide-vue-next'
 import {
   type Abertura, type Celular, type Encerramento, type Servidor,
-  bolinhaVerde, dicaEstado, haQuanto, hora, mensagemErro, podeAbrir, textoEstado, textoArquivoChaves,
+  avisoVpn, bolinhaVerde, dicaEstado, haQuanto, hora, mensagemErro, podeAbrir, textoEstado, textoArquivoChaves,
 } from '~/lib/celulares'
 
 definePageMeta({
@@ -306,6 +306,11 @@ onBeforeUnmount(() => {
           <p v-if="c.alerta" data-alerta class="flex items-start gap-1.5 rounded-md bg-red-50 px-2 py-1.5 text-xs font-medium text-red-800 dark:bg-red-950/40 dark:text-red-200">
             <TriangleAlert class="mt-px size-3.5 shrink-0" />
             <span>Chave usada em dois lugares às {{ hora(c.alerta.quando) }}. Abrir bloqueado: prepare de novo ou libere em Editar.</span>
+          </p>
+          <!-- 10/12/2026: o túnel chegou pela VPN depois do último sinal (só aviso, não bloqueia). -->
+          <p v-if="c.vpn_suspeita" data-vpn class="flex items-start gap-1.5 rounded-md bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+            <TriangleAlert class="mt-px size-3.5 shrink-0" />
+            <span>{{ avisoVpn(c.vpn_suspeita) }}</span>
           </p>
           <p v-if="c.observacao" class="line-clamp-2 text-xs text-muted-foreground" :title="c.observacao">{{ c.observacao }}</p>
         </div>

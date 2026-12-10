@@ -8,6 +8,10 @@
 # até São Paulo). Nos dois, o supervisor.sh que foi para o celular confere (--conferir) e
 # mostra (--mostrar-ssh) o que o celular.conf e o known_hosts enviados pedem.
 #
+# Hiddify: o adb falso responde o dumpsys connectivity com a VPN certa (só o Chrome), errada
+# (leva tudo, inclusive o Termux), desligada (liga depois do Enter, ou a pessoa pula) ou
+# com o Chrome fora dela. A errada tem que parar o preparo antes do Termux.
+#
 # O pbcopy também é falso (a área de transferência do Mac não é tocada).
 # Tudo fica numa pasta temporária apagada no fim.
 set -u
@@ -142,6 +146,39 @@ print("<node index=\"1\" text=\"\" resource-id=\"net.christianbeier.droidvnc_ng:
         echo "LISTEN 0 50 127.0.0.1:5901 0.0.0.0:*"
         ;;
     "input text "*) printf '%s\n' "$c" >"$CEL/digitado" ;;
+    "dumpsys package com.termux")
+        printf 'Packages:\n  Package [com.termux] (7c1f2a0):\n    userId=10200\n    sharedUser=SharedUserSetting{91b3e com.termux/10200}\n'
+        ;;
+    "dumpsys package com.android.chrome") printf 'Packages:\n  Package [com.android.chrome] (3e5d7f1):\n    userId=10168\n' ;;
+    "dumpsys connectivity")
+        # Como no Android 14: uma linha NetworkAgentInfo por rede, os pedidos dos apps
+        # embaixo (o do Termux não conta). A VPN é do Hiddify (uid 10245). O modo fica em
+        # $CEL/vpn: certa (padrão), errada (Roteamento por aplicativo desligado), nenhuma,
+        # chrome_fora, liga_depois (desligada nas 2 primeiras leituras).
+        modo=$(cat "$CEL/vpn" 2>/dev/null || echo certa)
+        if [ "$modo" = liga_depois ]; then
+            n=$(cat "$CEL/vpn_leituras" 2>/dev/null || echo 0)
+            n=$((n + 1))
+            echo "$n" >"$CEL/vpn_leituras"
+            if [ "$n" -ge 3 ]; then modo=certa; else modo=nenhuma; fi
+        fi
+        case $modo in
+        certa) uids='Uids: <{10168-10168, 20168-20168}>' ;;
+        errada) uids='Uids: <{0-10244, 10246-20244, 20246-99999}>' ;;
+        chrome_fora) uids='Uid: 10300' ;;
+        *) uids='' ;;
+        esac
+        printf 'Active default network: 100\n\nCurrent Networks:\n'
+        printf '  NetworkAgentInfo{network{100}  handle{432902426637}  ni{WIFI CONNECTED extra: }  nc{[ Transports: WIFI Capabilities: NOT_METERED&INTERNET&NOT_VPN&VALIDATED OwnerUid: 1000 AdminUids: [1000] SSID: "Casa"]}  factorySerialNumber=1}\n'
+        printf '    Requests: REQUEST:1 LISTEN:0 BACKGROUND_REQUEST:0 total:1\n'
+        printf '      NetworkRequest [ TRACK_DEFAULT id=55, [ Capabilities: INTERNET&NOT_RESTRICTED Uid: 10200 RequestorUid: 10200 RequestorPkg: com.termux] ]\n'
+        if [ -n "$uids" ]; then
+            printf '  NetworkAgentInfo{network{101}  handle{437197393933}  ni{VPN CONNECTED extra: VPN:app.hiddify.com}  nc{[ Transports: VPN Capabilities: INTERNET&NOT_RESTRICTED&VALIDATED %s OwnerUid: 10245 AdminUids: [10245] TransportInfo: <VpnTransportInfo{type=1, sessionId=hiddify}> UnderlyingNetworks: [100]]}  factorySerialNumber=-1}\n' "$uids"
+            printf '    Requests: REQUEST:1 LISTEN:0 BACKGROUND_REQUEST:0 total:1\n'
+            printf '      NetworkRequest [ TRACK_DEFAULT id=80, [ Capabilities: INTERNET&NOT_RESTRICTED Uid: 10168 RequestorUid: 10168 RequestorPkg: com.android.chrome] ]\n'
+        fi
+        printf '\nNetwork Requests:\n  uid/pid:10200/4321 activeRequest: null callbackRequest: 55 [NetworkRequest [ TRACK_DEFAULT id=55, [ Uid: 10200 RequestorUid: 10200 ] ]]\n'
+        ;;
     *) ;; # settings put, cmd appops, pm grant, am, input, wm, rm, mkdir, ls...
     esac
     ;;
@@ -156,16 +193,22 @@ chmod 700 "$T/bin/adb" "$T/bin/pbcopy"
 ssh-keygen -q -t ed25519 -N "" -f "$T/host"
 cp "$T/host.pub" "$T/base/servidor_tunel_ed25519.pub"
 
-# Responde às perguntas pelo terminal (pty), como uma pessoa faria.
+# Responde às perguntas pelo terminal (pty), como uma pessoa faria, na ordem em que vêm.
+# PERGUNTAS (nomes do CATALOGO) troca a sequência padrão: os ensaios do Hiddify respondem
+# à conferência da VPN e, com --so-testar, não têm o passo do Termux.
 cat >"$T/dirigir.py" <<'PYEOF'
-import os, pty, sys, time
-respostas = [
-    ("aperte Enter aqui", "\n"),          # o $ apareceu no Termux
-    ("digite p para pular", "\n"),        # copiar a senha
-    ("Ficou verde? (s/n)", "s\n"),
-    ("(ou digite guardar)", "\n"),       # apagar os segredos do Mac
-    ("(ou digite manter)", "\n"),         # desligar a depuração
-]
+import os, pty, select, signal, sys, time
+CATALOGO = {
+    "vpn": ("Com a VPN ligada, aperte Enter", "\n"),         # liguei a VPN no Hiddify
+    "vpn_pular": ("Com a VPN ligada, aperte Enter", "p\n"),
+    "termux": ("aperte Enter aqui", "\n"),                   # o $ apareceu no Termux
+    "senha": ("copiar a senha", "\n"),
+    "senha_pular": ("copiar a senha", "p\n"),
+    "verde": ("Ficou verde? (s/n)", "s\n"),
+    "apagar": ("(ou digite guardar)", "\n"),                # apagar os segredos do Mac
+    "depuracao": ("(ou digite manter)", "\n"),              # desligar a depuração
+}
+respostas = [CATALOGO[n] for n in os.environ.get("PERGUNTAS", "termux senha verde apagar depuracao").split()]
 pid, fd = pty.fork()
 if pid == 0:
     os.execvp(sys.argv[1], sys.argv[1:])
@@ -173,7 +216,16 @@ saida = b""
 i = 0
 pos = 0
 fim = time.monotonic() + 240
-while time.monotonic() < fim:
+while True:
+    resta = fim - time.monotonic()
+    # pergunta fora do previsto: o preparo fica parado no read; encerra em vez de travar
+    if resta <= 0:
+        espera = respostas[i][0] if i < len(respostas) else "o fim"
+        saida += ("\n[dirigir: 240 s sem chegar a %r; preparo encerrado]\n" % espera).encode()
+        os.kill(pid, signal.SIGTERM)
+        break
+    if not select.select([fd], [], [], resta)[0]:
+        continue
     try:
         pedaco = os.read(fd, 4096)
     except OSError:
@@ -320,11 +372,61 @@ rc_apelido=$?
 ver "linha com o apelido da Alemanha no arquivo de São Paulo" '[ "$rc_apelido" != 0 ] && case $saida_apelido in *"não é uma chave ssh-ed25519"*) true ;; *) false ;; esac'
 ver "nada foi para o celular nas recusas" '[ "$envios_antes" -gt 0 ] && [ "$(grep -c "^-s FAKE123 push " "$T/cel/adb.log")" = "$envios_antes" ]'
 
+echo "== Hiddify: a VPN leva só o Chrome (o Termux fora)"
+CERTO="No Hiddify: Configurações › Roteamento › Roteamento por aplicativo LIGADO, Apenas proxy, Escolher aplicativos: só o Chrome"
+FIM_COR=$'\033[0m' # o "PAROU:" sai em vermelho
+# o 1º preparo do ensaio já rodou com a VPN certa (o padrão do adb falso)
+ver "leu o uid do Termux e o do Chrome" 'grep -q "shell dumpsys package com.termux$" "$T/cel/adb.log" && grep -q "shell dumpsys package com.android.chrome$" "$T/cel/adb.log"'
+ver "VPN certa: diz que leva só o Chrome e que já pode desligar" 'case $saida in *"A VPN leva os uids 10168,20168 (Termux 10200, Chrome 10168)"*"Ok: a VPN leva só o Chrome."*"Já pode desligar a VPN no Hiddify."*) true ;; *) false ;; esac'
+ver "  sem perguntar nada (a VPN já estava ligada)" 'case $saida in *"Com a VPN ligada"*) false ;; *) true ;; esac'
+ver "  antes do Termux" 'case $saida in *"Ok: a VPN leva só o Chrome."*"== Termux"*) true ;; *) false ;; esac'
+
+hiddify() { # hiddify <modo da VPN no adb falso> "<perguntas>" <opções...>: um preparo inteiro
+    local modo=$1 perguntas=$2
+    shift 2
+    echo "$modo" >"$T/cel/vpn"
+    echo 0 >"$T/cel/vpn_leituras"
+    echo 0 >"$T/cel/leituras"
+    PATH="$T/bin:$PATH" DAVINCI_CELULARES_DIR="$T/base" PERGUNTAS=$perguntas \
+        python3 -I "$T/dirigir.py" bash "$AQUI/preparar_celular.sh" --id 7 --pular-apks "$@" 2>&1
+}
+digitados_antes=$(grep -c "shell input text " "$T/cel/adb.log")
+saida_errada=$(hiddify errada "")
+rc_errada=$?
+ver "VPN errada (leva tudo): para" '[ "$rc_errada" != 0 ] && case $saida_errada in *"A VPN leva o Termux"*) true ;; *) false ;; esac'
+ver "  com a instrução exata" 'case $saida_errada in *"PAROU:$FIM_COR $CERTO; depois desligue e ligue a VPN e rode de novo"*) true ;; *) false ;; esac'
+ver "  mostra o que a VPN leva" 'case $saida_errada in *"A VPN leva os uids 0-10244,10246-20244,20246-99999 (Termux 10200, Chrome 10168)"*) true ;; *) false ;; esac'
+ver "  parou antes do Termux" 'case $saida_errada in *"== Termux"*) false ;; *) true ;; esac && [ "$(grep -c "shell input text " "$T/cel/adb.log")" = "$digitados_antes" ]'
+
+# os outros com --so-testar: a conferência roda também nele (antes dos testes)
+saida_liga=$(hiddify liga_depois "vpn senha_pular verde apagar depuracao" --so-testar --sem-reiniciar)
+rc_liga=$?
+ver "sem VPN: pede para ligar e espera" 'case $saida_liga in *"A VPN está desligada. No celular: abra o Hiddify e ligue qualquer loja."*"Esperando a VPN aparecer"*) true ;; *) false ;; esac'
+ver "  com a VPN ligada, confere" '[ "$rc_liga" = 0 ] && [ "$(cat "$T/cel/vpn_leituras")" = 3 ] && case $saida_liga in *"Ok: a VPN leva só o Chrome."*"Celular nº 7 preparado"*) true ;; *) false ;; esac'
+ver "  --so-testar confere o Hiddify antes dos testes" 'case $saida_liga in *"Hiddify: a VPN leva só o Chrome"*"== Testes"*) true ;; *) false ;; esac'
+
+# o --so-testar de antes apagou a senha do Mac (verde): não há mais o que copiar
+saida_pulou=$(hiddify nenhuma "vpn_pular verde apagar depuracao" --so-testar --sem-reiniciar)
+rc_pulou=$?
+ver "sem VPN e p: segue com aviso forte" '[ "$rc_pulou" = 0 ] && case $saida_pulou in *"Hiddify NÃO conferido!"*"SEM SINAL"*"$CERTO"*"Celular nº 7 preparado"*) true ;; *) false ;; esac'
+ver "  sem esperar a VPN nem dizer Ok" 'case $saida_pulou in *"Esperando a VPN"* | *"Ok: a VPN"* | *"Ok: o Termux"*) false ;; *) true ;; esac'
+ver "--so-testar depois do verde: não pede a senha apagada" 'case $saida_pulou in *"copiar a senha"*) false ;; *"Senha da tela (VNC): já apagada do Mac"*) true ;; *) false ;; esac'
+
+saida_chrome=$(hiddify chrome_fora "verde apagar depuracao" --so-testar --sem-reiniciar)
+rc_chrome=$?
+ver "Chrome fora da VPN: avisa e segue" '[ "$rc_chrome" = 0 ] && case $saida_chrome in *"o Chrome está FORA da VPN: a facial não vai sair pelo IP da loja"*"Celular nº 7 preparado"*) true ;; *) false ;; esac'
+ver "  avisa do app a mais na VPN" 'case $saida_chrome in *"a VPN leva também outros apps além do Chrome (uids a mais: 1)"*) true ;; *) false ;; esac'
+ver "  Ok só do Termux" 'case $saida_chrome in *"Ok: a VPN leva só o Chrome"*) false ;; *"Ok: o Termux fica fora da VPN"*) true ;; *) false ;; esac'
+
 if [ "$FALHAS" != 0 ] || [ -n "${MOSTRAR:-}" ]; then
     echo "---- saída do preparo ----"
     printf '%s\n' "$saida" | tail -"${MOSTRAR:-40}"
     echo "---- saída do preparo com São Paulo ----"
     printf '%s\n' "$saida3" | tail -"${MOSTRAR:-40}"
+    for v in saida_errada saida_liga saida_pulou saida_chrome; do
+        echo "---- $v ----"
+        printf '%s\n' "${!v}" | tail -"${MOSTRAR:-25}"
+    done
 fi
 echo "$FALHAS falhas"
 [ "$FALHAS" = 0 ]

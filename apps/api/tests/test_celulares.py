@@ -10,9 +10,16 @@ O que estes testes seguram (plano do dono em relatorios/celulares_prontidao/plan
 - a ponte passa os bytes nos dois sentidos (servidor RFB de mentira);
 - "start" no Abrir, "stop" no Encerrar e ao fechar a tela (controle de mentira);
 - tempo máximo, sem uso, celular caindo e desativação fecham a sessão;
+- o "stop" que não chega (celular fora do ar) fica pendente no Redis e a vigia
+  o manda de novo quando o celular volta, menos se alguém abriu; a lista marca
+  a tela ligada sem sessão; a marca vence em 2 h e volta no boot da api;
 - o authorized_keys: só "restrict,port-forwarding" + as DUAS portas do celular,
   desativado sai, chave com opções/quebra de linha é recusada;
 - o Histórico: abrir, falhas, encerrar e o fim da sessão, com quem e qual celular;
+- o túnel pela VPN (10/12/2026): o aviso do intermediário do "IP no celular"
+  aparece só no celular ativo, com chave, sem sessão e sem sinal, e só se veio
+  depois do último sinal; Redis do recurso fora = sem aviso; o Abrir fora do ar
+  diz a causa provável (resposta e Histórico);
 - a vigia do túnel (vigia.sh) com /proc, log e relógio de mentira: derruba a
   conexão sem túnel, avisa a mesma chave em dois lugares e a disputa, e o aviso
   bloqueia o Abrir até alguém liberar.
@@ -27,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
 import os
 import socket
@@ -43,8 +51,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 from starlette.websockets import WebSocketDisconnect
 
-from app.celulares import acesso, chaves, controle, historico, ponte, sessao
+from app.celulares import acesso, chaves, controle, historico, pendentes, ponte, sessao, vpn
 from app.config import get_settings
+from app.ip_celular import servico as ipcel
 from app.main import app
 from app.models import HistoricoAlteracao, HistoricoEvento, UserRole, UserStatus
 from app.routers import celulares as rota
@@ -119,6 +128,55 @@ class RedisFalso:
         v = int(await self.get(k) or 0) + 1
         self.d[k] = str(v)
         return v
+
+    # Hash (a marca do stop pendente, app/celulares/pendentes.py).
+    def _hash(self, k, criar=False) -> dict:
+        if not self._vivo(k):
+            if not criar:
+                return {}
+            self.d[k] = {}
+        return self.d[k]
+
+    async def hset(self, k, campo, v):
+        h = self._hash(k, criar=True)
+        novo = campo not in h
+        h[campo] = v
+        return int(novo)
+
+    async def hsetnx(self, k, campo, v):
+        h = self._hash(k, criar=True)
+        if campo in h:
+            return 0
+        h[campo] = v
+        return 1
+
+    async def hget(self, k, campo):
+        return self._hash(k).get(campo)
+
+    async def hgetall(self, k):
+        return dict(self._hash(k))
+
+    async def hdel(self, k, *campos):
+        h = self._hash(k)
+        n = sum(1 for c in campos if h.pop(c, None) is not None)
+        if k in self.d and not h:  # o Redis apaga o hash que fica vazio
+            self.d.pop(k, None)
+            self.venc.pop(k, None)
+        return n
+
+    # Lista (os avisos do túnel pela VPN que o intermediário grava, app/celulares/vpn.py).
+    async def lpush(self, k, *vs):
+        if not self._vivo(k):
+            self.d[k] = []
+        for v in vs:
+            self.d[k].insert(0, v)
+        return len(self.d[k])
+
+    async def lrange(self, k, ini, fim):
+        if not self._vivo(k):
+            return []
+        lst = self.d[k]
+        return list(lst[ini : (len(lst) if fim == -1 else fim + 1)])
 
 
 class Servidor:
@@ -221,6 +279,9 @@ def amb(monkeypatch, tmp_path):
 
     monkeypatch.setattr(sessao, "_redis", _r)
     monkeypatch.setattr(senha_extra, "_redis", _r)
+    # O Redis do recurso "IP no celular" (os avisos do túnel pela VPN): o mesmo de mentira.
+    monkeypatch.setattr(vpn, "_redis", _r)
+    monkeypatch.setattr(vpn, "_fora_ate", 0.0)
     cfg = SimpleNamespace(
         valuation_password=SENHA,
         jwt_secret="segredo-de-teste",
@@ -240,6 +301,7 @@ def amb(monkeypatch, tmp_path):
     monkeypatch.setattr(ponte, "limites", lambda: (60.0, 60.0))
     controle._cache.clear()
     sessao.VIVAS.clear()
+    pendentes._vigia_ligada = False
     yield SimpleNamespace(
         redis=r, ctl=ctl, tela=tela, cfg=cfg, pasta=tmp_path / "chaves", tmp=tmp_path
     )
@@ -247,6 +309,7 @@ def amb(monkeypatch, tmp_path):
     tela.fechar()
     controle._cache.clear()
     sessao.VIVAS.clear()
+    pendentes._vigia_ligada = False
 
 
 @pytest.fixture
@@ -1200,7 +1263,15 @@ async def test_start_sem_resposta_manda_stop_depois(amb, gente, monkeypatch):
     _abrir(tc, c["id"])
     await fundo.pop()
     assert amb.ctl.comandos.count("stop") == 4
-    # Alguém abriu nesse meio tempo: não mexe.
+    # Desistiu sem o celular confirmar: o stop fica pendente, com quem clicou
+    # em Abrir, e a vigia liga (test_stop_que_falhou_vai_de_novo_quando_o_celular_volta).
+    marca = (await pendentes.ler())[c["id"]]
+    assert marca["erro"] == "celular_erro" and marca["nome"] == rota._nome(gente.dono)
+    (vigia,) = _vigias_pendentes(fundo)
+    fundo.remove(vigia)
+    vigia.close()
+    amb.redis.d.pop(pendentes.K_PENDENTES)
+    # Alguém abriu nesse meio tempo: não mexe (nem marca: a sessão nova é dona da captura).
     amb.ctl.respostas["stop"] = "ok desligado"
     _abrir(tc, c["id"])
     amb.ctl.respostas["start"] = "ok ligado"
@@ -1208,9 +1279,701 @@ async def test_start_sem_resposta_manda_stop_depois(amb, gente, monkeypatch):
     antes = list(amb.ctl.comandos)
     await fundo.pop(0)
     assert amb.ctl.comandos == antes
+    assert await pendentes.ler() == {}
     for coro in fundo:
         coro.close()
     assert controle.ESPERA_S["start"] == 30.0 and controle.ESPERA_S["stop"] == 15.0
+
+
+# --------------------------------------------------------------- túnel pela VPN
+
+LINK = "a1b2c3d4e5f6"
+
+
+def _aviso_vpn(amb, quando: float, *, link: str = LINK, empresa_id: str = "") -> None:
+    """Um aviso como o intermediário grava (LPUSH: o mais novo na frente)."""
+    ev = {
+        "quando": int(quando),
+        "link": link,
+        "ip": "189.1.2.3",
+        "destino": "app.hadken.com",
+        "porta": 2222,
+        "motivo": "nome_aponta_para_o_servidor",
+        "empresa_id": empresa_id,
+    }
+    amb.redis.d.setdefault(ipcel.chaves().tunel_pela_vpn, []).insert(
+        0, json.dumps(ev, separators=(",", ":"))
+    )
+
+
+def _cartao_link(amb, *, link: str = LINK, empresa: str = "Atlas", nome: str | None = None):
+    """O cartão do link do "Usar este IP no celular" (com usuário e código, que nunca saem)."""
+    amb.redis.d[ipcel.chaves().link(link)] = json.dumps(
+        {
+            "empresa_id": "",
+            "empresa": empresa,
+            "nome": nome if nome is not None else f"{empresa} · até 14:30",
+            "usuario": "UsuarioSecreto1",
+            "codigo": "CodigoSecretoDoLink123",
+        }
+    )
+
+
+def _limpar_avisos(amb) -> None:
+    amb.redis.d.pop(ipcel.chaves().tunel_pela_vpn, None)
+
+
+async def _ultimo_sinal(db, cid: int, quando: datetime | None) -> None:
+    await db.execute(
+        text("UPDATE celulares SET ultimo_sinal_em = :q WHERE id = :i"), {"q": quando, "i": cid}
+    )
+    await db.commit()
+
+
+def _por_id(tc: TestClient, **query) -> dict[int, dict]:
+    controle._cache.clear()
+    r = tc.get("/api/celulares", params=query)
+    assert r.status_code == 200, r.text
+    return {x["id"]: x for x in r.json()}
+
+
+async def test_lista_avisa_o_tunel_pela_vpn_so_no_celular_sem_sinal(amb, gente, db):
+    tc = _tc(gente.dono)
+    a = _cadastrar(tc, "Atlas 1", 7)
+    b = _cadastrar(tc, "Atlas 2", 8)
+    _cartao_link(amb)
+    agora = time.time()
+
+    # No ar (pronto): nada, mesmo com aviso recente. A lista grava o último sinal.
+    _aviso_vpn(amb, agora - 60)
+    lista = _por_id(tc)
+    assert lista[a["id"]]["estado"] == "pronto" and lista[a["id"]]["vpn_suspeita"] is None
+    assert lista[b["id"]]["ultimo_sinal_em"] is not None
+
+    # Caiu, mas o aviso é de ANTES do último sinal: não explica o sumiço.
+    amb.ctl.fechar()
+    lista = _por_id(tc)
+    assert lista[a["id"]]["estado"] == "offline" and lista[a["id"]]["vpn_suspeita"] is None
+
+    # Aviso depois do último sinal: os DOIS sem sinal ganham (não dá para saber qual foi).
+    depois = int(time.time()) + 2
+    _aviso_vpn(amb, depois)
+    lista = _por_id(tc)
+    for cid in (a["id"], b["id"]):
+        v = lista[cid]["vpn_suspeita"]
+        assert v is not None and v["loja"] == "Atlas", lista[cid]
+        assert datetime.fromisoformat(v["quando"]).timestamp() == depois
+    texto = tc.get("/api/celulares").text
+    assert "UsuarioSecreto1" not in texto and "CodigoSecretoDoLink123" not in texto
+    assert "189.1.2.3" not in texto, "o IP de casa do titular não vai para a tela"
+    # O GET de um celular também traz.
+    controle._cache.clear()
+    assert tc.get(f"/api/celulares/{a['id']}").json()["vpn_suspeita"]["loja"] == "Atlas"
+    # Sem sondar (estado "nao_sondado"): nada.
+    assert all(x["vpn_suspeita"] is None for x in _por_id(tc, sondar="false").values())
+
+    # A VPN derruba o celular logo que liga: o aviso só vale para quem deu sinal
+    # até 2 h antes dele. Sem último sinal (nunca deu), nenhum.
+    _limpar_avisos(amb)
+    aviso = agora - 10 * 60
+    _aviso_vpn(amb, aviso)
+    await _ultimo_sinal(db, b["id"], None)
+    await _ultimo_sinal(db, a["id"], datetime.now(UTC) - timedelta(minutes=5))
+    lista = _por_id(tc)
+    assert lista[b["id"]]["vpn_suspeita"] is None, "sem último sinal"
+    assert lista[a["id"]]["vpn_suspeita"] is None, "aviso de antes do último sinal"
+    antes_2h = datetime.fromtimestamp(aviso - vpn.SINAL_ANTES_S, UTC)
+    await _ultimo_sinal(db, b["id"], antes_2h - timedelta(minutes=1))
+    assert _por_id(tc)[b["id"]]["vpn_suspeita"] is None, "desligado mais de 2 h antes do aviso"
+    await _ultimo_sinal(db, b["id"], antes_2h + timedelta(minutes=1))
+    assert _por_id(tc)[b["id"]]["vpn_suspeita"] is not None, "até 2 h antes do aviso"
+    _limpar_avisos(amb)
+    _aviso_vpn(amb, agora - 31 * 60)
+    assert _por_id(tc)[b["id"]]["vpn_suspeita"] is None, "aviso velho (mais de 30 min)"
+
+    # Desativado: nada (nem é sondado).
+    _limpar_avisos(amb)
+    await _ultimo_sinal(db, b["id"], datetime.now(UTC) - timedelta(minutes=5))
+    _aviso_vpn(amb, time.time())
+    tc.patch(f"/api/celulares/{a['id']}", json={"ativo": False})
+    lista = _por_id(tc)
+    assert lista[a["id"]]["estado"] == "inativo" and lista[a["id"]]["vpn_suspeita"] is None
+    assert lista[b["id"]]["vpn_suspeita"] is not None
+
+
+async def test_aviso_vpn_sem_resposta_sim_em_uso_nao(amb, gente, db):
+    tc = _tc(gente.dono)
+    c = _cadastrar(tc)
+    await _ultimo_sinal(db, c["id"], datetime.now(UTC) - timedelta(minutes=1))
+    _aviso_vpn(amb, time.time() + 1)
+    # Não responde (túnel de pé, controle calado): também é "sem sinal".
+    amb.ctl.respostas["status"] = None
+    item = _por_id(tc)[c["id"]]
+    assert item["estado"] == "sem_resposta" and item["vpn_suspeita"] is not None
+    assert item["vpn_suspeita"]["loja"] is None, "sem cartão nem empresa: sem o nome da loja"
+    # Com sessão aberta (em uso): nada, mesmo com o celular caindo depois.
+    amb.ctl.respostas["status"] = "ok desligado"
+    assert _abrir(tc, c["id"]).status_code == 200
+    amb.ctl.fechar()
+    item = _por_id(tc)[c["id"]]
+    assert item["estado"] == "em_uso" and item["vpn_suspeita"] is None
+
+
+async def test_nome_da_loja_do_aviso(amb, db):
+    from app.models import Company
+
+    empresa = Company(razao_social="EMPRESA VPN TESTE LTDA", apelido="Fiore Teste")
+    db.add(empresa)
+    await db.commit()
+    try:
+        ev = {"link": LINK, "empresa_id": str(empresa.id)}
+        # Cartão vivo: o apelido da empresa.
+        _cartao_link(amb, empresa="Atlas")
+        assert await vpn.loja(ev) == "Atlas"
+        # Cartão sem a empresa (veio pela tela Lojas): o nome do proxy sem o "· até".
+        _cartao_link(amb, empresa="", nome="ML Atlas · até 14:30")
+        assert await vpn.loja(ev) == "ML Atlas"
+        # Cartão vencido (dura o link + 1 h): o apelido pelo id da empresa do aviso.
+        amb.redis.d.pop(ipcel.chaves().link(LINK))
+        assert await vpn.loja(ev) == "Fiore Teste"
+        assert await vpn.loja({"link": LINK, "empresa_id": ""}) is None
+        assert await vpn.loja({"link": LINK, "empresa_id": "nao-e-uuid"}) is None
+        assert await vpn.loja({"link": "../x", "empresa_id": ""}) is None
+    finally:
+        await db.delete(empresa)
+        await db.commit()
+    s = vpn.Suspeita(quando=datetime(2026, 12, 10, 17, 5, tzinfo=UTC), loja="Atlas")
+    assert vpn.texto_historico(s) == (
+        "provável causa: a VPN do Hiddify levando o túnel do DaVinci pela loja Atlas, "
+        "aviso às 10/12 14:05"
+    )
+    assert "pelo IP de uma loja" in vpn.texto_historico(vpn.Suspeita(quando=s.quando, loja=None))
+
+
+async def test_redis_do_recurso_fora_ou_lento_fica_sem_aviso(amb, gente, db, monkeypatch):
+    tc = _tc(gente.dono)
+    c = _cadastrar(tc)
+    amb.ctl.fechar()
+    await _ultimo_sinal(db, c["id"], datetime.now(UTC) - timedelta(minutes=1))
+    _aviso_vpn(amb, time.time())
+    chamadas = []
+
+    async def fora():
+        chamadas.append(1)
+        raise ConnectionError("ipcel_redis fora")
+
+    monkeypatch.setattr(vpn, "_redis", fora)
+    item = _por_id(tc)[c["id"]]
+    assert item["estado"] == "offline" and item["vpn_suspeita"] is None
+    # Depois da falha, fica um tempo sem tentar (a lista é recarregada a cada 15 s).
+    _por_id(tc)
+    r = _abrir(tc, c["id"])
+    assert len(chamadas) == 1
+    assert r.status_code == 502
+    assert r.json()["detail"] == {"code": "celular_offline", "detalhe": None}
+
+    # Lento: desiste em ESPERA_S e segue sem aviso.
+    class Lento:
+        async def lrange(self, *_):
+            await asyncio.sleep(5)
+            return []
+
+    async def lento():
+        return Lento()
+
+    monkeypatch.setattr(vpn, "_redis", lento)
+    monkeypatch.setattr(vpn, "_fora_ate", 0.0)
+    monkeypatch.setattr(vpn, "ESPERA_S", 0.05)
+    inicio = time.monotonic()
+    assert _por_id(tc)[c["id"]]["vpn_suspeita"] is None
+    assert time.monotonic() - inicio < 3
+
+
+async def test_aviso_estragado_ou_do_futuro_nao_derruba_a_lista(amb, gente, db):
+    tc = _tc(gente.dono)
+    c = _cadastrar(tc)
+    amb.ctl.fechar()
+    await _ultimo_sinal(db, c["id"], datetime.now(UTC) - timedelta(minutes=1))
+    amb.redis.d[ipcel.chaves().tunel_pela_vpn] = [
+        "nao e json",
+        json.dumps({"quando": 10**13, "link": LINK}),
+        json.dumps({"link": LINK}),
+    ]
+    item = _por_id(tc)[c["id"]]
+    assert item["estado"] == "offline" and item["vpn_suspeita"] is None
+    # "quando" infinito ou NaN (OverflowError/ValueError) é pulado: o aviso bom fica.
+    bom = int(time.time()) - 30
+    _aviso_vpn(amb, bom)
+    amb.redis.d[ipcel.chaves().tunel_pela_vpn][:0] = [
+        '{"quando": Infinity, "link": "x"}',
+        '{"quando": -Infinity, "link": "x"}',
+        '{"quando": NaN, "link": "x"}',
+    ]
+    v = _por_id(tc)[c["id"]]["vpn_suspeita"]
+    assert v is not None and datetime.fromisoformat(v["quando"]).timestamp() == bom
+    assert vpn._fora_ate == 0.0, "a leitura não ficou pausada"
+
+
+async def test_cartao_do_link_estragado_nao_derruba_a_lista(amb, gente, db, monkeypatch):
+    """O cartão do link com "empresa" que não é texto derrubava a lista (500)."""
+    tc = _tc(gente.dono)
+    c = _cadastrar(tc)
+    amb.ctl.fechar()
+    await _ultimo_sinal(db, c["id"], datetime.now(UTC) - timedelta(minutes=1))
+    _aviso_vpn(amb, time.time() - 30)
+    amb.redis.d[ipcel.chaves().link(LINK)] = json.dumps({"empresa": 123, "nome": ["x"]})
+    v = _por_id(tc)[c["id"]]["vpn_suspeita"]
+    assert v is not None and v["loja"] == "123"
+    amb.redis.d[ipcel.chaves().link(LINK)] = json.dumps({"empresa": None, "nome": 7})
+    assert _por_id(tc)[c["id"]]["vpn_suspeita"]["loja"] == "7"
+
+    # Qualquer outro estrago no caminho do nome da loja: o aviso sai sem a loja.
+    async def estragado(*_a):
+        return {"empresa": 123, "nome": None}
+
+    monkeypatch.setattr(vpn, "nome_do_link", estragado)
+    assert await vpn.loja({"link": LINK, "empresa_id": ""}) is None
+    v = _por_id(tc)[c["id"]]["vpn_suspeita"]
+    assert v is not None and v["loja"] is None
+
+
+async def test_abrir_fora_do_ar_diz_a_causa_provavel(amb, gente, db, monkeypatch):
+    tc = _tc(gente.dono)
+    c = _cadastrar(tc)
+    _cartao_link(amb)
+    amb.ctl.fechar()
+    await _ultimo_sinal(db, c["id"], datetime.now(UTC) - timedelta(minutes=1))
+    # Sem aviso: a resposta de sempre.
+    r = _abrir(tc, c["id"])
+    assert r.status_code == 502
+    assert r.json()["detail"] == {"code": "celular_offline", "detalhe": None}
+
+    quando = int(time.time())
+    _aviso_vpn(amb, quando)
+    r = _abrir(tc, c["id"])
+    assert r.status_code == 502
+    d = r.json()["detail"]
+    assert d["code"] == "celular_offline" and d["detalhe"] == "vpn"
+    assert d["vpn"]["loja"] == "Atlas"
+    assert datetime.fromisoformat(d["vpn"]["quando"]).timestamp() == quando
+    assert "UsuarioSecreto1" not in r.text and "CodigoSecretoDoLink123" not in r.text
+    evs = await _eventos(db, historico.NAO_ABRIU)
+    assert len(evs) == 2
+    assert "provável causa" not in evs[0].itens_texto
+    assert (
+        "celular fora do ar (provável causa: a VPN do Hiddify levando o túnel do DaVinci "
+        "pela loja Atlas, aviso às "
+    ) in evs[1].itens_texto
+    assert "(vpn)" not in evs[1].itens_texto
+
+    # Celular que deu sinal DEPOIS do aviso (caiu por outro motivo): sem a causa.
+    await _ultimo_sinal(db, c["id"], datetime.now(UTC) + timedelta(seconds=5))
+    r = _abrir(tc, c["id"])
+    assert r.json()["detail"] == {"code": "celular_offline", "detalhe": None}
+    # Desligado mais de 2 h antes do aviso: também sem a causa.
+    await _ultimo_sinal(db, c["id"], datetime.fromtimestamp(quando - vpn.SINAL_ANTES_S - 60, UTC))
+    r = _abrir(tc, c["id"])
+    assert r.json()["detail"] == {"code": "celular_offline", "detalhe": None}
+
+    # Outro erro (o celular respondeu "erro") com aviso: a causa só vale para o fora do ar.
+    await _ultimo_sinal(db, c["id"], None)
+    srv = Servidor(_tratar_controle)
+    srv.respostas["start"] = "erro nao_ligou"
+    monkeypatch.setattr(controle, "endereco_ctl", lambda cid: ("127.0.0.1", srv.porta))
+    try:
+        r = _abrir(tc, c["id"])
+        assert r.json()["detail"] == {"code": "celular_erro", "detalhe": "nao_ligou"}
+    finally:
+        srv.fechar()
+
+
+# --------------------------------------------------------------- stop pendente
+
+
+def _vigias_pendentes(fundo: list) -> list:
+    return [c for c in fundo if c.cr_code.co_name == "vigiar_pendentes"]
+
+
+def _controle_fora(monkeypatch, amb, fora: bool) -> None:
+    """O túnel do controle cai (nada escuta na porta: celular_offline) ou volta."""
+    if fora:
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        porta = s.getsockname()[1]
+        s.close()
+    else:
+        porta = amb.ctl.porta
+    monkeypatch.setattr(controle, "endereco_ctl", lambda cid: ("127.0.0.1", porta))
+
+
+@pytest.fixture
+def pend(monkeypatch):
+    """Tarefas de fundo na lista (o teste roda) e o relógio da marca na mão."""
+    fundo: list = []
+    monkeypatch.setattr(rota, "_em_segundo_plano", fundo.append)
+    relogio = [1_000_000.0]
+    monkeypatch.setattr(pendentes, "_agora", lambda: relogio[0])
+    yield SimpleNamespace(fundo=fundo, relogio=relogio)
+    for coro in fundo:
+        coro.close()
+
+
+async def test_stop_que_falhou_vai_de_novo_quando_o_celular_volta(
+    amb, gente, db, monkeypatch, pend
+):
+    """O caso de 10/12: a tela cai porque o celular perdeu a internet, o "stop"
+    não chega e a captura ficaria ligada quando ele voltasse."""
+    tc = _tc(gente.dono)
+    c = _cadastrar(tc)
+    cid = c["id"]
+    d = _abrir(tc, cid).json()
+    with _ws(tc, cid, d["ticket"]) as ws:
+        assert ws.receive_bytes() == BANNER
+        _controle_fora(monkeypatch, amb, True)
+        amb.tela.derrubar_conexoes()
+        assert _receber_ate_fechar(ws).code == 4503
+        (ev,) = await _esperar_evento(db, historico.FECHOU)
+    assert amb.ctl.comandos == ["start"]
+    assert f"{historico.MOTIVOS['desligar_falhou']} (celular fora do ar)" in ev.itens_texto
+    assert ev.itens_texto.endswith(" · " + historico.MOTIVOS["stop_pendente"])
+    marcas = await pendentes.ler()
+    assert list(marcas) == [cid]
+    assert marcas[cid]["motivo"] == "stop_falhou" and marcas[cid]["erro"] == "celular_offline"
+    assert marcas[cid]["nome"] == rota._nome(gente.dono)
+    (vigia,) = _vigias_pendentes(pend.fundo)
+    # Marca nova: espera a próxima volta.
+    assert await pendentes.rodada() == {cid: "nova"}
+    # ~20 s depois, o celular ainda fora: tenta, não chega, a marca fica.
+    pend.relogio[0] += pendentes.IDADE_MIN_S
+    assert await pendentes.rodada() == {cid: "fora"}
+    assert amb.ctl.comandos == ["start"] and cid in await pendentes.ler()
+    # O túnel volta com a tela ainda ligada: a vigia de verdade pergunta o
+    # status, manda o stop, tira a marca e desliga sozinha.
+    _controle_fora(monkeypatch, amb, False)
+    amb.ctl.respostas["status"] = "ok ligado"
+    monkeypatch.setattr(pendentes, "VIGIA_S", 0.01)
+    pend.fundo.remove(vigia)
+    await asyncio.wait_for(vigia, 5)
+    assert amb.ctl.comandos == ["start", "status", "stop"]
+    assert await pendentes.ler() == {} and pendentes._vigia_ligada is False
+    (ev,) = await _eventos(db, historico.PAROU_PENDENTE)
+    # Sem pessoa, como os robôs: fora do filtro de pessoas do Histórico.
+    assert ev.ator_id is None and ev.ator_nome == "Sistema" and ev.via == "sistema"
+    assert ev.itens_texto.startswith("Atlas 1 (Maria) · o desligar de ")
+    assert " falhou (celular fora do ar) · " in ev.itens_texto
+    assert f" · sessão de {rota._nome(gente.dono)} · parada " in ev.itens_texto
+    # Marca nova depois disso liga outra vigia.
+    assert _vigias_pendentes(pend.fundo) == []
+    _controle_fora(monkeypatch, amb, True)
+    r = tc.post(f"/api/celulares/{cid}/encerrar").json()
+    assert r["parou"] is False and r["erro"] == "celular_offline"
+    assert len(_vigias_pendentes(pend.fundo)) == 1
+
+
+async def test_stop_pendente_some_sem_stop_quando_alguem_abre(amb, gente, db, monkeypatch, pend):
+    dono, confianca = _tc(gente.dono), _tc(gente.confianca)
+    c = _cadastrar(dono)
+    cid = c["id"]
+    _abrir(dono, cid)
+    # O Encerrar não chega ao celular: marca (com a pessoa da sessão) e avisa no Histórico.
+    _controle_fora(monkeypatch, amb, True)
+    r = dono.post(f"/api/celulares/{cid}/encerrar").json()
+    assert r["parou"] is False and r["erro"] == "celular_offline"
+    (ev,) = await _eventos(db, historico.ENCERROU)
+    assert ev.itens_texto.endswith(" · " + historico.MOTIVOS["stop_pendente"])
+    assert (await pendentes.ler())[cid]["nome"] == rota._nome(gente.dono)
+    # O celular volta e outra pessoa abre antes da volta da vigia: a captura é
+    # dela (o fim da sessão dela manda o stop). A marca sai sem stop nenhum.
+    _controle_fora(monkeypatch, amb, False)
+    d = _abrir(confianca, cid).json()
+    pend.relogio[0] += pendentes.IDADE_MIN_S
+    assert await pendentes.rodada() == {cid: "dono"}
+    assert amb.ctl.comandos == ["start", "start"]
+    assert await pendentes.ler() == {}
+    assert (await sessao.ler_trava(cid))["sid"] == d["sessao_id"]
+    assert await _eventos(db, historico.PAROU_PENDENTE) == []
+    # A sessão viva aqui também é dona (a trava pode ter piscado no Redis).
+    confianca.post(f"/api/celulares/{cid}/encerrar")
+    assert await pendentes.stop_falhou(cid, "celular_sem_resposta", nome="x")
+    sessao.registrar(
+        sessao.SessaoViva(celular_id=cid, sid="s", user_id="u", nome="x", inicio=datetime.now(UTC))
+    )
+    pend.relogio[0] += pendentes.IDADE_MIN_S
+    antes = list(amb.ctl.comandos)
+    assert await pendentes.rodada() == {cid: "dono"}
+    assert amb.ctl.comandos == antes and await pendentes.ler() == {}
+
+
+async def test_todo_caminho_do_stop_que_falha_marca(amb, gente, db, monkeypatch, pend):
+    """A reserva que não conectou, a desativação com a trava só reservada e o
+    stop insistente depois de um start calado também marcam (uma vigia só)."""
+    tc = _tc(gente.dono)
+    c = _cadastrar(tc)
+    cid = c["id"]
+    nome = rota._nome(gente.dono)
+
+    async def marca_e_limpa() -> dict | None:
+        m = (await pendentes.ler()).get(cid)
+        amb.redis.d.pop(pendentes.K_PENDENTES, None)
+        return m
+
+    # A tela nunca conectou (_conferir_reserva).
+    monkeypatch.setattr(rota, "NAO_CONECTOU_S", 0)
+    assert _abrir(tc, cid).status_code == 200
+    conferir = pend.fundo.pop()
+    _controle_fora(monkeypatch, amb, True)
+    await conferir
+    (ev,) = await _eventos(db, historico.FECHOU)
+    assert "não conectou" in ev.itens_texto
+    assert ev.itens_texto.endswith(" · " + historico.MOTIVOS["stop_pendente"])
+    m = await marca_e_limpa()
+    assert m["erro"] == "celular_offline" and m["nome"] == nome
+    # Desativado com a trava só reservada (_encerrar_sessao).
+    _controle_fora(monkeypatch, amb, False)
+    assert _abrir(tc, cid).status_code == 200
+    pend.fundo.pop().close()
+    _controle_fora(monkeypatch, amb, True)
+    assert tc.patch(f"/api/celulares/{cid}", json={"ativo": False}).status_code == 200
+    m = await marca_e_limpa()
+    assert m["erro"] == "celular_offline" and m["nome"] == nome
+    tc.patch(f"/api/celulares/{cid}", json={"ativo": True, "password": SENHA})
+    # Start calado e o stop insistente sem o celular (_parar_com_insistencia).
+    _controle_fora(monkeypatch, amb, False)
+    amb.ctl.respostas["start"] = None
+    assert _abrir(tc, cid).status_code == 504
+    insiste = pend.fundo.pop()
+    _controle_fora(monkeypatch, amb, True)
+    await insiste
+    m = await marca_e_limpa()
+    assert m["erro"] == "celular_offline" and m["nome"] == nome
+    assert len(_vigias_pendentes(pend.fundo)) == 1
+
+
+async def test_rede_de_seguranca_da_lista(amb, gente, db, pend):
+    """A sonda vê a tela LIGADA sem trava nenhuma (ex.: a api reiniciou no meio
+    da sessão e ninguém mandou o stop): marca e a vigia para."""
+    tc = _tc(gente.dono)
+    c = _cadastrar(tc)
+    cid = c["id"]
+    amb.ctl.respostas["status"] = "ok ligado"
+    item = tc.get("/api/celulares").json()[0]
+    assert item["estado"] == "pronto" and item["tela_ligada"] is True
+    marca = (await pendentes.ler())[cid]
+    assert marca["motivo"] == "captura_sem_sessao" and marca["nome"] is None
+    assert len(_vigias_pendentes(pend.fundo)) == 1
+    # A lista recarrega: a marca não renova (senão nunca ficaria velha).
+    pend.relogio[0] += 5
+    controle._cache.clear()
+    tc.get("/api/celulares")
+    assert (await pendentes.ler())[cid] == marca
+    assert await pendentes.rodada() == {cid: "nova"}
+    # ~20 s depois: o status confirma a tela ligada, a vigia para e grava.
+    pend.relogio[0] += pendentes.IDADE_MIN_S
+    antes = len(amb.ctl.comandos)
+    assert await pendentes.rodada() == {cid: "parou"}
+    assert amb.ctl.comandos[antes:] == ["status", "stop"]
+    assert await pendentes.ler() == {}
+    (ev,) = await _eventos(db, historico.PAROU_PENDENTE)
+    assert ev.ator_nome == "Sistema" and ev.ator_id is None
+    assert ev.itens_texto.startswith(
+        f"Atlas 1 (Maria) · {historico.MOTIVOS['captura_sem_sessao']} · parada "
+    )
+    # A sonda viu a tela no meio de um Encerrar (o stop ainda rodando lá): na
+    # volta da vigia ela já está desligada. Sai sem stop e sem Histórico.
+    controle._cache.clear()
+    tc.get("/api/celulares")
+    assert cid in await pendentes.ler()
+    amb.ctl.respostas["status"] = "ok desligado"
+    pend.relogio[0] += pendentes.IDADE_MIN_S
+    antes = len(amb.ctl.comandos)
+    assert await pendentes.rodada() == {cid: "ja_parada"}
+    assert amb.ctl.comandos[antes:] == ["status"]
+    assert await pendentes.ler() == {}
+    assert len(await _eventos(db, historico.PAROU_PENDENTE)) == 1
+    # Com a tela aberta (trava), a lista nem sonda: nada marca.
+    amb.ctl.respostas["status"] = "ok ligado"
+    assert _abrir(tc, cid).status_code == 200
+    controle._cache.clear()
+    assert tc.get("/api/celulares").json()[0]["estado"] == "em_uso"
+    assert await pendentes.ler() == {}
+
+
+async def test_marca_vencida_some(amb, pend):
+    """Passadas 2 h a vigia do Termux já parou a tela: a marca sai sem stop."""
+    assert await pendentes.stop_falhou(5, "celular_offline", nome="Fulano")
+    pend.relogio[0] += pendentes.VALIDADE_S + 1
+    assert await pendentes.stop_falhou(6, "celular_sem_resposta", nome=None)
+    await amb.redis.hset(pendentes.K_PENDENTES, "7", "lixo")  # ilegível: sai como vencida
+    await amb.redis.hset(pendentes.K_PENDENTES, "x", "{}")  # campo que não é id: ignorado
+    assert await pendentes.rodada() == {5: "vencida", 6: "nova", 7: "vencida"}
+    assert list(await pendentes.ler()) == [6]
+    assert amb.ctl.comandos == []
+    # Código que não é de falha do controle não marca.
+    assert await pendentes.stop_falhou(8, None, nome=None) is False
+    assert await pendentes.stop_falhou(8, "outra_coisa", nome=None) is False
+    # E o próprio Redis esquece o hash 2 h depois da última marca.
+    amb.redis.agora += pendentes.VALIDADE_S + 1
+    assert await pendentes.ler() == {}
+
+
+async def test_stop_pendente_pergunta_o_status_antes(amb, gente, db, pend):
+    """Todo motivo pergunta o "status" antes do "stop". Já desligada (ex.: a
+    vigia do Termux parou a tela enquanto o celular estava fora): a marca sai
+    sem "stop" e sem linha no Histórico (só o log)."""
+    tc = _tc(gente.dono)
+    c = _cadastrar(tc)
+    cid = c["id"]
+    assert amb.ctl.respostas["status"] == "ok desligado"
+    for erro in ("celular_offline", "celular_sem_resposta", "celular_erro"):
+        assert await pendentes.stop_falhou(cid, erro, nome="Fulano")
+        pend.relogio[0] += pendentes.IDADE_MIN_S
+        antes = len(amb.ctl.comandos)
+        assert await pendentes.rodada() == {cid: "ja_parada"}
+        assert amb.ctl.comandos[antes:] == ["status"]
+        assert await pendentes.ler() == {}
+    assert await _eventos(db, historico.PAROU_PENDENTE) == []
+
+
+async def test_stop_que_o_celular_nao_confirma_espaca_as_tentativas(
+    amb, gente, db, monkeypatch, pend
+):
+    """O celular recebe o "stop" e não confirma ("erro nao_desligou"): em vez
+    de um "stop" a cada 20 s por 2 h, o intervalo dobra a cada falha (20, 40,
+    80 s… até 10 min). A lista (rede de segurança) não zera a contagem. Fora
+    do ar continua a cada volta."""
+    tc = _tc(gente.dono)
+    c = _cadastrar(tc)
+    cid = c["id"]
+    amb.ctl.respostas["status"] = "ok ligado"
+    amb.ctl.respostas["stop"] = "erro nao_desligou"
+    assert await pendentes.stop_falhou(cid, "celular_erro", nome="Fulano")
+    inicio = pend.relogio[0]
+    pend.relogio[0] += pendentes.IDADE_MIN_S
+    stops: list[float] = []
+    while pend.relogio[0] - inicio <= pendentes.VALIDADE_S:
+        antes = amb.ctl.comandos.count("stop")
+        feito = await pendentes.rodada()
+        if amb.ctl.comandos.count("stop") > antes:
+            assert feito == {cid: "adiada"}
+            stops.append(pend.relogio[0])
+        else:
+            assert feito == {cid: "espera"}
+        if len(stops) == 3 and stops[-1] == pend.relogio[0]:
+            # A lista recarrega com a tela ligada: a marca (e as tentativas) não muda.
+            marca = (await pendentes.ler())[cid]
+            assert marca["tentativas"] == 3 and marca["proxima"] == pend.relogio[0] + 80
+            controle._cache.clear()
+            tc.get("/api/celulares")
+            assert (await pendentes.ler())[cid] == marca
+        pend.relogio[0] += pendentes.VIGIA_S
+    intervalos = [b - a for a, b in zip(stops, stops[1:], strict=False)]
+    assert intervalos[:6] == [20, 40, 80, 160, 320, 600]
+    assert set(intervalos[6:]) == {600}
+    assert len(stops) <= 20, len(stops)  # antes: um a cada volta (360)
+    assert await _eventos(db, historico.PAROU_PENDENTE) == []
+
+    # Fora do ar no "stop": tenta de novo a cada volta, sem espaçar.
+    amb.redis.d.pop(pendentes.K_PENDENTES, None)
+    assert await pendentes.stop_falhou(cid, "celular_offline", nome="Fulano")
+    pend.relogio[0] += pendentes.IDADE_MIN_S
+    original = controle.comando
+
+    async def stop_fora(celular_id, cmd, **kw):
+        if cmd == "stop":
+            raise controle.ControleError("celular_offline")
+        return await original(celular_id, cmd, **kw)
+
+    monkeypatch.setattr(controle, "comando", stop_fora)
+    for _ in range(3):
+        assert await pendentes.rodada() == {cid: "fora"}
+        pend.relogio[0] += pendentes.VIGIA_S
+    assert "proxima" not in (await pendentes.ler())[cid]
+    # O celular volta e para: sai e grava.
+    monkeypatch.setattr(controle, "comando", original)
+    amb.ctl.respostas["stop"] = "ok desligado"
+    assert await pendentes.rodada() == {cid: "parou"}
+    assert await pendentes.ler() == {}
+
+
+async def test_boot_liga_a_vigia_sem_ler_o_redis_e_agenda_a_varredura(amb, monkeypatch, pend):
+    """A api reiniciou com stop pendente no Redis: o lifespan liga a vigia sem
+    ler o Redis antes (fora não segura a subida); a vigia tenta de novo a cada
+    volta e, sem marca, desliga sozinha. E agenda a varredura única."""
+    import app.main as principal
+
+    async def nada(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(principal, "promote_owner_if_needed", nada)
+    monkeypatch.setattr(principal, "close_arq_pool", nada)
+    monkeypatch.setattr(principal, "engine", SimpleNamespace(dispose=nada))
+    monkeypatch.setattr(principal, "redis", SimpleNamespace(aclose=nada))
+    # Marca de antes de reiniciar; o Redis fora nas 3 primeiras leituras.
+    assert await pendentes.stop_falhou(3, "celular_offline", nome="Fulano")
+    pend.relogio[0] += pendentes.IDADE_MIN_S
+    falhas = [3]
+
+    async def pisca():
+        if falhas[0]:
+            falhas[0] -= 1
+            raise ConnectionError("fora")
+        return amb.redis
+
+    monkeypatch.setattr(sessao, "_redis", pisca)
+    async with principal.lifespan(principal.app):
+        pass
+    assert falhas == [3], "a subida não lê o Redis"
+    (vigia,) = _vigias_pendentes(pend.fundo)
+    (varredura,) = [x for x in pend.fundo if x.cr_code.co_name == "_depois"]
+    assert varredura.cr_frame.f_locals["segundos"] == sessao.RESERVA_S + 5
+    # Subir de novo não liga outra vigia.
+    async with principal.lifespan(principal.app):
+        pass
+    assert len(_vigias_pendentes(pend.fundo)) == 1
+    monkeypatch.setattr(pendentes, "VIGIA_S", 0.01)
+    pend.fundo.remove(vigia)
+    await asyncio.wait_for(vigia, 5)
+    assert falhas == [0]
+    # A tela já estava desligada: a marca sai sem stop e a vigia desliga sozinha.
+    assert amb.ctl.comandos == ["status"]
+    assert await pendentes.ler() == {} and pendentes._vigia_ligada is False
+
+
+async def test_varredura_do_boot_marca_a_tela_ligada_sem_sessao(amb, gente, db, pend):
+    """A api reiniciou com a reserva de um Abrir (a tela ainda não tinha
+    conectado): a conferência da reserva morreu com o processo. Vencida a
+    trava, a varredura única marca a tela ligada sem ninguém abrir a lista.
+    Celular com trava, desativado ou sem chave: nem é sondado."""
+    tc = _tc(gente.dono)
+    a = _cadastrar(tc, "A", 7)
+    b = _cadastrar(tc, "B", 8)
+    inativo = _cadastrar(tc, "C", 9)
+    _cadastrar(tc, "D", None)  # sem chave
+    assert tc.patch(f"/api/celulares/{inativo['id']}", json={"ativo": False}).status_code == 200
+    assert _abrir(tc, a["id"]).status_code == 200
+    # A api reinicia: a conferência da reserva (tarefa deste processo) some.
+    for coro in pend.fundo:
+        coro.close()
+    pend.fundo.clear()
+    amb.redis.agora += sessao.RESERVA_S + 1
+    assert await sessao.ler_trava(a["id"]) is None
+    # Alguém abre o B depois de subir: tem trava.
+    assert _abrir(tc, b["id"]).status_code == 200
+    pend.fundo.pop().close()
+    amb.ctl.respostas["status"] = "ok ligado"
+    controle._cache.clear()
+    antes = len(amb.ctl.comandos)
+    assert await rota.varrer_no_boot() == [a["id"]]
+    assert amb.ctl.comandos[antes:] == ["status"], "só o A é sondado"
+    marcas = await pendentes.ler()
+    assert list(marcas) == [a["id"]] and marcas[a["id"]]["motivo"] == "captura_sem_sessao"
+    assert len(_vigias_pendentes(pend.fundo)) == 1
+    # Tela desligada: nada marca.
+    amb.redis.d.pop(pendentes.K_PENDENTES)
+    amb.ctl.respostas["status"] = "ok desligado"
+    controle._cache.clear()
+    assert await rota.varrer_no_boot() == []
+    assert await pendentes.ler() == {}
 
 
 # --------------------------------------------------------------- vigia do túnel

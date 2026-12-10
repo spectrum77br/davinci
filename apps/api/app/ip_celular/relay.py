@@ -37,6 +37,12 @@ Regras:
   30 s = derruba tudo. Falha só ao gravar os números não derruba ninguém.
 - Log sem segredo: nem a senha real, nem o usuário/senha temporários, nem o
   endereço do proxy da empresa. Identifica pelo link_id.
+- Túnel do celular pela VPN (10/12/2026): pedido para o NOSSO servidor
+  (`IPCEL_BLOQUEAR`: Alemanha e ponte de SP) na porta do túnel
+  (`IPCEL_PORTAS_TUNEL`, padrão 2222) é o Termux saindo pelo Hiddify. Além de
+  recusar, anota no Redis (lista `tunel_pela_vpn`, 1 por link e IP por minuto)
+  para a tela Celulares explicar o "sem sinal". Gravar é em segundo plano:
+  Redis falhando aqui não atrasa nem muda a recusa.
 
 Roda com `python -m app.ip_celular.relay` (serviço `ipcel_relay` no docker
 compose, mesma imagem da api, SEM o .env: só IPCEL_REDIS_URL e
@@ -64,7 +70,10 @@ from redis.asyncio import BlockingConnectionPool, Redis
 
 from app.ip_celular.comum import (
     PORTA_PADRAO,
+    PORTAS_TUNEL_PADRAO,
     PREFIXO_PADRAO,
+    TUNEL_MAX_EVENTOS,
+    TUNEL_VALIDADE_S,
     Chaves,
     Cofre,
     chave_do_ip,
@@ -73,6 +82,7 @@ from app.ip_celular.comum import (
     motivo_ip_bloqueado,
     motivo_upstream_bloqueado,
     normalizar_nome,
+    portas_tunel,
     rede_do_ip,
     redes_extras,
     usuario_valido,
@@ -82,6 +92,12 @@ log = logging.getLogger("ipcel.relay")
 
 BUFFER = 64 * 1024
 FECHAR_S = 5.0
+# Recusas que querem dizer "isto é o nosso servidor" (IP escrito ou nome que
+# resolve para ele). Na porta do túnel, é o Termux pela VPN. Nome que resolve
+# para rede interna (nome_aponta_para_dentro) NÃO conta: não é o nosso túnel.
+MOTIVOS_TUNEL = frozenset({"ip_do_servidor", "nome_aponta_para_o_servidor"})
+# Memória do limite de 1 aviso por (link, IP) por minuto: teto de entradas.
+TUNEL_MEMORIA_MAX = 1000
 
 # Códigos de resposta do SOCKS5 (RFC 1928).
 REP_OK = 0x00
@@ -190,6 +206,9 @@ class Relay:
         dns_s: float = 3.0,
         permitir_upstream_local: bool = False,
         pipeline_upstream: bool = False,
+        portas_tunel: frozenset[int] | set[int] | tuple[int, ...] = PORTAS_TUNEL_PADRAO,
+        tunel_intervalo_s: float = 60.0,
+        tunel_gravar_s: float = 3.0,
     ) -> None:
         self.redis = redis
         self.cofre = cofre
@@ -212,6 +231,11 @@ class Relay:
         # docker compose.
         self.permitir_upstream_local = permitir_upstream_local
         self.pipeline_upstream = pipeline_upstream
+        self.portas_tunel = frozenset(portas_tunel)
+        self.tunel_intervalo_s = tunel_intervalo_s
+        self.tunel_gravar_s = tunel_gravar_s
+        # (link, IP do celular) → quando anotou o último aviso (monotonic).
+        self._tunel_visto: dict[tuple[str, str], float] = {}
         self._clientes: set[asyncio.Task] = set()
         self._autenticadas: set[asyncio.Task] = set()
         # Quem ainda não autenticou, na ordem de chegada: tarefa → (ip, faixa).
@@ -243,8 +267,17 @@ class Relay:
         for c in clientes:
             c.cancel()
         await asyncio.gather(*self._fundo, *clientes, return_exceptions=True)
+        # Gravações soltas (teto, aviso do túnel): já têm prazo curto; o que
+        # ainda estiver preso sai aqui, sem deixar tarefa pendurada.
+        soltas = list(self._soltas)
+        if soltas:
+            await asyncio.wait(soltas, timeout=1.0)
+            for t in soltas:
+                t.cancel()
+            await asyncio.gather(*soltas, return_exceptions=True)
         with contextlib.suppress(Exception):
-            await self._descarregar_metricas()
+            # Prazo: Redis preso não segura o desligamento.
+            await asyncio.wait_for(self._descarregar_metricas(), 3.0)
 
     # ------------------------------------------------------------ conexão
 
@@ -434,6 +467,7 @@ class Relay:
                     str(host)[:120],
                     porta,
                 )
+                self._anotar_tunel(cred, ip_cliente, host, porta, motivo)
                 raise Recusa(
                     "destino_bloqueado", REP_HOST if motivo == "dns_sem_resposta" else REP_PROIBIDO
                 )
@@ -689,7 +723,10 @@ class Relay:
                 ip = ipaddress.ip_address(texto.split("%", 1)[0])
             except ValueError:
                 continue
-            if motivo_ip_bloqueado(ip, self.extras) is not None:
+            bloqueio = motivo_ip_bloqueado(ip, self.extras)
+            if bloqueio == "ip_do_servidor":
+                return "nome_aponta_para_o_servidor"  # IPCEL_BLOQUEAR (DE, SP)
+            if bloqueio is not None:
                 return "nome_aponta_para_dentro"
             if up_host and _mesmo_ip(ip, up_host):
                 return "nome_aponta_para_o_proxy"
@@ -819,6 +856,70 @@ class Relay:
             for t in bombas | guardas:
                 t.cancel()
             await asyncio.gather(*bombas, *guardas, return_exceptions=True)
+
+    # ------------------------------------------------------------ túnel pela VPN
+
+    def _anotar_tunel(
+        self, cred: Credencial, ip_cliente: str, host, porta: int, motivo: str
+    ) -> None:
+        """O celular pediu o NOSSO servidor na porta do túnel: o Termux está
+        saindo pela VPN do Hiddify (sem "Roteamento por aplicativo"). A recusa
+        não muda; aqui só fica o aviso para a tela Celulares.
+
+        Sem await: o limite (1 por link e IP por minuto) é em memória e a
+        gravação vai para o segundo plano. Nada daqui levanta — a recusa tem
+        de sair igual, com ou sem Redis."""
+        try:
+            if porta not in self.portas_tunel or motivo not in MOTIVOS_TUNEL:
+                return
+            agora = time.monotonic()
+            par = (cred.link_id, ip_cliente)
+            ultimo = self._tunel_visto.get(par)
+            if ultimo is not None and agora - ultimo < self.tunel_intervalo_s:
+                return
+            if len(self._tunel_visto) >= TUNEL_MEMORIA_MAX:
+                limite = agora - self.tunel_intervalo_s
+                self._tunel_visto = {p: t for p, t in self._tunel_visto.items() if t > limite}
+                if len(self._tunel_visto) >= TUNEL_MEMORIA_MAX:
+                    # Ainda cheio (não acontece com 10 links): esquecer custa no
+                    # máximo um aviso repetido.
+                    self._tunel_visto.clear()
+            self._tunel_visto[par] = agora
+            evento = {
+                "quando": int(time.time()),
+                "link": cred.link_id,
+                "ip": ip_cliente,
+                "destino": str(host)[:120],
+                "porta": porta,
+                "motivo": motivo,
+                "empresa_id": cred.empresa,
+            }
+            log.warning(
+                "ipcel tunel_pela_vpn link=%s origem=%s destino=%r porta=%d",
+                cred.link_id,
+                ip_cliente,
+                evento["destino"],
+                porta,
+            )
+            t = asyncio.get_running_loop().create_task(self._gravar_tunel(evento))
+            self._soltas.add(t)
+            t.add_done_callback(self._soltas.discard)
+        except Exception as e:  # noqa: BLE001 - o aviso nunca atrapalha a recusa
+            log.warning("ipcel tunel_nao_anotado tipo=%s", type(e).__name__)
+
+    async def _gravar_tunel(self, evento: dict) -> None:
+        """LPUSH + LTRIM + EXPIRE, com prazo curto. Falhou: só o log."""
+        try:
+            chave = self.k.tunel_pela_vpn
+            pipe = self.redis.pipeline(transaction=False)
+            pipe.lpush(chave, json.dumps(evento, separators=(",", ":")))
+            pipe.ltrim(chave, 0, TUNEL_MAX_EVENTOS - 1)
+            pipe.expire(chave, TUNEL_VALIDADE_S)
+            await asyncio.wait_for(pipe.execute(), self.tunel_gravar_s)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - Redis fora, cheio ou lento
+            log.warning("ipcel tunel_nao_gravado link=%s tipo=%s", evento["link"], type(e).__name__)
 
     # ------------------------------------------------------------ cortes
 
@@ -1003,16 +1104,20 @@ async def rodar(args: argparse.Namespace) -> None:
             bloquear=[os.environ.get("IPCEL_BLOQUEAR", "")],
             permitir_upstream_local=args.so_teste_upstream_local,
             pipeline_upstream=os.environ.get("IPCEL_PIPELINE_UPSTREAM", "") == "1",
+            portas_tunel=portas_tunel(os.environ.get("IPCEL_PORTAS_TUNEL")),
         )
         servidor = await relay.iniciar(args.host, args.porta)
         log.info("ipcel escutando porta=%d", args.porta)
         try:
-            async with servidor:
-                await parar.wait()
+            await parar.wait()
         finally:
+            # Nesta ordem: o wait_closed espera as conexões abertas acabarem, e
+            # quem as fecha é o relay.fechar(). Antes (async with + wait_closed
+            # primeiro) um celular conectado prendia o SIGTERM até o SIGKILL
+            # (~10 s a cada recriação do relay).
             servidor.close()
-            await servidor.wait_closed()
             await relay.fechar()
+            await servidor.wait_closed()
             await redis.aclose()
             await pool.aclose()
     finally:

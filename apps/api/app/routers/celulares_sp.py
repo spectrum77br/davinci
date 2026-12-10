@@ -18,6 +18,18 @@ o corpo. Método errado, barra no fim ou outro caminho debaixo do prefixo
 também (sem o 405/307 de sempre, que diriam que a rota existe). Fora do
 openapi. Nunca vai ao log o segredo nem o ticket.
 
+A SP desiste do "entrar" em 4 s e o navegador cai para a tela daqui com o
+MESMO ticket. Se a desistência chegou aqui antes de registrar a sessão, ela
+não é registrada e o ticket volta (até 20 s, nunca além dos 60 s dele). Se
+chegou depois (a sessão já registrada, a resposta não achou ninguém), o
+marcador gravado logo depois de gastar o ticket deixa a tela daqui assumir a
+sessão, que nunca pulsou (routers/celulares.py `_retomar_da_sp`); se o
+navegador nem vier, a vigia a fecha como "não conectou" (app/celulares/sp.py).
+
+A api reiniciada não conhece as sessões de antes: o pulso responde "sumiu" e,
+como o /fim, solta a trava da sessão e marca a captura para a vigia do stop
+pendente (`_sessao_desconhecida`).
+
 O "entrar" de um celular com que a SP não está em dia (sem relato recente,
 chave diferente, aviso da vigia: ver app/celulares/sp.py) responde 503 ANTES
 de gastar o ticket: a SP devolve 502 ao navegador, que cai na tela daqui com
@@ -44,7 +56,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.db as _db
-from app.celulares import acesso, alertas, chaves, controle, ponte, sessao, sp
+from app.celulares import acesso, alertas, chaves, controle, pendentes, ponte, sessao, sp
 from app.db import get_session
 from app.models import User
 from app.models.celular import Celular
@@ -192,6 +204,12 @@ async def entrar(request: Request) -> dict[str, Any]:
         raise HTTPException(503, detail={"code": "sp_fora_de_dia"}, headers=rota.SEM_CACHE)
     try:
         dados = await sessao.usar_ticket(body.ticket)
+        if dados:
+            # Já: a tela daqui pode chegar com este ticket enquanto este
+            # "entrar" ainda corre (a SP desistiu no meio). Sem o marcador, a
+            # sessão que ele registrar ficaria órfã.
+            with contextlib.suppress(Exception):
+                await sessao.marcar_retomada(body.ticket, dados)
         trava = await sessao.ler_trava(cid)
     except Exception:  # noqa: BLE001
         logger.warning("celulares_redis_indisponivel")
@@ -214,6 +232,16 @@ async def entrar(request: Request) -> dict[str, Any]:
             user=user, celular=c, celular_id=cid, code=code, status=status, ip=ip
         )
         return _recusa(ws_code, texto)
+    # A SP desiste do "entrar" em 4 s (entrar_s da ponte_sp) e o navegador cai
+    # para a tela daqui com o MESMO ticket. Se a SP já foi embora (esta
+    # resposta não chegaria a ninguém), não registra a sessão (ficaria órfã
+    # segurando a trava até a vigia) e devolve o ticket para essa queda. Se
+    # ela for embora depois daqui, quem resolve é o marcador (ver o começo).
+    if await request.is_disconnected():
+        with contextlib.suppress(Exception):
+            await sessao.devolver_ticket(body.ticket, dados)
+        logger.warning("celulares_sp_entrar_desistiu", celular_id=cid)
+        return _recusa(4500, "Erro na ponte")
     with contextlib.suppress(Exception):
         await sessao.renovar(cid, trava["sid"])
 
@@ -236,9 +264,37 @@ async def entrar(request: Request) -> dict[str, Any]:
     return {"ok": True, "sid": viva.sid, "max_s": int(max_s), "ocioso_s": int(ocioso_s)}
 
 
+async def _sessao_desconhecida(sid: str, celular_id: int) -> None:
+    """Pulso ou /fim de uma sessão que esta api não conhece: ela reiniciou com
+    a sessão aberta pela SP (sp.SESSOES e VIVAS são do processo) e ninguém
+    mandaria o "stop". Se a trava ainda é dessa sessão, solta e marca a
+    captura para a vigia do stop pendente (app/celulares/pendentes.py:
+    pergunta o "status" e manda o "stop"). Soltar ANTES de marcar: com a
+    trava velha de pé, a vigia a veria como dona e tiraria a marca sem "stop".
+    Só quem soltou marca: o pulso seguinte e o /fim já não acham a trava.
+    A sessão que a tela daqui assumiu (sp.retomar) tem o mesmo sid e a trava
+    é dela: não mexe. Trava vencida (a subida demorou) fica para a varredura
+    do boot (routers/celulares.py `varrer_no_boot`)."""
+    viva = sessao.VIVAS.get(celular_id)
+    if sid in sp.SESSOES or sp.foi_retomada(sid) or (viva is not None and viva.sid == sid):
+        return
+    try:
+        if not await sessao.soltar(celular_id, sid):
+            return
+    except Exception:  # noqa: BLE001 - Redis fora: a trava vence e a varredura pega
+        logger.warning("celulares_redis_indisponivel")
+        return
+    logger.warning("celulares_sp_sessao_desconhecida", celular_id=celular_id)
+    if await pendentes.captura_sem_sessao(celular_id):
+        pendentes.ligar_vigia(rota._em_segundo_plano)
+
+
 @router_sp.post("/pulso")
 async def pulso(request: Request) -> dict[str, str | None]:
     body = await _corpo(request, PulsoIn)
+    if body.sid not in sp.SESSOES:
+        await _sessao_desconhecida(body.sid, body.celular_id)
+        return {"parar": "sumiu"}
     return {"parar": await sp.pulso(body.sid, body.celular_id)}
 
 
@@ -246,7 +302,9 @@ async def pulso(request: Request) -> dict[str, str | None]:
 async def fim(request: Request) -> dict[str, bool]:
     body = await _corpo(request, FimIn)
     s = sp.SESSOES.get(body.sid)
-    if s is not None and s.viva.celular_id == body.celular_id:
+    if s is None:
+        await _sessao_desconhecida(body.sid, body.celular_id)
+    elif s.viva.celular_id == body.celular_id:
         motivo = body.motivo if body.motivo in sp.MOTIVOS_FIM else "erro"
         await sp.encerrar(body.sid, motivo)
     return {"ok": True}

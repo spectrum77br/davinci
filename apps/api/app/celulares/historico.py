@@ -13,11 +13,16 @@ Frases (coluna "ação"):
 - "encerrou a tela do celular" (botão Encerrar)
 - "a tela do celular fechou" (tempo máximo, sem uso, aba fechada, celular caiu…;
   com "via São Paulo" quando a tela passou pela ponte de São Paulo)
+- "parou a tela do celular que ficou ligada" (o "stop" que não chegou, mandado
+  de novo quando o celular voltou: app/celulares/pendentes.py). Este não é de
+  pessoa: sai como "Sistema" (`ator_id` vazio, via "sistema"), como os robôs
+  (app/historico/sistema.py), fora do filtro de pessoas da tela.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
+from types import SimpleNamespace
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -25,6 +30,7 @@ import structlog
 
 import app.db as _db
 from app.historico.mascara import limpar_texto
+from app.historico.sistema import NOME_SISTEMA
 
 logger = structlog.get_logger()
 
@@ -36,6 +42,9 @@ ABRIU = "abriu a tela do celular"
 NAO_ABRIU = "não abriu a tela do celular"
 ENCERROU = "encerrou a tela do celular"
 FECHOU = "a tela do celular fechou"
+PAROU_PENDENTE = "parou a tela do celular que ficou ligada"
+# O próprio DaVinci, sem pessoa (o `user` de registrar, com via="sistema").
+SISTEMA = SimpleNamespace(id=None, name=NOME_SISTEMA, email=None)
 # Item a mais no FECHOU quando os bytes passaram pela ponte de São Paulo.
 VIA_SP = "via São Paulo"
 
@@ -72,6 +81,8 @@ MOTIVOS = {
     "desligar_falhou": "o celular não confirmou que parou a tela",
     "ponte_sp_parou": "a ponte de São Paulo parou de responder",
     "captura_de_outra_sessao": "a tela não foi parada: o celular já estava aberto em outra sessão",
+    "stop_pendente": "o DaVinci manda parar de novo quando o celular voltar",
+    "captura_sem_sessao": "a tela estava ligada sem sessão aberta",
 }
 
 
@@ -105,8 +116,10 @@ async def registrar(
     caminho: str,
     metodo: str = "POST",
     ip: str | None = None,
+    via: str = "tela",
 ) -> None:
-    """Grava um evento. Nunca derruba quem chamou (o erro só vai ao log)."""
+    """Grava um evento. Nunca derruba quem chamou (o erro só vai ao log).
+    `via`: "tela" (uma pessoa) ou "sistema" (o DaVinci sozinho, `user`=SISTEMA)."""
     texto = " · ".join([item_celular(celular), *[i for i in itens if i]])
     try:
         async with _db.SessionLocal() as s:
@@ -117,7 +130,7 @@ async def registrar(
                     req_id=uuid4(),
                     ator_id=getattr(user, "id", None),
                     ator_nome=getattr(user, "name", None) or getattr(user, "email", None),
-                    via="tela",
+                    via=via,
                     metodo=metodo,
                     rota=rota,
                     caminho=caminho,

@@ -21,7 +21,10 @@ da empresa. O que estes testes seguram:
 - nome que resolve para o proxy da empresa, DNS que não responde e nome com
   byte NUL: recusados sem traceback;
 - Redis fora = ninguém entra; falha só ao GRAVAR os números não derruba;
-- nenhum segredo no log.
+- nenhum segredo no log;
+- túnel do celular pela VPN (10/12): pedido para o nosso servidor ou para a
+  ponte de SP na porta 2222 é recusado E vira aviso no Redis (1 por link e IP
+  por minuto); Redis falhando nesse aviso não muda nem atrasa a recusa.
 """
 
 from __future__ import annotations
@@ -30,9 +33,11 @@ import asyncio
 import ipaddress
 import json
 import logging
+import re
 import socket
 import time
 import uuid
+from pathlib import Path
 
 import pytest
 from redis.asyncio import from_url
@@ -41,11 +46,14 @@ from app.ip_celular.comum import (
     Chaves,
     Cofre,
     gravar_link,
+    ler_tunel_pela_vpn,
     motivo_destino_bloqueado,
     motivo_upstream_bloqueado,
+    nome_do_link,
+    portas_tunel,
     redes_extras,
 )
-from app.ip_celular.relay import Recusa, Relay
+from app.ip_celular.relay import Credencial, Recusa, Relay
 from app.redis_client import redis
 from tests.ipcel_apoio import Eco, ProxyFalso, eco_ok, fechou, socks
 
@@ -803,3 +811,260 @@ async def test_falha_so_ao_gravar_numeros_nao_derruba(prefixo, proxies, relay_ro
     await asyncio.sleep(0.5)  # várias voltas da vigia
     assert await eco_ok(res)
     res.fechar()
+
+
+# ---------------------------------------------------------------- túnel do celular pela VPN (10/12)
+
+# O padrão do docker-compose.prod.yml: este servidor e a ponte de SP.
+BLOQUEAR_PROD = ["46.225.188.20,216.238.120.147"]
+
+
+async def _dns_nosso(nome, porta):
+    return {
+        "app.hadken.com": ["46.225.188.20"],
+        "tela-sp.hadken.com": ["216.238.120.147"],
+        "nas.casa.lan": ["192.168.0.10"],
+    }.get(nome, ["200.147.35.149"])
+
+
+async def _gravacoes(relay: Relay, prazo: float = 4.0) -> None:
+    """Espera as gravações em segundo plano (a recusa não espera o Redis)."""
+    soltas = list(relay._soltas)
+    if soltas:
+        await asyncio.wait(soltas, timeout=prazo)
+
+
+def _cred_falsa(link_id: str) -> Credencial:
+    return Credencial(
+        usuario="dvfalso0000000000",
+        link_id=link_id,
+        empresa="e9",
+        expira=time.time() + 600,
+        up_host="45.60.1.10",
+        up_porta=1080,
+        up_usuario="x",
+        up_senha="y",
+        max_conexoes=1,
+        banda=1,
+        teto=1,
+    )
+
+
+async def test_tunel_pela_vpn_vira_aviso(prefixo, proxies, relay_rodando, caplog):
+    """10/12: o Hiddify sem "Roteamento por aplicativo" levou o Termux; o túnel
+    (app.hadken.com:2222) chegou aqui, foi recusado e a tela só dizia "sem
+    sinal". A recusa continua; agora fica o aviso."""
+    atlas = await proxies("pxatlas", "SenhaRealAtlas1")
+    relay, porta = await relay_rodando(checar_dns=True, bloquear=BLOQUEAR_PROD)
+    relay._resolver = _dns_nosso  # type: ignore[method-assign]
+    k = Chaves(prefixo)
+    u, s, link = await _credencial(prefixo, atlas)
+    antes = int(time.time())
+    with caplog.at_level(logging.INFO, logger="ipcel.relay"):
+        res = await socks(porta, u, s, "app.hadken.com", 2222)
+    assert res.rep == 0x02  # recusado como antes
+    res.fechar()
+    assert "tunel_pela_vpn" in caplog.text
+    # Sem DNS falso no Hiddify o Termux manda o IP escrito: o mesmo aviso.
+    u2, s2, link2 = await _credencial(prefixo, atlas)
+    assert (await socks(porta, u2, s2, "46.225.188.20", 2222)).rep == 0x02
+    await _gravacoes(relay)
+    ev = await ler_tunel_pela_vpn(redis, k)
+    assert [x["link"] for x in ev] == [link2, link]  # mais novo primeiro
+    primeiro = ev[1]
+    assert primeiro["ip"] == "127.0.0.1"  # de onde o celular entrou aqui
+    assert primeiro["destino"] == "app.hadken.com" and primeiro["porta"] == 2222
+    assert primeiro["motivo"] == "nome_aponta_para_o_servidor"
+    assert primeiro["empresa_id"] == "e1"
+    assert antes <= primeiro["quando"] <= int(time.time())
+    assert ev[0]["destino"] == "46.225.188.20" and ev[0]["motivo"] == "ip_do_servidor"
+    assert 0 < await redis.ttl(k.tunel_pela_vpn) <= 24 * 3600
+    assert await ler_tunel_pela_vpn(redis, k, desde=time.time() + 5) == []
+    assert atlas.vistos == []
+
+
+async def test_tunel_nada_para_outra_porta_nem_destino_de_fora(prefixo, proxies, relay_rodando):
+    atlas = await proxies("pxatlas", "SenhaRealAtlas1")
+    relay, porta = await relay_rodando(checar_dns=True, bloquear=BLOQUEAR_PROD)
+    relay._resolver = _dns_nosso  # type: ignore[method-assign]
+    u, s, _ = await _credencial(prefixo, atlas)
+    # Nosso, mas não a porta do túnel: recusa sem aviso.
+    assert (await socks(porta, u, s, "app.hadken.com", 443)).rep == 0x02
+    assert (await socks(porta, u, s, "46.225.188.20", 22)).rep == 0x02
+    # Porta do túnel, mas interno (não é o nosso servidor): recusa sem aviso.
+    assert (await socks(porta, u, s, "127.0.0.1", 2222)).rep == 0x02
+    # Nome que resolve para rede interna, na porta do túnel: recusa sem aviso.
+    assert (await socks(porta, u, s, "nas.casa.lan", 2222)).rep == 0x02
+    # De fora na 2222: passa pelo proxy da loja, como qualquer site.
+    ok = await socks(porta, u, s, "www.uol.com.br", 2222)
+    assert ok.rep == 0
+    ok.fechar()
+    await _gravacoes(relay)
+    assert await ler_tunel_pela_vpn(redis, Chaves(prefixo)) == []
+    assert relay._tunel_visto == {}
+    assert [v.destino for v in atlas.vistos] == ["www.uol.com.br"]
+
+
+async def test_tunel_no_maximo_um_aviso_por_minuto(prefixo, proxies, relay_rodando):
+    """O Termux tenta de novo a cada poucos segundos: a lista não enche com o
+    mesmo celular."""
+    atlas = await proxies("pxatlas", "SenhaRealAtlas1")
+    relay, porta = await relay_rodando(checar_dns=True, bloquear=BLOQUEAR_PROD)
+    relay._resolver = _dns_nosso  # type: ignore[method-assign]
+    assert relay.tunel_intervalo_s == 60.0
+    k = Chaves(prefixo)
+    u, s, link = await _credencial(prefixo, atlas)
+    for _ in range(5):
+        assert (await socks(porta, u, s, "app.hadken.com", 2222)).rep == 0x02
+    # Outro link (outra loja no mesmo celular): aviso próprio.
+    u2, s2, link2 = await _credencial(prefixo, atlas)
+    assert (await socks(porta, u2, s2, "tela-sp.hadken.com", 2222)).rep == 0x02
+    # Mesmo link de outro IP: aviso próprio (direto, sem socket de outro IP).
+    relay._anotar_tunel(_cred_falsa(link), "200.9.9.9", "app.hadken.com", 2222, "ip_do_servidor")
+    relay._anotar_tunel(_cred_falsa(link), "200.9.9.9", "app.hadken.com", 2222, "ip_do_servidor")
+    await _gravacoes(relay)
+    ev = await ler_tunel_pela_vpn(redis, k)
+    assert sorted((x["link"], x["ip"]) for x in ev) == sorted(
+        [(link, "127.0.0.1"), (link2, "127.0.0.1"), (link, "200.9.9.9")]
+    )
+    # Passado o minuto, avisa de novo.
+    relay._tunel_visto = {par: t - 61 for par, t in relay._tunel_visto.items()}
+    assert (await socks(porta, u, s, "app.hadken.com", 2222)).rep == 0x02
+    await _gravacoes(relay)
+    ev = await ler_tunel_pela_vpn(redis, k)
+    assert [(x["link"], x["ip"]) for x in ev].count((link, "127.0.0.1")) == 2
+
+
+async def test_ponte_de_sp_bloqueada_pelo_ipcel_bloquear(prefixo, proxies, relay_rodando):
+    """10/12: o túnel de SP (tela-sp.hadken.com:2222, 216.238.120.147) passou
+    pelo proxy da loja: o IP da ponte não estava no IPCEL_BLOQUEAR."""
+    atlas = await proxies("pxatlas", "SenhaRealAtlas1")
+    antigo, porta_antiga = await relay_rodando(checar_dns=True, bloquear=["46.225.188.20"])
+    antigo._resolver = _dns_nosso  # type: ignore[method-assign]
+    u, s, _ = await _credencial(prefixo, atlas)
+    passou = await socks(porta_antiga, u, s, "tela-sp.hadken.com", 2222)
+    assert passou.rep == 0  # o buraco de antes
+    passou.fechar()
+    relay, porta = await relay_rodando(checar_dns=True, bloquear=BLOQUEAR_PROD)
+    relay._resolver = _dns_nosso  # type: ignore[method-assign]
+    u2, s2, link2 = await _credencial(prefixo, atlas)
+    assert (await socks(porta, u2, s2, "tela-sp.hadken.com", 2222)).rep == 0x02
+    assert (await socks(porta, u2, s2, "216.238.120.147", 2222)).rep == 0x02
+    assert (await socks(porta, u2, s2, "216.238.120.147", 443)).rep == 0x02
+    # Só o pedido do intermediário antigo chegou ao proxy da loja.
+    assert [v.destino for v in atlas.vistos] == ["tela-sp.hadken.com"]
+    await _gravacoes(relay)
+    ev = await ler_tunel_pela_vpn(redis, Chaves(prefixo))
+    assert [(x["link"], x["destino"]) for x in ev] == [(link2, "tela-sp.hadken.com")]
+
+
+def test_padrao_do_compose_bloqueia_os_dois_servidores():
+    arq = Path(__file__).resolve().parents[3] / "docker-compose.prod.yml"
+    if not arq.exists():
+        pytest.skip("fora do repositório (só a pasta da api)")
+    m = re.search(r"IPCEL_BLOQUEAR:\s*\$\{IPCEL_BLOQUEAR:-([^}]*)\}", arq.read_text())
+    assert m is not None
+    extras = redes_extras([m.group(1)])
+    for ip in ("46.225.188.20", "216.238.120.147"):
+        assert motivo_destino_bloqueado(ip, 2222, extras) == "ip_do_servidor"
+        assert motivo_upstream_bloqueado(ip, extras) == "ip_do_servidor"
+
+
+class _PipeQuebrado:
+    """Pipeline que falha: trava no aviso do túnel (LPUSH) ou dá erro."""
+
+    def __init__(self) -> None:
+        self.lista = False
+
+    def lpush(self, *_a, **_kw):
+        self.lista = True
+        return self
+
+    def __getattr__(self, _nome):  # ltrim, expire, hincrby... só enfileiram
+        return lambda *_a, **_kw: self
+
+    async def execute(self):
+        if self.lista:
+            await asyncio.sleep(30)
+        raise ConnectionError("redis caiu")
+
+
+class _RedisQueNaoGrava:
+    """O Redis de verdade, menos o pipeline (o aviso do túnel e os números;
+    a vigia fica parada no teste)."""
+
+    def __init__(self, real, modo: str) -> None:
+        self._real = real
+        self._modo = modo
+
+    def __getattr__(self, nome):
+        return getattr(self._real, nome)
+
+    def pipeline(self, *_a, **_kw):
+        if self._modo == "erro":
+            raise ConnectionError("redis caiu")
+        return _PipeQuebrado()
+
+
+@pytest.mark.parametrize("modo", ["erro", "travado"])
+async def test_tunel_com_redis_falhando_nao_muda_a_recusa(
+    modo, prefixo, proxies, relay_rodando, caplog
+):
+    atlas = await proxies("pxatlas", "SenhaRealAtlas1")
+    relay, porta = await relay_rodando(
+        redis=_RedisQueNaoGrava(redis, modo),
+        checar_dns=True,
+        bloquear=BLOQUEAR_PROD,
+        vigia_s=60,
+        tunel_gravar_s=2.0,
+    )
+    relay._resolver = _dns_nosso  # type: ignore[method-assign]
+    u, s, _ = await _credencial(prefixo, atlas)
+    with caplog.at_level(logging.INFO, logger="ipcel.relay"):
+        inicio = time.monotonic()
+        res = await socks(porta, u, s, "app.hadken.com", 2222)
+        assert res.rep == 0x02  # a mesma recusa
+        assert time.monotonic() - inicio < 1.0  # não esperou o Redis
+        res.fechar()
+        await _gravacoes(relay)
+    assert "tunel_nao_gravado" in caplog.text
+    assert "Traceback" not in caplog.text
+    assert await ler_tunel_pela_vpn(redis, Chaves(prefixo)) == []
+    # O intermediário segue de pé: o celular navega normalmente.
+    ok = await socks(porta, u, s, "www.uol.com.br", 443)
+    assert ok.rep == 0 and await eco_ok(ok)
+    ok.fechar()
+
+
+async def test_leitura_dos_avisos_e_nome_do_link(prefixo, proxies):
+    """O que a tela Celulares usa: a lista (item estragado é pulado) e o nome
+    da loja pelo link."""
+    atlas = await proxies("pxatlas", "SenhaRealAtlas1")
+    _u, _s, link = await _credencial(prefixo, atlas)
+    k = Chaves(prefixo)
+    agora = int(time.time())
+    for item in (
+        json.dumps({"quando": agora - 7200, "link": link, "ip": "1.1.1.1", "porta": 2222}),
+        "nao-e-json",
+        json.dumps([1, 2]),
+        json.dumps({"link": "semquando"}),
+        json.dumps({"quando": agora, "link": link, "ip": "2.2.2.2", "porta": 2222}),
+    ):
+        await redis.lpush(k.tunel_pela_vpn, item)
+    ev = await ler_tunel_pela_vpn(redis, k)
+    assert [x["ip"] for x in ev] == ["2.2.2.2", "1.1.1.1"]
+    assert [x["ip"] for x in await ler_tunel_pela_vpn(redis, k, desde=agora - 3600)] == ["2.2.2.2"]
+    assert await nome_do_link(redis, k, link) == {
+        "empresa_id": "e1",
+        "empresa": "Atlas",
+        "nome": "ML Atlas",
+    }
+    assert await nome_do_link(redis, k, "naoexiste123") is None
+    assert await nome_do_link(redis, k, "../x") is None
+
+
+def test_portas_do_tunel():
+    assert portas_tunel(None) == {2222}
+    assert portas_tunel("  ") == {2222}
+    assert portas_tunel("2222, 2223;x 70000") == {2222, 2223}
+    assert portas_tunel("0") == frozenset()  # desligado

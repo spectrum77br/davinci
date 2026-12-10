@@ -23,21 +23,34 @@ pela DE, com o ticket intacto.
   3. IP de castigo (429, ver abaixo); no máximo `limite_por_min` aberturas por
      minuto por IP (429), `max_abrindo` aberturas em andamento ao mesmo tempo
      (503) e `max_abrindo_ip` delas do mesmo IP (429);
-  4. TCP até TUNEL_HOST:15900+id: sem túnel SP daquele celular → 503 (o ticket
-     NÃO foi gasto);
-  5. entrar na DE: fora do ar/erro HTTP → 502 (o ticket pode ter sido gasto: o
-     navegador cai para a DE e vê "Ticket inválido"; aceitável); recusa da DE →
-     aceita e fecha com o código e o texto que a DE mandou (os mesmos da rota
-     WS da DE: 4401, 4404, 4409, 1008, 4500).
+  4. TCP até TUNEL_HOST:15900+id E o cumprimento do VNC ("RFB 003.008"),
+     `conectar_s` (2 s) no total: sem túnel SP daquele celular → 503 sem_tunel;
+     túnel sem cumprimento (a porta fecha na hora, fica calada ou responde
+     outra coisa) → 503 sem_tela. Nos dois, o ticket NÃO foi gasto. O
+     cumprimento lido vai ao navegador antes de tudo. O navegador que foi
+     embora durante a sonda → 499 navegador_saiu, sem ir à DE (na produção o
+     aiohttp não cancela a rota quando a conexão cai);
+  5. entrar na DE (gasta o ticket), `entrar_s` (4 s): fora do ar/erro HTTP →
+     502 (o ticket pode ter sido gasto: o navegador cai para a DE e vê "Ticket
+     inválido"; aceitável). Se a DE passar dos 4 s, a ponte desiste (502) e o
+     navegador cai para a DE com o mesmo ticket: a DE devolve o ticket se
+     notar a desistência antes de registrar a sessão e, depois disso, a
+     Alemanha retoma a sessão que nunca pulsou. Recusa da DE → aceita e fecha
+     com o código e o texto que a DE mandou (os mesmos da rota WS da DE: 4401,
+     4404, 4409, 1008, 4500).
 
 Castigo: esta ponte não tem como conferir o ticket (só a DE sabe se vale), e
-cada ticket inventado custa um TCP até o celular (o droidVNC responde pelo 4G)
-e um "não abriu" no Histórico da DE. Então o IP (IPv6: a rede /64) que recebe
-4401 da DE `castigo_apos` vezes seguidas (sem nenhuma abertura boa no meio,
-cada uma a menos de `castigo_s` da anterior) fica `castigo_s` levando 429 logo
-no passo 3 — nem TCP, nem DE. Reincidente (errou de novo até `castigo_s` depois
-do fim do castigo) volta ao castigo no 1º erro. Para quem é de verdade (o
-escritório divide um IP), o 429 só faz o navegador abrir pela DE.
+cada ticket inventado custa um TCP até o celular (pelo 4G) e uma consulta à DE.
+Contam como erro do IP (IPv6: a rede /64): o 4401 da DE e o 503 sem_tela em que
+a porta fechou sem cumprimentar (EOF: fora de sessão o celular não escuta a
+tela) ou cumprimentou com outra coisa — sem este, um ticket inventado contra um
+celular parado nunca chegaria à DE. O tempo esgotado (sessão SSH morta logo
+depois de o celular reiniciar) e o erro de rede da sonda não contam. O IP que
+erra `castigo_apos` vezes seguidas (sem nenhuma abertura boa no meio, cada uma
+a menos de `castigo_s` da anterior) fica `castigo_s` levando 429 logo no passo
+3 — nem TCP, nem DE. Reincidente (errou de novo até `castigo_s` depois do fim
+do castigo) volta ao castigo no 1º erro. Para quem é de verdade (o escritório
+divide um IP), o 429 só faz o navegador abrir pela DE.
 
 Depois, a bomba é a mesma da ponte da DE (apps/api/app/celulares/ponte.py):
 navegador → celular, celular → navegador, vigia (tempo máximo e sem uso, com os
@@ -47,10 +60,12 @@ com a DE → "erro"). Mesmos códigos de fechamento:
   4001 Sessão encerrada · 4002 Tempo máximo · 4003 Sem uso · 4004 Aberta de novo
   em outra aba · 4005 Encerrada em outra tela · 4502 A tela do celular não abriu
   · 4503 O celular caiu · 4500 Erro na ponte.
-4502 × 4503 como lá: o sshd do túnel aceita a conexão e só então pede ao
-celular; fechou antes do 1º byte (o "RFB 003.008") = a tela não abriu, depois =
-o celular caiu. Quando o celular cai, uma última conferida na DE: o "Encerrar"
-manda o stop e a tela cai antes do próximo pulso, mas o motivo é o botão.
+4502 × 4503: como o cumprimento é lido ANTES de aceitar (passo 4), a sessão
+aceita já recebeu o 1º byte do celular; fechar depois disso é, na prática,
+sempre 4503 (o celular caiu). O 4502 (a tela não abriu) só vem pela Alemanha,
+onde o sshd do túnel aceita a conexão e só então pede ao celular. Quando o
+celular cai, uma última conferida na DE: o "Encerrar" manda o stop e a tela
+cai antes do próximo pulso, mas o motivo é o botão.
 
 No fim: fecha o TCP e o WebSocket (menos quando o navegador fechou) e avisa o
 /fim (3 tentativas em ~10 s). Se nem assim, a DE fecha sozinha a sessão sem
@@ -140,6 +155,9 @@ PARADAS_DA_DE = frozenset({"botao", "desativado", "substituida"})
 
 TICKET_RE = re.compile(r"[A-Za-z0-9_-]{32,64}")
 SID_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")
+# O cumprimento do VNC (RFC 6143 §7.1.1): 12 bytes, "RFB xxx.yyy\n".
+CUMPRIMENTO_MODELO = b"RFB 003.008\n"
+CUMPRIMENTO_RE = re.compile(rb"RFB \d{3}\.\d{3}\n")
 # A linha do authorized_keys da SP (só a porta da tela). O base64 de uma chave
 # ed25519 tem sempre 68 caracteres e começa assim (tipo "ssh-ed25519" + 32 bytes).
 LINHA_CHAVE_RE = re.compile(
@@ -215,10 +233,13 @@ class Config:
     porta: int = 8080
     porta_base: int = PORTA_VNC_BASE
     # Tempos (segundos). Os testes encurtam.
+    # conectar_s = abrir o TCP do túnel E receber o cumprimento do VNC.
     # conectar_s + entrar_s fica abaixo dos 8 s que o navegador espera a SP
     # (apps/web/lib/celulares.ts ESPERA_SP_MS): se a DE demorar, a SP desiste
     # ANTES e o navegador cai na Alemanha com o ticket provavelmente intacto.
-    conectar_s: float = 3.0
+    # 2 s: a sonda normal leva menos de 1 s (uma ida ao 4G); com 2 + 4 sobram
+    # ~2 s para o DNS, o TCP e o TLS do navegador dentro dos 8 s.
+    conectar_s: float = 2.0
     entrar_s: float = 4.0
     vigia_s: float = 0.5
     pulso_s: float = 2.0
@@ -235,10 +256,10 @@ class Config:
     # (o navegador cai para a DE).
     max_abrindo: int = 20
     # ...e do mesmo IP (429): uma rajada não passa toda antes de o castigo
-    # contar os 4401 dela.
+    # contar os erros dela.
     max_abrindo_ip: int = 3
-    # Castigo: 4401 seguidos da DE (ticket que não vale) até castigar o IP, e
-    # quanto tempo ele fica de fora.
+    # Castigo: erros seguidos do IP (4401 da DE ou sem_tela por EOF/lixo, ver
+    # "Castigo" no começo) até castigá-lo, e quanto tempo ele fica de fora.
     castigo_apos: int = 5
     castigo_s: float = 600.0
     # Ping do WebSocket: o navegador que sumiu sem fechar (Wi-Fi caiu) solta a
@@ -365,8 +386,9 @@ class Limite:
 
 
 class Castigo:
-    """IP que manda ticket que não vale (a DE respondeu 4401) `apos` vezes
-    seguidas fica `duracao` s de fora (memória deste processo).
+    """IP que erra `apos` vezes seguidas (ticket que não vale: o 4401 da DE ou
+    o sem_tela por EOF/lixo, ver "Castigo" no começo) fica `duracao` s de fora
+    (memória deste processo).
 
     "Seguidas": sem abertura boa no meio (`acertou` zera) e cada erro a menos de
     `duracao` do anterior (mais que isso, a conta recomeça). O fim do castigo
@@ -387,14 +409,14 @@ class Castigo:
         return reg is not None and agora < reg[2]
 
     def errou(self, chave: str, agora: float | None = None) -> bool:
-        """Conta um 4401; True = o castigo começou agora."""
+        """Conta um erro do IP; True = o castigo começou agora."""
         agora = time.monotonic() if agora is None else agora
         reg = self._ips.get(chave)
         if reg is None or agora - reg[1] >= self.duracao:
             reg = self._ips[chave] = [0, agora, 0.0]
         reg[0] += 1
-        # Um 4401 que chega durante o castigo (pedido que já estava na DE) não
-        # puxa para trás o fim dele.
+        # Um erro que chega durante o castigo (pedido que já estava na sonda ou
+        # na DE) não puxa para trás o fim dele.
         reg[1] = max(reg[1], agora)
         comecou = False
         if reg[0] >= self.apos and agora >= reg[2]:
@@ -720,12 +742,18 @@ async def bomba(
     max_s: float,
     ocioso_s: float,
     desligar: asyncio.Future,
+    inicio: bytes = b"",
 ) -> str:
-    """Roda a sessão até acabar e fecha o TCP e o WebSocket; devolve o motivo."""
+    """Roda a sessão até acabar e fecha o TCP e o WebSocket; devolve o motivo.
+
+    `inicio`: o que a rota já leu do celular (o cumprimento do VNC) e vai ao
+    navegador antes de tudo."""
     cid = celular_id
     t0 = time.monotonic()
     ultimo_uso = [t0]
-    recebeu = [False]
+    # O cumprimento lido pela rota já é o 1º byte do celular: cair daqui em
+    # diante é "o celular caiu", não "a tela não abriu".
+    recebeu = [bool(inicio)]
 
     async def do_navegador() -> str:
         while True:
@@ -748,6 +776,11 @@ async def bomba(
             # TEXT: o noVNC só manda binário.
 
     async def do_celular() -> str:
+        if inicio:
+            try:
+                await ws.send_bytes(inicio)
+            except ConnectionError:
+                return "fechou"
         while True:
             try:
                 dados = await leitor.read(LEITURA)
@@ -893,15 +926,43 @@ async def tela(request: web.Request) -> web.StreamResponse:
             else:
                 por_ip[conta] -= 1
 
-    # 4. O túnel SP deste celular (sem ele, o navegador cai para a DE).
+    def errou() -> None:
+        # Conta para o castigo do IP (ver "Castigo" no começo).
+        if app[CASTIGO].errou(conta):
+            log("ip_castigado", ip=ip, conta=conta, minutos=round(cfg.castigo_s / 60, 1))
+
+    # 4. O túnel SP deste celular E a tela dele: espera o cumprimento do VNC
+    # ("RFB 003.008\n") ANTES de gastar o ticket. Só conectar não basta: o sshd
+    # aceita a porta mesmo com a sessão do celular morta (o celular reiniciou e
+    # o ClientAlive ainda não derrubou, até ~60 s) ou sem a tela ligada; aí o
+    # ticket iria embora e o navegador ficaria sem tela, sem cair para a DE.
+    # Sem túnel ou sem cumprimento a tempo = 503: o navegador cai para a DE
+    # com o ticket intacto. O cumprimento lido vai ao navegador primeiro (bomba).
+    escritor: asyncio.StreamWriter | None = None
     try:
-        leitor, escritor = await asyncio.wait_for(
-            asyncio.open_connection(cfg.tunel_host, cfg.porta_base + cid), cfg.conectar_s
-        )
-    except (OSError, TimeoutError):
+        async with asyncio.timeout(cfg.conectar_s):
+            leitor, escritor = await asyncio.open_connection(cfg.tunel_host, cfg.porta_base + cid)
+            inicio = await leitor.readexactly(len(CUMPRIMENTO_MODELO))
+        if not CUMPRIMENTO_RE.fullmatch(inicio):
+            raise ValueError("cumprimento")
+    except (OSError, TimeoutError, EOFError, ValueError) as e:
+        if escritor is not None:
+            escritor.close()
         abriu()
-        return recusa(503, "sem_tunel")
+        if escritor is None:
+            return recusa(503, "sem_tunel")
+        # A porta fechou sem cumprimentar (EOF: fora de sessão o celular não
+        # escuta a 5900 e o sshd aceita e fecha) ou cumprimentou com outra
+        # coisa: é o que um ticket inventado contra um celular parado colhe, e
+        # sem isto nunca chegaria ao 4401. Conta como ele. O tempo esgotado
+        # (sessão SSH morta logo depois de o celular reiniciar) e o erro de
+        # rede (RST) não contam: são do celular, não de quem pede.
+        if isinstance(e, (asyncio.IncompleteReadError, ValueError)):
+            errou()
+        return recusa(503, "sem_tela", erro=type(e).__name__)
     except BaseException:
+        if escritor is not None:
+            escritor.close()
         abriu()
         raise
     _sem_atraso(escritor)
@@ -909,6 +970,19 @@ async def tela(request: web.Request) -> web.StreamResponse:
     # disso, fecha).
     entregue = False
     try:
+        # O navegador foi embora durante a sonda? Na produção (web.run_app,
+        # handler_cancellation=False) o aiohttp NÃO cancela a rota quando a
+        # conexão cai: sem esta conferida o ticket seria gasto na DE para
+        # ninguém. Fecha o TCP e solta a vaga (finally) sem chamar a DE.
+        transporte = request.transport
+        if transporte is None or transporte.is_closing():
+            # Conta no castigo: a sonda já abriu o TCP (e o cliente VNC) no
+            # celular; sem isto, quem fecha logo depois do pedido sondaria um
+            # celular de tela ligada sem nunca ser castigado (só o limite por
+            # minuto seguraria). Para quem é de verdade não pesa: sair nos
+            # ~0,3 s da sonda é raro e um erro sozinho não castiga.
+            errou()
+            return recusa(499, "navegador_saiu")
         # 5. A DE decide (gasta o ticket).
         de = app[DE_K]
         try:
@@ -925,8 +999,8 @@ async def tela(request: web.Request) -> web.StreamResponse:
             log("tela_nao_abriu", celular_id=cid, ip=ip, codigo=codigo)
             # 4401 = o ticket não identifica ninguém (inventado, gasto, de outro
             # celular): conta para o castigo do IP.
-            if codigo == 4401 and app[CASTIGO].errou(conta):
-                log("ip_castigado", ip=ip, conta=conta, minutos=round(cfg.castigo_s / 60, 1))
+            if codigo == 4401:
+                errou()
             with contextlib.suppress(Exception):
                 await ws.prepare(request)
                 await _fechar_ws(ws, codigo, texto)
@@ -972,6 +1046,7 @@ async def tela(request: web.Request) -> web.StreamResponse:
                 ip=ip,
                 max_s=float(max_s),
                 ocioso_s=float(ocioso_s),
+                inicio=inicio,
             ),
         )
         entregue = True
@@ -995,6 +1070,7 @@ async def _tocar(
     ip: str | None,
     max_s: float,
     ocioso_s: float,
+    inicio: bytes = b"",
 ) -> None:
     """A sessão aceita, numa tarefa própria: se o aiohttp cancelar a tarefa da
     rota (conexão do navegador perdida), a sessão termina do mesmo jeito, com o
@@ -1016,6 +1092,7 @@ async def _tocar(
             max_s=max_s,
             ocioso_s=ocioso_s,
             desligar=desligar,
+            inicio=inicio,
         )
     finally:
         app[SESSOES].discard(desligar)

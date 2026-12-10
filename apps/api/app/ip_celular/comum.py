@@ -32,6 +32,12 @@ Como os dados ficam no Redis (prefixo `davinci:ipcel:`; tudo com validade):
                       como tentativa de senha errada (senão o IP do celular
                       ficaria bloqueado na hora de importar o link novo).
 - `ativos`           conjunto dos link_ids, para a lista da tela.
+- `tunel_pela_vpn`   lista (LPUSH, até 50, vale 1 dia) das vezes em que um
+                      celular tentou abrir o túnel do DaVinci (porta 2222 do
+                      servidor ou da ponte de SP) PELO IP da loja: a VPN do
+                      Hiddify está levando o Termux. JSON {quando, link, ip,
+                      destino, porta, motivo, empresa_id}; a tela Celulares lê
+                      com `ler_tunel_pela_vpn`.
 - canal `cortar`     "Cortar agora": o intermediário derruba na hora as
                       conexões abertas do link publicado aqui.
 
@@ -65,6 +71,12 @@ CODIGO_VALIDADE_S = 10 * 60
 # A marca `usado:` e o cartão da tela ficam um pouco além do fim.
 SOBRA_USADO_S = 24 * 3600
 SOBRA_LINK_S = 3600
+# O túnel SSH reverso dos celulares de prontidão (app.hadken.com e
+# tela-sp.hadken.com). Pedido para ele chegando AQUI = o Termux caiu na VPN.
+PORTAS_TUNEL_PADRAO = frozenset({2222})
+# A lista dos avisos do túnel pela VPN: curta e de um dia (é só para a tela).
+TUNEL_MAX_EVENTOS = 50
+TUNEL_VALIDADE_S = 24 * 3600
 
 _RX_USUARIO = re.compile(r"^[A-Za-z0-9]{8,64}$")
 _RX_CODIGO = re.compile(r"^[A-Za-z0-9_-]{16,40}$")
@@ -100,6 +112,10 @@ class Chaves:
     @property
     def ativos(self) -> str:
         return f"{self.p}ativos"
+
+    @property
+    def tunel_pela_vpn(self) -> str:
+        return f"{self.p}tunel_pela_vpn"
 
     @property
     def canal_cortar(self) -> str:
@@ -409,3 +425,84 @@ async def gravar_link(
     # O conjunto da lista também vence (bem depois do link mais longo, 4 h).
     pipe.expire(chaves.ativos, 2 * 86400)
     await pipe.execute()
+
+
+# ---------------------------------------------------------------- túnel pela VPN
+
+
+def portas_tunel(texto: str | None) -> frozenset[int]:
+    """'2222, 2223' → {2222, 2223}. Vazio = o padrão (2222). Item inválido é
+    ignorado; só inválidos (ex.: '0') = desligado."""
+    if not (texto or "").strip():
+        return PORTAS_TUNEL_PADRAO
+    portas: set[int] = set()
+    for item in re.split(r"[\s,;]+", texto or ""):
+        try:
+            p = int(item)
+        except ValueError:
+            continue
+        if 0 < p < 65536:
+            portas.add(p)
+    return frozenset(portas)
+
+
+async def ler_tunel_pela_vpn(redis, chaves: Chaves, desde: float = 0) -> list[dict]:
+    """Os avisos de "túnel do celular pela VPN" desde `desde` (epoch), do mais
+    novo para o mais velho.
+
+    Cada um: {"quando": int (epoch), "link": link_id, "ip": IP de onde o
+    celular entrou no intermediário, "destino": nome ou IP pedido (até 120
+    letras), "porta": int, "motivo": "nome_aponta_para_o_servidor"
+    ou "ip_do_servidor", "empresa_id": id da empresa do link ("" se não veio)}.
+    Item estragado é pulado. Redis fora levanta a exceção dele: quem chama
+    decide (a tela não deve cair por isso)."""
+    brutos = await redis.lrange(chaves.tunel_pela_vpn, 0, TUNEL_MAX_EVENTOS - 1)
+    eventos: list[dict] = []
+    for bruto in brutos or []:
+        if isinstance(bruto, bytes):
+            bruto = bruto.decode(errors="replace")
+        try:
+            ev = json.loads(bruto)
+            quando = int(float(ev["quando"]))
+            porta = int(ev.get("porta") or 0)
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            continue
+        if quando < desde:
+            continue
+        eventos.append(
+            {
+                "quando": quando,
+                "link": str(ev.get("link") or ""),
+                "ip": str(ev.get("ip") or ""),
+                "destino": str(ev.get("destino") or "")[:120],
+                "porta": porta,
+                "motivo": str(ev.get("motivo") or ""),
+                "empresa_id": str(ev.get("empresa_id") or ""),
+            }
+        )
+    eventos.sort(key=lambda e: e["quando"], reverse=True)
+    return eventos
+
+
+async def nome_do_link(redis, chaves: Chaves, link_id: str) -> dict | None:
+    """Empresa e nome do link pelo cartão da tela (`link:<id>`). Só o que a
+    tela pode mostrar (nada de usuário nem código). None se o cartão já
+    venceu (ele vive o tempo do link + 1 h; o aviso do túnel vive 1 dia — por
+    isso o aviso traz o `empresa_id`)."""
+    if not link_id or not link_id.isalnum() or len(link_id) > 40:
+        return None
+    bruto = await redis.get(chaves.link(link_id))
+    if not bruto:
+        return None
+    try:
+        cartao = json.loads(bruto)
+    except ValueError:
+        return None
+    if not isinstance(cartao, dict):
+        return None
+    # Sempre texto: um cartão estragado (ex.: "empresa": 123) não derruba a tela.
+    return {
+        "empresa_id": str(cartao.get("empresa_id") or ""),
+        "empresa": str(cartao.get("empresa") or ""),
+        "nome": str(cartao.get("nome") or ""),
+    }

@@ -29,7 +29,7 @@
 #   --nova-senha         gera outra senha da tela e chave de acesso (atualizar no DaVinci)
 #   --pular-apks         não mexe nos apps instalados
 #   --pular-termux       não refaz a parte do Termux (só com a chave e a senha de antes no Mac)
-#   --so-testar          só os testes (controle, tela, reinício)
+#   --so-testar          só as conferências (Hiddify só no Chrome, controle, tela, reinício)
 #   --sem-reiniciar      pula o teste de reinício
 #   --manter-depuracao   no fim, NÃO desliga a depuração USB
 #   --ajuda
@@ -538,6 +538,103 @@ defaults_droidvnc() {
     diga "defaults.json gravado (a leitura pelo app é conferida no teste)"
 }
 
+# ------------------------------------------------------------------ 4b. Hiddify só no Chrome
+
+# Com o "Roteamento por aplicativo" desligado, o Hiddify leva TODOS os apps pela VPN,
+# inclusive o Termux: os túneis saem pelo IP da loja, que recusa o nosso servidor, e o
+# celular fica sem sinal no DaVinci (celular 1, 10/12). Quem a VPN leva, o Android diz
+# no dumpsys connectivity ("Uids: <{...}>"); o uid de cada app, no dumpsys package.
+HIDDIFY_CERTO="No Hiddify: Configurações › Roteamento › Roteamento por aplicativo LIGADO, Apenas proxy, Escolher aplicativos: só o Chrome"
+
+uid_do_app() { # uid_do_app <pacote> -> uid (vazio se não está instalado)
+    # o awk lê até o fim: um grep -m1 fecharia o pipe cedo e, com pipefail, o pipe falharia
+    S dumpsys package "$1" 2>/dev/null |
+        awk '!u && match($0, /userId=[0-9]+/) { u = substr($0, RSTART + 7, RLENGTH - 7) } END { print u }' || true
+}
+
+ler_vpn() { # ler_vpn --uid N [--uid M] -> sem_vpn | "vpn …", "outros …" e "<uid> <estado>"
+    S dumpsys connectivity 2>/dev/null | py vpn-apps "$@" || true
+}
+
+conferir_hiddify() {
+    passo "Hiddify: a VPN leva só o Chrome (o Termux fica fora)"
+    local u_termux u_chrome r resp n estado_t estado_c="" outros tudo_certo=1
+    local -a args
+    u_termux=$(uid_do_app "$PKG_TERMUX")
+    [[ $u_termux =~ ^[0-9]+$ ]] || pare "não consegui ler o uid do Termux ($PKG_TERMUX está instalado?)"
+    args=(--uid "$u_termux")
+    u_chrome=$(uid_do_app "$PKG_CHROME")
+    if [[ $u_chrome =~ ^[0-9]+$ ]]; then
+        args+=(--uid "$u_chrome")
+    else
+        u_chrome=""
+        tudo_certo=0
+        aviso "o Chrome não está instalado: confiro só o Termux"
+    fi
+
+    r=$(ler_vpn "${args[@]}")
+    while [ "$r" = sem_vpn ]; do
+        diga "A VPN está desligada. No celular: abra o Hiddify e ligue qualquer loja."
+        read -r -p "Com a VPN ligada, aperte Enter (ou digite p para pular a conferência): " resp
+        if [ "$resp" = p ] || [ "$resp" = P ]; then
+            aviso "Hiddify NÃO conferido! Com o Roteamento por aplicativo desligado, ligar a VPN leva o Termux junto: os túneis caem e o celular fica SEM SINAL no DaVinci. Antes de entregar o celular: $HIDDIFY_CERTO."
+            return 0
+        fi
+        diga "Esperando a VPN aparecer no Android (até 30 s)..."
+        n=0
+        while :; do
+            r=$(ler_vpn "${args[@]}")
+            [ "$r" = sem_vpn ] || break
+            n=$((n + 1))
+            [ "$n" -lt 10 ] || break
+            sleep 3
+        done
+        if [ "$r" = sem_vpn ]; then
+            diga "A VPN não apareceu em 30 s. Confira no Hiddify se ela ligou mesmo."
+        fi
+    done
+
+    estado_t=$(printf '%s\n' "$r" | awk -v u="$u_termux" '$1 == u { print $2 }')
+    [ -z "$u_chrome" ] || estado_c=$(printf '%s\n' "$r" | awk -v u="$u_chrome" '$1 == u { print $2 }')
+    outros=$(printf '%s\n' "$r" | awk '$1 == "outros" { print $2 }')
+    diga "A VPN leva os uids $(printf '%s\n' "$r" | sed -n 's/^vpn //p') (Termux $u_termux${u_chrome:+, Chrome $u_chrome})"
+    case $estado_t in
+    fora) ;;
+    dentro)
+        diga "A VPN leva o Termux: os túneis do DaVinci saem pelo IP da loja, que recusa o nosso servidor, e o celular fica sem sinal."
+        pare "$HIDDIFY_CERTO; depois desligue e ligue a VPN e rode de novo"
+        ;;
+    *)
+        tudo_certo=0
+        aviso "não consegui ler pelo Android se a VPN leva o Termux. Confira à mão: $HIDDIFY_CERTO."
+        ;;
+    esac
+    case $estado_c in
+    dentro | '') ;;
+    fora)
+        tudo_certo=0
+        aviso "o Chrome está FORA da VPN: a facial não vai sair pelo IP da loja. $HIDDIFY_CERTO; depois desligue e ligue a VPN."
+        ;;
+    *) tudo_certo=0 ;; # desconhecido: o aviso do Termux já pediu para conferir à mão
+    esac
+    case $outros in
+    0) ;;
+    *[!0-9]* | '') tudo_certo=0 ;;
+    *)
+        tudo_certo=0
+        # sem o Chrome no celular, tudo o que a VPN leva é "outro": o aviso de cima basta
+        [ -z "$u_chrome" ] ||
+            aviso "a VPN leva também outros apps além do Chrome (uids a mais: $outros). Não derruba os túneis, mas o certo é: $HIDDIFY_CERTO."
+        ;;
+    esac
+    if [ "$tudo_certo" = 1 ]; then
+        diga "Ok: a VPN leva só o Chrome."
+    elif [ "$estado_t" = fora ]; then
+        diga "Ok: o Termux fica fora da VPN (os túneis não caem)."
+    fi
+    diga "Já pode desligar a VPN no Hiddify."
+}
+
 # ------------------------------------------------------------------ 5. Termux
 
 termux() {
@@ -741,12 +838,17 @@ resultado() {
     diga ""
     cat "$PASTA/id_ed25519.pub"
     diga ""
-    diga "2) Senha da tela (VNC): está em $PASTA/senha_vnc"
     local r
-    read -r -p "   Aperte Enter para copiar a senha para a área de transferência do Mac (ou digite p para pular): " r
-    if [ "$r" != p ]; then
-        tr -d '\n' <"$PASTA/senha_vnc" | pbcopy
-        diga "   Copiada. Cole no campo \"Senha da tela\" do DaVinci."
+    if [ -f "$PASTA/senha_vnc" ]; then
+        diga "2) Senha da tela (VNC): está em $PASTA/senha_vnc"
+        read -r -p "   Aperte Enter para copiar a senha para a área de transferência do Mac (ou digite p para pular): " r
+        if [ "$r" != p ]; then
+            tr -d '\n' <"$PASTA/senha_vnc" | pbcopy
+            diga "   Copiada. Cole no campo \"Senha da tela\" do DaVinci."
+        fi
+    else
+        # --so-testar depois do verde: a senha já saiu do Mac (sem isto o tr parava o script)
+        diga "2) Senha da tela (VNC): já apagada do Mac depois do verde; a do DaVinci continua valendo."
     fi
     diga ""
     diga "3) Digite o segundo código (a senha extra do Abrir), Salve e espere a bolinha ficar verde (até 2 min)."
@@ -819,9 +921,11 @@ if [ "$SO_TESTAR" = 0 ]; then
     ajustes_bateria
     defaults_droidvnc
     ajustes_permissoes
+    conferir_hiddify
     [ "$PULAR_TERMUX" = 1 ] || termux
 else
     [ -f "$PASTA/id_ed25519.pub" ] || pare "não há pasta preparada para o celular $ID em $PASTA"
+    conferir_hiddify
 fi
 testes
 [ "$SEM_REINICIAR" = 1 ] || teste_reinicio

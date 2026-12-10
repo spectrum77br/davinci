@@ -18,7 +18,7 @@ Este guia é para quem prepara o celular **no escritório, uma vez**. A pessoa e
   - Sem `--sp-host` o celular fica como sempre foi (só Alemanha).
 - **Controle** (127.0.0.1:5901 no celular): o DaVinci manda `start`, `stop` ou `status`. Nada mais é aceito.
 - **Vigia**: a cada 30 s, para a tela se ela ficar ligada mais de 30 min ou se escutar fora do celular.
-- **Hiddify**: só o Chrome passa pelo IP da loja. O túnel usa a internet da casa.
+- **Hiddify**: só o Chrome passa pelo IP da loja. O túnel usa a internet da casa. O preparo confere isso pelo Android.
 
 Exemplo: o celular nº 7 usa as portas 15907 (tela) e 16907 (controle).
 
@@ -91,20 +91,26 @@ O script:
    - permissão fixa de ver a tela;
    - acessibilidade (toque e digitação);
    - `defaults.json` com: só dentro do celular, senha, chave de acesso e não ligar no boot;
-5. cria no Mac a chave do túnel, a senha da tela e a chave de acesso, em `~/.davinci-celulares/celular-7/` (só você lê);
-6. **Termux, a única parte com você:**
+5. **Hiddify: a VPN leva só o Chrome.** Com a VPN ligada, o Android diz quais apps ela leva (`dumpsys connectivity`):
+   - se a VPN estiver desligada, o script pede: abra o Hiddify, ligue qualquer loja e aperte Enter no Mac (ele espera até 30 s a VPN aparecer);
+   - leva o Termux = "Roteamento por aplicativo" desligado: o script **para** e diz o que mudar no Hiddify;
+   - não leva o Chrome: avisa (a facial não sairia pelo IP da loja) e segue;
+   - certo: "Ok: a VPN leva só o Chrome". Aí já pode desligar a VPN;
+   - Hiddify ainda sem loja: digite `p` para pular. Sai um aviso forte e você confere depois (Checklist › Hiddify);
+6. cria no Mac a chave do túnel, a senha da tela e a chave de acesso, em `~/.davinci-celulares/celular-7/` (só você lê);
+7. **Termux, com você:**
    - o Termux abre no celular;
    - quando aparecer o `$`, aperte Enter no Mac;
    - o script digita o comando e acompanha;
    - os segredos vão pelo cabo e não passam pela memória compartilhada do celular;
-7. testa:
+8. testa:
    - o controle responde;
    - a tela liga e responde como VNC;
    - ela escuta só dentro do celular;
    - ela para;
    - o celular reinicia e o controle volta sozinho, com a tela desligada;
-8. mostra a **chave pública** e copia a **senha da tela**, para colar no DaVinci: Celulares › no cartão do celular, **Editar** › "Chave do celular" e "Senha da tela" › **segundo código** (a mesma senha extra do Abrir) › Salvar. O resumo diz também se o celular tem o túnel de São Paulo;
-9. pergunta se ficou verde. Se ficou:
+9. mostra a **chave pública** e copia a **senha da tela**, para colar no DaVinci: Celulares › no cartão do celular, **Editar** › "Chave do celular" e "Senha da tela" › **segundo código** (a mesma senha extra do Abrir) › Salvar. O resumo diz também se o celular tem o túnel de São Paulo;
+10. pergunta se ficou verde. Se ficou:
    - **apaga do Mac** a chave privada do túnel, a senha da tela e a chave de acesso (ficam só no celular e, a senha, no DaVinci). Antes, confira que o cartão não diz "Falta a senha da tela". Para guardar, digite `guardar`;
    - **desliga a depuração USB** e as opções do desenvolvedor.
 
@@ -115,8 +121,10 @@ Para rodar de novo (atualizar apps ou scripts), religue a depuração USB e rode
 - [ ] **Hiddify:**
   - Região = Outro;
   - DNS falso ligado;
-  - Roteamento por aplicativo = incluir **só o Chrome** ("Apenas proxy");
-  - **não** ligar "VPN sempre ativa" nem "Bloquear conexões sem VPN": cortaria o túnel.
+  - Configurações › Roteamento › Roteamento por aplicativo **LIGADO**, "Apenas proxy", Escolher aplicativos: **só o Chrome**. **O preparo confere** (passo 5) e para se a VPN levar o Termux;
+    - se você pulou a conferência (`p`): com a depuração USB ligada, ligue a VPN e rode `preparar_celular.sh --id 7 --so-testar --sem-reiniciar --manter-depuracao`. Depois desligue a VPN e a depuração;
+  - **não** ligar "VPN sempre ativa" nem "Bloquear conexões sem VPN": cortaria o túnel (o preparo também confere);
+  - **Sintoma:** ligou a VPN e o celular ficou **sem sinal** no DaVinci = Roteamento por aplicativo **desligado**. O Hiddify leva todos os apps, inclusive o Termux; os túneis saem pelo IP da loja, que recusa o nosso servidor. Arrume como acima e desligue e ligue a VPN (celular 1, 10/12).
 - [ ] **Chrome:**
   - abrir uma vez e "Usar sem conta";
   - desligar "Salvar senhas" e o preenchimento automático;
@@ -186,11 +194,12 @@ Depois, cole a nova chave no DaVinci (Editar, com o segundo código). Com `--nov
 2. **A porta 2222 passa no firewall?** De um celular no 4G: `nc -vz app.hadken.com 2222`.
    - Recusado ou conectado = passa.
    - Tempo esgotado = falta a regra no firewall da Hetzner.
-3. **O controle está de pé?** Com a depuração ligada:
+3. **Ficou sem sinal logo depois de ligar a VPN?** Roteamento por aplicativo desligado no Hiddify (Checklist › Hiddify). O `--so-testar` abaixo confere isso também.
+4. **O controle está de pé?** Com a depuração ligada:
    ```
    preparar_celular.sh --id 7 --so-testar --sem-reiniciar --manter-depuracao
    ```
-4. **Logs no celular**, no Termux:
+5. **Logs no celular**, no Termux:
    - `tail ~/.davinci/log/tunel.log`
      - "Permission denied" = chave não cadastrada;
      - "remote port forwarding failed" = número ou portas trocados;
@@ -283,6 +292,7 @@ infra/celulares-prontidao/celular/testes/simular_preparo.sh           # o prepar
 
 - `--com-sshd` confere três coisas: a chave fixa, o `permitlisten` e o `ExitOnForwardFailure`. E o túnel de São Paulo: fica de pé com a linha que só libera a tela, traz a tela e recusa outra chave de servidor.
 - `simular_preparo.sh` prepara duas vezes, sem e com `--sp-host`, e roda o `supervisor.sh --conferir`/`--mostrar-ssh` com o `celular.conf` e o `known_hosts` que iriam para o celular. Também confere o que o preparo recusa com `--sp-host`.
+- O mesmo ensaio passa pela conferência do Hiddify: VPN certa, errada (leva o Termux: para antes do Termux), desligada (liga depois do Enter), pulada com `p` e com o Chrome fora da VPN. O `testar_celular.sh` testa o leitor do `dumpsys connectivity` (várias faixas, uma só, vazia, duas VPNs, outros formatos).
 - `APKS_TESTE=<pasta>` confere também os APKs que estiverem na pasta.
 
 ## O que só um celular de verdade confirma (Etapa 1)
@@ -295,6 +305,11 @@ infra/celulares-prontidao/celular/testes/simular_preparo.sh           # o prepar
 - logo depois do preparo, o toque (acessibilidade) leva alguns segundos para ficar ativo. Sem ele, o droidVNC-NG tenta abrir uma janela por trás e o Android 14+ bloqueia ("Background activity launch blocked" → `erro nao_ligou`). O teste agora espera o toque ficar ativo;
 - a tela de ajustes do droidVNC-NG mostra a interface como "Qualquer" mesmo com `lo` no defaults.json. O controle sempre manda `lo` ao ligar (conferido: só loopback). Não aperte "COMEÇAR" no app do celular;
 - a resolução padrão sai em 360×800 (escala 0,5). Se ficar difícil de ler no DaVinci, subir a escala.
+
+**10/12/2026 — celular 1, Hiddify:**
+- com o Roteamento por aplicativo desligado, ligar a VPN levou o Termux junto e o celular ficou sem sinal (corrigido à mão: ligado, "Apenas proxy", só o Chrome);
+- pelo adb, `dumpsys connectivity` mostra a rede "VPN CONNECTED" com `Uids: <{10168-10168, 20168-20168}>` quando está certo (o Chrome e o sandbox dele) e `Uids: <{0-10244, 10246-20244, 20246-99999}>` quando leva tudo (menos o próprio Hiddify). É isso que o passo 5 do preparo lê;
+- o passo 5 inteiro ainda não rodou num celular de verdade (só no ensaio com o adb falso).
 
 Ainda falta com o túnel publicado: verde no DaVinci, demora Alemanha ↔ Brasil, Wi-Fi ↔ 4G, Hiddify ligado junto e a facial de verdade. O resto abaixo era o que faltava antes do teste:
 

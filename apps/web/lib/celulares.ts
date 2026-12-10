@@ -17,6 +17,12 @@ export type SessaoCelular = { por: string | null; desde: string | null; estado: 
 /** Aviso da vigia do túnel: a chave deste celular apareceu em dois lugares (Abrir bloqueado). */
 export type AlertaChave = { quando: string; motivo: string; texto: string }
 
+/** 10/12/2026: o túnel do DaVinci chegou pelo IP de uma loja depois do último sinal deste
+ *  celular (o intermediário do "IP no celular" recusou e avisou): a VPN do Hiddify deve estar
+ *  levando o Termux. Não dá para saber QUAL celular foi, por isso "provável causa". Só aviso:
+ *  não bloqueia nada. `loja` = null quando o nome não foi achado. API: app/celulares/vpn.py. */
+export type VpnSuspeita = { quando: string; loja: string | null }
+
 export type Celular = {
   id: number
   nome: string
@@ -35,6 +41,8 @@ export type Celular = {
   ultimo_sinal_em: string | null
   sessao: SessaoCelular | null
   alerta?: AlertaChave | null
+  /** Sem sinal e o túnel chegou pela VPN depois do último sinal (só na lista e no GET de um). */
+  vpn_suspeita?: VpnSuspeita | null
   /** Só na resposta do cadastro/edição: false = o servidor NÃO gravou o arquivo de chaves. */
   chaves_gravadas?: boolean | null
   criado_em: string | null
@@ -126,6 +134,24 @@ export function dicaEstado(c: Pick<Celular, 'estado'>): string | null {
   }
 }
 
+/** O que fazer no Hiddify do celular para o túnel do DaVinci não ir pela VPN. */
+export const PASSOS_VPN = 'No Hiddify desse celular: Configurações › Roteamento › Roteamento por aplicativo ligado, Apenas proxy, só o Chrome. Depois desligue e ligue a VPN.'
+
+/** "Provável causa: a VPN do Hiddify desviou o túnel do DaVinci para a loja Atlas às 14:05."
+ *  Sem a loja (ou sem a hora), sai só o que se sabe. */
+export function causaVpn(v: Partial<VpnSuspeita> | null | undefined): string {
+  const quando = hora(v?.quando)
+  const loja = (v?.loja ?? '').trim()
+  const onde = loja ? ` para a loja ${loja}` : ''
+  const hora_ = quando ? ` às ${quando}` : ''
+  return `Provável causa: a VPN do Hiddify desviou o túnel do DaVinci${onde}${hora_}.`
+}
+
+/** O aviso inteiro (cartão e erro do Abrir): a causa provável e o que fazer. */
+export function avisoVpn(v: Partial<VpnSuspeita> | null | undefined): string {
+  return `${causaVpn(v)} ${PASSOS_VPN}`
+}
+
 /** Pode clicar em Abrir? Devolve o motivo quando não pode. */
 export function podeAbrir(c: Celular): { pode: boolean; motivo: string | null } {
   if (!c.ativo) return { pode: false, motivo: 'Celular desativado.' }
@@ -211,6 +237,15 @@ export function mensagemErro(e: unknown, padrao = 'Não deu certo. Tente de novo
   if (code === 'chave_invalida') {
     const motivo = String((det as Record<string, unknown>).motivo ?? '')
     return `A chave ${MOTIVOS_CHAVE[motivo] ?? 'é inválida'}. Cole a linha inteira que começa com ssh-ed25519.`
+  }
+  if (code === 'celular_offline' && (det as Record<string, unknown>).detalhe === 'vpn') {
+    // O túnel chegou pela VPN depois do último sinal deste celular (API: detalhe "vpn").
+    const v = (det as Record<string, unknown>).vpn
+    const vpn = v && typeof v === 'object' ? v as Record<string, unknown> : {}
+    return `O celular está sem sinal. ${avisoVpn({
+      quando: typeof vpn.quando === 'string' ? vpn.quando : undefined,
+      loja: typeof vpn.loja === 'string' ? vpn.loja : null,
+    })}`
   }
   if (code === 'celular_erro') {
     const detalhe = String((det as Record<string, unknown>).detalhe ?? '').replace(/^erro\s+/, '').trim()

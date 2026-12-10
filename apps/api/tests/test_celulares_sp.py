@@ -17,8 +17,18 @@ O que estes testes seguram:
 - o fim: o Encerrar vence, manda o stop, grava o FECHOU "via São Paulo" e,
   repetido, não faz nada;
 - a vigia fecha a sessão sem pulso há mais de 30 s, sem parar a captura de
-  quem abriu o celular depois que a trava venceu (e o /fim atrasado também);
-- o Abrir devolve `ws_url_sp` só com o endereço e o segredo.
+  quem abriu o celular depois que a trava venceu (e o /fim atrasado também),
+  e a que nunca pulsou em 25 s, como "não conectou";
+- a api reiniciada não conhece a sessão: o 1º pulso (ou o /fim) solta a
+  trava dela e marca a captura para a vigia do stop pendente; nunca a trava
+  da sessão que a tela daqui assumiu;
+- o Abrir devolve `ws_url_sp` só com o endereço e o segredo;
+- a SP desistiu do "entrar": antes de registrar, o ticket volta (nunca além
+  do vencimento dele); depois, a tela daqui assume a sessão que nunca pulsou
+  (só a mesma pessoa, no mesmo celular), em silêncio, e espera um pouco o
+  "entrar" que ainda corre. A trava e o celular são conferidos ANTES de tirar
+  a sessão da SP: o que não bate (Redis piscou, Abrir de novo no meio) fica
+  para a vigia, com "stop" e FECHOU.
 
 Mesmo ambiente de test_celulares.py: Redis de mentira e controle/tela do
 celular como servidores TCP de mentira (a SP aqui é o próprio TestClient).
@@ -31,14 +41,16 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from starlette.requests import Request
 
-from app.celulares import alertas, chaves, historico, ponte, sessao, sp
+from app.celulares import alertas, chaves, historico, pendentes, ponte, sessao, sp
 from app.config import get_settings
 from app.main import app
 from app.models import HistoricoEvento
@@ -54,7 +66,9 @@ from tests.test_celulares import (
     _esperar,
     _esperar_evento,
     _eventos,
+    _receber_ate_fechar,
     _tc,
+    _vigias_pendentes,
     _ws,
 )
 
@@ -84,6 +98,7 @@ def spa(amb, monkeypatch):
     fundo: list = []
     monkeypatch.setattr(rota, "_em_segundo_plano", fundo.append)
     sp.SESSOES.clear()
+    sp.RETOMADAS.clear()
     sp._vigia_ligada = False
     # Sem relato da SP até o teste mandar um (_relatar).
     monkeypatch.setattr(sp, "ESTADO", None)
@@ -92,6 +107,7 @@ def spa(amb, monkeypatch):
     for coro in fundo:
         coro.close()
     sp.SESSOES.clear()
+    sp.RETOMADAS.clear()
     sp._vigia_ligada = False
 
 
@@ -145,6 +161,36 @@ def _abriu_pela_sp(tc: TestClient, cid: int) -> tuple[dict, str]:
 
 def _vigias(fundo: list) -> list:
     return [c for c in fundo if c.cr_code.co_name == "vigiar"]
+
+
+def _registrar_como_o_entrar(cid: int, trava: dict, user) -> str:
+    """O fim do "entrar" da SP (routers/celulares_sp.py), com a trava que ele
+    leu no começo (antes do que o teste faz no meio)."""
+    viva = rota._sessao_viva(cid, trava, user)
+    quem = SimpleNamespace(id=user.id, name=user.name, email=user.email)
+    qual = SimpleNamespace(id=cid, nome="Atlas 1", titular="Maria")
+    sessao.registrar(viva)
+    sp.SESSOES[viva.sid] = sp.SessaoSP(
+        viva=viva,
+        user=quem,
+        celular=qual,
+        ip=None,
+        max_s=60.0,
+        ao_terminar=rota._fim_da_tela(viva, user=quem, celular=qual, ip=None, via_sp=True),
+    )
+    return viva.sid
+
+
+def _reiniciar(spa) -> None:
+    """A api reinicia (publicação): tudo que é deste processo some."""
+    sp.SESSOES.clear()
+    sp.RETOMADAS.clear()
+    sessao.VIVAS.clear()
+    sp._vigia_ligada = False
+    pendentes._vigia_ligada = False
+    for coro in spa.fundo:
+        coro.close()
+    spa.fundo.clear()
 
 
 # --------------------------------------------------------------- a porta
@@ -531,6 +577,9 @@ async def test_vigia_fecha_a_sessao_sem_pulso(spa, gente, db, monkeypatch):
     b = _cadastrar(dono, "B", 8)
     _, sid_a = _abriu_pela_sp(dono, a["id"])
     _, sid_b = _abriu_pela_sp(dono, b["id"])
+    # A SP pulsa logo depois de abrir (a que nunca pulsa fecha antes: ver o
+    # teste do "não conectou").
+    assert _pulso(sid_a, a["id"]) is None and _pulso(sid_b, b["id"]) is None
     (vigia,) = _vigias(spa.fundo)  # uma vigia só, para as duas sessões
     assert await sp.varrer() == []
     # 30 s sem pulso não basta; passou disso, fecha (só a parada).
@@ -566,6 +615,7 @@ async def test_vigia_nao_para_a_captura_de_quem_abriu_depois(spa, gente, db):
     c = _cadastrar(dono)
     cid = c["id"]
     _, sid1 = _abriu_pela_sp(dono, cid)
+    assert _pulso(sid1, cid) is None
     spa.amb.redis.agora += sessao.TRAVA_S + 1
     assert await sessao.ler_trava(cid) is None
     d2 = _abrir(confianca, cid).json()
@@ -613,6 +663,36 @@ async def test_fim_atrasado_da_sp_nao_para_a_captura_da_sessao_nova(spa, gente, 
     assert spa.amb.ctl.comandos == ["start", "start", "stop"]
     evs = await _eventos(db, historico.FECHOU)
     assert len(evs) == 2 and "a tela não foi parada" not in evs[1].itens_texto
+
+
+async def test_vigia_fecha_a_sessao_que_nunca_pulsou_como_nao_conectou(spa, gente, db):
+    """A ponte desistiu do "entrar" depois da conferência daqui e o navegador
+    não veio pela Alemanha (aba fechada): a sessão da SP nunca pulsa. A vigia a
+    fecha em NUNCA_PULSOU_S com "não conectou" (não "a ponte de São Paulo
+    parou", que é de quem pulsava) e manda o stop. A que pulsou segue até os 30 s."""
+    assert sp.NUNCA_PULSOU_S < sp.SEM_PULSO_S
+    assert "nao_conectou" in historico.MOTIVOS
+    dono = _tc(gente.dono)
+    a = _cadastrar(dono, "A", 7)
+    b = _cadastrar(dono, "B", 8)
+    _, sid_a = _abriu_pela_sp(dono, a["id"])
+    _, sid_b = _abriu_pela_sp(dono, b["id"])
+    assert _pulso(sid_b, b["id"]) is None
+    for sid in (sid_a, sid_b):
+        sp.SESSOES[sid].ultimo_pulso -= sp.NUNCA_PULSOU_S - 1
+    assert await sp.varrer() == []
+    for sid in (sid_a, sid_b):
+        sp.SESSOES[sid].ultimo_pulso -= 2
+    assert await sp.varrer() == [sid_a]
+    assert list(sp.SESSOES) == [sid_b] and a["id"] not in sessao.VIVAS
+    assert spa.amb.ctl.comandos == ["start", "start", "stop"]
+    assert await sessao.ler_trava(a["id"]) is None
+    (ev,) = await _eventos(db, historico.FECHOU)
+    assert ev.itens_texto.startswith("A (Maria) · ")
+    assert ev.itens_texto.endswith(f" · {historico.MOTIVOS['nao_conectou']} · via São Paulo")
+    assert historico.MOTIVOS["ponte_sp_parou"] not in ev.itens_texto
+    # A SP acordou atrasada: a sessão já não existe.
+    assert _pulso(sid_a, a["id"]) == "sumiu"
 
 
 # --------------------------------------------------------------- Abrir
@@ -720,6 +800,37 @@ async def test_sp_so_e_oferecida_em_dia_com_o_celular(spa, gente, db, monkeypatc
     assert dono.get(f"/api/celulares/{cid}").json()["alerta"] is None
 
 
+async def test_sp_desistiu_do_entrar_devolve_o_ticket_para_a_alemanha(spa, gente, db, monkeypatch):
+    """A DE demorou e a ponte da SP desistiu (fechou a conexão) antes da
+    resposta: nada de sessão órfã segurando a trava, e o MESMO ticket abre a
+    tela daqui (a queda do navegador)."""
+    dono = _tc(gente.dono)
+    c = _cadastrar(dono)
+    _relatar()
+    d = _abrir(dono, c["id"]).json()
+
+    async def foi_embora(self) -> bool:
+        return True
+
+    with monkeypatch.context() as m:
+        m.setattr(Request, "is_disconnected", foi_embora)
+        r = _entrar(d, c["id"])
+    assert r.json() == {"ok": False, "ws_code": 4500, "texto": "Erro na ponte"}
+    assert sp.SESSOES == {} and c["id"] not in sessao.VIVAS
+    assert _vigias(spa.fundo) == []
+    assert await _eventos(db, historico.NAO_ABRIU) == []
+    trava = await sessao.ler_trava(c["id"])
+    assert trava["sid"] == d["sessao_id"]
+    with _ws(dono, c["id"], d["ticket"]) as ws:
+        assert ws.receive_bytes() == BANNER
+        ws.close()
+        assert await _esperar(lambda: spa.amb.ctl.comandos == ["start", "stop"])
+        (ev,) = await _esperar_evento(db, historico.FECHOU)
+    assert historico.VIA_SP not in ev.itens_texto
+    # Devolvido uma vez só: gasto pela Alemanha, não volta.
+    assert await sessao.usar_ticket(d["ticket"]) is None
+
+
 async def test_pela_alemanha_continua_igual(spa, gente, db):
     """Com a SP ligada, o navegador que cai na tela daqui (a SP não abriu) usa o
     mesmo ticket e o fim sai como sempre, sem "via São Paulo"."""
@@ -736,3 +847,315 @@ async def test_pela_alemanha_continua_igual(spa, gente, db):
         (ev,) = await _esperar_evento(db, historico.FECHOU)
     assert ev.itens_texto.endswith(" · aba fechada")
     assert historico.VIA_SP not in ev.itens_texto
+
+
+# --------------------------------------------------------------- a SP desistiu do entrar
+
+
+async def test_sp_desistiu_depois_da_conferencia_a_alemanha_assume(spa, gente, db):
+    """A ponte da SP desistiu do "entrar" DEPOIS que a DE registrou a sessão (a
+    resposta chegou depois dos 4 s): a sessão da SP nunca pulsa. O navegador
+    cai para a tela daqui com o MESMO ticket, já gasto, e o marcador deixa a
+    tela daqui assumir: a sessão da SP some em silêncio (nem stop, nem FECHOU)
+    e a trava e a captura passam para cá."""
+    dono = _tc(gente.dono)
+    c = _cadastrar(dono)
+    cid = c["id"]
+    d, sid = _abriu_pela_sp(dono, cid)
+    velha = sp.SESSOES[sid].viva
+    with _ws(dono, cid, d["ticket"]) as ws:
+        assert ws.receive_bytes() == BANNER
+        assert sp.SESSOES == {}
+        assert sessao.VIVAS[cid].sid == sid and sessao.VIVAS[cid] is not velha
+        assert (await sessao.ler_trava(cid))["sid"] == sid
+        assert spa.amb.ctl.comandos == ["start"]
+        assert await _eventos(db, historico.FECHOU) == []
+        assert await _eventos(db, historico.NAO_ABRIU) == []
+        ws.send_bytes(b"x")
+        assert ws.receive_bytes() == b"x"
+        # Pulso ou /fim atrasado da SP com o sid: a trava é da tela daqui, não mexe.
+        assert _pulso(sid, cid) == "sumiu"
+        assert (await sessao.ler_trava(cid))["sid"] == sid
+        # Nem antes de a ponte daqui registrar a sessão (só as retomadas sabem).
+        viva = sessao.VIVAS.pop(cid)
+        _fim(sid, cid, "fechou")
+        sessao.VIVAS[cid] = viva
+        assert (await sessao.ler_trava(cid))["sid"] == sid
+        assert await pendentes.ler() == {} and spa.amb.ctl.comandos == ["start"]
+        ws.close()
+        assert await _esperar(lambda: spa.amb.ctl.comandos == ["start", "stop"])
+        (ev,) = await _esperar_evento(db, historico.FECHOU)
+    assert ev.itens_texto.endswith(" · aba fechada")
+    assert historico.VIA_SP not in ev.itens_texto
+    # A vigia da SP não tem o que fechar; pulso e /fim atrasados da SP não mexem.
+    assert await sp.varrer(time.monotonic() + 3600) == []
+    assert _pulso(sid, cid) == "sumiu"
+    _fim(sid, cid, "fechou")
+    assert spa.amb.ctl.comandos == ["start", "stop"]
+    assert len(await _eventos(db, historico.FECHOU)) == 1
+    assert await pendentes.ler() == {}
+    # O marcador é de uso único: o mesmo ticket não abre de novo.
+    with _ws(dono, cid, d["ticket"]) as ws:
+        assert _receber_ate_fechar(ws).code == 4401
+
+
+async def test_sessao_da_sp_que_ja_pulsou_nao_e_retomada(spa, gente, db):
+    """Com pulso, a SP está passando a tela: o mesmo ticket aqui é recusado
+    como sempre (4401) e a sessão da SP segue."""
+    dono = _tc(gente.dono)
+    c = _cadastrar(dono)
+    cid = c["id"]
+    d, sid = _abriu_pela_sp(dono, cid)
+    assert _pulso(sid, cid) is None
+    with _ws(dono, cid, d["ticket"]) as ws:
+        assert _receber_ate_fechar(ws).code == 4401
+    assert sessao.VIVAS[cid] is sp.SESSOES[sid].viva
+    assert _pulso(sid, cid) is None
+    assert spa.amb.ctl.comandos == ["start"]
+    (ev,) = await _eventos(db, historico.NAO_ABRIU)
+    assert "ticket inválido" in ev.itens_texto
+    assert await _eventos(db, historico.FECHOU) == []
+
+
+async def test_retomada_so_da_mesma_pessoa_e_do_mesmo_celular(spa, gente, db):
+    dono, confianca = _tc(gente.dono), _tc(gente.confianca)
+    a = _cadastrar(dono, "A", 7)
+    b = _cadastrar(dono, "B", 8)
+    # Outra pessoa (também liberada) com o ticket do dono: 4401, e o marcador
+    # se gasta (uso único): o dono, depois, também não assume.
+    d, sid = _abriu_pela_sp(dono, a["id"])
+    with _ws(confianca, a["id"], d["ticket"]) as ws:
+        assert _receber_ate_fechar(ws).code == 4401
+    assert sid in sp.SESSOES
+    with _ws(dono, a["id"], d["ticket"]) as ws:
+        assert _receber_ate_fechar(ws).code == 4401
+    assert sessao.VIVAS[a["id"]] is sp.SESSOES[sid].viva
+    _fim(sid, a["id"], "fechou")
+    # Ticket do celular A na tela do celular B: 4401.
+    d, sid = _abriu_pela_sp(dono, a["id"])
+    with _ws(dono, b["id"], d["ticket"]) as ws:
+        assert _receber_ate_fechar(ws).code == 4401
+    assert sessao.VIVAS[a["id"]] is sp.SESSOES[sid].viva
+    assert b["id"] not in sessao.VIVAS
+    # Nenhuma recusa mexeu na captura: o stop é do /fim da 1ª sessão.
+    assert spa.amb.ctl.comandos == ["start", "stop", "start"]
+    assert len(await _eventos(db, historico.NAO_ABRIU)) == 3
+
+
+async def test_retomada_espera_o_entrar_que_ainda_corre(spa, gente, db, monkeypatch):
+    """O navegador chegou aqui com o "entrar" da SP ainda no meio (ticket gasto,
+    marcador gravado, nada decidido): a tela daqui espera um pouco. O "entrar"
+    viu que a SP foi embora e devolveu o ticket logo depois: abre por aqui."""
+    dono = _tc(gente.dono)
+    c = _cadastrar(dono)
+    cid = c["id"]
+    _relatar()
+    d = _abrir(dono, cid).json()
+    # O começo do "entrar" da SP: gastou o ticket e gravou o marcador.
+    dados = await sessao.usar_ticket(d["ticket"])
+    assert await sessao.marcar_retomada(d["ticket"], dados)
+    k_marca = sessao.k_retomada(d["ticket"])
+    with _ws(dono, cid, d["ticket"]) as ws:
+        # A tela daqui leu o marcador e está esperando.
+        assert await _esperar(lambda: k_marca not in spa.amb.redis.d)
+        await asyncio.sleep(0.3)
+        assert await sessao.devolver_ticket(d["ticket"], dados)
+        assert ws.receive_bytes() == BANNER
+        assert sp.SESSOES == {} and sessao.VIVAS[cid].sid == d["sessao_id"]
+        ws.close()
+        assert await _esperar(lambda: spa.amb.ctl.comandos == ["start", "stop"])
+        (ev,) = await _esperar_evento(db, historico.FECHOU)
+    assert historico.VIA_SP not in ev.itens_texto
+    assert await sessao.usar_ticket(d["ticket"]) is None
+
+    # Nada aparece (o "entrar" morreu no meio): passada a espera, 4401 como sempre.
+    monkeypatch.setattr(rota, "RETOMADA_ESPERA_S", 0.3)
+    d = _abrir(dono, cid).json()
+    dados = await sessao.usar_ticket(d["ticket"])
+    assert await sessao.marcar_retomada(d["ticket"], dados)
+    with _ws(dono, cid, d["ticket"]) as ws:
+        assert _receber_ate_fechar(ws).code == 4401
+    assert spa.amb.ctl.comandos == ["start", "stop", "start"]
+
+
+async def test_retomada_com_o_redis_piscando_deixa_a_sessao_da_sp_para_a_vigia(
+    spa, gente, db, monkeypatch
+):
+    """A tela daqui lê a trava ANTES de tirar a sessão da SP. Se essa leitura
+    falha (o Redis piscou), a tela fecha com 4500 e a sessão da SP continua
+    lá: a vigia a fecha como "não conectou", manda o "stop" e grava o FECHOU.
+    Antes, a sessão sumia sem "stop" nem FECHOU e a captura ficava ligada."""
+    dono = _tc(gente.dono)
+    c = _cadastrar(dono)
+    cid = c["id"]
+    d, sid = _abriu_pela_sp(dono, cid)
+    original = sessao.ler_trava
+
+    async def piscou(celular_id):
+        raise ConnectionError("redis piscou")
+
+    monkeypatch.setattr(sessao, "ler_trava", piscou)
+    with _ws(dono, cid, d["ticket"]) as ws:
+        assert _receber_ate_fechar(ws).code == 4500
+    monkeypatch.setattr(sessao, "ler_trava", original)
+    assert sessao.k_retomada(d["ticket"]) not in spa.amb.redis.d
+    assert sid in sp.SESSOES and sessao.VIVAS[cid] is sp.SESSOES[sid].viva
+    assert (await sessao.ler_trava(cid))["sid"] == sid
+    assert spa.amb.ctl.comandos == ["start"]
+    assert await sp.varrer(time.monotonic() + sp.NUNCA_PULSOU_S + 1) == [sid]
+    assert spa.amb.ctl.comandos == ["start", "stop"]
+    assert sp.SESSOES == {} and cid not in sessao.VIVAS
+    assert await sessao.ler_trava(cid) is None
+    (ev,) = await _eventos(db, historico.FECHOU)
+    assert ev.itens_texto.endswith(f" · {historico.MOTIVOS['nao_conectou']} · via São Paulo")
+
+
+async def test_abrir_de_novo_durante_o_entrar_a_sessao_da_sp_fica_para_a_vigia(spa, gente, db):
+    """O "entrar" da SP leu a trava X e ainda corre; a mesma pessoa clica
+    Abrir de novo (trava Y; X ainda não está em VIVAS, ninguém a marca); o
+    "entrar" termina e registra X; a tela daqui, com o ticket de X, confere a
+    trava ANTES de retomar: é a Y, recusa (4409) e X fica para a vigia, que a
+    fecha sem "stop" (a captura é da Y) e com o FECHOU via São Paulo. Antes,
+    X sumia em silêncio: ABRIU sem FECHOU."""
+    dono = _tc(gente.dono)
+    c = _cadastrar(dono)
+    cid = c["id"]
+    _relatar()
+    d = _abrir(dono, cid).json()
+    # O começo do "entrar": gastou o ticket, gravou o marcador e leu a trava X.
+    dados = await sessao.usar_ticket(d["ticket"])
+    assert await sessao.marcar_retomada(d["ticket"], dados)
+    trava_x = await sessao.ler_trava(cid)
+    with _ws(dono, cid, d["ticket"]) as ws:
+        assert await _esperar(lambda: sessao.k_retomada(d["ticket"]) not in spa.amb.redis.d)
+        d2 = _abrir(dono, cid).json()  # Abrir de novo (mesma pessoa): trava Y
+        assert d2["substituiu"] is True and d2["sessao_id"] != d["sessao_id"]
+        sid_x = _registrar_como_o_entrar(cid, trava_x, gente.dono)  # o "entrar" termina
+        assert _receber_ate_fechar(ws).code == 4409
+    assert sid_x == d["sessao_id"] and sid_x in sp.SESSOES
+    (nao,) = await _eventos(db, historico.NAO_ABRIU)
+    assert historico.MOTIVOS["sessao_trocada"] in nao.itens_texto
+    assert await sp.varrer(time.monotonic() + sp.NUNCA_PULSOU_S + 1) == [sid_x]
+    assert spa.amb.ctl.comandos == ["start", "start"]
+    assert (await sessao.ler_trava(cid))["sid"] == d2["sessao_id"]
+    assert len(await _eventos(db, historico.ABRIU)) == 2
+    (ev,) = await _eventos(db, historico.FECHOU)
+    assert ev.itens_texto.endswith(
+        f" · {historico.MOTIVOS['nao_conectou']} · via São Paulo · "
+        + historico.MOTIVOS["captura_de_outra_sessao"]
+    )
+
+
+# --------------------------------------------------------------- a api reiniciou
+
+
+async def test_api_reiniciada_o_1o_pulso_solta_a_trava_e_marca_a_captura(
+    spa, gente, db, monkeypatch
+):
+    """A api reiniciou (publicação) com a sessão pela SP aberta: sp.SESSOES é
+    do processo e some. O 1º pulso (sid que a api nova não conhece) responde
+    "sumiu", solta a trava daquela sessão e marca a captura para a vigia do
+    stop pendente. O pulso seguinte e o /fim não remarcam."""
+    relogio = [1_000_000.0]
+    monkeypatch.setattr(pendentes, "_agora", lambda: relogio[0])
+    dono = _tc(gente.dono)
+    c = _cadastrar(dono)
+    cid = c["id"]
+    _, sid = _abriu_pela_sp(dono, cid)
+    assert _pulso(sid, cid) is None
+    _reiniciar(spa)
+    assert _pulso(sid, cid) == "sumiu"
+    assert await sessao.ler_trava(cid) is None
+    marca = (await pendentes.ler())[cid]
+    assert marca["motivo"] == "captura_sem_sessao"
+    assert len(_vigias_pendentes(spa.fundo)) == 1
+    relogio[0] += 5
+    assert _pulso(sid, cid) == "sumiu"
+    _fim(sid, cid, "sumiu")
+    assert (await pendentes.ler())[cid] == marca
+    assert len(_vigias_pendentes(spa.fundo)) == 1
+    assert spa.amb.ctl.comandos == ["start"]
+    # A vigia: a tela continua ligada; manda o stop e grava como Sistema.
+    spa.amb.ctl.respostas["status"] = "ok ligado"
+    relogio[0] += pendentes.IDADE_MIN_S
+    assert await pendentes.rodada() == {cid: "parou"}
+    assert spa.amb.ctl.comandos == ["start", "status", "stop"]
+    (ev,) = await _eventos(db, historico.PAROU_PENDENTE)
+    assert historico.MOTIVOS["captura_sem_sessao"] in ev.itens_texto
+
+
+async def test_api_reiniciada_o_fim_solta_a_trava_e_marca_a_captura(spa, gente, db, monkeypatch):
+    """Sem pulso antes (a SP fechou durante a reinicialização): o /fim com o
+    sid desconhecido faz o mesmo. Trava de outra sessão (alguém abriu depois)
+    ou Redis fora: não solta nem marca."""
+    dono = _tc(gente.dono)
+    c = _cadastrar(dono)
+    cid = c["id"]
+    _, sid = _abriu_pela_sp(dono, cid)
+    _reiniciar(spa)
+    _fim(sid, cid, "fechou")
+    assert await sessao.ler_trava(cid) is None
+    assert (await pendentes.ler())[cid]["motivo"] == "captura_sem_sessao"
+    assert len(_vigias_pendentes(spa.fundo)) == 1
+    assert spa.amb.ctl.comandos == ["start"]
+
+    spa.amb.redis.d.pop(pendentes.K_PENDENTES)
+    _, sid2 = _abriu_pela_sp(dono, cid)
+    _reiniciar(spa)
+    d3 = _abrir(dono, cid).json()  # depois de subir: trava nova
+    assert _pulso(sid2, cid) == "sumiu"
+    _fim(sid2, cid, "erro")
+    assert (await sessao.ler_trava(cid))["sid"] == d3["sessao_id"]
+    assert await pendentes.ler() == {}
+
+    async def _sem_redis():
+        raise ConnectionError("redis fora")
+
+    redis_certo = sessao._redis
+    monkeypatch.setattr(sessao, "_redis", _sem_redis)
+    assert _pulso(sid, cid) == "sumiu"
+    _fim(sid, cid, "erro")
+    monkeypatch.setattr(sessao, "_redis", redis_certo)
+    assert (await sessao.ler_trava(cid))["sid"] == d3["sessao_id"]
+    assert await pendentes.ler() == {}
+
+
+async def test_ticket_devolvido_nao_passa_do_vencimento_original(spa, gente):
+    dono = _tc(gente.dono)
+    c = _cadastrar(dono)
+    d = _abrir(dono, c["id"]).json()
+    r = spa.amb.redis
+    t = d["ticket"]
+    k = sessao.k_ticket(t)
+    dados = json.loads(r.d[k])
+    # O vencimento vai no ticket, nunca depois do prazo do Redis.
+    assert sessao.TICKET_S - 5 < dados["exp"] - time.time() <= sessao.TICKET_S
+    assert await sessao.usar_ticket(t) == dados
+    # Com folga: os 20 s de sempre (não os 60 de novo).
+    assert await sessao.devolver_ticket(t, dados)
+    assert r.venc[k] == r.agora + sessao.TICKET_DEVOLVIDO_S
+    assert await sessao.usar_ticket(t) == dados
+    # Faltando 7 s e pouco: só os 7.
+    perto = {**dados, "exp": time.time() + 7.5}
+    assert await sessao.devolver_ticket(t, perto)
+    assert r.venc[k] == r.agora + 7
+    await sessao.usar_ticket(t)
+    # Já vencido: não volta, nem o marcador nasce.
+    vencido = {**dados, "exp": time.time() - 1}
+    assert not await sessao.devolver_ticket(t, vencido)
+    assert not await sessao.marcar_retomada(t, vencido)
+    assert k not in r.d and sessao.k_retomada(t) not in r.d
+    # Ticket de antes da publicação (sem "exp"): 20 s.
+    velho = {x: v for x, v in dados.items() if x != "exp"}
+    assert await sessao.devolver_ticket(t, velho)
+    assert r.venc[k] == r.agora + sessao.TICKET_DEVOLVIDO_S
+    # O marcador: chave com o sha256 (nunca o ticket puro), {u, c, s}, até 20 s
+    # e nunca além do ticket.
+    km = sessao.k_retomada(t)
+    assert t not in km
+    assert await sessao.marcar_retomada(t, dados)
+    assert r.venc[km] == r.agora + sessao.RETOMADA_S
+    assert json.loads(r.d[km]) == {"u": dados["u"], "c": dados["c"], "s": dados["s"]}
+    assert await sessao.marcar_retomada(t, perto)
+    assert r.venc[km] == r.agora + 7
+    assert all(t not in chave and t not in v for chave, v in r.d.items() if chave != k)

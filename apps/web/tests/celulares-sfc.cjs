@@ -17,6 +17,8 @@
 //    usa a SP (o noVNC criado na mesma volta do "open") e mostra "via São Paulo"; recusou antes de
 //    abrir ou passou de 8 s = cai na de sempre (Alemanha) com o MESMO ticket e mostra "via Alemanha";
 //    sem ws_url_sp = direto, e a barra fica como sempre foi (sem "via").
+//  - o túnel pela VPN (10/12/2026): o aviso âmbar no cartão sem sinal (causa provável, hora, loja e o
+//    que fazer no Hiddify) e o mesmo texto no erro do Abrir fora do ar com detalhe "vpn".
 // Os códigos de erro e de fechamento são lidos da API de verdade (routers/celulares.py, ponte.py).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -129,6 +131,32 @@ new Function('exports', 'require', transpile(ler('../lib/celulares.ts')))(lib, r
   assert.match(lib.mensagemErro({ data: { detail: { code: 'chave_invalida', motivo: 'tipo' } } }), /ssh-ed25519/)
   assert.match(lib.mensagemErro({ data: { detail: [{ loc: ['body', 'nome'], msg: 'too long' }] } }), /tamanho/)
   assert.equal(lib.mensagemErro({ statusCode: 502 }), 'O servidor não respondeu. Tente de novo.')
+
+  // 10/12/2026: o túnel pela VPN (o Hiddify levando o Termux). Só "provável causa": não dá para
+  // saber qual celular foi. Sem a loja, some o trecho dela; sem nada, só a causa.
+  const PASSOS = 'No Hiddify desse celular: Configurações › Roteamento › Roteamento por aplicativo ligado, Apenas proxy, só o Chrome. Depois desligue e ligue a VPN.'
+  assert.equal(lib.PASSOS_VPN, PASSOS)
+  assert.equal(lib.causaVpn({ quando: '2026-12-09T17:05:00Z', loja: 'Loja Falsa 2' }), 'Provável causa: a VPN do Hiddify desviou o túnel do DaVinci para a loja Loja Falsa 2 às 14:05.')
+  assert.equal(lib.causaVpn({ quando: '2026-12-09T17:05:00Z', loja: null }), 'Provável causa: a VPN do Hiddify desviou o túnel do DaVinci às 14:05.')
+  assert.equal(lib.causaVpn({ quando: '2026-12-09T17:05:00Z', loja: '  ' }), 'Provável causa: a VPN do Hiddify desviou o túnel do DaVinci às 14:05.')
+  assert.equal(lib.causaVpn(null), 'Provável causa: a VPN do Hiddify desviou o túnel do DaVinci.')
+  assert.equal(lib.avisoVpn({ quando: '2026-12-09T17:05:00Z', loja: 'Loja Falsa 2' }), `Provável causa: a VPN do Hiddify desviou o túnel do DaVinci para a loja Loja Falsa 2 às 14:05. ${PASSOS}`)
+  // O erro do Abrir: fora do ar com detalhe "vpn" (API: routers/celulares.py, app/celulares/vpn.py).
+  assert.equal(
+    lib.mensagemErro({ statusCode: 502, data: { detail: { code: 'celular_offline', detalhe: 'vpn', vpn: { quando: '2026-12-09T17:05:00Z', loja: 'Loja Falsa 2' } } } }),
+    `O celular está sem sinal. Provável causa: a VPN do Hiddify desviou o túnel do DaVinci para a loja Loja Falsa 2 às 14:05. ${PASSOS}`,
+  )
+  assert.equal(
+    lib.mensagemErro({ data: { detail: { code: 'celular_offline', detalhe: 'vpn', vpn: { quando: '2026-12-09T17:05:00Z', loja: null } } } }),
+    `O celular está sem sinal. Provável causa: a VPN do Hiddify desviou o túnel do DaVinci às 14:05. ${PASSOS}`,
+  )
+  assert.match(lib.mensagemErro({ data: { detail: { code: 'celular_offline', detalhe: 'vpn' } } }), /^O celular está sem sinal\. Provável causa: a VPN do Hiddify desviou o túnel do DaVinci\. No Hiddify/)
+  // Sem o detalhe (ou com outro): a frase de sempre.
+  assert.equal(lib.mensagemErro({ data: { detail: { code: 'celular_offline', detalhe: null } } }), 'O celular está sem sinal (desligado, sem internet ou fora da tomada).')
+  assert.equal(lib.mensagemErro({ data: { detail: { code: 'celular_offline' } } }), 'O celular está sem sinal (desligado, sem internet ou fora da tomada).')
+  // A API manda o detalhe "vpn" no fora do ar (e só nele).
+  assert.match(rota, /"detalhe": "vpn"/)
+  assert.match(rota, /if e\.code == "celular_offline":/)
 
   // Cada fechamento da ponte tem a própria frase.
   const ponte = fs.readFileSync(path.join(RAIZ, 'apps/api/app/celulares/ponte.py'), 'utf8')
@@ -326,7 +354,7 @@ const celular = (o) => ({
 })
 const LISTA = () => [
   celular({ id: 1, nome: 'Celular Ana', titular: 'Ana Teste', lojas: 'Loja Falsa 1', estado: 'pronto', online: true, ultimo_sinal_em: new Date(Date.now() - 60000).toISOString() }),
-  celular({ id: 2, nome: 'Celular Bruno', titular: 'Bruno Teste', estado: 'offline', ultimo_sinal_em: new Date(Date.now() - 3 * 3600000).toISOString() }),
+  celular({ id: 2, nome: 'Celular Bruno', titular: 'Bruno Teste', estado: 'offline', ultimo_sinal_em: new Date(Date.now() - 3 * 3600000).toISOString(), vpn_suspeita: { quando: '2026-12-09T17:05:00Z', loja: 'Loja Falsa 2' } }),
   celular({ id: 3, nome: 'Celular Carla', titular: 'Carla Teste', estado: 'em_uso', online: true, sessao: { por: 'Outra Pessoa', desde: '2026-12-09T17:02:00Z', estado: 'ativa', minha: false } }),
   celular({ id: 4, nome: 'Celular Davi', titular: 'Davi Teste', estado: 'sem_chave', tem_chave: false, impressao_chave: null, tem_senha_vnc: false }),
   celular({ id: 5, nome: 'Celular Velho', titular: 'Ex Titular', estado: 'inativo', ativo: false }),
@@ -565,6 +593,11 @@ async function montar({ user = { status: 'active', role: 'admin', celulares: tru
   assert.equal(t.noCartao(2, '[data-bolinha]').dataset.bolinha, 'cinza')
   assert.match(texto(t.cartao(2)), /Sem sinal · último sinal há 3 h/)
   assert.equal(t.noCartao(2, '[data-acao="abrir"]').disabled, true, 'sem sinal: Abrir desligado')
+  // Túnel pela VPN: aviso âmbar com a causa provável e o que fazer no Hiddify (só aviso).
+  assert.equal(texto(t.noCartao(2, '[data-vpn]')), `Provável causa: a VPN do Hiddify desviou o túnel do DaVinci para a loja Loja Falsa 2 às 14:05. ${lib.PASSOS_VPN}`)
+  assert.match(t.noCartao(2, '[data-vpn]').className, /amber/)
+  assert.match(texto(t.cartao(2)), /Celular desligado, sem internet ou fora da tomada\./, 'a dica de sempre continua')
+  for (const id of [1, 3, 4, 6]) assert.equal(t.noCartao(id, '[data-vpn]'), null, `sem aviso de VPN no ${id}`)
   assert.equal(t.noCartao(3, '[data-bolinha]').dataset.bolinha, 'verde')
   assert.match(texto(t.noCartao(3, '[data-estado]')), /^Em uso por Outra Pessoa desde 14:02$/)
   assert.equal(t.noCartao(3, '[data-acao="abrir"]'), null, 'em uso por outra pessoa: sem Abrir')
@@ -593,6 +626,16 @@ async function montar({ user = { status: 'active', role: 'admin', celulares: tru
   await t.digitar('[data-campo="codigo"]', 'codigo-certo')
   await t.enviar('[data-janela="codigo"]')
   assert.equal(texto(t.$('[data-erro="abrir"]')), 'O celular não ligou a tela (a tela não ligou).')
+  // Fora do ar com o túnel pela VPN: a causa provável e o que fazer, na janela do código.
+  t.srv.estado.abrir = recusa(502, { code: 'celular_offline', detalhe: 'vpn', vpn: { quando: '2026-12-09T17:05:00Z', loja: 'Loja Falsa 1' } })
+  await t.digitar('[data-campo="codigo"]', 'codigo-certo')
+  await t.enviar('[data-janela="codigo"]')
+  assert.equal(texto(t.$('[data-erro="abrir"]')), `O celular está sem sinal. Provável causa: a VPN do Hiddify desviou o túnel do DaVinci para a loja Loja Falsa 1 às 14:05. ${lib.PASSOS_VPN}`)
+  t.srv.estado.abrir = recusa(502, { code: 'celular_offline', detalhe: 'vpn', vpn: { quando: '2026-12-09T17:05:00Z', loja: null } })
+  await t.digitar('[data-campo="codigo"]', 'codigo-certo')
+  await t.enviar('[data-janela="codigo"]')
+  assert.equal(texto(t.$('[data-erro="abrir"]')), `O celular está sem sinal. Provável causa: a VPN do Hiddify desviou o túnel do DaVinci às 14:05. ${lib.PASSOS_VPN}`)
+  assert.ok(t.$('[data-janela="codigo"]'), 'a janela fica aberta para tentar de novo')
   t.srv.estado.abrir = null
   await t.digitar('[data-campo="codigo"]', 'codigo-certo')
   await t.enviar('[data-janela="codigo"]')

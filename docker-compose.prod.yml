@@ -159,13 +159,16 @@ services:
   # conexão pelo docker-proxy e o intermediário veria o IP do gateway no lugar
   # do IP do celular (limites e "preso ao IP" errados). Também precisa da regra
   # de entrada TCP 21080 no Firewall da Hetzner Cloud — sem ela o pacote nem
-  # chega ao servidor. IPCEL_BLOQUEAR: os IPs do próprio servidor, que nunca
-  # podem ser destino nem proxy de empresa.
+  # chega ao servidor. IPCEL_BLOQUEAR: os IPs que são NOSSOS e nunca podem ser
+  # destino nem proxy de empresa — este servidor (46.225.188.20) e a ponte de
+  # São Paulo dos celulares (216.238.120.147, tela-sp.hadken.com). Pedido para
+  # eles na porta 2222 = o Termux saindo pela VPN do Hiddify: além de recusar,
+  # o intermediário anota para a tela Celulares (docs/ip-celular.md).
   ipcel_relay:
     ports:
       - "0.0.0.0:21080:21080"
     environment:
-      IPCEL_BLOQUEAR: ${IPCEL_BLOQUEAR:-46.225.188.20}
+      IPCEL_BLOQUEAR: ${IPCEL_BLOQUEAR:-46.225.188.20,216.238.120.147}
 
   # Celulares de prontidão (infra/celulares-prontidao/tunel/README.md): a porta
   # 2222 aberta para a internet (o celular está em casa ou no 4G, a origem muda).

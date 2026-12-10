@@ -80,13 +80,24 @@ senha no DaVinci mostram o motivo na janela.
     se foi o celular que trocou de rede (Wi-Fi ↔ 4G), **Soltar o IP**;
   - destino interno recusado: IP privado/loopback/link-local/CGNAT/multicast
     (10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, 127/8, ::1, fc00::/7,
-    fe80::/10, IPv4 escondido em IPv6), os IPs do próprio servidor
-    (`IPCEL_BLOQUEAR`), nomes sem ponto (api, redis7, pg18…), localhost e
+    fe80::/10, IPv4 escondido em IPv6), os IPs que são nossos
+    (`IPCEL_BLOQUEAR`: este servidor e a ponte de SP dos celulares), nomes sem
+    ponto (api, redis7, pg18…), localhost e
     afins (.local, .internal, .lan…), IPv4 disfarçado (`127.1`, `0x7f.1`,
     `2130706433`), nome com byte NUL ou de controle, a porta 25 e o próprio IP
     do proxy da empresa — por IP escrito OU por nome que resolve para ele;
   - o DNS daqui confere o nome e **falha fechado**: nome que aponta para
     dentro, que não resolve daqui ou que demora mais de 3 s é recusado;
+  - **túnel do celular pela VPN** (10/12/2026): pedido para um IP nosso
+    (escrito ou por nome, ex.: `app.hadken.com` ou `tela-sp.hadken.com`) na
+    porta do túnel dos celulares de prontidão (`IPCEL_PORTAS_TUNEL`, padrão
+    2222; `0` desliga) quer dizer que o Hiddify está sem "Roteamento por
+    aplicativo" e levou o Termux. Continua recusado e, além do log
+    `ipcel tunel_pela_vpn`, vira um aviso no Redis (`tunel_pela_vpn`, abaixo)
+    que a tela Celulares mostra no lugar de um "sem sinal" mudo. No máximo 1
+    aviso por link e IP por minuto (contado em memória); gravar é em segundo
+    plano, com prazo de 3 s — Redis fora ou lento não atrasa nem muda a
+    recusa;
   - nunca conecta no destino pedido: só no proxy da empresa, que tem de ser IP
     público e não pode ser o servidor — não vira porta para dentro do servidor
     nem da rede docker;
@@ -143,7 +154,15 @@ O que fica em aberto (escolha consciente para o teste):
 | `met:<id>` | o que muda, campo a campo: bytes, conexões, aberto/cortado (quando, quem, IP), preso ao IP, outro IP recusado | tempo + 1 h |
 | `usado:<usuario>` | "existiu" (não conta como senha errada) | tempo + 1 dia |
 | `ativos` | ids para a lista | 2 dias |
+| `tunel_pela_vpn` | lista dos avisos "túnel do celular pela VPN" (JSON `quando`, `link`, `ip`, `destino`, `porta`, `motivo`, `empresa_id`; mais novo primeiro, até 50); a api lê com `comum.ler_tunel_pela_vpn` | 1 dia (renova a cada aviso) |
 | canal `cortar` | "Cortar agora" avisa o intermediário | — |
+
+Os avisos do túnel, pela api (o mesmo Redis e o mesmo prefixo da tela):
+`await ler_tunel_pela_vpn(await servico._redis(), servico.chaves(), desde=<epoch>)`
+devolve a lista, do mais novo para o mais velho; `nome_do_link(r, k, link_id)`
+dá `empresa` (apelido) e `nome` ("ML Atlas · até 14:30") enquanto o cartão
+`link:<id>` existir (tempo do link + 1 h; depois disso, sobra o `empresa_id`
+do aviso). As duas estão em `app/ip_celular/comum.py`.
 
 Sem migration: nada vai para o banco. A trilha fica no Histórico (gerou, viu
 o QR de novo, cortou, soltou — com quem e qual empresa), no log da api
@@ -173,8 +192,10 @@ o QR de novo, cortou, soltou — com quem e qual empresa), no log da api
    ```
 
    Opcional: `IPCEL_HOST_PUBLICO=app.hadken.com` (é o padrão, tirado do
-   APP_URL) e `IPCEL_BLOQUEAR=46.225.188.20` (é o padrão no
-   docker-compose.prod.yml; acrescentar outros IPs do servidor, se houver).
+   APP_URL) e `IPCEL_BLOQUEAR=46.225.188.20,216.238.120.147` (é o padrão no
+   docker-compose.prod.yml: este servidor e a ponte de SP dos celulares;
+   acrescentar outros IPs nossos, se houver). Atenção: `IPCEL_BLOQUEAR` no
+   `.env` SUBSTITUI o padrão — se existir lá, tem de trazer os dois IPs.
    `IPCEL_REDIS_URL` NÃO vai no `.env`: já está no docker-compose.yml (api e
    intermediário → `redis://ipcel_redis:6379/0`).
    Sem a chave o recurso fica desligado: a janela diz "ainda não foi ligado no

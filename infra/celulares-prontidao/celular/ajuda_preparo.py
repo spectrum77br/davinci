@@ -18,6 +18,10 @@ Subcomandos:
   banner --porta P [--tempo S]        lê o cumprimento "RFB 003.008" da tela
   escuta --porta N                    lê a saída de `ss -ltn`/`netstat -ltn` (stdin) e diz
                                       se a porta escuta só dentro do celular
+  vpn-apps --uid N [--uid M...]       lê a saída de `dumpsys connectivity` (stdin) e diz, para
+                                      cada uid, se ele sai pela VPN conectada (Hiddify):
+                                      "sem_vpn", ou "vpn <faixas>", "outros <n|?>" e uma
+                                      linha "<uid> dentro|fora|desconhecido" por uid
 """
 
 import argparse
@@ -352,6 +356,142 @@ def escuta(texto, porta):
     return "loopback" if achou else "nada"
 
 
+# ---------------------------------------------------------------- VPN por app (Hiddify)
+#
+# Com o "Roteamento por aplicativo" desligado, o Hiddify leva TODOS os apps pela VPN,
+# inclusive o Termux: os túneis do DaVinci saem pelo IP da loja, que recusa o nosso
+# servidor, e o celular fica sem sinal (celular 1, 10/12). O certo é só o Chrome.
+#
+# No `dumpsys connectivity` (Android 14+) cada rede é uma linha "NetworkAgentInfo{...}"
+# com "ni{VPN CONNECTED ...}" e, nas capacidades, "Uids: <{10168-10168, 20168-20168}>"
+# (uma faixa de um uid só sai "Uid: 10168"). Embaixo, mais recuados, vêm os pedidos dos
+# apps ("NetworkRequest [...]"), cada um com o "Uid:" de QUEM PEDIU: esses não contam.
+# Com "Apenas proxy" no Chrome, a VPN leva o uid dele e o do sandbox dele (uid + 10000).
+
+RE_VPN_CONECTADA = re.compile(
+    r"\bVPN(?:/\S+)? CONNECTED\b"  # ni{VPN CONNECTED extra: ...}
+    r"|\btype: VPN\[[^\]]*\], state: CONNECTED\b"  # o NetworkInfo por extenso
+)
+# "OwnerUid:", "RequestorUid:", "AdminUids:" e "AllowedUids:" ficam de fora (letra colada antes).
+RE_UIDS = re.compile(r"(?<![A-Za-z])Uids:\s*<\s*\{([^{}]*)\}\s*>|(?<![A-Za-z])Uid:\s*(\d+)")
+RE_FAIXA_UID = re.compile(r"(\d+)(?:\s*-\s*(\d+))?")
+
+
+def _recuo(ln):
+    return len(ln) - len(ln.lstrip())
+
+
+def _blocos_de_rede(texto):
+    """Separa as redes: cada bloco começa na linha com "NetworkAgentInfo" e leva as linhas
+    de baixo mais recuadas (mesmo as que citam outra rede). Linha com recuo igual ou menor
+    fecha o bloco; linha em branco não conta. Sem nenhum "NetworkAgentInfo" no texto
+    (formato diferente), a linha da VPN conectada é que abre o bloco."""
+    linhas = texto.splitlines()
+    abre_com_nai = any("NetworkAgentInfo" in ln for ln in linhas)
+    blocos = []
+    atual = None
+    recuo = 0
+    for ln in linhas:
+        if not ln.strip():
+            continue
+        if atual is not None and _recuo(ln) > recuo:
+            atual.append(ln)
+            continue
+        atual = None
+        abre = "NetworkAgentInfo" in ln if abre_com_nai else RE_VPN_CONECTADA.search(ln)
+        if abre:
+            atual = [ln]
+            recuo = _recuo(ln)
+            blocos.append(atual)
+    return blocos
+
+
+def _faixas_da_vpn(linhas):
+    """[(ini, fim)] dos uids que a VPN leva; None se não deu para ler (formato estranho)."""
+    faixas = []
+    achou = False
+    for ln in linhas:
+        for m in RE_UIDS.finditer(ln):
+            achou = True
+            if m.group(2) is not None:
+                u = int(m.group(2))
+                faixas.append((u, u))
+                continue
+            for item in m.group(1).split(","):
+                item = item.strip()
+                if not item:
+                    continue  # "Uids: <{}>": a VPN não leva ninguém
+                f = RE_FAIXA_UID.fullmatch(item)
+                if not f:
+                    return None
+                ini = int(f.group(1))
+                fim = int(f.group(2) or f.group(1))
+                if fim < ini:
+                    return None
+                faixas.append((ini, fim))
+    return faixas if achou else None
+
+
+def vpn_apps(texto, uids):
+    """None se não há VPN conectada; senão (vpns, estados).
+
+    vpns: por VPN conectada, a lista de faixas de uid (None = não deu para ler).
+    estados: {uid: 'dentro' | 'fora' | 'desconhecido'}. Com mais de uma VPN, basta uma
+    levar o uid para ele estar dentro.
+    """
+    vpns = []
+    for bloco in _blocos_de_rede(texto):
+        # pedido de app: o "Uid:" é de quem pediu a rede, não de quem a VPN leva
+        linhas = [ln for ln in bloco if "NetworkRequest" not in ln]
+        if any(RE_VPN_CONECTADA.search(ln) for ln in linhas):
+            vpns.append(_faixas_da_vpn(linhas))
+    if not vpns:
+        return None
+    estados = {}
+    for u in uids:
+        if any(f is not None and any(a <= u <= b for a, b in f) for f in vpns):
+            estados[u] = "dentro"
+        elif any(f is None for f in vpns):
+            estados[u] = "desconhecido"
+        else:
+            estados[u] = "fora"
+    return vpns, estados
+
+
+def _uid_sandbox(uid):
+    """Uid do sandbox de SDK do app (Android 13+): o mesmo usuário, appId + 10000."""
+    return uid + 10000 if 10000 <= uid % 100000 <= 19999 else None
+
+
+def outros_na_vpn(vpns, uids):
+    """Quantos uids as VPNs levam além dos dados (e dos sandboxes deles); None se alguma
+    VPN não deu para ler. Com "Apenas proxy" só no Chrome, dá 0."""
+    if any(f is None for f in vpns):
+        return None
+    juntas = []
+    for a, b in sorted(f for v in vpns for f in v):
+        if juntas and a <= juntas[-1][1] + 1:
+            juntas[-1][1] = max(juntas[-1][1], b)
+        else:
+            juntas.append([a, b])
+    conhecidos = set(uids) | {s for s in map(_uid_sandbox, uids) if s is not None}
+    levados = sum(1 for u in conhecidos if any(a <= u <= b for a, b in juntas))
+    return sum(b - a + 1 for a, b in juntas) - levados
+
+
+def faixas_texto(vpns):
+    """'10168,20168' / 'nenhum' / '?' por VPN, separadas por ' + '."""
+    partes = []
+    for f in vpns:
+        if f is None:
+            partes.append("?")
+        elif not f:
+            partes.append("nenhum")
+        else:
+            partes.append(",".join(str(a) if a == b else f"{a}-{b}" for a, b in f))
+    return " + ".join(partes)
+
+
 # ---------------------------------------------------------------- main
 
 def main(argv=None):
@@ -390,6 +530,9 @@ def main(argv=None):
 
     s = sub.add_parser("escuta")
     s.add_argument("--porta", type=int, required=True)
+
+    s = sub.add_parser("vpn-apps")
+    s.add_argument("--uid", type=int, action="append", required=True)
 
     a = p.parse_args(argv)
 
@@ -438,6 +581,19 @@ def main(argv=None):
         if r.startswith("exposto"):
             return 3
         return 4 if r == "desconhecido" else 0
+    if a.cmd == "vpn-apps":
+        # bytes: o dumpsys pode trazer nome de Wi-Fi fora do UTF-8
+        r = vpn_apps(sys.stdin.buffer.read().decode("utf-8", "replace"), a.uid)
+        if r is None:
+            print("sem_vpn")
+            return 0
+        vpns, estados = r
+        print("vpn " + faixas_texto(vpns))
+        outros = outros_na_vpn(vpns, a.uid)
+        print(f"outros {'?' if outros is None else outros}")
+        for u in a.uid:
+            print(f"{u} {estados[u]}")
+        return 0
     return 2
 
 
