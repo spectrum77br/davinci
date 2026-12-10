@@ -26,7 +26,8 @@ from unittest import mock
 import pytest
 from test_core import run
 
-from app.erp_local import bling_mirror, categories, product_details, tags_envio
+from app.erp_local import bling_mirror, categories, estoque_proprio, product_details, tags_envio
+from app.erp_local.core import ERPError
 
 # A lista de Cadastros › Tag de envio como está em produção (10/12/2026).
 TAGS = [".cd", ".ci", ".dv", ".pi", ".ra", ".sp"]
@@ -195,17 +196,19 @@ def test_clonar_grava_so_o_codigo_novo(base):
     assert retrato(base) == {**antes, "dg311.sp": "active"}
 
 
-def test_copiar_para_uma_tag_grava_so_a_tag_pedida(base):
-    # Guarda da regra sem tag (10/12/2026): Copiar dg312.ci para o .sp grava só o dg312.sp. Com a
-    # M-686, o próprio criar do dg312.ci já criava o dg312.sp e os outros (e trazia o dg312.ra de
-    # volta): por isso a montagem também é conferida, antes da cópia.
+def test_copiar_para_uma_tag_nao_grava_nada(base):
+    # Guarda da regra sem tag (10/12/2026): com a M-686, o próprio criar do dg312.ci já criava o
+    # dg312.sp e os outros (e trazia o dg312.ra de volta): por isso a montagem é conferida. Com o
+    # M-741 (main 71093123) o Copiar saiu: o product.tag_copy responde 410 e não grava nada.
     excluido(base, "dg312.ra")
     criar(base, "dg312.ci")
     antes = retrato(base)
     do_numero = {sku: s for sku, s in antes.items() if sku.startswith("dg312")}
     assert do_numero == {"dg312.ci": "active", "dg312.ra": "deleted"}
-    run(base, "product.tag_copy", {"sku": "dg312.ci", "tag": ".sp", "tags": TAGS})
-    assert retrato(base) == {**antes, "dg312.sp": "active"}
+    with pytest.raises(ERPError) as recusa:
+        run(base, "product.tag_copy", {"sku": "dg312.ci", "tag": ".sp", "tags": TAGS})
+    assert (recusa.value.status, recusa.value.message) == (410, estoque_proprio.COPIAR_SAIU)
+    assert retrato(base) == antes
 
 
 # --------------------------------------------------------------- 2. ativar

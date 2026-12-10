@@ -639,7 +639,10 @@ def test_cut_the_routes_answer_as_davinci_did_and_write_here(tmp_path, monkeypat
 
 # ---- Regra sem tag de armazém (10/12/2026): Copiar produto e Trocar a tag desligados
 
-OFF_COPY = "Copiar produto foi desligado pela regra sem tag de armazém (10/12/2026)."
+# M-741 (main 71093123): o Copiar saiu. As rotas respondem o 410 do main ({"code","message"});
+# a porta geral (/commands) recusa o tag_copy e o clone com a mesma frase em "detail".
+OFF_COPY = estoque_proprio.COPIAR_SAIU
+COPY_GONE = {"code": "copiar_saiu", "message": OFF_COPY}
 OFF_RETAG = "Troca de tag em massa foi desligada pela regra sem tag de armazém (10/12/2026)."
 
 
@@ -692,22 +695,30 @@ def test_cut_copy_and_retag_answer_410_and_write_nothing(
         )
         products, balances = _products(erp), _balances(erp)
         sent = (
-            ("/copiar/previa", {"sku": "a001.cd", "tags": TAGS}, OFF_COPY),
-            ("/copiar/previa", {"sku": "a001.cd", "tag": ".sp", "tags": TAGS}, OFF_COPY),
-            ("/copiar", {"sku": "a001.cd", "tag": ".sp", "tags": TAGS}, OFF_COPY),
-            ("/copiar", {"sku": "p1.cd+a001.cd", "tag": ".sp", "tags": TAGS}, OFF_COPY),
-            ("/copiar", {}, OFF_COPY),
-            ("/trocar-tag/previa", {"skus": ["a001.cd"], "tag": ".us", "tags": TAGS}, OFF_RETAG),
-            ("/trocar-tag", {"skus": ["a001.cd", "demo.fone"], "tag": ".us"}, OFF_RETAG),
-            ("/trocar-tag", {}, OFF_RETAG),
+            ("/copiar/previa", {"sku": "a001.cd", "tags": TAGS}, COPY_GONE),
+            ("/copiar/previa", {"sku": "a001.cd", "tag": ".sp", "tags": TAGS}, COPY_GONE),
+            ("/copiar", {"sku": "a001.cd", "tag": ".sp", "tags": TAGS}, COPY_GONE),
+            ("/copiar", {"sku": "p1.cd+a001.cd", "tag": ".sp", "tags": TAGS}, COPY_GONE),
+            ("/copiar", {}, COPY_GONE),
+            (
+                "/trocar-tag/previa",
+                {"skus": ["a001.cd"], "tag": ".us", "tags": TAGS},
+                {"detail": OFF_RETAG},
+            ),
+            (
+                "/trocar-tag",
+                {"skus": ["a001.cd", "demo.fone"], "tag": ".us"},
+                {"detail": OFF_RETAG},
+            ),
+            ("/trocar-tag", {}, {"detail": OFF_RETAG}),
         )
-        for route, body, text in sent:
+        for route, body, answer in sent:
             reply = c.post(
                 estoque_proprio.PREFIX + route,
                 json=body,
                 headers={**LOCAL, "Idempotency-Key": str(uuid4())},
             )
-            assert (reply.status_code, reply.json()) == (410, {"detail": text}), route
+            assert (reply.status_code, reply.json()) == (410, answer), route
         # Nor through the general door, whatever the profile.
         for kind, payload, text in (
             ("product.tag_copy", {"sku": "a001.cd", "tag": ".sp", "tags": TAGS}, OFF_COPY),
