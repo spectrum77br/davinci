@@ -48,5 +48,27 @@ def test_m743_a_busca_acha_pela_descricao_do_cadastro_e_segue_pelo_titulo():
     assert sem[3] == [fold("zz123"), fold("Produto sem cadastro")]
 
 
+def test_m743_sem_o_registro_acha_pelo_numero_so_pelas_tags_de_cadastros():
+    src = _src()
+    src["products"]["z2827"] = ("Mala nova Z2827", "simple", [])
+    # Sem a reserva (sem saida): dg010 acha dg010.ci pelo número; o item traz a descrição e a busca a acha.
+    item, facets = store_sales_filtros._item(src, "dg010", "Oukitel Wp60", Decimal(1))
+    assert item["descricao"] == "Uranyx WP60 5G 24.256" and fold("WP60 5G") in _texto(facets)
+    # O kit pelo kit, sem o armazém em nenhuma peça.
+    kit, _ = store_sales_filtros._item(src, "dg086+a001", "Kit F112 + Fone", Decimal(1))
+    assert kit["descricao"] == "Uranyx F112 Pro 5G 24.256 + Fone"
+    # .us não é armazém de Cadastros: o usado não pega a Descrição do novo (fica o título na tela).
+    for sku in ("dg010.us", "z2827.us"):
+        usado, _ = store_sales_filtros._item(src, sku, "Usado de vitrine", Decimal(1))
+        assert usado["descricao"] == "", sku
+    # Sem a lista de Cadastros lida, só o código exato.
+    sem_lista = {**_src(), "tags_envio": ()}
+    item, _ = store_sales_filtros._item(sem_lista, "dg010", "Oukitel Wp60", Decimal(1))
+    assert item["descricao"] == ""
+    # A lista projeta a descrição do item (com_estoque não troca uma descrição achada).
+    projetado = store_sales_filtros.com_estoque({**item, "descricao": "X"}, {})
+    assert projetado["descricao"] == "X"
+
+
 def test_m743_o_excel_chama_a_coluna_de_descricao_com_a_chave_de_sempre():
     assert store_sales_excel.COLUMNS["produtos"][0] == "Descrição"

@@ -1,8 +1,9 @@
 // M-743 (10/12/2026, prévia aprovada pelo dono): em Pedidos › Pedidos a coluna "Produtos" passa a se chamar
 // "Descrição" (cabeçalho, Layout e Excel; a chave segue 'produtos') e mostra a Descrição do produto no cadastro
-// (Estoque › Produtos, o nome da linha da tabela de preços), achada pelo código do item e, sem ele, pelo número
-// (o código sem o armazém do fim: dg010 acha dg010.ci; o kit pelo kit). Sem cadastro, o título do anúncio, como
-// antes. A dica diz "Anúncio: <título> (código)" e, no kit, as peças. A busca acha também pela Descrição: é do
+// (Estoque › Produtos, o nome da linha da tabela de preços). Quem acha pelo número (o código sem o armazém do
+// fim, só as tags de Cadastros: dg010 acha dg010.ci; o kit pelo kit) é o servidor, que manda `descricao` em cada
+// item (test_pedidos_descricao_m743.py); a tela usa essa e só completa pelo código exato do cadastro carregado,
+// nunca tirando o fim do código (.us não é armazém). Sem nada, o título do anúncio, como antes. A dica diz "Anúncio: <título> (código)" e, no kit, as peças. A busca acha também pela Descrição: é do
 // servidor (test_store_sales_lista.py::test_m743_a_busca_acha_pela_descricao_do_cadastro); o Excel,
 // test_store_sales_excel.py. As telas de verdade (index.html) num navegador de mentira (jsdom), como pedidos2.cjs.
 const {test,afterEach}=require('node:test');
@@ -36,17 +37,20 @@ const CADASTRO=[
  produto('dg086.ci+a001.ci','Uranyx F112 Pro 5G 24.256 + Fone',{components:[{sku:'dg086.ci',quantity:'1'},{sku:'a001.ci',quantity:'1'}]}),
  produto('x999.ci','Excluído',{status:'deleted'}),
 ];
-const item=(sku,nome,o={})=>({sku,nome,quantidade:o.quantidade||'1',categoria:'',tag:'',kit:!!o.componentes,componentes:o.componentes||[]});
+const item=(sku,nome,o={})=>({sku,nome,quantidade:o.quantidade||'1',categoria:'',tag:'',kit:!!o.componentes,componentes:o.componentes||[],...(o.descricao!==undefined?{descricao:o.descricao}:{})});
 const venda=(n,itens)=>({...plain(VENDAS[0]),number:`MP${n}`,bling_number:String(n),skus:itens.map(i=>i.sku),bling_skus:itens.map(i=>i.sku),itens});
 const VENDAS_M743=[
- venda(313759,[item('dg010',OUKITEL)]),
- venda(313734,[item('dg086','Celular F112 Pro',{quantidade:'2'}),item('a001','Fone com fio P2')]),
- venda(313800,[item('dg086+a001','Kit F112 + Fone',{componentes:[{sku:'dg086.ci',nome:'Uranyx F112 Pro 5G 24.256',quantidade:'1',por_kit:'1',categoria:'',tag:'.ci'},{sku:'a001.ci',nome:'Uranyx Fone com fio',quantidade:'1',por_kit:'1',categoria:'',tag:'.ci'}]})]),
+ venda(313759,[item('dg010',OUKITEL,{descricao:'Uranyx WP60 5G 24.256'})]),
+ venda(313734,[item('dg086','Celular F112 Pro',{quantidade:'2',descricao:'Uranyx F112 Pro 5G 24.256'}),item('a001','Fone com fio P2',{descricao:'Uranyx Fone com fio'})]),
+ venda(313800,[item('dg086+a001','Kit F112 + Fone',{descricao:'Uranyx F112 Pro 5G 24.256 + Fone',componentes:[{sku:'dg086.ci',nome:'Uranyx F112 Pro 5G 24.256',quantidade:'1',por_kit:'1',categoria:'',tag:'.ci'},{sku:'a001.ci',nome:'Uranyx Fone com fio',quantidade:'1',por_kit:'1',categoria:'',tag:'.ci'}]})]),
  venda(313801,[item('b051.24','Mala de Bordo ABS 24 Polegadas')]),
  venda(313802,[item('zz123','Produto sem cadastro XYZ')]),
  venda(313803,[item('x999','Título do anúncio do excluído')]),
  // A lista do servidor já traz a Descrição do registro do item (`descricao`): vale primeiro (quem só consulta não lê o cadastro).
- venda(313804,[{...item('zz777','Título do anúncio Z'),descricao:'Descrição do registro (servidor)'}]),
+ venda(313804,[item('zz777','Título do anúncio Z',{descricao:'Descrição do registro (servidor)'})]),
+ // O usado (.us, fim fora da lista de Cadastros) sem descrição do servidor: a tela não tira o fim e não acha o
+ // dg010.ci do cadastro (o novo); fica o título do anúncio.
+ venda(313805,[item('dg010.us','Celular usado WP60 vitrine',{descricao:''})]),
 ];
 
 async function setup(opts={}){
@@ -70,22 +74,23 @@ async function setup(opts={}){
  return e;
 }
 
-test('M-743: the column is "Descrição" (header and Layout; the key stays "produtos"); each item shows the Descrição of the registry found by the code and, without it, by the number (dg010 → dg010.ci, the active one wins; the kit by the kit); the tip says "Anúncio: <title> (code)" and the kit parts',async()=>{
+test('M-743: the column is "Descrição" (header and Layout; the key stays "produtos"); each item shows the Descrição the server found (by the record or the number) and, without it, the one of the exact code in the loaded registry, never cutting the end of the code (.us); the tip says "Anúncio: <title> (code)" and the kit parts',async()=>{
  const e=await setup(),d=e.d;
  assert.ok(e.headers().includes('Descrição'),'cabeçalho: '+e.headers().join(','));assert.ok(!e.headers().includes('Produtos'));
  assert.ok(e.headers().includes('Produtos categoria'),'as outras colunas ficam como estão');
- // dg010: sem o armazém no código do item, acha dg010.ci (o ativo; o .sp inativo tem outra descrição).
+ // dg010: a Descrição que o servidor achou pelo número (dg010.ci).
  assert.deepEqual(e.linhas(313759),[['Uranyx WP60 5G 24.256',`Anúncio: ${OUKITEL} (dg010)`]]);
- // Dois itens, um embaixo do outro, com o "2× " na frente; o simples dg086 acha o simples, não o kit.
+ // Dois itens, um embaixo do outro, com o "2× " na frente.
  assert.deepEqual(e.linhas(313734),[['2× Uranyx F112 Pro 5G 24.256','Anúncio: 2× Celular F112 Pro (dg086)'],['Uranyx Fone com fio','Anúncio: Fone com fio P2 (a001)']]);
  // O kit: a Descrição do kit no cadastro; a dica com as peças, como antes.
  assert.deepEqual(e.linhas(313800),[['Uranyx F112 Pro 5G 24.256 + Fone','Anúncio: Kit F112 + Fone (dg086+a001) — Uranyx F112 Pro 5G 24.256 (dg086.ci) · Uranyx Fone com fio (a001.ci)']]);
- // O código igual ao do cadastro (mala sem armazém).
+ // Sem descrição do servidor, o código igual ao do cadastro carregado (mala sem armazém).
  assert.deepEqual(e.linhas(313801),[['Mala ABS 24','Anúncio: Mala de Bordo ABS 24 Polegadas (b051.24)']]);
  // Sem produto no cadastro (ou só excluído): o título do anúncio, como antes, nunca vazio.
  assert.deepEqual(e.linhas(313802),[['Produto sem cadastro XYZ','Anúncio: Produto sem cadastro XYZ (zz123)']]);
  assert.deepEqual(e.linhas(313803),[['Título do anúncio do excluído','Anúncio: Título do anúncio do excluído (x999)']]);
  assert.deepEqual(e.linhas(313804),[['Descrição do registro (servidor)','Anúncio: Título do anúncio Z (zz777)']]);
+ assert.deepEqual(e.linhas(313805),[['Celular usado WP60 vitrine','Anúncio: Celular usado WP60 vitrine (dg010.us)']]);
  // O Código segue com a dica de antes (sem "Anúncio:").
  assert.equal(e.cell(313759,'Código').querySelector('.pv-linha').title,`${OUKITEL} (dg010)`);
  // A célula segue com o texto inteiro (desc-inteira), como a M-658.
@@ -104,9 +109,9 @@ test('M-743: the search box sends the words to the server as before (the server 
  caixa.value='WP60 5G';caixa.dispatchEvent(new e.w.Event('input',{bubbles:true}));await wait(300);await settle();
  assert.equal(e.lists().length,antes+1);assert.equal(e.lists().at(-1).body.q,'WP60 5G');
  // Outro cadastro lido (o state novo): a Descrição muda na próxima pintura, pelo cadastro novo.
- const nova=ps=>ps.map(p=>p.sku==='dg010.ci'?{...p,name:'Uranyx WP60 5G 24.256 (nova)'}:p);
+ const nova=ps=>ps.map(p=>p.sku==='b051.24'?{...p,name:'Mala ABS 24 (nova)'}:p);
  e.f.state.products=nova(e.f.state.products);e.w.__m743.reler(nova);
  const caixa2=d.querySelector('#pv-bar input[name="query"]');caixa2.value='';caixa2.dispatchEvent(new e.w.Event('input',{bubbles:true}));await wait(300);await settle();
  assert.equal(e.lists().length,antes+2,'a lista lida de novo');
- assert.equal(e.linhas(313759)[0][0],'Uranyx WP60 5G 24.256 (nova)');
+ assert.equal(e.linhas(313801)[0][0],'Mala ABS 24 (nova)');
 });

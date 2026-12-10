@@ -916,31 +916,22 @@ function pvLines(s,fn,{cls='',kitTip=false}={}){
  return `${td}${items.map(i=>{const t=fn(i),tip=t===pvDash?'':kitTip?pvItemTip(i,kitTip==='anuncio'):t;return `<span class="pv-linha"${pvTip(tip)}>${esc(t)}</span>`;}).join('')}</td>`;
 }
 // M-743 (10/12/2026): a coluna Descrição (a chave segue 'produtos': o Layout salvo abre igual) mostra a Descrição
-// do produto no cadastro (Estoque › Produtos, o nome da linha da tabela de preços), achada pelo código do item e,
-// sem ele no cadastro, pelo número (o código sem o armazém do fim: dg010 acha dg010.ci; o kit pelo kit). Sem
-// produto no cadastro, o título do anúncio, como antes (nunca vazio). Uma passada por leitura dos produtos.
-let pvDescGuardada={de:null,tags:null,exato:new Map(),porNumero:new Map()};
-function pvDescMapa(){
- const produtos=state?.products||[],lidas=typeof numeroTags==='function'?numeroTags():[];
- const tags=(lidas.length?lidas:pvOpcoes.tags.map(t=>String(t).trim().toLowerCase())).filter(t=>t&&!t.includes('+')),chave=tags.join(' ');
- if(pvDescGuardada.de===produtos&&pvDescGuardada.tags===chave)return pvDescGuardada;
- const exato=new Map(),porNumero=new Map();
- for(const p of produtos){
-  const status=productStatusOf(p),nome=String(p.name||'').trim(),sku=String(p.sku||'').trim().toLowerCase();
-  if(status==='deleted'||!nome||!sku)continue;
-  exato.set(sku,nome);
-  const k=`${hasComposition(p)}|${numeroDoCodigo(sku,tags)}`,ja=porNumero.get(k);
-  if(!ja||(!ja.ativo&&status==='active'))porNumero.set(k,{nome,ativo:status==='active'});
- }
- return pvDescGuardada={de:produtos,tags:chave,exato,porNumero};
-}
+// do produto no cadastro (Estoque › Produtos, o nome da linha da tabela de preços). Quem acha é o servidor
+// (`descricao` de cada item: o registro do item ou, sem ele, o número pelas tags de Cadastros › Tag de envio),
+// para todos, quem só consulta também; a tela só completa pelo código exato no cadastro carregado. Sem nada, o
+// título do anúncio, como antes (nunca vazio). Nada de tirar o fim do código aqui: .us e outros fins fora da
+// lista não são armazém.
+let pvDescGuardada={de:null,exato:new Map()};
 function pvDescricao(i){
  const sku=String(i?.sku||'').trim().toLowerCase();if(!sku)return '';
- const m=pvDescMapa();if(m.exato.has(sku))return m.exato.get(sku);
- const numero=numeroDoCodigo(sku,m.tags?m.tags.split(' '):[]),kit=i.kit===true||sku.includes('+');
- return (m.porNumero.get(`${kit}|${numero}`)||m.porNumero.get(`${!kit}|${numero}`))?.nome||'';
+ const produtos=state?.products||[];
+ if(pvDescGuardada.de!==produtos){
+  const exato=new Map();
+  for(const p of produtos){const nome=String(p.name||'').trim(),k=String(p.sku||'').trim().toLowerCase();if(productStatusOf(p)!=='deleted'&&nome&&k)exato.set(k,nome);}
+  pvDescGuardada={de:produtos,exato};
+ }
+ return pvDescGuardada.exato.get(sku)||'';
 }
-// A do servidor (`descricao`, o registro do item na lista) vem primeiro: quem só consulta não lê o cadastro.
 const pvProdutoText=i=>`${pvTimes(i)}${String(i.descricao||'').trim()||pvDescricao(i)||i.nome||i.sku||pvDash}`;
 // O rastreio que a pessoa leu agora no selo "Ler na conta" (até a próxima leitura da lista trazê-lo).
 const pvTracking=new Map();

@@ -38,6 +38,7 @@ from app.erp_local import (
     store_sales,
     tags_envio,
 )
+from app.erp_local import numero as numero_do_codigo
 from app.erp_local.core import ERPError
 from app.erp_local.listings import PLATFORMS
 
@@ -535,6 +536,28 @@ def _sources(db, before=None):
 # ---------------------------------------------------------------- one row
 
 
+def _descricao(src, record, sku, product):
+    """M-743: a Descrição do produto no cadastro para a coluna Descrição de Pedidos (tela, Excel e
+    busca). O registro do item (o código, ou o da reserva); sem ele, pelo número: o código sem o
+    armazém do fim, só as tags de Cadastros › Tag de envio (dg010 acha dg010.ci; .us e outros fins
+    fora da lista ficam inteiros), o kit pelo kit. Sem nada, "" (a tela mostra o título do anúncio)."""
+    if product and product[0]:
+        return product[0]
+    tags = src.get("tags_envio") or ()
+    if not tags:
+        return ""
+    por_numero = src.get("descricao_por_numero")
+    if por_numero is None:
+        por_numero = {}
+        for code, (nome, kind, _) in src["products"].items():
+            if nome:
+                por_numero.setdefault((kind == "kit", numero_do_codigo.numero(code, tags)), nome)
+        src["descricao_por_numero"] = por_numero
+    n = numero_do_codigo.numero(sku, tags)
+    kit = "+" in str(sku)
+    return por_numero.get((kit, n)) or por_numero.get((not kit, n)) or ""
+
+
 def _item(src, sku, name, quantity, saida=None):
     """One item as the columns show it; a kit with its parts (quantity = kit × part). With what
     the filters and the search look at. Kept per build: many sales sell the same thing.
@@ -578,6 +601,7 @@ def _item(src, sku, name, quantity, saida=None):
         or tag_do_cadastro(sku, src["categories"].get(record, ""), src.get("tags_envio", ())),
         "kit": kit,
         "componentes": parts,
+        "descricao": _descricao(src, record, sku, product),
     }
     if saida:
         item["registro"] = record
@@ -589,7 +613,7 @@ def _item(src, sku, name, quantity, saida=None):
         [fold(w) for p in pieces for w in (p["sku"], p["nome"])]
         + ([fold(record)] if saida else [])
         # M-743: a busca acha também pela Descrição do cadastro (a coluna Descrição da tela).
-        + ([fold(product[0])] if product and product[0] else []),
+        + ([fold(item["descricao"])] if item["descricao"] else []),
     )
     src["items"][memo_key] = found = (item, facets)
     return found
@@ -1405,7 +1429,7 @@ def com_estoque(item, catalogo):
         "estoque": p["disponivel"] if p else None,
         # M-743: a Descrição do cadastro (do registro do item) para a coluna Descrição, também de quem
         # só consulta (a tela dele não lê o cadastro do ERP); sem cadastro, "".
-        "descricao": p["nome"] if p else "",
+        "descricao": item.get("descricao") or (p["nome"] if p else ""),
     }
 
 
