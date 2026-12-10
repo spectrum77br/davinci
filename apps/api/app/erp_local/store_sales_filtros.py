@@ -319,6 +319,20 @@ def _catalog(db):
             "JOIN own_categories c ON c.id=pc.category_id",
         )
     }
+    from app.erp_local import armazem
+
+    if armazem.nova(db):
+        # O item que chega sem o armazém é o próprio produto (o número): nome, kit e categoria dele.
+        for r in db.execute("SELECT sku,name,kind,components FROM products"):
+            products.setdefault(
+                r["sku"], (r["name"], r["kind"], json.loads(r["components"] or "[]"))
+            )
+        for r in _safe(
+            db,
+            "SELECT pc.sku,c.name FROM own_product_categories pc "
+            "JOIN own_categories c ON c.id=pc.category_id",
+        ):
+            categories.setdefault(r[0], r[1])
     return products, categories
 
 

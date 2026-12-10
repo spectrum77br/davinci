@@ -1446,6 +1446,10 @@ def _evento(db, gravacao, bling_id, numero, troca, efeito, key, feito_em, *, his
 def reservando(db, sku) -> list[dict]:
     """Os pedidos vivos do livro que seguram esta peça, do mais novo para o mais velho (Histórico do
     produto, "Reservado em")."""
+    # O código com o armazém (dg019.sp), na base sem a tag, é a peça "dg019@.sp" do livro.
+    numero, depot = armazem.onde(db, sku)
+    if depot != armazem.GERAL:
+        sku = armazem.chave(numero, depot)
     try:
         rows = db.execute(
             "SELECT r.numero,p.quantidade FROM reserva_pedidos_pecas p JOIN reserva_pedidos r "

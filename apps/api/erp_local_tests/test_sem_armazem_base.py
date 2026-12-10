@@ -731,3 +731,36 @@ def test_saldo_das_lojas_e_previa_iguais_antes_e_depois(erp, cena):
         assert db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='produto_armazens_codigo'"
         ).fetchone()
+
+
+def test_quem_reserva_e_o_item_da_loja_na_base_nova(erp, cena):
+    """Histórico do produto › "Reservado em" e o item que a loja manda: iguais antes × depois; o
+    código sem o armazém e sem vínculo, na base nova, é o próprio produto."""
+    from app.erp_local import native_ingest, store_sales_filtros
+
+    dv = cena
+    dv.pedido(1001, "6", itens=(("dg9.sp", 2),))
+    tr.rodar(erp, dv)
+    with erp.connection() as db:
+        antes = (rp.reservando(db, "dg9.sp"), rp.reservando(db, "dg9.ra"))
+        db.execute(
+            "INSERT INTO stock_routes VALUES ('r1','dg9.sp','shopee','i1','Loja','L1','V1',"
+            "'geral',1,'d')"
+        )
+        item = {"line_id": "1", "listing_id": "L1", "variation_id": "V1", "seller_sku": "dg9"}
+        solto = {"line_id": "2", "listing_id": "L9", "variation_id": "V9", "seller_sku": "dg9+a7"}
+        com_tag = {"line_id": "3", "listing_id": "L9", "variation_id": "V9", "seller_sku": "dg9.ra"}
+        vinculo = native_ingest._resolve(db, "i1", item, "shopee")
+        tag = native_ingest._resolve(db, "i1", com_tag, "shopee")
+        assert vinculo["sku"] == "dg9.sp" and tag["sku"] == "dg9.ra"
+        assert native_ingest._resolve(db, "i1", solto, "shopee")["state"] == "missing"
+    assert antes[0] and not antes[1]
+    migrar(erp)
+    with erp.connection() as db:
+        assert (rp.reservando(db, "dg9.sp"), rp.reservando(db, "dg9.ra")) == antes
+        assert native_ingest._resolve(db, "i1", item, "shopee") == vinculo
+        assert native_ingest._resolve(db, "i1", com_tag, "shopee") == tag
+        achado = native_ingest._resolve(db, "i1", solto, "shopee")
+        assert (achado["sku"], achado["kind"], achado["state"]) == ("dg9+a7", "kit", "matched")
+        produtos, _ = store_sales_filtros._catalog(db)
+        assert produtos["dg9+a7"][1] == "kit" and "dg9.sp+a7.sp" in produtos

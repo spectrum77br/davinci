@@ -436,8 +436,12 @@ def resolve_item(db, store, item, *, channel="amazon"):
     # code, checked by the caller.
     if not external or channel not in {"carrefour", "magalu", "ml"} and variation in (None, ""):
         return result
+    from app.erp_local import armazem
+
+    # Com a base sem o armazém no código, o vínculo é (produto, armazém): o item fica no registro
+    # daquele armazém (dg019.sp), como sempre foi; a origem é a do armazém.
     matches = db.execute(
-        "SELECT DISTINCT p.sku,p.kind FROM stock_routes r "
+        "SELECT DISTINCT r.sku,r.depot,p.kind FROM stock_routes r "
         "JOIN products p ON p.sku=r.sku WHERE r.channel=? "
         "AND r.store=? AND r.external_id=? AND r.variation_id IS ? AND r.active=1",
         (channel, store, external, variation),
@@ -445,12 +449,10 @@ def resolve_item(db, store, item, *, channel="amazon"):
     if len(matches) != 1:
         return {**result, "state": "ambiguous" if matches else "missing"}
     matched = matches[0]
-    origin = db.execute("SELECT data FROM catalog_origin WHERE sku=?", (matched["sku"],)).fetchone()
+    origin = armazem.origem(db, matched["sku"], matched["depot"])
     return {
         **result,
-        "sku": matched["sku"],
+        "sku": armazem.codigo_de(matched["sku"], matched["depot"]),
         "kind": matched["kind"],
-        "state": "catalog_review"
-        if origin and json.loads(origin[0])["catalog_state"] != "ready"
-        else "matched",
+        "state": "catalog_review" if origin and origin["catalog_state"] != "ready" else "matched",
     }

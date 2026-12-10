@@ -121,7 +121,9 @@ def apply(erp, db, p):
     if not db.execute(
         "SELECT 1 FROM store_policies WHERE channel=? AND store=?", (channel, store)
     ).fetchone():
-        raise ERPError("ingest_store", "A conta precisa constar no registro próprio de contas.", 409)
+        raise ERPError(
+            "ingest_store", "A conta precisa constar no registro próprio de contas.", 409
+        )
     db.execute(
         "INSERT INTO ingest_accounts(channel,store,enabled,authority,failures,updated_at) "
         "VALUES (?,?,?,'bling',0,?) ON CONFLICT(channel,store) DO UPDATE SET "
@@ -431,10 +433,22 @@ def _resolve(db, store, item, channel):
     resolved = native_orders.resolve_item(db, store, item, channel=channel)
     if not item.get("seller_sku"):
         return resolved
-    row = db.execute("SELECT sku,kind FROM products WHERE sku=?", (item["seller_sku"],)).fetchone()
+    from app.erp_local import armazem
+
+    # r_products: o código da loja com o armazém (dg019.sp) é o registro daquele armazém, nas duas
+    # formas da base. Com a base sem o armazém no código, o código sem armazém que não tem vínculo
+    # é o próprio produto: o armazém é escolhido na reserva.
+    code, origem_de = item["seller_sku"], "r_catalog_origin"
+    row = db.execute("SELECT sku,kind FROM r_products WHERE sku=?", (code,)).fetchone()
+    if not row and not resolved.get("sku") and armazem.nova(db):
+        row = db.execute("SELECT sku,kind FROM products WHERE sku=?", (code,)).fetchone()
+        origem_de = "catalog_origin"
     if not row or (resolved["state"] == "matched" and resolved.get("sku") == row["sku"]):
         return resolved
-    origin = db.execute("SELECT data FROM catalog_origin WHERE sku=?", (row["sku"],)).fetchone()
+    origin = db.execute(
+        f"SELECT data FROM {origem_de} WHERE sku=?",  # noqa: S608 - one of two fixed names
+        (row["sku"],),
+    ).fetchone()
     ready = not origin or json.loads(origin[0])["catalog_state"] == "ready"
     return {
         **resolved,
