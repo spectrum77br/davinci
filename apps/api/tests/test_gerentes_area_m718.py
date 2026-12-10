@@ -273,8 +273,17 @@ async def test_estoque_e_de_quem_abre_o_estoque(client: AsyncClient, auth_as, ce
     # O administrador lê sempre pela API (liberado ou não no ERP).
     auth_as(c["admin"])
     assert await _le("estoque") == (200, 200)
-    # Sem Resumo de nenhuma área: o 403 de antes na melhoria.
+    # M-730: quem só tem a Margem vê o Atendimento (toda pessoa ativa, menos o operador de
+    # estoque) e lê o Resumo dele: a linha que não é dele dá 404, como nas outras áreas.
     auth_as(ninguem)
+    r = await client.patch(f"/api/pricing/resumo/{uuid.uuid4()}/melhoria", json={"melhoria": "x"})
+    assert r.status_code == 404
+    # Sem Resumo de nenhuma área (o operador de estoque sem permissão nenhuma): o 403 de antes.
+    sem_resumo = _pessoa("sem resumo")
+    sem_resumo.stock_tags = ["mala"]
+    db.add(sem_resumo)
+    await db.commit()
+    auth_as(sem_resumo)
     r = await client.patch(f"/api/pricing/resumo/{uuid.uuid4()}/melhoria", json={"melhoria": "x"})
     assert r.status_code == 403
     assert r.json()["detail"] == {"code": "forbidden", "resource": "tabela_precos", "action": "view"}

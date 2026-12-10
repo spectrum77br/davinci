@@ -945,19 +945,23 @@ async function principal() {
       const leitor = montarAbas(false, 'mail')
       // Sem a Caixa Humano (13/11/2026): o `?tab=humano` antigo também cai na Caixa.
       // Sem as Respostas prontas (13/11/2026): a aba saiu.
-      // M-729 (10/12/2026): sem o Manual do agente, as Automáticas e o Banco de respostas; a
-      // Gerente (M-730) ainda escondida. M-731: sem "Contas e modo" (foi para Cadastros › Atendimento).
-      assert.deepEqual(leitor.abasVisiveis.value.map((a) => a.value), ['caixa', 'metricas'])
+      // M-729 (10/12/2026): sem o Manual do agente, as Automáticas e o Banco de respostas. M-731: sem
+      // "Contas e modo" (foi para Cadastros › Atendimento). M-730: com a Gerente, depois de Métricas, para
+      // quem abre a página (a chave `atendimento` do /me é a mesma do Gerente).
+      assert.deepEqual(leitor.abasVisiveis.value.map((a) => a.value), ['caixa', 'metricas', 'gerente'])
       assert.equal(montarAbas(true, 'humano').aba.value, 'caixa')
       assert.equal(leitor.aba.value, 'caixa', 'o ?tab=mail de quem não é admin cai na Caixa')
       assert.deepEqual(idas, [], 'só o ?tab=lojas sai da página')
       assert.equal(montarAbas(false, 'lojas').aba.value, 'caixa')
       assert.deepEqual(idas, [[{ path: '/cadastros/atendimento-contas' }, { replace: true }]], '?tab=lojas → Cadastros › Atendimento › Contas')
-      assert.deepEqual(admin.abasVisiveis.value.map((a) => a.value), ['caixa', 'mail', 'metricas'])
+      assert.deepEqual(admin.abasVisiveis.value.map((a) => a.value), ['caixa', 'mail', 'metricas', 'gerente'])
       // Os links antigos das abas que saíram (M-729) abrem a Caixa, até para o admin.
-      for (const velha of ['banco', 'manual', 'automaticas', 'gerente']) {
+      for (const velha of ['banco', 'manual', 'automaticas']) {
         assert.equal(montarAbas(true, velha).aba.value, 'caixa', `?tab=${velha}`)
       }
+      // M-730: o ?tab=gerente (o link do sino: ?tab=gerente&gerente=resumo) abre o Gerente.
+      assert.equal(montarAbas(false, 'gerente').aba.value, 'gerente')
+      assert.equal(montarAbas(true, 'gerente').aba.value, 'gerente')
       assert.equal(montarAbas(false, 'banco').aba.value, 'caixa', 'o ?tab=banco de quem não é admin cai na Caixa')
       const soEmail = montarAbas(false, 'banco', true)
       assert.ok(soEmail.abasVisiveis.value.some((a) => a.value === 'mail') && !soEmail.abasVisiveis.value.some((a) => a.value === 'banco'))

@@ -62,4 +62,24 @@ assert.match(web('components/GerenteArea.vue'), /const centros = useCentrosDasTa
 const servico = fs.readFileSync(path.resolve(__dirname, '../../api/app/services/gerentes.py'), 'utf8')
 assert.match(servico, /AREA_ATENDIMENTO: "\/atendimento\?tab=gerente&gerente=resumo"/)
 
+// ------------------------------------------------ a tela (pages/atendimento.vue)
+// A aba Gerente depois de Métricas, ligada; o quadro é o GerenteArea do Atendimento, com Tarefas | Resumo no
+// endereço (?gerente=). As abas visíveis e o ?tab=gerente estão em atendimento-email-lojas.cjs.
+{
+  const pagina = web('pages/atendimento.vue')
+  assert.match(pagina, /const ABA_GERENTE_NA_TELA = true/)
+  const abas = [...pagina.matchAll(/\{ value: '([a-z]+)', label: '([^']+)' \}/g)].map((m) => `${m[1]}:${m[2]}`)
+  assert.deepEqual(abas.slice(abas.indexOf('metricas:Métricas'), abas.indexOf('metricas:Métricas') + 2), ['metricas:Métricas', 'gerente:Gerente'], 'Gerente depois de Métricas')
+  // O quadro: só na aba Gerente, a área do Atendimento e a sub-aba ligada ao endereço.
+  const quadros = pagina.match(/<GerenteArea[^>]*\/>/g) || []
+  assert.equal(quadros.length, 1)
+  assert.match(quadros[0], /v-if="aba === 'gerente'"/)
+  assert.match(quadros[0], /area="atendimento"/)
+  assert.match(quadros[0], /v-model:aba="gerenteAba"/)
+  // ?gerente=resumo (o link do sino) abre o Resumo; o resto, Tarefas; fora do Gerente o ?gerente= sai.
+  assert.match(pagina, /const gerenteAba = ref<'tarefas' \| 'resumo'>\(route\.query\.gerente === 'resumo' \? 'resumo' : 'tarefas'\)/)
+  assert.match(pagina, /if \(aba\.value === 'gerente'\) query\.gerente = gerenteAba\.value\s*\n\s*else delete query\.gerente/)
+  assert.match(pagina, /watch\(\[aba, selecionada, emailConversa, gerenteAba\], sincronizarUrl\)/)
+}
+
 console.log('ok: atendimento-gerente-m730')

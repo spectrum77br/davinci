@@ -735,7 +735,7 @@ async function principal() {
     // O link: `?tab=mail&conversa=<id>` abre a conversa de e-mail.
     assert.match(pagina, /const selecionada = ref<string \| null>\(aba\.value === 'mail' \? null : conversaQuery\)/)
     assert.match(pagina, /const emailConversa = ref<string \| null>\(aba\.value === 'mail' \? conversaQuery : null\)/)
-    assert.match(pagina, /watch\(\[aba, selecionada, emailConversa\], sincronizarUrl\)/)
+    assert.match(pagina, /watch\(\[aba, selecionada, emailConversa, gerenteAba\], sincronizarUrl\)/)
   }
 
   // ------------------------------------------------ a barra da conversa de e-mail (vincular ao pedido)

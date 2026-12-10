@@ -99,9 +99,12 @@ type Aba = 'caixa' | 'humano' | 'mail' | 'lojas' | 'manual' | 'modelos' | 'autom
 // `?tab=lojas` e os botões que abriam a aba (`abrirAba('lojas')`) levam a Cadastros › Atendimento ›
 // Contas. O componente da aba (AtendimentoCanais) fica no código.
 const CONTAS_DO_ATENDIMENTO = '/cadastros/atendimento-contas'
-// A aba "Gerente" é a M-730 (Prévia 138, 2 de 3): o lugar dela é depois de Métricas. Fica
-// escondida (`ABA_GERENTE_NA_TELA`) até a tela dela existir.
-const ABA_GERENTE_NA_TELA = false
+// M-730 (Prévia 138, 2 de 3): a aba "Gerente" depois de Métricas — Tarefas e Resumo iguais aos da
+// Vendas › Gerente, com a lista PRÓPRIA do Atendimento (area = 'atendimento'). Quem vê: quem vê o
+// Atendimento — a chave `atendimento` do /me, a mesma que abre esta página (middleware/atendimento.ts)
+// e a do Gerente (lib/gerentes.ts; o servidor confere de novo). Incluir, editar e excluir, só o
+// administrador. O endereço é ?tab=gerente&gerente=tarefas|resumo (o link do sino abre o Resumo).
+const ABA_GERENTE_NA_TELA = true
 const ABAS: { value: Aba; label: string }[] = [
   { value: 'caixa', label: 'Caixa' },
   { value: 'mail', label: 'E-mail' },
@@ -157,6 +160,8 @@ const abasVisiveis = computed(() => abasDe(veAbaEmail.value))
 // e-mail na aba E-mail (quem não vê a aba: na Caixa).
 const abaQuery = typeof route.query.tab === 'string' ? route.query.tab : ''
 const aba = ref<Aba>(abasDe(veAbaEmail.value).some((a) => a.value === abaQuery) ? (abaQuery as Aba) : 'caixa')
+// M-730: a sub-aba do Gerente (Tarefas | Resumo) no endereço; fora do Gerente o ?gerente= sai.
+const gerenteAba = ref<'tarefas' | 'resumo'>(route.query.gerente === 'resumo' ? 'resumo' : 'tarefas')
 // M-731: a aba "Contas e modo" virou Cadastros › Atendimento › Contas.
 if (abaQuery === 'lojas') void navigateTo({ path: CONTAS_DO_ATENDIMENTO }, { replace: true })
 const conversaQuery = typeof route.query.conversa === 'string' && route.query.conversa ? route.query.conversa : null
@@ -191,9 +196,11 @@ function sincronizarUrl() {
   const aberta = naCaixa.value ? selecionada.value : aba.value === 'mail' ? emailConversa.value : null
   if (aberta) query.conversa = aberta
   else delete query.conversa
+  if (aba.value === 'gerente') query.gerente = gerenteAba.value
+  else delete query.gerente
   void router.replace({ query })
 }
-watch([aba, selecionada, emailConversa], sincronizarUrl)
+watch([aba, selecionada, emailConversa, gerenteAba], sincronizarUrl)
 
 // ─── resumo (contadores, lojas, flags) ──────────────────────────────────────
 const resumo = ref<Resumo | null>(null)
@@ -1401,7 +1408,8 @@ watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
     </template>
     <!-- M-729: o Manual do agente, as Automáticas e o Banco de respostas saíram só da tela -->
     <LazyAtendimentoMetricas v-if="aba === 'metricas'" />
-    <!-- M-730 (sessão Gerentes): a aba Gerente entra aqui, depois de Métricas (ABA_GERENTE_NA_TELA) -->
+    <!-- M-730: Atendimento › Gerente (Tarefas e Resumo, a lista própria do Atendimento) -->
+    <GerenteArea v-if="aba === 'gerente'" v-model:aba="gerenteAba" area="atendimento" />
     </div>
   </div>
 </template>
