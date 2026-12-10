@@ -647,7 +647,9 @@ def _venda(db, catalog, tags):
     codigos = estoque_venda.calcular(db, tags, lidos=lidos, ativo=ativo)
     partes = {
         r["sku"]: [str(c.get("sku") or "") for c in json.loads(r["components"] or "[]")]
-        for r in db.execute("SELECT sku,components FROM products WHERE kind='kit'")
+        # r_products: na base sem o armazém no código o kit volta com as peças com a tag
+        # (dg9.sp+a7.sp → dg9.sp, a7.sp), como nas outras leituras deste arquivo.
+        for r in db.execute("SELECT sku,components FROM r_products WHERE kind='kit'")
     }
     return {
         "codigos": codigos,

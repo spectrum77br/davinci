@@ -772,3 +772,16 @@ def test_mudancas_de_saldo_para_a_tela_na_base_nova(erp, cena):
     assert "dg9.sp" in itens and "dg9" not in itens
     assert itens == {s: retrato[s] for s in itens}
     assert any(s.startswith("dg9.sp+") for s in itens)  # o kit que usa a peça vem junto
+
+
+def test_estoque_de_venda_dos_anuncios_le_as_pecas_do_kit_com_a_tag_na_base_nova(erp, nova):
+    """listings._venda lê os kits por r_products: na base nova o kit dg9+a7 volta como dg9.sp+a7.sp
+    com as peças dg9.sp e a7.sp (o armazém do kit é o das peças)."""
+    from app.erp_local import listings
+
+    with erp.connection() as db:
+        db.execute("BEGIN")
+        venda = listings._venda(db, listings._catalog(db), list(TAGS))
+    assert sorted(venda["partes"]["dg9.sp+a7.sp"]) == ["a7.sp", "dg9.sp"]
+    assert sorted(venda["partes"]["dg9.ra+a7.ra"]) == ["a7.ra", "dg9.ra"]
+    assert "dg9+a7" not in venda["partes"]
