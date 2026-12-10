@@ -12,6 +12,7 @@ o Estoque (`erp_acesso`: o ERP inteiro, a Movimentação ou a Produtos). A Conci
 tem o ver de `conciliacao` (quem só tem a Margem abre a tela, mas não o Gerente). A Marketing
 (M-722): quem abre os Criativos (`marketing_criativos`; quem só tem as Lives não vê o Gerente).
 A Pedidos (M-724): quem abre a tela Pedidos do ERP (o ERP inteiro ou o Pedidos de consulta).
+O Atendimento (M-730): quem vê o Atendimento (toda pessoa ativa, menos o operador de estoque).
 Incluir, editar e excluir continuam só do administrador, em todas. A regra é uma função (`Regra`),
 não uma lista de permissões: cabe "só administrador" e telas sem permissão própria (o ERP).
 
@@ -29,6 +30,7 @@ from fastapi import HTTPException, status
 
 from app.models import User, UserRole
 from app.models.pricing_tarefa import (
+    AREA_ATENDIMENTO,
     AREA_CONCILIACAO,
     AREA_ESTOQUE,
     AREA_MARKETING,
@@ -75,6 +77,14 @@ def ve_os_pedidos(user: User) -> bool:
     return erp_acesso.liberado(user) or erp_acesso.ve_pedidos(user)
 
 
+def ve_o_atendimento(user: User) -> bool:
+    """M-730: quem vê o Atendimento (/atendimento; a chave `atendimento` do /me): toda pessoa
+    ativa, menos o operador de estoque (services/atendimento/acesso.pode_ver, a mesma trava)."""
+    from app.services.atendimento import acesso
+
+    return acesso.pode_ver(user)
+
+
 @dataclass(frozen=True)
 class RegraDaArea:
     """Quem lê a lista de tarefas e o Resumo da área (`tarefas`, `resumo`), além do administrador,
@@ -112,6 +122,15 @@ REGRAS: Mapping[str, RegraDaArea] = {
         com_permissao("marketing_criativos"),
         "marketing_criativos",
         "marketing_criativos",
+    ),
+    # M-730: o administrador abre o Atendimento, então o aviso vai ao sino de todos eles (como
+    # na Vendas) e a quem vê o Atendimento, da equipe da linha.
+    AREA_ATENDIMENTO: RegraDaArea(
+        "Atendimento",
+        ve_o_atendimento,
+        ve_o_atendimento,
+        "atendimento",
+        "atendimento",
     ),
     # M-723: o administrador abre a Conciliação, então o aviso vai ao sino de todos eles (como na
     # Vendas) e a quem tem o ver de `conciliacao`.
@@ -168,6 +187,7 @@ def areas_do_resumo(user: User) -> list[str]:
 LINKS_DO_RESUMO: Mapping[str, str] = {
     AREA_ESTOQUE: "/erp-produtos?gerente=resumo",
     AREA_PEDIDOS: "/erp-pedidos?gerente=resumo",
+    AREA_ATENDIMENTO: "/atendimento?tab=gerente&gerente=resumo",
     AREA_CONCILIACAO: "/conciliacao?visao=gerente&gerente=resumo",
     # M-722: a aba Gerente da Marketing (?aba=gerente) e a sub-aba Resumo.
     AREA_MARKETING: "/marketing?aba=gerente&gerente=resumo",
