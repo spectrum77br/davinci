@@ -89,27 +89,7 @@ async def conferir(session: AsyncSession, sku: str, valor: object) -> UUID | Non
     tag_id = await tag_pelo_nome(session, tag_pedida(valor)) if isinstance(valor, str) else None
     if tag_id is None:
         raise TagEnvioRecusadaError("tag_envio_invalida", MSG_INVALIDA)
-    await _armazem_livre(session, sku, tag_pedida(valor))
     return tag_id
-
-
-async def _armazem_livre(session: AsyncSession, sku: str, tag: str) -> None:
-    """M-686 item 4 (10/12/2026): o campo recusa o armazém que outro código do número já ocupa
-    (bp003 → .ci com o bp003.ci no ar): "O armazém .ci do bp003 já existe." Excluído não ocupa."""
-    tag = "." + str(tag or "").strip().lower().lstrip(".")
-    outro = (sku or "").strip().lower() + tag
-    ocupado = await session.scalar(
-        select(Product.sku)
-        .where(
-            func.lower(func.btrim(Product.sku)) == outro,
-            or_(Product.situacao.is_(None), Product.situacao != "E"),
-        )
-        .limit(1)
-    )
-    if ocupado is not None:
-        raise TagEnvioRecusadaError(
-            "tag_envio_ocupada", f"O armazém {tag} do {sku.strip()} já existe."
-        )
 
 
 async def gravar(

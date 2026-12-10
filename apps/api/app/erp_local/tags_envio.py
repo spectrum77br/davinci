@@ -27,100 +27,22 @@ TAGS_SQL = (
 )
 
 
-PENDENTES = (
-    "CREATE TABLE IF NOT EXISTS armazens_pendentes (tag TEXT PRIMARY KEY, desde TEXT NOT NULL)"
-)
-
-
-def _so_tags(nomes):
-    return {t for t in tags_da_lista(",".join(nomes)) if t.startswith(".")}
-
-
 def atualizar(erp, reader=None):
     """Lê a lista no DaVinci e a guarda quando mudou. Sem resposta, fica a última lida; nunca para a
-    rodada do robô.
-
-    M-686 item 3 (10/12/2026): armazém NOVO na lista (só entrou, nenhum saiu) fica pendente e o
-    robô cria o registro dele em todo produto e kit, em segundo plano (armazens.armazem_novo).
-    Apagar ou renomear: como hoje (nada é criado nem apagado). M-686: também o campo Tag de envio
-    dos produtos sem tag no código (armazens.campos)."""
+    rodada do robô."""
     try:
         if reader is None:
             from app.erp_local.bling_mirror import read_local as reader
         nomes = [str(n) for n in reader(TAGS_SQL)]
         with erp.connection() as db:
             db.execute(TABLE)
-            db.execute(PENDENTES)
             antes = db.execute("SELECT nomes FROM envio_tags").fetchone()
             if not antes or antes[0] != dumps(nomes):
-                db.execute("BEGIN IMMEDIATE")
                 db.execute(
                     "INSERT OR REPLACE INTO envio_tags VALUES (1,?,?)", (dumps(nomes), erp.now())
                 )
-                velhas = _so_tags(json.loads(antes[0])) if antes else None
-                novas = _so_tags(nomes)
-                if velhas is not None and novas - velhas and not velhas - novas:
-                    for tag in sorted(novas - velhas):
-                        db.execute(
-                            "INSERT OR IGNORE INTO armazens_pendentes VALUES (?,?)",
-                            (tag, erp.now()),
-                        )
-                elif velhas is not None and velhas - novas:
-                    log.info("tags de envio: saiu %s (como hoje)", sorted(velhas - novas))
-                db.commit()
     except Exception as error:  # noqa: BLE001 - a rodada segue, com a última lista lida
         log.warning("tags de envio não lidas: %s", type(error).__name__)
-    try:
-        from app.erp_local import armazens
-
-        armazens.atualizar_campos(erp, reader)
-    except Exception as error:  # noqa: BLE001 - fica o último campo lido
-        log.warning("campo Tag de envio não lido: %s", type(error).__name__)
-    retomar(erp)
-
-
-_RODANDO = None
-
-
-def pendentes(db):
-    try:
-        return [r[0] for r in db.execute("SELECT tag FROM armazens_pendentes ORDER BY tag")]
-    except sqlite3.OperationalError:
-        return []
-
-
-def retomar(erp, *, esperar=False):
-    """Os armazéns novos pendentes: um fio só, em segundo plano; no fim saem da lista. Se o robô
-    parar no meio, a próxima rodada continua (cria só o que falta)."""
-    import threading
-
-    global _RODANDO
-    if _RODANDO is not None and _RODANDO.is_alive():
-        if esperar:
-            _RODANDO.join()
-        return
-    with erp.connection() as db:
-        tags = pendentes(db)
-    if not tags:
-        return
-
-    def rodar():
-        from app.erp_local import armazens
-
-        try:
-            armazens.armazem_novo(erp, tags)
-            with erp.connection() as db:
-                db.execute(
-                    "DELETE FROM armazens_pendentes WHERE tag IN (SELECT value FROM json_each(?))",
-                    (json.dumps(tags),),
-                )
-        except Exception:  # noqa: BLE001 - fica pendente; a próxima rodada tenta de novo
-            log.exception("armazém novo %s parou; tenta de novo na próxima rodada", tags)
-
-    _RODANDO = threading.Thread(target=rodar, name="armazens-novos", daemon=True)
-    _RODANDO.start()
-    if esperar:
-        _RODANDO.join()
 
 
 def lidas(db):

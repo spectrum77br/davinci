@@ -44,8 +44,6 @@ ROUTES = tuple(
         "/trocar-tag/previa",
         "/copiar",
         "/copiar/previa",
-        # M-686 (10/12/2026): o número em todos os armazéns (armazens.py).
-        "/armazem",
     )
 )
 COMMANDS = ("stock.own.post", "stock.own.transfer", "product.retag", "product.tag_copy")
@@ -525,21 +523,12 @@ def _copy_source(db, sku):
 
 
 def _copy_tags(db, product, tags):
-    # M-686 item 4 (10/12/2026): o armazém que o número já ocupa não é livre, também quando quem o
-    # ocupa não tem a tag no código (bp003 é o .cd da mala: nunca bp003.cd). A coluna é a da lista
-    # (armazens.Catalogo), com a lista guardada no ERP; sem ela, só o código, como antes.
-    from app.erp_local import armazens, tags_envio
-
-    grupo = None
-    if tags_envio.lidas(db):
-        grupo = armazens.Catalogo(db).grupo_de(product["sku"])
     out = []
     for tag in tags:
         code = with_tag(product["sku"], tag, tags)
-        dono = grupo.tags.get(tag) if grupo else None
-        if code.lower() == product["sku"].lower() or (dono and dono.sku == product["sku"]):
+        if code.lower() == product["sku"].lower():
             state = "tag de hoje"
-        elif dono is not None or sku_taken(db, code) is not None:
+        elif sku_taken(db, code) is not None:
             state = "já existe"
         else:
             state = "livre"
