@@ -25,6 +25,19 @@ o ERP tem e aceita, pelo id). A entrada que só vem depois (a conferência do wo
 a Correção com resposta incerta do Bling) não traz a Categoria: quem cria o z no ERP usa a de outra
 entrada guardada do mesmo código (a que a criação deixou ao receber a resposta incerta). Categoria
 recusada pelo ERP: `entrada` devolve o aviso para a pessoa (antes ficava só no log).
+
+10/12/2026 (dia da troca do estoque): a peça que volta no código do próprio pedido (não z) também
+entra no ERP. Até aqui só o z entrava; com o Físico pelos pedidos ligado (07/12) a venda sai do
+ERP e a volta não entrava: o ERP ficava 1 abaixo do Bling a cada devolução (22 unidades em 20
+códigos de 07/12 a 10/12, conferidas no saldo) e o pedido seguinte do código ficava segurado sem
+saldo. No código normal a regra é outra, porque o estoque passa a ser só o do ERP e o número do
+Bling deixa de servir de régua: entra a quantidade da devolução, inteira, uma vez por lançamento
+aceito pelo Bling (a entrada na hora, a que o worker confirmou e o "Já entrou"), e o estorno tira
+a mesma quantidade. Fica de fora, com aviso no log e sem pendência: o código que o ERP não tem
+(nunca cria: só o z nasce pela Devolução) ou que lá é kit; a entrada com resposta incerta do Bling
+(a Correção: não há linha para conferir e, sem a régua do saldo, não dá para saber se entrou); e o
+estorno de uma unidade que não está no Físico do ERP (a entrada dela é de antes de 10/12). O z
+segue como antes, na direção do saldo do Bling.
 """
 
 from __future__ import annotations
@@ -264,6 +277,29 @@ async def _no_bling(sku: str) -> int:
     return max(0, fisico)
 
 
+async def _no_codigo_do_pedido(erp: httpx.AsyncClient, sku: str, tipo: str, quantidade: int) -> int:
+    """10/12/2026: quanto lançar no ERP num código que não é z (a peça voltou no código do próprio
+    pedido): a quantidade da devolução, inteira; 0 = nada a lançar.
+
+    Não olha o saldo do Bling: a venda sai do Físico do ERP (baixa pelos pedidos) e a volta entra,
+    uma vez por lançamento. O código que o ERP não tem, ou que lá é kit, fica de fora (aqui nunca
+    se cria produto: só o z nasce pela Devolução). O estorno só tira a unidade que está no Físico:
+    sem ela, a entrada desta devolução não chegou ao ERP (é de antes de 10/12) e não há o que
+    tirar; com ela reservada por um pedido, o ERP recusa por saldo e a saída espera (M-540)."""
+    r = await erp.get("/api/erp-local/estoque/disponivel", params={"sku": sku})
+    if r.status_code in (404, 422):
+        logger.warning("devolucao_erp_codigo_fora", sku=sku, tipo=tipo, resposta=r.text[:200])
+        return 0
+    r.raise_for_status()
+    fisico = r.json()["fisico"]
+    if tipo == "saida" and fisico < quantidade:
+        logger.warning(
+            "devolucao_erp_estorno_sem_entrada", sku=sku, quantidade=quantidade, fisico=fisico
+        )
+        return 0
+    return quantidade
+
+
 async def _fazer(
     campo: str, op: dict[str, Any], categoria_guardada: dict[str, Any] | None = None
 ) -> str | None:
@@ -273,13 +309,18 @@ async def _fazer(
     sku, tipo, _ = campo.split(":")
     aviso = None
     async with _erp() as erp:
-        saldo = await _saldo(erp, sku)
-        if saldo is None:
-            if tipo == "saida":
-                return None  # a entrada nunca chegou ao ERP: não há o que tirar
-            aviso = await _criar(erp, sku, op["custo"], op.get("categoria") or categoria_guardada)
-        falta = await _no_bling(sku) - (saldo or 0)
-        quantidade = min(op["quantidade"], falta if tipo == "entrada" else -falta)
+        if _Z_DA_DEVOLUCAO.fullmatch(sku):
+            saldo = await _saldo(erp, sku)
+            if saldo is None:
+                if tipo == "saida":
+                    return None  # a entrada nunca chegou ao ERP: não há o que tirar
+                aviso = await _criar(
+                    erp, sku, op["custo"], op.get("categoria") or categoria_guardada
+                )
+            falta = await _no_bling(sku) - (saldo or 0)
+            quantidade = min(op["quantidade"], falta if tipo == "entrada" else -falta)
+        else:
+            quantidade = await _no_codigo_do_pedido(erp, sku, tipo, op["quantidade"])
         if quantidade <= 0:
             return aviso
         r = await erp.post(
@@ -386,8 +427,14 @@ async def _lancar(sku: str | None, tipo: str, espera: float = 0, **op: Any) -> s
     """Guarda a operação e tenta na hora. Devolve o aviso da Categoria recusada (M-596)."""
     from app.redis_client import redis
 
-    # Com o ERP respondendo no lugar do Bling, lançar aqui dobraria.
-    if get_settings().bling_api_base or not _Z_DA_DEVOLUCAO.fullmatch(sku or ""):
+    # Com o ERP respondendo no lugar do Bling, lançar aqui dobraria. O ":" separa o campo guardado.
+    sku = (sku or "").strip()
+    if get_settings().bling_api_base or not sku or ":" in sku:
+        return None
+    if not _Z_DA_DEVOLUCAO.fullmatch(sku) and espera:
+        # 10/12/2026: no código normal não há a régua do saldo do Bling para dizer, depois, se a
+        # entrada incerta entrou: não lança (a pessoa confere no extrato; repetindo, entra).
+        logger.warning("devolucao_erp_incerta_sem_lancar", sku=sku, tipo=tipo)
         return None
     sku = sku.lower()
     campo = f"{sku}:{tipo}:{uuid4().hex}"
@@ -415,7 +462,8 @@ async def entrada(
 ) -> str | None:
     """A entrada de `quantidade` no Bling, num código z, entra também no ERP (cria o produto, se
     faltar). `espera` (segundos) = não se sabe se o Bling gravou: o saldo dele diz depois. Outro
-    código: não faz nada. Nunca levanta. M-596: `categoria` ({"id", "nome"}) = a Categoria com que
+    código (10/12/2026): entra a quantidade inteira, no código que o ERP já tem; com `espera`, não
+    lança. Nunca levanta. M-596: `categoria` ({"id", "nome"}) = a Categoria com que
     o código que a Devolução acabou de criar nasce no ERP; sem ela, vale a de outra entrada
     guardada do mesmo código. Devolve o aviso para a pessoa quando o ERP recusou a Categoria ao
     criar o z agora (None = nada a avisar)."""
