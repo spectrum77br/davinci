@@ -18,6 +18,11 @@
 // M-543 (06/12/2026): em Pedidos transições o "+ Novo cadastro" virou "+ Incluir" (branco, como
 // Estoque › Produtos) e a barra ganhou, à direita (ml-auto), Selecionar todos | lixeira | contador;
 // a moldura foi a 1152px (max-w-6xl) com as dez colunas. O resto da barra segue o M-413.
+// M-692 (10/12/2026): as 15 sub-abas viraram 6 grupos; o CadastrosSubAbas desenha DUAS fileiras (os
+// grupos e, embaixo, as abas do grupo aberto), as duas mesmo com uma aba só. São três fileiras: as
+// medidas passam a título 80 → fileiras 127,5, 177,5 e 227,5 → barra 277,5 → tabela 318,5, e a
+// moldura vai até 100vh − 340px (a borda de baixo fica onde estava: 50px a mais de fileira, 50px a
+// menos de moldura).
 // Só código e HTML de SSR; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -103,7 +108,8 @@ function fileiras(h) {
     assert.ok(esperado.length < nav.TABS_CADASTROS.length && !esperado.some((t) => t.label === 'Threema'))
     assert.equal(p[0].abas.find((a) => a.nome === 'Cadastros').href, '/cadastros/lojas-celular', 'a aba Cadastros leva à 1ª sub-aba que a pessoa vê')
   }
-  // ─────────────── 2) com a 2ª fileira e a barra: título, 1ª, 2ª e barra, nessa ordem
+  // ─────────────── 2) com as fileiras de Cadastros e a barra: título, 1ª, 2ª (grupos), 3ª (abas do
+  // grupo) e barra, nessa ordem (M-692)
   {
     usuario = { role: 'user', status: 'active', permissions: { cadastro: { view: true } } }
     rota = '/cadastros/lojas-email'
@@ -112,12 +118,39 @@ function fileiras(h) {
       barra: () => [Vue.h('button', { 'data-acao': 'atualizar' }, 'Atualizar'), Vue.h('span', { 'data-contador': '' }, '3 cadastros')],
     })
     const f = fileiras(h)
-    assert.equal(f.length, 2)
+    assert.equal(f.length, 3)
     assert.match(f[1].attrs, /aria-label="Sub-abas de Cadastros"/)
-    assert.deepEqual(f[1].abas.map((a) => a.nome), ['Contas celular', 'Contas e-mail', 'Contas servidor'], 'só as sub-abas que a pessoa vê, A–Z')
-    assert.deepEqual(f[1].abas.filter((a) => a.ativa).map((a) => a.nome), ['Contas e-mail'])
-    const i = ['>Cadastros</h1>', 'aria-label="Seções desta área"', 'aria-label="Sub-abas de Cadastros"', 'data-cadastros-barra'].map((t) => h.indexOf(t))
-    assert.ok(i.every((x, k) => x > 0 && (k === 0 || x > i[k - 1])), 'título | 1ª fileira | 2ª fileira | barra')
+    assert.deepEqual(f[1].abas.map((a) => [a.nome, a.href, a.ativa]), [['Contas', '/cadastros/lojas-celular', true]], 'o grupo que a pessoa vê, marcado (mesmo sozinho)')
+    assert.match(f[2].attrs, /aria-label="Abas de Contas"/)
+    assert.deepEqual(f[2].abas.map((a) => a.nome), ['Celular', 'E-mail', 'Servidor'], 'as abas do grupo aberto, A–Z')
+    assert.deepEqual(f[2].abas.filter((a) => a.ativa).map((a) => a.nome), ['E-mail'])
+    const i = ['>Cadastros</h1>', 'aria-label="Seções desta área"', 'aria-label="Sub-abas de Cadastros"', 'aria-label="Abas de Contas"', 'data-cadastros-barra'].map((t) => h.indexOf(t))
+    assert.ok(i.every((x, k) => x > 0 && (k === 0 || x > i[k - 1])), 'título | 1ª fileira | 2ª fileira | 3ª fileira | barra')
+    // As três no mesmo desenho (o RouteTabs normal, com o padrão do tema).
+    for (const x of f) assert.match(x.attrs, /class="abas-padrao max-w-full flex-nowrap overflow-x-auto sm:flex-wrap"/)
+    // O administrador: os 6 grupos e, no grupo aberto, as abas dele; uma aba só também aparece.
+    usuario = { role: 'admin', status: 'active' }
+    for (const [r, grupo, abas] of [
+      ['/cadastros/centro-custo', 'Conciliação', ['*Centro de custo']],
+      ['/cadastros/origem-fiscal', 'Estoque', ['Categoria', 'Composição', 'Condições', 'Cor', 'Modelo', '*Origem fiscal', 'Tag de envio']],
+      ['/cadastros/pedidos-situacao', 'Pedidos', ['*Situação', 'Transições']],
+      ['/cadastros/redes-sociais', 'Marketing', ['Marcas', '*Redes sociais']],
+      ['/cadastros/categoria-venda', 'Venda', ['*Categoria']],
+    ]) {
+      rota = r
+      const g = fileiras(await html({ default: () => Vue.h(CadastrosSubAbas) }))
+      assert.equal(g.length, 3, r)
+      assert.deepEqual(g[1].abas.map((a) => (a.ativa ? '*' : '') + a.nome), ['Conciliação', 'Contas', 'Estoque', 'Marketing', 'Pedidos', 'Venda'].map((n) => (n === grupo ? '*' : '') + n), r)
+      assert.deepEqual(g[2].abas.map((a) => (a.ativa ? '*' : '') + a.nome), abas, r)
+      for (const a of [...g[1].abas, ...g[2].abas]) assert.match(a.nome, /^[A-Za-zÀ-ú -]+$/, `sem símbolo nem contagem: ${a.nome}`)
+    }
+    // Fora de uma aba do grupo (ex.: Integrações, com o topo): só a fileira dos grupos, sem marcada.
+    rota = '/integrations'
+    const fora = fileiras(await html({ default: () => Vue.h(CadastrosSubAbas) }))
+    assert.equal(fora.length, 2)
+    assert.ok(fora[1].abas.every((a) => !a.ativa))
+    usuario = { role: 'user', status: 'active', permissions: { cadastro: { view: true } } }
+    rota = '/cadastros/lojas-email'
     assert.match(h, /<div class="flex min-w-0 flex-wrap items-center gap-2" data-cadastros-barra[^>]*><button data-acao="atualizar">Atualizar<\/button><span data-contador(?:="")?>3 cadastros<\/span><\/div>/, 'a barra numa linha, da esquerda, 8px, quebra se não couber')
     assert.equal((h.match(/<h1\b/g) || []).length, 1, '"Cadastros" uma vez')
   }
@@ -166,10 +199,15 @@ function fileiras(h) {
     assert.equal(aba, 34)
     const ys = [80]
     ys.push(ys[0] + linha + 16 + 4) // 1ª fileira
-    ys.push(ys[1] + aba + 16) // 2ª fileira
-    ys.push(ys[2] + aba + 16) // barra
-    ys.push(ys[3] + 28 + 16 - 3) // tabela: os 16px do space-y-4 da página menos os 3 do topo
-    assert.deepEqual(ys, [80, 127.5, 177.5, 227.5, 268.5], 'título 80 → 127,5 → 177,5 → 227,5 → 268,5')
+    ys.push(ys[1] + aba + 16) // 2ª fileira (os grupos)
+    ys.push(ys[2] + aba + 16) // 3ª fileira (as abas do grupo, M-692)
+    ys.push(ys[3] + aba + 16) // barra
+    ys.push(ys[4] + 28 + 16 - 3) // tabela: os 16px do space-y-4 da página menos os 3 do topo
+    assert.deepEqual(ys, [80, 127.5, 177.5, 227.5, 277.5, 318.5], 'título 80 → 127,5 → 177,5 → 227,5 → 277,5 → 318,5')
+    // A moldura: com duas fileiras, 100vh − 290px (tabela em 268,5); com três, 340px a menos: a borda
+    // de baixo fica no mesmo lugar (100vh − 21,5px).
+    assert.equal(268.5 + 290 - 318.5, 240)
+    assert.equal(318.5 - 268.5, 340 - 290)
     // Telefone deitado: o mesmo aperto do PageHeader (18px).
     const estilo = parse(ler('components/CadastrosTopo.vue')).descriptor.styles.map((s) => s.content).join('\n')
     assert.match(estilo, /@media \(max-width: 1023px\) and \(max-height: 500px\) and \(orientation: landscape\)[\s\S]*\.cadastros-topo-titulo \{ font-size: 1\.125rem; \}/)
@@ -200,7 +238,10 @@ function fileiras(h) {
       subabas.push(...(m ? m[1].split('|').map((a) => `/cadastros/${a}`) : [p]))
     }
     // M-533 (06/12/2026): Origem fiscal tem página e teste próprios (cadastro-origem-fiscal-sfc.cjs).
-    const doPedido = nav.TABS_CADASTROS_GRUPO.filter((t) => !['Marcas', 'Redes sociais', 'Origem fiscal'].includes(t.label)).map((t) => t.to)
+    // M-692: as abas de dentro dos grupos; Pedidos › Situação tem página e teste próprios
+    // (cadastro-pedidos-situacao-m692.cjs).
+    const doPedido = nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas)
+      .filter((t) => !['Marcas', 'Redes sociais', 'Origem fiscal', 'Situação'].includes(t.label)).map((t) => t.to)
     assert.equal(subabas.length, 12, '12 sub-abas')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }
@@ -277,8 +318,9 @@ function fileiras(h) {
       assert.match(b, /<PopoverPortal>\s*<PopoverContent\s+side="bottom"\s+align="start"\s+:side-offset="4"\s+:collision-padding="8"\s+data-menu-layout\s+class="z-\[70\] max-w-\[calc\(100vw-16px\)\] max-h-\[var\(--reka-popover-content-available-height\)\] overflow-y-auto/, `${rel}: menu alinhado à esquerda, dentro da tela`)
     }
     // A moldura: 0,75px, raio 4px; a partir de 1024px rola por dentro (cabeçalho parado), até
-    // 100vh − 290px e nunca menos de 240px; abaixo disso, a página rola. Largura de antes.
-    const cls = ['rounded', 'border-[0.75px]', 'overflow-x-auto', 'lg:overflow-auto', 'lg:max-h-[max(240px,calc(100vh-290px))]', ...(moldura ? [moldura] : [])].join(' ')
+    // 100vh − 340px (M-692: três fileiras; eram 290) e nunca menos de 240px; abaixo disso, a página
+    // rola. Largura de antes.
+    const cls = ['rounded', 'border-[0.75px]', 'overflow-x-auto', 'lg:overflow-auto', 'lg:max-h-[max(240px,calc(100vh-340px))]', ...(moldura ? [moldura] : [])].join(' ')
     const iMoldura = t.indexOf(`<div class="${cls}"`)
     assert.ok(iMoldura > 0, `${rel}: moldura ${cls}`)
     assert.ok(t.indexOf('<table', iMoldura) > iMoldura && t.indexOf('<table', iMoldura) - iMoldura < 200, `${rel}: a moldura em volta da tabela`)

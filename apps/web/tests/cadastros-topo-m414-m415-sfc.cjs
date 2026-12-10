@@ -12,6 +12,8 @@
 //  - as medidas (tabela em 268,5 com duas fileiras e 218,5 com uma) e a altura máxima da moldura;
 //  - os menus que abrem na célula fora da rolagem, também na última linha; cores só pelo tema;
 //  - quem não é administrador no Imobilizado: só os itens dele, sem responsável e sem + Novo item.
+// M-692 (10/12/2026): Marcas e Redes sociais estão no grupo Marketing: três fileiras (os 6 grupos e,
+// embaixo, Marcas | Redes sociais), tabela em 318,5 e moldura até 100vh − 340px.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const Vue = require('vue')
@@ -142,8 +144,9 @@ const ordemDe = (h) => [...barraDe(h).matchAll(/data-(?:acao|campo)="([^"]+)"/g)
 // [barra do administrador, quantos botões do fim saem para quem só vê, permissão de ver, fileiras, o título e a frase que saíram]
 const PEDIDO = {
   // M-556 (06/12/2026): "+ Incluir" (branco) no lugar do "+ Nova marca"; a barra da seleção fica à direita.
-  marcas: [['busca', 'inativas', 'atualizar', 'incluir'], 1, 'marcas', 2, /Marcas da operação/],
-  redes: [['busca', 'todas-marcas', 'como-verificar', 'atualizar', 'nova-conta'], 1, 'redes_sociais', 2, /Como na planilha/],
+  // M-692: três fileiras (grupo Marketing aberto).
+  marcas: [['busca', 'inativas', 'atualizar', 'incluir'], 1, 'marcas', 3, /Marcas da operação/],
+  redes: [['busca', 'todas-marcas', 'como-verificar', 'atualizar', 'nova-conta'], 1, 'redes_sociais', 3, /Como na planilha/],
   // M-444 (04/12/2026): saiu o menu de plataforma; entrou o Layout ▾; Arquivadas depois do Atualizar.
   // M-568 (06/12/2026): "+ Incluir" (branco) no lugar do "+ Nova conta"; a barra da seleção fica à direita.
   contas: [['busca', 'layout', 'atualizar', 'arquivadas', 'incluir'], 1, 'lojas_info', 1, /Cadastros completos das contas|clique em qualquer célula/],
@@ -175,10 +178,15 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
     assert.doesNotMatch(texto(h), /recarregar/i, `${qual}: "recarregar" virou "Atualizar"`)
     assert.doesNotMatch(p.fonte, /TABS_CADASTROS\b/, `${qual}: as abas vêm do topo`)
 
-    // As fileiras: duas em Marcas e Redes sociais; a aba da vez marcada; abas sem símbolo nem contagem.
+    // As fileiras: três em Marcas e Redes sociais (M-692), uma nas outras; a aba da vez marcada; abas
+    // sem símbolo nem contagem.
     const navs = [...topoDe(h).matchAll(/<nav\b[\s\S]*?<\/nav>/g)].map((m) => m[0])
     assert.equal(navs.length, fileiras, `${qual}: ${fileiras} fileira(s)`)
     assert.match(navs.at(-1), new RegExp(`href="${rota}" class="[^"]*aba-ativa`), `${qual}: a aba da vez`)
+    if (fileiras === 3) {
+      assert.match(navs[1], /href="\/cadastros\/marcas" class="[^"]*aba-ativa[^"]*"[^>]*>Marketing/, `${qual}: o grupo Marketing marcado`)
+      assert.deepEqual([...navs[2].matchAll(/>([^<>]+)<\/a>/g)].map((m) => m[1].trim()), ['Marcas', 'Redes sociais'], `${qual}: as abas de Marketing`)
+    }
     assert.doesNotMatch(topoDe(h), /<i |<svg|>[^<]*\d[^<]*</, `${qual}: sem símbolo e sem contagem`)
 
     // A barra, na ordem; botões e menus de 28px; a busca de 384px com lupa; Atualizar e + Novo cheios.
@@ -208,11 +216,11 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
     }
   }
 
-  // ─────────────── 2) as medidas: duas fileiras → tabela em 268,5; uma → 218,5
+  // ─────────────── 2) as medidas: três fileiras → tabela em 318,5 (M-692); duas → 268,5; uma → 218,5
   {
     const linha = 27.5, aba = 34, botao = 28
     const y = (n) => 80 + linha + 20 + n * (aba + 16) + botao + 16 - 3 // topo.-mb-[3px]: 13px até a moldura
-    assert.deepEqual([y(2), y(1)], [268.5, 218.5])
+    assert.deepEqual([y(3), y(2), y(1)], [318.5, 268.5, 218.5])
     for (const [qual, [,,, fileiras]] of Object.entries(PEDIDO)) {
       const { template: t } = await tela(qual)
       if (['emails', 'legendas'].includes(qual)) { // sem altura máxima: a página rola
@@ -220,7 +228,7 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
         assert.doesNotMatch(t, /100vh|lg:overflow-auto/, `${qual}: sem altura máxima`)
         continue
       }
-      const alt = `lg:max-h-[max(240px,calc(100vh-${fileiras === 2 ? 290 : 240}px))]`
+      const alt = `lg:max-h-[max(240px,calc(100vh-${{ 3: 340, 2: 290, 1: 240 }[fileiras]}px))]`
       assert.equal(t.split(alt).length, 2, `${qual}: rola por dentro até ${alt}`)
       assert.match(t, /<div class="rounded border-\[0\.75px\] (overflow-x-auto lg:overflow-auto|overflow-auto max-h-\[65dvh\]) lg:max-h-/, `${qual}: moldura de 0,75px e raio 4px; abaixo de 1024px, como hoje`)
       assert.match(t, /<thead class="[^"]*\bsticky top-0\b/, `${qual}: cabeçalho parado`)

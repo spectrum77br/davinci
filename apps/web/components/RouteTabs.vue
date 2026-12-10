@@ -13,10 +13,13 @@
 // `legado` (M-241, 02/12/2026) = o desenho de antes (barra cinza com a ativa branca; na `sub`, a
 // barra sublinhada), para as telas que o pedido mandou NÃO mexer e que também usam este
 // componente: as 6 do App Uranyx (<RouteTabs :tabs="TABS_APP_URANYX" legado />).
+// `mesmoComUma` (M-692, 10/12/2026): a fileira aparece mesmo com uma aba só (as fileiras de grupos e
+// de abas de Cadastros, components/CadastrosSubAbas.vue: Conciliação › Centro de custo diz onde a
+// pessoa está). Sem ela, como sempre: com 0 ou 1 aba visível, a barra some.
 import { computed } from 'vue'
 import { allowedTabs, tabPontos, tabRoutes, type RouteTab } from '~/lib/navGroups'
 
-const props = defineProps<{ tabs: RouteTab[]; sub?: boolean; legado?: boolean }>()
+const props = defineProps<{ tabs: RouteTab[]; sub?: boolean; legado?: boolean; mesmoComUma?: boolean }>()
 const auth = useAuthStore()
 const route = useRoute()
 // As mesmas contagens da bolinha do menu lateral (AppSidebar busca a cada 15 s).
@@ -53,7 +56,7 @@ function classeAba(t: RouteTab) {
 
 <template>
   <nav
-    v-if="visible.length > 1"
+    v-if="visible.length > (props.mesmoComUma ? 0 : 1)"
     :aria-label="props.sub ? 'Seções dentro desta aba' : 'Seções desta área'"
     :class="classeNav"
   >

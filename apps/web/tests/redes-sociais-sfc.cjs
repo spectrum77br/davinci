@@ -183,7 +183,7 @@ assert.match(tpl, /@click\.stop="startEdit\(row, 'whatsapp_verificacao_status'\)
   // M-241 (02/12/2026): sem o hover próprio da linha (o da .tabela-padrao pinta a linha inteira,
   // a Marca fixa também) e uma moldura só, por fora (0,75px, raio 4px).
   assert.match(tpl, /class="h-8 align-top"/, 'linhas de 32px')
-  assert.match(tpl, /class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\]"/, 'moldura de 0,75px com raio de 4px (M-414: rola por dentro a partir de 1024px)')
+  assert.match(tpl, /class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-340px\)\)\]"/, 'moldura de 0,75px com raio de 4px (M-414: rola por dentro a partir de 1024px); M-692: três fileiras, 340px')
   assert.match(tpl, /<table class="tabela-padrao w-full text-xs border-collapse">/)
   assert.match(tpl, /<th class="px-2 py-2 min-w-\[150px\] sticky left-0 z-20">Marca<\/th>/, 'Marca fixa, fundo da classe comum')
   assert.match(tpl, /<td class="px-2 py-1\.5 sticky left-0 z-\[1\] bg-background">/, 'Marca fixa e opaca')

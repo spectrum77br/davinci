@@ -74,7 +74,7 @@ new Function('exports', 'require', transpile(compiled.code))({}, require)
   assert.match(tpl, /<table class="tabela-padrao w-full text-sm border-collapse">/)
   assert.match(tpl, /<thead class="sticky top-0 z-10">/, 'sem o fundo cinza no thead')
   assert.match(tpl, /<th\s+v-for="col in COLS"\s+:key="col\.key"\s+class="px-2 py-2"\s+:class="col\.th"/)
-  assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\]">/, 'M-414: rola por dentro a partir de 1024px')
+  assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-340px\)\)\]">/, 'M-414: rola por dentro a partir de 1024px; M-692: três fileiras, 340px')
   assert.match(tpl, /class="h-8"\s+:class="\{ 'cursor-pointer': canEdit \}"\s+:tabindex="canEdit \? 0 : undefined"\s+:data-marca="row\.nome"\s+@click="abrirLinha\(row\)"/)
   const corpo = tpl.slice(tpl.indexOf('<tbody>'), tpl.indexOf('</tbody>'))
   for (const td of corpo.match(/<td\b[^>]*>/g)) {

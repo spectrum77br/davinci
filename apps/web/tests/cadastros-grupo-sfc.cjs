@@ -30,7 +30,13 @@
 //    da M-550 ("2 contas · 0 selecionadas"). A tela inteira com a peça: cadastros-lojas-lote-m555.cjs.
 // Cadastros › Produtos (as cinco sub-abas de produtos), Centro de custo e Pedidos transições têm os
 // testes deles (cadastro-produtos-sfc.cjs, cadastro-centro-custo-sfc.cjs,
-// cadastro-pedidos-transicoes-sfc.cjs). Só dados FALSOS; nenhuma rede.
+// cadastro-pedidos-transicoes-sfc.cjs).
+//  - M-692 (10/12/2026): as 15 sub-abas viraram 6 grupos (Conciliação, Contas, Estoque, Marketing,
+//    Pedidos, Venda), com as abas de cada um numa terceira fileira (CadastrosSubAbas: grupos e abas
+//    do grupo aberto, as duas mesmo com uma aba só); Pedidos › Situação (página nova, só de ver,
+//    cadastro-pedidos-situacao-m692.cjs); a moldura das oito telas conta três fileiras (340px); os
+//    nomes do Histórico em grupo › aba onde o nome mostrado mudou.
+// Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -68,58 +74,90 @@ const tos = (tabs) => tabs.map((t) => t.to)
 // ═══════════════════════════════════════════════ lib/navGroups
 // M-654 (08/12/2026): Produtos categoria/composição/condições/cor/modelo viraram Estoque … e
 // Categoria de venda virou Venda categoria (só o nome; os caminhos ficam).
-const SUBABAS = [
-  ['Centro de custo', '/cadastros/centro-custo', 'cadastro_produtos'],
-  ['Contas celular', '/cadastros/lojas-celular', 'cadastro'],
-  ['Contas e-mail', '/cadastros/lojas-email', 'cadastro'],
-  ['Contas servidor', '/cadastros/lojas-servidor', 'cadastro'],
-  ['Estoque categoria', '/cadastros/produtos-categoria', 'cadastro_produtos'],
-  ['Estoque composição', '/cadastros/produtos-composicao', 'cadastro_produtos'],
-  ['Estoque condições', '/cadastros/produtos-condicoes', 'cadastro_produtos'],
-  ['Estoque cor', '/cadastros/produtos-cor', 'cadastro_produtos'],
-  ['Estoque modelo', '/cadastros/produtos-modelo', 'cadastro_produtos'],
-  ['Marcas', '/cadastros/marcas', 'marcas'],
-  // M-533 (06/12/2026): só de administrador (adminOnly, sem resource).
-  ['Origem fiscal', '/cadastros/origem-fiscal', undefined],
-  ['Pedidos transições', '/cadastros/pedidos-transicoes', 'cadastro_produtos'],
-  ['Redes sociais', '/cadastros/redes-sociais', 'redes_sociais'],
-  ['Tag de envio', '/cadastros/tag-envio', 'cadastro_produtos'],
-  ['Venda categoria', '/cadastros/categoria-venda', 'cadastro_produtos'],
+// M-692 (10/12/2026): as 15 sub-abas viraram 6 GRUPOS (a 2ª fileira), cada um com as abas dele (a
+// 3ª), tudo em A–Z pelo nome mostrado; o nome da aba é o de dentro do grupo ("Contas celular" →
+// Contas › Celular). Pedidos ganhou a aba Situação (só de ver). Caminhos e permissões ficam.
+// [grupo, [[aba, caminho, permissão, nome no Histórico]]]
+const GRUPOS = [
+  ['Conciliação', [['Centro de custo', '/cadastros/centro-custo', 'cadastro_produtos', 'Cadastros › Centro de custo']]],
+  ['Contas', [
+    ['Celular', '/cadastros/lojas-celular', 'cadastro', 'Cadastros › Contas › Celular'],
+    ['E-mail', '/cadastros/lojas-email', 'cadastro', 'Cadastros › Contas › E-mail'],
+    ['Servidor', '/cadastros/lojas-servidor', 'cadastro', 'Cadastros › Contas › Servidor'],
+  ]],
+  ['Estoque', [
+    ['Categoria', '/cadastros/produtos-categoria', 'cadastro_produtos', 'Cadastros › Estoque › Categoria'],
+    ['Composição', '/cadastros/produtos-composicao', 'cadastro_produtos', 'Cadastros › Estoque › Composição'],
+    ['Condições', '/cadastros/produtos-condicoes', 'cadastro_produtos', 'Cadastros › Estoque › Condições'],
+    ['Cor', '/cadastros/produtos-cor', 'cadastro_produtos', 'Cadastros › Estoque › Cor'],
+    ['Modelo', '/cadastros/produtos-modelo', 'cadastro_produtos', 'Cadastros › Estoque › Modelo'],
+    // M-533 (06/12/2026): só de administrador (adminOnly, sem resource).
+    ['Origem fiscal', '/cadastros/origem-fiscal', undefined, 'Cadastros › Origem fiscal'],
+    ['Tag de envio', '/cadastros/tag-envio', 'cadastro_produtos', 'Cadastros › Tag de envio'],
+  ]],
+  ['Marketing', [
+    ['Marcas', '/cadastros/marcas', 'marcas', 'Cadastros › Marcas'],
+    ['Redes sociais', '/cadastros/redes-sociais', 'redes_sociais', 'Cadastros › Redes sociais'],
+  ]],
+  ['Pedidos', [
+    ['Situação', '/cadastros/pedidos-situacao', 'cadastro_produtos', 'Cadastros › Pedidos › Situação'],
+    ['Transições', '/cadastros/pedidos-transicoes', 'cadastro_produtos', 'Cadastros › Pedidos › Transições'],
+  ]],
+  ['Venda', [['Categoria', '/cadastros/categoria-venda', 'cadastro_produtos', 'Cadastros › Venda › Categoria']]],
 ]
+// As 16 telas (as 15 de antes e Situação), na ordem das fileiras: [Grupo › Aba, caminho, permissão].
+const SUBABAS = GRUPOS.flatMap(([g, abas]) => abas.map(([n, to, r]) => [`${g} › ${n}`, to, r]))
+const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap((g) => nav.allowedTabs(g.abas, u).map((t) => `${g.label} › ${t.label}`))
 {
-  // Nomes e ordem exatos do pedido, que é a A–Z (localeCompare pt-BR); cada sub-aba com caminho
-  // próprio (nunca /cadastros puro) e a permissão da tela de onde veio.
-  assert.deepEqual(nav.TABS_CADASTROS_GRUPO.map((t) => [t.label, t.to, t.resource]), SUBABAS)
-  const nomes = SUBABAS.map(([n]) => n)
-  assert.deepEqual([...nomes].sort((a, b) => a.localeCompare(b, 'pt-BR')), nomes, 'A–Z')
-  assert.ok(nav.TABS_CADASTROS_GRUPO.every((t) => !t.abas && t.to !== '/cadastros'))
+  // Os 6 grupos e as abas de cada um: nomes e ordem exatos do pedido, que é a A–Z (localeCompare
+  // pt-BR); cada aba com caminho próprio (nunca /cadastros puro) e a permissão da tela de onde veio.
+  assert.deepEqual(nav.TABS_CADASTROS_GRUPO.map((g) => [g.label, g.abas.map((t) => [t.label, t.to, t.resource])]),
+    GRUPOS.map(([g, abas]) => [g, abas.map(([n, to, r]) => [n, to, r])]))
+  const az = (l) => [...l].sort((a, b) => a.localeCompare(b, 'pt-BR'))
+  assert.deepEqual(az(GRUPOS.map(([g]) => g)), GRUPOS.map(([g]) => g), 'grupos em A–Z')
+  for (const [g, abas] of GRUPOS) assert.deepEqual(az(abas.map(([n]) => n)), abas.map(([n]) => n), `${g}: abas em A–Z`)
+  assert.equal(SUBABAS.length, 16, 'as 15 de antes e Situação')
+  for (const g of nav.TABS_CADASTROS_GRUPO) {
+    assert.ok(g.abas?.length && !g.resource && !g.adminOnly, `${g.label}: grupo sem permissão própria (vale a de cada aba)`)
+    assert.ok(g.abas.every((t) => !t.abas && t.to.startsWith('/cadastros/') && t.to !== '/cadastros'), `${g.label}: abas com caminho próprio`)
+  }
   // M-533: a única só de administrador é Origem fiscal.
-  assert.deepEqual(rotulos(nav.TABS_CADASTROS_GRUPO.filter((t) => t.adminOnly)), ['Origem fiscal'])
-  // Aba nova em qualquer posição da lista entra no lugar da A–Z (a lista é ordenada na hora).
-  assert.match(ler('../lib/navGroups.ts'), /export const TABS_CADASTROS_GRUPO: RouteTab\[\] = abasEmOrdemAZ\(\[/)
+  assert.deepEqual(nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas).filter((t) => t.adminOnly).map((t) => t.label), ['Origem fiscal'])
+  // Grupo ou aba nova em qualquer posição da lista entra no lugar da A–Z (as listas são ordenadas na hora).
+  const fonte = ler('../lib/navGroups.ts')
+  assert.match(fonte, /export const TABS_CADASTROS_GRUPO: RouteTab\[\] = abasEmOrdemAZ\(\[/)
+  assert.equal((fonte.slice(fonte.indexOf('export const TABS_CADASTROS_GRUPO'), fonte.indexOf('export function grupoDaRota')).match(/abas: abasEmOrdemAZ\(\[/g) || []).length, 6, 'as abas de cada grupo também em A–Z')
 
   // A primeira fileira: sem Marcas, Redes Sociais, Produtos e Centro de custo; a aba Cadastros é
-  // o grupo (como Integrações).
+  // o grupo (como Integrações) e não muda.
   for (const fora of ['Marcas', 'Redes Sociais', 'Redes sociais', 'Produtos', 'Centro de custo']) {
     assert.ok(!rotulos(nav.TABS_CADASTROS).includes(fora), `${fora} saiu da primeira fileira`)
   }
   const cadastros = nav.TABS_CADASTROS.find((t) => t.label === 'Cadastros')
   assert.equal(cadastros.abas, nav.TABS_CADASTROS_GRUPO)
+  assert.equal(cadastros.to, '/cadastros')
   assert.equal(cadastros.resource, undefined, 'a permissão é a de cada sub-aba')
-  assert.deepEqual(nav.tabRoutes(cadastros), SUBABAS.map(([, to]) => to), 'marcada em todas as sub-abas')
+  assert.deepEqual(nav.tabRoutes(cadastros), SUBABAS.map(([, to]) => to), 'marcada em todas as abas de todos os grupos')
+  // Cada grupo fica marcado nas abas dele (e só nelas).
+  for (const g of nav.TABS_CADASTROS_GRUPO) assert.deepEqual(nav.tabRoutes(g), g.abas.map((t) => t.to), g.label)
 
   // O clique em Cadastros: a primeira sub-aba que a pessoa vê.
   const aba = (u) => nav.allowedTabs(nav.TABS_CADASTROS, u).find((t) => t.label === 'Cadastros')
   const ADMIN = P({ role: 'admin' })
   assert.equal(aba(ADMIN).to, '/cadastros/centro-custo', 'administrador: Centro de custo (M-654)')
-  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ADMIN)), nomes, 'administrador vê as 15 (M-533: com Origem fiscal)')
+  assert.deepEqual(nomeCompleto(ADMIN), SUBABAS.map(([n]) => n), 'administrador vê as 16 (M-533: com Origem fiscal)')
+  // O clique em cada grupo: a primeira aba dele que a pessoa vê.
+  assert.deepEqual(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ADMIN).map((g) => [g.label, g.to]), [
+    ['Conciliação', '/cadastros/centro-custo'], ['Contas', '/cadastros/lojas-celular'], ['Estoque', '/cadastros/produtos-categoria'],
+    ['Marketing', '/cadastros/marcas'], ['Pedidos', '/cadastros/pedidos-situacao'], ['Venda', '/cadastros/categoria-venda'],
+  ])
   const casos = [
-    // [permissões, sub-abas que vê]
-    [{ cadastro: v }, ['Contas celular', 'Contas e-mail', 'Contas servidor']],
-    [{ cadastro_produtos: v }, ['Centro de custo', 'Estoque categoria', 'Estoque composição', 'Estoque condições', 'Estoque cor', 'Estoque modelo', 'Pedidos transições', 'Tag de envio', 'Venda categoria']],
-    [{ marcas: v }, ['Marcas']],
-    [{ redes_sociais: v }, ['Redes sociais']],
-    [{ marcas: v, redes_sociais: v }, ['Marcas', 'Redes sociais']],
+    // [permissões, abas que vê (Grupo › Aba)]
+    [{ cadastro: v }, ['Contas › Celular', 'Contas › E-mail', 'Contas › Servidor']],
+    [{ cadastro_produtos: v }, ['Conciliação › Centro de custo', 'Estoque › Categoria', 'Estoque › Composição', 'Estoque › Condições', 'Estoque › Cor', 'Estoque › Modelo', 'Estoque › Tag de envio', 'Pedidos › Situação', 'Pedidos › Transições', 'Venda › Categoria']],
+    [{ marcas: v }, ['Marketing › Marcas']],
+    [{ redes_sociais: v }, ['Marketing › Redes sociais']],
+    [{ marcas: v, redes_sociais: v }, ['Marketing › Marcas', 'Marketing › Redes sociais']],
     // quem não via nenhuma das telas de antes não ganha sub-aba (nem com outras de Cadastros)
     [{ lojas_info: v, empresa: v, segmentos: v, email_padroes: v, integracoes: v }, []],
     // "edit" sem "view" não abre (mesma regra do useCan)
@@ -127,16 +165,31 @@ const SUBABAS = [
   ]
   for (const [permissions, esperado] of casos) {
     const u = P({ role: 'user', permissions })
-    assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u)), esperado, JSON.stringify(permissions))
+    assert.deepEqual(nomeCompleto(u), esperado, JSON.stringify(permissions))
     if (esperado.length) assert.equal(aba(u).to, SUBABAS.find(([n]) => n === esperado[0])[1], 'leva à primeira que vê')
     else assert.equal(aba(u), undefined, 'sem nenhuma, sem a aba Cadastros')
+  }
+  // Quem não é administrador não vê Origem fiscal; o grupo Estoque leva à primeira que a pessoa vê.
+  const produtos = P({ role: 'user', permissions: { cadastro_produtos: v } })
+  assert.equal(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, produtos).find((g) => g.label === 'Estoque').to, '/cadastros/produtos-categoria')
+  // Grupo em que a pessoa não vê nenhuma aba some da fileira.
+  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, P({ role: 'user', permissions: { marcas: v, cadastro: v } }))), ['Contas', 'Marketing'])
+
+  // grupoDaRota: o grupo aberto (o da tela); fora de uma aba do grupo, nenhum.
+  for (const [g, abas] of GRUPOS) for (const [, to] of abas) {
+    assert.equal(nav.grupoDaRota(nav.TABS_CADASTROS_GRUPO, to).label, g, to)
+    assert.equal(nav.grupoDaRota(nav.TABS_CADASTROS_GRUPO, `${to}/algo`).label, g, `${to}/algo`)
+  }
+  for (const fora of ['/cadastros', '/cadastros/pedidos', '/store-info', '/cadastros/lojas', '/integrations']) {
+    assert.equal(nav.grupoDaRota(nav.TABS_CADASTROS_GRUPO, fora), undefined, fora)
   }
 }
 
 // ═══════════════════════════════════════════════ M-442: a aba de entrada do grupo Cadastros
 {
   // Marcada num lugar só: Centro de custo (M-654; era Categoria de venda, hoje Venda categoria).
-  const entradas = [...nav.TABS_CADASTROS, ...nav.TABS_CADASTROS_GRUPO, ...nav.TABS_INTEGRACOES].filter((t) => t.entrada)
+  // M-692: as abas de dentro de cada grupo também (a de entrada é Conciliação › Centro de custo).
+  const entradas = [...nav.TABS_CADASTROS, ...nav.TABS_CADASTROS_GRUPO.flatMap((g) => [g, ...g.abas]), ...nav.TABS_INTEGRACOES].filter((t) => t.entrada)
   assert.deepEqual(tos(entradas), ['/cadastros/centro-custo'])
   assert.deepEqual(rotulos(entradas), ['Centro de custo'])
 
@@ -190,6 +243,8 @@ const SUBABAS = [
     ['cadastro-centro-custo.vue', '/cadastros/centro-custo', 'cadastro_produtos'],
     // M-172: a tela nova, no mesmo formato.
     ['cadastro-pedidos-transicoes.vue', '/cadastros/pedidos-transicoes', 'cadastro_produtos'],
+    // M-692: Pedidos › Situação, com a permissão das vizinhas.
+    ['cadastro-pedidos-situacao.vue', '/cadastros/pedidos-situacao', 'cadastro_produtos'],
   ]) {
     const s = ler(`../pages/${arquivo}`)
     assert.match(s, new RegExp(`definePageMeta\\(\\{[\\s\\S]{0,250}path: '${caminho.replace(/\//g, '\\/')}',\\s*middleware: \\['permission'\\],\\s*permission: \\{ resource: '${recurso}', action: 'view' \\},\\s*\\}\\)`), arquivo)
@@ -202,21 +257,24 @@ const SUBABAS = [
     assert.match(s, /<CadastrosTopo>\s*<CadastrosSubAbas \/>/, 'cadastro-origem-fiscal.vue: as duas fileiras no topo de Cadastros')
   }
   // M-413 e M-414: as páginas das 15 sub-abas — o topo de Cadastros, sem RouteTabs nem PageHeader.
-  for (const arquivo of ['cadastro-produtos.vue', 'cadastros/lojas.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-origem-fiscal.vue']) {
+  // M-692: e a de Pedidos › Situação; nas oito, a moldura conta as três fileiras (100vh − 340px).
+  for (const arquivo of ['cadastro-produtos.vue', 'cadastros/lojas.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue']) {
     const t = parse(ler(`../pages/${arquivo}`)).descriptor.template.content
     assert.equal((t.match(/<CadastrosTopo>/g) || []).length, 1, `${arquivo}: um topo`)
     assert.match(t, /<CadastrosTopo>\s*<CadastrosSubAbas \/>/, `${arquivo}: a 2ª fileira no topo`)
     assert.doesNotMatch(t, /<RouteTabs\b|<PageHeader\b/, `${arquivo}: sem RouteTabs nem PageHeader`)
     assert.match(t, /^\s*<div class="space-y-4 lg:-mb-\[3px\]">/, `${arquivo}: 16px entre os blocos (13 da barra à moldura) e a página sem rolar 3px`)
     assert.match(t, /<template #barra>/, `${arquivo}: a barra no topo`)
+    assert.ok(t.includes('lg:max-h-[max(240px,calc(100vh-340px))]'), `${arquivo}: moldura de três fileiras`)
+    assert.doesNotMatch(t, /calc\(100vh-290px\)/, `${arquivo}: saiu a altura de duas fileiras`)
   }
 
   // O vue-router de verdade com o caminho de cada página (definePageMeta.path; /cadastros é o
-  // index): cada uma das 15 sub-abas (M-533: com Origem fiscal) abre exatamente uma página, com o :aba certo, e caminho
-  // inventado não abre nenhuma.
+  // index): cada uma das 15 sub-abas (M-533: com Origem fiscal; M-692: 16, com Pedidos › Situação) abre exatamente
+  // uma página, com o :aba certo, e caminho inventado não abre nenhuma.
   const { createRouter, createMemoryHistory } = require('vue-router')
   const caminhoDe = (arquivo) => /definePageMeta\(\{[\s\S]*?\bpath: '([^']+)'/.exec(ler(`../pages/${arquivo}`))?.[1]
-  const paginas = ['cadastros/lojas.vue', 'cadastro-produtos.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'cadastro-origem-fiscal.vue']
+  const paginas = ['cadastros/lojas.vue', 'cadastro-produtos.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue']
   const rotas = [
     { path: '/cadastros', name: 'cadastros/index.vue', component: {} },
     ...paginas.map((arquivo) => ({ path: caminhoDe(arquivo), name: arquivo, component: {} })),
@@ -232,8 +290,9 @@ const SUBABAS = [
     'cadastro-centro-custo.vue': ['/cadastros/centro-custo'],
     'cadastro-pedidos-transicoes.vue': ['/cadastros/pedidos-transicoes'],
     'cadastro-origem-fiscal.vue': ['/cadastros/origem-fiscal'],
+    'cadastro-pedidos-situacao.vue': ['/cadastros/pedidos-situacao'],
   }
-  assert.deepEqual(Object.values(esperado).flat().sort(), SUBABAS.map(([, to]) => to).sort(), 'as 15, cada uma numa página')
+  assert.deepEqual(Object.values(esperado).flat().sort(), SUBABAS.map(([, to]) => to).sort(), 'as 16, cada uma numa página')
   for (const [arquivo, tos] of Object.entries(esperado)) {
     for (const to of tos) {
       assert.deepEqual(abre(to), [arquivo], to)
@@ -245,7 +304,7 @@ const SUBABAS = [
   const avisar = console.warn
   console.warn = () => {} // o vue-router avisa "No match found" — é o que se espera aqui
   try {
-    for (const nada of ['/cadastros/lojas', '/cadastros/lojas-dominio', '/cadastros/produtos', '/cadastros/x', '/marcas', '/cadastro-produtos', '/cadastro-pedidos-transicoes', '/cadastros/pedidos']) {
+    for (const nada of ['/cadastros/lojas', '/cadastros/lojas-dominio', '/cadastros/produtos', '/cadastros/x', '/marcas', '/cadastro-produtos', '/cadastro-pedidos-transicoes', '/cadastros/pedidos', '/cadastros/situacao', '/cadastro-pedidos-situacao']) {
       assert.deepEqual(abre(nada), [], `${nada}: nenhuma página (os antigos vão pelo redirect)`)
     }
   } finally {
@@ -257,23 +316,35 @@ const SUBABAS = [
   }
 
   // A segunda fileira: o RouteTabs no desenho da primeira (sem `sub`, que é o das abas de
-  // Integrações), com as 15 sub-abas (M-533).
+  // Integrações). M-692: são duas no mesmo desenho — a dos 6 grupos e, embaixo, a das abas do grupo
+  // aberto (grupoDaRota) —, as duas mesmo com uma aba só (`mesmo-com-uma`).
   const sub = ler('../components/CadastrosSubAbas.vue')
-  assert.match(sub, /import \{ TABS_CADASTROS_GRUPO \} from '~\/lib\/navGroups'/)
-  assert.match(sub, /<RouteTabs :tabs="TABS_CADASTROS_GRUPO" aria-label="Sub-abas de Cadastros" data-subabas-cadastros \/>/)
+  assert.match(sub, /import \{ grupoDaRota, TABS_CADASTROS_GRUPO \} from '~\/lib\/navGroups'/)
+  assert.match(sub, /const grupo = computed\(\(\) => grupoDaRota\(TABS_CADASTROS_GRUPO, route\.path\)\)/)
   const subTpl = parse(sub).descriptor.template.content
-  assert.equal((subTpl.match(/<RouteTabs\b[^>]*>/g) || []).length, 1)
-  assert.doesNotMatch(subTpl.match(/<RouteTabs\b[^>]*>/)[0], /\ssub[\s/>]/, 'sem o `sub` do RouteTabs')
+  const tags = subTpl.match(/<RouteTabs\b[^>]*>/g) || []
+  assert.equal(tags.length, 2, 'duas fileiras')
+  assert.match(tags[0], /^<RouteTabs :tabs="TABS_CADASTROS_GRUPO" mesmo-com-uma aria-label="Sub-abas de Cadastros" data-subabas-cadastros \/>$/)
+  assert.match(tags[1].replace(/\s+/g, ' '), /^<RouteTabs v-if="grupo\?\.abas" :tabs="grupo\.abas" mesmo-com-uma :aria-label="`Abas de \$\{grupo\.label\}`" data-abas-grupo-cadastros \/>$/)
+  for (const t of tags) assert.doesNotMatch(t, /\ssub[\s/>]|\slegado[\s/>]/, 'sem o `sub` nem o `legado` do RouteTabs: o desenho da primeira fileira')
+  assert.doesNotMatch(sub, /#[0-9a-fA-F]{3,6}\b|rgb\(|bg-(blue|yellow|amber|sky|indigo)-\d|text-white/, 'cor só pelo tema')
   // M-417: em Sincronizações, Alertas e Histórico o sub vem do components/IntegracoesTopo.vue.
   for (const p of ['pages/integrations.vue', 'components/IntegracoesTopo.vue']) {
     assert.match(ler(`../${p}`), /<RouteTabs :tabs="TABS_INTEGRACOES" sub \/>/, `${p}: o sub de Integrações não mudou`)
   }
 
-  // Histórico: o nome de cada sub-aba (prefixo mais longo vence o "/cadastros" de antes).
+  // Histórico: o nome de cada aba (prefixo mais longo vence o "/cadastros" de antes). M-692: grupo ›
+  // aba onde o nome mostrado mudou; o de antes fica em TELAS_RENOMEADAS.
   const nomes = ler('../../api/app/historico/nomes.py')
-  for (const [nome, to] of SUBABAS) {
-    assert.ok(nomes.includes(`    "${to}": "Cadastros › ${nome}",`), `nomes.py: ${to}`)
+  for (const [, abas] of GRUPOS) for (const [, to, , historico] of abas) {
+    assert.ok(nomes.includes(`    "${to}": "${historico}",`), `nomes.py: ${to}`)
   }
+  for (const [antes, hoje] of [
+    ['Contas celular', 'Contas › Celular'], ['Contas e-mail', 'Contas › E-mail'], ['Contas servidor', 'Contas › Servidor'],
+    ['Estoque categoria', 'Estoque › Categoria'], ['Estoque composição', 'Estoque › Composição'], ['Estoque condições', 'Estoque › Condições'],
+    ['Estoque cor', 'Estoque › Cor'], ['Estoque modelo', 'Estoque › Modelo'], ['Pedidos transições', 'Pedidos › Transições'],
+    ['Venda categoria', 'Venda › Categoria'],
+  ]) assert.ok(nomes.includes(`    "Cadastros › ${antes}": "Cadastros › ${hoje}",`), `nomes.py: ${antes} → ${hoje}`)
   for (const antigo of ['/cadastros', '/marcas', '/redes-sociais', '/cadastro-produtos', '/cadastro-centro-custo']) {
     assert.ok(nomes.includes(`    "${antigo}": "Cadastros › `), `nomes.py: ${antigo} fica para os registros antigos`)
   }
@@ -339,9 +410,9 @@ const lojasTpl = lojasSfc.template.content
   for (const m of ths) assert.match(m[0], /class="px-2 py-2( text-left)?"/, 'cabeçalho só com o recuo (letra e cor da classe comum)')
   assert.match(ths[1][0], /text-left/, 'M-555: o Provedor continua à esquerda (era a 1ª coluna)')
   assert.match(lojasTpl, /<thead class="sticky top-0 z-10">/)
-  // M-413: rola por dentro (cabeçalho parado) só a partir de 1024px, até 100vh − 290px e nunca
+  // M-413: rola por dentro (cabeçalho parado) só a partir de 1024px, até 100vh − 340px (M-692; eram 290) e nunca
   // menos de 240px; abaixo disso, a página rola (só a rolagem de lado fica na moldura).
-  assert.match(lojasTpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\]">/)
+  assert.match(lojasTpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-340px\)\)\]">/)
   assert.match(lojasTpl, /<tr v-for="row in filteredRows"[^>]*class="h-8"/)
   const corpoLojas = lojasTpl.slice(lojasTpl.indexOf('<tbody>'), lojasTpl.indexOf('</tbody>'))
   const tds = corpoLojas.match(/<td\b[^>]*>/g)
@@ -460,9 +531,9 @@ async function lojas({ aba = 'lojas-email', role = 'admin', permissions = {}, re
   // (uma vez, 22px/600, linha 27,5px, −0,55px), sem o nome da sub-aba; a barra da esquerda antes
   // da tabela, com o contador por último.
   for (const [aba, titulo, codigos] of [
-    ['lojas-email', 'Contas e-mail', ['sac@marca.com.br', 'vendas@marca.com.br']],
-    ['lojas-celular', 'Contas celular', ['11987654321', '11912345678', '11900000000']],
-    ['lojas-servidor', 'Contas servidor', ['101']],
+    ['lojas-email', 'E-mail', ['sac@marca.com.br', 'vendas@marca.com.br']],
+    ['lojas-celular', 'Celular', ['11987654321', '11912345678', '11900000000']],
+    ['lojas-servidor', 'Servidor', ['101']],
   ]) {
     const { estado, calls, html } = await lojas({ aba })
     assert.deepEqual(calls.map((c) => c.url), ['/api/cadastros/grid', '/api/stores', '/api/companies'], 'os mesmos pedidos de antes')

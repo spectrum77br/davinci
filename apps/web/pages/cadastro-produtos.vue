@@ -975,9 +975,9 @@ async function confirmarExclusao() {
          4px). Saíram o fundo, a letra, o alinhamento, o traço de cima e o hover próprios, que
          venciam os comuns. Alturas (24px e 34px) e recuos de antes.
          M-413 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
-         dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px; abaixo
+         dentro com o cabeçalho parado, até calc(100vh − 340px; 290 até a M-692, que trouxe a 3ª fileira) e nunca menos de 240px; abaixo
          disso a página rola (aqui só a rolagem de lado, se faltar largura). -->
-    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))] max-w-3xl">
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))] max-w-3xl">
       <table class="tabela-padrao w-full text-sm border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>

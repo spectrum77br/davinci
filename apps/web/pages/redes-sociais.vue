@@ -1494,8 +1494,8 @@ await load()
          moldura só, a de fora (0,75px, raio 4px). Saíram a borda, o fundo cinza, o hover da
          linha, o negrito, o mono e o alinhamento próprios, que venciam os comuns.
          M-414 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
-         dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px. -->
-    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))]" data-tabela-redes>
+         dentro com o cabeçalho parado, até calc(100vh − 340px; 290 até a M-692, que trouxe a 3ª fileira) e nunca menos de 240px. -->
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))]" data-tabela-redes>
       <table class="tabela-padrao w-full text-xs border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>

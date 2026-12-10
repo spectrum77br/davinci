@@ -287,7 +287,8 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   const semTarefa = montar(nav.TABS_CONFIGURACOES, ADMIN, '/configuracoes', { tarefas: 3 })
   assert.ok(semTarefa.visible.value.every((t) => !semTarefa.temPonto(t)), 'Configurações não tem mais a bolinha das tarefas')
   assert.equal(montar(nav.TABS_CONFIGURACOES, GESTOR, '/configuracoes').visible.value.length, 1, 'uma aba só: a barra não aparece')
-  assert.match(descriptor.template.content, /<nav\s+v-if="visible\.length > 1"/)
+  // M-692: com `mesmoComUma` (só as fileiras de Cadastros) aparece com uma; sem ela, como sempre.
+  assert.match(descriptor.template.content, /<nav\s+v-if="visible\.length > \(props\.mesmoComUma \? 0 : 1\)"/)
 }
 
 // ═══════════════════════════════════════════════ páginas: barras de abas e a MESMA trava de antes

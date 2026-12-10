@@ -724,7 +724,7 @@ await load()
          4px); as caixinhas na cor do tema (accent-primary). Saíram a borda, o fundo cinza, o
          hover e o alinhamento próprios das células, que venciam os comuns.
          M-413 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
-         dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px; abaixo
+         dentro com o cabeçalho parado, até calc(100vh − 340px; 290 até a M-692, que trouxe a 3ª fileira) e nunca menos de 240px; abaixo
          disso a página rola (aqui só a rolagem de lado).
          M-543 (06/12/2026): sem a coluna Ações e sem a Reserva de texto; na frente, a caixinha de
          seleção (32px, só para quem mexe; o clique nela não abre a janela); as seis ações de
@@ -732,7 +732,7 @@ await load()
          nelas também não abre a janela); o resto da linha abre a janela da transição. A
          Situação de origem fica à esquerda com text-left (não é mais a 1ª coluna). A tabela não
          encolhe abaixo de 1136px (32 + 2 × 176 + 6 × 112 + 80) e a moldura vai até 1152px. -->
-    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))] max-w-6xl" data-tabela-transicoes>
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))] max-w-6xl" data-tabela-transicoes>
       <table class="tabela-padrao w-full min-w-[1136px] table-fixed text-sm border-collapse">
         <colgroup>
           <col v-if="podeEditar" class="w-8" data-coluna="selecao" />

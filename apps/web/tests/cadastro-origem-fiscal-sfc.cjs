@@ -149,7 +149,9 @@ const contagem = (h) => texto(/data-contador>([\s\S]*?)<\/span>/.exec(h)[1]).rep
     assert.equal((h.match(/<h1\b/g) || []).length, 1)
     assert.match(h, /<h1 [^>]*>Cadastros<\/h1>/)
     assert.doesNotMatch(h, /<h2\b|<h3\b|<p\b/, 'sem título nem frase da sub-aba')
-    assert.equal((h.match(/<nav\b/g) || []).length, 2, 'as duas fileiras de Cadastros')
+    // M-692: três fileiras — a 1ª, a dos grupos (Estoque marcado) e a das abas de Estoque.
+    assert.equal((h.match(/<nav\b/g) || []).length, 3, 'as três fileiras de Cadastros')
+    assert.match(h, /<a href="\/cadastros\/produtos-categoria" class="[^"]*aba-ativa[^"]*"[^>]*>Estoque\s*<\/a>/)
     assert.match(h, /<a href="\/cadastros\/origem-fiscal" class="[^"]*aba-ativa[^"]*"[^>]*>Origem fiscal\s*<\/a>/)
     // A barra: Buscar | Layout | Excel | Atualizar | + Incluir e, à direita, a peça da M-553:
     // Selecionar todos | lixeira | "9 origens · 0 selecionadas" (sem marcadas: sem ×, lixeira desligada).
@@ -206,19 +208,23 @@ const contagem = (h) => texto(/data-contador>([\s\S]*?)<\/span>/.exec(h)[1]).rep
   {
     assert.match(fonte, /definePageMeta\(\{\s*path: '\/cadastros\/origem-fiscal',\s*middleware: \['admin'\],\s*\}\)/)
     assert.match(ler('middleware/admin.ts'), /auth\.user\?\.role !== 'admin'[\s\S]*navigateTo\('\/403'\)/)
-    const aba = nav.TABS_CADASTROS_GRUPO.find((t) => t.to === '/cadastros/origem-fiscal')
+    // M-692: dentro do grupo Estoque.
+    const estoque = nav.TABS_CADASTROS_GRUPO.find((g) => g.label === 'Estoque')
+    const aba = estoque.abas.find((t) => t.to === '/cadastros/origem-fiscal')
     assert.deepEqual(aba, { to: '/cadastros/origem-fiscal', label: 'Origem fiscal', adminOnly: true })
-    const ve = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).some((t) => t.to === '/cadastros/origem-fiscal')
+    const ve = (u) => nav.allowedTabs(estoque.abas, u).some((t) => t.to === '/cadastros/origem-fiscal')
     assert.ok(ve({ role: 'admin', status: 'active' }), 'o administrador vê')
     const todas = Object.fromEntries(['cadastro', 'cadastro_produtos', 'marcas', 'redes_sociais', 'tabela_precos_produtos', 'estoque_produtos'].map((r) => [r, { view: true, edit: true }]))
     for (const role of ['user', 'operator', 'viewer']) {
       assert.ok(!ve({ role, status: 'active', permissions: todas }), `${role} com todas as permissões não vê`)
     }
-    // A 2ª fileira de verdade, desenhada para quem não é administrador: sem a sub-aba.
+    // As fileiras de verdade, desenhadas para quem não é administrador: sem a aba (M-692: a 3ª, a de
+    // Estoque, sem Origem fiscal; as outras abas continuam).
     const { html } = await pagina(ORIGENS(), { user: { role: 'user', status: 'active', permissions: todas } })
     const h = await html()
     assert.doesNotMatch(h, /href="\/cadastros\/origem-fiscal"/)
-    assert.match(h, /href="\/cadastros\/pedidos-transicoes"/, 'as outras sub-abas continuam')
+    assert.match(h, /href="\/cadastros\/tag-envio"/, 'as outras abas de Estoque continuam')
+    assert.match(h, /href="\/cadastros\/pedidos-situacao"[^>]*>Pedidos/, 'e os outros grupos')
   }
 
   // ─────────────── editar a Descrição na célula

@@ -109,18 +109,19 @@ def test_sub_abas_de_cadastros_tem_nome():
         )
     } == {
         # M-654 (08/12/2026): Venda categoria e Estoque … (eram Categoria de venda e Produtos …).
-        "/cadastros/categoria-venda": "Cadastros › Venda categoria",
+        # M-692 (10/12/2026): grupo › aba onde o nome mostrado mudou (Contas, Estoque, Venda).
+        "/cadastros/categoria-venda": "Cadastros › Venda › Categoria",
         "/cadastros/centro-custo": "Cadastros › Centro de custo",
-        "/cadastros/lojas-celular": "Cadastros › Contas celular",
-        "/cadastros/lojas-email": "Cadastros › Contas e-mail",
-        "/cadastros/lojas-servidor": "Cadastros › Contas servidor",
+        "/cadastros/lojas-celular": "Cadastros › Contas › Celular",
+        "/cadastros/lojas-email": "Cadastros › Contas › E-mail",
+        "/cadastros/lojas-servidor": "Cadastros › Contas › Servidor",
         "/cadastros/marcas": "Cadastros › Marcas",
         "/cadastros/origem-fiscal": "Cadastros › Origem fiscal",
-        "/cadastros/produtos-categoria": "Cadastros › Estoque categoria",
-        "/cadastros/produtos-composicao": "Cadastros › Estoque composição",
-        "/cadastros/produtos-condicoes": "Cadastros › Estoque condições",
-        "/cadastros/produtos-cor": "Cadastros › Estoque cor",
-        "/cadastros/produtos-modelo": "Cadastros › Estoque modelo",
+        "/cadastros/produtos-categoria": "Cadastros › Estoque › Categoria",
+        "/cadastros/produtos-composicao": "Cadastros › Estoque › Composição",
+        "/cadastros/produtos-condicoes": "Cadastros › Estoque › Condições",
+        "/cadastros/produtos-cor": "Cadastros › Estoque › Cor",
+        "/cadastros/produtos-modelo": "Cadastros › Estoque › Modelo",
         "/cadastros/redes-sociais": "Cadastros › Redes sociais",
         "/cadastros/tag-envio": "Cadastros › Tag de envio",
     }

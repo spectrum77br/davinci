@@ -21,8 +21,13 @@
 //   - barra que depende de algo (da senha, por exemplo): `<template v-if="liberado" #barra>`;
 //   - a moldura da tabela que rola por dentro: `rounded border-[0.75px] overflow-x-auto
 //     lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))]` (duas fileiras; com uma, 240px no
-//     lugar dos 290), com o thead `sticky top-0 z-10`. O `lg:-mb-[3px]` da raiz é para a página não
-//     rolar 3px junto com a tabela (a barra de rolagem dela roubaria 10px da 2ª fileira).
+//     lugar dos 290; com três, 340 — cada fileira são 50px: a aba de 34 e os 16 até a próxima), com
+//     o thead `sticky top-0 z-10`. O `lg:-mb-[3px]` da raiz é para a página não rolar 3px junto com a
+//     tabela (a barra de rolagem dela roubaria 10px da 2ª fileira).
+//   - M-692 (10/12/2026): nas telas das abas do grupo Cadastros (<CadastrosSubAbas />: a fileira dos
+//     6 grupos e, embaixo, a das abas do grupo aberto) são três fileiras: 340px. Hoje: Centro de
+//     custo, as três de Contas, as de Estoque e Venda › Categoria (cadastro-produtos.vue e
+//     cadastro-origem-fiscal.vue), Marcas, Redes sociais e as duas de Pedidos.
 // RouteTabs, CadastrosSubAbas, PageHeader e o .abas-padrao do globals.css NÃO mudam: cada fileira
 // segue mostrando só as abas que a pessoa vê e some com uma só.
 import { TABS_CADASTROS } from '~/lib/navGroups'

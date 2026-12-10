@@ -39,7 +39,8 @@ function tabelas(t) {
 {
   const src = ler('components/RouteTabs.vue')
   const t = tpl('components/RouteTabs.vue')
-  assert.match(t, /<nav\s+v-if="visible\.length > 1"/, 'some com 0 ou 1 aba, como antes')
+  // M-692: `mesmoComUma` (só as fileiras de Cadastros) mostra a fileira com uma aba; sem ela, some com 0 ou 1.
+  assert.match(t, /<nav\s+v-if="visible\.length > \(props\.mesmoComUma \? 0 : 1\)"/, 'some com 0 ou 1 aba, como antes')
   assert.match(t, /:class="classeNav"/)
   assert.match(t, /:class="classeAba\(t\)"/)
   assert.match(src, /\['abas-padrao max-w-full flex-nowrap overflow-x-auto', props\.sub \? undefined : 'sm:flex-wrap'\]/, 'fileira do padrão; a normal quebra de linha a partir do sm, como antes; a sub, não')
@@ -49,7 +50,7 @@ function tabelas(t) {
   assert.doesNotMatch(t, /border-b|bg-muted|bg-background|shadow-sm|text-muted-foreground|gap-1|gap-4|rounded px-3|py-2\.5/, 'sem o fundo cinza, o sublinhado e o traço de antes no template')
   assert.match(src, /M-241 \(02\/12\/2026\)/)
   // `legado`: o App Uranyx (outra tela, NÃO MEXER) fica com o desenho de antes.
-  assert.match(src, /defineProps<\{ tabs: RouteTab\[\]; sub\?: boolean; legado\?: boolean \}>\(\)/)
+  assert.match(src, /defineProps<\{ tabs: RouteTab\[\]; sub\?: boolean; legado\?: boolean; mesmoComUma\?: boolean \}>\(\)/)
   for (const p of ['contas', 'catalogo', 'receitas', 'apps', 'fila', 'excecoes']) {
     assert.match(ler(`pages/app-uranyx/${p}.vue`), /<RouteTabs :tabs="TABS_APP_URANYX" legado \/>/, `app-uranyx/${p}: abas de antes`)
   }
@@ -58,14 +59,14 @@ function tabelas(t) {
   new Function('exports', 'require', transpile(ler('lib/navGroups.ts')))(nav, require)
   const { descriptor } = parse(src, { filename: 'RouteTabs.vue' })
   const script = compileScript(descriptor, { id: 'rt', inlineTemplate: true })
-  const html = async (tabs, rota, sub = false, legado = false) => {
+  const html = async (tabs, rota, sub = false, legado = false, mesmoComUma = false) => {
     const code = transpile(script.content.replace(/^import\s+\{[^}]*\}\s+from\s+'~\/lib\/navGroups'\s*$/m, ''))
     const mod = { exports: {} }
     const requerer = (n) => (n === 'vue' ? Vue : n === 'vue/server-renderer' ? require(n) : require(n))
     new Function('require', 'module', 'exports', 'allowedTabs', 'tabPontos', 'tabRoutes', 'useAuthStore', 'useRoute', 'useState', code)(
       requerer, mod, mod.exports, nav.allowedTabs, nav.tabPontos, nav.tabRoutes,
       () => ({ user: { role: 'admin', status: 'active', historico: true } }), () => ({ path: rota }), (k) => Vue.ref(k.endsWith('tarefas') ? 2 : 0))
-    const app = Vue.createSSRApp({ render: () => Vue.h(mod.exports.default, { tabs, sub, legado }) })
+    const app = Vue.createSSRApp({ render: () => Vue.h(mod.exports.default, { tabs, sub, legado, mesmoComUma }) })
     app.component('NuxtLink', { props: ['to'], setup: (p, { slots }) => () => Vue.h('a', { href: p.to }, slots.default?.()) })
     return renderToString(app)
   }
@@ -84,6 +85,15 @@ function tabelas(t) {
     assert.match(hc, /href="\/tarefas" class="aba-padrao shrink-0 aba-ativa"[^>]*>Tarefas <span class="inline-block size-2 rounded-full bg-red-500"/, 'ponto vermelho dentro da aba')
     // Configurações tem uma aba só. O visual legado continua em grupos com duas ou mais abas.
     assert.doesNotMatch(await html(nav.TABS_CONFIGURACOES, '/configuracoes'), /<nav/)
+    // M-692: com `mesmoComUma`, a fileira de uma aba só aparece, no mesmo desenho (Conciliação ›
+    // Centro de custo); os grupos de Cadastros, no desenho da primeira fileira.
+    const conc = nav.TABS_CADASTROS_GRUPO.find((g) => g.label === 'Conciliação')
+    const h1 = (await html(conc.abas, '/cadastros/centro-custo', false, false, true)).replace(/<!--[\s\S]*?-->/g, '')
+    assert.match(h1, /<nav aria-label="Seções desta área" class="abas-padrao max-w-full flex-nowrap overflow-x-auto sm:flex-wrap"><a href="\/cadastros\/centro-custo" class="aba-padrao shrink-0 aba-ativa" aria-current="page">Centro de custo/)
+    assert.doesNotMatch(await html(conc.abas, '/cadastros/centro-custo'), /<nav/, 'sem ela, como sempre')
+    const hg = await html(nav.TABS_CADASTROS_GRUPO, '/cadastros/pedidos-situacao', false, false, true)
+    assert.deepEqual([...hg.matchAll(/<a href="([^"]+)" class="([^"]+)"[^>]*>([^<]+)/g)].map((m) => [m[3].trim(), m[2].includes('aba-ativa')]),
+      [['Conciliação', false], ['Contas', false], ['Estoque', false], ['Marketing', false], ['Pedidos', true], ['Venda', false]])
     const hu = await html(nav.TABS_INTEGRACOES, '/historico', false, true)
     assert.match(hu, /<nav aria-label="Seções desta área" class="flex max-w-full flex-nowrap overflow-x-auto gap-1 rounded-md bg-muted\/40 p-1 sm:w-fit sm:flex-wrap">/)
     assert.match(hu, /class="inline-flex shrink-0 items-center gap-1\.5 text-sm whitespace-nowrap transition-colors rounded px-3 py-2\.5 sm:py-1\.5 bg-background shadow-sm" aria-current="page"/)
@@ -96,8 +106,10 @@ function tabelas(t) {
 }
 
 function resto() {
-  // A segunda fileira de Cadastros continua sendo o RouteTabs (agora em botão, 4px entre as 14).
-  assert.match(ler('components/CadastrosSubAbas.vue'), /<RouteTabs :tabs="TABS_CADASTROS_GRUPO" aria-label="Sub-abas de Cadastros" data-subabas-cadastros \/>/)
+  // A segunda fileira de Cadastros continua sendo o RouteTabs (agora em botão). M-692: os 6 grupos e,
+  // embaixo, a terceira (as abas do grupo aberto), também RouteTabs.
+  assert.match(ler('components/CadastrosSubAbas.vue'), /<RouteTabs :tabs="TABS_CADASTROS_GRUPO" mesmo-com-uma aria-label="Sub-abas de Cadastros" data-subabas-cadastros \/>/)
+  assert.match(ler('components/CadastrosSubAbas.vue'), /<RouteTabs\s+v-if="grupo\?\.abas"\s+:tabs="grupo\.abas"\s+mesmo-com-uma/)
 
   // ═══════════════════════════════════════════════ 2) fileiras próprias de abas → padrão
   const fileiras = {

@@ -318,12 +318,12 @@ async function salvarCadastro() {
          caixinha de 16px no meio; Nome e Tabela de contas dividem o resto em partes iguais
          (table-fixed: as colunas sem largura no colgroup ficam com a mesma).
          M-413 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
-         dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px; abaixo
+         dentro com o cabeçalho parado, até calc(100vh − 340px; 290 até a M-692, que trouxe a 3ª fileira) e nunca menos de 240px; abaixo
          disso a página rola.
          M-552: sem a coluna Ações; a caixinha de seleção na 1ª coluna (32px, cabeçalho vazio),
          depois Nome (à esquerda), Vendas e Tabela de contas.
          M-674: "Compras" entre Vendas e Tabela de contas, a mesma largura (144px) e caixinha. -->
-    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))] max-w-3xl">
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))] max-w-3xl">
       <table class="tabela-padrao w-full table-fixed text-sm border-collapse">
         <colgroup>
           <col class="w-8" data-coluna="selecao" />

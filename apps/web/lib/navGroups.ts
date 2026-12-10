@@ -19,8 +19,9 @@ export type RouteTab = {
   soComChave?: 'historico'
   /** Aba que é um grupo de outras abas (17/11/2026: Integrações dentro de
    *  Cadastros; 28/11/2026, M-148: a aba
-   *  Cadastros, com as 12 sub-abas desde a M-172 e 14 desde a M-208). Aparece se a pessoa
-   *  vê alguma delas, leva à primeira que ela vê e fica marcada em todas. */
+   *  Cadastros, com as 12 sub-abas desde a M-172 e 14 desde a M-208; desde a M-692, 10/12/2026, os
+   *  6 grupos, cada um com as abas dele: grupo dentro de grupo). Aparece se a pessoa vê alguma
+   *  delas, leva à primeira que ela vê e fica marcada em todas. */
   abas?: RouteTab[]
   /** M-442: a aba que o grupo abre para quem a vê, mesmo com outra antes na fileira
    *  (destinoDoGrupo). No máximo uma por grupo. */
@@ -101,66 +102,86 @@ export function abasEmOrdemAZ(tabs: RouteTab[]): RouteTab[] {
 }
 
 // ── Cadastros como grupo (M-148, Harry 28/11/2026): a aba "Cadastros" da primeira fileira virou
-// um grupo, como Integrações — a segunda fileira com 14 sub-abas (11 na M-148, Pedidos transições
-// na M-172 e Produtos composição e Produtos modelo na M-208), também em A–Z pelo nome (ordenada
-// aqui na hora, como a primeira fileira). Ela fica
-// marcada em todas as sub-abas (e o item Cadastros
+// um grupo, como Integrações — a segunda fileira com as sub-abas, também em A–Z pelo nome (ordenada
+// aqui na hora, como a primeira fileira). Ela fica marcada em todas as sub-abas (e o item Cadastros
 // do menu lateral também) e o clique leva à aba de entrada ou à primeira sub-aba que a pessoa vê
-// (administrador: Centro de custo, M-654). Marcas, Redes sociais, Produtos e Centro de custo saíram da primeira fileira
-// e vieram para cá; a tela Cadastros de antes virou Lojas e-mail / Lojas celular / Lojas servidor
-// e a de Cadastros › Produtos, Produtos categoria / condições / cor, Tag de envio e Categoria de
-// venda.
-// Cada sub-aba tem caminho próprio, /cadastros/<sub-aba> (nunca /cadastros puro). Os endereços
-// antigos continuam valendo: /marcas, /redes-sociais, /cadastro-centro-custo e /cadastro-produtos
-// (este em Produtos categoria) levam à sub-aba (nuxt.config.ts, routeRules) e /cadastros, como o
-// clique em Cadastros no menu lateral, à aba de entrada (`entrada`) ou, para quem não a vê, à
-// primeira sub-aba que a pessoa vê (pages/cadastros/index.vue).
-// Permissão = a da tela de onde a sub-aba veio: as três Lojas, a de Cadastros (`cadastro`);
-// Produtos …, Tag de envio, Categoria de venda, Centro de custo e Pedidos transições, a de
-// Cadastros › Produtos (`cadastro_produtos`; criar, editar e excluir seguem só admin); Marcas e
-// Redes sociais, as delas.
+// (administrador: Centro de custo, M-654). Marcas, Redes sociais, Produtos e Centro de custo saíram
+// da primeira fileira e vieram para cá; a tela Cadastros de antes virou Contas e-mail / celular /
+// servidor e a de Cadastros › Produtos, as de Estoque, Tag de envio e Categoria de venda.
+// M-692 (Harry 10/12/2026, pedido do dono na Prévia 129): as 15 sub-abas viraram 6 GRUPOS (a segunda
+// fileira) e cada grupo tem as abas dele (a terceira fileira, components/CadastrosSubAbas.vue), tudo
+// em A–Z pelo nome mostrado: Conciliação · Contas · Estoque · Marketing · Pedidos · Venda. O nome da
+// aba é o que ela é DENTRO do grupo ("Contas celular" → Contas › Celular). Só o nome e o lugar
+// mudam: caminhos, telas e permissões ficam. O `to` do grupo é só o ponto de partida: para cada
+// pessoa o grupo leva à primeira aba dele que ela vê (allowedTabs), e o grupo some para quem não vê
+// nenhuma. Pedidos ganhou a aba Situação (pages/cadastro-pedidos-situacao.vue, só de ver); Técnico
+// e Serviço entram depois, pela equipe (a ordem sai sozinha: Serviço, Situação, Técnico, Transições).
+// Cada aba tem caminho próprio, /cadastros/<aba> (nunca /cadastros puro). Os endereços antigos
+// continuam valendo: /marcas, /redes-sociais, /cadastro-centro-custo e /cadastro-produtos (este em
+// Estoque › Categoria) levam à aba (nuxt.config.ts, routeRules) e /cadastros, como o clique em
+// Cadastros no menu lateral, à aba de entrada (`entrada`) ou, para quem não a vê, à primeira aba que
+// a pessoa vê (pages/cadastros/index.vue).
+// Permissão = a da tela de onde a aba veio: as três de Contas, a de Cadastros (`cadastro`); as de
+// Estoque (menos Origem fiscal), Venda › Categoria, Centro de custo e as de Pedidos, a de
+// Cadastros › Produtos (`cadastro_produtos`; criar, editar e excluir seguem só admin); Origem
+// fiscal, só administrador; Marcas e Redes sociais, as delas.
 // Precisa vir antes de TABS_CADASTROS, que a usa.
 export const TABS_CADASTROS_GRUPO: RouteTab[] = abasEmOrdemAZ([
-  // A tela Cadastros de antes (cadastros de fone, e-mail e servidor das lojas), uma sub-aba por
-  // tipo (pages/cadastros/lojas.vue). O tipo domínio não tem sub-aba (fica guardado).
-  { to: '/cadastros/lojas-email', label: 'Contas e-mail', resource: 'cadastro' },
-  { to: '/cadastros/lojas-celular', label: 'Contas celular', resource: 'cadastro' },
-  { to: '/cadastros/lojas-servidor', label: 'Contas servidor', resource: 'cadastro' },
-  // Marcas e Redes Sociais (Eduardo, 15/09/2026): cadastro das marcas da
-  // operação (INPI, domínio) e das contas por plataforma — que depois recebem
-  // o envio automático de vídeos.
-  { to: '/cadastros/marcas', label: 'Marcas', resource: 'marcas' },
-  { to: '/cadastros/redes-sociais', label: 'Redes sociais', resource: 'redes_sociais' },
-  // Cadastros › Produtos (M-29, 24/11/2026), uma sub-aba por tipo (pages/cadastro-produtos.vue):
-  // a lista oficial de categorias, condições, cores e tags de envio, lida pelo Produtos 2, e as
-  // categorias de venda (os grupos de margem/frete da aba Contas da Tabela de Preços).
-  // M-654 (08/12/2026, dono: "o padrão é tabela e depois o que ela significa para a tabela"):
-  // Produtos categoria/condições/cor/composição/modelo viraram Estoque …, e Categoria de venda
-  // virou Venda categoria. Só o nome: caminhos, tabelas e permissões ficam.
-  { to: '/cadastros/produtos-categoria', label: 'Estoque categoria', resource: 'cadastro_produtos' },
-  { to: '/cadastros/produtos-condicoes', label: 'Estoque condições', resource: 'cadastro_produtos' },
-  { to: '/cadastros/produtos-cor', label: 'Estoque cor', resource: 'cadastro_produtos' },
-  // M-208 (01/12/2026): as composições (Kit 1 = +a001 …) e os modelos (M1 Listrada …) de cada
-  // centro de custo, lidos pelo cadastro do Produtos 2. Entram sozinhas depois de Estoque
-  // categoria e de Estoque cor (abasEmOrdemAZ).
-  { to: '/cadastros/produtos-composicao', label: 'Estoque composição', resource: 'cadastro_produtos' },
-  { to: '/cadastros/produtos-modelo', label: 'Estoque modelo', resource: 'cadastro_produtos' },
-  { to: '/cadastros/tag-envio', label: 'Tag de envio', resource: 'cadastro_produtos' },
-  { to: '/cadastros/categoria-venda', label: 'Venda categoria', resource: 'cadastro_produtos' },
   // Centro de custo (M-76, 25/11/2026): Celular, Eletro, Mala e os novos — a fonte do menu
   // "Centro de custo" das Categorias de venda. Vê quem vê Produtos; mexer, só admin.
   // M-654 (08/12/2026): é a aba de entrada de Cadastros (era Venda categoria).
-  { to: '/cadastros/centro-custo', label: 'Centro de custo', resource: 'cadastro_produtos', entrada: true },
-  // Pedidos transições (M-172, 29/11/2026): o quadro de transições de situação dos pedidos de
-  // venda (origem → destino, as três ações e o Status), em paralelo ao sistema de hoje — nada é
-  // executado por ele. Vê quem vê Produtos; criar, editar e excluir, só admin. Entra sozinha
-  // entre Marcas e Produtos categoria (abasEmOrdemAZ).
-  { to: '/cadastros/pedidos-transicoes', label: 'Pedidos transições', resource: 'cadastro_produtos' },
-  // Origem fiscal (M-533, 06/12/2026): as 9 origens da mercadoria (0 a 8) da M-532, as opções da aba Fiscal da ficha
-  // do Produtos 2. Só administrador (pages/cadastro-origem-fiscal.vue). Entra sozinha entre Marcas e Pedidos
-  // transições (abasEmOrdemAZ).
-  { to: '/cadastros/origem-fiscal', label: 'Origem fiscal', adminOnly: true },
+  { to: '/cadastros/centro-custo', label: 'Conciliação', abas: abasEmOrdemAZ([
+    { to: '/cadastros/centro-custo', label: 'Centro de custo', resource: 'cadastro_produtos', entrada: true },
+  ]) },
+  // A tela Cadastros de antes (cadastros de fone, e-mail e servidor das lojas), uma aba por tipo
+  // (pages/cadastros/lojas.vue). O tipo domínio não tem aba (fica guardado). Até a M-692: Contas
+  // celular, Contas e-mail e Contas servidor.
+  { to: '/cadastros/lojas-celular', label: 'Contas', abas: abasEmOrdemAZ([
+    { to: '/cadastros/lojas-email', label: 'E-mail', resource: 'cadastro' },
+    { to: '/cadastros/lojas-celular', label: 'Celular', resource: 'cadastro' },
+    { to: '/cadastros/lojas-servidor', label: 'Servidor', resource: 'cadastro' },
+  ]) },
+  // Cadastros › Produtos (M-29, 24/11/2026), uma aba por tipo (pages/cadastro-produtos.vue): a lista
+  // oficial de categorias, condições, cores e tags de envio, lida pelo Produtos 2. M-208
+  // (01/12/2026): as composições (Kit 1 = +a001 …) e os modelos (M1 Listrada …) de cada centro de
+  // custo. M-654 (08/12/2026): Produtos … viraram Estoque …; M-692: Estoque › Categoria etc.
+  // Origem fiscal (M-533, 06/12/2026): as 9 origens da mercadoria (0 a 8) da M-532, as opções da aba
+  // Fiscal da ficha do Produtos 2. Só administrador (pages/cadastro-origem-fiscal.vue).
+  { to: '/cadastros/produtos-categoria', label: 'Estoque', abas: abasEmOrdemAZ([
+    { to: '/cadastros/produtos-categoria', label: 'Categoria', resource: 'cadastro_produtos' },
+    { to: '/cadastros/produtos-condicoes', label: 'Condições', resource: 'cadastro_produtos' },
+    { to: '/cadastros/produtos-cor', label: 'Cor', resource: 'cadastro_produtos' },
+    { to: '/cadastros/produtos-composicao', label: 'Composição', resource: 'cadastro_produtos' },
+    { to: '/cadastros/produtos-modelo', label: 'Modelo', resource: 'cadastro_produtos' },
+    { to: '/cadastros/origem-fiscal', label: 'Origem fiscal', adminOnly: true },
+    { to: '/cadastros/tag-envio', label: 'Tag de envio', resource: 'cadastro_produtos' },
+  ]) },
+  // Marcas e Redes Sociais (Eduardo, 15/09/2026): cadastro das marcas da operação (INPI, domínio) e
+  // das contas por plataforma — que depois recebem o envio automático de vídeos.
+  { to: '/cadastros/marcas', label: 'Marketing', abas: abasEmOrdemAZ([
+    { to: '/cadastros/marcas', label: 'Marcas', resource: 'marcas' },
+    { to: '/cadastros/redes-sociais', label: 'Redes sociais', resource: 'redes_sociais' },
+  ]) },
+  // Pedidos transições (M-172, 29/11/2026): o quadro de transições de situação dos pedidos de venda
+  // (origem → destino, as ações e o Status), em paralelo ao sistema de hoje — nada é executado por
+  // ele. M-692: virou Pedidos › Transições, e Pedidos › Situação (as situações ativas, só de ver)
+  // entrou ao lado. Vê quem vê Produtos; nas Transições, criar, editar e excluir, só admin.
+  { to: '/cadastros/pedidos-situacao', label: 'Pedidos', abas: abasEmOrdemAZ([
+    { to: '/cadastros/pedidos-situacao', label: 'Situação', resource: 'cadastro_produtos' },
+    { to: '/cadastros/pedidos-transicoes', label: 'Transições', resource: 'cadastro_produtos' },
+  ]) },
+  // As categorias de venda (os grupos de margem/frete da aba Contas da Tabela de Preços), em
+  // pages/cadastro-produtos.vue. M-654: Categoria de venda virou Venda categoria; M-692: Venda ›
+  // Categoria.
+  { to: '/cadastros/categoria-venda', label: 'Venda', abas: abasEmOrdemAZ([
+    { to: '/cadastros/categoria-venda', label: 'Categoria', resource: 'cadastro_produtos' },
+  ]) },
 ])
+
+/** M-692: o grupo de `tabs` em que a rota `path` está (o que fica marcado na fileira), ou undefined. */
+export function grupoDaRota(tabs: RouteTab[], path: string): RouteTab | undefined {
+  return tabs.find((t) => t.abas && tabRoutes(t).some((to) => path === to || path.startsWith(to + '/')))
+}
 
 // Usuários (08/12/2026): as pessoas do DaVinci e os grupos que dizem o que cada uma abre. Vieram de
 // Configurações › Usuários e Permissões (os endereços /users e /permissoes trazem para cá). Só
@@ -188,7 +209,7 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   // 30/09/2026: "é para ficar lá em cadastros, não em nf faturador". Dentro: Emissão
   // de Serviço (NFS-e pela NFE.io) e Compra.
   { to: '/emissao-servico', label: 'Contabilidade', resource: 'emissao_servico' },
-  // M-148: o grupo Cadastros (as 14 sub-abas de TABS_CADASTROS_GRUPO). O `to` é só o ponto de
+  // M-148: o grupo Cadastros (desde a M-692, os 6 grupos de TABS_CADASTROS_GRUPO). O `to` é só o ponto de
   // partida: para cada pessoa a aba leva à primeira sub-aba que ela vê (allowedTabs).
   { to: '/cadastros', label: 'Cadastros', abas: TABS_CADASTROS_GRUPO },
   { to: '/store-info', label: 'Contas', resource: 'lojas_info' },

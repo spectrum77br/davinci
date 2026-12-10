@@ -41,21 +41,25 @@ const transpile = (source, module = ts.ModuleKind.CommonJS) => ts.transpileModul
   // M-148: Centro de custo saiu da primeira fileira e virou sub-aba do grupo Cadastros
   // (TABS_CADASTROS_GRUPO, em A–Z: logo depois de Categoria de venda), em /cadastros/centro-custo.
   assert.ok(!exp.TABS_CADASTROS.some((t) => t.label === 'Centro de custo'), 'fora da primeira fileira')
+  // M-692 (10/12/2026): as sub-abas viraram grupos; Centro de custo é a única aba do grupo
+  // Conciliação, o primeiro em A–Z (antes de Contas), e continua a aba de entrada.
   const labels = exp.TABS_CADASTROS_GRUPO.map((t) => t.label)
-  const i = labels.indexOf('Centro de custo')
-  // M-654 (08/12/2026): Categoria de venda virou Venda categoria (vai para o fim); Centro de custo
-  // passou a ser a primeira da fileira e a aba de entrada do grupo.
-  assert.equal(i, 0, 'Centro de custo é a primeira em A–Z')
-  assert.deepEqual(labels.slice(i, i + 2), ['Centro de custo', 'Contas celular'], 'Centro de custo no lugar da ordem alfabética')
-  assert.equal(exp.TABS_CADASTROS_GRUPO[i].entrada, true, 'a aba de entrada de Cadastros (M-654)')
-  const aba = exp.TABS_CADASTROS_GRUPO[i]
+  const i = labels.indexOf('Conciliação')
+  assert.equal(i, 0, 'Conciliação é o primeiro grupo em A–Z')
+  assert.deepEqual(labels.slice(i, i + 2), ['Conciliação', 'Contas'], 'Conciliação no lugar da ordem alfabética')
+  const grupo = exp.TABS_CADASTROS_GRUPO[i]
+  assert.deepEqual(grupo.abas.map((t) => t.label), ['Centro de custo'], 'Conciliação: só Centro de custo')
+  const aba = grupo.abas[0]
+  assert.equal(aba.entrada, true, 'a aba de entrada de Cadastros (M-654)')
   assert.equal(aba.to, '/cadastros/centro-custo')
   assert.equal(aba.resource, 'cadastro_produtos', 'mesma permissão de Cadastros › Produtos')
   const ver = { role: 'user', permissions: { cadastro_produtos: { view: true } } }
   const nao = { role: 'user', permissions: { segmentos: { view: true } } }
-  assert.ok(exp.allowedTabs(exp.TABS_CADASTROS_GRUPO, ver).some((t) => t.label === 'Centro de custo'))
-  assert.ok(!exp.allowedTabs(exp.TABS_CADASTROS_GRUPO, nao).some((t) => t.label === 'Centro de custo'))
-  assert.ok(exp.allowedTabs(exp.TABS_CADASTROS_GRUPO, { role: 'admin' }).some((t) => t.label === 'Centro de custo'))
+  const ve = (u) => exp.allowedTabs(exp.TABS_CADASTROS_GRUPO, u).some((g) => g.label === 'Conciliação' && g.to === '/cadastros/centro-custo')
+  assert.ok(ve(ver))
+  assert.ok(!ve(nao))
+  assert.ok(ve({ role: 'admin' }))
+  assert.equal(exp.destinoDoGrupo(exp.TABS_CADASTROS_GRUPO, { role: 'admin' }), '/cadastros/centro-custo', 'o /cadastros abre aqui')
   const nomes = fs.readFileSync(path.join(__dirname, '../../api/app/historico/nomes.py'), 'utf8')
   assert.ok(nomes.includes('    "/cadastro-centro-custo": "Cadastros › Centro de custo",'), 'Histórico: nome da tela (registros antigos)')
   assert.ok(nomes.includes('    "/cadastros/centro-custo": "Cadastros › Centro de custo",'), 'Histórico: nome da sub-aba')
@@ -168,9 +172,10 @@ const script = descriptor.scriptSetup.content
   const produtos = fs.readFileSync(path.join(__dirname, '../pages/cadastro-produtos.vue'), 'utf8')
   // M-241 (02/12/2026): esta tabela e a de Cadastros › Produtos no mesmo padrão do tema: uma
   // moldura só, por fora (0,75px, raio 4px), e o thead sem fundo próprio (o cabeçalho vem da
-  // .tabela-padrao). M-413: rola por dentro só a partir de 1024px (max(240px, 100vh − 290px)).
+  // .tabela-padrao). M-413: rola por dentro só a partir de 1024px (max(240px, 100vh − 290px); M-692:
+  // três fileiras, 340px).
   for (const trecho of [
-    '<div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))] max-w-3xl">',
+    '<div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))] max-w-3xl">',
     '<thead class="sticky top-0 z-10">',
   ]) {
     assert.ok(tpl.includes(trecho), trecho)

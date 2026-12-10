@@ -832,10 +832,10 @@ async function removeLogo() {
          alinhamento próprios das células, que venciam os comuns. Ficam o contorno azul de
          edição, o verde ao gravar, a validade vermelha/âmbar e os selos de Ativo.
          M-414 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
-         dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px.
+         dentro com o cabeçalho parado, até calc(100vh − 340px; 290 até a M-692, que trouxe a 3ª fileira) e nunca menos de 240px.
          M-556: a 1ª coluna é a da caixinha de seleção (32px, cabeçalho vazio); saiu a última (lápis
          e lixeira). A Marca fica à esquerda (escrito: a .tabela-padrao põe só a 1ª célula). -->
-    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))]">
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))]">
       <table class="tabela-padrao w-full text-sm border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>

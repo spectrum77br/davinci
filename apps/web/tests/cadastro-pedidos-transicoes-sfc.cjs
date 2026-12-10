@@ -188,23 +188,24 @@ function dubleApi({ respostas = {}, lista = LISTA, podeEditar, vivo = false } = 
 
 // ═══════════════════════════════════════════════ a sub-aba (lib/navGroups)
 {
-  const labels = nav.TABS_CADASTROS_GRUPO.map((t) => t.label)
-  const i = labels.indexOf('Pedidos transições')
-  assert.ok(i > 0, 'a sub-aba existe')
-  // M-533 (06/12/2026): Origem fiscal (só de administrador) entrou entre Marcas e Pedidos transições.
-  // M-654 (08/12/2026): Produtos categoria virou Estoque categoria; a vizinha seguinte é Redes sociais.
-  assert.deepEqual(labels.slice(i - 2, i + 2), ['Marcas', 'Origem fiscal', 'Pedidos transições', 'Redes sociais'], 'entre Origem fiscal e Redes sociais (A–Z)')
-  assert.deepEqual([...labels].sort((a, b) => a.localeCompare(b, 'pt-BR')), labels, 'a fileira segue em A–Z')
-  const aba = nav.TABS_CADASTROS_GRUPO[i]
-  assert.deepEqual(aba, { to: '/cadastros/pedidos-transicoes', label: 'Pedidos transições', resource: 'cadastro_produtos' })
-  assert.ok(!nav.TABS_CADASTROS.some((t) => t.label === 'Pedidos transições'), 'só na segunda fileira')
+  // M-692 (10/12/2026): as sub-abas viraram grupos; Pedidos transições é a aba Transições do grupo
+  // Pedidos, depois de Situação (A–Z), com a mesma permissão.
+  const grupos = nav.TABS_CADASTROS_GRUPO.map((t) => t.label)
+  assert.deepEqual(grupos, ['Conciliação', 'Contas', 'Estoque', 'Marketing', 'Pedidos', 'Venda'], 'Pedidos entre Marketing e Venda (A–Z)')
+  const pedidos = nav.TABS_CADASTROS_GRUPO.find((g) => g.label === 'Pedidos')
+  assert.deepEqual(pedidos.abas.map((t) => t.label), ['Situação', 'Transições'], 'Transições depois de Situação (A–Z)')
+  const aba = pedidos.abas.find((t) => t.label === 'Transições')
+  assert.deepEqual(aba, { to: '/cadastros/pedidos-transicoes', label: 'Transições', resource: 'cadastro_produtos' })
+  assert.ok(!nav.TABS_CADASTROS.some((t) => t.label === 'Pedidos transições' || t.label === 'Transições'), 'só dentro do grupo')
   const ver = { role: 'user', permissions: { cadastro_produtos: { view: true } } }
   const nao = { role: 'user', permissions: { cadastro: { view: true }, marcas: { view: true }, segmentos: { view: true } } }
-  const so = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).map((t) => t.label)
-  assert.ok(so(ver).includes('Pedidos transições'), 'quem vê Produtos vê a sub-aba')
-  assert.ok(!so(nao).includes('Pedidos transições'), 'as outras permissões de Cadastros não abrem')
-  assert.ok(!so({ role: 'user', permissions: { cadastro_produtos: { edit: true } } }).includes('Pedidos transições'), 'edit sem view não abre')
-  assert.ok(so({ role: 'admin' }).includes('Pedidos transições'))
+  const so = (u) => nav.allowedTabs(pedidos.abas, u).map((t) => t.label)
+  assert.ok(so(ver).includes('Transições'), 'quem vê Produtos vê a aba')
+  assert.ok(!so(nao).includes('Transições'), 'as outras permissões de Cadastros não abrem')
+  assert.ok(!so({ role: 'user', permissions: { cadastro_produtos: { edit: true } } }).includes('Transições'), 'edit sem view não abre')
+  assert.ok(so({ role: 'admin' }).includes('Transições'))
+  assert.ok(!nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, nao).some((g) => g.label === 'Pedidos'), 'sem a permissão, nem o grupo')
+  assert.ok(nav.tabRoutes(pedidos).includes('/cadastros/pedidos-transicoes'), 'o grupo Pedidos fica marcado nela')
   // A aba Cadastros fica marcada nela também.
   const cadastros = nav.TABS_CADASTROS.find((t) => t.label === 'Cadastros')
   assert.ok(nav.tabRoutes(cadastros).includes('/cadastros/pedidos-transicoes'))
@@ -214,8 +215,10 @@ function dubleApi({ respostas = {}, lista = LISTA, podeEditar, vivo = false } = 
   assert.match(ler('../../api/app/schemas/permissions.py'), /"cadastro_produtos",/)
   // O Histórico: o nome da página e o da rota (vieram da BASE).
   const nomes = ler('../../api/app/historico/nomes.py')
-  assert.ok(nomes.includes('    "/cadastros/pedidos-transicoes": "Cadastros › Pedidos transições",'))
-  assert.ok(nomes.includes('    "/api/pedido-transicoes": "Cadastros › Pedidos transições",'))
+  // M-692: Cadastros › Pedidos › Transições (o nome de antes fica em TELAS_RENOMEADAS).
+  assert.ok(nomes.includes('    "/cadastros/pedidos-transicoes": "Cadastros › Pedidos › Transições",'))
+  assert.ok(nomes.includes('    "/api/pedido-transicoes": "Cadastros › Pedidos › Transições",'))
+  assert.ok(nomes.includes('    "Cadastros › Pedidos transições": "Cadastros › Pedidos › Transições",'))
 }
 
 // ═══════════════════════════════════════════════ SFC: o desenho
@@ -292,9 +295,9 @@ const script = descriptor.scriptSetup.content
     '<th class="px-2 py-2">',
   ], 'cabeçalho só com o recuo (letra, cor e alinhamento da classe comum)')
   assert.match(tpl, /<thead class="sticky top-0 z-10">/, 'sem o fundo cinza')
-  // M-413: rola por dentro (cabeçalho parado) só a partir de 1024px, até 100vh − 290px e nunca
+  // M-413: rola por dentro (cabeçalho parado) só a partir de 1024px, até 100vh − 340px (M-692; eram 290) e nunca
   // menos de 240px. M-543: a moldura vai até 1152px (max-w-6xl) com as dez colunas.
-  assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\] max-w-6xl" data-tabela-transicoes>/, 'uma moldura só, por fora')
+  assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-340px\)\)\] max-w-6xl" data-tabela-transicoes>/, 'uma moldura só, por fora')
   // Simetria: table-fixed; as duas situações sem largura (dividem o resto); as seis ações iguais.
   // M-543: não encolhe abaixo de 1136px (32 + 2 × 176 + 6 × 112 + 80).
   assert.match(tpl, /<table class="tabela-padrao w-full min-w-\[1136px\] table-fixed text-sm border-collapse">/)

@@ -510,12 +510,12 @@ async function submitResolve() {
          moldura só, a de fora (0,75px, raio 4px). Saíram daqui a borda, o fundo cinza, o hover,
          o mono e a letra própria das células, que venciam as comuns.
          M-413 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
-         dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px; abaixo
+         dentro com o cabeçalho parado, até calc(100vh − 340px; 290 até a M-692, que trouxe a 3ª fileira) e nunca menos de 240px; abaixo
          disso a página rola (aqui só a rolagem de lado, que as 11 plataformas pedem).
          M-555: sem a coluna Ações; na frente, a caixinha de seleção (32px, cabeçalho vazio; o clique
          nela só marca). O Provedor continua à esquerda. Um clique no Código (na sub-aba servidor,
          também no ID) abre a janela do lápis; nas outras células, o duplo clique continua. -->
-    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))]">
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))]">
       <table class="tabela-padrao w-full table-fixed text-sm border-collapse" :style="{ minWidth: `${larguraTabela}px` }">
         <colgroup>
           <col :style="{ width: `${LARGURAS.selecao}px` }" data-coluna="selecao" />

@@ -479,10 +479,10 @@ await naFila(carregar)
     <SelecaoLoteResultado :selecao="selecao" />
 
     <!-- Tabela no padrão do tema (.tabela-padrao), uma moldura só. A partir de 1024px rola por dentro, com o
-         cabeçalho preso (duas fileiras de abas: 290px). O Código no centro, com a largura fixa; a Descrição à
+         cabeçalho preso (três fileiras de abas desde a M-692: 340px). O Código no centro, com a largura fixa; a Descrição à
          esquerda, com o resto. M-553: sem a coluna Ações; na frente, a caixinha de seleção (32px, cabeçalho
          vazio; o clique nela só marca). A linha nova leva Salvar e Cancelar na célula da Descrição. -->
-    <div ref="moldura" class="rounded border-[0.75px] overflow-x-auto scroll-pt-10 lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))]">
+    <div ref="moldura" class="rounded border-[0.75px] overflow-x-auto scroll-pt-10 lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))]">
       <table class="tabela-padrao w-full border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>

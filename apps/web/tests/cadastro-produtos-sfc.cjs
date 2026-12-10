@@ -80,7 +80,7 @@
 //    RouteTabs nem PageHeader na página e sem o título com o nome da sub-aba; barra Layout | Excel |
 //    Atualizar | + Novo cadastro com Atualizar e Novo cadastro cheios na cor do tema; o menu do
 //    Layout abre alinhado à esquerda do botão (sem âncora); a moldura rola por dentro só a partir
-//    de 1024px (max(240px, 100vh − 290px)). No HTML de verdade (o CadastrosTopo de verdade
+//    de 1024px (max(240px, 100vh − 290px); 340px desde a M-692). No HTML de verdade (o CadastrosTopo de verdade
 //    registrado), "Cadastros" uma vez e o + Novo cadastro só para o administrador.
 //  - M-551: nas seis sub-abas de produtos, a peça de seleção da M-550 — sem Ações; a caixinha na
 //    1ª coluna (a 1ª coluna de dados à esquerda com text-left); + Incluir branco depois do
@@ -125,15 +125,20 @@ new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname
 // caminho, nome e a chave do tipo das linhas.
 // M-654 (08/12/2026): os nomes no padrão "tabela + o que é" (Estoque …, Venda categoria); os
 // caminhos e as chaves dos tipos ficam.
+// M-692 (10/12/2026): as sub-abas viraram grupos; o nome é Grupo › Aba (Estoque › Categoria, Venda ›
+// Categoria). Caminhos, chaves e permissão ficam.
 const SUBABAS = [
-  ['produtos-categoria', 'Estoque categoria', 'categoria'],
-  ['produtos-composicao', 'Estoque composição', 'composicao'],
-  ['produtos-condicoes', 'Estoque condições', 'condicao'],
-  ['produtos-cor', 'Estoque cor', 'cor'],
-  ['produtos-modelo', 'Estoque modelo', 'modelo'],
-  ['tag-envio', 'Tag de envio', 'tag_envio'],
-  ['categoria-venda', 'Venda categoria', 'categoria_venda'],
+  ['produtos-categoria', 'Estoque › Categoria', 'categoria'],
+  ['produtos-composicao', 'Estoque › Composição', 'composicao'],
+  ['produtos-condicoes', 'Estoque › Condições', 'condicao'],
+  ['produtos-cor', 'Estoque › Cor', 'cor'],
+  ['produtos-modelo', 'Estoque › Modelo', 'modelo'],
+  ['tag-envio', 'Estoque › Tag de envio', 'tag_envio'],
+  ['categoria-venda', 'Venda › Categoria', 'categoria_venda'],
 ]
+// As abas de dentro dos grupos, com o nome Grupo › Aba (a lista inteira ou só as que a pessoa vê).
+const abasDosGrupos = (u) => (u ? nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u) : nav.TABS_CADASTROS_GRUPO)
+  .flatMap((g) => (u ? nav.allowedTabs(g.abas, u) : g.abas).map((t) => ({ ...t, label: `${g.label} › ${t.label}` })))
 
 // ---------------------------------------------------------------- sub-abas (M-148)
 {
@@ -141,14 +146,14 @@ const SUBABAS = [
   // permissão de antes (`cadastro_produtos`).
   assert.ok(!nav.TABS_CADASTROS.some((t) => t.label === 'Produtos' || t.to === '/cadastro-produtos'), 'fora da primeira fileira')
   for (const [rota, nome] of SUBABAS) {
-    const aba = nav.TABS_CADASTROS_GRUPO.find((t) => t.to === `/cadastros/${rota}`)
+    const aba = abasDosGrupos().find((t) => t.to === `/cadastros/${rota}`)
     assert.ok(aba, rota)
     assert.equal(aba.label, nome)
     assert.equal(aba.resource, 'cadastro_produtos', `${nome}: a permissão de Cadastros › Produtos`)
   }
   const ver = { role: 'user', permissions: { cadastro_produtos: { view: true } } }
   const nao = { role: 'user', permissions: { segmentos: { view: true }, cadastro: { view: true } } }
-  const nomesDe = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).map((t) => t.label)
+  const nomesDe = (u) => abasDosGrupos(u).map((t) => t.label)
   for (const [, nome] of SUBABAS) {
     assert.ok(nomesDe(ver).includes(nome))
     assert.ok(!nomesDe(nao).includes(nome), `${nome}: não abre para quem não via Cadastros › Produtos`)
@@ -267,8 +272,8 @@ const script = descriptor.scriptSetup.content
   assert.match(ths[1][0], /:class="abaComCentro \? 'px-1' : 'px-2 text-left'"/, 'Nome: sem Centro de custo, é a 1ª coluna de dados (px-2, à esquerda)')
   assert.match(ths[4][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap"/, 'Estrutura')
   // A moldura: uma só, por fora (0,75px, raio 4px); a largura não muda (max-w-3xl). M-413: rola por
-  // dentro (cabeçalho parado) só a partir de 1024px, até 100vh − 290px e nunca menos de 240px.
-  assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\] max-w-3xl">\s*<table class="tabela-padrao w-full text-sm border-collapse">/)
+  // dentro (cabeçalho parado) só a partir de 1024px, até 100vh − 340px (M-692; eram 290) e nunca menos de 240px.
+  assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-340px\)\)\] max-w-3xl">\s*<table class="tabela-padrao w-full text-sm border-collapse">/)
   assert.doesNotMatch(tpl, /100vh-220px/, 'saiu a altura de antes')
   assert.doesNotMatch(tpl, /rounded-lg overflow-auto/, 'saiu o rounded-lg')
   // M-106: as linhas da tela são as que passam nos filtros do Layout.
@@ -1419,7 +1424,7 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
       const h = await paginaHtml({ aba: 'produtos-modelo' })
       cab(h)
       semBorda(h)
-      assert.match(h, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\] max-w-3xl">/)
+      assert.match(h, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-340px\)\)\] max-w-3xl">/)
       // M-551: a caixinha na frente e sem Ações; clicar na linha abre o lápis (administrador).
       const t = ths(h)
       assert.deepEqual(t.map((x) => x.texto), ['', 'Centro de custo', 'Nome'])
@@ -1569,7 +1574,7 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
         assert.ok(esquerdaDados(cd.tds[1].cls) && centro(cd.tds[2].cls), '".cd" à esquerda, "Saltinho" no centro')
         assert.ok(!cd.tds[2].cls.includes('text-xs') && !cd.tds[2].cls.includes('font-medium'), '12px/400 da classe comum')
         assert.equal(linhaHtml(h, '.sp').tds[2].texto, '—', 'vazia: "—"')
-        assert.match(h, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\] max-w-3xl">/, 'a largura não muda')
+        assert.match(h, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-340px\)\)\] max-w-3xl">/, 'a largura não muda')
       }
       for (const aba of ['produtos-cor', 'produtos-composicao', 'categoria-venda']) {
         const o = await paginaHtml({ aba, extra, comCidade: true })

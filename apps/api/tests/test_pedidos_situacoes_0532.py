@@ -370,13 +370,18 @@ async def test_so_o_quadro_entra_no_historico(db):
 
 
 def test_nomes_no_historico():
+    # M-692 (10/12/2026): Pedidos transições virou Pedidos › Transições (o nome de antes fica em
+    # TELAS_RENOMEADAS).
     assert hnomes.tela_da_pagina("/cadastros/pedidos-transicoes") == (
-        "Cadastros › Pedidos transições"
+        "Cadastros › Pedidos › Transições"
     )
-    assert hnomes.tela_da_api("/api/pedido-transicoes/abc") == "Cadastros › Pedidos transições"
+    assert hnomes.tela_da_api("/api/pedido-transicoes/abc") == "Cadastros › Pedidos › Transições"
+    assert hnomes.tela_de_hoje("Cadastros › Pedidos transições") == (
+        "Cadastros › Pedidos › Transições"
+    )
     assert hnomes.tela_da_api("/api/pedidos-venda/311214/situacoes") == "Pedidos"
     assert hnomes.nome_tabela("pedido_transicoes") == (
-        "Transição de situação (Cadastros › Pedidos transições)"
+        "Transição de situação (Cadastros › Pedidos › Transições)"
     )
     assert [
         hnomes.nome_campo(c)

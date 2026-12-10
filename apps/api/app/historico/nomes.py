@@ -77,22 +77,28 @@ PAGINAS: dict[str, str] = {
     # M-654 (08/12/2026): Categoria de venda virou Venda categoria e Produtos categoria/condições/
     # cor/composição/modelo viraram Estoque … (só o nome; as rotas ficam). Os registros antigos
     # ficam com o nome de antes e o filtro acha os dois (TELAS_RENOMEADAS, abaixo).
-    "/cadastros/categoria-venda": "Cadastros › Venda categoria",
+    # M-692 (10/12/2026): as 15 sub-abas viraram 6 grupos (Conciliação, Contas, Estoque, Marketing,
+    # Pedidos, Venda) e a aba ganhou o nome de dentro do grupo: "Contas celular" → "Contas › Celular".
+    # Onde o nome mostrado mudou, o de antes vai para TELAS_RENOMEADAS; Centro de custo, Marcas,
+    # Origem fiscal, Redes sociais e Tag de envio ficam como estão (o nome da aba não mudou).
+    "/cadastros/categoria-venda": "Cadastros › Venda › Categoria",
     "/cadastros/centro-custo": "Cadastros › Centro de custo",
-    "/cadastros/lojas-celular": "Cadastros › Contas celular",
-    "/cadastros/lojas-email": "Cadastros › Contas e-mail",
-    "/cadastros/lojas-servidor": "Cadastros › Contas servidor",
+    "/cadastros/lojas-celular": "Cadastros › Contas › Celular",
+    "/cadastros/lojas-email": "Cadastros › Contas › E-mail",
+    "/cadastros/lojas-servidor": "Cadastros › Contas › Servidor",
     "/cadastros/marcas": "Cadastros › Marcas",
     # M-533 (06/12/2026): as origens fiscais da M-532 (só administrador).
     "/cadastros/origem-fiscal": "Cadastros › Origem fiscal",
     # M-172 (29/11/2026, migration 0532): o quadro de transições de situação dos pedidos.
-    "/cadastros/pedidos-transicoes": "Cadastros › Pedidos transições",
-    "/cadastros/produtos-categoria": "Cadastros › Estoque categoria",
+    # M-692 (10/12/2026): as situações ativas dos pedidos, só de ver.
+    "/cadastros/pedidos-situacao": "Cadastros › Pedidos › Situação",
+    "/cadastros/pedidos-transicoes": "Cadastros › Pedidos › Transições",
+    "/cadastros/produtos-categoria": "Cadastros › Estoque › Categoria",
     # M-208 (01/12/2026, migration 0538): as composições e os modelos de cada centro de custo.
-    "/cadastros/produtos-composicao": "Cadastros › Estoque composição",
-    "/cadastros/produtos-condicoes": "Cadastros › Estoque condições",
-    "/cadastros/produtos-cor": "Cadastros › Estoque cor",
-    "/cadastros/produtos-modelo": "Cadastros › Estoque modelo",
+    "/cadastros/produtos-composicao": "Cadastros › Estoque › Composição",
+    "/cadastros/produtos-condicoes": "Cadastros › Estoque › Condições",
+    "/cadastros/produtos-cor": "Cadastros › Estoque › Cor",
+    "/cadastros/produtos-modelo": "Cadastros › Estoque › Modelo",
     "/cadastros/redes-sociais": "Cadastros › Redes sociais",
     "/cadastros/tag-envio": "Cadastros › Tag de envio",
     "/store-info": "Cadastros › Contas",
@@ -204,7 +210,7 @@ API: dict[str, str] = {
     # M-532 (06/12/2026): Cadastros › Origem fiscal (as 9 origens da SEFAZ).
     "/api/origens-fiscais": "Cadastros › Origem fiscal",
     # M-172 (29/11/2026): o quadro de transições (Cadastros › Pedidos transições).
-    "/api/pedido-transicoes": "Cadastros › Pedidos transições",
+    "/api/pedido-transicoes": "Cadastros › Pedidos › Transições",
     # M-173/M-179/M-180 (29/11/2026): o que o Pedidos 2 lê e faz no DaVinci pelo número do
     # pedido (situações, frete, alterações e o "Alterar" do produto).
     # 02/12/2026: o menu passou a chamar a tela de "Pedidos" (era "Pedidos 2").
@@ -267,19 +273,36 @@ TELAS_RENOMEADAS: dict[str, str] = {
     "Cadastros › Produtos cor": "Cadastros › Estoque cor",
     "Cadastros › Produtos composição": "Cadastros › Estoque composição",
     "Cadastros › Produtos modelo": "Cadastros › Estoque modelo",
+    # M-692 (10/12/2026): as sub-abas de Cadastros em 6 grupos; a aba com o nome de dentro do grupo.
+    # As da M-654 de cima chegam aqui pela cadeia (tela_de_hoje segue até o nome de hoje).
+    "Cadastros › Contas celular": "Cadastros › Contas › Celular",
+    "Cadastros › Contas e-mail": "Cadastros › Contas › E-mail",
+    "Cadastros › Contas servidor": "Cadastros › Contas › Servidor",
+    "Cadastros › Estoque categoria": "Cadastros › Estoque › Categoria",
+    "Cadastros › Estoque composição": "Cadastros › Estoque › Composição",
+    "Cadastros › Estoque condições": "Cadastros › Estoque › Condições",
+    "Cadastros › Estoque cor": "Cadastros › Estoque › Cor",
+    "Cadastros › Estoque modelo": "Cadastros › Estoque › Modelo",
+    "Cadastros › Pedidos transições": "Cadastros › Pedidos › Transições",
+    "Cadastros › Venda categoria": "Cadastros › Venda › Categoria",
 }
 
 
 def tela_de_hoje(tela: str) -> str:
-    """O nome de hoje de uma tela gravada com o nome de antes."""
-    return TELAS_RENOMEADAS.get(tela, tela)
+    """O nome de hoje de uma tela gravada com o nome de antes. Segue a cadeia (M-692: "Cadastros ›
+    Produtos cor" → "Cadastros › Estoque cor" → "Cadastros › Estoque › Cor")."""
+    vistos = {tela}
+    while tela in TELAS_RENOMEADAS and TELAS_RENOMEADAS[tela] not in vistos:
+        tela = TELAS_RENOMEADAS[tela]
+        vistos.add(tela)
+    return tela
 
 
 def telas_do_filtro(tela: str) -> list[str]:
-    """Os nomes gravados que o filtro por `tela` acha: o de hoje e os de antes (escolher
-    qualquer um dos dois acha as linhas antigas e as novas)."""
+    """Os nomes gravados que o filtro por `tela` acha: o de hoje e todos os de antes (escolher
+    qualquer um deles acha as linhas antigas e as novas)."""
     hoje = tela_de_hoje(tela)
-    return [hoje, *(antes for antes, novo in TELAS_RENOMEADAS.items() if novo == hoje)]
+    return [hoje, *(antes for antes in TELAS_RENOMEADAS if antes != hoje and tela_de_hoje(antes) == hoje)]
 
 
 # --- ações que não mudam o banco mas importam -------------------------------
@@ -687,7 +710,7 @@ TABELAS: dict[str, str] = {
     # das duas situações (origem_situacao_id e destino_situacao_id, historico/leitura.ITEM_FKS).
     # O histórico de situação e as alterações do pedido ficam FORA do Histórico
     # (historico/sql.EXCLUIDAS).
-    "pedido_transicoes": "Transição de situação (Cadastros › Pedidos transições)",
+    "pedido_transicoes": "Transição de situação (Cadastros › Pedidos › Transições)",
     "listings": "Anúncio",
     "listing_requests": "Solicitação de anúncio",
     "bling_orders": "Pedido",
