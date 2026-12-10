@@ -140,7 +140,7 @@ function fileiras(h) {
       rota = r
       const g = fileiras(await html({ default: () => Vue.h(CadastrosSubAbas) }))
       assert.equal(g.length, 3, r)
-      assert.deepEqual(g[1].abas.map((a) => (a.ativa ? '*' : '') + a.nome), ['Conciliação', 'Contas', 'Estoque', 'Marketing', 'Pedidos', 'Venda'].map((n) => (n === grupo ? '*' : '') + n), r)
+      assert.deepEqual(g[1].abas.map((a) => (a.ativa ? '*' : '') + a.nome), ['Conciliação', 'Contas', 'Estoque', 'Financeiro', 'Marketing', 'Pedidos', 'Venda'].map((n) => (n === grupo ? '*' : '') + n), r)
       assert.deepEqual(g[2].abas.map((a) => (a.ativa ? '*' : '') + a.nome), abas, r)
       for (const a of [...g[1].abas, ...g[2].abas]) assert.match(a.nome, /^[A-Za-zÀ-ú -]+$/, `sem símbolo nem contagem: ${a.nome}`)
     }
@@ -240,9 +240,10 @@ function fileiras(h) {
     // M-533 (06/12/2026): Origem fiscal tem página e teste próprios (cadastro-origem-fiscal-sfc.cjs).
     // M-692: as abas de dentro dos grupos; Pedidos › Situação tem página e teste próprios
     // (cadastro-pedidos-situacao-m692.cjs). M-731: as do Atendimento (Contas e Zap) também
-    // (cadastro-atendimento-m731.cjs).
+    // (cadastro-atendimento-m731.cjs). M-726: Financeiro › Fornecedor e Cliente também
+    // (cadastro-financeiro-m726.cjs).
     const doPedido = nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas)
-      .filter((t) => !['Marcas', 'Redes sociais', 'Origem fiscal', 'Situação'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-')).map((t) => t.to)
+      .filter((t) => !['Marcas', 'Redes sociais', 'Origem fiscal', 'Situação', 'Fornecedor', 'Cliente'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-')).map((t) => t.to)
     assert.equal(subabas.length, 12, '12 sub-abas')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }

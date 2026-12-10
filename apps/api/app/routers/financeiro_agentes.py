@@ -1,0 +1,173 @@
+"""M-726 (Prévia 137, 10/12/2026): Cadastros › Financeiro › Fornecedor e Cliente.
+
+/api/financeiro/agentes/fornecedor e /api/financeiro/agentes/cliente: os dois cadastros são iguais
+(uma tabela, `financeiro_agentes`, separada pelo papel).
+
+Permissão: "a mesma dos outros Cadastros" — ver = `cadastro_produtos` (como Centro de custo,
+Categoria, Situação…); incluir, editar e excluir = só administrador, conferido aqui.
+
+A lixeira (POST …/excluir-varios, a peça da M-550) tira cada um pela exclusão de um só: o
+que está em uso é recusado com o motivo ("em uso em 3 contas").
+"""
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_session, is_unique_violation
+from app.deps.auth import require_admin, require_permission
+from app.models import User
+from app.models.financeiro_contas import FinanceiroAgente
+from app.schemas.financeiro_agentes import AgenteCreate, AgenteOut, AgentePatch, Papel
+from app.services import financeiro_agentes as regras
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
+
+router = APIRouter(prefix="/api/financeiro/agentes", tags=["financeiro"])
+Sessao = Annotated[AsyncSession, Depends(get_session)]
+_ver = require_permission("cadastro_produtos", "view")
+
+CAMPOS = (
+    "nome",
+    "tipo_pessoa",
+    "documento",
+    "inscricao_estadual",
+    "endereco",
+    "email",
+    "telefone",
+    "contato",
+)
+
+
+def _nao_encontrado(papel: str) -> HTTPException:
+    quem = regras.NOME_DO_PAPEL[papel].capitalize()
+    return regras.recusa("nao_encontrado", f"{quem} não encontrado.", 404)
+
+
+async def _salvar(session: AsyncSession, agente: FinanceiroAgente) -> AgenteOut:
+    try:
+        await session.flush()
+    except IntegrityError as e:
+        # Dois salvamentos ao mesmo tempo com o mesmo nome ou CPF / CNPJ: a conferência de antes
+        # passou nos dois e o índice único barrou o segundo. A mesma recusa, em vez de erro 500.
+        await session.rollback()
+        if not is_unique_violation(e):
+            raise
+        raise regras.recusa(
+            "repetido",
+            "Já existe um cadastro com este nome ou CPF / CNPJ. Atualize e confira.",
+            409,
+        ) from e
+    await session.refresh(agente)
+    resposta = AgenteOut.model_validate(agente)
+    await session.commit()
+    return resposta
+
+
+@router.get("/{papel}", response_model=list[AgenteOut])
+async def listar(
+    papel: Papel, session: Sessao, _user: Annotated[User, Depends(_ver)]
+) -> list[FinanceiroAgente]:
+    q = (
+        select(FinanceiroAgente)
+        .where(FinanceiroAgente.papel == papel)
+        .order_by(func.lower(FinanceiroAgente.nome), FinanceiroAgente.id)
+    )
+    return list((await session.scalars(q)).all())
+
+
+@router.post("/{papel}", response_model=AgenteOut, status_code=status.HTTP_201_CREATED)
+async def incluir(
+    papel: Papel,
+    body: AgenteCreate,
+    session: Sessao,
+    _admin: Annotated[User, Depends(require_admin)],
+) -> AgenteOut:
+    dados = regras.conferir(body.model_dump(), set(body.model_fields_set))
+    await regras.conferir_repetidos(session, papel, dados["nome"], dados["documento"], None)
+    agente = FinanceiroAgente(papel=papel, **{c: dados.get(c) for c in CAMPOS})
+    session.add(agente)
+    return await _salvar(session, agente)
+
+
+async def _buscar(session: AsyncSession, papel: str, id_: UUID) -> FinanceiroAgente:
+    agente = await session.get(FinanceiroAgente, id_, with_for_update=True)
+    if agente is None or agente.papel != papel:
+        raise _nao_encontrado(papel)
+    return agente
+
+
+@router.patch("/{papel}/{id_}", response_model=AgenteOut)
+async def editar(
+    papel: Papel,
+    id_: UUID,
+    body: AgentePatch,
+    session: Sessao,
+    _admin: Annotated[User, Depends(require_admin)],
+) -> AgenteOut:
+    agente = await _buscar(session, papel, id_)
+    mudou = body.model_dump(exclude_unset=True)
+    juntos = {c: getattr(agente, c) for c in CAMPOS} | mudou
+    dados = regras.conferir(juntos, set(mudou))
+    await regras.conferir_repetidos(session, papel, dados["nome"], dados["documento"], agente.id)
+    for campo in CAMPOS:
+        if getattr(agente, campo) != dados.get(campo):
+            setattr(agente, campo, dados.get(campo))
+    return await _salvar(session, agente)
+
+
+async def _remover(session: AsyncSession, papel: str, id_: UUID) -> None:
+    agente = await _buscar(session, papel, id_)
+    n = await regras.usos(session, agente.id)
+    if n:
+        raise regras.recusa("em_uso", regras.texto_dos_usos(n).capitalize() + ".", 409)
+    await session.delete(agente)
+    await session.commit()
+
+
+@router.delete("/{papel}/{id_}", status_code=status.HTTP_204_NO_CONTENT)
+async def excluir(
+    papel: Papel,
+    id_: UUID,
+    session: Sessao,
+    _admin: Annotated[User, Depends(require_admin)],
+) -> None:
+    await _remover(session, papel, id_)
+
+
+@router.post("/{papel}/excluir-varios")
+async def excluir_varios(
+    papel: Papel,
+    body: LoteIn,
+    session: Sessao,
+    _admin: Annotated[User, Depends(require_admin)],
+) -> dict:
+    async def conferir_um(id_: str) -> str:
+        agente = await session.get(FinanceiroAgente, id_uuid(id_))
+        if agente is None or agente.papel != papel:
+            raise _nao_encontrado(papel)
+        return regras.texto_dos_usos(await regras.usos(session, agente.id))
+
+    async def fazer_um(id_: str) -> None:
+        await _remover(session, papel, id_uuid(id_))
+
+    async def nomes(ids: list[str]) -> dict[str, str]:
+        uids = {}
+        for i in ids:
+            try:
+                uids[UUID(i)] = i
+            except ValueError:
+                continue
+        if not uids:
+            return {}
+        q = select(FinanceiroAgente.id, FinanceiroAgente.nome).where(
+            FinanceiroAgente.id.in_(list(uids)), FinanceiroAgente.papel == papel
+        )
+        return {uids[i]: n for i, n in (await session.execute(q)).all()}
+
+    return await responder_lote(
+        body, fazer_um=fazer_um, conferir_um=conferir_um, nomes=nomes, sessao=session
+    )

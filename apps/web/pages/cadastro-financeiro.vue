@@ -1,0 +1,347 @@
+<script setup lang="ts">
+// Cadastros › Financeiro › Fornecedor e Cliente (M-726, Prévia 137, 10/12/2026, pedido do dono: "tem
+// que criar cadastro dentro do financeiro para fornecedor e cliente"). Os dois são iguais; a sub-aba
+// diz qual (/cadastros/financeiro-fornecedor e /cadastros/financeiro-cliente). É o "Agente" da Contas.
+// - Colunas: caixinha, Nome, Tipo, CPF / CNPJ, Inscrição estadual, Endereço, E-mail, Telefone,
+//   Contato. Vazio = "—". Linhas em A–Z pelo nome (o servidor já manda assim).
+// - Barra (padrão dos cadastros simples): Layout (caixinha e Filtrar por coluna, a peça comum
+//   components/LayoutColunasMenu.vue) | Atualizar | + Incluir e, à direita, Selecionar todos |
+//   lixeira | "N fornecedores · N selecionados" (a peça da M-550). Mudar o Filtrar ou o Atualizar
+//   limpam a seleção (nunca se exclui linha escondida).
+// - Incluir/editar: Nome; Tipo (Pessoa jurídica ou Pessoa física); PJ: CNPJ (00.000.000/0000-00) e
+//   Inscrição estadual (número ou "isento"); PF: só CPF (000.000.000-00); depois Endereço (um campo
+//   só), E-mail, Telefone e Contato. O servidor confere os dígitos do CPF/CNPJ e não deixa repetir
+//   nome nem documento.
+// - Permissão: a mesma dos outros Cadastros — vê quem vê `cadastro_produtos`; incluir, editar e
+//   excluir só o administrador (o servidor confere; aqui os botões ficam desligados com a dica).
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { AlertCircle, Loader2, Plus, RefreshCw, X } from 'lucide-vue-next'
+import { caixasLigado, chaveNome, opcoesDeNomes, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
+import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
+import {
+  COLUNAS, PALAVRAS, TIPOS, VAZIO, camposDo, formularioDe, formularioVazio, mascaraDocumento, mudancas, textoDaColuna,
+  type Agente, type ChaveColuna, type Formulario, type Papel,
+} from '~/lib/financeiroAgentes'
+
+definePageMeta({
+  path: '/cadastros/:aba(financeiro-fornecedor|financeiro-cliente)',
+  // Fornecedor ↔ Cliente monta a tela de novo (lista, filtros e seleção de cada um).
+  key: (r) => r.path,
+  middleware: ['permission'],
+  permission: { resource: 'cadastro_produtos', action: 'view' },
+})
+
+const route = useRoute()
+const { api } = useApi()
+const isAdmin = useIsAdmin()
+
+const papel: Papel = String(route.params.aba) === 'financeiro-cliente' ? 'cliente' : 'fornecedor'
+const palavras = PALAVRAS[papel]
+const rota = `/api/financeiro/agentes/${papel}`
+
+const agentes = ref<Agente[]>([])
+const carregando = ref(false)
+const erro = ref<string | null>(null)
+
+function msgErro(e: any): string {
+  const d = e?.data?.detail
+  if (d && typeof d === 'object' && d.mensagem) return d.mensagem
+  if (Array.isArray(d)) return d.map((x: any) => x?.msg).filter(Boolean).join(' ') || 'Dados inválidos.'
+  if (typeof d === 'string') return d
+  return d?.code || e?.message || 'erro'
+}
+
+let leitura = 0
+async function carregar() {
+  const atual = ++leitura
+  carregando.value = true
+  erro.value = null
+  try {
+    const lista = await api<Agente[]>(rota)
+    if (atual === leitura) agentes.value = lista
+  } catch (e) {
+    if (atual === leitura) erro.value = msgErro(e)
+  } finally {
+    if (atual === leitura) carregando.value = false
+  }
+}
+
+// ── Layout ▾: colunas à vista, ordem e Filtrar ─────────────────────────
+const ordem = useOrdemColunas(COLUNAS, { chave: 'cadastroFinanceiro.colunasOrdem' })
+const colunasOrdenadas = ordem.lista
+const colunasOcultas = ref<string[]>([])
+const CHAVE_OCULTAS = 'cadastroFinanceiro.colunasOcultas'
+onMounted(() => {
+  try {
+    const guardadas = (localStorage.getItem(CHAVE_OCULTAS) ?? '').split(',')
+    colunasOcultas.value = guardadas.filter((chave) => COLUNAS.some((c) => c.chave === chave))
+  } catch { /* sem armazenamento: tudo à vista */ }
+  watch(colunasOcultas, (v) => {
+    try { localStorage.setItem(CHAVE_OCULTAS, v.join(',')) } catch { /* só nesta visita */ }
+  })
+})
+const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => !colunasOcultas.value.includes(c.chave)))
+
+// O Filtrar guarda as caixas DESMARCADAS de cada coluna (tudo marcado = sem filtro).
+const filtros = reactive<Record<string, string[]>>({})
+const opcoes = computed(() => Object.fromEntries(
+  COLUNAS.map((c) => [c.chave, opcoesDeNomes(agentes.value.map((a) => textoDaColuna(a, c.chave)))]),
+) as Record<string, OpcaoFiltro[]>)
+function filtrar(coluna: string, desmarcados: string[]) {
+  filtros[coluna] = desmarcados
+}
+const visiveis = computed(() => agentes.value.filter((a) => COLUNAS.every((c) =>
+  passaCaixas(chaveNome(textoDaColuna(a, c.chave)), filtros[c.chave], opcoes.value[c.chave]))))
+const algumFiltro = computed(() => COLUNAS.some((c) => caixasLigado(filtros[c.chave], opcoes.value[c.chave])))
+
+function celula(a: Agente, chave: ChaveColuna): string {
+  return textoDaColuna(a, chave) || VAZIO
+}
+
+// ── Selecionar e excluir vários (a peça da M-550) ──────────────────────
+const rotaLote = rotaDeLote<Agente>({ api, url: `${rota}/excluir-varios`, idDe: (a) => a.id })
+const selecao = useSelecaoLote<Agente>({
+  itens: visiveis,
+  idDe: (a) => a.id,
+  nomeDe: (a) => a.nome,
+  singular: palavras.singular,
+  plural: palavras.plural,
+  genero: 'o',
+  limparAo: [() => JSON.stringify(filtros)],
+  excluir: {
+    pode: isAdmin,
+    dica: 'Só administrador',
+    detalhe: rotaLote.detalhe,
+    lote: rotaLote.lote,
+  },
+  aoTerminar: () => carregar(),
+})
+
+function atualizar() {
+  selecao.limpar()
+  return carregar()
+}
+
+// ── Incluir / editar ──────────────────────────────────────────────────
+const janela = ref(false)
+const editando = ref<Agente | null>(null)
+const form = ref<Formulario>(formularioVazio())
+const salvando = ref(false)
+const erroJanela = ref<string | null>(null)
+
+function abrir(a: Agente | null) {
+  if (!isAdmin.value) return
+  editando.value = a
+  form.value = a ? formularioDe(a) : formularioVazio()
+  erroJanela.value = null
+  janela.value = true
+}
+function fechar() {
+  if (!salvando.value) janela.value = false
+}
+function escolherTipo(tipo: Formulario['tipo_pessoa']) {
+  if (form.value.tipo_pessoa === tipo) return
+  form.value.tipo_pessoa = tipo
+  // O documento muda de tipo: começa vazio (CNPJ não vira CPF).
+  form.value.documento = ''
+}
+function digitarDocumento(e: Event) {
+  const alvo = e.target as HTMLInputElement
+  form.value.documento = mascaraDocumento(alvo.value, form.value.tipo_pessoa)
+  alvo.value = form.value.documento
+}
+
+async function salvar() {
+  if (salvando.value) return
+  const campos = camposDo(form.value)
+  if (!campos.nome) {
+    erroJanela.value = 'Digite o nome.'
+    return
+  }
+  salvando.value = true
+  erroJanela.value = null
+  try {
+    if (editando.value) {
+      const mudou = mudancas(camposDo(formularioDe(editando.value)), campos)
+      if (Object.keys(mudou).length) await api(`${rota}/${editando.value.id}`, { method: 'PATCH', body: mudou })
+    } else {
+      await api(rota, { method: 'POST', body: campos })
+    }
+    janela.value = false
+    await carregar()
+  } catch (e) {
+    erroJanela.value = msgErro(e)
+  } finally {
+    salvando.value = false
+  }
+}
+
+await carregar()
+</script>
+
+<template>
+  <div class="space-y-4 lg:-mb-[3px]">
+    <CadastrosTopo>
+      <CadastrosSubAbas />
+      <template #barra>
+        <LayoutColunasMenu
+          v-model:ocultas="colunasOcultas"
+          :colunas="colunasOrdenadas"
+          :filtros="filtros"
+          :opcoes="opcoes"
+          :ordem="ordem"
+          @filtrar="filtrar"
+        />
+        <button class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="atualizar">
+          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': carregando }" /> Atualizar
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm h-7 py-0"
+          :disabled="!isAdmin"
+          :title="isAdmin ? undefined : 'Só administrador'"
+          data-acao="incluir"
+          @click="abrir(null)"
+        >
+          <Plus class="size-4 mr-1" /> Incluir
+        </button>
+        <SelecaoLoteBarra :selecao="selecao" class="ml-auto" />
+      </template>
+    </CadastrosTopo>
+
+    <div v-if="erro" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2" role="alert">
+      <AlertCircle class="h-4 w-4" /> {{ erro }}
+    </div>
+
+    <SelecaoLoteResultado :selecao="selecao" />
+
+    <!-- Moldura de três fileiras (CadastrosTopo): rola por dentro a partir de 1024px. -->
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))]">
+      <table class="tabela-padrao w-full min-w-[900px] text-sm border-collapse" :data-tabela-financeiro="papel">
+        <thead class="sticky top-0 z-10">
+          <tr>
+            <th class="w-8 px-2 py-2" aria-label="Seleção" data-coluna="selecao"></th>
+            <th
+              v-for="c in colunasVisiveis"
+              :key="c.chave"
+              class="px-2 py-2 whitespace-nowrap"
+              :class="{ 'text-left': c.chave === 'nome' || c.chave === 'endereco' }"
+              v-bind="ordem.cabecalho(c.chave)"
+            >{{ c.rotulo }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-if="carregando && !agentes.length">
+            <td :colspan="colunasVisiveis.length + 1" class="text-center py-6 text-xs text-muted-foreground">
+              <Loader2 class="inline h-4 w-4 animate-spin" /> carregando…
+            </td>
+          </tr>
+          <tr v-else-if="!visiveis.length">
+            <td :colspan="colunasVisiveis.length + 1" class="text-center py-6 text-xs text-muted-foreground" data-vazio>
+              {{ algumFiltro ? `Nenhum ${palavras.singular} com este filtro.` : `Nenhum ${palavras.singular}.` }}
+            </td>
+          </tr>
+          <tr
+            v-for="a in visiveis"
+            :key="a.id"
+            class="h-8"
+            :class="{ 'cursor-pointer': isAdmin }"
+            :tabindex="isAdmin ? 0 : undefined"
+            :data-agente="a.nome"
+            @click="abrir(a)"
+            @keydown.enter.self="abrir(a)"
+          >
+            <td class="px-2 py-1 text-center" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecao" :item="a" />
+            </td>
+            <td
+              v-for="c in colunasVisiveis"
+              :key="c.chave"
+              class="px-2 py-1"
+              :class="c.chave === 'nome' || c.chave === 'endereco' ? 'text-left' : 'whitespace-nowrap'"
+              :data-coluna="c.chave"
+            >{{ celula(a, c.chave) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Incluir / editar -->
+    <div
+      v-if="janela"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      data-janela="agente"
+      @click.self="fechar"
+    >
+      <form class="w-full max-w-md rounded-lg border border-border bg-background p-4 shadow-xl space-y-3" @submit.prevent="salvar">
+        <div class="flex items-center justify-between">
+          <h3 class="font-semibold text-sm">{{ editando ? `Editar ${palavras.singular}` : `Incluir ${palavras.singular}` }}</h3>
+          <button type="button" class="p-1 hover:bg-muted rounded" title="Fechar" @click="fechar"><X class="h-4 w-4" /></button>
+        </div>
+        <div v-if="erroJanela" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive flex items-center gap-2" role="alert">
+          <AlertCircle class="h-3.5 w-3.5 shrink-0" /> {{ erroJanela }}
+        </div>
+        <label class="block text-xs text-muted-foreground">
+          Nome *
+          <input v-model="form.nome" type="text" maxlength="120" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="nome" />
+        </label>
+        <fieldset class="text-xs text-muted-foreground">
+          <legend>Tipo</legend>
+          <div class="mt-1 flex gap-4 text-sm text-foreground">
+            <label v-for="t in TIPOS" :key="t.valor" class="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="radio"
+                name="tipo-pessoa"
+                class="accent-primary"
+                :value="t.valor"
+                :checked="form.tipo_pessoa === t.valor"
+                :data-tipo="t.valor"
+                @change="escolherTipo(t.valor)"
+              />
+              {{ t.rotulo }}
+            </label>
+          </div>
+        </fieldset>
+        <div v-if="form.tipo_pessoa === 'PJ'" class="grid grid-cols-2 gap-2">
+          <label class="block text-xs text-muted-foreground">
+            CNPJ
+            <input :value="form.documento" type="text" inputmode="text" placeholder="00.000.000/0000-00" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="documento" @input="digitarDocumento" />
+          </label>
+          <label class="block text-xs text-muted-foreground">
+            Inscrição estadual
+            <input v-model="form.inscricao_estadual" type="text" maxlength="30" placeholder="número ou isento" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="inscricao_estadual" />
+          </label>
+        </div>
+        <label v-else-if="form.tipo_pessoa === 'PF'" class="block text-xs text-muted-foreground">
+          CPF
+          <input :value="form.documento" type="text" inputmode="numeric" placeholder="000.000.000-00" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="documento" @input="digitarDocumento" />
+        </label>
+        <label class="block text-xs text-muted-foreground">
+          Endereço
+          <input v-model="form.endereco" type="text" maxlength="300" placeholder="rua, número, bairro, cidade - UF, CEP" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="endereco" />
+        </label>
+        <div class="grid grid-cols-2 gap-2">
+          <label class="block text-xs text-muted-foreground">
+            E-mail
+            <input v-model="form.email" type="email" maxlength="200" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="email" />
+          </label>
+          <label class="block text-xs text-muted-foreground">
+            Telefone
+            <input v-model="form.telefone" type="tel" maxlength="40" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="telefone" />
+          </label>
+        </div>
+        <label class="block text-xs text-muted-foreground">
+          Contato
+          <input v-model="form.contato" type="text" maxlength="120" placeholder="nome de quem atende" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="contato" />
+        </label>
+        <div class="flex justify-end gap-2">
+          <Button type="button" size="sm" variant="ghost" :disabled="salvando" @click="fechar">Cancelar</Button>
+          <Button type="submit" size="sm" :disabled="salvando" data-acao="salvar">
+            <Loader2 v-if="salvando" class="size-4 mr-1 animate-spin" /> Salvar
+          </Button>
+        </div>
+      </form>
+    </div>
+  </div>
+</template>

@@ -1,0 +1,82 @@
+"""M-726: o que entra e sai de Cadastros › Financeiro › Fornecedor / Cliente.
+
+Os campos chegam como texto livre e são limpos aqui (espaços das pontas; vazio = sem valor). A
+conferência que depende de mais de um campo (Tipo × CPF/CNPJ × Inscrição estadual) é feita na rota,
+depois de juntar o que já está gravado com o que mudou (services/financeiro_agentes.conferir).
+"""
+
+from datetime import datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
+
+Papel = Literal["fornecedor", "cliente"]
+TipoPessoa = Literal["PJ", "PF"]
+
+Nome = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
+def _vazio_vira_nada(valor: object) -> object:
+    if isinstance(valor, str):
+        valor = valor.strip()
+        return valor or None
+    return valor
+
+
+class _Campos(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    tipo_pessoa: TipoPessoa | None = None
+    documento: Annotated[str, StringConstraints(max_length=30)] | None = None
+    inscricao_estadual: Annotated[str, StringConstraints(max_length=30)] | None = None
+    endereco: Annotated[str, StringConstraints(max_length=300)] | None = None
+    email: Annotated[str, StringConstraints(max_length=200)] | None = None
+    telefone: Annotated[str, StringConstraints(max_length=40)] | None = None
+    contato: Annotated[str, StringConstraints(max_length=120)] | None = None
+
+    @field_validator(
+        "tipo_pessoa",
+        "documento",
+        "inscricao_estadual",
+        "endereco",
+        "email",
+        "telefone",
+        "contato",
+        mode="before",
+    )
+    @classmethod
+    def vazio(cls, valor: object) -> object:
+        return _vazio_vira_nada(valor)
+
+
+class AgenteCreate(_Campos):
+    nome: Nome
+
+
+class AgentePatch(_Campos):
+    nome: Nome | None = None
+
+    @field_validator("nome", mode="before")
+    @classmethod
+    def nome_obrigatorio(cls, valor: object) -> object:
+        if valor is None:
+            raise ValueError("Campo obrigatório.")
+        return valor
+
+
+class AgenteOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    papel: Papel
+    nome: str
+    tipo_pessoa: TipoPessoa | None
+    documento: str | None
+    inscricao_estadual: str | None
+    endereco: str | None
+    email: str | None
+    telefone: str | None
+    contato: str | None
+    created_at: datetime
+    updated_at: datetime

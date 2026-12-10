@@ -83,6 +83,9 @@ PAGINAS: dict[str, str] = {
     # Origem fiscal, Redes sociais e Tag de envio ficam como estão (o nome da aba não mudou).
     "/cadastros/categoria-venda": "Cadastros › Venda › Categoria",
     "/cadastros/centro-custo": "Cadastros › Centro de custo",
+    # M-726 (10/12/2026): o grupo Financeiro, com Fornecedor e Cliente.
+    "/cadastros/financeiro-cliente": "Cadastros › Financeiro › Cliente",
+    "/cadastros/financeiro-fornecedor": "Cadastros › Financeiro › Fornecedor",
     "/cadastros/lojas-celular": "Cadastros › Contas › Celular",
     "/cadastros/lojas-email": "Cadastros › Contas › E-mail",
     "/cadastros/lojas-servidor": "Cadastros › Contas › Servidor",
@@ -230,6 +233,9 @@ API: dict[str, str] = {
     # (10/12/2026), em Cadastros › Atendimento › Zap (o nome de antes em TELAS_RENOMEADAS).
     "/api/atendimento/zap": "Cadastros › Atendimento › Zap",
     "/api/faturas": "Financeiro › Contas a pagar",
+    # M-726 (10/12/2026): Cadastros › Financeiro › Fornecedor e Cliente.
+    "/api/financeiro/agentes/fornecedor": "Cadastros › Financeiro › Fornecedor",
+    "/api/financeiro/agentes/cliente": "Cadastros › Financeiro › Cliente",
     "/api/historico": "Integrações › Histórico",
 }
 
@@ -784,6 +790,8 @@ TABELAS: dict[str, str] = {
     "imobilizado_historico": "Histórico do imobilizado",
     "faturas": "Fatura",
     "financeiro_contas_a_receber": "Conta a receber",
+    # M-726: Cadastros › Financeiro (o papel diz se é fornecedor ou cliente).
+    "financeiro_agentes": "Fornecedor / Cliente (Cadastros › Financeiro)",
     "integrations": "Integração",
     "claude_conectores": "Conector do Claude",
     "nf_faturador": "Faturador de NF",

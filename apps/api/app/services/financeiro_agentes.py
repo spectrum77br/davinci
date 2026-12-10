@@ -1,0 +1,117 @@
+"""M-726: as regras de Cadastros › Financeiro › Fornecedor / Cliente.
+
+- Tipo: Pessoa jurídica (PJ) ou Pessoa física (PF). Sem Tipo, não há CPF/CNPJ nem Inscrição
+  estadual (os nomes da carga inicial ficam assim até alguém completar).
+- PJ: CNPJ com os dígitos certos (aceita o alfanumérico de 07/2026) e Inscrição estadual (números
+  ou "isento").
+- PF: só CPF com os dígitos certos; nunca Inscrição estadual. Trocar uma PJ para PF apaga a
+  Inscrição que estava gravada (não sobra dado de PJ escondido); mandar Inscrição junto com PF é
+  recusado.
+- Nome e CPF/CNPJ não se repetem dentro do mesmo cadastro (fornecedor ou cliente).
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+from uuid import UUID
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.financeiro_contas import FinanceiroAgente
+from app.services.nfse.texto import cnpj_valido, documento_valido, normalizar_documento
+
+NOME_DO_PAPEL = {"fornecedor": "fornecedor", "cliente": "cliente"}
+ISENTO = "isento"
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_IE = re.compile(r"^\d{2,14}$")
+
+
+def recusa(codigo: str, mensagem: str, status: int = 422) -> HTTPException:
+    return HTTPException(status, detail={"code": codigo, "mensagem": mensagem})
+
+
+def inscricao_limpa(valor: str) -> str:
+    """'isento' (qualquer caixa) ou só os números (tira ponto, traço, barra e espaço)."""
+    if valor.strip().lower() == ISENTO:
+        return ISENTO
+    numeros = re.sub(r"[.\-/\s]", "", valor)
+    if not _IE.fullmatch(numeros):
+        raise recusa("ie_invalida", 'Inscrição estadual: só números ou "isento".')
+    return numeros
+
+
+def conferir(dados: dict[str, Any], mudou: set[str]) -> dict[str, Any]:
+    """Confere e limpa os campos JÁ JUNTADOS (o gravado + o que mudou). Devolve os campos a gravar.
+    `mudou` = os campos que vieram neste pedido (para saber se a Inscrição foi mandada agora)."""
+    out = dict(dados)
+    tipo = out.get("tipo_pessoa")
+
+    doc = out.get("documento")
+    if doc:
+        doc = normalizar_documento(doc)
+        if not tipo:
+            raise recusa(
+                "tipo_obrigatorio",
+                "Escolha o Tipo (Pessoa jurídica ou Pessoa física) antes do CPF / CNPJ.",
+            )
+        if tipo == "PJ" and not (len(doc) == 14 and cnpj_valido(doc)):
+            raise recusa("cnpj_invalido", "CNPJ inválido.")
+        # CPF com os 11 dígitos iguais (111.111.111-11) passa na conta dos dígitos, mas não existe.
+        if tipo == "PF" and not (
+            len(doc) == 11 and doc.isdigit() and len(set(doc)) > 1 and documento_valido(doc)
+        ):
+            raise recusa("cpf_invalido", "CPF inválido.")
+        out["documento"] = doc
+    else:
+        out["documento"] = None
+
+    ie = out.get("inscricao_estadual")
+    if ie:
+        if tipo != "PJ":
+            if "inscricao_estadual" in mudou:
+                raise recusa("ie_so_pj", "Inscrição estadual só para Pessoa jurídica.")
+            ie = None
+        else:
+            ie = inscricao_limpa(ie)
+    out["inscricao_estadual"] = ie or None
+
+    email = out.get("email")
+    if email and not _EMAIL.fullmatch(email):
+        raise recusa("email_invalido", "E-mail inválido.")
+    return out
+
+
+async def conferir_repetidos(
+    session: AsyncSession, papel: str, nome: str, documento: str | None, ignorar: UUID | None
+) -> None:
+    """Nome (sem diferença de maiúscula) e CPF/CNPJ não se repetem no mesmo cadastro."""
+    quem = NOME_DO_PAPEL[papel]
+    q = select(FinanceiroAgente.nome).where(
+        FinanceiroAgente.papel == papel, func.lower(FinanceiroAgente.nome) == nome.lower()
+    )
+    if ignorar is not None:
+        q = q.where(FinanceiroAgente.id != ignorar)
+    if (await session.execute(q.limit(1))).scalar_one_or_none() is not None:
+        raise recusa("nome_repetido", f"Já existe um {quem} com o nome “{nome}”.", 409)
+    if documento:
+        q = select(FinanceiroAgente.nome).where(
+            FinanceiroAgente.papel == papel, FinanceiroAgente.documento == documento
+        )
+        if ignorar is not None:
+            q = q.where(FinanceiroAgente.id != ignorar)
+        outro = (await session.execute(q.limit(1))).scalar_one_or_none()
+        if outro is not None:
+            raise recusa("documento_repetido", f"Este CPF / CNPJ já está no {quem} “{outro}”.", 409)
+
+
+async def usos(session: AsyncSession, agente_id: UUID) -> int:
+    """Em quantos lugares o cadastro é usado (a lixeira só tira o que não tem uso). Na M-726 ainda
+    não há quem use; a Contas (M-727) entra aqui."""
+    return 0
+
+
+def texto_dos_usos(n: int) -> str:
+    return "sem uso" if not n else f"em uso em {n} conta" + ("" if n == 1 else "s")

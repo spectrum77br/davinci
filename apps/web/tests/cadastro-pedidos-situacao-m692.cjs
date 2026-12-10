@@ -159,7 +159,7 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     const f = fileiras(h)
     assert.equal(f.length, 3, 'três fileiras')
     assert.ok(f[0].includes('*Cadastros'))
-    assert.deepEqual(f[1], ['Conciliação', 'Contas', 'Estoque', 'Marketing', '*Pedidos', 'Venda'])
+    assert.deepEqual(f[1], ['Conciliação', 'Contas', 'Estoque', 'Financeiro', 'Marketing', '*Pedidos', 'Venda'])
     assert.deepEqual(f[2], ['*Situação', 'Transições'])
     // A barra: Layout | Excel | Atualizar e, à direita, Selecionar todos | contador (sem lixeira).
     const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))

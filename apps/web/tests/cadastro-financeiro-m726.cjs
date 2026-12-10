@@ -1,0 +1,197 @@
+// Run from apps/web: node tests/cadastro-financeiro-m726.cjs
+// M-726 (Prévia 137, 10/12/2026): Cadastros › Financeiro › Fornecedor e Cliente. A página de verdade
+// (script e template) com a API de mentira, o topo de Cadastros de verdade, a peça da M-550 e o
+// Layout comum (LayoutColunasMenu) de verdade. Trava:
+//  - a aba: grupo Financeiro (A–Z, depois de Estoque) com Cliente e Fornecedor, permissão
+//    `cadastro_produtos` (a dos outros Cadastros); uma página para as duas, pelo :aba;
+//  - a tela: três fileiras (Financeiro e Fornecedor marcados); barra Layout | Atualizar | + Incluir e,
+//    à direita, "2 fornecedores · 0 selecionados"; colunas caixinha, Nome, Tipo, CPF / CNPJ,
+//    Inscrição estadual, Endereço, E-mail, Telefone, Contato; vazio = "—"; CPF/CNPJ com máscara;
+//  - quem não é administrador: + Incluir desligado ("Só administrador") e a linha não abre;
+//  - Incluir: o POST leva os campos limpos (PF sem Inscrição estadual); editar: o PATCH só o que mudou;
+//  - Cliente: a mesma tela, com a rota e as palavras dele ("0 clientes · 0 selecionados").
+// Só dados FALSOS; nenhuma rede.
+const assert = require('node:assert/strict')
+const Vue = require('vue')
+const { renderToString } = require('vue/server-renderer')
+const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
+const { registrarTopo, nav, ler, transpile, pecaDaOrdem } = require('./topo-cadastros.cjs')
+
+const lib = {}
+new Function('exports', transpile(ler('lib/financeiroAgentes.ts')))(lib)
+const filtrosLib = {}
+new Function('exports', 'require', transpile(ler('lib/importacaoFiltros.ts')))(filtrosLib, require)
+
+// ─────────────── a lib: máscara e o que vai para o servidor
+{
+  assert.equal(lib.mascaraDocumento('11222333000181', 'PJ'), '11.222.333/0001-81')
+  assert.equal(lib.mascaraDocumento('11.222', 'PJ'), '11.222')
+  assert.equal(lib.mascaraDocumento('12abc34500019x', 'PJ'), '12.ABC.345/0001-9X', 'CNPJ alfanumérico')
+  assert.equal(lib.mascaraDocumento('11144477735', 'PF'), '111.444.777-35')
+  assert.equal(lib.mascaraDocumento('1114447773599', 'PF'), '111.444.777-35', 'CPF para em 11')
+  assert.equal(lib.mascaraDocumento('111a', 'PF'), '111', 'CPF só números')
+  assert.equal(lib.documentoNaTabela({ documento: '11222333000181' }), '11.222.333/0001-81')
+  assert.equal(lib.documentoNaTabela({ documento: '11144477735' }), '111.444.777-35')
+  assert.equal(lib.documentoNaTabela({ documento: null }), '')
+  const f = { ...lib.formularioVazio(), nome: ' Ana ', tipo_pessoa: 'PF', documento: '111.444.777-35', inscricao_estadual: '123', email: ' ' }
+  assert.deepEqual(lib.camposDo(f), { nome: 'Ana', tipo_pessoa: 'PF', documento: '11144477735', inscricao_estadual: null, endereco: null, email: null, telefone: null, contato: null })
+  assert.equal(lib.camposDo({ ...f, tipo_pessoa: null }).documento, null, 'sem Tipo, sem documento')
+  assert.equal(lib.camposDo({ ...f, tipo_pessoa: 'PJ', documento: '11.222.333/0001-81' }).inscricao_estadual, '123')
+  assert.deepEqual(lib.mudancas(lib.camposDo(f), { ...lib.camposDo(f), telefone: '11 9' }), { telefone: '11 9' })
+  assert.deepEqual(lib.PALAVRAS.cliente, { singular: 'cliente', plural: 'clientes', titulo: 'Cliente' })
+}
+
+// ─────────────── a aba (lib/navGroups) e a página (rota, permissão)
+const ARQUIVO = 'pages/cadastro-financeiro.vue'
+const fonte = ler(ARQUIVO)
+{
+  const g = nav.TABS_CADASTROS_GRUPO.find((t) => t.label === 'Financeiro')
+  assert.deepEqual(g.abas.map((t) => [t.label, t.to, t.resource]), [
+    ['Cliente', '/cadastros/financeiro-cliente', 'cadastro_produtos'],
+    ['Fornecedor', '/cadastros/financeiro-fornecedor', 'cadastro_produtos'],
+  ])
+  const labels = nav.TABS_CADASTROS_GRUPO.map((t) => t.label)
+  assert.equal(labels.indexOf('Financeiro'), labels.indexOf('Estoque') + 1, 'depois de Estoque (A–Z)')
+  const ver = { role: 'user', permissions: { cadastro_produtos: { view: true } } }
+  assert.ok(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ver).some((t) => t.label === 'Financeiro'))
+  assert.ok(!nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, { role: 'user', permissions: { cadastro: { view: true } } }).some((t) => t.label === 'Financeiro'))
+  assert.match(fonte, /path: '\/cadastros\/:aba\(financeiro-fornecedor\|financeiro-cliente\)'/)
+  assert.match(fonte, /middleware: \['permission'\],\s*permission: \{ resource: 'cadastro_produtos', action: 'view' \}/)
+  assert.match(fonte, /key: \(r\) => r\.path/, 'trocar de sub-aba monta a tela de novo')
+  const nomes = ler('../api/app/historico/nomes.py')
+  assert.ok(nomes.includes('"/cadastros/financeiro-fornecedor": "Cadastros › Financeiro › Fornecedor"'))
+  assert.ok(nomes.includes('"/cadastros/financeiro-cliente": "Cadastros › Financeiro › Cliente"'))
+}
+
+// ─────────────── a página por SSR
+const { descriptor, errors } = parse(fonte, { filename: 'cadastro-financeiro.vue' })
+assert.deepEqual(errors, [])
+const script = compileScript(descriptor, { id: 'fin' })
+const template = compileTemplate({ source: descriptor.template.content, filename: 'cadastro-financeiro.vue', id: 'fin', compilerOptions: { bindingMetadata: script.bindings, comments: false } })
+assert.deepEqual(template.errors, [])
+const codigo = transpile(script.content)
+const desenho = transpile(template.code)
+
+const icones = new Proxy({}, { get: (_, icone) => ({ render: () => Vue.h('i', { 'data-icone': String(icone) }) }) })
+const pecaLote = {}
+new Function('exports', 'require', transpile(ler('composables/useSelecaoLote.ts')))(pecaLote, (n) => (n === 'vue' ? Vue : require(n)))
+const caixa = { inheritAttrs: false, setup: (_, { slots, attrs }) => () => Vue.h('span', { class: attrs.class, disabled: attrs.disabled }, slots.default?.()) }
+const reka = { PopoverRoot: caixa, PopoverTrigger: caixa, PopoverPortal: caixa, PopoverContent: { setup: () => () => null } }
+const requererComp = (n) => ({ vue: Vue, 'lucide-vue-next': icones, '~/composables/useSelecaoLote': pecaLote, 'reka-ui': reka, '~/lib/importacaoFiltros': filtrosLib })[n] ?? require(n)
+const COMPONENTES = Object.fromEntries(['SelecaoLoteBarra', 'SelecaoLoteCaixa', 'SelecaoLoteResultado', 'LayoutColunasMenu'].map((nome) => {
+  const { descriptor: d } = parse(ler(`components/${nome}.vue`), { filename: `${nome}.vue` })
+  const mod = { exports: {} }
+  new Function('require', 'module', 'exports', transpile(compileScript(d, { id: nome, inlineTemplate: true }).content))(requererComp, mod, mod.exports)
+  return [nome, mod.exports.default]
+}))
+
+const AGENTES = () => [
+  { id: 'a1', papel: 'fornecedor', nome: 'adspower', tipo_pessoa: null, documento: null, inscricao_estadual: null, endereco: null, email: null, telefone: null, contato: null },
+  { id: 'a2', papel: 'fornecedor', nome: 'company hero', tipo_pessoa: 'PJ', documento: '11222333000181', inscricao_estadual: 'isento', endereco: 'Av. Paulista, 1636', email: 'a@b.com', telefone: '11 4000', contato: 'Ana' },
+]
+
+async function pagina({ aba = 'financeiro-fornecedor', admin = true, agentes = AGENTES() } = {}) {
+  const chamadas = []
+  const api = async (url, { method = 'GET', body } = {}) => {
+    chamadas.push([method, url, ...(body ? [body] : [])])
+    if (method === 'GET') return structuredClone(agentes)
+    return {}
+  }
+  const user = admin ? { role: 'admin', status: 'active' } : { role: 'user', status: 'active', permissions: { cadastro_produtos: { view: true } } }
+  const globais = {
+    definePageMeta: () => {}, useApi: () => ({ api }), useIsAdmin: () => Vue.ref(admin),
+    useRoute: () => ({ params: { aba }, path: `/cadastros/${aba}` }),
+  }
+  const requerer = (n) => {
+    if (n === 'vue') return { ...Vue, withAsyncContext: (f) => [f(), () => {}] }
+    if (n === 'lucide-vue-next') return icones
+    if (n === '~/composables/useSelecaoLote') return pecaLote
+    if (n === '~/composables/useOrdemColunas') return pecaDaOrdem()
+    if (n === '~/lib/importacaoFiltros') return filtrosLib
+    if (n === '~/lib/financeiroAgentes') return lib
+    throw new Error(`import inesperado: ${n}`)
+  }
+  const mod = { exports: {} }
+  new Function('require', 'module', 'exports', ...Object.keys(globais), codigo)(requerer, mod, mod.exports, ...Object.values(globais))
+  const cru = await mod.exports.default.setup({}, { expose() {}, emit() {}, attrs: {}, slots: {} })
+  const p = Vue.proxyRefs(cru)
+  const assentar = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)) }
+  async function html() {
+    await assentar()
+    const t = {}
+    new Function('require', 'exports', desenho)(requerer, t)
+    const app = Vue.createSSRApp({ ...mod.exports.default, setup: () => cru, render: t.render })
+    app.config.warnHandler = () => {}
+    registrarTopo(app, { user, rota: `/cadastros/${aba}` })
+    for (const [nome, c] of Object.entries(COMPONENTES)) app.component(nome, c)
+    app.component('Button', { setup: (_, { slots, attrs }) => () => Vue.h('button', attrs, slots.default?.()) })
+    return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
+  }
+  return { p, chamadas, html, assentar }
+}
+
+const texto = (h) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+const tabela = (h) => h.slice(h.indexOf('<table'), h.indexOf('</table>'))
+const titulos = (h) => [...tabela(h).matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map((m) => texto(m[1]))
+const linhas = (h) => [...tabela(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*?<\/tr>/g)].map((m) => [...m[0].matchAll(/<td\b[^>]*data-coluna="(?!selecao)[^"]*"[^>]*>([\s\S]*?)<\/td>/g)].map((c) => texto(c[1])))
+const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map((m) =>
+  [...m[2].matchAll(/<a href="[^"]+" class="([^"]*)"[^>]*>([^<]*)/g)].map((a) => (/aba-ativa/.test(a[1]) ? '*' : '') + a[2].trim()))
+
+;(async () => {
+  {
+    const { html, chamadas, p } = await pagina()
+    const h = await html()
+    assert.deepEqual(chamadas, [['GET', '/api/financeiro/agentes/fornecedor']])
+    const f = fileiras(h)
+    assert.equal(f.length, 3, 'três fileiras')
+    assert.ok(f[1].includes('*Financeiro'), f[1].join())
+    assert.deepEqual(f[2], ['Cliente', '*Fornecedor'])
+    assert.deepEqual(titulos(h), ['', 'Nome', 'Tipo', 'CPF / CNPJ', 'Inscrição estadual', 'Endereço', 'E-mail', 'Telefone', 'Contato'])
+    assert.deepEqual(linhas(h), [
+      ['adspower', '—', '—', '—', '—', '—', '—', '—'],
+      ['company hero', 'Pessoa jurídica', '11.222.333/0001-81', 'isento', 'Av. Paulista, 1636', 'a@b.com', '11 4000', 'Ana'],
+    ])
+    const barra = h.slice(h.indexOf('data-cadastros-barra'))
+    const acoes = [...barra.matchAll(/data-acao="([^"]+)"/g)].map((m) => m[1])
+    assert.deepEqual(acoes.slice(0, 3), ['layout', 'atualizar', 'incluir'])
+    assert.match(texto(h), /2 fornecedores · 0 selecionados/)
+    assert.doesNotMatch(barra.slice(0, barra.indexOf('</div>')), /Só administrador/)
+
+    // Incluir: POST com os campos limpos (PF não leva Inscrição estadual).
+    p.abrir(null)
+    Object.assign(p.form, { nome: ' Ana ', tipo_pessoa: 'PF', documento: '111.444.777-35', inscricao_estadual: 'esquecida', email: 'ana@x.com' })
+    await p.salvar()
+    assert.deepEqual(chamadas[1], ['POST', '/api/financeiro/agentes/fornecedor', {
+      nome: 'Ana', tipo_pessoa: 'PF', documento: '11144477735', inscricao_estadual: null, endereco: null, email: 'ana@x.com', telefone: null, contato: null,
+    }])
+    assert.equal(p.janela, false)
+    // Editar: só o que mudou.
+    p.abrir(AGENTES()[1])
+    assert.equal(p.form.documento, '11.222.333/0001-81', 'a janela mostra com a máscara')
+    p.form.telefone = '11 5000'
+    await p.salvar()
+    assert.deepEqual(chamadas.find((c) => c[0] === 'PATCH'), ['PATCH', '/api/financeiro/agentes/fornecedor/a2', { telefone: '11 5000' }])
+    // Nome vazio não sai.
+    p.abrir(null)
+    await p.salvar()
+    assert.equal(p.erroJanela, 'Digite o nome.')
+  }
+  {
+    // Quem não é administrador: vê a lista, + Incluir desligado e a linha não abre.
+    const { html, p } = await pagina({ admin: false })
+    const h = await html()
+    assert.match(h, /<button[^>]*disabled[^>]*title="Só administrador"[^>]*data-acao="incluir"/)
+    p.abrir(AGENTES()[0])
+    assert.equal(p.janela, false)
+  }
+  {
+    // Cliente: a mesma tela, a rota do cliente e as palavras dele.
+    const { html, chamadas } = await pagina({ aba: 'financeiro-cliente', agentes: [] })
+    const h = await html()
+    assert.deepEqual(chamadas, [['GET', '/api/financeiro/agentes/cliente']])
+    assert.deepEqual(fileiras(h)[2], ['*Cliente', 'Fornecedor'])
+    assert.match(texto(h), /Nenhum cliente\./)
+    assert.match(texto(h), /0 clientes · 0 selecionados/)
+  }
+  console.log('cadastro-financeiro-m726: ok')
+})().catch((e) => { console.error(e); process.exit(1) })

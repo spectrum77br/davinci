@@ -165,6 +165,13 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
     { to: '/cadastros/origem-fiscal', label: 'Origem fiscal', adminOnly: true },
     { to: '/cadastros/tag-envio', label: 'Tag de envio', resource: 'cadastro_produtos' },
   ]) },
+  // Financeiro (M-726, Prévia 137, 10/12/2026): Fornecedor e Cliente (pages/cadastro-financeiro.vue),
+  // os "agentes" da Contas. A permissão é a dos outros Cadastros (`cadastro_produtos`); incluir,
+  // editar e excluir, só administrador (o servidor confere).
+  { to: '/cadastros/financeiro-cliente', label: 'Financeiro', abas: abasEmOrdemAZ([
+    { to: '/cadastros/financeiro-cliente', label: 'Cliente', resource: 'cadastro_produtos' },
+    { to: '/cadastros/financeiro-fornecedor', label: 'Fornecedor', resource: 'cadastro_produtos' },
+  ]) },
   // Marcas e Redes Sociais (Eduardo, 15/09/2026): cadastro das marcas da operação (INPI, domínio) e
   // das contas por plataforma — que depois recebem o envio automático de vídeos.
   { to: '/cadastros/marcas', label: 'Marketing', abas: abasEmOrdemAZ([

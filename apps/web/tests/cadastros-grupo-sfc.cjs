@@ -98,6 +98,11 @@ const GRUPOS = [
     ['Origem fiscal', '/cadastros/origem-fiscal', undefined, 'Cadastros › Origem fiscal'],
     ['Tag de envio', '/cadastros/tag-envio', 'cadastro_produtos', 'Cadastros › Tag de envio'],
   ]],
+  // M-726 (10/12/2026): o grupo Financeiro, com Fornecedor e Cliente (a permissão dos outros Cadastros).
+  ['Financeiro', [
+    ['Cliente', '/cadastros/financeiro-cliente', 'cadastro_produtos', 'Cadastros › Financeiro › Cliente'],
+    ['Fornecedor', '/cadastros/financeiro-fornecedor', 'cadastro_produtos', 'Cadastros › Financeiro › Fornecedor'],
+  ]],
   ['Marketing', [
     ['Marcas', '/cadastros/marcas', 'marcas', 'Cadastros › Marcas'],
     ['Redes sociais', '/cadastros/redes-sociais', 'redes_sociais', 'Cadastros › Redes sociais'],
@@ -127,7 +132,7 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   assert.deepEqual(az(antes), antes, 'grupos em A–Z')
   assert.equal(GRUPOS.at(-1)[0], 'Atendimento', 'M-731: Atendimento no fim, depois de Venda')
   for (const [g, abas] of GRUPOS) assert.deepEqual(az(abas.map(([n]) => n)), abas.map(([n]) => n), `${g}: abas em A–Z`)
-  assert.equal(SUBABAS.length, 18, 'as 15 de antes, Situação, Contas e Zap')
+  assert.equal(SUBABAS.length, 20, 'as 15 de antes, Situação, Contas e Zap (M-731) e Fornecedor e Cliente (M-726)')
   for (const g of nav.TABS_CADASTROS_GRUPO) {
     assert.ok(g.abas?.length && !g.resource && !g.adminOnly, `${g.label}: grupo sem permissão própria (vale a de cada aba)`)
     assert.ok(g.abas.every((t) => !t.abas && t.to.startsWith('/cadastros/') && t.to !== '/cadastros'), `${g.label}: abas com caminho próprio`)
@@ -140,7 +145,7 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   const fonte = ler('../lib/navGroups.ts')
   // M-731: os 6 em A–Z e, depois, o Atendimento (no fim).
   assert.match(fonte, /export const TABS_CADASTROS_GRUPO: RouteTab\[\] = \[\.\.\.abasEmOrdemAZ\(\[/)
-  assert.equal((fonte.slice(fonte.indexOf('export const TABS_CADASTROS_GRUPO'), fonte.indexOf('export function grupoDaRota')).match(/abas: abasEmOrdemAZ\(\[/g) || []).length, 7, 'as abas de cada grupo também em A–Z')
+  assert.equal((fonte.slice(fonte.indexOf('export const TABS_CADASTROS_GRUPO'), fonte.indexOf('export function grupoDaRota')).match(/abas: abasEmOrdemAZ\(\[/g) || []).length, 8, 'as abas de cada grupo também em A–Z')
 
   // A primeira fileira: sem Marcas, Redes Sociais, Produtos e Centro de custo; a aba Cadastros é
   // o grupo (como Integrações) e não muda.
@@ -159,11 +164,11 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   const aba = (u) => nav.allowedTabs(nav.TABS_CADASTROS, u).find((t) => t.label === 'Cadastros')
   const ADMIN = P({ role: 'admin' })
   assert.equal(aba(ADMIN).to, '/cadastros/centro-custo', 'administrador: Centro de custo (M-654)')
-  // M-731: sem a chave `atendimento`, nem o administrador vê o grupo Atendimento; com ela, as 18.
+  // M-731: sem a chave `atendimento`, nem o administrador vê o grupo Atendimento; com ela, as 20.
   const doAtendimento = ([n]) => n.startsWith('Atendimento › ')
-  assert.deepEqual(nomeCompleto(ADMIN), SUBABAS.filter((s) => !doAtendimento(s)).map(([n]) => n), 'administrador vê as 16 (M-533: com Origem fiscal)')
+  assert.deepEqual(nomeCompleto(ADMIN), SUBABAS.filter((s) => !doAtendimento(s)).map(([n]) => n), 'administrador vê as 18 (M-533: com Origem fiscal; M-726: Financeiro)')
   const ADMIN_AT = P({ role: 'admin', atendimento: true })
-  assert.deepEqual(nomeCompleto(ADMIN_AT), SUBABAS.map(([n]) => n), 'administrador com o Atendimento: as 18')
+  assert.deepEqual(nomeCompleto(ADMIN_AT), SUBABAS.map(([n]) => n), 'administrador com o Atendimento: as 20')
   assert.equal(aba(ADMIN_AT).to, '/cadastros/centro-custo', 'a entrada não muda')
   assert.equal(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ADMIN_AT).at(-1).to, '/cadastros/atendimento-contas', 'o clique em Atendimento: Contas')
   // Quem vê o Atendimento e não é administrador: só Contas (o Zap é só de administrador); se é a
@@ -176,12 +181,12 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   // O clique em cada grupo: a primeira aba dele que a pessoa vê.
   assert.deepEqual(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ADMIN).map((g) => [g.label, g.to]), [
     ['Conciliação', '/cadastros/centro-custo'], ['Contas', '/cadastros/lojas-celular'], ['Estoque', '/cadastros/produtos-categoria'],
-    ['Marketing', '/cadastros/marcas'], ['Pedidos', '/cadastros/pedidos-situacao'], ['Venda', '/cadastros/categoria-venda'],
+    ['Financeiro', '/cadastros/financeiro-cliente'], ['Marketing', '/cadastros/marcas'], ['Pedidos', '/cadastros/pedidos-situacao'], ['Venda', '/cadastros/categoria-venda'],
   ])
   const casos = [
     // [permissões, abas que vê (Grupo › Aba)]
     [{ cadastro: v }, ['Contas › Celular', 'Contas › E-mail', 'Contas › Servidor']],
-    [{ cadastro_produtos: v }, ['Conciliação › Centro de custo', 'Estoque › Categoria', 'Estoque › Composição', 'Estoque › Condições', 'Estoque › Cor', 'Estoque › Modelo', 'Estoque › Tag de envio', 'Pedidos › Situação', 'Pedidos › Transições', 'Venda › Categoria']],
+    [{ cadastro_produtos: v }, ['Conciliação › Centro de custo', 'Estoque › Categoria', 'Estoque › Composição', 'Estoque › Condições', 'Estoque › Cor', 'Estoque › Modelo', 'Estoque › Tag de envio', 'Financeiro › Cliente', 'Financeiro › Fornecedor', 'Pedidos › Situação', 'Pedidos › Transições', 'Venda › Categoria']],
     [{ marcas: v }, ['Marketing › Marcas']],
     [{ redes_sociais: v }, ['Marketing › Redes sociais']],
     [{ marcas: v, redes_sociais: v }, ['Marketing › Marcas', 'Marketing › Redes sociais']],
@@ -286,7 +291,7 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   // M-413 e M-414: as páginas das 15 sub-abas — o topo de Cadastros, sem RouteTabs nem PageHeader.
   // M-692: e a de Pedidos › Situação; nas oito, a moldura conta as três fileiras (100vh − 340px).
   // M-731: e as duas do Atendimento (Contas e Zap).
-  for (const arquivo of ['cadastro-produtos.vue', 'cadastros/lojas.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue', 'cadastro-atendimento-contas.vue', 'cadastro-atendimento-zap.vue']) {
+  for (const arquivo of ['cadastro-produtos.vue', 'cadastros/lojas.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue', 'cadastro-atendimento-contas.vue', 'cadastro-atendimento-zap.vue', 'cadastro-financeiro.vue']) {
     const t = parse(ler(`../pages/${arquivo}`)).descriptor.template.content
     assert.equal((t.match(/<CadastrosTopo>/g) || []).length, 1, `${arquivo}: um topo`)
     assert.match(t, /<CadastrosTopo>\s*<CadastrosSubAbas \/>/, `${arquivo}: a 2ª fileira no topo`)
@@ -302,7 +307,7 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   // uma página, com o :aba certo, e caminho inventado não abre nenhuma.
   const { createRouter, createMemoryHistory } = require('vue-router')
   const caminhoDe = (arquivo) => /definePageMeta\(\{[\s\S]*?\bpath: '([^']+)'/.exec(ler(`../pages/${arquivo}`))?.[1]
-  const paginas = ['cadastros/lojas.vue', 'cadastro-produtos.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue', 'cadastro-atendimento-contas.vue', 'cadastro-atendimento-zap.vue']
+  const paginas = ['cadastros/lojas.vue', 'cadastro-produtos.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue', 'cadastro-atendimento-contas.vue', 'cadastro-atendimento-zap.vue', 'cadastro-financeiro.vue']
   const rotas = [
     { path: '/cadastros', name: 'cadastros/index.vue', component: {} },
     ...paginas.map((arquivo) => ({ path: caminhoDe(arquivo), name: arquivo, component: {} })),
@@ -321,8 +326,10 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
     'cadastro-pedidos-situacao.vue': ['/cadastros/pedidos-situacao'],
     'cadastro-atendimento-contas.vue': ['/cadastros/atendimento-contas'],
     'cadastro-atendimento-zap.vue': ['/cadastros/atendimento-zap'],
+    // M-726: Fornecedor e Cliente na mesma página (o :aba diz qual).
+    'cadastro-financeiro.vue': ['/cadastros/financeiro-cliente', '/cadastros/financeiro-fornecedor'],
   }
-  assert.deepEqual(Object.values(esperado).flat().sort(), SUBABAS.map(([, to]) => to).sort(), 'as 18, cada uma numa página')
+  assert.deepEqual(Object.values(esperado).flat().sort(), SUBABAS.map(([, to]) => to).sort(), 'as 20, cada uma numa página')
   for (const [arquivo, tos] of Object.entries(esperado)) {
     for (const to of tos) {
       assert.deepEqual(abre(to), [arquivo], to)
