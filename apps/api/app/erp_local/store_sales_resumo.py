@@ -32,14 +32,14 @@ def _money(value):
 
 def _parts(db, sku, quantity):
     """The parts of a kit in the catalog: quantity = kit × part, per kit = the part's."""
-    row = db.execute("SELECT kind,components FROM products WHERE sku=?", (sku,)).fetchone()
+    row = db.execute("SELECT kind,components FROM r_products WHERE sku=?", (sku,)).fetchone()
     if not row or row["kind"] != "kit":
         return False, []
     parts = []
     for part in json.loads(row["components"] or "[]"):
         code = str(part.get("sku") or "")
         per_kit = _decimal(part.get("quantity"))
-        named = db.execute("SELECT name FROM products WHERE sku=?", (code,)).fetchone()
+        named = db.execute("SELECT name FROM r_products WHERE sku=?", (code,)).fetchone()
         parts.append(
             {
                 "sku": code,
@@ -56,7 +56,7 @@ def _parts(db, sku, quantity):
 def _product(db, sku, name, quantity, total):
     kit, parts = _parts(db, sku, quantity)
     if not name:
-        named = db.execute("SELECT name FROM products WHERE sku=?", (sku,)).fetchone()
+        named = db.execute("SELECT name FROM r_products WHERE sku=?", (sku,)).fetchone()
         name = named["name"] if named else ""
     return {
         "sku": sku,

@@ -175,7 +175,7 @@ def estoque(db, sku):
     """O estoque do código no cadastro, com a MESMA trava do product.delete
     (product_actions._require_no_stock: físico ou reservado diferente de 0 em algum depósito).
     None = sem estoque. O número é o físico somado nos depósitos; sem físico, o reservado."""
-    linhas = db.execute("SELECT physical,reserved FROM balances WHERE sku=?", (sku,)).fetchall()
+    linhas = db.execute("SELECT physical,reserved FROM r_balances WHERE sku=?", (sku,)).fetchall()
     fisico = [_quantidade(r[0]) for r in linhas]
     reservado = [_quantidade(r[1]) for r in linhas]
     if not any(fisico) and not any(reservado):
@@ -186,7 +186,7 @@ def estoque(db, sku):
 def _cadastro(db):
     """{código sem diferenciar maiúscula: [códigos como estão gravados, em ordem]}."""
     gravados = {}
-    for sku, nome in db.execute("SELECT sku,name FROM products ORDER BY sku"):
+    for sku, nome in db.execute("SELECT sku,name FROM r_products ORDER BY sku"):
         gravados.setdefault(sku_key(sku), []).append((sku, nome))
     return gravados
 

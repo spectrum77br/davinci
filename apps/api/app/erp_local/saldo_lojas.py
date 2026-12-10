@@ -87,13 +87,13 @@ def saldos(db) -> dict:
 
     disponivel, tipos = stock_publish_preview.erp_available(db)
     origem = {}
-    for r in db.execute("SELECT sku,data FROM catalog_origin"):
+    for r in db.execute("SELECT sku,data FROM r_catalog_origin"):
         bling = json.loads(r["data"]).get("bling_product_id")
         if bling:
             origem[r["sku"]] = str(bling)
     contam = {d["id"] for d in deposits.snapshot(db) if not d["exclude_from_total"]}
     fisico, reservado = {}, {}
-    for r in db.execute("SELECT sku,depot,physical,reserved FROM balances"):
+    for r in db.execute("SELECT sku,depot,physical,reserved FROM r_balances"):
         if r["depot"] in contam:
             fisico[r["sku"]] = fisico.get(r["sku"], Decimal(0)) + Decimal(r["physical"])
             reservado[r["sku"]] = reservado.get(r["sku"], Decimal(0)) + Decimal(r["reserved"])

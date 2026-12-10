@@ -70,7 +70,7 @@ def _flex_demand(erp, db, excluding):
             if not current or current == leaves_from:
                 continue
             target = in_lot(item["sku"], current, leaves_from)
-            if not db.execute("SELECT 1 FROM products WHERE sku=?", (target,)).fetchone():
+            if not db.execute("SELECT 1 FROM r_products WHERE sku=?", (target,)).fetchone():
                 continue
             parts = erp.requirements(db, [{"sku": target, "quantity": item["quantity"]}])
             for part, quantity in parts.items():
@@ -98,7 +98,7 @@ def _capacity(erp, db, sku, order, status, reserved_for_flex):
 def _active_sku(erp, db, sku):
     from app.erp_local.product_details import details
 
-    row = db.execute("SELECT 1 FROM products WHERE sku=?", (sku,)).fetchone()
+    row = db.execute("SELECT 1 FROM r_products WHERE sku=?", (sku,)).fetchone()
     return bool(row) and details(db, sku)["status"] == "active"
 
 

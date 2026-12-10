@@ -267,8 +267,9 @@ class LocalERP:
                 db.execute("INSERT INTO erp_local_meta VALUES (1)")
             from app.erp_local import armazem
 
-            armazem.preparar(db)
             db.execute("BEGIN IMMEDIATE")
+            # Dentro da transação: a api e o robô sobem juntos e só um cria as vistas.
+            armazem.preparar(db)
             finance.ensure_schedules(db)
             db.commit()
 

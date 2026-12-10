@@ -244,6 +244,12 @@ def preparar(db) -> None:
     """Cria (ou refaz, se o desenho mudou) as vistas de registro da forma em que a base está.
     Chamada ao abrir a base e pela migração; sem nada a fazer, só lê."""
     registros = nova(db)
+    if registros:
+        # Achar um produto pelo código com a tag (WHERE sku=? nas vistas) sem varrer a tabela.
+        db.execute(
+            f"CREATE INDEX IF NOT EXISTS produto_armazens_codigo ON {TABELA} "
+            "(replace(sku,'+',depot||'+')||depot)"
+        )
     tem = dict(db.execute("SELECT name,sql FROM sqlite_master WHERE type IN ('table','view')"))
     for vista, (tabela, sql) in VISTAS.items():
         if tabela not in tem:

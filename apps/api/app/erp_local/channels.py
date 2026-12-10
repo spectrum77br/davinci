@@ -76,13 +76,16 @@ def preview_quantity(erp, db, sku, depot):
         return None, "depot_review"
     if settings["status"] != "active" or settings["purpose"] == "quarantine":
         return None, "depot_unavailable"
-    if details(db, sku)["status"] != "active":
+    from app.erp_local import armazem
+
+    # Num armazém (base sem o armazém no código), a Situação e a origem são as daquele armazém.
+    if (armazem.situacao_em(db, sku, depot) or details(db, sku)["status"]) != "active":
         # An inactive or excluded product promises nothing: its listings go to 0.
         return "0", "product_inactive"
     product = erp.product(db, sku)
     if product["kind"] == "service":
         return None, "product_service"
-    origin = erp.origin(db, sku)
+    origin = armazem.origem(db, sku, depot)
     if origin and origin["catalog_state"] != "ready":
         return None, "catalog_review"
     parts = (
@@ -94,12 +97,13 @@ def preview_quantity(erp, db, sku, depot):
         return None, "missing_structure"
     values = []
     for part in parts:
-        component = erp.origin(db, part["sku"])
+        de = part.get("depot") or depot  # a peça presa a um armazém sai dele
+        component = armazem.origem(db, part["sku"], de)
         if component and (
             component["stock_state"] != "known" or component["catalog_state"] != "ready"
         ):
             return None, "stock_review"
-        physical, reserved = erp.balance(db, part["sku"], depot)
+        physical, reserved = erp.balance(db, part["sku"], de)
         values.append((physical - reserved) / Decimal(part["quantity"]))
     # Sellable whole-unit preview. Channel-specific policies still require validation.
     quantity = max(Decimal(0), min(values).to_integral_value(rounding=ROUND_FLOOR))
@@ -362,9 +366,13 @@ class ChannelFlow:
         with self.erp.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             self.erp.depot(db, "geral")
+            # r_catalog_origin: com a base sem o armazém no código, cada produto do Bling é o
+            # produto daqui num armazém (dg019.sp); o vínculo grava (produto, depósito do armazém).
+            from app.erp_local import armazem
+
             origins = {
-                json.loads(r["data"])["source_id"]: r["sku"]
-                for r in db.execute("SELECT * FROM catalog_origin")
+                json.loads(r["data"])["source_id"]: armazem.numero(db, r["sku"])
+                for r in db.execute("SELECT * FROM r_catalog_origin")
             }
             key = "routes-" + metadata["digest"]
             previous = db.execute(
@@ -415,14 +423,17 @@ class ChannelFlow:
                     skipped += len(matches)
                     continue
                 skipped += len(matches) - 1
-                link, sku, integration = sorted(matches, key=lambda match: match[0]["id"])[0]
+                link, (sku, depot), integration = sorted(matches, key=lambda match: match[0]["id"])[
+                    0
+                ]
+                depot = depot or "geral"
                 current = (
                     sku,
                     link["platform"],
                     integration["id"],
                     link["external_id"],
                     str(link["variation_id"]) if link["variation_id"] is not None else None,
-                    "geral",
+                    depot,
                 )
                 if link["id"] in old_routes and current != old_routes[link["id"]]:
                     changed_routes.append((link["id"],))
@@ -439,7 +450,7 @@ class ChannelFlow:
                         integration["name"],
                         link["external_id"],
                         str(link["variation_id"]) if link["variation_id"] is not None else None,
-                        "geral",
+                        depot,
                         metadata["digest"],
                     ),
                 )

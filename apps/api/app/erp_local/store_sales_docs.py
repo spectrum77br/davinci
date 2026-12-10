@@ -68,7 +68,7 @@ def detail(db, channel, store, number):
             resolved = native_ingest._resolve(db, store, raw, channel)
             sku = resolved.get("sku") or ""
             row = (
-                db.execute("SELECT name FROM products WHERE sku=?", (sku,)).fetchone()
+                db.execute("SELECT name FROM r_products WHERE sku=?", (sku,)).fetchone()
                 if sku
                 else None
             )

@@ -113,9 +113,11 @@ def switched(db):
 def stock_stopped(db):
     """Whether Bling's balance and register are no longer copied here: a store is the ERP's, or
     the Estoque's bridge was cut (estoque_proprio, 03/12/2026: orders are still read)."""
-    from app.erp_local import estoque_proprio
+    from app.erp_local import armazem, estoque_proprio
 
-    return estoque_proprio.cut() or switched(db)
+    # Com a base sem o armazém no código (armazem.py) o cadastro e o saldo já não vêm do Bling:
+    # lá o produto continua um por armazém, e nada dele é copiado para cá.
+    return estoque_proprio.cut() or switched(db) or armazem.nova(db)
 
 
 # M-298 (02/12/2026): two rounds copy Bling's balance now, the full one (every 5 minutes, after

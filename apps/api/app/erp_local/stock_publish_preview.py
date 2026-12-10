@@ -117,14 +117,14 @@ def erp_available(db):
     """Available per SKU as the ERP answers Bling's saldoVirtualTotal; None while unknown."""
     counted = [d["id"] for d in deposits.snapshot(db) if not d["exclude_from_total"]]
     balance = defaultdict(lambda: (Decimal(0), Decimal(0)))
-    for r in db.execute("SELECT sku,depot,physical,reserved FROM balances"):
+    for r in db.execute("SELECT sku,depot,physical,reserved FROM r_balances"):
         balance[(r["sku"], r["depot"])] = (Decimal(r["physical"]), Decimal(r["reserved"]))
     known = {}
-    for r in db.execute("SELECT sku,data FROM catalog_origin"):
+    for r in db.execute("SELECT sku,data FROM r_catalog_origin"):
         known[r["sku"]] = json.loads(r["data"]).get("stock_state", "known") == "known"
     products = {
         r["sku"]: (r["kind"], json.loads(r["components"]))
-        for r in db.execute("SELECT sku,kind,components FROM products")
+        for r in db.execute("SELECT sku,kind,components FROM r_products")
     }
     result = {}
     for sku, (kind, components) in products.items():
@@ -155,7 +155,7 @@ def erp_available(db):
 def compare(db, links, davinci_products, family):
     available, kinds = erp_available(db)
     by_bling = {}
-    for r in db.execute("SELECT sku,data FROM catalog_origin"):
+    for r in db.execute("SELECT sku,data FROM r_catalog_origin"):
         source = json.loads(r["data"]).get("bling_product_id")
         if source:
             by_bling[str(source)] = r["sku"]

@@ -698,3 +698,36 @@ def test_fiscal_e_categoria_gravam_no_produto(erp, nova):
     )
     assert lido(erp, "dg9.ra")["category"]["id"] == "c9"
     assert uma(erp, "SELECT sku FROM own_product_categories WHERE category_id='c9'") == [("dg9",)]
+
+
+# ------------------------------------------------- o saldo que vai para as lojas, na base nova
+
+
+def test_saldo_das_lojas_e_previa_iguais_antes_e_depois(erp, cena):
+    """O que o DaVinci lê para publicar (um número por código do Bling) não muda com a migração;
+    a prévia do canal lê o saldo do depósito do armazém do vínculo."""
+    from app.erp_local import channels, saldo_lojas, stock_publish_preview
+
+    dv = cena
+    dv.pedido(1001, "6", itens=(("dg9+a7", 2),))
+    tr.rodar(erp, dv)
+    with erp.connection() as db:
+        antes = (saldo_lojas.saldos(db), stock_publish_preview.erp_available(db))
+        previa = {
+            sku: channels.preview_quantity(erp, db, sku, "geral")
+            for sku in ("dg9.sp", "dg9.ra", "dg9.sp+a7.sp", "bp1+a7", "z1")
+        }
+    migrar(erp)
+    with erp.connection() as db:
+        assert (saldo_lojas.saldos(db), stock_publish_preview.erp_available(db)) == antes
+        depois = {
+            "dg9.sp": channels.preview_quantity(erp, db, "dg9", ".sp"),
+            "dg9.ra": channels.preview_quantity(erp, db, "dg9", ".ra"),
+            "dg9.sp+a7.sp": channels.preview_quantity(erp, db, "dg9+a7", ".sp"),
+            "bp1+a7": channels.preview_quantity(erp, db, "bp1+a7", "geral"),
+            "z1": channels.preview_quantity(erp, db, "z1", "geral"),
+        }
+        assert depois == previa
+        assert db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='produto_armazens_codigo'"
+        ).fetchone()

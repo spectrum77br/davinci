@@ -60,7 +60,7 @@ def take(erp, products, now=None):
 def _kits(db):
     return {
         r["sku"]: (r["kind"], json.loads(r["components"] or "[]"))
-        for r in db.execute("SELECT sku,kind,components FROM products")
+        for r in db.execute("SELECT sku,kind,components FROM r_products")
     }
 
 
@@ -218,7 +218,7 @@ def report(db, start=None, end=None, outside=None):
             if sku in by_lower:
                 _expand(kits, by_lower[sku], quantity, units)
     origin = {}
-    for row in db.execute("SELECT sku,data FROM catalog_origin"):
+    for row in db.execute("SELECT sku,data FROM r_catalog_origin"):
         source = json.loads(row["data"]).get("bling_product_id")
         if source:
             origin[row["sku"]] = str(source)
