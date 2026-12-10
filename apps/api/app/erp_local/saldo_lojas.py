@@ -26,6 +26,22 @@ aqui ("ativo"). Com a chave valendo o DaVinci manda o número sem consultar o pr
 Este módulo não grava em loja, no DaVinci nem no Bling: só responde
 GET /api/erp-local/estoque/saldo-lojas, que o worker do DaVinci lê a cada minuto
 (services/saldo_lojas_erp.py).
+
+ESTOQUE DE VENDA (M-705, 10/12/2026). A mesma linha vira a chave "Estoque de venda", com três
+posições: Desligado (`desligada`, a de fábrica; vazio ou valor errado também), Observar
+(`observar`) e Ligado (`ligada`). Não é por conta. Muda pela linha de comando do ERP:
+
+    python -m app.erp_local.saldo_lojas --database /var/lib/davinci-erp/erp.sqlite3 \
+        --estado | --desligar | --observar | --ligar  --quem "<nome>"
+
+Observar e Ligado só valem com a reserva e o Físico pelos pedidos ligados; se um dos dois parar,
+a leitura diz `efetivo` "desligada" (tudo o que lê a chave age como Desligado) e o DaVinci avisa
+no sino. Em Observar e em Ligado a leitura traz, de cada código, também o número do produto
+(`numero`), o armazém (`armazem`, a tag do fim) e o Estoque de venda (`venda`: a soma do Disponível
+de todos os armazéns do número, sem piso; 0 com o código inativo ou excluído aqui), pela conta de
+erp_local/estoque_venda.py, e quantos códigos vieram (`produtos`), para o DaVinci perceber uma
+leitura incompleta. Sem a lista de Tag de envio guardada (tags_envio), não dá para somar: a
+leitura vem sem saldos e com `erro` "tags".
 """
 
 import argparse
@@ -36,10 +52,12 @@ from pathlib import Path
 
 from app.erp_local.core import ERPError
 
-ESTADOS = ("desligada", "ligada")
+ESTADOS = ("desligada", "observar", "ligada")
+NOMES = {"desligada": "Desligado", "observar": "Observar", "ligada": "Ligado"}
 ATOR = "saldo das lojas"
 SEM_MOTORES = (
-    "O saldo das lojas só liga com a reserva pelos pedidos e o Físico pelos pedidos ligados"
+    "O Estoque de venda só fica em Observar ou Ligado com a reserva pelos pedidos e o Físico"
+    " pelos pedidos ligados"
 )
 
 SCHEMA = """
@@ -54,7 +72,17 @@ INSERT OR IGNORE INTO saldo_lojas_meta(id) VALUES (1);
 
 
 def meta(db) -> dict:
-    return dict(db.execute("SELECT * FROM saldo_lojas_meta WHERE id=1").fetchone())
+    """A linha da chave, com o estado já lido como vale: vazio ou valor que não é de ESTADOS =
+    "desligada" (M-705)."""
+    linha = dict(db.execute("SELECT * FROM saldo_lojas_meta WHERE id=1").fetchone())
+    linha["estado"] = estado_lido(linha.get("estado"))
+    return linha
+
+
+def estado_lido(valor) -> str:
+    """O estado gravado como vale: só "observar" e "ligada" mudam alguma coisa."""
+    texto = str(valor or "").strip().lower()
+    return texto if texto in ESTADOS else "desligada"
 
 
 def motores(db) -> dict:
@@ -67,25 +95,44 @@ def motores(db) -> dict:
     }
 
 
+def motores_ligados(db) -> bool:
+    return set(motores(db).values()) == {"ligada"}
+
+
+def efetivo(db) -> str:
+    """A posição que vale: a da chave com os dois motores ligados; senão "desligada"."""
+    estado = meta(db)["estado"]
+    return estado if estado != "desligada" and motores_ligados(db) else "desligada"
+
+
 def valendo(db) -> bool:
-    """A chave ligada E os dois motores ligados."""
-    return meta(db)["estado"] == "ligada" and set(motores(db).values()) == {"ligada"}
+    """Ligado E os dois motores ligados."""
+    return efetivo(db) == "ligada"
 
 
 def _inteiro(valor) -> int:
     return int(Decimal(valor).to_integral_value(rounding=ROUND_FLOOR))
 
 
-def saldos(db) -> dict:
+def saldos(db, tags=None) -> dict:
     """{código em minúsculas: {"disponivel", "fisico", "reservado", "bling_id", "ativo"}} de cada
     produto e kit de que o ERP sabe o saldo. Kit não tem Físico nem Reservado próprios (None).
     "bling_id" é o id do produto na origem, quando veio de lá: o DaVinci casa primeiro por ele e
     depois pelo código, como a prévia. "ativo" é o cadastro daqui (inativo ou excluído: False, e o
     Disponível já sai 0). Dois códigos que só diferem pela caixa ficam os dois de fora: o DaVinci
-    não saberia qual é qual."""
-    from app.erp_local import deposits, product_details, stock_publish_preview
+    não saberia qual é qual.
 
-    disponivel, tipos = stock_publish_preview.erp_available(db)
+    Com `tags` (M-705, a lista de Tag de envio): mais "numero", "armazem" e "venda" (o Estoque de
+    venda do anúncio deste código, estoque_venda.calcular). Código cujo número tem saldo que o ERP
+    não sabe fica de fora, como o código de saldo desconhecido."""
+    from app.erp_local import deposits, estoque_venda, product_details, stock_publish_preview
+
+    lidos = stock_publish_preview.erp_available(db)
+    disponivel, tipos = lidos
+    ativos = {sku: product_details.details(db, sku)["status"] == "active" for sku in disponivel}
+    venda = None
+    if tags is not None:
+        venda = estoque_venda.calcular(db, tags, lidos=lidos, ativo=ativos)
     origem = {}
     for r in db.execute("SELECT sku,data FROM r_catalog_origin"):
         bling = json.loads(r["data"]).get("bling_product_id")
@@ -97,43 +144,68 @@ def saldos(db) -> dict:
         if r["depot"] in contam:
             fisico[r["sku"]] = fisico.get(r["sku"], Decimal(0)) + Decimal(r["physical"])
             reservado[r["sku"]] = reservado.get(r["sku"], Decimal(0)) + Decimal(r["reserved"])
-    resultado, repetidos = {}, set()
+    resultado, repetidos, vistos = {}, set(), set()
     for sku, valor in disponivel.items():
         if valor is None:
             continue
         chave = sku.lower()
-        if chave in resultado:
+        if chave in vistos:
             repetidos.add(chave)
             continue
-        ativo = product_details.details(db, sku)["status"] == "active"
+        vistos.add(chave)
+        ativo = ativos[sku]
         simples = tipos.get(sku) != "kit"
-        resultado[chave] = {
+        item = {
             "disponivel": _inteiro(valor) if ativo else 0,
             "fisico": _inteiro(fisico.get(sku, 0)) if simples else None,
             "reservado": _inteiro(reservado.get(sku, 0)) if simples else None,
             "bling_id": origem.get(sku),
             "ativo": ativo,
         }
+        if venda is not None:
+            codigo = venda[sku]
+            if codigo.venda is None:
+                continue
+            item.update(
+                numero=codigo.numero,
+                armazem=codigo.armazem,
+                venda=codigo.venda,
+                kit=not simples,
+            )
+        resultado[chave] = item
     for chave in repetidos:
-        del resultado[chave]
+        resultado.pop(chave, None)
     return resultado
 
 
 def leitura(erp) -> dict:
-    """O que o DaVinci lê a cada minuto: a chave e, quando ela vale, os saldos."""
+    """O que o DaVinci lê a cada minuto: a chave, a posição que vale (`efetivo`) e, em Observar ou
+    Ligado, os saldos com o Estoque de venda de cada código e quantos vieram (`produtos`)."""
+    from app.erp_local import tags_envio
+
     with erp.connection() as db:
         db.execute("BEGIN")
         m = meta(db)
-        vale = valendo(db)
-        return {
+        posicao = efetivo(db)
+        corpo = {
             "chave": m["estado"],
-            "valendo": vale,
+            "efetivo": posicao,
+            "valendo": posicao == "ligada",
             "motores": motores(db),
             "mudou_em": m["mudou_em"],
             "mudou_por": m["mudou_por"],
             "em": erp.now(),
-            "saldos": saldos(db) if vale else {},
+            "saldos": {},
+            "produtos": 0,
         }
+        if posicao == "desligada":
+            return corpo
+        tags = tags_envio.lidas(db)
+        if not tags:
+            # Sem a lista de Tag de envio não há número do produto: nada a somar.
+            return {**corpo, "erro": "tags"}
+        numeros = saldos(db, tags)
+        return {**corpo, "saldos": numeros, "produtos": len(numeros), "tags": list(tags)}
 
 
 def _mudar(erp, estado, quem) -> dict:
@@ -142,7 +214,7 @@ def _mudar(erp, estado, quem) -> dict:
         raise ERPError("saldo_lojas_quem", "Informe quem está mudando a chave.")
     with erp.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        if estado == "ligada" and set(motores(db).values()) != {"ligada"}:
+        if estado != "desligada" and not motores_ligados(db):
             db.rollback()
             raise ERPError("saldo_lojas_motores", SEM_MOTORES + ".", 409)
         db.execute(
@@ -154,12 +226,19 @@ def _mudar(erp, estado, quem) -> dict:
 
 
 def ligar(erp, quem) -> dict:
-    """Liga a chave. Recusa sem a reserva e o Físico pelos pedidos ligados."""
+    """Ligado. Recusa sem a reserva e o Físico pelos pedidos ligados."""
     return _mudar(erp, "ligada", quem)
 
 
+def observar(erp, quem) -> dict:
+    """Observar (M-705): tudo como em Desligado e o DaVinci só anota o que mandaria. Recusa sem a
+    reserva e o Físico pelos pedidos ligados."""
+    return _mudar(erp, "observar", quem)
+
+
 def desligar(erp, quem) -> dict:
-    """Desliga a chave: na leitura seguinte o DaVinci volta ao número do Bling."""
+    """Desligado: na leitura seguinte o DaVinci volta ao número de hoje (e, saindo de Ligado,
+    reenvia esse número a todos os anúncios)."""
     return _mudar(erp, "desligada", quem)
 
 
@@ -168,8 +247,11 @@ def situacao(erp) -> dict:
     with erp.connection() as db:
         db.execute("BEGIN")
         numeros = saldos(db)
+        m = meta(db)
         return {
-            **meta(db),
+            **m,
+            "chave": NOMES[m["estado"]],
+            "efetivo": NOMES[efetivo(db)],
             "valendo": valendo(db),
             "motores": motores(db),
             "codigos": len(numeros),
@@ -178,11 +260,12 @@ def situacao(erp) -> dict:
 
 
 def _argumentos(argv):
-    parser = argparse.ArgumentParser(description="Saldo das lojas pelo ERP: a chave.")
+    parser = argparse.ArgumentParser(description="Estoque de venda (saldo das lojas): a chave.")
     parser.add_argument("--database", required=True, type=Path)
     modo = parser.add_mutually_exclusive_group(required=True)
     modo.add_argument("--estado", action="store_true")
     modo.add_argument("--ligar", action="store_true")
+    modo.add_argument("--observar", action="store_true")
     modo.add_argument("--desligar", action="store_true")
     parser.add_argument("--quem", default="")
     return parser.parse_args(argv)
@@ -198,6 +281,8 @@ def main(argv=None) -> int:
             resultado = situacao(erp)
         elif args.ligar:
             resultado = ligar(erp, args.quem)
+        elif args.observar:
+            resultado = observar(erp, args.quem)
         else:
             resultado = desligar(erp, args.quem)
     except ERPError as erro:

@@ -49,8 +49,11 @@ async def _chaves_do_teste(monkeypatch):
     marca = uuid.uuid4().hex[:8]
     monkeypatch.setattr(svc, "POR_SKU", f"teste:{marca}:saldo_lojas:sku")
     monkeypatch.setattr(svc, "POR_BLING", f"teste:{marca}:saldo_lojas:bling")
+    novas = ("ESTADO", "CONTAGEM", "ENVIADO", "REENVIO", "MANDARIA", "MANDARIA_LIDA")
+    for nome in novas:
+        monkeypatch.setattr(svc, nome, f"teste:{marca}:{getattr(svc, nome)}")
     yield
-    await redis.delete(svc.POR_SKU, svc.POR_BLING)
+    await redis.delete(svc.POR_SKU, svc.POR_BLING, *(getattr(svc, n) for n in novas))
 
 
 @pytest.fixture
@@ -66,12 +69,49 @@ def erp(tmp_path, monkeypatch):
     return base
 
 
-def _ligar(base, reserva="ligada", fisico="ligada"):
+def _motores(base, reserva="ligada", fisico="ligada"):
+    from app.erp_local import tags_envio
+
     with base.connection() as db:
         db.execute("UPDATE reserva_pedidos_meta SET estado=? WHERE id=1", (reserva,))
         db.execute("UPDATE baixa_pedidos_meta SET estado=? WHERE id=1", (fisico,))
+        # A lista de Tag de envio que o robô guarda (M-355): sem ela não há número do produto.
+        db.execute(tags_envio.TABLE)
+        db.execute(
+            "INSERT OR REPLACE INTO envio_tags VALUES (1,?,?)",
+            (json.dumps([".cd", ".ci", ".dv", ".pi", ".ra", ".sp"]), base.now()),
+        )
+
+
+def _ligar(base, reserva="ligada", fisico="ligada"):
+    _motores(base, reserva, fisico)
     if reserva == fisico == "ligada":
         saldo_lojas.ligar(base, "teste")
+
+
+def _observar(base):
+    _motores(base)
+    saldo_lojas.observar(base, "teste")
+
+
+def _codigo(base, sku, fisico=0, reservado=0, *, ativo=True):
+    """Um código simples no Estoque (depósito geral)."""
+    with base.connection() as db:
+        db.execute("INSERT INTO products VALUES (?,?,?,?)", (sku, sku, "simple", "[]"))
+        db.execute(
+            "INSERT INTO balances VALUES (?,?,?,?)", (sku, "geral", str(fisico), str(reservado))
+        )
+        if not ativo:
+            db.execute(
+                "INSERT INTO catalog_origin VALUES (?,?)", (sku, json.dumps({"sellable": False}))
+            )
+
+
+@pytest.fixture
+def sino():
+    """O sino dos administradores (alerts.avisar_administradores), sem gravar."""
+    with patch("app.services.alerts.avisar_administradores", AsyncMock(return_value=True)) as s:
+        yield s
 
 
 def _reservar(base, sku, quantidade):
@@ -205,7 +245,11 @@ def test_numero_vai_e_volta_do_redis_e_nunca_publica_negativo():
     assert svc.Numero(3, 5, 2).texto() == "3|5|2|1"
     # Guardado pela versão anterior (sem o quarto campo): conta como ativo. Lixo: não lê.
     assert svc.Numero.de_texto("3|5|2") == svc.Numero(3, 5, 2, ativo=True)
-    assert svc.Numero.de_texto("3|5|2|x") is None and svc.Numero.de_texto("3|5|2|1|1") is None
+    assert svc.Numero.de_texto("3|5|2|x") is None and svc.Numero.de_texto("3|5|2|1|1|1") is None
+    # M-705: o quinto campo é o Estoque de venda do número (sem ele, None).
+    assert svc.Numero.de_texto("3|5|2|1|-1") == svc.Numero(3, 5, 2, venda=-1)
+    assert svc.Numero(3, 5, 2, venda=-1).alvo == 0 and svc.Numero(3, 5, 2).alvo is None
+    assert svc.Numero(0, 5, 0, ativo=False, venda=9).alvo == 0
     negativo = svc.Numero(-2, 3, 5)
     assert (negativo.publicar, negativo.reserva_do_espelho) == (0, 3)
     assert svc.Numero(4).reserva_do_espelho is None  # kit: não mexe na reserva do espelho
@@ -243,27 +287,36 @@ async def test_chave_desligada_nao_mexe_em_nada(db, user, erp, fila):
     assert resumo == {"valendo": False, "chave": "desligada"}
     assert (await _reler(db, p)).stock == 9
     assert await svc.numero("demo.fone") is None and not await svc.todos()
+    assert await svc.estado() == svc.DESLIGADO
     fila.enqueue_job.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_motor_pausado_tira_os_numeros_do_ar(db, user, erp, fila):
+async def test_motor_pausado_tira_os_numeros_do_ar(db, user, erp, fila, sino):
     _ligar(erp)
     await svc.rodada(db)
     assert (await svc.numero("demo.fone")).disponivel == 5
     _ligar(erp, reserva="pausada")
     assert (await svc.rodada(db))["valendo"] is False
     assert await svc.numero("demo.fone") is None
+    # Tudo o que lê a chave age como Desligado, e o sino avisa.
+    assert await svc.estado() == svc.DESLIGADO
+    assert any("parado" in c.args[0] for c in sino.await_args_list)
+
+
+# --------------------------------------------------------------------------- Estoque de venda
 
 
 @pytest.mark.asyncio
-async def test_ligada_acerta_o_espelho_e_manda_as_lojas_pela_regra(db, user, erp, fila):
+async def test_ligado_acerta_o_espelho_e_manda_toda_diferenca(db, user, erp, fila):
+    """M-705, Ligado: o espelho é o Disponível do código (como a chave de 07/12); a loja recebe o
+    Estoque de venda e TODA diferença vai — também a que desceu e ficou acima de 5."""
     ml = await _conta(db, user, IntegrationPlatform.ML)
     bling = await _conta(db, user, IntegrationPlatform.BLING)
     _reservar(erp, "demo.fone", 2)  # Disponível 3 (Físico 5 − Reservado 2)
     _ligar(erp)
     venda_baixa = await _produto(db, user, "demo.fone", stock=5, loja=ml, bling=bling)
-    venda_alta = await _produto(db, user, "demo.aparelho", stock=12, loja=ml)  # ERP 8: adia
+    venda_alta = await _produto(db, user, "demo.aparelho", stock=12, loja=ml)  # ERP 8
     reposicao = await _produto(db, user, "DEMO.KIT", stock=1, loja=ml)  # ERP 3, caixa diferente
     sem_anuncio = await _produto(db, user, "demo.fone", stock=9, bling=bling)
     excluido = await _produto(db, user, "demo.aparelho", stock=4, situacao="E", loja=ml)
@@ -271,8 +324,8 @@ async def test_ligada_acerta_o_espelho_e_manda_as_lojas_pela_regra(db, user, erp
 
     resumo = await svc.rodada(db)
 
-    assert resumo["valendo"] is True and resumo["mudaram"] == 4
-    assert (resumo["enviados"], resumo["adiados"], resumo["sem_anuncio"]) == (2, 1, 1)
+    assert resumo["estado"] == svc.LIGADO and resumo["mudaram"] == 4
+    assert (resumo["enviados"], resumo["sem_anuncio"], resumo["para_a_proxima"]) == (3, 1, 0)
     lido = await _reler(db, venda_baixa)
     assert (lido.stock, lido.reserved_stock) == (3, 2)  # espelho + reserva = Físico 5
     assert (await _reler(db, venda_alta)).stock == 8
@@ -280,30 +333,236 @@ async def test_ligada_acerta_o_espelho_e_manda_as_lojas_pela_regra(db, user, erp
     assert (kit.stock, kit.reserved_stock) == (3, 0)  # kit: a reserva do espelho fica como está
     assert (await _reler(db, sem_anuncio)).stock == 3
     assert (await _reler(db, excluido)).stock == 4  # excluído já publica 0: não mexe
-    assert (await _reler(db, fora_do_erp)).stock == 7  # o ERP não conhece: segue o Bling
+    assert (await _reler(db, fora_do_erp)).stock == 7  # sem registro no Estoque: fica
 
     (job,) = await _jobs(db, venda_baixa)
-    assert job.payload["trigger"] == "saldo_erp"
-    assert (job.payload["anterior"], job.payload["stock"], job.total) == (5, 3, 2)
+    assert job.payload["trigger"] == "estoque_venda"
+    assert (job.payload["anterior"], job.payload["stock"], job.total) == (None, 3, 2)
     assert job.arq_job_id == "arq-1"
-    assert len(await _jobs(db, reposicao)) == 1
-    assert not await _jobs(db, venda_alta) and not await _jobs(db, sem_anuncio)
+    assert len(await _jobs(db, venda_alta)) == 1 and len(await _jobs(db, reposicao)) == 1
+    assert not await _jobs(db, sem_anuncio) and not await _jobs(db, fora_do_erp)
     chamadas = [c.args for c in fila.enqueue_job.await_args_list]
     assert {c[0] for c in chamadas} == {"sync_product_run"}
-    assert {c[3] for c in chamadas} == {str(venda_baixa.id), str(reposicao.id)}
-    assert sorted(next(c[4] for c in chamadas if c[3] == str(venda_baixa.id))) == sorted(
-        job.payload["link_ids"]
-    )
 
-    # Rodada seguinte sem mudança no ERP: nada de novo.
+    # Rodada seguinte sem mudança no Estoque: nada de novo.
     fila.enqueue_job.reset_mock()
     de_novo = await svc.rodada(db)
-    assert (de_novo["mudaram"], de_novo["so_reserva"]) == (0, 0)
+    assert (de_novo["mudaram"], de_novo["espelho"]) == (0, 0)
     fila.enqueue_job.assert_not_awaited()
+
+    # Desceu de 8 para 7 (acima de 5): hoje só acertaria o espelho; em Ligado vai à loja.
+    _reservar(erp, "demo.aparelho", 1)
+    terceira = await svc.rodada(db)
+    assert terceira["enviados"] == 1
+    ultimo = (await _jobs(db, venda_alta))[-1]
+    assert (ultimo.payload["anterior"], ultimo.payload["stock"]) == (8, 7)
 
 
 @pytest.mark.asyncio
-async def test_casa_o_produto_pelo_id_do_bling(db, user, erp, fila):
+async def test_primeira_rodada_em_ligado_so_manda_o_que_difere_da_loja(db, user, erp, fila):
+    """Sem marca do último envio (entrou agora em Ligado): a régua é o último número que o anúncio
+    recebeu; quem já está certo na loja só é marcado (nada de reenviar milhares de iguais)."""
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    _ligar(erp)
+    certo = await _produto(db, user, "demo.aparelho", stock=8, loja=ml)  # loja 8, Estoque 8
+    errado = await _produto(db, user, "demo.fone", stock=2, loja=ml)  # loja 2, Estoque 5
+    resumo = await svc.rodada(db)
+    assert (resumo["mudaram"], resumo["ja_na_loja"], resumo["enviados"]) == (1, 1, 1)
+    assert not await _jobs(db, certo) and len(await _jobs(db, errado)) == 1
+    assert (await redis.hgetall(svc.ENVIADO))[str(certo.id)] == "8"
+
+
+@pytest.mark.asyncio
+async def test_ligado_todo_anuncio_do_numero_recebe_a_soma_dos_armazens(db, user, erp, fila):
+    """dg054.ci −1 + dg054.sp 5 = 4 nos dois anúncios (hoje 5); mudou um armazém sem anúncio:
+    vai a todos os anúncios do número."""
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    _codigo(erp, "dg054.ci", 0, 1)
+    _codigo(erp, "dg054.sp", 5)
+    _codigo(erp, "dg054.ra", 0)
+    _ligar(erp)
+    ci = await _produto(db, user, "dg054.ci", stock=0)  # sem anúncio
+    sp = await _produto(db, user, "dg054.sp", stock=5, loja=ml)
+    await svc.rodada(db)
+    assert await svc.venda_do_anuncio(sp) == 4 and await svc.venda_do_anuncio(ci) == 4
+    from app.services import estoque_familia
+
+    assert await estoque_familia.saldo_publicavel(db, sp) == 4
+    (job,) = await _jobs(db, sp)
+    assert job.payload["stock"] == 4
+
+    with erp.connection() as banco:
+        banco.execute("UPDATE balances SET physical='3' WHERE sku='dg054.ra'")
+    await svc.rodada(db)
+    assert sorted(j.payload["stock"] for j in await _jobs(db, sp)) == [4, 7]
+
+
+@pytest.mark.asyncio
+async def test_ligado_codigo_inativo_no_estoque_recebe_zero(db, user, erp, fila):
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    _codigo(erp, "dg055.ci", 4, ativo=False)
+    _codigo(erp, "dg055.sp", 5)
+    _ligar(erp)
+    ci = await _produto(db, user, "dg055.ci", stock=4, loja=ml)
+    sp = await _produto(db, user, "dg055.sp", stock=5, loja=ml)
+    await svc.rodada(db)
+    assert (await svc.venda_do_anuncio(ci), await svc.venda_do_anuncio(sp)) == (0, 5)
+
+
+@pytest.mark.asyncio
+async def test_ligado_estoque_virtual_fica_com_o_menor_dos_dois(db, user, erp, fila):
+    from app.services import estoque_virtual
+
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    _codigo(erp, "dg054.ci", 0, 1)
+    _codigo(erp, "dg054.sp", 5)
+    _ligar(erp)
+    sp = await _produto(db, user, "dg054.sp", stock=5, loja=ml)
+    await svc.rodada(db)
+    link = (
+        await db.execute(select(ProductLink).where(ProductLink.product_id == sp.id))
+    ).scalar_one()
+    link.estoque_virtual_ligado, link.estoque_virtual = True, 2
+    assert await estoque_virtual.numero_para_o_anuncio(db, sp, link) == (2, 4)
+    link.estoque_virtual = 9
+    assert await estoque_virtual.numero_para_o_anuncio(db, sp, link) == (4, 4)
+
+
+@pytest.mark.asyncio
+async def test_ligado_sem_registro_no_estoque_nao_envia(db, user, erp, fila, monkeypatch):
+    """Código de anúncio sem registro no Estoque: não envia e fica o último número (hoje segue o
+    Bling)."""
+    _ligar(erp)
+    await svc.rodada(db)
+    bling = _Bling(42)
+    p, loja = await _cenario_do_envio(db, user, monkeypatch, bling=bling)
+    with pytest.raises(svc.SemRegistroNoEstoqueError):
+        await svc.venda_do_anuncio(p)
+    await SyncOrchestrator(db, user_id=user.id, force=True, force_bling_refresh=True).run([p])
+    assert loja.envios == []
+    link = (
+        await db.execute(
+            select(ProductLink).where(
+                ProductLink.product_id == p.id,
+                ProductLink.platform != IntegrationPlatform.BLING,
+            )
+        )
+    ).scalar_one()
+    assert link.stock == 10  # o último número fica
+
+
+@pytest.mark.asyncio
+async def test_desligado_e_observar_o_anuncio_recebe_o_numero_de_hoje(db, user, erp, fila):
+    """Desligado e Observar: venda_do_anuncio não decide nada (None) e o saldo_publicavel é o de
+    sempre, letra por letra."""
+    from app.services import estoque_familia
+
+    _codigo(erp, "dg054.ci", 0, 1)
+    _codigo(erp, "dg054.sp", 5)
+    p = await _produto(db, user, "dg054.sp", stock=5)
+    hoje = await estoque_familia.saldo_publicavel(db, p)
+    await svc.rodada(db)
+    assert await svc.venda_do_anuncio(p) is None
+    assert await estoque_familia.saldo_publicavel(db, p) == hoje
+    _observar(erp)
+    await svc.rodada(db)
+    assert await svc.estado() == svc.OBSERVAR
+    assert await svc.venda_do_anuncio(p) is None
+    assert await estoque_familia.saldo_publicavel(db, p) == hoje
+
+
+@pytest.mark.asyncio
+async def test_observar_guarda_o_que_mandaria_e_nao_envia(db, user, erp, fila):
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    _codigo(erp, "dg054.ci", 0, 1)
+    _codigo(erp, "dg054.sp", 5)
+    _observar(erp)
+    sp = await _produto(db, user, "dg054.sp", stock=5, loja=ml)
+    fora = await _produto(db, user, "nao.existe", stock=3, loja=ml)
+
+    resumo = await svc.rodada(db)
+
+    assert (resumo["estado"], resumo["anuncios"], resumo["sem_registro"]) == (svc.OBSERVAR, 2, 1)
+    fila.enqueue_job.assert_not_awaited()
+    assert (await _reler(db, sp)).stock == 5  # o espelho não muda
+    assert await svc.numero("dg054.sp") is None  # o envio segue com o número de hoje
+    links = {
+        pid: lid
+        for lid, pid in (
+            await db.execute(select(ProductLink.id, ProductLink.product_id))
+        ).all()
+    }
+    mandaria = await redis.hgetall(svc.MANDARIA)
+    assert mandaria[str(links[sp.id])].split("|")[0] == "4"
+    assert mandaria[str(links[fora.id])].split("|")[0] == "sem registro"
+    hora = mandaria[str(links[sp.id])].split("|")[1]
+
+    # Mesma leitura: a hora fica a de quando passou a ser esse número.
+    await svc.rodada(db)
+    assert (await redis.hgetall(svc.MANDARIA))[str(links[sp.id])].split("|")[1] == hora
+
+
+@pytest.mark.asyncio
+async def test_leitura_incompleta_nao_envia_e_avisa(db, user, erp, fila, sino):
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    for n in range(10):
+        _codigo(erp, f"x{n:03d}.ci", 5)
+    _ligar(erp)
+    p = await _produto(db, user, "x000.ci", stock=5, loja=ml)
+    primeira = await svc.rodada(db)
+    contagem = int(await redis.get(svc.CONTAGEM))
+    assert primeira["estado"] == svc.LIGADO and contagem >= 10
+    fila.enqueue_job.reset_mock()
+
+    # Some 2 de 13 códigos (mais de 1%): nada é enviado, fica o último número, o sino avisa.
+    with erp.connection() as banco:
+        for sku in ("x008.ci", "x009.ci"):
+            banco.execute("DELETE FROM balances WHERE sku=?", (sku,))
+            banco.execute("DELETE FROM products WHERE sku=?", (sku,))
+        banco.execute("UPDATE balances SET physical='0' WHERE sku='x000.ci'")
+    resumo = await svc.rodada(db)
+    assert resumo == {"estado": svc.LIGADO, "incompleta": "menos produtos"}
+    fila.enqueue_job.assert_not_awaited()
+    assert (await svc.numero("x000.ci")).venda == 5 and await svc.venda_do_anuncio(p) == 5
+    (aviso,) = sino.await_args_list
+    assert aviso.args[0] == (
+        f"Estoque de venda: leitura incompleta, {contagem - 2} de {contagem} produtos. "
+        "Nada foi enviado."
+    )
+    assert aviso.kwargs["dedupe_key"].startswith("estoque_venda_incompleta:")  # um por hora
+
+
+@pytest.mark.asyncio
+async def test_voltar_para_desligado_reenvia_a_todos_comecando_pelos_zeros(
+    db, user, erp, fila, monkeypatch
+):
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    with erp.connection() as banco:
+        banco.execute("UPDATE balances SET physical='0' WHERE sku='demo.fone'")
+    _ligar(erp)
+    zerado = await _produto(db, user, "demo.fone", stock=3, loja=ml)  # Ligado: 0
+    cheio = await _produto(db, user, "demo.aparelho", stock=8, loja=ml)  # Ligado: 8
+    await svc.rodada(db)
+    fila.enqueue_job.reset_mock()
+
+    monkeypatch.setattr(svc, "REENVIO_POR_RODADA", 1)
+    saldo_lojas.desligar(erp, "teste")
+    primeira = await svc.rodada(db)
+    assert primeira["valendo"] is False and primeira["reenviados"] == 1
+    (chamada,) = fila.enqueue_job.await_args_list
+    assert chamada.args[3] == str(zerado.id)  # o que estava com 0 primeiro
+    gatilhos = sorted(j.payload["trigger"] for j in await _jobs(db, zerado))
+    assert gatilhos == ["estoque_venda", "estoque_venda_desligado"]
+    segunda = await svc.rodada(db)
+    assert segunda["reenviados"] == 1
+    assert fila.enqueue_job.await_args_list[-1].args[3] == str(cheio.id)
+    terceira = await svc.rodada(db)
+    assert terceira == {"valendo": False, "chave": "desligada"}
+    assert await svc.numero("demo.fone") is None  # o envio volta ao número de hoje
+
+
+@pytest.mark.asyncio
+async def test_ligado_casa_o_produto_pelo_id_do_bling(db, user, erp, fila):
     with erp.connection() as banco:
         banco.execute(
             "INSERT INTO catalog_origin VALUES (?,?)",
@@ -314,17 +573,20 @@ async def test_casa_o_produto_pelo_id_do_bling(db, user, erp, fila):
     await svc.rodada(db)
     assert (await _reler(db, renomeado)).stock == 5
     assert (await svc.numero("qualquer", 55)).disponivel == 5
+    assert await svc.venda_do_anuncio(renomeado) == 5
 
 
 @pytest.mark.asyncio
-async def test_so_a_reserva_mudou_acerta_o_espelho_sem_mandar(db, user, erp, fila):
+async def test_ligado_so_a_reserva_mudou_acerta_o_espelho_sem_mandar(db, user, erp, fila):
     ml = await _conta(db, user, IntegrationPlatform.ML)
     _ligar(erp)
     p = await _produto(db, user, "demo.aparelho", stock=8, loja=ml)
+    await svc.rodada(db)
+    fila.enqueue_job.reset_mock()
     p.reserved_stock = 4
     await db.commit()
     resumo = await svc.rodada(db)
-    assert (resumo["mudaram"], resumo["so_reserva"]) == (0, 1)
+    assert (resumo["mudaram"], resumo["espelho"]) == (0, 1)
     assert (await _reler(db, p)).reserved_stock == 0
     fila.enqueue_job.assert_not_awaited()
 
@@ -336,21 +598,23 @@ async def test_teto_da_rodada_deixa_o_resto_para_a_seguinte(db, user, erp, fila,
     monkeypatch.setattr(svc, "MAX_POR_RODADA", 1)
     with erp.connection() as banco:
         banco.execute("UPDATE balances SET physical='0' WHERE sku='demo.fone'")
-    zerou = await _produto(db, user, "demo.fone", stock=4, loja=ml)  # ERP 0
-    subiu = await _produto(db, user, "demo.aparelho", stock=2, loja=ml)  # ERP 8
+    zerou = await _produto(db, user, "demo.fone", stock=4, loja=ml)  # Estoque 0
+    subiu = await _produto(db, user, "demo.aparelho", stock=2, loja=ml)  # Estoque 8
 
     primeira = await svc.rodada(db)
     assert (primeira["enviados"], primeira["para_a_proxima"]) == (1, 1)
-    assert (await _reler(db, zerou)).stock == 0  # o zerado vai primeiro
-    assert (await _reler(db, subiu)).stock == 2  # o espelho fica: a próxima rodada vê de novo
+    assert [j.payload["stock"] for j in await _jobs(db, zerou)] == [0]  # o zerado vai primeiro
+    assert not await _jobs(db, subiu)
 
     segunda = await svc.rodada(db)
     assert (segunda["enviados"], segunda["para_a_proxima"]) == (1, 0)
-    assert (await _reler(db, subiu)).stock == 8
+    assert [j.payload["stock"] for j in await _jobs(db, subiu)] == [8]
 
 
 @pytest.mark.asyncio
-async def test_erp_fora_do_ar_nao_mexe_e_guarda_o_que_tinha(db, user, erp, fila, monkeypatch):
+async def test_erp_fora_do_ar_em_ligado_fica_o_ultimo_numero(
+    db, user, erp, fila, monkeypatch, sino
+):
     _ligar(erp)
     await svc.rodada(db)
     p = await _produto(db, user, "demo.fone", stock=9)
@@ -361,13 +625,55 @@ async def test_erp_fora_do_ar_nao_mexe_e_guarda_o_que_tinha(db, user, erp, fila,
     monkeypatch.setattr(svc, "_TRANSPORTE_ERP", httpx.MockTransport(_fora))
     assert await svc.rodada(db) == {"erp": "sem resposta"}
     assert (await _reler(db, p)).stock == 9
-    assert (await svc.numero("demo.fone")).disponivel == 5  # vale até vencer (VALIDADE_S)
-    assert 0 < await redis.ttl(svc.POR_SKU) <= svc.VALIDADE_S
+    # Em Ligado nunca volta ao Bling: o número guardado não vence (hoje vencia em 5 min).
+    assert (await svc.numero("demo.fone")).disponivel == 5
+    assert await redis.ttl(svc.POR_SKU) == -1
+    assert await svc.estado() == svc.LIGADO
+    assert sino.await_count == 1
 
     monkeypatch.setattr(
         svc, "_TRANSPORTE_ERP", httpx.MockTransport(lambda _r: httpx.Response(200, json={"x": 1}))
     )
     assert await svc.rodada(db) == {"erp": "sem resposta"}  # resposta que não dá para ler
+
+
+@pytest.mark.asyncio
+async def test_ler_saldos_traz_o_disponivel_por_codigo_e_nao_grava(db, user, erp, fila):
+    _codigo(erp, "dg054.ci", 0, 1)
+    _codigo(erp, "dg054.sp", 5)
+    _ligar(erp)
+    await svc.rodada(db)
+    antes = await redis.get(svc.CONTAGEM)
+    leitura = await svc.ler_saldos()
+    assert leitura.completa and leitura.ligado
+    assert leitura.disponivel("dg054.ci") == -1 and leitura.disponivel("DG054.SP") == 5
+    assert leitura.disponivel("nao.existe") is None
+    assert leitura.no_armazem("dg054", ".sp").sku == "dg054.sp"
+    assert [c.sku for c in leitura.do_numero("dg054")] == ["dg054.ci", "dg054.sp"]
+    assert await redis.get(svc.CONTAGEM) == antes
+
+
+def test_trava_da_leitura_pura():
+    corpo = {
+        "chave": "ligada",
+        "efetivo": "ligada",
+        "produtos": 99,
+        "saldos": {
+            f"c{n}": {"disponivel": 1, "venda": 1, "numero": f"c{n}", "ativo": True}
+            for n in range(99)
+        },
+    }
+    assert svc.montar_leitura(corpo, 100).completa  # queda de 1%: passa
+    corpo["produtos"] = 98
+    corpo["saldos"].pop("c0")
+    assert svc.montar_leitura(corpo, 100).motivo == "menos produtos"
+    assert svc.montar_leitura(None, 100, svc.LIGADO).motivo == "sem resposta"
+    vazio = {"chave": "ligada", "efetivo": "ligada", "saldos": {}}
+    assert svc.montar_leitura(vazio, 10).motivo == "nenhum produto"
+    sem_tags = {"chave": "ligada", "efetivo": "ligada", "saldos": {}, "erro": "tags"}
+    assert svc.montar_leitura(sem_tags, None).motivo == "erro tags"
+    # ERP de antes da M-705 (sem "efetivo"): vale pelo "valendo".
+    assert svc.montar_leitura({"chave": "desligada", "valendo": False, "saldos": {}}, None).completa
 
 
 # --------------------------------------------------------------------------- quem ainda lê o Bling

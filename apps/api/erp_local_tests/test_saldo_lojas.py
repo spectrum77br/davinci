@@ -14,6 +14,18 @@ def motores(erp, reserva="ligada", fisico="ligada"):
         db.execute("UPDATE baixa_pedidos_meta SET estado=? WHERE id=1", (fisico,))
 
 
+def tags(erp, *nomes):
+    """A lista de Tag de envio que o robô guarda (tags_envio, M-355)."""
+    from app.erp_local import tags_envio
+
+    with erp.connection() as db:
+        db.execute(tags_envio.TABLE)
+        db.execute(
+            "INSERT OR REPLACE INTO envio_tags VALUES (1,?,?)",
+            (json.dumps(list(nomes or (".cd", ".ci", ".dv", ".pi", ".ra", ".sp"))), erp.now()),
+        )
+
+
 def reservar(erp, sku, quantidade):
     with erp.connection() as db:
         db.execute(
@@ -49,17 +61,23 @@ def test_pede_quem_mudou(erp):
 def test_ligada_traz_o_disponivel_de_simples_e_de_kit(erp):
     # demo.aparelho 8, demo.fone 5, demo.kit = a peça mais curta.
     motores(erp)
+    tags(erp)
     reservar(erp, "demo.fone", 2)
     feito = sl.ligar(erp, "Marco")
     assert (feito["estado"], feito["valendo"], feito["mudou_por"]) == ("ligada", True, "Marco")
     lido = sl.leitura(erp)
-    assert lido["valendo"] is True
+    assert lido["valendo"] is True and lido["efetivo"] == "ligada" and lido["produtos"] == 3
+    # M-705: mais o número do produto, o armazém (a tag do fim; aqui nenhuma) e o Estoque de venda.
     assert lido["saldos"]["demo.aparelho"] == {
         "disponivel": 8,
         "fisico": 8,
         "reservado": 0,
         "bling_id": None,
         "ativo": True,
+        "numero": "demo.aparelho",
+        "armazem": None,
+        "venda": 8,
+        "kit": False,
     }
     assert lido["saldos"]["demo.fone"] == {
         "disponivel": 3,
@@ -67,6 +85,10 @@ def test_ligada_traz_o_disponivel_de_simples_e_de_kit(erp):
         "reservado": 2,
         "bling_id": None,
         "ativo": True,
+        "numero": "demo.fone",
+        "armazem": None,
+        "venda": 3,
+        "kit": False,
     }
     assert lido["saldos"]["demo.kit"] == {
         "disponivel": 3,
@@ -74,6 +96,10 @@ def test_ligada_traz_o_disponivel_de_simples_e_de_kit(erp):
         "reservado": None,
         "bling_id": None,
         "ativo": True,
+        "numero": "demo.kit",
+        "armazem": None,
+        "venda": 3,
+        "kit": True,
     }
 
 
@@ -91,17 +117,20 @@ def test_inativo_sai_zero_e_saldo_desconhecido_fica_de_fora(erp):
             ("demo.aparelho", json.dumps({"bling_product_id": "56", "stock_state": "pending"})),
         )
     catalog_follow.follow_status(erp, [{"bling_product_id": "55", "situacao": "E"}])
+    tags(erp)
     sl.ligar(erp, "Marco")
     saldos = sl.leitura(erp)["saldos"]
     assert (saldos["demo.fone"]["disponivel"], saldos["demo.fone"]["bling_id"]) == (0, "55")
     # O cadastro vai junto: o envio às lojas sabe que é 0 por estar inativo aqui, sem o Bling.
     assert saldos["demo.fone"]["ativo"] is False and saldos["demo.fone"]["fisico"] == 5
+    assert saldos["demo.fone"]["venda"] == 0  # M-705: o anúncio do código inativo recebe 0
     # O kit depende de uma peça de saldo desconhecido: fica de fora junto com ela.
     assert "demo.aparelho" not in saldos and "demo.kit" not in saldos
 
 
 def test_motor_pausado_ou_desligado_tira_a_chave_do_ar_sem_desligar(erp):
     motores(erp)
+    tags(erp)
     sl.ligar(erp, "Marco")
     motores(erp, reserva="pausada")
     lido = sl.leitura(erp)
@@ -125,6 +154,7 @@ def test_codigos_que_so_diferem_pela_caixa_ficam_de_fora(erp):
     # O cadastro recusa o repetido (M-130); a carga antiga do catálogo pode ter deixado um.
     with erp.connection() as db:
         db.execute("INSERT INTO products VALUES (?,?,?,?)", ("DEMO.FONE", "x", "simple", "[]"))
+    tags(erp)
     sl.ligar(erp, "Marco")
     saldos = sl.leitura(erp)["saldos"]
     assert "demo.fone" not in saldos and "demo.aparelho" in saldos

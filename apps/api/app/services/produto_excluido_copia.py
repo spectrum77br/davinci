@@ -315,7 +315,7 @@ async def planejar(
 ) -> Plano:
     """O que a marcação faria (só lê): dos `codigos`, os "deleted" no cadastro (`excluidos`,
     pela `chave`) e as linhas deles na cópia que ainda não são "E", com o efeito nos anúncios."""
-    from app.services import estoque_familia, estoque_virtual
+    from app.services import estoque_familia, estoque_virtual, saldo_lojas_erp
 
     plano = Plano(pedidos=_unicos(codigos))
     plano.excluidos = [c for c in plano.pedidos if c in excluidos]
@@ -360,9 +360,12 @@ async def planejar(
             ln = por_id[link.product_id]
             ln.anuncios += 1
             ln.ultimo_na_loja += max(0, int(link.stock or 0))
-            qty, _ = await estoque_virtual.numero_para_o_anuncio(
-                session, produtos[link.product_id], link, cache=cache
-            )
+            try:
+                qty, _ = await estoque_virtual.numero_para_o_anuncio(
+                    session, produtos[link.product_id], link, cache=cache
+                )
+            except saldo_lojas_erp.SemRegistroNoEstoqueError:
+                qty = 0  # M-705, Ligado: sem registro no Estoque o anúncio não recebe nada
             if qty > 0:
                 ln.a_zero += 1
                 ln.unidades += qty

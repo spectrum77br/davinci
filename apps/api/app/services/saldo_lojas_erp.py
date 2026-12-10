@@ -31,11 +31,39 @@ como sempre foi. Nada aqui grava no Bling nem no ERP.
 
 O casamento produto ↔ código do ERP é o da prévia (erp_local/stock_publish_preview.compare):
 primeiro pelo id do produto no Bling, depois pelo código sem olhar a caixa.
+
+ESTOQUE DE VENDA (M-705, 10/12/2026; pedido do dono: "O estoque de vendas deve ser a soma de todos
+os estoques"). A chave do ERP vira "Estoque de venda", com três posições (erp_local/saldo_lojas):
+
+  * Desligado (a de fábrica): tudo como antes da M-705, letra por letra — o ERP manda os saldos
+    vazios, nada é guardado e o número segue o do Bling.
+  * Observar: tudo como em Desligado e, além disso, a rodada guarda, por anúncio, o que mandaria e
+    a hora (`MANDARIA`, no Redis, sem prazo; não é a stock_publish_preview). Nada vai à loja.
+  * Ligado: o número de cada código fica guardado sem prazo (o espelho products.stock passa ao
+    Disponível do próprio código, como a chave "valendo" de 07/12) e todo anúncio do produto
+    recebe o Estoque de venda do número (`Numero.venda`: a soma do Disponível de todos os
+    armazéns, erp_local/estoque_venda; 0 com o código inativo ou excluído no Estoque), pelo ponto
+    único (estoque_familia.saldo_publicavel → `venda_do_anuncio`). Toda diferença vai à loja (não
+    só a que subiu, zerou ou ficou com 5 ou menos): a rodada compara, por produto, o número com o
+    último que mandou (`ENVIADO`) e enfileira o envio de quem mudou, 200 por rodada, zerados
+    primeiro. Código de anúncio sem registro no Estoque: não envia (fica o último).
+  * Observar e Ligado só valem com a reserva e o Físico pelos pedidos ligados: o ERP diz a posição
+    que vale (`efetivo`); com um motor parado tudo age como Desligado e avisa no sino.
+  * Leitura incompleta (`Leitura.completa`): ERP sem resposta, leitura com erro, sem códigos, ou com
+    menos códigos que a última completa (queda acima de `QUEDA_MAXIMA`, 1%): nada é enviado nem
+    anotado, fica o último número (em Ligado nunca volta ao Bling) e o sino avisa, no máximo um
+    por hora: "Estoque de venda: leitura incompleta, N de M produtos. Nada foi enviado."
+  * Saindo de Ligado (para Desligado ou Observar, pela chave ou por um motor parado): o número de
+    hoje é reenviado a todos os anúncios, sem esperar mudar, 200 produtos por rodada (em até 15
+    min), começando pelos que estavam com 0 (`REENVIO`).
+`ler_saldos` é a leitura que a Prioridade, o Flex e a trava da NF usam (M-706 a M-708): uma por
+volta, com a mesma trava de leitura incompleta.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -46,6 +74,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models import (
+    AlertSeverity,
     BackgroundJob,
     BackgroundJobStatus,
     BackgroundJobType,
@@ -72,6 +101,25 @@ MAX_POR_RODADA = 200
 # Os testes ligam aqui o próprio app do ERP; em produção, a rede.
 _TRANSPORTE_ERP: httpx.AsyncBaseTransport | None = None
 
+# M-705: as três posições da chave "Estoque de venda" (os valores gravados no ERP).
+DESLIGADO, OBSERVAR, LIGADO = "desligada", "observar", "ligada"
+POSICOES = (DESLIGADO, OBSERVAR, LIGADO)
+# A posição que valeu na última leitura (sem prazo: com o ERP fora, fica a última).
+ESTADO = "saldo_lojas:erp:estado"
+# Quantos códigos veio na última leitura completa: a régua da leitura incompleta.
+CONTAGEM = "saldo_lojas:erp:contagem"
+# Ligado: {id do produto: o número que a rodada mandou aos anúncios dele}.
+ENVIADO = "saldo_lojas:erp:venda"
+# Saindo de Ligado: os produtos que ainda vão receber o número de hoje (zset: 0 = estava com 0).
+REENVIO = "saldo_lojas:erp:reenvio"
+# Observar: {id do vínculo: "mandaria|hora"}.
+MANDARIA = "saldo_lojas:erp:mandaria"
+MANDARIA_LIDA = "saldo_lojas:erp:mandaria:lida_em"
+# Leitura com menos códigos que a última completa, além disto, é incompleta.
+QUEDA_MAXIMA = 0.01
+# Saindo de Ligado: produtos reenviados por rodada (a rodada é a cada minuto: ~1.800 em 9 min).
+REENVIO_POR_RODADA = 200
+
 
 @dataclass(frozen=True)
 class Numero:
@@ -82,6 +130,18 @@ class Numero:
     fisico: int | None = None
     reservado: int | None = None
     ativo: bool = True
+    # M-705: o Estoque de venda do número deste código (a soma dos armazéns, sem piso; 0 com o
+    # código inativo ou excluído). None: leitura de antes da M-705.
+    venda: int | None = None
+
+    @property
+    def alvo(self) -> int | None:
+        """M-705, Ligado: o que todo anúncio deste código recebe (antes do estoque virtual): o
+        Estoque de venda com piso 0 no total; inativo ou excluído no Estoque: 0. None = não sabe
+        (fica o último)."""
+        if not self.ativo:
+            return 0
+        return None if self.venda is None else max(0, self.venda)
 
     @property
     def publicar(self) -> int:
@@ -94,23 +154,26 @@ class Numero:
         return None if self.fisico is None else self.fisico - self.publicar
 
     def texto(self) -> str:
-        """Como fica guardado no Redis: disponível|físico|reservado|ativo (1 ou 0)."""
+        """Como fica guardado no Redis: disponível|físico|reservado|ativo (1 ou 0), e |venda com o
+        Estoque de venda (M-705)."""
         campos = (self.disponivel, self.fisico, self.reservado, int(self.ativo))
-        return "|".join("" if v is None else str(v) for v in campos)
+        texto = "|".join("" if v is None else str(v) for v in campos)
+        return texto if self.venda is None else f"{texto}|{self.venda}"
 
     @staticmethod
     def de_texto(bruto: Any) -> Numero | None:
         """None para o que não dá para ler. Sem o quarto campo (número guardado pela versão
-        anterior, durante um deploy) o produto conta como ativo."""
+        anterior, durante um deploy) o produto conta como ativo; sem o quinto, sem venda."""
         try:
             d, f, r, *resto = str(bruto).split("|")
-            if len(resto) > 1 or (resto and resto[0] not in ("0", "1")):
+            if len(resto) > 2 or (resto and resto[0] not in ("0", "1")):
                 return None
             return Numero(
                 int(d),
                 int(f) if f else None,
                 int(r) if r else None,
                 not resto or resto[0] == "1",
+                int(resto[1]) if len(resto) == 2 and resto[1] != "" else None,
             )
         except (TypeError, ValueError):
             return None
@@ -195,6 +258,7 @@ def saldos_da_leitura(corpo: dict) -> Saldos:
             _inteiro(item.get("fisico")),
             _inteiro(item.get("reservado")),
             item.get("ativo") is not False,
+            _inteiro(item.get("venda")),
         )
         por_sku[sku.lower()] = numero
         if item.get("bling_id"):
@@ -202,18 +266,21 @@ def saldos_da_leitura(corpo: dict) -> Saldos:
     return Saldos(por_sku, por_bling)
 
 
-async def _guardar(saldos: Saldos) -> None:
-    """Troca os números guardados de uma vez (vazio = apaga: a chave não vale)."""
+async def _guardar(saldos: Saldos, *, prazo: int | None = VALIDADE_S) -> None:
+    """Troca os números guardados de uma vez (vazio = apaga: a chave não vale). `prazo` None
+    (Ligado, M-705): sem validade — com o ERP fora fica o último número, nunca o do Bling."""
     from app.redis_client import redis
 
     async with redis.pipeline(transaction=True) as pipe:
         pipe.delete(POR_SKU, POR_BLING)
         if saldos.por_sku:
             pipe.hset(POR_SKU, mapping={k: v.texto() for k, v in saldos.por_sku.items()})
-            pipe.expire(POR_SKU, VALIDADE_S)
+            if prazo is not None:
+                pipe.expire(POR_SKU, prazo)
         if saldos.por_bling:
             pipe.hset(POR_BLING, mapping={k: v.texto() for k, v in saldos.por_bling.items()})
-            pipe.expire(POR_BLING, VALIDADE_S)
+            if prazo is not None:
+                pipe.expire(POR_BLING, prazo)
         await pipe.execute()
 
 
@@ -268,7 +335,9 @@ def _urgencia(mudanca: tuple) -> tuple[int, int]:
     return (0 if novo == 0 else 1 if novo < anterior else 2, novo)
 
 
-async def _mandar_as_lojas(session: AsyncSession, linha: Any, anterior: int, novo: int) -> bool:
+async def _mandar_as_lojas(
+    session: AsyncSession, linha: Any, anterior: int | None, novo: int, gatilho: str = "saldo_erp"
+) -> bool:
     """O mesmo envio do aviso do Bling: um job SYNC_PRODUCT na fila de sync. Produto sem anúncio
     vivo fora do Bling não tem o que mandar."""
     from app.worker_pool import get_arq_sync_pool
@@ -291,7 +360,7 @@ async def _mandar_as_lojas(session: AsyncSession, linha: Any, anterior: int, nov
         created_by=linha.user_id,
         total=len(link_ids),
         payload={
-            "trigger": "saldo_erp",
+            "trigger": gatilho,
             "product_id": str(linha.id),
             "link_ids": link_ids,
             "stock": novo,
@@ -309,17 +378,395 @@ async def _mandar_as_lojas(session: AsyncSession, linha: Any, anterior: int, nov
     return True
 
 
-async def rodada(session: AsyncSession) -> dict[str, Any]:
-    """Uma passada do worker. Devolve o resumo (vai para o log quando algo mudou)."""
-    corpo = await ler_erp()
+# --------------------------------------------------------------------------- Estoque de venda
+
+
+class SemRegistroNoEstoqueError(Exception):
+    """M-705, Ligado: o código do anúncio não tem registro no Estoque (ou o ERP não sabe o saldo
+    do número dele): o anúncio não recebe nada e fica com o último número enviado."""
+
+
+def _texto(bruto: Any) -> str:
+    return (bruto.decode() if isinstance(bruto, bytes) else str(bruto or "")).strip().lower()
+
+
+async def estado() -> str:
+    """A posição do Estoque de venda que valeu na última leitura completa do ERP (Redis, sem
+    prazo). Nunca lida ou sem Redis: Desligado."""
+    from app.redis_client import redis
+
+    try:
+        lido = _texto(await redis.get(ESTADO))
+    except RedisError as exc:
+        logger.warning("saldo_lojas_erp_sem_redis", erro=type(exc).__name__)
+        return DESLIGADO
+    return lido if lido in POSICOES else DESLIGADO
+
+
+async def ligado() -> bool:
+    return await estado() == LIGADO
+
+
+async def venda_do_anuncio(product: Any) -> int | None:
+    """M-705: o número que TODO anúncio deste produto recebe com o Estoque de venda em Ligado
+    (antes do estoque virtual, que continua por cima: o menor dos dois). None = a chave não está em
+    Ligado: o número de sempre (soma por família etc.), letra por letra.
+
+    Ligado: o Estoque de venda do número (a soma de todos os armazéns, piso 0 no total), qualquer
+    que seja o armazém do código do anúncio; código inativo ou excluído no Estoque, ou excluído
+    aqui ('E'), 0. Código sem registro no Estoque: SemRegistroNoEstoqueError (não envia)."""
+    if await estado() != LIGADO:
+        return None
+    if getattr(product, "situacao", None) == "E":
+        return 0
+    n = await numero(getattr(product, "sku", None), getattr(product, "bling_product_id", None))
+    alvo = None if n is None else n.alvo
+    if alvo is None:
+        raise SemRegistroNoEstoqueError(getattr(product, "sku", None) or "")
+    return alvo
+
+
+@dataclass(frozen=True)
+class CodigoVenda:
+    """Um código na leitura do Estoque de venda: o Disponível dele, o número do produto, o armazém
+    (a tag do fim) e o Estoque de venda do número."""
+
+    sku: str
+    numero: str
+    armazem: str | None
+    kit: bool
+    ativo: bool
+    disponivel: int
+    venda: int
+
+
+@dataclass
+class Leitura:
+    """Uma leitura do Estoque (M-705). `estado` = a posição que vale (com um motor parado,
+    Desligado). `completa` False = a trava: ninguém decide nada com ela."""
+
+    estado: str
+    chave: str = DESLIGADO
+    completa: bool = False
+    motivo: str | None = None
+    produtos: int = 0
+    anterior: int | None = None
+    em: str | None = None
+    saldos: Saldos = field(default_factory=lambda: VAZIO)
+    codigos: dict[str, CodigoVenda] = field(default_factory=dict)
+    por_bling: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def ligado(self) -> bool:
+        return self.estado == LIGADO
+
+    @property
+    def observar(self) -> bool:
+        return self.estado == OBSERVAR
+
+    def codigo(self, sku: str | None, bling_id: Any = None) -> CodigoVenda | None:
+        """O código do ERP deste produto: pelo id do Bling, depois pelo código sem caixa."""
+        if bling_id and str(bling_id) in self.por_bling:
+            return self.codigos.get(self.por_bling[str(bling_id)])
+        return self.codigos.get((sku or "").strip().lower()) if sku else None
+
+    def disponivel(self, sku: str | None) -> int | None:
+        """O Disponível do código (Físico − Reservado; kit: a peça mais curta); None = sem
+        registro no Estoque ("não sei")."""
+        c = self.codigo(sku)
+        return None if c is None else c.disponivel
+
+    def do_numero(self, numero: str) -> list[CodigoVenda]:
+        n = (numero or "").strip().lower()
+        return sorted((c for c in self.codigos.values() if c.numero == n), key=lambda c: c.sku)
+
+    def no_armazem(self, numero: str, armazem: str) -> CodigoVenda | None:
+        """O código do número neste armazém (dg054 + .sp → dg054.sp), ou None."""
+        alvo = (armazem or "").strip().lower()
+        return next((c for c in self.do_numero(numero) if c.armazem == alvo), None)
+
+
+def _posicao(corpo: dict) -> tuple[str, str]:
+    """(a chave gravada, a posição que vale). ERP de antes da M-705: só `valendo`."""
+    chave = _texto(corpo.get("chave"))
+    chave = chave if chave in POSICOES else DESLIGADO
+    if "efetivo" in corpo:
+        efetivo = _texto(corpo.get("efetivo"))
+        return chave, efetivo if efetivo in POSICOES else DESLIGADO
+    return chave, LIGADO if corpo.get("valendo") is True else DESLIGADO
+
+
+def _codigos_da_leitura(corpo: dict) -> tuple[dict[str, CodigoVenda], dict[str, str]]:
+    codigos: dict[str, CodigoVenda] = {}
+    por_bling: dict[str, str] = {}
+    for sku, item in (corpo.get("saldos") or {}).items():
+        if not isinstance(sku, str) or not sku or not isinstance(item, dict):
+            continue
+        disponivel, venda = _inteiro(item.get("disponivel")), _inteiro(item.get("venda"))
+        if disponivel is None or venda is None or not isinstance(item.get("numero"), str):
+            continue
+        chave = sku.lower()
+        armazem = item.get("armazem")
+        codigos[chave] = CodigoVenda(
+            sku=chave,
+            numero=item["numero"].lower(),
+            armazem=armazem.lower() if isinstance(armazem, str) else None,
+            kit=item.get("kit") is True,
+            ativo=item.get("ativo") is not False,
+            disponivel=disponivel,
+            venda=venda,
+        )
+        if item.get("bling_id"):
+            por_bling[str(item["bling_id"])] = chave
+    return codigos, por_bling
+
+
+async def _contagem_anterior() -> int | None:
+    from app.redis_client import redis
+
+    try:
+        bruto = await redis.get(CONTAGEM)
+        return int(bruto) if bruto else None
+    except (RedisError, ValueError):
+        return None
+
+
+def montar_leitura(corpo: dict | None, anterior: int | None, guardado: str = DESLIGADO) -> Leitura:
+    """A leitura e a trava. PURA. Sem resposta: incompleta, na posição que valeu por último."""
     if corpo is None:
-        # Não apaga: os números guardados valem até vencer (o ERP reinicia em menos de 5 min).
-        return {"erp": "sem resposta"}
-    if not corpo.get("valendo"):
-        await _guardar(VAZIO)
-        return {"valendo": False, "chave": corpo.get("chave")}
-    saldos = saldos_da_leitura(corpo)
-    await _guardar(saldos)
+        return Leitura(estado=guardado, chave=guardado, motivo="sem resposta", anterior=anterior)
+    chave, efetivo = _posicao(corpo)
+    leitura = Leitura(estado=efetivo, chave=chave, anterior=anterior, em=corpo.get("em"))
+    if efetivo == DESLIGADO:
+        leitura.completa = True
+        return leitura
+    if corpo.get("erro"):
+        leitura.motivo = f"erro {corpo.get('erro')}"
+        return leitura
+    leitura.saldos = saldos_da_leitura(corpo)
+    leitura.codigos, leitura.por_bling = _codigos_da_leitura(corpo)
+    vieram = _inteiro(corpo.get("produtos"))
+    leitura.produtos = len(leitura.codigos) if vieram is None else min(vieram, len(leitura.codigos))
+    if leitura.produtos == 0:
+        leitura.motivo = "nenhum produto"
+    elif anterior and leitura.produtos < anterior * (1 - QUEDA_MAXIMA):
+        leitura.motivo = "menos produtos"
+    else:
+        leitura.completa = True
+    return leitura
+
+
+async def ler_saldos() -> Leitura:
+    """A leitura do Estoque de venda (M-705) para quem decide pelo Estoque (Prioridade, Flex,
+    trava da NF): uma por volta, fresca do ERP, com a trava de leitura incompleta. Não grava
+    nada (quem guarda a régua da trava é a rodada de cada minuto)."""
+    corpo = await ler_erp()
+    return montar_leitura(corpo, await _contagem_anterior(), await estado())
+
+
+async def _avisar(titulo: str, mensagem: str, chave: str) -> None:
+    """Sino dos administradores, no máximo um por hora por assunto."""
+    from app.services import alerts
+
+    hora = datetime.now(UTC).strftime("%Y-%m-%dT%H")
+    await alerts.avisar_administradores(
+        titulo, mensagem, severity=AlertSeverity.WARNING, dedupe_key=f"{chave}:{hora}"
+    )
+
+
+async def _avisar_incompleta(leitura: Leitura) -> None:
+    m = leitura.anterior if leitura.anterior is not None else leitura.produtos
+    texto = (
+        f"Estoque de venda: leitura incompleta, {leitura.produtos} de {m} produtos. "
+        "Nada foi enviado."
+    )
+    await _avisar(texto, texto, "estoque_venda_incompleta")
+
+
+async def _avisar_motores(corpo: dict) -> None:
+    parados = [
+        {"reserva": "reserva pelos pedidos", "fisico": "Físico pelos pedidos"}.get(k, k)
+        for k, v in (corpo.get("motores") or {}).items()
+        if v != "ligada"
+    ]
+    texto = (
+        "Estoque de venda: " + " e ".join(parados or ["um motor"])
+        + " parado. Tudo segue como em Desligado."
+    )
+    await _avisar(texto, texto, "estoque_venda_motores")
+
+
+async def _vinculos_vivos(session: AsyncSession) -> dict[Any, bool]:
+    """{id do produto: tem anúncio vivo fora do Bling} dos produtos com algum vínculo vivo, numa
+    consulta (o mesmo filtro de `_mandar_as_lojas`)."""
+    linhas = (
+        await session.execute(
+            select(ProductLink.product_id, ProductLink.platform).where(
+                ProductLink.last_sync_status != LinkSyncStatus.FATAL,
+                ProductLink.morto_desde.is_(None),
+            )
+        )
+    ).all()
+    vivos: dict[Any, bool] = {}
+    for pid, plataforma in linhas:
+        vivos[pid] = vivos.get(pid, False) or plataforma != IntegrationPlatform.BLING
+    return vivos
+
+
+async def _mudou_de_posicao(session: AsyncSession, antes: str, agora: str) -> None:
+    """Grava a posição nova. Saindo de Ligado: prepara o reenvio do número de hoje a todo produto
+    com anúncio (os que estavam com 0 primeiro). Entrando em Ligado: começa do zero (tudo o que
+    for diferente vai)."""
+    from app.redis_client import redis
+
+    if antes == agora:
+        await redis.set(ESTADO, agora)
+        return
+    if antes == LIGADO:
+        enviado = await redis.hgetall(ENVIADO)
+        vivos = await _vinculos_vivos(session)
+        ids = (
+            await session.execute(
+                select(Product.id).where(Product.situacao.is_distinct_from("E"))
+            )
+        ).scalars().all()
+        fila = {
+            str(pid): (0 if enviado.get(str(pid)) == "0" else 1) for pid in ids if vivos.get(pid)
+        }
+        async with redis.pipeline(transaction=True) as pipe:
+            pipe.delete(REENVIO, ENVIADO)
+            if fila:
+                pipe.zadd(REENVIO, fila)
+            pipe.set(ESTADO, agora)
+            await pipe.execute()
+        logger.info("estoque_venda_saiu_de_ligado", agora=agora, reenviar=len(fila))
+        return
+    if agora == LIGADO:
+        await redis.delete(REENVIO, ENVIADO)
+    await redis.set(ESTADO, agora)
+    logger.info("estoque_venda_posicao", antes=antes, agora=agora)
+
+
+async def _reenviar(session: AsyncSession) -> int:
+    """Saindo de Ligado: manda o número de hoje a até 200 produtos da fila (os que estavam com 0
+    primeiro). Tira da fila depois de enfileirar."""
+    from app.redis_client import redis
+
+    ids = await redis.zrange(REENVIO, 0, REENVIO_POR_RODADA - 1)
+    if not ids:
+        return 0
+    from uuid import UUID
+
+    linhas = (
+        await session.execute(
+            select(Product.id, Product.user_id, Product.stock).where(
+                Product.id.in_([UUID(i) for i in ids])
+            )
+        )
+    ).all()
+    enviados = 0
+    for linha in linhas:
+        atual = int(linha.stock or 0)
+        if await _mandar_as_lojas(session, linha, None, atual, "estoque_venda_desligado"):
+            enviados += 1
+    await session.commit()
+    await redis.zrem(REENVIO, *ids)
+    return enviados
+
+
+async def _observar(session: AsyncSession, saldos: Saldos) -> dict[str, int]:
+    """Observar: o que cada anúncio vivo receberia em Ligado (com o estoque virtual por cima),
+    guardado com a hora em que passou a ser esse número. Nada vai à loja e nada muda no espelho."""
+    from app.redis_client import redis
+    from app.services import estoque_virtual
+
+    agora = datetime.now(UTC).isoformat(timespec="seconds")
+    linhas = (
+        await session.execute(
+            select(
+                ProductLink.id,
+                ProductLink.estoque_virtual_ligado,
+                ProductLink.estoque_virtual,
+                Product.sku,
+                Product.bling_product_id,
+                Product.situacao,
+            )
+            .join(Product, Product.id == ProductLink.product_id)
+            .where(
+                ProductLink.platform != IntegrationPlatform.BLING,
+                ProductLink.last_sync_status != LinkSyncStatus.FATAL,
+                ProductLink.morto_desde.is_(None),
+            )
+        )
+    ).all()
+    guardado = await redis.hgetall(MANDARIA)
+    novos: dict[str, str] = {}
+    sem_registro = 0
+    for linha in linhas:
+        if linha.situacao == "E":
+            alvo: int | None = 0
+        else:
+            n = saldos.de(linha.sku, linha.bling_product_id)
+            alvo = None if n is None else n.alvo
+        if alvo is None:
+            sem_registro += 1
+            valor = "sem registro"
+        else:
+            valor = str(estoque_virtual.limitar(alvo, linha))
+        antes = guardado.get(str(linha.id), "")
+        if antes.split("|", 1)[0] != valor:
+            novos[str(linha.id)] = f"{valor}|{agora}"
+    async with redis.pipeline(transaction=True) as pipe:
+        if novos:
+            pipe.hset(MANDARIA, mapping=novos)
+        pipe.set(MANDARIA_LIDA, agora)
+        await pipe.execute()
+    return {"anuncios": len(linhas), "mudaram": len(novos), "sem_registro": sem_registro}
+
+
+async def _ja_na_loja(session: AsyncSession, alvos: dict[Any, int]) -> set[Any]:
+    """Dos produtos em `alvos` ({id: Estoque de venda}), os que têm anúncio vivo fora do Bling e
+    TODOS já com o número que receberiam (com o estoque virtual por cima, M-159)."""
+    from app.services import estoque_virtual
+
+    certos: dict[Any, bool] = {}
+    ids = list(alvos)
+    for i in range(0, len(ids), 5000):
+        linhas = (
+            await session.execute(
+                select(
+                    ProductLink.product_id,
+                    ProductLink.stock,
+                    ProductLink.estoque_virtual_ligado,
+                    ProductLink.estoque_virtual,
+                ).where(
+                    ProductLink.product_id.in_(ids[i : i + 5000]),
+                    ProductLink.platform != IntegrationPlatform.BLING,
+                    ProductLink.last_sync_status != LinkSyncStatus.FATAL,
+                    ProductLink.morto_desde.is_(None),
+                )
+            )
+        ).all()
+        for linha in linhas:
+            esperado = estoque_virtual.limitar(alvos[linha.product_id], linha)
+            certo = linha.stock is not None and int(linha.stock) == esperado
+            certos[linha.product_id] = certos.get(linha.product_id, True) and certo
+    return {pid for pid, certo in certos.items() if certo}
+
+
+def _urgencia_venda(mudanca: tuple) -> tuple[int, int]:
+    """Zerados primeiro, depois os que desceram, depois os que subiram (ou nunca foram)."""
+    _linha, anterior, novo = mudanca
+    if novo == 0:
+        return (0, novo)
+    return (1 if anterior is not None and novo < anterior else 2, novo)
+
+
+async def _ligado(session: AsyncSession, saldos: Saldos) -> dict[str, Any]:
+    """Ligado: acerta o espelho (o Disponível de cada código, como a chave de 07/12) e manda aos
+    anúncios de cada produto cujo Estoque de venda mudou desde o último envio."""
+    from app.redis_client import redis
+
     linhas = (
         await session.execute(
             select(
@@ -332,46 +779,112 @@ async def rodada(session: AsyncSession) -> dict[str, Any]:
             ).where(Product.situacao.is_distinct_from("E"))
         )
     ).all()
-    mudou, so_reserva = [], []
+    enviado = await redis.hgetall(ENVIADO)
+    vivos = await _vinculos_vivos(session)
+    espelho = 0
+    fila: list[tuple[Any, int | None, int]] = []
     for linha in linhas:
         n = saldos.de(linha.sku, linha.bling_product_id)
         if n is None:
-            continue
-        anterior, novo = int(linha.stock or 0), n.publicar
+            continue  # sem registro no Estoque: fica o último número
+        valores: dict[str, int] = {}
+        if n.publicar != int(linha.stock or 0):
+            valores["stock"] = n.publicar
         reserva = n.reserva_do_espelho
-        if novo != anterior:
-            mudou.append((linha, anterior, novo, reserva))
-        elif reserva is not None and reserva != int(linha.reserved_stock or 0):
-            so_reserva.append((linha, reserva))
-    mudou.sort(key=_urgencia)
-    enviados = adiados = sem_anuncio = ficou = 0
-    for linha, anterior, novo, reserva in mudou:
-        vai = propaga(anterior, novo)
-        if vai and enviados >= MAX_POR_RODADA:
-            ficou += 1  # o espelho fica como está: a rodada seguinte vê a mesma mudança
-            continue
-        valores: dict[str, int] = {"stock": novo}
-        if reserva is not None:
+        if reserva is not None and reserva != int(linha.reserved_stock or 0):
             valores["reserved_stock"] = reserva
-        await session.execute(update(Product).where(Product.id == linha.id).values(**valores))
-        if not vai:
-            adiados += 1
-        elif await _mandar_as_lojas(session, linha, anterior, novo):
+        if valores:
+            espelho += 1
+            await session.execute(update(Product).where(Product.id == linha.id).values(**valores))
+        alvo = n.alvo
+        if alvo is None:
+            continue
+        antes = enviado.get(str(linha.id))
+        anterior = int(antes) if antes not in (None, "") else None
+        if anterior != alvo:
+            fila.append((linha, anterior, alvo))
+    marcar: dict[str, str] = {}
+    # Sem marca (a primeira rodada em Ligado, ou o Redis perdeu a marca): a régua é o último número
+    # que cada anúncio recebeu (product_links.stock). Todos já com o número certo: só marca.
+    sem_marca = {linha.id: alvo for linha, anterior, alvo in fila if anterior is None}
+    ja_na_loja = await _ja_na_loja(session, sem_marca) if sem_marca else set()
+    if ja_na_loja:
+        for linha, _anterior, alvo in fila:
+            if linha.id in ja_na_loja:
+                marcar[str(linha.id)] = str(alvo)
+        fila = [m for m in fila if m[0].id not in ja_na_loja]
+    mudancas = len(fila)
+    fila.sort(key=_urgencia_venda)
+    enviados = sem_anuncio = ficou = 0
+    for linha, anterior, alvo in fila:
+        if not vivos.get(linha.id):
+            sem_anuncio += 1
+            marcar[str(linha.id)] = str(alvo)
+            continue
+        if enviados >= MAX_POR_RODADA:
+            ficou += 1  # fica para a rodada seguinte (a marca não muda)
+            continue
+        if await _mandar_as_lojas(session, linha, anterior, alvo, "estoque_venda"):
             enviados += 1
         else:
             sem_anuncio += 1
-    for linha, reserva in so_reserva:
-        await session.execute(
-            update(Product).where(Product.id == linha.id).values(reserved_stock=reserva)
-        )
+        marcar[str(linha.id)] = str(alvo)
     await session.commit()
+    if marcar:
+        await redis.hset(ENVIADO, mapping=marcar)
     return {
-        "valendo": True,
+        "estado": LIGADO,
         "codigos": len(saldos),
-        "mudaram": len(mudou),
+        "espelho": espelho,
+        "mudaram": mudancas,
+        "ja_na_loja": len(ja_na_loja),
         "enviados": enviados,
-        "adiados": adiados,
         "sem_anuncio": sem_anuncio,
         "para_a_proxima": ficou,
-        "so_reserva": len(so_reserva),
     }
+
+
+async def rodada(session: AsyncSession) -> dict[str, Any]:
+    """Uma passada do worker (a cada minuto). Devolve o resumo (vai para o log quando algo
+    mudou)."""
+    from app.redis_client import redis
+
+    antes = await estado()
+    corpo = await ler_erp()
+    leitura = montar_leitura(corpo, await _contagem_anterior(), antes)
+    if corpo is None:
+        # Não apaga: os números guardados valem até vencer (em Ligado, sem prazo).
+        if antes != DESLIGADO:
+            await _avisar_incompleta(leitura)
+        return {"erp": "sem resposta"}
+    if leitura.chave != DESLIGADO and leitura.estado == DESLIGADO:
+        await _avisar_motores(corpo)
+    if leitura.estado == DESLIGADO:
+        await _guardar(VAZIO)
+        await _mudou_de_posicao(session, antes, DESLIGADO)
+        resumo: dict[str, Any] = {"valendo": False, "chave": corpo.get("chave")}
+        reenviados = await _reenviar(session)
+        if reenviados:
+            resumo["reenviados"] = reenviados
+        return resumo
+    if not leitura.completa:
+        logger.warning(
+            "estoque_venda_leitura_incompleta",
+            motivo=leitura.motivo,
+            produtos=leitura.produtos,
+            anterior=leitura.anterior,
+        )
+        await _avisar_incompleta(leitura)
+        return {"estado": leitura.estado, "incompleta": leitura.motivo}
+    await redis.set(CONTAGEM, leitura.produtos)
+    if leitura.estado == OBSERVAR:
+        await _guardar(VAZIO)
+        await _mudou_de_posicao(session, antes, OBSERVAR)
+        resumo = {"estado": OBSERVAR, **await _observar(session, leitura.saldos)}
+        reenviados = await _reenviar(session)
+        if reenviados:
+            resumo["reenviados"] = reenviados
+        return resumo
+    await _guardar(leitura.saldos, prazo=None)
+    await _mudou_de_posicao(session, antes, LIGADO)
+    return await _ligado(session, leitura.saldos)

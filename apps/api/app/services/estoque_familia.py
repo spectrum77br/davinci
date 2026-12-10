@@ -145,7 +145,18 @@ async def saldo_publicavel(
     O dono (`user_id`) é ignorado de propósito (Eduardo, 22/09/2026: "pode
     juntar"): dg053.ci e dg053.sp são o mesmo celular no mesmo galpão, ainda que
     registrados em nomes diferentes.
+
+    M-705 (Estoque de venda): com a chave em Ligado, o número é o do Estoque — a soma
+    do Disponível de todos os armazéns do número (services/saldo_lojas_erp
+    .venda_do_anuncio), sem a soma por família nem os freios acima; código sem
+    registro no Estoque levanta SemRegistroNoEstoqueError (quem envia não envia).
+    Desligado ou Observar: daqui para baixo, letra por letra como sempre.
     """
+    from app.services import saldo_lojas_erp
+
+    venda = await saldo_lojas_erp.venda_do_anuncio(product)
+    if venda is not None:
+        return venda
     if product.situacao == "E":
         # SKU excluído não vende: o anúncio vai a zero mesmo que o espelho
         # guarde saldo (09/11/2026, "se tá excluído, zera o estoque"). Quem

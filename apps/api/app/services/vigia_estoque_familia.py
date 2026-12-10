@@ -45,7 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.db import session_scope
 from app.models import IntegrationPlatform, Product, ProductLink
-from app.services import estoque_virtual, threema_envios
+from app.services import estoque_virtual, saldo_lojas_erp, threema_envios
 from app.services.estoque_familia import chave_familia, familia_ligada
 from app.services.threema_catalogo import K
 
@@ -140,9 +140,13 @@ async def _medir(session: AsyncSession) -> dict:
         total += 1
         # M-159: o que o anúncio DEVE mostrar é o que o envio manda — com o estoque virtual do
         # vínculo ligado, o limitado (sem isto o vigia acusaria atraso em todo virtual).
-        esperado, _sem_virtual = await estoque_virtual.numero_para_o_anuncio(
-            session, produto, link, cache=cache
-        )
+        try:
+            esperado, _sem_virtual = await estoque_virtual.numero_para_o_anuncio(
+                session, produto, link, cache=cache
+            )
+        except saldo_lojas_erp.SemRegistroNoEstoqueError:
+            total -= 1  # M-705, Ligado: sem registro no Estoque, nada é enviado — nada a vigiar
+            continue
         publicado = int(link.stock) if link.stock is not None else None
         if publicado == esperado:
             certos += 1

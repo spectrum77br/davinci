@@ -539,7 +539,11 @@ async def sync_product_run(
         # o webhook do Bling só avisa do produto que mudou, e a varredura diária
         # pula quem tem estoque próprio alto. Sem isto, dg053.ci ficaria preso no
         # número antigo até ele mesmo vender alguma coisa.
-        if estoque_familia.familia_ligada(product.sku):
+        # M-705: com o Estoque de venda em Ligado o número não é a soma da família — quem
+        # leva a mudança a todos os anúncios do número é a rodada do minuto (saldo_lojas_erp).
+        from app.services import saldo_lojas_erp
+
+        if estoque_familia.familia_ligada(product.sku) and not await saldo_lojas_erp.ligado():
             nomes = [
                 n
                 for n in estoque_familia.irmaos(product.sku or "")

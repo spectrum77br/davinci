@@ -591,11 +591,12 @@ class SyncOrchestrator:
         )
         if alvo is not None and alvo.id != product.id:
             de = product.sku
-            link.product_id = alvo.id
-            # M-159: o virtual é da LINHA do vínculo — vale também para o produto novo.
+            # M-159: o virtual é da LINHA do vínculo — vale também para o produto novo. M-705: o
+            # produto novo sem registro no Estoque (Ligado) sobe ao _process_link (não envia).
             qty_novo, sem_virtual_novo = await estoque_virtual.numero_para_o_anuncio(
                 self.session, alvo, link, cache=self._familia_cache
             )
+            link.product_id = alvo.id
             novo = await client.update_stock(
                 link, qty_novo, bling_store_id=bling_store_id,
                 force=self.force or (qty_novo == 0 and alvo.situacao == "E"),
@@ -757,9 +758,16 @@ class SyncOrchestrator:
                         # anúncio recebe o menor entre isso e o número escolhido
                         # (ponto único: services/estoque_virtual.py); desligado,
                         # `qty` é exatamente o de sempre.
-                        qty, sem_virtual = await estoque_virtual.numero_para_o_anuncio(
-                            self.session, product, link, cache=self._familia_cache
-                        )
+                        try:
+                            qty, sem_virtual = await estoque_virtual.numero_para_o_anuncio(
+                                self.session, product, link, cache=self._familia_cache
+                            )
+                        except saldo_lojas_erp.SemRegistroNoEstoqueError:
+                            # M-705, Ligado: código sem registro no Estoque — não envia, o
+                            # anúncio fica com o último número ("zerar" manda 0 como sempre).
+                            if not self.zerar:
+                                raise
+                            qty, sem_virtual = 0, 0
                         if self.zerar:
                             qty = 0
                         requested_stock = qty
@@ -813,6 +821,14 @@ class SyncOrchestrator:
                                 client, product, link, qty, result, bling_store_id,
                                 sem_virtual=sem_virtual,
                             )
+                except saldo_lojas_erp.SemRegistroNoEstoqueError:
+                    result = SyncResult(
+                        status=SyncStatus.SKIPPED,
+                        qty_before=link.stock,
+                        qty_after=link.stock,
+                        error_code="sem_registro_estoque",
+                        error_detail="código sem registro no Estoque: fica o último número",
+                    )
                 except HTTPException as e:
                     code = "platform_not_implemented" if e.status_code == 501 else "http_error"
                     result = SyncResult(

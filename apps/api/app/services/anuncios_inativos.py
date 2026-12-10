@@ -55,7 +55,7 @@ from app.models import (
     SyncLog,
 )
 from app.models.enums import SyncLogAction
-from app.services import estoque_familia
+from app.services import estoque_familia, saldo_lojas_erp
 from app.services.bling_situacoes import (
     SITUACAO_AGUARDANDO_CANCELAMENTO_STR,
     SITUACAO_EM_ABERTO,
@@ -236,6 +236,15 @@ async def _pedidos_abertos(
     return abertos
 
 
+async def _publicavel(session: AsyncSession, produto: Product, cache: dict[str, int]) -> int:
+    """O número que o anúncio receberia. M-705 (Ligado): código sem registro no Estoque = saldo
+    desconhecido — conta como "tem estoque" (o anúncio fica; nada é apagado no escuro)."""
+    try:
+        return await estoque_familia.saldo_publicavel(session, produto, cache=cache)
+    except saldo_lojas_erp.SemRegistroNoEstoqueError:
+        return 1
+
+
 def _vivo_na_loja(a: Avaliado) -> bool:
     """Leitura mais nova que a da lista diz que o anúncio está vivo?"""
     lido = a.listing.imported_at
@@ -339,7 +348,7 @@ async def avaliar(
             # loja (último envio): a situação da lista pode ser velha, com o anúncio já vendendo.
             produto = produtos[link.product_id]
             if max(produto.stock or 0, link.stock or 0) > 0 or (
-                await estoque_familia.saldo_publicavel(session, produto, cache=cache) > 0
+                await _publicavel(session, produto, cache) > 0
             ):
                 return FICA_ESTOQUE
         for link in vivos:

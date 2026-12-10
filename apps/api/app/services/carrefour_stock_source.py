@@ -170,6 +170,13 @@ async def refresh_carrefour_stock_target(link_id: UUID) -> int | None:
         # M-159: o recálculo do cron passa pelo mesmo ponto único do envio normal — com o estoque
         # virtual do vínculo Carrefour ligado, o lote manda o menor dos dois (sem isto mandaria o
         # número cheio); desligado, é o saldo_publicavel de sempre.
-        result, _sem_virtual = await estoque_virtual.numero_para_o_anuncio(session, product, target)
+        try:
+            result, _sem_virtual = await estoque_virtual.numero_para_o_anuncio(
+                session, product, target
+            )
+        except saldo_lojas_erp.SemRegistroNoEstoqueError:
+            # M-705, Ligado: código sem registro no Estoque — nada a mandar (fica o último).
+            await session.commit()
+            return None
         await session.commit()
         return result
