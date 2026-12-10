@@ -1348,7 +1348,7 @@ def _page(db, chosen, offset, limit, outside=frozenset()):
 
 def com_estoque(item, catalogo):
     """Projeta em uma cópia do item: a linha compartilhada com os filtros continua imutável."""
-    p = catalogo.get(item["sku"])
+    p = catalogo.get(stock_consult.registro_do_item(item))
     return {
         **item,
         "nome": item["nome"] or (p["nome"] if p else ""),

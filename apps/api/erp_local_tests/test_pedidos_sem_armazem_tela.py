@@ -6,9 +6,10 @@ A tela Pedidos mostra o armazém escolhido na Tag de envio e a equipe dele enxer
 
 import json
 
+from test_store_sales_excel import sheet_of
 from test_store_sales_lista import VORTAN, base, cold, lista, mirror, numbers, sale  # noqa: F401
 
-from app.erp_local import reserva_pedidos
+from app.erp_local import reserva_pedidos, store_sales_excel
 
 LOJA = "261210SEMARMAZEM"
 
@@ -72,6 +73,37 @@ def test_a_reserva_que_muda_de_armazem_muda_a_linha(base):
     assert a_linha(base)["itens"][0]["tag"] == ".sp"
     assert LOJA in numbers(lista(base, {"cerca": {"tags": ["sp"]}}))
     assert LOJA not in numbers(lista(base, {"cerca": {"tags": ["pi"]}}))
+
+
+def test_saldo_por_pedido_na_grade_e_no_excel_preserva_o_codigo_vendido(base):
+    pedido(base, (("dg090", 1),))
+    sem_reserva = "261210SEGUNDO"
+    sale(base, "shopee", VORTAN, sem_reserva, "READY_TO_SHIP", [("dg090", 1)])
+    mirror(base, sem_reserva, "313693", "6", [("dg090", "1")])
+    with base.connection() as db:
+        db.execute("INSERT INTO products VALUES ('dg090','Cadastro original','simple','[]')")
+        db.execute("INSERT INTO balances VALUES ('dg090','geral','90','10')")
+        db.execute("INSERT INTO balances VALUES ('dg090.pi','geral','11','3')")
+    reservar(base, "dg090.pi", ".pi", "dg090")
+
+    def conferir(saldo_escolhido):
+        esperados = {LOJA: saldo_escolhido, sem_reserva: 80}
+        pedidos = {p["number"]: p["itens"] for p in lista(base)["items"]}
+        with base.connection() as db:
+            arquivo, _ = store_sales_excel.workbook(db, {"colunas": ["sku", "estoque"]})
+        linhas = {numero: (sku, saldo) for numero, sku, saldo in sheet_of(arquivo)[1:]}
+        for numero, saldo in esperados.items():
+            [item] = pedidos[numero]
+            assert item["sku"] == "dg090"
+            assert item["estoque"] == (None if saldo is None else str(saldo))
+            assert linhas[numero] == ("dg090", "—" if saldo is None else saldo)
+
+    conferir(8)
+    with base.connection() as db:
+        db.execute("UPDATE balances SET physical='3' WHERE sku='dg090.pi'")
+    conferir(0)
+    reservar(base, "dg090.sp", ".sp", "dg090")
+    conferir(None)  # o saldo de outro registro não substitui o do armazém escolhido.
 
 
 def test_o_item_que_chega_com_o_armazem_fica_como_sempre(base):

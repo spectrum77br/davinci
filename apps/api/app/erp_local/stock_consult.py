@@ -85,9 +85,14 @@ def por_codigo(produtos, codigos):
     return achados
 
 
+def registro_do_item(item):
+    """SKU de estoque escolhido pela reserva para este item, ou o próprio código da venda."""
+    return item.get("registro") or item["sku"]
+
+
 def dos_pedidos(db, pedidos):
     """Calcula uma vez por SKU do resultado. Os saldos nunca ficam no cache das vendas."""
-    skus = {i["sku"] for p in pedidos for i in p["itens"] if i["sku"]}
+    skus = {registro for p in pedidos for i in p["itens"] if (registro := registro_do_item(i))}
     if not skus:
         return {}
     catalogo = products(LocalERP, db, todas=True, skus=skus)
