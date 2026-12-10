@@ -3463,7 +3463,7 @@ test('M-211: row 1 is Nome (3 columns) | Composição | Produto modelo | Cor | F
   // Modelo do certificado "USM001" (M-595, 07/12/2026: sem o " *" e sem a marca).
   const k=await menusEditor(dg002kit(),{rules:regrasDg002(),composicoes:kitsM208,modelos:modelosM208});
   assert.deepEqual([k.caixa('composicao').textContent,k.caixa('produto_modelo').textContent],['Kit 1','—']);
-  assert.equal(k.caixa('composicao').title,'Kit 1: +a001.pi. Só as composições do centro de custo Celular (Cadastros › Estoque composição).');
+  assert.equal(k.caixa('composicao').title,'Kit 1: +a001. Só as composições do centro de custo Celular (Cadastros › Estoque composição).');
   assert.equal(k.caixa('produto_modelo').title,'Só os modelos do centro de custo Celular (Cadastros › Estoque modelo).');
   const km=k.cell('modelo').querySelector('input');
   assert.deepEqual([k.cell('modelo').querySelector('label').firstChild.textContent,km.value,km.disabled,km.hasAttribute('data-p2-obrigatorio')],['Modelo do certificado','USM001',true,false]);
@@ -3483,7 +3483,7 @@ test('M-211: the Composição menu lists only the centro\'s compositions A–Z w
   assert.deepEqual(m.notas('composicao'),['Só as composições do centro de custo Celular.']);
   // Kit 2 antes de Kit 10; a estrutura de cada opção com a tag do produto (.pi) em cada peça; a do Kit Mala
   // (outro centro) não entra; a reconhecida pelo código (Kit 1) vem marcada.
-  assert.deepEqual(m.linhas('composicao'),[['Kit 1','+a001.pi',true],['Kit 2','+a003.pi',false],['Kit 3','+a004.pi',false],['Kit 4','+a003.pi+a004.pi',false],['Kit 5','+a004.pi+a019.pi',false],['Kit 6','+a003.pi+a019.pi',false],['Kit 7','+a020.pi',false],['Kit 8','+a003.pi+a019.pi+a020.pi',false],['Kit 10','+a005.pi',false]]);
+  assert.deepEqual(m.linhas('composicao'),[['Kit 1','+a001',true],['Kit 2','+a003',false],['Kit 3','+a004',false],['Kit 4','+a003+a004',false],['Kit 5','+a004+a019',false],['Kit 6','+a003+a019',false],['Kit 7','+a020',false],['Kit 8','+a003+a019+a020',false],['Kit 10','+a005',false]]);
   // A estrutura em letra de máquina 12px cinza, à direita; o menu no padrão (opções 12px, 280px).
   withRealCss(e.document);
   const est=e.w.getComputedStyle(menu.querySelector('.p2-menu-estrutura'));
@@ -3498,8 +3498,8 @@ test('M-211: the Composição menu lists only the centro\'s compositions A–Z w
   assert.deepEqual([put.path,put.body,put.credentials],['/api/produto-regras/dg002.pi%2Ba001.pi',{composicao_id:'K4'},'same-origin']);
   assert.equal(e.caixa('composicao').textContent,'Kit 4');assert.equal(e.document.querySelector('[data-p2-menu-box]'),null);
   assert.equal(e.notice(),'Composição de dg002+a001: Kit 4.');
-  assert.equal(e.caixa('composicao').title,'Kit 4: +a003.pi+a004.pi. Só as composições do centro de custo Celular (Cadastros › Estoque composição).');
-  await e.abrir('composicao');assert.deepEqual(m.linhas('composicao').filter(l=>l[2]),[['Kit 4','+a003.pi+a004.pi',true]]);
+  assert.equal(e.caixa('composicao').title,'Kit 4: +a003+a004. Só as composições do centro de custo Celular (Cadastros › Estoque composição).');
+  await e.abrir('composicao');assert.deepEqual(m.linhas('composicao').filter(l=>l[2]),[['Kit 4','+a003+a004',true]]);
   // Desmarcar a escolhida tira a escolha (null) e volta à reconhecida pelo código.
   await m.clicar('composicao','Kit 4');
   assert.deepEqual(e.calls.filter(c=>c.method==='PUT').at(-1).body,{composicao_id:null});
@@ -3510,7 +3510,7 @@ test('M-211: the Composição menu lists only the centro\'s compositions A–Z w
   // Kit 8, e não Kit 7, para dg002.pi+a003.pi+a019.pi+a020.pi (a estrutura inteira, nunca "termina com").
   const k8=await menusEditor(dg002kit({sku:'dg002.pi+a003.pi+a019.pi+a020.pi'}),{rules:regrasDg002({sku:'dg002.pi+a003.pi+a019.pi+a020.pi',sku_base:'dg002+a003+a019+a020'}),composicoes:kitsM208});
   assert.equal(k8.caixa('composicao').textContent,'Kit 8');
-  assert.equal(k8.caixa('composicao').title,'Kit 8: +a003.pi+a019.pi+a020.pi. Só as composições do centro de custo Celular (Cadastros › Estoque composição).');
+  assert.equal(k8.caixa('composicao').title,'Kit 8: +a003+a019+a020. Só as composições do centro de custo Celular (Cadastros › Estoque composição).');
   // Código sem "+": nenhuma reconhecida.
   const simples=await menusEditor(dg115(),{rules:regrasDg115(),composicoes:kitsM208});
   assert.equal(simples.caixa('composicao').textContent,'—');

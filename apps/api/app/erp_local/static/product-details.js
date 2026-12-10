@@ -1144,6 +1144,10 @@ function p2EstruturaComTag(estrutura,tag){
  const pecas=String(estrutura||'').toLowerCase().split('+').map(s=>s.trim()).filter(Boolean).map(p=>{const t=p2TagOf(p,tags)||(fim&&p.length>fim.length&&p.endsWith(fim)?fim:'');return t?p.slice(0,-t.length):p;});
  return pecas.map(p=>`+${p}${fim}`).join('');
 }
+// 10/12/2026 (Marco: o armazém não faz parte do código do produto): o menu Composição e a dica da
+// caixa mostram as peças da composição sem armazém ("+a003+a004"), como o Código (SKU) da ficha. Antes
+// (M-211) cada peça levava a tag do registro aberto ("+a003.pi+a004.pi").
+const p2EstruturaSemArmazem=estrutura=>p2EstruturaComTag(estrutura,'');
 // As categorias com o centro de cada uma ([{nome,id,centro}]); null = ainda não lidas, /listas sem o
 // campo novo ou nenhuma categoria com centro (o menu de antes).
 let p2CatCentros=null,p2CatCentrosSku='';
@@ -1260,7 +1264,7 @@ function p2PorCentroBox(campo,product,d,busy,lock){
  else value=d[cfg.nome]?{text:String(d[cfg.nome])}:{text:'—',empty:true};
  let title='';
  if(d&&!centro)title=P2_DICA_CATEGORIA_SEM_CENTRO;
- else if(d){title=`${cfg.so(centro.nome)} (${cfg.aba}).`;if(campo==='composicao'&&d.composicao)title=`${d.composicao}${d.composicao_estrutura?`: ${d.composicao_estrutura}`:''}. ${title}`;}
+ else if(d){title=`${cfg.so(centro.nome)} (${cfg.aba}).`;if(campo==='composicao'&&d.composicao)title=`${d.composicao}${d.composicao_estrutura?`: ${p2EstruturaSemArmazem(d.composicao_estrutura)}`:''}. ${title}`;}
  return {...value,title,lock,travada:!!d&&!centro,busy,arrow:false};
 }
 // Sem cor: "—" em cinza. Enquanto grava, a caixa já mostra a escolhida; falhou, volta (p2ChooseCor).
@@ -1388,7 +1392,7 @@ async function p2Options(campo,sku){
   const data=await p2Get(`${cfg.rota}?centro_custo_id=${encodeURIComponent(centro.id)}`),marcada=String(d[cfg.id]||'');
   const lista=(Array.isArray(data?.[cfg.lista])?data[cfg.lista]:[]).filter(c=>c&&c.id!=null&&String(c.centro_custo_id??'')===centro.id).sort((a,b)=>p2OrdemNatural(a.nome,b.nome));
   const topo=d[cfg.centroId]&&String(d[cfg.centroId])!==centro.id?cfg.atual(d[cfg.nome],d[cfg.centro]):'';
-  const opcoes=lista.map(c=>({value:String(c.id),label:String(c.nome),checked:String(c.id)===marcada,extra:campo==='composicao'?p2EstruturaComTag(c.estrutura,d.composicao_tag):''}));
+  const opcoes=lista.map(c=>({value:String(c.id),label:String(c.nome),checked:String(c.id)===marcada,extra:campo==='composicao'?p2EstruturaSemArmazem(c.estrutura):''}));
   // Centro sem cadastro: só a frase (sem a nota do alto).
   return opcoes.length?{opcoes,topo,nota:`${cfg.so(centro.nome)}.`}:{opcoes,topo,vazio:cfg.nenhum(centro.nome)};
  }
