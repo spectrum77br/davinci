@@ -851,16 +851,16 @@ ORDERS = ("estoque_flex", "-estoque_flex", "flex", "-flex")
 
 def _armazens(venda, flex):
     """{(número, armazém): [Codigo]}: each code of the ERP in its armazém. The tag at the end of
-    the code (estoque_venda.armazem_de); a code with no tag, the Tag de envio of its register
+    the code (estoque_venda.armazem_do_registro); a code with no tag, the Tag de envio of its register
     (M-463, read with the Flex: b061.20 → .cd); a kit with no tag in its code, the one of its
     parts, when they all have the same (b002.12.18 → .cd)."""
-    from app.erp_local.estoque_venda import armazem_de
+    from app.erp_local.estoque_venda import armazem_do_registro
 
     tags, registered = venda["tags"], flex["tags_produto"]
 
     def of_piece(sku):
         code = str(sku or "").strip().lower()
-        found = armazem_de(code, tags)
+        found = armazem_do_registro(code, tags)
         if found or "+" in code:
             return found
         found = registered.get(code)

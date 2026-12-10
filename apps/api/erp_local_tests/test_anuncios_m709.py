@@ -178,11 +178,12 @@ def test_cd_e_dv_entram_na_soma(aba):
 
 def test_codigo_inativo_ou_excluido(aba):
     r = linhas(aba)
-    # O código do anúncio inativo: 0; o armazém do Flex é o do produto (dg055.sp, ativo).
-    assert campos(r[INATIVO]) == (0, ".sp", 5, "Ativado", None)
+    # Regra nova (10/12): o código do anúncio com tag inativo (dg055.ci) não zera o Estoque
+    # produto — é a soma do número (dg055.sp 5); o armazém do Flex é o do produto (dg055.sp).
+    assert campos(r[INATIVO]) == (5, ".sp", 5, "Ativado", None)
     # Excluído no armazém do Flex: não conta (0) e não soma (dg057.ci 9 sozinho).
     assert campos(r[EXCLUIDO_NA_SP]) == (9, ".sp", 0, "Desativado", None)
-    # O código do anúncio excluído: 0.
+    # O número todo excluído (dg058.ci, o único registro): 0.
     assert r[EXCLUIDO]["estoque_produto"] == 0 and not r[EXCLUIDO]["sem_registro_estoque"]
 
 

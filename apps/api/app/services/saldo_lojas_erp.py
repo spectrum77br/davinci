@@ -41,12 +41,15 @@ os estoques"). A chave do ERP vira "Estoque de venda", com três posições (erp
     a hora (`MANDARIA`, no Redis, sem prazo; não é a stock_publish_preview). Nada vai à loja.
   * Ligado: o número de cada código fica guardado sem prazo (o espelho products.stock passa ao
     Disponível do próprio código, como a chave "valendo" de 07/12) e todo anúncio do produto
-    recebe o Estoque de venda do número (`Numero.venda`: a soma do Disponível de todos os
-    armazéns, erp_local/estoque_venda; 0 com o código inativo ou excluído no Estoque), pelo ponto
-    único (estoque_familia.saldo_publicavel → `venda_do_anuncio`). Toda diferença vai à loja (não
-    só a que subiu, zerou ou ficou com 5 ou menos): a rodada compara, por produto, o número com o
-    último que mandou (`ENVIADO`) e enfileira o envio de quem mudou, 200 por rodada, zerados
-    primeiro. Código de anúncio sem registro no Estoque: não envia (fica o último).
+    recebe o Estoque de venda do número (a soma do Disponível de todos os registros,
+    erp_local/estoque_venda), pelo ponto único (estoque_familia.saldo_publicavel →
+    `venda_do_anuncio`). Regra nova (10/12, produto sem tag): o anúncio acha o NÚMERO tirando a tag
+    do código (dg054 e dg054.ci → dg054; `Saldos.alvo`, `POR_NUMERO`), não pelo código exato; o
+    código com tag inativo ou excluído no Estoque não zera o anúncio (soma dos outros registros).
+    Toda diferença vai à loja (não só a que subiu, zerou ou ficou com 5 ou menos): a rodada
+    compara, por produto, o número com o último que mandou (`ENVIADO`) e enfileira o envio de quem
+    mudou, 200 por rodada, zerados primeiro. Nenhum registro do número no Estoque: não envia (fica
+    o último).
   * Observar e Ligado só valem com a reserva e o Físico pelos pedidos ligados: o ERP diz a posição
     que vale (`efetivo`); com um motor parado tudo age como Desligado e avisa no sino.
   * Leitura incompleta (`Leitura.completa`): ERP sem resposta, leitura com erro, sem códigos, ou com
@@ -73,6 +76,8 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.erp_local.numero import numero as _numero_sem_tag
+from app.erp_local.numero import tags_da_lista
 from app.models import (
     AlertSeverity,
     BackgroundJob,
@@ -89,6 +94,10 @@ logger = structlog.get_logger()
 ROTA = "/api/erp-local/estoque/saldo-lojas"
 POR_SKU = "saldo_lojas:erp:sku"
 POR_BLING = "saldo_lojas:erp:bling"
+# Regra nova (10/12): {número: Estoque de venda} e a lista de Tag de envio da leitura — o anúncio
+# acha o NÚMERO tirando a tag do código (dg054 e dg054.ci → dg054), não pelo código exato.
+POR_NUMERO = "saldo_lojas:erp:numero"
+TAGS = "saldo_lojas:erp:tags"
 # O worker regrava a cada minuto. Sem regravar (ERP ou worker parados), em 5 min os números
 # somem e o DaVinci volta sozinho ao número do Bling.
 VALIDADE_S = 300
@@ -130,18 +139,17 @@ class Numero:
     fisico: int | None = None
     reservado: int | None = None
     ativo: bool = True
-    # M-705: o Estoque de venda do número deste código (a soma dos armazéns, sem piso; 0 com o
-    # código inativo ou excluído). None: leitura de antes da M-705.
+    # M-705: o Estoque de venda do número deste código (a soma dos registros, sem piso; também
+    # com este código inativo ou excluído). None: leitura de antes da M-705.
     venda: int | None = None
 
     @property
     def alvo(self) -> int | None:
         """M-705, Ligado: o que todo anúncio deste código recebe (antes do estoque virtual): o
-        Estoque de venda com piso 0 no total; inativo ou excluído no Estoque: 0. None = não sabe
-        (fica o último)."""
-        if not self.ativo:
-            return 0
-        return None if self.venda is None else max(0, self.venda)
+        Estoque de venda do número com piso 0 no total. Regra nova (10/12): o código com tag
+        inativo ou excluído no Estoque NÃO zera o anúncio — vale a soma dos outros registros do
+        número. None = não sabe (fica o último)."""
+        return alvo_da_soma(self.venda)
 
     @property
     def publicar(self) -> int:
@@ -179,12 +187,33 @@ class Numero:
             return None
 
 
-class Saldos:
-    """Os números de uma leitura, casados como a prévia: id do Bling primeiro, depois o código."""
+def alvo_da_soma(venda: int | None) -> int | None:
+    """A soma do número com o piso 0 do total (None = não sabe)."""
+    return None if venda is None else max(0, venda)
 
-    def __init__(self, por_sku: dict[str, Numero], por_bling: dict[str, Numero]) -> None:
+
+def numero_do_codigo(sku: str | None, tags: tuple[str, ...]) -> str:
+    """O número do produto (erp_local/numero, M-359): o código sem a Tag de envio de cada peça, em
+    minúsculas (dg054.ci → dg054; dg054 e b030.18 ficam como estão). Sem lista: o código."""
+    return _numero_sem_tag(sku, tags)
+
+
+class Saldos:
+    """Os números de uma leitura, casados como a prévia: id do Bling primeiro, depois o código.
+    Regra nova (10/12): `por_numero` ({número: Estoque de venda}) e `tags` (a lista de Tag de
+    envio da leitura) — o anúncio sem código igual no Estoque acha o número tirando a tag."""
+
+    def __init__(
+        self,
+        por_sku: dict[str, Numero],
+        por_bling: dict[str, Numero],
+        por_numero: dict[str, int] | None = None,
+        tags: tuple[str, ...] = (),
+    ) -> None:
         self.por_sku = por_sku
         self.por_bling = por_bling
+        self.por_numero = por_numero or {}
+        self.tags = tuple(tags)
 
     def __bool__(self) -> bool:
         return bool(self.por_sku)
@@ -198,6 +227,18 @@ class Saldos:
             if achado is not None:
                 return achado
         return self.por_sku.get((sku or "").strip().lower()) if sku else None
+
+    def alvo(self, sku: str | None, bling_id: Any = None) -> int | None:
+        """M-705, Ligado: o que todo anúncio deste produto recebe (antes do estoque virtual). O
+        código igual no Estoque (pelo id do Bling, depois pelo código) dá o número dele; senão o
+        NÚMERO do código, tirando a tag (dg054 → a soma de dg054.ci, dg054.sp…). None = nenhum
+        registro do número no Estoque."""
+        n = self.de(sku, bling_id)
+        if n is not None and n.venda is not None:
+            return n.alvo
+        if not sku:
+            return None
+        return alvo_da_soma(self.por_numero.get(numero_do_codigo(sku, self.tags)))
 
 
 VAZIO = Saldos({}, {})
@@ -263,7 +304,20 @@ def saldos_da_leitura(corpo: dict) -> Saldos:
         por_sku[sku.lower()] = numero
         if item.get("bling_id"):
             por_bling[str(item["bling_id"])] = numero
-    return Saldos(por_sku, por_bling)
+    return Saldos(por_sku, por_bling, *_numeros_da_leitura(corpo))
+
+
+def _numeros_da_leitura(corpo: dict) -> tuple[dict[str, int], tuple[str, ...]]:
+    """({número: Estoque de venda}, a lista de Tag de envio) da leitura. ERP de antes: vazios."""
+    por_numero: dict[str, int] = {}
+    brutos = corpo.get("numeros")
+    for n, venda in (brutos.items() if isinstance(brutos, dict) else ()):
+        valor = _inteiro(venda)
+        if isinstance(n, str) and n and valor is not None:
+            por_numero[n.strip().lower()] = valor
+    lista = corpo.get("tags")
+    nomes = [t for t in lista if isinstance(t, str)] if isinstance(lista, list) else []
+    return por_numero, tags_da_lista(",".join(nomes))
 
 
 async def _guardar(saldos: Saldos, *, prazo: int | None = VALIDADE_S) -> None:
@@ -272,7 +326,7 @@ async def _guardar(saldos: Saldos, *, prazo: int | None = VALIDADE_S) -> None:
     from app.redis_client import redis
 
     async with redis.pipeline(transaction=True) as pipe:
-        pipe.delete(POR_SKU, POR_BLING)
+        pipe.delete(POR_SKU, POR_BLING, POR_NUMERO, TAGS)
         if saldos.por_sku:
             pipe.hset(POR_SKU, mapping={k: v.texto() for k, v in saldos.por_sku.items()})
             if prazo is not None:
@@ -281,6 +335,12 @@ async def _guardar(saldos: Saldos, *, prazo: int | None = VALIDADE_S) -> None:
             pipe.hset(POR_BLING, mapping={k: v.texto() for k, v in saldos.por_bling.items()})
             if prazo is not None:
                 pipe.expire(POR_BLING, prazo)
+        if saldos.por_numero:
+            pipe.hset(POR_NUMERO, mapping={k: str(v) for k, v in saldos.por_numero.items()})
+            pipe.set(TAGS, ",".join(saldos.tags))
+            if prazo is not None:
+                pipe.expire(POR_NUMERO, prazo)
+                pipe.expire(TAGS, prazo)
         await pipe.execute()
 
 
@@ -298,6 +358,29 @@ async def numero(sku: str | None, bling_id: Any = None) -> Numero | None:
         return Numero.de_texto(await redis.hget(POR_SKU, chave)) if chave else None
     except RedisError as exc:
         logger.warning("saldo_lojas_erp_sem_redis", erro=type(exc).__name__)
+        return None
+
+
+async def alvo_do_produto(sku: str | None, bling_id: Any = None) -> int | None:
+    """M-705, Ligado: o Estoque de venda guardado para os anúncios deste produto (`Saldos.alvo`,
+    lido do Redis): o código igual no Estoque e, sem ele, o NÚMERO tirando a tag. None = nenhum
+    registro do número."""
+    from app.redis_client import redis
+
+    n = await numero(sku, bling_id)
+    if n is not None and n.venda is not None:
+        return n.alvo
+    if not sku:
+        return None
+    try:
+        tags = tags_da_lista(_texto(await redis.get(TAGS)))
+        bruto = await redis.hget(POR_NUMERO, numero_do_codigo(sku, tags))
+    except RedisError as exc:
+        logger.warning("saldo_lojas_erp_sem_redis", erro=type(exc).__name__)
+        return None
+    try:
+        return alvo_da_soma(int(bruto)) if bruto not in (None, b"", "") else None
+    except (TypeError, ValueError):
         return None
 
 
@@ -414,15 +497,18 @@ async def venda_do_anuncio(product: Any) -> int | None:
     (antes do estoque virtual, que continua por cima: o menor dos dois). None = a chave não está em
     Ligado: o número de sempre (soma por família etc.), letra por letra.
 
-    Ligado: o Estoque de venda do número (a soma de todos os armazéns, piso 0 no total), qualquer
-    que seja o armazém do código do anúncio; código inativo ou excluído no Estoque, ou excluído
-    aqui ('E'), 0. Código sem registro no Estoque: SemRegistroNoEstoqueError (não envia)."""
+    Ligado: o Estoque de venda do número (a soma de todos os registros, piso 0 no total), qualquer
+    que seja o armazém do código do anúncio. Regra nova (10/12): o número sai do código tirando a
+    tag (dg054 e dg054.ci → dg054), e o código com tag inativo ou excluído no Estoque não zera o
+    anúncio. Excluído aqui ('E'): 0, como sempre. Nenhum registro do número no Estoque:
+    SemRegistroNoEstoqueError (não envia)."""
     if await estado() != LIGADO:
         return None
     if getattr(product, "situacao", None) == "E":
         return 0
-    n = await numero(getattr(product, "sku", None), getattr(product, "bling_product_id", None))
-    alvo = None if n is None else n.alvo
+    alvo = await alvo_do_produto(
+        getattr(product, "sku", None), getattr(product, "bling_product_id", None)
+    )
     if alvo is None:
         raise SemRegistroNoEstoqueError(getattr(product, "sku", None) or "")
     return alvo
@@ -431,7 +517,8 @@ async def venda_do_anuncio(product: Any) -> int | None:
 @dataclass(frozen=True)
 class CodigoVenda:
     """Um código na leitura do Estoque de venda: o Disponível dele, o número do produto, o armazém
-    (a tag do fim) e o Estoque de venda do número."""
+    (erp_local/estoque_venda.armazem_do_registro: hoje a tag do fim, enquanto existir) e o Estoque
+    de venda do número."""
 
     sku: str
     numero: str
@@ -457,6 +544,18 @@ class Leitura:
     saldos: Saldos = field(default_factory=lambda: VAZIO)
     codigos: dict[str, CodigoVenda] = field(default_factory=dict)
     por_bling: dict[str, str] = field(default_factory=dict)
+    # Regra nova (10/12): {número: Estoque de venda (a soma, sem piso)} e a lista de Tag de envio.
+    numeros: dict[str, int] = field(default_factory=dict)
+    tags: tuple[str, ...] = ()
+    _indice: dict[str, list[CodigoVenda]] | None = field(default=None, repr=False, compare=False)
+
+    def _do_numero(self) -> dict[str, list[CodigoVenda]]:
+        if self._indice is None:
+            indice: dict[str, list[CodigoVenda]] = {}
+            for c in sorted(self.codigos.values(), key=lambda c: c.sku):
+                indice.setdefault(c.numero, []).append(c)
+            self._indice = indice
+        return self._indice
 
     @property
     def ligado(self) -> bool:
@@ -472,15 +571,36 @@ class Leitura:
             return self.codigos.get(self.por_bling[str(bling_id)])
         return self.codigos.get((sku or "").strip().lower()) if sku else None
 
-    def disponivel(self, sku: str | None) -> int | None:
-        """O Disponível do código (Físico − Reservado; kit: a peça mais curta); None = sem
-        registro no Estoque ("não sei")."""
+    def numero_de(self, sku: str | None) -> str:
+        """O número do código: o do código igual no Estoque; senão o código tirando a tag
+        (dg054.ci e dg054 → dg054)."""
         c = self.codigo(sku)
-        return None if c is None else c.disponivel
+        return c.numero if c is not None else numero_do_codigo(sku, self.tags)
+
+    def venda_do_numero(self, numero: str | None) -> int | None:
+        """O Estoque de venda do número (a soma do Disponível de todos os registros dele, sem
+        piso); None = nenhum registro do número no Estoque ("não sei")."""
+        n = (numero or "").strip().lower()
+        if n in self.numeros:
+            return self.numeros[n]
+        # ERP de antes da soma por número: a de qualquer código do número.
+        return next((c.venda for c in self._do_numero().get(n, ())), None)
+
+    def disponivel(self, sku: str | None) -> int | None:
+        """Regra nova (10/12): o Disponível do NÚMERO do código — a soma de todos os registros
+        (dg054, dg054.ci, dg054.sp…), sem piso; o código sem tag acha o número sozinho. None =
+        nenhum registro do número no Estoque ("não sei")."""
+        if not sku:
+            return None
+        return self.venda_do_numero(self.numero_de(sku))
+
+    def kit_do_numero(self, numero: str) -> bool:
+        """Algum registro do número é kit."""
+        return any(c.kit for c in self.do_numero(numero))
 
     def do_numero(self, numero: str) -> list[CodigoVenda]:
-        n = (numero or "").strip().lower()
-        return sorted((c for c in self.codigos.values() if c.numero == n), key=lambda c: c.sku)
+        """Os códigos do número no Estoque (com e sem tag), em ordem."""
+        return list(self._do_numero().get((numero or "").strip().lower(), ()))
 
     def no_armazem(self, numero: str, armazem: str) -> CodigoVenda | None:
         """O código do número neste armazém (dg054 + .sp → dg054.sp), ou None."""
@@ -547,6 +667,7 @@ def montar_leitura(corpo: dict | None, anterior: int | None, guardado: str = DES
         return leitura
     leitura.saldos = saldos_da_leitura(corpo)
     leitura.codigos, leitura.por_bling = _codigos_da_leitura(corpo)
+    leitura.numeros, leitura.tags = leitura.saldos.por_numero, leitura.saldos.tags
     vieram = _inteiro(corpo.get("produtos"))
     leitura.produtos = len(leitura.codigos) if vieram is None else min(vieram, len(leitura.codigos))
     if leitura.produtos == 0:
@@ -708,8 +829,7 @@ async def _observar(session: AsyncSession, saldos: Saldos) -> dict[str, int]:
         if linha.situacao == "E":
             alvo: int | None = 0
         else:
-            n = saldos.de(linha.sku, linha.bling_product_id)
-            alvo = None if n is None else n.alvo
+            alvo = saldos.alvo(linha.sku, linha.bling_product_id)
         if alvo is None:
             sem_registro += 1
             valor = "sem registro"
@@ -787,20 +907,22 @@ async def _ligado(session: AsyncSession, saldos: Saldos) -> dict[str, Any]:
     fila: list[tuple[Any, int | None, int]] = []
     for linha in linhas:
         n = saldos.de(linha.sku, linha.bling_product_id)
-        if n is None:
-            continue  # sem registro no Estoque: fica o último número
-        valores: dict[str, int] = {}
-        if n.publicar != int(linha.stock or 0):
-            valores["stock"] = n.publicar
-        reserva = n.reserva_do_espelho
-        if reserva is not None and reserva != int(linha.reserved_stock or 0):
-            valores["reserved_stock"] = reserva
-        if valores:
-            espelho += 1
-            await session.execute(update(Product).where(Product.id == linha.id).values(**valores))
-        alvo = n.alvo
+        if n is not None:
+            # O espelho é o Disponível do próprio código (só com o código igual no Estoque).
+            valores: dict[str, int] = {}
+            if n.publicar != int(linha.stock or 0):
+                valores["stock"] = n.publicar
+            reserva = n.reserva_do_espelho
+            if reserva is not None and reserva != int(linha.reserved_stock or 0):
+                valores["reserved_stock"] = reserva
+            if valores:
+                espelho += 1
+                await session.execute(
+                    update(Product).where(Product.id == linha.id).values(**valores)
+                )
+        alvo = saldos.alvo(linha.sku, linha.bling_product_id)
         if alvo is None:
-            continue
+            continue  # nenhum registro do número no Estoque: fica o último número
         antes = enviado.get(str(linha.id))
         anterior = int(antes) if antes not in (None, "") else None
         if anterior != alvo:

@@ -26,6 +26,8 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.erp_local.estoque_venda import armazem_do_registro
+from app.erp_local.numero import tags_da_lista
 from app.models import MargemAudit, NfCommand, NfFaturamento, User
 from app.models.pedido_situacao import TIPO_PRODUTO_TROCADO, PedidoAlteracao
 from app.routers import nf as nf_router
@@ -51,6 +53,7 @@ _FIXTURES = (
     admin, limpa_kits, _redis_falso, relogio, _sem_espera_do_tipo_de_envio, _ambiente, harry,
 )
 
+TAGS = tags_da_lista(".cd,.ci,.dv,.pi,.ra,.sp")
 LIGADO, OBSERVAR, DESLIGADO = (
     saldo_lojas_erp.LIGADO,
     saldo_lojas_erp.OBSERVAR,
@@ -70,17 +73,23 @@ def _leitura(
     motivo: str | None = None,
     kits: tuple[str, ...] = (),
 ) -> saldo_lojas_erp.Leitura:
+    """Como o ERP manda (M-705): cada código com o número dele (sem a tag) e a soma do número
+    (`venda` e `numeros`, sem piso)."""
+    numeros: dict[str, int] = {}
+    for sku, d in saldos.items():
+        n = saldo_lojas_erp.numero_do_codigo(sku, TAGS)
+        numeros[n] = numeros.get(n, 0) + d
     codigos = {}
     for sku, d in saldos.items():
         k = sku.lower()
-        numero, _p, armazem = k.partition(".")
+        n = saldo_lojas_erp.numero_do_codigo(k, TAGS)
         codigos[k] = saldo_lojas_erp.CodigoVenda(
-            sku=k, numero=numero, armazem=armazem or None, kit=k in kits, ativo=True,
-            disponivel=d, venda=max(d, 0),
+            sku=k, numero=n, armazem=armazem_do_registro(k, TAGS), kit=k in kits, ativo=True,
+            disponivel=d, venda=numeros[n],
         )
     return saldo_lojas_erp.Leitura(
         estado=estado, chave=estado, completa=completa, motivo=motivo,
-        produtos=len(codigos), codigos=codigos,
+        produtos=len(codigos), codigos=codigos, numeros=numeros, tags=TAGS,
     )
 
 

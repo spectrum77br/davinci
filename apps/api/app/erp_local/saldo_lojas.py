@@ -37,11 +37,13 @@ posições: Desligado (`desligada`, a de fábrica; vazio ou valor errado também
 Observar e Ligado só valem com a reserva e o Físico pelos pedidos ligados; se um dos dois parar,
 a leitura diz `efetivo` "desligada" (tudo o que lê a chave age como Desligado) e o DaVinci avisa
 no sino. Em Observar e em Ligado a leitura traz, de cada código, também o número do produto
-(`numero`), o armazém (`armazem`, a tag do fim) e o Estoque de venda (`venda`: a soma do Disponível
-de todos os armazéns do número, sem piso; 0 com o código inativo ou excluído aqui), pela conta de
-erp_local/estoque_venda.py, e quantos códigos vieram (`produtos`), para o DaVinci perceber uma
-leitura incompleta. Sem a lista de Tag de envio guardada (tags_envio), não dá para somar: a
-leitura vem sem saldos e com `erro` "tags".
+(`numero`, o código sem a tag), o armazém (`armazem`, estoque_venda.armazem_do_registro) e o
+Estoque de venda (`venda`: a soma do Disponível de todos os registros do número, sem piso; também
+com o código inativo ou excluído aqui), pela conta de erp_local/estoque_venda.py; a soma de cada
+número (`numeros`), para o DaVinci achar o número de um produto sem tag (dg054) que não é código
+aqui; a lista de Tag de envio (`tags`) e quantos códigos vieram (`produtos`), para o DaVinci
+perceber uma leitura incompleta. Regra nova (10/12): sem a lista de Tag de envio guardada
+(tags_envio) a leitura vale do mesmo jeito, com cada código como o seu número.
 """
 
 import argparse
@@ -122,9 +124,10 @@ def saldos(db, tags=None) -> dict:
     Disponível já sai 0). Dois códigos que só diferem pela caixa ficam os dois de fora: o DaVinci
     não saberia qual é qual.
 
-    Com `tags` (M-705, a lista de Tag de envio): mais "numero", "armazem" e "venda" (o Estoque de
-    venda do anúncio deste código, estoque_venda.calcular). Código cujo número tem saldo que o ERP
-    não sabe fica de fora, como o código de saldo desconhecido."""
+    Com `tags` (M-705, a lista de Tag de envio; vazia vale): mais "numero", "armazem" e "venda"
+    (o Estoque de venda do número deste código, a soma, também com este código inativo ou excluído:
+    estoque_venda.calcular). Código cujo número tem saldo que o ERP não sabe fica de fora, como o
+    código de saldo desconhecido."""
     from app.erp_local import deposits, estoque_venda, product_details, stock_publish_preview
 
     lidos = stock_publish_preview.erp_available(db)
@@ -200,12 +203,21 @@ def leitura(erp) -> dict:
         }
         if posicao == "desligada":
             return corpo
+        # Regra nova (10/12): produto sem tag funciona sozinho — a lista de Tag de envio vazia
+        # ou sumida não é erro: nenhum fim é tag e cada código é o seu número.
         tags = tags_envio.lidas(db)
-        if not tags:
-            # Sem a lista de Tag de envio não há número do produto: nada a somar.
-            return {**corpo, "erro": "tags"}
         numeros = saldos(db, tags)
-        return {**corpo, "saldos": numeros, "produtos": len(numeros), "tags": list(tags)}
+        por_numero = {}
+        for item in numeros.values():
+            if "numero" in item:
+                por_numero[item["numero"]] = item["venda"]
+        return {
+            **corpo,
+            "saldos": numeros,
+            "produtos": len(numeros),
+            "tags": list(tags),
+            "numeros": por_numero,
+        }
 
 
 def _mudar(erp, estado, quem) -> dict:

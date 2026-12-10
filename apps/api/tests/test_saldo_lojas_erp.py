@@ -49,11 +49,15 @@ async def _chaves_do_teste(monkeypatch):
     marca = uuid.uuid4().hex[:8]
     monkeypatch.setattr(svc, "POR_SKU", f"teste:{marca}:saldo_lojas:sku")
     monkeypatch.setattr(svc, "POR_BLING", f"teste:{marca}:saldo_lojas:bling")
+    monkeypatch.setattr(svc, "POR_NUMERO", f"teste:{marca}:saldo_lojas:numero")
+    monkeypatch.setattr(svc, "TAGS", f"teste:{marca}:saldo_lojas:tags")
     novas = ("ESTADO", "CONTAGEM", "ENVIADO", "REENVIO", "MANDARIA", "MANDARIA_LIDA")
     for nome in novas:
         monkeypatch.setattr(svc, nome, f"teste:{marca}:{getattr(svc, nome)}")
     yield
-    await redis.delete(svc.POR_SKU, svc.POR_BLING, *(getattr(svc, n) for n in novas))
+    await redis.delete(
+        svc.POR_SKU, svc.POR_BLING, svc.POR_NUMERO, svc.TAGS, *(getattr(svc, n) for n in novas)
+    )
 
 
 @pytest.fixture
@@ -249,7 +253,8 @@ def test_numero_vai_e_volta_do_redis_e_nunca_publica_negativo():
     # M-705: o quinto campo é o Estoque de venda do número (sem ele, None).
     assert svc.Numero.de_texto("3|5|2|1|-1") == svc.Numero(3, 5, 2, venda=-1)
     assert svc.Numero(3, 5, 2, venda=-1).alvo == 0 and svc.Numero(3, 5, 2).alvo is None
-    assert svc.Numero(0, 5, 0, ativo=False, venda=9).alvo == 0
+    # Regra nova (10/12): o código com tag inativo/excluído não zera o anúncio: vale a soma.
+    assert svc.Numero(0, 5, 0, ativo=False, venda=9).alvo == 9
     negativo = svc.Numero(-2, 3, 5)
     assert (negativo.publicar, negativo.reserva_do_espelho) == (0, 3)
     assert svc.Numero(4).reserva_do_espelho is None  # kit: não mexe na reserva do espelho
@@ -398,7 +403,8 @@ async def test_ligado_todo_anuncio_do_numero_recebe_a_soma_dos_armazens(db, user
 
 
 @pytest.mark.asyncio
-async def test_ligado_codigo_inativo_no_estoque_recebe_zero(db, user, erp, fila):
+async def test_ligado_codigo_com_tag_excluido_no_estoque_nao_zera_o_anuncio(db, user, erp, fila):
+    """Regra nova (10/12): o anúncio de dg055.ci (inativo no Estoque) recebe a soma do número."""
     ml = await _conta(db, user, IntegrationPlatform.ML)
     _codigo(erp, "dg055.ci", 4, ativo=False)
     _codigo(erp, "dg055.sp", 5)
@@ -406,7 +412,64 @@ async def test_ligado_codigo_inativo_no_estoque_recebe_zero(db, user, erp, fila)
     ci = await _produto(db, user, "dg055.ci", stock=4, loja=ml)
     sp = await _produto(db, user, "dg055.sp", stock=5, loja=ml)
     await svc.rodada(db)
-    assert (await svc.venda_do_anuncio(ci), await svc.venda_do_anuncio(sp)) == (0, 5)
+    assert (await svc.venda_do_anuncio(ci), await svc.venda_do_anuncio(sp)) == (5, 5)
+    assert [j.payload["stock"] for j in await _jobs(db, ci)] == [5]
+    assert await _jobs(db, sp) == []  # já estava com 5
+
+
+@pytest.mark.asyncio
+async def test_ligado_numero_todo_excluido_recebe_zero(db, user, erp, fila):
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    _codigo(erp, "dg058.ci", 4, ativo=False)
+    _ligar(erp)
+    ci = await _produto(db, user, "dg058.ci", stock=4, loja=ml)
+    await svc.rodada(db)
+    assert await svc.venda_do_anuncio(ci) == 0
+
+
+@pytest.mark.asyncio
+async def test_ligado_produto_sem_tag_acha_o_numero_tirando_a_tag(db, user, erp, fila):
+    """Regra nova (10/12): o produto dg054 (sem tag, sem código igual no Estoque) recebe a soma de
+    dg054.ci e dg054.sp; o espelho dele não muda (não há o Disponível do próprio código)."""
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    _codigo(erp, "dg054.ci", 0, 1)
+    _codigo(erp, "dg054.sp", 5)
+    _ligar(erp)
+    sem_tag = await _produto(db, user, "DG054", stock=9, loja=ml)
+    await svc.rodada(db)
+    assert await svc.venda_do_anuncio(sem_tag) == 4
+    from app.services import estoque_familia
+
+    assert await estoque_familia.saldo_publicavel(db, sem_tag) == 4
+    assert [j.payload["stock"] for j in await _jobs(db, sem_tag)] == [4]
+    assert (await _reler(db, sem_tag)).stock == 9
+
+
+@pytest.mark.asyncio
+async def test_ligado_produto_sem_tag_puro_e_mala(db, user, erp, fila):
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    _codigo(erp, "dg060", 3)
+    _codigo(erp, "b030.18", 4)  # ".18" é tamanho, não Tag de envio
+    _ligar(erp)
+    puro = await _produto(db, user, "dg060", stock=0, loja=ml)
+    mala = await _produto(db, user, "b030.18", stock=0, loja=ml)
+    await svc.rodada(db)
+    assert (await svc.venda_do_anuncio(puro), await svc.venda_do_anuncio(mala)) == (3, 4)
+    assert ((await _reler(db, puro)).stock, (await _reler(db, mala)).stock) == (3, 4)
+
+
+@pytest.mark.asyncio
+async def test_ligado_sem_a_lista_de_tags_o_produto_sem_tag_funciona(db, user, erp, fila, sino):
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    _codigo(erp, "dg060", 3)
+    _ligar(erp)
+    with erp.connection() as banco:
+        banco.execute("DELETE FROM envio_tags")
+    puro = await _produto(db, user, "dg060", stock=0, loja=ml)
+    resumo = await svc.rodada(db)
+    assert "incompleta" not in resumo and resumo["estado"] == svc.LIGADO
+    assert await svc.venda_do_anuncio(puro) == 3
+    sino.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -496,6 +559,13 @@ async def test_observar_guarda_o_que_mandaria_e_nao_envia(db, user, erp, fila):
     assert mandaria[str(links[sp.id])].split("|")[0] == "4"
     assert mandaria[str(links[fora.id])].split("|")[0] == "sem registro"
     hora = mandaria[str(links[sp.id])].split("|")[1]
+    # Regra nova (10/12): o produto sem tag (dg054) mandaria a soma do número.
+    sem_tag = await _produto(db, user, "dg054", stock=0, loja=ml)
+    await svc.rodada(db)
+    link_sem_tag = (
+        await db.execute(select(ProductLink.id).where(ProductLink.product_id == sem_tag.id))
+    ).scalar_one()
+    assert (await redis.hgetall(svc.MANDARIA))[str(link_sem_tag)].split("|")[0] == "4"
 
     # Mesma leitura: a hora fica a de quando passou a ser esse número.
     await svc.rodada(db)
@@ -646,7 +716,10 @@ async def test_ler_saldos_traz_o_disponivel_por_codigo_e_nao_grava(db, user, erp
     antes = await redis.get(svc.CONTAGEM)
     leitura = await svc.ler_saldos()
     assert leitura.completa and leitura.ligado
-    assert leitura.disponivel("dg054.ci") == -1 and leitura.disponivel("DG054.SP") == 5
+    # Regra nova (10/12): o Disponível do NÚMERO (−1 + 5), com tag, sem tag ou em maiúsculas.
+    assert leitura.disponivel("dg054.ci") == 4 and leitura.disponivel("DG054.SP") == 4
+    assert leitura.disponivel("dg054") == 4 and leitura.numero_de("DG054.CI") == "dg054"
+    assert leitura.codigo("dg054.ci").disponivel == -1  # o do próprio código continua lá
     assert leitura.disponivel("nao.existe") is None
     assert leitura.no_armazem("dg054", ".sp").sku == "dg054.sp"
     assert [c.sku for c in leitura.do_numero("dg054")] == ["dg054.ci", "dg054.sp"]

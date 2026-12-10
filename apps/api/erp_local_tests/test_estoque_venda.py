@@ -78,12 +78,49 @@ def test_cd_e_dv_somam_junto_com_os_outros(erp):
     assert {feito[s].venda for s in ("a001.cd", "a001.dv", "a001.ci")} == {6}
 
 
-def test_armazem_inativo_nao_soma_e_o_anuncio_dele_recebe_zero(erp):
+def test_codigo_com_tag_excluido_nao_soma_e_nao_zera_o_anuncio(erp):
+    # Regra nova (10/12): o anúncio de dg055.ci (excluído no Estoque) recebe a soma do número.
     produto(erp, "dg055.ci", 4, ativo=False)
     produto(erp, "dg055.sp", 5)
     feito = conta(erp)
     assert (feito["dg055.sp"].venda, feito["dg055.sp"].total) == (5, 5)
-    assert (feito["dg055.ci"].venda, feito["dg055.ci"].ativo) == (0, False)
+    assert (feito["dg055.ci"].venda, feito["dg055.ci"].ativo) == (5, False)
+    assert ev.por_numero(feito)["dg055"] == 5
+
+
+def test_numero_sem_nenhum_registro_ativo_vale_zero(erp):
+    produto(erp, "dg058.ci", 4, ativo=False)
+    produto(erp, "dg058", 3, ativo=False)
+    feito = conta(erp)
+    assert (feito["dg058.ci"].venda, feito["dg058"].venda) == (0, 0)
+
+
+def test_produto_sem_tag_dg054_puro_soma_com_os_que_ainda_tem_tag(erp):
+    produto(erp, "dg054", 2)
+    produto(erp, "dg054.ci", 0, 1)
+    produto(erp, "dg054.sp", 5)
+    feito = conta(erp)
+    assert {feito[s].numero for s in ("dg054", "dg054.ci", "dg054.sp")} == {"dg054"}
+    assert (feito["dg054"].venda, feito["dg054"].armazem) == (6, None)
+    assert ev.por_numero(feito)["dg054"] == 6
+
+
+def test_produto_sem_tag_sozinho_e_a_mala_b030_18(erp):
+    produto(erp, "dg060", 3)
+    produto(erp, "b030.18", 4)
+    feito = conta(erp)
+    assert (feito["dg060"].numero, feito["dg060"].venda) == ("dg060", 3)
+    # ".18" é tamanho da mala, não Tag de envio: o código inteiro é o número.
+    assert (feito["b030.18"].numero, feito["b030.18"].venda) == ("b030.18", 4)
+
+
+def test_lista_de_tags_vazia_cada_codigo_e_o_seu_numero(erp):
+    produto(erp, "dg054", 2)
+    produto(erp, "dg054.ci", 3)
+    with erp.connection() as db:
+        feito = ev.calcular(db, ())
+    assert (feito["dg054"].numero, feito["dg054"].venda) == ("dg054", 2)
+    assert (feito["dg054.ci"].numero, feito["dg054.ci"].venda) == ("dg054.ci", 3)
 
 
 def test_kit_menor_peca_de_cada_armazem_e_depois_soma(erp):
@@ -123,10 +160,26 @@ def test_codigo_sem_tag_e_o_proprio_numero(erp):
     assert conta(erp)["b061.20"].venda == 7
 
 
-def test_armazem_de_peca_com_tags_misturadas_e_nenhum():
+def test_armazem_do_registro_de_peca_com_tags_misturadas_e_nenhum():
     tags = tags_da_lista(",".join(TAGS))
-    assert ev.armazem_de("dg054.ci+a001.sp", tags) is None
-    assert ev.armazem_de("dg054.sp+a001.sp", tags) == ".sp"
+    assert ev.armazem_do_registro("dg054.ci+a001.sp", tags) is None
+    assert ev.armazem_do_registro("dg054.sp+a001.sp", tags) == ".sp"
+    assert ev.armazem_do_registro("dg054", tags) is None
+    assert ev.armazem_do_registro("dg054.ci", ()) is None  # lista vazia: nenhum
+
+
+def test_armazem_do_registro_sem_tag_pelo_cadastro_e_kit_pelas_partes():
+    tags = tags_da_lista(",".join(TAGS))
+    cadastro = {"b061.20": ".cd", "b002.12": ".cd", "b002.18": ".cd", "b030.18": ".us"}.get
+    assert ev.armazem_do_registro("b061.20", tags, tag_do_cadastro=cadastro) == ".cd"
+    # Tag do cadastro fora da lista: nenhum.
+    assert ev.armazem_do_registro("b030.18", tags, tag_do_cadastro=cadastro) is None
+    partes = ["b002.12", "b002.18"]
+    assert (
+        ev.armazem_do_registro("b002.12.18", tags, tag_do_cadastro=cadastro, partes=partes)
+        == ".cd"
+    )
+    assert ev.armazem_do_registro("dg054.ci", tags, tag_do_cadastro=cadastro) == ".ci"
 
 
 # --------------------------------------------------------------------------- a chave
@@ -177,11 +230,32 @@ def test_motor_parado_em_observar_vale_desligado(erp):
     assert (lido["chave"], lido["efetivo"], lido["saldos"]) == ("observar", "desligada", {})
 
 
-def test_sem_a_lista_de_tags_a_leitura_vem_sem_saldos_e_com_erro(erp):
+def test_sem_a_lista_de_tags_a_leitura_vale_e_o_produto_sem_tag_funciona(erp):
+    # Regra nova (10/12): lista vazia ou sumida não é erro.
     motores(erp)
+    produto(erp, "dg054", 2)
+    produto(erp, "b030.18", 4)
     sl.ligar(erp, "Marco")
     lido = sl.leitura(erp)
-    assert (lido["erro"], lido["saldos"], lido["produtos"]) == ("tags", {}, 0)
+    assert "erro" not in lido
+    assert (lido["produtos"], lido["tags"]) == (len(lido["saldos"]), [])
+    assert lido["saldos"]["dg054"]["venda"] == 2
+    assert (lido["numeros"]["dg054"], lido["numeros"]["b030.18"]) == (2, 4)
+
+
+def test_leitura_traz_a_soma_por_numero_e_as_tags(erp):
+    motores(erp)
+    guardar_tags(erp)
+    produto(erp, "dg054", 2)
+    produto(erp, "dg054.ci", 0, 1)
+    produto(erp, "dg055.ci", 4, ativo=False)
+    produto(erp, "dg055.sp", 5)
+    sl.ligar(erp, "Marco")
+    lido = sl.leitura(erp)
+    assert (lido["numeros"]["dg054"], lido["numeros"]["dg055"]) == (1, 5)
+    assert "dg054.ci" not in lido["numeros"] and "dg055.ci" not in lido["numeros"]
+    assert sorted(lido["tags"]) == sorted(TAGS)
+    assert lido["saldos"]["dg055.ci"]["venda"] == 5  # excluído com tag: não zera
 
 
 def test_codigo_de_numero_desconhecido_fica_fora_da_leitura(erp):

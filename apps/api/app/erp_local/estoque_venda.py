@@ -1,22 +1,24 @@
 """Estoque de venda (M-705, 10/12/2026): o número que todo anúncio do produto recebe.
 
 Pedido do dono (09/12): "O estoque de vendas deve ser a soma de todos os estoques." O número do
-produto (dg054) é a soma do Disponível (Físico − Reservado) de todos os armazéns dele:
+produto (dg054) é a soma do Disponível (Físico − Reservado) de todos os registros dele:
 
-  * armazém = a Tag de envio de Cadastros no fim do código (hoje .cd .ci .dv .pi .ra .sp), pela
-    lista guardada aqui (tags_envio.lidas, M-355) e pela regra do número do produto
-    (numero.numero, M-359): dg054.ci e dg054.sp são o número dg054; dg054.ci+a001.ci e
-    dg054.sp+a001.sp são o número dg054+a001. Não é a família de lotes (stock_families), que deixa
-    .cd e .dv de fora;
-  * Disponível de cada armazém = o do código no ERP (core.available_total sobre os depósitos que
-    contam no total, o mesmo da coluna Estoque, da prévia e do saldoVirtualTotal da API
-    compatível: stock_publish_preview.erp_available). Kit: o kit daquele armazém, que é o que a
-    peça mais curta dele monta ("em cada armazém, a menor peça dele; depois soma"). Kit que não
-    existe num armazém não soma nada ali (a peça solta não monta um kit que não está cadastrado);
-  * sem piso por armazém: .ci −1 + .sp 5 = 4. O piso 0 é de quem manda à loja, no total;
-  * armazém inativo ou excluído no ERP não soma; e o anúncio cujo código está inativo ou
-    excluído aqui recebe 0 (`venda` 0), qualquer que seja o total dos outros;
-  * algum armazém ativo com saldo que o ERP ainda não sabe: o número inteiro fica desconhecido
+  * regra nova (10/12, tarde): o produto NÃO tem armazém no código — dg054, não dg054.ci. O
+    número é o código sem a Tag de envio de cada peça (numero.numero, M-359): dg054, dg054.ci e
+    dg054.sp são o número dg054; dg054+a001 e dg054.ci+a001.ci, o número dg054+a001. Enquanto
+    houver códigos com tag, eles somam no número; produto sem tag (dg054, a mala b030.18) é o
+    próprio número e funciona sozinho, com ou sem a lista de Tag de envio (lista vazia: nenhum fim
+    é tag, cada código é o seu número). Não é a família de lotes (stock_families);
+  * o armazém de um registro sai de UMA função só (`armazem_do_registro`): hoje a tag do fim do
+    código, enquanto ela existir. É ela que troca quando o saldo por armazém morar no produto;
+  * Disponível de cada registro = o do código no ERP (core.available_total sobre os depósitos
+    que contam no total, o mesmo da coluna Estoque, da prévia e do saldoVirtualTotal da API
+    compatível: stock_publish_preview.erp_available). Kit: o que a peça mais curta dele monta;
+  * sem piso por registro: .ci −1 + .sp 5 = 4. O piso 0 é de quem manda à loja, no total;
+  * registro inativo ou excluído no ERP não soma; e NÃO zera o anúncio: o anúncio de um código
+    excluído (dg054.ci) recebe a soma do número (os outros registros ativos). Número sem nenhum
+    registro ativo: 0;
+  * algum registro ativo com saldo que o ERP ainda não sabe: o número inteiro fica desconhecido
     (None) — nada é decidido com meia soma.
 
 PURO sobre o banco do ERP (só lê). Quem usa: saldo_lojas.saldos (a leitura de cada minuto do
@@ -25,6 +27,7 @@ DaVinci) e a tela Estoque › Anúncios (listings, M-709).
 
 from dataclasses import dataclass
 from decimal import ROUND_FLOOR, Decimal
+from typing import Any
 
 from app.erp_local import product_details, stock_publish_preview
 from app.erp_local.numero import numero as numero_de
@@ -33,8 +36,8 @@ from app.erp_local.numero import numero as numero_de
 @dataclass(frozen=True)
 class Codigo:
     """Um código do ERP no Estoque de venda. `disponivel` é o do próprio código (None =
-    desconhecido); `venda` é o número do produto que o anúncio deste código recebe (None =
-    desconhecido; 0 com o código inativo ou excluído)."""
+    desconhecido); `venda` é o número do produto que o anúncio deste código recebe: a soma do
+    número, também com o código inativo ou excluído (None = desconhecido)."""
 
     sku: str
     numero: str
@@ -43,34 +46,65 @@ class Codigo:
     ativo: bool
     disponivel: Decimal | None
     venda: int | None
-    total: int | None  # a soma do número, sem olhar se este código está ativo
+    total: int | None  # a soma do número (igual a `venda`; fica pelo nome antigo)
 
 
 def inteiro(valor: Decimal) -> int:
     return int(Decimal(valor).to_integral_value(rounding=ROUND_FLOOR))
 
 
-def armazem_de(sku: str, tags) -> str | None:
-    """A tag do fim de cada peça, se todas as peças têm a mesma (dg054.ci+a001.ci → .ci); peça sem
-    tag ou tags misturadas: None. `tags` como numero.tags_da_lista (a mais longa primeiro)."""
-    achadas = set()
-    for peca in str(sku or "").split("+"):
-        s = peca.strip().lower()
-        tag = next((t for t in tags if t and len(s) > len(t) and s.endswith(t)), None)
-        if tag is None:
-            return None
-        achadas.add(tag)
+def armazem_do_registro(
+    sku: str, tags, *, tag_do_cadastro: Any = None, partes: Any = None
+) -> str | None:
+    """O armazém de um registro do ERP — O ÚNICO lugar que sabe disso (regra nova, 10/12: o
+    armazém só conta na baixa; quando o saldo por armazém morar no produto sem tag, é só esta
+    função que troca).
+
+    Hoje, enquanto houver códigos com tag: a tag do fim de cada peça, se todas as peças têm a
+    mesma (dg054.ci+a001.ci → .ci). Código sem tag: a Tag de envio do cadastro dele
+    (`tag_do_cadastro`, M-463: b061.20 → .cd), se estiver na lista; kit sem tag no código: a das
+    `partes` (cada uma pela mesma regra), quando todas têm a mesma (b002.12.18 → .cd). Tags
+    misturadas, nada achado ou lista vazia: None. `tags` como numero.tags_da_lista (a mais longa
+    primeiro). `tag_do_cadastro`: um texto, ou uma função código → texto (para as partes)."""
+
+    def do_cadastro(codigo: str) -> str | None:
+        achada = tag_do_cadastro(codigo) if callable(tag_do_cadastro) else tag_do_cadastro
+        achada = str(achada or "").strip().lower()
+        return achada if achada in tags else None
+
+    def pelo_fim(codigo: str) -> str | None:
+        achadas = set()
+        for peca in str(codigo or "").split("+"):
+            s = peca.strip().lower()
+            tag = next((t for t in tags if t and len(s) > len(t) and s.endswith(t)), None)
+            if tag is None:
+                return None
+            achadas.add(tag)
+        return achadas.pop() if len(achadas) == 1 else None
+
+    codigo = str(sku or "").strip().lower()
+    achada = pelo_fim(codigo)
+    if achada or (tag_do_cadastro is None and partes is None):
+        return achada
+    if "+" not in codigo and not partes:
+        return do_cadastro(codigo)
+    pecas = partes or codigo.split("+")
+    achadas = {
+        pelo_fim(p) or (None if "+" in str(p) else do_cadastro(str(p).strip().lower()))
+        for p in pecas
+    }
     return achadas.pop() if len(achadas) == 1 else None
 
 
 def calcular(db, tags, *, lidos=None, ativo=None) -> dict[str, Codigo]:
     """{código (como está no ERP): Codigo} de todo produto e kit do ERP (serviço fica de fora).
-    `tags`: a lista de Tag de envio (numero.tags_da_lista / tags_envio.lidas). `lidos` (o par de
-    stock_publish_preview.erp_available) e `ativo` ({código: ativo}): quem já leu passa, para não
-    ler duas vezes."""
+    `tags`: a lista de Tag de envio (numero.tags_da_lista / tags_envio.lidas; vazia vale: cada
+    código é o seu número). `lidos` (o par de stock_publish_preview.erp_available) e `ativo`
+    ({código: ativo}): quem já leu passa, para não ler duas vezes."""
     disponivel, tipos = lidos if lidos is not None else stock_publish_preview.erp_available(db)
     if ativo is None:
         ativo = {sku: product_details.details(db, sku)["status"] == "active" for sku in disponivel}
+    tags = tuple(tags or ())
     numeros: dict[str, str] = {sku: numero_de(sku, tags) for sku in disponivel}
     somas: dict[str, Decimal | None] = {}
     for sku, valor in disponivel.items():
@@ -89,11 +123,16 @@ def calcular(db, tags, *, lidos=None, ativo=None) -> dict[str, Codigo]:
         resultado[sku] = Codigo(
             sku=sku,
             numero=numeros[sku],
-            armazem=armazem_de(sku, tags),
+            armazem=armazem_do_registro(sku, tags),
             kit=tipos.get(sku) == "kit",
             ativo=ativo[sku],
             disponivel=None if valor is None else Decimal(valor),
-            venda=(total if ativo[sku] else 0),
+            venda=total,
             total=total,
         )
     return resultado
+
+
+def por_numero(codigos: dict[str, Codigo]) -> dict[str, int]:
+    """{número: Estoque de venda} (a soma, sem piso) de cada número de soma conhecida."""
+    return {c.numero: c.total for c in codigos.values() if c.total is not None}
