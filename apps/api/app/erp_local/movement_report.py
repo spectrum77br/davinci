@@ -69,7 +69,7 @@ def _delta(value):
 def _postings(db, start, end, sku=None):
     """(id, sku, physical change, moment) of each physical posting in [start, end)."""
     sql = (
-        "SELECT id,sku,physical_delta,created_at FROM movements WHERE reason<>? "
+        "SELECT id,sku,physical_delta,created_at FROM r_movements WHERE reason<>? "
         "AND created_at>=? AND created_at<?"
     )
     args = [OPENING, (start - MARGIN).isoformat(), (end + MARGIN).isoformat()]
@@ -89,9 +89,9 @@ def summary(db, de, ate):
     start, end = window(de, ate)
     products = {}
     for row in db.execute(
-        "SELECT p.sku, p.name, p.kind, d.data AS details, c.name AS category FROM products p "
-        "LEFT JOIN product_details d ON d.sku=p.sku "
-        "LEFT JOIN own_product_categories pc ON pc.sku=p.sku "
+        "SELECT p.sku, p.name, p.kind, d.data AS details, c.name AS category FROM r_products p "
+        "LEFT JOIN r_product_details d ON d.sku=p.sku "
+        "LEFT JOIN r_own_product_categories pc ON pc.sku=p.sku "
         "LEFT JOIN own_categories c ON c.id=pc.category_id WHERE instr(p.sku,'+')=0"
     ):
         try:
@@ -135,7 +135,7 @@ def shipped_orders(db, de, ate):
     if exits:
         try:
             links = db.execute(
-                "SELECT o.movement_id,o.number FROM movement_orders o JOIN movements m "
+                "SELECT o.movement_id,o.number FROM movement_orders o JOIN r_movements m "
                 "ON m.id=o.movement_id WHERE o.source=? AND m.created_at>=? AND m.created_at<? "
                 "ORDER BY m.id,o.rowid",
                 (SALE, (start - MARGIN).isoformat(), (end + MARGIN).isoformat()),
@@ -170,10 +170,12 @@ def code(db, sku):
     sku = str(sku or "").strip()
     if not sku:
         return None
-    row = db.execute("SELECT sku,kind FROM products WHERE sku=?", (sku,)).fetchone()
+    row = db.execute("SELECT sku,kind FROM r_products WHERE sku=?", (sku,)).fetchone()
     if row:
         return row["sku"], row["kind"]
-    rows = db.execute("SELECT sku,kind FROM products WHERE lower(sku)=lower(?)", (sku,)).fetchall()
+    rows = db.execute(
+        "SELECT sku,kind FROM r_products WHERE lower(sku)=lower(?)", (sku,)
+    ).fetchall()
     return (rows[0]["sku"], rows[0]["kind"]) if len(rows) == 1 else None
 
 
@@ -192,7 +194,7 @@ def postings(db, sku, de, ate):
     if rows:
         try:
             for link in db.execute(
-                "SELECT o.* FROM movement_orders o JOIN movements m ON m.id=o.movement_id "
+                "SELECT o.* FROM movement_orders o JOIN r_movements m ON m.id=o.movement_id "
                 "WHERE m.sku=? AND m.created_at>=? AND m.created_at<? ORDER BY o.rowid",
                 (erp_sku, (start - MARGIN).isoformat(), (end + MARGIN).isoformat()),
             ):

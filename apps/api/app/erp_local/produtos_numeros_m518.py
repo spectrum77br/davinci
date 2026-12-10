@@ -33,7 +33,7 @@ def _limpo(texto) -> str:
 
 def linhas(db):
     """(código, tipo, situação, categoria, nome) de todos os produtos, em ordem de código."""
-    for row in db.execute("SELECT sku, kind, name FROM products ORDER BY sku").fetchall():
+    for row in db.execute("SELECT sku, kind, name FROM r_products ORDER BY sku").fetchall():
         sku = row["sku"]
         caminho = categories.document_snapshot(db, sku)["path"]
         categoria = caminho[-1]["name"] if caminho else ""
@@ -49,8 +49,8 @@ def tipos(db):
     mesma conta de categories.usage). O número (o código sem a tag) é o DaVinci que tira, com as
     tags dele, para a regra ficar num lugar só."""
     rows = db.execute(
-        "SELECT p.sku, p.kind, json_extract(d.data,'$.status') AS status FROM products p "
-        "LEFT JOIN product_details d ON d.sku=p.sku WHERE instr(p.sku,'+')=0 ORDER BY p.sku"
+        "SELECT p.sku, p.kind, json_extract(d.data,'$.status') AS status FROM r_products p "
+        "LEFT JOIN r_product_details d ON d.sku=p.sku WHERE instr(p.sku,'+')=0 ORDER BY p.sku"
     )
     return [
         {"sku": r["sku"], "kit": r["kind"] == "kit", "excluido": r["status"] == "deleted"}

@@ -293,8 +293,8 @@ def gaps(db):
     product_details status "deleted") is not listed, nor counted."""
     try:
         rows = db.execute(
-            "SELECT p.sku,p.name FROM products p JOIN catalog_origin c ON c.sku=p.sku "
-            "LEFT JOIN product_details d ON d.sku=p.sku "
+            "SELECT p.sku,p.name FROM r_products p JOIN r_catalog_origin c ON c.sku=p.sku "
+            "LEFT JOIN r_product_details d ON d.sku=p.sku "
             "WHERE p.kind='simple' AND json_extract(c.data,'$.sellable')=1 "
             "AND COALESCE(json_extract(d.data,'$.status'),'active')<>'deleted' ORDER BY p.sku"
         ).fetchall()

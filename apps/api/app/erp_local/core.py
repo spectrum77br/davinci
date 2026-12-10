@@ -265,6 +265,9 @@ class LocalERP:
                 raise ERPError("schema_version", "Versão de banco local incompatível.")
             if not version:
                 db.execute("INSERT INTO erp_local_meta VALUES (1)")
+            from app.erp_local import armazem
+
+            armazem.preparar(db)
             db.execute("BEGIN IMMEDIATE")
             finance.ensure_schedules(db)
             db.commit()
@@ -351,7 +354,13 @@ class LocalERP:
     @staticmethod
     def origin(db, sku):
         row = db.execute("SELECT data FROM catalog_origin WHERE sku=?", (sku,)).fetchone()
-        return json.loads(row[0]) if row else None
+        if not row:
+            # O código com a tag que veio de fora (base sem o armazém no código): a do armazém.
+            from app.erp_local import armazem
+
+            numero, depot = armazem.numero(db, sku)
+            return armazem.origem(db, numero, depot) if depot else None
+        return json.loads(row[0])
 
     @staticmethod
     def depot(db, depot):
@@ -365,6 +374,13 @@ class LocalERP:
         row = db.execute(
             "SELECT physical,reserved FROM balances WHERE sku=? AND depot=?", (sku, depot)
         ).fetchone()
+        if not row and depot == "geral":
+            # O código com a tag que veio de fora (base sem o armazém no código): o do armazém.
+            from app.erp_local import armazem
+
+            numero, tag = armazem.numero(db, sku)
+            if tag:
+                return LocalERP.balance(db, numero, tag)
         return (Decimal(row[0]), Decimal(row[1])) if row else (Decimal(0), Decimal(0))
 
     def move(
@@ -1325,7 +1341,7 @@ class LocalERP:
                 for r in db.execute("SELECT * FROM documents ORDER BY rowid DESC")
             ]
             movements = [
-                dict(r) for r in db.execute("SELECT * FROM movements ORDER BY id DESC LIMIT 500")
+                dict(r) for r in db.execute("SELECT * FROM r_movements ORDER BY id DESC LIMIT 500")
             ]
             events = [
                 dict(r)

@@ -42,6 +42,12 @@ def hierarchy(db, identifier):
 
 def document_snapshot(db, sku):
     row = db.execute("SELECT * FROM own_product_categories WHERE sku=?", (sku,)).fetchone()
+    if not row:  # o código com a tag que veio de fora: a categoria é a do número (armazem.py)
+        from app.erp_local import armazem
+
+        numero = armazem.numero(db, sku)[0]
+        if numero != sku:
+            return document_snapshot(db, numero)
     path = hierarchy(db, row["category_id"]) if row and row["category_id"] else []
     return {
         "version": row["version"] if row else 0,
@@ -290,9 +296,9 @@ def usage(db, tags=(), kits=False, excluidos=False):
     what DaVinci's delete (one or many) checks: a category, a tag or a Composição a product in
     Excluídos still uses does not leave the list either. The keys above stay as they were."""
     rows = db.execute(
-        "SELECT p.sku, d.data AS details, c.name AS category FROM products p "
-        "LEFT JOIN product_details d ON d.sku=p.sku "
-        "LEFT JOIN own_product_categories pc ON pc.sku=p.sku "
+        "SELECT p.sku, d.data AS details, c.name AS category FROM r_products p "
+        "LEFT JOIN r_product_details d ON d.sku=p.sku "
+        "LEFT JOIN r_own_product_categories pc ON pc.sku=p.sku "
         "LEFT JOIN own_categories c ON c.id=pc.category_id"
     )
     wanted = [t for t in dict.fromkeys(tags) if t]

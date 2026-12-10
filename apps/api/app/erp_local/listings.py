@@ -200,7 +200,7 @@ def erp_stock(erp, db):
 
     counted = depots.snapshot(db)
     out = {}
-    for row in db.execute("SELECT sku,kind,components FROM products"):
+    for row in db.execute("SELECT sku,kind,components FROM r_products"):
         product = {
             "sku": row["sku"],
             "kind": row["kind"],
@@ -620,7 +620,7 @@ def _catalog(db):
         names = {
             r[0]: r[1]
             for r in db.execute(
-                "SELECT p.sku,c.name FROM own_product_categories p "
+                "SELECT p.sku,c.name FROM r_own_product_categories p "
                 "JOIN own_categories c ON c.id=p.category_id"
             )
         }
@@ -634,7 +634,7 @@ def _catalog(db):
             "status": product_details.details(db, r["sku"])["status"],
             "category": names.get(r["sku"]) or "",
         }
-        for r in db.execute("SELECT sku,name,kind FROM products ORDER BY sku")
+        for r in db.execute("SELECT sku,name,kind FROM r_products ORDER BY sku")
     ]
 
 
@@ -1028,7 +1028,7 @@ def produtos_para_vincular(erp, *, q=None, chave_id="", limit=50, exato=False):
             "busca_inicial": start,
             "motivo": reason,
         }
-    needle =(start if q is None else str(q)).strip().casefold()
+    needle = (start if q is None else str(q)).strip().casefold()
     name_needle = _az(needle)
     matched = [
         item

@@ -395,11 +395,17 @@ def aplicar(db, p, agora=None) -> dict:
                     f"UPDATE {nome} SET sku=?,depot=? WHERE sku=? AND depot=?",
                     (numero, tag, sku, GERAL),
                 ).rowcount
-    # 5. Os produtos: o principal vira o número; os outros saem.
+    # 5. Os produtos: o principal vira o número; os outros saem. O número fica na posição do
+    # registro mais novo dele (a lista de Produtos ordena pelo mais novo, e a linha do número
+    # aparecia na posição desse registro).
+    posicao = dict(db.execute("SELECT sku,rowid FROM products"))
+    mais_novo = {numero: max(posicao[sku] for sku in ordem) for numero, ordem in p["ordem"].items()}
     for numero, sku in principal.items():
         db.execute("UPDATE products SET sku=? WHERE sku=?", (numero, sku))
     for sku in outros:
         db.execute("DELETE FROM products WHERE sku=?", (sku,))
+    for numero, rowid in mais_novo.items():
+        db.execute("UPDATE products SET rowid=? WHERE sku=? AND rowid<>?", (rowid, numero, rowid))
     feito["produtos que saem"] = len(outros)
     for linha in armazens_do:
         db.execute(f"INSERT INTO {armazem.TABELA} VALUES (?,?,?,?)", linha)
@@ -466,6 +472,8 @@ def aplicar(db, p, agora=None) -> dict:
                     (json.dumps(novas, separators=(",", ":"), sort_keys=True), bling_id),
                 )
                 feito["baixa: pedidos"] += 1
+    # 8. As vistas de registro passam a compor o código de (número, armazém).
+    armazem.preparar(db)
     return dict(feito)
 
 

@@ -4,7 +4,7 @@ import json
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from uuid import uuid4
 
-from app.erp_local import purchase_documents
+from app.erp_local import armazem, purchase_documents
 from app.erp_local.core import ERPError, dumps, number, text
 from app.erp_local.finance import paid
 
@@ -465,14 +465,21 @@ def snapshot(erp, db):
             {**dict(r), "data": json.loads(r["data"])}
             for r in db.execute("SELECT * FROM purchase_receipts ORDER BY rowid DESC")
         ],
-        "values": [
-            {
-                **dict(r),
-                "physical": str(erp.balance(db, r["sku"], r["depot"])[0]),
-                "average": str(average(erp, db, r["sku"], r["depot"]))
-                if average(erp, db, r["sku"], r["depot"]) is not None
-                else None,
-            }
-            for r in db.execute("SELECT * FROM inventory_values ORDER BY sku,depot")
-        ],
+        # Para fora, o valor de um armazém é o do código com a tag, no "geral" (armazem.py).
+        "values": sorted(
+            (
+                {
+                    **dict(r),
+                    **dict(
+                        zip(("sku", "depot"), armazem.para_fora(r["sku"], r["depot"]), strict=True)
+                    ),
+                    "physical": str(erp.balance(db, r["sku"], r["depot"])[0]),
+                    "average": str(average(erp, db, r["sku"], r["depot"]))
+                    if average(erp, db, r["sku"], r["depot"]) is not None
+                    else None,
+                }
+                for r in db.execute("SELECT * FROM inventory_values ORDER BY sku,depot")
+            ),
+            key=lambda v: (v["sku"], v["depot"]),
+        ),
     }

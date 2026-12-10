@@ -166,6 +166,112 @@ def sem_face(product) -> dict:
     return out
 
 
+# ---- As vistas de registro (r_*): a mesma tabela, com um produto por armazém e a tag no código,
+# para quem lista os produtos como o Bling e as telas os conhecem. Antes da migração são a própria
+# tabela; depois, o código sai de (número, armazém) na hora de ler. Só para LER listas: quem grava
+# e quem lê um produto só usa a tabela, com armazem.numero().
+_CODIGO = "replace(a.sku,'+',a.depot||'+')||a.depot"
+_SEM = "NOT EXISTS (SELECT 1 FROM produto_armazens a WHERE a.sku={t}.sku)"
+
+
+def _pecas_sql(depot):
+    """As peças (JSON) com a tag: a do armazém da peça ("depot") ou a de quem a usa."""
+    tag = f"coalesce(json_extract(e.value,'$.depot'),{depot})"
+    return (
+        "(SELECT json_group_array(json(json_set(json_remove(e.value,'$.depot'),'$.sku',"
+        f"replace(json_extract(e.value,'$.sku'),'+',{tag}||'+')||{tag})) ORDER BY e.key) "
+        "FROM json_each(coalesce(p.components,'[]')) e)"
+    )
+
+
+VISTAS = {
+    "r_products": (
+        "products",
+        f"SELECT {_CODIGO} AS sku, p.name AS name, p.kind AS kind, "
+        f"{_pecas_sql('a.depot')} AS components "
+        "FROM produto_armazens a JOIN products p ON p.sku=a.sku "
+        "UNION ALL SELECT p.sku, p.name, p.kind, "
+        "CASE WHEN instr(coalesce(p.components,''),'\"depot\"')>0 "
+        f"THEN {_pecas_sql(chr(39) * 2)} ELSE p.components END "
+        f"FROM products p WHERE {_SEM.format(t='p')}",
+    ),
+    "r_product_details": (
+        "product_details",
+        f"SELECT {_CODIGO} AS sku, coalesce(d.version,0) AS version, "
+        "json_set(coalesce(d.data,'{}'),'$.status',a.status) AS data, d.updated_at AS updated_at "
+        "FROM produto_armazens a LEFT JOIN product_details d ON d.sku=a.sku "
+        "UNION ALL SELECT d.sku, d.version, d.data, d.updated_at "
+        f"FROM product_details d WHERE {_SEM.format(t='d')}",
+    ),
+    "r_own_product_categories": (
+        "own_product_categories",
+        f"SELECT {_CODIGO} AS sku, c.category_id AS category_id, c.version AS version, "
+        "c.updated_at AS updated_at "
+        "FROM produto_armazens a JOIN own_product_categories c ON c.sku=a.sku "
+        "UNION ALL SELECT c.sku, c.category_id, c.version, c.updated_at "
+        f"FROM own_product_categories c WHERE {_SEM.format(t='c')}",
+    ),
+    "r_catalog_origin": (
+        "catalog_origin",
+        f"SELECT {_CODIGO} AS sku, a.origem AS data FROM produto_armazens a "
+        "WHERE a.origem IS NOT NULL "
+        f"UNION ALL SELECT o.sku, o.data FROM catalog_origin o WHERE {_SEM.format(t='o')}",
+    ),
+    "r_balances": (
+        "balances",
+        f"SELECT {_CODIGO} AS sku, 'geral' AS depot, b.physical AS physical, "
+        "b.reserved AS reserved "
+        "FROM produto_armazens a JOIN balances b ON b.sku=a.sku AND b.depot=a.depot "
+        "UNION ALL SELECT b.sku, b.depot, b.physical, b.reserved FROM balances b "
+        "WHERE substr(b.depot,1,1)<>'.'",
+    ),
+    "r_movements": (
+        "movements",
+        "SELECT m.id AS id, m.operation_key AS operation_key, "
+        "CASE WHEN substr(m.depot,1,1)='.' THEN replace(m.sku,'+',m.depot||'+')||m.depot "
+        "ELSE m.sku END AS sku, "
+        "CASE WHEN substr(m.depot,1,1)='.' THEN 'geral' ELSE m.depot END AS depot, "
+        "m.physical_delta AS physical_delta, m.reserved_delta AS reserved_delta, "
+        "m.reason AS reason, m.unit_cost AS unit_cost, m.created_at AS created_at "
+        "FROM movements m",
+    ),
+}
+
+
+def preparar(db) -> None:
+    """Cria (ou refaz, se o desenho mudou) as vistas de registro da forma em que a base está.
+    Chamada ao abrir a base e pela migração; sem nada a fazer, só lê."""
+    registros = nova(db)
+    tem = dict(db.execute("SELECT name,sql FROM sqlite_master WHERE type IN ('table','view')"))
+    for vista, (tabela, sql) in VISTAS.items():
+        if tabela not in tem:
+            continue
+        quero = f"CREATE VIEW {vista} AS " + (sql if registros else f"SELECT * FROM {tabela}")
+        if tem.get(vista) != quero:
+            db.execute(f"DROP VIEW IF EXISTS {vista}")
+            db.execute(quero)
+
+
+# O que ainda não foi refeito para a base sem o armazém no código recusa com esta frase.
+NAO_ADAPTADO = "Esta ação ainda não vale para produto com armazém: peça ao administrador."
+
+
+def para_fora(sku, depot) -> tuple[str, str]:
+    """(código, depósito) como as telas conhecem: o saldo de um armazém é o do código com a tag,
+    no "geral"."""
+    return (codigo_de(sku, depot), GERAL) if e_armazem(depot) else (sku, depot)
+
+
+def numero(db, codigo) -> tuple[str, str | None]:
+    """(sku, armazém) para ler o cadastro de um código que pode ter vindo de fora com a tag: na
+    base nova, dg019.sp → ("dg019", ".sp"). O código que é um produto da base, e qualquer um
+    antes da migração, volta como veio, sem armazém."""
+    if not nova(db) or db.execute("SELECT 1 FROM products WHERE sku=?", (codigo,)).fetchone():
+        return codigo, None
+    achado = local(db, codigo)
+    return achado if achado and e_armazem(achado[1]) else (codigo, None)
+
+
 def nova(db) -> bool:
     """A base já está na forma nova (um produto por número)? Só a migração cria a tabela."""
     return bool(

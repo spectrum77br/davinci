@@ -28,7 +28,7 @@ def products(erp, db, todas=False, *, skus=None, saldos=False):
     out = []
     sql = (
         "SELECT p.sku, p.name, p.kind, p.components, c.name AS category "
-        "FROM products p LEFT JOIN own_product_categories pc ON pc.sku=p.sku "
+        "FROM r_products p LEFT JOIN r_own_product_categories pc ON pc.sku=p.sku "
         "LEFT JOIN own_categories c ON c.id=pc.category_id "
         "WHERE p.kind<>'service'"
     )
@@ -38,7 +38,7 @@ def products(erp, db, todas=False, *, skus=None, saldos=False):
         # Lemos apenas os códigos aqui; a projeção de saldos segue restrita aos pedidos.
         procurados = {sku_key(sku) for sku in skus}
         gravados = [
-            sku for (sku,) in db.execute("SELECT sku FROM products") if sku_key(sku) in procurados
+            sku for (sku,) in db.execute("SELECT sku FROM r_products") if sku_key(sku) in procurados
         ]
         sql += " AND p.sku IN (SELECT value FROM json_each(?))"
         params = (json.dumps(gravados),)

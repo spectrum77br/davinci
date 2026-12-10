@@ -117,6 +117,13 @@ def details(db, sku):
         stored = json.loads(row["data"])
         data = {**empty(), **{k: v for k, v in stored.items() if k not in REMOVED_FIELDS}}
         return {"version": row["version"], **data}
+    # O código com a tag que veio de fora (base sem o armazém no código): a ficha é a do número e
+    # a Situação, a daquele armazém.
+    from app.erp_local import armazem
+
+    numero, depot = armazem.numero(db, sku)
+    if depot:
+        return {**details(db, numero), "status": armazem.do_produto(db, numero)[depot]["status"]}
     origin = db.execute("SELECT data FROM catalog_origin WHERE sku=?", (sku,)).fetchone()
     source_active = not origin or json.loads(origin[0]).get("sellable", True)
     return {"version": 0, **empty("active" if source_active else "inactive")}
@@ -220,9 +227,7 @@ def _pecas_finais(db, sku):
     pecas = {}
 
     def abrir(codigo, quantidade, caminho):
-        row = db.execute(
-            "SELECT kind,components FROM products WHERE sku=?", (codigo,)
-        ).fetchone()
+        row = db.execute("SELECT kind,components FROM products WHERE sku=?", (codigo,)).fetchone()
         if row is None or codigo in caminho or len(caminho) >= 20:
             raise LookupError(codigo)
         if row["kind"] != "kit":

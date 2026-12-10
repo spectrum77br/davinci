@@ -284,8 +284,12 @@ def to_kit_plan(erp, sku):
     """GET /products/{sku}/formato-composto: o que a ficha mostra ao escolher Composto — as peças
     lidas do código e a versão da estrutura; com recusa (saldo, reserva, peça de outro kit, peça
     que não existe), só a frase. Só lê."""
+    from app.erp_local import armazem
+
     with erp.connection() as db:
         db.execute("BEGIN")
+        if armazem.numero(db, sku)[1]:
+            return {"sku": sku, "version": 0, "components": [], "refusal": armazem.NAO_ADAPTADO}
         product = erp.product(db, sku)
         version = product_structures.details(db, product)["version"]
         try:

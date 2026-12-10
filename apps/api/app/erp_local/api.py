@@ -483,6 +483,15 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         # conversion, which alone took most of the page load.
         return Response(_state_json(payload), media_type="application/json")
 
+    def _numero(db, sku):
+        """O produto do código que a tela mandou: com a base sem o armazém no código, dg019.sp é
+        o produto dg019 (armazem.numero). 404 se não existe."""
+        from app.erp_local import armazem
+
+        numero = armazem.numero(db, sku)[0]
+        erp.product(db, numero)
+        return numero
+
     @app.get("/api/erp-local/products/{sku}/full")
     def product_full(sku: str, request: Request):
         """One product with everything the editor shows (details, tax, structure, Tabela de
@@ -533,8 +542,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
 
         with erp.connection() as db:
             db.execute("BEGIN")
-            erp.product(db, sku)
-            return {"sku": sku, "history": history(db, sku)}
+            return {"sku": sku, "history": history(db, _numero(db, sku))}
 
     @app.get("/api/erp-local/fiscal/invoices/{identifier}/danfe")
     def invoice_danfe(identifier: str):
@@ -749,7 +757,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
 
         with erp.connection() as db:
             db.execute("BEGIN")
-            erp.product(db, sku)
+            _numero(db, sku)
             return {"sku": sku, "rows": price_table.listings(db, sku)}
 
     @app.post("/api/erp-local/listings/refresh")
@@ -784,8 +792,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
 
         with erp.connection() as db:
             db.execute("BEGIN")
-            erp.product(db, sku)
-            return {"sku": sku, "history": history(db, sku)}
+            return {"sku": sku, "history": history(db, _numero(db, sku))}
 
     @app.get("/api/erp-local/products/{sku}/formato-composto")
     def product_to_kit_plan(sku: str):
@@ -823,8 +830,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
 
         with erp.connection() as db:
             db.execute("BEGIN")
-            erp.product(db, sku)
-            return {"sku": sku, "history": history(db, sku)}
+            return {"sku": sku, "history": history(db, _numero(db, sku))}
 
     @app.post("/api/erp-local/catalog/images")
     async def upload_catalog_image(
@@ -1235,7 +1241,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
 
         text = q.strip().casefold()
         with erp.connection() as db:
-            rows = db.execute("SELECT sku,name,kind FROM products ORDER BY sku").fetchall()
+            rows = db.execute("SELECT sku,name,kind FROM r_products ORDER BY sku").fetchall()
         matched = [
             r["sku"]
             for r in rows
@@ -1989,7 +1995,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             if depot:
                 erp.depot(db, depot)
             rows = db.execute(
-                "SELECT m.*,e.kind,e.payload FROM movements m "
+                "SELECT m.*,e.kind,e.payload FROM r_movements m "
                 "JOIN events e ON e.operation_key=m.operation_key "
                 "WHERE m.sku=? AND (?='' OR m.depot=?) ORDER BY m.id",
                 (sku, depot, depot),
@@ -2003,7 +2009,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 linked, moved, by_hand = {}, {}, {}
                 for link in db.execute(
                     "SELECT o.* FROM movement_orders o "
-                    "JOIN movements m ON m.id=o.movement_id WHERE m.sku=? ORDER BY o.rowid",
+                    "JOIN r_movements m ON m.id=o.movement_id WHERE m.sku=? ORDER BY o.rowid",
                     (sku,),
                 ):
                     link = dict(link)

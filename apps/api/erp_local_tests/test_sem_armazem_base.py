@@ -252,6 +252,45 @@ def test_as_telas_e_a_api_leem_o_mesmo_retrato_depois_da_migracao(erp, cena):
     assert erp.snapshot(skus=["dg9"])["products"] == []  # o número sozinho não é um código de fora
 
 
+def test_as_vistas_de_registro_dao_as_mesmas_linhas_de_antes(erp, cena):
+    """As listas leem r_products, r_balances…: antes da migração são a própria tabela; depois, um
+    produto por armazém com a tag no código, como antes (armazem.VISTAS)."""
+    dv = cena
+    dv.pedido(1001, "6", itens=(("dg9+a7", 2),))
+    tr.rodar(erp, dv)
+
+    def lido(db):
+        saldo = "SELECT sku,depot,physical,reserved FROM r_balances WHERE physical<>'0'"
+        return {
+            "produtos": {
+                r["sku"]: (r["kind"], json.loads(r["components"] or "[]"))
+                for r in db.execute("SELECT * FROM r_products")
+            },
+            "saldos": sorted(tuple(r) for r in db.execute(saldo)),
+            "origem": sorted(tuple(r) for r in db.execute("SELECT sku,data FROM r_catalog_origin")),
+            "situacao": {
+                r["sku"]: json.loads(r["data"]).get("status")
+                for r in db.execute("SELECT sku,data FROM r_product_details")
+            },
+            "movimentos": [
+                tuple(r) for r in db.execute("SELECT id,sku,depot FROM r_movements ORDER BY id")
+            ],
+        }
+
+    with erp.connection() as db:
+        antes = lido(db)
+    migrar(erp)
+    with erp.connection() as db:
+        depois = lido(db)
+        assert not db.execute("SELECT 1 FROM products WHERE sku='dg9.sp'").fetchone()
+        assert erp.balance(db, "dg9.ra", "geral") == erp.balance(db, "dg9", ".ra")
+        assert erp.origin(db, "dg9.sp") == armazem.origem(db, "dg9", ".sp")
+    for nome in ("produtos", "saldos", "origem", "movimentos"):
+        assert depois[nome] == antes[nome], nome
+    for sku, situacao in antes["situacao"].items():
+        assert depois["situacao"][sku] == situacao, sku
+
+
 # ----------------------------------------------------------------------- os pedidos na base nova
 
 

@@ -17,7 +17,7 @@ def _tables(db):
 
 def gates(db):
     tables = _tables(db)
-    products = _count(db, "SELECT count(*) FROM products")
+    products = _count(db, "SELECT count(*) FROM r_products")
     filled = (
         _count(
             db,

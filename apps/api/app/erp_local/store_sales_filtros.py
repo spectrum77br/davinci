@@ -175,8 +175,8 @@ RECIPIENTS_SQL = (
 )
 # What every row shows from the catalog: names, kits and categories.
 CONTENT_SQL = (
-    "SELECT sku,name,kind,components FROM products",
-    "SELECT sku,category_id FROM own_product_categories",
+    "SELECT sku,name,kind,components FROM r_products",
+    "SELECT sku,category_id FROM r_own_product_categories",
     "SELECT id,name FROM own_categories",
 )
 # 10/12/2026, Marco: o item chega sem o armazém no código (dg019+a001) e a reserva escolhe de qual
@@ -309,13 +309,13 @@ def _path(db):
 def _catalog(db):
     products = {
         r["sku"]: (r["name"], r["kind"], json.loads(r["components"] or "[]"))
-        for r in db.execute("SELECT sku,name,kind,components FROM products")
+        for r in db.execute("SELECT sku,name,kind,components FROM r_products")
     }
     categories = {
         r[0]: r[1]
         for r in _safe(
             db,
-            "SELECT pc.sku,c.name FROM own_product_categories pc "
+            "SELECT pc.sku,c.name FROM r_own_product_categories pc "
             "JOIN own_categories c ON c.id=pc.category_id",
         )
     }

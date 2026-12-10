@@ -26,9 +26,9 @@ def products(db):
     (missing key or null = none). One read, ordered by code."""
     out = []
     for row in db.execute(
-        "SELECT p.sku, d.data AS details, c.name AS category FROM products p "
-        "LEFT JOIN product_details d ON d.sku=p.sku "
-        "LEFT JOIN own_product_categories pc ON pc.sku=p.sku "
+        "SELECT p.sku, d.data AS details, c.name AS category FROM r_products p "
+        "LEFT JOIN r_product_details d ON d.sku=p.sku "
+        "LEFT JOIN r_own_product_categories pc ON pc.sku=p.sku "
         "LEFT JOIN own_categories c ON c.id=pc.category_id "
         "WHERE p.kind<>'service' ORDER BY p.sku"
     ):

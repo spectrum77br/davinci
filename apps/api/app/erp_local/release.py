@@ -270,7 +270,7 @@ def inspect_database(path):
         counts = {
             name: db.execute(query).fetchone()[0]
             for name, query in {
-                "products": "SELECT count(*) FROM products",
+                "products": "SELECT count(*) FROM r_products",
                 "documents": "SELECT count(*) FROM documents",
                 "events": "SELECT count(*) FROM events",
                 "movements": "SELECT count(*) FROM movements",
