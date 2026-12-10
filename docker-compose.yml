@@ -76,6 +76,10 @@ services:
       - ./data/uploads:/data/uploads
       - ./data/celulares-tunel/chaves:/data/celulares-tunel/chaves
       - ./data/celulares-tunel/publico:/data/celulares-tunel/publico:ro
+      # Conector do Claude (10/12/2026): o código da tela, SÓ LEITURA, para o
+      # Claude do chefe conferir como as telas funcionam antes de pedir mudança
+      # (services/claude_codigo). Só apps/web: o .env fica fora.
+      - ./apps/web:/codigo/web:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/health').status==200 else 1)"]
       interval: 15s
