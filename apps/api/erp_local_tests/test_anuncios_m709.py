@@ -384,3 +384,42 @@ def test_a_rota_e_o_vincular_na_hora(aba):
             ).json()["estoque_flex"]
             == 0
         )
+
+
+def test_produto_sem_tag_acha_o_numero_tirando_a_tag(aba):
+    # Regra nova (10/12): o vínculo com dg054 (sem tag, sem código igual no Estoque) é o número
+    # dg054 (.ci 116 + .sp 132); o Estoque Flex continua pelo (número, armazém).
+    assert listings.venda_da_linha(aba, produto_sku="dg054", integration_id=ATLAS) == {
+        "estoque_produto": 248,
+        "sem_registro_estoque": False,
+        "armazem_flex": ".sp",
+        "estoque_flex": 132,
+        "flex": "Ativado",
+    }
+    # O kit sem tag no código (dg053+a001) = os kits .ci (1) e .sp (2).
+    kit_sem_tag = listings.venda_da_linha(aba, produto_sku="dg053+a001", integration_id=FIORE)
+    assert (kit_sem_tag["estoque_produto"], kit_sem_tag["sem_registro_estoque"]) == (3, False)
+
+
+def test_mala_sem_tag_e_o_proprio_numero(erp):
+    estoque(erp)
+    produto(erp, "b030.18", 4)
+    load(erp, **copia())
+    anuncios_flex.atualizar(erp, reader=lambda: LEITURA)
+    feito = listings.venda_da_linha(erp, produto_sku="b030.18", integration_id=FIORE)
+    assert (feito["estoque_produto"], feito["sem_registro_estoque"]) == (4, False)
+
+
+def test_lista_de_tags_vazia_nao_quebra_a_aba(erp):
+    estoque(erp)
+    with erp.connection() as db:
+        db.execute("DELETE FROM envio_tags")
+    load(erp, **copia())
+    anuncios_flex.atualizar(erp, reader=lambda: LEITURA)
+    r = linhas(erp)
+    # Sem lista, cada código é o seu número: dg054.ci sozinho (116); nenhum armazém de Flex.
+    assert (r[EX1]["estoque_produto"], r[EX1]["armazem_flex"], r[EX1]["estoque_flex"]) == (
+        116,
+        ".sp",
+        0,
+    )

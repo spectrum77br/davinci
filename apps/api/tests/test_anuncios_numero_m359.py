@@ -117,6 +117,7 @@ def aba(monkeypatch):
     tipos = {sku: kind for _, sku, _, kind, _, _ in PRODUTOS}
     ativo = {sku: status == "active" for _, sku, _, _, status, _ in PRODUTOS}
     tags = tags_da_lista(TAGS)
+    codigos = estoque_venda.calcular(None, tags, lidos=(disponivel, tipos), ativo=ativo)
     cached = {
         "built": built,
         "meta": None,
@@ -128,9 +129,11 @@ def aba(monkeypatch):
             for _, sku, _, kind, status, _ in PRODUTOS
         ],
         "venda": {
-            "codigos": estoque_venda.calcular(None, tags, lidos=(disponivel, tipos), ativo=ativo),
+            "codigos": codigos,
             "partes": {},
             "tags": tags,
+            "numeros": estoque_venda.por_numero(codigos),
+            "existem": {c.numero for c in codigos.values()},
         },
         "flex": {"contas": {}, "anuncios": {}, "tags_produto": {}, "lida_em": None},
     }

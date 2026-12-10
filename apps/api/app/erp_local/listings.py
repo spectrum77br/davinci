@@ -20,8 +20,11 @@ until 30/11, is still accepted), and `fora_da_lista` counts the ones left out.
 "Organizar" is gone: `listing_hidden` stays as it is, but hides nothing any more.
 
 Nothing here writes: links and the stock cap are DaVinci's, through its own routes. M-709
-(10/12/2026): "Estoque produto" is the Estoque de venda of the linked code (estoque_venda.calcular,
-the same sum the stores get from M-705, without its floor 0), whatever `por_numero` says; with
+(10/12/2026): "Estoque produto" is the Estoque de venda of the NÚMERO of the linked code — the code
+without its tag (dg054 and dg054.ci → dg054; new rule of 10/12, products with no tag) —, the same
+sum the stores get from M-705 (estoque_venda.calcular), without its floor 0, whatever `por_numero`
+says; an excluded code with a tag does not zero it. The armazém of a register (for Estoque Flex)
+comes from one function, estoque_venda.armazem_do_registro. With
 `por_numero` and the tags (M-359) the número still names the product (produto_numero, SKU diferente,
 Código do produto). Each row also gets the Flex of its account (_linhas_venda): the armazém of the
 Flex column of Cadastros › Contas, the Disponível of the product there and "Ativado"/"Desativado",
@@ -643,7 +646,13 @@ def _venda(db, catalog, tags):
         r["sku"]: [str(c.get("sku") or "") for c in json.loads(r["components"] or "[]")]
         for r in db.execute("SELECT sku,components FROM products WHERE kind='kit'")
     }
-    return {"codigos": codigos, "partes": partes, "tags": tuple(tags)}
+    return {
+        "codigos": codigos,
+        "partes": partes,
+        "tags": tuple(tags),
+        "numeros": estoque_venda.por_numero(codigos),
+        "existem": {c.numero for c in codigos.values()},
+    }
 
 
 def _catalog(db):
@@ -850,32 +859,24 @@ ORDERS = ("estoque_flex", "-estoque_flex", "flex", "-flex")
 
 
 def _armazens(venda, flex):
-    """{(número, armazém): [Codigo]}: each code of the ERP in its armazém. The tag at the end of
-    the code (estoque_venda.armazem_do_registro); a code with no tag, the Tag de envio of its register
-    (M-463, read with the Flex: b061.20 → .cd); a kit with no tag in its code, the one of its
-    parts, when they all have the same (b002.12.18 → .cd)."""
+    """{(número, armazém): [Codigo]}: each code of the ERP in its armazém, from the one function
+    that knows it (estoque_venda.armazem_do_registro: today the tag at the end of the code while
+    it exists; a code with no tag, the Tag de envio of its register — M-463, read with the Flex:
+    b061.20 → .cd —; a kit with no tag in its code, the one of its parts, when they all have the
+    same — b002.12.18 → .cd)."""
     from app.erp_local.estoque_venda import armazem_do_registro
 
     tags, registered = venda["tags"], flex["tags_produto"]
-
-    def of_piece(sku):
-        code = str(sku or "").strip().lower()
-        found = armazem_do_registro(code, tags)
-        if found or "+" in code:
-            return found
-        found = registered.get(code)
-        return found if found in tags else None
-
     index = defaultdict(list)
     for code in venda["codigos"].values():
         where = code.armazem
         if where is None:
-            if code.kit:
-                pieces = venda["partes"].get(code.sku) or code.sku.split("+")
-            else:
-                pieces = code.sku.split("+")
-            found = {of_piece(p) for p in pieces}
-            where = found.pop() if len(found) == 1 else None
+            where = armazem_do_registro(
+                code.sku,
+                tags,
+                tag_do_cadastro=registered.get,
+                partes=venda["partes"].get(code.sku) if code.kit else None,
+            )
         if where:
             index[(code.numero, where)].append(code)
     return index
@@ -898,11 +899,12 @@ def _in_armazem(codes):
 
 
 def _venda_da_linha(venda, flex, index, by_case, integration_id, produto_sku, linked, anuncio):
-    """The M-709 fields of one row: Estoque produto (the Estoque de venda of the linked code,
-    without the floor 0; None without a product or unknown, `sem_registro_estoque` when the code is
-    not in the ERP), the armazém of the Flex column of the account, the Estoque Flex there and the
-    Flex ("Ativado" from 1, "Desativado" at 0 or less; None without Flex) and the Flex the robot
-    last read at the store."""
+    """The M-709 fields of one row: Estoque produto (the Estoque de venda of the NÚMERO of the
+    linked code — the code without its tag —, without the floor 0; None without a product or
+    unknown, `sem_registro_estoque` when no register of the número is in the ERP), the armazém of
+    the Flex column of the account, the Estoque Flex there and the Flex ("Ativado" from 1,
+    "Desativado" at 0 or less; None without Flex) and the Flex the robot last read at the
+    store."""
     from app.erp_local.anuncios_flex import ATIVADO, DESATIVADO
 
     sku = str(produto_sku or "").strip()
@@ -913,9 +915,12 @@ def _venda_da_linha(venda, flex, index, by_case, integration_id, produto_sku, li
             found = by_case.get(sku.casefold()) or []
             code = found[0] if len(found) == 1 else None
     where = flex["contas"].get(str(integration_id or ""))
+    number = None
+    if linked and sku:
+        number = code.numero if code else numero(sku, venda["tags"])
     out = {
-        "estoque_produto": code.venda if code else None,
-        "sem_registro_estoque": bool(linked and sku and code is None),
+        "estoque_produto": venda["numeros"].get(number) if number else None,
+        "sem_registro_estoque": bool(number and number not in venda["existem"]),
         "armazem_flex": where,
         "estoque_flex": None,
         "flex": None,
@@ -923,11 +928,7 @@ def _venda_da_linha(venda, flex, index, by_case, integration_id, produto_sku, li
     }
     if where is None:
         return out
-    if linked and sku:
-        number = code.numero if code else numero(sku, venda["tags"])
-        stock = _in_armazem(index.get((number, where), ()))
-    else:
-        stock = 0
+    stock = _in_armazem(index.get((number, where), ())) if number else 0
     out["estoque_flex"] = stock
     if stock is not None:
         out["flex"] = ATIVADO if stock >= 1 else DESATIVADO
