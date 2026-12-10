@@ -7,9 +7,11 @@
 //
 // Colunas (todas centralizadas e com a mesma largura): caixinha | Plataforma | Conta | Caixa (os
 // tipos reais: Zap, E-mail, Chat, Pergunta, Pós-venda, Comentário, SAC, Carrinho) | Última leitura
-// (só as horas desde a última leitura boa; "—" se nunca leu) | Erro (em poucas palavras; o mouse
-// mostra "Em aberto: N h" — ou "já resolvido: leu de novo depois" — e "Observações:" com a
-// mensagem inteira; sem erro, "—") | Agente ("Ativado"/"Desativado", texto simples).
+// (só as horas desde a última leitura boa; "—" se nunca leu) | Erro (SÓ o erro em aberto, pelo
+// `status` da API — lib/atendimentoCadastros, `erroEmAberto` —, em poucas palavras; o mouse mostra
+// "Em aberto: N h" (sem ler desde a última leitura boa) e "Observações:" com a mensagem inteira;
+// lendo normalmente, "—", e o mouse mostra o último erro, se houve, como "Já passou") | Agente
+// ("Ativado"/"Desativado", texto simples).
 // Barra: Buscar conta… | Plataforma | Caixa | Layout (a caixinha de cada coluna e o "Filtrar" em
 // todas, o padrão da M-721) | Excel | Atualizar | + Incluir e, à direita, Selecionar todos | lixeira
 // | "N contas · N selecionadas".
@@ -44,7 +46,7 @@ import {
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { useSelecaoLote } from '~/composables/useSelecaoLote'
 import { csvDoExcel } from '~/lib/acessoGrupos'
-import { VAZIO, ativadoTexto, dicaDoErro, horasDesde, resumoDoErro } from '~/lib/atendimentoCadastros'
+import { VAZIO, ativadoTexto, dicaDoErro, erroEmAberto, horasDesde, resumoDaCaixa } from '~/lib/atendimentoCadastros'
 import { isoToday } from '~/lib/date'
 import { chaveNome, opcoesDeNomes, passaBusca, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 
@@ -61,7 +63,7 @@ useAjuda({
       itens: [
         { termo: 'Caixa', texto: 'o tipo de caixa da conta: Zap, E-mail, Chat, Pergunta, Pós-venda, Comentário, SAC ou Carrinho.' },
         { termo: 'Última leitura', texto: 'há quantas horas o DaVinci leu a caixa sem erro. "—" = nunca leu.' },
-        { termo: 'Erro', texto: 'o último erro da leitura, resumido. Passe o mouse para ver há quanto tempo está em aberto e a mensagem inteira.' },
+        { termo: 'Erro', texto: 'o erro que está em aberto agora (a caixa não está sendo lida), resumido. "—" = lendo normalmente. Passe o mouse para ver há quanto tempo está sem ler e a mensagem inteira; numa caixa que voltou a ler, o mouse mostra o último erro, que já passou.' },
         { termo: 'Agente', texto: 'se o agente (Claude) responde nesta caixa. Só administrador liga ou desliga, clicando na linha.' },
       ],
     },
@@ -118,7 +120,7 @@ function textoDaCelula(c: Canal, coluna: ChaveColuna): string {
     case 'conta': return contaDe(c)
     case 'caixa': return canalLabel(c.canal)
     case 'ultima_leitura': return horasDesde(c.ultimo_ok_em, agora.value)
-    case 'erro': return resumoDoErro(c.ultimo_erro)
+    case 'erro': return resumoDaCaixa(c)
     case 'agente': return ativadoTexto(c.agente)
   }
 }
@@ -386,7 +388,7 @@ await carregar()
               :key="col.chave"
               class="h-[34px] truncate whitespace-nowrap px-2 py-0 text-center tabular-nums"
               :data-celula="col.chave"
-              :title="col.chave === 'erro' ? dicaDoErro(c, agora) || undefined : col.chave === 'conta' && c.integracao && c.integracao !== c.conta ? c.integracao : undefined"
+              :title="col.chave === 'erro' ? dicaDoErro(c, erroEmAberto(c), agora) || undefined : col.chave === 'conta' && c.integracao && c.integracao !== c.conta ? c.integracao : undefined"
             >{{ textoDaCelula(c, col.chave) || VAZIO }}</td>
           </tr>
         </tbody>
@@ -402,7 +404,7 @@ await carregar()
         </div>
         <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
           <dt class="text-muted-foreground">Última leitura</dt><dd>{{ horasDesde(editando.ultimo_ok_em, agora) || VAZIO }}</dd>
-          <dt class="text-muted-foreground">Erro</dt><dd class="whitespace-pre-line">{{ editando.ultimo_erro ? `${resumoDoErro(editando.ultimo_erro)}\n${dicaDoErro(editando, agora)}` : VAZIO }}</dd>
+          <dt class="text-muted-foreground">Erro</dt><dd class="whitespace-pre-line" data-erro-da-conta>{{ dicaDoErro(editando, erroEmAberto(editando), agora) ? `${resumoDaCaixa(editando) || 'Nenhum em aberto'}\n${dicaDoErro(editando, erroEmAberto(editando), agora)}` : VAZIO }}</dd>
         </dl>
 
         <!-- Agente: só admin liga e desliga (a caixinha aparece com a chave Claude no servidor ou ligada). -->

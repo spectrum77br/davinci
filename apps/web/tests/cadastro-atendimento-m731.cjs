@@ -5,7 +5,9 @@
 //  - lib/navGroups: o grupo no fim (fora da A–Z, como o pedido manda), as duas abas com caminho
 //    próprio; quem vê é quem vê o Atendimento (a chave `atendimento` do /me); o Zap só administrador;
 //  - lib/atendimentoCadastros: o erro resumido (com os textos de hoje da produção), as horas ("< 1 h",
-//    "3 h", "241 h"), o mouse sobre o erro ("Em aberto: N h" / "já resolvido: leu de novo depois" e
+//    "3 h", "241 h"), o erro EM ABERTO pelo `status` da API e não pelas datas (conferido na tela
+//    logada em 10/12/2026: 100 contas "ok" apareciam com erro e as Temu paradas há 28 dias como "já
+//    resolvido"), o mouse sobre o erro ("Em aberto: N h" / "Já passou: leu de novo depois" e
 //    "Observações:"), Ativado/Desativado e a Conexão do Zap;
 //  - Contas (pages/cadastro-atendimento-contas.vue, setup + SSR com a API falsa e o topo de verdade):
 //    as colunas e a ordem, centralizadas e com a mesma largura, as 131 (todas as que a API manda),
@@ -115,7 +117,9 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
       ['1 de 14 conversas com erro: HTTP 424 failed_dependency', 'Pedido recusado'],
       ['tiktok 401/105005: app sem o escopo seller.customer_service', 'Pedido recusado'],
       ['DBAPIError', 'Erro no banco'],
-      ['A Meta restringiu a conta do WhatsApp (disabled_update)', 'Outro erro'],
+      ['A Meta restringiu a conta do WhatsApp (disabled_update)', 'Conta restringida'],
+      ['RemoteProtocolError', 'Sem conexão'],
+      ['o robô do Mac mini não dá sinal há 28 dias (perfil k1docw56 no AdsPower)', 'Robô sem sinal'],
       ['HTTP 307: o site redirecionou (o token não segue redirecionamento)', 'Outro erro'],
       ['chat de afiliado: shopee_chat_conversas 8300017: None', 'Outro erro'],
     ]
@@ -128,11 +132,40 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
     assert.equal(L.horasDesde(haHoras(3.9), AGORA), '3 h')
     assert.equal(L.horasDesde(haHoras(241), AGORA), '241 h')
     assert.equal(L.horasDesde(haHoras(1500), AGORA), '1.500 h')
-    // O mouse sobre o erro.
-    assert.equal(L.dicaDoErro({ ultimo_erro: 'ConnectError', ultimo_erro_em: haHoras(5), ultimo_ok_em: haHoras(9) }, AGORA), 'Em aberto: 5 h\nObservações: ConnectError')
-    assert.equal(L.dicaDoErro({ ultimo_erro: 'ConnectError', ultimo_erro_em: haHoras(5), ultimo_ok_em: haHoras(1) }, AGORA), 'já resolvido: leu de novo depois\nObservações: ConnectError')
-    assert.equal(L.dicaDoErro({ ultimo_erro: 'ConnectError', ultimo_erro_em: null, ultimo_ok_em: null }, AGORA), 'Em aberto: —\nObservações: ConnectError')
-    assert.equal(L.dicaDoErro({ ultimo_erro: null }, AGORA), '')
+    // O erro EM ABERTO vale pelo `status` da API (os 8 de routers/atendimento.py, _GRAVIDADE_STATUS),
+    // nunca pelas datas. Os casos de hoje na produção (10/12/2026, só leitura):
+    const statusDaApi = [...ler('../api/app/routers/atendimento.py').match(/_GRAVIDADE_STATUS = \(([\s\S]*?)\n\)/)[1].matchAll(/^\s+(?:"([a-z_]+)"|STATUS_CANAL_([A-Z_]+)),/gm)].map((m) => m[1] ?? m[2].toLowerCase())
+    assert.deepEqual(statusDaApi, ['parado', 'sessao_caiu', 'sem_escopo', 'sem_endpoint', 'erro', 'desligado', 'novo', 'ok'], 'os status que a API manda')
+    for (const st of statusDaApi) assert.equal(L.erroEmAberto({ status: st, ultimo_erro: 'x' }), !['ok', 'novo'].includes(st), st)
+    // 100 das 131: status "ok" com um erro antigo guardado → "—" (estava "Demorou a responder").
+    const kfa = { status: 'ok', ultimo_erro: 'imap TimeoutError: The read operation timed out', ultimo_erro_em: haHoras(9.5), ultimo_ok_em: haHoras(0.3) }
+    assert.equal(L.resumoDaCaixa(kfa), '')
+    assert.equal(L.dicaDoErro(kfa, L.erroEmAberto(kfa), AGORA), 'Já passou: leu de novo depois · último erro: 9 h\nObservações: imap TimeoutError: The read operation timed out')
+    // A Temu Atv: parada há 28 dias, mas o robô leu minutos DEPOIS do último erro antes de parar
+    // (a régua das datas dizia "já resolvido") → em aberto desde a última leitura boa.
+    const atv = { status: 'parado', ultimo_erro: 'o robô do Mac mini não dá sinal há 28 dias (perfil k1docw56 no AdsPower)', ultimo_erro_em: haHoras(678.5), ultimo_ok_em: haHoras(677.9) }
+    assert.equal(L.resumoDaCaixa(atv), 'Robô sem sinal')
+    assert.equal(L.dicaDoErro(atv, L.erroEmAberto(atv), AGORA), 'Em aberto: 677 h\nObservações: o robô do Mac mini não dá sinal há 28 dias (perfil k1docw56 no AdsPower)')
+    assert.equal(L.resumoDaCaixa({ status: 'parado', ultimo_erro: 'algo novo' }), 'Leitura parada', 'parado sem régua: Leitura parada')
+    // O TikTok sem o escopo de atendimento: nunca leu; o status diz o porquê melhor que o 401.
+    const inova = { status: 'sem_escopo', ultimo_erro: 'tiktok 401/105005: app sem o escopo seller.customer_service', ultimo_erro_em: haHoras(0.1), ultimo_ok_em: null }
+    assert.equal(L.resumoDaCaixa(inova), 'Sem permissão')
+    assert.equal(L.dicaDoErro(inova, L.erroEmAberto(inova), AGORA), 'Em aberto: nunca leu\nObservações: tiktok 401/105005: app sem o escopo seller.customer_service')
+    assert.equal(L.resumoDaCaixa({ status: 'sessao_caiu', ultimo_erro: 'x' }), 'Saiu da conta')
+    assert.equal(L.resumoDaCaixa({ status: 'sem_endpoint', ultimo_erro: 'HTTP 404' }), 'Site sem a rota')
+    assert.equal(L.resumoDaCaixa({ status: 'desligado', ultimo_erro: null }), 'Leitura desligada')
+    assert.equal(L.resumoDaCaixa({ status: 'erro', ultimo_erro: 'ConnectError' }), 'Sem conexão')
+    assert.equal(L.resumoDaCaixa({ status: 'erro', ultimo_erro: 'chat de afiliado: shopee_chat_conversas 8300017: None' }), 'Outro erro')
+    // O Zap novo (nunca chegou mensagem, sem erro): "—" e nada no mouse.
+    const novo = { status: 'novo', ultimo_erro: null, ultimo_erro_em: null, ultimo_ok_em: null }
+    assert.equal(L.resumoDaCaixa(novo), '')
+    assert.equal(L.dicaDoErro(novo, L.erroEmAberto(novo), AGORA), '')
+    // Sem status (não deveria vir): na dúvida mostra o erro, não esconde.
+    assert.equal(L.erroEmAberto({ ultimo_erro: 'ConnectError' }), true)
+    assert.equal(L.erroEmAberto({ ultimo_erro: null }), false)
+    assert.equal(L.dicaDoErro({ ultimo_erro: 'ConnectError', ultimo_erro_em: null, ultimo_ok_em: null }, false, AGORA), 'Já passou: leu de novo depois\nObservações: ConnectError')
+    assert.equal(L.dicaDoErro({ ultimo_erro: null }, false, AGORA), '')
+    assert.equal(L.dicaDoErro({ ultimo_erro: null, ultimo_ok_em: haHoras(5) }, true, AGORA), 'Em aberto: 5 h', 'desligado sem mensagem: só o tempo')
     // Ativado / Desativado; a Conexão do Zap (os códigos de zap_saude.conexao).
     assert.equal(L.ativadoTexto(true), 'Ativado')
     assert.equal(L.ativadoTexto(false), 'Desativado')
@@ -177,16 +210,23 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
       return [nome, mod.exports.default]
     }))
     const Layout = { props: ['colunas', 'ocultas'], setup: () => () => Vue.h('button', { 'data-acao': 'layout' }, 'Layout') }
-    // 131 caixas, como hoje: algumas com erro, uma nunca leu, uma com o agente.
+    // 131 caixas, como hoje: a maioria lendo ("ok") — várias com um erro antigo guardado —, umas com o
+    // erro em aberto (status "erro"), uma Temu parada com a leitura boa MAIS NOVA que o erro (o caso
+    // que a régua das datas errava), um TikTok sem permissão que nunca leu, um Zap novo e uma com o agente.
     const PLATS = ['shopee', 'ml', 'tiktok', 'amazon', 'magalu', 'whatsapp', 'site']
     const CANAIS = ['chat', 'pergunta', 'pos_venda', 'email', 'sac', 'zap', 'carrinho', 'comentario']
     const canais = Array.from({ length: 131 }, (_, i) => ({
       id: `c-${String(i).padStart(3, '0')}`, integration_id: `i-${i}`, plataforma: PLATS[i % PLATS.length], canal: CANAIS[i % CANAIS.length],
-      conta: `Conta ${String(i).padStart(3, '0')}`, integracao: `Integração ${i}`, modo: i % 9 === 0 ? 'auto' : 'observar', status: 'ok',
-      ultimo_ok_em: i === 7 ? null : haHoras(i % 10 === 3 ? 300 : i % 5 === 0 ? 0.2 : 3.2), ultimo_erro: i % 10 === 3 ? 'ConnectError' : null,
-      ultimo_erro_em: i % 10 === 3 ? haHoras(241.5) : null, auto_categorias: [], sla_horas: 24, limite_caracteres: 1000,
+      conta: `Conta ${String(i).padStart(3, '0')}`, integracao: `Integração ${i}`, modo: i % 9 === 0 ? 'auto' : 'observar',
+      status: i % 10 === 3 ? 'erro' : i === 7 ? 'novo' : 'ok',
+      ultimo_ok_em: i === 7 ? null : haHoras(i % 10 === 3 ? 300 : i % 5 === 0 ? 0.2 : 3.2),
+      ultimo_erro: i % 10 === 3 ? 'ConnectError' : i % 4 === 0 ? 'imap TimeoutError: The read operation timed out' : null,
+      ultimo_erro_em: i % 10 === 3 ? haHoras(241.5) : i % 4 === 0 ? haHoras(9.5) : null, auto_categorias: [], sla_horas: 24, limite_caracteres: 1000,
       agente: i === 1, auto_orientacao: [], auto_agente: [], agente_disponivel: i < 3, auto_continuacao_desde: null, auto_continuacao_disponivel: false,
     }))
+    // A Temu parada como a Atv de hoje (a leitura boa 677,9 h atrás, o erro 678,5 h atrás) e o TikTok sem permissão.
+    Object.assign(canais[11], { plataforma: 'temu', canal: 'chat', status: 'parado', ultimo_ok_em: haHoras(677.9), ultimo_erro_em: haHoras(678.5), ultimo_erro: 'o robô do Mac mini não dá sinal há 28 dias (perfil k1docw56 no AdsPower)' })
+    Object.assign(canais[17], { plataforma: 'tiktok', canal: 'chat', status: 'sem_escopo', ultimo_ok_em: null, ultimo_erro_em: haHoras(0.1), ultimo_erro: 'tiktok 401/105005: app sem o escopo seller.customer_service' })
     async function pagina({ user = { role: 'admin', status: 'active', atendimento: true, atendimento_mexe: true }, admin = true } = {}) {
       const chamadas = []
       const api = async (url, { method = 'GET', body } = {}) => {
@@ -258,9 +298,26 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
     assert.equal(celula(porId('c-001'), 'agente'), 'Ativado')
     assert.equal(celula(porId('c-002'), 'agente'), 'Desativado')
     assert.equal(celula(porId('c-003'), 'caixa'), canaisLabel('c-003'))
+    const dica = (tr) => (/data-celula="erro"[^>]*title="([^"]*)"|title="([^"]*)"[^>]*data-celula="erro"/.exec(tr) ?? []).slice(1).find((x) => x !== undefined)?.replace(/&#10;/g, '\n') ?? ''
     assert.equal(celula(porId('c-003'), 'erro'), 'Sem conexão')
-    assert.match(porId('c-003'), /data-celula="erro" title="Em aberto: 241 h\nObservações: ConnectError"|title="Em aberto: 241 h&#10;Observações: ConnectError"[^>]*data-celula="erro"|data-celula="erro"[^>]*title="Em aberto: 241 h/, 'o mouse: tempo em aberto e observações')
-    assert.equal(celula(porId('c-004'), 'erro'), '—', 'sem erro: —')
+    assert.equal(dica(porId('c-003')), 'Em aberto: 300 h\nObservações: ConnectError', 'o mouse: sem ler desde a última leitura boa, e as observações')
+    // Lendo normalmente com um erro antigo guardado: "—" na coluna; o mouse diz que já passou.
+    assert.equal(celula(porId('c-004'), 'erro'), '—', 'status ok: —')
+    assert.equal(dica(porId('c-004')), 'Já passou: leu de novo depois · último erro: 9 h\nObservações: imap TimeoutError: The read operation timed out')
+    assert.equal(celula(porId('c-001'), 'erro'), '—')
+    assert.equal(dica(porId('c-001')), '', 'sem erro guardado: nada no mouse')
+    // A Temu parada (a régua das datas dizia "já resolvido") e o TikTok sem permissão.
+    assert.equal(celula(porId('c-011'), 'erro'), 'Robô sem sinal')
+    assert.equal(celula(porId('c-011'), 'ultima_leitura'), '677 h')
+    assert.match(dica(porId('c-011')), /^Em aberto: 677 h\nObservações: o robô do Mac mini não dá sinal há 28 dias/)
+    assert.equal(celula(porId('c-017'), 'erro'), 'Sem permissão')
+    assert.match(dica(porId('c-017')), /^Em aberto: nunca leu\n/)
+    assert.equal(celula(porId('c-007'), 'erro'), '—', 'o novo (nunca leu, sem erro): —')
+    // Só as que não estão lendo aparecem com erro (hoje na produção: 9 de 131; aqui 15).
+    const emAberto = canais.filter((c) => !['ok', 'novo'].includes(c.status)).map((c) => c.id).sort()
+    assert.equal(emAberto.length, 15)
+    assert.deepEqual(ls.filter((tr) => celula(tr, 'erro') !== '—').map((tr) => /data-linha="([^"]+)"/.exec(tr)[1]).sort(), emAberto, 'erro na coluna = só as que não estão lendo')
+    assert.doesNotMatch(tabela(h), /já resolvido/, 'a frase antiga saiu')
     assert.equal(celula(porId('c-007'), 'ultima_leitura'), '—', 'nunca leu')
     assert.equal(celula(porId('c-001'), 'ultima_leitura'), '3 h')
     assert.equal(celula(porId('c-005'), 'ultima_leitura'), '< 1 h')
@@ -296,6 +353,21 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
     await t.p.mudarAgente(c1, { target: { checked: false } })
     assert.deepEqual(t.chamadas.at(-1), ['PATCH', '/api/atendimento/canais/c-001', { agente: false }])
     assert.doesNotMatch(h2, /data-janela-conta[\s\S]*>(Observar|Humano|Copiloto|Automático)</, 'o modo não aparece na janela')
+    // A janela mostra o mesmo erro da linha: o em aberto, ou "Nenhum em aberto" e o último que já passou.
+    const erroDaJanela = () => texto(/data-erro-da-conta[^>]*>([\s\S]*?)<\/dd>/.exec(h2)?.[1] ?? '')
+    t.p.fechar()
+    t.p.abrir(t.p.visiveis.find((c) => c.id === 'c-011'))
+    h2 = await t.html()
+    assert.match(erroDaJanela(), /^Robô sem sinal Em aberto: 677 h Observações: o robô do Mac mini/)
+    t.p.fechar()
+    t.p.abrir(t.p.visiveis.find((c) => c.id === 'c-004'))
+    h2 = await t.html()
+    assert.equal(erroDaJanela(), 'Nenhum em aberto Já passou: leu de novo depois · último erro: 9 h Observações: imap TimeoutError: The read operation timed out')
+    t.p.fechar()
+    t.p.abrir(t.p.visiveis.find((c) => c.id === 'c-002'))
+    h2 = await t.html()
+    assert.equal(erroDaJanela(), '—')
+    t.p.fechar()
     // Quem não é admin: a caixinha do agente desligada.
     const u = await pagina({ user: { role: 'user', status: 'active', atendimento: true, atendimento_mexe: true }, admin: false })
     u.p.abrir(u.p.visiveis.find((c) => c.id === 'c-001'))
@@ -322,6 +394,11 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
     assert.match(setupSrc, /case 'conexao': return conexaoTexto\(n\.conexao\?\.codigo\)/)
     assert.match(setupSrc, /case 'envio': return ativadoTexto\(n\.envio_ligado\)/)
     assert.match(setupSrc, /case 'ultima_leitura': return horasDesde\(n\.ultimo_recebido_em, agora\.value\)/)
+    // O Erro do número: só em aberto com a Conexão desativada (a saúde de hoje, não a data da última
+    // mensagem — a mesma régua de Contas); com a Conexão ativada, "—" e "Já passou" no mouse.
+    assert.match(setupSrc, /case 'erro': return erroDoNumeroEmAberto\(n\) \? resumoDoErro\(n\.ultimo_erro\) : ''/)
+    assert.match(setupSrc, /const erroDoNumeroEmAberto = \(n: NumeroZap\) =>\n\s+!CONEXAO_ATIVADA\.includes\(String\(n\.conexao\?\.codigo \?\? ''\)\) && !!String\(n\.ultimo_erro \?\? ''\)\.trim\(\)/)
+    assert.match(setupSrc, /dicaDoErro\(\{ ultimo_erro: n\.ultimo_erro, ultimo_erro_em: n\.ultimo_erro_em, ultimo_ok_em: n\.ultimo_recebido_em \}, erroDoNumeroEmAberto\(n\), agora\.value\)/)
     // A linha FECHADA "Apps da Meta (N)" em cima da tabela, com a tela de antes inteira dentro.
     assert.match(tplSem, /<details ref="appsEl" class="[^"]*" data-apps-da-meta :open="appsAbertos"/)
     assert.match(tplSem, /<summary[^>]*>Apps da Meta \(\{\{ tela\?\.apps\.length \?\? 0 \}\}\)<\/summary>/)

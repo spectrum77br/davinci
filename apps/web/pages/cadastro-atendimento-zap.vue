@@ -9,9 +9,9 @@
 // Colunas (todas centralizadas e com a mesma largura): caixinha | Plataforma | Conta (as duas do
 // canal do número: canal_id → GET /api/atendimento/canais) | Número | Conexão ("Ativado"/
 // "Desativado"; o motivo de hoje no mouse — lib/atendimentoCadastros, `conexaoTexto`) | Última
-// leitura (só as horas desde a última mensagem recebida; "—" se nunca leu) | Erro (resumido, como
-// em Contas) | Respostas no mês | Envio ("Ativado"/"Desativado", texto simples) | Testar conexão (um
-// botão pequeno, só o símbolo).
+// leitura (só as horas desde a última mensagem recebida; "—" se nunca leu) | Erro (só o erro em
+// aberto, com a Conexão desativada; resumido como em Contas) | Respostas no mês | Envio ("Ativado"/
+// "Desativado", texto simples) | Testar conexão (um botão pequeno, só o símbolo).
 // Barra: Buscar número… | Layout (caixinha + Filtrar) | Excel | Atualizar | + Incluir e, à
 // direita, Selecionar todos | lixeira | "N números · N selecionados".
 // Em cima da tabela, a linha FECHADA "▸ Apps da Meta (N)" com TUDO o que existe hoje — a tela
@@ -30,7 +30,7 @@ import { comoLista, erroDaApi, fmtDataHora, plataformaInfo, useRelogio, type Can
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { useSelecaoLote } from '~/composables/useSelecaoLote'
 import { csvDoExcel } from '~/lib/acessoGrupos'
-import { VAZIO, ativadoTexto, conexaoTexto, dicaDoErro, horasDesde, resumoDoErro } from '~/lib/atendimentoCadastros'
+import { CONEXAO_ATIVADA, VAZIO, ativadoTexto, conexaoTexto, dicaDoErro, horasDesde, resumoDoErro } from '~/lib/atendimentoCadastros'
 import { isoToday } from '~/lib/date'
 import { chaveNome, opcoesDeNomes, passaBusca, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 
@@ -114,15 +114,19 @@ function textoDaCelula(n: NumeroZap, coluna: ChaveColuna): string {
     case 'numero': return n.display_phone_number || ''
     case 'conexao': return conexaoTexto(n.conexao?.codigo)
     case 'ultima_leitura': return horasDesde(n.ultimo_recebido_em, agora.value)
-    case 'erro': return resumoDoErro(n.ultimo_erro)
+    case 'erro': return erroDoNumeroEmAberto(n) ? resumoDoErro(n.ultimo_erro) : ''
     case 'respostas': return (n.respostas_mes ?? 0).toLocaleString('pt-BR')
     case 'envio': return ativadoTexto(n.envio_ligado)
     case 'testar': return ''
   }
 }
-// O erro do número "já resolvido" quando chegou mensagem depois dele.
+// O erro do número só está EM ABERTO com a Conexão desativada (a saúde de hoje — zap_saude.conexao —,
+// não a data da última mensagem: a mesma régua de Contas, conferida na tela logada em 10/12/2026). Com a
+// Conexão ativada o erro guardado já passou: "—" na coluna e, no mouse, "Já passou".
+const erroDoNumeroEmAberto = (n: NumeroZap) =>
+  !CONEXAO_ATIVADA.includes(String(n.conexao?.codigo ?? '')) && !!String(n.ultimo_erro ?? '').trim()
 const dicaDoErroDoNumero = (n: NumeroZap) =>
-  dicaDoErro({ ultimo_erro: n.ultimo_erro, ultimo_erro_em: n.ultimo_erro_em, ultimo_ok_em: n.ultimo_recebido_em }, agora.value)
+  dicaDoErro({ ultimo_erro: n.ultimo_erro, ultimo_erro_em: n.ultimo_erro_em, ultimo_ok_em: n.ultimo_recebido_em }, erroDoNumeroEmAberto(n), agora.value)
 function tituloDaCelula(n: NumeroZap, coluna: ChaveColuna): string | undefined {
   switch (coluna) {
     case 'numero': return n.nome_na_barra || n.verified_name || undefined
