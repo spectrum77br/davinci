@@ -245,4 +245,10 @@ async def test_patch_config_aceita_so_de_0_a_999_dias(
         json={"tempo_reposicao": 0, "tempo_estoque": 999},
     )
     assert r.status_code == 200, r.text
-    assert r.json() == {"categoria": "celular", "tempo_reposicao": 0, "tempo_estoque": 999}
+    # M-679: a resposta traz também as tags_envio (aqui, sem Tag de envio cadastrada).
+    assert r.json() == {
+        "categoria": "celular",
+        "tempo_reposicao": 0,
+        "tempo_estoque": 999,
+        "tags_envio": [],
+    }

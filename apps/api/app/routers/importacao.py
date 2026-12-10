@@ -232,7 +232,10 @@ async def patch_config(
             setattr(row, k, v)
     await session.commit()
     await session.refresh(row)
-    return ImportConfigOut.model_validate(row, from_attributes=True)
+    out = ImportConfigOut.model_validate(row, from_attributes=True)
+    # M-679: a resposta completa, como o GET (a tela troca o config inteiro pela resposta).
+    out.tags_envio = list(await _tags_envio(session))
+    return out
 
 
 # ── Cotação params (aba Cotação do Celular, etapa 3) ──────────────

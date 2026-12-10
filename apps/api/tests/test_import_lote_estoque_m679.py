@@ -262,6 +262,8 @@ async def test_fechar_lanca_na_tag_do_lote_e_cria_a_coluna_vazia(
     assert [x["tag"] for x in r.json()["items"] if x["nome"] == "AG299"] == [".ci"]
     r = await client.get(f"{API}/config", params={"categoria": "celular"})
     assert r.json()["tags_envio"] == sorted(TAGS)
+    r = await client.patch(f"{API}/config", params={"categoria": "celular"}, json={})
+    assert r.json()["tags_envio"] == sorted(TAGS), "o PATCH também (a tela troca o config todo)"
 
 
 async def test_eletro_cd_lanca_no_proprio_codigo_sem_copia(client, db, tags, erp, fila, admin):
