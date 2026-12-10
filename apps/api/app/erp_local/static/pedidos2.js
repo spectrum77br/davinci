@@ -37,8 +37,13 @@ const pvOwnTab=()=>!state?.consulta?.active&&!document.body.classList.contains('
 //     e situação são só texto. A etiqueta guardada no sistema imprime como no Controle de Estoque (o botão e as
 //     marcadas), para quem tem o Controle de Estoque "ver" (as rotas são as de lá);
 //   - sem o estado do ERP: o Atualizar e a releitura de cada minuto pedem só a lista.
+// 10/12/2026 (Eduardo: o pessoal do Controle de Estoque passa a trabalhar aqui, "travada em layout"): entram o Status
+// na plataforma e o Envio (a leitura da Logística, POST /api/pedidos-venda/logistica) e o Chamado (POST
+// /api/pedidos-venda/chamados), só texto, sem painel. Para o operador de estoque o servidor manda a tabela travada
+// (acesso_colunas.COLUNAS_DO_ESTOQUE, sem Layout). O Imprimir some no pedido cuja etiqueta a pessoa não imprime
+// (`restrita`: algum item de outro armazém ou equipe), como no Controle de Estoque.
 const PV_CONSULTA_ROTA='/api/pedidos-consulta/lista';
-const PV_CONSULTA=new Set(['data','cliente','total','situacao','previsao_entrega','conta','corte','numero','produtos','sku','qtd','produtos_categoria','tag_envio','cep','imprimir','etiqueta','impressao','rastreamento','video_envio','video_devolucao']);
+const PV_CONSULTA=new Set(['data','cliente','total','situacao','status','envio','previsao_entrega','conta','corte','numero','produtos','sku','qtd','produtos_categoria','tag_envio','cep','imprimir','etiqueta','impressao','rastreamento','chamado','video_envio','video_devolucao']);
 // O "Filtrar" do Layout que não depende do cadastro do ERP (Produtos e Código buscam nele).
 const PV_CONSULTA_FILTRA=new Set(['produtos_categoria','tag_envio','etiqueta','rastreamento']);
 const pvConsulta=()=>erpNivel==='movimentacao'&&erpPessoa?.pedidos===true;
@@ -343,6 +348,22 @@ function pvChamadosEnsure({force=false}={}){
  },()=>{if(seq===pvChamados.seq)pvChamados={...pvChamados,state:'erro',pedidos:{},index:new Map()};return false;})
  .finally(()=>{if(seq===pvChamados.seq)pvDepsArrived();});
  return pvChamados.promise;
+}
+// Na consulta (10/12/2026): só os pedidos da página, pela rota da cerca (o pessoal do estoque não tem os Chamados).
+function pvChamadosConsultaEnsure(){
+ if(typeof davinciPost!=='function'||!storeSales)return;
+ const pares=(storeSales.items||[]).filter(s=>/^\d{1,20}$/.test(String(s.bling_number||''))).map(s=>({numero:String(s.bling_number),marketplace:s.number?String(s.number).slice(0,60):null}));
+ const key=`consulta|${pares.map(p=>p.numero).sort().join(',')}`;
+ if(key===pvChamados.from)return;
+ const seq=++pvChamados.seq;pvChamados.from=key;pvChamados.state=pvChamados.state==='ok'?'ok':'loading';
+ if(!pares.length){pvChamados={...pvChamados,state:'ok',pedidos:{},index:new Map()};return;}
+ davinciPost('/api/pedidos-venda/chamados',{pedidos:pares}).then(d=>{
+  if(seq!==pvChamados.seq)return;
+  const pedidos=d&&typeof d.pedidos==='object'&&d.pedidos?d.pedidos:{},index=new Map();
+  for(const [k,v] of Object.entries(pedidos)){if(!v||typeof v!=='object')continue;for(const n of [k,v.pedido_bling,v.pedido_marketplace])if(n!==null&&n!==undefined&&n!==''){const key2=String(n),old=index.get(key2);if(!old||old.estado!=='aberto'&&v.estado==='aberto')index.set(key2,v);}}
+  pvChamados={...pvChamados,state:'ok',pedidos,index};
+ }).catch(()=>{if(seq===pvChamados.seq)pvChamados={...pvChamados,state:'erro',pedidos:{},index:new Map()};})
+ .finally(()=>{if(seq===pvChamados.seq&&pvOnList())pvRender();});
 }
 const pvChamadoOf=s=>pvChamados.index.get(String(s.bling_number??''))||pvChamados.index.get(String(s.number??''))||null;
 // Contrato §8: as três marcadas = sem filtro; com "Sem chamado", tira os de estado desmarcado; sem ele,
@@ -916,8 +937,8 @@ function pvCell(c,s,key){
   case 'status':{
    const caso=pvStatusOf(s),texto=pvStatusTexto(s);
    if(!texto&&!caso)return `<td>${pvDash}</td>`;
-   // Sem a rota (API antiga ou fora do ar) não há o que abrir: só o texto.
-   if(pvStatus.state==='erro')return `<td${pvTip(texto)}>${esc(texto)}</td>`;
+   // Sem a rota (API antiga ou fora do ar) não há o que abrir: só o texto. Na consulta, também só o texto.
+   if(pvStatus.state==='erro'||pvConsulta())return `<td${pvTip(texto)}>${esc(texto||pvDash)}</td>`;
    // 09/12/2026: a localização saiu daqui (da dica e do painel) e é a coluna Localização do Layout.
    const dica=`${texto||'Sem status'} — clique para ver o status e o envio`;
    return `<td><button type="button" class="pv-link pv-status" data-pv-status="${esc(key)}" title="${esc(dica)}">${esc(texto||pvDash)}</button></td>`;
@@ -929,6 +950,7 @@ function pvCell(c,s,key){
   }
   case 'envio':{
    const e=pvEnvioOf(s);if(!e)return `<td>${pvDash}</td>`;
+   if(pvConsulta())return `<td class="pv-envio${e.modo==='flex'?' is-flex':''}${e.fonte==='cadastro'?' is-cadastro':''}"${pvTip(pvEnvioDica(e))}>${esc(e.nome)}</td>`;
    // 03/12/2026: o clique abre o painel "Envio do pedido N" (pedidos2-paineis.js).
    return `<td class="pv-envio${e.modo==='flex'?' is-flex':''}${e.fonte==='cadastro'?' is-cadastro':''}"><button type="button" class="pv-link pv-envio-botao" data-pv-envio="${esc(key)}" title="${esc(`${pvEnvioDica(e)} — clique para ver o envio, o status e o chamado`)}">${esc(e.nome)}</button></td>`;
   }
@@ -957,6 +979,7 @@ function pvCell(c,s,key){
    // Estoque, em qualquer modo e também na venda de uma cópia ou que já saiu (a etiqueta é a do sistema, não
    // a lida na conta). A caixinha avisa que a última página vai dentro da caixa.
    const x=pvExpOf(s);if(pvPresencial(s)||!x?.etiqueta_em)return pvExpVazio();
+   if(x.restrita)return `<td${pvTip(PV_IMPRIMIR_RESTRITA)} data-pv-imprimir-restrita>${pvDash}</td>`;
    return `<td><a class="pv-imprimir" data-pv-imprimir="${esc(s.bling_number)}" href="${esc(pvEtiquetaUrl(s.bling_number))}" target="_blank" rel="noopener" title="${esc(x.nf_caixa?PV_IMPRIMIR_CAIXA:PV_IMPRIMIR)}">${PV_IMPRESSORA}Imprimir${x.nf_caixa?PV_CAIXA:''}</a></td>`;
   }
   case 'etiqueta':{
@@ -1060,6 +1083,8 @@ function storeSalesPage(){
   // Quem só consulta: a lista e o que o DaVinci guarda dos pedidos da página; nada da Logística, do Flex ou do ERP.
   loadStoreSales();
   if(PV_EXP_COLUNAS.some(pvShown))pvExpEnsure();
+  if(pvShown('status')||pvShown('envio'))pvStatusEnsure();
+  if(pvShown('chamado'))pvChamadosConsultaEnsure();
   const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
   return `<section class="native-list pv-list pv-consulta${pvImprime()?'':' pv-sem-pick'}${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}" data-pv-consulta>${pvSubabas()}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div></div></section>`;
  }
@@ -1223,6 +1248,7 @@ async function pvExcel(){
 // tem equipe só imprime pedido das contas dela. Uma etiqueta abre numa aba pelo botão da coluna "Imprimir
 // etiqueta" (abrir é imprimir); as dos marcados saem juntas num PDF baixado, na ordem da lista.
 const PV_IMPRIMIR='Abrir a etiqueta pronta para impressão';
+const PV_IMPRIMIR_RESTRITA='Etiqueta restrita: o pedido tem item de outro armazém ou de outra equipe. Quem imprime é o responsável pelo pacote inteiro.';
 const PV_IMPRIMIR_CAIXA='Saem 3 páginas: etiqueta, NF de 1% (vai com a etiqueta) e NF de 100% — a última vai DENTRO DA CAIXA';
 // Os desenhos do botão (os mesmos de lá: a impressora e, com a nota da caixa, a caixinha).
 const pvIcone12=(paths,extra='')=>`<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>${paths}</svg>`;
@@ -1261,7 +1287,7 @@ async function pvImprimirLote(qual){
  try{
   // O que o sistema tem de cada marcado agora (os de outras páginas e com as colunas desligadas também).
   let lido;try{lido=(await davinciPost('/api/pedidos-venda/expedicao',{numeros})).pedidos||{};}catch(err){message(err?.message||'Sem resposta do DaVinci. Tente de novo.',true);return;}
-  const prontos=numeros.filter(n=>lido[n]?.etiqueta_em);
+  const prontos=numeros.filter(n=>lido[n]?.etiqueta_em&&!lido[n].restrita);
   if(!prontos.length){message(PV_ETQ_NENHUMA,true);return;}
   // Imprimir de novo pode (a etiqueta rasga), mas avisa, para não duplicar sem querer.
   const impressas=prontos.filter(n=>lido[n].impressa_em);

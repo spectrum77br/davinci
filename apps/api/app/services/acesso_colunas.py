@@ -143,6 +143,10 @@ _PEDIDOS = Tabela(
         Coluna("cliente", "Cliente", campos=("buyer",)),
         Coluna("total", "Total (R$)", campos=("total",)),
         Coluna("situacao", "Situação"),
+        # 10/12/2026: Status na plataforma e Envio (a leitura da Logística) e Chamado entram na consulta
+        # para o pessoal do estoque (as colunas de trabalho deles, abaixo).
+        Coluna("status", "Status na plataforma"),
+        Coluna("envio", "Envio"),
         Coluna("previsao_entrega", "Previsão de entrega"),
         Coluna("conta", "Conta"),
         Coluna("corte", "Horário de corte"),
@@ -157,6 +161,7 @@ _PEDIDOS = Tabela(
         Coluna("etiqueta", "Etiqueta"),
         Coluna("impressao", "Impressão"),
         Coluna("rastreamento", "Rastreamento"),
+        Coluna("chamado", "Chamado"),
         Coluna("video_envio", "Vídeo envio"),
         Coluna("video_devolucao", "Vídeo devolução"),
     ),
@@ -259,9 +264,37 @@ def resultado(grupos: Iterable[tuple[Any, Any]]) -> dict[str, dict[str, Any]] | 
     return saida or None
 
 
+# 10/12/2026 (Eduardo: o pessoal do Controle de Estoque passa a trabalhar na tela Pedidos, "travada em
+# layout"): para o operador de estoque (services/erp_acesso.operador_de_estoque) a tabela "pedidos" abre
+# sempre com as colunas de trabalho — as do Controle de Estoque que a tela Pedidos já tem — e sem o
+# botão Layout, por cima do que os grupos dele digam. O Pedido marketplace é fixo na tela.
+COLUNAS_DO_ESTOQUE = (
+    "data", "cliente", "situacao", "status", "envio", "previsao_entrega", "conta", "produtos", "sku",
+    "qtd", "tag_envio", "imprimir", "etiqueta", "impressao", "rastreamento", "chamado", "video_envio",
+)
+
+
+def _travada_do_estoque() -> dict[str, Any]:
+    return {
+        "ocultas": [c for c in _PEDIDOS.chaves if c not in COLUNAS_DO_ESTOQUE],
+        "sem_layout": True,
+    }
+
+
 def da_pessoa(user: User | None) -> dict[str, dict[str, Any]]:
     """O que o /me manda para a tela: por tabela, as colunas desligadas e se o Layout saiu.
-    Administrador (e quem não tem nada fechado): vazio."""
+    Administrador (e quem não tem nada fechado): vazio. O operador de estoque: a "pedidos" travada."""
+    saida = _dos_grupos(user)
+    if user is not None and user.role != UserRole.ADMIN:
+        from app.services import erp_acesso
+
+        if erp_acesso.operador_de_estoque(user):
+            saida[_PEDIDOS.chave] = _travada_do_estoque()
+    return saida
+
+
+def _dos_grupos(user: User | None) -> dict[str, dict[str, Any]]:
+    """Só o que os grupos da pessoa fecham (users.colunas_grupo)."""
     if user is None or user.role == UserRole.ADMIN:
         return {}
     guardado = user.colunas_grupo
@@ -310,10 +343,16 @@ _PEDIDOS_OPERACIONAIS = {
 }
 
 
+def sem_layout_dos_grupos(user: User | None, tabela: str) -> bool:
+    return bool(_dos_grupos(user).get(tabela, {}).get("sem_layout", False))
+
+
 def campos_fechados_na_operacao(user: User) -> frozenset[str]:
+    # Só os grupos: a trava do operador de estoque (da_pessoa) é da tela Pedidos e não corta o
+    # Controle de Estoque nem a PedidosEstoque (o número do pedido, a etiqueta e o corte de lá).
+    fechadas = _dos_grupos(user).get("pedidos", {}).get("ocultas", ())
     return frozenset(
-        campo for coluna in ocultas(user, "pedidos")
-        for campo in _PEDIDOS_OPERACIONAIS.get(coluna, ())
+        campo for coluna in fechadas for campo in _PEDIDOS_OPERACIONAIS.get(coluna, ())
     )
 
 

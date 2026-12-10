@@ -127,7 +127,8 @@ async def pedidos_operacao(
                 item.pop(campo, None)
     return {
         "colunas": [coluna for coluna in COLUNAS if coluna not in cortados],
-        "sem_layout": acesso_colunas.da_pessoa(user).get("pedidos", {}).get("sem_layout", False),
+        # Só os grupos: a trava do operador de estoque (10/12/2026) é da tela Pedidos do ERP.
+        "sem_layout": acesso_colunas.sem_layout_dos_grupos(user, "pedidos"),
         "data": itens,
         "periodo": {"inicio": inicio, "fim": fim},
     }

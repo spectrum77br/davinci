@@ -187,13 +187,11 @@ async def test_consulta_e_estoque_juntos_usam_apenas_a_operacao_com_as_colunas_d
     catalogo = AsyncMock(return_value={})
     monkeypatch.setattr(pedidos_estoque_catalogo, "por_sku", catalogo)
     me = (await client.get("/api/auth/me")).json()
-    assert me["erp_pedidos_estoque"] and not me["erp_pedidos"]
+    # 10/12/2026 (migração Controle de Estoque → Pedidos): o pessoal de estoque também tem o
+    # Pedidos de consulta; os dados do ERP continuam fechados.
+    assert me["erp_pedidos_estoque"] and me["erp_pedidos"]
     assert me["sales_teams"] == [101] and me["stock_tags"] == ["pi"]
-    for rota, corpo in (
-        ("/api/pedidos-consulta/lista", {}),
-        ("/api/pedidos-venda/expedicao", {"numeros": ["961001"]}),
-    ):
-        assert (await client.post(rota, json=corpo)).status_code == 403
+    assert me["colunas"]["pedidos"]["sem_layout"] is True
     assert (await client.get("/api/erp-gate/authorize")).status_code == 403
     resposta = await client.get(URL, params=PERIODO)
     assert resposta.status_code == 200, resposta.text

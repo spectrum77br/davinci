@@ -96,8 +96,14 @@ def test_m258_chave_ligada_ninguem_entra_pela_tag(monkeypatch):
     _lista(monkeypatch, erp="liberado@exemplo.com")
     monkeypatch.setattr(estoque_movimentacao, "SO_ADMINISTRADOR", True)
     assert not erp_acesso.so_movimentacao(_operador())
-    assert erp_acesso.nivel(_operador()) is None
-    assert _cliente(_operador()).get("/api/erp-gate/authorize-tela").status_code == 403
+    # 10/12/2026 (migração Controle de Estoque → Pedidos): a chave fecha só a Movimentação; o
+    # operador entra pela tela do Pedidos de consulta (a rota da Movimentação tem a própria trava).
+    assert erp_acesso.ve_pedidos(_operador()) and erp_acesso.nivel(_operador()) == "movimentacao"
+    assert _cliente(_operador()).get("/api/erp-gate/authorize-tela").status_code == 204
+    assert _cliente(_operador()).get("/api/erp-gate/authorize").status_code == 403
+    sem_tag = _operador(stock_tags=[])
+    assert erp_acesso.nivel(sem_tag) is None
+    assert _cliente(sem_tag).get("/api/erp-gate/authorize-tela").status_code == 403
     # O liberado continua igual nos dois portões.
     admin = SimpleNamespace(id="a1", email="liberado@exemplo.com", role=UserRole.ADMIN)
     r = _cliente(admin).get("/api/erp-gate/authorize-tela")

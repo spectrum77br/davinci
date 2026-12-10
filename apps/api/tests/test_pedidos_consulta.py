@@ -151,11 +151,13 @@ async def test_quem_entra_e_o_que_o_me_diz(client, erp, pessoa_de, auth_as, monk
     assert await entra(sem_permissao) == (False, 403, 403, 403)
     sem_tag = await pessoa_de(role=UserRole.USER, permissions=VER)
     assert await entra(sem_tag) == (False, 403, 403, 403)
+    # 10/12/2026 (Eduardo, migração Controle de Estoque → Pedidos): quem tem Controle de Estoque
+    # "ver" e tag de estoque entra no Pedidos de consulta, dentro da cerca das tags.
     so_ver_estoque = await pessoa_de(
         role=UserRole.USER, stock_tags=["pi"],
         permissions={"controle_estoque": {"view": True, "edit": True, "delete": True}},
     )
-    assert (await entra(so_ver_estoque))[0::3] == (False, 403)
+    assert (await entra(so_ver_estoque))[0::3] == (True, 200)
     # Administrador fora da lista do ERP: nada; o liberado lê tudo, sem cerca (para conferir).
     fora = await pessoa_de(role=UserRole.ADMIN, email="fora@davinci-test.com")
     assert (await entra(fora))[0::3] == (False, 403)

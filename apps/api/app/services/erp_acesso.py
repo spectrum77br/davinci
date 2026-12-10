@@ -86,15 +86,28 @@ def ve_pedidos_estoque(user: User) -> bool:
 # as tags de estoque da pessoa (ou todas, para o gerente de etiquetas) e as lojas da equipe dela;
 # sem tag e sem ser gerente de etiquetas não há o que mostrar, então nem entra. Pela mesma porta
 # da Movimentação (a tela, sem nenhum dado do ERP no navegador: quem lê é a API do DaVinci).
+# 10/12/2026 (Eduardo: "o pessoal do controle de estoque onde eles emitem as etiquetas ... vao ser
+# migrados para a aba nova pedidos ... eles so vao ver os processos deles"; "controle de estoque vamos
+# tirar, vai ficar so pedidos"): o operador de estoque (`ve_pedidos_estoque`: Controle de Estoque "ver"
+# e tag) passa a ler os pedidos por esta tela, sem precisar da permissão erp_pedidos. Antes ele ficava
+# de fora de propósito, porque a cerca daqui é por pedido; o dono aceitou que o pedido dividido entre
+# armazéns apareça para os dois (a etiqueta continua só com TODOS os itens dentro, routers/estoque.py),
+# e a cerca passou a ser a coluna Tag de envio (erp_local/store_sales_filtros.within).
 def ve_pedidos(user: User) -> bool:
     if user.role == UserRole.ADMIN or getattr(user, "status", None) != UserStatus.ACTIVE:
         return False
+    if ve_pedidos_estoque(user):
+        return True
     permissoes = user.permissions or {}
-    # Com acesso operacional, a separação é por item. A consulta de pedidos inteiros
-    # pode conter itens de outras tags do mesmo pedido.
-    if (permissoes.get("erp_pedidos") or {}).get("view") is not True or ve_pedidos_estoque(user):
+    if (permissoes.get("erp_pedidos") or {}).get("view") is not True:
         return False
     return _tem_tag(user) or permissoes.get("controle_estoque_pedidos_todas_tags") is True
+
+
+def operador_de_estoque(user: User) -> bool:
+    """Quem trabalha na tela Pedidos no lugar do Controle de Estoque (10/12/2026): o Layout dele é
+    travado nas colunas de trabalho (services/acesso_colunas.da_pessoa)."""
+    return ve_pedidos_estoque(user)
 
 
 def nivel(user: User) -> str | None:

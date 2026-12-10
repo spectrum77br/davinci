@@ -60,7 +60,9 @@ function middleware(rel, auth, host = 'app.hadken.com') {
   for (const u of [OPERADOR_PEDIDOS, SO_PEDIDOS, SUPERVISOR_PEDIDOS]) assert.equal(erp(u, '/erp-pedidos'), undefined)
   for (const host of ['gestaoestoque.com', 'www.gestaoestoque.com']) {
     assert.deepEqual(erp(SO_PEDIDOS, '/erp-pedidos', host), { para: '/403' })
-    assert.deepEqual(erp(OPERADOR_PEDIDOS, '/erp-pedidos', host), controle, 'no portal de estoque não há consulta: o Controle')
+    // 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"): o pessoal de estoque com
+    // erp_pedidos abre a tela Pedidos também no portal (tests/pedidos-estoque-migracao-1012.cjs).
+    assert.equal(erp(OPERADOR_PEDIDOS, '/erp-pedidos', host), undefined, 'no portal, o pessoal de estoque abre o Pedidos')
     assert.equal(erp(comPedidos, '/erp-pedidos', host), undefined, 'a tabela operacional abre também no portal')
     assert.deepEqual(erp(ADMIN_LIBERADO, '/erp-pedidos', host), controle, 'o portal não monta o ERP')
   }
@@ -77,6 +79,8 @@ function middleware(rel, auth, host = 'app.hadken.com') {
     assert.deepEqual(antigo(u, cheio), { para: { path: '/controle-estoque', query: { aba: 'pedidos', data_inicio: '2026-12-08', data_fim: '2026-12-09', pedido: 'MP-45' } } })
   }
   assert.deepEqual(antigo(comPedidos, { aba: 'operacao' }), { para: { path: '/controle-estoque', query: { aba: 'pedidos' } } })
+  // 10/12/2026: quem já está na tela nova (erp_pedidos com o Controle de Estoque) fica no Pedidos com o link antigo.
+  for (const host of ['app.hadken.com', 'gestaoestoque.com']) assert.equal(antigo(OPERADOR_PEDIDOS, cheio, host), undefined)
   assert.deepEqual(antigo(comPedidos, { aba: 'operacao', subaba: 'envios' }, 'gestaoestoque.com'), { para: { path: '/controle-estoque', query: { aba: 'envios' } } })
   assert.deepEqual(antigo(comPedidos, { aba: 'operacao', subaba: 'estoque', pedido: ['a'] }), { para: { path: '/controle-estoque', query: {} } })
   // Quem não opera o Controle de Estoque não é levado para lá: a consulta segue no Pedidos; sem nada, /403.
@@ -143,15 +147,17 @@ function menu() {
   // O perfil com outros módulos conserva o Estoque e a operação de Pedidos.
   assert.ok(rotas({ ...OPERADOR_PI, erp_pedidos_estoque: true }).includes('/erp-pedidos'))
   assert.ok(rotas({ ...OPERADOR_PI, erp_pedidos_estoque: true }, { host: 'gestaoestoque.com' }).includes('/erp-pedidos'))
-  assert.deepEqual(rotas(OPERADOR_PEDIDOS), ['/controle-estoque', '/erp-pedidos', '/erp-produtos', '/nf-cadastros'])
-  assert.deepEqual(montarMenu(OPERADOR_PEDIDOS).visibleSections.value[0].items.map(i => i.label), ['Controle de Estoque', 'Pedidos', 'Estoque', 'Faturador'])
+  // 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"): com erp_pedidos, sem o Controle.
+  assert.deepEqual(rotas(OPERADOR_PEDIDOS), ['/erp-pedidos', '/erp-produtos', '/nf-cadastros'])
+  assert.deepEqual(montarMenu(OPERADOR_PEDIDOS).visibleSections.value[0].items.map(i => i.label), ['Pedidos', 'Estoque', 'Faturador'])
   assert.deepEqual(rotas(SO_PEDIDOS), ['/erp-pedidos'], 'permissão de consulta isolada')
   for (const opts of [{ host: 'gestaoestoque.com' }, { servidor: 'gestaoestoque.com' }]) {
-    assert.deepEqual(rotas(OPERADOR_PEDIDOS, opts), ['/controle-estoque', '/erp-pedidos', '/nf-cadastros'], 'portal de estoque mostra só a operação autorizada')
+    assert.deepEqual(rotas(OPERADOR_PEDIDOS, opts), ['/erp-pedidos', '/nf-cadastros'], 'portal de estoque: o Pedidos no lugar do Controle')
     assert.ok(!rotas(SO_PEDIDOS, opts).includes('/erp-pedidos'), 'o portal de estoque não oferece consulta comercial')
   }
   const supPedidos = rotas(SUPERVISOR_PEDIDOS)
   assert.equal(supPedidos.filter(p => p === '/erp-pedidos').length, 1)
+  assert.ok(!supPedidos.includes('/controle-estoque'), 'com outros módulos também perde o Controle de Estoque')
   assert.ok(supPedidos.includes('/erp-produtos'))
   const sup = rotas(SUPERVISOR)
   assert.ok(sup.includes('/erp-produtos') && sup.includes('/erp-pedidos'), JSON.stringify(sup))
@@ -188,7 +194,8 @@ function menu() {
     Promise.all(['/erp-pedidos', '/erp-produtos', '/tarefas', '/', '/403'].map((p) => global(SO_PEDIDOS, p))),
   ]).then(([estoque, pedidos, tarefas, semNivel, controle, produtos, produtosFora, soEstoque, semNada, comPedidos, soPedidos]) => {
     // 09/12/2026: o operador com o Pedidos de consulta abre também o Pedidos, e continua preso às telas dele.
-    assert.deepEqual(comPedidos, [undefined, undefined, { para: '/controle-estoque' }])
+    // 10/12/2026: e a casa dele passa a ser o Pedidos (o Controle de Estoque saiu).
+    assert.deepEqual(comPedidos, [undefined, undefined, { para: '/erp-pedidos' }])
     const casaPedidos = { para: '/erp-pedidos' }
     assert.deepEqual(soPedidos, [undefined, casaPedidos, casaPedidos, casaPedidos, undefined], 'só o Pedidos: a casa é o Pedidos, e o /403 não volta em círculo')
     const casa = { para: '/erp-produtos' }

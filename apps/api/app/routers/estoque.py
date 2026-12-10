@@ -386,6 +386,17 @@ async def _exigir_pacotes_visiveis(
     session: AsyncSession, user: User, numeros: list[str], *, consulta_fiscal: bool = False,
 ) -> None:
     """O PDF é indivisível: etiqueta, declaração e NF podem identificar qualquer item do pacote."""
+    fora = await pacotes_fora_da_cerca(session, user, numeros, consulta_fiscal=consulta_fiscal)
+    if fora:
+        raise HTTPException(403, detail={"code": "pedido_de_outra_equipe", "pedidos": fora})
+
+
+async def pacotes_fora_da_cerca(
+    session: AsyncSession, user: User, numeros: list[str], *, consulta_fiscal: bool = False,
+) -> list[str]:
+    """Os pedidos cuja etiqueta a pessoa NÃO imprime: algum item fora das tags ou das lojas dela
+    (ou o pedido não achado). 10/12/2026: também a tela Pedidos, para esconder o Imprimir do pedido
+    dividido entre armazéns (routers/pedido_expedicao, `restrita`), como o Controle de Estoque."""
     lojas = await _lojas_da_equipe(session, user)
     # O auditor fiscal sem atribuição de galpão já consulta a etiqueta via Notas Fiscais.
     # É um direito independente, apenas de leitura. Um operador mantém a própria cerca.
@@ -395,7 +406,7 @@ async def _exigir_pacotes_visiveis(
     else:
         tags = _tags_pedidos(user, None)
     if tags is None and lojas is None:
-        return
+        return []
     itens = (await session.execute(
         select(BlingOrder.numero, pedido_armazem.codigo_de_saida_sql(), BlingOrder.loja)
         .where(BlingOrder.numero.in_(numeros)).distinct()
@@ -407,9 +418,7 @@ async def _exigir_pacotes_visiveis(
         encontrados.add(numero)
         if not _item_na_operacao(sku, loja, tags, lojas, centros):
             impedidos.add(numero)
-    fora = [n for n in numeros if n not in encontrados or n in impedidos]
-    if fora:
-        raise HTTPException(403, detail={"code": "pedido_de_outra_equipe", "pedidos": fora})
+    return [n for n in numeros if n not in encontrados or n in impedidos]
 
 
 def _resolve_dates(

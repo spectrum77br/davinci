@@ -151,6 +151,8 @@ type Item = {
   soComPermissao?: boolean
   // Com soComPermissao: também aparece pra quem tem `view` num destes recursos.
   tambemCom?: string[]
+  // 10/12/2026: some para quem já trabalha na tela Pedidos do ERP no lugar do Controle de Estoque.
+  foraDaTelaNova?: boolean
   featureFlag?: 'marketing'
   // Grupo unificado (lib/navGroups): o item destaca quando QUALQUER rota
   // do grupo está ativa, e some quando o usuário não pode ver nenhuma aba.
@@ -187,7 +189,7 @@ function groupItem(
 
 const itemControleEstoque: Item = {
   to: '/controle-estoque', label: 'Controle de Estoque', icon: Warehouse,
-  resource: 'controle_estoque', soComPermissao: true,
+  resource: 'controle_estoque', soComPermissao: true, foraDaTelaNova: true,
 }
 const itemPedidos: Item = { to: '/erp-pedidos', label: 'Pedidos', icon: ShoppingCart, pedidos: true }
 const itemFaturadorUpload: Item = { to: '/nf-cadastros', label: 'Faturador', icon: ReceiptText }
@@ -369,6 +371,11 @@ const naGestaoEstoque = hostAtual().toLowerCase().endsWith('gestaoestoque.com')
 const soMovimentacao = computed(() => auth.user?.erp !== true && (auth.user?.erp_movimentacao === true || auth.user?.erp_produtos === true) && !naGestaoEstoque)
 
 const soPedidos = computed(() => !naGestaoEstoque && auth.user?.erp_pedidos === true)
+// 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"): o pessoal de estoque que já vem
+// com erp_pedidos (não administrador, Controle de Estoque "ver" + tag) fica com Pedidos e perde o item Controle de
+// Estoque, em qualquer domínio (middleware/auth.global.ts leva o endereço antigo para /erp-pedidos).
+const telaNova = computed(() => !auth.isAdmin && auth.user?.erp_pedidos === true &&
+  auth.user?.permissions?.controle_estoque?.view === true)
 const temPedidos = computed(() => auth.isAdmin || auth.user?.erp_pedidos_estoque === true ||
   auth.user?.permissions?.controle_estoque?.view === true || soPedidos.value || (auth.user?.erp === true && !naGestaoEstoque))
 
@@ -377,7 +384,7 @@ const visibleSections = computed(() => {
     return [
       {
         items: [
-          ...(auth.user?.permissions?.controle_estoque?.view === true ? [itemControleEstoque] : []),
+          ...(auth.user?.permissions?.controle_estoque?.view === true && !telaNova.value ? [itemControleEstoque] : []),
           ...(temPedidos.value ? [itemPedidos] : []),
           // M-258: o operador de estoque ganha só o item e a página "Estoque" (a aba Movimentação).
           ...(soMovimentacao.value ? [{ to: '/erp-produtos', label: 'Estoque', icon: Package }] : []),
@@ -398,6 +405,7 @@ const visibleSections = computed(() => {
         if (it.appUranyxOnly && auth.user?.app_uranyx !== true) return false
         if (it.celularesOnly && auth.user?.celulares !== true) return false
         if (it.pedidos && !temPedidos.value) return false
+        if (it.foraDaTelaNova && telaNova.value) return false
         if (it.erpOnly && (naGestaoEstoque || (auth.user?.erp !== true && !(it.erpMovimentacao && soMovimentacao.value)))) return false
         if (
           it.soComPermissao && it.resource && !auth.isAdmin

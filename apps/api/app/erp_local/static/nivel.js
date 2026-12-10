@@ -22,7 +22,9 @@ const ERP_ROTAS_MOVIMENTACAO=['/api/auth/me','/api/estoque/consulta','/api/estoq
 // marcadas (POST /api/estoque/pedidos/etiquetas, de quem tem o Controle de Estoque "ver"). Só para quem o tem.
 // M-694 (10/12/2026): e a lista da subaba Manutenção (GET /api/pedidos-venda/manutencao, na cerca da pessoa). Gravar
 // Técnico, Serviço ou Valor (/api/pedidos-venda/manutencao/<lançamento>) não sai daqui: a consulta é só leitura.
-const ERP_ROTAS_PEDIDOS=['/api/pedidos-consulta/lista','/api/pedidos-venda/expedicao','/api/estoque/pedidos/etiquetas','/api/pedidos-venda/manutencao'];
+// 10/12/2026 (o pessoal do Controle de Estoque passa a trabalhar aqui): e as colunas Status na plataforma e Envio
+// (POST /api/pedidos-venda/logistica) e Chamado (POST /api/pedidos-venda/chamados), as duas na cerca da pessoa.
+const ERP_ROTAS_PEDIDOS=['/api/pedidos-consulta/lista','/api/pedidos-venda/expedicao','/api/estoque/pedidos/etiquetas','/api/pedidos-venda/manutencao','/api/pedidos-venda/logistica','/api/pedidos-venda/chamados'];
 const erpAtrasDoPortao=()=>document.body?.dataset?.erpPortao==='1';
 // null = ainda lendo o /me; 'completo' | 'movimentacao' | 'nenhum'.
 let erpNivel=erpAtrasDoPortao()?null:'completo';

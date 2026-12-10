@@ -15,6 +15,14 @@ export function controleDoLinkAntigo(query: Record<string, unknown> = {}) {
   return { path: '/controle-estoque', query: saida }
 }
 
+// 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"): o pessoal de estoque que não é
+// administrador e já vem com erp_pedidos (Controle de Estoque "ver" + tag; services/erp_acesso.ve_pedidos) trabalha
+// na tela Pedidos do ERP e não tem mais o Controle de Estoque. Enquanto o servidor não manda erp_pedidos, nada muda.
+export function pedidosNoLugarDoControle(u: any) {
+  return u?.status === 'active' && u.role !== 'admin' && u.erp_pedidos === true
+    && u.permissions?.controle_estoque?.view === true
+}
+
 export default defineNuxtRouteMiddleware((to) => {
   const auth = useAuthStore()
   const u = auth.user
@@ -24,9 +32,11 @@ export default defineNuxtRouteMiddleware((to) => {
   const portalEstoque = /^(?:www\.)?gestaoestoque\.com$/i.test(host)
   if (to.path === '/erp-pedidos') {
     const opera = u.role === 'admin' || u.permissions?.controle_estoque?.view === true
-    if (opera && to.query?.aba === 'operacao') return navigateTo(controleDoLinkAntigo(to.query))
+    const novaTela = pedidosNoLugarDoControle(u)
+    // 10/12/2026: quem já está na tela nova abre o Pedidos mesmo com o link antigo da aba Operação.
+    if (opera && !novaTela && to.query?.aba === 'operacao') return navigateTo(controleDoLinkAntigo(to.query))
     // Quem tem tabela em Pedidos: o completo (fora do portal de estoque), a equipe de estoque e a consulta.
-    if ((u.erp === true && !portalEstoque) || u.erp_pedidos_estoque === true) return
+    if ((u.erp === true && !portalEstoque) || u.erp_pedidos_estoque === true || novaTela) return
     if (!portalEstoque && u.erp_pedidos === true && ERP_SO_PEDIDOS.includes(to.path)) return
     // Sem tabela aqui (o administrador fora do ERP, o operador sem tag): a tela dele é o Controle de Estoque.
     return navigateTo(opera ? '/controle-estoque' : '/403')

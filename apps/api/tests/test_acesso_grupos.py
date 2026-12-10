@@ -741,11 +741,13 @@ def test_colunas_do_pedidos_de_consulta():
     do grupo; Cliente, Total e CEP o servidor também deixa de mandar."""
     t = acesso_colunas.POR_CHAVE["pedidos"]
     assert (t.tela, t.nome, t.layout) == ("erp_pedidos", "Pedidos", True)
-    assert t.tela in RESOURCES and len(t.chaves) == 20 == len(set(t.chaves))
+    # 10/12/2026: + Status na plataforma, Envio e Chamado (as colunas que o Controle de Estoque tinha).
+    assert t.tela in RESOURCES and len(t.chaves) == 23 == len(set(t.chaves))
+    assert {"status", "envio", "chamado"} <= set(t.chaves)
     cortes = {c.chave: c.campos for c in t.colunas if c.campos}
     assert cortes == {"cliente": ("buyer",), "total": ("total",), "cep": ("cep",)}
-    pedido = {"pedidos": {"ocultas": ["cep", "cliente", "status"], "sem_layout": True}}
-    # "status" não é coluna desta tabela: sai; sem a tela, a regra inteira sai.
+    pedido = {"pedidos": {"ocultas": ["cep", "cliente", "saldo"], "sem_layout": True}}
+    # "saldo" não é coluna desta tabela: sai; sem a tela, a regra inteira sai.
     assert acesso_colunas.limpar(pedido, {"erp_pedidos": VER}) == {
         "pedidos": {"ocultas": ["cliente", "cep"], "sem_layout": True}
     }

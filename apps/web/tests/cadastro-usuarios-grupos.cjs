@@ -848,7 +848,8 @@ const celula = (linha, i) => linha[i]
       ['estoque_movimentacao', 'controle_estoque', 'Estoque › Movimentação', true, 14],
       ['estoque_produtos', 'estoque_produtos', 'Estoque › Produtos', false, 6],
       // 09/12/2026: o Pedidos só para consultar (a tela erp_pedidos), com o Layout.
-      ['pedidos', 'erp_pedidos', 'Pedidos', true, 20],
+      // 10/12/2026: +Status na plataforma, Envio e Chamado (as colunas de trabalho do pessoal de estoque).
+      ['pedidos', 'erp_pedidos', 'Pedidos', true, 23],
     ])
     await t.clicar('[data-acao="incluir"]')
     for (const [tela, nome] of [['controle_estoque', 'Controle de Estoque'], ['estoque_produtos', CAN.RESOURCE_LABELS.estoque_produtos], ['erp_pedidos', CAN.RESOURCE_LABELS.erp_pedidos]]) {
@@ -863,10 +864,10 @@ const celula = (linha, i) => linha[i]
     const cons = j().querySelector('[data-colunas-quadro="estoque_produtos"] [data-tabela="estoque_produtos"]')
     assert.deepEqual([...cons.querySelectorAll('input[data-coluna]')].map((c) => c.dataset.coluna), ['produto_modelo', 'cor', 'condicao', 'code', 'estoque', 'fotos'])
     assert.equal(cons.querySelector('[data-campo="layout"]'), null, 'colunas paradas: sem a caixinha do Layout')
-    // O Pedidos: as 20 colunas do registro, com a caixinha do Layout; Cliente, Total e CEP o servidor também corta (cadeado).
+    // O Pedidos: as 23 colunas do registro, com a caixinha do Layout; Cliente, Total e CEP o servidor também corta (cadeado).
     const ped = j().querySelector('[data-colunas-quadro="erp_pedidos"] [data-tabela="pedidos"]')
-    assert.match(t.texto(ped), /^PedidosMarcar todas·Limpartodas as 20 colunas à vista/)
-    assert.deepEqual([...ped.querySelectorAll('input[data-coluna]')].map((c) => c.dataset.coluna).slice(0, 5), ['data', 'cliente', 'total', 'situacao', 'previsao_entrega'])
+    assert.match(t.texto(ped), /^PedidosMarcar todas·Limpartodas as 23 colunas à vista/)
+    assert.deepEqual([...ped.querySelectorAll('input[data-coluna]')].map((c) => c.dataset.coluna).slice(0, 5), ['data', 'cliente', 'total', 'situacao', 'status'])
     assert.ok(ped.querySelector('[data-campo="layout"]').checked)
     assert.equal(ped.querySelectorAll('[data-icone="Lock"]').length, 3)
     await t.clicar(mov.querySelector('[data-coluna="saldo"]'))
@@ -875,7 +876,7 @@ const celula = (linha, i) => linha[i]
     await t.clicar(ped.querySelector('[data-campo="layout"]'))
     assert.equal(t.texto(j().querySelector('[data-colunas-de="controle_estoque"]')), '13 de 14')
     assert.equal(t.texto(j().querySelector('[data-colunas-de="estoque_produtos"]')), '5 de 6')
-    assert.equal(t.texto(j().querySelector('[data-colunas-de="erp_pedidos"]')), '19 de 20 · sem Layout')
+    assert.equal(t.texto(j().querySelector('[data-colunas-de="erp_pedidos"]')), '22 de 23 · sem Layout')
     await t.digitar(j().querySelector('[data-campo="nome"]'), 'Estoque')
     await salvar()
     assert.deepEqual(banco.grupos.find((g) => g.nome === 'Estoque').colunas, {

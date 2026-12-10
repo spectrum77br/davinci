@@ -14,13 +14,20 @@ const route = useRoute()
 const auth = useAuthStore()
 const host = typeof useRequestURL === 'function' ? useRequestURL().hostname : ''
 const portalEstoque = /^(www\.)?gestaoestoque\.com$/i.test(host)
+// 10/12/2026: dentro de outra moldura (o /erp caiu no próprio site, sem a rota do Caddy) nada monta: uma moldura
+// nunca abre o site dentro dele mesmo, sem fim.
+const dentroDeMoldura = typeof window !== 'undefined' && !!window.self && window.self !== window.top
 // M-258: quem tem só a aba Movimentação (erp_movimentacao) monta só o Estoque; o completo (erp), os dois.
 const completo = computed(() => !portalEstoque && auth.user?.erp === true)
 // 05/12/2026: ou a aba Produtos só para consultar (erp_produtos), que também abre as fotos, só para ver.
 const soProdutos = computed(() => !portalEstoque && !completo.value && auth.user?.erp_produtos === true)
 const soMovimentacao = computed(() => !portalEstoque && !completo.value && (auth.user?.erp_movimentacao === true || soProdutos.value))
-const soPedidos = computed(() => !portalEstoque && !completo.value && auth.user?.erp_pedidos === true &&
-  auth.user?.erp_pedidos_estoque !== true && auth.user?.permissions?.controle_estoque?.view !== true)
+// 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"): o Pedidos de consulta monta também
+// para o pessoal de estoque (Controle de Estoque "ver" + tag; o servidor manda erp_pedidos para eles) e, para eles,
+// também no gestaoestoque.com — só este quadro (o Estoque e o completo continuam fora do portal). Quem não tem o
+// Controle de Estoque (o Pedidos só pela permissão erp_pedidos) continua sem ele no portal, como antes.
+const soPedidos = computed(() => !completo.value && !dentroDeMoldura && auth.user?.erp_pedidos === true &&
+  (!portalEstoque || auth.user?.permissions?.controle_estoque?.view === true))
 // 09/12/2026 (Marco): saíram as abas Estoque e Operação de dentro de Pedidos; o endereço não esconde mais a tela.
 const atual = computed(() => {
   if (route.path === '/erp-pedidos' && soPedidos.value) return route.path

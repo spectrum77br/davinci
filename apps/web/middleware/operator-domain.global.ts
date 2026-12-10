@@ -5,7 +5,17 @@ export default defineNuxtRouteMiddleware((to) => {
 
   const { user } = useAuthStore()
   const temControle = user?.status === 'active' && (user.role === 'admin' || user.permissions?.controle_estoque?.view === true)
+  // 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"; "temos um dominio que o pessoal
+  // entra so nele o gestaoestoque"): o pessoal de estoque que já vem com erp_pedidos (não administrador, Controle de
+  // Estoque "ver" + tag) entra aqui na tela Pedidos do ERP (/erp-pedidos, a moldura /erp?embed=1#orders/store), e o
+  // Controle de Estoque sai do portal para ele. O administrador continua com o Controle de Estoque aqui, como antes.
+  const novaTela = temControle && user?.role !== 'admin' && user?.erp_pedidos === true
+  const casa = novaTela ? '/erp-pedidos' : '/controle-estoque'
   if (to.path === '/erp-pedidos' && temControle) return
+
+  // A página do ERP (/erp e /erp/assets/*) é do Caddy (o @erp_tela do bloco do portal): se ela chegou ao site, a
+  // rota do Caddy não está no ar. Para no /403 em vez de abrir o site dentro da moldura dele mesmo.
+  if (to.path === '/erp' || to.path.startsWith('/erp/')) return navigateTo('/403')
 
   // O Upload NF migrou para o Faturador; neste portal a página exibe só essa aba.
   if (to.path === '/nf-cadastros') {
@@ -13,9 +23,9 @@ export default defineNuxtRouteMiddleware((to) => {
   }
 
   // /403: quem não tem o Controle de Estoque para ali (sem ele, o desvio não teria fim).
-  if (/^\/controle-estoque\/?$/i.test(to.path)) return
+  if (/^\/controle-estoque\/?$/i.test(to.path)) return novaTela ? navigateTo('/erp-pedidos') : undefined
   const allowedPrefixes = ['/403', '/login', '/pending-approval', '/privacidade', '/exclusao-de-dados']
   if (allowedPrefixes.some((p) => to.path === p || to.path.startsWith(p + '/'))) return
 
-  return navigateTo(temControle ? '/controle-estoque' : '/403')
+  return navigateTo(temControle ? casa : '/403')
 })

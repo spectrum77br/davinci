@@ -38,7 +38,17 @@ export default defineNuxtRouteMiddleware(async (to) => {
   const host = typeof useRequestURL === 'function' ? useRequestURL().hostname : ''
   const portalEstoque = /^(?:www\.)?gestaoestoque\.com$/i.test(host)
   const temPedidos = temOperacao || (!portalEstoque && auth.user?.erp_pedidos === true)
-  const telaDoOperador = temOperacao ? '/controle-estoque' : temEstoque ? '/erp-produtos' : temPedidos ? '/erp-pedidos' : '/403'
+  // 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"; "para amanha ja trabalharem no
+  // sistema novo"): o pessoal de estoque que já vem com erp_pedidos (não administrador, Controle de Estoque "ver" +
+  // tag; services/erp_acesso.ve_pedidos) trabalha na tela Pedidos do ERP. O Controle de Estoque sai para ele em
+  // qualquer domínio, mesmo para quem tem outros módulos (o favorito antigo abre o Pedidos). Sem erp_pedidos no /me
+  // (o servidor de antes), tudo como era.
+  const novaTela = auth.user?.status === 'active' && auth.user.role !== 'admin' && temControle
+    && auth.user?.erp_pedidos === true
+  if (auth.isAuthenticated && novaTela && /^\/controle-estoque\/?$/i.test(to.path)) {
+    return navigateTo('/erp-pedidos')
+  }
+  const telaDoOperador = novaTela ? '/erp-pedidos' : temOperacao ? '/controle-estoque' : temEstoque ? '/erp-produtos' : temPedidos ? '/erp-pedidos' : '/403'
   if (
     auth.isAuthenticated
     && auth.user?.status === 'active'

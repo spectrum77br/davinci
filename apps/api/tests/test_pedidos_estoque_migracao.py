@@ -1,0 +1,197 @@
+"""10/12/2026 — o pessoal do Controle de Estoque passa a trabalhar na tela Pedidos.
+
+Pedido do Eduardo: "o pessoal do controle de estoque onde eles emitem as etiquetas ... vao ser
+migrados para a aba nova pedidos ... eles so vao ver os processos deles ... travada em layout";
+"controle de estoque vamos tirar, vai ficar so pedidos". O que estes testes provam:
+
+- o operador de estoque (Controle de Estoque "ver" + tag) lê a tela Pedidos sem a permissão
+  erp_pedidos, dentro da cerca das tags dele (a coluna Tag de envio, erp_local_tests/
+  test_pedidos_cerca_tag_envio.py), e o /me manda a tabela travada (sem Layout, só as colunas de
+  trabalho); quem não tem tag continua fora; o administrador não muda;
+- Status na plataforma/Envio e Chamado abrem para ele, sempre na cerca;
+- o Imprimir some no pedido dividido (`restrita`) e a etiqueta continua exigindo todos os itens.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from app.models import BlingOrder, Chamado, NfEtiquetaArquivo, UserRole
+from app.routers import pedido_logistica
+from app.services import acesso_colunas, erp_acesso
+from tests.test_pedidos_consulta import MALAS, PI, ROTA, V2, erp, numeros, pessoa_de  # noqa: F401
+
+ESTOQUE = {"controle_estoque": {"view": True, "edit": True, "delete": True}}
+VER = {"erp_pedidos": {"view": True, "edit": False, "delete": False}}
+PRONTA = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+async def harry(db, make_user, auth_as, monkeypatch):
+    """Administrador liberado no ERP (cria os casos pela Logística)."""
+    u = await make_user(role=UserRole.ADMIN, email="harry@davinci-test.com")
+    monkeypatch.setattr(erp_acesso, "usuarios_liberados", lambda: frozenset({u.email}))
+    auth_as(u)
+    pedido_logistica.esquecer_urgentes()
+    return u
+
+
+def _pedido(bling_id, numero, codigos, situacao="21"):
+    return [
+        BlingOrder(bling_id=bling_id, numero=numero, item_codigo=c, item_index=i, situacao=situacao)
+        for i, c in enumerate(codigos)
+    ]
+
+
+def _etiqueta(numero):
+    return NfEtiquetaArquivo(
+        pedido_bling=numero, filename="e.pdf", content_type="application/pdf", blob=b"%PDF",
+        created_at=PRONTA,
+    )
+
+
+# ── Acesso e Layout ──────────────────────────────────────────────────────────────────────────────
+
+
+async def test_operador_de_estoque_le_a_tela_pedidos_na_cerca_dele(client, erp, pessoa_de, auth_as):
+    paris = await pessoa_de(role=UserRole.USER, permissions=ESTOQUE, stock_tags=["pi"])
+    assert erp_acesso.ve_pedidos(paris) and erp_acesso.nivel(paris) == "movimentacao"
+    auth_as(paris)
+    r = await client.post(ROTA, json={})
+    assert numeros(r) == [PI] and r.json()["total"] == 1
+    # As colunas fechadas pela trava também saem da resposta (Total e CEP).
+    item = r.json()["items"][0]
+    assert item["total"] is None and item["cep"] is None and item["buyer"]
+
+    me = (await client.get("/api/auth/me")).json()
+    assert me["erp_pedidos"] is True and me["erp_pedidos_estoque"] is True
+    travada = me["colunas"]["pedidos"]
+    assert travada["sem_layout"] is True
+    abertas = [c["chave"] for c in acesso_colunas.para_a_tela() if c["chave"] == "pedidos"]
+    assert abertas == ["pedidos"]
+    todas = set(acesso_colunas.POR_CHAVE["pedidos"].chaves)
+    assert set(travada["ocultas"]) == todas - set(acesso_colunas.COLUNAS_DO_ESTOQUE)
+    assert {"status", "envio", "chamado", "tag_envio", "imprimir"} <= set(
+        acesso_colunas.COLUNAS_DO_ESTOQUE
+    ) <= todas
+
+    # factor (mala, eletro e cd): os pedidos de mala.
+    factor = await pessoa_de(
+        role=UserRole.USER, permissions=ESTOQUE, stock_tags=["mala", "eletro", "cd"]
+    )
+    auth_as(factor)
+    assert numeros(await client.post(ROTA, json={})) == [V2, MALAS]
+
+
+async def test_sem_tag_nao_entra_e_o_administrador_nao_muda(client, erp, pessoa_de, auth_as):
+    jinshi = await pessoa_de(role=UserRole.USER, permissions=ESTOQUE, stock_tags=[])
+    assert not erp_acesso.ve_pedidos(jinshi)
+    auth_as(jinshi)
+    r = await client.post(ROTA, json={})
+    assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
+
+    admin = await pessoa_de(role=UserRole.ADMIN, permissions=ESTOQUE, stock_tags=["pi"])
+    assert not erp_acesso.ve_pedidos(admin)
+    assert acesso_colunas.da_pessoa(admin) == {}
+
+
+async def test_quem_so_tem_a_permissao_erp_pedidos_segue_com_o_layout_dos_grupos(
+    client, erp, pessoa_de, auth_as
+):
+    marco = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"])
+    assert erp_acesso.ve_pedidos(marco) and not erp_acesso.operador_de_estoque(marco)
+    assert acesso_colunas.da_pessoa(marco) == {}
+    auth_as(marco)
+    assert numeros(await client.post(ROTA, json={})) == [PI]
+
+
+async def test_a_trava_nao_corta_o_controle_de_estoque(pessoa_de):
+    paris = await pessoa_de(role=UserRole.USER, permissions=ESTOQUE, stock_tags=["pi"])
+    # A trava é da tela Pedidos: o Controle de Estoque e a PedidosEstoque seguem só com os grupos.
+    assert acesso_colunas.campos_fechados_na_operacao(paris) == frozenset()
+    assert acesso_colunas.sem_layout_dos_grupos(paris, "pedidos") is False
+    assert "total" in acesso_colunas.campos_cortados(paris, "pedidos")
+
+
+# ── Status, Envio e Chamado na cerca ─────────────────────────────────────────────────────────────
+
+
+async def test_status_e_chamado_so_dos_pedidos_da_cerca(client, db, harry, make_user, auth_as):
+    db.add_all([*_pedido(1, "313501", ["dg090.pi"]), *_pedido(2, "313502", ["dg091.sp"])])
+    for numero in ("313501", "313502"):
+        db.add(
+            Chamado(
+                pedido_bling=numero, plataforma="shopee", conta="kfa", origem="devolucao",
+                canal="manual", data=datetime(2026, 12, 9, tzinfo=UTC).date(),
+            )
+        )
+        r = await client.post(
+            "/api/logistica",
+            json={
+                "data": "2026-12-09", "pedido_bling": numero, "pedido_marketplace": f"MK{numero}",
+                "plataforma": "Shopee", "conta": "kfa", "status_bling": "Em aberto",
+            },
+        )
+        assert r.status_code == 201, r.text
+    await db.commit()
+
+    paris = await make_user(role=UserRole.USER, permissions=ESTOQUE)
+    paris.stock_tags = ["pi"]
+    await db.commit()
+    auth_as(paris)
+    r = await client.post("/api/pedidos-venda/logistica", json={"numeros": ["313501", "313502"]})
+    assert r.status_code == 200, r.text
+    assert set(r.json()["pedidos"]) == {"313501"}
+    r = await client.post(
+        "/api/pedidos-venda/chamados",
+        json={"pedidos": [{"numero": "313501", "marketplace": "MK313501"}, {"numero": "313502"}]},
+    )
+    assert r.status_code == 200, r.text
+    assert {v["pedido_bling"] for v in r.json()["pedidos"].values()} == {"313501"}
+    assert r.json()["pedidos"]["313501"]["estado"] == "aberto"
+    # O painel e os urgentes seguem só para o Pedidos inteiro.
+    assert (await client.get("/api/pedidos-venda/313501/logistica")).status_code == 403
+
+    # Sem tag: nada.
+    jinshi = await make_user(role=UserRole.USER, permissions=ESTOQUE)
+    auth_as(jinshi)
+    for rota, corpo in (
+        ("/api/pedidos-venda/logistica", {"numeros": ["313501"]}),
+        ("/api/pedidos-venda/chamados", {"pedidos": [{"numero": "313501"}]}),
+    ):
+        assert (await client.post(rota, json=corpo)).status_code == 403
+
+
+# ── Imprimir ─────────────────────────────────────────────────────────────────────────────────────
+
+
+async def test_pedido_dividido_aparece_mas_o_imprimir_some(client, db, harry, make_user, auth_as):
+    db.add_all(
+        [
+            *_pedido(11, "313601", ["dg090.pi", "dg091.sp"]),
+            _etiqueta("313601"),
+            *_pedido(12, "313602", ["dg092.pi"]),
+            _etiqueta("313602"),
+        ]
+    )
+    await db.commit()
+    r = await client.post("/api/pedidos-venda/expedicao", json={"numeros": ["313601", "313602"]})
+    assert {n: p["restrita"] for n, p in r.json()["pedidos"].items()} == {
+        "313601": False,
+        "313602": False,
+    }, "o administrador imprime tudo"
+
+    paris = await make_user(role=UserRole.USER, permissions=ESTOQUE)
+    paris.stock_tags = ["pi"]
+    await db.commit()
+    auth_as(paris)
+    r = await client.post("/api/pedidos-venda/expedicao", json={"numeros": ["313601", "313602"]})
+    assert r.status_code == 200, r.text
+    pedidos = r.json()["pedidos"]
+    assert pedidos["313601"]["restrita"] is True and pedidos["313601"]["compartilhado"] is True
+    assert pedidos["313602"]["restrita"] is False
+    # A etiqueta do pedido dividido continua recusada (o PDF é do pacote inteiro).
+    r = await client.post("/api/estoque/pedidos/etiquetas", json={"pedidos": ["313601"]})
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "pedido_de_outra_equipe"
