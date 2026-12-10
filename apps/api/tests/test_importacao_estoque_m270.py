@@ -1140,28 +1140,16 @@ def test_saldo_do_lote_so_com_realizado():
     assert saldo_do_lote(Decimal("400"), Decimal("500")) == Decimal("-100")
 
 
-async def test_saldo_em_toda_resposta_de_lote_e_no_fechar(client, auth_as, cena, monkeypatch):
+async def test_saldo_em_toda_resposta_de_lote_e_no_fechar(client, auth_as, cena):
     db = cena.db
-    # M-679 (09/12/2026): fechar pede a Tag do lote e põe a Entrada no Estoque na fila (aqui, de
-    # mentira: o lançamento tem o teste dele, test_import_lote_estoque_m679).
-    fila = []
-
-    class _Pool:
-        async def enqueue_job(self, nome, *args, **_kw):
-            fila.append((nome, *args))
-
-    async def _pool():
-        return _Pool()
-
-    monkeypatch.setattr("app.routers.importacao.get_arq_ui_pool", _pool)
     caro = ImportProduct(categoria="celular", sku="dg087.ci", custo_bling=Decimal("600"))
     el04 = ImportLote(
         nome="EL04", categoria="eletro", abertura=date(2026, 10, 1),
-        previsto_manual=Decimal("1034000.00"), realizado=Decimal("0"), tag=".cd",
+        previsto_manual=Decimal("1034000.00"), realizado=Decimal("0"),
     )
     el02 = ImportLote(
         nome="EL02", categoria="eletro", abertura=date(2026, 5, 1),
-        previsto_manual=Decimal("392000.00"), realizado=Decimal("384286.53"), tag=".cd",
+        previsto_manual=Decimal("392000.00"), realizado=Decimal("384286.53"),
     )
     el05 = ImportLote(
         nome="EL05", categoria="eletro", abertura=date(2026, 11, 1),
@@ -1216,4 +1204,3 @@ async def test_saldo_em_toda_resposta_de_lote_e_no_fechar(client, auth_as, cena,
         assert resumo.saldo == esperado
     await db.refresh(antiga)
     assert antiga.saldo == Decimal("777.00")
-    assert [j[0] for j in fila] == ["lancar_lote_no_estoque_job"] * 2  # M-679: Eletro também

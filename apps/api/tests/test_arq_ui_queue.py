@@ -13,7 +13,6 @@ from app.worker import (
     WorkerSettingsUI,
     check_marketplace_shipped_orders,
     create_bling_kit_for_mark_job,
-    lancar_lote_no_estoque_job,
     push_lote_stock_to_bling_job,
     sync_import_product_to_bling_job,
 )
@@ -54,12 +53,9 @@ def test_worker_ui_so_tem_jobs_ui():
     na fila default. Ele é o 4º de propósito, por isso a contagem subiu. Depois: o Atualizar da
     aba Chamados (09/11/2026) e o acerto da linha da tela Vendas logo depois de gravar o produto
     no Produtos 2 (M-526, 06/12/2026) — 6. E o que o DaVinci faz logo depois de excluir produto
-    no ERP (Prévia 113, M-617, 07/12/2026) — 7. E a Entrada no Estoque do DaVinci ao fechar o
-    lote da Compras (M-679, 09/12/2026) — 8; o push antigo ao Bling fica registrado para o que
-    já estava na fila."""
+    no ERP (Prévia 113, M-617, 07/12/2026) — 7."""
     nomes = _nomes(WorkerSettingsUI.functions)
-    assert len(WorkerSettingsUI.functions) == 8
-    assert lancar_lote_no_estoque_job.__name__ in nomes
+    assert len(WorkerSettingsUI.functions) == 7
     assert sync_import_product_to_bling_job.__name__ in nomes
     assert create_bling_kit_for_mark_job.__name__ in nomes
     assert push_lote_stock_to_bling_job.__name__ in nomes

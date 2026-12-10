@@ -25,25 +25,19 @@
 //  - O que muda no painel ou na janela aparece na linha e no Total. Relê sozinha a cada 60 s sem
 //    perder a rolagem; para com alguém digitando, gravação pendente, menu, painel ou janela aberta ou
 //    aba do navegador escondida.
-//  - M-680 (09/12/2026): a coluna "Tag" (a Tag do lote, para qual estoque vão os produtos; "—" ou
-//    a tag) logo depois de Adicional, com largura, célula, Layout e Excel. As colunas da aba ficam
-//    em lib/importacaoAbaLote.ts (fora desta mudança), então a Tag entra aqui (COLUNAS_ABA). O
-//    painel recebe as tags_envio (GET /api/importacao/config, lidas ao abrir o 1º painel). Fechado
-//    um lote pelo painel, a entrada de estoque é vigiada em todo departamento (antes só Celular e
-//    Mala).
 // Textos sem "Bling" nem "DI".
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AlertCircle, ChevronDown, Download, Search, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { isoToday } from '~/lib/date'
-import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
+import { gerarXlsx, TIPO_XLSX } from '~/lib/planilhaXlsx'
 import { caixasLigado } from '~/lib/importacaoFiltros'
 import {
-  COLUNAS_LOTE, CHAVE_COLUNAS_OCULTAS_LOTE, OPCOES_SITUACAO,
-  avisoFimDaEntrada, filtrarLotes, linhasExcelLotes, nomeArquivoLotes, opcoesCentros,
+  COLUNAS_LAYOUT_LOTE, COLUNAS_LOTE, CHAVE_COLUNAS_OCULTAS_LOTE, OPCOES_SITUACAO,
+  avisoFimDaEntrada, filtrarLotes, lerColunasOcultasLote, linhasExcelLotes, nomeArquivoLotes, opcoesCentros,
   textoAdicionalLote, textoCentros, textoContagemLotes, textoDataLote, textoDuimp, textoFreteLote, textoInteiro,
   textoPrazoLote, textoRealizadoLote, textoSaldoLote, textoSituacao, textoTaxaLote, textoTransportadora,
-  totalDaTela, type ChaveColunaLote, type LoteDoResumo, type RespostaResumo,
+  totalDaTela, type ChaveColunaLote, type ChaveLayoutLote, type LoteDoResumo, type RespostaResumo,
 } from '~/lib/importacaoAbaLote'
 import {
   nomeDoLote, perguntaPagamento, stockPending, temPdf, textoValor, type LoteImportacao, type TipoPdf,
@@ -76,10 +70,7 @@ const podeEditar = computed(() => Boolean(auth.isAdmin || auth.user?.permissions
 
 // ── Leitura ───────────────────────────────────────────────────────────────────
 const ROTA_RESUMO = '/api/importacao/lotes/resumo'
-// M-680: o lote do resumo com a Tag (M-679: `tag` em todo lote; null = não escolhida). Os tipos da
-// lib (lib/importacaoAbaLote.ts) ainda não têm o campo.
-type LoteDaAba = LoteDoResumo & { tag?: string | null }
-const itens = ref<LoteDaAba[]>([])
+const itens = ref<LoteDoResumo[]>([])
 const lido = ref(false) // já leu uma vez (antes: "Carregando…"; falhou: "Não foi possível ler os lotes.")
 const falhou = ref(false)
 const carregando = ref(false)
@@ -142,42 +133,20 @@ const mensagem = computed<'carregando' | 'falhou' | 'vazio' | 'filtro' | null>((
   return null
 })
 
-// ── Colunas (M-680: as da lib e a Tag logo depois de Adicional) ──────────────────
-// As colunas, o Layout e o Excel da aba estão em lib/importacaoAbaLote.ts (fora desta mudança): a
-// Tag entra aqui, na ordem de fábrica, e o resto continua vindo de lá.
-type ChaveColunaAba = ChaveColunaLote | 'tag'
-type ChaveLayoutAba = Exclude<ChaveColunaAba, 'lote'>
-type ColunaAba = { chave: ChaveColunaAba; rotulo: string; largura: number }
-const COLUNA_TAG: ColunaAba = { chave: 'tag', rotulo: 'Tag', largura: 56 }
-const COLUNAS_ABA: ReadonlyArray<ColunaAba> = COLUNAS_LOTE.flatMap((c): ColunaAba[] => (c.chave === 'adicional' ? [c, COLUNA_TAG] : [c]))
-// O Layout ▾: as colunas na ordem de fábrica, menos Lote (que nunca sai). Começam marcadas.
-const COLUNAS_LAYOUT_ABA = COLUNAS_ABA.filter((c) => c.chave !== 'lote') as ReadonlyArray<ColunaAba & { chave: ChaveLayoutAba }>
-/** As escondidas guardadas neste navegador: só as do Layout (a Tag inclusive), sem repetir. */
-function lerColunasOcultas(texto: string | null | undefined): ChaveLayoutAba[] {
-  const validas = new Set<string>(COLUNAS_LAYOUT_ABA.map((c) => c.chave))
-  const lidas = String(texto ?? '').split(',').map((s) => s.trim()).filter((s) => validas.has(s))
-  return [...new Set(lidas)] as ChaveLayoutAba[]
-}
-/** A Tag do lote: ".ci"; sem Tag, "—" (na tela e no Excel). */
-function textoTag(l: LoteDaAba): string {
-  return String(l.tag ?? '').trim() || '—'
-}
-
 // ── Layout ▾: as colunas, menos Lote; a escolha fica neste navegador ─────────────
-const colunasOcultas = ref<ChaveLayoutAba[]>([])
-function mostra(chave: ChaveColunaAba): boolean {
+const colunasOcultas = ref<ChaveLayoutLote[]>([])
+function mostra(chave: ChaveColunaLote): boolean {
   return chave === 'lote' || !colunasOcultas.value.includes(chave)
 }
-function mostrarColuna(chave: ChaveLayoutAba, sim: boolean) {
+function mostrarColuna(chave: ChaveLayoutLote, sim: boolean) {
   const resto = colunasOcultas.value.filter((c) => c !== chave)
   colunasOcultas.value = sim ? resto : [...resto, chave]
 }
 function marcarColunas(sim: boolean) {
-  colunasOcultas.value = sim ? [] : COLUNAS_LAYOUT_ABA.map((c) => c.chave)
+  colunasOcultas.value = sim ? [] : COLUNAS_LAYOUT_LOTE.map((c) => c.chave)
 }
-// M-474: a ordem das 17 (marcadas ou não; M-680: com a Tag), arrastando a linha no menu; fica neste
-// navegador (a ordem guardada antes da Tag a recebe logo depois de Adicional). As caixinhas não
-// mexem nela.
+// M-474: a ordem das 16 (marcadas ou não), arrastando a linha no menu; fica neste navegador. As
+// caixinhas não mexem nela.
 const {
   lista: colunasOrdenadas,
   original: ordemOriginal,
@@ -186,10 +155,10 @@ const {
   estilo: estiloDaColuna,
   dica: dicaDaAlca,
   cabecalho: cabecalhoDaColuna,
-} = useOrdemColunas(COLUNAS_LAYOUT_ABA, { chave: 'importacao.lotes.colunasOrdem' })
-// O Lote (a 1ª de COLUNAS_ABA) parado na frente: cabeçalho, células, Total e Excel saem daqui.
-const colunasVisiveis = computed<ColunaAba[]>(() =>
-  [...COLUNAS_ABA.slice(0, 1), ...colunasOrdenadas.value].filter((c) => mostra(c.chave)))
+} = useOrdemColunas(COLUNAS_LAYOUT_LOTE, { chave: 'importacao.lotes.colunasOrdem' })
+// O Lote (a 1ª de COLUNAS_LOTE) parado na frente: cabeçalho, células, Total e Excel saem daqui.
+const colunasVisiveis = computed(() =>
+  [...COLUNAS_LOTE.slice(0, 1), ...colunasOrdenadas.value].filter((c) => mostra(c.chave)))
 function largura(px: number): Record<string, string> {
   return { width: `${px}px`, minWidth: `${px}px` }
 }
@@ -202,7 +171,7 @@ const CHEIO = 'border-primary bg-primary text-primary-foreground hover:bg-primar
 
 // ── Painel do lote (o nome abre; de novo, fecha; outro, troca) ───────────────────
 const painelId = ref<string | null>(null)
-const painelLote = computed<LoteDaAba | null>(() =>
+const painelLote = computed<LoteDoResumo | null>(() =>
   (painelId.value && itens.value.find((l) => l.id === painelId.value)) || null)
 function alternarPainel(l: LoteDoResumo) {
   painelId.value = painelId.value === l.id ? null : l.id
@@ -210,25 +179,6 @@ function alternarPainel(l: LoteDoResumo) {
 function fecharPainel() {
   painelId.value = null
 }
-// M-680: as opções do menu da Tag no painel (tags_envio do GET /api/importacao/config, a lista de
-// Cadastros › Tag de envio, a mesma nos 3 departamentos). Lidas uma vez, ao abrir o 1º painel (pelo
-// departamento do lote; nunca categoria=lote); falhou, tenta de novo no próximo.
-const tagsEnvio = ref<string[] | null>(null)
-let lendoTags = false
-async function lerTagsEnvio(dep: string) {
-  if (tagsEnvio.value || lendoTags) return
-  lendoTags = true
-  try {
-    const qs = ['celular', 'eletro', 'mala'].includes(dep) ? `?categoria=${dep}` : ''
-    const cfg = await chamar(`/api/importacao/config${qs}`)
-    if (Array.isArray(cfg?.tags_envio)) tagsEnvio.value = cfg.tags_envio.map((t: unknown) => String(t))
-  } catch { /* o menu fica só com a Tag do lote */ } finally {
-    lendoTags = false
-  }
-}
-watch(painelId, (id) => {
-  if (id) void lerTagsEnvio(String(painelLote.value?.categoria ?? '').trim().toLowerCase())
-})
 
 // O que o painel e as janelas devolvem (o lote como o servidor respondeu) entra na linha; o que só
 // o resumo tem (centros, produtos e quantidade) fica.
@@ -253,18 +203,17 @@ function aoExcluido(l: Pick<LoteImportacao, 'id'>) {
   emit('total', itens.value.length)
 }
 
-// ── Entrada de estoque: fechado um lote, os contadores a cada 4 s (como a grade) ──
+// ── Entrada de estoque: fechado um lote de Celular ou Mala, os contadores a cada 4 s (como a grade) ──
 // 02/12/2026: a vigia lê só os lotes do departamento do lote vigiado (GET /lotes?categoria=, a
 // leitura leve da grade, sem a do Estoque que o resumo faz), nunca categoria=lote; pula a vez com a
-// aba do navegador escondida. M-680 (09/12/2026): em todo departamento (antes só Celular e Mala):
-// o fechamento lança a entrada de estoque em Celular, Eletro e Mala.
+// aba do navegador escondida.
 const vigiados = ref<Record<string, number>>({}) // id → quando começou
 let vigiaTimer: ReturnType<typeof setTimeout> | null = null
 let montado = false
 function aoFechamento(novo: LoteImportacao) {
   atualizar(novo)
   const dep = String(novo.categoria ?? '').trim().toLowerCase()
-  if (novo.fechamento && dep && !vigiados.value[novo.id]) {
+  if (novo.fechamento && (dep === 'celular' || dep === 'mala') && !vigiados.value[novo.id]) {
     vigiados.value = { ...vigiados.value, [novo.id]: Date.now() }
     agendarVigia(2500)
   }
@@ -286,12 +235,12 @@ async function passoVigia() {
     agendarVigia()
     return
   }
-  // Os departamentos dos lotes vigiados (M-680: qualquer um): uma leitura de cada.
+  // Os departamentos dos lotes vigiados (Celular ou Mala): uma leitura de cada.
   const depDe = (id: string) => String(itens.value.find((l) => l.id === id)?.categoria ?? '').trim().toLowerCase()
   const deps = new Set<string>()
   for (const id of Object.keys(vigiados.value)) {
     const dep = depDe(id)
-    if (dep) deps.add(dep)
+    if (dep === 'celular' || dep === 'mala') deps.add(dep)
   }
   const lidos: LoteImportacao[] = []
   const depsLidos = new Set<string>()
@@ -392,19 +341,9 @@ function baixarBlob(blob: Blob, nome: string) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
 }
-/**
- * A planilha (as colunas à vista, na ordem da tela, e o Total): a da lib (linhasExcelLotes), que não
- * conhece a Tag (célula vazia), com a Tag de cada lote posta aqui ("—" ou a tag). M-680.
- */
-function linhasExcel(lotes: ReadonlyArray<LoteDaAba>, colunas: ReadonlyArray<ColunaAba>): CelulaPlanilha[][] {
-  const tabela = linhasExcelLotes(lotes, colunas as ReadonlyArray<{ chave: ChaveColunaLote; rotulo: string }>)
-  const i = colunas.findIndex((c) => c.chave === 'tag')
-  if (i >= 0) lotes.forEach((l, j) => { tabela[j + 1][i] = textoTag(l) })
-  return tabela
-}
 function baixarExcel() {
   try {
-    const bytes = gerarXlsx(linhasExcel(linhas.value, colunasVisiveis.value), 'Lotes')
+    const bytes = gerarXlsx(linhasExcelLotes(linhas.value, colunasVisiveis.value), 'Lotes')
     baixarBlob(new Blob([bytes as BlobPart], { type: TIPO_XLSX }), nomeArquivoLotes(isoToday()))
   } catch {
     aviso.value = 'Não foi possível gerar o Excel.'
@@ -412,7 +351,7 @@ function baixarExcel() {
 }
 
 // O texto da linha Total em cada coluna (Produtos sem total).
-function textoTotal(chave: ChaveColunaAba): string {
+function textoTotal(chave: ChaveColunaLote): string {
   if (chave === 'lote') return 'Total'
   if (chave === 'previsto') return textoValor(total.value.previsto)
   if (chave === 'realizado') return textoValor(total.value.realizado)
@@ -476,7 +415,7 @@ let releituraTimer: ReturnType<typeof setInterval> | null = null
 onMounted(() => {
   montado = true
   try {
-    colunasOcultas.value = lerColunasOcultas(localStorage.getItem(CHAVE_COLUNAS_OCULTAS_LOTE))
+    colunasOcultas.value = lerColunasOcultasLote(localStorage.getItem(CHAVE_COLUNAS_OCULTAS_LOTE))
   } catch { /* navegador sem armazenamento: tudo à mostra */ }
   watch(colunasOcultas, (v) => {
     try {
@@ -728,8 +667,6 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
                 <td v-else-if="c.chave === 'taxa'">{{ textoTaxaLote(l) }}</td>
                 <td v-else-if="c.chave === 'frete_pct'">{{ textoFreteLote(l) }}</td>
                 <td v-else-if="c.chave === 'adicional'">{{ textoAdicionalLote(l) }}</td>
-                <!-- M-680: a Tag do lote ("—" ou a tag). -->
-                <td v-else-if="c.chave === 'tag'" class="whitespace-nowrap" data-celula-tag>{{ textoTag(l) }}</td>
                 <td v-else-if="c.chave === 'duimp'">
                   <div class="duimp-celula">
                     <span class="duimp-numero" :title="l.di_numero || undefined" data-duimp-numero>{{ textoDuimp(l) }}</span>
@@ -792,7 +729,6 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
         :pecas="Number(painelLote.quantidade) || 0"
         :vigiando="!!vigiados[painelLote.id]"
         :api="chamar"
-        :tags-envio="tagsEnvio"
         @atualizado="atualizar"
         @fechamento="aoFechamento"
         @excluido="aoExcluido"

@@ -196,8 +196,7 @@ assert.ok(!corposDe('.dark').some((c) => c.includes('box-shadow')), 'nenhuma som
   assert.match(estilo, /\.cell-input \{[^}]*background: transparent;[^}]*text-align: inherit;/)
   assert.match(estilo, /-webkit-inner-spin-button[\s\S]*-webkit-appearance: none;/, 'número sem setinhas')
   assert.match(estilo, /\.cell-input:focus \{\s*outline: 1px solid hsl\(var\(--primary\)\);/)
-  // M-680 (09/12/2026): a setinha do destino saiu (o destino é a Tag do lote), com o CSS dela.
-  assert.doesNotMatch(estilo, /\.quant-dest-overlay|\.quant-input-cel/, 'sem a setinha do destino')
+  assert.match(estilo, /\.quant-dest-overlay \{/, 'a setinha do destino continua')
   // Sem edição (só ver): a letra é a preta da célula, sem o cinza de 70%; só o
   // cursor muda. Campos do lote herdam a cor da célula.
   assert.match(estilo, /\.cell-input:disabled \{\s*cursor: not-allowed;\s*opacity: 1;/)

@@ -138,7 +138,6 @@ from app.services import (
     importacao_lote_contas,
     importacao_lote_excel,
 )
-from app.services.sku_tag_envio import tags_de_envio
 from app.services.importacao_naming import generate_product_name, parse_kit_variation
 from app.services.pricing.audit import build_match_indexes, match_one_sku_to_keys
 from app.services.pricing.estoque_linha import (
@@ -208,15 +207,7 @@ async def get_config(
     categoria: _CategoriaQ = "celular",
 ) -> ImportConfigOut:
     row = await _get_or_create_config(session, categoria)
-    out = ImportConfigOut.model_validate(row, from_attributes=True)
-    # M-679: o menu da Tag do lote (Cadastros › Tag de envio).
-    out.tags_envio = list(await _tags_envio(session))
-    return out
-
-
-async def _tags_envio(session: AsyncSession) -> list[str]:
-    """M-679: as tags de Cadastros › Tag de envio em ordem A–Z (".cd", ".ci"…)."""
-    return sorted(await tags_de_envio(session))
+    return ImportConfigOut.model_validate(row, from_attributes=True)
 
 
 @router.patch("/config", response_model=ImportConfigOut)
@@ -232,10 +223,7 @@ async def patch_config(
             setattr(row, k, v)
     await session.commit()
     await session.refresh(row)
-    out = ImportConfigOut.model_validate(row, from_attributes=True)
-    # M-679: a resposta completa, como o GET (a tela troca o config inteiro pela resposta).
-    out.tags_envio = list(await _tags_envio(session))
-    return out
+    return ImportConfigOut.model_validate(row, from_attributes=True)
 
 
 # ── Cotação params (aba Cotação do Celular, etapa 3) ──────────────
@@ -1198,7 +1186,6 @@ def _lote_out(
         bling_stock_skipped=contas.bling_stock_skipped,
         bling_stock_errors=contas.bling_stock_errors,
         di_numero=lote.di_numero,
-        tag=lote.tag,
         tem_simulacao_pdf=tem_simulacao_pdf,
         tem_di_pdf=tem_di_pdf,
         di_pagamento=lote.di_pagamento,
@@ -1761,51 +1748,6 @@ async def create_lote(
     return await _enrich_lote(session, row)
 
 
-MSG_TAG_VAZIA = "Escolha a Tag do lote antes de fechar."
-
-
-async def _conferir_tag(
-    session: AsyncSession, row: ImportLote, data: dict, was_closed: bool
-) -> str | None:
-    """M-679: a Tag do lote — uma de Cadastros › Tag de envio (minúsculas). Recusa: valor fora da
-    lista, lote fechado (que não está sendo reaberto agora) e troca depois de algum item lançado."""
-    tag = str(data.get("tag") or "").strip().lower() or None
-    if tag is not None and tag not in await tags_de_envio(session):
-        raise HTTPException(
-            400,
-            detail={
-                "code": "tag_invalida",
-                "message": "Essa tag não está em Cadastros › Tag de envio.",
-            },
-        )
-    if tag == (row.tag or None):
-        return tag
-    if was_closed and data.get("fechamento", row.fechamento) is not None:
-        raise HTTPException(
-            400,
-            detail={"code": "lote_fechado", "message": "Lote fechado: a Tag não muda."},
-        )
-    lancado = (
-        await session.execute(
-            select(ImportLoteItem.id)
-            .where(
-                ImportLoteItem.lote_id == row.id,
-                ImportLoteItem.bling_stock_pushed_at.is_not(None),
-            )
-            .limit(1)
-        )
-    ).first()
-    if lancado is not None:
-        raise HTTPException(
-            400,
-            detail={
-                "code": "tag_com_entrada",
-                "message": "Este lote já lançou entrada no Estoque: a Tag não muda.",
-            },
-        )
-    return tag
-
-
 @router.patch("/lotes/{lote_id}", response_model=ImportLoteOut)
 async def patch_lote(
     lote_id: UUID,
@@ -1813,11 +1755,7 @@ async def patch_lote(
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(require_permission("importacao", "edit"))],
 ) -> ImportLoteOut:
-    # M-679: travado até o fim da transação — dois fechamentos juntos esperam um pelo outro
-    # (o 2º já vê o lote fechado: um Resumo e um lançamento só).
-    row = (
-        await session.execute(select(ImportLote).where(ImportLote.id == lote_id).with_for_update())
-    ).scalar_one_or_none()
+    row = await session.get(ImportLote, lote_id)
     if row is None:
         raise HTTPException(404, detail={"code": "lote_not_found"})
 
@@ -1825,14 +1763,6 @@ async def patch_lote(
     was_open = row.fechamento is None
     was_closed = row.fechamento is not None
     data = body.model_dump(exclude_unset=True)
-    if "tag" in data:
-        data["tag"] = await _conferir_tag(session, row, data, was_closed)
-    # M-679: sem Tag o lote não fecha (o fechamento lança a entrada na Tag do lote).
-    fechando = was_open and data.get("fechamento") is not None
-    if fechando and not data.get("tag", row.tag):
-        raise HTTPException(
-            400, detail={"code": "tag_vazia", "message": MSG_TAG_VAZIA}
-        )
     for k, v in data.items():
         setattr(row, k, v)
     await session.commit()
@@ -1845,8 +1775,7 @@ async def patch_lote(
     # LANÇAR O ESTOQUE EM DOBRO no Bling (lote de 40 malas → 40 entradas
     # duplicadas). Correção de target_sku não precisa reabrir: o PATCH
     # do item já re-enfileira sozinho (patch_lote_item).
-    # M-679: em todo departamento (o fechamento lança a entrada em todos).
-    if was_closed and row.fechamento is None:
+    if was_closed and row.categoria in ("celular", "mala") and row.fechamento is None:
         from sqlalchemy import update as sql_update
 
         await session.execute(
@@ -1884,18 +1813,18 @@ async def patch_lote(
             "importacao_lote_auto_resumo",
             lote_id=str(row.id), nome=row.nome, saldo=str(enriched.saldo),
         )
-        # M-679: em TODO departamento, a Entrada no Estoque do DaVinci na Tag do
-        # lote (services/import_lote_estoque); nada vai ao Bling. O job é
-        # idempotente (pula os itens marcados; a chave da Entrada é lote +
-        # código), então reabrir e fechar de novo não duplica.
-        pool = await get_arq_ui_pool()
-        await pool.enqueue_job(
-            "lancar_lote_no_estoque_job", str(row.id), _u.name or _u.email
-        )
-        logger.info(
-            "importacao_lote_estoque_enqueued",
-            lote_id=str(row.id), nome=row.nome, tag=row.tag,
-        )
+        # Celular + mala: enfileira entrada de estoque no Bling pra cada
+        # item (mala habilitada 2026-08-03 — fechar lote lança estoque).
+        # Operação 'E' (soma) — operador pediu só a quantidade, sem custo.
+        # Job é idempotente (pula items com bling_stock_pushed_at), então
+        # re-fechar um lote (ex.: reabrir/fechar de novo) não duplica.
+        if row.categoria in ("celular", "mala"):
+            pool = await get_arq_ui_pool()
+            await pool.enqueue_job("push_lote_stock_to_bling_job", str(row.id))
+            logger.info(
+                "importacao_lote_bling_stock_enqueued",
+                lote_id=str(row.id), nome=row.nome,
+            )
 
     return await _enrich_lote(session, row)
 
@@ -2271,8 +2200,7 @@ async def patch_lote_item(
         )).one_or_none()
         if lote_id is not None and lote_id.fechamento is not None:
             pool = await get_arq_ui_pool()
-            # M-679: o lançamento agora é no Estoque do DaVinci (nada ao Bling).
-            await pool.enqueue_job("lancar_lote_no_estoque_job", str(row.lote_id))
+            await pool.enqueue_job("push_lote_stock_to_bling_job", str(row.lote_id))
             logger.info(
                 "importacao_lote_bling_stock_retry_enqueued",
                 lote_id=str(row.lote_id), item_id=str(row.id),

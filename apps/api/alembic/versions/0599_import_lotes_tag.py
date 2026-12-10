@@ -9,6 +9,10 @@ ficam com NULL (não preenche nada: nada retroativo — só lança lote com tag)
 
 DOWNGRADE: tira a coluna.
 
+10/12/2026: a M-679 e a tela dela (M-680) saíram do ar a pedido da equipe. A coluna fica no banco,
+vazia e sem uso (nenhum lote chegou a ganhar Tag): este arquivo continua aqui porque já rodou em
+produção e a 0600_celulares está encadeada nele.
+
 Revision ID: 0599_import_lotes_tag
 Revises: 0598_store_info_restricao_centros
 Create Date: 2026-12-09

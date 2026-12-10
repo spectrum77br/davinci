@@ -306,7 +306,7 @@ async def test_cada_campo_igual_ao_do_get_lotes(client, auth_as, cena):
             _item(i48, p2, 7, custo_manual=Decimal("101.01")),
             _item(ml27, m1, 40, bling_stock_status="sent"),
             _item(ml27, m2, 12, bling_stock_status="error"),
-            _item(el02, e1, 800, bling_stock_status="sent"),  # M-679: Eletro também conta
+            _item(el02, e1, 800, bling_stock_status="sent"),  # Eletro: selo zerado
         ]
     )
     await db.commit()
@@ -330,8 +330,7 @@ async def test_cada_campo_igual_ao_do_get_lotes(client, auth_as, cena):
     assert por_nome["AG300"]["realizado"] == "2113.09"
     assert (por_nome["AG300"]["produtos"], por_nome["AG300"]["quantidade"]) == (1, 4)
     assert (por_nome["ML27"]["bling_stock_total"], por_nome["ML27"]["bling_stock_errors"]) == (2, 1)
-    # M-679 (09/12/2026): a entrada no Estoque vale em todo departamento; o selo conta no Eletro.
-    assert (por_nome["EL02"]["bling_stock_total"], por_nome["EL02"]["bling_stock_sent"]) == (1, 1)
+    assert por_nome["EL02"]["bling_stock_total"] == 0
     assert (por_nome["AG299"]["tem_simulacao_pdf"], por_nome["AG299"]["tem_di_pdf"]) == (
         True, False,
     )
@@ -394,8 +393,7 @@ def test_contas_do_lote_e_saldo_numa_funcao_so():
     assert (r.previsto, r.realizado, r.saldo, r.prazo) == (
         Decimal("31.50"), Decimal("0"), contas.saldo_do_lote(Decimal("31.50"), Decimal("0")), 30,
     )
-    # M-679: Eletro também conta (itens com quantidade > 0).
-    assert r.saldo == Decimal("0.00") and (r.bling_stock_total, r.bling_stock_sent) == (1, 1)
+    assert r.saldo == Decimal("0.00") and r.bling_stock_total == 0
     vazio = contas.contas_do_lote(lote, [])
     assert (vazio.previsto, vazio.saldo, vazio.prazo) == (Decimal("0"), Decimal("0.00"), 30)
 

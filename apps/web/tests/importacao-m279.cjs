@@ -13,7 +13,7 @@
 //  - o que saiu: Criar produto (e a janela), coluna Bling (Enviar), lixeira do produto, Recarregar, os
 //    dados do lote no cabeçalho e a releitura de 10 s;
 //  - sem lote: o cabeçalho é uma linha só, com as colunas da esquerda;
-//  - dicas: Estoque (cabeçalho e célula) (M-680: a do Destino saiu com a setinha);
+//  - dicas: Estoque (cabeçalho e célula), Destino;
 //  - releitura: a cada 60 s (montagem), as leituras da sub-aba à vista, sem piscar (loading), sem mexer
 //    na busca e no filtro, erro calado; e cada pulo: aba escondida, já lendo, menu, painel ou janela
 //    aberta, cursor em campo, gravação pendente (célula, lote, Cotação, gravação no ar) e a resposta
@@ -266,14 +266,13 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
     assert.doesNotMatch(vigia, /Bling|selo azul/, 'avisos sem Bling')
     assert.match(vigia, /acompanhe pelo painel do lote ou recarregue a página\./)
     assert.match(vigia, /`Lote \$\{nome\}: entrada de estoque lançada ✓`/)
-    // O nome do lote abre e fecha o painel. M-680 (09/12/2026): a setinha do destino saiu (o destino
-    // é a Tag do lote, no painel).
+    // O nome do lote abre e fecha o painel; a setinha do destino continua editável.
     const link = ELEMENTOS.find((el) => el.tag === 'button' && el.props.some((p) => p.name === 'class' && /lote-link/.test(p.value?.content || '')))
     assert.ok(link, 'botão do nome do lote')
     assert.equal(diretiva(link, 'on', 'click')?.exp?.content, 'alternarPainelLote(lote)')
-    assert.ok(!ELEMENTOS.some((el) => el.tag === 'select' && el.props.some((p) => p.name === 'class' && p.value?.content === 'quant-dest-overlay')), 'M-680: sem a setinha do destino')
-    assert.doesNotMatch(SCRIPT, /setLoteItemTargetSku|sku-variants/, 'M-680: sem a gravação do destino nem a leitura das variantes')
-    // Os campos digitáveis da linha: Quant, Valor e Custo digitado (M-520, 06/12/2026: DUIMP e
+    const destino = ELEMENTOS.find((el) => el.tag === 'select' && el.props.some((p) => p.name === 'class' && p.value?.content === 'quant-dest-overlay'))
+    assert.match(diretiva(destino, 'on', 'change')?.exp?.content, /setLoteItemTargetSku\(row, lote\.id/)
+    // Os campos digitáveis da linha: Quant, Valor, Custo digitado e o destino (M-520, 06/12/2026: DUIMP e
     // NCM saíram, e com elas o scheduleSave da linha do produto).
     const inputs = ELEMENTOS.filter((el) => el.tag === 'input' && diretiva(el, 'on', 'input') || el.tag === 'input' && diretiva(el, 'on', 'change'))
       .map((el) => (diretiva(el, 'on', 'input') || diretiva(el, 'on', 'change')).exp.content)
@@ -319,15 +318,16 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
     for (const tr of corpo) {
       for (const td of [...tr.children].slice(0, 9)) assert.equal(td.querySelector('input,select,textarea,button'), null, 'texto, sem campo')
     }
-    // Quant, Valor e Custo digitado continuam campos. M-680: a setinha do destino saiu.
-    assert.equal(quant.querySelector('select'), null, 'M-680: sem a setinha do destino')
+    // Quant, Valor, Custo digitado e o destino continuam campos.
+    assert.ok(quant.querySelector('select.quant-dest-overlay'), 'setinha do destino')
     const ag300 = [...a17.children].slice(12, 15)
     assert.ok(ag300[0].querySelector('input') && ag300[1].querySelector('input') && ag300[2].querySelector('input'), 'lote sem taxa: Custo digitado')
-    // Dicas: Estoque (cabeçalho e célula). M-680: a do Destino saiu com a setinha.
+    // Dicas: Estoque (cabeçalho e célula) e Destino.
     assert.equal(esquerda[6].title, 'Estoque, somando as tags do código.')
     assert.equal(a17.children[6].title, 'Estoque: dg053.ci 78 + dg053.sp 0 = 78')
     assert.equal(linhaDe(corpo, 'a001').children[6].title, 'Sem estoque lido.')
     assert.equal(linhaDe(corpo, 'dg052.ci').children[6].title, 'Estoque: dg052.ci 5')
+    assert.equal(quant.querySelector('select').title, 'Destino: dg053.ci (clique para mudar)')
     assert.doesNotMatch(texto(grade(doc).tabela) + [...doc.querySelectorAll('[title]')].map((e) => e.title).join(' '), /Bling/, 'grade sem "Bling"')
     // Cabeçalho: na 1ª linha o nome do lote em maiúsculas (classe), sublinhado; 2ª, Quant | Valor | Custo.
     const nomes = [...linhasCab[0].querySelectorAll('th.lote-nome button')]
