@@ -11,7 +11,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from alembic import op
 
 revision = "0606_financeiro_agentes"
-down_revision = "0603_devolutions_manutencao_finalizada"
+down_revision = "0605_devolutions_manutencao_finalizada"
 branch_labels = None
 depends_on = None
 
