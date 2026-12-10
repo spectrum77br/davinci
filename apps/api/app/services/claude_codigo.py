@@ -13,14 +13,15 @@ Onde está o código no servidor:
     resposta diz isso.
 
 Travas:
-  * só administradores (conferido em claude_tarefas);
+  * só administradores, duas leituras por vez e sem segurar o banco
+    (claude_tarefas + o roteador do MCP);
   * só as pastas e extensões de código da lista abaixo — nada de .env, chave,
     pasta escondida, node_modules, .nuxt, .output;
   * o caminho é conferido depois de resolver links: nada sai da raiz, e link
     no meio do caminho é recusado;
-  * segredo com cara conhecida sai como [oculto] (a lista do robô das
-    perguntas, apps/mudancas-robo/rodada.py; a regra do "nome = valor" só pega
-    valor com cara de segredo, para não esconder texto de tela);
+  * segredo com cara conhecida sai como [oculto] ANTES de tudo: a busca compara
+    com o texto já mascarado (não dá para adivinhar o segredo pela contagem) e
+    o corte de linha comprida vem depois da máscara;
   * tamanho: a busca mostra até 80 linhas, a leitura até 400 linhas por vez, e
     a resposta fica abaixo de ~48 KB.
 """
@@ -39,38 +40,17 @@ from pathlib import Path
 CAMINHO_OK = re.compile(r"^[A-Za-z0-9_./@+\[\]-]+$")
 EXTENSOES = frozenset(
     {
-        ".py",
-        ".vue",
-        ".ts",
-        ".js",
-        ".mjs",
-        ".cjs",
-        ".sql",
-        ".md",
-        ".json",
-        ".html",
-        ".css",
-        ".txt",
-        ".csv",
+        ".py", ".vue", ".ts", ".js", ".mjs", ".cjs", ".sql", ".md", ".json", ".html", ".css",
+        ".txt", ".csv",
     }
-)
+)  # fmt: skip
 # Pasta que nunca entra (gerada, dependência ou cache), em qualquer nível.
 PASTAS_PULADAS = frozenset(
     {
-        "node_modules",
-        ".nuxt",
-        ".output",
-        "__pycache__",
-        ".venv",
-        "venv",
-        "dist",
-        ".git",
-        ".pytest_cache",
-        ".ruff_cache",
-        ".mypy_cache",
-        ".cache",
+        "node_modules", ".nuxt", ".output", "__pycache__", ".venv", "venv", "dist", ".git",
+        ".pytest_cache", ".ruff_cache", ".mypy_cache", ".cache",
     }
-)
+)  # fmt: skip
 # O que pode ser lido em cada raiz: o primeiro pedaço do caminho dentro dela.
 PERMITIDO: dict[str, dict[str, tuple[str, ...]]] = {
     "apps/api": {
@@ -79,29 +59,19 @@ PERMITIDO: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "apps/web": {
         "pastas": (
-            "pages",
-            "components",
-            "composables",
-            "stores",
-            "lib",
-            "utils",
-            "layouts",
-            "middleware",
-            "plugins",
-            "assets",
-            "tests",
-            "e2e",
+            "pages", "components", "composables", "stores", "lib", "utils", "layouts",
+            "middleware", "plugins", "assets", "tests", "e2e",
         ),
-        "arquivos": ("app.vue", "nuxt.config.ts", "package.json"),
+        "arquivos": ("app.vue", "nuxt.config.ts", "package.json", "tailwind.config.ts"),
     },
-}
+}  # fmt: skip
 # Pastas de teste: fora da busca, a não ser que peçam (são metade do código).
 PASTAS_DE_TESTE: dict[str, tuple[str, ...]] = {
     "apps/api": ("tests", "erp_local_tests"),
     "apps/web": ("tests", "e2e"),
 }
 DESCRICAO_PASTAS: dict[str, str] = {
-    "apps/web/pages": "as telas; o arquivo é a rota (pages/pedidos.vue = /pedidos)",
+    "apps/web/pages": "as telas; o arquivo é a rota (pages/logistica.vue = /logistica)",
     "apps/web/components": "pedaços de tela usados pelas páginas",
     "apps/web/composables": "funções da tela que chamam o servidor",
     "apps/web/stores": "estado da tela (login, filtros)",
@@ -111,8 +81,12 @@ DESCRICAO_PASTAS: dict[str, str] = {
     "apps/api/app/routers": "rotas do servidor (o que cada tela chama, /api/...)",
     "apps/api/app/services": "regras do sistema (robôs, cálculos, integrações)",
     "apps/api/app/models": "tabelas do banco",
-    "apps/api/app/erp_local": "o ERP próprio (Produtos 2, estoque)",
-    "apps/api/alembic": "mudanças no banco (versions/)",
+    "apps/api/app/erp_local": (
+        "o ERP próprio: as telas Pedidos (/erp-pedidos) e Produtos 2 abrem num quadro "
+        "(components/ErpTelas.vue → /erp); a tela está em erp_local/static/*.js e a regra "
+        "em erp_local/*.py"
+    ),
+    "apps/api/alembic": "mudanças no banco (versions/, a mais nova tem o maior número)",
     "apps/api/tests": "testes do servidor",
 }
 
@@ -124,13 +98,11 @@ MAX_LINHA = 240
 MAX_ARQUIVO_BUSCA = 2 * 1024 * 1024
 MAX_ARQUIVO_LEITURA = 6 * 1024 * 1024
 MAX_LINHAS_LEITURA = 400
-MAX_LINHA_LEITURA = 400
+MAX_LINHA_LEITURA = 400  # tamanho de cada pedaço de uma linha comprida
+MAX_LINHA_LEITURA_TOTAL = 16000  # depois disso a linha é cortada (arquivo de dados)
 MAX_RESPOSTA = 48 * 1024
-MAX_ITENS_PASTA = 300
+MAX_ITENS_PASTA = 2000
 TEMPO_BUSCA_S = 12.0
-
-# Duas leituras pesadas por vez, no máximo (a busca roda numa thread).
-LIMITE = threading.BoundedSemaphore(2)
 
 
 class CodigoInvalidoError(Exception):
@@ -150,15 +122,26 @@ _SEGREDOS = [
     re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
     re.compile(r"\b\d{8,10}:[A-Za-z0-9_-]{30,}\b"),  # token de bot do Telegram
-    # endereço com usuário:senha@
-    re.compile(r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"),
+    # endereço com usuário:senha@ — fora modelo ({x}, ***) e o exemplo usuario:senha
+    re.compile(
+        r"(?i)(?<=://)(?!(?:usuario|user|u):(?:senha|pass|password)@)[^/\s:@{}*]+:[^/\s@{}*]+(?=@)"
+    ),
 ]
 # Nome de segredo recebendo um valor com cara de segredo: sem espaço, 12+ letras,
 # com letra e número. Texto de tela ("Token expirado", senha_trocada: 'Senha
 # trocada') NÃO é escondido — o chefe muda justamente esses textos.
+_NOMES_SECRETOS = (
+    r"password|passwd|senha|secret|token|api[_-]?key|apikey|partner[_-]?key|"
+    r"private[_-]?key|client[_-]?secret|chave[_-]?(?:api|privada|secreta|de[_-]?acesso)"
+)
 _ATRIBUICAO_SECRETA = re.compile(
-    r"(?i)\b([A-Za-z0-9_]*(?:password|passwd|senha|secret|token|api[_-]?key|apikey|"
-    r"private[_-]?key|client[_-]?secret|chave)[A-Za-z0-9_]*['\"]?\s*[:=]\s*)(['\"])([^'\"\s]{12,})\2"
+    rf"(?i)\b([A-Za-z0-9_]*(?:{_NOMES_SECRETOS})[A-Za-z0-9_]*['\"]?\s*[:=]\s*)(['\"])"
+    r"([^'\"\s]{12,})\2"
+)
+# O mesmo, sem aspas, no jeito de .env/documentação (NOME_DO_SEGREDO=valor).
+_ATRIBUICAO_SEM_ASPAS = re.compile(
+    r"\b([A-Z0-9_]*(?:PASSWORD|SENHA|SECRET|TOKEN|API_KEY|APIKEY|PARTNER_KEY)[A-Z0-9_]*"
+    r"\s*[:=]\s*)([^\s'\"`,;)]{12,})"
 )
 _CHAVE_PRIVADA = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S
@@ -166,16 +149,50 @@ _CHAVE_PRIVADA = re.compile(
 
 
 def _cara_de_segredo(v: str) -> bool:
-    if v.startswith(("http://", "https://", "/")) or "{" in v:  # endereço ou modelo
-        return False
+    if v.startswith(("http://", "https://", "/")) or "{" in v or "(" in v:
+        return False  # endereço, modelo ou chamada de função
     return any(c.isdigit() for c in v) and any(c.isalpha() for c in v)
 
 
-def ocultar_segredos(linha: str) -> str:
-    """Uma linha (ou um trecho sem chave privada de várias linhas)."""
-    for rx in _SEGREDOS:
-        linha = rx.sub("[oculto]", linha)
-    return _ATRIBUICAO_SECRETA.sub(
+# Gatilho barato (texto que o segredo tem de conter) de cada regra de _SEGREDOS:
+# a regra só roda no arquivo que tem o gatilho (a busca mascara ~40 MB de código).
+_GATILHOS: tuple[tuple[str, ...] | None, ...] = (
+    ("sk-",),
+    ("ghp_", "gho_", "ghu_", "ghs_", "ghr_"),
+    ("github_pat_",),
+    ("AKIA",),
+    ("xox",),
+    ("eyJ",),
+    None,  # token do Telegram: sem gatilho simples
+    ("://",),
+)
+assert len(_GATILHOS) == len(_SEGREDOS)
+# As regras "nome = valor" só rodam nas linhas que têm um desses nomes (procura
+# simples no texto em minúsculas: regex sem diferenciar maiúscula levava 3 s).
+_PALAVRAS_SECRETAS = (
+    "password", "passwd", "senha", "secret", "token", "api_key", "api-key", "apikey",
+    "partner_key", "partner-key", "partnerkey", "private_key", "private-key", "privatekey",
+    "chave",
+)  # fmt: skip
+_RX_NOMES = re.compile(rf"(?i){_NOMES_SECRETOS}|token|chave")
+
+
+def _posicoes_dos_nomes(texto: str) -> list[int]:
+    baixo = texto.lower()
+    if len(baixo) != len(texto):  # letra que muda de tamanho: vai pelo regex
+        return [m.start() for m in _RX_NOMES.finditer(texto)]
+    pos: list[int] = []
+    for w in _PALAVRAS_SECRETAS:
+        i = baixo.find(w)
+        while i >= 0:
+            pos.append(i)
+            i = baixo.find(w, i + 1)
+    pos.sort()
+    return pos
+
+
+def _ocultar_atribuicao(linha: str) -> str:
+    linha = _ATRIBUICAO_SECRETA.sub(
         lambda m: (
             f"{m.group(1)}{m.group(2)}[oculto]{m.group(2)}"
             if _cara_de_segredo(m.group(3))
@@ -183,11 +200,48 @@ def ocultar_segredos(linha: str) -> str:
         ),
         linha,
     )
+    return _ATRIBUICAO_SEM_ASPAS.sub(
+        lambda m: f"{m.group(1)}[oculto]" if _cara_de_segredo(m.group(2)) else m.group(0),
+        linha,
+    )
+
+
+def ocultar_segredos(texto: str) -> str:
+    """Esconde segredo com cara conhecida. Nenhuma regra cruza linha: o número
+    de linhas não muda."""
+    for gatilho, rx in zip(_GATILHOS, _SEGREDOS, strict=True):
+        if gatilho is None or any(g in texto for g in gatilho):
+            texto = rx.sub("[oculto]", texto)
+    partes: list[str] = []
+    ultimo = 0
+    for pos in _posicoes_dos_nomes(texto):
+        if pos < ultimo:  # linha já tratada
+            continue
+        ini = texto.rfind("\n", 0, pos) + 1
+        fim = texto.find("\n", pos)
+        fim = len(texto) if fim < 0 else fim
+        partes.append(texto[ultimo:ini])
+        partes.append(_ocultar_atribuicao(texto[ini:fim]))
+        ultimo = fim
+    if not partes:
+        return texto
+    partes.append(texto[ultimo:])
+    return "".join(partes)
 
 
 def _ocultar_chaves_privadas(texto: str) -> str:
     """Chave privada inteira vira [oculto], mantendo o número de linhas."""
     return _CHAVE_PRIVADA.sub(lambda m: "[oculto]" + "\n" * m.group(0).count("\n"), texto)
+
+
+def _ler_texto(p: Path) -> str:
+    with open(p, encoding="utf-8", errors="replace", newline="") as f:
+        return f.read()
+
+
+def _ler_mascarado(p: Path) -> str:
+    """O arquivo como o Claude pode ver: segredos já trocados por [oculto]."""
+    return ocultar_segredos(_ocultar_chaves_privadas(_ler_texto(p)))
 
 
 # ---------------------------------------------------------------- raízes
@@ -208,7 +262,11 @@ def _raiz_api() -> Path:
 
 def _raiz_web() -> Path | None:
     """A pasta apps/web: no servidor, /codigo/web (montada só leitura)."""
-    candidatos = [os.environ.get("CODIGO_WEB_DIR"), "/codigo/web", str(_raiz_api().parent / "web")]
+    candidatos = [
+        os.environ.get("CODIGO_WEB_DIR"),
+        "/codigo/web",
+        str(_raiz_api().parent / "web"),
+    ]
     for c in candidatos:
         if c and (Path(c) / "pages").is_dir():
             return Path(c).resolve()
@@ -256,8 +314,9 @@ def separar_linha(bruto: object) -> tuple[str, int | None, int | None]:
 
 def _ajuda_caminho() -> str:
     return (
-        "Use um caminho a partir de apps/api ou apps/web (ex.: apps/web/pages/pedidos.vue "
-        "ou apps/api/app/services/margem.py). `ver_pastas_do_codigo` mostra o que existe."
+        "Use um caminho a partir de apps/api ou apps/web (ex.: apps/web/pages/logistica.vue "
+        "ou apps/api/app/services/margem_auto_hold.py). `ver_pastas_do_codigo` mostra o que "
+        "existe."
     )
 
 
@@ -284,6 +343,10 @@ def _resolver(bruto: object, *, pasta: bool) -> tuple[str, str, Path, list[str]]
     regras = PERMITIDO[chave]
     if resto:
         primeiro = resto[0]
+        if len(resto) == 1 and pasta and primeiro in regras["arquivos"]:
+            raise CodigoInvalidoError(
+                f"{c} é um arquivo, não uma pasta: leia com `ler_arquivo_do_codigo`."
+            )
         if len(resto) == 1 and not pasta:
             ok = primeiro in regras["arquivos"]
         else:
@@ -308,6 +371,19 @@ def _resolver(bruto: object, *, pasta: bool) -> tuple[str, str, Path, list[str]]
     # Link em qualquer ponto do caminho: o real tem de ser o mesmo caminho pedido.
     if list(rel.parts) != resto:
         raise CodigoInvalidoError(f"Esse caminho não pode ser lido: {c}.")
+    return c, chave, real, resto
+
+
+def _pasta_existente(bruto: object) -> tuple[str, str, Path, list[str]]:
+    """Como _resolver(pasta=True), com mensagem certa quando é um arquivo."""
+    c, chave, real, resto = _resolver(bruto, pasta=True)
+    if real.is_file():
+        raise CodigoInvalidoError(
+            f"{c} é um arquivo, não uma pasta: leia com `ler_arquivo_do_codigo` (ou procure "
+            f"com `buscar_no_codigo` e pasta={c.rsplit('/', 1)[0]})."
+        )
+    if not real.is_dir():
+        raise CodigoInvalidoError(f"Não achei a pasta {c}." + _parecidos(c))
     return c, chave, real, resto
 
 
@@ -363,9 +439,9 @@ def _todos_os_arquivos(incluir_testes: bool = True) -> list[str]:
 def _parecidos(c: str) -> str:
     todos = _todos_os_arquivos()
     nome = c.rsplit("/", 1)[-1].lower()
-    mesmos = [x for x in todos if x.rsplit("/", 1)[-1].lower() == nome][:8]
+    mesmos = [x for x in todos if x.rsplit("/", 1)[-1].lower() == nome and x != c][:8]
     if not mesmos:
-        mesmos = difflib.get_close_matches(c, todos, n=5, cutoff=0.6)
+        mesmos = [x for x in difflib.get_close_matches(c, todos, n=5, cutoff=0.6) if x != c]
     return (" Parecidos: " + ", ".join(mesmos) + ".") if mesmos else ""
 
 
@@ -380,25 +456,21 @@ def dobrar(s: str) -> str:
     return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
 
 
-def _ler_texto(p: Path) -> str:
-    with open(p, encoding="utf-8", errors="replace", newline="") as f:
-        return f.read()
-
-
-# arquivo real → (mtime_ns, tamanho, texto dobrado). ~40 MB no máximo (só o código).
+# arquivo real → (mtime_ns, tamanho, texto mascarado e dobrado). ~40 MB no máximo.
 _CACHE: dict[str, tuple[int, int, str]] = {}
 _CACHE_TRAVA = threading.Lock()
 _CACHE_MAX_ITENS = 8000
 
 
 def _dobrado(p: Path) -> str:
+    """O texto em que a busca compara: JÁ mascarado (a contagem não denuncia segredo)."""
     st = p.stat()
     chave = str(p)
     with _CACHE_TRAVA:
         v = _CACHE.get(chave)
     if v is not None and v[0] == st.st_mtime_ns and v[1] == st.st_size:
         return v[2]
-    d = dobrar(_ler_texto(p))
+    d = dobrar(_ler_mascarado(p))
     with _CACHE_TRAVA:
         if len(_CACHE) >= _CACHE_MAX_ITENS:
             _CACHE.clear()
@@ -406,38 +478,56 @@ def _dobrado(p: Path) -> str:
     return d
 
 
-def _trecho(linha: str, linha_dobrada: str, q: str) -> str:
+def _trecho(linha: str, q: str) -> str:
+    """Até MAX_LINHA letras em volta do achado. `linha` já vem mascarada."""
     linha = linha.rstrip("\r").strip()
     if len(linha) <= MAX_LINHA:
         return linha
-    i = linha_dobrada.strip().find(q)
+    d = dobrar(linha)
+    i = d.find(q) if len(d) == len(linha) else -1  # acento que muda o tamanho: sem alinhar
     ini = max(0, i - 80) if i >= 0 else 0
     pedaco = linha[ini : ini + MAX_LINHA]
     return ("…" if ini else "") + pedaco + ("…" if ini + MAX_LINHA < len(linha) else "")
 
 
+# O que costuma interessar primeiro: a tela, depois a regra, por último o banco e os testes.
+_ORDEM = (
+    "apps/web/pages/",
+    "apps/web/components/",
+    "apps/api/app/erp_local/static/",
+    "apps/web/",
+    "apps/api/app/routers/",
+    "apps/api/app/services/",
+    "apps/api/app/models/",
+    "apps/api/app/",
+    "apps/api/alembic/",
+)
+
+
+def _ordem(caminho: str) -> int:
+    partes = caminho.split("/")
+    if len(partes) > 2 and partes[2] in PASTAS_DE_TESTE.get("/".join(partes[:2]), ()):
+        return len(_ORDEM) + 1
+    return next((i for i, p in enumerate(_ORDEM) if caminho.startswith(p)), len(_ORDEM))
+
+
 # ---------------------------------------------------------------- ferramentas
+
+_CARA_DE_REGEX = ("|", ".*", ".+", "\\", "^", "$")
 
 
 def buscar(texto: object, *, pasta: object = None, incluir_testes: bool = False) -> str:
-    """Procura um texto (sem diferenciar maiúscula nem acento) no código."""
+    """Procura um texto exato (sem diferenciar maiúscula nem acento) no código."""
     bruto = str(texto or "").strip()
     if len(bruto) > MAX_TEXTO_BUSCA:
         raise CodigoInvalidoError(f"Texto de busca longo demais (até {MAX_TEXTO_BUSCA} letras).")
     q = dobrar(bruto).strip()
     if len(q) < 2:
         raise CodigoInvalidoError("Diga o que procurar (pelo menos 2 letras).")
-    with LIMITE:
-        return _buscar(bruto, q, pasta, incluir_testes)
-
-
-def _buscar(bruto: str, q: str, pasta: object, incluir_testes: bool) -> str:
     avisos: list[str] = []
     escopos: list[tuple[str, Path, list[str]]] = []
     if pasta:
-        c, chave, real, resto = _resolver(pasta, pasta=True)
-        if not real.is_dir():
-            raise CodigoInvalidoError(f"Não achei a pasta {c}." + _parecidos(c))
+        c, chave, _real, resto = _pasta_existente(pasta)
         if resto and resto[0] in PASTAS_DE_TESTE[chave]:
             incluir_testes = True
         raiz = raizes()[chave]
@@ -474,32 +564,37 @@ def _buscar(bruto: str, q: str, pasta: object, incluir_testes: bool) -> str:
                 continue
             linhas_d = dobrado.split("\n")
             numeros = [i for i, ld in enumerate(linhas_d) if q in ld]
-            if not numeros:  # o texto cruza linhas (ex.: tem "\n" na busca)
+            if not numeros:  # o texto cruza linhas
                 continue
             try:
-                original = _ocultar_chaves_privadas(_ler_texto(p)).split("\n")
+                original = _ler_mascarado(p).split("\n")
             except OSError:
                 continue
-            if len(original) != len(linhas_d):  # não deveria: dobrar não cria linha
+            if len(original) != len(linhas_d):  # o arquivo mudou entre as leituras
                 original = linhas_d
-            mostrar = [
-                (i + 1, ocultar_segredos(_trecho(original[i], linhas_d[i], q)))
-                for i in numeros[:MAX_POR_ARQUIVO]
-            ]
+            mostrar = [(i + 1, _trecho(original[i], q)) for i in numeros[:MAX_POR_ARQUIVO]]
             achados.append((caminho, mostrar, len(numeros)))
         if cortou_tempo:
             break
 
     achados.sort(key=lambda a: (_ordem(a[0]), a[0]))
     total = sum(n for _c, _l, n in achados)
-    cab = f'Busca por "{bruto}" (sem diferenciar maiúscula nem acento) em {onde}'
+    cab = f'Busca pelo texto exato "{bruto}" (sem diferenciar maiúscula nem acento) em {onde}'
     if not incluir_testes:
         cab += ", sem os testes"
     linhas_saida: list[str] = []
     if not achados:
         linhas_saida.append(f"{cab}: nada encontrado em {arquivos_vistos} arquivos.")
-        if not incluir_testes:
-            linhas_saida.append("Dá para procurar também nos testes com incluir_testes=true.")
+        if any(m in bruto for m in _CARA_DE_REGEX):
+            linhas_saida.append(
+                "A busca é por texto exato, não regex ('|', '.*', '\\' não funcionam): "
+                "procure um termo por vez."
+            )
+        elif not incluir_testes:
+            linhas_saida.append(
+                "Tente um pedaço menor do texto, outra palavra, ou procure também nos testes "
+                "com incluir_testes=true."
+            )
     else:
         linhas_saida.append(f"{cab}: {total} ocorrência(s) em {len(achados)} arquivo(s).")
         mostradas = 0
@@ -509,13 +604,15 @@ def _buscar(bruto: str, q: str, pasta: object, incluir_testes: bool) -> str:
                 resto_arquivos.append((caminho, n))
                 continue
             linhas_saida.append(f"\n{caminho} ({n})")
+            k = 0
             for num, trecho in mostrar:
                 if mostradas >= MAX_LINHAS_BUSCA:
                     break
                 linhas_saida.append(f"  {num}: {trecho}")
                 mostradas += 1
-            if n > len(mostrar):
-                linhas_saida.append(f"  … mais {n - len(mostrar)} neste arquivo")
+                k += 1
+            if n > k:
+                linhas_saida.append(f"  … mais {n - k} neste arquivo (leia o arquivo para ver)")
         if resto_arquivos:
             linhas_saida.append(
                 f"\nMais {len(resto_arquivos)} arquivo(s) com ocorrência (não mostrados):"
@@ -541,29 +638,19 @@ def _buscar(bruto: str, q: str, pasta: object, incluir_testes: bool) -> str:
     return _cortar("\n".join(linhas_saida))
 
 
-# O que costuma interessar primeiro: a tela, depois a regra, por último o banco e os testes.
-_ORDEM = (
-    "apps/web/pages/",
-    "apps/web/components/",
-    "apps/web/",
-    "apps/api/app/routers/",
-    "apps/api/app/services/",
-    "apps/api/app/models/",
-    "apps/api/app/",
-    "apps/api/alembic/",
-)
-
-
-def _ordem(caminho: str) -> int:
-    partes = caminho.split("/")
-    if len(partes) > 2 and partes[2] in PASTAS_DE_TESTE.get("/".join(partes[:2]), ()):
-        return len(_ORDEM) + 1
-    return next((i for i, p in enumerate(_ORDEM) if caminho.startswith(p)), len(_ORDEM))
-
-
 def ler(caminho: object, *, de: object = None, ate: object = None) -> str:
     """Mostra um arquivo, com número de linha, até MAX_LINHAS_LEITURA por vez."""
     bruto, de_sufixo, ate_sufixo = separar_linha(caminho)
+    # Pasta pedida como arquivo: diz que é pasta (as travas do caminho valem igual).
+    try:
+        cp, _k, rp, _r = _resolver(bruto, pasta=True)
+    except CodigoInvalidoError:
+        rp = None
+    if rp is not None and rp.is_dir():
+        raise CodigoInvalidoError(
+            f"{cp} é uma pasta, não um arquivo: use `ver_pastas_do_codigo` com pasta={cp} "
+            f"para ver os arquivos, ou `buscar_no_codigo` com pasta={cp}."
+        )
     c, _chave, real, _resto = _resolver(bruto, pasta=False)
     if not real.is_file():
         raise CodigoInvalidoError(f"Não achei o arquivo {c}." + _parecidos(c))
@@ -573,9 +660,7 @@ def ler(caminho: object, *, de: object = None, ate: object = None) -> str:
         )
     inicio = _inteiro(de, "de") or de_sufixo or 1
     fim_pedido = _inteiro(ate, "ate") or ate_sufixo
-    with LIMITE:
-        texto = _ocultar_chaves_privadas(_ler_texto(real))
-    linhas = texto.split("\n")
+    linhas = _ler_mascarado(real).split("\n")
     if linhas and linhas[-1] == "":
         linhas.pop()
     total = len(linhas)
@@ -584,31 +669,43 @@ def ler(caminho: object, *, de: object = None, ate: object = None) -> str:
     if inicio > total:
         raise CodigoInvalidoError(f"{c} tem só {total} linhas.")
     fim = min(total, fim_pedido or inicio + MAX_LINHAS_LEITURA - 1)
-    fim = min(fim, inicio + MAX_LINHAS_LEITURA - 1)
-    if fim < inicio:
-        fim = inicio
+    fim = max(inicio, min(fim, inicio + MAX_LINHAS_LEITURA - 1))
     saida: list[str] = []
     tamanho = 0
     ultimo = inicio - 1
     for n in range(inicio, fim + 1):
-        linha = linhas[n - 1].rstrip("\r")
-        if len(linha) > MAX_LINHA_LEITURA:
-            linha = linha[:MAX_LINHA_LEITURA] + f" …(+{len(linha) - MAX_LINHA_LEITURA} letras)"
-        s = f"{n:>5}| {ocultar_segredos(linha)}"
-        tamanho += len(s.encode("utf-8")) + 1
-        if tamanho > MAX_RESPOSTA - 1024 and saida:
+        bloco = _blocos_da_linha(n, linhas[n - 1].rstrip("\r"))
+        custo = sum(len(s.encode("utf-8")) + 1 for s in bloco)
+        if tamanho + custo > MAX_RESPOSTA - 1024 and saida:
             break
-        saida.append(s)
+        saida.extend(bloco)
+        tamanho += custo
         ultimo = n
     cab = f"{c} — linhas {inicio}–{ultimo} de {total}."
     if ultimo < total:
         cab += f" Para continuar: de={ultimo + 1}."
-    return cab + "\n" + "\n".join(saida)
+    return _cortar(cab + "\n" + "\n".join(saida))
+
+
+def _blocos_da_linha(n: int, linha: str) -> list[str]:
+    """Linha comprida (as telas do ERP montam o HTML numa linha só) sai em pedaços
+    de MAX_LINHA_LEITURA letras: '  26| …' e depois '  26+| …'. A linha já vem
+    mascarada, então o corte não traz segredo de volta."""
+    sobra = ""
+    if len(linha) > MAX_LINHA_LEITURA_TOTAL:
+        sobra = f" …(+{len(linha) - MAX_LINHA_LEITURA_TOTAL} letras)"
+        linha = linha[:MAX_LINHA_LEITURA_TOTAL]
+    pedacos = [linha[i : i + MAX_LINHA_LEITURA] for i in range(0, len(linha), MAX_LINHA_LEITURA)]
+    pedacos = pedacos or [""]
+    pedacos[-1] += sobra
+    return [f"{n:>5}| {pedacos[0]}"] + [f"{n:>4}+| {p}" for p in pedacos[1:]]
 
 
 def _inteiro(v: object, nome: str) -> int | None:
     if v is None or v == "":
         return None
+    if isinstance(v, bool):
+        raise CodigoInvalidoError(f"`{nome}` precisa ser um número de linha.")
     try:
         n = int(str(v).strip())
     except ValueError:
@@ -618,18 +715,13 @@ def _inteiro(v: object, nome: str) -> int | None:
     return n
 
 
-def ver_pastas(pasta: object = None) -> str:
-    """Sem pasta: o mapa do código. Com pasta: o que tem dentro dela."""
+def ver_pastas(pasta: object = None, filtro: object = None) -> str:
+    """Sem pasta: o mapa do código. Com pasta: o que tem dentro dela (`filtro` =
+    pedaço do nome)."""
     if not str(pasta or "").strip():
         return _mapa()
-    c, chave, real, resto = _resolver(pasta, pasta=True)
-    if not real.is_dir():
-        raise CodigoInvalidoError(f"Não achei a pasta {c}." + _parecidos(c))
-    with LIMITE:
-        return _conteudo_da_pasta(c, chave, real, resto)
-
-
-def _conteudo_da_pasta(c: str, chave: str, real: Path, resto: list[str]) -> str:
+    c, chave, real, resto = _pasta_existente(pasta)
+    f = dobrar(str(filtro or "").strip())
     raiz = raizes()[chave]
     assert raiz is not None
     pastas: list[str] = []
@@ -639,7 +731,7 @@ def _conteudo_da_pasta(c: str, chave: str, real: Path, resto: list[str]) -> str:
     except OSError:
         raise CodigoInvalidoError(f"Não consegui abrir a pasta {c}.") from None
     for e in itens:
-        if e.name.startswith(".") or e.is_symlink():
+        if e.name.startswith(".") or e.is_symlink() or (f and f not in dobrar(e.name)):
             continue
         if e.is_dir():
             if not _pasta_permitida(chave, [*resto, e.name], incluir_testes=True):
@@ -653,12 +745,20 @@ def _conteudo_da_pasta(c: str, chave: str, real: Path, resto: list[str]) -> str:
                 continue
             kb = max(1, round(e.stat().st_size / 1024))
             arquivos.append(f"  {e.name} ({kb} KB)")
-    linhas = [f"{c}: {len(pastas)} pasta(s), {len(arquivos)} arquivo(s)."]
+    if resto == ["alembic", "versions"]:
+        arquivos.reverse()  # a mudança mais nova primeiro
+    filtro_txt = f' com "{filtro}" no nome' if f else ""
+    linhas = [f"{c}{filtro_txt}: {len(pastas)} pasta(s), {len(arquivos)} arquivo(s)."]
+    if resto == ["alembic", "versions"]:
+        linhas[0] += " A mais nova primeiro."
     itens_saida = pastas + arquivos
     linhas.extend(itens_saida[:MAX_ITENS_PASTA])
     if len(itens_saida) > MAX_ITENS_PASTA:
-        linhas.append(f"  … e mais {len(itens_saida) - MAX_ITENS_PASTA}")
-    return _cortar("\n".join(linhas))
+        linhas.append(
+            f"  … e mais {len(itens_saida) - MAX_ITENS_PASTA}; use `filtro` com um pedaço do "
+            "nome ou `buscar_no_codigo`."
+        )
+    return _cortar("\n".join(linhas), dica="use `filtro` com um pedaço do nome")
 
 
 def _mapa() -> str:
@@ -687,15 +787,16 @@ def _mapa() -> str:
             if (raiz / nome).is_file():
                 linhas.append(f"  {nome}")
     linhas.append(
-        "\nDicas: o nome que aparece na tela costuma estar no .vue da página "
-        "(`buscar_no_codigo` com o texto do botão ou da coluna); a regra costuma estar em "
-        "apps/api/app/services; os robôs agendados estão em apps/api/app/worker.py."
+        "\nDicas: o texto que aparece na tela (botão, coluna, menu) costuma estar no .vue da "
+        "página ou, nas telas Pedidos e Produtos 2, em apps/api/app/erp_local/static — procure "
+        "com `buscar_no_codigo`. A regra costuma estar em apps/api/app/services; os robôs "
+        "agendados estão em apps/api/app/worker.py. A busca é por texto exato (não regex)."
     )
     return "\n".join(linhas)
 
 
-def _cortar(texto: str) -> str:
+def _cortar(texto: str, *, dica: str = "refine a busca") -> str:
     b = texto.encode("utf-8")
     if len(b) <= MAX_RESPOSTA:
         return texto
-    return b[:MAX_RESPOSTA].decode("utf-8", "ignore") + "\n… (resposta cortada; refine a busca)"
+    return b[:MAX_RESPOSTA].decode("utf-8", "ignore") + f"\n… (resposta cortada; {dica})"

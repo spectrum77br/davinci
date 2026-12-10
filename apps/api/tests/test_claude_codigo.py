@@ -41,9 +41,7 @@ def repo(tmp_path, monkeypatch):
     _escrever(
         api,
         "app/services/margem.py",
-        "# Regra da Margem\n"
-        "def segurar(pedido):\n"
-        "    return 'Aguardando Cancelamento'\n",
+        "# Regra da Margem\ndef segurar(pedido):\n    return 'Aguardando Cancelamento'\n",
     )
     _escrever(api, "app/routers/pedidos.py", "SITUACAO = 'Situação do pedido'\n")
     _escrever(api, "alembic/versions/0001_x.py", "# aguardando cancelamento no banco\n")
@@ -218,8 +216,10 @@ def test_segredo_sai_como_oculto_mas_texto_de_tela_fica(repo):
     assert "https://api.bling.com.br/Api/v3/oauth/token" in r
     # A chave de várias linhas some sem bagunçar a numeração.
     assert "   10| depois = 1" in r
-    b = cc.buscar("sk-ant", pasta="apps/api/app")
-    assert "integra.py" in b and "sk-ant-api03" not in b
+    # A busca compara com o texto mascarado: o segredo não é achado, a linha sim.
+    assert "nada encontrado" in cc.buscar("sk-ant", pasta="apps/api/app")
+    b = cc.buscar("API =", pasta="apps/api/app")
+    assert "integra.py" in b and 'API = "[oculto]"' in b and "sk-ant-api03" not in b
 
 
 # --------------------------------------------------------------- pastas
@@ -343,3 +343,112 @@ def test_ferramentas_de_codigo_registradas():
         "ler_arquivo_do_codigo",
     }
     assert claude_tarefas.FERRAMENTAS_CODIGO <= set(claude_tarefas.FERRAMENTAS)
+
+
+# --------------------------------------------------------------- revisão de 10/12/2026
+
+
+def test_busca_nao_denuncia_segredo_pela_contagem(repo):
+    """A busca compara com o texto JÁ mascarado: procurar o começo do segredo não acha."""
+    _escrever(
+        repo["api"],
+        "app/services/cred.py",
+        'client_secret = "Ab12Cd34Ef56Gh78Ij90"\n'
+        "-----BEGIN PRIVATE KEY-----\nMIIEowSEGREDO\n-----END PRIVATE KEY-----\n",
+    )
+    for tentativa in ('client_secret = "ab1', "ab12cd34", "MIIEow"):
+        assert "nada encontrado" in cc.buscar(tentativa, pasta="apps/api/app/services")
+    r = cc.buscar("client_secret", pasta="apps/api/app/services")
+    assert 'client_secret = "[oculto]"' in r and "Ab12" not in r
+
+
+def test_linha_comprida_mascara_antes_de_cortar(repo):
+    segredo = "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdef"
+    _escrever(
+        repo["api"],
+        "app/services/longa.py",
+        f'k = "{segredo}"; ' + "a" * 40 + " alvo_x " + "b" * 300 + "\n"
+        + "x = 1; " + "c" * 395 + f' api_key = "Zz9{segredo[3:]}"\n',
+    )  # fmt: skip
+    b = cc.buscar("alvo_x", pasta="apps/api/app/services")
+    assert "alvo_x" in b and "GHIJKLMNOP" not in b
+    r = cc.ler("apps/api/app/services/longa.py")
+    assert "GHIJKLMNOP" not in r and "[oculto]" in r
+    # A linha comprida sai em pedaços: '    2| …' e '   2+| …'.
+    assert "\n    2| x = 1; " in r and "\n   2+| " in r and "\n   1+| " not in r
+
+
+def test_nao_esconde_o_que_nao_e_segredo(repo):
+    _escrever(
+        repo["api"],
+        "app/services/normal.py",
+        'CHAVE_SEM_QUOTA = "17track:sem_quota"\n'
+        'proxy = f"socks5://{usuario}:{senha}@{host}"\n'
+        '# formato "http://usuario:senha@host:porta"\n'
+        'URL = "postgresql://davinci:SenhaForte123@pg18/davinci"\n'
+        "BLING_CLIENT_SECRET=a1b2c3d4e5f6g7h8\n",
+    )
+    r = cc.ler("apps/api/app/services/normal.py")
+    assert '"17track:sem_quota"' in r
+    assert "socks5://{usuario}:{senha}@{host}" in r
+    assert "http://usuario:senha@host:porta" in r
+    assert "SenhaForte123" not in r and "a1b2c3d4" not in r
+
+
+def test_mensagens_de_pasta_e_arquivo(repo):
+    with pytest.raises(cc.CodigoInvalidoError, match="é um arquivo, não uma pasta"):
+        cc.buscar("x1", pasta="apps/web/pages/pedidos.vue")
+    with pytest.raises(cc.CodigoInvalidoError, match="é um arquivo, não uma pasta"):
+        cc.ver_pastas("apps/web/nuxt.config.ts")
+    for pasta in ("apps/web/pages", "apps/web", "apps/api/app"):
+        with pytest.raises(cc.CodigoInvalidoError, match="é uma pasta, não um arquivo"):
+            cc.ler(pasta)
+
+
+def test_tailwind_filtro_e_migration_mais_nova_primeiro(repo):
+    _escrever(repo["web"], "tailwind.config.ts", "export default { theme: { cor: 'azul' } }\n")
+    assert "cor: 'azul'" in cc.ler("apps/web/tailwind.config.ts")
+    assert "apps/web/tailwind.config.ts" in cc.buscar("cor: 'azul'")
+    for n in (2, 3, 10):
+        _escrever(repo["api"], f"alembic/versions/{n:04d}_x.py", "# x\n")
+    r = cc.ver_pastas("apps/api/alembic/versions")
+    assert r.index("0010_x.py") < r.index("0003_x.py") < r.index("0001_x.py")
+    r = cc.ver_pastas("apps/api/alembic/versions", filtro="0003")
+    assert "0003_x.py" in r and "0010_x.py" not in r and 'com "0003" no nome' in r
+
+
+def test_busca_com_cara_de_regex_explica(repo):
+    r = cc.buscar("Aguardando Cancelamento|xyz")
+    assert "nada encontrado" in r and "não regex" in r
+
+
+def test_limite_de_linhas_avisa_o_que_faltou_no_arquivo(repo, monkeypatch):
+    monkeypatch.setattr(cc, "MAX_LINHAS_BUSCA", 2)
+    _escrever(repo["api"], "app/services/zz.py", "marca\n" * 6)
+    r = cc.buscar("marca", pasta="apps/api/app/services")
+    assert "zz.py (6)" in r and "… mais 4 neste arquivo" in r
+
+
+@pytest.mark.asyncio
+async def test_leitura_ocupada_espera_com_prazo_e_solta_o_banco(monkeypatch):
+    commits: list[int] = []
+
+    class _Sessao:
+        async def commit(self):
+            commits.append(1)
+
+    class _Dono:
+        role = UserRole.ADMIN
+
+    monkeypatch.setattr(claude_tarefas, "ESPERA_CODIGO_S", 0.05)
+    sem = claude_tarefas._semaforo_codigo()
+    for _ in range(claude_tarefas.MAX_LEITURAS_CODIGO):
+        await sem.acquire()
+    try:
+        with pytest.raises(claude_tarefas.TarefaInvalidaError, match="ocupada"):
+            await claude_tarefas._ler_codigo(_Sessao(), _Dono(), "t", lambda: "x")
+    finally:
+        for _ in range(claude_tarefas.MAX_LEITURAS_CODIGO):
+            sem.release()
+    assert commits == [1]
+    assert await claude_tarefas._ler_codigo(_Sessao(), _Dono(), "t", lambda: "ok") == "ok"

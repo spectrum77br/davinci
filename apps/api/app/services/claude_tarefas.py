@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import re
 import unicodedata
+import weakref
 from contextvars import ContextVar
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -1346,7 +1347,7 @@ TOOL_PEDIR_MUDANCA: dict[str, Any] = {
         "no código (`buscar_no_codigo`, `ler_arquivo_do_codigo`) como a tela ou a regra "
         "funciona hoje e se o que o usuário quer já existe: se já existir, mostre onde e "
         "como usar em vez de pedir; se não, cite na descrição os arquivos e linhas que você "
-        "leu (ex.: apps/web/pages/pedidos.vue:120). Uma mudança por pedido. "
+        "leu (ex.: apps/web/pages/logistica.vue:815). Uma mudança por pedido. "
         "Só para administradores."
     ),
     "inputSchema": {
@@ -1600,6 +1601,10 @@ TOOL_VER_PASTAS_CODIGO: dict[str, Any] = {
                 "type": "string",
                 "description": "Ex.: apps/web/pages ou apps/api/app/services (vazio = o mapa).",
             },
+            "filtro": {
+                "type": "string",
+                "description": "Só os nomes que têm este pedaço, ex.: vigia ou 0590.",
+            },
         },
     },
     "annotations": {"title": "Ver as pastas do código do DaVinci", **_LEITURA_DO_CODIGO},
@@ -1609,8 +1614,10 @@ TOOL_BUSCAR_CODIGO: dict[str, Any] = {
     "name": "buscar_no_codigo",
     "title": "Procurar no código do DaVinci",
     "description": (
-        "Procura um texto no código do DaVinci que está no ar (tela e servidor), sem "
-        "diferenciar maiúscula nem acento, e devolve arquivo, linha e o trecho. Use ANTES "
+        "Procura um texto EXATO no código do DaVinci que está no ar (tela e servidor), sem "
+        "diferenciar maiúscula nem acento, e devolve arquivo, linha e o trecho. Não é regex: "
+        "'|', '.*' e '\\' não funcionam — para dois termos, faça uma busca para cada. "
+        "Use ANTES "
         "de `pedir_mudanca` para ver como a tela ou a regra funciona hoje e se o que o "
         "usuário quer já existe — procure pelo texto que aparece na tela (nome do botão, da "
         "coluna, do menu) ou pelo nome da regra. Depois leia em volta com "
@@ -1622,7 +1629,10 @@ TOOL_BUSCAR_CODIGO: dict[str, Any] = {
         "properties": {
             "texto": {
                 "type": "string",
-                "description": "O que procurar (2 a 200 letras), ex.: Aguardando Cancelamento.",
+                "description": (
+                    "Texto exato a procurar (2 a 200 letras, não é regex), ex.: Aguardando "
+                    "Cancelamento."
+                ),
             },
             "pasta": {
                 "type": "string",
@@ -1644,7 +1654,8 @@ TOOL_LER_ARQUIVO_CODIGO: dict[str, Any] = {
     "description": (
         "Mostra um arquivo do código do DaVinci que está no ar, com o número de cada linha, "
         "até 400 linhas por vez (use `de` e `ate` para ir por partes; aceita também "
-        "caminho:linha, ex.: apps/web/pages/pedidos.vue:120). Use para entender como a tela "
+        "caminho:linha, ex.: apps/web/pages/logistica.vue:815; linha muito comprida sai em "
+        "pedaços marcados com +). Use para entender como a tela "
         "ou a regra funciona antes de `pedir_mudanca` ou para responder uma dúvida do "
         "usuário. Só leitura; segredos aparecem como [oculto]. Só para administradores."
     ),
@@ -1655,7 +1666,7 @@ TOOL_LER_ARQUIVO_CODIGO: dict[str, Any] = {
                 "type": "string",
                 "description": (
                     "Caminho a partir de apps/api ou apps/web, como veio em "
-                    "`buscar_no_codigo`, ex.: apps/api/app/services/margem.py."
+                    "`buscar_no_codigo`, ex.: apps/api/app/services/margem_auto_hold.py."
                 ),
             },
             "de": {"type": "integer", "description": "Primeira linha (padrão: 1)."},
@@ -1670,12 +1681,41 @@ TOOL_LER_ARQUIVO_CODIGO: dict[str, Any] = {
 }
 
 
-async def _ler_codigo(dono: User, ferramenta: str, fn: Any, **kw: Any) -> str:
+# Duas leituras do código por vez (por processo). A espera é aqui, no event
+# loop, com prazo — nunca dentro da thread (prenderia as threads que o resto da
+# api usa) e sem segurar conexão do banco (revisão de 10/12/2026).
+MAX_LEITURAS_CODIGO = 2
+ESPERA_CODIGO_S = 10.0
+_SEM_CODIGO: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _semaforo_codigo() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _SEM_CODIGO.get(loop)
+    if sem is None:
+        sem = _SEM_CODIGO[loop] = asyncio.Semaphore(MAX_LEITURAS_CODIGO)
+    return sem
+
+
+async def _ler_codigo(
+    session: AsyncSession, dono: User, ferramenta: str, fn: Any, **kw: Any
+) -> str:
     from app.services import claude_codigo
 
     if dono.role != UserRole.ADMIN:
         raise TarefaInvalidaError("Ler o código do sistema é só para administradores.")
     conector = CONECTOR_ATUAL.get()
+    # Devolve a conexão ao pool antes de esperar a vez e ler o disco.
+    await session.commit()
+    sem = _semaforo_codigo()
+    try:
+        await asyncio.wait_for(sem.acquire(), timeout=ESPERA_CODIGO_S)
+    except TimeoutError:
+        raise TarefaInvalidaError(
+            "A leitura do código está ocupada agora; tente de novo em alguns segundos."
+        ) from None
     try:
         texto = await asyncio.to_thread(fn, **kw)
     except claude_codigo.CodigoInvalidoError as exc:
@@ -1684,6 +1724,8 @@ async def _ler_codigo(dono: User, ferramenta: str, fn: Any, **kw: Any) -> str:
             motivo=str(exc)[:200],
         )
         raise TarefaInvalidaError(str(exc)) from exc
+    finally:
+        sem.release()
     logger.info(
         "claude_codigo", ferramenta=ferramenta, conector=str(conector),
         **{k: str(v)[:200] for k, v in kw.items() if v not in (None, "")},
@@ -1695,7 +1737,12 @@ async def ver_pastas_do_codigo(session: AsyncSession, *, dono: User, args: dict[
     from app.services import claude_codigo
 
     return await _ler_codigo(
-        dono, "ver_pastas_do_codigo", claude_codigo.ver_pastas, pasta=args.get("pasta")
+        session,
+        dono,
+        "ver_pastas_do_codigo",
+        claude_codigo.ver_pastas,
+        pasta=args.get("pasta"),
+        filtro=args.get("filtro"),
     )
 
 
@@ -1703,6 +1750,7 @@ async def buscar_no_codigo(session: AsyncSession, *, dono: User, args: dict[str,
     from app.services import claude_codigo
 
     return await _ler_codigo(
+        session,
         dono,
         "buscar_no_codigo",
         claude_codigo.buscar,
@@ -1718,6 +1766,7 @@ async def ler_arquivo_do_codigo(
     from app.services import claude_codigo
 
     return await _ler_codigo(
+        session,
         dono,
         "ler_arquivo_do_codigo",
         claude_codigo.ler,
