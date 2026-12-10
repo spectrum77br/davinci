@@ -74,6 +74,7 @@ NOME_MAX = 60
 ESTRUTURA_MAX = 120
 # M-361: a Cidade da Tag de envio ("São Bernardo do Campo"), até 60 letras.
 CIDADE_MAX = 60
+TEXTO_DESCRICAO_MAX = 60
 
 
 class ProdutoCadastroTipo(TimestampMixin, Base):
@@ -139,3 +140,18 @@ class ProdutoTagCidade(TimestampMixin, Base):
         primary_key=True,
     )
     cidade: Mapped[str] = mapped_column(String(CIDADE_MAX), nullable=False)
+
+
+class ProdutoComposicaoTexto(TimestampMixin, Base):
+    """M-741 (migration 0603): o "Texto na descrição" de uma Composição (Kit 7 → "+ Óculos"), que
+    vai no fim da Descrição do kit criado sozinho pelo Incluir › Novo produto. Só no banco (nenhuma
+    tela mostra). Tabela à parte, como a da Cidade: quem lê o cadastro não depende da migration."""
+
+    __tablename__ = "produto_composicao_textos"
+
+    produto_cadastro_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("produto_cadastros.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    texto: Mapped[str] = mapped_column(String(TEXTO_DESCRICAO_MAX), nullable=False)

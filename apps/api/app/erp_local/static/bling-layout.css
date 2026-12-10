@@ -600,28 +600,32 @@ html[data-tema] .p2-side .p2-moves:not(.p2-parts) .p2-col-qty{width:52px}
 .catalog-bar .catalog-bar-incluir{left:auto;right:0}
 .catalog-bar .catalog-bar-item{display:flex;align-items:center;width:100%;min-height:28px;margin:0;padding:4px;border:0;border-radius:4px;background:none;color:rgb(15,23,42);font:inherit;font-size:14px;line-height:20px;font-weight:400;text-align:left;box-shadow:none}
 .catalog-bar .catalog-bar-item:hover{background:rgb(243,244,246);filter:none}
-.p2-copy-fields{display:grid;gap:12px;min-width:0;margin:0;padding:0;border:0}
-.p2-copy-field{display:grid;gap:7px;margin:0;font-size:11px;color:#5a6d87}
-.p2-copy-field input[readonly]{background:#f6f7f9;color:#4a5568}
-.p2-copy-options{max-height:220px;overflow-y:auto;margin-top:-8px;border:1px solid rgb(229,231,235);border-radius:4px;background:#fff}
-.p2-copy-options[hidden],.p2-copy-kit[hidden],.p2-copy-note[hidden]{display:none}
-.p2-copy-options button{display:block;width:100%;padding:6px 10px;border:0;border-top:1px solid rgb(229,231,235);border-radius:0;background:none;color:rgb(15,23,41);font:inherit;font-size:12px;line-height:16px;font-weight:400;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:none}
-.p2-copy-options button:first-child{border-top:0}
-.p2-copy-options button:hover,.p2-copy-options button:focus{background:rgb(243,244,246);filter:none;outline:none}
-.p2-copy-tags{display:flex;flex-wrap:wrap;gap:4px 16px;min-height:16px}
-.p2-copy-tags label{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,41);cursor:pointer}
-.p2-copy-tags label.is-off{color:rgb(107,114,128);cursor:default}
-.p2-copy-tags input[type=radio]{width:16px;height:16px;min-height:16px;margin:0;padding:0;flex:none;accent-color:var(--accent)}
-.p2-copy-note{margin:0;font-size:12px;line-height:16px;color:rgb(107,114,128)}
-.p2-copy-kit{display:grid;gap:6px;padding:8px 10px;border:1px solid rgb(229,231,235);border-radius:4px;background:rgb(249,250,251);font-size:12px;color:rgb(15,23,41)}
-.p2-copy-kit strong{font-size:12px;font-weight:600}
-.p2-copy-kit table{background:none}
-.p2-copy-kit th{padding:4px 8px 4px 0;border:0;border-bottom:1px solid rgb(229,231,235);background:none;color:rgb(107,114,128);font-size:11px;font-weight:600;line-height:14px;text-transform:none;letter-spacing:0}
-.p2-copy-kit td{padding:4px 8px 4px 0;border:0;font-size:12px;line-height:16px}
-.p2-copy-kit .is-existe{color:#166534}
-.p2-copy-kit .is-nova{color:#b5541c}
-.p2-copy-kit p{margin:0;color:rgb(107,114,128)}
-.p2-copy-avisos:empty{display:none}
+/* M-742 (10/12/2026): Incluir › Novo produto — o cadastro em branco numa janela larga, nos grupos do cadastro
+   (DESCRIÇÃO, VENDA, FISCAL…), com o "Falta preencher: …" em cinza ao lado do Cancelar e do Salvar. O Copiar
+   produto (M-231) saiu e levou as regras .p2-copy-*. */
+#p2-novo-dialog{width:min(1040px,calc(100vw - 48px));max-height:calc(100vh - 48px);overflow-y:auto}
+.p2-novo-fields{display:grid;gap:14px;min-width:0;margin:0;padding:0;border:0}
+.p2-novo-grupo{display:grid;gap:8px;min-width:0;padding:10px 12px;border:1px solid rgb(229,231,235);border-radius:6px}
+.p2-novo-grupo[hidden]{display:none}
+.p2-novo-grupo h3{margin:0;font-size:11px;font-weight:600;letter-spacing:.04em;color:rgb(107,114,128)}
+.p2-novo-campos{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 12px;align-items:end}
+.p2-novo-campos label{display:grid;gap:6px;margin:0;min-width:0;font-size:11px;color:#5a6d87}
+.p2-novo-campos label:has(.p2-novo-largo){grid-column:span 2}
+.p2-novo-campos input:disabled,.p2-novo-campos select:disabled{background:#f6f7f9;color:#4a5568}
+.p2-novo-erro,.p2-novo-nota,.p2-novo-tabela{grid-column:1/-1;margin:0;font-size:12px;line-height:16px}
+.p2-novo-erro{color:rgb(185,28,28)}
+.p2-novo-erro[hidden],.p2-novo-nota[hidden]{display:none}
+.p2-novo-nota{color:rgb(107,114,128)}
+.p2-novo-tabela table{width:auto;background:none}
+.p2-novo-tabela th{padding:4px 16px 4px 0;border:0;border-bottom:1px solid rgb(229,231,235);background:none;color:rgb(107,114,128);font-size:11px;font-weight:600;line-height:14px;text-transform:none;letter-spacing:0;text-align:left}
+.p2-novo-tabela td{padding:4px 16px 4px 0;border:0;font-size:12px;line-height:16px;color:rgb(15,23,41)}
+.p2-novo-tabela .num{text-align:right}
+.p2-novo-tabela .p2-novo-nota{margin-top:6px}
+.p2-novo .form-footer{align-items:center}
+.p2-novo-falta{margin-right:auto;font-size:12px;line-height:16px;color:rgb(107,114,128)}
+/* O 0 do armazém não aberto: o mesmo número da lista, com a mão e o sublinhado ao passar (abre a Entrada). */
+.p2-stock-abrir{padding:0;border:0;border-radius:0;background:none;font:inherit;font-weight:400;color:inherit;cursor:pointer;box-shadow:none}
+.p2-stock-abrir:hover{text-decoration:underline;filter:none}
 .p2-copy-avisos .p2-tag-warning:first-child{margin-top:0}
 /* M-113: rodapé de páginas da lista nas letras da Tabela de Preços (só nesta tela: .p2-pager);
    Anterior e Próxima como os botões da barra dela. */

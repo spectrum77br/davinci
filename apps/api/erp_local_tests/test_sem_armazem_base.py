@@ -481,8 +481,11 @@ def test_entrada_saida_e_disponivel_pelo_codigo_com_a_tag(erp, nova, monkeypatch
         erp.command(
             "s3", "stock.own.post", {"sku": "dg9", "type": "E", "quantity": 1, "note": None}
         )
-    assert recusa.value.status == 404
+    assert recusa.value.message == "Escolha o armazém: lance no 0 dele."  # M-741
     # a mala, sem armazém, segue no "geral"
+    with erp.connection() as db:
+        db.execute("INSERT INTO own_categories VALUES ('mala',NULL,'Mala','active',1,'{}','x')")
+        db.execute("INSERT INTO own_product_categories VALUES ('z1','mala',1,'x')")
     erp.command("e2", "stock.own.post", {"sku": "z1", "type": "E", "quantity": 1, "note": None})
     assert saldo(erp, "z1", "geral") == (6, 0)
 
@@ -502,39 +505,24 @@ def test_transferir_entre_armazens_do_mesmo_produto(erp, nova, monkeypatch):
         f"T{feito['numero']}",
     )
     assert [(d, int(Decimal(q))) for d, q in ligados] == [(".sp", -5), (".ra", 5)]
-    # para um armazém em que o produto ainda não existe: copiar primeiro
+    # para um armazém em que o produto ainda não está: a conferência aceita sem abrir (M-741)
     fora = {"origem": "dg9.sp", "destino": None, "quantidade": 1, "tag_destino": ".dv"}
     conferido = ep.transfer_check(erp, {"linhas": [fora], "tags": list(TAGS)})["linhas"][0]
-    assert conferido["erros"] == ["dg9.dv não existe: copie o produto primeiro."]
-
-
-def test_copiar_para_outra_tag_abre_o_produto_no_armazem(erp, nova, monkeypatch):
-    monkeypatch.setenv(ep.ENV, "0")
-    previa = ep.copy_preview(erp, {"sku": "dg9.sp+a7.sp", "tags": list(TAGS)})
-    assert {t["tag"]: t["situacao"] for t in previa["tags"]} == {
-        ".cd": "livre",
-        ".ci": "livre",
-        ".dv": "livre",
-        ".pi": "livre",
-        ".ra": "já existe",
-        ".sp": "tag de hoje",
-    }
-    feito = erp.command(
-        "c1", "product.tag_copy", {"sku": "dg9.sp+a7.sp", "tag": ".dv", "tags": list(TAGS)}
-    )
-    assert feito["codigo"] == "dg9.dv+a7.dv" and feito["pecas_criadas"] == ["a7.dv", "dg9.dv"]
-    assert len(uma(erp, "SELECT 1 FROM products WHERE sku NOT LIKE 'demo.%'")) == 6  # nenhum a mais
+    assert (conferido["erros"], conferido["destino"], conferido["abre"]) == ([], "dg9.dv", True)
     with erp.connection() as db:
-        assert set(armazem.do_produto(db, "dg9+a7")) == {".dv", ".ra", ".sp"}
-        assert armazem.local(db, "dg9.dv") == ("dg9", ".dv")
-    codigos = {p["sku"] for p in erp.snapshot()["products"]}
-    assert {"dg9.dv", "a7.dv", "dg9.dv+a7.dv"} <= codigos
-    # e o saldo chega lá por Transferir
-    linha = {"origem": "dg9.sp", "destino": None, "quantidade": 2, "tag_destino": ".dv"}
-    erp.command(
-        "t2", "stock.own.transfer", {"linhas": [linha], "observacao": "", "tags": list(TAGS)}
-    )
-    assert saldo(erp, "dg9", ".dv") == (2, 0)
+        assert ".dv" not in armazem.do_produto(db, "dg9")
+
+
+def test_copiar_saiu_e_trocar_a_tag_segue_recusado(erp, nova, monkeypatch):
+    """M-741: o armazém novo abre na Entrada ou no Transferir (test_produto_novo.py)."""
+    monkeypatch.setenv(ep.ENV, "0")
+    with pytest.raises(ERPError) as recusa:
+        erp.command(
+            "c1", "product.tag_copy", {"sku": "dg9.sp+a7.sp", "tag": ".dv", "tags": list(TAGS)}
+        )
+    assert (recusa.value.status, recusa.value.message) == (410, ep.COPIAR_SAIU)
+    with erp.connection() as db:
+        assert set(armazem.do_produto(db, "dg9+a7")) == {".ra", ".sp"}
     with pytest.raises(ERPError) as recusa:
         erp.command("r1", "product.retag", {"skus": ["dg9.sp"], "tag": ".ci", "tags": list(TAGS)})
     assert recusa.value.message == ep.SEM_TROCA

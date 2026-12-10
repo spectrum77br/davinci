@@ -55,6 +55,19 @@ function numeroAgrupar(produtos,tags=numeroTags(),categoriaDe=numeroCategoria){
 // registro num armazém mostra 0 nele (lista, Excel e aba Envio); o composto e o serviço seguem "—".
 const numeroZeraSemArmazem=grupo=>!!grupo&&!grupo.kit&&grupo.codigos.some(c=>c.produto.kind!=='service');
 const NUMERO_SALDO_ZERO=Object.freeze({estoque:0,reservado:0,disponivel:0});
+// M-742 (10/12/2026): o armazém que o produto Simples ainda não abriu. O Estoque abre o armazém na 1ª Entrada
+// (ou no Transferir) nele: aqui sai o código desse lançamento (dg200 + .ci = dg200.ci) ou '' quando não há o que
+// abrir — a tag já tem código, composto ou serviço, nenhum código ativo, a mala e o eletro (ficam sem armazém,
+// no .cd, como o código z da Devolução) ou o Estoque ainda na ponte do Bling. O armazém excluído conta como não
+// aberto (o código excluído não entra no grupo). O servidor confere tudo de novo (erp_local/produto_novo.py).
+const numeroSemArmazem=p=>/^(mala|eletro)/i.test(numeroCategoria(p))||/^z\d{4,}$/i.test(numeroDoCodigo(p.sku));
+function numeroAbreArmazem(grupo,tag){
+ if(!grupo||grupo.kit||!tag||grupo.tags[tag]||typeof estoqueProprio!=='function'||!estoqueProprio())return '';
+ const simples=grupo.codigos.filter(c=>c.produto.kind==='simple'&&!hasComposition(c.produto));
+ if(!simples.length||simples.length!==grupo.codigos.length||!simples.some(c=>c.ativo))return '';
+ if(simples.some(c=>c.misto||c.fim||numeroSemArmazem(c.produto)))return '';
+ return numeroEscrito(simples[0].sku)+tag;
+}
 let numeroGuardado=null,numeroGuardadoDe=[];
 function produtosPorNumero(){
  const de=[state?.products,state?.categories,catalogLists];

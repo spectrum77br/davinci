@@ -89,10 +89,14 @@ ADMIN_ROUTES = (
     "/api/erp-local/estoque/trocar-tag/previa",
     "/api/erp-local/estoque/copiar",
     "/api/erp-local/estoque/copiar/previa",
+    # M-741: Incluir › Novo produto.
+    "/api/erp-local/estoque/incluir",
+    "/api/erp-local/estoque/incluir/previa",
 )
 # Commands for administrators only, whatever the profile (M-508, 05/12/2026: Estoque › Produtos 2,
 # the Formato of the product from Simples to Composto in its page).
-ADMIN_COMMANDS = ("product.to_kit",)
+# M-741 (10/12/2026): Incluir › Novo produto (the product and its kits in one write).
+ADMIN_COMMANDS = ("product.to_kit", "product.include")
 # What each area keeps out of the page data for people without it.
 STATE_AREAS = {
     "finance": "financeiro",

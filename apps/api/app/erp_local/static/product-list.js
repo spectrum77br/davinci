@@ -9,8 +9,8 @@
 // Configuração ▾ e, no fim, "Selecionar todos", a lixeira e "N produtos · N selecionados" (o que
 // morava na linha de ferramentas e no painel da direita, que saíram da tela).
 // M-115/M-116 (27/11/2026): Layout ▾ logo antes do Excel — escolhe as colunas e filtra por coluna.
-// M-231 (02/12/2026): Incluir ▾ entre Configuração e "Selecionar todos", com "Copiar produto" (só
-// administrador); o "Abaixo do mínimo" saiu da lista (catalog.js).
+// M-231 (02/12/2026): Incluir ▾ entre Configuração e "Selecionar todos" (só administrador); o "Abaixo do
+// mínimo" saiu da lista (catalog.js). M-742 (10/12/2026): o item é "Novo produto" (o Copiar produto saiu).
 // M-629 (07/12/2026): sai o botão Categoria da barra (Buscar | Estoque | Tags | Situação). A categoria do produto
 // filtra só pelo "Filtrar" da coluna "Produto categoria" do Layout (chave 'category', p2LayoutOff.category, que já
 // existia). O estado do botão antigo não existe mais: ninguém fica com um filtro de categoria escondido.
@@ -732,10 +732,13 @@ function p2StockCell(p,saldo='',vazio='—'){
  return `<td class="p2-num p2-stock-cell${saldo}${p&&p.sku===sideStockSku?' is-open':''}">${stock}</td>`;
 }
 const p2StockTotal=grupo=>grupo.kit?'—':qty(numeroSaldos(grupo,p=>({disponivel:stockShownAvailable(p)})).total.disponivel);
+// M-742 (10/12/2026): o 0 do armazém que o Simples ainda não abriu é o botão da Entrada nele (numeroAbreArmazem
+// diz o código, dg200.ci; sem ele — mala e eletro fora do .cd, inativo, composto — o 0 fica sem clique).
+const p2StockAbre=codigo=>`<button type="button" class="p2-stock p2-stock-abrir" data-stock-abrir="${esc(codigo)}" title="Lançar a entrada no ${esc(codigo)} (abre o armazém)">0</button>`;
 function p2StockCells(linha){
  const {grupo,p}=linha;if(!grupo)return p2StockCell(p);
  const vazio=numeroZeraSemArmazem(grupo)?'0':'—';
- return p2StockCols().slice(0,-1).map(t=>p2StockCell(grupo.tags[t]?.produto,' p2-saldo',vazio)).join('')+`<td class="p2-num p2-saldo p2-total" data-stock-total="${esc(p.sku)}">${p2StockTotal(grupo)}</td>`;
+ return p2StockCols().slice(0,-1).map(t=>{const abre=grupo.tags[t]?'':numeroAbreArmazem(grupo,t);return p2StockCell(grupo.tags[t]?.produto,' p2-saldo',abre?p2StockAbre(abre):vazio);}).join('')+`<td class="p2-num p2-saldo p2-total" data-stock-total="${esc(p.sku)}">${p2StockTotal(grupo)}</td>`;
 }
 // Uma célula da lista: texto centralizado como o Código, em uma linha e sem clique (Fotos e Embalagem têm o
 // selo da M-128). M-363: o código principal da linha, com o Código sem a tag; vazio, em toda coluna: "—".
@@ -1338,13 +1341,14 @@ window.addEventListener('message',e=>{
  megaP2.status='desconectado';megaP2.info='';p2MegaRedesenha();
 });
 // M-231 (02/12/2026): Incluir ▾ — "+" na frente e a setinha, como os outros botões da barra. O menu só
-// mostra; abrir não grava nada (o "Copiar produto" abre a janela, vazia). Só administrador: quem a tela
-// sabe que não é (state.me, atrás da porta de acesso) vê o botão desligado com a dica; sem saber quem é,
-// vale a recusa do servidor (403 na janela). Não é o "Incluir" do painel de estoque (product-stock.js).
-const p2CopyAllowed=()=>!state?.me||state.me.admin!==false;
+// mostra; abrir não grava nada. Só administrador: quem a tela sabe que não é (state.me, atrás da porta de
+// acesso) vê o botão desligado com a dica; sem saber quem é, vale a recusa do servidor (403 na janela). Não é
+// a "Entrada" do painel de estoque (product-stock.js).
+// M-742 (10/12/2026): um item só, "Novo produto" (o cadastro em branco, openNovoProduto); o Copiar produto saiu.
+const p2IncludeAllowed=()=>!state?.me||state.me.admin!==false;
 function productIncludeMenu(){
- const allowed=p2CopyAllowed(),open=allowed&&productBarMenu==='incluir',tip=allowed?'':' title="Só administrador"';
- const menu=open?`<div class="catalog-bar-menu catalog-bar-incluir" data-bar-menu-box="incluir" role="group" aria-label="Incluir produto"><div class="catalog-bar-menu-title">Incluir produto</div><button type="button" class="catalog-bar-item" data-copy-open>Copiar produto</button><p class="catalog-bar-note">Cria uma cópia com outra tag de envio.</p></div>`:'';
+ const allowed=p2IncludeAllowed(),open=allowed&&productBarMenu==='incluir',tip=allowed?'':' title="Só administrador"';
+ const menu=open?`<div class="catalog-bar-menu catalog-bar-incluir" data-bar-menu-box="incluir" role="group" aria-label="Incluir produto"><div class="catalog-bar-menu-title">Incluir produto</div><button type="button" class="catalog-bar-item" data-novo-open>Novo produto</button><p class="catalog-bar-note">Pede os campos obrigatórios. Os kits do celular são criados sozinhos.</p></div>`:'';
  return `<div class="catalog-bar-filter" data-bar-menu-wrap${tip}><button type="button" class="catalog-bar-button" data-bar-menu="incluir" aria-haspopup="true" aria-expanded="${open}"${allowed?'':` disabled${tip}`}>${catalogBarIcons.plus}Incluir${catalogBarIcons.down}</button>${menu}</div>`;
 }
 // "800,00", "1.234,56", "12.5" → "800.00", "1234.56", "12.5"; null se não for número.
@@ -1465,137 +1469,184 @@ async function bulkTag(skus,tag,aviso=''){
   });
  });
 }
-// M-231 (02/12/2026): Incluir ▾ → "Copiar produto", no molde da janela da troca de tag em massa. Abre
-// vazia. A tela não calcula nada: ao escolher o produto pede a prévia do servidor ({sku}: as tags e o
-// que cada uma já tem) e, ao escolher a tag, a conferência ({sku, tag}: o código novo, as peças do kit e
-// os avisos); a resposta de uma escolha antiga é ignorada (p2Copy.seq). "Criar cópia" só liga com a
-// conferência sem erro e é o único envio que grava: davinciPost com Idempotency-Key (a chave segue o
-// envio, product-stock.js: a mesma ao repetir o MESMO produto e tag nesta janela; outra se mudar o
-// produto ou a tag). Enquanto envia, tudo desligado e o ESC não fecha (data-busy).
-const P2_COPY_SEM_RESPOSTA='Não deu para confirmar. Tente de novo: a cópia não é feita duas vezes.';
-let p2Copy=null;
-const p2CopyNorm=t=>String(t??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-const p2CopyLabel=p=>`${p.sku} · ${p.name??''}`;
-// O prazo_min do servidor: 15 → "em até 15 minutos"; 60 → "em até 1 hora".
-function p2CopyPrazo(min){if(min===0)return 'agora';const n=Number(min)>0?Number(min):60;return n%60===0?`em até ${n/60} ${n===60?'hora':'horas'}`:`em até ${n} ${n===1?'minuto':'minutos'}`;}
-// Os que dá para copiar: ativos e sem serviço (o kit entra), achados pelo SKU ou pelo nome (o texto da
-// opção, "SKU · Nome": apagar uma letra do escolhido ainda acha), em A–Z.
-function p2CopyMatches(query){
- const q=p2CopyNorm(query).trim();if(!q)return [];
- return (state?.products||[]).filter(p=>p.kind!=='service'&&productStatusOf(p)==='active'&&p2CopyNorm(p2CopyLabel(p)).includes(q)).sort((a,b)=>String(a.sku).localeCompare(String(b.sku),'pt-BR'));
+// M-742 (10/12/2026): Incluir ▾ → "Novo produto" (o Copiar produto saiu: o armazém deixou de fazer parte do
+// código). A janela é o cadastro em branco, com os mesmos rótulos e o " *" nos obrigatórios; até o Salvar nada
+// é gravado em lugar nenhum. Ao abrir lê só as listas de Cadastros (GET /api/produtos-incluir/opcoes: cores,
+// condições e, de cada centro de custo, as categorias dele); ao digitar o código pede a prévia
+// (POST /api/produtos-incluir/previa: só o código e o Formato — as peças do Composto e o Custo somado; a
+// resposta de um código antigo é ignorada, c.seq). O Formato vem do código: com "+" ou tamanhos em sequência
+// (b200.12.24) é Composto, senão Simples. "Falta preencher: …" lista o que falta (Custo 0 e NCM sem 8 números
+// contam) e o Salvar só liga sem faltar nada. Salvar é UM envio (POST /api/produtos-incluir) com
+// Idempotency-Key: a chave segue o envio (product-stock.js) — a mesma ao repetir o MESMO cadastro nesta
+// janela, então nada é criado duas vezes; sem resposta, os campos travam e o Salvar repete o mesmo envio.
+// O servidor cria o produto pelo número (sem armazém) e, no celular, os kits sozinho.
+const P2_NOVO_SEM_RESPOSTA='Não deu para confirmar. Tente de novo: nada é criado duas vezes.';
+const P2_NOVO_SOMA='Soma das peças.';
+const P2_NOVO_CAMPOS=['name','sku','cost_price','ncm','duimp_padrao','ean','length_cm','width_cm','height_cm','gross_weight_kg','cor_id','centro_custo_id','category','categoria_venda_id','condicao_id'];
+let p2Novo=null,P2_NOVO_ESPERA=350; // ms sem digitar antes de pedir a prévia do código
+// A regra do servidor (kits_composto_m531.pela_regra): "+" ou tamanhos em sequência.
+const p2NovoComposto=sku=>sku.includes('+')||/\.\d+\.\d+/.test(sku);
+const p2NovoKind=sku=>!sku?'':p2NovoComposto(sku)?'kit':'simple';
+const p2NovoCentro=c=>(c.opcoes?.centros||[]).find(x=>x.id===c.campos.centro_custo_id)||null;
+// "100,00", "1.234,56" e "12.5" → número; vazio ou outro texto → NaN.
+function p2NovoNumero(text){const t=String(text??'').trim().replace(/\s|R\$/g,'');if(!t)return NaN;return Number(t.includes(',')?t.replace(/\./g,'').replace(',','.'):t);}
+// O que falta, na ordem do cadastro. Composto: sem Custo (é a soma das peças), NCM e DUIMP padrão; o centro
+// que dispensa (Insumos): sem Categoria de venda e sem DUIMP padrão.
+function p2NovoFalta(c){
+ const v=c.campos,kind=p2NovoKind(v.sku),composto=kind==='kit',centro=p2NovoCentro(c);
+ const pede=[['Descrição',!v.name.trim()],['Cor',!v.cor_id],['Formato',!kind],['Código (SKU)',!v.sku],['Centro de custo',!centro],['Categoria',!v.category],
+  ['Categoria de venda',centro?.pede_categoria_venda!==false&&!v.categoria_venda_id],['Condição',!v.condicao_id],['Custo',!composto&&!(p2NovoNumero(v.cost_price)>0)],
+  ['NCM',!composto&&v.ncm.replace(/\D/g,'').length!==8],['DUIMP padrão',!composto&&centro?.pede_duimp!==false&&!v.duimp_padrao.trim()]];
+ return pede.filter(([,falta])=>falta).map(([rotulo])=>rotulo);
 }
-function openCopyDialog(){
- const dialog=openProductDialog('p2-copy-dialog','Copiar produto',`<div class="p2-dialog-form p2-copy-body"><fieldset class="p2-copy-fields" data-copy-fields><label class="p2-copy-field">Produto a copiar<input type="search" data-copy-search placeholder="Buscar por SKU ou descrição..." autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="p2-copy-options" aria-expanded="false"></label><div class="p2-copy-options" id="p2-copy-options" data-copy-options role="listbox" aria-label="Produto a copiar" hidden></div><div class="p2-copy-field" role="radiogroup" aria-labelledby="p2-copy-tag-label"><span id="p2-copy-tag-label">Nova tag de envio</span><div class="p2-copy-tags" data-copy-tags></div><p class="p2-copy-note" data-copy-none hidden>Este produto já existe em todas as tags.</p></div><label class="p2-copy-field">Novo código (SKU)<input data-copy-code readonly tabindex="-1" autocomplete="off"></label></fieldset><div class="p2-copy-kit" data-copy-kit hidden></div><p class="p2-copy-note" data-copy-note hidden></p><div class="p2-copy-avisos" data-copy-avisos></div><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-copy-cancel>Cancelar</button><button type="button" data-copy-go disabled>Criar cópia</button></div></div>`);
- const c=p2Copy={dialog,sku:'',label:'',tags:null,tag:'',conferido:null,prazo:null,seq:0,busy:false,waitSeq:0};
- dialog.addEventListener('input',e=>{if(e.target.matches('[data-copy-search]'))p2CopySearch(c,e.target.value);});
- dialog.addEventListener('change',e=>{if(e.target.matches('[data-copy-tag]')&&e.target.checked)p2CopyTag(c,e.target.value);});
- // Setas: da busca para as opções e entre elas; Enter na busca escolhe a primeira.
- dialog.addEventListener('keydown',e=>{
-  const search=e.target.matches?.('[data-copy-search]'),option=e.target.closest?.('[data-copy-option]');
-  const all=search||option?[...dialog.querySelectorAll('[data-copy-option]')]:[];if(!all.length)return;
-  if(e.key==='ArrowDown'||e.key==='ArrowUp'){
-   e.preventDefault();const i=option?all.indexOf(option):-1,next=e.key==='ArrowDown'?Math.min(i+1,all.length-1):i-1;
-   (next<0?dialog.querySelector('[data-copy-search]'):all[next]).focus();
-  }else if(e.key==='Enter'&&search){e.preventDefault();p2CopyPick(c,all[0].dataset.copyOption);}
+// O envio: só o que foi preenchido (o servidor confere tudo de novo). Composto não manda Custo nem medidas.
+function p2NovoCorpo(c){
+ const v=c.campos,kind=p2NovoKind(v.sku),composto=kind==='kit',centro=p2NovoCentro(c);
+ const corpo={sku:v.sku,kind,name:v.name.trim().replace(/\s+/g,' '),category:v.category,cor_id:v.cor_id,centro_custo_id:v.centro_custo_id,condicao_id:v.condicao_id};
+ if(centro?.pede_categoria_venda!==false&&v.categoria_venda_id)corpo.categoria_venda_id=v.categoria_venda_id;
+ if(v.ean.trim())corpo.ean=v.ean.trim();
+ if(composto)return corpo;
+ corpo.cost_price=String(p2NovoNumero(v.cost_price));corpo.ncm=v.ncm.replace(/\D/g,'');
+ if(centro?.pede_duimp!==false&&v.duimp_padrao.trim())corpo.duimp_padrao=v.duimp_padrao.trim();
+ for(const k of ['length_cm','width_cm','height_cm','gross_weight_kg']){const n=p2NovoNumero(v[k]);if(n>0)corpo[k]=String(n);}
+ return corpo;
+}
+function p2NovoHtml(){
+ const campo=(nome,rotulo,extra='')=>`<label data-novo-campo="${nome}"><span data-novo-rotulo="${nome}">${rotulo}</span><input name="${nome}" autocomplete="off" ${extra}></label>`;
+ const menu=(nome,rotulo)=>`<label data-novo-campo="${nome}"><span data-novo-rotulo="${nome}">${rotulo}</span><select name="${nome}" disabled><option value="">…</option></select></label>`;
+ const fixo=(rotulo,valor)=>`<label>${rotulo}<input value="${valor}" disabled></label>`;
+ const grupo=(nome,titulo,inner,extra='')=>`<section class="p2-novo-grupo" data-novo-grupo="${nome}"${extra}><h3>${titulo}</h3><div class="p2-novo-campos">${inner}</div></section>`;
+ return `<form id="p2-novo-form" class="p2-dialog-form p2-novo" novalidate><fieldset class="p2-novo-fields" data-novo-fields>`
+  +grupo('descricao','DESCRIÇÃO',campo('name','Descrição *','maxlength="120" class="p2-novo-largo"')+menu('cor_id','Cor *')+`<label data-novo-campo="kind"><span>Formato *</span><input data-novo-formato value="—" disabled title="Vem do código: com + ou tamanhos em sequência é Composto."></label>`+campo('sku','Código (SKU) *','maxlength="100" placeholder="ex.: dg200" autocapitalize="off" spellcheck="false"')+fixo('Situação','Ativo')+fixo('Compras','Não')+fixo('Vendas','Sim')+`<p class="p2-novo-erro" data-novo-sku-erro role="alert" hidden></p><p class="p2-novo-nota" data-novo-sku-nota hidden></p>`)
+  +grupo('venda','VENDA',menu('centro_custo_id','Centro de custo *')+menu('category','Categoria *')+menu('categoria_venda_id','Categoria de venda *')+menu('condicao_id','Condição *')+campo('cost_price','Custo (R$) *','inputmode="decimal" maxlength="20"'))
+  +grupo('fiscal','FISCAL',campo('ncm','NCM *','inputmode="numeric" maxlength="10" placeholder="8 números"')+campo('duimp_padrao','DUIMP padrão *','maxlength="75" class="p2-novo-largo"'))
+  +grupo('dimensoes','DIMENSÕES E EAN',campo('length_cm','Comprimento (cm)','inputmode="decimal" maxlength="12"')+campo('width_cm','Largura (cm)','inputmode="decimal" maxlength="12"')+campo('height_cm','Altura (cm)','inputmode="decimal" maxlength="12"')+campo('gross_weight_kg','Peso (kg)','inputmode="decimal" maxlength="12"')+campo('ean','EAN','inputmode="numeric" maxlength="14"'))
+  +grupo('estrutura','ESTRUTURA','<div class="p2-novo-tabela" data-novo-estrutura></div>',' hidden')
+  +grupo('envio','ENVIO','<div class="p2-novo-tabela" data-novo-envio></div>')
+  +`</fieldset><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><span class="p2-novo-falta" data-novo-falta></span><button type="button" class="secondary" data-novo-cancel>Cancelar</button><button type="button" data-novo-save disabled>Salvar</button></div></form>`;
+}
+function openNovoProduto(){
+ const dialog=openProductDialog('p2-novo-dialog','Novo produto',p2NovoHtml());
+ const c=p2Novo={dialog,campos:Object.fromEntries(P2_NOVO_CAMPOS.map(k=>[k,''])),opcoes:null,previa:null,previaErro:'',seq:0,timer:0,busy:false,travado:false};
+ dialog.addEventListener('input',e=>{
+  const nome=e.target.name;if(!P2_NOVO_CAMPOS.includes(nome)||c.busy)return;
+  if(nome==='sku'){const limpo=e.target.value.toLowerCase().replace(/\s+/g,'');if(limpo!==e.target.value)e.target.value=limpo;c.campos.sku=limpo;p2NovoCodigo(c);}
+  else c.campos[nome]=e.target.value;
+  if(nome==='centro_custo_id')p2NovoCentroMudou(c);
+  p2NovoDraw(c);
  });
  dialog.addEventListener('click',e=>{
-  const option=e.target.closest('[data-copy-option]');if(option){p2CopyPick(c,option.dataset.copyOption);return;}
-  // A tag já escolhida, de novo, depois de uma recusa ("Tente de novo"): pede a conferência outra vez.
-  const again=e.target.closest('[data-copy-tag]');
-  if(again&&again.value===c.tag&&!c.conferido&&c.waitSeq!==c.seq&&!c.busy){p2CopyTag(c,c.tag);return;}
-  if(e.target.closest('[data-copy-cancel]')){if(c.busy)return;actionKeysDrop(dialog.dataset.idemScope);dialog.remove();return;}
-  if(e.target.closest('[data-copy-go]'))p2CopyCreate(c);
+  if(e.target.closest('[data-novo-cancel]')){if(c.busy)return;clearTimeout(c.timer);actionKeysDrop(dialog.dataset.idemScope);dialog.remove();if(p2Novo===c)p2Novo=null;return;}
+  if(e.target.closest('[data-novo-save]'))p2NovoSalvar(c);
  });
- dialog.querySelector('[data-copy-search]')?.focus();
+ p2NovoDraw(c);p2NovoLer(c);
+ dialog.querySelector('[name=name]')?.focus();
  return dialog;
 }
-function p2CopyError(c,text){const box=c.dialog.querySelector('.p2-dialog-error');box.textContent=text;box.hidden=!text;}
-// As opções da busca ("SKU · Nome"); sem texto (ou com o produto escolhido), nenhuma.
-function p2CopyOptions(c,query){
- const box=c.dialog.querySelector('[data-copy-options]'),rows=p2CopyMatches(query);
- box.innerHTML=rows.map(p=>`<button type="button" role="option" aria-selected="false" data-copy-option="${esc(p.sku)}">${esc(p2CopyLabel(p))}</button>`).join('');
- box.hidden=!rows.length;c.dialog.querySelector('[data-copy-search]').setAttribute('aria-expanded',String(rows.length>0));
-}
-// Mudou o texto da busca: o produto escolhido sai (com a tag e a conferência) e a resposta que ainda
-// vier dele é ignorada.
-function p2CopySearch(c,value){
- if(c.busy)return;
- if(c.sku&&value!==c.label){c.seq+=1;Object.assign(c,{sku:'',label:'',tags:null,tag:'',conferido:null,prazo:null});p2CopyError(c,'');p2CopyDraw(c);}
- p2CopyOptions(c,c.sku?'':value);
-}
-async function p2CopyPick(c,sku){
- const p=(state?.products||[]).find(x=>x.sku===sku);if(!p||c.busy)return;
- const seq=c.seq+=1;Object.assign(c,{sku:p.sku,label:p2CopyLabel(p),tags:null,tag:'',conferido:null,prazo:null});
- const search=c.dialog.querySelector('[data-copy-search]');search.value=c.label;search.focus();
- p2CopyOptions(c,'');p2CopyError(c,'');p2CopyDraw(c);
+function p2NovoErro(c,text){const box=c.dialog.querySelector('.p2-dialog-error');box.textContent=text;box.hidden=!text;}
+const p2NovoOpcoes=(lista,marcada,vazio='Escolha')=>`<option value="">${vazio}</option>`+lista.map(([valor,rotulo])=>`<option value="${esc(valor)}"${valor===marcada?' selected':''}>${esc(rotulo)}</option>`).join('');
+// As listas de Cadastros, lidas uma vez ao abrir (nada do produto, que ainda não existe).
+async function p2NovoLer(c){
  try{
-  const r=await davinciPost('/api/produtos-copiar/previa',{sku:c.sku});
-  if(seq!==c.seq||!c.dialog.isConnected)return;
-  // M-463: a tag que o número já tem pelo campo Tag de envio (z0218 é o .dv) não fica livre.
-  const semTag=numeroDoCodigo(c.sku),gravada=transferTagGravada(semTag);
-  c.tags=(Array.isArray(r.tags)?r.tags:[]).filter(t=>t&&t.tag).map(t=>t.tag===gravada&&t.situacao==='livre'?{...t,situacao:semTag===c.sku.toLowerCase()?'tag de hoje':'já existe'}:t).sort((a,b)=>String(a.tag).localeCompare(String(b.tag),'pt-BR'));c.prazo=r.prazo_min??null;
-  p2CopyDraw(c);
- }catch(error){if(seq===c.seq&&c.dialog.isConnected)p2CopyError(c,error.message);}
+  const r=await fetch('/api/produtos-incluir/opcoes',{credentials:'same-origin',headers:{Accept:'application/json'}}),data=await r.json().catch(()=>null);
+  if(!c.dialog.isConnected)return;
+  if(!r.ok){p2NovoErro(c,data?.detail?.message||(r.status===403?'Só administrador pode fazer isso.':'Não consegui ler as listas de Cadastros agora. Feche e abra de novo.'));return;}
+  c.opcoes={cores:data?.cores||[],condicoes:data?.condicoes||[],centros:(data?.centros||[]).map(x=>({...x,id:String(x.id)}))};
+  p2NovoMenus(c);p2NovoDraw(c);
+ }catch(_){if(c.dialog.isConnected)p2NovoErro(c,'Sem resposta do DaVinci. Feche e abra de novo.');}
 }
-async function p2CopyTag(c,tag){
- if(c.busy||!c.sku)return;
- const seq=c.seq+=1;c.tag=tag;c.conferido=null;c.waitSeq=seq;p2CopyError(c,'');p2CopyDraw(c);
- try{
-  const r=await davinciPost('/api/produtos-copiar/previa',{sku:c.sku,tag});
-  if(seq!==c.seq||!c.dialog.isConnected)return;
-  c.waitSeq=0;c.conferido=r||{};if(r?.prazo_min!==undefined)c.prazo=r.prazo_min;p2CopyDraw(c);
- }catch(error){if(seq===c.seq&&c.dialog.isConnected){c.waitSeq=0;p2CopyError(c,error.message);}}
+// Os menus, refeitos só quando as listas mudam (o que a pessoa escolheu fica marcado).
+function p2NovoMenus(c){
+ const d=c.dialog,o=c.opcoes,v=c.campos,centro=p2NovoCentro(c),por=nome=>d.querySelector(`select[name=${nome}]`);
+ const por_id=lista=>lista.map(x=>[String(x.id),String(x.nome)]);
+ por('cor_id').innerHTML=p2NovoOpcoes(por_id(o.cores),v.cor_id);
+ por('condicao_id').innerHTML=p2NovoOpcoes(por_id(o.condicoes),v.condicao_id);
+ por('centro_custo_id').innerHTML=p2NovoOpcoes(por_id(o.centros),v.centro_custo_id);
+ por('category').innerHTML=centro?p2NovoOpcoes(centro.categorias.map(n=>[String(n),String(n)]),v.category):'<option value="">Escolha o centro de custo</option>';
+ const vende=centro&&centro.pede_categoria_venda!==false;
+ por('categoria_venda_id').innerHTML=vende?p2NovoOpcoes(por_id(centro.categorias_venda),v.categoria_venda_id):`<option value="">${centro?'Este centro não usa':'Escolha o centro de custo'}</option>`;
 }
-// Redesenha o que depende das respostas (as tags só quando a lista muda: o foco fica na bolinha).
-function p2CopyDraw(c){
- const d=c.dialog,tags=c.tags||[],box=d.querySelector('[data-copy-tags]'),key=JSON.stringify(tags);
- if(box.dataset.key!==key){
-  box.dataset.key=key;
-  box.innerHTML=tags.map(t=>{const livre=t.situacao==='livre';return `<label class="${livre?'is-livre':'is-off'}"><input type="radio" name="p2-copy-tag" value="${esc(t.tag)}" data-copy-tag ${livre?'':'disabled'}>${esc(livre?t.tag:`${t.tag} · ${t.situacao}`)}</label>`;}).join('');
+// Trocou o centro: a Categoria passa a ser só as dele, com uma já marcada (a do nome do centro; senão a 1ª),
+// e a Categoria de venda de outra tabela sai.
+function p2NovoCentroMudou(c){
+ const centro=p2NovoCentro(c),nomes=centro?.categorias||[];
+ c.campos.category=nomes.find(n=>String(n).toLowerCase()===String(centro?.nome||'').toLowerCase())||nomes[0]||'';
+ c.campos.categoria_venda_id='';
+ if(c.opcoes)p2NovoMenus(c);
+}
+// Mudou o código: a prévia antiga não vale mais; a nova é pedida depois de a pessoa parar de digitar.
+function p2NovoCodigo(c){
+ const seq=c.seq+=1;c.previa=null;c.previaErro='';clearTimeout(c.timer);
+ if(!c.campos.sku)return;
+ c.timer=setTimeout(async()=>{
+  try{
+   const r=await davinciPost('/api/produtos-incluir/previa',{sku:c.campos.sku});
+   if(seq!==c.seq||!c.dialog.isConnected)return;
+   c.previa=r||{};
+  }catch(error){if(seq!==c.seq||!c.dialog.isConnected)return;c.previaErro=error.message;}
+  p2NovoDraw(c);
+ },P2_NOVO_ESPERA);
+}
+// O que depende do que foi digitado, no lugar (sem refazer os campos: o cursor fica onde está).
+function p2NovoDraw(c){
+ const d=c.dialog,v=c.campos,kind=p2NovoKind(v.sku),composto=kind==='kit',centro=p2NovoCentro(c),falta=p2NovoFalta(c),parado=c.busy||c.travado;
+ d.querySelector('[data-novo-fields]').disabled=parado;
+ d.querySelector('[data-novo-formato]').value=kind==='kit'?'Composto':kind==='simple'?'Simples':'—';
+ for(const s of d.querySelectorAll('select')){
+  const nome=s.name,sem=!c.opcoes||(nome==='category'&&!centro)||(nome==='categoria_venda_id'&&(!centro||centro.pede_categoria_venda===false));
+  s.disabled=sem;if(c.opcoes&&s.value!==v[nome])s.value=v[nome];
  }
- box.querySelectorAll('[data-copy-tag]').forEach(i=>{i.checked=!!c.tag&&i.value===c.tag;});
- d.querySelector('[data-copy-none]').hidden=!(c.tags&&!tags.some(t=>t.situacao==='livre'));
- // O código novo: o da conferência ou, enquanto ela não volta, o que a prévia já trouxe para a tag.
- d.querySelector('[data-copy-code]').value=c.tag?String(c.conferido?.codigo||tags.find(t=>t.tag===c.tag)?.codigo||''):'';
- const kit=d.querySelector('[data-copy-kit]'),pecas=c.conferido?.kit&&Array.isArray(c.conferido.pecas)?c.conferido.pecas:[],faltam=pecas.filter(p=>!p.existe).length;
- kit.hidden=!pecas.length;
- kit.innerHTML=pecas.length?`<strong>Composição com a nova tag</strong><table><thead><tr><th>Peça de hoje</th><th>Nova peça</th><th>Situação</th></tr></thead><tbody>${pecas.map(p=>`<tr data-copy-peca="${esc(p.nova)}"><td class="p2-code">${esc(p.hoje)}</td><td class="p2-code">${esc(p.nova)}</td><td class="${p.existe?'is-existe':'is-nova'}">${p.existe?'já existe':'será criada'}</td></tr>`).join('')}</tbody></table>${faltam?'<p>As peças que faltam são criadas junto com o kit.</p>':''}`:'';
- const note=d.querySelector('[data-copy-note]');
- note.hidden=!c.sku||c.prazo===null;note.textContent=note.hidden?'':`A cópia nasce com estoque 0, sem anúncio e sem EAN próprio. Aparece aqui ${p2CopyPrazo(c.prazo)}. Só administrador.`;
- d.querySelector('[data-copy-avisos]').innerHTML=(c.conferido?.avisos||[]).map(String).filter(Boolean).map(a=>`<p class="p2-tag-warning">${esc(a)}</p>`).join('');
- const go=d.querySelector('[data-copy-go]');
- go.textContent=faltam?`Criar cópia e ${faltam} ${faltam===1?'peça':'peças'}`:'Criar cópia';go.disabled=c.busy||!c.conferido;
+ // O " *" segue a regra: Composto sem Custo próprio, NCM e DUIMP; o centro que dispensa, sem Categoria de venda e DUIMP.
+ const rotulos={cost_price:['Custo (R$)',true],ncm:['NCM',!composto],duimp_padrao:['DUIMP padrão',!composto&&centro?.pede_duimp!==false],categoria_venda_id:['Categoria de venda',centro?.pede_categoria_venda!==false]};
+ for(const [nome,[texto,obrigatorio]] of Object.entries(rotulos))d.querySelector(`[data-novo-rotulo=${nome}]`).textContent=texto+(obrigatorio?' *':'');
+ const custo=d.querySelector('[name=cost_price]');
+ custo.disabled=composto;custo.title=composto?P2_NOVO_SOMA:'';
+ if(composto)custo.value=c.previa?.custo!=null&&c.previa.custo!==''?p2Cost(c.previa.custo):'';else if(custo.value!==v.cost_price)custo.value=v.cost_price;
+ for(const nome of ['ncm','duimp_padrao'])d.querySelector(`[name=${nome}]`).disabled=composto||(nome==='duimp_padrao'&&centro?.pede_duimp===false);
+ d.querySelector('[data-novo-grupo=dimensoes]').hidden=composto;
+ const erro=d.querySelector('[data-novo-sku-erro]');erro.textContent=c.previaErro;erro.hidden=!c.previaErro;
+ const nota=d.querySelector('[data-novo-sku-nota]'),volta=c.previa?.volta?`O ${c.previa.sku||v.sku} estava excluído: volta Ativo, com este cadastro e estoque 0.`:composto?'O Custo do Composto é a soma das peças.':'';
+ nota.textContent=volta;nota.hidden=!volta;
+ const pecas=composto&&Array.isArray(c.previa?.pecas)?c.previa.pecas:[];
+ d.querySelector('[data-novo-grupo=estrutura]').hidden=!composto;
+ d.querySelector('[data-novo-estrutura]').innerHTML=!composto?'':pecas.length?`<table><thead><tr><th>Código (SKU)</th><th>Componente</th><th class="num">Qtde</th><th class="num">Preço custo</th></tr></thead><tbody>${pecas.map(p=>`<tr data-novo-peca="${esc(p.sku)}"><td class="p2-code">${esc(p.sku)}</td><td>${esc(p.nome??'')}</td><td class="num">${qty(p.quantidade)}</td><td class="num">${p2Cost(p.custo)}</td></tr>`).join('')}</tbody></table>`:`<p class="p2-novo-nota">${c.previaErro?'':'As peças vêm do código.'}</p>`;
+ const tags=numeroTags(),zero=composto?'—':'0';
+ d.querySelector('[data-novo-envio]').innerHTML=tags.length?`<table><thead><tr>${[...tags,'Total'].map(t=>`<th class="num">${esc(t)}</th>`).join('')}</tr></thead><tbody><tr>${[...tags,''].map(()=>`<td class="num">${zero}</td>`).join('')}</tr></tbody></table><p class="p2-novo-nota">${composto?'O Composto não tem estoque próprio: o saldo é o das peças.':'Nasce sem armazém, com estoque 0. A 1ª Entrada (ou o Transferir) abre o armazém.'}</p>`:'';
+ d.querySelector('[data-novo-falta]').textContent=falta.length?`Falta preencher: ${falta.join(', ')}.`:'';
+ const salvar=d.querySelector('[data-novo-save]');
+ salvar.disabled=c.busy||falta.length>0||!!c.previaErro;salvar.textContent=c.busy?'Salvando…':'Salvar';
+ d.querySelector('[data-novo-cancel]').disabled=c.busy;
 }
-// "Cópia criada: a001.us. Aparece aqui em até 15 minutos." (no kit, as peças criadas antes do prazo);
-// os avisos do servidor no fim.
-function p2CopyDoneText(r){
- const pecas=(r.pecas_criadas||[]).map(String).filter(Boolean),avisos=(r.avisos||[]).map(String).filter(Boolean);
- return [`Cópia criada: ${r.codigo}.`,pecas.length?`${pecas.length===1?'Peça criada':'Peças criadas'}: ${pecas.join(', ')}.`:'',`Aparece aqui ${p2CopyPrazo(r.prazo_min)}.`,...avisos].filter(Boolean).join(' ');
+// "dg200 criado, com os Kits 1 a 8." / "b200.24 criado."
+function p2NovoFeito(r){
+ const kits=(r.kits||[]).map(k=>String(k?.nome||'')).filter(Boolean),numeros=kits.map(n=>/^kit (\d+)$/i.exec(n)?.[1]).map(Number);
+ const seguidos=kits.length>1&&numeros.every((n,i)=>Number.isInteger(n)&&(i===0||n===numeros[i-1]+1));
+ const com=!kits.length?'':kits.length===1?`, com o ${kits[0]}`:seguidos?`, com os Kits ${numeros[0]} a ${numeros[numeros.length-1]}`:`, com ${kits.length} kits`;
+ return `${r.sku_abrir} criado${com}.`;
 }
-function p2CopyBusy(c,on){
- const d=c.dialog;c.busy=on;d.dataset.busy=on?'1':'';
- d.querySelector('[data-copy-fields]').disabled=on;d.querySelector('[data-copy-cancel]').disabled=on;p2CopyDraw(c);
-}
-// Deu certo: fecha e o resultado vai para a faixa de aviso. Erro: a mensagem fica na janela, aberta
-// (403: "Só administrador pode fazer isso."; sem resposta, a frase de repetir). A chave fica em toda
-// recusa (keepKey): repetir o mesmo produto e tag continua a cópia que parou. Se a
-// janela sumiu durante o envio (o navegador fecha no 2º ESC), a resposta vai para a faixa.
-async function p2CopyCreate(c){
- const d=c.dialog;if(c.busy||!c.conferido||!c.sku||!c.tag)return;
- const body={sku:c.sku,tag:c.tag};
- p2CopyError(c,'');p2CopyBusy(c,true);
+// Deu certo: fecha, relê a lista e abre o cadastro do produto novo com a faixa do pedido; se a lista ainda não
+// o trouxe, a faixa pede para atualizar. Recusa: a frase do servidor em vermelho, na janela, e os campos
+// continuam livres (mudar um campo é outro envio, com outra chave). Sem resposta: os campos travam e o Salvar
+// repete o MESMO envio, com a mesma chave (o servidor continua de onde parou).
+async function p2NovoSalvar(c){
+ const d=c.dialog;if(c.busy||p2NovoFalta(c).length||c.previaErro)return;
+ const body=c.envio||p2NovoCorpo(c);
+ p2NovoErro(c,'');c.busy=true;d.dataset.busy='1';p2NovoDraw(c);
  try{
-  const r=await davinciPost('/api/produtos-copiar',body,{idempotent:true,keepKey:true,scope:d.dataset.idemScope});
-  c.busy=false;d.dataset.busy='';
+  const r=await davinciPost('/api/produtos-incluir',body,{idempotent:true,keepKey:true,scope:d.dataset.idemScope});
+  c.busy=false;d.dataset.busy='';clearTimeout(c.timer);
   if(d.isConnected){actionKeysDrop(d.dataset.idemScope);d.remove();}
-  if(p2Copy===c)p2Copy=null;
-  message(p2CopyDoneText(r||{}));
-  // Com a ponte do Bling cortada a cópia nasce aqui mesmo: a lista é relida na hora.
-  if(estoqueProprio())refresh().catch(()=>{});
+  if(p2Novo===c)p2Novo=null;
+  const sku=String(r?.sku_abrir||body.sku),texto=p2NovoFeito({...r,sku_abrir:sku});
+  try{await refresh();}catch(_){}
+  if(state?.products?.some(p=>p.sku===sku)){productEditOpen(sku);message(texto);}
+  else message(`${texto} Atualize para abrir o ${sku}.`);
  }catch(error){
-  const text=error.uncertain?P2_COPY_SEM_RESPOSTA:error.message;
-  if(!d.isConnected){c.busy=false;d.dataset.busy='';message(text,true);return;}
-  p2CopyBusy(c,false);p2CopyError(c,text);
+  const semResposta=error.uncertain||error.message===P2_NOVO_SEM_RESPOSTA,text=semResposta?P2_NOVO_SEM_RESPOSTA:error.message;
+  c.busy=false;d.dataset.busy='';
+  if(!d.isConnected){message(text,true);return;}
+  if(semResposta){c.travado=true;c.envio=body;}
+  p2NovoErro(c,text);p2NovoDraw(c);
  }
 }
 function productBatchItems(skus){return skus.map(sku=>({sku,version:state.products.find(p=>p.sku===sku)?.details?.version||0}));}
@@ -1623,8 +1674,8 @@ document.addEventListener('click',async e=>{
   if(productBarMenu==='config')p2MegaAbrir();
   return;
  }
- // M-231: Incluir ▾ → "Copiar produto" fecha o menu e abre a janela vazia (nada é enviado ao abrir).
- if(e.target.closest('[data-copy-open]')){closeProductBarMenu();openCopyDialog();return;}
+ // M-742: Incluir ▾ → "Novo produto" fecha o menu e abre o cadastro em branco (nada é gravado ao abrir).
+ if(e.target.closest('[data-novo-open]')){closeProductBarMenu();openNovoProduto();return;}
  const all=e.target.closest('[data-catalog-all]');
  if(all){catalogUnchecked[all.dataset.catalogAll]=new Set();catalogFilterChanged();return;}
  const none=e.target.closest('[data-catalog-none]');

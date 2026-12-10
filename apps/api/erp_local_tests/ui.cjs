@@ -167,37 +167,6 @@ const fecharCadastro=(d,{mexe=false}={})=>{if(mexe)d.querySelector('#product-edi
 const avisoM362=d=>d.getElementById('product-edit-aviso')?.textContent??'';
 const mudouM362=e=>e.dom.window.__erp('p2Dirty()');
 
-test('simple product submission preserves the typed SKU despite hidden component selects',async()=>{
-  const {dom,document:d,requests}=await setup();
-  d.querySelector('nav [data-page=products]').click();
-  d.querySelector('[name=product_sku]').value='new.sku';
-  d.querySelector('[name=name]').value='New product';
-  d.querySelector('#product-form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));
-  await new Promise(r=>setImmediate(r));
-  assert.equal(requests[0].kind,'product.create');
-  assert.equal(requests[0].payload.sku,'new.sku');
-  assert.deepEqual(requests[0].payload.components,[]);
-  // M-490 (05/12/2026): no own price: the form has no "Preço de cadastro" and sends no price.
-  assert.equal(d.querySelector('#product-form [name=price]'),null);
-  assert.doesNotMatch(d.querySelector('#product-form').textContent,/Preço de cadastro/);
-  assert.ok(!Object.hasOwn(requests[0].payload,'price'));
-  dom.window.close();
-});
-
-test('kit submission keeps parent SKU separate from component SKU and quantity',async()=>{
-  const {dom,document:d,requests}=await setup();
-  d.querySelector('nav [data-page=products]').click();
-  d.querySelector('[name=product_sku]').value='new.kit';
-  d.querySelector('[name=name]').value='New kit';
-  d.querySelector('#product-kind').value='kit';
-  d.querySelector('[data-items] [name=quantity]').value='2';
-  d.querySelector('#product-form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));
-  await new Promise(r=>setImmediate(r));
-  assert.equal(requests[0].payload.sku,'new.kit');
-  assert.deepEqual(requests[0].payload.components,[{sku:'demo.aparelho',quantity:'2'}]);
-  dom.window.close();
-});
-
 test('the ERP opens on Comece aqui with the video and the written guide',async()=>{
   const {dom,document:d}=await setup();
   assert.equal(d.querySelector('nav [data-page].active').dataset.page,'inicio');
@@ -8076,24 +8045,6 @@ test('M-540: the old Estoque page shows the orders\' reservation lines with the 
 // M-130 (28/11/2026): o ERP recusa o SKU que só muda maiúscula/minúscula ou espaço nas pontas
 // (duplicate_sku, 409). A tela não decide nada: o "Novo produto" da página Produtos manda o código
 // como foi digitado e mostra a recusa do ERP como ela vem, sem reler a lista e sem apagar o que foi digitado.
-test('M-130: creating a product with a SKU that only differs in case or spaces shows the ERP refusal "SKU já cadastrado: dg115.ci." and keeps what was typed',async()=>{
- const sent=[];
- const reply={'DG115.CI':'SKU já cadastrado: dg115.ci.',' dg115.ci ':'SKU já cadastrado: dg115.ci.','dg115.ci':'SKU já cadastrado.'};
- const e=await listPage({routes:{'/api/erp-local/commands':body=>{sent.push(body);return {status:409,body:{code:'duplicate_sku',message:reply[body.payload.sku]}};}}}),d=e.document;
- const states=()=>e.called('/api/erp-local/state').length,before=states();
- for(const typed of ['DG115.CI',' dg115.ci ','dg115.ci']){
-  const form=d.getElementById('product-form');
-  form.querySelector('[name=product_sku]').value=typed;form.querySelector('[name=name]').value='Uranyx A17 Pro Max 12.128 - Vermelho';
-  e.submit(form);await tick(6);
-  assert.equal(sent.at(-1).kind,'product.create');assert.equal(sent.at(-1).payload.sku,typed,'o código vai como foi digitado');
-  const notice=d.getElementById('notice');
-  assert.equal(notice.textContent,reply[typed]);assert.ok(notice.classList.contains('error'));assert.equal(notice.hidden,false);
-  assert.equal(d.querySelector('#product-form [name=product_sku]').value,typed,'o que foi digitado continua no campo');
- }
- assert.equal(states(),before,'recusado: a lista não é relida');
- assert.deepEqual(listed(d),listOrder,'nenhum produto novo na lista');
-});
-
 // M-129 (28/11/2026): só a aparência do quadro do estoque muda (400px, nome em cima e número embaixo,
 // título e Observação com reticências; CSS em test_produtos2_visual.py, medido no Chrome). O que ele
 // mostra, a ordem das linhas e os botões continuam os de antes.
@@ -8241,7 +8192,7 @@ test('M-44/M-233: Transferir chooses the destination tag, checks first and posts
   ['.cd','.cd (dg019.cd não pode receber)',true],
   ['.ci','.ci (dg019.ci não pode receber)',true],
   ['.pi','.pi (dg019.pi não pode receber)',true],
-  ['.sa','.sa (dg019.sa não existe: copie o produto primeiro)',true],
+  ['.sa','.sa (dg019.sa não pode receber)',true],
   ['.sp','.sp (dg019.sp · saldo 57)',false],
  ]);
  assert.deepEqual([...dialog.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Transferir']);
@@ -8307,7 +8258,7 @@ test('M-233: the Transferir window in the order asked — De, Tag de destino (A�
  assert.doesNotMatch(dialog.textContent,/Só entre produtos simples|Bling/);
  // As tags do cadastro em A–Z, sem a .cd do produto; .us sem produto, desligada.
  assert.deepEqual([...field(form,'tag_destino').options].map(o=>[o.textContent,o.disabled]),[
-  ['Escolha a tag',false],['.ci (a001.ci · saldo 995)',false],['.pi (a001.pi · saldo 5)',false],['.ra (a001.ra · saldo 1)',false],['.sp (a001.sp · saldo 202)',false],['.us (a001.us não existe: copie o produto primeiro)',true]]);
+  ['Escolha a tag',false],['.ci (a001.ci · saldo 995)',false],['.pi (a001.pi · saldo 5)',false],['.ra (a001.ra · saldo 1)',false],['.sp (a001.sp · saldo 202)',false],['.us (a001.us não pode receber)',true]]);
  assert.equal(field(form,'tag_destino').required,false,'sem o aviso do navegador');assert.equal(form.noValidate,true);
  // Ao abrir: "Escolha a tag", quantidade e observação vazias, quadro escondido.
  assert.deepEqual([field(form,'tag_destino').value,field(form,'quantidade').value,field(form,'observacao').value,ctx.preview()],['','','',null]);
@@ -10685,281 +10636,6 @@ test('M-45/M-47: in consulta only the two bulk routes leave the screen; every ot
  assert.equal(old.dom.window.erpConsultaRefuses('POST','/api/erp-local/catalog/bulk-price'),true,'sem a liberação do servidor, continua recusado');
 });
 
-// M-231 (02/12/2026): Incluir ▾ → "Copiar produto". As rotas do servidor (M-230) respondidas aqui: a
-// prévia sem tag traz as tags (fora de ordem, para conferir o A–Z da tela); com tag, o código novo, as
-// peças (kit) e os avisos.
-const copyTagsOf=(base,hoje,livres)=>['.us','.cd','.sp','.ra','.ci'].map(tag=>({tag,codigo:base+tag,situacao:tag===hoje?'tag de hoje':livres.includes(tag)?'livre':'já existe'}));
-const copyPrevia=(livres=['.cd','.us'])=>body=>{
- const kit=body.sku==='dg019.ra+a001.ra',out={sku:body.sku,nome:'x',prazo_min:15,tags:kit?copyTagsOf('','.ra',livres).map(t=>({...t,codigo:`dg019${t.tag}+a001${t.tag}`})):copyTagsOf(body.sku.replace(/\.[a-z]+$/,''),body.sku.match(/\.[a-z]+$/)[0],livres)};
- if(!body.tag)return {body:out};
- if(!kit)return {body:{...out,tag:body.tag,codigo:body.sku.replace(/\.[a-z]+$/,'')+body.tag,kit:false,avisos:[]}};
- const faltam=body.tag==='.us'?['dg019.us','a001.us']:['dg019.cd'];
- return {body:{...out,tag:body.tag,codigo:`dg019${body.tag}+a001${body.tag}`,kit:true,pecas:[{hoje:'dg019.ra',nova:`dg019${body.tag}`,quantidade:1,existe:!faltam.includes(`dg019${body.tag}`)},{hoje:'a001.ra',nova:`a001${body.tag}`,quantidade:1,existe:!faltam.includes(`a001${body.tag}`)}],avisos:body.tag==='.cd'?['a001.cd já existe com outro nome: Fone antigo.']:[]}};
-};
-async function copyPage({routes={},me,livres}={}){
- const ctx=await p2Page({me,routes:{'/api/produtos-copiar/previa':copyPrevia(livres),...routes}});
- const {dom,document:d}=ctx;
- ctx.openCopy=()=>{d.querySelector('[data-bar-menu=incluir]').click();d.querySelector('[data-copy-open]').click();return d.getElementById('p2-copy-dialog');};
- ctx.type=(dialog,text)=>{const i=dialog.querySelector('[data-copy-search]');i.value=text;i.dispatchEvent(new dom.window.Event('input',{bubbles:true}));};
- ctx.options=dialog=>[...dialog.querySelectorAll('[data-copy-option]')].map(b=>b.textContent);
- ctx.pickProduct=async(dialog,query,sku)=>{ctx.type(dialog,query);dialog.querySelector(`[data-copy-option="${sku}"]`).click();await tick(6);};
- ctx.pickTag=async(dialog,tag)=>{const r=dialog.querySelector(`[data-copy-tag][value="${tag}"]`);r.checked=true;r.dispatchEvent(new dom.window.Event('change',{bubbles:true}));await tick(6);};
- ctx.tagLabels=dialog=>[...dialog.querySelectorAll('[data-copy-tags] label')].map(l=>[l.textContent,l.querySelector('input').disabled]);
- ctx.go=dialog=>dialog.querySelector('[data-copy-go]');
- ctx.error=dialog=>{const box=dialog.querySelector('.p2-dialog-error');return box.hidden?'':box.textContent;};
- ctx.previas=()=>ctx.calls.filter(c=>c.path==='/api/produtos-copiar/previa');
- ctx.copies=()=>ctx.calls.filter(c=>c.path==='/api/produtos-copiar');
- return ctx;
-}
-const copyNote='A cópia nasce com estoque 0, sem anúncio e sem EAN próprio. Aparece aqui em até 15 minutos. Só administrador.';
-
-test('M-231: Incluir between Configuração and Selecionar todos; the menu and the empty window send nothing',async()=>{
- const ctx=await copyPage(),{document:d,calls}=ctx,posts=()=>calls.filter(c=>c.method==='POST').length,before=posts();
- const button=d.querySelector('#catalog-search [data-bar-menu=incluir]');
- assert.ok(button.classList.contains('catalog-bar-button'));assert.equal(button.disabled,false);assert.equal(button.title,'');
- assert.equal(button.textContent.trim(),'Incluir');assert.equal(button.querySelectorAll('svg').length,2,'o "+" na frente e a setinha');
- assert.equal(button.closest('.catalog-bar-filter').previousElementSibling.querySelector('[data-bar-menu]').dataset.barMenu,'config','logo depois de Configuração');
- assert.ok(button.closest('.catalog-bar-filter').nextElementSibling.classList.contains('catalog-bar-end'),'antes de Selecionar todos');
- button.click();
- const box=d.querySelector('[data-bar-menu-box=incluir]');
- assert.equal(d.querySelector('[data-bar-menu=incluir]').getAttribute('aria-expanded'),'true');
- assert.equal(box.querySelector('.catalog-bar-menu-title').textContent,'Incluir produto');
- assert.deepEqual([...box.querySelectorAll('button')].map(b=>b.textContent),['Copiar produto']);
- assert.equal(box.querySelector('.catalog-bar-note').textContent,'Cria uma cópia com outra tag de envio.');
- assert.equal(posts(),before,'abrir o menu não grava nada');
- d.querySelector('[data-copy-open]').click();
- assert.equal(d.querySelector('[data-bar-menu-box]'),null,'o menu fecha');
- const dialog=d.getElementById('p2-copy-dialog');
- assert.equal(dialog.querySelector('h2').textContent,'Copiar produto');assert.equal(dialog.getAttribute('aria-label'),'Copiar produto');
- assert.ok(dialog.dataset.idemScope,'a janela tem a sua chave');
- assert.deepEqual([...dialog.querySelectorAll('.p2-copy-field')].map(f=>(f.querySelector('span')||f).firstChild.textContent),['Produto a copiar','Nova tag de envio','Novo código (SKU)']);
- const search=dialog.querySelector('[data-copy-search]'),code=dialog.querySelector('[data-copy-code]');
- assert.equal(search.value,'');assert.equal(search.placeholder,'Buscar por SKU ou descrição...');assert.equal(d.activeElement,search);
- assert.equal(dialog.querySelector('[data-copy-options]').hidden,true);
- assert.equal(dialog.querySelector('[data-copy-tags]').children.length,0);
- assert.equal(code.readOnly,true);assert.equal(code.value,'');
- for(const s of ['[data-copy-kit]','[data-copy-note]','[data-copy-none]'])assert.equal(dialog.querySelector(s).hidden,true,s);
- assert.equal(ctx.error(dialog),'');
- assert.deepEqual([...dialog.querySelectorAll('.form-footer button')].map(b=>[b.textContent,b.disabled]),[['Cancelar',false],['Criar cópia',true]]);
- assert.ok(dialog.querySelector('[data-copy-cancel]').classList.contains('secondary'));
- assert.equal(posts(),before,'abrir a janela não grava nada');
- dialog.querySelector('[data-copy-cancel]').click();
- assert.equal(d.getElementById('p2-copy-dialog'),null);assert.equal(posts(),before);
- // Configuração continua abrindo com o próprio menu.
- d.querySelector('[data-bar-menu=config]').click();assert.ok(d.querySelector('[data-bar-menu-box=config]'));
-});
-
-test('M-231: only administrators — off with the hint for the others; not knowing who it is, the server refusal shows in the window',async()=>{
- const pessoa={actor:'vendas@exemplo.test',profile:'Seguir',areas:['cadastros','vendas','estoque','financeiro'],admin:false};
- let ctx=await copyPage({me:pessoa});
- let button=ctx.document.querySelector('[data-bar-menu=incluir]');
- assert.equal(button.disabled,true);assert.equal(button.title,'Só administrador');assert.equal(button.closest('.catalog-bar-filter').title,'Só administrador');
- button.click();assert.equal(ctx.document.querySelector('[data-bar-menu-box=incluir]'),null);
- ctx=await copyPage({me:{...pessoa,profile:'Administrador',admin:true}});
- button=ctx.document.querySelector('[data-bar-menu=incluir]');
- assert.equal(button.disabled,false);assert.equal(button.title,'');assert.equal(button.closest('.catalog-bar-filter').title,'');
- // Sem saber quem é (ERP fora da porta de acesso): ligado; o servidor recusa (403) e a janela diz.
- ctx=await copyPage({routes:{'/api/produtos-copiar/previa':{status:403,body:{detail:{code:'admin_only'}}}}});
- assert.equal(ctx.document.querySelector('[data-bar-menu=incluir]').disabled,false);
- const dialog=ctx.openCopy();await ctx.pickProduct(dialog,'dg019','dg019.ra');
- assert.equal(ctx.error(dialog),'Só administrador pode fazer isso.');
- assert.equal(ctx.go(dialog).disabled,true);assert.ok(ctx.document.getElementById('p2-copy-dialog'),'a janela continua aberta');
- assert.equal(ctx.copies().length,0);
-});
-
-test('M-231: simple product — search by SKU or name (active, no service, A–Z), the server tags, the new code and Criar cópia',async()=>{
- const ctx=await copyPage({routes:{'/api/produtos-copiar':body=>({body:{codigo:`dg019${body.tag}`,pecas_criadas:[],avisos:[],prazo_min:15}})}});
- const {document:d,dom}=ctx,dialog=ctx.openCopy();
- ctx.type(dialog,'dg019');
- assert.deepEqual(ctx.options(dialog),[`dg019.ra · ${p2Name}`,'dg019.ra+a001.ra · Kit F105','dg019.sp · Uranyx F105 SP'],'ativos (o dg019.ci é inativo), em A–Z');
- assert.equal(dialog.querySelector('[data-copy-options]').hidden,false);
- ctx.type(dialog,'uranyx f105');assert.deepEqual(ctx.options(dialog),[`dg019.ra · ${p2Name}`,'dg019.sp · Uranyx F105 SP'],'pelo nome também');
- ctx.type(dialog,'conserto');assert.deepEqual(ctx.options(dialog),[],'sem serviço');assert.equal(dialog.querySelector('[data-copy-options]').hidden,true);
- ctx.type(dialog,'excluído');assert.deepEqual(ctx.options(dialog),[],'sem excluído');
- ctx.type(dialog,'');assert.deepEqual(ctx.options(dialog),[]);
- assert.equal(ctx.previas().length,0,'buscar não pergunta nada ao servidor');
- await ctx.pickProduct(dialog,'DG019.R','dg019.ra');
- assert.equal(dialog.querySelector('[data-copy-search]').value,`dg019.ra · ${p2Name}`,'escolhido: "SKU · Nome"');
- assert.equal(dialog.querySelector('[data-copy-options]').hidden,true);
- assert.deepEqual(ctx.previas().map(c=>c.body),[{sku:'dg019.ra'}],'ao escolher o produto: {sku}');
- assert.equal(ctx.previas()[0].credentials,'same-origin');
- assert.deepEqual(ctx.tagLabels(dialog),[['.cd',false],['.ci · já existe',true],['.ra · tag de hoje',true],['.sp · já existe',true],['.us',false]],'as tags do servidor em A–Z; a de hoje e as que já existem desligadas');
- assert.equal(dialog.querySelector('[data-copy-note]').textContent,copyNote);assert.equal(dialog.querySelector('[data-copy-note]').hidden,false);
- assert.equal(dialog.querySelector('[data-copy-none]').hidden,true);
- assert.equal(dialog.querySelector('[data-copy-code]').value,'');assert.equal(ctx.go(dialog).disabled,true,'sem tag, desligado');
- await ctx.pickTag(dialog,'.us');
- assert.deepEqual(ctx.previas().map(c=>c.body),[{sku:'dg019.ra'},{sku:'dg019.ra',tag:'.us'}],'ao escolher a tag: {sku, tag}');
- assert.equal(dialog.querySelector('[data-copy-code]').value,'dg019.us','o código novo muda com a tag');
- assert.equal(dialog.querySelector('[data-copy-kit]').hidden,true,'simples: sem composição');
- assert.equal(dialog.querySelector('[data-copy-avisos]').children.length,0);
- assert.deepEqual([ctx.go(dialog).textContent,ctx.go(dialog).disabled],['Criar cópia',false]);
- await ctx.pickTag(dialog,'.cd');assert.equal(dialog.querySelector('[data-copy-code]').value,'dg019.cd');
- assert.equal(ctx.copies().length,0,'nada gravado antes do Criar cópia');
- ctx.go(dialog).click();await tick(8);
- assert.equal(ctx.copies().length,1);
- const [sent]=ctx.copies();
- assert.deepEqual(sent.body,{sku:'dg019.ra',tag:'.cd'});assert.equal(sent.method,'POST');assert.equal(sent.credentials,'same-origin');
- assert.match(sent.headers['Idempotency-Key'],/^[0-9a-f-]{36}$/);
- assert.equal(d.getElementById('p2-copy-dialog'),null,'deu certo: fecha');
- assert.equal(d.getElementById('notice').textContent,'Cópia criada: dg019.cd. Aparece aqui em até 15 minutos.');
- assert.ok(!d.getElementById('notice').classList.contains('error'));
- assert.deepEqual(pendingKeys(dom),{});
- // O prazo é o prazo_min do servidor (60 = "em até 1 hora").
- assert.deepEqual(['15','60','1','120'].map(n=>dom.window.eval(`p2CopyPrazo(${n})`)),['em até 15 minutos','em até 1 hora','em até 1 minuto','em até 2 horas']);
-});
-
-test('M-231: kit — the composition with the new tag, the button with the pieces to create and the result with the pieces',async()=>{
- const ctx=await copyPage({livres:['.cd','.us','.sp'],routes:{'/api/produtos-copiar':()=>({body:{codigo:'dg019.cd+a001.cd',pecas_criadas:['dg019.cd'],avisos:['a001.cd já existe com outro nome: Fone antigo.'],prazo_min:15}})}});
- const {document:d}=ctx,dialog=ctx.openCopy();
- await ctx.pickProduct(dialog,'kit f105','dg019.ra+a001.ra');
- assert.equal(dialog.querySelector('[data-copy-kit]').hidden,true,'a composição só vem com a tag');
- await ctx.pickTag(dialog,'.cd');
- const kit=dialog.querySelector('[data-copy-kit]');
- assert.equal(kit.hidden,false);assert.equal(kit.querySelector('strong').textContent,'Composição com a nova tag');
- assert.deepEqual([...kit.querySelectorAll('th')].map(th=>th.textContent),['Peça de hoje','Nova peça','Situação']);
- assert.deepEqual([...kit.querySelectorAll('tbody tr')].map(tr=>[...tr.children].map(td=>td.textContent)),[['dg019.ra','dg019.cd','será criada'],['a001.ra','a001.cd','já existe']]);
- assert.deepEqual([...kit.querySelectorAll('tbody tr td:last-child')].map(td=>td.className),['is-nova','is-existe']);
- assert.equal(kit.querySelector('p').textContent,'As peças que faltam são criadas junto com o kit.');
- assert.equal(dialog.querySelector('[data-copy-code]').value,'dg019.cd+a001.cd');
- assert.deepEqual([...dialog.querySelectorAll('[data-copy-avisos] .p2-tag-warning')].map(p=>p.textContent),['a001.cd já existe com outro nome: Fone antigo.'],'os avisos do servidor embaixo');
- assert.deepEqual([ctx.go(dialog).textContent,ctx.go(dialog).disabled],['Criar cópia e 1 peça',false]);
- await ctx.pickTag(dialog,'.us');
- assert.equal(ctx.go(dialog).textContent,'Criar cópia e 2 peças');assert.equal(dialog.querySelector('[data-copy-avisos]').children.length,0);
- await ctx.pickTag(dialog,'.sp');
- assert.deepEqual([...kit.querySelectorAll('tbody tr td:last-child')].map(td=>td.textContent),['já existe','já existe']);
- assert.equal(kit.querySelector('p'),null,'sem peça faltando, sem a frase');assert.equal(ctx.go(dialog).textContent,'Criar cópia');
- await ctx.pickTag(dialog,'.cd');
- ctx.go(dialog).click();await tick(8);
- assert.deepEqual(ctx.copies().map(c=>c.body),[{sku:'dg019.ra+a001.ra',tag:'.cd'}]);
- assert.equal(d.getElementById('p2-copy-dialog'),null);
- assert.equal(d.getElementById('notice').textContent,'Cópia criada: dg019.cd+a001.cd. Peça criada: dg019.cd. Aparece aqui em até 15 minutos. a001.cd já existe com outro nome: Fone antigo.');
- assert.equal(ctx.dom.window.eval(`p2CopyDoneText({codigo:'k.cd',pecas_criadas:['a.cd','b.cd'],avisos:[],prazo_min:60})`),'Cópia criada: k.cd. Peças criadas: a.cd, b.cd. Aparece aqui em até 1 hora.');
-});
-
-test('M-231: no free tag says so and keeps Criar cópia off; a refusal of the preview shows in the window',async()=>{
- const ctx=await copyPage({livres:[]});
- const dialog=ctx.openCopy();
- await ctx.pickProduct(dialog,'dg019.sp','dg019.sp');
- assert.ok(ctx.tagLabels(dialog).every(([,off])=>off),'todas desligadas');
- assert.equal(dialog.querySelector('[data-copy-none]').hidden,false);
- assert.equal(dialog.querySelector('[data-copy-none]').textContent,'Este produto já existe em todas as tags.');
- assert.equal(ctx.go(dialog).disabled,true);
- let conferir=1;
- const refused=await copyPage({routes:{'/api/produtos-copiar/previa':body=>{
-  if(body.tag==='.us'&&conferir-->0)return {status:409,body:{detail:{code:'conferir',message:'Não consegui conferir agora. Tente de novo.'}}};
-  if(body.tag==='.cd')return {status:409,body:{detail:{code:'ja_existe',message:'Já existe dg019.cd (excluído).'}}};
-  return copyPrevia()(body);
- }}});
- const other=refused.openCopy();
- await refused.pickProduct(other,'dg019','dg019.ra');await refused.pickTag(other,'.us');
- assert.equal(refused.error(other),'Não consegui conferir agora. Tente de novo.');assert.equal(refused.go(other).disabled,true,'desligado até conferir sem erro');
- // "Tente de novo": clicar de novo na tag já escolhida pede a conferência outra vez.
- other.querySelector('[data-copy-tag][value=".us"]').click();await tick(6);
- assert.equal(refused.previas().length,3);assert.deepEqual(refused.previas()[2].body,{sku:'dg019.ra',tag:'.us'});
- assert.equal(refused.error(other),'');assert.equal(refused.go(other).disabled,false);
- other.querySelector('[data-copy-tag][value=".us"]').click();await tick(6);
- assert.equal(refused.previas().length,3,'conferida sem erro: clicar de novo não pede de novo');
- await refused.pickTag(other,'.cd');
- assert.equal(refused.error(other),'Já existe dg019.cd (excluído).','a recusa da tag nova');assert.equal(refused.go(other).disabled,true);
- assert.equal(other.querySelector('[data-copy-code]').value,'dg019.cd');
- assert.equal(refused.copies().length,0);
-});
-
-test('M-231: an answer of an older choice is ignored (tag and product)',async()=>{
- const gates={};
- const ctx=await copyPage({routes:{'/api/produtos-copiar/previa':async body=>{const key=`${body.sku}${body.tag||''}`;if(gates[key])await gates[key].promise;return copyPrevia()(body);}}});
- const dialog=ctx.openCopy();
- await ctx.pickProduct(dialog,'dg019','dg019.ra');
- gates['dg019.ra.cd']=deferred();
- await ctx.pickTag(dialog,'.cd');
- assert.equal(ctx.go(dialog).disabled,true,'esperando a conferência');
- await ctx.pickTag(dialog,'.us');
- assert.equal(ctx.go(dialog).disabled,false);assert.equal(dialog.querySelector('[data-copy-code]').value,'dg019.us');
- gates['dg019.ra.cd'].resolve();await tick(8);
- assert.equal(dialog.querySelector('[data-copy-code]').value,'dg019.us','a resposta do .cd chegou depois e foi ignorada');
- assert.ok(dialog.querySelector('[data-copy-tag][value=".us"]').checked);
- // Produto: o primeiro escolhido responde depois do segundo.
- gates['dg019.sp']=deferred();
- await ctx.pickProduct(dialog,'dg019.sp','dg019.sp');
- assert.equal(dialog.querySelector('[data-copy-tags]').children.length,0,'trocou o produto: a tag e a conferência saem');
- assert.equal(dialog.querySelector('[data-copy-code]').value,'');assert.equal(ctx.go(dialog).disabled,true);
- await ctx.pickProduct(dialog,'kit','dg019.ra+a001.ra');
- gates['dg019.sp'].resolve();await tick(8);
- assert.deepEqual(ctx.tagLabels(dialog).map(([t])=>t),['.cd','.ci · já existe','.ra · tag de hoje','.sp · já existe','.us']);
- await ctx.pickTag(dialog,'.cd');assert.equal(dialog.querySelector('[data-copy-code]').value,'dg019.cd+a001.cd','as tags são as do kit');
- // Mudar o texto da busca tira o produto escolhido.
- ctx.type(dialog,'dg019.ra+a001.ra · Kit F10');
- assert.equal(dialog.querySelector('[data-copy-tags]').children.length,0);assert.equal(dialog.querySelector('[data-copy-code]').value,'');
- assert.equal(ctx.go(dialog).disabled,true);assert.equal(dialog.querySelector('[data-copy-note]').hidden,true);
- assert.deepEqual(ctx.options(dialog),['dg019.ra+a001.ra · Kit F105']);
-});
-
-test('M-231: while sending everything is off (two clicks = one copy); every repeat keeps the key (also after a refusal), a new tag gets another; errors stay in the window',async()=>{
- const gate=deferred(),replies=[
-  async()=>{await gate.promise;return new Error('rede');},
-  {status:409,body:{detail:{code:'em_andamento',message:'A cópia ainda está sendo feita. Tente de novo.'}}},
-  {status:502,body:{}},
-  {status:403,body:{detail:{code:'admin_only'}}},
-  {status:409,body:{detail:{code:'kit_nao_criado',message:'O kit não foi criado. Falta: dg019.cd. Confira no catálogo.'}}},
-  {body:{codigo:'dg019.cd',pecas_criadas:[],avisos:[],prazo_min:15}},
- ];
- const ctx=await copyPage({routes:{'/api/produtos-copiar':async()=>{const r=replies.shift();return typeof r==='function'?r():r;}}});
- const {dom,document:d}=ctx,dialog=ctx.openCopy();
- await ctx.pickProduct(dialog,'dg019','dg019.ra');await ctx.pickTag(dialog,'.us');
- const go=ctx.go(dialog),cancel=dialog.querySelector('[data-copy-cancel]'),fields=dialog.querySelector('[data-copy-fields]');
- go.click();go.click();await tick(4);
- assert.equal(ctx.copies().length,1,'dois cliques = um envio');
- assert.deepEqual([go.disabled,cancel.disabled,fields.disabled,go.textContent],[true,true,true,'Criar cópia'],'tudo desligado enquanto envia');
- cancel.click();assert.ok(d.getElementById('p2-copy-dialog'),'Cancelar desligado');
- const esc=new dom.window.Event('cancel',{cancelable:true});dialog.dispatchEvent(esc);assert.equal(esc.defaultPrevented,true,'o ESC não fecha');
- gate.resolve();await tick(8);
- assert.equal(ctx.error(dialog),'Não deu para confirmar. Tente de novo: a cópia não é feita duas vezes.');
- assert.deepEqual([go.disabled,cancel.disabled,fields.disabled],[false,false,false]);
- assert.ok(d.getElementById('p2-copy-dialog'),'a janela continua aberta');
- const key=ctx.copies()[0].headers['Idempotency-Key'];
- go.click();await tick(8);
- assert.equal(ctx.copies()[1].headers['Idempotency-Key'],key,'repetir = a mesma chave');
- assert.equal(ctx.error(dialog),'A cópia ainda está sendo feita. Tente de novo.');
- go.click();await tick(8);
- assert.equal(ctx.copies()[2].headers['Idempotency-Key'],key);
- assert.equal(ctx.error(dialog),'Não deu para confirmar. Tente de novo: a cópia não é feita duas vezes.','5xx também é "sem confirmar"');
- // Outra tag: outra chave.
- await ctx.pickTag(dialog,'.cd');assert.equal(ctx.error(dialog),'','escolher limpa a mensagem');
- go.click();await tick(8);
- assert.deepEqual(ctx.copies()[3].body,{sku:'dg019.ra',tag:'.cd'});assert.notEqual(ctx.copies()[3].headers['Idempotency-Key'],key,'mudou a tag: chave nova');
- assert.equal(ctx.error(dialog),'Só administrador pode fazer isso.','403 na janela');
- const keyCd=ctx.copies()[3].headers['Idempotency-Key'];
- go.click();await tick(8);
- assert.equal(ctx.copies()[4].headers['Idempotency-Key'],keyCd,'depois de uma recusa, a mesma chave');
- assert.equal(ctx.error(dialog),'O kit não foi criado. Falta: dg019.cd. Confira no catálogo.','a mensagem do servidor');
- assert.ok(d.getElementById('p2-copy-dialog'));assert.equal(go.disabled,false);
- go.click();await tick(8);
- assert.equal(ctx.copies()[5].headers['Idempotency-Key'],keyCd,'depois do "kit não foi criado", a mesma chave: a cópia continua de onde parou');
- assert.equal(d.getElementById('p2-copy-dialog'),null);assert.equal(d.getElementById('notice').textContent,'Cópia criada: dg019.cd. Aparece aqui em até 15 minutos.');
-});
-
-test('M-231: the window closed by force while sending — the answer goes to the strip',async()=>{
- const gate=deferred();
- const ctx=await copyPage({routes:{'/api/produtos-copiar':async()=>{await gate.promise;return new Error('rede');}}});
- const {dom,document:d}=ctx,dialog=ctx.openCopy();
- await ctx.pickProduct(dialog,'dg019','dg019.ra');await ctx.pickTag(dialog,'.us');
- ctx.go(dialog).click();await tick(4);
- dialog.dispatchEvent(new dom.window.Event('close'));assert.equal(d.getElementById('p2-copy-dialog'),null);
- gate.resolve();await tick(8);
- assert.equal(d.getElementById('notice').textContent,'Não deu para confirmar. Tente de novo: a cópia não é feita duas vezes.');
- assert.ok(d.getElementById('notice').classList.contains('error'));
-});
-
-test('M-231: the copy window and the Incluir item use only colors the ERP already had; .stock-low stays',()=>{
- const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8'),plain=css.replace(/\/\*[\s\S]*?\*\//g,'');
- const start=plain.indexOf('.catalog-bar .catalog-bar-item{'),end=plain.indexOf('.p2-copy-avisos .p2-tag-warning:first-child{');
- assert.ok(start>0&&end>start);
- const block=plain.slice(start,plain.indexOf('}',end)+1);
- for(const color of block.match(/rgb\([^)]*\)|#[0-9a-fA-F]{3,6}\b/g))assert.ok(plain.split(color).length-1>block.split(color).length-1,`cor nova: ${color}`);
- assert.match(plain,/\.stock-low\{color:#b5541c;font-weight:600\}/,'a classe .stock-low fica guardada');
- assert.match(block,/\.p2-copy-kit th\{[^}]*text-transform:none/,'cabeçalho da composição sem maiúsculas');
- assert.match(block,/\.p2-copy-field input\[readonly\]\{background:#f6f7f9/,'código só leitura com fundo cinza');
-});
 
 // M-231 (02/12/2026): o aviso "Abaixo do mínimo" saiu da lista (a.ativo tem 5 com mínimo 9: antes tinha).
 test('M-231: product list without the low-stock hint, and deleted products stay out',async()=>{
@@ -11393,9 +11069,7 @@ test('consulta: the strip says Bling owns, a change is not sent and the page say
   assert.match(env.textContent,/^CONSULTA · O Bling manda em estoque, pedidos e cadastro até a troca/);
   assert.equal(d.getElementById('foot-title').textContent,'Consulta');
   d.querySelector('nav [data-page=products]').click();
-  d.querySelector('[name=product_sku]').value='new.sku';
-  d.querySelector('[name=name]').value='New product';
-  d.querySelector('#product-form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));
+  dom.window.eval("command('product.create',{sku:'new.sku',name:'New product'})");
   await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));
   assert.equal(requests.length,0);
   assert.match(d.getElementById('notice').textContent,/^Modo consulta: o Bling manda/);
@@ -11591,9 +11265,7 @@ test('outside consulta a change is sent as before',async()=>{
   const {dom,document:d,requests}=await setup({consulta:{active:false,read_posts:[]}});
   assert.ok(!d.getElementById('environment').classList.contains('consulta'));
   d.querySelector('nav [data-page=products]').click();
-  d.querySelector('[name=product_sku]').value='new.sku';
-  d.querySelector('[name=name]').value='New product';
-  d.querySelector('#product-form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));
+  dom.window.eval("command('product.create',{sku:'new.sku',name:'New product'})");
   await new Promise(r=>setImmediate(r));
   assert.equal(requests[0].kind,'product.create');
 });
@@ -11852,8 +11524,6 @@ test('03/12: with the bridge cut the tag change and the copy ask the ERP routes;
  assert.doesNotMatch(dialog.textContent,/1 hora/);
  assert.deepEqual(calls.filter(x=>x.path.startsWith('/api/produtos')).map(x=>x.path),[],'nenhuma rota do DaVinci');
  dialog.querySelector('[data-tag-close]').click();await done;
- assert.equal(dom.window.eval('p2CopyPrazo(0)'),'agora');
- assert.equal(dom.window.eval('p2CopyPrazo(15)'),'em até 15 minutos');
  assert.equal(dom.window.eval('p2DicaBling()'),'Obrigatório.');
  assert.equal(dom.window.eval('transferDone()'),'Transferência lançada.');
 });
@@ -11921,6 +11591,218 @@ async function m363Page({products=m363Rows(),routes={},tags=m363Tags,...options}
  c.aviso=()=>d.getElementById('notice').textContent;
  return c;
 }
+
+// M-742 (10/12/2026): Incluir ▾ → "Novo produto" (o Copiar produto, M-231, saiu). As rotas do DaVinci (M-741)
+// respondidas aqui: as listas de Cadastros do cadastro em branco, a prévia do código (as peças do Composto e o
+// Custo somado; "Já existe…" e "Sem o armazém no fim…") e o envio único.
+const novoOpcoes={cores:[{id:'cor1',nome:'Preto'},{id:'cor2',nome:'Vermelho'}],condicoes:[{id:'cd1',nome:'Novo'},{id:'cd2',nome:'Salvado'}],centros:[
+ {id:'ce1',nome:'Celular',pede_categoria_venda:true,pede_duimp:true,categorias:['Acessórios','Celular','Celular Kit'],categorias_venda:[{id:'v1',nome:'varejo'},{id:'v2',nome:'avulso'}]},
+ {id:'ce2',nome:'Insumos',pede_categoria_venda:false,pede_duimp:false,categorias:['Insumos'],categorias_venda:[]},
+ {id:'ce3',nome:'Mala',pede_categoria_venda:true,pede_duimp:true,categorias:['Mala Kit','Mala'],categorias_venda:[{id:'v3',nome:'varejo'}]}]};
+const novoPrevia=body=>{
+ const sku=body.sku,recusa=(status,message)=>({status,body:{detail:{code:'x',message}}});
+ if(sku==='dg117')return recusa(409,'Já existe o dg117.');
+ if(sku.endsWith('.ci'))return recusa(422,`Sem o armazém no fim: escreva ${sku.slice(0,-3)}.`);
+ const kit=sku.includes('+')||/\.\d+\.\d+/.test(sku);
+ return {body:{sku,kind:kit?'kit':'simple',pecas:kit?[{sku:'b200.12',nome:'Mala P',quantidade:1,custo:'50'},{sku:'b200.24',nome:'Mala G',quantidade:1,custo:'70'}]:[],custo:kit?'120':null,volta:false}};
+};
+const novoKits=Array.from({length:8},(_,i)=>({nome:`Kit ${i+1}`,sku:`dg200+a00${i+1}`}));
+const NOVO_OS_11='Falta preencher: Descrição, Cor, Formato, Código (SKU), Centro de custo, Categoria, Categoria de venda, Condição, Custo, NCM, DUIMP padrão.';
+const NOVO_SEM_RESPOSTA='Não deu para confirmar. Tente de novo: nada é criado duas vezes.';
+async function novoPage({routes={},...options}={}){
+ const ctx=await m363Page({...options,routes:{'/api/produtos-incluir/opcoes':{body:novoOpcoes},'/api/produtos-incluir/previa':novoPrevia,...routes}});
+ const {dom,document:d}=ctx;
+ dom.window.__erp('P2_NOVO_ESPERA=0');
+ ctx.abrir=async()=>{d.querySelector('[data-bar-menu=incluir]').click();d.querySelector('[data-novo-open]').click();await tick(8);return d.getElementById('p2-novo-dialog');};
+ ctx.poe=async(dialog,nome,valor)=>{const el=dialog.querySelector(`[name=${nome}]`);el.value=valor;el.dispatchEvent(new dom.window.Event('input',{bubbles:true}));if(nome==='sku'){await new Promise(r=>setTimeout(r,5));await tick(8);}};
+ // O celular dg200 inteiro: os 11 obrigatórios.
+ ctx.celular=async(dialog,troca={})=>{for(const [nome,valor] of Object.entries({sku:'dg200',name:'Celular Uranyx X',cor_id:'cor1',centro_custo_id:'ce1',categoria_venda_id:'v1',condicao_id:'cd1',cost_price:'100,00',ncm:'8517.13.00',duimp_padrao:'produto importado duimp 26BR0001398015-8',...troca}))await ctx.poe(dialog,nome,valor);};
+ ctx.falta=dialog=>dialog.querySelector('[data-novo-falta]').textContent;
+ ctx.salvar=dialog=>dialog.querySelector('[data-novo-save]');
+ ctx.rotulo=(dialog,nome)=>dialog.querySelector(`[data-novo-rotulo=${nome}]`).textContent;
+ ctx.erro=dialog=>{const box=dialog.querySelector('.p2-dialog-error');return box.hidden?'':box.textContent;};
+ ctx.previas=()=>ctx.calls.filter(c=>c.path==='/api/produtos-incluir/previa');
+ ctx.envios=()=>ctx.calls.filter(c=>c.path==='/api/produtos-incluir');
+ return ctx;
+}
+
+test('M-742: Incluir has one item, Novo produto — the blank window with the 11 in Falta sends nothing, Cancelar creates nothing; only administrators; the hidden form is gone',async()=>{
+ const ctx=await novoPage(),{document:d,calls}=ctx,posts=()=>calls.filter(c=>c.method==='POST').length,before=posts();
+ const button=d.querySelector('#catalog-search [data-bar-menu=incluir]');
+ assert.equal(button.textContent.trim(),'Incluir');assert.equal(button.disabled,false);assert.equal(button.querySelectorAll('svg').length,2,'o "+" na frente e a setinha');
+ assert.equal(button.closest('.catalog-bar-filter').previousElementSibling.querySelector('[data-bar-menu]').dataset.barMenu,'config','logo depois de Configuração');
+ button.click();
+ const box=d.querySelector('[data-bar-menu-box=incluir]');
+ assert.equal(box.querySelector('.catalog-bar-menu-title').textContent,'Incluir produto');
+ assert.deepEqual([...box.querySelectorAll('button')].map(b=>b.textContent),['Novo produto']);
+ assert.equal(box.querySelector('.catalog-bar-note').textContent,'Pede os campos obrigatórios. Os kits do celular são criados sozinhos.');
+ assert.doesNotMatch(d.body.textContent,/Copiar produto/);
+ assert.equal(posts(),before,'abrir o menu não grava nada');
+ d.querySelector('[data-novo-open]').click();await tick(8);
+ assert.equal(d.querySelector('[data-bar-menu-box]'),null,'o menu fecha');
+ const dialog=d.getElementById('p2-novo-dialog');
+ assert.equal(dialog.querySelector('h2').textContent,'Novo produto');assert.ok(dialog.dataset.idemScope,'a janela tem a sua chave');
+ assert.equal(ctx.called('/api/produtos-incluir/opcoes').length,1,'só as listas de Cadastros');
+ assert.deepEqual(calls.filter(c=>c.path.startsWith('/api/produto-regras')||c.method==='POST').slice(before),[],'nada de regras nem envio ao abrir');
+ assert.deepEqual([...dialog.querySelectorAll('.p2-novo-grupo:not([hidden]) h3')].map(h=>h.textContent),['DESCRIÇÃO','VENDA','FISCAL','DIMENSÕES E EAN','ENVIO']);
+ assert.deepEqual(['name','cor_id','sku','centro_custo_id','category','categoria_venda_id','condicao_id','cost_price','ncm','duimp_padrao'].map(n=>(dialog.querySelector(`[data-novo-rotulo=${n}]`)).textContent),
+  ['Descrição *','Cor *','Código (SKU) *','Centro de custo *','Categoria *','Categoria de venda *','Condição *','Custo (R$) *','NCM *','DUIMP padrão *']);
+ const sku=dialog.querySelector('[name=sku]');
+ assert.equal(sku.placeholder,'ex.: dg200');assert.equal(sku.value,'');assert.equal(dialog.querySelector('[data-novo-formato]').value,'—');
+ // Situação, Compras e Vendas travados: nasce Ativo, Compras Não, Vendas Sim.
+ assert.deepEqual([...dialog.querySelectorAll('[data-novo-grupo=descricao] label:not([data-novo-campo]) input')].map(i=>[i.parentElement.firstChild.textContent,i.value,i.disabled]),[['Situação','Ativo',true],['Compras','Não',true],['Vendas','Sim',true]]);
+ // A Categoria e a Categoria de venda travam sem o centro.
+ assert.deepEqual(['cor_id','centro_custo_id','category','categoria_venda_id','condicao_id'].map(n=>dialog.querySelector(`[name=${n}]`).disabled),[false,false,true,true,false]);
+ assert.deepEqual([...dialog.querySelector('[name=cor_id]').options].map(o=>o.textContent),['Escolha','Preto','Vermelho']);
+ // A aba Envio do novo: 0 em todos os armazéns e no Total.
+ assert.deepEqual([...dialog.querySelectorAll('[data-novo-envio] th')].map(t=>t.textContent),['.cd','.ci','.dv','.pi','.ra','.sp','Total']);
+ assert.deepEqual([...dialog.querySelectorAll('[data-novo-envio] td')].map(t=>t.textContent),['0','0','0','0','0','0','0']);
+ assert.equal(ctx.falta(dialog),NOVO_OS_11);
+ assert.deepEqual([...dialog.querySelectorAll('.form-footer button')].map(b=>[b.textContent,b.disabled]),[['Cancelar',false],['Salvar',true]]);
+ ctx.salvar(dialog).click();await tick(6);
+ assert.equal(ctx.envios().length,0,'faltando, o Salvar não envia');
+ dialog.querySelector('[data-novo-cancel]').click();
+ assert.equal(d.getElementById('p2-novo-dialog'),null);assert.equal(posts(),before,'Cancelar não cria nada');
+ assert.equal(d.getElementById('product-form'),null,'o formulário escondido de antes saiu');
+ // Só administrador: quem a tela sabe que não é vê o botão desligado; sem saber, o servidor recusa na janela.
+ const pessoa={actor:'vendas@exemplo.test',profile:'Seguir',areas:['cadastros','vendas','estoque','financeiro'],admin:false};
+ const outro=await novoPage({me:pessoa}),off=outro.document.querySelector('[data-bar-menu=incluir]');
+ assert.equal(off.disabled,true);assert.equal(off.title,'Só administrador');off.click();assert.equal(outro.document.querySelector('[data-bar-menu-box=incluir]'),null);
+ const sem=await novoPage({routes:{'/api/produtos-incluir/opcoes':{status:403,body:{detail:{code:'admin_only'}}}}}),janela=await sem.abrir();
+ assert.equal(sem.erro(janela),'Só administrador pode fazer isso.');assert.equal(sem.salvar(janela).disabled,true);
+});
+
+test('M-742: dg200 — the code in lowercase is Simples, the centre brings its categories with one marked, Falta follows the fields, one send with the window key, the strip says Kits 1 a 8 and the cadastro opens',async()=>{
+ const rows=m363Rows();
+ const ctx=await novoPage({products:rows,routes:{'/api/produtos-incluir':()=>{rows.push(m363P('dg200',0));return {body:{sku_abrir:'dg200',kits:novoKits}};}}}),{dom,document:d}=ctx;
+ const dialog=await ctx.abrir();
+ await ctx.poe(dialog,'sku',' DG 200');
+ assert.equal(dialog.querySelector('[name=sku]').value,'dg200','minúsculas e sem espaço');
+ assert.equal(dialog.querySelector('[data-novo-formato]').value,'Simples');
+ assert.deepEqual(ctx.previas().map(c=>c.body),[{sku:'dg200'}],'a prévia só leva o código');
+ await ctx.poe(dialog,'centro_custo_id','ce1');
+ const categoria=dialog.querySelector('[name=category]');
+ assert.equal(categoria.disabled,false);assert.deepEqual([...categoria.options].map(o=>o.textContent),['Escolha','Acessórios','Celular','Celular Kit'],'só as do centro');
+ assert.equal(categoria.value,'Celular','uma já marcada: a do nome do centro');
+ assert.deepEqual([...dialog.querySelector('[name=categoria_venda_id]').options].map(o=>o.textContent),['Escolha','varejo','avulso']);
+ assert.equal(ctx.falta(dialog),'Falta preencher: Descrição, Cor, Categoria de venda, Condição, Custo, NCM, DUIMP padrão.');
+ await ctx.celular(dialog,{cost_price:'0',ncm:'8517'});
+ assert.equal(ctx.falta(dialog),'Falta preencher: Custo, NCM.','Custo 0 e NCM sem 8 números contam');assert.equal(ctx.salvar(dialog).disabled,true);
+ await ctx.poe(dialog,'cost_price','100,00');await ctx.poe(dialog,'ncm','8517.13.00');
+ assert.equal(ctx.falta(dialog),'');assert.equal(ctx.salvar(dialog).disabled,false);
+ assert.equal(ctx.envios().length,0,'até o Salvar nada é enviado');
+ ctx.salvar(dialog).click();ctx.salvar(dialog).click();await tick(12);
+ const [envio,...mais]=ctx.envios();
+ assert.deepEqual(mais,[],'dois cliques, um envio');
+ assert.deepEqual(envio.body,{sku:'dg200',kind:'simple',name:'Celular Uranyx X',category:'Celular',cor_id:'cor1',centro_custo_id:'ce1',condicao_id:'cd1',categoria_venda_id:'v1',cost_price:'100',ncm:'85171300',duimp_padrao:'produto importado duimp 26BR0001398015-8'});
+ assert.match(envio.headers['Idempotency-Key'],/^[0-9a-f-]{36}$/);assert.equal(envio.headers['X-ERP-Local'],undefined,'sempre a rota do DaVinci');
+ assert.equal(d.getElementById('p2-novo-dialog'),null,'deu certo: a janela fecha');
+ const notice=d.getElementById('notice');
+ assert.equal(notice.textContent,'dg200 criado, com os Kits 1 a 8.');assert.ok(!notice.classList.contains('error'));
+ assert.equal(dom.window.__erp('editingProduct'),'dg200','abre o cadastro do produto novo');
+ // Sem kit: só "… criado."; a lista ainda sem ele: pede para atualizar.
+ assert.equal(dom.window.eval("p2NovoFeito({sku_abrir:'b200.24',kits:[]})"),'b200.24 criado.');
+ assert.equal(dom.window.eval("p2NovoFeito({sku_abrir:'dg9',kits:[{nome:'Kit 1',sku:'x'}]})"),'dg9 criado, com o Kit 1.');
+ const fora=await novoPage({routes:{'/api/produtos-incluir':{body:{sku_abrir:'a200',kits:[]}}}}),janela=await fora.abrir();
+ await fora.celular(janela,{sku:'a200'});fora.salvar(janela).click();await tick(12);
+ assert.equal(fora.document.getElementById('notice').textContent,'a200 criado. Atualize para abrir o a200.');
+});
+
+test('M-742: the code decides the Formato — Composto shows the pieces and the summed cost without NCM and DUIMP; Insumos asks no Categoria de venda nor DUIMP; a refused code stays in red and keeps Salvar off',async()=>{
+ const ctx=await novoPage(),dialog=await ctx.abrir();
+ await ctx.poe(dialog,'sku','b200.12.24');
+ assert.equal(dialog.querySelector('[data-novo-formato]').value,'Composto','tamanhos em sequência');
+ assert.deepEqual([...dialog.querySelectorAll('[data-novo-peca]')].map(r=>[...r.cells].map(c=>c.textContent)),[['b200.12','Mala P','1','50,00'],['b200.24','Mala G','1','70,00']]);
+ const custo=dialog.querySelector('[name=cost_price]');
+ assert.deepEqual([custo.disabled,custo.value,custo.title],[true,'120,00','Soma das peças.']);
+ assert.deepEqual(['ncm','duimp_padrao'].map(n=>[ctx.rotulo(dialog,n),dialog.querySelector(`[name=${n}]`).disabled]),[['NCM',true],['DUIMP padrão',true]]);
+ assert.equal(dialog.querySelector('[data-novo-grupo=dimensoes]').hidden,true);assert.equal(dialog.querySelector('[data-novo-grupo=estrutura]').hidden,false);
+ assert.deepEqual([...dialog.querySelectorAll('[data-novo-envio] td')].map(t=>t.textContent),['—','—','—','—','—','—','—'],'o Composto não tem estoque próprio');
+ assert.equal(ctx.falta(dialog),'Falta preencher: Descrição, Cor, Centro de custo, Categoria, Categoria de venda, Condição.');
+ await ctx.poe(dialog,'sku','dg200+a001');assert.equal(dialog.querySelector('[data-novo-formato]').value,'Composto','com +');
+ // Insumos: sem Categoria de venda e sem DUIMP padrão.
+ await ctx.poe(dialog,'sku','i200');await ctx.poe(dialog,'centro_custo_id','ce2');
+ assert.equal(dialog.querySelector('[name=category]').value,'Insumos');
+ assert.deepEqual([ctx.rotulo(dialog,'categoria_venda_id'),dialog.querySelector('[name=categoria_venda_id]').disabled,ctx.rotulo(dialog,'duimp_padrao'),dialog.querySelector('[name=duimp_padrao]').disabled,ctx.rotulo(dialog,'ncm')],['Categoria de venda',true,'DUIMP padrão',true,'NCM *']);
+ assert.equal(ctx.falta(dialog),'Falta preencher: Descrição, Cor, Condição, Custo, NCM.');
+ // Recusa da prévia: em vermelho junto do código, e o Salvar não liga nem com tudo preenchido.
+ await ctx.celular(dialog,{sku:'dg117'});
+ const erro=dialog.querySelector('[data-novo-sku-erro]');
+ assert.deepEqual([erro.hidden,erro.textContent],[false,'Já existe o dg117.']);assert.equal(ctx.falta(dialog),'');assert.equal(ctx.salvar(dialog).disabled,true);
+ await ctx.poe(dialog,'sku','dg200.ci');assert.equal(erro.textContent,'Sem o armazém no fim: escreva dg200.');
+ await ctx.poe(dialog,'sku','dg200');assert.equal(erro.hidden,true);assert.equal(ctx.salvar(dialog).disabled,false);
+ assert.equal(ctx.envios().length,0);
+});
+
+test('M-742: a refusal stays in the window with the fields free (another send, another key); with no answer the fields lock and Salvar repeats the same send with the same key',async()=>{
+ const respostas=[{status:422,body:{detail:{code:'falta',message:'Falta preencher: Cor.'}}},new Error('rede'),{status:503,body:{detail:{code:'sem_resposta',message:NOVO_SEM_RESPOSTA}}},{body:{sku_abrir:'dg200',kits:[]}}];
+ const ctx=await novoPage({routes:{'/api/produtos-incluir':()=>respostas.shift()}}),{document:d}=ctx,dialog=await ctx.abrir();
+ await ctx.celular(dialog);
+ ctx.salvar(dialog).click();await tick(12);
+ assert.equal(ctx.erro(dialog),'Falta preencher: Cor.');
+ assert.equal(dialog.querySelector('[data-novo-fields]').disabled,false,'recusa: os campos continuam livres');
+ await ctx.poe(dialog,'cor_id','cor2');
+ ctx.salvar(dialog).click();await tick(12);
+ assert.equal(ctx.erro(dialog),NOVO_SEM_RESPOSTA);
+ assert.equal(dialog.querySelector('[data-novo-fields]').disabled,true,'sem resposta: os campos travam');
+ assert.deepEqual([ctx.salvar(dialog).disabled,dialog.querySelector('[data-novo-cancel]').disabled],[false,false]);
+ ctx.salvar(dialog).click();await tick(12);
+ assert.equal(ctx.erro(dialog),NOVO_SEM_RESPOSTA,'o 503 do servidor é a mesma falta de resposta');
+ ctx.salvar(dialog).click();await tick(12);
+ const envios=ctx.envios(),chaves=envios.map(e=>e.headers['Idempotency-Key']);
+ assert.equal(envios.length,4);
+ assert.notEqual(chaves[0],chaves[1],'mudou um campo: outro envio, outra chave');
+ assert.deepEqual([chaves[2],chaves[3]],[chaves[1],chaves[1]],'repetir o mesmo envio leva a mesma chave');
+ assert.deepEqual([envios[2].body,envios[3].body],[envios[1].body,envios[1].body]);assert.equal(envios[1].body.cor_id,'cor2');
+ assert.equal(d.getElementById('p2-novo-dialog'),null);assert.equal(d.getElementById('notice').textContent,'dg200 criado. Atualize para abrir o dg200.','a lista relida ainda sem ele');
+});
+
+// M-742 item 4 e 5: o armazém se abre na 1ª Entrada (o 0 da lista e da aba Envio) ou no Transferir.
+const novoSemPonte=()=>semPonte(['/api/erp-local/estoque/entradas','/api/erp-local/estoque/transferencias','/api/erp-local/estoque/transferencias/conferir']);
+test('M-742: the 0 of an armazém the Simples has not opened is the button of the Entrada there (balance 0, the list re-read); the mala, the inactive, the kit and the Estoque on the Bling bridge get no click',async()=>{
+ const inativo={details:{version:1,status:'inactive'}};
+ const rows=[...m363Rows(),m363P('dg200',0),m363P('dg077.sp',0,inativo)];
+ const ctx=await m363Page({products:rows,consulta:novoSemPonte(),routes:{'/api/erp-local/estoque/entradas':()=>({body:{estado:'ok',numero:'E9',abertos:['dg200.ci']}})}}),{dom,document:d}=ctx;
+ const abre=sku=>[...ctx.linha(sku).querySelectorAll('[data-stock-abrir]')].map(b=>b.dataset.stockAbrir);
+ assert.deepEqual(abre('dg200'),['dg200.cd','dg200.ci','dg200.dv','dg200.pi','dg200.ra','dg200.sp'],'sem armazém nenhum: todos');
+ assert.deepEqual(abre('dg054.sp'),['dg054.cd','dg054.dv','dg054.pi','dg054.ra'],'só os que o número não abriu');
+ assert.deepEqual(ctx.saldos('dg200'),['0','0','0','0','0','0','0']);
+ for(const sku of ['b025.12','dg077.sp','dg054.sp+a003.sp+a004.sp','z2827.us'])assert.deepEqual(abre(sku),[],`${sku}: sem clique`);
+ const estados=()=>ctx.called('/api/erp-local/state').length,antes=estados();
+ d.querySelector('[data-stock-abrir="dg200.ci"]').click();await tick(8);
+ const form=d.getElementById('p2-include-form');
+ assert.equal(form.dataset.sku,'dg200.ci');assert.equal(form.querySelector('.p2-dialog-info').textContent,'dg200.ci · saldo atual 0');
+ assert.equal(ctx.calls.filter(c=>c.path.endsWith('/estoque/disponivel')).length,0,'o código ainda não existe: nada a perguntar');
+ field(form,'quantidade').value='5';ctx.submit(form);await tick(16);
+ const [entrada]=ctx.called('/api/erp-local/estoque/entradas');
+ assert.deepEqual([entrada.body.sku,entrada.body.quantidade],['dg200.ci',5]);
+ assert.equal(d.getElementById('notice').textContent,'Entrada lançada.');assert.ok(estados()>antes,'a lista é relida inteira');
+ // A aba Envio do cadastro: o mesmo botão no Estoque do armazém não aberto.
+ dom.window.__erp("productEditOpen('dg054.sp')");await tick(8);
+ assert.deepEqual([...d.querySelectorAll('.p2-envio [data-stock-abrir]')].map(x=>[x.dataset.stockAbrir,x.closest('td').dataset.envioSaldo,x.textContent]),[['dg054.cd','estoque','0'],['dg054.dv','estoque','0'],['dg054.pi','estoque','0'],['dg054.ra','estoque','0']]);
+ // Com a ponte do Bling ligada nada abre sozinho: o 0 continua sem clique.
+ const ponte=await m363Page({products:[...m363Rows(),m363P('dg200',0)]});
+ assert.equal(ponte.document.querySelector('[data-stock-abrir]'),null);assert.deepEqual(ponte.saldos('dg200'),['0','0','0','0','0','0','0']);
+});
+
+test('M-742: Transferir — the armazém the number has not opened is a destination that opens on the transfer; the mala outside its .cd cannot receive; nothing says to copy the product',async()=>{
+ const ctx=await m363Page({consulta:novoSemPonte(),routes:{
+  '/api/erp-local/estoque/transferencias/conferir':()=>({body:{linhas:[{erros:[]}]}}),
+  '/api/erp-local/estoque/transferencias':()=>({body:{estado:'ok',numero:7,observacao:'sp --> pi',linhas:[{origem:'dg054.sp',destino:'dg054.pi',saida_status:'ok',entrada_status:'ok'}],abertos:['dg054.pi']}}),
+ }}),{dom,document:d}=ctx;
+ const opcoes=sku=>{dom.window.__erp(`openTransferDialog(state.products.find(p=>p.sku==='${sku}'))`);return [...d.querySelectorAll('#p2-transfer-form [name=tag_destino] option')].slice(1).map(o=>[o.textContent,o.disabled]);};
+ assert.deepEqual(opcoes('dg054.sp'),[['.cd (dg054.cd · saldo 0 · abre ao transferir)',false],['.ci (dg054.ci · saldo 118)',false],['.dv (dg054.dv · saldo 0 · abre ao transferir)',false],['.pi (dg054.pi · saldo 0 · abre ao transferir)',false],['.ra (dg054.ra · saldo 0 · abre ao transferir)',false]]);
+ const form=d.getElementById('p2-transfer-form'),estados=()=>ctx.called('/api/erp-local/state').length,antes=estados();
+ ctx.change(field(form,'tag_destino'),'.pi');field(form,'quantidade').value='2';field(form,'quantidade').dispatchEvent(new dom.window.Event('input',{bubbles:true}));
+ assert.match(form.querySelector('[data-transfer-preview]').textContent,/dg054\.pi: entrada de 2.*0 → 2/,'o destino que abre começa em 0');
+ ctx.submit(form);await tick(20);
+ const [envio]=ctx.called('/api/erp-local/estoque/transferencias');
+ assert.deepEqual(envio.body.linhas,[{origem:'dg054.sp',destino:'dg054.pi',quantidade:2,tag_destino:'.pi'}]);
+ assert.equal(d.getElementById('notice').textContent,'Transferência lançada.');assert.ok(estados()>antes,'a lista é relida inteira');
+ // A mala fica no .cd: os outros armazéns não podem receber.
+ assert.deepEqual(opcoes('b025.12').map(([texto,off])=>[texto.replace(/^(\.\w+) \(.*? /,'$1 '),off]),[['.ci não pode receber)',true],['.dv não pode receber)',true],['.pi não pode receber)',true],['.ra não pode receber)',true],['.sp não pode receber)',true]]);
+ assert.doesNotMatch(d.body.textContent,/copie o produto/);
+});
 
 test('M-363: one row per number — the tags side by side (A–Z) and the Total, the two floors of the header, the widths, the numbers of the request and the code without the tag',async()=>{
  const c=await m363Page(),d=c.document;

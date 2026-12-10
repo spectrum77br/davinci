@@ -306,7 +306,8 @@ function products() {
   if(productsView==='movimentacao'&&typeof movimentacaoPage==='function')return productViewTabs()+movimentacaoPage();
   // 07/12/2026 (M-634): a aba Conferência (product-conferencia.js), também só com a rota do DaVinci.
   if(productsView==='conferencia'&&typeof conferenciaPage==='function')return productViewTabs()+conferenciaPage();
-  return productViewTabs()+ownProductsPage()+panel('Novo produto','Os cadastros e alterações pertencem ao nosso banco; nenhuma gravação é enviada ao Bling.',`<form id="product-form"><div class="forms"><label>SKU<input name="product_sku" required maxlength="100" placeholder="ex.: teste.aparelho"></label><label>Descrição<input name="name" required maxlength="120" placeholder="Descrição do produto"></label><label>Unidade<input name="unit" maxlength="6" placeholder="UN"></label><label>GTIN / EAN<input name="gtin" maxlength="40"></label><label>GTIN tributário<input name="gtin_tax" maxlength="40"></label><label>Tipo<select name="kind" id="product-kind"><option value="simple">Produto físico</option><option value="service">Serviço · sem estoque</option><option value="kit">Kit virtual</option></select></label><label>Custo inicial (R$)<input name="cost_price" type="number" min="0" step="0.0001" value="0"></label></div><div id="components-block" hidden>${itemsForm(true)}</div><div class="form-footer"><span>O saldo inicial é lançado em Estoque.</span><button>Cadastrar localmente</button></div></form>`)+productDetailsForm();
+  // M-742 (10/12/2026): o formulário escondido "Novo produto" saiu: o produto novo entra pelo Incluir › Novo produto.
+  return productViewTabs()+ownProductsPage()+productDetailsForm();
 }
 
 function stock() {
@@ -493,7 +494,6 @@ document.addEventListener('change',event=>{
   if(event.target.id==='event-store')document.querySelector('#channel-event-form [name=channel]').value=event.target.selectedOptions[0].dataset.channel;
   if(event.target.matches('select[name=sku]')){const row=event.target.closest('.item-line');const price=row?.querySelector('input[name=unit_price]');const product=state.products.find(p=>p.sku===event.target.value);if(price)price.value=(row.dataset.priceKind==='cost'?product?.cost_price:'')??(product?.origin?'':'10.00');}
   if(event.target.matches('select[name=sku]')){updateSaleTotal();updateProposalTotal();}
-  if(event.target.id==='product-kind')document.getElementById('components-block').hidden=event.target.value!=='kit';
   if(event.target.id==='stock-type')document.getElementById('destination-block').hidden=event.target.value!=='T';
 });
 document.addEventListener('submit',event=>{
@@ -505,9 +505,7 @@ document.addEventListener('submit',event=>{
     const eventPayload=Object.fromEntries(['channel','store','event_id','external_id','event_type','depot'].map(k=>[k,payload[k]]));
     flowAction('events',{...eventPayload,order_created_at:new Date(payload.order_created_at).toISOString(),occurred_at:new Date(payload.occurred_at).toISOString(),items:payload.event_type==='order.confirmed'?formItems(form):[]});return;
   }
-  if(form.getAttribute('id')==='product-form'){
-    command('product.create',{sku:payload.product_sku,name:payload.name,kind:payload.kind,cost_price:payload.cost_price,unit:payload.unit,gtin:payload.gtin,gtin_tax:payload.gtin_tax,components:payload.kind==='kit'?formItems(form).map(({sku,quantity})=>({sku,quantity})):[]});
-  }else if(form.getAttribute('id')==='stock-form'){for(const k of ['unit_cost','purchase_price'])if(payload.type==='T'||payload[k]==='')delete payload[k];command(payload.type==='T'?'stock.transfer':'stock.post',payload);}
+  if(form.getAttribute('id')==='stock-form'){for(const k of ['unit_cost','purchase_price'])if(payload.type==='T'||payload[k]==='')delete payload[k];command(payload.type==='T'?'stock.transfer':'stock.post',payload);}
   else if(form.getAttribute('id')==='depot-form')command('depot.create',payload);
   else if(form.getAttribute('id')==='order-form')submitSaleForm(form);
   else if(form.getAttribute('id')==='purchase-form')submitPurchaseForm(form);

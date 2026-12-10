@@ -108,7 +108,7 @@ function applyBlingLayout(){
     document.querySelector('header h1').insertAdjacentHTML('beforeend',`<select id="fiscal-store" aria-label="Conta das notas"><option value="">Todas as contas</option>${stores.map(([id,d])=>`<option value="${esc(id)}" ${id===invoiceFilters.store?'selected':''}>${esc(d.channel)} · ${esc(d.store)}</option>`).join('')}</select>`);
   }else if(page==='products')document.querySelector('header h1').insertAdjacentHTML('beforeend','<span id="header-context">Todas as contas</span>');
   document.querySelectorAll('.sidebar nav [data-page]').forEach(b=>{if(!b.querySelector('svg'))b.insertAdjacentHTML('afterbegin',icon(pageIcons[b.dataset.page]));});
-  for(const id of ['cash-open-form','proposal-form','return-open-form','depot-settings-form','seller-form','price-list-form','category-form','production-form','payment-method-form','contact-form','product-form','stock-form','depot-form','order-form','purchase-form','receipt-form','entry-form','payment-form','schedule-form','bank-form','reconcile-form','finance-category-form','finance-import-form','xml-form','channel-event-form']){
+  for(const id of ['cash-open-form','proposal-form','return-open-form','depot-settings-form','seller-form','price-list-form','category-form','production-form','payment-method-form','contact-form','stock-form','depot-form','order-form','purchase-form','receipt-form','entry-form','payment-form','schedule-form','bank-form','reconcile-form','finance-category-form','finance-import-form','xml-form','channel-event-form']){
     const form=document.getElementById(id);if(!form)continue;
     const section=form.closest('.panel');section.classList.add('creation-panel');section.dataset.formPanel=id;content.append(section);
   }

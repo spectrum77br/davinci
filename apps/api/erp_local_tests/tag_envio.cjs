@@ -19,7 +19,7 @@ const TAGS=['.cd','.ci','.dv','.pi','.ra','.sp'];
 const produto=(sku,saldo,extra={})=>({sku,name:`Produto ${sku}`,kind:'simple',position:1,components:[],price:'1',balances:[{depot:'geral',in_total:true,physical:String(saldo),reserved:'0',available:String(saldo)}],details:{version:1,status:'active'},category:{id:'c1'},...extra});
 
 // `gravadas`: o campo de cada produto no DaVinci. `semCampo`: o DaVinci de antes, sem a chave tag_envio.
-async function setup(produtos,{gravadas={},admin=true,semCampo=false,recusa='',tags=TAGS,copiar=[]}={}){
+async function setup(produtos,{gravadas={},admin=true,semCampo=false,recusa='',tags=TAGS}={}){
  const dom=new JSDOM(html,{url:'http://127.0.0.1:8765/erp#products',runScripts:'outside-only'});doms.add(dom);
  const w=dom.window,d=w.document,calls=[];w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};w.scrollTo=()=>{};
  const state={products:produtos,categories:[{id:'c1',name:'Celular',path:'Celular',status:'active'},{id:'c2',name:'Mala',path:'Mala',status:'active'}],deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],consulta:{active:true,commands:['product.update'],writes:['/api/erp-local/estoque/'],stock_bridge:false}};
@@ -28,7 +28,6 @@ async function setup(produtos,{gravadas={},admin=true,semCampo=false,recusa='',t
   if(u==='/api/erp-local/state')return ok(state);
   if(u==='/api/produto-cadastros/listas')return ok({categorias:['Celular','Mala'],tags_envio:tags,...(semCampo?{}:{tags_produtos:gravadas})});
   if(u==='/api/erp-local/estoque/transferencias/conferir')return ok({linhas:dados.linhas.map(()=>({erros:[]}))});
-  if(u==='/api/erp-local/estoque/copiar/previa')return ok({sku:dados.sku,prazo_min:0,tags:copiar});
   if(u==='/api/erp-local/estoque/transferencias')return ok({numero:1,estado:'ok',observacao:dados.observacao,linhas:dados.linhas.map(l=>({...l,saida_status:'ok',entrada_status:'ok'}))});
   const sku=u.match(/^\/api\/produto-regras\/([^/]+)$/)?.[1];
   if(sku&&sku!=='lista'){
@@ -68,14 +67,14 @@ test('M-463: the Tag de envio menu shows only on a simple code without tag, abov
 test('M-463: choosing a tag saves only tag_envio and reads the tags again; the balance moves to it; unmarking clears it; a refusal keeps what was',async()=>{
  const e=await setup([produto('z0218',5)]),listas=()=>e.calls.filter(([,u])=>u==='/api/produto-cadastros/listas').length;
  await e.abrir('z0218');
- assert.deepEqual([e.caixa().textContent,e.linha('.dv'),e.linha('')],['—','.dv — — —','Total 5 0 5']);
+ assert.deepEqual([e.caixa().textContent,e.linha('.dv'),e.linha('')],['—','.dv 0 0 0','Total 5 0 5']);
  e.caixa().click();await settle();assert.deepEqual(e.opcoes().map(i=>[i.dataset.p2MenuOpcao,i.checked]),TAGS.map(t=>[t,false]));e.caixa().click();await settle();
  const antes=listas();await e.marcar('.dv');
  assert.deepEqual(e.puts(),[['/api/produto-regras/z0218',{tag_envio:'.dv'}]]);
  assert.deepEqual([e.caixa().textContent,e.opcoes().length,e.d.getElementById('notice').textContent,listas()-antes],['.dv',0,'Tag de envio de z0218: .dv.',1]);
  assert.deepEqual([e.linha('.dv'),e.linha('')],['.dv 5 0 5','Total 5 0 5']);
  await e.marcar('.dv');assert.deepEqual(e.puts().at(-1)[1],{tag_envio:null});
- assert.deepEqual([e.caixa().textContent,e.linha('.dv'),e.d.getElementById('notice').textContent],['—','.dv — — —','z0218 ficou sem Tag de envio.']);
+ assert.deepEqual([e.caixa().textContent,e.linha('.dv'),e.d.getElementById('notice').textContent],['—','.dv 0 0 0','z0218 ficou sem Tag de envio.']);
  const r=await setup([produto('z0218',5)],{gravadas:{z0218:'.dv'},recusa:'Escolha uma tag.'});
  await r.abrir('z0218');await r.marcar('.sp');
  assert.deepEqual([r.caixa().textContent,r.d.getElementById('notice').textContent],['.dv','Escolha uma tag.']);
@@ -111,15 +110,6 @@ test('M-463: z0218 with z0218.dv in the list is no longer the .dv lot (it can be
  assert.deepEqual(await ler({},'z0218'),[['z0218.dv','z0218.sp'],[['.dv','z0218.dv'],['.sp','z0218.sp']]]);
  assert.deepEqual(await ler(excluido,'z0218'),[['z0218.sp'],[['.sp','z0218.sp']]]);
  assert.deepEqual(await ler(excluido,'z0218.sp'),[['z0218'],[['.dv','z0218']]]);
-});
-
-test('M-463: Copiar produto does not offer the tag the number already has in the field',async()=>{
- const copiar=sku=>['.cd','.dv','.sp'].map(tag=>({tag,codigo:`z0218${tag}`,situacao:`z0218${tag}`===sku?'tag de hoje':'livre'}));
- for(const [sku,esperado] of [['z0218',['.cd','.dv · tag de hoje','.sp']],['z0218.sp',['.cd','.dv · já existe','.sp · tag de hoje']]]){
-  const e=await setup([produto('z0218',5),produto('z0218.sp',2)],{gravadas:{z0218:'.dv'},copiar:copiar(sku)});
-  e.erp('openCopyDialog()');e.erp(`p2CopyPick(p2Copy,${JSON.stringify(sku)})`);await settle();
-  assert.deepEqual([...e.d.querySelectorAll('[data-copy-tags] label')].map(l=>l.textContent),esperado,sku);
- }
 });
 
 test('M-463: a tag written in capitals in Cadastros (.DV) filters the code without tag as the others',async()=>{

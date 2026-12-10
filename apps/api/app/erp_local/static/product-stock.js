@@ -216,12 +216,20 @@ function transferTargets(origin){
 // que pode receber (o mesmo de transferTargets), o que existe mas não pode (inativo, kit, excluído) ou
 // nenhum. O servidor confere tudo de novo (M-232). Na tag do campo do código sem tag, vale ele (M-463).
 function transferTagOptions(origin){
- const own=transferTag(origin.sku),escrita=skuTag(origin.sku),code=String(origin.sku).trim(),stem=escrita?code.slice(0,-escrita.length):code,gravada=transferTagGravada(stem);
+ // M-742: a mala e o eletro sem tag no código moram no .cd (numeroLer, sem o campo): ele não é destino deles.
+ const own=transferTag(origin.sku)||numeroLer(origin.sku,numeroCategoria(origin),numeroTags(),{}).tag,escrita=skuTag(origin.sku),code=String(origin.sku).trim(),stem=escrita?code.slice(0,-escrita.length):code,gravada=transferTagGravada(stem);
  const sameCode=sku=>state.products.filter(p=>String(p.sku).trim().toLowerCase()===sku.toLowerCase());
  return catalogListOf('tags_envio').filter(t=>String(t).trim().toLowerCase()!==own).map(tag=>{
   const fim=String(tag).trim().toLowerCase(),sku=stem+fim,same=sameCode(fim===gravada?stem:sku);
-  return {tag,sku:same[0]?.sku||sku,target:same.find(transferReceives)||null,exists:same.length>0};
+  // M-742: o armazém que o número ainda não abriu é destino (o lançamento abre e recebe).
+  return {tag,sku:same[0]?.sku||sku,target:same.find(transferReceives)||null,exists:same.length>0,abre:!same.length&&transferAbre(origin,fim)};
  });
+}
+// M-742 (10/12/2026): o Transferir abre o armazém de destino que o produto ainda não tem (numeroAbreArmazem: só o
+// Simples ativo, fora mala e eletro, com o Estoque fora da ponte do Bling).
+function transferAbre(origin,tag){
+ const grupo=produtosPorNumero().porCodigo.get(String(origin.sku).trim().toLowerCase());
+ return !!grupo&&!!numeroAbreArmazem(grupo,tag);
 }
 // O par de tags sem o ponto (".cd" e ".sp" → "cd --> sp") e a observação que o servidor grava com ele
 // (M-232): vazia = o par; já começa com o par = como veio; outro texto = "par · texto".
@@ -235,9 +243,11 @@ function transferNote(text,par){
 // três ficam desligados, cada um com a sua dica.
 function sideStockButtons(product){
  const kit=hasComposition(product),targets=kit?[]:transferTargets(product);
- const include=kit?'Kit não tem estoque próprio: inclua nas peças':'';
+ // M-742: o Simples sem armazém no código (fora mala e eletro) não recebe Entrada no número: é no 0 do armazém.
+ const semArmazem=!kit&&product.kind==='simple'&&estoqueProprio()&&!transferTag(product.sku)&&!numeroSemArmazem(product);
+ const include=kit?'Kit não tem estoque próprio: inclua nas peças':semArmazem?'Escolha o armazém: lance no 0 dele.':'';
  const exit=kit?'Kit não tem estoque próprio: dê saída nas peças':'';
- const transfer=kit?'Kit não tem estoque próprio: transfira as peças':targets.length?'':'Não há outro lote deste produto';
+ const transfer=kit?'Kit não tem estoque próprio: transfira as peças':targets.length||transferTagOptions(product).some(o=>o.abre)?'':'Não há outro lote deste produto';
  // A dica fica também no invólucro: botão desligado não mostra o balão em todo navegador.
  const button=(cls,attr,label,tip)=>`<span class="p2-side-tip"${tip?` title="${esc(tip)}"`:''}><button type="button" class="p2-side-button${cls}" ${attr} ${tip?`disabled title="${esc(tip)}"`:''}>${label}</button></span>`;
  return `<span class="p2-side-actions">${button(' is-primary','data-stock-include','Entrada',include)}${button(' is-primary','data-stock-saida','Saída',exit)}${button('','data-stock-transfer','Transferir',transfer)}</span>`;
@@ -329,11 +339,14 @@ function davinciErrorText(data,status,idempotent){
 // 03/12/2026 — Estoque sem a ponte do Bling (pedido do dono: "qualquer alteração de tag, informação,
 // qualquer no produto em Estoque fica só aqui e não se aplica ao Bling"; "nenhuma leitura"). Com
 // state.consulta.stock_bridge === false (ERP_ESTOQUE_PONTE=0 no servidor, estoque_proprio.py), Entrada,
-// Saída, Transferir, Trocar a tag e Copiar produto gravam só no ERP: cada rota do DaVinci abaixo tem a
+// Saída, Transferir e Trocar a tag gravam só no ERP: cada rota do DaVinci abaixo tem a
 // sua gêmea no ERP, com a mesma resposta, então as janelas não mudam. A chave do envio continua a da
 // rota de sempre (quem a calcula antes de enviar não precisa saber da troca); vai junto a lista de tags
 // que a tela tem (o ERP não guarda a do DaVinci). Sem a marca (ou com a ponte ligada), tudo como antes.
-const ESTOQUE_NO_ERP={'/api/estoque/entradas':'/api/erp-local/estoque/entradas','/api/estoque/saidas':'/api/erp-local/estoque/saidas','/api/estoque/transferencias':'/api/erp-local/estoque/transferencias','/api/estoque/transferencias/conferir':'/api/erp-local/estoque/transferencias/conferir','/api/produtos/trocar-tag':'/api/erp-local/estoque/trocar-tag','/api/produtos/trocar-tag/previa':'/api/erp-local/estoque/trocar-tag/previa','/api/produtos-copiar':'/api/erp-local/estoque/copiar','/api/produtos-copiar/previa':'/api/erp-local/estoque/copiar/previa'};
+// M-742 (10/12/2026): o Copiar produto saiu daqui. O Incluir › Novo produto NÃO entra: /api/produtos-incluir é
+// sempre a rota do DaVinci, que confere os obrigatórios, grava o cadastro de lá e ela mesma chama o ERP (nunca o
+// Bling).
+const ESTOQUE_NO_ERP={'/api/estoque/entradas':'/api/erp-local/estoque/entradas','/api/estoque/saidas':'/api/erp-local/estoque/saidas','/api/estoque/transferencias':'/api/erp-local/estoque/transferencias','/api/estoque/transferencias/conferir':'/api/erp-local/estoque/transferencias/conferir','/api/produtos/trocar-tag':'/api/erp-local/estoque/trocar-tag','/api/produtos/trocar-tag/previa':'/api/erp-local/estoque/trocar-tag/previa'};
 function estoqueProprio(){return state?.consulta?.stock_bridge===false;}
 function estoqueNoErp(url){return estoqueProprio()?ESTOQUE_NO_ERP[url]||'':'';}
 async function davinciPost(url,body,{idempotent=false,scope='',keepKey=false,meta=null}={}){
@@ -385,8 +398,11 @@ function sideQuantity(form,max){
 // M-254: a mesma janela, agora do botão Entrada: "Entrada de estoque", o código e o saldo atual (sem o
 // nome) e "Lançar entrada".
 // M-300: a linha "código · saldo atual" vem ao vivo (o fisico do GET /api/estoque/disponivel).
+// M-742 (10/12/2026): o 0 do armazém não aberto abre esta janela para o código do armazém (dg200.ci), com o
+// produto da linha {sku, kind:'simple', balances:[], abre:true}: "saldo atual 0" sem perguntar (o código ainda não
+// existe lá) e, lançada, a lista é relida inteira (o armazém aberto passa a ter o código dele).
 function openIncludeDialog(product){
- openProductDialog('p2-include-dialog','Entrada de estoque',`<form id="p2-include-form" class="p2-dialog-form" data-sku="${esc(product.sku)}"><p class="p2-dialog-info">${esc(product.sku)} · saldo atual …</p><label>Quantidade<input name="quantidade" type="number" min="1" max="100000" step="1" inputmode="numeric" required></label><label>Observação<input name="observacao" maxlength="500" placeholder="ex.: entrada de mercadoria"></label><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button>Lançar entrada</button></div></form>`);
+ openProductDialog('p2-include-dialog','Entrada de estoque',`<form id="p2-include-form" class="p2-dialog-form" data-sku="${esc(product.sku)}"${product.abre?' data-abre="1"':''}><p class="p2-dialog-info">${esc(product.sku)} · saldo atual …</p><label>Quantidade<input name="quantidade" type="number" min="1" max="100000" step="1" inputmode="numeric" required></label><label>Observação<input name="observacao" maxlength="500" placeholder="ex.: entrada de mercadoria"></label><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button>Lançar entrada</button></div></form>`);
  const form=document.getElementById('p2-include-form');form?.querySelector('[name=quantidade]')?.focus();
  provQuemPedir();if(form)dialogLive(form,'entrada');
 }
@@ -405,6 +421,7 @@ let dialogLiveSeq=0;
 async function dialogLive(form,kind){
  const info=form.querySelector('.p2-dialog-info');if(!info)return;
  const sku=form.dataset.sku,seq=++dialogLiveSeq,label=kind==='saida'?'disponível':'saldo atual';
+ if(form.dataset.abre){info.textContent=`${sku} · ${label} 0`;return;}
  info.textContent=`${sku} · ${label} …`;
  const data=await scGet(`${estoqueProprio()?'/api/erp-local/estoque/disponivel':'/api/estoque/disponivel'}?sku=${encodeURIComponent(sku)}`,DIALOG_LIVE_MS);
  if(seq!==dialogLiveSeq||!form.isConnected)return;
@@ -428,7 +445,8 @@ async function submitManual(form,tipo){
  try{
   const r=await davinciPost(url,body,{idempotent:true,scope,meta});
   dialog?.remove();
-  if(r.estado==='ok'){const quem=await provQuem();await stockLaunched(key,entrada?'Entrada lançada.':'Saída lançada.',{numero:r.numero,data:r.lancada_em||meta.date,nota:manualNote({quem,observacao})});}
+  if(r.estado==='ok'&&(form.dataset.abre||(r.abertos||[]).length)){provDropPaint(key);await afterStockWrite('Entrada lançada.');}
+  else if(r.estado==='ok'){const quem=await provQuem();await stockLaunched(key,entrada?'Entrada lançada.':'Saída lançada.',{numero:r.numero,data:r.lancada_em||meta.date,nota:manualNote({quem,observacao})});}
   else{provDropPaint(key);await afterStockWrite(entrada?r.texto||'Entrada registrada. O DaVinci termina sozinho e avisa se precisar de alguém.':r.texto||exitTexts[r.estado]||exitTexts.pendente,entrada?r.estado==='falhou':['falhou','sem_confirmacao'].includes(r.estado));}
  }catch(error){
   provFailed(key,url,body,scope,form);
@@ -456,7 +474,8 @@ function submitExit(form){return submitManual(form,'saida');}
 // aviso do navegador: novalidate).
 function transferTagOption(o){
  if(o.target)return `<option value="${esc(o.tag)}" data-destino="${esc(o.target.sku)}">${esc(o.tag)} (${esc(o.target.sku)} · saldo ${qty(stockShownAvailable(o.target))})</option>`;
- return `<option value="${esc(o.tag)}" disabled>${esc(o.tag)} (${esc(o.sku)} ${o.exists?'não pode receber':'não existe: copie o produto primeiro'})</option>`;
+ if(o.abre)return `<option value="${esc(o.tag)}" data-destino="${esc(o.sku)}" data-abre="1">${esc(o.tag)} (${esc(o.sku)} · saldo 0 · abre ao transferir)</option>`;
+ return `<option value="${esc(o.tag)}" disabled>${esc(o.tag)} (${esc(o.sku)} não pode receber)</option>`;
 }
 function openTransferDialog(product){
  const t=sideTotals(product),tags=transferTagOptions(product);
@@ -466,7 +485,7 @@ function openTransferDialog(product){
 // A tag escolhida (só a que pode receber) e o SKU do lote dela.
 function transferChosen(form){
  const select=form.querySelector('[name=tag_destino]'),option=select?.selectedOptions?.[0];
- return option&&select.value&&!option.disabled&&option.dataset.destino?{tag:select.value,destino:option.dataset.destino}:null;
+ return option&&select.value&&!option.disabled&&option.dataset.destino?{tag:select.value,destino:option.dataset.destino,abre:option.dataset.abre==='1'}:null;
 }
 const transferAvailable=form=>form.dataset.available===''?null:Number(form.dataset.available);
 // Trocou a tag: a observação vazia vira o par; a que começa com o par da tag anterior troca só o par;
@@ -490,7 +509,7 @@ function transferPreview(form){
   const text=`${sku}: ${what} de ${qty(quantidade)}${note?` · ${note}`:''}`;
   return `<div class="p2-transfer-row"><span class="p2-transfer-what" title="${esc(text)}">${esc(sku)}: ${what} de <strong>${qty(quantidade)}</strong>${note?` · ${esc(note)}`:''}</span><span class="p2-transfer-balance">${qty(before)} → ${qty(before===null?null:before+sign*quantidade)}</span></div>`;
  };
- box.innerHTML=`<div class="p2-transfer-head"><strong>Vai ficar assim</strong><span>Saldo atual</span></div>${row(form.dataset.sku,'saída',transferPhysical(form.dataset.sku),-1)}${row(chosen.destino,'entrada',transferPhysical(chosen.destino),1)}`;
+ box.innerHTML=`<div class="p2-transfer-head"><strong>Vai ficar assim</strong><span>Saldo atual</span></div>${row(form.dataset.sku,'saída',transferPhysical(form.dataset.sku),-1)}${row(chosen.destino,'entrada',chosen.abre?0:transferPhysical(chosen.destino),1)}`;
  box.hidden=false;
 }
 // Com a ponte do Bling cortada o saldo muda na hora (é o do ERP): a frase não promete "alguns minutos".
@@ -530,7 +549,8 @@ async function submitTransfer(form){
   // M-300 item 1: só com os dois lados lançados (saída da origem e entrada no destino) a linha aparece:
   // a origem diminui, o destino aumenta, a Observação é a da transferência ("cd --> sp", sem nome).
   const line=(r.linhas||[]).find(l=>String(l.origem||'').toLowerCase()===form.dataset.sku.toLowerCase())||(r.linhas||[])[0];
-  if(r.estado==='ok'&&line?.saida_status==='ok'&&line?.entrada_status==='ok')await stockLaunched(key,transferDone(),{numero:Number.isInteger(r.numero)?`T${r.numero}`:'',data:meta.date,nota:String(r.observacao??'').trim()||transferNote(text,par)});
+  // M-742: o destino que abriu agora ainda não está na lista: ela é relida inteira (afterStockWrite).
+  if(!chosen.abre&&r.estado==='ok'&&line?.saida_status==='ok'&&line?.entrada_status==='ok')await stockLaunched(key,transferDone(),{numero:Number.isInteger(r.numero)?`T${r.numero}`:'',data:meta.date,nota:String(r.observacao??'').trim()||transferNote(text,par)});
   else if(['ok','andamento'].includes(r.estado)){provDropPaint(key);await afterStockWrite(transferDone());}
   else{provDropPaint(key);await afterStockWrite((r.linhas||[]).map(l=>l.texto).filter(Boolean).join(' ')||'Confira a transferência em Controle de Estoque.',true);}
  }catch(error){provFailed(key,url,body,scope,form);sideStockFailed(form,error);}
@@ -548,6 +568,9 @@ document.addEventListener('click',e=>{
   if(!inSide&&sku===sideStockSku&&!p2SideTableOn()){sideStockClose();sideStockRender();return;}
   sideStockFromKit=inSide?sideStockSku:'';openSideStock(sku);return;
  }
+ // M-742: o 0 do armazém não aberto (lista e aba Envio do cadastro) abre a Entrada nele.
+ const abrir=e.target.closest('[data-stock-abrir]');
+ if(abrir){openIncludeDialog({sku:abrir.dataset.stockAbrir,kind:'simple',balances:[],abre:true});return;}
  const button=e.target.closest('[data-stock-include],[data-stock-saida],[data-stock-transfer]');
  if(!button||button.disabled)return;
  const sku=button.closest('#p2-resumo')?resumo.sku:sideStockSku,product=sku&&state?.products?.find(p=>p.sku===sku);if(!product)return;

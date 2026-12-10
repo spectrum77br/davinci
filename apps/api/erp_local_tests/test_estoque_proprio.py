@@ -1,7 +1,6 @@
 """Estoque sem a ponte do Bling (03/12/2026): nothing about products or balances is read from Bling,
 and the screen's launches, tag change and copy are written here only. Orders stay in parallel."""
 
-import json
 from uuid import uuid4
 
 import pytest
@@ -309,7 +308,7 @@ def test_a_transfer_is_refused_with_the_reason_of_each_line(cut, erp):
         "Só há 2 disponíveis em a001.cd."
     ]
     assert errors({"origem": "a001.cd", "quantidade": 1, "tag_destino": ".us"}) == [
-        "a001.us não existe: copie o produto primeiro."
+        "a001.us não existe."
     ]
     assert errors({"origem": "a001.cd", "destino": "b002.sp", "quantidade": 1}) == [
         "Só dá para transferir entre lotes do mesmo produto."
@@ -445,74 +444,21 @@ def test_the_code_itself_can_be_changed_here_once_the_bridge_is_cut(monkeypatch,
 # ---- Copiar produto
 
 
-def test_a_product_is_copied_under_another_tag_with_no_stock(cut, erp):
+def test_copiar_produto_saiu_e_so_responde_o_410(cut, erp):
+    """M-741 (10/12/2026): o produto nasce pelo Incluir › Novo produto e o armazém abre na Entrada
+    ou no Transferir; a prévia e o comando do Copiar só respondem a frase."""
     product(erp, "a001.cd", name="Aparelho A", units=6)
-    product(erp, "a001.ra")
-    plan = estoque_proprio.copy_preview(erp, {"sku": "a001.cd", "tags": TAGS})
-    assert plan["prazo_min"] == 0
-    assert {t["tag"]: t["situacao"] for t in plan["tags"]} == {
-        ".cd": "tag de hoje",
-        ".sp": "livre",
-        ".us": "livre",
-        ".ra": "já existe",
-    }
-    checked = estoque_proprio.copy_preview(erp, {"sku": "a001.cd", "tag": ".sp", "tags": TAGS})
-    assert (checked["codigo"], checked["kit"], checked["pecas"], checked["avisos"]) == (
-        "a001.sp",
-        False,
-        [],
-        [],
-    )
-    with pytest.raises(ERPError) as refused:
-        estoque_proprio.copy_preview(erp, {"sku": "a001.cd", "tag": ".ra", "tags": TAGS})
-    assert refused.value.message == "a001.ra já existe."
-    done = erp.command("p1", "product.tag_copy", {"sku": "a001.cd", "tag": ".sp", "tags": TAGS})
-    assert done == {
-        "codigo": "a001.sp",
-        "pecas_criadas": [],
-        "avisos": [],
-        "prazo_min": 0,
-        "external_writes": False,
-        "replayed": False,
-    }
+    for run in (
+        lambda: estoque_proprio.copy_gone(),
+        lambda: erp.command(
+            "p1", "product.tag_copy", {"sku": "a001.cd", "tag": ".sp", "tags": TAGS}
+        ),
+    ):
+        with pytest.raises(ERPError) as refused:
+            run()
+        assert (refused.value.status, refused.value.message) == (410, estoque_proprio.COPIAR_SAIU)
     with erp.connection() as db:
-        made = db.execute("SELECT name,kind FROM products WHERE sku='a001.sp'").fetchone()
-    assert tuple(made) == ("Aparelho A", "simple")
-    assert balance(erp, "a001.sp") in (None, (0, 0)) and balance(erp, "a001.cd") == (6, 0)
-
-
-def test_a_kit_is_copied_with_its_parts_under_the_new_tag(cut, erp):
-    product(erp, "p1.cd")
-    product(erp, "p2.cd")
-    product(erp, "p2.sp")
-    erp.command(
-        "kit",
-        "product.create",
-        {
-            "sku": "p1.cd+p2.cd",
-            "name": "Kit de teste",
-            "kind": "kit",
-            "components": [{"sku": "p1.cd", "quantity": "1"}, {"sku": "p2.cd", "quantity": "2"}],
-            "price": "30",
-            "cost_price": "0",
-        },
-    )
-    checked = estoque_proprio.copy_preview(erp, {"sku": "p1.cd+p2.cd", "tag": ".sp", "tags": TAGS})
-    assert (checked["codigo"], checked["kit"]) == ("p1.sp+p2.sp", True)
-    assert checked["pecas"] == [
-        {"hoje": "p1.cd", "nova": "p1.sp", "quantidade": 1, "existe": False},
-        {"hoje": "p2.cd", "nova": "p2.sp", "quantidade": 2, "existe": True},
-    ]
-    done = erp.command("p2", "product.tag_copy", {"sku": "p1.cd+p2.cd", "tag": ".sp", "tags": TAGS})
-    assert (done["codigo"], done["pecas_criadas"]) == ("p1.sp+p2.sp", ["p1.sp"])
-    with erp.connection() as db:
-        kit = db.execute("SELECT kind,components FROM products WHERE sku='p1.sp+p2.sp'").fetchone()
-        assert db.execute("SELECT 1 FROM products WHERE sku='p1.sp'").fetchone()
-    assert kit["kind"] == "kit"
-    assert [(c["sku"], float(c["quantity"])) for c in json.loads(kit["components"])] == [
-        ("p1.sp", 1.0),
-        ("p2.sp", 2.0),
-    ]
+        assert not db.execute("SELECT 1 FROM products WHERE sku='a001.sp'").fetchone()
 
 
 # ---- the routes the screen calls
@@ -594,18 +540,25 @@ def test_cut_the_routes_answer_as_davinci_did_and_write_here(tmp_path, monkeypat
             headers=LOCAL,
         )
         assert preview.status_code == 200 and preview.json()["pular"] == 1
-        copies = c.post(
-            "/api/erp-local/estoque/copiar/previa",
-            json={"sku": "demo.fone", "tags": TAGS},
-            headers=LOCAL,
-        ).json()
-        assert [t["codigo"] for t in copies["tags"]][:2] == ["demo.fone.cd", "demo.fone.sp"]
+        # M-741: o Copiar produto saiu (410 nas duas rotas, com a frase da tela).
+        for path in ("/api/erp-local/estoque/copiar/previa", "/api/erp-local/estoque/copiar"):
+            gone = c.post(
+                path, json={"sku": "demo.fone", "tag": ".sp", "tags": TAGS}, headers=LOCAL
+            )
+            assert (gone.status_code, gone.json()["message"]) == (
+                410,
+                estoque_proprio.COPIAR_SAIU,
+            )
         made = c.post(
-            "/api/erp-local/estoque/copiar",
-            json={"sku": "demo.fone", "tag": ".sp", "tags": TAGS},
+            "/api/erp-local/commands",
+            json={
+                "operation_key": str(uuid4()),
+                "kind": "product.create",
+                "payload": {"sku": "demo.fone.sp", "name": "Fone no .sp"},
+            },
             headers=LOCAL,
-        ).json()
-        assert made["codigo"] == "demo.fone.sp"
+        )
+        assert made.status_code == 200
         check = c.post(
             "/api/erp-local/estoque/transferencias/conferir",
             json={

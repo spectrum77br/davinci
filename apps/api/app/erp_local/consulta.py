@@ -100,6 +100,7 @@ OWN_STOCK_COMMANDS = (
     "product.rename",
     "product.retag",
     "product.tag_copy",
+    "product.include",  # M-741: Incluir › Novo produto
     "stock.own.post",
     "stock.own.transfer",
 )

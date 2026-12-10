@@ -354,7 +354,12 @@ from app.models.origem_fiscal import OrigemFiscal
 from app.models.pedido_cep_loja import PedidoCepLoja
 from app.models.pedido_item_armazem import PedidoItemArmazem, PedidoItemArmazemLeitura
 from app.models.pedido_situacao import PedidoAlteracao, PedidoSituacaoHistorico, PedidoTransicao
-from app.models.produto_cadastro import ProdutoCadastro, ProdutoCadastroTipo, ProdutoTagCidade
+from app.models.produto_cadastro import (
+    ProdutoCadastro,
+    ProdutoCadastroTipo,
+    ProdutoComposicaoTexto,
+    ProdutoTagCidade,
+)
 from app.models.produto_copia import ProdutoCopia
 from app.models.produto_regras import (
     PrioridadeRegraRegistro,
@@ -649,6 +654,7 @@ __all__ = [
     "PedidoTransicao",
     "ProdutoCadastro",
     "ProdutoCadastroTipo",
+    "ProdutoComposicaoTexto",
     "ProdutoTagCidade",
     "ProdutoCondicaoEspecial",
     "ProdutoMidia",

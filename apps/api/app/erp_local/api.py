@@ -981,16 +981,29 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         payload = {"skus": body.get("skus"), "tag": body.get("tag"), "tags": body.get("tags")}
         return _own(request, "product.retag", payload)
 
+    # M-741 (10/12/2026): o Copiar produto saiu; as duas rotas ficam só com o 410.
     @app.post("/api/erp-local/estoque/copiar/previa")
-    def own_copy_preview(body: dict = Body(...)):
+    @app.post("/api/erp-local/estoque/copiar")
+    def own_copy_gone():
         from app.erp_local import estoque_proprio
 
-        return estoque_proprio.copy_preview(erp, body)
+        return estoque_proprio.copy_gone()
 
-    @app.post("/api/erp-local/estoque/copiar")
-    def own_copy(request: Request, body: dict = Body(...)):
-        payload = {"sku": body.get("sku"), "tag": body.get("tag"), "tags": body.get("tags")}
-        return _own(request, "product.tag_copy", payload)
+    # M-741: Incluir › Novo produto. Quem chama é a rota do DaVinci (POST /api/produtos-incluir),
+    # que confere os obrigatórios, grava o que mora lá e manda os kits do celular; aqui o produto
+    # e os kits nascem numa gravação só, sem armazém (produto_novo.py).
+    @app.post("/api/erp-local/estoque/incluir/previa")
+    def own_include_preview(body: dict = Body(...)):
+        from app.erp_local import produto_novo
+
+        return produto_novo.previa(erp, body)
+
+    @app.post("/api/erp-local/estoque/incluir")
+    def own_include(request: Request, body: dict = Body(...)):
+        from app.erp_local import produto_novo
+
+        payload = {k: body[k] for k in produto_novo.CAMPOS if k in body}
+        return _own(request, "product.include", payload)
 
     # The search of Anúncios and of the Vincular menu takes a whole listing name pasted from the
     # "Nome do anúncio" column (the longest in DaVinci has 189 letters); the boxes stop at the same.

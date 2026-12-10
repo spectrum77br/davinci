@@ -27,7 +27,7 @@ import os
 import re
 from decimal import Decimal
 
-from app.erp_local import armazem
+from app.erp_local import armazem, produto_novo
 from app.erp_local.core import ERPError, sku_taken
 
 ENV = "ERP_ESTOQUE_PONTE"
@@ -45,9 +45,21 @@ ROUTES = tuple(
         "/trocar-tag/previa",
         "/copiar",
         "/copiar/previa",
+        "/incluir",
+        "/incluir/previa",
     )
 )
-COMMANDS = ("stock.own.post", "stock.own.transfer", "product.retag", "product.tag_copy")
+COMMANDS = (
+    "stock.own.post",
+    "stock.own.transfer",
+    "product.retag",
+    "product.tag_copy",
+    "product.include",
+)
+# M-741 (10/12/2026): o Copiar produto saiu. O produto nasce pelo Incluir › Novo produto, sem
+# armazém, e o armazém abre na 1ª Entrada ou no Transferir (produto_novo.py). As duas rotas e o
+# comando só respondem isto.
+COPIAR_SAIU = "O Copiar produto saiu: use Incluir › Novo produto ou a Entrada no armazém."
 ENTRY, EXIT, TRANSFER = "entrada", "saida", "transferencia"
 MAX_UNITS = 100000
 MAX_NOTE = 500
@@ -198,6 +210,21 @@ def _links_ready(db):
     bling_mirror._columns(db)
 
 
+def _open(db, where):
+    return produto_novo.abrir(db, *where) if where else []
+
+
+def _server_tags(db, body):
+    """M-741: os armazéns são os de Cadastros › Tag de envio lidos aqui, nunca os do corpo. Na
+    forma antiga da base (testes, uma volta atrás) vale a lista da tela, como sempre."""
+    if not armazem.nova(db):
+        return _tags(body.get("tags"))
+    tags = [t for t in armazem.armazens(db) if t]
+    if not tags:
+        raise _refuse("tags", "A lista de tags não foi lida. Atualize a tela e tente de novo.")
+    return tags
+
+
 def _post(erp, db, key, p):
     """Entrada or Saída made by hand, here only: one movement in the depot, with who and why."""
     if not isinstance(p, dict) or set(p) != {"sku", "type", "quantity", "note"}:
@@ -205,6 +232,9 @@ def _post(erp, db, key, p):
     if p["type"] not in {"E", "S"}:
         raise _refuse("estoque_campos", "Escolha entrada ou saída.")
     entry = p["type"] == "E"
+    # M-741: a Entrada num armazém em que o produto ainda não está abre o armazém (e os kits dele
+    # com as peças lá), na mesma gravação. A Saída nunca abre.
+    opened = _open(db, produto_novo.a_abrir(db, p["sku"])) if entry else []
     sku = _physical_product(db, p["sku"], "lance")
     units, note = _units(p["quantity"]), _note(p["note"])
     if not entry:
@@ -233,6 +263,7 @@ def _post(erp, db, key, p):
         "numero": number,
         "lancada_em": moment,
         "external_writes": False,
+        **({"abertos": opened} if opened else {}),
     }
 
 
@@ -321,7 +352,7 @@ def _lines(raw):
 
 def _check_line(erp, db, line, tags, taken):
     """One line's refusals (none: it can be launched) and what it would move."""
-    errors, origin, target, units = [], None, None, None
+    errors, origin, target, units, opens = [], None, None, None, None
     try:
         origin = _physical_product(db, line["origem"], "transfira")
     except ERPError as error:
@@ -338,13 +369,16 @@ def _check_line(erp, db, line, tags, taken):
             errors.append(error.message)
             wanted = None
     if wanted:
+        # M-741: o armazém em que o produto ainda não está é destino: a conferência aceita sem
+        # abrir, o lançamento abre e recebe.
         try:
-            target = _physical_product(db, wanted, "transfira")
+            opens = produto_novo.a_abrir(db, wanted)
+            target = (
+                armazem.codigo_de(*opens) if opens else _physical_product(db, wanted, "transfira")
+            )
         except ERPError as error:
             errors.append(
-                f"{_code(wanted)} não existe: copie o produto primeiro."
-                if error.code == "produto"
-                else error.message
+                f"{_code(wanted)} não existe." if error.code == "produto" else error.message
             )
     elif not errors:
         errors.append("Escolha a tag de destino.")
@@ -357,7 +391,7 @@ def _check_line(erp, db, line, tags, taken):
             other_stem = target[: -len(other)] if other else target
             if stem.lower() != other_stem.lower():
                 errors.append("Só dá para transferir entre lotes do mesmo produto.")
-            elif _status(db, target) != "active":
+            elif not opens and _status(db, target) != "active":
                 errors.append(f"{target} não pode receber: não está ativo.")
     if origin and units and not errors:
         free = balance(erp, db, origin)[2] - taken.get(origin, 0)
@@ -365,13 +399,18 @@ def _check_line(erp, db, line, tags, taken):
             errors.append(f"Só há {_whole(max(free, Decimal(0)))} disponíveis em {origin}.")
         else:
             taken[origin] = taken.get(origin, 0) + units
-    return {"origem": origin, "destino": target, "quantidade": units, "erros": errors}
+    line = {"origem": origin, "destino": target, "quantidade": units, "erros": errors}
+    if opens and not errors:
+        line["abre"] = True
+    return line, opens
 
 
 def _checked(erp, db, body):
-    tags = _tags(body.get("tags"))
+    """(tags, the lines as the screen reads them, what each one opens)."""
+    tags = _server_tags(db, body)
     taken = {}
-    return tags, [_check_line(erp, db, line, tags, taken) for line in _lines(body.get("linhas"))]
+    pairs = [_check_line(erp, db, line, tags, taken) for line in _lines(body.get("linhas"))]
+    return tags, [line for line, _ in pairs], [opens for _, opens in pairs]
 
 
 def transfer_check(erp, body):
@@ -380,7 +419,7 @@ def transfer_check(erp, body):
         raise _refuse("linhas", "Informe o que transferir.")
     with erp.connection() as db:
         db.execute("BEGIN")
-        _, lines = _checked(erp, db, body)
+        _, lines, _ = _checked(erp, db, body)
     return {"linhas": lines}
 
 
@@ -390,10 +429,11 @@ def _transfer(erp, db, key, p):
     if not isinstance(p, dict) or set(p) != {"linhas", "observacao", "tags"}:
         raise _refuse("linhas", "Informe o que transferir.")
     note = _note(p["observacao"])
-    tags, lines = _checked(erp, db, p)
+    tags, lines, opening = _checked(erp, db, p)
     errors = [text for line in lines for text in line["erros"]]
     if errors:
         raise _refuse("transferencia", " ".join(errors), 409)
+    opened = [code for where in opening for code in _open(db, where)]
     _links_ready(db)
     number, who, moment = _next_number(db, (TRANSFER,)), _actor(db, key), erp.now()
     out, shown = [], ""
@@ -437,6 +477,7 @@ def _transfer(erp, db, key, p):
         "criado_por": who,
         "linhas": out,
         "external_writes": False,
+        **({"abertos": opened} if opened else {}),
     }
 
 
@@ -454,8 +495,8 @@ def _kit_parts(db):
 
 
 # Com a base sem o armazém no código o produto é um só e a tag é onde o saldo está: mudar de
-# armazém é copiar o produto para a outra tag e transferir o saldo.
-SEM_TROCA = "A tag agora é o armazém do saldo: use Copiar produto e depois Transferir."
+# armazém é transferir o saldo (o Transferir abre o armazém de destino, M-741).
+SEM_TROCA = "A tag agora é o armazém do saldo: use a Entrada ou o Transferir no outro armazém."
 
 
 def _retag_plan(db, body):
@@ -536,163 +577,11 @@ def _retag(erp, db, key, p):
     }
 
 
-# ---- Copiar produto: the same product under another tag, made here.
+# ---- Copiar produto: saiu (M-741). As rotas e o comando só respondem o 410.
 
 
-def _copy_source(db, sku):
-    product = _found(db, sku)
-    if not product:
-        raise _refuse("produto", f"Produto não encontrado: {_code(sku)}.", 404)
-    if product["kind"] == "service":
-        raise _refuse("servico", "Serviço não é copiado.")
-    if _status(db, product["sku"]) != "active":
-        raise _refuse("inativo", "Só produto ativo é copiado.")
-    return product
-
-
-def _copy_tags(db, product, tags):
-    out = []
-    for tag in tags:
-        code = with_tag(product["sku"], tag, tags)
-        if code.lower() == product["sku"].lower():
-            state = "tag de hoje"
-        elif _taken(db, code) is not None:
-            state = "já existe"
-        else:
-            state = "livre"
-        out.append({"tag": tag, "codigo": code, "situacao": state})
-    return out
-
-
-def _copy_parts(db, product, tag, tags):
-    """A kit's parts under the new tag: today's code, the new one and whether it is already here."""
-    out = []
-    for part in json.loads(product["components"] or "[]") if product["kind"] == "kit" else []:
-        new = with_tag(part["sku"], tag, tags)
-        stored = _taken(db, new)
-        quantity = Decimal(str(part.get("quantity") or "1"))
-        out.append(
-            {
-                "hoje": part["sku"],
-                "nova": stored or new,
-                "quantidade": int(quantity)
-                if quantity == quantity.to_integral_value()
-                else float(quantity),
-                "existe": stored is not None,
-            }
-        )
-    return out
-
-
-def _copy_plan(db, body):
-    if not isinstance(body, dict):
-        raise _refuse("sku", "Escolha o produto.")
-    tags = _tags(body.get("tags"))
-    product = _copy_source(db, body.get("sku"))
-    plan = {
-        "sku": product["sku"],
-        "nome": product["name"],
-        "prazo_min": 0,
-        "tags": _copy_tags(db, product, tags),
-    }
-    if body.get("tag") in (None, ""):
-        return product, tags, plan
-    tag = _tag(body["tag"], tags)
-    chosen = next(t for t in plan["tags"] if t["tag"] == tag)
-    if chosen["situacao"] != "livre":
-        raise _refuse(
-            "tag_ocupada",
-            "É a tag que o produto já tem."
-            if chosen["situacao"] == "tag de hoje"
-            else f"{chosen['codigo']} já existe.",
-            409,
-        )
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,99}", chosen["codigo"]):
-        raise _refuse("codigo", "O código novo teria letras não aceitas.")
-    from app.erp_local.product_actions import require_not_plus_simple
-
-    # M-508 (05/12/2026): a cópia de um Simples com "+" seria outro Simples com "+": recusada já na
-    # prévia, com a frase do product.create ("Código com + só pode ser Composto.").
-    require_not_plus_simple(chosen["codigo"], product["kind"])
-    parts = _copy_parts(db, product, tag, tags)
-    for part in parts:
-        if not part["existe"]:
-            source = _found(db, part["hoje"])
-            if not source or source["kind"] != "simple":
-                raise _refuse("peca", f"A peça {part['hoje']} não pode ser copiada.", 409)
-            require_not_plus_simple(part["nova"], source["kind"])
-    plan.update(
-        {
-            "tag": tag,
-            "codigo": chosen["codigo"],
-            "kit": product["kind"] == "kit",
-            "pecas": parts,
-            "avisos": [],
-        }
-    )
-    return product, tags, plan
-
-
-def copy_preview(erp, body):
-    """POST .../copiar/previa: {sku} gives the tags and what each one already has; {sku, tag} the
-    new code and, for a kit, its parts under the new tag."""
-    with erp.connection() as db:
-        db.execute("BEGIN")
-        return _copy_plan(db, body)[2]
-
-
-def _copy(erp, db, key, p):
-    from app.erp_local import product_actions
-
-    if not isinstance(p, dict) or set(p) != {"sku", "tag", "tags"} or p["tag"] in (None, ""):
-        raise _refuse("sku", "Escolha o produto e a tag.")
-    product, _, plan = _copy_plan(db, p)
-    made = []
-    if armazem.nova(db):
-        # O produto (e a peça do kit que ainda não está lá) passa a existir no outro armazém.
-        numero, depot = armazem.numero(db, product["sku"])
-        if not depot:
-            raise _refuse("copiar", armazem.NAO_ADAPTADO, 409)
-        for part in plan["pecas"]:
-            if not part["existe"]:
-                armazem.abrir(db, armazem.numero(db, part["hoje"])[0], plan["tag"])
-                made.append(part["nova"])
-        armazem.abrir(db, numero, plan["tag"])
-        return {
-            "codigo": plan["codigo"],
-            "pecas_criadas": made,
-            "avisos": [],
-            "prazo_min": 0,
-            "external_writes": False,
-        }
-    for part in plan["pecas"]:
-        if part["existe"]:
-            continue
-        source = _found(db, part["hoje"])
-        product_actions.clone(
-            erp, db, key, {"sku": source["sku"], "new_sku": part["nova"], "name": source["name"]}
-        )
-        made.append(part["nova"])
-    components = None
-    if product["kind"] == "kit":
-        today = {part["hoje"]: part["nova"] for part in plan["pecas"]}
-        components = [
-            {**part, "sku": today[part["sku"]]} for part in json.loads(product["components"])
-        ]
-    product_actions.clone(
-        erp,
-        db,
-        key,
-        {"sku": product["sku"], "new_sku": plan["codigo"], "name": product["name"]},
-        components=components,
-    )
-    return {
-        "codigo": plan["codigo"],
-        "pecas_criadas": made,
-        "avisos": [],
-        "prazo_min": 0,
-        "external_writes": False,
-    }
+def copy_gone(*_):
+    raise _refuse("copiar_saiu", COPIAR_SAIU, 410)
 
 
 def apply(erp, db, key, kind, p):
@@ -702,4 +591,6 @@ def apply(erp, db, key, kind, p):
         return _transfer(erp, db, key, p)
     if kind == "product.retag":
         return _retag(erp, db, key, p)
-    return _copy(erp, db, key, p)
+    if kind == "product.include":
+        return produto_novo.incluir(erp, db, key, p)
+    return copy_gone()

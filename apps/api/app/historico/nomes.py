@@ -192,6 +192,8 @@ API: dict[str, str] = {
     "/api/produto-midias": "Estoque › Cadastro do produto",
     # M-230 (02/12/2026): Produtos 2 (hoje Estoque) › Incluir › Copiar produto.
     "/api/produtos-copiar": "Estoque › Copiar produto",
+    # M-741 (10/12/2026): Estoque › Incluir › Novo produto (no lugar do Copiar, que saiu).
+    "/api/produtos-incluir": "Estoque › Novo produto",
     # M-252 (02/12/2026): Estoque (antigo Produtos 2) › painel de estoque › Saída.
     "/api/estoque/saidas": "Estoque › Saída de estoque",
     "/api/nfse/compras": "Cadastros › Contabilidade › Compra",
@@ -565,6 +567,8 @@ ACOES: dict[tuple[str, str], str] = {
 # Só a frase (o evento fica se o banco mudou): GET que carimba e retorno de
 # login de marketplace.
 FRASES: dict[tuple[str, str], str] = {
+    # M-741 (10/12/2026): o cadastro que o Novo produto grava do produto e dos kits dele.
+    ("POST", "/api/produtos-incluir"): "Incluído pelo Novo produto",
     ("GET", "/api/estoque/pedidos/{pedido_bling}/etiqueta"): "imprimiu a etiqueta",
     ("GET", "/api/nfse/compras/{pedido_id}/planilha"): "baixou a planilha da compra",
     ("GET", "/api/integrations/ml/callback"): "conectou conta do Mercado Livre",

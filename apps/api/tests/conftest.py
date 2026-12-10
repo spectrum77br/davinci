@@ -460,6 +460,8 @@ _CLEANUP_TABLES = (
     "prioridade_regras_registro",
     # 0556 (M-361): a Cidade da Tag de envio (FK CASCADE → produto_cadastros).
     "produto_tag_cidades",
+    # 0603 (M-741): o "Texto na descrição" da Composição (FK CASCADE → produto_cadastros).
+    "produto_composicao_textos",
     # 0557 (M-357): a tag do Flex da conta (FK RESTRICT → produto_cadastros): antes dos nomes.
     "store_info_flex",
     # 0558 (M-365): o que a rodada de observar a tag por conta guarda.

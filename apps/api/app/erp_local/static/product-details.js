@@ -844,7 +844,7 @@ function productRulesCells(product){
  const resumo=d?d.condicao_resumo:(busy?'…':'—');
  // M-125: DUIMP padrão obrigatória; a herdada da categoria de venda (em cinza) conta como preenchida.
  // 07/12/2026 (M-600): só no Simples; no Composto, sem " *" e sem a marca (a herdada das peças continua em cinza).
- const obrigatorio=p2FiscalObrigatorio(product);
+ const obrigatorio=p2FiscalObrigatorio(product)&&!p2Insumos(product.sku);
  const duimpMarca=d&&obrigatorio?`${p2Marca(!d.duimp_padrao&&!d.duimp_herdada)}${d.duimp_herdada?' data-p2-herdado="1"':''}`:'';
  return {
   condicao_especial:`<label class="p2-regra">Condição de venda<button type="button" class="p2-regra-botao${resumo==='—'?' is-vazio':''}" data-p2-condicao title="${esc(d?`${edit?'Clique para ver, incluir ou remover':'Clique para ver'} a condição de venda deste produto.\n${todas}`:busy?'':naoLeu)}"${d?'':' disabled'}>${esc(resumo)}</button></label>`,
@@ -1227,9 +1227,12 @@ function p2VendaValue(product,d,busy){
 // ou ainda não lido (null, sem marca). A dica só na Categoria de venda, só enquanto vazia.
 // `travada`: desligada sem texto a mais na dica (a nota do caso já diz por quê, M-143).
 // 07/12/2026 (M-595): + Cor, Formato e Condição (" *" e a marca, sem dica nova).
+// M-742 (10/12/2026): no centro de custo Insumos a Categoria de venda e a DUIMP padrão não são obrigatórias
+// (sem " *" e sem a marca), como no Novo produto.
 const p2MenuObrigatorios=new Set(['cor','formato','centro_custo','categoria','categoria_venda','condicao']);
+const p2Insumos=sku=>/^insumos$/i.test(String(p2CentroQueVale(productRulesData[sku]?.data)?.nome||'').trim());
 function p2MenuBox(campo,{text,grey=false,empty=false,title='',lock='',travada=false,busy=false,arrow=true,falta=null,dica=''}){
- const open=p2Menu.campo===campo&&p2Menu.sku===editingProduct,label=p2MenuLabels[campo],obrigatorio=p2MenuObrigatorios.has(campo);
+ const open=p2Menu.campo===campo&&p2Menu.sku===editingProduct,label=p2MenuLabels[campo],obrigatorio=p2MenuObrigatorios.has(campo)&&!(campo==='categoria_venda'&&p2Insumos(editingProduct));
  const hint=[title,lock,falta&&dica].filter(Boolean).join('\n');
  return `<label class="p2-menu-cell"${falta&&dica?` title="${esc(hint)}"`:''}>${label}${obrigatorio?' *':''}<button type="button" class="p2-menu-caixa${grey?' is-herdado':''}${empty?' is-vazio':''}${arrow?'':' sem-seta'}" data-p2-menu="${campo}" aria-haspopup="true" aria-expanded="${open}" title="${esc(hint)}"${lock||travada?' disabled':''}${busy?' aria-busy="true"':''}${obrigatorio?p2Marca(falta):''}><span>${esc(text)}</span>${arrow?p2Arrow:''}</button></label>${open?p2MenuPopup(campo):''}`;
 }
@@ -1681,7 +1684,9 @@ function envioSaldos(grupo){
 }
 function productEnvio(product){
  const grupo=envioGrupo(product),saldos=envioSaldos(grupo),prioridade=envioPrioridade(product,grupo);
- const numeros=tag=>ENVIO_SALDOS.map(k=>`<td data-envio-saldo="${k}">${qty(saldos[tag]?.[k])}</td>`).join('');
+ // M-742: o 0 do Estoque no armazém que o Simples ainda não abriu é o botão da Entrada nele (p2StockAbre).
+ const abre=tag=>tag&&grupo&&!grupo.tags[tag]?numeroAbreArmazem(grupo,tag):'';
+ const numeros=tag=>ENVIO_SALDOS.map(k=>`<td data-envio-saldo="${k}">${k==='estoque'&&abre(tag)?p2StockAbre(abre(tag)):qty(saldos[tag]?.[k])}</td>`).join('');
  const linhas=numeroTags().map(tag=>{const c=grupo?.tags[tag];return `<tr data-envio-tag="${esc(tag)}"${c?` data-envio-sku="${esc(c.sku)}"`:''}><td>${esc(tag)}</td>${numeros(tag)}${envioPrioridadeCelula(tag,prioridade)}</tr>`;});
  return `${productTagEnvio(product)}<div class="p2-envio-faixa">${prioridade.livre?'<button type="button" class="p2-envio-link" data-regras-abrir>Regras de prioridade</button>':''}</div><div class="p2-envio-moldura"><table class="p2-envio"><thead><tr>${['Tag de envio','Estoque','Reservado','Disponível','Prioridade'].map(t=>`<th scope="col">${t}</th>`).join('')}</tr></thead><tbody>${linhas.join('')}</tbody><tfoot><tr data-envio-tag=""><td>Total</td>${numeros('')}<td>—</td></tr></tfoot></table></div>`;
 }

@@ -381,15 +381,11 @@ def test_g_copy_and_clone_refuse_a_simple_with_plus(erp, monkeypatch):
     part(erp, "x1.cd")
     part(erp, "x2.cd")
     legacy(erp, "x1.cd+x2.cd")
-    # Copiar produto (Produtos 2 › Incluir): a prévia e a cópia recusam com a mesma frase.
+    # Copiar produto (Produtos 2 › Incluir) saiu na M-741 (10/12/2026): o comando só recusa.
     preview = {"sku": "x1.cd+x2.cd", "tag": ".sp", "tags": tag_list}
-    assert refused(estoque_proprio.copy_preview, erp, preview) == PLUS
-    assert refused(run, erp, "product.tag_copy", preview) == PLUS
+    assert refused(run, erp, "product.tag_copy", preview) == estoque_proprio.COPIAR_SAIU
     with erp.connection() as db:
         assert not db.execute("SELECT 1 FROM products WHERE sku LIKE '%.sp'").fetchone()
-    # A cópia de um Simples sem "+" segue como antes.
-    run(erp, "product.tag_copy", {"sku": "x1.cd", "tag": ".sp", "tags": tag_list})
-    assert product(erp, "x1.sp")["kind"] == "simple"
     # Clonar para um código com "+".
     message = refused(
         run, erp, "product.clone", {"sku": "demo.fone", "new_sku": "c+d", "name": "Clone"}
