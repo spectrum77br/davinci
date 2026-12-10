@@ -1,4 +1,4 @@
-"""A 0597 cria a tabela `celulares` igual ao model (o conftest monta pelo create_all).
+"""A 0600 cria a tabela `celulares` igual ao model (o conftest monta pelo create_all).
 
 A migration roda de verdade num schema rascunho; o catálogo (colunas, identidade, constraints e
 índices) tem de sair igual ao do model. O id fica entre 1 e 999 (as portas do túnel saem dele) e
@@ -18,12 +18,12 @@ from sqlalchemy.exc import IntegrityError
 
 from app.models import Base
 
-_MIGRATION = Path(__file__).resolve().parent.parent / "alembic" / "versions" / "0597_celulares.py"
+_MIGRATION = Path(__file__).resolve().parent.parent / "alembic" / "versions" / "0600_celulares.py"
 TABELA = "celulares"
 
 
 def _carregar():
-    spec = importlib.util.spec_from_file_location("migration_0597", _MIGRATION)
+    spec = importlib.util.spec_from_file_location("migration_0600", _MIGRATION)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -71,21 +71,21 @@ async def _catalogo(db, schema: str) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_0597_cria_igual_ao_model_e_desce(db):
+async def test_0600_cria_igual_ao_model_e_desce(db):
     mod = _carregar()
-    assert mod.revision == "0597_celulares"
-    # Depois da ponta do main (0596_financeiro_estoque_flex junta a 0594 e a 0595).
-    assert mod.down_revision == "0596_financeiro_estoque_flex"
+    assert mod.revision == "0600_celulares"
+    # Depois da ponta do main em 10/12 (0599_import_lotes_tag).
+    assert mod.down_revision == "0599_import_lotes_tag"
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     raiz = Path(__file__).resolve().parent.parent
     cfg = Config(str(raiz / "alembic.ini"))
     cfg.set_main_option("script_location", str(raiz / "alembic"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["0597_celulares"]
+    assert ScriptDirectory.from_config(cfg).get_heads() == ["0600_celulares"]
 
     modelo = Base.metadata.schema
-    rascunho = f"{modelo}_m0597"
+    rascunho = f"{modelo}_m0600"
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{rascunho}"'))
     await db.commit()

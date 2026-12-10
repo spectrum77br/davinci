@@ -26,12 +26,12 @@ O código de antes roda igual com a tabela (não a lê).
 
 DOWNGRADE: apaga a tabela (com ela, o authorized_keys perde as linhas na próxima gravação).
 
-ENCADEAMENTO: vem depois da 0596_financeiro_estoque_flex (a ponta do main em 09/12/2026, que junta
-a 0594_financeiro_estoque_grupos e a 0595_flex_robo_nao_mexe). Se outra migration entrar antes,
+ENCADEAMENTO: vem depois da 0599_import_lotes_tag (a ponta do main em 10/12/2026; era 0597 e foi
+renumerada porque a 0597_centros_custo_compras entrou antes). Se outra migration entrar antes,
 quem publicar por último troca o `down_revision` (só essa linha e o "Revises" abaixo).
 
-Revision ID: 0597_celulares
-Revises: 0596_financeiro_estoque_flex
+Revision ID: 0600_celulares
+Revises: 0599_import_lotes_tag
 Create Date: 2026-12-09
 """
 
@@ -41,8 +41,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0597_celulares"
-down_revision: str | None = "0596_financeiro_estoque_flex"
+revision: str = "0600_celulares"
+down_revision: str | None = "0599_import_lotes_tag"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

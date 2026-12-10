@@ -52,7 +52,7 @@ O `davinci-deploy` recusa mudança em `docker-compose*.yml` e `infra/`. Como no 
 4. No `.env`, opcional: `CELULARES_USUARIOS=<id do admin de confiança>` (vazio = só o dono).
    É o **id** (UUID) do usuário, não o e-mail (o e-mail se troca na tela de Usuários):
    `select id from users where email = '…';`. E-mail na lista é ignorado (fica no log).
-5. Build, migration (0597) com a imagem nova e `up -d` sem listar serviços (o roteiro de sempre).
+5. Build, migration (0600_celulares) com a imagem nova e `up -d` sem listar serviços (o roteiro de sempre).
    A api é recriada: entra na `celulares_net` e ganha os volumes.
 6. Conferir:
    - `docker compose ps celulares_tunel` = healthy; `docker logs davinci-celulares_tunel-1`;
