@@ -368,7 +368,8 @@ const principal = async () => {
     // Os textos novos da tela não citam o Bling.
     const { TITULO_CATALOGO, AJUDA_TABELA } = modulo(['TITULO_CATALOGO', 'AJUDA_TABELA'], {}, ['TITULO_CATALOGO', 'AJUDA_TABELA'])
     assert.doesNotMatch(TITULO_CATALOGO + JSON.stringify(AJUDA_TABELA), /Bling/)
-    assert.match(TITULO_CATALOGO, /Vazio = sem preço de catálogo \(não envia\)\.$/)
+    // M-704 (09/12/2026): as colunas ML Catálogo calculam sobre o custo da linha, não sobre o Catálogo.
+    assert.match(TITULO_CATALOGO, /calculam sobre o custo da linha \(kit 1\), igual ao ML kit 1 — não sobre este valor\.$/)
     console.log('pricing-sem-subaba-produtos-m529: textos ok')
   }
 

@@ -28,6 +28,7 @@ from app.erp_local import (
     bling_compat,
     bling_mirror,
     bling_old_orders,
+    bling_presencial,
     ml_shipping,
     native_ingest,
     stock_check,
@@ -192,7 +193,9 @@ SIGNATURE_SQL = (
     "SELECT count(*), max(rowid) FROM bling_object_orders",
     "SELECT * FROM bling_mirror_orders",
     "SELECT * FROM bling_mirror_items",
+    "SELECT * FROM bling_mirror_order_display",
     bling_old_orders.SIGNATURE_SQL,
+    bling_presencial.SIGNATURE_SQL,
 )
 
 _cache, _lock = {}, threading.Lock()
@@ -427,6 +430,7 @@ def _sources(db, before=None):
         if s.get("bling_store_id") and s.get("integration_id")
     }
     mirror_raw = dict(_safe(db, "SELECT store_number,items FROM bling_mirror_items"))
+    display_raw = dict(_safe(db, "SELECT store_number,items FROM bling_mirror_order_display"))
     # Bling's orders of the last 3 months (read once an hour): reread only when they changed.
     old_sig = _signature(db, (bling_old_orders.SIGNATURE_SQL,))
     old = before["old"] if before.get("old_sig") == old_sig else bling_old_orders.all_orders(db)
@@ -443,6 +447,8 @@ def _sources(db, before=None):
         "old_sig": old_sig,
         "mirror_raw": mirror_raw,
         "mirror": _parsed(mirror_raw, before.get("mirror_raw", {}), before.get("mirror", {})),
+        "display_raw": display_raw,
+        "display": _parsed(display_raw, before.get("display_raw", {}), before.get("display", {})),
         "teams": teams,
         "by_code": by_code,
         "tracking_raw": tracking_raw,
@@ -491,7 +497,7 @@ def _item(src, sku, name, quantity):
             )
     item = {
         "sku": sku,
-        "nome": (product[0] if product else "") or name or "",
+        "nome": name or (product[0] if product else "") or "",
         "quantidade": _qty(quantity),
         "categoria": src["categories"].get(sku, ""),
         "tag": _tag(sku),
@@ -657,12 +663,15 @@ def _direct_row(src, recipients, channel, store, sale, before):
     shows changed (a new reading elsewhere rebuilds only what it touches)."""
     key = sale["key"]
     bling = src["bling"].get(key) or _old_link(src, key)
+    historical = src["old"].get(key)
     readings = tuple(recipients.get((channel, store, e)) for e in sale["unit"])
     memo = (
         sale["parsed"],
         bling.get("number"),
         bling.get("situation"),
         src["mirror_raw"].get(key),
+        src["display_raw"].get(key),
+        historical if key not in src["display"] else None,
         readings,
         src["tracking_raw"].get((channel, store, key)),
         (channel, store, key) in src["labels"],
@@ -702,7 +711,22 @@ def _direct_row(src, recipients, channel, store, sale, before):
     ]
     if mirror:
         lines = _with_lots(src, mirror, lines)
-    return _finish(row, src, lines, sale)
+    display = store_sales.display_items(src["display"].get(key), historical, row["bling_number"])
+    return _finish_display(row, src, lines, display, sale)
+
+
+def _finish_display(row, src, lines, display, sale=None):
+    """Keep the commercial representation for groups outside the corrected items' stock tags."""
+    original = _finish(row, src, lines, sale)
+    if not display:
+        return original
+    recorded = [{**item, "quantity": _decimal(item["quantity"])} for item in display]
+    shown = _finish(dict(original), src, recorded, sale)
+    if shown["itens"] != original["itens"]:
+        shown["_original_items"] = {
+            key: original[key] for key in ("itens", "_skus", "_tags", "_cats", "_text")
+        }
+    return shown
 
 
 def _with_lots(src, mirror, lines):
@@ -761,7 +785,39 @@ def _copy_rows(db, src, recipients):
                     "quantity": _decimal(item.get("quantity")),
                 }
             )
-        rows.append(_finish(row, src, lines))
+        display = store_sales.display_items(
+            src["display"].get(number), src["old"].get(number), row["bling_number"]
+        )
+        rows.append(_finish_display(row, src, lines, display))
+    return rows
+
+
+def _presenciais(db, src):
+    rows = []
+    for number, data in _safe(db, bling_presencial.SIGNATURE_SQL):
+        order = json.loads(data)
+        lines = [{**item, "quantity": _decimal(item["quantity"])} for item in order["items"]]
+        row = {
+            "number": "",
+            "bling_number": number,
+            "channel": bling_presencial.CHANNEL,
+            "store_id": bling_presencial.STORE,
+            "store": order["name"] or bling_presencial.NAME,
+            "created_at": bling_old_orders.moment(order["day"]),
+            "status": "Cópia do Bling",
+            "source": "bling_copy",
+            "total": order["total"],
+            "skus": sorted({i["sku"] for i in lines}),
+            "bling_situation": store_sales._situation_id(order["situation"]),
+            "buyer": "",
+            "cep": "",
+            "blocked": ["Venda presencial consultada pelo Bling"],
+            "_ref": ("copy",),
+        }
+        _finish(row, src, lines)
+        row["equipe"] = order["equipe"]
+        row["plataforma"] = "Presencial"
+        rows.append(row)
     return rows
 
 
@@ -783,6 +839,7 @@ def _old_rows(db, src, have, before):
             account,
             live.get("number"),
             live.get("situation"),
+            src["display_raw"].get(number),
             src["tracking_raw"].get((channel, store, number)),
             (channel, store, number) in src["labels"],
             tuple(src["objects"].get(number, ())),
@@ -814,12 +871,15 @@ def _old_rows(db, src, have, before):
                 {
                     "sku": i["sku"],
                     "seller_sku": i["sku"],
-                    "name": "",
+                    "name": i.get("name", ""),
                     "quantity": _decimal(i["quantity"]),
                 }
                 for i in items
             ]
-            row = _finish(row, src, lines)
+            display = store_sales.display_items(
+                src["display"].get(number), order, row["bling_number"]
+            )
+            row = _finish_display(row, src, lines, display)
         kept[number] = row
         rows.append(row)
     return rows, kept
@@ -894,6 +954,11 @@ def _build(db, previous):
         db, src, {r["number"] for r in rows}, (previous or {}).get("old_rows")
     )
     rows.extend(old_rows)
+    # The channel and physical copies can be from different readings during a correction.
+    physical = _presenciais(db, src)
+    if physical:
+        system_numbers = {r["bling_number"] for r in rows}
+        rows.extend(r for r in physical if r["bling_number"] not in system_numbers)
     rows.sort(key=lambda s: s["created_at"], reverse=True)
     return {
         "src": src,
@@ -1111,15 +1176,45 @@ def within(row, cerca):
         return False
     if cerca["tags"] is None:
         return True
+    if row["channel"] == bling_presencial.CHANNEL:
+        return _display_within(row["itens"], cerca)
+    return any(_sku_within(sku, cerca) for sku in row.get("bling_skus") or row["skus"])
+
+
+def _sku_within(sku, cerca):
     from app.services.sku_tags import classify_sku_tag
 
     memo = cerca["memo"]
-    for sku in row.get("bling_skus") or row["skus"]:
-        if sku not in memo:
-            memo[sku] = classify_sku_tag(sku, cerca["centros"])
-        if memo[sku] in cerca["tags"]:
-            return True
-    return False
+    if sku not in memo:
+        memo[sku] = classify_sku_tag(sku, cerca["centros"])
+    return memo[sku] in cerca["tags"]
+
+
+def _display_within(items, cerca):
+    for item in items:
+        for part in (item, *item["componentes"]):
+            sku = part["sku"]
+            if not _sku_within(sku, cerca):
+                return False
+            if "+" in sku and not all(_sku_within(code, cerca) for code in sku.split("+")):
+                return False
+    return True
+
+
+def scoped_rows(rows, cerca):
+    """A new item or lot must not broaden a group's visibility, including search and Excel."""
+    if cerca is None:
+        return rows
+    visible = []
+    for row in rows:
+        if not within(row, cerca):
+            continue
+        if cerca["tags"] is not None and row.get("_original_items") and not _display_within(
+            row["itens"], cerca
+        ):
+            row = {**row, **row["_original_items"]}
+        visible.append(row)
+    return visible
 
 
 def passes(row, f):
@@ -1175,8 +1270,6 @@ def _chosen(rows, f):
     number was not found when it was in another situation. Only the whole number counts (the
     marketplace's or the system's): no two sales share one (40,449 of 40,449 on 30/11/2026) and
     none is another's (the system's has 6 digits, the shortest marketplace's has 14)."""
-    if f.get("cerca") is not None:  # before everything: nothing outside it is ever found
-        rows = [r for r in rows if within(r, f["cerca"])]
     chosen = [r for r in rows if passes(r, f)]
     if not f["q"]:
         return ordered(chosen, f["ordem"]), frozenset()
@@ -1219,7 +1312,7 @@ def com_estoque(item, catalogo):
     p = catalogo.get(item["sku"])
     return {
         **item,
-        "nome": p["nome"] if p else item["nome"],
+        "nome": item["nome"] or (p["nome"] if p else ""),
         "estoque": p["disponivel"] if p else None,
     }
 
@@ -1236,7 +1329,9 @@ def lista(db, body=None):
     if offset < 0 or not 1 <= limit <= LIMIT_MAX:
         raise _fail("página")
     built = rows(db)
-    chosen, outside = _chosen(built["rows"], f)
+    visible = scoped_rows(built["rows"], f["cerca"])
+    chosen, outside = _chosen(visible, f)
+    options = built["options"] if f["cerca"] is None else _options(visible, built["situations"])
     items = _page(db, chosen, offset, limit, outside)
     catalogo = stock_consult.dos_pedidos(db, items)
     for row in items:
@@ -1249,14 +1344,14 @@ def lista(db, body=None):
         "offset": offset,
         "limit": limit,
         "situations": built["situations"],
-        "opcoes": built["options"],
+        "opcoes": options,
     }
 
 
 def filtered(db, body=None):
     """Every row that passes the filters, in the order asked, without the page cut."""
     f = filters(body)
-    return _chosen(rows(db)["rows"], f)[0]
+    return _chosen(scoped_rows(rows(db)["rows"], f["cerca"]), f)[0]
 
 
 def old_listing(db, query="", offset=0, limit=50, situation=None):

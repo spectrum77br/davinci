@@ -9,9 +9,16 @@ and no CPF/CNPJ leave this route. Only reads.
 """
 
 import json
+from collections import defaultdict
 from decimal import Decimal
 
-from app.erp_local import bling_old_orders, store_sales, store_sales_docs
+from app.erp_local import (
+    bling_mirror,
+    bling_old_orders,
+    bling_presencial,
+    store_sales,
+    store_sales_docs,
+)
 from app.erp_local.core import ERPError
 from app.erp_local.listings import PLATFORMS
 from app.erp_local.store_sales_filtros import _cep, _decimal, _qty, _reference
@@ -48,6 +55,9 @@ def _parts(db, sku, quantity):
 
 def _product(db, sku, name, quantity, total):
     kit, parts = _parts(db, sku, quantity)
+    if not name:
+        named = db.execute("SELECT name FROM products WHERE sku=?", (sku,)).fetchone()
+        name = named["name"] if named else ""
     return {
         "sku": sku,
         "nome": name or "",
@@ -56,6 +66,39 @@ def _product(db, sku, name, quantity, total):
         "kit": kit,
         "componentes": parts,
     }
+
+
+def _products(db, number, bling_number, original, historical):
+    display = store_sales.display_items(
+        bling_mirror.display_items(db, number), historical, bling_number
+    )
+    if not display:
+        return [_product(db, i["sku"], i["name"], i["quantity"], i["total"]) for i in original]
+
+    # Reuse a sale price only when the SKU has a single known price and all its units match.
+    # A substitution, extra or differently priced repeat has only its recorded line price.
+    prices = defaultdict(set)
+    original_qty, displayed_qty = defaultdict(Decimal), defaultdict(Decimal)
+    for item in original:
+        sku = item["sku"].casefold()
+        prices[sku].add(item["unit_price"] if item["quantity"] is not None else None)
+        original_qty[sku] += item["quantity"] or Decimal(0)
+    for item in display:
+        displayed_qty[item["sku"].casefold()] += _decimal(item["quantity"])
+    products = []
+    for item in display:
+        sku = item["sku"].casefold()
+        quantity = _decimal(item["quantity"])
+        price = _decimal(item.get("price"))
+        if (
+            original_qty[sku] == displayed_qty[sku]
+            and len(prices[sku]) == 1
+            and None not in prices[sku]
+        ):
+            price = next(iter(prices[sku]))
+        total = quantity * price if price is not None else None
+        products.append(_product(db, item["sku"], item.get("name"), quantity, total))
+    return products
 
 
 def _client(buyer, recipient):
@@ -77,21 +120,28 @@ def _copy(db, channel, store, number):
         if (kind, code, found) != (channel, store, number):
             continue
         sale = store_sales._copy_row(order, found, code, kind, store_sales._bling_orders(db))
-        products, totals = [], []
+        original, totals = [], []
         for item in order.get("items") or []:
             sku = str(item.get("sku") or "")
             quantity, price = _decimal(item.get("quantity")), _decimal(item.get("unit_price"))
             total = None if quantity is None or price is None else quantity * price
             totals.append(total)
-            named = db.execute("SELECT name FROM products WHERE sku=?", (sku,)).fetchone()
-            products.append(
-                _product(db, sku, named["name"] if named else item.get("name"), quantity, total)
+            original.append(
+                {
+                    "sku": sku,
+                    "name": item.get("name"),
+                    "quantity": quantity,
+                    "unit_price": price,
+                    "total": total,
+                }
             )
         return {
             **_head(sale, channel),
             "source": "bling_copy",
             "cliente": {"nome": "", "endereco": "", "cep": "", "cidade": ""},
-            "produtos": products,
+            "produtos": _products(
+                db, number, sale["bling_number"], original, bling_old_orders.one(db, number)
+            ),
             "totais": {
                 "produtos": None
                 if not totals or None in totals
@@ -116,28 +166,65 @@ def _old(db, channel, store, number):
     if not account or account[:2] != (channel, store):
         raise ERPError(*NOT_FOUND, 404)
     live = store_sales._bling_orders(db).get(number) or {}
-    products, totals = [], []
+    original, totals = [], []
     for item in json.loads(order[5]):
         quantity, price = _decimal(item.get("quantity")), _decimal(item.get("price"))
         total = None if quantity is None or price is None else quantity * price
         totals.append(total)
-        named = db.execute("SELECT name FROM products WHERE sku=?", (item["sku"],)).fetchone()
-        products.append(_product(db, item["sku"], named["name"] if named else "", quantity, total))
+        original.append(
+            {
+                "sku": item["sku"],
+                "name": item.get("name"),
+                "quantity": quantity,
+                "unit_price": price,
+                "total": total,
+            }
+        )
+    bling_number = str(live.get("number") or order[0])
     return {
         "number": number,
         "channel": channel,
         "store_id": store,
         "store": account[2],
         "plataforma": PLATFORMS.get(channel, channel),
-        "bling_number": str(live.get("number") or order[0]),
+        "bling_number": bling_number,
         "created_at": bling_old_orders.moment(order[2]),
         "source": "bling_copy",
         "cliente": {"nome": "", "endereco": "", "cep": "", "cidade": ""},
-        "produtos": products,
+        "produtos": _products(db, number, bling_number, original, order),
         "totais": {
             "produtos": None if not totals or None in totals else _money(sum(totals, Decimal(0))),
             "desconto": None,
             "total": order[4] or None,
+        },
+    }
+
+
+def _presencial(db, store, number):
+    order = bling_presencial.one(db, number) if store == bling_presencial.STORE else None
+    if order is None:
+        raise ERPError(*NOT_FOUND, 404)
+    products, totals = [], []
+    for item in order["items"]:
+        quantity, price = _decimal(item["quantity"]), _decimal(item["price"])
+        total = price * quantity if price is not None else None
+        products.append(_product(db, item["sku"], item["name"], quantity, total))
+        totals.append(total)
+    return {
+        "number": "",
+        "bling_number": number,
+        "channel": bling_presencial.CHANNEL,
+        "store_id": store,
+        "store": order["name"] or bling_presencial.NAME,
+        "plataforma": "Presencial",
+        "created_at": bling_old_orders.moment(order["day"]),
+        "source": "bling_copy",
+        "cliente": {"nome": "", "endereco": "", "cep": "", "cidade": ""},
+        "produtos": products,
+        "totais": {
+            "produtos": _money(sum(totals)) if None not in totals else None,
+            "desconto": None,
+            "total": _money(_decimal(order["total"])),
         },
     }
 
@@ -158,6 +245,8 @@ def resumo(db, channel, store, number):
     channel, store, number = (str(v or "").strip() for v in (channel, store, number))
     if not channel or not store or not number:
         raise ERPError(*NOT_FOUND, 404)
+    if channel == bling_presencial.CHANNEL:
+        return _presencial(db, store, number)
     try:
         sale = store_sales_docs.detail(db, channel, store, number)
     except ERPError as error:
@@ -165,23 +254,16 @@ def resumo(db, channel, store, number):
             raise
         return _copy(db, channel, store, number)
     # Older than the live mirror's 30 days: the number comes from the 3 months' reading.
-    bling = store_sales._bling_orders(db).get(number) or bling_old_orders.link(db, number)
-    products = [
-        _product(
-            db,
-            item.get("sku") or item.get("seller_sku") or "",
-            item.get("name"),
-            item.get("quantity"),
-            item.get("total"),
-        )
-        for item in sale["items"]
-    ]
+    historical = bling_old_orders.one(db, number)
+    bling = store_sales._bling_orders(db).get(number) or {}
+    bling_number = str(bling.get("number") or (historical[0] if historical else ""))
+    original = [{**i, "sku": i.get("sku") or i.get("seller_sku") or ""} for i in sale["items"]]
     discount = sale.get("discount")
     return {
-        **_head({**sale, "bling_number": str(bling.get("number") or "")}, channel),
+        **_head({**sale, "bling_number": bling_number}, channel),
         "source": None,
         "cliente": _client(sale.get("buyer") or {}, sale.get("recipient") or {}),
-        "produtos": products,
+        "produtos": _products(db, number, bling_number, original, historical),
         "totais": {
             "produtos": _money(sale.get("items_total")),
             "desconto": _money(discount) if discount is not None and discount > 0 else None,

@@ -86,6 +86,9 @@ const loteBase = (o) => ({
   saldo: '0.00', prazo: null, transportadora: null, obs: null, taxa: null, frete_pct: null, adicional: null,
   bling_stock_total: 0, bling_stock_sent: 0, bling_stock_skipped: 0, bling_stock_errors: 0, di_numero: null,
   tem_simulacao_pdf: false, tem_di_pdf: false, di_pagamento: null, centros_custo: [], produtos: 0, quantidade: 0,
+  // M-680: com a Tag escolhida (sem ela o painel não fecha o lote; o caso sem Tag está em
+  // tests/importacao-tag-lote-m680.cjs).
+  tag: '.ci',
   ...o, is_aberto: !o.fechamento,
 })
 const LOTES = () => [
@@ -114,6 +117,9 @@ const LOTES = () => [
 const ORDEM = ['ag232', 'ag299', 'ag300', 'ag250', 'el01', 'el02', 'el04', 'el05', 'ml25', 'ml26', 'ml27', 'ml28', 'i48', 'ml29']
 const FECHADOS = ['ag232', 'ag250', 'el01', 'el02', 'ml25', 'ml26', 'ml27', 'i48']
 const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechamento', 'Prazo', 'Valor previsto', 'Valor realizado', 'Saldo', 'Produtos', 'Quantidade', 'Transportadora', 'Taxa', 'Frete %', 'Adicional', 'DUIMP', 'Simulação']
+// M-680 (09/12/2026): a aba tem a coluna Tag logo depois de Adicional (a lib, lib/importacaoAbaLote.ts,
+// não mudou: ROTULOS continua sendo o dela). A ordem de fábrica do Layout da aba, idem.
+const ROTULOS_ABA = [...ROTULOS.slice(0, 15), 'Tag', ...ROTULOS.slice(15)]
 
 ;(async () => {
   // ═══════════════════════════════════════════════════════════════ 1. as regras soltas
@@ -425,7 +431,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     // Tabela .tabela-padrao, cabeçalho de uma linha.
     assert.ok(tabela().classList.contains('tabela-padrao'))
     assert.equal(tabela().querySelectorAll('thead > tr').length, 1, 'cabeçalho de uma linha')
-    assert.deepEqual(cabecalho(), ROTULOS)
+    assert.deepEqual(cabecalho(), ROTULOS_ABA)
     assert.deepEqual(ids(), ORDEM, 'na ordem da rota')
     // EL02 | Eletro | Fechado | 22/04/2026 | 02/11/2026 | 194 | 392.000,00 | 384.286,53 | 7.713,47 | 2 | 800 | — | — | — | — | 26BR0002129910-3 + "PDF" | "+ PDF".
     const el02 = linhaDe('el02')
@@ -441,7 +447,8 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     // AG299: maiúsculas, aberto, sem fechamento e prazo; king; 5,6; 18; 12,00; Simulação "PDF".
     const ag299 = celulas(linhaDe('ag299'))
     assert.deepEqual(ag299.slice(0, 15), ['AG299', 'Celular', 'Aberto', '11/05/2026', '—', '—', '390.480,00', '372.393,60', '18.086,40', '7', '636', 'king', '5,6', '18', '12,00'])
-    assert.equal(ag299[16], 'PDF')
+    // M-680: a Tag (15) entre Adicional e DUIMP; a Simulação passou a 17.
+    assert.deepEqual([ag299[15], ag299[17]], ['.ci', 'PDF'])
     assert.deepEqual(celulas(linhaDe('ag300')).slice(12, 15), ['5,64', '14', '12,00'], 'Taxa 5,64; Frete % 14; Adicional 12,00')
     assert.equal(celulas(linhaDe('ag250'))[1], 'Celular, Mala')
     assert.equal(celulas(linhaDe('i48'))[1], '—')
@@ -452,7 +459,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     assert.equal(texto(link), 'AG232')
     assert.equal(link.getAttribute('aria-expanded'), 'false')
     // Total: Valor previsto, Valor realizado, Saldo (soma dos saldos) e Quantidade; Produtos sem total.
-    assert.deepEqual(celulas(total()), ['Total', '', '', '', '', '', '7.363.816,00', '4.695.900,65', '275.615,35', '', '39.344', '', '', '', '', '', ''])
+    assert.deepEqual(celulas(total()), ['Total', '', '', '', '', '', '7.363.816,00', '4.695.900,65', '275.615,35', '', '39.344', '', '', '', '', '', '', ''])
     assert.ok(total().closest('tfoot'), 'a última linha (tfoot)')
     // Nada se edita na tabela.
     assert.equal(tabela().querySelectorAll('input, select, textarea').length, 0)
@@ -529,13 +536,13 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     montar()
     await tick()
     const menu = document.querySelector('[data-menu-layout-lotes]')
-    assert.deepEqual([...menu.querySelectorAll('label')].map(texto), ROTULOS.slice(1), 'as colunas na ordem da tela, menos Lote')
+    assert.deepEqual([...menu.querySelectorAll('label')].map(texto), ROTULOS_ABA.slice(1), 'as colunas na ordem da tela, menos Lote')
     assert.ok([...menu.querySelectorAll('input[type="checkbox"]')].every((c) => c.checked), 'começam marcadas')
     document.querySelector('[data-campo="layout-lotes-centro_custo"]').click()
     document.querySelector('[data-campo="layout-lotes-saldo"]').click()
     await tick()
-    assert.deepEqual(cabecalho(), ROTULOS.filter((r) => r !== 'Centro de custo' && r !== 'Saldo'))
-    assert.equal(linhaDe('el02').children.length, 15)
+    assert.deepEqual(cabecalho(), ROTULOS_ABA.filter((r) => r !== 'Centro de custo' && r !== 'Saldo'))
+    assert.equal(linhaDe('el02').children.length, 16)
     assert.deepEqual(celulas(total()).slice(0, 8), ['Total', '', '', '', '', '7.363.816,00', '4.695.900,65', ''], 'o Total acompanha as colunas')
     assert.equal(localStorage.getItem('importacao.lotes.colunasOcultas'), 'centro_custo,saldo', 'fica neste navegador')
     // Busca e filtros não ficam guardados; o Layout fica.
@@ -545,7 +552,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     assert.deepEqual(ids(), ['ml25', 'ml26', 'ml27'])
     montar()
     await tick()
-    assert.deepEqual(cabecalho(), ROTULOS.filter((r) => r !== 'Centro de custo' && r !== 'Saldo'), 'o Layout volta')
+    assert.deepEqual(cabecalho(), ROTULOS_ABA.filter((r) => r !== 'Centro de custo' && r !== 'Saldo'), 'o Layout volta')
     assert.equal(document.querySelector('[data-campo="busca-lote"]').value, '', 'a busca não')
     assert.deepEqual(ids(), ORDEM, 'os filtros não')
     clicar(acao('layout-lotes-limpar'))
@@ -554,7 +561,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     assert.deepEqual(celulas(total()), ['Total'])
     clicar(acao('layout-lotes-marcar-todas'))
     await tick()
-    assert.deepEqual(cabecalho(), ROTULOS)
+    assert.deepEqual(cabecalho(), ROTULOS_ABA)
     assert.equal(localStorage.getItem('importacao.lotes.colunasOcultas'), '')
   }
 
@@ -596,7 +603,8 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
   {
     const CHAVE = 'importacao.lotes.colunasOrdem'
     const OCULTAS = 'importacao.lotes.colunasOcultas'
-    const FABRICA = A.COLUNAS_LOTE.slice(1).map((c) => c.chave)
+    // M-680: a Tag logo depois de Adicional.
+    const FABRICA = A.COLUNAS_LOTE.slice(1).map((c) => c.chave).flatMap((c) => (c === 'adicional' ? [c, 'tag'] : [c]))
     const antesDe = (chave, alvo, ordem = FABRICA) => ordem.filter((c) => c !== chave).flatMap((c) => (c === alvo ? [chave, c] : [c]))
     const guardada = () => localStorage.getItem(CHAVE)
     const menu = () => document.querySelector('[data-menu-layout-lotes]')
@@ -659,7 +667,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     montar()
     await tick()
     deFabrica = retrato()
-    assert.equal(Object.keys(deFabrica).length, 17)
+    assert.equal(Object.keys(deFabrica).length, 18)
     confere(FABRICA)
     assert.equal(guardada(), null, 'abrir não grava')
 
@@ -694,7 +702,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     await ponteiro(window, 'pointerup', meio('centro_custo') - 4)
     const NOVA = antesDe('saldo', 'centro_custo')
     assert.deepEqual([noMenu(), guardada(), localStorage.getItem(OCULTAS)], [NOVA, JSON.stringify(NOVA), null])
-    assert.deepEqual(cabecalho(), ['Lote', 'Saldo', ...ROTULOS.slice(1).filter((r) => r !== 'Saldo')])
+    assert.deepEqual(cabecalho(), ['Lote', 'Saldo', ...ROTULOS_ABA.slice(1).filter((r) => r !== 'Saldo')])
     assert.deepEqual(celulas(linhaDe('el02')).slice(0, 4), ['EL02', '7.713,47', 'Eletro', 'Fechado'])
     assert.deepEqual(celulas(total()).slice(0, 3), ['Total', '127.713,47', ''], 'a soma vai junto')
     const planilha = excel()
@@ -776,7 +784,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     await tick()
     clicar(acao('layout-lotes-ordem-original'))
     await tick()
-    assert.deepEqual([noMenu(), cabecalho()], [FABRICA, ROTULOS.filter((r) => r !== 'Saldo')])
+    assert.deepEqual([noMenu(), cabecalho()], [FABRICA, ROTULOS_ABA.filter((r) => r !== 'Saldo')])
     assert.deepEqual([guardada(), localStorage.getItem(OCULTAS), ids()], [null, 'saldo', FECHADOS])
     localStorage.removeItem(OCULTAS)
 
@@ -1223,10 +1231,12 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     assert.match(SCRIPT, /if \(menuCentroAberto\.value \|\| menuSituacaoAberto\.value \|\| menuLayoutAberto\.value\) return true/)
     assert.match(SCRIPT, /const RELEITURA_MS = 60_000/)
     assert.equal((SCRIPT.match(/localStorage\./g) || []).length, 2, 'só o Layout vai ao navegador')
-    // 02/12/2026: só a vigia da entrada de estoque lê com categoria (o departamento do lote vigiado,
-    // Celular ou Mala; nunca categoria=lote).
-    assert.deepEqual((TPL + SCRIPT).match(/categoria=[^\s`'"]*/g), ['categoria=${dep}'], 'só a vigia, pelo departamento')
-    assert.match(SCRIPT, /if \(dep === 'celular' \|\| dep === 'mala'\) deps\.add\(dep\)/)
+    // 02/12/2026: só a vigia da entrada de estoque lê com categoria (o departamento do lote vigiado;
+    // nunca categoria=lote). M-680 (09/12/2026): e a leitura das tags_envio (GET /config, pelo
+    // departamento do lote do painel); a vigia em todo departamento (antes só Celular ou Mala).
+    assert.deepEqual((TPL + SCRIPT).match(/categoria=[^\s`'"]*/g), ['categoria=${dep}', 'categoria=${dep}'], 'a vigia e as tags, pelo departamento')
+    assert.match(SCRIPT, /if \(dep\) deps\.add\(dep\)/)
+    assert.doesNotMatch(SCRIPT, /dep === 'celular' \|\| dep === 'mala'/, 'M-680: em todo departamento')
     assert.doesNotMatch(TPL, /Bling|\bDI\b/)
     assert.doesNotMatch(TPL, /(bg|text|border|accent)-(blue|gray|slate|zinc|neutral|sky|indigo)-\d/, 'a barra e a tabela só com as cores do tema')
     // Na tabela nada se edita: o painel e a janela são os da grade (mesmos componentes).

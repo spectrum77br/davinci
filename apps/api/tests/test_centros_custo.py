@@ -136,7 +136,8 @@ async def test_lista_quem_ve_produtos(client, make_user, auth_as, base, db):
         ("Brinquedos", False),
     ]
     assert all(
-        set(c) == {"id", "nome", "fixo", "segment_id", "tabela_contas", "tabela_precos"}
+        # M-674: e a caixinha "Compras" (test_centros_custo_m674.py).
+        set(c) == {"id", "nome", "fixo", "segment_id", "tabela_contas", "tabela_precos", "compras"}
         for c in r.json()
     )
 
@@ -561,11 +562,13 @@ async def test_0514_igual_ao_model_semeia_as_tres_raizes_e_desce(db):
         await db.commit()
         da_migration = await _catalogo(db, rascunho)
         assert da_migration["colunas"], "a migration não criou a tabela"
-        # A coluna tabela_precos é da 0528 (M-153; test_centros_custo_m153.py confere a 0528).
+        # A coluna tabela_precos é da 0528 (M-153; test_centros_custo_m153.py confere a 0528) e a
+        # compras, da 0597 (M-674; test_centros_custo_m674.py confere a 0597).
+        depois = ("tabela_precos", "compras")
         do_modelo = await _catalogo(db, modelo)
-        do_modelo["colunas"] = [c for c in do_modelo["colunas"] if c[0] != "tabela_precos"]
+        do_modelo["colunas"] = [c for c in do_modelo["colunas"] if c[0] not in depois]
         do_modelo["constraints"] = [
-            c for c in do_modelo["constraints"] if "tabela_precos" not in c[0]
+            c for c in do_modelo["constraints"] if not any(d in c[0] for d in depois)
         ]
         assert da_migration == do_modelo
         assert await _linhas() == [

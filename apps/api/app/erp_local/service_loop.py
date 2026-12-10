@@ -1264,8 +1264,12 @@ def main():
 
             log.info("espelho do Bling %s", bling_mirror.run(erp))
             # Bling's orders of the last 3 months (the sales the ERP did not read): once an hour.
-            from app.erp_local import bling_old_orders
+            from app.erp_local import bling_old_orders, bling_presencial
 
+            try:
+                log.info("vendas presenciais do Bling %s", bling_presencial.run(erp))
+            except (ERPError, OSError, ValueError, sqlite3.Error) as error:
+                log.warning("vendas presenciais não lidas: %s", type(error).__name__)
             old = bling_old_orders.run(erp)
             if old is not None:
                 log.info("pedidos antigos do Bling %s", old)

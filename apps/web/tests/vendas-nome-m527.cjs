@@ -88,7 +88,8 @@ function textosDoCodigo(codigo, arquivo) {
   assert.equal((dt.match(/em Pedidos, Produtos, Vendas, Logística e Faturamento/g) || []).length, 3, 'Lojas › Equipe: as telas com Vendas')
   assert.doesNotMatch(dt, /Produtos, Preços, Logística/)
   const cc = ler('pages/cadastro-centro-custo.vue')
-  assert.match(cc, /<th class="px-2 py-2">Vendas<\/th>\s*<th class="px-2 py-2">Tabela de contas<\/th>/, 'Centro de custo: a caixinha Vendas, no mesmo lugar')
+  // M-674: a Compras entrou entre a Vendas e a Tabela de contas.
+  assert.match(cc, /<th class="px-2 py-2">Vendas<\/th>\s*<th class="px-2 py-2">Compras<\/th>\s*<th class="px-2 py-2">Tabela de contas<\/th>/, 'Centro de custo: a caixinha Vendas, no mesmo lugar')
 }
 
 // ------------------------------------------------------------------ nenhuma tela mostra o nome antigo

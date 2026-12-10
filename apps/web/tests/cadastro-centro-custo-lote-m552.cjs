@@ -243,7 +243,7 @@ async function montar({ role = 'admin', ...opcoes } = {}) {
   // ---------------------------------------------------------------- (a) sem Ações, a caixinha, o contador
   {
     const t = await montar()
-    assert.deepEqual([...t.el.querySelectorAll('thead th')].map(texto), ['', 'Nome', 'Vendas', 'Tabela de contas'], 'sem Ações; a caixinha na frente')
+    assert.deepEqual([...t.el.querySelectorAll('thead th')].map(texto), ['', 'Nome', 'Vendas', 'Compras', 'Tabela de contas'], 'sem Ações; a caixinha na frente (M-674: + Compras)')
     assert.equal(t.$('thead th').getAttribute('aria-label'), 'Seleção')
     assert.equal(t.$('[data-acao="editar"]'), null, 'sem lápis')
     assert.equal(t.$('[data-acao="excluir"]'), null, 'sem a lixeira de um por vez')

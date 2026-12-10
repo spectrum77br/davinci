@@ -52,17 +52,30 @@ for (const platform of ['carrefour', 'netshoes']) {
 
 // Catalogue commission and shipping come from the base, but a configured
 // catalogue margin is valid even when the base margin has not been set.
+// M-704 (09/12/2026): the catalogue cost is the line cost (cost_kit1, 100 here),
+// never the separate preco_catalogo (200 here).
 const base = { ...kit, commission: 0.1, shipping2: 10 }
 const catalogue = {
   id: 'catalogue', canal: 'catalogo', conta_base_id: base.id,
   commission: 0.8, margin2: 0.8, shipping2: 500, margens_catalogo: { '2': 0.2 },
 }
 contasPorId.value.set(base.id, base)
-assert.equal(compute(catalogue, product), 278)
-assert.equal(compute({ ...catalogue, margens_catalogo: { '2': 0 } }, product), 233)
+assert.equal(compute(catalogue, product), Math.round((100 * 1.2 + 10) / 0.9))
+assert.equal(compute({ ...catalogue, margens_catalogo: { '2': 0 } }, product), Math.round((100 + 10) / 0.9))
 assert.equal(compute({ ...catalogue, margens_catalogo: {} }, product), null)
 base.margin2 = 0.1
-assert.equal(compute({ ...catalogue, margens_catalogo: {} }, product), 256)
+assert.equal(compute({ ...catalogue, margens_catalogo: {} }, product), Math.round((100 * 1.1 + 10) / 0.9))
+// Same margin as the base: the catalogue price is the ML kit 1 price of the base.
+assert.equal(compute({ ...catalogue, margens_catalogo: {} }, product), compute(base, product))
+// The cost changed in Estoque › Produtos: the catalogue follows it.
+assert.equal(compute({ ...catalogue, margens_catalogo: {} }, { ...product, cost_kit1: 500 }),
+  Math.round((500 * 1.1 + 10) / 0.9))
+// Without the line cost there is no price — the preco_catalogo never fills in.
+assert.equal(compute({ ...catalogue, margens_catalogo: {} }, { preco_catalogo: 200, product_type: 2 }), null)
+assert.equal(compute({ ...catalogue, margens_catalogo: {} }, { cost_kit1: 0, preco_catalogo: 200, product_type: 2 }), null)
+// And a product with no preco_catalogo still gets a catalogue price.
+assert.equal(compute({ ...catalogue, margens_catalogo: {} }, { cost_kit1: 100, preco_catalogo: null, product_type: 2 }),
+  Math.round((100 * 1.1 + 10) / 0.9))
 base.commission = null
 assert.equal(compute(catalogue, product), null, 'catalogue cannot invent a missing base commission')
 contasPorId.value.clear()
@@ -89,8 +102,8 @@ assert.equal(compute(catalogue, product), null, 'catalogue needs its base accoun
   contasPorId.value.set(base7.id, base7)
   const cat7 = { id: 'cat7', canal: 'catalogo', conta_base_id: base7.id, margens_catalogo: { '7': '0.5' } }
   const prod7 = { cost_kit1: 100, preco_catalogo: 200, product_type: 7 }
-  assert.equal(compute(cat7, prod7), Math.round((200 * 1.5 + 12) / 0.9))
-  assert.equal(compute({ ...cat7, margens_catalogo: { '7': null } }, prod7), Math.round((200 * 1.3 + 12) / 0.9))
+  assert.equal(compute(cat7, prod7), Math.round((100 * 1.5 + 12) / 0.9))
+  assert.equal(compute({ ...cat7, margens_catalogo: { '7': null } }, prod7), Math.round((100 * 1.3 + 12) / 0.9))
   contasPorId.value.clear()
 }
 console.log('Pricing missing-input and catalogue calculation checks passed')

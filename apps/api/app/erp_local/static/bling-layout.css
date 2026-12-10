@@ -1076,6 +1076,8 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-grid .pv-col-estoque{width:84px}.pv-grid .pv-col-categoria_venda{width:150px}
 .pv-grid .pv-col-resto{width:auto}.pv-grid>thead>tr>.pv-resto,.pv-grid>tbody>tr>.pv-resto{padding:0}
 .pv-grid .pv-col-produtos_categoria,.pv-grid .pv-col-produtos_condicoes,.pv-grid .pv-col-centro_custo,.pv-grid .pv-col-tag_envio{width:130px}
+/* 09/12/2026 (Marco): a Localização saiu do painel do Status e virou coluna do Layout; o texto comprido corta com "…" e vem inteiro na dica. */
+.pv-grid .pv-col-localizacao{width:220px}
 .pv-grid .pv-col-logistica{width:170px}.pv-grid .pv-linha.pv-log-grave{color:rgb(190,18,60);font-weight:500}
 .pv-grid .pv-col-cep{width:90px}.pv-grid .pv-col-etiqueta{width:156px}.pv-grid .pv-col-rastreamento{width:170px}.pv-grid .pv-col-chamado{width:104px}
 /* 08/12/2026: Horário de corte, Impressão e os vídeos (o que o Controle de Estoque e a Devolução guardam do

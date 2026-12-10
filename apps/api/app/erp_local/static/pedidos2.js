@@ -51,7 +51,9 @@ let pvVista='todos';
 const pvNaTela=()=>page==='orders'&&salesView==='store'&&!storeSaleDetail;
 function pvNoFlex(){return pvNaTela()&&pvVista==='flex'&&typeof flexAcesso!=='undefined'&&flexAcesso.ok&&typeof flexPedidosPage==='function';}
 const pvOnList=()=>pvNaTela()&&!pvNoFlex();
-const pvSaleKey=s=>`${s.channel}|${s.store_id}|${s.number}`;
+const pvPresencial=s=>s?.channel==='presencial';
+const pvNumeroDaVenda=s=>pvPresencial(s)?s.bling_number:s.number;
+const pvSaleKey=s=>`${s.channel}|${s.store_id}|${pvNumeroDaVenda(s)}`;
 const pvNorm=t=>String(t??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR');
 const pvAZ=(a,b)=>String(a).localeCompare(String(b),'pt-BR');
 const pvDash='—';
@@ -82,6 +84,11 @@ const pvColumns=[
  // (a mesma leitura do DaVinci): o que a plataforma disse e, onde ela não diz, a Impressão cadastrada
  // na conta (em cinza, e a dica diz que veio do cadastro). Só na tela, como o Status.
  ['envio','Envio',104],
+ // 09/12/2026 (Marco: "a localização do status tem que ser um campo do Layout, se desvincular do Status,
+ // como na Logística"): onde o envio está, que só se via abrindo o painel "Status do pedido N". É a mesma
+ // leitura do Status (o que a Logística guarda do pedido); a linha saiu do painel e virou esta coluna, que
+ // a pessoa marca ou não no Layout. Começa desmarcada e é só da tela, como Status, Envio e Logística.
+ ['localizacao','Localização',220],
  // 03/12/2026 (pedido do dono: "a parte de logística toda vai para dentro de Layout, com a mesma regra que
  // já é hoje, a pessoa escolhe se quer que apareça a coluna ou não"): o filtro "Logística" saiu da barra e
  // virou esta coluna, com o "Filtrar" dela no Layout. A célula diz em quais grupos da Logística o pedido
@@ -111,7 +118,7 @@ const pvColumns=[
 ].map(([key,label,width,head])=>({key,label,width,head:head||label}));
 const PV_PICK_COL=34,PV_NUMBER_COL=214;
 const pvDefault=new Set(['data','cliente','total','situacao','status','envio','previsao_entrega','conta','imprimir']);
-const PV_SO_NA_TELA=new Set(['status','envio','logistica','corte','imprimir','impressao','video_envio','video_devolucao']);
+const PV_SO_NA_TELA=new Set(['status','envio','localizacao','logistica','corte','imprimir','impressao','video_envio','video_devolucao']);
 // M-469 (04/12/2026): o Layout, a tabela e o Excel na ordem da pessoa (app.js, ordemLista), arrastando a linha no Layout;
 // a de fábrica é a de pvColumns. Caixinha e Pedido marketplace ficam parados. A escolha fica neste navegador.
 const PV_ORDEM={attr:'data-pv-ordem',colunas:['erp.pedidos2.colunas_ordem',()=>pvColumns],desenhar:()=>pvRender()};
@@ -152,7 +159,7 @@ const pvPicks=new Map();
 // vai ao Excel (`marcados`) segue só com a conta e o número da venda.
 const pvPickPedido=new Map();
 function pvPick(key,s,on){
- if(on&&s){pvPicks.set(key,{channel:s.channel,store_id:s.store_id,number:s.number});pvPickPedido.set(key,String(s.bling_number||''));}
+ if(on&&s){pvPicks.set(key,{channel:s.channel,store_id:s.store_id,number:pvNumeroDaVenda(s)});pvPickPedido.set(key,pvPresencial(s)?'':String(s.bling_number||''));}
  else{pvPicks.delete(key);pvPickPedido.delete(key);}
 }
 function pvPicksClear(){pvPicks.clear();pvPickPedido.clear();}
@@ -340,6 +347,8 @@ function pvStatusEnsure(){
  .finally(()=>{if(seq===pvStatus.seq&&pvOnList())pvRender();});
 }
 const pvStatusOf=s=>{const c=s?.bling_number?pvStatus.pedidos[String(s.bling_number)]:null;return c&&typeof c==='object'?c:null;};
+// A coluna Localização (09/12/2026): a dica da linha dela no Layout diz de onde o texto vem.
+const PV_LOCALIZACAO_DICA='Onde o envio está: o último movimento dos Correios ou, sem Correios, a situação do envio na plataforma (não o local físico)';
 // O texto da célula: o da Logística; sem caso, o que o ERP leu na conta (nas cópias ele vem vazio).
 const pvStatusTexto=s=>String(pvStatusOf(s)?.status||s?.status_nome||'');
 // O modo de envio do pedido ({modo, nome, detalhe, fonte}), ou null quando ninguém disse.
@@ -758,7 +767,7 @@ function pvLayoutMenu(){
  const row=c=>{
   const filter=PV_FILTERABLE.has(c.key)&&(!consulta||PV_CONSULTA_FILTRA.has(c.key)),on=filter&&pvLayoutOn(c.key),expanded=filter&&pvLayoutOpen.has(c.key);
   const link=filter?`<button type="button" class="p2-layout-link${on?' is-on':''}" data-pv-layout-filter="${c.key}" aria-expanded="${expanded}" aria-label="${on?'Filtro ligado':'Filtrar'}: ${esc(c.label)}">${on?'Filtro ligado':'Filtrar'}</button>`:'';
-  return `<div class="p2-layout-row" data-pv-layout-row="${c.key}">${ordemAlca(PV_ORDEM,c.key)}<label${c.key==='logistica'?pvTip(PV_LOGISTICA_DICA):''}><input type="checkbox" data-pv-column="${c.key}" ${pvShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?pvLayoutBox(c.key):''}`;
+  return `<div class="p2-layout-row" data-pv-layout-row="${c.key}">${ordemAlca(PV_ORDEM,c.key)}<label${c.key==='logistica'?pvTip(PV_LOGISTICA_DICA):c.key==='localizacao'?pvTip(PV_LOCALIZACAO_DICA):''}><input type="checkbox" data-pv-column="${c.key}" ${pvShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?pvLayoutBox(c.key):''}`;
  };
  const menu=open?`<div class="catalog-bar-menu p2-layout-menu lst-menu pv-menu" data-pv-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-pv-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-layout-none>Limpar</button>${ordemOriginal(PV_ORDEM)}</div><div class="p2-layout-options">${pvLayoutColumns().map(row).join('')}</div></div>`:'';
  return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${pvLayoutFiltered()?' is-filtered':''}" data-pv-menu="layout" aria-haspopup="true" aria-expanded="${open}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
@@ -817,8 +826,14 @@ function pvCell(c,s,key){
    if(!texto&&!caso)return `<td>${pvDash}</td>`;
    // Sem a rota (API antiga ou fora do ar) não há o que abrir: só o texto.
    if(pvStatus.state==='erro')return `<td${pvTip(texto)}>${esc(texto)}</td>`;
-   const dica=`${texto||'Sem status'}${caso?.localizacao?` · ${caso.localizacao}`:''} — clique para ver o envio e a localização`;
+   // 09/12/2026: a localização saiu daqui (da dica e do painel) e é a coluna Localização do Layout.
+   const dica=`${texto||'Sem status'} — clique para ver o status e o envio`;
    return `<td><button type="button" class="pv-link pv-status" data-pv-status="${esc(key)}" title="${esc(dica)}">${esc(texto||pvDash)}</button></td>`;
+  }
+  case 'localizacao':{
+   // A mesma leitura do Status (pvStatusEnsure). A célula corta o texto comprido; a dica o traz inteiro.
+   const onde=String(pvStatusOf(s)?.localizacao||'');
+   return onde?`<td class="pv-localizacao"${pvTip(onde)}>${esc(onde)}</td>`:`<td>${pvDash}</td>`;
   }
   case 'envio':{
    const e=pvEnvioOf(s);if(!e)return `<td>${pvDash}</td>`;
@@ -828,7 +843,7 @@ function pvCell(c,s,key){
   case 'situacao':{
    const name=s.bling_situation!==null&&s.bling_situation!==undefined&&s.bling_situation!==''?String(pvNames()[String(s.bling_situation)]||s.bling_situation):'';
    if(!s.bling_number)return `<td>${pvDash}</td>`;
-   if(pvConsulta())return `<td${pvTip(name)}>${esc(name||pvDash)}</td>`;
+   if(pvConsulta()||pvPresencial(s))return `<td${pvTip(name)}>${esc(name||pvDash)}</td>`;
    return `<td><button type="button" class="pv-link pv-situacao" data-pv-situacoes="${esc(key)}" title="Clique para ver as situações do pedido">${esc(name||pvDash)}</button></td>`;
   }
   case 'conta':{const plat=s.plataforma||channelNames[s.channel]||s.channel||'';return `<td title="${esc(`${plat} · ${s.store||''}`)}"><span class="pv-conta">${storeMark(s.channel)}<span class="pv-conta-nome">${esc(s.store||pvDash)}</span></span></td>`;}
@@ -849,7 +864,7 @@ function pvCell(c,s,key){
    // mesmo outra coluna"): com a etiqueta guardada no sistema, o botão abre o mesmo PDF do Controle de
    // Estoque, em qualquer modo e também na venda de uma cópia ou que já saiu (a etiqueta é a do sistema, não
    // a lida na conta). A caixinha avisa que a última página vai dentro da caixa.
-   const x=pvExpOf(s);if(!x?.etiqueta_em)return pvExpVazio();
+   const x=pvExpOf(s);if(pvPresencial(s)||!x?.etiqueta_em)return pvExpVazio();
    return `<td><a class="pv-imprimir" data-pv-imprimir="${esc(s.bling_number)}" href="${esc(pvEtiquetaUrl(s.bling_number))}" target="_blank" rel="noopener" title="${esc(x.nf_caixa?PV_IMPRIMIR_CAIXA:PV_IMPRIMIR)}">${PV_IMPRESSORA}Imprimir${x.nf_caixa?PV_CAIXA:''}</a></td>`;
   }
   case 'etiqueta':{
@@ -901,15 +916,16 @@ function pvCell(c,s,key){
 function pvRow(s){
  const key=pvSaleKey(s),open=typeof pvPainel!=='undefined'&&pvPainel&&pvPainel.chave===key?pvPainel.tipo:'';
  const consulta=pvConsulta();
- const pick=pvImprime()?`<td class="pv-pick"><input type="checkbox" data-pv-pick="${esc(key)}" ${pvPicks.has(key)?'checked':''} aria-label="Marcar o pedido ${esc(s.number)}"></td>`:'';
+ const pick=pvImprime()?`<td class="pv-pick"><input type="checkbox" data-pv-pick="${esc(key)}" ${pvPicks.has(key)?'checked':''} aria-label="Marcar o pedido ${esc(pvNumeroDaVenda(s))}"></td>`:'';
  // A dica: o número e a situação NA CONTA (status_nome). Nas cópias ela vem vazia de propósito (o status
  // é "Cópia do Bling"/"Cópia do UpSeller"): só o número.
- const tip=`${s.number}${s.status_nome?` · ${s.status_nome}`:''} — clique para ver o resumo do pedido`;
+ const tip=`${pvNumeroDaVenda(s)}${s.status_nome?` · ${s.status_nome}`:''} — clique para ver o resumo do pedido`;
  // Ao lado, o botão que copia o número (30/11/2026: o clique no número abre o resumo); a cópia é a do
  // [data-copy] de todas as telas (chrome.js), que não deixa o clique chegar ao número.
  const copy=s.number?`<button type="button" class="pv-copiar" data-copy="${esc(s.number)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(s.number)}">${icon('copy')}</button>`:'';
  // Quem só consulta não abre o resumo: o número é só texto (com o botão de copiar).
- const number=consulta?`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(s.status_nome?`${s.number} · ${s.status_nome}`:'')}>${esc(s.number||pvDash)}</span>${copy}</span></td>`:`<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(s.number||pvDash)}</button>${copy}</span></td>`;
+ const textoResumo=pvPresencial(s)?'Ver resumo':s.number||pvDash;
+ const number=consulta?`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(s.status_nome?`${s.number} · ${s.status_nome}`:'')}>${esc(s.number||pvDash)}</span>${copy}</span></td>`:`<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(textoResumo)}</button>${copy}</span></td>`;
  return `<tr data-pv-row="${esc(key)}"${open?` class="is-open" data-pv-open="${open}"`:''}>${pick}${number}${pvVisible().map(c=>pvCell(c,s,key)).join('')}${PV_RESTO_TD}</tr>`;
 }
 // 30/11/2026: a coluna do resto. As colunas à vista ficam com as larguras pedidas e esta, vazia e sem
@@ -963,7 +979,7 @@ function storeSalesPage(){
  const need=key=>pvShown(key)||pvMenu==='layout'&&pvLayoutOpen.has(key);
  if(PV_RULE_COLUMNS.some(need))pvRulesEnsure();
  if(need('chamado'))pvChamadosEnsure();
- if(pvShown('status')||pvShown('envio'))pvStatusEnsure();
+ if(pvShown('status')||pvShown('envio')||pvShown('localizacao'))pvStatusEnsure();
  if(PV_EXP_COLUNAS.some(pvShown))pvExpEnsure();
  // Os casos do Flex só são lidos quando o menu Situação abre (ou com um grupo do Flex marcado, em loadStoreSales).
  pvUrgEnsure();pvFlexAcesso();if(pvMenu==='situacao')pvFlexEnsure();

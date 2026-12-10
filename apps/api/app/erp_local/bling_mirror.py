@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS bling_mirror_reads (sku TEXT PRIMARY KEY, read_at TEX
 CREATE TABLE IF NOT EXISTS bling_mirror_orders (
  store_number TEXT PRIMARY KEY, number TEXT NOT NULL, situation TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS bling_mirror_items (store_number TEXT PRIMARY KEY, items TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS bling_mirror_order_display (
+ store_number TEXT PRIMARY KEY, items TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS movement_orders (
  movement_id INTEGER NOT NULL, number TEXT NOT NULL, quantity TEXT NOT NULL, source TEXT NOT NULL,
  shipped_at TEXT, note TEXT, who TEXT, PRIMARY KEY (movement_id, number));
@@ -37,13 +39,30 @@ STOCK_SQL = (
     " stock::text AS available, reserved_stock::text AS reserved, updated_at::text AS updated_at"
     " FROM davinci.products WHERE bling_product_id IS NOT NULL) t))"
 )
+# The warehouse table records edits to the individual sale line. Keep its display copy apart
+# from the raw lots above: reservations, movements and kit composition still use those lots.
+DISPLAY_ITEMS_SQL = """(
+    SELECT json_agg(json_build_object('sku', line.item_codigo, 'name', line.item_descricao,
+        'quantity', coalesce(nullif(line.item_quantidade, 0), 1)::text,
+        'price', line.itemvalor::text)
+        ORDER BY line.item_index)
+    FROM davinci.bling_orders line
+    WHERE line.bling_id = (
+        SELECT max(v.bling_id) FROM davinci.bling_orders v
+        WHERE v.numeroloja = p.numeroloja AND v.numero = p.numero
+        AND v.situacao IS DISTINCT FROM 'excluido'
+    )
+    AND line.situacao IS DISTINCT FROM 'excluido'
+    AND line.item_index IS NOT NULL AND NULLIF(trim(line.item_codigo), '') IS NOT NULL
+)"""
 ORDERS_SQL = (
-    "SELECT coalesce(json_agg(t),'[]') FROM (SELECT DISTINCT ON (numeroloja)"
+    "SELECT coalesce(json_agg(t),'[]') FROM (SELECT DISTINCT ON (numeroloja)"  # noqa: S608 - static SQL
     " numeroloja::text AS store_number, numero::text AS number, situacao::text AS situation,"
     " (SELECT coalesce(json_agg(json_build_object('sku', i->>'codigo', 'quantity',"
     " i->>'quantidade')), '[]') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(itens)='array'"
     " THEN itens ELSE '[]'::jsonb END) i) AS items"
-    " FROM davinci.bling_orders WHERE data >= current_date - 30 AND numeroloja IS NOT NULL"
+    f", {DISPLAY_ITEMS_SQL} AS display_items"
+    " FROM davinci.bling_orders p WHERE data >= current_date - 30 AND numeroloja IS NOT NULL"
     " ORDER BY numeroloja, numero DESC) t"
 )
 DEPOT = "geral"
@@ -425,6 +444,15 @@ def apply_orders(erp, rows):
                 if r.get("store_number") and (lines := _lines(r.get("items")))
             ],
         )
+        db.execute("DELETE FROM bling_mirror_order_display")
+        db.executemany(
+            "INSERT OR REPLACE INTO bling_mirror_order_display VALUES (?,?)",
+            [
+                (str(r["store_number"]), json.dumps(lines))
+                for r in rows
+                if r.get("store_number") and (lines := display_lines(r.get("display_items")))
+            ],
+        )
         db.commit()
     return {"orders": len(rows)}
 
@@ -442,6 +470,43 @@ def _lines(raw):
             return []
         lines.append({"sku": sku, "quantity": str(quantity)})
     return lines
+
+
+def display_lines(raw):
+    """Normalized lines from the warehouse, in sale order. An older mirror has none."""
+    if not isinstance(raw, list):
+        return []
+    lines = []
+    for item in raw:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("sku"), str)
+            or not item["sku"].strip()
+        ):
+            return []
+        quantity = _number(item.get("quantity"))
+        if quantity is None:
+            return []
+        price = _number(item.get("price"))
+        lines.append(
+            {
+                "sku": item["sku"],
+                "name": str(item.get("name") or ""),
+                "quantity": str(quantity),
+                "price": str(price) if price is not None and price >= 0 else None,
+            }
+        )
+    return lines
+
+
+def display_items(db, store_number):
+    try:
+        row = db.execute(
+            "SELECT items FROM bling_mirror_order_display WHERE store_number=?", (store_number,)
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return []
+    return json.loads(row[0]) if row else []
 
 
 def family(sku):

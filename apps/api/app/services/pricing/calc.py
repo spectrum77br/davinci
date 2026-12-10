@@ -34,10 +34,13 @@ calc returns `None` and the caller treats the cell as "not configured"
 (UI shows `—`/NA, push refuses).
 
 Catálogo ML (06/10/2026): a conta com `canal == 'catalogo'` (coluna de
-catálogo, "filha" de uma conta ML de kit) usa como custo o
-`product.preco_catalogo` e os outros números da conta base (`conta_base`:
-comissão, frete do tipo, kit_number). Sem preço de catálogo (NULL ou 0) →
-`missing_inputs` com detail "sem_preco_catalogo" — nunca cai para o Kit 1.
+catálogo, "filha" de uma conta ML de kit) usa os números da conta base
+(`conta_base`: comissão, frete do tipo, kit_number).
+M-704 (09/12/2026, Prévia 131): o custo do catálogo é o CUSTO DA LINHA —
+`cost_kit1`, o mesmo da coluna "custo" da Vendas e do Estoque › Produtos —
+e não mais o `product.preco_catalogo` separado (que ficou com o custo antigo
+do Bling). Mudou o custo no Estoque, o ML Catálogo acompanha, igual ao ML
+kit 1. Sem custo da linha → `missing_inputs`, como qualquer coluna.
 
 Margem própria do catálogo (07/10/2026): a margem do tipo T é a
 `margin{T}` da própria filha quando preenchida; NULL = a da base. Comissão
@@ -102,14 +105,6 @@ def _account_pair(
     )
 
 
-def _preco_catalogo(product: PricingProduct) -> Decimal | None:
-    val = getattr(product, "preco_catalogo", None)
-    if val is None:
-        return None
-    d = Decimal(val) if not isinstance(val, Decimal) else val
-    return d if d > 0 else None
-
-
 def calculate(
     account: PricingAccount,
     product: PricingProduct,
@@ -164,7 +159,9 @@ def calculate(
             product_type, teto = kit, POSICOES_ANTES_DA_M93
     slot = max(1, min(teto, int(product_type)))
     if catalogo:
-        cost = _preco_catalogo(product)
+        # M-704: o custo da linha (kit 1), o mesmo do ML kit 1 — nunca o
+        # preco_catalogo separado.
+        cost = _kit_value(product, 1)
     else:
         cost = _kit_value(product, kit) or _kit_value(product, 1)
     margin, shipping = _account_pair(params, slot)
@@ -188,13 +185,6 @@ def calculate(
     if catalogo:
         inputs["canal"] = "catalogo"
         inputs["margem_propria"] = margem_propria is not None
-        if cost is None:
-            return CalcOutcome(
-                price=None,
-                source="missing_inputs",
-                detail="sem_preco_catalogo",
-                inputs=inputs,
-            )
 
     if cost is None or commission is None or margin is None:
         return CalcOutcome(

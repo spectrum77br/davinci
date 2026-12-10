@@ -452,6 +452,97 @@ def test_items_take_the_lot_the_system_has_like_the_sale_window(erp):
     assert [x["sku"] for x in mine] == ["dg090.sp", "dg090.pi", "b112.16.20.24", ""]
 
 
+@pytest.mark.parametrize(
+    ("channel_sku", "units", "warehouse"),
+    [
+        ("dg090.pi", 1, [("dg090.pi", 1), ("a075", 1)]),
+        ("dg1049.pi", 1, [("dg1037.pi+a001.pi", 1)]),
+        ("dg102.ra+a003.ra", 1, [("dg102.ra", 1), ("a003.ci", 1)]),
+        ("b112.20", 10, [("fake.fake", 1)]),
+        ("dg090.pi", 4, [("dg090.pi", 1), ("dg090.pi", 3)]),
+    ],
+)
+def test_recorded_order_items_are_projected_without_changing_sale(
+    erp, channel_sku, units, warehouse
+):
+    account(erp, "shopee", VORTAN, "vortan")
+    sale(erp, "shopee", VORTAN, "V1", "READY_TO_SHIP", [(channel_sku, units)])
+    mirror(erp, "V1", "310000", "6", [(channel_sku, str(units))])
+    first = lista(erp)["items"][0]
+    display = [
+        {"sku": sku, "name": f"Descrição {n}", "quantity": str(qty)}
+        for n, (sku, qty) in enumerate(warehouse)
+    ]
+    with erp.connection() as db:
+        db.execute(
+            "INSERT INTO bling_mirror_order_display VALUES (?,?)", ("V1", json.dumps(display))
+        )
+    updated = lista(erp)["items"][0]
+    assert [(i["sku"], i["nome"], i["quantidade"]) for i in updated["itens"]] == [
+        (i["sku"], i["name"], i["quantity"]) for i in display
+    ]
+    for key in ("total", "status", "skus", "bling_skus", "bling_number", "blocked"):
+        assert updated[key] == first[key]
+    with erp.connection() as db:
+        assert bling_mirror.items(db, "V1") == [{"sku": channel_sku, "quantity": str(units)}]
+
+
+def test_display_changes_respect_group_scope_before_search_filters_and_excel(erp):
+    from test_store_sales_excel import sheet_of
+
+    from app.erp_local import store_sales_excel
+
+    account(erp, "shopee", VORTAN, "vortan")
+    sale(erp, "shopee", VORTAN, "V1", "READY_TO_SHIP", [("dg090.pi", 1)])
+    mirror(erp, "V1", "310000", "6", [("dg090.pi", "1")])
+    added = [
+        {"sku": "dg090.pi", "name": "Operacional", "quantity": "1"},
+        {"sku": "a003.ci", "name": "Etiqueta adicional", "quantity": "1"},
+    ]
+    with erp.connection() as db:
+        db.execute("INSERT INTO bling_mirror_order_display VALUES (?,?)", ("V1", json.dumps(added)))
+    pi = {"cerca": {"tags": ["pi"]}}
+    both = {"cerca": {"tags": ["pi", "ci"]}}
+    assert [i["sku"] for i in lista(erp, pi)["items"][0]["itens"]] == ["dg090.pi"]
+    assert [i["sku"] for i in lista(erp, both)["items"][0]["itens"]] == ["dg090.pi", "a003.ci"]
+    assert lista(erp, {**pi, "q": "Etiqueta adicional"})["total"] == 0
+    assert lista(erp, {**pi, "tags": [".ci"]})["total"] == 0
+    assert ".ci" not in lista(erp, pi)["opcoes"]["tags"]
+    assert lista(erp, {**both, "q": "Etiqueta adicional"})["total"] == 1
+    assert lista(erp, {"cerca": {"tags": ["ci"]}, "q": "310000"})["total"] == 0
+    marked = [{"channel": "shopee", "store_id": VORTAN, "number": "V1"}]
+    with erp.connection() as db:
+        for body in ({"marcados": marked}, {"q": "V1"}):
+            content, count = store_sales_excel.workbook(db, {**pi, **body, "colunas": ["sku"]})
+            assert count == 1 and sheet_of(content)[1] == ["V1", "dg090.pi"]
+        content, count = store_sales_excel.workbook(db, {**both, "colunas": ["sku"]})
+        assert count == 1 and sheet_of(content)[1] == ["V1", "dg090.pi\na003.ci"]
+
+    kit = [{"sku": "dg090.pi+a003.ci", "name": "Kit misto", "quantity": "1"}]
+    with erp.connection() as db:
+        db.execute("UPDATE bling_mirror_order_display SET items=? WHERE store_number='V1'",
+                   (json.dumps(kit),))
+    assert lista(erp, {**pi, "q": "Kit misto"})["total"] == 0
+    assert lista(erp, {**both, "q": "Kit misto"})["total"] == 1
+
+
+def test_archived_lines_belong_to_the_same_marketplace_and_bling_order(erp):
+    from datetime import timedelta
+
+    from test_bling_old_orders import NOW, raw, read
+
+    sale(erp, "shopee", VORTAN, "V1", "READY_TO_SHIP", [("dg090.pi", 10)])
+    mirror(erp, "V1", "310000", "6", [("dg090.pi", "10")])
+    historical = raw("V1", "319999", display_items=[
+        {"sku": "fake.fake", "name": "Substituição", "quantity": "1"}
+    ])
+    for hours, number in enumerate(("319999", "310000", "319999")):
+        read(erp, [{**historical, "number": number}], NOW + timedelta(hours=hours))
+        items = lista(erp)["items"][0]["itens"]
+        expected = ("fake.fake", "1") if number == "310000" else ("dg090.pi", "10")
+        assert [(i["sku"], i["quantidade"]) for i in items] == [expected]
+
+
 # ---------------------------------------------------------------- new columns
 
 

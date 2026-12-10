@@ -113,8 +113,7 @@ async def pedidos_operacao(
     for item in itens:
         produto = catalogo.get(item["sku"])
         if produto is not None:
-            item["sku"] = produto["sku"]
-            item["produto"] = produto["nome"] or item["produto"]
+            # A venda conserva a grafia do SKU e a descrição da época do pedido.
             item["disponivel"] = produto["disponivel"]
 
     cortados = acesso_colunas.campos_fechados_na_operacao(user)

@@ -128,12 +128,13 @@ from app.models import (
     PricingProduct,
     Product,
     ProductCategory,
+    ProdutoCadastro,
     ProdutoRegra,
 )
 from app.services import produto_compras_vendas as pcv
 from app.services import produto_regras as pregras
 from app.services.pricing.estoque_linha import produto_ativo, produto_simples
-from app.services.sku_tag_envio import tags_de_envio
+from app.services.sku_tag_envio import tag_do_sku, tags_de_envio
 
 logger = structlog.get_logger()
 
@@ -286,6 +287,12 @@ class VistaEstoque:
     # M-615: os números (sku_base) com TODOS os códigos marcados "deleted" no cadastro do ERP
     # (`excluidos_do_erp`): saem da tela Compras (fora a linha com quantidade em lote aberto).
     numeros_excluidos: frozenset[str] = frozenset()
+    # M-673: {código (minúsculo, sem espaços em volta): products.name do cadastro do ERP, como
+    # gravado} — a Descrição do Estoque › Produtos. None = o cadastro do ERP não foi lido.
+    nomes_erp: dict[str, str] | None = None
+    # M-673: {sku_base: nome da Cor do cadastro (produto_regras.cor_id)} — a Cor que o Estoque ›
+    # Produtos mostra (a da `produto_regras.lista`). None = a leitura falhou.
+    cores: dict[str, str] | None = None
 
     def base_de(self, sku: str | None) -> str:
         return pregras.sku_base(sku, self.tags)
@@ -462,6 +469,78 @@ def excluidos_do_erp(
     return frozenset(apagados), numeros
 
 
+def nomes_do_erp(cadastro: Sequence | None) -> dict[str, str] | None:
+    """M-673 (PURA): {código (minúsculo, sem espaços em volta): nome} do cadastro do ERP — o
+    `products.name` como gravado, a Descrição que o Estoque › Produtos mostra. Código em mais de um
+    registro: vale o não excluído. None = o cadastro não foi lido (a tela fica como antes)."""
+    if cadastro is None:
+        return None
+    vivos: dict[str, str] = {}
+    apagados: dict[str, str] = {}
+    for p in cadastro:
+        chave = str(p.sku or "").strip().lower()
+        if chave:
+            (apagados if p.situacao == SITUACAO_EXCLUIDO_ERP else vivos).setdefault(
+                chave, str(p.nome or "")
+            )
+    return {**apagados, **vivos}
+
+
+async def cores_do_cadastro(session: AsyncSession) -> dict[str, str] | None:
+    """M-673: {sku_base: nome da Cor} de todos os produtos com Cor no cadastro — a mesma conta da
+    `produto_regras.lista` (`produto_regras.cor_id` → o nome em Cadastros), numa consulta só para a
+    lista inteira. None = a leitura falhou (fica no registro; a tela mostra a Cor de antes)."""
+    try:
+        async with session.begin_nested():
+            linhas = (
+                await session.execute(
+                    select(ProdutoRegra.sku_base, ProdutoCadastro.nome).join(
+                        ProdutoCadastro, ProdutoCadastro.id == ProdutoRegra.cor_id
+                    )
+                )
+            ).all()
+    except Exception as e:  # noqa: BLE001 — sem a Cor do cadastro: a lista sai como antes
+        logger.warning("importacao_cores_cadastro_falhou", err=type(e).__name__, msg=str(e)[:200])
+        return None
+    return {base: nome or "" for base, nome in linhas}
+
+
+def codigo_sem_tag(codigo: str | None, tags: Sequence[str]) -> str:
+    """M-673 (PURA): o código como o Estoque › Produtos mostra — cada peça sem a tag de envio do
+    fim, com as letras como o código escreve (a regra do `numeroEscrito` da lista do Estoque,
+    erp_local/static/product-number.js): a019.cd → a019; b007.8, uaf002m1.110 e dg019.ra (o .ra
+    não é tag) ficam iguais. `tags` = a lista "Tag de envio" de Cadastros (`tags_de_envio`)."""
+    lista = list(tags)
+    pecas = []
+    for peca in str(codigo or "").split("+"):
+        texto = peca.strip()
+        tag = tag_do_sku(texto, lista)
+        pecas.append(texto[: -len(tag)] if tag else texto)
+    return "+".join(pecas)
+
+
+def campos_do_cadastro(vista: VistaEstoque | None, codigo: str | None) -> dict:
+    """M-673: Descrição, Código e Cor da linha da Compras como o Estoque › Produtos mostra, pelo
+    código exato com a tag (`codigo` = o `codigo_estoque` da linha), sem nenhuma leitura aqui (tudo
+    vem da vista, lida uma vez para a lista toda).
+
+    - `descricao`: o `products.name` do cadastro do ERP, como gravado;
+    - `codigo`: o código sem a tag de envio (`codigo_sem_tag`);
+    - `cor_cadastro`: a Cor do cadastro (`produto_regras`); sem cor, "".
+    None em cada campo = não deu para saber (sem a vista, sem o código, o cadastro do ERP não lido
+    ou sem esse código, a leitura das cores falhou): a tela mostra o valor de antes só nele."""
+    texto = str(codigo or "").strip()
+    if vista is None or not texto:
+        return {"descricao": None, "codigo": None, "cor_cadastro": None}
+    return {
+        "descricao": vista.nomes_erp.get(texto.lower()) if vista.nomes_erp is not None else None,
+        "codigo": codigo_sem_tag(texto, vista.tags),
+        "cor_cadastro": (
+            vista.cores.get(vista.base_de(texto), "") if vista.cores is not None else None
+        ),
+    }
+
+
 async def _montar_vista(session: AsyncSession) -> VistaEstoque:
     tags = await tags_de_envio(session)
     linhas = (
@@ -480,8 +559,10 @@ async def _montar_vista(session: AsyncSession) -> VistaEstoque:
         )
     ).all()
     # M-615: o "deleted" do cadastro do ERP vale na hora (a cópia só muda na leitura diária).
+    # M-673: a mesma leitura dá a Descrição de cada código (`nomes_do_erp`).
+    cadastro = await situacoes_do_erp()
     excluidos_erp, numeros_excluidos = excluidos_do_erp(
-        await situacoes_do_erp(), (r.sku for r in linhas if r.sku), tags
+        cadastro, (r.sku for r in linhas if r.sku), tags
     )
     existentes: set[str] = set()
     excluidos: set[str] = set()
@@ -569,6 +650,8 @@ async def _montar_vista(session: AsyncSession) -> VistaEstoque:
         excluidos=frozenset(excluidos - existentes),
         compras=compras,
         numeros_excluidos=numeros_excluidos,
+        nomes_erp=nomes_do_erp(cadastro),
+        cores=await cores_do_cadastro(session),
     )
 
 

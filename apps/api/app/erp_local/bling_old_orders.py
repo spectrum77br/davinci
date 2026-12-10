@@ -34,12 +34,15 @@ import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
+from app.erp_local import bling_mirror
 from app.erp_local.core import ERPError
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bling_old_orders (
  store_number TEXT PRIMARY KEY, number TEXT NOT NULL, situation TEXT NOT NULL, day TEXT NOT NULL,
  store TEXT NOT NULL, total TEXT NOT NULL, items TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS bling_old_order_display (
+ store_number TEXT PRIMARY KEY, items TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS bling_old_orders_meta (
  id INTEGER PRIMARY KEY CHECK (id = 1), read_at TEXT NOT NULL, digest TEXT NOT NULL,
  orders INTEGER NOT NULL);
@@ -47,13 +50,14 @@ CREATE TABLE IF NOT EXISTS bling_old_orders_meta (
 DAYS = 92  # the same 92 of SQL (a constant text: nothing is ever put into it)
 EVERY = timedelta(minutes=60)
 SQL = (
-    "SELECT coalesce(json_agg(t),'[]') FROM (SELECT DISTINCT ON (numeroloja)"
+    "SELECT coalesce(json_agg(t),'[]') FROM (SELECT DISTINCT ON (numeroloja)"  # noqa: S608 - static SQL
     " numeroloja::text AS store_number, numero::text AS number, situacao::text AS situation,"
     " data::date::text AS day, loja::text AS store, total::text AS total,"
     " (SELECT coalesce(json_agg(json_build_object('sku', i->>'codigo', 'quantity',"
     " i->>'quantidade', 'price', i->>'valor')), '[]') FROM jsonb_array_elements(CASE WHEN"
     " jsonb_typeof(itens)='array' THEN itens ELSE '[]'::jsonb END) i) AS items"
-    " FROM davinci.bling_orders WHERE data >= current_date - 92 AND numeroloja IS NOT NULL"
+    f", {bling_mirror.DISPLAY_ITEMS_SQL} AS display_items"
+    " FROM davinci.bling_orders p WHERE data >= current_date - 92 AND numeroloja IS NOT NULL"
     " AND numeroloja <> '' AND numero IS NOT NULL AND situacao ~ '^[0-9]+$'"
     " ORDER BY numeroloja, numero DESC) t"
 )
@@ -160,8 +164,20 @@ def run(erp, reader=None, now=None):
         return {"state": error.code}
     if not isinstance(raw, list):
         return {"state": "source_unavailable"}
-    orders = sorted(o for o in (_order(r) for r in raw) if o is not None)
-    digest = hashlib.sha256(json.dumps(orders, separators=(",", ":")).encode()).hexdigest()
+    orders, display = [], []
+    for record in raw:
+        order = _order(record)
+        if order is None:
+            continue
+        orders.append(order)
+        lines = record.get("display_items")
+        if isinstance(lines, list) and len(lines) <= MAX_ITEMS:
+            lines = bling_mirror.display_lines(lines)
+            if lines:
+                display.append((order[0], json.dumps(lines, separators=(",", ":"))))
+    digest = hashlib.sha256(
+        json.dumps([sorted(orders), sorted(display)], separators=(",", ":")).encode()
+    ).hexdigest()
     changed = not meta or meta[1] != digest
     with erp.connection() as db:
         db.executescript(SCHEMA)
@@ -169,6 +185,8 @@ def run(erp, reader=None, now=None):
         if changed:
             db.execute("DELETE FROM bling_old_orders")
             db.executemany("INSERT INTO bling_old_orders VALUES (?,?,?,?,?,?,?)", orders)
+            db.execute("DELETE FROM bling_old_order_display")
+            db.executemany("INSERT INTO bling_old_order_display VALUES (?,?)", display)
         db.execute(
             "INSERT INTO bling_old_orders_meta VALUES (1,?,?,?) ON CONFLICT(id) DO UPDATE SET "
             "read_at=excluded.read_at,digest=excluded.digest,orders=excluded.orders",
@@ -179,9 +197,9 @@ def run(erp, reader=None, now=None):
 
 
 def all_orders(db):
-    """{number at the marketplace: (Bling's number, situation, day, its store, total, items)}."""
+    """Order headers and raw lines, with warehouse display lines appended when available."""
     try:
-        return {
+        orders = {
             r[0]: (r[1], r[2], r[3], r[4], r[5], r[6])
             for r in db.execute(
                 "SELECT store_number,number,situation,day,store,total,items FROM bling_old_orders"
@@ -189,6 +207,13 @@ def all_orders(db):
         }
     except sqlite3.OperationalError:  # the tables appear with the first reading
         return {}
+    try:
+        for number, lines in db.execute("SELECT store_number,items FROM bling_old_order_display"):
+            if number in orders:
+                orders[number] += (lines,)
+    except sqlite3.OperationalError:  # an existing database before its first new hourly reading
+        pass
+    return orders
 
 
 def one(db, store_number):
@@ -200,7 +225,15 @@ def one(db, store_number):
         ).fetchone()
     except sqlite3.OperationalError:
         return None
-    return tuple(row) if row else None
+    if row is None:
+        return None
+    try:
+        display = db.execute(
+            "SELECT items FROM bling_old_order_display WHERE store_number=?", (str(store_number),)
+        ).fetchone()
+    except sqlite3.OperationalError:
+        display = None
+    return tuple(row) + ((display[0],) if display else ())
 
 
 def link(db, store_number):

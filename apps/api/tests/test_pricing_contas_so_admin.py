@@ -153,10 +153,11 @@ async def test_nao_admin_nao_recebe_kit_comissao_margens_e_fretes(
         _sem_restritos(conta)
     # O preço vem pronto do servidor, com os números de verdade:
     # kia Kit 2: (70 × 1,2 + 5) / 0,9 = 98,89 → 99; catálogo com a margem
-    # própria: (55 × 1,4 + 5) / 0,9 = 91,11 → 91; mega: (40 × 1,2 + 3) / 0,86 → 59.
+    # própria sobre o custo da linha (M-704: kit 1 = 40, nunca o kit da base):
+    # (40 × 1,4 + 5) / 0,9 = 67,78 → 68; mega: (40 × 1,2 + 3) / 0,86 → 59.
     precos = _precos(grade)
     assert Decimal(precos[str(cenario.kia.id)]) == Decimal("99")
-    assert Decimal(precos[str(cenario.catalogo.id)]) == Decimal("91")
+    assert Decimal(precos[str(cenario.catalogo.id)]) == Decimal("68")
     assert Decimal(precos[str(cenario.mega.id)]) == Decimal("59")
 
     # O ADM vê os mesmos preços.
@@ -289,8 +290,9 @@ async def test_enviar_de_quem_nao_e_adm_sai_sem_os_numeros_da_conta(
     auth_as(enviador)
     r = await enviar(kit)
     assert (r["code"], r["payload"]) == ("missing_inputs", None)
+    # M-704: sem custo da linha o catálogo também para como qualquer coluna.
     r = await enviar(cat)
-    assert (r["code"], r["payload"]) == ("bloqueado", {"bloqueio": "sem_preco_catalogo"})
+    assert (r["code"], r["payload"]) == ("missing_inputs", None)
 
     # O envio que chega ao marketplace leva "calc" junto dos anúncios.
     envio = {"calc": {"commission": "0.1000"}, "links": [{"externalId": "MLB1"}], "pending": True}
@@ -310,7 +312,7 @@ async def test_enviar_de_quem_nao_e_adm_sai_sem_os_numeros_da_conta(
     await run_push_prices_batch(db, job_id=job.id, user_id=enviador.id, items=[kit, cat])
     await db.refresh(job)
     assert job.result["summary"]["failed"] == 2
-    assert [d["payload"] for d in job.result["details"]] == [{}, {"bloqueio": "sem_preco_catalogo"}]
+    assert [d["payload"] for d in job.result["details"]] == [{}, {}]
 
     # O ADM continua recebendo as entradas.
     auth_as(cenario.admin)

@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { ORDEM_CATEGORIAS, ordenarCategorias } from '~/lib/categorias'
+import { ORDEM_CATEGORIAS, ROTULO_CATEGORIA, ordenarCategorias } from '~/lib/categorias'
 import { vMenuCelula } from '~/lib/menuCelula'
 import { apiErrMsg } from '~/lib/apiError'
 import { EM_BRANCO, caixasLigado, nomeEscondido, opcoesDeNomes, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { numeroLote, rotaDeLote, useSelecaoLote, type AcaoLote, type ResultadoLote } from '~/composables/useSelecaoLote'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
-import { Plus, RefreshCw, Search, Trash2, X, Check, Loader2, Eye, EyeOff, Copy, ExternalLink, AlertCircle, Unlink, Link2, Archive, ChevronDown } from 'lucide-vue-next'
+import { Plus, RefreshCw, Search, X, Check, Loader2, Eye, EyeOff, Copy, ExternalLink, AlertCircle, Unlink, Link2, Archive, ChevronDown } from 'lucide-vue-next'
 
 definePageMeta({
   // `/store-info.` (trailing period) shows up consistently in prod logs —
@@ -18,10 +18,11 @@ definePageMeta({
   permission: { resource: 'lojas_info', action: 'view' },
 })
 
-// Regra de exceção de envio da loja (campo "Exceções") — o sweep automático
-// de NF barra o pedido pras UFs do campo "Restrição" (uf_restrictions) e
-// LIBERA o que casa uma exceção; o resto vai pra Aguardando Cancelamento +
-// "restrição". Vale também pro ML (trava do ML no sweep).
+// Regra de exceção de envio da loja (as "Exceções" da Restrição) — o sweep automático
+// de NF barra o pedido pras UFs do campo "Restrição" (uf_restrictions) com produto
+// de um centro de custo marcado (restricao_centros, M-676) e LIBERA o que casa uma
+// exceção; o resto vai pra Aguardando Cancelamento + "restrição". Vale também pro
+// ML (trava do ML no sweep).
 type StoreExcecao = {
   tipo: 'valor' | 'sku' | 'palavra'
   valor?: number | null
@@ -60,6 +61,8 @@ type StoreInfo = {
   // banco e a API ainda devolve o campo — só não aparece mais aqui.
   uf_restrictions: string[] | null
   excecoes: StoreExcecao[] | null
+  // M-676: os centros de custo que a Restrição barra ('celular', 'eletro', 'mala'); null = nenhum.
+  restricao_centros?: string[] | null
   commercial_team: 1 | 2 | 3 | null
   nf_faturador_id: string | null
   // Faturador POR TIPO (0228): {"celular": "<uuid>", "eletro": "<uuid>"}.
@@ -292,11 +295,14 @@ function boolFromSelect(v: string): boolean | null {
   return null
 }
 
-// UF multi-select popover state: tracks which row's popover is open.
-const openUfRowId = ref<string | null>(null)
-function toggleUfPopover(id: string) {
+// M-676 (Harry 09/12/2026): a janela da Restrição — uma só no lugar das duas de antes (UF e
+// Exceções), com três blocos: Centro de custo (restricao_centros), Estados (uf_restrictions) e
+// Exceções (excecoes). Cada caixinha e cada regra grava na hora pelo PATCH de sempre (updateField).
+// Tracks which row's window is open.
+const openRestRowId = ref<string | null>(null)
+function toggleRestPopover(id: string) {
   if (!canEdit.value) return
-  openUfRowId.value = openUfRowId.value === id ? null : id
+  openRestRowId.value = openRestRowId.value === id ? null : id
 }
 async function toggleUf(row: StoreInfo, uf: string, checked: boolean) {
   if (!canEdit.value) return
@@ -305,6 +311,36 @@ async function toggleUf(row: StoreInfo, uf: string, checked: boolean) {
   else current.delete(uf)
   const next = Array.from(current).sort()
   await updateField(row, 'uf_restrictions', next.length ? next : null)
+}
+// "Marcar todas · Limpar" do bloco Estados (Limpar = o "limpar tudo" de antes, sem fechar a janela).
+async function marcarUfs(row: StoreInfo, sim: boolean) {
+  if (!canEdit.value) return
+  await updateField(row, 'uf_restrictions', sim ? [...UF_OPTIONS] : null)
+}
+
+// M-676: os centros de custo que a Restrição barra, na ordem alfabética dos rótulos (Celular,
+// Eletro, Mala — a lista única de lib/categorias). Grava a lista em ordem; nenhum marcado = null.
+const CENTROS_RESTRICAO = ORDEM_CATEGORIAS.map((slug) => ({ slug, label: ROTULO_CATEGORIA[slug] }))
+function rotuloCentro(slug: string): string {
+  return (ROTULO_CATEGORIA as Record<string, string>)[slug] || slug
+}
+async function toggleCentro(row: StoreInfo, slug: string, checked: boolean) {
+  if (!canEdit.value) return
+  const current = new Set(row.restricao_centros || [])
+  if (checked) current.add(slug)
+  else current.delete(slug)
+  const next = ordenarCategorias(Array.from(current))
+  await updateField(row, 'restricao_centros', next.length ? next : null)
+}
+// M-676: a célula da Restrição em texto simples — "RS · Celular, Eletro · 6 exceções". A parte
+// vazia sai ("RS · 6 exceções", "RS · Celular"); nada marcado = "—".
+function textoRestricao(row: StoreInfo): string {
+  const n = row.excecoes?.length || 0
+  return [
+    (row.uf_restrictions || []).join(', '),
+    ordenarCategorias(row.restricao_centros || []).map(rotuloCentro).join(', '),
+    n ? `${n} ${n === 1 ? 'exceção' : 'exceções'}` : '',
+  ].filter(Boolean).join(' · ') || '—'
 }
 
 // Tri-state boolean badge helpers (UpseSeller). Mirrors the
@@ -327,10 +363,10 @@ async function cycleTriBool(row: StoreInfo, field: 'upseseller') {
   await updateField(row, field, next)
 }
 
-// Computed for the UF popover overlay so the template can read the
+// Computed for the Restrição window so the template can read the
 // currently-open row reactively.
-const openUfRow = computed(() =>
-  openUfRowId.value ? items.value.find((r) => r.id === openUfRowId.value) || null : null
+const openRestRow = computed(() =>
+  openRestRowId.value ? items.value.find((r) => r.id === openRestRowId.value) || null : null
 )
 
 // Horário Etiqueta — mesmo padrão do popover de UF. O horário é escolhido no
@@ -403,18 +439,11 @@ async function setHoraSabado(row: StoreInfo, hhmm: string) {
   await updateField(row, 'etiqueta_sabado_horario', hhmm || null)
 }
 
-// Exceções popover — mirrors the UF popover pattern (overlay outside the
-// table). Each add/remove PATCHes `excecoes` via updateField.
-const openExcRowId = ref<string | null>(null)
-function toggleExcPopover(id: string) {
-  if (!canEdit.value) return
-  openExcRowId.value = openExcRowId.value === id ? null : id
-}
-const openExcRow = computed(() =>
-  openExcRowId.value ? items.value.find((r) => r.id === openExcRowId.value) || null : null
-)
+// Exceções — o 3º bloco da janela da Restrição (M-676; antes era uma janela própria).
+// Each add/remove PATCHes `excecoes` via updateField. O seletor começa no 1º tipo da lista
+// (Palavra no nome, SKU do item, Valor do pedido abaixo de).
 const excDraft = reactive({
-  tipo: 'valor' as StoreExcecao['tipo'],
+  tipo: 'palavra' as StoreExcecao['tipo'],
   valor: '',
   termos: '',
 })
@@ -484,8 +513,8 @@ const COLUNAS: ColunaLayout[] = [
   { chave: 'has_integration', rotulo: 'Integração', th: 'w-20 text-center' },
   { chave: 'bling_store_id', rotulo: 'Bling ID', th: 'min-w-[110px] text-center' },
   { chave: 'upseseller', rotulo: 'Upseller', th: 'w-20 text-center' },
+  // M-676: a coluna Exceções saiu; as regras ficam na janela da Restrição.
   { chave: 'uf_restrictions', rotulo: 'Restrição', th: 'min-w-[140px] text-center' },
-  { chave: 'excecoes', rotulo: 'Exceções', th: 'min-w-[100px] text-center' },
 ]
 
 // As colunas escondidas ficam neste navegador (guarda as ESCONDIDAS, pelo código: coluna nova nasce à
@@ -583,14 +612,7 @@ function textoCelula(row: StoreInfo, chave: string): string {
     case 'has_pricing': return row.has_pricing ? 'Sim' : 'Não'
     case 'has_integration': return row.has_integration ? 'Sim' : 'Não'
     case 'upseseller': return labelTriBool(row.upseseller).replace('✕ ', '')
-    case 'uf_restrictions':
-      if (!row.uf_restrictions?.length) return '—'
-      return canEdit.value ? `${row.uf_restrictions.length} UF` : row.uf_restrictions.join(', ')
-    case 'excecoes':
-      if (!row.excecoes?.length) return '—'
-      return canEdit.value
-        ? `${row.excecoes.length} regra${row.excecoes.length > 1 ? 's' : ''}`
-        : row.excecoes.map(excecaoLabel).join('; ')
+    case 'uf_restrictions': return textoRestricao(row)
     default: {
       const v = (row as any)[chave]
       return v == null ? '' : String(v)
@@ -1305,9 +1327,8 @@ watch(canEdit, (allowed) => {
   if (allowed) return
   cancelEdit()
   showAdd.value = false
-  openUfRowId.value = null
+  openRestRowId.value = null
   openHorRowId.value = null
-  openExcRowId.value = null
   tipoPopoverFor.value = null
   fatPopoverFor.value = null
   impPopoverFor.value = null
@@ -1551,8 +1572,8 @@ await load()
                 <div v-if="vis('has_integration')"><dt>Integração vinculada</dt><dd>{{ integrationFor(row)?.name || (row.integration_id ? 'Vinculada' : 'Nenhuma') }}</dd></div>
                 <div v-if="vis('bling_store_id')"><dt>Bling ID</dt><dd>{{ row.bling_store_id || '—' }}</dd></div>
                 <div v-if="vis('upseseller')"><dt>Upseller</dt><dd>{{ labelTriBool(row.upseseller) }}</dd></div>
-                <div v-if="vis('uf_restrictions')"><dt>Restrições de UF</dt><dd>{{ row.uf_restrictions?.join(', ') || 'Nenhuma' }}</dd></div>
-                <div v-if="vis('excecoes')"><dt>Exceções</dt><dd v-for="(regra, idx) in row.excecoes || []" :key="idx">{{ excecaoLabel(regra) }}</dd><dd v-if="!row.excecoes?.length">Nenhuma</dd></div>
+                <!-- M-676: a Restrição com o texto da célula e, embaixo, as exceções (a coluna Exceções saiu). -->
+                <div v-if="vis('uf_restrictions')"><dt>Restrição</dt><dd>{{ textoRestricao(row) }}</dd><dd v-for="(regra, idx) in row.excecoes || []" :key="idx">Exceção: {{ excecaoLabel(regra) }}</dd></div>
               </dl>
               <!-- M-568: saíram "Arquivar", "Ativar conta" e "Excluir" (agora nas marcadas, na barra). -->
               <div v-if="canEdit" class="mt-3 flex flex-wrap gap-2">
@@ -2269,37 +2290,22 @@ await load()
                 {{ labelTriBool(row.upseseller) }}
               </component>
             </td>
-            <!-- UF — compact badge showing count; click opens popover anchored
-                 to the badge (not inside the cell to avoid clipping). -->
-            <td v-else-if="c.chave === 'uf_restrictions'" class="px-1 py-1 text-center">
+            <!-- Restrição (M-676): texto simples 12px, sem botão colorido — "RS · Celular, Eletro ·
+                 6 exceções" (nada = "—"). O clique de quem edita abre a janela da Restrição (fora
+                 da tabela, para não ser cortada); a coluna Exceções saiu. -->
+            <td
+              v-else-if="c.chave === 'uf_restrictions'"
+              class="px-1 py-1 text-center"
+              :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'uf_restrictions') || isFlashed(row.id, 'restricao_centros') || isFlashed(row.id, 'excecoes') }"
+            >
               <component :is="canEdit ? 'button' : 'span'"
                 :type="canEdit ? 'button' : undefined"
-                class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold transition-colors"
-                :class="(row.uf_restrictions && row.uf_restrictions.length)
-                  ? 'bg-blue-500/15 text-blue-400 border-blue-500/40'
-                  : 'bg-muted/40 text-muted-foreground border-border'"
-                :title="row.uf_restrictions?.join(', ') || 'Nenhuma restrição de UF'"
-                @click="canEdit && toggleUfPopover(row.id)"
+                :class="{ 'text-muted-foreground': textoRestricao(row) === '—', 'select-text': !canEdit }"
+                :title="row.excecoes?.length ? `Exceções: ${row.excecoes.map(excecaoLabel).join('; ')}` : undefined"
+                data-restricao-celula
+                @click="canEdit && toggleRestPopover(row.id)"
               >
-                {{ row.uf_restrictions?.length
-                  ? (canEdit ? `${row.uf_restrictions.length} UF` : row.uf_restrictions.join(', '))
-                  : '—' }}
-              </component>
-            </td>
-            <!-- Exceções — badge com contagem de regras; popover editor. -->
-            <td v-else-if="c.chave === 'excecoes'" class="px-1 py-1 text-center">
-              <component :is="canEdit ? 'button' : 'span'"
-                :type="canEdit ? 'button' : undefined"
-                class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold transition-colors"
-                :class="(row.excecoes && row.excecoes.length)
-                  ? 'bg-amber-500/15 text-amber-400 border-amber-500/40'
-                  : 'bg-muted/40 text-muted-foreground border-border'"
-                :title="row.excecoes?.map(excecaoLabel).join('; ') || 'Nenhuma exceção'"
-                @click="canEdit && toggleExcPopover(row.id)"
-              >
-                {{ row.excecoes?.length
-                  ? (canEdit ? `${row.excecoes.length} regra${row.excecoes.length > 1 ? 's' : ''}` : row.excecoes.map(excecaoLabel).join('; '))
-                  : '—' }}
+                {{ textoRestricao(row) }}
               </component>
             </td>
             </template>
@@ -2363,55 +2369,139 @@ await load()
       </PopoverPortal>
     </PopoverRoot>
 
-    <!-- UF multi-select popover — rendered outside the table to escape its
-         overflow-clipping. Centered overlay; click outside or "fechar" to
-         close. -->
+    <!-- Restrição (M-676, Harry 09/12/2026) — uma janela só (antes: "UF" e "Exceções"), fora da
+         tabela para escapar do corte. Título 16px/600 com o X no canto; o texto de ajuda; e três
+         blocos, nesta ordem: Centro de custo, Estados (com "Marcar todas · Limpar") e Exceções
+         (a lista, uma por linha com "Excluir", e embaixo o tipo, o valor e "Incluir"). Títulos dos
+         blocos 11px/700 cinza em maiúsculas, opções 12px, caixinhas 16px e "Incluir" 28px na cor
+         do tema. Cada caixinha e cada regra grava na hora; clicar fora ou no X fecha. -->
     <div
-      v-if="canEdit && openUfRow"
+      v-if="canEdit && openRestRow"
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3"
-      @click.self="openUfRowId = null"
+      @click.self="openRestRowId = null"
     >
-      <div class="bg-background border rounded-lg shadow-xl p-4 w-80 max-w-full max-h-[calc(100dvh-2rem)] overflow-y-auto">
-        <div class="flex items-center justify-between mb-2">
-          <div class="text-sm font-semibold">
-            UF — {{ openUfRow.platform }} / {{ openUfRow.account_name || '—' }}
-          </div>
+      <div
+        class="bg-background border rounded-lg shadow-xl p-4 w-[26rem] max-w-full max-h-[calc(100dvh-2rem)] overflow-y-auto text-xs"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="`Restrição — ${openRestRow.platform} / ${openRestRow.account_name || '—'}`"
+        data-janela="restricao"
+      >
+        <div class="flex items-start justify-between gap-2 mb-1">
+          <h2 class="text-[16px] font-semibold leading-6" data-restricao-titulo>
+            Restrição — {{ openRestRow.platform }} / {{ openRestRow.account_name || '—' }}
+          </h2>
           <button
-            class="text-muted-foreground hover:text-foreground"
-            @click="openUfRowId = null"
+            type="button"
+            class="mt-1 shrink-0 text-muted-foreground hover:text-foreground"
+            aria-label="Fechar"
+            title="Fechar"
+            data-acao="fechar-restricao"
+            @click="openRestRowId = null"
           >
             <X class="h-4 w-4" />
           </button>
         </div>
-        <div class="grid grid-cols-5 gap-1 text-xs">
-          <label
-            v-for="uf in UF_OPTIONS"
-            :key="uf"
-            class="flex items-center gap-1 cursor-pointer px-1 py-0.5 rounded hover:bg-muted"
-          >
+        <p class="text-muted-foreground mb-3" data-restricao-ajuda>
+          Pedido para um estado marcado, com produto de um centro de custo marcado, é barrado e vai para Aguardando Cancelamento. Só passa se casar com uma exceção.
+        </p>
+
+        <section class="mb-3" data-bloco="centros">
+          <h3 class="flex h-6 items-center text-[11px] font-bold uppercase text-muted-foreground">Centro de custo</h3>
+          <div class="flex flex-wrap gap-x-4">
+            <label v-for="c in CENTROS_RESTRICAO" :key="c.slug" class="flex h-6 cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                class="accent-primary size-4"
+                :data-centro="c.slug"
+                :checked="(openRestRow.restricao_centros || []).includes(c.slug)"
+                @change="toggleCentro(openRestRow, c.slug, ($event.target as HTMLInputElement).checked)"
+              >
+              <span>{{ c.label }}</span>
+            </label>
+          </div>
+        </section>
+
+        <section class="mb-3 border-t pt-2" data-bloco="estados">
+          <h3 class="flex h-6 items-center text-[11px] font-bold uppercase text-muted-foreground">Estados</h3>
+          <div class="flex h-6 items-center gap-[6px] whitespace-nowrap">
+            <button type="button" class="text-primary hover:underline" data-acao="ufs-marcar-todas" @click="marcarUfs(openRestRow, true)">Marcar todas</button>
+            <span class="text-muted-foreground">·</span>
+            <button type="button" class="text-primary hover:underline" data-acao="ufs-limpar" @click="marcarUfs(openRestRow, false)">Limpar</button>
+          </div>
+          <div class="grid grid-cols-5 gap-1">
+            <label
+              v-for="uf in UF_OPTIONS"
+              :key="uf"
+              class="flex h-6 cursor-pointer items-center gap-1.5 rounded px-1 hover:bg-muted"
+            >
+              <input
+                type="checkbox"
+                class="accent-primary size-4"
+                :data-uf="uf"
+                :checked="(openRestRow.uf_restrictions || []).includes(uf)"
+                @change="toggleUf(openRestRow, uf, ($event.target as HTMLInputElement).checked)"
+              />
+              <span>{{ uf }}</span>
+            </label>
+          </div>
+        </section>
+
+        <section class="border-t pt-2" data-bloco="excecoes">
+          <h3 class="flex h-6 items-center text-[11px] font-bold uppercase text-muted-foreground">Exceções</h3>
+          <div v-if="openRestRow.excecoes && openRestRow.excecoes.length" class="space-y-1 mb-2">
+            <div
+              v-for="(r, i) in openRestRow.excecoes"
+              :key="i"
+              class="flex h-7 items-center justify-between gap-2 rounded border bg-muted/30 px-2"
+              data-excecao
+            >
+              <span class="truncate">{{ excecaoLabel(r) }}</span>
+              <button
+                type="button"
+                class="shrink-0 text-destructive hover:underline"
+                data-acao="excluir-excecao"
+                @click="removeExcecao(openRestRow, i)"
+              >
+                Excluir
+              </button>
+            </div>
+          </div>
+          <p v-else class="mb-2 text-muted-foreground">Nenhuma exceção.</p>
+          <div class="flex flex-wrap items-center gap-2">
+            <select v-model="excDraft.tipo" class="h-7 rounded border bg-background px-1" aria-label="Tipo da exceção" data-campo="tipo-excecao">
+              <option value="palavra">Palavra no nome</option>
+              <option value="sku">SKU do item</option>
+              <option value="valor">Valor do pedido abaixo de</option>
+            </select>
             <input
-              type="checkbox"
-              class="accent-primary"
-              :checked="(openUfRow.uf_restrictions || []).includes(uf)"
-              @change="toggleUf(openUfRow, uf, ($event.target as HTMLInputElement).checked)"
+              v-if="excDraft.tipo === 'valor'"
+              v-model="excDraft.valor"
+              placeholder="ex. 700"
+              aria-label="Valor da exceção"
+              class="h-7 min-w-[7rem] flex-1 rounded border bg-background px-2"
+              data-campo="valor-excecao"
+              @keydown.enter.prevent="addExcecao(openRestRow)"
             />
-            <span>{{ uf }}</span>
-          </label>
-        </div>
-        <div class="mt-3 flex justify-end gap-2 text-xs">
-          <button
-            class="px-2 py-1 rounded border hover:bg-muted"
-            @click="updateField(openUfRow, 'uf_restrictions', null); openUfRowId = null"
-          >
-            limpar tudo
-          </button>
-          <button
-            class="px-2 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
-            @click="openUfRowId = null"
-          >
-            fechar
-          </button>
-        </div>
+            <input
+              v-else
+              v-model="excDraft.termos"
+              :placeholder="excDraft.tipo === 'sku' ? 'ex. a001, b002' : 'ex. mala, airfryer'"
+              aria-label="Valor da exceção"
+              class="h-7 min-w-[7rem] flex-1 rounded border bg-background px-2"
+              data-campo="valor-excecao"
+              @keydown.enter.prevent="addExcecao(openRestRow)"
+            />
+            <button
+              type="button"
+              class="h-7 shrink-0 rounded bg-primary px-3 text-primary-foreground hover:bg-primary/90"
+              data-acao="incluir-excecao"
+              @click="addExcecao(openRestRow)"
+            >
+              Incluir
+            </button>
+          </div>
+        </section>
       </div>
     </div>
 
@@ -2516,91 +2606,6 @@ await load()
           <button
             class="px-2 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
             @click="openHorRowId = null"
-          >
-            fechar
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Exceções popover — editor do que PODE ir pras UFs da Restrição.
-         Pedido que não casa nenhuma vai pra Aguardando Cancelamento. -->
-    <div
-      v-if="canEdit && openExcRow"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3"
-      @click.self="openExcRowId = null"
-    >
-      <div class="bg-background border rounded-lg shadow-xl p-4 w-[26rem] max-w-full max-h-[calc(100dvh-2rem)] overflow-y-auto">
-        <div class="flex items-center justify-between mb-2">
-          <div class="text-sm font-semibold">
-            Exceções — {{ openExcRow.platform }} / {{ openExcRow.account_name || '—' }}
-          </div>
-          <button
-            class="text-muted-foreground hover:text-foreground"
-            @click="openExcRowId = null"
-          >
-            <X class="h-4 w-4" />
-          </button>
-        </div>
-        <p class="text-[11px] text-muted-foreground mb-3">
-          As regras valem pras UFs do campo <b>Restrição</b> da conta
-          ({{ (openExcRow.uf_restrictions || []).join(', ') || 'nenhuma UF — configure a Restrição' }}).
-          Pedido pra essas UFs é <b>barrado</b> — vai pra Aguardando
-          Cancelamento com "restrição" nas observações do Bling — e
-          <b>só passa</b> se casar uma regra desta lista.
-        </p>
-        <div v-if="openExcRow.excecoes && openExcRow.excecoes.length" class="space-y-1 mb-3">
-          <div
-            v-for="(r, i) in openExcRow.excecoes"
-            :key="i"
-            class="flex items-center justify-between gap-2 text-xs px-2 py-1 rounded border bg-muted/30"
-          >
-            <span class="truncate">{{ excecaoLabel(r) }}</span>
-            <button
-              class="text-destructive hover:bg-destructive/10 rounded p-0.5 shrink-0"
-              title="Remover regra"
-              @click="removeExcecao(openExcRow, i)"
-            >
-              <Trash2 class="h-3 w-3" />
-            </button>
-          </div>
-        </div>
-        <div v-else class="text-xs text-muted-foreground mb-3">
-          Nenhuma regra — sem regra cadastrada a Restrição não barra nada.
-        </div>
-        <div class="border rounded p-2 space-y-2 text-xs">
-          <select v-model="excDraft.tipo" class="border rounded px-1 py-1 bg-background w-full">
-            <option value="valor">Valor do pedido abaixo de</option>
-            <option value="sku">SKU do item</option>
-            <option value="palavra">Palavra no nome</option>
-          </select>
-          <input
-            v-if="excDraft.tipo === 'valor'"
-            v-model="excDraft.valor"
-            placeholder="Passa abaixo deste valor, ex. 700"
-            class="border rounded px-2 py-1 bg-background w-full"
-          />
-          <input
-            v-else
-            v-model="excDraft.termos"
-            :placeholder="excDraft.tipo === 'sku'
-              ? 'SKUs separados por vírgula, ex. a001, b002'
-              : 'Palavras separadas por vírgula, ex. apple, iphone'"
-            class="border rounded px-2 py-1 bg-background w-full"
-          />
-          <div class="flex justify-end">
-            <button
-              class="px-2 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
-              @click="addExcecao(openExcRow)"
-            >
-              adicionar regra
-            </button>
-          </div>
-        </div>
-        <div class="mt-3 flex justify-end text-xs">
-          <button
-            class="px-2 py-1 rounded border hover:bg-muted"
-            @click="openExcRowId = null"
           >
             fechar
           </button>

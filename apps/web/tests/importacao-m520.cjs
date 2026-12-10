@@ -8,8 +8,8 @@
 //    /api/importacao/products/{id} 0,5 s depois de digitar;
 //  - Celular, Eletro e Mala: 9 colunas antes dos lotes, o 1º lote logo depois da Reposição (16px), a
 //    duimp e o ncm da API em lugar nenhum da grade; o Excel da lista (as linhas e o arquivo) sem as duas;
-//  - Quant, Valor, Custo digitado e a setinha do destino gravam como antes (mesmas rotas e corpos; Quant,
-//    Valor e Custo esperando 0,4 s, a setinha na hora), e nenhuma gravação leva duimp ou ncm;
+//  - Quant, Valor e Custo digitado gravam como antes (mesmas rotas e corpos, esperando 0,4 s), e nenhuma
+//    gravação leva duimp ou ncm (M-680, 09/12/2026: a setinha do destino saiu da célula da Quant);
 //  - o mesmo com o filtro por lote ligado (menu Lotes da barra, M-668; antes, Layout › Lote) e com colunas
 //    escondidas no Layout;
 //  - EXEMPLO (03/12): Celular com AG001, AG299, AG300 e i30 (de 11 colunas antes dos lotes para 9);
@@ -326,17 +326,10 @@ async function quantGrava(estado, gravacoes, prod, loteId, valor) {
       { rota: 'PUT /api/importacao/lotes/i30/items', body: { product_id: 'dg054.ci', quantidade: 2 } },
       { rota: 'PATCH /api/importacao/lote_item/i-dg054.ci-i30', body: { custo_manual: 700.5 } },
     ])
-    // A setinha do destino: na hora, PATCH do bling_stock_target_sku.
-    n = gravacoes.length
-    const setinha = q299.querySelector('select.quant-dest-overlay')
-    setinha.dispatchEvent(new window.FocusEvent('focus'))
-    await tick()
-    assert.deepEqual([...setinha.options].map((o) => o.value), ['dg053.ci', 'dg053.sp'])
-    setinha.value = 'dg053.sp'
-    setinha.dispatchEvent(new window.Event('change', { bubbles: true }))
-    await tick()
-    assert.deepEqual(gravacoes.slice(n), [{ rota: 'PATCH /api/importacao/lote_item/i-dg053', body: { bling_stock_target_sku: 'dg053.sp' } }])
-    assert.equal(gravacoes.length, 5, 'Quant, Valor, Custo (2) e setinha: nada mais')
+    // M-680 (09/12/2026): a setinha do destino saiu (o destino é a Tag do lote): a célula da Quant só
+    // com a quantidade, sem PATCH do bling_stock_target_sku.
+    assert.equal(q299.querySelector('select'), null, 'M-680: sem a setinha do destino')
+    assert.equal(gravacoes.length, 4, 'Quant, Valor e Custo (2): nada mais')
     semDuimpNcm(gravacoes, 'celular')
     assert.equal(estado.errorText, null)
     assert.deepEqual(avisos, [], 'sem aviso do Vue')
@@ -439,7 +432,7 @@ async function quantGrava(estado, gravacoes, prod, loteId, valor) {
   }
 
   for (const a of montadas.splice(0)) a.unmount()
-  console.log('importacao-m520: sem DUIMP e NCM (fonte, 3 departamentos, cabeçalho, células, Excel e arquivo); Quant, Valor, Custo e setinha gravam como antes, sem duimp nem ncm; filtro por lote e colunas escondidas ok')
+  console.log('importacao-m520: sem DUIMP e NCM (fonte, 3 departamentos, cabeçalho, células, Excel e arquivo); Quant, Valor e Custo gravam como antes (M-680: sem a setinha), sem duimp nem ncm; filtro por lote e colunas escondidas ok')
   process.exit(0)
 })().catch((e) => {
   console.error(e)

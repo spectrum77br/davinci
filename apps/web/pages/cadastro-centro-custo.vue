@@ -36,6 +36,10 @@
 // custo."). Só o Excluir chama a exclusão (a mesma rota, cada id pelas travas do DELETE de um só);
 // os recusados seguem marcados, com o motivo no aviso do fim ("Celular: fixo, não pode sair"). O
 // Atualizar limpa a seleção; a releitura depois do Excluir, não.
+// M-674 (Harry 09/12/2026, pedido do dono): coluna "Compras" entre Vendas e Tabela de contas, cópia
+// da Vendas — a caixinha escolhe quais centros têm aba na Compras (/importacao; a Compras passa a
+// ler a chave num 2º pedido). Celular, Eletro e Mala marcados e cinza; só o administrador marca
+// (PATCH /api/centros-custo/{id}/compras, grava na hora; recusado, a caixinha volta).
 import { AlertCircle, Loader2, Plus, RefreshCw, X } from 'lucide-vue-next'
 import { detalheTextoLote, numeroLote, rotaDeLote, useSelecaoLote, type DetalhesLote } from '~/composables/useSelecaoLote'
 
@@ -56,6 +60,8 @@ type Centro = {
   segment_id: string | null
   tabela_contas?: string | null
   tabela_precos?: boolean
+  // M-674: a caixinha "Compras" (sempre verdadeira em Celular, Eletro e Mala).
+  compras?: boolean
 }
 // A mesma frase do servidor (services/centros_custo.MSG_FIXO_NOME).
 const MSG_FIXO = 'Celular, Eletro e Mala não mudam de nome: o sistema procura esses nomes em outras telas.'
@@ -176,6 +182,45 @@ async function alternarTabela(c: Centro, ev: Event) {
   }
 }
 
+// ---------------------------------------------------------------- M-674: caixinha "Compras"
+const MSG_FIXO_COMPRAS = 'Celular, Eletro e Mala ficam sempre na tela Compras.'
+// O centro cuja caixinha Compras está gravando (as outras esperam), como na Vendas.
+const comprasSalvando = ref<string | null>(null)
+
+function comprasTravada(c: Centro): boolean {
+  return c.fixo || !isAdmin.value || comprasSalvando.value !== null
+}
+
+function comprasTitulo(c: Centro): string {
+  if (c.fixo) return MSG_FIXO_COMPRAS
+  if (!isAdmin.value) return 'Só o administrador marca ou desmarca.'
+  return c.compras ? 'Tirar da tela Compras' : 'Colocar na tela Compras'
+}
+
+// Grava ao clicar; na falha, a faixa vermelha de sempre e a caixinha volta ao que estava salvo.
+async function alternarCompras(c: Centro, ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const marcar = input.checked
+  if (c.fixo || !isAdmin.value || comprasSalvando.value) {
+    input.checked = !!c.compras
+    return
+  }
+  comprasSalvando.value = c.id
+  error.value = null
+  try {
+    const out = await api<Centro>(`/api/centros-custo/${c.id}/compras`, {
+      method: 'PATCH',
+      body: { compras: marcar },
+    })
+    Object.assign(c, out)
+  } catch (e: any) {
+    error.value = msgErro(e)
+  } finally {
+    input.checked = !!c.compras
+    comprasSalvando.value = null
+  }
+}
+
 // ---------------------------------------------------------------- + Novo cadastro / lápis
 const cadAberto = ref(false)
 const cadEditando = ref<Centro | null>(null)
@@ -276,13 +321,15 @@ async function salvarCadastro() {
          dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px; abaixo
          disso a página rola.
          M-552: sem a coluna Ações; a caixinha de seleção na 1ª coluna (32px, cabeçalho vazio),
-         depois Nome (à esquerda), Vendas e Tabela de contas. -->
+         depois Nome (à esquerda), Vendas e Tabela de contas.
+         M-674: "Compras" entre Vendas e Tabela de contas, a mesma largura (144px) e caixinha. -->
     <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))] max-w-3xl">
       <table class="tabela-padrao w-full table-fixed text-sm border-collapse">
         <colgroup>
           <col class="w-8" data-coluna="selecao" />
           <col />
           <col class="w-[144px]" data-coluna="tabela-precos" />
+          <col class="w-[144px]" data-coluna="compras" />
           <col />
         </colgroup>
         <thead class="sticky top-0 z-10">
@@ -290,17 +337,18 @@ async function salvarCadastro() {
             <th class="px-2 py-2" aria-label="Seleção"></th>
             <th class="px-2 py-2 text-left">Nome</th>
             <th class="px-2 py-2">Vendas</th>
+            <th class="px-2 py-2">Compras</th>
             <th class="px-2 py-2">Tabela de contas</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="loading && !centros.length">
-            <td colspan="4" class="text-center py-6 text-xs text-muted-foreground">
+            <td colspan="5" class="text-center py-6 text-xs text-muted-foreground">
               <Loader2 class="inline h-4 w-4 animate-spin" /> carregando…
             </td>
           </tr>
           <tr v-else-if="!centros.length">
-            <td colspan="4" class="text-center py-6 text-xs text-muted-foreground">Nenhum centro de custo.</td>
+            <td colspan="5" class="text-center py-6 text-xs text-muted-foreground">Nenhum centro de custo.</td>
           </tr>
           <!-- M-552: clicar no Nome ou na Tabela de contas abre a janela do lápis (só o
                administrador; pelo teclado, Tab até a linha e Enter). A caixinha de seleção só
@@ -328,6 +376,17 @@ async function salvarCadastro() {
                 :aria-label="`Vendas: ${c.nome}`"
                 data-acao="tabela-precos"
                 @change="alternarTabela(c, $event)"
+              />
+            </td>
+            <td class="px-2 py-1" data-coluna="compras" :title="comprasTitulo(c)" @click.stop>
+              <input
+                type="checkbox"
+                class="size-4 align-middle accent-primary"
+                :checked="!!c.compras"
+                :disabled="comprasTravada(c)"
+                :aria-label="`Compras: ${c.nome}`"
+                data-acao="compras"
+                @change="alternarCompras(c, $event)"
               />
             </td>
             <td class="px-2 py-1 truncate" data-coluna="tabela-contas">{{ c.tabela_contas || '—' }}</td>

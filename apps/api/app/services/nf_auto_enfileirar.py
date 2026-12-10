@@ -1291,6 +1291,22 @@ def _brl(valor) -> str:
     return "R$ " + txt.replace("_", ".")
 
 
+def _centro_norm(c) -> str:
+    return str(c or "").strip().lower()
+
+
+# M-676: os centros que a janela da Restrição deixa escolher (schemas.pricing.RESTRICAO_CENTROS).
+# Item de outro centro (ex.: Insumos) não pode ser desmarcado: na Restrição, conta como marcado.
+_CENTROS_DA_JANELA = frozenset({"celular", "eletro", "mala"})
+
+
+def _centro_barra(c, marcados: set[str]) -> bool:
+    """M-676: o item deste centro faz a Restrição barrar? Marcado, desconhecido (vazio) ou fora
+    da janela (Insumos): sim. Só um centro da janela desmarcado libera."""
+    n = _centro_norm(c)
+    return n not in _CENTROS_DA_JANELA or n in marcados
+
+
 def avaliar_restricao_loja(
     regras: list[dict],
     *,
@@ -1298,6 +1314,8 @@ def avaliar_restricao_loja(
     ufs_restricao: list[str] | None,
     valor_total,
     itens: list[tuple[str | None, str | None]],
+    centros_restricao: Iterable[str] | None = None,
+    centros_itens: list[str | None] | None = None,
 ) -> str | None:
     """Motivo do bloqueio pela restrição da loja. None = pode faturar.
 
@@ -1314,6 +1332,19 @@ def avaliar_restricao_loja(
     "uf" — a chave é IGNORADA (a UF vem da Restrição). Defensivo com dados
     sujos (regra não-dict, valor não-numérico, termos vazios) — regra
     malformada é ignorada, nunca derruba o sweep.
+
+    M-676 (Harry 09/12/2026): com `centros_itens` (o Centro de custo do
+    cadastro de cada item do pedido, na ordem de `itens`), o pedido só é
+    barrado se ALGUM item for de um centro de `centros_restricao`
+    (store_info.restricao_centros: "celular", "eletro", "mala"); basta um
+    item para barrar o pedido inteiro. Item de centro DESCONHECIDO (sem
+    cadastro, código que não serve de chave) ou de centro que a janela não
+    mostra (Insumos) conta como marcado — na dúvida barra, como antes da
+    M-676: só desmarcar Celular, Eletro ou Mala libera. Pedido sem item
+    lido barra pela UF, como antes. As
+    exceções continuam liberando por cima (a de valor olha o pedido
+    inteiro). Sem `centros_itens` (o agente de atendimento, a leitura do
+    centro que falhou), vale a regra de antes: só a UF.
     """
     uf = (uf_destino or "").strip().upper()
     ufs = {
@@ -1323,6 +1354,10 @@ def avaliar_restricao_loja(
     }
     if not uf or uf not in ufs or not regras:
         return None
+    if centros_itens:
+        marcados = {_centro_norm(c) for c in (centros_restricao or []) if _centro_norm(c)}
+        if not any(_centro_barra(c, marcados) for c in centros_itens):
+            return None
     validas = 0
     detalhes: list[str] = []
     termos_livres: set[str] = set()
@@ -1373,6 +1408,23 @@ def avaliar_restricao_loja(
     return motivo
 
 
+async def _centros_dos_itens(session, skus: list[str]) -> dict[str, str | None] | None:
+    """M-676: {código: Centro de custo do cadastro} numa leitura só (a conta
+    única da Importação: o escolhido; vazio, o herdado). None = a leitura
+    falhou: quem chama fica com a regra de antes (só a UF), nada cai."""
+    chaves = sorted({(s or "").strip() for s in skus if (s or "").strip()})
+    if not chaves:
+        return {}
+    from app.services.importacao_estoque import centros_de_custo
+
+    try:
+        async with session.begin_nested():
+            return await centros_de_custo(session, chaves)
+    except Exception as e:  # noqa: BLE001 — sem o centro, a regra de antes
+        logger.warning("nf_auto.restricao_centro_falhou", erro=type(e).__name__)
+        return None
+
+
 async def _pedidos_restricao_loja(
     session, numeros: list[str]
 ) -> dict[str, str]:
@@ -1382,6 +1434,9 @@ async def _pedidos_restricao_loja(
     com Restrição e sem exceção nenhuma fica inerte); a avaliação em si é da
     `avaliar_restricao_loja` (pura). `valorbase` = valor total do pedido,
     replicado em todas as linhas do mesmo bling_id. Retorna numero → motivo.
+    M-676: o Centro de custo de cada item vem do cadastro do produto
+    (`importacao_estoque.centros_de_custo`, uma leitura só, e só dos pedidos
+    para UF restrita); se a leitura falhar, vale a regra de antes (só a UF).
     """
     if not numeros:
         return {}
@@ -1395,6 +1450,7 @@ async def _pedidos_restricao_loja(
                 BlingOrder.item_descricao,
                 StoreInfo.excecoes,
                 StoreInfo.uf_restrictions,
+                StoreInfo.restricao_centros,
             )
             .join(StoreInfo, StoreInfo.bling_store_id == BlingOrder.loja)
             .where(
@@ -1405,7 +1461,7 @@ async def _pedidos_restricao_loja(
         )
     ).all()
     por_pedido: dict[str, dict] = {}
-    for numero, uf, valor, sku, descricao, regras, ufs_restricao in rows:
+    for numero, uf, valor, sku, descricao, regras, ufs_restricao, centros in rows:
         info = por_pedido.setdefault(
             numero,
             {
@@ -1413,10 +1469,21 @@ async def _pedidos_restricao_loja(
                 "valor": valor,
                 "regras": regras,
                 "ufs_restricao": ufs_restricao,
+                "centros": centros,
                 "itens": [],
             },
         )
         info["itens"].append((sku, descricao))
+    centro_de = await _centros_dos_itens(
+        session,
+        [
+            sku
+            for info in por_pedido.values()
+            if (info["uf"] or "").strip().upper()
+            in {str(u).strip().upper() for u in (info["ufs_restricao"] or [])}
+            for sku, _ in info["itens"]
+        ],
+    )
     bloqueio: dict[str, str] = {}
     for numero, info in por_pedido.items():
         motivo = avaliar_restricao_loja(
@@ -1425,6 +1492,12 @@ async def _pedidos_restricao_loja(
             ufs_restricao=info["ufs_restricao"],
             valor_total=info["valor"],
             itens=info["itens"],
+            centros_restricao=info["centros"],
+            centros_itens=(
+                None
+                if centro_de is None
+                else [centro_de.get((sku or "").strip()) for sku, _ in info["itens"]]
+            ),
         )
         if motivo:
             bloqueio[numero] = motivo

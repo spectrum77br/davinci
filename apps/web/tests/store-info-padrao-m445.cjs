@@ -127,7 +127,8 @@ const celulas = (h, id) => h.match(new RegExp(`<tr id="store-row-${id}"[\\s\\S]*
     const TODOS = ['ALIEXPRESS · 1 CONTA', 'IFOOD · 1 CONTA', 'ML · 7 CONTAS', 'PRESENCIAL · 2 CONTAS']
     assert.deepEqual(grupos(h), TODOS, 'um texto só, com o nome da coluna Plataforma')
     assert.deepEqual(cartoes(h), TODOS, 'o título do grupo no celular também')
-    const classe = /<tr class="bg-muted\/60"><td colspan="27" class="([^"]*)"/.exec(h)[1]
+    // M-676: 26 colunas (a caixinha + 25; saiu a Exceções).
+    const classe = /<tr class="bg-muted\/60"><td colspan="26" class="([^"]*)"/.exec(h)[1]
     // Recuo 12px × 6px, à esquerda, 11px, 700, 0,55px, cinza.
     assert.equal(classe, 'px-3 py-1.5 text-left text-[11px] font-bold tracking-[0.55px] text-muted-foreground border-b border-border')
 

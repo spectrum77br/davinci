@@ -80,7 +80,9 @@ def test_margem_propria_por_tipo_e_comissao_frete_da_base():
         canal="catalogo", commission=Decimal("0.50"),
         margin1=Decimal("0.40"), shipping1=Decimal("99"),
     )
-    prod = _produto(preco_catalogo=Decimal("55"))
+    # M-704: o custo do catálogo é o custo da linha (kit 1 = 55); o preco_catalogo
+    # (999) não entra.
+    prod = _produto(cost_kit1=Decimal("55"), preco_catalogo=Decimal("999"))
 
     out = calculate(filha, prod, None, 1, conta_base=base)
     # (55 × 1.4 + 5) / 0.9 = 91.11 → 91
@@ -100,22 +102,26 @@ def test_margem_propria_por_tipo_e_comissao_frete_da_base():
     filha.margin1 = Decimal("0")
     assert calculate(filha, prod, None, 1, conta_base=base).price == Decimal("67")
 
-    # A conta de kit não muda: Kit 1 = 40 → (40 × 1.2 + 5) / 0.9 = 58.89 → 59
-    assert calculate(base, prod, None, 1).price == Decimal("59")
+    # A conta de kit no mesmo custo: (55 × 1.2 + 5) / 0.9 = 78.89 → 79
+    assert calculate(base, prod, None, 1).price == Decimal("79")
 
 
-def test_margem_propria_nao_tira_o_sem_preco_de_catalogo():
+def test_margem_propria_nao_inventa_custo():
+    """M-704: sem custo da linha não há preço, nem com margem própria — e o
+    preco_catalogo não entra no lugar."""
     base = _conta(margin1=Decimal("0.20"))
     filha = _conta(canal="catalogo", margin1=Decimal("0.40"))
-    out = calculate(filha, _produto(preco_catalogo=None), None, 1, conta_base=base)
-    assert (out.price, out.detail) == (None, "sem_preco_catalogo")
+    out = calculate(
+        filha, _produto(cost_kit1=None, preco_catalogo=Decimal("55")), None, 1, conta_base=base
+    )
+    assert (out.price, out.source) == (None, "missing_inputs")
 
 
 def test_margem_propria_sem_margem_na_base():
     """Base sem margem no tipo: com a própria calcula; sem ela, falta margem."""
     base = _conta(shipping2=Decimal("5"))
     filha = _conta(canal="catalogo")
-    prod = _produto(preco_catalogo=Decimal("55"))
+    prod = _produto(cost_kit1=Decimal("55"))
     assert calculate(filha, prod, None, 2, conta_base=base).source == "missing_inputs"
     filha.margin2 = Decimal("0.20")
     # (55 × 1.2 + 5) / 0.9 = 78.89 → 79
@@ -233,18 +239,21 @@ async def test_grid_e_envio_usam_a_margem_propria(
     filha_id = (await _ligar(client, base.id)).json()["conta_catalogo"]["id"]
 
     cel = await _celulas(client)
-    # Sem margem própria: a da base. (55 × 1.2 + 5) / 0.9 = 79
-    assert _preco(cel, filha_id, a003) == Decimal("79")
+    # Sem margem própria: a da base, sobre o custo da linha (M-704: kit 1 = 40).
+    # (40 × 1.2 + 5) / 0.9 = 59 — igual à coluna de kit.
+    assert _preco(cel, filha_id, a003) == Decimal("59")
     assert _preco(cel, base.id, a003) == Decimal("59")
 
     # Margem própria no tipo 1 (a003 é acessório) e no tipo 3 (dg052).
     assert (await _margem(client, filha_id, margin1="0.40", margin3="0.50")).status_code == 200
     cel = await _celulas(client)
-    # (55 × 1.4 + 5) / 0.9 = 91.11 → 91
-    assert _preco(cel, filha_id, a003) == Decimal("91")
+    # (40 × 1.4 + 5) / 0.9 = 67.78 → 68
+    assert _preco(cel, filha_id, a003) == Decimal("68")
     assert cel[(filha_id, str(a003.id))]["source"] == "computed"
-    # dg052 continua sem preço de catálogo; a coluna de kit não muda.
-    assert _preco(cel, filha_id, dg052) is None
+    # dg052 (sem preço de catálogo) calcula pelo custo da linha com a margem
+    # própria do tipo 3: (500 × 1.5 + 10) / 0.9 = 844.44 → 844; o anúncio segue
+    # bloqueado (sincronizado). A coluna de kit não muda.
+    assert _preco(cel, filha_id, dg052) == Decimal("844")
     assert cel[(filha_id, str(dg052.id))]["catalogo"]["bloqueio"] == "sincronizado"
     assert _preco(cel, base.id, a003) == Decimal("59")
 
@@ -254,8 +263,8 @@ async def test_grid_e_envio_usam_a_margem_propria(
     )
     assert r.status_code == 200, r.text
     cel = await _celulas(client)
-    # (55 × 1.4 + 14) / 0.8 = 113.75 → 114
-    assert _preco(cel, filha_id, a003) == Decimal("114")
+    # (40 × 1.4 + 14) / 0.8 = 87.5 → 88
+    assert _preco(cel, filha_id, a003) == Decimal("88")
 
     # Envio usa o preço com a margem própria, só no anúncio de catálogo.
     for mlb in ("MLB100", "MLB101", "MLB202"):
@@ -264,18 +273,18 @@ async def test_grid_e_envio_usam_a_margem_propria(
     ml_falso.item("MLB201", catalog_listing=True, listing_type_id="gold_pro")
     out = await _push(client, filha_id, a003.id)
     assert out["ok"] is True, out
-    assert Decimal(out["price"]) == Decimal("114")
-    assert ml_falso.puts_de_preco() == [("MLB200", {"price": 114})]
+    assert Decimal(out["price"]) == Decimal("88")
+    assert ml_falso.puts_de_preco() == [("MLB200", {"price": 88})]
 
     # Apagar a margem própria volta ao preço com a margem da base.
     assert (await _margem(client, filha_id, margin1=None)).status_code == 200
     cel = await _celulas(client)
-    # (55 × 1.2 + 14) / 0.8 = 100
-    assert _preco(cel, filha_id, a003) == Decimal("100")
+    # (40 × 1.2 + 14) / 0.8 = 77.5 → 78
+    assert _preco(cel, filha_id, a003) == Decimal("78")
     ml_falso.chamadas.clear()
     out = await _push(client, filha_id, a003.id)
     assert out["ok"] is True, out
-    assert ml_falso.puts_de_preco() == [("MLB200", {"price": 100})]
+    assert ml_falso.puts_de_preco() == [("MLB200", {"price": 78})]
 
 
 @pytest.mark.asyncio
@@ -294,7 +303,7 @@ async def test_desligar_e_religar_nasce_sem_margem_propria(
     nova = r.json()["conta_catalogo"]
     assert nova["id"] != filha_id
     assert nova["margens_catalogo"] == {str(i): None for i in POSICOES}
-    assert _preco(await _celulas(client), nova["id"], cenario["a003"]) == Decimal("79")
+    assert _preco(await _celulas(client), nova["id"], cenario["a003"]) == Decimal("59")
 
 
 # =========================================================== permissão e equipe

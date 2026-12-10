@@ -108,7 +108,8 @@ const CONTAS = TABELAS.find((t) => t.chave === 'contas')
   assert.equal(G.nomeDaEquipe(null), '')
   // ── as colunas das tabelas (09/12/2026)
   assert.deepEqual(TABELAS.map((t) => [t.chave, t.tela]).find(([c]) => c === 'contas'), ['contas', 'lojas_info'])
-  assert.equal(CONTAS.colunas.length, 26)
+  // M-676: a coluna Exceções saiu de Contas (as regras ficam na janela da Restrição): 25 colunas.
+  assert.equal(CONTAS.colunas.length, 25)
   assert.deepEqual(CONTAS.colunas.filter((c) => c.servidor).map((c) => c.rotulo), ['Responsável', 'Servidor', 'CNPJ', 'Banco', 'E-mail', 'Fone', 'Senha', 'End. Envio', 'End. Devolução', 'Obs', 'Bling ID'])
   // As mesmas chaves e os mesmos nomes do Layout da tela (pages/store-info.vue, COLUNAS), na ordem.
   {
@@ -124,9 +125,9 @@ const CONTAS = TABELAS.find((t) => t.chave === 'contas')
   const semSenha = G.comColuna(CONTAS, vazia, 'password', false)
   assert.deepEqual(G.comColuna(CONTAS, semSenha, 'email', false), { ocultas: ['email', 'password'], sem_layout: false })
   assert.deepEqual(G.comColuna(CONTAS, { ocultas: ['email', 'password'], sem_layout: true }, 'email', true), { ocultas: ['password'], sem_layout: true })
-  assert.equal(G.contagemDasColunas(CONTAS, vazia), 'todas as 26')
-  assert.equal(G.contagemDasColunas(CONTAS, { ocultas: ['email', 'password'], sem_layout: false }), '24 de 26')
-  assert.equal(G.resumoDaTabela(CONTAS, { ocultas: ['email', 'password'], sem_layout: true }), '24 de 26 · sem Layout')
+  assert.equal(G.contagemDasColunas(CONTAS, vazia), 'todas as 25')
+  assert.equal(G.contagemDasColunas(CONTAS, { ocultas: ['email', 'password'], sem_layout: false }), '23 de 25')
+  assert.equal(G.resumoDaTabela(CONTAS, { ocultas: ['email', 'password'], sem_layout: true }), '23 de 25 · sem Layout')
   // Para o servidor: só as tabelas das telas que o grupo abre e só o que foge do padrão.
   const escolhas = { contas: { ocultas: ['password', 'nao_existe', 'email'], sem_layout: false } }
   assert.deepEqual(G.colunasParaGravar(escolhas, TABELAS, { lojas_info: { view: true } }), { contas: { ocultas: ['email', 'password'], sem_layout: false } })
@@ -782,7 +783,7 @@ const celula = (linha, i) => linha[i]
     assert.equal(t.texto(botaoColunas()), 'Colunas')
     assert.equal(j().querySelector('tr[data-tela="chamados"] [data-colunas-de]'), null, 'tela sem tabela ligada aos grupos: sem o botão')
     await t.clicar(linhaContas().querySelector('input[aria-label="Ver: Contas (info)"]'))
-    assert.equal(t.texto(botaoColunas()), 'todas as 26')
+    assert.equal(t.texto(botaoColunas()), 'todas as 25')
     assert.equal(j().querySelector('[data-colunas-quadro]'), null, 'fechado até clicar')
     await t.clicar(botaoColunas())
     const quadro = () => j().querySelector('[data-colunas-quadro="lojas_info"] [data-tabela="contas"]')
@@ -791,19 +792,19 @@ const celula = (linha, i) => linha[i]
     assert.ok(caixas().every((c) => c.checked && c.type === 'checkbox' && /\bsize-4\b.*\baccent-primary\b/.test(c.className)), 'caixinhas como as do Layout, todas marcadas')
     assert.deepEqual([...quadro().querySelectorAll('[data-acao]')].map((b) => [b.dataset.acao, t.texto(b)]), [['colunas-marcar-todas', 'Marcar todas'], ['colunas-limpar', 'Limpar']])
     assert.equal(quadro().querySelectorAll('[data-icone="Lock"]').length, 11, 'o cadeado nas que o servidor corta')
-    assert.equal(t.texto(quadro().querySelector('[data-tabela-resumo]')), 'todas as 26 colunas à vista')
+    assert.equal(t.texto(quadro().querySelector('[data-tabela-resumo]')), 'todas as 25 colunas à vista')
     const layout = () => quadro().querySelector('[data-campo="layout"]')
     assert.ok(layout().checked, 'o Layout da pessoa fica, até tirar')
     await t.clicar(quadro().querySelector('[data-coluna="password"]'))
     await t.clicar(quadro().querySelector('[data-coluna="email"]'))
     await t.clicar(layout())
-    assert.equal(t.texto(quadro().querySelector('[data-tabela-resumo]')), '24 de 26 colunas à vista')
-    assert.equal(t.texto(botaoColunas()), '24 de 26 · sem Layout')
+    assert.equal(t.texto(quadro().querySelector('[data-tabela-resumo]')), '23 de 25 colunas à vista')
+    assert.equal(t.texto(botaoColunas()), '23 de 25 · sem Layout')
     assert.equal(t.texto(j().querySelector('[data-grupo-resumo]')), '3 telas ligadas · 2 colunas desligadas · 2 pessoas')
     // "Limpar" e "Marcar todas", como no Layout.
     await t.clicar(quadro().querySelector('[data-acao="colunas-limpar"]'))
     assert.ok(caixas().every((c) => !c.checked))
-    assert.equal(t.texto(botaoColunas()), '0 de 26 · sem Layout')
+    assert.equal(t.texto(botaoColunas()), '0 de 25 · sem Layout')
     await t.clicar(quadro().querySelector('[data-acao="colunas-marcar-todas"]'))
     assert.ok(caixas().every((c) => c.checked))
     await t.clicar(quadro().querySelector('[data-coluna="password"]'))
@@ -819,7 +820,7 @@ const celula = (linha, i) => linha[i]
     // Só as colunas (religar o E-mail): sem conferência e sem mandar as telas.
     await t.clicar('tbody [data-acao="editar"]')
     assert.deepEqual([...j().querySelectorAll('tr[data-tela]')].map((tr) => tr.dataset.tela).sort(), ['chamados', 'lojas_info', 'tabela_precos'], 'abre em Ligadas')
-    assert.equal(t.texto(botaoColunas()), '24 de 26 · sem Layout')
+    assert.equal(t.texto(botaoColunas()), '23 de 25 · sem Layout')
     await t.clicar(botaoColunas())
     assert.deepEqual(caixas().filter((c) => !c.checked).map((c) => c.dataset.coluna), ['email', 'password'], 'abre como foi gravado')
     assert.ok(!layout().checked)
@@ -842,7 +843,8 @@ const celula = (linha, i) => linha[i]
     // O Estoque (09/12/2026): a Movimentação na tela que a abre (Controle de Estoque), com o Layout;
     // a aba Produtos de consulta na dela, de colunas paradas (sem Layout para tirar).
     assert.deepEqual(TABELAS.map((x) => [x.chave, x.tela, x.nome, x.layout, x.colunas.length]), [
-      ['contas', 'lojas_info', 'Contas', true, 26],
+      // M-676: sem a coluna Exceções.
+      ['contas', 'lojas_info', 'Contas', true, 25],
       ['estoque_movimentacao', 'controle_estoque', 'Estoque › Movimentação', true, 14],
       ['estoque_produtos', 'estoque_produtos', 'Estoque › Produtos', false, 6],
       // 09/12/2026: o Pedidos só para consultar (a tela erp_pedidos), com o Layout.

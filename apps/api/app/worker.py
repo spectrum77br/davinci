@@ -62,6 +62,7 @@ from app.services.bling_situacoes_sync import sync_situacoes_bling
 from app.services.chamados import run_replica_automatica as run_chamados_replica_automatica
 from app.services.email import get_email_sender, render_otp_html
 from app.services.import_lote_bling_stock import push_lote_stock_to_bling_job
+from app.services.import_lote_estoque import lancar_lote_no_estoque_job
 from app.services.import_product_bling_create import sync_import_product_to_bling_job
 from app.services.kit_components_sync import run_sync_kit_components
 from app.services.listings_import import (
@@ -3050,6 +3051,20 @@ async def devolucao_estoque_conferir_tick(ctx: dict) -> None:
             logger.info("devolucao_estoque_conferir_done", **summary)
     except Exception:  # noqa: BLE001
         logger.exception("devolucao_estoque_conferir_failed")
+
+
+async def lote_estoque_retomar_tick(ctx: dict) -> None:
+    """M-679, a cada 10 min: lote fechado com item que não entrou no Estoque porque o Estoque
+    estava fora do ar (status vazio, sem pushed_at) — lança de novo. A chave da Entrada é lote +
+    código, então repetir não duplica. Sem pendência = 1 SELECT, zero chamada ao Estoque."""
+    from app.services.import_lote_estoque import retomar_pendentes
+
+    try:
+        nomes = await retomar_pendentes()
+        if nomes:
+            logger.info("lote_estoque_retomar_done", lotes=nomes)
+    except Exception:  # noqa: BLE001
+        logger.exception("lote_estoque_retomar_failed")
 
 
 async def estoque_transferencia_tick(ctx: dict) -> None:
@@ -6543,6 +6558,7 @@ class WorkerSettings:
         create_bling_kit_for_mark_job,
         sync_import_product_to_bling_job,
         push_lote_stock_to_bling_job,
+        lancar_lote_no_estoque_job,
         alerts_cleanup,
         historico_manutencao,
         garantias_recalcular_entrega,
@@ -7375,6 +7391,14 @@ class WorkerSettings:
             run_at_startup=True,
             timeout=300,
         ),
+        # M-679: itens de lote fechado que não entraram no Estoque (Estoque fora do ar):
+        # :07, :17, … — 1 SELECT quando não há nada.
+        cron(
+            lote_estoque_retomar_tick,
+            minute=set(range(7, 60, 10)),
+            run_at_startup=False,
+            timeout=600,
+        ),
         # Manutenção das compensações de kit (retry, estorno de cancelado,
         # aviso): 2×/hora em :16/:46, minutos livres. Sem pendência = SELECTs.
         cron(prioridade_estoque_estorno_tick, minute={16, 46}, run_at_startup=False),
@@ -7573,6 +7597,9 @@ class WorkerSettingsUI:
         # limit do Bling (~3 req/s) — o job_timeout global de 60s matou os
         # pushes dos lotes ML27/ML28 em 3/ago (TimeoutError aos 21 items).
         func(push_lote_stock_to_bling_job, timeout=1800),
+        # M-679: fechar o lote lança a Entrada no Estoque do DaVinci (todo departamento). Um
+        # item = 1–2 chamadas internas ao Estoque; 600 s cobre lote de centenas de itens.
+        func(lancar_lote_no_estoque_job, timeout=600),
         # "Atualizar agora" da tela Desempenho (24/09/2026). Aqui e não na
         # default porque a default pode estar horas atrás dos webhooks, e o
         # clique espera a resposta em minutos. `timeout=600` porque o 60s da

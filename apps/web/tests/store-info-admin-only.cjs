@@ -126,9 +126,11 @@ async function run() {
     () => s.selecao.alternar(row), () => s.selecao.alternarTodos(), () => s.selecao.abrir(s.selecao.excluir),
     () => s.selecao.abrir(s.selecao.extras[0]), () => s.selecao.confirmar(),
     () => s.attachIntegration(row, 'other'), () => s.unlinkIntegration(row), () => s.updateField(row, 'email', 'changed@example.com'),
-    () => s.toggleUfPopover(row.id), () => s.toggleUf(row, 'SP', true), () => s.cycleTriBool(row, 'upseseller'),
+    // M-676: uma janela só para a Restrição (centros de custo, estados e exceções).
+    () => s.toggleRestPopover(row.id), () => s.toggleUf(row, 'SP', true), () => s.marcarUfs(row, true), () => s.marcarUfs(row, false),
+    () => s.toggleCentro(row, 'mala', true), () => s.cycleTriBool(row, 'upseseller'),
     () => s.toggleHorPopover(row.id), () => s.setHorarios(row, ['13:00']), () => s.addHorario(row), () => s.removeHorario(row, '10:00'),
-    () => s.toggleTagSabado(row, 'sp'), () => s.setHoraSabado(row, '14:00'), () => s.toggleExcPopover(row.id),
+    () => s.toggleTagSabado(row, 'sp'), () => s.setHoraSabado(row, '14:00'),
     () => s.addExcecao(row), () => s.removeExcecao(row, 0), () => s.openTipoPopover(row.id), () => s.openFatPopover(row.id),
     () => s.patchFaturador(row, 'key', { nf_faturador_id: 'nf2' }), () => s.setFatPorTipo(row, 'celular', 'nf2'), () => s.setFatPadrao(row, 'nf2'),
     () => s.toggleDepartment(row, 'celular', input),
@@ -145,7 +147,7 @@ async function run() {
   assert.equal(s.selecao.podeUsar(s.selecao.extras[0]), false)
   assert.equal(s.selecao.dicaMarcar, 'Só administrador')
   assert.equal(input.checked, true, 'department control restores its displayed value')
-  assert.equal(s.openUfRowId, null); assert.equal(s.openHorRowId, null); assert.equal(s.openExcRowId, null)
+  assert.equal(s.openRestRowId, null); assert.equal(s.openHorRowId, null)
   assert.equal(s.tipoPopoverFor, null); assert.equal(s.fatPopoverFor, null)
 
   await s.toggleReveal(row.id)
@@ -168,7 +170,7 @@ async function run() {
 
   // Stale editor/popover state must never resurrect writable controls.
   s.editing = { id: row.id, field: 'password' }; s.showAdd = true
-  s.openUfRowId = row.id; s.openHorRowId = row.id; s.openExcRowId = row.id
+  s.openRestRowId = row.id; s.openHorRowId = row.id
   s.tipoPopoverFor = row.id; s.fatPopoverFor = row.id
   let html = await user.render()
   assert.doesNotMatch(html, /Nova conta|Incluir|Editar na tabela|Arquivar|Ativar conta|Excluir|Desvincular|Vincular departamentos|adicionar regra|clique em qualquer célula para editar/)
@@ -237,14 +239,14 @@ async function run() {
   // A conta marcada e a janela da lixeira aberta antes de perder o administrador.
   a.selecao.alternar(adminRow); await a.selecao.abrir(a.selecao.excluir)
   assert.equal(a.selecao.janelaAcao?.chave, 'excluir')
-  a.openUfRowId = adminRow.id; a.openHorRowId = adminRow.id; a.openExcRowId = adminRow.id
+  a.openRestRowId = adminRow.id; a.openHorRowId = adminRow.id
   a.tipoPopoverFor = adminRow.id; a.fatPopoverFor = adminRow.id
   await a.startEdit(adminRow, 'password')
   const before = admin.calls.filter((call) => call.options.method).length
   admin.auth.user.role = 'user'
   assert.equal(a.editing, null, 'revocation closes an already-open password editor')
   assert.equal(a.showAdd, false)
-  assert.equal(a.openUfRowId, null); assert.equal(a.openHorRowId, null); assert.equal(a.openExcRowId, null)
+  assert.equal(a.openRestRowId, null); assert.equal(a.openHorRowId, null)
   assert.equal(a.tipoPopoverFor, null); assert.equal(a.fatPopoverFor, null)
   await a.commitEdit()
   assert.equal(a.selecao.podeConfirmar, false, 'a janela aberta não confirma mais')

@@ -551,6 +551,12 @@ class StoreInfo(Base, TimestampMixin):
     # (regras antigas podem carregar "uf" — chave ignorada.) NULL/[] = sem
     # exceções.
     excecoes: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
+    # M-676 (Harry 09/12/2026, migration 0598): os centros de custo que a Restrição barra
+    # ("celular", "eletro", "mala"). O pedido só é barrado se a UF estiver marcada E algum item for
+    # de um centro marcado (centro do cadastro do produto); as exceções continuam liberando por
+    # cima. NULL/[] = nenhum centro marcado = a Restrição não barra nada. A 0598 marcou, nas contas
+    # que tinham UF, os centros da própria conta (coluna Tipo), para nada mudar sozinho.
+    restricao_centros: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
     # "Arquivada": loja suspensa tirada de circulação. Quando != NULL, some da
     # tela Lojas (e a integração vinculada é arquivada junto). NULL = ativa.
     # Migration 0170.

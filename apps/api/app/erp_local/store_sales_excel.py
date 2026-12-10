@@ -211,13 +211,16 @@ def workbook(db, body):
     chamados = _texts(body.get("chamados"), "chamados", MAX_MARKED * 2)
     wanted = store_sales_filtros.filters(body)
     built = store_sales_filtros.rows(db)
+    visible = store_sales_filtros.scoped_rows(built["rows"], wanted["cerca"])
     if picked is None:
-        chosen = [r for r in built["rows"] if store_sales_filtros.passes(r, wanted)]
+        chosen = [r for r in visible if store_sales_filtros.passes(r, wanted)]
     else:  # the marked ones only, the filters do not count (approved by the owner)
-        chosen = [r for r in built["rows"] if (r["channel"], r["store_id"], r["number"]) in picked]
+        chosen = [
+            r
+            for r in visible
+            if (r["channel"], r["store_id"], r["number"] or r["bling_number"]) in picked
+        ]
     # 08/12/2026: the rows come in the order of the screen (the header clicked there).
-    # 09/12/2026: the person's fence (store_sales_filtros.within) holds for the marked ones too.
-    chosen = [r for r in chosen if store_sales_filtros.within(r, wanted["cerca"])]
     chosen = store_sales_filtros.ordered(chosen, wanted["ordem"])
     catalogo = (
         stock_consult.dos_pedidos(db, chosen)

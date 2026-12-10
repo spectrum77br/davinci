@@ -22,7 +22,7 @@ import {
 } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { isoDateBrt, isoDaysAgo, isoToday } from '~/lib/date'
-import { avisoEtiquetaRestrita, corteTitulo, horaExpedicaoBrt as _HORA_BRT, podeImprimirEtiqueta, previsaoDia } from '~/lib/expedicaoPedido'
+import { avisoEtiquetaRestrita, corteTitulo, horaExpedicaoBrt as _HORA_BRT, periodoExpedicao, podeImprimirEtiqueta, previsaoDia } from '~/lib/expedicaoPedido'
 import { erroLinkMega } from '~/lib/linkMega'
 
 definePageMeta({
@@ -209,12 +209,7 @@ function dataDoAtalho(valor: unknown): string {
 }
 const pedidosInicio = ref(dataDoAtalho(parametros.data_inicio))
 const pedidosFim = ref(dataDoAtalho(parametros.data_fim))
-// De depois do Até → troca (o backend devolveria lista vazia).
-const pedidosPeriodo = computed(() => {
-  const a = pedidosInicio.value || isoToday()
-  const b = pedidosFim.value || isoToday()
-  return a <= b ? { inicio: a, fim: b } : { inicio: b, fim: a }
-})
+const pedidosPeriodo = computed(() => periodoExpedicao(pedidosInicio.value, pedidosFim.value))
 function _isoBR(iso: string): string {
   return `${iso.slice(8)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`
 }

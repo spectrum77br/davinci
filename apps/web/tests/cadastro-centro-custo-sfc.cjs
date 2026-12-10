@@ -103,7 +103,7 @@ const script = descriptor.scriptSetup.content
   const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
   // M-136: "Tabela de contas" antes de Ações, sem a coluna Tipo. M-153: "Tabela de Preços" entre Nome e ela; M-527 (06/12/2026): o nome virou "Vendas" (a chave tabela_precos fica).
   // M-552: sem Ações; a caixinha de seleção na frente (cabeçalho vazio, com o nome para o leitor de tela).
-  assert.deepEqual(ths.map((m) => m[1]), ['', 'Nome', 'Vendas', 'Tabela de contas'], 'sem a coluna Tipo nem Ações')
+  assert.deepEqual(ths.map((m) => m[1]), ['', 'Nome', 'Vendas', 'Compras', 'Tabela de contas'], 'sem a coluna Tipo nem Ações (M-674: + Compras)')
   // M-241 (02/12/2026): cabeçalho da .tabela-padrao (11px/700 na cor do tema, no centro e o Nome à
   // esquerda): no <th> só o recuo. M-552: a 1ª coluna (que a .tabela-padrao põe à esquerda) é a da
   // caixinha; o Nome segue à esquerda com text-left.
@@ -114,7 +114,7 @@ const script = descriptor.scriptSetup.content
   // sem largura (dividem o resto em partes iguais). M-552: saiu a de Ações (80px).
   assert.match(tpl, /<table class="tabela-padrao w-full table-fixed text-sm border-collapse">/)
   const cols = [...tpl.matchAll(/<col\b([^>]*)\/>/g)].map((m) => m[1].trim())
-  assert.deepEqual(cols, ['class="w-8" data-coluna="selecao"', '', 'class="w-[144px]" data-coluna="tabela-precos"', ''])
+  assert.deepEqual(cols, ['class="w-8" data-coluna="selecao"', '', 'class="w-[144px]" data-coluna="tabela-precos"', 'class="w-[144px]" data-coluna="compras"', ''])
   const thClasse = (i) => ths[i][0].match(/class="([^"]*)"/)[1]
   assert.equal(thClasse(3), thClasse(2), 'cabeçalho Tabela de contas igual ao de Vendas')
   for (const m of ths) assert.doesNotMatch(m[0], /\bw-/, 'as larguras ficam no colgroup')
@@ -164,7 +164,7 @@ const script = descriptor.scriptSetup.content
   // M-552: saíram o lápis e a lixeira de um por vez (a linha abre o lápis; a lixeira é a da barra).
   assert.doesNotMatch(tpl, /<Pencil|<Trash2|data-acao="editar"|data-acao="excluir"/, 'sem lápis nem lixeira na linha')
   assert.doesNotMatch(script, /Pencil|Trash2/)
-  for (const m of tpl.matchAll(/colspan="(\d+)"/g)) assert.equal(m[1], '4')
+  for (const m of tpl.matchAll(/colspan="(\d+)"/g)) assert.equal(m[1], '5')
   const produtos = fs.readFileSync(path.join(__dirname, '../pages/cadastro-produtos.vue'), 'utf8')
   // M-241 (02/12/2026): esta tabela e a de Cadastros › Produtos no mesmo padrão do tema: uma
   // moldura só, por fora (0,75px, raio 4px), e o thead sem fundo próprio (o cabeçalho vem da

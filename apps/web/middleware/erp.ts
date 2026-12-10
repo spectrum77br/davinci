@@ -2,16 +2,36 @@
 export const ERP_SO_MOVIMENTACAO = ['/erp-produtos']
 export const ERP_SO_PEDIDOS = ['/erp-pedidos']
 
+// 09/12/2026 (Marco: "retire daí, não faz sentido"): a Operação saiu de dentro de Pedidos e é só a tela
+// Controle de Estoque. O link antigo (?aba=operacao&subaba=…&data_inicio=…&data_fim=…&pedido=…) vira o
+// atalho que ela já lia (?aba=pedidos|envios, com as mesmas datas e o mesmo pedido).
+export function controleDoLinkAntigo(query: Record<string, unknown> = {}) {
+  const sub = query.subaba === 'estoque' || query.subaba === 'envios' ? query.subaba : 'pedidos'
+  const saida: Record<string, string> = sub === 'estoque' ? {} : { aba: sub }
+  for (const chave of ['data_inicio', 'data_fim', 'pedido']) {
+    const valor = query[chave]
+    if (typeof valor === 'string' && valor) saida[chave] = valor
+  }
+  return { path: '/controle-estoque', query: saida }
+}
+
 export default defineNuxtRouteMiddleware((to) => {
   const auth = useAuthStore()
   const u = auth.user
   if (!u) return navigateTo('/login')
   if (u.status !== 'active') return navigateTo('/403')
-  if (u.erp === true) return
-  if (to.path === '/erp-pedidos' && (u.role === 'admin' || u.permissions?.controle_estoque?.view === true)) return
-  if ((u.erp_movimentacao === true || u.erp_produtos === true) && ERP_SO_MOVIMENTACAO.includes(to.path)) return
   const host = typeof useRequestURL === 'function' ? useRequestURL().hostname : ''
   const portalEstoque = /^(?:www\.)?gestaoestoque\.com$/i.test(host)
-  if (!portalEstoque && u.erp_pedidos === true && ERP_SO_PEDIDOS.includes(to.path)) return
+  if (to.path === '/erp-pedidos') {
+    const opera = u.role === 'admin' || u.permissions?.controle_estoque?.view === true
+    if (opera && to.query?.aba === 'operacao') return navigateTo(controleDoLinkAntigo(to.query))
+    // Quem tem tabela em Pedidos: o completo (fora do portal de estoque), a equipe de estoque e a consulta.
+    if ((u.erp === true && !portalEstoque) || u.erp_pedidos_estoque === true) return
+    if (!portalEstoque && u.erp_pedidos === true && ERP_SO_PEDIDOS.includes(to.path)) return
+    // Sem tabela aqui (o administrador fora do ERP, o operador sem tag): a tela dele é o Controle de Estoque.
+    return navigateTo(opera ? '/controle-estoque' : '/403')
+  }
+  if (u.erp === true) return
+  if ((u.erp_movimentacao === true || u.erp_produtos === true) && ERP_SO_MOVIMENTACAO.includes(to.path)) return
   return navigateTo('/403')
 })

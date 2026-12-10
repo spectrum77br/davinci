@@ -161,7 +161,8 @@ const AJUDA_TABELA = {
         { termo: 'Centro de custo e Categoria', texto: 'os do cadastro do produto.' },
         // M-529 (06/12/2026): os kits e o Catálogo, que antes ficavam na sub-aba Produtos.
         { termo: 'kit 1 a kit 8 e custo', texto: 'o custo do produto: vem do cadastro do produto (Estoque › Produtos 2); aqui é só leitura.' },
-        { termo: 'Catálogo', texto: 'o preço base dos anúncios de catálogo do Mercado Livre, um por linha; clique para digitar. As colunas do grupo ML Catálogo calculam com ele; vazio = "—", sem preço de catálogo (não envia).' },
+        // M-704 (09/12/2026): o ML Catálogo calcula sobre o custo da linha, não sobre o Catálogo.
+        { termo: 'Catálogo', texto: 'o preço de catálogo guardado da linha; clique para digitar. As colunas do grupo ML Catálogo não calculam com ele: calculam sobre o custo da linha (kit 1), igual ao ML kit 1.' },
         { termo: 'Valor em cinza', texto: 'os códigos da linha têm valores diferentes: aparece o mais comum; passe o mouse para ver quem difere.' },
         { termo: 'Cor de fundo', texto: 'mostra só a plataforma.' },
       ],
@@ -1611,10 +1612,10 @@ async function loadLinhasDoCadastro() {
   }
 }
 
-// M-529 (06/12/2026): o Catálogo (preco_catalogo) — o preço base dos anúncios de catálogo do ML,
-// um por linha — é digitado na coluna Catálogo da grade (antes, na sub-aba Produtos). Vazio, ou 0,
-// = "—": sem preço de catálogo, a conta ML Catálogo não calcula nem envia (nunca cai para o kit 1).
-const TITULO_CATALOGO = 'Preço base do anúncio de catálogo do Mercado Livre (R$), um por linha. As colunas do grupo ML Catálogo somam margem, frete e comissão da conta de kit sobre este valor. Vazio = sem preço de catálogo (não envia).'
+// M-529 (06/12/2026): o Catálogo (preco_catalogo) é digitado na coluna Catálogo da grade (antes,
+// na sub-aba Produtos). Vazio, ou 0, = "—". M-704 (09/12/2026): as contas ML Catálogo não calculam
+// mais sobre ele, e sim sobre o custo da linha (kit 1) — a coluna continua só para ver e guardar.
+const TITULO_CATALOGO = 'Preço base do anúncio de catálogo do Mercado Livre (R$), um por linha. As colunas do grupo ML Catálogo calculam sobre o custo da linha (kit 1), igual ao ML kit 1 — não sobre este valor.'
 function textoCatalogo(p: PricingProduct): string {
   const v = p.preco_catalogo
   if (v == null || v === '') return '—'
@@ -4854,13 +4855,12 @@ function nomeComTipo(acc: Account): string {
   return [nomeColuna(acc), rotuloTipo(acc)].filter(Boolean).join(' ')
 }
 
-// Custo base da coluna: Kit N na conta de kit; na coluna de catálogo, o
-// preco_catalogo do produto (vazio/0 = sem preço — nunca cai para o Kit 1).
+// Custo base da coluna: Kit N na conta de kit; na coluna de catálogo, o custo
+// da linha (kit 1 — M-704, 09/12/2026: o mesmo do ML kit 1 e do Estoque ›
+// Produtos, nunca mais o preco_catalogo separado). Sem custo = sem preço.
 function custoDaConta(prod: PricingProduct, acc: Account): number | null {
   if (ehCatalogo(acc)) {
-    const v = prod.preco_catalogo
-    if (v == null || v === '') return null
-    const n = Number(v)
+    const n = Number(prod.cost_kit1 ?? 0)
     return Number.isFinite(n) && n > 0 ? n : null
   }
   return getKitCost(prod, acc.kit_number)
@@ -4869,7 +4869,7 @@ function custoDaConta(prod: PricingProduct, acc: Account): number | null {
 // Frase de reserva caso o /grid não mande o `texto` do bloqueio.
 const MOTIVOS_BLOQUEIO: Record<string, string> = {
   sem_anuncio: 'Sem anúncio de catálogo vinculado nesta conta',
-  mesmo_anuncio: 'Outra linha da tabela manda preço para o mesmo anúncio de catálogo: deixe o preço de catálogo só na linha certa',
+  mesmo_anuncio: 'Outra linha da tabela manda preço para o mesmo anúncio de catálogo: marque NA nesta coluna na linha errada',
   sincronizado: 'Anúncio de catálogo preso ao anúncio comum: o preço dele vem da coluna de kit',
   pausado: 'Anúncio de catálogo pausado',
   em_revisao: 'Anúncio de catálogo em revisão no Mercado Livre',
@@ -5981,8 +5981,8 @@ function margemFreteDaColuna(acc: Account, productType: number): { margin: numbe
 
 // Mirrors backend calc.py: (cost * (1 + margin) + shipping) / (1 - commission)
 // Returns null if any required input is missing (margin/commission/cost).
-// Coluna de catálogo: custo = preco_catalogo; comissão/frete da base; margem
-// própria do tipo quando preenchida, senão a da base.
+// Coluna de catálogo: custo = custo da linha (kit 1, M-704); comissão/frete da
+// base; margem própria do tipo quando preenchida, senão a da base.
 function computePrice(acc: Account, prod: PricingProduct): number | null {
   if (ehCatalogo(acc) && !contaBase(acc)) return null
   const cost = custoDaConta(prod, acc)

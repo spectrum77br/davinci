@@ -15,7 +15,13 @@ from test_store_sales_lista import (  # noqa: F401 - fixtures
     volume,
 )
 
-from app.erp_local import consulta, store_sales_excel, store_sales_filtros
+from app.erp_local import (
+    bling_mirror,
+    consulta,
+    store_sales_excel,
+    store_sales_filtros,
+    store_sales_resumo,
+)
 from app.erp_local.core import ERPError
 
 
@@ -186,6 +192,53 @@ def test_lista_e_excel_leem_estoque_atual_por_item_da_tabela_nova(base):
         assert planilha["V2"] == ["2× Nome atual", 0, "Viagem"]
         assert planilha["261130KQCTTCRB"][1:] == [3, "—"]
         assert planilha["2000016301250687"][1:] == ["—\n0", "—\n—"]
+
+
+def test_pedido_gravado_rele_linhas_do_controle_na_lista_resumo_e_excel(base):
+    venda = {
+        "store_number": "V2",
+        "number": "123456",
+        "situation": "6",
+        "items": [{"sku": "b007.20", "quantity": "2"}],
+    }
+    bling_mirror.apply_orders(base, [venda])
+    with base.connection() as db:
+        lista = store_sales_filtros.lista(db, {"q": "V2"})["items"]
+        assert lista[0]["itens"][0]["nome"] == "Mala Escudo tamanho 20 - Preta"
+        antes = store_sales_resumo.resumo(db, "shopee", SEM_EQUIPE, "V2")["totais"]
+        db.execute("UPDATE products SET name='Cadastro renomeado' WHERE sku='b007.20'")
+        db.execute("INSERT INTO balances VALUES ('b007.20','geral','10','3')")
+    venda["display_items"] = [
+        {"sku": "b007.20", "quantity": "1", "name": "Mala da venda — primeira", "price": "10"},
+        {"sku": "b007.20", "quantity": "1", "name": "Mala da venda — segunda", "price": "11"},
+        {"sku": "brinde.teste", "quantity": "1", "name": "Brinde do pedido", "price": "0"},
+        {"sku": "troca.teste", "quantity": "1", "name": "Substituição registrada", "price": "2.70"},
+        {"sku": "sem.preco", "quantity": "1", "name": "Item sem preço"},
+    ]
+    bling_mirror.apply_orders(base, [venda])
+    with base.connection() as db:
+        assert bling_mirror.items(db, "V2") == venda["items"]
+        esperados = [i["name"] for i in venda["display_items"]]
+        linhas = store_sales_filtros.lista(db, {"q": "V2"})["items"][0]["itens"]
+        assert [i["nome"] for i in linhas] == esperados
+        assert [i["estoque"] for i in linhas] == ["7", "7", None, None, None]
+        assert [i["quantidade"] for i in linhas] == ["1"] * 5
+        planilha, n = store_sales_excel.workbook(db, {"q": "V2", "colunas": ["produtos", "sku"]})
+        assert n == 1
+        assert sheet_of(planilha)[1][1:] == [
+            "\n".join(esperados),
+            "\n".join(i["sku"] for i in venda["display_items"]),
+        ]
+        resumo = store_sales_resumo.resumo(db, "shopee", SEM_EQUIPE, "V2")
+        assert [p["nome"] for p in resumo["produtos"]] == esperados
+        assert [p["valor_total"] for p in resumo["produtos"]] == [
+            "100.00",
+            "100.00",
+            "0.00",
+            "2.70",
+            None,
+        ]
+        assert resumo["totais"] == antes
 
 
 def test_excel_rows_come_in_the_order_of_the_screen(base):

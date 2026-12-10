@@ -83,8 +83,8 @@ _CONTAS = Tabela(
         Coluna("has_integration", "Integração"),
         Coluna("bling_store_id", "Bling ID", campos=("bling_store_id",)),
         Coluna("upseseller", "Upseller"),
+        # M-676: as Exceções ficam na janela da Restrição (saiu a coluna Exceções).
         Coluna("uf_restrictions", "Restrição"),
-        Coluna("excecoes", "Exceções"),
     ),
 )
 

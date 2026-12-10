@@ -89,8 +89,8 @@ _ORDEM_BLOQUEIO = (MOTIVO_MESMO_ANUNCIO, "sincronizado", "pausado", "em_revisao"
 
 _TEXTO_MOTIVO = {
     MOTIVO_MESMO_ANUNCIO: (
-        "também casa com a linha {outras} e receberia os dois preços — deixe o "
-        "preço de catálogo só na linha certa"
+        "também casa com a linha {outras} e receberia os dois preços — marque NA "
+        "nesta coluna na linha errada"
     ),
     "sincronizado": "sincronizado com o anúncio comum {rel} — o preço vem da coluna de Kit",
     "pausado": "pausado — não envia",

@@ -11,8 +11,19 @@
 // horizontal (rótulo 11px/700, valor 12px; vazio "—"), nesta ordem: DUIMP (número e o botão do PDF)
 // · Abertura · Fechamento (com "Fechar lote" ou "Reabrir") · Prazo do processo · Valor previsto ·
 // Valor realizado · Saldo · Simulação (o botão do PDF) · Transportadora · Taxa · Frete % · Adicional
-// (nos 3 departamentos) · Pagamento (se houver) · Entrada de estoque (se houver). Rodapé: "7
-// produtos · 636 peças" e "Excluir lote".
+// (nos 3 departamentos) · Tag · Pagamento (se houver) · Entrada de estoque (se houver, nos 3
+// departamentos). Rodapé: "7 produtos · 636 peças" e "Excluir lote".
+//
+// M-680 (09/12/2026), pedido do dono: "Coloque dentro do lote para qual estoque (tag) será
+// direcionado os produtos. Não haverá mais opção de escolha individual para qual lote vai o
+// produto." A linha Tag (depois de Adicional): o menu com as tags_envio do GET
+// /api/importacao/config (a lista de Cadastros › Tag de envio, que quem abriu o painel passa em
+// `tagsEnvio`); "—" enquanto a Tag do lote for null. Grava PATCH /lotes/{id} {tag} pela mesma fila
+// dos outros campos; falhou, o menu volta à Tag gravada. Quem não edita, lote fechado ou com item
+// já lançado (bling_stock_sent > 0): só o texto. Fechar o lote (o botão ou a data digitada) sem Tag
+// (a escolhida e ainda gravando conta) não pergunta: a data volta e o aviso diz "Escolha a Tag do
+// lote antes de fechar."; a recusa do servidor mostra o detail.message (senão o código). A entrada
+// de estoque vale em todo departamento (Celular, Eletro e Mala).
 //
 // Grava campo a campo (PATCH /lotes/{id}, a rota de sempre), em fila (uma de cada vez: a resposta
 // de um campo não desfaz o outro). Texto e número gravam ao sair do campo ou no Enter (change);
@@ -31,17 +42,20 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { isoToday } from '~/lib/date'
 import {
-  entradaEstoque, lerData, lerFretePct, lerNumero, lerValor, linhaPagamento, loteFechado, nomeDoLote,
+  lerData, lerFretePct, lerNumero, lerValor, linhaPagamento, loteFechado, nomeDoLote,
   perguntaExcluir, perguntaFechar, perguntaPagamento, perguntaReabrir, realizadoCalculado,
-  saldoVermelho, subtituloDoLote, temPdf, textoAdicional, textoData, textoFretePct, textoPrazo,
-  textoRealizado, textoRodape, textoSaldo, textoTaxa, textoValor,
-  type LoteImportacao, type TipoPdf,
+  saldoVermelho, stockPending, stockProcessed, stockRunning, subtituloDoLote, temPdf, textoAdicional,
+  textoData, textoFretePct, textoPrazo, textoRealizado, textoRodape, textoSaldo, textoTaxa, textoValor,
+  type EntradaEstoque, type LoteImportacao, type TipoPdf,
 } from '~/lib/importacaoLote'
 
-type Campo = 'di_numero' | 'abertura' | 'fechamento' | 'realizado' | 'transportadora' | 'taxa' | 'frete_pct' | 'adicional'
+type Campo = 'di_numero' | 'abertura' | 'fechamento' | 'realizado' | 'transportadora' | 'taxa' | 'frete_pct' | 'adicional' | 'tag'
+// M-680: o lote com a Tag (M-679: `tag` em todo lote das rotas; null = não escolhida). O tipo da
+// lib (LoteImportacao, lib/importacaoLote.ts) ainda não tem o campo.
+type LoteComTag = LoteImportacao & { tag?: string | null }
 
 const props = defineProps<{
-  lote: LoteImportacao
+  lote: LoteComTag
   // Rodapé: os produtos com quantidade no lote e a soma das quantidades.
   produtos: number
   pecas: number
@@ -49,8 +63,9 @@ const props = defineProps<{
   vigiando?: boolean
   // A chamada à API de quem abriu (a página conta as gravações no ar); sem ela, a do useApi.
   api?: (path: string, opts?: any) => Promise<any>
-  // Antes de fechar o lote (a página espera as setinhas de destino que ainda estão gravando).
-  antesDeFechar?: () => unknown
+  // M-680: as opções do menu da Tag (tags_envio do GET /api/importacao/config); null ou vazio =
+  // ainda não lidas (o menu fica só com a Tag do lote).
+  tagsEnvio?: string[] | null
   onAtualizado?: (lote: LoteImportacao) => void
   // A data de fechamento mudou (fechou, reabriu ou trocou): o Resumo muda.
   onFechamento?: (lote: LoteImportacao) => void
@@ -72,8 +87,31 @@ const subtitulo = computed(() => subtituloDoLote(props.lote))
 const fechado = computed(() => loteFechado(props.lote))
 const celular = computed(() => realizadoCalculado(props.lote))
 const pagamento = computed(() => linhaPagamento(props.lote, podeEditar.value))
-const estoque = computed(() => entradaEstoque(props.lote, !!props.vigiando))
 const rodape = computed(() => textoRodape(props.produtos, props.pecas))
+
+/**
+ * M-680: a linha Entrada de estoque em todo departamento (antes só Celular e Mala), com os mesmos
+ * textos: lote fechado com itens e algo processado ou em andamento: "lançando 5 de 22", "2 com
+ * erro", "3 pulados" ou "22 produtos lançados"; dica "22 enviados, 0 pulados, 0 erros" (e os
+ * pendentes). Feita aqui porque a entradaEstoque de lib/importacaoLote.ts (fora desta mudança)
+ * ainda devolve null fora de Celular e Mala; as contas (stockProcessed, stockPending,
+ * stockRunning) são as de lá.
+ */
+function entradaEmTodoDepartamento(l: LoteImportacao, vigiando: boolean): EntradaEstoque | null {
+  const total = l.bling_stock_total ?? 0
+  const rodando = stockRunning(l, vigiando)
+  if (!l.fechamento || total <= 0 || !(stockProcessed(l) > 0 || rodando)) return null
+  const enviados = l.bling_stock_sent ?? 0
+  const pulados = l.bling_stock_skipped ?? 0
+  const erros = l.bling_stock_errors ?? 0
+  const pendentes = stockPending(l)
+  const dica = `${enviados} enviados, ${pulados} pulados, ${erros} erros` + (pendentes > 0 ? `, ${pendentes} pendentes` : '')
+  if (rodando) return { texto: `lançando ${stockProcessed(l)} de ${total}`, dica, tom: 'lancando' }
+  if (erros > 0) return { texto: `${erros} com erro`, dica, tom: 'erro' }
+  if (pulados > 0) return { texto: `${pulados} ${pulados === 1 ? 'pulado' : 'pulados'}`, dica, tom: 'pulado' }
+  return { texto: `${enviados} ${enviados === 1 ? 'produto lançado' : 'produtos lançados'}`, dica, tom: 'ok' }
+}
+const estoque = computed(() => entradaEmTodoDepartamento(props.lote, !!props.vigiando))
 
 const ROTULO: Record<Campo, string> = {
   di_numero: 'DUIMP',
@@ -84,6 +122,7 @@ const ROTULO: Record<Campo, string> = {
   taxa: 'Taxa',
   frete_pct: 'Frete %',
   adicional: 'Adicional',
+  tag: 'Tag',
 }
 
 // ── O que está nos campos ─────────────────────────────────────────────────────
@@ -96,7 +135,7 @@ const gravando = reactive<Record<string, string>>({})
 const incompletas = reactive<Record<string, boolean>>({})
 const chave = (loteId: string, campo: Campo) => `${loteId}|${campo}`
 
-function guardado(lote: LoteImportacao, campo: Campo): string {
+function guardado(lote: LoteComTag, campo: Campo): string {
   switch (campo) {
     case 'di_numero': return lote.di_numero ?? ''
     case 'abertura': return lote.abertura ?? ''
@@ -106,6 +145,7 @@ function guardado(lote: LoteImportacao, campo: Campo): string {
     case 'taxa': return textoTaxa(lote.taxa)
     case 'frete_pct': return textoFretePct(lote.frete_pct)
     case 'adicional': return textoAdicional(lote.adicional)
+    case 'tag': return String(lote.tag ?? '').trim()
   }
 }
 function mostrar(campo: Campo): string {
@@ -134,12 +174,18 @@ function enfileirar<T>(fn: () => Promise<T>): Promise<T> {
   fila = vez.catch(() => undefined)
   return vez
 }
+/**
+ * PATCH /lotes/{id} na fila. `comMensagem` (M-680, fechar o lote): a recusa mostra o
+ * detail.message do servidor (ex.: tag_vazia, "Escolha a Tag do lote antes de fechar."), se
+ * houver; senão, como antes, "Falha ao fechar lote: " e o código.
+ */
 async function patch(
   lote: LoteImportacao,
   corpo: Record<string, unknown>,
   k: string,
   texto: string,
   falha = 'Falha ao salvar lote',
+  comMensagem = false,
 ): Promise<LoteImportacao | null> {
   gravando[k] = texto
   try {
@@ -149,7 +195,9 @@ async function patch(
       return novo as LoteImportacao
     })
   } catch (e: any) {
-    props.onErro?.(`${falha}: ${e?.data?.detail?.code || 'erro'}`)
+    const detalhe = e?.data?.detail
+    const mensagem = comMensagem && typeof detalhe?.message === 'string' ? detalhe.message.trim() : ''
+    props.onErro?.(mensagem || `${falha}: ${detalhe?.code || 'erro'}`)
     return null
   } finally {
     if (gravando[k] === texto) delete gravando[k]
@@ -226,7 +274,7 @@ async function salvarCampo(lote: LoteImportacao, campo: Campo, texto: string, al
 // O campo é do lote à vista (data-lote): o "sair do campo" que o navegador dispara quando o campo
 // some (trocou de lote, fechou o painel) não grava no lote errado nem de novo — o que ficou
 // digitado já foi gravado por gravarPendente.
-function doLoteAberto(el: HTMLInputElement): boolean {
+function doLoteAberto(el: HTMLElement): boolean {
   return montado && el.dataset.lote === props.lote.id
 }
 function gravarCampo(campo: Campo, ev: Event) {
@@ -238,13 +286,51 @@ function gravarData(campo: 'abertura' | 'fechamento', ev: Event) {
   if (doLoteAberto(el)) void salvarCampo(props.lote, campo, el.value, el, Boolean(el.validity?.badInput))
 }
 
+// ── Tag do lote (M-680) ───────────────────────────────────────────────────────
+// Para qual estoque (tag de envio) vão os produtos do lote ao fechar. O menu só com o lote aberto,
+// nada lançado e quem edita; senão, o texto.
+const SEM_TAG = 'Escolha a Tag do lote antes de fechar.'
+const tagEditavel = computed(() => podeEditar.value && !fechado.value && !((props.lote.bling_stock_sent ?? 0) > 0))
+// O que o menu mostra: a Tag gravando (sem piscar a de antes) ou a gravada; "" = "—".
+const tagNaTela = computed(() => mostrar('tag'))
+// As opções: as tags_envio, na ordem do cadastro; a Tag do lote fora da lista (a lista ainda não
+// lida, ou a tag saiu do cadastro) entra no fim, para o menu não mostrar outra.
+const opcoesTag = computed(() => {
+  const lista: string[] = []
+  for (const t of props.tagsEnvio ?? []) {
+    const s = String(t ?? '').trim()
+    if (s && !lista.includes(s)) lista.push(s)
+  }
+  const atual = tagNaTela.value
+  return atual && !lista.includes(atual) ? [...lista, atual] : lista
+})
+/** Tag escolhida: a gravada ou a que ainda está gravando (a fila leva o fechamento depois dela). */
+function temTag(lote: LoteComTag): boolean {
+  return !!(gravando[chave(lote.id, 'tag')] || guardado(lote, 'tag'))
+}
+async function escolherTag(ev: Event) {
+  const el = ev.target as HTMLSelectElement
+  if (!doLoteAberto(el)) return
+  const lote = props.lote
+  const nova = el.value
+  // Falhou (ou nada mudou): o menu volta à Tag gravada.
+  const voltar = () => {
+    el.value = guardado(lote.id === props.lote.id ? props.lote : lote, 'tag')
+  }
+  if (!nova || nova === guardado(lote, 'tag')) return voltar()
+  const novo = await patch(lote, { tag: nova }, chave(lote.id, 'tag'), nova)
+  if (!novo) voltar()
+}
+
 /**
  * Fechar, reabrir ou trocar a data de fechamento. Fechar (o botão ou a data digitada em lote
  * aberto) pergunta como antes; reabrir (o botão ou a data apagada) pergunta "Reabrir o lote EL02?
  * Ao fechar de novo, entra outra linha no Resumo."; cancelou, a data volta. Trocar a data de um
- * lote já fechado grava sem perguntar (como antes).
+ * lote já fechado grava sem perguntar (como antes). M-680: fechar sem Tag não pergunta nem grava
+ * (a data volta e o aviso diz por quê). A espera das setinhas de destino (antesDeFechar) saiu com
+ * elas: o destino agora é a Tag do lote.
  */
-async function mudarFechamento(lote: LoteImportacao, iso: string | null, alvo: HTMLInputElement | null) {
+async function mudarFechamento(lote: LoteComTag, iso: string | null, alvo: HTMLInputElement | null) {
   const atual = lote.fechamento || null
   const k = chave(lote.id, 'fechamento')
   esquecer(k)
@@ -254,16 +340,18 @@ async function mudarFechamento(lote: LoteImportacao, iso: string | null, alvo: H
   if (iso === atual) return voltar()
   const fechando = !!iso && !atual
   if (fechando) {
+    if (!temTag(lote)) {
+      voltar()
+      props.onErro?.(SEM_TAG)
+      return
+    }
     if (!confirm(perguntaFechar(lote, iso!, isoToday()))) return voltar()
-    gravando[k] = iso!
-    // Fechar lança a entrada de estoque: as setinhas de destino ainda no ar chegam antes.
-    try {
-      await props.antesDeFechar?.()
-    } catch { /* segue: a página só espera */ }
   } else if (!iso && atual) {
     if (!confirm(perguntaReabrir(lote))) return voltar()
   }
-  const novo = await patch(lote, { fechamento: iso }, k, iso ?? '', fechando ? 'Falha ao fechar lote' : 'Falha ao salvar lote')
+  const novo = fechando
+    ? await patch(lote, { fechamento: iso }, k, iso!, 'Falha ao fechar lote', true)
+    : await patch(lote, { fechamento: iso }, k, iso ?? '')
   if (novo) props.onFechamento?.(novo)
   else voltar()
 }
@@ -612,6 +700,26 @@ defineExpose({ gravarPendente })
           <span v-else class="painel-texto">{{ textoAdicional(lote.adicional) || '—' }}</span>
         </div>
       </div>
+      <!-- M-680: Tag do lote (para qual estoque vão os produtos). Menu das tags_envio ("—" enquanto
+           não escolhida); quem não edita, lote fechado ou com item lançado: o texto. -->
+      <div class="painel-linha" data-linha="tag">
+        <span class="painel-rotulo">Tag</span>
+        <div class="painel-valor">
+          <select
+            v-if="tagEditavel"
+            class="painel-campo painel-menu"
+            :value="tagNaTela"
+            :data-lote="lote.id"
+            data-campo="tag"
+            title="Para qual estoque (tag) vão os produtos do lote"
+            @change="escolherTag"
+          >
+            <option v-if="!tagNaTela" value="">—</option>
+            <option v-for="t in opcoesTag" :key="t" :value="t">{{ t }}</option>
+          </select>
+          <span v-else class="painel-texto" data-tag-texto>{{ guardado(lote, 'tag') || '—' }}</span>
+        </div>
+      </div>
 
       <!-- Pagamento, como antes: "lançado"; com o PDF e o número, "Lançar pagamento"; só com o
            PDF, "falta o nº da DUIMP"; senão, sem a linha. -->
@@ -630,7 +738,7 @@ defineExpose({ gravarPendente })
         </div>
       </div>
 
-      <!-- Entrada de estoque: só quando havia o selo (Celular e Mala, lote fechado). -->
+      <!-- Entrada de estoque: lote fechado com itens (M-680: em todo departamento). -->
       <div v-if="estoque" class="painel-linha" data-linha="estoque">
         <span class="painel-rotulo">Entrada de estoque</span>
         <div class="painel-valor">
@@ -798,6 +906,10 @@ defineExpose({ gravarPendente })
 }
 .painel-data {
   flex: 0 1 128px;
+}
+/* M-680: o menu da Tag, no tamanho dos campos. */
+.painel-menu {
+  cursor: pointer;
 }
 .painel-link {
   flex-shrink: 0;

@@ -399,8 +399,9 @@ async def test_conferencia_le_so_as_celulas_que_mandam_preco(
             "motivo": None,
         }
     ]
+    # M-704: o catálogo calcula sobre o custo da linha (40) = o mesmo do kit.
     cat = gravadas[(c.filha.id, c.a003.id)]
-    assert (cat.situacao, cat.preco_tabela) == ("conferida", Decimal("79.00"))
+    assert (cat.situacao, cat.preco_tabela) == ("conferida", Decimal("59.00"))
     assert [a["anuncio"] for a in cat.anuncios] == ["MLB200"]
     assert cat.anuncios[0]["preco"] == 85.0
     assert [a["anuncio"] for a in gravadas[(c.kit.id, c.x010.id)].anuncios] == ["MLB300"]
@@ -421,14 +422,18 @@ async def test_conferencia_le_so_as_celulas_que_mandam_preco(
     z = gravadas[(c.kit.id, c.z999.id)]
     assert (z.situacao, z.motivo, z.anuncios) == ("sem_anuncio", "sem anúncio vinculado", [])
 
-    # Fora: NA, desligada, sem preço, conta arquivada; catálogo só onde há preço
-    # de catálogo; a linha da mala é de outro departamento.
+    # Fora: NA, desligada, sem preço, conta arquivada; a linha da mala é de outro
+    # departamento. M-704: o catálogo entra em toda linha com custo da linha (o NA e
+    # o desligado do b200 e do c300 são só da counhago); o d400 (custo 0) fica fora.
     assert (c.kit.id, c.b200.id) not in gravadas
     assert (c.kit.id, c.c300.id) not in gravadas
     assert (c.conta_amz.id, c.b200.id) in gravadas  # NA só na counhago
     assert not any(p == c.d400.id for _, p in gravadas)
     assert not any(a == c.arquivada.id for a, _ in gravadas)
-    assert {p for a, p in gravadas if a == c.filha.id} == {c.a003.id}
+    assert {p for a, p in gravadas if a == c.filha.id} == {
+        c.a003.id, c.x010.id, c.z999.id, c.b200.id, c.c300.id
+    }
+    assert gravadas[(c.filha.id, c.z999.id)].situacao == "sem_anuncio"
     assert not any(p == c.mala.id for _, p in gravadas)
 
     # Uma leitura por integração (kit + catálogo juntos), vínculos sem repetir;
@@ -896,7 +901,9 @@ async def test_coluna_de_catalogo_apagada_no_meio_nao_derruba_a_integracao(
         assert (cel.situacao, cel.job_id) == ("conferida", job.id)
     # kit×a003, kit×x010, Amazon e "ml quebrado": a do catálogo não conta.
     assert job.result["situacoes"]["conferida"] == 4
-    assert job.result["celulas"] == len(gravadas)
+    # M-704: as 4 células "sem anúncio" do catálogo (x010, z999, b200, c300 — agora com
+    # preço pelo custo da linha) são gravadas no começo e saem junto com a coluna apagada.
+    assert job.result["celulas"] == len(gravadas) + 4
 
 
 @pytest.mark.asyncio

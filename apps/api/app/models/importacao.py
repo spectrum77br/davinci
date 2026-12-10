@@ -182,6 +182,11 @@ class ImportLote(Base, TimestampMixin):
     di_pdf: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     di_pdf_filename: Mapped[str | None] = mapped_column(Text, nullable=True)
     di_pagamento: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # M-679 (Harry 09/12/2026, migration 0599): a Tag do lote — para qual estoque (tag de
+    # Cadastros › Tag de envio, ex. ".ci") vão os produtos ao fechar. NULL = não escolhida (lote
+    # novo e os de antes): o lote não fecha. Fechar lança a Entrada no Estoque do DaVinci
+    # (services/import_lote_estoque), em todo departamento; nada vai ao Bling.
+    tag: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ImportLoteItem(Base, TimestampMixin):

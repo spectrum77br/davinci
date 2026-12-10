@@ -48,8 +48,11 @@ function middleware(rel, auth, host = 'app.hadken.com') {
   assert.equal(erp(OPERADOR_PI, '/erp-produtos'), undefined, 'só Movimentação: o Estoque abre')
   assert.equal(erp(SUPERVISOR, '/erp-produtos'), undefined)
   assert.equal(erp(SO_PRODUTOS, '/erp-produtos'), undefined, 'só a Produtos de consulta: o Estoque abre')
-  assert.equal(erp(SO_PRODUTOS, '/erp-pedidos'), undefined, 'o Controle já autorizado abre sob Pedidos')
-  assert.equal(erp(OPERADOR_PI, '/erp-pedidos'), undefined)
+  // 09/12/2026 (Marco: "retire daí, não faz sentido"): a Operação saiu de dentro de Pedidos. Quem não tem
+  // tabela lá (sem erp_pedidos_estoque) e opera o Controle de Estoque vai para a tela dele.
+  const controle = { para: '/controle-estoque' }
+  assert.deepEqual(erp(SO_PRODUTOS, '/erp-pedidos'), controle, 'sem tabela em Pedidos: a tela é o Controle de Estoque')
+  assert.deepEqual(erp(OPERADOR_PI, '/erp-pedidos'), controle)
   assert.deepEqual(erp(SO_ESTOQUE, '/erp-pedidos'), { para:'/403' }, 'só Produtos não concede operações de Pedidos')
   const comPedidos = { ...OPERADOR_SEM, erp_pedidos_estoque: true }
   assert.equal(erp(comPedidos, '/erp-pedidos'), undefined)
@@ -57,14 +60,30 @@ function middleware(rel, auth, host = 'app.hadken.com') {
   for (const u of [OPERADOR_PEDIDOS, SO_PEDIDOS, SUPERVISOR_PEDIDOS]) assert.equal(erp(u, '/erp-pedidos'), undefined)
   for (const host of ['gestaoestoque.com', 'www.gestaoestoque.com']) {
     assert.deepEqual(erp(SO_PEDIDOS, '/erp-pedidos', host), { para: '/403' })
-    assert.equal(erp(OPERADOR_PEDIDOS, '/erp-pedidos', host), undefined)
+    assert.deepEqual(erp(OPERADOR_PEDIDOS, '/erp-pedidos', host), controle, 'no portal de estoque não há consulta: o Controle')
+    assert.equal(erp(comPedidos, '/erp-pedidos', host), undefined, 'a tabela operacional abre também no portal')
+    assert.deepEqual(erp(ADMIN_LIBERADO, '/erp-pedidos', host), controle, 'o portal não monta o ERP')
   }
   assert.equal(erp(OPERADOR_PEDIDOS, '/erp-produtos'), undefined)
   assert.deepEqual(erp(SO_PEDIDOS, '/erp-produtos'), { para: '/403' }, 'só o Pedidos: o Estoque não')
   for (const u of [ADMIN_FORA, OPERADOR_SEM]) {
     assert.deepEqual(erp(u, '/erp-produtos'), { para: '/403' })
-    assert.equal(erp(u, '/erp-pedidos'), undefined, 'operações do Controle já autorizadas')
+    assert.deepEqual(erp(u, '/erp-pedidos'), controle, 'a operação é a tela Controle de Estoque')
   }
+  // O link antigo da aba Operação vira o atalho do Controle de Estoque, com a sub-aba, as datas e o pedido.
+  const antigo = (u, query, host) => middleware('../middleware/erp.ts', { user: u }, host)({ path: '/erp-pedidos', query })
+  const cheio = { aba: 'operacao', subaba: 'pedidos', data_inicio: '2026-12-08', data_fim: '2026-12-09', pedido: 'MP-45', outro: 'x' }
+  for (const u of [ADMIN_LIBERADO, comPedidos, OPERADOR_PI, ADMIN_FORA]) {
+    assert.deepEqual(antigo(u, cheio), { para: { path: '/controle-estoque', query: { aba: 'pedidos', data_inicio: '2026-12-08', data_fim: '2026-12-09', pedido: 'MP-45' } } })
+  }
+  assert.deepEqual(antigo(comPedidos, { aba: 'operacao' }), { para: { path: '/controle-estoque', query: { aba: 'pedidos' } } })
+  assert.deepEqual(antigo(comPedidos, { aba: 'operacao', subaba: 'envios' }, 'gestaoestoque.com'), { para: { path: '/controle-estoque', query: { aba: 'envios' } } })
+  assert.deepEqual(antigo(comPedidos, { aba: 'operacao', subaba: 'estoque', pedido: ['a'] }), { para: { path: '/controle-estoque', query: {} } })
+  // Quem não opera o Controle de Estoque não é levado para lá: a consulta segue no Pedidos; sem nada, /403.
+  assert.equal(antigo(SO_PEDIDOS, cheio), undefined)
+  assert.deepEqual(antigo(SO_ESTOQUE, cheio), { para: '/403' })
+  // A aba Estoque também saiu: o endereço antigo abre o Pedidos de quem tem tabela.
+  for (const u of [ADMIN_LIBERADO, comPedidos, SO_PEDIDOS]) assert.equal(antigo(u, { aba: 'estoque' }), undefined)
   assert.deepEqual(erp(null, '/erp-produtos'), { para: '/login' })
   // As duas páginas deixam o middleware erp decidir (sem o 'admin'; a do Pedidos, desde 09/12/2026).
   assert.match(ler('../pages/erp-produtos.vue'), /definePageMeta\(\{ middleware: \['erp'\] \}\)/)

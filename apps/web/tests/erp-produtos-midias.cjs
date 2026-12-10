@@ -85,22 +85,18 @@ const espera = () => new Promise(r => setImmediate(r))
       assert.deepEqual(moldura(caminho, {}, host, {erp_produtos:true}).tela.abertas.value, [])
     }
   }
-  // Uma visita direta à Operação não monta o iframe. Se ele já abriu na aba comercial, só o oculta.
-  const operacao = moldura('/erp-pedidos', {aba:'operacao'})
-  assert.deepEqual(operacao.tela.abertas.value,[])
-  operacao.rota.query = {}
-  await Vue.nextTick()
-  assert.equal(operacao.tela.atual.value,'/erp-pedidos')
-  assert.deepEqual(operacao.tela.abertas.value,['/erp-pedidos'])
-  operacao.rota.query = {aba:'operacao'}
-  await Vue.nextTick()
-  assert.equal(operacao.tela.atual.value,'')
-  assert.deepEqual(operacao.tela.abertas.value,['/erp-pedidos'])
-  const estoque = moldura('/erp-pedidos', {aba:'estoque'})
-  assert.deepEqual(estoque.tela.abertas.value,[])
-  operacao.rota.query = {aba:'estoque'}
-  await Vue.nextTick()
-  assert.equal(operacao.tela.atual.value,'')
+  // 09/12/2026 (Marco): as abas Estoque e Operação saíram de dentro de Pedidos. O endereço antigo não
+  // esconde mais a tela (o ?aba=operacao nem chega aqui: o middleware erp leva ao Controle de Estoque).
+  for (const query of [{}, {aba:'estoque'}, {aba:'operacao'}]) {
+    const antiga = moldura('/erp-pedidos', query)
+    assert.equal(antiga.tela.atual.value,'/erp-pedidos')
+    assert.deepEqual(antiga.tela.abertas.value,['/erp-pedidos'])
+  }
+  const semAbas = fs.readFileSync(path.resolve(__dirname, '../pages/erp-pedidos.vue'), 'utf8')
+  for (const sobra of ['Áreas de Pedidos', 'PedidosEstoqueCatalogo', 'controle-estoque.vue', '<nav', 'NuxtLink']) {
+    assert.ok(!semAbas.includes(sobra), `a página de Pedidos não leva mais: ${sobra}`)
+  }
+  assert.match(semAbas, /<PedidosEstoque :usuario-id="auth\.user\.id" \/>/)
   const m = moldura()
   assert.deepEqual(m.tela.abertas.value, ['/erp-produtos'])
   // Ignorado: outro site, outra janela do mesmo site, id que não é de linha, aba desconhecida.
