@@ -83,7 +83,7 @@ definePageMeta({ middleware: ['atendimento'] })
 //   chega à aba E-mail (um link de dentro da conversa) vai para a Caixa, e a
 //   de e-mail que chega à Caixa pelo id (`?conversa=`) vem para a aba E-mail.
 
-type Aba = 'caixa' | 'humano' | 'mail' | 'lojas' | 'manual' | 'modelos' | 'automaticas' | 'metricas' | 'banco' | 'gerente'
+type Aba = 'caixa' | 'humano' | 'mail' | 'lojas' | 'manual' | 'modelos' | 'automaticas' | 'metricas' | 'garantia' | 'banco' | 'gerente'
 // M-729 (Prévia 138, 10/12/2026), pedido do dono: as abas no padrão da Vendas (.abas-padrao, a
 // ativa na cor do tema), só o nome — sem símbolo e sem os contadores (56, 99+, 7):
 //   Caixa | E-mail | Métricas | Gerente.
@@ -109,6 +109,9 @@ const ABAS: { value: Aba; label: string }[] = [
   { value: 'caixa', label: 'Caixa' },
   { value: 'mail', label: 'E-mail' },
   { value: 'metricas', label: 'Métricas' },
+  // M-737 (Prévia 140, 10/12/2026): os formulários do SAC do site, entre Métricas e Gerente
+  // (components/AtendimentoAbaGarantia.vue).
+  { value: 'garantia', label: 'Garantia' },
   { value: 'gerente', label: 'Gerente' },
 ]
 
@@ -1408,6 +1411,7 @@ watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
     </template>
     <!-- M-729: o Manual do agente, as Automáticas e o Banco de respostas saíram só da tela -->
     <LazyAtendimentoMetricas v-if="aba === 'metricas'" />
+    <LazyAtendimentoAbaGarantia v-if="aba === 'garantia'" />
     <!-- M-730: Atendimento › Gerente (Tarefas e Resumo, a lista própria do Atendimento) -->
     <GerenteArea v-if="aba === 'gerente'" v-model:aba="gerenteAba" area="atendimento" />
     </div>

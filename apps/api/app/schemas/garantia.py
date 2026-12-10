@@ -6,6 +6,7 @@ recusa (422) quem tentar mandar a data inicial ou os prazos (RN01).
 """
 
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
@@ -754,3 +755,71 @@ class SacDetalheOut(BaseModel):
     encerrado_motivo: str | None = None
     secoes: list[SacSecaoOut]
     anexos: list[SacAnexoOut]
+
+
+# ── A aba Garantia do Atendimento (M-737/M-738, Prévia 140, 10/12/2026) ──────
+
+
+class GarantiaFormularioOut(BaseModel):
+    """Uma linha da aba Garantia do Atendimento: um formulário do SAC do site.
+    Nome, CPF (mascarado sem `garantias_cpf`), contato, a data do defeito, o
+    defeito, a queda, a conexão, as fotos e o vídeo vêm do formulário; a NF,
+    a Produto descrição, o modelo e o Centro de custo, da venda achada (o
+    produto do Estoque). Sem venda: `reconhecida` falso e o que o cliente
+    digitou (`nf_cliente`, `produto_cliente`)."""
+
+    id: int
+    protocolo: str
+    recebido_em: datetime
+    nome: str | None = None
+    cpf: str | None = None
+    email: str | None = None
+    telefone: str | None = None
+    cep: str | None = None
+    endereco: str | None = None
+    reconhecida: bool = False
+    nota_fiscal: str | None = None
+    nf_cliente: str | None = None
+    produto_descricao: str | None = None
+    produto_modelo: str | None = None
+    centro_custo: str | None = None
+    produto_cliente: str | None = None
+    data_defeito: date | None = None
+    data_defeito_texto: str | None = None
+    defeito: str | None = None
+    queda: bool | None = None
+    conexao: str | None = None
+    fotos: list[SacAnexoOut] = Field(default_factory=list)
+    video: SacAnexoOut | None = None
+    custo: float | None = None
+    confirmado: bool = False
+    finalizado: bool = False
+    encerrado_em: datetime | None = None
+    garantia_id: int | None = None
+
+
+class GarantiaFormulariosOut(BaseModel):
+    itens: list[GarantiaFormularioOut]
+    total: int
+    prazo_dias: int
+
+
+class SacCustoIn(BaseModel):
+    """PUT /api/garantias/sac/{id}/custo: o Custo (R$) digitado na linha; null apaga."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    custo: Decimal | None = None
+
+
+class SacCustoOut(BaseModel):
+    id: int
+    custo: float | None = None
+    # Com a venda achada: a linha do Reembolso (Manutenção, Motivo "Garantia <protocolo>").
+    no_reembolso: bool = False
+
+
+class NfDoSiteOut(BaseModel):
+    """A rota do site: só se a NF é reconhecida (a do produto de uma venda). Nenhum dado pessoal."""
+
+    reconhecida: bool

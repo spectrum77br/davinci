@@ -47,6 +47,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from datetime import UTC, date, datetime
+from decimal import Decimal
 
 from sqlalchemy import and_, case, delete, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -54,7 +55,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.atendimento import AtendimentoConversa, AtendimentoMensagem
 from app.models.garantia import Garantia, GarantiaConversa, GarantiaSac
-from app.models.nf import NfNota
+from app.models.refund import Refund
 from app.services import garantia as svc
 from app.services.atendimento.constantes import AUTOR_CLIENTE, AUTOR_SISTEMA
 from app.services.mail_atendimento.constantes import (
@@ -89,6 +90,7 @@ VINCULO_ROTULOS = {
     "pedido": "pelo nº do pedido",
     "nf": "pela nota fiscal",
     "cpf_produto": "pelo CPF e o produto",
+    "cpf": "pelo CPF",
     "manual": "à mão",
 }
 
@@ -455,26 +457,36 @@ async def _garantias_pelo_pedido(session: AsyncSession, pedido: str, cpf: str | 
 
 
 async def _garantias_pela_nf(session: AsyncSession, nf: str, cpf: str) -> list[int]:
-    """As vivas do CPF do formulário com a NF: a da garantia ou qualquer NF do
-    mesmo pedido (a de embalagem que o cliente recebeu por fora). Só com o
-    CPF: o nº da NF se repete entre os CNPJs e com outros vendedores."""
+    """As vivas do CPF do formulário com a NF do PRODUTO (a da garantia,
+    `nf_numero`). M-738 (10/12/2026): a nota que não é a do produto (a de
+    embalagem, faturada à parte no mesmo pedido) não serve — fica para o CPF
+    ou "não reconhecida". Só com o CPF: o nº da NF se repete entre os CNPJs e
+    com outros vendedores."""
     g = Garantia
     q = (
         select(g.id)
-        .where(
-            g.descartada_em.is_(None),
-            g.cpf == cpf,
-            or_(
-                g.nf_numero == nf,
-                exists().where(
-                    NfNota.pedido_bling == g.pedido_bling,
-                    func.ltrim(func.regexp_replace(NfNota.numero, r"\D", "", "g"), "0") == nf,
-                ),
-            ),
-        )
+        .where(g.descartada_em.is_(None), g.cpf == cpf, g.nf_numero == nf)
         .order_by(g.id)
     )
     return list((await session.execute(q)).scalars())
+
+
+async def _garantias_pelo_cpf(session: AsyncSession, cpf: str) -> list[int]:
+    """M-738: as vendas vivas do CPF do formulário (liga só quando é UMA)."""
+    g = Garantia
+    q = select(g.id).where(g.descartada_em.is_(None), g.cpf == cpf).order_by(g.id)
+    return list((await session.execute(q)).scalars())
+
+
+async def nf_reconhecida(session: AsyncSession, numero: str | None) -> bool:
+    """M-738: a rota do site — o nº é a NF do PRODUTO de alguma venda viva
+    (a nota de embalagem não é). Só diz sim ou não."""
+    nf = svc.normalizar_nf(re.sub(r"\D", "", numero or ""))
+    if not nf or len(nf) > 9:
+        return False
+    g = Garantia
+    q = select(exists().where(g.descartada_em.is_(None), g.nf_numero == nf))
+    return bool((await session.execute(q)).scalar())
 
 
 async def _garantias_pelo_cpf_e_produto(
@@ -515,19 +527,26 @@ async def garantia_do_formulario(
     """(garantia, como) pela ordem da especificação — o 1º passo que acha UMA
     garantia viva liga; o que acha mais de uma não liga (ambíguo) e passa para
     o próximo. Nenhum achou uma só: (None, None) = SAC sem pedido (a pessoa
-    vincula). A NF só com o CPF do formulário (`_garantias_pela_nf`)."""
+    vincula). A NF só com o CPF do formulário (`_garantias_pela_nf`).
+
+    M-738 (10/12/2026): o SAC passa a mandar a NF do PRODUTO (sem pedido). A
+    venda é achada pela NF do produto e, se não achar, pelo CPF do formulário
+    — UMA venda só; o CPF com mais de uma venda (ou nenhuma) fica "não
+    reconhecida" para a equipe usar o Vincular venda. O nº do pedido continua
+    valendo para o formulário antigo que o tem. O CPF + o produto saiu da
+    ligação automática (o CPF sozinho, com uma venda, já liga)."""
     pedido, nf, cpf = (
         pedido_do_formulario(campos),
         nf_do_formulario(campos),
         cpf_do_formulario(campos),
     )
-    for como in ("pedido", "nf", "cpf_produto"):
+    for como in ("pedido", "nf", "cpf"):
         if como == "pedido" and pedido:
             ids = await _garantias_pelo_pedido(session, pedido, cpf)
         elif como == "nf" and nf and cpf:
             ids = await _garantias_pela_nf(session, nf, cpf)
-        elif como == "cpf_produto" and cpf:
-            ids = await _garantias_pelo_cpf_e_produto(session, cpf, campos.get("modelo"), tabela)
+        elif como == "cpf" and cpf:
+            ids = await _garantias_pelo_cpf(session, cpf)
         else:
             continue
         if len(ids) == 1:
@@ -652,6 +671,8 @@ async def sincronizar_sac(session: AsyncSession, desde: datetime | None = None) 
             if gid is not None:
                 await ligar_conversa(session, caso, gid, como)
                 contagem["ligados"] += 1
+                # M-738: o Custo digitado antes da venda achada vai agora para o Reembolso.
+                await custo_no_reembolso(session, caso)
     await session.flush()
     return contagem
 
@@ -718,3 +739,131 @@ async def encerrar_terminados(session: AsyncSession, dia: date | None = None) ->
             robo=ROTULO_ROBO,
         )
     return encerrados
+
+
+# ── A aba Garantia do Atendimento (M-737/M-738, Prévia 140, 10/12/2026) ──────
+#
+# Uma linha por formulário do SAC. O Prazo é a data do defeito + 30 dias ("como
+# se fosse um cronômetro"); o Finalizado é o encerrar/reabrir de hoje; o Custo,
+# digitado na linha, vira a linha Manutenção do Reembolso do pedido da venda.
+
+PRAZO_DIAS = 30
+TIPO_DO_REEMBOLSO = "Manutenção"
+# As 4 respostas do "Tipo de conexão" do formulário, como a tela mostra.
+CONEXOES = ("Tomada", "Extensão", "Adaptador", "Não se aplica")
+_RX_DATA_BR = re.compile(r"\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})\b")
+_RX_DATA_ISO = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
+
+
+def _plano(texto: str | None) -> str:
+    t = unicodedata.normalize("NFKD", texto or "")
+    return " ".join("".join(ch for ch in t if not unicodedata.combining(ch)).lower().split())
+
+
+def data_do_defeito(texto: str | None) -> date | None:
+    """A "Data em que o problema foi identificado" do formulário: "05/12/2026",
+    "5/12/26" ou "2026-12-05". Data que não existe ou sem data → None. PURA."""
+    t = texto or ""
+    if m := _RX_DATA_ISO.search(t):
+        ano, mes, dia = (int(x) for x in m.groups())
+    elif m := _RX_DATA_BR.search(t):
+        dia, mes, ano = (int(x) for x in m.groups())
+        if ano < 100:
+            ano += 2000
+    else:
+        return None
+    try:
+        return date(ano, mes, dia)
+    except ValueError:
+        return None
+
+
+def queda(texto: str | None) -> bool | None:
+    """Queda (Sim/Não) pela resposta do formulário ("Não", "Sim — caiu da
+    mesa"). Outra resposta ou vazio → None. PURA."""
+    t = _plano(texto)
+    if t.startswith("sim"):
+        return True
+    if t.startswith(("nao", "não")):
+        return False
+    return None
+
+
+def conexao(texto: str | None) -> str | None:
+    """O "Tipo de conexão" numa das 4 respostas (Tomada, Extensão, Adaptador,
+    Não se aplica); outra resposta fica como o cliente escreveu. PURA."""
+    t = _plano(texto)
+    if not t:
+        return None
+    if "nao se aplica" in t or t in ("n/a", "na"):
+        return "Não se aplica"
+    if "extens" in t:
+        return "Extensão"
+    if "adapta" in t:
+        return "Adaptador"
+    if "tomada" in t:
+        return "Tomada"
+    return (texto or "").strip() or None
+
+
+def motivo_do_reembolso(protocolo: str) -> str:
+    """O Motivo da linha do Reembolso: "Garantia US-26-0006" (até 24 letras,
+    o tamanho da coluna)."""
+    return f"Garantia {protocolo}"[:24]
+
+
+async def custo_no_reembolso(session: AsyncSession, caso: GarantiaSac) -> Refund | None:
+    """M-738: o Custo do caso vira o Prejuízo da linha do Reembolso do pedido
+    da venda — Tipo Manutenção, Motivo "Garantia <protocolo>":
+      - a linha com esse Motivo no pedido já existe → só o Prejuízo dela muda;
+      - não existe e há custo → cria (as outras linhas do pedido nunca mudam);
+      - custo apagado → o Prejuízo dessa linha vai a zero (a linha fica);
+      - sem venda achada → nada (cria quando a venda for vinculada).
+    NÃO commita. Devolve a linha mexida (ou None)."""
+    if caso.garantia_id is None:
+        return None
+    g = await session.get(Garantia, caso.garantia_id)
+    if g is None:
+        return None
+    motivo = motivo_do_reembolso(caso.protocolo)
+    linha = (
+        await session.execute(
+            select(Refund)
+            .where(
+                Refund.pedido_bling == g.pedido_bling,
+                Refund.tipo == TIPO_DO_REEMBOLSO,
+                Refund.motivo == motivo,
+            )
+            .order_by(Refund.created_at, Refund.id)
+            .limit(1)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    valor = float(caso.custo) if caso.custo is not None else None
+    if linha is not None:
+        linha.prejuizo = valor if valor is not None else 0.0
+        return linha
+    if valor is None:
+        return None
+    linha = Refund(
+        data=datetime.now(UTC),
+        pedido_bling=g.pedido_bling,
+        pedido_marketplace=g.pedido_marketplace,
+        plataforma=g.plataforma,
+        conta=(g.conta or g.loja or "—"),
+        tipo=TIPO_DO_REEMBOLSO,
+        prejuizo=valor,
+        reembolso=0,
+        motivo=motivo,
+    )
+    session.add(linha)
+    return linha
+
+
+def custo_valido(valor: Decimal | None) -> bool:
+    """O Custo aceito: vazio, ou de 0 a 9.999.999.999,99 com até 2 casas. PURA."""
+    if valor is None:
+        return True
+    if not valor.is_finite() or valor < 0 or valor >= Decimal("10000000000"):
+        return False
+    return valor == valor.quantize(Decimal("0.01"))

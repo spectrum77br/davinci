@@ -228,40 +228,68 @@ async def test_liga_pelo_cpf_e_pela_nota(db):
     assert [c.vinculo for c in await _casos(db)] == ["nf"]
 
 
-async def test_liga_pela_nota_de_embalagem_do_mesmo_pedido(db):
+async def test_nota_de_embalagem_nao_liga_pela_nf(db):
+    """M-738 (10/12/2026): só a NF do PRODUTO acha a venda; a de embalagem do
+    mesmo pedido não serve. O CPF com duas vendas não decide: fica "não
+    reconhecida" (sem venda) para a equipe vincular."""
     await _pedido(db)
     await _nf(db)  # produto 2611
     await _nf(db, numero="1946", valor=17)  # a de embalagem, que o cliente recebe por fora
+    await _pedido(db, numero="310009", numeroloja="261009XXXX0009")
+    await _nf(db, pedido="310009", numero="2700")  # outra compra do mesmo CPF
+    await _rodar(db)
+    assert len(await _garantias(db)) == 2
+    await _protocolo(db, _formulario(pedido="—", nf="1946"))
+    cid = await _protocolo(
+        db, _formulario(pedido="—", nf="2611", protocolo="US-26-0010"), numero="US-26-0010"
+    )
+    await _rodar(db)
+    casos = {c.protocolo: c for c in await _casos(db)}
+    assert (casos["US-26-0009"].garantia_id, casos["US-26-0009"].vinculo) == (None, None)
+    assert casos["US-26-0010"].vinculo == "nf" and await _ligadas(db) == {cid}
+
+
+async def test_embalagem_com_uma_venda_no_cpf_liga_pelo_cpf(db):
+    """A NF de embalagem não acha; o CPF com UMA venda acha (M-738, item 2)."""
+    await _pedido(db)
+    await _nf(db)
+    await _nf(db, numero="1946", valor=17)
     await _rodar(db)
     cid = await _protocolo(db, _formulario(pedido="—", nf="1946"))
     await _rodar(db)
     assert await _ligadas(db) == {cid}
+    assert [c.vinculo for c in await _casos(db)] == ["cpf"]
 
 
-async def test_cpf_e_produto_e_o_que_nao_liga_fica_sem_pedido(client, db, make_user, auth_as):
-    """3º passo: o CPF + o produto (o "Modelo" do formulário casa com o
-    produto da garantia). Nota e pedido de outra compra, e o modelo de outro
-    produto: não liga — fica em "SAC sem pedido" (também a compra em outro
-    vendedor)."""
+async def test_cpf_com_uma_venda_e_o_que_nao_liga_fica_sem_pedido(client, db, make_user, auth_as):
+    """3º passo (M-738, 10/12/2026): o CPF do formulário com UMA venda liga
+    (antes era o CPF + o produto). O CPF sem venda nenhuma: não liga — fica
+    em "SAC sem pedido" (também a compra em outro vendedor)."""
     await _pedido(db)
     await _nf(db)
     await _rodar(db)
-    # CPF certo, nota e pedido de outra compra, o modelo é o do produto: liga.
+    # CPF certo, nota e pedido de outra compra: liga pelo CPF (uma venda só).
     c1 = await _protocolo(
         db,
         _formulario(pedido="999999XYZ", nf="777", protocolo="US-26-0011", modelo="Uranyx T8"),
         numero="US-26-0011",
     )
-    # CPF certo, outro produto: não liga.
+    # CPF sem venda nenhuma: não liga.
     await _protocolo(
         db,
-        _formulario(pedido="—", nf="—", protocolo="US-26-0012", modelo="Airfryer 4L"),
+        _formulario(
+            cpf="111.444.777-35",
+            pedido="—",
+            nf="—",
+            protocolo="US-26-0012",
+            modelo="Airfryer 4L",
+        ),
         numero="US-26-0012",
     )
     await _rodar(db)
     assert await _ligadas(db) == {c1}
     casos = {c.protocolo: c for c in await _casos(db)}
-    assert casos["US-26-0011"].vinculo == "cpf_produto"
+    assert casos["US-26-0011"].vinculo == "cpf"
     assert (casos["US-26-0012"].garantia_id, casos["US-26-0012"].vinculo) == (None, None)
     auth_as(await make_user(role=UserRole.ADMIN))
     r = (await client.get("/api/garantias/sac/sem-pedido")).json()

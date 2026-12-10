@@ -610,6 +610,8 @@ export const CAMPOS_LOG: Record<string, string> = {
   pedido: 'Pedido',
   // Reabrir atendimento (06/11/2026): encerrado → reaberto.
   atendimento: 'Atendimento',
+  // O Custo da aba Garantia do Atendimento (M-737/M-738, 10/12/2026), em R$.
+  custo: 'Custo (R$)',
   nf_numero: 'NF',
   nf_serie: 'Série da NF',
   cpf: 'CPF',
@@ -666,6 +668,9 @@ export const ERROS: Record<string, string> = {
   sac_restrito: 'Só quem enxerga todas as contas vincula o SAC do site à mão.',
   sac_outra_pessoa: 'Outra pessoa escreveu na conversa deste SAC (ou ela junta e-mails de mais de um cliente): o DaVinci não liga à venda, para não mostrar os dados de um cliente na garantia de outro. Confira a conversa no Atendimento.',
   anexo_restrito: 'Sem acesso a este arquivo.',
+  // A aba Garantia do Atendimento e a rota do site (M-737/M-738, 10/12/2026).
+  custo_invalido: 'Custo inválido: use só números, com até 2 casas (ex.: 150,50).',
+  muitas_consultas: 'Muitas consultas em pouco tempo — espere um minuto.',
   forbidden: 'Sem permissão para isso.',
 }
 

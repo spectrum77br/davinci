@@ -51,6 +51,7 @@ o EVENTO (quem, quando, tela), sem o corpo do pedido (`nomes.SEM_CORPO`).
 """
 
 from datetime import date, datetime
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import (
@@ -63,6 +64,7 @@ from sqlalchemy import (
     Index,
     Integer,
     LargeBinary,
+    Numeric,
     SmallInteger,
     String,
     Text,
@@ -119,7 +121,8 @@ GARANTIA_LIGACOES = ("pedido", "comprador")
 # Como o caso do SAC chegou à garantia (06/11/2026, a ordem da busca do
 # robô): o nº do pedido da plataforma, o nº da NF, o CPF + o produto — ou a
 # pessoa ("SAC sem pedido" → vincular).
-GARANTIA_SAC_VINCULOS = ("pedido", "nf", "cpf_produto", "manual")
+# M-738 (10/12/2026): `cpf` = a venda achada só pelo CPF do formulário (uma venda só).
+GARANTIA_SAC_VINCULOS = ("pedido", "nf", "cpf_produto", "cpf", "manual")
 # Quem encerrou o caso: a pessoa (botão "Encerrar atendimento") ou o robô,
 # quando o caso terminou sozinho (técnico, devolução, decisão da plataforma).
 GARANTIA_SAC_ENCERRAMENTOS = ("pessoa", "terminou")
@@ -483,6 +486,7 @@ class GarantiaSac(Base):
             "(encerrado_em IS NULL) = (encerrado_motivo IS NULL)", name="encerrado_com_motivo"
         ),
         Index("ix_garantia_sac_garantia_id", "garantia_id"),
+        CheckConstraint("custo IS NULL OR custo >= 0", name="custo_nao_negativo"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -518,6 +522,10 @@ class GarantiaSac(Base):
         PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     encerrado_motivo: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # M-737/M-738 (migration 0608): o Custo digitado na aba Garantia do Atendimento (R$). Com a
+    # venda achada, vira o Prejuízo da linha Manutenção do Reembolso, Motivo "Garantia <protocolo>"
+    # (`garantia_sac.custo_no_reembolso`). Vazio = sem custo.
+    custo: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

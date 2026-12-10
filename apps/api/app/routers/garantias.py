@@ -46,8 +46,8 @@ from urllib.parse import quote
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import Integer, and_, any_, false, func, literal, or_, select, true
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import Integer, Text, and_, any_, cast, false, func, literal, or_, select, true
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -78,7 +78,7 @@ from app.models.devolution import Devolution
 from app.models.garantia import GarantiaConversa, GarantiaPendencia, GarantiaSac
 from app.models.mail import MailAttachment
 from app.models.mail_atendimento import MailMessageMeta
-from app.models.pricing import StoreInfo
+from app.models.pricing import PricingProduct, StoreInfo
 from app.schemas.garantia import (
     AbaOut,
     AbasOut,
@@ -90,6 +90,8 @@ from app.schemas.garantia import (
     EmAtendimentoOut,
     EntregaOut,
     GarantiaCreate,
+    GarantiaFormularioOut,
+    GarantiaFormulariosOut,
     GarantiaLinhaOut,
     GarantiaListaOut,
     GarantiaSalvaOut,
@@ -102,6 +104,7 @@ from app.schemas.garantia import (
     ItemOut,
     ListaFiltro,
     LogOut,
+    NfDoSiteOut,
     NotaSugeridaOut,
     PedidoMarcar,
     PedidoParaCadastroOut,
@@ -115,6 +118,8 @@ from app.schemas.garantia import (
     SacAnexoOut,
     SacCampoOut,
     SacConfirmar,
+    SacCustoIn,
+    SacCustoOut,
     SacDaLinhaOut,
     SacDetalheOut,
     SacOut,
@@ -1868,10 +1873,229 @@ async def vincular_sac(
     if conv is not None and _com_outra_pessoa_no_sac(conv):
         raise _erro(409, "sac_outra_pessoa")
     if caso.garantia_id is not None:
+        # M-738: o Custo sai da linha do Reembolso da venda de antes (o Prejuízo vai a zero).
+        if caso.custo is not None:
+            custo, caso.custo = caso.custo, None
+            await garantia_sac.custo_no_reembolso(session, caso)
+            caso.custo = custo
         await garantia_sac.desligar_conversa(session, caso)
     await garantia_sac.ligar_conversa(session, caso, g.id, "manual", ator=user)
+    # M-738: com a venda vinculada, o Custo já digitado vai para o Reembolso.
+    await garantia_sac.custo_no_reembolso(session, caso)
     await session.commit()
     return await _sac_out(session, caso)
+
+
+# ── A aba Garantia do Atendimento (M-737/M-738, Prévia 140, 10/12/2026) ─────
+# Uma linha por formulário do SAC (os mais novos primeiro). "Dados pessoais só
+# para quem já pode ver o Atendimento" (`acesso.pode_ver`); o escopo é o de
+# sempre: o caso sem venda só para quem tem escopo irrestrito, o com venda se a
+# venda está nas lojas da pessoa. O CPF segue a regra do painel (mascarado sem
+# `garantias_cpf`). As fotos e o vídeo abrem pela rota dos anexos do caso.
+
+FORMULARIOS_MAX = 500
+
+
+async def _produtos_das_vendas(
+    session: AsyncSession, garantias: list[Garantia]
+) -> dict[int, tuple[str | None, str | None, str | None]]:
+    """{garantia: (Produto descrição, Produto modelo, Centro de custo)} pelo
+    produto do Estoque da venda: a linha da tela Vendas (o nome, ex. "Uranyx
+    A17 Pro Max 12.128"), o modelo do certificado efetivo dela (USM003) e o
+    departamento (Celular/Eletro/Mala) — o mesmo mapa do painel de Garantia.
+    Fora da tela Vendas: a descrição do item, sem modelo."""
+    if not garantias:
+        return {}
+    from app.services import certificacao_produto, garantia_resumo
+
+    mapa = await garantia_resumo.mapa_das_linhas(session)
+    nomes = {pid: nome for pid, nome, _bases in mapa.tabela.values()}
+    chaves = {g.id: mapa.linha(g) for g in garantias}
+    pids = {c.split(":", 1)[1] for c in chaves.values() if c.startswith("tabela:")}
+    modelos: dict[str, str | None] = {}
+    if pids:
+        ligacoes = await certificacao_produto.carregar_ligacoes(session)
+        linhas = await session.execute(
+            select(PricingProduct.id, PricingProduct.sku, PricingProduct.certificacao_id).where(
+                cast(PricingProduct.id, Text).in_(sorted(pids))
+            )
+        )
+        for pid, sku, cid in linhas.all():
+            cert, _conflito = certificacao_produto.certificado_efetivo(cid, sku, ligacoes)
+            modelos[str(pid)] = (cert.modelo or "").strip() or None if cert else None
+    saida = {}
+    for g in garantias:
+        chave = chaves[g.id]
+        item = garantia_resumo.item_principal(g.itens) or {}
+        pid = chave.split(":", 1)[1] if chave.startswith("tabela:") else None
+        descricao = (nomes.get(pid) if pid else None) or garantia_resumo.nome_do_produto(
+            item.get("descricao")
+        )
+        saida[g.id] = (
+            descricao or None,
+            modelos.get(pid) if pid else None,
+            garantia_resumo.DEPARTAMENTOS.get(mapa.departamento(g)),
+        )
+    return saida
+
+
+def _texto(campos: dict, chave: str) -> str | None:
+    v = campos.get(chave)
+    return v.strip() or None if isinstance(v, str) else None
+
+
+@router.get("/sac/formularios", response_model=GarantiaFormulariosOut)
+async def formularios_do_sac(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_active_user)],
+) -> GarantiaFormulariosOut:
+    """M-737: a aba Garantia do Atendimento — uma linha por formulário do SAC
+    do site, com a venda achada (NF, produto do Estoque, centro de custo), o
+    Prazo (a data do defeito + 30 dias, a tela conta), o Custo e o Finalizado
+    (encerrado). Só para quem lê o Atendimento."""
+    if not acesso.pode_ver(user):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail={"code": "forbidden", "resource": "atendimento", "action": "view"},
+        )
+    scope = await escopo_do_atendimento(session, user)
+    casos = list(
+        (
+            await session.execute(
+                select(GarantiaSac)
+                .order_by(GarantiaSac.recebido_em.desc(), GarantiaSac.id.desc())
+                .limit(FORMULARIOS_MAX)
+            )
+        ).scalars()
+    )
+    gids = {k.garantia_id for k in casos if k.garantia_id is not None}
+    garantias: dict = {}
+    if gids:
+        achadas = await session.execute(select(Garantia).where(Garantia.id.in_(gids)))
+        garantias = {g.id: g for g in achadas.scalars()}
+
+    def visivel(k: GarantiaSac) -> bool:
+        if k.garantia_id is None:
+            return scope.unrestricted
+        g = garantias.get(k.garantia_id)
+        return g is not None and _pedido_no_escopo(scope, g.loja)
+
+    casos = [k for k in casos if visivel(k)]
+    produtos = await _produtos_das_vendas(
+        session, [garantias[k.garantia_id] for k in casos if k.garantia_id is not None]
+    )
+    ve = _ve_cpf(user)
+    itens = []
+    for k in casos:
+        c = k.campos if isinstance(k.campos, dict) else {}
+        g = garantias.get(k.garantia_id) if k.garantia_id is not None else None
+        descricao, modelo, centro = produtos.get(g.id, (None, None, None)) if g else (None,) * 3
+        legivel = await _caso_legivel(session, k, user)
+        anexos = await _anexos_do_sac(session, k, user) if legivel else []
+
+        def e_video(a: SacAnexoOut) -> bool:
+            return a.papel == "Vídeo" or (a.tipo or "").lower().startswith("video/")
+
+        texto_data = _texto(c, "data_problema")
+        itens.append(
+            GarantiaFormularioOut(
+                id=k.id,
+                protocolo=k.protocolo,
+                recebido_em=k.recebido_em,
+                nome=_texto(c, "nome"),
+                cpf=_cpf_do_sac(_texto(c, "cpf"), ve),
+                email=_texto(c, "email"),
+                telefone=_texto(c, "telefone"),
+                cep=_texto(c, "cep"),
+                endereco=_texto(c, "endereco"),
+                reconhecida=g is not None,
+                nota_fiscal=g.nf_numero if g is not None else None,
+                nf_cliente=_texto(c, "nota_fiscal"),
+                produto_descricao=descricao,
+                produto_modelo=modelo,
+                centro_custo=centro,
+                produto_cliente=_texto(c, "modelo"),
+                data_defeito=garantia_sac.data_do_defeito(texto_data),
+                data_defeito_texto=texto_data,
+                defeito=_texto(c, "descricao"),
+                queda=garantia_sac.queda(_texto(c, "queda_liquido_voltagem")),
+                conexao=garantia_sac.conexao(_texto(c, "tipo_conexao")),
+                fotos=[a for a in anexos if not e_video(a)],
+                video=next((a for a in anexos if e_video(a)), None),
+                custo=float(k.custo) if k.custo is not None else None,
+                confirmado=k.confirmado_em is not None,
+                finalizado=k.encerrado_em is not None,
+                encerrado_em=k.encerrado_em,
+                garantia_id=k.garantia_id,
+            )
+        )
+    return GarantiaFormulariosOut(itens=itens, total=len(itens), prazo_dias=garantia_sac.PRAZO_DIAS)
+
+
+@router.put("/sac/{sac_id}/custo", response_model=SacCustoOut)
+async def custo_do_sac(
+    sac_id: int,
+    body: SacCustoIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(_registrar)],
+) -> SacCustoOut:
+    """M-737/M-738: o Custo (R$) digitado na linha da aba Garantia. Com a
+    venda achada, vira o Prejuízo da linha Manutenção do Reembolso do pedido
+    (Motivo "Garantia <protocolo>"): cria a linha ou só muda o Prejuízo dela;
+    custo apagado zera o Prejuízo sem apagar a linha. Sem venda: fica no caso
+    e vai para o Reembolso quando a venda for vinculada."""
+    if not garantia_sac.custo_valido(body.custo):
+        raise _erro(422, "custo_invalido", "custo")
+    caso, _g = await _caso_visivel(session, sac_id, user, travar=True)
+    anterior = caso.custo
+    caso.custo = body.custo
+    linha = await garantia_sac.custo_no_reembolso(session, caso)
+    if caso.garantia_id is not None and anterior != caso.custo:
+        svc.registrar_log(
+            session,
+            caso.garantia_id,
+            "alterou",
+            user,
+            campo="custo",
+            anterior=None if anterior is None else f"{anterior:.2f}",
+            novo=None if caso.custo is None else f"{caso.custo:.2f}",
+            detalhe=caso.protocolo,
+        )
+    await session.commit()
+    return SacCustoOut(
+        id=caso.id,
+        custo=float(caso.custo) if caso.custo is not None else None,
+        no_reembolso=linha is not None,
+    )
+
+
+# A rota do site (M-738): o formulário do SAC confere a NF antes de enviar. Sem
+# login; responde só reconhecida / não reconhecida. Teto por IP contra varredura
+# (Redis fora do ar não trava o formulário).
+NF_DO_SITE_TETO = 30
+NF_DO_SITE_JANELA = 60
+
+
+@router.get("/site/nf/{numero}", response_model=NfDoSiteOut)
+async def nf_do_site(
+    numero: str,
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> NfDoSiteOut:
+    """M-738: o site pergunta se o nº da NF é reconhecido (a NF do PRODUTO de
+    uma venda; a de embalagem não é). Nenhum dado pessoal sai daqui."""
+    ip = (request.client.host if request.client else "") or "sem-ip"
+    try:
+        await sliding_window_check(
+            key=f"garantias:site_nf:{ip}", limit=NF_DO_SITE_TETO, window_seconds=NF_DO_SITE_JANELA
+        )
+    except RateLimitError as e:
+        erro = _erro(429, "muitas_consultas", retry_after=e.retry_after)
+        erro.headers = {"Retry-After": str(e.retry_after)}
+        raise erro from None
+    except Exception as e:  # noqa: BLE001 — Redis fora do ar não trava o formulário
+        logger.warning("garantias_site_nf_sem_teto", err=type(e).__name__)
+    return NfDoSiteOut(reconhecida=await garantia_sac.nf_reconhecida(session, numero[:40]))
 
 
 @router.get("/sac/{sac_id}/anexos/{attachment_id}")

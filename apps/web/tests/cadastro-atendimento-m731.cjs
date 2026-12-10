@@ -422,7 +422,8 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
   {
     const pagina = ler('pages/atendimento.vue')
     const abas = [...(pagina.match(/const ABAS[\s\S]*?\n\]/) || [''])[0].matchAll(/value: '([a-z]+)', label: '([^']+)'/g)].map((m) => m[2])
-    assert.deepEqual(abas, ['Caixa', 'E-mail', 'Métricas', 'Gerente'], 'a aba "Contas e modo" saiu')
+    // M-737 (Prévia 140): a aba Garantia entra entre Métricas e Gerente.
+    assert.deepEqual(abas, ['Caixa', 'E-mail', 'Métricas', 'Garantia', 'Gerente'], 'a aba "Contas e modo" saiu')
     assert.doesNotMatch(pagina, /LazyAtendimentoCanais|aba === 'lojas'/, 'nem o componente, nem a aba')
     assert.match(pagina, /const CONTAS_DO_ATENDIMENTO = '\/cadastros\/atendimento-contas'/)
     assert.match(pagina, /if \(abaQuery === 'lojas'\) void navigateTo\(\{ path: CONTAS_DO_ATENDIMENTO \}, \{ replace: true \}\)/, '?tab=lojas leva para Cadastros')
