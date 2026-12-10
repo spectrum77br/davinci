@@ -3,7 +3,12 @@
 Prévia com cada motivo de pular; a execução recalcula no servidor, troca só os "alterar" com
 PATCH {"codigo"} (nunca PUT), confere com GET quando a resposta é duvidosa (nunca repete o PATCH),
 leva o código novo ao DaVinci pelo caminho do webhook e registra cada item. Falha do Bling vira
-"falhou" sem parar os outros. O Bling é sempre falso aqui."""
+"falhou" sem parar os outros. O Bling é sempre falso aqui.
+
+Regra sem tag de armazém (10/12/2026): a porta foi desligada — as duas rotas respondem 410 e não
+gravam nada (testes "Porta desligada", no fim). O serviço continua no código (o robô
+produto_troca_tag_tick reconfere trocas antigas), então os demais testes o exercitam com a porta
+aberta só aqui (`_porta_aberta_para_testar_o_servico`)."""
 
 from __future__ import annotations
 
@@ -34,11 +39,15 @@ from app.models import (
 )
 from app.models.alert import Alert
 from app.models.produto_cadastro import CHAVE_TAG_ENVIO
+from app.routers import produtos_trocar_tag as rota
 from app.security.cipher import encrypt_json
 from app.services import devolution_stock_return as dsr
 from app.services import produto_troca_tag as svc
 
 pytestmark = pytest.mark.asyncio
+
+# Como está no código (em produção); lido antes de qualquer fixture mexer.
+PORTA_NO_CODIGO = rota.PORTA_DESLIGADA
 
 URL = "/api/produtos/trocar-tag"
 TAGS = (".cd", ".ci", ".pi", ".ra", ".sa", ".sp")
@@ -130,6 +139,13 @@ PRODUTOS: dict[str, tuple[int | None, dict]] = {
     "c200.ci": (880518, {}),
     "k300": (880519, {}),
 }
+
+
+@pytest.fixture(autouse=True)
+def _porta_aberta_para_testar_o_servico(monkeypatch):
+    """Em produção a porta responde 410 (PORTA_DESLIGADA). Aqui ela abre para testar o serviço que
+    continua no código; os testes da porta desligada a fecham de novo (`porta_desligada`)."""
+    monkeypatch.setattr(rota, "PORTA_DESLIGADA", False)
 
 
 @pytest.fixture(autouse=True)
@@ -860,3 +876,101 @@ async def test_carrefour_vinculada_e_pulada_na_previa_e_na_execucao(
     # O vínculo do Bling acompanha o código; os anúncios guardam o SKU deles.
     assert links[(IntegrationPlatform.BLING, "880501")] == "z2819.sa"
     assert all(v == "z2819" for k, v in links.items() if k[0] != IntegrationPlatform.BLING)
+
+
+# ── Porta desligada (regra sem tag de armazém, 10/12/2026) ────────────────
+
+MSG_DESLIGADO = "Troca de tag em massa foi desligada pela regra sem tag de armazém (10/12/2026)."
+
+
+@pytest.fixture
+def porta_desligada(monkeypatch):
+    """Como em produção: a porta fechada."""
+    monkeypatch.setattr(rota, "PORTA_DESLIGADA", True)
+
+
+async def _codigos(db: AsyncSession) -> list[tuple[str, int | None]]:
+    db.expire_all()
+    linhas = await db.execute(
+        select(Product.sku, Product.bling_product_id).order_by(Product.sku, Product.id)
+    )
+    return [tuple(r) for r in linhas.all()]
+
+
+def test_em_producao_a_porta_esta_desligada():
+    # O valor do código, lido na importação (a fixture automática abre a porta durante cada teste).
+    assert PORTA_NO_CODIGO is True
+    assert rota.MSG_DESLIGADO == MSG_DESLIGADO
+
+
+@pytest.mark.parametrize(
+    ("url", "corpo", "headers"),
+    [
+        (f"{URL}/previa", {"skus": ["z2819", "dg050.ra", "c200.ra", "k300"], "tag": ".sa"}, {}),
+        # As malas (sem tag no código) eram as mais atingidas: m100 viraria m100.sa.
+        (
+            URL,
+            {"skus": ["z2819", "m100", "dg050.ra"], "tag": ".sa"},
+            {"Idempotency-Key": "chave-tag-0410"},
+        ),
+        (URL, {"skus": ["z2819"], "tag": ".sp"}, {}),  # sem a chave da tela
+        (URL, {"skus": [f"s{i}" for i in range(201)], "tag": ".xx"}, {}),  # nem valida
+    ],
+)
+async def test_porta_desligada_responde_410_e_nao_troca_nada(
+    client: AsyncClient,
+    db: AsyncSession,
+    cenario,
+    bling,
+    admin,
+    porta_desligada,
+    url,
+    corpo,
+    headers,
+):
+    antes = await _codigos(db)
+    r = await client.post(url, json=corpo, headers=headers)
+    assert r.status_code == 410, r.text
+    assert r.json() == {"detail": MSG_DESLIGADO}
+    # Nada gravado: nenhum código mudou no DaVinci, nenhuma troca registrada.
+    assert await _codigos(db) == antes
+    assert (await db.execute(select(ProdutoTrocaTag))).first() is None
+    assert (await db.execute(select(ProdutoTrocaTagItem))).first() is None
+    # Nenhuma chamada ao Bling (nem consulta, nem GET, nem PATCH/PUT).
+    assert bling.chamadas == [] and bling.patches() == []
+    assert bling.codigos[880501] == "z2819" and bling.codigos[880512] == "m100"
+
+
+async def test_porta_desligada_quem_nao_e_administrador_continua_com_403(
+    client: AsyncClient, make_user, auth_as: Callable, cenario, bling, porta_desligada
+):
+    auth_as(await make_user(role=UserRole.USER, permissions={"produtos": {"edit": True}}))
+    r = await client.post(f"{URL}/previa", json={"skus": ["z2819"], "tag": ".sa"})
+    assert r.status_code == 403
+    h = {"Idempotency-Key": "chave-tag-0412"}
+    r = await client.post(URL, json={"skus": ["z2819"], "tag": ".sa"}, headers=h)
+    assert r.status_code == 403
+    assert bling.chamadas == []
+
+
+async def test_porta_desligada_nao_para_o_robo_que_reconfere_trocas_antigas(
+    client: AsyncClient, db: AsyncSession, cenario, bling, admin, monkeypatch
+):
+    """Uma troca de antes da regra, sem confirmação, ainda é reconferida pelo robô (só GET) com a
+    porta fechada; e a mesma janela repetindo o envio recebe 410, não a troca guardada."""
+    bling.falhas_patch[880501] = [(httpx.ReadTimeout("timeout"), False)]
+    corpo = {"skus": ["z2819"], "tag": ".sa"}
+    h = {"Idempotency-Key": "chave-tag-0411"}
+    r = await client.post(URL, json=corpo, headers=h)
+    assert r.status_code == 200, r.text
+    assert [i["situacao"] for i in r.json()["itens"]] == ["sem_confirmacao"]
+    monkeypatch.setattr(rota, "PORTA_DESLIGADA", True)
+    r = await client.post(URL, json=corpo, headers=h)
+    assert (r.status_code, r.json()) == (410, {"detail": MSG_DESLIGADO})
+    t0 = (await _itens(db))["z2819"].tentativa_at
+    # O Bling aplicou o PATCH depois de responder: o robô vê, leva ao DaVinci e marca ok.
+    bling.codigos[880501] = "z2819.sa"
+    out = await svc.reconferir_sem_confirmacao(bling, agora=t0 + timedelta(minutes=5))
+    assert out == {"conferidos": 1, "confirmados": 1, "falharam": 0}
+    assert bling.patches() == [(880501, "z2819.sa")], "um PATCH só, o de antes da regra"
+    assert await _sku_de(db, 880501) == "z2819.sa"

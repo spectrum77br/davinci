@@ -189,14 +189,21 @@ async function principal() {
     assert.ok(!/selo Avulso|selo "Avulso"|Bling/.test(JSON.stringify(AJUDA)), 'sem o selo ao lado do nome e sem citar o Bling')
     // M-231: Incluir logo depois de Configuração, com o texto exato do pedido.
     // M-629: sai o botão Categoria da barra; a categoria do produto se filtra no Layout (Produto categoria).
+    // M-742 (10/12/2026): o Incluir tem só o Novo produto (o Copiar produto saiu da tela e da ajuda).
     assert.deepEqual(termos('Barra de botões'), ['Buscar', 'Estoque, Tags e Situação', 'Layout', 'Excel', 'Atualizar',
       'Configuração', 'Incluir', 'Selecionar todos', 'Lixeira'])
     assert.equal(secao('Barra de botões').itens.find((i) => i.termo === 'Incluir').texto,
-      'copia um produto ou kit com outra tag de envio. Só administrador.')
+      'Novo produto: o cadastro em branco de um produto novo, com os campos obrigatórios. Os kits do celular são criados sozinhos. Só administrador.')
+    assert.ok(!/Copiar produto|copia um produto|outra tag de envio/.test(JSON.stringify(AJUDA)), 'a ajuda não oferece a cópia')
+    {
+      const lista = fs.readFileSync(path.resolve(__dirname, '../../api/app/erp_local/static/product-list.js'), 'utf8')
+      assert.ok(lista.includes('data-bar-menu="incluir"') && lista.includes('data-novo-open') && !lista.includes('data-copy-open'),
+        'a tela tem o Incluir com o Novo produto, sem o Copiar')
+    }
     // M-529 (revisão): o MEGA saiu da sub-aba Produtos da tela Vendas e mora no fim do Configuração; o filtro
     // Mídias de lá virou a caixa "Sem pasta" do Filtrar de Fotos. Os nomes são os da tela (product-list.js).
     assert.equal(secao('Barra de botões').itens.find((i) => i.termo === 'Configuração').texto,
-      'altera de uma vez, nos produtos marcados, Categoria, Preço ou Tag. O Preço daqui é um preço interno do cadastro: não muda os anúncios nem a tela Vendas. Trocar a Tag muda o código do produto. No fim do menu fica Fotos no MEGA: o selo da conta MEGA (desconectado, clique para conectar), "Vincular pastas pelo nome…" (mostra a prévia antes de ligar; na prévia, "Criar pastas no MEGA…") e "Recontar fotos e embalagens".')
+      'altera de uma vez, nos produtos marcados, Categoria ou Preço. O Preço daqui é um preço interno do cadastro: não muda os anúncios nem a tela Vendas. No fim do menu fica Fotos no MEGA: o selo da conta MEGA (desconectado, clique para conectar), "Vincular pastas pelo nome…" (mostra a prévia antes de ligar; na prévia, "Criar pastas no MEGA…") e "Recontar fotos e embalagens".')
     assert.equal(secao('Como ler a lista').itens.find((i) => i.termo === 'Fotos e Embalagem').texto,
       'colunas que se ligam no Layout; o selo ("3 fotos", "2 arquivos") abre a janela de arquivos e "—" quer dizer sem arquivo. No Filtrar do Layout, Fotos tem "Com fotos", "Sem fotos" e "Sem pasta" (sem pasta de fotos no MEGA).')
     {
@@ -245,12 +252,14 @@ async function principal() {
     for (const trecho of ['"—\\" quer dizer sem custo', 'no kit, quantos dá para montar', 'no kit, as peças dele',
       '(\\"3 fotos\\", \\"2 arquivos\\")', 'código (SKU), nome ou EAN',
       'Tags é a tag de envio: o fim do código ou, sem tag no código, a Tag de envio do cadastro', 'fica lembrado neste navegador', 'não segue a busca nem os filtros da tela',
-      'não muda os anúncios nem a tela Vendas', 'Trocar a Tag muda o código do produto', '(até 100)',
+      'não muda os anúncios nem a tela Vendas', '(até 100)',
       'a seleção continua ao trocar de página',
       'Produto com estoque ou que faz parte de kit ativo ou inativo nunca é excluído']) {
       assert.ok(tudo.includes(trecho), `o texto fala de: ${trecho}`)
     }
     assert.ok(!tudo.includes('exclusão é recusada'), 'M-460: o servidor aceita a exclusão')
+    // Regra sem tag de armazém (10/12/2026): a Tag saiu do Configuração (a troca em massa foi desligada).
+    assert.ok(!tudo.includes('Trocar a Tag') && !tudo.includes('Preço ou Tag'), 'a ajuda não oferece a troca de tag')
 
     // M-363 (03/12/2026): uma linha por produto; as tags de envio em Estoque e a soma em Total (a coluna
     // Tag de envio saiu da lista, então não há item dela aqui).

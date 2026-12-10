@@ -571,6 +571,25 @@ def _clone(erp, db, key, p, components=None):
 clone = _clone
 
 
+# Regra sem tag de armazém (10/12/2026): trocar o código não põe nem troca a tag de armazém
+# (m100 → m100.sa, dg055.ci → dg055.sp era a M-46 de um em um). Tirar a tag (dg054.ci → dg054,
+# o que a conversão vai precisar) e trocar o número mantendo a tag continuam.
+RENAME_TAG = (
+    "Trocar o código não põe nem troca a tag de armazém (regra sem tag de armazém, 10/12/2026)."
+)
+
+
+def _code_tags(tags, sku):
+    """As tags de armazém (da lista de Cadastros › Tag de envio) no fim das peças do código."""
+    found = set()
+    for piece in str(sku or "").lower().split("+"):
+        piece = piece.strip()
+        tag = next((t for t in tags if t and len(piece) > len(t) and piece.endswith(t)), None)
+        if tag:
+            found.add(tag)
+    return found
+
+
 def _rename(erp, db, p):
     """The ERP's own code change, as Bling allows: same product, same number for DaVinci, which
     hears it as Bling's produto.alteracao (bling_compat.capture_events). While Bling still owns
@@ -604,6 +623,11 @@ def _rename(erp, db, p):
     taken = sku_taken(db, new, exclude=old)
     if taken is not None:
         raise duplicate_sku(p["to"], taken)
+    from app.erp_local import tags_envio
+
+    tags = tags_envio.lidas(db)
+    if not _code_tags(tags, new) <= _code_tags(tags, old):
+        raise ERPError("product_rename_tag", RENAME_TAG, 409)
     return catalog_follow.move_code(db, old, new)
 
 

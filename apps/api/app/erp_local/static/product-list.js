@@ -1074,6 +1074,8 @@ function productLayoutMenu(){
 
 // M-45/M-46/M-47: Configuração ▾ → "Alterar em massa" nos itens marcados. Abre sempre sem nada
 // marcado (ninguém altera sem querer); só muda o que estiver marcado.
+// Regra sem tag de armazém (10/12/2026): a linha "Tag" (M-46) saiu; ficam Categoria e Preço. O
+// `tag` do bulkDefaults fica desligado e nada na tela o liga (a troca dormente está em bulkTag).
 const bulkDefaults=()=>({category:{on:false,value:catalogListOf('categorias')[0]||''},tag:{on:false,value:catalogListOf('tags_envio')[0]||''},price:{on:false,action:'set',amount:'',mode:'value'}});
 let bulkEdit=null,bulkBusy=false,bulkScope='';
 // O botão Aplicar: "Aplicando…" enquanto envia (o menu continua aberto: repetir depois de ficar sem
@@ -1095,7 +1097,6 @@ function productConfigMenu(skus=productSelected()){
  const line=(key,label,fields)=>`<div class="catalog-bar-bulk"><label class="catalog-bar-line"><input type="checkbox" data-bulk-on="${key}" ${b[key].on?'checked':''}>${label}</label>${fields}</div>`;
  const menu=open?`<div class="catalog-bar-menu catalog-bar-config" data-bar-menu-box="config" data-idem-scope="${esc(bulkScope)}" role="group" aria-label="Alterar em massa"><div class="catalog-bar-menu-title">Alterar em massa</div><p class="catalog-bar-note" data-bulk-count>${n?plural(n,'item selecionado','itens selecionados'):'Selecione itens na lista'}</p>${n?`<p class="catalog-bar-note p2-bulk-codes" data-bulk-codes>${esc(p2Codigos(skus))}</p>`:''}${
   line('category','Categoria',select('category.value','Categoria nova',catalogListOf('categorias').map(c=>[c,c]),b.category.value))}${
-  line('tag','Tag',select('tag.value','Tag nova',catalogListOf('tags_envio').map(t=>[t,t]),b.tag.value))}${
   line('price','Preço',select('price.action','Ação no preço',[['set','Novo preço'],['increase','Acrescer'],['decrease','Descontar']],b.price.action)+`<input data-bulk-field="price.amount" value="${esc(b.price.amount)}" inputmode="decimal" placeholder="0,00" aria-label="Valor" autocomplete="off">`+select('price.mode','Tipo do valor',[['value','R$'],['percent','%']],b.price.action==='set'?'value':b.price.mode).replace('<select',`<select ${b.price.action==='set'?'disabled':''}`))
  }<p class="catalog-bar-note">Só muda o que estiver marcado. Vale para todos os itens selecionados.</p><div class="catalog-bar-menu-foot"><button type="button" class="catalog-bar-button catalog-bar-primary" data-bulk-apply ${n&&!bulkBusy?'':'disabled'}>${bulkApplyLabel(n)}</button></div>${p2MegaSecao()}</div>`:'';
  return `<div class="catalog-bar-filter" data-bar-menu-wrap><button type="button" class="catalog-bar-button" data-bar-menu="config" aria-haspopup="true" aria-expanded="${open}">${catalogBarIcons.gear}Configuração${catalogBarIcons.down}</button>${menu}</div>`;
@@ -1376,11 +1377,12 @@ async function erpPost(url,body,{once=false,scope=''}={}){
 }
 // Na ordem: Categoria (ERP), Preço (ERP, confirmado antes), Tag por último (DaVinci: prévia →
 // confirmação → troca no Bling). Para no primeiro erro, dizendo o que já mudou.
+// Desde 10/12/2026 a Tag não tem mais a linha no menu (b.tag.on fica falso) e a rota responde 410.
 async function applyBulk(){
  if(bulkBusy)return;
  const skus=bulkSelected(),n=skus.length,b=bulkEdit||bulkDefaults();
  if(!n){message('Selecione itens na lista.',true);return;}
- if(!b.category.on&&!b.tag.on&&!b.price.on){message('Marque Categoria, Tag ou Preço.',true);return;}
+ if(!b.category.on&&!b.tag.on&&!b.price.on){message('Marque Categoria ou Preço.',true);return;}
  const amount=b.price.on?bulkAmount(b.price.amount):null;
  if(b.price.on&&amount===null){message('Informe o valor do preço (ex.: 800,00).',true);return;}
  if(b.price.on&&b.price.action!=='set'&&!(Number(amount)>0)){message('Para acrescer ou descontar, o valor precisa ser maior que zero.',true);return;}
@@ -1423,6 +1425,7 @@ async function applyBulk(){
  finally{bulkBusy=false;bulkApplyState();}
 }
 // M-46: a tag é o fim do código, então trocar a tag é trocar o código no Bling (rota do DaVinci).
+// Sem entrada na tela desde 10/12/2026 (regra sem tag de armazém): /api/produtos/trocar-tag responde 410.
 // Antes de gravar, a prévia do servidor: quantos mudam, quantos pulam e por quê; só com o OK.
 // M-363: dois códigos marcados do mesmo número virariam o mesmo código novo: o número fica de fora, com o aviso.
 function bulkTagSkus(skus){

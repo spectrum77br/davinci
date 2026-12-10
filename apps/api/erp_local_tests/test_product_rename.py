@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app.erp_local import bling_compat, catalog_follow
+from app.erp_local import bling_compat, catalog_follow, tags_envio
 from app.erp_local.core import ERPError
 
 
@@ -100,3 +100,28 @@ def test_following_a_code_changed_in_bling_also_queues_the_notice(erp):
         "demo.aparelho": "demo.renomeado"
     }
     assert outbox(erp) == [{"id": 77, "codigo": "demo.renomeado"}]
+
+
+def test_trocar_o_codigo_nao_poe_nem_troca_a_tag_de_armazem(erp):
+    # Regra sem tag de armazém (10/12/2026): o Trocar código não põe nem troca a tag (era a M-46
+    # de um em um); tirar a tag e trocar o número mantendo a tag continuam.
+    switch_a_store(erp)
+    tags_envio.atualizar(erp, lambda _sql: [".ci", ".sa", ".sp"])
+    with erp.connection() as db:
+        assert tags_envio.lidas(db)  # a lista chegou: a trava não passa em branco
+    erp.command("r5-criar", "product.create", {"sku": "dg054.ci", "name": "Celular"})
+    for n, (de, para) in enumerate(
+        (
+            ("demo.aparelho", "demo.aparelho.sa"),
+            ("dg054.ci", "dg054.sp"),
+            ("dg054.ci", "dg054.ci.sa"),
+        )
+    ):
+        with pytest.raises(ERPError) as refused:
+            erp.command(f"r5-recusa-{n}", "product.rename", {"from": de, "to": para})
+        assert refused.value.code == "product_rename_tag", para
+    erp.command("r5-numero", "product.rename", {"from": "dg054.ci", "to": "dg055.ci"})
+    erp.command("r5-tirar", "product.rename", {"from": "dg055.ci", "to": "dg055"})
+    with erp.connection() as db:
+        codigos = {r[0] for r in db.execute("SELECT sku FROM products")}
+    assert "dg055" in codigos and not {"dg054.ci", "dg055.ci", "dg054.sp"} & codigos

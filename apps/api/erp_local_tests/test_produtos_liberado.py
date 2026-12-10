@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from test_consulta import LOCAL, app_client, change, mirrored, seed
 
-from app.erp_local import catalog_follow, consulta, product_details
+from app.erp_local import catalog_follow, consulta, estoque_proprio, product_details
 
 
 def version_of(erp, sku):
@@ -24,7 +24,8 @@ def test_in_consulta_the_product_register_changes_here_and_the_rest_is_still_ref
         assert seed(c).status_code == 200
         mirrored(erp)
         state = c.get("/api/erp-local/state").json()["consulta"]
-        assert state["active"] is True and state["commands"] == list(consulta.PRODUCT_COMMANDS)
+        anunciados = [k for k in consulta.PRODUCT_COMMANDS if k not in estoque_proprio.COMMANDS_OFF]
+        assert state["active"] is True and state["commands"] == anunciados
         assert "cadastro" not in state["message"]
         # The register: a category, a product edited (name, cost, situation) and a new product.
         assert change(c).status_code == 200  # category.save

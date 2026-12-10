@@ -242,7 +242,11 @@ async def test_observacao_ate_500_letras(
         (_linha(tag=".xx"), "A tag .xx não está no cadastro."),
         (_linha(tag=".cd"), "O produto já está na tag .cd. Escolha outra."),
         (_linha(origem="a001.sa"), "A tag de a001.sa não está no cadastro."),
-        (_linha(origem="a002.cd", tag=".us"), "Não existe a002.us. Copie o produto primeiro."),
+        # Regra sem tag de armazém (10/12/2026): sem mandar copiar o produto.
+        (
+            _linha(origem="a002.cd", tag=".us"),
+            "Não existe a002.us: esse armazém não tem o produto.",
+        ),
         (_linha(origem="a003.cd", tag=".us"), "a003.us não pode receber estoque."),
         (_linha(origem="a004.cd"), "a004.cd não pode transferir estoque."),
         (

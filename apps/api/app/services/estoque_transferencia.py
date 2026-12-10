@@ -516,7 +516,9 @@ async def _conferir_com_tag(session: AsyncSession, client: Any, linhas: list[dic
         if destino in kits:
             erros.append(f"{destino} é kit: kit não tem estoque próprio, transfira as peças.")
         elif destino not in existentes:
-            erros.append(f"Não existe {destino}. Copie o produto primeiro.")
+            # Regra sem tag de armazém (10/12/2026): sem mandar copiar o produto (o Copiar
+            # produto foi desligado).
+            erros.append(f"Não existe {destino}: esse armazém não tem o produto.")
         elif pd is None:
             erros.append(f"{destino} não pode receber estoque.")
 

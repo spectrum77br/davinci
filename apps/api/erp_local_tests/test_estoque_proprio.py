@@ -81,7 +81,9 @@ def test_the_bridge_is_on_unless_the_server_cuts_it(monkeypatch, erp):
         state = consulta.state(db)
     assert state["stock_bridge"] is False
     assert set(estoque_proprio.ROUTES) <= set(state["writes"])
-    assert {"product.rename", "stock.own.post", "product.retag"} <= set(state["commands"])
+    assert {"product.rename", "stock.own.post"} <= set(state["commands"])
+    # Regra sem tag (10/12/2026): os comandos desligados não são anunciados.
+    assert not set(estoque_proprio.COMMANDS_OFF) & set(state["commands"])
 
 
 # ---- the worker
@@ -539,7 +541,8 @@ def test_cut_the_routes_answer_as_davinci_did_and_write_here(tmp_path, monkeypat
             json={"skus": ["demo.aparelho"], "tag": ".us", "tags": TAGS},
             headers=LOCAL,
         )
-        assert preview.status_code == 200 and preview.json()["pular"] == 1
+        # Regra sem tag de armazém (10/12/2026): a Troca de tag em massa responde 410 e não grava.
+        assert preview.status_code == 410
         # M-741: o Copiar produto saiu (410 nas duas rotas, com a frase da tela).
         for path in ("/api/erp-local/estoque/copiar/previa", "/api/erp-local/estoque/copiar"):
             gone = c.post(
@@ -632,6 +635,101 @@ def test_cut_the_routes_answer_as_davinci_did_and_write_here(tmp_path, monkeypat
             headers=LOCAL,
         )
         assert direct.status_code == 409
+
+
+# ---- Regra sem tag de armazém (10/12/2026): Copiar produto e Trocar a tag desligados
+
+OFF_COPY = "Copiar produto foi desligado pela regra sem tag de armazém (10/12/2026)."
+OFF_RETAG = "Troca de tag em massa foi desligada pela regra sem tag de armazém (10/12/2026)."
+
+
+def _products(erp):
+    with erp.connection() as db:
+        return [tuple(r) for r in db.execute("SELECT sku,kind FROM products ORDER BY sku")]
+
+
+def _balances(erp):
+    with erp.connection() as db:
+        return [
+            tuple(r)
+            for r in db.execute("SELECT sku,depot,physical,reserved FROM balances ORDER BY sku")
+        ]
+
+
+@pytest.mark.parametrize(
+    ("bridge", "reading_only"),
+    [("0", "1"), ("0", "0"), (None, "0")],
+    ids=["as-on-the-server", "cut-without-consulta", "bridge-on-without-consulta"],
+)
+def test_cut_copy_and_retag_answer_410_and_write_nothing(
+    tmp_path, monkeypatch, bridge, reading_only
+):
+    monkeypatch.delenv(consulta.ENV, raising=False)
+    if bridge is None:
+        monkeypatch.delenv(estoque_proprio.ENV, raising=False)
+    else:
+        monkeypatch.setenv(estoque_proprio.ENV, bridge)
+    with client(tmp_path) as c:
+        seed(c)
+        monkeypatch.setenv(consulta.ENV, reading_only)
+        erp = c.app.state.erp
+        product(erp, "a001.cd", units=4)
+        product(erp, "p1.cd")
+        erp.command(
+            "kit-off",
+            "product.create",
+            {
+                "sku": "p1.cd+a001.cd",
+                "name": "Kit de teste",
+                "kind": "kit",
+                "components": [
+                    {"sku": "p1.cd", "quantity": "1"},
+                    {"sku": "a001.cd", "quantity": "1"},
+                ],
+                "price": "30",
+                "cost_price": "0",
+            },
+        )
+        products, balances = _products(erp), _balances(erp)
+        sent = (
+            ("/copiar/previa", {"sku": "a001.cd", "tags": TAGS}, OFF_COPY),
+            ("/copiar/previa", {"sku": "a001.cd", "tag": ".sp", "tags": TAGS}, OFF_COPY),
+            ("/copiar", {"sku": "a001.cd", "tag": ".sp", "tags": TAGS}, OFF_COPY),
+            ("/copiar", {"sku": "p1.cd+a001.cd", "tag": ".sp", "tags": TAGS}, OFF_COPY),
+            ("/copiar", {}, OFF_COPY),
+            ("/trocar-tag/previa", {"skus": ["a001.cd"], "tag": ".us", "tags": TAGS}, OFF_RETAG),
+            ("/trocar-tag", {"skus": ["a001.cd", "demo.fone"], "tag": ".us"}, OFF_RETAG),
+            ("/trocar-tag", {}, OFF_RETAG),
+        )
+        for route, body, text in sent:
+            reply = c.post(
+                estoque_proprio.PREFIX + route,
+                json=body,
+                headers={**LOCAL, "Idempotency-Key": str(uuid4())},
+            )
+            assert (reply.status_code, reply.json()) == (410, {"detail": text}), route
+        # Nor through the general door, whatever the profile.
+        for kind, payload, text in (
+            ("product.tag_copy", {"sku": "a001.cd", "tag": ".sp", "tags": TAGS}, OFF_COPY),
+            ("product.retag", {"skus": ["a001.cd"], "tag": ".us", "tags": TAGS}, OFF_RETAG),
+            # O Clonar é o motor do Copiar: pela API criava qualquer código com tag.
+            ("product.clone", {"sku": "a001.cd", "new_sku": "a001.us", "name": "Fone"}, OFF_COPY),
+            (
+                "product.clone",
+                {"sku": "p1.cd+a001.cd", "new_sku": "p1.sp+a001.sp", "name": "Kit"},
+                OFF_COPY,
+            ),
+        ):
+            reply = c.post(
+                "/api/erp-local/commands",
+                json={"operation_key": str(uuid4()), "kind": kind, "payload": payload},
+                headers=LOCAL,
+            )
+            assert (reply.status_code, reply.json()) == (410, {"detail": text}), kind
+        after = _products(erp)
+        assert after == products and _balances(erp) == balances
+        made = {"a001.sp", "p1.sp", "p1.sp+a001.sp", "a001.us", "demo.fone.us"}
+        assert not made & {sku for sku, _kind in after}
 
 
 def test_cut_the_refusal_says_only_the_orders_are_still_blings(tmp_path, monkeypatch):

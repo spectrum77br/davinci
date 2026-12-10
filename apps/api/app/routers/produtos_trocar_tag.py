@@ -6,6 +6,13 @@ Troca a tag (= o fim do código) dos produtos marcados, no Bling, por `PATCH /pr
 
   POST /api/produtos/trocar-tag/previa   o que será alterado e o que será pulado (não grava)
   POST /api/produtos/trocar-tag          recalcula no servidor e troca (Idempotency-Key)
+
+DESLIGADO em 10/12/2026 (regra sem tag de armazém: a troca em massa punha tag até em código que
+não tem, como as malas). As duas rotas respondem 410 com {"detail": MSG_DESLIGADO} ao
+administrador, antes de validar o corpo, sem consultar o Bling e sem gravar nada. O serviço
+(`services/produto_troca_tag.py`, que o robô `produto_troca_tag_tick` ainda usa para reconferir
+trocas antigas sem confirmação) continua no código e nos testes; religar é mudar
+`PORTA_DESLIGADA` e publicar, só com nova decisão do dono.
 """
 
 from __future__ import annotations
@@ -24,10 +31,24 @@ from app.services import produto_troca_tag as svc
 
 logger = structlog.get_logger()
 
-router = APIRouter(prefix="/api/produtos/trocar-tag", tags=["products"])
-
 Admin = Annotated[User, Depends(require_admin)]
 Sessao = Annotated[AsyncSession, Depends(get_session)]
+
+PORTA_DESLIGADA = True
+MSG_DESLIGADO = "Troca de tag em massa foi desligada pela regra sem tag de armazém (10/12/2026)."
+
+
+async def _porta_desligada(_u: Admin) -> None:
+    """Quem não é administrador recebe o 403 de antes; o administrador, o 410."""
+    if PORTA_DESLIGADA:
+        raise HTTPException(410, detail=MSG_DESLIGADO)
+
+
+router = APIRouter(
+    prefix="/api/produtos/trocar-tag",
+    tags=["products"],
+    dependencies=[Depends(_porta_desligada)],
+)
 
 
 class TrocarTagIn(BaseModel):

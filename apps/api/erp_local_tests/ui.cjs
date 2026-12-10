@@ -5488,14 +5488,14 @@ test('M-40/M-113/M-114: Produtos list like the Tabela de Preços grid — Cor, C
  // A barra: os filtros, Excel, Atualizar, Configuração e, no fim, Selecionar todos, lixeira e contagem.
  const bar=d.querySelector('#catalog-search');
  const labels=[...bar.querySelectorAll(':scope > .catalog-bar-filter > button, :scope > button, :scope > .catalog-bar-end > *')].map(b=>b.getAttribute('aria-label')||b.textContent.trim());
- // M-231: Incluir entre Configuração e Selecionar todos.
- assert.deepEqual(labels,['Estoque','Tags','Situação','Layout','Excel','Atualizar','Configuração','Incluir','Selecionar todos','Excluir selecionados','9 produtos · 0 selecionados']);
+ // M-231: Incluir entre Configuração e Selecionar todos — saiu em 10/12/2026 (regra sem tag de armazém).
+ assert.deepEqual(labels,['Estoque','Tags','Situação','Layout','Excel','Atualizar','Configuração','Selecionar todos','Excluir selecionados','9 produtos · 0 selecionados']);
  assert.deepEqual([...bar.querySelectorAll('[data-catalog-menu]')].map(b=>b.dataset.catalogMenu),['stock','tag','situation'],'M-629: sem a Categoria');
  assert.ok(bar.querySelector('[data-products-refresh]').classList.contains('catalog-bar-primary'),'Atualizar azul');
  assert.equal(bar.querySelectorAll('[data-products-refresh] svg').length,1,'Atualizar sem setinha');
  assert.equal(bar.querySelectorAll('[data-bar-menu=excel] svg').length,2,'Excel: download e setinha');
  assert.equal(bar.querySelectorAll('[data-bar-menu=config] svg').length,2,'Configuração: engrenagem e setinha');
- assert.equal(bar.querySelectorAll('[data-bar-menu=incluir] svg').length,2,'Incluir: o "+" e a setinha');
+ assert.equal(bar.querySelector('[data-bar-menu=incluir]'),null,'Incluir: saiu em 10/12/2026 (regra sem tag de armazém)');
  // Selecionar todos marca a página; a contagem acompanha.
  const all=d.getElementById('products-all');all.checked=true;all.dispatchEvent(new dom.window.Event('change',{bubbles:true}));
  assert.equal(barCount(d),'9 produtos · 9 selecionados');assert.ok(d.getElementById('products-all').checked);
@@ -5806,7 +5806,7 @@ test('M-114/M-115: without the DaVinci (or without permission) the DaVinci colum
 test('M-115: Layout right before Excel — one box per column in the table order, Condição/Cor/Código/Custo/Estoque at first, remembered in this browser',async()=>{
  const e=await listPage(),d=e.document,w=e.dom.window;
  const bar=d.querySelector('#catalog-search');
- assert.deepEqual([...bar.querySelectorAll(':scope > .catalog-bar-filter > button')].map(b=>b.textContent.trim()),['Estoque','Tags','Situação','Layout','Excel','Configuração','Incluir']);
+ assert.deepEqual([...bar.querySelectorAll(':scope > .catalog-bar-filter > button')].map(b=>b.textContent.trim()),['Estoque','Tags','Situação','Layout','Excel','Configuração'],'sem o Incluir desde 10/12/2026');
  const button=bar.querySelector('[data-bar-menu=layout]');
  assert.ok(button.classList.contains('catalog-bar-button'));assert.equal(button.querySelectorAll('svg').length,1,'o nome e a setinha');
  assert.equal(button.getAttribute('aria-expanded'),'false');
@@ -8454,13 +8454,15 @@ test('M-233: the Transferir box uses only colors the ERP already had and cuts a 
  assert.match(block,/\.p2-transfer-preview\[hidden\]\{display:none\}/);
 });
 
-test('M-45/M-46/M-47: Configuração applies category, then price, then the tag after the preview, on the right routes',async()=>{
+// Regra sem tag de armazém (10/12/2026): a linha "Tag" (M-46) saiu do Alterar em massa — ficam Categoria e
+// Preço, e nada na tela chama a troca de tag (a rota responde 410).
+test('M-45/M-47 (M-46 desligada): Configuração has only Categoria and Preço, applies category then price on the right routes and never calls the tag swap',async()=>{
  const confirms=[];
  const {dom,document:d,calls,pick,change}=await p2Page({routes:{
   '/api/erp-local/catalog/bulk-category':body=>({body:{changed:body.skus.length,skipped:[],message:`Categoria alterada em ${body.skus.length} produtos`}}),
   '/api/erp-local/catalog/bulk-price':body=>({body:{changed:body.skus.length,changes:[],replayed:false}}),
-  '/api/produtos/trocar-tag/previa':()=>({body:{itens:[{sku:'dg019.ra',novo:'dg019.sa',acao:'alterar',motivo:null},{sku:'z2819',novo:'z2819.sa',acao:'alterar',motivo:null},{sku:'dg019.sp',novo:'dg019.sa',acao:'pular',motivo:'já existe: use Transferir no estoque'}],alterar:2,pular:1}}),
-  '/api/produtos/trocar-tag':()=>({body:{itens:[{sku:'dg019.ra',novo:'dg019.sa',estado:'ok',motivo:null},{sku:'z2819',novo:'z2819.sa',estado:'falhou',motivo:'Bling recusou'},{sku:'dg019.sp',novo:'dg019.sa',estado:'pulado',motivo:'já existe: use Transferir no estoque'}],ok:1,pulado:1,falhou:1}}),
+  '/api/produtos/trocar-tag/previa':{status:410,body:{detail:'Troca de tag em massa foi desligada pela regra sem tag de armazém (10/12/2026).'}},
+  '/api/produtos/trocar-tag':{status:410,body:{detail:'Troca de tag em massa foi desligada pela regra sem tag de armazém (10/12/2026).'}},
  }});
  dom.window.confirm=text=>{confirms.push(text);return true;};
  const open=()=>{if(!d.querySelector('[data-bar-menu-box=config]'))d.querySelector('[data-bar-menu=config]').click();return d.querySelector('[data-bar-menu-box=config]');};
@@ -8469,10 +8471,11 @@ test('M-45/M-46/M-47: Configuração applies category, then price, then the tag 
  assert.equal(box.querySelector('.catalog-bar-menu-title').textContent,'Alterar em massa');
  assert.equal(box.querySelector('[data-bulk-count]').textContent,'Selecione itens na lista');
  assert.equal(box.querySelector('[data-bulk-apply]').disabled,true);
- assert.deepEqual([...box.querySelectorAll('.catalog-bar-bulk > label')].map(l=>l.textContent.trim()),['Categoria','Tag','Preço']);
+ assert.deepEqual([...box.querySelectorAll('.catalog-bar-bulk > label')].map(l=>l.textContent.trim()),['Categoria','Preço'],'a linha Tag saiu');
+ assert.equal(box.querySelector('[data-bulk-on=tag]'),null);assert.equal(box.querySelector('[data-bulk-field="tag.value"]'),null);
+ assert.doesNotMatch(box.textContent,/Tag nova|\.cd|\.sa/);
  assert.ok([...box.querySelectorAll('[data-bulk-on]')].every(i=>!i.checked),'abre sem nada marcado');
  assert.deepEqual([...box.querySelectorAll('[data-bulk-field="category.value"] option')].map(o=>o.textContent),['Acessórios','Celular','Celular Kit','Eletro','Eletro Kit','Insumos','Mala','Mala Kit']);
- assert.deepEqual([...box.querySelectorAll('[data-bulk-field="tag.value"] option')].map(o=>o.textContent),['.cd','.ci','.pi','.ra','.sa','.sp']);
  assert.deepEqual([...box.querySelectorAll('[data-bulk-field="price.action"] option')].map(o=>o.textContent),['Novo preço','Acrescer','Descontar']);
  assert.equal(box.querySelector('[data-bulk-field="price.mode"]').disabled,true,'Novo preço é sempre R$');
  assert.match(box.textContent,/Só muda o que estiver marcado\. Vale para todos os itens selecionados\./);
@@ -8482,7 +8485,6 @@ test('M-45/M-46/M-47: Configuração applies category, then price, then the tag 
  assert.equal(box.querySelector('[data-bulk-count]').textContent,'3 itens selecionados');
  assert.equal(box.querySelector('[data-bulk-apply]').textContent,'Aplicar aos 3 itens');assert.equal(box.querySelector('[data-bulk-apply]').disabled,false);
  change(box.querySelector('[data-bulk-on=category]'),true);change(box.querySelector('[data-bulk-field="category.value"]'),'Celular');
- change(box.querySelector('[data-bulk-on=tag]'),true);change(box.querySelector('[data-bulk-field="tag.value"]'),'.sa');
  change(box.querySelector('[data-bulk-on=price]'),true);change(box.querySelector('[data-bulk-field="price.action"]'),'decrease');
  assert.equal(box.querySelector('[data-bulk-field="price.mode"]').disabled,false);
  change(box.querySelector('[data-bulk-field="price.mode"]'),'percent');
@@ -8494,27 +8496,13 @@ test('M-45/M-46/M-47: Configuração applies category, then price, then the tag 
  box.querySelector('[data-bulk-apply]').click();await tick(12);
  assert.deepEqual(confirms,['Alterar o preço de 3 códigos: dg019.ra, dg019.sp, z2819?'],'M-363: quantos e quais');
  const mine=calls.slice(start).filter(c=>c.method==='POST'||c.path==='/api/erp-local/state').map(c=>c.path);
- assert.deepEqual(mine,['/api/erp-local/catalog/bulk-category','/api/erp-local/catalog/bulk-price','/api/erp-local/state','/api/produtos/trocar-tag/previa'],'categoria, preço, lista de novo, e a prévia da tag antes de trocar');
- const [category,price,,preview]=calls.slice(start).filter(c=>c.method==='POST'||c.path==='/api/erp-local/state');
+ assert.deepEqual(mine,['/api/erp-local/catalog/bulk-category','/api/erp-local/catalog/bulk-price','/api/erp-local/state'],'categoria, preço e a lista de novo; nenhuma troca de tag');
+ const [category,price]=calls.slice(start).filter(c=>c.method==='POST');
  assert.equal(category.headers['X-ERP-Local'],'1');assert.deepEqual(category.body,{skus:['dg019.ra','z2819','dg019.sp'],category:'Celular'});
  assert.equal(price.headers['X-ERP-Local'],'1');assert.match(price.body.operation_key,/^[0-9a-f-]{36}$/);
  assert.deepEqual({...price.body,operation_key:'k'},{skus:['dg019.ra','z2819','dg019.sp'],action:'decrease',mode:'percent',amount:'10',operation_key:'k'});
- assert.equal(preview.credentials,'same-origin');assert.deepEqual(preview.body,{skus:['dg019.ra','z2819','dg019.sp'],tag:'.sa'});
- assert.equal(calls.filter(c=>c.path==='/api/produtos/trocar-tag').length,0,'nada trocado antes da confirmação');
- const dialog=d.getElementById('p2-tag-dialog');
- assert.equal(dialog.querySelector('.p2-tag-summary').textContent,'2 serão alterados, 1 será pulado');
- assert.deepEqual([...dialog.querySelectorAll('.p2-tag-list li')].map(li=>li.textContent),['dg019.ra → dg019.sa','z2819 → z2819.sa','dg019.sp → dg019.sa pulado: já existe: use Transferir no estoque']);
- assert.equal(d.getElementById('notice').textContent,'Categoria alterada em 3 códigos · Preço alterado em 3 códigos');
- dialog.querySelector('[data-tag-confirm]').click();await tick(8);
- const swap=calls.filter(c=>c.path==='/api/produtos/trocar-tag');
- assert.equal(swap.length,1);assert.deepEqual(swap[0].body,{skus:['dg019.ra','z2819','dg019.sp'],tag:'.sa'});assert.match(swap[0].headers['Idempotency-Key'],/^[0-9a-f-]{36}$/);
- assert.equal(dialog.querySelector('h2').textContent,'Resultado da troca de tag');
- assert.deepEqual([...dialog.querySelectorAll('.p2-tag-list li')].map(li=>li.textContent),['dg019.ra → dg019.sa — trocado','z2819 → z2819.sa — falhou: Bling recusou','dg019.sp → dg019.sa — pulado: já existe: use Transferir no estoque']);
- assert.equal(dialog.querySelector('.p2-tag-warning').textContent,'A lista da tela Estoque leva até ~1 hora para mostrar o código novo.');
- const states=calls.filter(c=>c.path==='/api/erp-local/state').length;
- dialog.querySelector('[data-tag-close]').click();await tick(6);
- assert.equal(d.getElementById('p2-tag-dialog'),null);
- assert.equal(calls.filter(c=>c.path==='/api/erp-local/state').length,states+1,'lista e filtros de novo no fim');
+ assert.equal(calls.filter(c=>c.path.startsWith('/api/produtos/trocar-tag')||c.path.startsWith('/api/erp-local/estoque/trocar-tag')).length,0,'a troca de tag não é chamada');
+ assert.equal(d.getElementById('p2-tag-dialog'),null,'nenhuma janela de troca de tag');
  assert.equal(d.getElementById('notice').textContent,'Categoria alterada em 3 códigos · Preço alterado em 3 códigos');
 });
 
@@ -8539,7 +8527,7 @@ test('M-45/M-47: price asks first (cancel sends nothing), Novo preço goes in R$
  // Sem nada marcado ou sem valor: avisa e não envia.
  const before=calls.length;
  d.querySelector('[data-bar-menu=config]').click();box=d.querySelector('[data-bar-menu-box=config]');
- box.querySelector('[data-bulk-apply]').click();assert.equal(d.getElementById('notice').textContent,'Marque Categoria, Tag ou Preço.');
+ box.querySelector('[data-bulk-apply]').click();assert.equal(d.getElementById('notice').textContent,'Marque Categoria ou Preço.');
  change(box.querySelector('[data-bulk-on=price]'),true);change(box.querySelector('[data-bulk-field="price.action"]'),'increase');box.querySelector('[data-bulk-apply]').click();
  assert.match(d.getElementById('notice').textContent,/Informe o valor do preço/);
  assert.equal(calls.slice(before).filter(c=>c.method==='POST').length,0);
@@ -8695,6 +8683,9 @@ test('C8: enquanto lança, Cancelar desligado, ESC não fecha e o botão diz Lan
  assert.match(d.getElementById('notice').textContent,/^Pode ter sido gravado \(a janela foi fechada durante o envio\): confira os lançamentos antes de lançar de novo\.$/);
 });
 
+// Regra sem tag de armazém (10/12/2026): a linha Tag saiu do menu e a rota responde 410. A janela da troca
+// (bulkTag) ficou no código sem entrada na tela; estes testes a ligam por dentro (bulkEdit.tag) para conferir
+// que, se ela abrir, continua sem repetir troca e sem perder a chave.
 async function tagPage(replies){
  const ctx=await p2Page({routes:{
   '/api/produtos/trocar-tag/previa':()=>({body:{itens:[{sku:'dg019.ra',novo:'dg019.sa',acao:'alterar',motivo:null}],alterar:1,pular:0}}),
@@ -8703,7 +8694,8 @@ async function tagPage(replies){
  ctx.pick('dg019.ra');
  ctx.openTag=async()=>{
   const d=ctx.document;if(!d.querySelector('[data-bar-menu-box=config]'))d.querySelector('[data-bar-menu=config]').click();
-  const box=d.querySelector('[data-bar-menu-box=config]');ctx.change(box.querySelector('[data-bulk-on=tag]'),true);ctx.change(box.querySelector('[data-bulk-field="tag.value"]'),'.sa');
+  const box=d.querySelector('[data-bar-menu-box=config]');assert.equal(box.querySelector('[data-bulk-on=tag]'),null,'sem a linha Tag');
+  ctx.dom.window.__erp("bulkEdit.tag={on:true,value:'.sa'}");
   box.querySelector('[data-bulk-apply]').click();await tick(8);return d.getElementById('p2-tag-dialog');
  };
  ctx.swaps=()=>ctx.calls.filter(c=>c.path==='/api/produtos/trocar-tag');
@@ -11613,11 +11605,20 @@ async function m363Page({products=m363Rows(),routes={},tags=m363Tags,...options}
   janela.remove();
   return {texto,itens:c.called('/api/erp-local/commands').slice(n).flatMap(x=>x.body.payload.items)};
  };
+ // Regra sem tag de armazém (10/12/2026): a linha Tag saiu do menu; a troca dormente (bulkTag) é ligada por
+ // dentro (bulkEdit.tag) para estes testes continuarem conferindo os limites e o corpo enviado.
  c.massa=async(campos,valores={})=>{
   if(!d.querySelector('[data-bar-menu-box=config]'))d.querySelector('[data-bar-menu=config]').click();
   const box=d.querySelector('[data-bar-menu-box=config]');
-  for(const k of campos)c.change(box.querySelector(`[data-bulk-on=${k}]`),true);
-  for(const [k,v] of Object.entries(valores))c.change(box.querySelector(`[data-bulk-field="${k}"]`),v);
+  assert.equal(box.querySelector('[data-bulk-on=tag]'),null,'sem a linha Tag');
+  for(const k of campos){
+   if(k==='tag')c.dom.window.__erp('bulkEdit.tag.on=true');
+   else c.change(box.querySelector(`[data-bulk-on=${k}]`),true);
+  }
+  for(const [k,v] of Object.entries(valores)){
+   if(k==='tag.value')c.dom.window.__erp(`bulkEdit.tag.value=${JSON.stringify(v)}`);
+   else c.change(box.querySelector(`[data-bulk-field="${k}"]`),v);
+  }
   const codigos=box.querySelector('[data-bulk-codes]')?.textContent,aplicar=box.querySelector('[data-bulk-apply]').textContent;
   box.querySelector('[data-bulk-apply]').click();await tick(12);return {codigos,aplicar};
  };

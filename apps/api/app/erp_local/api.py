@@ -985,16 +985,21 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         }
         return _own(request, "stock.own.transfer", payload)
 
-    @app.post("/api/erp-local/estoque/trocar-tag/previa")
-    def own_retag_preview(body: dict = Body(...)):
+    # Regra sem tag de armazém (10/12/2026): Trocar a tag em massa desligada. As duas rotas
+    # respondem 410 sem ler o corpo e sem gravar (estoque_proprio.OFF); o acesso (só
+    # administrador) e a consulta continuam valendo antes, no middleware.
+    def _own_off(kind):
         from app.erp_local import estoque_proprio
 
-        return estoque_proprio.retag_preview(erp, body)
+        return JSONResponse({"detail": estoque_proprio.OFF[kind]}, status_code=410)
+
+    @app.post("/api/erp-local/estoque/trocar-tag/previa")
+    def own_retag_preview():
+        return _own_off("product.retag")
 
     @app.post("/api/erp-local/estoque/trocar-tag")
-    def own_retag(request: Request, body: dict = Body(...)):
-        payload = {"skus": body.get("skus"), "tag": body.get("tag"), "tags": body.get("tags")}
-        return _own(request, "product.retag", payload)
+    def own_retag():
+        return _own_off("product.retag")
 
     # M-741 (10/12/2026): o Copiar produto saiu; as duas rotas ficam só com o 410.
     @app.post("/api/erp-local/estoque/copiar/previa")
@@ -1105,9 +1110,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         the permission is the one of GET /anuncios."""
         from app.erp_local import listings
 
-        return listings.venda_da_linha(
-            erp, produto_sku=produto_sku, integration_id=integration_id
-        )
+        return listings.venda_da_linha(erp, produto_sku=produto_sku, integration_id=integration_id)
 
     @app.get("/api/erp-local/anuncios/produtos")
     def anuncios_produtos(
@@ -1687,6 +1690,14 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                     "message": "A baixa pelos pedidos só é gravada pelo próprio ERP.",
                 },
                 status_code=403,
+            )
+        from app.erp_local import estoque_proprio
+
+        # Regra sem tag de armazém (10/12/2026): Copiar produto, Clonar e Trocar a tag também não
+        # entram por esta porta (nem pelo administrador): o mesmo 410 das rotas da tela.
+        if body.kind in estoque_proprio.COMMANDS_OFF:
+            return JSONResponse(
+                {"detail": estoque_proprio.COMMANDS_OFF[body.kind]}, status_code=410
             )
         # Behind the gate, the proxy says who is acting; a direct request cannot claim that.
         forwarded = request.headers.get("x-erp-actor")

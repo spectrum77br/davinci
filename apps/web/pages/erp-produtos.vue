@@ -18,6 +18,7 @@ definePageMeta({ middleware: ['erp'] })
 // M-363 (03/12/2026): a coluna Tag de envio saiu da lista; o item Estoque fala das tags lado a lado e do Total.
 // M-371 (03/12/2026): o item Layout ganha, no fim, a frase das tags e do filtro do Estoque; o Excel segue esse filtro.
 // M-463 (04/12/2026): a Tag de envio do produto sem tag no código, no filtro Tags e no item Envio do cadastro.
+// Regra sem tag de armazém (10/12/2026): sai a Tag do Configuração. M-742 (10/12/2026): o Incluir tem só o Novo produto.
 // M-529 (06/12/2026, revisão): o MEGA da sub-aba Produtos da tela Vendas (que saiu) mora no fim do menu
 // Configuração (selo, Vincular com a prévia e o "Criar pastas no MEGA…", Recontar) e o filtro Mídias virou a
 // caixa "Sem pasta" do Filtrar de Fotos: os itens Configuração e Fotos e Embalagem ganham uma frase no fim.
@@ -49,8 +50,8 @@ const AJUDA_LISTA = {
         { termo: 'Layout', texto: 'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato, Garantia e Prioridade começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique. Em Estoque, cada tag de envio mostra o saldo; o Filtrar vale para o Total (Geral) ou para uma tag. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.' },
         { termo: 'Excel', texto: 'baixa a lista em Excel, uma linha por número, como na tela. Leva só os ativos, ou o que estiver marcado em Situação; o que baixar é escolhido no próprio menu (não segue a busca nem os filtros da tela, só o do Estoque). No produto composto, o Custo é a soma das peças.' },
         { termo: 'Atualizar', texto: 'lê de novo os produtos, o estoque e as colunas que vêm do DaVinci.' },
-        { termo: 'Configuração', texto: 'altera de uma vez, nos produtos marcados, Categoria, Preço ou Tag. O Preço daqui é um preço interno do cadastro: não muda os anúncios nem a tela Vendas. Trocar a Tag muda o código do produto. No fim do menu fica Fotos no MEGA: o selo da conta MEGA (desconectado, clique para conectar), "Vincular pastas pelo nome…" (mostra a prévia antes de ligar; na prévia, "Criar pastas no MEGA…") e "Recontar fotos e embalagens".' },
-        { termo: 'Incluir', texto: 'copia um produto ou kit com outra tag de envio. Só administrador.' },
+        { termo: 'Configuração', texto: 'altera de uma vez, nos produtos marcados, Categoria ou Preço. O Preço daqui é um preço interno do cadastro: não muda os anúncios nem a tela Vendas. No fim do menu fica Fotos no MEGA: o selo da conta MEGA (desconectado, clique para conectar), "Vincular pastas pelo nome…" (mostra a prévia antes de ligar; na prévia, "Criar pastas no MEGA…") e "Recontar fotos e embalagens".' },
+        { termo: 'Incluir', texto: 'Novo produto: o cadastro em branco de um produto novo, com os campos obrigatórios. Os kits do celular são criados sozinhos. Só administrador.' },
         { termo: 'Selecionar todos', texto: 'marca os produtos da página (até 100); a seleção continua ao trocar de página.' },
         { termo: 'Lixeira', texto: 'manda os marcados para Excluídos, com confirmação. Produto com estoque ou que faz parte de kit ativo ou inativo nunca é excluído.' },
       ],

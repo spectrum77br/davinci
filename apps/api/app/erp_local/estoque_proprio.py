@@ -61,6 +61,19 @@ COMMANDS = (
 # armazém, e o armazém abre na 1ª Entrada ou no Transferir (produto_novo.py). As duas rotas e o
 # comando só respondem isto.
 COPIAR_SAIU = "O Copiar produto saiu: use Incluir › Novo produto ou a Entrada no armazém."
+# Regra sem tag de armazém (10/12/2026): a Troca de tag em massa punha tag em código sem tag. As
+# duas rotas da tela (/trocar-tag, /trocar-tag/previa) respondem 410 com {"detail": a frase} e a
+# porta geral (/api/erp-local/commands) recusa o comando do mesmo jeito: nada é lido nem gravado.
+# O Copiar (product.tag_copy) e o Clonar (product_actions.clone, o mesmo motor, que pela API criava
+# qualquer código com tag: a001.cd → a001.us) também são recusados na porta geral, com a frase do
+# M-741. Os comandos continuam aqui dentro (erp.command), com os seus testes.
+OFF = {
+    "product.tag_copy": COPIAR_SAIU,
+    "product.retag": (
+        "Troca de tag em massa foi desligada pela regra sem tag de armazém (10/12/2026)."
+    ),
+}
+COMMANDS_OFF = {**OFF, "product.clone": COPIAR_SAIU}
 ENTRY, EXIT, TRANSFER = "entrada", "saida", "transferencia"
 MAX_UNITS = 100000
 MAX_NOTE = 500

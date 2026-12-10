@@ -160,7 +160,12 @@ def state(db):
         "message": message(),
         "read_posts": [*READ_POSTS, *READ_PREFIXES],
         "writes": [*CONSULTA_WRITES, *ORDER_WRITES, *(estoque_proprio.ROUTES if own else ())],
-        "commands": [*PRODUCT_COMMANDS, *(OWN_STOCK_COMMANDS if own else ())],
+        # Regra sem tag (10/12/2026): os comandos desligados não são anunciados.
+        "commands": [
+            k
+            for k in (*PRODUCT_COMMANDS, *(OWN_STOCK_COMMANDS if own else ()))
+            if k not in estoque_proprio.COMMANDS_OFF
+        ],
         # False: the Estoque screen launches and changes codes here, not in Bling.
         "stock_bridge": not own,
     }
