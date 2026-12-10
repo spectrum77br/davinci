@@ -538,3 +538,163 @@ def test_copiar_para_outra_tag_abre_o_produto_no_armazem(erp, nova, monkeypatch)
     with pytest.raises(ERPError) as recusa:
         erp.command("r1", "product.retag", {"skus": ["dg9.sp"], "tag": ".ci", "tags": list(TAGS)})
     assert recusa.value.message == ep.SEM_TROCA
+
+
+# ------------------------------------------------- os comandos de produto na base nova
+
+
+def manda(erp, kind, payload):
+    return erp.command(str(uuid4()), kind, payload)
+
+
+def lido(erp, sku):
+    return next(p for p in erp.snapshot(skus=[sku])["products"] if p["sku"] == sku)
+
+
+def test_a_ficha_e_do_produto_e_a_situacao_e_do_armazem(erp, nova):
+    """Salvar em dg9.sp grava o cadastro do produto dg9 (os dois armazéns leem igual); a Situação
+    muda só no armazém mandado."""
+    versao = lido(erp, "dg9.sp")["details"]["version"]
+    feito = manda(
+        erp,
+        "product.update",
+        {"sku": "dg9.sp", "version": versao, "data": {"name": "Celular novo", "cost_price": "9"}},
+    )
+    assert feito["sku"] == "dg9.sp"
+    assert lido(erp, "dg9.ra")["name"] == lido(erp, "dg9.sp")["name"] == "Celular novo"
+    assert lido(erp, "dg9.ra")["cost_price"] == lido(erp, "dg9.sp")["cost_price"]
+    assert uma(erp, "SELECT sku FROM products WHERE sku LIKE 'dg9%' ORDER BY sku") == [
+        ("dg9",),
+        ("dg9+a7",),
+    ]
+    versao = lido(erp, "dg9.ra")["details"]["version"]
+    manda(
+        erp, "product.update", {"sku": "dg9.ra", "version": versao, "data": {"status": "inactive"}}
+    )
+    assert lido(erp, "dg9.ra")["details"]["status"] == "inactive"
+    assert lido(erp, "dg9.sp")["details"]["status"] == "active"
+    with erp.connection() as db:
+        assert armazem.situacao_em(db, "dg9", ".ra") == "inactive"
+        # o pedido sem armazém já não sai do .ra
+        assert list(rp.armazens_do_item(db, "dg9")) == [".sp"]
+    with pytest.raises(ERPError) as recusa:  # o número sozinho não diz de que armazém
+        versao = lido(erp, "dg9.sp")["details"]["version"]
+        manda(
+            erp, "product.update", {"sku": "dg9", "version": versao, "data": {"status": "inactive"}}
+        )
+    assert recusa.value.code == "produto_armazem"
+
+
+def test_excluir_restaurar_e_lote_por_armazem(erp, nova):
+    v = lido(erp, "a7.sp")["details"]["version"]
+    with pytest.raises(ERPError) as recusa:  # a7.sp tem 1 no armazém
+        manda(erp, "product.delete", {"items": [{"sku": "a7.sp", "version": v}]})
+    assert recusa.value.code == "product_has_stock"
+    # dg9+a7 do .ra: excluir o kit daquele armazém não toca no do .sp
+    v = lido(erp, "dg9.ra+a7.ra")["details"]["version"]
+    manda(erp, "product.delete", {"items": [{"sku": "dg9.ra+a7.ra", "version": v}]})
+    assert lido(erp, "dg9.ra+a7.ra")["details"]["status"] == "deleted"
+    assert lido(erp, "dg9.sp+a7.sp")["details"]["status"] == "active"
+    v = lido(erp, "dg9.ra+a7.ra")["details"]["version"]
+    manda(erp, "product.restore", {"items": [{"sku": "dg9.ra+a7.ra", "version": v}]})
+    assert lido(erp, "dg9.ra+a7.ra")["details"]["status"] == "inactive"
+    # o lote com os dois armazéns do mesmo produto: uma gravação, os dois mudam
+    v = lido(erp, "dg9.sp")["details"]["version"]
+    feito = manda(
+        erp,
+        "product.batch",
+        {
+            "items": [{"sku": "dg9.ra", "version": v}, {"sku": "dg9.sp", "version": v}],
+            "status": "inactive",
+        },
+    )
+    assert feito["updated"] == 1
+    assert {lido(erp, s)["details"]["status"] for s in ("dg9.ra", "dg9.sp")} == {"inactive"}
+
+
+def test_criar_copiar_e_compor_na_base_nova(erp, nova):
+    # código novo com a tag: um produto (o número) aberto naquele armazém
+    assert manda(erp, "product.create", {"sku": "n5.sp", "name": "Novo"}) == {
+        "sku": "n5.sp",
+        "replayed": False,
+    }
+    assert uma(erp, "SELECT sku FROM products WHERE sku LIKE 'n5%'") == [("n5",)]
+    # o mesmo número em outra tag: só abre o armazém
+    manda(erp, "product.create", {"sku": "n5.ra", "name": "Outro nome"})
+    with erp.connection() as db:
+        assert set(armazem.do_produto(db, "n5")) == {".ra", ".sp"}
+    assert lido(erp, "n5.ra")["name"] == "Novo"
+    with pytest.raises(ERPError) as recusa:
+        manda(erp, "product.create", {"sku": "N5.sp", "name": "Repetido"})
+    assert recusa.value.status == 409
+    # o kit com a tag: as peças se gravam pelo número
+    manda(
+        erp,
+        "product.create",
+        {
+            "sku": "n5.sp+a7.sp",
+            "name": "Kit novo",
+            "kind": "kit",
+            "components": [{"sku": "n5.sp", "quantity": "1"}, {"sku": "a7.sp", "quantity": "2"}],
+        },
+    )
+    pecas = json.loads(uma(erp, "SELECT components FROM products WHERE sku='n5+a7'")[0][0])
+    assert sorted((p["sku"], int(Decimal(p["quantity"]))) for p in pecas) == [("a7", 2), ("n5", 1)]
+    assert not any("depot" in p for p in pecas)
+    assert sorted(p["sku"] for p in lido(erp, "n5.sp+a7.sp")["components"]) == ["a7.sp", "n5.sp"]
+    # trocar a composição pela tela: peça de OUTRO armazém fica presa a ele
+    estrutura = lido(erp, "n5.sp+a7.sp")["structure"]
+    manda(
+        erp,
+        "product.structure.save",
+        {
+            "sku": "n5.sp+a7.sp",
+            "version": estrutura["version"],
+            "components": [{"sku": "n5.sp", "quantity": "1"}, {"sku": "a7.ra", "quantity": "1"}],
+            "reason": "teste",
+        },
+    )
+    pecas = json.loads(uma(erp, "SELECT components FROM products WHERE sku='n5+a7'")[0][0])
+    assert {(p["sku"], p.get("depot")) for p in pecas} == {("n5", None), ("a7", ".ra")}
+    assert sorted(p["sku"] for p in lido(erp, "n5.sp+a7.sp")["components"]) == ["a7.ra", "n5.sp"]
+    # copiar para um número novo leva o cadastro; para outra tag do mesmo número, só abre
+    manda(erp, "product.clone", {"sku": "dg9.sp", "new_sku": "dg10.sp", "name": "Cópia"})
+    assert lido(erp, "dg10.sp")["name"] == "Cópia"
+    manda(erp, "product.clone", {"sku": "dg9.sp", "new_sku": "dg9.ci", "name": "Não vale"})
+    with erp.connection() as db:
+        assert set(armazem.do_produto(db, "dg9")) == {".ci", ".ra", ".sp"}
+        assert set(armazem.do_produto(db, "dg10")) == {".sp"}
+    # nenhum produto com tag no código nasceu
+    assert uma(erp, "SELECT sku FROM products WHERE sku LIKE '%.sp%' OR sku LIKE '%.ra%'") == []
+    with pytest.raises(ERPError) as recusa:
+        manda(erp, "product.rename", {"from": "dg9.sp", "to": "dg11.sp"})
+    assert recusa.value.message in (armazem.NAO_ADAPTADO, recusa.value.message)
+
+
+def test_fiscal_e_categoria_gravam_no_produto(erp, nova):
+    fiscal = lido(erp, "dg9.sp")["tax"]
+    manda(
+        erp,
+        "product.tax.save",
+        {
+            "sku": "dg9.sp",
+            "version": fiscal["version"],
+            "data": {**fiscal["data"], "ncm": "85171300"},
+            "reason": "teste",
+        },
+    )
+    assert lido(erp, "dg9.ra")["tax"]["data"]["ncm"] == "85171300"
+    assert uma(erp, "SELECT sku FROM product_tax WHERE sku LIKE 'dg9%'") == [("dg9",)]
+    with erp.connection() as db:
+        db.execute(
+            "INSERT INTO own_categories(id,parent_id,name,status,version,data,updated_at) "
+            "VALUES ('c9',NULL,'Cel','active',1,'{}','x')"
+        )
+    categoria = lido(erp, "dg9.sp")["category"]
+    manda(
+        erp,
+        "category.assign",
+        {"items": [{"sku": "dg9.sp", "version": categoria["version"], "category_id": "c9"}]},
+    )
+    assert lido(erp, "dg9.ra")["category"]["id"] == "c9"
+    assert uma(erp, "SELECT sku FROM own_product_categories WHERE category_id='c9'") == [("dg9",)]

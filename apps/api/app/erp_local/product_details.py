@@ -112,15 +112,20 @@ def gtin(raw):
 
 
 def details(db, sku):
+    from app.erp_local import armazem
+
     row = db.execute("SELECT version,data FROM product_details WHERE sku=?", (sku,)).fetchone()
     if row:
         stored = json.loads(row["data"])
         data = {**empty(), **{k: v for k, v in stored.items() if k not in REMOVED_FIELDS}}
+        # Produto com armazéns (base sem o armazém no código): a Situação mora em cada armazém;
+        # a da ficha não vale (armazem.situacao).
+        situacao = armazem.situacao(db, sku)
+        if situacao:
+            data["status"] = situacao
         return {"version": row["version"], **data}
     # O código com a tag que veio de fora (base sem o armazém no código): a ficha é a do número e
     # a Situação, a daquele armazém.
-    from app.erp_local import armazem
-
     numero, depot = armazem.numero(db, sku)
     if depot:
         return {**details(db, numero), "status": armazem.do_produto(db, numero)[depot]["status"]}
@@ -344,6 +349,9 @@ def store(erp, db, key, sku, current, data, *, keep_removed=True):
         "INSERT INTO product_details_history VALUES (?,?,?,?,?)",
         (sku, current["version"] + 1, dumps(data), key, erp.now()),
     )
+    from app.erp_local import armazem
+
+    armazem.gravar_situacao(db, sku, data.get("status"))
 
 
 def _todas_as_tags(erp, db, key, sku, raw, fields):
@@ -357,6 +365,24 @@ def _todas_as_tags(erp, db, key, sku, raw, fields):
     ):
         raise ERPError("product_fields", "Campos do produto não reconhecidos.")
     data, codes = {f: raw[f] for f in fields if f in raw}, [sku]
+    from app.erp_local import armazem
+
+    do = armazem.do_produto(db, sku)
+    if do:
+        # Base sem o armazém no código: o cadastro já é um só; só a Situação é de cada armazém, e
+        # vai para os outros que não estão excluídos (como outros_codigos).
+        if "status" in data:
+            gravada = armazem.situacao(db, sku)
+            db.execute(
+                f"UPDATE {armazem.TABELA} SET status=? WHERE sku=? AND status<>'deleted'",  # noqa: S608
+                (gravada, sku),
+            )
+        em_foco = armazem.foco(sku)
+        return sorted(
+            armazem.codigo_de(sku, d)
+            for d, v in do.items()
+            if v["status"] != "deleted" or d in em_foco
+        )
     for code in tags_envio.outros_codigos(db, sku):
         version = details(db, code)["version"]
         try:
@@ -400,6 +426,10 @@ def apply(erp, db, key, p, *, _other_tag=False):
     raw = p["data"]
     if not isinstance(raw, dict):
         raise ERPError("product_fields", "Dados do produto não reconhecidos.")
+    from app.erp_local import armazem
+
+    if raw.get("status", current["status"]) != current["status"]:
+        armazem.exigir_foco(db, product["sku"])
     merged = {**{field: current[field] for field in DETAIL_FIELDS}, **raw}
     kit = product["kind"] == "kit"
     if kit:

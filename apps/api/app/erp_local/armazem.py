@@ -21,6 +21,8 @@ O caminho de volta, para falar com o Bling e com a cópia de produtos do DaVinci
 
 import json
 import sqlite3
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from app.erp_local import tags_envio
 
@@ -178,7 +180,7 @@ def _pecas_sql(depot):
     """As peças (JSON) com a tag: a do armazém da peça ("depot") ou a de quem a usa."""
     tag = f"coalesce(json_extract(e.value,'$.depot'),{depot})"
     return (
-        "(SELECT json_group_array(json(json_set(json_remove(e.value,'$.depot'),'$.sku',"
+        "(SELECT json_group_array(json(json_set(json_remove(e.value,'$.depot'),'$.sku',"  # noqa: S608
         f"replace(json_extract(e.value,'$.sku'),'+',{tag}||'+')||{tag})) ORDER BY e.key) "
         "FROM json_each(coalesce(p.components,'[]')) e)"
     )
@@ -187,7 +189,7 @@ def _pecas_sql(depot):
 VISTAS = {
     "r_products": (
         "products",
-        f"SELECT {_CODIGO} AS sku, p.name AS name, p.kind AS kind, "
+        f"SELECT {_CODIGO} AS sku, p.name AS name, p.kind AS kind, "  # noqa: S608
         f"{_pecas_sql('a.depot')} AS components "
         "FROM produto_armazens a JOIN products p ON p.sku=a.sku "
         "UNION ALL SELECT p.sku, p.name, p.kind, "
@@ -197,7 +199,7 @@ VISTAS = {
     ),
     "r_product_details": (
         "product_details",
-        f"SELECT {_CODIGO} AS sku, coalesce(d.version,0) AS version, "
+        f"SELECT {_CODIGO} AS sku, coalesce(d.version,0) AS version, "  # noqa: S608
         "json_set(coalesce(d.data,'{}'),'$.status',a.status) AS data, d.updated_at AS updated_at "
         "FROM produto_armazens a LEFT JOIN product_details d ON d.sku=a.sku "
         "UNION ALL SELECT d.sku, d.version, d.data, d.updated_at "
@@ -205,7 +207,7 @@ VISTAS = {
     ),
     "r_own_product_categories": (
         "own_product_categories",
-        f"SELECT {_CODIGO} AS sku, c.category_id AS category_id, c.version AS version, "
+        f"SELECT {_CODIGO} AS sku, c.category_id AS category_id, c.version AS version, "  # noqa: S608
         "c.updated_at AS updated_at "
         "FROM produto_armazens a JOIN own_product_categories c ON c.sku=a.sku "
         "UNION ALL SELECT c.sku, c.category_id, c.version, c.updated_at "
@@ -213,13 +215,13 @@ VISTAS = {
     ),
     "r_catalog_origin": (
         "catalog_origin",
-        f"SELECT {_CODIGO} AS sku, a.origem AS data FROM produto_armazens a "
+        f"SELECT {_CODIGO} AS sku, a.origem AS data FROM produto_armazens a "  # noqa: S608
         "WHERE a.origem IS NOT NULL "
         f"UNION ALL SELECT o.sku, o.data FROM catalog_origin o WHERE {_SEM.format(t='o')}",
     ),
     "r_balances": (
         "balances",
-        f"SELECT {_CODIGO} AS sku, 'geral' AS depot, b.physical AS physical, "
+        f"SELECT {_CODIGO} AS sku, 'geral' AS depot, b.physical AS physical, "  # noqa: S608
         "b.reserved AS reserved "
         "FROM produto_armazens a JOIN balances b ON b.sku=a.sku AND b.depot=a.depot "
         "UNION ALL SELECT b.sku, b.depot, b.physical, b.reserved FROM balances b "
@@ -246,10 +248,77 @@ def preparar(db) -> None:
     for vista, (tabela, sql) in VISTAS.items():
         if tabela not in tem:
             continue
-        quero = f"CREATE VIEW {vista} AS " + (sql if registros else f"SELECT * FROM {tabela}")
+        quero = f"CREATE VIEW {vista} AS " + (sql if registros else f"SELECT * FROM {tabela}")  # noqa: S608
         if tem.get(vista) != quero:
             db.execute(f"DROP VIEW IF EXISTS {vista}")
             db.execute(quero)
+
+
+# ---- O armazém em foco num comando de produto. A tela manda dg019.sp; o cadastro é do produto
+# dg019 (um só), mas a Situação, o saldo e a origem que o comando olha são os daquele armazém.
+# LocalERP.product() marca o foco ao resolver o código; vale até o fim do comando.
+FOCO: ContextVar[dict | None] = ContextVar("armazem_em_foco", default=None)
+SITUACOES = ("active", "inactive", "deleted")
+
+
+@contextmanager
+def comando():
+    token = FOCO.set({})
+    try:
+        yield
+    finally:
+        FOCO.reset(token)
+
+
+def focar(sku, depot) -> None:
+    em_foco = FOCO.get()
+    if em_foco is not None:
+        em_foco.setdefault(sku, set()).add(depot)
+
+
+def foco(sku) -> tuple[str, ...]:
+    """Os armazéns do produto que o comando em curso endereçou (A–Z); () fora de comando."""
+    em_foco = FOCO.get()
+    return tuple(sorted(em_foco.get(sku, ()))) if em_foco else ()
+
+
+def codigos_em_foco(sku) -> list[str]:
+    return [codigo_de(sku, depot) for depot in foco(sku)] or [sku]
+
+
+def situacao(db, sku) -> str | None:
+    """A Situação do produto que tem armazéns: a dos armazéns em foco ou, sem foco, a de todos —
+    ativo se algum está ativo, senão inativo, senão excluído. None = o produto não tem armazém
+    (vale a da ficha)."""
+    do = do_produto(db, sku)
+    if not do:
+        return None
+    vistas = [do[d]["status"] for d in foco(sku) if d in do] or [v["status"] for v in do.values()]
+    return next((s for s in SITUACOES if s in vistas), vistas[0])
+
+
+def exigir_foco(db, sku) -> None:
+    """A Situação de um produto com armazéns só muda dizendo de qual armazém (dg019.sp)."""
+    from app.erp_local.core import ERPError
+
+    if not foco(sku) and do_produto(db, sku):
+        raise ERPError(
+            "produto_armazem", f"Diga de qual armazém: {sku} tem a Situação por armazém.", 409
+        )
+
+
+def situacao_em(db, sku, depot) -> str | None:
+    info = do_produto(db, sku).get(depot)
+    return info["status"] if info else None
+
+
+def gravar_situacao(db, sku, status) -> None:
+    """A Situação que o comando gravou vale para os armazéns em foco."""
+    for depot in foco(sku):
+        db.execute(
+            f"UPDATE {TABELA} SET status=? WHERE sku=? AND depot=?",  # noqa: S608
+            (status, sku, depot),
+        )
 
 
 # O que ainda não foi refeito para a base sem o armazém no código recusa com esta frase.
@@ -262,6 +331,27 @@ def abrir(db, sku, depot) -> None:
     if not db.execute("SELECT 1 FROM deposits WHERE id=?", (depot,)).fetchone():
         db.execute("INSERT INTO deposits VALUES (?,?)", (depot, "Armazém " + depot))
     db.execute(f"INSERT INTO {TABELA} VALUES (?,?,?,NULL)", (sku, depot, ATIVO))  # noqa: S608
+
+
+def abrir_em(db, sku, depot, pedido) -> dict:
+    """product.create de um código com a tag de um produto que já existe (dg019.dv, e dg019 já
+    está em .sp): o produto é o mesmo, só passa a existir naquele armazém. O cadastro mandado não
+    é gravado (é o do produto). O kit só entra onde as peças dele já estão."""
+    from app.erp_local.core import ERPError, duplicate_sku
+
+    if depot in do_produto(db, sku):
+        raise duplicate_sku(pedido.get("sku"), codigo_de(sku, depot))
+    kind, components = db.execute(
+        "SELECT kind,components FROM products WHERE sku=?", (sku,)
+    ).fetchone()
+    if pedido.get("kind", "simple") != kind:
+        raise ERPError("invalid_kind", f"{sku} já existe com outro formato.", 409)
+    for peca in json.loads(components or "[]") if kind == "kit" else []:
+        if not peca.get("depot") and depot not in do_produto(db, peca["sku"]):
+            falta = codigo_de(peca["sku"], depot)
+            raise ERPError("product_part", f"A peça {falta} não existe: crie a peça primeiro.", 409)
+    abrir(db, sku, depot)
+    return {"sku": str(pedido.get("sku") or "").strip()}
 
 
 def para_fora(sku, depot) -> tuple[str, str]:

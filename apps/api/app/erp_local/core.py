@@ -315,7 +315,18 @@ class LocalERP:
             "VALUES (?,?,?,?,?,?)",
             (operation_key, fingerprint, kind, actor, dumps(payload), self.now()),
         )
-        result = self.apply(db, operation_key, kind, payload)
+        if kind.startswith(("product.", "category.")):
+            from app.erp_local import armazem
+
+            with armazem.comando():
+                result = self.apply(db, operation_key, kind, payload)
+            # A tela mandou o código com a tag e o recebe de volta assim.
+            mandado = payload.get("sku") if isinstance(payload, dict) else None
+            if isinstance(mandado, str) and isinstance(result, dict) and "sku" in result:
+                if result["sku"] != mandado and armazem.numero(db, mandado)[0] == result["sku"]:
+                    result = {**result, "sku": mandado}
+        else:
+            result = self.apply(db, operation_key, kind, payload)
         from app.erp_local.finance import ensure_schedules
         from app.erp_local.sellers import ensure_accounts
 
@@ -348,16 +359,28 @@ class LocalERP:
         sku = text(sku, "SKU")
         row = db.execute("SELECT * FROM products WHERE sku=?", (sku,)).fetchone()
         if not row:
+            # Base sem o armazém no código: dg019.sp é o produto dg019, e o comando em curso
+            # passa a olhar a Situação, o saldo e a origem do armazém .sp (armazem.FOCO).
+            from app.erp_local import armazem
+
+            numero, depot = armazem.numero(db, sku)
+            if depot:
+                armazem.focar(numero, depot)
+                row = db.execute("SELECT * FROM products WHERE sku=?", (numero,)).fetchone()
+        if not row:
             raise ERPError("product_not_found", "Produto não encontrado.", 404)
         return dict(row)
 
     @staticmethod
     def origin(db, sku):
+        from app.erp_local import armazem
+
+        em_foco = armazem.foco(sku)
+        if em_foco:
+            return armazem.origem(db, sku, em_foco[0])
         row = db.execute("SELECT data FROM catalog_origin WHERE sku=?", (sku,)).fetchone()
         if not row:
             # O código com a tag que veio de fora (base sem o armazém no código): a do armazém.
-            from app.erp_local import armazem
-
             numero, depot = armazem.numero(db, sku)
             return armazem.origem(db, numero, depot) if depot else None
         return json.loads(row[0])
@@ -378,6 +401,10 @@ class LocalERP:
             # O código com a tag que veio de fora (base sem o armazém no código): o do armazém.
             from app.erp_local import armazem
 
+            em_foco = armazem.foco(sku)
+            if em_foco:  # o produto do comando em curso: o saldo dos armazéns que ele endereçou
+                saldos = [LocalERP.balance(db, sku, d) for d in em_foco]
+                return sum(s[0] for s in saldos), sum(s[1] for s in saldos)
             numero, tag = armazem.numero(db, sku)
             if tag:
                 return LocalERP.balance(db, numero, tag)
@@ -888,6 +915,21 @@ class LocalERP:
             sku, name = text(p.get("sku"), "SKU"), text(p.get("name"), "nome")
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,99}", sku):
                 raise ERPError("invalid_sku", "SKU contém caracteres não permitidos.")
+            # Base sem o armazém no código (armazem.py): dg020.sp cria o produto dg020 e o abre
+            # no armazém .sp; se dg020 já existe, só o abre no armazém.
+            from app.erp_local import armazem
+
+            novo_armazem = None
+            if armazem.nova(db):
+                tags = armazem.armazens(db)
+                numero, tag = armazem.ler(sku, tags)
+                if not tag and any(armazem.ler(parte, tags)[1] for parte in sku.split("+")):
+                    raise ERPError("invalid_sku", "As peças do código são de armazéns diferentes.")
+                if tag:
+                    existente = sku_taken(db, numero)
+                    if existente is not None:
+                        return armazem.abrir_em(db, existente, tag, p)
+                    sku, novo_armazem = numero, tag
             # M-130: repetido também sem olhar maiúsculas nem espaços nas pontas (o clonar passa
             # por aqui). Grava como sempre: o código digitado, sem os espaços das pontas.
             taken = sku_taken(db, sku)
@@ -920,6 +962,9 @@ class LocalERP:
                 "INSERT INTO products VALUES (?,?,?,?)",
                 (sku, name, product_kind, dumps(components)),
             )
+            if novo_armazem:
+                armazem.abrir(db, sku, novo_armazem)
+                armazem.focar(sku, novo_armazem)
             # M-660: com ficha (os campos dela, ou o Copiar produto), o kit novo sai calculado nessa
             # gravação (uma versão só, sem "O produto mudou"); sem ficha, pela própria estrutura.
             with_details = any(field in p for field in product_details.DETAIL_FIELDS)
@@ -932,7 +977,11 @@ class LocalERP:
                         "sku": sku,
                         "version": 0,
                         "components": [
-                            {"sku": i["sku"], "quantity": i["quantity"]} for i in p["components"]
+                            {
+                                "sku": armazem.codigo_de(i["sku"], i.get("depot")),
+                                "quantity": i["quantity"],
+                            }
+                            for i in p["components"]
                         ],
                         "reason": "Composição inicial do cadastro próprio",
                     },

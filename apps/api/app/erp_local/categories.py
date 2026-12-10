@@ -211,7 +211,15 @@ def bulk_assign(erp, body, actor=None):
         try:
             category = by_name(db, body["category"])
             items, skipped, found, others = [], [], [], []
-            for sku in skus:
+            from app.erp_local import armazem
+
+            vistos = set()
+            for dado in skus:
+                # Base sem o armazém no código: a categoria é do produto (dg019), não do armazém.
+                sku = armazem.numero(db, dado)[0]
+                if sku in vistos:
+                    continue
+                vistos.add(sku)
                 if not db.execute("SELECT 1 FROM products WHERE sku=?", (sku,)).fetchone():
                     skipped.append({"sku": sku, "reason": "Produto não encontrado no ERP."})
                     continue

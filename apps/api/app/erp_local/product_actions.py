@@ -8,7 +8,7 @@ import contextlib
 import contextvars
 from decimal import Decimal
 
-from app.erp_local import product_details, product_structures
+from app.erp_local import armazem, product_details, product_structures
 from app.erp_local.core import ERPError, duplicate_sku, sku_taken, text
 
 SCHEMA = """
@@ -61,14 +61,20 @@ def require_not_plus_simple(sku, kind):
 def _selected(erp, db, raw, limit=BATCH_LIMIT):
     if not isinstance(raw, list) or not 1 <= len(raw) <= limit:
         raise ERPError("product_batch", f"Selecione de 1 a {limit} produtos.")
-    rows, seen = [], set()
+    rows, seen, codes = [], set(), set()
     for item in raw:
         if not isinstance(item, dict) or set(item) != {"sku", "version"}:
             raise ERPError("product_batch", "Informe produto e versão de cada item.")
         sku = erp.product(db, item["sku"])["sku"]
         if sku in seen:
+            if len(armazem.foco(sku)) > 1 and item["sku"] not in codes:
+                # Outro armazém do mesmo produto (dg019.sp e dg019.ci): o produto é um só, e a
+                # alteração vale para os armazéns marcados.
+                codes.add(item["sku"])
+                continue
             raise ERPError("product_batch", "Há produtos repetidos na seleção.")
         seen.add(sku)
+        codes.add(item["sku"])
         rows.append((sku, item["version"]))
     return rows
 
@@ -78,8 +84,12 @@ def _check_version(current, version):
         raise ERPError("product_conflict", "O produto mudou. Atualize antes de salvar.", 409)
 
 
-def _require_no_stock(db, sku, message):
-    for row in db.execute("SELECT physical,reserved FROM balances WHERE sku=?", (sku,)):
+def _require_no_stock(db, sku, message, *, todos=False):
+    """`todos`: em qualquer depósito; senão, com armazém em foco, só nos armazéns endereçados."""
+    em_foco = () if todos else armazem.foco(sku)
+    for row in db.execute("SELECT depot,physical,reserved FROM balances WHERE sku=?", (sku,)):
+        if em_foco and row["depot"] not in em_foco:
+            continue
         if Decimal(row["physical"]) or Decimal(row["reserved"]):
             raise ERPError("product_has_stock", f"{message} {sku} ainda tem estoque.", 409)
 
@@ -91,15 +101,39 @@ def _deleted(db, sku):
 def _require_unused(db, sku, message, *, skip_deleted=False):
     _, recipes = product_structures.graph(db)
     parents = [parent for parent, parts in recipes.items() if any(p["sku"] == sku for p in parts)]
-    if skip_deleted:
+    em_foco = armazem.foco(sku)
+    if em_foco:
+        # Só conta o kit que tira a peça de um dos armazéns endereçados (e, na exclusão, que não
+        # está excluído lá).
+        parents = [p for p in parents if _usa_de(db, p, recipes[p], sku, em_foco, skip_deleted)]
+    elif skip_deleted:
         parents = [parent for parent in parents if not _deleted(db, parent)]
     if parents:
         raise ERPError("product_in_structure", f"{message} {sku} compõe {sorted(parents)[0]}.", 409)
 
 
+def _usa_de(db, kit, parts, peca, armazens, vivos):
+    presas = {p.get("depot") for p in parts if p["sku"] == peca}
+    do = armazem.do_produto(db, kit)
+    for depot in armazens:
+        if depot in presas and not (vivos and _deleted(db, kit)):
+            return True
+        if None in presas and depot in do and not (vivos and do[depot]["status"] == "deleted"):
+            return True
+    return False
+
+
+def _peca_excluida(db, kit, part):
+    """A peça está excluída no armazém de onde o kit a tira (base sem o armazém no código)."""
+    armazens = [part["depot"]] if part.get("depot") else list(armazem.foco(kit))
+    if not armazens or not armazem.do_produto(db, part["sku"]):
+        return _deleted(db, part["sku"])
+    return any(armazem.situacao_em(db, part["sku"], d) in (None, "deleted") for d in armazens)
+
+
 def _require_parts(erp, db, sku):
     parts = product_structures.details(db, erp.product(db, sku))["components"]
-    missing = sorted(part["sku"] for part in parts if _deleted(db, part["sku"]))
+    missing = sorted(part["sku"] for part in parts if _peca_excluida(db, sku, part))
     if missing:
         raise ERPError(
             "product_part_deleted",
@@ -119,7 +153,7 @@ def set_type(erp, db, product, raw):
     if product["kind"] == "kit" or recipes.get(sku):
         raise ERPError("product_type", "Produto com composição não pode virar serviço.", 409)
     if target == "service":
-        _require_no_stock(db, sku, "Para virar serviço,")
+        _require_no_stock(db, sku, "Para virar serviço,", todos=True)
         _require_unused(db, sku, "Para virar serviço,")
     db.execute("UPDATE products SET kind=? WHERE sku=?", (target, sku))
 
@@ -130,6 +164,8 @@ def _structure_replace(erp, db, key, p):
         raise ERPError("structure_fields", "Informe produto, versão, componentes e motivo.")
     product = erp.product(db, p["sku"])
     sku = product["sku"]
+    if p["virtual"] and product["kind"] == "simple" and armazem.do_produto(db, sku):
+        raise ERPError("structure_kind", armazem.NAO_ADAPTADO, 409)
     if p["virtual"] and product["kind"] == "simple":
         _require_no_stock(db, sku, "Para virar kit,")
         _require_unused(db, sku, "Para virar kit,")
@@ -316,6 +352,8 @@ def _to_kit(erp, db, key, p):
         raise ERPError("structure_fields", "Informe produto, versão e peças.")
     product = erp.product(db, p["sku"])
     sku = product["sku"]
+    if armazem.do_produto(db, sku):
+        raise ERPError("product_to_kit", armazem.NAO_ADAPTADO, 409)
     from_code = _to_kit_check(erp, db, product)
     components = p["components"]
     if not isinstance(components, list) or not components:
@@ -399,10 +437,13 @@ def _remove(erp, db, key, p, *, restore):
         # Antes de gravar qualquer coisa: tudo ou nada.
         from app.erp_local import lotes_abertos
 
-        lotes_abertos.recusar_exclusao(db, [sku for sku, _ in selected])
+        lotes_abertos.recusar_exclusao(
+            db, [code for sku, _ in selected for code in armazem.codigos_em_foco(sku)]
+        )
     for sku, version in selected:
         current = product_details.details(db, sku)
         _check_version(current, version)
+        armazem.exigir_foco(db, sku)
         if restore:
             if current["status"] != "deleted":
                 raise ERPError("product_not_deleted", "O produto não está excluído: " + sku, 409)
@@ -458,7 +499,15 @@ def _clone(erp, db, key, p, components=None):
         # estrutura sem recalcular o kit e o calcula nessa gravação da ficha (uma versão só, sem
         # "O produto mudou"). As 4 medidas copiadas são ignoradas: o kit novo nasce calculado.
         created.update(data, status="active")
+    # Base sem o armazém no código: copiar para um código cujo número já existe (dg019.dv, de
+    # dg019.sp) só abre o produto no outro armazém; o cadastro é o mesmo.
+    mesmo = armazem.nova(db) and (
+        (lido := armazem.ler(new_sku, armazem.armazens(db)))[1]
+        and sku_taken(db, lido[0]) is not None
+    )
     erp.apply(db, key, "product.create", created)
+    if mesmo:
+        return {"sku": new_sku, "source": sku, "external_writes": False}
     if source["kind"] != "kit" and structure["components"]:
         product_structures.apply(
             erp,
@@ -541,6 +590,8 @@ def _rename(erp, db, p):
         )
     current = erp.product(db, text(p["from"], "código atual"))
     old = current["sku"]
+    if armazem.do_produto(db, old):
+        raise ERPError("product_rename", armazem.NAO_ADAPTADO, 409)
     new = text(p["to"], "código novo")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,99}", new):
         raise ERPError("invalid_sku", "SKU contém caracteres não permitidos.")

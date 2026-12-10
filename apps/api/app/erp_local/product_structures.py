@@ -92,8 +92,13 @@ def apply(erp, db, key, payload, *, recalcular_proprio=True):
 
     if not isinstance(payload, dict) or set(payload) != {"sku", "version", "components", "reason"}:
         raise ERPError("structure_fields", "Informe produto, versão, componentes e motivo.")
-    sku = text(payload["sku"], "SKU")
-    product = erp.product(db, sku)
+    from app.erp_local import armazem
+
+    product = erp.product(db, text(payload["sku"], "SKU"))
+    # Base sem o armazém no código: dg019.sp+a001.sp é o produto dg019+a001, e as peças se gravam
+    # pelo número; a peça de OUTRO armazém fica presa a ele ("depot").
+    sku = product["sku"]
+    do_kit = armazem.foco(sku)
     current = details(db, product)
     if type(payload["version"]) is not int or payload["version"] != current["version"]:
         raise ERPError("structure_version", "A estrutura mudou. Atualize antes de salvar.", 409)
@@ -111,12 +116,15 @@ def apply(erp, db, key, payload, *, recalcular_proprio=True):
         if not isinstance(item, dict) or set(item) != {"sku", "quantity"}:
             raise ERPError("structure_fields", "Informe somente SKU e quantidade do componente.")
         part = text(item["sku"], "SKU do componente")
-        if part == sku or part in seen:
+        numero, preso = armazem.numero(db, part)
+        if preso in do_kit:
+            preso = None  # o armazém do próprio kit: a peça sai de onde o kit estiver
+        if numero == sku or (numero, preso) in seen:
             raise ERPError(
                 "structure_cycle", "A estrutura repete uma peça ou contém o próprio produto."
             )
-        seen.add(part)
-        if erp.product(db, part)["kind"] == "service":
+        seen.add((numero, preso))
+        if erp.product(db, numero)["kind"] == "service":
             raise ERPError("structure_service", "Serviço não compõe estoque físico: " + part)
         own = erp.origin(db, part)
         settings = metadata(db, part)
@@ -127,7 +135,13 @@ def apply(erp, db, key, payload, *, recalcular_proprio=True):
             and own["catalog_state"] != "ready"
         ):
             raise ERPError("structure_review", "Componente inativo ou pendente: " + part, 409)
-        parts.append({"sku": part, "quantity": str(number(item["quantity"]))})
+        parts.append(
+            {
+                "sku": numero,
+                "quantity": str(number(item["quantity"])),
+                **({"depot": preso} if preso else {}),
+            }
+        )
     products, recipes = graph(db)
     recipes[sku] = parts
     affected = {sku}
