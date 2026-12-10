@@ -5,7 +5,7 @@ A peça volta do técnico pela janela da subaba Manutenção do Pedidos, como No
 do mesmo número) ou Salvado (num código z), e resolve o MESMO lançamento da Devolução
 (`devolutions`): sem tabela nova e sem entrada nova. A condição fica na `manutencao_destino` que já
 existe ("Novo"/"Usado"; a tela chama o Usado de "Salvado"); quando e quem, nas colunas
-`manutencao_finalizada_em`/`_por` (migration 0602).
+`manutencao_finalizada_em`/`_por` (migration 0603).
 
 NOVO (`plano_novo`, PURA), na ideia nova de 10/12/2026 (o produto não tem armazém no código; o
 armazém só importa na entrada e na baixa): o número é o código sem a tag de envio de cada peça
