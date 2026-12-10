@@ -2,12 +2,14 @@
 // M-726 (Prévia 137, 10/12/2026): Cadastros › Financeiro › Fornecedor e Cliente. A página de verdade
 // (script e template) com a API de mentira, o topo de Cadastros de verdade, a peça da M-550 e o
 // Layout comum (LayoutColunasMenu) de verdade. Trava:
-//  - a aba: grupo Financeiro (A–Z, depois de Estoque) com Cliente e Fornecedor, permissão
-//    `cadastro_produtos` (a dos outros Cadastros); uma página para as duas, pelo :aba;
+//  - a aba: grupo Financeiro (A–Z, depois de Estoque) com Cliente e Fornecedor, só administrador
+//    (decisão do Eduardo, 10/12/2026: aba `adminOnly` e página com o middleware `admin`; antes era
+//    a permissão `cadastro_produtos`); uma página para as duas, pelo :aba;
 //  - a tela: três fileiras (Financeiro e Fornecedor marcados); barra Layout | Atualizar | + Incluir e,
 //    à direita, "2 fornecedores · 0 selecionados"; colunas caixinha, Nome, Tipo, CPF / CNPJ,
 //    Inscrição estadual, Endereço, E-mail, Telefone, Contato; vazio = "—"; CPF/CNPJ com máscara;
-//  - quem não é administrador: + Incluir desligado ("Só administrador") e a linha não abre;
+//  - quem deixa de ser administrador com a tela aberta: + Incluir desligado ("Só administrador") e a
+//    linha não abre;
 //  - Incluir: o POST leva os campos limpos (PF sem Inscrição estadual); editar: o PATCH só o que mudou;
 //  - Cliente: a mesma tela, com a rota e as palavras dele ("0 clientes · 0 selecionados").
 // Só dados FALSOS; nenhuma rede.
@@ -46,17 +48,25 @@ const ARQUIVO = 'pages/cadastro-financeiro.vue'
 const fonte = ler(ARQUIVO)
 {
   const g = nav.TABS_CADASTROS_GRUPO.find((t) => t.label === 'Financeiro')
-  assert.deepEqual(g.abas.map((t) => [t.label, t.to, t.resource]), [
-    ['Cliente', '/cadastros/financeiro-cliente', 'cadastro_produtos'],
-    ['Fornecedor', '/cadastros/financeiro-fornecedor', 'cadastro_produtos'],
+  assert.deepEqual(g.abas.map((t) => [t.label, t.to, t.adminOnly, t.resource]), [
+    ['Cliente', '/cadastros/financeiro-cliente', true, undefined],
+    ['Fornecedor', '/cadastros/financeiro-fornecedor', true, undefined],
   ])
   const labels = nav.TABS_CADASTROS_GRUPO.map((t) => t.label)
   assert.equal(labels.indexOf('Financeiro'), labels.indexOf('Estoque') + 1, 'depois de Estoque (A–Z)')
-  const ver = { role: 'user', permissions: { cadastro_produtos: { view: true } } }
-  assert.ok(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ver).some((t) => t.label === 'Financeiro'))
-  assert.ok(!nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, { role: 'user', permissions: { cadastro: { view: true } } }).some((t) => t.label === 'Financeiro'))
+  // Só administrador: quem não é não vê o grupo, nem com todas as permissões dos Cadastros.
+  const tudo = { view: true, edit: true, delete: true }
+  const veFinanceiro = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).some((t) => t.label === 'Financeiro')
+  assert.ok(veFinanceiro({ role: 'admin' }))
+  assert.equal(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, { role: 'admin' }).find((t) => t.label === 'Financeiro').to, '/cadastros/financeiro-cliente')
+  for (const permissions of [{ cadastro_produtos: { view: true } }, { cadastro: { view: true } }, { cadastro_produtos: tudo, cadastro: tudo, valuation: tudo }]) {
+    assert.ok(!veFinanceiro({ role: 'user', permissions }), JSON.stringify(permissions))
+  }
   assert.match(fonte, /path: '\/cadastros\/:aba\(financeiro-fornecedor\|financeiro-cliente\)'/)
-  assert.match(fonte, /middleware: \['permission'\],\s*permission: \{ resource: 'cadastro_produtos', action: 'view' \}/)
+  assert.match(fonte, /middleware: \['admin'\],\n\}\)/, 'a página: só administrador (vai para o 403)')
+  assert.doesNotMatch(fonte, /middleware: \['permission'\]|resource: 'cadastro_produtos'/)
+  const agentes = ler('../api/app/routers/financeiro_agentes.py')
+  assert.doesNotMatch(agentes, /require_permission|cadastro_produtos"/, 'o servidor: só administrador, inclusive para ver')
   assert.match(fonte, /key: \(r\) => r\.path/, 'trocar de sub-aba monta a tela de novo')
   const nomes = ler('../api/app/historico/nomes.py')
   assert.ok(nomes.includes('"/cadastros/financeiro-fornecedor": "Cadastros › Financeiro › Fornecedor"'))
@@ -177,7 +187,8 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     assert.equal(p.erroJanela, 'Digite o nome.')
   }
   {
-    // Quem não é administrador: vê a lista, + Incluir desligado e a linha não abre.
+    // Quem deixa de ser administrador com a tela aberta (a página já barra quem não é): + Incluir
+    // desligado e a linha não abre.
     const { html, p } = await pagina({ admin: false })
     const h = await html()
     assert.match(h, /<button[^>]*disabled[^>]*title="Só administrador"[^>]*data-acao="incluir"/)

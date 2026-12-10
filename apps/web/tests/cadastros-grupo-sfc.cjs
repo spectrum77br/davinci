@@ -98,10 +98,11 @@ const GRUPOS = [
     ['Origem fiscal', '/cadastros/origem-fiscal', undefined, 'Cadastros › Origem fiscal'],
     ['Tag de envio', '/cadastros/tag-envio', 'cadastro_produtos', 'Cadastros › Tag de envio'],
   ]],
-  // M-726 (10/12/2026): o grupo Financeiro, com Fornecedor e Cliente (a permissão dos outros Cadastros).
+  // M-726 (10/12/2026): o grupo Financeiro, com Fornecedor e Cliente — só de administrador
+  // (adminOnly, sem resource; decisão do Eduardo, 10/12/2026).
   ['Financeiro', [
-    ['Cliente', '/cadastros/financeiro-cliente', 'cadastro_produtos', 'Cadastros › Financeiro › Cliente'],
-    ['Fornecedor', '/cadastros/financeiro-fornecedor', 'cadastro_produtos', 'Cadastros › Financeiro › Fornecedor'],
+    ['Cliente', '/cadastros/financeiro-cliente', undefined, 'Cadastros › Financeiro › Cliente'],
+    ['Fornecedor', '/cadastros/financeiro-fornecedor', undefined, 'Cadastros › Financeiro › Fornecedor'],
   ]],
   ['Marketing', [
     ['Marcas', '/cadastros/marcas', 'marcas', 'Cadastros › Marcas'],
@@ -137,8 +138,8 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
     assert.ok(g.abas?.length && !g.resource && !g.adminOnly, `${g.label}: grupo sem permissão própria (vale a de cada aba)`)
     assert.ok(g.abas.every((t) => !t.abas && t.to.startsWith('/cadastros/') && t.to !== '/cadastros'), `${g.label}: abas com caminho próprio`)
   }
-  // M-533: só de administrador, Origem fiscal; M-731: e o Zap.
-  assert.deepEqual(nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas).filter((t) => t.adminOnly).map((t) => t.label), ['Origem fiscal', 'Zap'])
+  // Só de administrador: Origem fiscal (M-533), Cliente e Fornecedor (M-726, 10/12/2026) e o Zap (M-731).
+  assert.deepEqual(nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas).filter((t) => t.adminOnly).map((t) => t.label), ['Origem fiscal', 'Cliente', 'Fornecedor', 'Zap'])
   // M-731: as duas do Atendimento só com a chave `atendimento` do /me (vale até para administrador).
   assert.deepEqual(nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas).filter((t) => t.soComChave).map((t) => [t.label, t.soComChave]), [['Contas', 'atendimento'], ['Zap', 'atendimento']])
   // Grupo ou aba nova em qualquer posição da lista entra no lugar da A–Z (as listas são ordenadas na hora).
@@ -186,7 +187,7 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   const casos = [
     // [permissões, abas que vê (Grupo › Aba)]
     [{ cadastro: v }, ['Contas › Celular', 'Contas › E-mail', 'Contas › Servidor']],
-    [{ cadastro_produtos: v }, ['Conciliação › Centro de custo', 'Estoque › Categoria', 'Estoque › Composição', 'Estoque › Condições', 'Estoque › Cor', 'Estoque › Modelo', 'Estoque › Tag de envio', 'Financeiro › Cliente', 'Financeiro › Fornecedor', 'Pedidos › Situação', 'Pedidos › Transições', 'Venda › Categoria']],
+    [{ cadastro_produtos: v }, ['Conciliação › Centro de custo', 'Estoque › Categoria', 'Estoque › Composição', 'Estoque › Condições', 'Estoque › Cor', 'Estoque › Modelo', 'Estoque › Tag de envio', 'Pedidos › Situação', 'Pedidos › Transições', 'Venda › Categoria']],
     [{ marcas: v }, ['Marketing › Marcas']],
     [{ redes_sociais: v }, ['Marketing › Redes sociais']],
     [{ marcas: v, redes_sociais: v }, ['Marketing › Marcas', 'Marketing › Redes sociais']],
@@ -204,6 +205,9 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   // Quem não é administrador não vê Origem fiscal; o grupo Estoque leva à primeira que a pessoa vê.
   const produtos = P({ role: 'user', permissions: { cadastro_produtos: v } })
   assert.equal(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, produtos).find((g) => g.label === 'Estoque').to, '/cadastros/produtos-categoria')
+  // M-726: o grupo Financeiro é só de administrador (nem com todas as permissões dos Cadastros).
+  const todas = Object.fromEntries(['cadastro', 'cadastro_produtos', 'marcas', 'redes_sociais', 'valuation'].map((r) => [r, { view: true, edit: true, delete: true }]))
+  assert.ok(!rotulos(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, P({ role: 'user', permissions: todas }))).includes('Financeiro'))
   // Grupo em que a pessoa não vê nenhuma aba some da fileira.
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, P({ role: 'user', permissions: { marcas: v, cadastro: v } }))), ['Contas', 'Marketing'])
 

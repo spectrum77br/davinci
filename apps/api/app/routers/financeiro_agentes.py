@@ -3,8 +3,9 @@
 /api/financeiro/agentes/fornecedor e /api/financeiro/agentes/cliente: os dois cadastros são iguais
 (uma tabela, `financeiro_agentes`, separada pelo papel).
 
-Permissão: "a mesma dos outros Cadastros" — ver = `cadastro_produtos` (como Centro de custo,
-Categoria, Situação…); incluir, editar e excluir = só administrador, conferido aqui.
+Permissão: só administrador — ver, incluir, editar e excluir (decisão do Eduardo, 10/12/2026: os
+valores e os documentos dos fornecedores e clientes são do Financeiro, como a Contas). Antes, ver
+era a permissão dos outros Cadastros (`cadastro_produtos`).
 
 A lixeira (POST …/excluir-varios, a peça da M-550) tira cada um pela exclusão de um só: o
 que está em uso é recusado com o motivo ("em uso em 3 contas").
@@ -19,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session, is_unique_violation
-from app.deps.auth import require_admin, require_permission
+from app.deps.auth import require_admin
 from app.models import User
 from app.models.financeiro_contas import FinanceiroAgente
 from app.schemas.financeiro_agentes import AgenteCreate, AgenteOut, AgentePatch, Papel
@@ -28,7 +29,6 @@ from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 
 router = APIRouter(prefix="/api/financeiro/agentes", tags=["financeiro"])
 Sessao = Annotated[AsyncSession, Depends(get_session)]
-_ver = require_permission("cadastro_produtos", "view")
 
 CAMPOS = (
     "nome",
@@ -69,7 +69,7 @@ async def _salvar(session: AsyncSession, agente: FinanceiroAgente) -> AgenteOut:
 
 @router.get("/{papel}", response_model=list[AgenteOut])
 async def listar(
-    papel: Papel, session: Sessao, _user: Annotated[User, Depends(_ver)]
+    papel: Papel, session: Sessao, _admin: Annotated[User, Depends(require_admin)]
 ) -> list[FinanceiroAgente]:
     q = (
         select(FinanceiroAgente)

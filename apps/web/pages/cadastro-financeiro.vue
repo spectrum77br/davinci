@@ -12,8 +12,9 @@
 //   Inscrição estadual (número ou "isento"); PF: só CPF (000.000.000-00); depois Endereço (um campo
 //   só), E-mail, Telefone e Contato. O servidor confere os dígitos do CPF/CNPJ e não deixa repetir
 //   nome nem documento.
-// - Permissão: a mesma dos outros Cadastros — vê quem vê `cadastro_produtos`; incluir, editar e
-//   excluir só o administrador (o servidor confere; aqui os botões ficam desligados com a dica).
+// - Permissão: só administrador (decisão do Eduardo, 10/12/2026), como a Contas — a aba, a página
+//   (middleware `admin`) e o servidor. Os botões ainda conferem o isAdmin (desligados com a dica)
+//   para quem deixa de ser administrador com a tela aberta.
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Loader2, Plus, RefreshCw, X } from 'lucide-vue-next'
 import { caixasLigado, chaveNome, opcoesDeNomes, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
@@ -28,8 +29,7 @@ definePageMeta({
   path: '/cadastros/:aba(financeiro-fornecedor|financeiro-cliente)',
   // Fornecedor ↔ Cliente monta a tela de novo (lista, filtros e seleção de cada um).
   key: (r) => r.path,
-  middleware: ['permission'],
-  permission: { resource: 'cadastro_produtos', action: 'view' },
+  middleware: ['admin'],
 })
 
 const route = useRoute()

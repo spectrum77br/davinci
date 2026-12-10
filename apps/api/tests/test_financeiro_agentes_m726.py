@@ -114,26 +114,36 @@ async def test_lixeira_e_excluir(client, make_user, auth_as):
     assert (await client.delete(f"{FORN}/{ids[0]}")).status_code == 404
 
 
-async def test_permissao_a_dos_outros_cadastros(client, make_user, auth_as):
-    """Ver = `cadastro_produtos` (o do Centro de custo); mexer = só administrador; sem = 403."""
+async def test_so_administrador(client, make_user, auth_as):
+    """Só administrador: ver, incluir, editar e excluir (decisão do Eduardo, 10/12/2026). Quem não
+    é administrador leva 403 em tudo, mesmo com a permissão dos outros Cadastros
+    (`cadastro_produtos`, a que valia antes para ver)."""
+    tudo = {"view": True, "edit": True, "delete": True}
     reqs = (
+        ("GET", FORN, None),
+        ("GET", CLI, None),
         ("POST", FORN, {"nome": "Z"}),
+        ("POST", CLI, {"nome": "Z"}),
         ("PATCH", f"{FORN}/{uuid4()}", {"nome": "Z"}),
-        ("DELETE", f"{FORN}/{uuid4()}", None),
+        ("DELETE", f"{CLI}/{uuid4()}", None),
         ("POST", f"{FORN}/excluir-varios", {"ids": [str(uuid4())]}),
     )
-    auth_as(await make_user(role=UserRole.USER, permissions={"cadastro": V, "marcas": V}))
-    for url in (FORN, CLI):
-        r = await client.get(url)
-        assert r.status_code == 403 and r.json()["detail"]["resource"] == "cadastro_produtos"
-    for metodo, url, corpo in reqs:
-        assert (await client.request(metodo, url, json=corpo)).status_code == 403
-    auth_as(await make_user(role=UserRole.USER, permissions={"cadastro_produtos": V}))
+    for permissoes in (
+        {"cadastro": V, "marcas": V},
+        {"cadastro_produtos": V},
+        {"cadastro_produtos": tudo, "cadastro": tudo, "valuation": tudo},
+    ):
+        auth_as(await make_user(role=UserRole.USER, permissions=permissoes))
+        for metodo, url, corpo in reqs:
+            r = await client.request(metodo, url, json=corpo)
+            assert r.status_code == 403 and r.json()["detail"]["code"] == "admin_only", (
+                permissoes,
+                metodo,
+                url,
+            )
+    auth_as(await make_user(role=UserRole.ADMIN))
     assert (await client.get(FORN)).status_code == 200
     assert (await client.get(CLI)).status_code == 200
-    for metodo, url, corpo in reqs:
-        r = await client.request(metodo, url, json=corpo)
-        assert r.status_code == 403 and r.json()["detail"]["code"] == "admin_only", (metodo, url)
 
 
 def test_nome_curto():
