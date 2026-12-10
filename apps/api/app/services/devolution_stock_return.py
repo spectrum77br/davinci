@@ -1239,7 +1239,17 @@ async def conferir_entradas_pendentes(
     return out
 
 
+# M-695 (10/12/2026): a observação da entrada do lançamento finalizado pela subaba Manutenção do
+# Pedidos ("Manutenção finalizada · pedido 587417757030843409"), em todo caminho que lança (a
+# finalização, o worker, o Tentar de novo, a conferência).
+OBS_MANUTENCAO_FINALIZADA = "Manutenção finalizada"
+
+
 def _obs(row: Devolution, inicio: str = "Devolução") -> str:
+    if inicio == "Devolução" and getattr(row, "manutencao_finalizada_em", None) is not None:
+        pedido = (row.pedido_bling or "").strip()
+        base = OBS_MANUTENCAO_FINALIZADA
+        return f"{base} · pedido {pedido}" if pedido else base
     return f"{inicio} pedido {row.pedido_bling}" if row.pedido_bling else inicio
 
 

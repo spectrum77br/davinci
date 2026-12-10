@@ -5,6 +5,12 @@
                "pode_editar"}
   PATCH /api/pedidos-venda/manutencao/{lancamento}  {"tecnico"?, "servico"?, "valor"?}
         → 200 {"id", "tecnico", "servico", "valor"}
+  GET   /api/pedidos-venda/manutencao/{lancamento}/finalizar   (M-695) → a prévia da janela
+        "Finalizar manutenção" (o Novo com os armazéns, o Salvado com o z e o que falta)
+  POST  /api/pedidos-venda/manutencao/{lancamento}/finalizar   (M-695), com `Idempotency-Key`
+        {"condicao": "Novo"|"Salvado", "codigo"?, "campos"?}
+        → 200 {"id", "finalizado", "condicao", "codigo", "estoque_status", "resumo", "situacao",
+               "mensagem"}
 
 As regras da lista (Código e Custo pelo Estoque, os cadastros de Técnico e Serviço, o centro da
 peça) estão em services/pedido_manutencao.py. São ~60 lançamentos (09/12/2026): a lista vem
@@ -24,6 +30,14 @@ Devolução): nada no débito da tela Reembolso, no estoque ou no Bling, por dec
 linha da `devolutions`, com a pessoa (como no PATCH da Devolução), e o evento leva o nome da ação
 (historico/nomes.ACOES). Recusas: 404 lancamento_nao_encontrado; 409 fora_da_manutencao (mudou de
 condição na Devolução); 422 tecnico_fora_do_cadastro / servico_fora_do_cadastro / valor_invalido.
+Depois de finalizado (M-695), Técnico, Serviço e Valor continuam editáveis aqui (o Reembolso usa o
+Valor).
+
+M-695 (Prévia 130 Parte C): a janela "Finalizar manutenção" devolve a peça ao estoque (Novo no
+armazém de origem, Salvado num z sem kits) pelo caminho da Devolução e resolve o MESMO lançamento;
+as regras e a ordem das gravações estão em services/manutencao_finalizar.py. As duas rotas são
+de gravação (`require_erp_pedidos`): o de consulta recebe 403 até na prévia. A lista ganha
+`finalizado_resumo` (a dica da coluna Finalizado), `pode_finalizar` e `estoque_status`.
 """
 
 from __future__ import annotations
@@ -34,7 +48,7 @@ from typing import Annotated, Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import Text, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,6 +58,7 @@ from app.db import get_session
 from app.deps.erp import require_erp_pedidos, require_pedidos_ler
 from app.models import BlingOrder, Devolution, Store, User, UserRole
 from app.services import erp_acesso
+from app.services import manutencao_finalizar as mf
 from app.services import pedido_manutencao as pm
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
@@ -148,13 +163,12 @@ async def _na_cerca(
 
 
 def _finalizado(d: Devolution) -> str | None:
-    """M-695 entra AQUI (o único lugar da coluna Finalizado): a data em que a peça voltou do
-    técnico, a mesma "data de fechamento" da Devolução (routers/devolucoes_painel._fechado_em: a
-    entrada no estoque, não estornada, ou o dia do lançamento); com o técnico (ou com a entrada
-    pendente), None = "—"."""
-    from app.routers.devolucoes_painel import _conta_lanc, _fechado_em
-
-    return _dia(_fechado_em(d, _conta_lanc(d)))
+    """O único lugar da coluna Finalizado: a data em que a peça voltou do técnico, a mesma "data
+    de fechamento" da Devolução (routers/devolucoes_painel._fechado_em: a entrada no estoque, não
+    estornada, ou o dia do lançamento); com o técnico (ou com a entrada pendente), None = "—".
+    M-695: a linha finalizada pela janela, o dia em que foi finalizada
+    (manutencao_finalizar.dia_finalizado; Resolvido e data só quando a entrada terminou)."""
+    return mf.dia_finalizado(d)
 
 
 @router.get("/manutencao")
@@ -181,6 +195,7 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
     tags = await tags_de_envio(session)
     gravadas = await tags_gravadas(session)
     centros = await pm.centros_das_pecas(session, (_txt(d.sku) for d in linhas))
+    criados = await mf.criados_aqui(session, linhas)
     itens = []
     for d in linhas:
         conta = _txt(d.conta)
@@ -208,6 +223,10 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
                 "servico": _txt(d.servico) or None,
                 "valor": d.custo_manutencao,
                 "finalizado": _finalizado(d),
+                # M-695: a dica da coluna, o botão Finalizar e a entrada no estoque.
+                "finalizado_resumo": mf.resumo(d, tags, gravadas, criado=d.id in criados),
+                "pode_finalizar": mf.pode_finalizar(d),
+                "estoque_status": mf.dsr.status_estoque(d),
             }
         )
     servicos = await pm.servicos_do_cadastro(session)
@@ -280,3 +299,59 @@ async def gravar(
         "servico": _txt(d.servico) or None,
         "valor": d.custo_manutencao,
     }
+
+
+# --------------------------------------------------------------- M-695: Finalizar manutenção
+
+
+class FinalizarIn(BaseModel):
+    condicao: str | None = Field(default=None, max_length=20)
+    codigo: str | None = Field(default=None, max_length=200)
+    campos: dict[str, Any] | None = None
+
+
+def _chave_da_tela(idempotency_key: str | None) -> str:
+    """A chave da tela (8 a 100 letras), como nas alterações do pedido: o 2º clique, a outra aba
+    e o reenvio da tela mandam a mesma; a trava de verdade é a da linha (FOR UPDATE + a data de
+    finalizada no mesmo commit do "conferindo"), que vale também com chaves diferentes."""
+    chave = (idempotency_key or "").strip()
+    if not (8 <= len(chave) <= 100):
+        raise _recusa(422, "idempotency_key", "Chave da tela ausente.")
+    return chave
+
+
+@router.get("/manutencao/{lancamento_id}/finalizar")
+async def previa_finalizar(lancamento_id: UUID, session: Sessao, _user: Grava) -> dict[str, Any]:
+    d = await session.get(Devolution, lancamento_id)
+    if d is None:
+        raise _recusa(404, "lancamento_nao_encontrado", mf.MSG_NAO_ENCONTRADO)
+    try:
+        return await mf.previa(session, d)
+    except mf.RecusaError as e:
+        raise HTTPException(e.status, detail=e.detail()) from None
+
+
+@router.post("/manutencao/{lancamento_id}/finalizar")
+async def finalizar(
+    lancamento_id: UUID,
+    corpo: FinalizarIn,
+    session: Sessao,
+    user: Grava,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> dict[str, Any]:
+    chave = _chave_da_tela(idempotency_key)
+    try:
+        return await mf.finalizar(
+            session,
+            lancamento_id,
+            user,
+            condicao=corpo.condicao,
+            codigo=corpo.codigo,
+            campos=corpo.campos,
+        )
+    except mf.RecusaError as e:
+        await session.rollback()
+        mf.logger.info(
+            "manutencao_finalizar.recusada", id=str(lancamento_id), code=e.code, chave=chave
+        )
+        raise HTTPException(e.status, detail=e.detail()) from None

@@ -161,6 +161,11 @@ _MSG_CONFERINDO = (
     "O DaVinci ainda está conferindo no Bling se a entrada deste item entrou "
     "(até 10 min). Espere a conferência antes de mudar o estoque desta linha."
 )
+# M-695 (10/12/2026): o lançamento finalizado pela janela "Finalizar manutenção" do Pedidos.
+_MSG_MANUTENCAO_FINALIZADA = (
+    "Este lançamento foi finalizado na subaba Manutenção do Pedidos: a condição, o destino e a "
+    "entrada no estoque não mudam mais por aqui. Atualize a tela."
+)
 SAO_PAULO = ZoneInfo("America/Sao_Paulo")
 
 
@@ -2990,6 +2995,15 @@ async def patch_devolution(
     mexe_no_estoque = any(
         k in data and data[k] != getattr(row, k) for k in _CAMPOS_DO_ESTOQUE
     )
+    # M-695: finalizado pela subaba Manutenção do Pedidos, o destino e a entrada são de lá:
+    # trocar a condição, o destino (manutencao_destino) ou o "devolver estoque" estornaria e
+    # relançaria. Técnico, Valor, observação e o resto seguem; a entrada que falhou, pelo Tentar
+    # de novo.
+    if row.manutencao_finalizada_em is not None and mexe_no_estoque:
+        raise HTTPException(
+            409,
+            detail={"code": "manutencao_finalizada", "message": _MSG_MANUTENCAO_FINALIZADA},
+        )
     if row.estoque_status == ESTOQUE_CONFERINDO and mexe_no_estoque:
         raise HTTPException(409, detail={"code": "estoque_conferindo", "message": _MSG_CONFERINDO})
     # "Sem confirmação": a entrada PODE estar no Bling. Mudar condição/toggle/

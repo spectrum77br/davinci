@@ -1,0 +1,1123 @@
+"""M-695 (10/12/2026) — Pedidos › Manutenção › "Finalizar manutenção": a prévia da janela
+(GET /api/pedidos-venda/manutencao/{id}/finalizar) e a finalização (POST, com Idempotency-Key):
+Novo no armazém de origem, Salvado num z sem kits, pelo caminho da Devolução, resolvendo o MESMO
+lançamento; a trava do PATCH da Devolução na linha finalizada; a migration 0602.
+
+O ERP é o de verdade (SQLite temporário, atrás do portão como na produção): o Estoque da janela é
+o CSV de produtos dele (a mesma leitura da lista), a reabilitação é o product.restore e o Ativo
+dele, e o z entra lá pelo espelho da Devolução. O Bling e o Redis são de mentira. Só dados FALSOS.
+"""
+
+# ruff: noqa: S608
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+import httpx
+import pytest
+import pytest_asyncio
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy import func, select, text
+
+import app.redis_client as rc
+from app.config import get_settings
+from app.db import session_scope
+from app.erp_local import lotes_abertos, product_details
+from app.erp_local.api import create_app
+from app.historico import nomes
+from app.models import (
+    Base,
+    BlingOrder,
+    CentroCusto,
+    Devolution,
+    HistoricoEvento,
+    Product,
+    ProductCategory,
+    ProdutoCadastro,
+    ProdutoCadastroTipo,
+    ProdutoRegra,
+    ProdutoRegraCondicao,
+    Refund,
+    Segment,
+    UserRole,
+)
+from app.models.produto_cadastro import (
+    CHAVE_CATEGORIA,
+    CHAVE_CONDICAO,
+    CHAVE_COR,
+    CHAVE_TAG_ENVIO,
+)
+from app.security.jwt import issue_session_token
+from app.services import devolucao_erp, erp_acesso
+from app.services import devolution_stock_return as dsr
+from app.services import manutencao_finalizar as mf
+from app.services.pricing import linhas_do_cadastro_leitura as leitura
+
+pytestmark = pytest.mark.asyncio
+
+ROTA = "/api/pedidos-venda/manutencao"
+VER = {"erp_pedidos": {"view": True, "edit": False, "delete": False}}
+CHAVE = {"Idempotency-Key": "tela-m695-0001"}
+TAGS = (".cd", ".ci", ".dv", ".pi", ".ra", ".sp")
+# Os códigos que já existem no Bling (e em products), com o id de lá.
+NO_BLING = {
+    "dg010.pi": 101,
+    "dg010.sp": 102,
+    "dg1022.pi": 103,
+    "dg023": 104,
+    "dg020.pi": 105,
+    "z0399": 106,
+    "z0398": 107,
+}
+
+
+class _Redis(dict):
+    async def hset(self, _chave, campo, valor):
+        self[campo] = valor
+
+    async def hgetall(self, _chave):
+        return dict(self)
+
+    async def hdel(self, _chave, campo):
+        self.pop(campo, None)
+
+    async def sadd(self, *_a):
+        return 1
+
+    async def srem(self, *_a):
+        return 1
+
+
+class Queda(BaseException):  # noqa: N818 — o processo caiu (nenhum except Exception pega)
+    """O processo caiu no meio (não é um erro que o código trata)."""
+
+
+class _Bling:
+    """O Bling de mentira: os produtos (código → id), o saldo, as entradas lançadas e a situação
+    do pedido. `cai_ao_criar` = a próxima criação derruba o processo."""
+
+    def __init__(self):
+        self.criados: dict[str, dict] = {}
+        self.ids: dict[str, int] = dict(NO_BLING)
+        self.saldo: dict[int, int] = {}
+        self.entradas: list[tuple[int, int, str, str]] = []
+        self.situacoes: list[tuple[int, int]] = []
+        self.cai_ao_criar = False
+
+    async def produtos_com_codigo(self, codigo):
+        await asyncio.sleep(0)
+        pid = self.ids.get(codigo)
+        return [{"id": pid, "situacao": "A"}] if pid else []
+
+    async def create_product(self, *, sku, name, price=None, category_id=None):
+        await asyncio.sleep(0)
+        if self.cai_ao_criar:
+            self.cai_ao_criar = False
+            raise Queda("o processo caiu")
+        assert sku not in self.ids, f"{sku} criado 2 vezes no Bling"
+        pid = 990000 + len(self.criados)
+        self.criados[sku] = {"id": pid, "nome": name, "categoria": category_id, "preco": price}
+        self.ids[sku] = pid
+        return {"id": pid}
+
+    async def get_product(self, pid):
+        async with session_scope() as s:
+            p = await s.scalar(select(Product).where(Product.bling_product_id == pid))
+        return {"nome": p.name, "categoria": {"id": p.category}}
+
+    async def find_active_product_by_sku(self, sku, **_kw):
+        pid = self.ids.get(sku)
+        return {"id": pid} if pid else None
+
+    async def _request(self, _metodo, caminho, *, params):
+        assert caminho == "/estoques/saldos"
+        saldos = [
+            {"produto": {"id": int(pid)}, "saldoFisicoTotal": self.saldo.get(int(pid), 0)}
+            for _, pid in params
+        ]
+        return httpx.Response(200, json={"data": saldos}, request=httpx.Request("GET", "http://b"))
+
+    async def update_stock_by_id(self, pid, *, qty, operation, observacao="", **_kw):
+        await asyncio.sleep(0)
+        self.saldo[pid] = self.saldo.get(pid, 0) + (qty if operation == "E" else -qty)
+        self.entradas.append((pid, qty, operation, observacao))
+        return {}
+
+    async def update_order_situacao(self, bling_id, situacao):
+        await asyncio.sleep(0)
+        self.situacoes.append((int(bling_id), int(situacao)))
+        return True
+
+
+# ================================================================ o ERP de verdade
+
+
+@pytest.fixture
+def erp(tmp_path, monkeypatch):
+    """O ERP (SQLite temporário): o Estoque da janela (o CSV de produtos), a reabilitação e o
+    espelho do z da Devolução passam todos por ele."""
+    monkeypatch.setenv("ERP_ALLOWED_HOSTS", urlsplit(get_settings().erp_interno_url).hostname or "")
+    monkeypatch.setenv("ERP_TRUST_PROXY", "1")
+    monkeypatch.setenv("ERP_ESTOQUE_PONTE", "0")
+    app = create_app(tmp_path / "erp.sqlite3")
+    base = app.state.erp
+    base.command("seed", "demo.seed", {})
+    with base.connection() as db:
+        for chave, nome in (("c1", "Celular"), ("c2", "Mala")):
+            db.execute(
+                "INSERT INTO own_categories VALUES (?,NULL,?,'active',1,'{}','x')", (chave, nome)
+            )
+        db.commit()
+    lotes_abertos.guardar(base, [])  # a cópia dos lotes da Compras em dia (a lixeira funciona)
+    transporte = httpx.ASGITransport(app=app)
+    monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", transporte)
+    original = leitura.buscar_produtos_do_erp
+
+    async def _csv(transport=None):
+        return await original(transport=transporte)
+
+    monkeypatch.setattr(leitura, "buscar_produtos_do_erp", _csv)
+    return base
+
+
+def _versao(base, sku: str) -> int:
+    with base.connection() as db:
+        return product_details.details(db, sku)["version"]
+
+
+def _situacao(base, sku: str) -> str | None:
+    with base.connection() as db:
+        if not db.execute("SELECT 1 FROM products WHERE sku=?", (sku,)).fetchone():
+            return None
+        return product_details.details(db, sku)["status"]
+
+
+def _saldo_erp(base, sku: str) -> int:
+    with base.connection() as db:
+        return int(base.balance(db, sku, "geral")[0])
+
+
+def _produtos_erp(base) -> list[str]:
+    with base.connection() as db:
+        return sorted(r[0] for r in db.execute("SELECT sku FROM products"))
+
+
+def _no_erp(base, sku: str, nome: str, custo: str = "100", situacao: str = "active") -> None:
+    base.command(
+        f"c-{sku}",
+        "product.create",
+        {"sku": sku, "name": nome, "kind": "simple", "price": custo, "cost_price": custo},
+    )
+    base.command(
+        f"cat-{sku}",
+        "category.assign",
+        {"items": [{"sku": sku, "version": 0, "category_id": "c1"}]},
+    )
+    if situacao == "deleted":
+        base.command(
+            f"del-{sku}", "product.delete", {"items": [{"sku": sku, "version": _versao(base, sku)}]}
+        )
+    elif situacao == "inactive":
+        base.command(
+            f"ina-{sku}",
+            "product.batch",
+            {"items": [{"sku": sku, "version": _versao(base, sku)}], "status": "inactive"},
+        )
+
+
+# ================================================================ a cena
+
+
+@pytest_asyncio.fixture
+async def cena(db, make_user, erp, monkeypatch):
+    harry = await make_user(role=UserRole.ADMIN, email=f"harry-{uuid4().hex[:6]}@davinci-test.com")
+    monkeypatch.setattr(erp_acesso, "usuarios_liberados", lambda: frozenset({harry.email}))
+    tag = ProdutoCadastroTipo(nome="Tag de envio", chave=CHAVE_TAG_ENVIO)
+    cond = ProdutoCadastroTipo(nome="Condição", chave=CHAVE_CONDICAO)
+    tipo_cor = ProdutoCadastroTipo(nome="Cor", chave=CHAVE_COR)
+    tipo_cat = ProdutoCadastroTipo(nome="Categoria", chave=CHAVE_CATEGORIA)
+    db.add_all([tag, cond, tipo_cor, tipo_cat])
+    await db.flush()
+    tags = {t: ProdutoCadastro(tipo_id=tag.id, nome=t) for t in TAGS}
+    db.add_all(tags.values())
+    db.add_all(ProdutoCadastro(tipo_id=cond.id, nome=n) for n in ("Novo", "Salvado"))
+    preto = ProdutoCadastro(tipo_id=tipo_cor.id, nome="Preto")
+    db.add(preto)
+    centros = {}
+    categorias = {}
+    for i, nome in ((1, "Celular"), (2, "Mala")):
+        raiz = Segment(name=nome, slug=nome.lower())
+        db.add(raiz)
+        await db.flush()
+        db.add_all(
+            Segment(name=n, slug=n, parent_id=raiz.id, sort_order=j)
+            for j, n in enumerate(("avulso", "salvado"))
+        )
+        centro = CentroCusto(nome=nome, segment_id=raiz.id)
+        db.add_all([centro, ProductCategory(bling_category_id=i, name=nome)])
+        await db.flush()
+        cat = ProdutoCadastro(tipo_id=tipo_cat.id, nome=nome, centro_custo_id=centro.id)
+        db.add(cat)
+        await db.flush()
+        centros[nome], categorias[nome] = centro, cat
+    for sku, pid in NO_BLING.items():
+        db.add(
+            Product(
+                user_id=harry.id,
+                sku=sku,
+                name=f"Uranyx {sku}",
+                stock=0,
+                min_stock=0,
+                situacao="A",
+                bling_product_id=pid,
+                category="1",
+                cost_price=50,
+            )
+        )
+    # O cadastro do DaVinci dos originais (Cor, NCM, DUIMP, centro); o dg020 sem Cor; o dg023
+    # (sem tag) com o armazém .sp.
+    for base, cor in (("dg010", preto.id), ("dg1022", preto.id), ("dg020", None)):
+        db.add(
+            ProdutoRegra(
+                sku_base=base,
+                cor_id=cor,
+                ncm="85171300",
+                duimp_padrao="DUIMP 26BR0000000001-0",
+                centro_custo_id=centros["Celular"].id,
+            )
+        )
+    db.add(ProdutoRegra(sku_base="dg023", tag_envio_id=tags[".sp"].id))
+    for sku in ("z0399", "z0398"):
+        db.add(
+            ProdutoRegra(
+                sku_base=sku,
+                cor_id=preto.id,
+                ncm="85171300",
+                duimp_padrao="DUIMP 26BR0000000001-0",
+                centro_custo_id=centros["Celular"].id,
+            )
+        )
+    await db.execute(
+        text(
+            f'CREATE TABLE IF NOT EXISTS "{Base.metadata.schema}".pricing_product_variant ('
+            " pricing_product_id uuid NOT NULL, segment_id uuid, variant_norm text NOT NULL,"
+            " vlen int NOT NULL)"
+        )
+    )
+    await db.commit()
+
+    # O Estoque (ERP): dg010 em 2 armazéns; dg023.ra não existe mais, o dg023 sim; dg1022.pi e
+    # dg1022.sp excluídos; z0399 ativo, z0398 excluído; o dg020.pi sem Cor no cadastro.
+    _no_erp(erp, "dg010.pi", "Uranyx F105 12.64 - Preto", "1720")
+    _no_erp(erp, "dg010.sp", "Uranyx F105 12.64 - Preto", "1720")
+    _no_erp(erp, "dg023", "Uranyx A17", "470")
+    _no_erp(erp, "dg023.ra", "Uranyx A17 antigo", "300", situacao="inactive")
+    _no_erp(erp, "dg1022.pi", "Uranyx X9", "800", situacao="deleted")
+    _no_erp(erp, "dg1022.sp", "Uranyx X9", "800", situacao="deleted")
+    _no_erp(erp, "dg020.pi", "Uranyx Sem Cor", "200")
+    _no_erp(erp, "z0399", "Uranyx salvado SALVADO", "674.5")
+    _no_erp(erp, "z0398", "Uranyx outro SALVADO", "300", situacao="deleted")
+
+    bling, redis = _Bling(), _Redis()
+
+    async def _client(_session):
+        return bling
+
+    async def _nada(*_a, **_k):
+        return None
+
+    async def _em_products(session, pid, _ctx):
+        sku = next(s for s, i in bling.ids.items() if i == pid)
+        if not await session.scalar(select(Product.id).where(Product.sku == sku)):
+            p = bling.criados[sku]
+            session.add(
+                Product(
+                    user_id=harry.id,
+                    sku=sku,
+                    name=p["nome"],
+                    stock=0,
+                    min_stock=0,
+                    situacao="A",
+                    bling_product_id=pid,
+                    category=p["categoria"],
+                )
+            )
+            await session.commit()
+
+    monkeypatch.setattr(rc, "redis", redis)
+    monkeypatch.setattr(dsr, "_get_bling_client", _client)
+    monkeypatch.setattr(dsr, "_ensure_local_product", _em_products)
+    monkeypatch.setattr(dsr, "_persist_cost", _nada)
+    return SimpleNamespace(
+        harry=harry,
+        bling=bling,
+        redis=redis,
+        preto=preto,
+        centros=centros,
+        categorias=categorias,
+    )
+
+
+async def _lanc(db, sku: str, pedido: str = "313500", **kw) -> Devolution:
+    base = {
+        "conta": "Shopee ATV",
+        "condicao_produto": "Manutenção",
+        "quantidade": 1,
+        "pedido_bling": pedido,
+        "sku": sku,
+        "produtos": f"Produto {sku}",
+        "custo_produto": 90.0,
+        "tecnico": "Ozarias",
+        "custo_manutencao": 150.0,
+    }
+    row = Devolution(**{**base, **kw})
+    db.add(row)
+    await db.commit()
+    return row
+
+
+async def _pedido(db, numero: str = "313500", bling_id: int = 91) -> None:
+    db.add(BlingOrder(bling_id=bling_id, numero=numero, item_codigo="x", item_index=0))
+    await db.commit()
+
+
+async def _linha(db, row: Devolution) -> Devolution:
+    await db.refresh(row)
+    return row
+
+
+def _logar(client, user) -> None:
+    """O login de verdade (o cookie): o Histórico fica com a pessoa."""
+    token, _, _ = issue_session_token(sub=user.open_id, role=user.role.value)
+    client.cookies.set(get_settings().cookie_name, token)
+
+
+async def _finalizar(client, row, chave=CHAVE, **corpo):
+    return await client.post(f"{ROTA}/{row.id}/finalizar", json=corpo, headers=chave)
+
+
+# ================================================================ a prévia
+
+
+async def test_previa_novo_em_varios_armazens_e_o_que_nao_existe_mais(client, db, cena, auth_as):
+    vendido = await _lanc(db, "dg010.pi", custo_manutencao=None)
+    sem_tag = await _lanc(db, "dg023.ra", pedido="313501", quantidade=2)
+    outra = await _lanc(db, "a001.pi", condicao_produto="Novo")
+    auth_as(cena.harry)
+
+    r = await client.get(f"{ROTA}/{vendido.id}/finalizar")
+
+    assert r.status_code == 200, r.text
+    p = r.json()
+    assert (p["pedido"], p["produto"], p["codigo"], p["quantidade"]) == (
+        "313500",
+        "Uranyx F105 12.64 - Preto",
+        "dg010",
+        1,
+    )
+    assert (p["valor"], p["valor_vazio_aviso"]) == (None, True)
+    assert p["outras_pecas"] == [{"codigo": "a001.pi", "condicao": "Novo", "tag": ".pi"}]
+    novo = p["novo"]
+    assert (novo["ligado"], novo["motivo"], novo["reabilita"]) == (True, None, False)
+    assert novo["escolha_unica"] is False  # caixinhas, a origem marcada
+    assert [(a["codigo"], a["tag"], a["origem"], a["ativo"]) for a in novo["armazens"]] == [
+        ("dg010.pi", ".pi", True, True),
+        ("dg010.sp", ".sp", False, True),
+    ]
+    assert novo["texto"] == "Armazém .pi do dg010 · Entrada de 1 unidade, no armazém de origem"
+    assert novo["armazens"][1]["texto"] == (
+        "Armazém .sp do dg010 · Entrada de 1 unidade, fora do armazém de origem (.pi)"
+    )
+    salvado = p["salvado"]
+    assert (salvado["acao"], salvado["codigo"], salvado["faltam"]) == ("criar", "z0400", [])
+    assert salvado["texto"] == (
+        "Cria o z0400 · Produto com a mesma Descrição, Condição Salvado, sem kits. "
+        "Entrada de 1 unidade"
+    )
+    assert (p["finalizado"], p["pode_finalizar"], p["estoque_lido"]) == (None, True, True)
+    del outra
+
+    r = await client.get(f"{ROTA}/{sem_tag.id}/finalizar")
+    novo = r.json()["novo"]
+    assert [(a["codigo"], a["tag"], a["origem"]) for a in novo["armazens"]] == [
+        ("dg023", ".sp", True)
+    ]
+    assert novo["escolha_unica"] is True
+    assert novo["texto"] == "O dg023.ra não existe mais. Entrada de 2 unidades"
+    assert r.json()["codigo"] == "dg023"
+    # Nada foi gravado nem reservado pela prévia.
+    assert (
+        await db.scalar(
+            select(func.count()).select_from(ProdutoRegra).where(ProdutoRegra.sku_base == "z0400")
+        )
+        == 0
+    )
+    assert (await _linha(db, vendido)).manutencao_destino is None
+
+
+async def test_previa_novo_desligado_sem_cadastro_e_ja_z(client, db, cena, auth_as):
+    sem_cadastro = await _lanc(db, "dg1017.pi")
+    ja_z = await _lanc(db, "z0399", pedido="313502")
+    sem_z = await _lanc(db, "z0391", pedido="313503", custo_produto=560.0)
+    auth_as(cena.harry)
+
+    p = (await client.get(f"{ROTA}/{sem_cadastro.id}/finalizar")).json()
+    assert (p["novo"]["ligado"], p["novo"]["motivo"]) == (False, "Sem cadastro no Estoque")
+    assert p["produto"] == "Produto dg1017.pi"  # sem cadastro: o nome do lançamento
+    p = (await client.get(f"{ROTA}/{ja_z.id}/finalizar")).json()
+    assert (p["novo"]["ligado"], p["novo"]["motivo"]) == (False, "Produto já é salvado")
+    assert (p["salvado"]["acao"], p["salvado"]["codigo"]) == ("voltar", "z0399")
+    p = (await client.get(f"{ROTA}/{sem_z.id}/finalizar")).json()
+    assert (p["salvado"]["acao"], p["salvado"]["codigo"]) == ("criar_mesmo_codigo", "z0391")
+    # Sem cadastro: a Cor, a Categoria, o NCM e a DUIMP a janela pergunta (o centro veio do
+    # começo do código, o Custo e o Nome do lançamento).
+    assert [f["campo"] for f in p["salvado"]["faltam"]] == [
+        "cor",
+        "categoria",
+        "ncm",
+        "duimp_padrao",
+    ]
+    cor = p["salvado"]["faltam"][0]
+    assert (cor["rotulo"], cor["tipo"], cor["opcoes"]) == (
+        "Cor",
+        "lista",
+        [{"id": str(cena.preto.id), "nome": "Preto"}],
+    )
+
+    # POST Novo nos dois: 422, nada gravado.
+    for row, motivo in ((sem_cadastro, "Sem cadastro no Estoque"), (ja_z, "Produto já é salvado")):
+        r = await _finalizar(client, row, condicao="Novo", codigo="dg1017.pi")
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"] == {
+            "code": "novo_indisponivel",
+            "message": f"{motivo}: só pode voltar como Salvado.",
+        }
+        row = await _linha(db, row)
+        assert (row.manutencao_finalizada_em, row.manutencao_destino, row.estoque_status) == (
+            None,
+            None,
+            None,
+        )
+    assert cena.bling.entradas == []
+
+
+# ================================================================ Novo
+
+
+async def test_novo_ativo_entra_no_armazem_escolhido_e_resolve_o_lancamento(client, db, cena, erp):
+    await _pedido(db)
+    reembolso = Refund(pedido_bling="313500", conta="Shopee ATV", tipo="Manutenção", reembolso=-150)
+    db.add(reembolso)
+    row = await _lanc(db, "dg010.pi")
+    refunds_antes = await db.scalar(select(func.count()).select_from(Refund))
+    _logar(client, cena.harry)
+
+    r = await _finalizar(client, row, condicao="Novo", codigo="dg010.pi")
+
+    assert r.status_code == 200, r.text
+    hoje = mf.dia(datetime.now(UTC))
+    assert r.json() == {
+        "id": str(row.id),
+        "finalizado": hoje,
+        "condicao": "Novo",
+        "codigo": "dg010.pi",
+        "estoque_status": "ok",
+        "resumo": f"Resolvido em {mf._br(hoje)}. dg010 voltou Novo ao armazém .pi",
+        "situacao": "Resolvido",
+        "mensagem": "Finalizado: a situação do pedido passa para Resolvido.",
+    }
+    row = await _linha(db, row)
+    assert (row.manutencao_destino, row.estoque_destino_sku, row.estoque_mov_sku) == (
+        "Novo",
+        "dg010.pi",
+        "dg010.pi",
+    )
+    assert (row.devolver_estoque, row.manutencao, row.estoque_status) == (True, True, "ok")
+    assert row.manutencao_finalizada_por == cena.harry.id
+    assert row.manutencao_finalizada_em is not None and row.data_devolvido_estoque is not None
+    # Uma entrada, de 1 unidade, no dg010.pi, com a observação da finalização.
+    assert cena.bling.entradas == [
+        (101, 1, "E", "Manutenção finalizada · pedido 313500"),
+    ]
+    assert cena.bling.situacoes == [(91, dsr.SITUACAO_RESOLVIDO)]
+    # O Novo (código que não é z) entra só no Bling: o ERP não muda.
+    assert _saldo_erp(erp, "dg010.pi") == 0 and cena.redis == {}
+    # Reembolso: nenhum débito novo; o Valor fica como estava.
+    await db.refresh(reembolso)
+    assert reembolso.reembolso == -150
+    assert await db.scalar(select(func.count()).select_from(Refund)) == refunds_antes
+    assert row.custo_manutencao == 150.0
+    # O Histórico com a pessoa e o nome da ação.
+    [ev] = (
+        await db.scalars(
+            select(HistoricoEvento)
+            .where(HistoricoEvento.metodo == "POST")
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    rota = "/api/pedidos-venda/manutencao/{lancamento_id}/finalizar"
+    assert (ev.rota, ev.ator_id, ev.acao) == (rota, cena.harry.id, nomes.ACOES[("POST", rota)])
+
+    # A lista: a data, a dica, sem o botão; sai das pendências da Devolução (destino escolhido).
+    item = next(i for i in (await client.get(ROTA)).json()["itens"] if i["id"] == str(row.id))
+    assert (item["finalizado"], item["pode_finalizar"], item["estoque_status"]) == (
+        hoje,
+        False,
+        "ok",
+    )
+    assert (
+        item["finalizado_resumo"]
+        == f"Resolvido em {mf._br(hoje)}. dg010 voltou Novo ao armazém .pi"
+    )
+
+    # O mesmo POST de novo (2º clique, outra aba, outra chave): o estado gravado, nada novo.
+    r2 = await _finalizar(
+        client, row, chave={"Idempotency-Key": "outra-aba-0002"}, condicao="Novo", codigo="dg010.pi"
+    )
+    assert r2.status_code == 200 and r2.json()["estoque_status"] == "ok"
+    assert len(cena.bling.entradas) == 1
+    # Outra condição depois de finalizado: 409.
+    r3 = await _finalizar(client, row, condicao="Salvado")
+    assert r3.status_code == 409 and r3.json()["detail"]["code"] == "ja_finalizado"
+    # O Técnico, o Serviço e o Valor continuam editáveis (M-694).
+    r4 = await client.patch(f"{ROTA}/{row.id}", json={"valor": 99})
+    assert r4.status_code == 200 and r4.json()["valor"] == 99.0
+
+
+async def test_novo_fora_do_armazem_de_origem_e_armazem_invalido(client, db, cena, auth_as):
+    await _pedido(db)
+    row = await _lanc(db, "dg010.pi")
+    auth_as(cena.harry)
+
+    r = await _finalizar(client, row, condicao="Novo", codigo="dg010.ci")
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "codigo_invalido"
+    r = await _finalizar(client, row, condicao="Usado")
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "condicao_invalida"
+    r = await client.post(f"{ROTA}/{row.id}/finalizar", json={"condicao": "Novo"})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "idempotency_key"
+    assert (await _linha(db, row)).manutencao_finalizada_em is None
+
+    r = await _finalizar(client, row, condicao="Novo", codigo="dg010.sp")
+    assert r.status_code == 200, r.text
+    assert (r.json()["codigo"], r.json()["estoque_status"]) == ("dg010.sp", "ok")
+    assert cena.bling.entradas == [(102, 1, "E", "Manutenção finalizada · pedido 313500")]
+
+
+async def test_novo_excluido_reabilita_so_a_peca_e_da_entrada(client, db, cena, erp, auth_as):
+    await _pedido(db)
+    row = await _lanc(db, "dg1022.pi", quantidade=2)
+    antes = _produtos_erp(erp)
+    auth_as(cena.harry)
+
+    p = (await client.get(f"{ROTA}/{row.id}/finalizar")).json()
+    assert p["novo"]["reabilita"] is True and p["novo"]["escolha_unica"] is True
+    assert [(a["codigo"], a["ativo"]) for a in p["novo"]["armazens"]] == [("dg1022.pi", False)]
+    assert p["novo"]["texto"] == "Reabilita o dg1022, que foi excluído, e dá entrada de 2 unidades"
+
+    r = await _finalizar(client, row, condicao="Novo", codigo="dg1022.pi")
+
+    assert r.status_code == 200, r.text
+    assert r.json()["estoque_status"] == "ok"
+    # ATIVO (o restaurar sozinho deixa Inativo), só a peça: o dg1022.sp segue excluído, e
+    # nenhum produto (nem kit) nasceu no ERP.
+    assert _situacao(erp, "dg1022.pi") == "active"
+    assert _situacao(erp, "dg1022.sp") == "deleted"
+    assert _produtos_erp(erp) == antes
+    assert cena.bling.entradas == [(103, 2, "E", "Manutenção finalizada · pedido 313500")]
+    # O 2º pedido do mesmo código: só a entrada (já está ativo).
+    outro = await _lanc(db, "dg1022.pi", pedido="313600")
+    p = (await client.get(f"{ROTA}/{outro.id}/finalizar")).json()
+    assert p["novo"]["reabilita"] is False
+    assert (
+        p["novo"]["texto"] == "Armazém .pi do dg1022 · Entrada de 1 unidade, no armazém de origem"
+    )
+
+
+async def test_novo_com_o_erp_fora_nao_grava_nada(client, db, cena, auth_as, monkeypatch):
+    row = await _lanc(db, "dg1022.pi")
+    auth_as(cena.harry)
+
+    async def _fora(*_a, **_k):
+        raise httpx.ConnectError("fora")
+
+    monkeypatch.setattr(mf, "_ler_no_erp", _fora)
+    r = await _finalizar(client, row, condicao="Novo", codigo="dg1022.pi")
+
+    assert r.status_code == 503 and r.json()["detail"]["code"] == "erp_fora_do_ar"
+    row = await _linha(db, row)
+    assert (row.manutencao_finalizada_em, row.manutencao_destino, row.devolver_estoque) == (
+        None,
+        None,
+        False,
+    )
+    assert cena.bling.entradas == []
+
+
+# ================================================================ Salvado
+
+
+async def test_salvado_cria_o_proximo_z_sem_kits_com_o_custo_da_coluna(client, db, cena, erp):
+    await _pedido(db)
+    row = await _lanc(db, "dg010.pi", custo_produto=90.0)
+    antes = _produtos_erp(erp)
+    _logar(client, cena.harry)
+
+    r = await _finalizar(client, row, condicao="Salvado")
+
+    assert r.status_code == 200, r.text
+    hoje = mf.dia(datetime.now(UTC))
+    corpo = r.json()
+    assert (corpo["condicao"], corpo["codigo"], corpo["estoque_status"]) == (
+        "Salvado",
+        "z0400",
+        "ok",
+    )
+    assert corpo["resumo"] == f"Resolvido em {mf._br(hoje)}. z0400 voltou Salvado (cadastro criado)"
+    assert corpo["mensagem"] == "Finalizado: a situação do pedido passa para Resolvido."
+    # O z: nome do original + SALVADO, o custo da coluna (o do Estoque, não o do lançamento),
+    # sem tag, Condição Salvado; no ERP com 1 unidade.
+    criado = cena.bling.criados["z0400"]
+    assert (criado["nome"], criado["preco"]) == ("Uranyx dg010.pi SALVADO", 1720.0)
+    assert list(cena.bling.criados) == ["z0400"]
+    assert cena.bling.entradas == [(criado["id"], 1, "E", "Manutenção finalizada · pedido 313500")]
+    assert _saldo_erp(erp, "z0400") == 1
+    condicoes = (
+        await db.scalars(
+            select(ProdutoCadastro.nome)
+            .join(ProdutoRegraCondicao, ProdutoRegraCondicao.condicao_id == ProdutoCadastro.id)
+            .where(ProdutoRegraCondicao.sku_base == "z0400")
+        )
+    ).all()
+    assert list(condicoes) == ["Salvado"]
+    # NUNCA kits: no ERP nasceu só o z (nenhum código com "+").
+    assert _produtos_erp(erp) == sorted([*antes, "z0400"])
+    row = await _linha(db, row)
+    assert (row.manutencao_destino, row.estoque_destino_sku, row.estoque_nova_tag) == (
+        "Usado",
+        "z0400",
+        "-",
+    )
+    assert row.estoque_novo_campos == {"custo": 1720.0}
+    item = next(i for i in (await client.get(ROTA)).json()["itens"] if i["id"] == str(row.id))
+    assert item["finalizado_resumo"] == corpo["resumo"]
+
+    # Salvado é um z novo a cada finalização: a próxima pega o z0401.
+    outro = await _lanc(db, "dg010.sp", pedido="313700")
+    r = await _finalizar(client, outro, condicao="Salvado")
+    assert r.status_code == 200 and r.json()["codigo"] == "z0401"
+
+
+async def test_salvado_de_um_z_volta_ao_proprio_z(client, db, cena, erp, auth_as):
+    ativo = await _lanc(db, "z0399", pedido="313800")
+    excluido = await _lanc(db, "z0398", pedido="313801")
+    auth_as(cena.harry)
+
+    r = await _finalizar(client, ativo, condicao="Salvado")
+
+    assert r.status_code == 200, r.text
+    assert (r.json()["codigo"], r.json()["estoque_status"]) == ("z0399", "ok")
+    assert r.json()["resumo"].endswith("z0399 voltou Salvado")  # sem cadastro criado
+    assert cena.bling.criados == {}  # nenhum código novo
+    assert cena.bling.entradas == [(106, 1, "E", "Manutenção finalizada · pedido 313800")]
+    assert _saldo_erp(erp, "z0399") == 1
+
+    # O excluído reabilita (ATIVO) e dá entrada nele.
+    p = (await client.get(f"{ROTA}/{excluido.id}/finalizar")).json()
+    assert (p["salvado"]["acao"], p["salvado"]["codigo"]) == ("reabilitar", "z0398")
+    assert p["salvado"]["texto"] == "Reabilita o z0398, que foi excluído, e dá entrada de 1 unidade"
+    r = await _finalizar(client, excluido, condicao="Salvado")
+    assert r.status_code == 200, r.text
+    assert (r.json()["codigo"], r.json()["estoque_status"]) == ("z0398", "ok")
+    assert _situacao(erp, "z0398") == "active"
+    assert _saldo_erp(erp, "z0398") == 1
+    assert cena.bling.criados == {}
+    # O próximo z segue o mesmo (nenhum número gasto).
+    assert await dsr.proximo_codigo(db) == 400
+
+
+async def test_salvado_sem_cadastro_pergunta_os_campos_e_nao_grava_nada(client, db, cena, erp):
+    await _pedido(db, "313900", 93)
+    row = await _lanc(db, "z0391", pedido="313900", custo_produto=560.0, produtos="Uranyx Z velho")
+    regras_antes = await db.scalar(select(func.count()).select_from(ProdutoRegra))
+    _logar(client, cena.harry)
+
+    r = await _finalizar(client, row, condicao="Salvado")
+
+    assert r.status_code == 422, r.text
+    detalhe = r.json()["detail"]
+    assert detalhe["code"] == "faltam_campos"
+    assert detalhe["message"] == "Falta preencher: Cor, Categoria, NCM, DUIMP padrão."
+    assert [f["campo"] for f in detalhe["faltam"]] == ["cor", "categoria", "ncm", "duimp_padrao"]
+    # Nada gravado: nem a linha, nem a reserva do código, nem o Bling, nem o ERP.
+    row = await _linha(db, row)
+    assert (row.manutencao_finalizada_em, row.manutencao_destino, row.estoque_status) == (
+        None,
+        None,
+        None,
+    )
+    assert (row.estoque_novo_campos, row.devolver_estoque) == (None, False)
+    assert await db.scalar(select(func.count()).select_from(ProdutoRegra)) == regras_antes
+    assert cena.bling.criados == {} and cena.bling.entradas == []
+    assert _situacao(erp, "z0391") is None
+
+    # Resposta que não serve: 422 com o campo.
+    r = await _finalizar(client, row, condicao="Salvado", campos={"ncm": "12"})
+    assert r.status_code == 422 and r.json()["detail"]["campo"] == "ncm"
+
+    campos = {
+        "cor": str(cena.preto.id),
+        "categoria": str(cena.categorias["Celular"].id),
+        "ncm": "8517.13.00",
+        "duimp_padrao": "DUIMP 26BR0000000002-0",
+    }
+    r = await _finalizar(client, row, condicao="Salvado", campos=campos)
+
+    assert r.status_code == 200, r.text
+    assert (r.json()["codigo"], r.json()["estoque_status"]) == ("z0391", "ok")
+    hoje = mf._br(mf.dia(datetime.now(UTC)))
+    assert r.json()["resumo"] == f"Resolvido em {hoje}. z0391 voltou Salvado (cadastro criado)"
+    # O próprio código, com o nome e o custo do lançamento (560,00) e o centro pelo começo.
+    assert cena.bling.criados["z0391"]["nome"] == "Uranyx Z velho SALVADO"
+    assert cena.bling.criados["z0391"]["preco"] == 560.0
+    regra = await db.get(ProdutoRegra, "z0391", populate_existing=True)
+    assert (regra.cor_id, regra.centro_custo_id, regra.ncm) == (
+        cena.preto.id,
+        cena.centros["Celular"].id,
+        "85171300",
+    )
+    assert _situacao(erp, "z0391") == "active" and _saldo_erp(erp, "z0391") == 1
+    assert await dsr.proximo_codigo(db) == 400  # o próximo segue z0400
+
+
+# ================================================================ a trava e a retomada
+
+
+async def test_dois_posts_juntos_sao_uma_finalizacao_uma_entrada_e_um_z(
+    client, db, cena, erp, auth_as
+):
+    await _pedido(db)
+    row = await _lanc(db, "dg010.pi")
+    auth_as(cena.harry)
+
+    r1, r2 = await asyncio.gather(
+        _finalizar(client, row, condicao="Salvado"),
+        _finalizar(client, row, chave={"Idempotency-Key": "outra-aba-0002"}, condicao="Salvado"),
+    )
+
+    assert (r1.status_code, r2.status_code) == (200, 200), (r1.text, r2.text)
+    assert list(cena.bling.criados) == ["z0400"]
+    assert len(cena.bling.entradas) == 1
+    assert _saldo_erp(erp, "z0400") == 1
+    row = await _linha(db, row)
+    assert (row.estoque_status, row.estoque_mov_sku) == ("ok", "z0400")
+    # O outro clique, com a outra condição ao mesmo tempo: só um vale.
+    outro = await _lanc(db, "dg010.sp", pedido="313700")
+    r1, r2 = await asyncio.gather(
+        _finalizar(client, outro, condicao="Novo", codigo="dg010.sp"),
+        _finalizar(client, outro, chave={"Idempotency-Key": "outra-aba-0003"}, condicao="Salvado"),
+    )
+    assert sorted((r1.status_code, r2.status_code)) == [200, 409]
+    venceu = r1 if r1.status_code == 200 else r2
+    assert len(cena.bling.entradas) == 2  # uma por lançamento
+    outro = await _linha(db, outro)
+    if venceu.json()["condicao"] == "Novo":
+        assert (outro.manutencao_destino, list(cena.bling.criados)) == ("Novo", ["z0400"])
+    else:
+        assert (outro.manutencao_destino, list(cena.bling.criados)) == ("Usado", ["z0400", "z0401"])
+
+
+async def test_queda_no_meio_retoma_sem_outra_entrada_nem_outro_z(client, db, cena, erp, auth_as):
+    await _pedido(db)
+    row = await _lanc(db, "dg010.pi")
+    auth_as(cena.harry)
+    cena.bling.cai_ao_criar = True
+
+    # O processo cai depois do commit 1 e da reserva do z, antes de criá-lo no Bling.
+    with pytest.raises(Queda):
+        await mf.finalizar(db, row.id, cena.harry, condicao="Salvado", codigo=None, campos=None)
+    await db.rollback()
+    await db.refresh(cena.harry)  # o login da tela (auth_as) é este objeto
+    row = await _linha(db, row)
+    assert (row.estoque_status, row.estoque_destino_sku) == ("conferindo", "z0400")
+    assert row.manutencao_finalizada_em is not None
+    assert cena.bling.criados == {} and cena.bling.entradas == []
+
+    # A tela manda de novo: o estado gravado, nada novo (nem z, nem entrada).
+    r = await _finalizar(client, row, condicao="Salvado")
+    assert r.status_code == 200, r.text
+    assert (r.json()["estoque_status"], r.json()["finalizado"]) == ("conferindo", None)
+    assert r.json()["mensagem"].startswith("Finalizado. A entrada no estoque está sendo conferida")
+    assert cena.bling.criados == {} and cena.bling.entradas == []
+    # A Devolução também espera (o PATCH que mexe no estoque recebe 409).
+    r = await client.patch(f"/api/devolutions/{row.id}", json={"devolver_estoque": False})
+    assert r.status_code == 409
+
+    # O worker da Devolução: sem o movimento em 10 min, "sem confirmação".
+    await dsr.conferir_entradas_pendentes(db, agora=datetime.now(UTC) + timedelta(minutes=11))
+    row = await _linha(db, row)
+    assert row.estoque_status == "sem_confirmacao"
+    item = next(i for i in (await client.get(ROTA)).json()["itens"] if i["id"] == str(row.id))
+    assert (item["finalizado"], item["pode_finalizar"]) == (None, False)
+    assert "não foi confirmada" in item["finalizado_resumo"]
+
+    # O Tentar de novo da Devolução (a pessoa conferiu o extrato): o MESMO z, uma entrada.
+    r = await client.post(
+        f"/api/devolutions/{row.id}/estoque/tentar-de-novo",
+        json={"confirmo_conferi_no_bling": True},
+    )
+    assert r.status_code == 200, r.text
+    row = await _linha(db, row)
+    assert (row.estoque_status, row.estoque_mov_sku) == ("ok", "z0400")
+    assert list(cena.bling.criados) == ["z0400"] and len(cena.bling.entradas) == 1
+    assert cena.bling.entradas[0][3] == "Manutenção finalizada · pedido 313500"
+    assert _saldo_erp(erp, "z0400") == 1
+    assert await dsr.proximo_codigo(db) == 401
+
+
+async def test_entrada_recusada_fica_falhou_e_a_finalizacao_nao_repete(
+    client, db, cena, auth_as, monkeypatch
+):
+    await _pedido(db)
+    row = await _lanc(db, "dg010.pi")
+    auth_as(cena.harry)
+
+    async def _recusa(pid, *, qty, operation, **_kw):
+        resposta = httpx.Response(400, request=httpx.Request("POST", "http://bling/estoques"))
+        raise httpx.HTTPStatusError("recusou", request=resposta.request, response=resposta)
+
+    monkeypatch.setattr(cena.bling, "update_stock_by_id", _recusa)
+    r = await _finalizar(client, row, condicao="Novo", codigo="dg010.pi")
+
+    assert r.status_code == 200, r.text
+    assert (r.json()["estoque_status"], r.json()["finalizado"]) == ("falhou", None)
+    assert "Use Tentar de novo na Devolução" in r.json()["mensagem"]
+    # Resolvido e data só no fim: o pedido não vai para Resolvido com a peça fora do estoque.
+    assert dsr.SITUACAO_RESOLVIDO not in [s for _b, s in cena.bling.situacoes]
+    chamadas = []
+
+    async def _conta(*a, **k):
+        chamadas.append(a)
+        return None
+
+    monkeypatch.setattr(dsr, "return_product_to_bling_stock", _conta)
+    r = await _finalizar(client, row, condicao="Novo", codigo="dg010.pi")
+    assert r.status_code == 200 and r.json()["estoque_status"] == "falhou"
+    assert chamadas == []  # não repete a entrada
+
+
+# ================================================================ a situação do pedido
+
+
+async def test_pedido_com_outra_peca_pendente_nao_vai_para_resolvido(client, db, cena, auth_as):
+    await _pedido(db)
+    row = await _lanc(db, "dg010.pi")
+    await _lanc(db, "a001.pi")  # outra peça ainda com o técnico
+    await _pedido(db, "314000", 94)
+    extraviado = await _lanc(db, "dg010.sp", pedido="314000")
+    await _lanc(db, "a001.sp", pedido="314000", condicao_produto="Extraviado")
+    auth_as(cena.harry)
+
+    r = await _finalizar(client, row, condicao="Novo", codigo="dg010.pi")
+
+    assert r.status_code == 200, r.text
+    assert r.json()["situacao"] == "Manutenção"
+    assert r.json()["mensagem"] == (
+        "Finalizado. A situação do pedido não passa para Resolvido: ainda pendente "
+        "a001.pi (em Manutenção)."
+    )
+    assert cena.bling.situacoes == [(91, dsr.SITUACAO_MANUTENCAO)]
+    # Com uma peça Extraviado, o recálculo da Devolução manda para Extraviado (decisão 8).
+    r = await _finalizar(client, extraviado, condicao="Novo", codigo="dg010.sp")
+    assert r.json()["situacao"] == "Extraviado"
+    assert r.json()["mensagem"].endswith("ainda pendente a001.sp (Extraviado).")
+
+
+# ================================================================ quem pode
+
+
+async def test_quem_so_consulta_recebe_403(client, db, cena, make_user, auth_as):
+    db.add(BlingOrder(bling_id=31, numero="313401", item_codigo="dg090.pi", item_index=0))
+    row = await _lanc(db, "dg010.pi", pedido="313401")
+    pi = await make_user(role=UserRole.USER, permissions=VER)
+    pi.stock_tags = ["pi"]
+    await db.commit()
+    auth_as(pi)
+
+    r = await client.get(f"{ROTA}/{row.id}/finalizar")
+    assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
+    r = await _finalizar(client, row, condicao="Novo", codigo="dg010.pi")
+    assert r.status_code == 403
+    assert (await _linha(db, row)).manutencao_finalizada_em is None
+    # Lê a lista (a cerca), sem o botão de ninguém poder finalizar daqui.
+    lista = (await client.get(ROTA)).json()
+    assert lista["pode_editar"] is False
+
+
+async def test_recusas_404_409(client, db, cena, auth_as):
+    auth_as(cena.harry)
+    r = await client.get(f"{ROTA}/{uuid4()}/finalizar")
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "lancamento_nao_encontrado"
+    r = await _finalizar(client, SimpleNamespace(id=uuid4()), condicao="Novo")
+    assert r.status_code == 404
+    fora = await _lanc(db, "dg010.pi", condicao_produto="Novo")
+    r = await _finalizar(client, fora, condicao="Novo", codigo="dg010.pi")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "fora_da_manutencao"
+    na_devolucao = await _lanc(db, "dg010.pi", manutencao_destino="Novo", devolver_estoque=True)
+    r = await _finalizar(client, na_devolucao, condicao="Novo", codigo="dg010.pi")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "ja_finalizado"
+    conferindo = await _lanc(db, "dg010.pi", estoque_status="conferindo")
+    r = await _finalizar(client, conferindo, condicao="Novo", codigo="dg010.pi")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "estoque_conferindo"
+    anterior = await _lanc(db, "dg010.pi", estoque_mov_bling_id=101, estoque_mov_sku="dg010.pi")
+    r = await _finalizar(client, anterior, condicao="Novo", codigo="dg010.pi")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "entrada_anterior"
+    assert cena.bling.entradas == []
+
+
+# ================================================================ o PATCH da Devolução
+
+
+async def test_patch_da_devolucao_nao_troca_o_destino_da_linha_finalizada(
+    client, db, cena, auth_as
+):
+    await _pedido(db)
+    row = await _lanc(db, "dg010.pi")
+    auth_as(cena.harry)
+    assert (await _finalizar(client, row, condicao="Novo", codigo="dg010.pi")).status_code == 200
+
+    for corpo in (
+        {"manutencao_destino": "Usado"},
+        {"devolver_estoque": False},
+        {"condicao_produto": "Novo"},
+        {"estoque_destino_sku": "dg010.sp"},
+    ):
+        r = await client.patch(f"/api/devolutions/{row.id}", json=corpo)
+        assert r.status_code == 409, (corpo, r.text)
+        assert r.json()["detail"]["code"] == "manutencao_finalizada"
+    # O que não mexe no estoque segue (e o mesmo valor do destino também).
+    r = await client.patch(
+        f"/api/devolutions/{row.id}", json={"observacao": "voltou ok", "manutencao_destino": "Novo"}
+    )
+    assert r.status_code == 200, r.text
+    row = await _linha(db, row)
+    assert (row.manutencao_destino, row.devolver_estoque, row.observacao) == (
+        "Novo",
+        True,
+        "voltou ok",
+    )
+    assert len(cena.bling.entradas) == 1 and not any(
+        op == "S" for *_x, op, _o in cena.bling.entradas
+    )
+
+
+# ================================================================ migration 0602
+
+_VERSOES = Path(__file__).resolve().parent.parent / "alembic" / "versions"
+
+
+def _carregar():
+    spec = importlib.util.spec_from_file_location(
+        "migration_0602", _VERSOES / "0602_devolutions_manutencao_finalizada.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+async def _colunas(db, schema: str) -> list[tuple]:
+    return [
+        tuple(r)
+        for r in (
+            await db.execute(
+                text(
+                    "SELECT column_name, data_type, is_nullable, column_default"
+                    " FROM information_schema.columns WHERE table_schema = :s"
+                    " AND table_name = 'devolutions'"
+                    " AND column_name LIKE 'manutencao_finalizada%' ORDER BY column_name"
+                ),
+                {"s": schema},
+            )
+        ).all()
+    ]
+
+
+async def _fks(db, schema: str) -> list[tuple]:
+    return [
+        tuple(r)
+        for r in (
+            await db.execute(
+                text(
+                    "SELECT c.conname, c.confdeltype::text FROM pg_constraint c"
+                    " JOIN pg_namespace n ON n.oid = c.connamespace"
+                    " WHERE n.nspname = :s AND c.contype = 'f'"
+                    " AND c.conname = 'fk_devolutions_manutencao_finalizada_por_users'"
+                ),
+                {"s": schema},
+            )
+        ).all()
+    ]
+
+
+async def _passo(db, mod, nome: str) -> None:
+    def _rodar(conn) -> None:
+        ctx = MigrationContext.configure(conn)
+        with Operations.context(ctx):
+            getattr(mod, nome)()
+
+    conn = await db.connection()
+    await conn.run_sync(_rodar)
+    await db.commit()
+
+
+async def test_migration_0602_sobe_igual_ao_modelo_e_desce(db):
+    mod = _carregar()
+    assert (mod.revision, mod.down_revision) == (
+        "0602_devolutions_manutencao_finalizada",
+        "0601_devolutions_servico",
+    )
+    modelo = Base.metadata.schema
+    r = f"{modelo}_m0602"
+    await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))
+    await db.execute(text(f'CREATE SCHEMA "{r}"'))
+    await db.execute(text(f'CREATE TABLE "{r}".users (id uuid PRIMARY KEY)'))
+    await db.execute(text(f'CREATE TABLE "{r}".devolutions (id int PRIMARY KEY, sku text)'))
+    await db.execute(text(f"INSERT INTO \"{r}\".devolutions VALUES (1, 'dg010.pi')"))
+    await db.commit()
+    mod.SCHEMA = r
+    try:
+        await _passo(db, mod, "upgrade")
+        esperado = [
+            ("manutencao_finalizada_em", "timestamp with time zone", "YES", None),
+            ("manutencao_finalizada_por", "uuid", "YES", None),
+        ]
+        assert await _colunas(db, r) == await _colunas(db, modelo) == esperado
+        # ON DELETE SET NULL, com o nome que o modelo dá.
+        assert (
+            await _fks(db, r)
+            == await _fks(db, modelo)
+            == [("fk_devolutions_manutencao_finalizada_por_users", "n")]
+        )
+        # nada retroativo
+        linha = (
+            await db.execute(
+                text(
+                    "SELECT manutencao_finalizada_em, manutencao_finalizada_por"
+                    f' FROM "{r}".devolutions'
+                )
+            )
+        ).one()
+        assert tuple(linha) == (None, None)
+        await _passo(db, mod, "downgrade")
+        assert await _colunas(db, r) == [] and await _fks(db, r) == []
+        await _passo(db, mod, "upgrade")
+        assert len(await _colunas(db, r)) == 2
+    finally:
+        await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))
+        await db.commit()

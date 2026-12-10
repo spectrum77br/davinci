@@ -1,7 +1,17 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, Integer, SmallInteger, Text, text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    SmallInteger,
+    Text,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -66,7 +76,21 @@ class Devolution(Base, TimestampMixin):
     # já limpas; a nova tentativa (worker ou Tentar de novo) usa as mesmas. Ver alembic 0590.
     estoque_novo_campos: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     # "Novo"/"Usado"/"Sucata" escolhido no modal quando condição == Manutenção.
+    # M-695: também o "Finalizar" da subaba Manutenção do Pedidos ("Novo" ou "Usado"; a tela
+    # chama o Usado de "Salvado").
     manutencao_destino: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # M-695 (10/12/2026, migration 0602): quando e quem finalizou a manutenção pela subaba
+    # Manutenção do Pedidos (a janela "Finalizar manutenção"). Gravado no MESMO commit que põe a
+    # entrada em "conferindo" (a trava "1 finalização"); NULL = não finalizada por lá. Linha
+    # finalizada: o PATCH da Devolução não troca o destino nem estorna/relança (409).
+    manutencao_finalizada_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    manutencao_finalizada_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     # Tags de sufixo regional dos SKUs do pedido (`.sp`, `.ra`, …); ver 0105.
     tag: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Setado quando o toggle "devolver estoque" passa a TRUE (auto no router).

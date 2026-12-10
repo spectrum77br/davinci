@@ -98,7 +98,9 @@ test('M-694: Manutenção lists one row per Manutenção entry from DaVinci (one
  assert.equal(pedido.querySelector('.pv-num').getAttribute('title'),'No sistema: 313500');
  assert.equal(pedido.querySelector('[data-copy]').dataset.copy,'2000018509205724');
  assert.equal(pedido.querySelector('[data-pv-resumo]'),null);
- assert.deepEqual(['Produto','Código','Custo','Técnico','Serviço','Valor','Finalizado'].map(c=>e.texto('m1',c)),['Uranyx F105 12.64 - Preto','dg010.pi','1.720,00','Ozarias','—','70,00','—']);
+ assert.deepEqual(['Produto','Código','Custo','Técnico','Serviço','Valor','Finalizado'].map(c=>e.texto('m1',c)),['Uranyx F105 12.64 - Preto','dg010.pi','1.720,00','Ozarias','—','70,00','Finalizar']);
+ // M-695: a peça ainda com o técnico mostra o botão Finalizar (pedidos2-manutencao-finalizar-m695.cjs); sem ele, "—".
+ assert.ok(e.row('m1').querySelector('[data-pm-finalizar="m1"]'));
  assert.deepEqual(['Técnico','Valor','Finalizado'].map(c=>e.texto('m2',c)),['Bogota','—','09/12/2026']);
  assert.equal(e.css(e.row('m1')).height,'34px');
  // Custo e Valor à direita, na .pv-col-total (96px) da Pedidos; o Código não usa a .pv-col-sku.
@@ -332,10 +334,10 @@ test('M-694 consulta: with erp_pedidos the Manutenção list is read-only — no
  await settle(12);await e.entrar();
  assert.ok(d.querySelector('[data-pv-manutencao].pv-consulta'));
  assert.deepEqual(e.headers(),['Pedido marketplace','Produto','Código','Custo','Técnico','Serviço','Valor','Finalizado']);
- assert.equal(d.querySelector('[data-pm-pick],[data-pm-pick-todos],[data-pm-excel],[data-pm-abrir],[data-pm-valor]'),null);
+ assert.equal(d.querySelector('[data-pm-pick],[data-pm-pick-todos],[data-pm-excel],[data-pm-abrir],[data-pm-valor],[data-pm-finalizar]'),null);
  assert.ok(d.querySelector('[data-pm-menu="layout"]'));
  assert.equal(d.querySelector('[data-pm-bar] ~ .lst-erro')?.textContent||'',''); assert.equal(e.contagem(),'5 pedidos');
- assert.deepEqual([e.texto('m1','Técnico'),e.texto('m1','Valor')],['Ozarias','70,00']);
+ assert.deepEqual([e.texto('m1','Técnico'),e.texto('m1','Valor'),e.texto('m1','Finalizado')],['Ozarias','70,00','—']);
  assert.equal(e.calls(ROTA).filter(c=>c.method!=='GET').length,0);
  // Nem por fora: na consulta, gravar no lançamento não sai da tela (nivel.js); o DaVinci recusa também (403).
  await assert.rejects(e.w.fetch(`${ROTA}/m1`,{method:'PATCH',body:'{}'}),/Fora do acesso desta tela/);

@@ -1175,6 +1175,51 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pm-menu-celula .catalog-bar-options label:hover{background:rgba(243,244,246,.5)}
 .pm-menu-celula .catalog-bar-note{margin:0;padding:6px 4px;font-size:12px;line-height:16px;color:rgb(107,114,128)}
 .pm-menu-celula .pm-menu-fora{border-top:0;padding-top:0}
+/* M-695 (10/12/2026): o Finalizar. Na coluna Finalizado (a última), o botão "Finalizar" de 24px, branco com a borda
+   cinza (como os botões da barra), até a peça voltar; depois, a data (dica: o resumo). A célula com o botão perde o
+   recuo de cima e de baixo: a linha continua com 34px. A janela "Finalizar manutenção" (openProductDialog, a
+   .product-supplier-dialog) com o × no canto, "Pedido N" embaixo do título, a linha única Produto · Código ·
+   Quantidade · Condição · Volta para, as caixinhas de 16px na cor do tema (escolha única; nunca seletor com seta) e
+   Cancelar/Finalizar de 28px (o Finalizar na cor do tema). */
+.pm-grid>tbody>tr>td.pm-finalizado.is-botao{padding-top:0;padding-bottom:0}
+.pm-grid .pm-fin-botao{display:inline-flex;align-items:center;justify-content:center;height:24px;min-height:24px;margin:0;padding:0 8px;border:1px solid rgb(229,231,235);border-radius:6px;background:#fff;color:rgb(15,23,41);box-shadow:none;font:inherit;font-size:12px;font-weight:500;line-height:16px;white-space:nowrap;vertical-align:middle;cursor:pointer}
+.pm-grid .pm-fin-botao:hover{background:rgb(243,244,246);filter:none}
+.product-supplier-dialog.pm-fin-dialog{width:min(860px,calc(100vw - 48px));padding:20px 24px;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;line-height:16px;color:rgb(15,23,41)}
+.pm-fin-dialog:focus{outline:none}
+.product-supplier-dialog.pm-fin-dialog h2{margin:0 40px 2px 0;font-size:16px;font-weight:600;line-height:24px;color:rgb(15,23,41)}
+.pm-fin-dialog .pm-fin-x{position:absolute;top:14px;right:14px;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;min-height:28px;margin:0;padding:0;border:0;border-radius:6px;background:none;color:rgb(107,114,128);box-shadow:none;font-size:20px;font-weight:400;line-height:1}
+.pm-fin-dialog .pm-fin-x:hover{background:rgb(243,244,246);color:rgb(15,23,41);filter:none}
+.pm-fin-dialog .pm-fin-pedido{margin:0 0 12px;font-size:12px;line-height:16px;color:rgb(107,114,128)}
+.pm-fin-dialog .pm-fin-corpo{display:grid;gap:8px}
+.pm-fin-dialog .pm-fin-tabela{width:100%;border-collapse:collapse;table-layout:auto;font-size:12px;line-height:16px;white-space:normal}
+.pm-fin-dialog .pm-fin-tabela th{padding:6px 8px;border-bottom:1px solid rgb(229,231,235);background:rgb(243,244,246);color:rgb(15,23,41);font-size:11px;font-weight:600;line-height:14px;text-transform:none;letter-spacing:0;text-align:left;white-space:nowrap}
+.pm-fin-dialog .pm-fin-tabela td{padding:8px;border-bottom:1px solid rgb(229,231,235);vertical-align:top}
+.pm-fin-dialog .pm-fin-tabela .pv-right{text-align:right;font-variant-numeric:tabular-nums}
+.pm-fin-dialog .pm-fin-tabela .pv-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;white-space:nowrap}
+.pm-fin-dialog .pm-fin-produto{min-width:180px;overflow-wrap:anywhere}
+.pm-fin-dialog .pm-fin-volta{min-width:220px}
+.pm-fin-dialog .pm-fin-caixas{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
+.pm-fin-dialog .pm-fin-caixas[aria-label="Condição"]{flex-wrap:nowrap}
+.pm-fin-dialog .pm-fin-volta .pm-fin-caixas{margin-bottom:4px}
+.pm-fin-dialog .pm-fin-caixa{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,41);white-space:nowrap;cursor:pointer}
+.pm-fin-dialog .pm-fin-caixa small{font-size:11px;color:rgb(107,114,128)}
+.pm-fin-dialog .pm-fin-caixa.is-off{color:rgb(156,163,175);cursor:not-allowed}
+.pm-fin-dialog input[type=checkbox]{width:16px;height:16px;min-height:16px;margin:0;padding:0;flex:none;accent-color:var(--tema-caixa)}
+.pm-fin-dialog .pm-fin-escolha{color:rgb(107,114,128)}
+.pm-fin-dialog .pm-fin-nota,.pm-fin-dialog .pm-fin-feito{margin:0;font-size:12px;line-height:16px;color:rgb(55,65,81)}
+.pm-fin-dialog .pm-fin-aviso{margin:0;padding:6px 8px;border-left:3px solid rgb(245,158,11);border-radius:4px;background:rgb(255,251,235);font-size:12px;line-height:16px;color:rgb(55,65,81)}
+.pm-fin-dialog .pm-fin-feito{padding:6px 8px;border-radius:4px;background:var(--tema-50)}
+.pm-fin-dialog .pm-fin-faltam{display:grid;gap:6px}
+.pm-fin-dialog .pm-fin-campos{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px 12px}
+.pm-fin-dialog .pm-fin-campo{display:grid;gap:4px;margin:0;font-size:11px;line-height:14px;font-weight:400;color:rgb(55,65,81)}
+.pm-fin-dialog .pm-fin-campo input:not([type=checkbox]){height:28px;min-height:28px;padding:0 8px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;font-size:12px;line-height:16px;box-shadow:none}
+.pm-fin-dialog .pm-fin-opcoes{max-height:120px;overflow:auto}
+.pm-fin-dialog .p2-dialog-error{margin-top:10px}
+.pm-fin-dialog .form-footer{gap:8px;margin-top:16px}
+.pm-fin-dialog .form-footer button{display:inline-flex;align-items:center;justify-content:center;height:28px;min-height:28px;padding:0 12px;border-radius:8px;font-size:12px;font-weight:500;line-height:16px;box-shadow:none}
+.pm-fin-dialog .form-footer button.secondary{border:1px solid rgb(229,231,235);background:#fff;color:rgb(15,23,41)}
+.pm-fin-dialog .form-footer button:not(.secondary){border:1px solid var(--tema);background:var(--tema);color:var(--tema-sobre)}
+.pm-fin-dialog .form-footer button:not(.secondary):not(:disabled):hover{background:var(--tema-forte);border-color:var(--tema-forte);filter:none}
 /* O painel de 480px (M-178/M-179): à direita, de cima a baixo, fundo branco, borda esquerda de 0,75px;
    o corpo rola por dentro. A lista encolhe 480px (14px + 480px de recuo à direita). */
 body[data-screen=orders][data-orders-view=store][data-painel-lateral] #content{padding-right:494px}

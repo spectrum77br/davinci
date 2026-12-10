@@ -130,6 +130,10 @@ class NoEstoque:
     ativo: bool
     excluido: bool
     custo: Decimal | None
+    # M-695: o nome (a Descrição do cadastro) e o código como está no Estoque, para a janela
+    # "Finalizar manutenção" (services/manutencao_finalizar).
+    nome: str | None = None
+    sku: str | None = None
 
 
 def _ordem(p: NoEstoque) -> int:
@@ -144,7 +148,13 @@ def indice_do_estoque(produtos: Iterable[Any]) -> dict[str, NoEstoque]:
         chave = str(p.sku or "").strip().lower()
         if not chave:
             continue
-        novo = NoEstoque(ativo=p.ativo, excluido=p.excluido, custo=p.custo)
+        novo = NoEstoque(
+            ativo=p.ativo,
+            excluido=p.excluido,
+            custo=p.custo,
+            nome=(p.nome or "").strip() or None,
+            sku=str(p.sku).strip(),
+        )
         velho = out.get(chave)
         if velho is None or _ordem(novo) < _ordem(velho):
             out[chave] = novo

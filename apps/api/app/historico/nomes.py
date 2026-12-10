@@ -545,6 +545,12 @@ ACOES: dict[tuple[str, str], str] = {
         "PATCH",
         "/api/pedidos-venda/manutencao/{lancamento_id}",
     ): "mudou o técnico, o serviço ou o valor da manutenção (Pedidos)",
+    # M-695 (10/12/2026): a janela "Finalizar manutenção" (Novo ou Salvado). O antes e o depois
+    # vêm do gatilho, na linha da `devolutions`; a entrada no estoque é a da Devolução.
+    (
+        "POST",
+        "/api/pedidos-venda/manutencao/{lancamento_id}/finalizar",
+    ): "finalizou a manutenção (Pedidos)",
     # M-439 (04/12/2026): a tabela `bancos` fica fora do gatilho e o corpo não fica (SEM_CORPO),
     # por causa da agência e da conta.
     # 08/12/2026: Cadastros › Usuários grupos (as permissões por grupo).

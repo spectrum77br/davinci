@@ -7,8 +7,8 @@
 // filtros, a ordem (data da venda ↓), as páginas de 50 e o Excel (xlsx.js, montado no navegador).
 // Técnico, Serviço e Valor gravam no MESMO lançamento da Devolução (PATCH, só no Pedidos inteiro): os mesmos
 // campos da Devolução e da coluna Reembolso. No modo consulta (erp_pedidos dos grupos) a lista é só leitura:
-// sem caixinha, sem Excel, sem menu e sem campo. O Finalizar (a janela e o botão) é a M-695: ver
-// pmFinalizadoCelula, o único lugar dele. Os cadastros de Técnico e Serviço (P-683) ainda não existem: os menus
+// sem caixinha, sem Excel, sem menu e sem campo. O Finalizar (o botão na coluna Finalizado e a janela) é a M-695,
+// na seção "Finalizar" no fim deste arquivo. Os cadastros de Técnico e Serviço (P-683) ainda não existem: os menus
 // mostram o nome escrito no lançamento e o aviso de cadastro vazio (o DaVinci manda as listas, hoje vazias).
 // Esta subaba não usa o estado do Pedidos (pvMenu, pvPicks, pvOff…): os atributos dela são data-pm-*.
 const PM_ROTA='/api/pedidos-venda/manutencao';
@@ -20,6 +20,11 @@ const PM_TEC_VAZIO='Nenhum técnico cadastrado ainda. A lista vem do cadastro de
 const PM_SERV_VAZIO='Nenhum serviço cadastrado ainda. A lista vem do cadastro de serviços.';
 const pmServCentroVazio=centro=>`Nenhum serviço de ${centro} cadastrado ainda.`;
 const pmForaDoCadastro=(nome,de)=>`"${nome}" está escrito no lançamento da Devolução e ainda não está no cadastro de ${de}.`;
+// M-695: os textos do Finalizar (a seção no fim do arquivo).
+const PM_FIN_DICA='Escolher se o produto volta ao Estoque como Novo ou Salvado';
+const PM_FIN_TITULO='Finalizar manutenção',PM_FIN_ESCOLHA='Escolha a condição',PM_FIN_ARMAZEM='Escolha o armazém';
+const PM_FIN_VALOR_VAZIO='Valor do conserto vazio: o Reembolso fica sem valor até alguém digitar.';
+const PM_FIN_MSG='Finalizado: a situação do pedido passa para Resolvido.';
 // As colunas do Layout (a caixinha e o Pedido marketplace ficam paradas, fora dele), na ordem da prévia.
 const pmColunas=[['produto','Produto'],['codigo','Código'],['custo','Custo'],['tecnico','Técnico'],['servico','Serviço'],['valor','Valor'],['finalizado','Finalizado']].map(([key,label])=>({key,label}));
 const PM_DIREITA=new Set(['custo','valor']);
@@ -79,6 +84,7 @@ function pmCarregar(forcar=false){
  pmPedir('GET',PM_ROTA).then(d=>{
   if(seq!==pm.seq)return;
   pm={...pm,estado:'ok',itens:Array.isArray(d.itens)?d.itens:[],tecnicos:Array.isArray(d.tecnicos)?d.tecnicos:[],servicos:Array.isArray(d.servicos)?d.servicos:[],estoqueLido:d.estoque_lido!==false,podeEditar:d.pode_editar===true};
+  pmAplicarFeitos();
   const ids=new Set(pm.itens.map(i=>i.id));pmPicks=new Set([...pmPicks].filter(id=>ids.has(id)));
   pmDataAtalhoRefaz();
  }).catch(err=>{if(seq===pm.seq)pm={...pm,estado:'erro',erro:err?.message||'Não foi possível ler a Manutenção agora.'};})
@@ -196,10 +202,14 @@ function pmValorCelula(i){
  if(!pmEdita())return `<td class="pv-right pm-valor">${pvMoney(i.valor)}</td>`;
  return `<td class="pv-right pm-valor"><button type="button" class="pm-celula" data-pm-valor="${esc(i.id)}" title="Digitar o valor do conserto">${pvMoney(i.valor)}</button></td>`;
 }
-// M-695 (Parte C) entra AQUI, e só aqui: o botão Finalizar no lugar do "—" da peça ainda com o técnico (e a
-// janela dele). Hoje: a data em que a peça voltou (a "data de fechamento" da Devolução) ou "—".
+// Finalizado (M-695): a data em que a peça voltou (dica: o resumo, "Resolvido em 09/12/2026. dg010 voltou Novo ao
+// armazém .pi"); pendente, o botão "Finalizar" de 24px (só quem grava, e só com pode_finalizar do DaVinci: não com
+// a entrada em conferência); sem ele, "—". Finalizado aqui com a entrada ainda pendente (Resolvido e data só no fim):
+// "—" com a dica do DaVinci ("Finalizado em 10/12/2026. A entrada no estoque está sendo conferida.").
 function pmFinalizadoCelula(i){
- return `<td class="pm-finalizado">${i.finalizado?esc(pmDia(i.finalizado)):pvDash}</td>`;
+ if(i.finalizado)return `<td class="pm-finalizado"${pvTip(i.finalizado_resumo)}>${esc(pmDia(i.finalizado))}</td>`;
+ if(pmEdita()&&i.pode_finalizar===true)return `<td class="pm-finalizado is-botao"><button type="button" class="pm-fin-botao" data-pm-finalizar="${esc(i.id)}" title="${esc(PM_FIN_DICA)}">Finalizar</button></td>`;
+ return `<td class="pm-finalizado"${pvTip(i.finalizado_resumo)}>${pvDash}</td>`;
 }
 function pmCelula(k,i){
  // Produto (M-703 item 1): um produto por linha, numa linha só, sem quebrar e sem "…" (como os Produtos da Pedidos).
@@ -261,7 +271,7 @@ function pmPagina(){
 
 // ─── Desenho ─────────────────────────────────────────────────────────────────────────────────────
 // Redesenha pela tela de sempre (pvRender), devolvendo o foco, o cursor, a rolagem da página e a da moldura.
-const PM_FOCO_ATTRS=['data-pm-focus','data-pm-opcao','data-pm-coluna','data-pm-layout-filtro','data-pm-todas','data-pm-nenhuma','data-pm-ltodas','data-pm-lnenhuma','data-pm-lvalor','data-pm-menu','data-pm-pagina','data-pm-pick','data-pm-pick-todos','data-pm-layout-todas','data-pm-layout-nenhuma','data-pm-ordem-original','data-pm-excel','data-pm-atualizar','data-pm-data-limpar','data-pm-data-atalho','data-pm-abrir','data-pm-valor'];
+const PM_FOCO_ATTRS=['data-pm-focus','data-pm-opcao','data-pm-coluna','data-pm-layout-filtro','data-pm-todas','data-pm-nenhuma','data-pm-ltodas','data-pm-lnenhuma','data-pm-lvalor','data-pm-menu','data-pm-pagina','data-pm-pick','data-pm-pick-todos','data-pm-layout-todas','data-pm-layout-nenhuma','data-pm-ordem-original','data-pm-excel','data-pm-atualizar','data-pm-data-limpar','data-pm-data-atalho','data-pm-abrir','data-pm-valor','data-pm-finalizar'];
 function pmFocoDe(el){
  if(!el||el===document.body||!el.getAttribute||!el.closest?.('#content'))return '';
  const attr=PM_FOCO_ATTRS.find(a=>el.hasAttribute(a));if(!attr)return '';
@@ -413,6 +423,8 @@ document.addEventListener('click',e=>{
  if(t.closest('[data-pm-picks-limpar]')){pmPicks.clear();pmDesenhar();return;}
  if(t.closest('[data-pm-excel]')){pmExcel();return;}
  if(t.closest('[data-pm-atualizar]')){pmMenu='';pmValor=null;pmCarregar(true);pmDesenhar();return;}
+ const finalizar=t.closest('[data-pm-finalizar]');
+ if(finalizar&&pmEdita()){if(fechou)pmDesenhar();pmFinAbrir(finalizar.dataset.pmFinalizar);return;}
  if(fechou)pmDesenhar();
 });
 document.addEventListener('change',e=>{
@@ -460,3 +472,208 @@ document.addEventListener('focusout',e=>{
  if(pmRedesenhando||!campo||!pmValor||pmValor.id!==campo.dataset.pmValorCampo||!campo.isConnected||!pmNaTela())return;
  pmValor.texto=campo.value;pmValorFechar('sair');
 });
+
+// ─── Finalizar (M-695, Prévia 130 Parte C, aprovada pelo dono em 09/12/2026) ─────────────────────
+// O botão da coluna Finalizado abre a janela "Finalizar manutenção" no molde das janelas do ERP (openProductDialog):
+// × no canto, "Pedido N", UMA linha (a peça do lançamento, sem dividir kit: Produto · Código sem tag · Quantidade ·
+// Condição · Volta para), as outras peças do pedido já lançadas na Devolução e o aviso do Valor vazio (não impede).
+// Condição: as caixinhas Novo | Salvado (16px, cor do tema), escolha única e obrigatória. Novo: o armazém do código
+// vendido (um só: o texto; vários: caixinhas, a origem marcada, nunca seletor com seta; nenhuma desliga o Finalizar);
+// desligado com o motivo (sem cadastro, já z). Salvado: o texto do z (criar, voltar, reabilitar, criar_mesmo_codigo)
+// e os campos que faltam (os da Devolução, M-596). Tudo vem da prévia do DaVinci (GET …/manutencao/{id}/finalizar,
+// routers/pedido_manutencao.py); a janela não decide código, armazém nem número de z.
+// Finalizar (POST com Idempotency-Key): "Finalizando…", um envio só (o 2º clique não sai), Esc, ×, Cancelar e o fundo
+// travados enquanto envia; a recusa fica na janela (a mensagem do DaVinci) e o reenvio do MESMO envio leva a MESMA
+// chave (keepKey, como o Copiar produto: fechar a janela dá chave nova). Deu certo: fecha, o aviso final na faixa (o
+// do DaVinci, "Finalizado: a situação do pedido passa para Resolvido." ou a peça que ainda falta, + o resumo) e a
+// data na célula; o botão não volta (pmFeitos segura contra uma leitura da lista de antes do Finalizar).
+let pmFin=null;
+const pmFeitos=new Map();
+// Só a linha que a lista ainda traz como de antes do Finalizar (com o técnico, com o botão) recebe o que a janela
+// gravou; o que o DaVinci já diz dela (a data, a entrada conferindo ou falhada) vale.
+function pmAplicarFeitos(){for(const i of pm.itens){const f=pmFeitos.get(i.id);if(f&&!i.finalizado&&!i.finalizado_resumo&&i.pode_finalizar===true)Object.assign(i,f);}}
+// A resposta do POST na linha: a data só com a entrada feita (sem ela, null e a dica do que falta).
+function pmFinFeito(id,r){
+ const f={finalizado:r.finalizado||null,finalizado_resumo:r.resumo||null,pode_finalizar:false,estoque_status:r.estoque_status??null};
+ pmFeitos.set(id,f);const i=pm.itens.find(x=>x.id===id);if(i)Object.assign(i,f);
+}
+const pmFinPonto=t=>{const s=String(t??'').trim();return !s||/[.!?]$/.test(s)?s:`${s}.`;};
+const pmFinEntrada=n=>{const q=Number(n)>0?Number(n):1;return `Entrada de ${qty(q)} ${q===1?'unidade':'unidades'}`;};
+const pmFinArmazens=p=>(Array.isArray(p?.novo?.armazens)?p.novo.armazens:[]).filter(a=>a&&a.codigo);
+const pmFinVarios=p=>p?.novo?.escolha_unica===false&&pmFinArmazens(p).length>0;
+const pmFinFaltam=c=>Array.isArray(c.previa?.salvado?.faltam)?c.previa.salvado.faltam.filter(f=>f&&f.campo):[];
+const pmFinPreenchido=v=>v!==null&&v!==undefined&&String(v).trim()!=='';
+// Uma opção de campo de lista: {id, nome} (ou valor/rótulo) ou o texto.
+const pmFinOpcao=o=>o&&typeof o==='object'?{v:o.id??o.valor??o.value??o.nome??'',t:String(o.nome??o.rotulo??o.label??o.id??'')}:{v:o,t:String(o??'')};
+// O Finalizar liga com a condição; no Novo, com um dos armazéns da prévia; no Salvado, com os campos que faltam.
+function pmFinPronto(c){
+ const p=c.previa;if(!p||c.busy||p.finalizado)return false;
+ if(c.condicao==='Novo')return p.novo?.ligado===true&&pmFinArmazens(p).some(a=>a.codigo===c.codigo);
+ if(c.condicao==='Salvado')return pmFinFaltam(c).every(f=>pmFinPreenchido(c.campos[f.campo]));
+ return false;
+}
+// Novo: o texto do DaVinci para o armazém de origem; outro armazém, "…fora do armazém de origem (.pi)".
+function pmFinTextoNovo(c){
+ const p=c.previa,arms=pmFinArmazens(p),a=arms.find(x=>x.codigo===c.codigo),origem=arms.find(x=>x.origem);
+ if(!pmFinVarios(p))return p.novo?.texto||'';
+ if(!a)return PM_FIN_ARMAZEM;
+ if(a.origem)return p.novo?.texto||`Armazém ${a.tag||a.codigo} do ${p.codigo} · ${pmFinEntrada(p.quantidade)}, no armazém de origem`;
+ return `Armazém ${a.tag||a.codigo} do ${p.codigo} · ${pmFinEntrada(p.quantidade)}${origem?`, fora do armazém de origem (${origem.tag||origem.codigo})`:''}`;
+}
+function pmFinVolta(c){
+ const p=c.previa;
+ if(p.finalizado)return `<span data-pm-fin-texto>${esc(p.finalizado.resumo||'')}</span>`;
+ if(c.condicao==='Novo'){
+  if(!pmFinVarios(p))return `<span data-pm-fin-texto>${esc(pmFinTextoNovo(c))}</span>`;
+  const caixas=pmFinArmazens(p).map(a=>`<label class="pm-fin-caixa"${pvTip(a.codigo)}><input type="checkbox" data-pm-fin-arm value="${esc(a.codigo)}" ${c.codigo===a.codigo?'checked':''} ${c.busy?'disabled':''}>${esc(a.tag||a.codigo)}${a.origem?' <small>origem</small>':''}</label>`).join('');
+  return `<div class="pm-fin-caixas" role="group" aria-label="Armazém">${caixas}</div><span class="pm-fin-texto" data-pm-fin-texto>${esc(pmFinTextoNovo(c))}</span>`;
+ }
+ if(c.condicao==='Salvado')return `<span data-pm-fin-texto>${esc(p.salvado?.texto||'')}</span>`;
+ return `<span class="pm-fin-escolha" data-pm-fin-texto>${esc(PM_FIN_ESCOLHA)}</span>`;
+}
+// Um campo que falta para o z (M-596): lista = caixinhas de escolha única; o resto, um campo de texto.
+function pmFinCampo(c,f){
+ const rotulo=String(f.rotulo||f.campo),atual=c.campos[f.campo];
+ if(f.tipo==='lista'){
+  const caixas=(Array.isArray(f.opcoes)?f.opcoes:[]).map(pmFinOpcao).map(o=>`<label class="pm-fin-caixa"><input type="checkbox" data-pm-fin-opcao="${esc(f.campo)}" value="${esc(String(o.v))}" ${pmFinPreenchido(atual)&&String(atual)===String(o.v)?'checked':''} ${c.busy?'disabled':''}>${esc(o.t)}</label>`).join('');
+  return `<div class="pm-fin-campo" role="group" aria-label="${esc(rotulo)}"><span>${esc(rotulo)}</span><div class="pm-fin-caixas pm-fin-opcoes">${caixas||'<small>Nenhuma opção cadastrada.</small>'}</div></div>`;
+ }
+ return `<label class="pm-fin-campo"><span>${esc(rotulo)}</span><input data-pm-fin-campo="${esc(f.campo)}" value="${esc(atual??'')}" maxlength="120" autocomplete="off" ${c.busy?'disabled':''}></label>`;
+}
+function pmFinCorpo(c){
+ const p=c.previa;
+ if(!p)return c.estado==='erro'?'<p class="pm-fin-nota">Não foi possível ler o lançamento. <button type="button" class="lst-link" data-pm-fin-tentar>Tentar de novo</button></p>':'<p class="pm-fin-nota">Carregando…</p>';
+ const feito=p.finalizado||null,novoOn=p.novo?.ligado===true,trava=c.busy||!!feito,marcada=feito?feito.condicao:c.condicao;
+ const caixa=(v,ligada,dica)=>`<label class="pm-fin-caixa${ligada?'':' is-off'}"${pvTip(dica)}><input type="checkbox" data-pm-fin-cond value="${v}" ${marcada===v?'checked':''} ${ligada&&!trava?'':'disabled'}>${v}</label>`;
+ const cond=`<div class="pm-fin-caixas" role="group" aria-label="Condição">${caixa('Novo',novoOn,novoOn?'':p.novo?.motivo)}${caixa('Salvado',true,'')}</div>`;
+ const linha=`<table class="pm-fin-tabela"><thead><tr><th>Produto</th><th>Código</th><th class="pv-right">Quantidade</th><th>Condição</th><th>Volta para</th></tr></thead><tbody><tr><td class="pm-fin-produto">${esc(p.produto||pvDash)}</td><td class="pv-mono">${esc(p.codigo||pvDash)}</td><td class="pv-right">${esc(qty(Number(p.quantidade)||1))}</td><td>${cond}</td><td class="pm-fin-volta" data-pm-fin-volta>${pmFinVolta(c)}</td></tr></tbody></table>`;
+ const notas=[];
+ if(feito)notas.push(`<p class="pm-fin-feito" data-pm-fin-feito>${esc(`Já finalizado em ${pmDia(feito.em)}${feito.resumo?`: ${pmFinPonto(feito.resumo)}`:'.'}`)}</p>`);
+ if(!feito&&!novoOn&&p.novo?.motivo)notas.push(`<p class="pm-fin-nota" data-pm-fin-motivo>${esc(`${p.novo.motivo}: só pode voltar como Salvado.`)}</p>`);
+ const outras=(Array.isArray(p.outras_pecas)?p.outras_pecas:[]).filter(o=>o&&o.codigo).map(o=>`${o.codigo} ${o.condicao||''}${o.tag?` (${o.tag})`:''}`.replace(/\s+/g,' ').trim());
+ if(outras.length)notas.push(`<p class="pm-fin-nota" data-pm-fin-outras>${esc(`Outras peças do pedido, já lançadas na Devolução: ${outras.join(', ')}.`)}</p>`);
+ if(!feito&&p.valor_vazio_aviso===true)notas.push(`<p class="pm-fin-aviso" data-pm-fin-valor>${esc(PM_FIN_VALOR_VAZIO)}</p>`);
+ // O DaVinci não conseguiu montar o z agora (o ERP fora do ar): o aviso; o Finalizar confere de novo no envio.
+ if(!feito&&c.condicao==='Salvado'&&p.salvado?.erro)notas.push(`<p class="pm-fin-aviso" data-pm-fin-salvado-erro>${esc(p.salvado.erro)}</p>`);
+ const faltam=!feito&&c.condicao==='Salvado'?pmFinFaltam(c):[],z=p.salvado?.codigo||'código novo';
+ const titulo=['voltar','reabilitar'].includes(p.salvado?.acao)?`Para o ${z}, falta preencher:`:`Para criar o ${z}, falta preencher:`;
+ const campos=faltam.length?`<div class="pm-fin-faltam" data-pm-fin-faltam><p class="pm-fin-nota">${esc(titulo)}</p><div class="pm-fin-campos">${faltam.map(f=>pmFinCampo(c,f)).join('')}</div></div>`:'';
+ return linha+notas.join('')+campos;
+}
+function pmFinErro(c,texto){const box=c.dialog.querySelector('.p2-dialog-error');if(!box)return;box.textContent=texto||'';box.hidden=!texto;}
+// O foco que o redesenho devolve: a caixinha ou o campo em que a pessoa estava.
+function pmFinFocoDe(el){
+ for(const attr of ['data-pm-fin-cond','data-pm-fin-arm','data-pm-fin-opcao'])if(el.hasAttribute?.(attr))return `[${attr}="${pvSel(el.getAttribute(attr))}"][value="${pvSel(el.value)}"]`;
+ return el.hasAttribute?.('data-pm-fin-campo')?`[data-pm-fin-campo="${pvSel(el.dataset.pmFinCampo)}"]`:'';
+}
+function pmFinDesenhar(c,foco=''){
+ const d=c.dialog;if(!d.isConnected)return;
+ const a=document.activeElement,sel=foco||(a&&a!==d&&d.contains(a)?pmFinFocoDe(a):'');
+ d.dataset.busy=c.busy?'1':'';
+ const numero=c.previa?.pedido_marketplace||c.previa?.pedido;if(numero)d.querySelector('.pm-fin-pedido').textContent=`Pedido ${numero}`;
+ d.querySelector('[data-pm-fin-corpo]').innerHTML=pmFinCorpo(c);
+ const ir=d.querySelector('[data-pm-fin-ir]');ir.textContent=c.busy?'Finalizando…':'Finalizar';ir.disabled=!pmFinPronto(c);
+ d.querySelector('[data-pm-fin-cancelar]').disabled=c.busy;d.querySelector('[data-pm-fin-fechar]').disabled=c.busy;
+ // Enviando, o foco fica na janela (o Esc chega nela e é travado).
+ if(c.busy){d.focus();return;}
+ if(sel){const el=d.querySelector(sel);if(el&&!el.disabled)el.focus();}
+}
+function pmFinAbrir(id){
+ const i=pm.itens.find(x=>x.id===id);if(!i||!pmEdita()||i.finalizado||pmFin?.busy)return;
+ if(pmMenu||pmValor){pmMenu='';pmValor=null;pmDesenhar();}
+ const numero=i.pedido_marketplace||i.pedido_bling||'';
+ const d=openProductDialog('pm-fin',PM_FIN_TITULO,`<button type="button" class="pm-fin-x" data-pm-fin-fechar aria-label="Fechar" title="Fechar">×</button><p class="pm-fin-pedido">Pedido ${esc(numero)}</p><div class="pm-fin-corpo" data-pm-fin-corpo></div><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-pm-fin-cancelar>Cancelar</button><button type="button" data-pm-fin-ir disabled>Finalizar</button></div>`);
+ d.classList.add('pm-fin-dialog');d.tabIndex=-1;
+ const c=pmFin={id,dialog:d,previa:null,estado:'lendo',condicao:'',codigo:'',campos:{},busy:false,seq:0};
+ // O fundo: o aperto e o clique fora da caixa da janela (o clique no recuo dela, não).
+ let fora=false;
+ const noFundo=e=>{if(e.target!==d)return false;const r=d.getBoundingClientRect();return !(r.width>0&&e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom);};
+ d.addEventListener('mousedown',e=>{fora=noFundo(e);});
+ d.addEventListener('click',e=>{
+  const t=e.target,era=fora;fora=false;
+  if(t.closest('[data-pm-fin-fechar],[data-pm-fin-cancelar]')){pmFinFechar(c);return;}
+  if(t.closest('[data-pm-fin-ir]')){pmFinEnviar(c);return;}
+  if(t.closest('[data-pm-fin-tentar]')){pmFinLer(c);return;}
+  if(era&&noFundo(e))pmFinFechar(c);
+ });
+ d.addEventListener('change',e=>pmFinMudou(c,e.target));
+ d.addEventListener('input',e=>{const campo=e.target.closest?.('[data-pm-fin-campo]');if(campo&&!c.busy){c.campos[campo.dataset.pmFinCampo]=campo.value;d.querySelector('[data-pm-fin-ir]').disabled=!pmFinPronto(c);}});
+ d.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){e.preventDefault();e.stopPropagation();pmFinFechar(c);return;}
+  if(e.key==='Enter'&&e.target.matches?.('[data-pm-fin-campo]'))e.preventDefault();
+ });
+ d.addEventListener('close',()=>{if(pmFin===c&&!c.busy)pmFin=null;});
+ d.focus();
+ pmFinLer(c);
+}
+async function pmFinLer(c){
+ const seq=++c.seq;c.previa=null;c.estado='lendo';pmFinErro(c,'');pmFinDesenhar(c);
+ let p=null,erro='';
+ try{p=await pmPedir('GET',`${PM_ROTA}/${encodeURIComponent(c.id)}/finalizar`);}catch(err){erro=err?.message||'Não foi possível ler o lançamento agora.';}
+ if(seq!==c.seq||!c.dialog.isConnected)return;
+ if(erro){c.estado='erro';pmFinErro(c,erro);pmFinDesenhar(c);return;}
+ c.previa=p;c.estado='ok';
+ // Já finalizado (outra aba, outro computador): a lista é lida de novo (a data, ou a entrada que falta).
+ if(p.finalizado)pmCarregar(true);
+ pmFinDesenhar(c,'[data-pm-fin-cond]:not(:disabled)');
+}
+function pmFinMudou(c,t){
+ if(c.busy||!c.previa||c.previa.finalizado)return;
+ const cond=t.closest?.('[data-pm-fin-cond]'),arm=t.closest?.('[data-pm-fin-arm]'),opcao=t.closest?.('[data-pm-fin-opcao]');
+ if(cond){
+  c.condicao=t.checked?cond.value:'';
+  // Novo: o armazém de origem (vários) ou o único; desmarcado de propósito, a pessoa escolhe outro.
+  if(c.condicao==='Novo'&&!c.codigo){const arms=pmFinArmazens(c.previa);c.codigo=(arms.find(a=>a.origem)||(pmFinVarios(c.previa)?null:arms[0]))?.codigo||'';}
+ }else if(arm)c.codigo=t.checked?arm.value:'';
+ else if(opcao){
+  const campo=opcao.dataset.pmFinOpcao,f=pmFinFaltam(c).find(x=>x.campo===campo),o=(Array.isArray(f?.opcoes)?f.opcoes:[]).map(pmFinOpcao).find(x=>String(x.v)===opcao.value);
+  c.campos[campo]=t.checked&&o?o.v:'';
+ }else return;
+ pmFinDesenhar(c);
+}
+function pmFinFechar(c){
+ if(c.busy)return;
+ c.seq++;const d=c.dialog;
+ if(d.isConnected){actionKeysDrop(d.dataset.idemScope);d.remove();}
+ if(pmFin===c)pmFin=null;
+ document.querySelector(`[data-pm-finalizar="${pvSel(c.id)}"]`)?.focus();
+}
+// O POST com a Idempotency-Key da janela (a mesma no reenvio do MESMO envio; só o 2xx a descarta). Sem resposta ou
+// 5xx: "Pode ter sido gravado: repita o MESMO envio…". A recusa leva o código e os campos que faltam do DaVinci.
+async function pmFinPost(id,body,scope){
+ const url=`${PM_ROTA}/${encodeURIComponent(id)}/finalizar`,assinatura=davinciSignature(url,body);
+ const headers={'Content-Type':'application/json',Accept:'application/json','Idempotency-Key':actionKey(assinatura,scope)};
+ let r;
+ try{r=await fetch(url,{method:'POST',credentials:'same-origin',headers,body:JSON.stringify(body)});}
+ catch(_){throw actionError(actionUncertain,true);}
+ let d=null;try{d=await r.json();}catch(_){}
+ if(r.ok){actionKeyDone(assinatura);return d||{};}
+ let texto;
+ if(r.status===401)texto='Sua sessão terminou. Entre de novo no DaVinci.';
+ else if(r.status===403)texto=d?.detail?.message||'Você não tem acesso a esta ação.';
+ else texto=davinciErrorText(d,r.status,true);
+ const erro=actionError(texto,texto===actionUncertain);erro.code=d?.detail?.code||'';erro.faltam=d?.detail?.faltam;throw erro;
+}
+async function pmFinEnviar(c){
+ if(c.busy||!pmFinPronto(c))return;
+ const d=c.dialog;
+ const body=c.condicao==='Novo'?{condicao:'Novo',codigo:c.codigo,campos:{}}:{condicao:'Salvado',codigo:null,campos:Object.fromEntries(pmFinFaltam(c).map(f=>{const v=c.campos[f.campo];return [f.campo,typeof v==='string'?v.trim():v];}))};
+ c.busy=true;pmFinErro(c,'');pmFinDesenhar(c);
+ try{
+  const r=await pmFinPost(c.id,body,d.dataset.idemScope);
+  c.busy=false;d.dataset.busy='';
+  pmFinFeito(c.id,r);
+  if(d.isConnected){actionKeysDrop(d.dataset.idemScope);d.remove();}
+  if(pmFin===c)pmFin=null;
+  message([r.mensagem||PM_FIN_MSG,pmFinPonto(r.resumo)].filter(Boolean).join(' '),!!r.estoque_status&&!['ok','conferindo'].includes(r.estoque_status));
+  pmDesenhar();
+ }catch(err){
+  c.busy=false;
+  // Faltou campo para o z: o que o DaVinci pediu entra na janela, com as respostas de antes.
+  if(err.code==='faltam_campos'&&Array.isArray(err.faltam)&&c.previa?.salvado){const tem=new Set(pmFinFaltam(c).map(f=>f.campo));c.previa.salvado={...c.previa.salvado,faltam:[...pmFinFaltam(c),...err.faltam.filter(f=>f&&f.campo&&!tem.has(f.campo))]};}
+  // Já finalizado ou fora da Manutenção (outra aba): a lista é lida de novo.
+  if(['ja_finalizado','fora_da_manutencao'].includes(err.code))pmCarregar(true);
+  if(!d.isConnected){d.dataset.busy='';message(err.message,true);return;}
+  pmFinErro(c,err.message);pmFinDesenhar(c,'[data-pm-fin-ir]');
+ }
+}
