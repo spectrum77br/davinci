@@ -8,9 +8,9 @@ visualmente igual ao Tuta".
       As pastas da caixa com a quantidade — "Todas" no topo, as de sistema na
       ordem do Tuta (Entrada, Rascunhos, Enviados, Lixeira, Arquivo, Spam), em
       português, e as pessoais A–Z — e as LOJAS que aparecem na caixa, com a
-      quantidade (+ sem loja, segurança, privado). Com `loja`, a quantidade
-      das pastas é só a daquela loja; com `pasta`, a das lojas é só a daquela
-      pasta (`total` = sem o filtro).
+      quantidade (+ sem loja, segurança, privado). Com `loja` (uma ou várias:
+      `?loja=a&loja=b`, M-732), a quantidade das pastas é só a dessas lojas;
+      com `pasta`, a das lojas é só a daquela pasta (`total` = sem o filtro).
   GET /api/mail/mailboxes/{id}/lista?pasta=&loja=&q=&antes=&limite=
       Uma página de resumos, o mais novo primeiro: data, direção, remetente,
       assunto, anexos, a pasta e o SELO da loja — nunca o texto. O de
@@ -41,6 +41,7 @@ import hashlib
 import json
 import re
 import unicodedata
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 from uuid import UUID
@@ -110,6 +111,31 @@ def _loja(valor: str | None) -> str | None:
     if not _RE_LOJA.match(valor):
         raise _invalido("loja")
     return valor
+
+
+# M-732 (Harry 10/12/2026, Prévia 139): o filtro Conta/Plataforma da aba E-mail escolhe UMA OU
+# VÁRIAS contas (`?loja=a&loja=b`; uma só continua igual). A plataforma vira, na tela, as contas
+# dela. Sem nenhuma = sem filtro.
+_MAX_LOJAS = 300
+
+
+def _lojas(valores: list[str] | None) -> tuple[str, ...] | None:
+    escolhidas: list[str] = []
+    for valor in valores or []:
+        loja = _loja(valor)
+        if loja is not None and loja not in escolhidas:
+            escolhidas.append(loja)
+    if len(escolhidas) > _MAX_LOJAS:
+        raise _invalido("loja")
+    return tuple(escolhidas) or None
+
+
+def _equivalentes(lojas: str | Sequence[str], cad: rotear.Cadastro) -> list[str]:
+    """As chaves cruas de todas as contas escolhidas (a ficha e a integração de cada uma)."""
+    saida: set[str] = set()
+    for loja in (lojas,) if isinstance(lojas, str) else lojas:
+        saida.update(indice.equivalentes(loja, cad))
+    return sorted(saida)
 
 
 def cursor(recebido_em: datetime, message_id: UUID) -> str:
@@ -269,10 +295,10 @@ async def _contar_pastas(
     mailbox: MailMailbox,
     cad: rotear.Cadastro,
     *,
-    loja: str | None,
+    loja: str | Sequence[str] | None,
     user: User,
 ) -> dict[tuple[str, str], int]:
-    if loja is None:
+    if not loja:
         # Sem filtro de loja: só o índice (sem a meta) — o mais barato.
         i = MailCaixaIndice
         q = (
@@ -288,7 +314,7 @@ async def _contar_pastas(
         caixa = indice.linhas_da_caixa(mailbox.id)
         q = (
             select(caixa.c.pasta_chave, caixa.c.pasta_tipo, func.count())
-            .where(caixa.c.chave.in_(indice.equivalentes(loja, cad)))
+            .where(caixa.c.chave.in_(_equivalentes(loja, cad)))
             .where(
                 mail_admin.filtro_da_caixa(user, caixa.c.message_id),
                 mail_bridge_sync.visible_in_inventory(mailbox, caixa.c.message_id),
@@ -426,14 +452,14 @@ async def montar_pastas(
     user: User,
     *,
     cad: rotear.Cadastro | None = None,
-    loja: str | None = None,
+    loja: str | Sequence[str] | None = None,
     incluir_historicas: bool = False,
 ) -> list[dict[str, Any]]:
     """As pastas da caixa (índice + catálogo para dono/admin), com nome e números,
     na ordem do Tuta. Usada também pela lista de usuários do e-mail (12/11/2026)."""
     todas = await _contar_pastas(session, mailbox, cad, loja=None, user=user)
     filtradas = (
-        todas if loja is None else await _contar_pastas(session, mailbox, cad, loja=loja, user=user)
+        todas if not loja else await _contar_pastas(session, mailbox, cad, loja=loja, user=user)
     )
     nomes = await _nomes_das_pastas(session, mailbox, {c for c, _t in todas}, user)
     # O dono e o admin veem também as pastas novas/vazias logo após o sync. Quem
@@ -480,11 +506,11 @@ async def pastas_da_caixa(
     session: Session,
     user: MailReader,
     response: Response,
-    loja: str | None = Query(default=None, max_length=40),
+    loja: list[str] | None = Query(default=None),
     pasta: str | None = Query(default=None, max_length=40),
 ) -> dict[str, Any]:
     mailbox = await readable_mailbox(session, mailbox_id, user)
-    loja, pasta = _loja(loja), _pasta(pasta)
+    lojas, pasta = _lojas(loja), _pasta(pasta)
     base, faltam = await indice.preparar(session, mailbox)
     await session.commit()
     if faltam:
@@ -498,7 +524,9 @@ async def pastas_da_caixa(
         )
         faltam = int(await session.scalar(select(func.count()).select_from(faltando)) or 0)
     cad = base.cad
-    itens = await montar_pastas(session, mailbox, user, cad=cad, loja=loja, incluir_historicas=True)
+    itens = await montar_pastas(
+        session, mailbox, user, cad=cad, loja=lojas, incluir_historicas=True
+    )
 
     lojas_todas = await _contar_lojas(session, mailbox, cad, pasta=None, user=user)
     lojas_filtradas = (
@@ -679,13 +707,13 @@ async def lista_da_caixa(
     user: MailReader,
     response: Response,
     pasta: str | None = Query(default=None, max_length=40),
-    loja: str | None = Query(default=None, max_length=40),
+    loja: list[str] | None = Query(default=None),
     antes: str | None = Query(default=None, max_length=64),
     q: str | None = Query(default=None, max_length=120),
     limite: int = Query(default=POR_PAGINA, ge=1, le=100),
 ) -> dict[str, Any]:
     mailbox = await readable_mailbox(session, mailbox_id, user)
-    pasta, loja, depois_de = _pasta(pasta), _loja(loja), _antes(antes)
+    pasta, lojas, depois_de = _pasta(pasta), _lojas(loja), _antes(antes)
     busca = normalizar_busca(q or "")
     base, faltam = await indice.preparar(session, mailbox)
     await session.commit()
@@ -707,8 +735,8 @@ async def lista_da_caixa(
     )
     if pasta is not None:
         consulta = consulta.where(caixa.c.pasta_chave == pasta)
-    if loja is not None:
-        consulta = consulta.where(caixa.c.chave.in_(indice.equivalentes(loja, base.cad)))
+    if lojas is not None:
+        consulta = consulta.where(caixa.c.chave.in_(_equivalentes(lojas, base.cad)))
 
     itens: list[dict[str, Any]] = []
     selos_cache: dict[str, dict] = {}

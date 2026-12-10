@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { Download, Folder, Mail, MessageSquare, Paperclip, Plus, RefreshCw, Search, Send, Settings2, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-vue-next'
-import type { ResumoLoja } from '~/components/AtendimentoPlataforma.vue'
+import { ChevronDown, Download, Folder, MessageSquare, Paperclip, RefreshCw, Search, Send, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-vue-next'
+import { plataformaInfo, type ResumoLoja } from '~/components/AtendimentoPlataforma.vue'
+import { useSelecaoLote, type RespostaLote } from '~/composables/useSelecaoLote'
 import type { ContagensDeConversa } from '~/components/AtendimentoMailFilas.vue'
 import type { MailAttachment } from '~/lib/mailHtml'
 import type { ComposeAction, ComposeSource } from '~/lib/mailCompose'
@@ -74,7 +75,7 @@ const more = ref(false)
 const draft = ref('')
 const fromAddress = ref('')
 const draftRequestId = ref('')
-const composer = ref<{ open: (action: ComposeAction, source: ComposeSource | null, text?: string, from?: string) => Promise<void> } | null>(null)
+const composer = ref<{ open: (action: ComposeAction, source: ComposeSource | null, text?: string, from?: string) => Promise<void>; composeAllowed: boolean } | null>(null)
 const composerActive = ref(false)
 const showSetup = ref(false)
 const setupBusy = ref(false)
@@ -87,7 +88,16 @@ let detailGeneration = 0
 const folders = ref<FolderItem[]>([])
 const mailStores = ref<StoreItem[]>([])
 const folderId = ref<string | null>(null)
-const storeKey = ref<string | null>(null)
+// M-732 (Harry 10/12/2026, Prévia 139): o filtro da linha — Plataforma (uma ou várias) e Conta (uma
+// ou várias, com "Buscar conta…", "Marcar todas · Limpar" e o símbolo + nome + quantidade). Vão ao
+// servidor como as CONTAS escolhidas (`?loja=a&loja=b`, routers/mail_caixa.py): a plataforma vira
+// as contas dela. A lista e os números das pastas mostram só o que essas contas receberam.
+// Substitui a lista CONTAS embaixo das pastas (o dono: "exclua a visualização de contas embaixo das
+// pastas") e o seletor de conta da tela estreita.
+const plataformasEscolhidas = ref<string[]>([])
+const contasEscolhidas = ref<string[]>([])
+const buscaConta = ref('')
+const menuFiltro = ref<'' | 'plataforma' | 'conta'>('')
 const searchInput = ref('')
 const searchTerm = ref('')
 const accessVersion = ref<string | null>(null)
@@ -117,7 +127,29 @@ let listRequest: { key: string; append: boolean; promise: Promise<void> } | null
 let refreshRequest: Promise<void> | null = null
 let manualRefreshRequested = false
 const currentFolder = computed(() => folders.value.find((item) => item.id === folderId.value) || null)
-const currentStore = computed(() => (storeKey.value ? mailStores.value.find((item) => item.chave === storeKey.value) || null : null))
+// As contas da caixa (as lojas com plataforma; "sem loja", "segurança" e "privado" não são conta).
+const contasDaCaixa = computed(() => mailStores.value.filter((item) => !!item.plataforma))
+const nomeDaConta = (item: StoreBadge) => item.loja || item.rotulo
+const plataformasDaCaixa = computed(() => {
+  const soma = new Map<string, number>()
+  for (const item of contasDaCaixa.value) soma.set(item.plataforma!, (soma.get(item.plataforma!) ?? 0) + (Number(item.quantidade) || 0))
+  return [...soma].map(([codigo, quantidade]) => ({ codigo, nome: plataformaInfo(codigo).nome, quantidade }))
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+})
+// A lista do menu Conta: só as das plataformas escolhidas, e a busca pelo nome.
+const contasNoMenu = computed(() => {
+  const plats = new Set(plataformasEscolhidas.value)
+  const termo = buscaConta.value.trim().toLocaleLowerCase('pt-BR')
+  return contasDaCaixa.value.filter((item) => (!plats.size || plats.has(item.plataforma!)) && (!termo || nomeDaConta(item).toLocaleLowerCase('pt-BR').includes(termo)))
+})
+// O que vai ao servidor: as contas marcadas; sem nenhuma marcada, todas as das plataformas escolhidas.
+const lojasDoFiltro = computed<string[]>(() => {
+  if (contasEscolhidas.value.length) return [...contasEscolhidas.value].sort()
+  if (!plataformasEscolhidas.value.length) return []
+  const plats = new Set(plataformasEscolhidas.value)
+  return contasDaCaixa.value.filter((item) => plats.has(item.plataforma!)).map((item) => item.chave).sort()
+})
+const filtrando = computed(() => lojasDoFiltro.value.length > 0)
 // Sections (08/10/2026): "Caixas" is this screen, unchanged; "Filas" is the
 // Atendimento layer on top of it (emails without store/link, suspicious,
 // summaries, sends to review). Whoever is neither a mailbox owner nor an admin
@@ -143,13 +175,8 @@ function chooseSection(value: Section) {
   chosenSection.value = value
   emit('update:rememberedSection', value)
 }
-const section = computed(() => {
-  if (chosenSection.value === 'admin' && canAdministerUsers.value) return 'admin'
-  if (chosenSection.value === 'queues' && seesQueues.value) return 'queues'
-  if (chosenSection.value === 'mailboxes') return 'mailboxes'
-  if (!initialSectionResolved.value) return 'loading'
-  return seesQueues.value && !props.isAdmin && !mailboxes.value.length ? 'queues' : 'mailboxes'
-})
+// M-732: saem as subabas — a aba E-mail é só a visão das caixas (e só para administrador).
+const section = computed<Section | 'loading'>(() => 'mailboxes')
 watch(() => props.waitingReady, (ready) => {
   if (!ready || initialSectionResolved.value) return
   // Só decide o destino inicial; uma seção escolhida pela pessoa ou lembrada
@@ -246,7 +273,7 @@ function indexRouteMissing(reason: any) {
 async function loadIndexed(id: string, append: boolean, cursor = nextCursor.value) {
   const query = new URLSearchParams({ limite: '50' })
   if (folderId.value) query.set('pasta', folderId.value)
-  if (storeKey.value) query.set('loja', storeKey.value)
+  for (const loja of lojasDoFiltro.value) query.append('loja', loja)
   if (searchTerm.value) query.set('q', searchTerm.value)
   if (append && cursor) query.set('antes', cursor)
   const result = await api<{ itens: IndexItem[]; proximo: string | null; faltam: number }>(`/api/mail/mailboxes/${id}/lista?${query}`, READ_OPTIONS)
@@ -254,7 +281,7 @@ async function loadIndexed(id: string, append: boolean, cursor = nextCursor.valu
 }
 
 function listKey() {
-  return JSON.stringify([mailboxId.value, folderId.value, storeKey.value, searchTerm.value, selectionEpoch])
+  return JSON.stringify([mailboxId.value, folderId.value, lojasDoFiltro.value, searchTerm.value, selectionEpoch])
 }
 
 async function loadFolders(): Promise<void> {
@@ -277,7 +304,7 @@ async function readFolders(key: string) {
   const id = mailboxId.value
   const query = new URLSearchParams()
   if (folderId.value) query.set('pasta', folderId.value)
-  if (storeKey.value) query.set('loja', storeKey.value)
+  for (const loja of lojasDoFiltro.value) query.append('loja', loja)
   const search = query.toString()
   try {
     const result = await api<{ pastas: FolderItem[]; lojas: StoreItem[]; faltam: number; inventario_tuta?: InventarioTuta | null; acesso_versao?: string }>(`/api/mail/mailboxes/${id}/pastas${search ? `?${search}` : ''}`, READ_OPTIONS)
@@ -291,9 +318,14 @@ async function readFolders(key: string) {
     lastFoldersAt = Date.now()
     // The chosen folder/store is gone (emails moved away): back to all.
     const lostFolder = !!folderId.value && !result.pastas.some((item) => item.id === folderId.value)
-    const lostStore = !!storeKey.value && !result.lojas.some((item) => item.chave === storeKey.value)
+    const vivas = new Set(result.lojas.map((item) => item.chave))
+    const platsVivas = new Set(result.lojas.map((item) => item.plataforma).filter(Boolean))
+    const lostStore = contasEscolhidas.value.some((chave) => !vivas.has(chave)) || plataformasEscolhidas.value.some((codigo) => !platsVivas.has(codigo))
     if (lostFolder) folderId.value = null
-    if (lostStore) storeKey.value = null
+    if (lostStore) {
+      contasEscolhidas.value = contasEscolhidas.value.filter((chave) => vivas.has(chave))
+      plataformasEscolhidas.value = plataformasEscolhidas.value.filter((codigo) => platsVivas.has(codigo))
+    }
     if (scopeChanged) {
       // Store/order access can change without removing the mailbox itself.
       // Close cached content; the person's unsent draft stays in memory.
@@ -308,7 +340,7 @@ async function readFolders(key: string) {
     }
   } catch (reason) {
     if (!disposed && generation === foldersGeneration && key === listKey() && accessLost(reason)) {
-      const legacyRouteMissing = listSource.value === 'plain' && !searchTerm.value && !folderId.value && !storeKey.value && indexRouteMissing(reason)
+      const legacyRouteMissing = listSource.value === 'plain' && !searchTerm.value && !folderId.value && !filtrando.value && indexRouteMissing(reason)
       folders.value = []; mailStores.value = []; organizing.value = 0
       if (!legacyRouteMissing) {
         resetList()
@@ -341,10 +373,62 @@ function resetList() {
 
 function chooseFilter(kind: 'folder' | 'store', value: string | null) {
   if (sending.value || deleting.value || disposed || section.value !== 'mailboxes') return
-  if (kind === 'folder') folderId.value = value
-  else storeKey.value = value
+  if (kind !== 'folder') return // M-732: a conta é escolhida na linha do filtro
+  folderId.value = value
   resetList()
   void loadList()
+}
+
+// O filtro Plataforma/Conta mudou: relê a lista e os números (só se o que vai ao servidor mudou).
+function aplicarFiltro(antes: string) {
+  if (disposed || section.value !== 'mailboxes' || antes === JSON.stringify(lojasDoFiltro.value)) return
+  resetList()
+  void loadList()
+}
+function mexerNoFiltro(mudar: () => void) {
+  if (sending.value || deleting.value || disposed) return
+  const antes = JSON.stringify(lojasDoFiltro.value)
+  mudar()
+  aplicarFiltro(antes)
+}
+function alternarPlataforma(codigo: string) {
+  mexerNoFiltro(() => {
+    const lista = plataformasEscolhidas.value
+    plataformasEscolhidas.value = lista.includes(codigo) ? lista.filter((item) => item !== codigo) : [...lista, codigo]
+    // Uma conta marcada que não é das plataformas escolhidas sai da escolha.
+    const plats = new Set(plataformasEscolhidas.value)
+    if (plats.size) contasEscolhidas.value = contasEscolhidas.value.filter((chave) => plats.has(contasDaCaixa.value.find((item) => item.chave === chave)?.plataforma ?? ''))
+  })
+}
+function limparPlataformas() { mexerNoFiltro(() => { plataformasEscolhidas.value = [] }) }
+function alternarConta(chave: string) {
+  mexerNoFiltro(() => {
+    const lista = contasEscolhidas.value
+    contasEscolhidas.value = lista.includes(chave) ? lista.filter((item) => item !== chave) : [...lista, chave]
+  })
+}
+function marcarTodasContas() {
+  mexerNoFiltro(() => { contasEscolhidas.value = [...new Set([...contasEscolhidas.value, ...contasNoMenu.value.map((item) => item.chave)])] })
+}
+function limparContas() { mexerNoFiltro(() => { contasEscolhidas.value = [] }) }
+function abrirMenu(qual: 'plataforma' | 'conta') {
+  menuFiltro.value = menuFiltro.value === qual ? '' : qual
+  if (menuFiltro.value === 'conta') buscaConta.value = ''
+}
+function fecharMenu() { menuFiltro.value = '' }
+function fecharMenuNoEsc(event: KeyboardEvent) { if (event.key === 'Escape') fecharMenu() }
+
+// O título de cada e-mail (M-732): só o símbolo da plataforma e o nome da conta, como no cadastro.
+// E-mail sem conta (sem loja, segurança, privado) mostra o remetente.
+function contaDoEmail(item: Summary): string {
+  return item.store?.plataforma ? nomeDaConta(item.store) : ''
+}
+
+// A "Nova mensagem" (amarelo) da linha do filtro abre o mesmo editor de antes.
+const podeNovaMensagem = computed(() => canCompose.value && !mailbox.value?.leitura_filtrada && composer.value?.composeAllowed === true)
+function novaMensagem() {
+  if (!podeNovaMensagem.value || sending.value || deleting.value) return
+  void composer.value?.open('new', null)
 }
 
 // Search runs on Enter/Buscar: encrypted mail is searched on the server,
@@ -449,7 +533,7 @@ async function readMessages(append: boolean, preservePages: boolean, key: string
     if (!append || listSource.value === 'index') {
       let indexed = await loadIndexed(id, append).catch((reason) => {
         // Filters require the index; only a missing unfiltered route falls back.
-        if (append || folderId.value || storeKey.value || searchTerm.value || !indexRouteMissing(reason)) throw reason
+        if (append || folderId.value || filtrando.value || searchTerm.value || !indexRouteMissing(reason)) throw reason
         return null
       })
       if (!current()) return
@@ -575,7 +659,9 @@ watch(mailboxId, () => {
   inventarioTuta.value = null
   mailStores.value = []
   folderId.value = null
-  storeKey.value = null
+  plataformasEscolhidas.value = []
+  contasEscolhidas.value = []
+  menuFiltro.value = ''
   nextCursor.value = null
   organizing.value = 0
   openedSummary.value = null
@@ -696,6 +782,56 @@ async function deleteMessage() {
     if (!disposed) { if (!detail.value) await loadList(); schedulePoll() }
   }
 }
+// A caixinha de cada e-mail (M-732): "Selecionar todos" marca os e-mails carregados; a lixeira manda
+// os marcados para a Lixeira desta caixa (dá para desfazer lá) — a mesma rota de lote das Filas
+// (POST /api/atendimento/email/lixeira-lote, até 100 por vez; cada um com a regra do excluir de hoje).
+const LOTE_LIXEIRA = 100
+const selecao = useSelecaoLote<Summary>({
+  itens: messages,
+  idDe: (item) => item.id,
+  nomeDe: (item) => item.subject || '(Sem assunto)',
+  singular: 'e-mail',
+  plural: 'e-mails',
+  genero: 'o',
+  limparAo: [mailboxId, folderId, lojasDoFiltro, searchTerm],
+  excluir: {
+    pode: canManageMessages,
+    dica: 'Só administrador',
+    titulo: 'Excluir os e-mails selecionados',
+    frase: (itens) => itens.length === 1
+      ? '1 e-mail vai para a Lixeira desta caixa. Dá para desfazer na Lixeira desta caixa; o original continua no Tuta.'
+      : `${itens.length.toLocaleString('pt-BR')} e-mails vão para a Lixeira desta caixa. Dá para desfazer na Lixeira desta caixa; o original continua no Tuta.`,
+    lote: async (ids) => {
+      const resposta: RespostaLote & { excluidos: string[]; recusados: { id: string; motivo: string }[] } = { excluidos: [], recusados: [] }
+      for (let i = 0; i < ids.length; i += LOTE_LIXEIRA) {
+        const parte = ids.slice(i, i + LOTE_LIXEIRA)
+        const r = await api<{ excluidos: string[]; falhas: { id: string; code: string }[] }>('/api/atendimento/email/lixeira-lote', {
+          method: 'POST', body: { tipo: 'emails', itens: parte.map((id) => ({ id })) },
+        })
+        resposta.excluidos.push(...r.excluidos)
+        resposta.recusados.push(...r.falhas.map((f) => ({ id: f.id, motivo: knownErrors[f.code] || 'Não foi possível excluir este e-mail.' })))
+      }
+      return resposta
+    },
+  },
+  aoTerminar: (r) => {
+    if (detail.value && r.feitos.includes(detail.value.id)) {
+      ++detailGeneration
+      detail.value = null; openedSummary.value = null
+      draft.value = ''; draftRequestId.value = ''
+      deleteTarget.value = null; deleteReason.value = ''
+    }
+    resetList()
+    void loadList()
+  },
+})
+
+// O Atualizar da linha limpa a seleção antes de reler (o padrão da peça de lote).
+function atualizar() {
+  selecao.limpar()
+  void refresh()
+}
+
 function changedAdministration() {
   ++detailGeneration
   resetList()
@@ -725,6 +861,8 @@ watch(newMailboxId, (id) => { if (id && props.isAdmin) configuring.value = true 
 
 onMounted(async () => {
   mounted = true
+  document.addEventListener('click', fecharMenu)
+  document.addEventListener('keydown', fecharMenuNoEsc)
   document.addEventListener('visibilitychange', resumePolling)
   window.addEventListener('focus', resumePolling)
   // Leitores precisam descobrir as caixas autorizadas mesmo começando nas
@@ -740,6 +878,8 @@ onBeforeUnmount(() => {
   disposed = true
   mounted = false
   clearTimeout(timer)
+  document.removeEventListener('click', fecharMenu)
+  document.removeEventListener('keydown', fecharMenuNoEsc)
   document.removeEventListener('visibilitychange', resumePolling)
   window.removeEventListener('focus', resumePolling)
   ++listGeneration
@@ -749,138 +889,79 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="space-y-4" aria-label="Central de e-mail">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h2 class="flex items-center gap-2 text-lg font-semibold"><Mail class="h-5 w-5" /> E-mail</h2>
-        <p v-if="section === 'queues'" class="text-sm text-muted-foreground" data-mail-filas-descricao>{{ canOperate ? 'Os e-mails das contas que precisam de alguém: sem conta, sem vínculo, chamados dos sites, falta responder, suspeitos, resumos e respostas a conferir.' : canReadQueues ? 'Os e-mails das suas contas e os que ainda não têm conta: sem conta, sem vínculo, falta responder, suspeitos, resumos e respostas a conferir. Aqui você só vê.' : 'Os chamados dos sites, os e-mails das contas esperando resposta e todas as conversas de e-mail.' }}</p>
-        <p v-else-if="section === 'admin'" class="text-sm text-muted-foreground">Quem vê quais caixas de e-mail. Só administradores.</p>
-        <p v-else class="text-sm text-muted-foreground">Caixas de e-mail para administradores e leitores expressamente autorizados.</p>
-      </div>
-      <div v-if="section === 'mailboxes'" class="flex gap-2">
-        <button v-if="isAdmin" class="inline-flex items-center gap-2 rounded border px-3 py-2 text-sm" @click="showSetup = !showSetup"><Plus class="h-4 w-4" /> Cadastrar caixa</button>
-        <button class="inline-flex items-center gap-2 rounded border px-3 py-2 text-sm" :disabled="loading || sending || deleting" @click="refresh()"><RefreshCw class="h-4 w-4" /> Atualizar</button>
-      </div>
-    </div>
+  <section class="space-y-3" aria-label="Central de e-mail">
+    <!-- M-732 (Harry 10/12/2026, Prévia 139): sem título, sem subabas (Filas e Administração), sem
+         o cadastro de caixa, sem Configurar e sem a linha Nova mensagem/Rascunhos do DaVinci/Meus envios.
+         UMA linha de filtro: caixa | busca | Plataforma | Conta | Nova mensagem | Atualizar | Lixeira
+         desta caixa | Desativar respostas e, à direita, Selecionar todos | lixeira | N selecionados. -->
+    <p v-if="error" role="alert" class="rounded border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{{ error }}</p>
+    <p v-if="notice" role="status" class="rounded border bg-muted/40 p-3 text-xs">{{ notice }}</p>
 
-    <p v-if="section === 'loading'" role="status" class="rounded border p-4 text-sm text-muted-foreground">Carregando e-mails…</p>
+    <div v-if="!mailboxes.length && !loading" class="rounded-lg border border-dashed p-10 text-center text-muted-foreground">Nenhuma caixa de e-mail cadastrada.</div>
 
-    <!-- Sections: the mailboxes (this screen) and the Atendimento queues (who operates Atendimento) -->
-    <div v-if="seesQueues || canAdministerUsers" class="flex gap-1 overflow-x-auto border-b" role="tablist" aria-label="Seções do e-mail" data-mail-sections>
-      <button
-        v-if="isAdmin || mailboxes.length"
-        type="button"
-        role="tab"
-        :aria-selected="section === 'mailboxes'"
-        :disabled="sending || deleting || !!resolving"
-        class="-mb-px border-b-2 px-3 py-1.5 text-sm"
-        :class="section === 'mailboxes' ? 'border-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground'"
-        @click="chooseSection('mailboxes')"
-      >Caixas</button>
-      <button
-        v-if="seesQueues"
-        type="button"
-        role="tab"
-        :aria-selected="section === 'queues'"
-        :disabled="sending || deleting || !!resolving"
-        class="-mb-px border-b-2 px-3 py-1.5 text-sm"
-        :class="section === 'queues' ? 'border-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground'"
-        @click="chooseSection('queues')"
-      >
-        Filas
-        <span
-          v-if="unreadCount"
-          class="ml-1 inline-flex min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-4 text-white tabular-nums"
-          :title="`${unreadCount} conversa(s) de e-mail não lida(s)`"
-          :aria-label="`${unreadCount} conversa(s) de e-mail não lida(s)`"
-          data-mail-unread
-        >{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
-      </button>
-      <button v-if="canAdministerUsers" type="button" role="tab" :aria-selected="section === 'admin'" :disabled="sending || deleting || !!resolving" class="-mb-px shrink-0 border-b-2 px-3 py-1.5 text-sm" :class="section === 'admin' ? 'border-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground'" data-mail-admin-tab @click="chooseSection('admin')">Administração</button>
-    </div>
-
-    <AtendimentoMailUsuarios v-if="canAdministerUsers && section === 'admin'" @mudou="changedAdministration" />
-
-    <AtendimentoMailFilas
-      v-if="seesQueues && section === 'queues'"
-      :is-admin="isAdmin"
-      :pode-mexer="!!canOperate"
-      :pode-ler-filas="!!canReadQueues"
-      :pode-excluir="!!canManageQueues"
-      :lojas="stores || []"
-      :pausado="!!paused"
-      :tique="refreshTick"
-      :contagens-de-conversa="conversationCounts"
-      :atualizar-contagens-de-conversa="refreshConversationCounts"
-      @abrir-conversa="(id: string) => emit('openConversation', id)"
-    />
-
-    <template v-if="section === 'mailboxes'">
-      <p v-if="error" role="alert" class="rounded border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{{ error }}</p>
-      <p v-if="notice" role="status" class="rounded border bg-muted/40 p-3 text-xs">{{ notice }}</p>
-
-      <form v-if="showSetup && isAdmin" class="grid gap-3 rounded-lg border p-4 md:grid-cols-2" @submit.prevent="createMailbox">
-        <label class="text-sm">Nome da caixa<input v-model="setup.label" required maxlength="120" class="mt-1 w-full rounded border bg-background p-2" placeholder="Ex.: Caixa principal" /></label>
-        <label class="text-sm">Endereço principal<input v-model="setup.address" required type="email" class="mt-1 w-full rounded border bg-background p-2" autocomplete="off" /></label>
-        <label class="text-sm md:col-span-2">Outros remetentes autorizados da mesma conta<textarea v-model="setup.aliases" class="mt-1 w-full rounded border bg-background p-2" rows="2" placeholder="Opcional: um endereço por linha" /></label>
-        <p class="text-xs text-muted-foreground md:col-span-2">O login e a senha Tuta ficam no Mac. Esta etapa cadastra a caixa para seu usuário e não conecta nem envia e-mails.</p>
-        <button class="w-fit rounded bg-primary px-4 py-2 text-sm text-primary-foreground" :disabled="setupBusy">{{ setupBusy ? 'Cadastrando…' : 'Cadastrar caixa privada' }}</button>
-      </form>
-
-      <div v-if="newAgentToken" class="space-y-2 rounded border p-4">
-        <p class="font-medium">Chave de conexão do Mac</p>
-        <p class="text-sm text-muted-foreground">Salve esta chave no arquivo privado de configuração do conector local. Ela aparece uma vez e dá acesso somente a esta caixa.</p>
-        <label class="block text-xs">Identificador da caixa<input :value="newMailboxId" readonly class="mt-1 w-full rounded border bg-background p-2 font-mono" /></label>
-        <label class="block text-xs">Chave privada<input :value="newAgentToken" readonly type="password" autocomplete="off" class="mt-1 w-full rounded border bg-background p-2 font-mono" /></label>
-        <button class="rounded border px-3 py-2 text-sm" @click="newAgentToken = ''; newMailboxId = ''">Já salvei — ocultar</button>
-      </div>
-
-      <div v-if="!mailboxes.length && !loading" class="rounded-lg border border-dashed p-10 text-center text-muted-foreground">Nenhuma caixa disponível para seu usuário. Um administrador pode cadastrar uma caixa e conectá-la pelo Mac.</div>
-
-      <template v-if="mailbox">
-        <div class="flex flex-wrap items-center gap-3 rounded-lg border p-3">
-          <select v-model="mailboxId" aria-label="Caixa de e-mail" :disabled="sending || deleting || composerActive" class="max-w-full rounded border bg-background p-2 text-sm"><option v-for="item in mailboxes" :key="item.id" :value="item.id">{{ item.label }}<template v-if="item.address"> · {{ item.address }}</template><template v-else-if="item.leitura_filtrada"> · acesso por contas</template></option></select>
-          <span class="text-sm">{{ states[mailbox.state] || 'Conexão precisa de atenção' }}</span>
-          <span class="text-xs text-muted-foreground">Última leitura: {{ date(mailbox.last_sync_at) }}</span>
-          <span v-if="readOnly" class="ml-auto text-xs text-muted-foreground" data-mail-read-only>{{ canAnswer ? 'Você pode responder e operar os e-mails permitidos desta caixa.' : mailbox.leitura_filtrada ? 'Você vê somente os e-mails permitidos desta caixa (sem responder nem configurar).' : 'Você só vê esta caixa (sem responder nem configurar).' }}</span>
-          <button v-if="isAdmin && !readOnly" class="ml-auto rounded border px-3 py-2 text-xs" @click="changeSending">{{ mailbox.send_enabled ? 'Desativar respostas' : 'Permitir respostas humanas' }}</button>
-          <button v-if="isAdmin && !readOnly" class="inline-flex items-center gap-1 rounded border px-3 py-2 text-xs" :aria-expanded="configuring" data-mail-configure @click="configuring = !configuring"><Settings2 class="h-3.5 w-3.5" /> Configurar</button>
-        </div>
-
-        <AtendimentoMailConfigurar
-          v-if="isAdmin && !readOnly && configuring"
-          :key="mailbox.id"
-          :mailbox="mailbox"
-          @mudou="refresh"
-          @fechar="configuring = false"
-        />
-
-        <AtendimentoMailComposer
-          v-if="canCompose"
-          ref="composer"
-          :key="mailbox.id"
-          :mailbox-id="mailbox.id"
-          :mailbox-label="mailbox.label"
-          :own-addresses="mailbox.aliases"
-          :disabled="sending || deleting"
-          :restricted="mailbox.leitura_filtrada"
-          @active="composerActive = $event"
-          @sent="composerSent"
-        />
-
-        <AtendimentoMailLixeira v-if="canManageMessages" :key="`trash-${mailbox.id}`" :mailbox-id="mailbox.id" :disabled="sending || deleting || composerActive" @restaurado="refresh" />
-
-        <form class="space-y-2" role="search" aria-label="Pesquisar nesta caixa de e-mail" data-mail-search @submit.prevent="submitSearch">
-          <div class="flex gap-2">
-            <div class="flex min-w-0 flex-1 items-center gap-2 rounded-md border bg-background px-3 focus-within:ring-2 focus-within:ring-primary/40">
-              <Search class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <input v-model="searchInput" type="search" maxlength="120" autocomplete="off" class="min-w-0 flex-1 bg-transparent py-2 text-sm outline-none" placeholder="Pesquisar por assunto, remetente ou conta" aria-label="Assunto, nome ou e-mail do remetente, ou conta" :disabled="sending || deleting" data-mail-search-input />
-              <button v-if="searchInput || searchTerm" type="button" class="rounded p-1 text-muted-foreground hover:text-foreground" :disabled="sending || deleting" aria-label="Limpar pesquisa de e-mails" data-mail-search-clear @click="clearSearch"><X class="h-4 w-4" /></button>
-            </div>
-            <button type="submit" class="inline-flex shrink-0 items-center gap-2 rounded-md border px-3 py-2 text-sm" :disabled="sending || deleting" data-mail-search-submit>Buscar</button>
-          </div>
-          <p v-if="searchTerm" class="text-xs text-muted-foreground" role="status" data-mail-search-status>Resultados para “{{ searchTerm }}” nesta caixa{{ folderId || storeKey ? ', com os filtros de pasta e conta selecionados' : '' }}. Use Atualizar para incluir novos e-mails.</p>
+    <template v-if="mailbox">
+      <div class="flex flex-wrap items-center gap-2" data-mail-filtro>
+        <select v-model="mailboxId" aria-label="Caixa de e-mail" :disabled="sending || deleting || composerActive" class="h-9 max-w-[220px] rounded-md border bg-background px-2 text-sm" data-mail-caixa><option v-for="item in mailboxes" :key="item.id" :value="item.id">{{ item.label }}</option></select>
+        <form class="flex h-9 min-w-[220px] flex-1 items-center gap-2 rounded-md border bg-background px-2 focus-within:ring-2 focus-within:ring-primary/40" role="search" aria-label="Buscar nesta caixa de e-mail" data-mail-search @submit.prevent="submitSearch">
+          <Search class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <input v-model="searchInput" type="search" maxlength="120" autocomplete="off" class="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder="Buscar por nome, assunto ou remetente…" aria-label="Buscar por nome, assunto ou remetente" :disabled="sending || deleting" data-mail-search-input />
+          <button v-if="searchInput || searchTerm" type="button" class="rounded p-1 text-muted-foreground hover:text-foreground" :disabled="sending || deleting" aria-label="Limpar a busca" data-mail-search-clear @click="clearSearch"><X class="h-4 w-4" /></button>
         </form>
+        <div class="relative" data-mail-filtro-plataforma @click.stop>
+          <button type="button" class="inline-flex h-9 items-center gap-1 rounded-md border px-3 text-sm" :class="plataformasEscolhidas.length ? 'border-primary text-primary' : ''" :aria-expanded="menuFiltro === 'plataforma'" :disabled="sending || deleting || !plataformasDaCaixa.length" data-mail-plataforma-botao @click="abrirMenu('plataforma')">Plataforma<template v-if="plataformasEscolhidas.length"> ({{ plataformasEscolhidas.length }})</template><ChevronDown class="h-3.5 w-3.5" /></button>
+          <div v-if="menuFiltro === 'plataforma'" class="absolute left-0 z-30 mt-1 w-60 rounded-md border bg-background p-2 shadow-lg" role="group" aria-label="Plataforma" data-mail-plataforma-menu>
+            <div class="px-1 pb-1 text-xs"><button type="button" class="text-primary hover:underline" data-mail-plataforma-limpar @click="limparPlataformas">Limpar</button></div>
+            <ul class="max-h-72 overflow-y-auto">
+              <li v-for="plat in plataformasDaCaixa" :key="plat.codigo">
+                <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted" :data-mail-plataforma="plat.codigo">
+                  <input type="checkbox" class="size-4 accent-primary" :checked="plataformasEscolhidas.includes(plat.codigo)" @change="alternarPlataforma(plat.codigo)" />
+                  <AtendimentoIconePlataforma :plataforma="plat.codigo" :tamanho="16" decorativo />
+                  <span class="min-w-0 flex-1 truncate">{{ plat.nome }}</span>
+                  <span class="shrink-0 text-xs tabular-nums text-muted-foreground">{{ plat.quantidade.toLocaleString('pt-BR') }}</span>
+                </label>
+              </li>
+            </ul>
+          </div>
+        </div>
+        <div class="relative" data-mail-filtro-conta @click.stop>
+          <button type="button" class="inline-flex h-9 items-center gap-1 rounded-md border px-3 text-sm" :class="contasEscolhidas.length ? 'border-primary text-primary' : ''" :aria-expanded="menuFiltro === 'conta'" :disabled="sending || deleting || !contasDaCaixa.length" data-mail-conta-botao @click="abrirMenu('conta')">Conta<template v-if="contasEscolhidas.length"> ({{ contasEscolhidas.length }})</template><ChevronDown class="h-3.5 w-3.5" /></button>
+          <div v-if="menuFiltro === 'conta'" class="absolute left-0 z-30 mt-1 w-72 rounded-md border bg-background p-2 shadow-lg" role="group" aria-label="Conta" data-mail-conta-menu>
+            <input v-model="buscaConta" type="search" autocomplete="off" class="h-8 w-full rounded border bg-background px-2 text-sm" placeholder="Buscar conta…" aria-label="Buscar conta" data-mail-conta-busca />
+            <div class="flex gap-1 px-1 py-1 text-xs"><button type="button" class="text-primary hover:underline" data-mail-conta-todas @click="marcarTodasContas">Marcar todas</button><span class="text-muted-foreground">·</span><button type="button" class="text-primary hover:underline" data-mail-conta-limpar @click="limparContas">Limpar</button></div>
+            <ul class="max-h-72 overflow-y-auto">
+              <li v-for="conta in contasNoMenu" :key="conta.chave">
+                <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted" :data-mail-conta="conta.chave">
+                  <input type="checkbox" class="size-4 accent-primary" :checked="contasEscolhidas.includes(conta.chave)" @change="alternarConta(conta.chave)" />
+                  <AtendimentoIconePlataforma :plataforma="conta.plataforma" :tamanho="16" />
+                  <span class="min-w-0 flex-1 truncate">{{ nomeDaConta(conta) }}</span>
+                  <span class="shrink-0 text-xs tabular-nums text-muted-foreground">{{ (conta.quantidade ?? 0).toLocaleString('pt-BR') }}</span>
+                </label>
+              </li>
+              <li v-if="!contasNoMenu.length" class="px-1 py-2 text-xs text-muted-foreground">Nenhuma conta.</li>
+            </ul>
+          </div>
+        </div>
+        <button v-if="podeNovaMensagem" type="button" class="inline-flex h-9 items-center gap-1 rounded-md bg-amber-400 px-3 text-sm font-medium text-black hover:bg-amber-300 disabled:opacity-40" :disabled="sending || deleting" data-mail-nova @click="novaMensagem">Nova mensagem</button>
+        <button type="button" class="inline-flex h-9 items-center gap-1 rounded-md border px-3 text-sm" :disabled="loading || sending || deleting" data-mail-atualizar @click="atualizar"><RefreshCw class="h-4 w-4" /> Atualizar</button>
+        <AtendimentoMailLixeira v-if="canManageMessages" :key="`trash-${mailbox.id}`" :mailbox-id="mailbox.id" :disabled="sending || deleting || composerActive" @restaurado="refresh" />
+        <button v-if="isAdmin && !readOnly" type="button" class="inline-flex h-9 items-center rounded-md border px-3 text-sm" data-mail-respostas @click="changeSending">{{ mailbox.send_enabled ? 'Desativar respostas' : 'Permitir respostas humanas' }}</button>
+        <SelecaoLoteBarra :selecao="selecao" class="ml-auto" />
+      </div>
+      <SelecaoLoteResultado :selecao="selecao" />
+
+      <AtendimentoMailComposer
+        v-if="canCompose"
+        ref="composer"
+        :key="mailbox.id"
+        sem-barra
+        :mailbox-id="mailbox.id"
+        :mailbox-label="mailbox.label"
+        :own-addresses="mailbox.aliases"
+        :disabled="sending || deleting"
+        :restricted="mailbox.leitura_filtrada"
+        @active="composerActive = $event"
+        @sent="composerSent"
+      />
 
         <!-- Like Tuta: folders (and stores) | list | reading. Below xl the folder and store selectors sit on top of the list. -->
         <div class="grid min-h-[520px] overflow-hidden rounded-lg border" :class="folders.length ? 'lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[230px_340px_minmax(0,1fr)]' : 'lg:grid-cols-[340px_1fr]'">
@@ -889,12 +970,11 @@ onBeforeUnmount(() => {
             modo="coluna"
             class="hidden max-h-[760px] border-r xl:flex"
             :pastas="folders"
-            :lojas="mailStores"
+            :lojas="[]"
             :pasta="folderId"
-            :loja="storeKey"
+            :loja="null"
             :desligado="sending || deleting"
             @pasta="(value: string | null) => chooseFilter('folder', value)"
-            @loja="(value: string | null) => chooseFilter('store', value)"
           />
           <!-- relative: o "(loja provável)" sr-only (absolute) de cada selo fica DENTRO da rolagem; sem ele a página crescia um vão vazio embaixo (28/10/2026) -->
           <aside class="relative max-h-[760px] overflow-y-auto border-b lg:border-b-0 lg:border-r" aria-label="Mensagens">
@@ -903,57 +983,45 @@ onBeforeUnmount(() => {
                 modo="seletor"
                 class="xl:hidden"
                 :pastas="folders"
-                :lojas="mailStores"
+                :lojas="[]"
                 :pasta="folderId"
-                :loja="storeKey"
+                :loja="null"
                 :desligado="sending || deleting"
                 @pasta="(value: string | null) => chooseFilter('folder', value)"
-                @loja="(value: string | null) => chooseFilter('store', value)"
               />
               <div class="flex min-w-0 items-center gap-2">
                 <h3 class="min-w-0 truncate text-sm font-semibold">{{ searchTerm ? 'Resultados' : currentFolder?.nome || 'Todas' }}</h3>
                 <span class="shrink-0 text-xs tabular-nums text-muted-foreground">{{ searchTerm ? `${messages.length.toLocaleString('pt-BR')}${more ? '+' : ''}` : (currentFolder?.quantidade ?? 0).toLocaleString('pt-BR') }}</span>
-                <button
-                  v-if="currentStore"
-                  type="button"
-                  class="ml-auto inline-flex min-w-0 items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground"
-                  :disabled="sending || deleting"
-                  :aria-label="`Mostrar todas as contas (agora: ${currentStore.rotulo})`"
-                  data-mail-store-filter
-                  @click="chooseFilter('store', null)"
-                ><AtendimentoMailSelo :selo="currentStore" /><X class="h-3.5 w-3.5 shrink-0" /></button>
               </div>
               <p v-if="organizing" class="text-xs text-muted-foreground" data-mail-organizing>Organizando {{ organizing.toLocaleString('pt-BR') }} e-mail(s) por pasta e conta — as contagens se completam em instantes.</p>
-              <p v-if="inventarioTuta?.pendentes && !folderId && !storeKey && !searchTerm" class="text-xs text-muted-foreground" data-mail-import-pending>Na última conferência, {{ inventarioTuta.pendentes.toLocaleString('pt-BR') }} de {{ inventarioTuta.total.toLocaleString('pt-BR') }} mensagens do Tuta aguardavam importação.</p>
+              <p v-if="inventarioTuta?.pendentes && !folderId && !filtrando && !searchTerm" class="text-xs text-muted-foreground" data-mail-import-pending>Na última conferência, {{ inventarioTuta.pendentes.toLocaleString('pt-BR') }} de {{ inventarioTuta.total.toLocaleString('pt-BR') }} mensagens do Tuta aguardavam importação.</p>
             </div>
             <p v-if="loading && !messages.length" class="p-5 text-sm text-muted-foreground" role="status">{{ searchTerm ? 'Pesquisando e-mails…' : 'Carregando mensagens…' }}</p>
             <p v-else-if="!messages.length && searchTerm && error" class="p-5 text-sm text-muted-foreground">Não foi possível concluir a pesquisa. Tente Buscar novamente.</p>
             <p v-else-if="!messages.length && searchTerm" class="p-5 text-sm text-muted-foreground" role="status" data-mail-search-empty>{{ more ? 'Ainda há e-mails para pesquisar. Continue a busca para procurar nas mensagens mais antigas.' : 'Nenhum e-mail encontrado para esta pesquisa nos filtros selecionados.' }}</p>
-            <p v-else-if="!messages.length && (folderId || storeKey)" class="p-5 text-sm text-muted-foreground">{{ folderId ? (storeKey ? 'Nenhum e-mail desta conta nesta pasta.' : 'Nenhum e-mail nesta pasta.') : 'Nenhum e-mail desta conta.' }}</p>
+            <p v-else-if="!messages.length && (folderId || filtrando)" class="p-5 text-sm text-muted-foreground">{{ folderId ? (filtrando ? 'Nenhum e-mail destas contas nesta pasta.' : 'Nenhum e-mail nesta pasta.') : 'Nenhum e-mail destas contas.' }}</p>
             <p v-else-if="!messages.length" class="p-5 text-sm text-muted-foreground">Nenhuma mensagem recebida pelo conector ainda. Os originais continuam no Tuta.</p>
-            <button v-for="item in messages" :key="item.id" :disabled="sending || deleting" class="block w-full space-y-1 border-b p-4 text-left hover:bg-muted/40" :class="detail?.id === item.id ? 'bg-muted' : ''" :data-mail-item="item.id" @click="openMessage(item.id)">
-              <template v-if="item.store">
+            <div v-for="item in messages" :key="item.id" class="flex items-start gap-2 border-b py-3 pl-3 pr-4 hover:bg-muted/40" :class="detail?.id === item.id ? 'bg-muted' : ''" data-mail-linha>
+              <SelecaoLoteCaixa :selecao="selecao" :item="item" class="mt-0.5" />
+              <button type="button" :disabled="sending || deleting" class="block min-w-0 flex-1 space-y-1 text-left" :data-mail-item="item.id" @click="openMessage(item.id)">
                 <div class="flex items-baseline gap-2">
-                  <span class="min-w-0 flex-1 truncate text-sm font-medium">{{ item.from_name || item.from_address || '(remetente ilegível)' }}</span>
+                  <span class="flex min-w-0 flex-1 items-center gap-1.5 text-sm font-medium" data-mail-item-titulo>
+                    <template v-if="contaDoEmail(item)"><AtendimentoIconePlataforma :plataforma="item.store?.plataforma" :tamanho="16" /><span class="truncate">{{ contaDoEmail(item) }}</span></template>
+                    <span v-else class="truncate">{{ item.from_name || item.from_address || '(remetente ilegível)' }}</span>
+                  </span>
                   <span class="shrink-0 text-xs text-muted-foreground" :title="date(item.received_at)">{{ shortDate(item.received_at) }}</span>
                 </div>
                 <div v-if="item.subject_hidden" class="flex items-center gap-1 truncate text-sm italic text-muted-foreground"><ShieldAlert class="h-3.5 w-3.5 shrink-0" />{{ item.subject }}</div>
                 <div v-else class="truncate text-sm">{{ item.subject || '(Sem assunto)' }}</div>
                 <div class="flex min-w-0 items-center gap-2 pt-0.5 text-xs text-muted-foreground">
-                  <AtendimentoMailSelo :selo="item.store" />
-                  <span v-if="!folderId" class="inline-flex min-w-0 items-center gap-1 truncate" data-mail-item-folder><Folder class="h-3 w-3 shrink-0" />{{ item.folder }}</span>
+                  <span v-if="!folderId && item.folder" class="inline-flex min-w-0 items-center gap-1 truncate" data-mail-item-folder><Folder class="h-3 w-3 shrink-0" />{{ item.folder }}</span>
                   <span class="ml-auto flex shrink-0 items-center gap-1">
                     <Paperclip v-if="item.has_attachments" class="h-3 w-3" aria-label="Com anexo" />
                     <span v-if="item.direction === 'sent'">Enviado</span>
                   </span>
                 </div>
-              </template>
-              <template v-else>
-                <div class="truncate text-sm font-medium">{{ item.from_name || item.from_address }}</div>
-                <div class="truncate text-sm">{{ item.subject || '(Sem assunto)' }}</div>
-                <div class="flex justify-between gap-2 text-xs text-muted-foreground"><span>{{ date(item.received_at) }}</span><span>{{ item.direction === 'sent' ? 'Enviado' : item.has_attachments ? 'Com anexo' : '' }}</span></div>
-              </template>
-            </button>
+              </button>
+            </div>
             <button v-if="more" class="w-full p-3 text-sm text-primary" :disabled="loading || deleting" data-mail-load-more @click="loadMessages(true)">{{ searchTerm ? (loading ? 'Pesquisando…' : 'Continuar busca') : 'Carregar mais' }}</button>
           </aside>
 
@@ -1028,7 +1096,6 @@ onBeforeUnmount(() => {
           </article>
           <div v-else class="flex items-center justify-center p-10 text-sm text-muted-foreground"><ShieldCheck class="mr-2 h-5 w-5" /> Escolha uma mensagem para ler.</div>
         </div>
-      </template>
     </template>
   </section>
 </template>

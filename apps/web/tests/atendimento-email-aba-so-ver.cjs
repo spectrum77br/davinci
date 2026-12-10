@@ -30,10 +30,11 @@ function sfc(rel) {
 }
 const cache = new Map()
 const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) }) })
+const nuxt = require('./requerer-nuxt.cjs')((nome) => requerer(nome))
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
   const m = /^~\/components\/(.+\.vue)$/.exec(nome)
-  if (!m) return require(nome)
+  if (!m) return nome.startsWith('~/') ? nuxt(nome) : require(nome)
   if (!cache.has(m[1])) cache.set(m[1], exportsDe(sfc(`../components/${m[1]}`).descriptor))
   return cache.get(m[1])
 }
@@ -305,39 +306,28 @@ async function principal() {
   }
 
   // ------------------------------------------------ as seções da aba
+  // M-732 (Harry 10/12/2026): a aba E-mail é só a das caixas e só de administrador — saem as
+  // subabas Filas e Administração e o "Cadastrar caixa".
   {
-    const filhos = { AtendimentoMailFilas: { props: ['isAdmin', 'lojas', 'podeMexer', 'podeLerFilas'], setup: (p) => () => Vue.h('div', { 'data-filas-stub': '', 'data-pode-mexer': String(p.podeMexer), 'data-pode-ler': String(p.podeLerFilas) }) } }
-    const so = montar('../components/AtendimentoMail.vue', { isAdmin: false, canOperate: false, canReadQueues: true, canView: true, stores: [], waiting: 2 }, {
-      respostas: { '/api/mail/mailboxes': Object.assign(new Error('403'), { status: 403 }) },
-      filhos,
-    })
-    await so.estado.loadMailboxes()
-    const html = await so.html()
-    assert.equal(so.estado.section, 'queues')
-    assert.match(html, /data-filas-stub data-pode-mexer="false" data-pode-ler="true"/)
-    assert.doesNotMatch(html, />\s*Caixas\s*</, 'a Central é só de admin')
-    assert.doesNotMatch(html, /data-mail-admin-tab/)
-    assert.match(html, /data-mail-filas-descricao[^>]*>[^<]*Aqui você só vê\./)
-    assert.doesNotMatch(html, /Cadastrar caixa/)
-    const mexe = montar('../components/AtendimentoMail.vue', { isAdmin: true, canOperate: true, stores: [] }, { respostas: { '/api/mail/mailboxes': { items: [] } }, filhos })
-    const htmlMexe = await mexe.html()
-    assert.match(htmlMexe, />\s*Caixas\s*</)
-    assert.match(htmlMexe, /data-mail-admin-tab/)
-    // Admin fora da lista de quem mexe (harry potter, 12/11/2026): vê a Administração.
-    const admin = montar('../components/AtendimentoMail.vue', { isAdmin: false, isRoleAdmin: true, canOperate: false, canView: true, stores: [] }, { respostas: { '/api/mail/mailboxes': { items: [] } }, filhos })
-    assert.match(await admin.html(), /data-mail-admin-tab/)
+    const mexe = montar('../components/AtendimentoMail.vue', { isAdmin: true, canOperate: true, stores: [] }, { respostas: { '/api/mail/mailboxes': { items: [] } } })
+    await mexe.estado.loadMailboxes()
+    const htmlMexe = semComentarios(await mexe.html())
+    assert.equal(mexe.estado.section, 'mailboxes')
+    assert.doesNotMatch(htmlMexe, /data-mail-admin-tab|data-filas-stub|Cadastrar caixa|>\s*Filas\s*</)
   }
 
   // ------------------------------------------------ a página
   {
     const pagina = web('pages/atendimento.vue')
     assert.match(pagina, /const leFilasEmail = computed\(\(\) => \(mexe\.value && ehAdmin\.value\) \|\| \(!ehAdmin\.value && podeVerAbaEmail\.value\)\)/)
+    assert.match(pagina, /const veAbaEmail = computed\(\(\) => ehAdmin\.value\)/, 'M-732: a aba E-mail é só de administrador')
     assert.match(pagina, /:can-operate="mexe && ehAdmin"\s+:can-read-queues="leFilasEmail"/)
     // A conversa de e-mail aberta por cima da aba: vincular continua de admin.
     assert.match(pagina, /:pode-mexer="ehAdmin && mexe"/)
     const filas = web('components/AtendimentoMailFilas.vue')
     assert.match(filas, /<AtendimentoMailPastas v-if="pastasAbertas" :is-admin="isAdmin && mexe" \/>/)
-    assert.match(web('components/AtendimentoMail.vue'), /:pode-mexer="!!canOperate"\s+:pode-ler-filas="!!canReadQueues"/)
+    // M-732: a aba não mostra mais as Filas.
+    assert.doesNotMatch(web('components/AtendimentoMail.vue'), /<AtendimentoMailFilas/)
   }
   console.log('ok — atendimento-email-aba-so-ver: filas, pastas, informativas e saúde para ver; nenhuma ação; quem mexe e quem não tem a permissão como antes; sem Caixas nem Administração')
 }

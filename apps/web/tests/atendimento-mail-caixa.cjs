@@ -32,10 +32,11 @@ function sfc(rel) {
 }
 const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) }) })
 const modulos = new Map()
+const nuxt = require('./requerer-nuxt.cjs')((nome) => requerer(nome))
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
   const m = /^~\/components\/(.+\.vue)$/.exec(nome)
-  if (!m) return require(nome)
+  if (!m) return nome.startsWith('~/') ? nuxt(nome) : require(nome)
   if (!modulos.has(m[1])) {
     const { descriptor } = sfc(`../components/${m[1]}`)
     const mod = { exports: {} }
@@ -62,14 +63,14 @@ function componente(arquivo) {
   componentes.set(arquivo, c)
   return c
 }
-const FILHOS = ['AtendimentoMailSelo', 'AtendimentoMailPastasDaCaixa', 'AtendimentoIconePlataforma']
+const FILHOS = ['AtendimentoMailSelo', 'AtendimentoMailPastasDaCaixa', 'AtendimentoIconePlataforma', 'SelecaoLoteBarra', 'SelecaoLoteCaixa', 'SelecaoLoteResultado']
 function registrar(app) {
   app.config.warnHandler = (msg) => { throw new Error(`aviso do Vue: ${msg}`) }
   for (const nome of FILHOS) app.component(nome, componente(`${nome}.vue`))
   app.component('AtendimentoMailFilas', { props: ['isAdmin', 'lojas'], setup: () => () => Vue.h('div', { 'data-filas-stub': '' }) })
   app.component('AtendimentoMailUsuarios', { setup: () => () => Vue.h('div', { 'data-admin-stub': '' }) })
   app.component('AtendimentoMailLixeira', { setup: () => () => Vue.h('div') })
-  app.component('AtendimentoMailComposer', { props: ['mailboxId', 'mailboxLabel', 'ownAddresses', 'disabled', 'restricted'], setup: () => () => Vue.h('div', { 'data-composer-stub': '' }) })
+  app.component('AtendimentoMailComposer', { props: ['mailboxId', 'mailboxLabel', 'ownAddresses', 'disabled', 'restricted', 'semBarra'], setup: () => () => Vue.h('div', { 'data-composer-stub': '' }) })
   app.component('AtendimentoMailConfigurar', { props: ['mailbox'], setup: () => () => Vue.h('div', { 'data-configurar-stub': '' }) })
   // O corpo em HTML do e-mail aberto (componente dele, desde 98a73730): fora deste teste.
   app.component('AtendimentoMailBody', { props: ['html', 'text', 'attachments'], setup: () => () => Vue.h('div', { 'data-body-stub': '' }) })
@@ -353,17 +354,19 @@ async function principal() {
     // selo fica dentro dela. Sem o `relative`, cada um ia para a altura dele na lista inteira e a
     // página ganhava milhares de px vazios abaixo da moldura do app.
     assert.match(html, /<aside class="[^"]*\brelative\b[^"]*\boverflow-y-auto\b[^"]*" aria-label="Mensagens">/, 'a lista de e-mails contém os sr-only dos selos')
-    // Cada e-mail com o selo da loja (+ a pasta, em "Todas").
+    // M-732: o título de cada e-mail é só o símbolo da plataforma + o nome da conta; o selo de baixo
+    // sai; embaixo ficam o assunto e a pasta (em "Todas"). Sem conta: o remetente.
     const e1 = html.slice(html.indexOf('data-mail-item="e1"'), html.indexOf('data-mail-item="e2"'))
-    assert.match(e1, /Ana Cliente[\s\S]*Pergunta &lt;b&gt;importante&lt;\/b&gt;/, 'o assunto é texto, nunca HTML')
-    assert.match(e1, /data-mail-selo[^>]*data-selo-tipo="loja"[\s\S]*JLAS2 · ML/)
+    assert.match(e1, /data-mail-item-titulo>[\s\S]*?<span class="truncate">JLAS2<\/span><\/span>[\s\S]*Pergunta &lt;b&gt;importante&lt;\/b&gt;/, 'o assunto é texto, nunca HTML')
+    assert.doesNotMatch(e1, /data-mail-selo|Ana Cliente|JLAS2 · ML/)
     assert.match(e1, /data-mail-item-folder[\s\S]*Entrada/)
     assert.match(e1, /data-icone="Paperclip"/)
     const e2 = html.slice(html.indexOf('data-mail-item="e2"'), html.indexOf('data-mail-item="e3"'))
     assert.match(e2, /italic[\s\S]*e-mail de acesso\/código/, 'segurança: sem o assunto')
-    assert.match(e2, /data-selo-tipo="seguranca"/)
+    assert.match(e2, /data-mail-item-titulo>[\s\S]*?Mercado Livre<\/span>/, 'sem conta: o remetente')
+    assert.doesNotMatch(e2, /data-selo-tipo/)
     const e3 = html.slice(html.indexOf('data-mail-item="e3"'))
-    assert.match(e3, /data-selo-tipo="site"[\s\S]*Site Uranyx[\s\S]*\*7buyers/)
+    assert.match(e3, /data-mail-item-titulo>[\s\S]*?Uranyx<\/span>[\s\S]*\*7buyers/)
     assert.match(html, />Carregar mais</)
 
     // Faltam e-mails no índice: lê de novo daqui a pouco (a mesma agenda de atualização, sem outro relógio).
@@ -383,7 +386,7 @@ async function principal() {
     assert.deepEqual(m.estado.messages.map((i) => i.id), ['e1', 'e2', 'e3', 'e4'])
     assert.equal(m.estado.more, false)
     html = await m.html()
-    assert.match(html.slice(html.indexOf('data-mail-item="e4"')), /\(remetente ilegível\)[\s\S]*\(não foi possível ler\)[\s\S]*data-selo-tipo="sem_loja"[\s\S]*Enviado/)
+    assert.match(html.slice(html.indexOf('data-mail-item="e4"')), /\(remetente ilegível\)[\s\S]*\(não foi possível ler\)[\s\S]*Enviado/)
 
     // Abrir: o cabeçalho com o selo e a pasta (no lugar do nome cru "INBOX").
     await m.estado.openMessage('e1')
@@ -398,24 +401,26 @@ async function principal() {
     assert.deepEqual(m.estado.messages, [], 'a lista antiga sai na hora')
     await assentar()
     assert.deepEqual(urls().slice(antes), ['/api/mail/mailboxes/box1/lista?limite=50&pasta=s1', '/api/mail/mailboxes/box1/pastas?pasta=s1'])
-    // ... combinado com a LOJA.
-    m.estado.chooseFilter('store', LOJA_JLAS2)
+    // ... combinado com a CONTA (M-732: o menu Conta da linha do filtro).
+    m.estado.alternarConta(LOJA_JLAS2)
     await assentar()
     assert.deepEqual(urls().slice(-2), [
       '/api/mail/mailboxes/box1/lista?limite=50&pasta=s1&loja=f%3A11111111-1111-4111-8111-111111111111',
       '/api/mail/mailboxes/box1/pastas?pasta=s1&loja=f%3A11111111-1111-4111-8111-111111111111',
     ])
     html = await m.html()
-    assert.match(html, /data-mail-list-header[\s\S]*?>Entrada<\/h3>[\s\S]*?>1<[\s\S]*?data-mail-store-filter[\s\S]*?JLAS2 · ML/, 'o título: a pasta, a quantidade daquela loja e o filtro da loja')
+    assert.match(html, /data-mail-list-header[\s\S]*?>Entrada<\/h3>[\s\S]*?>1</, 'o título: a pasta e a quantidade daquela conta')
+    assert.match(html, /data-mail-conta-botao>Conta[\s\S]{0,30}\(1\)/, 'o botão Conta diz quantas estão escolhidas')
+    assert.doesNotMatch(html, /data-mail-store-filter|data-mail-lojas-bloco|data-loja=/, 'a lista CONTAS embaixo das pastas saiu')
     assert.doesNotMatch(html, /data-mail-item-folder/, 'com uma pasta escolhida, a lista não repete a pasta')
     assert.match(html, /data-mail-open-badge/, 'o e-mail aberto continua com o selo')
     // Pasta vazia.
     m.estado.chooseFilter('folder', 's5')
     await assentar()
     html = await m.html()
-    assert.match(html, /Nenhum e-mail desta conta nesta pasta\./)
+    assert.match(html, /Nenhum e-mail destas contas nesta pasta\./)
     // Tirar a loja (o × do título).
-    m.estado.chooseFilter('store', null)
+    m.estado.limparContas()
     m.estado.chooseFilter('folder', null)
     await assentar()
     assert.equal(urls().filter((u) => u.includes('/lista?')).at(-1), '/api/mail/mailboxes/box1/lista?limite=50')
@@ -436,7 +441,7 @@ async function principal() {
     m.estado.mailboxId = 'box2'
     await assentar()
     assert.equal(m.estado.folderId, null)
-    assert.equal(m.estado.storeKey, null)
+    assert.deepEqual([...m.estado.contasEscolhidas], [])
     assert.deepEqual(urls().slice(-2), ['/api/mail/mailboxes/box2/lista?limite=50', '/api/mail/mailboxes/box2/pastas'])
     assert.ok(!urls().some((u) => u.startsWith('/api/mail/mailboxes/box2/') && u.includes('pasta=')), 'a pasta da outra caixa nunca vai na URL')
     assert.equal(m.estado.openedSummary, null)
@@ -461,7 +466,7 @@ async function principal() {
     await m.estado.openMessage('e1')
     m.estado.draft = 'Não perder minha resposta em preparo'
     m.estado.chooseFilter('folder', 's1'); await assentar()
-    m.estado.chooseFilter('store', LOJA_JLAS2); await assentar()
+    m.estado.alternarConta(LOJA_JLAS2); await assentar()
     const antes = m.chamadas.length
     m.estado.searchInput = '  João & Cia  '
     await Vue.nextTick()
@@ -485,7 +490,7 @@ async function principal() {
     assert.equal(m.estado.searchTerm, '')
     assert.equal(m.estado.searchInput, '')
     assert.equal(m.estado.folderId, 's1')
-    assert.equal(m.estado.storeKey, LOJA_JLAS2)
+    assert.deepEqual([...m.estado.contasEscolhidas], [LOJA_JLAS2])
     assert.ok(!new URL(m.chamadas.filter((c) => c.url.includes('/lista?')).at(-1).url, 'https://davinci.invalid').searchParams.has('q'))
     assert.equal(m.estado.draft, 'Não perder minha resposta em preparo')
   }

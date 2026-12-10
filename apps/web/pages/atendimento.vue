@@ -149,7 +149,10 @@ const podeOperarCaixaEmail = useCan('atendimento_email_operacao', 'view')
 const podeEditarCaixaEmail = useCan('atendimento_email_operacao', 'edit')
 const podeApagarCaixaEmail = useCan('atendimento_email_operacao', 'delete')
 const podeExcluirNasFilasEmail = computed(() => ehAdmin.value ? mexe.value : podeOperarCaixaEmail.value && podeEditarCaixaEmail.value && podeApagarCaixaEmail.value)
-const veAbaEmail = computed(() => ehAdmin.value || podeVerAbaEmail.value || podeLerCaixaEmail.value || podeOperarCaixaEmail.value)
+// M-732/M-733 (Harry 10/12/2026, Prévia 139): "A caixa de e-mail só pode ser acessada por usuário do
+// tipo administrador" — administrador = perfil Administrador no cadastro de usuários. As permissões
+// `atendimento_email_*` não abrem mais a aba; a Caixa do Atendimento não muda.
+const veAbaEmail = computed(() => ehAdmin.value)
 // Quem lê TODAS as Filas (04/11/2026): quem mexe, e quem não é admin e tem a
 // permissão da aba, nas lojas dele (a mesma conta de `acesso.le_filas_email`).
 const leFilasEmail = computed(() => (mexe.value && ehAdmin.value) || (!ehAdmin.value && podeVerAbaEmail.value))
@@ -1089,7 +1092,8 @@ watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
     <!-- M-729 (10/12/2026): só o título e o atualizar — saíram o subtítulo e a Tela cheia -->
     <PageHeader title="Atendimento">
       <template #actions>
-        <Button size="sm" variant="outline" :disabled="carregando" @click="atualizarTudo">
+        <!-- M-732: na aba E-mail sai o atualizar do título (a aba tem o Atualizar na linha do filtro) -->
+        <Button v-if="aba !== 'mail'" size="sm" variant="outline" :disabled="carregando" @click="atualizarTudo">
           <RotateCcw class="mr-1.5 size-4" :class="{ 'animate-spin': carregando }" />
           atualizar
         </Button>

@@ -7,7 +7,9 @@ type Context = { allowed_from_addresses: string[]; send_ready: boolean; can_comp
 type DraftSummary = { id: string; action: ComposeAction; subject: string; source_message_id: string | null; updated_at: string }
 type SavedDraft = ComposeContent & { id: string; mailbox_id: string; created_at: string; updated_at: string }
 type Outgoing = { id: string; status: string; action: ComposeAction; to: string[] | string; cc?: string[]; bcc?: string[]; subject: string; text: string; created_at: string; error_code?: string | null; attachments?: { filename: string; size: number }[] }
-const props = withDefaults(defineProps<{ mailboxId: string; mailboxLabel: string; ownAddresses?: string[]; disabled?: boolean; restricted?: boolean }>(), { ownAddresses: () => [] })
+// `semBarra` (M-732, 10/12/2026): a aba E-mail tem a "Nova mensagem" na linha do filtro; a linha
+// Nova mensagem | Rascunhos do DaVinci | Meus envios sai e a tela chama `open('new')`.
+const props = withDefaults(defineProps<{ mailboxId: string; mailboxLabel: string; ownAddresses?: string[]; disabled?: boolean; restricted?: boolean; semBarra?: boolean }>(), { ownAddresses: () => [], semBarra: false })
 const emit = defineEmits<{ (event: 'active', value: boolean): void; (event: 'sent', sourceId: string | null): void }>()
 const { api } = useApi()
 const visible = ref(false)
@@ -250,12 +252,12 @@ onMounted(() => {
   }).catch(() => { composeAllowed.value = false })
 })
 onBeforeUnmount(() => { disposed = true; ++generation; window.removeEventListener('beforeunload', beforeUnload); emit('active', false) })
-defineExpose({ open })
+defineExpose({ open, composeAllowed })
 </script>
 
 <template>
   <div class="flex flex-wrap items-center gap-2" data-mail-composer-toolbar>
-    <template v-if="!restricted && composeAllowed">
+    <template v-if="!restricted && composeAllowed && !semBarra">
       <button type="button" :disabled="disabled || locked" class="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-40" data-mail-compose-new @click="open('new')"><MailPlus class="size-4" /> Nova mensagem</button>
       <button type="button" :disabled="disabled || locked" class="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm disabled:opacity-40" data-mail-compose-drafts @click="showList('drafts')"><FileText class="size-4" /> Rascunhos do DaVinci</button>
       <button type="button" :disabled="disabled || locked" class="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm disabled:opacity-40" data-mail-compose-outbox @click="showList('outbox')"><Send class="size-4" /> Meus envios</button>

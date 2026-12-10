@@ -584,6 +584,54 @@ async def test_filtro_por_pasta_e_loja_combinados(db, cena, client, auth_as):
     assert q == {"Barbosa · ML": (3, 6), "JLAS2 · ML": (1, 1), "sem loja": (0, 1)}
 
 
+async def test_filtro_por_varias_lojas_m732(db, cena, client, auth_as):
+    """M-732: o filtro Conta/Plataforma escolhe várias contas (`?loja=a&loja=b`): a lista e o número
+    das pastas somam só essas contas; uma loja só e sem loja continuam iguais."""
+    ids: dict[str, list[UUID]] = {"barbosa": [], "jlas": [], "inbox": []}
+    for n in range(2):
+        ids["barbosa"].append(
+            await entrar(db, cena.geral, pasta="vendas ml", recebido_em=_min(10 + n))
+        )
+    ids["jlas"].append(
+        await entrar(
+            db, cena.geral, pasta="problema ml", para=["16tr@tuta.com"], recebido_em=_min(20)
+        )
+    )
+    ids["inbox"].append(
+        await entrar(
+            db,
+            cena.geral,
+            pasta="INBOX",
+            para=["21max@tuta.com", "22max@tuta.com"],
+            recebido_em=_min(21),
+        )
+    )
+    auth_as(cena.dono)
+    corpo = await _pastas(client, cena.geral)
+    lojas = {x["rotulo"]: x["chave"] for x in corpo["lojas"]}
+    barbosa, jlas = lojas["Barbosa · ML"], lojas["JLAS2 · ML"]
+
+    duas = await _lista(client, cena.geral, loja=[barbosa, jlas])
+    assert {UUID(i["id"]) for i in duas["itens"]} == {*ids["barbosa"], *ids["jlas"]}
+    # A mesma loja repetida não muda nada; a ordem também não.
+    igual = await _lista(client, cena.geral, loja=[jlas, barbosa, jlas])
+    assert [i["id"] for i in igual["itens"]] == [i["id"] for i in duas["itens"]]
+    # Uma só e "sem loja" como antes.
+    assert {UUID(i["id"]) for i in (await _lista(client, cena.geral, loja=jlas))["itens"]} == set(
+        ids["jlas"]
+    )
+    # Os números das pastas: só o que essas contas receberam (total = sem filtro).
+    q = {
+        p["nome"]: (p["quantidade"], p["total"])
+        for p in (await _pastas(client, cena.geral, loja=[barbosa, jlas]))["pastas"]
+    }
+    assert q["Todas"] == (3, 4)
+    assert q["vendas ml"] == (2, 2) and q["problema ml"] == (1, 1) and q["Entrada"] == (0, 1)
+    # Valor estranho em qualquer posição: 422 sem eco, como a loja única.
+    r = await client.get(f"{URL}/{cena.geral.id}/lista", params={"loja": [barbosa, "x' or 1=1"]})
+    assert r.status_code == 422 and "1=1" not in r.text
+
+
 async def test_paginacao_sem_repetir_nem_pular(db, cena, client, auth_as):
     # 120 e-mails; de 3 em 3 com o MESMO horário (o desempate é o id).
     todos = []

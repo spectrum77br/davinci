@@ -33,10 +33,11 @@ function sfc(rel) {
 }
 const cache = new Map()
 const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) }) })
+const nuxt = require('./requerer-nuxt.cjs')((nome) => requerer(nome))
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
   const m = /^~\/components\/(.+\.vue)$/.exec(nome)
-  if (!m) return require(nome)
+  if (!m) return nome.startsWith('~/') ? nuxt(nome) : require(nome)
   if (!cache.has(m[1])) cache.set(m[1], exportsDe(sfc(`../components/${m[1]}`).descriptor))
   return cache.get(m[1])
 }
@@ -246,7 +247,8 @@ async function principal() {
     assert.equal(m.estado.canAnswer, false)
     assert.equal(m.estado.canCompose, false)
     let html = await m.html()
-    assert.match(html, /data-mail-read-only[^>]*>Você só vê esta caixa/)
+    // M-732: saiu a linha "Conectada · Última leitura" (com o aviso de só ver) — a aba é de administrador.
+    assert.doesNotMatch(html, /data-mail-read-only/)
     assert.match(html, /Pedido 123/)
     assert.match(html, /Onde está meu pedido\?/)
     assert.match(html, /href="\/api\/mail\/attachments\/a1"/)
@@ -317,7 +319,9 @@ async function principal() {
     assert.doesNotMatch(html, /data-mail-read-only/)
     assert.match(html, /Conferir e enviar resposta/)
     assert.match(html, /data-mail-resolve/)
-    assert.match(html, /data-mail-configure/)
+    // M-732: sem Configurar; o Desativar respostas fica na linha do filtro.
+    assert.doesNotMatch(html, /data-mail-configure/)
+    assert.match(html, /data-mail-respostas[^>]*>Desativar respostas/)
     assert.match(html, /data-composer-stub/)
   }
 
@@ -334,47 +338,7 @@ async function principal() {
     assert.ok(l.chamadas.some((c) => c.url === '/api/mail/messages/m1/restore' && c.metodo === 'POST'))
   }
 
-  // Quem começa nas Filas ainda descobre a caixa expressamente autorizada.
-  {
-    const principal = { id: 'principal', label: 'Principal — Tuta', address: '061083.jf@tuta.com', aliases: [], state: 'online', send_enabled: false, can_send: false, last_sync_at: null, so_leitura: true }
-    const filhos = { AtendimentoMailFilas: { setup: () => () => Vue.h('div', { 'data-filas-stub': '' }) } }
-    for (const inicio of [{ waiting: 3 }, { rememberedSection: 'queues' }, { waiting: 3, waitingReady: false }]) {
-      const m = montar('../components/AtendimentoMail.vue', { isAdmin: false, canView: true, ...inicio }, {
-        respostas: { '/api/mail/mailboxes': { items: [principal] } }, filhos,
-      })
-      await m.montar()
-      if (inicio.waitingReady === false) {
-        assert.equal(m.chamadas.length, 0, 'aguarda a contagem inicial')
-        m.reativo.waitingReady = true
-        await Vue.nextTick(); await esperar()
-      }
-      assert.equal(m.chamadas.filter((c) => c.url === '/api/mail/mailboxes').length, 1, 'descobre a Principal uma vez')
-      assert.equal(m.estado.section, 'queues', 'descobrir caixas não muda a seção escolhida')
-      assert.equal(m.estado.mailboxId, 'principal')
-      const html = await m.html()
-      assert.match(html, />Caixas<\/button>/)
-      assert.match(html, /data-filas-stub/)
-      assert.doesNotMatch(html, /data-mail-admin-tab/)
-      assert.equal(m.chamadas.some((c) => c.url.includes('/principal/')), false, 'não lê mensagens enquanto está nas Filas')
-    }
-
-    // A permissão só da aba não abre Caixas; 403 desfaz a seleção lembrada.
-    for (const rememberedSection of ['', 'mailboxes']) {
-      const m = montar('../components/AtendimentoMail.vue', { isAdmin: false, canView: true, rememberedSection }, {
-        respostas: { '/api/mail/mailboxes': Object.assign(new Error('sem acesso à Central'), { status: 403, data: { detail: { code: 'admin_only' } } }) }, filhos,
-      })
-      await m.montar()
-      assert.equal(m.estado.section, 'queues')
-      assert.equal(m.estado.chosenSection, 'queues')
-      assert.equal(m.estado.mailboxId, '')
-      assert.deepEqual(m.estado.mailboxes, [])
-      assert.equal(m.estado.error, '')
-      const html = await m.html()
-      assert.match(html, /data-filas-stub/)
-      assert.doesNotMatch(html, />Caixas<\/button>|Nenhuma caixa disponível|role="alert"/)
-      assert.deepEqual(m.emitidos.at(-1), ['update:rememberedSection', 'queues'])
-    }
-  }
+  // M-732 (10/12/2026): saíram os casos de quem começava nas Filas — a aba é só a das caixas.
 
   console.log('atendimento-mail-leitores: ok')
 }

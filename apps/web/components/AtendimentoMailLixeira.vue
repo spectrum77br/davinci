@@ -38,9 +38,10 @@ async function restore(item: Item) {
 </script>
 
 <template>
-  <section class="rounded-lg border p-3" data-mail-trash>
-    <button type="button" class="inline-flex items-center gap-2 text-sm" :aria-expanded="open" :disabled="disabled || busy" @click="toggle"><Trash2 class="size-4" /> Lixeira desta caixa</button>
-    <div v-if="open" class="mt-3 space-y-3">
+  <!-- M-732: o botão fica na linha do filtro; a lista abre por cima da tela. -->
+  <section class="relative" data-mail-trash>
+    <button type="button" class="inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm" :aria-expanded="open" :disabled="disabled || busy" @click="toggle"><Trash2 class="size-4" /> Lixeira desta caixa</button>
+    <div v-if="open" class="absolute left-0 z-30 mt-1 max-h-[60vh] w-[min(28rem,90vw)] space-y-3 overflow-y-auto rounded-md border bg-background p-3 shadow-lg">
       <p class="text-xs text-muted-foreground">E-mails excluídos do DaVinci. Restaurar devolve a mensagem à caixa; o original continua no Tuta.</p>
       <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
       <p v-if="!busy && !items.length && !error" class="text-sm text-muted-foreground">Nenhum e-mail na lixeira desta caixa.</p>

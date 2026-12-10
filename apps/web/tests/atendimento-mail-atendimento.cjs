@@ -34,10 +34,11 @@ function sfc(rel) {
 }
 const cache = new Map()
 const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) }) })
+const nuxt = require('./requerer-nuxt.cjs')((nome) => requerer(nome))
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
   const m = /^~\/components\/(.+\.vue)$/.exec(nome)
-  if (!m) return require(nome)
+  if (!m) return nome.startsWith('~/') ? nuxt(nome) : require(nome)
   if (!cache.has(m[1])) cache.set(m[1], exportsDe(sfc(`../components/${m[1]}`).descriptor))
   return cache.get(m[1])
 }

@@ -24,7 +24,7 @@ function mount(props = {}) {
   let now = 1_000_000, sequence = 0
   const timers = new Map(), mounted = [], unmounted = [], calls = []
   const document = events({ hidden: false }), window = events({ confirm: () => true })
-  const data = { first: page(['m1'], null), folders: { pastas: [{ id: 's1', nome: 'Entrada' }], lojas: [{ chave: 'store1' }], faltam: 0 }, mailboxes: [box(), box('box2')], detail: body('m1'), intercept: null }
+  const data = { first: page(['m1'], null), folders: { pastas: [{ id: 's1', nome: 'Entrada' }], lojas: [{ chave: 'store1', plataforma: 'shopee', loja: 'KFA', rotulo: 'KFA', quantidade: 1 }], faltam: 0 }, mailboxes: [box(), box('box2')], detail: body('m1'), intercept: null }
   const api = async (url, opts = {}) => {
     calls.push({ url, opts })
     const intercepted = data.intercept?.(url, opts)
@@ -43,7 +43,8 @@ function mount(props = {}) {
     setTimeout: (fn, ms) => { const id = ++sequence; timers.set(id, { fn, at: now + ms }); return id }, clearTimeout: (id) => timers.delete(id),
   }
   const mod = { exports: {} }
-  const requiring = (name) => name === 'lucide-vue-next' ? {} : require(name)
+  const requiring = (name) => name === 'lucide-vue-next' ? {} : name.startsWith('~/') ? nuxt(name) : require(name)
+  const nuxt = require('./requerer-nuxt.cjs')((name) => requiring(name))
   new Function('require', 'module', 'exports', ...Object.keys(globals), script)(requiring, mod, mod.exports, ...Object.values(globals))
   const scope = Vue.effectScope()
   const reactiveProps = Vue.reactive({ isAdmin: true, ...props })
@@ -60,6 +61,7 @@ function mount(props = {}) {
   }
 }
 async function run() {
+  // M-732 (10/12/2026): a aba é só a das caixas — saíram os casos das subabas Filas e Administração.
   {
     const m = mount(); await m.start(); await m.state.openMessage('m1')
     m.data.folders.inventario_tuta = { total: 30, pendentes: 4 }
@@ -79,14 +81,6 @@ async function run() {
     assert.equal(m.state.draft, 'Keep this reply while folders synchronize')
     m.stop()
   }
-  {
-    const m = mount({ canOperate: true, waitingReady: false }); await m.start()
-    assert.equal(m.state.section, 'loading'); assert.equal(m.calls.length, 0)
-    m.props.waitingReady = true; m.props.waiting = 3; await settle()
-    assert.equal(m.state.section, 'queues', 'a contagem inicial atrasada mantém o destino Filas')
-    assert.equal(m.calls.length, 0, 'não busca caixas escondidas enquanto decide o destino')
-    m.stop()
-  }
   for (const isAdmin of [true, false]) {
     const m = mount({ isAdmin, canView: true, waitingReady: false }); await m.start()
     m.props.waiting = 0; m.props.waitingReady = true; await settle()
@@ -95,43 +89,10 @@ async function run() {
     m.stop()
   }
   {
-    const m = mount({ canOperate: true, waitingReady: false }); await m.start()
-    m.state.chooseSection('mailboxes'); await settle()
-    m.state.draft = 'Não mude a seção que escolhi'
-    m.props.waiting = 3; m.props.waitingReady = true; await settle()
-    assert.equal(m.state.section, 'mailboxes', 'a contagem atrasada não move quem já escolheu Caixas')
-    assert.equal(m.state.draft, 'Não mude a seção que escolhi')
-    m.stop()
-  }
-  {
     const m = mount({ isAdmin: false, canView: true }); await m.start()
     assert.equal(m.state.section, 'mailboxes', 'sem escolha anterior, a descoberta de caixas mantém o destino de quem tem acesso')
     assert.equal(m.calls.filter((call) => call.url === '/api/mail/mailboxes').length, 1)
     assert.equal(m.count('/lista?'), 1)
-    m.stop()
-  }
-  {
-    const m = mount({ canOperate: true, waiting: 3 }); await m.start()
-    assert.equal(m.state.section, 'queues')
-    assert.equal(m.calls.length, 0, 'Filas abre sem consultar caixas, resumos ou corpos que estão escondidos')
-    await m.advance(60_000); m.window.fire('focus'); await settle()
-    assert.equal(m.calls.length, 0); assert.equal(m.timers.size, 0)
-    m.state.chooseSection('mailboxes'); await settle()
-    assert.equal(m.calls.filter((call) => call.url === '/api/mail/mailboxes').length, 1)
-    assert.equal(m.count('/lista?'), 1, 'Caixas carrega ao abrir, sem duplicar o watcher e o refresh')
-    assert.equal(m.state.messages[0].id, 'm1')
-    const waiting = deferred()
-    m.data.intercept = (url) => url.includes('/lista?') ? waiting.promise : undefined
-    const pending = m.state.refresh(); await settle()
-    m.state.chooseSection('queues'); await settle()
-    waiting.resolve(page(['caixa-antiga'])); await pending; await settle()
-    assert.equal(m.state.messages.some((item) => item.id === 'caixa-antiga'), false, 'a leitura anterior não atualiza a caixa escondida')
-    const before = m.calls.length
-    await m.advance(60_000); m.window.fire('focus'); m.document.fire('visibilitychange'); await settle()
-    assert.equal(m.calls.length, before)
-    m.data.intercept = null; m.data.first = page(['voltou'])
-    m.state.chooseSection('mailboxes'); await settle()
-    assert.equal(m.state.messages[0].id, 'voltou')
     m.stop()
   }
   {
@@ -189,7 +150,7 @@ async function run() {
   }
   {
     const m = mount(); await m.start()
-    m.state.chooseFilter('folder', 's1'); await settle(); m.state.chooseFilter('store', 'store1'); await settle()
+    m.state.chooseFilter('folder', 's1'); await settle(); m.state.alternarConta('store1'); await settle()
     await m.advance(5_000)
     assert.match(m.calls.filter((x) => x.url.includes('/lista?')).at(-1).url, /pasta=s1&loja=store1/)
     const calls = m.calls.length
@@ -251,35 +212,6 @@ async function run() {
     m.data.first = page(['recovered']); await m.advance(5_000)
     assert.equal(m.state.messages[0].id, 'recovered', 'next poll resumes after a failed read')
     assert.ok(m.calls.every((x) => x.opts.timeout === 15_000 && x.opts.retry === 0), 'all reads are bounded and never retried in parallel')
-    m.stop()
-  }
-  {
-    const m = mount({ canOperate: true }); await m.start(); await m.state.openMessage('m1')
-    m.state.draft = 'Rascunho mantido'
-    const delayed = deferred(); let held = false
-    m.data.intercept = (url) => { if (url.includes('/lista?') && !held) { held = true; return delayed.promise } }
-    const pendingRead = m.state.refresh(true); await settle()
-    m.state.chooseSection('admin'); await settle()
-    delayed.resolve(page(['resultado-anterior'])); await pendingRead; await settle()
-    assert.equal(m.state.messages.some((item) => item.id === 'resultado-anterior'), false, 'entrar em Administração invalida resposta da lista já iniciada')
-    const before = m.calls.length
-    await m.advance(60_000); m.window.fire('focus'); m.document.fire('visibilitychange'); await settle()
-    await m.state.openMessage('forcado'); await m.state.refresh()
-    assert.equal(m.calls.length, before, 'Administração não consulta corpo/lista em segundo plano')
-    assert.equal(m.timers.size, 0)
-    m.data.intercept = null; m.data.first = page(['atual', 'm1'])
-    m.state.chooseSection('mailboxes'); await settle()
-    assert.equal(m.state.messages[0].id, 'atual', 'voltar à caixa relê os dados atuais')
-    assert.equal(m.state.draft, 'Rascunho mantido')
-    m.stop()
-  }
-  {
-    const m = mount({ canOperate: true }); await m.start()
-    const delayed = deferred()
-    m.data.intercept = (url) => url === '/api/mail/messages/antigo' ? delayed.promise : undefined
-    const opening = m.state.openMessage('antigo'); await settle()
-    m.state.chooseSection('admin'); delayed.resolve(body('antigo')); await opening; await settle()
-    assert.equal(m.state.detail, null, 'corpo atrasado não reaparece na Administração')
     m.stop()
   }
   for (const status of [403, 404, 500]) {

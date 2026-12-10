@@ -41,7 +41,8 @@ function mount({ allowed = true, failOnce = false } = {}) {
     window: { addEventListener: () => {}, removeEventListener: () => {}, confirm: (text) => { confirmations.push(text); return allowed } },
     document: { hidden: false, addEventListener: () => {}, removeEventListener: () => {} }, setInterval: () => 1, clearInterval: () => {}, setTimeout: () => 1, clearTimeout: () => {},
   }
-  const requiring = (name) => name === 'lucide-vue-next' ? new Proxy({}, { get: () => ({ render: () => Vue.h('i') }) }) : require(name)
+  const requiring = (name) => name === 'lucide-vue-next' ? new Proxy({}, { get: () => ({ render: () => Vue.h('i') }) }) : name.startsWith('~/') ? nuxt(name) : require(name)
+  const nuxt = require('./requerer-nuxt.cjs')((name) => requiring(name))
   const module = { exports: {} }
   const names = Object.keys(g)
   new Function('require', 'module', 'exports', ...names, transpile(script.content))(requiring, module, module.exports, ...names.map((name) => g[name]))
