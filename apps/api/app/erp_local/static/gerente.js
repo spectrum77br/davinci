@@ -45,10 +45,11 @@ function gerentePodeDe(me){
 // M-724: e o da Pedidos (fora do completo): o Pedidos de consulta (`erp_pedidos` do /me) MENOS o pessoal do estoque
 // (`erp_pedidos_estoque`: Controle de Estoque "ver" + tag), que desde 10/12 lê os pedidos nesta tela e nem por isso
 // vê o Gerente (decisão do Eduardo; até lá, não vê). A mesma conta de services/gerentes.ve_os_pedidos (403 lá).
-// Regra PRÓPRIA, separada de "abre a tela Pedidos" (erpPessoa.pedidos).
+// Regra PRÓPRIA, separada de "abre a tela Pedidos" (erpPessoa.pedidos). Também o erp_pedidos "ver" dos grupos, que o
+// servidor exige de quem não é do estoque (erp_acesso.ve_pedidos): sem o erp_pedidos_estoque no /me, fica fechado.
 function gerentePedidosDe(me){
  if(!me||typeof me!=='object')return false;
- return me.erp_pedidos===true&&me.erp_pedidos_estoque!==true;
+ return me.erp_pedidos===true&&me.erp_pedidos_estoque!==true&&me.permissions?.erp_pedidos?.view===true;
 }
 // A aba (ou a subaba) aparece para esta pessoa? Estoque: quem abre o Estoque; Pedidos (M-724): quem vê a tela
 // Pedidos. No completo, só dentro do DaVinci (o ERP local aberto sozinho não tem a página /gerente).

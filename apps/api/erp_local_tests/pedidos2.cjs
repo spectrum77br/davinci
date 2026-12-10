@@ -2427,8 +2427,9 @@ test('10/12 consulta: the stock staff (Controle de Estoque "ver", no erp_pedidos
  assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Situação','Status','Envio','Prev. entrega','Conta','Corte','Número','Descrição','Código','Qtd','Tag de envio','Imprimir','Etiqueta','Impressão','Rastreamento']);
  assert.equal(d.querySelector('[data-pv-menu="layout"]'),null,'sem o botão Layout');assert.ok(!e.bar().includes('Layout'));
  assert.ok(!e.caminhos().includes('/api/pedidos-venda/chamados'),'sem a coluna Chamado, nada de ler chamados');
- // Com o Pedidos dos grupos (erp_pedidos "ver"), as subabas continuam.
- const g=await setupConsulta(EU_PEDIDOS);
+ // Com o Pedidos dos grupos (erp_pedidos "ver"), as subabas continuam. O /me de verdade dele (Controle "ver" + tag)
+ // traz erp_pedidos_estoque (erp_acesso.ve_pedidos_estoque): sem o Gerente da Pedidos (M-724, até o Eduardo decidir).
+ const g=await setupConsulta({...EU_PEDIDOS,erp_pedidos_estoque:true});
  assert.deepEqual([...g.d.querySelectorAll('[data-pv-subaba]')].map(b=>b.dataset.pvSubaba),['manutencao','pedidos']);
 });
 

@@ -255,6 +255,16 @@ test('M-724 × migração do estoque: com um grupo que dá o erp_pedidos "ver", 
  g.trocar('gerente');await settle();assert.equal(g.subaba(),'pedidos');
 });
 
+test('M-724 × migração do estoque: sem o erp_pedidos_estoque no /me, a regra ainda pede o erp_pedidos "ver" dos grupos (a mesma do servidor)',async()=>{
+ // O /me de um estoque sem a marca (um /me antigo ou incompleto): erp_pedidos=true só pelo Controle de Estoque.
+ const {erp_pedidos_estoque,...semMarca}=ESTOQUE_PI;
+ const e=await setup({me:semMarca}),{g}=e;
+ assert.equal(g.pessoa().gerentePedidos,false);assert.equal(g.gerenteVisivel('pedidos'),false);
+ assert.deepEqual(e.subabas(),[]);
+ // Com o grupo e sem a marca, só quem não é do estoque teria o "ver": aí o Gerente aparece (o SO_PEDIDOS).
+ const s=await setup({me:SO_PEDIDOS});assert.equal(s.g.pessoa().gerentePedidos,true);
+});
+
 test('M-724 × migração do estoque: um passo antigo do Voltar (subaba Gerente ou Manutenção) que a pessoa não tem volta à Pedidos',async()=>{
  const e=await setup({me:ESTOQUE_PI}),{d,g}=e;
  for(const sub of ['gerente','manutencao']){
