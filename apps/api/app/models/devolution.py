@@ -36,6 +36,9 @@ class Devolution(Base, TimestampMixin):
     link_envio: Mapped[str | None] = mapped_column(Text, nullable=True)
     custo_manutencao: Mapped[float | None] = mapped_column(Float, nullable=True)
     tecnico: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # M-694 (10/12/2026, migration 0601): o Serviço do conserto, escolhido na subaba
+    # Manutenção do Pedidos (do cadastro de Serviço, P-683, ainda não feito). NULL = "—".
+    servico: Mapped[str | None] = mapped_column(Text, nullable=True)
     devolver_estoque: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     # True quando a devolução (condição Manutenção) já PASSOU em manutenção —
     # marcado automaticamente ao devolver ao estoque (inclui Sucata). É um fato

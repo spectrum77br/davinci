@@ -1,7 +1,8 @@
 // M-693 + M-696 (Prévia 130, Partes A e D, aprovadas pelo dono em 09/12/2026; 10/12/2026): a tela Pedidos do ERP
 // com as telas de verdade (os arquivos na ordem do index.html) num navegador de mentira (jsdom), como o
 // pedidos2.cjs. M-693: o título "Pedidos" (era "Pedidos de venda"), sem a frase de baixo dele e, no lugar dela, as
-// subabas Manutenção | Pedidos (a Pedidos é a lista de sempre; a Manutenção só com o aviso até a M-694), e o menu
+// subabas Manutenção | Pedidos (a Pedidos é a lista de sempre; a Manutenção, desde a M-694, a lista dela, que tem
+// o teste próprio: pedidos2-manutencao-m694.cjs), e o menu
 // que abre sempre na Pedidos. M-696: a coluna Reembolso logo depois do Total, com o Valor do conserto digitado na
 // Manutenção (devolutions.custo_manutencao, POST /api/pedidos-venda/reembolso do DaVinci), no Layout e no Excel.
 // O número na planilha (e a célula vazia sem valor) é do ERP: test_store_sales_excel.py; a rota, test_pedido_reembolso.py.
@@ -88,15 +89,19 @@ test('M-693: the title is "Pedidos" (menu too), the phrase under it is gone, and
  assert.equal(e.css(d.querySelector('.workspace header')).paddingLeft,'10px');assert.equal(e.css(d.getElementById('content')).paddingLeft,'10px');
 });
 
-test('M-693: Manutenção shows only the neutral notice for now (list, bar and readings stay with Pedidos); back by the subtab; the browser back returns to the subtab before; the menu entries always open on Pedidos (Vendas › Gestão, the DaVinci frame on re-entry, the "V 310306" of stock)',async()=>{
+test('M-693: Manutenção shows its own list (M-694: its bar and its one DaVinci reading; the Pedidos list, bar and readings stay with Pedidos); back by the subtab; the browser back returns to the subtab before; the menu entries always open on Pedidos (Vendas › Gestão, the DaVinci frame on re-entry, the "V 310306" of stock)',async()=>{
  const e=await setup({davinci:true}),d=e.d,listas=e.lists().length,leituras=e.f.calls.length;
  e.aba('manutencao');await settle();
  assert.deepEqual(e.subabas(),[['Manutenção',true,'true'],['Pedidos',false,'false']]);
- assert.equal(d.querySelector('[data-pv-manutencao-espera]').textContent,'A lista da Manutenção vem na próxima parte.');
- assert.equal(d.querySelector('table.pv-grid'),null);assert.equal(d.getElementById('pv-bar'),null);
+ // M-694 (10/12/2026): no lugar do aviso, a lista da Manutenção, com a barra dela logo depois das subabas; nada
+ // da lista da Pedidos (nem a barra, nem as linhas).
+ assert.equal(d.querySelector('[data-pv-manutencao-espera]'),null);assert.ok(d.querySelector('table[data-pm-grid]'));
+ assert.equal(d.querySelector('tr[data-pv-row]'),null);assert.equal(d.getElementById('pv-bar'),null);
  assert.equal(d.querySelector('[data-pv-manutencao]').firstElementChild,d.getElementById('pv-subabas'));
+ assert.equal(d.getElementById('pv-subabas').nextElementSibling,d.getElementById('pm-bar'));
  assert.equal(d.querySelector('header h1').textContent,'Pedidos');assert.equal(e.css(d.querySelector('.workspace header')).paddingLeft,'10px');
- assert.equal(e.f.calls.length,leituras,'trocar de subaba não lê nada');
+ // M-694: trocar de subaba lê só a lista da Manutenção (no DaVinci); nada da Pedidos.
+ assert.deepEqual(e.f.calls.slice(leituras).map(c=>[c.method,c.path]),[['GET','/api/pedidos-venda/manutencao']]);
  // De volta pela subaba: a lista como estava, sem pedir de novo.
  e.aba('pedidos');await settle();
  assert.equal(e.ligada(),'Pedidos');assert.equal(d.querySelectorAll('tr[data-pv-row]').length,5);assert.equal(e.lists().length,listas);

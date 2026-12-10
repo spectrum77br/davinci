@@ -506,6 +506,12 @@ ACOES: dict[tuple[str, str], str] = {
         "POST",
         "/api/pedidos-venda/{numero}/situacao",
     ): "mudou a situação do pedido (Pedidos)",
+    # M-694 (10/12/2026): Técnico, Serviço ou Valor na subaba Manutenção do Pedidos. O antes e o
+    # depois vêm do gatilho, na linha da `devolutions` (o mesmo lançamento da Devolução).
+    (
+        "PATCH",
+        "/api/pedidos-venda/manutencao/{lancamento_id}",
+    ): "mudou o técnico, o serviço ou o valor da manutenção (Pedidos)",
     # M-439 (04/12/2026): a tabela `bancos` fica fora do gatilho e o corpo não fica (SEM_CORPO),
     # por causa da agência e da conta.
     # 08/12/2026: Cadastros › Usuários grupos (as permissões por grupo).

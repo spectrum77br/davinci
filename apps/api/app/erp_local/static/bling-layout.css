@@ -1149,8 +1149,28 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-subabas button.active,.pv-subabas button.active:hover{background:var(--tema);border-color:var(--tema);color:var(--tema-sobre);filter:none}
 .pv-subabas button:focus-visible{outline-offset:-3px}
 .pv-subabas button.active:focus-visible{outline-color:var(--tema-sobre);outline-offset:-5px}
-/* A subaba Manutenção até a lista dela (M-694): só o aviso, na letra das notas da lista. */
-.pv-manutencao-espera{margin:0;padding:24px 0;font-size:12px;line-height:16px;color:rgb(107,114,128)}
+/* M-694 + M-703 (10/12/2026): a lista da subaba Manutenção (pedidos2-manutencao.js), no desenho da lista da
+   Pedidos (.pv-grid: 34px por linha, Custo e Valor na .pv-col-total de 96px). Código 120, Técnico 104, Serviço 112
+   e Finalizado 88 são as larguras de partida; o pmLarguras troca Técnico/Serviço por 11%/12% da lista quando o
+   Produto ainda cabe com o maior nome, e o Produto leva o resto (nunca menos que o maior nome, mín. 130): o nome
+   fica numa linha só (.pv-linha + .desc-inteira, como os Produtos da Pedidos) e a tabela rola para o lado quando
+   não cabe. Técnico e Serviço: o nome inteiro em até 2 linhas. O Código não usa a .pv-col-sku. */
+.pm-grid .pm-col-produto{width:130px}.pm-grid .pm-col-codigo{width:120px}.pm-grid .pm-col-tecnico{width:104px}.pm-grid .pm-col-servico{width:112px}.pm-grid .pm-col-finalizado{width:88px}
+.pm-grid>tbody>tr>td.pm-nome{white-space:normal;line-height:14px}
+.pm-grid .pm-nome-texto{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal;overflow-wrap:anywhere}
+.pm-grid .pm-celula{display:block;width:100%;min-width:0;min-height:20px;margin:0;padding:0;border:0;border-radius:4px;background:none;box-shadow:none;font:inherit;color:inherit;text-align:inherit;line-height:inherit;cursor:pointer}
+.pm-grid .pm-celula:hover{background:var(--tema-50);filter:none}
+.pm-grid>tbody>tr>td.pm-valor.is-editando{padding:4px 6px}
+.pm-grid .pm-valor-campo{display:block;width:100%;height:24px;min-height:24px;margin:0;padding:0 6px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;font-size:12px;line-height:16px;text-align:right;font-variant-numeric:tabular-nums}
+.pm-grid .pm-valor-campo::placeholder{color:rgb(156,163,175)}
+.pm-grid .pm-valor-campo[aria-invalid=true]{border-color:rgb(220,38,38)}
+.pm-grid>tbody>tr.is-gravando>td{opacity:.6}
+/* O menu do Técnico e do Serviço (256px, como os da barra), fora da tabela e posto embaixo da célula. */
+.catalog-bar-menu.pm-menu-celula{position:fixed;top:0;left:0}
+.pm-menu-celula .catalog-bar-options label{display:flex;align-items:center;gap:8px;margin:0;padding:4px;border-radius:4px;font-size:14px;line-height:20px;font-weight:400;color:rgb(15,23,42);cursor:pointer}
+.pm-menu-celula .catalog-bar-options label:hover{background:rgba(243,244,246,.5)}
+.pm-menu-celula .catalog-bar-note{margin:0;padding:6px 4px;font-size:12px;line-height:16px;color:rgb(107,114,128)}
+.pm-menu-celula .pm-menu-fora{border-top:0;padding-top:0}
 /* O painel de 480px (M-178/M-179): à direita, de cima a baixo, fundo branco, borda esquerda de 0,75px;
    o corpo rola por dentro. A lista encolhe 480px (14px + 480px de recuo à direita). */
 body[data-screen=orders][data-orders-view=store][data-painel-lateral] #content{padding-right:494px}

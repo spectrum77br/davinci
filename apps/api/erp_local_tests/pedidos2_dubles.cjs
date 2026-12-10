@@ -106,6 +106,17 @@ const REMOVIDO={id:3,quando:'2026-11-30T10:10:00-03:00',data:'30/11/2026',hora:'
 // O modo consulta como o servidor de verdade o manda (consulta.state): a etiqueta fica FORA dos posts de
 // leitura (baixar no Mercado Livre a marca como impressa lá). `labels: true` = a rota liberada (o que só
 // muda com o OK do dono), para os testes da impressão.
+// M-694 + M-703 (10/12/2026): a subaba Manutenção (GET /api/pedidos-venda/manutencao do DaVinci), os casos da prévia:
+// m1 ativo no Estoque (Ozarias, 70,00); m2 dg023.ra trocado pelo dg023 (2 unidades, Bogota, já finalizado); m3 a
+// mala do maior nome (b030.18 inativo: o custo da Devolução); m4 sem cadastro e sem data da venda; m5 do Eletro.
+const MANUTENCAO=[
+ {id:'m1',pedido_bling:'313500',pedido_marketplace:'2000018509205724',plataforma:'Mercado Livre',conta:'ML Marquezini',data:'2026-12-08',produto:'Uranyx F105 12.64 - Preto',sku:'dg010.pi',quantidade:1,codigo:'dg010.pi',codigo_dica:null,custo:1720,custo_dica:'Custo do produto no Estoque',centro:'Celular',tecnico:'Ozarias',servico:null,valor:70,finalizado:null},
+ {id:'m2',pedido_bling:'313501',pedido_marketplace:'261028QWSD5BTF',plataforma:'Shopee',conta:'Shopee ATV',data:'2026-12-07',produto:'Uranyx A17 Pro Max 12.128 - Vermelho',sku:'dg023.ra',quantidade:2,codigo:'dg023',codigo_dica:'dg023 (no pedido: dg023.ra)',custo:940,custo_dica:'dg023.ra não existe mais: trocado pelo código sem a tag (custo do armazém .sp) · 2 unidades de 470,00',centro:'Celular',tecnico:'Bogota',servico:null,valor:null,finalizado:'2026-12-09'},
+ {id:'m3',pedido_bling:null,pedido_marketplace:'261119P0T83BCG',plataforma:'Shopee',conta:'Shopee Inova',data:'2026-12-05',produto:'Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14)',sku:'b030.18',quantidade:1,codigo:'b030.18',codigo_dica:null,custo:100,custo_dica:'b030.18 está inativo no Estoque: custo gravado na Devolução',centro:'Mala',tecnico:null,servico:null,valor:null,finalizado:null},
+ {id:'m4',pedido_bling:null,pedido_marketplace:'261026K38S60YH',plataforma:'TikTok',conta:'TikTok Vortan',data:null,produto:'Uranyx salvado',sku:'dg1017.pi',quantidade:1,codigo:'dg1017',codigo_dica:'dg1017 (no pedido: dg1017.pi)',custo:55.5,custo_dica:'dg1017.pi não tem cadastro no Estoque: custo gravado na Devolução',centro:'Celular',tecnico:null,servico:null,valor:null,finalizado:null},
+ {id:'m5',pedido_bling:'313510',pedido_marketplace:'2000019000000001',plataforma:'Mercado Livre',conta:'ML Fiore',data:'2026-12-01',produto:'Liquidificador Turbo 700W',sku:'uaf012.sp',quantidade:1,codigo:'uaf012.sp',codigo_dica:null,custo:89.9,custo_dica:'Custo do produto no Estoque',centro:'Eletro',tecnico:'Ozarias',servico:null,valor:25,finalizado:'2026-12-03'},
+];
+
 function fake(opts={}){
  const consulta=opts.consulta===false?{active:false,read_posts:[]}:{active:true,reason:'automático',message:'Modo consulta: o Bling manda.',
   read_posts:['/api/erp-local/store-sales/tracking','/api/erp-local/store-sales/lista','/api/erp-local/store-sales/excel',...(opts.labels===true?['/api/erp-local/store-sales/labels']:[])],writes:['/api/erp-local/store-sales/comprador']};
@@ -128,6 +139,11 @@ function fake(opts={}){
  // digitado na Manutenção ({chave: {valor, pedido_bling, pedido_marketplace}}); `numeros` (do sistema ou do
  // marketplace) escolhe os da página e `null`, todos (o Excel). `reembolsoErro` = a rota não existe (a API antiga).
  f.reembolso=plain(opts.reembolso||{});f.reembolsoErro=opts.reembolsoErro===true;
+ // M-694: a lista da Manutenção (`manutencao`), os cadastros (`tecnicos`, `servicos`: vazios até a P-683), se o
+ // Estoque foi lido e se a pessoa grava; `manutencaoResp` = outra resposta da lista; `gravarResp` = a do PATCH.
+ // O PATCH muda a linha do dublê (vale na próxima leitura), como o DaVinci.
+ f.manutencao=plain(opts.manutencao||MANUTENCAO);f.tecnicos=plain(opts.tecnicos||[]);f.servicos=plain(opts.servicos||[]);
+ f.estoqueLido=opts.estoqueLido!==false;f.podeEditar=opts.podeEditar!==false;f.manutencaoResp=null;f.gravarResp=null;
  // A impressão em lote do Controle de Estoque (POST /api/estoque/pedidos/etiquetas): o PDF com as etiquetas
  // pedidas; `etiquetasResp` = outra resposta (404 sem etiqueta, 403 de outra equipe).
  f.etiquetasResp=null;
@@ -150,6 +166,18 @@ function fake(opts={}){
   if(u.pathname==='/api/pedidos-venda/logistica/urgentes')return f.urgentesErro?reply(503,{}):f.urgentes?reply(200,f.urgentes):reply(404,{});
   if(u.pathname==='/api/pedidos-venda/logistica')return f.logisticaErro?reply(404,{}):reply(200,{...(f.envios?{envios:Object.fromEntries(body.numeros.filter(n=>f.envios[n]).map(n=>[n,f.envios[n]]))}:{}),pedidos:Object.fromEntries(body.numeros.filter(n=>f.logistica[n]).map(n=>[n,f.logistica[n]]))});
   if(u.pathname==='/api/pedidos-venda/expedicao')return f.expedicaoErro?reply(404,{}):reply(200,{pedidos:Object.fromEntries(body.numeros.filter(n=>f.expedicao[n]).map(n=>[n,f.expedicao[n]]))});
+  if(u.pathname==='/api/pedidos-venda/manutencao'&&method==='GET'){
+   if(f.manutencaoResp)return reply(...f.manutencaoResp);
+   return reply(200,{itens:f.manutencao,tecnicos:f.tecnicos,servicos:f.servicos,estoque_lido:f.estoqueLido,pode_editar:f.podeEditar});
+  }
+  if(u.pathname.startsWith('/api/pedidos-venda/manutencao/')&&method==='PATCH'){
+   if(f.gravarResp)return reply(...f.gravarResp);
+   const item=f.manutencao.find(i=>i.id===decodeURIComponent(u.pathname.split('/').pop()));
+   if(!item)return reply(404,{detail:{code:'lancamento_nao_encontrado',message:'Lançamento não encontrado: atualize a lista.'}});
+   for(const k of ['tecnico','servico'])if(k in body)item[k]=body[k];
+   if('valor' in body)item.valor=body.valor;
+   return reply(200,{id:item.id,tecnico:item.tecnico,servico:item.servico,valor:item.valor});
+  }
   if(u.pathname==='/api/pedidos-venda/reembolso'){
    if(f.reembolsoErro)return reply(404,{});
    const so=Array.isArray(body?.numeros)?new Set(body.numeros):null;
@@ -234,4 +262,4 @@ function fake(opts={}){
  return f;
 }
 
-module.exports={VORTAN,FORPAPER,MARQUEZINI,VENDAS,NOITE,COPIA_LIDA,OPCOES,NOMES,PRODUTOS,REGRAS,CHAMADOS,LOGISTICA,CASOS,URGENTES,TROCAS,RESUMO,ALTERACAO,INCLUIDO,REMOVIDO,fake,plain};
+module.exports={MANUTENCAO,VORTAN,FORPAPER,MARQUEZINI,VENDAS,NOITE,COPIA_LIDA,OPCOES,NOMES,PRODUTOS,REGRAS,CHAMADOS,LOGISTICA,CASOS,URGENTES,TROCAS,RESUMO,ALTERACAO,INCLUIDO,REMOVIDO,fake,plain};

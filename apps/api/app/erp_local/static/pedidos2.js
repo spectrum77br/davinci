@@ -73,17 +73,15 @@ function pvSubabas(){
 function pvTrocarSubaba(nova){
  nova=nova==='manutencao'?'manutencao':'pedidos';if(nova===pvSubaba||!pvNaTela())return;
  pvSubaba=nova;pvMenu='';if(typeof pvPainelFechar==='function')pvPainelFechar();
+ if(nova==='manutencao'&&typeof pmEntrar==='function')pmEntrar(); // M-694: a lista é lida de novo ao entrar
  pvRender();
 }
 // Entrar pela porta da tela: a subaba Pedidos (quem chama desenha depois).
 function pvSubabaDoMenu(){if(pvSubaba==='pedidos')return;pvSubaba='pedidos';pvMenu='';if(typeof pvPainelFechar==='function')pvPainelFechar();}
-// A subaba Manutenção nesta etapa: só a fileira e o aviso. A lista (os lançamentos Manutenção da Devolução,
-// com Código, Custo, Técnico, Serviço e Valor, a barra, o Layout e o Excel dela) é a M-694, que entra no mesmo
-// deploy e troca o aviso; o Finalizar é a M-695. No modo consulta ela também será só consulta.
-const PV_MANUTENCAO_ESPERA='A lista da Manutenção vem na próxima parte.';
-function pvManutencaoPage(){
- return `<section class="native-list pv-list pv-manutencao${pvConsulta()?' pv-consulta':''}" data-pv-manutencao>${!pvConsulta()&&pvOwnTab()?salesTabs():''}${pvSubabas()}<p class="pv-manutencao-espera" data-pv-manutencao-espera>${esc(PV_MANUTENCAO_ESPERA)}</p></section>`;
-}
+// M-694 + M-703 (10/12/2026): a subaba Manutenção é a lista dos lançamentos Manutenção da Devolução, com
+// Código, Custo, Técnico, Serviço e Valor, a barra, o Layout e o Excel dela (pedidos2-manutencao.js, que troca
+// o aviso da M-693). O Finalizar é a M-695. No modo consulta ela é só consulta.
+function pvManutencaoPage(){return pmPagina();}
 const pvPresencial=s=>s?.channel==='presencial';
 const pvNumeroDaVenda=s=>pvPresencial(s)?s.bling_number:s.number;
 const pvSaleKey=s=>`${s.channel}|${s.store_id}|${pvNumeroDaVenda(s)}`;
@@ -1164,6 +1162,8 @@ function pvMenuClose(){
 // pedidas valem em qualquer tela.
 function pvAfterRender(){
  if(salesView!=='store'||storeSaleDetail){if(typeof pvPainelFechar==='function')pvPainelFechar();return;}
+ // M-694: a subaba Manutenção tem as larguras e os menus dela (pedidos2-manutencao.js).
+ if(pvSubaba==='manutencao'){if(typeof pmDepois==='function')pmDepois();return;}
  const table=document.querySelector('table.pv-grid');
  // 03/12/2026: --pv-outras = as colunas à vista fora o Status. O Status (bling-layout.css) usa só a sobra
  // delas: ligar uma coluna no Layout (a Logística, por exemplo) encolhe o Status em vez de fazer a lista rolar.
