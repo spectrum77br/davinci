@@ -89,9 +89,9 @@ function pvPainelDesenhar({topo=false}={}){
  else if(inside&&a?.id&&root.querySelector('#'+a.id))root.querySelector('#'+a.id).focus();
 }
 function pvPainelTopo(p){
- const v=p.venda,n=v.number||pvDash,title=p.tipo==='situacoes'?`Situações do pedido ${n}`:p.tipo==='status'?`Status do pedido ${n}`:p.tipo==='envio'?`Envio do pedido ${n}`:`Pedido ${n}`;
+ const v=p.venda,numero=pvNumeroDaVenda(v),n=numero||pvDash,title=p.tipo==='situacoes'?`Situações do pedido ${n}`:p.tipo==='status'?`Status do pedido ${n}`:p.tipo==='envio'?`Envio do pedido ${n}`:`Pedido ${n}`;
  const sub=[pvMarketplace(v),v.store].filter(Boolean).map(esc).join(' · ');
- return `<div class="pv-painel-topo"><div class="pv-painel-titulos"><h2 id="pv-painel-titulo">${esc(title)}${v.number?`<button type="button" class="pv-copiar" data-copy="${esc(v.number)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(v.number)}">${icon('copy')}</button>`:''}</h2><p class="pv-painel-sub">${sub}</p></div><button type="button" class="pv-botao" id="pv-painel-fechar" data-pv-painel-fechar>× Fechar</button></div>`;
+ return `<div class="pv-painel-topo"><div class="pv-painel-titulos"><h2 id="pv-painel-titulo">${esc(title)}${numero?`<button type="button" class="pv-copiar" data-copy="${esc(numero)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(numero)}">${icon('copy')}</button>`:''}</h2><p class="pv-painel-sub">${sub}</p></div><button type="button" class="pv-botao" id="pv-painel-fechar" data-pv-painel-fechar>× Fechar</button></div>`;
 }
 const pvNota=t=>`<p class="pv-painel-nota">${esc(t)}</p>`;
 const pvDataHora=(d,h)=>`<span class="pv-duas"><span>${esc(d||pvDash)}</span><span>${esc(h||'')}</span></span>`;
@@ -310,7 +310,7 @@ function pvEnvioHtml(p){
 async function pvLerResumo(p){
  const v=p.venda,n=pvNumeroDe(v);
  const resumo=(async()=>{
-  try{const r=await fetch(`/api/erp-local/store-sales/resumo?channel=${encodeURIComponent(v.channel)}&store=${encodeURIComponent(v.store_id)}&number=${encodeURIComponent(v.number)}`,{headers:{Accept:'application/json'}});const d=await r.json().catch(()=>null);if(!r.ok||!d||typeof d!=='object')throw new Error('resumo');p.resumo=d;p.resumoEstado='ok';}
+  try{const r=await fetch(`/api/erp-local/store-sales/resumo?channel=${encodeURIComponent(v.channel)}&store=${encodeURIComponent(v.store_id)}&number=${encodeURIComponent(pvNumeroDaVenda(v))}`,{headers:{Accept:'application/json'}});const d=await r.json().catch(()=>null);if(!r.ok||!d||typeof d!=='object')throw new Error('resumo');p.resumo=d;p.resumoEstado='ok';}
   catch(_){p.resumoEstado='erro';}
   if(pvPainel===p)pvPainelDesenhar();
  })();

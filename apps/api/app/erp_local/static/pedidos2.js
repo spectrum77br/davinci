@@ -51,7 +51,9 @@ let pvVista='todos';
 const pvNaTela=()=>page==='orders'&&salesView==='store'&&!storeSaleDetail;
 function pvNoFlex(){return pvNaTela()&&pvVista==='flex'&&typeof flexAcesso!=='undefined'&&flexAcesso.ok&&typeof flexPedidosPage==='function';}
 const pvOnList=()=>pvNaTela()&&!pvNoFlex();
-const pvSaleKey=s=>`${s.channel}|${s.store_id}|${s.number}`;
+const pvPresencial=s=>s?.channel==='presencial';
+const pvNumeroDaVenda=s=>pvPresencial(s)?s.bling_number:s.number;
+const pvSaleKey=s=>`${s.channel}|${s.store_id}|${pvNumeroDaVenda(s)}`;
 const pvNorm=t=>String(t??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR');
 const pvAZ=(a,b)=>String(a).localeCompare(String(b),'pt-BR');
 const pvDash='—';
@@ -157,7 +159,7 @@ const pvPicks=new Map();
 // vai ao Excel (`marcados`) segue só com a conta e o número da venda.
 const pvPickPedido=new Map();
 function pvPick(key,s,on){
- if(on&&s){pvPicks.set(key,{channel:s.channel,store_id:s.store_id,number:s.number});pvPickPedido.set(key,String(s.bling_number||''));}
+ if(on&&s){pvPicks.set(key,{channel:s.channel,store_id:s.store_id,number:pvNumeroDaVenda(s)});pvPickPedido.set(key,pvPresencial(s)?'':String(s.bling_number||''));}
  else{pvPicks.delete(key);pvPickPedido.delete(key);}
 }
 function pvPicksClear(){pvPicks.clear();pvPickPedido.clear();}
@@ -841,7 +843,7 @@ function pvCell(c,s,key){
   case 'situacao':{
    const name=s.bling_situation!==null&&s.bling_situation!==undefined&&s.bling_situation!==''?String(pvNames()[String(s.bling_situation)]||s.bling_situation):'';
    if(!s.bling_number)return `<td>${pvDash}</td>`;
-   if(pvConsulta())return `<td${pvTip(name)}>${esc(name||pvDash)}</td>`;
+   if(pvConsulta()||pvPresencial(s))return `<td${pvTip(name)}>${esc(name||pvDash)}</td>`;
    return `<td><button type="button" class="pv-link pv-situacao" data-pv-situacoes="${esc(key)}" title="Clique para ver as situações do pedido">${esc(name||pvDash)}</button></td>`;
   }
   case 'conta':{const plat=s.plataforma||channelNames[s.channel]||s.channel||'';return `<td title="${esc(`${plat} · ${s.store||''}`)}"><span class="pv-conta">${storeMark(s.channel)}<span class="pv-conta-nome">${esc(s.store||pvDash)}</span></span></td>`;}
@@ -862,7 +864,7 @@ function pvCell(c,s,key){
    // mesmo outra coluna"): com a etiqueta guardada no sistema, o botão abre o mesmo PDF do Controle de
    // Estoque, em qualquer modo e também na venda de uma cópia ou que já saiu (a etiqueta é a do sistema, não
    // a lida na conta). A caixinha avisa que a última página vai dentro da caixa.
-   const x=pvExpOf(s);if(!x?.etiqueta_em)return pvExpVazio();
+   const x=pvExpOf(s);if(pvPresencial(s)||!x?.etiqueta_em)return pvExpVazio();
    return `<td><a class="pv-imprimir" data-pv-imprimir="${esc(s.bling_number)}" href="${esc(pvEtiquetaUrl(s.bling_number))}" target="_blank" rel="noopener" title="${esc(x.nf_caixa?PV_IMPRIMIR_CAIXA:PV_IMPRIMIR)}">${PV_IMPRESSORA}Imprimir${x.nf_caixa?PV_CAIXA:''}</a></td>`;
   }
   case 'etiqueta':{
@@ -914,15 +916,16 @@ function pvCell(c,s,key){
 function pvRow(s){
  const key=pvSaleKey(s),open=typeof pvPainel!=='undefined'&&pvPainel&&pvPainel.chave===key?pvPainel.tipo:'';
  const consulta=pvConsulta();
- const pick=pvImprime()?`<td class="pv-pick"><input type="checkbox" data-pv-pick="${esc(key)}" ${pvPicks.has(key)?'checked':''} aria-label="Marcar o pedido ${esc(s.number)}"></td>`:'';
+ const pick=pvImprime()?`<td class="pv-pick"><input type="checkbox" data-pv-pick="${esc(key)}" ${pvPicks.has(key)?'checked':''} aria-label="Marcar o pedido ${esc(pvNumeroDaVenda(s))}"></td>`:'';
  // A dica: o número e a situação NA CONTA (status_nome). Nas cópias ela vem vazia de propósito (o status
  // é "Cópia do Bling"/"Cópia do UpSeller"): só o número.
- const tip=`${s.number}${s.status_nome?` · ${s.status_nome}`:''} — clique para ver o resumo do pedido`;
+ const tip=`${pvNumeroDaVenda(s)}${s.status_nome?` · ${s.status_nome}`:''} — clique para ver o resumo do pedido`;
  // Ao lado, o botão que copia o número (30/11/2026: o clique no número abre o resumo); a cópia é a do
  // [data-copy] de todas as telas (chrome.js), que não deixa o clique chegar ao número.
  const copy=s.number?`<button type="button" class="pv-copiar" data-copy="${esc(s.number)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(s.number)}">${icon('copy')}</button>`:'';
  // Quem só consulta não abre o resumo: o número é só texto (com o botão de copiar).
- const number=consulta?`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(s.status_nome?`${s.number} · ${s.status_nome}`:'')}>${esc(s.number||pvDash)}</span>${copy}</span></td>`:`<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(s.number||pvDash)}</button>${copy}</span></td>`;
+ const textoResumo=pvPresencial(s)?'Ver resumo':s.number||pvDash;
+ const number=consulta?`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(s.status_nome?`${s.number} · ${s.status_nome}`:'')}>${esc(s.number||pvDash)}</span>${copy}</span></td>`:`<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(textoResumo)}</button>${copy}</span></td>`;
  return `<tr data-pv-row="${esc(key)}"${open?` class="is-open" data-pv-open="${open}"`:''}>${pick}${number}${pvVisible().map(c=>pvCell(c,s,key)).join('')}${PV_RESTO_TD}</tr>`;
 }
 // 30/11/2026: a coluna do resto. As colunas à vista ficam com as larguras pedidas e esta, vazia e sem

@@ -12,7 +12,13 @@ import json
 from collections import defaultdict
 from decimal import Decimal
 
-from app.erp_local import bling_mirror, bling_old_orders, store_sales, store_sales_docs
+from app.erp_local import (
+    bling_mirror,
+    bling_old_orders,
+    bling_presencial,
+    store_sales,
+    store_sales_docs,
+)
 from app.erp_local.core import ERPError
 from app.erp_local.listings import PLATFORMS
 from app.erp_local.store_sales_filtros import _cep, _decimal, _qty, _reference
@@ -194,6 +200,35 @@ def _old(db, channel, store, number):
     }
 
 
+def _presencial(db, store, number):
+    order = bling_presencial.one(db, number) if store == bling_presencial.STORE else None
+    if order is None:
+        raise ERPError(*NOT_FOUND, 404)
+    products, totals = [], []
+    for item in order["items"]:
+        quantity, price = _decimal(item["quantity"]), _decimal(item["price"])
+        total = price * quantity if price is not None else None
+        products.append(_product(db, item["sku"], item["name"], quantity, total))
+        totals.append(total)
+    return {
+        "number": "",
+        "bling_number": number,
+        "channel": bling_presencial.CHANNEL,
+        "store_id": store,
+        "store": order["name"] or bling_presencial.NAME,
+        "plataforma": "Presencial",
+        "created_at": bling_old_orders.moment(order["day"]),
+        "source": "bling_copy",
+        "cliente": {"nome": "", "endereco": "", "cep": "", "cidade": ""},
+        "produtos": products,
+        "totais": {
+            "produtos": _money(sum(totals)) if None not in totals else None,
+            "desconto": None,
+            "total": _money(_decimal(order["total"])),
+        },
+    }
+
+
 def _head(sale, channel):
     return {
         "number": sale["number"],
@@ -210,6 +245,8 @@ def resumo(db, channel, store, number):
     channel, store, number = (str(v or "").strip() for v in (channel, store, number))
     if not channel or not store or not number:
         raise ERPError(*NOT_FOUND, 404)
+    if channel == bling_presencial.CHANNEL:
+        return _presencial(db, store, number)
     try:
         sale = store_sales_docs.detail(db, channel, store, number)
     except ERPError as error:

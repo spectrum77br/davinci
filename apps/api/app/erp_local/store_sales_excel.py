@@ -215,7 +215,11 @@ def workbook(db, body):
     if picked is None:
         chosen = [r for r in visible if store_sales_filtros.passes(r, wanted)]
     else:  # the marked ones only, the filters do not count (approved by the owner)
-        chosen = [r for r in visible if (r["channel"], r["store_id"], r["number"]) in picked]
+        chosen = [
+            r
+            for r in visible
+            if (r["channel"], r["store_id"], r["number"] or r["bling_number"]) in picked
+        ]
     # 08/12/2026: the rows come in the order of the screen (the header clicked there).
     chosen = store_sales_filtros.ordered(chosen, wanted["ordem"])
     catalogo = (

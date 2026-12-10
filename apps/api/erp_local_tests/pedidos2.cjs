@@ -65,6 +65,37 @@ async function setup(opts={}){
 
 // A largura do Status como o jsdom a devolve (ele não resolve var(); o navegador dá 150 a 320px).
 const PV_STATUS_LARGURA='clamp(150px,calc(100vw - var(--pv-outras,1312px) - 48px),320px)';
+test('Vendas presenciais distintas abrem e exportam pelo número do Bling, sem preencher Pedido marketplace',async()=>{
+ const store='205975478',numeros=['812311','812312'];
+ const e=await setup({prepara(f){
+  f.vendas=numeros.map(bling_number=>({...f.vendas[0],channel:'presencial',store_id:store,store:'Venda Presencial',plataforma:'Presencial',number:'',bling_number,source:'bling_copy',copia:true}));
+  f.total=f.vendas.length;
+ }});
+ const {d}=e;
+ e.columns(['numero']);
+ const chave=n=>'presencial|'+store+'|'+n;
+ for(const n of numeros){
+  const row=e.row(n);
+  assert.equal(row.dataset.pvRow,chave(n));
+  assert.equal(e.cell(n,'Número').textContent,n);
+  assert.equal(e.cell(n,'Pedido marketplace').textContent,'Ver resumo');
+  assert.equal(row.querySelector('[data-copy],[data-pv-situacoes],[data-pv-imprimir]'),null);
+  e.change(row.querySelector('[data-pv-pick]'),true);
+ }
+ d.querySelector('[data-pv-excel]').click();await settle();
+ assert.deepEqual(e.calls('/api/erp-local/store-sales/excel').at(-1).body.marcados,numeros.map(number=>({channel:'presencial',store_id:store,number})));
+ for(const n of numeros){
+  e.row(n).querySelector('[data-pv-resumo]').click();await settle();
+  assert.deepEqual(e.calls('/api/erp-local/store-sales/resumo').at(-1).params,{channel:'presencial',store,number:n});
+  assert.equal(d.querySelector('#pv-painel-titulo').textContent,'Pedido '+n);
+  assert.equal(d.querySelector('#pv-painel-titulo [data-copy]').dataset.copy,n);
+  const campos=Object.fromEntries([...d.querySelectorAll('#pv-painel .pv-campo')].map(el=>[el.querySelector('.pv-rotulo').textContent,el.querySelector('.pv-valor').textContent]));
+  assert.equal(campos['Pedido marketplace'],'—');
+  assert.equal(campos['Número'],n);
+  assert.equal(d.querySelector('[data-pv-alterar],[data-pv-incluir],[data-pv-tirar]'),null);
+  d.querySelector('#pv-painel-fechar').click();
+ }
+});
 test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos; no strip, tabs, rail, subtitle or corner Atualizar; nothing says loja or Bling',async()=>{
  const e=await setup(),d=e.d;
  assert.equal(d.body.dataset.screen,'orders');assert.equal(d.body.dataset.ordersView,'store');

@@ -28,6 +28,7 @@ from app.erp_local import (
     bling_compat,
     bling_mirror,
     bling_old_orders,
+    bling_presencial,
     ml_shipping,
     native_ingest,
     stock_check,
@@ -194,6 +195,7 @@ SIGNATURE_SQL = (
     "SELECT * FROM bling_mirror_items",
     "SELECT * FROM bling_mirror_order_display",
     bling_old_orders.SIGNATURE_SQL,
+    bling_presencial.SIGNATURE_SQL,
 )
 
 _cache, _lock = {}, threading.Lock()
@@ -790,6 +792,35 @@ def _copy_rows(db, src, recipients):
     return rows
 
 
+def _presenciais(db, src):
+    rows = []
+    for number, data in _safe(db, bling_presencial.SIGNATURE_SQL):
+        order = json.loads(data)
+        lines = [{**item, "quantity": _decimal(item["quantity"])} for item in order["items"]]
+        row = {
+            "number": "",
+            "bling_number": number,
+            "channel": bling_presencial.CHANNEL,
+            "store_id": bling_presencial.STORE,
+            "store": order["name"] or bling_presencial.NAME,
+            "created_at": bling_old_orders.moment(order["day"]),
+            "status": "Cópia do Bling",
+            "source": "bling_copy",
+            "total": order["total"],
+            "skus": sorted({i["sku"] for i in lines}),
+            "bling_situation": store_sales._situation_id(order["situation"]),
+            "buyer": "",
+            "cep": "",
+            "blocked": ["Venda presencial consultada pelo Bling"],
+            "_ref": ("copy",),
+        }
+        _finish(row, src, lines)
+        row["equipe"] = order["equipe"]
+        row["plataforma"] = "Presencial"
+        rows.append(row)
+    return rows
+
+
 def _old_rows(db, src, have, before):
     """The orders of the last 3 months the ERP did not read (`have`: the numbers it has), as
     Bling has them: a copy, in the account the store code belongs to. A row of the previous build
@@ -923,6 +954,11 @@ def _build(db, previous):
         db, src, {r["number"] for r in rows}, (previous or {}).get("old_rows")
     )
     rows.extend(old_rows)
+    # The channel and physical copies can be from different readings during a correction.
+    physical = _presenciais(db, src)
+    if physical:
+        system_numbers = {r["bling_number"] for r in rows}
+        rows.extend(r for r in physical if r["bling_number"] not in system_numbers)
     rows.sort(key=lambda s: s["created_at"], reverse=True)
     return {
         "src": src,
@@ -1140,6 +1176,8 @@ def within(row, cerca):
         return False
     if cerca["tags"] is None:
         return True
+    if row["channel"] == bling_presencial.CHANNEL:
+        return _display_within(row["itens"], cerca)
     return any(_sku_within(sku, cerca) for sku in row.get("bling_skus") or row["skus"])
 
 
