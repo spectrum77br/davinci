@@ -40,7 +40,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Date, and_, case, cast, exists, false, func, or_, select
+from sqlalchemy import Date, and_, case, cast, exists, false, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -358,6 +358,12 @@ async def _exigir_pedidos_visiveis(session: AsyncSession, user: User, pedidos: l
 
 async def _filtro_itens_de_pedido(session: AsyncSession, coluna, tags, condicoes):
     """Filtra agregados em SQL usando o classificador do estoque para os kits no período."""
+    # `coluna` costuma ser `pedido_armazem.codigo_de_saida_sql()` (CASE com subconsulta), repetida
+    # aqui para cada tag: com as 10 tags o custo estimado passa do limite do JIT e o Postgres
+    # compila ~840 funções a cada leitura (8,4 s de 8,5 s; sem JIT, 86 ms; auditoria de 10/12).
+    # Só nesta transação da leitura: nada muda na configuração do banco. Por isso a consulta que
+    # usa este filtro tem de rodar nesta mesma sessão e transação, sem commit no meio.
+    await session.execute(text("SET LOCAL jit = off"))
     codigos = (await session.scalars(
         select(coluna).where(*condicoes, coluna.contains("+")).distinct()
     )).all()

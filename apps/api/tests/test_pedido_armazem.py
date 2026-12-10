@@ -183,3 +183,36 @@ async def test_o_destino_do_lote_conhece_os_armazens_de_cadastros(db, monkeypatc
     sufixos = (await importacao._sufixos_de_tag(db)).split("|")
     # os de sempre (com o .sa e o .us), o .dv e o armazém novo; nome sem ponto não entra
     assert sufixos == ["cd", "ci", "dv", "pi", "ra", "sa", "sp", "us", "zz"]
+
+
+async def test_o_filtro_por_tag_desliga_o_jit_so_na_transacao_da_leitura(equipe):
+    """Auditoria de 10/12: a coluna com o armazém escolhido, repetida para cada tag, fazia o
+    Postgres compilar (JIT) a consulta a cada leitura (8,4 s). O filtro desliga o JIT só nesta
+    transação; a configuração do banco não muda. O conftest fixa jit=off na conexão de teste,
+    então aqui a conexão volta ao padrão da produção (jit=on) e é a mesma do começo ao fim."""
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    import app.db as _db
+    from app.routers import estoque
+
+    async with _db.engine.connect() as conn:
+        await conn.execute(text("SET jit = on"))
+        await conn.commit()
+        pid = (await conn.execute(text("SELECT pg_backend_pid()"))).scalar_one()
+        await conn.rollback()
+        sessao = AsyncSession(bind=conn)
+        filtro = await estoque._filtro_itens_de_pedido(
+            sessao, pedido_armazem.codigo_de_saida_sql(), ["pi"], []
+        )
+        assert (await sessao.execute(text("SHOW jit"))).scalar_one() == "off"
+        numeros = set(
+            await sessao.scalars(
+                select(BlingOrder.numero).where(filtro, BlingOrder.numero.like("9710%"))
+            )
+        )
+        assert numeros == {"971001", "971004", "971005"}
+        await sessao.rollback()
+        # mesma conexão, transação nova: o JIT voltou ao padrão
+        assert (await conn.execute(text("SELECT pg_backend_pid()"))).scalar_one() == pid
+        assert (await conn.execute(text("SHOW jit"))).scalar_one() == "on"
