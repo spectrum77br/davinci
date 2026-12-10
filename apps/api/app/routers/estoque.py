@@ -64,7 +64,7 @@ from app.models.logistica import Logistica
 from app.models.nf import NfEtiquetaArquivo
 from app.models.stock_check import StockCheck
 from app.models.stock_movement import StockMovement
-from app.services import acesso_colunas, erp_acesso, pedidos_estoque_catalogo
+from app.services import acesso_colunas, erp_acesso, pedido_armazem, pedidos_estoque_catalogo
 from app.services.bling_situacoes import (
     SITUACOES_ENVIADO_ETIQUETA_STR as _SITUACOES_ENVIADO_ETIQUETA,
 )
@@ -391,7 +391,7 @@ async def _exigir_pacotes_visiveis(
     if tags is None and lojas is None:
         return
     itens = (await session.execute(
-        select(BlingOrder.numero, BlingOrder.item_codigo, BlingOrder.loja)
+        select(BlingOrder.numero, pedido_armazem.codigo_de_saida_sql(), BlingOrder.loja)
         .where(BlingOrder.numero.in_(numeros)).distinct()
     )).all()
     centros = await z_do_centro(session) if tags is not None else {}
@@ -826,13 +826,19 @@ async def itens_do_estoque(
         order_by = effective_date.desc()
 
     if tags is not None:
-        where.append(await _filtro_itens_de_pedido(session, BlingOrder.item_codigo, tags, where))
+        where.append(
+            await _filtro_itens_de_pedido(
+                session, pedido_armazem.codigo_de_saida_sql(), tags, where
+            )
+        )
 
     orders = (
         await session.execute(
             select(BlingOrder).where(and_(*where)).order_by(order_by)
         )
     ).scalars().all()
+    # O item que chegou sem o armazém no código: o armazém que a reserva escolheu para ele.
+    escolhas = await pedido_armazem.mapa(session, {o.bling_id for o in orders})
 
     # Build a bling_store_id → "Plataforma loja" map for every store
     # referenced by the result set. One query, no N+1. Falls back to the
@@ -963,7 +969,7 @@ async def itens_do_estoque(
     if numeros:
         sku_rows = (
             await session.execute(
-                select(BlingOrder.numero, BlingOrder.item_codigo, BlingOrder.loja)
+                select(BlingOrder.numero, pedido_armazem.codigo_de_saida_sql(), BlingOrder.loja)
                 .where(BlingOrder.numero.in_(numeros))
                 .distinct()
             )
@@ -1094,6 +1100,8 @@ async def itens_do_estoque(
             # na coluna Cliente da aba Pedidos e no relatório imprimível.
             "cliente": o.nome_destinatario,
             "sku": o.item_codigo,
+            # O código com o armazém de onde o item sai (igual ao `sku` quando ele já traz).
+            "sku_saida": pedido_armazem.codigo_de_saida(escolhas, o.bling_id, o.item_codigo),
             "produto": o.item_descricao,
             "quantidade": o.item_quantidade or 1,
             # Badge por situacao (não por em_andamento_data), via blocklist:
@@ -1204,7 +1212,9 @@ async def itens_do_estoque(
         atr_where.append(cerca_equipe)
     if tags is not None:
         atr_where.append(
-            await _filtro_itens_de_pedido(session, BlingOrder.item_codigo, tags, atr_where)
+            await _filtro_itens_de_pedido(
+                session, pedido_armazem.codigo_de_saida_sql(), tags, atr_where
+            )
         )
     atrasados_rows = (await session.execute(
         select(
@@ -1433,7 +1443,14 @@ async def _linhas_relatorio(
     lojas = await _lojas_da_equipe(session, user)
     if tags is not None or lojas is not None:
         centros = await z_do_centro(session) if tags is not None else {}
-        orders = [o for o in orders if _item_na_operacao(o.item_codigo, o.loja, tags, lojas, centros)]
+        escolhas = await pedido_armazem.mapa(session, {o.bling_id for o in orders})
+        orders = [
+            o for o in orders
+            if _item_na_operacao(
+                pedido_armazem.codigo_de_saida(escolhas, o.bling_id, o.item_codigo),
+                o.loja, tags, lojas, centros,
+            )
+        ]
     if not orders:
         return []
 
@@ -1716,8 +1733,12 @@ async def abrir_chamado_pedido(
     # abre chamado de pedido de outro time só por saber o número.
     tags = _tags_pedidos(user, None)
     do_centro = await z_do_centro(session)
+    escolhas = await pedido_armazem.mapa(session, {i.bling_id for i in itens})
     if tags is not None and not any(
-        _classify_sku_tag(i.item_codigo, do_centro) in tags for i in itens
+        _classify_sku_tag(
+            pedido_armazem.codigo_de_saida(escolhas, i.bling_id, i.item_codigo), do_centro
+        ) in tags
+        for i in itens
     ):
         raise HTTPException(403, detail={"code": "pedido_fora_da_sua_tag"})
     # O texto AFIRMA duas coisas ao Mercado Livre — "prazo vencido" e
@@ -1932,7 +1953,9 @@ async def list_estoque_envios(
         )
     if tags is not None:
         ledger_where.append(
-            await _filtro_itens_de_pedido(session, BlingEnvioEvento.item_codigo, tags, ledger_where)
+            await _filtro_itens_de_pedido(
+                session, pedido_armazem.codigo_de_saida_sql(BlingEnvioEvento), tags, ledger_where
+            )
         )
     ledger_rows = (
         await session.execute(
@@ -2397,7 +2420,9 @@ async def toggle_estoque_check(
         except ValueError:
             raise HTTPException(403, detail={"code": "pedido_fora_da_sua_tag"}) from None
         lojas = await _lojas_da_equipe(session, user)
-        stmt = select(BlingOrder.item_codigo).where(BlingOrder.id == item_id)
+        stmt = select(pedido_armazem.codigo_de_saida_sql().label("item_codigo")).where(
+            BlingOrder.id == item_id
+        )
         if lojas is not None:
             stmt = stmt.where(BlingOrder.loja.in_(lojas))
         item = (await session.execute(stmt)).first()
@@ -3023,7 +3048,9 @@ async def _pedidos_na_cerca(
         # O lote de números já é limitado pelo chamador. Classificar o código inteiro
         # também nos kits mistos mantém a mesma tag que a lista e o saldo do Estoque.
         itens = (await session.execute(
-            select(BlingOrder.numero, BlingOrder.item_codigo).where(and_(*where)).distinct()
+            select(BlingOrder.numero, pedido_armazem.codigo_de_saida_sql())
+            .where(and_(*where))
+            .distinct()
         )).all()
         centros = await z_do_centro(session)
         return {n for n, sku in itens if n and _classify_sku_tag(sku, centros) in tags}
@@ -3079,11 +3106,15 @@ async def list_videos_pendentes(
     ).scalars().all()
     centros = await z_do_centro(session)
     tags_autorizadas = _tags_pedidos(user, None)
+    escolhas = await pedido_armazem.mapa(session, {o.bling_id for o in orders})
+    saida = {
+        o.id: pedido_armazem.codigo_de_saida(escolhas, o.bling_id, o.item_codigo) for o in orders
+    }
     etiquetas_restritas = {
         o.numero for o in orders
-        if not _item_na_operacao(o.item_codigo, o.loja, tags_autorizadas, lojas, centros)
+        if not _item_na_operacao(saida[o.id], o.loja, tags_autorizadas, lojas, centros)
     }
-    orders = [o for o in orders if _item_na_operacao(o.item_codigo, o.loja, tags, lojas, centros)]
+    orders = [o for o in orders if _item_na_operacao(saida[o.id], o.loja, tags, lojas, centros)]
     store_ids: set[int] = set()
     for o in orders:
         try:
@@ -3129,6 +3160,7 @@ async def list_videos_pendentes(
         numero = o.numero or ""
         itens_por_pedido.setdefault(numero, []).append({
             "sku": o.item_codigo or "",
+            "sku_saida": saida[o.id] or "",
             "produto": o.item_descricao or "",
             "quantidade": o.item_quantidade or 1,
         })
@@ -3147,7 +3179,7 @@ async def list_videos_pendentes(
     for r in pendentes:
         cab = cabecalho.get(r.pedido_bling, {})
         itens = itens_por_pedido.get(r.pedido_bling, [])
-        tags_pedido = {_classify_sku_tag(i["sku"], centros) for i in itens} - {None}
+        tags_pedido = {_classify_sku_tag(i["sku_saida"], centros) for i in itens} - {None}
         data.append({
             "pedido_bling": r.pedido_bling,
             "pedido_marketplace": cab.get("pedido_marketplace", ""),

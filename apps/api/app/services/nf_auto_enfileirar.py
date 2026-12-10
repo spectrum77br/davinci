@@ -103,6 +103,7 @@ from app.services import (
     cep_loja,
     nf_emissao_gerar,
     nf_segurar_duimp_ncm,
+    pedido_armazem,
     threema,
     threema_envios,
 )
@@ -1961,7 +1962,8 @@ async def _filtra_estoques_do_sabado(
     """
     rows = (
         await session.execute(
-            select(BlingOrder.numero, BlingOrder.item_codigo).where(
+            # o código com o armazém que a reserva escolheu para o item que chegou sem ele
+            select(BlingOrder.numero, pedido_armazem.codigo_de_saida_sql()).where(
                 BlingOrder.numero.in_(list(sabado))
             )
         )

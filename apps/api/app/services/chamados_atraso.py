@@ -57,6 +57,7 @@ from app.models.company import Store
 from app.models.integration import Integration
 from app.models.nf import NfEtiquetaArquivo
 from app.services import chamados as chamados_svc
+from app.services import pedido_armazem
 from app.services.bling_situacoes import SITUACOES_ENVIADO_ETIQUETA_STR
 from app.services.logistica_rules import _ML_PLATAFORMAS
 from app.services.sku_tags import classify_sku_tag, z_do_centro
@@ -442,6 +443,8 @@ async def montar(
         por_numero.setdefault(o.numero, []).append(o)
 
     bling_ids = [int(rows[0].bling_id) for rows in por_numero.values() if rows[0].bling_id]
+    # O item que chegou sem o armazém no código vale pelo armazém que a reserva escolheu.
+    escolhas = await pedido_armazem.mapa(session, bling_ids)
     postagem_por_bling: dict[int, datetime] = {}
     if bling_ids:
         ev = (
@@ -480,7 +483,11 @@ async def montar(
         # Mesma cerca de tag da listagem: quem só enxerga a própria operação
         # não abre chamado de pedido de outro time só por saber o número.
         if tags is not None and not any(
-            classify_sku_tag(i.item_codigo, do_centro) in tags for i in rows
+            classify_sku_tag(
+                pedido_armazem.codigo_de_saida(escolhas, i.bling_id, i.item_codigo), do_centro
+            )
+            in tags
+            for i in rows
         ):
             excluidos.append(Excluido(numero, None, "fora_da_sua_tag", "pedido de outra operação"))
             continue

@@ -54,7 +54,7 @@ from app.models import (
     OuvidoriaRobo,
     StoreInfo,
 )
-from app.services import ouvidoria
+from app.services import ouvidoria, pedido_armazem
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.bling_situacoes import SITUACAO_EM_ABERTO
 from app.services.nf_auto_enfileirar import pedido_sai_no_sabado, tags_de
@@ -285,7 +285,8 @@ async def _pedidos_sem_etiqueta(session: AsyncSession, *, desde: datetime) -> li
                 BlingOrder.numero,
                 func.min(BlingOrder.created_at).label("caiu"),
                 func.max(BlingOrder.numeroloja).label("numeroloja"),
-                func.array_agg(BlingOrder.item_codigo).label("skus"),
+                # com o armazém que a reserva escolheu para o item que chegou sem ele no código
+                func.array_agg(pedido_armazem.codigo_de_saida_sql()).label("skus"),
                 func.lower(StoreInfo.platform).label("plataforma"),
                 StoreInfo.account_name,
                 StoreInfo.etiqueta_horarios,

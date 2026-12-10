@@ -352,6 +352,7 @@ from app.models.ml_agenda_envio import MlAgendaEnvio, MlPrazoAgenda
 from app.models.acesso_grupo import AcessoGrupo, AcessoGrupoMembro
 from app.models.origem_fiscal import OrigemFiscal
 from app.models.pedido_cep_loja import PedidoCepLoja
+from app.models.pedido_item_armazem import PedidoItemArmazem, PedidoItemArmazemLeitura
 from app.models.pedido_situacao import PedidoAlteracao, PedidoSituacaoHistorico, PedidoTransicao
 from app.models.produto_cadastro import ProdutoCadastro, ProdutoCadastroTipo, ProdutoTagCidade
 from app.models.produto_copia import ProdutoCopia
@@ -642,6 +643,8 @@ __all__ = [
     "MlAgendaEnvio",
     "MlPrazoAgenda",
     "PedidoCepLoja",
+    "PedidoItemArmazem",
+    "PedidoItemArmazemLeitura",
     "PedidoSituacaoHistorico",
     "PedidoTransicao",
     "ProdutoCadastro",

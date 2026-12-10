@@ -5853,6 +5853,22 @@ async def reserva_pedidos_chave_tick(ctx: dict) -> None:
         logger.exception("reserva_pedidos_chave_failed")
 
 
+async def pedido_armazem_tick(ctx: dict) -> None:
+    """10/12/2026: todo minuto, copia do ERP o armazém que a reserva escolheu para cada item de
+    pedido que chegou sem o armazém no código (services/pedido_armazem). Só um GET e, quando algo
+    mudou, a gravação na tabela pedido_item_armazem; nada é escrito no ERP nem no Bling."""
+    from app.services import pedido_armazem
+
+    try:
+        async with session_scope() as session:
+            resultado = await pedido_armazem.sincronizar(session)
+    except Exception:  # noqa: BLE001 — nunca derruba o worker
+        logger.exception("pedido_armazem_failed")
+        return
+    if resultado.get("pedidos"):
+        logger.info("pedido_armazem_done", **resultado)
+
+
 async def saldo_lojas_erp_tick(ctx: dict) -> None:
     """Saldo das lojas pelo ERP (07/12/2026): a cada minuto lê a chave e o Disponível no ERP,
     guarda os números e manda às lojas o que mudou (services/saldo_lojas_erp). Chave desligada =
@@ -6529,6 +6545,7 @@ class WorkerSettings:
         bling_situacoes_sync,
         # M-540: o aviso das 08:15 da reserva pelos pedidos (também à mão, pela fila).
         reserva_pedidos_alerta_tick,
+        pedido_armazem_tick,
         # O "Sincronizar Todos" completo (include_all_stock, ~30k links) leva
         # ~25-30 min só de chamadas externas — o job_timeout global de 1800s
         # matava a barra a ~98% (TimeoutError em 2/jul, job 7c1b0d83). 3h de
@@ -6988,6 +7005,8 @@ class WorkerSettings:
         # Saldo das lojas pelo ERP: todo minuto, no segundo 20 (fora dos crons do minuto cheio).
         # Chave desligada = 1 GET leve; ligada = 1 SELECT e o envio do que mudou.
         cron(saldo_lojas_erp_tick, second=20, run_at_startup=False, timeout=120),
+        # O armazém do item que chegou sem ele no código: todo minuto, no segundo 40.
+        cron(pedido_armazem_tick, second=40, run_at_startup=False, timeout=60),
         # SSH parity: 30-min safety timeout for stuck sync advisory locks.
         # Runs every 5 minutes so the worst-case stuck duration is 35min.
         cron(sync_lock_safety_release, minute=_FIVE_MIN, run_at_startup=False),

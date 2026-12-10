@@ -84,9 +84,12 @@ async def pedidos_operacao(
     todas_tags_pedidos = (user.permissions or {}).get("controle_estoque_pedidos_todas_tags") is True
     centros = await z_do_centro(session) if pedidos["data"] else {}
     itens = []
+    saidas = []  # o código de saída de cada item, na mesma ordem (o saldo é o desse registro)
     skus_estoque = set()
     for linha in pedidos["data"]:
-        sku = linha["sku"]
+        # O item que chegou sem o armazém no código vale pelo armazém que a reserva escolheu
+        # (`sku_saida`); o código mostrado continua o do item.
+        sku = linha.get("sku_saida") or linha["sku"]
         tag = classify_sku_tag(sku, centros)
         if tag not in tags_saldo and not todas_tags_pedidos:
             continue
@@ -96,6 +99,7 @@ async def pedidos_operacao(
             item[campo] = {k: fonte.get(k) for k in chaves} if isinstance(fonte, dict) else None
         item.update(tag=tag, disponivel=None)
         itens.append(item)
+        saidas.append(sku)
         if tag in tags_saldo and sku:
             skus_estoque.add(sku)
 
@@ -110,8 +114,8 @@ async def pedidos_operacao(
                 "message": "Não foi possível consultar o estoque dos produtos agora.",
             },
         ) from None
-    for item in itens:
-        produto = catalogo.get(item["sku"])
+    for item, saida in zip(itens, saidas, strict=True):
+        produto = catalogo.get(saida)
         if produto is not None:
             # A venda conserva a grafia do SKU e a descrição da época do pedido.
             item["disponivel"] = produto["disponivel"]
@@ -124,7 +128,8 @@ async def pedidos_operacao(
     return {
         "colunas": [coluna for coluna in COLUNAS if coluna not in cortados],
         "sem_layout": acesso_colunas.da_pessoa(user).get("pedidos", {}).get("sem_layout", False),
-        "data": itens, "periodo": {"inicio": inicio, "fim": fim},
+        "data": itens,
+        "periodo": {"inicio": inicio, "fim": fim},
     }
 
 

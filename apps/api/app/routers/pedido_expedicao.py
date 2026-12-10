@@ -65,7 +65,7 @@ from app.models import (
     NfEtiquetaArquivo,
     User,
 )
-from app.services import erp_acesso, ml_agenda_envio, pedidos_consulta
+from app.services import erp_acesso, ml_agenda_envio, pedido_armazem, pedidos_consulta
 from app.services.bling_situacoes import SITUACAO_EM_ABERTO, SITUACOES_ENVIADO_ETIQUETA_STR
 from app.services.sku_tags import classify_sku_tag, z_do_centro
 
@@ -137,7 +137,8 @@ async def _cortes(
                 BlingOrder.bling_id,
                 BlingOrder.situacao,
                 BlingOrder.marketplace_ship_deadline,
-                BlingOrder.item_codigo,
+                # com o armazém que a reserva escolheu para o item que chegou sem ele no código
+                pedido_armazem.codigo_de_saida_sql(),
             )
             .where(BlingOrder.numero.in_(numeros))
             .order_by(BlingOrder.numero, BlingOrder.item_index)
