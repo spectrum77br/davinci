@@ -207,11 +207,8 @@ export function lerData(valor: string | null | undefined, incompleta = false): D
 
 // ── Perguntas (window.confirm) ───────────────────────────────────────────────
 
-/** "Fechar lote" (a de antes) e a data digitada em lote aberto (com a data, se não for hoje). */
-export function perguntaFechar(lote: Pick<LoteImportacao, 'nome'>, iso: string, hojeIso: string): string {
-  const quando = iso === hojeIso ? 'hoje' : `em ${textoData(iso)}`
-  return `Fechar o lote ${nomeDoLote(lote)} ${quando}? Isso cria um lançamento no Resumo.`
-}
+// M-740 (10/12/2026): fechar não pergunta mais — abre a janela "Fechar lote AG001"
+// (components/ImportacaoFecharLote.vue, regras em lib/importacaoFecharLote.ts).
 
 /** "Reabrir" ou apagar a data de fechamento. */
 export function perguntaReabrir(lote: Pick<LoteImportacao, 'nome'>): string {
@@ -315,25 +312,42 @@ export function stockRunning(l: ContadoresEstoque, vigiando = false): boolean {
 export type EntradaEstoque = { texto: string; dica: string; tom: 'lancando' | 'erro' | 'pulado' | 'ok' }
 
 /**
- * A linha Entrada de estoque, só quando havia o selo (Celular e Mala, lote fechado com itens e algo
- * processado ou em andamento): "lançando 5 de 22", "2 com erro", "3 pulados" ou "22 produtos
- * lançados"; dica "22 enviados, 0 pulados, 0 erros" (e os pendentes, se houver).
+ * A linha Entrada de estoque, em todo departamento (M-740, 10/12/2026: a contagem é por produto e
+ * armazém), no lote fechado com algo a lançar: "lançando 5 de 22", "2 com erro", "3 pulados" (só
+ * lote fechado antes da mudança), "1 por lançar" (parou no meio) ou "22 lançamentos feitos"; dica
+ * "22 feitos, 0 pulados, 0 com erro" (e os pendentes, se houver).
  */
 export function entradaEstoque(l: ContadoresEstoque, vigiando = false): EntradaEstoque | null {
-  const dep = String(l.categoria ?? '').trim().toLowerCase()
-  if (dep !== 'celular' && dep !== 'mala') return null
   const total = l.bling_stock_total ?? 0
+  if (!l.fechamento || total <= 0) return null
   const rodando = stockRunning(l, vigiando)
-  if (!l.fechamento || total <= 0 || !(stockProcessed(l) > 0 || rodando)) return null
   const enviados = l.bling_stock_sent ?? 0
   const pulados = l.bling_stock_skipped ?? 0
   const erros = l.bling_stock_errors ?? 0
   const pendentes = stockPending(l)
-  const dica = `${enviados} enviados, ${pulados} pulados, ${erros} erros` + (pendentes > 0 ? `, ${pendentes} pendentes` : '')
+  const dica = `${enviados} feitos, ${pulados} pulados, ${erros} com erro` + (pendentes > 0 ? `, ${pendentes} por lançar` : '')
   if (rodando) return { texto: `lançando ${stockProcessed(l)} de ${total}`, dica, tom: 'lancando' }
   if (erros > 0) return { texto: `${erros} com erro`, dica, tom: 'erro' }
+  if (pendentes > 0) return { texto: `${pendentes} por lançar`, dica, tom: 'erro' }
   if (pulados > 0) return { texto: `${pulados} ${pulados === 1 ? 'pulado' : 'pulados'}`, dica, tom: 'pulado' }
-  return { texto: `${enviados} ${enviados === 1 ? 'produto lançado' : 'produtos lançados'}`, dica, tom: 'ok' }
+  return { texto: `${enviados} ${enviados === 1 ? 'lançamento feito' : 'lançamentos feitos'}`, dica, tom: 'ok' }
+}
+
+// ── Fechar lote (M-740): a recusa do servidor e as partes que falharam ───────────────────────────
+export const SEM_PERMISSAO_FECHAR = 'Sem permissão para fechar o lote.'
+
+/** A recusa do servidor: o texto dele (detail.message); 403 = sem permissão. */
+export function textoDaRecusa(e: any): string {
+  const status = e?.status ?? e?.statusCode ?? e?.response?.status
+  if (status === 403) return SEM_PERMISSAO_FECHAR
+  const detalhe = e?.data?.detail
+  if (detalhe && typeof detalhe === 'object' && typeof detalhe.message === 'string' && detalhe.message.trim()) return detalhe.message
+  return 'Não foi possível fechar o lote. Tente de novo.'
+}
+
+/** Depois de fechar: as partes que falharam, para o aviso ("dg091 no .ci: motivo"). */
+export function textoDasFalhas(falhas: ReadonlyArray<{ codigo?: string; armazem?: string; motivo?: string }> | null | undefined): string {
+  return (falhas ?? []).map((f) => `${f.codigo ?? ''} no ${f.armazem ?? ''}: ${f.motivo ?? ''}`.trim()).join(' · ')
 }
 
 /** Rodapé: "7 produtos · 636 peças" (os produtos com quantidade no lote e a soma). */

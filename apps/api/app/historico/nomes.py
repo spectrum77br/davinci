@@ -787,6 +787,8 @@ TABELAS: dict[str, str] = {
     # M-517 (05/12/2026): a tela virou "Compras" (só os nomes; as tabelas ficam).
     "import_lotes": "Lote de compras",
     "import_lote_items": "Item do lote de compras",
+    # M-739 (10/12/2026): Fechar lote — quanto de cada produto foi para cada armazém.
+    "import_lote_divisoes": "Divisão do lote por armazém (Compras)",
     "import_products": "Produto de Compras",
     "import_kit_bases": "Base de kit (Compras)",
     "import_kit_variations": "Variação de kit (Compras)",

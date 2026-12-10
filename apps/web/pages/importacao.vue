@@ -310,9 +310,8 @@ type Product = {
   // taxa/frete). Migration 0128. Quando preenchido, substitui a
   // fórmula no realizado do lote.
   lote_custos_manuais: Record<string, string | number | null>
-  // Migration 0138 (Celular). Override do SKU destino da entrada de
-  // estoque no Bling, por lote. NULL = vai pro SKU do próprio produto.
-  // `lote_item_ids` pareado pra o PATCH no dropdown.
+  // O destino antigo da entrada de estoque, por lote (ainda vem do servidor). M-740
+  // (10/12/2026): não vale mais nem se edita aqui (a setinha saiu da grade).
   lote_target_skus?: Record<string, string | null>
   lote_item_ids?: Record<string, string>
   // M-270/M-279 (02/12/2026): o que o Estoque diz da linha (só o GET
@@ -622,12 +621,8 @@ const loading = ref(false)
 const errorText = ref<string | null>(null)
 const saveTimers = reactive<Record<string, ReturnType<typeof setTimeout>>>({})
 
-// PATCHes em voo do dropdown de SKU destino. Antes de bater "fechamento"
-// no backend (que dispara o push pro Bling), drenamos todas pra garantir
-// que a escolha do operador chegou no DB primeiro. Sem isso o job pode
-// rodar com target_sku antigo e o estoque vai pro lugar errado, ficando
-// "sent" e bloqueando re-envio por idempotência.
-const pendingItemTargetPatches = new Map<string, Promise<unknown>>()
+// M-740 (10/12/2026): a setinha do destino saiu da grade (a célula fica só com a
+// quantidade); o armazém de entrada se escolhe na janela Fechar lote.
 // Busca da barra (M-281: em codigo_estoque, sku, nome_estoque e Descrição, sem
 // diferenciar maiúscula nem acento). Fica ao trocar de departamento.
 const search = ref('')
@@ -1457,8 +1452,8 @@ watch(categoria, (c) => {
 // M-520 (06/12/2026): saíram scheduleSave e persistProduct (o PATCH
 // /api/importacao/products/{id} 0,5 s depois de digitar): só DUIMP e NCM se
 // digitavam na linha do produto, e as duas saíram da tela (são do Estoque). A
-// rota continua no servidor, sem tela. Quant, Valor, Custo e a setinha do destino
-// gravam como antes (adiarCelula e setLoteItemTargetSku, mais abaixo).
+// rota continua no servidor, sem tela. Quant, Valor e Custo gravam como antes
+// (adiarCelula, mais abaixo); a setinha do destino saiu na M-740.
 
 async function loadProductsOnly() {
   try {
@@ -1530,8 +1525,8 @@ function aoAtualizarLote(atualizado: LoteImportacao) {
   if (idx >= 0) lotes.value[idx] = atualizado as Lote
 }
 // A data de fechamento mudou (fechou, reabriu ou trocou): o Resumo tem linha
-// nova (ao fechar). Fechou Celular ou Mala: o servidor começa a lançar a
-// entrada de estoque; vigia o progresso (painel do lote) e avisa no fim.
+// nova (ao fechar). Fechou (todo departamento, M-740): a entrada de estoque do
+// lote foi lançada no Estoque do DaVinci; avisa o resultado (painel do lote).
 // 02/12/2026: e os números do rodapé do painel (o resumo dos lotes) são relidos
 // na hora (a releitura de 60 s pula com o painel aberto). Reabriu: a lista dos
 // produtos também (relerLinhasDoLoteReaberto).
@@ -1540,8 +1535,7 @@ function aoMudarFechamento(atualizado: LoteImportacao) {
   void loadResumoOnly()
   void atualizarResumoLotes()
   if (!atualizado.fechamento) void relerLinhasDoLoteReaberto(atualizado.id)
-  const dep = String(atualizado.categoria || categoria.value)
-  if (atualizado.fechamento && (dep === 'celular' || dep === 'mala')) {
+  if (atualizado.fechamento && (atualizado.bling_stock_total ?? 0) > 0) {
     watchStockPush(atualizado.id, atualizado.nome)
   }
 }
@@ -1557,15 +1551,6 @@ function aoExcluirLote(excluido: Pick<Lote, 'id'>) {
 function aoErroLote(mensagem: string) {
   errorText.value = mensagem
 }
-// Fechar o lote lança a entrada de estoque: as setinhas de destino (SKU
-// destino do item) ainda no ar têm que chegar antes, senão o estoque vai para o
-// destino velho e fica "enviado" (não reenvia).
-async function drenarDestinos() {
-  if (pendingItemTargetPatches.size > 0) {
-    await Promise.allSettled(Array.from(pendingItemTargetPatches.values()))
-  }
-}
-
 // M-410 (03/12/2026): as gravações das células dos lotes (Quant, Valor e Custo) que
 // esperam os 0,4 s (a chave é a do saveTimers): a coluna que vai sair da tela grava
 // antes. Valor e Custo só entram aqui ao sair do campo: com o cursor nele, sai (só os
@@ -1734,61 +1719,6 @@ function scheduleLoteItemCustoManual(prod: Product, loteId: string, raw: string,
     }
   })
 }
-// Aba Importação Celular: cache de variantes de SKU por item_id. Lazy
-// load no focus do dropdown (POR ITEM, porque o "prefixo base" muda
-// entre produtos). Migration 0138.
-const variantsByItem = ref<Record<string, Array<{ sku: string; name: string | null }>>>({})
-
-async function loadSkuVariants(itemId: string) {
-  if (!itemId || variantsByItem.value[itemId]) return
-  try {
-    const r = await api<{ variants: Array<{ sku: string; name: string | null }> }>(
-      `/api/importacao/lote_item/${itemId}/sku-variants`,
-    )
-    variantsByItem.value = { ...variantsByItem.value, [itemId]: r.variants || [] }
-  } catch {
-    variantsByItem.value = { ...variantsByItem.value, [itemId]: [] }
-  }
-}
-
-// Opções do dropdown de destino. Combina: SKU do produto + SKU
-// atualmente selecionado (se diferente) + variantes carregadas (lazy).
-// Set garante dedupe. Cobre o caso "variantes ainda não carregadas mas
-// já existe target_sku setado" — a opção atual aparece de qualquer jeito.
-function loteItemSkuOptions(prod: Product, loteId: string): string[] {
-  const itemId = prod.lote_item_ids?.[loteId] || ''
-  const current = prod.lote_target_skus?.[loteId] || prod.sku
-  const all = new Set<string>()
-  if (prod.sku) all.add(prod.sku)
-  if (current) all.add(current)
-  for (const v of variantsByItem.value[itemId] || []) {
-    if (v.sku) all.add(v.sku)
-  }
-  return Array.from(all).sort()
-}
-
-// Persiste a escolha do SKU destino no item. raw vazio → null (limpa
-// override, volta a usar o SKU do próprio ImportProduct).
-async function setLoteItemTargetSku(
-  prod: Product, loteId: string, itemId: string, raw: string,
-) {
-  const novo = raw && raw.trim() && raw.trim() !== prod.sku ? raw.trim() : null
-  prod.lote_target_skus = { ...(prod.lote_target_skus || {}), [loteId]: novo }
-  const req = api(`/api/importacao/lote_item/${itemId}`, {
-    method: 'PATCH', body: { bling_stock_target_sku: novo },
-  }).catch((e: any) => {
-    errorText.value = `Falha ao salvar SKU destino: ${e?.data?.detail?.code || 'erro'}`
-  })
-  pendingItemTargetPatches.set(itemId, req)
-  try {
-    await req
-  } finally {
-    if (pendingItemTargetPatches.get(itemId) === req) {
-      pendingItemTargetPatches.delete(itemId)
-    }
-  }
-}
-
 async function loadLotesOnly() {
   try { lotes.value = await api<Lote[]>(`/api/importacao/lotes?${catQs()}`) } catch { /* ignore */ }
 }
@@ -1833,17 +1763,17 @@ function watchStockPush(loteId: string, nome: string) {
       if (errs > 0) {
         toasts.error(
           `Lote ${nome}: entrada de estoque com ${errs} erro${errs > 1 ? 's' : ''}`,
-          `${sent} enviados, ${skipped} pulados, ${errs} com erro. Reabra e feche o lote de novo pra retentar só os que falharam.`,
+          `${sent} feitos, ${skipped} pulados, ${errs} com erro. Use "Lançar de novo" no painel do lote: só os que falharam são lançados.`,
         )
       } else if (skipped > 0) {
         toasts.warning(
           `Lote ${nome}: entrada de estoque (parcial)`,
-          `${sent} enviados, ${skipped} pulados (sem quantidade ou código não encontrado).`,
+          `${sent} feitos, ${skipped} pulados (sem quantidade ou código não encontrado).`,
         )
       } else {
         toasts.success(
           `Lote ${nome}: entrada de estoque lançada ✓`,
-          `${sent} ${sent === 1 ? 'item enviado' : 'itens enviados'}.`,
+          `${sent} ${sent === 1 ? 'lançamento feito' : 'lançamentos feitos'}.`,
         )
       }
       stopStockWatch(loteId)
@@ -2130,7 +2060,6 @@ function notarDigitacao() {
 function gravacaoPendente(): boolean {
   return Object.keys(saveTimers).length > 0
     || Object.keys(_cotacaoSaveTimers).length > 0
-    || pendingItemTargetPatches.size > 0
     || gravacoesEmVoo > 0
 }
 // Painel do lote, a janela desta tela (ajuste de frete) e, pelo DOM, um menu
@@ -2834,32 +2763,10 @@ watch(tab, () => fecharPainelLote())
                     <input
                       type="number"
                       class="cell-input"
-                      :class="{ 'quant-input-cel': isCelular && row.lote_item_ids?.[lote.id] && (row.lote_quantidades[lote.id] || 0) > 0 }"
                       :value="row.lote_quantidades[lote.id] ?? ''"
                       :disabled="!canEdit"
                       @input="(e) => scheduleLoteItem(row, lote.id, Number((e.target as HTMLInputElement).value) || 0)"
                     />
-                    <!-- Seletor de SKU destino DENTRO da célula da quantidade.
-                         Native <select> reduzido a uma setinha no canto (não
-                         clipa em overflow, ao contrário de popover custom).
-                         Clicar abre a lista de destinos; o número continua
-                         editável. Caret fica âmbar quando há override ativo
-                         (target != SKU do produto). Só Celular + item_id +
-                         qty>0 (permite corrigir mesmo com lote fechado). -->
-                    <select
-                      v-if="isCelular
-                        && row.lote_item_ids?.[lote.id]
-                        && (row.lote_quantidades[lote.id] || 0) > 0"
-                      class="quant-dest-overlay"
-                      :class="{ 'has-override': !!row.lote_target_skus?.[lote.id] && row.lote_target_skus[lote.id] !== row.sku }"
-                      :value="row.lote_target_skus?.[lote.id] || row.sku"
-                      :disabled="!canEdit"
-                      :title="`Destino: ${row.lote_target_skus?.[lote.id] || row.sku} (clique para mudar)`"
-                      @focus="() => loadSkuVariants(row.lote_item_ids![lote.id])"
-                      @change="(e) => setLoteItemTargetSku(row, lote.id, row.lote_item_ids![lote.id], (e.target as HTMLSelectElement).value)"
-                    >
-                      <option v-for="sku in loteItemSkuOptions(row, lote.id)" :key="sku" :value="sku">{{ sku }}</option>
-                    </select>
                   </div>
                 </td>
                 <template v-if="isCelular">
@@ -2906,7 +2813,6 @@ watch(tab, () => fecharPainelLote())
         :pecas="quantidadesDoPainel.pecas"
         :vigiando="!!stockWatchSet[painelLote.id]"
         :api="api"
-        :antes-de-fechar="drenarDestinos"
         @atualizado="aoAtualizarLote"
         @fechamento="aoMudarFechamento"
         @excluido="aoExcluirLote"
@@ -3704,10 +3610,8 @@ select.cell-input {
   min-width: 90px;
 }
 
-/* Célula de quantidade do body. O input de qty ocupa a célula inteira; o
- * seletor de SKU destino (só Celular) vira um caret sobreposto no canto
- * direito — clica no número e abre a lista de destinos sem deslocar o
- * layout (native select evita clipping do overflow da tabela). */
+/* Célula de quantidade do body: o input de qty ocupa a célula inteira (M-740: a
+ * setinha do destino saiu; a célula fica só com a quantidade). */
 .quant-cell-wrap {
   position: relative;
   width: 100%;
@@ -3715,46 +3619,6 @@ select.cell-input {
 .quant-cell-wrap > .cell-input {
   width: 100%;
   box-sizing: border-box;
-}
-/* deixa espaço à direita pro caret do seletor de destino não cobrir o número */
-.quant-input-cel {
-  padding-right: 14px;
-}
-/* seletor sobreposto: invisível exceto pelo caret no canto direito.
- * appearance:none + texto transparente → só o caret (background) aparece;
- * o select cobre só a faixa do caret pra não bloquear a edição do número.
- * M-240: a setinha do destino continua (é o menu, não a seta do campo). */
-.quant-dest-overlay {
-  position: absolute;
-  top: 0;
-  right: 0;
-  height: 100%;
-  width: 16px;
-  border: 0;
-  margin: 0;
-  padding: 0;
-  background: transparent;
-  color: transparent;
-  cursor: pointer;
-  -webkit-appearance: none;
-  -moz-appearance: none;
-  appearance: none;
-  /* caret desenhado via background (não usa o nativo, que ficaria escondido) */
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8'%3E%3Cpath fill='%2394a3b8' d='M0 2l4 4 4-4z'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: center;
-}
-.quant-dest-overlay > option {
-  color: hsl(var(--foreground));
-  background: hsl(var(--background));
-}
-/* destino != SKU padrão → caret âmbar pra sinalizar override */
-.quant-dest-overlay.has-override {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8'%3E%3Cpath fill='%23d97706' d='M0 2l4 4 4-4z'/%3E%3C/svg%3E");
-}
-.quant-dest-overlay:disabled {
-  cursor: default;
-  opacity: 0.4;
 }
 
 /* ── Cotação table ─────────────────────────────────────────────── */

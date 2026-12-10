@@ -240,9 +240,9 @@ export function totalDaTela(lotes: ReadonlyArray<LoteDoResumo>): TotalDaTela {
 export type AvisoEntrada = { tipo: 'success' | 'warning' | 'error'; titulo: string; texto: string }
 
 /**
- * Fechado um lote de Celular ou Mala pelo painel, a aba relê os contadores da entrada de estoque a
- * cada 4 s (como a grade) e, no fim, avisa com os mesmos textos da grade. null = ainda lançando (ou
- * nada a lançar).
+ * Fechado um lote pelo painel (todo departamento, M-740), a aba relê os contadores da entrada de
+ * estoque a cada 4 s (como a grade) e, no fim, avisa com os mesmos textos da grade. null = ainda
+ * lançando (ou nada a lançar).
  */
 export function avisoFimDaEntrada(
   nome: string,
@@ -257,20 +257,20 @@ export function avisoFimDaEntrada(
     return {
       tipo: 'error',
       titulo: `Lote ${nome}: entrada de estoque com ${errs} erro${errs > 1 ? 's' : ''}`,
-      texto: `${sent} enviados, ${skipped} pulados, ${errs} com erro. Reabra e feche o lote de novo pra retentar só os que falharam.`,
+      texto: `${sent} feitos, ${skipped} pulados, ${errs} com erro. Use "Lançar de novo" no painel do lote: só os que falharam são lançados.`,
     }
   }
   if (skipped > 0) {
     return {
       tipo: 'warning',
       titulo: `Lote ${nome}: entrada de estoque (parcial)`,
-      texto: `${sent} enviados, ${skipped} pulados (sem quantidade ou código não encontrado).`,
+      texto: `${sent} feitos, ${skipped} pulados (sem quantidade ou código não encontrado).`,
     }
   }
   return {
     tipo: 'success',
     titulo: `Lote ${nome}: entrada de estoque lançada ✓`,
-    texto: `${sent} ${sent === 1 ? 'item enviado' : 'itens enviados'}.`,
+    texto: `${sent} ${sent === 1 ? 'lançamento feito' : 'lançamentos feitos'}.`,
   }
 }
 

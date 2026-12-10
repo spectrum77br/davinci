@@ -241,6 +241,42 @@ class ImportLoteItem(Base, TimestampMixin):
     )
 
 
+class ImportLoteDivisao(Base, TimestampMixin):
+    """M-739 (migration 0604): a divisão do lote fechado entre os armazéns — uma linha por item e
+    armazém, com a quantidade que entra ali e a situação da Entrada no Estoque do DaVinci
+    ('pendente' | 'lancada' | 'erro'). `entrada` = o número da Entrada (E123), a lançada aqui ou
+    a que já existia à mão com a observação do lote. Reabrir o lote não apaga: a parte lançada
+    não é lançada de novo."""
+
+    __tablename__ = "import_lote_divisoes"
+    __table_args__ = (
+        UniqueConstraint("item_id", "armazem", name="uq_import_lote_divisoes_item_armazem"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    lote_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("import_lotes.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    item_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("import_lote_items.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    armazem: Mapped[str] = mapped_column(String(20), nullable=False)
+    quantidade: Mapped[int] = mapped_column(Integer, nullable=False)
+    situacao: Mapped[str] = mapped_column(
+        String(12), nullable=False, default="pendente", server_default=text("'pendente'"),
+    )
+    erro: Mapped[str | None] = mapped_column(Text, nullable=True)
+    entrada: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    lancado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class ImportResumo(Base):
     """Lançamentos financeiros: auto-criados ao fechar um lote +
     inserções manuais (devoluções, ajustes)."""

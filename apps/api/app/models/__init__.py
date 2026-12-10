@@ -182,6 +182,7 @@ from app.models.importacao import (
     ImportKitMark,
     ImportKitVariation,
     ImportLote,
+    ImportLoteDivisao,
     ImportLoteItem,
     ImportProduct,
     ImportResumo,

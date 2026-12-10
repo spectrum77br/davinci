@@ -27,7 +27,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import ImportCotacaoParams, ImportLoteItem, ImportProduct
+from app.models import ImportCotacaoParams, ImportLoteDivisao, ImportLoteItem, ImportProduct
 from app.services.produto_composicao import ordem_natural
 
 SALDO_SEM_REALIZADO = Decimal("0.00")
@@ -105,6 +105,7 @@ def contas_do_lote(
     lote: LoteComContas,
     itens: Sequence[ItemDoLote],
     adicional_padrao: Decimal | None = None,
+    partes: Sequence[tuple[int, str]] | None = None,
 ) -> ContasDoLote:
     """As contas do lote, como sempre foram (ao centavo):
 
@@ -159,8 +160,23 @@ def contas_do_lote(
         realizado = Decimal(lote.realizado or 0)
 
     total = enviados = pulados = erros = 0
-    if categoria in _COM_ENTRADA_NO_BLING:
+    if partes:
+        # M-739 (10/12/2026): lote fechado pela janela Fechar lote — a contagem é por produto e
+        # armazém (as partes > 0 da divisão gravada), em todo departamento.
+        for quantidade, situacao in partes:
+            if quantidade <= 0:
+                continue
+            total += 1
+            if situacao == "lancada":
+                enviados += 1
+            elif situacao == "erro":
+                erros += 1
+    elif categoria in _COM_ENTRADA_NO_BLING:
+        # Lote fechado antes da M-739: a contagem que o lançamento de antes deixou nos itens. O
+        # item sem marca não conta (aquele lançamento não roda mais; lote aberto = tudo 0).
         for item in itens:
+            if item.bling_stock_status is None:
+                continue
             total += 1
             if item.bling_stock_status == "sent":
                 enviados += 1
@@ -206,6 +222,22 @@ async def ler_itens_dos_lotes(
     por_lote: dict[UUID, list[ItemDoLote]] = {}
     for r in (await session.execute(consulta)).all():
         por_lote.setdefault(r[0], []).append(ItemDoLote(*r))
+    return por_lote
+
+
+async def ler_partes_dos_lotes(
+    session: AsyncSession, lote_ids: Iterable[UUID] | None = None
+) -> dict[UUID, list[tuple[int, str]]]:
+    """M-739: a divisão gravada dos lotes ({lote_id: [(quantidade, situação)]}), numa consulta só.
+    Lote fechado antes do pedido não tem divisão (fica fora do dicionário)."""
+    consulta = select(
+        ImportLoteDivisao.lote_id, ImportLoteDivisao.quantidade, ImportLoteDivisao.situacao
+    )
+    if lote_ids is not None:
+        consulta = consulta.where(ImportLoteDivisao.lote_id.in_(list(lote_ids)))
+    por_lote: dict[UUID, list[tuple[int, str]]] = {}
+    for lote_id, quantidade, situacao in (await session.execute(consulta)).all():
+        por_lote.setdefault(lote_id, []).append((int(quantidade or 0), situacao))
     return por_lote
 
 

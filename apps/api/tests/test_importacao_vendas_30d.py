@@ -245,4 +245,10 @@ async def test_patch_config_aceita_so_de_0_a_999_dias(
         json={"tempo_reposicao": 0, "tempo_estoque": 999},
     )
     assert r.status_code == 200, r.text
-    assert r.json() == {"categoria": "celular", "tempo_reposicao": 0, "tempo_estoque": 999}
+    # M-739 (10/12/2026): o config traz também os armazéns (Cadastros › Tag de envio; aqui, nenhum).
+    assert r.json() == {
+        "categoria": "celular",
+        "tempo_reposicao": 0,
+        "tempo_estoque": 999,
+        "tags_envio": [],
+    }

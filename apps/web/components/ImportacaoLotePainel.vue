@@ -32,8 +32,8 @@ import { X } from 'lucide-vue-next'
 import { isoToday } from '~/lib/date'
 import {
   entradaEstoque, lerData, lerFretePct, lerNumero, lerValor, linhaPagamento, loteFechado, nomeDoLote,
-  perguntaExcluir, perguntaFechar, perguntaPagamento, perguntaReabrir, realizadoCalculado,
-  saldoVermelho, subtituloDoLote, temPdf, textoAdicional, textoData, textoFretePct, textoPrazo,
+  perguntaExcluir, perguntaPagamento, perguntaReabrir, realizadoCalculado, stockPending,
+  saldoVermelho, subtituloDoLote, temPdf, textoAdicional, textoDaRecusa, textoDasFalhas, textoData, textoFretePct, textoPrazo,
   textoRealizado, textoRodape, textoSaldo, textoTaxa, textoValor,
   type LoteImportacao, type TipoPdf,
 } from '~/lib/importacaoLote'
@@ -49,8 +49,6 @@ const props = defineProps<{
   vigiando?: boolean
   // A chamada à API de quem abriu (a página conta as gravações no ar); sem ela, a do useApi.
   api?: (path: string, opts?: any) => Promise<any>
-  // Antes de fechar o lote (a página espera as setinhas de destino que ainda estão gravando).
-  antesDeFechar?: () => unknown
   onAtualizado?: (lote: LoteImportacao) => void
   // A data de fechamento mudou (fechou, reabriu ou trocou): o Resumo muda.
   onFechamento?: (lote: LoteImportacao) => void
@@ -240,9 +238,10 @@ function gravarData(campo: 'abertura' | 'fechamento', ev: Event) {
 
 /**
  * Fechar, reabrir ou trocar a data de fechamento. Fechar (o botão ou a data digitada em lote
- * aberto) pergunta como antes; reabrir (o botão ou a data apagada) pergunta "Reabrir o lote EL02?
- * Ao fechar de novo, entra outra linha no Resumo."; cancelou, a data volta. Trocar a data de um
- * lote já fechado grava sem perguntar (como antes).
+ * aberto) abre a janela "Fechar lote AG001" (M-740: os armazéns de entrada e a divisão; quem fecha
+ * é ela, pelo POST .../fechar); cancelou, a data volta. Reabrir (o botão ou a data apagada)
+ * pergunta "Reabrir o lote EL02? Ao fechar de novo, entra outra linha no Resumo."; cancelou, a data
+ * volta. Trocar a data de um lote já fechado grava sem perguntar (como antes).
  */
 async function mudarFechamento(lote: LoteImportacao, iso: string | null, alvo: HTMLInputElement | null) {
   const atual = lote.fechamento || null
@@ -252,20 +251,59 @@ async function mudarFechamento(lote: LoteImportacao, iso: string | null, alvo: H
     if (alvo) alvo.value = atual ?? ''
   }
   if (iso === atual) return voltar()
-  const fechando = !!iso && !atual
-  if (fechando) {
-    if (!confirm(perguntaFechar(lote, iso!, isoToday()))) return voltar()
-    gravando[k] = iso!
-    // Fechar lança a entrada de estoque: as setinhas de destino ainda no ar chegam antes.
-    try {
-      await props.antesDeFechar?.()
-    } catch { /* segue: a página só espera */ }
-  } else if (!iso && atual) {
-    if (!confirm(perguntaReabrir(lote))) return voltar()
+  if (iso && !atual) {
+    // A data digitada que sobrou com o painel já fechado (ou outro lote à vista) não fecha nada: a
+    // janela é do lote à vista.
+    if (!montado || lote.id !== props.lote.id) return voltar()
+    fechando.value = { lote, iso, alvo }
+    return
   }
-  const novo = await patch(lote, { fechamento: iso }, k, iso ?? '', fechando ? 'Falha ao fechar lote' : 'Falha ao salvar lote')
+  if (!iso && atual && !confirm(perguntaReabrir(lote))) return voltar()
+  const novo = await patch(lote, { fechamento: iso }, k, iso ?? '')
   if (novo) props.onFechamento?.(novo)
   else voltar()
+}
+
+// ── A janela Fechar lote (M-740) ─────────────────────────────────────────────
+const fechando = ref<{ lote: LoteImportacao; iso: string; alvo: HTMLInputElement | null } | null>(null)
+/** Cancelar (ou o X): não fecha o lote e a data digitada volta. */
+function cancelarFechar() {
+  const f = fechando.value
+  fechando.value = null
+  if (f?.alvo && f.lote.id === props.lote.id) f.alvo.value = props.lote.fechamento ?? ''
+}
+type LoteFechado = LoteImportacao & { falhas?: Array<{ codigo: string; armazem: string; motivo: string }> }
+function avisarFalhas(novo: LoteFechado) {
+  const falhas = textoDasFalhas(novo.falhas)
+  if (falhas) props.onErro?.(`Lote ${nomeDoLote(novo)} fechado; a entrada de estoque teve erro: ${falhas}`)
+}
+function aoFechado(novo: LoteFechado) {
+  fechando.value = null
+  props.onAtualizado?.(novo)
+  props.onFechamento?.(novo)
+  avisarFalhas(novo)
+}
+
+// "Lançar de novo": só as partes que ainda não entraram (com erro ou paradas no meio).
+const relancando = ref(false)
+const podeRelancar = computed(() =>
+  podeEditar.value && fechado.value && !props.vigiando
+  && ((props.lote.bling_stock_errors ?? 0) > 0 || stockPending(props.lote) > 0))
+async function relancar() {
+  if (relancando.value || !podeRelancar.value) return
+  const lote = props.lote
+  relancando.value = true
+  try {
+    const novo = (await enfileirar(() => chamar(`/api/importacao/lotes/${lote.id}/fechar/retentar`, { method: 'POST' }))) as LoteFechado
+    props.onAtualizado?.(novo)
+    props.onFechamento?.(novo)
+    const falhas = textoDasFalhas(novo.falhas)
+    if (falhas) props.onErro?.(`Lote ${nomeDoLote(novo)}: a entrada de estoque teve erro: ${falhas}`)
+  } catch (e: any) {
+    props.onErro?.(textoDaRecusa(e).replace('Não foi possível fechar o lote.', 'Não foi possível lançar de novo.'))
+  } finally {
+    relancando.value = false
+  }
 }
 function fecharLote() {
   if (podeEditar.value && !fechado.value) void mudarFechamento(props.lote, isoToday(), null)
@@ -297,6 +335,7 @@ async function excluir() {
 }
 
 function fecharPainel() {
+  if (fechando.value) return // a janela Fechar lote está por cima: decide nela
   gravarPendente(props.lote)
   emit('fechar')
 }
@@ -351,6 +390,7 @@ watch(() => props.lote, (novo, velho) => {
     gravarPendente(velho)
     janelaPdf.value = null
     pagamentoDe.value = null
+    fechando.value = null
   }
 })
 onBeforeUnmount(() => {
@@ -630,7 +670,7 @@ defineExpose({ gravarPendente })
         </div>
       </div>
 
-      <!-- Entrada de estoque: só quando havia o selo (Celular e Mala, lote fechado). -->
+      <!-- Entrada de estoque: lote fechado com algo a lançar, em todo departamento (M-740). -->
       <div v-if="estoque" class="painel-linha" data-linha="estoque">
         <span class="painel-rotulo">Entrada de estoque</span>
         <div class="painel-valor">
@@ -644,6 +684,14 @@ defineExpose({ gravarPendente })
             }"
             :title="estoque.dica"
           >{{ estoque.texto }}</span>
+          <button
+            v-if="podeRelancar"
+            type="button"
+            class="painel-link"
+            data-acao="lancar-de-novo"
+            :disabled="relancando"
+            @click="relancar"
+          >{{ relancando ? 'Lançando…' : 'Lançar de novo' }}</button>
         </div>
       </div>
     </div>
@@ -658,6 +706,15 @@ defineExpose({ gravarPendente })
         @click="excluir"
       >Excluir lote</button>
     </div>
+
+    <ImportacaoFecharLote
+      v-if="fechando"
+      :lote="fechando.lote"
+      :iso="fechando.iso"
+      :api="api"
+      @cancelar="cancelarFechar"
+      @fechado="aoFechado"
+    />
 
     <ImportacaoLotePdf
       v-if="janelaPdf === 'duimp'"

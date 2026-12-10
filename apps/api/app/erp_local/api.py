@@ -896,6 +896,21 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
     def own_exit(request: Request, body: dict = Body(...)):
         return _own_manual(request, body, "S")
 
+    # M-739 (10/12/2026): só leitura — as Entradas com a observação do lote da Compras
+    # ("Lote AG001"), para o Fechar lote do DaVinci não lançar de novo o que já entrou à mão.
+    @app.get("/api/erp-local/estoque/entradas")
+    def own_entries_noted(observacao: str = Query(..., max_length=200)):
+        from app.erp_local import estoque_proprio
+
+        return estoque_proprio.entries_noted(erp, observacao)
+
+    # M-739: só leitura — se a Entrada de cada código (produto + armazém) entra e com que código.
+    @app.post("/api/erp-local/estoque/entradas/conferir")
+    def own_entries_check(body: dict = Body(...)):
+        from app.erp_local import estoque_proprio
+
+        return estoque_proprio.entries_check(erp, body)
+
     # 07/12/2026: the stores' balance from the ERP. Read only, asked every minute by DaVinci's
     # worker (services/saldo_lojas_erp.py): the key and, while it is on with both engines on (the
     # reservation and the physical exit by the orders), the available of every code. With the

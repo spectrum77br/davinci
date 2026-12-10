@@ -65,7 +65,7 @@ from urllib.parse import quote
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -115,6 +115,7 @@ from app.schemas.importacao import (
     ImportLoteCreate,
     ImportLoteItemPatch,
     ImportLoteItemUpsert,
+    ImportLoteFechadoOut,
     ImportLoteOut,
     ImportLotePatch,
     ImportLoteResumoItemOut,
@@ -135,6 +136,7 @@ from app.deps.erp import require_erp_pedidos
 from app.services import (
     disponivel_erp,
     importacao_estoque,
+    importacao_fechar,
     importacao_lote_contas,
     importacao_lote_excel,
 )
@@ -207,7 +209,9 @@ async def get_config(
     categoria: _CategoriaQ = "celular",
 ) -> ImportConfigOut:
     row = await _get_or_create_config(session, categoria)
-    return ImportConfigOut.model_validate(row, from_attributes=True)
+    saida = ImportConfigOut.model_validate(row, from_attributes=True)
+    saida.tags_envio = await importacao_fechar.armazens(session)
+    return saida
 
 
 @router.patch("/config", response_model=ImportConfigOut)
@@ -223,7 +227,9 @@ async def patch_config(
             setattr(row, k, v)
     await session.commit()
     await session.refresh(row)
-    return ImportConfigOut.model_validate(row, from_attributes=True)
+    saida = ImportConfigOut.model_validate(row, from_attributes=True)
+    saida.tags_envio = await importacao_fechar.armazens(session)
+    return saida
 
 
 # ── Cotação params (aba Cotação do Celular, etapa 3) ──────────────
@@ -1133,7 +1139,8 @@ async def _enrich_lote(
         if importacao_lote_contas.precisa_do_adicional_padrao(lote)
         else None
     )
-    contas = importacao_lote_contas.contas_do_lote(lote, itens, adicional_padrao)
+    partes = (await importacao_lote_contas.ler_partes_dos_lotes(session, [lote.id])).get(lote.id)
+    contas = importacao_lote_contas.contas_do_lote(lote, itens, adicional_padrao, partes)
     if tem_pdfs is None:
         tem_pdfs = (lote.simulacao_pdf is not None, lote.di_pdf is not None)
     return _lote_out(
@@ -1280,6 +1287,7 @@ async def resumo_dos_lotes(
     # (M-271: a mesma consulta do GET /lotes, _lotes_sem_conteudo_pdf).
     lotes = (await session.execute(_lotes_sem_conteudo_pdf())).all()
     itens = await importacao_lote_contas.ler_itens_dos_lotes(session)
+    partes = await importacao_lote_contas.ler_partes_dos_lotes(session)
     adicional_padrao = await importacao_lote_contas.adicional_padrao_celular(session)
 
     codigos = sorted({
@@ -1305,7 +1313,9 @@ async def resumo_dos_lotes(
     saida: list[ImportLoteResumoItemOut] = []
     for lote, tem_simulacao_pdf, tem_di_pdf in lotes:
         do_lote = itens.get(lote.id, [])
-        contas = importacao_lote_contas.contas_do_lote(lote, do_lote, adicional_padrao)
+        contas = importacao_lote_contas.contas_do_lote(
+            lote, do_lote, adicional_padrao, partes.get(lote.id)
+        )
         base = _lote_out(
             lote, contas,
             tem_simulacao_pdf=bool(tem_simulacao_pdf), tem_di_pdf=bool(tem_di_pdf),
@@ -1759,10 +1769,19 @@ async def patch_lote(
     if row is None:
         raise HTTPException(404, detail={"code": "lote_not_found"})
 
-    # Capture fechamento transition for the auto-resumo trigger.
-    was_open = row.fechamento is None
     was_closed = row.fechamento is not None
     data = body.model_dump(exclude_unset=True)
+    # M-739 (10/12/2026): fechar é só pela janela Fechar lote (POST /lotes/{id}/fechar, com a
+    # divisão entre os armazéns). O PATCH que fecharia é recusado e o lote fica aberto; trocar a
+    # data de um lote já fechado e reabrir (data null) seguem aqui.
+    if not was_closed and data.get("fechamento") is not None:
+        raise HTTPException(
+            400,
+            detail={
+                "code": "fechar_pela_janela",
+                "message": "Feche o lote pela janela Fechar lote.",
+            },
+        )
     for k, v in data.items():
         setattr(row, k, v)
     await session.commit()
@@ -1795,38 +1814,132 @@ async def patch_lote(
             lote_id=str(row.id), nome=row.nome,
         )
 
-    # If this PATCH transitioned the lote from open → closed, auto-create
-    # the resumo entry with the lote's current saldo. The operator can
-    # still adjust by adding manual entries later.
-    if was_open and row.fechamento is not None:
-        enriched = await _enrich_lote(session, row)
-        resumo_row = ImportResumo(
+    return await _enrich_lote(session, row)
+
+
+# ── M-739 (10/12/2026): Fechar lote — a Entrada só no Estoque do DaVinci, dividida entre os
+# armazéns escolhidos para cada produto (services/importacao_fechar.py). Nada sai do DaVinci.
+
+
+def _recusa_do_fechar(exc: importacao_fechar.RecusaError) -> HTTPException:
+    return HTTPException(exc.status, detail={"code": exc.code, "message": exc.message})
+
+
+async def _lote_fechado_out(
+    session: AsyncSession, lote: ImportLote, falhas: list[dict[str, str]]
+) -> ImportLoteFechadoOut:
+    base = await _enrich_lote(session, lote)
+    return ImportLoteFechadoOut(**base.model_dump(), falhas=falhas)
+
+
+@router.get("/lotes/{lote_id}/fechar")
+async def previa_do_fechar_lote(
+    lote_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("importacao", "view"))],
+) -> dict:
+    """O que a janela "Fechar lote AG001" mostra: itens com quantidade, armazéns e o já lançado."""
+    row = await session.get(ImportLote, lote_id)
+    if row is None:
+        raise HTTPException(404, detail={"code": "lote_not_found"})
+    return await importacao_fechar.previa(session, row)
+
+
+@router.post("/lotes/{lote_id}/fechar", response_model=ImportLoteFechadoOut)
+async def fechar_lote(
+    lote_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("importacao", "edit"))],
+    body: Annotated[dict, Body()],
+) -> ImportLoteFechadoOut:
+    """{fechamento: "2026-12-10", divisao: [{item_id, armazem: ".sp", quantidade: 60}]}. Confere
+    tudo antes (um problema = 400 {code, message}, nada gravado); passou, grava a divisão e o
+    fechamento (com a linha do Resumo, como sempre) e lança cada parte > 0 no Estoque do DaVinci.
+    O lote fica fechado mesmo se uma parte falhar (`falhas` diz produto, armazém e motivo)."""
+    row = (
+        await session.execute(
+            select(ImportLote).where(ImportLote.id == lote_id).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404, detail={"code": "lote_not_found"})
+    try:
+        fechamento = date.fromisoformat(str(body.get("fechamento") or ""))
+    except ValueError:
+        raise HTTPException(
+            400, detail={"code": "fechamento", "message": "Informe a data do fechamento."}
+        ) from None
+    tags = await importacao_fechar.armazens(session)
+    itens = await importacao_fechar.itens_do_lote(session, row.id, tags)
+    lancadas = [
+        importacao_fechar.Parte(d.item_id, d.armazem, d.quantidade)
+        for d in await importacao_fechar.divisao_do_lote(session, row.id)
+        if d.situacao == importacao_fechar.LANCADA
+    ]
+    try:
+        partes = importacao_fechar.conferir(
+            row.fechamento is not None, itens, tags, body.get("divisao"), lancadas
+        )
+        # O Estoque diz se cada parte nova entra (produto que não existe, kit, inativo, mala e
+        # eletro fora do .cd): recusou ou não respondeu, nada é gravado e o lote fica aberto.
+        await importacao_fechar.conferir_no_estoque(user, itens, partes, lancadas)
+    except importacao_fechar.RecusaError as exc:
+        raise _recusa_do_fechar(exc) from None
+
+    await importacao_fechar.gravar_divisao(session, row.id, partes)
+    row.fechamento = fechamento
+    await session.flush()
+    # A linha do Resumo com o saldo do lote na hora de fechar (como o PATCH fazia).
+    enriched = await _enrich_lote(session, row)
+    session.add(
+        ImportResumo(
             data=row.fechamento,
             lote_id=row.id,
             lote_nome=row.nome,
             saldo=enriched.saldo,
             categoria=row.categoria,
         )
-        session.add(resumo_row)
-        await session.commit()
-        logger.info(
-            "importacao_lote_auto_resumo",
-            lote_id=str(row.id), nome=row.nome, saldo=str(enriched.saldo),
-        )
-        # Celular + mala: enfileira entrada de estoque no Bling pra cada
-        # item (mala habilitada 2026-08-03 — fechar lote lança estoque).
-        # Operação 'E' (soma) — operador pediu só a quantidade, sem custo.
-        # Job é idempotente (pula items com bling_stock_pushed_at), então
-        # re-fechar um lote (ex.: reabrir/fechar de novo) não duplica.
-        if row.categoria in ("celular", "mala"):
-            pool = await get_arq_ui_pool()
-            await pool.enqueue_job("push_lote_stock_to_bling_job", str(row.id))
-            logger.info(
-                "importacao_lote_bling_stock_enqueued",
-                lote_id=str(row.id), nome=row.nome,
-            )
+    )
+    await session.commit()
+    await session.refresh(row)
+    logger.info(
+        "importacao_lote_fechado",
+        lote_id=str(row.id), nome=row.nome, saldo=str(enriched.saldo), partes=len(partes),
+    )
+    falhas = await importacao_fechar.lancar(session, row, user)
+    await session.refresh(row)
+    return await _lote_fechado_out(session, row, falhas)
 
-    return await _enrich_lote(session, row)
+
+@router.post("/lotes/{lote_id}/fechar/retentar", response_model=ImportLoteFechadoOut)
+async def retentar_entrada_do_lote(
+    lote_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("importacao", "edit"))],
+) -> ImportLoteFechadoOut:
+    """Lança de novo só as partes que ainda não entraram (com erro ou paradas no meio), pela
+    divisão gravada. Lote fechado antes deste pedido (sem divisão): 400."""
+    row = await session.get(ImportLote, lote_id)
+    if row is None:
+        raise HTTPException(404, detail={"code": "lote_not_found"})
+    if row.fechamento is None:
+        raise HTTPException(
+            400, detail={"code": "lote_aberto", "message": "Feche o lote pela janela Fechar lote."}
+        )
+    divisao = await importacao_fechar.divisao_do_lote(session, row.id)
+    if not divisao:
+        tags = await importacao_fechar.armazens(session)
+        itens = await importacao_fechar.itens_do_lote(session, row.id, tags)
+        if any(i.quantidade > 0 for i in itens):
+            raise HTTPException(
+                400, detail={"code": "sem_divisao", "message": importacao_fechar.MSG_ANTES}
+            )
+        return await _lote_fechado_out(session, row, [])
+    await importacao_fechar.lancar(session, row, user)
+    await session.refresh(row)
+    return await _lote_fechado_out(
+        session, row, await importacao_fechar.falhas_do_lote(session, row.id)
+    )
 
 
 @router.delete("/lotes/{lote_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -2177,35 +2290,13 @@ async def patch_lote_item(
         row.custo_manual = fields["custo_manual"]
     # `bling_stock_target_sku` aceita None explícito pra limpar (volta
     # a usar o SKU do ImportProduct na hora de mandar pro Bling).
-    target_sku_changed = False
     if "bling_stock_target_sku" in fields:
         v = fields["bling_stock_target_sku"]
-        new_target = v.strip() if isinstance(v, str) and v.strip() else None
-        target_sku_changed = row.bling_stock_target_sku != new_target
-        row.bling_stock_target_sku = new_target
+        row.bling_stock_target_sku = v.strip() if isinstance(v, str) and v.strip() else None
     await session.commit()
 
-    # Se o operador trocou o SKU destino e o item já tinha sido tentado
-    # (skipped/error sem pushed_at), re-enfileira o job pro lote. O
-    # service é idempotente — só items com bling_stock_pushed_at IS NULL
-    # são processados, então não duplica os já enviados. Cobre o caso
-    # "lote fechou, 1 item pulou por SKU errado, operador escolhe o
-    # certo, retry automático" sem precisar reabrir o lote.
-    if target_sku_changed and row.bling_stock_pushed_at is None and (
-        row.bling_stock_status in ("skipped", "error")
-    ):
-        lote_id = (await session.execute(
-            select(ImportLote.id, ImportLote.fechamento)
-            .where(ImportLote.id == row.lote_id)
-        )).one_or_none()
-        if lote_id is not None and lote_id.fechamento is not None:
-            pool = await get_arq_ui_pool()
-            await pool.enqueue_job("push_lote_stock_to_bling_job", str(row.lote_id))
-            logger.info(
-                "importacao_lote_bling_stock_retry_enqueued",
-                lote_id=str(row.lote_id), item_id=str(row.id),
-                target_sku=row.bling_stock_target_sku,
-            )
+    # M-739 (10/12/2026): trocar o destino não relança nada — o lançamento de antes (para fora do
+    # DaVinci) não roda mais e `bling_stock_target_sku` deixou de valer.
 
 
 # Suffixes de tag usados no SKU (.ci/.pi/.ra/.sa/.sp/.us/.cd). Espelha

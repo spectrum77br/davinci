@@ -207,7 +207,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     // O fim da entrada de estoque (os textos da grade).
     assert.equal(A.avisoFimDaEntrada('AG300', { bling_stock_total: 3, bling_stock_sent: 1 }), null, 'ainda lançando')
     assert.equal(A.avisoFimDaEntrada('AG300', { bling_stock_total: 0 }), null, 'nada a lançar')
-    assert.deepEqual(A.avisoFimDaEntrada('AG300', { bling_stock_total: 3, bling_stock_sent: 3 }), { tipo: 'success', titulo: 'Lote AG300: entrada de estoque lançada ✓', texto: '3 itens enviados.' })
+    assert.deepEqual(A.avisoFimDaEntrada('AG300', { bling_stock_total: 3, bling_stock_sent: 3 }), { tipo: 'success', titulo: 'Lote AG300: entrada de estoque lançada ✓', texto: '3 lançamentos feitos.' })
     assert.equal(A.avisoFimDaEntrada('AG300', { bling_stock_total: 3, bling_stock_sent: 2, bling_stock_skipped: 1 }).titulo, 'Lote AG300: entrada de estoque (parcial)')
     assert.equal(A.avisoFimDaEntrada('AG300', { bling_stock_total: 3, bling_stock_sent: 1, bling_stock_errors: 2 }).titulo, 'Lote AG300: entrada de estoque com 2 erros')
 
@@ -247,6 +247,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
   let auth = ADMIN
   let perguntas = []
   let respostas = []
+  let janelas = [] // M-740: as janelas Fechar lote abertas pelo painel ({ lote, iso, emit })
   let avisos = []
   const chamadas = []
   const servidor = { lotes: [], segurar: {}, falhar: {} }
@@ -301,6 +302,11 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
       return saida(l)
     }
     if (!resto && metodo === 'DELETE') { servidor.lotes = servidor.lotes.filter((x) => x.id !== id); return null }
+    // M-740: o POST da janela Fechar lote (a contagem da entrada de estoque vem em servidor.aoFechar).
+    if (resto === 'fechar' && metodo === 'POST') {
+      Object.assign(l, { fechamento: corpo.fechamento, is_aberto: false }, servidor.aoFechar || {})
+      return { ...saida(l), falhas: [] }
+    }
     if (resto === 'di' && metodo === 'POST') { l.tem_di_pdf = true; return saida(l) }
     if (resto === 'simulacao' && metodo === 'POST') { l.tem_simulacao_pdf = true; return saida(l) }
     if (resto === 'di-pdf' && metodo === 'DELETE') { l.tem_di_pdf = false; return saida(l) }
@@ -345,6 +351,18 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     app.component('ImportacaoLotePainel', PAINEL.C)
     app.component('ImportacaoLotePdf', PDF.C)
     app.component('ImportacaoLotePagamento', PAGAMENTO.C)
+    // M-740: a janela Fechar lote (a de verdade é testada em tests/importacao-m740.cjs).
+    app.component('ImportacaoFecharLote', {
+      props: ['lote', 'iso', 'api'],
+      emits: ['cancelar', 'fechado'],
+      setup(props, { emit }) {
+        // fechar(): o que a janela de verdade faz — o POST pela api de quem abriu (a aba conta as
+        // gravações no ar) e a resposta para o painel.
+        const fechar = async () => emit('fechado', await props.api(`/api/importacao/lotes/${props.lote.id}/fechar`, { method: 'POST', body: { fechamento: props.iso, divisao: [] } }))
+        janelas.push({ lote: props.lote.id, iso: props.iso, emit, fechar })
+        return () => Vue.h('div', { 'data-janela-fechar': '' })
+      },
+    })
     const vueAvisos = []
     app.config.warnHandler = (m) => { vueAvisos.push(m); todosAvisosVue.push(m) }
     app.mount(raiz)
@@ -877,18 +895,23 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     abrir('el04')
     await tick()
 
-    // Fechar lote (Celular): a pergunta; a linha "Fechado"; a entrada de estoque vigiada até o fim.
+    // Fechar lote (Celular): M-740 — a janela Fechar lote (sem pergunta); a linha "Fechado"; a entrada
+    // de estoque vigiada até o fim (aqui, como se outra parte ainda estivesse sendo lançada).
     abrir('ag300')
     await tick()
     perguntas = []
-    respostas = [true]
+    janelas = []
     clicar(acao('fechar-lote', painel()))
     await tick()
-    assert.deepEqual(perguntas, ['Fechar o lote AG300 hoje? Isso cria um lançamento no Resumo.'])
+    assert.deepEqual(perguntas, [], 'sem a pergunta de antes')
+    assert.deepEqual(janelas.map((j) => [j.lote, j.iso]), [['ag300', HOJE]])
+    const ag300 = servidor.lotes.find((l) => l.id === 'ag300')
+    servidor.aoFechar = { bling_stock_total: 4, bling_stock_sent: 1 }
+    await janelas.at(-1).fechar()
+    await tick()
+    assert.deepEqual(chamadas.at(-1), { url: '/api/importacao/lotes/ag300/fechar', metodo: 'POST', corpo: { fechamento: HOJE, divisao: [] } })
     assert.equal(celulas(linhaDe('ag300'))[2], 'Fechado')
     assert.equal(celulas(linhaDe('ag300'))[4], L.textoData(HOJE))
-    const ag300 = servidor.lotes.find((l) => l.id === 'ag300')
-    Object.assign(ag300, { bling_stock_total: 4, bling_stock_sent: 1 })
     let nVigia = chamadas.length
     await aberta.aba.value.passoVigia()
     await tick()
@@ -904,14 +927,17 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     Object.assign(ag300, { bling_stock_sent: 4 })
     await aberta.aba.value.passoVigia()
     await tick()
-    assert.equal(texto(painel().querySelector('[data-linha="estoque"] .painel-texto')), '4 produtos lançados')
-    assert.deepEqual(avisos.filter((a) => a[0] === 'success'), [['success', 'Lote AG300: entrada de estoque lançada ✓', '4 itens enviados.']])
+    assert.equal(texto(painel().querySelector('[data-linha="estoque"] .painel-texto')), '4 lançamentos feitos')
+    assert.deepEqual(avisos.filter((a) => a[0] === 'success'), [['success', 'Lote AG300: entrada de estoque lançada ✓', '4 lançamentos feitos.']])
     // 02/12/2026: o lote vigiado excluído em outro lugar (o departamento lido e ele não veio): a vigia
     // para em silêncio.
     abrir('ag299')
     await tick()
-    respostas = [true]
+    janelas = []
     clicar(acao('fechar-lote', painel()))
+    await tick()
+    servidor.aoFechar = { bling_stock_total: 2, bling_stock_sent: 1 }
+    await janelas.at(-1).fechar()
     await tick()
     servidor.lotes = servidor.lotes.filter((l) => l.id !== 'ag299')
     avisos = []
@@ -1183,13 +1209,16 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     await tick()
     clicar(linhaDe('el04').querySelector('button.lote-link'))
     await tick()
-    respostas = [true]
+    janelas = []
     clicar(acao('fechar-lote', painel()))
+    await tick()
+    const el04 = servidor.lotes.find((l) => l.id === 'el04')
+    servidor.aoFechar = {}
+    await janelas.at(-1).fechar()
     await tick()
     clicar(acao('fechar-painel'))
     await tick()
     assert.equal(celulas(linhaDe('el04'))[2], 'Fechado')
-    const el04 = servidor.lotes.find((l) => l.id === 'el04')
     const fechamentoGravado = el04.fechamento
     Object.assign(el04, { fechamento: null, is_aberto: true })
     servidor.segurar['GET /api/importacao/lotes/resumo'].soltar()
@@ -1223,10 +1252,11 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     assert.match(SCRIPT, /if \(menuCentroAberto\.value \|\| menuSituacaoAberto\.value \|\| menuLayoutAberto\.value\) return true/)
     assert.match(SCRIPT, /const RELEITURA_MS = 60_000/)
     assert.equal((SCRIPT.match(/localStorage\./g) || []).length, 2, 'só o Layout vai ao navegador')
-    // 02/12/2026: só a vigia da entrada de estoque lê com categoria (o departamento do lote vigiado,
-    // Celular ou Mala; nunca categoria=lote).
+    // 02/12/2026: só a vigia da entrada de estoque lê com categoria (o departamento do lote vigiado;
+    // M-740: todo departamento; nunca categoria=lote).
     assert.deepEqual((TPL + SCRIPT).match(/categoria=[^\s`'"]*/g), ['categoria=${dep}'], 'só a vigia, pelo departamento')
-    assert.match(SCRIPT, /if \(dep === 'celular' \|\| dep === 'mala'\) deps\.add\(dep\)/)
+    assert.match(SCRIPT, /if \(dep\) deps\.add\(dep\)/)
+    assert.doesNotMatch(SCRIPT, /dep === 'celular' \|\| dep === 'mala'/, 'M-740: a entrada de estoque em todo departamento')
     assert.doesNotMatch(TPL, /Bling|\bDI\b/)
     assert.doesNotMatch(TPL, /(bg|text|border|accent)-(blue|gray|slate|zinc|neutral|sky|indigo)-\d/, 'a barra e a tabela só com as cores do tema')
     // Na tabela nada se edita: o painel e a janela são os da grade (mesmos componentes).

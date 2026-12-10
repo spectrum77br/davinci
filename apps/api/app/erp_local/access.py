@@ -82,6 +82,8 @@ ADMIN_ROUTES = (
     # Estoque sem a ponte do Bling (estoque_proprio.ROUTES, 03/12/2026): administrators only, as
     # the routes of DaVinci they take the place of.
     "/api/erp-local/estoque/entradas",
+    # M-739: a conferência (só leitura) das Entradas do lote da Compras.
+    "/api/erp-local/estoque/entradas/conferir",
     "/api/erp-local/estoque/saidas",
     "/api/erp-local/estoque/transferencias",
     "/api/erp-local/estoque/transferencias/conferir",

@@ -19,6 +19,8 @@ class ImportConfigOut(BaseModel):
     categoria: str
     tempo_reposicao: int
     tempo_estoque: int
+    # M-739: os armazéns de Cadastros › Tag de envio (A–Z, com o ponto), para a janela Fechar lote.
+    tags_envio: list[str] = Field(default_factory=list)
 
 
 # Teto dos prazos em dias — o mesmo que a Tabela de Preços aceita ao editar.
@@ -277,6 +279,13 @@ class ImportLoteOut(BaseModel):
     tem_simulacao_pdf: bool = False
     tem_di_pdf: bool = False
     di_pagamento: dict | None = None
+
+
+class ImportLoteFechadoOut(ImportLoteOut):
+    """M-739: a resposta do Fechar lote (e do retentar) — o lote com a contagem por produto e
+    armazém e as partes que falharam: [{codigo, armazem, motivo}]."""
+
+    falhas: list[dict[str, str]] = Field(default_factory=list)
 
 
 class ImportLoteResumoItemOut(ImportLoteOut):

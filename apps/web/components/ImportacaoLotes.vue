@@ -203,7 +203,7 @@ function aoExcluido(l: Pick<LoteImportacao, 'id'>) {
   emit('total', itens.value.length)
 }
 
-// ── Entrada de estoque: fechado um lote de Celular ou Mala, os contadores a cada 4 s (como a grade) ──
+// ── Entrada de estoque: fechado um lote (todo departamento, M-740), os contadores a cada 4 s ──
 // 02/12/2026: a vigia lê só os lotes do departamento do lote vigiado (GET /lotes?categoria=, a
 // leitura leve da grade, sem a do Estoque que o resumo faz), nunca categoria=lote; pula a vez com a
 // aba do navegador escondida.
@@ -212,8 +212,7 @@ let vigiaTimer: ReturnType<typeof setTimeout> | null = null
 let montado = false
 function aoFechamento(novo: LoteImportacao) {
   atualizar(novo)
-  const dep = String(novo.categoria ?? '').trim().toLowerCase()
-  if (novo.fechamento && (dep === 'celular' || dep === 'mala') && !vigiados.value[novo.id]) {
+  if (novo.fechamento && (novo.bling_stock_total ?? 0) > 0 && !vigiados.value[novo.id]) {
     vigiados.value = { ...vigiados.value, [novo.id]: Date.now() }
     agendarVigia(2500)
   }
@@ -235,12 +234,12 @@ async function passoVigia() {
     agendarVigia()
     return
   }
-  // Os departamentos dos lotes vigiados (Celular ou Mala): uma leitura de cada.
+  // Os departamentos dos lotes vigiados: uma leitura de cada.
   const depDe = (id: string) => String(itens.value.find((l) => l.id === id)?.categoria ?? '').trim().toLowerCase()
   const deps = new Set<string>()
   for (const id of Object.keys(vigiados.value)) {
     const dep = depDe(id)
-    if (dep === 'celular' || dep === 'mala') deps.add(dep)
+    if (dep) deps.add(dep)
   }
   const lidos: LoteImportacao[] = []
   const depsLidos = new Set<string>()

@@ -128,8 +128,8 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     assert.deepEqual(L.lerData('2026-02-30'), { tipo: 'incompleta' })
     assert.deepEqual(L.lerData('2026-13-01'), { tipo: 'incompleta' })
     // Perguntas.
-    assert.equal(L.perguntaFechar({ nome: 'ag299' }, HOJE, HOJE), 'Fechar o lote AG299 hoje? Isso cria um lançamento no Resumo.')
-    assert.equal(L.perguntaFechar({ nome: 'el02' }, '2026-11-02', '2026-12-02'), 'Fechar o lote EL02 em 02/11/2026? Isso cria um lançamento no Resumo.')
+    // M-740 (10/12/2026): fechar não pergunta mais (abre a janela Fechar lote).
+    assert.equal(L.perguntaFechar, undefined)
     assert.equal(L.perguntaReabrir({ nome: 'EL02' }), 'Reabrir o lote EL02? Ao fechar de novo, entra outra linha no Resumo.')
     assert.equal(L.perguntaExcluir({ nome: 'ag299' }), 'Excluir lote AG299? Isso apaga TODAS as quantidades pedidas dele.')
     assert.equal(L.perguntaApagarPdf({ nome: 'EL02' }, 'duimp'), 'Apagar o PDF da DUIMP do lote EL02?')
@@ -162,16 +162,22 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     assert.equal(L.linhaPagamento({ tem_di_pdf: true, di_numero: '26BR1' }, false), null, 'quem só vê: sem link')
     // Entrada de estoque: só quando havia o selo (Celular e Mala, fechado, com itens e algo feito ou vigiado).
     const ent = (o, vig) => L.entradaEstoque({ categoria: 'celular', fechamento: '2026-11-02', bling_stock_total: 22, ...o }, vig)
-    assert.deepEqual(ent({ bling_stock_sent: 22 }), { texto: '22 produtos lançados', dica: '22 enviados, 0 pulados, 0 erros', tom: 'ok' })
-    assert.equal(ent({ bling_stock_total: 1, bling_stock_sent: 1 }).texto, '1 produto lançado')
-    assert.deepEqual(ent({ bling_stock_sent: 5 }), { texto: 'lançando 5 de 22', dica: '5 enviados, 0 pulados, 0 erros, 17 pendentes', tom: 'lancando' })
+    assert.deepEqual(ent({ bling_stock_sent: 22 }), { texto: '22 lançamentos feitos', dica: '22 feitos, 0 pulados, 0 com erro', tom: 'ok' })
+    assert.equal(ent({ bling_stock_total: 1, bling_stock_sent: 1 }).texto, '1 lançamento feito')
+    assert.deepEqual(ent({ bling_stock_sent: 5 }), { texto: 'lançando 5 de 22', dica: '5 feitos, 0 pulados, 0 com erro, 17 por lançar', tom: 'lancando' })
     assert.equal(ent({}, true).texto, 'lançando 0 de 22', 'vigiado neste navegador: lançando desde o 0')
-    assert.equal(ent({}), null, 'lote antigo, nada processado: sem a linha')
-    assert.deepEqual(ent({ bling_stock_sent: 19, bling_stock_skipped: 3 }), { texto: '3 pulados', dica: '19 enviados, 3 pulados, 0 erros', tom: 'pulado' })
+    // M-740: o lote fechado antes da mudança e nunca lançado vem do servidor com o total 0 (sem a
+    // linha); total > 0 e nada feito = o lançamento parou antes da 1ª parte: "por lançar".
+    assert.equal(ent({ bling_stock_total: 0 }), null, 'lote antigo, nada a lançar: sem a linha')
+    assert.equal(ent({}).texto, '22 por lançar')
+    assert.deepEqual(ent({ bling_stock_sent: 19, bling_stock_skipped: 3 }), { texto: '3 pulados', dica: '19 feitos, 3 pulados, 0 com erro', tom: 'pulado' })
     assert.equal(ent({ bling_stock_sent: 21, bling_stock_skipped: 1 }).texto, '1 pulado')
-    assert.deepEqual(ent({ bling_stock_sent: 18, bling_stock_skipped: 2, bling_stock_errors: 2 }), { texto: '2 com erro', dica: '18 enviados, 2 pulados, 2 erros', tom: 'erro' })
-    assert.equal(L.entradaEstoque({ categoria: 'mala', fechamento: '2026-11-02', bling_stock_total: 3, bling_stock_sent: 3 }).texto, '3 produtos lançados')
-    assert.equal(L.entradaEstoque({ categoria: 'eletro', fechamento: '2026-11-02', bling_stock_total: 3, bling_stock_sent: 3 }), null, 'Eletro não lança estoque')
+    assert.deepEqual(ent({ bling_stock_sent: 18, bling_stock_skipped: 2, bling_stock_errors: 2 }), { texto: '2 com erro', dica: '18 feitos, 2 pulados, 2 com erro', tom: 'erro' })
+    assert.equal(L.entradaEstoque({ categoria: 'mala', fechamento: '2026-11-02', bling_stock_total: 3, bling_stock_sent: 3 }).texto, '3 lançamentos feitos')
+    // M-740: a Entrada de estoque aparece em todo departamento.
+    assert.equal(L.entradaEstoque({ categoria: 'eletro', fechamento: '2026-11-02', bling_stock_total: 3, bling_stock_sent: 3 }).texto, '3 lançamentos feitos', 'Eletro também')
+    assert.equal(L.entradaEstoque({ categoria: 'eletro', fechamento: '2026-11-02', bling_stock_total: 0 }), null, 'nada a lançar: sem a linha')
+    assert.deepEqual(ent({ bling_stock_total: 2 }), { texto: '2 por lançar', dica: '0 feitos, 0 pulados, 0 com erro, 2 por lançar', tom: 'erro' })
     assert.equal(L.entradaEstoque({ categoria: 'celular', fechamento: null, bling_stock_total: 3, bling_stock_sent: 3 }), null, 'aberto: sem a linha')
     // Rodapé.
     assert.equal(L.textoRodape(7, 636), '7 produtos · 636 peças')
@@ -214,6 +220,7 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
   const SO_EXCLUI = { isAdmin: false, user: { role: 'user', permissions: { importacao: { view: true, delete: true } } } }
   let auth = ADMIN
   let perguntas = []
+  let janelas = [] // as janelas Fechar lote abertas pelo painel: { lote, iso, emit }
   let respostas = [] // respostas do confirm, em ordem (vazio = true)
   let avisos = []
   const chamadas = []
@@ -301,7 +308,7 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     for (const n of [...document.body.childNodes]) n.remove()
     servidor.lotes = Object.fromEntries(lotes.map((l) => [l.id, copia(l)]))
     const estado = Vue.reactive({ lotes, aberto, produtos, pecas, vigiando: false })
-    const registro = { atualizados: [], fechamentos: [], excluidos: [], erros: [], recarregar: 0, fechar: 0, antesDeFechar: [] }
+    const registro = { atualizados: [], fechamentos: [], excluidos: [], erros: [], recarregar: 0, fechar: 0 }
     const painelRef = Vue.ref(null)
     const lote = Vue.computed(() => estado.lotes.find((l) => l.id === estado.aberto) || null)
     const troca = (l) => {
@@ -317,7 +324,6 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
           pecas: estado.pecas,
           vigiando: estado.vigiando,
           api: comApi ? apiFalsa : undefined,
-          antesDeFechar: async () => { registro.antesDeFechar.push(chamadas.length) },
           onAtualizado: (l) => { registro.atualizados.push(l); troca(l) },
           onFechamento: (l) => { registro.fechamentos.push(l) },
           onExcluido: (l) => { registro.excluidos.push(l.id); estado.aberto = null; estado.lotes = estado.lotes.filter((x) => x.id !== l.id) },
@@ -332,6 +338,16 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     const app = Vue.createApp(Pai)
     app.component('ImportacaoLotePdf', PDF.C)
     app.component('ImportacaoLotePagamento', PAGAMENTO.C)
+    // M-740: a janela Fechar lote (a de verdade é testada em tests/importacao-m740.cjs); aqui, só
+    // o que o painel passa para ela e o que faz com as respostas.
+    app.component('ImportacaoFecharLote', {
+      props: ['lote', 'iso', 'api'],
+      emits: ['cancelar', 'fechado'],
+      setup(props, { emit }) {
+        janelas.push({ lote: props.lote.id, iso: props.iso, emit })
+        return () => Vue.h('div', { 'data-janela-fechar': '' })
+      },
+    })
     const vueAvisos = []
     app.config.warnHandler = (m) => { vueAvisos.push(m); todosAvisosVue.push(m) }
     app.mount(raiz)
@@ -445,8 +461,8 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     assert.equal(campo('realizado').value, '0,00')
     assert.deepEqual(rotulos(), [...ROTULOS, 'Entrada de estoque'])
     const est = linha('estoque').querySelector('.painel-texto')
-    assert.equal(texto(est), '22 produtos lançados')
-    assert.equal(est.getAttribute('title'), '22 enviados, 0 pulados, 0 erros')
+    assert.equal(texto(est), '22 lançamentos feitos')
+    assert.equal(est.getAttribute('title'), '22 feitos, 0 pulados, 0 com erro')
     assert.equal(texto(linha('simulacao').querySelector('[data-pdf="simulacao"]')), 'PDF')
     semBlingNemDi('painel ML25', painel())
     // Lançando (vigiado neste navegador): "lançando 5 de 22".
@@ -595,18 +611,30 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     const { registro } = montar()
     await tick()
     let n = chamadas.length
+    const fechadoEm = (iso) => {
+      Object.assign(servidor.lotes.ag299, { fechamento: iso, is_aberto: false })
+      return { ...copia(servidor.lotes.ag299), falhas: [] }
+    }
+    // M-740 (10/12/2026): "Fechar lote" abre a janela (sem pergunta); quem fecha é ela.
     perguntas = []
-    respostas = [false]
+    janelas = []
     clicar(acao('fechar-lote'))
     await tick()
-    assert.deepEqual(perguntas, ['Fechar o lote AG299 hoje? Isso cria um lançamento no Resumo.'])
+    assert.deepEqual(perguntas, [], 'sem a pergunta de antes')
+    assert.deepEqual(janelas.map((j) => [j.lote, j.iso]), [['ag299', HOJE]])
+    assert.ok(document.querySelector('[data-janela-fechar]'), 'a janela Fechar lote aberta')
+    janelas.at(-1).emit('cancelar')
+    await tick()
+    assert.equal(document.querySelector('[data-janela-fechar]'), null, 'cancelou: a janela fecha')
     assert.deepEqual(patches(n), [], 'cancelou: nada')
-    respostas = [true]
+    assert.equal(texto(painel().querySelector('[data-sub-painel]')), 'Celular · aberto')
     clicar(acao('fechar-lote'))
     await tick()
-    assert.deepEqual(patches(n), [['ag299', { fechamento: HOJE }]])
-    assert.equal(registro.antesDeFechar.length, 1, 'esperou as setinhas de destino')
-    assert.ok(registro.antesDeFechar[0] <= chamadas.findIndex((c, i) => i >= n && c.metodo === 'PATCH'), 'antes do PATCH')
+    janelas.at(-1).emit('fechado', fechadoEm(HOJE))
+    await tick()
+    assert.equal(document.querySelector('[data-janela-fechar]'), null)
+    assert.deepEqual(patches(n), [], 'o painel não grava a data: quem fecha é a janela (POST .../fechar)')
+    assert.equal(registro.atualizados.at(-1).fechamento, HOJE)
     assert.equal(registro.fechamentos.length, 1, 'avisou a página (Resumo e entrada de estoque)')
     assert.equal(texto(painel().querySelector('[data-sub-painel]')), 'Celular · fechado')
     assert.equal(texto(acao('reabrir')), 'Reabrir')
@@ -634,21 +662,32 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     assert.deepEqual(patches(n), [['ag299', { fechamento: null }]])
     assert.equal(registro.fechamentos.length, 2)
     assert.equal(texto(painel().querySelector('[data-sub-painel]')), 'Celular · aberto')
-    // Data digitada em lote aberto: pergunta o mesmo (com a data); cancelou, volta ao vazio.
+    // Data digitada em lote aberto: abre a mesma janela, com a data; cancelou, volta ao vazio.
     n = chamadas.length
     perguntas = []
-    respostas = [false]
+    janelas = []
     digitar(campo('fechamento'), '2026-11-02')
     sairDoCampo(campo('fechamento'))
     await tick()
-    assert.deepEqual(perguntas, ['Fechar o lote AG299 em 02/11/2026? Isso cria um lançamento no Resumo.'])
+    assert.deepEqual(perguntas, [])
+    assert.deepEqual(janelas.map((j) => [j.lote, j.iso]), [['ag299', '2026-11-02']])
+    // Com a janela aberta, o X do painel não fecha o painel (a janela está por cima).
+    clicar(acao('fechar-painel'))
+    await tick()
+    assert.equal(registro.fechar, 0)
+    janelas.at(-1).emit('cancelar')
+    await tick()
     assert.deepEqual(patches(n), [])
-    assert.equal(campo('fechamento').value, '')
-    respostas = [true]
+    assert.equal(campo('fechamento').value, '', 'cancelou: a data volta')
     digitar(campo('fechamento'), '2026-11-02')
     sairDoCampo(campo('fechamento'))
     await tick()
-    assert.deepEqual(patches(n), [['ag299', { fechamento: '2026-11-02' }]])
+    // Fechou com uma parte que falhou: o lote fica fechado e o aviso diz produto, armazém e motivo.
+    janelas.at(-1).emit('fechado', { ...fechadoEm('2026-11-02'), falhas: [{ codigo: 'dg091', armazem: '.ci', motivo: 'O Estoque não respondeu. Tente de novo.' }] })
+    await tick()
+    assert.deepEqual(patches(n), [])
+    assert.equal(campo('fechamento').value, '2026-11-02')
+    assert.equal(registro.erros.at(-1), 'Lote AG299 fechado; a entrada de estoque teve erro: dg091 no .ci: O Estoque não respondeu. Tente de novo.')
     // Lote já fechado: trocar a data grava sem perguntar (como antes).
     n = chamadas.length
     perguntas = []
@@ -1143,7 +1182,6 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
       'bind:pecas': 'quantidadesDoPainel.pecas',
       'bind:vigiando': '!!stockWatchSet[painelLote.id]',
       'bind:api': 'api',
-      'bind:antes-de-fechar': 'drenarDestinos',
       'on:atualizado': 'aoAtualizarLote',
       'on:fechamento': 'aoMudarFechamento',
       'on:excluido': 'aoExcluirLote',
@@ -1240,7 +1278,7 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
       // M-280: a aba Lote (testada em tests/importacao-m280.cjs).
       app.component('ImportacaoLotes', { render: () => null })
       app.component('ImportacaoLotePainel', {
-        props: ['lote', 'produtos', 'pecas', 'vigiando', 'api', 'antesDeFechar', 'onAtualizado', 'onFechamento', 'onExcluido', 'onErro', 'onRecarregar'],
+        props: ['lote', 'produtos', 'pecas', 'vigiando', 'api', 'onAtualizado', 'onFechamento', 'onExcluido', 'onErro', 'onRecarregar'],
         emits: ['fechar'],
         setup(p) { recebido.push(p); return () => Vue.h('aside', { 'data-painel-lote': p.lote.id }) },
       })
@@ -1297,17 +1335,9 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     estado.aoErroLote('Falha ao salvar lote: erro')
     assert.equal(estado.errorText, 'Falha ao salvar lote: erro')
     estado.errorText = null
-    // Antes de fechar: espera as setinhas de destino no ar.
-    let drenou = false
-    const destino = segura()
-    estado.pendingItemTargetPatches.set('i1', destino.promessa)
-    const esperando = estado.drenarDestinos().then(() => { drenou = true })
-    await tick()
-    assert.equal(drenou, false, 'espera a setinha')
-    destino.soltar()
-    await esperando
-    assert.equal(drenou, true)
-    estado.pendingItemTargetPatches.delete('i1')
+    // M-740: a setinha do destino saiu; não há mais o que esperar antes de fechar.
+    assert.equal(estado.drenarDestinos, undefined)
+    assert.equal(estado.pendingItemTargetPatches, undefined)
     // Excluído: sai da lista, o painel fecha e os produtos são relidos; 02/12/2026: e o número da
     // aba Lote (o resumo dos lotes) muda na hora.
     n = chamadasPagina.length

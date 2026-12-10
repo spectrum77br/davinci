@@ -1194,7 +1194,10 @@ async def test_saldo_em_toda_resposta_de_lote_e_no_fechar(client, auth_as, cena)
 
     # Fechar: a linha nova do Resumo grava o saldo novo; a já gravada não muda.
     for lote, esperado in ((el04, Decimal("0.00")), (el02, Decimal("7713.47"))):
-        r = await client.patch(f"{API}/lotes/{lote.id}", json={"fechamento": "2026-12-02"})
+        # M-739 (10/12/2026): fechar é pela janela Fechar lote (lote sem peças: divisão vazia).
+        r = await client.post(
+            f"{API}/lotes/{lote.id}/fechar", json={"fechamento": "2026-12-02", "divisao": []}
+        )
         assert r.status_code == 200, r.text
         assert Decimal(r.json()["saldo"]) == esperado
         await db.commit()

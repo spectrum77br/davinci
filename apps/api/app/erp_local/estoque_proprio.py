@@ -38,6 +38,7 @@ ROUTES = tuple(
     PREFIX + route
     for route in (
         "/entradas",
+        "/entradas/conferir",
         "/saidas",
         "/transferencias",
         "/transferencias/conferir",
@@ -265,6 +266,78 @@ def _post(erp, db, key, p):
         "external_writes": False,
         **({"abertos": opened} if opened else {}),
     }
+
+
+def entries_noted(erp, note):
+    """M-739 (10/12/2026): GET .../estoque/entradas?observacao= — as Entradas feitas aqui com esta
+    observação ("Lote AG001") ou começando por ela e um espaço. Só leitura: o Fechar lote da
+    Compras (DaVinci) confere por ela o que já foi lançado à mão antes de lançar de novo."""
+    text = str(note or "").strip()
+    if not text or len(text) > 200:
+        raise _refuse("observacao", "Informe a observação.")
+    with erp.connection() as db:
+        db.execute("BEGIN")
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='movement_orders'"
+        ).fetchone():
+            return {"entradas": []}
+        rows = db.execute(
+            "SELECT o.number, o.quantity, o.note, m.sku, m.depot, m.operation_key "
+            "FROM movement_orders o JOIN movements m ON m.id=o.movement_id "
+            "WHERE o.source=? AND (o.note=? OR substr(o.note,1,?)=?) ORDER BY m.id",
+            (ENTRY, text, len(text) + 1, text + " "),
+        ).fetchall()
+    return {
+        "entradas": [
+            {
+                "numero": row["number"],
+                "sku": row["sku"],
+                "armazem": row["depot"] if armazem.e_armazem(row["depot"]) else "",
+                "codigo": armazem.codigo_de(row["sku"], row["depot"]),
+                "quantidade": int(Decimal(str(row["quantity"] or 0))),
+                "observacao": row["note"],
+                "chave": row["operation_key"],
+            }
+            for row in rows
+        ]
+    }
+
+
+def _entry_code(db, code):
+    """M-739: o código em que a Entrada do lote da Compras entra — o próprio (dg090.sp, abrindo o
+    armazém se o produto ainda não o tem) ou, para a mala e o eletro pedidos no .cd, o número
+    sozinho (eles não levam o armazém no código). Só lê; recusa como a Entrada recusaria."""
+    text = _code(code)
+    try:
+        opens = produto_novo.a_abrir(db, text)
+    except ERPError:
+        numero, tag = armazem.ler(text, armazem.armazens(db)) if armazem.nova(db) else (text, "")
+        stored = sku_taken(db, numero) if tag == ".cd" else None
+        if not stored or not produto_novo.fica_no_geral(db, stored):
+            raise
+        text, opens = stored, produto_novo.a_abrir(db, stored)
+    if opens is None:
+        text = _physical_product(db, text, "lance")
+    return text, bool(opens)
+
+
+def entries_check(erp, body):
+    """M-739 (10/12/2026): POST .../estoque/entradas/conferir {codigos: [...]} — para cada código
+    (produto + armazém, como dg090.sp), se a Entrada entra: `lancar` = o código a lançar, `abre` =
+    abre o armazém ao lançar, ou `erro` = o motivo da recusa. Só leitura, nada é gravado."""
+    codes = body.get("codigos") if isinstance(body, dict) else None
+    if not isinstance(codes, list) or len(codes) > 5000:
+        raise _refuse("estoque_campos", "Informe os códigos a conferir.")
+    lines = []
+    with erp.connection() as db:
+        db.execute("BEGIN")
+        for code in codes:
+            try:
+                target, opens = _entry_code(db, code)
+                lines.append({"codigo": code, "lancar": target, "abre": opens, "erro": None})
+            except ERPError as exc:
+                lines.append({"codigo": code, "lancar": None, "abre": False, "erro": exc.message})
+    return {"linhas": lines}
 
 
 # ---- tags: the end of the code ("dg050.ra" → ".ra"), from the list the screen has (DaVinci's

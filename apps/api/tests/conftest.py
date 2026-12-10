@@ -598,6 +598,7 @@ _CLEANUP_TABLES = (
     "import_kit_variations",
     # Tabelas da aba Importação (etapas 1-4 do Celular). Ordem: filhas
     # antes das pais — items refs lotes+products, resumo refs lotes.
+    "import_lote_divisoes",
     "import_lote_items",
     "import_resumo",
     "financeiro_simulacao",
