@@ -16,7 +16,7 @@
 //     pagamento; a janela do pagamento; só ver; só excluir; nenhum "Bling" nem "DI" nos textos;
 //  3. a página (pages/importacao.vue, Vue SSR): o painel ao lado da grade com as ligações, o rodapé
 //     (produtos e peças do lote), o que volta do painel entra na lista, o Resumo relido ao fechar,
-//     excluir fecha, as setinhas de destino esperadas antes de fechar.
+//     excluir fecha (M-680: a espera das setinhas de destino antes de fechar saiu com elas).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -277,12 +277,13 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
   globalThis.URL.createObjectURL = () => `blob:https://davinci.invalid/${++blobs}`
   globalThis.URL.revokeObjectURL = (u) => revogados.push(u)
 
-  // Os exemplos do pedido (02/12).
+  // Os exemplos do pedido (02/12). M-680 (09/12/2026): com a Tag do lote escolhida (sem ela o
+  // painel não fecha o lote; o caso sem Tag está em tests/importacao-tag-lote-m680.cjs).
   const loteBase = (o) => ({
     abertura: '2026-05-11', fechamento: null, realizado: 0, previsto: 0, previsto_manual: null, saldo: 0, prazo: null,
     is_aberto: true, transportadora: null, taxa: null, frete_pct: null, adicional: null, bling_stock_total: 0,
     bling_stock_sent: 0, bling_stock_skipped: 0, bling_stock_errors: 0, di_numero: null, tem_simulacao_pdf: false,
-    tem_di_pdf: false, di_pagamento: null, ...o,
+    tem_di_pdf: false, di_pagamento: null, tag: '.ci', ...o,
   })
   const EXEMPLOS = () => [
     // AG299: saldo R$ 18.086,40; king; 5,6; 18; 12,00 (Celular, aberto).
@@ -301,7 +302,7 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     for (const n of [...document.body.childNodes]) n.remove()
     servidor.lotes = Object.fromEntries(lotes.map((l) => [l.id, copia(l)]))
     const estado = Vue.reactive({ lotes, aberto, produtos, pecas, vigiando: false })
-    const registro = { atualizados: [], fechamentos: [], excluidos: [], erros: [], recarregar: 0, fechar: 0, antesDeFechar: [] }
+    const registro = { atualizados: [], fechamentos: [], excluidos: [], erros: [], recarregar: 0, fechar: 0 }
     const painelRef = Vue.ref(null)
     const lote = Vue.computed(() => estado.lotes.find((l) => l.id === estado.aberto) || null)
     const troca = (l) => {
@@ -317,7 +318,7 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
           pecas: estado.pecas,
           vigiando: estado.vigiando,
           api: comApi ? apiFalsa : undefined,
-          antesDeFechar: async () => { registro.antesDeFechar.push(chamadas.length) },
+          // M-680: sem o antesDeFechar (a espera das setinhas de destino saiu com elas).
           onAtualizado: (l) => { registro.atualizados.push(l); troca(l) },
           onFechamento: (l) => { registro.fechamentos.push(l) },
           onExcluido: (l) => { registro.excluidos.push(l.id); estado.aberto = null; estado.lotes = estado.lotes.filter((x) => x.id !== l.id) },
@@ -351,7 +352,8 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
   const clicar = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
   const ordenar = (a) => [...a].sort((x, y) => (JSON.stringify(x) < JSON.stringify(y) ? -1 : 1))
   const patches = (desde = 0) => chamadas.slice(desde).filter((c) => c.metodo === 'PATCH').map((c) => [c.url.split('/').pop(), c.corpo])
-  const ROTULOS = ['DUIMP', 'Abertura', 'Fechamento', 'Prazo do processo', 'Valor previsto', 'Valor realizado', 'Saldo', 'Simulação', 'Transportadora', 'Taxa', 'Frete %', 'Adicional']
+  // M-680: a linha Tag logo depois de Adicional.
+  const ROTULOS = ['DUIMP', 'Abertura', 'Fechamento', 'Prazo do processo', 'Valor previsto', 'Valor realizado', 'Saldo', 'Simulação', 'Transportadora', 'Taxa', 'Frete %', 'Adicional', 'Tag']
   const semBlingNemDi = (onde, raiz) => {
     const t = [texto(raiz), ...[...raiz.querySelectorAll('[title],[aria-label],[placeholder]')].flatMap((e) => [e.getAttribute('title'), e.getAttribute('aria-label'), e.getAttribute('placeholder')])].filter(Boolean).join(' | ')
     assert.doesNotMatch(t, /Bling|\bDI\b/, `${onde}: sem "Bling" nem "DI"`)
@@ -605,8 +607,7 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     clicar(acao('fechar-lote'))
     await tick()
     assert.deepEqual(patches(n), [['ag299', { fechamento: HOJE }]])
-    assert.equal(registro.antesDeFechar.length, 1, 'esperou as setinhas de destino')
-    assert.ok(registro.antesDeFechar[0] <= chamadas.findIndex((c, i) => i >= n && c.metodo === 'PATCH'), 'antes do PATCH')
+    // M-680: a espera das setinhas de destino (antesDeFechar) saiu com elas.
     assert.equal(registro.fechamentos.length, 1, 'avisou a página (Resumo e entrada de estoque)')
     assert.equal(texto(painel().querySelector('[data-sub-painel]')), 'Celular · fechado')
     assert.equal(texto(acao('reabrir')), 'Reabrir')
@@ -1143,7 +1144,8 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
       'bind:pecas': 'quantidadesDoPainel.pecas',
       'bind:vigiando': '!!stockWatchSet[painelLote.id]',
       'bind:api': 'api',
-      'bind:antes-de-fechar': 'drenarDestinos',
+      // M-680: sem o antes-de-fechar (as setinhas de destino saíram); as tags_envio do config.
+      'bind:tags-envio': 'tagsEnvio',
       'on:atualizado': 'aoAtualizarLote',
       'on:fechamento': 'aoMudarFechamento',
       'on:excluido': 'aoExcluirLote',
@@ -1240,7 +1242,7 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
       // M-280: a aba Lote (testada em tests/importacao-m280.cjs).
       app.component('ImportacaoLotes', { render: () => null })
       app.component('ImportacaoLotePainel', {
-        props: ['lote', 'produtos', 'pecas', 'vigiando', 'api', 'antesDeFechar', 'onAtualizado', 'onFechamento', 'onExcluido', 'onErro', 'onRecarregar'],
+        props: ['lote', 'produtos', 'pecas', 'vigiando', 'api', 'tagsEnvio', 'onAtualizado', 'onFechamento', 'onExcluido', 'onErro', 'onRecarregar'],
         emits: ['fechar'],
         setup(p) { recebido.push(p); return () => Vue.h('aside', { 'data-painel-lote': p.lote.id }) },
       })
@@ -1297,17 +1299,9 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     estado.aoErroLote('Falha ao salvar lote: erro')
     assert.equal(estado.errorText, 'Falha ao salvar lote: erro')
     estado.errorText = null
-    // Antes de fechar: espera as setinhas de destino no ar.
-    let drenou = false
-    const destino = segura()
-    estado.pendingItemTargetPatches.set('i1', destino.promessa)
-    const esperando = estado.drenarDestinos().then(() => { drenou = true })
-    await tick()
-    assert.equal(drenou, false, 'espera a setinha')
-    destino.soltar()
-    await esperando
-    assert.equal(drenou, true)
-    estado.pendingItemTargetPatches.delete('i1')
+    // M-680 (09/12/2026): a espera das setinhas de destino antes de fechar saiu com elas.
+    assert.equal(estado.drenarDestinos, undefined)
+    assert.equal(estado.pendingItemTargetPatches, undefined)
     // Excluído: sai da lista, o painel fecha e os produtos são relidos; 02/12/2026: e o número da
     // aba Lote (o resumo dos lotes) muda na hora.
     n = chamadasPagina.length
