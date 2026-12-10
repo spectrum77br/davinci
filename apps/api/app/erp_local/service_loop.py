@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.erp_local import (
+    anuncios_flex,
     channel_recipients,
     lotes_abertos,
     native_ingest,
@@ -1167,6 +1168,11 @@ def main():
             time.sleep(max(30, args.orders_every))
             continue
         last_full = time.monotonic()
+        if os.environ.get("ERP_READ_TRANSPORT") == "local":
+            # M-709: Estoque › Anúncios — o armazém da coluna Flex de Cadastros › Contas de cada
+            # conta e o Flex que o robô do Flex leu de cada anúncio, a cada volta completa (só lê
+            # o DaVinci; falha = fica a última leitura).
+            anuncios_flex.atualizar(erp)
         if os.environ.get("ERP_READ_TRANSPORT") == "local" and rounds % REFRESH_EVERY == 0:
             # Stores, listings and links change in DaVinci; keep the copy here fresh.
             from app.erp_local.reference import LocalReference, ReferenceStore

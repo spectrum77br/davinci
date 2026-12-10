@@ -3,20 +3,23 @@
 Com `por_numero=1` e as tags de Cadastros › Tag de envio (`tags_envio`), GET /api/erp-local/anuncios
 e /anuncios/codigos (listings.anuncios / listings.codigos):
 - cada linha ganha `produto_numero` (vazio sem produto); `produto_sku` segue com o código inteiro;
-- Estoque produto = a soma do Estoque de todos os códigos não excluídos do número (ativos e
-  inativos, todas as tags); kit soma só kits; um saldo desconhecido deixa a soma vazia;
 - "SKU diferente" compara os números ("manual" nunca);
-- os filtros Estoque produto e Código do produto e a lista de códigos vão pelo número.
-Sem `por_numero`, ou sem as tags, a resposta é a de antes. A função `numero` é a mesma regra do
-cadastro do produto (services/produto_regras.sku_base). Só dados FALSOS: a cópia do DaVinci e o
-Estoque do ERP montados aqui, sem banco do ERP e sem rede.
+- o filtro Código do produto e a lista de códigos vão pelo número.
+Sem `por_numero`, ou sem as tags, a resposta é a de antes.
+M-709 (10/12/2026): o Estoque produto é o Estoque de venda (estoque_venda.calcular, M-705), com
+ou sem `por_numero`: a soma dos códigos ATIVOS do número, todas as tags; kit soma só kits; um
+saldo desconhecido deixa a soma vazia; o código da linha inativo ou excluído no ERP: 0.
+A função `numero` é a mesma regra do cadastro do produto (services/produto_regras.sku_base). Só
+dados FALSOS: a cópia do DaVinci e o Estoque do ERP montados aqui, sem banco do ERP e sem rede.
 """
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 import pytest
 
-from app.erp_local import listings
+from app.erp_local import estoque_venda, listings
 from app.erp_local.numero import numero, tags_da_lista
 from app.services.produto_regras import sku_base
 
@@ -106,9 +109,14 @@ def _copia():
 
 @pytest.fixture
 def aba(monkeypatch):
-    """O que `listings.view` guarda: as linhas da cópia, o Estoque e o catálogo do ERP."""
+    """O que `listings.view` guarda: as linhas da cópia, o Estoque, o catálogo e o Estoque de venda
+    do ERP (M-709) e a leitura do Flex (vazia: nenhuma conta com Flex)."""
     copia = _copia()
     built = listings.build(copia)
+    disponivel = {sku: None if est is None else Decimal(est) for _, sku, *_, est in PRODUTOS}
+    tipos = {sku: kind for _, sku, _, kind, _, _ in PRODUTOS}
+    ativo = {sku: status == "active" for _, sku, _, _, status, _ in PRODUTOS}
+    tags = tags_da_lista(TAGS)
     cached = {
         "built": built,
         "meta": None,
@@ -119,6 +127,12 @@ def aba(monkeypatch):
             {"sku": sku, "name": "Nome " + sku, "kind": kind, "status": status, "category": ""}
             for _, sku, _, kind, status, _ in PRODUTOS
         ],
+        "venda": {
+            "codigos": estoque_venda.calcular(None, tags, lidos=(disponivel, tipos), ativo=ativo),
+            "partes": {},
+            "tags": tags,
+        },
+        "flex": {"contas": {}, "anuncios": {}, "tags_produto": {}, "lida_em": None},
     }
     monkeypatch.setattr(listings, "view", lambda erp: cached)
     return cached
@@ -149,20 +163,21 @@ def test_sem_por_numero_ou_sem_tags_a_resposta_e_a_de_antes(aba):
     linhas = _linhas(antes)
     kfa = linhas["B0GXCF869N"]
     assert "produto_numero" not in kfa
-    assert kfa["estoque_produto"] == 118
+    # M-709: o Estoque de venda também sem `por_numero` (dg054.ci 118 + dg054.sp 100).
+    assert kfa["estoque_produto"] == 218
     assert kfa["sku_diferente"] is True
-    assert linhas["MLB7991021066"]["estoque_produto"] == 4
+    assert linhas["MLB7991021066"]["estoque_produto"] == 7
     assert "por_numero" not in aba  # sem tags, nada foi lido nem guardado
 
 
 def test_por_numero_soma_o_estoque_e_compara_os_numeros(aba):
     linhas = _linhas(listings.anuncios(None, situacao=TODAS, por_numero=True, tags_envio=TAGS))
     kfa = linhas["B0GXCF869N"]
-    # dg054.ci + dg054.sp + dg054.ra + dg054.sa (inativos); fora só o excluído no ERP.
+    # M-709: dg054.ci + dg054.sp; inativos e excluído no ERP não somam (antes: 770).
     assert (kfa["produto_numero"], kfa["produto_sku"], kfa["estoque_produto"]) == (
         "dg054",
         "dg054.ci",
-        770,
+        218,
     )
     assert kfa["sku_diferente"] is False  # dg054.sp × dg054.ci: só a tag muda
     assert kfa["estoque_anuncio"] == 4  # Estoque anúncio não muda

@@ -19,9 +19,13 @@ of the list unless the Situação filter asks for it (`nada_a_vincular`; `sem_pr
 until 30/11, is still accepted), and `fora_da_lista` counts the ones left out.
 "Organizar" is gone: `listing_hidden` stays as it is, but hides nothing any more.
 
-Nothing here writes: links and the stock cap are DaVinci's, through its own routes. "Estoque
-produto" is the number of the Produtos list (core.available_total over LocalERP.balances); with
-`por_numero` and the tags (M-359), the sum of every code of the same número (_number_view).
+Nothing here writes: links and the stock cap are DaVinci's, through its own routes. M-709
+(10/12/2026): "Estoque produto" is the Estoque de venda of the linked code (estoque_venda.calcular,
+the same sum the stores get from M-705, without its floor 0), whatever `por_numero` says; with
+`por_numero` and the tags (M-359) the número still names the product (produto_numero, SKU diferente,
+Código do produto). Each row also gets the Flex of its account (_linhas_venda): the armazém of the
+Flex column of Cadastros › Contas, the Disponível of the product there and "Ativado"/"Desativado",
+and what the Flex robot last read at the store (anuncios_flex). Only shown: nothing is sent.
 """
 
 import json
@@ -583,10 +587,14 @@ def _copy_note(meta):
 
 
 def view(erp):
-    """The rows (refreshed when the copy changes) and the ERP stock and catalog (refreshed when
-    the ERP changes), kept between requests."""
+    """The rows (refreshed when the copy changes), the ERP stock, catalog and Estoque de venda
+    (refreshed when the ERP or its list of Tag de envio changes) and the Flex reading (refreshed
+    when the robot reads it again), kept between requests."""
+    from app.erp_local import anuncios_flex, tags_envio
+
     with erp.connection() as db:
         digest, version = _digest(db), catalog_version(db)
+        tags, flex_at = tags_envio.lidas(db), anuncios_flex.lida_em(db)
     key = str(erp.database)
     with _lock:
         cached = _cache.get(key) or {}
@@ -599,16 +607,43 @@ def view(erp):
             # The codes of the filter's list (M-269) come from the rows only: a new copy, new ones.
             cached["codigos"] = _code_index(cached["built"]["rows"])
             _cache[key] = cached
-        if cached.get("version") != version or "stock" not in cached:
+        if (
+            cached.get("version") != version
+            or "stock" not in cached
+            or cached.get("venda_tags") != tags
+        ):
             with erp.connection() as db:
                 db.execute("BEGIN")
                 cached["stock"] = erp_stock(erp, db)
                 cached["catalog"] = _catalog(db)
-            cached["version"] = version
+                cached["venda"] = _venda(db, cached["catalog"], tags)
+            cached["version"], cached["venda_tags"] = version, tags
             cached.pop("pxa", None)
             cached.pop("choices", None)
             cached.pop("por_numero", None)
+            cached.pop("linhas_venda", None)
+        if "flex" not in cached or cached.get("flex_at") != flex_at:
+            with erp.connection() as db:
+                cached["flex"] = anuncios_flex.lida(db)
+            cached["flex_at"] = flex_at
+            cached.pop("linhas_venda", None)
         return cached
+
+
+def _venda(db, catalog, tags):
+    """M-709: the Estoque de venda of every code of the ERP (estoque_venda.calcular, the one sum
+    of M-705, read once with the stock) and the parts of each kit (the armazém of a kit with no tag
+    in its code, b002.12.18, is the one of its parts)."""
+    from app.erp_local import estoque_venda, stock_publish_preview
+
+    lidos = stock_publish_preview.erp_available(db)
+    ativo = {p["sku"]: p["status"] == "active" for p in catalog}
+    codigos = estoque_venda.calcular(db, tags, lidos=lidos, ativo=ativo)
+    partes = {
+        r["sku"]: [str(c.get("sku") or "") for c in json.loads(r["components"] or "[]")]
+        for r in db.execute("SELECT sku,components FROM products WHERE kind='kit'")
+    }
+    return {"codigos": codigos, "partes": partes, "tags": tuple(tags)}
 
 
 def _catalog(db):
@@ -788,29 +823,12 @@ def _by_number(cached, tags_envio):
 
 def _number_view(cached, tags):
     """One reading for every row (never one per row):
-    - `estoque`: per número, the sum of the Estoque (the number of the Produtos list, erp_stock)
-      of every product of the ERP with that número that is not excluded in the ERP, active or
-      inactive, any tag: the Total of Estoque › Produtos (static/product-number.js), so one only
-      excluded in DaVinci's copy, inactive here, counts too. A kit is a número of its own
-      ("dg054+a001"), so its sum is of the kits' stock only, never of the simple product. One
-      unknown stock leaves the sum unknown (None). A service has no stock: left out.
     - `linhas`: per "Vinculado" row, (its número, sku_diferente by número): dg054.sp listed for
       dg054.ci is not "SKU diferente" any more; "manual" never was (build). A row left on an
       excluded product has none.
-    - `codigos`: the list of the filter by Código do produto, by número."""
-    stock = cached["stock"]
-    sums = {}
-    for p in cached["catalog"]:
-        if p["kind"] == "service" or p["status"] == "deleted":
-            continue
-        number = numero(p["sku"], tags)
-        value = stock.get(p["sku"].casefold())
-        if value is None:
-            sums[number] = None
-        elif number not in sums:
-            sums[number] = value
-        elif sums[number] is not None:
-            sums[number] += value
+    - `codigos`: the list of the filter by Código do produto, by número.
+    M-709: the Estoque produto by número left this reading (it is the Estoque de venda of every
+    row now, _linhas_venda)."""
     lines = {}
     for row in cached["built"]["rows"]:
         if row["situacao"] != LINKED or not row["produto_sku"]:
@@ -819,10 +837,182 @@ def _number_view(cached, tags):
         different = bool(row["sku_diferente"]) and numero(row["sku_anuncio"], tags) != number
         lines[row["chave_id"]] = (number, different)
     return {
-        "estoque": sums,
         "linhas": lines,
         "codigos": _code_index(cached["built"]["rows"], lines, columns=("produto",)),
     }
+
+
+# M-709: the filters of the two Flex columns (the unchecked ones stay out, as the others) and the
+# sorting by them.
+FLEX_CHOICES = ("ativado", "desativado", "sem_flex")
+FLEX_STOCK_CHOICES = ("com_estoque", "sem_flex", "zerado")
+ORDERS = ("estoque_flex", "-estoque_flex", "flex", "-flex")
+
+
+def _armazens(venda, flex):
+    """{(número, armazém): [Codigo]}: each code of the ERP in its armazém. The tag at the end of
+    the code (estoque_venda.armazem_de); a code with no tag, the Tag de envio of its register
+    (M-463, read with the Flex: b061.20 → .cd); a kit with no tag in its code, the one of its
+    parts, when they all have the same (b002.12.18 → .cd)."""
+    from app.erp_local.estoque_venda import armazem_de
+
+    tags, registered = venda["tags"], flex["tags_produto"]
+
+    def of_piece(sku):
+        code = str(sku or "").strip().lower()
+        found = armazem_de(code, tags)
+        if found or "+" in code:
+            return found
+        found = registered.get(code)
+        return found if found in tags else None
+
+    index = defaultdict(list)
+    for code in venda["codigos"].values():
+        where = code.armazem
+        if where is None:
+            if code.kit:
+                pieces = venda["partes"].get(code.sku) or code.sku.split("+")
+            else:
+                pieces = code.sku.split("+")
+            found = {of_piece(p) for p in pieces}
+            where = found.pop() if len(found) == 1 else None
+        if where:
+            index[(code.numero, where)].append(code)
+    return index
+
+
+def _in_armazem(codes):
+    """The Disponível of the product in the armazém: its active code there (a kit, its own
+    number: the shortest part). None there: 0 (an inactive or excluded one does not count);
+    unknown: None."""
+    from app.erp_local.estoque_venda import inteiro
+
+    total = 0
+    for code in codes:
+        if not code.ativo:
+            continue
+        if code.disponivel is None:
+            return None
+        total += inteiro(code.disponivel)
+    return total
+
+
+def _venda_da_linha(venda, flex, index, by_case, integration_id, produto_sku, linked, anuncio):
+    """The M-709 fields of one row: Estoque produto (the Estoque de venda of the linked code,
+    without the floor 0; None without a product or unknown, `sem_registro_estoque` when the code is
+    not in the ERP), the armazém of the Flex column of the account, the Estoque Flex there and the
+    Flex ("Ativado" from 1, "Desativado" at 0 or less; None without Flex) and the Flex the robot
+    last read at the store."""
+    from app.erp_local.anuncios_flex import ATIVADO, DESATIVADO
+
+    sku = str(produto_sku or "").strip()
+    code = None
+    if linked and sku:
+        code = venda["codigos"].get(sku)
+        if code is None:
+            found = by_case.get(sku.casefold()) or []
+            code = found[0] if len(found) == 1 else None
+    where = flex["contas"].get(str(integration_id or ""))
+    out = {
+        "estoque_produto": code.venda if code else None,
+        "sem_registro_estoque": bool(linked and sku and code is None),
+        "armazem_flex": where,
+        "estoque_flex": None,
+        "flex": None,
+        "flex_loja": None,
+    }
+    if where is None:
+        return out
+    if linked and sku:
+        number = code.numero if code else numero(sku, venda["tags"])
+        stock = _in_armazem(index.get((number, where), ()))
+    else:
+        stock = 0
+    out["estoque_flex"] = stock
+    if stock is not None:
+        out["flex"] = ATIVADO if stock >= 1 else DESATIVADO
+    out["flex_loja"] = flex["anuncios"].get((str(integration_id), str(anuncio or "")))
+    return out
+
+
+def _by_case(venda):
+    found = venda.get("_by_case")
+    if found is None:
+        found = defaultdict(list)
+        for sku, code in venda["codigos"].items():
+            found[sku.casefold()].append(code)
+        venda["_by_case"] = found
+    return found
+
+
+class _Linhas(dict):
+    """{chave_id: the M-709 fields} of the rows, each one worked out the first time it is asked
+    (a page asks 100; the filters, the order and the Excel ask every row) and kept until the
+    stock, the tags, the copy or the Flex reading change (view drops it)."""
+
+    def __init__(self, cached):
+        super().__init__()
+        self.venda, self.flex = cached["venda"], cached["flex"]
+        self.index, self.by_case = _armazens(self.venda, self.flex), _by_case(self.venda)
+        self.rows = cached["built"]["by_key"]
+
+    def __missing__(self, chave_id):
+        row = self.rows[chave_id]
+        found = self[chave_id] = self.of(
+            row["integration_id"], row["produto_sku"], row["situacao"] == LINKED, row["anuncio"]
+        )
+        return found
+
+    def of(self, integration_id, produto_sku, linked, anuncio):
+        return _venda_da_linha(
+            self.venda,
+            self.flex,
+            self.index,
+            self.by_case,
+            integration_id,
+            produto_sku,
+            linked,
+            anuncio,
+        )
+
+
+def _linhas_venda(cached):
+    found = cached.get("linhas_venda")
+    if found is None:
+        found = cached["linhas_venda"] = _Linhas(cached)
+    return found
+
+
+def _flex_choice(fields):
+    if fields["armazem_flex"] is None:
+        return "sem_flex"
+    return "ativado" if fields["flex"] == "Ativado" else "desativado"
+
+
+def _flex_stock_choice(fields):
+    if fields["armazem_flex"] is None:
+        return "sem_flex"
+    return "com_estoque" if (fields["estoque_flex"] or 0) >= 1 else "zerado"
+
+
+def _ordered(rows, fields, ordem):
+    """The rows by Estoque Flex or Flex (a "-" in front: from the largest; Desativado first), the
+    ones with no Flex at the end either way; the A–Z order of the tab breaks the ties."""
+    column, descending = ordem.lstrip("-"), ordem.startswith("-")
+    present = [r for r in rows if fields[r["chave_id"]][column] is not None]
+    absent = [r for r in rows if fields[r["chave_id"]][column] is None]
+    present.sort(key=lambda r: fields[r["chave_id"]][column], reverse=descending)
+    return present + absent
+
+
+def venda_da_linha(erp, *, produto_sku="", integration_id=""):
+    """GET /api/erp-local/anuncios/venda (M-709): the M-709 fields of a row linked now on the screen
+    to `produto_sku` in the account `integration_id`, the same ones the list gives (the row changes
+    at once and the copy brings it later). Read only."""
+    sku = str(produto_sku or "").strip()
+    fields = _linhas_venda(view(erp)).of(integration_id, sku, bool(sku), "")
+    fields.pop("flex_loja")
+    return fields
 
 
 def codigos(erp, *, coluna="", q="", limite=CODES_SHOWN, por_numero=False, tags_envio=""):
@@ -865,6 +1055,9 @@ def anuncios(
     todas=False,
     por_numero=False,
     tags_envio="",
+    flex="",
+    estoque_flex="",
+    ordem="",
 ):
     """GET /api/erp-local/anuncios: one page of the tab (or every filtered row, for the Excel).
     Without the Situação filter the "Nada a vincular" rows are left out and counted in
@@ -873,15 +1066,20 @@ def anuncios(
     empty list, no row), "menos" every row but those (an empty list, every row).
     M-359: `por_numero` with the tags of Cadastros › Tag de envio (`tags_envio`, the screen reads
     them from DaVinci): each row gets `produto_numero` (the code without the tag; "" without a
-    product), Estoque produto is the sum of its número (_number_view), "SKU diferente" compares
-    the números, and the filters by Estoque produto and Código do produto go by them. Without it,
-    or without the tags, the answer is the one of before."""
+    product), "SKU diferente" compares the números, and the filter by Código do produto goes by
+    them. Without it, or without the tags, the answer is the one of before.
+    M-709: every row gets Estoque produto (the Estoque de venda), `sem_registro_estoque`,
+    `armazem_flex`, `estoque_flex`, `flex` and `flex_loja` (_linhas_venda), with or without
+    `por_numero`. `flex` (ativado, desativado, sem_flex) and `estoque_flex` (com_estoque,
+    sem_flex, zerado) keep only the checked ones, as the other filters; `ordem` sorts by
+    estoque_flex or flex ("-" in front: from the largest)."""
     code_filters = _code_filters(
         ("anuncio", codigo_anuncio_modo, codigo_anuncio),
         ("produto", codigo_produto_modo, codigo_produto),
     )
     cached = view(erp)
-    built, stock = cached["built"], cached["stock"]
+    built = cached["built"]
+    fields = _linhas_venda(cached)
     by_number = _by_number(cached, tags_envio) if por_numero else None
     numbers = by_number["linhas"] if by_number is not None else None
     plataformas, contas, equipes = _choices(plataforma), _choices(conta), _choices(equipe)
@@ -889,20 +1087,14 @@ def anuncios(
     situations = {known[s] for s in _choices(situacao) if s in known}
     listing_signs, product_signs = _choices(estoque_anuncio), _choices(estoque_produto)
     virtuals = _choices(virtual)
+    flexes, flex_stocks = _choices(flex), _choices(estoque_flex)
+    ordem = str(ordem or "").strip().lower()
     needle = str(q or "").strip().casefold()
     visible = _accounts_view(built["accounts"], plataformas, contas, equipes)
     allowed = {a["integration_id"] for a in visible}
 
-    def product_stock(row):
-        if not row["produto_sku"]:
-            return None
-        if numbers is not None:
-            number = (numbers.get(row["chave_id"]) or ("",))[0]
-            return by_number["estoque"].get(number) if number else None
-        return stock.get(str(row["produto_sku"]).casefold())
-
     def shown(row):
-        out = {**row, "estoque_produto": product_stock(row)}
+        out = {**row, **fields[row["chave_id"]]}
         if numbers is not None:
             number, different = numbers.get(row["chave_id"]) or ("", False)
             out["produto_numero"] = number
@@ -919,14 +1111,22 @@ def anuncios(
             continue
         if virtuals and ("com" if row["virtual_ligado"] else "sem") not in virtuals:
             continue
-        if product_signs and _sign(product_stock(row)) not in product_signs:
-            continue
+        if product_signs or flexes or flex_stocks:
+            mine = fields[row["chave_id"]]
+            if product_signs and _sign(mine["estoque_produto"]) not in product_signs:
+                continue
+            if flexes and _flex_choice(mine) not in flexes:
+                continue
+            if flex_stocks and _flex_stock_choice(mine) not in flex_stocks:
+                continue
         if any((_row_code(row, c, numbers) in codes) != keep for c, keep, codes in code_filters):
             continue
         if not situacao and row["situacao"] == NOTHING:
             left_out += 1
             continue
         matched.append(row)
+    if ordem in ORDERS:
+        matched = _ordered(matched, fields, ordem)
     offset = max(0, int(offset or 0))
     limit = max(1, min(PAGE_MAX, int(limit or PAGE)))
     page = matched if todas else matched[offset : offset + limit]

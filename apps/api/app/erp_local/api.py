@@ -1053,9 +1053,14 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         # with the tags the screen read from DaVinci; without them, the answer of before.
         por_numero: int = Query(0, ge=0, le=1),
         tags_envio: str = Query("", max_length=tags_max),
+        # M-709: the filters of Estoque Flex and Flex (the checked ones) and the order by them.
+        flex: str = Query("", max_length=40),
+        estoque_flex: str = Query("", max_length=40),
+        ordem: str = Query("", max_length=20),
     ):
         """Produtos 2 › Anúncios (M-161/M-162): one row per listing variation, linked or not,
-        from DaVinci's copy. Read only; `todas=1` brings every filtered row (Excel)."""
+        from DaVinci's copy. Read only; `todas=1` brings every filtered row (Excel). M-709: each
+        row with its Estoque de venda and the Flex of its account; nothing is sent to a store."""
         from app.erp_local import listings
 
         # Built here (not by FastAPI's encoder): with todas=1 it is every row of the tab.
@@ -1079,7 +1084,24 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 todas=bool(todas),
                 por_numero=bool(por_numero),
                 tags_envio=tags_envio,
+                flex=flex,
+                estoque_flex=estoque_flex,
+                ordem=ordem,
             )
+        )
+
+    @app.get("/api/erp-local/anuncios/venda")
+    def anuncios_venda(
+        produto_sku: str = Query("", max_length=300),
+        integration_id: str = Query("", max_length=100),
+    ):
+        """M-709: Estoque produto, Estoque Flex and Flex of a row the screen has just linked to
+        `produto_sku` in the account `integration_id` (the copy brings the link later). Read only;
+        the permission is the one of GET /anuncios."""
+        from app.erp_local import listings
+
+        return listings.venda_da_linha(
+            erp, produto_sku=produto_sku, integration_id=integration_id
         )
 
     @app.get("/api/erp-local/anuncios/produtos")
