@@ -2212,6 +2212,20 @@ async def patch_lote_item(
 # SUFFIX_TAGS em app.services.sku_tags. Usado pra calcular o "prefixo
 # base" do SKU (ex.: i203.sa → i203) no endpoint de variantes.
 _SKU_SUFFIX_RE = re.compile(r"\.(ci|pi|ra|sa|sp|us|cd)$", re.IGNORECASE)
+_SUFIXOS_DE_SEMPRE = ("ci", "pi", "ra", "sa", "sp", "us", "cd")
+
+
+async def _sufixos_de_tag(session: AsyncSession) -> str:
+    """Os fins de código que valem como armazém no destino do lote, prontos para a regex: os de
+    sempre mais a lista de Cadastros › Tag de envio (10/12/2026: a lista fixa deixava o .dv e
+    qualquer armazém novo fora do "destino")."""
+    from app.services.sku_tag_envio import tags_de_envio
+
+    nomes = set(_SUFIXOS_DE_SEMPRE)
+    for tag in await tags_de_envio(session):
+        if tag.startswith(".") and len(tag) > 1:
+            nomes.add(tag[1:])
+    return "|".join(re.escape(n) for n in sorted(nomes))
 
 
 @router.get("/lote_item/{item_id}/sku-variants")
@@ -2236,12 +2250,13 @@ async def list_lote_item_sku_variants(
     if row is None:
         raise HTTPException(404, detail={"code": "lote_item_not_found"})
     target_sku, product_sku = row
-    base_sku = _SKU_SUFFIX_RE.sub("", (product_sku or "").strip())
+    sufixos = await _sufixos_de_tag(session)
+    base_sku = re.sub(rf"\.({sufixos})$", "", (product_sku or "").strip(), flags=re.IGNORECASE)
     if not base_sku:
         return {"base": "", "current": target_sku or product_sku, "variants": []}
 
     base_lower = base_sku.lower()
-    variant_re = rf"^{re.escape(base_lower)}\.(ci|pi|ra|sa|sp|us|cd)$"
+    variant_re = rf"^{re.escape(base_lower)}\.({sufixos})$"
     rows = (await session.execute(
         select(Product.sku, Product.name)
         .where(

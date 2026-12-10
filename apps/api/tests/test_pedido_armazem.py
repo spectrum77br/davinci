@@ -170,3 +170,16 @@ async def test_a_nf_de_sabado_conta_o_armazem_escolhido(db, equipe):
     assert await _filtra_estoques_do_sabado(db, numeros, sabado) == ["971001", "971004"]
     sabado = dict.fromkeys(numeros, {"sp"})
     assert await _filtra_estoques_do_sabado(db, numeros, sabado) == ["971002"]
+
+
+async def test_o_destino_do_lote_conhece_os_armazens_de_cadastros(db, monkeypatch):
+    from app.routers import importacao
+    from app.services import sku_tag_envio
+
+    async def lista(_session):
+        return [".cd", ".ci", ".dv", ".pi", ".ra", ".sp", ".zz", "solta"]
+
+    monkeypatch.setattr(sku_tag_envio, "tags_de_envio", lista)
+    sufixos = (await importacao._sufixos_de_tag(db)).split("|")
+    # os de sempre (com o .sa e o .us), o .dv e o armazém novo; nome sem ponto não entra
+    assert sufixos == ["cd", "ci", "dv", "pi", "ra", "sa", "sp", "us", "zz"]
