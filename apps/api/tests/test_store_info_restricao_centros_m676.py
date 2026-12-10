@@ -4,9 +4,9 @@ Cobre (a regra do faturamento fica em test_nf_auto_enfileirar.py, `*_m676`):
 - o PATCH da conta grava `restricao_centros` (minúsculo, sem repetir, na ordem Celular, Eletro,
   Mala; vazio = null) e recusa centro fora da lista; o GET da tela devolve o campo;
 - a coluna Exceções saiu da lista de colunas por grupo (as exceções vivem na janela da Restrição);
-- a 0598 sobe igual ao modelo e marca, nas contas com UF, os centros da própria conta (a coluna
-  Tipo: conta de preço "kit" pela FK ou pelo nome; "site" pelos tipos manuais), só Celular, Eletro
-  e Mala; conta sem UF fica null; desce e sobe de novo.
+- a 0598 sobe igual ao modelo e marca, nas contas com UF, os três centros (Celular, Eletro e
+  Mala: nada que hoje é barrado deixa de ser — a regra de 22/10 do RS); conta sem UF (ou com a
+  lista vazia) fica null; desce e sobe de novo.
 Só dados FALSOS.
 """
 
@@ -118,25 +118,12 @@ async def test_migration_0598_sobe_com_a_carga_e_desce(db):
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{r}"'))
     for ddl in (
-        f'CREATE TABLE "{r}".segments (id int PRIMARY KEY, parent_id int, slug text)',
         f'CREATE TABLE "{r}".store_info (id int PRIMARY KEY, platform varchar(64) NOT NULL, '
         "account_name text, uf_restrictions text[], manual_departments text[])",
-        f'CREATE TABLE "{r}".pricing_accounts (id int PRIMARY KEY, name text, platform text, '
-        "store_info_id int, segment_id int, canal text)",
-        f"INSERT INTO \"{r}\".segments VALUES (1, NULL, 'celular'), (2, NULL, 'eletro'), "
-        "(3, NULL, 'mala'), (4, NULL, 'catalogo'), (5, 1, 'filho')",
-        # atlas: pelo nome (com sufixo); injox: pela FK; site: tipos manuais; nexus: sem UF
         f"INSERT INTO \"{r}\".store_info VALUES (10, 'ml', 'atlas', '{{RS}}', NULL), "
         "(11, 'shopee', 'injox', '{RJ}', NULL), (12, 'site', 'loja', '{SP}', '{mala,outro}'), "
-        "(13, 'amazon', 'nexus', NULL, NULL), (14, 'ml', 'sem conta', '{RS}', NULL), "
-        "(15, 'ml', 'atl', '{RS}', NULL)",
-        f'INSERT INTO "{r}".pricing_accounts VALUES '
-        "(1, 'atlas', 'mercadolivre', NULL, 1, 'kit'), "
-        "(2, 'Atlas classico', 'mercadolivre', NULL, 2, 'kit'), "
-        "(3, 'atlas', 'mercadolivre', NULL, 4, 'kit'), "
-        "(4, 'atlas', 'mercadolivre', NULL, 3, 'catalogo'), "
-        "(5, 'qualquer', 'shopee', 11, 2, 'kit'), (6, 'nexus', 'amazon', NULL, 1, 'kit'), "
-        "(7, 'atlas', 'mercadolivre', NULL, 5, 'kit')",
+        "(13, 'amazon', 'nexus', NULL, NULL), (14, 'ml', 'vazia', '{}', NULL), "
+        "(15, 'ml', 'quatro', '{ES,MA,PI,RS}', NULL)",
     ):
         await db.execute(text(ddl))
     await db.commit()
@@ -149,16 +136,14 @@ async def test_migration_0598_sobe_com_a_carga_e_desce(db):
             )
         ).all()
 
+    tres = ["celular", "eletro", "mala"]
     esperado = [
-        (
-            10,
-            ["celular", "eletro"],
-        ),  # nome igual e "atlas classico"; catalogo, canal catalogo e filho fora
-        (11, ["eletro"]),  # pela FK
-        (12, ["mala"]),  # site: os tipos manuais, só os três centros
+        (10, tres),
+        (11, tres),
+        (12, tres),  # site também: os três, não os tipos manuais
         (13, None),  # sem UF: fica null
-        (14, None),  # UF sem conta de preço: nenhum centro
-        (15, None),  # "atl" não casa com "atlas" (só nome igual ou seguido de espaço)
+        (14, None),  # lista de UF vazia: fica null
+        (15, tres),
     ]
     try:
         await _passo(db, mod, "upgrade")

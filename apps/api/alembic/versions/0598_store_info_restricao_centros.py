@@ -6,12 +6,12 @@ produto de um centro de custo marcado (Celular, Eletro, Mala), com as Exceções
 ESTRUTURA (só aditiva): a coluna `store_info.restricao_centros` (text[], NULL por padrão) com os
 centros que a Restrição barra ("celular", "eletro", "mala").
 
-CARGA INICIAL (pedido: "para nada mudar sozinho"): em cada conta que hoje tem UF marcada, os
-centros da própria conta — a coluna Tipo da tela (services/store_departments.
-resolve_store_departments: as contas de preço "kit" ligadas à loja pela FK ou, sem FK, pela mesma
-plataforma e o nome igual ou seguido de espaço; no "site", os tipos manuais), só Celular, Eletro e
-Mala. Conferido na produção em 09/12: as contas com UF dão todas Celular + Eletro. UFs e exceções
-ficam como estão.
+CARGA INICIAL (pedido: "para nada mudar sozinho"): em cada conta que hoje tem UF marcada, os três
+centros da janela (Celular, Eletro e Mala), para que nada que hoje é barrado deixe de ser — a regra
+do Eduardo de 22/10: nada pelos Correios para o RS, nem mala nem celular. (O pedido falava nos
+centros da própria conta, a coluna Tipo; conferido na produção em 09/12, as 37 contas com UF dariam
+Celular + Eletro, e a mala para o RS deixaria de ser barrada.) UFs e exceções ficam como estão;
+quem decide depois o que desmarcar é o usuário, na janela.
 
 DOWNGRADE: tira a coluna (o código de antes barra pela UF, sem olhar o centro).
 
@@ -41,38 +41,10 @@ COLUNA = "restricao_centros"
 
 
 def _carga() -> str:
-    s = SCHEMA
     return f"""
-        WITH contas AS (
-            SELECT s.id AS store_id, seg.slug
-            FROM "{s}".store_info s
-            JOIN "{s}".pricing_accounts pa ON (
-                pa.store_info_id = s.id
-                OR (
-                    pa.store_info_id IS NULL
-                    AND lower(pa.platform::text) = CASE lower(trim(s.platform))
-                        WHEN 'ml' THEN 'mercadolivre' ELSE lower(trim(s.platform)) END
-                    AND trim(coalesce(s.account_name, '')) <> ''
-                    AND (
-                        lower(trim(pa.name)) = lower(trim(s.account_name))
-                        OR left(lower(trim(pa.name)), length(lower(trim(s.account_name))) + 1)
-                           = lower(trim(s.account_name)) || ' '
-                    )
-                )
-            )
-            JOIN "{s}".segments seg ON seg.id = pa.segment_id AND seg.parent_id IS NULL
-            WHERE pa.canal = 'kit'
-            UNION
-            SELECT s.id, unnest(s.manual_departments)
-            FROM "{s}".store_info s
-            WHERE lower(trim(s.platform)) = 'site'
-        )
-        UPDATE "{s}".{TABELA} s SET {COLUNA} = (
-            SELECT array_agg(DISTINCT c.slug ORDER BY c.slug)
-            FROM contas c
-            WHERE c.store_id = s.id AND c.slug IN ('celular', 'eletro', 'mala')
-        )
-        WHERE cardinality(coalesce(s.uf_restrictions, '{{}}'::text[])) > 0
+        UPDATE "{SCHEMA}".{TABELA}
+        SET {COLUNA} = ARRAY['celular', 'eletro', 'mala']::text[]
+        WHERE cardinality(coalesce(uf_restrictions, '{{}}'::text[])) > 0
     """
 
 

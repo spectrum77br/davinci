@@ -2134,7 +2134,8 @@ async def test_sweep_restricao_loja_fora_do_escopo_enfileira_normal(
 def test_avaliar_restricao_loja_por_centro_de_custo_m676():
     """M-676: com o centro de cada item, só barra se a UF estiver marcada E
     algum item for de um centro marcado; basta um item; nenhum centro
-    marcado não barra; centro desconhecido conta como marcado; a exceção
+    marcado não barra; centro desconhecido ou fora da janela (Insumos) conta
+    como marcado; pedido sem item lido barra pela UF; a exceção
     (a de valor olha o pedido inteiro) libera por cima; sem `centros_itens`,
     a regra de antes (só a UF)."""
     valor = [{"tipo": "valor", "valor": 1500}]
@@ -2163,6 +2164,12 @@ def test_avaliar_restricao_loja_por_centro_de_custo_m676():
     # centro desconhecido (sem cadastro): na dúvida, barra
     assert av(valor, [None]) is not None
     assert av(valor, [""]) is not None
+    # centro que a janela não mostra (Insumos): não dá para desmarcar, barra sempre
+    assert av(valor, ["Insumos"]) is not None
+    assert av(valor, ["Insumos"], centros=()) is not None
+    assert av(valor, ["Mala", "Insumos"], centros=("celular",)) is not None
+    # pedido sem item lido: a UF barra, como antes
+    assert av(valor, []) is not None
     # maiúsculas/espaços não importam
     assert av(valor, [" CELULAR "], centros=("Celular",)) is not None
     # exceção de palavra continua liberando por cima do centro

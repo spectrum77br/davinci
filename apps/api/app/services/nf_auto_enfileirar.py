@@ -1295,6 +1295,18 @@ def _centro_norm(c) -> str:
     return str(c or "").strip().lower()
 
 
+# M-676: os centros que a janela da Restrição deixa escolher (schemas.pricing.RESTRICAO_CENTROS).
+# Item de outro centro (ex.: Insumos) não pode ser desmarcado: na Restrição, conta como marcado.
+_CENTROS_DA_JANELA = frozenset({"celular", "eletro", "mala"})
+
+
+def _centro_barra(c, marcados: set[str]) -> bool:
+    """M-676: o item deste centro faz a Restrição barrar? Marcado, desconhecido (vazio) ou fora
+    da janela (Insumos): sim. Só um centro da janela desmarcado libera."""
+    n = _centro_norm(c)
+    return n not in _CENTROS_DA_JANELA or n in marcados
+
+
 def avaliar_restricao_loja(
     regras: list[dict],
     *,
@@ -1325,9 +1337,11 @@ def avaliar_restricao_loja(
     cadastro de cada item do pedido, na ordem de `itens`), o pedido só é
     barrado se ALGUM item for de um centro de `centros_restricao`
     (store_info.restricao_centros: "celular", "eletro", "mala"); basta um
-    item para barrar o pedido inteiro, e nenhum centro marcado = não barra.
-    Item de centro DESCONHECIDO (sem cadastro, código que não serve de
-    chave) conta como marcado — na dúvida barra, como antes da M-676. As
+    item para barrar o pedido inteiro. Item de centro DESCONHECIDO (sem
+    cadastro, código que não serve de chave) ou de centro que a janela não
+    mostra (Insumos) conta como marcado — na dúvida barra, como antes da
+    M-676: só desmarcar Celular, Eletro ou Mala libera. Pedido sem item
+    lido barra pela UF, como antes. As
     exceções continuam liberando por cima (a de valor olha o pedido
     inteiro). Sem `centros_itens` (o agente de atendimento, a leitura do
     centro que falhou), vale a regra de antes: só a UF.
@@ -1340,11 +1354,9 @@ def avaliar_restricao_loja(
     }
     if not uf or uf not in ufs or not regras:
         return None
-    if centros_itens is not None:
+    if centros_itens:
         marcados = {_centro_norm(c) for c in (centros_restricao or []) if _centro_norm(c)}
-        if not marcados or not any(
-            not _centro_norm(c) or _centro_norm(c) in marcados for c in centros_itens
-        ):
+        if not any(_centro_barra(c, marcados) for c in centros_itens):
             return None
     validas = 0
     detalhes: list[str] = []
