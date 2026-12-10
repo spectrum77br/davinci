@@ -356,3 +356,29 @@ test('M-695: refusals 409/422 show the server message in the window (ja_finaliza
  assert.equal(p.calls(`${ROTA}/m1/finalizar`,'GET').length,2);
  assert.equal(p.erro(),'');assert.equal(p.qa('[data-pm-fin-cond]').length,2);
 });
+
+test('M-695 (revisão): the Estoque could not be read (estoque_lido=false) — a temporary error with "Tentar de novo", NOT "só pode voltar como Salvado": Novo and Salvado both off and Finalizar off; the retry that reads the Estoque turns them back on',async()=>{
+ const FORA='Não foi possível ler o Estoque agora: tente de novo em instantes.';
+ const e=await setup({prepara:x=>{Object.assign(x.previas.m1,{estoque_lido:false,novo:{ligado:false,motivo:'Não foi possível ler o Estoque agora.',armazens:[],escolha_unica:true,reabilita:false,texto:null}});}});
+ await e.entrar();await e.abrir('m1');
+ assert.equal(e.q('[data-pm-fin-estoque-fora]').textContent.replace(/\s+/g,' ').trim(),`${FORA} Tentar de novo`);
+ assert.equal(e.q('[data-pm-fin-motivo]'),null,'não diz "só pode voltar como Salvado"');
+ assert.ok(!e.janela().textContent.includes('só pode voltar como Salvado'));
+ assert.deepEqual([e.cond('Novo').disabled,e.cond('Salvado').disabled],[true,true]);
+ assert.deepEqual([e.cond('Novo').closest('label').getAttribute('title'),e.cond('Salvado').closest('label').getAttribute('title')],[FORA,FORA]);
+ // Forçar a caixinha (o disabled tirado à mão) não liga o Finalizar: sem a leitura do Estoque nada é enviado.
+ e.cond('Salvado').disabled=false;await e.change(e.cond('Salvado'),true);
+ assert.equal(e.ir().disabled,true);e.ir().click();await settle();
+ assert.equal(e.posts('m1').length,0);
+ // Tentar de novo: a prévia é lida de novo; com o Estoque lido, as condições voltam.
+ Object.assign(e.f.previas.m1,{estoque_lido:true,novo:{ligado:true,motivo:null,armazens:[{codigo:'dg010.pi',tag:'.pi',origem:true,ativo:true}],escolha_unica:true,reabilita:false,texto:'Armazém .pi do dg010 · Entrada de 1 unidade, no armazém de origem'}});
+ e.q('[data-pm-fin-estoque-fora] [data-pm-fin-tentar]').click();await settle();
+ assert.equal(e.calls(`${ROTA}/m1/finalizar`,'GET').length,2);
+ assert.equal(e.q('[data-pm-fin-estoque-fora]'),null);
+ assert.deepEqual([e.cond('Novo').disabled,e.cond('Salvado').disabled],[false,false]);
+ await e.change(e.cond('Novo'),true);assert.equal(e.ir().disabled,false);
+ // O DaVinci recusou por o Estoque ter caído entre a prévia e o envio: a mensagem dele na janela.
+ e.f.finalizarResp=[503,{detail:{code:'estoque_fora',message:FORA}}];
+ e.ir().click();await settle();
+ assert.equal(e.erro(),FORA);assert.ok(e.janela());
+});

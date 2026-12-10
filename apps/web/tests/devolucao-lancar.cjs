@@ -410,6 +410,25 @@ const titulos = () => avisos.map((a) => a.title)
     t.fim()
   }
 
+  // 8b ─ M-695 (revisão de 10/12/2026): a linha finalizada pela subaba Manutenção do Pedidos foi
+  // ao Bling com outra observação ("Manutenção finalizada · pedido N", o `estoque_obs` do
+  // servidor). O "Tentar de novo" e o "Já entrou" mandam procurar ESSE texto no extrato; com o
+  // "Devolução pedido N", a pessoa não acharia a entrada e lançaria de novo (2ª entrada).
+  {
+    const obs = 'Manutenção finalizada · pedido 306120'
+    const t = await montar({ linhas: [linha({ condicao_produto: 'Manutenção', manutencao: true, manutencao_destino: 'Novo', devolver_estoque: true, estoque_destino_sku: 'f105.ci', estoque_status: 'sem_confirmacao', estoque_conferir_sku: 'f105.ci', estoque_erro: 'sem resposta', estoque_obs: obs })] })
+    const [c] = t.cartoes()
+    respostaConfirm = false
+    await t.clicar(t.botao(c, 'Tentar de novo'))
+    assert.ok(perguntas[0].includes(`procure a entrada "${obs}"`), perguntas[0])
+    respostaPrompt = null
+    await t.clicar(t.botao(t.cartoes()[0], 'Já entrou'))
+    assert.ok(perguntas[1].includes(`Em qual SKU você viu a entrada "${obs}"`), perguntas[1])
+    assert.ok(perguntas.every((p) => !p.includes('Devolução pedido')))
+    assert.equal(chamadas.filter((x) => x.metodo === 'POST').length, 0, 'nada lançado nem registrado')
+    t.fim()
+  }
+
   // 9 ─ M-566 (06/12/2026): a lixeira por peça SAIU da janela — remover o lançamento é
   // pela lixeira da lista (linha marcada). Nenhum cartão lançado tem o botão, nem com
   // todas as permissões, e nada chama o DELETE da peça.

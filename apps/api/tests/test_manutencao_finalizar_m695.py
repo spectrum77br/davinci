@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -58,6 +59,7 @@ from app.security.jwt import issue_session_token
 from app.services import devolucao_erp, erp_acesso
 from app.services import devolution_stock_return as dsr
 from app.services import manutencao_finalizar as mf
+from app.services import pedido_manutencao as pm
 from app.services.pricing import linhas_do_cadastro_leitura as leitura
 
 pytestmark = pytest.mark.asyncio
@@ -207,6 +209,22 @@ def _saldo_erp(base, sku: str) -> int:
 def _produtos_erp(base) -> list[str]:
     with base.connection() as db:
         return sorted(r[0] for r in db.execute("SELECT sku FROM products"))
+
+
+def _entradas_erp(base, texto: str) -> int:
+    """Quantos lançamentos de estoque do ERP levam `texto` na observação."""
+    with base.connection() as db:
+        payloads = [
+            r[0] for r in db.execute("SELECT payload FROM events WHERE kind='stock.own.post'")
+        ]
+    return sum(texto in json.dumps(json.loads(p), ensure_ascii=False) for p in payloads)
+
+
+def _devolucao_lanca_o_codigo_normal_no_erp() -> bool:
+    """O caminho da Devolução lança no ERP a volta no código normal (não z)? Sim desde o 55bb07e6
+    do main (10/12/2026, "a volta ao estoque no código do pedido entra também no Estoque do
+    DaVinci"); numa base de antes dele, só o z. A M-695 segue a Devolução nos dois casos."""
+    return hasattr(devolucao_erp, "_no_codigo_do_pedido")
 
 
 def _no_erp(base, sku: str, nome: str, custo: str = "100", situacao: str = "active") -> None:
@@ -547,8 +565,15 @@ async def test_novo_ativo_entra_no_armazem_escolhido_e_resolve_o_lancamento(clie
         (101, 1, "E", "Manutenção finalizada · pedido 313500"),
     ]
     assert cena.bling.situacoes == [(91, dsr.SITUACAO_RESOLVIDO)]
-    # O Novo (código que não é z) entra só no Bling: o ERP não muda.
-    assert _saldo_erp(erp, "dg010.pi") == 0 and cena.redis == {}
+    # No ERP, o que a Devolução lança: desde 10/12 (55bb07e6) a volta no código normal entra
+    # também lá, 1 unidade no dg010.pi, com a mesma observação; numa base de antes, só o z (o ERP
+    # não muda).
+    obs = "Manutenção finalizada · pedido 313500"
+    if _devolucao_lanca_o_codigo_normal_no_erp():
+        assert (_saldo_erp(erp, "dg010.pi"), _entradas_erp(erp, obs)) == (1, 1)
+    else:
+        assert (_saldo_erp(erp, "dg010.pi"), _entradas_erp(erp, obs)) == (0, 0)
+    assert cena.redis == {}
     # Reembolso: nenhum débito novo; o Valor fica como estava.
     await db.refresh(reembolso)
     assert reembolso.reembolso == -150
@@ -583,6 +608,7 @@ async def test_novo_ativo_entra_no_armazem_escolhido_e_resolve_o_lancamento(clie
     )
     assert r2.status_code == 200 and r2.json()["estoque_status"] == "ok"
     assert len(cena.bling.entradas) == 1
+    assert _entradas_erp(erp, obs) <= 1 and _saldo_erp(erp, "dg010.pi") <= 1
     # Outra condição depois de finalizado: 409.
     r3 = await _finalizar(client, row, condicao="Salvado")
     assert r3.status_code == 409 and r3.json()["detail"]["code"] == "ja_finalizado"
@@ -658,6 +684,70 @@ async def test_novo_com_o_erp_fora_nao_grava_nada(client, db, cena, auth_as, mon
         False,
     )
     assert cena.bling.entradas == []
+
+
+async def test_estoque_fora_nao_finaliza_nem_como_salvado(
+    client, db, cena, erp, auth_as, monkeypatch
+):
+    """Sem a leitura do Estoque não se sabe se o Novo era possível: a prévia diz que não leu
+    (a janela mostra o erro temporário) e o POST recusa as DUAS condições com 503, sem gravar."""
+    await _pedido(db)
+    row = await _lanc(db, "dg010.pi")
+    z = await _lanc(db, "z0399", pedido="313800")
+    antes = _produtos_erp(erp)
+    auth_as(cena.harry)
+
+    async def _sem_estoque(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(pm, "ler_estoque", _sem_estoque)
+    p = (await client.get(f"{ROTA}/{row.id}/finalizar")).json()
+    assert (p["estoque_lido"], p["novo"]["ligado"], p["pode_finalizar"]) == (False, False, True)
+
+    for lanc, corpo in (
+        (row, {"condicao": "Novo", "codigo": "dg010.pi"}),
+        (row, {"condicao": "Salvado"}),
+        (z, {"condicao": "Salvado"}),
+    ):
+        r = await _finalizar(client, lanc, **corpo)
+        assert r.status_code == 503, (corpo, r.text)
+        assert r.json()["detail"] == {
+            "code": "estoque_fora",
+            "message": "Não foi possível ler o Estoque agora: tente de novo em instantes.",
+        }
+        lanc = await _linha(db, lanc)
+        assert (lanc.manutencao_finalizada_em, lanc.manutencao_destino, lanc.estoque_status) == (
+            None,
+            None,
+            None,
+        )
+    assert cena.bling.criados == {} and cena.bling.entradas == []
+    assert _produtos_erp(erp) == antes
+    assert await dsr.proximo_codigo(db) == 400  # nenhum z reservado
+
+
+async def test_estoque_obs_da_devolucao_e_a_observacao_lancada():
+    """DevolutionOut.estoque_obs = devolution_stock_return._obs: o texto que a tela da Devolução
+    manda procurar no extrato é o da entrada que foi ao Bling."""
+    from app.schemas.devolutions import DevolutionOut
+
+    agora = datetime.now(UTC)
+    comum = {
+        "id": uuid4(),
+        "conta": "x",
+        "reembolso": False,
+        "devolver_estoque": False,
+        "manutencao": False,
+        "quantidade": 1,
+        "created_at": agora,
+    }
+    linha = Devolution(**comum, pedido_bling="313500", updated_at=agora)
+    assert DevolutionOut.model_validate(linha).estoque_obs == "Devolução pedido 313500"
+    assert dsr._obs(linha) == "Devolução pedido 313500"
+    linha.manutencao_finalizada_em = agora
+    out = DevolutionOut.model_validate(linha)
+    assert out.estoque_obs == dsr._obs(linha) == "Manutenção finalizada · pedido 313500"
+    assert out.manutencao_finalizada_em == agora
 
 
 # ================================================================ Salvado
@@ -865,7 +955,17 @@ async def test_queda_no_meio_retoma_sem_outra_entrada_nem_outro_z(client, db, ce
     assert row.estoque_status == "sem_confirmacao"
     item = next(i for i in (await client.get(ROTA)).json()["itens"] if i["id"] == str(row.id))
     assert (item["finalizado"], item["pode_finalizar"]) == (None, False)
+    obs = "Manutenção finalizada · pedido 313500"
     assert "não foi confirmada" in item["finalizado_resumo"]
+    assert f'procure no extrato do Bling a entrada "{obs}"' in item["finalizado_resumo"]
+    # A Devolução manda procurar no extrato ESTE texto (não "Devolução pedido 313500"): é a
+    # observação com que a entrada foi ao Bling (o "Tentar de novo" e o "Já entrou" da tela).
+    r = await client.get(f"/api/devolutions/{row.id}")
+    assert r.status_code == 200, r.text
+    assert (r.json()["estoque_obs"], r.json()["manutencao_finalizada_em"] is not None) == (
+        obs,
+        True,
+    )
 
     # O Tentar de novo da Devolução (a pessoa conferiu o extrato): o MESMO z, uma entrada.
     r = await client.post(
@@ -876,7 +976,7 @@ async def test_queda_no_meio_retoma_sem_outra_entrada_nem_outro_z(client, db, ce
     row = await _linha(db, row)
     assert (row.estoque_status, row.estoque_mov_sku) == ("ok", "z0400")
     assert list(cena.bling.criados) == ["z0400"] and len(cena.bling.entradas) == 1
-    assert cena.bling.entradas[0][3] == "Manutenção finalizada · pedido 313500"
+    assert cena.bling.entradas[0][3] == obs == r.json()["estoque_obs"]
     assert _saldo_erp(erp, "z0400") == 1
     assert await dsr.proximo_codigo(db) == 401
 
@@ -933,10 +1033,41 @@ async def test_pedido_com_outra_peca_pendente_nao_vai_para_resolvido(client, db,
         "a001.pi (em Manutenção)."
     )
     assert cena.bling.situacoes == [(91, dsr.SITUACAO_MANUTENCAO)]
-    # Com uma peça Extraviado, o recálculo da Devolução manda para Extraviado (decisão 8).
+    # Com uma peça Extraviado (o 2000015342626297 da Prévia 130, item 2c): Resolvido, não
+    # Extraviado/Problemas. O Extraviado não segura o Resolvido de um pedido finalizado aqui.
     r = await _finalizar(client, extraviado, condicao="Novo", codigo="dg010.sp")
-    assert r.json()["situacao"] == "Extraviado"
-    assert r.json()["mensagem"].endswith("ainda pendente a001.sp (Extraviado).")
+    assert r.status_code == 200, r.text
+    assert r.json()["situacao"] == "Resolvido"
+    assert r.json()["mensagem"] == "Finalizado: a situação do pedido passa para Resolvido."
+    assert cena.bling.situacoes[-1] == (94, dsr.SITUACAO_RESOLVIDO)
+    # O worker da Devolução, recalculando depois, não devolve o pedido para Extraviado.
+    assert await dsr.apply_order_situacao(db, "314000") is not None
+    assert cena.bling.situacoes[-1] == (94, dsr.SITUACAO_RESOLVIDO)
+
+
+def _dev(condicao: str, **kw) -> Devolution:
+    return Devolution(conta="x", condicao_produto=condicao, quantidade=1, **kw)
+
+
+async def test_extraviado_so_deixa_de_segurar_com_a_finalizacao_da_manutencao():
+    """A regra da Devolução segue (Extraviado na frente de tudo); só o pedido com um lançamento
+    finalizado pela subaba Manutenção do Pedidos vai para Resolvido com a peça Extraviado."""
+    agora = datetime.now(UTC)
+    pela_devolucao = [_dev("Extraviado"), _dev("Manutenção", manutencao_destino="Novo")]
+    assert dsr._order_situacao_target(pela_devolucao) == dsr.SITUACAO_EXTRAVIADO
+    assert dsr._order_situacao_target([_dev("Extraviado"), _dev("Novo")]) == (
+        dsr.SITUACAO_EXTRAVIADO
+    )
+    finalizada = [
+        _dev("Extraviado"),
+        _dev("Manutenção", manutencao_destino="Novo", manutencao_finalizada_em=agora),
+    ]
+    assert dsr._order_situacao_target(finalizada) == dsr.SITUACAO_RESOLVIDO
+    # O resto da precedência não muda: Sucata (Perdimento) e outra peça com o técnico seguram.
+    assert dsr._order_situacao_target([*finalizada, _dev("Sucata")]) == dsr.SITUACAO_PERDIMENTO
+    assert dsr._order_situacao_target([*finalizada, _dev("Manutenção")]) == (
+        dsr.SITUACAO_MANUTENCAO
+    )
 
 
 # ================================================================ quem pode

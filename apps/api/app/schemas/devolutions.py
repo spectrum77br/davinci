@@ -130,6 +130,13 @@ class DevolutionOut(BaseModel):
     # de novo sozinho (até 5 vezes; contador em estoque_auto_tentativas).
     estoque_conferir_action: str | None = None
     estoque_auto_tentativas: int | None = None
+    # M-695 (10/12/2026): finalizado pela janela "Finalizar manutenção" do Pedidos (quando).
+    manutencao_finalizada_em: datetime | None = None
+    # A observação com que a entrada desta linha vai (ou foi) ao Bling, calculada no servidor
+    # (devolution_stock_return._obs): "Devolução pedido N"; finalizada pela subaba Manutenção do
+    # Pedidos, "Manutenção finalizada · pedido N". O "Tentar de novo" e o "Já entrou" da tela
+    # mandam procurar ESTE texto no extrato (procurar o outro levaria a lançar de novo).
+    estoque_obs: str | None = None
 
     @model_validator(mode="after")
     def _estoque_status_efetivo(self) -> "DevolutionOut":
@@ -139,6 +146,10 @@ class DevolutionOut(BaseModel):
             and self.estoque_mov_revertido_at is None
         ):
             self.estoque_status = "ok"
+        if self.estoque_obs is None:
+            from app.services.devolution_stock_return import _obs
+
+            self.estoque_obs = _obs(self)
         return self
 
     created_at: datetime

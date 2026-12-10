@@ -523,6 +523,32 @@ def _resolution_by_condicao(row: Devolution) -> str:
     return "unresolved"
 
 
+def _finalizada_na_manutencao(rows: list[Any]) -> bool:
+    """O pedido tem um lançamento finalizado pela janela "Finalizar manutenção" do Pedidos
+    (M-695: `manutencao_finalizada_em`)."""
+    return any(getattr(r, "manutencao_finalizada_em", None) is not None for r in rows)
+
+
+def linhas_da_situacao(rows: list[Any]) -> list[Any]:
+    """As linhas que entram na conta da situação do pedido (_order_situacao_target).
+
+    Fora: as neutras ("Entregue", "Não devolvido"); a linha antiga do backfill (0421: nunca
+    tentada por este código), que não trava nem destrava o pedido (revisão de 15/10); e, no pedido
+    com um lançamento finalizado pela subaba Manutenção do Pedidos (M-695, Prévia 130 item 2c:
+    "2000015342626297 (a001.sp Extraviado): Resolvido, não Problemas"), a peça Extraviado, que
+    não segura o Resolvido. Sem a finalização da M-695 o Extraviado segue na frente de tudo."""
+    finalizada = _finalizada_na_manutencao(rows)
+    out = []
+    for r in rows:
+        c = (r.condicao_produto or "").strip()
+        if c in _NEUTRAL_CONDICOES or _pendente_do_backfill(r):
+            continue
+        if finalizada and c == "Extraviado":
+            continue
+        out.append(r)
+    return out
+
+
 def _order_situacao_target(rows: list[Devolution]) -> int | None:
     """Situação única do pedido pela precedência pior→melhor.
 
@@ -532,16 +558,10 @@ def _order_situacao_target(rows: list[Devolution]) -> int | None:
     técnico escolher Novo/Usado/Sucata.
 
     "Entregue" e "Não devolvido" (legado) são neutros — ignorados no cálculo;
-    se TODOS os itens forem neutros, não há patch.
+    se TODOS os itens forem neutros, não há patch. M-695: no pedido com um lançamento finalizado
+    pela subaba Manutenção do Pedidos, o Extraviado também fica fora (linhas_da_situacao).
     """
-    rows = [
-        r
-        for r in rows
-        if (r.condicao_produto or "").strip() not in _NEUTRAL_CONDICOES
-        # Linha antiga do backfill (0421: nunca tentada por este código) fica
-        # fora da conta — não trava nem destrava o pedido (revisão de 15/10).
-        and not _pendente_do_backfill(r)
-    ]
+    rows = linhas_da_situacao(list(rows))
     if not rows:
         return None
     res = [_resolution_of(r) for r in rows]

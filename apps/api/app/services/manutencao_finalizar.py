@@ -23,10 +23,14 @@ gravado). Já é um z: volta ao próprio z, sem número novo (ativo: só a entra
 reabilita no ERP; sem cadastro: cria com o próprio código). NUNCA cria kit: o caminho da Devolução
 cria só o Simples, e a reabilitação é só da peça.
 
-A ENTRADA é a da Devolução como ela é hoje (devolution_stock_return.return_product_to_bling_stock):
-no Bling; o z também no ERP (devolucao_erp, o espelho com teto no saldo do Bling). O Novo, que
-nunca é z, entra só no Bling (a Devolução não lança no ERP fora do z). A observação do movimento é
-"Manutenção finalizada · pedido N" (devolution_stock_return._obs), em todo caminho que lança.
+A ENTRADA é a da Devolução, sem caminho próprio (devolution_stock_return.
+return_product_to_bling_stock e devolucao_erp.entrada): no Bling e, no ERP, o que a Devolução
+lança lá. O z, o espelho com teto no saldo do Bling. O Novo (nunca é z), no código que o ERP já
+tem: desde 10/12/2026 (55bb07e6 no main, "a volta ao estoque no código do pedido entra também no
+Estoque do DaVinci") a quantidade inteira, uma vez por lançamento aceito pelo Bling; numa base de
+antes dele, só no Bling. A observação do movimento é "Manutenção finalizada · pedido N"
+(devolution_stock_return._obs), em todo caminho que lança; a Devolução manda procurar esse texto
+no extrato (DevolutionOut.estoque_obs).
 
 A ORDEM (retomar sem repetir):
   1. trava a linha (SELECT … FOR UPDATE) e confere: ainda em Manutenção, sem destino, sem entrada
@@ -606,9 +610,10 @@ def resumo(
                 f"Finalizado em {quando}. A entrada no estoque falhou: use Tentar de novo "
                 "na Devolução."
             )
+        # A Devolução pede para conferir no extrato a entrada com ESTA observação (estoque_obs).
         return (
-            f"Finalizado em {quando}. A entrada no estoque não foi confirmada: confira na "
-            "Devolução."
+            f"Finalizado em {quando}. A entrada no estoque não foi confirmada: procure no extrato "
+            f'do Bling a entrada "{dsr._obs(d)}" e use Já entrou ou Tentar de novo na Devolução.'
         )
     inicio = f"Resolvido em {_br(data)}."
     destino = _txt(d.manutencao_destino)
@@ -801,22 +806,20 @@ async def previa(session: AsyncSession, row: Devolution) -> dict[str, Any]:
 
 def _pendencias(rows: Sequence[Devolution], row: Devolution) -> list[str]:
     """As OUTRAS peças do pedido que seguram a situação fora do Resolvido (o recálculo da
-    Devolução, devolution_stock_return._order_situacao_target)."""
+    Devolução, devolution_stock_return._order_situacao_target, com as mesmas linhas: sem as
+    neutras, sem as do backfill e, com esta finalizada, sem o Extraviado, que não segura o
+    Resolvido; Prévia 130 item 2c)."""
     out = []
-    for r in rows:
-        c = _txt(r.condicao_produto)
+    for r in dsr.linhas_da_situacao(list(rows)):
         if r.id == row.id:
             continue
-        if c in dsr._NEUTRAL_CONDICOES or dsr._pendente_do_backfill(r):
-            continue
+        c = _txt(r.condicao_produto)
         res = dsr._resolution_of(r)
         if res == "resolvido":
             continue
         sku = _txt(r.sku) or "peça sem código"
         if res == "manutencao":
             porque = "em Manutenção"
-        elif res == "extraviado":
-            porque = "Extraviado"
         elif res == "perdimento":
             porque = "Sucata"
         elif dsr.status_estoque(r) in dsr.ESTOQUE_PENDENTES:
@@ -934,13 +937,16 @@ async def finalizar(
         )
 
     ctx = await contexto(session)
+    if ctx.estoque is None:
+        # Sem a leitura do Estoque não se sabe se o Novo era possível (nem o armazém, nem o
+        # excluído a reabilitar), nem o Custo da coluna para o z: nenhuma das duas condições
+        # grava (a janela mostra o erro temporário e o Tentar de novo).
+        raise RecusaError(503, "estoque_fora", MSG_ESTOQUE_FORA)
     qtd = quantidade(row)
     reabilitar: str | None = None
     if cond == NOVO:
         plano = plano_novo(row.sku, ctx.estoque, ctx.tags, ctx.gravadas)
         if not plano.ligado:
-            if plano.motivo == pm.SEM_ESTOQUE:
-                raise RecusaError(503, "estoque_fora", MSG_ESTOQUE_FORA)
             raise RecusaError(
                 422, "novo_indisponivel", f"{plano.motivo}: só pode voltar como Salvado."
             )
@@ -957,8 +963,6 @@ async def finalizar(
             "estoque_novo_campos": None,
         }
     else:
-        if ctx.estoque is None and e_z(numero_e_tag(row.sku, ctx.tags)[0]):
-            raise RecusaError(503, "estoque_fora", MSG_ESTOQUE_FORA)
         respostas = respostas_da_janela(campos)
         plano_s = await plano_salvado(session, row.sku, ctx.estoque, ctx.tags)
         precisa_ficha = plano_s.z_proprio is None or not await _z_ja_existe(

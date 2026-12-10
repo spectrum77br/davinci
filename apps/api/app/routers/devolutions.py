@@ -3406,7 +3406,7 @@ async def estoque_ja_entrou(
     user: Annotated[User, Depends(require_permission("devolucoes", "edit"))],
 ) -> DevolutionOut:
     """"Já entrou (conferi no Bling)": a linha está "sem confirmação" e a pessoa
-    viu no extrato do Bling a entrada "Devolução pedido N". Registra o movimento
+    viu no extrato do Bling a entrada da linha (`estoque_obs`). Registra o movimento
     (SKU informado, resolvido pela tabela local de produtos — nada é lançado no
     Bling), a linha fica ok e o estorno ao excluir volta a funcionar. Revisão
     de 15/10: sem isto a linha ficava presa e o pedido nunca resolvia."""

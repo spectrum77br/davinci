@@ -25,6 +25,9 @@ const PM_FIN_DICA='Escolher se o produto volta ao Estoque como Novo ou Salvado';
 const PM_FIN_TITULO='Finalizar manutenção',PM_FIN_ESCOLHA='Escolha a condição',PM_FIN_ARMAZEM='Escolha o armazém';
 const PM_FIN_VALOR_VAZIO='Valor do conserto vazio: o Reembolso fica sem valor até alguém digitar.';
 const PM_FIN_MSG='Finalizado: a situação do pedido passa para Resolvido.';
+// A prévia sem a leitura do Estoque (estoque_lido=false): erro temporário; nenhuma condição grava (o DaVinci recusa
+// as duas com 503 estoque_fora), a janela oferece o Tentar de novo.
+const PM_FIN_ESTOQUE_FORA='Não foi possível ler o Estoque agora: tente de novo em instantes.';
 // As colunas do Layout (a caixinha e o Pedido marketplace ficam paradas, fora dele), na ordem da prévia.
 const pmColunas=[['produto','Produto'],['codigo','Código'],['custo','Custo'],['tecnico','Técnico'],['servico','Serviço'],['valor','Valor'],['finalizado','Finalizado']].map(([key,label])=>({key,label}));
 const PM_DIREITA=new Set(['custo','valor']);
@@ -507,7 +510,7 @@ const pmFinPreenchido=v=>v!==null&&v!==undefined&&String(v).trim()!=='';
 const pmFinOpcao=o=>o&&typeof o==='object'?{v:o.id??o.valor??o.value??o.nome??'',t:String(o.nome??o.rotulo??o.label??o.id??'')}:{v:o,t:String(o??'')};
 // O Finalizar liga com a condição; no Novo, com um dos armazéns da prévia; no Salvado, com os campos que faltam.
 function pmFinPronto(c){
- const p=c.previa;if(!p||c.busy||p.finalizado)return false;
+ const p=c.previa;if(!p||c.busy||p.finalizado||p.estoque_lido===false)return false;
  if(c.condicao==='Novo')return p.novo?.ligado===true&&pmFinArmazens(p).some(a=>a.codigo===c.codigo);
  if(c.condicao==='Salvado')return pmFinFaltam(c).every(f=>pmFinPreenchido(c.campos[f.campo]));
  return false;
@@ -544,12 +547,15 @@ function pmFinCorpo(c){
  const p=c.previa;
  if(!p)return c.estado==='erro'?'<p class="pm-fin-nota">Não foi possível ler o lançamento. <button type="button" class="lst-link" data-pm-fin-tentar>Tentar de novo</button></p>':'<p class="pm-fin-nota">Carregando…</p>';
  const feito=p.finalizado||null,novoOn=p.novo?.ligado===true,trava=c.busy||!!feito,marcada=feito?feito.condicao:c.condicao;
+ // Sem a leitura do Estoque não se sabe se o Novo era possível: as duas caixinhas ficam desligadas (não é "só Salvado").
+ const fora=!feito&&p.estoque_lido===false;
  const caixa=(v,ligada,dica)=>`<label class="pm-fin-caixa${ligada?'':' is-off'}"${pvTip(dica)}><input type="checkbox" data-pm-fin-cond value="${v}" ${marcada===v?'checked':''} ${ligada&&!trava?'':'disabled'}>${v}</label>`;
- const cond=`<div class="pm-fin-caixas" role="group" aria-label="Condição">${caixa('Novo',novoOn,novoOn?'':p.novo?.motivo)}${caixa('Salvado',true,'')}</div>`;
+ const cond=`<div class="pm-fin-caixas" role="group" aria-label="Condição">${fora?caixa('Novo',false,PM_FIN_ESTOQUE_FORA)+caixa('Salvado',false,PM_FIN_ESTOQUE_FORA):caixa('Novo',novoOn,novoOn?'':p.novo?.motivo)+caixa('Salvado',true,'')}</div>`;
  const linha=`<table class="pm-fin-tabela"><thead><tr><th>Produto</th><th>Código</th><th class="pv-right">Quantidade</th><th>Condição</th><th>Volta para</th></tr></thead><tbody><tr><td class="pm-fin-produto">${esc(p.produto||pvDash)}</td><td class="pv-mono">${esc(p.codigo||pvDash)}</td><td class="pv-right">${esc(qty(Number(p.quantidade)||1))}</td><td>${cond}</td><td class="pm-fin-volta" data-pm-fin-volta>${pmFinVolta(c)}</td></tr></tbody></table>`;
  const notas=[];
  if(feito)notas.push(`<p class="pm-fin-feito" data-pm-fin-feito>${esc(`Já finalizado em ${pmDia(feito.em)}${feito.resumo?`: ${pmFinPonto(feito.resumo)}`:'.'}`)}</p>`);
- if(!feito&&!novoOn&&p.novo?.motivo)notas.push(`<p class="pm-fin-nota" data-pm-fin-motivo>${esc(`${p.novo.motivo}: só pode voltar como Salvado.`)}</p>`);
+ if(fora)notas.push(`<p class="pm-fin-aviso" data-pm-fin-estoque-fora>${esc(PM_FIN_ESTOQUE_FORA)} <button type="button" class="lst-link" data-pm-fin-tentar>Tentar de novo</button></p>`);
+ else if(!feito&&!novoOn&&p.novo?.motivo)notas.push(`<p class="pm-fin-nota" data-pm-fin-motivo>${esc(`${String(p.novo.motivo).replace(/\.+$/,'')}: só pode voltar como Salvado.`)}</p>`);
  const outras=(Array.isArray(p.outras_pecas)?p.outras_pecas:[]).filter(o=>o&&o.codigo).map(o=>`${o.codigo} ${o.condicao||''}${o.tag?` (${o.tag})`:''}`.replace(/\s+/g,' ').trim());
  if(outras.length)notas.push(`<p class="pm-fin-nota" data-pm-fin-outras>${esc(`Outras peças do pedido, já lançadas na Devolução: ${outras.join(', ')}.`)}</p>`);
  if(!feito&&p.valor_vazio_aviso===true)notas.push(`<p class="pm-fin-aviso" data-pm-fin-valor>${esc(PM_FIN_VALOR_VAZIO)}</p>`);

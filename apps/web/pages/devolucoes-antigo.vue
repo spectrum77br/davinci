@@ -99,6 +99,9 @@ type DevolutionRow = {
   // novo sozinho a cada ~2 min (até 5 — estoque_auto_tentativas). 21/10.
   estoque_conferir_action?: string | null
   estoque_auto_tentativas?: number | null
+  // M-695: a observação com que a entrada vai (ou foi) ao Bling, do servidor: "Devolução pedido N";
+  // finalizado pela subaba Manutenção do Pedidos, "Manutenção finalizada · pedido N".
+  estoque_obs?: string | null
   created_at: string
   updated_at: string
   bling_stock_result?: BlingStockResult | null
@@ -589,6 +592,11 @@ function skuDaEntrada(row: DevolutionRow): string | null {
 function temEstornoPendente(row: DevolutionRow): boolean {
   return !!row.estoque_mov_sku && !row.estoque_mov_revertido_at
 }
+// O texto que a pessoa procura no extrato do Bling (o "Tentar de novo" e o "Já entrou"): o que o
+// servidor lançou (M-695: a linha finalizada pela Manutenção vai com outra observação).
+function obsDaEntrada(row: DevolutionRow): string {
+  return row.estoque_obs || `Devolução pedido ${row.pedido_bling || ''}`
+}
 // Campos do estoque que o servidor muda: só eles entram na linha da tela (a
 // releitura não pode apagar o que a pessoa está digitando em outra coluna).
 const CAMPOS_ESTOQUE = [
@@ -596,7 +604,7 @@ const CAMPOS_ESTOQUE = [
   'estoque_conferir_action', 'estoque_auto_tentativas',
   'estoque_mov_sku', 'estoque_mov_bling_id', 'estoque_mov_action', 'estoque_mov_qty',
   'estoque_mov_revertido_at', 'estoque_destino_sku', 'estoque_nova_tag', 'estoque_suffix',
-  'data_devolvido_estoque', 'situacao_bling_id', 'situacao_bling_nome',
+  'data_devolvido_estoque', 'situacao_bling_id', 'situacao_bling_nome', 'estoque_obs',
   'estoque_novo_campos', // M-597
 ] as const
 function aplicarEstoque(id: string, r: DevolutionRow) {
@@ -712,7 +720,7 @@ async function tentarEstoqueDeNovo(row: DevolutionRow) {
     : semConfirmacao
     ? `A entrada ${onde} não foi confirmada — ela PODE ter entrado.\n\n`
       + `Abra o extrato de estoque ${onde} no Bling e procure a entrada `
-      + `"Devolução pedido ${row.pedido_bling || ''}". Se ela existir, use "Já entrou" (lançar de novo dobra o estoque).\n\n`
+      + `"${obsDaEntrada(row)}". Se ela existir, use "Já entrou" (lançar de novo dobra o estoque).\n\n`
       + 'Conferi no Bling e a entrada NÃO existe. Lançar agora?'
     : temEstornoPendente(row)
     ? `Dar baixa (estorno) de ${row.estoque_mov_qty ?? 1} un. em ${row.estoque_mov_sku}`
@@ -748,7 +756,7 @@ async function estoqueJaEntrou(row: DevolutionRow) {
   }
   const sugerido = skuDaEntrada(row) || ''
   const sku = window.prompt(
-    `Em qual SKU você viu a entrada "Devolução pedido ${row.pedido_bling || ''}" no extrato do Bling?\n\n`
+    `Em qual SKU você viu a entrada "${obsDaEntrada(row)}" no extrato do Bling?\n\n`
       + 'O DaVinci só registra (não lança nada no Bling) — e o estorno ao excluir volta a funcionar.',
     sugerido,
   )
