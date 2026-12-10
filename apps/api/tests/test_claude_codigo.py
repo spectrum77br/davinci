@@ -397,9 +397,9 @@ def test_nao_esconde_o_que_nao_e_segredo(repo):
 
 def test_mensagens_de_pasta_e_arquivo(repo):
     with pytest.raises(cc.CodigoInvalidoError, match="é um arquivo, não uma pasta"):
-        cc.buscar("x1", pasta="apps/web/pages/pedidos.vue")
-    with pytest.raises(cc.CodigoInvalidoError, match="é um arquivo, não uma pasta"):
         cc.ver_pastas("apps/web/nuxt.config.ts")
+    with pytest.raises(cc.CodigoInvalidoError, match="é um arquivo, não uma pasta"):
+        cc.ver_pastas("apps/web/pages/pedidos.vue")
     for pasta in ("apps/web/pages", "apps/web", "apps/api/app"):
         with pytest.raises(cc.CodigoInvalidoError, match="é uma pasta, não um arquivo"):
             cc.ler(pasta)
@@ -452,3 +452,113 @@ async def test_leitura_ocupada_espera_com_prazo_e_solta_o_banco(monkeypatch):
             sem.release()
     assert commits == [1]
     assert await claude_tarefas._ler_codigo(_Sessao(), _Dono(), "t", lambda: "ok") == "ok"
+
+
+# --------------------------------------------------------------- verificação na produção (10/12)
+
+FALSOS_QUE_ESCONDE = [
+    "CREDENTIALS_KEY=Zq81fakeAbcdefGhijklmnopqrstuvwxyz0123456789=",
+    "FERNET_KEY = 'Zq81fakeAbcdefGhijklmnopqrstuvwxyz012345678='",
+    '    secret_key: str = "abc123fakeValorDeTeste"',
+    '    ml_token: Optional[str] = "abc123fakeValorDeTeste"',
+    'x = os.getenv("ML_TOKEN", "abc123fakeValorDeTeste")',
+    "const t = process.env.APP_TOKEN || 'abc123fakeValorDeTeste'",
+    "REDIS_URL=redis://:Zq81fakeSenha77xx@redis:6379/0",
+    'DB = "postgresql://davinci:Ab*12fakexx@db/davinci"',
+    'senha = "Ab12cd34ef"',
+    'headers = {"Authorization": "Bearer abc123fakeTokenDeTesteXYZ"}',
+    'headers = {"Authorization": "Basic YWJjMTIzOmZha2VTZW5oYTEyMw=="}',
+    'STRIPE = "sk_' + 'live_abc123fakeValorDeTesteXYZ"',
+    'x = "APP_' + 'USR-1234567890123456-121012-abc123fakevalor-123456789"',
+    'r = "T' + 'G-0123456789abcdef01234567-123456789"',
+    'g = "AI' + 'zaSyA1234567890fakeValorDeTesteXYZabc"',
+    'a = "At' + 'zr|IwEBIabc123fakeValorDeTesteXYZ"',
+    'c = "amzn1.' + 'oa2-cs.v1.0123456789abcdef0123456789abcdef"',
+    'm = "EA' + 'Aabc123fakeValorDeTesteXYZabc123fakeValor"',
+    'url = "https://api.x.com/v1?access_token=abc123fakeValorDeTeste&page=2"',
+    "client_secret=abc123fakeValorDeTeste",
+    "DB_PASS=abc123fakeValorDeTeste",
+    "PRIVATE_KEY=abc123fakeValorDeTeste",
+    'WEBHOOK_SEGREDO = "abc123fakeValorDeTeste"',
+    'CHAVE = "Zq81fakeAbcdefGhijklmnopqrstuvwxyz01234567"',
+    '"app_key": "0123456789abcdef0123456789abcdef"',
+    "https://mega.nz/file/AbCd1234#Zq81fakeAbcdefGhijklmnopqrstuvwxyz0123456",
+]
+NAO_E_SEGREDO = [
+    'CHAVE_SEM_QUOTA = "17track:sem_quota"',
+    'KEY = "claude_mcp:rl:codigo:123"',
+    'token_expires_at="2026-12-10T10:00:00Z"  # date, not a token',
+    "mala-sk-premium-preta-grande-20kg",
+    'proxy = f"socks5://{usuario}:{senha}@{host}"',
+    "socks://base64(usuario:senha)@host:porta",
+    'senha_trocada = "Senha trocada com sucesso"',
+    "token = obter_token(conta_123)",
+    "senha = nova_senha_123",
+    'headers["Authorization"] = f"Bearer {token}"',
+    "chave_nfe = '35241212345678000190550010000012341000012345'",
+    'url = f"https://x.com/v1?access_token={token}"',
+    "Token expirado, conecte de novo",
+    "{ chave: 'imposto7', rotulo: 'Imposto 7%', largura: 84 },",
+    'CHAVE_DONO_ANTES = "_a12_abcd_ef"',
+    "const CHAVE_OCULTAR_COLUNA_7D = 'precos.ocultarColuna7d'",
+    "// Cadastros › Envios Threema manda ?chave=<chave>&dias=7).",
+    '(r"://[^/\\s:@]+:[^/\\s@]+@", "://[oculto]@",',
+    "# usuário pode ser vazio: redis://:senha@",
+    '(r"://[^/\\s:@]+:[^/\\s@]+@", "://***:***@",',
+    'HERMES_TOKEN_SHA256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"',
+    'r"(?i)(?<=://)(?!(?:usuario|user|u):(?:senha|pass|password)@)[^/\\s:@]+:[^/\\s@]+(?=@)"',
+]
+
+
+@pytest.mark.parametrize("linha", FALSOS_QUE_ESCONDE)
+def test_mascara_pega_formatos_que_escapavam(linha):
+    r = cc.ocultar_segredos(linha)
+    assert "[oculto]" in r
+    for pedaco in ("abc123fake", "Zq81fake", "0123456789abcdef0123", "YWJjMTIz", "Ab*12fake"):
+        assert pedaco not in r
+
+
+@pytest.mark.parametrize("linha", NAO_E_SEGREDO)
+def test_mascara_nao_esconde_o_que_nao_e_segredo(linha):
+    assert cc.ocultar_segredos(linha) == linha
+
+
+def test_busca_dentro_de_um_arquivo(repo):
+    _escrever(repo["api"], "app/services/grande.py", "".join(f"cpf {i}\n" for i in range(100)))
+    _escrever(repo["api"], "app/services/outro.py", "cpf\n")
+    r = cc.buscar("cpf", pasta="apps/api/app/services/grande.py")
+    assert "em apps/api/app/services/grande.py" in r and "outro.py" not in r
+    assert "  80: cpf 79" in r and "… mais 20 neste arquivo" in r
+    assert "nada encontrado" in cc.buscar("zzqq", pasta="apps/web/nuxt.config.ts")
+
+
+def test_arquivo_fora_da_lista_parece_que_nao_existe(repo):
+    _escrever(repo["api"], "app/routers/x.py.bak-2026", "segredo\n")
+    for chamada in (
+        lambda: cc.ver_pastas("apps/api/app/routers/x.py.bak-2026"),
+        lambda: cc.buscar("segredo", pasta="apps/api/app/routers/x.py.bak-2026"),
+    ):
+        with pytest.raises(cc.CodigoInvalidoError, match="Não achei a pasta"):
+            chamada()
+
+
+@pytest.mark.parametrize(
+    ("caminho", "kw", "erro"),
+    [
+        ("apps/api/app/main.py:" + "9" * 5000, {}, "número de linha"),
+        ("apps/api/app/main.py:1-" + "9" * 5000, {}, "número de linha"),
+        ("apps/api/app/main.py:1:2:3", {}, "início-fim"),
+        ("apps/api/app/main.py:0", {}, "começa em 1"),
+        ("apps/api/app/main.py:5-2", {}, "vem antes do início"),
+        ("apps/api/app/main.py", {"de": 5, "ate": 2}, "vem antes do início"),
+        ("apps/api/app/main.py\n/", {}, "Caminho inválido"),
+    ],
+)
+def test_numero_de_linha_e_caminho_estranhos(repo, caminho, kw, erro):
+    with pytest.raises(cc.CodigoInvalidoError, match=erro):
+        cc.ler(caminho, **kw)
+
+
+def test_mapa_fala_estoque_e_menu(repo):
+    r = cc.ver_pastas()
+    assert "Estoque" in r and "AppSidebar.vue" in r and "controle-estoque.vue" in r

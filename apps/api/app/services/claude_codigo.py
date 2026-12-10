@@ -82,9 +82,11 @@ DESCRICAO_PASTAS: dict[str, str] = {
     "apps/api/app/services": "regras do sistema (robôs, cálculos, integrações)",
     "apps/api/app/models": "tabelas do banco",
     "apps/api/app/erp_local": (
-        "o ERP próprio: as telas Pedidos (/erp-pedidos) e Produtos 2 abrem num quadro "
-        "(components/ErpTelas.vue → /erp); a tela está em erp_local/static/*.js e a regra "
-        "em erp_local/*.py"
+        'o ERP próprio: as telas Estoque (/erp-produtos; antes "Produtos 2") e Pedidos '
+        "(/erp-pedidos) abrem num quadro (components/ErpTelas.vue → /erp); a tela está em "
+        "erp_local/static/*.js (Estoque: product-list.js e product-*.js; Pedidos: pedidos2*.js) "
+        "e a regra em erp_local/*.py. Não confundir com o Controle de Estoque "
+        "(apps/web/pages/controle-estoque.vue)"
     ),
     "apps/api/alembic": "mudanças no banco (versions/, a mais nova tem o maior número)",
     "apps/api/tests": "testes do servidor",
@@ -111,70 +113,133 @@ class CodigoInvalidoError(Exception):
 
 # ---------------------------------------------------------------- segredos
 
-# Segredo com cara conhecida → [oculto]. Mesma lista do robô das perguntas
+# Segredo com cara conhecida → [oculto]. Começou da lista do robô das perguntas
 # (apps/mudancas-robo/rodada.py, `ocultar_segredos`): lá é a segunda trava da
-# resposta; aqui é a única, porque o texto sai direto do arquivo.
-_SEGREDOS = [
-    re.compile(r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}"),
-    re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}"),
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
-    re.compile(r"\b\d{8,10}:[A-Za-z0-9_-]{30,}\b"),  # token de bot do Telegram
-    # endereço com usuário:senha@ — fora modelo ({x}, ***) e o exemplo usuario:senha
-    re.compile(
-        r"(?i)(?<=://)(?!(?:usuario|user|u):(?:senha|pass|password)@)[^/\s:@{}*]+:[^/\s@{}*]+(?=@)"
+# resposta; aqui é a única, porque o texto sai direto do arquivo. Revista em
+# 10/12/2026 com a verificação na produção (formatos que escapavam e texto
+# que era escondido sem ser segredo).
+# Cada regra: (gatilho barato — texto que o segredo tem de conter, ou None —,
+# regex, troca). A regra só roda no arquivo que tem o gatilho (a busca mascara
+# ~40 MB de código de uma vez).
+_SEGREDOS: list[tuple[tuple[str, ...] | None, re.Pattern[str], str]] = [
+    (("sk-",), re.compile(r"(?<![\w-])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}"), "[oculto]"),
+    (
+        ("ghp_", "gho_", "ghu_", "ghs_", "ghr_"),
+        re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}"),
+        "[oculto]",
+    ),
+    (("github_pat_",), re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), "[oculto]"),
+    (("AKIA",), re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[oculto]"),
+    (("xox",), re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"), "[oculto]"),
+    (
+        ("eyJ",),
+        re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
+        "[oculto]",
+    ),
+    (None, re.compile(r"\b\d{8,10}:[A-Za-z0-9_-]{30,}\b"), "[oculto]"),  # bot do Telegram
+    # Marketplaces e nuvens: Mercado Livre/Pago, Stripe, Google, Amazon (LWA), Meta.
+    (("APP_USR-",), re.compile(r"\bAPP_USR-\d{6,}-[\w-]{6,}"), "[oculto]"),
+    (("TG-",), re.compile(r"\bTG-[0-9a-f]{20,}[\w-]*"), "[oculto]"),
+    (("_live_",), re.compile(r"\b(?:sk|rk|pk)_live_[A-Za-z0-9]{16,}"), "[oculto]"),
+    (("AIza",), re.compile(r"\bAIza[0-9A-Za-z_-]{30,}"), "[oculto]"),
+    (("Atz",), re.compile(r"\bAtz[ra]\|[A-Za-z0-9_|-]{20,}"), "[oculto]"),
+    (("amzn1.oa2-cs",), re.compile(r"\bamzn1\.oa2-cs\.v1\.[0-9a-f]{20,}"), "[oculto]"),
+    (("EAA",), re.compile(r"\bEAA[A-Za-z0-9]{30,}"), "[oculto]"),
+    # Bearer/Basic seguido de credencial (com algum dígito; "Bearer {token}" fica).
+    (
+        ("Bearer", "bearer", "BEARER"),
+        re.compile(r"(?i)(?<=\bbearer )(?=[\w.~+/=-]*\d)[\w.~+/=-]{16,}"),
+        "[oculto]",
+    ),
+    (
+        ("Basic", "basic", "BASIC"),
+        re.compile(r"(?i)(?<=\bbasic )(?=[A-Za-z0-9+/=]*\d)[A-Za-z0-9+/=]{16,}"),
+        "[oculto]",
+    ),
+    # Endereço com usuário:senha@ (usuário pode ser vazio: redis://:senha@) — fora
+    # modelo ({x}, base64(…)) e o exemplo usuario:senha.
+    (
+        ("://",),
+        re.compile(
+            r"(?i)(?<=://)(?!(?:usuario|user|u)?:(?:senha|pass|password|\*+)@)"
+            r"[^/\s:@{}()|'\"`<>\[\]\\*]*:[^/\s@{}'\"`<>\[\]\\]+(?=@)"
+        ),
+        "[oculto]",
+    ),
+    # Segredo na URL: ?access_token=…&key=…
+    (
+        None,
+        re.compile(
+            r"(?i)([?&](?:access_token|refresh_token|token|api_?key|key|secret|client_secret|"
+            r"password|senha)=)(?=[^&\s'\"`#]*\d)[^&\s'\"`#{}$<>]{8,}"
+        ),
+        r"\1[oculto]",
+    ),
+    # Chave de decifrar de link do MEGA (o trecho depois do # ou do !).
+    (
+        ("mega.nz", "mega.co.nz"),
+        re.compile(
+            r"(mega(?:\.co)?\.nz/(?:(?:file|folder|embed)/[\w-]{6,}#|#F?![\w-]{6,}!))[\w-]{20,}"
+        ),
+        r"\1[oculto]",
     ),
 ]
-# Nome de segredo recebendo um valor com cara de segredo: sem espaço, 12+ letras,
-# com letra e número. Texto de tela ("Token expirado", senha_trocada: 'Senha
-# trocada') NÃO é escondido — o chefe muda justamente esses textos.
+# Nome de segredo recebendo um valor com cara de segredo: sem espaço, 8+ letras,
+# com letra e número, que não seja data, chave do Redis (tem ':'), modelo ({x},
+# $X) nem nome de variável (minúsculas com _ ou .). Texto de tela ("Token
+# expirado", senha_trocada: 'Senha trocada') NÃO é escondido — o chefe muda
+# justamente esses textos.
 _NOMES_SECRETOS = (
-    r"password|passwd|senha|secret|token|api[_-]?key|apikey|partner[_-]?key|"
-    r"private[_-]?key|client[_-]?secret|chave[_-]?(?:api|privada|secreta|de[_-]?acesso)"
+    r"password|passwd|pwd|_pass(?![a-z])|senha|segredo|secret|token|credential|credencial|fernet|"
+    r"api[_-]?key|app[_-]?key|access[_-]?key|partner[_-]?key|private[_-]?key|chave"
 )
+_NOME = rf"[A-Za-z0-9_]*(?:{_NOMES_SECRETOS})[A-Za-z0-9_]*"
+# nome = "valor", nome: "valor", "nome": "valor" e nome: tipo = "valor" (Settings)
 _ATRIBUICAO_SECRETA = re.compile(
-    rf"(?i)\b([A-Za-z0-9_]*(?:{_NOMES_SECRETOS})[A-Za-z0-9_]*['\"]?\s*[:=]\s*)(['\"])"
-    r"([^'\"\s]{12,})\2"
+    rf"(?i)\b({_NOME}['\"]?(?:\s*:\s*[A-Za-z_][\w\[\]|., ]{{0,40}}?)?\s*[:=]\s*)(['\"])"
+    r"([^'\"\s]{8,})\2"
 )
-# O mesmo, sem aspas, no jeito de .env/documentação (NOME_DO_SEGREDO=valor).
-_ATRIBUICAO_SEM_ASPAS = re.compile(
-    r"\b([A-Z0-9_]*(?:PASSWORD|SENHA|SECRET|TOKEN|API_KEY|APIKEY|PARTNER_KEY)[A-Z0-9_]*"
-    r"\s*[:=]\s*)([^\s'\"`,;)]{12,})"
+# getenv("NOME_DO_SEGREDO", "valor") e process.env.NOME || "valor"
+_PADRAO_DO_SEGREDO = re.compile(
+    rf"(?i)((['\"]){_NOME}\2\s*,\s*|\b{_NOME}\s*(?:\|\||\?\?|\bor\b)\s*)(['\"])([^'\"\s]{{8,}})\3"
 )
+# O mesmo, sem aspas, no jeito de .env/YAML/documentação (NOME=valor, nome: valor).
+_ATRIBUICAO_SEM_ASPAS = re.compile(rf"(?i)\b({_NOME}\s*[:=]\s*)([^\s'\"`,;(){{}}\[\]<>&]{{12,}})")
 _CHAVE_PRIVADA = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S
 )
+_DATA_ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
+# nome_de_variavel, _chave_interna e nome.com.ponto (chave do navegador/coluna)
+_NOME_DE_VARIAVEL = re.compile(r"[a-z_][a-z0-9_]*_[a-z0-9_]*|[A-Za-z_$][\w$-]*(?:\.[\w$-]+)+")
+_NOME_DE_SENHA = re.compile(r"(?i)pass|pwd|senha")
+_NOME_DE_HASH = re.compile(r"(?i)(?:sha\d*|hash|md5)\b")
 
 
-def _cara_de_segredo(v: str) -> bool:
-    if v.startswith(("http://", "https://", "/")) or "{" in v or "(" in v:
-        return False  # endereço, modelo ou chamada de função
+def _cara_de_segredo(v: str, nome: str = "", minimo: int = 0) -> bool:
+    """Senha a partir de 8 letras; token, chave e segredo a partir de 16 (abaixo
+    disso costuma ser nome de coluna ou de chave da tela: chave: 'imposto7')."""
+    if _NOME_DE_HASH.search(nome):
+        return False  # hash do token (sha256), não o token
+    minimo = max(minimo, 8 if _NOME_DE_SENHA.search(nome) else 16)
+    if len(v) < minimo:
+        return False
+    if v.startswith(("http://", "https://", "/", "$", "[oculto]")) or any(c in v for c in "{(:<"):
+        return False  # endereço, modelo, chamada de função, chave do Redis, já escondido
+    if _DATA_ISO.match(v) or _NOME_DE_VARIAVEL.fullmatch(v):
+        return False
     return any(c.isdigit() for c in v) and any(c.isalpha() for c in v)
 
 
-# Gatilho barato (texto que o segredo tem de conter) de cada regra de _SEGREDOS:
-# a regra só roda no arquivo que tem o gatilho (a busca mascara ~40 MB de código).
-_GATILHOS: tuple[tuple[str, ...] | None, ...] = (
-    ("sk-",),
-    ("ghp_", "gho_", "ghu_", "ghs_", "ghr_"),
-    ("github_pat_",),
-    ("AKIA",),
-    ("xox",),
-    ("eyJ",),
-    None,  # token do Telegram: sem gatilho simples
-    ("://",),
-)
-assert len(_GATILHOS) == len(_SEGREDOS)
 # As regras "nome = valor" só rodam nas linhas que têm um desses nomes (procura
 # simples no texto em minúsculas: regex sem diferenciar maiúscula levava 3 s).
 _PALAVRAS_SECRETAS = (
-    "password", "passwd", "senha", "secret", "token", "api_key", "api-key", "apikey",
-    "partner_key", "partner-key", "partnerkey", "private_key", "private-key", "privatekey",
-    "chave",
+    "password", "passwd", "pwd", "senha", "segredo", "secret", "token", "credential",
+    "credencial", "fernet", "chave", "_pass",
+    "api_key", "api-key", "apikey", "app_key", "app-key", "appkey", "access_key",
+    "access-key", "accesskey", "partner_key", "partner-key", "partnerkey", "private_key",
+    "private-key", "privatekey",
 )  # fmt: skip
-_RX_NOMES = re.compile(rf"(?i){_NOMES_SECRETOS}|token|chave")
+_RX_NOMES = re.compile(rf"(?i){_NOMES_SECRETOS}")
 
 
 def _posicoes_dos_nomes(texto: str) -> list[int]:
@@ -195,13 +260,23 @@ def _ocultar_atribuicao(linha: str) -> str:
     linha = _ATRIBUICAO_SECRETA.sub(
         lambda m: (
             f"{m.group(1)}{m.group(2)}[oculto]{m.group(2)}"
-            if _cara_de_segredo(m.group(3))
+            if _cara_de_segredo(m.group(3), m.group(1))
+            else m.group(0)
+        ),
+        linha,
+    )
+    linha = _PADRAO_DO_SEGREDO.sub(
+        lambda m: (
+            f"{m.group(1)}{m.group(3)}[oculto]{m.group(3)}"
+            if _cara_de_segredo(m.group(4), m.group(1))
             else m.group(0)
         ),
         linha,
     )
     return _ATRIBUICAO_SEM_ASPAS.sub(
-        lambda m: f"{m.group(1)}[oculto]" if _cara_de_segredo(m.group(2)) else m.group(0),
+        lambda m: (
+            f"{m.group(1)}[oculto]" if _cara_de_segredo(m.group(2), m.group(1), 12) else m.group(0)
+        ),
         linha,
     )
 
@@ -209,9 +284,9 @@ def _ocultar_atribuicao(linha: str) -> str:
 def ocultar_segredos(texto: str) -> str:
     """Esconde segredo com cara conhecida. Nenhuma regra cruza linha: o número
     de linhas não muda."""
-    for gatilho, rx in zip(_GATILHOS, _SEGREDOS, strict=True):
+    for gatilho, rx, troca in _SEGREDOS:
         if gatilho is None or any(g in texto for g in gatilho):
-            texto = rx.sub("[oculto]", texto)
+            texto = rx.sub(troca, texto)
     partes: list[str] = []
     ultimo = 0
     for pos in _posicoes_dos_nomes(texto):
@@ -300,16 +375,23 @@ def _limpar_caminho(bruto: object) -> str:
     return c.rstrip("/")
 
 
-_SUFIXO_LINHA = re.compile(r"^(.*?):(\d+)(?:[-–:](\d+))?$")
+_SUFIXO_LINHA = re.compile(r"(.*?):([0-9]+)(?:[-–:]([0-9]+))?")
+_SUFIXO_DEMAIS = re.compile(r".*?:[0-9]+(?:[-–:][0-9]+){2,}")
 
 
 def separar_linha(bruto: object) -> tuple[str, int | None, int | None]:
     """'apps/web/pages/x.vue:120' ou ':120-180' → (caminho, 120, 180)."""
     c = str(bruto or "").strip().strip("`'\"").strip()
-    m = _SUFIXO_LINHA.match(c)
+    if _SUFIXO_DEMAIS.fullmatch(c):
+        raise CodigoInvalidoError(
+            "Use caminho:início-fim (ex.: apps/web/pages/logistica.vue:120-180)."
+        )
+    m = _SUFIXO_LINHA.fullmatch(c)
     if not m:
         return c, None, None
-    return m.group(1), int(m.group(2)), int(m.group(3)) if m.group(3) else None
+    de = _inteiro(m.group(2), "linha")
+    ate = _inteiro(m.group(3), "fim") if m.group(3) else None
+    return m.group(1), de, ate
 
 
 def _ajuda_caminho() -> str:
@@ -328,7 +410,7 @@ def _resolver(bruto: object, *, pasta: bool) -> tuple[str, str, Path, list[str]]
     c = _limpar_caminho(bruto)
     if not c:
         raise CodigoInvalidoError("Faltou o caminho. " + _ajuda_caminho())
-    if len(c) > 300 or not CAMINHO_OK.match(c):
+    if len(c) > 300 or not CAMINHO_OK.fullmatch(c):
         raise CodigoInvalidoError(f"Caminho inválido: {c[:120]}. " + _ajuda_caminho())
     partes = c.split("/")
     if any(p in ("", ".", "..") or p.startswith(".") or p in PASTAS_PULADAS for p in partes):
@@ -345,7 +427,8 @@ def _resolver(bruto: object, *, pasta: bool) -> tuple[str, str, Path, list[str]]
         primeiro = resto[0]
         if len(resto) == 1 and pasta and primeiro in regras["arquivos"]:
             raise CodigoInvalidoError(
-                f"{c} é um arquivo, não uma pasta: leia com `ler_arquivo_do_codigo`."
+                f"{c} é um arquivo, não uma pasta: leia com `ler_arquivo_do_codigo`, ou "
+                f"procure dentro dele com `buscar_no_codigo` e pasta={c}."
             )
         if len(resto) == 1 and not pasta:
             ok = primeiro in regras["arquivos"]
@@ -377,10 +460,10 @@ def _resolver(bruto: object, *, pasta: bool) -> tuple[str, str, Path, list[str]]
 def _pasta_existente(bruto: object) -> tuple[str, str, Path, list[str]]:
     """Como _resolver(pasta=True), com mensagem certa quando é um arquivo."""
     c, chave, real, resto = _resolver(bruto, pasta=True)
-    if real.is_file():
+    if real.is_file() and real.suffix.lower() in EXTENSOES:
         raise CodigoInvalidoError(
-            f"{c} é um arquivo, não uma pasta: leia com `ler_arquivo_do_codigo` (ou procure "
-            f"com `buscar_no_codigo` e pasta={c.rsplit('/', 1)[0]})."
+            f"{c} é um arquivo, não uma pasta: leia com `ler_arquivo_do_codigo`, ou procure "
+            f"dentro dele com `buscar_no_codigo` e pasta={c}."
         )
     if not real.is_dir():
         raise CodigoInvalidoError(f"Não achei a pasta {c}." + _parecidos(c))
@@ -526,7 +609,18 @@ def buscar(texto: object, *, pasta: object = None, incluir_testes: bool = False)
         raise CodigoInvalidoError("Diga o que procurar (pelo menos 2 letras).")
     avisos: list[str] = []
     escopos: list[tuple[str, Path, list[str]]] = []
+    um_arquivo: tuple[str, Path, int] | None = None
     if pasta:
+        try:  # `pasta` pode ser um arquivo de código: procura só nele
+            c, _chave, real, _resto = _resolver(pasta, pasta=False)
+            if real.is_file():
+                um_arquivo = (c, real, real.stat().st_size)
+        except CodigoInvalidoError:
+            pass
+    if um_arquivo is not None:
+        incluir_testes = True
+        onde = um_arquivo[0]
+    elif pasta:
         c, chave, _real, resto = _pasta_existente(pasta)
         if resto and resto[0] in PASTAS_DE_TESTE[chave]:
             incluir_testes = True
@@ -547,12 +641,18 @@ def buscar(texto: object, *, pasta: object = None, incluir_testes: bool = False)
     arquivos_vistos = 0
     cortou_tempo = False
     grandes: list[str] = []
-    for chave, raiz, resto in escopos:
-        for caminho, p, tamanho in _arquivos(chave, raiz, resto, incluir_testes=incluir_testes):
+    por_arquivo = MAX_LINHAS_BUSCA if um_arquivo is not None else MAX_POR_ARQUIVO
+    fontes: list[Iterator[tuple[str, Path, int]]] = (
+        [iter([um_arquivo])]
+        if um_arquivo is not None
+        else [_arquivos(ch, rz, rs, incluir_testes=incluir_testes) for ch, rz, rs in escopos]
+    )
+    for fonte in fontes:
+        for caminho, p, tamanho in fonte:
             if time.monotonic() - inicio > TEMPO_BUSCA_S:
                 cortou_tempo = True
                 break
-            if tamanho > MAX_ARQUIVO_BUSCA:
+            if tamanho > (MAX_ARQUIVO_LEITURA if um_arquivo is not None else MAX_ARQUIVO_BUSCA):
                 grandes.append(caminho)
                 continue
             arquivos_vistos += 1
@@ -572,7 +672,7 @@ def buscar(texto: object, *, pasta: object = None, incluir_testes: bool = False)
                 continue
             if len(original) != len(linhas_d):  # o arquivo mudou entre as leituras
                 original = linhas_d
-            mostrar = [(i + 1, _trecho(original[i], q)) for i in numeros[:MAX_POR_ARQUIVO]]
+            mostrar = [(i + 1, _trecho(original[i], q)) for i in numeros[:por_arquivo]]
             achados.append((caminho, mostrar, len(numeros)))
         if cortou_tempo:
             break
@@ -660,6 +760,10 @@ def ler(caminho: object, *, de: object = None, ate: object = None) -> str:
         )
     inicio = _inteiro(de, "de") or de_sufixo or 1
     fim_pedido = _inteiro(ate, "ate") or ate_sufixo
+    if fim_pedido is not None and fim_pedido < inicio:
+        raise CodigoInvalidoError(
+            f"O fim ({fim_pedido}) vem antes do início ({inicio}): peça de={inicio} e um ate maior."
+        )
     linhas = _ler_mascarado(real).split("\n")
     if linhas and linhas[-1] == "":
         linhas.pop()
@@ -711,7 +815,9 @@ def _inteiro(v: object, nome: str) -> int | None:
     except ValueError:
         raise CodigoInvalidoError(f"`{nome}` precisa ser um número de linha.") from None
     if n < 1:
-        raise CodigoInvalidoError(f"`{nome}` começa em 1.")
+        raise CodigoInvalidoError(
+            f"A {'linha' if nome in ('linha', 'fim') else f'`{nome}`'} começa em 1."
+        )
     return n
 
 
@@ -787,10 +893,20 @@ def _mapa() -> str:
             if (raiz / nome).is_file():
                 linhas.append(f"  {nome}")
     linhas.append(
-        "\nDicas: o texto que aparece na tela (botão, coluna, menu) costuma estar no .vue da "
-        "página ou, nas telas Pedidos e Produtos 2, em apps/api/app/erp_local/static — procure "
-        "com `buscar_no_codigo`. A regra costuma estar em apps/api/app/services; os robôs "
-        "agendados estão em apps/api/app/worker.py. A busca é por texto exato (não regex)."
+        "\nDicas:\n"
+        "- O texto que aparece na tela (botão, coluna, menu) costuma estar no .vue da página "
+        'ou, nas telas Estoque (antes "Produtos 2") e Pedidos, em '
+        "apps/api/app/erp_local/static — procure com `buscar_no_codigo` (dá para usar "
+        "pasta=apps/api/app/erp_local/static). Essa tela Estoque não é o Controle de Estoque "
+        "(apps/web/pages/controle-estoque.vue).\n"
+        "- Menu lateral (nome no menu → endereço): apps/web/components/AppSidebar.vue; abas "
+        "de Cadastros e Configurações: apps/web/lib/navGroups.ts. O endereço /x é "
+        "apps/web/pages/x.vue (ex.: Vendas = /pricing/tabela = apps/web/pages/pricing/[tab].vue, "
+        "com as abas Vendas, Contas, Conferência, Tarefas/Resumo e Faturamento). Se o nome que "
+        "o usuário usa não aparecer, procure pelo menu ou por uma palavra vizinha na tela.\n"
+        "- A regra costuma estar em apps/api/app/services; os robôs agendados estão em "
+        "apps/api/app/worker.py.\n"
+        "- A busca é por texto exato (não regex); `pasta` pode ser uma pasta ou um arquivo."
     )
     return "\n".join(linhas)
 

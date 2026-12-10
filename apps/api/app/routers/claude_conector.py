@@ -72,7 +72,9 @@ INSTRUCOES = (
     "leem o código do DaVinci que está no ar (só leitura): ANTES de `pedir_mudanca`, "
     "confira no código como a tela ou a regra funciona hoje e se o que o usuário quer já "
     "existe — se já existir, mostre onde em vez de pedir; se não, cite no pedido os "
-    "arquivos e linhas que você leu. Responda sempre com o texto devolvido pela ferramenta."
+    "arquivos e linhas que você leu. Responda sempre com o texto devolvido pela ferramenta "
+    "— menos nas de código: nelas, diga em poucas palavras o que achou e cite arquivo:linha "
+    "(quem pergunta não programa)."
 )
 MAX_CORPO_BYTES = 64 * 1024
 MAX_LOTE = 5

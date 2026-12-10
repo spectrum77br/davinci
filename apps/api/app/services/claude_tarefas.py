@@ -1621,7 +1621,8 @@ TOOL_BUSCAR_CODIGO: dict[str, Any] = {
         "de `pedir_mudanca` para ver como a tela ou a regra funciona hoje e se o que o "
         "usuário quer já existe — procure pelo texto que aparece na tela (nome do botão, da "
         "coluna, do menu) ou pelo nome da regra. Depois leia em volta com "
-        "`ler_arquivo_do_codigo`. Os testes ficam de fora, a não ser com incluir_testes. "
+        "`ler_arquivo_do_codigo`. As telas Estoque (antes \"Produtos 2\") e Pedidos ficam em "
+        "apps/api/app/erp_local/static. Os testes ficam de fora, a não ser com incluir_testes. "
         "Só leitura; segredos aparecem como [oculto]. Só para administradores."
     ),
     "inputSchema": {
@@ -1636,7 +1637,11 @@ TOOL_BUSCAR_CODIGO: dict[str, Any] = {
             },
             "pasta": {
                 "type": "string",
-                "description": "Só nesta pasta, ex.: apps/web/pages ou apps/api/app/services.",
+                "description": (
+                    "Só nesta pasta ou neste arquivo, ex.: apps/web/pages, "
+                    "apps/api/app/erp_local/static (telas Estoque e Pedidos) ou "
+                    "apps/api/app/services/garantia_sac.py."
+                ),
             },
             "incluir_testes": {
                 "type": "boolean",
