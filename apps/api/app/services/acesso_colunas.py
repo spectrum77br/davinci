@@ -151,7 +151,7 @@ _PEDIDOS = Tabela(
         Coluna("conta", "Conta"),
         Coluna("corte", "Horário de corte"),
         Coluna("numero", "Número"),
-        Coluna("produtos", "Produtos"),
+        Coluna("produtos", "Descrição"),
         Coluna("sku", "Código"),
         Coluna("qtd", "Quantidade"),
         Coluna("produtos_categoria", "Produtos categoria"),

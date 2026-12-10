@@ -587,7 +587,9 @@ def _item(src, sku, name, quantity, saida=None):
         frozenset(p["categoria"] for p in pieces),
         frozenset(t for p in pieces for t in (p["tag"].split() or [""])),
         [fold(w) for p in pieces for w in (p["sku"], p["nome"])]
-        + ([fold(record)] if saida else []),
+        + ([fold(record)] if saida else [])
+        # M-743: a busca acha também pela Descrição do cadastro (a coluna Descrição da tela).
+        + ([fold(product[0])] if product and product[0] else []),
     )
     src["items"][memo_key] = found = (item, facets)
     return found

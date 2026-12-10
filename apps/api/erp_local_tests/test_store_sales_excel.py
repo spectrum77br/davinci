@@ -73,7 +73,7 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
         "Situação",
         "Conta",
         "Número",
-        "Produtos",
+        "Descrição",
         "Código",
         "Produtos categoria",
         "Produtos condições",
@@ -169,7 +169,7 @@ def test_excel_marked_ones_ignore_filters_and_the_account_number_comes_first(bas
         content, count = store_sales_excel.workbook(db, body)
     assert count == 1
     assert sheet_of(content) == [
-        ["Pedido marketplace", "Código", "Produtos"],
+        ["Pedido marketplace", "Código", "Descrição"],
         ["V2", "2× b007.20", "2× Mala Escudo tamanho 20 - Preta"],
     ]
 
@@ -261,8 +261,10 @@ def test_pedido_gravado_rele_linhas_do_controle_na_lista_resumo_e_excel(base):
         assert [i["quantidade"] for i in linhas] == ["1"] * 5
         planilha, n = store_sales_excel.workbook(db, {"q": "V2", "colunas": ["produtos", "sku"]})
         assert n == 1
+        # M-743: a coluna Descrição traz a Descrição do cadastro (b007.20 renomeado); sem cadastro, o nome do pedido.
+        descricoes = ["Cadastro renomeado", "Cadastro renomeado", *esperados[2:]]
         assert sheet_of(planilha)[1][1:] == [
-            "\n".join(esperados),
+            "\n".join(descricoes),
             "\n".join(i["sku"] for i in venda["display_items"]),
         ]
         resumo = store_sales_resumo.resumo(db, "shopee", SEM_EQUIPE, "V2")

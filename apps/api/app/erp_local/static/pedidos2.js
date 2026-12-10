@@ -157,7 +157,7 @@ const pvColumns=[
  // Qtd (08/12/2026, Marco, ao lado do QTD do Controle de Estoque: "a qtd também poderia ser um desses"): a
  // quantidade de cada item, linha a linha com Produtos e Código; o cabeçalho ordena pela soma da venda.
  // "Quantidade" por extenso no Layout e no Excel; "Qtd" só no cabeçalho da lista (Marco, 08/12/2026).
- ['numero','Número',78],['produtos','Produtos',300],['sku','Código',170],['qtd','Quantidade',64,'Qtd'],['estoque','Estoque',84],['produtos_categoria','Produtos categoria',130],['categoria_venda','Categoria de venda',150],
+ ['numero','Número',78],['produtos','Descrição',300],['sku','Código',170],['qtd','Quantidade',64,'Qtd'],['estoque','Estoque',84],['produtos_categoria','Produtos categoria',130],['categoria_venda','Categoria de venda',150],
  ['produtos_condicoes','Produtos condições',130],['centro_custo','Centro de custo',130],['tag_envio','Tag de envio',130],['cep','CEP',90],
  // Imprimir etiqueta: o botão que abre a etiqueta guardada no sistema, como no Controle de Estoque.
  // Etiqueta: a palavra de sempre (Aguardando, Disponível) e, ao lado, a hora em que ela ficou pronta.
@@ -903,8 +903,9 @@ function pvBar(){
 const pvItems=s=>Array.isArray(s.itens)?s.itens:(Array.isArray(s.skus)?s.skus:[]).map(sku=>({sku,nome:'',quantidade:'1',categoria:'',tag:'',kit:false,componentes:[]}));
 const pvQtyNumber=q=>Number(String(q??'').replace(/\./g,'').replace(',','.'));
 const pvTimes=i=>pvQtyNumber(i.quantidade)>1?`${i.quantidade}× `:'';
-function pvItemTip(i){
- const own=`${pvTimes(i)}${i.nome||i.sku}${i.nome?` (${i.sku})`:''}`;
+// M-743: na Descrição, a dica diz o título do anúncio ("Anúncio: …"); no Código, como antes.
+function pvItemTip(i,anuncio=false){
+ const own=`${anuncio&&i.nome?'Anúncio: ':''}${pvTimes(i)}${i.nome||i.sku}${i.nome?` (${i.sku})`:''}`;
  if(!i.kit||!Array.isArray(i.componentes)||!i.componentes.length)return own;
  return `${own} — ${i.componentes.map(c=>`${pvQtyNumber(c.quantidade)>1?`${c.quantidade}× `:''}${c.nome||c.sku} (${c.sku})`).join(' · ')}`;
 }
@@ -912,9 +913,34 @@ function pvItemTip(i){
 // Produtos e SKU: o kit numa linha, com os de dentro na dica.
 function pvLines(s,fn,{cls='',kitTip=false}={}){
  const items=pvItems(s),td=`<td class="pv-multi${cls?' '+cls:''}">`;if(!items.length)return `${td}${pvDash}</td>`;
- return `${td}${items.map(i=>{const t=fn(i),tip=t===pvDash?'':kitTip?pvItemTip(i):t;return `<span class="pv-linha"${pvTip(tip)}>${esc(t)}</span>`;}).join('')}</td>`;
+ return `${td}${items.map(i=>{const t=fn(i),tip=t===pvDash?'':kitTip?pvItemTip(i,kitTip==='anuncio'):t;return `<span class="pv-linha"${pvTip(tip)}>${esc(t)}</span>`;}).join('')}</td>`;
 }
-const pvProdutoText=i=>`${pvTimes(i)}${i.nome||i.sku||pvDash}`;
+// M-743 (10/12/2026): a coluna Descrição (a chave segue 'produtos': o Layout salvo abre igual) mostra a Descrição
+// do produto no cadastro (Estoque › Produtos, o nome da linha da tabela de preços), achada pelo código do item e,
+// sem ele no cadastro, pelo número (o código sem o armazém do fim: dg010 acha dg010.ci; o kit pelo kit). Sem
+// produto no cadastro, o título do anúncio, como antes (nunca vazio). Uma passada por leitura dos produtos.
+let pvDescGuardada={de:null,tags:null,exato:new Map(),porNumero:new Map()};
+function pvDescMapa(){
+ const produtos=state?.products||[],lidas=typeof numeroTags==='function'?numeroTags():[];
+ const tags=(lidas.length?lidas:pvOpcoes.tags.map(t=>String(t).trim().toLowerCase())).filter(t=>t&&!t.includes('+')),chave=tags.join(' ');
+ if(pvDescGuardada.de===produtos&&pvDescGuardada.tags===chave)return pvDescGuardada;
+ const exato=new Map(),porNumero=new Map();
+ for(const p of produtos){
+  const status=productStatusOf(p),nome=String(p.name||'').trim(),sku=String(p.sku||'').trim().toLowerCase();
+  if(status==='deleted'||!nome||!sku)continue;
+  exato.set(sku,nome);
+  const k=`${hasComposition(p)}|${numeroDoCodigo(sku,tags)}`,ja=porNumero.get(k);
+  if(!ja||(!ja.ativo&&status==='active'))porNumero.set(k,{nome,ativo:status==='active'});
+ }
+ return pvDescGuardada={de:produtos,tags:chave,exato,porNumero};
+}
+function pvDescricao(i){
+ const sku=String(i?.sku||'').trim().toLowerCase();if(!sku)return '';
+ const m=pvDescMapa();if(m.exato.has(sku))return m.exato.get(sku);
+ const numero=numeroDoCodigo(sku,m.tags?m.tags.split(' '):[]),kit=i.kit===true||sku.includes('+');
+ return (m.porNumero.get(`${kit}|${numero}`)||m.porNumero.get(`${!kit}|${numero}`))?.nome||'';
+}
+const pvProdutoText=i=>`${pvTimes(i)}${pvDescricao(i)||i.nome||i.sku||pvDash}`;
 // O rastreio que a pessoa leu agora no selo "Ler na conta" (até a próxima leitura da lista trazê-lo).
 const pvTracking=new Map();
 const pvLabel={aguardando:'Aguardando',disponivel:'Disponível'};
@@ -969,7 +995,7 @@ function pvCell(c,s,key){
   }
   case 'conta':{const plat=s.plataforma||channelNames[s.channel]||s.channel||'';return `<td title="${esc(`${plat} · ${s.store||''}`)}"><span class="pv-conta">${storeMark(s.channel)}<span class="pv-conta-nome">${esc(s.store||pvDash)}</span></span></td>`;}
   case 'numero':return `<td>${esc(s.bling_number||pvDash)}</td>`;
-  case 'produtos':return pvLines(s,pvProdutoText,{kitTip:true,cls:'desc-inteira'});
+  case 'produtos':return pvLines(s,pvProdutoText,{kitTip:'anuncio',cls:'desc-inteira'});
   case 'sku':return pvLines(s,i=>i.sku||pvDash,{cls:'pv-mono',kitTip:true});
   case 'qtd':return pvLines(s,i=>i.quantidade||pvDash,{kitTip:true});
   case 'estoque':return pvLines(s,i=>qty(i.estoque),{kitTip:true});

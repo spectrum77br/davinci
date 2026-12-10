@@ -33,7 +33,7 @@ COLUMNS = {
     "previsao_entrega": ("Previsão de entrega", 18),
     "conta": ("Conta", 26),
     "pedido_marketplace": ("Pedido marketplace", 24),
-    "produtos": ("Produtos", 48),
+    "produtos": ("Descrição", 48),  # M-743: a Descrição do cadastro (chave igual)
     "sku": ("Código", 26),
     "qtd": ("Quantidade", 12),
     "estoque": ("Estoque", 12),
@@ -174,6 +174,11 @@ def _cells(row, keys, situations, por_sku, chamados, catalogo, reembolsos):
     def per_item(text_of):
         return _lines([text_of(i) for i in items])
 
+    def descricao(i):
+        # M-743: a Descrição do produto no cadastro (o registro do item); sem ele, o título do anúncio.
+        p = catalogo.get(stock_consult.registro_do_item(i)) if catalogo is not None else None
+        return (p or {}).get("nome") or i["nome"] or i["sku"]
+
     situation = row["bling_situation"]
     day = row["_day"]
     values = {
@@ -194,7 +199,7 @@ def _cells(row, keys, situations, por_sku, chamados, catalogo, reembolsos):
         "previsao_entrega": lambda: row.get("previsao_entrega") or EMPTY,
         "conta": lambda: f"{row['plataforma']} · {row['store']}",
         "pedido_marketplace": lambda: row["number"] or EMPTY,
-        "produtos": lambda: per_item(lambda i: _times(i["quantidade"]) + (i["nome"] or i["sku"])),
+        "produtos": lambda: per_item(lambda i: _times(i["quantidade"]) + descricao(i)),
         "sku": lambda: per_item(lambda i: _times(i["quantidade"]) + i["sku"] if i["sku"] else ""),
         "qtd": lambda: _quantity(items),
         "estoque": lambda: _stock_cell(items),
