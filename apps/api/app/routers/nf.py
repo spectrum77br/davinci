@@ -1856,17 +1856,20 @@ async def _aplicar_prazo_duvida(numeros: list[str], res: _SemEstoque) -> _SemEst
 # (services/saldo_lojas_erp, M-705), a mesma da Prioridade e do Flex:
 #   * Desligado: nada daqui roda — a conta de hoje, pelo Bling, letra por letra.
 #   * Ligado (`_conferir_pelo_estoque`): o Disponível do Estoque (Físico − Reservado, uma leitura
-#     por volta, depois da Prioridade) por código do item; o kit pela estrutura dele no Estoque (as
-#     peças no armazém do kit). O Disponível já desconta a reserva do próprio pedido (M-540): 0 ou
-#     mais passa; −k: os pedidos mais novos do código que somam k unidades vão para Aguardando
-#     Cancelamento (o FIFO de sempre, `estoque_fifo.negativos_fifo`, sem o físico: a dúvida
-#     físico × virtual não roda). Contam os pedidos que o Estoque reserva — em 6, 21 e 83962, sem a
-#     janela de 30 dias. Código sem registro no Estoque = "não sei": ninguém vai para Aguardando
-#     Cancelamento por ele. A troca recente de código fica para a volta seguinte
-#     (`estoque_fifo.pecas_incertas`). Leitura incompleta ou erro na conta: ninguém vai para
-#     Aguardando Cancelamento, o Bling não é lido e o pedido espera a volta seguinte, com o motivo.
+#     por volta, depois da Prioridade) por NÚMERO (regra nova, 10/12, produto sem tag: dg054,
+#     dg054.ci e dg054.sp são a peça dg054, e a conta é a soma de todos os registros do número; o
+#     item sem tag acha o número sozinho); o kit pela estrutura dele no Estoque (ou, sem ela, a de
+#     um registro do mesmo número), peça a peça no número. O Disponível já desconta a reserva do
+#     próprio pedido (M-540): 0 ou mais passa; −k: os pedidos mais novos do número que somam k
+#     unidades vão para Aguardando Cancelamento (o FIFO de sempre, `estoque_fifo.negativos_fifo`,
+#     sem o físico: a dúvida físico × virtual não roda). Contam os pedidos que o Estoque reserva —
+#     em 6, 21 e 83962, sem a janela de 30 dias. Número sem nenhum registro no Estoque = "não sei":
+#     ninguém vai para Aguardando Cancelamento por ele. A troca recente de código fica para a volta
+#     seguinte quando muda a peça (`estoque_fifo.pecas_incertas`; a troca de tag dentro do mesmo
+#     número se anula). Leitura incompleta ou erro na conta: ninguém vai para Aguardando
+#     Cancelamento, o Bling não é lido e o pedido espera a volta seguinte, com o motivo.
 #   * Observar: a conta de hoje e, além disso, a do Estoque decide e só anota, no motivo do painel:
-#     "Observar · pelo Estoque iria para Aguardando Cancelamento (dg056.ci: Disponível −1)".
+#     "Observar · pelo Estoque iria para Aguardando Cancelamento (dg056: Disponível −1)".
 
 # Em Aberto, Em digitação e Verificar Cancelamento: os pedidos que o Estoque reserva (o Bling não
 # reservava o 83962; erp_local/reserva_pedidos.VIVAS_FIXAS).
@@ -2009,7 +2012,7 @@ def _com_sinal(valor: float) -> str:
 
 
 def nota_observar(disponiveis: dict[str, int]) -> str:
-    """"Observar · pelo Estoque iria para Aguardando Cancelamento (dg056.ci: Disponível −1)"."""
+    """"Observar · pelo Estoque iria para Aguardando Cancelamento (dg056: Disponível −1)"."""
     pecas = "; ".join(f"{p}: Disponível {_com_sinal(v)}" for p, v in sorted(disponiveis.items()))
     return f"{_PREFIXO_OBSERVAR}pelo Estoque iria para Aguardando Cancelamento ({pecas})"
 
@@ -2152,32 +2155,51 @@ async def _conferir_pelo_estoque(
     pecas_cache: dict[str, dict[str, float] | None] = {}
     sem_registro: set[str] = set()
 
+    def _em_numeros(pecas: dict[str, float]) -> dict[str, float]:
+        out: dict[str, float] = {}
+        for p, q in pecas.items():
+            n = leitura.numero_de(p)
+            out[n] = out.get(n, 0.0) + q
+        return out
+
     async def _pecas_do_codigo(
         codigo: str | None, *, do_lote: bool = True
     ) -> dict[str, float] | None:
-        """{peça: unidades por unidade do código}. {} = "não sei" (sem registro e sem estrutura
-        no Estoque: ninguém vai para 83955 por ele); None = kit do Estoque cuja estrutura não deu
-        para ler (quem o leva espera)."""
+        """{NÚMERO da peça: unidades por unidade do código} (regra nova, 10/12: a conta é pelo
+        número — dg054, dg054.ci e dg054.sp são a peça dg054 —, e o código sem tag acha o número
+        sozinho). Kit: a estrutura do Estoque do próprio código ou, sem ela, a de um registro do
+        mesmo número (dg054+a001 → a de dg054.ci+a001.ci), peça a peça no número. {} = "não sei"
+        (nenhum registro do número nem estrutura no Estoque: ninguém vai para 83955 por ele);
+        None = kit do Estoque cuja estrutura não deu para ler (quem o leva espera)."""
         nonlocal estrutura
         c = _sku_min(codigo)
         if not c:
             return {}
         if c in pecas_cache:
             return pecas_cache[c]
-        cv = leitura.codigos.get(c)
-        if cv is not None and not cv.kit:
-            out: dict[str, float] | None = {c: 1.0}
+        n = leitura.numero_de(c)
+        conhecido = leitura.venda_do_numero(n) is not None
+        if conhecido and not leitura.kit_do_numero(n):
+            out: dict[str, float] | None = {n: 1.0}
         else:
-            if cv is None and do_lote:
-                sem_registro.add(c)
+            candidatos = list(dict.fromkeys([c, *(cv.sku for cv in leitura.do_numero(n))]))
+
+            def _abrir(est: dict[str, list[tuple[str, float]]]) -> dict[str, float] | None:
+                for k in candidatos:
+                    if (pecas := abrir_kit(k, est)) is not None:
+                        return _em_numeros(pecas)
+                return None
+
             est = await _estrutura()
-            out = abrir_kit(c, est) if est is not None else None
-            if out is None and est is not None and cv is not None and not leu["fresca"]:
+            out = _abrir(est) if est is not None else None
+            if out is None and est is not None and conhecido and not leu["fresca"]:
                 leu["fresca"] = True  # kit criado depois da cópia: lê de novo, uma vez por volta
                 estrutura = await _estrutura_dos_kits(fresca=True) or est
-                out = abrir_kit(c, estrutura)
-            if out is None and cv is None:
+                out = _abrir(estrutura)
+            if out is None and not conhecido:
                 out = {}
+            if not conhecido and do_lote and not out:
+                sem_registro.add(c)
         pecas_cache[c] = out
         return out
 
@@ -2210,14 +2232,21 @@ async def _conferir_pelo_estoque(
                 sem_estrutura.setdefault(n, []).append(r.item_codigo)
     pecas_lote = {p for v in pecas_item.values() if v for p in v}
     saldos: dict[str, float] = {
-        p: float(d) for p in pecas_lote if (d := leitura.disponivel(p)) is not None
+        p: float(d) for p in pecas_lote if (d := leitura.venda_do_numero(p)) is not None
     }
     entradas: dict[str, float] = {}
     saidas: dict[str, float] = {}
     for (_n, antigo, novo), q in (await _trocas_recentes(session)).items():
-        for codigo, destino in ((antigo, saidas), (novo, entradas)):
-            for p, u in ((await _pecas_do_codigo(codigo, do_lote=False)) or {}).items():
-                destino[p] = destino.get(p, 0.0) + u * q
+        # Pelo número: a troca de tag dentro do mesmo número (dg054.ci → dg054.sp) não muda a soma
+        # e se anula aqui; só a diferença de peças entra ou sai.
+        sai = (await _pecas_do_codigo(antigo, do_lote=False)) or {}
+        entra = (await _pecas_do_codigo(novo, do_lote=False)) or {}
+        for p in set(sai) | set(entra):
+            d = (entra.get(p, 0.0) - sai.get(p, 0.0)) * q
+            if d > 0:
+                entradas[p] = entradas.get(p, 0.0) + d
+            elif d < 0:
+                saidas[p] = saidas.get(p, 0.0) - d
     incertas = pecas_incertas(saldos, entradas, saidas)
     curtas = {p for p, v in saldos.items() if v < 0 and p not in incertas}
     if sem_registro:
@@ -2232,8 +2261,17 @@ async def _conferir_pelo_estoque(
         if est is None:
             sem_kits = True  # quem segura a peça curta pelo kit: não dá para saber
         else:
-            kits_com = {k for k in est if set(abrir_kit(k, est) or {}) & curtas}
-            codigos = sorted(curtas | kits_com)
+            # Pelo número: quem leva a peça curta com qualquer código dela (dg054, dg054.ci…) ou
+            # num kit que a tem (com ou sem tag no código do kit).
+            kits_com = {
+                k for k in est if set(_em_numeros(abrir_kit(k, est) or {})) & curtas
+            }
+            numeros_alvo = curtas | {leitura.numero_de(k) for k in kits_com}
+            codigos = sorted(
+                numeros_alvo
+                | kits_com
+                | {cv.sku for n in numeros_alvo for cv in leitura.do_numero(n)}
+            )
             excluido = aliased(BlingOrder)
             seguram = (
                 await session.execute(

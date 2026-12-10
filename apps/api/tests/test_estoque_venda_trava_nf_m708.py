@@ -588,6 +588,108 @@ async def test_ligado_troca_com_folga_no_codigo_novo_nao_espera(
     assert fila == ["830002"]
 
 
+# ─────────────── regra nova (10/12): a conta é pelo NÚMERO (produto sem tag) ───────────────
+
+
+@pytest.mark.asyncio
+async def test_ligado_item_sem_tag_conta_pelo_numero_com_os_que_tem_tag(
+    db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
+):
+    """dg054 (sem tag) e dg054.sp são o mesmo número: dg054.ci −2 + dg054.sp 1 = −1. O mais novo
+    do número (o 830002, com o código sem tag) vai; o item sem tag não vira "não sei"."""
+    _estoque(monkeypatch, _leitura({"dg054.ci": -2, "dg054.sp": 1}))
+    await _seed_loja(db, admin, plataforma="shopee", bling_store_id="930001")
+    await _seed_qtd(db, numero="830001", sku="dg054.sp", bling_id=700001, pid=561, dias=2)
+    await _seed_qtd(db, numero="830002", sku="dg054", bling_id=700002, pid=562, dias=1)
+    await db.commit()
+    fake = _fake()
+    _usa(monkeypatch, fake)
+
+    await run_auto_enfileirar_nf()
+    fila, fats = await _estado(db)
+    assert fake.chamadas == [(700002, 83955)]
+    assert fila == ["830001"]
+    assert fats == {"830001": "processando", "830002": "sem_estoque"}
+    assert (await _motivos(db))["830002"] == "Aguardando Cancelamento — saldo negativo: dg054"
+    assert fake.pedidos_saldos == []
+
+
+@pytest.mark.asyncio
+async def test_ligado_codigo_com_tag_negativo_e_numero_com_saldo_passa(
+    db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
+):
+    """dg054.ci −3 sozinho faltaria; o número (−3 + 5 = 2) tem: ninguém vai."""
+    _estoque(monkeypatch, _leitura({"dg054.ci": -3, "dg054.sp": 5}))
+    await _seed_loja(db, admin, plataforma="shopee", bling_store_id="930001")
+    await _seed_qtd(db, numero="830001", sku="dg054.ci", bling_id=700001, pid=561, dias=1)
+    await db.commit()
+    fake = _fake()
+    _usa(monkeypatch, fake)
+
+    await run_auto_enfileirar_nf()
+    fila, fats = await _estado(db)
+    assert fake.chamadas == [] and fila == ["830001"]
+    assert fats == {"830001": "processando"}
+
+
+@pytest.mark.asyncio
+async def test_ligado_kit_sem_tag_pela_estrutura_de_um_registro_do_numero(
+    db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
+):
+    """O kit dg053+a001 (sem tag) não tem estrutura própria no Estoque: vale a de
+    dg053.ci+a001.ci, peça a peça no número. a001 (.ci −1 + .sp 0) = −1: o kit, mais novo,
+    vai; o a001.sp mais antigo passa."""
+    _estoque(
+        monkeypatch,
+        _leitura(
+            {"dg053.ci": 1, "a001.ci": -1, "a001.sp": 0, "dg053.ci+a001.ci": 0},
+            kits=("dg053.ci+a001.ci",),
+        ),
+        {"dg053.ci+a001.ci": [("dg053.ci", 1.0), ("a001.ci", 1.0)]},
+    )
+    await _seed_loja(db, admin, plataforma="shopee", bling_store_id="930001")
+    await _seed_qtd(db, numero="830001", sku="a001.sp", bling_id=700001, pid=561, dias=2)
+    await _seed_qtd(db, numero="830002", sku="dg053+a001", bling_id=700002, pid=901, dias=1)
+    await db.commit()
+    fake = _fake()
+    _usa(monkeypatch, fake)
+
+    await run_auto_enfileirar_nf()
+    fila, fats = await _estado(db)
+    assert fake.chamadas == [(700002, 83955)]
+    assert fila == ["830001"]
+    assert (await _motivos(db))["830002"] == (
+        "Aguardando Cancelamento — saldo negativo: dg053+a001"
+    )
+
+
+@pytest.mark.asyncio
+async def test_ligado_troca_de_tag_no_mesmo_numero_nao_espera(
+    db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
+):
+    """A Prioridade de hoje trocou o 830002 de dg054.ci para dg054.sp agora: pelo número a soma é a
+    mesma, a troca se anula e ninguém espera. dg054 = −1: o mais novo vai na hora."""
+    _estoque(monkeypatch, _leitura({"dg054.ci": -1, "dg054.sp": 0}))
+    await _seed_loja(db, admin, plataforma="shopee", bling_store_id="930001")
+    await _seed_qtd(db, numero="830001", sku="dg054.ci", bling_id=700001, pid=561, dias=2)
+    await _seed_qtd(db, numero="830002", sku="dg054.sp", bling_id=700002, pid=562, dias=1)
+    db.add(
+        MargemAudit(
+            pedido_bling="830002", bling_id="700002", sku="dg054.sp", acao="sku",
+            valor_antigo="dg054.ci", valor_novo="dg054.sp", origem="prioridade_estoque",
+        )
+    )
+    await db.commit()
+    fake = _fake()
+    _usa(monkeypatch, fake)
+
+    await run_auto_enfileirar_nf()
+    fila, fats = await _estado(db)
+    assert fake.chamadas == [(700002, 83955)]
+    assert fila == ["830001"]
+    assert (await _motivos(db))["830002"] == "Aguardando Cancelamento — saldo negativo: dg054.sp"
+
+
 @pytest.mark.asyncio
 async def test_trocas_recentes_junta_a_margem_e_as_alteracoes(db: AsyncSession):
     """A mesma troca nas duas trilhas (o Alterar grava as duas) conta uma vez, com a quantidade
@@ -820,3 +922,22 @@ async def test_alterar_observar_e_o_de_hoje(client, db, harry, monkeypatch):
         alt.ROSA: {"disponivel": -1, "falta": True},
     }
     assert "SALDOS" in [c[0] for c in bling.chamadas]
+
+
+async def test_alterar_ligado_pelo_numero_soma_o_codigo_com_tag(client, db, harry, monkeypatch):
+    """Regra nova (10/12): o Rosa (sem tag) com −1 e o mesmo número no .sp com 3: o número tem 2,
+    não falta. O GET mostra o Disponível do número."""
+    await alt._cenario(db, monkeypatch, harry)
+    _estoque_alterar(monkeypatch, {alt.ROSA: -1, f"{alt.ROSA}.sp": 3, alt.SINAL: 4})
+    g = (await client.get(f"{alt.URL}/alteracoes")).json()
+    assert g["estoque"][alt.ROSA] == {"disponivel": 2, "falta": False}
+
+
+async def test_alterar_ligado_o_novo_sem_tag_acha_o_numero(client, db, harry, monkeypatch):
+    """O Azul claro só existe no Estoque como .ci (4): a troca para o código sem tag grava."""
+    await alt._cenario(db, monkeypatch, harry)
+    _estoque_alterar(
+        monkeypatch, {alt.ROSA: -1, f"{alt.ROSA}.sp": 0, alt.SINAL: 4, f"{alt.AZUL_CLARO}.ci": 4}
+    )
+    r = await alt._trocar(client)
+    assert r.status_code == 201, r.text

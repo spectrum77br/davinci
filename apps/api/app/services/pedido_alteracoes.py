@@ -65,8 +65,9 @@ grava se deu certo"):
   peça); em Aguardando/Verificar Cancelamento (83955/83962), que NÃO guardam reserva (medido em
   23/11 e 30/11: a reserva é só das unidades em 6 e 21), falta = saldo < quantidade.
   M-708 (10/12/2026): com o Estoque de venda em Ligado (services/saldo_lojas_erp), a mesma conta
-  da trava da NF pelo Estoque: o Disponível do Estoque e o FIFO dos pedidos que ele reserva (6, 21
-  e 83962); no 83955, Disponível < quantidade. Desligado e Observar: como acima, letra por letra.
+  da trava da NF pelo Estoque: o Disponível do número no Estoque (a soma dos registros) e o FIFO
+  dos pedidos que ele reserva (6, 21 e 83962); no 83955, Disponível < quantidade. Desligado e
+  Observar: como acima, letra por letra.
 - BUSCA COM SALDO (`buscar_com_estoque`): produtos ativos com `products.stock` (o saldo virtual
   que o aviso de estoque manda; o mesmo número do Disponível do ERP) ≥ quantidade. Quem grava
   confere AO VIVO.
@@ -658,12 +659,13 @@ async def _estoque_pelo_estoque_de_venda(
 ) -> dict[str, dict[str, Any]]:
     """M-708 item 5, Ligado: o `estoque_do_pedido` pela conta da trava da NF no Estoque.
 
-    `disponivel`: o Disponível do código no Estoque (Físico − Reservado; o kit, a peça mais curta).
+    `disponivel`: o Disponível do NÚMERO do código no Estoque (regra nova, 10/12: a soma de todos
+    os registros do número — dg054, dg054.ci, dg054.sp —; o código sem tag acha o número sozinho).
     `falta` para ESTE pedido: nas situações que o Estoque reserva (6, 21 e 83962 — o Disponível já
     desconta a reserva dele) pela conta FIFO do Estoque (`routers/nf._conferir_pelo_estoque`); nas
-    outras (83955), Disponível < quantidade. Leitura incompleta, código sem registro no Estoque ou
-    que espera a volta seguinte (troca recente, estrutura do kit): os dois None. Nunca lê o
-    Bling."""
+    outras (83955), Disponível < quantidade. Leitura incompleta, nenhum registro do número no
+    Estoque ou código que espera a volta seguinte (troca recente, estrutura do kit): os dois None.
+    Nunca lê o Bling."""
     from app.routers import nf as nf_router
 
     alvo = {_chave(s) for s in skus} if skus is not None else None
@@ -1002,9 +1004,10 @@ async def _conferir_estoque_da_troca(
     `find_active_product_by_sku`) ≥ a quantidade do item, e o antigo SEM estoque para este pedido
     (`estoque_do_pedido`, a mesma conta do GET). Sem leitura = `indisponivel`.
 
-    M-708 item 5: com o Estoque de venda em Ligado, o saldo do novo é o Disponível dele no Estoque
-    (sem registro no Estoque: sem estoque) e o antigo, a conta da trava da NF pelo Estoque; leitura
-    incompleta = `indisponivel`. Desligado e Observar: como acima."""
+    M-708 item 5: com o Estoque de venda em Ligado, o saldo do novo é o Disponível do NÚMERO dele no
+    Estoque (a soma dos registros; nenhum registro do número: sem estoque) e o antigo, a conta da
+    trava da NF pelo Estoque; leitura incompleta = `indisponivel`. Desligado e Observar: como
+    acima."""
     from app.routers import nf as nf_router
 
     sku_novo = str(prod.get("sku") or "").strip()
