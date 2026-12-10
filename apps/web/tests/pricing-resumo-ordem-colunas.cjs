@@ -135,11 +135,13 @@ async function soltar(t, { pega, alvo }) {
 }
 const arrastar = async (t, c, antesDe, op) => soltar(t, await levar(t, c, antesDe, op))
 // Menu, cabeçalho e linhas na ordem `naTela` (`noMenu`: as três, marcadas ou não).
-function confere(t, naTela, onde, noMenu = naTela) {
+// M-721: as 6 primeiras não arrastam, mas o Layout também as esconde (`fixas` = false no Limpar).
+function confere(t, naTela, onde, noMenu = naTela, fixas = true) {
   assert.deepEqual(t.menu(), noMenu.map((c) => ROTULOS[c]), `${onde}: menu`)
-  assert.deepEqual(t.cab(), [...PARADAS, ...naTela.map((c) => ROTULOS[c])], `${onde}: cabeçalho`)
+  assert.deepEqual(t.cab(), [...(fixas ? PARADAS : []), ...naTela.map((c) => ROTULOS[c])], `${onde}: cabeçalho`)
   const celulas = { resumo: 'Resumo r1', erro: 'Sim', melhoria: 'Escreva a melhoria' }
-  assert.deepEqual(t.corpo(), ['Celular', 'Amazon', 'conta r1', '1', 'Tarefa r1', '04/12/2026 12:00', ...naTela.map((c) => celulas[c])], `${onde}: linha`)
+  const paradas = ['Celular', 'Amazon', 'conta r1', '1', 'Tarefa r1', '04/12/2026 12:00']
+  assert.deepEqual(t.corpo(), [...(fixas ? paradas : []), ...naTela.map((c) => celulas[c])], `${onde}: linha`)
 }
 
 ;(async () => {
@@ -301,7 +303,8 @@ function confere(t, naTela, onde, noMenu = naTela) {
     await t.clicar('[data-campo="layout-resumo"]')
     confere(t, nova, 'de volta no lugar')
     await t.clicar('[data-acao="layout-limpar"]')
-    confere(t, [], 'Limpar', nova)
+    confere(t, [], 'Limpar', nova, false)
+    assert.equal(t.qq('[data-linha-resumo]').length, 3, 'Limpar: as linhas ficam')
     await t.clicar('[data-acao="layout-marcar-todas"]')
     confere(t, nova, 'Marcar todas')
     assert.equal(localStorage.getItem(CHAVE), JSON.stringify(nova))
@@ -312,6 +315,101 @@ function confere(t, naTela, onde, noMenu = naTela) {
     assert.deepEqual({ ...localStorage }, { [CHAVE_OCULTAS]: 'melhoria' })
     assert.equal(t.qq('[data-linha-resumo]').length, 3)
     t.fechar()
+  }
+  // ---------- M-721: o Filtrar das outras colunas (Conta com a barra, Tarefa, Data e hora, Resumo, Melhoria)
+  {
+    const r4 = {
+      ...linha('r4', '09:00', true), executada_em: '2026-12-03T09:00:00-03:00', plataforma: 'shopee', conta: 'Kia',
+      equipe: '1 / 2', tarefa: 'Corrigir anúncios\n1. Amazon\n2. Shopee', resumo: '',
+    }
+    LINHAS.push(r4)
+    try {
+      const t = await montar()
+      const contas = () => t.qq('[data-linha-resumo]').map((tr) => tr.cells[2].textContent.trim())
+      const opcoes = (c) => t.qq(`[data-caixa-filtro="${c}"] [data-opcao-filtro]`).map((x) => x.dataset.opcaoFiltro.slice(c.length + 1))
+      const marcar = async (v) => { t.q(`[data-opcao-filtro="${v}"]`).click(); await esperar() }
+      const digitar = async (campo, texto) => {
+        const i = t.q(`[data-campo="${campo}"]`)
+        i.value = texto
+        i.dispatchEvent(new window.Event('input', { bubbles: true }))
+        await esperar()
+      }
+      const rotulo = (c) => t.q(`[data-filtrar="${c}"]`).textContent.trim()
+      // As 6 primeiras no Layout: caixinha e Filtrar, sem alça (não trocam de lugar).
+      assert.deepEqual(t.qq('[data-layout-fixa]').map((x) => x.dataset.layoutFixa), ['departamento', 'plataforma', 'conta', 'equipe', 'tarefa', 'data'])
+      assert.equal(t.qq('[data-layout-fixas] .ordem-alca').length, 0)
+      assert.deepEqual(t.qq('[data-filtrar]').map((x) => x.textContent.trim()), ['Filtrar', 'Filtrar', 'Filtrar', 'Filtrar', 'Filtrar', 'Filtrar', 'Filtrar', 'Filtro ligado', 'Filtrar'], 'o Erro abre em Sim')
+      // Erro = Sim e Não: as 4 linhas.
+      await t.clicar('[data-filtrar="erro"]')
+      await marcar('erro:nao')
+      assert.deepEqual(contas(), ['conta r1', 'conta r2', 'conta r3', 'Kia'])
+      assert.equal(t.q('[data-acao="layout-resumo"]').dataset.filtroLigado, undefined)
+      // Conta: abrir fecha a do Erro; o mesmo estado do botão Contas da barra; a busca encolhe a lista.
+      await t.clicar('[data-filtrar="conta"]')
+      assert.deepEqual(t.qq('[data-caixa-filtro]').map((c) => c.dataset.caixaFiltro), ['conta'])
+      assert.deepEqual(opcoes('conta'), ['conta r1', 'conta r2', 'conta r3', 'kia'])
+      await marcar('conta:kia')
+      assert.deepEqual(contas(), ['conta r1', 'conta r2', 'conta r3'])
+      assert.equal(rotulo('conta'), 'Filtro ligado')
+      assert.equal(t.q('[data-acao="layout-resumo"]').dataset.filtroLigado, '1', 'o botão Layout fica cheio')
+      const naBarra = t.qq('[data-menu-contas] label').find((l) => l.textContent.trim() === 'Kia')
+      assert.equal(naBarra.querySelector('input').checked, false, 'desmarcada também no Contas ▾')
+      naBarra.querySelector('input').click()
+      await esperar()
+      assert.equal(t.q('[data-opcao-filtro="conta:kia"]').checked, true, 'e o contrário')
+      assert.deepEqual(contas(), ['conta r1', 'conta r2', 'conta r3', 'Kia'])
+      await digitar('busca-filtro-conta', 'KI')
+      assert.deepEqual(opcoes('conta'), ['kia'])
+      await t.clicar('[data-acao="filtro-conta-limpar"]')
+      assert.deepEqual(contas(), ['conta r1', 'conta r2', 'conta r3'], 'Limpar com busca: só a encontrada')
+      await t.clicar('[data-acao="filtro-conta-marcar-todas"]')
+      assert.deepEqual(contas(), ['conta r1', 'conta r2', 'conta r3', 'Kia'])
+      // Tarefa: pelo título (o 1º item).
+      await t.clicar('[data-filtrar="tarefa"]')
+      assert.equal(t.q('[data-campo="busca-filtro-tarefa"]').value, '', 'a busca zera ao trocar de caixa')
+      assert.deepEqual(opcoes('tarefa'), ['Corrigir anúncios', 'Tarefa r1', 'Tarefa r2', 'Tarefa r3'])
+      await marcar('tarefa:Tarefa r1')
+      assert.deepEqual(contas(), ['conta r2', 'conta r3', 'Kia'])
+      await marcar('tarefa:Tarefa r1')
+      // Data e hora: por dia, do mais novo.
+      await t.clicar('[data-filtrar="data"]')
+      assert.deepEqual(opcoes('data'), ['2026-12-04', '2026-12-03'])
+      assert.deepEqual(t.qq('[data-caixa-filtro="data"] label').map((l) => l.textContent.trim()), ['04/12/2026', '03/12/2026'])
+      await marcar('data:2026-12-04')
+      assert.deepEqual(contas(), ['Kia'])
+      assert.equal(rotulo('data'), 'Filtro ligado')
+      await marcar('data:2026-12-04')
+      // Resumo: o texto digitado (sem acento, sem maiúscula) e o "— (vazio)".
+      await t.clicar('[data-filtrar="resumo"]')
+      assert.deepEqual(t.qq('[data-caixa-filtro="resumo"] label').map((l) => l.textContent.trim()), ['Com texto', '— (vazio)'])
+      await digitar('busca-filtro-resumo', 'RESUMO R2')
+      assert.deepEqual(contas(), ['conta r2'])
+      assert.equal(rotulo('resumo'), 'Filtro ligado')
+      await digitar('busca-filtro-resumo', '')
+      await marcar('resumo:vazio')
+      assert.deepEqual(contas(), ['conta r1', 'conta r2', 'conta r3'], 'sem o Kia (resumo vazio)')
+      await marcar('resumo:vazio')
+      // Melhoria: só a das linhas com erro conta.
+      await t.clicar('[data-filtrar="melhoria"]')
+      await marcar('melhoria:vazio')
+      assert.deepEqual(contas(), ['conta r2'])
+      await marcar('melhoria:vazio')
+      await digitar('busca-filtro-melhoria', 'token')
+      assert.deepEqual(contas(), ['conta r2'])
+      // Excel: as linhas filtradas e as colunas à vista (Conta escondida).
+      await t.clicar('[data-campo="layout-conta"]')
+      planilhas.length = 0
+      await t.clicar('[data-acao="excel-resumo"]')
+      assert.equal(planilhas.length, 1)
+      assert.equal(planilhas[0].length, 2, 'cabeçalho + 1 linha')
+      assert.ok(!planilhas[0][0].includes('Conta'), 'sem a coluna escondida')
+      assert.ok(planilhas[0][0].includes('Melhoria'))
+      // Nada de filtro guardado: só as colunas, na chave de sempre.
+      assert.deepEqual({ ...localStorage }, { [CHAVE_OCULTAS]: 'conta' })
+      t.fechar()
+    } finally {
+      LINHAS.splice(LINHAS.indexOf(r4), 1)
+    }
   }
   // Chave estragada, desconhecida, repetida ou incompleta (ler não grava).
   for (const [texto, esperada] of [

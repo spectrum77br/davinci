@@ -50,8 +50,14 @@ function modulo(nomes, ctx, expor, extra = '') {
 const BASE = ['ROTULO_PLATAFORMA', 'rotuloPlataforma', 'compararAZ', 'FORMATO_DATA_HORA', 'textoDataHora', 'textoEquipe',
   'ordenarLinhas', 'SEM_EQUIPE', 'chaveConta', 'chavesEquipe', 'opcoesPlataforma', 'opcoesContas', 'opcoesEquipe',
   'ITENS_LAYOUT', 'OPCOES_FILTRO', 'filtrosIniciais', 'filtrarLinhas', 'OPCOES_DATA', 'diasAntes', 'periodoInvalidoEm',
-  'intervaloDaData', 'linhasExcel', 'slugDepartamento', 'lerColunasOcultas']
+  'intervaloDaData', 'linhasExcel', 'slugDepartamento', 'COLUNAS_FIXAS', 'lerColunasOcultas']
 const P = modulo(BASE, {}, BASE)
+// M-721: o Filtrar das 9 colunas (dependências de filtroLinhaLigado, marcarTodasDoFiltro, linhasFiltradas…).
+const FILTRAR_M721 = ['COLUNAS_FIXAS', 'fixasNoLayout', 'filtrosColunas', 'buscasTexto', 'buscaDoFiltro', 'FILTROS_DE_TEXTO',
+  'OPCOES_TEXTO', 'VAZIO_DO_FILTRO', 'ehFiltroDeTexto', 'semAcento', 'QUEBRA_TAREFA', 'NUMERO_DO_ITEM', 'COMECA_COM_NUMERO', 'separarNumeros', 'espacoDepoisDoNumero', 'itensDaTarefa', 'tituloDaTarefa', 'FORMATO_DATA_HORA', 'textoDataHora',
+  'diaDaLinha', 'textoDaMelhoria', 'valoresDaLinha', 'opcoesPlataforma', 'opcoesContas', 'opcoesEquipe', 'plataformasPresentes',
+  'contasPresentes', 'equipesPresentes', 'opcoesDasLinhas', 'opcoesDaColuna', 'desmarcadosDa', 'filtrarColuna', 'opcoesNaCaixa',
+  'buscarTexto', 'passaNasColunas']
 
 // O exemplo do pedido (Celular, Amazon): tarefa de cobrança dos anúncios às
 // 13:24 e de preços às 12:39 (Brasília), 5 contas cada; atlas e vortan com erro.
@@ -151,12 +157,15 @@ const EXEMPLO = [
 // ---------- 3) Layout: Resumo, Erro (Filtrar: Não / Sim), Melhoria; abre com Erro = Sim
 {
   assert.deepEqual(P.ITENS_LAYOUT.map((i) => i.rotulo), ['Resumo', 'Erro', 'Melhoria'], 'na ordem da tabela (M-479)')
-  assert.deepEqual(P.ITENS_LAYOUT.filter((i) => i.filtro).map((i) => i.rotulo), ['Erro'], '"Filtrar" só no Erro')
+  // M-721: "Filtrar" nas três (e nas 6 primeiras, fora da ordem: COLUNAS_FIXAS).
+  assert.deepEqual(P.ITENS_LAYOUT.filter((i) => i.filtro).map((i) => i.rotulo), ['Resumo', 'Erro', 'Melhoria'], '"Filtrar" em todas')
+  assert.deepEqual(P.COLUNAS_FIXAS.map((c) => c.rotulo), ['Centro de custo', 'Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora'])
   assert.deepEqual(P.OPCOES_FILTRO.erro.map((o) => o.label), ['Não', 'Sim'])
   assert.deepEqual([...P.filtrosIniciais().erro], ['nao'], 'começa com o "Não" desmarcado (Erro = Sim)')
   assert.notEqual(P.filtrosIniciais().erro, P.filtrosIniciais().erro, 'cada zerar ganha um conjunto novo')
   // Lembradas no navegador: só as colunas (chaves que existem).
   assert.deepEqual(P.lerColunasOcultas('erro, melhoria,kit,,resumo'), ['erro', 'melhoria', 'resumo'])
+  assert.deepEqual(P.lerColunasOcultas('conta,data,x'), ['conta', 'data'], 'M-721: as 6 primeiras também')
   assert.deepEqual(P.lerColunasOcultas(null), [])
 
   const nomes = ['ITENS_LAYOUT', 'OPCOES_FILTRO', 'filtrosIniciais', 'colunasOcultas', 'mostraColuna', 'mostrarColuna',
@@ -165,9 +174,11 @@ const EXEMPLO = [
     'aoAbrirFecharLayout', 'zerarFiltrosResumo',
     'ROTULO_PLATAFORMA', 'rotuloPlataforma', 'compararAZ', 'ordenarLinhas', 'SEM_EQUIPE', 'chaveConta', 'chavesEquipe',
     'filtrarLinhas', 'linhas', 'linhasOrdenadas', 'plataformasDesmarcadas', 'contasDesmarcadas', 'equipesDesmarcadas',
-    'deptosDesmarcados', 'linhasDosDeptos', 'linhasFiltradas']
+    'deptosDesmarcados', 'linhasDosDeptos', 'linhasFiltradas', ...FILTRAR_M721.filter((x) => !['textoDataHora', 'FORMATO_DATA_HORA'].includes(x))]
   let buscas = 0
-  const m = modulo(nomes, { carregar: async () => { buscas++ } }, nomes.filter((x) => !['ITENS_LAYOUT', 'OPCOES_FILTRO'].includes(x)))
+  const m = modulo(['FORMATO_DATA_HORA', 'textoDataHora', ...nomes],
+    { carregar: async () => { buscas++ }, deptos: ref([]), variosDeptos: ref(false) },
+    nomes.filter((x) => !['ITENS_LAYOUT', 'OPCOES_FILTRO', 'COLUNAS_FIXAS'].includes(x)))
   m.linhas.value = EXEMPLO
   // Ao abrir: 4 linhas (atlas e vortan, 13:24 e 12:39), todas com erro;
   // "Filtro ligado" e a borda azul no Layout.
@@ -187,6 +198,28 @@ const EXEMPLO = [
   assert.equal(m.filtroLayoutLigado.value, false)
   assert.equal(m.erroDaBusca(m.filtrosLinhas.value.erro), null)
   assert.equal(buscas, 1)
+  // M-721 (revisão): o título da tarefa é o da sub-aba Tarefas, letra por letra (as funções copiadas
+  // do PrecosTarefas.vue são iguais às de lá).
+  {
+    const fTarefas = path.resolve(__dirname, '../components/PrecosTarefas.vue')
+    const setupTarefas = parse(fs.readFileSync(fTarefas, 'utf8'), { filename: fTarefas }).descriptor.scriptSetup.content
+    const srcTarefas = ts.createSourceFile(fTarefas, setupTarefas, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+    const texto = (src, nome) => src.statements.find((st) => (ts.isFunctionDeclaration(st) && st.name?.text === nome)
+      || (ts.isVariableStatement(st) && st.declarationList.declarations.some((d) => d.name.getText(src) === nome)))?.getText(src)
+    for (const n of ['QUEBRA_TAREFA', 'NUMERO_DO_ITEM', 'COMECA_COM_NUMERO', 'separarNumeros', 'espacoDepoisDoNumero', 'itensDaTarefa']) {
+      assert.ok(texto(srcTarefas, n), `${n} nas Tarefas`)
+      assert.equal(texto(source, n), texto(srcTarefas, n), `${n} igual no Resumo e nas Tarefas`)
+    }
+    for (const [t, titulo] of [
+      ['Conferir preços\n1. Amazon\n2. Shopee', 'Conferir preços'],
+      ['Corrigir anúncios 1. Amazon 2. Shopee', 'Corrigir anúncios'],
+      ['1. Abrir 2. Salvar', '1. Abrir'],
+      ['1.Abrir', '1. Abrir'],
+      ['Subir 2.5% no preço', 'Subir 2.5% no preço'],
+      ['  \n  ', ''],
+      [null, ''],
+    ]) assert.equal(m.tituloDaTarefa(t), titulo, JSON.stringify(t))
+  }
   m.marcarTodasDoFiltro('erro', false)
   assert.equal(m.linhasFiltradas.value.length, 0, 'Limpar desmarca as duas')
   assert.equal(buscas, 1, 'nenhuma marcada: o servidor não filtra, a tela esconde tudo')
@@ -215,7 +248,8 @@ const EXEMPLO = [
   m.mostrarColuna('resumo', false)
   assert.deepEqual(m.colunasOcultas.value, ['resumo'])
   m.marcarColunasLayout(false)
-  assert.deepEqual(m.colunasOcultas.value, ['resumo', 'erro', 'melhoria'])
+  // M-721: as 9 (o Centro de custo só com mais de um na tela).
+  assert.deepEqual(m.colunasOcultas.value, ['plataforma', 'conta', 'equipe', 'tarefa', 'data', 'resumo', 'erro', 'melhoria'])
   assert.deepEqual([...m.filtrosLinhas.value.erro], ['nao'], 'Limpar das colunas não mexe no filtro')
   m.marcarColunasLayout(true)
   assert.deepEqual(m.colunasOcultas.value, [])
@@ -225,7 +259,8 @@ const EXEMPLO = [
   assert.equal(m.filtroLayoutAberto.value, null)
   // O filtro não é lembrado no navegador: só as colunas vão ao localStorage.
   assert.doesNotMatch(setup, /gravarPreferencia\([^)]*filtrosLinhas/)
-  assert.match(setup, /const filtrosLinhas = ref<Record<FiltroResumo, Set<string>>>\(filtrosIniciais\(\)\)/)
+  assert.match(setup, /const filtrosLinhas = ref<Record<'erro', Set<string>>>\(filtrosIniciais\(\)\)/)
+  assert.doesNotMatch(setup, /gravarPreferencia\([^)]*(filtrosColunas|buscasTexto)/, 'M-721: os Filtrar novos também não')
   assert.match(setup, /watch\(colunasOcultas, \(v\) => gravarPreferencia\(CHAVE_COLUNAS_OCULTAS, v\.join\(','\)\)\)/)
   // M-718: a chave da Vendas continua 'precos.resumo.colunasOcultas' (a das outras áreas, à parte).
   assert.match(setup, /const PREFIXO_GUARDADO = areaDaTela \? `gerente\.\$\{areaDaTela\}\.resumo` : 'precos\.resumo'/)
@@ -247,7 +282,9 @@ const EXEMPLO = [
   const props = { segmentId: 'seg-celular', departamentoNome: 'Celular' }
   const nomes = ['OPCOES_FILTRO', 'filtrosIniciais', 'filtrosLinhas', 'filtroLayoutAberto', 'marcarOpcaoFiltro',
     'erroDaBusca', 'zerarFiltrosResumo', 'plataformasDesmarcadas', 'contasDesmarcadas', 'equipesDesmarcadas', 'buscaContas',
-    'editandoId', 'textoMelhoria', 'desistirMelhoria', 'linhas', 'cortado', 'deptos', 'deptosDesmarcados', 'abertas']
+    'editandoId', 'textoMelhoria', 'desistirMelhoria', 'linhas', 'cortado', 'deptos', 'deptosDesmarcados', 'abertas',
+    // M-721
+    'filtrosColunas', 'buscasTexto', 'buscaDoFiltro', 'desmarcadosDa', 'filtrarColuna']
   const m = modulo(nomes, {
     props,
     watch: (fonte, fn) => { assert.equal(fonte(), 'seg-celular'); cb = fn },
@@ -264,8 +301,11 @@ const EXEMPLO = [
   m.abertas.value = new Set(['r1', 'r2'])
   m.linhas.value = EXEMPLO
   m.cortado.value = true
+  m.filtrosColunas.value = { tarefa: ['x'], data: ['2026-12-01'] }
+  m.buscasTexto.value = { resumo: 'frete' }
   carregou = 0
   cb()
+  assert.deepEqual([m.filtrosColunas.value, m.buscasTexto.value], [{}, {}], 'M-721: os Filtrar das colunas zeram')
   assert.deepEqual([...m.filtrosLinhas.value.erro], ['nao'], 'volta para Erro = Sim')
   assert.equal(m.filtroLayoutAberto.value, null)
   assert.deepEqual([m.plataformasDesmarcadas.value, m.contasDesmarcadas.value, m.equipesDesmarcadas.value, m.deptosDesmarcados.value], [[], [], [], []])
@@ -388,7 +428,10 @@ async function main() {
     }
     const nomesT = [...nomes, 'variosDeptos', 'nomeDoDepto', 'deptosDesmarcados', 'rotuloFiltroDeptos', 'linhasOrdenadas', 'linhasDosDeptos',
       'linhasFiltradas', 'plataformasDesmarcadas', 'contasDesmarcadas', 'equipesDesmarcadas', 'ROTULO_PLATAFORMA', 'rotuloPlataforma',
-      'compararAZ', 'ordenarLinhas', 'SEM_EQUIPE', 'chaveConta', 'chavesEquipe', 'filtrarLinhas', 'OPCOES_FILTRO']
+      'compararAZ', 'ordenarLinhas', 'SEM_EQUIPE', 'chaveConta', 'chavesEquipe', 'filtrarLinhas', 'OPCOES_FILTRO',
+      // M-721: o Filtrar das colunas que não estão na barra
+      'filtrosColunas', 'buscasTexto', 'FILTROS_DE_TEXTO', 'VAZIO_DO_FILTRO', 'semAcento', 'QUEBRA_TAREFA', 'NUMERO_DO_ITEM', 'COMECA_COM_NUMERO', 'separarNumeros', 'espacoDepoisDoNumero', 'itensDaTarefa', 'tituloDaTarefa', 'FORMATO_DATA_HORA',
+      'textoDataHora', 'diaDaLinha', 'textoDaMelhoria', 'valoresDaLinha', 'passaNasColunas']
     const t = modulo(nomesT, ctxT, nomesT.filter((x) => x !== 'OPCOES_FILTRO'))
     assert.equal(t.variosDeptos.value, true)
     t.escolhaData.value = 'dias7'
@@ -523,7 +566,7 @@ async function main() {
   const abriuCampo = []
   let selecionado = ''
   const nomes = ['abertas', 'temTextoSelecionado', 'alternarLinha', 'nColunas', 'quemEscreveuMelhoria',
-    'editandoId', 'cliqueNaMelhoria']
+    'editandoId', 'cliqueNaMelhoria', 'COLUNAS_FIXAS', 'fixasNoLayout']
   const variosDeptos = ref(false)
   const ocultas = ref([])
   const m = modulo(nomes, {
@@ -575,6 +618,10 @@ async function main() {
   assert.equal(m.nColunas.value, 7)
   ocultas.value = []
   assert.equal(m.nColunas.value, 9)
+  // M-721: as 6 primeiras também saem pelo Layout.
+  ocultas.value = ['conta', 'data', 'departamento']
+  assert.equal(m.nColunas.value, 6)
+  ocultas.value = []
   // Quem escreveu a melhoria e quando (Brasília), embaixo do texto inteiro.
   assert.equal(m.quemEscreveuMelhoria({ melhoria_por_nome: 'israel', melhoria_em: '2026-12-01T17:00:00Z' }), 'por israel em 01/12/2026 14:00')
   assert.equal(m.quemEscreveuMelhoria({ melhoria_por_nome: null, melhoria_em: '2026-12-01T17:00:00Z' }), 'em 01/12/2026 14:00')
@@ -672,7 +719,9 @@ async function main() {
   // 04/12/2026: a coluna Departamento na frente, só com mais de um departamento na tela
   // (100px, à esquerda, o mesmo cabeçalho); as outras são as de antes.
   assert.equal(thsTodos[0].texto, 'Centro de custo')
-  assert.match(thsTodos[0].attrs, /^ v-if="variosDeptos" class="h-6 w-\[100px\] px-2 py-0 align-middle text-left text-\[11px\] font-semibold leading-\[14px\]" data-coluna="departamento"$/)
+  // M-721: as 6 primeiras também saem pelo Layout (mostraColuna).
+  assert.deepEqual(thsTodos.slice(1, 6).map((t) => /^ v-if="mostraColuna\('(\w+)'\)"/.exec(t.attrs)?.[1]), ['plataforma', 'conta', 'equipe', 'tarefa', 'data'])
+  assert.match(thsTodos[0].attrs, /^ v-if="variosDeptos && mostraColuna\('departamento'\)" class="h-6 w-\[100px\] px-2 py-0 align-middle text-left text-\[11px\] font-semibold leading-\[14px\]" data-coluna="departamento"$/)
   const ths = thsTodos.slice(1)
   assert.deepEqual(ths.map((t) => t.texto), ['Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora', 'Resumo', 'Erro', 'Melhoria'])
   const largura = (t) => (/ w-\[(\d+)px\]/.exec(t.attrs) || [])[1] ?? null
@@ -717,7 +766,8 @@ async function main() {
   const corpo = tabela.slice(tabela.indexOf('<tbody>'), iDet)
   const tds = [...corpo.matchAll(/<td\b([^>]*)>/g)].map((m) => m[1])
   // (a 1ª é a do Departamento, só com vários na tela.)
-  assert.match(tds[0], /^ v-if="variosDeptos" class="px-2 py-1 text-left" data-coluna="departamento"$/)
+  assert.match(tds[0], /^ v-if="variosDeptos && mostraColuna\('departamento'\)" class="px-2 py-1 text-left" data-coluna="departamento"$/)
+  assert.deepEqual(tds.slice(1, 6).map((a) => /^ v-if="mostraColuna\('(\w+)'\)"/.exec(a)?.[1]), ['plataforma', 'conta', 'equipe', 'tarefa', 'data'])
   assert.deepEqual(tds.slice(1).map((a) => (/text-(left|center)/.exec(a) || [])[1]), ['left', 'center', 'center', 'left', 'center', 'left', 'center', 'left'])
   // Tarefa e Resumo numa linha, cortados com "…", inteiros ao passar o mouse.
   assert.match(corpo, /<div class="truncate" :title="l\.tarefa">\{\{ l\.tarefa \}\}<\/div>/)
@@ -764,10 +814,10 @@ async function main() {
   }
   // A coluna e o filtro só com mais de um departamento na tela.
   assert.match(tpl, /<PopoverRoot v-if="variosDeptos">[\s\S]*?data-filtro-departamento/)
-  assert.match(tpl, /<th v-if="variosDeptos"[^>]*data-coluna="departamento">Centro de custo<\/th>/)
+  assert.match(tpl, /<th v-if="variosDeptos && mostraColuna\('departamento'\)"[^>]*data-coluna="departamento">Centro de custo<\/th>/)
   // M-500: nenhum "Departamento" visível no template do Resumo (só nos comentários e nas chaves).
   assert.doesNotMatch(tpl.replace(/<!--[\s\S]*?-->/g, ''), />[^<]*Departamento|"Departamento/)
-  assert.match(tpl, /<td v-if="variosDeptos"[^>]*data-coluna="departamento">\s*<div class="truncate">\{\{ nomeDoDepto\(l\.depto\) \|\| '—' \}\}<\/div>/)
+  assert.match(tpl, /<td v-if="variosDeptos && mostraColuna\('departamento'\)"[^>]*data-coluna="departamento">\s*<div class="truncate">\{\{ nomeDoDepto\(l\.depto\) \|\| '—' \}\}<\/div>/)
 }
 console.log('pricing-resumo: ok')
 }

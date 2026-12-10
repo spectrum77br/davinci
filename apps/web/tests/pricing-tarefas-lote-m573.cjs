@@ -392,7 +392,7 @@ const CABECALHO_EXCEL = ['Centro de custo', 'Plataforma', 'Conta', 'Tarefa', 'Fr
     // A caixinha fica fora do Layout.
     await t.clicar('[data-acao="layout-tarefas"]')
     assert.deepEqual([...t.$('[data-menu-layout-tarefas]').querySelectorAll('[data-ordem-item]')].map((x) => x.getAttribute('data-ordem-item')),
-      ['departamento', 'conta', 'tarefa', 'frequencia', 'cobranca'])
+      ['departamento', 'plataforma', 'conta', 'tarefa', 'frequencia', 'cobranca'], 'M-721: a Plataforma também está no Layout')
     // Os nomes de hoje: "desconto" duas vezes (Amazon e ML).
     assert.equal(t.linhas().filter((tr) => t.nomeDa(tr) === 'desconto').length, 2)
     t.fechar()

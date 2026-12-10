@@ -48,6 +48,15 @@
 // telas (o Estoque primeiro), com `area`: só as linhas das tarefas da área (?area= na leitura; a
 // Vendas, sem `area`, lê como antes). `vazio`: a frase da tabela sem linhas do Gerente da área (a
 // Vendas não tem). O Layout de cada área fica guardado à parte neste navegador.
+//
+// M-721 (10/12/2026, Prévia 134; pedido do dono): o Layout ▾ lista as 9 colunas (Centro de custo,
+// Plataforma, Conta, Equipe, Tarefa, Data e hora, Resumo, Erro, Melhoria), todas com a caixinha e o
+// "Filtrar" (molde: Layout da Compras › Compras). As 6 primeiras ficam paradas (só Resumo, Erro e
+// Melhoria trocam de lugar, como antes). Centro de custo, Plataforma, Conta e Equipe usam o MESMO
+// filtro dos botões da barra; o Erro, o de hoje (abre em Sim, vai ao servidor); Tarefa pelo título (o
+// 1º item); Data e hora por dia (das linhas que vieram: a Data da barra continua mandando o período);
+// Resumo e Melhoria pelo texto ("Buscar…") e pelo vazio. Nenhum filtro fica guardado (só as colunas,
+// nas mesmas chaves). O Excel sai com o filtrado e o visível.
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, RefreshCw, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -235,14 +244,27 @@ function opcoesEquipe(linhas: ResumoOut[]): Opcao[] {
 // M-479 (04/12/2026): na ordem de fábrica (a do "Ordem original"). Arrastando a linha no
 // Layout ▾ (peça comum, M-470), elas trocam de lugar entre si; as 6 primeiras colunas da
 // tabela ficam paradas. Marcar e desmarcar não mexem na ordem.
-type ColunaResumo = 'erro' | 'melhoria' | 'resumo'
-type FiltroResumo = 'erro'
-type ItemLayout = { chave: ColunaResumo; rotulo: string; filtro: FiltroResumo | null }
+// M-721: as 6 primeiras (paradas, na ordem da tabela) também entram, com caixinha e Filtrar.
+type ColunaFixa = 'departamento' | 'plataforma' | 'conta' | 'equipe' | 'tarefa' | 'data'
+type ColunaDaOrdem = 'erro' | 'melhoria' | 'resumo'
+type ColunaResumo = ColunaFixa | ColunaDaOrdem
+type FiltroResumo = ColunaResumo
+type ItemLayout = { chave: ColunaDaOrdem; rotulo: string; filtro: FiltroResumo | null }
 const ITENS_LAYOUT: ItemLayout[] = [
-  { chave: 'resumo', rotulo: 'Resumo', filtro: null },
+  { chave: 'resumo', rotulo: 'Resumo', filtro: 'resumo' },
   { chave: 'erro', rotulo: 'Erro', filtro: 'erro' },
-  { chave: 'melhoria', rotulo: 'Melhoria', filtro: null },
+  { chave: 'melhoria', rotulo: 'Melhoria', filtro: 'melhoria' },
 ]
+const COLUNAS_FIXAS: { chave: ColunaFixa; rotulo: string }[] = [
+  { chave: 'departamento', rotulo: 'Centro de custo' },
+  { chave: 'plataforma', rotulo: 'Plataforma' },
+  { chave: 'conta', rotulo: 'Conta' },
+  { chave: 'equipe', rotulo: 'Equipe' },
+  { chave: 'tarefa', rotulo: 'Tarefa' },
+  { chave: 'data', rotulo: 'Data e hora' },
+]
+// No menu e na tabela: o Centro de custo só com mais de um na tela (como antes).
+const fixasNoLayout = computed(() => COLUNAS_FIXAS.filter((c) => c.chave !== 'departamento' || variosDeptos.value))
 const CHAVE_COLUNAS_ORDEM = `${PREFIXO_GUARDADO}.colunasOrdem`
 const {
   lista: colunasOrdenadas,
@@ -266,51 +288,213 @@ function mostrarColuna(chave: ColunaResumo, mostrar: boolean) {
   const sem = colunasOcultas.value.filter((c) => c !== chave)
   colunasOcultas.value = mostrar ? sem : [...sem, chave]
 }
-// "Marcar todas · Limpar" do alto do menu: só as colunas (não o filtro).
+// "Marcar todas · Limpar" do alto do menu: só as colunas (não o filtro). M-721: as 9.
 function marcarColunasLayout(mostrar: boolean) {
-  colunasOcultas.value = mostrar ? [] : ITENS_LAYOUT.map((i) => i.chave)
+  colunasOcultas.value = mostrar ? [] : [...fixasNoLayout.value.map((c) => c.chave), ...ITENS_LAYOUT.map((i) => i.chave)]
 }
-// O que veio do navegador ("erro,melhoria"): só as chaves que existem.
+// O que veio do navegador ("erro,melhoria"): só as chaves que existem (M-721: as 6 primeiras também;
+// o Layout guardado antes continua igual).
 function lerColunasOcultas(texto: string | null): ColunaResumo[] {
-  const validas = new Set<string>(ITENS_LAYOUT.map((i) => i.chave))
+  const validas = new Set<string>([...COLUNAS_FIXAS.map((c) => c.chave), ...ITENS_LAYOUT.map((i) => i.chave)])
   return (texto || '').split(',').map((s) => s.trim()).filter((s) => validas.has(s)) as ColunaResumo[]
 }
 
 // O "Filtrar" do Erro guarda as opções DESMARCADAS (como o da Tabela de
 // Preços). Não fica lembrado: começa sempre com o "Não" desmarcado (Erro = Sim).
 type OpcaoFiltro = { value: string; label: string }
-const OPCOES_FILTRO: Record<FiltroResumo, OpcaoFiltro[]> = {
+const OPCOES_FILTRO: Record<'erro', OpcaoFiltro[]> = {
   erro: [
     { value: 'nao', label: 'Não' },
     { value: 'sim', label: 'Sim' },
   ],
 }
-function filtrosIniciais(): Record<FiltroResumo, Set<string>> {
+function filtrosIniciais(): Record<'erro', Set<string>> {
   return { erro: new Set(['nao']) }
 }
-const filtrosLinhas = ref<Record<FiltroResumo, Set<string>>>(filtrosIniciais())
+const filtrosLinhas = ref<Record<'erro', Set<string>>>(filtrosIniciais())
 // O item do Layout com as opções abertas; null = nenhum.
 const filtroLayoutAberto = ref<FiltroResumo | null>(null)
 
+// M-721: o Filtrar das outras 8 colunas. Guardam os DESMARCADOS (tudo marcado = sem filtro; valor
+// novo entra marcado), sem guardar no navegador. Centro de custo, Plataforma, Conta e Equipe: o
+// estado do botão da barra. Tarefa, Data e hora, Resumo e Melhoria: aqui.
+const filtrosColunas = ref<Record<string, string[]>>({})
+// Resumo e Melhoria: o texto do "Buscar…" da caixa deles (filtra as linhas); nas outras colunas, o
+// "Buscar…" da caixa só encolhe a lista de valores (buscaDoFiltro).
+const buscasTexto = ref<Record<string, string>>({})
+const buscaDoFiltro = ref('')
+const FILTROS_DE_TEXTO: readonly FiltroResumo[] = ['resumo', 'melhoria']
+const OPCOES_TEXTO: OpcaoFiltro[] = [
+  { value: 'com', label: 'Com texto' },
+  { value: 'vazio', label: '— (vazio)' },
+]
+const VAZIO_DO_FILTRO = '—'
+
+function ehFiltroDeTexto(f: FiltroResumo): boolean {
+  return FILTROS_DE_TEXTO.includes(f)
+}
+
+function semAcento(v: string | null | undefined): string {
+  return (v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').trim()
+}
+
+// O título da tarefa: o 1º item, com a MESMA conta da sub-aba Tarefas (PrecosTarefas.vue:
+// itensDaTarefa, separarNumeros e espacoDepoisDoNumero, copiados letra por letra; o teste confere
+// que as duas dão o mesmo título).
+const QUEBRA_TAREFA = /\r\n|\r|\n/
+const NUMERO_DO_ITEM = /(^|\s)([1-9][0-9]*)\.(?![0-9])/g
+const COMECA_COM_NUMERO = /^([0-9]+)\.(?![0-9])\s*/
+function separarNumeros(linha: string): string[] {
+  const cortes: number[] = []
+  let esperado = 1
+  for (const m of linha.matchAll(NUMERO_DO_ITEM)) {
+    if (Number(m[2]) === esperado) {
+      cortes.push((m.index ?? 0) + m[1].length)
+      esperado += 1
+    }
+  }
+  const limites = [0, ...cortes, linha.length]
+  const pedacos: string[] = []
+  for (let i = 0; i < limites.length - 1; i++) {
+    const p = linha.slice(limites[i], limites[i + 1]).trim()
+    if (p) pedacos.push(p)
+  }
+  return pedacos
+}
+function espacoDepoisDoNumero(linha: string): string {
+  const m = COMECA_COM_NUMERO.exec(linha)
+  if (!m) return linha
+  const resto = linha.slice(m[0].length)
+  return resto ? `${m[1]}. ${resto}` : `${m[1]}.`
+}
+function itensDaTarefa(texto: string): string[] {
+  let linhas = (texto || '').split(QUEBRA_TAREFA).map((x) => x.trim()).filter((x) => x)
+  if (linhas.length === 1) linhas = separarNumeros(linhas[0])
+  return linhas.map(espacoDepoisDoNumero)
+}
+function tituloDaTarefa(texto: string | null | undefined): string {
+  return itensDaTarefa(texto || '')[0] ?? ''
+}
+
+// O dia da linha no horário de Brasília: 'AAAA-MM-DD' (ordem) e 'DD/MM/AAAA' (o que a caixa mostra).
+function diaDaLinha(iso: string | null | undefined): { valor: string; rotulo: string } {
+  const t = textoDataHora(iso)
+  if (t === '—') return { valor: VAZIO_DO_FILTRO, rotulo: VAZIO_DO_FILTRO }
+  const [d, m, a] = t.slice(0, 10).split('/')
+  return { valor: `${a}-${m}-${d}`, rotulo: t.slice(0, 10) }
+}
+
+function textoDaMelhoria(l: ResumoOut): string {
+  return l.erro ? (l.melhoria || '') : ''
+}
+
+// Os valores da linha na coluna (as chaves do filtro).
+function valoresDaLinha(f: FiltroResumo, l: ResumoOut): string[] {
+  if (f === 'departamento') return [l.depto ?? '']
+  if (f === 'plataforma') return [l.plataforma]
+  if (f === 'conta') return [chaveConta(l.conta)]
+  if (f === 'equipe') return chavesEquipe(l.equipe)
+  if (f === 'tarefa') return [tituloDaTarefa(l.tarefa) || VAZIO_DO_FILTRO]
+  if (f === 'data') return [diaDaLinha(l.executada_em).valor]
+  if (f === 'resumo') return [(l.resumo || '').trim() ? 'com' : 'vazio']
+  if (f === 'melhoria') return [textoDaMelhoria(l).trim() ? 'com' : 'vazio']
+  return [l.erro ? 'sim' : 'nao']
+}
+
+// Tarefa e Data e hora: os valores das linhas que vieram (Tarefa A–Z, "—" no fim; dias do mais novo).
+const opcoesDasLinhas = computed<Record<'tarefa' | 'data', OpcaoFiltro[]>>(() => {
+  const tarefas = new Map<string, string>()
+  const dias = new Map<string, string>()
+  for (const l of linhasOrdenadas.value) {
+    const t = tituloDaTarefa(l.tarefa) || VAZIO_DO_FILTRO
+    if (!tarefas.has(t)) tarefas.set(t, t)
+    const d = diaDaLinha(l.executada_em)
+    if (!dias.has(d.valor)) dias.set(d.valor, d.rotulo)
+  }
+  const vazioNoFim = (a: string, b: string) => (a === VAZIO_DO_FILTRO ? 1 : 0) - (b === VAZIO_DO_FILTRO ? 1 : 0)
+  return {
+    tarefa: [...tarefas.keys()].sort((a, b) => vazioNoFim(a, b) || compararAZ(a, b)).map((v) => ({ value: v, label: v })),
+    data: [...dias].sort(([a], [b]) => vazioNoFim(a, b) || b.localeCompare(a)).map(([value, label]) => ({ value, label })),
+  }
+})
+
+// As caixas de cada coluna.
+function opcoesDaColuna(f: FiltroResumo): OpcaoFiltro[] {
+  const deOpcao = (lista: Opcao[]) => lista.map((o) => ({ value: o.valor, label: o.rotulo }))
+  if (f === 'erro') return OPCOES_FILTRO.erro
+  if (f === 'departamento') return deptos.value.map((d) => ({ value: d.chave, label: d.nome }))
+  if (f === 'plataforma') return deOpcao(plataformasPresentes.value)
+  if (f === 'conta') return deOpcao(contasPresentes.value)
+  if (f === 'equipe') return deOpcao(equipesPresentes.value)
+  if (f === 'tarefa' || f === 'data') return opcoesDasLinhas.value[f]
+  return OPCOES_TEXTO
+}
+
+// O que está desmarcado na coluna (o estado da barra, nas que têm botão).
+function desmarcadosDa(f: FiltroResumo): string[] {
+  if (f === 'erro') return [...filtrosLinhas.value.erro]
+  if (f === 'departamento') return deptosDesmarcados.value
+  if (f === 'plataforma') return plataformasDesmarcadas.value
+  if (f === 'conta') return contasDesmarcadas.value
+  if (f === 'equipe') return equipesDesmarcadas.value
+  return filtrosColunas.value[f] ?? []
+}
+
+// Grava os desmarcados da coluna. O Erro, como antes: só relê quando muda o que vai ao servidor.
+function filtrarColuna(f: FiltroResumo, desmarcados: string[]) {
+  if (f === 'erro') {
+    const antes = erroDaBusca(filtrosLinhas.value.erro)
+    filtrosLinhas.value = { ...filtrosLinhas.value, erro: new Set(desmarcados) }
+    if (erroDaBusca(filtrosLinhas.value.erro) !== antes) void carregar()
+  } else if (f === 'departamento') deptosDesmarcados.value = desmarcados
+  else if (f === 'plataforma') plataformasDesmarcadas.value = desmarcados
+  else if (f === 'conta') contasDesmarcadas.value = desmarcados
+  else if (f === 'equipe') equipesDesmarcadas.value = desmarcados
+  else filtrosColunas.value = { ...filtrosColunas.value, [f]: desmarcados }
+}
+
+// Os valores da caixa aberta depois da busca dela (Resumo e Melhoria: as duas caixas, sempre). Revisão:
+// o "—" também sai com a busca, senão o "Limpar" de uma busca desmarcava junto as vazias.
+function opcoesNaCaixa(f: FiltroResumo): OpcaoFiltro[] {
+  const todas = opcoesDaColuna(f)
+  if (ehFiltroDeTexto(f) || f === 'erro') return todas
+  const q = filtroLayoutAberto.value === f ? semAcento(buscaDoFiltro.value) : ''
+  return q ? todas.filter((o) => semAcento(o.label).includes(q)) : todas
+}
+
 function opcaoFiltroMarcada(f: FiltroResumo, valor: string): boolean {
-  return !filtrosLinhas.value[f].has(valor)
+  return !desmarcadosDa(f).includes(valor)
 }
 function marcarOpcaoFiltro(f: FiltroResumo, valor: string, marcar: boolean) {
-  const antes = erroDaBusca(filtrosLinhas.value.erro)
-  const s = new Set(filtrosLinhas.value[f])
-  if (marcar) s.delete(valor)
-  else s.add(valor)
-  filtrosLinhas.value = { ...filtrosLinhas.value, [f]: s }
-  if (erroDaBusca(filtrosLinhas.value.erro) !== antes) void carregar()
+  const resto = desmarcadosDa(f).filter((v) => v !== valor)
+  filtrarColuna(f, marcar ? resto : [...resto, valor])
 }
-// "Marcar todas · Limpar" de dentro da caixa do filtro.
+// "Marcar todas · Limpar" de dentro da caixa do filtro (com busca, só os valores encontrados).
 function marcarTodasDoFiltro(f: FiltroResumo, marcar: boolean) {
-  const antes = erroDaBusca(filtrosLinhas.value.erro)
-  filtrosLinhas.value = {
-    ...filtrosLinhas.value,
-    [f]: marcar ? new Set<string>() : new Set(OPCOES_FILTRO[f].map((o) => o.value)),
+  const visiveis = opcoesNaCaixa(f).map((o) => o.value)
+  const resto = desmarcadosDa(f).filter((v) => !visiveis.includes(v))
+  filtrarColuna(f, marcar ? resto : [...resto, ...visiveis])
+}
+
+// Resumo e Melhoria: o texto digitado no "Buscar…" da caixa.
+function buscarTexto(f: FiltroResumo, texto: string) {
+  buscasTexto.value = { ...buscasTexto.value, [f]: texto }
+}
+
+// Passa nos Filtrar das colunas que não estão na barra (Tarefa, Data e hora, Resumo, Melhoria). A
+// linha sai quando todos os valores dela estão desmarcados. Resumo e Melhoria: com "Buscar…", só as
+// linhas com o texto (as vazias saem); sem ele, "Com texto" e "— (vazio)".
+function passaNasColunas(l: ResumoOut): boolean {
+  for (const [f, d] of Object.entries(filtrosColunas.value)) {
+    if (d.length && valoresDaLinha(f as FiltroResumo, l).every((v) => d.includes(v))) return false
   }
-  if (erroDaBusca(filtrosLinhas.value.erro) !== antes) void carregar()
+  for (const f of FILTROS_DE_TEXTO) {
+    const q = semAcento(buscasTexto.value[f])
+    if (!q) continue
+    const texto = f === 'resumo' ? l.resumo : textoDaMelhoria(l)
+    if (!semAcento(texto).includes(q)) return false
+  }
+  return true
 }
 // O Erro que vai ao servidor: só "Sim" → 'true'; só "Não" → 'false'; as duas
 // (ou nenhuma) → nada (a tela filtra o resto).
@@ -321,25 +505,36 @@ function erroDaBusca(desmarcadas: Set<string>): 'true' | 'false' | null {
   if (nao && !sim) return 'false'
   return null
 }
-// Ligado = alguma opção está desmarcada ("Filtro ligado").
+// Ligado = alguma opção que existe está desmarcada ("Filtro ligado"); Resumo e Melhoria também com
+// texto no "Buscar…".
 function filtroLinhaLigado(f: FiltroResumo): boolean {
-  const s = filtrosLinhas.value[f]
-  return OPCOES_FILTRO[f].some((o) => s.has(o.value))
+  if (ehFiltroDeTexto(f) && semAcento(buscasTexto.value[f])) return true
+  const d = desmarcadosDa(f)
+  return d.length > 0 && opcoesDaColuna(f).some((o) => d.includes(o.value))
 }
-// Algum filtro ligado: o botão Layout fica cheio na cor do tema (M-237).
-const filtroLayoutLigado = computed(() => ITENS_LAYOUT.some((i) => i.filtro !== null && filtroLinhaLigado(i.filtro)))
+// Algum filtro ligado: o botão Layout fica cheio na cor do tema (M-237). M-721: nas 9 colunas.
+const filtroLayoutLigado = computed(() => [...fixasNoLayout.value.map((c) => c.chave), ...ITENS_LAYOUT.map((i) => i.chave)]
+  .some((f) => filtroLinhaLigado(f)))
 
 function alternarFiltroLayoutAberto(f: FiltroResumo) {
   filtroLayoutAberto.value = filtroLayoutAberto.value === f ? null : f
+  buscaDoFiltro.value = ''
 }
 // Fechar o menu fecha também a caixa de opções aberta.
 function aoAbrirFecharLayout(aberto: boolean) {
-  if (!aberto) filtroLayoutAberto.value = null
+  if (!aberto) {
+    filtroLayoutAberto.value = null
+    buscaDoFiltro.value = ''
+  }
 }
 
-// O zerar do Resumo: volta para Erro = Sim (o padrão de quando a tela abre).
+// O zerar do Resumo: volta para Erro = Sim (o padrão de quando a tela abre). M-721: e os Filtrar
+// de Tarefa, Data e hora, Resumo e Melhoria (os da barra, quem zera é a troca de centros).
 function zerarFiltrosResumo() {
   filtrosLinhas.value = filtrosIniciais()
+  filtrosColunas.value = {}
+  buscasTexto.value = {}
+  buscaDoFiltro.value = ''
   filtroLayoutAberto.value = null
 }
 
@@ -522,7 +717,7 @@ const linhasFiltradas = computed(() => filtrarLinhas(linhasDosDeptos.value, {
   contas: contasDesmarcadas.value,
   equipes: equipesDesmarcadas.value,
   erro: filtrosLinhas.value.erro,
-}))
+}).filter(passaNasColunas))
 
 // Trocar de departamento: Erro = Sim de novo (zerar próprio) e Plataforma,
 // Contas e Equipes tudo marcado (as opções são do departamento). A Data fica.
@@ -564,8 +759,9 @@ function alternarLinha(id: string) {
 }
 // A linha aberta ocupa a tabela inteira: as 5 colunas fixas, o Departamento
 // (com vários na tela) e as do Layout que estiverem à mostra.
+// M-721: as 6 primeiras também saem pelo Layout.
 const nColunas = computed(() =>
-  5 + (variosDeptos.value ? 1 : 0) + ITENS_LAYOUT.filter((item) => mostraColuna(item.chave)).length)
+  fixasNoLayout.value.filter((c) => mostraColuna(c.chave)).length + ITENS_LAYOUT.filter((item) => mostraColuna(item.chave)).length)
 // "por israel em 01/12/2026 14:00" embaixo da melhoria inteira.
 function quemEscreveuMelhoria(l: ResumoOut): string {
   return [
@@ -664,21 +860,27 @@ function linhasExcel(
   departamentoDe?: ((l: ResumoOut) => string) | null,
 ): CelulaPlanilha[][] {
   const semTraco = (s: string) => (s === '—' ? '' : s)
-  const cab: CelulaPlanilha[] = ['Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora']
-  if (departamentoDe) cab.unshift('Centro de custo')
+  // M-721: as 6 primeiras também saem pelo Layout (o Centro de custo, só com `departamentoDe`).
+  const comDepto = !!departamentoDe && mostra('departamento')
+  const cab: CelulaPlanilha[] = []
+  if (comDepto) cab.push('Centro de custo')
+  if (mostra('plataforma')) cab.push('Plataforma')
+  if (mostra('conta')) cab.push('Conta')
+  if (mostra('equipe')) cab.push('Equipe')
+  if (mostra('tarefa')) cab.push('Tarefa')
+  if (mostra('data')) cab.push('Data e hora')
   if (mostra('resumo')) cab.push('Resumo')
   if (mostra('erro')) cab.push('Erro')
   if (mostra('melhoria')) cab.push('Melhoria')
   const out: CelulaPlanilha[][] = [cab]
   for (const l of rows) {
-    const linha: CelulaPlanilha[] = [
-      ...(departamentoDe ? [departamentoDe(l)] : []),
-      rotuloPlataforma(l.plataforma),
-      l.conta || '',
-      semTraco(textoEquipe(l.equipe)),
-      l.tarefa || '',
-      semTraco(textoDataHora(l.executada_em)),
-    ]
+    const linha: CelulaPlanilha[] = []
+    if (comDepto) linha.push(departamentoDe!(l))
+    if (mostra('plataforma')) linha.push(rotuloPlataforma(l.plataforma))
+    if (mostra('conta')) linha.push(l.conta || '')
+    if (mostra('equipe')) linha.push(semTraco(textoEquipe(l.equipe)))
+    if (mostra('tarefa')) linha.push(l.tarefa || '')
+    if (mostra('data')) linha.push(semTraco(textoDataHora(l.executada_em)))
     if (mostra('resumo')) linha.push(l.resumo || '')
     if (mostra('erro')) linha.push(l.erro ? 'Sim' : 'Não')
     if (mostra('melhoria')) linha.push(l.erro ? (l.melhoria || '') : '')
@@ -1020,7 +1222,7 @@ onMounted(() => {
             :side-offset="4"
             :collision-padding="8"
             data-menu-layout-resumo
-            class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+            class="z-[70] w-64 max-w-[calc(100vw-16px)] max-h-[var(--reka-popover-content-available-height)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
           >
             <div class="flex h-6 items-center gap-[6px] whitespace-nowrap px-1 text-xs">
               <button type="button" class="text-primary hover:underline" data-acao="layout-marcar-todas" @click="marcarColunasLayout(true)">Marcar todas</button>
@@ -1028,6 +1230,71 @@ onMounted(() => {
               <button type="button" class="text-primary hover:underline" data-acao="layout-limpar" @click="marcarColunasLayout(false)">Limpar</button>
               <span class="text-muted-foreground">·</span>
               <button type="button" class="text-primary hover:underline" data-acao="layout-ordem-original" @click="ordemOriginal()">Ordem original</button>
+            </div>
+            <!-- M-721: as 6 primeiras colunas (paradas: sem alça, fora da ordem), com caixinha e Filtrar.
+                 A busca da caixa delas encolhe a lista de valores. -->
+            <div data-layout-fixas>
+              <div v-for="c in fixasNoLayout" :key="c.chave">
+                <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-fixa="c.chave">
+                  <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      class="size-4 shrink-0 accent-primary"
+                      :checked="mostraColuna(c.chave)"
+                      :data-campo="`layout-${c.chave}`"
+                      @change="mostrarColuna(c.chave, ($event.target as HTMLInputElement).checked)"
+                    />
+                    <span class="truncate">{{ c.rotulo }}</span>
+                  </label>
+                  <button
+                    type="button"
+                    class="ml-auto shrink-0 text-[11px] text-primary hover:underline"
+                    :class="filtroLinhaLigado(c.chave) ? 'font-bold' : 'font-medium'"
+                    :data-filtrar="c.chave"
+                    :aria-expanded="filtroLayoutAberto === c.chave"
+                    @click="alternarFiltroLayoutAberto(c.chave)"
+                  >
+                    {{ filtroLinhaLigado(c.chave) ? 'Filtro ligado' : 'Filtrar' }}
+                  </button>
+                </div>
+                <div
+                  v-if="filtroLayoutAberto === c.chave"
+                  class="mx-1 mb-1 rounded border-[0.75px] bg-gray-50 px-1.5 py-1 dark:bg-muted/40"
+                  :data-caixa-filtro="c.chave"
+                >
+                  <input
+                    v-model="buscaDoFiltro"
+                    type="text"
+                    autocomplete="off"
+                    placeholder="Buscar..."
+                    :aria-label="`Buscar em ${c.rotulo}`"
+                    class="h-6 w-full rounded border bg-background px-1.5 text-xs"
+                    :data-campo="`busca-filtro-${c.chave}`"
+                  />
+                  <div class="flex h-6 items-center gap-2 text-xs">
+                    <button type="button" class="text-primary hover:underline" :data-acao="`filtro-${c.chave}-marcar-todas`" @click="marcarTodasDoFiltro(c.chave, true)">Marcar todas</button>
+                    <span class="text-muted-foreground">·</span>
+                    <button type="button" class="text-primary hover:underline" :data-acao="`filtro-${c.chave}-limpar`" @click="marcarTodasDoFiltro(c.chave, false)">Limpar</button>
+                  </div>
+                  <div class="max-h-[132px] overflow-y-auto">
+                    <label
+                      v-for="o in opcoesNaCaixa(c.chave)"
+                      :key="o.value"
+                      class="flex h-6 cursor-pointer items-center gap-2 text-xs"
+                      :title="o.label"
+                    >
+                      <input
+                        type="checkbox"
+                        class="size-4 shrink-0 accent-primary"
+                        :checked="opcaoFiltroMarcada(c.chave, o.value)"
+                        :data-opcao-filtro="`${c.chave}:${o.value}`"
+                        @change="marcarOpcaoFiltro(c.chave, o.value, ($event.target as HTMLInputElement).checked)"
+                      />
+                      <span class="truncate">{{ o.label }}</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
             </div>
             <div
               v-for="item in colunasOrdenadas"
@@ -1065,13 +1332,25 @@ onMounted(() => {
                 class="mx-1 mb-1 rounded border-[0.75px] bg-gray-50 px-1.5 py-1 dark:bg-muted/40"
                 :data-caixa-filtro="item.filtro"
               >
+                <!-- M-721: Resumo e Melhoria filtram pelo texto digitado (o Erro, como antes, sem busca). -->
+                <input
+                  v-if="ehFiltroDeTexto(item.filtro)"
+                  :value="buscasTexto[item.filtro] ?? ''"
+                  type="text"
+                  autocomplete="off"
+                  placeholder="Buscar..."
+                  :aria-label="`Buscar em ${item.rotulo}`"
+                  class="h-6 w-full rounded border bg-background px-1.5 text-xs"
+                  :data-campo="`busca-filtro-${item.filtro}`"
+                  @input="buscarTexto(item.filtro, ($event.target as HTMLInputElement).value)"
+                />
                 <div class="flex h-6 items-center gap-2 text-xs">
                   <button type="button" class="text-primary hover:underline" :data-acao="`filtro-${item.filtro}-marcar-todas`" @click="marcarTodasDoFiltro(item.filtro, true)">Marcar todas</button>
                   <span class="text-muted-foreground">·</span>
                   <button type="button" class="text-primary hover:underline" :data-acao="`filtro-${item.filtro}-limpar`" @click="marcarTodasDoFiltro(item.filtro, false)">Limpar</button>
                 </div>
                 <div
-                  v-for="o in OPCOES_FILTRO[item.filtro]"
+                  v-for="o in opcoesNaCaixa(item.filtro)"
                   :key="o.value"
                   class="flex h-6 items-center gap-2 text-xs"
                 >
@@ -1122,12 +1401,13 @@ onMounted(() => {
           <!-- Cabeçalho: 24px (h-6), 11px, peso 600, linha de 14px; Plataforma,
                Tarefa, Resumo e Melhoria à esquerda, como o conteúdo; as outras no centro. -->
           <tr>
-            <th v-if="variosDeptos" class="h-6 w-[100px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="departamento">Centro de custo</th>
-            <th class="h-6 w-[100px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="plataforma">Plataforma</th>
-            <th class="h-6 w-[110px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="conta">Conta</th>
-            <th class="h-6 w-[70px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="equipe">Equipe</th>
-            <th class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="tarefa">Tarefa</th>
-            <th class="h-6 w-[130px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="data">Data e hora</th>
+            <!-- M-721: as 6 primeiras também saem pelo Layout (mostraColuna). -->
+            <th v-if="variosDeptos && mostraColuna('departamento')" class="h-6 w-[100px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="departamento">Centro de custo</th>
+            <th v-if="mostraColuna('plataforma')" class="h-6 w-[100px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="plataforma">Plataforma</th>
+            <th v-if="mostraColuna('conta')" class="h-6 w-[110px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="conta">Conta</th>
+            <th v-if="mostraColuna('equipe')" class="h-6 w-[70px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="equipe">Equipe</th>
+            <th v-if="mostraColuna('tarefa')" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="tarefa">Tarefa</th>
+            <th v-if="mostraColuna('data')" class="h-6 w-[130px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="data">Data e hora</th>
             <!-- M-479: estas três na ordem da pessoa (colunasNaTela), aqui e nas linhas. -->
             <template v-for="col in colunasNaTela" :key="col.chave">
             <th v-if="col.chave === 'resumo'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="resumo" v-bind="cabecalhoDaColuna('resumo')">Resumo</th>
@@ -1148,20 +1428,20 @@ onMounted(() => {
             @click="alternarLinha(l.id)"
             @keydown.enter.self.prevent="alternarLinha(l.id)"
           >
-            <td v-if="variosDeptos" class="px-2 py-1 text-left" data-coluna="departamento">
+            <td v-if="variosDeptos && mostraColuna('departamento')" class="px-2 py-1 text-left" data-coluna="departamento">
               <div class="truncate">{{ nomeDoDepto(l.depto) || '—' }}</div>
             </td>
-            <td class="px-2 py-1 text-left">
+            <td v-if="mostraColuna('plataforma')" class="px-2 py-1 text-left">
               <div class="truncate">{{ rotuloPlataforma(l.plataforma) }}</div>
             </td>
-            <td class="px-2 py-1 text-center">
+            <td v-if="mostraColuna('conta')" class="px-2 py-1 text-center">
               <div class="truncate" :title="l.conta">{{ l.conta }}</div>
             </td>
-            <td class="px-2 py-1 text-center tabular-nums">{{ textoEquipe(l.equipe) }}</td>
-            <td class="px-2 py-1 text-left">
+            <td v-if="mostraColuna('equipe')" class="px-2 py-1 text-center tabular-nums">{{ textoEquipe(l.equipe) }}</td>
+            <td v-if="mostraColuna('tarefa')" class="px-2 py-1 text-left">
               <div class="truncate" :title="l.tarefa">{{ l.tarefa }}</div>
             </td>
-            <td class="px-2 py-1 text-center tabular-nums whitespace-nowrap">{{ textoDataHora(l.executada_em) }}</td>
+            <td v-if="mostraColuna('data')" class="px-2 py-1 text-center tabular-nums whitespace-nowrap">{{ textoDataHora(l.executada_em) }}</td>
             <template v-for="col in colunasNaTela" :key="col.chave">
             <td v-if="col.chave === 'resumo'" class="px-2 py-1 text-left">
               <div class="truncate" :title="l.resumo || undefined">{{ l.resumo || '—' }}</div>

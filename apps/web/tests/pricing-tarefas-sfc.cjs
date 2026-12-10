@@ -107,6 +107,10 @@ const NOMES = [
   'COLUNAS', 'colunasNaTela', 'ordemOriginal', 'pegarColuna', 'classeDaColuna', 'estiloDaColuna', 'dicaDaAlca', 'cabecalhoDaColuna',
   // M-573: a peça de seleção (a lixeira da barra)
   'selecao', 'AVISO_THREEMA', 'tarefaPorId', 'nomeNaJanela', 'nomeCurtoDaTarefa', 'fraseExcluir',
+  // M-721: o Filtrar de cada coluna no Layout
+  'filtrosColunas', 'filtroLayoutAberto', 'buscaDoFiltro', 'tituloDaTarefa', 'valoresDaColuna', 'opcoesDoFiltro',
+  'desmarcadosDaColuna', 'filtrarColuna', 'valorDoFiltroMarcado', 'marcarValorDoFiltro', 'marcarValoresDoFiltro',
+  'filtroColunaLigado', 'filtroLayoutLigado', 'valoresNaCaixa', 'alternarFiltroLayoutAberto', 'aoAbrirFecharLayout',
 ]
 
 function armazenamento(inicial = {}) {
@@ -839,7 +843,7 @@ async function run() {
     assert.equal(s.novaAberta.value, false)
     // Com Layout escondendo colunas, a linha nova mostra todas (salva só com tudo preenchido).
     s.marcarColunas(false)
-    assert.equal(s.totalColunas.value, 2)
+    assert.equal(s.totalColunas.value, 1, 'M-721: a Plataforma também sai (fica só a caixinha de seleção)')
     s.abrirNova()
     assert.equal(s.totalColunas.value, 6)
     s.fecharNova()
@@ -913,15 +917,18 @@ async function run() {
     // 04/12/2026: "Cobrança" virou "Informativo" (só o título; a chave guardada segue `cobranca`).
     // M-505: e agora "Observação" (a chave continua `cobranca`).
     assert.deepEqual(s.COLUNAS_LAYOUT.value.map((c) => [c.chave, c.rotulo]),
-      [['conta', 'Conta'], ['tarefa', 'Tarefa'], ['frequencia', 'Frequência'], ['cobranca', 'Observação']], 'na ordem da tabela (M-478), sem Plataforma')
+      [['plataforma', 'Plataforma'], ['conta', 'Conta'], ['tarefa', 'Tarefa'], ['frequencia', 'Frequência'], ['cobranca', 'Observação']],
+      'na ordem da tabela (M-478); M-721: com a Plataforma')
     assert.equal(s.CHAVE_COLUNAS_OCULTAS, 'precos.tarefas.colunasOcultas')
     assert.deepEqual(s.colunasOcultas.value, ['frequencia'], 'lembrado neste navegador (só chaves válidas)')
     let html = await render(s)
     assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Frequência/)
     const menu = html.slice(html.indexOf('data-menu-layout-tarefas'), html.lastIndexOf('<button', html.indexOf('data-acao="excel-tarefas"')))
-    assert.equal(semTags(menu).replace(/^[^>]*> ?/, ''), 'Marcar todas · Limpar · Ordem original Conta Tarefa Frequência Observação')
+    // M-721: cada coluna com a caixinha e o "Filtrar".
+    assert.equal(semTags(menu).replace(/^[^>]*> ?/, ''),
+      'Marcar todas · Limpar · Ordem original Plataforma Filtrar Conta Filtrar Tarefa Filtrar Frequência Filtrar Observação Filtrar')
     assert.deepEqual(caixasDe(menu, 'data-campo'),
-      [['layout-tarefas-conta', true], ['layout-tarefas-tarefa', true], ['layout-tarefas-frequencia', false], ['layout-tarefas-cobranca', true]])
+      [['layout-tarefas-plataforma', true], ['layout-tarefas-conta', true], ['layout-tarefas-tarefa', true], ['layout-tarefas-frequencia', false], ['layout-tarefas-cobranca', true]])
     s.marcarColunas(true)
     await settle()
     assert.equal(ls.store['precos.tarefas.colunasOcultas'], '')
@@ -1674,7 +1681,7 @@ async function run() {
     s.busca.value = ''
 
     // Layout: Departamento entra na lista (na ordem da tabela, M-478) e some da tela quando desmarcado.
-    assert.deepEqual(s.COLUNAS_LAYOUT.value.map((c) => c.rotulo), ['Centro de custo', 'Conta', 'Tarefa', 'Frequência', 'Observação'])
+    assert.deepEqual(s.COLUNAS_LAYOUT.value.map((c) => c.rotulo), ['Centro de custo', 'Plataforma', 'Conta', 'Tarefa', 'Frequência', 'Observação'])
     // Excel: Departamento na frente; sem um departamento só, o arquivo sai sem o nome.
     s.exportarExcel()
     assert.deepEqual(baixados, ['tarefas-2026-12-01.xlsx'])
@@ -1794,19 +1801,21 @@ async function run() {
     // ---------------------------------------------- M-478: a ordem das colunas pelo Layout
     const CHAVE = 'precos.tarefas.colunasOrdem'
     const FABRICA = ['departamento', 'plataforma', 'conta', 'tarefa', 'frequencia', 'cobranca']
-    const ROTULOS = { departamento: 'Centro de custo', conta: 'Conta', tarefa: 'Tarefa', frequencia: 'Frequência', cobranca: 'Observação' }
+    const ROTULOS = { departamento: 'Centro de custo', plataforma: 'Plataforma', conta: 'Conta', tarefa: 'Tarefa', frequencia: 'Frequência', cobranca: 'Observação' }
     const colunas = (trecho) => [...trecho.matchAll(/<t[hd][^>]*data-coluna="(\w+)"/g)].map((m) => m[1])
     const menuLayout = (h) => h.slice(h.indexOf('data-menu-layout-tarefas'), h.lastIndexOf('<button', h.indexOf('data-acao="excel-tarefas"')))
     const theadDe = (h) => h.slice(h.indexOf('<thead'), h.indexOf('</thead>'))
     // O cabeçalho, as linhas `ids` e o menu com as colunas `naTela`, nesta ordem (as `noMenu`, marcadas ou não).
-    async function confere(m, naTela, onde, { ids = ['t1', 'te'], noMenu = naTela } = {}) {
+    async function confere(m, naTela, onde, { ids = ['t1', 'te'], noMenu = naTela, ligados = [] } = {}) {
       const h = await render(m.s)
       // M-573: a caixinha de seleção na frente (fora do Layout), sem a lixeira no fim.
       assert.deepEqual(colunas(theadDe(h)), ['selecao', ...naTela], `${onde}: cabeçalho`)
       for (const id of ids) assert.deepEqual(colunas(linhaHtml(h, id)), ['selecao', ...naTela], `${onde}: linha ${id}`)
       assert.equal(m.s.totalColunas.value, naTela.length + 1, `${onde}: largura do "carregando…"`)
       assert.equal(semTags(menuLayout(h)).replace(/^[^>]*> ?/, ''),
-        ['Marcar todas · Limpar · Ordem original', ...noMenu.filter((c) => c !== 'plataforma').map((c) => ROTULOS[c])].join(' '), `${onde}: menu`)
+        // M-721: a Plataforma também está no menu, e cada coluna tem o "Filtrar".
+        ['Marcar todas · Limpar · Ordem original', ...noMenu.map((c) => `${ROTULOS[c]} ${ligados.includes(c) ? 'Filtro ligado' : 'Filtrar'}`)].join(' '),
+        `${onde}: menu`)
       return h
     }
     const com = (chave, texto) => ({ ls: armazenamento({ [chave]: texto }) })
@@ -1824,7 +1833,7 @@ async function run() {
       const antes = celulas(await confere(m, FABRICA, 'sem chave, com a nova', { ids: ['nova', 't1'] }))
       const excel = m.s.linhasExcel()
       const nova = ['departamento', 'plataforma', 'cobranca', 'conta', 'tarefa', 'frequencia']
-      m.soltar('departamento', 'conta') // no lugar (a Plataforma, que não está no menu, fica entre as duas)
+      m.soltar('departamento', 'plataforma') // no lugar (M-721: a Plataforma está no menu, logo depois)
       m.soltar('cobranca', null)
       assert.deepEqual(m.armaz.store, {}, 'solta no lugar, nada grava')
       m.soltar('cobranca', 'conta')
@@ -1844,8 +1853,9 @@ async function run() {
       m.s.colunasOcultas.value = ['cobranca']
       await confere(m, sem(nova, 'cobranca'), 'escondida', { noMenu: nova })
       m.s.marcarColunas(false)
-      await confere(m, ['plataforma'], 'Limpar', { noMenu: nova })
-      assert.deepEqual([...m.s.colunasOcultas.value].sort(), sem(FABRICA, 'plataforma').sort(), 'só as do menu')
+      // M-721: a Plataforma também sai (fica só a caixinha de seleção).
+      await confere(m, [], 'Limpar', { noMenu: nova })
+      assert.deepEqual([...m.s.colunasOcultas.value].sort(), [...FABRICA].sort(), 'as do menu (todas)')
       m.s.abrirNova()
       await confere(m, nova, 'com a nova, todas à vista', { ids: ['nova'] })
       m.s.fecharNova()
@@ -1856,7 +1866,8 @@ async function run() {
       m.s.deptosDesmarcados.value = ['mala']
       await settle()
       m.s.ordemOriginal()
-      await confere(m, sem(FABRICA, 'tarefa'), 'Ordem original', { noMenu: FABRICA })
+      // M-721: o Centro de custo desmarcado na barra aparece como "Filtro ligado" no Layout (o mesmo filtro).
+      await confere(m, sem(FABRICA, 'tarefa'), 'Ordem original', { noMenu: FABRICA, ligados: ['departamento'] })
       assert.deepEqual(m.armaz.store, { 'precos.tarefas.colunasOcultas': 'tarefa' })
       assert.deepEqual(m.s.deptosDesmarcados.value, ['mala'])
     }
@@ -1898,12 +1909,12 @@ async function run() {
       assert.match(menu, /<div class="flex h-6 items-center gap-\[6px\] whitespace-nowrap px-1 text-xs">/)
       assert.match(menu, /<button type="button" class="text-primary hover:underline" data-acao="layout-tarefas-ordem-original">Ordem original<\/button>/)
       const itens = menu.split('data-ordem-item=').slice(1)
-      assert.equal(itens.length, 5)
+      assert.equal(itens.length, 6, 'M-721: a Plataforma também')
       for (const i of itens) {
         assert.match(i, /^"\w+"><div class="ordem-linha flex h-6 [^"]*"><span class="ordem-alca" title="Arraste para mudar a ordem" aria-hidden="true"><\/span><label /)
       }
       assert.doesNotMatch(menu, /(text|bg|border)-(blue|yellow|amber|green|red)-\d/, 'Amarelo e Azul: as cores do tema')
-      assert.match(h, /<button type="button" class="btn btn-sm h-7 py-0" data-acao="layout-tarefas">/, 'a ordem própria não acende o Layout')
+      assert.match(h, /<button type="button" class="btn btn-sm h-7 py-0" data-acao="layout-tarefas" title="Escolher as colunas e filtrar as linhas">/, 'a ordem própria não acende o Layout')
     }
   }
 
@@ -2284,12 +2295,13 @@ async function run() {
       assert.deepEqual(s.COLUNAS.find((c) => c.chave === 'cobranca'), { chave: 'cobranca', rotulo: 'Observação' }, 'a chave continua cobranca')
       assert.deepEqual(s.colunasOcultas.value, ['cobranca'], 'escondida antes, escondida agora')
       assert.deepEqual(s.COLUNAS_LAYOUT.value.map((c) => [c.chave, c.rotulo]),
-        [['cobranca', 'Observação'], ['conta', 'Conta'], ['tarefa', 'Tarefa'], ['frequencia', 'Frequência']], 'na ordem salva')
+        [['plataforma', 'Plataforma'], ['cobranca', 'Observação'], ['conta', 'Conta'], ['tarefa', 'Tarefa'], ['frequencia', 'Frequência']], 'na ordem salva')
       let html = await render(s)
       assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Observação|Informativo|Cobrança/)
       const menu = html.slice(html.indexOf('data-menu-layout-tarefas'), html.lastIndexOf('<button', html.indexOf('data-acao="excel-tarefas"')))
-      assert.equal(semTags(menu).replace(/^[^>]*> ?/, ''), 'Marcar todas · Limpar · Ordem original Observação Conta Tarefa Frequência')
-      assert.deepEqual(caixasDe(menu, 'data-campo')[0], ['layout-tarefas-cobranca', false])
+      assert.equal(semTags(menu).replace(/^[^>]*> ?/, ''),
+        'Marcar todas · Limpar · Ordem original Plataforma Filtrar Observação Filtrar Conta Filtrar Tarefa Filtrar Frequência Filtrar')
+      assert.deepEqual(caixasDe(menu, 'data-campo')[1], ['layout-tarefas-cobranca', false])
       await settle()
       assert.equal(ls.store['precos.tarefas.colunasOcultas'], 'cobranca', 'nada regravado ao abrir')
       assert.equal(ls.store['precos.tarefas.colunasOrdem'], ORDEM)
@@ -2696,6 +2708,136 @@ async function run() {
     assert.equal(calls[0].url, '/api/pricing/tarefas')
     assert.equal(calls[0].opts.body.area, 'estoque')
     // A Vendas (sem área) não manda o campo (o corpo de sempre, conferido acima).
+  }
+
+  // M-721 (10/12/2026): o "Filtrar" em cada linha do Layout ▾.
+  {
+    const lista = [
+      T1(),
+      { ...T2(), tarefa: 'Conferir preços\n1. Amazon\n2. Shopee' },
+      { ...T3(), cobranca_tipo: 'nenhuma' },
+    ]
+    const ls = armazenamento({ 'precos.tarefas.colunasOcultas': 'frequencia,plataforma' })
+    const m = await carregado({ ls }, lista)
+    const { s } = m
+    const ids = () => s.tarefasVisiveis.value.map((t) => t.id)
+    const guardadoAntes = { ...ls.store }
+    // A chave de antes continua valendo; a Plataforma agora também se esconde pelo Layout.
+    assert.deepEqual(s.colunasOcultas.value, ['frequencia', 'plataforma'])
+    assert.deepEqual(s.colunasNaTela.value.map((c) => c.chave), ['conta', 'tarefa', 'cobranca'])
+    s.colunasOcultas.value = []
+    // Os valores de cada coluna (A–Z, números em ordem, "—" no fim).
+    const opcoes = (c) => s.opcoesDoFiltro.value[c].map((o) => o.rotulo)
+    assert.deepEqual(opcoes('plataforma'), ['Amazon', 'ML', 'Shopee'])
+    assert.deepEqual(opcoes('conta'), ['atlas', 'forpaper', 'kia', 'nexus', 'vortan', 'VR'])
+    assert.deepEqual(opcoes('tarefa'), ['Ajustar estoque', 'Conferir preços', 'Corrigir os anúncios com pendência no DaVinci'], 'o título (1º item)')
+    assert.deepEqual(opcoes('frequencia'), ['1x ao dia', '2x ao dia', '6x ao dia'])
+    assert.deepEqual(opcoes('cobranca'), ['Equipes', 'heisenberg', '—'], 'quem está na Cobrança e no Informativo; "—" = as duas vazias')
+    assert.deepEqual(lista.map((t) => s.valoresDaColuna('cobranca', t).map((v) => v.valor)), [['Equipes'], ['heisenberg'], ['—']])
+    assert.equal(s.filtroLayoutLigado.value, false)
+    // Tarefa: sai a desmarcada.
+    s.marcarValorDoFiltro('tarefa', 'Conferir preços', false)
+    assert.deepEqual(ids(), ['t1', 't3'])
+    assert.equal(s.filtroColunaLigado('tarefa'), true)
+    assert.equal(s.filtroLayoutLigado.value, true, 'o botão Layout fica cheio')
+    s.marcarValorDoFiltro('tarefa', 'Conferir preços', true)
+    assert.deepEqual(ids(), ['t1', 't2', 't3'])
+    assert.equal(s.filtroLayoutLigado.value, false)
+    // Frequência, com a busca de dentro da caixa: Limpar desmarca só os encontrados.
+    s.alternarFiltroLayoutAberto('frequencia')
+    s.buscaDoFiltro.value = '6X'
+    assert.deepEqual(s.valoresNaCaixa('frequencia').map((o) => o.valor), ['6x ao dia'])
+    s.marcarValoresDoFiltro('frequencia', false)
+    assert.deepEqual(ids(), ['t1', 't2'])
+    assert.deepEqual(s.filtrosColunas.value.frequencia, ['6x ao dia'])
+    // Abrir outra caixa fecha a primeira e zera a busca; o filtro fica.
+    s.alternarFiltroLayoutAberto('cobranca')
+    assert.equal(s.filtroLayoutAberto.value, 'cobranca')
+    assert.equal(s.buscaDoFiltro.value, '')
+    assert.deepEqual(ids(), ['t1', 't2'])
+    s.marcarValoresDoFiltro('frequencia', true)
+    assert.deepEqual(ids(), ['t1', 't2', 't3'])
+    // Observação (revisão): o "—" de uma metade vazia não conta; desmarcar "Equipes" tira o T1.
+    s.marcarValorDoFiltro('cobranca', 'Equipes', false)
+    assert.deepEqual(ids(), ['t2', 't3'])
+    s.marcarValorDoFiltro('cobranca', '—', false)
+    assert.deepEqual(ids(), ['t2'], 'o T3 não tem Cobrança nem Informativo')
+    s.marcarValoresDoFiltro('cobranca', true)
+    // A busca da caixa também filtra o "—" (o Limpar de uma busca não desmarca as vazias).
+    assert.equal(s.filtroLayoutAberto.value, 'cobranca', 'a caixa da Observação ainda aberta')
+    s.buscaDoFiltro.value = 'equip'
+    assert.deepEqual(s.valoresNaCaixa('cobranca').map((o) => o.valor), ['Equipes'])
+    s.marcarValoresDoFiltro('cobranca', false)
+    assert.deepEqual(s.filtrosColunas.value.cobranca, ['Equipes'])
+    s.marcarValoresDoFiltro('cobranca', true)
+    s.alternarFiltroLayoutAberto('cobranca')
+    assert.equal(s.filtroLayoutAberto.value, null)
+    // Conta e Plataforma: o mesmo estado dos botões da barra.
+    s.marcarValorDoFiltro('conta', 'forpaper', false)
+    assert.deepEqual(s.nomesDesmarcados.value, ['forpaper'])
+    assert.deepEqual(ids(), ['t1', 't2'])
+    s.nomesDesmarcados.value = []
+    assert.equal(s.valorDoFiltroMarcado('conta', 'forpaper'), true)
+    s.plataformasDesmarcadas.value = ['amazon']
+    assert.equal(s.valorDoFiltroMarcado('plataforma', 'amazon'), false, 'desmarcada no botão da barra')
+    assert.equal(s.filtroColunaLigado('plataforma'), true)
+    assert.deepEqual(ids(), ['t2', 't3'], 'o T2 tem Shopee')
+    s.plataformasDesmarcadas.value = []
+    // Valor que não existe mais não liga o filtro.
+    s.filtrarColuna('tarefa', ['Sumiu'])
+    assert.equal(s.filtroColunaLigado('tarefa'), false)
+    assert.equal(s.filtroLayoutLigado.value, false)
+    // O que vale com a coluna escondida e no Excel (só as linhas à vista).
+    s.filtrarColuna('tarefa', ['Ajustar estoque'])
+    s.colunasOcultas.value = ['tarefa']
+    assert.deepEqual(ids(), ['t1', 't2'], 'filtra com a coluna escondida')
+    assert.deepEqual(s.linhasExcel().map((l) => l[0]), ['Plataforma', 'Amazon', 'Amazon, Shopee'])
+    // O menu: "Filtro ligado" na linha, o botão cheio e a caixa aberta com a busca e as caixinhas.
+    s.colunasOcultas.value = []
+    s.alternarFiltroLayoutAberto('tarefa')
+    s.buscaDoFiltro.value = 'conf'
+    const html = desescapa(await render(s))
+    assert.match(html, /data-filtrar="tarefa"[^>]*>\s*Filtro ligado\s*</)
+    assert.match(html, /data-filtrar="frequencia"[^>]*>\s*Filtrar\s*</)
+    assert.match(html, /data-acao="layout-tarefas" data-filtro-ligado="1" title="Escolher as colunas e filtrar as linhas \(há filtro ligado\)"/)
+    assert.equal((html.match(/data-caixa-filtro=/g) || []).length, 1, 'uma caixa aberta por vez')
+    assert.match(html, /placeholder="Buscar..."[^>]*data-campo="busca-filtro-tarefa"/)
+    assert.deepEqual([...html.matchAll(/data-opcao-filtro="tarefa:([^"]*)"/g)].map((x) => x[1]), ['Conferir preços'])
+    assert.match(html, /data-acao="filtro-tarefa-marcar-todas"[^>]*>Marcar todas<[\s\S]*data-acao="filtro-tarefa-limpar"[^>]*>Limpar</)
+    // Fechar o Layout fecha a caixa; o filtro não fica guardado (só as colunas, nas chaves de sempre).
+    s.aoAbrirFecharLayout(false)
+    assert.equal(s.filtroLayoutAberto.value, null)
+    assert.equal(s.buscaDoFiltro.value, '')
+    assert.deepEqual(Object.keys(ls.store).sort(), Object.keys(guardadoAntes).sort())
+    assert.doesNotMatch(JSON.stringify(ls.store), /Ajustar|filtro/i)
+    // Revisão: a tarefa nova aparece mesmo com o Filtrar do Layout desmarcando os valores dela (só os
+    // valores dela voltam; o resto do filtro fica).
+    s.filtrarColuna('tarefa', [])
+    s.filtrarColuna('frequencia', ['1x ao dia', '6x ao dia'])
+    s.filtrarColuna('cobranca', ['—', 'heisenberg'])
+    assert.deepEqual(ids(), [])
+    s.abrirNova()
+    const l = () => s.linhas.value[0]
+    s.alternarPlataforma(l(), 'amazon')
+    s.marcarContas(l(), true)
+    s.nova.tarefa = 'Nova'
+    s.escolherVezes(l(), 1)
+    s.escolherCobranca(l(), 'nenhuma')
+    const salvando = s.salvarNova()
+    const post = m.calls.find((c) => c.opts.method === 'POST')
+    post.resolve(tarefa({ id: 't9', tarefa: 'Nova', cobranca_tipo: 'nenhuma' }))
+    await salvando
+    assert.deepEqual(ids(), ['t1', 't9'], 'o "1x ao dia" volta marcado (o T1 também é 1x ao dia)')
+    assert.deepEqual(s.filtrosColunas.value.frequencia, ['6x ao dia'])
+    assert.deepEqual(s.filtrosColunas.value.cobranca, ['heisenberg'])
+    m.calls.length = 0
+
+    // Trocar de departamento zera os filtros da coluna.
+    m.props.segmentId = 'seg-mala'
+    m.props.departamento = 'mala'
+    await settle()
+    assert.deepEqual(s.filtrosColunas.value, {})
+    assert.equal(s.filtroLayoutAberto.value, null)
   }
 
   console.log('pricing-tarefas-sfc: ok')

@@ -65,6 +65,11 @@
 // (o Estoque primeiro), com `area`: a lista é PRÓPRIA da área (as rotas levam ?area= e o Incluir grava a
 // área; a Vendas, sem `area`, lê e grava como antes, letra por letra). `vazio`: a frase da lista vazia
 // do Gerente da área (a Vendas não tem). O Layout de cada área fica guardado à parte neste navegador.
+// M-721 (10/12/2026, Prévia 134; pedido do dono): o Layout ▾ lista as 6 colunas na ordem da tabela
+// (Centro de custo, Plataforma, Conta, Tarefa, Frequência, Observação), cada uma com a caixinha (a
+// Plataforma também sai da tela agora) e o "Filtrar" (molde: Layout da Compras › Compras). Os filtros
+// de Centro de custo, Plataforma e Conta são os mesmos dos botões da barra; nenhum fica guardado
+// (só as colunas, como antes, nas mesmas chaves). O Excel sai com o filtrado e o visível.
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, Loader2, Plus, Search, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -499,11 +504,17 @@ const tarefasVisiveis = computed(() => {
   const pd = plataformasDesmarcadas.value
   const nd = nomesDesmarcados.value
   const dd = deptosDesmarcados.value
+  // M-721: os "Filtrar" do Layout das colunas sem botão na barra (Tarefa, Frequência, Observação).
+  const fc = Object.entries(filtrosColunas.value).filter(([, d]) => d.length)
   return tarefasOrdenadas.value.filter((t) => {
     const centros = centrosDaTarefa(t)
     if (dd.length && centros.every((c) => dd.includes(c))) return false
     if (pd.length && t.plataformas.length && t.plataformas.every((p) => pd.includes(p))) return false
     if (nd.length && t.contas.length && t.contas.every((c) => nd.includes(chaveNome(c.nome)))) return false
+    for (const [chave, d] of fc) {
+      const valores = valoresDaColuna(chave, t)
+      if (valores.length && valores.every((v) => d.includes(v.valor))) return false
+    }
     if (!q) return true
     return [t.tarefa, ...centros.map(nomeDoDepto), ...t.plataformas.map(rotuloPlataforma), ...t.contas.map((c) => c.nome)]
       .some((s) => (s || '').toLocaleLowerCase('pt-BR').includes(q))
@@ -538,9 +549,9 @@ const {
   dica: dicaDaAlca,
   cabecalho: cabecalhoDaColuna,
 } = useOrdemColunas(COLUNAS, { chave: CHAVE_COLUNAS_ORDEM })
-// As linhas do menu, marcadas ou não.
+// As linhas do menu, marcadas ou não. M-721: a Plataforma também (com caixinha e Filtrar).
 const COLUNAS_LAYOUT = computed(() => colunasOrdenadas.value.filter((c) =>
-  c.chave !== 'plataforma' && (c.chave !== 'departamento' || variosDeptos.value)))
+  c.chave !== 'departamento' || variosDeptos.value))
 const CHAVE_COLUNAS_OCULTAS = `${PREFIXO_GUARDADO}.colunasOcultas`
 // Guarda as DESMARCADAS: vazio = tudo à mostra (o começo).
 const colunasOcultas = ref<string[]>([])
@@ -549,8 +560,9 @@ function mostra(chave: string): boolean {
   return !colunasOcultas.value.includes(chave)
 }
 
+// M-721: a Plataforma passou a valer (o Layout guardado antes continua igual).
 function lerColunasOcultas(texto: string | null): string[] {
-  const validas = new Set(COLUNAS.map((c) => c.chave).filter((c) => c !== 'plataforma'))
+  const validas = new Set(COLUNAS.map((c) => c.chave))
   return (texto || '').split(',').map((s) => s.trim()).filter((s) => validas.has(s))
 }
 
@@ -566,10 +578,142 @@ function naTela(chave: string): boolean {
 // O cabeçalho e as linhas (a nova também) andam por esta lista; a caixinha de seleção (M-573)
 // vem antes dela.
 const colunasNaTela = computed(() => colunasOrdenadas.value.filter((c) =>
-  c.chave === 'plataforma' || (COLUNAS_LAYOUT.value.includes(c) && naTela(c.chave))))
+  COLUNAS_LAYOUT.value.includes(c) && naTela(c.chave)))
 
-// A caixinha de seleção (M-573; antes, a lixeira no fim), a Plataforma e as que estão na tela.
-const totalColunas = computed(() => 2 + COLUNAS_LAYOUT.value.filter((c) => naTela(c.chave)).length)
+// A caixinha de seleção (M-573; antes, a lixeira no fim) e as que estão na tela (M-721: a
+// Plataforma entre elas).
+const totalColunas = computed(() => 1 + COLUNAS_LAYOUT.value.filter((c) => naTela(c.chave)).length)
+
+// ------------------------------------------------ Filtrar do Layout (M-721)
+// Cada linha do Layout ▾ tem o "Filtrar": abre embaixo dela "Buscar…", "Marcar todas · Limpar" e
+// os valores que existem nas tarefas, com caixinha (uma caixa aberta por vez). Guarda os
+// DESMARCADOS (tudo marcado = sem filtro; valor novo entra marcado) e não fica guardado: zera ao
+// recarregar e ao trocar os centros, como os botões da barra. Centro de custo, Plataforma e Conta
+// usam o MESMO estado do botão da barra (marcar num muda o outro). A tarefa sai quando TODOS os
+// valores dela na coluna estão desmarcados (a que não tem nenhum fica), como nos botões; vale com
+// a coluna escondida. Os valores: Tarefa = o título (o 1º item da tarefa, o nome em negrito);
+// Frequência = o texto da célula; Observação = quem está na Cobrança e no Informativo
+// ("Plataforma", "Equipes" ou o nome), e "—" só quando as duas estão vazias; Conta e Plataforma = cada
+// um da linha.
+type ValorDoFiltro = { valor: string; rotulo: string }
+const VAZIO_DO_FILTRO = '—'
+// Coluna -> os valores desmarcados (só as sem botão na barra).
+const filtrosColunas = ref<Record<string, string[]>>({})
+// A coluna com a caixa do Filtrar aberta (null = nenhuma) e a busca de dentro dela.
+const filtroLayoutAberto = ref<string | null>(null)
+const buscaDoFiltro = ref('')
+
+function tituloDaTarefa(texto: string): string {
+  return itensDaTarefa(texto)[0] ?? ''
+}
+
+function valoresDaColuna(chave: string, t: Tarefa): ValorDoFiltro[] {
+  const um = (texto: string): ValorDoFiltro[] => [{ valor: texto || VAZIO_DO_FILTRO, rotulo: texto || VAZIO_DO_FILTRO }]
+  if (chave === 'departamento') return centrosDaTarefa(t).map((c) => ({ valor: c, rotulo: nomeDoDepto(c) }))
+  if (chave === 'plataforma') return t.plataformas.map((p) => ({ valor: p, rotulo: rotuloPlataforma(p) }))
+  if (chave === 'conta') return t.contas.map((c) => ({ valor: chaveNome(c.nome), rotulo: (c.nome || '').trim() }))
+  if (chave === 'tarefa') return um(tituloDaTarefa(t.tarefa))
+  if (chave === 'frequencia') return um(textoFrequencia(t.vezes_por_dia, t.dia_da_semana, ''))
+  if (chave === 'cobranca') {
+    // Revisão: o "—" de uma metade vazia não entra (quase toda tarefa tem o Informativo "Nenhum"; com
+    // ele, desmarcar "Equipes" não tirava nada).
+    const quem = [textoCobranca(t.cobranca_tipo, t.cobranca_usuario), textoInformativo(t.informativo_tipo, informativoUsuarioDa(t))]
+      .filter((q) => q !== VAZIO_DO_FILTRO)
+    return quem.length ? [...new Set(quem)].map((q) => ({ valor: q, rotulo: q })) : um('')
+  }
+  return []
+}
+
+// A–Z (números em ordem: "1x ao dia" antes de "2x ao dia"); o "—" no fim.
+function compararValores(a: ValorDoFiltro, b: ValorDoFiltro): number {
+  const va = a.valor === VAZIO_DO_FILTRO
+  const vb = b.valor === VAZIO_DO_FILTRO
+  if (va !== vb) return va ? 1 : -1
+  return a.rotulo.localeCompare(b.rotulo, 'pt-BR', { sensitivity: 'base', numeric: true })
+}
+
+// As caixas de cada coluna: as da barra para Centro de custo, Plataforma e Conta; as outras, os
+// valores das tarefas da tela (sem repetir).
+const opcoesDoFiltro = computed<Record<string, ValorDoFiltro[]>>(() => {
+  const out: Record<string, ValorDoFiltro[]> = {
+    departamento: deptos.value.map((d) => ({ valor: d.chave, rotulo: d.nome })),
+    plataforma: opcoesFiltroPlataforma.value.map((p) => ({ valor: p, rotulo: rotuloPlataforma(p) })),
+    conta: opcoesFiltroContas.value,
+  }
+  for (const c of COLUNAS) {
+    if (c.chave in out) continue
+    const porValor = new Map<string, ValorDoFiltro>()
+    for (const t of tarefasOrdenadas.value) {
+      for (const v of valoresDaColuna(c.chave, t)) if (!porValor.has(v.valor)) porValor.set(v.valor, v)
+    }
+    out[c.chave] = [...porValor.values()].sort(compararValores)
+  }
+  return out
+})
+
+function desmarcadosDaColuna(chave: string): string[] {
+  if (chave === 'departamento') return deptosDesmarcados.value
+  if (chave === 'plataforma') return plataformasDesmarcadas.value
+  if (chave === 'conta') return nomesDesmarcados.value
+  return filtrosColunas.value[chave] ?? []
+}
+
+function filtrarColuna(chave: string, desmarcados: string[]) {
+  if (chave === 'departamento') deptosDesmarcados.value = desmarcados
+  else if (chave === 'plataforma') plataformasDesmarcadas.value = desmarcados
+  else if (chave === 'conta') nomesDesmarcados.value = desmarcados
+  else filtrosColunas.value = { ...filtrosColunas.value, [chave]: desmarcados }
+}
+
+function valorDoFiltroMarcado(chave: string, valor: string): boolean {
+  return !desmarcadosDaColuna(chave).includes(valor)
+}
+
+function marcarValorDoFiltro(chave: string, valor: string, marcar: boolean) {
+  const resto = desmarcadosDaColuna(chave).filter((v) => v !== valor)
+  filtrarColuna(chave, marcar ? resto : [...resto, valor])
+}
+
+// "Marcar todas · Limpar" de dentro da caixa: os valores à vista (com busca, só os encontrados).
+function marcarValoresDoFiltro(chave: string, marcar: boolean) {
+  const visiveis = valoresNaCaixa(chave).map((o) => o.valor)
+  const resto = desmarcadosDaColuna(chave).filter((v) => !visiveis.includes(v))
+  filtrarColuna(chave, marcar ? resto : [...resto, ...visiveis])
+}
+
+// Ligado = algum valor que existe está desmarcado ("Filtro ligado" na linha do Layout).
+function filtroColunaLigado(chave: string): boolean {
+  const d = desmarcadosDaColuna(chave)
+  return d.length > 0 && (opcoesDoFiltro.value[chave] ?? []).some((o) => d.includes(o.valor))
+}
+
+// Algum filtro ligado numa coluna do Layout: o botão fica cheio na cor do tema (como no Resumo).
+const filtroLayoutLigado = computed(() => COLUNAS_LAYOUT.value.some((c) => filtroColunaLigado(c.chave)))
+
+function semAcento(v: string): string {
+  return (v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').trim()
+}
+
+// Os valores da caixa aberta depois da busca dela (revisão: o "—" também sai, senão o "Limpar" de uma
+// busca desmarcava junto as vazias).
+function valoresNaCaixa(chave: string): ValorDoFiltro[] {
+  const todos = opcoesDoFiltro.value[chave] ?? []
+  const q = filtroLayoutAberto.value === chave ? semAcento(buscaDoFiltro.value) : ''
+  return q ? todos.filter((o) => semAcento(o.rotulo).includes(q)) : todos
+}
+
+function alternarFiltroLayoutAberto(chave: string) {
+  filtroLayoutAberto.value = filtroLayoutAberto.value === chave ? null : chave
+  buscaDoFiltro.value = ''
+}
+
+// Fechar o Layout fecha também a caixa aberta.
+function aoAbrirFecharLayout(aberto: boolean) {
+  if (!aberto) {
+    filtroLayoutAberto.value = null
+    buscaDoFiltro.value = ''
+  }
+}
 
 // ----------------------------------------------------------------- textos
 // `centros`: os da linha — o "Todas (N)" conta as plataformas DELES, cada uma uma vez (M-502).
@@ -860,6 +1004,16 @@ async function salvarNova() {
     const nomes = new Set(criada.contas.map((c) => chaveNome(c.nome)))
     const contas = nomesDesmarcados.value.filter((n) => !nomes.has(n))
     if (contas.length !== nomesDesmarcados.value.length) nomesDesmarcados.value = contas
+    // M-721 (revisão): o mesmo nos Filtrar do Layout (Tarefa, Frequência, Observação).
+    const colunas = { ...filtrosColunas.value }
+    let mudou = false
+    for (const [chave, d] of Object.entries(colunas)) {
+      const dela = valoresDaColuna(chave, criada).map((v) => v.valor)
+      if (!dela.length || !dela.every((v) => d.includes(v))) continue
+      colunas[chave] = d.filter((v) => !dela.includes(v))
+      mudou = true
+    }
+    if (mudou) filtrosColunas.value = colunas
     fecharNova()
     emit('mudou')
   } catch (e: any) {
@@ -1352,7 +1506,7 @@ const selecao = useSelecaoLote<Tarefa>({
   singular: 'tarefa',
   plural: 'tarefas',
   genero: 'a',
-  limparAo: [busca, deptosDesmarcados, plataformasDesmarcadas, nomesDesmarcados],
+  limparAo: [busca, deptosDesmarcados, plataformasDesmarcadas, nomesDesmarcados, filtrosColunas],
   excluir: {
     pode: podeEditar,
     dica: 'Só administrador',
@@ -1380,7 +1534,9 @@ function linhasExcel(): CelulaPlanilha[][] {
   const semTraco = (s: string) => (s === '—' ? '' : s)
   // Com vários departamentos, a coluna Departamento na frente. Sempre na ordem de fábrica (M-478).
   const comDepto = variosDeptos.value && mostra('departamento')
-  const cab: CelulaPlanilha[] = comDepto ? ['Centro de custo', 'Plataforma'] : ['Plataforma']
+  const cab: CelulaPlanilha[] = comDepto ? ['Centro de custo'] : []
+  // M-721: a Plataforma também sai pelo Layout.
+  if (mostra('plataforma')) cab.push('Plataforma')
   if (mostra('conta')) cab.push('Conta')
   if (mostra('tarefa')) cab.push('Tarefa')
   if (mostra('frequencia')) cab.push('Frequência')
@@ -1390,7 +1546,7 @@ function linhasExcel(): CelulaPlanilha[][] {
     // M-502: os centros da tarefa com vírgula ("Celular, Eletro").
     const centros = centrosDaTarefa(t)
     const l: CelulaPlanilha[] = comDepto ? [textoCentros(centros, '')] : []
-    l.push(semTraco(textoPlataformas(t.plataformas, '—', centros)))
+    if (mostra('plataforma')) l.push(semTraco(textoPlataformas(t.plataformas, '—', centros)))
     if (mostra('conta')) l.push(semTraco(textoContas(t.plataformas, t.contas, '—', centros)))
     if (mostra('tarefa')) l.push(t.tarefa)
     if (mostra('frequencia')) l.push(semTraco(textoFrequencia(t.vezes_por_dia, t.dia_da_semana)))
@@ -1426,6 +1582,8 @@ watch(
     deptosDesmarcados.value = []
     plataformasDesmarcadas.value = []
     nomesDesmarcados.value = []
+    filtrosColunas.value = {}
+    filtroLayoutAberto.value = null
     menu.value = null
     cancelarTarefa()
     novaAberta.value = false
@@ -1606,11 +1764,20 @@ onMounted(() => {
         </PopoverPortal>
       </PopoverRoot>
       <!-- Layout ▾: "Marcar todas · Limpar · Ordem original" + as colunas na ordem da
-           tabela (a Plataforma fica sempre). Lembrado neste navegador. M-478: arrastar a
-           linha muda a ordem das colunas; "Ordem original" volta a de fábrica. -->
-      <PopoverRoot>
+           tabela. Lembrado neste navegador. M-478: arrastar a linha muda a ordem das colunas;
+           "Ordem original" volta a de fábrica. M-721: as 6 colunas (a Plataforma também) com a
+           caixinha e o "Filtrar" (a caixa abre embaixo da linha); com filtro ligado, o botão fica
+           cheio na cor do tema, como o do Resumo. -->
+      <PopoverRoot @update:open="aoAbrirFecharLayout">
         <PopoverTrigger as-child>
-          <button type="button" class="btn btn-sm h-7 py-0" data-acao="layout-tarefas">
+          <button
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :class="filtroLayoutLigado ? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground' : ''"
+            data-acao="layout-tarefas"
+            :data-filtro-ligado="filtroLayoutLigado ? '1' : undefined"
+            :title="filtroLayoutLigado ? 'Escolher as colunas e filtrar as linhas (há filtro ligado)' : 'Escolher as colunas e filtrar as linhas'"
+          >
             Layout
             <ChevronDown class="h-3 w-3 ml-1" />
           </button>
@@ -1622,7 +1789,7 @@ onMounted(() => {
             :side-offset="4"
             :collision-padding="8"
             data-menu-layout-tarefas
-            class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+            class="z-[70] w-64 max-w-[calc(100vw-16px)] max-h-[var(--reka-popover-content-available-height)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
           >
             <div class="flex h-6 items-center gap-[6px] whitespace-nowrap px-1 text-xs">
               <button type="button" class="text-primary hover:underline" data-acao="layout-tarefas-marcar-todas" @click="marcarColunas(true)">Marcar todas</button>
@@ -1650,6 +1817,54 @@ onMounted(() => {
                   />
                   <span class="truncate">{{ c.rotulo }}</span>
                 </label>
+                <button
+                  type="button"
+                  class="ml-auto shrink-0 text-[11px] text-primary hover:underline"
+                  :class="filtroColunaLigado(c.chave) ? 'font-bold' : 'font-medium'"
+                  :data-filtrar="c.chave"
+                  :aria-expanded="filtroLayoutAberto === c.chave"
+                  :aria-label="`${filtroColunaLigado(c.chave) ? 'Filtro ligado' : 'Filtrar'}: ${c.rotulo}`"
+                  @click="alternarFiltroLayoutAberto(c.chave)"
+                >
+                  {{ filtroColunaLigado(c.chave) ? 'Filtro ligado' : 'Filtrar' }}
+                </button>
+              </div>
+              <div
+                v-if="filtroLayoutAberto === c.chave"
+                class="mx-1 mb-1 rounded border-[0.75px] bg-gray-50 px-1.5 py-1 text-xs dark:bg-muted/40"
+                :data-caixa-filtro="c.chave"
+              >
+                <input
+                  v-model="buscaDoFiltro"
+                  type="text"
+                  autocomplete="off"
+                  placeholder="Buscar..."
+                  :aria-label="`Buscar em ${c.rotulo}`"
+                  class="h-6 w-full rounded border bg-background px-1.5 text-xs"
+                  :data-campo="`busca-filtro-${c.chave}`"
+                />
+                <div class="flex h-6 items-center gap-2">
+                  <button type="button" class="text-primary hover:underline" :data-acao="`filtro-${c.chave}-marcar-todas`" @click="marcarValoresDoFiltro(c.chave, true)">Marcar todas</button>
+                  <span class="text-muted-foreground">·</span>
+                  <button type="button" class="text-primary hover:underline" :data-acao="`filtro-${c.chave}-limpar`" @click="marcarValoresDoFiltro(c.chave, false)">Limpar</button>
+                </div>
+                <div class="max-h-[132px] overflow-y-auto">
+                  <label
+                    v-for="o in valoresNaCaixa(c.chave)"
+                    :key="o.valor"
+                    class="flex h-6 cursor-pointer items-center gap-2"
+                    :title="o.rotulo"
+                  >
+                    <input
+                      type="checkbox"
+                      class="size-4 shrink-0 accent-primary"
+                      :checked="valorDoFiltroMarcado(c.chave, o.valor)"
+                      :data-opcao-filtro="`${c.chave}:${o.valor}`"
+                      @change="marcarValorDoFiltro(c.chave, o.valor, ($event.target as HTMLInputElement).checked)"
+                    />
+                    <span class="truncate">{{ o.rotulo }}</span>
+                  </label>
+                </div>
               </div>
             </div>
           </PopoverContent>
