@@ -1,0 +1,42 @@
+// node tests/pricing-gerente-m717.cjs — M-717 (10/12/2026, Prévia 132; pedido do dono: "troque o nome
+// tarefas por Gerente, as sub abas continuam com o nome tarefas e resumos"). Na Vendas, a 1ª fileira
+// fica Celular | Eletro | Mala | Faturamento | Gerente. Só o texto do botão de cima muda: o
+// data-botao-tarefas, o clique (Tarefas, ou Resumo para quem só vê o Resumo), a permissão, as rotas
+// /pricing/tarefas e /pricing/resumo e as sub-abas Tarefas | Resumo ficam como eram.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { parse } = require('vue/compiler-sfc')
+
+const filename = path.resolve(__dirname, '../pages/pricing/[tab].vue')
+const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filename })
+assert.deepEqual(errors, [])
+const tpl = descriptor.template.content.replace(/<!--[\s\S]*?-->/g, '')
+const setup = descriptor.scriptSetup.content
+
+// O botão de cima: o mesmo de antes, com o texto novo.
+const botao = /<button\b([^>]*\bdata-botao-tarefas\b[^>]*)>([\s\S]*?)<\/button>/.exec(tpl)
+assert.ok(botao, 'o botão de cima (data-botao-tarefas) continua')
+assert.equal(botao[2].trim(), 'Gerente', 'o texto do botão de cima é "Gerente"')
+assert.match(botao[1], /v-if="verTarefas \|\| verResumo"/, 'a mesma permissão de antes')
+assert.match(botao[1], /@click="setTab\(verTarefas \? 'tarefas' : 'resumo'\)"/, 'o mesmo clique de antes')
+assert.match(botao[1], /:class="naAreaTarefas \? 'aba-ativa' : ''"/, 'acende nas duas sub-abas, como antes')
+assert.equal((tpl.match(/>\s*Gerente\s*</g) || []).length, 1, '"Gerente" só no botão de cima')
+
+// As sub-abas continuam "Tarefas" e "Resumo", nos mesmos botões.
+const i = tpl.indexOf('data-subabas-tarefas')
+assert.ok(i > 0, 'as sub-abas continuam')
+const sub = tpl.slice(i, tpl.indexOf('</div>', i))
+const nomes = [...sub.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1].trim())
+assert.deepEqual(nomes, ['Tarefas', 'Resumo'], 'sub-abas Tarefas | Resumo, como hoje')
+assert.match(sub, /data-subaba-tarefas/)
+assert.match(sub, /data-botao-resumo/)
+
+// Rotas e permissões não mudam.
+assert.match(setup, /^type Tab = 'tabela' \| 'contas' \| 'conferencia' \| 'tarefas' \| 'resumo' \| 'faturamento'$/m)
+assert.match(setup, /const podeTarefas = useCan\('tabela_precos_tarefas', 'view'\)/)
+assert.match(setup, /if \(t === 'tarefas' && verTarefas\.value\) return 'tarefas'/)
+assert.match(setup, /if \(t === 'resumo' && verResumo\.value\) return 'resumo'/)
+assert.match(setup, /router\.push\(\{ path: `\/pricing\/\$\{t\}`/)
+
+console.log('ok: pricing-gerente-m717')

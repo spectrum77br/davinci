@@ -1,7 +1,7 @@
 // node tests/pricing-abas-sem-simbolo-m395.cjs — M-395 (03/12/2026, Prévia 86 aprovada pelo
 // dono, foto 3; regra dele: "nao colocar simbolos na planilha"): Tabela de Preços com as duas
 // fileiras de abas só com o nome.
-//  - 1ª fileira: Celular | Eletro | Mala | Faturamento | Tarefas, sem símbolo ou contagem;
+//  - 1ª fileira: Celular | Eletro | Mala | Faturamento | Gerente (M-717; antes Tarefas), sem símbolo ou contagem;
 //  - A segunda fileira mostra Vendas | Contas | Conferência nos departamentos
 //    e Tarefas | Resumo na área de Tarefas. A matriz de permissões fica em
 //    pricing-tarefas-subaba.cjs.
@@ -49,7 +49,8 @@ const fileira2 = tpl.slice(i2, fim2)
 const botoes = (f) => [...f.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)].map((m) => ({ attrs: m[1], corpo: m[2].trim() }))
 
 const b1 = botoes(fileira1)
-assert.deepEqual(b1.map((b) => b.corpo), ['{{ d.label }}', 'Faturamento', 'Tarefas'], '1ª fileira: só o nome, nesta ordem')
+// M-717 (10/12/2026): o botão de cima virou "Gerente" (as sub-abas continuam Tarefas | Resumo).
+assert.deepEqual(b1.map((b) => b.corpo), ['{{ d.label }}', 'Faturamento', 'Gerente'], '1ª fileira: só o nome, nesta ordem')
 const b2 = botoes(fileira2)
 assert.deepEqual(b2.map((b) => b.corpo), ['{{ t.label }}'], '2ª fileira: só o nome')
 const iTarefas = tpl.indexOf('data-subabas-tarefas', fim2)

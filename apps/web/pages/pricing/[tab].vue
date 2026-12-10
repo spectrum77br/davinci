@@ -67,7 +67,8 @@ definePageMeta({
 // 'faturamento' não é sub-aba: é o botão da linha dos departamentos, e as
 // sub-abas (TABS) somem enquanto ele está escolhido.
 // M-395 (03/12/2026): as abas só com o nome — sem símbolo e sem contagem.
-// Tarefas e Resumo compartilham o botão Tarefas e mantêm seus endereços próprios.
+// Tarefas e Resumo compartilham o botão Gerente (o nome desde a M-717; antes Tarefas) e mantêm
+// seus endereços próprios.
 // Ambos mostram todos os departamentos, com filtro dentro de cada tela.
 // M-529 (06/12/2026): a sub-aba "Produtos" saiu nas três abas (as linhas nascem do cadastro do
 // produto desde a M-526; o Catálogo virou coluna da grade de Vendas, o MEGA e as fotos foram para o
@@ -6560,6 +6561,8 @@ watch(department, async () => {
       >
         Faturamento
       </button>
+      <!-- M-717 (10/12/2026, Prévia 132): o botão de cima se chama "Gerente"; as sub-abas
+           continuam Tarefas | Resumo, e o data-botao-tarefas, as rotas e as permissões ficam. -->
       <button
         v-if="verTarefas || verResumo"
         type="button"
@@ -6568,7 +6571,7 @@ watch(department, async () => {
         data-botao-tarefas
         @click="setTab(verTarefas ? 'tarefas' : 'resumo')"
       >
-        Tarefas
+        Gerente
       </button>
     </div>
 

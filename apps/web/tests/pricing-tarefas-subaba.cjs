@@ -255,7 +255,8 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
     for (const dept of ['celular', 'eletro', 'mala']) {
       for (const [user, comTarefas, comConferencia] of QUEM) {
         // Todos esses perfis veem o Resumo, acessível pela área de Tarefas.
-        const cima = ['Celular', 'Eletro', 'Mala', 'Faturamento', 'Tarefas']
+        // M-717: o botão de cima se chama Gerente (as sub-abas continuam Tarefas | Resumo).
+        const cima = ['Celular', 'Eletro', 'Mala', 'Faturamento', 'Gerente']
         // 2ª fileira: Vendas | Contas | Conferência (a Conferência pela permissão dela; M-529: sem Produtos).
         const sub = ['Vendas', 'Contas', ...(comConferencia ? ['Conferência'] : [])]
         for (const aba of ['tabela', 'contas', 'conferencia']) {
@@ -279,15 +280,15 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
           assert.deepEqual(textos(botoes), [...cima, ...internas], `${aba}: sub-abas conforme o acesso`)
           semSimbolo(html, botoes, aba)
           assert.doesNotMatch(html, /\d/)
-          assert.deepEqual(acesas(botoes), aba === 'faturamento' ? [nome] : ['Tarefas', nome], `${aba}: botão e sub-aba ativos`)
+          assert.deepEqual(acesas(botoes), aba === 'faturamento' ? [nome] : ['Gerente', nome], `${aba}: botão e sub-aba ativos`)
         }
       }
     }
-    // Sem Faturamento, o Resumo também abre sob o botão Tarefas.
+    // Sem Faturamento, o Resumo também abre sob o botão Gerente (M-717; antes Tarefas).
     {
       const { botoes } = await desenhar(COM, 'resumo', 'celular')
-      assert.deepEqual(textos(botoes), ['Celular', 'Eletro', 'Mala', 'Tarefas', 'Tarefas', 'Resumo'])
-      assert.deepEqual(acesas(botoes), ['Tarefas', 'Resumo'])
+      assert.deepEqual(textos(botoes), ['Celular', 'Eletro', 'Mala', 'Gerente', 'Tarefas', 'Resumo'])
+      assert.deepEqual(acesas(botoes), ['Gerente', 'Resumo'])
     }
     // Cliques reais do template, com o roteamento da página e o departamento preservado.
     for (const [user, de, marca, destino] of [
