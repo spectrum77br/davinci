@@ -79,7 +79,7 @@ class Devolution(Base, TimestampMixin):
     # M-695: também o "Finalizar" da subaba Manutenção do Pedidos ("Novo" ou "Usado"; a tela
     # chama o Usado de "Salvado").
     manutencao_destino: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # M-695 (10/12/2026, migration 0604): quando e quem finalizou a manutenção pela subaba
+    # M-695 (10/12/2026, migration 0605): quando e quem finalizou a manutenção pela subaba
     # Manutenção do Pedidos (a janela "Finalizar manutenção"). Gravado no MESMO commit que põe a
     # entrada em "conferindo" (a trava "1 finalização"); NULL = não finalizada por lá. Linha
     # finalizada: o PATCH da Devolução não troca o destino nem estorna/relança (409).

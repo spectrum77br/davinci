@@ -15,8 +15,8 @@ como estão).
 
 DOWNGRADE: tira a FK e as duas colunas.
 
-Revision ID: 0604_devolutions_manutencao_finalizada
-Revises: 0603_composicao_texto_descricao
+Revision ID: 0605_devolutions_manutencao_finalizada
+Revises: 0604_import_lote_divisoes
 Create Date: 2026-12-10
 """
 
@@ -27,8 +27,8 @@ from sqlalchemy.dialects.postgresql import UUID
 
 from alembic import op
 
-revision: str = "0604_devolutions_manutencao_finalizada"
-down_revision: str | None = "0603_composicao_texto_descricao"
+revision: str = "0605_devolutions_manutencao_finalizada"
+down_revision: str | None = "0604_import_lote_divisoes"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
