@@ -394,7 +394,10 @@ class LocalERP:
         if kind != "simple":
             raise ERPError("virtual_kit", "Movimente os componentes físicos do kit.")
         releases = livre_negativo and physical == 0 and reserved < 0
-        origin = self.origin(db, sku)
+        # Num armazém, a origem é a daquele armazém (armazem.py); fora, a do produto, como sempre.
+        from app.erp_local import armazem
+
+        origin = armazem.origem(db, sku, depot)
         if not releases and origin and origin["catalog_state"] != "ready":
             raise ERPError(
                 "catalog_review", "Confira a identidade do produto antes de movimentar " + sku, 409

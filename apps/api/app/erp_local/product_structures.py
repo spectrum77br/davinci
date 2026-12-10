@@ -52,24 +52,34 @@ def graph(db):
 def expand(products, recipes, sku):
     result = {}
 
-    def walk(identifier, quantity, path):
+    # `depot`: o armazém a que a estrutura prende a peça ("depot" no componente; só existe com a
+    # base sem o armazém no código, armazem.py). Sem ele a peça sai do depósito de quem a usa.
+    def walk(identifier, quantity, path, depot=None):
         if identifier in path or len(path) >= 20:
             raise ERPError("structure_cycle", "A estrutura contém ciclo ou ultrapassa 20 níveis.")
         if identifier not in products:
             raise ERPError("structure_product", "Componente não encontrado: " + identifier)
         if products[identifier]["kind"] != "kit":
-            result[identifier] = result.get(identifier, Decimal(0)) + quantity
+            result[(identifier, depot)] = result.get((identifier, depot), Decimal(0)) + quantity
             return
         if not recipes[identifier]:
             raise ERPError("structure_empty", "Kit virtual sem composição: " + identifier)
         for part in recipes[identifier]:
-            walk(part["sku"], quantity * Decimal(part["quantity"]), (*path, identifier))
+            walk(
+                part["sku"],
+                quantity * Decimal(part["quantity"]),
+                (*path, identifier),
+                part.get("depot") or depot,
+            )
 
     for part in recipes[sku]:
-        walk(part["sku"], Decimal(part["quantity"]), (sku,))
+        walk(part["sku"], Decimal(part["quantity"]), (sku,), part.get("depot"))
     if len(result) > 200:
         raise ERPError("structure_size", "A composição expandida ultrapassa 200 peças distintas.")
-    return [{"sku": s, "quantity": str(number(q))} for s, q in sorted(result.items())]
+    return [
+        {"sku": s, "quantity": str(number(q)), **({"depot": d} if d else {})}
+        for (s, d), q in sorted(result.items(), key=lambda par: (par[0][0], par[0][1] or ""))
+    ]
 
 
 def apply(erp, db, key, payload, *, recalcular_proprio=True):

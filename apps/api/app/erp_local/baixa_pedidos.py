@@ -61,6 +61,7 @@ from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from app.erp_local import armazem
 from app.erp_local.core import ERPError, dumps
 
 log = logging.getLogger("erp.baixa")
@@ -292,19 +293,21 @@ def _comando_pedido(erp, db, key, p):
         (-1, MOTIVO_BAIXA, VENDA) if feito == "baixa" else (1, MOTIVO_VOLTA, ESTORNO)
     )
     db.execute(LINKS)
-    for sku, quantidade in pecas.items():
+    for peca, quantidade in pecas.items():
+        sku, depot = armazem.onde(db, peca)
         erp.move(
             db,
             key,
             sku,
-            DEPOT,
+            depot,
             sinal * quantidade,
             Decimal(0),
             motivo.format(numero=numero),
             livre_negativo=True,
         )
         movimento = db.execute(
-            "SELECT max(id) FROM movements WHERE operation_key=? AND sku=?", (key, sku)
+            "SELECT max(id) FROM movements WHERE operation_key=? AND sku=? AND depot=?",
+            (key, sku, depot),
         ).fetchone()[0]
         db.execute(
             "INSERT INTO movement_orders(movement_id,number,quantity,source,shipped_at,note,who) "
@@ -355,10 +358,10 @@ def soma_da_gravacao(db, gravacao) -> dict[str, Decimal]:
     """O que a gravação tirou (negativo) ou devolveu a mais (positivo) do Físico, por código."""
     total = defaultdict(Decimal)
     for row in db.execute(
-        "SELECT sku,physical_delta FROM movements WHERE operation_key LIKE ?",
+        "SELECT sku,depot,physical_delta FROM movements WHERE operation_key LIKE ?",
         (_prefixo(gravacao) + "%",),
     ):
-        total[row["sku"]] += Decimal(row["physical_delta"])
+        total[armazem.chave(row["sku"], row["depot"])] += Decimal(row["physical_delta"])
     return {sku: q for sku, q in sorted(total.items()) if q}
 
 
@@ -368,12 +371,13 @@ def _comando_desfazer(erp, db, key, p):
     if m["estado"] != "desligada" or not gravacao or gravacao != m["gravacao"]:
         raise ERPError("baixa_desfazer", "Desligue antes de desfazer a gravação atual.", 409)
     somas = soma_da_gravacao(db, gravacao)
-    for sku, quantidade in somas.items():
+    for peca, quantidade in somas.items():
+        sku, depot = armazem.onde(db, peca)
         erp.move(
             db,
             key,
             sku,
-            DEPOT,
+            depot,
             -quantidade,
             Decimal(0),
             MOTIVO_DESFAZ.format(gravacao=gravacao),
@@ -685,7 +689,8 @@ class _Virtual:
     def _saldo(self, sku) -> Decimal:
         if sku not in self.saldos:
             row = self.db.execute(
-                "SELECT physical FROM balances WHERE sku=? AND depot=?", (sku, DEPOT)
+                "SELECT physical FROM balances WHERE sku=? AND depot=?",
+                armazem.onde(self.db, sku),
             ).fetchone()
             self.saldos[sku] = Decimal(row[0]) if row else Decimal(0)
         return self.saldos[sku]
@@ -759,7 +764,10 @@ def _dia(quando) -> str:
 
 def _tag(sku, tags) -> str:
     """A Tag de envio do código (a mais longa de Cadastros › Tag de envio com que ele termina)."""
-    codigo = str(sku).lower()
+    codigo, depot = armazem.de_chave(sku)
+    if armazem.e_armazem(depot):  # a peça já diz o armazém (base sem o armazém no código)
+        return depot
+    codigo = codigo.lower()
     achadas = [t for t in tags if t and codigo.endswith(str(t).lower())]
     return max(achadas, key=len) if achadas else "(sem tag de envio)"
 

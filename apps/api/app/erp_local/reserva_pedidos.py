@@ -73,6 +73,7 @@ from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from app.erp_local import armazem
 from app.erp_local.core import ERPError, dumps, number, sku_taken, text
 
 log = logging.getLogger("erp.reserva")
@@ -961,11 +962,10 @@ class _Grafo:
         return self._valor
 
 
-def _em_conferencia(db, sku) -> bool:
-    row = db.execute("SELECT data FROM catalog_origin WHERE sku=?", (sku,)).fetchone()
-    if not row:
+def _em_conferencia(db, peca) -> bool:
+    data = armazem.origem(db, *armazem.onde(db, peca))
+    if not data:
         return False
-    data = json.loads(row[0])
     return data.get("catalog_state") != "ready" or data.get("stock_state") != "known"
 
 
@@ -1015,9 +1015,17 @@ def _no_armazem(codigo, tag, tags) -> str | None:
 def armazens_do_item(db, codigo) -> dict[str, str]:
     """{armazém: código do registro} dos registros ativos do número `codigo`, que veio sem o
     armazém; {} quando o código traz armazém, tem fim fora do cadastro (.us) ou não há a lista de
-    Cadastros › Tag de envio (tags_envio.lidas)."""
+    Cadastros › Tag de envio (tags_envio.lidas). Com a base já sem o armazém no código (armazem.py),
+    são os armazéns ativos do produto, e o código é o que o Bling tem naquele armazém."""
     from app.erp_local import tags_envio
 
+    achado = armazem.local(db, codigo)
+    if achado and achado[1] is None:
+        return {
+            tag: armazem.codigo_de(achado[0], tag)
+            for tag, info in armazem.do_produto(db, achado[0]).items()
+            if info["status"] == armazem.ATIVO
+        }
     tags = tuple(t for t in tags_envio.lidas(db) if str(t).startswith("."))
     out = {}
     for tag in sorted(tags):
@@ -1037,7 +1045,8 @@ def _folga(db, lido) -> Decimal:
     menor = None
     for peca in lido.get("pecas") or []:
         row = db.execute(
-            "SELECT physical,reserved FROM balances WHERE sku=? AND depot=?", (peca["sku"], DEPOT)
+            "SELECT physical,reserved FROM balances WHERE sku=? AND depot=?",
+            armazem.onde(db, peca["sku"]),
         ).fetchone()
         disponivel = Decimal(str(row[0])) - Decimal(str(row[1])) if row else Decimal(0)
         por_unidade = Decimal(peca["quantidade"]) / q if q > 0 else Decimal(1)
@@ -1066,7 +1075,9 @@ def _sem_armazem(db, item, codigo, bruto, grafo) -> dict | None:
         lido = abrir(tag)
     else:
         candidatos = sorted(registros)
-        if any(_celular(db, registros[t]) for t in candidatos):
+        # A categoria é do produto: do registro hoje, do número com a base sem o armazém no código.
+        produtos = {(armazem.local(db, registros[t]) or (registros[t],))[0] for t in candidatos}
+        if any(_celular(db, sku) for sku in produtos):
             candidatos = [t for t in candidatos if t not in FORA_DO_CELULAR]
         if not candidatos:
             return {
@@ -1167,14 +1178,19 @@ def pecas_do_item(db, item, grafo=None) -> dict:
         return {**out, "resultado": "sem_codigo"}
     if q is None:
         return {**out, "resultado": "quantidade"}
-    row = db.execute("SELECT sku,kind FROM products WHERE sku=?", (codigo,)).fetchone()
-    if not row:
-        dica = sku_taken(db, codigo)
+    # Onde o código mora (armazem.local): hoje o próprio código, no depósito geral; com a base sem
+    # o armazém no código, o número e o depósito do armazém. `depot` None = o produto tem armazéns
+    # e o código não disse qual: escolhe, como o código que o Estoque não tem.
+    achado = armazem.local(db, codigo)
+    if achado is None or achado[1] is None:
+        dica = (sku_taken(db, codigo) or armazem.parecido(db, codigo)) if achado is None else None
         if dica is None:
             escolhido = _sem_armazem(db, item, codigo, bruto, grafo)
             if escolhido is not None:
                 return {**out, **escolhido}
         return {**out, "resultado": "nao_encontrado", "dica": dica if dica != codigo else None}
+    sku, depot = achado
+    row = db.execute("SELECT sku,kind FROM products WHERE sku=?", (sku,)).fetchone()
     if row["kind"] == "service":
         return {**out, "tipo": "servico", "resultado": "servico"}
     tipo = "kit" if row["kind"] == "kit" else "simples"
@@ -1184,22 +1200,26 @@ def pecas_do_item(db, item, grafo=None) -> dict:
 
         produtos, receitas = (grafo or _Grafo(db))()
         try:
-            partes = product_structures.expand(produtos, receitas, codigo)
+            partes = product_structures.expand(produtos, receitas, sku)
         except ERPError as erro:
             return {**out, "tipo": tipo, "resultado": "estrutura", "erro": erro.message}
-        versao = db.execute(
-            "SELECT version FROM product_structures WHERE sku=?", (codigo,)
-        ).fetchone()
+        versao = db.execute("SELECT version FROM product_structures WHERE sku=?", (sku,)).fetchone()
         extra["estrutura_versao"] = versao[0] if versao else 0
-        pecas = [
-            (p["sku"], Decimal(p["quantity"]) * q)
+        # A peça sai do depósito do kit; a que a estrutura prende a um armazém ("depot"), dele.
+        fisicas = [
+            (p["sku"], p.get("depot") or depot, Decimal(p["quantity"]) * q)
             for p in partes
             if produtos.get(p["sku"], {}).get("kind") == "simple"
         ]
-        if not pecas:
+        if not fisicas:
             return {**out, "tipo": tipo, "resultado": "estrutura", "erro": "kit sem peça física"}
+        for peca, onde, _n in fisicas:
+            if armazem.e_armazem(onde) and onde not in armazem.do_produto(db, peca):
+                erro = f"a peça {peca} não tem o armazém {onde}"
+                return {**out, "tipo": tipo, "resultado": "estrutura", "erro": erro}
+        pecas = [(armazem.chave(peca, onde), n) for peca, onde, n in fisicas]
     else:
-        pecas = [(codigo, q)]
+        pecas = [(armazem.chave(sku, depot), q)]
     pendentes = sorted({sku for sku, _ in pecas if _em_conferencia(db, sku)})
     if pendentes:
         return {**out, "tipo": tipo, "resultado": "conferencia", "pendentes": pendentes, **extra}
@@ -1354,17 +1374,26 @@ def trocar_codigo(db, old, new) -> int:
     if not old or old == new:
         return 0
     mudou = 0
+    # A peça num armazém ("código@armazém", armazem.chave) segue o código do produto do mesmo jeito.
+    # Pelo índice: "código@" até antes de "códigoA" ("A" é a letra seguinte ao "@").
+    db.execute(
+        "UPDATE OR IGNORE reserva_pedidos_pecas SET sku=?||substr(sku,?) WHERE sku>=? AND sku<?",
+        (new, len(old) + 1, old + "@", old + "A"),
+    )
     for row in db.execute(
         "SELECT bling_id,itens FROM reserva_pedidos WHERE bling_id IN "
-        "(SELECT bling_id FROM reserva_pedidos_pecas WHERE sku IN (?,?)) ORDER BY bling_id",
-        (old, new),
+        "(SELECT bling_id FROM reserva_pedidos_pecas WHERE sku IN (?,?)"
+        " UNION SELECT bling_id FROM reserva_pedidos_pecas WHERE sku>=? AND sku<?)"
+        " ORDER BY bling_id",
+        (old, new, new + "@", new + "A"),
     ).fetchall():
         itens = json.loads(row[1] or "[]")
         trocou = False
         for item in itens:
             for peca in item.get("pecas") or []:
-                if peca.get("sku") == old:
-                    peca["sku"] = new
+                sku, depot = armazem.de_chave(peca.get("sku"))
+                if sku == old:
+                    peca["sku"] = armazem.chave(new, depot)
                     trocou = True
         if trocou:
             db.execute(
@@ -1420,8 +1449,8 @@ def reservando(db, sku) -> list[dict]:
     try:
         rows = db.execute(
             "SELECT r.numero,p.quantidade FROM reserva_pedidos_pecas p JOIN reserva_pedidos r "
-            "ON r.bling_id=p.bling_id WHERE p.sku=? AND r.estado='viva'",
-            (sku,),
+            "ON r.bling_id=p.bling_id WHERE (p.sku=? OR substr(p.sku,1,?)=?) AND r.estado='viva'",
+            (sku, len(sku) + 1, sku + "@"),
         ).fetchall()
     except sqlite3.OperationalError:
         return []
@@ -1430,8 +1459,9 @@ def reservando(db, sku) -> list[dict]:
 
 
 def invariante(db) -> list[dict]:
-    """Com a chave ligada ou pausada: Reservado de cada Simples (depósito geral) = soma das peças
-    vivas do livro. Devolve as diferenças ({codigo, livro, reservado})."""
+    """Com a chave ligada ou pausada: Reservado de cada Simples (depósito geral e, com a base sem
+    o armazém no código, o de cada armazém) = soma das peças vivas do livro. Devolve as diferenças
+    ({codigo, livro, reservado}); `codigo` é a peça como o livro a guarda (armazem.chave)."""
     livro = defaultdict(Decimal)
     for row in db.execute(
         "SELECT p.sku,p.quantidade FROM reserva_pedidos_pecas p JOIN reserva_pedidos r "
@@ -1439,10 +1469,10 @@ def invariante(db) -> list[dict]:
     ):
         livro[row[0]] += Decimal(row[1])
     saldo = {
-        row[0]: Decimal(row[1])
+        armazem.chave(row[0], row[2]): Decimal(row[1])
         for row in db.execute(
-            "SELECT b.sku,b.reserved FROM balances b JOIN products p ON p.sku=b.sku "
-            "WHERE p.kind='simple' AND b.depot=?",
+            "SELECT b.sku,b.reserved,b.depot FROM balances b JOIN products p ON p.sku=b.sku "
+            "WHERE p.kind='simple' AND (b.depot=? OR substr(b.depot,1,1)='.')",
             (DEPOT,),
         )
     }
@@ -1489,8 +1519,13 @@ def _troca(bruto) -> dict:
     return out
 
 
-def _mover(erp, db, key, sku, delta, motivo) -> None:
-    erp.move(db, key, sku, DEPOT, Decimal(0), delta, motivo[:500], livre_negativo=True)
+def _mover(erp, db, key, peca, delta, motivo) -> None:
+    sku, depot = armazem.onde(db, peca)
+    erp.move(db, key, sku, depot, Decimal(0), delta, motivo[:500], livre_negativo=True)
+
+
+def _reservado(erp, db, peca) -> Decimal:
+    return erp.balance(db, *armazem.onde(db, peca))[1]
 
 
 def _nascer(erp, db, key, numero, itens) -> dict[str, Decimal]:
@@ -1507,8 +1542,10 @@ def _tirar(erp, db, key, numero, pecas, texto, motivo=None) -> dict[str, str]:
     faltou = {}
     motivo = motivo or MOTIVO_SAI.format(numero=numero, texto=texto)
     for sku, q in sorted(pecas.items()):
-        row = db.execute("SELECT kind FROM products WHERE sku=?", (sku,)).fetchone()
-        atual = erp.balance(db, sku, DEPOT)[1] if row and row["kind"] == "simple" else Decimal(0)
+        row = db.execute(
+            "SELECT kind FROM products WHERE sku=?", (armazem.onde(db, sku)[0],)
+        ).fetchone()
+        atual = _reservado(erp, db, sku) if row and row["kind"] == "simple" else Decimal(0)
         tira = min(q, max(atual, Decimal(0)))
         if tira > 0:
             _mover(erp, db, key, sku, -tira, motivo)
@@ -1729,7 +1766,7 @@ def _completar(linha, numero, agora, key) -> dict:
 
 def _simples(erp, db, sku):
     sku = text(sku, "SKU")
-    if erp.product(db, sku)["kind"] != "simple":
+    if erp.product(db, armazem.onde(db, sku)[0])["kind"] != "simple":
         raise ERPError("reserva_simples", f"{sku} não é Simples: a reserva fica nas peças.")
     return sku
 
@@ -1749,7 +1786,7 @@ def _comando_ajuste(erp, db, key, p):
     sku = _simples(erp, db, p["sku"])
     alvo = number(p["alvo"], zero=True)
     motivo = text(p["motivo"], "motivo", 200)
-    atual = erp.balance(db, sku, DEPOT)[1]
+    atual = _reservado(erp, db, sku)
     if alvo != atual:
         _mover(erp, db, key, sku, alvo - atual, motivo)
     return {"sku": sku, "antes": _qtd(atual), "alvo": _qtd(alvo), "external_writes": False}
@@ -1777,10 +1814,11 @@ def soma_da_gravacao(db, gravacao, sku) -> Decimal:
     """O Reservado que a gravação lançou no código (os movimentos seguem a troca de código)."""
     a, b = _prefixos(gravacao)
     total = Decimal(0)
+    onde = armazem.onde(db, sku)
     for row in db.execute(
-        "SELECT reserved_delta FROM movements WHERE sku=? AND (substr(operation_key,1,?)=? "
-        "OR substr(operation_key,1,?)=?)",
-        (sku, len(a), a, len(b), b),
+        "SELECT reserved_delta FROM movements WHERE sku=? AND depot=? AND"
+        " (substr(operation_key,1,?)=? OR substr(operation_key,1,?)=?)",
+        (*onde, len(a), a, len(b), b),
     ):
         total += Decimal(row[0])
     return total
@@ -1794,7 +1832,7 @@ def _comando_desfazer(erp, db, key, p):
     _so_desligada(db)
     sku = _simples(erp, db, p["sku"])
     gravacao = text(p["gravacao"], "gravação", 60)
-    atual = erp.balance(db, sku, DEPOT)[1]
+    atual = _reservado(erp, db, sku)
     alvo = atual - soma_da_gravacao(db, gravacao, sku)
     negativo = alvo < 0
     alvo = max(alvo, Decimal(0))
@@ -3172,15 +3210,26 @@ def listas_do_livro(db, gravacao, listas=None, vivas=None) -> dict:
 
 
 def _simples_saldos(db) -> dict[str, tuple[Decimal, Decimal]]:
-    """{código: (físico, reservado)} de TODOS os Simples, no depósito geral (0 sem linha)."""
-    return {
-        r[0]: (Decimal(r[1] or 0), Decimal(r[2] or 0))
-        for r in db.execute(
-            "SELECT p.sku,b.physical,b.reserved FROM products p LEFT JOIN balances b "
-            "ON b.sku=p.sku AND b.depot=? WHERE p.kind='simple' ORDER BY p.sku",
-            (DEPOT,),
-        )
-    }
+    """{peça: (físico, reservado)} de TODOS os Simples (0 sem linha): no depósito geral e, com a
+    base sem o armazém no código, em cada armazém do produto (a peça como o livro a guarda)."""
+    out, com_armazem = {}, set()
+    if armazem.nova(db):
+        for sku, depot in db.execute(
+            f"SELECT a.sku,a.depot FROM {armazem.TABELA} a JOIN products p ON p.sku=a.sku"  # noqa: S608
+            " WHERE p.kind='simple'"
+        ):
+            out[armazem.chave(sku, depot)] = (Decimal(0), Decimal(0))
+            com_armazem.add(sku)
+    for sku, depot, fisico, reservado in db.execute(
+        "SELECT p.sku,b.depot,b.physical,b.reserved FROM products p LEFT JOIN balances b "
+        "ON b.sku=p.sku AND (b.depot=? OR substr(b.depot,1,1)='.') WHERE p.kind='simple'",
+        (DEPOT,),
+    ):
+        if depot is not None:
+            out[armazem.chave(sku, depot)] = (Decimal(fisico or 0), Decimal(reservado or 0))
+        elif sku not in com_armazem:
+            out[sku] = (Decimal(0), Decimal(0))
+    return dict(sorted(out.items()))
 
 
 def resumo_reserva(db, *, antes, depois, pedidos, nomes=None, vivas=None) -> dict:
@@ -3821,7 +3870,7 @@ def gravar_lotes(erp, gravacao, quem, *, lote=25, ao_lote=None) -> dict:
                 try:
                     for sku in parte:
                         atual_codigo = sku
-                        reservado = erp.balance(db, sku, DEPOT)[1]
+                        reservado = _reservado(erp, db, sku)
                         if reservado != 0:
                             erp.execute_in(
                                 db,
@@ -3949,22 +3998,23 @@ def plano_desfazer(db, gravacao) -> list[dict]:
     a gravação lançou fica listado para conferir à mão). Sem `pula` (None), volta pelo
     stock.reserva.desfazer."""
     a, b = _prefixos(gravacao)
-    codigos = [
-        r[0]
-        for r in db.execute(
-            "SELECT DISTINCT sku FROM movements WHERE substr(operation_key,1,?)=? "
-            "OR substr(operation_key,1,?)=? ORDER BY sku",
-            (len(a), a, len(b), b),
-        )
-    ]
+    codigos = sorted(
+        {
+            armazem.chave(r[0], r[1])
+            for r in db.execute(
+                "SELECT DISTINCT sku,depot FROM movements WHERE substr(operation_key,1,?)=? "
+                "OR substr(operation_key,1,?)=?",
+                (len(a), a, len(b), b),
+            )
+        }
+    )
     out = []
     for sku in codigos:
-        row = db.execute(
-            "SELECT reserved FROM balances WHERE sku=? AND depot=?", (sku, DEPOT)
-        ).fetchone()
+        onde = armazem.onde(db, sku)
+        row = db.execute("SELECT reserved FROM balances WHERE sku=? AND depot=?", onde).fetchone()
         atual = Decimal(row[0]) if row else Decimal(0)
         soma = soma_da_gravacao(db, gravacao, sku)
-        tipo = db.execute("SELECT kind FROM products WHERE sku=?", (sku,)).fetchone()
+        tipo = db.execute("SELECT kind FROM products WHERE sku=?", (onde[0],)).fetchone()
         if soma == 0:
             pula = "nada"
         elif tipo and tipo[0] == "simple":

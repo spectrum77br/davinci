@@ -1,0 +1,378 @@
+"""A base sem o armazém no código do produto (Marco, 10/12/2026): app/erp_local/armazem.py (onde
+mora cada código), migrar_sem_armazem.py (a migração) e a reserva e a baixa pelos pedidos rodando
+na base já migrada.
+
+Cada cena nasce na forma de hoje (um produto por armazém, dg9.sp), com os ajudantes dos outros
+testes; `migrar` passa a base de teste para a forma nova (um produto por número, o saldo no
+depósito do armazém) com o mesmo programa que migra a base de verdade, e a conferência dele tem
+de sair limpa.
+"""
+
+import json
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+import test_baixa_pedidos as tb
+import test_reserva_pedidos as tr
+from test_pedido_sem_armazem import armazens, celular, item
+
+from app.erp_local import armazem
+from app.erp_local import baixa_pedidos as bp
+from app.erp_local import migrar_sem_armazem as m
+from app.erp_local import reserva_pedidos as rp
+
+TAGS = (".cd", ".ci", ".dv", ".pi", ".ra", ".sp")
+
+
+def migrar(erp):
+    with erp.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        p = m.plano(db)
+        antes = m.retrato(db, p)
+        m.aplicar(db, p, "agora")
+        assert m.conferir(db, p, antes) == []
+        db.commit()
+    return p
+
+
+def saldo(erp, sku, depot):
+    with erp.connection() as db:
+        fisico, reservado = erp.balance(db, sku, depot)
+    return int(fisico), int(reservado)
+
+
+def entrada(erp, sku, depot, quantidade):
+    erp.command(
+        str(uuid4()),
+        "stock.post",
+        {"sku": sku, "depot": depot, "type": "E", "quantity": quantidade, "reason": "teste"},
+    )
+
+
+def uma(erp, sql, *args):
+    with erp.connection() as db:
+        return [tuple(r) for r in db.execute(sql, args)]
+
+
+# ----------------------------------------------------------------------- onde mora o código
+
+
+@pytest.mark.parametrize(
+    ("codigo", "esperado"),
+    [
+        ("dg019.sp", ("dg019", ".sp")),
+        ("dg019.sp+a001.sp", ("dg019+a001", ".sp")),
+        ("zABS-01.SP", ("zABS-01", ".sp")),
+        ("dg019", ("dg019", "")),
+        ("dg019.sp+a001.ci", ("dg019.sp+a001.ci", "")),  # armazéns diferentes: não é um registro
+        ("dg019.sp+a001", ("dg019.sp+a001", "")),  # só parte das peças
+        ("b025.12", ("b025.12", "")),  # ".12" não é armazém
+        ("z2827.us", ("z2827.us", "")),
+        (".sp", (".sp", "")),  # sem numeração
+    ],
+)
+def test_ler_separa_o_numero_do_armazem_so_quando_todas_as_pecas_tem_o_mesmo(codigo, esperado):
+    assert armazem.ler(codigo, TAGS) == esperado
+
+
+def test_o_caminho_de_volta_e_a_peca_dos_livros():
+    assert armazem.codigo_de("dg019+a001", ".sp") == "dg019.sp+a001.sp"
+    assert armazem.codigo_de("z0218", "geral") == "z0218"
+    assert armazem.chave("dg019", ".sp") == "dg019@.sp" and armazem.chave("z1", "geral") == "z1"
+    assert armazem.de_chave("dg019@.sp") == ("dg019", ".sp")
+    assert armazem.de_chave("dg019.sp") == ("dg019.sp", "geral")
+
+
+def test_local_na_forma_de_hoje_e_o_proprio_codigo_no_geral(erp):
+    tr.produto(erp, "dg9.sp", 2)
+    armazens(erp)
+    with erp.connection() as db:
+        assert not armazem.nova(db)
+        assert armazem.local(db, "dg9.sp") == ("dg9.sp", "geral")
+        assert armazem.local(db, "dg9") is None and armazem.local(db, "") is None
+        assert armazem.onde(db, "dg9.sp") == ("dg9.sp", "geral")
+        assert armazem.do_produto(db, "dg9.sp") == {}
+
+
+# ----------------------------------------------------------------------- a migração
+
+
+@pytest.fixture
+def cena(erp):
+    """dg9 em .ra (3) e .sp (8); a7 em .ra (10) e .sp (1); o kit dg9+a7 nos dois; a mala z1, sem
+    armazém (5); o kit sem armazém bp1+a7, com a peça a7 do .ra."""
+    for sku, fisico in (("dg9.ra", 3), ("dg9.sp", 8), ("a7.ra", 10), ("a7.sp", 1), ("z1", 5)):
+        tr.produto(erp, sku, fisico)
+    tr.produto(erp, "bp1", 4)
+    tr.kit(erp, "dg9.ra+a7.ra", ("dg9.ra", 1), ("a7.ra", 1))
+    tr.kit(erp, "dg9.sp+a7.sp", ("dg9.sp", 1), ("a7.sp", 1))
+    tr.kit(erp, "bp1+a7", ("bp1", 1), ("a7.ra", 2))
+    armazens(erp)
+    tr.ligar(erp)
+    return tr.Davinci()
+
+
+def test_a_migracao_deixa_um_produto_por_numero_e_o_saldo_no_armazem(erp, cena):
+    p = migrar(erp)
+    assert p["principal"]["dg9"] == "dg9.sp"  # os dois ativos: o de maior Físico
+    produtos = dict(uma(erp, "SELECT sku,kind FROM products WHERE sku NOT LIKE 'demo.%'"))
+    assert produtos == {
+        "a7": "simple",
+        "bp1": "simple",
+        "bp1+a7": "kit",
+        "dg9": "simple",
+        "dg9+a7": "kit",
+        "z1": "simple",
+    }
+    assert saldo(erp, "dg9", ".ra") == (3, 0) and saldo(erp, "dg9", ".sp") == (8, 0)
+    assert saldo(erp, "a7", ".ra") == (10, 0) and saldo(erp, "a7", ".sp") == (1, 0)
+    assert saldo(erp, "z1", "geral") == (5, 0)  # a mala não tem armazém: fica onde estava
+    assert saldo(erp, "dg9", "geral") == (0, 0)
+    assert uma(erp, "SELECT sku,depot,status FROM produto_armazens ORDER BY 1,2") == [
+        ("a7", ".ra", "active"),
+        ("a7", ".sp", "active"),
+        ("dg9", ".ra", "active"),
+        ("dg9", ".sp", "active"),
+        ("dg9+a7", ".ra", "active"),
+        ("dg9+a7", ".sp", "active"),
+    ]
+    assert {r[0] for r in uma(erp, "SELECT id FROM deposits")} >= set(TAGS)
+    # O razão foi junto: a entrada de cada armazém está no depósito dele.
+    assert uma(erp, "SELECT depot,physical_delta FROM movements WHERE sku='dg9' ORDER BY 1") == [
+        (".ra", "3"),
+        (".sp", "8"),
+    ]
+
+
+def test_as_pecas_dos_kits_ficam_sem_o_armazem_e_a_presa_a_um_armazem_guarda_qual(erp, cena):
+    migrar(erp)
+    kits = dict(uma(erp, "SELECT sku,components FROM products WHERE kind='kit'"))
+
+    def pecas(sku):
+        return sorted(
+            (c["sku"], c.get("depot"), int(Decimal(c["quantity"]))) for c in json.loads(kits[sku])
+        )
+
+    assert pecas("dg9+a7") == [("a7", None, 1), ("dg9", None, 1)]
+    assert pecas("bp1+a7") == [("a7", ".ra", 2), ("bp1", None, 1)]
+    for (data,) in uma(erp, "SELECT data FROM product_structures"):
+        assert ".ra" not in data.replace('"depot":".ra"', "") and ".sp" not in data
+
+
+def test_o_que_sai_do_cadastro_fica_na_copia_e_a_migracao_nao_roda_duas_vezes(erp, cena):
+    migrar(erp)
+    copiados = {(r[0], r[1]) for r in uma(erp, "SELECT tabela,sku FROM sem_armazem_copia")}
+    assert ("products", "dg9.ra") in copiados and ("products", "a7.sp") in copiados
+    assert ("products", "dg9.sp") not in copiados  # o principal virou o número
+    with erp.connection() as db, pytest.raises(m.MigracaoError, match="forma nova"):
+        m.plano(db)
+
+
+def test_a_migracao_recusa_o_que_nao_sabe_resolver(erp, cena):
+    tr.produto(erp, "c5.ra", 1)
+    tr.produto(erp, "c5.sp", 1)
+    tr.kit(erp, "c5.ra+a7.sp", ("c5.ra", 1), ("a7.sp", 1))  # peças de armazéns diferentes: fica
+    tr.kit(erp, "c5.sp+dg9.sp", ("c5.sp", 1), ("dg9.ra", 1))  # kit do .sp com peça do .ra
+    with erp.connection() as db:
+        p = m.plano(db)
+        assert p["recusas"] == [
+            "o kit c5.sp+dg9.sp usa a peça dg9.ra, de outro armazém ou sem armazém"
+        ]
+        with pytest.raises(m.MigracaoError, match="resolver antes"):
+            m.aplicar(db, p)
+
+
+def test_sem_a_lista_de_armazens_nao_migra(erp):
+    tr.produto(erp, "dg9.sp", 1)
+    with erp.connection() as db, pytest.raises(m.MigracaoError, match="Tag de envio"):
+        m.plano(db)
+
+
+def test_a_reserva_viva_vai_junto_e_o_livro_continua_batendo_com_o_reservado(erp, cena):
+    dv = cena
+    dv.pedido(1001, "6", itens=(("dg9.ra", 1),))  # com o armazém, como o pedido antigo
+    dv.pedido(1002, "6", itens=(("dg9+a7", 2),))  # sem: escolhe .ra (menor peça 3 × 1 no .sp)
+    tr.rodar(erp, dv)
+    assert tr.pecas(erp, 1002) == {"a7.ra": "2", "dg9.ra": "2"}
+    migrar(erp)
+    assert tr.pecas(erp, 1001) == {"dg9@.ra": "1"}
+    assert tr.pecas(erp, 1002) == {"a7@.ra": "2", "dg9@.ra": "2"}
+    assert saldo(erp, "dg9", ".ra") == (3, 3) and saldo(erp, "a7", ".ra") == (10, 2)
+    lido = item(erp, 1002, "dg9+a7")
+    assert lido["pecas"] == [
+        {"quantidade": "2", "sku": "a7@.ra"},
+        {"quantidade": "2", "sku": "dg9@.ra"},
+    ]
+    assert lido["saida"]["codigo"] == "dg9.ra+a7.ra"  # o código que o Bling tem não muda
+    with erp.connection() as db:
+        assert rp.invariante(db) == []
+    # A rodada seguinte não vê diferença nenhuma: nada nasce nem sai de novo.
+    tr.rodar(erp, dv)
+    assert saldo(erp, "dg9", ".ra") == (3, 3) and saldo(erp, "a7", ".ra") == (10, 2)
+    # O pedido é cancelado depois da migração: a reserva sai do armazém em que estava.
+    dv.troca(1002, 6, 12)
+    tr.rodar(erp, dv)
+    assert saldo(erp, "dg9", ".ra") == (3, 1) and saldo(erp, "a7", ".ra") == (10, 0)
+    assert tr.pecas(erp, 1002) == {}
+    with erp.connection() as db:
+        assert rp.invariante(db) == []
+
+
+# ----------------------------------------------------------------------- os pedidos na base nova
+
+
+@pytest.fixture
+def nova(erp, cena):
+    migrar(erp)
+    return cena
+
+
+def test_local_na_base_nova(erp, nova):
+    with erp.connection() as db:
+        assert armazem.nova(db)
+        assert armazem.local(db, "dg9.sp") == ("dg9", ".sp")
+        assert armazem.local(db, "dg9.sp+a7.sp") == ("dg9+a7", ".sp")
+        assert armazem.local(db, "dg9") == ("dg9", None)  # tem armazéns: a escolher
+        assert armazem.local(db, "z1") == ("z1", "geral")
+        assert armazem.local(db, "dg9.ci") is None  # o produto não tem esse armazém
+        assert armazem.local(db, "nada.sp") is None and armazem.local(db, "nada") is None
+        assert armazem.onde(db, "dg9@.sp") == ("dg9", ".sp")
+        assert armazem.onde(db, "dg9.sp") == ("dg9", ".sp")  # peça escrita antes da migração
+        assert armazem.onde(db, "z1") == ("z1", "geral")
+        assert armazem.parecido(db, "DG9.sp") == "dg9.sp"
+
+
+def test_item_com_o_armazem_no_codigo_reserva_naquele_armazem(erp, nova):
+    dv = nova
+    dv.pedido(2001, "6", itens=(("dg9.ra", 2),))
+    tr.rodar(erp, dv)
+    assert saldo(erp, "dg9", ".ra") == (3, 2) and saldo(erp, "dg9", ".sp") == (8, 0)
+    assert tr.pecas(erp, 2001) == {"dg9@.ra": "2"}
+    assert "saida" not in item(erp, 2001, "dg9.ra")
+
+
+def test_item_sem_o_armazem_escolhe_o_de_maior_disponivel(erp, nova):
+    dv = nova
+    dv.pedido(2001, "6", itens=(("dg9", 1),))
+    tr.rodar(erp, dv)
+    assert saldo(erp, "dg9", ".sp") == (8, 1) and saldo(erp, "dg9", ".ra") == (3, 0)
+    lido = item(erp, 2001)
+    assert lido["resultado"] == "pecas" and lido["pecas"] == [{"sku": "dg9@.sp", "quantidade": "1"}]
+    assert lido["saida"] == {"armazem": ".sp", "codigo": "dg9.sp", "regra": "maior", "pedido": ""}
+    # O Disponível conta o Reservado: com 7 presos no .sp, o próximo vai para o .ra.
+    dv.pedido(2002, "6", itens=(("dg9", 6),))
+    dv.pedido(2003, "6", itens=(("dg9", 1),))
+    tr.rodar(erp, dv)
+    assert saldo(erp, "dg9", ".sp") == (8, 7) and saldo(erp, "dg9", ".ra") == (3, 1)
+    with erp.connection() as db:
+        assert rp.invariante(db) == []
+
+
+def test_kit_sem_o_armazem_vale_a_menor_peca_e_as_pecas_saem_do_mesmo_armazem(erp, nova):
+    dv = nova
+    dv.pedido(2001, "6", itens=(("dg9+a7", 2),))
+    tr.rodar(erp, dv)  # .ra: menor peça 3; .sp: menor peça 1
+    lido = item(erp, 2001, "dg9+a7")
+    assert lido["saida"]["codigo"] == "dg9.ra+a7.ra" and lido["tipo"] == "kit"
+    assert tr.pecas(erp, 2001) == {"a7@.ra": "2", "dg9@.ra": "2"}
+    assert saldo(erp, "a7", ".ra") == (10, 2) and saldo(erp, "a7", ".sp") == (1, 0)
+
+
+def test_pedido_flex_sai_do_armazem_da_conta(erp, nova):
+    dv = nova
+    dv.pedido(2001, "6", itens=(("dg9", 1),))
+    dv.pedidos[2001]["itens"][0]["armazem"] = ".ra"
+    tr.rodar(erp, dv)
+    assert saldo(erp, "dg9", ".ra") == (3, 1) and saldo(erp, "dg9", ".sp") == (8, 0)
+    assert item(erp, 2001)["saida"]["regra"] == "pedido"
+
+
+def test_celular_nao_sai_do_cd_nem_do_dv(erp, cena):
+    tr.produto(erp, "c5.cd", 90)
+    tr.produto(erp, "c5.dv", 80)
+    tr.produto(erp, "c5.pi", 2)
+    celular(erp, "c5.cd", "c5.dv", "c5.pi")
+    migrar(erp)
+    dv = cena
+    dv.pedido(2001, "6", itens=(("c5", 1),))
+    tr.rodar(erp, dv)
+    assert saldo(erp, "c5", ".pi") == (2, 1) and saldo(erp, "c5", ".cd") == (90, 0)
+
+
+def test_armazem_inativo_do_produto_nao_recebe_pedido(erp, nova):
+    with erp.connection() as db:
+        db.execute("UPDATE produto_armazens SET status='inactive' WHERE sku='dg9' AND depot='.sp'")
+    dv = nova
+    dv.pedido(2001, "6", itens=(("dg9", 1),))
+    tr.rodar(erp, dv)
+    assert saldo(erp, "dg9", ".ra") == (3, 1) and saldo(erp, "dg9", ".sp") == (8, 0)
+
+
+def test_produto_sem_armazem_e_kit_com_peca_presa_a_um_armazem(erp, nova):
+    dv = nova
+    dv.pedido(2001, "6", itens=(("z1", 1), ("bp1+a7", 1)))
+    tr.rodar(erp, dv)
+    assert saldo(erp, "z1", "geral") == (5, 1) and saldo(erp, "bp1", "geral") == (4, 1)
+    assert saldo(erp, "a7", ".ra") == (10, 2) and saldo(erp, "a7", ".sp") == (1, 0)
+    assert tr.pecas(erp, 2001) == {"a7@.ra": "2", "bp1": "1", "z1": "1"}
+
+
+def test_codigo_que_o_estoque_nao_tem_segue_nao_encontrado(erp, nova):
+    dv = nova
+    dv.pedido(2001, "6", itens=(("dg9.ci", 1), ("nada", 1), ("DG9.sp", 1)))
+    tr.rodar(erp, dv)
+    lidos = {i["codigo"]: i for i in tr.livro(erp, 2001)["itens"]}
+    assert lidos["dg9.ci"]["resultado"] == "nao_encontrado"
+    assert lidos["nada"]["resultado"] == "nao_encontrado"
+    assert lidos["DG9.sp"]["resultado"] == "nao_encontrado" and lidos["DG9.sp"]["dica"] == "dg9.sp"
+
+
+def test_entrada_depois_da_migracao_muda_a_escolha(erp, nova):
+    entrada(erp, "dg9", ".ra", 50)
+    dv = nova
+    dv.pedido(2001, "6", itens=(("dg9", 1),))
+    tr.rodar(erp, dv)
+    assert saldo(erp, "dg9", ".ra") == (53, 1)
+
+
+def test_a_baixa_sai_do_armazem_da_reserva_e_sem_reserva_escolhe_pela_mesma_regra(erp, nova):
+    dv = nova
+    dv.pedido(2001, "6", itens=(("dg9", 1),))
+    tr.rodar(erp, dv)  # reservou no .sp
+    entrada(erp, "dg9", ".ra", 50)
+    itens = [{"codigo": "dg9", "quantidade": 1}]
+    with erp.connection() as db:
+        assert bp._pecas(db, itens, 2001) == {"dg9@.sp": Decimal(1)}
+        assert bp._pecas(db, itens, 9999) == {"dg9@.ra": Decimal(1)}
+        assert bp._pecas(db, [{"codigo": "dg9.sp", "quantidade": 2}]) == {"dg9@.sp": Decimal(2)}
+        assert bp._pecas(db, [{"codigo": "z1", "quantidade": 1}]) == {"z1": Decimal(1)}
+        kit = [{"codigo": "dg9.sp+a7.sp", "quantidade": 1}]
+        assert bp._pecas(db, kit) == {"a7@.sp": Decimal(1), "dg9@.sp": Decimal(1)}
+
+
+def test_a_baixa_pelos_pedidos_tira_o_fisico_do_armazem(erp, monkeypatch):
+    monkeypatch.setenv("ERP_ESTOQUE_PONTE", "0")
+    tb.produto(erp, "dg1.ci", 10)
+    tb.produto(erp, "dg1.cd", 50)
+    tb.produto(erp, "a3.ci", 10)
+    tb.kit(erp, "dg1.ci+a3.ci", ("dg1.ci", 1), ("a3.ci", 1))
+    armazens(erp)
+    migrar(erp)
+    dv = tb.Davinci()
+    tb.ligar(erp, dv)
+    dv.pedido(1, 500, ("dg1.ci", 2))
+    dv.pedido(2, 501, ("dg1.ci+a3.ci", 1))
+    dv.pedido(3, 502, ("dg1", 1))  # sem o armazém: o de maior Disponível (.cd, 50)
+    for bid in (1, 2, 3):
+        dv.troca(bid, 21, 15, quando=tb.CORTE + tb.timedelta(days=1, hours=bid))
+    resumo = tb.rodar(erp, dv)
+    assert (resumo["baixas"], resumo["segurados"]) == (3, 0)
+    assert saldo(erp, "dg1", ".ci") == (7, 0) and saldo(erp, "a3", ".ci") == (9, 0)
+    assert saldo(erp, "dg1", ".cd") == (49, 0)
+    assert json.loads(tb.livro(erp, 2)["pecas"]) == {"a3@.ci": "1", "dg1@.ci": "1"}
+    # O estorno devolve ao mesmo armazém (Atendido → Em aberto: Estornar estoque).
+    dv.troca(1, 15, 9, quando=tb.CORTE + tb.timedelta(days=2))
+    dv.troca(1, 9, 6, quando=tb.CORTE + tb.timedelta(days=2, hours=1))
+    assert tb.rodar(erp, dv)["voltas"] == 1
+    assert saldo(erp, "dg1", ".ci") == (9, 0)
