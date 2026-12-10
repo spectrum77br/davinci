@@ -2,7 +2,8 @@
 vao ver os processos deles"): a cerca da lista é a coluna Tag de envio que a pessoa vê.
 
 - com a Tag de envio no item, valem os armazéns dela (quem tem mala ou eletro vê também o ".cd");
-- sem ela (z salvado sem tag, código que a reserva ainda não pôs num armazém), a tag do código de hoje;
+- sem ela (z salvado sem tag, código que a reserva ainda não pôs num armazém), a tag do código
+  de hoje;
 - o pedido dividido entre armazéns aparece para os dois lados (a etiqueta continua exigindo todos).
 """
 
@@ -69,16 +70,43 @@ def test_a_coluna_vence_a_tag_do_codigo(base):
     assert not ve(base, "mala", "eletro")
 
 
-def test_quem_tem_mala_ou_eletro_ve_o_cd(base):
+def test_o_cd_e_de_quem_tem_o_cd_a_mala_so_ve_a_mala_dele(base):
+    # Revisão de 10/12: a película no .cd é do .cd; quem é só da mala ou só do eletro não a vê.
     pedido(base, (("a003", 1),))
     reservar(base, [("a003", "a003.cd", ".cd")])
     assert tags_da_coluna(base) == [".cd"]
-    assert ve(base, "cd") and ve(base, "mala") and ve(base, "eletro")
+    assert ve(base, "cd")
+    assert not ve(base, "mala") and not ve(base, "eletro")
     assert not ve(base, "sp") and not ve(base, "us")
 
 
+def test_a_mala_no_cd_e_da_mala_e_do_cd(base):
+    # b045 (mala sem tag) que a reserva pôs no .cd: a mala vê (é da família dela) e o .cd também.
+    pedido(base, (("b045", 1),))
+    reservar(base, [("b045", "b045.cd", ".cd")])
+    assert tags_da_coluna(base) == [".cd"]
+    assert ve(base, "mala") and ve(base, "cd")
+    assert not ve(base, "eletro") and not ve(base, "sp")
+
+
+def test_codigo_com_tag_da_lista_de_excecao_segue_a_lista(base):
+    # dg001.us sai pelo .sa (lista de exceção do sku_tags), como no Controle de Estoque.
+    pedido(base, (("dg001.us", 1),))
+    assert ve(base, "sa")
+    assert not ve(base, "us")
+
+
+def test_anuncio_com_codigo_errado_quem_decide_e_a_copia_do_sistema(base):
+    # Revisão de 10/12: a venda diz dg020.sp, a cópia do Bling tem dg019.ci (anúncio com o código
+    # errado): quem despacha é o .ci, como antes.
+    sale(base, "shopee", VORTAN, LOJA, "READY_TO_SHIP", [("dg020.sp", 1)])
+    mirror(base, LOJA, NUMERO, "6", [("dg019.ci", "1")])
+    assert ve(base, "ci")
+    assert not ve(base, "sp")
+
+
 def test_sem_tag_na_coluna_vale_a_tag_do_codigo(base):
-    # O z salvado sem tag não tem armazém na coluna: segue para os usados, como no Controle de Estoque.
+    # O z salvado sem tag não tem armazém na coluna: vai para os usados, como no Controle.
     pedido(base, (("z2837", 1),))
     assert tags_da_coluna(base) == [""]
     assert ve(base, "us")
@@ -128,7 +156,7 @@ def test_correcao_que_o_sistema_tem_conta_e_a_que_so_a_tela_tem_nao(base):
 def test_armazens_da_pessoa():
     assert store_sales_filtros._armazens_da_pessoa({"sp"}) == {"sp"}
     assert store_sales_filtros._armazens_da_pessoa({"mala", "eletro", "cd"}) == {"cd"}
-    assert store_sales_filtros._armazens_da_pessoa({"eletro"}) == {"cd"}
+    assert store_sales_filtros._armazens_da_pessoa({"eletro"}) == set()
     assert store_sales_filtros._armazens_da_pessoa({"fake", "insumos"}) == set()
     assert store_sales_filtros._lots_do_item({"tag": ".ci .sp"}) == {"ci", "sp"}
     assert store_sales_filtros._lots_do_item({"tag": ""}) == set()

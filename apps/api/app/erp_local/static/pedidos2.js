@@ -50,7 +50,11 @@ const pvConsulta=()=>erpNivel==='movimentacao'&&erpPessoa?.pedidos===true;
 const pvDoGrupo=()=>erpColunasDoGrupo('pedidos');
 const pvSemLayout=()=>pvConsulta()&&pvDoGrupo().semLayout;
 const pvImprime=()=>!pvConsulta()||erpPessoa?.imprime===true;
-const pvColunaAberta=key=>!pvConsulta()||PV_CONSULTA.has(key)&&!pvDoGrupo().ocultas.has(key)&&(key!=='imprimir'||pvImprime());
+// 10/12/2026 (migração do Controle de Estoque): as colunas que eram de lá (Imprimir, Status na plataforma, Envio e
+// Chamado) só para quem tem o Controle de Estoque "ver" (o pessoal do estoque; o servidor:
+// deps.erp.require_pedidos_do_estoque). Quem tem só o erp_pedidos dos grupos segue como em 09/12.
+const PV_DO_ESTOQUE=new Set(['imprimir','status','envio','chamado']);
+const pvColunaAberta=key=>!pvConsulta()||PV_CONSULTA.has(key)&&!pvDoGrupo().ocultas.has(key)&&(!PV_DO_ESTOQUE.has(key)||pvImprime());
 // 02/12/2026: o Pedidos ganhou duas vistas, "Todos os pedidos" (a lista) e "Pedidos Flex" (flex-pedidos.js).
 // 03/12/2026 (pedido do dono: "tiraremos pedidos flex dali"): a aba SAIU da tela. O que importa do Flex abre
 // no painel do Envio (pedidos2-paineis.js) e no filtro Situação (pvFlexOpcoes). A vista continua no código,
@@ -779,7 +783,8 @@ function pvConsultaErro(r,d){
  return det&&typeof det==='object'&&typeof det.message==='string'&&det.message||'Não foi possível ler os pedidos agora.';
 }
 // Lê de novo a lista e o que o DaVinci guarda dos pedidos da página (o Atualizar e a releitura de cada minuto).
-function pvConsultaReler(desenhar=false){pvLoad={...pvLoad,key:null,error:''};pvExp={...pvExp,key:''};loadStoreSales();if(desenhar)pvRender();}
+// 10/12/2026 (revisão): o Atualizar também lê de novo o Status/Envio e o Chamado da página.
+function pvConsultaReler(desenhar=false){pvLoad={...pvLoad,key:null,error:''};pvExp={...pvExp,key:''};pvStatus={...pvStatus,key:''};pvChamados={...pvChamados,from:''};loadStoreSales();if(desenhar)pvRender();}
 function pvRetry(){
  if(pvLoad.key==='regras')pvRulesEnsure({force:true});
  if(pvLoad.key==='chamados')pvChamadosEnsure({force:true});

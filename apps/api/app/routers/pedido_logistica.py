@@ -42,10 +42,11 @@ mostrando nas duas". A Logística segue como está; o Pedidos 2 só LÊ o que el
        da lista "Pedidos Flex": casos com `envio_flex`), para o filtro "Envio › Flex" da barra.
        Só para quem vê o Flex (`flex_config.pode_ver`).
 
-10/12/2026: o POST /logistica (as colunas Status na plataforma e Envio) abre também para quem lê
-os pedidos de consulta (`deps.erp.require_pedidos_ler`: o pessoal do estoque na tela Pedidos), só com
-os números da cerca da pessoa (services/pedidos_consulta.numeros_na_cerca); os outros saem da
-resposta como pedido sem caso. O painel e os urgentes seguem só para o Pedidos inteiro.
+10/12/2026: o POST /logistica (as colunas Status na plataforma e Envio) abre também para o pessoal
+do estoque na tela Pedidos (`deps.erp.require_pedidos_do_estoque`: Pedidos de consulta + Controle de
+Estoque "ver"), só com os números da cerca da pessoa (services/pedidos_consulta.numeros_na_cerca);
+os outros saem da resposta como pedido sem caso. O painel e os urgentes seguem só para o Pedidos
+inteiro.
 Quem pode: quem vê o Pedidos 2 (`deps.erp.require_erp_pedidos`). SÓ LEITURA, SÓ BANCO: nenhuma
 chamada de fora. Atualizar status, atualizar localização, editar o caso e as ações da regra
 continuam na Logística. O número é o do pedido no sistema (`bling_orders.numero`, só dígitos).
@@ -66,7 +67,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.deps.erp import require_erp_pedidos, require_pedidos_ler
+from app.deps.erp import require_erp_pedidos, require_pedidos_do_estoque
 from app.models import BlingOrder, Logistica, LogisticaStatus, NfImpressao, StoreInfo, User
 from app.routers import logistica as tela
 from app.schemas.logistica import LogisticaOut
@@ -76,7 +77,7 @@ router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
 Sessao = Annotated[AsyncSession, Depends(get_session)]
 Quem = Annotated[User, Depends(require_erp_pedidos)]
-QuemLe = Annotated[User, Depends(require_pedidos_ler)]
+QuemDoEstoque = Annotated[User, Depends(require_pedidos_do_estoque)]
 Numero = Annotated[str, Path(pattern=r"^[0-9]{1,20}$")]
 MAX_NUMEROS = 200
 _NUMERO = re.compile(r"[0-9]{1,20}")
@@ -435,7 +436,9 @@ async def _envios(
 
 
 @router.post("/logistica")
-async def status_dos_pedidos(body: StatusIn, session: Sessao, user: QuemLe) -> dict[str, Any]:
+async def status_dos_pedidos(
+    body: StatusIn, session: Sessao, user: QuemDoEstoque
+) -> dict[str, Any]:
     numeros = sorted({n.strip() for n in body.numeros if _NUMERO.fullmatch(n.strip())})
     numeros = await pedidos_consulta.numeros_na_cerca(session, user, numeros)
     casos = await _casos(session, numeros)
@@ -461,22 +464,24 @@ class ChamadosIn(BaseModel):
 
 
 @router.post("/chamados")
-async def chamados_dos_pedidos(body: ChamadosIn, session: Sessao, user: QuemLe) -> dict[str, Any]:
-    """10/12/2026: a coluna Chamado da tela Pedidos para quem lê os pedidos de consulta (o pessoal
-    do estoque, que não tem a permissão dos Chamados): o mesmo resultado de POST
-    /api/chamados/por-pedidos (aberto vence, com a cerca da equipe de lá), só para os pedidos da
-    página que estão na cerca da pessoa, pelo número do sistema e pelo da plataforma de cada um."""
+async def chamados_dos_pedidos(
+    body: ChamadosIn, session: Sessao, user: QuemDoEstoque
+) -> dict[str, Any]:
+    """10/12/2026: a coluna Chamado da tela Pedidos para o pessoal do estoque (que não tem a
+    permissão dos Chamados): o mesmo resultado de POST /api/chamados/por-pedidos (aberto vence, com
+    a cerca da equipe de lá), só para os pedidos da página que estão na cerca da pessoa, pelo número
+    do sistema e pelo da plataforma. O da plataforma vem do espelho do pedido (`numeroloja`), nunca
+    do corpo: um número de fora da cerca não entra por ali."""
     from app.routers.chamados import ChamadosPorPedidosIn, chamados_por_pedidos
 
-    pares = [
-        (p.numero.strip(), (p.marketplace or "").strip())
-        for p in body.pedidos
-        if _NUMERO.fullmatch(p.numero.strip())
-    ]
-    dentro = set(await pedidos_consulta.numeros_na_cerca(session, user, sorted({n for n, _ in pares})))
-    numeros = sorted({x for n, m in pares if n in dentro for x in (n, m) if x})
-    if not numeros:
+    pedidos = sorted({n for p in body.pedidos if _NUMERO.fullmatch(n := p.numero.strip())})
+    dentro = await pedidos_consulta.numeros_na_cerca(session, user, pedidos)
+    if not dentro:
         return {"pedidos": {}}
+    lojas = await session.execute(
+        select(BlingOrder.numero, BlingOrder.numeroloja).where(BlingOrder.numero.in_(dentro))
+    )
+    numeros = sorted({*dentro, *((loja or "").strip() for _, loja in lojas)} - {""})
     return await chamados_por_pedidos(ChamadosPorPedidosIn(numeros=numeros), session, user)
 
 

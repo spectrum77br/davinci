@@ -1252,16 +1252,17 @@ def _fence(cerca):
     }
 
 
-# 10/12/2026 (Eduardo: o pessoal do Controle de Estoque passa a trabalhar na tela Pedidos, "eles so vao
-# ver os processos deles"): a régua da cerca é a coluna Tag de envio, a mesma que a pessoa vê. Os
-# armazéns dela são as tags de sufixo; quem tem mala ou eletro vê também o ".cd", onde a mala e o eletro
-# sem tag ficam (tag_do_cadastro). Item sem Tag de envio na coluna (o z salvado sem tag, o código que a
-# reserva ainda não pôs num armazém) segue a tag do código de hoje (services/sku_tags.classify_sku_tag).
+# 10/12/2026 (Eduardo: o pessoal do Controle de Estoque passa a trabalhar na tela Pedidos, "eles
+# so vao ver os processos deles"; "cada pedido cai sem o sku e depois e colocado a tag de envio, a
+# tag de envio e a mesma deles"). A régua da cerca:
+# - código com a tag dele (o sufixo, as listas de exceção, a mala e o eletro): a tag do código de
+#   hoje (services/sku_tags.classify_sku_tag), como no Controle de Estoque;
+# - código sem tag que a reserva pôs num armazém, ou sem tag nenhuma: a coluna Tag de envio, nos
+#   armazéns da pessoa (as tags de sufixo dela). A mala e o eletro ficam no .cd (tag_do_cadastro):
+#   quem é da mala ou do eletro vê o item do .cd que é da família dele (b045 → mala), não o resto.
+# Decidem os itens que o pedido tem no sistema (a cópia do Bling; sem ela, a venda), pela família.
 def _armazens_da_pessoa(tags):
-    armazens = {t for t in tags if t in stock_families.KNOWN_LOTS}
-    if tags & {"mala", "eletro"}:
-        armazens.add("cd")
-    return armazens
+    return {t for t in tags if t in stock_families.KNOWN_LOTS}
 
 
 def _lots_do_item(item):
@@ -1270,12 +1271,9 @@ def _lots_do_item(item):
 
 
 def within(row, cerca):
-    """Whether the sale is inside the person's fence. 10/12/2026: the ruler is the Tag de envio
-    column of each item (the armazém the reserve chose, the code's lot or the register's tag); an
-    item without it falls back to DaVinci's own tag of the code (services/sku_tags, the one of
-    Controle de Estoque). One item of the person's armazéns is enough (a split order shows for both
-    sides; the label still prints only with ALL items inside, routers/estoque.py); in the Bling
-    presencial channel, every item."""
+    """Whether the sale is inside the person's fence (the rule above). One item inside is enough (a
+    split order shows for both sides; the label still prints only with ALL items inside,
+    routers/estoque.py); in the Bling presencial channel, every item."""
     if cerca is None:
         return True
     if cerca["equipes"] is not None and (row["equipe"] or "") not in cerca["equipes"]:
@@ -1284,50 +1282,101 @@ def within(row, cerca):
         return True
     if row["channel"] == bling_presencial.CHANNEL:
         return _display_within(row["itens"], cerca)
-    return any(_item_within(item, cerca) for item in _itens_do_sistema(row))
+    itens = _itens_do_sistema(row)
+    if itens:
+        return any(_item_within(item, cerca) for item in itens)
+    # No item of the screen is the system's (an ad with the wrong code): the system's codes decide,
+    # with the records the reserve chose, as before.
+    codes = (*(row.get("bling_skus") or row.get("skus") or ()), *(row.get("registros") or ()))
+    return any(_sku_within(code, cerca) for code in codes)
+
+
+def _familia(sku):
+    from app.erp_local import bling_mirror
+
+    return bling_mirror.family(str(sku or ""))
 
 
 def _itens_do_sistema(row):
-    """The items that decide the fence: the ones the order has in the system (the copy's codes,
-    `bling_skus`; without the copy, the sale's). An item only in the display (the order's correction
-    the system does not have) does not broaden who sees it (scoped_rows shows the original to whoever
-    is outside); a correction the system also has (an accessory swapped to another armazém in the
-    copy) counts, as in Controle de Estoque."""
-    original = (row.get("_original_items") or {}).get("itens")
-    if not original:
-        return row["itens"]
-    sistema = {str(c).strip().lower() for c in (row.get("bling_skus") or row.get("skus") or ())}
-    escolhidos = [
-        item
-        for item in (*row["itens"], *original)
-        if str(item.get("sku") or "").strip().lower() in sistema
-    ]
-    return escolhidos or original
+    """What decides the fence, for each code the order has in the system (the copy's codes,
+    `bling_skus`; without the copy, the sale's):
+    - the item of the screen with that very code;
+    - without it, a code with its own tag decides by itself (a correction only the screen has does
+      not move the order: the copy keeps a003.ra, the screen shows a003.ci → it stays with .ra);
+    - a code without a tag (dg072+a004), the screen's item of the same product (family), with the
+      armazém of its Tag de envio.
+    No code in the system: the screen's items."""
+    sistema = [str(c).strip() for c in (row.get("bling_skus") or row.get("skus") or ())]
+    sistema = [c for c in sistema if c]
+    if not sistema:
+        return list(row["itens"])
+    original = (row.get("_original_items") or {}).get("itens") or []
+    candidatos = (*row["itens"], *original)
+    escolhidos = []
+    for codigo in sistema:
+        chave = codigo.lower()
+        exatos = [i for i in candidatos if str(i.get("sku") or "").strip().lower() == chave]
+        if exatos:
+            escolhidos.extend(exatos)
+        elif _tag_propria(codigo):
+            escolhidos.append({"sku": codigo, "tag": "", "componentes": []})
+        else:
+            familia = _familia(codigo)
+            escolhidos.extend(i for i in candidatos if _familia(i.get("sku")) == familia)
+    return escolhidos
+
+
+def _tag_propria(codigo):
+    from app.services.sku_tags import classify_sku_tag
+
+    return classify_sku_tag(codigo, {})
+
+
+def _codigo_tem_tag(item, cerca):
+    """The code's own tag (suffix, exception lists, mala/eletro) when the reserve did not choose."""
+    if item.get("registro"):
+        return None
+    return _tag_do_codigo(item["sku"], cerca)
+
+
+def _lot_within(lot, item, cerca):
+    if lot in cerca["armazens"]:
+        return True
+    familias = cerca["tags"] & {"mala", "eletro"}
+    return (
+        lot == "cd"
+        and bool(familias)
+        and (_tag_do_codigo(_familia(item.get("registro") or item["sku"]), cerca) in familias)
+    )
 
 
 def _item_within(item, cerca):
-    lots = _lots_do_item(item)
-    if lots:
-        return bool(lots & cerca["armazens"])
-    return _sku_within(item.get("registro") or item["sku"], cerca)
+    tag = _codigo_tem_tag(item, cerca)
+    if tag:
+        return tag in cerca["tags"]
+    return any(_lot_within(lot, item, cerca) for lot in _lots_do_item(item))
 
 
-def _sku_within(sku, cerca):
+def _tag_do_codigo(sku, cerca):
     from app.services.sku_tags import classify_sku_tag
 
     memo = cerca["memo"]
     if sku not in memo:
         memo[sku] = classify_sku_tag(sku, cerca["centros"])
-    return memo[sku] in cerca["tags"]
+    return memo[sku]
+
+
+def _sku_within(sku, cerca):
+    return _tag_do_codigo(sku, cerca) in cerca["tags"]
 
 
 def _display_within(items, cerca):
-    """Every item inside: with the Tag de envio, all its armazéns; without it, the code (and each
-    part of a kit) in the person's tags, as before."""
+    """Every item inside: the code with its own tag, and each part of a kit, as before; the code the
+    reserve placed (or without any tag), all the armazéns of its Tag de envio."""
     for item in items:
-        lots = _lots_do_item(item)
-        if lots:
-            if not lots <= cerca["armazens"]:
+        if not _codigo_tem_tag(item, cerca):
+            lots = _lots_do_item(item)
+            if not lots or not all(_lot_within(lot, item, cerca) for lot in lots):
                 return False
             continue
         for part in (item, *item["componentes"]):

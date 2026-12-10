@@ -30,3 +30,17 @@ async def require_pedidos_ler(user: Annotated[User, Depends(require_active_user)
     if not (erp_acesso.liberado(user) or erp_acesso.ve_pedidos(user)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
     return user
+
+
+async def require_pedidos_do_estoque(user: Annotated[User, Depends(require_active_user)]) -> User:
+    """10/12/2026 (migração do Controle de Estoque para a tela Pedidos): as colunas que eram do
+    Controle de Estoque (Status na plataforma, Envio e Chamado) só para o Pedidos inteiro
+    (`liberado`) e para quem lê os pedidos de consulta COM o Controle de Estoque "ver" (o pessoal do
+    estoque, o mesmo `imprime` da tela, static/nivel.js). Quem tem só a permissão `erp_pedidos` dos
+    grupos segue como em 09/12, sem elas. A resposta passa pela cerca da pessoa."""
+    if erp_acesso.liberado(user):
+        return user
+    ver_estoque = ((user.permissions or {}).get("controle_estoque") or {}).get("view") is True
+    if not (ver_estoque and erp_acesso.ve_pedidos(user)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
+    return user

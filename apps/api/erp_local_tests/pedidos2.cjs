@@ -2304,18 +2304,19 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  assert.ok(d.body.classList.contains('so-movimentacao')&&d.body.classList.contains('embedded'));
  assert.equal(d.getElementById('title').textContent,'Pedidos');assert.equal(e.w.location.hash,'#orders/store');
  assert.ok(d.querySelector('section.pv-consulta[data-pv-consulta]'));
- // Só o /me, a lista do DaVinci e o que ele guarda dos pedidos da página.
- assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA,EXP_ROTA]);
+ // Só o /me, a lista do DaVinci e o que ele guarda dos pedidos da página (10/12: com o Controle de Estoque
+ // "ver", também o Status/Envio da Logística, deps.erp.require_pedidos_do_estoque).
+ assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA,EXP_ROTA,'/api/pedidos-venda/logistica']);
  assert.deepEqual(e.consultas().map(c=>[c.method,c.body,c.credentials]),[['POST',{situacoes:[6],offset:0,limit:50},'same-origin']]);
  assert.equal(e.consultas()[0].headers['X-ERP-Local'],undefined);
  assert.deepEqual(e.calls(EXP_ROTA).map(c=>c.body),[{numeros:['303455','310854','311214','311299']}]);
  // A barra: sem Envio e sem Excel; a contagem de sempre.
  assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Layout','Atualizar']);
  assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos · 0 selecionados');
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Prev. entrega','Conta','Imprimir']);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Prev. entrega','Conta','Imprimir']);
  // O Layout: as colunas do registro do servidor, na ordem, com o mesmo nome; "Filtrar" só nas quatro que não pedem o cadastro do ERP.
  const registro=pedidosDoServidor();
- assert.equal(registro.tela,'erp_pedidos');assert.equal(registro.colunas.length,20);
+ assert.equal(registro.tela,'erp_pedidos');assert.equal(registro.colunas.length,23);
  assert.deepEqual(e.n.colunas(),registro.colunas);
  d.querySelector('[data-pv-menu="layout"]').click();
  assert.deepEqual(e.linhas(),registro.colunas.map(c=>c[0]));
@@ -2351,7 +2352,8 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  for(let i=0;i<4&&!e.calls(LOTE_ROTA).length;i++){d.querySelector('[data-fx-sim]')?.click();await settle();}
  assert.deepEqual(e.calls(LOTE_ROTA).map(c=>c.body),[{pedidos:['311214'],incluir_relatorio:false}]);
  // Do começo ao fim: nada do ERP foi pedido, nada foi barrado.
- assert.ok(e.caminhos().every(c=>SO_PEDIDOS.includes(c)),JSON.stringify(e.caminhos()));
+ // 10/12: o pessoal do estoque também lê o Status/Envio e o Chamado da página (pedido_logistica.py).
+ assert.ok(e.caminhos().every(c=>[...SO_PEDIDOS,'/api/pedidos-venda/logistica','/api/pedidos-venda/chamados'].includes(c)),JSON.stringify(e.caminhos()));
  assert.deepEqual(e.n.barrados(),[]);
 });
 
@@ -2360,24 +2362,27 @@ test('09/12 consulta: the columns the person\'s groups close leave the table and
  const e=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['cliente','total','cep'],sem_layout:false}}},{guardado}),d=e.d;
  // O que a pessoa guardou vale para o que está aberto: a Conta na frente (as que vinham depois dela seguem com ela,
  // M-469), a Data desligada, sem Cliente nem Total.
- assert.deepEqual(e.headers(),['','Pedido marketplace','Conta','Imprimir','Situação','Prev. entrega']);
+ // 10/12: com o Controle de Estoque "ver" (o pessoal do estoque), Status, Envio e Chamado são colunas dele.
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Conta','Imprimir','Situação','Status','Envio','Prev. entrega']);
  d.querySelector('[data-pv-menu="layout"]').click();
- assert.equal(e.linhas().length,17);
- for(const k of ['cliente','total','cep','status','envio','logistica','centro_custo','produtos_condicoes','chamado'])assert.ok(!e.linhas().includes(k),k);
+ assert.equal(e.linhas().length,20);
+ for(const k of ['status','envio','chamado'])assert.ok(e.linhas().includes(k),k);
+ for(const k of ['cliente','total','cep','logistica','centro_custo','produtos_condicoes'])assert.ok(!e.linhas().includes(k),k);
  d.querySelector('[data-pv-layout-all]').click();await settle();
- assert.equal(e.headers().length,19);
- for(const h of ['Cliente','Total (R$)','CEP','Status','Envio','Logística'])assert.ok(!e.headers().includes(h),h);
+ assert.equal(e.headers().length,22);
+ for(const h of ['Cliente','Total (R$)','CEP','Logística'])assert.ok(!e.headers().includes(h),h);
+ for(const h of ['Status','Envio','Chamado'])assert.ok(e.headers().includes(h),h);
  assert.ok(d.querySelector('th[data-column="data"]').hasAttribute('data-ordem-th'),'com Layout, o cabeçalho arrasta');
  // Sem Layout: todas as abertas, na ordem de fábrica; o que estava guardado neste navegador não muda nada.
  const s=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['cliente','total','cep'],sem_layout:true}}},{guardado});
- assert.deepEqual(s.headers(),['','Pedido marketplace','Data','Situação','Prev. entrega','Conta','Corte','Número','Produtos','Código','Qtd','Produtos categoria','Tag de envio','Imprimir','Etiqueta','Impressão','Rastreamento','Vídeo envio','Vídeo devolução']);
+ assert.deepEqual(s.headers(),['','Pedido marketplace','Data','Situação','Status','Envio','Prev. entrega','Conta','Corte','Número','Produtos','Código','Qtd','Produtos categoria','Tag de envio','Imprimir','Etiqueta','Impressão','Rastreamento','Chamado','Vídeo envio','Vídeo devolução']);
  assert.deepEqual(s.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Atualizar']);
  assert.equal(s.d.querySelector('[data-pv-menu="layout"]'),null);
  assert.equal(s.d.querySelector('th[data-ordem-th]'),null);
  assert.equal(s.w.localStorage.getItem('erp.pedidos2.colunas'),guardado['erp.pedidos2.colunas'],'a escolha guardada fica como estava');
  // Uma tabela que o grupo não fechou (ou outra tabela fechada) não muda o Pedidos.
  const t=await setupConsulta({...EU_PEDIDOS,colunas:{estoque_movimentacao:{ocultas:['code'],sem_layout:true}}});
- assert.deepEqual(t.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Prev. entrega','Conta','Imprimir']);
+ assert.deepEqual(t.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Prev. entrega','Conta','Imprimir']);
  assert.ok(t.d.querySelector('[data-pv-menu="layout"]'));
 });
 
@@ -2412,7 +2417,7 @@ test('09/12 consulta: which screen opens — Pedidos for who came by it (#orders
  // Com o Estoque e o Pedidos, vindo pelo Pedidos: a lista (e nada da Movimentação é pedido).
  const dois=await setupConsulta({...EU_PEDIDOS,erp_movimentacao:true});
  assert.equal(dois.d.getElementById('title').textContent,'Pedidos');
- assert.deepEqual(dois.caminhos(),['/api/auth/me',CONSULTA_ROTA,EXP_ROTA]);
+ assert.deepEqual(dois.caminhos(),['/api/auth/me',CONSULTA_ROTA,EXP_ROTA,'/api/pedidos-venda/logistica']);
  // Só com o Pedidos, vindo por outro endereço: a lista, e o endereço passa a ser o dela.
  const so=await setupConsulta(EU_PEDIDOS,{address:'http://127.0.0.1:8765/erp?embed=1#products'});
  assert.equal(so.d.getElementById('title').textContent,'Pedidos');assert.equal(so.w.location.hash,'#orders/store');

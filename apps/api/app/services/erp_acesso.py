@@ -86,13 +86,14 @@ def ve_pedidos_estoque(user: User) -> bool:
 # as tags de estoque da pessoa (ou todas, para o gerente de etiquetas) e as lojas da equipe dela;
 # sem tag e sem ser gerente de etiquetas não há o que mostrar, então nem entra. Pela mesma porta
 # da Movimentação (a tela, sem nenhum dado do ERP no navegador: quem lê é a API do DaVinci).
-# 10/12/2026 (Eduardo: "o pessoal do controle de estoque onde eles emitem as etiquetas ... vao ser
-# migrados para a aba nova pedidos ... eles so vao ver os processos deles"; "controle de estoque vamos
-# tirar, vai ficar so pedidos"): o operador de estoque (`ve_pedidos_estoque`: Controle de Estoque "ver"
-# e tag) passa a ler os pedidos por esta tela, sem precisar da permissão erp_pedidos. Antes ele ficava
-# de fora de propósito, porque a cerca daqui é por pedido; o dono aceitou que o pedido dividido entre
-# armazéns apareça para os dois (a etiqueta continua só com TODOS os itens dentro, routers/estoque.py),
-# e a cerca passou a ser a coluna Tag de envio (erp_local/store_sales_filtros.within).
+# 10/12/2026 (Eduardo: "o pessoal do controle de estoque onde eles emitem as etiquetas ... vao
+# ser migrados para a aba nova pedidos ... eles so vao ver os processos deles"; "controle de
+# estoque vamos tirar, vai ficar so pedidos"): o operador de estoque (`ve_pedidos_estoque`:
+# Controle de Estoque "ver" e tag) passa a ler os pedidos por esta tela, sem precisar da permissão
+# erp_pedidos. Antes ele ficava de fora de propósito, porque a cerca daqui é por pedido; o dono
+# aceitou que o pedido dividido entre armazéns apareça para os dois (a etiqueta continua só com
+# TODOS os itens dentro, routers/estoque.py), e a cerca passou a ser a coluna Tag de envio
+# (erp_local/store_sales_filtros.within).
 def ve_pedidos(user: User) -> bool:
     if user.role == UserRole.ADMIN or getattr(user, "status", None) != UserStatus.ACTIVE:
         return False
@@ -111,7 +112,7 @@ def operador_de_estoque(user: User) -> bool:
 
 
 def nivel(user: User) -> str | None:
-    """"completo" (o ERP inteiro), "movimentacao" (só o que é da pessoa: as abas Produtos, de
+    """ "completo" (o ERP inteiro), "movimentacao" (só o que é da pessoa: as abas Produtos, de
     consulta, e/ou Movimentação do Estoque, das tags dela, e/ou o Pedidos de consulta) ou None."""
     if liberado(user):
         return "completo"

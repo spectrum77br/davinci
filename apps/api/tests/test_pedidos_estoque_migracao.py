@@ -12,6 +12,8 @@ migrados para a aba nova pedidos ... eles so vao ver os processos deles ... trav
 - o Imprimir some no pedido dividido (`restrita`) e a etiqueta continua exigindo todos os itens.
 """
 
+# ruff: noqa: F811 - fixtures importadas de tests/test_pedidos_consulta
+
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -47,7 +49,10 @@ def _pedido(bling_id, numero, codigos, situacao="21"):
 
 def _etiqueta(numero):
     return NfEtiquetaArquivo(
-        pedido_bling=numero, filename="e.pdf", content_type="application/pdf", blob=b"%PDF",
+        pedido_bling=numero,
+        filename="e.pdf",
+        content_type="application/pdf",
+        blob=b"%PDF",
         created_at=PRONTA,
     )
 
@@ -73,9 +78,11 @@ async def test_operador_de_estoque_le_a_tela_pedidos_na_cerca_dele(client, erp, 
     assert abertas == ["pedidos"]
     todas = set(acesso_colunas.POR_CHAVE["pedidos"].chaves)
     assert set(travada["ocultas"]) == todas - set(acesso_colunas.COLUNAS_DO_ESTOQUE)
-    assert {"status", "envio", "chamado", "tag_envio", "imprimir"} <= set(
-        acesso_colunas.COLUNAS_DO_ESTOQUE
-    ) <= todas
+    assert (
+        {"status", "envio", "chamado", "tag_envio", "imprimir"}
+        <= set(acesso_colunas.COLUNAS_DO_ESTOQUE)
+        <= todas
+    )
 
     # factor (mala, eletro e cd): os pedidos de mala.
     factor = await pessoa_de(
@@ -107,6 +114,29 @@ async def test_quem_so_tem_a_permissao_erp_pedidos_segue_com_o_layout_dos_grupos
     assert numeros(await client.post(ROTA, json={})) == [PI]
 
 
+async def test_o_que_o_grupo_fecha_continua_fechado_para_o_estoque(
+    client, db, erp, pessoa_de, auth_as
+):
+    # Revisão de 10/12: a trava do estoque SOMA com o que os grupos da pessoa fecham — o Cliente e
+    # o Código fechados pelo grupo não voltam (nem na tela nem na resposta).
+    paris = await pessoa_de(role=UserRole.USER, permissions=ESTOQUE, stock_tags=["pi"])
+    paris.colunas_grupo = {"pedidos": {"ocultas": ["cliente", "sku"], "sem_layout": False}}
+    await db.commit()
+    travada = acesso_colunas.da_pessoa(paris)["pedidos"]
+    assert travada["sem_layout"] is True
+    assert {"cliente", "sku"} <= set(travada["ocultas"])
+    assert set(travada["ocultas"]) >= set(acesso_colunas.POR_CHAVE["pedidos"].chaves) - set(
+        acesso_colunas.COLUNAS_DO_ESTOQUE
+    )
+    assert list(travada["ocultas"]) == [
+        c for c in acesso_colunas.POR_CHAVE["pedidos"].chaves if c in set(travada["ocultas"])
+    ]
+    auth_as(paris)
+    r = await client.post(ROTA, json={})
+    assert numeros(r) == [PI]
+    assert not r.json()["items"][0]["buyer"]
+
+
 async def test_a_trava_nao_corta_o_controle_de_estoque(pessoa_de):
     paris = await pessoa_de(role=UserRole.USER, permissions=ESTOQUE, stock_tags=["pi"])
     # A trava é da tela Pedidos: o Controle de Estoque e a PedidosEstoque seguem só com os grupos.
@@ -123,15 +153,23 @@ async def test_status_e_chamado_so_dos_pedidos_da_cerca(client, db, harry, make_
     for numero in ("313501", "313502"):
         db.add(
             Chamado(
-                pedido_bling=numero, plataforma="shopee", conta="kfa", origem="devolucao",
-                canal="manual", data=datetime(2026, 12, 9, tzinfo=UTC).date(),
+                pedido_bling=numero,
+                plataforma="shopee",
+                conta="kfa",
+                origem="devolucao",
+                canal="manual",
+                data=datetime(2026, 12, 9, tzinfo=UTC).date(),
             )
         )
         r = await client.post(
             "/api/logistica",
             json={
-                "data": "2026-12-09", "pedido_bling": numero, "pedido_marketplace": f"MK{numero}",
-                "plataforma": "Shopee", "conta": "kfa", "status_bling": "Em aberto",
+                "data": "2026-12-09",
+                "pedido_bling": numero,
+                "pedido_marketplace": f"MK{numero}",
+                "plataforma": "Shopee",
+                "conta": "kfa",
+                "status_bling": "Em aberto",
             },
         )
         assert r.status_code == 201, r.text
@@ -151,17 +189,35 @@ async def test_status_e_chamado_so_dos_pedidos_da_cerca(client, db, harry, make_
     assert r.status_code == 200, r.text
     assert {v["pedido_bling"] for v in r.json()["pedidos"].values()} == {"313501"}
     assert r.json()["pedidos"]["313501"]["estado"] == "aberto"
+    # Revisão de 10/12: o número do marketplace que o navegador manda não abre o chamado de um
+    # pedido fora da cerca (vale o número da loja gravado no pedido do sistema).
+    r = await client.post(
+        "/api/pedidos-venda/chamados",
+        json={"pedidos": [{"numero": "313501", "marketplace": "MK313502"}, {"numero": "999999"}]},
+    )
+    assert r.status_code == 200, r.text
+    assert {v["pedido_bling"] for v in r.json()["pedidos"].values()} == {"313501"}
+    r = await client.post(
+        "/api/pedidos-venda/chamados", json={"pedidos": [{"numero": "313502", "marketplace": "x"}]}
+    )
+    assert r.status_code == 200 and r.json()["pedidos"] == {}
     # O painel e os urgentes seguem só para o Pedidos inteiro.
     assert (await client.get("/api/pedidos-venda/313501/logistica")).status_code == 403
 
-    # Sem tag: nada.
+    # Sem tag: nada. E quem só tem a permissão erp_pedidos (os grupos do Marco, 09/12) segue sem
+    # Status/Envio e Chamado: as colunas novas são do pessoal do estoque (Controle "ver").
     jinshi = await make_user(role=UserRole.USER, permissions=ESTOQUE)
-    auth_as(jinshi)
-    for rota, corpo in (
-        ("/api/pedidos-venda/logistica", {"numeros": ["313501"]}),
-        ("/api/pedidos-venda/chamados", {"pedidos": [{"numero": "313501"}]}),
-    ):
-        assert (await client.post(rota, json=corpo)).status_code == 403
+    marco = await make_user(role=UserRole.USER, permissions=VER)
+    marco.stock_tags = ["pi"]
+    await db.commit()
+    for quem in (jinshi, marco):
+        auth_as(quem)
+        for rota, corpo in (
+            ("/api/pedidos-venda/logistica", {"numeros": ["313501"]}),
+            ("/api/pedidos-venda/chamados", {"pedidos": [{"numero": "313501"}]}),
+        ):
+            r = await client.post(rota, json=corpo)
+            assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}, rota
 
 
 # ── Imprimir ─────────────────────────────────────────────────────────────────────────────────────
