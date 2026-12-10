@@ -772,31 +772,55 @@ def _produto(**kw):
     return SimpleNamespace(**base)
 
 
-def test_calculo_da_filha_usa_preco_catalogo_e_os_numeros_da_base():
+def test_calculo_da_filha_usa_o_custo_da_linha_e_os_numeros_da_base():
+    """M-704 (09/12/2026): o custo do catálogo é o custo da linha (kit 1), nunca o
+    preco_catalogo separado — com a mesma margem, o catálogo = o ML kit 1."""
     base = _conta(commission=Decimal("0.10"), margin1=Decimal("0.20"), shipping1=Decimal("5"))
     # A filha não guarda números: se o cálculo lesse dela, daria sem margem.
     filha = _conta(canal="catalogo", commission=None, kit_number=1)
     prod = _produto(preco_catalogo=Decimal("55"), cost_kit1=Decimal("40"))
 
     out = calculate(filha, prod, None, 1, conta_base=base)
-    # (55 × 1.2 + 5) / 0.9 = 78.89 → 79
+    # (40 × 1.2 + 5) / 0.9 = 58.89 → 59 — o preco_catalogo (55) não entra.
     assert out.source == "computed"
-    assert out.price == Decimal("79")
+    assert out.price == Decimal("59")
     assert out.inputs["canal"] == "catalogo"
-    assert out.inputs["cost"] == "55"
+    assert out.inputs["cost"] == "40"
 
-    # A conta de kit continua no Kit 1: (40 × 1.2 + 5) / 0.9 = 58.89 → 59
+    # Igual à conta de kit (Kit 1 = 40).
     assert calculate(base, prod, None, 1).price == Decimal("59")
+
+    # O custo mudou no Estoque › Produtos: o catálogo acompanha.
+    prod.cost_kit1 = Decimal("500")
+    # (500 × 1.2 + 5) / 0.9 = 672.22 → 672
+    assert calculate(filha, prod, None, 1, conta_base=base).price == Decimal("672")
+
+    # Conta de kit 3 como base: o catálogo continua no custo da linha (kit 1).
+    base3 = _conta(kit_number=3, margin1=Decimal("0.20"), shipping1=Decimal("5"))
+    prod3 = _produto(cost_kit1=Decimal("40"), cost_kit3=Decimal("100"))
+    assert calculate(filha, prod3, None, 1, conta_base=base3).inputs["cost"] == "40"
+
+
+@pytest.mark.parametrize("custo", [None, Decimal("0")])
+def test_filha_sem_custo_da_linha_fica_sem_preco(custo):
+    """M-704: sem custo da linha não há preço — o preco_catalogo nunca entra no lugar."""
+    base = _conta(margin1=Decimal("0.20"))
+    filha = _conta(canal="catalogo")
+    out = calculate(
+        filha, _produto(cost_kit1=custo, preco_catalogo=Decimal("55")), None, 1, conta_base=base
+    )
+    assert out.price is None
+    assert out.source == "missing_inputs"
+    assert out.detail != "sem_preco_catalogo"
 
 
 @pytest.mark.parametrize("preco", [None, Decimal("0")])
-def test_filha_sem_preco_de_catalogo_nao_cai_no_kit1(preco):
-    base = _conta(margin1=Decimal("0.20"))
+def test_filha_sem_preco_de_catalogo_calcula_pelo_custo_da_linha(preco):
+    """M-704: a linha sem preco_catalogo (os 5 celulares da Prévia 131) ganha preço."""
+    base = _conta(margin1=Decimal("0.20"), shipping1=Decimal("5"))
     filha = _conta(canal="catalogo")
     out = calculate(filha, _produto(preco_catalogo=preco), None, 1, conta_base=base)
-    assert out.price is None
-    assert out.source == "missing_inputs"
-    assert out.detail == "sem_preco_catalogo"
+    assert (out.source, out.price) == ("computed", Decimal("59"))
 
 
 def test_filha_sem_base_e_override_na_filha():
@@ -1202,18 +1226,20 @@ async def test_grid_devolve_catalogo_por_celula(
     kit = celulas[(str(base.id), a003)]
     assert kit["catalogo"] is None
     assert Decimal(kit["price"]) == Decimal("59")
-    # Catálogo do a003: preço sobre 55 com os números da base; vai pro MLB200
-    # (clássico, livre). O premium (MLB201) e o não lido (MLB202) não entram.
+    # Catálogo do a003: preço sobre o custo da linha (40, M-704) com os números da
+    # base = o mesmo do kit; vai pro MLB200 (clássico, livre). O premium (MLB201) e
+    # o não lido (MLB202) não entram.
     cat = celulas[(filha_id, a003)]
-    assert Decimal(cat["price"]) == Decimal("79")
+    assert Decimal(cat["price"]) == Decimal("59")
     assert cat["catalogo"]["bloqueio"] is None
     assert [a["external_id"] for a in cat["catalogo"]["anuncios"]] == ["MLB200"]
     assert cat["catalogo"]["texto"] == "Envia para MLB200"
-    # dg052: sem preço de catálogo e anúncios todos bloqueados → o bloqueio
-    # mostrado é o do anúncio (sincronizado), o preço fica vazio.
+    # dg052: sem preço de catálogo, calcula pelo custo da linha (M-704):
+    # (500 × 1.3 + 10) / 0.9 = 733.33 → 733; anúncios todos bloqueados → o
+    # bloqueio mostrado é o do anúncio (sincronizado).
     cat_dg = celulas[(filha_id, dg052)]
-    assert cat_dg["price"] is None
-    assert cat_dg["source"] == "missing_inputs"
+    assert Decimal(cat_dg["price"]) == Decimal("733")
+    assert cat_dg["source"] == "computed"
     assert cat_dg["catalogo"]["bloqueio"] == "sincronizado"
     motivos = {a["external_id"]: a["bloqueio"] for a in cat_dg["catalogo"]["anuncios"]}
     assert motivos == {"MLB210": "sincronizado", "MLB211": "pausado"}
@@ -1227,7 +1253,8 @@ async def test_grid_sem_preco_e_sem_anuncio(
     auth_as(dono)
     base = cenario["base"]
     filha_id = (await _ligar(client, base.id)).json()["conta_catalogo"]["id"]
-    # a003 sem preço de catálogo, com anúncio livre → sem_preco_catalogo.
+    # a003 sem preço de catálogo, com anúncio livre: calcula pelo custo da linha
+    # (M-704) e envia — não existe mais o bloqueio sem_preco_catalogo.
     cenario["a003"].preco_catalogo = None
     db.add(
         PricingProduct(
@@ -1244,8 +1271,8 @@ async def test_grid_sem_preco_e_sem_anuncio(
         for c in corpo["cells"]
         if c["pricing_account_id"] == filha_id
     }
-    assert por_sku["a003"]["catalogo"]["bloqueio"] == "sem_preco_catalogo"
-    assert por_sku["a003"]["price"] is None
+    assert por_sku["a003"]["catalogo"]["bloqueio"] is None
+    assert Decimal(por_sku["a003"]["price"]) == Decimal("59")
     assert por_sku["z999"]["catalogo"]["bloqueio"] == "sem_anuncio"
     assert por_sku["z999"]["price"] is not None
     # Produtos devolvem o preco_catalogo.
@@ -1257,8 +1284,8 @@ async def test_catalogo_digitado_na_grade_grava_e_a_conta_catalogo_calcula(
     db: AsyncSession, client: AsyncClient, dono: User, cenario, auth_as: Callable,
 ):
     """M-529 (06/12/2026): o Catálogo é digitado na coluna Catálogo da grade de Vendas (a sub-aba
-    Produtos saiu) e grava pelo PATCH da linha. A conta ML Catálogo calcula com ele e o bloqueio
-    "sem preço de catálogo" sai na releitura da grade; vazio volta ao bloqueio (nunca o kit 1)."""
+    Produtos saiu) e grava pelo PATCH da linha. M-704 (09/12/2026): a conta ML Catálogo não
+    calcula mais com ele — calcula sobre o custo da linha (kit 1), com ou sem Catálogo."""
     auth_as(dono)
     base = cenario["base"]
     filha_id = (await _ligar(client, base.id)).json()["conta_catalogo"]["id"]
@@ -1275,23 +1302,24 @@ async def test_catalogo_digitado_na_grade_grava_e_a_conta_catalogo_calcula(
             if (c["pricing_account_id"], c["pricing_product_id"]) == (filha_id, a003_id)
         )
 
+    # (40 × 1.2 + 5) / 0.9 = 59, com os números da conta de kit — sem Catálogo.
     antes = await celula()
-    assert (antes["price"], antes["catalogo"]["bloqueio"]) == (None, "sem_preco_catalogo")
+    assert (Decimal(antes["price"]), antes["catalogo"]["bloqueio"]) == (Decimal("59"), None)
 
     r = await client.patch(f"/api/pricing/products/{a003_id}", json={"preco_catalogo": "55.00"})
     assert r.status_code == 200, r.text
     assert Decimal(r.json()["preco_catalogo"]) == Decimal("55.00")
     depois = await celula()
     assert depois["catalogo"]["bloqueio"] is None
-    # (55 × 1.2 + 5) / 0.9 = 79, com os números da conta de kit.
-    assert Decimal(depois["price"]) == Decimal("79")
+    # O Catálogo grava, mas o preço continua sobre o custo da linha.
+    assert Decimal(depois["price"]) == Decimal("59")
     assert [a["external_id"] for a in depois["catalogo"]["anuncios"]] == ["MLB200"]
 
     r = await client.patch(f"/api/pricing/products/{a003_id}", json={"preco_catalogo": None})
     assert r.status_code == 200, r.text
     assert r.json()["preco_catalogo"] is None
     vazio = await celula()
-    assert (vazio["price"], vazio["catalogo"]["bloqueio"]) == (None, "sem_preco_catalogo")
+    assert (Decimal(vazio["price"]), vazio["catalogo"]["bloqueio"]) == (Decimal("59"), None)
 
 
 @pytest.mark.asyncio
@@ -1344,9 +1372,10 @@ async def test_envio_catalogo_vai_so_para_o_anuncio_de_catalogo(
     out = await _push(client, filha_id, cenario["a003"].id)
     assert out["ok"] is True, out
     assert out["code"] == "ok"
-    assert Decimal(out["price"]) == Decimal("79")
+    # M-704: (40 × 1.2 + 5) / 0.9 = 59 — o custo da linha, igual ao kit.
+    assert Decimal(out["price"]) == Decimal("59")
     assert out["item_id"] == "MLB200"
-    assert ml_falso.puts_de_preco() == [("MLB200", {"price": 79})]
+    assert ml_falso.puts_de_preco() == [("MLB200", {"price": 59})]
     # A tela conta os anúncios pelo payload devolvido (07/10/2026).
     assert [lk["external_id"] for lk in out["payload"]["links"] if lk.get("success")] == ["MLB200"]
 

@@ -138,7 +138,9 @@ def test_caminho_antigo_continua_preso_em_5():
 def test_catalogo_margem_propria_na_posicao_8():
     base = _conta(margin8=D("0.30"), shipping8=D("10"))
     filha = PricingAccount(canal="catalogo")
-    produto = PricingProduct(cost_kit1=D("1"), preco_catalogo=D("100"))
+    # M-704: o catálogo calcula sobre o custo da linha (kit 1 = 100), não sobre o
+    # preco_catalogo (1). (130 + 10) ÷ 0,8 = 175
+    produto = PricingProduct(cost_kit1=D("100"), preco_catalogo=D("1"))
     assert calculate(filha, produto, None, 8, conta_base=base).price == D("175")
     filha.margin8 = D("0.50")  # (150 + 10) ÷ 0,8 = 200
     r = calculate(filha, produto, None, 8, conta_base=base)
