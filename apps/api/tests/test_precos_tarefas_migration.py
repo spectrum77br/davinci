@@ -10,9 +10,9 @@ downgrade (permissão, alertas do tipo novo e tabelas saem) e o upgrade de novo.
 Em cima da 0542 roda a 0554 (M-345, 03/12/2026: o dia da semana da tarefa 1x por semana) e a
 0574 (M-504, 05/12/2026: a cobrança "nenhuma" e o Informativo): o model é o das três juntas. A
 0554 sozinha (coluna, CHECK, sobe e desce) fica em `test_precos_tarefas_semanal_migration.py`; a
-0574, em `test_precos_tarefas_informativo_migration.py`. M-718 (10/12/2026): por cima, a 0604 (a
+0574, em `test_precos_tarefas_informativo_migration.py`. M-718 (10/12/2026): por cima, a 0606 (a
 área das tarefas e do Resumo); ela sozinha fica em `test_gerentes_area_m718.py`. M-722
-(10/12/2026): e a 0605 (a tarefa da Marketing, sem centro, com marcas e redes); ela sozinha fica em
+(10/12/2026): e a 0607 (a tarefa da Marketing, sem centro, com marcas e redes); ela sozinha fica em
 `test_gerentes_marketing_m722.py`.
 """
 
@@ -36,8 +36,8 @@ _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0542_precos_tarefas_resumo.py"
 _MIGRATION_SEMANAL = _RAIZ / "alembic" / "versions" / "0554_precos_tarefas_semanal.py"
 _MIGRATION_INFORMATIVO = _RAIZ / "alembic" / "versions" / "0574_pricing_tarefa_informativo.py"
-_MIGRATION_AREA = _RAIZ / "alembic" / "versions" / "0604_pricing_tarefas_area.py"
-_MIGRATION_MKT = _RAIZ / "alembic" / "versions" / "0605_pricing_tarefas_marketing.py"
+_MIGRATION_AREA = _RAIZ / "alembic" / "versions" / "0606_pricing_tarefas_area.py"
+_MIGRATION_MKT = _RAIZ / "alembic" / "versions" / "0607_pricing_tarefas_marketing.py"
 TABELAS = ("pricing_tarefas", "pricing_tarefas_resumo")
 # Os valores do alert_type antes da 0542 (produção, 01/12/2026).
 ALERTAS_ANTES = (

@@ -76,9 +76,9 @@ INFORMATIVO_USUARIO = "usuario"
 TIPOS_INFORMATIVO: tuple[str, ...] = (INFORMATIVO_NENHUM, INFORMATIVO_EQUIPE, INFORMATIVO_USUARIO)
 
 
-# A área da tarefa (M-718, 10/12/2026, migration 0604): de qual tela "Gerente" ela é. A Vendas
+# A área da tarefa (M-718, 10/12/2026, migration 0606): de qual tela "Gerente" ela é. A Vendas
 # (as tarefas de antes, o padrão), o Estoque (M-718), a Marketing (M-722), a Conciliação (M-723),
-# a Pedidos (M-724), a Contas (M-728) e o Atendimento (M-730): as 7 num lugar só (o CHECK da 0604
+# a Pedidos (M-724), a Contas (M-728) e o Atendimento (M-730): as 7 num lugar só (o CHECK da 0606
 # tem a mesma lista). Cada Gerente lê só as tarefas e o Resumo da sua área; o disparo é o mesmo.
 # A API recusa a área que ainda não tem tela (services/gerentes.AREAS_COM_TELA).
 AREA_VENDAS = "vendas"
@@ -97,7 +97,7 @@ AREAS: tuple[str, ...] = (
     AREA_CONTAS,
     AREA_ATENDIMENTO,
 )
-# M-722 (migration 0605): as áreas cuja tarefa não tem centro de custo (nem plataforma, nem conta).
+# M-722 (migration 0607): as áreas cuja tarefa não tem centro de custo (nem plataforma, nem conta).
 # A Marketing tem as marcas e as redes sociais; a Contas (M-728, Financeiro) vem depois.
 AREAS_SEM_CENTRO: tuple[str, ...] = (AREA_MARKETING, AREA_CONTAS)
 
@@ -129,9 +129,9 @@ class PricingTarefa(Base):
             name="informativo_usuario_so_no_tipo_usuario",
         ),
         CheckConstraint("btrim(tarefa) <> ''", name="tarefa_preenchida"),
-        # M-718 (migration 0604): a área da tarefa.
+        # M-718 (migration 0606): a área da tarefa.
         CheckConstraint(_in("area", AREAS), name="area"),
-        # M-722 (migration 0605): sem centro só nas áreas sem centro (Marketing, Contas).
+        # M-722 (migration 0607): sem centro só nas áreas sem centro (Marketing, Contas).
         CheckConstraint(
             f"segment_id IS NOT NULL OR {_in('area', AREAS_SEM_CENTRO)}", name="centro"
         ),
@@ -148,7 +148,7 @@ class PricingTarefa(Base):
     # M-501 (05/12/2026, migration 0573): os centros da tarefa moram em
     # `pricing_tarefa_centros` (um ou mais). Esta coluna fica só para compatibilidade: é
     # gravada com o PRIMEIRO centro da lista, A–Z pelo nome (`services/precos_tarefas`).
-    # M-722 (migration 0605): vazia só nas áreas sem centro (`AREAS_SEM_CENTRO`).
+    # M-722 (migration 0607): vazia só nas áreas sem centro (`AREAS_SEM_CENTRO`).
     segment_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("segments.id", ondelete="RESTRICT"),
@@ -211,12 +211,12 @@ class PricingTarefa(Base):
     ultimo_disparo_em: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    # M-718 (10/12/2026, migration 0604): de qual Gerente é a tarefa (`AREAS`). As de antes são
+    # M-718 (10/12/2026, migration 0606): de qual Gerente é a tarefa (`AREAS`). As de antes são
     # da Vendas; não muda depois de criada.
     area: Mapped[str] = mapped_column(
         Text, nullable=False, default=AREA_VENDAS, server_default=text("'vendas'")
     )
-    # M-722 (10/12/2026, migration 0605): a Marketing — as marcas (ids de `marcas`, sem FK, como
+    # M-722 (10/12/2026, migration 0607): a Marketing — as marcas (ids de `marcas`, sem FK, como
     # o `conta_ids`) e as redes sociais (os códigos de `redes_sociais.plataforma`, nunca o nome).
     marca_ids: Mapped[list[UUID]] = mapped_column(
         ARRAY(PG_UUID(as_uuid=True)),
@@ -279,7 +279,7 @@ class PricingTarefaResumo(Base):
         # Para o SET NULL de apagar a tarefa ou a conta não varrer a tabela inteira.
         Index("ix_pricing_tarefas_resumo_tarefa_id", "tarefa_id"),
         Index("ix_pricing_tarefas_resumo_conta_id", "conta_id"),
-        # M-718 (migration 0604): a área da linha (a da tarefa no disparo) e a leitura por área.
+        # M-718 (migration 0606): a área da linha (a da tarefa no disparo) e a leitura por área.
         CheckConstraint(_in("area", AREAS), name="area"),
         Index("ix_pricing_tarefas_resumo_area_executada", "area", text("executada_em DESC")),
     )
@@ -336,7 +336,7 @@ class PricingTarefaResumo(Base):
     # O nome de quem escreveu, na hora (a pessoa pode sair do cadastro).
     melhoria_por_nome: Mapped[str | None] = mapped_column(Text, nullable=True)
     melhoria_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # M-718 (10/12/2026, migration 0604): a área da tarefa na hora do disparo (a foto, como o
+    # M-718 (10/12/2026, migration 0606): a área da tarefa na hora do disparo (a foto, como o
     # resto da linha). As linhas de antes são da Vendas.
     area: Mapped[str] = mapped_column(
         Text, nullable=False, default=AREA_VENDAS, server_default=text("'vendas'")

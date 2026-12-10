@@ -22,11 +22,11 @@ esta migration), usa a mesma lista das 6 (services/redes_sociais_cadastro.REDES_
 
 DOWNGRADE: apaga a tabela (as contas das marcas ficam; a grade volta às 6 colunas fixas).
 
-ENCADEAMENTO: vem depois da 0605_pricing_tarefas_marketing (do mesmo pacote). Se outra migration
+ENCADEAMENTO: vem depois da 0607_pricing_tarefas_marketing (do mesmo pacote). Se outra migration
 entrar antes, quem publicar por último troca o `down_revision` (só essa linha e o "Revises").
 
-Revision ID: 0605b_redes_sociais_cadastro
-Revises: 0605_pricing_tarefas_marketing
+Revision ID: 0608_redes_sociais_cadastro
+Revises: 0607_pricing_tarefas_marketing
 Create Date: 2026-12-10
 """
 
@@ -37,8 +37,8 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "0605b_redes_sociais_cadastro"
-down_revision: str | None = "0605_pricing_tarefas_marketing"
+revision: str = "0608_redes_sociais_cadastro"
+down_revision: str | None = "0607_pricing_tarefas_marketing"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

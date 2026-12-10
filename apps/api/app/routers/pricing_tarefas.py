@@ -21,7 +21,7 @@ Tarefas (tabela `pricing_tarefas`; os centros em `pricing_tarefa_centros`, M-501
   dono; regra 18, a peça da M-550): Vendas › Tarefas exclui as MARCADAS de uma vez, pela lixeira
   da barra (a lixeira de cada linha saiu). Contrato em `services/excluir_varios.py`; cada tarefa
   passa pela MESMA exclusão do DELETE (`_excluir_tarefa`).
-Gerentes (M-718, 10/12/2026; services/gerentes.py): a tarefa tem área (`area`, migration 0604):
+Gerentes (M-718, 10/12/2026; services/gerentes.py): a tarefa tem área (`area`, migration 0606):
 "vendas" (as de antes; o padrão) ou a tela do Gerente ("estoque"…). A lista, as opções e o Resumo
 leem uma área por vez (`?area=`; ausente = Vendas, como antes), para quem vê a tela da área (a
 Vendas com as permissões de antes; o Estoque, quem abre o Estoque). O POST grava a área do corpo
