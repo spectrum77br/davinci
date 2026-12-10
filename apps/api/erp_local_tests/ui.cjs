@@ -5488,14 +5488,14 @@ test('M-40/M-113/M-114: Produtos list like the Tabela de Preços grid — Cor, C
  // A barra: os filtros, Excel, Atualizar, Configuração e, no fim, Selecionar todos, lixeira e contagem.
  const bar=d.querySelector('#catalog-search');
  const labels=[...bar.querySelectorAll(':scope > .catalog-bar-filter > button, :scope > button, :scope > .catalog-bar-end > *')].map(b=>b.getAttribute('aria-label')||b.textContent.trim());
- // M-231: Incluir entre Configuração e Selecionar todos — saiu em 10/12/2026 (regra sem tag de armazém).
- assert.deepEqual(labels,['Estoque','Tags','Situação','Layout','Excel','Atualizar','Configuração','Selecionar todos','Excluir selecionados','9 produtos · 0 selecionados']);
+ // M-231: Incluir entre Configuração e Selecionar todos.
+ assert.deepEqual(labels,['Estoque','Tags','Situação','Layout','Excel','Atualizar','Configuração','Incluir','Selecionar todos','Excluir selecionados','9 produtos · 0 selecionados']);
  assert.deepEqual([...bar.querySelectorAll('[data-catalog-menu]')].map(b=>b.dataset.catalogMenu),['stock','tag','situation'],'M-629: sem a Categoria');
  assert.ok(bar.querySelector('[data-products-refresh]').classList.contains('catalog-bar-primary'),'Atualizar azul');
  assert.equal(bar.querySelectorAll('[data-products-refresh] svg').length,1,'Atualizar sem setinha');
  assert.equal(bar.querySelectorAll('[data-bar-menu=excel] svg').length,2,'Excel: download e setinha');
  assert.equal(bar.querySelectorAll('[data-bar-menu=config] svg').length,2,'Configuração: engrenagem e setinha');
- assert.equal(bar.querySelector('[data-bar-menu=incluir]'),null,'Incluir: saiu em 10/12/2026 (regra sem tag de armazém)');
+ assert.equal(bar.querySelectorAll('[data-bar-menu=incluir] svg').length,2,'Incluir: o "+" e a setinha');
  // Selecionar todos marca a página; a contagem acompanha.
  const all=d.getElementById('products-all');all.checked=true;all.dispatchEvent(new dom.window.Event('change',{bubbles:true}));
  assert.equal(barCount(d),'9 produtos · 9 selecionados');assert.ok(d.getElementById('products-all').checked);
@@ -5806,7 +5806,7 @@ test('M-114/M-115: without the DaVinci (or without permission) the DaVinci colum
 test('M-115: Layout right before Excel — one box per column in the table order, Condição/Cor/Código/Custo/Estoque at first, remembered in this browser',async()=>{
  const e=await listPage(),d=e.document,w=e.dom.window;
  const bar=d.querySelector('#catalog-search');
- assert.deepEqual([...bar.querySelectorAll(':scope > .catalog-bar-filter > button')].map(b=>b.textContent.trim()),['Estoque','Tags','Situação','Layout','Excel','Configuração'],'sem o Incluir desde 10/12/2026');
+ assert.deepEqual([...bar.querySelectorAll(':scope > .catalog-bar-filter > button')].map(b=>b.textContent.trim()),['Estoque','Tags','Situação','Layout','Excel','Configuração','Incluir']);
  const button=bar.querySelector('[data-bar-menu=layout]');
  assert.ok(button.classList.contains('catalog-bar-button'));assert.equal(button.querySelectorAll('svg').length,1,'o nome e a setinha');
  assert.equal(button.getAttribute('aria-expanded'),'false');

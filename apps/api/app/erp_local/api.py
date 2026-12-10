@@ -1711,11 +1711,13 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         from app.erp_local import estoque_proprio
 
         # Regra sem tag de armazém (10/12/2026): Copiar produto, Clonar e Trocar a tag também não
-        # entram por esta porta (nem pelo administrador): o mesmo 410 das rotas da tela.
+        # entram por esta porta (nem pelo administrador): o mesmo 410 das rotas da tela. O Copiar
+        # e o Clonar respondem como as rotas do Copiar do M-741 ({"code","message"}).
         if body.kind in estoque_proprio.COMMANDS_OFF:
-            return JSONResponse(
-                {"detail": estoque_proprio.COMMANDS_OFF[body.kind]}, status_code=410
-            )
+            text = estoque_proprio.COMMANDS_OFF[body.kind]
+            if text == estoque_proprio.COPIAR_SAIU:
+                return JSONResponse({"code": "copiar_saiu", "message": text}, status_code=410)
+            return JSONResponse({"detail": text}, status_code=410)
         # Behind the gate, the proxy says who is acting; a direct request cannot claim that.
         forwarded = request.headers.get("x-erp-actor")
         actor = forwarded if forwarded and os.environ.get("ERP_TRUST_PROXY") == "1" else None

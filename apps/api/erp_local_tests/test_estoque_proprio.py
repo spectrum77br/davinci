@@ -639,8 +639,8 @@ def test_cut_the_routes_answer_as_davinci_did_and_write_here(tmp_path, monkeypat
 
 # ---- Regra sem tag de armazém (10/12/2026): Copiar produto e Trocar a tag desligados
 
-# M-741 (main 71093123): o Copiar saiu. As rotas respondem o 410 do main ({"code","message"});
-# a porta geral (/commands) recusa o tag_copy e o clone com a mesma frase em "detail".
+# M-741 (main 71093123): o Copiar saiu. As rotas e a porta geral (/commands, também o Clonar)
+# respondem o 410 do main ({"code","message"}).
 OFF_COPY = estoque_proprio.COPIAR_SAIU
 COPY_GONE = {"code": "copiar_saiu", "message": OFF_COPY}
 OFF_RETAG = "Troca de tag em massa foi desligada pela regra sem tag de armazém (10/12/2026)."
@@ -720,15 +720,19 @@ def test_cut_copy_and_retag_answer_410_and_write_nothing(
             )
             assert (reply.status_code, reply.json()) == (410, answer), route
         # Nor through the general door, whatever the profile.
-        for kind, payload, text in (
-            ("product.tag_copy", {"sku": "a001.cd", "tag": ".sp", "tags": TAGS}, OFF_COPY),
-            ("product.retag", {"skus": ["a001.cd"], "tag": ".us", "tags": TAGS}, OFF_RETAG),
+        for kind, payload, answer in (
+            ("product.tag_copy", {"sku": "a001.cd", "tag": ".sp", "tags": TAGS}, COPY_GONE),
+            (
+                "product.retag",
+                {"skus": ["a001.cd"], "tag": ".us", "tags": TAGS},
+                {"detail": OFF_RETAG},
+            ),
             # O Clonar é o motor do Copiar: pela API criava qualquer código com tag.
-            ("product.clone", {"sku": "a001.cd", "new_sku": "a001.us", "name": "Fone"}, OFF_COPY),
+            ("product.clone", {"sku": "a001.cd", "new_sku": "a001.us", "name": "Fone"}, COPY_GONE),
             (
                 "product.clone",
                 {"sku": "p1.cd+a001.cd", "new_sku": "p1.sp+a001.sp", "name": "Kit"},
-                OFF_COPY,
+                COPY_GONE,
             ),
         ):
             reply = c.post(
@@ -736,7 +740,7 @@ def test_cut_copy_and_retag_answer_410_and_write_nothing(
                 json={"operation_key": str(uuid4()), "kind": kind, "payload": payload},
                 headers=LOCAL,
             )
-            assert (reply.status_code, reply.json()) == (410, {"detail": text}), kind
+            assert (reply.status_code, reply.json()) == (410, answer), kind
         after = _products(erp)
         assert after == products and _balances(erp) == balances
         made = {"a001.sp", "p1.sp", "p1.sp+a001.sp", "a001.us", "demo.fone.us"}
