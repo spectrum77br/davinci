@@ -367,6 +367,91 @@ async def test_email_antigo_nao_toma_a_vez_do_novo(db, cena):
     assert (await meta_de(db, novo)).estado == "sem_vinculo"
 
 
+async def test_inventory_recovery_is_searchable_and_only_live_delivery_reopens_case(
+    db, cena, client, auth_as
+):
+    import hashlib
+
+    from app.services.mail_atendimento import saude
+    from tests.test_mail_bridge_sync import reconcile, snapshot
+
+    auth_as(cena.dono)
+    api = f"/api/mail/mailboxes/{cena.geral.id}"
+    agent = {
+        "url": f"/api/mail/agent/{cena.geral.id}",
+        "headers": {"Authorization": f"Bearer {TOKEN_GERAL}"},
+    }
+    first_mid = "<original@example.com>"
+    parent = await entrar(db, cena.geral, message_id=first_mid)
+    assert (await rodar(db))["processados"] == 1
+    conversation = await db.get(AtendimentoConversa, (await meta_de(db, parent)).conversa_id)
+    conversation.situacao = "fechada"
+    await db.commit()
+
+    old = "<list.historical@tutabridge.local>"
+    live = "<list.newarrival@tutabridge.local>"
+    observation = await reconcile(
+        client,
+        agent,
+        snapshot(messages=[{"message_id": mid, "folder_id": "in"} for mid in (old, live)]),
+    )
+    assert observation.status_code == 200
+    proofs = observation.json()["recovery_proofs"]
+
+    async def deliver(mid, *, recovery=False):
+        digest = hashlib.sha256(mid.encode()).hexdigest()
+        options = {"inventory_recovery": True, "recovery_proofs": {digest: proofs[digest]}}
+        msg = {
+            "source_id": "tuta-bridge:" + digest,
+            "folder": "INBOX",
+            # Both messages fall after ponte_desde. Time alone cannot exclude history.
+            "received_at": (AGORA - timedelta(hours=8) if mid == old else AGORA).isoformat(),
+            "from_address": "maria@gmail.com",
+            "to": ["21max@tuta.com"],
+            "message_id": mid,
+            "in_reply_to": first_mid,
+            "references": [first_mid],
+            "subject": "Historico inventario" if mid == old else "Nova resposta",
+            "text": "Quando chega meu pedido?",
+        }
+        response = await client.post(
+            agent["url"] + "/ingest",
+            headers=agent["headers"],
+            json={"messages": [msg], **(options if recovery else {})},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    assert (await deliver(old, recovery=True))["accepted"] == 1
+    assert (await deliver(old))["duplicates"] == 1
+    found = await client.get(api + "/lista", params={"q": "Historico inventario"})
+    assert found.status_code == 200
+    [record] = found.json()["itens"]
+    historical_id = UUID(record["id"])
+    detail = await client.get("/api/mail/messages/" + record["id"])
+    assert detail.status_code == 200 and detail.json()["text"] == "Quando chega meu pedido?"
+    assert await ponte.pendentes(db) == []
+    assert await ponte.processar(db, historical_id) is None
+    assert await ponte.reprocessar(db, historical_id) == "ignorado"
+    assert (await rodar(db))["processados"] == 0
+    assert "ignorado" not in (await saude.linha_da_caixa(db, cena.geral))["emails"]
+    assert await contar(db, AtendimentoMensagem) == 1
+    await db.refresh(conversation)
+    assert conversation.situacao == "fechada"
+
+    # Live ingestion wins a race with a retry bearing a still-valid proof.
+    assert (await deliver(live))["accepted"] == 1
+    assert (await deliver(live, recovery=True))["duplicates"] == 1
+    [live_id] = await ponte.pendentes(db)
+    assert live_id != historical_id
+    assert (await rodar(db))["processados"] == 1
+    assert (await meta_de(db, live_id)).conversa_id == conversation.id
+    assert await contar(db, AtendimentoConversa) == 1
+    assert await contar(db, AtendimentoMensagem) == 2
+    await db.refresh(conversation)
+    assert conversation.situacao == "aberta"
+
+
 # ─────────────── loja, pedido e conversa ───────────────
 
 

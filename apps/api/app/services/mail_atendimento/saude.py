@@ -62,6 +62,7 @@ from app.services.mail_atendimento import caixa as config_caixa
 from app.services.mail_atendimento.constantes import (
     ESTADO_IGNORADO,
     ESTADO_NOVO,
+    IGNORADO_INVENTARIO,
     IGNORADO_PASTA_SEM_CATEGORIA,
     KIND_IMPORTADOS,
     KIND_PESSOAL,
@@ -309,6 +310,7 @@ async def linha_da_caixa(
                 select(MailMessageMeta.estado, func.count())
                 .where(
                     MailMessageMeta.mailbox_id == mailbox.id,
+                    MailMessageMeta.motivo.is_distinct_from(IGNORADO_INVENTARIO),
                     *(
                         [administracao.filtro_mensagem(user, MailMessageMeta.message_id)]
                         if user is not None

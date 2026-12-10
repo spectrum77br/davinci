@@ -173,6 +173,8 @@ ALERTA_VENDA_PELO_NUMERO = "venda_pelo_numero"
 # Motivos do `ignorado` (código, nunca texto do e-mail).
 IGNORADO_PASTA_SO_CONTAR = "pasta_so_contar"
 IGNORADO_PASTA_NAO_LER = "pasta_nao_ler"
+# Importado do inventário antigo para leitura; nunca foi uma entrada na fila.
+IGNORADO_INVENTARIO = "inventory_recovery"
 IGNORADO_AVISO_DO_TUTA = "aviso_do_tuta"
 IGNORADO_ALIAS_INTERNO = "alias_interno"
 IGNORADO_ENVIADO_SEM_CONVERSA = "enviado_sem_conversa"

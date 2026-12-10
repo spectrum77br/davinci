@@ -62,14 +62,18 @@ function mount(props = {}) {
 async function run() {
   {
     const m = mount(); await m.start(); await m.state.openMessage('m1')
+    m.data.folders.inventario_tuta = { total: 30, pendentes: 4 }
     m.state.draft = 'Keep this reply while folders synchronize'
     m.data.folders.pastas.push({ id: 'p-empty', nome: 'informativo', total: 0, quantidade: 0 })
     await m.advance(30_000)
+    assert.deepEqual(m.state.inventarioTuta, { total: 30, pendentes: 4 })
     assert.ok(m.state.folders.some((folder) => folder.nome === 'informativo'), 'new empty folder appears automatically without reload')
     m.state.chooseFilter('folder', 'p-empty'); await settle()
     m.data.folders.pastas = [{ id: 's1', nome: 'Entrada' }, { id: 'p-renamed', nome: 'comunicados', total: 0, quantidade: 0 }]
+    delete m.data.folders.inventario_tuta
     await m.advance(30_000)
     assert.equal(m.state.folderId, null, 'renamed/removed selected folder returns to all messages')
+    assert.equal(m.state.inventarioTuta, null)
     assert.ok(m.state.folders.some((folder) => folder.nome === 'comunicados'))
     assert.equal(m.state.folders.some((folder) => folder.nome === 'informativo'), false, 'old folder does not remain cached')
     assert.equal(m.state.draft, 'Keep this reply while folders synchronize')

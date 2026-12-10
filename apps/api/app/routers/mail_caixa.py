@@ -46,7 +46,6 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import ValidationError
 from sqlalchemy import DateTime, Uuid, func, literal, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -58,14 +57,13 @@ from app.models.mail_atendimento import MailCaixaIndice, MailMailboxSettings
 from app.models.user import User
 from app.routers.atendimento import _nomes_das_lojas
 from app.routers.mail import MailReader, readable_mailbox
-from app.schemas.mail_bridge_sync import BridgeSnapshot
 from app.security.cipher import decrypt_json
+from app.services import mail_bridge_sync
 from app.services.atendimento import acesso, separa_email
 from app.services.atendimento import lojas as lojas_svc
 from app.services.atendimento.escopo import escopo_do_atendimento
 from app.services.mail_atendimento import administracao as mail_admin
 from app.services.mail_atendimento import indice, pastas, ponte, regras, rotear
-from app.services.mail_bridge_sync import folder_content
 
 router = APIRouter(prefix="/api/mail", tags=["mail"])
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -241,12 +239,20 @@ def _ordem_da_loja(item: dict) -> tuple:
 
 
 async def _contar_lojas(
-    session: AsyncSession, mailbox_id: UUID, cad: rotear.Cadastro, *, pasta: str | None, user: User
+    session: AsyncSession,
+    mailbox: MailMailbox,
+    cad: rotear.Cadastro,
+    *,
+    pasta: str | None,
+    user: User,
 ) -> dict[str, int]:
-    caixa = indice.linhas_da_caixa(mailbox_id)
+    caixa = indice.linhas_da_caixa(mailbox.id)
     q = (
         select(caixa.c.chave, func.count())
-        .where(mail_admin.filtro_da_caixa(user, caixa.c.message_id))
+        .where(
+            mail_admin.filtro_da_caixa(user, caixa.c.message_id),
+            mail_bridge_sync.visible_in_inventory(mailbox, caixa.c.message_id),
+        )
         .group_by(caixa.c.chave)
     )
     if pasta is not None:
@@ -259,29 +265,41 @@ async def _contar_lojas(
 
 
 async def _contar_pastas(
-    session: AsyncSession, mailbox_id: UUID, cad: rotear.Cadastro, *, loja: str | None, user: User
+    session: AsyncSession,
+    mailbox: MailMailbox,
+    cad: rotear.Cadastro,
+    *,
+    loja: str | None,
+    user: User,
 ) -> dict[tuple[str, str], int]:
     if loja is None:
         # Sem filtro de loja: só o índice (sem a meta) — o mais barato.
         i = MailCaixaIndice
         q = (
             select(i.pasta_chave, i.pasta_tipo, func.count())
-            .where(i.mailbox_id == mailbox_id, mail_admin.filtro_da_caixa(user, i.message_id))
+            .where(
+                i.mailbox_id == mailbox.id,
+                mail_admin.filtro_da_caixa(user, i.message_id),
+                mail_bridge_sync.visible_in_inventory(mailbox, i.message_id),
+            )
             .group_by(i.pasta_chave, i.pasta_tipo)
         )
     else:
-        caixa = indice.linhas_da_caixa(mailbox_id)
+        caixa = indice.linhas_da_caixa(mailbox.id)
         q = (
             select(caixa.c.pasta_chave, caixa.c.pasta_tipo, func.count())
             .where(caixa.c.chave.in_(indice.equivalentes(loja, cad)))
-            .where(mail_admin.filtro_da_caixa(user, caixa.c.message_id))
+            .where(
+                mail_admin.filtro_da_caixa(user, caixa.c.message_id),
+                mail_bridge_sync.visible_in_inventory(mailbox, caixa.c.message_id),
+            )
             .group_by(caixa.c.pasta_chave, caixa.c.pasta_tipo)
         )
     return {(c, t): int(n) for c, t, n in (await session.execute(q)).all()}
 
 
 async def _nomes_das_pastas(
-    session: AsyncSession, mailbox_id: UUID, chaves: set[str], user: User
+    session: AsyncSession, mailbox: MailMailbox, chaves: set[str], user: User
 ) -> dict[str, tuple[str, str | None]]:
     """O nome (e o caminho) de cada pasta PESSOAL: do e-mail mais novo dela, decifrado aqui."""
     pessoais = [c for c in chaves if c.startswith("p")]
@@ -293,9 +311,10 @@ async def _nomes_das_pastas(
             select(i.pasta_chave, i.message_id)
             .distinct(i.pasta_chave)
             .where(
-                i.mailbox_id == mailbox_id,
+                i.mailbox_id == mailbox.id,
                 i.pasta_chave.in_(pessoais),
                 mail_admin.filtro_da_caixa(user, i.message_id),
+                mail_bridge_sync.visible_in_inventory(mailbox, i.message_id),
             )
             .order_by(i.pasta_chave, i.recebido_em.desc(), i.message_id.desc())
         )
@@ -382,35 +401,20 @@ def _pastas_do_catalogo(mailbox: MailMailbox) -> dict[str, pastas.PastaDoEmail]:
             "custom",
         }:
             continue
-        lida = pastas.do_conteudo(folder_content(folder))
+        lida = pastas.do_conteudo(mail_bridge_sync.folder_content(folder))
         saida[indice.chave_da_pasta(mailbox.id, lida)] = lida
     return saida
 
 
 def _pastas_atuais(mailbox: MailMailbox, itens: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Do not resurrect removed personal folders from retained historical mail.
-
-    Only a validated, acknowledged full inventory can narrow the sidebar.
-    Stored messages and their original placement remain available in Todas and
-    search; system/unreadable folders and legacy mailboxes keep their fallback.
-    """
-    catalogo = decrypt_json(mailbox.config_enc).get("bridge_folder_catalog")
-    if not isinstance(catalogo, dict) or catalogo.get("inventory_ready") is not True:
-        return itens
-    try:
-        snapshot = BridgeSnapshot.model_validate(
-            {
-                "version": catalogo.get("version"),
-                "complete": True,
-                "observed_at": catalogo.get("observed_at"),
-                "folders": catalogo.get("folders"),
-                "messages": [],
-            }
-        )
-    except ValidationError:
+    """Only a complete acknowledged inventory can remove folders from the sidebar."""
+    snapshot = mail_bridge_sync.confirmed_inventory(mail_bridge_sync.catalog(mailbox))
+    if snapshot is None:
         return itens
     atuais = {
-        indice.chave_da_pasta(mailbox.id, pastas.do_conteudo(folder_content(f.model_dump())))
+        indice.chave_da_pasta(
+            mailbox.id, pastas.do_conteudo(mail_bridge_sync.folder_content(f.model_dump()))
+        )
         for f in snapshot.folders
     }
     return [item for item in itens if item["tipo"] != "pessoal" or item["id"] in atuais]
@@ -427,13 +431,11 @@ async def montar_pastas(
 ) -> list[dict[str, Any]]:
     """As pastas da caixa (índice + catálogo para dono/admin), com nome e números,
     na ordem do Tuta. Usada também pela lista de usuários do e-mail (12/11/2026)."""
-    todas = await _contar_pastas(session, mailbox.id, cad, loja=None, user=user)
+    todas = await _contar_pastas(session, mailbox, cad, loja=None, user=user)
     filtradas = (
-        todas
-        if loja is None
-        else await _contar_pastas(session, mailbox.id, cad, loja=loja, user=user)
+        todas if loja is None else await _contar_pastas(session, mailbox, cad, loja=loja, user=user)
     )
-    nomes = await _nomes_das_pastas(session, mailbox.id, {c for c, _t in todas}, user)
+    nomes = await _nomes_das_pastas(session, mailbox, {c for c, _t in todas}, user)
     # O dono e o admin veem também as pastas novas/vazias logo após o sync. Quem
     # o admin marcou na caixa (12/11/2026) só conhece as pastas pelos e-mails que
     # pode ler: o nome de uma pasta particular do dono nunca aparece para ele.
@@ -488,19 +490,21 @@ async def pastas_da_caixa(
     if faltam:
         faltando = (
             indice._faltando(base, so_urgente=True)
-            .where(mail_admin.filtro_da_caixa(user))
+            .where(
+                mail_admin.filtro_da_caixa(user),
+                mail_bridge_sync.visible_in_inventory(mailbox, MailMessage.id),
+            )
             .subquery()
         )
         faltam = int(await session.scalar(select(func.count()).select_from(faltando)) or 0)
     cad = base.cad
-    # Count all retained mail before hiding removed folders from the sidebar.
     itens = await montar_pastas(session, mailbox, user, cad=cad, loja=loja, incluir_historicas=True)
 
-    lojas_todas = await _contar_lojas(session, mailbox.id, cad, pasta=None, user=user)
+    lojas_todas = await _contar_lojas(session, mailbox, cad, pasta=None, user=user)
     lojas_filtradas = (
         lojas_todas
         if pasta is None
-        else await _contar_lojas(session, mailbox.id, cad, pasta=pasta, user=user)
+        else await _contar_lojas(session, mailbox, cad, pasta=pasta, user=user)
     )
     selos = await rotulos(session, set(lojas_todas), cad)
     lojas = [
@@ -513,6 +517,17 @@ async def pastas_da_caixa(
         for chave, total in lojas_todas.items()
     ]
     lojas.sort(key=_ordem_da_loja)
+    inventario_tuta = None
+    if user.role == UserRole.ADMIN and loja is None and pasta is None:
+        inventario = mail_bridge_sync.catalog(mailbox)
+        if (
+            mail_bridge_sync.confirmed_inventory(inventario)
+            and "pending_import_count" in inventario
+        ):
+            inventario_tuta = {
+                "total": inventario["source_count"],
+                "pendentes": inventario["pending_import_count"],
+            }
     response.headers["Cache-Control"] = "no-store"
     return {
         "pastas": [
@@ -528,6 +543,7 @@ async def pastas_da_caixa(
         ],
         "lojas": lojas,
         "faltam": faltam,
+        "inventario_tuta": inventario_tuta,
         "acesso_versao": await _acesso_versao(session, mailbox, user),
     }
 
@@ -676,13 +692,19 @@ async def lista_da_caixa(
     if faltam:
         faltando = (
             indice._faltando(base, so_urgente=True)
-            .where(mail_admin.filtro_da_caixa(user))
+            .where(
+                mail_admin.filtro_da_caixa(user),
+                mail_bridge_sync.visible_in_inventory(mailbox, MailMessage.id),
+            )
             .subquery()
         )
         faltam = int(await session.scalar(select(func.count()).select_from(faltando)) or 0)
 
     caixa = indice.linhas_da_caixa(mailbox.id)
-    consulta = select(caixa).where(mail_admin.filtro_da_caixa(user, caixa.c.message_id))
+    consulta = select(caixa).where(
+        mail_admin.filtro_da_caixa(user, caixa.c.message_id),
+        mail_bridge_sync.visible_in_inventory(mailbox, caixa.c.message_id),
+    )
     if pasta is not None:
         consulta = consulta.where(caixa.c.pasta_chave == pasta)
     if loja is not None:

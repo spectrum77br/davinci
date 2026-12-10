@@ -95,6 +95,8 @@ const nextCursor = ref<string | null>(null)
 const listSource = ref<'index' | 'plain'>('plain')
 // Emails the index still has to sort (the worker job catches up in ~1 min).
 const organizing = ref(0)
+type InventarioTuta = { total: number; pendentes: number }
+const inventarioTuta = ref<InventarioTuta | null>(null)
 // The list entry of the open message: its store badge and folder for the header.
 const openedSummary = ref<Summary | null>(null)
 let foldersGeneration = 0
@@ -278,11 +280,12 @@ async function readFolders(key: string) {
   if (storeKey.value) query.set('loja', storeKey.value)
   const search = query.toString()
   try {
-    const result = await api<{ pastas: FolderItem[]; lojas: StoreItem[]; faltam: number; acesso_versao?: string }>(`/api/mail/mailboxes/${id}/pastas${search ? `?${search}` : ''}`, READ_OPTIONS)
+    const result = await api<{ pastas: FolderItem[]; lojas: StoreItem[]; faltam: number; inventario_tuta?: InventarioTuta | null; acesso_versao?: string }>(`/api/mail/mailboxes/${id}/pastas${search ? `?${search}` : ''}`, READ_OPTIONS)
     if (disposed || section.value !== 'mailboxes' || generation !== foldersGeneration || key !== listKey()) return
     const scopeChanged = accessVersion.value !== null && !!result.acesso_versao && accessVersion.value !== result.acesso_versao
     if (result.acesso_versao) accessVersion.value = result.acesso_versao
     folders.value = result.pastas
+    inventarioTuta.value = result.inventario_tuta ?? null
     mailStores.value = result.lojas
     organizing.value = result.faltam
     lastFoldersAt = Date.now()
@@ -569,6 +572,7 @@ watch(mailboxId, () => {
   draft.value = ''
   draftRequestId.value = ''
   folders.value = []
+  inventarioTuta.value = null
   mailStores.value = []
   folderId.value = null
   storeKey.value = null
@@ -920,6 +924,7 @@ onBeforeUnmount(() => {
                 ><AtendimentoMailSelo :selo="currentStore" /><X class="h-3.5 w-3.5 shrink-0" /></button>
               </div>
               <p v-if="organizing" class="text-xs text-muted-foreground" data-mail-organizing>Organizando {{ organizing.toLocaleString('pt-BR') }} e-mail(s) por pasta e conta — as contagens se completam em instantes.</p>
+              <p v-if="inventarioTuta?.pendentes && !folderId && !storeKey && !searchTerm" class="text-xs text-muted-foreground" data-mail-import-pending>Na última conferência, {{ inventarioTuta.pendentes.toLocaleString('pt-BR') }} de {{ inventarioTuta.total.toLocaleString('pt-BR') }} mensagens do Tuta aguardavam importação.</p>
             </div>
             <p v-if="loading && !messages.length" class="p-5 text-sm text-muted-foreground" role="status">{{ searchTerm ? 'Pesquisando e-mails…' : 'Carregando mensagens…' }}</p>
             <p v-else-if="!messages.length && searchTerm && error" class="p-5 text-sm text-muted-foreground">Não foi possível concluir a pesquisa. Tente Buscar novamente.</p>

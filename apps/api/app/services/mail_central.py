@@ -7,15 +7,17 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import UserRole
 from app.models.mail import MailAttachment, MailMailbox, MailMessage, MailOutbox
+from app.models.mail_atendimento import MailMessageMeta
 from app.models.user import User
 from app.schemas.mail import Ingest, MessageIn, ReplyIn
 from app.security.cipher import decrypt_bytes, decrypt_json, encrypt_bytes, encrypt_json
 from app.services.mail_atendimento import caixa as mailbox_settings
+from app.services.mail_atendimento.constantes import ESTADO_IGNORADO, IGNORADO_INVENTARIO
 
 # A leased job without a receipt after this long is ambiguous (never resent).
 LEASE_TIMEOUT = timedelta(minutes=15)
@@ -277,6 +279,8 @@ async def ingest(session: AsyncSession, mailbox: MailMailbox, body: Ingest) -> d
     # unique constraint is the second defense against replay/concurrent batches.
     from app.services import mail_bridge_sync
 
+    if body.inventory_recovery:
+        mail_bridge_sync.validate_recovery(mailbox, body)
     accepted = duplicates = updated = 0
     for item in body.messages:
         exists = await session.scalar(
@@ -308,6 +312,8 @@ async def ingest(session: AsyncSession, mailbox: MailMailbox, body: Ingest) -> d
         content = mail_bridge_sync.decorate_ingest_content(mailbox, item.source_id, content)
         message = MailMessage(
             id=uuid4(),
+            # This transaction may have waited for the complete inventory to finish.
+            created_at=func.clock_timestamp(),
             mailbox_id=mailbox.id,
             source_id=item.source_id,
             direction=item.direction,
@@ -317,6 +323,18 @@ async def ingest(session: AsyncSession, mailbox: MailMailbox, body: Ingest) -> d
         )
         session.add(message)
         await session.flush()
+        if body.inventory_recovery:
+            # A terminal projection decision is written in the same transaction.
+            # Replaying an existing message above retains its original routing.
+            session.add(
+                MailMessageMeta(
+                    message_id=message.id,
+                    mailbox_id=mailbox.id,
+                    estado=ESTADO_IGNORADO,
+                    motivo=IGNORADO_INVENTARIO,
+                    processado_em=func.clock_timestamp(),
+                )
+            )
         for attachment in item.attachments:
             data = base64.b64decode(attachment.data_base64, validate=True)
             session.add(

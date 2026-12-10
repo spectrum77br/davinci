@@ -68,6 +68,7 @@ function registrar(app) {
   for (const nome of FILHOS) app.component(nome, componente(`${nome}.vue`))
   app.component('AtendimentoMailFilas', { props: ['isAdmin', 'lojas'], setup: () => () => Vue.h('div', { 'data-filas-stub': '' }) })
   app.component('AtendimentoMailUsuarios', { setup: () => () => Vue.h('div', { 'data-admin-stub': '' }) })
+  app.component('AtendimentoMailLixeira', { setup: () => () => Vue.h('div') })
   app.component('AtendimentoMailComposer', { props: ['mailboxId', 'mailboxLabel', 'ownAddresses', 'disabled', 'restricted'], setup: () => () => Vue.h('div', { 'data-composer-stub': '' }) })
   app.component('AtendimentoMailConfigurar', { props: ['mailbox'], setup: () => () => Vue.h('div', { 'data-configurar-stub': '' }) })
   // O corpo em HTML do e-mail aberto (componente dele, desde 98a73730): fora deste teste.
@@ -320,7 +321,10 @@ async function principal() {
     const m = montarCentral({ isAdmin: true, canOperate: false }, {
       '/api/mail/mailboxes': { items: [caixa, caixa2] },
       '/api/mail/mailboxes/box1/lista': (url) => (url.includes('antes=') ? pagina2 : url.includes('pasta=s5') ? { itens: [], proximo: null, faltam: 0 } : pagina1),
-      '/api/mail/mailboxes/box1/pastas': (url) => pastasResp(url.includes('loja=') ? { s1: 1, todas: 1, faltam: 3 } : { faltam: 3 }),
+      '/api/mail/mailboxes/box1/pastas': (url) => ({
+        ...pastasResp(url.includes('loja=') ? { s1: 1, todas: 1, faltam: 3 } : { faltam: 3 }),
+        inventario_tuta: url.includes('?') ? null : { total: 12, pendentes: 7 },
+      }),
       '/api/mail/mailboxes/box2/lista': { itens: [], proximo: null, faltam: 0 },
       '/api/mail/mailboxes/box2/pastas': { pastas: [{ id: null, nome: 'Todas', caminho: null, tipo: 'todas', quantidade: 0, total: 0 }], lojas: [], faltam: 0 },
       '/api/mail/messages/e1': detalhe('e1'),
@@ -344,6 +348,7 @@ async function principal() {
     assert.match(html, /xl:grid-cols-\[230px_340px_minmax\(0,1fr\)\]/, '3 colunas: pastas | lista | leitura')
     assert.match(html, /data-mail-list-header[\s\S]*?>Todas<\/h3>[\s\S]*?>5</)
     assert.match(html, /data-mail-organizing[^>]*>Organizando 3 e-mail\(s\)/)
+    assert.match(html, /data-mail-import-pending[^>]*>Na última conferência, 7 de 12 mensagens/)
     // A lista que rola é POSICIONADA (28/10/2026): o "(loja provável)" sr-only (absolute) de cada
     // selo fica dentro dela. Sem o `relative`, cada um ia para a altura dele na lista inteira e a
     // página ganhava milhares de px vazios abaixo da moldura do app.

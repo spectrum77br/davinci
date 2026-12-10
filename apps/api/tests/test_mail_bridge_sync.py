@@ -195,6 +195,110 @@ async def test_snapshot_deduplicates_new_source_but_preserves_legacy_duplicates(
 
 
 @pytest.mark.asyncio
+async def test_live_mailbox_counts_and_search_share_canonical_membership(client, account, db):
+    url = f"/api/mail/mailboxes/{account['id']}"
+    await ingest(client, account)
+    original = (await stored(db, account))[0]
+    db.add(
+        MailMessage(
+            mailbox_id=account["id"],
+            source_id="imap:99:1",
+            direction="inbound",
+            received_at=original.received_at,
+            content_enc=original.content_enc,
+        )
+    )
+    await db.commit()
+    await ingest(client, account, source="imap:10:2", header="<list.historic@tutabridge.local>")
+    await ingest(client, account, source="legacy-other", header="<unknown@example.test>")
+
+    async def check(expected, params=None):
+        params = params or {}
+        folders = (await client.get(url + "/pastas", params=params)).json()
+        assert folders["pastas"][0]["quantidade"] == len(expected)
+        assert sum(store["quantidade"] for store in folders["lojas"]) == len(expected)
+        page = (await client.get(url + "/lista", params={**params, "q": "Unchanged"})).json()
+        assert {row["id"] for row in page["itens"]} == expected
+        return folders
+
+    assert (await reconcile(client, account, snapshot(seconds=60))).status_code == 200
+    folders = await check({str(original.id)})
+    assert (await client.get(url + "/messages")).json()["items"][0]["id"] == str(original.id)
+    assert len((await client.get(url + "/messages")).json()["items"]) == 1
+    store_key = folders["lojas"][0]["chave"]
+    folder_key = next(f["id"] for f in folders["pastas"] if f["nome"] == "informativo")
+    await check({str(original.id)}, {"pasta": folder_key, "loja": store_key})
+
+    # Recent according to its database import, even when the Mac clock is ahead.
+    header = "<list.new@tutabridge.local>"
+    await ingest(client, account, source="imap:10:3", header=header)
+    new = next(m for m in await stored(db, account) if m.source_id == "imap:10:3")
+    await check({str(original.id), str(new.id)})
+    assert (
+        await reconcile(client, account, snapshot(header=header, folder="trash", seconds=61))
+    ).status_code == 200
+    result = await check({str(new.id)})
+    assert next(f for f in result["pastas"] if f["nome"] == "Lixeira")["total"] == 1
+    # Missing from the Tuta, including never confirmed or duplicate mail, is retained
+    # for authorized records already linked to that UUID.
+    assert (await client.get(f"/api/mail/messages/{original.id}")).status_code == 200
+    assert len(await stored(db, account)) == 5
+
+
+@pytest.mark.asyncio
+async def test_inventory_requests_only_missing_source_messages_until_ingested(client, account):
+    await ingest(client, account)
+    unseen = "<list.older@tutabridge.local>"
+    digest = hashlib.sha256(unseen.encode()).hexdigest()
+    messages = [
+        {"message_id": HEADER, "folder_id": "info"},
+        {"message_id": unseen, "folder_id": "in"},
+    ]
+    for seconds in (0, 1):
+        result = await reconcile(client, account, snapshot(messages=messages, seconds=seconds))
+        assert result.status_code == 200
+        assert result.json()["missing_digests"] == [digest]
+        assert set(result.json()["recovery_proofs"]) == {digest}
+        if seconds == 0:
+            previous_proofs = result.json()["recovery_proofs"]
+    url = f"/api/mail/mailboxes/{account['id']}/pastas"
+    assert (await client.get(url)).json()["inventario_tuta"] == {"total": 2, "pendentes": 1}
+    assert (await client.get(url, params={"pasta": "s1"})).json()["inventario_tuta"] is None
+    payload = {
+        "message_id": unseen,
+        "source_id": "tuta-bridge:" + digest,
+        "folder": "INBOX",
+        "received_at": datetime.now(UTC).isoformat(),
+        "from_address": "sender@example.com",
+    }
+
+    async def recover(folder, proofs):
+        return await client.post(
+            account["url"] + "/ingest",
+            headers=account["headers"],
+            json={
+                "inventory_recovery": True,
+                "messages": [{**payload, "folder": folder}],
+                "recovery_proofs": proofs,
+            },
+        )
+
+    assert (await recover("INBOX", previous_proofs)).status_code == 409
+    assert (await recover("informativo", result.json()["recovery_proofs"])).status_code == 409
+    assert (await recover("INBOX", {})).status_code == 409
+    # An old UID recovered by the bridge is idempotent and immediately clears
+    # the next recovery request, independently of the folder's normal cursor.
+    source = "tuta-bridge:" + digest
+    recovered = await recover("INBOX", result.json()["recovery_proofs"])
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["accepted"] == 1
+    assert (await ingest(client, account, header=unseen, source=source))["duplicates"] == 1
+    result = await reconcile(client, account, snapshot(messages=messages, seconds=2))
+    assert result.json()["missing_digests"] == []
+    assert (await client.get(url)).json()["inventario_tuta"] == {"total": 2, "pendentes": 0}
+
+
+@pytest.mark.asyncio
 async def test_partial_unknown_duplicate_stale_inventory_are_atomic(client, account, db):
     await ingest(client, account)
     baseline = snapshot()

@@ -32,8 +32,8 @@ from app.schemas.mail import (
 from app.schemas.mail_admin import ExcluirEmailIn
 from app.schemas.mail_bridge_sync import BridgeSnapshot
 from app.security.cipher import decrypt_bytes, decrypt_json, encrypt_json
+from app.services import mail_bridge_sync, mail_composer
 from app.services import mail_central as service
-from app.services import mail_composer
 from app.services.atendimento import acesso
 from app.services.mail_atendimento import administracao as mail_admin
 from app.services.mail_atendimento import caixa as mailbox_settings
@@ -248,13 +248,14 @@ async def list_messages(
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=100_000),
 ):
-    await readable_mailbox(session, mailbox_id, user)
+    mailbox = await readable_mailbox(session, mailbox_id, user)
     messages = (
         await session.scalars(
             select(MailMessage)
             .where(
                 MailMessage.mailbox_id == mailbox_id,
                 mail_admin.filtro_da_caixa(user),
+                mail_bridge_sync.visible_in_inventory(mailbox, MailMessage.id),
             )
             .order_by(MailMessage.received_at.desc(), MailMessage.id.desc())
             .offset(offset)

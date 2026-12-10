@@ -10,17 +10,21 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import re
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from pydantic import ValidationError
+from sqlalchemy import func, or_, select, true
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.models.mail import MailMailbox, MailMessage
 from app.models.mail_atendimento import MailCaixaIndice, MailFolder, MailMessageMeta
 from app.models.mail_bridge import MailBridgeIdentity
+from app.schemas.mail import Ingest
 from app.schemas.mail_bridge_sync import MESSAGE_ID_PATTERN, BridgeSnapshot
 from app.security.cipher import decrypt_json, encrypt_json
 from app.services.mail_atendimento import indice, pastas
@@ -52,9 +56,82 @@ def source_digest(source_id: str, message_id: object) -> str | None:
     return None
 
 
+def _recovery_proof(mailbox_id: UUID, snapshot_time: str, folder_id: str, digest: str) -> str:
+    payload = f"mail-inventory-recovery-v1\n{mailbox_id}\n{snapshot_time}\n{folder_id}\n{digest}"
+    return hmac.digest(get_settings().jwt_secret.encode(), payload.encode("ascii"), "sha256").hex()
+
+
+def validate_recovery(mailbox: MailMailbox, body: Ingest) -> None:
+    """Only the missing messages requested for this mailbox's latest full inventory."""
+    from app.services.mail_central import MailError
+
+    saved = catalog(mailbox)
+    snapshot = confirmed_inventory(saved)
+    if not snapshot or not body.messages or body.enrich_existing_only:
+        raise MailError("bridge_recovery_not_requested", 409)
+    by_name = {folder.name: folder.id for folder in snapshot.folders}
+    for item in body.messages:
+        digest = identity_digest(item.message_id)
+        folder_id = by_name.get(item.folder)
+        if not digest or not folder_id or item.source_id != "tuta-bridge:" + digest:
+            raise MailError("bridge_recovery_not_requested", 409)
+        expected = _recovery_proof(mailbox.id, saved["observed_at"], folder_id, digest)
+        supplied = body.recovery_proofs.get(digest, "")
+        if not re.fullmatch(r"[0-9a-f]{64}", supplied) or not hmac.compare_digest(
+            supplied, expected
+        ):
+            raise MailError("bridge_recovery_not_requested", 409)
+
+
 def catalog(mailbox: MailMailbox) -> dict:
     value = decrypt_json(mailbox.config_enc).get(CATALOG_KEY)
     return value if isinstance(value, dict) else {}
+
+
+def confirmed_inventory(saved: dict) -> BridgeSnapshot | None:
+    if saved.get("inventory_ready") is not True:
+        return None
+    try:
+        return BridgeSnapshot.model_validate(
+            {
+                "version": saved.get("version"),
+                "complete": True,
+                "observed_at": saved.get("observed_at"),
+                "folders": saved.get("folders"),
+                "messages": [],
+            }
+        )
+    except ValidationError:
+        return None
+
+
+def visible_in_inventory(mailbox: MailMailbox, message_id):
+    """Membership shared by the mailbox list, search and all folder/store counts."""
+    saved = catalog(mailbox)
+    snapshot = confirmed_inventory(saved)
+    if snapshot is None:
+        return true()
+    canonical = select(MailBridgeIdentity.canonical_message_id).where(
+        MailBridgeIdentity.mailbox_id == mailbox.id,
+        MailBridgeIdentity.last_seen_at.is_not(None),
+        MailBridgeIdentity.missing_at.is_(None),
+    )
+    # Ingestion and reconciliation both lock this mailbox. Receipts written after
+    # the inventory transaction are new evidence, even for mail with an old Date.
+    checkpoint = snapshot.observed_at
+    applied = saved.get("applied_at")
+    if isinstance(applied, str):
+        try:
+            recorded = datetime.fromisoformat(applied)
+        except ValueError:
+            recorded = None
+        if recorded is not None and recorded.tzinfo is not None:
+            checkpoint = recorded
+    new = select(MailMessage.id).where(
+        MailMessage.mailbox_id == mailbox.id,
+        MailMessage.created_at > checkpoint,
+    )
+    return message_id.in_(canonical.union_all(new))
 
 
 def folder_content(folder: dict) -> dict:
@@ -376,11 +453,15 @@ async def reconcile(session: AsyncSession, mailbox: MailMailbox, body: BridgeSna
             )
         )
         identities_changed += result.rowcount
+    missing_digests = sorted(placements.keys() - identity_values.keys())
     config[CATALOG_KEY] = {
         "version": 1,
         "observed_at": observed.isoformat(),
+        "applied_at": (await session.scalar(select(func.clock_timestamp()))).isoformat(),
         "folders": folders,
         "inventory_ready": True,
+        "source_count": len(placements),
+        "pending_import_count": len(missing_digests),
     }
     mailbox.config_enc = encrypt_json(config)
     mailbox.last_sync_at = now
@@ -389,6 +470,15 @@ async def reconcile(session: AsyncSession, mailbox: MailMailbox, body: BridgeSna
         "complete": True,
         "folders": len(folders),
         "messages": len(body.messages),
+        # The authenticated bridge can fetch these source messages even if its
+        # incremental UID cursor has already passed them.
+        "missing_digests": missing_digests,
+        "recovery_proofs": {
+            digest: _recovery_proof(
+                mailbox.id, observed.isoformat(), placements[digest]["id"], digest
+            )
+            for digest in missing_digests
+        },
         "updated": updated,
         "identities_changed": identities_changed,
     }

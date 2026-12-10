@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 
 from app.models import MailMessage, UserRole
 from app.models.mail_atendimento import MailFolder, MailMailboxSettings
+from app.models.mail_bridge import MailBridgeIdentity
 from app.security.cipher import decrypt_json, encrypt_json
 from tests.test_mail_caixa import _lista, _pastas
 from tests.test_mail_ponte import _caixa, entrar
@@ -132,8 +133,20 @@ _SYSTEM_FOLDERS = [
 ]
 
 
-async def _full_catalog(db, caixa, folders):
-    await _catalog(db, caixa, [*_SYSTEM_FOLDERS, *folders])
+async def _full_catalog(db, caixa, folders, present=()):
+    now = datetime.now(UTC)
+    await _catalog(db, caixa, [*_SYSTEM_FOLDERS, *folders], observed_at=now.isoformat())
+    for folder_id, message_id in present:
+        db.add(
+            MailBridgeIdentity(
+                mailbox_id=caixa.id,
+                digest=message_id.hex * 2,
+                canonical_message_id=message_id,
+                message_ids=[str(message_id)],
+                folder_id=folder_id,
+                last_seen_at=now,
+            )
+        )
     config = decrypt_json(caixa.config_enc)
     config["bridge_folder_catalog"]["inventory_ready"] = True
     caixa.config_enc = encrypt_json(config)
@@ -141,12 +154,12 @@ async def _full_catalog(db, caixa, folders):
 
 
 @pytest.mark.parametrize("with_folder_row", [False, True])
-async def test_deleted_nonempty_folder_disappears_but_mail_and_totals_remain(
+async def test_deleted_nonempty_folder_leaves_live_totals_and_retains_history(
     db, cena, client, auth_as, with_folder_row
 ):
     old = await entrar(db, cena.geral, pasta="pasta removida", assunto="historico preservado")
     current = await entrar(db, cena.geral, pasta="atual")
-    await entrar(db, cena.geral, pasta="Sent")
+    sent = await entrar(db, cena.geral, pasta="Sent")
     if with_folder_row:
         db.add(
             MailFolder(
@@ -160,27 +173,48 @@ async def test_deleted_nonempty_folder_disappears_but_mail_and_totals_remain(
         )
         await db.commit()
     before = (await db.get(MailMessage, old)).content_enc
-    await _full_catalog(db, cena.geral, [("current", "atual", "custom")])
+    await _full_catalog(
+        db,
+        cena.geral,
+        [("current", "atual", "custom"), ("sent", "Sent", "sent")],
+        [("current", current), ("sent", sent)],
+    )
     auth_as(cena.dono)
     result = await _pastas(client, cena.geral)
     names = {item["nome"] for item in result["pastas"]}
     assert "pasta removida" not in names
     assert {"Todas", "atual", "Enviados"} <= names
-    assert result["pastas"][0]["total"] == result["pastas"][0]["quantidade"] == 3
-    assert {str(old), str(current)} <= {
+    assert result["pastas"][0]["total"] == result["pastas"][0]["quantidade"] == 2
+    assert {str(sent), str(current)} == {
         item["id"] for item in (await _lista(client, cena.geral))["itens"]
     }
     found = await _lista(client, cena.geral, q="historico preservado")
-    assert [item["id"] for item in found["itens"]] == [str(old)]
+    assert found["itens"] == []
     assert (await db.get(MailMessage, old, populate_existing=True)).content_enc == before
     assert await db.scalar(select(func.count()).select_from(MailMessage)) == 3
     empty_store = await _pastas(client, cena.geral, loja=f"f:{uuid4()}")
-    assert empty_store["pastas"][0]["total"] == 3
+    assert empty_store["pastas"][0]["total"] == 2
     assert empty_store["pastas"][0]["quantidade"] == 0
     admin = await client.get("/api/atendimento/email/admin/usuarios")
     assert admin.status_code == 200, admin.text
     box = next(item for item in admin.json()["caixas"] if item["id"] == str(cena.geral.id))
     assert "pasta removida" not in {item["nome"] for item in box["pastas"]}
+
+
+@pytest.mark.parametrize("marker", ["invalid", "2026-01-01T00:00:00"])
+async def test_invalid_optional_apply_time_uses_confirmed_inventory_time(
+    db, cena, client, auth_as, marker
+):
+    caixa = cena.geral
+    message = await entrar(db, caixa, pasta="INBOX")
+    await entrar(db, caixa, pasta="INBOX")
+    await _full_catalog(db, caixa, [], [("inbox", message)])
+    config = decrypt_json(caixa.config_enc)
+    config["bridge_folder_catalog"]["applied_at"] = marker
+    caixa.config_enc = encrypt_json(config)
+    await db.commit()
+    auth_as(cena.dono)
+    assert [item["id"] for item in (await _lista(client, caixa))["itens"]] == [str(message)]
 
 
 @pytest.mark.parametrize(
@@ -223,14 +257,20 @@ async def test_marked_reader_hides_removed_folder_without_learning_private_catal
     settings = await db.get(MailMailboxSettings, caixa.id)
     settings.leitores = [str(person.id)]
     await db.commit()
-    message = await entrar(db, caixa, pasta="removida", para=["mia30@tuta.com"])
+    await entrar(db, caixa, pasta="removida", para=["mia30@tuta.com"])
+    message = await entrar(db, caixa, pasta="INBOX", para=["mia30@tuta.com"])
     private = await entrar(
         db, caixa, pasta="Banco particular", para=["goslin@tuta.com"], assunto="Extrato privado"
     )
-    await _full_catalog(db, caixa, [("private", "Banco particular", "custom")])
+    await _full_catalog(
+        db,
+        caixa,
+        [("private", "Banco particular", "custom")],
+        [("inbox", message), ("private", private)],
+    )
     auth_as(person)
     result = await _pastas(client, caixa)
-    assert [item["nome"] for item in result["pastas"]] == ["Todas"]
+    assert [item["nome"] for item in result["pastas"]] == ["Todas", "Entrada"]
     assert result["pastas"][0]["total"] == 1
     visible = (await _lista(client, caixa))["itens"]
     assert [item["id"] for item in visible] == [str(message)]

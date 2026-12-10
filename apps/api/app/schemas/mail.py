@@ -116,6 +116,8 @@ class MessageIn(StrictModel):
 class Ingest(StrictModel):
     messages: list[MessageIn] = Field(max_length=20)
     enrich_existing_only: bool = Field(default=False, strict=True)
+    inventory_recovery: bool = Field(default=False, strict=True)
+    recovery_proofs: dict[str, str] = Field(default_factory=dict, max_length=20)
 
 
 class Heartbeat(StrictModel):

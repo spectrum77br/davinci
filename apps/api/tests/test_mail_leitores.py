@@ -280,6 +280,7 @@ async def test_quem_muda_a_lista_admin_que_mexe_mesmo_na_privada_de_outro(
 
 GETS_SO_ADMIN = {
     "/api/mail/mailboxes/{mailbox_id}/messages",
+    "/api/mail/mailboxes/{mailbox_id}/trash",
     "/api/mail/messages/{message_id}",
     "/api/mail/attachments/{attachment_id}",
     "/api/mail/mailboxes/{mailbox_id}/pastas",
