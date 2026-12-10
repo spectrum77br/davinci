@@ -149,14 +149,19 @@ def face(product, depot, info, saldo, price_table) -> dict:
     out["origin"] = info["origem"]
     out["details"] = {**product["details"], "status": info["status"]}
     out["price_table"] = price_table
-    # O saldo do armazém entra no lugar do "geral", na mesma posição da lista.
-    out["balances"] = [
+    out["balances"] = saldos_na_face(product["balances"], saldo)
+    return out
+
+
+def saldos_na_face(balances, saldo) -> list:
+    """Os saldos do produto como as telas os leem num armazém: o saldo do armazém entra no lugar
+    do "geral", na mesma posição da lista."""
+    return [
         {**saldo, "depot": GERAL, "in_total": b["in_total"], "sellable": b["sellable"]}
         if b["depot"] == GERAL
         else b
-        for b in product["balances"]
+        for b in balances
     ]
-    return out
 
 
 def sem_face(product) -> dict:

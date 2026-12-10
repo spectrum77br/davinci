@@ -1332,7 +1332,15 @@ def changes(erp, db, desde=""):
     # /stock-movements): none is sent, the screen keeps the ERP's.
     copied = (lambda _sku: None) if estoque_proprio.cut() else (lambda sku: stock_of(db, sku))
     if wanted:
-        deposits = depot_snapshot(db)
+        from app.erp_local import armazem
+
+        # Com a base sem o armazém no código, a tela conhece um produto por armazém (dg019.sp): a
+        # mudança do produto vai para cada armazém dele, com o saldo daquele armazém (como o
+        # retrato da tela, core.snapshot).
+        deposits, dos_armazens = depot_snapshot(db), {}
+        if armazem.nova(db):
+            dos_armazens = {d["id"]: d for d in deposits if armazem.e_armazem(d["id"])}
+            deposits = [d for d in deposits if d["id"] not in dos_armazens]
         codes = sorted(wanted)
         for start in range(0, len(codes), 400):
             chunk = codes[start : start + 400]
@@ -1344,11 +1352,22 @@ def changes(erp, db, desde=""):
                 product = dict(row)
                 product["components"] = json.loads(product["components"] or "[]")
                 origin = erp.origin(db, product["sku"])
-                items.append(
-                    {
-                        "sku": product["sku"],
-                        "balances": erp.balances(db, product, deposits, origin),
-                        "bling": copied(product["sku"]),
-                    }
-                )
+                saldos = erp.balances(db, product, deposits, origin)
+                do = armazem.do_produto(db, product["sku"]) if dos_armazens else {}
+                if not do:
+                    items.append(
+                        {"sku": product["sku"], "balances": saldos, "bling": copied(product["sku"])}
+                    )
+                    continue
+                for depot, info in do.items():
+                    codigo = armazem.codigo_de(product["sku"], depot)
+                    saldo = erp.balances(db, product, [dos_armazens[depot]], info["origem"] or {})
+                    items.append(
+                        {
+                            "sku": codigo,
+                            "balances": armazem.saldos_na_face(saldos, saldo[0]),
+                            "bling": copied(codigo),
+                        }
+                    )
+        items.sort(key=lambda item: item["sku"])
     return {"marca": marca, "itens": items}

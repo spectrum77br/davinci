@@ -764,3 +764,23 @@ def test_quem_reserva_e_o_item_da_loja_na_base_nova(erp, cena):
         assert (achado["sku"], achado["kind"], achado["state"]) == ("dg9+a7", "kit", "matched")
         produtos, _ = store_sales_filtros._catalog(db)
         assert produtos["dg9+a7"][1] == "kit" and "dg9.sp+a7.sp" in produtos
+
+
+def test_mudancas_de_saldo_para_a_tela_na_base_nova(erp, cena):
+    """A tela pergunta o que mudou (/stock-changes) e recebe o produto por armazém, com o mesmo
+    saldo do retrato."""
+    from app.erp_local import bling_mirror
+
+    migrar(erp)
+    bling_mirror.ensure_changes(erp)
+    with erp.connection() as db:
+        marca = bling_mirror.changes(erp, db)["marca"]
+    entrada(erp, "dg9", ".sp", 3)
+    with erp.connection() as db:
+        itens = {
+            i["sku"]: i["balances"] for i in bling_mirror.changes(erp, db, str(marca))["itens"]
+        }
+    retrato = {p["sku"]: p["balances"] for p in erp.snapshot()["products"]}
+    assert "dg9.sp" in itens and "dg9" not in itens
+    assert itens == {s: retrato[s] for s in itens}
+    assert any(s.startswith("dg9.sp+") for s in itens)  # o kit que usa a peça vem junto
