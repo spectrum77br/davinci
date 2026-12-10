@@ -160,10 +160,12 @@ def test_o_exemplo_do_pedido(aba):
     )
 
 
-def test_soma_com_kit_armazem_a_armazem(aba):
-    # dg053+a001: o kit .ci monta 1 (a001.ci) e o .sp 2 (a001.sp); no Flex .sp, o kit .sp.
-    assert campos(linhas(aba)[KIT]) == (3, ".sp", 2, "Ativado", None)
-    # Kit sem tag no código (b002.12.18): o armazém das peças, pelo cadastro (.cd); a menor peça.
+def test_kit_pelo_melhor_armazem(aba):
+    # dg053+a001: o kit .ci monta 1 (a001.ci) e o .sp 2 (a001.sp): vale o melhor, 2 (decisão do
+    # dono, 10/12 13:40: nunca a soma dos armazéns); no Flex .sp, o kit .sp.
+    assert campos(linhas(aba)[KIT]) == (2, ".sp", 2, "Ativado", None)
+    # Kit sem tag no código (b002.12.18): o armazém das peças, pelo cadastro (.cd), só para o
+    # Flex; no número ele entra como hoje (o código não tem a tag). A menor peça.
     assert campos(linhas(aba)[KIT_SEM_TAG]) == (30, ".cd", 30, "Ativado", None)
 
 
@@ -177,9 +179,10 @@ def test_negativo_sem_piso(aba):
     )  # EX2 e VAR2
 
 
-def test_cd_e_dv_entram_na_soma(aba):
-    # a001: .ci 1 + .sp 2 + .cd 3 + .dv 4; no Flex .cd da kfa, o .cd.
-    assert campos(linhas(aba)[SOMA_CD_DV]) == (10, ".cd", 3, "Ativado", None)
+def test_cd_e_dv_nao_entram_no_numero(aba):
+    # a001: .ci 1 + .sp 2 (o .cd 3 e o .dv 4 ficam fora, decisão do dono, 10/12 13:40); o Flex
+    # .cd da kfa continua o do .cd (é a conta do armazém do Flex, não a do número).
+    assert campos(linhas(aba)[SOMA_CD_DV]) == (3, ".cd", 3, "Ativado", None)
 
 
 def test_codigo_inativo_ou_excluido(aba):
@@ -402,9 +405,9 @@ def test_produto_sem_tag_acha_o_numero_tirando_a_tag(aba):
         "estoque_flex": 132,
         "flex": "Ativado",
     }
-    # O kit sem tag no código (dg053+a001) = os kits .ci (1) e .sp (2).
+    # O kit sem tag no código (dg053+a001) = o melhor armazém: o kit .sp (2), não .ci 1 + .sp 2.
     kit_sem_tag = listings.venda_da_linha(aba, produto_sku="dg053+a001", integration_id=FIORE)
-    assert (kit_sem_tag["estoque_produto"], kit_sem_tag["sem_registro_estoque"]) == (3, False)
+    assert (kit_sem_tag["estoque_produto"], kit_sem_tag["sem_registro_estoque"]) == (2, False)
 
 
 def test_mala_sem_tag_e_o_proprio_numero(erp):

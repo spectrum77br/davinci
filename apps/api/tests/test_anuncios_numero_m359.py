@@ -10,8 +10,9 @@ e /anuncios/codigos (listings.anuncios / listings.codigos):
 Sem `por_numero`, ou sem as tags, a resposta é a de antes.
 M-709 (10/12/2026): só com `estoque_de_venda=1` (a tela da M-710) o Estoque produto — a coluna e
 o filtro — é o Estoque de venda (estoque_venda.calcular, M-705), com ou sem `por_numero`: a soma
-dos códigos ATIVOS do número, todas as tags; kit pelos armazéns; um saldo desconhecido deixa a
-soma vazia. Sem ele, a conta de antes, a que a tela de hoje mostra (anuNumberStock) e filtra.
+dos códigos ATIVOS do número, sem o .cd e o .dv; kit pelo melhor armazém; um saldo desconhecido
+deixa a soma vazia. Sem ele, a conta de antes, a que a tela de hoje mostra (anuNumberStock) e
+filtra.
 A função `numero` é a mesma regra do cadastro do produto (services/produto_regras.sku_base). Só
 dados FALSOS: a cópia do DaVinci e o Estoque do ERP montados aqui, sem banco do ERP e sem rede.
 """
@@ -268,12 +269,13 @@ def test_uma_leitura_guardada_por_lista_de_tags(aba):
 @pytest.mark.parametrize("por", [{}, {"por_numero": True, "tags_envio": TAGS}])
 def test_estoque_de_venda_e_a_coluna_e_o_filtro(aba, por):
     """M-709: com `estoque_de_venda`, o Estoque produto é o Estoque de venda (só os ativos do
-    número: dg054.ci 118 + dg054.sp 100; o kit pelos armazéns), com ou sem `por_numero`, e o
-    filtro vai pelo mesmo número que a linha mostra."""
+    número: dg054.ci 118 + dg054.sp 100; o kit pelo MELHOR armazém — decisão do dono, 10/12
+    13:40: o .sp monta 4, e o dg054.ci+a001.ra, de armazéns diferentes, não conta), com ou sem
+    `por_numero`, e o filtro vai pelo mesmo número que a linha mostra."""
     venda = {**por, "estoque_de_venda": True}
     linhas = _linhas(listings.anuncios(None, situacao=TODAS, **venda))
     assert linhas["B0GXCF869N"]["estoque_produto"] == 218
-    assert linhas["MLB7991021066"]["estoque_produto"] == 7
+    assert linhas["MLB7991021066"]["estoque_produto"] == 4
     for modo in (por, venda):
         todas = listings.anuncios(None, situacao=TODAS, **modo)["rows"]
         for sinal in ("negativo", "positivo", "zerado"):

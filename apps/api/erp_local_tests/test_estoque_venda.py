@@ -48,6 +48,9 @@ def kit(erp, sku, *pecas):
         )
 
 
+TAGS_LIDAS = tags_da_lista(",".join(TAGS))
+
+
 def conta(erp):
     with erp.connection() as db:
         return ev.calcular(db, tags_da_lista(",".join(TAGS)))
@@ -69,13 +72,37 @@ def test_total_negativo_vem_como_e_o_piso_e_de_quem_manda(erp):
     assert conta(erp)["dg056.sp"].venda == -1
 
 
-def test_cd_e_dv_somam_junto_com_os_outros(erp):
-    # A lista de Tag de envio, não a família de lotes: .cd e .dv entram.
+def test_cd_e_dv_nao_entram_no_numero_nem_de_acessorio(erp):
+    # Decisão do dono (10/12, 13:40): o .cd e o .dv não entram no número dos anúncios, de nenhum
+    # produto (a001 é acessório). O anúncio do a001.cd recebe o número (o .ci).
     produto(erp, "a001.cd", 3)
     produto(erp, "a001.dv", 2)
     produto(erp, "a001.ci", 1)
+    produto(erp, "dg054.cd", 40)
+    produto(erp, "dg054.sp", 5)
     feito = conta(erp)
-    assert {feito[s].venda for s in ("a001.cd", "a001.dv", "a001.ci")} == {6}
+    assert {feito[s].venda for s in ("a001.cd", "a001.dv", "a001.ci")} == {1}
+    assert feito["dg054.cd"].venda == 5
+    assert (feito["a001.cd"].armazem, feito["a001.dv"].armazem) == (".cd", ".dv")
+
+
+def test_numero_so_no_cd_e_no_dv_vale_zero(erp):
+    produto(erp, "a002.cd", 7)
+    produto(erp, "a002.dv", 1)
+    feito = conta(erp)
+    assert ev.por_numero(feito)["a002"] == 0
+
+
+def test_fora_da_venda_e_o_mesmo_par_da_reserva_do_marco():
+    from app.erp_local.reserva_pedidos import FORA_DO_CELULAR
+
+    assert ev.FORA_DA_VENDA == FORA_DO_CELULAR == {".cd", ".dv"}
+
+
+def test_codigo_sem_tag_com_tag_de_envio_cd_no_cadastro_entra_como_hoje(erp):
+    # A mala (b061.20) mora no .cd pelo cadastro (M-463), mas o código não tem a tag: entra.
+    produto(erp, "b061.20", 48)
+    assert conta(erp)["b061.20"].venda == 48
 
 
 def test_codigo_com_tag_excluido_nao_soma_e_nao_zera_o_anuncio(erp):
@@ -123,7 +150,9 @@ def test_lista_de_tags_vazia_cada_codigo_e_o_seu_numero(erp):
     assert (feito["dg054.ci"].numero, feito["dg054.ci"].venda) == ("dg054.ci", 3)
 
 
-def test_kit_menor_peca_de_cada_armazem_e_depois_soma(erp):
+def test_kit_conta_so_o_melhor_armazem_nunca_a_soma(erp):
+    # Decisão do dono (10/12, 13:40): o kit vale o armazém que monta mais kits inteiros sozinho
+    # (a menor peça, como a reserva do Marco): .ci monta 3, .sp monta 1 → 3 (não 4).
     produto(erp, "dg054.ci", 3)
     produto(erp, "a001.ci", 10)
     produto(erp, "dg054.sp", 5)
@@ -133,10 +162,46 @@ def test_kit_menor_peca_de_cada_armazem_e_depois_soma(erp):
     feito = conta(erp)
     assert feito["dg054.ci+a001.ci"].numero == "dg054+a001"
     assert (feito["dg054.ci+a001.ci"].armazem, feito["dg054.ci+a001.ci"].kit) == (".ci", True)
-    assert feito["dg054.ci+a001.ci"].venda == 3 + 1
-    assert feito["dg054.sp+a001.sp"].venda == 4
+    assert feito["dg054.ci+a001.ci"].venda == 3
+    assert feito["dg054.sp+a001.sp"].venda == 3
     # As peças seguem o número delas: o kit não tira nada da soma da peça.
     assert feito["dg054.ci"].venda == 8 and feito["a001.ci"].venda == 11
+
+
+def test_kit_nao_soma_pecas_de_armazens_diferentes(erp):
+    # Peças em armazéns diferentes nunca somam: 1 dg054 no .ci e 1 a001 no .sp não montam kit, e o
+    # registro de kit misturado (dg054.ci+a001.sp) não conta.
+    produto(erp, "dg054.ci", 1)
+    produto(erp, "a001.sp", 1)
+    kit(erp, "dg054.ci+a001.ci", "dg054.ci", "a001.ci")
+    kit(erp, "dg054.sp+a001.sp", "dg054.sp", "a001.sp")
+    kit(erp, "dg054.ci+a001.sp", "dg054.ci", "a001.sp")
+    feito = conta(erp)
+    assert feito["dg054.ci+a001.sp"].numero == "dg054+a001"
+    assert {feito[k].venda for k in feito if feito[k].numero == "dg054+a001"} == {0}
+    assert ev.varios_armazens("dg054.ci+a001.sp", TAGS_LIDAS)
+    assert not ev.varios_armazens("b002.12.18", TAGS_LIDAS)
+
+
+def test_kit_do_cd_nao_conta_mesmo_sendo_o_maior(erp):
+    produto(erp, "dg054.cd", 50)
+    produto(erp, "a001.cd", 50)
+    produto(erp, "dg054.sp", 2)
+    produto(erp, "a001.sp", 9)
+    kit(erp, "dg054.cd+a001.cd", "dg054.cd", "a001.cd")
+    kit(erp, "dg054.sp+a001.sp", "dg054.sp", "a001.sp")
+    assert conta(erp)["dg054.cd+a001.cd"].venda == 2
+
+
+def test_kit_negativo_e_o_melhor_mesmo_assim(erp):
+    # Todos os armazéns devendo: vale o menos ruim (o maior), sem piso — o piso é de quem manda.
+    produto(erp, "dg054.ci", 0, 2)
+    produto(erp, "a001.ci", 5)
+    produto(erp, "dg054.sp", 0, 1)
+    produto(erp, "a001.sp", 5)
+    kit(erp, "dg054.ci+a001.ci", "dg054.ci", "a001.ci")
+    kit(erp, "dg054.sp+a001.sp", "dg054.sp", "a001.sp")
+    assert conta(erp)["dg054.ci+a001.ci"].venda == -1
 
 
 def test_kit_sem_peca_num_armazem_nao_soma_nada_ali(erp):
