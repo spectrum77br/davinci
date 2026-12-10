@@ -3,7 +3,7 @@
 Novo num armazém ativo do mesmo número (a janela escolhe o armazém, nunca o código; registro com
 tag nunca é reabilitado; a mala sem tag, sim), Salvado num z sem kits, pelo caminho da Devolução,
 resolvendo o MESMO lançamento; a tela sempre com o código sem a tag de envio e o armazém à parte
-(a ideia nova de 10/12/2026); a trava do PATCH da Devolução na linha finalizada; a migration 0602.
+(a ideia nova de 10/12/2026); a trava do PATCH da Devolução na linha finalizada; a migration 0603.
 
 O ERP é o de verdade (SQLite temporário, atrás do portão como na produção): o Estoque da janela é
 o CSV de produtos dele (a mesma leitura da lista), a reabilitação é o product.restore e o Ativo
@@ -1433,14 +1433,14 @@ async def test_patch_da_devolucao_nao_troca_o_destino_da_linha_finalizada(
     )
 
 
-# ================================================================ migration 0602
+# ================================================================ migration 0603
 
 _VERSOES = Path(__file__).resolve().parent.parent / "alembic" / "versions"
 
 
 def _carregar():
     spec = importlib.util.spec_from_file_location(
-        "migration_0602", _VERSOES / "0602_devolutions_manutencao_finalizada.py"
+        "migration_0603", _VERSOES / "0603_devolutions_manutencao_finalizada.py"
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -1492,14 +1492,14 @@ async def _passo(db, mod, nome: str) -> None:
     await db.commit()
 
 
-async def test_migration_0602_sobe_igual_ao_modelo_e_desce(db):
+async def test_migration_0603_sobe_igual_ao_modelo_e_desce(db):
     mod = _carregar()
     assert (mod.revision, mod.down_revision) == (
-        "0602_devolutions_manutencao_finalizada",
-        "0601_devolutions_servico",
+        "0603_devolutions_manutencao_finalizada",
+        "0602_pedido_item_armazem",
     )
     modelo = Base.metadata.schema
-    r = f"{modelo}_m0602"
+    r = f"{modelo}_m0603"
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{r}"'))
     await db.execute(text(f'CREATE TABLE "{r}".users (id uuid PRIMARY KEY)'))
