@@ -90,3 +90,36 @@ def test_a_rota_so_le_e_recusa_o_que_nao_e_numero(erp):
         assert ok.status_code == 200
         assert ok.json()["pedidos"]["1001"]["estado"] == "viva"
         assert c.get(url, params={"bling_ids": "1001,x"}).status_code == 422
+
+
+def test_atras_do_portao_so_o_liberado_le_e_nada_e_gravado(erp, monkeypatch):
+    """Produção (ERP_TRUST_PROXY=1): quem chega sem quem é (X-ERP-Actor) ou com o papel da tela
+    da Movimentação (o pessoal de estoque, M-258: a página do ERP sim, os dados não) leva 403; o
+    que o portão do Caddy deixa passar (/api/erp-gate/authorize: X-ERP-Role admin) e o DaVinci
+    pela rede interna (routers/nf._erp_estoque, os mesmos cabeçalhos) leem. Nada muda no banco."""
+    monkeypatch.setenv("ERP_TRUST_PROXY", "1")
+    tr.produto(erp, "a1", 1)
+    tr.ligar(erp)
+    dv = tr.Davinci()
+    dv.pedido(1001, "6", itens=(("a1", 1),))
+    tr.rodar(erp, dv)
+
+    def retrato():
+        with erp.connection() as db:
+            return [
+                db.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall()  # noqa: S608
+                for t in ("reserva_pedidos", "reserva_pedidos_pecas", "balances", "movements")
+            ]
+
+    antes = retrato()
+    url = "/api/erp-local/estoque/reserva-pedidos/conferencia"
+    q = {"bling_ids": "1001"}
+    with TestClient(create_app(erp.database), base_url="http://127.0.0.1:8765") as c:
+        assert c.get(url, params=q).status_code == 403
+        tela = {"X-ERP-Actor": "estoque@x", "X-ERP-Role": "movimentacao"}
+        assert c.get(url, params=q, headers=tela).status_code == 403
+        davinci = {"X-ERP-Local": "1", "X-ERP-Role": "admin", "X-ERP-Actor": "trava da nf"}
+        ok = c.get(url, params=q, headers=davinci)
+        assert ok.status_code == 200 and ok.json()["pedidos"]["1001"]["estado"] == "viva"
+        assert c.post(url, params=q, headers=davinci).status_code == 405
+    assert retrato() == antes

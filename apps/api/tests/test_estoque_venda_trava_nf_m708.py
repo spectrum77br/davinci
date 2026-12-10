@@ -1346,6 +1346,20 @@ async def test_alterar_observar_e_o_de_hoje(client, db, harry, monkeypatch):
     assert "SALDOS" in [c[0] for c in bling.chamadas]
 
 
+async def test_alterar_desligado_e_o_de_hoje_e_o_estoque_nem_e_lido(client, db, harry, monkeypatch):
+    """Desligado: o Alterar é o test_m190_get_traz_o_estoque... letra por letra (o Bling decide),
+    sem leitura do Estoque e sem pergunta ao livro da reserva (o código da M-708 nem roda)."""
+    bling = await alt._cenario(db, monkeypatch, harry)
+    est = _estoque_alterar(monkeypatch, {alt.ROSA: 5, alt.SINAL: 5}, estado=DESLIGADO)
+    g = (await client.get(f"{alt.URL}/alteracoes")).json()
+    assert g["estoque"] == {
+        alt.SINAL: {"disponivel": 4, "falta": False},
+        alt.ROSA: {"disponivel": -1, "falta": True},
+    }
+    assert "SALDOS" in [c[0] for c in bling.chamadas]
+    assert est.leituras == 0 and est.reservas == []
+
+
 async def test_alterar_ligado_reservado_no_armazem_vazio_mostra_a_falta(
     client, db, harry, monkeypatch
 ):

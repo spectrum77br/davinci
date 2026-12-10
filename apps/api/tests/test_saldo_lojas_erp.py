@@ -535,6 +535,32 @@ async def test_desligado_e_observar_o_anuncio_recebe_o_numero_de_hoje(db, user, 
 
 
 @pytest.mark.asyncio
+async def test_desligado_o_erp_nem_calcula_o_estoque_de_venda(db, user, erp, fila, monkeypatch):
+    """Desligado (com os dois motores ligados e a lista de tags guardada: só a chave desliga): o ERP
+    devolve a posição sem calcular nada (erp_local/saldo_lojas.leitura) e o anúncio recebe o número
+    de hoje. Prova de que as regras de 10/12 13:40 (.cd/.dv fora, kit pelo melhor armazém) não
+    chegam às lojas em Desligado: com o .cd e um kit em dois armazéns, a conta nova nem roda."""
+    from app.erp_local import estoque_venda
+    from app.services import estoque_familia
+
+    def _nunca(*_a, **_k):
+        raise AssertionError("Desligado não calcula o Estoque de venda")
+
+    _motores(erp)
+    _codigo(erp, "dg054.cd", 40)
+    _codigo(erp, "dg054.sp", 5)
+    p = await _produto(db, user, "dg054.sp", stock=5)
+    hoje = await estoque_familia.saldo_publicavel(db, p)
+    monkeypatch.setattr(estoque_venda, "calcular", _nunca)
+    resumo = await svc.rodada(db)
+    assert resumo == {"valendo": False, "chave": "desligada"}
+    assert await svc.venda_do_anuncio(p) is None
+    assert await estoque_familia.saldo_publicavel(db, p) == hoje
+    assert await svc.numero("dg054.sp") is None and not await svc.todos()
+    fila.enqueue_job.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_observar_guarda_o_que_mandaria_e_nao_envia(db, user, erp, fila):
     ml = await _conta(db, user, IntegrationPlatform.ML)
     _codigo(erp, "dg054.ci", 0, 1)
