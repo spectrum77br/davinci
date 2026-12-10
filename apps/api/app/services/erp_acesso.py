@@ -92,8 +92,8 @@ def ve_pedidos_estoque(user: User) -> bool:
 # Controle de Estoque "ver" e tag) passa a ler os pedidos por esta tela, sem precisar da permissão
 # erp_pedidos. Antes ele ficava de fora de propósito, porque a cerca daqui é por pedido; o dono
 # aceitou que o pedido dividido entre armazéns apareça para os dois (a etiqueta continua só com
-# TODOS os itens dentro, routers/estoque.py), e a cerca passou a ser a coluna Tag de envio
-# (erp_local/store_sales_filtros.within).
+# TODOS os itens dentro, routers/estoque.py). A cerca é a de 09/12 (store_sales_filtros.within):
+# a tag dos códigos do pedido e do armazém que a reserva escolheu (a Tag de envio do sistema).
 def ve_pedidos(user: User) -> bool:
     if user.role == UserRole.ADMIN or getattr(user, "status", None) != UserStatus.ACTIVE:
         return False

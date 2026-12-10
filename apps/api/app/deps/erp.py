@@ -44,3 +44,18 @@ async def require_pedidos_do_estoque(user: Annotated[User, Depends(require_activ
     if not (ver_estoque and erp_acesso.ve_pedidos(user)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
     return user
+
+
+async def require_pedidos_ler_dos_grupos(
+    user: Annotated[User, Depends(require_active_user)],
+) -> User:
+    """10/12/2026 (revisão da migração do estoque): leitura que é do Pedidos dos grupos (09/12) e
+    não do trabalho do estoque — a subaba Manutenção (custo do produto e valor do serviço). Entra o
+    Pedidos inteiro (`liberado`) e quem tem a permissão `erp_pedidos` "ver"; o operador de estoque
+    que só tem o Controle de Estoque não entra (antes de 10/12 ele também não entrava)."""
+    if erp_acesso.liberado(user):
+        return user
+    ver = ((user.permissions or {}).get("erp_pedidos") or {}).get("view") is True
+    if not (ver and erp_acesso.ve_pedidos(user)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
+    return user

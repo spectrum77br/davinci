@@ -71,7 +71,14 @@ from app.deps.erp import require_erp_pedidos, require_pedidos_do_estoque
 from app.models import BlingOrder, Logistica, LogisticaStatus, NfImpressao, StoreInfo, User
 from app.routers import logistica as tela
 from app.schemas.logistica import LogisticaOut
-from app.services import envio_modo, flex_config, logistica_match, logistica_rules, pedidos_consulta
+from app.services import (
+    acesso_colunas,
+    envio_modo,
+    flex_config,
+    logistica_match,
+    logistica_rules,
+    pedidos_consulta,
+)
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
@@ -441,10 +448,16 @@ async def status_dos_pedidos(
 ) -> dict[str, Any]:
     numeros = sorted({n.strip() for n in body.numeros if _NUMERO.fullmatch(n.strip())})
     numeros = await pedidos_consulta.numeros_na_cerca(session, user, numeros)
+    # 10/12/2026 (revisão): a coluna que a trava do estoque ou o grupo fecha não sai do servidor.
+    fechadas = acesso_colunas.ocultas(user, "pedidos")
     casos = await _casos(session, numeros)
     return {
-        "envios": await _envios(session, numeros, casos, ver_flex=flex_config.pode_ver(user)),
-        "pedidos": {
+        "envios": {}
+        if "envio" in fechadas
+        else await _envios(session, numeros, casos, ver_flex=flex_config.pode_ver(user)),
+        "pedidos": {}
+        if "status" in fechadas
+        else {
             numero: {
                 "status": logistica_rules.assinatura_para(c.plataforma, c.meli_status or {}),
                 "localizacao": (c.localizacao or "").strip() or None,
@@ -474,6 +487,9 @@ async def chamados_dos_pedidos(
     do corpo: um número de fora da cerca não entra por ali."""
     from app.routers.chamados import ChamadosPorPedidosIn, chamados_por_pedidos
 
+    if "chamado" in acesso_colunas.ocultas(user, "pedidos"):
+        # A trava do estoque fecha o Chamado (o Eduardo: não é usado); o grupo também pode fechar.
+        return {"pedidos": {}}
     pedidos = sorted({n for p in body.pedidos if _NUMERO.fullmatch(n := p.numero.strip())})
     dentro = await pedidos_consulta.numeros_na_cerca(session, user, pedidos)
     if not dentro:
@@ -482,7 +498,17 @@ async def chamados_dos_pedidos(
         select(BlingOrder.numero, BlingOrder.numeroloja).where(BlingOrder.numero.in_(dentro))
     )
     numeros = sorted({*dentro, *((loja or "").strip() for _, loja in lojas)} - {""})
-    return await chamados_por_pedidos(ChamadosPorPedidosIn(numeros=numeros), session, user)
+    saida = await chamados_por_pedidos(ChamadosPorPedidosIn(numeros=numeros), session, user)
+    # O número da plataforma pode ser o de OUTRO pedido (pedido em dobro, outra loja): só fica o
+    # chamado sem pedido do sistema ou de um pedido da cerca.
+    dentro_set = set(dentro)
+    saida["pedidos"] = {
+        k: v
+        for k, v in (saida.get("pedidos") or {}).items()
+        if isinstance(v, dict)
+        and (not v.get("pedido_bling") or str(v["pedido_bling"]) in dentro_set)
+    }
+    return saida
 
 
 @router.get("/{numero}/logistica")

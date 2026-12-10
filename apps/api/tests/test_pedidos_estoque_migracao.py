@@ -5,10 +5,11 @@ migrados para a aba nova pedidos ... eles so vao ver os processos deles ... trav
 "controle de estoque vamos tirar, vai ficar so pedidos". O que estes testes provam:
 
 - o operador de estoque (Controle de Estoque "ver" + tag) lê a tela Pedidos sem a permissão
-  erp_pedidos, dentro da cerca das tags dele (a coluna Tag de envio, erp_local_tests/
+  erp_pedidos, dentro da cerca das tags dele (a de 09/12, erp_local_tests/
   test_pedidos_cerca_tag_envio.py), e o /me manda a tabela travada (sem Layout, só as colunas de
   trabalho); quem não tem tag continua fora; o administrador não muda;
-- Status na plataforma/Envio e Chamado abrem para ele, sempre na cerca;
+- Status na plataforma/Envio abrem para ele, sempre na cerca; Chamado e Vídeo não (o Eduardo: não
+  são usados), e a Manutenção (custo e valor) continua só do Pedidos dos grupos;
 - o Imprimir some no pedido dividido (`restrita`) e a etiqueta continua exigindo todos os itens.
 """
 
@@ -79,10 +80,11 @@ async def test_operador_de_estoque_le_a_tela_pedidos_na_cerca_dele(client, erp, 
     todas = set(acesso_colunas.POR_CHAVE["pedidos"].chaves)
     assert set(travada["ocultas"]) == todas - set(acesso_colunas.COLUNAS_DO_ESTOQUE)
     assert (
-        {"status", "envio", "chamado", "tag_envio", "imprimir"}
+        {"status", "envio", "numero", "corte", "tag_envio", "imprimir"}
         <= set(acesso_colunas.COLUNAS_DO_ESTOQUE)
         <= todas
     )
+    assert {"chamado", "video_envio"} <= set(travada["ocultas"])
 
     # factor (mala, eletro e cd): os pedidos de mala.
     factor = await pessoa_de(
@@ -137,6 +139,21 @@ async def test_o_que_o_grupo_fecha_continua_fechado_para_o_estoque(
     assert not r.json()["items"][0]["buyer"]
 
 
+async def test_a_manutencao_segue_so_do_pedidos_dos_grupos(client, db, harry, make_user, auth_as):
+    # Revisão de 10/12: a subaba Manutenção mostra o custo do produto e o valor do serviço; o
+    # pessoal do estoque não a tinha e continua sem; quem tem o Pedidos dos grupos continua com ela.
+    estoque = await make_user(role=UserRole.USER, permissions=ESTOQUE)
+    grupos = await make_user(role=UserRole.USER, permissions=VER)
+    os_dois = await make_user(role=UserRole.USER, permissions={**ESTOQUE, **VER})
+    for u in (estoque, grupos, os_dois):
+        u.stock_tags = ["pi"]
+    await db.commit()
+    for quem, esperado in ((estoque, 403), (grupos, 200), (os_dois, 200), (harry, 200)):
+        auth_as(quem)
+        r = await client.get("/api/pedidos-venda/manutencao")
+        assert r.status_code == esperado, (quem.email, r.text)
+
+
 async def test_a_trava_nao_corta_o_controle_de_estoque(pessoa_de):
     paris = await pessoa_de(role=UserRole.USER, permissions=ESTOQUE, stock_tags=["pi"])
     # A trava é da tela Pedidos: o Controle de Estoque e a PedidosEstoque seguem só com os grupos.
@@ -182,25 +199,31 @@ async def test_status_e_chamado_so_dos_pedidos_da_cerca(client, db, harry, make_
     r = await client.post("/api/pedidos-venda/logistica", json={"numeros": ["313501", "313502"]})
     assert r.status_code == 200, r.text
     assert set(r.json()["pedidos"]) == {"313501"}
+    # O Chamado é fechado pela trava do estoque (o Eduardo: não é usado): o servidor não manda nada,
+    # nem pedindo pelo número da plataforma de outro pedido.
+    for corpo in (
+        {"pedidos": [{"numero": "313501", "marketplace": "MK313501"}, {"numero": "313502"}]},
+        {"pedidos": [{"numero": "313501", "marketplace": "MK313502"}]},
+    ):
+        r = await client.post("/api/pedidos-venda/chamados", json=corpo)
+        assert r.status_code == 200, r.text
+        assert r.json() == {"pedidos": {}}
+    # O administrador (Pedidos inteiro) segue com a coluna.
+    auth_as(harry)
     r = await client.post(
         "/api/pedidos-venda/chamados",
         json={"pedidos": [{"numero": "313501", "marketplace": "MK313501"}, {"numero": "313502"}]},
     )
     assert r.status_code == 200, r.text
-    assert {v["pedido_bling"] for v in r.json()["pedidos"].values()} == {"313501"}
-    assert r.json()["pedidos"]["313501"]["estado"] == "aberto"
-    # Revisão de 10/12: o número do marketplace que o navegador manda não abre o chamado de um
-    # pedido fora da cerca (vale o número da loja gravado no pedido do sistema).
-    r = await client.post(
-        "/api/pedidos-venda/chamados",
-        json={"pedidos": [{"numero": "313501", "marketplace": "MK313502"}, {"numero": "999999"}]},
-    )
-    assert r.status_code == 200, r.text
-    assert {v["pedido_bling"] for v in r.json()["pedidos"].values()} == {"313501"}
-    r = await client.post(
-        "/api/pedidos-venda/chamados", json={"pedidos": [{"numero": "313502", "marketplace": "x"}]}
-    )
-    assert r.status_code == 200 and r.json()["pedidos"] == {}
+    assert {v["pedido_bling"] for v in r.json()["pedidos"].values()} == {"313501", "313502"}
+    # Um grupo que fecha o Status na plataforma e o Envio: o servidor também não manda.
+    paris.colunas_grupo = {"pedidos": {"ocultas": ["status", "envio"], "sem_layout": False}}
+    await db.commit()
+    auth_as(paris)
+    r = await client.post("/api/pedidos-venda/logistica", json={"numeros": ["313501"]})
+    assert r.status_code == 200 and r.json() == {"envios": {}, "pedidos": {}}
+    paris.colunas_grupo = None
+    await db.commit()
     # O painel e os urgentes seguem só para o Pedidos inteiro.
     assert (await client.get("/api/pedidos-venda/313501/logistica")).status_code == 403
 

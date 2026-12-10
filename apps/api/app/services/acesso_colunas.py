@@ -268,7 +268,9 @@ def resultado(grupos: Iterable[tuple[Any, Any]]) -> dict[str, dict[str, Any]] | 
 # "travada em layout"): para o operador de estoque (services/erp_acesso.operador_de_estoque) a
 # tabela "pedidos" abre sempre com as colunas de trabalho — as do Controle de Estoque que a tela
 # Pedidos já tem — e sem o botão Layout; o que os grupos dele fecham continua fechado (da_pessoa).
-# O Pedido marketplace é fixo na tela.
+# O Pedido marketplace é fixo na tela. Revisão de 10/12: o Número (Pedido Bling) e o Horário de
+# corte (o prazo de envio que o Controle de Estoque mostra) entram; Chamado e Vídeo envio saem (o
+# Eduardo: "eles nem usam isso").
 COLUNAS_DO_ESTOQUE = (
     "data",
     "cliente",
@@ -277,6 +279,8 @@ COLUNAS_DO_ESTOQUE = (
     "envio",
     "previsao_entrega",
     "conta",
+    "corte",
+    "numero",
     "produtos",
     "sku",
     "qtd",
@@ -285,8 +289,6 @@ COLUNAS_DO_ESTOQUE = (
     "etiqueta",
     "impressao",
     "rastreamento",
-    "chamado",
-    "video_envio",
 )
 
 

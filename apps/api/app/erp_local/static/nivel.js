@@ -70,6 +70,8 @@ function erpPessoaDe(me){
  return {editar:me?.permissions?.controle_estoque?.edit===true,tags,produtos:me?.erp_produtos===true,movimentacao:me?.erp_movimentacao===true,
   // 09/12/2026: o Pedidos de consulta; `imprime` = Controle de Estoque "ver" (as rotas da etiqueta são as de lá).
   pedidos:me?.erp_pedidos===true,imprime:me?.permissions?.controle_estoque?.view===true,
+  // 10/12/2026: a subaba Manutenção (custo e valor) só para quem tem o Pedidos dos grupos (erp_pedidos "ver").
+  manutencao:me?.permissions?.erp_pedidos?.view===true,
   colunas:me?.colunas&&typeof me.colunas==='object'?me.colunas:{}};
 }
 // 09/12/2026 (Marco: "ele não terá essa ideia de Layout: poderá ver o que for permitido para o grupo dele"): as

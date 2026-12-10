@@ -59,7 +59,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.db import get_session
-from app.deps.erp import require_erp_pedidos, require_pedidos_ler
+from app.deps.erp import require_erp_pedidos, require_pedidos_ler_dos_grupos
 from app.models import BlingOrder, Devolution, Store, User, UserRole
 from app.services import erp_acesso
 from app.services import manutencao_finalizar as mf
@@ -68,7 +68,8 @@ from app.services import pedido_manutencao as pm
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
 Sessao = Annotated[AsyncSession, Depends(get_session)]
-Le = Annotated[User, Depends(require_pedidos_ler)]
+# 10/12/2026: o operador de estoque sem erp_pedidos não lê a Manutenção (custo e valor).
+Le = Annotated[User, Depends(require_pedidos_ler_dos_grupos)]
 Grava = Annotated[User, Depends(require_erp_pedidos)]
 
 _BRT = ZoneInfo("America/Sao_Paulo")

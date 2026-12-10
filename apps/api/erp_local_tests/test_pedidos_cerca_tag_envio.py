@@ -1,10 +1,12 @@
-"""10/12/2026 (Eduardo: o pessoal do Controle de Estoque passa a trabalhar na tela Pedidos, "eles so
-vao ver os processos deles"): a cerca da lista é a coluna Tag de envio que a pessoa vê.
+"""10/12/2026 (Eduardo: o pessoal do Controle de Estoque passa a trabalhar na tela Pedidos, "cada
+um vai ver o seu"): a cerca da lista é a de 09/12 (store_sales_filtros.within, a mesma régua do
+Controle de Estoque › Pedidos): a tag de hoje (services/sku_tags) dos códigos do pedido no sistema e
+dos códigos com o armazém que a reserva escolheu (a Tag de envio do sistema).
 
-- com a Tag de envio no item, valem os armazéns dela (quem tem mala ou eletro vê também o ".cd");
-- sem ela (z salvado sem tag, código que a reserva ainda não pôs num armazém), a tag do código
-  de hoje;
+- o código sem tag ganha o armazém da reserva (dg072 no .pi → .pi);
+- a mala e o eletro reservados no .cd aparecem para quem é do .cd e para quem é da família;
 - o pedido dividido entre armazéns aparece para os dois lados (a etiqueta continua exigindo todos).
+Estes testes prendem a régua para a migração (não mudam o código de 09/12).
 """
 
 # ruff: noqa: F811 - fixtures imported from the shared sales suite
@@ -61,13 +63,14 @@ def test_pedido_dividido_aparece_para_os_dois_armazens_e_so_para_eles(base):
     assert not ve(base, "ci") and not ve(base, "us") and not ve(base, "mala")
 
 
-def test_a_coluna_vence_a_tag_do_codigo(base):
-    # a006 é da mala pela lista de exceções do código; a reserva mandou sair do .sp: é do .sp.
+def test_o_armazem_da_reserva_conta_e_o_codigo_tambem(base):
+    # a006 é da mala pela lista de exceções; a reserva mandou sair do .sp: o .sp vê (a Tag de
+    # envio do sistema) e a mala também (o código), como em 09/12. Os outros não.
     pedido(base, (("a006", 1),))
     reservar(base, [("a006", "a006.sp", ".sp")])
     assert tags_da_coluna(base) == [".sp"]
-    assert ve(base, "sp")
-    assert not ve(base, "mala", "eletro")
+    assert ve(base, "sp") and ve(base, "mala")
+    assert not ve(base, "ci") and not ve(base, "cd")
 
 
 def test_o_cd_e_de_quem_tem_o_cd_a_mala_so_ve_a_mala_dele(base):
@@ -151,12 +154,3 @@ def test_correcao_que_o_sistema_tem_conta_e_a_que_so_a_tela_tem_nao(base):
     # Só na tela (a cópia não tem o a003.ci): o .ci não entra.
     mirror(base, LOJA, NUMERO, "6", [("dg102.ra", "1"), ("a003.ra", "1")])
     assert ve(base, "ra") and not ve(base, "ci")
-
-
-def test_armazens_da_pessoa():
-    assert store_sales_filtros._armazens_da_pessoa({"sp"}) == {"sp"}
-    assert store_sales_filtros._armazens_da_pessoa({"mala", "eletro", "cd"}) == {"cd"}
-    assert store_sales_filtros._armazens_da_pessoa({"eletro"}) == set()
-    assert store_sales_filtros._armazens_da_pessoa({"fake", "insumos"}) == set()
-    assert store_sales_filtros._lots_do_item({"tag": ".ci .sp"}) == {"ci", "sp"}
-    assert store_sales_filtros._lots_do_item({"tag": ""}) == set()

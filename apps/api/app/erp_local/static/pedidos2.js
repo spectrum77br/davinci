@@ -74,13 +74,15 @@ function pvNoFlex(){return pvNaTela()&&pvVista==='flex'&&typeof flexAcesso!=='un
 // redesenha a tela, e os cliques da lista não agem lá.
 const PV_SUBABAS=[['manutencao','Manutenção'],['pedidos','Pedidos']];
 let pvSubaba='pedidos';
+// 10/12/2026: na consulta, a Manutenção (custo e valor) só para quem tem o Pedidos dos grupos (nivel.js erpPessoaDe).
+const pvComManutencao=()=>!pvConsulta()||erpPessoa?.manutencao===true;
 const pvOnList=()=>pvNaTela()&&!pvNoFlex()&&pvSubaba==='pedidos';
 function pvSubabas(){
  return `<div id="pv-subabas" class="pv-subabas" role="tablist" aria-label="Pedidos">${PV_SUBABAS.map(([id,nome])=>`<button type="button" role="tab" data-pv-subaba="${id}" aria-selected="${pvSubaba===id}" class="${pvSubaba===id?'active':''}">${nome}</button>`).join('')}</div>`;
 }
 // Troca de subaba: fecha o que estava aberto na que sai (menu da barra, painel do lado) e desenha a outra.
 function pvTrocarSubaba(nova){
- nova=nova==='manutencao'?'manutencao':'pedidos';if(nova===pvSubaba||!pvNaTela())return;
+ nova=nova==='manutencao'&&pvComManutencao()?'manutencao':'pedidos';if(nova===pvSubaba||!pvNaTela())return;
  pvSubaba=nova;pvMenu='';if(typeof pvPainelFechar==='function')pvPainelFechar();
  if(nova==='manutencao'&&typeof pmEntrar==='function')pmEntrar(); // M-694: a lista é lida de novo ao entrar
  pvRender();
@@ -1091,7 +1093,7 @@ function storeSalesPage(){
   if(pvShown('status')||pvShown('envio'))pvStatusEnsure();
   if(pvShown('chamado'))pvChamadosConsultaEnsure();
   const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
-  return `<section class="native-list pv-list pv-consulta${pvImprime()?'':' pv-sem-pick'}${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}" data-pv-consulta>${pvSubabas()}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div></div></section>`;
+  return `<section class="native-list pv-list pv-consulta${pvImprime()?'':' pv-sem-pick'}${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}" data-pv-consulta>${pvComManutencao()?pvSubabas():''}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div></div></section>`;
  }
  if(storeSaleDetail)return storeSaleDetailPage(storeSaleDetail);
  if(pvNoFlex()){

@@ -2413,6 +2413,25 @@ test('09/12 consulta: without Controle de Estoque "ver" there is nothing to prin
  assert.equal(fora.d.querySelector('.lst-erro'),null);assert.equal(fora.d.querySelectorAll('tr[data-pv-row]').length,5);
 });
 
+test('10/12 consulta: the stock staff (Controle de Estoque "ver", no erp_pedidos) work in Pedidos without the Manutenção sub-tab — cost and value stay with the groups\' Pedidos',async()=>{
+ // `colunas` = o que o /me manda para ele (services/acesso_colunas.da_pessoa, a trava do estoque de 10/12):
+ // Número e Corte entram; Chamado, os vídeos, Total, CEP e Produtos categoria ficam fora; sem Layout.
+ const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio'],sem_layout:true}};
+ const so={...EU_PEDIDOS,permissions:{controle_estoque:{view:true,edit:true}},colunas:trava};
+ const e=await setupConsulta(so),d=e.d;
+ assert.equal(e.n.nivel(),'movimentacao');
+ assert.ok(d.querySelector('section.pv-consulta[data-pv-consulta]'));
+ assert.equal(d.querySelector('[data-pv-subaba]'),null,'sem a subaba Manutenção');
+ assert.equal(d.getElementById('pv-subabas'),null);
+ assert.ok(!e.caminhos().includes('/api/pedidos-venda/manutencao'));
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Situação','Status','Envio','Prev. entrega','Conta','Corte','Número','Produtos','Código','Qtd','Tag de envio','Imprimir','Etiqueta','Impressão','Rastreamento']);
+ assert.equal(d.querySelector('[data-pv-menu="layout"]'),null,'sem o botão Layout');assert.ok(!e.bar().includes('Layout'));
+ assert.ok(!e.caminhos().includes('/api/pedidos-venda/chamados'),'sem a coluna Chamado, nada de ler chamados');
+ // Com o Pedidos dos grupos (erp_pedidos "ver"), as subabas continuam.
+ const g=await setupConsulta(EU_PEDIDOS);
+ assert.deepEqual([...g.d.querySelectorAll('[data-pv-subaba]')].map(b=>b.dataset.pvSubaba),['manutencao','pedidos']);
+});
+
 test('09/12 consulta: which screen opens — Pedidos for who came by it (#orders) or has no Estoque; the ERP menus, the back button and the quick search do nothing; without erp_pedidos nothing of it is asked',async()=>{
  // Com o Estoque e o Pedidos, vindo pelo Pedidos: a lista (e nada da Movimentação é pedido).
  const dois=await setupConsulta({...EU_PEDIDOS,erp_movimentacao:true});
