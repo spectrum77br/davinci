@@ -19,6 +19,8 @@ class ImportConfigOut(BaseModel):
     categoria: str
     tempo_reposicao: int
     tempo_estoque: int
+    # M-679: as tags de Cadastros › Tag de envio (o menu da Tag do lote).
+    tags_envio: list[str] = []
 
 
 # Teto dos prazos em dias — o mesmo que a Tabela de Preços aceita ao editar.
@@ -236,6 +238,8 @@ class ImportLotePatch(BaseModel):
     adicional: Decimal | None = None
     # Nº da DI (migration 0214) — editável direto no header do lote.
     di_numero: str | None = None
+    # M-679 (migration 0599): a Tag do lote (uma de tags_envio; null = não escolhida).
+    tag: str | None = None
 
 
 class ImportLoteOut(BaseModel):
@@ -274,6 +278,8 @@ class ImportLoteOut(BaseModel):
     # Simulação + DI (migration 0214). Blobs NÃO vão na listagem — só
     # os derivados booleanos; PDFs servidos por endpoints dedicados.
     di_numero: str | None = None
+    # M-679 (migration 0599): a Tag do lote (null = não escolhida: não fecha).
+    tag: str | None = None
     tem_simulacao_pdf: bool = False
     tem_di_pdf: bool = False
     di_pagamento: dict | None = None

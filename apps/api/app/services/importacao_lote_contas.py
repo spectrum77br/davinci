@@ -34,9 +34,8 @@ SALDO_SEM_REALIZADO = Decimal("0.00")
 _ZERO = Decimal("0")
 _UM = Decimal("1")
 _CENTAVO = Decimal("0.01")
-# Categorias que lançam a entrada de estoque no Bling ao fechar (celular; mala desde 03/08/2026):
-# só nelas os contadores do selo "Bling stock" contam. Eletro fica zerado.
-_COM_ENTRADA_NO_BLING = ("celular", "mala")
+# M-679 (09/12/2026): o fechamento lança a entrada no Estoque do DaVinci em TODO departamento:
+# os contadores do selo valem em todos, e o total são os itens com quantidade > 0.
 
 
 def saldo_do_lote(previsto: Decimal | None, realizado: Decimal | None) -> Decimal:
@@ -113,8 +112,8 @@ def contas_do_lote(
     (valor_usd do item, ou o do produto, × taxa × (1 + frete) + adicional), só os itens com valor
     e quantidade maiores que 0; sem Taxa ou Frete, Σ quantidade × custo digitado (custo_manual) —
     arredondado ao centavo; em Eletro e Mala, o gravado no lote. `saldo`: `saldo_do_lote`.
-    `prazo`: fechamento − abertura em dias (aberto = None). Contadores da entrada de estoque no
-    Bling: só em Celular e Mala, todos os itens do lote.
+    `prazo`: fechamento − abertura em dias (aberto = None). Contadores da entrada de estoque
+    (M-679: no Estoque do DaVinci, em todo departamento): os itens com quantidade > 0.
 
     `adicional_padrao`: o Adicional da aba Cotação do Celular (só usado quando o lote não tem o
     dele; sem ele, 0)."""
@@ -159,15 +158,16 @@ def contas_do_lote(
         realizado = Decimal(lote.realizado or 0)
 
     total = enviados = pulados = erros = 0
-    if categoria in _COM_ENTRADA_NO_BLING:
-        for item in itens:
-            total += 1
-            if item.bling_stock_status == "sent":
-                enviados += 1
-            elif item.bling_stock_status == "skipped":
-                pulados += 1
-            elif item.bling_stock_status == "error":
-                erros += 1
+    for item in itens:
+        if item.quantidade is None or int(item.quantidade) <= 0:
+            continue
+        total += 1
+        if item.bling_stock_status == "sent":
+            enviados += 1
+        elif item.bling_stock_status == "skipped":
+            pulados += 1
+        elif item.bling_stock_status == "error":
+            erros += 1
 
     return ContasDoLote(
         previsto=previsto,
