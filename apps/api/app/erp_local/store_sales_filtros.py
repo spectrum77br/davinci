@@ -179,7 +179,12 @@ CONTENT_SQL = (
     "SELECT sku,category_id FROM own_product_categories",
     "SELECT id,name FROM own_categories",
 )
+# 10/12/2026, Marco: o item chega sem o armazém no código (dg019+a001) e a reserva escolhe de qual
+# armazém ele sai. O livro da reserva guarda o registro escolhido (`saida`): é ele que a coluna Tag
+# de envio mostra e que a cerca por tag olha.
+SAIDAS_SQL = "SELECT numero,itens FROM reserva_pedidos WHERE instr(itens,'\"saida\"')>0"
 SIGNATURE_SQL = (
+    SAIDAS_SQL,
     *CATALOG_SQL,
     *RECIPIENTS_SQL,
     "SELECT count(*), max(rowid) FROM native_order_observations",
@@ -255,6 +260,22 @@ def _tag(sku):
         - {None}
     )
     return " ".join("." + lot for lot in lots)
+
+
+def _saidas(db):
+    """{número do pedido no Bling: ((código do item, registro escolhido, armazém), …)} dos itens
+    que chegaram sem o armazém no código e que a reserva pôs num armazém."""
+    out = {}
+    for numero, itens in _safe(db, SAIDAS_SQL):
+        chosen = {}
+        for item in json.loads(itens) or []:
+            saida = item.get("saida") if isinstance(item, dict) else None
+            if isinstance(saida, dict) and saida.get("codigo") and saida.get("armazem"):
+                code = str(item.get("codigo") or "").strip().lower()
+                chosen.setdefault(code, (str(saida["codigo"]), str(saida["armazem"])))
+        if chosen:
+            out[str(numero)] = tuple(sorted((c, *v) for c, v in chosen.items()))
+    return out
 
 
 def _status_name(channel, raw):
@@ -460,6 +481,7 @@ def _sources(db, before=None):
         },
         "objects": _objects(db),
         "situations": bling_compat.situation_names(db)[0],
+        "saidas": _saidas(db),
         "items": items,
         "catalog": catalog,
     }
@@ -468,14 +490,19 @@ def _sources(db, before=None):
 # ---------------------------------------------------------------- one row
 
 
-def _item(src, sku, name, quantity):
+def _item(src, sku, name, quantity, saida=None):
     """One item as the columns show it; a kit with its parts (quantity = kit × part). With what
-    the filters and the search look at. Kept per build: many sales sell the same thing."""
-    memo_key = (sku, name, quantity)
+    the filters and the search look at. Kept per build: many sales sell the same thing.
+
+    `saida` = (registro, armazém) of an item that came without the armazém in its code: the code
+    shown is the item's own, and the name, the category, the parts and the tag are the chosen
+    record's."""
+    memo_key = (sku, name, quantity, saida)
     found = src["items"].get(memo_key)
     if found:
         return found
-    product = src["products"].get(sku)
+    record = saida[0] if saida else sku
+    product = src["products"].get(record)
     kit = bool(product and product[1] == "kit")
     parts = []
     if kit:
@@ -499,17 +526,20 @@ def _item(src, sku, name, quantity):
         "sku": sku,
         "nome": name or (product[0] if product else "") or "",
         "quantidade": _qty(quantity),
-        "categoria": src["categories"].get(sku, ""),
-        "tag": _tag(sku),
+        "categoria": src["categories"].get(record, ""),
+        "tag": saida[1] if saida else _tag(sku),
         "kit": kit,
         "componentes": parts,
     }
+    if saida:
+        item["registro"] = record
     pieces = [item, *parts]
     facets = (
-        frozenset(fold(p["sku"]) for p in pieces) - {""},
+        frozenset(fold(p["sku"]) for p in pieces) - {""} | ({fold(record)} if saida else set()),
         frozenset(p["categoria"] for p in pieces),
         frozenset(t for p in pieces for t in (p["tag"].split() or [""])),
-        [fold(w) for p in pieces for w in (p["sku"], p["nome"])],
+        [fold(w) for p in pieces for w in (p["sku"], p["nome"])]
+        + ([fold(record)] if saida else []),
     )
     src["items"][memo_key] = found = (item, facets)
     return found
@@ -551,11 +581,15 @@ def _finish(row, src, lines, sale=None):
     """The new columns of one sale and what the filters look at (keys starting with `_`)."""
     channel, store = row["channel"], row["store_id"]
     key = (channel, store, row["number"])
-    made = [
-        _item(src, ln["sku"] or ln.get("seller_sku") or "", ln.get("name"), ln["quantity"])
-        for ln in lines
-    ]
+    chosen = {c: (r, a) for c, r, a in src["saidas"].get(row.get("bling_number") or "", ())}
+    made = []
+    for ln in lines:
+        code = ln["sku"] or ln.get("seller_sku") or ""
+        saida = chosen.get(str(code).strip().lower())
+        made.append(_item(src, code, ln.get("name"), ln["quantity"], saida))
     items = [m[0] for m in made]
+    # The records the reserve chose for the items without the armazém: what the fence looks at.
+    row["registros"] = sorted({r for r, _ in chosen.values()})
     track = src["tracking"].get(key) or {}
     objects = src["objects"].get(row["number"], [])
     code = str(track.get("tracking_number") or "").strip() or next((t for t, _ in objects if t), "")
@@ -679,6 +713,7 @@ def _direct_row(src, recipients, channel, store, sale, before):
         src["teams"].get(store) or src["teams"].get(src["by_code"].get(store, "")),
         src["names"].get((channel, store), store),
         src["catalog"],
+        src["saidas"].get(str(bling.get("number") or "")),
     )
     kept = before.get((channel, store, key))
     if kept is not None and kept["_memo"] == memo:
@@ -845,6 +880,7 @@ def _old_rows(db, src, have, before):
             tuple(src["objects"].get(number, ())),
             src["teams"].get(store) or src["teams"].get(src["by_code"].get(store, "")),
             src["catalog"],
+            src["saidas"].get(str(live.get("number") or order[0])),
         )
         row = before.get(number)
         if row is None or row["_memo"] != memo:
@@ -1178,7 +1214,8 @@ def within(row, cerca):
         return True
     if row["channel"] == bling_presencial.CHANNEL:
         return _display_within(row["itens"], cerca)
-    return any(_sku_within(sku, cerca) for sku in row.get("bling_skus") or row["skus"])
+    codes = (*(row.get("bling_skus") or row["skus"]), *(row.get("registros") or ()))
+    return any(_sku_within(sku, cerca) for sku in codes)
 
 
 def _sku_within(sku, cerca):
@@ -1193,7 +1230,7 @@ def _sku_within(sku, cerca):
 def _display_within(items, cerca):
     for item in items:
         for part in (item, *item["componentes"]):
-            sku = part["sku"]
+            sku = part.get("registro") or part["sku"]
             if not _sku_within(sku, cerca):
                 return False
             if "+" in sku and not all(_sku_within(code, cerca) for code in sku.split("+")):
@@ -1209,8 +1246,10 @@ def scoped_rows(rows, cerca):
     for row in rows:
         if not within(row, cerca):
             continue
-        if cerca["tags"] is not None and row.get("_original_items") and not _display_within(
-            row["itens"], cerca
+        if (
+            cerca["tags"] is not None
+            and row.get("_original_items")
+            and not _display_within(row["itens"], cerca)
         ):
             row = {**row, **row["_original_items"]}
         visible.append(row)
