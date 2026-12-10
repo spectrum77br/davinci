@@ -101,6 +101,11 @@ PAGINAS: dict[str, str] = {
     "/cadastros/produtos-modelo": "Cadastros › Estoque › Modelo",
     "/cadastros/redes-sociais": "Cadastros › Redes sociais",
     "/cadastros/tag-envio": "Cadastros › Tag de envio",
+    # M-731 (10/12/2026): o grupo Atendimento, no fim de Cadastros — Contas (as caixas de todas
+    # as contas, que eram a aba "Contas e modo" do Atendimento) e Zap (números do WhatsApp e
+    # Apps da Meta).
+    "/cadastros/atendimento-contas": "Cadastros › Atendimento › Contas",
+    "/cadastros/atendimento-zap": "Cadastros › Atendimento › Zap",
     "/store-info": "Cadastros › Contas",
     # A aba Segmentos saiu em 05/12/2026 (M-496); fica para os registros antigos.
     "/admin/segments": "Cadastros › Segmentos",
@@ -219,8 +224,9 @@ API: dict[str, str] = {
     "/api/claude-conector": "Tarefas › Conector do Claude",
     "/api/claude-mcp": "Claude (conector)",
     "/api/settings": "Configurações",
-    # Zap (Onda 4, 27/10/2026): a tela fica em Atendimento › Lojas e modo.
-    "/api/atendimento/zap": "Atendimento › Números do WhatsApp",
+    # Zap (Onda 4, 27/10/2026): a tela ficava em Atendimento › Lojas e modo; desde a M-731
+    # (10/12/2026), em Cadastros › Atendimento › Zap (o nome de antes em TELAS_RENOMEADAS).
+    "/api/atendimento/zap": "Cadastros › Atendimento › Zap",
     "/api/faturas": "Financeiro › Contas a pagar",
     "/api/historico": "Integrações › Histórico",
 }
@@ -285,6 +291,8 @@ TELAS_RENOMEADAS: dict[str, str] = {
     "Cadastros › Estoque modelo": "Cadastros › Estoque › Modelo",
     "Cadastros › Pedidos transições": "Cadastros › Pedidos › Transições",
     "Cadastros › Venda categoria": "Cadastros › Venda › Categoria",
+    # M-731 (10/12/2026): os números do WhatsApp foram para Cadastros › Atendimento › Zap.
+    "Atendimento › Números do WhatsApp": "Cadastros › Atendimento › Zap",
 }
 
 

@@ -203,7 +203,7 @@ export function urlOferta(numero: string): string {
 // `OfertaEnvioOut.motivo`; o `texto_motivo` do backend vem primeiro).
 export const MOTIVO_OFERTA: Record<string, string> = {
   envio_desligado: 'o envio pelo DaVinci está desligado — copie a oferta e mande pelo Duoke',
-  canal_nao_envia: 'a conta está num modo que não envia pelo DaVinci (Contas e modo) — copie a oferta',
+  canal_nao_envia: 'a conta está num modo que não envia pelo DaVinci — copie a oferta',
   sem_conversa: 'o pedido não tem conversa no DaVinci — copie a oferta e mande pela central da conta',
   troca_desligada: 'a troca de produto está desligada',
   pedido_fora_do_piloto: 'o pedido não está na lista piloto da troca',

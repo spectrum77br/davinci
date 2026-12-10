@@ -773,7 +773,7 @@ function mover(delta: number) {
         <component :is="emHumano ? UserRound : Inbox" class="mx-auto mb-2 size-6 opacity-60" />
         {{ emHumano ? textoVazioHumano : textoVazio }}
         <div v-if="emHumano && foraDosModos" class="mt-2">
-          <button type="button" class="text-xs underline" data-abrir-lojas @click="emit('abrirAba', 'lojas')">ver em Contas e modo</button>
+          <button type="button" class="text-xs underline" data-abrir-lojas @click="emit('abrirAba', 'lojas')">ver em Cadastros › Atendimento › Contas</button>
         </div>
         <div v-if="!emHumano && comentariosForaDoFalta" class="mt-2">
           <button type="button" class="text-xs underline" data-ver-midia @click="mudar('filtro', 'midia')">ver no filtro Mídia</button>

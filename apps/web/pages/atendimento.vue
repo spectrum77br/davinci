@@ -86,7 +86,7 @@ definePageMeta({ middleware: ['atendimento'] })
 type Aba = 'caixa' | 'humano' | 'mail' | 'lojas' | 'manual' | 'modelos' | 'automaticas' | 'metricas' | 'banco' | 'gerente'
 // M-729 (Prévia 138, 10/12/2026), pedido do dono: as abas no padrão da Vendas (.abas-padrao, a
 // ativa na cor do tema), só o nome — sem símbolo e sem os contadores (56, 99+, 7):
-//   Caixa | E-mail | Contas e modo | Métricas | Gerente.
+//   Caixa | E-mail | Métricas | Gerente.
 // "Excluir abas manual do agente, automático, banco de respostas": o Manual do agente, as
 // Automáticas e o Banco de respostas saíram SÓ DA TELA ("Deixe como está por trás da tela"): as
 // 49 regras do manual, o banco que a IA usa, a revisão do dia (👍/👎 na régua), o motor das
@@ -94,14 +94,17 @@ type Aba = 'caixa' | 'humano' | 'mail' | 'lojas' | 'manual' | 'modelos' | 'autom
 // código. Um link antigo com `?tab=manual`, `?tab=automaticas` ou `?tab=banco` abre a Caixa.
 // A Caixa Humano SAIU (13/11/2026, o Eduardo: "deixaremos só a caixa normal"): um link antigo com
 // `?tab=humano` abre a Caixa. As RESPOSTAS PRONTAS saíram no mesmo dia (`modelos`).
-// "Contas e modo" fica até a M-731 (Cadastros › Atendimento) entrar no ar.
+// "CONTAS E MODO" SAIU (M-731, Prévia 138, 3 de 3): as caixas e o Zap moram em Cadastros › Atendimento
+// (Contas | Zap); o Modo saiu da tela (cada caixa continua no modo de hoje). Um link antigo com
+// `?tab=lojas` e os botões que abriam a aba (`abrirAba('lojas')`) levam a Cadastros › Atendimento ›
+// Contas. O componente da aba (AtendimentoCanais) fica no código.
+const CONTAS_DO_ATENDIMENTO = '/cadastros/atendimento-contas'
 // A aba "Gerente" é a M-730 (Prévia 138, 2 de 3): o lugar dela é depois de Métricas. Fica
 // escondida (`ABA_GERENTE_NA_TELA`) até a tela dela existir.
 const ABA_GERENTE_NA_TELA = false
 const ABAS: { value: Aba; label: string }[] = [
   { value: 'caixa', label: 'Caixa' },
   { value: 'mail', label: 'E-mail' },
-  { value: 'lojas', label: 'Contas e modo' },
   { value: 'metricas', label: 'Métricas' },
   { value: 'gerente', label: 'Gerente' },
 ]
@@ -149,11 +152,13 @@ function abasDe(veEmail: boolean) {
 }
 const abasVisiveis = computed(() => abasDe(veAbaEmail.value))
 
-// `?tab=lojas` abre direto na aba; `?conversa=<id>` abre a conversa (é o link
+// `?tab=metricas` abre direto na aba; `?conversa=<id>` abre a conversa (é o link
 // que o alerta de prazo no sino leva; M-20) — com `?tab=mail`, a conversa de
 // e-mail na aba E-mail (quem não vê a aba: na Caixa).
 const abaQuery = typeof route.query.tab === 'string' ? route.query.tab : ''
 const aba = ref<Aba>(abasDe(veAbaEmail.value).some((a) => a.value === abaQuery) ? (abaQuery as Aba) : 'caixa')
+// M-731: a aba "Contas e modo" virou Cadastros › Atendimento › Contas.
+if (abaQuery === 'lojas') void navigateTo({ path: CONTAS_DO_ATENDIMENTO }, { replace: true })
 const conversaQuery = typeof route.query.conversa === 'string' && route.query.conversa ? route.query.conversa : null
 const selecionada = ref<string | null>(aba.value === 'mail' ? null : conversaQuery)
 // A conversa de E-MAIL aberta na aba E-mail (13/10/2026): nunca na Caixa.
@@ -583,9 +588,6 @@ const polling = usePollingVisivel(async () => {
   void carregarContagensEmail()
   // E as Filas da aba E-mail, se estiverem na tela (o mesmo tique).
   emailTique.value++
-  // Na aba "Lojas e modo", só o resumo: a faixa e a marca das lojas sem ler
-  // somem sozinhas quando a loja volta a ler.
-  if (aba.value === 'lojas') return carregarResumo()
   if (!naCaixa.value) return
   await Promise.all([atualizarLista(), carregarResumo()])
 }, 30_000)
@@ -699,6 +701,7 @@ function abrirDoChat(id: string) {
   selecionar(id)
 }
 function abrirAba(a: string) {
+  if (a === 'lojas') return void navigateTo(CONTAS_DO_ATENDIMENTO)
   if (abasVisiveis.value.some((x) => x.value === a)) aba.value = a as Aba
 }
 // O registro das Automáticas abre a conversa na Caixa.
@@ -1150,13 +1153,12 @@ watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
     >
       Você ainda não tem contas no Atendimento. Peça a um administrador para marcar as suas em Usuários › Contas no atendimento.
     </p>
-    <!-- lojas sem ler: no topo da Caixa (com o link para a aba) e na própria aba "Lojas e modo" -->
+    <!-- lojas sem ler: no topo da Caixa, com o link para Cadastros › Atendimento › Contas (M-731) -->
     <AtendimentoLeituraParada
-      v-if="naCaixa || aba === 'lojas'"
+      v-if="naCaixa"
       :itens="semLer"
       :agora="agora"
-      :link="naCaixa"
-      @abrir-lojas="aba = 'lojas'"
+      @abrir-lojas="abrirAba('lojas')"
     />
     <!-- A plataforma (08/10/2026: "ver só Mercado Livre, só Shopee"): um botão que abre o menu com a logo e o número de cada uma (14/10/2026: o do Duoke, mensagens não lidas esperando resposta), acima da Caixa; escolher corta a barra de lojas (09/10/2026). Na Caixa Humano, os números dela. -->
     <div v-if="naCaixa" class="flex flex-wrap items-center gap-2">
@@ -1345,7 +1347,7 @@ watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
       </section>
     </div>
 
-    <LazyAtendimentoCanais v-if="aba === 'lojas'" :can-edit="canEdit" :is-admin="isAdmin" :ver-zap="ehAdmin" :lojas="resumo?.lojas || []" @mudou="carregarResumo" />
+    <!-- M-731: a aba "Contas e modo" saiu; as caixas e o Zap estão em Cadastros › Atendimento -->
     <!-- E-mail: a Central (Caixas) e as Filas do e-mail das lojas (08/10/2026); a conversa de e-mail abre AQUI (13/10/2026) -->
     <!-- Administradores e leitores autorizados; a concessão de leitura não habilita alterações. -->
     <template v-if="aba === 'mail' && veAbaEmail">

@@ -239,9 +239,10 @@ function fileiras(h) {
     }
     // M-533 (06/12/2026): Origem fiscal tem página e teste próprios (cadastro-origem-fiscal-sfc.cjs).
     // M-692: as abas de dentro dos grupos; Pedidos › Situação tem página e teste próprios
-    // (cadastro-pedidos-situacao-m692.cjs).
+    // (cadastro-pedidos-situacao-m692.cjs). M-731: as do Atendimento (Contas e Zap) também
+    // (cadastro-atendimento-m731.cjs).
     const doPedido = nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas)
-      .filter((t) => !['Marcas', 'Redes sociais', 'Origem fiscal', 'Situação'].includes(t.label)).map((t) => t.to)
+      .filter((t) => !['Marcas', 'Redes sociais', 'Origem fiscal', 'Situação'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-')).map((t) => t.to)
     assert.equal(subabas.length, 12, '12 sub-abas')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }

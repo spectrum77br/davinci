@@ -931,11 +931,13 @@ async function principal() {
     }
     {
       const abas = trecho('type Aba = ', "const { api } = useApi()")
-      const ini = trecho('function abasDe(veEmail: boolean)', '// `?tab=lojas` abre direto na aba')
+      const ini = trecho('function abasDe(veEmail: boolean)', '// `?tab=metricas` abre direto na aba')
       const aba0 = trecho("const abaQuery = typeof route.query.tab", "const conversaQuery =")
       // `veEmail`: quem vê a aba E-mail sem ser admin (a permissão da aba) — o padrão é o admin.
-      const montarAbas = (admin, tab, veEmail = admin) => new Function('computed', 'ref', 'veAbaEmail', 'ehAdmin', 'route', 'Inbox', 'UserRound', 'Store', 'BookOpen', 'MessageSquareText', 'Bot', 'BarChart3', 'Library', `${abas}\n${ini}\n${aba0}\nreturn { ABAS, abasVisiveis, aba }`)(
-        Vue.computed, Vue.ref, Vue.ref(veEmail), Vue.ref(admin), { query: { tab } }, 'i', 'u', 's', 'b', 'm', 'bot', 'bar', 'lib',
+      // M-731: o `?tab=lojas` antigo vai para Cadastros › Atendimento › Contas (navigateTo).
+      const idas = []
+      const montarAbas = (admin, tab, veEmail = admin) => new Function('computed', 'ref', 'veAbaEmail', 'ehAdmin', 'route', 'navigateTo', 'Inbox', 'UserRound', 'Store', 'BookOpen', 'MessageSquareText', 'Bot', 'BarChart3', 'Library', `${abas}\n${ini}\n${aba0}\nreturn { ABAS, abasVisiveis, aba }`)(
+        Vue.computed, Vue.ref, Vue.ref(veEmail), Vue.ref(admin), { query: { tab } }, (...a) => idas.push(a), 'i', 'u', 's', 'b', 'm', 'bot', 'bar', 'lib',
       )
       const admin = montarAbas(true, 'mail')
       assert.ok(admin.abasVisiveis.value.some((a) => a.value === 'mail'), 'admin: a aba E-mail como antes')
@@ -944,12 +946,14 @@ async function principal() {
       // Sem a Caixa Humano (13/11/2026): o `?tab=humano` antigo também cai na Caixa.
       // Sem as Respostas prontas (13/11/2026): a aba saiu.
       // M-729 (10/12/2026): sem o Manual do agente, as Automáticas e o Banco de respostas; a
-      // Gerente (M-730) ainda escondida.
-      assert.deepEqual(leitor.abasVisiveis.value.map((a) => a.value), ['caixa', 'lojas', 'metricas'])
+      // Gerente (M-730) ainda escondida. M-731: sem "Contas e modo" (foi para Cadastros › Atendimento).
+      assert.deepEqual(leitor.abasVisiveis.value.map((a) => a.value), ['caixa', 'metricas'])
       assert.equal(montarAbas(true, 'humano').aba.value, 'caixa')
       assert.equal(leitor.aba.value, 'caixa', 'o ?tab=mail de quem não é admin cai na Caixa')
-      assert.equal(montarAbas(false, 'lojas').aba.value, 'lojas')
-      assert.deepEqual(admin.abasVisiveis.value.map((a) => a.value), ['caixa', 'mail', 'lojas', 'metricas'])
+      assert.deepEqual(idas, [], 'só o ?tab=lojas sai da página')
+      assert.equal(montarAbas(false, 'lojas').aba.value, 'caixa')
+      assert.deepEqual(idas, [[{ path: '/cadastros/atendimento-contas' }, { replace: true }]], '?tab=lojas → Cadastros › Atendimento › Contas')
+      assert.deepEqual(admin.abasVisiveis.value.map((a) => a.value), ['caixa', 'mail', 'metricas'])
       // Os links antigos das abas que saíram (M-729) abrem a Caixa, até para o admin.
       for (const velha of ['banco', 'manual', 'automaticas', 'gerente']) {
         assert.equal(montarAbas(true, velha).aba.value, 'caixa', `?tab=${velha}`)
@@ -965,19 +969,24 @@ async function principal() {
       const montarLinks = (admin) => {
         const aba = Vue.ref('caixa')
         const avulsos = []
-        const out = new Function('ref', 'aba', 'abasVisiveis', 'veAbaEmail', 'emailConversa', 'emailConversaLinha', 'chatDeOrigem', 'abrirEmailAvulsoNaCaixa', `${abrirAba}\n${doEmail}\nreturn { abrirAba, abrirConversaDoEmail }`)(
-          Vue.ref, aba, Vue.ref([{ value: 'caixa' }, { value: 'lojas' }, ...(admin ? [{ value: 'mail' }] : [])]), Vue.ref(admin), Vue.ref(null), Vue.ref(null), Vue.ref(null), (id, origem) => avulsos.push([id, origem]),
+        const idas = []
+        const out = new Function('ref', 'aba', 'abasVisiveis', 'veAbaEmail', 'emailConversa', 'emailConversaLinha', 'chatDeOrigem', 'abrirEmailAvulsoNaCaixa', 'navigateTo', 'CONTAS_DO_ATENDIMENTO', `${abrirAba}\n${doEmail}\nreturn { abrirAba, abrirConversaDoEmail }`)(
+          Vue.ref, aba, Vue.ref([{ value: 'caixa' }, { value: 'metricas' }, ...(admin ? [{ value: 'mail' }] : [])]), Vue.ref(admin), Vue.ref(null), Vue.ref(null), Vue.ref(null), (id, origem) => avulsos.push([id, origem]), (...a) => idas.push(a), '/cadastros/atendimento-contas',
         )
-        return { ...out, aba, avulsos }
+        return { ...out, aba, avulsos, idas }
       }
       const leitor = montarLinks(false)
       leitor.abrirAba('mail')
       assert.equal(leitor.aba.value, 'caixa', 'abrirAba(mail) não leva quem não é admin à aba')
+      // M-731: abrirAba('lojas') leva a Cadastros › Atendimento › Contas (a aba saiu).
       leitor.abrirAba('lojas')
-      assert.equal(leitor.aba.value, 'lojas')
+      assert.equal(leitor.aba.value, 'caixa')
+      assert.deepEqual(leitor.idas, [['/cadastros/atendimento-contas']])
+      leitor.abrirAba('metricas')
+      assert.equal(leitor.aba.value, 'metricas')
       leitor.abrirConversaDoEmail('e-1', { id: 'chat-1', aba: 'caixa' })
       assert.deepEqual(leitor.avulsos, [['e-1', { id: 'chat-1', aba: 'caixa' }]], 'a conversa de e-mail abre na Caixa')
-      assert.equal(leitor.aba.value, 'lojas', 'quem decide a aba é o abrirEmailAvulsoNaCaixa')
+      assert.equal(leitor.aba.value, 'metricas', 'quem decide a aba é o abrirEmailAvulsoNaCaixa')
       const admin = montarLinks(true)
       admin.abrirConversaDoEmail('e-1')
       assert.deepEqual([admin.aba.value, admin.avulsos.length], ['mail', 0], 'admin: a aba E-mail como antes')

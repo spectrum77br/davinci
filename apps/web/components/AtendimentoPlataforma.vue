@@ -2173,7 +2173,7 @@ export const AVISO_SO_LEITURA = 'Só leitura por enquanto — sugestões e 👍/
 // inventar um novo antes da tela saber dele.
 export const ERROS: Record<string, string> = {
   envio_desligado: 'O envio pelo DaVinci está desligado. Por enquanto, responda pelo Duoke ou pela central da conta.',
-  canal_em_observacao: 'Esta conta está em modo Observar: o DaVinci só lê. Mude em Contas e modo.',
+  canal_em_observacao: 'Esta conta está em modo Observar: o DaVinci só lê.',
   conversa_bloqueada: 'A plataforma não deixa mais responder esta conversa.',
   sem_integracao: 'A conta desta conversa não está mais integrada ao DaVinci.',
   texto_invalido: 'A mensagem não pode sair assim',
@@ -2257,7 +2257,7 @@ export const ERROS: Record<string, string> = {
   // Zap (26/10/2026, Onda 2 — docs/zap/desenho.md §6.3): as travas do envio
   // pelo número de WhatsApp (as frases do backend, `enviar.MOTIVO_ZAP_*`).
   zap_envio_desligado: 'Zap: o envio pelo DaVinci está desligado. Responda pelo Duoke.',
-  zap_numero_pausado: 'Este número está pausado no DaVinci (Contas e modo → Números do WhatsApp).',
+  zap_numero_pausado: 'Este número está pausado no DaVinci (Cadastros › Atendimento › Zap).',
   zap_sem_credencial: 'A conexão com a Meta deste número caiu. Peça ao administrador um token novo.',
   zap_contato_bloqueado: 'Este contato está bloqueado no DaVinci.',
   zap_contato_sem_telefone: 'Este cliente aparece no WhatsApp sem telefone (só o identificador da Meta): o DaVinci ainda não responde por ele. Responda pelo Duoke.',

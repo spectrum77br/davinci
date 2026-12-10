@@ -191,7 +191,8 @@ function dubleApi({ respostas = {}, lista = LISTA, podeEditar, vivo = false } = 
   // M-692 (10/12/2026): as sub-abas viraram grupos; Pedidos transições é a aba Transições do grupo
   // Pedidos, depois de Situação (A–Z), com a mesma permissão.
   const grupos = nav.TABS_CADASTROS_GRUPO.map((t) => t.label)
-  assert.deepEqual(grupos, ['Conciliação', 'Contas', 'Estoque', 'Marketing', 'Pedidos', 'Venda'], 'Pedidos entre Marketing e Venda (A–Z)')
+  // M-731: o Atendimento no fim, depois de Venda (fora da A–Z).
+  assert.deepEqual(grupos, ['Conciliação', 'Contas', 'Estoque', 'Marketing', 'Pedidos', 'Venda', 'Atendimento'], 'Pedidos entre Marketing e Venda (A–Z)')
   const pedidos = nav.TABS_CADASTROS_GRUPO.find((g) => g.label === 'Pedidos')
   assert.deepEqual(pedidos.abas.map((t) => t.label), ['Situação', 'Transições'], 'Transições depois de Situação (A–Z)')
   const aba = pedidos.abas.find((t) => t.label === 'Transições')

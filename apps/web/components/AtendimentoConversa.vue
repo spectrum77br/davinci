@@ -538,7 +538,7 @@ const rascunho = computed(() => detalhe.value?.rascunho ?? null)
 // Caixa Humano, e a conversa não aparece lá — o title diz por quê.
 const tituloForaDaCaixaHumano = computed(() => {
   const modos = modosDaCaixaHumano(props.flags)
-  return `A conta desta conversa não está ${modos ? textoModosHumano(modos) : 'nos modos da Caixa Humano'}: ela não aparece na Caixa Humano (mude em Contas e modo).`
+  return `A conta desta conversa não está ${modos ? textoModosHumano(modos) : 'nos modos da Caixa Humano'}: ela não aparece na Caixa Humano.`
 })
 
 // ─── minimizar a faixa da Caixa Humano e a sugestão da IA ───────────────────
@@ -2555,7 +2555,7 @@ async function escolherConta() {
   const iid = contaEscolhida.value
   const loja = contasAmazon.value.find((l) => l.integration_id === iid)
   if (!iid || !loja) return
-  if (!confirm(`Esta conversa é da conta Amazon "${loja.conta || 'sem nome'}"?\n\nAs respostas passam a sair por essa conta, no modo dela (Contas e modo).`)) {
+  if (!confirm(`Esta conversa é da conta Amazon "${loja.conta || 'sem nome'}"?\n\nAs respostas passam a sair por essa conta, no modo dela.`)) {
     contaEscolhida.value = ''
     return
   }
@@ -4777,10 +4777,7 @@ watch(() => props.conversaId, (novo, velho) => {
           <div v-if="faixaDoBloqueio" class="flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-900 dark:text-amber-200">
             <Lock class="mt-0.5 size-3.5 shrink-0" />
             <span class="flex-1">{{ faixaDoBloqueio }}</span>
-            <!-- Só quando o motivo mostrado É o modo da loja: com o envio
-                 desligado no servidor (ou a conversa bloqueada), trocar o modo
-                 não resolve e só tira a loja de Observar à toa. -->
-            <button v-if="detalhe.envio.codigo === 'canal_em_observacao' && !conversa.somente_leitura && canEdit" type="button" class="shrink-0 underline" @click="emit('abrirAba', 'lojas')">abrir Contas e modo</button>
+            <!-- M-731 (10/12/2026): o botão "abrir Contas e modo" saiu com a aba (o Modo saiu da tela). -->
           </div>
 
           <!-- sugestão da IA. Recolhe pelo título (28/10/2026): ficam o assunto,

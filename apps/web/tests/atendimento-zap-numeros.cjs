@@ -1,6 +1,8 @@
 // node tests/atendimento-zap-numeros.cjs — a tela "Números do WhatsApp" (Zap,
 // Onda 4 de docs/zap/desenho.md, 27/10/2026): `components/AtendimentoZapNumeros.vue`
-// dentro de "Lojas e modo" (`AtendimentoCanais.vue`), só para administrador.
+// dentro de "Lojas e modo" (`AtendimentoCanais.vue`), só para administrador; desde a M-731
+// (10/12/2026), em Cadastros › Atendimento › Zap, na linha fechada "Apps da Meta"
+// (`pages/cadastro-atendimento-zap.vue`; a tela tem o teste dela, cadastro-atendimento-m731.cjs).
 // O que a tela tem de garantir:
 //  - as ROTAS que ela chama existem no backend (`routers/atendimento_zap.py`,
 //    `router_numeros`, registrado no `main.py`);
@@ -18,8 +20,8 @@
 //    botões da §8.4 com o nome que o Eduardo lê;
 //  - "Inscrever", "Pausar todos", ligar o envio, mudar a etapa e "Registrar"
 //    pedem confirmação; "Pausar" não espera chave;
-//  - só admin vê: o "Lojas e modo" monta a tela com `verZap` (admin) e os
-//    botões com `isAdmin` (admin que mexe).
+//  - só admin vê: a página Zap só abre para administrador (middleware `admin`) e monta a
+//    tela com os botões em `isAdmin` (admin que mexe).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -253,8 +255,13 @@ const mainPy = api('main.py')
   const canais = sfc('../components/AtendimentoCanais.vue')
   assert.match(canais.template.content, /<LazyAtendimentoZapNumeros v-if="verZap" :pode-mexer="isAdmin" \/>/)
   assert.match(canais.scriptSetup.content, /verZap\?: boolean/)
+  // M-731: o /atendimento não monta mais "Contas e modo"; a tela mora em Cadastros › Atendimento ›
+  // Zap, que só abre para administrador e passa o `isAdmin` (admin que mexe).
   const pagina = fs.readFileSync(path.resolve(__dirname, '../pages/atendimento.vue'), 'utf8')
-  assert.match(pagina, /<LazyAtendimentoCanais [^>]*:ver-zap="ehAdmin"/)
+  assert.doesNotMatch(pagina, /<LazyAtendimentoCanais\b/)
+  const zap = fs.readFileSync(path.resolve(__dirname, '../pages/cadastro-atendimento-zap.vue'), 'utf8')
+  assert.match(zap, /middleware: \['atendimento', 'admin'\]/)
+  assert.match(zap, /<AtendimentoZapNumeros ref="zap" :pode-mexer="isAdmin" /)
   // E o backend dá 404 para quem não é admin (a mesma decisão).
   assert.match(rotasPy, /if user\.role != UserRole\.ADMIN or not acesso\.pode_ver\(user\):\s*raise HTTPException\(404/)
 }

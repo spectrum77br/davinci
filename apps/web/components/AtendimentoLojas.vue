@@ -768,7 +768,7 @@ function motivo(l: LojaBarra): string {
       partes.push(`${l.nao_lidas} ${TEXTO_NUMERO_DA_LOJA}`)
       partes.push(`${l.aguardando} conversa(s) no Falta responder (só o chat)`)
     } else partes.push(`${l.aguardando} conversa(s) esperando resposta`)
-    if (props.numero === 'humano' && foraDaCaixaHumano(l)) partes.push(`Fora da Caixa Humano: a conta não está ${textoModosHumano(modosHumano.value || [])} (mude em Contas e modo)`)
+    if (props.numero === 'humano' && foraDaCaixaHumano(l)) partes.push(`Fora da Caixa Humano: a conta não está ${textoModosHumano(modosHumano.value || [])}`)
     else if (l.humano || props.numero === 'humano') partes.push(`${l.humano} na Caixa Humano (a IA não pode responder)`)
     if (typeof l.nao_lidas_plataforma === 'number') partes.push(`${l.nao_lidas_plataforma} não lida(s) segundo a plataforma`)
     if (l.vencidas) partes.push(`${l.vencidas} vencida(s)`)

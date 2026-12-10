@@ -15,8 +15,9 @@ export type RouteTab = {
   /** Só admins veem a aba. */
   adminOnly?: boolean
   /** Só quem vem com esta chave `true` no /me — vale até para admin (o
-   *  Histórico só abre para quem o Eduardo liberou). */
-  soComChave?: 'historico'
+   *  Histórico só abre para quem o Eduardo liberou; M-731: Cadastros › Atendimento, só quem vê o
+   *  Atendimento, a mesma régua do middleware `atendimento`). */
+  soComChave?: 'historico' | 'atendimento'
   /** Aba que é um grupo de outras abas (17/11/2026: Integrações dentro de
    *  Cadastros; 28/11/2026, M-148: a aba
    *  Cadastros, com as 12 sub-abas desde a M-172 e 14 desde a M-208; desde a M-692, 10/12/2026, os
@@ -34,6 +35,7 @@ type UserLike = {
   role?: string | null
   permissions?: Record<string, Record<string, boolean> | undefined> | null
   historico?: boolean | null
+  atendimento?: boolean | null
 } | null | undefined
 
 /** Abas que ESTE usuário pode ver (mesma regra do useCan: admin vê tudo). */
@@ -125,8 +127,15 @@ export function abasEmOrdemAZ(tabs: RouteTab[]): RouteTab[] {
 // Estoque (menos Origem fiscal), Venda › Categoria, Centro de custo e as de Pedidos, a de
 // Cadastros › Produtos (`cadastro_produtos`; criar, editar e excluir seguem só admin); Origem
 // fiscal, só administrador; Marcas e Redes sociais, as delas.
+// M-731 (Harry 10/12/2026, Prévia 138, 3 de 3): o grupo ATENDIMENTO, com SÓ as abas Contas e Zap,
+// vai NO FIM, depois de Venda — fora da A–Z, porque o texto do pedido manda ("no fim, depois de
+// Venda"). Contas (pages/cadastro-atendimento-contas.vue): as caixas de todas as contas, que eram a
+// aba "Contas e modo" do Atendimento, sem o Modo; quem vê é quem vê o Atendimento (a chave
+// `atendimento` do /me, a mesma do middleware `atendimento` e de "Contas e modo"). Zap
+// (pages/cadastro-atendimento-zap.vue): os números do WhatsApp e, numa linha fechada, os Apps da
+// Meta; só administrador, como hoje (a API dá 404 para os outros).
 // Precisa vir antes de TABS_CADASTROS, que a usa.
-export const TABS_CADASTROS_GRUPO: RouteTab[] = abasEmOrdemAZ([
+export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // Centro de custo (M-76, 25/11/2026): Celular, Eletro, Mala e os novos — a fonte do menu
   // "Centro de custo" das Categorias de venda. Vê quem vê Produtos; mexer, só admin.
   // M-654 (08/12/2026): é a aba de entrada de Cadastros (era Venda categoria).
@@ -176,7 +185,13 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = abasEmOrdemAZ([
   { to: '/cadastros/categoria-venda', label: 'Venda', abas: abasEmOrdemAZ([
     { to: '/cadastros/categoria-venda', label: 'Categoria', resource: 'cadastro_produtos' },
   ]) },
-])
+]),
+  // M-731: no fim, depois de Venda (fora da A–Z, como o pedido manda). As abas, em A–Z: Contas | Zap.
+  { to: '/cadastros/atendimento-contas', label: 'Atendimento', abas: abasEmOrdemAZ([
+    { to: '/cadastros/atendimento-contas', label: 'Contas', soComChave: 'atendimento' },
+    { to: '/cadastros/atendimento-zap', label: 'Zap', soComChave: 'atendimento', adminOnly: true },
+  ]) },
+]
 
 /** M-692: o grupo de `tabs` em que a rota `path` está (o que fica marcado na fileira), ou undefined. */
 export function grupoDaRota(tabs: RouteTab[], path: string): RouteTab | undefined {

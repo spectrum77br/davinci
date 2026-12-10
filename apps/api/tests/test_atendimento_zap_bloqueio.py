@@ -275,7 +275,8 @@ def test_a_frase_da_recusa_por_tipo_de_pausa():
     n.saude_status = "ok"
     assert enviar._motivo_numero_pausado(n) == enviar.MOTIVO_ZAP_NUMERO_PAUSADO
     for frase in (enviar.MOTIVO_ZAP_CONTA_BLOQUEADA, enviar.MOTIVO_ZAP_CONTA_DEVOLVIDA):
-        assert "Números do WhatsApp" in frase and "administrador" in frase
+        # M-731: os números moram em Cadastros › Atendimento › Zap.
+        assert "Cadastros › Atendimento › Zap" in frase and "administrador" in frase
 
 
 async def test_erro_de_pausa_da_meta_depois_da_devolucao_troca_a_marca(db, zap):

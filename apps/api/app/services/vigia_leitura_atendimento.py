@@ -305,10 +305,15 @@ ACAO_MAGALU = (
     "A leitura da Magalu sai pelo proxy do Mac do dono: ver se esse Mac dormiu, "
     "desligou ou ficou sem internet"
 )
-ACAO_AMAZON = "Ver a caixa do Gmail da Amazon (login IMAP): o erro aparece em Lojas e modo"
+# M-731 (10/12/2026): o erro de cada caixa aparece em Cadastros › Atendimento › Contas (era a aba
+# "Lojas e modo" do Atendimento) e os números do WhatsApp em Cadastros › Atendimento › Zap.
+ACAO_AMAZON = (
+    "Ver a caixa do Gmail da Amazon (login IMAP): o erro aparece em Cadastros › "
+    "Atendimento › Contas"
+)
 ACAO_LOJA = (
-    "Ver o erro da loja em Lojas e modo: se for da plataforma (5xx, timeout), "
-    "esperar; se não voltar, reconectar a conta em Integrações"
+    "Ver o erro da loja em Cadastros › Atendimento › Contas: se for da plataforma "
+    "(5xx, timeout), esperar; se não voltar, reconectar a conta em Integrações"
 )
 ACAO_ROBO_SEM_SINAL = (
     "Ver se o Mac mini está ligado e acordado, com o AdsPower aberto e o robô do "
@@ -321,7 +326,7 @@ ACAO_ROBO_SESSAO = (
 )
 ACAO_ROBO_ERRO = (
     "Ver o perfil da loja no AdsPower (Mac mini): aberto por alguém, numa conversa "
-    "ou noutra página — o motivo aparece em Lojas e modo"
+    "ou noutra página — o motivo aparece em Cadastros › Atendimento › Contas"
 )
 ACAO_SITE = (
     "Ver a rota de leitura do carrinho no site (o pacote do carrinho publicado na "
@@ -329,7 +334,7 @@ ACAO_SITE = (
 )
 ACAO_REDES = (
     "Ver o token do DaVinci Publicador em Redes Sociais (e o escopo de "
-    "comentários): o erro aparece em Lojas e modo"
+    "comentários): o erro aparece em Cadastros › Atendimento › Contas"
 )
 ACAO_GERAL_LOJAS = (
     "Ver se o worker do DaVinci está no ar e com a leitura ligada — enquanto isso "
@@ -344,7 +349,7 @@ ACAO_RODADA = (
     "não entra no atendimento"
 )
 ACAO_ZAP = (
-    "Abrir Lojas e modo › Números do WhatsApp e clicar em Testar conexão: a Meta parou "
+    "Abrir Cadastros › Atendimento › Zap e clicar em Testar conexão: a Meta parou "
     "de mandar? (o app inscrito na conta, o endereço do webhook, o token)"
 )
 ACAO_GERAL_ZAP = (

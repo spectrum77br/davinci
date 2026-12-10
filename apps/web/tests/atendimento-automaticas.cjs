@@ -1417,9 +1417,10 @@ async function principal() {
   const pagina = web('pages/atendimento.vue')
   // A aba Automáticas SAIU SÓ DA TELA (M-729, Prévia 138, 10/12/2026; o dono: "Deixe como está
   // por trás da tela"): o motor (teto de 400/dia), as rotas e o componente continuam; a lista de
-  // abas é Caixa | E-mail | Contas e modo | Métricas | Gerente, sem símbolo.
+  // abas é Caixa | E-mail | Métricas | Gerente, sem símbolo (M-731: "Contas e modo" foi para
+  // Cadastros › Atendimento).
   const abas = [...(pagina.match(/const ABAS[\s\S]*?\n\]/) || [''])[0].matchAll(/value: '([a-z]+)', label: '([^']+)'/g)].map((m) => [m[1], m[2]])
-  assert.deepEqual(abas.map((a) => a[0]), ['caixa', 'mail', 'lojas', 'metricas', 'gerente'], 'sem a aba Automáticas')
+  assert.deepEqual(abas.map((a) => a[0]), ['caixa', 'mail', 'metricas', 'gerente'], 'sem a aba Automáticas')
   assert.doesNotMatch(pagina, /LazyAtendimentoAutomaticas/, 'a aba não monta mais o componente')
   assert.ok(fs.existsSync(path.resolve(__dirname, '../components/AtendimentoAutomaticas.vue')), 'o componente fica no código')
   // `?tab=automaticas` (link antigo) abre a Caixa: a regra geral só aceita as abas à mostra.

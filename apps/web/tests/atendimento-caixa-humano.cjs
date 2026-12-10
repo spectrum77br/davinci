@@ -17,7 +17,7 @@
 //  - SÓ AS LOJAS NO AUTOMÁTICO (14/10/2026, o dono: "a Caixa Humano só para
 //    as lojas que estão automáticas"): o contrato `flags.humano_modos`, o
 //    texto do topo, o vazio sem loja no modo — nenhuma, a loja ou a
-//    plataforma escolhida — (com "ver em Lojas e modo"), a loja fora do modo
+//    plataforma escolhida — (com "ver em Cadastros › Atendimento › Contas", M-731), a loja fora do modo
 //    na barra (sem bolinha, o title diz por quê) e o chip/faixa "Precisa de
 //    pessoa" na conversa de loja fora (`humano.na_caixa` false);
 //  - OU RESPONDE OU VAI PARA PESSOA (14/10/2026, o dono: "a caixa tem que
@@ -349,7 +349,7 @@ const paginaTpl = paginaSfc.descriptor.template.content
   assert.match(paginaTpl, /<!-- Caixa: lojas \| fila \| conversa \+ pedido -->[\s\S]*?<div\s+v-show="naCaixa"\s+ref="caixaEl"/)
   assert.match(paginaTpl, /<AtendimentoLojas\s+v-model:filtros="filtros"\s+v-model:recolhida="lojasRecolhidas"\s+v-model:emails-abertos="lojasEmailsAbertos"\s+(?:v-model:grupos-abertos="gruposEmailsAbertos"\s+)?:resumo="resumo"\s+:numero="emHumano \? 'humano' : 'nao_lidas_duoke'"/)
   assert.match(paginaTpl, /<AtendimentoLista\s+v-show="!emailsDaLoja && !emailsNoCelular"\s+v-model:filtros="filtros"[\s\S]*?:caixa="emHumano \? 'humano' : ''"/)
-  // O vazio sem loja no modo abre "Lojas e modo" (14/10/2026).
+  // O vazio sem loja no modo abre "Lojas e modo" (14/10/2026); desde a M-731, Cadastros › Atendimento › Contas.
   assert.match(paginaTpl, /<AtendimentoLista\s+v-show="!emailsDaLoja && !emailsNoCelular"\s+v-model:filtros="filtros"[^/]*?@abrir-aba="abrirAba"\s*\/>/)
   assert.match(paginaTpl, /:ativa="naCaixa"/)
   // A conversa aberta fica no link nas duas (e, desde 13/10/2026, a de e-mail na aba E-mail).
@@ -549,29 +549,29 @@ async function lista() {
   html = await renderizarLista({ itens: [], resumo: resumoAuto, caixa: 'humano', filtros: filtros({ filtro: 'aguardando' }) })
   assert.match(html, /Nada esperando uma pessoa agora — o que a IA não puder responder aparece aqui\./)
   assert.doesNotMatch(html, /data-abrir-lojas/)
-  // Vazia porque NENHUMA loja está no Automático: diz isso e aponta "Lojas e modo".
+  // Vazia porque NENHUMA loja está no Automático: diz isso e aponta Cadastros › Atendimento › Contas (M-731).
   const semAuto = { ...resumoAuto, humano: 0, canais: canaisAuto.map((c) => ({ ...c, modo: 'observar' })) }
   html = await renderizarLista({ itens: [], resumo: semAuto, caixa: 'humano', filtros: filtros({ filtro: 'aguardando' }) })
   assert.match(html, /Nenhuma conta está no Automático — a Caixa Humano só mostra as contas no Automático\./)
-  assert.match(html, /<button[^>]*data-abrir-lojas[^>]*>ver em Contas e modo<\/button>/)
-  // … e manda a página abrir a aba (o mesmo `abrirAba` da conversa).
+  assert.match(html, /<button[^>]*data-abrir-lojas[^>]*>ver em Cadastros › Atendimento › Contas<\/button>/)
+  // … e manda a página abrir (o mesmo `abrirAba` da conversa; M-731: leva a Cadastros › Atendimento › Contas).
   assert.match(listaSfc.descriptor.template.content, /data-abrir-lojas @click="emit\('abrirAba', 'lojas'\)"/)
   // Nem com um filtro do menu o motivo some (o "tirar o filtro" fica junto).
   html = await renderizarLista({ itens: [], resumo: semAuto, caixa: 'humano', filtros: filtros({ filtro: 'vencidas' }) })
   assert.match(html, /Nenhuma conta está no Automático/)
-  assert.match(html, />ver em Contas e modo</)
+  assert.match(html, />ver em Cadastros › Atendimento › Contas</)
   assert.match(html, />tirar o filtro</)
   // A loja escolhida na barra fora do Automático: diz que é ela.
   html = await renderizarLista({ itens: [], resumo: resumoAuto, caixa: 'humano', filtros: filtros({ filtro: 'aguardando', plataforma: 'ml', integration_id: 'i-ml' }) })
   assert.match(html, /Esta conta não está no Automático — a Caixa Humano só mostra as contas no Automático\./)
-  assert.match(html, />ver em Contas e modo</)
+  assert.match(html, />ver em Cadastros › Atendimento › Contas</)
   // A PLATAFORMA escolhida (no topo) sem loja no Automático: diz que é ela —
   // não "Nada esperando uma pessoa" (o revisor, 14/10/2026: ML, TikTok,
   // Magalu e Amazon em Observar).
   html = await renderizarLista({ itens: [], resumo: resumoAuto, caixa: 'humano', filtros: filtros({ filtro: 'aguardando', plataforma: 'ml', plataforma_topo: 'ml' }) })
   assert.match(html, /Nenhuma conta do Mercado Livre está no Automático — a Caixa Humano só mostra as contas no Automático\./)
   assert.doesNotMatch(html, /Nada esperando uma pessoa/)
-  assert.match(html, /<button[^>]*data-abrir-lojas[^>]*>ver em Contas e modo<\/button>/)
+  assert.match(html, /<button[^>]*data-abrir-lojas[^>]*>ver em Cadastros › Atendimento › Contas<\/button>/)
   // … sem loja nenhuma dela (TikTok) e no grupo Redes também.
   html = await renderizarLista({ itens: [], resumo: resumoAuto, caixa: 'humano', filtros: filtros({ filtro: 'aguardando', plataforma: 'tiktok', plataforma_topo: 'tiktok' }) })
   assert.match(html, /Nenhuma conta do TikTok está no Automático/)
@@ -674,7 +674,8 @@ async function numeros() {
   assert.match(faixa, /data-faixa-humano-alternar[\s\S]*?<span>\{\{ faixaHumano\(conversa\.humano\)\.nome \}\}<\/span>\s*<\/button>/)
   assert.match(faixa, /data-faixa-humano-corpo>— \{\{ faixaHumano\(conversa\.humano\)\.frase \}\}: \{\{ rotulosHumano\(conversa\.humano\)\.join\(' · '\) \}\}<\/span>/)
   assert.match(faixa, /:title="conversa\.humano\.na_caixa === false \? tituloForaDaCaixaHumano : undefined"/)
-  assert.match(conversaSfc.descriptor.scriptSetup.content, /A conta desta conversa não está \$\{modos \? textoModosHumano\(modos\) : 'nos modos da Caixa Humano'\}: ela não aparece na Caixa Humano \(mude em Contas e modo\)\./)
+  assert.match(conversaSfc.descriptor.scriptSetup.content, /A conta desta conversa não está \$\{modos \? textoModosHumano\(modos\) : 'nos modos da Caixa Humano'\}: ela não aparece na Caixa Humano\.`/)
+  assert.doesNotMatch(conversaSfc.descriptor.scriptSetup.content, /Contas e modo/, 'M-731: a aba saiu')
   // Logo abaixo do cabeçalho, antes das outras faixas.
   assert.ok(tpl.indexOf('data-faixa-humano') < tpl.indexOf('<!-- faixas: bloqueio, janela, fechada'))
   assert.match(conversaSfc.descriptor.scriptSetup.content, /^ {2}rotulosHumano,$/m)

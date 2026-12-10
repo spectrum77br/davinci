@@ -186,7 +186,8 @@ const pagina = sfc('../pages/atendimento.vue')
   // 28/10/2026: a conversa é de quem RESPONDE (toda a equipe); as abas de configuração seguem no canEdit.
   assert.match(tela, /<AtendimentoConversa[\s\S]*?:can-edit="canResponder"\s+:can-sugerir="canSugerir"/)
   assert.doesNotMatch(tela, /<AtendimentoConversa[^>]*:can-edit="canEdit"/)
-  assert.match(tela, /<LazyAtendimentoCanais v-if="aba === 'lojas'" :can-edit="canEdit" :is-admin="isAdmin"/)
+  // M-731 (10/12/2026): "Contas e modo" saiu do /atendimento (Cadastros › Atendimento › Contas).
+  assert.doesNotMatch(tela, /<LazyAtendimentoCanais\b/)
   // M-729 (10/12/2026): o Manual do agente, as Automáticas, o Banco de respostas e as Respostas
   // prontas saíram SÓ DA TELA (o `canDelete` ia só para elas e saiu junto).
   assert.doesNotMatch(tela, /LazyAtendimento(Manual|Modelos|Automaticas|Banco)\b/)

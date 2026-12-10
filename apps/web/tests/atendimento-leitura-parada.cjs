@@ -6,9 +6,9 @@
 //  - os textos puros (o resumo "N lojas sem ler", a linha "loja (plataforma)
 //    há quanto tempo: motivo", o title com o que fazer);
 //  - a faixa renderizada (Vue SSR): vermelha, três na linha, "e mais N", o
-//    link para a aba "Lojas e modo"; sem loja parada, nada;
-//  - a página: a faixa no topo da Caixa (e na aba Lojas, sem o link), a marca
-//    com a contagem na aba "Lojas e modo", e o resumo relido na aba Lojas;
+//    link para Cadastros › Atendimento › Contas (M-731; era a aba "Lojas e modo"); sem loja parada, nada;
+//  - a página: a faixa no topo da Caixa (M-731: a aba "Contas e modo" saiu do /atendimento), e o
+//    resumo relido na Caixa;
 //  - a Ouvidoria ficou como estava (sem o robô, sem as plataformas novas).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -170,7 +170,7 @@ async function principal() {
   ])
   assert.match(html, /title="Caixas: Perguntas, Pós-venda — HTTP 403 — O que fazer: Reautorizar o app"/)
   assert.match(html, /aria-expanded="false"[^>]*>e mais 2</)
-  assert.match(html, /data-leitura-parada-link[^>]*>ver em Contas e modo</)
+  assert.match(html, /data-leitura-parada-link[^>]*>ver em Cadastros › Atendimento › Contas</)
 
   // Aberta: todas, cada uma com o que fazer.
   m.estado.aberta = true
@@ -185,9 +185,9 @@ async function principal() {
   html = await renderFaixa(poucas)
   assert.match(html, />2 contas sem ler</)
   assert.match(html, />o que fazer\?</)
-  assert.doesNotMatch(html, /ver em Contas e modo/)
+  assert.doesNotMatch(html, /ver em Cadastros › Atendimento › Contas/)
 
-  // O link pede a aba "Lojas e modo" (a página troca a aba).
+  // O link pede à página Cadastros › Atendimento › Contas (M-731: o abrirAba('lojas') leva para lá).
   assert.match(faixaSfc.descriptor.template.content, /@click="emit\('abrir-lojas'\)"/)
 }
 
@@ -195,15 +195,18 @@ async function principal() {
 {
   const pagina = web('pages/atendimento.vue')
   assert.match(pagina, /const semLer = computed\(\(\) => leiturasParadas\(resumo\.value\)\)/)
-  // A faixa no topo da Caixa, com o link; na aba Lojas, sem ele.
+  // A faixa no topo da Caixa, com o link (M-731: a aba "Contas e modo" saiu; o link leva a
+  // Cadastros › Atendimento › Contas).
   const faixa = (pagina.match(/<AtendimentoLeituraParada[\s\S]*?\/>/) || [])[0] || ''
   assert.ok(faixa, 'a faixa está na página')
   // A Caixa Humano (09/10/2026) é a Caixa também: a faixa e o link valem nela.
-  assert.match(faixa, /v-if="naCaixa \|\| aba === 'lojas'"/)
+  assert.match(faixa, /v-if="naCaixa"/)
   assert.match(pagina, /const naCaixa = computed\(\(\) => aba\.value === 'caixa' \|\| aba\.value === 'humano'\)/)
   assert.match(faixa, /:itens="semLer"/)
-  assert.match(faixa, /:link="naCaixa"/)
-  assert.match(faixa, /@abrir-lojas="aba = 'lojas'"/)
+  assert.doesNotMatch(faixa, /:link=/, 'o link sempre (o padrão do componente)')
+  assert.match(faixa, /@abrir-lojas="abrirAba\('lojas'\)"/)
+  assert.match(pagina, /function abrirAba\(a: string\) \{\n {2}if \(a === 'lojas'\) return void navigateTo\(CONTAS_DO_ATENDIMENTO\)/)
+  assert.match(pagina, /const CONTAS_DO_ATENDIMENTO = '\/cadastros\/atendimento-contas'/)
   // Dentro do bloco medido acima da Caixa (a altura da Caixa conta com ela).
   const iTopo = pagina.indexOf('<div ref="topoEl"')
   const iFaixa = pagina.indexOf('<AtendimentoLeituraParada')
@@ -213,8 +216,9 @@ async function principal() {
   // com o link continua).
   assert.doesNotMatch(pagina, /data-marca-leitura-parada/)
   assert.doesNotMatch(pagina, /tituloLeituraParada/)
-  // Some sozinha: o resumo é relido a cada 30 s na Caixa e também na aba Lojas.
-  assert.match(pagina, /if \(aba\.value === 'lojas'\) return carregarResumo\(\)\n\s+if \(!naCaixa\.value\) return\n\s+await Promise\.all\(\[atualizarLista\(\), carregarResumo\(\)\]\)/)
+  // Some sozinha: o resumo é relido a cada 30 s na Caixa (M-731: a aba Lojas saiu).
+  assert.match(pagina, /if \(!naCaixa\.value\) return\n\s+await Promise\.all\(\[atualizarLista\(\), carregarResumo\(\)\]\)/)
+  assert.doesNotMatch(pagina, /aba\.value === 'lojas'/)
 }
 
 // ------------------------------------------------ a Ouvidoria ficou como estava

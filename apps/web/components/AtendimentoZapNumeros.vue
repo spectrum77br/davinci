@@ -214,6 +214,10 @@ const props = defineProps<{
   // Admin que pode MEXER (ATENDIMENTO_USUARIOS). Sem isso, a tela só mostra.
   podeMexer: boolean
 }>()
+// M-731 (10/12/2026): a tela mora em Cadastros › Atendimento › Zap, dentro da linha fechada "Apps
+// da Meta" (pages/cadastro-atendimento-zap.vue). A tabela dos números de lá usa o que esta tela leu
+// (`carregou`, a cada leitura) e o mesmo "Testar conexão" e "Atualizar" daqui (defineExpose).
+const emit = defineEmits<{ (e: 'carregou', tela: TelaZap): void }>()
 
 const { api } = useApi()
 const toasts = useToasts()
@@ -232,6 +236,7 @@ async function carregar() {
   erro.value = null
   try {
     tela.value = await api<TelaZap>(ROTAS.tela())
+    emit('carregou', tela.value)
   } catch (e: any) {
     erro.value = erroDaApi(e, 'Não consegui carregar os números do WhatsApp').texto
   } finally {
@@ -679,6 +684,8 @@ async function reprocessar() {
     ocupado.value = null
   }
 }
+
+defineExpose({ carregar, testar, mexe, ocupado, carregando })
 </script>
 
 <template>

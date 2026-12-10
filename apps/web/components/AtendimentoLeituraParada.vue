@@ -5,7 +5,8 @@
 // e não na Ouvidoria. Discreta, como a faixa do que está desligado: uma linha
 // com o resumo e as três primeiras lojas (loja, plataforma, há quanto tempo,
 // motivo curto); o resto e o que fazer abrem em "e mais N" / "o que fazer?".
-// O link leva à aba "Lojas e modo", onde estão o erro e o modo de cada caixa.
+// O link leva a Cadastros › Atendimento › Contas (M-731, 10/12/2026; era a aba "Contas e modo"),
+// onde está o erro de cada caixa.
 // É o retrato do /resumo (services/vigia_leitura_atendimento.py): some sozinha
 // quando a loja volta a ler, na recarga seguinte.
 import { CircleAlert } from 'lucide-vue-next'
@@ -20,7 +21,7 @@ const props = withDefaults(defineProps<{
   itens: LeituraParada[]
   // O relógio da tela (useRelogio): o "há quanto tempo" anda entre recargas.
   agora?: number
-  // O link para a aba "Lojas e modo" (na própria aba, não).
+  // O link para Cadastros › Atendimento › Contas.
   link?: boolean
 }>(), { agora: undefined, link: true })
 const emit = defineEmits<{ (e: 'abrir-lojas'): void }>()
@@ -69,7 +70,7 @@ function linha(l: LeituraParada): string {
           class="ml-auto shrink-0 font-medium text-red-700 underline hover:text-red-900 dark:text-red-300 dark:hover:text-red-100"
           data-leitura-parada-link
           @click="emit('abrir-lojas')"
-        >ver em Contas e modo</button>
+        >ver em Cadastros › Atendimento › Contas</button>
       </div>
     </div>
     <ul v-if="aberta" class="mt-1 space-y-0.5 pl-6">

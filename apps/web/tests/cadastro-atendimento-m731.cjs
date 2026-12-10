@@ -1,0 +1,361 @@
+// Run from apps/web: node tests/cadastro-atendimento-m731.cjs
+// M-731 (Harry 10/12/2026, Prévia 138, 3 de 3): Cadastros › Cadastros ganha o grupo "Atendimento" NO
+// FIM, depois de Venda, com SÓ 2 abas — Contas | Zap —; a aba "Contas e modo" sai do Atendimento e o
+// Modo sai da tela (sem mudar banco nem comportamento). Trava:
+//  - lib/navGroups: o grupo no fim (fora da A–Z, como o pedido manda), as duas abas com caminho
+//    próprio; quem vê é quem vê o Atendimento (a chave `atendimento` do /me); o Zap só administrador;
+//  - lib/atendimentoCadastros: o erro resumido (com os textos de hoje da produção), as horas ("< 1 h",
+//    "3 h", "241 h"), o mouse sobre o erro ("Em aberto: N h" / "já resolvido: leu de novo depois" e
+//    "Observações:"), Ativado/Desativado e a Conexão do Zap;
+//  - Contas (pages/cadastro-atendimento-contas.vue, setup + SSR com a API falsa e o topo de verdade):
+//    as colunas e a ordem, centralizadas e com a mesma largura, as 131 (todas as que a API manda),
+//    a barra, a lixeira e o + Incluir desligados com a explicação, sem Modo; o Agente só admin muda,
+//    ao editar (clicar na linha); nada grava ao abrir;
+//  - Zap (pages/cadastro-atendimento-zap.vue): as colunas, a linha fechada "Apps da Meta (N)" com a
+//    tela de antes inteira dentro, o Testar conexão pequeno, a lixeira desligada, só admin;
+//  - o Atendimento: sem a aba "Contas e modo" (nem o componente), `?tab=lojas` e os links que abriam a
+//    aba levam a Cadastros › Atendimento › Contas; o aviso "ver em …" aponta para lá;
+//  - os nomes no Histórico.
+// Só dados FALSOS; nenhuma rede.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const Vue = require('vue')
+const { renderToString } = require('vue/server-renderer')
+const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
+const { registrarTopo, nav, ler, transpile } = require('./topo-cadastros.cjs')
+
+const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) }) })
+const semComentarios = (s) => s.replace(/<!--[\s\S]*?-->/g, '')
+const cache = new Map()
+function requerer(nome) {
+  if (nome === 'lucide-vue-next') return icones
+  if (nome === 'vue') return Vue
+  if (!nome.startsWith('~/')) return require(nome)
+  if (nome.endsWith('.css')) return {}
+  if (!cache.has(nome)) {
+    const rel = nome.slice(2)
+    const mod = { exports: {} }
+    if (rel.endsWith('.vue')) {
+      const { descriptor } = parse(ler(rel), { filename: rel })
+      new Function('require', 'module', 'exports', transpile(descriptor.script.content))(requerer, mod, mod.exports)
+    } else {
+      new Function('require', 'module', 'exports', transpile(ler(`${rel}.ts`)))(requerer, mod, mod.exports)
+    }
+    cache.set(nome, mod.exports)
+  }
+  return cache.get(nome)
+}
+const L = requerer('~/lib/atendimentoCadastros')
+const P = requerer('~/components/AtendimentoPlataforma.vue')
+
+const HORA = 3_600_000
+const AGORA = Date.parse('2026-12-10T15:00:00Z')
+const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
+
+;(async () => {
+  // ═════════════════════════════════════════ lib/navGroups: o grupo Atendimento
+  {
+    const grupos = nav.TABS_CADASTROS_GRUPO.map((g) => g.label)
+    assert.deepEqual(grupos, ['Conciliação', 'Contas', 'Estoque', 'Marketing', 'Pedidos', 'Venda', 'Atendimento'], 'no fim, depois de Venda (o texto do pedido)')
+    const atend = nav.TABS_CADASTROS_GRUPO.at(-1)
+    assert.deepEqual(atend.abas.map((t) => [t.label, t.to, t.soComChave, !!t.adminOnly, t.resource]), [
+      ['Contas', '/cadastros/atendimento-contas', 'atendimento', false, undefined],
+      ['Zap', '/cadastros/atendimento-zap', 'atendimento', true, undefined],
+    ], 'SÓ 2 abas: Contas | Zap')
+    const fonte = ler('lib/navGroups.ts')
+    assert.match(fonte, /export const TABS_CADASTROS_GRUPO: RouteTab\[\] = \[\.\.\.abasEmOrdemAZ\(\[/, 'os 6 de antes seguem em A–Z')
+    assert.match(fonte, /soComChave\?: 'historico' \| 'atendimento'/)
+    // Quem vê: a chave `atendimento` do /me (a régua de "Contas e modo"); o Zap só administrador.
+    const ve = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).find((g) => g.label === 'Atendimento')
+    const abas = (u) => nav.allowedTabs(ve(u)?.abas || [], u).map((t) => t.label)
+    const ADMIN = { role: 'admin', status: 'active', atendimento: true }
+    const COMUM = { role: 'user', status: 'active', atendimento: true, permissions: {} }
+    assert.deepEqual(abas(ADMIN), ['Contas', 'Zap'])
+    assert.equal(ve(ADMIN).to, '/cadastros/atendimento-contas')
+    assert.deepEqual(abas(COMUM), ['Contas'], 'quem não é admin: só Contas')
+    assert.equal(ve({ ...COMUM, atendimento: false }), undefined, 'sem o Atendimento (o operador de estoque), sem o grupo')
+    assert.equal(ve({ role: 'admin', status: 'active' }), undefined, 'a chave vale até para admin (o /me manda `atendimento`)')
+    // Quem só vê o Atendimento passa a ver Cadastros (só com este grupo); o clique leva às Contas.
+    const cad = nav.allowedTabs(nav.TABS_CADASTROS, COMUM).find((t) => t.label === 'Cadastros')
+    assert.equal(cad.to, '/cadastros/atendimento-contas')
+    // Quem já via outras abas continua entrando na de entrada (Centro de custo).
+    assert.equal(nav.destinoDoGrupo(nav.TABS_CADASTROS_GRUPO, ADMIN), '/cadastros/centro-custo')
+    // O grupo fica marcado nas duas abas dele.
+    assert.equal(nav.grupoDaRota(nav.TABS_CADASTROS_GRUPO, '/cadastros/atendimento-zap').label, 'Atendimento')
+    assert.equal(nav.grupoDaRota(nav.TABS_CADASTROS_GRUPO, '/cadastros/atendimento-contas').label, 'Atendimento')
+    // O nome no Histórico.
+    const nomes = ler('../api/app/historico/nomes.py')
+    assert.ok(nomes.includes('    "/cadastros/atendimento-contas": "Cadastros › Atendimento › Contas",'))
+    assert.ok(nomes.includes('    "/cadastros/atendimento-zap": "Cadastros › Atendimento › Zap",'))
+  }
+
+  // ═════════════════════════════════════════ lib/atendimentoCadastros: as réguas
+  {
+    // Os textos de hoje na produção (10/12/2026, só leitura) → o resumo.
+    const casos = [
+      ['o robô avisou erro: envio ao DaVinci parado: DaVinci fora (HTTP 502) (4 pendentes)', 'DaVinci fora do ar'],
+      ['imap TimeoutError: The read operation timed out', 'Demorou a responder'],
+      ['timeout', 'Demorou a responder'],
+      ['1 de 2 conversas com erro: ReadTimeout', 'Demorou a responder'],
+      ['varredura de pedidos: ConnectTimeout', 'Demorou a responder'],
+      ['timeout ao chamar o site', 'Demorou a responder'],
+      ['ConnectError', 'Sem conexão'],
+      ['1 de 24 conversas com erro: ConnectError', 'Sem conexão'],
+      ['shopee ConnectError', 'Sem conexão'],
+      ['ProxyError', 'Erro de proxy'],
+      ['shopee invalid_acceess_token', 'Token vencido'],
+      ['missing refresh_token', 'Token vencido'],
+      ['HTTP 503 service_unavailable', 'Plataforma fora do ar'],
+      ['HTTP 500 Internal Server Error', 'Plataforma fora do ar'],
+      ['1 de 32 conversas com erro: HTTP 500 internal_server_error', 'Plataforma fora do ar'],
+      ['tiktok code=500', 'Plataforma fora do ar'],
+      ['1 de 1 conversas com erro: HTTP 400 bad_request', 'Pedido recusado'],
+      ['varredura de pedidos: HTTP 429', 'Pedido recusado'],
+      ['1 de 14 conversas com erro: HTTP 424 failed_dependency', 'Pedido recusado'],
+      ['tiktok 401/105005: app sem o escopo seller.customer_service', 'Pedido recusado'],
+      ['DBAPIError', 'Erro no banco'],
+      ['A Meta restringiu a conta do WhatsApp (disabled_update)', 'Outro erro'],
+      ['HTTP 307: o site redirecionou (o token não segue redirecionamento)', 'Outro erro'],
+      ['chat de afiliado: shopee_chat_conversas 8300017: None', 'Outro erro'],
+    ]
+    for (const [texto, resumo] of casos) assert.equal(L.resumoDoErro(texto), resumo, texto)
+    assert.equal(L.resumoDoErro(null), '')
+    assert.equal(L.resumoDoErro('  '), '')
+    // As horas: só as horas, para baixo.
+    assert.equal(L.horasDesde(null, AGORA), '')
+    assert.equal(L.horasDesde(haHoras(0.5), AGORA), '< 1 h')
+    assert.equal(L.horasDesde(haHoras(3.9), AGORA), '3 h')
+    assert.equal(L.horasDesde(haHoras(241), AGORA), '241 h')
+    assert.equal(L.horasDesde(haHoras(1500), AGORA), '1.500 h')
+    // O mouse sobre o erro.
+    assert.equal(L.dicaDoErro({ ultimo_erro: 'ConnectError', ultimo_erro_em: haHoras(5), ultimo_ok_em: haHoras(9) }, AGORA), 'Em aberto: 5 h\nObservações: ConnectError')
+    assert.equal(L.dicaDoErro({ ultimo_erro: 'ConnectError', ultimo_erro_em: haHoras(5), ultimo_ok_em: haHoras(1) }, AGORA), 'já resolvido: leu de novo depois\nObservações: ConnectError')
+    assert.equal(L.dicaDoErro({ ultimo_erro: 'ConnectError', ultimo_erro_em: null, ultimo_ok_em: null }, AGORA), 'Em aberto: —\nObservações: ConnectError')
+    assert.equal(L.dicaDoErro({ ultimo_erro: null }, AGORA), '')
+    // Ativado / Desativado; a Conexão do Zap (os códigos de zap_saude.conexao).
+    assert.equal(L.ativadoTexto(true), 'Ativado')
+    assert.equal(L.ativadoTexto(false), 'Desativado')
+    assert.equal(L.ativadoTexto(null), 'Desativado')
+    const codigos = [...ler('../api/app/services/atendimento/zap_saude.py').matchAll(/return "([a-z_]+)", /g)].map((m) => m[1])
+    assert.deepEqual([...new Set(codigos)].sort(), ['assinatura_falhando', 'conectado', 'erro', 'fora_da_api', 'nao_registrado', 'restrito', 'sem_eventos', 'token_sem_permissao', 'token_vencido', 'webhook_nao_conferido', 'webhook_outro'])
+    for (const c of ['conectado', 'sem_eventos', 'webhook_nao_conferido']) assert.equal(L.conexaoTexto(c), 'Ativado', c)
+    for (const c of ['fora_da_api', 'nao_registrado', 'token_vencido', 'token_sem_permissao', 'assinatura_falhando', 'restrito', 'erro', 'webhook_outro']) assert.equal(L.conexaoTexto(c), 'Desativado', c)
+  }
+
+  // ═════════════════════════════════════════ Contas: a página (setup + SSR)
+  {
+    const ARQ = 'pages/cadastro-atendimento-contas.vue'
+    const fonte = ler(ARQ)
+    const { descriptor, errors } = parse(fonte, { filename: 'cadastro-atendimento-contas.vue' })
+    assert.deepEqual(errors, [])
+    const setupSrc = descriptor.scriptSetup.content
+    const tpl = descriptor.template.content
+    const tplSem = semComentarios(tpl)
+    assert.match(setupSrc, /definePageMeta\(\{\s*path: '\/cadastros\/atendimento-contas',\s*middleware: \['atendimento'\],\s*\}\)/, 'a permissão de quem via "Contas e modo"')
+    // O MODO saiu da tela (nem coluna, nem escolha); nada de mudar o modo.
+    const codigo = setupSrc.replace(/^\s*\/\/.*$/gm, '') + tplSem
+    assert.doesNotMatch(codigo, /\bmodo:|MODOS|mudarModo|opcoesModo|>Modo<|'Modo'/, 'sem o Modo')
+    assert.doesNotMatch(codigo, /method: 'DELETE'|method: 'POST'/, 'nada de apagar nem incluir')
+    // A lixeira e o + Incluir: desligados, com a explicação.
+    assert.match(setupSrc, /excluir: \{\n\s+pode: false,\n\s+dica: DICA_LIXEIRA,/)
+    assert.match(setupSrc, /const DICA_LIXEIRA = 'Desligada por enquanto: ainda não existe como tirar uma caixa do cadastro\./)
+    assert.match(tplSem, /<span class="inline-flex" :title="DICA_INCLUIR" data-incluir-desligado>\s*<button type="button" class="btn btn-sm h-7 py-0" disabled data-acao="incluir">/)
+
+    const script = compileScript(descriptor, { id: 'atend-contas' })
+    const template = compileTemplate({ source: tpl, filename: 'cadastro-atendimento-contas.vue', id: 'atend-contas', compilerOptions: { bindingMetadata: script.bindings, comments: false } })
+    assert.deepEqual(template.errors, [])
+    const js = transpile(script.content)
+    const desenho = transpile(template.code)
+    const pecaLote = {}
+    new Function('exports', 'require', transpile(ler('composables/useSelecaoLote.ts')))(pecaLote, (n) => (n === 'vue' ? Vue : require(n)))
+    const COMPONENTES = Object.fromEntries(['SelecaoLoteBarra', 'SelecaoLoteCaixa'].map((nome) => {
+      const { descriptor: d } = parse(ler(`components/${nome}.vue`), { filename: `${nome}.vue` })
+      const mod = { exports: {} }
+      const req = (n) => ({ vue: Vue, 'lucide-vue-next': icones, '~/composables/useSelecaoLote': pecaLote })[n] ?? require(n)
+      new Function('require', 'module', 'exports', transpile(compileScript(d, { id: nome, inlineTemplate: true }).content))(req, mod, mod.exports)
+      return [nome, mod.exports.default]
+    }))
+    const Layout = { props: ['colunas', 'ocultas'], setup: () => () => Vue.h('button', { 'data-acao': 'layout' }, 'Layout') }
+    // 131 caixas, como hoje: algumas com erro, uma nunca leu, uma com o agente.
+    const PLATS = ['shopee', 'ml', 'tiktok', 'amazon', 'magalu', 'whatsapp', 'site']
+    const CANAIS = ['chat', 'pergunta', 'pos_venda', 'email', 'sac', 'zap', 'carrinho', 'comentario']
+    const canais = Array.from({ length: 131 }, (_, i) => ({
+      id: `c-${String(i).padStart(3, '0')}`, integration_id: `i-${i}`, plataforma: PLATS[i % PLATS.length], canal: CANAIS[i % CANAIS.length],
+      conta: `Conta ${String(i).padStart(3, '0')}`, integracao: `Integração ${i}`, modo: i % 9 === 0 ? 'auto' : 'observar', status: 'ok',
+      ultimo_ok_em: i === 7 ? null : haHoras(i % 10 === 3 ? 300 : i % 5 === 0 ? 0.2 : 3.2), ultimo_erro: i % 10 === 3 ? 'ConnectError' : null,
+      ultimo_erro_em: i % 10 === 3 ? haHoras(241.5) : null, auto_categorias: [], sla_horas: 24, limite_caracteres: 1000,
+      agente: i === 1, auto_orientacao: [], auto_agente: [], agente_disponivel: i < 3, auto_continuacao_desde: null, auto_continuacao_disponivel: false,
+    }))
+    async function pagina({ user = { role: 'admin', status: 'active', atendimento: true, atendimento_mexe: true }, admin = true } = {}) {
+      const chamadas = []
+      const api = async (url, { method = 'GET', body } = {}) => {
+        chamadas.push([method, url, ...(body ? [body] : [])])
+        if (method === 'GET' && url === '/api/atendimento/canais') return structuredClone(canais)
+        if (method === 'PATCH') return { ...canais.find((c) => url.endsWith(c.id)), ...body }
+        throw new Error(`chamada inesperada ${method} ${url}`)
+      }
+      const toasts = { success() {}, error() {}, warning() {}, info() {} }
+      const globais = {
+        definePageMeta: () => {}, useApi: () => ({ api }), useAjuda: () => {}, useToasts: () => toasts,
+        useAuthStore: () => ({ user }), useIsAdmin: () => Vue.computed(() => admin), onMounted: () => {}, watch: Vue.watch,
+        confirm: () => true, localStorage: { getItem: () => null, setItem() {} },
+      }
+      const req = (n) => {
+        if (n === 'vue') return { ...Vue, withAsyncContext: (f) => [f(), () => {}] }
+        if (n === 'lucide-vue-next') return icones
+        if (n === '~/composables/useSelecaoLote') return pecaLote
+        if (n === '~/composables/useOrdemColunas') return { useOrdemColunas: (cols) => ({ lista: Vue.computed(() => [...cols]), cabecalho: () => ({}) }) }
+        if (n === '~/components/AtendimentoPlataforma.vue') return { ...P, useRelogio: () => Vue.ref(AGORA) }
+        if (n === '~/lib/date') return { isoToday: () => '2026-12-10' }
+        return requerer(n)
+      }
+      const mod = { exports: {} }
+      new Function('require', 'module', 'exports', ...Object.keys(globais), js)(req, mod, mod.exports, ...Object.values(globais))
+      const cru = await mod.exports.default.setup({}, { expose() {}, emit() {}, attrs: {}, slots: {} })
+      const p = Vue.proxyRefs(cru)
+      async function html() {
+        for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r))
+        const t = {}
+        new Function('require', 'exports', desenho)(req, t)
+        const app = Vue.createSSRApp({ ...mod.exports.default, setup: () => cru, render: t.render })
+        app.config.warnHandler = () => {}
+        registrarTopo(app, { user, rota: '/cadastros/atendimento-contas' })
+        for (const [nome, c] of Object.entries(COMPONENTES)) app.component(nome, c)
+        app.component('LayoutColunasMenu', Layout)
+        return semComentarios(await renderToString(app))
+      }
+      return { p, chamadas, html }
+    }
+    const texto = (h) => h.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
+    const tabela = (h) => h.slice(h.indexOf('<table'), h.indexOf('</table>'))
+    const titulos = (h) => [...tabela(h).matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map((m) => texto(m[1]))
+    const linhas = (h) => [...tabela(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*?<\/tr>/g)].map((m) => m[0])
+    const celula = (tr, c) => texto(new RegExp(`data-celula="${c}"[^>]*>([\\s\\S]*?)</td>`).exec(tr)?.[1] ?? '')
+    const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map((m) =>
+      [...m[2].matchAll(/<a href="[^"]+" class="([^"]*)"[^>]*>([^<]*)/g)].map((a) => (/aba-ativa/.test(a[1]) ? '*' : '') + a[2].trim()))
+
+    const t = await pagina()
+    const h = await t.html()
+    assert.deepEqual(t.chamadas, [['GET', '/api/atendimento/canais']], 'só a leitura de sempre ao abrir')
+    const f = fileiras(h)
+    assert.equal(f.length, 3, 'três fileiras')
+    assert.deepEqual(f[1], ['Conciliação', 'Contas', 'Estoque', 'Marketing', 'Pedidos', 'Venda', '*Atendimento'], 'Atendimento no fim, marcado')
+    assert.deepEqual(f[2], ['*Contas', 'Zap'], 'SÓ 2 abas')
+    assert.deepEqual(titulos(h), ['', 'Plataforma', 'Conta', 'Caixa', 'Última leitura', 'Erro', 'Agente'])
+    assert.match(tabela(h), /<table class="tabela-padrao w-full min-w-\[760px\] table-fixed border-collapse">/, 'a mesma largura (table-fixed)')
+    for (const th of [...tabela(h).matchAll(/<th\b[^>]*class="([^"]*)"[^>]*>[^<]+<\/th>/g)]) assert.match(th[1], /text-center/, 'cabeçalho centralizado')
+    const ls = linhas(h)
+    assert.equal(ls.length, 131, 'mostra as 131')
+    for (const tr of ls) {
+      assert.match(tr, /data-caixa-selecao/, 'caixinha na frente')
+      for (const td of tr.matchAll(/<td class="([^"]*)"[^>]*data-celula/g)) assert.match(td[1], /text-center/)
+    }
+    // Plataforma › Conta › Caixa (pelo nome); as células.
+    const primeira = ls[0]
+    assert.equal(celula(primeira, 'plataforma'), 'Amazon')
+    const porId = (id) => ls.find((tr) => tr.includes(`data-linha="${id}"`))
+    assert.equal(celula(porId('c-001'), 'agente'), 'Ativado')
+    assert.equal(celula(porId('c-002'), 'agente'), 'Desativado')
+    assert.equal(celula(porId('c-003'), 'caixa'), canaisLabel('c-003'))
+    assert.equal(celula(porId('c-003'), 'erro'), 'Sem conexão')
+    assert.match(porId('c-003'), /data-celula="erro" title="Em aberto: 241 h\nObservações: ConnectError"|title="Em aberto: 241 h&#10;Observações: ConnectError"[^>]*data-celula="erro"|data-celula="erro"[^>]*title="Em aberto: 241 h/, 'o mouse: tempo em aberto e observações')
+    assert.equal(celula(porId('c-004'), 'erro'), '—', 'sem erro: —')
+    assert.equal(celula(porId('c-007'), 'ultima_leitura'), '—', 'nunca leu')
+    assert.equal(celula(porId('c-001'), 'ultima_leitura'), '3 h')
+    assert.equal(celula(porId('c-005'), 'ultima_leitura'), '< 1 h')
+    assert.doesNotMatch(tabela(h), /emerald|bg-green|bg-red|text-red/, 'Agente sem cor')
+    // A barra: busca, Plataforma, Caixa, Layout, Excel, Atualizar, + Incluir; à direita a seleção.
+    const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
+    assert.match(barra, /placeholder="Buscar conta…"/)
+    assert.match(barra, /aria-label="Plataforma"/)
+    assert.match(barra, /aria-label="Caixa"/)
+    assert.deepEqual([...barra.matchAll(/data-acao="([^"]+)"/g)].map((m) => m[1]).filter((a) => !/^nome-/.test(a)), ['layout', 'excel', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'])
+    assert.match(barra, /131 contas · 0 selecionadas/)
+    assert.match(barra, /data-acao="excluir-selecionados"[^>]*disabled|disabled[^>]*data-acao="excluir-selecionados"/, 'lixeira desligada')
+    assert.match(barra, /title="Desligada por enquanto: ainda não existe como tirar uma caixa do cadastro/)
+    // Filtrar: Plataforma e Caixa cortam; a busca também.
+    t.p.plataforma = 'shopee'
+    let h2 = await t.html()
+    assert.ok(linhas(h2).every((tr) => celula(tr, 'plataforma') === 'Shopee'))
+    t.p.plataforma = ''
+    t.p.caixa = 'zap'
+    h2 = await t.html()
+    assert.ok(linhas(h2).length > 0 && linhas(h2).every((tr) => celula(tr, 'caixa') === 'Zap'))
+    t.p.caixa = ''
+    t.p.busca = 'conta 017'
+    h2 = await t.html()
+    assert.deepEqual(linhas(h2).map((tr) => celula(tr, 'conta')), ['Conta 017'])
+    t.p.busca = ''
+    // Editar a conta (clicar na linha): o Agente, só admin muda; grava pelo PATCH de sempre.
+    const c1 = t.p.visiveis.find((c) => c.id === 'c-001')
+    t.p.abrir(c1)
+    h2 = await t.html()
+    assert.match(h2, /data-janela-conta/)
+    assert.match(h2, /data-campo-agente[\s\S]*?<input type="checkbox"[^>]*checked[^>]*aria-label="Agente \(Claude\)"/)
+    await t.p.mudarAgente(c1, { target: { checked: false } })
+    assert.deepEqual(t.chamadas.at(-1), ['PATCH', '/api/atendimento/canais/c-001', { agente: false }])
+    assert.doesNotMatch(h2, /data-janela-conta[\s\S]*>(Observar|Humano|Copiloto|Automático)</, 'o modo não aparece na janela')
+    // Quem não é admin: a caixinha do agente desligada.
+    const u = await pagina({ user: { role: 'user', status: 'active', atendimento: true, atendimento_mexe: true }, admin: false })
+    u.p.abrir(u.p.visiveis.find((c) => c.id === 'c-001'))
+    const h3 = await u.html()
+    assert.match(h3, /<input type="checkbox"[^>]*disabled[^>]*aria-label="Agente \(Claude\)"/)
+    assert.doesNotMatch(h3, /data-campo-continuacao|data-campo-categorias/, 'os ajustes de admin só para admin')
+    function canaisLabel(id) { return P.canalLabel(canais.find((c) => c.id === id).canal) }
+  }
+
+  // ═════════════════════════════════════════ Zap: a página
+  {
+    const fonte = ler('pages/cadastro-atendimento-zap.vue')
+    const { descriptor, errors } = parse(fonte, { filename: 'cadastro-atendimento-zap.vue' })
+    assert.deepEqual(errors, [])
+    const setupSrc = descriptor.scriptSetup.content
+    const tplSem = semComentarios(descriptor.template.content)
+    const script = compileScript(descriptor, { id: 'atend-zap' })
+    assert.deepEqual(compileTemplate({ source: descriptor.template.content, filename: 'z.vue', id: 'atend-zap', compilerOptions: { bindingMetadata: script.bindings } }).errors, [])
+    assert.match(setupSrc, /definePageMeta\(\{\s*path: '\/cadastros\/atendimento-zap',\s*middleware: \['atendimento', 'admin'\],\s*\}\)/, 'só administrador, como hoje')
+    const rotulos = [...setupSrc.matchAll(/\{ chave: '([a-z_]+)', rotulo: '([^']+)' \}/g)].map((m) => m[2])
+    assert.deepEqual(rotulos, ['Plataforma', 'Conta', 'Número', 'Conexão', 'Última leitura', 'Erro', 'Respostas no mês', 'Envio', 'Testar conexão'])
+    // Plataforma e Conta do canal do número; Conexão/Envio Ativado/Desativado; a última leitura em horas.
+    assert.match(setupSrc, /const canalDe = \(n: NumeroZap\) => \(n\.canal_id \? canais\.value\.find\(\(c\) => c\.id === n\.canal_id\) : undefined\)/)
+    assert.match(setupSrc, /case 'conexao': return conexaoTexto\(n\.conexao\?\.codigo\)/)
+    assert.match(setupSrc, /case 'envio': return ativadoTexto\(n\.envio_ligado\)/)
+    assert.match(setupSrc, /case 'ultima_leitura': return horasDesde\(n\.ultimo_recebido_em, agora\.value\)/)
+    // A linha FECHADA "Apps da Meta (N)" em cima da tabela, com a tela de antes inteira dentro.
+    assert.match(tplSem, /<details ref="appsEl" class="[^"]*" data-apps-da-meta :open="appsAbertos"/)
+    assert.match(tplSem, /<summary[^>]*>Apps da Meta \(\{\{ tela\?\.apps\.length \?\? 0 \}\}\)<\/summary>/)
+    assert.match(tplSem, /<AtendimentoZapNumeros ref="zap" :pode-mexer="isAdmin" @carregou="\(t: TelaZap\) => \(tela = t\)" \/>/)
+    assert.ok(tplSem.indexOf('data-apps-da-meta') < tplSem.indexOf('<table'), 'em cima da tabela')
+    assert.doesNotMatch(setupSrc, /const appsAbertos = ref\(true\)/, 'nasce fechada')
+    // Testar conexão: um botão pequeno, só o símbolo.
+    assert.match(tplSem, /class="inline-flex size-6 items-center justify-center[^"]*"[\s\S]*?data-acao="testar"[\s\S]*?<PlugZap v-else class="size-3\.5" \/>/)
+    // A lixeira desligada com a explicação; o + Incluir abre Apps da Meta.
+    assert.match(setupSrc, /excluir: \{\n\s+pode: false,\n\s+dica: DICA_LIXEIRA,/)
+    assert.match(setupSrc, /singular: 'número',\n\s+plural: 'números',\n\s+genero: 'o',/)
+    assert.match(tplSem, /placeholder="Buscar número…"/)
+    assert.doesNotMatch(tplSem, /bg-emerald|bg-green|bg-red-500/, 'Ativado/Desativado sem cor de fundo')
+    // A tela de antes avisa a página a cada leitura e empresta o Testar e o Atualizar.
+    const zapNum = ler('components/AtendimentoZapNumeros.vue')
+    assert.match(zapNum, /tela\.value = await api<TelaZap>\(ROTAS\.tela\(\)\)\n\s+emit\('carregou', tela\.value\)/)
+    assert.match(zapNum, /defineExpose\(\{ carregar, testar, mexe, ocupado, carregando \}\)/)
+  }
+
+  // ═════════════════════════════════════════ o Atendimento sem "Contas e modo"
+  {
+    const pagina = ler('pages/atendimento.vue')
+    const abas = [...(pagina.match(/const ABAS[\s\S]*?\n\]/) || [''])[0].matchAll(/value: '([a-z]+)', label: '([^']+)'/g)].map((m) => m[2])
+    assert.deepEqual(abas, ['Caixa', 'E-mail', 'Métricas', 'Gerente'], 'a aba "Contas e modo" saiu')
+    assert.doesNotMatch(pagina, /LazyAtendimentoCanais|aba === 'lojas'/, 'nem o componente, nem a aba')
+    assert.match(pagina, /const CONTAS_DO_ATENDIMENTO = '\/cadastros\/atendimento-contas'/)
+    assert.match(pagina, /if \(abaQuery === 'lojas'\) void navigateTo\(\{ path: CONTAS_DO_ATENDIMENTO \}, \{ replace: true \}\)/, '?tab=lojas leva para Cadastros')
+    assert.match(pagina, /function abrirAba\(a: string\) \{\n\s+if \(a === 'lojas'\) return void navigateTo\(CONTAS_DO_ATENDIMENTO\)/, 'os links que abriam a aba também')
+    assert.match(pagina, /<AtendimentoLeituraParada\s+v-if="naCaixa"\s+:itens="semLer"\s+:agora="agora"\s+@abrir-lojas="abrirAba\('lojas'\)"/)
+    const faixa = ler('components/AtendimentoLeituraParada.vue')
+    assert.match(faixa, /data-leitura-parada-link\n\s+@click="emit\('abrir-lojas'\)"\n\s+>ver em Cadastros › Atendimento › Contas<\/button>/)
+    // O componente da aba de antes fica no código (como o Manual e as Automáticas da M-729).
+    assert.ok(fs.existsSync(path.resolve(__dirname, '../components/AtendimentoCanais.vue')))
+  }
+
+  console.log('ok — cadastro-atendimento-m731')
+})().catch((e) => { console.error(e); process.exit(1) })

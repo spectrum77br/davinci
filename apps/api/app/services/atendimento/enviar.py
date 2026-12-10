@@ -353,17 +353,16 @@ async def _responde_o_zap(session: AsyncSession, user: User | None, conversa) ->
     return await escopo.pode_o_zap(session, user, conversa.canal_id)
 MOTIVO_ZAP_ENVIO_DESLIGADO = "Zap: o envio pelo DaVinci está desligado. Responda pelo Duoke."
 MOTIVO_ZAP_SEM_NUMERO = "Este número de WhatsApp não está mais cadastrado no DaVinci."
-MOTIVO_ZAP_NUMERO_PAUSADO = (
-    "Este número está pausado no DaVinci (Contas e modo → Números do WhatsApp)."
-)
+# M-731 (10/12/2026): os números do WhatsApp moram em Cadastros › Atendimento › Zap.
+MOTIVO_ZAP_NUMERO_PAUSADO = "Este número está pausado no DaVinci (Cadastros › Atendimento › Zap)."
 # O envio parado por causa da CONTA na Meta (08/12/2026, `zap_erros.pausa_da_conta`).
 MOTIVO_ZAP_CONTA_BLOQUEADA = (
     "A Meta bloqueou a conta deste número do WhatsApp e o envio por ele foi pausado. "
-    "Avise o administrador (Contas e modo → Números do WhatsApp)."
+    "Avise o administrador (Cadastros › Atendimento › Zap)."
 )
 MOTIVO_ZAP_CONTA_DEVOLVIDA = (
     "A Meta devolveu a conta deste número depois de um bloqueio, mas o envio continua "
-    "pausado até o administrador religar (Contas e modo → Números do WhatsApp)."
+    "pausado até o administrador religar (Cadastros › Atendimento › Zap)."
 )
 MOTIVO_ZAP_EM_OBSERVACAO = "Este número está em observar: quem responde é o Duoke."
 MOTIVO_ZAP_SEM_CREDENCIAL = (
