@@ -109,7 +109,7 @@ function barra(r, filtrosIniciais = {}) {
   // A linha da conta fora do cadastro: acesa, explica, e filtra o Instagram inteiro.
   const fora = por['Direct (conta fora do cadastro)']
   assert.deepEqual([fora.apagada, fora.rede_social_id, fora.integration_id], [false, '', ''])
-  assert.match(b.motivo(fora), /Direct de conta que não está em Cadastros › Redes Sociais: 1 esperando/)
+  assert.match(b.motivo(fora), /Direct de conta que não está em Cadastros › Marketing › Marcas x redes sociais: 1 esperando/)
   assert.match(b.motivo(fora), /Clicar mostra as conversas de todas as contas Instagram/)
   b.escolherLoja(fora)
   assert.deepEqual([b.filtros.value.plataforma, b.filtros.value.rede_social_id, b.filtros.value.externo_ref, b.filtros.value.integration_id], ['instagram', '', '', ''])

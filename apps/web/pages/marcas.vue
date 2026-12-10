@@ -1231,7 +1231,7 @@ async function removeLogo() {
           ·
           <span :class="{ italic: !modalEditing.sac_email }">{{ modalEditing.sac_email || 'sem e-mail' }}</span>
           ·
-          <NuxtLink to="/cadastros/redes-sociais" class="underline underline-offset-2 hover:text-foreground">editar em Redes Sociais</NuxtLink>
+          <NuxtLink to="/cadastros/redes-sociais" class="underline underline-offset-2 hover:text-foreground">editar em Marcas x redes sociais</NuxtLink>
         </p>
 
         <label v-if="modalEditing" class="flex items-center gap-2 text-sm">

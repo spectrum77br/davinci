@@ -777,7 +777,7 @@ function motivo(l: LojaBarra): string {
   const sc = sellerCenterDe(l.plataforma)
   if (sc) partes.push(`Lida pelo robô do Mac mini (AdsPower) — a resposta é no ${sc.nome}`)
   if (l.plataforma === 'instagram' && !l.integration_id && !l.rede_social_id) {
-    partes.push(`Direct de conta que não está em Cadastros › Redes Sociais: ${l.direct} esperando (só leitura)`)
+    partes.push(`Direct de conta que não está em Cadastros › Marketing › Marcas x redes sociais: ${l.direct} esperando (só leitura)`)
   }
   if (l.plataforma === 'instagram' && l.rede_social_id) {
     // Na Caixa, o Direct que passou da janela de 24 h da Meta fica fora do

@@ -573,8 +573,8 @@ async def executor_lease(
             # saberia qual janela abrir. Vai pra revisão com o motivo na tela.
             p.status = svc.STATUS_REVISAR
             p.result = (
-                "a conta não tem perfil do AdsPower preenchido em Cadastros › "
-                "Redes Sociais — sem ele o executor não sabe qual navegador abrir"
+                "a conta não tem perfil do AdsPower preenchido em Cadastros › Marketing › "
+                "Marcas x redes sociais — sem ele o executor não sabe qual navegador abrir"
             )
             await session.commit()
             continue

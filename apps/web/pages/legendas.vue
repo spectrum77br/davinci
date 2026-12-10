@@ -140,10 +140,10 @@ function avisosDeVazio(o: {
     )
   }
   if (usados.includes('whatsapp') && o.marca && !(o.marca.sac_fone || '').trim()) {
-    avisos.push(`${chaves('whatsapp')} sai vazio: a marca não tem fone do SAC (Cadastros › Redes Sociais).`)
+    avisos.push(`${chaves('whatsapp')} sai vazio: a marca não tem fone do SAC (Cadastros › Marketing › Marcas x redes sociais).`)
   }
   if (usados.includes('email_sac') && o.marca && !(o.marca.sac_email || '').trim()) {
-    avisos.push(`${chaves('email_sac')} sai vazio: a marca não tem e-mail do SAC (Cadastros › Redes Sociais).`)
+    avisos.push(`${chaves('email_sac')} sai vazio: a marca não tem e-mail do SAC (Cadastros › Marketing › Marcas x redes sociais).`)
   }
   return avisos
 }

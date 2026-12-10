@@ -768,7 +768,9 @@ async def test_token_recusado_e_rede_fora_nao_quebram(db, graph, contas):
     assert resumo is not None and resumo["contas"] == 2  # a 7buyers fica fora
     ig = await _canal(db, f"rede:instagram:{IG}")
     fb = await _canal(db, f"rede:facebook:{PAGINA}")
-    assert ig.status == "erro" and "Cadastros › Redes Sociais" in ig.ultimo_erro
+    assert (
+        ig.status == "erro" and "Cadastros › Marketing › Marcas x redes sociais" in ig.ultimo_erro
+    )
     assert fb.status == "erro" and "não respondeu" in fb.ultimo_erro
     assert ig.ultimo_ok_em is None
 

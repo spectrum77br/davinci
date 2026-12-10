@@ -255,7 +255,8 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   emissao_servico: 'Contabilidade (Emissão de Serviço e Compra)',
   segmentos: 'Segmentos',
   marcas: 'Marcas',
-  redes_sociais: 'Redes Sociais',
+  // M-719 (10/12/2026): a aba virou "Marcas x redes sociais" (só o nome; a chave fica).
+  redes_sociais: 'Marcas x redes sociais',
   email_padroes: 'E-mails (padrões)',
   // M-148: a tela Cadastros › Produtos virou cinco sub-abas de Cadastros (mais Centro de custo).
   // M-172: a sub-aba Pedidos transições (o quadro de transições de situação) também.

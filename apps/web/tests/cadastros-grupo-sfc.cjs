@@ -106,7 +106,8 @@ const GRUPOS = [
   ]],
   ['Marketing', [
     ['Marcas', '/cadastros/marcas', 'marcas', 'Cadastros › Marcas'],
-    ['Redes sociais', '/cadastros/redes-sociais', 'redes_sociais', 'Cadastros › Redes sociais'],
+    // M-719 (10/12/2026): "Redes sociais" virou "Marcas x redes sociais" (só o nome).
+    ['Marcas x redes sociais', '/cadastros/redes-sociais', 'redes_sociais', 'Cadastros › Marcas x redes sociais'],
   ]],
   ['Pedidos', [
     ['Situação', '/cadastros/pedidos-situacao', 'cadastro_produtos', 'Cadastros › Pedidos › Situação'],
@@ -189,8 +190,8 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
     [{ cadastro: v }, ['Contas › Celular', 'Contas › E-mail', 'Contas › Servidor']],
     [{ cadastro_produtos: v }, ['Conciliação › Centro de custo', 'Estoque › Categoria', 'Estoque › Composição', 'Estoque › Condições', 'Estoque › Cor', 'Estoque › Modelo', 'Estoque › Tag de envio', 'Pedidos › Situação', 'Pedidos › Transições', 'Venda › Categoria']],
     [{ marcas: v }, ['Marketing › Marcas']],
-    [{ redes_sociais: v }, ['Marketing › Redes sociais']],
-    [{ marcas: v, redes_sociais: v }, ['Marketing › Marcas', 'Marketing › Redes sociais']],
+    [{ redes_sociais: v }, ['Marketing › Marcas x redes sociais']],
+    [{ marcas: v, redes_sociais: v }, ['Marketing › Marcas', 'Marketing › Marcas x redes sociais']],
     // quem não via nenhuma das telas de antes não ganha sub-aba (nem com outras de Cadastros)
     [{ lojas_info: v, empresa: v, segmentos: v, email_padroes: v, integracoes: v }, []],
     // "edit" sem "view" não abre (mesma regra do useCan)

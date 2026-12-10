@@ -185,7 +185,7 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
     assert.match(navs.at(-1), new RegExp(`href="${rota}" class="[^"]*aba-ativa`), `${qual}: a aba da vez`)
     if (fileiras === 3) {
       assert.match(navs[1], /href="\/cadastros\/marcas" class="[^"]*aba-ativa[^"]*"[^>]*>Marketing/, `${qual}: o grupo Marketing marcado`)
-      assert.deepEqual([...navs[2].matchAll(/>([^<>]+)<\/a>/g)].map((m) => m[1].trim()), ['Marcas', 'Redes sociais'], `${qual}: as abas de Marketing`)
+      assert.deepEqual([...navs[2].matchAll(/>([^<>]+)<\/a>/g)].map((m) => m[1].trim()), ['Marcas', 'Marcas x redes sociais'], `${qual}: as abas de Marketing`)
     }
     assert.doesNotMatch(topoDe(h), /<i |<svg|>[^<]*\d[^<]*</, `${qual}: sem símbolo e sem contagem`)
 

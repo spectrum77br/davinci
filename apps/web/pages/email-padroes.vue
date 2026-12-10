@@ -319,7 +319,7 @@ async function copiarAssinaturaHtml() {
         <tbody>
           <tr v-if="!loaded"><td :colspan="grid.tipos.length + 4" class="p-8 text-center text-xs text-muted-foreground">{{ error ? 'Não foi possível carregar.' : 'Carregando e-mails…' }}</td></tr>
           <tr v-else-if="!grid.rows.length"><td :colspan="grid.tipos.length + 4" class="p-8 text-center text-xs text-muted-foreground">
-            Nenhuma marca com conta em Redes Sociais. <NuxtLink to="/cadastros/redes-sociais" class="underline">Cadastrar em Redes Sociais</NuxtLink>
+            Nenhuma marca com conta em Marcas x redes sociais. <NuxtLink to="/cadastros/redes-sociais" class="underline">Cadastrar em Marcas x redes sociais</NuxtLink>
           </td></tr>
           <tr v-for="row in grid.rows" :key="row.marca.id" class="h-[34px]" :data-marca="row.marca.nome">
             <td class="px-2 py-1"><div class="flex items-center gap-2">
@@ -384,7 +384,7 @@ async function copiarAssinaturaHtml() {
       </table>
     </div>
     <div class="!mt-2.5 space-y-1 text-xs text-muted-foreground">
-      <p>Só aparecem as marcas com conta em <NuxtLink to="/cadastros/redes-sociais" class="underline">Redes Sociais</NuxtLink>. Para incluir outra marca, cadastre a conta dela lá.</p>
+      <p>Só aparecem as marcas com conta em <NuxtLink to="/cadastros/redes-sociais" class="underline">Marcas x redes sociais</NuxtLink>. Para incluir outra marca, cadastre a conta dela lá.</p>
       <p>Os endereços são criados no Tuta (Configurações → E-mail). Aqui fica só o cadastro: o DaVinci não cria endereço nem envia e-mail por eles. Deixe vazio e salve para apagar.</p>
     </div>
 
@@ -418,7 +418,7 @@ async function copiarAssinaturaHtml() {
             <label for="sig-fone" class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Telefone / WhatsApp</label>
             <Input id="sig-fone" v-model="sigFone" autocomplete="off" class="h-9" placeholder="+55 11 90000-0000" />
           </div>
-          <p class="text-xs text-muted-foreground">E-mail e telefone vêm do cadastro (tabela acima e Redes Sociais). Mudar aqui vale só para esta cópia.</p>
+          <p class="text-xs text-muted-foreground">E-mail e telefone vêm do cadastro (tabela acima e Marcas x redes sociais). Mudar aqui vale só para esta cópia.</p>
           <p v-if="!sigRow.marca.logo_publico" class="text-xs rounded-md border border-amber-500/40 bg-amber-500/10 p-2">
             Sem logo público para {{ sigRow.marca.nome_exibicao }}: a assinatura usa o nome em texto.
           </p>

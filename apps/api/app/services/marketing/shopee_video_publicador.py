@@ -167,7 +167,8 @@ _PRECISA_GENTE: tuple[tuple[tuple[str, ...], str, bool], ...] = (
     (
         ("copyright_not_agree", "not agree"),
         "a loja ainda não aceitou os Termos do Shopee Vídeo — aceite na Central do Vendedor "
-        "(login principal da loja) e libere a conta em Cadastros › Redes Sociais",
+        "(login principal da loja) e libere a conta em Cadastros › Marketing › "
+        "Marcas x redes sociais",
         False,
     ),
     (
@@ -179,7 +180,7 @@ _PRECISA_GENTE: tuple[tuple[tuple[str, ...], str, bool], ...] = (
     (
         ("error_sign", "wrong sign"),
         "a Shopee recusou a assinatura — confira o partner_id e a partner_key do app de vídeo "
-        "nesta conta (Cadastros › Redes Sociais)",
+        "nesta conta (Cadastros › Marketing › Marcas x redes sociais)",
         False,
     ),
     (

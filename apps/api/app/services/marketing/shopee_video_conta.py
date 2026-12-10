@@ -90,7 +90,10 @@ _REAUTORIZAR = (
 )
 
 
-MSG_REAUTORIZAR = "a autorização da Shopee venceu — autorize de novo em Cadastros › Redes Sociais"
+MSG_REAUTORIZAR = (
+    "a autorização da Shopee venceu — autorize de novo em "
+    "Cadastros › Marketing › Marcas x redes sociais"
+)
 
 
 class ContaShopeeError(Exception):

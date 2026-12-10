@@ -135,7 +135,7 @@ export function abasEmOrdemAZ(tabs: RouteTab[]): RouteTab[] {
 // Permissão = a da tela de onde a aba veio: as três de Contas, a de Cadastros (`cadastro`); as de
 // Estoque (menos Origem fiscal), Venda › Categoria, Centro de custo e as de Pedidos, a de
 // Cadastros › Produtos (`cadastro_produtos`; criar, editar e excluir seguem só admin); Origem
-// fiscal, só administrador; Marcas e Redes sociais, as delas.
+// fiscal, só administrador; Marcas e Marcas x redes sociais (M-719; era Redes sociais), as delas.
 // M-731 (Harry 10/12/2026, Prévia 138, 3 de 3): o grupo ATENDIMENTO, com SÓ as abas Contas e Zap,
 // vai NO FIM, depois de Venda — fora da A–Z, porque o texto do pedido manda ("no fim, depois de
 // Venda"). Contas (pages/cadastro-atendimento-contas.vue): as caixas de todas as contas, que eram a
@@ -183,9 +183,11 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   ]) },
   // Marcas e Redes Sociais (Eduardo, 15/09/2026): cadastro das marcas da operação (INPI, domínio) e
   // das contas por plataforma — que depois recebem o envio automático de vídeos.
+  // M-719 (10/12/2026, Prévia 133): a aba das contas por plataforma ("Redes sociais") virou "Marcas x
+  // redes sociais" — só o nome; caminho (/cadastros/redes-sociais), tela e permissão ficam.
   { to: '/cadastros/marcas', label: 'Marketing', abas: abasEmOrdemAZ([
     { to: '/cadastros/marcas', label: 'Marcas', resource: 'marcas' },
-    { to: '/cadastros/redes-sociais', label: 'Redes sociais', resource: 'redes_sociais' },
+    { to: '/cadastros/redes-sociais', label: 'Marcas x redes sociais', resource: 'redes_sociais' },
   ]) },
   // Pedidos transições (M-172, 29/11/2026): o quadro de transições de situação dos pedidos de venda
   // (origem → destino, as ações e o Status), em paralelo ao sistema de hoje — nada é executado por

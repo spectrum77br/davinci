@@ -41,12 +41,12 @@ RENOMEADAS = [
     ("/cadastros/categoria-venda", "Cadastros › Venda categoria", "Cadastros › Venda › Categoria"),
 ]
 
-# As que não mudaram de nome (a aba se chama igual dentro do grupo).
+# As que não mudaram de nome (a aba se chama igual dentro do grupo). Redes sociais saiu daqui na
+# M-719 (virou "Marcas x redes sociais": tests/test_historico_redes_m719.py).
 IGUAIS = {
     "/cadastros/centro-custo": "Cadastros › Centro de custo",
     "/cadastros/marcas": "Cadastros › Marcas",
     "/cadastros/origem-fiscal": "Cadastros › Origem fiscal",
-    "/cadastros/redes-sociais": "Cadastros › Redes sociais",
     "/cadastros/tag-envio": "Cadastros › Tag de envio",
 }
 

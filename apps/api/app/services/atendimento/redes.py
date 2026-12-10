@@ -255,7 +255,9 @@ MOTIVO_OBSERVAR = (
     "Esta conta está em modo observar na aba Lojas: o DaVinci só lê. Mude para humano "
     "para responder por aqui."
 )
-MOTIVO_SEM_TOKEN = "A conta não tem token: conecte em Cadastros › Redes Sociais."  # noqa: S105
+MOTIVO_SEM_TOKEN = (
+    "A conta não tem token: conecte em Cadastros › Marketing › Marcas x redes sociais."  # noqa: S105
+)
 AVISO_PUBLICO = "A resposta ao comentário é PÚBLICA: aparece na publicação, para qualquer pessoa."
 AVISO_DIRECT = (
     f"A resposta no Direct é PRIVADA e única: a Meta deixa mandar UMA mensagem por "
@@ -688,7 +690,7 @@ class Leitura:
         elif r.token_recusado:
             self.erros.append(
                 f"{parte}: a Meta recusou o token ({r.erro}) — troque o token em "
-                "Cadastros › Redes Sociais"
+                "Cadastros › Marketing › Marcas x redes sociais"
             )
         else:
             self.erros.append(f"{parte}: {r.erro}")
@@ -1307,7 +1309,9 @@ async def ler_conta(conta: ContaRede, *, cliente: httpx.AsyncClient, agora: date
             canal_id = canal.id
             await session.commit()
             if not conta.token:
-                leitura.erros.append("conta sem token: conecte em Cadastros › Redes Sociais")
+                leitura.erros.append(
+                    "conta sem token: conecte em Cadastros › Marketing › Marcas x redes sociais"
+                )
             elif conta.plataforma == PLATAFORMA_INSTAGRAM:
                 await _ler_instagram(session, canal, conta, cliente, agora, leitura)
             else:
@@ -1816,7 +1820,9 @@ async def _contexto_da_acao(
     return pub, canal, await conta_do_canal(session, canal)
 
 
-SEM_TOKEN_PAGINA = "sem o token da Página (troque o token em Cadastros › Redes Sociais)"  # noqa: S105
+SEM_TOKEN_PAGINA = (
+    "sem o token da Página (troque o token em Cadastros › Marketing › Marcas x redes sociais)"  # noqa: S105
+)
 
 
 async def _chamar_resposta(

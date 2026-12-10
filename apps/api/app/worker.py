@@ -3923,7 +3923,7 @@ async def meta_token_refresh(ctx: dict) -> None:
                 f"O token de {conta} ({rede.plataforma}) "
                 + ("VENCEU" if vencido else f"vence em {dias} dia(s)")
                 + ". Enquanto isso o robô não consegue publicar nessa conta: "
-                "reconecte em Cadastros › Redes Sociais."
+                "reconecte em Cadastros › Marketing › Marcas x redes sociais."
             )
             # Dedupe por DIA: um aviso por conta por dia até alguém
             # reconectar (o cron roda 1×/dia, mas um restart não duplica).

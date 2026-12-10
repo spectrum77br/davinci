@@ -156,7 +156,7 @@ return { LEGENDA_MAX, PREVIEW_DEBOUNCE_MS, PLACEHOLDERS, LEGENDA_ERROS, EXEMPLO_
   )
   const a2 = H.avisosDeVazio({ texto: 'fala com a gente {{ whatsapp }} {{ email_sac }}', marca: marcaVazia, temProduto: false })
   assert.equal(a2.length, 2)
-  assert.match(a2.join(' '), /Redes Sociais/, 'diz onde consertar')
+  assert.match(a2.join(' '), /Cadastros › Marketing › Marcas x redes sociais/, 'diz onde consertar')
   // Sem marca carregada (fallback sem /api/marcas) não inventa aviso.
   assert.deepEqual(H.avisosDeVazio({ texto: '{{ whatsapp }}', marca: null, temProduto: false }), [])
 }

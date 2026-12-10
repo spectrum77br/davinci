@@ -107,7 +107,9 @@ PAGINAS: dict[str, str] = {
     "/cadastros/produtos-condicoes": "Cadastros › Estoque › Condições",
     "/cadastros/produtos-cor": "Cadastros › Estoque › Cor",
     "/cadastros/produtos-modelo": "Cadastros › Estoque › Modelo",
-    "/cadastros/redes-sociais": "Cadastros › Redes sociais",
+    # M-719 (10/12/2026): a aba "Redes sociais" virou "Marcas x redes sociais" (só o nome; o
+    # caminho fica). Os dois nomes de antes vão para TELAS_RENOMEADAS.
+    "/cadastros/redes-sociais": "Cadastros › Marcas x redes sociais",
     "/cadastros/tag-envio": "Cadastros › Tag de envio",
     # M-731 (10/12/2026): o grupo Atendimento, no fim de Cadastros — Contas (as caixas de todas
     # as contas, que eram a aba "Contas e modo" do Atendimento) e Zap (números do WhatsApp e
@@ -119,7 +121,7 @@ PAGINAS: dict[str, str] = {
     "/admin/segments": "Cadastros › Segmentos",
     "/marcas": "Cadastros › Marcas",
     "/emissao-servico": "Cadastros › Contabilidade",
-    "/redes-sociais": "Cadastros › Redes Sociais",
+    "/redes-sociais": "Cadastros › Marcas x redes sociais",
     "/email-padroes": "Cadastros › E-mails",
     "/legendas": "Cadastros › Legendas",
     # Cadastros › Envios Threema (tarefa 16): quem recebe cada aviso do Threema.
@@ -213,7 +215,7 @@ API: dict[str, str] = {
     "/api/estoque/saidas": "Estoque › Saída de estoque",
     "/api/nfse/compras": "Cadastros › Contabilidade › Compra",
     "/api/nfse": "Cadastros › Contabilidade",
-    "/api/redes-sociais": "Cadastros › Redes Sociais",
+    "/api/redes-sociais": "Cadastros › Marcas x redes sociais",
     "/api/marca-emails": "Cadastros › E-mails",
     "/api/email-padroes": "Cadastros › E-mails",
     "/api/marketing/legendas": "Cadastros › Legendas",
@@ -331,6 +333,11 @@ TELAS_RENOMEADAS: dict[str, str] = {
     # M-727 (10/12/2026): Contas a pagar e Contas a receber viraram abas de Financeiro › Contas.
     "Financeiro › Contas a pagar": "Financeiro › Contas › Pagar",
     "Financeiro › Contas a receber": "Financeiro › Contas › Receber",
+    # M-719 (10/12/2026): Redes sociais virou Marcas x redes sociais. Dois nomes de antes: o de
+    # /redes-sociais e /api/redes-sociais (S maiúsculo, desde 15/09) e o da sub-aba (M-148/M-692).
+    # O cadastro novo da M-720 NÃO pode usar nenhum dos dois (o filtro misturaria as telas).
+    "Cadastros › Redes Sociais": "Cadastros › Marcas x redes sociais",
+    "Cadastros › Redes sociais": "Cadastros › Marcas x redes sociais",
 }
 
 

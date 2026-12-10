@@ -766,8 +766,8 @@ function plataformaLabel(p: string): string {
 // Motivo de uma conta não poder receber post. O backend manda código; se um
 // dia mandar frase pronta, ela passa direto em vez de virar "indisponível".
 const CONTA_MOTIVO_PT: Record<string, string> = {
-  conta_sem_token: 'conta não conectada — conecte em Cadastros › Redes Sociais',
-  sem_token: 'conta não conectada — conecte em Cadastros › Redes Sociais',
+  conta_sem_token: 'conta não conectada — conecte em Cadastros › Marketing › Marcas x redes sociais',
+  sem_token: 'conta não conectada — conecte em Cadastros › Marketing › Marcas x redes sociais',
   token_expirado: 'acesso expirado — reconecte a conta',
   token_revogado: 'acesso revogado — reconecte a conta',
   conta_inativa: 'conta inativa no cadastro',
@@ -777,10 +777,10 @@ const CONTA_MOTIVO_PT: Record<string, string> = {
   limite_diario: 'limite de posts do dia já batido',
   intervalo_curto: 'postou faz pouco — espere o intervalo',
   // Shopee Vídeo (08/10/2026)
-  conta_sem_loja: 'falta escolher a conta Shopee em Cadastros › Redes Sociais',
-  conta_sem_autorizacao_shopee: 'conta ainda não autorizou o app de vídeo — autorize em Cadastros › Redes Sociais',
+  conta_sem_loja: 'falta escolher a conta Shopee em Cadastros › Marketing › Marcas x redes sociais',
+  conta_sem_autorizacao_shopee: 'conta ainda não autorizou o app de vídeo — autorize em Cadastros › Marketing › Marcas x redes sociais',
   conta_shopee_reautorizar: 'autorização da Shopee vencida — autorize de novo',
-  conta_shopee_bloqueada: 'Shopee parada: ela recusou (Termos, toggle…) — resolva e libere em Cadastros › Redes Sociais',
+  conta_shopee_bloqueada: 'Shopee parada: ela recusou (Termos, toggle…) — resolva e libere em Cadastros › Marketing › Marcas x redes sociais',
   sem_anuncio_na_loja: 'A conta não tem anúncio desse aparelho (avulso ou kit com acessório)',
   anuncio_so_em_kit: 'nesta conta o aparelho só está em kit com outro aparelho/produto',
   anuncio_sem_estoque: 'anúncio desta conta sem estoque',
@@ -973,13 +973,13 @@ const POSTAGEM_ERROS: Record<string, string> = {
   criativo_nao_aprovado: 'Esse criativo não está aprovado — aprove a linha antes de publicar.',
   postagem_em_voo: 'Já existe uma postagem desse arquivo nessa conta esperando pra sair.',
   video_ja_usado_em_outra_marca: 'Esse mesmo vídeo já foi usado por outra marca — escolha outro arquivo.',
-  conta_sem_token: 'A conta não está conectada — conecte em Cadastros › Redes Sociais.',
+  conta_sem_token: 'A conta não está conectada — conecte em Cadastros › Marketing › Marcas x redes sociais.',
   conta_inativa: 'Essa conta está marcada como inativa no cadastro.',
   plataforma_nao_suportada: 'O robô ainda não publica nessa rede.',
   limite_diario: 'Essa conta já bateu o limite de postagens do dia.',
   intervalo_curto: 'Muito perto da postagem anterior dessa conta — espace mais.',
   arquivo_sumiu: 'O arquivo não foi encontrado no servidor — anexe de novo.',
-  conta_sem_postagem_auto: 'Essa conta está com a publicação automática desligada — ligue em Cadastros › Redes Sociais ou publique agora.',
+  conta_sem_postagem_auto: 'Essa conta está com a publicação automática desligada — ligue em Cadastros › Marketing › Marcas x redes sociais ou publique agora.',
   postagem_em_revisao: 'A tentativa anterior desse vídeo nessa conta ficou sem resposta da Meta — confira a conta e resolva aquela linha antes de agendar outra.',
   postagem_precisa_conferir_na_meta: 'Essa postagem chegou a subir o vídeo pra Meta — confira se o post saiu na conta antes de tentar de novo.',
   criativo_sem_marca: 'Escolha a marca do criativo antes de publicar.',
@@ -988,11 +988,11 @@ const POSTAGEM_ERROS: Record<string, string> = {
   agendamento_no_passado: 'Essa data já passou — escolha um horário à frente.',
   // Shopee Vídeo (08/10/2026)
   legenda_longa_shopee: 'Na Shopee a legenda vai até 150 caracteres — encurte o texto (ele vai igual pra todas as contas marcadas).',
-  conta_sem_loja: 'Falta escolher a conta Shopee em Cadastros › Redes Sociais.',
-  conta_sem_autorizacao_shopee: 'A conta ainda não autorizou o app de vídeo da Shopee — autorize em Cadastros › Redes Sociais.',
-  conta_shopee_reautorizar: 'A autorização da Shopee venceu — autorize de novo em Cadastros › Redes Sociais.',
+  conta_sem_loja: 'Falta escolher a conta Shopee em Cadastros › Marketing › Marcas x redes sociais.',
+  conta_sem_autorizacao_shopee: 'A conta ainda não autorizou o app de vídeo da Shopee — autorize em Cadastros › Marketing › Marcas x redes sociais.',
+  conta_shopee_reautorizar: 'A autorização da Shopee venceu — autorize de novo em Cadastros › Marketing › Marcas x redes sociais.',
   conta_shopee_bloqueada:
-    'A conta da Shopee está parada: a Shopee recusou por algo que só gente resolve (Termos do Shopee Vídeo, liberação da API…). Resolva e libere a conta em Cadastros › Redes Sociais.',
+    'A conta da Shopee está parada: a Shopee recusou por algo que só gente resolve (Termos do Shopee Vídeo, liberação da API…). Resolva e libere a conta em Cadastros › Marketing › Marcas x redes sociais.',
   sem_anuncio_na_loja: 'A conta não tem anúncio desse aparelho (avulso ou kit com acessório) — o vídeo não sai nela.',
   anuncio_so_em_kit: 'Nessa conta o aparelho só está em kit com outro aparelho/produto — o vídeo de um aparelho não vai nesse kit.',
   anuncio_sem_estoque: 'O anúncio desse aparelho na conta está sem estoque.',
@@ -2644,7 +2644,7 @@ function filaDropClass(i: number): string {
       arquivos sobem pra pasta do produto no MEGA — o produto é achado pelo SKU na
       grade da tela Vendas. Depois de aprovado, "publicar / agendar"
       (<Send class="size-3 inline text-muted-foreground" />) manda o arquivo pras
-      contas da marca em Cadastros › Redes Sociais — quem publica é o robô no
+      contas da marca em Cadastros › Marketing › Marcas x redes sociais — quem publica é o robô no
       servidor, na hora marcada (BRT). Sozinho, o robô posta o aprovado mais recente
       primeiro; "⤒ frente da fila" põe um vídeo mais antigo antes dos outros, e a
       ordem inteira (com arrastar) fica em "fila do robô", no filtro. As linhas vêm
@@ -2804,7 +2804,7 @@ function filaDropClass(i: number): string {
               <option v-for="m in marcas" :key="m.id" :value="m.id">{{ m.nome || m.slug }}</option>
             </select>
             <p class="mt-1 text-[11px] text-muted-foreground">
-              As contas abaixo são as dessa marca em Cadastros › Redes Sociais.
+              As contas abaixo são as dessa marca em Cadastros › Marketing › Marcas x redes sociais.
             </p>
           </div>
 
@@ -2832,7 +2832,9 @@ function filaDropClass(i: number): string {
                 />
                 <span class="shrink-0 text-muted-foreground">{{ plataformaLabel(c.plataforma) }}</span>
                 <span class="truncate">{{ contaLabel(c) }}</span>
-                <span v-if="!c.pode_postar" class="pill-muted shrink-0">{{ motivoConta(c.motivo) }}</span>
+                <!-- M-719: o motivo (com "Cadastros › Marketing › Marcas x redes sociais") quebra a linha
+                     dentro da pílula, em vez de empurrar o @conta para fora da janela. -->
+                <span v-if="!c.pode_postar" class="pill-muted min-w-0 rounded-md">{{ motivoConta(c.motivo) }}</span>
               </label>
             </div>
           </div>
