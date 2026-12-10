@@ -136,7 +136,7 @@ def _error(status, message, *, code=None, field_code=None):
 
 def numeric_id(db, kind, local_id):
     if kind == "product":
-        origin = db.execute("SELECT data FROM catalog_origin WHERE sku=?", (local_id,)).fetchone()
+        origin = db.execute("SELECT data FROM r_catalog_origin WHERE sku=?", (local_id,)).fetchone()
         if origin:
             source = json.loads(origin[0]).get("bling_product_id")
             if source:
@@ -156,7 +156,7 @@ def local_id(db, kind, value):
     if value is None:
         return None
     if kind == "product":
-        for row in db.execute("SELECT sku,data FROM catalog_origin"):
+        for row in db.execute("SELECT sku,data FROM r_catalog_origin"):
             if str(json.loads(row["data"]).get("bling_product_id")) == str(value):
                 return row["sku"]
     row = db.execute(
@@ -1615,7 +1615,7 @@ def _free_stock(db, skus):
     free = defaultdict(Decimal)
     marks = ",".join("?" * len(skus))
     for row in db.execute(
-        f"SELECT sku,depot,physical,reserved FROM balances WHERE sku IN ({marks})",  # noqa: S608
+        f"SELECT sku,depot,physical,reserved FROM r_balances WHERE sku IN ({marks})",  # noqa: S608
         tuple(skus),
     ):
         if row["depot"] in counted:
@@ -1630,7 +1630,7 @@ def _physical_stock(db, skus):
     physical = defaultdict(Decimal)
     marks = ",".join("?" * len(skus))
     for row in db.execute(
-        f"SELECT sku,depot,physical FROM balances WHERE sku IN ({marks})",  # noqa: S608
+        f"SELECT sku,depot,physical FROM r_balances WHERE sku IN ({marks})",  # noqa: S608
         tuple(skus),
     ):
         if row["depot"] in counted:
@@ -1658,12 +1658,12 @@ def capture_stock_events(erp, db, operation_key):
     if not moved:
         return
     affected = set(moved)
-    for row in db.execute("SELECT sku,components FROM products WHERE kind='kit'"):
+    for row in db.execute("SELECT sku,components FROM r_products WHERE kind='kit'"):
         if any(p["sku"] in moved for p in json.loads(row["components"])):
             affected.add(row["sku"])
     products = {
         row["sku"]: row
-        for row in db.execute("SELECT sku,kind,components FROM products")
+        for row in db.execute("SELECT sku,kind,components FROM r_products")
         if row["sku"] in affected
     }
     parts_of = {
