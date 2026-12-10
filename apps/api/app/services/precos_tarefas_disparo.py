@@ -104,6 +104,7 @@ from app.models import (
 from app.models.alert import ESCOPO_ADM, ESCOPO_PESSOAL
 from app.models.pricing_tarefa import (
     AREA_VENDAS,
+    AREAS_SEM_CENTRO,
     COBRANCA_EQUIPE,
     COBRANCA_NENHUMA,
     COBRANCA_PLATAFORMA,
@@ -125,7 +126,10 @@ from app.services.precos_tarefas import (
     contas_dos_centros,
     da_equipe_que_veem,
     linha_do_resumo,
+    marcas_por_id,
+    nome_da_rede,
     nome_do_usuario,
+    redes_da_tarefa,
     rotulo_plataforma,
     usuarios_com_threema,
     usuarios_por_equipe,
@@ -225,7 +229,8 @@ class TarefaDoDisparo:
     (`informativo_tipo` e o usuário)."""
 
     id: UUID
-    segment_id: UUID
+    # M-722: None na tarefa sem centro (Marketing).
+    segment_id: UUID | None
     plataformas: tuple[str, ...]
     conta_ids: tuple[UUID, ...]
     tarefa: str
@@ -236,10 +241,15 @@ class TarefaDoDisparo:
     informativo_usuario_id: UUID | None = None
     # M-718: de qual Gerente é a tarefa (a linha do Resumo e o link do sino seguem a área).
     area: str = AREA_VENDAS
+    # M-722: a Marketing — as marcas (ids) e as redes (códigos) da mensagem do Informativo.
+    marca_ids: tuple[UUID, ...] = ()
+    redes: tuple[str, ...] = ()
 
     @property
     def centros(self) -> tuple[UUID, ...]:
-        return self.segment_ids or (self.segment_id,)
+        if self.segment_ids:
+            return self.segment_ids
+        return (self.segment_id,) if self.segment_id is not None else ()
 
     @classmethod
     def de(cls, t: PricingTarefa, centros: Iterable[UUID] = ()) -> TarefaDoDisparo:
@@ -255,6 +265,8 @@ class TarefaDoDisparo:
             informativo_tipo=t.informativo_tipo or INFORMATIVO_NENHUM,
             informativo_usuario_id=t.informativo_usuario_id,
             area=t.area or AREA_VENDAS,
+            marca_ids=tuple(t.marca_ids or ()),
+            redes=tuple(t.redes or ()),
         )
 
 
@@ -854,12 +866,61 @@ async def _avisar_falha_do_informativo(
             )
 
 
+def texto_do_informativo_sem_centro(
+    tarefa: str, marcas: Sequence[str], redes: Sequence[str]
+) -> str:
+    """M-722: a mensagem do Informativo da área sem centro (a Marketing): a linha "Informativo,
+    sem cobrança", a tarefa como na cobrança (`texto_da_cobranca` sem contas) e, no lugar das
+    linhas das contas, "Marcas: …" e "Redes sociais: …"."""
+    linhas = [
+        *([f"Marcas: {', '.join(marcas)}"] if marcas else []),
+        *([f"Redes sociais: {', '.join(redes)}"] if redes else []),
+    ]
+    corpo = texto_da_cobranca(tarefa, [])
+    return "\n".join([LINHA_INFORMATIVO, corpo, *([""] if linhas else []), *linhas])
+
+
+async def _informar_sem_centro(tarefa: TarefaDoDisparo, *, alvo: datetime) -> list[_Parte]:
+    """M-722: o Informativo da área sem centro (a Marketing): uma mensagem só, ao usuário do
+    Informativo (lá não há equipe da conta), com as marcas e as redes; o que não chegou vai ao
+    sino dos administradores, como nas outras. Não grava no Resumo."""
+    async with _db.session_scope() as s:
+        com_threema = await usuarios_com_threema(s)
+        informado = None
+        if tarefa.informativo_usuario_id is not None:
+            informado = await s.get(User, tarefa.informativo_usuario_id)
+        nomes = await marcas_por_id(s, tarefa.marca_ids)
+    marcas = sorted(
+        (nomes[m] for m in dict.fromkeys(tarefa.marca_ids) if m in nomes), key=str.casefold
+    )
+    # Na ordem das colunas (a gravada pode vir em outra), só as que existem.
+    redes = [nome_da_rede(r) for r in redes_da_tarefa(tarefa)]
+    texto = texto_do_informativo_sem_centro(tarefa.tarefa, marcas, redes)
+    partes = _partes(
+        tarefa,
+        [],
+        com_threema,
+        informado,
+        por_usuario=True,
+        texto=lambda *_a, **_k: texto,
+        motivo_sem_usuario=MOTIVO_SEM_USUARIO_INFORMATIVO,
+    )
+    for p in partes:
+        if p.para:
+            await _mandar(p, evento="precos_tarefa_informativo")
+    await _avisar_falha_do_informativo(tarefa, partes, alvo, {})
+    return partes
+
+
 async def informar(tarefa: TarefaDoDisparo, *, alvo: datetime) -> list[_Parte]:
     """O Informativo de um horário (M-504): manda as mensagens ("equipe": uma por equipe das
     contas; "usuario": uma só, com todas) e leva ao sino dos administradores o que não chegou.
     Não grava linha no Resumo. Tarefa sem nenhuma conta que ainda valha: nada a informar. Quem
     chama já conferiu o liga/desliga e o "não repetir" (`informativo_repete_a_cobranca`).
-    Devolve as partes (para o log e os testes)."""
+    Devolve as partes (para o log e os testes). M-722: a área sem centro (a Marketing) tem o
+    caminho dela (`_informar_sem_centro`)."""
+    if tarefa.area in AREAS_SEM_CENTRO:
+        return await _informar_sem_centro(tarefa, alvo=alvo)
     async with _db.session_scope() as s:
         contas = contas_da_tarefa(tarefa, await contas_dos_centros(s, tarefa.centros))
         com_threema = await usuarios_com_threema(s)

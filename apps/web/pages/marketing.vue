@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { podeVerGerente } from '~/lib/gerentes'
 
 // Abas: Criativos | Roteiros | Desempenho | Lives.
 //
@@ -27,15 +28,21 @@ const canCriativos = useCan('marketing_criativos', 'view')
 // tem Criativos continua vendo a aba Lives como antes.
 const canLivesSo = useCan('marketing_lives', 'view')
 const canLives = computed(() => canCriativos.value || canLivesSo.value)
+// M-722 (10/12/2026, Prévia 134): a aba "Gerente" (Tarefas e Resumo) depois de Lives, com a lista
+// PRÓPRIA da Marketing (area = 'marketing'). Quem vê: quem abre os Criativos (`marketing_criativos`,
+// lib/gerentes.ts); quem só tem as Lives não vê. Incluir, editar e excluir, só o administrador.
+const auth = useAuthStore()
+const canGerente = computed(() => podeVerGerente(auth.user, 'marketing'))
 const route = useRoute()
 const router = useRouter()
 
-type Aba = 'criativos' | 'roteiros' | 'desempenho' | 'lives'
+type Aba = 'criativos' | 'roteiros' | 'desempenho' | 'lives' | 'gerente'
 // ?aba= abre a aba direto. Aba que a pessoa não pode ver cai no padrão.
 function abaDaUrl(): Aba | null {
   const q = String(route.query.aba || '')
   if ((q === 'criativos' || q === 'roteiros' || q === 'desempenho') && canCriativos.value) return q
   if (q === 'lives' && canLives.value) return 'lives'
+  if (q === 'gerente' && canGerente.value) return 'gerente'
   return null
 }
 // Abre em Criativos; quem só tem a permissão de Lives cai direto nela.
@@ -43,6 +50,9 @@ function abaPadrao(): Aba {
   return canCriativos.value ? 'criativos' : canLives.value ? 'lives' : 'criativos'
 }
 const aba = ref<Aba>(abaDaUrl() ?? abaPadrao())
+// M-722: a sub-aba do Gerente no endereço (?aba=gerente&gerente=tarefas|resumo; o link do sino abre o
+// Resumo). Fora do Gerente o ?gerente= sai.
+const gerenteAba = ref<'tarefas' | 'resumo'>(route.query.gerente === 'resumo' ? 'resumo' : 'tarefas')
 
 const focoRoteiro = ref<string | null>(null)
 const roteirosEl = ref<{ abrir: (id: string) => void } | null>(null)
@@ -59,8 +69,11 @@ onMounted(async () => {
 })
 
 // A aba vai pra URL (?aba=), pra dar F5 e mandar link.
-watch(aba, (a) => {
-  void router.replace({ query: { ...route.query, aba: a } })
+watch([aba, gerenteAba], ([a, g]) => {
+  const query: Record<string, any> = { ...route.query, aba: a }
+  if (a === 'gerente') query.gerente = g
+  else delete query.gerente
+  void router.replace({ query })
 })
 
 definePageMeta({
@@ -138,6 +151,14 @@ definePageMeta({
           @click="aba = 'lives'">
           Lives
         </button>
+        <!-- M-722: Gerente (Tarefas e Resumo), depois de Lives; quem abre os Criativos. -->
+        <button v-if="canGerente"
+          class="aba-padrao"
+          :class="aba === 'gerente' && 'aba-ativa'"
+          data-aba-gerente
+          @click="aba = 'gerente'">
+          Gerente
+        </button>
       </div>
     </div>
 
@@ -152,5 +173,6 @@ definePageMeta({
     />
     <MarketingDesempenho v-else-if="aba === 'desempenho' && canCriativos" />
     <MarketingLives v-else-if="aba === 'lives' && canLives" />
+    <GerenteArea v-else-if="aba === 'gerente' && canGerente" v-model:aba="gerenteAba" area="marketing" />
   </div>
 </template>

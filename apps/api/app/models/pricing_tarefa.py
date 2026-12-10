@@ -97,6 +97,9 @@ AREAS: tuple[str, ...] = (
     AREA_CONTAS,
     AREA_ATENDIMENTO,
 )
+# M-722 (migration 0605): as áreas cuja tarefa não tem centro de custo (nem plataforma, nem conta).
+# A Marketing tem as marcas e as redes sociais; a Contas (M-728, Financeiro) vem depois.
+AREAS_SEM_CENTRO: tuple[str, ...] = (AREA_MARKETING, AREA_CONTAS)
 
 
 def _in(coluna: str, valores: tuple) -> str:
@@ -128,6 +131,10 @@ class PricingTarefa(Base):
         CheckConstraint("btrim(tarefa) <> ''", name="tarefa_preenchida"),
         # M-718 (migration 0604): a área da tarefa.
         CheckConstraint(_in("area", AREAS), name="area"),
+        # M-722 (migration 0605): sem centro só nas áreas sem centro (Marketing, Contas).
+        CheckConstraint(
+            f"segment_id IS NOT NULL OR {_in('area', AREAS_SEM_CENTRO)}", name="centro"
+        ),
         Index("ix_pricing_tarefas_segment_id", "segment_id"),
     )
 
@@ -141,10 +148,11 @@ class PricingTarefa(Base):
     # M-501 (05/12/2026, migration 0573): os centros da tarefa moram em
     # `pricing_tarefa_centros` (um ou mais). Esta coluna fica só para compatibilidade: é
     # gravada com o PRIMEIRO centro da lista, A–Z pelo nome (`services/precos_tarefas`).
-    segment_id: Mapped[UUID] = mapped_column(
+    # M-722 (migration 0605): vazia só nas áreas sem centro (`AREAS_SEM_CENTRO`).
+    segment_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("segments.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
     )
     # Valores de `PricingPlatform` ('amazon', 'mercadolivre'...), A–Z.
     plataformas: Mapped[list[str]] = mapped_column(
@@ -207,6 +215,17 @@ class PricingTarefa(Base):
     # da Vendas; não muda depois de criada.
     area: Mapped[str] = mapped_column(
         Text, nullable=False, default=AREA_VENDAS, server_default=text("'vendas'")
+    )
+    # M-722 (10/12/2026, migration 0605): a Marketing — as marcas (ids de `marcas`, sem FK, como
+    # o `conta_ids`) e as redes sociais (os códigos de `redes_sociais.plataforma`, nunca o nome).
+    marca_ids: Mapped[list[UUID]] = mapped_column(
+        ARRAY(PG_UUID(as_uuid=True)),
+        nullable=False,
+        default=list,
+        server_default=text("'{}'::uuid[]"),
+    )
+    redes: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, default=list, server_default=text("'{}'::text[]")
     )
 
 

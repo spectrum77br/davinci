@@ -202,7 +202,8 @@ async def test_a_lista_de_cada_area_e_propria(client: AsyncClient, auth_as, cena
     assert [t["tarefa"] for t in r.json()] == [TAREFA]
 
     # Área que ainda não tem tela (ou que não existe): 422 nas leituras e no Incluir.
-    for area in ("marketing", "compras", "ESTOQUE"):
+    # (M-722: a Marketing ganhou tela; a Contas não tem.)
+    for area in ("contas", "compras", "ESTOQUE"):
         assert (await client.get("/api/pricing/tarefas", params={"area": area})).status_code == 422
         assert (
             await client.get("/api/pricing/resumo", params={"area": area, "dept": "celular"})

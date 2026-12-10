@@ -41,7 +41,8 @@ const aba = computed<'tarefas' | 'resumo' | ''>(() => {
   return ''
 })
 
-const centros = useCentrosDasTarefas()
+// M-722: a Marketing não tem centro (a lista e o Resumo dela não usam os centros).
+const centros = useCentrosDasTarefas(props.area !== 'marketing')
 </script>
 
 <template>

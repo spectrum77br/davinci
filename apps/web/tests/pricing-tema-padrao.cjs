@@ -133,7 +133,8 @@ const pt = ler('components/PrecosTarefas.vue')
     assert.match(t, new RegExp(`'text-muted-foreground': l\\.nova && !l\\.${c}`), `${c}: cinza só na linha nova`)
   }
   // 04/12/2026: + o filtro Departamento ▾ (as Tarefas mostram todos os departamentos).
-  assert.equal(pt.tpl.split(LIGADO).length - 1, 3, 'Departamento, Plataforma e Contas')
+  // M-722: + Marcas ▾ / Redes sociais ▾ da Marketing (um laço só).
+  assert.equal(pt.tpl.split(LIGADO).length - 1, 4, 'Departamento, Plataforma, Contas e os da Marketing')
   assert.doesNotMatch(pt.tpl, /border-blue-400|text-blue-700/)
 }
 const pr = ler('components/PrecosResumo.vue')
@@ -142,7 +143,8 @@ const pr = ler('components/PrecosResumo.vue')
   assert.match(t, /^<table class="tabela-padrao w-full min-w-\[1000px\] table-fixed text-xs border-collapse">/)
   assert.doesNotMatch(t, HOVERS_VELHOS)
   assert.match(t, /class="truncate text-muted-foreground" data-escreva-melhoria>Escreva a melhoria</, '"Escreva a melhoria" cinza fica')
-  assert.equal(pr.tpl.split(LIGADO).length - 1, 5, 'Departamento (04/12/2026), Plataforma, Contas, Equipes e Data')
+  // M-722: + Marcas ▾ / Redes sociais ▾ da Marketing (um laço só).
+  assert.equal(pr.tpl.split(LIGADO).length - 1, 6, 'Departamento (04/12/2026), Plataforma, Contas, Equipes, Data e os da Marketing')
   assert.ok(pr.tpl.includes(LAYOUT_LIGADO), 'Layout do Resumo cheio')
   assert.doesNotMatch(pr.tpl, /border-blue-400|text-blue-700/)
 }

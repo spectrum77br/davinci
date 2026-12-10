@@ -3,10 +3,13 @@
 import { onMounted, ref } from 'vue'
 import { CENTROS_RESERVA, centrosDasRaizes, type CentroDasTarefas, type SegmentoRaiz } from '~/lib/gerentes'
 
-export function useCentrosDasTarefas() {
+// M-722: `ler` falso (a Marketing, sem centro) não lê /api/segments (quem não tem Segmentos levaria
+// um 403 à toa).
+export function useCentrosDasTarefas(ler = true) {
   const { api } = useApi()
   const centros = ref<CentroDasTarefas[]>(CENTROS_RESERVA.map((c) => ({ ...c })))
   onMounted(async () => {
+    if (!ler) return
     try {
       centros.value = centrosDasRaizes(await api<SegmentoRaiz[]>('/api/segments'))
     } catch {

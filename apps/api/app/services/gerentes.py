@@ -9,9 +9,10 @@ Quem vê (decisão do Eduardo, 10/12/2026: "quem já vê a tela"; nenhuma permis
 tarefas e o Resumo de cada área seguem quem abre a tela dela. A Vendas fica como antes (a lista
 com o ver de `tabela_precos_tarefas`, o Resumo com o ver de `tabela_precos`). O Estoque: quem abre
 o Estoque (`erp_acesso`: o ERP inteiro, a Movimentação ou a Produtos). A Conciliação (M-723): quem
-tem o ver de `conciliacao` (quem só tem a Margem abre a tela, mas não o Gerente). Incluir, editar e excluir
-continuam só do administrador, em todas. A regra é uma função (`Regra`), não uma lista de
-permissões: cabe "só administrador" e telas sem permissão própria (o ERP).
+tem o ver de `conciliacao` (quem só tem a Margem abre a tela, mas não o Gerente). A Marketing
+(M-722): quem abre os Criativos (`marketing_criativos`; quem só tem as Lives não vê o Gerente).
+Incluir, editar e excluir continuam só do administrador, em todas. A regra é uma função (`Regra`),
+não uma lista de permissões: cabe "só administrador" e telas sem permissão própria (o ERP).
 
 `AREAS_COM_TELA`: as áreas que já têm a aba; as outras do CHECK (models/pricing_tarefa.AREAS) a
 API recusa com 422 até a tela delas entrar.
@@ -26,7 +27,7 @@ from typing import Literal
 from fastapi import HTTPException, status
 
 from app.models import User, UserRole
-from app.models.pricing_tarefa import AREA_CONCILIACAO, AREA_ESTOQUE, AREA_VENDAS
+from app.models.pricing_tarefa import AREA_CONCILIACAO, AREA_ESTOQUE, AREA_MARKETING, AREA_VENDAS
 
 Oque = Literal["tarefas", "resumo"]
 
@@ -82,6 +83,15 @@ REGRAS: Mapping[str, RegraDaArea] = {
         "tabela_precos",
     ),
     AREA_ESTOQUE: RegraDaArea("Estoque", ve_o_estoque, ve_o_estoque, "estoque", "estoque", True),
+    # M-722: o administrador abre a Marketing, então o aviso vai ao sino de todos eles (como na
+    # Vendas). A tarefa de lá não tem centro (models/pricing_tarefa.AREAS_SEM_CENTRO).
+    AREA_MARKETING: RegraDaArea(
+        "Marketing",
+        com_permissao("marketing_criativos"),
+        com_permissao("marketing_criativos"),
+        "marketing_criativos",
+        "marketing_criativos",
+    ),
     # M-723: o administrador abre a Conciliação, então o aviso vai ao sino de todos eles (como na
     # Vendas) e a quem tem o ver de `conciliacao`.
     AREA_CONCILIACAO: RegraDaArea(
@@ -137,6 +147,8 @@ def areas_do_resumo(user: User) -> list[str]:
 LINKS_DO_RESUMO: Mapping[str, str] = {
     AREA_ESTOQUE: "/erp-produtos?gerente=resumo",
     AREA_CONCILIACAO: "/conciliacao?visao=gerente&gerente=resumo",
+    # M-722: a aba Gerente da Marketing (?aba=gerente) e a sub-aba Resumo.
+    AREA_MARKETING: "/marketing?aba=gerente&gerente=resumo",
 }
 
 

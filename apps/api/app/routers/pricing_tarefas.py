@@ -27,6 +27,10 @@ leem uma área por vez (`?area=`; ausente = Vendas, como antes), para quem vê a
 Vendas com as permissões de antes; o Estoque, quem abre o Estoque). O POST grava a área do corpo
 (ausente = Vendas); a edição não a muda. A melhoria vale na linha de uma área cujo Resumo a pessoa
 lê.
+
+M-722 (10/12/2026): a área sem centro (a Marketing, `AREAS_SEM_CENTRO`) lê a lista e o Resumo sem
+`segment_id`/`dept` (são ignorados); as opções dela trazem as marcas e as redes sociais no lugar das
+plataformas e das contas.
 Criar, editar e excluir são conferidos na rota (`require_admin`), como em /tarefas. As regras
 da M-218 (422 com frase curta) ficam em `services/precos_tarefas.aplicar`. M-504 (05/12/2026): o
 corpo aceita a cobrança "nenhuma" e o Informativo (`informativo_tipo`, `informativo_usuario_id`;
@@ -58,7 +62,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.deps.auth import require_active_user, require_admin
 from app.models import PricingTarefa, PricingTarefaResumo, User, UserRole
-from app.models.pricing_tarefa import AREA_VENDAS
+from app.models.pricing_tarefa import AREA_VENDAS, AREAS_SEM_CENTRO
 from app.schemas.pricing_tarefas import (
     MelhoriaIn,
     ResumoListaOut,
@@ -159,8 +163,10 @@ async def listar_tarefas(
     # M-501: com o centro, as tarefas que o têm entre os seus (a tela de antes lê um
     # departamento por vez); sem ele, todas, uma vez só. M-718: só as da área (ausente =
     # Vendas): a lista de cada Gerente é própria.
-    stmt = select(PricingTarefa).where(PricingTarefa.area == gerentes.validar_area(area))
-    if segment_id is not None or dept:
+    area_ok = gerentes.validar_area(area)
+    stmt = select(PricingTarefa).where(PricingTarefa.area == area_ok)
+    # M-722: a área sem centro ignora o centro pedido (as tarefas dela não têm).
+    if area_ok not in AREAS_SEM_CENTRO and (segment_id is not None or dept):
         raiz = await _departamento(session, segment_id, dept)
         stmt = stmt.where(svc.clausula_tarefas_do_centro(raiz))
     rows = (await session.execute(stmt)).scalars().all()
@@ -173,11 +179,19 @@ async def opcoes_das_tarefas(
     user: Annotated[User, Depends(_ver_area("tarefas"))],
     segment_id: list[UUID] | None = Query(None),
     dept: list[str] | None = Query(None),
+    area: str | None = Query(None),
 ) -> TarefasOpcoesOut:
     # M-718: as opções são as mesmas em toda área (centros, plataformas, contas e usuários); o
     # `?area=` só decide quem lê.
     # Quem só vê recebe as plataformas e as contas (o "Todas (N)" das células, M-219 item 4);
     # os usuários e as equipes da Cobrança são do menu, que só o administrador abre.
+    # M-722: a área sem centro (a Marketing): as marcas e as redes no lugar dos centros, das
+    # plataformas e das contas (sem `segment_id`/`dept`).
+    area_ok = gerentes.validar_area(area)
+    if area_ok in AREAS_SEM_CENTRO:
+        return await svc.opcoes_sem_centro(
+            session, area_ok, com_usuarios=user.role == UserRole.ADMIN
+        )
     centros = await _centros_da_consulta(session, segment_id, dept)
     return await svc.opcoes(session, centros, com_usuarios=user.role == UserRole.ADMIN)
 
@@ -197,8 +211,10 @@ async def criar_tarefa(
         raise _recusa(e) from e
     session.add(t)
     await session.flush()
-    # M-501: os centros depois da tarefa (a FK da ligação aponta para ela).
-    await svc.gravar_centros(session, t.id, centros or [t.segment_id])
+    # M-501: os centros depois da tarefa (a FK da ligação aponta para ela). M-722: a tarefa sem
+    # centro (Marketing) não tem nenhum.
+    if t.segment_id is not None:
+        await svc.gravar_centros(session, t.id, centros or [t.segment_id])
     await session.commit()
     await session.refresh(t)
     logger.info(
@@ -365,15 +381,20 @@ async def listar_resumo(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="A data inicial precisa ser antes da final.",
         )
-    raiz = await _departamento(session, segment_id, dept)
+    area_ok = gerentes.validar_area(area)
+    sem_centro = area_ok in AREAS_SEM_CENTRO
     equipes = await svc.equipes_que_ve(session, user)
     filtros = [
         # M-718: só as linhas da área (ausente = Vendas).
-        PricingTarefaResumo.area == gerentes.validar_area(area),
-        PricingTarefaResumo.segment_id == raiz,
+        PricingTarefaResumo.area == area_ok,
         svc.clausula_resumo_visivel(equipes),
         svc.clausula_periodo(de, ate),
     ]
+    # M-722: a área sem centro (a Marketing) lê sem o centro.
+    if not sem_centro:
+        filtros.append(
+            PricingTarefaResumo.segment_id == await _departamento(session, segment_id, dept)
+        )
     if erro is not None:
         filtros.append(PricingTarefaResumo.erro.is_(erro))
     rows = (
@@ -388,10 +409,14 @@ async def listar_resumo(
         .scalars()
         .all()
     )
-    return ResumoListaOut(
-        linhas=[svc.resumo_out(r) for r in rows[: svc.TETO_RESUMO]],
-        cortado=len(rows) > svc.TETO_RESUMO,
-    )
+    linhas = [svc.resumo_out(r) for r in rows[: svc.TETO_RESUMO]]
+    if sem_centro:
+        # M-722: as marcas e as redes da tarefa de cada linha (as de hoje).
+        da_tarefa = await svc.marcas_e_redes_das_linhas(session, rows[: svc.TETO_RESUMO])
+        for out in linhas:
+            if out.tarefa_id in da_tarefa:
+                out.marcas, out.redes = da_tarefa[out.tarefa_id]
+    return ResumoListaOut(linhas=linhas, cortado=len(rows) > svc.TETO_RESUMO)
 
 
 async def _le_algum_resumo(user: Annotated[User, Depends(require_active_user)]) -> User:

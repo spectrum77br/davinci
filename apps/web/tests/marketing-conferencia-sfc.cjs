@@ -129,12 +129,14 @@ for (const m of tpl.matchAll(/(?<!dark:)\btext-(?:emerald|red|amber)-\d00\b(?![^
 {
   const s = pagina.script
   const t = pagina.tpl
-  assert.match(s, /type Aba = 'criativos' \| 'roteiros' \| 'desempenho' \| 'lives'\n/, 'só as 4 abas')
+  // M-722 (10/12/2026): + a aba Gerente (Tarefas e Resumo da Marketing), depois de Lives.
+  assert.match(s, /type Aba = 'criativos' \| 'roteiros' \| 'desempenho' \| 'lives' \| 'gerente'\n/, 'só as 5 abas')
   assert.match(s, /const canCriativos = useCan\('marketing_criativos', 'view'\)/, 'permissão de Criativos')
   assert.match(s, /if \(!canCriativos\.value && !canLives\.value\) await navigateTo\('\/403'\)/, 'guarda 403 (quem só tem Lives entra)')
   // ?aba= lido no setup e escrito na troca.
   assert.match(s, /const aba = ref<Aba>\(abaDaUrl\(\) \?\? abaPadrao\(\)\)/, 'lê ?aba=, senão o padrão')
-  assert.match(s, /watch\(aba, \(a\) => \{\s*void router\.replace\(\{ query: \{ \.\.\.route\.query, aba: a \} \}\)\s*\}\)/, 'escreve a aba na URL')
+  // (M-722: com o ?gerente= da sub-aba do Gerente; fora dele, sai.)
+  assert.match(s, /watch\(\[aba, gerenteAba\], \(\[a, g\]\) => \{\s*const query: Record<string, any> = \{ \.\.\.route\.query, aba: a \}\s*if \(a === 'gerente'\) query\.gerente = g\s*else delete query\.gerente\s*void router\.replace\(\{ query \}\)\s*\}\)/, 'escreve a aba na URL')
   // Nada da Conferência nem dos painéis de Ads sobrou na página (nem rede, nem estado).
   // Comentários contam a história; o que vale é o código e a tela.
   const codigo = s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
@@ -152,7 +154,7 @@ for (const m of tpl.matchAll(/(?<!dark:)\btext-(?:emerald|red|amber)-\d00\b(?![^
   ]) assert.ok(!tela.includes(fora), `não aparece mais no Marketing: ${fora}`)
   // Um botão por aba, cada um com a permissão de antes; Criativos primeiro.
   const botoes = [...t.matchAll(/<button v-if="(\w+)"[\s\S]*?@click="aba = '(\w+)'">/g)].map((m) => `${m[2]}:${m[1]}`)
-  assert.deepEqual(botoes, ['criativos:canCriativos', 'roteiros:canCriativos', 'desempenho:canCriativos', 'lives:canLives'])
+  assert.deepEqual(botoes, ['criativos:canCriativos', 'roteiros:canCriativos', 'desempenho:canCriativos', 'lives:canLives', 'gerente:canGerente'])
   assert.match(t, /<MarketingCriativos\s+v-if="aba === 'criativos' && canCriativos"\s+@abrir-roteiro="abrirRoteiro"/)
   assert.match(t, /<MarketingRoteiros\s+v-else-if="aba === 'roteiros' && canCriativos"\s+ref="roteirosEl"\s+:foco="focoRoteiro"/)
   assert.match(t, /<MarketingDesempenho v-else-if="aba === 'desempenho' && canCriativos" \/>/)
@@ -170,9 +172,12 @@ for (const m of tpl.matchAll(/(?<!dark:)\btext-(?:emerald|red|amber)-\d00\b(?![^
   // abaDaUrl e abaPadrao de verdade, com permissões falsas.
   const ini = s.indexOf('function abaDaUrl')
   const corpo = transpile(s.slice(ini, s.indexOf('const aba = ref')), ts.ModuleKind.ESNext)
-  const aba = (q, perms) => new Function('route', 'canCriativos', 'canLives', `${corpo}; return abaDaUrl() ?? abaPadrao()`)(
-    { query: q }, { value: !!perms.criativos }, { value: !!perms.criativos || !!perms.lives },
+  // (M-722: o Gerente é de quem abre os Criativos.)
+  const aba = (q, perms) => new Function('route', 'canCriativos', 'canLives', 'canGerente', `${corpo}; return abaDaUrl() ?? abaPadrao()`)(
+    { query: q }, { value: !!perms.criativos }, { value: !!perms.criativos || !!perms.lives }, { value: !!perms.criativos },
   )
+  assert.equal(aba({ aba: 'gerente' }, { criativos: true }), 'gerente', 'M-722: ?aba=gerente abre o Gerente')
+  assert.equal(aba({ aba: 'gerente' }, { lives: true }), 'lives', 'M-722: quem só tem Lives não abre o Gerente')
   assert.equal(aba({}, { criativos: true }), 'criativos', 'padrão: Criativos')
   assert.equal(aba({}, { lives: true }), 'lives', 'quem só tem Lives cai nela')
   assert.equal(aba({ aba: 'roteiros' }, { criativos: true }), 'roteiros')

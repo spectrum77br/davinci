@@ -43,6 +43,7 @@ from app.deps.team_scope import numero_da_equipe
 from app.models import (
     Alert,
     AlertType,
+    Marca,
     PricingAccount,
     PricingPlatform,
     PricingTarefa,
@@ -55,7 +56,10 @@ from app.models import (
 )
 from app.models.pricing import CANAL_KIT
 from app.models.pricing_tarefa import (
+    AREA_MARKETING,
     AREA_VENDAS,
+    AREAS_SEM_CENTRO,
+    COBRANCA_NENHUMA,
     COBRANCA_USUARIO,
     INFORMATIVO_NENHUM,
     INFORMATIVO_USUARIO,
@@ -67,6 +71,7 @@ from app.models.pricing_tarefa import (
 from app.schemas.pricing_tarefas import (
     ContaDaTarefaOut,
     EquipeDaCobranca,
+    MarcaDaTarefaOut,
     PlataformaOpcao,
     ResumoOut,
     TarefaOut,
@@ -110,6 +115,26 @@ FRASE_SEMANAL_1X = "1x por semana: vezes por dia tem de ser 1."
 FRASE_SEM_CENTRO = "Escolha pelo menos um centro de custo."
 FRASE_CENTRO_INVALIDO = "Centro de custo inválido."
 FRASE_CONTA_OUTRO_CENTRO = "Conta de outro centro de custo."
+
+# M-722 (10/12/2026): a Marketing. As redes sociais das colunas, na ordem e com o nome da tela
+# (apps/web/lib/redesSociais.ts; os códigos de `redes_sociais.plataforma`). Enquanto o cadastro
+# Redes sociais (M-720) não estiver no ar, são estas 6.
+REDES_DA_MARKETING: tuple[tuple[str, str], ...] = (
+    ("instagram", "Instagram"),
+    ("facebook", "Facebook"),
+    ("twitter", "X (Twitter)"),
+    ("tiktok", "TikTok"),
+    ("youtube", "YouTube"),
+    ("shopee", "Shopee Vídeo"),
+)
+FRASE_SEM_MARCA = "Escolha pelo menos uma marca."
+FRASE_MARCA_INVALIDA = "Marca inválida."
+FRASE_SEM_REDE = "Escolha pelo menos uma rede social."
+FRASE_REDE_INVALIDA = "Rede social inválida."
+FRASE_SO_NA_MARKETING = "Marcas e redes sociais são só da Marketing."
+FRASE_SEM_CENTRO_NA_AREA = "Esta área não tem centro de custo, plataforma nem conta."
+FRASE_SEM_COBRANCA_NA_AREA = "Esta área não tem cobrança: só o Informativo."
+FRASE_INFORMATIVO_DA_AREA = "Informativo: Nenhum ou um usuário."
 
 
 class TarefaInvalidaError(ValueError):
@@ -541,9 +566,25 @@ async def aplicar(
     e o último horário já vencido da frequência nova (sem olhar o fim de semana; nunca
     recua), e vale o próximo horário. Regravar a mesma frequência não mexe."""
     frequencia_antes = (tarefa.vezes_por_dia, tarefa.dia_da_semana)
+    # M-722: a área sem centro (a Marketing) não tem centro, plataforma, conta nem cobrança; a
+    # Marketing tem as marcas e as redes sociais. As outras áreas (a Contas, M-728, também) não
+    # aceitam marcas nem redes.
+    sem_centro = (tarefa.area or AREA_VENDAS) in AREAS_SEM_CENTRO
     centros_pedidos = _centros_do_corpo(dados)
     centros_novos: list[UUID] | None = None
-    if nova or centros_pedidos is not None:
+    if sem_centro:
+        _recusar_o_que_a_area_nao_tem(dados)
+        if nova:
+            tarefa.segment_id = None
+            tarefa.plataformas = []
+            tarefa.conta_ids = []
+            tarefa.cobranca_tipo = COBRANCA_NENHUMA
+            tarefa.cobranca_usuario_id = None
+    if (tarefa.area or AREA_VENDAS) == AREA_MARKETING:
+        await _aplicar_marcas_e_redes(session, tarefa, dados, nova=nova)
+    elif dados.get("marca_ids") or dados.get("redes"):
+        raise TarefaInvalidaError(FRASE_SO_NA_MARKETING)
+    if not sem_centro and (nova or centros_pedidos is not None):
         centros_novos = await _centros_validos(session, centros_pedidos or [])
         # Só para compatibilidade (a tela de antes e quem lê a coluna): o primeiro A–Z.
         tarefa.segment_id = centros_novos[0]
@@ -586,9 +627,10 @@ async def aplicar(
     if not nova and dados.get("ativo") is not None:
         tarefa.ativo = bool(dados["ativo"])
 
-    # Cobrança: o tipo final e o usuário (só no tipo "usuario").
+    # Cobrança: o tipo final e o usuário (só no tipo "usuario"). M-722: a área sem centro fica
+    # sempre "nenhuma" (acima).
     mexeu_cobranca = nova or "cobranca_tipo" in dados or "cobranca_usuario_id" in dados
-    if mexeu_cobranca:
+    if mexeu_cobranca and not sem_centro:
         tipo = dados.get("cobranca_tipo", None if nova else tarefa.cobranca_tipo)
         if tipo not in TIPOS_COBRANCA:
             raise TarefaInvalidaError("Cobrança inválida.")
@@ -609,6 +651,9 @@ async def aplicar(
             tipo = dados.get("informativo_tipo", tarefa.informativo_tipo)
         if tipo not in TIPOS_INFORMATIVO:
             raise TarefaInvalidaError("Informativo inválido.")
+        if sem_centro and tipo not in (INFORMATIVO_NENHUM, INFORMATIVO_USUARIO):
+            # M-722: sem conta não há equipe da conta: Nenhum ou um usuário.
+            raise TarefaInvalidaError(FRASE_INFORMATIVO_DA_AREA)
         if tipo == INFORMATIVO_USUARIO:
             usuario = dados.get(
                 "informativo_usuario_id", None if nova else tarefa.informativo_usuario_id
@@ -619,11 +664,15 @@ async def aplicar(
         tarefa.informativo_tipo = tipo
         tarefa.informativo_usuario_id = usuario
 
-    # Plataformas e contas.
-    if nova or "plataformas" in dados:
+    # Plataformas e contas (M-722: a área sem centro não tem; ficaram vazias acima).
+    if sem_centro:
+        pass
+    elif nova or "plataformas" in dados:
         tarefa.plataformas = _plataformas(dados.get("plataformas"))
     plataformas = set(tarefa.plataformas or ())
-    if nova or "conta_ids" in dados:
+    if sem_centro:
+        pass
+    elif nova or "conta_ids" in dados:
         pedidas = list(dict.fromkeys(dados.get("conta_ids") or ()))
         if pedidas:
             centros = (
@@ -669,6 +718,81 @@ async def aplicar(
     return centros_novos
 
 
+def _recusar_o_que_a_area_nao_tem(dados: dict[str, Any]) -> None:
+    """M-722: a área sem centro (a Marketing) recusa centro, plataforma e conta (preenchidos) e a
+    cobrança que não é "nenhuma" (vazios e "nenhuma" passam: a tela manda o corpo de sempre)."""
+    if (
+        dados.get("segment_id")
+        or dados.get("segment_ids")
+        or dados.get("plataformas")
+        or dados.get("conta_ids")
+    ):
+        raise TarefaInvalidaError(FRASE_SEM_CENTRO_NA_AREA)
+    tipo = dados.get("cobranca_tipo")
+    if (tipo is not None and tipo != COBRANCA_NENHUMA) or dados.get("cobranca_usuario_id"):
+        raise TarefaInvalidaError(FRASE_SEM_COBRANCA_NA_AREA)
+
+
+async def _aplicar_marcas_e_redes(
+    session: AsyncSession, tarefa: PricingTarefa, dados: dict[str, Any], *, nova: bool
+) -> None:
+    """M-722: as marcas (pelo menos uma, cada uma de Cadastros › Marcas e ativa; a desativada só
+    fica se já estava na tarefa; o repetido conta uma vez) e as redes sociais (pelo menos uma,
+    dos códigos de `REDES_DA_MARKETING`, gravadas na ordem das colunas). Na edição, só o que
+    veio."""
+    if nova or "marca_ids" in dados:
+        pedidas = list(dict.fromkeys(dados.get("marca_ids") or ()))
+        if not pedidas:
+            raise TarefaInvalidaError(FRASE_SEM_MARCA)
+        ativas = {
+            r.id: bool(r.ativo)
+            for r in await session.execute(
+                select(Marca.id, Marca.ativo).where(Marca.id.in_(pedidas))
+            )
+        }
+        ja_tinha = set() if nova else set(tarefa.marca_ids or ())
+        if len(ativas) != len(pedidas) or any(not ativas[m] and m not in ja_tinha for m in pedidas):
+            raise TarefaInvalidaError(FRASE_MARCA_INVALIDA)
+        tarefa.marca_ids = pedidas
+    if nova or "redes" in dados:
+        codigos = [c for c, _ in REDES_DA_MARKETING]
+        pedidas_r = {str(r).strip().lower() for r in dados.get("redes") or ()}
+        if not pedidas_r:
+            raise TarefaInvalidaError(FRASE_SEM_REDE)
+        if not pedidas_r <= set(codigos):
+            raise TarefaInvalidaError(FRASE_REDE_INVALIDA)
+        tarefa.redes = [c for c in codigos if c in pedidas_r]
+
+
+async def marcas_por_id(session: AsyncSession, ids: Iterable[UUID]) -> dict[UUID, str]:
+    """M-722: marca → o nome de hoje (Cadastros › Marcas). A apagada não volta."""
+    lista = list(dict.fromkeys(ids))
+    if not lista:
+        return {}
+    rows = await session.execute(select(Marca.id, Marca.nome).where(Marca.id.in_(lista)))
+    return {r.id: r.nome or "" for r in rows}
+
+
+def marcas_da_tarefa(tarefa: Any, nomes: dict[UUID, str]) -> list[MarcaDaTarefaOut]:
+    """As marcas da tarefa que ainda existem, A–Z pelo nome."""
+    marcas = [
+        MarcaDaTarefaOut(id=m, nome=nomes[m])
+        for m in dict.fromkeys(tarefa.marca_ids or ())
+        if m in nomes
+    ]
+    return sorted(marcas, key=lambda m: (m.nome.casefold(), str(m.id)))
+
+
+def redes_da_tarefa(tarefa: Any) -> list[str]:
+    """As redes da tarefa que existem, na ordem das colunas."""
+    tem = set(tarefa.redes or ())
+    return [c for c, _ in REDES_DA_MARKETING if c in tem]
+
+
+def nome_da_rede(codigo: str) -> str:
+    return dict(REDES_DA_MARKETING).get(codigo, codigo)
+
+
 def _nao_disparar_para_tras(tarefa: PricingTarefa, agora: datetime) -> None:
     """A frequência mudou (M-345 item 7): o último horário já vencido da nova conta como
     disparado, para nada sair para trás; `ultimo_disparo_em` nunca recua."""
@@ -707,12 +831,15 @@ async def tarefas_out(session: AsyncSession, tarefas: Sequence[PricingTarefa]) -
                 await session.execute(select(User).where(User.id.in_(list(ids_pessoas))))
             ).scalars()
         }
+    # M-722: os nomes das marcas da Marketing (uma leitura para todas).
+    nomes_marcas = await marcas_por_id(session, {m for t in tarefas for m in t.marca_ids or ()})
     saida: list[TarefaOut] = []
     for t in tarefas:
         cobrado = pessoas.get(t.cobranca_usuario_id) if t.cobranca_usuario_id else None
         informado = pessoas.get(t.informativo_usuario_id) if t.informativo_usuario_id else None
         plataformas = sorted(t.plataformas or (), key=lambda v: rotulo_plataforma(v).lower())
-        seus = centros.get(t.id) or [t.segment_id]
+        # M-722: a tarefa sem centro (Marketing) vem com a lista vazia.
+        seus = centros.get(t.id) or ([t.segment_id] if t.segment_id is not None else [])
         deles = set(seus)
         dos_centros = [c for c in todas_as_contas if c.segment_id in deles]
         saida.append(
@@ -746,6 +873,8 @@ async def tarefas_out(session: AsyncSession, tarefas: Sequence[PricingTarefa]) -
                 else None,
                 ultimo_disparo_em=t.ultimo_disparo_em,
                 area=t.area or AREA_VENDAS,
+                marcas=marcas_da_tarefa(t, nomes_marcas),
+                redes=redes_da_tarefa(t),
             )
         )
     saida.sort(
@@ -755,6 +884,54 @@ async def tarefas_out(session: AsyncSession, tarefas: Sequence[PricingTarefa]) -
         )
     )
     return saida
+
+
+async def opcoes_sem_centro(
+    session: AsyncSession, area: str, *, com_usuarios: bool = True
+) -> TarefasOpcoesOut:
+    """M-722: as opções da área sem centro (a Marketing): sem plataformas, contas e equipes; as
+    marcas ATIVAS de Cadastros › Marcas (A–Z; quem vê a Marketing não lê /api/marcas) e as redes
+    sociais (na ordem das colunas); os usuários com Threema só para o administrador (o menu do
+    Informativo é dele)."""
+    marcas: list[MarcaDaTarefaOut] = []
+    redes: list[PlataformaOpcao] = []
+    if area == AREA_MARKETING:
+        rows = await session.execute(
+            select(Marca.id, Marca.nome).where(Marca.ativo.is_(True)).order_by(Marca.nome)
+        )
+        marcas = sorted(
+            (MarcaDaTarefaOut(id=r.id, nome=r.nome or "") for r in rows),
+            key=lambda m: (m.nome.casefold(), str(m.id)),
+        )
+        redes = [PlataformaOpcao(valor=c, rotulo=n) for c, n in REDES_DA_MARKETING]
+    usuarios = await usuarios_com_threema(session) if com_usuarios else []
+    return TarefasOpcoesOut(
+        plataformas=[],
+        contas=[],
+        usuarios=[UsuarioDaCobrancaOut(id=u.id, nome=nome_do_usuario(u) or "") for u in usuarios],
+        equipes=[],
+        marcas=marcas,
+        redes=redes,
+    )
+
+
+async def marcas_e_redes_das_linhas(
+    session: AsyncSession, linhas: Sequence[PricingTarefaResumo]
+) -> dict[UUID, tuple[list[str], list[str]]]:
+    """M-722: tarefa → (os nomes das marcas, os códigos das redes) de hoje, para as linhas do
+    Resumo da Marketing (a linha não guarda; a tarefa apagada fica sem)."""
+    ids = list({linha.tarefa_id for linha in linhas if linha.tarefa_id is not None})
+    if not ids:
+        return {}
+    tarefas = (
+        (await session.execute(select(PricingTarefa).where(PricingTarefa.id.in_(ids))))
+        .scalars()
+        .all()
+    )
+    nomes = await marcas_por_id(session, {m for t in tarefas for m in t.marca_ids or ()})
+    return {
+        t.id: ([m.nome for m in marcas_da_tarefa(t, nomes)], redes_da_tarefa(t)) for t in tarefas
+    }
 
 
 async def opcoes(

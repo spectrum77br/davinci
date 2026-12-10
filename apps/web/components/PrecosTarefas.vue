@@ -70,6 +70,13 @@
 // Plataforma também sai da tela agora) e o "Filtrar" (molde: Layout da Compras › Compras). Os filtros
 // de Centro de custo, Plataforma e Conta são os mesmos dos botões da barra; nenhum fica guardado
 // (só as colunas, como antes, nas mesmas chaves). O Excel sai com o filtrado e o visível.
+// M-722 (10/12/2026, Prévia 134; pedido do dono): o Gerente da Marketing (`area="marketing"`). A tarefa
+// de lá não tem centro de custo, plataforma, conta nem cobrança: as colunas são Marcas, Redes sociais,
+// Tarefa, Frequência e Observação (SÓ "Informativo: …"); a barra, Buscar tarefa… | Marcas ▾ | Redes
+// sociais ▾ | Layout ▾ | Excel | + Incluir (os dois botões são os mesmos "Filtrar" das colunas). As
+// marcas (Cadastros › Marcas) e as redes vêm de /tarefas/opcoes?area=marketing; a linha nova e a
+// edição trocam Centro de custo/Plataforma/Contas por Marcas e Redes sociais (várias de cada) e deixam
+// só o Informativo (Nenhum ou um usuário). A Vendas e as outras áreas não mudam (`ehMkt` falso).
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, Loader2, Plus, Search, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -95,6 +102,8 @@ function comArea(url: string): string {
   if (!areaDaTela) return url
   return `${url}${url.includes('?') ? '&' : '?'}area=${encodeURIComponent(areaDaTela)}`
 }
+// M-722: a área sem centro de custo (Marcas e Redes sociais no lugar de Centro/Plataforma/Conta).
+const ehMkt = areaDaTela === 'marketing'
 // O Layout guardado: o da Vendas como antes; o de cada área, à parte.
 const PREFIXO_GUARDADO = areaDaTela ? `gerente.${areaDaTela}.tarefas` : 'precos.tarefas'
 // 'mudou': depois de criar ou excluir (o [tab].vue relê o "Tarefas (N)").
@@ -107,16 +116,19 @@ const podeEditar = useIsAdmin()
 // M-505: a cobrança pode ser "nenhuma" (M-504) e a tarefa tem o Informativo ("nenhum" é o padrão).
 type CobrancaTipo = 'nenhuma' | 'plataforma' | 'equipe' | 'usuario'
 type InformativoTipo = 'nenhum' | 'equipe' | 'usuario'
-type Campo = 'departamento' | 'plataformas' | 'contas' | 'tarefa' | 'frequencia' | 'cobranca'
+type Campo = 'departamento' | 'plataformas' | 'contas' | 'tarefa' | 'frequencia' | 'cobranca' | 'marcas' | 'redes'
 // equipe = o rótulo da coluna Equipe da aba Contas ("1", "1 / 2" ou null).
 // segment_id = o centro de custo da conta (M-501): a mesma loja em dois centros são duas contas.
 type ContaDaTarefa = { id: string; nome: string; plataforma: string; equipe: string | null; segment_id?: string | null }
 type Usuario = { id: string; nome: string }
+// M-722: uma marca de Cadastros › Marcas (a tarefa da Marketing guarda o id; o nome é o de hoje).
+type MarcaDaTarefa = { id: string; nome: string }
 type Tarefa = {
   id: string
   // M-502: os centros da tarefa (M-501), A–Z pelo nome; o segment_id é o 1º deles (o de
-  // antes, que o servidor ainda devolve). Os da tela saem de centrosDaTarefa.
-  segment_id: string
+  // antes, que o servidor ainda devolve). Os da tela saem de centrosDaTarefa. M-722: null e [] na
+  // Marketing.
+  segment_id: string | null
   segment_ids?: string[]
   plataformas: string[]
   contas: ContaDaTarefa[]
@@ -137,12 +149,18 @@ type Tarefa = {
   criado_em: string
   criado_por_nome: string | null
   ultimo_disparo_em: string | null
+  // M-722 (só na Marketing): as marcas A–Z e as redes (códigos) na ordem das colunas.
+  marcas?: MarcaDaTarefa[]
+  redes?: string[]
 }
 type Opcoes = {
   plataformas: { valor: string; rotulo: string }[]
   contas: ContaDaTarefa[]
   usuarios: Usuario[]
   equipes: { equipe: number; nomes: string[] }[]
+  // M-722 (só na Marketing): as marcas ativas A–Z e as redes sociais (código e nome).
+  marcas?: MarcaDaTarefa[]
+  redes?: { valor: string; rotulo: string }[]
 }
 // Uma linha da tela: a tarefa gravada ou a nova (a do "+ Incluir", no alto; M-573).
 type Linha = {
@@ -161,7 +179,22 @@ type Linha = {
   // M-505: a nova começa em "nenhum".
   informativoTipo: InformativoTipo
   informativoUsuario: Usuario | null
+  // M-722 (Marketing): as marcas e as redes da linha ([] fora dela).
+  marcas: MarcaDaTarefa[]
+  redes: string[]
 }
+
+// M-722: as redes sociais da Marketing, na ordem das colunas (o espelho de lib/redesSociais.ts; o
+// servidor manda as mesmas em /tarefas/opcoes — enquanto o cadastro Redes sociais, M-720, não
+// estiver no ar, são estas 6).
+const REDES_PADRAO: { valor: string; rotulo: string }[] = [
+  { valor: 'instagram', rotulo: 'Instagram' },
+  { valor: 'facebook', rotulo: 'Facebook' },
+  { valor: 'twitter', rotulo: 'X (Twitter)' },
+  { valor: 'tiktok', rotulo: 'TikTok' },
+  { valor: 'youtube', rotulo: 'YouTube' },
+  { valor: 'shopee', rotulo: 'Shopee Vídeo' },
+]
 
 // Os rótulos das plataformas, os mesmos da aba Contas (enquanto /tarefas/opcoes,
 // que também traz os rótulos, não chega).
@@ -266,6 +299,9 @@ function nomeArquivoExcel(departamento: string, dia: string): string {
 // segmentId/departamento. A chave é o slug (ou, sem ele, o id da raiz).
 type Depto = { chave: string; slug: string; nome: string; segmentId: string }
 const deptos = computed<Depto[]>(() => {
+  // M-722: a Marketing não tem centro — um só "departamento" vazio (a lista e as opções leem só com
+  // ?area=marketing; os centros da página não entram).
+  if (ehMkt) return [{ chave: 'marketing', slug: '', nome: '', segmentId: '' }]
   if (props.departamentos) {
     return props.departamentos
       .filter((d) => d.slug || d.segmentId)
@@ -432,6 +468,8 @@ function contaPorId(id: string): ContaDaTarefa | undefined {
 
 // Linhas A–Z: pelo rótulo das plataformas e depois pela tarefa (como o servidor).
 function chaveOrdem(t: Tarefa): string {
+  // M-722: na Marketing, pelas marcas (A–Z).
+  if (ehMkt) return (t.marcas ?? []).map((m) => m.nome).sort(comparar).join(', ')
   return t.plataformas.map(rotuloPlataforma).sort(comparar).join(', ')
 }
 
@@ -516,6 +554,10 @@ const tarefasVisiveis = computed(() => {
       if (valores.length && valores.every((v) => d.includes(v.valor))) return false
     }
     if (!q) return true
+    if (ehMkt) {
+      return [t.tarefa, ...(t.marcas ?? []).map((m) => m.nome), ...(t.redes ?? []).map(rotuloRede)]
+        .some((s) => (s || '').toLocaleLowerCase('pt-BR').includes(q))
+    }
     return [t.tarefa, ...centros.map(nomeDoDepto), ...t.plataformas.map(rotuloPlataforma), ...t.contas.map((c) => c.nome)]
       .some((s) => (s || '').toLocaleLowerCase('pt-BR').includes(q))
   })
@@ -531,14 +573,23 @@ const tarefasVisiveis = computed(() => {
 // M-478 (04/12/2026): na ordem de fábrica (a do "Ordem original"). Arrastando a linha no
 // Layout ▾ (peça comum, M-470), as 5 dele mudam de lugar; a Plataforma fica parada e a
 // lixeira, no fim. Marcar e desmarcar não mexem na ordem.
-const COLUNAS = [
-  { chave: 'departamento', rotulo: 'Centro de custo' },
-  { chave: 'plataforma', rotulo: 'Plataforma' },
-  { chave: 'conta', rotulo: 'Conta' },
-  { chave: 'tarefa', rotulo: 'Tarefa' },
-  { chave: 'frequencia', rotulo: 'Frequência' },
-  { chave: 'cobranca', rotulo: 'Observação' },
-]
+// M-722: a Marketing tem as suas 5 (Marcas, Redes sociais, Tarefa, Frequência, Observação).
+const COLUNAS = ehMkt
+  ? [
+      { chave: 'marcas', rotulo: 'Marcas' },
+      { chave: 'redes', rotulo: 'Redes sociais' },
+      { chave: 'tarefa', rotulo: 'Tarefa' },
+      { chave: 'frequencia', rotulo: 'Frequência' },
+      { chave: 'cobranca', rotulo: 'Observação' },
+    ]
+  : [
+      { chave: 'departamento', rotulo: 'Centro de custo' },
+      { chave: 'plataforma', rotulo: 'Plataforma' },
+      { chave: 'conta', rotulo: 'Conta' },
+      { chave: 'tarefa', rotulo: 'Tarefa' },
+      { chave: 'frequencia', rotulo: 'Frequência' },
+      { chave: 'cobranca', rotulo: 'Observação' },
+    ]
 const CHAVE_COLUNAS_ORDEM = `${PREFIXO_GUARDADO}.colunasOrdem`
 const {
   lista: colunasOrdenadas,
@@ -612,8 +663,13 @@ function valoresDaColuna(chave: string, t: Tarefa): ValorDoFiltro[] {
   if (chave === 'departamento') return centrosDaTarefa(t).map((c) => ({ valor: c, rotulo: nomeDoDepto(c) }))
   if (chave === 'plataforma') return t.plataformas.map((p) => ({ valor: p, rotulo: rotuloPlataforma(p) }))
   if (chave === 'conta') return t.contas.map((c) => ({ valor: chaveNome(c.nome), rotulo: (c.nome || '').trim() }))
+  // M-722: cada marca e cada rede da linha (como a Conta e a Plataforma).
+  if (chave === 'marcas') return (t.marcas ?? []).map((m) => ({ valor: m.id, rotulo: m.nome }))
+  if (chave === 'redes') return (t.redes ?? []).map((r) => ({ valor: r, rotulo: rotuloRede(r) }))
   if (chave === 'tarefa') return um(tituloDaTarefa(t.tarefa))
   if (chave === 'frequencia') return um(textoFrequencia(t.vezes_por_dia, t.dia_da_semana, ''))
+  // M-722: a Observação da Marketing é só o Informativo ("Nenhum" = "—").
+  if (chave === 'cobranca' && ehMkt) return um(textoInformativo(t.informativo_tipo, informativoUsuarioDa(t)))
   if (chave === 'cobranca') {
     // Revisão: o "—" de uma metade vazia não entra (quase toda tarefa tem o Informativo "Nenhum"; com
     // ele, desmarcar "Equipes" não tirava nada).
@@ -715,7 +771,64 @@ function aoAbrirFecharLayout(aberto: boolean) {
   }
 }
 
+// M-722: os botões Marcas ▾ e Redes sociais ▾ da barra são os "Filtrar" das colunas (o mesmo estado):
+// "Marcas (2)" com filtro parcial, como o Contas ▾.
+const FILTROS_DA_BARRA_MKT = [
+  { chave: 'marcas', rotulo: 'Marcas' },
+  { chave: 'redes', rotulo: 'Redes sociais' },
+]
+
+function rotuloFiltroDaBarra(chave: string, rotulo: string): string {
+  const todos = opcoesDoFiltro.value[chave] ?? []
+  const marcados = todos.filter((o) => valorDoFiltroMarcado(chave, o.valor)).length
+  return marcados < todos.length ? `${rotulo} (${marcados})` : rotulo
+}
+
 // ----------------------------------------------------------------- textos
+// M-722: as redes da Marketing (as do servidor; sem a leitura, as 6 de sempre) e o nome de cada uma.
+const redesDoMenu = computed(() => (opcoes.value?.redes?.length ? opcoes.value.redes : REDES_PADRAO))
+
+function rotuloRede(r: string): string {
+  return redesDoMenu.value.find((o) => o.valor === r)?.rotulo ?? REDES_PADRAO.find((o) => o.valor === r)?.rotulo ?? r
+}
+
+// Na ordem das colunas (a do menu); a que não está no menu, no fim.
+function ordenarRedes(lista: string[]): string[] {
+  const ordem = redesDoMenu.value.map((o) => o.valor)
+  const pos = (r: string) => (ordem.includes(r) ? ordem.indexOf(r) : ordem.length)
+  return [...new Set(lista)].sort((a, b) => pos(a) - pos(b) || comparar(a, b))
+}
+
+// As marcas do menu (as ativas, A–Z) e as que a linha já tem (a desativada continua à mostra nela).
+function marcasDoMenu(l: Linha): MarcaDaTarefa[] {
+  const porId = new Map<string, MarcaDaTarefa>()
+  for (const m of [...(opcoes.value?.marcas ?? []), ...l.marcas]) if (!porId.has(m.id)) porId.set(m.id, m)
+  return [...porId.values()].sort((a, b) => comparar(a.nome, b.nome))
+}
+
+// A célula: os nomes com vírgula, A–Z; com todas as do menu (mais de uma), "Todas (N)", como a Conta.
+function textoMarcas(marcas: MarcaDaTarefa[], vazio = '—'): string {
+  if (!marcas.length) return vazio
+  const menu = opcoes.value?.marcas ?? []
+  if (menu.length > 1 && menu.every((m) => marcas.some((x) => x.id === m.id))) return `Todas (${menu.length})`
+  return marcas.map((m) => m.nome).sort(comparar).join(', ')
+}
+
+function tituloMarcas(marcas: MarcaDaTarefa[]): string | undefined {
+  return marcas.length ? marcas.map((m) => m.nome).sort(comparar).join(', ') : undefined
+}
+
+function textoRedes(redes: string[], vazio = '—'): string {
+  if (!redes.length) return vazio
+  const menu = redesDoMenu.value
+  if (menu.length > 1 && menu.every((o) => redes.includes(o.valor))) return `Todas (${menu.length})`
+  return ordenarRedes(redes).map(rotuloRede).join(', ')
+}
+
+function tituloRedes(redes: string[]): string | undefined {
+  return redes.length ? ordenarRedes(redes).map(rotuloRede).join(', ') : undefined
+}
+
 // `centros`: os da linha — o "Todas (N)" conta as plataformas DELES, cada uma uma vez (M-502).
 function textoPlataformas(lista: string[], vazio = '—', centros?: string[]): string {
   if (!lista.length) return vazio
@@ -881,8 +994,11 @@ const rodapeCobranca = computed(() => {
 })
 
 // M-505: o texto cinza no alto do menu Observação.
-const NOTA_OBSERVACAO = 'Cobrança: quem faz ou cobra a tarefa (a plataforma faz sozinha; pelo Threema cobra o usuário). '
-  + 'Informativo: quem só recebe o aviso pelo Threema, sem cobrança.'
+const NOTA_OBSERVACAO = ehMkt
+  // M-722: a Marketing só tem o Informativo (sem conta, não há equipe: Nenhum ou um usuário).
+  ? 'Informativo: quem só recebe o aviso pelo Threema, sem cobrança.'
+  : 'Cobrança: quem faz ou cobra a tarefa (a plataforma faz sozinha; pelo Threema cobra o usuário). '
+    + 'Informativo: quem só recebe o aviso pelo Threema, sem cobrança.'
 
 // M-505: os usuários dos dois blocos do menu (ativos com Threema), A–Z.
 const usuariosAZ = computed(() => (opcoes.value?.usuarios ?? []).slice().sort((a, b) => comparar(a.nome, b.nome)))
@@ -899,6 +1015,7 @@ function linhasObservacao(l: Linha): { cobranca: string; informativo: string } {
 // Ao passar o mouse: as duas linhas inteiras (o nome comprido pode ser cortado com "…").
 function tituloObservacao(l: Linha): string {
   const o = linhasObservacao(l)
+  if (ehMkt) return `Informativo: ${o.informativo}`
   return `Cobrança: ${o.cobranca}\nInformativo: ${o.informativo}`
 }
 
@@ -919,13 +1036,22 @@ const nova = reactive({
   // M-505: o Informativo começa em "Nenhum".
   informativo_tipo: 'nenhum' as InformativoTipo,
   informativo_usuario_id: null as string | null,
+  // M-722 (Marketing): as marcas e as redes da tarefa nova.
+  marca_ids: [] as string[],
+  redes: [] as string[],
 })
 
 // Salva só com tudo preenchido (M-502: pelo menos um centro, cada um com a raiz).
 // M-505: a Cobrança continua obrigatória ("Nenhuma" vale); o Informativo já nasce "Nenhum"
 // e, num usuário, precisa do usuário.
-const novaCompleta = computed(() =>
-  nova.deptos.length > 0
+const novaCompleta = computed(() => (ehMkt
+  // M-722: pelo menos uma marca e uma rede, a tarefa e a frequência; o Informativo como na Vendas.
+  ? nova.marca_ids.length > 0
+    && nova.redes.length > 0
+    && nova.tarefa.trim() !== ''
+    && nova.vezes_por_dia != null
+    && (nova.informativo_tipo !== 'usuario' || !!nova.informativo_usuario_id)
+  : nova.deptos.length > 0
   && nova.deptos.every((c) => !!deptoPorChave(c)?.segmentId)
   && nova.plataformas.length > 0
   && nova.conta_ids.length > 0
@@ -933,7 +1059,7 @@ const novaCompleta = computed(() =>
   && nova.vezes_por_dia != null
   && nova.cobranca_tipo != null
   && (nova.cobranca_tipo !== 'usuario' || !!nova.cobranca_usuario_id)
-  && (nova.informativo_tipo !== 'usuario' || !!nova.informativo_usuario_id),
+  && (nova.informativo_tipo !== 'usuario' || !!nova.informativo_usuario_id)),
 )
 
 // O centro em que a tarefa nova nasce: o único da tela ou, com o filtro
@@ -956,6 +1082,8 @@ function abrirNova() {
   nova.cobranca_usuario_id = null
   nova.informativo_tipo = 'nenhum'
   nova.informativo_usuario_id = null
+  nova.marca_ids = []
+  nova.redes = []
   novaAberta.value = true
   void nextTick(() => {
     const el = document.getElementById('nova-tarefa') as HTMLTextAreaElement | null
@@ -973,19 +1101,30 @@ async function salvarNova() {
   salvandoNova.value = true
   try {
     // M-502: os centros vão em segment_ids (a M-501), A–Z.
-    const centros = ordenarCentros(nova.deptos)
-    const corpo: Record<string, unknown> = {
-      segment_ids: centros.map((c) => deptoPorChave(c)?.segmentId),
-      plataformas: nova.plataformas,
-      conta_ids: nova.conta_ids,
-      tarefa: nova.tarefa.trim(),
-      vezes_por_dia: nova.vezes_por_dia,
-      fim_de_semana: nova.fim_de_semana,
-      cobranca_tipo: nova.cobranca_tipo,
-      // M-505: o Informativo sempre vai ("nenhum" quando ninguém); o usuário só no "usuario".
-      informativo_tipo: nova.informativo_tipo,
-    }
-    if (nova.cobranca_tipo === 'usuario') corpo.cobranca_usuario_id = nova.cobranca_usuario_id
+    const centros = ehMkt ? [] : ordenarCentros(nova.deptos)
+    // M-722: a Marketing manda as marcas e as redes no lugar dos centros, das plataformas, das
+    // contas e da cobrança (o servidor grava a cobrança "nenhuma").
+    const corpo: Record<string, unknown> = ehMkt
+      ? {
+          marca_ids: nova.marca_ids,
+          redes: ordenarRedes(nova.redes),
+          tarefa: nova.tarefa.trim(),
+          vezes_por_dia: nova.vezes_por_dia,
+          fim_de_semana: nova.fim_de_semana,
+          informativo_tipo: nova.informativo_tipo,
+        }
+      : {
+          segment_ids: centros.map((c) => deptoPorChave(c)?.segmentId),
+          plataformas: nova.plataformas,
+          conta_ids: nova.conta_ids,
+          tarefa: nova.tarefa.trim(),
+          vezes_por_dia: nova.vezes_por_dia,
+          fim_de_semana: nova.fim_de_semana,
+          cobranca_tipo: nova.cobranca_tipo,
+          // M-505: o Informativo sempre vai ("nenhum" quando ninguém); o usuário só no "usuario".
+          informativo_tipo: nova.informativo_tipo,
+        }
+    if (!ehMkt && nova.cobranca_tipo === 'usuario') corpo.cobranca_usuario_id = nova.cobranca_usuario_id
     if (nova.informativo_tipo === 'usuario') corpo.informativo_usuario_id = nova.informativo_usuario_id
     // M-718: a tarefa nova é da área do Gerente (a Vendas não manda o campo, como antes).
     if (areaDaTela) corpo.area = areaDaTela
@@ -995,7 +1134,7 @@ async function salvarNova() {
     if (!tarefas.value.some((t) => t.id === criada.id)) tarefas.value.push(criada)
     // Filtros que a esconderiam voltam a ficar marcados para ela aparecer (o Centro de
     // custo só quando todos os dela estão desmarcados).
-    if (centros.every((c) => deptosDesmarcados.value.includes(c))) {
+    if (centros.length && centros.every((c) => deptosDesmarcados.value.includes(c))) {
       deptosDesmarcados.value = deptosDesmarcados.value.filter((d) => !centros.includes(d))
     }
     // M-573: só troca o filtro que muda de verdade (trocar limpa a seleção da peça).
@@ -1004,7 +1143,8 @@ async function salvarNova() {
     const nomes = new Set(criada.contas.map((c) => chaveNome(c.nome)))
     const contas = nomesDesmarcados.value.filter((n) => !nomes.has(n))
     if (contas.length !== nomesDesmarcados.value.length) nomesDesmarcados.value = contas
-    // M-721 (revisão): o mesmo nos Filtrar do Layout (Tarefa, Frequência, Observação).
+    // M-721 (revisão): o mesmo nos Filtrar do Layout (Tarefa, Frequência, Observação; M-722: e as
+    // Marcas e as Redes sociais da Marketing).
     const colunas = { ...filtrosColunas.value }
     let mudou = false
     for (const [chave, d] of Object.entries(colunas)) {
@@ -1041,6 +1181,10 @@ const linhas = computed<Linha[]>(() => {
       cobrancaUsuario: opcoes.value?.usuarios.find((u) => u.id === nova.cobranca_usuario_id) ?? null,
       informativoTipo: nova.informativo_tipo,
       informativoUsuario: opcoes.value?.usuarios.find((u) => u.id === nova.informativo_usuario_id) ?? null,
+      marcas: nova.marca_ids
+        .map((id) => opcoes.value?.marcas?.find((m) => m.id === id))
+        .filter((m): m is MarcaDaTarefa => !!m),
+      redes: nova.redes,
     })
   }
   for (const t of tarefasVisiveis.value) {
@@ -1058,6 +1202,8 @@ const linhas = computed<Linha[]>(() => {
       cobrancaUsuario: t.cobranca_usuario,
       informativoTipo: t.informativo_tipo ?? 'nenhum',
       informativoUsuario: informativoUsuarioDa(t),
+      marcas: t.marcas ?? [],
+      redes: t.redes ?? [],
     })
   }
   return out
@@ -1261,6 +1407,52 @@ function alternarConta(l: Linha, id: string) {
 
 function marcarContas(l: Linha, marcar: boolean) {
   mudarContas(l, marcar ? contasDisponiveis(l.plataformas, l.deptos).map((d) => d.conta.id) : [])
+}
+
+// M-722 (Marketing): as Marcas e as Redes sociais da linha, várias de cada (como a Plataforma). Na
+// gravada vai só a lista mexida; vazia, o servidor recusa ("Escolha pelo menos uma marca.") e a lista
+// volta.
+function mudarMarcas(l: Linha, ids: string[]) {
+  if (l.nova) {
+    nova.marca_ids = ids
+    return
+  }
+  const t = tarefaPorId(l.id)
+  if (!t) return
+  const conhecidas = marcasDoMenu(l)
+  t.marcas = ids
+    .map((id) => conhecidas.find((m) => m.id === id))
+    .filter((m): m is MarcaDaTarefa => !!m)
+    .sort((a, b) => comparar(a.nome, b.nome))
+  void gravar(t.id, 'marcas', { marca_ids: ids })
+}
+
+function alternarMarca(l: Linha, id: string) {
+  mudarMarcas(l, alternarNaLista(l.marcas.map((m) => m.id), id))
+}
+
+function marcarMarcas(l: Linha, marcar: boolean) {
+  mudarMarcas(l, marcar ? (opcoes.value?.marcas ?? []).map((m) => m.id) : [])
+}
+
+function mudarRedes(l: Linha, lista: string[]) {
+  const escolhidas = ordenarRedes(lista)
+  if (l.nova) {
+    nova.redes = escolhidas
+    return
+  }
+  const t = tarefaPorId(l.id)
+  if (!t) return
+  t.redes = escolhidas
+  void gravar(t.id, 'redes', { redes: escolhidas })
+}
+
+function alternarRede(l: Linha, r: string) {
+  mudarRedes(l, alternarNaLista(l.redes, r))
+}
+
+function marcarRedes(l: Linha, marcar: boolean) {
+  mudarRedes(l, marcar ? redesDoMenu.value.map((o) => o.valor) : [])
 }
 
 // Frequência e Cobrança são de uma escolha: a caixa marcada não desmarca
@@ -1482,6 +1674,12 @@ function nomeCurtoDaTarefa(texto: string, limite = 80): string {
 }
 
 function nomeNaJanela(t: Tarefa): string {
+  // M-722: na Marketing, o nome · as marcas · as redes.
+  if (ehMkt) {
+    return [nomeCurtoDaTarefa(t.tarefa), textoMarcas(t.marcas ?? [], ''), textoRedes(t.redes ?? [], '')]
+      .filter((x) => x)
+      .join(' · ')
+  }
   const centros = centrosDaTarefa(t)
   return [nomeCurtoDaTarefa(t.tarefa), textoCentros(centros, ''), textoPlataformas(t.plataformas, '', centros)]
     .filter((x) => x)
@@ -1494,7 +1692,10 @@ function fraseExcluir(itens: Tarefa[]): string {
 }
 
 // NOVO na janela (M-573): o que muda com a exclusão.
-const AVISO_THREEMA = 'A cobrança e o informativo pelo Threema destas tarefas param de sair.'
+// M-722: a Marketing só tem o informativo.
+const AVISO_THREEMA = ehMkt
+  ? 'O informativo pelo Threema destas tarefas para de sair.'
+  : 'A cobrança e o informativo pelo Threema destas tarefas param de sair.'
 
 const rotaExcluir = rotaDeLote<Tarefa>({ api, url: '/api/pricing/tarefas/excluir-varios', idDe: (t) => t.id })
 // As linhas da peça são as da tela (busca e filtros de agora, sem a linha nova): "9 tarefas · 0
@@ -1532,6 +1733,7 @@ const selecao = useSelecaoLote<Tarefa>({
 // da célula Observação e "—" quando vazio; as duas saem quando Observação está no Layout.
 function linhasExcel(): CelulaPlanilha[][] {
   const semTraco = (s: string) => (s === '—' ? '' : s)
+  if (ehMkt) return linhasExcelMkt()
   // Com vários departamentos, a coluna Departamento na frente. Sempre na ordem de fábrica (M-478).
   const comDepto = variosDeptos.value && mostra('departamento')
   const cab: CelulaPlanilha[] = comDepto ? ['Centro de custo'] : []
@@ -1558,6 +1760,29 @@ function linhasExcel(): CelulaPlanilha[][] {
   return out
 }
 
+// M-722: o Excel da Marketing — Marcas, Redes sociais, Tarefa, Frequência e Informativo (a Observação
+// dela), com as colunas à vista, na ordem de fábrica.
+function linhasExcelMkt(): CelulaPlanilha[][] {
+  const semTraco = (s: string) => (s === '—' ? '' : s)
+  const cab: CelulaPlanilha[] = []
+  if (mostra('marcas')) cab.push('Marcas')
+  if (mostra('redes')) cab.push('Redes sociais')
+  if (mostra('tarefa')) cab.push('Tarefa')
+  if (mostra('frequencia')) cab.push('Frequência')
+  if (mostra('cobranca')) cab.push('Informativo')
+  const out: CelulaPlanilha[][] = [cab]
+  for (const t of tarefasVisiveis.value) {
+    const l: CelulaPlanilha[] = []
+    if (mostra('marcas')) l.push((t.marcas ?? []).map((m) => m.nome).sort(comparar).join(', '))
+    if (mostra('redes')) l.push(ordenarRedes(t.redes ?? []).map(rotuloRede).join(', '))
+    if (mostra('tarefa')) l.push(t.tarefa)
+    if (mostra('frequencia')) l.push(semTraco(textoFrequencia(t.vezes_por_dia, t.dia_da_semana)))
+    if (mostra('cobranca')) l.push(textoInformativo(t.informativo_tipo, informativoUsuarioDa(t)))
+    out.push(l)
+  }
+  return out
+}
+
 function exportarExcel() {
   if (!tarefasVisiveis.value.length) return
   const bytes = gerarXlsx(linhasExcel(), 'Tarefas')
@@ -1567,7 +1792,7 @@ function exportarExcel() {
   a.href = url
   // O nome do departamento só quando o arquivo é de um (o único da tela ou o do filtro).
   const marcados = deptos.value.filter((d) => !deptosDesmarcados.value.includes(d.chave))
-  a.download = nomeArquivoExcel(marcados.length === 1 ? marcados[0].nome : '', isoToday())
+  a.download = nomeArquivoExcel(ehMkt ? 'marketing' : marcados.length === 1 ? marcados[0].nome : '', isoToday())
   a.click()
   URL.revokeObjectURL(url)
 }
@@ -1675,7 +1900,7 @@ onMounted(() => {
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
-      <PopoverRoot>
+      <PopoverRoot v-if="!ehMkt">
         <PopoverTrigger as-child>
           <button
             type="button"
@@ -1719,7 +1944,7 @@ onMounted(() => {
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
-      <PopoverRoot>
+      <PopoverRoot v-if="!ehMkt">
         <PopoverTrigger as-child>
           <button
             type="button"
@@ -1763,6 +1988,55 @@ onMounted(() => {
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
+      <!-- M-722 (Marketing): Marcas ▾ e Redes sociais ▾ no lugar de Plataforma ▾ e Contas ▾, no mesmo
+           molde; são os "Filtrar" das colunas Marcas e Redes sociais (marcar num muda o outro). -->
+      <template v-if="ehMkt">
+        <PopoverRoot v-for="f in FILTROS_DA_BARRA_MKT" :key="f.chave">
+          <PopoverTrigger as-child>
+            <button
+              type="button"
+              class="btn btn-sm h-7 py-0"
+              :class="{ 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground': filtroColunaLigado(f.chave) }"
+              :data-filtro-barra="f.chave"
+            >
+              {{ rotuloFiltroDaBarra(f.chave, f.rotulo) }}
+              <ChevronDown class="h-3 w-3 ml-1" />
+            </button>
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverContent
+              side="bottom"
+              align="start"
+              :side-offset="4"
+              :collision-padding="8"
+              :data-menu-filtro-barra="f.chave"
+              class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+            >
+              <div class="flex items-center gap-2 px-1 pb-1 text-xs">
+                <button type="button" class="text-primary hover:underline" @click="filtrarColuna(f.chave, [])">Marcar todas</button>
+                <span class="text-muted-foreground">·</span>
+                <button type="button" class="text-primary hover:underline" @click="filtrarColuna(f.chave, (opcoesDoFiltro[f.chave] ?? []).map((o) => o.valor))">Limpar</button>
+              </div>
+              <div class="max-h-72 overflow-y-auto border-t pt-1">
+                <label
+                  v-for="o in opcoesDoFiltro[f.chave] ?? []"
+                  :key="o.valor"
+                  class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
+                >
+                  <input
+                    type="checkbox"
+                    class="size-4 accent-primary"
+                    :checked="valorDoFiltroMarcado(f.chave, o.valor)"
+                    :data-opcao-barra="`${f.chave}:${o.valor}`"
+                    @change="marcarValorDoFiltro(f.chave, o.valor, ($event.target as HTMLInputElement).checked)"
+                  />
+                  <span class="truncate">{{ o.rotulo }}</span>
+                </label>
+              </div>
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
+      </template>
       <!-- Layout ▾: "Marcar todas · Limpar · Ordem original" + as colunas na ordem da
            tabela. Lembrado neste navegador. M-478: arrastar a linha muda a ordem das colunas;
            "Ordem original" volta a de fábrica. M-721: as 6 colunas (a Plataforma também) com a
@@ -1917,7 +2191,9 @@ onMounted(() => {
             <th class="h-6 px-2 py-0 align-middle w-8 min-w-[32px] max-w-[32px]" aria-label="Seleção" data-coluna="selecao"></th>
             <!-- M-478: as colunas na ordem da pessoa (colunasNaTela), aqui e nas linhas. -->
             <template v-for="col in colunasNaTela" :key="col.chave">
-            <th v-if="col.chave === 'departamento'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[110px] min-w-[110px] max-w-[110px]" data-coluna="departamento" v-bind="cabecalhoDaColuna('departamento')">Centro de custo</th>
+            <th v-if="col.chave === 'marcas'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[150px] min-w-[150px] max-w-[150px]" data-coluna="marcas" v-bind="cabecalhoDaColuna('marcas')">Marcas</th>
+            <th v-else-if="col.chave === 'redes'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[150px] min-w-[150px] max-w-[150px]" data-coluna="redes" v-bind="cabecalhoDaColuna('redes')">Redes sociais</th>
+            <th v-else-if="col.chave === 'departamento'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[110px] min-w-[110px] max-w-[110px]" data-coluna="departamento" v-bind="cabecalhoDaColuna('departamento')">Centro de custo</th>
             <th v-else-if="col.chave === 'plataforma'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[150px] min-w-[150px] max-w-[150px]" data-coluna="plataforma" v-bind="cabecalhoDaColuna('plataforma')">Plataforma</th>
             <th v-else-if="col.chave === 'conta'" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[130px] min-w-[130px] max-w-[130px]" data-coluna="conta" v-bind="cabecalhoDaColuna('conta')">Conta</th>
             <th v-else-if="col.chave === 'tarefa'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] min-w-[240px]" data-coluna="tarefa" v-bind="cabecalhoDaColuna('tarefa')">Tarefa</th>
@@ -1954,8 +2230,89 @@ onMounted(() => {
                  nova e na gravada, num menu de caixinhas como o da Plataforma ("Marcar
                  todas · Limpar", os centros A–Z); a célula mostra os nomes com vírgula.
                  As plataformas e as contas dos menus são as dos centros marcados. -->
+            <!-- M-722 (Marketing): Marcas e Redes sociais, várias de cada, num menu de caixinhas como o da
+                 Plataforma ("Marcar todas · Limpar"); a célula mostra os nomes com vírgula (com todas,
+                 "Todas (N)"), inteiros ao passar o mouse. -->
             <td
-              v-if="col.chave === 'departamento'"
+              v-if="col.chave === 'marcas' || col.chave === 'redes'"
+              class="px-2 py-1 text-xs text-left w-[150px] min-w-[150px] max-w-[150px]"
+              :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': estaVerde(l.id, col.chave as Campo), 'cursor-pointer': podeEditar }"
+              :data-coluna="col.chave"
+            >
+              <PopoverRoot
+                v-if="podeEditar"
+                :open="menuAberto(l.id, col.chave as Campo)"
+                @update:open="alternarMenu(l.id, col.chave as Campo, $event)"
+              >
+                <PopoverTrigger as-child>
+                  <button
+                    type="button"
+                    class="block w-full text-left"
+                    :class="{ 'text-muted-foreground': l.nova && !(col.chave === 'marcas' ? l.marcas : l.redes).length }"
+                    :title="col.chave === 'marcas' ? tituloMarcas(l.marcas) : tituloRedes(l.redes)"
+                    :data-celula="col.chave"
+                  ><span class="line-clamp-3 [overflow-wrap:anywhere]">{{ col.chave === 'marcas' ? textoMarcas(l.marcas, vazioDa(l)) : textoRedes(l.redes, vazioDa(l)) }}</span></button>
+                </PopoverTrigger>
+                <PopoverPortal>
+                  <PopoverContent
+                    side="bottom"
+                    align="start"
+                    :side-offset="4"
+                    :collision-padding="8"
+                    :data-menu-celula="col.chave"
+                    class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-lg border bg-background p-2 text-xs shadow-lg"
+                  >
+                    <div class="flex h-6 items-center gap-2 px-1">
+                      <button type="button" class="text-primary hover:underline" @click="col.chave === 'marcas' ? marcarMarcas(l, true) : marcarRedes(l, true)">Marcar todas</button>
+                      <span class="text-muted-foreground">·</span>
+                      <button type="button" class="text-primary hover:underline" @click="col.chave === 'marcas' ? marcarMarcas(l, false) : marcarRedes(l, false)">Limpar</button>
+                    </div>
+                    <div class="max-h-72 overflow-y-auto border-t pt-1">
+                      <template v-if="col.chave === 'marcas'">
+                        <label
+                          v-for="m in marcasDoMenu(l)"
+                          :key="m.id"
+                          class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50"
+                        >
+                          <input
+                            type="checkbox"
+                            class="size-4 shrink-0 accent-primary"
+                            :checked="l.marcas.some((x) => x.id === m.id)"
+                            :data-marca="m.id"
+                            @change="alternarMarca(l, m.id)"
+                          />
+                          <span class="truncate">{{ m.nome }}</span>
+                        </label>
+                      </template>
+                      <template v-else>
+                        <label
+                          v-for="o in redesDoMenu"
+                          :key="o.valor"
+                          class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50"
+                        >
+                          <input
+                            type="checkbox"
+                            class="size-4 shrink-0 accent-primary"
+                            :checked="l.redes.includes(o.valor)"
+                            :data-rede="o.valor"
+                            @change="alternarRede(l, o.valor)"
+                          />
+                          <span class="truncate">{{ o.rotulo }}</span>
+                        </label>
+                      </template>
+                    </div>
+                  </PopoverContent>
+                </PopoverPortal>
+              </PopoverRoot>
+              <div
+                v-else
+                class="line-clamp-3 [overflow-wrap:anywhere]"
+                :title="col.chave === 'marcas' ? tituloMarcas(l.marcas) : tituloRedes(l.redes)"
+                :data-leitura="col.chave"
+              >{{ col.chave === 'marcas' ? textoMarcas(l.marcas) : textoRedes(l.redes) }}</div>
+            </td>
+            <td
+              v-else-if="col.chave === 'departamento'"
               class="px-2 py-1 text-xs text-left w-[110px] min-w-[110px] max-w-[110px]"
               :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': estaVerde(l.id, 'departamento'), 'cursor-pointer': podeEditar }"
               data-coluna="departamento"
@@ -2334,7 +2691,7 @@ onMounted(() => {
                     class="block w-full text-left"
                     :title="tituloObservacao(l)"
                     data-celula="cobranca"
-                  ><span class="block truncate" data-observacao="cobranca"><span class="text-muted-foreground">Cobrança:</span> <span :class="{ 'text-muted-foreground': l.nova && !l.cobrancaTipo }">{{ linhasObservacao(l).cobranca }}</span></span><span class="block truncate" data-observacao="informativo"><span class="text-muted-foreground">Informativo:</span> <span>{{ linhasObservacao(l).informativo }}</span></span></button>
+                  ><span v-if="!ehMkt" class="block truncate" data-observacao="cobranca"><span class="text-muted-foreground">Cobrança:</span> <span :class="{ 'text-muted-foreground': l.nova && !l.cobrancaTipo }">{{ linhasObservacao(l).cobranca }}</span></span><span class="block truncate" data-observacao="informativo"><span class="text-muted-foreground">Informativo:</span> <span>{{ linhasObservacao(l).informativo }}</span></span></button>
                 </PopoverTrigger>
                 <PopoverPortal>
                   <PopoverContent
@@ -2353,7 +2710,9 @@ onMounted(() => {
                          (no mínimo 3 linhas; se nem isso couber, o menu inteiro rola). -->
                     <p class="shrink-0 px-1 pb-1 text-[11px] leading-snug text-muted-foreground" data-nota-cobranca>{{ NOTA_OBSERVACAO }}</p>
                     <div class="min-h-[72px] max-h-[60vh] overflow-y-auto border-t pt-1" data-lista-observacao>
-                      <!-- COBRANÇA (título de grupo como o do menu Contas da M-502). -->
+                      <!-- COBRANÇA (título de grupo como o do menu Contas da M-502). M-722: a Marketing não
+                           tem (só o bloco do Informativo, sem Equipes). -->
+                      <template v-if="!ehMkt">
                       <div class="flex h-6 items-center px-1 text-[11px] font-bold uppercase text-muted-foreground" data-grupo-observacao="cobranca">Cobrança</div>
                       <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
                         <input
@@ -2401,6 +2760,7 @@ onMounted(() => {
                         <span class="truncate">{{ u.nome }}</span>
                       </label>
                       <div class="my-1 border-t" />
+                      </template>
                       <!-- INFORMATIVO: quem só recebe o aviso pelo Threema, sem cobrança. -->
                       <div class="flex h-6 items-center px-1 text-[11px] font-bold uppercase text-muted-foreground" data-grupo-observacao="informativo">Informativo</div>
                       <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
@@ -2414,7 +2774,7 @@ onMounted(() => {
                         <span>Nenhum</span>
                       </label>
                       <div class="flex h-6 items-center px-1 text-[11px] text-muted-foreground">Pelo Threema</div>
-                      <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
+                      <label v-if="!ehMkt" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
                         <input
                           type="checkbox"
                           class="size-4 shrink-0 accent-primary"
@@ -2439,11 +2799,11 @@ onMounted(() => {
                         <span class="truncate">{{ u.nome }}</span>
                       </label>
                     </div>
-                    <p class="mt-1 shrink-0 border-t px-1 pt-1 text-[11px] leading-snug text-muted-foreground" data-rodape-cobranca>{{ rodapeCobranca }}</p>
+                    <p v-if="!ehMkt" class="mt-1 shrink-0 border-t px-1 pt-1 text-[11px] leading-snug text-muted-foreground" data-rodape-cobranca>{{ rodapeCobranca }}</p>
                   </PopoverContent>
                 </PopoverPortal>
               </PopoverRoot>
-              <div v-else :title="tituloObservacao(l)" data-leitura="cobranca"><span class="block truncate" data-observacao="cobranca"><span class="text-muted-foreground">Cobrança:</span> <span>{{ linhasObservacao(l).cobranca }}</span></span><span class="block truncate" data-observacao="informativo"><span class="text-muted-foreground">Informativo:</span> <span>{{ linhasObservacao(l).informativo }}</span></span></div>
+              <div v-else :title="tituloObservacao(l)" data-leitura="cobranca"><span v-if="!ehMkt" class="block truncate" data-observacao="cobranca"><span class="text-muted-foreground">Cobrança:</span> <span>{{ linhasObservacao(l).cobranca }}</span></span><span class="block truncate" data-observacao="informativo"><span class="text-muted-foreground">Informativo:</span> <span>{{ linhasObservacao(l).informativo }}</span></span></div>
             </td>
             </template>
           </tr>

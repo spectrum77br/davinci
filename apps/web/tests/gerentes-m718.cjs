@@ -41,7 +41,8 @@ async function principal() {
   // ------------------------------------------------ lib/gerentes.ts
   const G = modulo('lib/gerentes.ts')
   assert.equal(G.ehAreaGerente('estoque'), true)
-  for (const v of ['vendas', 'marketing', 'ESTOQUE', '', null, undefined, 'toString', '__proto__']) assert.equal(G.ehAreaGerente(v), false, String(v))
+  // (M-722: a Marketing ganhou o Gerente; a Contas não tem.)
+  for (const v of ['vendas', 'contas', 'ESTOQUE', '', null, undefined, 'toString', '__proto__']) assert.equal(G.ehAreaGerente(v), false, String(v))
 
   // Quem vê (decisão do Eduardo, 10/12/2026: "quem já vê a tela"): quem abre o Estoque — o ERP inteiro
   // (`erp`), a Movimentação ou a Produtos (as chaves do /api/auth/me, middleware/erp.ts). As
@@ -111,9 +112,11 @@ async function principal() {
     const smod = { exports: {} }
     const centros = Vue.ref([{ slug: 'celular', nome: 'Celular', segmentId: 's1' }])
     let usuario = null
+    // M-722: o que cada montagem pediu ao useCentrosDasTarefas (a Marketing não lê /api/segments).
+    const lerCentros = []
     new Function('module', 'exports', 'require', 'useAuthStore', 'useCentrosDasTarefas', transpile(script.content))(
       smod, smod.exports, (n) => (n === 'vue' ? Vue : n === '~/lib/gerentes' ? G : require(n)),
-      () => ({ user: usuario }), () => centros,
+      () => ({ user: usuario }), (ler) => { lerCentros.push(ler); return centros },
     )
     const Componente = { ...smod.exports.default, render: tmod.exports.render }
     const stub = (qual) => Vue.defineComponent({
@@ -132,7 +135,10 @@ async function principal() {
       return { html, sub, stub: st?.[1] ?? null, props: props2 }
     }
     const admin = { role: 'admin', permissions: {} }
+    await montar(admin, { area: 'marketing' })
+    assert.deepEqual(lerCentros, [false], 'M-722: a Marketing (sem centro) não lê os centros')
     let r = await montar(admin, { area: 'estoque' })
+    assert.deepEqual(lerCentros, [false, true])
     assert.match(r.html, /data-gerente data-area="estoque"/)
     assert.deepEqual(r.sub, [['Tarefas', true], ['Resumo', false]], 'Tarefas | Resumo, como na Vendas; abre em Tarefas')
     assert.equal(r.stub, 'tarefas')

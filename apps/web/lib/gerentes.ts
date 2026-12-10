@@ -7,8 +7,8 @@
 //
 // tests/gerentes-m718.cjs roda estas funções soltas.
 
-// M-723: + a Conciliação.
-export type AreaGerente = 'estoque' | 'conciliacao'
+// M-723: + a Conciliação. M-722: + a Marketing.
+export type AreaGerente = 'estoque' | 'conciliacao' | 'marketing'
 export type Permissoes = Record<string, { view?: boolean } | undefined> | null | undefined
 // O que /api/auth/me devolve e a regra usa: as permissões e as chaves do ERP (services/erp_acesso).
 export type Pessoa = {
@@ -37,9 +37,14 @@ export const veOEstoque: Regra = (p) =>
 // M-723: quem tem o ver de `conciliacao` (quem só tem a Margem entra na tela, mas não vê o Gerente).
 export const veAConciliacao: Regra = (p) => p.permissions?.conciliacao?.view === true
 
+// M-722: quem abre os Criativos da Marketing (`marketing_criativos`; quem só tem as Lives não vê o
+// Gerente) — services/gerentes.py, a mesma regra.
+export const veAMarketing: Regra = (p) => p.permissions?.marketing_criativos?.view === true
+
 export const REGRAS_GERENTE: Record<AreaGerente, RegraDaArea> = {
   estoque: { doNome: 'do Estoque', tarefas: veOEstoque, resumo: veOEstoque },
   conciliacao: { doNome: 'da Conciliação', tarefas: veAConciliacao, resumo: veAConciliacao },
+  marketing: { doNome: 'da Marketing', tarefas: veAMarketing, resumo: veAMarketing },
 }
 
 export function ehAreaGerente(v: unknown): v is AreaGerente {

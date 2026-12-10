@@ -57,6 +57,12 @@
 // 1º item); Data e hora por dia (das linhas que vieram: a Data da barra continua mandando o período);
 // Resumo e Melhoria pelo texto ("Buscar…") e pelo vazio. Nenhum filtro fica guardado (só as colunas,
 // nas mesmas chaves). O Excel sai com o filtrado e o visível.
+// M-722 (10/12/2026, Prévia 134; pedido do dono): o Resumo do Gerente da Marketing (`area="marketing"`):
+// a barra é Marcas ▾ | Redes sociais ▾ | Equipes ▾ | Data ▾ | Layout ▾ | Excel | Atualizar … "N linha(s)"
+// e as colunas, Marcas, Redes sociais, Equipe, Tarefa, Data e hora, Resumo, Erro e Melhoria (Equipes e
+// Equipe ficam mesmo vazios). A leitura é sem centro (?area=marketing); as marcas e as redes de cada
+// linha vêm do servidor (as da tarefa, de hoje). Marcas ▾ e Redes sociais ▾ são os "Filtrar" das
+// colunas. Nada grava no Resumo da Marketing ainda: ele nasce vazio. A Vendas não muda (`ehMkt` falso).
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, RefreshCw, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -78,11 +84,15 @@ const props = defineProps<{
 // M-718: a área na leitura (só fora da Vendas) e o Layout guardado de cada área.
 const areaDaTela = props.area && props.area !== 'vendas' ? props.area : ''
 const PREFIXO_GUARDADO = areaDaTela ? `gerente.${areaDaTela}.resumo` : 'precos.resumo'
+// M-722: a área sem centro de custo (Marcas e Redes sociais no lugar de Plataforma e Conta).
+const ehMkt = areaDaTela === 'marketing'
 
 // Os departamentos da tela: a lista de `departamentos` ou, sem ela, o único de
 // segmentId/departamento. A chave é o slug (ou, sem ele, o id da raiz).
 type Depto = { chave: string; slug: string; nome: string; segmentId: string }
 const deptos = computed<Depto[]>(() => {
+  // M-722: a Marketing não tem centro — um só "departamento" vazio (a leitura vai sem ele).
+  if (ehMkt) return [{ chave: 'marketing', slug: '', nome: '', segmentId: '' }]
   if (props.departamentos) {
     return props.departamentos
       .filter((d) => d.slug || d.segmentId)
@@ -122,6 +132,9 @@ type ResumoOut = {
   melhoria: string | null
   melhoria_por_nome: string | null
   melhoria_em: string | null
+  // M-722 (Marketing): as marcas (nomes) e as redes (códigos) da tarefa da linha.
+  marcas?: string[]
+  redes?: string[]
 }
 type ResumoLista = { linhas: ResumoOut[]; cortado: boolean }
 
@@ -140,6 +153,31 @@ const ROTULO_PLATAFORMA: Record<string, string> = {
 }
 function rotuloPlataforma(p: string): string {
   return ROTULO_PLATAFORMA[p] ?? p
+}
+// M-722: as redes sociais da Marketing, na ordem das colunas (o espelho de lib/redesSociais.ts).
+const REDES_DA_MARKETING: { valor: string; rotulo: string }[] = [
+  { valor: 'instagram', rotulo: 'Instagram' },
+  { valor: 'facebook', rotulo: 'Facebook' },
+  { valor: 'twitter', rotulo: 'X (Twitter)' },
+  { valor: 'tiktok', rotulo: 'TikTok' },
+  { valor: 'youtube', rotulo: 'YouTube' },
+  { valor: 'shopee', rotulo: 'Shopee Vídeo' },
+]
+function rotuloRede(r: string): string {
+  return REDES_DA_MARKETING.find((o) => o.valor === r)?.rotulo ?? r
+}
+function posicaoRede(r: string): number {
+  const i = REDES_DA_MARKETING.findIndex((o) => o.valor === r)
+  return i < 0 ? REDES_DA_MARKETING.length : i
+}
+// A célula: as marcas A–Z e as redes na ordem das colunas, com vírgula ("—" sem nenhuma).
+function textoMarcas(l: ResumoOut): string {
+  const lista = (l.marcas ?? []).slice().sort(compararAZ)
+  return lista.length ? lista.join(', ') : '—'
+}
+function textoRedes(l: ResumoOut): string {
+  const lista = [...new Set(l.redes ?? [])].sort((a, b) => posicaoRede(a) - posicaoRede(b))
+  return lista.length ? lista.map(rotuloRede).join(', ') : '—'
 }
 function compararAZ(a: string, b: string): number {
   return a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })
@@ -245,7 +283,7 @@ function opcoesEquipe(linhas: ResumoOut[]): Opcao[] {
 // Layout ▾ (peça comum, M-470), elas trocam de lugar entre si; as 6 primeiras colunas da
 // tabela ficam paradas. Marcar e desmarcar não mexem na ordem.
 // M-721: as 6 primeiras (paradas, na ordem da tabela) também entram, com caixinha e Filtrar.
-type ColunaFixa = 'departamento' | 'plataforma' | 'conta' | 'equipe' | 'tarefa' | 'data'
+type ColunaFixa = 'departamento' | 'plataforma' | 'conta' | 'equipe' | 'tarefa' | 'data' | 'marcas' | 'redes'
 type ColunaDaOrdem = 'erro' | 'melhoria' | 'resumo'
 type ColunaResumo = ColunaFixa | ColunaDaOrdem
 type FiltroResumo = ColunaResumo
@@ -255,14 +293,23 @@ const ITENS_LAYOUT: ItemLayout[] = [
   { chave: 'erro', rotulo: 'Erro', filtro: 'erro' },
   { chave: 'melhoria', rotulo: 'Melhoria', filtro: 'melhoria' },
 ]
-const COLUNAS_FIXAS: { chave: ColunaFixa; rotulo: string }[] = [
-  { chave: 'departamento', rotulo: 'Centro de custo' },
-  { chave: 'plataforma', rotulo: 'Plataforma' },
-  { chave: 'conta', rotulo: 'Conta' },
-  { chave: 'equipe', rotulo: 'Equipe' },
-  { chave: 'tarefa', rotulo: 'Tarefa' },
-  { chave: 'data', rotulo: 'Data e hora' },
-]
+// M-722: a Marketing tem as suas 5 primeiras (Marcas, Redes sociais, Equipe, Tarefa, Data e hora).
+const COLUNAS_FIXAS: { chave: ColunaFixa; rotulo: string }[] = ehMkt
+  ? [
+      { chave: 'marcas', rotulo: 'Marcas' },
+      { chave: 'redes', rotulo: 'Redes sociais' },
+      { chave: 'equipe', rotulo: 'Equipe' },
+      { chave: 'tarefa', rotulo: 'Tarefa' },
+      { chave: 'data', rotulo: 'Data e hora' },
+    ]
+  : [
+      { chave: 'departamento', rotulo: 'Centro de custo' },
+      { chave: 'plataforma', rotulo: 'Plataforma' },
+      { chave: 'conta', rotulo: 'Conta' },
+      { chave: 'equipe', rotulo: 'Equipe' },
+      { chave: 'tarefa', rotulo: 'Tarefa' },
+      { chave: 'data', rotulo: 'Data e hora' },
+    ]
 // No menu e na tabela: o Centro de custo só com mais de um na tela (como antes).
 const fixasNoLayout = computed(() => COLUNAS_FIXAS.filter((c) => c.chave !== 'departamento' || variosDeptos.value))
 const CHAVE_COLUNAS_ORDEM = `${PREFIXO_GUARDADO}.colunasOrdem`
@@ -280,6 +327,8 @@ const CHAVE_COLUNAS_OCULTAS = `${PREFIXO_GUARDADO}.colunasOcultas`
 const colunasOcultas = ref<ColunaResumo[]>([])
 
 function mostraColuna(chave: ColunaResumo): boolean {
+  // M-722: na Marketing, só as colunas dela (Plataforma e Conta não existem lá).
+  if (ehMkt && !COLUNAS_FIXAS.some((c) => c.chave === chave) && !ITENS_LAYOUT.some((i) => i.chave === chave)) return false
   return !colunasOcultas.value.includes(chave)
 }
 // O cabeçalho e as linhas andam por esta lista, depois das 6 primeiras colunas.
@@ -394,6 +443,9 @@ function valoresDaLinha(f: FiltroResumo, l: ResumoOut): string[] {
   if (f === 'plataforma') return [l.plataforma]
   if (f === 'conta') return [chaveConta(l.conta)]
   if (f === 'equipe') return chavesEquipe(l.equipe)
+  // M-722: cada marca e cada rede da linha ("—" sem nenhuma: a linha nunca some sem valor).
+  if (f === 'marcas') return l.marcas?.length ? l.marcas : [VAZIO_DO_FILTRO]
+  if (f === 'redes') return l.redes?.length ? l.redes : [VAZIO_DO_FILTRO]
   if (f === 'tarefa') return [tituloDaTarefa(l.tarefa) || VAZIO_DO_FILTRO]
   if (f === 'data') return [diaDaLinha(l.executada_em).valor]
   if (f === 'resumo') return [(l.resumo || '').trim() ? 'com' : 'vazio']
@@ -418,6 +470,35 @@ const opcoesDasLinhas = computed<Record<'tarefa' | 'data', OpcaoFiltro[]>>(() =>
   }
 })
 
+// M-722: as Marcas (A–Z) e as Redes sociais (na ordem das colunas) das linhas que vieram; "—" no fim.
+const opcoesMarcasRedes = computed<Record<'marcas' | 'redes', OpcaoFiltro[]>>(() => {
+  const marcas = new Set<string>()
+  const redes = new Set<string>()
+  for (const l of linhasOrdenadas.value) {
+    for (const v of valoresDaLinha('marcas', l)) marcas.add(v)
+    for (const v of valoresDaLinha('redes', l)) redes.add(v)
+  }
+  const vazioNoFim = (a: string, b: string) => (a === VAZIO_DO_FILTRO ? 1 : 0) - (b === VAZIO_DO_FILTRO ? 1 : 0)
+  return {
+    marcas: [...marcas].sort((a, b) => vazioNoFim(a, b) || compararAZ(a, b)).map((v) => ({ value: v, label: v })),
+    redes: [...redes]
+      .sort((a, b) => vazioNoFim(a, b) || posicaoRede(a) - posicaoRede(b))
+      .map((v) => ({ value: v, label: v === VAZIO_DO_FILTRO ? v : rotuloRede(v) })),
+  }
+})
+
+// M-722: os botões Marcas ▾ e Redes sociais ▾ da barra (os "Filtrar" das colunas): "Marcas (2)" com
+// filtro parcial, como o Contas ▾.
+const FILTROS_DA_BARRA_MKT: { chave: 'marcas' | 'redes'; rotulo: string }[] = [
+  { chave: 'marcas', rotulo: 'Marcas' },
+  { chave: 'redes', rotulo: 'Redes sociais' },
+]
+function rotuloFiltroDaBarra(f: 'marcas' | 'redes', rotulo: string): string {
+  const todas = opcoesDaColuna(f)
+  const marcadas = todas.filter((o) => opcaoFiltroMarcada(f, o.value)).length
+  return marcadas < todas.length ? `${rotulo} (${marcadas})` : rotulo
+}
+
 // As caixas de cada coluna.
 function opcoesDaColuna(f: FiltroResumo): OpcaoFiltro[] {
   const deOpcao = (lista: Opcao[]) => lista.map((o) => ({ value: o.valor, label: o.rotulo }))
@@ -427,6 +508,7 @@ function opcoesDaColuna(f: FiltroResumo): OpcaoFiltro[] {
   if (f === 'conta') return deOpcao(contasPresentes.value)
   if (f === 'equipe') return deOpcao(equipesPresentes.value)
   if (f === 'tarefa' || f === 'data') return opcoesDasLinhas.value[f]
+  if (f === 'marcas' || f === 'redes') return opcoesMarcasRedes.value[f]
   return OPCOES_TEXTO
 }
 
@@ -645,7 +727,8 @@ async function carregar() {
     // Uma leitura por departamento (o slug do ?dept= ou, sem ele, o id da raiz),
     // todas com a mesma Data e o mesmo Erro; as linhas entram juntas.
     const respostas = await Promise.all(lista.map((d) => {
-      const qs = new URLSearchParams(d.slug ? { dept: d.slug } : { segment_id: d.segmentId })
+      // M-722: a Marketing lê sem centro (só ?area=marketing).
+      const qs = new URLSearchParams(ehMkt ? {} : d.slug ? { dept: d.slug } : { segment_id: d.segmentId })
       if (intervalo.de) qs.set('de', intervalo.de)
       if (intervalo.ate) qs.set('ate', intervalo.ate)
       if (erro) qs.set('erro', erro)
@@ -838,8 +921,12 @@ async function gravarMelhoria() {
     })
     rascunhos.delete(id)
     const i = linhas.value.findIndex((x) => x.id === id)
-    // A resposta não traz o departamento da tela: fica o que a linha já tinha.
-    if (i >= 0 && nova) linhas.value[i] = { ...nova, depto: linhas.value[i].depto }
+    // A resposta não traz o departamento da tela: fica o que a linha já tinha. M-722: nem as
+    // marcas e as redes da Marketing (ficam as da linha).
+    if (i >= 0 && nova) {
+      const { depto, marcas, redes } = linhas.value[i]
+      linhas.value[i] = { ...nova, depto, ...(ehMkt ? { marcas, redes } : {}) }
+    }
     piscarGravada(id)
   } catch (e: any) {
     l.melhoria = antes
@@ -864,6 +951,9 @@ function linhasExcel(
   const comDepto = !!departamentoDe && mostra('departamento')
   const cab: CelulaPlanilha[] = []
   if (comDepto) cab.push('Centro de custo')
+  // M-722 (Marketing): Marcas e Redes sociais no lugar de Plataforma e Conta.
+  if (ehMkt && mostra('marcas')) cab.push('Marcas')
+  if (ehMkt && mostra('redes')) cab.push('Redes sociais')
   if (mostra('plataforma')) cab.push('Plataforma')
   if (mostra('conta')) cab.push('Conta')
   if (mostra('equipe')) cab.push('Equipe')
@@ -876,6 +966,8 @@ function linhasExcel(
   for (const l of rows) {
     const linha: CelulaPlanilha[] = []
     if (comDepto) linha.push(departamentoDe!(l))
+    if (ehMkt && mostra('marcas')) linha.push(semTraco(textoMarcas(l)))
+    if (ehMkt && mostra('redes')) linha.push(semTraco(textoRedes(l)))
     if (mostra('plataforma')) linha.push(rotuloPlataforma(l.plataforma))
     if (mostra('conta')) linha.push(l.conta || '')
     if (mostra('equipe')) linha.push(semTraco(textoEquipe(l.equipe)))
@@ -911,6 +1003,8 @@ function exportarExcel() {
   a.download = marcados.length === 1
     ? `resumo-${slugDepartamento(marcados[0].nome)}-${isoToday()}.xlsx`
     : `resumo-${isoToday()}.xlsx`
+  // M-722: o da Marketing (sem centro).
+  if (ehMkt) a.download = `resumo-marketing-${isoToday()}.xlsx`
   a.click()
   URL.revokeObjectURL(url)
 }
@@ -992,8 +1086,8 @@ onMounted(() => {
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
-      <!-- Plataforma ▾ (como na aba Contas). -->
-      <PopoverRoot>
+      <!-- Plataforma ▾ (como na aba Contas). M-722: a Marketing não tem. -->
+      <PopoverRoot v-if="!ehMkt">
         <PopoverTrigger as-child>
           <button
             type="button"
@@ -1038,8 +1132,8 @@ onMounted(() => {
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
-      <!-- Contas ▾ (como na aba Contas): pelo nome; filtro parcial "Contas (2)". -->
-      <PopoverRoot>
+      <!-- Contas ▾ (como na aba Contas): pelo nome; filtro parcial "Contas (2)". M-722: a Marketing não tem. -->
+      <PopoverRoot v-if="!ehMkt">
         <PopoverTrigger as-child>
           <button
             type="button"
@@ -1096,6 +1190,55 @@ onMounted(() => {
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
+      <!-- M-722 (Marketing): Marcas ▾ e Redes sociais ▾, no molde do Plataforma ▾; são os "Filtrar"
+           das colunas Marcas e Redes sociais (marcar num muda o outro). -->
+      <template v-if="ehMkt">
+        <PopoverRoot v-for="f in FILTROS_DA_BARRA_MKT" :key="f.chave">
+          <PopoverTrigger as-child>
+            <button
+              type="button"
+              class="btn btn-sm h-7 py-0"
+              :class="filtroLinhaLigado(f.chave) ? 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground' : ''"
+              :data-filtro-barra="f.chave"
+            >
+              {{ rotuloFiltroDaBarra(f.chave, f.rotulo) }}
+              <ChevronDown class="h-3 w-3 ml-1" />
+            </button>
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverContent
+              side="bottom"
+              align="start"
+              :side-offset="4"
+              :collision-padding="8"
+              :data-menu-filtro-barra="f.chave"
+              class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+            >
+              <div class="flex items-center gap-2 px-1 pb-1 text-xs">
+                <button type="button" class="text-primary hover:underline" @click="filtrarColuna(f.chave, [])">Marcar todas</button>
+                <span class="text-muted-foreground">·</span>
+                <button type="button" class="text-primary hover:underline" @click="filtrarColuna(f.chave, opcoesDaColuna(f.chave).map((o) => o.value))">Limpar</button>
+              </div>
+              <div class="max-h-72 overflow-y-auto border-t pt-1">
+                <label
+                  v-for="o in opcoesDaColuna(f.chave)"
+                  :key="o.value"
+                  class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
+                >
+                  <input
+                    type="checkbox"
+                    class="size-4 accent-primary"
+                    :checked="opcaoFiltroMarcada(f.chave, o.value)"
+                    :data-opcao-barra="`${f.chave}:${o.value}`"
+                    @change="marcarOpcaoFiltro(f.chave, o.value, ($event.target as HTMLInputElement).checked)"
+                  />
+                  <span class="truncate">{{ o.label }}</span>
+                </label>
+              </div>
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
+      </template>
       <!-- Equipes ▾ (como na aba Contas): 1, 2, 3 e "Sem equipe" no fim. -->
       <PopoverRoot>
         <PopoverTrigger as-child>
@@ -1403,6 +1546,8 @@ onMounted(() => {
           <tr>
             <!-- M-721: as 6 primeiras também saem pelo Layout (mostraColuna). -->
             <th v-if="variosDeptos && mostraColuna('departamento')" class="h-6 w-[100px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="departamento">Centro de custo</th>
+            <th v-if="ehMkt && mostraColuna('marcas')" class="h-6 w-[150px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="marcas">Marcas</th>
+            <th v-if="ehMkt && mostraColuna('redes')" class="h-6 w-[150px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="redes">Redes sociais</th>
             <th v-if="mostraColuna('plataforma')" class="h-6 w-[100px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="plataforma">Plataforma</th>
             <th v-if="mostraColuna('conta')" class="h-6 w-[110px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="conta">Conta</th>
             <th v-if="mostraColuna('equipe')" class="h-6 w-[70px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="equipe">Equipe</th>
@@ -1430,6 +1575,12 @@ onMounted(() => {
           >
             <td v-if="variosDeptos && mostraColuna('departamento')" class="px-2 py-1 text-left" data-coluna="departamento">
               <div class="truncate">{{ nomeDoDepto(l.depto) || '—' }}</div>
+            </td>
+            <td v-if="ehMkt && mostraColuna('marcas')" class="px-2 py-1 text-left" data-coluna="marcas">
+              <div class="truncate" :title="textoMarcas(l)">{{ textoMarcas(l) }}</div>
+            </td>
+            <td v-if="ehMkt && mostraColuna('redes')" class="px-2 py-1 text-left" data-coluna="redes">
+              <div class="truncate" :title="textoRedes(l)">{{ textoRedes(l) }}</div>
             </td>
             <td v-if="mostraColuna('plataforma')" class="px-2 py-1 text-left">
               <div class="truncate">{{ rotuloPlataforma(l.plataforma) }}</div>

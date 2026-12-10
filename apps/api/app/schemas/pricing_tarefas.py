@@ -11,7 +11,11 @@ lista de um; na saída, é o primeiro centro (A–Z pelo nome) gravado na tarefa
 
 M-504 (05/12/2026): a cobrança aceita também "nenhuma" e a tarefa ganha o Informativo
 (`informativo_tipo`: "nenhum", "equipe" ou "usuario"; `informativo_usuario_id` só no "usuario").
-Criar sem o campo = "nenhum"; editar sem o campo não mexe. A tela de antes não manda nem lê."""
+Criar sem o campo = "nenhum"; editar sem o campo não mexe. A tela de antes não manda nem lê.
+
+M-722 (10/12/2026): a tarefa da Marketing não tem centro (`segment_id` null e `segment_ids` vazio),
+plataforma, conta nem cobrança: tem as marcas (`marca_ids`, ids de Cadastros › Marcas) e as redes
+sociais (`redes`, os códigos). As outras áreas não mandam nem leem esses campos."""
 
 from datetime import datetime
 from typing import Annotated, Any
@@ -45,11 +49,20 @@ class UsuarioDaCobrancaOut(BaseModel):
     nome: str
 
 
+class MarcaDaTarefaOut(BaseModel):
+    """M-722: uma marca de Cadastros › Marcas (o nome de hoje; a tarefa guarda só o id)."""
+
+    id: UUID
+    nome: str
+
+
 class TarefaOut(BaseModel):
     id: UUID
     # O primeiro centro (A–Z pelo nome), gravado na tarefa só para compatibilidade (M-501).
-    segment_id: UUID
-    # Os centros de custo da tarefa, A–Z pelo nome do centro (M-501). Sempre vem, com 1 ou mais.
+    # M-722: null na Marketing (sem centro).
+    segment_id: UUID | None = None
+    # Os centros de custo da tarefa, A–Z pelo nome do centro (M-501). Sempre vem, com 1 ou mais
+    # (M-722: vazio na Marketing).
     segment_ids: list[UUID]
     plataformas: list[str]
     contas: list[ContaDaTarefaOut]
@@ -71,6 +84,9 @@ class TarefaOut(BaseModel):
     ultimo_disparo_em: datetime | None = None
     # M-718 (10/12/2026): de qual Gerente é a tarefa ("vendas", "estoque"…).
     area: str = "vendas"
+    # M-722: as marcas (as que ainda existem, A–Z) e as redes (códigos, na ordem das colunas).
+    marcas: list[MarcaDaTarefaOut] = []
+    redes: list[str] = []
 
 
 class TarefaCreate(BaseModel):
@@ -92,6 +108,9 @@ class TarefaCreate(BaseModel):
     informativo_usuario_id: UUID | None = None
     # M-718: o Gerente da tarefa nova; ausente (ou null) = a Vendas. Não muda na edição.
     area: str | None = None
+    # M-722: só na Marketing (pelo menos uma de cada).
+    marca_ids: list[UUID] | None = None
+    redes: list[str] | None = None
 
 
 class TarefaPatch(BaseModel):
@@ -117,6 +136,9 @@ class TarefaPatch(BaseModel):
     informativo_tipo: str | None = None
     informativo_usuario_id: UUID | None = None
     ativo: bool | None = None
+    # M-722: só na Marketing.
+    marca_ids: list[UUID] | None = None
+    redes: list[str] | None = None
 
 
 class PlataformaOpcao(BaseModel):
@@ -136,6 +158,10 @@ class TarefasOpcoesOut(BaseModel):
     contas: list[ContaDaTarefaOut]
     usuarios: list[UsuarioDaCobrancaOut]
     equipes: list[EquipeDaCobranca]
+    # M-722 (só na Marketing): as marcas ativas de Cadastros › Marcas (A–Z; quem vê a Marketing
+    # não lê /api/marcas) e as redes sociais (código e nome, na ordem das colunas).
+    marcas: list[MarcaDaTarefaOut] = []
+    redes: list[PlataformaOpcao] = []
 
 
 class ResumoOut(BaseModel):
@@ -158,6 +184,9 @@ class ResumoOut(BaseModel):
     melhoria_em: datetime | None = None
     # M-718: a área da linha (a da tarefa no disparo).
     area: str = "vendas"
+    # M-722 (Marketing): as marcas (nomes) e as redes (códigos) da tarefa da linha, de hoje.
+    marcas: list[str] = []
+    redes: list[str] = []
 
 
 class ResumoListaOut(BaseModel):
