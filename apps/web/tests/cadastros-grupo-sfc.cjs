@@ -107,7 +107,7 @@ const GRUPOS = [
   ['Marketing', [
     ['Marcas', '/cadastros/marcas', 'marcas', 'Cadastros › Marcas'],
     // M-719 (10/12/2026): "Redes sociais" virou "Marcas x redes sociais" (só o nome).
-    ['Marcas x redes sociais', '/cadastros/redes-sociais', 'redes_sociais', 'Cadastros › Marcas x redes sociais'],
+    ['Marcas x redes sociais', '/cadastros/redes-sociais', 'redes_sociais', 'Cadastros › Marketing › Marcas x redes sociais'],
     // M-720 (10/12/2026): o cadastro das redes (as colunas da Marcas x redes sociais), mesma permissão.
     ['Redes sociais', '/cadastros/redes-sociais-cadastro', 'redes_sociais', 'Cadastros › Marketing › Redes sociais'],
   ]],

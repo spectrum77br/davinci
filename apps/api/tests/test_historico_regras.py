@@ -123,7 +123,7 @@ def test_sub_abas_de_cadastros_tem_nome():
         "/cadastros/produtos-cor": "Cadastros › Estoque › Cor",
         "/cadastros/produtos-modelo": "Cadastros › Estoque › Modelo",
         # M-719 (10/12/2026): Redes sociais virou Marcas x redes sociais (só o nome).
-        "/cadastros/redes-sociais": "Cadastros › Marcas x redes sociais",
+        "/cadastros/redes-sociais": "Cadastros › Marketing › Marcas x redes sociais",
         "/cadastros/tag-envio": "Cadastros › Tag de envio",
     }
     assert nomes.tela_da_pagina("/cadastros") == "Cadastros › Cadastros"

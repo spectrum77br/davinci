@@ -333,7 +333,8 @@ ACAO_SITE = (
     "Hostinger) e o token do estoque do site"
 )
 ACAO_REDES = (
-    "Ver o token do DaVinci Publicador em Marcas x redes sociais (e o escopo de "
+    "Ver o token do DaVinci Publicador em Cadastros › Marketing › Marcas x redes sociais "
+    "(e o escopo de "
     "comentários): o erro aparece em Cadastros › Atendimento › Contas"
 )
 ACAO_GERAL_LOJAS = (

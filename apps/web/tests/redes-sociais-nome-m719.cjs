@@ -80,15 +80,34 @@ const NOVO = 'Marcas x redes sociais'
   assert.ok(can.RESOURCE_GROUPS.find((g) => g.label === 'Cadastros').resources.includes('redes_sociais'), 'a chave fica')
 }
 
-// ── Histórico (apps/api/app/historico/nomes.py): o nome novo e os dois de antes em TELAS_RENOMEADAS
+// ── Histórico (apps/api/app/historico/nomes.py): o nome novo e os dois de antes em TELAS_RENOMEADAS.
+// Com o grupo no meio, como as mensagens (coordenadora, 10/12): "Cadastros › Marketing › Marcas x redes sociais".
 {
   const nomes = ler('../../api/app/historico/nomes.py')
+  const HISTORICO = `Cadastros › Marketing › ${NOVO}`
   for (const rota of ['/cadastros/redes-sociais', '/redes-sociais', '/api/redes-sociais']) {
-    assert.ok(nomes.includes(`    "${rota}": "Cadastros › ${NOVO}",`), `nomes.py: ${rota}`)
+    assert.ok(nomes.includes(`    "${rota}": "${HISTORICO}",`), `nomes.py: ${rota}`)
   }
   for (const antes of ['Cadastros › Redes Sociais', 'Cadastros › Redes sociais']) {
-    assert.ok(nomes.includes(`    "${antes}": "Cadastros › ${NOVO}",`), `nomes.py: ${antes} → o nome novo`)
+    assert.ok(nomes.includes(`    "${antes}": "${HISTORICO}",`), `nomes.py: ${antes} → o nome novo`)
   }
+  assert.ok(!nomes.includes(`"Cadastros › ${NOVO}"`), 'sem o nome curto (sem o grupo)')
+}
+
+// ── As 6 mensagens que tinham ficado só com "Marcas x redes sociais" (coordenadora, 10/12): o caminho completo.
+{
+  const CAMINHO = `Cadastros › Marketing › ${NOVO}`
+  const ap = ler('../lib/apiError.ts')
+  assert.ok(ap.includes(`marca_sem_redes_sociais: 'Essa marca não tem conta em ${CAMINHO}',`))
+  const ep = ler('../pages/email-padroes.vue')
+  // As duas frases com o caminho completo como link (a da célula vazia não repete o nome no link).
+  assert.ok(ep.includes(`Nenhuma marca com conta em <NuxtLink to="/cadastros/redes-sociais" class="underline">${CAMINHO}</NuxtLink>.`))
+  assert.ok(ep.includes(`Só aparecem as marcas com conta em <NuxtLink to="/cadastros/redes-sociais" class="underline">${CAMINHO}</NuxtLink>.`))
+  assert.ok(!ep.includes('Cadastrar em Marcas x redes sociais'))
+  assert.ok(ep.includes(`(tabela acima e ${CAMINHO})`))
+  assert.ok(ler('../pages/marcas.vue').includes(`editar em ${CAMINHO}</NuxtLink>`))
+  const vigia = ler('../../api/app/services/vigia_leitura_atendimento.py')
+  assert.ok(vigia.includes(`"Ver o token do DaVinci Publicador em ${CAMINHO} "\n    "(e o escopo de "`))
 }
 
 console.log('redes-sociais-nome-m719: ok')

@@ -43,7 +43,7 @@ new Function('exports', 'require', transpile(compiled.code))({}, require)
   assert.match(tpl, /:accept="LOGO_ACCEPT"/)
   assert.match(tpl, /v-if="row\.has_logo"[\s\S]{0,80}:src="logoSrc\(row\)"/, 'miniatura só quando has_logo')
   assert.match(tpl, /salve a marca para enviar o logo/, 'nota no Nova marca')
-  assert.match(tpl, /editar em Marcas x redes sociais/, 'link pro dono do sac_*')
+  assert.match(tpl, /editar em Cadastros › Marketing › Marcas x redes sociais/, 'link pro dono do sac_*')
   assert.match(tpl, /to="\/cadastros\/redes-sociais"/, 'o link vai direto à sub-aba')
   assert.doesNotMatch(tpl, /sac_senha|whatsapp_verificacao/, 'senha das redes e verificação do Zap NÃO são desta aba')
 }

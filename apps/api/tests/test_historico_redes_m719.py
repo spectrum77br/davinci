@@ -19,7 +19,7 @@ from app.historico import nomes
 from app.models import HistoricoAcesso, HistoricoEvento, UserRole
 from app.security.jwt import issue_session_token
 
-HOJE = "Cadastros › Marcas x redes sociais"
+HOJE = "Cadastros › Marketing › Marcas x redes sociais"
 ANTES = ("Cadastros › Redes Sociais", "Cadastros › Redes sociais")
 
 

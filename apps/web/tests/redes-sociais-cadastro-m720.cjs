@@ -73,7 +73,7 @@ const reka = { PopoverRoot: caixa, PopoverTrigger: caixa, PopoverPortal: caixa, 
   assert.ok(nomes.includes('    "/cadastros/redes-sociais-cadastro": "Cadastros › Marketing › Redes sociais",'))
   assert.ok(nomes.includes('    "/api/redes-sociais-cadastro": "Cadastros › Marketing › Redes sociais",'))
   // A tela de hoje (M-719) continua com o nome dela e no mesmo lugar.
-  assert.ok(nomes.includes('    "/cadastros/redes-sociais": "Cadastros › Marcas x redes sociais",'))
+  assert.ok(nomes.includes('    "/cadastros/redes-sociais": "Cadastros › Marketing › Marcas x redes sociais",'))
 }
 
 // ═══════════════════════════════════════════════ 2) a página nova

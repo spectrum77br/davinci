@@ -108,8 +108,9 @@ PAGINAS: dict[str, str] = {
     "/cadastros/produtos-cor": "Cadastros › Estoque › Cor",
     "/cadastros/produtos-modelo": "Cadastros › Estoque › Modelo",
     # M-719 (10/12/2026): a aba "Redes sociais" virou "Marcas x redes sociais" (só o nome; o
-    # caminho fica). Os dois nomes de antes vão para TELAS_RENOMEADAS.
-    "/cadastros/redes-sociais": "Cadastros › Marcas x redes sociais",
+    # caminho fica), com o grupo no meio como as mensagens ("Cadastros › Marketing › Marcas x redes
+    # sociais"). Os dois nomes de antes vão para TELAS_RENOMEADAS.
+    "/cadastros/redes-sociais": "Cadastros › Marketing › Marcas x redes sociais",
     # M-720 (10/12/2026, migration 0605b): o cadastro das redes (as colunas da Marcas x redes
     # sociais). Com "Marketing" no meio: "Cadastros › Redes sociais" é o nome de antes da Marcas x
     # redes sociais (TELAS_RENOMEADAS) e o filtro por tela misturaria as duas.
@@ -125,7 +126,7 @@ PAGINAS: dict[str, str] = {
     "/admin/segments": "Cadastros › Segmentos",
     "/marcas": "Cadastros › Marcas",
     "/emissao-servico": "Cadastros › Contabilidade",
-    "/redes-sociais": "Cadastros › Marcas x redes sociais",
+    "/redes-sociais": "Cadastros › Marketing › Marcas x redes sociais",
     "/email-padroes": "Cadastros › E-mails",
     "/legendas": "Cadastros › Legendas",
     # Cadastros › Envios Threema (tarefa 16): quem recebe cada aviso do Threema.
@@ -219,7 +220,7 @@ API: dict[str, str] = {
     "/api/estoque/saidas": "Estoque › Saída de estoque",
     "/api/nfse/compras": "Cadastros › Contabilidade › Compra",
     "/api/nfse": "Cadastros › Contabilidade",
-    "/api/redes-sociais": "Cadastros › Marcas x redes sociais",
+    "/api/redes-sociais": "Cadastros › Marketing › Marcas x redes sociais",
     # M-720 (10/12/2026): prefixo próprio (o casamento é por trecho inteiro do caminho, então não
     # cai no "/api/redes-sociais" de cima).
     "/api/redes-sociais-cadastro": "Cadastros › Marketing › Redes sociais",
@@ -340,11 +341,12 @@ TELAS_RENOMEADAS: dict[str, str] = {
     # M-727 (10/12/2026): Contas a pagar e Contas a receber viraram abas de Financeiro › Contas.
     "Financeiro › Contas a pagar": "Financeiro › Contas › Pagar",
     "Financeiro › Contas a receber": "Financeiro › Contas › Receber",
-    # M-719 (10/12/2026): Redes sociais virou Marcas x redes sociais. Dois nomes de antes: o de
-    # /redes-sociais e /api/redes-sociais (S maiúsculo, desde 15/09) e o da sub-aba (M-148/M-692).
+    # M-719 (10/12/2026): Redes sociais virou Marketing › Marcas x redes sociais. Dois nomes de
+    # antes: o de /redes-sociais e /api/redes-sociais (S maiúsculo, desde 15/09) e o da sub-aba
+    # (M-148/M-692).
     # O cadastro novo da M-720 NÃO pode usar nenhum dos dois (o filtro misturaria as telas).
-    "Cadastros › Redes Sociais": "Cadastros › Marcas x redes sociais",
-    "Cadastros › Redes sociais": "Cadastros › Marcas x redes sociais",
+    "Cadastros › Redes Sociais": "Cadastros › Marketing › Marcas x redes sociais",
+    "Cadastros › Redes sociais": "Cadastros › Marketing › Marcas x redes sociais",
 }
 
 

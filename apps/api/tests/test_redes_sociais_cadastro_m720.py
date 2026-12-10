@@ -719,12 +719,13 @@ def test_m720_nome_no_historico():
     for caminho in (ROTA, f"{ROTA}/123", f"{ROTA}/excluir-varios"):
         assert nomes.tela_da_api(caminho) == NOME_HISTORICO, caminho
     # A Marcas x redes sociais (M-719) não muda e não pega o prefixo novo.
-    assert nomes.tela_da_pagina("/cadastros/redes-sociais") == "Cadastros › Marcas x redes sociais"
-    assert nomes.tela_da_api("/api/redes-sociais/grid") == "Cadastros › Marcas x redes sociais"
+    marcas_x_redes = "Cadastros › Marketing › Marcas x redes sociais"
+    assert nomes.tela_da_pagina("/cadastros/redes-sociais") == marcas_x_redes
+    assert nomes.tela_da_api("/api/redes-sociais/grid") == marcas_x_redes
     # Nunca os nomes de antes da M-719 (eles levam à Marcas x redes sociais no filtro).
     for antes in ("Cadastros › Redes sociais", "Cadastros › Redes Sociais"):
         assert NOME_HISTORICO != antes
-        assert nomes.TELAS_RENOMEADAS[antes] == "Cadastros › Marcas x redes sociais"
+        assert nomes.TELAS_RENOMEADAS[antes] == marcas_x_redes
     assert NOME_HISTORICO not in nomes.TELAS_RENOMEADAS
     assert nomes.telas_do_filtro(NOME_HISTORICO) == [NOME_HISTORICO]
     assert nomes.nome_tabela(TABELA) == "Rede social (Cadastros)"
