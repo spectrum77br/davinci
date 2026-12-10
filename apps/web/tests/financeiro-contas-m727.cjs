@@ -126,6 +126,9 @@ const CONTAS = () => [
   assert.match(pagina, /'admin',/)
   assert.match(pagina, /<RouteTabs :tabs="TABS_CONTAS" \/>/)
   assert.match(pagina, /<ContasTabela :key="aba" :tipo="aba" \/>/)
+  // Sem a senha extra das telas de antes (decisão do Eduardo, 10/12): nem a página nem a tabela.
+  assert.doesNotMatch(pagina, /FinanceiroContasAcesso|useAcessoValuation/)
+  assert.doesNotMatch(ler('components/ContasTabela.vue'), /useFinanceiroContasApi|FinanceiroBloquear|valuation/i)
   for (const [arquivo, destino] of [
     ['pages/financeiro/contas-a-pagar.vue', '/financeiro/contas/pagar'],
     ['pages/financeiro/contas-a-receber.vue', '/financeiro/contas/receber'],
@@ -208,7 +211,6 @@ async function tabela({ tipo = 'pagar', admin = true, contas = CONTAS() } = {}) 
   const globais = {
     setTimeout: RELOGIO.setTimeout,
     clearTimeout: RELOGIO.clearTimeout,
-    useFinanceiroContasApi: () => ({ api, bloquear: () => {} }),
     useApi: () => ({ api }),
     useIsAdmin: () => Vue.ref(admin),
   }
@@ -266,6 +268,7 @@ const linhas = (h) => [...tabelaDe(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*
     assert.match(h, /placeholder="Buscar conta…"/)
     assert.match(texto(h), /3 contas · 0 selecionadas/)
     assert.doesNotMatch(barra.slice(0, barra.indexOf('data-acao="incluir"') + 200), /Só administrador/)
+    assert.doesNotMatch(barra, /data-acao="bloquear"|Bloquear/, 'sem o Bloquear da senha extra')
 
     // O Filtrar da Parcela: desmarcar Frequência esconde a vurtr.
     p.filtrar('parcela', ['tipo:frequencia'])

@@ -10,7 +10,6 @@ from sqlalchemy import delete, select, text
 
 from app.models import UserRole
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
-from app.security.senha_extra import fazer_token
 
 
 async def esperar_fila(db, quantidade):
@@ -47,7 +46,6 @@ async def test_editar_excluir_e_repetir_exclusao(db, client, auth_as, make_user,
     edicao = {"observacao": "Observação atualizada"}
     lote = "excluir-varios"
     auth_as(await make_user(role=UserRole.ADMIN))
-    client.headers["X-Valuation-Token"] = fazer_token("valuation")[0]
     criada = await client.post(rota, json=dados)
     assert criada.status_code == 201
     uid = criada.json()[0]["id"]

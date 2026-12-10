@@ -55,8 +55,7 @@ const tipo = props.tipo
 const aba = ABAS[tipo]
 const base = `/api/financeiro/contas/${tipo}`
 
-const { api, bloquear } = useFinanceiroContasApi()
-const { api: apiComum } = useApi()
+const { api } = useApi()
 const isAdmin = useIsAdmin()
 
 // ── As contas ─────────────────────────────────────────────────────────────────────────────────
@@ -175,8 +174,8 @@ const erroCadastros = ref<string | null>(null)
 async function carregarCadastros() {
   erroCadastros.value = null
   const [c, a] = await Promise.allSettled([
-    apiComum<Opcao[]>('/api/centros-custo'),
-    apiComum<Opcao[]>(`/api/financeiro/agentes/${aba.papel}`),
+    api<Opcao[]>('/api/centros-custo'),
+    api<Opcao[]>(`/api/financeiro/agentes/${aba.papel}`),
   ])
   if (c.status === 'fulfilled') centros.value = c.value.map((x) => ({ id: x.id, nome: x.nome }))
   if (a.status === 'fulfilled') agentes.value = a.value.map((x) => ({ id: x.id, nome: x.nome }))
@@ -393,7 +392,6 @@ async function salvar() {
       >
         <Plus class="size-4 mr-1" /> Incluir
       </button>
-      <FinanceiroBloquear @click="bloquear" />
       <SelecaoLoteBarra :selecao="selecao" class="ml-auto">
         <template #janela="{ itens }">
           <div class="max-h-48 overflow-y-auto rounded border" data-contas-janela>

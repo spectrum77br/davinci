@@ -15,7 +15,6 @@ from app.models import Alert, ContaAReceber, Fatura, HistoricoEvento, UserRole
 from app.models.centro_custo import CentroCusto
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.schemas.financeiro_contas import Repeticao
-from app.security.senha_extra import fazer_token
 from app.services import financeiro_carga as carga
 from app.services.financeiro_contas import lancamentos, rotulo_parcela
 
@@ -40,10 +39,8 @@ async def _base(db) -> dict:
     return {"forn": str(forn.id), "cli": str(cli.id), "centro": str(centro.id)}
 
 
-async def _admin(client, make_user, auth_as, *, senha: bool = True):
+async def _admin(client, make_user, auth_as):
     auth_as(await make_user(role=UserRole.ADMIN))
-    if senha:
-        client.headers["X-Valuation-Token"] = fazer_token("valuation")[0]
 
 
 async def test_incluir_listar_editar_excluir(client, db, make_user, auth_as):
@@ -279,9 +276,12 @@ def test_textos_da_parcela():
         assert [x.vencimento for x in lista] == sorted(x.vencimento for x in lista)
 
 
-async def test_so_administrador_e_senha(client, db, make_user, auth_as):
-    """Quem não é administrador: 403 em tudo (o menu Contas é só de administrador). Sem a senha
-    extra das contas (valuation_locked), as rotas da lista recusam; a bolinha não pede senha."""
+async def test_so_administrador_sem_senha_extra(client, db, make_user, auth_as):
+    """Quem não é administrador: 403 em tudo (o menu Contas é só de administrador), mesmo com a
+    permissão do Valuation e a senha extra dele. O administrador entra SEM a senha extra das telas
+    de antes (valuation_locked): decisão do Eduardo, 10/12/2026."""
+    from app.security.senha_extra import fazer_token
+
     b = await _base(db)
     tudo = {"view": True, "edit": True, "delete": True}
     auth_as(await make_user(role=UserRole.USER, permissions={"valuation": tudo, "faturas": tudo}))
@@ -301,20 +301,24 @@ async def test_so_administrador_e_senha(client, db, make_user, auth_as):
         assert r.status_code == 403, (metodo, url, r.status_code)
     assert await db.scalar(select(func.count()).select_from(FinanceiroConta)) == 0
 
-    # Administrador sem a senha extra: 401 valuation_locked (a bolinha passa).
+    # Administrador sem a senha extra: lista, prévia, lança, edita e exclui.
     del client.headers["X-Valuation-Token"]
     auth_as(await make_user(role=UserRole.ADMIN))
-    for metodo, url, json in (
-        ("GET", PAGAR, None),
-        ("POST", PAGAR, corpo),
-        ("POST", f"{RECEBER}/previa", corpo),
-    ):
-        r = await client.request(metodo, url, json=json)
-        assert r.status_code == 401 and r.json()["detail"]["code"] == "valuation_locked", (
-            metodo,
-            url,
-        )
+    assert (await client.get(PAGAR)).status_code == 200
+    assert (await client.get(RECEBER)).status_code == 200
+    assert (await client.post(f"{PAGAR}/previa", json=corpo)).status_code == 200
+    criada = await client.post(PAGAR, json=corpo)
+    assert criada.status_code == 201, criada.text
+    uid = criada.json()[0]["id"]
+    assert (await client.patch(f"{PAGAR}/{uid}", json={"observacao": "x"})).status_code == 200
+    r = await client.post(f"{PAGAR}/excluir-varios", json={"ids": [uid]})
+    assert r.status_code == 200 and r.json()["recusados"] == [], r.text
     assert (await client.get("/api/financeiro/contas/vencendo-count")).status_code == 200
+
+    # O Valuation continua com a senha extra dele: o mesmo administrador, sem ela, é recusado.
+    for url in ("/api/financeiro/valuation", "/api/financeiro/valuation/estoque-bling"):
+        r = await client.get(url)
+        assert r.status_code == 401 and r.json()["detail"]["code"] == "valuation_locked", url
 
 
 async def test_bolinha_e_aviso_de_vencimento(client, db, make_user, auth_as):
@@ -340,7 +344,7 @@ async def test_bolinha_e_aviso_de_vencimento(client, db, make_user, auth_as):
     db.add(FinanceiroConta(tipo="receber", agente_id=UUID(b["cli"]), vencimento=hoje))
     await db.commit()
 
-    await _admin(client, make_user, auth_as, senha=False)
+    await _admin(client, make_user, auth_as)
     r = await client.get("/api/financeiro/contas/vencendo-count")
     assert r.json() == {"count": 3}, "vencida, hoje e amanhã; só a Pagar"
 

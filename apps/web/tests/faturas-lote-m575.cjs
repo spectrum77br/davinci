@@ -86,7 +86,6 @@ let G = null
 const AUTO = {
   setTimeout: RELOGIO.setTimeout,
   clearTimeout: RELOGIO.clearTimeout,
-  useFinanceiroContasApi: () => ({ api: (...a) => G.api(...a), bloquear: () => {} }),
   useApi: () => ({ api: (...a) => G.api(...a) }),
   // Como o composables/useIsAdmin.ts.
   useIsAdmin: () => Vue.computed(() => G.user.role === 'admin'),
@@ -292,6 +291,7 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
     assert.equal(incluir.className, 'btn btn-sm h-7 py-0', 'branco, no tamanho da barra do molde')
     assert.ok(incluir.querySelector('[data-icone="Plus"]'), '"+ Incluir"')
     assert.equal(barra.lastElementChild, t.$('[data-selecao]'), 'a peça por último')
+    assert.equal(t.$('[data-acao="bloquear"]'), null, 'sem o Bloquear da senha extra (M-727)')
     const peca = t.$('[data-selecao]')
     assert.match(peca.className, /\bml-auto\b/, 'a peça à direita')
     assert.deepEqual(

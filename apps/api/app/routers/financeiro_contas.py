@@ -13,6 +13,8 @@ linhas de lá são copiadas pelo roteiro scripts/financeiro_carga.py, com o OK d
 - POST   /api/financeiro/contas/{tipo}/excluir-varios → a lixeira (a peça da M-550).
 
 Quem vê e mexe: só administrador, como as duas telas de hoje (o menu é só de administrador).
+Sem a senha extra das telas de antes (valuation_locked): decisão do Eduardo, 10/12/2026 — o
+Valuation e as Empresas continuam com a delas.
 """
 
 from datetime import date, timedelta
@@ -29,7 +31,6 @@ from app.deps.auth import require_admin
 from app.models import User
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.schemas.financeiro_contas import ContaIn, ContaOut, ContaPatch, PreviaItem, TipoConta
-from app.security.senha_extra import require_valuation_unlock
 from app.services import financeiro_contas as regras
 from app.services.excluir_varios import LoteIn, responder_lote
 
@@ -37,8 +38,6 @@ logger = structlog.get_logger()
 router = APIRouter(prefix="/api/financeiro/contas", tags=["financeiro"])
 Sessao = Annotated[AsyncSession, Depends(get_session)]
 Admin = Annotated[User, Depends(require_admin)]
-# A senha extra das contas (valuation_locked, 15 minutos), como nas duas telas de hoje.
-Liberado = Annotated[None, Depends(require_valuation_unlock)]
 
 MSG_NAO_ENCONTRADA = "Conta não encontrada."
 
@@ -92,7 +91,7 @@ async def vencendo_count(session: Sessao, _admin: Admin) -> dict[str, int]:
 
 
 @router.get("/{tipo}", response_model=list[ContaOut])
-async def listar(tipo: TipoConta, session: Sessao, _admin: Admin, _l: Liberado) -> list[ContaOut]:
+async def listar(tipo: TipoConta, session: Sessao, _admin: Admin) -> list[ContaOut]:
     q = (
         select(FinanceiroConta)
         .outerjoin(FinanceiroAgente, FinanceiroAgente.id == FinanceiroConta.agente_id)
@@ -116,7 +115,7 @@ async def _conferir(session: AsyncSession, tipo: str, body: ContaIn) -> list[reg
 
 @router.post("/{tipo}/previa", response_model=list[PreviaItem])
 async def previa(
-    tipo: TipoConta, body: ContaIn, session: Sessao, _admin: Admin, _l: Liberado
+    tipo: TipoConta, body: ContaIn, session: Sessao, _admin: Admin
 ) -> list[PreviaItem]:
     """A lista que a janela mostra antes de lançar (Parcela, Vencimento, Valor). Não grava."""
     return [
@@ -126,9 +125,7 @@ async def previa(
 
 
 @router.post("/{tipo}", response_model=list[ContaOut], status_code=status.HTTP_201_CREATED)
-async def incluir(
-    tipo: TipoConta, body: ContaIn, session: Sessao, admin: Admin, _l: Liberado
-) -> list[ContaOut]:
+async def incluir(tipo: TipoConta, body: ContaIn, session: Sessao, admin: Admin) -> list[ContaOut]:
     lista = await _conferir(session, tipo, body)
     grupo = uuid4() if len(lista) > 1 else None
     contas = [
@@ -168,7 +165,7 @@ async def _buscar(session: AsyncSession, tipo: str, id_: UUID) -> FinanceiroCont
 
 @router.patch("/{tipo}/{id_}", response_model=ContaOut)
 async def editar(
-    tipo: TipoConta, id_: UUID, body: ContaPatch, session: Sessao, _admin: Admin, _l: Liberado
+    tipo: TipoConta, id_: UUID, body: ContaPatch, session: Sessao, _admin: Admin
 ) -> ContaOut:
     conta = await _buscar(session, tipo, id_)
     mudou = body.model_dump(exclude_unset=True)
@@ -197,7 +194,7 @@ async def _remover(session: AsyncSession, conta: FinanceiroConta) -> None:
 
 
 @router.delete("/{tipo}/{id_}", status_code=status.HTTP_204_NO_CONTENT)
-async def excluir(tipo: TipoConta, id_: UUID, session: Sessao, _admin: Admin, _l: Liberado) -> None:
+async def excluir(tipo: TipoConta, id_: UUID, session: Sessao, _admin: Admin) -> None:
     await _remover(session, await _buscar(session, tipo, id_))
 
 
@@ -231,9 +228,7 @@ async def _nomes(session: AsyncSession, tipo: str, ids: list[str]) -> dict[str, 
 
 
 @router.post("/{tipo}/excluir-varios")
-async def excluir_varios(
-    tipo: TipoConta, body: LoteIn, session: Sessao, _admin: Admin, _l: Liberado
-) -> dict:
+async def excluir_varios(tipo: TipoConta, body: LoteIn, session: Sessao, _admin: Admin) -> dict:
     """Excluir as contas marcadas (até 1.000), cada uma pela exclusão de uma só. A janela mostra
     o que já está na tela (sem detalhe por conta): o "só conferir" não apaga nada."""
 
