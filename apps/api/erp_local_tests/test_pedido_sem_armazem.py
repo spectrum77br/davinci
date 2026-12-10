@@ -11,6 +11,7 @@ envio, que o robô do ERP lê e guarda) entra depois deles.
 
 import json
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from test_reserva_pedidos import (
@@ -26,6 +27,7 @@ from test_reserva_pedidos import (
 
 from app.erp_local import baixa_pedidos as bp
 from app.erp_local import reserva_pedidos as rp
+from app.erp_local import store_sales_filtros as filtros
 
 ARMAZENS = [".cd", ".ci", ".dv", ".pi", ".ra", ".sp"]
 
@@ -271,3 +273,52 @@ def test_a_rota_do_armazem_escolhido_so_le_e_responde_vazia_sem_a_reserva(tmp_pa
         assert (r.status_code, r.json()) == (200, {"ate": "", "pedidos": []})
         r = c.post("/api/erp-local/estoque/reserva-pedidos/saidas", headers={"X-ERP-Local": "1"})
         assert r.status_code == 405
+
+
+# 10/12/2026, Marco ("mas tá .cd esse"): a Tag de envio do item que a reserva não pôs num armazém
+# segue a aba Produtos — mala e eletro sem tag no código ficam no ".cd".
+TAGS = (".cd", ".ci", ".dv", ".pi", ".ra", ".sp")
+CASOS_DA_TELA = json.loads(
+    (Path(__file__).parent / "tag_envio_casos.json").read_text(encoding="utf-8")
+)
+
+
+@pytest.mark.parametrize(
+    "caso",
+    [c for c in CASOS_DA_TELA["casos"] if not c["gravadas"]],
+    ids=lambda c: c["codigo"],
+)
+def test_tag_do_item_sem_armazem_nos_casos_da_aba_produtos(caso):
+    lida = filtros.tag_do_cadastro(caso["codigo"], caso["categoria"], CASOS_DA_TELA["tags"])
+    assert lida == (caso["tag"] or "")
+
+
+@pytest.mark.parametrize(
+    ("codigo", "categoria", "tag"),
+    [
+        ("usl001m1.220", "Eletro", ".cd"),
+        ("b071.14.20.24", "Mala", ".cd"),
+        ("b015.18+a076", "Mala", ".cd"),
+        ("a076", "Acessórios", ""),
+        ("dg9", "Celular", ""),
+        ("z2827.us", "Mala", ""),
+        ("dg9.sp+a7.sp", "Celular", ".sp"),
+        ("dg9.sp+a7.ci", "Celular", ""),
+    ],
+)
+def test_mala_e_eletro_sem_tag_ficam_no_cd(codigo, categoria, tag):
+    assert filtros.tag_do_cadastro(codigo, categoria, TAGS) == tag
+    assert filtros.tag_do_cadastro(codigo, categoria, (".sp",)) == (tag if tag == ".sp" else "")
+
+
+def test_coluna_tag_de_envio_do_pedido_mostra_o_cd_da_mala_e_do_eletro():
+    src = {
+        "items": {},
+        "products": {"usl001m1.220": ("sluchie", "simple", []), "a076": ("capa", "simple", [])},
+        "categories": {"usl001m1.220": "Eletro", "a076": "Acessórios"},
+        "tags_envio": TAGS,
+    }
+    assert filtros._item(src, "usl001m1.220", "", Decimal(1))[0]["tag"] == ".cd"
+    assert filtros._item(src, "a076", "", Decimal(1))[0]["tag"] == ""
+    escolhido = filtros._item(src, "dg9", "", Decimal(1), ("dg9.sp", ".sp"))[0]
+    assert escolhido["tag"] == ".sp"

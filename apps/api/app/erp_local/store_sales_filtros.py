@@ -36,6 +36,7 @@ from app.erp_local import (
     stock_families,
     store_objects,
     store_sales,
+    tags_envio,
 )
 from app.erp_local.core import ERPError
 from app.erp_local.listings import PLATFORMS
@@ -178,6 +179,7 @@ CONTENT_SQL = (
     "SELECT sku,name,kind,components FROM r_products",
     "SELECT sku,category_id FROM r_own_product_categories",
     "SELECT id,name FROM own_categories",
+    "SELECT nomes FROM envio_tags",
 )
 # 10/12/2026, Marco: o item chega sem o armazém no código (dg019+a001) e a reserva escolhe de qual
 # armazém ele sai. O livro da reserva guarda o registro escolhido (`saida`): é ele que a coluna Tag
@@ -260,6 +262,34 @@ def _tag(sku):
         - {None}
     )
     return " ".join("." + lot for lot in lots)
+
+
+# 10/12/2026, Marco ("mas tá .cd esse"): o item sem armazém no código que a reserva não pôs num
+# armazém segue a regra da aba Produtos (product-number.js numeroLer; no DaVinci, services/
+# estoque_movimentacao.tag_do_codigo): a tag de Cadastros que TODAS as peças trazem; sem tag
+# nenhuma e sem fim fora do cadastro (.us), mala e eletro ficam no ".cd". Os mesmos casos de
+# erp_local_tests/tag_envio_casos.json. A Tag de envio gravada no cadastro do produto (M-463) mora
+# no DaVinci e não entra aqui.
+TAG_PADRAO = ".cd"
+_FIM_FORA = re.compile(r".(\.[a-z]{2})\Z")
+_CATEGORIA_PADRAO = re.compile(r"(?:mala|eletro)", re.IGNORECASE | re.ASCII)
+
+
+def tag_do_cadastro(sku, categoria, tags):
+    lista = sorted((t for t in tags if t and "+" not in t), key=len, reverse=True)
+    pecas = []
+    for parte in str(sku or "").lower().split("+"):
+        peca = parte.strip()
+        tag = next((t for t in lista if len(peca) > len(t) and peca.endswith(t)), "")
+        pecas.append((tag, bool(not tag and _FIM_FORA.search(peca))))
+    if not pecas or any(t for t, _ in pecas):
+        return pecas[0][0] if pecas and all(t == pecas[0][0] for t, _ in pecas) else ""
+    padrao = (
+        not any(fim for _, fim in pecas)
+        and _CATEGORIA_PADRAO.match(str(categoria or "").strip()) is not None
+        and TAG_PADRAO in lista
+    )
+    return TAG_PADRAO if padrao else ""
 
 
 def _saidas(db):
@@ -496,6 +526,7 @@ def _sources(db, before=None):
         "objects": _objects(db),
         "situations": bling_compat.situation_names(db)[0],
         "saidas": _saidas(db),
+        "tags_envio": tags_envio.lidas(db),
         "items": items,
         "catalog": catalog,
     }
@@ -541,7 +572,10 @@ def _item(src, sku, name, quantity, saida=None):
         "nome": name or (product[0] if product else "") or "",
         "quantidade": _qty(quantity),
         "categoria": src["categories"].get(record, ""),
-        "tag": saida[1] if saida else _tag(sku),
+        "tag": saida[1]
+        if saida
+        else _tag(sku)
+        or tag_do_cadastro(sku, src["categories"].get(record, ""), src.get("tags_envio", ())),
         "kit": kit,
         "componentes": parts,
     }
