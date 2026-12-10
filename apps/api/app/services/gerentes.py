@@ -1,0 +1,154 @@
+"""Gerentes (M-718, 10/12/2026): a área das tarefas e do Resumo e quem vê cada uma.
+
+A aba "Gerente" (Tarefas e Resumo) nasceu na Vendas (a antiga Vendas › Tarefas, M-717) e vai para
+outras telas, cada uma com a lista PRÓPRIA: a tarefa guarda a área (`pricing_tarefas.area`,
+migration 0604) e as rotas de /api/pricing/tarefas e /api/pricing/resumo leem e gravam uma área
+por vez (`?area=`, ausente = a Vendas, como antes). O disparo, a cobrança e o sino são os mesmos.
+
+Quem vê (decisão do Eduardo, 10/12/2026: "quem já vê a tela"; nenhuma permissão nova): a lista de
+tarefas e o Resumo de cada área seguem quem abre a tela dela. A Vendas fica como antes (a lista
+com o ver de `tabela_precos_tarefas`, o Resumo com o ver de `tabela_precos`). O Estoque: quem abre
+o Estoque (`erp_acesso`: o ERP inteiro, a Movimentação ou a Produtos). Incluir, editar e excluir
+continuam só do administrador, em todas. A regra é uma função (`Regra`), não uma lista de
+permissões: cabe "só administrador" e telas sem permissão própria (o ERP).
+
+`AREAS_COM_TELA`: as áreas que já têm a aba; as outras do CHECK (models/pricing_tarefa.AREAS) a
+API recusa com 422 até a tela delas entrar.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Literal
+
+from fastapi import HTTPException, status
+
+from app.models import User, UserRole
+from app.models.pricing_tarefa import AREA_ESTOQUE, AREA_VENDAS
+
+Oque = Literal["tarefas", "resumo"]
+
+FRASE_AREA_INVALIDA = "Área inválida."
+
+
+Regra = Callable[[User], bool]
+
+
+def com_permissao(*recursos: str) -> Regra:
+    """Quem tem o ver de algum dos `recursos` (basta um)."""
+
+    def ve(user: User) -> bool:
+        perms = user.permissions or {}
+        return any(bool((perms.get(r) or {}).get("view", False)) for r in recursos)
+
+    return ve
+
+
+def ve_o_estoque(user: User) -> bool:
+    """Quem abre a tela Estoque (/erp-produtos): o ERP inteiro (o administrador liberado) ou o
+    nível restrito com a Movimentação ou a Produtos (middleware/erp.ts do web, a mesma conta)."""
+    from app.services import erp_acesso
+
+    return (
+        erp_acesso.liberado(user)
+        or erp_acesso.so_movimentacao(user)
+        or erp_acesso.ve_produtos(user)
+    )
+
+
+@dataclass(frozen=True)
+class RegraDaArea:
+    """Quem lê a lista de tarefas e o Resumo da área (`tarefas`, `resumo`), além do administrador,
+    que lê sempre pela API. `recurso_*`: o "resource" do 403 (como o `require_permission` de antes).
+    `aviso_so_quem_ve`: o aviso "Escreva a melhoria" vai só a quem abre a tela (também entre os
+    administradores: o de fora do ERP leva 403 no link do Estoque), e não ao sino de todos eles."""
+
+    nome: str
+    tarefas: Regra
+    resumo: Regra
+    recurso_tarefas: str
+    recurso_resumo: str
+    aviso_so_quem_ve: bool = False
+
+
+REGRAS: Mapping[str, RegraDaArea] = {
+    AREA_VENDAS: RegraDaArea(
+        "Vendas",
+        com_permissao("tabela_precos_tarefas"),
+        com_permissao("tabela_precos"),
+        "tabela_precos_tarefas",
+        "tabela_precos",
+    ),
+    AREA_ESTOQUE: RegraDaArea("Estoque", ve_o_estoque, ve_o_estoque, "estoque", "estoque", True),
+}
+AREAS_COM_TELA: tuple[str, ...] = tuple(REGRAS)
+
+
+def validar_area(area: str | None) -> str:
+    """A área pedida (ausente = Vendas). Fora de `AREAS_COM_TELA`: 422 "Área inválida."."""
+    valor = (area or AREA_VENDAS).strip()
+    if valor not in REGRAS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=FRASE_AREA_INVALIDA)
+    return valor
+
+
+def pode_ver(user: User, area: str, oque: Oque) -> bool:
+    """`user` lê a lista de tarefas (`oque="tarefas"`) ou o Resumo da `area`?"""
+    regra = REGRAS.get(area)
+    if regra is None:
+        return False
+    if user.role == UserRole.ADMIN:
+        return True
+    return bool((regra.tarefas if oque == "tarefas" else regra.resumo)(user))
+
+
+def exigir(user: User, area: str, oque: Oque) -> None:
+    """403 de quem não lê, no formato do `require_permission` de antes (na Vendas, o MESMO)."""
+    if pode_ver(user, area, oque):
+        return
+    regra = REGRAS[area]
+    recurso = regra.recurso_tarefas if oque == "tarefas" else regra.recurso_resumo
+    raise HTTPException(
+        status.HTTP_403_FORBIDDEN,
+        detail={"code": "forbidden", "resource": recurso, "action": "view"},
+    )
+
+
+def areas_do_resumo(user: User) -> list[str]:
+    """As áreas cujo Resumo `user` lê (a melhoria de uma linha segue a área dela)."""
+    return [a for a in REGRAS if pode_ver(user, a, "resumo")]
+
+
+# O Resumo do Gerente de cada área, para o link do sino ("Escreva a melhoria" e os avisos do
+# disparo). A Vendas usa o `?dept=` do centro (precos_tarefas_disparo.link_do_resumo). O Estoque
+# é a tela do ERP: a moldura (ErpTelas.vue) abre a aba Gerente › Resumo pelo `?gerente=resumo`.
+LINKS_DO_RESUMO: Mapping[str, str] = {
+    AREA_ESTOQUE: "/erp-produtos?gerente=resumo",
+}
+
+
+def link_do_resumo(area: str) -> str:
+    return LINKS_DO_RESUMO.get(area, "/pricing/resumo")
+
+
+def ve_o_resumo_da_linha(area: str) -> Regra:
+    """Quem, sem contar o administrador, recebe o aviso "Escreva a melhoria" de uma linha da área
+    (só quem abre a linha). Área sem regra: ninguém (fica o sino dos administradores)."""
+    regra = REGRAS.get(area)
+    return regra.resumo if regra else (lambda _u: False)
+
+
+def no_aviso(area: str | None) -> str:
+    """O começo da mensagem do aviso "Escreva a melhoria" fora da Vendas ("Estoque › Gerente · "):
+    a linha só aparece no Gerente da área, e quem recebe precisa saber onde procurar. A Vendas fica
+    como antes (sem nada)."""
+    regra = REGRAS.get(area or AREA_VENDAS)
+    if regra is None or area in (None, AREA_VENDAS):
+        return ""
+    return f"{regra.nome} › Gerente · "
+
+
+def aviso_so_quem_ve(area: str) -> bool:
+    regra = REGRAS.get(area)
+    return bool(regra and regra.aviso_so_quem_ve)

@@ -59,6 +59,9 @@ export default defineNuxtRouteMiddleware(async (to) => {
     && !(temControle && to.path === '/nf-cadastros')
     // M-258: quem tem a aba Movimentação (erp_movimentacao) ou a Produtos (erp_produtos) também abre o Estoque.
     && !(temEstoque && to.path === '/erp-produtos')
+    // M-718: a aba Gerente do Estoque é a página /gerente num quadro dentro do Estoque; sem isto o
+    // quadro abriria a tela do operador (o Controle de Estoque dentro do Estoque).
+    && !(temEstoque && /^\/gerente\/?$/.test(to.path))
     && !(temPedidos && to.path === '/erp-pedidos')
     && !(!temControle && to.path === '/403')
     && !to.path.startsWith('/login')

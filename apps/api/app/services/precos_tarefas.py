@@ -28,7 +28,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -55,6 +55,7 @@ from app.models import (
 )
 from app.models.pricing import CANAL_KIT
 from app.models.pricing_tarefa import (
+    AREA_VENDAS,
     COBRANCA_USUARIO,
     INFORMATIVO_NENHUM,
     INFORMATIVO_USUARIO,
@@ -744,6 +745,7 @@ async def tarefas_out(session: AsyncSession, tarefas: Sequence[PricingTarefa]) -
                 if t.criado_por
                 else None,
                 ultimo_disparo_em=t.ultimo_disparo_em,
+                area=t.area or AREA_VENDAS,
             )
         )
     saida.sort(
@@ -803,13 +805,18 @@ def _equipes_do_usuario(user: User) -> set[int]:
     }
 
 
-async def da_equipe_que_veem(session: AsyncSession, equipes: Iterable[int]) -> list[User]:
+async def da_equipe_que_veem(
+    session: AsyncSession, equipes: Iterable[int], *, ve: Callable[[User], bool] | None = None
+) -> list[User]:
     """Quem, sem ser administrador, recebe o aviso "Escreva a melhoria" de uma linha das
     `equipes` (1/2/3) — "a equipe da conta" da M-221 item 4: ativo, com o ver da Tabela de
     Preços (sem ele a rota do Resumo recusa e a linha não abre) e com uma das equipes da
     linha em `users.sales_teams` (a cerca do Resumo, `equipes_que_ve`: quem recebe sempre vê
     a linha). Quem não tem equipe vê o Resumo inteiro, mas não é da equipe da conta: não
-    recebe. Linha sem equipe: ninguém daqui (só os administradores). A–Z pelo nome."""
+    recebe. Linha sem equipe: ninguém daqui (só os administradores). A–Z pelo nome.
+
+    M-718: `ve` = quem abre o Resumo da área da linha (`gerentes.ve_o_resumo_da_linha`); sem ele,
+    a Vendas de antes (o ver da Tabela de Preços)."""
     alvo = set(equipes)
     if not alvo:
         return []
@@ -826,10 +833,31 @@ async def da_equipe_que_veem(session: AsyncSession, equipes: Iterable[int]) -> l
     ).scalars()
     saida = []
     for u in rows:
-        ver = (u.permissions or {}).get("tabela_precos") or {}
-        if isinstance(ver, dict) and ver.get("view") and _equipes_do_usuario(u) & alvo:
+        if ve is None:
+            ver = (u.permissions or {}).get("tabela_precos") or {}
+            pode = isinstance(ver, dict) and bool(ver.get("view"))
+        else:
+            pode = bool(ve(u))
+        if pode and _equipes_do_usuario(u) & alvo:
             saida.append(u)
     return sorted(saida, key=lambda u: (nome_do_usuario(u) or "").lower())
+
+
+async def administradores_que_veem(session: AsyncSession, ve: Callable[[User], bool]) -> list[User]:
+    """M-718: os administradores ativos que abrem a tela da área (`ve`): o aviso "Escreva a
+    melhoria" de uma área de tela restrita (o Estoque, do ERP) vai a cada um deles, e não ao sino
+    de todos os administradores (o de fora do ERP levaria 403 no link). A–Z pelo nome."""
+    rows = (
+        await session.execute(
+            select(User).where(
+                User.role == UserRole.ADMIN,
+                User.status == UserStatus.ACTIVE,
+                User.disabled_at.is_(None),
+                User.open_id.notlike("system:%"),
+            )
+        )
+    ).scalars()
+    return sorted((u for u in rows if ve(u)), key=lambda u: (nome_do_usuario(u) or "").lower())
 
 
 def clausula_resumo_visivel(equipes: set[int] | None) -> ColumnElement[bool]:
@@ -892,6 +920,7 @@ def resumo_out(linha: PricingTarefaResumo) -> ResumoOut:
         melhoria=linha.melhoria,
         melhoria_por_nome=linha.melhoria_por_nome,
         melhoria_em=linha.melhoria_em,
+        area=linha.area or AREA_VENDAS,
     )
 
 
@@ -929,6 +958,8 @@ def linha_do_resumo(
         resumo=resumo,
         erro=erro,
         erro_detalhe=erro_detalhe,
+        # M-718: a área da tarefa (a `TarefaDoDisparo` de antes da 0604 não tem: Vendas).
+        area=getattr(tarefa, "area", None) or AREA_VENDAS,
     )
 
 

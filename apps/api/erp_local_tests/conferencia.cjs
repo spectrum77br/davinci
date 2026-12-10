@@ -468,7 +468,7 @@ test('M-634 itens 1 e 5 (M-258): quem só tem acesso por tag vê a Conferência 
  const e=await setupPortao(EU,f=>{f.tags=['.pi'];f.centros=['Eletro','Celular'];}),{d}=e;
  assert.equal(e.n.nivel(),'movimentacao');
  assert.ok(e.n.rotas().includes('/api/estoque/conferencia'),'a rota liberada no nivel.js');
- assert.deepEqual(e.abas(),['Movimentação','Conferência']);assert.equal(e.leituras().length,0,'só lê ao entrar na aba');
+ assert.deepEqual(e.abas(),['Movimentação','Conferência','Gerente']);assert.equal(e.leituras().length,0,'só lê ao entrar na aba');
  await e.aba('conferencia');
  assert.equal(d.querySelector('[role=tab][aria-selected=true]').textContent,'Conferência');assert.equal(d.body.dataset.productsTab,'conferencia');
  assert.equal(d.getElementById('title').textContent,'Estoque');
@@ -496,9 +496,9 @@ test('M-634 itens 1 e 5 (M-258): quem só tem acesso por tag vê a Conferência 
 
 test('M-634 (M-258): com Produtos e Movimentação, as três abas; só Produtos, sem a Conferência; 403 = sem acesso, sem "Tentar de novo"',async()=>{
  const tres=await setupPortao({...EU,erp_produtos:true,permissions:{...EU.permissions,estoque_produtos:{view:true}}});
- assert.deepEqual(tres.abas(),['Produtos','Movimentação','Conferência']);
+ assert.deepEqual(tres.abas(),['Produtos','Movimentação','Conferência','Gerente']);
  const so=await setupPortao({...EU,erp_movimentacao:false,erp_produtos:true,permissions:{estoque_produtos:{view:true}}});
- assert.deepEqual(so.abas(),['Produtos']);
+ assert.deepEqual(so.abas(),['Produtos','Gerente']);
  const e=await setupPortao(EU,f=>{f.status=403;}),{d}=e;await e.aba('conferencia');
  const aviso=d.querySelector('[data-conf-sem-acesso]');
  assert.equal(aviso.textContent,'Você não tem acesso à Conferência.');assert.equal(aviso.getAttribute('role'),'alert');

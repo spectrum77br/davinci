@@ -526,18 +526,28 @@ function movSoAbrir(){
 }
 function movSoRender(){
  // 09/12/2026: no Pedidos de consulta, o desenho é o dele (pedidos2.js).
- if(page==='orders'&&typeof pvConsulta==='function'&&pvConsulta()){pvConsultaDesenhar();return;}
+ if(page==='orders'&&typeof pvConsulta==='function'&&pvConsulta()){pvConsultaDesenhar();if(typeof gerenteAfterRender==='function')gerenteAfterRender();return;}
+ // M-718 (10/12/2026): a aba Gerente, para quem tem a permissão das tarefas da Vendas (gerente.js).
+ const gerente=productsView==='gerente'&&movSoGerente();
  // 05/12/2026: com a permissão estoque_produtos, também a aba Produtos de consulta (product-consulta.js).
- const consulta=!!erpPessoa?.produtos&&(productsView===CONS_VIEW||!erpPessoa.movimentacao);
+ const consulta=!gerente&&!!erpPessoa?.produtos&&(productsView===CONS_VIEW||!erpPessoa.movimentacao);
  // 07/12/2026 (M-634): quem vê a Movimentação vê também a Conferência, logo depois dela (product-conferencia.js).
- const conferencia=typeof conferenciaPage==='function',vista=consulta?CONS_VIEW:conferencia&&productsView==='conferencia'?'conferencia':'movimentacao';
+ const conferencia=typeof conferenciaPage==='function',vista=gerente?'gerente':consulta?CONS_VIEW:conferencia&&productsView==='conferencia'?'conferencia':'movimentacao';
  page='products';productsView=vista;editingProduct=null;
  const b=document.body;b.dataset.screen='products';b.dataset.productsTab=consulta?'products':vista;b.dataset.productEditor='false';b.dataset.ordersView='';
  document.getElementById('title').textContent='Estoque';document.getElementById('subtitle').textContent='';
- const abas=[...(erpPessoa?.produtos?[[CONS_VIEW,'Produtos']]:[]),...(erpPessoa?.movimentacao||!erpPessoa?.produtos?[['movimentacao','Movimentação'],...(conferencia?[['conferencia','Conferência']]:[])]:[])];
- const aba=([k,nome])=>`<button type="button" role="tab" aria-selected="${k===productsView}"${k===productsView?' class="active"':''} data-so-aba="${k}">${nome}</button>`;
- content.innerHTML=`<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Estoque">${abas.map(aba).join('')}</div>${consulta?consultaPage():vista==='conferencia'?conferenciaPage():movimentacaoPage()}`;
+ content.innerHTML=`${movSoAbas()}${gerente?gerentePage():consulta?consultaPage():vista==='conferencia'?conferenciaPage():movimentacaoPage()}`;
  movAfterRender();if(conferencia)confAfterRender();if(consulta)movMenuCabe();
+ if(typeof gerenteAfterRender==='function')gerenteAfterRender();
+}
+// M-718: o Gerente depois da Conferência (gerente.js: gerenteAbaVisivel).
+const movSoGerente=()=>typeof gerenteAbaVisivel==='function'&&gerenteAbaVisivel();
+// A fileira de abas.
+function movSoAbas(){
+ const conferencia=typeof conferenciaPage==='function';
+ const abas=[...(erpPessoa?.produtos?[[CONS_VIEW,'Produtos']]:[]),...(erpPessoa?.movimentacao||!erpPessoa?.produtos?[['movimentacao','Movimentação'],...(conferencia?[['conferencia','Conferência']]:[])]:[]),...(movSoGerente()?[['gerente','Gerente']]:[])];
+ const aba=([k,nome])=>`<button type="button" role="tab" aria-selected="${k===productsView}"${k===productsView?' class="active"':''} data-so-aba="${k}">${nome}</button>`;
+ return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Estoque">${abas.map(aba).join('')}</div>`;
 }
 
 // Foco: guardado antes de cada desenho (a tela inteira é refeita) e devolvido depois — também no

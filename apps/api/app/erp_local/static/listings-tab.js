@@ -19,7 +19,10 @@ let productsView='products';
 // 07/12/2026 (M-634): e "Conferência" logo depois dela (product-conferencia.js).
 const productViews=[['listings','Anúncios'],['product_ads','Produto x Anúncio'],['products','Produtos'],['movimentacao','Movimentação'],['conferencia','Conferência']];
 const productViewOn=id=>productsView===id||(id==='listings'&&productsView==='flex');
-function productViewTabs(){if(typeof flexAcessoEnsure==='function')flexAcessoEnsure();return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Produtos e anúncios">${productViews.map(([id,label])=>`<button type="button" role="tab" data-products-view="${id}" aria-selected="${productViewOn(id)}" class="${productViewOn(id)?'active':''}">${label}</button>`).join('')}</div>`;}
+// M-718 (10/12/2026): e "Gerente" depois de "Conferência", para quem tem a permissão das tarefas da Vendas
+// (gerente.js: gerenteAbaVisivel).
+const productViewsDaPessoa=()=>typeof gerenteAbaVisivel==='function'&&gerenteAbaVisivel()?[...productViews,[GERENTE_VIEW,'Gerente']]:productViews;
+function productViewTabs(){if(typeof flexAcessoEnsure==='function')flexAcessoEnsure();return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Produtos e anúncios">${productViewsDaPessoa().map(([id,label])=>`<button type="button" role="tab" data-products-view="${id}" aria-selected="${productViewOn(id)}" class="${productViewOn(id)?'active':''}">${label}</button>`).join('')}</div>`;}
 
 // Colunas na ordem de fábrica (M-162 item 5): chave, nome (no Layout e no cabeçalho) e largura em px
 // (a mesma do .lst-col-<chave> do bling-layout.css). Abre com 9: sem Equipe e sem os dois nomes. A

@@ -69,6 +69,8 @@ class TarefaOut(BaseModel):
     criado_em: datetime
     criado_por_nome: str | None = None
     ultimo_disparo_em: datetime | None = None
+    # M-718 (10/12/2026): de qual Gerente é a tarefa ("vendas", "estoque"…).
+    area: str = "vendas"
 
 
 class TarefaCreate(BaseModel):
@@ -88,6 +90,8 @@ class TarefaCreate(BaseModel):
     # M-504: ausente (ou null) = "nenhum".
     informativo_tipo: str | None = None
     informativo_usuario_id: UUID | None = None
+    # M-718: o Gerente da tarefa nova; ausente (ou null) = a Vendas. Não muda na edição.
+    area: str | None = None
 
 
 class TarefaPatch(BaseModel):
@@ -152,6 +156,8 @@ class ResumoOut(BaseModel):
     melhoria: str | None = None
     melhoria_por_nome: str | None = None
     melhoria_em: datetime | None = None
+    # M-718: a área da linha (a da tarefa no disparo).
+    area: str = "vendas"
 
 
 class ResumoListaOut(BaseModel):

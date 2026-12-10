@@ -103,6 +103,7 @@ from app.models import (
 )
 from app.models.alert import ESCOPO_ADM, ESCOPO_PESSOAL
 from app.models.pricing_tarefa import (
+    AREA_VENDAS,
     COBRANCA_EQUIPE,
     COBRANCA_NENHUMA,
     COBRANCA_PLATAFORMA,
@@ -112,11 +113,12 @@ from app.models.pricing_tarefa import (
     INFORMATIVO_USUARIO,
     VEZES_POR_DIA,
 )
-from app.services import threema, threema_envios
+from app.services import gerentes, threema, threema_envios
 from app.services.alerts import emit_alert
 from app.services.precos_tarefas import (
     SP_TZ,
     ContaDaTarefa,
+    administradores_que_veem,
     centros_das_tarefas,
     chave_aviso_melhoria,
     contas_da_tarefa,
@@ -232,6 +234,8 @@ class TarefaDoDisparo:
     segment_ids: tuple[UUID, ...] = ()
     informativo_tipo: str = INFORMATIVO_NENHUM
     informativo_usuario_id: UUID | None = None
+    # M-718: de qual Gerente é a tarefa (a linha do Resumo e o link do sino seguem a área).
+    area: str = AREA_VENDAS
 
     @property
     def centros(self) -> tuple[UUID, ...]:
@@ -250,6 +254,7 @@ class TarefaDoDisparo:
             segment_ids=tuple(centros),
             informativo_tipo=t.informativo_tipo or INFORMATIVO_NENHUM,
             informativo_usuario_id=t.informativo_usuario_id,
+            area=t.area or AREA_VENDAS,
         )
 
 
@@ -716,7 +721,7 @@ async def _avisar_quem_nao_tem_threema(
                     payload={
                         "chave": K.TABELA_PRECOS_TAREFA,
                         "tarefa_id": str(tarefa.id),
-                        "link": link_do_resumo(departamento),
+                        "link": link_do_resumo(departamento, getattr(tarefa, "area", None)),
                     },
                     dedupe_key=f"precos_tarefa_ninguem:{tarefa.id}:{dia}:{p.chave}",
                     escopo=ESCOPO_ADM,
@@ -836,7 +841,7 @@ async def _avisar_falha_do_informativo(
                         "chave": K.TABELA_PRECOS_TAREFA,
                         "tarefa_id": str(tarefa.id),
                         "informativo": True,
-                        "link": link_do_resumo(departamento),
+                        "link": link_do_resumo(departamento, getattr(tarefa, "area", None)),
                     },
                     dedupe_key=f"precos_tarefa_informativo:{tarefa.id}:{horario}:{p.chave}",
                     escopo=ESCOPO_ADM,
@@ -913,7 +918,11 @@ async def slugs_dos_centros(
     return {r.id: r.slug for r in rows}
 
 
-def link_do_resumo(departamento: str | None) -> str:
+def link_do_resumo(departamento: str | None, area: str | None = AREA_VENDAS) -> str:
+    """O link do sino para o Resumo. Vendas: a sub-aba do centro (`?dept=`), como antes. M-718:
+    o das outras áreas leva ao Resumo do Gerente da tela (`gerentes.link_do_resumo`)."""
+    if area and area != AREA_VENDAS:
+        return gerentes.link_do_resumo(area)
     return f"/pricing/resumo?dept={departamento}" if departamento else "/pricing/resumo"
 
 
@@ -934,12 +943,22 @@ async def avisar_melhoria(
     só, e quem é de duas equipes da linha, também. Cada aviso num savepoint: nunca levanta
     nem desfaz a linha. Devolve quantos avisos novos entraram."""
     chave = chave_aviso_melhoria(linha.id)
-    alvos: list[tuple[str, UUID | None]] = [(ESCOPO_ADM, None)]
+    # M-718: a Vendas como antes (o sino dos administradores + a equipe que vê a Tabela de Preços).
+    # Área de tela restrita (o Estoque, do ERP): só quem abre a tela, administradores incluídos,
+    # um aviso pessoal para cada (`gerentes.aviso_so_quem_ve`). Se a leitura falhar, o sino de
+    # todos os administradores, como antes.
+    area = linha.area or AREA_VENDAS
+    ve = None if area == AREA_VENDAS else gerentes.ve_o_resumo_da_linha(area)
+    so_quem_ve = ve is not None and gerentes.aviso_so_quem_ve(area)
+    alvos: list[tuple[str, UUID | None]] = []
     try:
         async with session.begin_nested():
-            pessoas = await da_equipe_que_veem(session, linha.equipes or ())
+            admins = await administradores_que_veem(session, ve) if so_quem_ve and ve else []
+            pessoas = await da_equipe_que_veem(session, linha.equipes or (), ve=ve)
+        alvos = [(ESCOPO_PESSOAL, u.id) for u in admins] if so_quem_ve else [(ESCOPO_ADM, None)]
         alvos += [(ESCOPO_PESSOAL, u.id) for u in pessoas]
     except Exception as exc:  # noqa: BLE001 — sem a equipe, fica o dos administradores
+        alvos = [(ESCOPO_ADM, None)]
         logger.warning(
             "precos_resumo_aviso_equipe_falhou", resumo=str(linha.id), erro=type(exc).__name__
         )
@@ -953,13 +972,14 @@ async def avisar_melhoria(
                     severity=AlertSeverity.WARNING,
                     title=TITULO_AVISO_MELHORIA,
                     message=(
+                        f"{gerentes.no_aviso(area)}"
                         f"{rotulo_plataforma(linha.plataforma)} · {linha.conta} · "
                         f"{tarefa_numa_linha(linha.tarefa)}"
                     ),
                     payload={
                         "resumo_id": str(linha.id),
                         "tarefa_id": str(linha.tarefa_id) if linha.tarefa_id else None,
-                        "link": link_do_resumo(departamento),
+                        "link": link_do_resumo(departamento, linha.area),
                     },
                     dedupe_key=chave,
                     escopo=escopo,

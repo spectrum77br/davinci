@@ -10,7 +10,8 @@ downgrade (permissão, alertas do tipo novo e tabelas saem) e o upgrade de novo.
 Em cima da 0542 roda a 0554 (M-345, 03/12/2026: o dia da semana da tarefa 1x por semana) e a
 0574 (M-504, 05/12/2026: a cobrança "nenhuma" e o Informativo): o model é o das três juntas. A
 0554 sozinha (coluna, CHECK, sobe e desce) fica em `test_precos_tarefas_semanal_migration.py`; a
-0574, em `test_precos_tarefas_informativo_migration.py`.
+0574, em `test_precos_tarefas_informativo_migration.py`. M-718 (10/12/2026): por cima, a 0604 (a
+área das tarefas e do Resumo); ela sozinha fica em `test_gerentes_area_m718.py`.
 """
 
 # ruff: noqa: S608
@@ -33,6 +34,7 @@ _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0542_precos_tarefas_resumo.py"
 _MIGRATION_SEMANAL = _RAIZ / "alembic" / "versions" / "0554_precos_tarefas_semanal.py"
 _MIGRATION_INFORMATIVO = _RAIZ / "alembic" / "versions" / "0574_pricing_tarefa_informativo.py"
+_MIGRATION_AREA = _RAIZ / "alembic" / "versions" / "0604_pricing_tarefas_area.py"
 TABELAS = ("pricing_tarefas", "pricing_tarefas_resumo")
 # Os valores do alert_type antes da 0542 (produção, 01/12/2026).
 ALERTAS_ANTES = (
@@ -174,6 +176,7 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
 
     semanal = _carregar(_MIGRATION_SEMANAL)
     informativo = _carregar(_MIGRATION_INFORMATIVO)
+    area = _carregar(_MIGRATION_AREA)
 
     def _rodar(conn, passo: str, modulos=(mod,)) -> None:
         ctx = MigrationContext.configure(conn)
@@ -184,9 +187,10 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
     mod.SCHEMA = rascunho
     semanal.SCHEMA = rascunho
     informativo.SCHEMA = rascunho
+    area.SCHEMA = rascunho
     try:
         conn = await db.connection()
-        await conn.run_sync(_rodar, "upgrade", (mod, semanal, informativo))
+        await conn.run_sync(_rodar, "upgrade", (mod, semanal, informativo, area))
         await db.commit()
 
         da_migration = await _catalogo(db, rascunho)
@@ -229,7 +233,7 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
         await db.commit()
 
         conn = await db.connection()
-        await conn.run_sync(_rodar, "downgrade", (informativo, semanal, mod))
+        await conn.run_sync(_rodar, "downgrade", (area, informativo, semanal, mod))
         await db.commit()
         assert (await _catalogo(db, rascunho))["colunas"] == []
         assert all(v is None for v in (await _permissoes(db, rascunho)).values())
@@ -239,7 +243,7 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
         assert tipos == ["generic"]
 
         conn = await db.connection()
-        await conn.run_sync(_rodar, "upgrade", (mod, semanal, informativo))
+        await conn.run_sync(_rodar, "upgrade", (mod, semanal, informativo, area))
         await db.commit()
         assert await _catalogo(db, rascunho) == await _catalogo(db, modelo)
     finally:

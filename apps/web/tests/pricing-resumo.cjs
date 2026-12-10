@@ -227,7 +227,9 @@ const EXEMPLO = [
   assert.doesNotMatch(setup, /gravarPreferencia\([^)]*filtrosLinhas/)
   assert.match(setup, /const filtrosLinhas = ref<Record<FiltroResumo, Set<string>>>\(filtrosIniciais\(\)\)/)
   assert.match(setup, /watch\(colunasOcultas, \(v\) => gravarPreferencia\(CHAVE_COLUNAS_OCULTAS, v\.join\(','\)\)\)/)
-  assert.match(setup, /const CHAVE_COLUNAS_OCULTAS = 'precos\.resumo\.colunasOcultas'/)
+  // M-718: a chave da Vendas continua 'precos.resumo.colunasOcultas' (a das outras áreas, à parte).
+  assert.match(setup, /const PREFIXO_GUARDADO = areaDaTela \? `gerente\.\$\{areaDaTela\}\.resumo` : 'precos\.resumo'/)
+  assert.match(setup, /const CHAVE_COLUNAS_OCULTAS = `\$\{PREFIXO_GUARDADO\}\.colunasOcultas`/)
   console.log('pricing-resumo: layout ok')
 }
 
@@ -300,7 +302,7 @@ async function main() {
   const urls = []
   let resposta = { linhas: EXEMPLO, cortado: false }
   const nomes = ['diasAntes', 'intervaloDaData', 'escolhaData', 'periodoDe', 'periodoAte', 'linhas', 'cortado',
-    'carregando', 'erroCarga', 'seqCarga', 'textoDoErro', 'filtrosIniciais', 'filtrosLinhas', 'erroDaBusca', 'carregar', 'deptos']
+    'carregando', 'erroCarga', 'lido', 'seqCarga', 'textoDoErro', 'filtrosIniciais', 'filtrosLinhas', 'erroDaBusca', 'carregar', 'deptos', 'areaDaTela']
   const ctx = {
     props: { segmentId: 'seg-celular' },
     isoToday: () => hoje,
@@ -308,6 +310,17 @@ async function main() {
   }
   const m = modulo(nomes, ctx, nomes)
   const qs = (u) => Object.fromEntries(new URL(u, 'http://x').searchParams)
+  {
+    // M-718: o Gerente de outra área (o Estoque) lê só a área dele; a frase da tabela vazia espera a
+    // primeira leitura (`lido`).
+    const urlsEstoque = []
+    const e = modulo(nomes, { ...ctx, props: { segmentId: 'seg-celular', area: 'estoque' }, api: async (url) => { urlsEstoque.push(url); return { linhas: [], cortado: false } } }, nomes)
+    assert.equal(e.lido.value, false)
+    await e.carregar()
+    assert.deepEqual(qs(urlsEstoque[0]), { segment_id: 'seg-celular', erro: 'true', area: 'estoque' })
+    assert.equal(e.lido.value, true)
+    assert.equal(e.linhas.value.length, 0)
+  }
   {
     assert.equal(m.periodoDe.value, '2026-12-01', 'Período começa no dia 1 do mês (molde do Faturamento)')
     assert.equal(m.periodoAte.value, hoje)
@@ -684,7 +697,9 @@ async function main() {
   assert.doesNotMatch(tabela, /hover:bg-/)
   assert.match(tpl, /<div class="border rounded overflow-auto [^"]*"[^>]*data-tabela-resumo>/)
   assert.doesNotMatch(tabela, /border-border|border-r|border-l|border-x|divide-/, 'sem linhas verticais')
-  assert.equal((tabela.match(/<tr/g) || []).length, 3, 'cabeçalho, linha de dado e a linha aberta; sem linha de grupo')
+  // M-718: + a linha da tabela vazia do Gerente de outra área (só com `vazio`; a Vendas não manda).
+  assert.equal((tabela.match(/<tr/g) || []).length, 4, 'cabeçalho, linha de dado, a linha aberta e a vazia (M-718); sem linha de grupo')
+  assert.match(tabela, /<tr v-if="vazio && lido && !linhas\.length && !carregando && !erroCarga" class="border-t" data-resumo-vazio>/)
   // A linha aberta (04/12/2026): só para a linha clicada, uma célula da largura da tabela
   // (colspan), com a Tarefa, o Resumo, o detalhe do erro e a Melhoria inteiros, quebrando linha.
   const iDet = tabela.indexOf('<tr v-if="abertas.has(l.id)" data-detalhe-resumo>')
@@ -743,7 +758,7 @@ async function main() {
   // Props do contrato: segmentId e departamentoNome, mais o slug do ?dept= (departamento);
   // ou `departamentos`, a lista de todos (04/12/2026).
   assert.match(setup, /type DepartamentoDoResumo = \{ slug: string; nome: string; segmentId: string \}/)
-  assert.match(setup, /defineProps<\{\s*segmentId\?: string\s*departamentoNome\?: string\s*departamento\?: string\s*departamentos\?: DepartamentoDoResumo\[\]\s*\}>\(\)/)
+  assert.match(setup, /defineProps<\{\s*segmentId\?: string\s*departamentoNome\?: string\s*departamento\?: string\s*departamentos\?: DepartamentoDoResumo\[\]\s*(?:\/\/[^\n]*\s*)?area\?: string\s*(?:\/\/[^\n]*\s*)?vazio\?: string\s*\}>\(\)/)
   for (const b of ['deptos', 'variosDeptos', 'nomeDoDepto', 'deptosDesmarcados', 'rotuloFiltroDeptos']) {
     assert.ok(script.bindings[b], `${b} exposto ao template`)
   }

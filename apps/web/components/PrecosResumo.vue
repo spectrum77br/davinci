@@ -43,6 +43,11 @@
 // quando) — na linha eles ficam cortados com "…". Clicar de novo fecha; várias
 // podem ficar abertas. O clique na Melhoria de linha com erro continua abrindo
 // o campo e também abre a linha (para ler tudo enquanto escreve).
+//
+// M-718 (10/12/2026, Prévia 132): o mesmo componente é a sub-aba Resumo dos Gerentes das outras
+// telas (o Estoque primeiro), com `area`: só as linhas das tarefas da área (?area= na leitura; a
+// Vendas, sem `area`, lê como antes). `vazio`: a frase da tabela sem linhas do Gerente da área (a
+// Vendas não tem). O Layout de cada área fica guardado à parte neste navegador.
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, RefreshCw, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -56,7 +61,14 @@ const props = defineProps<{
   departamentoNome?: string
   departamento?: string
   departamentos?: DepartamentoDoResumo[]
+  // M-718: a área do Gerente ('estoque'…); sem ela (ou 'vendas'), a Vendas, como antes.
+  area?: string
+  // M-718: a frase da tabela sem linhas (sem ela, a tabela vazia de antes).
+  vazio?: string
 }>()
+// M-718: a área na leitura (só fora da Vendas) e o Layout guardado de cada área.
+const areaDaTela = props.area && props.area !== 'vendas' ? props.area : ''
+const PREFIXO_GUARDADO = areaDaTela ? `gerente.${areaDaTela}.resumo` : 'precos.resumo'
 
 // Os departamentos da tela: a lista de `departamentos` ou, sem ela, o único de
 // segmentId/departamento. A chave é o slug (ou, sem ele, o id da raiz).
@@ -231,7 +243,7 @@ const ITENS_LAYOUT: ItemLayout[] = [
   { chave: 'erro', rotulo: 'Erro', filtro: 'erro' },
   { chave: 'melhoria', rotulo: 'Melhoria', filtro: null },
 ]
-const CHAVE_COLUNAS_ORDEM = 'precos.resumo.colunasOrdem'
+const CHAVE_COLUNAS_ORDEM = `${PREFIXO_GUARDADO}.colunasOrdem`
 const {
   lista: colunasOrdenadas,
   original: ordemOriginal,
@@ -241,7 +253,7 @@ const {
   dica: dicaDaAlca,
   cabecalho: cabecalhoDaColuna,
 } = useOrdemColunas(ITENS_LAYOUT, { chave: CHAVE_COLUNAS_ORDEM })
-const CHAVE_COLUNAS_OCULTAS = 'precos.resumo.colunasOcultas'
+const CHAVE_COLUNAS_OCULTAS = `${PREFIXO_GUARDADO}.colunasOcultas`
 // Guarda as DESMARCADAS: vazio = tudo à mostra.
 const colunasOcultas = ref<ColunaResumo[]>([])
 
@@ -410,6 +422,8 @@ const linhas = ref<ResumoOut[]>([])
 const cortado = ref(false)
 const carregando = ref(false)
 const erroCarga = ref<string | null>(null)
+// M-718: já leu ao menos uma vez (a frase da tabela vazia não aparece antes da primeira leitura).
+const lido = ref(false)
 let seqCarga = 0
 
 function textoDoErro(e: any): string {
@@ -440,12 +454,14 @@ async function carregar() {
       if (intervalo.de) qs.set('de', intervalo.de)
       if (intervalo.ate) qs.set('ate', intervalo.ate)
       if (erro) qs.set('erro', erro)
+      if (areaDaTela) qs.set('area', areaDaTela)
       return api<ResumoLista>(`/api/pricing/resumo?${qs.toString()}`)
     }))
     if (seq !== seqCarga) return
     linhas.value = respostas.flatMap((res, i) => (res?.linhas ?? []).map((l) => ({ ...l, depto: lista[i].chave })))
     // O teto do servidor é por departamento: basta um cortar para avisar.
     cortado.value = respostas.some((res) => !!res?.cortado)
+    lido.value = true
   } catch (e: any) {
     if (seq !== seqCarga) return
     linhas.value = []
@@ -1210,6 +1226,11 @@ onMounted(() => {
             </td>
           </tr>
           </template>
+          <!-- M-718: a leitura sem nenhuma linha do Gerente da área (depois da primeira leitura; com
+               linhas escondidas pelos filtros do Layout, a tabela fica vazia como na Vendas). -->
+          <tr v-if="vazio && lido && !linhas.length && !carregando && !erroCarga" class="border-t" data-resumo-vazio>
+            <td :colspan="nColunas" class="px-2 py-6 text-center text-xs text-muted-foreground">{{ vazio }}</td>
+          </tr>
         </tbody>
       </table>
     </div>

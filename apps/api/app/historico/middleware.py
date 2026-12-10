@@ -9,7 +9,7 @@ pediu não espera por ele, e uma falha aqui nunca derruba o pedido.
 from __future__ import annotations
 
 import asyncio
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import structlog
 from sqlalchemy import func, select
@@ -54,9 +54,17 @@ def _pagina(scope) -> str | None:
     if not ref:
         return None
     try:
-        return urlsplit(ref).path or "/"
+        partes = urlsplit(ref)
     except ValueError:
         return None
+    caminho = partes.path or "/"
+    # M-718: o Gerente embutido (/gerente?area=…) é UMA página para todas as telas; a área vai
+    # junto, senão o Histórico não sabe de qual Gerente foi (e caía em "Vendas", pela API).
+    if caminho.rstrip("/") == "/gerente":
+        area = (parse_qs(partes.query).get("area") or [""])[0]
+        if area in nomes.GERENTE_DAS_AREAS:
+            return f"/gerente?area={area}"
+    return caminho
 
 
 class HistoricoMiddleware:

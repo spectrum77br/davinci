@@ -57,7 +57,8 @@ new Function('exports', 'require', transpile(tpl.code))(renderizado, require)
 const setup = descriptor.scriptSetup.content
 // 04/12/2026: ou `departamentos` (a lista de todos; "Tarefas" subiu para a linha de cima).
 assert.match(setup, /type DepartamentoDasTarefas = \{ slug: string; nome: string; segmentId: string \}/)
-assert.match(setup, /const props = defineProps<\{\s*segmentId\?: string\s*departamentoNome\?: string\s*departamento\?: string\s*departamentos\?: DepartamentoDasTarefas\[\]\s*\}>\(\)/)
+// M-718: + a área do Gerente e a frase da lista vazia (opcionais; a Vendas não manda).
+assert.match(setup, /const props = defineProps<\{\s*segmentId\?: string\s*departamentoNome\?: string\s*departamento\?: string\s*departamentos\?: DepartamentoDasTarefas\[\]\s*(?:\/\/[^\n]*\s*)?area\?: string\s*(?:\/\/[^\n]*\s*)?vazio\?: string\s*\}>\(\)/)
 assert.match(setup, /const emit = defineEmits<\{ \(e: 'mudou'\): void \}>\(\)/)
 // O Excel pelo mesmo gerador da aba Contas.
 assert.match(setup, /^import \{ gerarXlsx, TIPO_XLSX, type CelulaPlanilha \} from '~\/lib\/planilhaXlsx'$/m)
@@ -120,10 +121,10 @@ function armazenamento(inicial = {}) {
 
 const settle = () => new Promise(setImmediate)
 
-function montar({ admin = true, segmentId = 'seg-cel', departamentoNome = 'Celular', departamento, departamentos, confirmar = true, ls } = {}) {
+function montar({ admin = true, segmentId = 'seg-cel', departamentoNome = 'Celular', departamento, departamentos, confirmar = true, ls, area } = {}) {
   const calls = []
   const api = (url, opts = {}) => new Promise((resolve, reject) => calls.push({ url, opts, resolve, reject }))
-  const props = Vue.reactive(departamentos ? { departamentos } : { segmentId, departamentoNome, departamento })
+  const props = Vue.reactive(departamentos ? { departamentos, area } : { segmentId, departamentoNome, departamento, area })
   const emitidos = []
   const mounted = []
   const planilhas = []
@@ -266,7 +267,8 @@ async function carregado(opcoes = {}, lista = [T1(), T2(), T3()]) {
 
 const ICONES = ['AlertCircle', 'Check', 'ChevronDown', 'Download', 'Loader2', 'Plus', 'Search', 'Trash2', 'X']
 async function render(s) {
-  const app = Vue.createSSRApp({ setup: () => s, render: renderizado.render })
+  // M-718: `vazio` (a frase da lista vazia de outra área) é prop; a Vendas não manda.
+  const app = Vue.createSSRApp({ props: ['vazio'], setup: () => s, render: renderizado.render })
   for (const nome of ICONES) app.component(nome, { render: () => Vue.h('i', { 'data-icone': nome }) })
   // M-573: dublês da peça (o contador, o slot da janela e a caixinha; a de verdade fica no
   // pricing-tarefas-lote-m573.cjs).
@@ -2670,6 +2672,30 @@ async function run() {
       assert.equal(s.textoInformativo('usuario', HP), 'harry potter')
       assert.equal(s.textoInformativo('usuario', null), '—', 'usuário apagado')
     }
+  }
+
+  // M-718: o Gerente de outra área (o Estoque) lê e grava só a área dele, rodando a tela de verdade.
+  {
+    const m = montar({ area: 'estoque' })
+    m.mounted[0]()
+    assert.equal(m.calls[0].url, '/api/pricing/tarefas?segment_id=seg-cel&area=estoque')
+    assert.equal(m.calls[1].url, '/api/pricing/tarefas/opcoes?segment_id=seg-cel&area=estoque')
+    m.calls[0].resolve([])
+    m.calls[1].resolve(OPCOES)
+    await settle()
+    m.calls.length = 0
+    const { s, calls } = m
+    s.abrirNova()
+    const l = () => s.linhas.value[0]
+    s.alternarPlataforma(l(), 'amazon')
+    s.marcarContas(l(), true)
+    s.nova.tarefa = 'Conferir o estoque'
+    s.escolherVezes(l(), 1)
+    s.escolherCobranca(l(), 'equipe')
+    void s.salvarNova()
+    assert.equal(calls[0].url, '/api/pricing/tarefas')
+    assert.equal(calls[0].opts.body.area, 'estoque')
+    // A Vendas (sem área) não manda o campo (o corpo de sempre, conferido acima).
   }
 
   console.log('pricing-tarefas-sfc: ok')

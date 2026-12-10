@@ -49,10 +49,13 @@ const quadros: Record<string, HTMLIFrameElement | null> = {}
 const pedidoInicial = ref('')
 // M-304: o produto com que o quadro do Estoque nasce (o "Abrir produto" antes de o Estoque abrir).
 const produtoInicial = ref('')
+// M-718: a sub-aba do Estoque › Gerente com que o quadro do Estoque nasce (o sino antes de o Estoque abrir).
+const gerenteInicial = ref('')
 function origem(caminho: string) {
   if (caminho === PEDIDOS && pedidoInicial.value) return `/erp?embed=1#orders/store/${pedidoInicial.value}`
   if (caminho === PRODUTOS && produtoInicial.value)
     return `/erp?embed=1#products/${encodeURIComponent(produtoInicial.value)}`
+  if (caminho === PRODUTOS && gerenteInicial.value) return `/erp?embed=1&gerente=${gerenteInicial.value}#products`
   return TELAS[caminho].src
 }
 function aoMensagem(evento: MessageEvent) {
@@ -165,6 +168,28 @@ watch(
   skuDoEndereco,
   (sku) => {
     if (sku) abrirProduto(sku)
+  },
+  { immediate: true },
+)
+// M-718 (10/12/2026): o sino do Resumo do Estoque (apps/api/app/services/gerentes.py, LINKS_DO_RESUMO) leva a
+// /erp-produtos?gerente=resumo. Com o Estoque já carregado, o quadro dele recebe {tipo: 'erp-abrir-gerente', aba};
+// senão, nasce com o ?gerente= no endereço. Quem confere a permissão e abre a aba é o ERP (gerente.js). Depois, o
+// ?gerente= sai do endereço do DaVinci, para o mesmo link abrir de novo no próximo clique.
+function abaDoGerente(): string {
+  if (route.path !== PRODUTOS) return ''
+  const g = route.query?.gerente
+  const aba = String((Array.isArray(g) ? g[0] : g) ?? '')
+  return aba === 'resumo' || aba === 'tarefas' ? aba : ''
+}
+watch(
+  abaDoGerente,
+  (aba) => {
+    if (!aba) return
+    const quadro = abertas.value.includes(PRODUTOS) ? quadros[PRODUTOS] : null
+    if (quadro?.contentWindow) quadro.contentWindow.postMessage({ tipo: 'erp-abrir-gerente', aba }, window.location.origin)
+    else gerenteInicial.value = aba
+    const { gerente: _gerente, ...resto } = route.query
+    navigateTo({ path: PRODUTOS, query: resto, hash: route.hash }, { replace: true })
   },
   { immediate: true },
 )

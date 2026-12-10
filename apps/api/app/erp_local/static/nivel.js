@@ -72,6 +72,8 @@ function erpPessoaDe(me){
   pedidos:me?.erp_pedidos===true,imprime:me?.permissions?.controle_estoque?.view===true,
   // 10/12/2026: a subaba Manutenção (custo e valor) só para quem tem o Pedidos dos grupos (erp_pedidos "ver").
   manutencao:me?.permissions?.erp_pedidos?.view===true,
+  // M-718 (10/12/2026): a aba Estoque › Gerente (a regra é a do gerente.js, gerentePodeDe).
+  gerente:typeof gerentePodeDe==='function'&&gerentePodeDe(me),
   colunas:me?.colunas&&typeof me.colunas==='object'?me.colunas:{}};
 }
 // 09/12/2026 (Marco: "ele não terá essa ideia de Layout: poderá ver o que for permitido para o grupo dele"): as

@@ -21,6 +21,12 @@ Tarefas (tabela `pricing_tarefas`; os centros em `pricing_tarefa_centros`, M-501
   dono; regra 18, a peça da M-550): Vendas › Tarefas exclui as MARCADAS de uma vez, pela lixeira
   da barra (a lixeira de cada linha saiu). Contrato em `services/excluir_varios.py`; cada tarefa
   passa pela MESMA exclusão do DELETE (`_excluir_tarefa`).
+Gerentes (M-718, 10/12/2026; services/gerentes.py): a tarefa tem área (`area`, migration 0604):
+"vendas" (as de antes; o padrão) ou a tela do Gerente ("estoque"…). A lista, as opções e o Resumo
+leem uma área por vez (`?area=`; ausente = Vendas, como antes), para quem vê a tela da área (a
+Vendas com as permissões de antes; o Estoque, quem abre o Estoque). O POST grava a área do corpo
+(ausente = Vendas); a edição não a muda. A melhoria vale na linha de uma área cujo Resumo a pessoa
+lê.
 Criar, editar e excluir são conferidos na rota (`require_admin`), como em /tarefas. As regras
 da M-218 (422 com frase curta) ficam em `services/precos_tarefas.aplicar`. M-504 (05/12/2026): o
 corpo aceita a cobrança "nenhuma" e o Informativo (`informativo_tipo`, `informativo_usuario_id`;
@@ -50,8 +56,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.deps.auth import require_admin, require_permission
+from app.deps.auth import require_active_user, require_admin
 from app.models import PricingTarefa, PricingTarefaResumo, User, UserRole
+from app.models.pricing_tarefa import AREA_VENDAS
 from app.schemas.pricing_tarefas import (
     MelhoriaIn,
     ResumoListaOut,
@@ -61,6 +68,7 @@ from app.schemas.pricing_tarefas import (
     TarefaPatch,
     TarefasOpcoesOut,
 )
+from app.services import gerentes
 from app.services import precos_tarefas as svc
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.precos_tarefas_disparo import itens_da_tarefa
@@ -71,6 +79,22 @@ router = APIRouter(prefix="/api/pricing", tags=["pricing"])
 
 def _recusa(e: svc.TarefaInvalidaError) -> HTTPException:
     return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=e.mensagem)
+
+
+def _ver_area(oque: gerentes.Oque):
+    """M-718: quem lê a lista de tarefas (`oque="tarefas"`) ou o Resumo da área do `?area=`
+    (ausente = a Vendas). Área sem tela: 422 "Área inválida."; quem não vê a tela da área: o 403 no
+    formato do `require_permission` de antes (na Vendas, o mesmo: `tabela_precos_tarefas` na lista
+    e nas opções, `tabela_precos` no Resumo; no Estoque, "estoque")."""
+
+    async def dep(
+        user: Annotated[User, Depends(require_active_user)],
+        area: str | None = Query(None),
+    ) -> User:
+        gerentes.exigir(user, gerentes.validar_area(area), oque)
+        return user
+
+    return dep
 
 
 async def _departamento(session: AsyncSession, segment_id: UUID | None, dept: str | None) -> UUID:
@@ -127,13 +151,15 @@ async def _tarefa(session: AsyncSession, tarefa_id: UUID, *, travar: bool = Fals
 @router.get("/tarefas", response_model=list[TarefaOut])
 async def listar_tarefas(
     session: Annotated[AsyncSession, Depends(get_session)],
-    _user: Annotated[User, Depends(require_permission("tabela_precos_tarefas", "view"))],
+    _user: Annotated[User, Depends(_ver_area("tarefas"))],
     segment_id: UUID | None = Query(None),
     dept: str | None = Query(None),
+    area: str | None = Query(None),
 ) -> list[TarefaOut]:
     # M-501: com o centro, as tarefas que o têm entre os seus (a tela de antes lê um
-    # departamento por vez); sem ele, todas, uma vez só.
-    stmt = select(PricingTarefa)
+    # departamento por vez); sem ele, todas, uma vez só. M-718: só as da área (ausente =
+    # Vendas): a lista de cada Gerente é própria.
+    stmt = select(PricingTarefa).where(PricingTarefa.area == gerentes.validar_area(area))
     if segment_id is not None or dept:
         raiz = await _departamento(session, segment_id, dept)
         stmt = stmt.where(svc.clausula_tarefas_do_centro(raiz))
@@ -144,10 +170,12 @@ async def listar_tarefas(
 @router.get("/tarefas/opcoes", response_model=TarefasOpcoesOut)
 async def opcoes_das_tarefas(
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("tabela_precos_tarefas", "view"))],
+    user: Annotated[User, Depends(_ver_area("tarefas"))],
     segment_id: list[UUID] | None = Query(None),
     dept: list[str] | None = Query(None),
 ) -> TarefasOpcoesOut:
+    # M-718: as opções são as mesmas em toda área (centros, plataformas, contas e usuários); o
+    # `?area=` só decide quem lê.
     # Quem só vê recebe as plataformas e as contas (o "Todas (N)" das células, M-219 item 4);
     # os usuários e as equipes da Cobrança são do menu, que só o administrador abre.
     centros = await _centros_da_consulta(session, segment_id, dept)
@@ -160,7 +188,9 @@ async def criar_tarefa(
     session: Annotated[AsyncSession, Depends(get_session)],
     admin: Annotated[User, Depends(require_admin)],
 ) -> TarefaOut:
-    t = PricingTarefa(criado_por=admin.id, ativo=True)
+    # M-718: o Gerente da tarefa nova (ausente = Vendas); área sem tela, 422.
+    area = gerentes.validar_area(body.area)
+    t = PricingTarefa(criado_por=admin.id, ativo=True, area=area)
     try:
         centros = await svc.aplicar(session, t, body.model_dump(), nova=True)
     except svc.TarefaInvalidaError as e:
@@ -176,6 +206,7 @@ async def criar_tarefa(
         id=str(t.id),
         segment_id=str(t.segment_id),
         segment_ids=[str(c) for c in centros or ()],
+        area=area,
     )
     return (await svc.tarefas_out(session, [t]))[0]
 
@@ -321,12 +352,13 @@ async def excluir_varias_tarefas(
 @router.get("/resumo", response_model=ResumoListaOut)
 async def listar_resumo(
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("tabela_precos", "view"))],
+    user: Annotated[User, Depends(_ver_area("resumo"))],
     segment_id: UUID | None = Query(None),
     dept: str | None = Query(None),
     de: date | None = Query(None),
     ate: date | None = Query(None),
     erro: bool | None = Query(None),
+    area: str | None = Query(None),
 ) -> ResumoListaOut:
     if de is not None and ate is not None and de > ate:
         raise HTTPException(
@@ -336,6 +368,8 @@ async def listar_resumo(
     raiz = await _departamento(session, segment_id, dept)
     equipes = await svc.equipes_que_ve(session, user)
     filtros = [
+        # M-718: só as linhas da área (ausente = Vendas).
+        PricingTarefaResumo.area == gerentes.validar_area(area),
         PricingTarefaResumo.segment_id == raiz,
         svc.clausula_resumo_visivel(equipes),
         svc.clausula_periodo(de, ate),
@@ -360,18 +394,31 @@ async def listar_resumo(
     )
 
 
+async def _le_algum_resumo(user: Annotated[User, Depends(require_active_user)]) -> User:
+    """M-718: quem não lê o Resumo de nenhuma área recebe o 403 de antes (o da Vendas), numa
+    dependência como o `require_permission` de antes: o 403 vem antes do 422 do corpo."""
+    if not gerentes.areas_do_resumo(user):
+        gerentes.exigir(user, AREA_VENDAS, "resumo")
+    return user
+
+
 @router.patch("/resumo/{resumo_id}/melhoria", response_model=ResumoOut)
 async def gravar_melhoria(
     resumo_id: UUID,
     body: MelhoriaIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("tabela_precos", "view"))],
+    user: Annotated[User, Depends(_le_algum_resumo)],
 ) -> ResumoOut:
+    # M-718: a linha é de uma área; a de uma área cujo Resumo a pessoa não lê fica fora da cerca
+    # (404).
+    areas = gerentes.areas_do_resumo(user)
     equipes = await svc.equipes_que_ve(session, user)
     linha = (
         await session.execute(
             select(PricingTarefaResumo).where(
-                PricingTarefaResumo.id == resumo_id, svc.clausula_resumo_visivel(equipes)
+                PricingTarefaResumo.id == resumo_id,
+                PricingTarefaResumo.area.in_(areas),
+                svc.clausula_resumo_visivel(equipes),
             )
         )
     ).scalar_one_or_none()

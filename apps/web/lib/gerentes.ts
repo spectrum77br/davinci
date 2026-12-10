@@ -1,0 +1,89 @@
+// Gerentes (M-718, 10/12/2026, Prévia 132): a aba "Gerente" (Tarefas e Resumo) da Vendas vai para
+// outras telas, cada uma com a lista PRÓPRIA (a tarefa guarda a área, `pricing_tarefas.area`). Aqui,
+// sem tela: o nome de cada área, as frases da lista vazia e quem vê (o espelho de
+// apps/api/app/services/gerentes.py; o servidor confere de novo em cada rota). Quem vê (decisão do
+// Eduardo, 10/12/2026): "quem já vê a tela" — nenhuma permissão nova. Incluir, editar e excluir
+// continuam só do administrador (os componentes).
+//
+// tests/gerentes-m718.cjs roda estas funções soltas.
+
+export type AreaGerente = 'estoque'
+export type Permissoes = Record<string, { view?: boolean } | undefined> | null | undefined
+// O que /api/auth/me devolve e a regra usa: as permissões e as chaves do ERP (services/erp_acesso).
+export type Pessoa = {
+  role?: string | null
+  permissions?: Permissoes
+  erp?: boolean | null
+  erp_movimentacao?: boolean | null
+  erp_produtos?: boolean | null
+} | null | undefined
+
+// Quem, sem ser administrador, abre a lista de tarefas e o Resumo da área (o administrador vê sempre).
+type Regra = (p: NonNullable<Pessoa>) => boolean
+
+type RegraDaArea = {
+  // "do Estoque": para as frases ("Nenhuma tarefa do Estoque ainda…").
+  doNome: string
+  tarefas: Regra
+  resumo: Regra
+}
+
+// Quem abre a tela Estoque (/erp-produtos): o ERP inteiro, a Movimentação ou a Produtos — a mesma
+// conta de middleware/erp.ts e de services/gerentes.ve_o_estoque.
+export const veOEstoque: Regra = (p) =>
+  p.erp === true || p.erp_movimentacao === true || p.erp_produtos === true
+
+export const REGRAS_GERENTE: Record<AreaGerente, RegraDaArea> = {
+  estoque: { doNome: 'do Estoque', tarefas: veOEstoque, resumo: veOEstoque },
+}
+
+export function ehAreaGerente(v: unknown): v is AreaGerente {
+  return typeof v === 'string' && Object.prototype.hasOwnProperty.call(REGRAS_GERENTE, v)
+}
+
+export function podeVerTarefas(p: Pessoa, area: AreaGerente): boolean {
+  if (!p) return false
+  if (p.role === 'admin') return true
+  return REGRAS_GERENTE[area].tarefas(p)
+}
+
+export function podeVerResumo(p: Pessoa, area: AreaGerente): boolean {
+  if (!p) return false
+  if (p.role === 'admin') return true
+  return REGRAS_GERENTE[area].resumo(p)
+}
+
+export function podeVerGerente(p: Pessoa, area: AreaGerente): boolean {
+  return podeVerTarefas(p, area) || podeVerResumo(p, area)
+}
+
+// As frases da lista vazia (o texto de cada pedido).
+export function fraseTarefasVazia(area: AreaGerente): string {
+  return `Nenhuma tarefa ${REGRAS_GERENTE[area].doNome} ainda. Use Incluir para criar a primeira.`
+}
+
+export function fraseResumoVazio(area: AreaGerente): string {
+  return `Nenhuma linha. O resumo aparece quando as tarefas ${REGRAS_GERENTE[area].doNome} forem feitas.`
+}
+
+// Os centros (departamentos) da lista e do Resumo: as raízes ativas de /api/segments, sem as que
+// saíram da barra (Catálogo), em ordem A–Z pelo nome — a mesma conta da Vendas
+// (pages/pricing/[tab].vue: loadSegments e departamentosDasTarefas). Sem a leitura (quem não tem
+// a permissão segmentos), a reserva de sempre, sem o id (a lista lê pelo slug).
+export type CentroDasTarefas = { slug: string; nome: string; segmentId: string }
+export type SegmentoRaiz = { id: string; parent_id: string | null; name: string; slug: string; active: boolean }
+
+export const CENTROS_FORA_DA_BARRA = new Set(['catalogo'])
+export const CENTROS_RESERVA: readonly CentroDasTarefas[] = [
+  { slug: 'celular', nome: 'Celular', segmentId: '' },
+  { slug: 'eletro', nome: 'Eletro', segmentId: '' },
+  { slug: 'mala', nome: 'Mala', segmentId: '' },
+]
+
+export function centrosDasRaizes(rows: readonly SegmentoRaiz[] | null | undefined): CentroDasTarefas[] {
+  const raizes = (rows ?? [])
+    .filter((r) => r.parent_id === null && r.active && !CENTROS_FORA_DA_BARRA.has(r.slug))
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+  if (!raizes.length) return CENTROS_RESERVA.map((c) => ({ ...c }))
+  return raizes.map((r) => ({ slug: r.slug, nome: r.name, segmentId: r.id }))
+}

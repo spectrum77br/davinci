@@ -76,6 +76,29 @@ INFORMATIVO_USUARIO = "usuario"
 TIPOS_INFORMATIVO: tuple[str, ...] = (INFORMATIVO_NENHUM, INFORMATIVO_EQUIPE, INFORMATIVO_USUARIO)
 
 
+# A área da tarefa (M-718, 10/12/2026, migration 0604): de qual tela "Gerente" ela é. A Vendas
+# (as tarefas de antes, o padrão), o Estoque (M-718), a Marketing (M-722), a Conciliação (M-723),
+# a Pedidos (M-724), a Contas (M-728) e o Atendimento (M-730): as 7 num lugar só (o CHECK da 0604
+# tem a mesma lista). Cada Gerente lê só as tarefas e o Resumo da sua área; o disparo é o mesmo.
+# A API recusa a área que ainda não tem tela (services/gerentes.AREAS_COM_TELA).
+AREA_VENDAS = "vendas"
+AREA_ESTOQUE = "estoque"
+AREA_MARKETING = "marketing"
+AREA_CONCILIACAO = "conciliacao"
+AREA_PEDIDOS = "pedidos"
+AREA_CONTAS = "contas"
+AREA_ATENDIMENTO = "atendimento"
+AREAS: tuple[str, ...] = (
+    AREA_VENDAS,
+    AREA_ESTOQUE,
+    AREA_MARKETING,
+    AREA_CONCILIACAO,
+    AREA_PEDIDOS,
+    AREA_CONTAS,
+    AREA_ATENDIMENTO,
+)
+
+
 def _in(coluna: str, valores: tuple) -> str:
     return f"{coluna} IN ({', '.join(repr(v) for v in valores)})"
 
@@ -103,6 +126,8 @@ class PricingTarefa(Base):
             name="informativo_usuario_so_no_tipo_usuario",
         ),
         CheckConstraint("btrim(tarefa) <> ''", name="tarefa_preenchida"),
+        # M-718 (migration 0604): a área da tarefa.
+        CheckConstraint(_in("area", AREAS), name="area"),
         Index("ix_pricing_tarefas_segment_id", "segment_id"),
     )
 
@@ -178,6 +203,11 @@ class PricingTarefa(Base):
     ultimo_disparo_em: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # M-718 (10/12/2026, migration 0604): de qual Gerente é a tarefa (`AREAS`). As de antes são
+    # da Vendas; não muda depois de criada.
+    area: Mapped[str] = mapped_column(
+        Text, nullable=False, default=AREA_VENDAS, server_default=text("'vendas'")
+    )
 
 
 class PricingTarefaCentro(Base):
@@ -230,6 +260,9 @@ class PricingTarefaResumo(Base):
         # Para o SET NULL de apagar a tarefa ou a conta não varrer a tabela inteira.
         Index("ix_pricing_tarefas_resumo_tarefa_id", "tarefa_id"),
         Index("ix_pricing_tarefas_resumo_conta_id", "conta_id"),
+        # M-718 (migration 0604): a área da linha (a da tarefa no disparo) e a leitura por área.
+        CheckConstraint(_in("area", AREAS), name="area"),
+        Index("ix_pricing_tarefas_resumo_area_executada", "area", text("executada_em DESC")),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -284,3 +317,8 @@ class PricingTarefaResumo(Base):
     # O nome de quem escreveu, na hora (a pessoa pode sair do cadastro).
     melhoria_por_nome: Mapped[str | None] = mapped_column(Text, nullable=True)
     melhoria_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # M-718 (10/12/2026, migration 0604): a área da tarefa na hora do disparo (a foto, como o
+    # resto da linha). As linhas de antes são da Vendas.
+    area: Mapped[str] = mapped_column(
+        Text, nullable=False, default=AREA_VENDAS, server_default=text("'vendas'")
+    )

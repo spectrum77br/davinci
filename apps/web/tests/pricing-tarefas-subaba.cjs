@@ -346,7 +346,8 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
   // Os componentes existem com as props do contrato.
   const comp = fs.readFileSync(path.resolve(__dirname, '../components/PrecosTarefas.vue'), 'utf8')
   assert.match(comp, /type DepartamentoDasTarefas = \{ slug: string; nome: string; segmentId: string \}/)
-  assert.match(comp, /defineProps<\{\s*segmentId\?: string\s*departamentoNome\?: string\s*departamento\?: string\s*departamentos\?: DepartamentoDasTarefas\[\]\s*\}>\(\)/)
+  // M-718: + a área do Gerente e a frase da lista vazia (as duas opcionais; a Vendas não manda).
+  assert.match(comp, /defineProps<\{\s*segmentId\?: string\s*departamentoNome\?: string\s*departamento\?: string\s*departamentos\?: DepartamentoDasTarefas\[\]\s*\/\/[^\n]*\n\s*area\?: string\s*\/\/[^\n]*\n\s*vazio\?: string\s*\}>\(\)/)
   const resumo = fs.readFileSync(path.resolve(__dirname, '../components/PrecosResumo.vue'), 'utf8')
   assert.match(resumo, /departamentos\?: /, 'o Resumo também recebe a lista')
   const conf = fs.readFileSync(path.resolve(__dirname, '../components/PrecosConferencia.vue'), 'utf8')

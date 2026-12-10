@@ -1631,3 +1631,11 @@ a.fx-botao{display:inline-flex;align-items:center;text-decoration:none}
 #product-edit-form [data-p2-medida-real] input[readonly]{background:rgb(246,247,249);color:rgb(74,85,104)}
 /* Em janela estreita, a descrição inteira acompanha a rolagem para liberar as demais colunas. */
 .pxa-grid.pxa-description-scrolls>thead>tr>th.pxa-nome,.pxa-grid.pxa-description-scrolls>tbody>tr>td.pxa-nome{position:static}
+/* M-718 (10/12/2026): Estoque › Gerente. O #content fica só com as abas (sem a altura mínima) e o quadro do
+   Gerente (gerente.js, #gerente-moldura, logo depois do #content) ocupa o resto; os recuos são os do #content
+   (copiados no desenho) e a altura, a que sobra da janela. */
+body[data-products-tab=gerente]:not([data-product-editor=true]) #content{min-height:0;padding-bottom:0}
+#gerente-moldura{padding-bottom:16px}
+#gerente-moldura[hidden]{display:none}
+#gerente-moldura iframe{display:block;width:100%;min-height:420px;border:0;background:transparent}
+@media print{#gerente-moldura{display:none!important}}

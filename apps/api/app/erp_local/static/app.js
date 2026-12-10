@@ -306,6 +306,8 @@ function products() {
   if(productsView==='movimentacao'&&typeof movimentacaoPage==='function')return productViewTabs()+movimentacaoPage();
   // 07/12/2026 (M-634): a aba Conferência (product-conferencia.js), também só com a rota do DaVinci.
   if(productsView==='conferencia'&&typeof conferenciaPage==='function')return productViewTabs()+conferenciaPage();
+  // M-718 (10/12/2026): a aba Gerente (gerente.js): aqui só o lugar; o quadro mora fora do #content.
+  if(productsView==='gerente'&&typeof gerentePage==='function')return productViewTabs()+gerentePage();
   // M-742 (10/12/2026): o formulário escondido "Novo produto" saiu: o produto novo entra pelo Incluir › Novo produto.
   return productViewTabs()+ownProductsPage()+productDetailsForm();
 }
@@ -402,6 +404,8 @@ function render() {
   if(typeof movAfterRender==='function')movAfterRender();
   // 07/12/2026 (M-634): e a aba Conferência (menu, foco e a marca de quando a pessoa entra nela).
   if(typeof confAfterRender==='function')confAfterRender();
+  // M-718: o quadro do Gerente aparece com a aba na tela e some (sem recarregar) fora dela.
+  if(typeof gerenteAfterRender==='function')gerenteAfterRender();
   // M-176…M-179: a largura da lista do Pedidos 2 e o menu aberto; fora dela, o painel de 480px fecha.
   if(page==='orders')pvAfterRender();else pvPainelFechar();
 }

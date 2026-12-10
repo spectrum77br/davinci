@@ -141,6 +141,9 @@ PAGINAS: dict[str, str] = {
     "/users": "Cadastros › Usuários",
     "/permissoes": "Cadastros › Usuários grupos",
     "/tarefas": "Tarefas",
+    # M-718 (10/12/2026): a aba Gerente das telas (Estoque, Pedidos…) é a página /gerente num
+    # quadro; com a área, "<tela> › Gerente" (tela_da_pagina, abaixo).
+    "/gerente": "Gerente",
     "/configuracoes": "Configurações",
     "/faturas": "Financeiro › Contas › Pagar",
     "/onboarding": "Primeiros passos",
@@ -257,11 +260,27 @@ def _por_prefixo(tabela: dict[str, str], caminho: str) -> str | None:
     return melhor[1] if melhor else None
 
 
+# M-718: a tela de cada área do Gerente (models/pricing_tarefa.AREAS), para "Estoque › Gerente".
+GERENTE_DAS_AREAS: dict[str, str] = {
+    "vendas": "Vendas",
+    "estoque": "Estoque",
+    "marketing": "Marketing",
+    "conciliacao": "Conciliação",
+    "pedidos": "Pedidos",
+    "contas": "Contas",
+    "atendimento": "Atendimento",
+}
+
+
 def tela_da_pagina(pagina: str | None) -> str | None:
     if not pagina:
         return None
     if pagina == "/":
         return "Dashboard"
+    caminho, _, consulta = pagina.partition("?")
+    if caminho == "/gerente":
+        tela = GERENTE_DAS_AREAS.get(consulta.removeprefix("area="))
+        return f"{tela} › Gerente" if tela else "Gerente"
     return _por_prefixo(PAGINAS, pagina)
 
 

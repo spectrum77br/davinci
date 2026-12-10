@@ -61,6 +61,10 @@
 // do fim. Busca e filtros limpam a seleção; nunca vai ao servidor tarefa escondida. Só o
 // administrador inclui e exclui: para os outros, + Incluir, caixinhas e lixeira desligados, com a
 // dica "Só administrador".
+// M-718 (10/12/2026, Prévia 132): o mesmo componente é a sub-aba Tarefas dos Gerentes das outras telas
+// (o Estoque primeiro), com `area`: a lista é PRÓPRIA da área (as rotas levam ?area= e o Incluir grava a
+// área; a Vendas, sem `area`, lê e grava como antes, letra por letra). `vazio`: a frase da lista vazia
+// do Gerente da área (a Vendas não tem). O Layout de cada área fica guardado à parte neste navegador.
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, Loader2, Plus, Search, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -75,7 +79,19 @@ const props = defineProps<{
   departamentoNome?: string
   departamento?: string
   departamentos?: DepartamentoDasTarefas[]
+  // M-718: a área do Gerente ('estoque'…); sem ela (ou 'vendas'), a Vendas, como antes.
+  area?: string
+  // M-718: a frase da lista vazia (sem ela, a tabela vazia de antes).
+  vazio?: string
 }>()
+// M-718: a área nas rotas (só fora da Vendas: a Vendas manda os mesmos endereços de antes).
+const areaDaTela = props.area && props.area !== 'vendas' ? props.area : ''
+function comArea(url: string): string {
+  if (!areaDaTela) return url
+  return `${url}${url.includes('?') ? '&' : '?'}area=${encodeURIComponent(areaDaTela)}`
+}
+// O Layout guardado: o da Vendas como antes; o de cada área, à parte.
+const PREFIXO_GUARDADO = areaDaTela ? `gerente.${areaDaTela}.tarefas` : 'precos.tarefas'
 // 'mudou': depois de criar ou excluir (o [tab].vue relê o "Tarefas (N)").
 const emit = defineEmits<{ (e: 'mudou'): void }>()
 
@@ -379,8 +395,8 @@ async function carregar() {
   erro.value = ''
   const qsLista = variosDeptos.value ? '' : consultaDepartamento(lista[0])
   const [tar, ...ops] = await Promise.allSettled([
-    api<Tarefa[]>(`/api/pricing/tarefas${qsLista}`),
-    ...lista.map((d) => api<Opcoes>(`/api/pricing/tarefas/opcoes${consultaDepartamento(d)}`)),
+    api<Tarefa[]>(comArea(`/api/pricing/tarefas${qsLista}`)),
+    ...lista.map((d) => api<Opcoes>(comArea(`/api/pricing/tarefas/opcoes${consultaDepartamento(d)}`))),
   ])
   if (minha !== seqCarga) return
   const porDepto: Record<string, Opcoes> = {}
@@ -512,7 +528,7 @@ const COLUNAS = [
   { chave: 'frequencia', rotulo: 'Frequência' },
   { chave: 'cobranca', rotulo: 'Observação' },
 ]
-const CHAVE_COLUNAS_ORDEM = 'precos.tarefas.colunasOrdem'
+const CHAVE_COLUNAS_ORDEM = `${PREFIXO_GUARDADO}.colunasOrdem`
 const {
   lista: colunasOrdenadas,
   original: ordemOriginal,
@@ -525,7 +541,7 @@ const {
 // As linhas do menu, marcadas ou não.
 const COLUNAS_LAYOUT = computed(() => colunasOrdenadas.value.filter((c) =>
   c.chave !== 'plataforma' && (c.chave !== 'departamento' || variosDeptos.value)))
-const CHAVE_COLUNAS_OCULTAS = 'precos.tarefas.colunasOcultas'
+const CHAVE_COLUNAS_OCULTAS = `${PREFIXO_GUARDADO}.colunasOcultas`
 // Guarda as DESMARCADAS: vazio = tudo à mostra (o começo).
 const colunasOcultas = ref<string[]>([])
 
@@ -827,6 +843,8 @@ async function salvarNova() {
     }
     if (nova.cobranca_tipo === 'usuario') corpo.cobranca_usuario_id = nova.cobranca_usuario_id
     if (nova.informativo_tipo === 'usuario') corpo.informativo_usuario_id = nova.informativo_usuario_id
+    // M-718: a tarefa nova é da área do Gerente (a Vendas não manda o campo, como antes).
+    if (areaDaTela) corpo.area = areaDaTela
     // M-349: com a chave no servidor, o dia vai junto (null na diária); sem ela, não vai.
     if (temDiaDaSemana.value) corpo.dia_da_semana = ehSemanal(nova.dia_da_semana) ? nova.dia_da_semana : null
     const criada = await api<Tarefa>('/api/pricing/tarefas', { method: 'POST', body: corpo })
@@ -1698,6 +1716,11 @@ onMounted(() => {
             <td :colspan="totalColunas" class="text-center py-6 text-muted-foreground">
               <Loader2 class="inline h-4 w-4 animate-spin" /> carregando…
             </td>
+          </tr>
+          <!-- M-718: a lista vazia do Gerente da área (sem nenhuma tarefa da área; com tarefa
+               escondida pela busca ou pelos filtros, a tabela fica vazia como na Vendas). -->
+          <tr v-else-if="vazio && !tarefas.length && !novaAberta && !erro" class="border-t" data-lista-vazia>
+            <td :colspan="totalColunas" class="text-center py-6 text-muted-foreground">{{ vazio }}</td>
           </tr>
           <!-- A nova (azul-claro, no alto) e as tarefas A–Z. -->
           <tr
