@@ -248,6 +248,7 @@ test('M-695: without registry, already z and no active armazém — Novo off wit
  await e.abrir('m7');
  assert.deepEqual([e.cond('Novo').disabled,e.q('[data-pm-fin-motivo]').textContent],[true,'Produto já é salvado: só pode voltar como Salvado.']);
  await e.change(e.cond('Salvado'),true);
+ // A frase do PREVIAS.m7 do dublê; a do servidor ("sem código novo") está no teste do próprio z, logo abaixo.
  assert.equal(e.volta(),'Volta ao z0399, sem número novo · Entrada de 1 unidade');
  assert.equal(e.q('[data-pm-fin-faltam]'),null);assert.equal(e.ir().disabled,false);
  e.q('[data-pm-fin-cancelar]').click();await settle();
@@ -268,6 +269,66 @@ test('M-695: without registry, already z and no active armazém — Novo off wit
  assert.equal(n.q('[data-pm-fin-motivo]').textContent,NENHUM);
  assert.equal(n.qa('[data-pm-fin-arm]').length,0);assert.ok(n.semTag());
  await n.change(n.cond('Salvado'),true);assert.equal(n.ir().disabled,false);
+});
+
+// M-695 (10/12/2026): o Salvado de um lançamento cujo código JÁ é um z volta ao PRÓPRIO z (acao "voltar"), sem z novo.
+// O "Volta para" é o texto que o servidor monta em PlanoSalvado.texto (apps/api/app/services/manutencao_finalizar.py:365,
+// f"Volta ao {self.codigo}, sem código novo · Entrada de {n}"; unidades() na :168-169), lido da fonte aqui para o
+// dublê não se afastar dele (o PREVIAS.m7 de pedidos2_dubles.cjs ainda traz a frase antiga, "sem número novo"; a
+// prévia deste teste leva a do servidor). O Novo desligado: JA_SALVADO (:100) + ": só pode voltar como Salvado." (:261).
+// O resumo: "… z0399 voltou Salvado", sem "(cadastro criado)" (:693; o pytest test_salvado_de_um_z_volta_ao_proprio_z).
+// O z ainda sem a ficha no ERP local (:816-826, precisa_ficha) pergunta os campos; o título é "Para o z0399, falta
+// preencher:" (static/pedidos2-manutencao.js:570), nunca "Para criar".
+const VOLTA_Z0399='Volta ao z0399, sem código novo · Entrada de 1 unidade';
+function voltaDoServidor(codigo,qtd){
+ const fonte=fs.readFileSync(path.resolve(__dirname,'../app/services/manutencao_finalizar.py'),'utf8');
+ const m=/^        return f"(Volta ao \{self\.codigo\}, [^"]*)"$/m.exec(fonte);
+ assert.ok(m,'o texto do voltar em PlanoSalvado.texto (manutencao_finalizar.py)');
+ assert.ok(fonte.includes('return "1 unidade" if n == 1 else f"{n} unidades"'),'unidades() em manutencao_finalizar.py');
+ return m[1].replace('{self.codigo}',codigo).replace('{n}',qtd===1?'1 unidade':`${qtd} unidades`);
+}
+
+test('M-695: Salvado of an entry whose code is already a z goes back to its OWN z — "Volta para" is the server text "Volta ao z0399, sem código novo · Entrada de 1 unidade" (2 → "…Entrada de 2 unidades"), nothing asked, no "Cria o"; Finalizar sends Salvado without armazém and the summary has no "(cadastro criado)"; a z still missing fields asks under "Para o z0399, falta preencher:"',async()=>{
+ assert.equal(voltaDoServidor('z0399',1),VOLTA_Z0399,'a frase é a do servidor');
+ const e=await setup({prepara:x=>{x.previas.m7.salvado.texto=VOLTA_Z0399;}});await e.entrar();
+ await e.abrir('m7');
+ assert.equal(e.q('.pm-fin-pedido').textContent,'Pedido 2000015342626300');
+ assert.deepEqual(e.qa('.pm-fin-tabela tbody td').slice(0,3).map(td=>td.textContent),['Uranyx A17 SALVADO','z0399','1']);
+ assert.deepEqual([e.cond('Novo').disabled,e.cond('Novo').closest('label').getAttribute('title'),e.cond('Salvado').disabled],[true,'Produto já é salvado',false]);
+ assert.equal(e.q('[data-pm-fin-motivo]').textContent,'Produto já é salvado: só pode voltar como Salvado.');
+ assert.equal(e.volta(),'Escolha a condição');assert.equal(e.ir().disabled,true);
+ await e.change(e.cond('Salvado'),true);
+ assert.equal(e.volta(),VOLTA_Z0399);
+ assert.equal(e.q('[data-pm-fin-faltam]'),null,'o z já existe: nada a perguntar');
+ assert.ok(!e.janela().textContent.includes('Cria o'),'sem z novo');
+ assert.ok(e.semTag());
+ assert.equal(e.ir().disabled,false);
+ e.ir().click();await settle();
+ assert.deepEqual(e.posts('m7').map(p=>p.body),[{condicao:'Salvado',armazem:null,campos:{}}]);
+ assert.equal(e.janela(),null);
+ assert.equal(e.notice(),`${MSG} Resolvido em 10/12/2026. z0399 voltou Salvado.`);
+ assert.deepEqual([e.texto('m7','Finalizado'),e.cell('m7','Finalizado').getAttribute('title')],['10/12/2026','Resolvido em 10/12/2026. z0399 voltou Salvado']);
+ assert.equal(e.botao('m7'),null);
+ // 2 unidades: o mesmo texto do servidor, no plural.
+ const VOLTA_2=voltaDoServidor('z0399',2);
+ assert.equal(VOLTA_2,'Volta ao z0399, sem código novo · Entrada de 2 unidades');
+ const q=await setup({prepara:x=>{x.previas.m7.quantidade=2;x.previas.m7.salvado.texto=VOLTA_2;}});await q.entrar();
+ await q.abrir('m7');await q.change(q.cond('Salvado'),true);
+ assert.equal(q.qa('.pm-fin-tabela tbody td')[2].textContent,'2');
+ assert.equal(q.volta(),'Volta ao z0399, sem código novo · Entrada de 2 unidades');
+ // O z sem a ficha no ERP local: os campos que faltam vêm "Para o z0399" (é o próprio z, não um z criado).
+ const NCM={campo:'ncm',rotulo:'NCM',tipo:'texto',opcoes:[]};
+ const f=await setup({prepara:x=>{x.previas.m7.salvado={...x.previas.m7.salvado,texto:VOLTA_Z0399,faltam:[NCM]};}});await f.entrar();
+ await f.abrir('m7');await f.change(f.cond('Salvado'),true);
+ assert.equal(f.volta(),VOLTA_Z0399);
+ assert.equal(f.q('[data-pm-fin-faltam] .pm-fin-nota').textContent,'Para o z0399, falta preencher:');
+ assert.ok(!f.janela().textContent.includes('Para criar'));
+ assert.equal(f.ir().disabled,true);
+ await f.type(f.q('[data-pm-fin-campo="ncm"]'),'8517.13.00');
+ assert.equal(f.ir().disabled,false);
+ f.ir().click();await settle();
+ assert.deepEqual(f.posts('m7').map(p=>p.body),[{condicao:'Salvado',armazem:null,campos:{ncm:'8517.13.00'}}]);
+ assert.equal(f.janela(),null);
 });
 
 test('M-695: sending — "Finalizando…", a 2nd click does not send again, Esc/×/Cancelar/backdrop do not close while sending; no answer keeps the window with the message and the retry goes with the SAME Idempotency-Key; another window, another key',async()=>{

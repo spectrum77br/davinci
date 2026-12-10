@@ -2586,6 +2586,29 @@ test('M-362: a service saves the same way; who only sees just closes; Trocar có
   assert.deepEqual([r.document.getElementById('product-edit-form').dataset.sku,r.campo('name').value,r.mudou()],['dg116.ci','Digitado',true]);
 });
 
+// Regra sem tag de armazém (10/12/2026): o Trocar código que põe ou troca a tag de armazém (dg115.ci → dg115.sp) é
+// recusado pelo servidor com 409 product_rename_tag e a frase RENAME_TAG (apps/api/app/erp_local/product_actions.py:577-579,
+// levantada em :630; o {code, message} sai em api.py:387-389). A tela mostra a frase do servidor onde o command() mostra
+// o erro — a faixa de aviso #notice, em vermelho (app.js:455-466) —, o cadastro segue no código aberto com o que foi
+// digitado, e nada mais é enviado: só o product.rename, sem reler o state (a recusa não relê).
+test('Regra sem tag (10/12): Trocar código refused with 409 product_rename_tag shows the server sentence in the notice, keeps the open code and what was typed, and sends nothing else',async()=>{
+  const frase='Trocar o código não põe nem troca a tag de armazém (regra sem tag de armazém, 10/12/2026).';
+  const r=await abreM362(),d=r.document;r.digita('name','Digitado');
+  d.getElementById('product-rename-open').click();d.querySelector('[name=product_rename_to]').value='dg115.sp';
+  r.banco.responde=body=>body.kind==='product.rename'?r.json(409,{code:'product_rename_tag',message:frase}):null;
+  const estados=r.banco.estados;
+  d.querySelector('[data-rename-confirm]').click();await ticks(20);
+  const notice=d.getElementById('notice');
+  assert.deepEqual([notice.textContent,notice.classList.contains('error'),notice.hidden],[frase,true,false],'a frase inteira do servidor, como erro');
+  assert.deepEqual(r.banco.enviados.map(b=>[b.kind,b.payload]),[['product.rename',{from:'dg115.ci',to:'dg115.sp'}]],'só o product.rename');
+  assert.deepEqual([r.banco.gravou,r.banco.estados],[0,estados],'nada gravado e o state não é relido');
+  assert.deepEqual([d.getElementById('product-edit-form').dataset.sku,r.campo('name').value,r.mudou(),d.getElementById('product-rename-dialog')],['dg115.ci','Digitado',true,null],'o cadastro segue no código aberto, com o digitado');
+  assert.equal(r.aviso(),'','o aviso sob o Fechar não é usado pelo Trocar código');
+  // Fechar depois salva só o que foi digitado, no código aberto (o código recusado não vai junto).
+  await r.fechar();
+  assert.deepEqual(r.banco.enviados.slice(1).map(b=>[b.kind,b.payload.sku,b.payload.data.name]),[['product.update','dg115.ci','Digitado']]);
+});
+
 // O envio que entrou no ERP, mas a resposta não chegou.
 const entrouM362=(body,grava)=>{grava(body);throw new TypeError('rede');};
 // O voltar do navegador (sem clique na tela), e o que grava sozinho recusado ao sair da caixa (o "change" da saída).
@@ -8247,6 +8270,43 @@ test('M-44/M-233: Transferir chooses the destination tag, checks first and posts
  assert.equal(d.getElementById('p2-transfer-dialog'),null);
  assert.equal(d.getElementById('notice').textContent,'Transferência lançada. Os saldos atualizam em alguns minutos.');
  assert.ok(calls.slice(calls.indexOf(sent)).some(c=>c.path==='/api/erp-local/state'),'relê o state depois');
+});
+
+// Regra sem tag de armazém (10/12/2026): com a ponte do Bling LIGADA (sem a marca stock_bridge:false) o Transferir
+// confere no DaVinci (/api/estoque/transferencias/conferir). O ERP lista dg019.sa (a tela oferece a .sa), mas o
+// DaVinci não tem o produto nesse armazém e a linha volta com o erro "Não existe dg019.sa: esse armazém não tem o
+// produto." (apps/api/app/services/estoque_transferencia.py:521 — sem mandar copiar o produto, o Copiar saiu).
+// A tela (submitTransfer, product-stock.js:539-542): enquanto confere, o Transferir fica desligado ("Lançando…");
+// com o erro, a frase inteira na janela, nada lançado e a janela aberta — e os botões voltam (sideStockFailed, :384-388),
+// para escolher outra tag. Nenhuma rota do ERP é chamada (a ponte está ligada).
+test('Regra sem tag (10/12): with the Bling bridge on, the check answering "Não existe dg019.sa: esse armazém não tem o produto." shows the sentence in the window, keeps Transferir off while checking and launches nothing',async()=>{
+ const frase='Não existe dg019.sa: esse armazém não tem o produto.';
+ const sa={sku:'dg019.sa',name:'Uranyx F105 SA',kind:'simple',position:11,components:[],price:'1',balances:[{depot:'geral',physical:'0',reserved:'0',available:'0'}],details:{version:1,status:'active'},category:{id:'c1'}};
+ let solta;
+ const {document:d,calls,submit,change}=await p2Page({products:[...p2Rows,sa],routes:{
+  '/api/erp-local/stock-movements':{body:p2Moves},
+  '/api/estoque/transferencias/conferir':body=>new Promise(r=>{solta=()=>r({body:{linhas:body.linhas.map(l=>({...l,erros:[frase]}))}});}),
+  '/api/estoque/transferencias':()=>({body:{id:'t1',numero:7,estado:'ok',linhas:[]}}),
+ }});
+ d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ d.querySelector('.p2-side [data-stock-transfer]').click();
+ const form=d.querySelector('#p2-transfer-form'),go=form.querySelector('.form-footer button:not([type=button])'),cancel=form.querySelector('[data-dialog-close]');
+ const checks=()=>calls.filter(c=>c.path==='/api/estoque/transferencias/conferir'),posts=()=>calls.filter(c=>c.path==='/api/estoque/transferencias');
+ const opcao=[...field(form,'tag_destino').options].find(o=>o.value==='.sa');
+ assert.deepEqual([opcao.textContent,opcao.disabled],['.sa (dg019.sa · saldo 0)',false],'o ERP tem dg019.sa: a tela oferece a .sa');
+ const aviso=d.getElementById('notice').textContent;
+ change(field(form,'tag_destino'),'.sa');field(form,'quantidade').value='10';submit(form);await tick();
+ assert.equal(checks().length,1);
+ assert.deepEqual(checks()[0].body,{linhas:[{origem:'dg019.ra',destino:'dg019.sa',quantidade:10,tag_destino:'.sa'}],mesma_numeracao:true});
+ assert.deepEqual([go.textContent,go.disabled,cancel.disabled],['Lançando…',true,true],'conferindo: o Transferir desligado');
+ solta();await tick(8);
+ assert.equal(form.querySelector('.p2-dialog-error').textContent,frase,'a frase do servidor, inteira, na janela');
+ assert.equal(form.querySelector('.p2-dialog-error').hidden,false);
+ assert.equal(posts().length,0,'conferência recusou: nada lançado');
+ assert.equal(d.getElementById('p2-transfer-dialog')?.contains(form),true,'a janela fica aberta');
+ assert.deepEqual([go.textContent,go.disabled,cancel.disabled],['Transferir',false,false],'depois da recusa os botões voltam (escolher outra tag)');
+ assert.equal(d.getElementById('notice').textContent,aviso,'a faixa de aviso não muda');
+ assert.deepEqual(calls.filter(c=>c.path.startsWith('/api/erp-local/estoque/')).map(c=>c.path),[],'ponte ligada: nenhuma rota do ERP');
 });
 
 // M-233 (02/12/2026): o exemplo do pedido. A lista Tag de envio do cadastro (.cd .ci .pi .ra .sp .us, sem a

@@ -17,6 +17,14 @@
 //    aviso), planilha com os pulados no JSON ou no cabeçalho, o "×" (Fechar), Recarregar / Janela /
 //    busca não a tiram, o próximo clique troca pelo resultado dele (sem bloqueado, some);
 //  - o aviso amarelo continua igual, nada é gravado além do clique e nenhum texto novo cita o Bling.
+// M-708 (10/12/2026): o Estoque de venda pela RESERVA (commits 0159560e, bfb14728, 2913f2ec). A tela não
+// mudou: o servidor escreve o motivo em `erro_faturamento` e nos pulados/avisos do Enfileirar. Confere:
+//  - o title (tooltip) do selo do Faturamento com os textos do servidor em "pendente" (espera a
+//    próxima volta), "sem_estoque" (o código da peça na reserva; com a anotação do Observar na frente)
+//    e "erro" (a anotação na frente do erro de antes); o selo, a cor e o contador não mudam;
+//  - o aviso amarelo do Enfileirar com os pulados "Estoque de venda: …" (sem a faixa vermelha) e, no
+//    422 só com eles, o aviso com o código (o motivo fica no title depois do Recarregar);
+//  - o aviso dos `avisos` do Enfileirar (Observar · pelo Estoque iria …), kind "warning".
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path')
 const { JSDOM } = require('jsdom')
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://davinci.invalid/' })
@@ -387,6 +395,142 @@ async function faixa() {
   t.fim()
 }
 
+// ---------------------------------------------------------------- M-708 (10/12/2026)
+// Os textos exatos do servidor (apps/api/app/routers/nf.py), montados como ele monta:
+//  - quem espera (Ligado): _PREFIXO_ESPERA "Estoque de venda: " (nf.py:1906) + a razão + " — o pedido
+//    espera a próxima volta" (_motivo_espera, nf.py:1957-1958);
+//  - Observar: nota_observar (nf.py:1951-1954), "Disponível −1" com o sinal de menos U+2212 (_com_sinal);
+//  - a anotação vai À FRENTE do motivo de hoje, com " | " (_anotar_estoque_venda, nf.py:2476).
+// Status sem linha em nf_faturamento chega como "pendente" (COALESCE, nf.py:809).
+const NAO_RESERVOU = 'Estoque de venda: o Estoque ainda não reservou este pedido — o pedido espera a próxima volta' // nf.py:2225
+const NAO_ACHOU = 'Estoque de venda: o Estoque não achou a peça: zz9 (não está no Estoque) — o pedido espera a próxima volta' // nf.py:2235, _sem_peca 2043-2047, rótulo 1893
+const ARMAZEM_VAZIO = 'Estoque de venda: a reserva está num armazém sem a peça (dg054.ci: Disponível −3), e dg054.sp tem 5 —' +
+  ' falta trocar o armazém do pedido — o pedido espera a próxima volta' // nf.py:2369-2373 (o "dg054.sp tem 5" de _numero_tem_em_outro_armazem)
+const SEM_ESTOQUE_RESERVA = 'Aguardando Cancelamento — saldo negativo: dg054.ci' // nf.py:2885 e nf_auto_enfileirar.py:599; o código é o do item da reserva (nf.py:2349)
+const OBSERVAR_B1 = 'Observar · pelo Estoque iria para Aguardando Cancelamento (b1: Disponível −1)' // nf.py:1951-1954
+const OBSERVAR_NA_FRENTE = `${OBSERVAR_B1} | Aguardando Cancelamento — saldo negativo: b1` // nf.py:2476 (+ 2885 com o código do Bling, o de hoje)
+const ERP_SEM_RESPOSTA_ERRO = 'Estoque de venda: a reserva do Estoque não respondeu — o pedido espera a próxima volta | falha na importação' // nf.py:2206 + 2476 + 3325
+const OBSERVAR_PROCESSANDO = 'Observar · pelo Estoque iria para Aguardando Cancelamento (dg056: Disponível −1)' // nf.py:1951-1954 (anotado depois do "processando", nf.py:2972)
+
+// ── 5) M-708: o title do selo do Faturamento com o motivo do Estoque de venda
+async function seloEstoqueDeVenda() {
+  resposta = [
+    linha(830001, { erro_faturamento: NAO_RESERVOU }),
+    linha(830002, { erro_faturamento: NAO_ACHOU }),
+    linha(830003, { erro_faturamento: ARMAZEM_VAZIO }),
+    linha(830004, { status_faturamento: 'sem_estoque', erro_faturamento: SEM_ESTOQUE_RESERVA }),
+    linha(830005, { status_faturamento: 'sem_estoque', erro_faturamento: OBSERVAR_NA_FRENTE }),
+    linha(830006, { status_faturamento: 'erro', erro_faturamento: ERP_SEM_RESPOSTA_ERRO }),
+    linha(830007, { status_faturamento: 'processando', erro_faturamento: OBSERVAR_PROCESSANDO }),
+    linha(830008),
+  ]
+  auth.user = { role: 'admin', erp: true }
+  const t = await montar(true)
+  const esperado = [
+    ['830001', 'Pendente', CINZA, NAO_RESERVOU],
+    ['830002', 'Pendente', CINZA, NAO_ACHOU],
+    ['830003', 'Pendente', CINZA, ARMAZEM_VAZIO],
+    ['830004', 'Sem estoque', ['bg-orange-100', 'text-orange-700'], SEM_ESTOQUE_RESERVA],
+    ['830005', 'Sem estoque', ['bg-orange-100', 'text-orange-700'], OBSERVAR_NA_FRENTE],
+    ['830006', 'Erro', ['bg-red-100', 'text-red-700'], ERP_SEM_RESPOSTA_ERRO],
+    ['830007', 'Processando', ['bg-amber-100', 'text-amber-700'], OBSERVAR_PROCESSANDO],
+    ['830008', 'Pendente', CINZA, ''],
+  ]
+  for (const [n, rotulo, cores, title] of esperado) {
+    const s = t.selo(n)
+    assert.equal(s.textContent.trim(), rotulo, `${n}: "${rotulo}"`)
+    assert.ok(temClasses(s, cores), `${n}: as cores do "${rotulo}"`)
+    assert.equal(s.getAttribute('title'), title, `${n}: o title é o motivo do servidor, inteiro`)
+    assert.equal(t.texto(n), null, `${n}: o motivo do Estoque de venda não vira texto embaixo (não é bloqueio)`)
+  }
+  // o "Sem estoque" leva o código da peça na reserva (dg054.ci) no fim, onde quem lê os códigos acha
+  assert.match(t.selo('830004').getAttribute('title'), /saldo negativo: dg054\.ci$/)
+  // a anotação do Observar vem À FRENTE do motivo de hoje
+  assert.ok(t.selo('830005').getAttribute('title').startsWith('Observar · pelo Estoque iria para Aguardando Cancelamento ('))
+  assert.equal(t.contador(), '8 de 8', 'o contador não conta o Estoque de venda (só o bloqueio da M-303)')
+  assert.equal(t.faixa(), null)
+  // a anotação seguinte troca a anterior (nf.py:2475-2476): Recarregar mostra a nova
+  resposta = [linha(830001, { erro_faturamento: NAO_ACHOU }), linha(830006, { status_faturamento: 'erro', erro_faturamento: 'falha na importação' })]
+  await t.recarregar()
+  assert.equal(t.selo('830001').getAttribute('title'), NAO_ACHOU)
+  assert.equal(t.selo('830006').getAttribute('title'), 'falha na importação', 'sem a anotação: só o erro de antes')
+  t.fim()
+}
+
+// ── 6) M-708: o Enfileirar com pulados "Estoque de venda: …" (Ligado) e com avisos (Observar)
+async function enfileirarEstoqueDeVenda() {
+  resposta = [linha(830001), linha(830002), linha(830003)]
+  auth.user = { role: 'admin', erp: true }
+  const t = await montar(true)
+
+  // Ligado, 200: 1 na fila, 1 esperando a reserva e 1 sem estoque pela reserva (nf.py:2892 e 2903).
+  // O servidor já anotou o motivo de quem espera (nf.py:2972); a lista relida o traz no title.
+  toasts = []
+  resposta = [linha(830001, { erro_faturamento: NAO_RESERVOU }), linha(830002, { status_faturamento: 'processando' }),
+    linha(830003, { status_faturamento: 'sem_estoque', erro_faturamento: SEM_ESTOQUE_RESERVA })]
+  await t.enfileirar('830002', {
+    comandos: 1, pedidos_ok: 1, avisos: [],
+    pulados: [
+      { numero: '830003', motivo: 'sem estoque (dg054.ci) — Aguardando Cancelamento' },
+      { numero: '830001', motivo: NAO_RESERVOU },
+    ],
+  })
+  assert.deepEqual(toasts, [{ kind: 'warning', title: '1 comando(s) · 1 pedido(s) · 2 pulado(s)', lines: [
+    '830003: sem estoque (dg054.ci) — Aguardando Cancelamento',
+    '830001: Estoque de venda: o Estoque ainda não reservou este pedido — o pedido espera a próxima volta',
+  ] }], 'o aviso amarelo com o motivo inteiro; avisos vazio: sem o segundo aviso')
+  assert.equal(t.faixa(), null, 'Estoque de venda não é bloqueio: sem a faixa vermelha')
+  assert.equal(t.selo('830001').getAttribute('title'), NAO_RESERVOU, 'a lista relida traz o motivo no title')
+  assert.equal(t.selo('830001').textContent.trim(), 'Pendente')
+  assert.equal(t.selo('830003').getAttribute('title'), SEM_ESTOQUE_RESERVA)
+
+  // Ligado, 422 só com quem espera (nf.py:2942-2950): não é bloqueado, então o aviso com o código.
+  // A tela não mostra o motivo aí; o servidor já o anotou (nf.py:2944) e o Recarregar o põe no title.
+  toasts = []
+  resposta = [linha(830001)]
+  await t.recarregar()
+  await t.enfileirar('830001', { erro: { data: { detail: { code: 'nf_nenhum_pedido_gerado', pulados: [{ numero: '830001', motivo: ARMAZEM_VAZIO }] } } } })
+  assert.deepEqual(toasts, [{ kind: 'error', title: 'Não foi possível enfileirar', lines: 'nf_nenhum_pedido_gerado' }])
+  assert.equal(t.faixa(), null)
+  resposta = [linha(830001, { erro_faturamento: ARMAZEM_VAZIO })]
+  await t.recarregar()
+  assert.equal(t.selo('830001').getAttribute('title'), ARMAZEM_VAZIO, 'depois do Recarregar, o motivo no title')
+
+  // Observar, 200: nada pulado; o que o Estoque faria vai nos `avisos` (nf.py:2937-2941, 2974).
+  toasts = []
+  resposta = [linha(830001, { status_faturamento: 'processando', erro_faturamento: OBSERVAR_PROCESSANDO })]
+  await t.enfileirar('830001', {
+    comandos: 1, pedidos_ok: 1, pulados: [],
+    avisos: [{ numero: '830001', motivo: 'Observar · pelo Estoque iria para Aguardando Cancelamento (dg056: Disponível −1)' }],
+  })
+  assert.deepEqual(toasts.map((x) => [x.kind, x.title]), [
+    ['success', '1 comando(s) enfileirado(s) com 1 pedido(s)'],
+    ['warning', '1 aviso(s) — o pedido saiu'],
+  ])
+  assert.deepEqual(toasts[1], { kind: 'warning', title: '1 aviso(s) — o pedido saiu',
+    lines: ['830001: Observar · pelo Estoque iria para Aguardando Cancelamento (dg056: Disponível −1)'] })
+  assert.equal(t.faixa(), null)
+  assert.equal(t.selo('830001').getAttribute('title'), OBSERVAR_PROCESSANDO)
+
+  // Observar com 2 pedidos e 2 peças no mesmo pedido (sorted, "; " — nf.py:1953)
+  toasts = []
+  const doisAvisos = [
+    { numero: '830001', motivo: 'Observar · pelo Estoque iria para Aguardando Cancelamento (dg054.ci: Disponível −1; dg056: Disponível −2)' },
+    { numero: '830002', motivo: OBSERVAR_B1 },
+  ]
+  resposta = [linha(830001), linha(830002)]
+  await t.recarregar()
+  await t.marcar('830001')
+  await t.enfileirar('830002', { comandos: 1, pedidos_ok: 2, pulados: [], avisos: doisAvisos })
+  assert.deepEqual(toasts.find((x) => x.kind === 'warning'), { kind: 'warning', title: '2 aviso(s) — o pedido saiu', lines: [
+    '830001: Observar · pelo Estoque iria para Aguardando Cancelamento (dg054.ci: Disponível −1; dg056: Disponível −2)',
+    '830002: Observar · pelo Estoque iria para Aguardando Cancelamento (b1: Disponível −1)',
+  ] })
+  assert.equal(toasts.filter((x) => x.kind === 'warning').length, 1, 'um aviso só, com as duas linhas')
+  assert.deepEqual(chamadas.filter((c) => c.method === 'POST').at(-1).body, { numeros: ['830001', '830002'] })
+  t.fim()
+}
+
 async function run() {
   const src = fs.readFileSync(ARQUIVO, 'utf8')
   assert.ok(src.includes(TRAVA), '"Abrir produto" ligado (M-304: a moldura lê o ?sku=)')
@@ -401,6 +545,9 @@ async function run() {
   await ativoObservar()
   await linkLigado()
   await faixa()
+  await seloEstoqueDeVenda()
+  await enfileirarEstoqueDeVenda()
   console.log('ok — nf-faturamento (M-303): selo "Bloqueado"/texto embaixo, "Abrir produto" (constante ligada), contador, faixa vermelha (fila e planilha, 422, Fechar)')
+  console.log('ok — nf-faturamento (M-708): title do selo com o motivo do Estoque de venda (pendente, sem_estoque, erro), aviso amarelo dos pulados e aviso dos avisos (Observar)')
 }
 run().catch((e) => { console.error(e); process.exit(1) })

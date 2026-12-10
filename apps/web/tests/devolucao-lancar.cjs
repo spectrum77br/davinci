@@ -429,6 +429,46 @@ const titulos = () => avisos.map((a) => a.title)
     t.fim()
   }
 
+  // 8c ─ M-695 (revisão de 10/12/2026): a linha finalizada pela subaba Manutenção do Pedidos
+  // (`manutencao_finalizada_em`) não muda mais a condição, o destino nem a entrada por aqui. O
+  // cartão não tem essa trava (o campo só vem na linha): a pessoa troca a condição, passa pela
+  // janela do estoque e salva; o servidor recusa o PATCH com 409 `manutencao_finalizada`
+  // (apps/api/app/routers/devolutions.py:2998-3006; a mensagem, `_MSG_MANUTENCAO_FINALIZADA`, em
+  // :164-168). O cartão mostra a mensagem do servidor e o aviso vermelho "Linha não salva"; a
+  // linha NÃO fica como salva: segue "não salvo" com o salvar, a condição como a pessoa deixou,
+  // nada é relido e o pai não é avisado.
+  {
+    const msg = 'Este lançamento foi finalizado na subaba Manutenção do Pedidos: a condição, o destino e a entrada no estoque não mudam mais por aqui. Atualize a tela.'
+    const t = await montar({ linhas: [linha({ condicao_produto: 'Manutenção', manutencao: true, manutencao_destino: 'Novo', devolver_estoque: true, link_abertura: 'https://x.y/a', reembolso: true, tecnico: 'Shark', custo_manutencao: 80, estoque_destino_sku: 'f105.ci', estoque_status: 'ok', estoque_mov_sku: 'f105.ci', estoque_mov_qty: 1, data_devolvido_estoque: '2026-12-10T13:00:00Z', manutencao_finalizada_em: '2026-12-10T13:00:00Z', estoque_obs: 'Manutenção finalizada · pedido 306120' })] })
+    let [c] = t.cartoes()
+    assert.match(t.campo(c, 'Condição').selectedOptions[0].textContent, /voltou do técnico: Novo/)
+    await t.escolher(t.campo(c, 'Condição'), 'Usado')
+    assert.match(t.cartoes()[0].textContent, /não salvo/)
+    modalResposta.DevolucaoEstoqueModal = { destino_sku: 'f105.us' }
+    rotas.push({ metodo: 'PATCH', url: '/api/devolutions/L1', resposta: () => ({ __status: 409, __erro: { code: 'manutencao_finalizada', message: msg } }) })
+    await t.clicar(t.botao(t.cartoes()[0], 'salvar'))
+    const pats = corpo('PATCH', /L1$/)
+    assert.equal(pats.length, 1, 'um PATCH, sem repetir')
+    assert.deepEqual([pats[0].condicao_produto, pats[0].devolver_estoque, pats[0].estoque_destino_sku], ['Usado', true, 'f105.us'])
+    c = t.cartoes()[0]
+    assert.equal(c.getAttribute('data-lancamento'), 'L1')
+    assert.ok(c.textContent.includes(msg), 'a mensagem do servidor fica no cartão')
+    assert.deepEqual(avisos.filter((a) => a.title === 'Linha não salva').map((a) => [a.kind, a.lines]), [['error', [msg]]])
+    assert.ok(!titulos().includes('Lançamento salvo'))
+    // a linha não fica como salva
+    assert.match(c.textContent, /não salvo/)
+    assert.ok(t.botao(c, 'salvar'), 'o salvar continua')
+    assert.equal(t.campo(c, 'Condição').value, 'Usado', 'a condição fica como a pessoa deixou (nada foi gravado)')
+    assert.equal(t.alvo.value.temMudancaNaoSalva(), true)
+    assert.equal(t.mudou.length, 0, 'o pai não é avisado')
+    assert.equal(chamadas.filter((x) => x.metodo === 'GET' && x.url === '/api/devolutions/L1').length, 0, 'não relê a linha (só o 409 da conferência relê)')
+    assert.equal(janelas.DevolucaoEstoqueModal.open, false, 'a janela do estoque fecha')
+    assert.equal(modalResposta.recusas, undefined, 'o 409 não vira recusa da janela')
+    const info = avisos.find((a) => a.title === 'Atualizando o estoque no Bling…')
+    assert.ok(info && fechados.includes(info.id), 'o aviso de "Atualizando…" fecha com a resposta')
+    t.fim()
+  }
+
   // 9 ─ M-566 (06/12/2026): a lixeira por peça SAIU da janela — remover o lançamento é
   // pela lixeira da lista (linha marcada). Nenhum cartão lançado tem o botão, nem com
   // todas as permissões, e nada chama o DELETE da peça.
