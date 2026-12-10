@@ -27,6 +27,7 @@ import os
 import re
 from decimal import Decimal
 
+from app.erp_local import armazem
 from app.erp_local.core import ERPError, sku_taken
 
 ENV = "ERP_ESTOQUE_PONTE"
@@ -97,11 +98,30 @@ def _code(value):
 def _found(db, sku):
     """The product as it is stored, found also when only the capitals differ."""
     code = _code(sku)
-    row = db.execute("SELECT * FROM products WHERE sku=?", (code,)).fetchone()
+    # r_products: o produto como a tela o conhece — com a base sem o armazém no código, o código
+    # com a tag (dg019.sp) é o produto dg019 no armazém .sp (armazem.py).
+    row = db.execute("SELECT * FROM r_products WHERE sku=?", (code,)).fetchone()
     if not row:
-        stored = sku_taken(db, code)
-        row = stored and db.execute("SELECT * FROM products WHERE sku=?", (stored,)).fetchone()
+        stored = _taken(db, code)
+        row = stored and db.execute("SELECT * FROM r_products WHERE sku=?", (stored,)).fetchone()
     return dict(row) if row else None
+
+
+def _taken(db, code):
+    """sku_taken que também acha o produto de um armazém (dg019.sp), com a base sem o armazém no
+    código: o código como a tela o conhece, ou None."""
+    stored = sku_taken(db, code)
+    if stored is None and armazem.nova(db):
+        row = db.execute("SELECT sku FROM r_products WHERE sku=?", (code,)).fetchone()
+        stored = row[0] if row else armazem.parecido(db, code)
+    return stored
+
+
+def _onde(db, sku):
+    """(produto, depósito) do código que a tela lança: o próprio código no "geral" ou, com a
+    base sem o armazém no código, o número no depósito do armazém."""
+    numero, depot = armazem.numero(db, sku)
+    return numero, depot or DEPOT
 
 
 def _status(db, sku):
@@ -161,7 +181,8 @@ def _next_number(db, sources):
 
 def _link(erp, db, key, sku, source, number, units, note, who, moment):
     movement = db.execute(
-        "SELECT max(id) FROM movements WHERE operation_key=? AND sku=?", (key, sku)
+        "SELECT max(id) FROM movements WHERE operation_key=? AND sku=? AND depot=?",
+        (key, *_onde(db, sku)),
     ).fetchone()[0]
     db.execute(
         "INSERT INTO movement_orders(movement_id,number,quantity,source,shipped_at,note,who) "
@@ -195,8 +216,7 @@ def _post(erp, db, key, p):
     erp.move(
         db,
         key,
-        sku,
-        DEPOT,
+        *_onde(db, sku),
         Decimal(units if entry else -units),
         Decimal(0),
         "Entrada manual" if entry else "Saída manual",
@@ -383,13 +403,14 @@ def _transfer(erp, db, key, p):
         if len(text) > MAX_NOTE:
             raise _refuse("observacao", f"A observação pode ter até {MAX_NOTE} letras.")
         shown = shown or text
-        cost = procurement.average(erp, db, origin, DEPOT)
-        erp.move(db, key, origin, DEPOT, Decimal(-units), Decimal(0), "Transferência entre lotes")
+        cost = procurement.average(erp, db, *_onde(db, origin))
+        erp.move(
+            db, key, *_onde(db, origin), Decimal(-units), Decimal(0), "Transferência entre lotes"
+        )
         erp.move(
             db,
             key,
-            target,
-            DEPOT,
+            *_onde(db, target),
             Decimal(units),
             Decimal(0),
             "Transferência entre lotes",
@@ -432,7 +453,14 @@ def _kit_parts(db):
     return used
 
 
+# Com a base sem o armazém no código o produto é um só e a tag é onde o saldo está: mudar de
+# armazém é copiar o produto para a outra tag e transferir o saldo.
+SEM_TROCA = "A tag agora é o armazém do saldo: use Copiar produto e depois Transferir."
+
+
 def _retag_plan(db, body):
+    if armazem.nova(db):
+        raise _refuse("trocar_tag", SEM_TROCA, 409)
     if not isinstance(body, dict) or not isinstance(body.get("skus"), list):
         raise _refuse("skus", "Marque os produtos.")
     tags = _tags(body.get("tags"))
@@ -528,7 +556,7 @@ def _copy_tags(db, product, tags):
         code = with_tag(product["sku"], tag, tags)
         if code.lower() == product["sku"].lower():
             state = "tag de hoje"
-        elif sku_taken(db, code) is not None:
+        elif _taken(db, code) is not None:
             state = "já existe"
         else:
             state = "livre"
@@ -541,7 +569,7 @@ def _copy_parts(db, product, tag, tags):
     out = []
     for part in json.loads(product["components"] or "[]") if product["kind"] == "kit" else []:
         new = with_tag(part["sku"], tag, tags)
-        stored = sku_taken(db, new)
+        stored = _taken(db, new)
         quantity = Decimal(str(part.get("quantity") or "1"))
         out.append(
             {
@@ -620,6 +648,23 @@ def _copy(erp, db, key, p):
         raise _refuse("sku", "Escolha o produto e a tag.")
     product, _, plan = _copy_plan(db, p)
     made = []
+    if armazem.nova(db):
+        # O produto (e a peça do kit que ainda não está lá) passa a existir no outro armazém.
+        numero, depot = armazem.numero(db, product["sku"])
+        if not depot:
+            raise _refuse("copiar", armazem.NAO_ADAPTADO, 409)
+        for part in plan["pecas"]:
+            if not part["existe"]:
+                armazem.abrir(db, armazem.numero(db, part["hoje"])[0], plan["tag"])
+                made.append(part["nova"])
+        armazem.abrir(db, numero, plan["tag"])
+        return {
+            "codigo": plan["codigo"],
+            "pecas_criadas": made,
+            "avisos": [],
+            "prazo_min": 0,
+            "external_writes": False,
+        }
     for part in plan["pecas"]:
         if part["existe"]:
             continue

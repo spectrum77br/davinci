@@ -256,6 +256,14 @@ def preparar(db) -> None:
 NAO_ADAPTADO = "Esta ação ainda não vale para produto com armazém: peça ao administrador."
 
 
+def abrir(db, sku, depot) -> None:
+    """O produto passa a existir naquele armazém: ativo, saldo zero, sem produto no Bling. É o
+    "Copiar produto para outra tag" da base sem o armazém no código."""
+    if not db.execute("SELECT 1 FROM deposits WHERE id=?", (depot,)).fetchone():
+        db.execute("INSERT INTO deposits VALUES (?,?)", (depot, "Armazém " + depot))
+    db.execute(f"INSERT INTO {TABELA} VALUES (?,?,?,NULL)", (sku, depot, ATIVO))  # noqa: S608
+
+
 def para_fora(sku, depot) -> tuple[str, str]:
     """(código, depósito) como as telas conhecem: o saldo de um armazém é o do código com a tag,
     no "geral"."""
