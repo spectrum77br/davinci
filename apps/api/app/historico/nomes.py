@@ -111,7 +111,7 @@ PAGINAS: dict[str, str] = {
     # caminho fica), com o grupo no meio como as mensagens ("Cadastros › Marketing › Marcas x redes
     # sociais"). Os dois nomes de antes vão para TELAS_RENOMEADAS.
     "/cadastros/redes-sociais": "Cadastros › Marketing › Marcas x redes sociais",
-    # M-720 (10/12/2026, migration 0608): o cadastro das redes (as colunas da Marcas x redes
+    # M-720 (10/12/2026, migration 0610): o cadastro das redes (as colunas da Marcas x redes
     # sociais). Com "Marketing" no meio: "Cadastros › Redes sociais" é o nome de antes da Marcas x
     # redes sociais (TELAS_RENOMEADAS) e o filtro por tela misturaria as duas.
     "/cadastros/redes-sociais-cadastro": "Cadastros › Marketing › Redes sociais",
@@ -760,7 +760,7 @@ TABELAS: dict[str, str] = {
     "origens_fiscais": "Origem fiscal (Cadastros)",
     "marcas": "Marca",
     "redes_sociais": "Rede social",
-    # M-720 (10/12/2026, migration 0608): Cadastros › Marketing › Redes sociais.
+    # M-720 (10/12/2026, migration 0610): Cadastros › Marketing › Redes sociais.
     "redes_sociais_cadastro": "Rede social (Cadastros)",
     "marca_emails": "E-mail da marca (Tuta)",
     "users": "Usuário",

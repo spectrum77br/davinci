@@ -7,7 +7,7 @@ e sino continuam funcionando igual para as duas." Quem vê (decisão do Eduardo,
 vê a tela" — o Gerente do Estoque é de quem abre o Estoque; incluir, editar e excluir, só o
 administrador.
 
-Aqui: a 0606 (uma ponta só; as tarefas e o Resumo de antes ficam 'vendas'; o CHECK; desce e sobe),
+Aqui: a 0608 (uma ponta só; as tarefas e o Resumo de antes ficam 'vendas'; o CHECK; desce e sobe),
 as rotas com `?area=` (a Vendas sem o parâmetro fica igual; a lista, o Resumo e a melhoria de cada
 área não se misturam; área sem tela = 422; o Estoque é de quem abre o Estoque, com 403 para os
 outros) e o disparo (a linha do Resumo leva a área da tarefa; o sino do Estoque leva ao Gerente do
@@ -40,24 +40,24 @@ from app.services import precos_tarefas_disparo as disparo
 from tests.test_precos_tarefas import TAREFA, VER, _corpo, _pessoa, cenario  # noqa: F401
 
 _RAIZ = Path(__file__).resolve().parent.parent
-_MIGRATION = _RAIZ / "alembic" / "versions" / "0606_pricing_tarefas_area.py"
-REVISAO = "0606_pricing_tarefas_area"
+_MIGRATION = _RAIZ / "alembic" / "versions" / "0608_pricing_tarefas_area.py"
+REVISAO = "0608_pricing_tarefas_area"
 
 
 def _carregar():
-    spec = importlib.util.spec_from_file_location("migration_0606", _MIGRATION)
+    spec = importlib.util.spec_from_file_location("migration_0608", _MIGRATION)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-# ------------------------------------------------------------------ a migration 0606
+# ------------------------------------------------------------------ a migration 0608
 
 
 def test_0604_numa_ponta_so_depois_da_0603_com_as_areas_do_model():
     mod = _carregar()
     assert mod.revision == REVISAO
-    assert mod.down_revision == "0605_devolutions_manutencao_finalizada"
+    assert mod.down_revision == "0607_financeiro_contas"
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
     roteiro = ScriptDirectory.from_config(cfg)
@@ -72,7 +72,7 @@ def test_0604_numa_ponta_so_depois_da_0603_com_as_areas_do_model():
 @pytest.mark.asyncio
 async def test_0604_sobe_com_vendas_nas_de_hoje_recusa_area_estranha_desce_e_sobe(db: AsyncSession):
     mod = _carregar()
-    rascunho = f"{Base.metadata.schema}_m0606"
+    rascunho = f"{Base.metadata.schema}_m0608"
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{rascunho}"'))
     await db.execute(

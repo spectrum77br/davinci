@@ -20,7 +20,7 @@ shopee_video.PLATAFORMA_SHOPEE, atendimento/redes.PLATAFORMAS_REDE…) e não le
 desligar uma das 6 não tira nada do robô. Rede NOVA (código fora das 6) não conecta nem publica
 (routers/redes_sociais.py recusa conectar e ligar a publicação automática nela).
 
-Migration 0608_redes_sociais_cadastro (cria a tabela com as 6; nenhum UPDATE/DELETE em
+Migration 0610_redes_sociais_cadastro (cria a tabela com as 6; nenhum UPDATE/DELETE em
 `redes_sociais`).
 """
 

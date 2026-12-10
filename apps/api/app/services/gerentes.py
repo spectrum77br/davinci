@@ -2,7 +2,7 @@
 
 A aba "Gerente" (Tarefas e Resumo) nasceu na Vendas (a antiga Vendas › Tarefas, M-717) e vai para
 outras telas, cada uma com a lista PRÓPRIA: a tarefa guarda a área (`pricing_tarefas.area`,
-migration 0606) e as rotas de /api/pricing/tarefas e /api/pricing/resumo leem e gravam uma área
+migration 0608) e as rotas de /api/pricing/tarefas e /api/pricing/resumo leem e gravam uma área
 por vez (`?area=`, ausente = a Vendas, como antes). O disparo, a cobrança e o sino são os mesmos.
 
 Quem vê (decisão do Eduardo, 10/12/2026: "quem já vê a tela"; nenhuma permissão nova): a lista de

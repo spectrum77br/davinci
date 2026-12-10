@@ -18,7 +18,7 @@ sociais" (routers/redes_sociais.py: as colunas da grade e a rede de uma conta) p
   tabela — desligar uma das 6 não tira nada do robô (decisão P3 da coordenadora, 10/12/2026).
 
 Sem nenhuma linha na tabela (banco de teste sem as 6) ou sem a tabela (o código no ar antes do
-`alembic upgrade` da 0608 — outra pessoa publicando o main também leva este código), vale a lista
+`alembic upgrade` da 0610 — outra pessoa publicando o main também leva este código), vale a lista
 de hoje (REDES_PADRAO): a grade e as contas funcionam como antes. A conferência da tabela roda num
 SAVEPOINT (molde de services/threema._contatos_ativos), para o erro não envenenar a transação.
 """
@@ -43,7 +43,7 @@ from app.models.rede_social_cadastro import CODIGO_MAX, NOME_MAX, RedeSocialCada
 logger = structlog.get_logger()
 
 # As 6 de hoje, na ordem das colunas de hoje e com os nomes que a tela usa (apps/web/lib/
-# redesSociais.ts, PLATAFORMA_LABELS). A migration 0608 insere exatamente estas (o teste confere).
+# redesSociais.ts, PLATAFORMA_LABELS). A migration 0610 insere exatamente estas (o teste confere).
 REDES_PADRAO: tuple[tuple[str, str], ...] = (
     ("instagram", "Instagram"),
     ("facebook", "Facebook"),

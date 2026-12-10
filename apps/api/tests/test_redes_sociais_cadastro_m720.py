@@ -2,7 +2,7 @@
 as colunas da "Marcas x redes sociais" (/api/redes-sociais/grid) passam a seguir esse cadastro.
 
 Cobre:
-- a migration 0608 (num schema rascunho, carregada direto do arquivo, como em
+- a migration 0610 (num schema rascunho, carregada direto do arquivo, como em
   test_precos_tarefas_migration.py): cria a tabela igual ao model, com as 6 de hoje na ordem e com
   os nomes de hoje, e o downgrade apaga;
 - as rotas /api/redes-sociais-cadastro (prefixo próprio): listar, incluir (fim da ordem, código =
@@ -44,7 +44,7 @@ from app.services.atendimento import redes as atendimento_redes
 from app.services.marketing import autopostagem, postagens
 
 _RAIZ = Path(__file__).resolve().parent.parent
-_MIGRATION = _RAIZ / "alembic" / "versions" / "0608_redes_sociais_cadastro.py"
+_MIGRATION = _RAIZ / "alembic" / "versions" / "0610_redes_sociais_cadastro.py"
 TABELA = "redes_sociais_cadastro"
 ROTA = "/api/redes-sociais-cadastro"
 NOME_HISTORICO = "Cadastros › Marketing › Redes sociais"
@@ -59,7 +59,7 @@ SEIS = [
 
 
 def _carregar():
-    spec = importlib.util.spec_from_file_location("migration_0607b_m720", _MIGRATION)
+    spec = importlib.util.spec_from_file_location("migration_0609b_m720", _MIGRATION)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -163,13 +163,13 @@ class _Capturador:
         return [s for s in self.sql if alvo.search(s)]
 
 
-# ============================================================== migration 0608
+# ============================================================== migration 0610
 
 
 def test_0605b_encadeamento_e_as_seis_de_hoje():
     mod = _carregar()
-    assert mod.revision == "0608_redes_sociais_cadastro"
-    assert mod.down_revision == "0607_pricing_tarefas_marketing"
+    assert mod.revision == "0610_redes_sociais_cadastro"
+    assert mod.down_revision == "0609_pricing_tarefas_marketing"
     # As 6 da migration = as do service = a ordem e os nomes da tela de hoje.
     assert list(mod.REDES) == SEIS
     assert list(svc.REDES_PADRAO) == SEIS
@@ -228,7 +228,7 @@ async def _catalogo(db: AsyncSession, schema: str) -> dict:
 async def test_0605b_cria_igual_ao_model_com_as_seis_e_desce(db: AsyncSession):
     mod = _carregar()
     modelo = Base.metadata.schema
-    rascunho = f"{modelo}_m0608"
+    rascunho = f"{modelo}_m0610"
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{rascunho}"'))
     await db.commit()

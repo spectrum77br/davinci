@@ -17,10 +17,10 @@ DADOS: nenhum. As tarefas de hoje continuam com o centro, sem marca e sem rede.
 DOWNGRADE: apaga as tarefas sem centro (as linhas do Resumo delas ficam, com a tarefa vazia, pela FK
 SET NULL), tira o CHECK e as duas colunas e volta o NOT NULL.
 
-ENCADEAMENTO: depois da 0606; a 0608 (cadastro das redes, M-720) vem depois desta.
+ENCADEAMENTO: depois da 0608; a 0610 (cadastro das redes, M-720) vem depois desta.
 
-Revision ID: 0607_pricing_tarefas_marketing
-Revises: 0606_pricing_tarefas_area
+Revision ID: 0609_pricing_tarefas_marketing
+Revises: 0608_pricing_tarefas_area
 Create Date: 2026-12-10
 """
 
@@ -31,8 +31,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0607_pricing_tarefas_marketing"
-down_revision: str | None = "0606_pricing_tarefas_area"
+revision: str = "0609_pricing_tarefas_marketing"
+down_revision: str | None = "0608_pricing_tarefas_area"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -70,4 +70,4 @@ def downgrade() -> None:
         " DROP COLUMN marca_ids, DROP COLUMN redes,"
         " ALTER COLUMN segment_id SET NOT NULL"
     )
-    print(f"[0607] saíram {tarefas} tarefa(s) sem centro de custo (Marketing)")  # noqa: T201
+    print(f"[0609] saíram {tarefas} tarefa(s) sem centro de custo (Marketing)")  # noqa: T201

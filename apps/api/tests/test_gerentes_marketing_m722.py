@@ -7,7 +7,7 @@ e só o Informativo. "A permissão é a mesma de quem vê a Marketing": o ver de
 (a decisão P6 (a); quem só abre as Lives não vê o Gerente). Incluir, editar e excluir, só o
 administrador, como na Vendas.
 
-Aqui: a 0607 (sem centro só na Marketing e na Contas; as colunas novas nascem vazias; desce
+Aqui: a 0609 (sem centro só na Marketing e na Contas; as colunas novas nascem vazias; desce
 tirando as tarefas sem centro e sobe de novo); as regras do Incluir e da edição (as frases do 422);
 a lista, as opções e o Resumo da Marketing (sem centro) não se misturam com as outras áreas; quem
 lê e quem leva 403; e o Informativo do disparo (uma mensagem ao usuário, com as marcas e as redes,
@@ -49,25 +49,25 @@ from tests.test_precos_tarefas_disparo import (  # noqa: F401 — fixtures (o fa
 )
 
 _RAIZ = Path(__file__).resolve().parent.parent
-_MIGRATION = _RAIZ / "alembic" / "versions" / "0607_pricing_tarefas_marketing.py"
-REVISAO = "0607_pricing_tarefas_marketing"
+_MIGRATION = _RAIZ / "alembic" / "versions" / "0609_pricing_tarefas_marketing.py"
+REVISAO = "0609_pricing_tarefas_marketing"
 INFO = "Informativo, sem cobrança"
 
 
 def _carregar():
-    spec = importlib.util.spec_from_file_location("migration_0607", _MIGRATION)
+    spec = importlib.util.spec_from_file_location("migration_0609", _MIGRATION)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-# ------------------------------------------------------------------ a migration 0607
+# ------------------------------------------------------------------ a migration 0609
 
 
 def test_0605_depois_da_0604_numa_ponta_so():
     mod = _carregar()
     assert mod.revision == REVISAO
-    assert mod.down_revision == "0606_pricing_tarefas_area"
+    assert mod.down_revision == "0608_pricing_tarefas_area"
     assert mod.AREAS_SEM_CENTRO == AREAS_SEM_CENTRO == ("marketing", "contas")
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
@@ -80,7 +80,7 @@ def test_0605_depois_da_0604_numa_ponta_so():
 @pytest.mark.asyncio
 async def test_0605_sem_centro_so_na_marketing_desce_e_sobe(db: AsyncSession):
     mod = _carregar()
-    rascunho = f"{Base.metadata.schema}_m0607"
+    rascunho = f"{Base.metadata.schema}_m0609"
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{rascunho}"'))
     await db.execute(

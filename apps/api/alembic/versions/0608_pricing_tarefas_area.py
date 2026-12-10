@@ -17,8 +17,8 @@ As tarefas e as linhas do Resumo que existem ficam 'vendas' (o DEFAULT): continu
 DOWNGRADE: apaga as tarefas e as linhas do Resumo que não são da Vendas (sem a coluna elas
 apareceriam na Vendas) e tira as colunas, os CHECKs e o índice.
 
-Revision ID: 0606_pricing_tarefas_area
-Revises: 0605_devolutions_manutencao_finalizada
+Revision ID: 0608_pricing_tarefas_area
+Revises: 0607_financeiro_contas
 Create Date: 2026-12-10
 """
 
@@ -29,8 +29,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0606_pricing_tarefas_area"
-down_revision: str | None = "0605_devolutions_manutencao_finalizada"
+revision: str = "0608_pricing_tarefas_area"
+down_revision: str | None = "0607_financeiro_contas"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -67,7 +67,7 @@ def upgrade() -> None:
     tarefas = bind.execute(
         sa.text(f"SELECT count(*) FROM {_tabela('pricing_tarefas')}")
     ).scalar_one()
-    print(f"[0606] {tarefas} tarefa(s) com a área 'vendas' (continuam só na Vendas)")  # noqa: T201
+    print(f"[0608] {tarefas} tarefa(s) com a área 'vendas' (continuam só na Vendas)")  # noqa: T201
 
 
 def downgrade() -> None:
@@ -83,5 +83,5 @@ def downgrade() -> None:
     for t in TABELAS:
         op.execute(f"ALTER TABLE {_tabela(t)} DROP CONSTRAINT ck_{t}_area, DROP COLUMN area")
     print(  # noqa: T201
-        f"[0606] saíram {tarefas} tarefa(s) e {linhas} linha(s) do Resumo de fora da Vendas"
+        f"[0608] saíram {tarefas} tarefa(s) e {linhas} linha(s) do Resumo de fora da Vendas"
     )
