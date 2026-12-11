@@ -184,6 +184,63 @@ test('the bar gains "Liberados (N)" and "Em previsão (N)" with the server count
  assert.equal(e.prev.filtro(),'');assert.deepEqual(e.ultima(),{offset:0,limit:50});
 });
 
+// 11/12/2026: a Data ganhou o "Dia do envio" (pedidos2.js, pvPorEnvio). Ele lista só pedidos que já saíram; os dos dois
+// botões são Em aberto (ainda não saíram): juntos, a lista viria sempre vazia, sem dizer por quê.
+test('with Data on "Dia do envio" and a period, the two buttons go grey (count kept, the tip says why) and the one on turns off, so the list is the shipped one and never an empty list without reason; back to Dia da compra, or Data cleared, they work again — admin and consulta',async()=>{
+ const ENVIADOS=['311299','310854'];
+ const e=await setup({enviados:ENVIADOS}),d=e.d;
+ await e.ligar('previsao');
+ assert.deepEqual(e.ultima(),{numeros:['310854'],situacoes:[6],offset:0,limit:50});
+ // "Dia do envio" sem De nem Até não filtra nada: o botão segue ligado.
+ e.menu('data');
+ const por=k=>d.querySelector(`[data-pv-data-por="${k}"]`);
+ e.change(por('envio'),true);await settle();
+ assert.equal(e.prev.filtro(),'previsao');assert.equal(e.botao('previsao').disabled,false);
+ // Com o De: a lista é a dos enviados no período (sem os números do botão), e os dois botões ficam apagados.
+ const n=e.listas().length;
+ const de=d.querySelector('[data-pv-data="de"]');de.value='2026-12-01';e.change(de);await settle(20);
+ assert.equal(e.prev.filtro(),'');
+ assert.equal(e.listas().length,n+1,'uma leitura só');
+ assert.deepEqual(e.ultima(),{situacoes:[6],enviados:ENVIADOS,offset:0,limit:50});
+ assert.deepEqual(e.botoes(),[['Liberados (3)','false',false],['Em previsão (1)','false',false]],'o número continua à vista');
+ for(const k of ['liberado','previsao']){
+  assert.equal(e.botao(k).disabled,true,k);
+  assert.match(e.botao(k).title,/Apagado agora: a Data está no Dia do envio, que mostra só os pedidos que já saíram, e estes ainda estão Em aberto\. Para usar, volte a Data para Dia da compra ou limpe a Data\./,k);
+ }
+ assert.equal(e.css(e.botao('previsao')).opacity,'0.5','apagado como os outros botões desligados da barra');
+ // Clicar no apagado não liga nada (nem pelo código).
+ e.botao('liberado').click();await settle();e.w.eval('pvPrevAlternar("liberado")');await settle();
+ assert.equal(e.prev.filtro(),'');assert.equal(e.listas().length,n+1);
+ assert.equal(e.icone(KIT)[0],'previsao','os ícones ao lado do número continuam');
+ // De volta ao Dia da compra: os botões voltam, desligados; ligar junta com o período da compra.
+ if(!d.querySelector('[data-pv-menu-box="data"]'))e.menu('data');
+ e.change(por('compra'),true);await settle();
+ assert.equal(e.botao('previsao').disabled,false);assert.equal(e.prev.filtro(),'');
+ assert.deepEqual(e.ultima(),{situacoes:[6],data_de:'2026-12-01',offset:0,limit:50});
+ await e.ligar('previsao');
+ assert.deepEqual(e.ultima(),{numeros:['310854'],situacoes:[6],data_de:'2026-12-01',offset:0,limit:50});
+ // Ligado, e a pessoa passa a Data para o Dia do envio (o De já está lá): desliga na mesma leitura.
+ if(!d.querySelector('[data-pv-menu-box="data"]'))e.menu('data');
+ const m=e.listas().length;
+ e.change(por('envio'),true);await settle(20);
+ assert.equal(e.prev.filtro(),'');assert.equal(e.listas().length,m+1);
+ assert.deepEqual(e.ultima(),{situacoes:[6],enviados:ENVIADOS,offset:0,limit:50});
+ // Limpar a Data: os botões voltam (o "Dia do envio" sem período não filtra).
+ d.querySelector('[data-pv-data-clear]').click();await settle();
+ assert.equal(e.botao('previsao').disabled,false);
+ await e.ligar('liberado');
+ assert.deepEqual(e.ultima(),{numeros:['303455','311214','311299'],situacoes:[6],offset:0,limit:50});
+ // Quem consulta: o mesmo (o servidor troca o período do envio; o corpo leva data_por e nunca os números do botão).
+ const c=await setup({me:EU});
+ await c.ligar('previsao');
+ assert.deepEqual(c.ultima(),{numeros:['310854'],situacoes:[6],offset:0,limit:50});
+ c.menu('data');c.change(c.d.querySelector('[data-pv-data-por="envio"]'),true);await settle();
+ const cde=c.d.querySelector('[data-pv-data="de"]');cde.value='2026-12-01';c.change(cde);await settle(20);
+ assert.equal(c.prev.filtro(),'');
+ assert.deepEqual(c.ultima(),{situacoes:[6],data_de:'2026-12-01',data_por:'envio',offset:0,limit:50});
+ assert.equal(c.botao('previsao').disabled,true);assert.deepEqual(c.barrados(),[]);
+});
+
 test('an empty group shows (0) and lists nothing (numeros: []), never everything; the Excel takes the same filter',async()=>{
  const vazio={...PREVISAO,sem_icone:0,grupos:[{chave:'liberado',pedidos:3,numeros:['303455','311214','311299']},{chave:'previsao',pedidos:0,numeros:[]}],itens:{'311214':PREVISAO.itens['311214']}};
  const e=await setup({previsao:vazio});

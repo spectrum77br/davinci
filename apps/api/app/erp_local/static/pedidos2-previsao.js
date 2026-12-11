@@ -16,7 +16,10 @@
 //   3. o filtro: com um botão ligado a lista leva os números do grupo no campo `numeros` (o que o ERP já aceita)
 //      e a situação Em aberto (pvPrevNoCorpo, chamado por pvBody). Plataforma, Contas, Equipes, Data e os filtros
 //      do Layout continuam valendo junto; a Situação marcada no menu não conta enquanto o botão estiver ligado, e
-//      mexer nela desliga o botão (como o filtro Logística).
+//      mexer nela desliga o botão (como o filtro Logística). A Data no "Dia do envio" (com De ou Até) mostra só pedidos
+//      que já saíram, e os dos dois botões são Em aberto (ainda não saíram): juntos, a lista viria sempre vazia sem
+//      dizer por quê. Então, enquanto a Data estiver no dia do envio, os dois botões ficam apagados (a dica diz por
+//      quê, com o número) e o que estava ligado desliga; a Data no dia da compra, ou limpa, devolve os botões.
 // Vale para o administrador, para quem consulta e para o armazém travado (os botões ficam na barra, fora do Layout).
 // O ícone é o "Horário de corte" em forma de desenho: se o grupo da pessoa fechou essa coluna (Cadastros ›
 // Usuários grupos), nada é lido nem desenhado (e o servidor também responde sem grupo nenhum).
@@ -37,6 +40,9 @@ const PV_PREV_DICAS={
  liberado:'Pedidos Em aberto que a plataforma já liberou para enviar (o caminhão verde). Clique para ver só eles; clique de novo para voltar.',
  previsao:'Pedidos Em aberto que o Mercado Livre ainda segura: a etiqueta ainda não saiu (a ampulheta). Clique para ver só eles; clique de novo para voltar.'};
 const PV_PREV_LIGADO=' Ligado: a lista mostra só os Em aberto deste grupo, junto com os outros filtros; mexer na Situação desliga.';
+const PV_PREV_COM_ENVIO=' Apagado agora: a Data está no Dia do envio, que mostra só os pedidos que já saíram, e estes ainda estão Em aberto. Para usar, volte a Data para Dia da compra ou limpe a Data.';
+// A Data está no "Dia do envio" com um período (pedidos2.js: pvPorEnvio)? Aí os botões não filtram.
+const pvPrevComEnvio=()=>typeof pvPorEnvio==='function'&&pvPorEnvio();
 const pvPrevSvg=paths=>`<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 const PV_PREV_ICONES={
  previsao:pvPrevSvg('<path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/>'),
@@ -121,11 +127,11 @@ function pvPrevIcone(s){
 function pvPrevBotoes(){
  if(pvPrevFechada())return '';
  pvPrevEnsure();pvPrevDesenhado=pvPrevRetrato();
- const vale=pvPrevVale(),fora=vale&&pvPrev.semIcone>0?` Fora dos dois números: ${pvPrev.semIcone===1?'1 pedido Em aberto':`${qty(pvPrev.semIcone)} pedidos Em aberto`} sem ícone (sem prazo da plataforma, como Magalu e Temu; prazo vencido há mais de 2 dias; ou Mercado Livre ainda sem a leitura do prazo).`:'';
+ const envio=pvPrevComEnvio(),vale=pvPrevVale(),fora=vale&&pvPrev.semIcone>0?` Fora dos dois números: ${pvPrev.semIcone===1?'1 pedido Em aberto':`${qty(pvPrev.semIcone)} pedidos Em aberto`} sem ícone (sem prazo da plataforma, como Magalu e Temu; prazo vencido há mais de 2 dias; ou Mercado Livre ainda sem a leitura do prazo).`:'';
  return PV_PREV_GRUPOS.map(([chave,nome])=>{
-  const g=pvPrev.state==='ok'?pvPrev.grupos.get(chave):null,ligado=pvPrevFiltro===chave;
+  const g=pvPrev.state==='ok'?pvPrev.grupos.get(chave):null,ligado=pvPrevFiltro===chave&&!envio;
   if(!g&&!ligado)return '';
-  return `<button type="button" class="catalog-bar-button pv-prev-botao${ligado?' is-filtered':''}" data-pv-prev-filtro="${chave}" aria-pressed="${ligado}" title="${esc(PV_PREV_DICAS[chave]+(ligado?PV_PREV_LIGADO:'')+fora)}"><span class="pv-prev pv-prev-${chave}" aria-hidden="true">${PV_PREV_ICONES[chave]}</span>${esc(nome)}${g&&vale?` (${qty(g.pedidos)})`:''}</button>`;
+  return `<button type="button" class="catalog-bar-button pv-prev-botao${ligado?' is-filtered':''}" data-pv-prev-filtro="${chave}" aria-pressed="${ligado}"${envio?' disabled':''} title="${esc(PV_PREV_DICAS[chave]+(ligado?PV_PREV_LIGADO:'')+(envio?PV_PREV_COM_ENVIO:'')+fora)}"><span class="pv-prev pv-prev-${chave}" aria-hidden="true">${PV_PREV_ICONES[chave]}</span>${esc(nome)}${g&&vale?` (${qty(g.pedidos)})`:''}</button>`;
  }).join('');
 }
 // ─── 3. O filtro ─────────────────────────────────────────────────────────────────────────────────
@@ -133,7 +139,7 @@ function pvPrevBotoes(){
 // envelheceu e foi pedida de novo); 'erro' = não deu para ler (a lista avisa, com "Tentar de novo").
 function pvPrevEspera(){
  if(!pvPrevFiltro)return '';
- if(pvPrevFechada()){pvPrevFiltro='';return '';}
+ if(pvPrevFechada()||pvPrevComEnvio()){pvPrevSoltar();return '';}
  if(pvPrev.state==='ok'&&pvPrevVelha()&&!pvPrev.lendo)pvPrevEnsure({force:true});else pvPrevEnsure();
  if(pvPrev.lendo)return 'espera';
  if(pvPrev.state==='erro')return 'erro';
@@ -143,7 +149,8 @@ function pvPrevEspera(){
 // já puseram) e só os Em aberto. Grupo vazio ou leitura ruim = lista vazia, nunca a lista inteira. O
 // `numeros_fora` do Envio "Agência" continua indo junto.
 function pvPrevNoCorpo(b){
- if(!pvPrevFiltro||pvPrevFechada())return b;
+ if(pvPrevFiltro&&(pvPrevFechada()||pvPrevComEnvio()))pvPrevSoltar();
+ if(!pvPrevFiltro)return b;
  const doGrupo=pvPrev.state==='ok'?pvPrev.grupos.get(pvPrevFiltro)?.numeros||[]:[];
  if(Array.isArray(b.numeros)){const so=new Set(doGrupo);b.numeros=b.numeros.filter(n=>so.has(n));}
  else b.numeros=[...doGrupo];
@@ -151,7 +158,7 @@ function pvPrevNoCorpo(b){
  return b;
 }
 function pvPrevAlternar(chave){
- if(!PV_PREV_GRUPOS.some(([k])=>k===chave))return;
+ if(!PV_PREV_GRUPOS.some(([k])=>k===chave)||pvPrevComEnvio()&&pvPrevFiltro!==chave)return;
  pvPrevFiltro=pvPrevFiltro===chave?'':chave;
  // Desligar com o aviso de erro da previsão na tela: o aviso sai junto.
  if(!pvPrevFiltro&&pvLoad.key==='previsao')pvLoad={...pvLoad,key:null,error:''};
@@ -166,9 +173,9 @@ document.addEventListener('click',e=>{
 });
 // Com um botão ligado a lista mostra só Em aberto. Quem mexe no menu Situação quer a Situação que marcou: o botão
 // desliga (como o filtro Logística). Na captura, antes de pedidos2.js montar o pedido da lista: uma leitura só.
-function pvPrevSoltar(){if(pvPrevFiltro&&pvOnList()){pvPrevFiltro='';if(pvLoad.key==='previsao')pvLoad={...pvLoad,key:null,error:''};}}
-document.addEventListener('change',e=>{if(e.target?.closest?.('[data-pv-option="situacao"]'))pvPrevSoltar();},true);
-document.addEventListener('click',e=>{if(e.target?.closest?.('[data-pv-all="situacao"],[data-pv-none="situacao"]'))pvPrevSoltar();},true);
+function pvPrevSoltar(){if(pvPrevFiltro){pvPrevFiltro='';if(pvLoad.key==='previsao')pvLoad={...pvLoad,key:null,error:''};}}
+document.addEventListener('change',e=>{if(pvOnList()&&e.target?.closest?.('[data-pv-option="situacao"]'))pvPrevSoltar();},true);
+document.addEventListener('click',e=>{if(pvOnList()&&e.target?.closest?.('[data-pv-all="situacao"],[data-pv-none="situacao"]'))pvPrevSoltar();},true);
 // ─── A aba parada ────────────────────────────────────────────────────────────────────────────────
 // A leitura envelhecida some da tela na hora (sem esperar outro desenho) e é pedida de novo.
 function pvPrevConferir(){
