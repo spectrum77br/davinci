@@ -1307,14 +1307,14 @@ async def test_alterar_ligado_o_novo_pelo_disponivel_do_estoque(client, db, harr
 
 async def test_alterar_ligado_83962_conta_a_reserva(client, db, harry, monkeypatch):
     """Em Ligado o 83962 é reservado pelo Estoque: Disponível 0 já tem a peça dele (no Desligado,
-    0 em 83962 falta — test_m190_aguardando_e_verificar...)."""
+    0 em 83962 falta — test_m190_aguardando_e_verificar...). Desde 11/12/2026 a troca vale mesmo
+    com o produto de antes com estoque (antes: `ja_tem_estoque`)."""
     await alt._cenario(db, monkeypatch, harry, situacao="83962", bling_situacao=83962)
     _estoque_alterar(monkeypatch, {alt.ROSA: 0, alt.SINAL: 4, alt.AZUL_CLARO: 4})
     g = (await client.get(f"{alt.URL}/alteracoes")).json()
     assert g["estoque"][alt.ROSA] == {"disponivel": 0, "falta": False}
     r = await alt._trocar(client)
-    assert r.status_code == 409
-    assert r.json()["detail"]["code"] == "ja_tem_estoque"
+    assert r.status_code == 201, r.text
 
 
 async def test_alterar_ligado_leitura_incompleta_nao_mostra_e_nao_troca(
@@ -1374,7 +1374,8 @@ async def test_alterar_ligado_reservado_no_armazem_vazio_mostra_a_falta(
 
 
 async def test_alterar_ligado_pedido_ainda_nao_reservado_nao_sabe(client, db, harry, monkeypatch):
-    """O Estoque ainda não reservou o pedido: o Alterar não decide (os dois None) e não troca."""
+    """O Estoque ainda não reservou o pedido: o Alterar não mostra o estoque (os dois None).
+    Desde 11/12/2026 a troca não depende do estoque do produto de antes: grava."""
     bling = await alt._cenario(db, monkeypatch, harry)
     est = _estoque_alterar(monkeypatch, {alt.ROSA: -1, alt.SINAL: 4, alt.AZUL_CLARO: 4})
     est.livro = _livro()
@@ -1384,9 +1385,8 @@ async def test_alterar_ligado_pedido_ainda_nao_reservado_nao_sabe(client, db, ha
         alt.ROSA: {"disponivel": None, "falta": None},
     }
     r = await alt._trocar(client)
-    assert r.status_code == 409
-    assert r.json()["detail"]["code"] == "indisponivel"
-    assert bling.puts() == []
+    assert r.status_code == 201, r.text
+    assert len(bling.puts()) == 1
 
 
 async def test_alterar_ligado_o_novo_sem_tag_acha_o_numero(client, db, harry, monkeypatch):

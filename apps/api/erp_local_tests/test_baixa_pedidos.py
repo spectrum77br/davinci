@@ -44,6 +44,7 @@ def iso(momento):
 class Davinci:
     def __init__(self):
         self.linhas, self.pedidos, self.sem_registro, self.leituras = [], {}, [], []
+        self.alteracoes = []
         self.relogio = CORTE + timedelta(hours=1)
 
     def pedido(self, bling_id, numero, *itens):
@@ -77,6 +78,47 @@ class Davinci:
             self.pedidos[bling_id]["situacao"] = str(para)
         return len(self.linhas)
 
+    def altera(self, bling_id, *itens, quando=None):
+        """O Alterar, o Incluir ou o Tirar do pedido (11/12/2026): os itens passam a ser estes e
+        fica uma linha em pedido_alteracoes."""
+        if quando is None:
+            self.relogio += timedelta(minutes=1)
+            quando = self.relogio
+        self.pedidos[bling_id]["itens"] = [{"codigo": c, "quantidade": q} for c, q in itens]
+        self.alteracoes.append(
+            {"id": len(self.alteracoes) + 1, "bling_id": bling_id, "quando": quando}
+        )
+        return len(self.alteracoes)
+
+    def _alterados(self, sql):
+        """Como o `sql_alterados`: a última alteração de cada pedido, se veio depois do corte e
+        depois do último Lançar estoque dele; os itens são os de agora."""
+        corte = datetime.fromisoformat(re.search(r"x\.quando >= '([^']+)'", sql).group(1))
+        saida = []
+        for bling_id in sorted({a["bling_id"] for a in self.alteracoes}):
+            lancou = [
+                datetime.fromisoformat(x["quando"])
+                for x in self.linhas
+                if x["bling_id"] == bling_id and (x["acoes"] or {}).get("lancar_estoque")
+            ]
+            depois = [
+                a
+                for a in self.alteracoes
+                if a["bling_id"] == bling_id
+                and a["quando"] >= corte
+                and lancou
+                and a["quando"] > max(lancou)
+            ]
+            if depois and bling_id in self.pedidos:
+                saida.append(
+                    {
+                        **self.pedidos[bling_id],
+                        "alt_id": max(a["id"] for a in depois),
+                        "quando": iso(max(a["quando"] for a in depois)),
+                    }
+                )
+        return {"alterados": sorted(saida, key=lambda x: x["quando"])}
+
     @staticmethod
     def _efeito(linha):
         acoes = linha["acoes"] or {}
@@ -89,6 +131,8 @@ class Davinci:
             corte = datetime.fromisoformat(re.search(r"quando < '([^']+)'", sql).group(1))
             antes = [x["id"] for x in self.linhas if datetime.fromisoformat(x["quando"]) < corte]
             return {"inicio": max(antes, default=0), "maior_id": maior}
+        if sql.startswith(bp.MARCA + " alterados"):
+            return self._alterados(sql)
         campos = re.search(r"rodada cursor=(\d+) inicio=(\d+) pend=(\S*) \*/", sql)
         cursor, inicio = int(campos.group(1)), int(campos.group(2))
         pend = dict(tuple(map(int, par.split(":"))) for par in campos.group(3).split(";") if par)
@@ -633,3 +677,179 @@ def test_pedido_fake_baixa_o_fake_fake_e_nao_o_produto_de_verdade(erp, cena):
     resumo = rodar(erp, dv)
     assert resumo["segurados"] == 0 and segurados(erp) == {}
     assert [fisico(erp, s) for s in ("fake.fake", "dg1.ci", "a3.ci")] == [49, 10, 10]
+
+
+
+# ---------------------------------------------------- o produto alterado depois da saída (11/12)
+
+
+def test_produto_trocado_depois_da_saida_devolve_o_antigo_e_baixa_o_novo(erp, cena):
+    """Marco, 11/12/2026: alterar, incluir e tirar produto do pedido "em qualquer etapa sem
+    travas". Depois da saída, o Físico acompanha: o que saiu do pedido volta e o que entrou sai."""
+    dv = cena
+    ligar(erp, dv)
+    dv.pedido(1, 700, ("dg1.ci", 2))
+    dv.troca(1, 21, 15)
+    assert rodar(erp, dv)["baixas"] == 1 and fisico(erp, "dg1.ci") == 8
+    quando = dv.relogio + timedelta(hours=3)
+    dv.altera(1, ("a3.ci", 2), quando=quando)
+    resumo = rodar(erp, dv)
+    assert (resumo["acertos"], resumo["acertos_segurados"]) == (1, [])
+    assert "acertos_erro" not in resumo
+    assert (fisico(erp, "dg1.ci"), fisico(erp, "a3.ci")) == (10, 8)
+    assert vinculos(erp, "dg1.ci") == [
+        ("700", "2", "envio", Decimal(-2)),
+        ("700", "2", "estorno", Decimal(2)),
+    ]
+    assert vinculos(erp, "a3.ci") == [("700", "2", "envio", Decimal(-2))]
+    guardado = livro(erp, 1)
+    assert guardado["estado"] == "baixada"
+    assert (guardado["pecas"], guardado["itens"]) == (
+        '{"a3.ci":"2"}',
+        '[{"codigo":"a3.ci","quantidade":2}]',
+    )
+    # A Movimentação põe o acerto na hora da alteração, com o motivo do pedido.
+    with erp.connection() as db:
+        movimentos = [
+            (row["sku"], row["reason"], row["created_at"])
+            for row in db.execute(
+                "SELECT sku,reason,created_at FROM movements WHERE reason LIKE ? ORDER BY sku",
+                ("%produto alterado",),
+            )
+        ]
+    assert movimentos == [
+        ("a3.ci", "Pedido 700: produto alterado", iso(quando)),
+        ("dg1.ci", "Pedido 700: produto alterado", iso(quando)),
+    ]
+    # A rodada seguinte não repete; o estorno do pedido devolve o que ele tem agora.
+    assert rodar(erp, dv)["acertos"] == 0
+    assert (fisico(erp, "dg1.ci"), fisico(erp, "a3.ci")) == (10, 8)
+    dv.troca(1, 15, 21)  # Em andamento → Em digitação: Estornar estoque
+    assert rodar(erp, dv)["voltas"] == 1
+    assert (fisico(erp, "dg1.ci"), fisico(erp, "a3.ci")) == (10, 10)
+
+
+def test_incluir_e_tirar_depois_da_saida_so_mexem_na_linha_que_mudou(erp, cena):
+    dv = cena
+    ligar(erp, dv)
+    dv.pedido(1, 701, ("dg1.ci", 1), ("a3.ci", 1))
+    dv.troca(1, 21, 15)
+    rodar(erp, dv)
+    assert [fisico(erp, s) for s in ("dg1.ci", "a3.ci", "a19.ci")] == [9, 9, 10]
+    dv.altera(1, ("dg1.ci", 1), ("a3.ci", 1), ("a19.ci", 1))  # Incluir
+    assert rodar(erp, dv)["acertos"] == 1
+    assert [fisico(erp, s) for s in ("dg1.ci", "a3.ci", "a19.ci")] == [9, 9, 9]
+    assert vinculos(erp, "dg1.ci") == [("701", "1", "envio", Decimal(-1))]  # a linha que ficou
+    dv.altera(1, ("dg1.ci", 1), ("a19.ci", 1))  # Tirar
+    assert rodar(erp, dv)["acertos"] == 1
+    assert [fisico(erp, s) for s in ("dg1.ci", "a3.ci", "a19.ci")] == [9, 10, 9]
+    assert vinculos(erp, "a3.ci") == [
+        ("701", "1", "envio", Decimal(-1)),
+        ("701", "1", "estorno", Decimal(1)),
+    ]
+    assert livro(erp, 1)["pecas"] == '{"a19.ci":"1","dg1.ci":"1"}'
+
+
+def test_kit_trocado_por_outro_com_a_mesma_peca_so_mexe_na_diferenca(erp, cena):
+    dv = cena
+    ligar(erp, dv)
+    kit(erp, "dg1.ci+a3.ci", ("dg1.ci", 1), ("a3.ci", 1))
+    dv.pedido(1, 702, ("dg1.ci+a3.ci+a19.ci", 1))
+    dv.troca(1, 21, 15)
+    rodar(erp, dv)
+    assert [fisico(erp, s) for s in ("dg1.ci", "a3.ci", "a19.ci")] == [9, 9, 9]
+    dv.altera(1, ("dg1.ci+a3.ci", 1))
+    assert rodar(erp, dv)["acertos"] == 1
+    assert [fisico(erp, s) for s in ("dg1.ci", "a3.ci", "a19.ci")] == [9, 9, 10]
+    assert vinculos(erp, "dg1.ci") == [("702", "1", "envio", Decimal(-1))]
+    assert vinculos(erp, "a19.ci") == [
+        ("702", "1", "envio", Decimal(-1)),
+        ("702", "1", "estorno", Decimal(1)),
+    ]
+
+
+def test_acerto_sem_saldo_do_novo_nao_grava_nada_e_tenta_de_novo(erp, cena):
+    dv = cena
+    ligar(erp, dv)
+    produto(erp, "x9.ci")  # existe, sem saldo
+    dv.pedido(1, 703, ("dg1.ci", 1))
+    dv.pedido(2, 704, ("dg1.ci", 1))
+    dv.troca(1, 21, 15)
+    dv.troca(2, 21, 15)
+    rodar(erp, dv)
+    dv.altera(1, ("x9.ci", 1))
+    dv.altera(2, ("naotem.ci", 1))  # código que o Estoque não tem
+    resumo = rodar(erp, dv)
+    assert resumo["acertos"] == 0 and len(resumo["acertos_segurados"]) == 2
+    assert resumo["acertos_segurados"][0].startswith("703: ")
+    assert resumo["acertos_segurados"][1].startswith("704: naotem.ci")
+    assert (fisico(erp, "dg1.ci"), fisico(erp, "x9.ci")) == (8, 0)  # nada voltou nem saiu
+    assert livro(erp, 1)["pecas"] == '{"dg1.ci":"1"}' and segurados(erp) == {}
+    erp.command(
+        str(uuid4()), "stock.own.post", {"sku": "x9.ci", "type": "E", "quantity": 3, "note": None}
+    )
+    resumo = rodar(erp, dv)
+    assert resumo["acertos"] == 1 and len(resumo["acertos_segurados"]) == 1
+    assert (fisico(erp, "dg1.ci"), fisico(erp, "x9.ci")) == (9, 2)
+
+
+def test_alteracao_antes_da_saida_ou_em_pedido_que_nao_esta_baixado_nao_acerta(erp, cena):
+    dv = cena
+    ligar(erp, dv)
+    dv.pedido(1, 705, ("dg1.ci", 1))
+    dv.altera(1, ("a3.ci", 1))  # antes de sair: a baixa já sai com o item de agora
+    dv.troca(1, 21, 15)
+    resumo = rodar(erp, dv)
+    assert (resumo["baixas"], resumo["acertos"]) == (1, 0)
+    assert (fisico(erp, "dg1.ci"), fisico(erp, "a3.ci")) == (10, 9)
+    dv.pedido(2, 706, ("dg1.ci", 1))
+    dv.troca(2, 21, 15)
+    rodar(erp, dv)
+    dv.troca(2, 15, 21)  # estornado: o livro diz "voltou"
+    rodar(erp, dv)
+    dv.altera(2, ("a19.ci", 1))
+    assert rodar(erp, dv)["acertos"] == 0
+    assert (fisico(erp, "dg1.ci"), fisico(erp, "a19.ci")) == (10, 10)
+    # A mesma alteração lida de novo com os itens iguais aos do livro: nada.
+    dv.pedido(3, 707, ("dg1.ci", 1))
+    dv.troca(3, 21, 15)
+    rodar(erp, dv)
+    dv.altera(3, ("dg1.ci", 1))
+    assert rodar(erp, dv)["acertos"] == 0 and fisico(erp, "dg1.ci") == 9
+
+
+def test_leitura_dos_alterados_que_falha_nao_para_a_rodada_das_trocas(erp, cena):
+    dv = cena
+    ligar(erp, dv)
+    dv.pedido(1, 708, ("dg1.ci", 1))
+    dv.troca(1, 21, 15)
+    dv._alterados = lambda sql: (_ for _ in ()).throw(RuntimeError("sem a tabela"))
+    resumo = rodar(erp, dv)
+    assert (resumo["baixas"], resumo["acertos"], resumo["acertos_erro"]) == (1, 0, "RuntimeError")
+    assert fisico(erp, "dg1.ci") == 9
+
+
+def test_sql_dos_alterados_le_so_o_davinci_e_so_as_alteracoes_de_produto():
+    sql = bp.sql_alterados("davinci", iso(CORTE))
+    assert sql.startswith(bp.MARCA + " alterados */ SELECT ")
+    assert '"davinci".pedido_alteracoes' in sql and "'produto_removido_pendente'" not in sql
+    assert "x.tipo IN ('produto_trocado','produto_incluido','produto_removido')" in sql
+    assert "lancar_estoque" in sql and f"LIMIT {bp.LIMITE_ALTERADOS}" in sql
+    assert not re.search(r"\b(insert|update|delete)\b", sql, re.I)
+
+
+def test_comando_do_acerto_so_pelo_proprio_erp_e_com_a_chave_ligada(erp, cena):
+    dv = cena
+    with pytest.raises(ERPError) as recusa:
+        erp.command(
+            str(uuid4()),
+            "stock.baixa.acerto",
+            {"gravacao": "x", "bling_id": 1, "numero": "1", "quando": iso(CORTE), "itens": []},
+        )
+    assert recusa.value.code == "baixa_desligada"
+    assert "stock.baixa.acerto" in bp.COMMANDS and "stock.baixa.acerto" in bp.SEM_PREVIA
+    ligar(erp, dv)
+    with pytest.raises(ERPError) as recusa:
+        erp.command(str(uuid4()), "stock.baixa.acerto", {"gravacao": "x", "outro": 1})
+    assert recusa.value.code == "baixa_campos"
+

@@ -993,8 +993,12 @@ BAIXA_TIMEOUT = 20.0
 
 def _baixa_news(report, last):
     """A round worth a line: something launched, or the held orders changed."""
-    return bool(report.get("baixas") or report.get("voltas") or report.get("parada")) or (
-        report.get("segurados") != (last or {}).get("segurados")
+    if report.get("baixas") or report.get("voltas") or report.get("parada"):
+        return True
+    # 11/12/2026: also the fix of an order changed after its exit (done, held or not read).
+    return bool(report.get("acertos")) or any(
+        report.get(key) != (last or {}).get(key)
+        for key in ("segurados", "acertos_segurados", "acertos_erro")
     )
 
 

@@ -741,45 +741,42 @@ async def _fila(db):
 
 @pytest.mark.parametrize("acao", ["incluir", "tirar"])
 @pytest.mark.parametrize(
-    ("montar", "situacao", "code"),
+    ("montar", "situacao", "aviso"),
     [
-        (None, "15", "situacao_nao_permite"),
+        (None, "15", None),
         (_com_nota, "6", "tem_nota"),
         (lambda db: _faturamento(db, "processando"), "6", "nota_na_fila"),
         (_fila, "6", "nota_na_fila"),
     ],
     ids=["situacao", "nota", "emissao", "fila"],
 )
-async def test_situacao_nota_e_fila_recusam_sem_chamar_nada(
-    client, db, harry, monkeypatch, acao, montar, situacao, code
+async def test_situacao_nota_e_fila_nao_seguram_mais(
+    client, db, harry, monkeypatch, acao, montar, situacao, aviso
 ):
-    pedido = await _cenario(db, monkeypatch, harry, situacao=situacao)
+    """11/12/2026 (Marco): incluir e tirar "em qualquer etapa sem travas"; a nota só avisa."""
+    await _cenario(db, monkeypatch, harry, situacao=situacao)
     if montar is not None:
         await montar(db)
+    g = (await client.get(f"{URL}/alteracoes")).json()
+    assert (g["pode_alterar"], g["pode_incluir"], g["motivo"]) == (True, True, None)
+    assert g["aviso_nota"] == svc.AVISOS_DA_NOTA.get(aviso)
     r = await (_incluir(client) if acao == "incluir" else _tirar(client))
-    assert r.status_code == 409
-    assert r.json()["detail"]["code"] == code
+    assert r.status_code == 201, r.text
     assert "bling" not in r.text.lower()
-    assert pedido.chamadas == []
-    assert await _linhas(db) == []
+    assert len(await _linhas(db)) == 1
 
 
 @pytest.mark.parametrize("acao", ["incluir", "tirar"])
-async def test_situacao_lida_na_hora_ou_nota_no_pedido_recusam_sem_put(
+async def test_situacao_lida_na_hora_e_nota_no_pedido_nao_seguram(
     client, db, harry, monkeypatch, acao
 ):
     pedido = await _cenario(db, monkeypatch, harry, situacao="6")
     pedido.order["situacao"]["id"] = 15
-    r = await (_incluir(client) if acao == "incluir" else _tirar(client))
-    assert r.status_code == 409
-    assert r.json()["detail"]["code"] == "situacao_nao_permite"
-    pedido.order["situacao"]["id"] = 6
     pedido.order["notaFiscal"]["id"] = 8812
     r = await (_incluir(client) if acao == "incluir" else _tirar(client))
-    assert r.status_code == 409
-    assert r.json()["detail"]["code"] == "tem_nota"
-    assert pedido.puts() == []
-    assert await _linhas(db) == []
+    assert r.status_code == 201, r.text
+    assert pedido.order["situacao"]["id"] == 15  # a situação fica como estava
+    assert len(pedido.puts()) == 1 and len(await _linhas(db)) == 1
 
 
 # ─────────────── só administrador (por enquanto) ───────────────
@@ -962,7 +959,6 @@ def test_textos_novos_sem_bling_nem_loja():
     for code in (
         "so_administrador",
         "sem_estoque",
-        "ja_tem_estoque",
         "ja_no_pedido",
         "sobraria_zero",
         "recebe_fora",

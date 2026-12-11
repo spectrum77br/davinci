@@ -1221,19 +1221,19 @@ const semEspera=e=>{const st=e.w.setTimeout;e.w.setTimeout=(fn,ms,...a)=>st.call
 const linhasDosProdutos=e=>[...e.panel().querySelectorAll('.pv-tabela-produtos tbody tr')].map(tr=>[tr.className,...[...tr.children].map(td=>td.textContent.trim())]);
 const campoDe=(e,r)=>[...e.panel().querySelectorAll('.pv-campo')].find(c=>c.querySelector('.pv-rotulo').textContent===r)?.querySelector('.pv-valor').textContent;
 
-test('M-180/M-190: after each sold product\'s code, "estoque N" or "sem estoque · Alterar" (only where Alterar would appear); "Trocar por" lists the DaVinci search with stock; Salvar with the Idempotency-Key; the line and ALTERAÇÕES change and stay on reopening',async()=>{
+test('M-180/M-190: after each sold product\'s code, "estoque N" or "sem estoque" and, since 11/12/2026, "Alterar" on every product (Marco: "em qualquer etapa sem travas"); "Trocar por" lists the DaVinci search with stock; Salvar with the Idempotency-Key; the line and ALTERAÇÕES change and stay on reopening',async()=>{
  const e=await setup(),d=e.d;semEspera(e);
  e.f.altExtra['310854']={estoque:ESTOQUE_310854};
  const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
  open('2000016301250687');await settle();
  const skus=()=>[...e.panel().querySelectorAll('tr.pv-item .pv-item-sku')].map(x=>x.textContent);
- assert.deepEqual(skus(),['b112.16.20.24 · sem estoque · Alterar','b115.16.20.24 · estoque 7']);
+ assert.deepEqual(skus(),['b112.16.20.24 · sem estoque · Alterar','b115.16.20.24 · estoque 7 · Alterar']);
  let links=[...e.panel().querySelectorAll('[data-pv-alterar]')];
- assert.equal(links.length,1,'só no produto sem estoque');assert.ok(links[0].closest('tr').classList.contains('pv-item'));
+ assert.equal(links.length,2,'em todo produto, com ou sem estoque (11/12/2026)');assert.ok(links[0].closest('tr').classList.contains('pv-item'));
  assert.equal(e.css(links[0]).color,'var(--tema-texto)');assert.equal(e.cor('--tema-texto'),'rgb(37,99,235)');assert.equal(e.css(links[0]).fontSize,'11px');
  const [semEstoque,comEstoque]=e.panel().querySelectorAll('[data-pv-estoque]');
  assert.equal(semEstoque.title,'Sem estoque disponível para este pedido: dá para trocar por um produto com estoque.');
- assert.equal(comEstoque.title,'Estoque disponível: o produto não precisa ser trocado.');
+ assert.equal(comEstoque.title,'Estoque disponível deste produto.');
  assert.equal(e.css(comEstoque).fontSize,'11px');assert.equal(e.css(comEstoque).color,'rgb(107, 114, 128)');assert.doesNotMatch(e.css(comEstoque).fontFamily,/mono/i,'a letra do sistema, não a do código');
  assert.equal(e.panel().querySelectorAll('tr.pv-comp [data-pv-estoque]').length,0,'nunca nas composições');
  links[0].click();
@@ -1283,19 +1283,27 @@ test('M-180/M-190: after each sold product\'s code, "estoque N" or "sem estoque 
  // no servidor, sem "Alterar"; ALTERAÇÕES no alto.
  assert.equal(caixa(),null);assert.equal(e.notice(),'Produto trocado no pedido 2000016301250687.');
  assert.deepEqual(linhasDosProdutos(e).slice(0,4),[
-  ['pv-item','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Clarob111.16.20.24 · estoque 4','1','639,73'],
+  ['pv-item','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Clarob111.16.20.24 · estoque 4 · Alterar','1','639,73'],
   ['pv-comp','Mala Onda 16 Azul Clarob111.16','1','—'],['pv-comp','Mala Onda 20 Azul Clarob111.20','1','—'],['pv-comp','Mala Onda 24 Azul Clarob111.24','1','—']]);
- assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,0);
+ assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,2,'os dois com estoque e o "Alterar" continua (11/12/2026)');
  assert.deepEqual([...e.panel().querySelectorAll('.pv-tabela-alteracoes thead th')].map(t=>t.textContent),['Data e hora','Usuário','Alteração']);
  assert.deepEqual(e.panelRows().slice(-1),[['29/11/202617:42','harry potter',ALTERACAO.texto]]);
  assert.equal(e.css(e.panel().querySelector('.pv-tabela-alteracoes th')).backgroundColor,'rgb(243, 244, 246)');
  // Reabrir: o resumo da conta ainda tem o de antes; a tela sobrepõe pelas alterações gravadas.
  e.key(d.body,'Escape');assert.equal(e.panel(),null);open('2000016301250687');await settle();
- assert.equal(linhasDosProdutos(e)[0][1],'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Clarob111.16.20.24 · estoque 4');
- // Sem leitura do saldo: nada após o código e sem "Alterar".
+ assert.equal(linhasDosProdutos(e)[0][1],'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Clarob111.16.20.24 · estoque 4 · Alterar');
+ // Sem leitura do saldo: sem o estoque após o código; o "Alterar" fica (11/12/2026). Sem nota, sem aviso.
  e.f.altExtra['310854']={estoque:{'b111.16.20.24':{disponivel:null,falta:null},'b115.16.20.24':{disponivel:null,falta:null}}};
  e.key(d.body,'Escape');open('2000016301250687');await settle();
- assert.deepEqual(skus(),['b111.16.20.24','b115.16.20.24']);assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,0);
+ assert.deepEqual(skus(),['b111.16.20.24 · Alterar','b115.16.20.24 · Alterar']);assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,2);
+ assert.equal(e.panel().querySelector('[data-pv-aviso-nota]'),null);
+ // 11/12/2026: a nota não segura mais a alteração; a rota manda a frase e a tela só avisa, abaixo dos produtos.
+ e.f.altExtra['310854']={estoque:ESTOQUE_310854,aviso_nota:'O pedido já tem nota: a nota emitida continua com o produto de antes.'};
+ e.key(d.body,'Escape');open('2000016301250687');await settle();
+ const avisoNota=e.panel().querySelector('[data-pv-aviso-nota]');
+ assert.equal(avisoNota.textContent,'O pedido já tem nota: a nota emitida continua com o produto de antes.');assert.ok(avisoNota.classList.contains('pv-painel-nota'));
+ assert.equal(avisoNota.previousElementSibling.className,'pv-moldura','logo abaixo da tabela dos produtos');
+ assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,2,'com nota, o "Alterar" continua');assert.equal(e.panel().querySelector('[data-pv-sem-alterar]'),null);
  // Sem permissão (a rota diz) e venda de cópia: sem estoque e sem "Alterar".
  e.f.altResp=[200,{numero:'311214',pode_alterar:false,motivo:'O pedido não está em aberto.',estoque:{'b051.24':{disponivel:0,falta:true}},alteracoes:[]}];
  open('2000019863142634');await settle();assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,0);assert.deepEqual(skus(),['b051.24']);
@@ -1346,13 +1354,13 @@ test('M-188: "Incluir" at the right of PRODUTOS (only with pode_incluir); the bo
  assert.equal(caixa(),null);assert.equal(e.notice(),'Produto incluído no pedido 2000016301250687.');
  // A linha nova no fim (Qtd 1, 0,01, com lixeira); TOTAIS: Produtos e Desconto +0,01, o mesmo total.
  const itens=linhasDosProdutos(e).filter(r=>r[0]==='pv-item');
- assert.deepEqual(itens.at(-1),['pv-item','Carregador A001a001.pi · estoque 4','1','0,01','']);
+ assert.deepEqual(itens.at(-1),['pv-item','Carregador A001a001.pi · estoque 4 · Alterar','1','0,01','']);
  assert.ok(e.panel().querySelector('.pv-tabela-produtos tbody').lastElementChild.querySelector('[data-pv-tirar]'),'a linha incluída também tem lixeira');
  assert.deepEqual(['Produtos','Desconto','Total da venda'].map(r=>campoDe(e,r)),['1.318,62','3,01','1.315,61']);
  assert.equal(e.panelRows().find(r=>r[2]&&r[2].startsWith('Produto incluído'))[2],'Produto incluído: Carregador A001 (a001.pi) · Qtd 1 · 0,01');
  // Reabrir: a mesma lista e os mesmos totais, pelas ALTERAÇÕES.
  e.key(d.body,'Escape');open('2000016301250687');await settle();
- assert.deepEqual(linhasDosProdutos(e).filter(r=>r[0]==='pv-item').at(-1),['pv-item','Carregador A001a001.pi · estoque 4','1','0,01','']);
+ assert.deepEqual(linhasDosProdutos(e).filter(r=>r[0]==='pv-item').at(-1),['pv-item','Carregador A001a001.pi · estoque 4 · Alterar','1','0,01','']);
  assert.deepEqual(['Produtos','Desconto','Total da venda'].map(r=>campoDe(e,r)),['1.318,62','3,01','1.315,61']);
  // Sem desconto antes: o Desconto aparece com 0,01.
  e.key(d.body,'Escape');e.f.resumoResp=[200,{...RESUMO['2000016301250687'],totais:{produtos:'1318.61',desconto:null,total:'1318.61'}}];open('2000016301250687');await settle();
@@ -1399,13 +1407,13 @@ test('M-189: a gray trash button (24px, 14px icon) in a 28px column on each sold
  assert.ok(posts.every(x=>/^[0-9a-f-]{36}$/.test(x.headers['Idempotency-Key'])));assert.equal(posts[1].credentials,'same-origin');
  assert.equal(e.notice(),'Produto tirado do pedido 2000016301250687.');
  // A linha sai (com as composições); o Preto fica com 678,88 + 639,73; os totais iguais; sem lixeira.
- assert.deepEqual(linhasDosProdutos(e),[['pv-item','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Pretob115.16.20.24 · estoque 7','1','1.318,61'],['pv-comp','Mala 16b115.16','1','—']]);
+ assert.deepEqual(linhasDosProdutos(e),[['pv-item','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Pretob115.16.20.24 · estoque 7 · Alterar','1','1.318,61'],['pv-comp','Mala 16b115.16','1','—']]);
  assert.deepEqual(['Produtos','Desconto','Total da venda'].map(r=>campoDe(e,r)),['1.318,61','3,00','1.315,61']);
  assert.equal(lixeiras().length,0);assert.deepEqual([...e.panel().querySelectorAll('.pv-tabela-produtos thead th')].map(th=>th.textContent),['Produto','Qtd','Valor total']);
  assert.equal(e.panelRows().find(r=>r[2]&&r[2].startsWith('Produto tirado'))[2],'Produto tirado: Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa (b112.16.20.24) · Qtd 1 · 639,73; o valor passou para b115.16.20.24');
  // Reabrir: o mesmo, pelas ALTERAÇÕES (todas, da mais antiga para a mais nova).
  e.key(d.body,'Escape');open('2000016301250687');await settle();
- assert.deepEqual(linhasDosProdutos(e)[0],['pv-item','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Pretob115.16.20.24 · estoque 7','1','1.318,61']);
+ assert.deepEqual(linhasDosProdutos(e)[0],['pv-item','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Pretob115.16.20.24 · estoque 7 · Alterar','1','1.318,61']);
  // Sem pode_tirar (a rota diz): sem lixeira, mesmo com 2 produtos.
  e.f.alt['310854']=[];e.f.altExtra['310854']={...PODE_TUDO,pode_tirar:false};e.key(d.body,'Escape');open('2000016301250687');await settle();
  assert.equal(lixeiras().length,0);
@@ -1421,7 +1429,7 @@ test('M-189/M-190 (revisão 30/11): the trash only with the account summary read
  open('2000016301250687');await settle();
  assert.deepEqual(codigos(),['b115.16.20.24','b112.16.20.24']);assert.equal(lixeiras().length,0);
  // O "Alterar" do Rosa aberto antes do resumo: o resumo chega com o Rosa em 1º e a caixa fica sob o Rosa.
- e.panel().querySelector('[data-pv-alterar]').click();
+ e.panel().querySelectorAll('[data-pv-alterar]')[1].click();
  assert.deepEqual(codigos(),['b115.16.20.24','b112.16.20.24','[caixa]']);
  e.f.release('/api/erp-local/store-sales/resumo');await settle();
  assert.deepEqual(codigos(),['b112.16.20.24','[caixa]','b115.16.20.24']);
@@ -1437,7 +1445,7 @@ test('M-189/M-190 (revisão 30/11): the trash only with the account summary read
  assert.deepEqual(e.calls('/api/pedidos-venda/310854/tirar-produto').map(c=>c.body),[{sku:'b115.16.20.24',sku_recebe:'b112.16.20.24'}]);
  // O resumo da conta em erro: sem lixeira (sem o valor da linha), o resto como antes.
  e.f.alt['310854']=[];e.f.resumoResp=[503,{}];e.key(d.body,'Escape');open('2000016301250687');await settle();
- assert.equal(lixeiras().length,0);assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,1);
+ assert.equal(lixeiras().length,0);assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,2,'um por produto (11/12/2026)');
 });
 
 test('Pedido fake (07/12): with the orders in the own ERP (pode_tirar_o_unico) the trash also shows on the ONLY product; the question says the order is left without product and the request goes without a receiver; without the flag, no trash on one product',async()=>{

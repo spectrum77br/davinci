@@ -22,6 +22,16 @@ O QUE ESTE SERVIÇO FAZ (as rotas estão em routers/pedido_alteracoes.py):
   `_tem_nf`, `_em_fila_nf`, `_nf_no_bling`, `_id_situacao`, `estado_do_item`, `_lock_pedido`
   e o `_cliente_bling` (a conta principal, a mesma do Atendimento e dos robôs).
 
+EM QUALQUER ETAPA (11/12/2026, o Marco: "a parte de alterar remover add produto ali do pedido tem
+que deixar em qualquer etapa sem travas, porque em alguns casos específicos é necessário fazer
+essa alteração"). Saíram, do Alterar, do Incluir e do Tirar: a trava da situação (só 6, 83955 e
+83962), a da nota (emitida, na fila ou em emissão — hoje só o `aviso_nota` do GET) e, do Alterar,
+o "só o produto sem estoque para o pedido" (`ja_tem_estoque`). Ficaram: a permissão, a troca do
+Atendimento aberta, os locks, o produto novo ativo e COM saldo, o brinde da oferta, o pedido que
+não pode ficar sem produto e o "só administrador" do Incluir/Tirar. O que está escrito abaixo
+sobre situação e nota vale como história. Depois da saída do estoque, o Físico acompanha a
+alteração pelo motor do Estoque (erp_local/baixa_pedidos, "acerto").
+
 AS TRAVAS (nada é gravado e nenhum texto cita o sistema de pedidos):
 
 1. No banco, ANTES de qualquer chamada de fora: o pedido existe (`bling_orders`), a situação do
@@ -151,7 +161,8 @@ logger = structlog.get_logger()
 _BRT = ZoneInfo("America/Sao_Paulo")
 
 SITUACAO_VERIFICAR_CANCELAMENTO = 83962
-# M-180 item 2 (a regra da prévia): só nestas três.
+# As três em que o pedido ainda espera o estoque. Até 11/12/2026 eram as únicas em que dava para
+# alterar o produto (M-180 item 2); hoje só dizem onde a tela mostra "sem estoque" (a falta).
 SITUACOES_QUE_ALTERAM: tuple[int, ...] = (
     SITUACAO_EM_ABERTO,
     SITUACAO_AGUARDANDO_CANCELAMENTO,
@@ -196,14 +207,6 @@ BUSCA_MAXIMO = 8
 TEXTOS: dict[str, str] = {
     "sem_permissao_troca": "Você não pode trocar produto neste pedido.",
     "pedido_nao_encontrado": "Pedido não encontrado.",
-    "situacao_nao_permite": (
-        "Só dá para alterar o produto com o pedido em Em aberto, Aguardando Cancelamento ou "
-        "Verificar Cancelamento."
-    ),
-    "tem_nota": "O pedido já tem nota: o produto não pode mais ser alterado.",
-    "nota_na_fila": (
-        "A nota deste pedido está na fila ou em emissão: o produto não pode ser alterado agora."
-    ),
     "troca_em_andamento": (
         "Há uma troca de produto do Atendimento em andamento neste pedido. Espere ela terminar."
     ),
@@ -239,7 +242,6 @@ TEXTOS: dict[str, str] = {
         "administrador pode usar."
     ),
     "sem_estoque": "Sem estoque disponível de {sku} agora.",
-    "ja_tem_estoque": "{sku} já tem estoque para este pedido.",
     "ja_no_pedido": "{sku} já está neste pedido.",
     "campo_vazio": "Escolha o produto.",
     "campos_vazios_tirar": "Escolha o produto que sai e o que recebe o valor dele.",
@@ -266,6 +268,16 @@ TEXTOS: dict[str, str] = {
     # (`valores_mudaram`): a alteração fica gravada e a nota não sai sozinha (`_segurar_a_nota`).
     "valores_mudaram": (
         "{acao}, mas {motivo}. A nota não sai sozinha: confira o pedido antes de emitir a nota."
+    ),
+}
+
+
+# 11/12/2026: a nota não segura mais a alteração do produto; a tela só avisa (o `aviso_nota` do
+# GET, pelo código de `conferir_nota`). Como as outras frases, sem citar o sistema de pedidos.
+AVISOS_DA_NOTA: dict[str | None, str] = {
+    "tem_nota": "O pedido já tem nota: a nota emitida continua com o produto de antes.",
+    "nota_na_fila": (
+        "A nota deste pedido está na fila ou em emissão: ela pode sair com o produto de antes."
     ),
 }
 
@@ -435,11 +447,6 @@ async def nome_da_situacao(session: AsyncSession, situacao: Any) -> str:
     return nome or SITUACOES_DA_CARGA.get(sid) or f"Situação {sid}"
 
 
-async def _texto_da_situacao(session: AsyncSession, situacao: Any) -> str:
-    atual = await nome_da_situacao(session, situacao)
-    return f"O pedido está em {atual}. {TEXTOS['situacao_nao_permite']}"
-
-
 async def conferir_nota(session: AsyncSession, numero: str) -> str | None:
     """'tem_nota', 'nota_na_fila' ou None — SÓ BANCO, as mesmas fontes da troca do Atendimento.
 
@@ -473,16 +480,13 @@ async def _troca_do_atendimento_aberta(session: AsyncSession, numero: str) -> bo
 async def motivo_de_nao_alterar(
     session: AsyncSession, p: PedidoNoSistema | None, *, pode: bool
 ) -> tuple[str, str] | None:
-    """(code, frase) do porquê NÃO pode alterar agora, ou None. SÓ BANCO."""
+    """(code, frase) do porquê NÃO pode alterar agora, ou None. SÓ BANCO. Desde 11/12/2026 só a
+    permissão, o pedido que não existe e a troca do Atendimento no meio do caminho."""
     if not pode:
         return "sem_permissao_troca", TEXTOS["sem_permissao_troca"]
     if p is None or p.bling_id is None:
         return "pedido_nao_encontrado", TEXTOS["pedido_nao_encontrado"]
-    if (p.situacao or "") not in _SITUACOES_STR:
-        return "situacao_nao_permite", await _texto_da_situacao(session, p.situacao)
-    nota = await conferir_nota(session, p.numero)
-    if nota is not None:
-        return nota, TEXTOS[nota]
+    # 11/12/2026 (Marco): a situação e a nota não seguram mais (ver "EM QUALQUER ETAPA" no topo).
     if await _troca_do_atendimento_aberta(session, p.numero):
         return "troca_em_andamento", TEXTOS["troca_em_andamento"]
     return None
@@ -497,7 +501,8 @@ async def consultar(
     ler_estoque: bool = True,
 ) -> dict[str, Any]:
     """O corpo do GET: `numero`, `pode_alterar`, `motivo`, `alteracoes` (mais nova primeiro) e,
-    desde a M-188/M-190, `pode_incluir`, `pode_tirar` e `estoque`.
+    desde a M-188/M-190, `pode_incluir`, `pode_tirar` e `estoque`. `aviso_nota` (11/12/2026): a
+    frase de `AVISOS_DA_NOTA` quando o pedido já tem nota ou ela está na fila (só avisa).
 
     `estoque` ({código: {"disponivel", "falta"}}) só quando `pode_alterar`: é a ÚNICA leitura de
     fora do GET (o saldo ao vivo, `estoque_do_pedido`). Sem leitura, o código vem com os dois
@@ -506,6 +511,8 @@ async def consultar(
     motivo = await motivo_de_nao_alterar(session, p, pode=pode)
     pode_alterar = motivo is None
     pode_incluir = pode_alterar and pode_incluir_tirar
+    # 11/12/2026: a nota não segura mais a alteração; a tela só avisa que ela não muda junto.
+    nota = await conferir_nota(session, numero) if pode_alterar else None
     estoque: dict[str, dict[str, Any]] | None = None
     if pode_alterar and p is not None and ler_estoque:
         estoque = await _estoque_para_a_tela(session, p)
@@ -526,6 +533,7 @@ async def consultar(
         "numero": numero,
         "pode_alterar": pode_alterar,
         "motivo": motivo[1] if motivo else None,
+        "aviso_nota": AVISOS_DA_NOTA.get(nota),
         "pode_incluir": pode_incluir,
         "pode_tirar": pode_tirar,
         "pode_tirar_o_unico": pode_tirar_o_unico,
@@ -645,7 +653,7 @@ async def estoque_do_pedido(
         if em_aberto:
             falta = k in falta_fifo
         else:
-            falta = float(saldo) < float(i.get("quantidade") or 1)
+            falta = sit in _SITUACOES_STR and float(saldo) < float(i.get("quantidade") or 1)
         out[i["sku"]] = {"disponivel": math.floor(float(saldo)), "falta": falta}
     return out
 
@@ -693,7 +701,7 @@ async def _estoque_pelo_estoque_de_venda(
         if reserva:
             falta = k in falta_fifo
         else:
-            falta = disponivel < int(i.get("quantidade") or 1)
+            falta = sit in _SITUACOES_STR and disponivel < int(i.get("quantidade") or 1)
         out[i["sku"]] = {"disponivel": int(disponivel), "falta": falta}
     return out
 
@@ -1009,14 +1017,15 @@ async def _conferir_estoque_da_troca(
     *,
     numero: str,
 ) -> None:
-    """M-190 item 3, logo depois de ler o produto novo ao vivo: o novo com saldo (`stock` do
-    `find_active_product_by_sku`) ≥ a quantidade do item, e o antigo SEM estoque para este pedido
-    (`estoque_do_pedido`, a mesma conta do GET). Sem leitura = `indisponivel`.
+    """Logo depois de ler o produto novo ao vivo: o novo com saldo (`stock` do
+    `find_active_product_by_sku`) ≥ a quantidade do item. Sem leitura = `indisponivel`.
+
+    11/12/2026 (Marco, "em qualquer etapa sem travas"): saiu a outra metade da M-190 item 3, a
+    que só trocava o produto que estava SEM estoque para o pedido (`ja_tem_estoque`).
 
     M-708 item 5: com o Estoque de venda em Ligado, o saldo do novo é o Disponível do NÚMERO dele no
-    Estoque (a soma dos registros; nenhum registro do número: sem estoque) e o antigo, a conta da
-    trava da NF pelo Estoque; leitura incompleta = `indisponivel`. Desligado e Observar: como
-    acima."""
+    Estoque (a soma dos registros; nenhum registro do número: sem estoque); leitura incompleta =
+    `indisponivel`. Desligado e Observar: o `stock` lido ao vivo."""
     from app.routers import nf as nf_router
 
     sku_novo = str(prod.get("sku") or "").strip()
@@ -1035,19 +1044,6 @@ async def _conferir_estoque_da_troca(
             tem = False
     if not tem:
         raise AlteracaoRecusada("sem_estoque", _frase("sem_estoque", sku_novo))
-    try:
-        async with session.begin_nested():
-            estoque = await estoque_do_pedido(
-                session, p, cliente, skus=[item["sku"]], leitura=leitura
-            )
-    except Exception as e:  # noqa: BLE001 — 429/timeout/5xx: não sei
-        logger.info("pedido_alteracao_estoque_sem_leitura", numero=numero, err=type(e).__name__)
-        raise AlteracaoRecusada("indisponivel") from e
-    falta = (estoque.get(item["sku"]) or {}).get("falta")
-    if falta is None:
-        raise AlteracaoRecusada("indisponivel")
-    if not falta:
-        raise AlteracaoRecusada("ja_tem_estoque", _frase("ja_tem_estoque", item["sku"]))
 
 
 async def trocar_produto(
@@ -1097,8 +1093,7 @@ async def trocar_produto(
         raise AlteracaoRecusada("indisponivel") from e
     if not prod or not prod.get("id") or _chave(str(prod.get("sku") or "")) != _chave(depois):
         raise AlteracaoRecusada("produto_invalido")
-    # M-190 item 3: ao vivo, o novo tem saldo para a quantidade do pedido e o antigo segue sem
-    # estoque para ESTE pedido (a conta da tela); senão nada é gravado.
+    # M-190 item 3: ao vivo, o novo tem saldo para a quantidade do pedido; senão nada é gravado.
     await _conferir_estoque_da_troca(session, cliente, p, item, prod, numero=numero)
     try:
         order = await cliente.get_order(int(p.bling_id))
@@ -1107,10 +1102,6 @@ async def trocar_produto(
         raise AlteracaoRecusada("indisponivel") from e
     order = order if isinstance(order, dict) else {}
     sit = troca._id_situacao(order)
-    if sit not in _SITUACOES_STR:
-        raise AlteracaoRecusada("situacao_nao_permite", await _texto_da_situacao(session, sit))
-    if troca._nf_no_bling(order):
-        raise AlteracaoRecusada("tem_nota")
     viva = _linha_viva(order, antes)
     if viva is None:
         raise AlteracaoRecusada("item_nao_encontrado")
@@ -1123,11 +1114,7 @@ async def trocar_produto(
         or item.get("descricao")
     )
 
-    # 5. A nota e a fila de novo, logo antes do PUT (o "Enfileirar" à mão não usa o lock do robô).
-    nota = await conferir_nota(session, numero)
-    if nota is not None:
-        raise AlteracaoRecusada(nota)
-
+    # 5. (Saiu em 11/12/2026: a nota e a fila não seguram mais a alteração.)
     # 6. O corpo: o pedido do GET + a linha nas Observações + o item novo sem `id`.
     hoje = datetime.now(_BRT).date()
     linha = linha_da_observacao(codigo_antigo, sku_novo, usuario_nome)
@@ -2100,19 +2087,14 @@ async def _apagar_pendente(numero: str, pendente_id: int | None) -> None:
 
 
 async def _ler_pedido_ao_vivo(session: AsyncSession, cliente, p: PedidoNoSistema) -> dict[str, Any]:
-    """O GET do pedido (o corpo do PUT sai dele): situação lida na hora e sem nota."""
+    """O GET do pedido (o corpo do PUT sai dele). Desde 11/12/2026 em qualquer situação, com ou
+    sem nota."""
     try:
         order = await cliente.get_order(int(p.bling_id))
     except Exception as e:  # noqa: BLE001
         logger.info("pedido_alteracao_pedido_sem_leitura", numero=p.numero, err=type(e).__name__)
         raise AlteracaoRecusada("indisponivel") from e
-    order = order if isinstance(order, dict) else {}
-    sit = troca._id_situacao(order)
-    if sit not in _SITUACOES_STR:
-        raise AlteracaoRecusada("situacao_nao_permite", await _texto_da_situacao(session, sit))
-    if troca._nf_no_bling(order):
-        raise AlteracaoRecusada("tem_nota")
-    return order
+    return order if isinstance(order, dict) else {}
 
 
 async def _conferir_put_com(
@@ -2647,11 +2629,7 @@ async def incluir_produto(
     if not tem:
         raise AlteracaoRecusada("sem_estoque", _frase("sem_estoque", sku_novo))
 
-    # 5. A nota e a fila de novo, logo antes do PUT.
-    nota = await conferir_nota(session, numero)
-    if nota is not None:
-        raise AlteracaoRecusada(nota)
-
+    # 5. (Saiu em 11/12/2026: a nota e a fila não seguram mais.)
     # 6. O corpo e a conferência dele; 7. UM PUT e o pedido como ficou.
     body = corpo_para_incluir(order, sku=sku_novo, produto=prod, nome=nome)
     if not corpo_so_inclui(order, body, sku_novo):
@@ -2843,9 +2821,6 @@ async def tirar_produto(
         body, r = corpo_para_tirar(order, sku=sku, sku_recebe=sku_recebe)
     nome = await _nome_no_cadastro(session, r.codigo) or r.nome
 
-    nota = await conferir_nota(session, numero)
-    if nota is not None:
-        raise AlteracaoRecusada(nota)
     so_tira = (
         corpo_so_tira_o_unico(order, body, r.codigo)
         if unico

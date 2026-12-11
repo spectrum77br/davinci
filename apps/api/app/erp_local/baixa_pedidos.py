@@ -30,6 +30,16 @@ estoque e Lançar estoque continuam cadastro, para o estoque físico em outro pe
 - O Físico nunca fica negativo: a troca que não cabe (sem saldo, código que o ERP não tem, produto
   em conferência) segura o pedido (`baixa_pedidos_pendentes`); a rodada tenta de novo, na ordem
   das trocas dele, e os outros pedidos seguem.
+- Produto do pedido alterado depois da saída (11/12/2026, o Marco: o Alterar, o Incluir e o Tirar
+  do pedido valem "em qualquer etapa sem travas"): o Físico acompanha. A cada rodada o motor lê os
+  pedidos com alteração de produto gravada depois do último Lançar estoque deles
+  (`pedido_alteracoes` do DaVinci, `sql_alterados`) e, no que está baixado no livro com itens
+  diferentes dos de agora, devolve as peças do que saiu do pedido e baixa as do que entrou, num
+  comando só (`stock.baixa.acerto`, na hora da alteração); o livro passa a guardar os itens e as
+  peças de agora. As linhas que ficaram no pedido não se mexem. Sem saldo, ou com código que o
+  Estoque não tem, nada é gravado e a rodada seguinte tenta de novo (`acertos_segurados` no
+  resumo). Pedido que saiu antes do corte (sem linha no livro) não é acertado. Uma falha nesta
+  leitura não para a rodada (`acertos_erro`).
 - O motor (`rodada`) roda a cada 60 s numa thread do erp_worker (service_loop.baixa_loop), numa
   leitura só do DaVinci (READ ONLY), e só age com a chave ligada e a ponte do Estoque cortada.
   Nasce desligado. `simular` faz a mesma conta sem gravar nada (base aberta só para leitura).
@@ -57,6 +67,7 @@ import sys
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from hashlib import sha1
 from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -68,7 +79,7 @@ log = logging.getLogger("erp.baixa")
 
 DEPOT = "geral"
 ESTADOS = ("desligada", "ligada")
-COMMANDS = ("stock.baixa.pedido", "stock.baixa.desfazer")
+COMMANDS = ("stock.baixa.pedido", "stock.baixa.desfazer", "stock.baixa.acerto")
 # core.execute_in: como a reserva (M-540), estes comandos não gravam a prévia dos anúncios
 # (stock_intents) enquanto os canais estão em modo sombra. No dia em que saírem dele, a prévia tem
 # de ser calculada de novo ou esta exceção tirada.
@@ -78,6 +89,7 @@ QUEM = "pedidos"
 VENDA, ESTORNO = "envio", "estorno"  # movement_orders.source (VENDA = movement_report.SALE)
 LIMITE_LEITURA = 5000
 LISTA_MAXIMA = 200
+LIMITE_ALTERADOS = 500  # pedidos alterados depois da saída lidos por rodada (os mais antigos)
 SEM_REGISTRO_DIAS = 15
 BRASILIA = ZoneInfo("America/Sao_Paulo")
 ANULA = timedelta(minutes=5)  # Lançar e Estornar do mesmo pedido que se anulam (ver o texto)
@@ -86,6 +98,9 @@ ANULA = timedelta(minutes=5)  # Lançar e Estornar do mesmo pedido que se anulam
 NAO_SAIU = frozenset({"6", "12", "21", "83955", "83962", "83965"})
 MOTIVO_BAIXA = "Pedido {numero}"
 MOTIVO_VOLTA = "Pedido {numero} estornado"
+MOTIVO_ACERTO = "Pedido {numero}: produto alterado"
+# pedido_alteracoes.tipo (models/pedido_situacao) das alterações que mudam os itens do pedido.
+TIPOS_DE_PRODUTO = ("produto_trocado", "produto_incluido", "produto_removido")
 MOTIVO_DESFAZ = "Físico pelos pedidos desfeito ({gravacao})"
 PONTE_LIGADA = "ponte do Estoque com o Bling ligada: o Físico ainda é a cópia do Bling"
 MARCA = "/* físico pelos pedidos"
@@ -258,6 +273,43 @@ def planejar(db, livro, antes, acao, itens, bling_id=None) -> tuple[str, dict[st
     return ("volta", pecas) if pecas else ("nada", {})
 
 
+def _itens_iguais(itens, do_livro) -> bool:
+    """O mesmo multiconjunto (código, quantidade): o armazém do Flex que muda depois não conta, a
+    peça já saiu de onde saiu."""
+    from app.erp_local import reserva_pedidos
+
+    chave = reserva_pedidos._chave_item
+    return Counter(chave(i) for i in itens or []) == Counter(chave(i) for i in do_livro or [])
+
+
+def planejar_acerto(db, livro, itens, bling_id=None) -> dict[str, Decimal] | None:
+    """As peças que o pedido baixado passa a ter fora do Físico, pelos itens de agora; None se os
+    itens são os do livro. As linhas que ficaram seguem com o que o livro baixou: só o que saiu do
+    pedido volta e o que entrou sai, pela regra de agora (a mesma da baixa, `_pecas`). Quando a
+    conta das linhas de antes não fecha mais com o livro (código que o Estoque não tem mais, kit
+    ou armazém que mudou desde a saída e devolveria mais do que saiu), vale a conta inteira dos
+    itens de agora. Item novo que não dá para baixar sobe (ERPError): nada é acertado."""
+    antigos = json.loads(livro["itens"] or "[]")
+    if _itens_iguais(itens, antigos):
+        return None
+    novas = _pecas(db, itens, bling_id)
+    try:
+        velhas = _pecas(db, antigos, bling_id)
+    except ERPError:
+        return novas
+    ficam = defaultdict(Decimal)
+    for sku, quantidade in json.loads(livro["pecas"]).items():
+        ficam[sku] += Decimal(quantidade)
+    for sku, quantidade in novas.items():
+        ficam[sku] += quantidade
+    for sku, quantidade in velhas.items():
+        ficam[sku] -= quantidade
+    ficam = {sku: quantidade for sku, quantidade in sorted(ficam.items()) if quantidade}
+    if any(q < 0 and novas.get(sku, Decimal(0)) >= 0 for sku, q in ficam.items()):
+        return novas
+    return ficam
+
+
 # ---------------------------------------------------------------------------- os comandos
 
 CAMPOS = frozenset(
@@ -270,6 +322,8 @@ def apply(erp, db, key, kind, p):
         return _comando_pedido(erp, db, key, p)
     if kind == "stock.baixa.desfazer":
         return _comando_desfazer(erp, db, key, p)
+    if kind == "stock.baixa.acerto":
+        return _comando_acerto(erp, db, key, p)
     raise ERPError("unsupported_command", "Essa operação não está disponível no ERP local.")
 
 
@@ -351,8 +405,95 @@ def _comando_pedido(erp, db, key, p):
     }
 
 
+CAMPOS_ACERTO = frozenset({"gravacao", "bling_id", "numero", "alt_id", "quando", "texto", "itens"})
+
+
+def _comando_acerto(erp, db, key, p):
+    """O produto do pedido mudou depois da saída: o que saiu do pedido volta ao Físico e o que
+    entrou sai, com o vínculo do pedido (estorno e envio), e o livro guarda os itens de agora."""
+    if not isinstance(p, dict) or set(p) - CAMPOS_ACERTO:
+        raise ERPError("baixa_campos", "Campos do acerto do pedido inválidos.")
+    m = meta(db)
+    if m["estado"] != "ligada" or not m["gravacao"] or p.get("gravacao") != m["gravacao"]:
+        raise ERPError("baixa_desligada", "O Físico pelos pedidos está desligado.", 409)
+    quando = _instante(p.get("quando"))
+    numero = str(p.get("numero") or "").strip()[:40]
+    try:
+        bling_id = int(p["bling_id"])
+    except (KeyError, TypeError, ValueError):
+        raise ERPError("baixa_campos", "Campos do acerto do pedido inválidos.") from None
+    if quando is None or not numero:
+        raise ERPError("baixa_campos", "Campos do acerto do pedido inválidos.")
+    nada = {"feito": "nada", "bling_id": bling_id, "numero": numero}
+    livro = _livro(db, bling_id)
+    if not livro or livro["estado"] != "baixada":
+        return nada
+    itens = p.get("itens") or []
+    ficam = planejar_acerto(db, livro, itens, bling_id)
+    if ficam is None:
+        return nada
+    guardadas = {sku: Decimal(q) for sku, q in json.loads(livro["pecas"]).items()}
+    mudam = {
+        sku: ficam.get(sku, Decimal(0)) - guardadas.get(sku, Decimal(0))
+        for sku in set(ficam) | set(guardadas)
+    }
+    agora = erp.now()
+    momento = _iso(min(quando, _instante(agora)))
+    texto = str(p.get("texto") or "")[:200]
+    db.execute(LINKS)
+    # O que volta primeiro: a troca que devolve e tira a mesma peça não pede saldo.
+    for peca in sorted(mudam, key=lambda x: (mudam[x] > 0, x)):
+        quantidade = mudam[peca]
+        if not quantidade:
+            continue
+        sku, depot = armazem.onde(db, peca)
+        erp.move(
+            db,
+            key,
+            sku,
+            depot,
+            -quantidade,
+            Decimal(0),
+            MOTIVO_ACERTO.format(numero=numero),
+            livre_negativo=True,
+        )
+        movimento = db.execute(
+            "SELECT max(id) FROM movements WHERE operation_key=? AND sku=? AND depot=?",
+            (key, sku, depot),
+        ).fetchone()[0]
+        db.execute(
+            "INSERT INTO movement_orders(movement_id,number,quantity,source,shipped_at,note,who) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (movimento, numero, str(abs(quantidade)), VENDA if quantidade > 0 else ESTORNO,
+             momento, texto, QUEM),
+        )  # fmt: skip
+    db.execute("UPDATE movements SET created_at=? WHERE operation_key=?", (momento, key))
+    db.execute(
+        "UPDATE baixa_pedidos SET pecas=?,itens=?,gravado_em=? WHERE bling_id=?",
+        (dumps({sku: str(q) for sku, q in ficam.items()}), dumps(itens), agora, bling_id),
+    )
+    return {
+        "feito": "acerto",
+        "bling_id": bling_id,
+        "numero": numero,
+        "voltam": {sku: str(-q) for sku, q in sorted(mudam.items()) if q < 0},
+        "saem": {sku: str(q) for sku, q in sorted(mudam.items()) if q > 0},
+    }
+
+
 def _prefixo(gravacao) -> str:
     return f"baixa:{gravacao}:"
+
+
+def _chave_acerto(gravacao, bling_id, alt_id, itens) -> str:
+    """Uma chave por pedido, alteração e itens de chegada: a mesma leitura repetida não grava duas
+    vezes, e a tentativa que falhou (nada gravado) repete na rodada seguinte."""
+    from app.erp_local import reserva_pedidos
+
+    marca = sha1(  # noqa: S324 - só a marca dos itens na chave do comando
+        dumps(sorted(reserva_pedidos._chave_item(i) for i in itens or [])).encode()
+    ).hexdigest()[:10]
+    return f"{_prefixo(gravacao)}{int(bling_id)}:a{int(alt_id or 0)}:{marca}"
 
 
 def _chave(gravacao, bling_id, hist_id) -> str:
@@ -502,6 +643,34 @@ def sql_rodada(schema, cursor, inicio, desde, pendentes=()) -> str:
     )
 
 
+def sql_alterados(schema, desde) -> str:
+    """Os pedidos com alteração de produto (Alterar, Incluir ou Tirar: `pedido_alteracoes`) gravada
+    depois do corte e depois do último Lançar estoque deles, com os itens de agora, a última
+    alteração e a hora dela. É pouco pedido: a alteração feita antes da saída não entra (a baixa
+    já sai com os itens de agora)."""
+    from app.erp_local import reserva_pedidos
+
+    s = _ident(schema)
+    tipos = ",".join(f"'{t}'" for t in TIPOS_DE_PRODUTO)
+    return (
+        f"{MARCA} alterados */ SELECT json_build_object("
+        "'alterados', (SELECT coalesce(json_agg(t),'[]') FROM ("
+        "SELECT o.bling_id, min(o.numero) numero, min(o.situacao) situacao,"
+        " json_agg("
+        f"{reserva_pedidos.ITEM_SQL}"
+        " ORDER BY o.item_index) FILTER (WHERE o.item_codigo IS NOT NULL) itens,"
+        " min(a.alt_id) alt_id, min(a.quando) quando"
+        " FROM (SELECT x.bling_id, max(x.id) alt_id, max(x.quando) quando"
+        f" FROM {s}.pedido_alteracoes x WHERE x.tipo IN ({tipos}) AND x.bling_id IS NOT NULL"
+        f" AND x.quando >= {_momento_sql(desde)}"
+        f" AND x.quando > (SELECT max(y.quando) FROM {s}.pedido_situacao_historico y"
+        " WHERE y.bling_id=x.bling_id AND (y.acoes_previstas->>'lancar_estoque')='true')"
+        " GROUP BY x.bling_id) a"
+        f" JOIN {s}.bling_orders o ON o.bling_id=a.bling_id{reserva_pedidos.flex_sql(s)}"
+        f" GROUP BY o.bling_id ORDER BY 6 LIMIT {LIMITE_ALTERADOS}) t))"
+    )
+
+
 def _ler(reader, sql) -> dict:
     dados = reader(sql)
     if not isinstance(dados, dict):
@@ -633,6 +802,50 @@ class _Real:
             db.execute("DELETE FROM baixa_pedidos_pendentes WHERE bling_id=?", (bling_id,))
 
 
+def _acertar(erp, gravacao, alterados) -> tuple[int, list[str]]:
+    """Os pedidos baixados cujo produto mudou depois da saída (`sql_alterados`): um comando por
+    pedido. O que não coube (sem saldo, código que o Estoque não tem) não grava nada e volta na
+    rodada seguinte; pedido segurado na fila das trocas espera a vez dele. Devolve (acertados,
+    ["número: porquê", …] dos que não couberam)."""
+    feitos, presos = 0, []
+    for pedido in alterados or []:
+        try:
+            bling_id = int(pedido["bling_id"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        itens = pedido.get("itens") or []
+        numero = str(pedido.get("numero") or bling_id)
+        with erp.connection() as db:
+            livro = _livro(db, bling_id)
+            na_fila = db.execute(
+                "SELECT 1 FROM baixa_pedidos_pendentes WHERE bling_id=?", (bling_id,)
+            ).fetchone()
+        if na_fila or not livro or livro["estado"] != "baixada":
+            continue
+        if _itens_iguais(itens, json.loads(livro["itens"] or "[]")):
+            continue
+        try:
+            resultado = erp.command(
+                _chave_acerto(gravacao, bling_id, pedido.get("alt_id"), itens),
+                "stock.baixa.acerto",
+                {
+                    "gravacao": gravacao,
+                    "bling_id": bling_id,
+                    "numero": numero,
+                    "alt_id": pedido.get("alt_id"),
+                    "quando": str(pedido.get("quando") or ""),
+                    "texto": "produto alterado no pedido",
+                    "itens": itens,
+                },
+                ATOR,
+            )
+        except ERPError as erro:
+            presos.append(f"{numero}: {erro.message[:120]}")
+            continue
+        feitos += resultado.get("feito") == "acerto"
+    return feitos, presos
+
+
 def rodada(erp, reader, *, schema=None) -> dict:
     """Uma rodada do motor. Desligada, ou com a ponte do Estoque ligada, não lê nem grava nada.
     Uma falha fora da regra (base ocupada, leitura que não veio) sobe: a rodada seguinte recomeça
@@ -654,6 +867,14 @@ def rodada(erp, reader, *, schema=None) -> dict:
         sql_rodada(schema or _schema(), m["cursor"], m["inicio"], m["desde"], pendentes.items()),
     )
     conta = _percorrer(leitura, pendentes, _Real(erp, m["gravacao"]))
+    # 11/12/2026: o produto alterado depois da saída. Leitura à parte: se ela falhar, as trocas
+    # da rodada já foram feitas e o acerto fica para a seguinte.
+    acertos, acertos_presos, acertos_erro = 0, [], None
+    try:
+        alterados = _ler(reader, sql_alterados(schema or _schema(), m["desde"])).get("alterados")
+        acertos, acertos_presos = _acertar(erp, m["gravacao"], alterados)
+    except Exception as erro:  # noqa: BLE001 - o acerto não pode parar a rodada das trocas
+        acertos_erro = type(erro).__name__
     with erp.connection() as db:
         segurados = db.execute("SELECT count(*) FROM baixa_pedidos_pendentes").fetchone()[0]
         resumo = {
@@ -671,7 +892,11 @@ def rodada(erp, reader, *, schema=None) -> dict:
             "sem_registro_pedidos": [
                 str(x.get("numero")) for x in (leitura.get("sem_registro") or [])[:20]
             ],
+            "acertos": acertos,
+            "acertos_segurados": acertos_presos[:20],
         }
+        if acertos_erro:
+            resumo["acertos_erro"] = acertos_erro
         db.execute(
             "UPDATE baixa_pedidos_meta SET cursor=max(cursor,?),ultima_rodada_em=?,"
             "ultima_rodada=? WHERE id=1 AND gravacao=?",

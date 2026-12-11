@@ -102,6 +102,7 @@ async def _resposta(session: AsyncSession, numero: str, alteracao, user_flags) -
         "alteracoes": saida["alteracoes"],
         "pode_alterar": saida["pode_alterar"],
         "motivo": saida["motivo"],
+        "aviso_nota": saida["aviso_nota"],
         "pode_incluir": saida["pode_incluir"],
         "pode_tirar": saida["pode_tirar"],
         "pode_tirar_o_unico": saida["pode_tirar_o_unico"],

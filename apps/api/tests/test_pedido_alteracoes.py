@@ -9,15 +9,14 @@ O que estes testes seguram:
 - a troca boa: UM PUT (o item novo sem `id`, a mesma quantidade e o mesmo valor, a linha "TROCA"
   nas Observações), nenhuma troca de situação, 1 linha gravada com o login e a hora de Brasília,
   o espelho do item trocado com a situação, a quantidade, o valor e o pino iguais;
-- a situação fora de 6/83955/83962 recusa SEM chamar o Bling (no espelho) e também quando o GET
-  de agora diz outra;
-- nota, fila ou emissão recusam (no banco antes de tudo, no GET ao vivo e logo antes do PUT);
+- 11/12/2026 (Marco: "em qualquer etapa sem travas"): a troca vale em qualquer situação, com
+  nota, na fila ou em emissão (a nota só vira o `aviso_nota` do GET) e com o antigo com estoque;
 - erro do Bling (4xx, sem resposta, sem leitura) = nada gravado, frase sem citar o Bling;
 - sem permissão = 403 (quem não vê o Pedidos 2; quem não pode a troca do Atendimento);
 - a chave da tela (Idempotency-Key) e o lock dos robôs da NF e da prioridade;
 - M-190 (30/11/2026): o GET traz o estoque de cada produto (o saldo ao vivo e a falta para ESTE
   pedido: Em aberto pela conta FIFO do robô da NF; 83955/83962 pelo saldo < quantidade) e a troca
-  só grava com o antigo ainda sem estoque para o pedido e o novo com saldo ≥ quantidade.
+  só grava com o novo com saldo ≥ quantidade.
 """
 
 from __future__ import annotations
@@ -364,11 +363,11 @@ async def test_troca_ok_grava_uma_linha_e_nao_muda_situacao_quantidade_valor(
         AZUL_CLARO: {"disponivel": 4, "falta": False},
     }
 
-    # No Bling: o produto, o saldo (a conferência da M-190), o GET (o último antes do PUT) e UM
-    # PUT. Nenhuma troca de situação.
+    # No Bling: o produto (com o saldo do novo), o GET (o último antes do PUT) e UM PUT. Nenhuma
+    # troca de situação. Desde 11/12/2026 a troca não lê mais o saldo do produto de antes.
     assert bling.ordem() == ["PRODUTO", "GET", "PUT"]
     tipos = [c[0] for c in bling.chamadas]
-    assert tipos[: tipos.index("GET")] == ["PRODUTO", "SALDOS", "SALDOS"]
+    assert tipos[: tipos.index("GET")] == ["PRODUTO"]
     (body,) = bling.puts()
     assert body["situacao"] == {"id": 6}
     assert "total" not in body and "totalProdutos" not in body
@@ -427,6 +426,7 @@ async def test_troca_ok_grava_uma_linha_e_nao_muda_situacao_quantidade_valor(
         "numero": NUMERO,
         "pode_alterar": True,
         "motivo": None,
+        "aviso_nota": None,
         "pode_incluir": True,
         "pode_tirar": True,
         "pode_tirar_o_unico": False,
@@ -507,39 +507,37 @@ async def test_put_sem_resposta_que_aplicou_conta_como_feito(client, db, harry, 
 # ─────────────── a situação ───────────────
 
 
-@pytest.mark.parametrize("situacao", ["15", "9", "21", None])
-async def test_situacao_fora_das_tres_recusa_sem_chamar_o_bling(
+@pytest.mark.parametrize("situacao", [15, 9, 21, 12])
+async def test_em_qualquer_situacao_troca_sem_mudar_a_situacao(
     client, db, harry, monkeypatch, situacao
 ):
-    bling = await _cenario(db, monkeypatch, harry, situacao=situacao)
-    r = await _trocar(client)
-    assert r.status_code == 409
-    assert r.json()["detail"]["code"] == "situacao_nao_permite"
-    assert (
-        "Em aberto, Aguardando Cancelamento ou Verificar Cancelamento"
-        in (r.json()["detail"]["message"])
-    )
-    _sem_bling_no_texto(r)
-    assert bling.chamadas == []
-    assert await _linhas(db) == []
+    """11/12/2026 (Marco): "a parte de alterar remover add produto ali do pedido tem que deixar em
+    qualquer etapa sem travas". Antes: só em Em aberto, Aguardando e Verificar Cancelamento."""
+    bling = await _cenario(db, monkeypatch, harry, situacao=str(situacao), bling_situacao=situacao)
     g = (await client.get(f"{URL}/alteracoes")).json()
-    assert g["pode_alterar"] is False
-    assert g["motivo"] == r.json()["detail"]["message"]
+    assert (g["pode_alterar"], g["motivo"], g["aviso_nota"]) == (True, None, None)
+    # Fora das três que esperam o estoque, o saldo negativo não vira "sem estoque".
+    assert g["estoque"][ROSA] == {"disponivel": -1, "falta": False}
+    r = await _trocar(client)
+    assert r.status_code == 201, r.text
+    (body,) = bling.puts()
+    assert body["situacao"] == {"id": situacao}
+    assert bling.order["situacao"]["id"] == situacao
+    assert not [c for c in bling.chamadas if c[0] == "PATCH"]
+    assert {e[1] for e in await _espelho(db)} == {str(situacao)}
+    assert (await _linhas(db))[0].dados["situacao"] == str(situacao)
 
 
-async def test_situacao_lida_na_hora_vale_mais_que_o_espelho(client, db, harry, monkeypatch):
-    """O espelho diz Em aberto, mas o pedido já foi para Em andamento: recusa sem PUT."""
+async def test_situacao_lida_na_hora_diferente_do_espelho_nao_segura(
+    client, db, harry, monkeypatch
+):
+    """O espelho diz Em aberto, mas o pedido já foi para Em andamento: troca e a situação fica."""
     bling = await _cenario(db, monkeypatch, harry, bling_situacao=15)
     r = await _trocar(client)
-    assert r.status_code == 409
-    assert r.json()["detail"] == {
-        "code": "situacao_nao_permite",
-        "message": "O pedido está em Em andamento. Só dá para alterar o produto com o pedido em "
-        "Em aberto, Aguardando Cancelamento ou Verificar Cancelamento.",
-    }
-    assert bling.ordem() == ["PRODUTO", "GET"]
-    assert await _linhas(db) == []
-    assert await _espelho(db) == ESPELHO_ANTES
+    assert r.status_code == 201, r.text
+    assert bling.ordem() == ["PRODUTO", "GET", "PUT"]
+    assert bling.puts()[0]["situacao"] == {"id": 15}
+    assert len(await _linhas(db)) == 1
 
 
 # ─────────────── nota, fila e emissão ───────────────
@@ -582,19 +580,20 @@ async def _comando(db, *, action="import_avulsa", status="pending"):
     ],
     ids=["nf_nota", "faturamento_ok", "em_emissao", "fila_pending", "fila_claimed", "emissao"],
 )
-async def test_com_nota_ou_na_fila_recusa_sem_chamar_o_bling(
+async def test_com_nota_ou_na_fila_troca_e_a_tela_so_avisa(
     client, db, harry, monkeypatch, montar, code
 ):
+    """11/12/2026: a nota (emitida, na fila ou em emissão) não segura mais; o GET manda a frase."""
     bling = await _cenario(db, monkeypatch, harry)
     await montar(db)
-    r = await _trocar(client)
-    assert r.status_code == 409
-    assert r.json()["detail"] == {"code": code, "message": svc.TEXTOS[code]}
-    _sem_bling_no_texto(r)
-    assert bling.chamadas == []
-    assert await _linhas(db) == []
     g = (await client.get(f"{URL}/alteracoes")).json()
-    assert (g["pode_alterar"], g["motivo"]) == (False, svc.TEXTOS[code])
+    assert (g["pode_alterar"], g["motivo"]) == (True, None)
+    assert g["aviso_nota"] == svc.AVISOS_DA_NOTA[code]
+    assert "bling" not in g["aviso_nota"].lower() and "produto de antes" in g["aviso_nota"]
+    r = await _trocar(client)
+    assert r.status_code == 201, r.text
+    assert r.json()["aviso_nota"] == svc.AVISOS_DA_NOTA[code]
+    assert len(bling.puts()) == 1 and len(await _linhas(db)) == 1
 
 
 async def test_marca_de_falta_de_estoque_nao_e_nota(client, db, harry, monkeypatch):
@@ -605,17 +604,15 @@ async def test_marca_de_falta_de_estoque_nao_e_nota(client, db, harry, monkeypat
     assert r.status_code == 201, r.text
 
 
-async def test_nota_no_pedido_ao_vivo_recusa_sem_put(client, db, harry, monkeypatch):
+async def test_nota_no_pedido_ao_vivo_nao_segura(client, db, harry, monkeypatch):
     bling = await _cenario(db, monkeypatch, harry, nota=8812)
     r = await _trocar(client)
-    assert r.status_code == 409
-    assert r.json()["detail"]["code"] == "tem_nota"
-    assert bling.puts() == []
-    assert await _linhas(db) == []
+    assert r.status_code == 201, r.text
+    assert len(bling.puts()) == 1 and len(await _linhas(db)) == 1
 
 
-async def test_fila_que_aparece_antes_do_put_recusa(client, db, harry, monkeypatch):
-    """O "Enfileirar" à mão entre a leitura e o PUT: a fila é conferida de novo logo antes."""
+async def test_fila_que_aparece_antes_do_put_nao_segura(client, db, harry, monkeypatch):
+    """O "Enfileirar" à mão entre a leitura e o PUT: desde 11/12/2026 não recusa."""
     bling = await _cenario(db, monkeypatch, harry)
 
     async def _enfileirar_a_mao():
@@ -624,11 +621,8 @@ async def test_fila_que_aparece_antes_do_put_recusa(client, db, harry, monkeypat
 
     bling.antes_do_get = _enfileirar_a_mao
     r = await _trocar(client)
-    assert r.status_code == 409
-    assert r.json()["detail"]["code"] == "nota_na_fila"
-    assert bling.puts() == []
-    assert await _linhas(db) == []
-    assert await _espelho(db) == ESPELHO_ANTES
+    assert r.status_code == 201, r.text
+    assert len(bling.puts()) == 1 and len(await _linhas(db)) == 1
 
 
 async def test_troca_do_atendimento_aberta_recusa(client, db, harry, monkeypatch):
@@ -953,6 +947,7 @@ async def test_lista_mais_nova_primeiro_e_numero_sem_pedido(client, db, harry, m
         "numero": "123",
         "pode_alterar": False,
         "motivo": "Pedido não encontrado.",
+        "aviso_nota": None,
         "pode_incluir": False,
         "pode_tirar": False,
         "pode_tirar_o_unico": False,
@@ -987,7 +982,8 @@ async def test_m190_get_traz_o_estoque_de_cada_produto_lido_ao_vivo(client, db, 
 
 async def test_m190_fifo_a_peca_fica_com_o_pedido_mais_antigo(client, db, harry, monkeypatch):
     """Saldo -1 do Rosa com DOIS pedidos segurando a peça: quem ficou sem é o mais novo (o que
-    entrou depois no sistema de pedidos), não o 310854. A troca do 310854 é recusada."""
+    entrou depois no sistema de pedidos), não o 310854. Desde 11/12/2026 o 310854 troca mesmo
+    assim (antes: `ja_tem_estoque`)."""
     bling = await _cenario(db, monkeypatch, harry)
     db.add(
         BlingOrder(
@@ -1011,31 +1007,19 @@ async def test_m190_fifo_a_peca_fica_com_o_pedido_mais_antigo(client, db, harry,
     assert novo["estoque"] == {ROSA: {"disponivel": -1, "falta": True}}
 
     r = await _trocar(client)
-    assert r.status_code == 409
-    assert r.json()["detail"] == {
-        "code": "ja_tem_estoque",
-        "message": "b112.16.20.24 já tem estoque para este pedido.",
-    }
-    assert bling.puts() == []
-    assert "GET" not in bling.ordem()  # recusa antes de ler o pedido
-    assert await _linhas(db) == []
-    assert set(ESPELHO_ANTES) <= set(await _espelho(db))
+    assert r.status_code == 201, r.text
+    assert len(bling.puts()) == 1 and len(await _linhas(db)) == 1
 
 
-async def test_m190_troca_recusa_quando_o_antigo_ja_tem_estoque(client, db, harry, monkeypatch):
+async def test_m190_troca_mesmo_com_o_antigo_com_estoque(client, db, harry, monkeypatch):
+    """11/12/2026: saiu o "só o produto sem estoque para o pedido" (`ja_tem_estoque`)."""
     bling = await _cenario(db, monkeypatch, harry)
     bling.saldos[PID[ROSA]] = 0  # 0 em Em aberto: a reserva do pedido já está no saldo
     g = (await client.get(f"{URL}/alteracoes")).json()
     assert g["estoque"][ROSA] == {"disponivel": 0, "falta": False}
     r = await _trocar(client)
-    assert r.status_code == 409
-    assert r.json()["detail"] == {
-        "code": "ja_tem_estoque",
-        "message": "b112.16.20.24 já tem estoque para este pedido.",
-    }
-    _sem_bling_no_texto(r)
-    assert bling.puts() == []
-    await _sem_nada(db, None, None)
+    assert r.status_code == 201, r.text
+    assert len(bling.puts()) == 1 and "ja_tem_estoque" not in svc.TEXTOS
 
 
 async def test_m190_troca_recusa_o_novo_sem_saldo_para_a_quantidade(client, db, harry, monkeypatch):
@@ -1060,9 +1044,6 @@ async def test_m190_aguardando_e_verificar_nao_guardam_reserva_falta_e_saldo_men
     bling.saldos[PID[ROSA]] = 1
     g = (await client.get(f"{URL}/alteracoes")).json()
     assert g["estoque"][ROSA] == {"disponivel": 1, "falta": False}
-    r = await _trocar(client)
-    assert r.status_code == 409
-    assert r.json()["detail"]["code"] == "ja_tem_estoque"
     assert bling.puts() == []
     bling.saldos[PID[ROSA]] = 0
     g = (await client.get(f"{URL}/alteracoes")).json()
@@ -1071,9 +1052,11 @@ async def test_m190_aguardando_e_verificar_nao_guardam_reserva_falta_e_saldo_men
     assert r.status_code == 201, r.text
 
 
-async def test_m190_sem_leitura_do_saldo_nao_mostra_estoque_e_nao_troca(
+async def test_m190_sem_leitura_do_saldo_nao_mostra_estoque_e_troca_assim_mesmo(
     client, db, harry, monkeypatch
 ):
+    """Sem leitura do saldo a tela não mostra estoque; a troca não depende mais do saldo do
+    produto de antes (11/12/2026), só do novo, que vem na leitura do produto."""
     bling = await _cenario(db, monkeypatch, harry)
     bling.falha_saldos = True
     g = await client.get(f"{URL}/alteracoes")
@@ -1084,15 +1067,19 @@ async def test_m190_sem_leitura_do_saldo_nao_mostra_estoque_e_nao_troca(
         ROSA: {"disponivel": None, "falta": None},
     }
     r = await _trocar(client)
-    assert r.status_code == 409
-    assert r.json()["detail"]["code"] == "indisponivel"
-    assert bling.puts() == []
-    await _sem_nada(db, None, None)
+    assert r.status_code == 201, r.text
+    assert len(bling.puts()) == 1
 
 
 async def test_m190_sem_poder_alterar_o_get_nao_le_saldo(client, db, harry, monkeypatch):
-    bling = await _cenario(db, monkeypatch, harry, situacao="15")
+    bling = await _cenario(db, monkeypatch, harry)
+
+    async def _aberta(session, numero):
+        return {"id": str(uuid.uuid4()), "estado": "incerta"}
+
+    monkeypatch.setattr(troca, "troca_aberta_do_pedido", _aberta)
     g = (await client.get(f"{URL}/alteracoes")).json()
+    assert g["motivo"] == svc.TEXTOS["troca_em_andamento"] and g["aviso_nota"] is None
     assert (g["pode_alterar"], g["pode_incluir"], g["pode_tirar"], g["estoque"]) == (
         False,
         False,

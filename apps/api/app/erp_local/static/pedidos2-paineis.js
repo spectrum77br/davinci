@@ -16,7 +16,9 @@
 // Sem número do sistema: o resumo abre, mas sem frete, sem ALTERAÇÕES e sem "Alterar"; nenhuma rota do
 // DaVinci é chamada por essa venda. Nenhum texto daqui cita o Bling.
 // M-188/M-189/M-190 (30/11/2026): o estoque de cada produto após o código ("estoque N" / "sem estoque",
-// lido ao vivo pela rota das ALTERAÇÕES), o "Alterar" só no produto sem estoque, o "Incluir" (no título
+// lido ao vivo pela rota das ALTERAÇÕES), o "Alterar" em todo produto e em qualquer etapa do pedido (11/12/2026,
+// o Marco: "em qualquer etapa sem travas"; até ali só no produto sem estoque, com o pedido em Em aberto,
+// Aguardando ou Verificar Cancelamento e sem nota), o "Incluir" (no título
 // de PRODUTOS) e a lixeira de cada produto vendido; as listas do "Trocar por" e do "Incluir" vêm da
 // busca com saldo do DaVinci. Incluir e tirar só aparecem com `pode_incluir`/`pode_tirar` da rota (por
 // enquanto só administrador).
@@ -333,7 +335,7 @@ async function pvLerResumo(p){
  await Promise.all([resumo,frete,alt,sit]);
 }
 // A resposta das ALTERAÇÕES (GET, ou a das rotas que gravam): a lista, quem pode o quê e o estoque.
-const pvAltDe=d=>({estado:'ok',alteracoes:Array.isArray(d.alteracoes)?d.alteracoes:[],pode_alterar:d.pode_alterar===true,motivo:d.motivo||null,pode_incluir:d.pode_incluir===true,pode_tirar:d.pode_tirar===true,pode_tirar_o_unico:d.pode_tirar_o_unico===true,estoque:d.estoque&&typeof d.estoque==='object'?d.estoque:null});
+const pvAltDe=d=>({estado:'ok',alteracoes:Array.isArray(d.alteracoes)?d.alteracoes:[],pode_alterar:d.pode_alterar===true,motivo:d.motivo||null,aviso_nota:typeof d.aviso_nota==='string'&&d.aviso_nota.trim()?d.aviso_nota.trim():null,pode_incluir:d.pode_incluir===true,pode_tirar:d.pode_tirar===true,pode_tirar_o_unico:d.pode_tirar_o_unico===true,estoque:d.estoque&&typeof d.estoque==='object'?d.estoque:null});
 const pvCampo=(rotulo,valor)=>`<div class="pv-campo"><span class="pv-rotulo">${esc(rotulo)}</span><span class="pv-valor">${valor}</span></div>`;
 const pvTexto=t=>t===null||t===undefined||t===''?pvDash:esc(String(t));
 // Os produtos do cadastro (Produtos 2): nome e composição de cada código.
@@ -401,16 +403,18 @@ function pvEstoqueDe(p,sku){
 const PV_LIXEIRA='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
 // Por que o "Alterar" não aparece agora (a frase vem da rota; 30/11/2026: a tela só escondia o botão).
 const pvPorQueNaoAltera=p=>pvNumeroDe(p.venda)&&!pvCopia(p.venda)&&p.alt?.estado==='ok'&&p.alt.pode_alterar!==true&&p.alt.motivo?String(p.alt.motivo):'';
-// Após o código (M-190), só onde o "Alterar" apareceria: "estoque N" (o disponível, negativo vira 0) ou
-// "sem estoque · Alterar". Sem leitura do saldo: nada. A lixeira (M-189) numa coluna de 28px à direita,
-// com 2 ou mais produtos.
-const PV_DICA_COM_ESTOQUE='Estoque disponível: o produto não precisa ser trocado.';
+// Após o código (M-190), em quem pode alterar: "estoque N" (o disponível, negativo vira 0) ou "sem estoque" e,
+// desde 11/12/2026, o "Alterar" em todo produto (sem leitura do saldo: só o "Alterar"). A lixeira (M-189)
+// numa coluna de 28px à direita, com 2 ou mais produtos.
+// A nota não segura mais a alteração (11/12/2026): a rota manda a frase (`aviso_nota`) e a tela só avisa.
+const pvAvisoDaNota=p=>pvPodeAlterar(p)&&p.alt.aviso_nota?String(p.alt.aviso_nota):'';
+const PV_DICA_COM_ESTOQUE='Estoque disponível deste produto.';
 const PV_DICA_SEM_ESTOQUE='Sem estoque disponível para este pedido: dá para trocar por um produto com estoque.';
 function pvEstoqueHtml(p,i,idx){
- const e=pvPodeAlterar(p)?pvEstoqueDe(p,i.sku):null;if(!e)return '';
- const sep='<span class="pv-sep"> · </span>';
- if(e.falta)return `${sep}<span class="pv-estoque" data-pv-estoque title="${esc(PV_DICA_SEM_ESTOQUE)}">sem estoque</span>${sep}<button type="button" class="pv-alterar" data-pv-alterar="${idx}">Alterar</button>`;
- return `${sep}<span class="pv-estoque" data-pv-estoque title="${esc(PV_DICA_COM_ESTOQUE)}">estoque ${esc(qty(Math.max(0,Number(e.disponivel))))}</span>`;
+ if(!pvPodeAlterar(p))return '';
+ const e=pvEstoqueDe(p,i.sku),sep='<span class="pv-sep"> · </span>';
+ const estoque=!e?'':e.falta?`${sep}<span class="pv-estoque" data-pv-estoque title="${esc(PV_DICA_SEM_ESTOQUE)}">sem estoque</span>`:`${sep}<span class="pv-estoque" data-pv-estoque title="${esc(PV_DICA_COM_ESTOQUE)}">estoque ${esc(qty(Math.max(0,Number(e.disponivel))))}</span>`;
+ return `${estoque}${sep}<button type="button" class="pv-alterar" data-pv-alterar="${idx}">Alterar</button>`;
 }
 function pvProdutosHtml(p){
  const itens=pvProdutos(p),lixeira=pvPodeTirar(p,itens),cols=lixeira?4:3,valor=v=>p.resumoEstado==='carregando'&&(v===null||v===undefined)?'…':pvMoney(v);
@@ -421,8 +425,8 @@ function pvProdutosHtml(p){
   const comps=(i.componentes||[]).map(c=>`<tr class="pv-comp"><td><span class="pv-item-nome"${pvTip(c.nome||c.sku)}>${esc(c.nome||c.sku||pvDash)}</span><span class="pv-item-sku"><span class="pv-mono">${esc(c.sku||pvDash)}</span></span></td><td class="pv-right">${esc(c.quantidade||pvDash)}</td><td class="pv-right">${pvDash}</td>${lixeira?'<td></td>':''}</tr>`).join('');
   return own+comps+(idx===naTroca?pvTrocarHtml(p,cols):'')+(idx===naLixeira?pvTirarHtml(p,itens,cols):'');
  }).join('')||`<tr><td colspan="3" class="pv-cinza">${pvDash}</td></tr>`;
- const porque=pvPorQueNaoAltera(p),incluir=p.incluir&&pvPodeIncluir(p)?pvIncluirHtml(p,cols):'';
- return `<div class="pv-moldura"><table class="pv-tabela pv-tabela-produtos"><colgroup><col><col class="pv-c44"><col class="pv-c96">${lixeira?'<col class="pv-c28">':''}</colgroup><thead><tr><th>Produto</th><th class="pv-right">Qtd</th><th class="pv-right">Valor total</th>${lixeira?'<th aria-label="Tirar"></th>':''}</tr></thead><tbody>${rows}${incluir}</tbody></table></div>${porque?`<p class="pv-painel-nota" data-pv-sem-alterar>${esc(porque)}</p>`:''}`;
+ const porque=pvPorQueNaoAltera(p),nota=pvAvisoDaNota(p),incluir=p.incluir&&pvPodeIncluir(p)?pvIncluirHtml(p,cols):'';
+ return `<div class="pv-moldura"><table class="pv-tabela pv-tabela-produtos"><colgroup><col><col class="pv-c44"><col class="pv-c96">${lixeira?'<col class="pv-c28">':''}</colgroup><thead><tr><th>Produto</th><th class="pv-right">Qtd</th><th class="pv-right">Valor total</th>${lixeira?'<th aria-label="Tirar"></th>':''}</tr></thead><tbody>${rows}${incluir}</tbody></table></div>${porque?`<p class="pv-painel-nota" data-pv-sem-alterar>${esc(porque)}</p>`:''}${nota?`<p class="pv-painel-nota" data-pv-aviso-nota>${esc(nota)}</p>`:''}`;
 }
 function pvResumoHtml(p){
  const v=p.venda,r=p.resumo,c=r?.cliente||{},n=pvNumeroDe(v);
@@ -461,7 +465,7 @@ function pvFecharCaixas(p){
 const pvEnviando=p=>!!(p.trocar?.enviando||p.incluir?.enviando||p.tirar?.enviando);
 function pvTrocarAbrir(idx){
  const p=pvPainel;if(!p||!pvPodeAlterar(p)||pvEnviando(p))return;
- const item=pvProdutos(p)[idx];if(!item||pvEstoqueDe(p,item.sku)?.falta!==true)return;
+ const item=pvProdutos(p)[idx];if(!item)return;
  if(p.trocar&&pvMesmo(p.trocar.sku_antes,item.sku)){pvFecharCaixas(p);pvPainelDesenhar();return;}
  pvFecharCaixas(p);actionKeysPrune();
  p.trocar={sku_antes:String(item.sku),quantidade:pvQtyNumber(item.quantidade)||1,q:'',escolhido:'',enviando:false,escopo:actionUuid(),busca:{estado:'vazio',itens:[],total:0},seq:0};
