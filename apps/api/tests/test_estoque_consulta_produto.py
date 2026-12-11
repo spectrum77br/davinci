@@ -351,6 +351,40 @@ async def test_editar_grava_so_a_lista_com_o_efeito_e_o_registro_do_administrado
 
 
 @pytest.mark.asyncio
+async def test_o_aviso_de_ean_repetido_nao_diz_o_produto_de_fora_das_tags(
+    db,
+    client,
+    auth_as,
+    make_user,
+    erp,
+    cena,
+    monkeypatch,
+):
+    """O EAN que já está em outro produto grava assim mesmo e avisa (M-186). A frase do
+    administrador diz o código e o nome do outro; a de quem tem cerca, não: o x001.ci (outra tag, e
+    inativo) responde 404 para ela, e o aviso não pode contar que ele existe."""
+    ean = "7891000315507"
+    db.add(ProdutoRegra(sku_base="x001", ean=ean))
+    await db.commit()
+    auth_as(await _pessoa(db, make_user, ["pi"], EDITAR))
+    assert (await _abrir(client, "x001.ci")).status_code == 404
+    r = await client.put(ROTA, json={"sku": "a001.pi", "ean": ean})
+    assert r.status_code == 200, r.text
+    assert (r.json()["ean"], r.json()["avisos"]) == (
+        ean,
+        ["Atenção: este EAN já está em outro produto."],
+    )
+    assert "x001" not in r.text and "Inativo" not in r.text
+    assert (await db.get(ProdutoRegra, "a001", populate_existing=True)).ean == ean
+    # O administrador da lista do ERP (sem cerca) lê a frase inteira, a da página dele.
+    monkeypatch.setattr(get_settings(), "erp_usuarios", cena.admin.email)
+    auth_as(cena.admin)
+    r = await client.put(ROTA, json={"sku": "a001.pi", "ean": ean})
+    assert r.status_code == 200, r.text
+    assert r.json()["avisos"] == ["Atenção: o mesmo EAN está em x001 (Inativo)."]
+
+
+@pytest.mark.asyncio
 async def test_garantia_e_produto_modelo_quando_o_produto_os_tem(
     db,
     client,

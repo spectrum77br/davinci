@@ -22,8 +22,9 @@ Pedido do dono (11/12/2026, para o pessoal de vendas: "em estoque e em pedidos e
         administrador, routers/erp_gate.py: fica em events.actor);
       - Cor, Produto modelo, Garantia e EAN: a própria rota PUT /api/produto-regras/{sku} do
         administrador (routers/produto_regras.gravar), chamada com a pessoa — gravar_campos com o
-        id dela (Histórico pelo gatilho), o mesmo acerto da linha da tela Vendas e o mesmo aviso
-        de EAN.
+        id dela (Histórico pelo gatilho) e o mesmo acerto da linha da tela Vendas. O EAN repetido
+        grava e avisa como lá, mas o aviso de quem tem cerca não diz o código nem o nome do outro
+        produto (`AVISO_EAN_REPETIDO`): ele pode ser de fora das tags dela.
     O único comando do ERP que esta porta manda é product.update, só com `data` (nada de custo,
     situação, estrutura, categoria ou tipo): não cria, copia nem reativa código (regra sem tag).
   * A ordem do PUT: permissão (403) → cerca (404) → o corpo (campo fora da lista = 403; campo da
@@ -75,6 +76,10 @@ MEDIDAS = ("comprimento", "largura", "altura", "peso")
 CHAVES_DO_CORPO = frozenset({"sku", "versao", *CAMPOS})
 COLUNA_DO_CAMPO = {"cor_id": "cor", "produto_modelo_id": "produto_modelo"}
 COMANDOS_DO_ERP = frozenset({"product.update"})
+# O aviso de EAN repetido de quem tem cerca: sem o código e sem o nome do OUTRO produto (a frase do
+# produto-regras, produto_ean.aviso_repetido, diz os dois, e a busca dela varre os produtos de
+# todas as tags, ativos, inativos e excluídos).
+AVISO_EAN_REPETIDO = "Atenção: este EAN já está em outro produto."
 
 
 class NaoEncontradoError(Exception):
@@ -412,7 +417,9 @@ async def gravar(session: AsyncSession, user: User, corpo: Any) -> dict[str, Any
                 e.status_code if e.status_code in (400, 409) else 422,
             ) from None
         if isinstance(saida.get("ean_aviso"), str):
-            avisos.append(saida["ean_aviso"])
+            # Fora das tags da pessoa o outro produto responde 404: o aviso não pode dizer que ele
+            # existe com tal código e tal nome. Só o administrador (sem cerca) lê a frase inteira.
+            avisos.append(saida["ean_aviso"] if tags is None else AVISO_EAN_REPETIDO)
     if do_erp:
         ja = (
             " Cor, Produto modelo, Garantia e EAN já foram gravados; a descrição e as medidas, não."

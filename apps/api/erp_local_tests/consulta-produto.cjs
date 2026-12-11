@@ -169,13 +169,14 @@ test('Editar: só as caixas da lista abrem; o Salvar manda SÓ o que mudou, most
  const enviado=new w.Event('submit',{bubbles:true,cancelable:true});d.querySelector('[data-cons-form]').dispatchEvent(enviado);assert.equal(enviado.defaultPrevented,true);
  // Voltar com alteração sem salvar: avisa primeiro e fica.
  d.querySelector('[data-cons-voltar]').click();await settle();assert.ok(pagina());assert.match(e.aviso(),/alterações não salvas/);
- f.avisos=['Este EAN também está em a777.'];
+ f.avisos=['Atenção: este EAN já está em outro produto.'];
  d.querySelector('[data-cons-salvar]').click();await settle();
  assert.equal(e.puts().length,1);
  assert.deepEqual([e.puts()[0].path,e.puts()[0].credentials],['/api/estoque/consulta/produto','same-origin']);
  assert.deepEqual(e.puts()[0].body,{sku:'a001.ci',versao:4,nome:'Fone A001 - Azul',cor_id:AZUL,comprimento:'18,5'});
- // A página com o que o servidor gravou, a versão nova guardada e o aviso (com o do EAN repetido).
- assert.equal(e.aviso(),'Alterações salvas. Este EAN também está em a777.');
+ // A página com o que o servidor gravou, a versão nova guardada e o aviso (com o do EAN repetido: a frase do
+ // servidor para quem tem cerca, sem o código e sem o nome do outro produto).
+ assert.equal(e.aviso(),'Alterações salvas. Atenção: este EAN já está em outro produto.');
  assert.deepEqual([e.campo('nome').value,e.campo('cor_id').value,e.campo('comprimento').value,e.n.produto().dados.versao],['Fone A001 - Azul',AZUL,'18,50',5]);
  assert.equal(e.caminhos().filter(c=>c==='GET /api/estoque/consulta').length,2,'a lista foi relida');
  // Apagar a medida e a Garantia manda null; a Cor em "—" também. Agora sem nada pendente, o Voltar sai direto.
