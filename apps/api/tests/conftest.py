@@ -935,6 +935,19 @@ def auth_as() -> Callable[[User | None], None]:
     app.dependency_overrides.clear()
 
 
+@pytest.fixture
+def tela_antiga_aberta(monkeypatch: pytest.MonkeyPatch) -> None:
+    """11/12/2026: as três listas do Controle de Estoque (GET /api/estoque/pedidos, /produtos e
+    /envios) respondem 409 "aperte F5" ao pessoal de estoque, que já trabalha na tela Pedidos
+    (routers/estoque.da_tela_antiga). Os testes das regras dessas listas (a cerca de tag e de
+    equipe, o vídeo, o Flex: as mesmas contas que a tela Pedidos usa) continuam a pedi-las como o
+    operador; este fixture tira só o aviso. O aviso em si está em
+    tests/test_pedidos_estoque_migracao.py."""
+    from app.routers import estoque
+
+    monkeypatch.setattr(estoque, "_ja_trabalha_na_tela_pedidos", lambda user: False)
+
+
 @pytest_asyncio.fixture
 async def client() -> AsyncIterator[AsyncClient]:
     transport = ASGITransport(app=app)

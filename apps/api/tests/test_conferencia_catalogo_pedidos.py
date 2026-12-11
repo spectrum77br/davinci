@@ -11,6 +11,9 @@ from sqlalchemy import select
 from app.models import BlingEnvioEvento, Product, StockCheck
 from app.services import estoque_movimentacao as mov
 
+# As listas do Controle de Estoque pedidas como o operador: ver conftest.tela_antiga_aberta.
+pytestmark = pytest.mark.usefixtures("tela_antiga_aberta")
+
 
 @pytest.mark.parametrize("dias_atras", [0, 1])
 async def test_conferencia_legada_reenvio_e_observacao_preservam_saldos(

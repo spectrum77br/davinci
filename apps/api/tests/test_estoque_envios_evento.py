@@ -32,6 +32,9 @@ from app.models import (
     UserStatus,
 )
 
+# As listas do Controle de Estoque pedidas como o operador: ver conftest.tela_antiga_aberta.
+pytestmark = pytest.mark.usefixtures("tela_antiga_aberta")
+
 # Dia claramente no passado: garante v_old_day != hoje no re-carimbo.
 _DIA_ERRADO = date(2020, 1, 1)
 

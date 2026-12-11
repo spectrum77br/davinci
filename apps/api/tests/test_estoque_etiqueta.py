@@ -27,6 +27,9 @@ from app.services.nf_etiqueta_declaracao import (
 )
 from tests.declaracao_sintetica import declaracao_upseller
 
+# As listas do Controle de Estoque pedidas como o operador: ver conftest.tela_antiga_aberta.
+pytestmark = pytest.mark.usefixtures("tela_antiga_aberta")
+
 PERM_VIEW = {"controle_estoque": {"view": True, "edit": False, "delete": False}}
 
 # PDF mínimo (header, sem páginas) — o resize falha e o serve DEGRADA pro blob

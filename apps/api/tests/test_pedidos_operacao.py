@@ -11,6 +11,9 @@ from app.routers import pedidos_operacao
 from app.services import pedidos_estoque_catalogo
 from app.services.estoque_movimentacao import ErpForaError
 
+# As listas do Controle de Estoque pedidas como o operador: ver conftest.tela_antiga_aberta.
+pytestmark = pytest.mark.usefixtures("tela_antiga_aberta")
+
 URL = "/api/estoque/pedidos/operacao"
 PERIODO = {"data_inicio": "2026-11-18", "data_fim": "2026-11-18"}
 PERMISSAO = {"controle_estoque": {"view": True}}

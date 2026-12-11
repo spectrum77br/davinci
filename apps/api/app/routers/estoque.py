@@ -483,10 +483,35 @@ async def _produtos_do_espelho(session, tags, estoque_filter, is_historical):
     ]
 
 
+# 11/12/2026 (Eduardo: "para ele está aparecendo Controle de Estoque, era para estar aparecendo
+# Pedidos... corrigir urgente"): a tela Controle de Estoque saiu para o pessoal de estoque em 10/12,
+# mas a página que já estava aberta no navegador (uma delas desde antes de 08/12) não recarrega
+# sozinha e continuou pedindo as listas de lá. Para quem já trabalha na tela Pedidos
+# (erp_acesso.operador_de_estoque), as três listas que só a tela antiga pede respondem 409 com o
+# aviso: a tela antiga mostra o `code` em vermelho no lugar da lista, e o F5 abre a tela Pedidos. O
+# administrador segue com o Controle de Estoque; a etiqueta, o ✓ e o resto (que a tela Pedidos e o
+# Estoque também usam) não mudam.
+TELA_MUDOU = "A tela mudou: aperte F5 (atualizar a página) para abrir a tela Pedidos."
+
+
+def _ja_trabalha_na_tela_pedidos(user: User) -> bool:
+    return user.role != UserRole.ADMIN and erp_acesso.operador_de_estoque(user)
+
+
+async def da_tela_antiga(
+    user: Annotated[User, Depends(require_permission("controle_estoque", "view"))],
+) -> User:
+    if _ja_trabalha_na_tela_pedidos(user):
+        raise HTTPException(
+            409, detail={"code": TELA_MUDOU, "message": TELA_MUDOU, "recarregar": True}
+        )
+    return user
+
+
 @router.get("/produtos")
 async def list_estoque_produtos(
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("controle_estoque", "view"))],
+    user: Annotated[User, Depends(da_tela_antiga)],
     data_inicio: date | None = Query(None),
     data_fim: date | None = Query(None),
     tag: str | None = Query(None),  # admin-only override
@@ -684,7 +709,7 @@ async def list_estoque_produtos(
 @router.get("/pedidos")
 async def list_estoque_pedidos(
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("controle_estoque", "view"))],
+    user: Annotated[User, Depends(da_tela_antiga)],
     data_inicio: date | None = Query(None),
     data_fim: date | None = Query(None),
     status_filter: str | None = Query(None, alias="status"),  # enviado | nao_enviado | previsao
@@ -1919,7 +1944,7 @@ async def chamados_atraso_abrir(
 @router.get("/envios")
 async def list_estoque_envios(
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("controle_estoque", "view"))],
+    user: Annotated[User, Depends(da_tela_antiga)],
     data_inicio: date | None = Query(None),
     data_fim: date | None = Query(None),
     tag: str | None = Query(None),

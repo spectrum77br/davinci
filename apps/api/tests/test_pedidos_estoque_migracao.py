@@ -340,3 +340,44 @@ async def test_a_soma_dos_grupos_nao_apaga_o_layout_liberado():
     atual = {**ESTOQUE, erp_acesso.LAYOUT_LIBERADO: True}
     novo = acesso_grupos.calcular(atual, [{"controle_estoque": {"view": True}}])
     assert novo[erp_acesso.LAYOUT_LIBERADO] is True
+
+
+# ── A tela antiga aberta no navegador (11/12) ───────────────────────────────────────────────────
+# Eduardo: "para ele está aparecendo Controle de Estoque, era para estar aparecendo Pedidos". A
+# página aberta desde antes da publicação não recarrega sozinha; as três listas que só ela pede
+# passam a responder o aviso para quem já trabalha na tela Pedidos.
+
+LISTAS_DA_TELA_ANTIGA = ("/api/estoque/pedidos", "/api/estoque/produtos", "/api/estoque/envios")
+
+
+async def test_a_tela_antiga_avisa_o_operador_para_recarregar(client, erp, pessoa_de, auth_as):
+    from app.routers import estoque
+
+    azeroth = await pessoa_de(role=UserRole.USER, permissions=ESTOQUE, stock_tags=["ra"])
+    assert erp_acesso.operador_de_estoque(azeroth)
+    auth_as(azeroth)
+    for rota in LISTAS_DA_TELA_ANTIGA:
+        r = await client.get(rota)
+        assert r.status_code == 409, rota
+        detalhe = r.json()["detail"]
+        # A tela antiga mostra o `code` em vermelho (errorText = e.data.detail.code).
+        assert detalhe["code"] == estoque.TELA_MUDOU and "F5" in detalhe["code"], rota
+        assert detalhe["recarregar"] is True
+    # A tela Pedidos continua funcionando para ele (a lista dela e a etiqueta não passam por aqui).
+    assert (await client.post(ROTA, json={})).status_code == 200
+
+
+async def test_a_tela_antiga_continua_para_o_administrador_e_para_quem_nao_migrou(
+    client, erp, pessoa_de, auth_as
+):
+    admin = await pessoa_de(role=UserRole.ADMIN, permissions=ESTOQUE, stock_tags=[])
+    auth_as(admin)
+    for rota in LISTAS_DA_TELA_ANTIGA:
+        assert (await client.get(rota)).status_code == 200, rota
+    # Sem tag de estoque a pessoa não foi para a tela Pedidos: segue como era (403 da cerca de
+    # tags).
+    jinshi = await pessoa_de(role=UserRole.USER, permissions=ESTOQUE, stock_tags=[])
+    assert not erp_acesso.operador_de_estoque(jinshi)
+    auth_as(jinshi)
+    r = await client.get("/api/estoque/pedidos")
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "no_stock_tag"

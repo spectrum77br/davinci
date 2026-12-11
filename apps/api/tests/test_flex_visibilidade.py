@@ -21,6 +21,9 @@ from app.config import Settings
 from app.models import BlingOrder, FlexPedido, Logistica, UserRole, UserStatus
 from app.services import flex_config
 
+# As listas do Controle de Estoque pedidas como o operador: ver conftest.tela_antiga_aberta.
+pytestmark = pytest.mark.usefixtures("tela_antiga_aberta")
+
 # Usuário comum com tudo que as telas pedem — o que barra o Flex é o papel.
 PERMS = {
     "logistica": {"view": True, "edit": True},

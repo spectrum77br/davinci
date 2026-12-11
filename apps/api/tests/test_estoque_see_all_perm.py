@@ -24,6 +24,9 @@ from app.models import (
     UserStatus,
 )
 
+# As listas do Controle de Estoque pedidas como o operador: ver conftest.tela_antiga_aberta.
+pytestmark = pytest.mark.usefixtures("tela_antiga_aberta")
+
 PERM_EDIT = {"controle_estoque": {"view": True, "edit": True, "delete": False}}
 PERM_SEE_ALL = {
     "controle_estoque": {"view": True, "edit": True, "delete": False},

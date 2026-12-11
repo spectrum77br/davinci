@@ -39,7 +39,8 @@ from app.models import (
 from app.models.logistica import Logistica
 from app.models.nf import NfEtiquetaArquivo
 
-pytestmark = pytest.mark.asyncio
+# As listas do Controle de Estoque pedidas como o operador: ver conftest.tela_antiga_aberta.
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("tela_antiga_aberta")]
 
 PERM = {
     "controle_estoque": {"view": True, "edit": True, "delete": False},
