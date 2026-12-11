@@ -160,9 +160,12 @@ async def test_m633_filtro_por_centro_de_custo(db, client, auth_as, erp, cena, v
 
 
 @pytest.mark.asyncio
-async def test_m633_cerca_por_tag_e_marcas_de_quem_pede(
+async def test_conferencia_so_do_administrador_e_a_movimentacao_segue_por_tag(
     db, client, auth_as, erp, cena, monkeypatch
 ):
+    """11/12/2026 (dono: "a aba Conferência é só do administrador"): quem entra por tag lê a
+    Movimentação (a cerca por tag intacta) e recebe 403 admin_only na Conferência; o
+    administrador lê as duas como antes."""
     monkeypatch.setattr(svc, "SO_ADMINISTRADOR", False)
     await _cena_m633(db, erp, cena)
     pi = await _usuario(db, "operador pi", UserRole.USER, tags=["pi"])
@@ -170,38 +173,68 @@ async def test_m633_cerca_por_tag_e_marcas_de_quem_pede(
         db, "gerente", UserRole.USER, tags=["pi"], perms={**VER, "controle_estoque_see_all": True}
     )
     sem_tag = await _usuario(db, "sem tag", UserRole.USER, tags=[])
-
-    # Quem só vê a .pi recebe só a coluna .pi; as marcas do administrador não são dele.
-    auth_as(pi)
-    r = await _pegar(client, de=DIA, ate=DIA2)
-    assert r.status_code == 200, r.text
-    assert r.json()["tags"] == [".pi"]
-    assert r.json()["dias"] == [
-        {"data": DIA, "pedidos": {".pi": []}},
-        {"data": DIA2, "pedidos": {".pi": []}},
-    ]
     marcar(db, pi, "a001.pi", DIA, brasilia(DIA, 19))
     await db.commit()
-    r = await _pegar(client, de=DIA, ate=DIA2)
-    assert r.json()["dias"] == [
-        {"data": DIA, "pedidos": {".pi": ["350100", "350101"]}},
-        {"data": DIA2, "pedidos": {".pi": []}},
-    ]
-    # Quem vê as marcas de todos: as do administrador também.
-    auth_as(gerente)
-    r = await _pegar(client, de=DIA, ate=DIA2)
-    assert r.json()["dias"] == [
-        {"data": DIA, "pedidos": {".pi": ["350100", "350101"]}},
-        {"data": DIA2, "pedidos": {".pi": ["350102"]}},
-    ]
-    auth_as(sem_tag)
-    r = await _pegar(client, de=DIA, ate=DIA2)
-    assert (r.status_code, r.json()["detail"]) == (403, {"code": "no_stock_tag"})
-    # Com a chave da Movimentação ligada: só administrador, como lá.
-    monkeypatch.setattr(svc, "SO_ADMINISTRADOR", True)
+
+    # Operador com tag, também o que vê as marcas de todos, e o sem tag: 403 admin_only, com
+    # qualquer período (a recusa vem antes da conta do período e da cerca por tag).
+    for pessoa in (pi, gerente, sem_tag):
+        auth_as(pessoa)
+        for params in ({"de": DIA, "ate": DIA2}, {"de": DIA, "ate": DIA, "centro": "Mala"}, {}):
+            r = await client.get("/api/estoque/conferencia", params=params)
+            assert (r.status_code, r.json()["detail"]) == (403, {"code": "admin_only"}), (
+                pessoa.name,
+                params,
+            )
+
+    # A Movimentação continua de quem entra por tag, com a cerca: só os códigos da .pi, e as
+    # rotas de entradas e saídas recusam o código de outra tag.
     auth_as(pi)
+    mov = await client.get("/api/estoque/movimentacao", params={"de": DIA, "ate": DIA2})
+    assert mov.status_code == 200, mov.text
+    skus = [x["sku"] for x in mov.json()["data"]]
+    assert skus and all(s.endswith(".pi") for s in skus), skus
+    assert {"a001.pi", "a002.pi"} <= set(skus)
+    a001 = next(x for x in mov.json()["data"] if x["sku"] == "a001.pi")
+    assert sorted(a001["pedidos_conferidos"]) == ["350100", "350101"]
+    r = await client.get(
+        "/api/estoque/movimentacao/saidas", params={"sku": "a001.pi", "de": DIA, "ate": DIA2}
+    )
+    assert r.status_code == 200, r.text
+    r = await client.get(
+        "/api/estoque/movimentacao/saidas", params={"sku": "a001.ci", "de": DIA, "ate": DIA2}
+    )
+    assert (r.status_code, r.json()["detail"]) == (403, {"code": "tag_not_allowed"})
+    auth_as(sem_tag)
+    r = await client.get("/api/estoque/movimentacao", params={"de": DIA, "ate": DIA2})
+    assert (r.status_code, r.json()["detail"]) == (403, {"code": "no_stock_tag"})
+
+    # O administrador: a Conferência igual a antes (todas as tags, as marcas dele e as de todos).
+    auth_as(cena.admin)
     r = await _pegar(client, de=DIA, ate=DIA2)
-    assert (r.status_code, r.json()["detail"]) == (403, {"code": "admin_only"})
+    assert r.status_code == 200, r.text
+    assert r.json()["tags"] == TAGS
+    assert r.json()["dias"] == [
+        {"data": DIA, "pedidos": {**_vazio(), ".ci": ["350100"], ".pi": ["350100", "350101"]}},
+        {"data": DIA2, "pedidos": {**_vazio(), ".pi": ["350102"]}},
+    ]
+    assert (
+        await client.get("/api/estoque/movimentacao", params={"de": DIA, "ate": DIA2})
+    ).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_conferencia_de_outro_administrador_sem_tag_continua_200(
+    db, client, auth_as, erp, cena
+):
+    """O papel é que decide (services/estoque_movimentacao.admin): outro administrador, sem tag
+    nenhuma, lê a Conferência inteira."""
+    await _cena_m633(db, erp, cena)
+    outro = await _usuario(db, "outro administrador", UserRole.ADMIN, tags=[])
+    auth_as(outro)
+    r = await _pegar(client, de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    assert r.json()["tags"] == TAGS
 
 
 @pytest.mark.asyncio

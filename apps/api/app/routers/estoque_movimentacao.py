@@ -24,6 +24,8 @@ nao_encontrado). Nada guardado entre pessoas. Regras e fontes em services/estoqu
       {"de", "ate", "tags": [...], "centros": [...], "dias": [{data, pedidos: {tag: [números]}}]}
       os pedidos conferidos (a regra de pedidos_conferidos) por dia em cada tag de envio, cada
       pedido uma vez por tag, no primeiro dia; centro opcional e repetível (sem ele, todos)
+      SÓ ADMINISTRADOR (dono, 11/12/2026: "a aba Conferência é só do administrador"): os outros,
+      403 admin_only, também quem tem o Controle de Estoque "ver" e tag (esse lê a Movimentação)
 
 Recusas: 422 periodo "Período inválido." (vazio, inválido ou invertido); 503
 movimentacao_indisponivel "Não foi possível ler a movimentação." (ERP fora: nunca zero).
@@ -125,7 +127,8 @@ async def movimentacao_saidas(
 
 
 # M-633: Estoque › aba Conferência — os pedidos conferidos por dia em cada armazém (tag de envio).
-# Mesma permissão, mesma cerca por tag e mesmas recusas da Movimentação.
+# Mesmas recusas da Movimentação. 11/12/2026 (dono): só o administrador lê (403 admin_only para os
+# outros, antes de qualquer outra conta); a Movimentação continua de quem entra por tag.
 conferencia_router = APIRouter(prefix="/api/estoque/conferencia", tags=["estoque"])
 
 
@@ -137,6 +140,8 @@ async def conferencia(
     ate: str | None = Query(None),
     centro: list[str] | None = Query(None),
 ) -> dict[str, Any]:
+    if not svc.admin(user):
+        raise HTTPException(403, detail={"code": "admin_only"})
     inicio, fim = _entrar(user, de, ate)
     try:
         return await svc.conferencia(session, user, inicio, fim, centro or [])
