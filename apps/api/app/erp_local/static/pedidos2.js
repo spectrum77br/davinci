@@ -250,7 +250,14 @@ function pvOptions(key){
  if(key==='plataforma')return pvOpcoes.plataformas.map(p=>[String(p.id),String(p.nome||p.id)]).sort((a,b)=>pvAZ(a[1],b[1]));
  if(key==='conta')return pvOpcoes.contas.map(c=>[`${c.channel}|${c.store_id}`,String(c.nome||c.store_id),String(c.plataforma||channelNames[c.channel]||c.channel)]).sort((a,b)=>pvAZ(a[2],b[2])||pvAZ(a[1],b[1]));
  if(key==='equipe')return [...pvOpcoes.equipes.map(e=>[e,e]).sort((a,b)=>pvAZ(a[1],b[1])),['sem','Sem equipe']];
- if(key==='situacao')return [...pvSituationList().map(s=>[s.id,s.nome]).sort((a,b)=>pvAZ(a[1],b[1])),['sem','Sem situação']];
+ if(key==='situacao'){
+  // 11/12/2026: para o armazém o menu são as três que ele lê, sempre e na ordem do trabalho (Em aberto, Em digitação,
+  // Em andamento) — também com a lista vazia (sem isso o menu caía em todas as situações do Bling) e sem "Sem
+  // situação" (a venda sem pedido no sistema fica fora da cerca dele: nunca traria nada).
+  const doArmazem=pvConsulta()?pvDoGrupo().situacoes:null;
+  if(doArmazem){const nomes={6:'Em aberto',15:'Em andamento',21:'Em digitação',...pvNames()};return doArmazem.map(id=>[String(id),String(nomes[id]??id)]);}
+  return [...pvSituationList().map(s=>[s.id,s.nome]).sort((a,b)=>pvAZ(a[1],b[1])),['sem','Sem situação']];
+ }
  if(key==='produtos_categoria')return [...[...pvOpcoes.categorias].sort(pvAZ).map(c=>[c,c]),['sem','Sem categoria']];
  if(key==='tag_envio')return [...[...pvOpcoes.tags].sort(pvAZ).map(t=>[t,t]),['sem','Sem tag']];
  if(key==='categoria_venda')return [...pvRuleValues('categoria_venda').map(v=>[v,v]),['sem','Sem categoria de venda']];

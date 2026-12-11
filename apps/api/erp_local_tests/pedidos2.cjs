@@ -2464,9 +2464,11 @@ test('11/12 consulta: the warehouse staff (the server fences the list on Em aber
  assert.ok(!('cerca' in e.ultima()),'a cerca é do servidor, a tela não manda');
  const botao=()=>d.querySelector('[data-pv-menu="situacao"]');
  assert.equal(botao().textContent.trim(),'Situação','sem contagem: nada marcado');
- // O menu só oferece as três (mais "Sem situação", que para ele nunca traz nada), e ele fica com uma só se quiser.
+ // O menu são as três, na ordem do trabalho e sem "Sem situação" (a venda sem pedido fica fora da cerca dele), e ele
+ // fica com uma só se quiser.
  e.menu('situacao');
- assert.deepEqual([...d.querySelectorAll('[data-pv-option="situacao"]')].map(c=>[c.value,c.checked]),[['6',false],['15',false],['21',false],['sem',false]]);
+ const caixas=doc=>[...doc.querySelectorAll('[data-pv-option="situacao"]')].map(c=>[c.value,c.closest('label').textContent.trim(),c.checked]);
+ assert.deepEqual(caixas(d),[['6','Em aberto',false],['21','Em digitação',false],['15','Em andamento',false]]);
  e.change(e.option('data-pv-option','situacao','21'),true);await settle();
  assert.deepEqual(e.ultima(),{situacoes:[21],offset:0,limit:50});
  assert.equal(botao().textContent.trim(),'Situação (1)');
@@ -2481,6 +2483,15 @@ test('11/12 consulta: the warehouse staff (the server fences the list on Em aber
  assert.deepEqual(livre.consultas().map(c=>c.body),[{situacoes:[6],offset:0,limit:50}]);
  const consulta=await setupConsulta(EU_PEDIDOS);
  assert.deepEqual(consulta.consultas().map(c=>c.body),[{situacoes:[6],offset:0,limit:50}]);
+ // Com a lista vazia (armazém sem pedido agora) o ERP não manda opções e manda o nome de todas as situações do Bling:
+ // o menu dele continua nas três, não vira o de todas.
+ const semPedido=await setupConsulta({...EU_PEDIDOS,colunas:trava},{prepara:f=>{f.consultaResp=[200,{items:[],total:0,offset:0,limit:50,
+  situations:{6:'Em aberto',9:'Atendido',12:'Cancelado',15:'Em andamento',21:'Em digitação',83953:'Entregue'},opcoes:{...CONSULTA_OPCOES,situacoes:[]}}];}});
+ semPedido.menu('situacao');
+ assert.deepEqual(caixas(semPedido.d),[['6','Em aberto',false],['21','Em digitação',false],['15','Em andamento',false]]);
+ // Quem não é travado continua com o menu de sempre (o que os pedidos trazem, A–Z, e "Sem situação").
+ livre.menu('situacao');
+ assert.deepEqual(caixas(livre.d).map(c=>c[0]),['6','21','sem']);
  // Uma lista vazia de situações não é trava (nada a abrir de uma vez): Em aberto, como sempre.
  const vazia=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:[],sem_layout:true,situacoes:[]}}});
  assert.deepEqual(vazia.consultas().map(c=>c.body),[{situacoes:[6],offset:0,limit:50}]);

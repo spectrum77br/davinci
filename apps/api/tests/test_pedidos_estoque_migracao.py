@@ -401,6 +401,29 @@ async def test_o_armazem_le_so_em_aberto_em_digitacao_e_em_andamento(
         assert numeros(await client.post(ROTA, json={})) == [V2, PI], fora
 
 
+async def test_o_gerente_de_etiquetas_tambem_fica_nas_tres_situacoes(
+    client, erp, pessoa_de, auth_as
+):
+    # Todas as tags nos pedidos, sem tag de estoque: antes não tinha cerca nenhuma (lia tudo);
+    # agora a cerca dele é só a das situações — todas as tags, dentro das três.
+    gerente = await pessoa_de(
+        role=UserRole.USER,
+        permissions={**ESTOQUE, "controle_estoque_pedidos_todas_tags": True},
+        stock_tags=[],
+    )
+    assert erp_acesso.operador_de_estoque(gerente)
+    cerca = await svc.cerca(None, gerente)
+    assert cerca["tags"] is None and cerca["equipes"] is None
+    assert cerca["situacoes"] == ["6", "21", "15"]
+    auth_as(gerente)
+    r = await client.post(ROTA, json={})
+    assert numeros(r) == [PI] and r.json()["total"] == 1  # só o Em aberto do exemplo
+    assert numeros(await client.post(ROTA, json={"q": "310854"})) == []  # o Atendido, pelo número
+    exemplo.mirror(erp, MALAS, "310854", "15")
+    store_sales_filtros.forget()
+    assert numeros(await client.post(ROTA, json={})) == [PI, MALAS]
+
+
 async def test_as_situacoes_do_armazem_nao_valem_para_quem_nao_e_do_armazem(
     client, erp, pessoa_de, auth_as
 ):
