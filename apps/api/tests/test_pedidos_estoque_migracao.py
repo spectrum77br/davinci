@@ -350,6 +350,77 @@ async def test_layout_liberado_respeita_o_que_o_grupo_fecha(client, db, erp, pes
     assert acesso_colunas.da_pessoa(marrocos)["pedidos"]["sem_layout"] is True
 
 
+async def test_a_caixinha_do_grupo_libera_o_layout_do_operador(client, db, erp, pessoa_de, auth_as):
+    # 11/12 (Eduardo, o grupo do churchill): "tem que valer ali no cadastro ... se eu cliquei ali eu
+    # libero para quem eu quiser". O grupo abre Pedidos e deixa o Layout (o padrão: nada gravado).
+    churchill = await pessoa_de(
+        role=UserRole.USER, permissions={**ESTOQUE, **VER}, stock_tags=["mala", "pi"]
+    )
+    assert churchill.colunas_grupo is None and erp_acesso.LAYOUT_LIBERADO not in ESTOQUE | VER
+    assert erp_acesso.operador_de_estoque(churchill) and erp_acesso.layout_liberado(churchill)
+    assert erp_acesso.situacoes_do_armazem(churchill) is None
+    auth_as(churchill)
+    me = (await client.get("/api/auth/me")).json()
+    assert me["colunas"]["pedidos"] == {
+        "ocultas": [],
+        "sem_layout": False,
+        "padrao": list(acesso_colunas.COLUNAS_DO_ESTOQUE),
+    }
+    # Como israel, londres e marrocos: todas as situações, dentro da tag, com as colunas de volta.
+    r = await client.post(ROTA, json={})
+    assert numeros(r) == [V2, PI, MALAS]
+    item = next(i for i in r.json()["items"] if i["number"] == PI)
+    assert item["buyer"] and item["total"] is not None
+
+    # O grupo fecha colunas e deixa o Layout: liberado, sem as colunas fechadas.
+    churchill.colunas_grupo = {"pedidos": {"ocultas": ["cliente", "total"], "sem_layout": False}}
+    await db.commit()
+    livre = acesso_colunas.da_pessoa(churchill)["pedidos"]
+    assert livre["ocultas"] == ["cliente", "total"] and livre["sem_layout"] is False
+    assert livre["padrao"] == [c for c in acesso_colunas.COLUNAS_DO_ESTOQUE if c != "cliente"]
+    assert "situacoes" not in livre
+
+    # A caixinha desmarcada (todos os grupos que abrem a tela tiram o Layout): a trava do estoque
+    # inteira, com as colunas de trabalho e as três situações.
+    churchill.colunas_grupo = {"pedidos": {"ocultas": ["cliente"], "sem_layout": True}}
+    await db.commit()
+    assert not erp_acesso.layout_liberado(churchill)
+    assert erp_acesso.situacoes_do_armazem(churchill) == erp_acesso.SITUACOES_DO_ARMAZEM
+    travada = acesso_colunas.da_pessoa(churchill)["pedidos"]
+    assert travada["sem_layout"] is True and travada["situacoes"] == [6, 21, 15]
+    assert "padrao" not in travada and {"cliente", "total"} <= set(travada["ocultas"])
+    me = (await client.get("/api/auth/me")).json()
+    assert me["colunas"]["pedidos"] == travada
+    r = await client.post(ROTA, json={})
+    assert numeros(r) == [PI] and not r.json()["items"][0]["buyer"]
+
+
+async def test_sem_o_pedidos_dos_grupos_a_caixinha_nao_existe_e_a_trava_fica(pessoa_de):
+    # O pessoal dos armazéns: o grupo só lhes dá o Controle de Estoque. A tabela Pedidos não entra
+    # no grupo (services/acesso_colunas.limpar: só as telas que ele abre), então nada a liberar.
+    for perms in (
+        ESTOQUE,
+        {**ESTOQUE, "erp_pedidos": {"view": False, "edit": False, "delete": False}},
+        {**ESTOQUE, "erp_pedidos": {"view": "true"}},
+        {**ESTOQUE, "erp_pedidos": None},
+    ):
+        paris = await pessoa_de(role=UserRole.USER, permissions=perms, stock_tags=["pi"])
+        assert erp_acesso.operador_de_estoque(paris) and not erp_acesso.layout_liberado(paris)
+        assert erp_acesso.situacoes_do_armazem(paris) == erp_acesso.SITUACOES_DO_ARMAZEM
+        assert acesso_colunas.da_pessoa(paris)["pedidos"]["sem_layout"] is True, perms
+    # A chave solta por pessoa continua valendo sozinha, mesmo sem o Pedidos dos grupos...
+    israel = await pessoa_de(
+        role=UserRole.USER,
+        permissions={**ESTOQUE, erp_acesso.LAYOUT_LIBERADO: True},
+        stock_tags=["pi"],
+    )
+    assert erp_acesso.layout_liberado(israel)
+    # ... e quem só consulta pelos grupos (sem o Controle de Estoque) não muda: nunca foi travado.
+    marco = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"])
+    assert not erp_acesso.operador_de_estoque(marco) and acesso_colunas.da_pessoa(marco) == {}
+    assert erp_acesso.situacoes_do_armazem(marco) is None
+
+
 async def test_a_soma_dos_grupos_nao_apaga_o_layout_liberado():
     from app.services import acesso_grupos
 

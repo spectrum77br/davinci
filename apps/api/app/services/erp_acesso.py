@@ -108,7 +108,7 @@ def ve_pedidos(user: User) -> bool:
 def operador_de_estoque(user: User) -> bool:
     """Quem trabalha na tela Pedidos no lugar do Controle de Estoque (10/12/2026): o Layout dele é
     travado nas colunas de trabalho (services/acesso_colunas.da_pessoa), menos para quem tem o
-    Layout liberado (`layout_liberado`)."""
+    Layout liberado (`layout_liberado`: a caixinha do grupo que lhe abre Pedidos, ou a chave)."""
     return ve_pedidos_estoque(user)
 
 
@@ -119,8 +119,23 @@ def operador_de_estoque(user: User) -> bool:
 LAYOUT_LIBERADO = "controle_estoque_pedidos_layout"
 
 
+# 11/12/2026, à tarde (Eduardo marcou "A pessoa usa o Layout nesta tabela" na Pedidos do grupo do
+# churchill e o Layout não apareceu: "tem que valer ali no cadastro onde eu tentei; se eu cliquei
+# ali eu libero para quem eu quiser"): a caixinha do grupo também solta a trava. Ela só existe no
+# grupo que abre a tela Pedidos (`erp_pedidos` "ver"); o operador de estoque que tem esse Pedidos
+# dos grupos fica com o Layout liberado, a não ser que TODOS os grupos dele que abrem a tela o
+# tirem (services/acesso_colunas.resultado: vale o mais aberto). Quem só tem o Controle de Estoque
+# (nenhum grupo lhe abre Pedidos: o pessoal dos armazéns) continua travado, e a chave solta por
+# pessoa continua valendo sozinha.
 def layout_liberado(user: User) -> bool:
-    return (user.permissions or {}).get(LAYOUT_LIBERADO) is True
+    permissoes = user.permissions or {}
+    if permissoes.get(LAYOUT_LIBERADO) is True:
+        return True
+    if (permissoes.get("erp_pedidos") or {}).get("view") is not True:
+        return False
+    from app.services import acesso_colunas  # ela importa este módulo dentro de da_pessoa
+
+    return not acesso_colunas.sem_layout_dos_grupos(user, "pedidos")
 
 
 # 11/12/2026 (Eduardo, sobre o pessoal dos armazéns: "preciso que eles possam ver a situação também
@@ -129,8 +144,9 @@ def layout_liberado(user: User) -> bool:
 # venda que ainda nem tem pedido no sistema (não paga, cancelada na plataforma) saem da lista e da
 # busca pelo número dele (services/pedidos_consulta.cerca), e a tela abre com as três, sem o
 # filtro de fábrica em Em aberto (services/acesso_colunas.da_pessoa, `situacoes`). Vale para o
-# operador de estoque com o Layout travado; quem tem o Layout liberado (israel, londres, marrocos),
-# quem só consulta pelos grupos (`erp_pedidos`) e o administrador continuam com todas.
+# operador de estoque com o Layout travado; quem tem o Layout liberado (`layout_liberado`: o grupo
+# que lhe abre Pedidos com o Layout, ou a chave), quem só consulta pelos grupos (`erp_pedidos`) e
+# o administrador continuam com todas.
 SITUACOES_DO_ARMAZEM = (6, 21, 15)
 
 

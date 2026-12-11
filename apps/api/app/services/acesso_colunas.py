@@ -309,9 +309,10 @@ def da_pessoa(user: User | None) -> dict[str, dict[str, Any]]:
         from app.services import erp_acesso
 
         if erp_acesso.operador_de_estoque(user) and erp_acesso.layout_liberado(user):
-            # 11/12/2026: o Layout liberado (erp_acesso.layout_liberado). A tabela fica como a de
-            # quem consulta (só o que os grupos fecham, e o Layout que eles não tiram); `padrao` =
-            # as colunas que a tela marca enquanto a pessoa não escolhe as dela no Layout.
+            # 11/12/2026: o Layout liberado (erp_acesso.layout_liberado: a caixinha do grupo que
+            # abre Pedidos para a pessoa, ou a chave solta dela). A tabela fica como a de quem
+            # consulta (só o que os grupos fecham, e o Layout que eles não tiram); `padrao` = as
+            # colunas que a tela marca enquanto a pessoa não escolhe as dela no Layout.
             do_grupo = dict(saida.get(_PEDIDOS.chave) or {"ocultas": [], "sem_layout": False})
             fechadas = set(do_grupo["ocultas"])
             do_grupo["padrao"] = [c for c in COLUNAS_DO_ESTOQUE if c not in fechadas]
