@@ -84,6 +84,20 @@ RECUSAS_ATE_LARGAR_O_BLOCO = 3
 # latência do `GET /items/{id}` na produção não foi medida). Em série, a conta
 # com alguns milhares de anúncios passaria dos 15 min que o Vincular dá para
 # ler a lista (`produtos_botoes.LISTA_TIMEOUT_S`).
+#
+# Tamanhos medidos na produção em 11/12/2026 (só leitura do banco, sem chamar o
+# ML): 6 contas, a maior com 4.160 anúncios na caminhada; a Conferência de Mala
+# lê 11.963 anúncios em 4 contas (a maior, 3.944), a de Celular 608 e a de
+# Eletro 86. Com o bloco recusado em tudo: ~8 a 10 min por conta grande na
+# Conferência (3 contas por vez; a rodada de Mala, de ~9 para ~15 a 20 min, com
+# o teto de 58) e ~12 min na caminhada da conta maior (que ainda espera 1 s
+# entre os lotes de 20).
+#
+# Um 429 que as tentativas do `_request` não venceram (o ML pediu para esperar)
+# encerra o lote e FREIA a instância: o lote seguinte vai em série, uma chamada
+# por vez — com o 429 sem parar, cada lote custa as 3 tentativas de UMA chamada,
+# como o bloco custava, e não as de 4. Um lote lido sem 429 solta o freio
+# (`MercadoLivreClient._um_a_um_freado`).
 UM_A_UM_AO_MESMO_TEMPO = 4
 UM_A_UM_PAUSA_S = 0.2
 # Token a menos disto de vencer, sem validade conhecida ou que ainda não
@@ -109,10 +123,16 @@ class LoteDeItens:
     `sem_ler`: só no um a um — os ids a que o ML não respondeu nem 200 nem 404
     (recusa só naquele anúncio, 429/5xx depois das tentativas do `_request`,
     rede, corpo inválido). Não é "anúncio não encontrado": é erro ao ler.
+
+    `um_a_um`: a resposta veio da leitura um a um (montada, ou a falha que
+    todos os anúncios do lote tiveram nela), não do bloco. Quem chama decide
+    com isto se um 401/403 é a conta (o bloco) ou pode ser só daqueles
+    anúncios (ver `conferencia_ml.ler_precos_ml`).
     """
 
     resposta: httpx.Response
     sem_ler: frozenset[str] = frozenset()
+    um_a_um: bool = False
 
 
 def _so_letras(texto: Any) -> str:
@@ -160,6 +180,9 @@ class MercadoLivreClient:
     # O access token que já respondeu (sem 401) a uma leitura de anúncio nesta
     # instância: só com ele o um a um chama em paralelo (`_pode_em_paralelo`).
     _token_que_respondeu: str | None = None
+    # O último lote do um a um parou num 429 que o `_request` não venceu: o
+    # seguinte vai em série (`_pode_em_paralelo`) até um lote passar sem 429.
+    _um_a_um_freado = False
 
     def __init__(self, creds: dict, on_token_refresh=None):
         self.creds = dict(creds)
@@ -270,6 +293,23 @@ class MercadoLivreClient:
         if self._on_refresh:
             await self._on_refresh(self.creds)
 
+    async def _renovar_uma_vez(self, precisa: Callable[[], bool]) -> None:
+        """Renova o token, uma renovação por vez nesta instância (11/12/2026).
+
+        O refresh token do ML é de USO ÚNICO. Com o um a um em paralelo
+        (`_ler_um_a_um`), as chamadas que recebem o 401 juntas renovariam cada
+        uma com o MESMO refresh token: a primeira passa, as outras voltam
+        "invalid_grant" e a leitura estoura. Aqui elas fazem fila; a que chega
+        depois confere `precisa()` de novo e, com o token já trocado por outra
+        chamada desta instância, não renova. Em série nada muda: `precisa()`
+        é True e renova uma vez, como antes."""
+        trava = self.__dict__.get("_trava_da_renovacao")
+        if trava is None:
+            trava = self.__dict__["_trava_da_renovacao"] = asyncio.Lock()
+        async with trava:
+            if precisa():
+                await self.refresh()
+
     async def _request(
         self,
         method: str,
@@ -279,10 +319,11 @@ class MercadoLivreClient:
         json: Any = None,
     ) -> httpx.Response:
         if self._expired():
-            await self.refresh()
+            await self._renovar_uma_vez(self._expired)
         url = f"{ML_API_BASE}{path}"
+        enviado = self.access_token
         headers = {
-            "Authorization": f"Bearer {self.access_token}",
+            "Authorization": f"Bearer {enviado}",
             "Accept": "application/json",
         }
         delay = 1.0
@@ -290,8 +331,11 @@ class MercadoLivreClient:
             async with httpx.AsyncClient(timeout=30.0) as c:
                 r = await c.request(method, url, headers=headers, params=params, json=json)
             if r.status_code == 401 and attempt == 0:
-                await self.refresh()
-                headers["Authorization"] = f"Bearer {self.access_token}"
+                # Com o um a um em paralelo, várias chamadas podem receber o
+                # 401 juntas: só a primeira renova; as outras usam o token novo.
+                await self._renovar_uma_vez(lambda recusado=enviado: self.access_token == recusado)
+                enviado = self.access_token
+                headers["Authorization"] = f"Bearer {enviado}"
                 continue
             if r.status_code in (429, 502, 503, 504):
                 logger.warning(
@@ -367,9 +411,11 @@ class MercadoLivreClient:
     def _pode_em_paralelo(self) -> bool:
         """Dá para chamar em paralelo sem que duas chamadas renovem o token ao
         mesmo tempo? Só com o token de validade conhecida, que não vence nos
-        próximos minutos e que já respondeu a uma chamada nesta instância."""
+        próximos minutos e que já respondeu a uma chamada nesta instância. E
+        não com o ML pedindo para esperar (o último lote parou num 429)."""
         return (
-            bool(self.access_token)
+            not self._um_a_um_freado
+            and bool(self.access_token)
             and self._token_que_respondeu == self.access_token
             and self.expires_at != 0
             and not self._expired(skew=UM_A_UM_FOLGA_DO_TOKEN_S)
@@ -386,12 +432,15 @@ class MercadoLivreClient:
         o token não serve para o paralelo, `_pode_em_paralelo`) e
         `UM_A_UM_PAUSA_S` depois de cada uma. Um 429 que o `_request` não
         venceu encerra o lote: o ML pediu para esperar, e os que faltam voltam
-        sem ler em vez de insistir.
+        sem ler em vez de insistir; o lote seguinte desta instância vai em
+        série até um lote passar sem 429 (`_um_a_um_freado`).
 
         Nenhum anúncio respondeu (nem 200 nem 404) = o lote inteiro falhou,
-        como um bloco que falha: TODOS recusados (401/403) é a conta sem acesso
-        e volta a recusa; senão volta a última falha (429/5xx) ou levanta o
-        erro de rede."""
+        como um bloco que falha: TODOS recusados (401/403) volta a recusa (a
+        conta sem acesso, para quem chama; a Conferência não derruba a conta
+        que já respondeu num lote anterior — `um_a_um=True` diz que veio
+        daqui); senão volta a última falha (429/5xx) ou levanta o erro de
+        rede."""
         voltas: dict[str, httpx.Response | None] = {}
         sem_rede: httpx.TransportError | None = None
         fila = list(ids)
@@ -413,6 +462,9 @@ class MercadoLivreClient:
                     self._anotar_token(r)
                     limitado = limitado or r.status_code == 429
             await asyncio.sleep(UM_A_UM_PAUSA_S)
+        if limitado and not self._um_a_um_freado:
+            logger.warning("ml_um_a_um_freado", ids=len(ids))
+        self._um_a_um_freado = limitado
 
         entradas: list[dict] = []
         sem_ler: set[str] = set()
@@ -439,9 +491,9 @@ class MercadoLivreClient:
             recusas = [r for r in falhas if r.status_code in HTTP_RECUSA]
             outras = [r for r in falhas if r.status_code not in HTTP_RECUSA]
             if len(recusas) == len(sem_ler):
-                return LoteDeItens(recusas[-1])
+                return LoteDeItens(recusas[-1], um_a_um=True)
             if outras:
-                return LoteDeItens(outras[-1])
+                return LoteDeItens(outras[-1], um_a_um=True)
             if sem_rede is not None:
                 raise sem_rede
         if sem_ler:
@@ -454,7 +506,7 @@ class MercadoLivreClient:
         montada = httpx.Response(
             200, json=entradas, request=httpx.Request("GET", f"{ML_API_BASE}/items")
         )
-        return LoteDeItens(montada, frozenset(sem_ler))
+        return LoteDeItens(montada, frozenset(sem_ler), um_a_um=True)
 
     async def get_order(self, order_id: str) -> dict:
         r = await self._request("GET", f"/orders/{order_id}")

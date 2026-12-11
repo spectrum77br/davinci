@@ -136,6 +136,22 @@ def pausas(monkeypatch) -> list[float]:
     return pedidas
 
 
+@pytest.fixture(autouse=True)
+def _sem_rede_de_verdade(monkeypatch):
+    """Nenhum teste daqui sai para a rede — nem para renovar token: o
+    `httpx.AsyncClient` sem transporte falso falha na hora. Quem precisa do
+    `_request` de verdade troca o transporte (`_ml_de_verdade`)."""
+
+    def recusar(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"chamada de verdade num teste: {request.method} {request.url}")
+
+    def fabrica(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(recusar)
+        return _AsyncClientReal(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", fabrica)
+
+
 # ─────────────────────────── o que é "bloco desativado" ───────────────────────────
 
 
@@ -199,6 +215,7 @@ async def test_bloco_200_devolve_a_resposta_do_bloco_e_nenhuma_chamada_a_mais(pa
     ]
     assert ml.chamadas == [("GET", "/items", {"ids": "MLB1,MLB2", **CAMPOS})]
     assert pausas == []
+    assert lote.um_a_um is False  # veio do bloco
 
 
 async def test_bloco_desativado_le_um_a_um_e_devolve_no_formato_do_bloco(pausas):
@@ -215,6 +232,7 @@ async def test_bloco_desativado_le_um_a_um_e_devolve_no_formato_do_bloco(pausas)
         {"code": 403, "body": RECUSADO},
     ]
     assert lote.sem_ler == frozenset({"MLB3"})
+    assert lote.um_a_um is True  # montada pela leitura um a um
     # O bloco (recusado) e depois cada anúncio com os MESMOS parâmetros. Só GET.
     assert ml.chamadas == [
         ("GET", "/items", {"ids": "MLB1,MLB2,MLB3", **CAMPOS}),
@@ -241,6 +259,7 @@ async def test_403_de_outro_tipo_volta_como_veio_sem_um_a_um(recusa, pausas):
         lote = await ml.ler_lote_de_itens(["MLB1"], CAMPOS)
         assert lote.resposta.status_code == recusa[0]
         assert lote.resposta.json() == recusa[1]
+        assert lote.um_a_um is False  # a recusa é do bloco: a conta
     assert len(ml.do_bloco()) == RECUSAS_ATE_LARGAR_O_BLOCO + 2
     assert ml.do_um_a_um() == []
 
@@ -253,6 +272,7 @@ async def test_todos_recusados_no_um_a_um_e_a_conta_volta_a_recusa(status: int, 
     lote = await ml.ler_lote_de_itens(ids, CAMPOS)
     assert lote.resposta.status_code == status
     assert lote.resposta.json() == RECUSADO
+    assert lote.um_a_um is True  # a recusa veio do um a um, não do bloco
     assert ml.do_um_a_um() == ids
 
 
@@ -504,6 +524,50 @@ async def test_429_em_todos_e_o_lote_inteiro_que_falhou(monkeypatch, pausas):
     assert lote.resposta.status_code == 429  # não é a conta sem acesso
 
 
+async def test_429_que_nao_passa_freia_o_lote_seguinte_ate_um_lote_passar(pausas):
+    """O lote que parou num 429 (o `_request` já tinha insistido) faz o
+    seguinte ir em série, uma chamada por vez; um lote lido sem 429 solta o
+    freio e a rajada de 4 volta."""
+    ml = MLRoteiro(bloco_depois="desativado")
+    ml._recusas_do_bloco = RECUSAS_ATE_LARGAR_O_BLOCO
+    ml._token_que_respondeu = "tok"  # noqa: S105 — token de mentira, já respondeu
+    primeiro = ml.cadastrar(*[f"MLA{i}" for i in range(8)])
+    ml.status_do_anuncio["MLA1"] = 429
+    lote = await ml.ler_lote_de_itens(primeiro, CAMPOS)
+    assert [e["code"] for e in lote.resposta.json()] == [200, 429, 200, 200, *([429] * 4)]
+    assert ml.em_curso_ao_entrar == [1, 2, 3, 4]
+
+    ml.em_curso_ao_entrar.clear()
+    segundo = ml.cadastrar(*[f"MLB{i}" for i in range(6)])
+    lote = await ml.ler_lote_de_itens(segundo, CAMPOS)
+    assert [e["code"] for e in lote.resposta.json()] == [200] * 6
+    assert ml.em_curso_ao_entrar == [1] * 6  # freado: em série
+
+    ml.em_curso_ao_entrar.clear()
+    terceiro = ml.cadastrar(*[f"MLC{i}" for i in range(8)])
+    await ml.ler_lote_de_itens(terceiro, CAMPOS)
+    assert ml.em_curso_ao_entrar == [1, 2, 3, 4] * 2  # o lote passou: solto
+
+
+async def test_429_sem_parar_custa_uma_chamada_por_lote_e_nao_quatro(monkeypatch, pausas):
+    """Com o ML devolvendo 429 em tudo, só o 1º lote leva a rajada de 4 (cada
+    uma com as 3 tentativas do `_request`); os seguintes, UMA chamada (com as
+    3 tentativas) — o mesmo que o bloco custava — e nenhuma renovação de token."""
+
+    def responder(request: httpx.Request, vez: int) -> httpx.Response:
+        return httpx.Response(429, json={"message": "too many requests"})
+
+    ml, feitos = _ml_de_verdade(monkeypatch, responder)
+    for n in range(4):
+        ids = [f"MLB{n}{i:02d}" for i in range(20)]
+        lote = await ml.ler_lote_de_itens(ids, CAMPOS)
+        assert lote.resposta.status_code == 429
+    um_a_um = [f for f in feitos if f.startswith("/items/")]
+    assert len(um_a_um) == 4 * 3 + 3 * 3
+    assert feitos.count("/items") == RECUSAS_ATE_LARGAR_O_BLOCO
+    assert "/oauth/token" not in feitos
+
+
 async def test_401_no_um_a_um_renova_o_token_uma_vez_e_le(monkeypatch, pausas):
     renovou: list[str] = []
 
@@ -523,6 +587,117 @@ async def test_401_no_um_a_um_renova_o_token_uma_vez_e_le(monkeypatch, pausas):
     assert [e["code"] for e in lote.resposta.json()] == [200, 200]
     assert renovou == ["tok"]
     assert feitos.count("/items/MLB1") == 2
+
+
+class MLComToken:
+    """O ML de mentira no TRANSPORTE, com a rota do token (`/oauth/token`)
+    que aceita cada refresh token UMA vez (uso único, como o ML): o `_request`
+    e o `refresh` de VERDADE rodam; nenhuma chamada sai da máquina."""
+
+    def __init__(self, monkeypatch, *, expira_em: int = 3600) -> None:
+        self.vivo = "tok"  # o access token que o ML aceita agora
+        self.refresh_valido: str | None = "ref"
+        self.renovacoes: list[tuple[str, int]] = []
+        self.feitos: list[str] = []
+        self.token_morre_depois_do_bloco = False
+
+        async def responder(request: httpx.Request) -> httpx.Response:
+            caminho = request.url.path
+            self.feitos.append(caminho)
+            if caminho == "/oauth/token":
+                assert request.method == "POST"
+                corpo = dict(par.split("=") for par in request.content.decode().split("&"))
+                usado = corpo["refresh_token"]
+                valido = usado == self.refresh_valido
+                if valido:  # o ML aceita e mata o refresh token na chegada
+                    self.refresh_valido = None
+                await _dormir_de_verdade(0)  # a ida demora: as outras chegam
+                if not valido:
+                    self.renovacoes.append((usado, 400))
+                    return httpx.Response(400, json={"error": "invalid_grant"})
+                n = len([r for r in self.renovacoes if r[1] == 200]) + 1
+                self.vivo, self.refresh_valido = f"tok{n}", f"ref{n}"
+                self.renovacoes.append((usado, 200))
+                return httpx.Response(
+                    200,
+                    json={
+                        "access_token": self.vivo,
+                        "refresh_token": f"ref{n}",
+                        "expires_in": 21600,
+                    },
+                )
+            assert request.method == "GET"
+            token = request.headers["Authorization"].removeprefix("Bearer ")
+            if caminho == "/items":
+                # O bloco responde (desativado) com o token vivo... e ele morre
+                # logo depois (outro processo renovou, por exemplo).
+                if self.token_morre_depois_do_bloco:
+                    self.vivo = "tok-de-outro-processo"
+                return httpx.Response(403, json=DESATIVADO)
+            await _dormir_de_verdade(0)
+            if token != self.vivo:
+                return httpx.Response(401, json={"message": "invalid access token"})
+            return httpx.Response(200, json=_anuncio(caminho.removeprefix("/items/")))
+
+        def fabrica(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(responder)
+            return _AsyncClientReal(*args, **kwargs)
+
+        monkeypatch.setattr(httpx, "AsyncClient", fabrica)
+        self.persistidas: list[dict] = []
+
+        async def persistir(creds: dict) -> None:
+            self.persistidas.append(dict(creds))
+
+        self.cliente = MercadoLivreClient(
+            {
+                "access_token": "tok",
+                "refresh_token": "ref",
+                "client_id": "app-falso",
+                "client_secret": "segredo-falso",
+                "expires_at": int(time.time()) + expira_em,
+            },
+            on_token_refresh=persistir,
+        )
+
+
+async def test_401_em_paralelo_renova_uma_vez_so(monkeypatch, pausas):
+    """O token que já respondeu morre no meio do um a um (4 em paralelo): as 4
+    chamadas recebem o 401 juntas. Antes, cada uma renovava com o MESMO
+    refresh token (de uso único): 1 passava, 3 voltavam "invalid_grant" e a
+    leitura estourava. Agora uma renova e as outras usam o token novo."""
+    ml = MLComToken(monkeypatch)
+    ml.token_morre_depois_do_bloco = True
+    ids = [f"MLB{i}" for i in range(1, 9)]
+    lote = await ml.cliente.ler_lote_de_itens(ids, CAMPOS)
+    assert [e["code"] for e in lote.resposta.json()] == [200] * 8
+    assert lote.sem_ler == frozenset()
+    assert ml.renovacoes == [("ref", 200)]
+    assert ml.feitos.count("/oauth/token") == 1
+    assert len(ml.persistidas) == 1
+    assert ml.cliente.access_token == ml.vivo == "tok1"  # noqa: S105 — token de mentira
+    # 1 bloco + 4 recusadas com o token morto + 4 de novo + as 4 da 2ª rajada.
+    assert len(ml.feitos) == 1 + 1 + 4 + 4 + 4
+
+
+async def test_token_vencido_em_chamadas_ao_mesmo_tempo_renova_uma_vez(monkeypatch, pausas):
+    ml = MLComToken(monkeypatch, expira_em=-60)
+    respostas = await asyncio.gather(
+        *(ml.cliente._request("GET", f"/items/MLB{i}") for i in range(4))
+    )
+    assert [r.status_code for r in respostas] == [200] * 4
+    assert ml.renovacoes == [("ref", 200)]
+
+
+async def test_em_serie_cada_401_ainda_renova(monkeypatch, pausas):
+    """A fila da renovação não segura a de quem chama em série: o token novo
+    que morre de novo é renovado de novo (com o refresh token novo)."""
+    ml = MLComToken(monkeypatch)
+    ml.vivo = "outro"
+    assert (await ml.cliente._request("GET", "/items/MLB1")).status_code == 200
+    ml.vivo = "outro-de-novo"
+    assert (await ml.cliente._request("GET", "/items/MLB2")).status_code == 200
+    assert ml.renovacoes == [("ref", 200), ("ref1", 200)]
 
 
 # ───────────────────────── a caminhada dos anúncios ─────────────────────────
