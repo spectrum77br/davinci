@@ -51,7 +51,7 @@ async def _chaves_do_teste(monkeypatch):
     monkeypatch.setattr(svc, "POR_BLING", f"teste:{marca}:saldo_lojas:bling")
     monkeypatch.setattr(svc, "POR_NUMERO", f"teste:{marca}:saldo_lojas:numero")
     monkeypatch.setattr(svc, "TAGS", f"teste:{marca}:saldo_lojas:tags")
-    novas = ("ESTADO", "CONTAGEM", "ENVIADO", "REENVIO", "MANDARIA", "MANDARIA_LIDA")
+    novas = ("ESTADO", "CONTAGEM", "ENVIADO", "REENVIO", "MANDARIA", "MANDARIA_LIDA", "NOVO")
     for nome in novas:
         monkeypatch.setattr(svc, nome, f"teste:{marca}:{getattr(svc, nome)}")
     yield
@@ -1298,3 +1298,124 @@ async def test_no_dia_da_troca_a_margem_aprovada_volta_a_reservar(
     # Reprovado depois: o cancelamento é aceito e solta a reserva.
     assert await bling_no_erp.update_order_situacao(pedido, 12)
     assert _saldo_no_erp(erp) == (8, 0)
+
+
+# --------------------------------------------------------------------------- vínculo novo
+# 11/12/2026 (Marco: "fazer o anúncio receber saldo"): o vínculo criado agora (Vincular, Atualizar
+# por conta, a varredura das 10h) recebe o número do produto na rodada seguinte, sem esperar o
+# número mudar nem a sincronização das 03:00.
+
+
+async def _vinculo(db, user, produto, conta, *, stock, dias=0, **campos) -> ProductLink:
+    from datetime import UTC, datetime, timedelta
+
+    link = ProductLink(
+        user_id=user.id,
+        product_id=produto.id,
+        integration_id=conta.id,
+        platform=conta.platform,
+        external_id=str(uuid.uuid4().int % 10**9),
+        external_sku=produto.sku,
+        stock=stock,
+        last_sync_status=LinkSyncStatus.OK,
+        **campos,
+    )
+    if dias:
+        link.created_at = datetime.now(UTC) - timedelta(days=dias)
+    db.add(link)
+    await db.commit()
+    await db.refresh(link)
+    return link
+
+
+@pytest.mark.asyncio
+async def test_ligado_vinculo_novo_recebe_o_numero_sem_esperar_mudar(db, user, erp, fila):
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    shopee = await _conta(db, user, IntegrationPlatform.SHOPEE)
+    bling = await _conta(db, user, IntegrationPlatform.BLING)
+    _ligar(erp)
+    # Loja 8, Estoque 8: a primeira rodada só marca (nada a mandar).
+    produto = await _produto(db, user, "demo.aparelho", stock=8, loja=ml, bling=bling)
+    primeira = await svc.rodada(db)
+    assert (primeira["enviados"], primeira["novos"]) == (0, 0)
+    fila.enqueue_job.assert_not_awaited()
+
+    # O vendedor criou o anúncio na Shopee (lá mostra 3) e o Vincular achou: vínculo novo.
+    novo = await _vinculo(db, user, produto, shopee, stock=3)
+    antigo = await _vinculo(db, user, produto, shopee, stock=1, dias=2)  # não é mais "novo"
+    certo = await _vinculo(db, user, produto, shopee, stock=8)  # a loja já mostra o número
+    virtual = await _vinculo(  # estoque virtual 2: receberia 2 e já mostra 2
+        db, user, produto, shopee, stock=2, estoque_virtual_ligado=True, estoque_virtual=2
+    )
+    segunda = await svc.rodada(db)
+    assert (segunda["mudaram"], segunda["enviados"], segunda["novos"]) == (0, 0, 1)
+    (job,) = await _jobs(db, produto)
+    assert job.payload["trigger"] == "vinculo_novo"
+    assert (job.payload["anterior"], job.payload["stock"]) == (None, 8)
+    do_bling = (
+        await db.execute(
+            select(ProductLink.id).where(
+                ProductLink.product_id == produto.id,
+                ProductLink.platform == IntegrationPlatform.BLING,
+            )
+        )
+    ).scalar_one()
+    # Só o vínculo novo e o do Bling do produto (como o vínculo manual): os outros não entram.
+    assert set(job.payload["link_ids"]) == {str(novo.id), str(do_bling)}
+    assert not {str(antigo.id), str(certo.id), str(virtual.id)} & set(job.payload["link_ids"])
+
+    # Uma vez só: a rodada seguinte não pede de novo (o envio na fila ainda nem gravou).
+    fila.enqueue_job.reset_mock()
+    terceira = await svc.rodada(db)
+    assert terceira["novos"] == 0
+    fila.enqueue_job.assert_not_awaited()
+    assert len(await _jobs(db, produto)) == 1
+
+
+@pytest.mark.asyncio
+async def test_ligado_vinculo_novo_de_produto_que_mudou_vai_no_envio_do_produto(
+    db, user, erp, fila
+):
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    shopee = await _conta(db, user, IntegrationPlatform.SHOPEE)
+    _ligar(erp)
+    produto = await _produto(db, user, "demo.fone", stock=2, loja=ml)  # loja 2, Estoque 5
+    novo = await _vinculo(db, user, produto, shopee, stock=0)
+    resumo = await svc.rodada(db)
+    # O número do produto mudou: um envio só, com todos os anúncios (o novo dentro).
+    assert (resumo["enviados"], resumo["novos"]) == (1, 0)
+    (job,) = await _jobs(db, produto)
+    assert job.payload["trigger"] == "estoque_venda" and str(novo.id) in job.payload["link_ids"]
+    fila.enqueue_job.reset_mock()
+    assert (await svc.rodada(db))["novos"] == 0  # e não é pedido de novo
+    fila.enqueue_job.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_ligado_vinculo_novo_sem_registro_no_estoque_ou_fatal_nao_envia(
+    db, user, erp, fila, monkeypatch
+):
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    shopee = await _conta(db, user, IntegrationPlatform.SHOPEE)
+    _ligar(erp)
+    fora = await _produto(db, user, "nao.existe.no.erp", stock=7, loja=ml)
+    produto = await _produto(db, user, "demo.aparelho", stock=8, loja=ml)
+    await svc.rodada(db)
+    await _vinculo(db, user, fora, shopee, stock=1)  # o Estoque não conhece o número
+    fatal = await _vinculo(db, user, produto, shopee, stock=1)
+    fatal.last_sync_status = LinkSyncStatus.FATAL
+    await db.commit()
+    assert (await svc.rodada(db))["novos"] == 0
+    fila.enqueue_job.assert_not_awaited()
+
+    # O teto da rodada: o que não coube fica para a seguinte, sem marca.
+    monkeypatch.setattr(svc, "NOVO_POR_RODADA", 1)
+    outro = await _produto(db, user, "demo.fone", stock=5, loja=ml)
+    await svc.rodada(db)
+    await _vinculo(db, user, produto, shopee, stock=1)
+    await _vinculo(db, user, outro, shopee, stock=1)
+    fila.enqueue_job.reset_mock()
+    assert (await svc.rodada(db))["novos"] == 1
+    assert (await svc.rodada(db))["novos"] == 1
+    assert (await svc.rodada(db))["novos"] == 0
+    assert fila.enqueue_job.await_count == 2

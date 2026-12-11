@@ -5871,7 +5871,12 @@ async def saldo_lojas_erp_tick(ctx: dict) -> None:
     try:
         async with session_scope() as s:
             resumo = await saldo_lojas_erp.rodada(s)
-        if resumo.get("mudaram") or resumo.get("so_reserva") or resumo.get("erp"):
+        if (
+            resumo.get("mudaram")
+            or resumo.get("so_reserva")
+            or resumo.get("erp")
+            or resumo.get("novos")
+        ):
             logger.info("saldo_lojas_erp_done", **resumo)
     except Exception:  # noqa: BLE001 — nunca derruba o worker
         logger.exception("saldo_lojas_erp_failed")

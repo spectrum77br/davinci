@@ -50,6 +50,12 @@ os estoques"). A chave do ERP vira "Estoque de venda", com três posições (erp
     compara, por produto, o número com o último que mandou (`ENVIADO`) e enfileira o envio de quem
     mudou, 200 por rodada, zerados primeiro. Nenhum registro do número no Estoque: não envia (fica
     o último).
+    11/12/2026 (Marco: "fazer o anúncio receber saldo"): o VÍNCULO NOVO (Vincular, Atualizar por
+    conta, a varredura das 10h) nasce com o número que a loja mostrava e só receberia o Estoque de
+    venda quando o número do produto mudasse ou na sincronização das 03:00 — por isso o vendedor
+    clicava Sincronizar logo depois do Vincular. A rodada manda a ele o número do produto, uma vez
+    (`_primeiro_envio`): só ao vínculo criado nas últimas 24 h cujo número difere do que
+    receberia, só a ele (e ao vínculo do Bling do produto, como o vínculo manual faz).
   * Observar e Ligado só valem com a reserva e o Físico pelos pedidos ligados: o ERP diz a posição
     que vale (`efetivo`); com um motor parado tudo age como Desligado e avisa no sino.
   * Leitura incompleta (`Leitura.completa`): ERP sem resposta, leitura com erro, sem códigos, ou com
@@ -128,6 +134,12 @@ MANDARIA_LIDA = "saldo_lojas:erp:mandaria:lida_em"
 QUEDA_MAXIMA = 0.01
 # Saindo de Ligado: produtos reenviados por rodada (a rodada é a cada minuto: ~1.800 em 9 min).
 REENVIO_POR_RODADA = 200
+# Ligado: os vínculos novos que já tiveram o primeiro envio pedido (zset: id do vínculo → hora).
+NOVO = "saldo_lojas:erp:novo"
+# O vínculo é "novo" por este tempo; depois disso segue a regra de todos (o número mudou).
+NOVO_JANELA_S = 24 * 3600
+# Produtos com vínculo novo atendidos por rodada.
+NOVO_POR_RODADA = 200
 
 
 @dataclass(frozen=True)
@@ -419,10 +431,17 @@ def _urgencia(mudanca: tuple) -> tuple[int, int]:
 
 
 async def _mandar_as_lojas(
-    session: AsyncSession, linha: Any, anterior: int | None, novo: int, gatilho: str = "saldo_erp"
+    session: AsyncSession,
+    linha: Any,
+    anterior: int | None,
+    novo: int,
+    gatilho: str = "saldo_erp",
+    *,
+    so: set[Any] | None = None,
 ) -> bool:
     """O mesmo envio do aviso do Bling: um job SYNC_PRODUCT na fila de sync. Produto sem anúncio
-    vivo fora do Bling não tem o que mandar."""
+    vivo fora do Bling não tem o que mandar. `so` = só estes anúncios (ids de vínculo) e o
+    vínculo do Bling do produto, como o envio do vínculo manual."""
     from app.worker_pool import get_arq_sync_pool
 
     vinculos = (
@@ -434,6 +453,8 @@ async def _mandar_as_lojas(
             )
         )
     ).all()
+    if so is not None:
+        vinculos = [v for v in vinculos if v.platform == IntegrationPlatform.BLING or v.id in so]
     if not any(v.platform != IntegrationPlatform.BLING for v in vinculos):
         return False
     link_ids = [str(v.id) for v in vinculos]
@@ -876,6 +897,64 @@ async def _ja_na_loja(session: AsyncSession, alvos: dict[Any, int]) -> set[Any]:
     return {pid for pid, certo in certos.items() if certo}
 
 
+async def _primeiro_envio(
+    session: AsyncSession, saldos: Saldos, linhas: list[Any], fora: set[Any]
+) -> tuple[int, list[str]]:
+    """O vínculo novo recebe o número do produto sem esperar o número mudar (ver o alto do
+    arquivo). `linhas` = os produtos da rodada; `fora` = os que esta rodada já tratou (o envio
+    deles leva todos os anúncios). Devolve (produtos enfileirados, ids de vínculo a marcar depois
+    do commit): cada vínculo é pedido uma vez; se o envio falhar, ele segue a regra de todos."""
+    from app.redis_client import redis
+    from app.services import estoque_virtual
+
+    agora = datetime.now(UTC)
+    desde = datetime.fromtimestamp(agora.timestamp() - NOVO_JANELA_S, UTC)
+    novos = (
+        await session.execute(
+            select(
+                ProductLink.id,
+                ProductLink.product_id,
+                ProductLink.stock,
+                ProductLink.estoque_virtual_ligado,
+                ProductLink.estoque_virtual,
+            ).where(
+                ProductLink.created_at >= desde,
+                ProductLink.platform != IntegrationPlatform.BLING,
+                ProductLink.last_sync_status != LinkSyncStatus.FATAL,
+                ProductLink.morto_desde.is_(None),
+            )
+        )
+    ).all()
+    await redis.zremrangebyscore(NOVO, 0, agora.timestamp() - NOVO_JANELA_S)
+    if not novos:
+        return 0, []
+    pedidos = set(await redis.zrange(NOVO, 0, -1))
+    produtos = {linha.id: linha for linha in linhas}
+    por_produto: dict[Any, tuple[int, set[Any]]] = {}
+    marcar: list[str] = []
+    for v in novos:
+        linha = produtos.get(v.product_id)
+        if linha is None or str(v.id) in pedidos:
+            continue
+        if v.product_id in fora:
+            marcar.append(str(v.id))  # o envio do produto já leva este anúncio
+            continue
+        alvo = saldos.alvo(linha.sku, linha.bling_product_id)
+        if alvo is None:
+            continue  # nenhum registro do número no Estoque: nada a mandar
+        if v.stock is not None and int(v.stock) == estoque_virtual.limitar(alvo, v):
+            continue  # a loja já mostra o número que receberia
+        por_produto.setdefault(v.product_id, (alvo, set()))[1].add(v.id)
+    enviados = 0
+    for pid, (alvo, ids) in por_produto.items():
+        if enviados >= NOVO_POR_RODADA:
+            break  # o resto fica para a rodada seguinte (sem marca)
+        if await _mandar_as_lojas(session, produtos[pid], None, alvo, "vinculo_novo", so=ids):
+            enviados += 1
+        marcar.extend(str(i) for i in ids)
+    return enviados, marcar
+
+
 def _urgencia_venda(mudanca: tuple) -> tuple[int, int]:
     """Zerados primeiro, depois os que desceram, depois os que subiram (ou nunca foram)."""
     _linha, anterior, novo = mudanca
@@ -953,9 +1032,14 @@ async def _ligado(session: AsyncSession, saldos: Saldos) -> dict[str, Any]:
         else:
             sem_anuncio += 1
         marcar[str(linha.id)] = str(alvo)
+    # O vínculo novo de quem não mudou nesta rodada (quem mudou já leva todos os anúncios).
+    novos, novos_ids = await _primeiro_envio(session, saldos, linhas, {m[0].id for m in fila})
     await session.commit()
     if marcar:
         await redis.hset(ENVIADO, mapping=marcar)
+    if novos_ids:
+        hora = datetime.now(UTC).timestamp()
+        await redis.zadd(NOVO, dict.fromkeys(novos_ids, hora))
     return {
         "estado": LIGADO,
         "codigos": len(saldos),
@@ -965,6 +1049,7 @@ async def _ligado(session: AsyncSession, saldos: Saldos) -> dict[str, Any]:
         "enviados": enviados,
         "sem_anuncio": sem_anuncio,
         "para_a_proxima": ficou,
+        "novos": novos,
     }
 
 
