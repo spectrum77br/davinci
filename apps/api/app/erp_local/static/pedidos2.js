@@ -40,8 +40,11 @@ const pvOwnTab=()=>!state?.consulta?.active&&!document.body.classList.contains('
 // 10/12/2026 (Eduardo: o pessoal do Controle de Estoque passa a trabalhar aqui, "travada em layout"): entram o Status
 // na plataforma e o Envio (a leitura da Logística, POST /api/pedidos-venda/logistica) e o Chamado (POST
 // /api/pedidos-venda/chamados), só texto, sem painel. Para o operador de estoque o servidor manda a tabela travada
-// (acesso_colunas.COLUNAS_DO_ESTOQUE, sem Layout). O Imprimir some no pedido cuja etiqueta a pessoa não imprime
-// (`restrita`: algum item de outro armazém ou equipe), como no Controle de Estoque.
+// (acesso_colunas.COLUNAS_DO_ESTOQUE, sem Layout), a não ser que o Layout dele esteja liberado (11/12/2026: a caixinha
+// "A pessoa usa o Layout nesta tabela" do grupo que lhe abre Pedidos; sem Pedidos, a chave por pessoa —
+// erp_acesso.layout_liberado): aí vem o Layout, com as colunas de trabalho só para começar (`padrao`). O Imprimir
+// some no pedido cuja etiqueta a pessoa não imprime (`restrita`: algum item de outro armazém ou equipe), como no
+// Controle de Estoque.
 const PV_CONSULTA_ROTA='/api/pedidos-consulta/lista';
 const PV_CONSULTA=new Set(['data','cliente','total','situacao','status','envio','previsao_entrega','conta','corte','numero','produtos','sku','qtd','produtos_categoria','tag_envio','cep','imprimir','etiqueta','impressao','rastreamento','chamado','video_envio','video_devolucao']);
 // O "Filtrar" do Layout que não depende do cadastro do ERP (Produtos e Código buscam nele).
@@ -725,6 +728,11 @@ function pvBody(){
  else if(doEnvio?.numeros)b.numeros=doEnvio.numeros;
  else if(doEnvio?.fora)b.numeros_fora=doEnvio.fora;
  if(!daLogistica&&pvBarOn('situacao'))b.situacoes=[...pvBarChecked('situacao')].map(v=>v==='sem'?'sem':Number(v));
+ // 11/12/2026: a aba travada do armazém (o /me dela trouxe colunas.pedidos.situacoes) pede sempre as situações dela —
+ // com nada marcado no menu (ou as três), as três. O servidor já cerca a lista nelas; mas quem é liberado no cadastro
+ // com a aba aberta deixa de ser cercado na hora, e a aba, que só relê o /me no F5, enchia de pedidos de todas as
+ // situações na releitura de cada minuto. Assim a aba velha nunca mostra mais do que o menu Situação dela.
+ else{const doArmazem=pvConsulta()?pvDoGrupo().situacoes:null;if(doArmazem)b.situacoes=[...doArmazem];}
  if(pvDataDe)b.data_de=pvDataDe;
  if(pvDataAte)b.data_ate=pvDataAte;
  if(pvLayoutOn('produtos_categoria'))b.categorias=pvLayoutChecked('produtos_categoria');
@@ -1196,6 +1204,7 @@ function pvSemEstado(){
 // travar nas 3"): o armazém lê só Em aberto, Em digitação e Em andamento (o servidor cerca a lista; o /me conta em
 // colunas.pedidos.situacoes). Para ele a tela abre com as três de uma vez, sem o filtro de fábrica em Em aberto
 // (storeSituation, store-sales.js); o botão Situação continua ali para ele ficar com uma só. Uma vez por abertura.
+// Com nada marcado, o corpo leva as três (pvBody): a aba não depende só da cerca do servidor.
 let pvSituacaoDoArmazemPosta=false;
 function pvSituacaoDoArmazem(){
  if(pvSituacaoDoArmazemPosta||!pvConsulta()||!pvDoGrupo().situacoes)return;

@@ -2456,13 +2456,16 @@ test('11/12 consulta: the stock staff with the Layout released (israel, marrocos
  assert.deepEqual(t.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Prev. entrega','Conta','Imprimir']);
 });
 
-test('11/12 consulta: the warehouse staff (the server fences the list on Em aberto, Em digitação and Em andamento and says so in the /me) open with the three at once, without the factory filter on Em aberto; the Situação button still narrows to one; everybody else opens on Em aberto as always',async()=>{
+test('11/12 consulta: the warehouse staff (the server fences the list on Em aberto, Em digitação and Em andamento and says so in the /me) open with the three at once, without the factory filter on Em aberto, and the locked tab always asks for its own situations (it never trusts the fence alone); the Situação button still narrows to one; everybody else opens on Em aberto as always',async()=>{
  // `colunas` = o que o /me manda (acesso_colunas.da_pessoa: a trava do estoque com `situacoes`).
  const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio'],sem_layout:true,situacoes:[6,21,15]}};
  const opcoes={...CONSULTA_OPCOES,situacoes:[{id:6,nome:'Em aberto'},{id:15,nome:'Em andamento'},{id:21,nome:'Em digitação'}]};
  const e=await setupConsulta({...EU_PEDIDOS,colunas:trava},{prepara:f=>{f.opcoes=opcoes;}}),d=e.d;
- // A primeira leitura já sai sem o filtro Situação: as três de uma vez (o servidor cerca o resto).
- assert.deepEqual(e.consultas().map(c=>c.body),[{offset:0,limit:50}]);
+ // A primeira leitura já sai sem o filtro de fábrica (só Em aberto): as três de uma vez. A aba travada MANDA as três
+ // (revisão do 4a8c00ad): quem é liberado no cadastro com a aba aberta deixa de ser cercado pelo servidor na hora, e a
+ // aba (que só relê o /me no F5) enchia de pedidos de todas as situações na releitura de cada minuto.
+ const tres={situacoes:[6,21,15],offset:0,limit:50};
+ assert.deepEqual(e.consultas().map(c=>c.body),[tres]);
  assert.ok(!('cerca' in e.ultima()),'a cerca é do servidor, a tela não manda');
  const botao=()=>d.querySelector('[data-pv-menu="situacao"]');
  assert.equal(botao().textContent.trim(),'Situação','sem contagem: nada marcado');
@@ -2474,11 +2477,26 @@ test('11/12 consulta: the warehouse staff (the server fences the list on Em aber
  e.change(e.option('data-pv-option','situacao','21'),true);await settle();
  assert.deepEqual(e.ultima(),{situacoes:[21],offset:0,limit:50});
  assert.equal(botao().textContent.trim(),'Situação (1)');
- // Desmarcando, volta às três; reler (o minuto, o Atualizar) não põe o Em aberto de volta.
+ // Desmarcando, volta às três; reler (o minuto, o Atualizar) não põe o Em aberto de volta nem tira as três do corpo.
  e.change(e.option('data-pv-option','situacao','21'),false);await settle();
- assert.deepEqual(e.ultima(),{offset:0,limit:50});
+ assert.deepEqual(e.ultima(),tres);
  d.querySelector('[data-pv-refresh]').click();await settle();
- assert.deepEqual(e.ultima(),{offset:0,limit:50});
+ assert.deepEqual(e.ultima(),tres);
+ // Duas marcadas: só elas. As três marcadas: as três (nunca "sem filtro"), e o botão sem contagem, como nada marcado.
+ if(!d.querySelector('[data-pv-menu-box="situacao"]'))e.menu('situacao');
+ e.change(e.option('data-pv-option','situacao','15'),true);await settle();
+ e.change(e.option('data-pv-option','situacao','6'),true);await settle();
+ assert.deepEqual(e.ultima(),{situacoes:[15,6],offset:0,limit:50});
+ assert.equal(botao().textContent.trim(),'Situação (2)');
+ e.change(e.option('data-pv-option','situacao','21'),true);await settle();
+ assert.deepEqual(e.ultima(),tres);
+ assert.equal(botao().textContent.trim(),'Situação');
+ // "Limpar" do menu: nada marcado, as três. E a busca pelo número também as leva (a aba velha de quem foi liberado
+ // não acha o Atendido nem o Cancelado).
+ d.querySelector('[data-pv-none="situacao"]').click();await settle();
+ assert.deepEqual(e.ultima(),tres);
+ e.type(d.querySelector('#pv-bar [name=query]'),'310854');await wait(280);await settle();
+ assert.deepEqual(e.ultima(),{q:'310854',...tres});
  // Quem tem o Layout liberado (sem `situacoes` no /me) e quem só consulta: Em aberto de fábrica, como sempre.
  const padrao=['data','cliente','situacao','status','envio','previsao_entrega','conta','corte','numero','produtos','sku','qtd','tag_envio','imprimir','etiqueta','impressao','rastreamento'];
  const livre=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:[],sem_layout:false,padrao}}});
