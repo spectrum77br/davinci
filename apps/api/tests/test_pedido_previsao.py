@@ -225,14 +225,15 @@ def etiqueta(numero, blob=b"%PDF"):
 async def cenario(db):
     """As lojas (uma por plataforma) e os pedidos do exemplo:
 
-    liberado  313604 ML liberado, prazo hoje 15:00 (.pi)        313610 ML liberado, prazo amanhã (mala)
-              313620 ML sem agenda, prazo hoje (.pi)            313630 Shopee, prazo 13/12 (.pi)
-              313631 TikTok, prazo hoje (mala)                  313632 Amazon, vencido ontem (.sp)
+    liberado  313604 ML liberado, prazo hoje 15:00 (.pi)     313610 ML liberado, prazo amanhã (mala)
+              313620 ML sem agenda, prazo hoje (.pi)          313630 Shopee, prazo 13/12 (.pi)
+              313631 TikTok, prazo hoje (mala)                313632 Amazon, vencido ontem (.sp)
               313650 ML segurado, mas com a etiqueta guardada (.pi)
-    previsao  313590 ML segurado até 14/12 (.pi, 2 itens)       313593 ML segurado até 14/12 (mala)
-    sem ícone 313621 ML sem agenda, prazo amanhã (.pi)          313640 Magalu, sem prazo (.pi)
+    previsao  313590 ML segurado até 14/12 (.pi, 2 itens)     313593 ML segurado até 14/12 (mala)
+    sem ícone 313621 ML sem agenda, prazo amanhã (.pi)        313640 Magalu, sem prazo (.pi)
               313641 Shopee, vencido há 3 dias (mala)
-    fora      313700 Em digitação, 313701 Em andamento e 313702 Cancelado, todos com prazo hoje
+    fora      313700 Em digitação, 313701 Em andamento, 313702 Cancelado e 313703 Aguardando
+              cancelamento (83955), todos com o prazo de hoje ou futuro
     """
     empresa = Company(razao_social="Loja de Teste", apelido="previsao-teste")
     db.add(empresa)
@@ -279,6 +280,10 @@ async def cenario(db):
             *pedido(14, "313701", LOJA_SHOPEE, brt(11, 23, 59), situacao="15"),
             *pedido(15, "313702", LOJA_ML, brt(14, 15), situacao="12"),
             agenda(15, brt(14, 15), brt(14, 23, 59, 59)),
+            # Aguardando cancelamento (83955): nem caminhão (o prazo é hoje), nem contagem.
+            *pedido(16, "313703", LOJA_SHOPEE, brt(11, 23, 59), situacao="83955"),
+            *pedido(17, "313704", LOJA_ML, brt(11, 15), situacao="83955"),
+            agenda(17, brt(11, 15), brt(11, 15)),
         ]
     )
     await db.commit()
@@ -298,8 +303,8 @@ def grupos(r) -> dict[str, list[str]]:
     assert not set(saida["liberado"]) & set(saida["previsao"]), "ninguém nos dois grupos"
     # Ícone, contador e filtro saem da mesma resposta: `itens` são os dois grupos, nada a mais.
     assert {n: i["grupo"] for n, i in d["itens"].items()} == {
-        **{n: "liberado" for n in saida["liberado"]},
-        **{n: "previsao" for n in saida["previsao"]},
+        **dict.fromkeys(saida["liberado"], "liberado"),
+        **dict.fromkeys(saida["previsao"], "previsao"),
     }
     return saida
 
@@ -318,6 +323,11 @@ async def test_o_administrador_ve_os_dois_grupos(client, db, cenario, harry):
     # Situação diferente de 6 fica fora de tudo (nem ícone, nem contagem).
     for fora in ("313700", "313701", "313702", "313621", "313640", "313641"):
         assert fora not in d["itens"]
+    # Aguardando cancelamento (a etiqueta nem imprime mais, routers/estoque) e Cancelado: fora dos
+    # dois grupos e também do "sem ícone", que só conta os Em aberto.
+    for fora in ("313702", "313703", "313704"):
+        assert fora not in d["itens"]
+        assert all(fora not in g["numeros"] for g in d["grupos"])
 
 
 async def test_so_leitura(client, db, cenario, harry):
