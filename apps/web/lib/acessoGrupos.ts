@@ -121,6 +121,25 @@ export function resumoDaTabela(tabela: TabelaDoGrupo, escolha: ColunasDaTabela):
   return escolha.sem_layout ? `${colunas} · sem Layout` : colunas
 }
 
+// A caixinha "A pessoa usa o Layout nesta tabela" da janela do grupo: a dica de sempre e, na
+// tabela Pedidos, o que ela decide a mais. 11/12/2026 (Eduardo: "tem que valer ali no cadastro
+// onde eu tentei; se eu cliquei ali eu libero para quem eu quiser"): para o pessoal do Controle de
+// Estoque, que trabalha na tela Pedidos, a caixinha é a trava inteira (apps/api/app/services/
+// erp_acesso.py, layout_liberado) — marcada, o Layout e todas as situações; desmarcada, só as
+// colunas de trabalho e as três situações do armazém. Fica escrito embaixo da caixinha.
+const DICA_DO_LAYOUT = 'Com o Layout, a pessoa arruma a ordem, esconde e filtra as colunas liberadas. Sem ele, ela vê as liberadas como estão.'
+const LEGENDA_DO_LAYOUT: Record<string, string> = {
+  pedidos: 'Marcada: a pessoa usa o Layout e vê os pedidos de todas as situações. Desmarcada: quem é do Controle de Estoque fica só com as colunas de trabalho e com os pedidos Em aberto, Em digitação e Em andamento.',
+}
+/** O que a caixinha do Layout decide a mais nesta tabela, escrito embaixo dela ('' = nada a mais). */
+export function legendaDoLayout(tabela: Pick<TabelaDoGrupo, 'chave'>): string {
+  return LEGENDA_DO_LAYOUT[tabela.chave] ?? ''
+}
+/** A dica da caixinha do Layout (ao passar o mouse): a legenda da tabela, ou a de sempre. */
+export function dicaDoLayout(tabela: Pick<TabelaDoGrupo, 'chave'>): string {
+  return legendaDoLayout(tabela) || DICA_DO_LAYOUT
+}
+
 /** Quantas colunas o grupo desliga ao todo (nas tabelas das telas que ele abre). */
 export function colunasDesligadas(colunas: ColunasDoGrupo | null | undefined, tabelas: readonly TabelaDoGrupo[], matriz: Record<string, Partial<Tela> | undefined>): number {
   return Object.values(colunasParaGravar(colunas ?? {}, tabelas, matriz)).reduce((n, e) => n + e.ocultas.length, 0)

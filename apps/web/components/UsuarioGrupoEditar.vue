@@ -19,8 +19,8 @@ import { computed, reactive, ref } from 'vue'
 import { ChevronDown, ChevronRight, Loader2, Lock, Save, Search, X } from 'lucide-vue-next'
 import { RESOURCE_GROUPS, RESOURCE_LABELS } from '~/composables/useCan'
 import {
-  ACOES, TITULO_DA_ACAO, colunasDesligadas, colunasParaGravar, comCascata, comColuna, contagemDasColunas, erroDaApi,
-  escolhaDaTabela, resumoDaTabela, resumoDasMudancas, telasLigadas,
+  ACOES, TITULO_DA_ACAO, colunasDesligadas, colunasParaGravar, comCascata, comColuna, contagemDasColunas, dicaDoLayout, erroDaApi,
+  escolhaDaTabela, legendaDoLayout, resumoDaTabela, resumoDasMudancas, telasLigadas,
   type Acao, type ColunasDoGrupo, type Grupo, type Matriz, type MudancaDaPessoa, type TabelaDoGrupo,
 } from '~/lib/acessoGrupos'
 import { passaBusca } from '~/lib/importacaoFiltros'
@@ -317,11 +317,13 @@ const CAMPO = 'h-8 w-full rounded border border-input bg-background px-2 text-sm
                         <label
                           v-if="tab.layout !== false"
                           class="mt-1 flex h-6 cursor-pointer items-center gap-2 border-t px-1 pt-1 text-xs"
-                          title="Com o Layout, a pessoa arruma a ordem, esconde e filtra as colunas liberadas. Sem ele, ela vê as liberadas como estão."
+                          :title="dicaDoLayout(tab)"
                         >
                           <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="!escolha(tab).sem_layout" data-campo="layout" @change="comLayout(tab, ($event.target as HTMLInputElement).checked)" />
                           <span>A pessoa usa o Layout nesta tabela</span>
                         </label>
+                        <!-- 11/12/2026: na Pedidos a caixinha também é a trava do pessoal do Controle de Estoque (lib/acessoGrupos, legendaDoLayout). -->
+                        <p v-if="tab.layout !== false && legendaDoLayout(tab)" class="pb-1 pl-7 pr-1 text-[11px] leading-snug text-muted-foreground" data-layout-legenda>{{ legendaDoLayout(tab) }}</p>
                       </div>
                     </td>
                   </tr>

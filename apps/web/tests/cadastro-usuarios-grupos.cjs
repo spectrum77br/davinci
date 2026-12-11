@@ -57,6 +57,8 @@ function requerer(nome) {
   return libs.get(nome)
 }
 const G = requerer('~/lib/acessoGrupos')
+// 11/12/2026: o que a janela do grupo escreve embaixo da caixinha "A pessoa usa o Layout nesta tabela" da Pedidos.
+const LEGENDA_PEDIDOS = 'Marcada: a pessoa usa o Layout e vê os pedidos de todas as situações. Desmarcada: quem é do Controle de Estoque fica só com as colunas de trabalho e com os pedidos Em aberto, Em digitação e Em andamento.'
 const CAN = requerer('~/composables/useCan')
 // As tabelas que entram nos grupos: lidas do registro de verdade do servidor
 // (apps/api/app/services/acesso_colunas.py), como o GET /api/acesso/grupos as devolve.
@@ -128,6 +130,17 @@ const CONTAS = TABELAS.find((t) => t.chave === 'contas')
   assert.equal(G.contagemDasColunas(CONTAS, vazia), 'todas as 25')
   assert.equal(G.contagemDasColunas(CONTAS, { ocultas: ['email', 'password'], sem_layout: false }), '23 de 25')
   assert.equal(G.resumoDaTabela(CONTAS, { ocultas: ['email', 'password'], sem_layout: true }), '23 de 25 · sem Layout')
+  // 11/12/2026: a caixinha do Layout. Na Pedidos ela é também a trava do pessoal do Controle de Estoque
+  // (apps/api/app/services/erp_acesso.py, layout_liberado): a legenda diz as duas coisas, em português simples.
+  const DICA = 'Com o Layout, a pessoa arruma a ordem, esconde e filtra as colunas liberadas. Sem ele, ela vê as liberadas como estão.'
+  for (const t of TABELAS.filter((x) => x.chave !== 'pedidos')) {
+    assert.equal(G.legendaDoLayout(t), '', t.chave)
+    assert.equal(G.dicaDoLayout(t), DICA, t.chave)
+  }
+  assert.equal(G.legendaDoLayout({ chave: 'pedidos' }), LEGENDA_PEDIDOS)
+  assert.equal(G.dicaDoLayout({ chave: 'pedidos' }), LEGENDA_PEDIDOS, 'a dica da Pedidos é a própria legenda')
+  assert.match(LEGENDA_PEDIDOS, /^Marcada: a pessoa usa o Layout e vê os pedidos de todas as situações\./)
+  assert.match(LEGENDA_PEDIDOS, /Desmarcada: quem é do Controle de Estoque fica só com as colunas de trabalho e com os pedidos Em aberto, Em digitação e Em andamento\.$/)
   // Para o servidor: só as tabelas das telas que o grupo abre e só o que foge do padrão.
   const escolhas = { contas: { ocultas: ['password', 'nao_existe', 'email'], sem_layout: false } }
   assert.deepEqual(G.colunasParaGravar(escolhas, TABELAS, { lojas_info: { view: true } }), { contas: { ocultas: ['email', 'password'], sem_layout: false } })
@@ -795,6 +808,8 @@ const celula = (linha, i) => linha[i]
     assert.equal(t.texto(quadro().querySelector('[data-tabela-resumo]')), 'todas as 25 colunas à vista')
     const layout = () => quadro().querySelector('[data-campo="layout"]')
     assert.ok(layout().checked, 'o Layout da pessoa fica, até tirar')
+    assert.equal(layout().closest('label').title, 'Com o Layout, a pessoa arruma a ordem, esconde e filtra as colunas liberadas. Sem ele, ela vê as liberadas como estão.')
+    assert.equal(quadro().querySelector('[data-layout-legenda]'), null, 'Contas: só a dica de sempre, sem legenda')
     await t.clicar(quadro().querySelector('[data-coluna="password"]'))
     await t.clicar(quadro().querySelector('[data-coluna="email"]'))
     await t.clicar(layout())
@@ -860,6 +875,7 @@ const celula = (linha, i) => linha[i]
     assert.match(t.texto(mov), /^Estoque › MovimentaçãoMarcar todas·Limpartodas as 14 colunas à vista/)
     assert.deepEqual([...mov.querySelectorAll('input[data-coluna]')].map((c) => c.dataset.coluna).slice(0, 4), ['produto_modelo', 'cor', 'condicao', 'code'])
     assert.ok(mov.querySelector('[data-campo="layout"]').checked)
+    assert.equal(mov.querySelector('[data-layout-legenda]'), null, 'a caixinha da Movimentação não é a da Pedidos: sem a legenda')
     assert.equal(mov.querySelectorAll('[data-icone="Lock"]').length, 0, 'só somem da tela: sem cadeado')
     const cons = j().querySelector('[data-colunas-quadro="estoque_produtos"] [data-tabela="estoque_produtos"]')
     assert.deepEqual([...cons.querySelectorAll('input[data-coluna]')].map((c) => c.dataset.coluna), ['produto_modelo', 'cor', 'condicao', 'code', 'estoque', 'fotos'])
@@ -870,10 +886,18 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual([...ped.querySelectorAll('input[data-coluna]')].map((c) => c.dataset.coluna).slice(0, 5), ['data', 'cliente', 'total', 'situacao', 'status'])
     assert.ok(ped.querySelector('[data-campo="layout"]').checked)
     assert.equal(ped.querySelectorAll('[data-icone="Lock"]').length, 3)
+    // 11/12/2026 (Eduardo: "tem que valer ali no cadastro onde eu tentei"): embaixo da caixinha da Pedidos, escrito, o
+    // que ela decide — marcada e desmarcada; a mesma frase na dica do mouse.
+    const legenda = () => ped.querySelector('[data-layout-legenda]')
+    assert.equal(t.texto(legenda()), LEGENDA_PEDIDOS)
+    assert.equal(ped.querySelector('[data-campo="layout"]').closest('label').title, LEGENDA_PEDIDOS)
+    assert.equal(legenda().previousElementSibling, ped.querySelector('[data-campo="layout"]').closest('label'), 'logo abaixo da caixinha')
     await t.clicar(mov.querySelector('[data-coluna="saldo"]'))
     await t.clicar(cons.querySelector('[data-coluna="fotos"]'))
     await t.clicar(ped.querySelector('[data-coluna="cliente"]'))
     await t.clicar(ped.querySelector('[data-campo="layout"]'))
+    assert.ok(!ped.querySelector('[data-campo="layout"]').checked)
+    assert.equal(t.texto(legenda()), LEGENDA_PEDIDOS, 'desmarcada, a legenda continua ali')
     assert.equal(t.texto(j().querySelector('[data-colunas-de="controle_estoque"]')), '13 de 14')
     assert.equal(t.texto(j().querySelector('[data-colunas-de="estoque_produtos"]')), '5 de 6')
     assert.equal(t.texto(j().querySelector('[data-colunas-de="erp_pedidos"]')), '22 de 23 · sem Layout')
