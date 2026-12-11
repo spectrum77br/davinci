@@ -524,6 +524,80 @@ def _objects(db):
     return out
 
 
+# M-759 (11/12/2026): the team of an order whose account has no integration in DaVinci comes from
+# Cadastros › Contas (the reference's `contas_equipe`: store_info with a team, active and archived).
+# The owner's rule: "o certo é mostrar pela cadastro → conta"; an account that arrived and is no
+# longer in DaVinci is archived there, and its data stays. Nothing is made up: an account that
+# matches no Conta stays without a team.
+CONTA_PLATFORMS = {"mercadolivre": "ml", "tiktokshop": "tiktok"}
+
+
+def _conta_key(value):
+    return "".join(c for c in str(value or "").casefold() if c.isalnum())
+
+
+def _conta_platform(value):
+    """The platform of a Conta or the channel of an order, as one key ("Mercado Livre" = ml)."""
+    key = _conta_key(value)
+    return CONTA_PLATFORMS.get(key, key)
+
+
+def _conta_names(platform, name):
+    """The keys a name answers by: no case, no space; and without the platform written in front
+    ("ML Eron 2" = the Conta "eron2" of ml)."""
+    whole = "".join(str(name or "").casefold().split())
+    keys = [whole] if whole else []
+    labels = {platform, _conta_key(PLATFORMS.get(platform, ""))} - {""}
+    labels.update(written for written, key in CONTA_PLATFORMS.items() if key == platform)
+    for label in sorted(labels, key=len, reverse=True):
+        if whole.startswith(label):
+            rest = whole[len(label) :].lstrip("-·|:_/")
+            if rest and rest not in keys:
+                keys.append(rest)
+    return keys
+
+
+def _contas_equipe(contas):
+    """The team by store code and by (platform, name). An active Conta comes before an archived
+    one; two Contas of the same kind with the same key and different teams give no team (None:
+    it is not guessed)."""
+    by_code, by_name = {}, {}
+    for archived in (False, True):
+        codes, names = {}, {}
+        for conta in contas:
+            team = str(conta.get("team") or "").strip()
+            if not team or bool(conta.get("archived")) != archived:
+                continue
+            code = str(conta.get("bling_store_id") or "").strip()
+            if code:
+                codes.setdefault(code, set()).add(team)
+            platform = _conta_platform(conta.get("platform"))
+            for key in _conta_names(platform, conta.get("name")):
+                names.setdefault((platform, key), set()).add(team)
+        for found, seen in ((by_code, codes), (by_name, names)):
+            for key, teams in seen.items():
+                found.setdefault(key, next(iter(teams)) if len(teams) == 1 else None)
+    return {"codigo": by_code, "nome": by_name}
+
+
+def _equipe(src, channel, store, name):
+    """The team of an account's orders: the integration's (as always) or, without it, the one of
+    Cadastros › Contas — a) the Conta with this store code; b) platform + account name."""
+    team = src["teams"].get(store) or src["teams"].get(src["by_code"].get(store, ""))
+    if team:
+        return team
+    contas = src.get("contas") or {"codigo": {}, "nome": {}}
+    team = contas["codigo"].get(str(store or ""))
+    if team:
+        return team
+    platform = _conta_platform(channel)
+    for key in _conta_names(platform, name):
+        team = contas["nome"].get((platform, key))
+        if team:
+            return team
+    return None
+
+
 def _parsed(raw, before_raw, before):
     """JSON texts parsed, reusing the previous build's for the texts that did not change."""
     return {
@@ -569,6 +643,7 @@ def _sources(db, before=None):
         "display": _parsed(display_raw, before.get("display_raw", {}), before.get("display", {})),
         "teams": teams,
         "by_code": by_code,
+        "contas": _contas_equipe(_reference(db, "contas_equipe")),
         "tracking_raw": tracking_raw,
         "tracking": _parsed(
             tracking_raw, before.get("tracking_raw", {}), before.get("tracking", {})
@@ -727,7 +802,7 @@ def _finish(row, src, lines, sale=None):
         row["status_nome"] = ", ".join(
             sorted({_status_name(channel, s) for s in sale["raw_statuses"]} - {""})
         )
-    row["equipe"] = src["teams"].get(store) or src["teams"].get(src["by_code"].get(store, ""))
+    row["equipe"] = _equipe(src, channel, store, row.get("store"))
     # A copy: Bling's hourly copy (`source`) or a sale the ERP keeps as read from a copy (Bling's
     # or UpSeller's export, without `source` as always). The ERP does not read that account: the
     # screen offers no label, no tracking read and no change on it.
@@ -837,7 +912,7 @@ def _direct_row(src, recipients, channel, store, sale, before):
         src["tracking_raw"].get((channel, store, key)),
         (channel, store, key) in src["labels"],
         tuple(src["objects"].get(key, ())),
-        src["teams"].get(store) or src["teams"].get(src["by_code"].get(store, "")),
+        _equipe(src, channel, store, src["names"].get((channel, store), store)),
         src["names"].get((channel, store), store),
         src["catalog"],
         src["saidas"].get(str(bling.get("number") or "")),
@@ -1005,7 +1080,7 @@ def _old_rows(db, src, have, before):
             src["tracking_raw"].get((channel, store, number)),
             (channel, store, number) in src["labels"],
             tuple(src["objects"].get(number, ())),
-            src["teams"].get(store) or src["teams"].get(src["by_code"].get(store, "")),
+            _equipe(src, channel, store, name),
             src["catalog"],
             src["saidas"].get(str(live.get("number") or order[0])),
         )

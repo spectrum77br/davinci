@@ -144,6 +144,12 @@ FIELDS = {
         "name",
         "updated_at",
     },
+    # M-759 (11/12/2026): the accounts of Cadastros › Contas (store_info) that have a team there
+    # (commercial_team 1/2/3 → "1"/"2"/"3"), the active AND the archived ones. Pedidos takes the
+    # team of an order from here when its account's integration gives none (an account with no
+    # integration in DaVinci): by the store code (bling_store_id) or, without it, by platform +
+    # account name (store_sales_filtros._equipe).
+    "contas_equipe": {"id", "platform", "name", "bling_store_id", "team", "archived"},
     # The stock lot DaVinci's robot moves each product to. M-293 (02/12/2026): the product's own
     # Prioridade, chosen in DaVinci's Estoque (produto_regras.prioridade_estoque), one row per
     # number without the lot: id = sku = sku_base ("dg053"), priority = "sp"; only the filled ones,

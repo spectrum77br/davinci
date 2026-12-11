@@ -65,6 +65,7 @@ def capture():
         "teams": [],
         "integrations": [],
         "stores": [],
+        "contas_equipe": [],
         "priorities": [],
         "pricing": [],
         "certificate_skus": [],

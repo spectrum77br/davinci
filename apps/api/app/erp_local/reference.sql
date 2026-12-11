@@ -81,6 +81,10 @@ SELECT json_build_object(
    s.bling_store_id::text,coalesce(s.apelido_override,c.apelido) AS name,s.updated_at
    FROM davinci.stores s JOIN davinci.companies c ON c.id=s.company_id
    ORDER BY s.marketplace,s.id) t),
+ 'contas_equipe',(SELECT coalesce(json_agg(t),'[]') FROM (
+   SELECT i.id::text,i.platform::text AS platform,i.account_name AS name,
+   i.bling_store_id::text,i.commercial_team::text AS team,(i.archived_at IS NOT NULL) AS archived
+   FROM davinci.store_info i WHERE i.commercial_team IS NOT NULL ORDER BY i.id) t),
  'priorities',(SELECT coalesce(json_agg(t),'[]') FROM (
    SELECT sku_base AS id,sku_base AS sku,prioridade_estoque::text AS priority
    FROM davinci.produto_regras
