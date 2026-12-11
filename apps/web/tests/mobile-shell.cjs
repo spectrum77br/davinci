@@ -157,8 +157,9 @@ async function run() {
   auth.user.permissions = { controle_estoque: { view: true } }
   assert.deepEqual(
     sidebar.visibleSections.value.flatMap((section) => section.items.map((item) => item.to)),
-    // 11/12/2026: o item Controle de Estoque saiu do menu de todos.
-    ['/erp-pedidos', '/nf-cadastros'],
+    // 11/12/2026: o item Controle de Estoque saiu do menu de todos e o Faturador (Upload NF) saiu do menu do operador de
+    // estoque (tests/pagina-inicial-tarefas.cjs): sobra o Pedidos.
+    ['/erp-pedidos'],
     'restricted stock operator keeps existing navigation scope on mobile',
   )
 

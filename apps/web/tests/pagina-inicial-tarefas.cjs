@@ -80,10 +80,17 @@ const destino = async (rel, path_, opts) => {
 
   // O portal abre a operação para quem já tinha acesso ao Controle.
   const dominio = '../middleware/operator-domain.global.ts'
-  assert.equal(await destino(auth, '/nf-cadastros', { user: OPERADOR }), undefined, 'operador acessa o Upload NF no Faturador')
+  // 11/12/2026 (Eduardo: "está aparecendo faturador para os estoques"): o Upload NF do Faturador é do administrador
+  // e de quem tem a tela Faturador liberada no grupo (nf_faturador "ver"); o operador volta para a tela dele.
+  assert.equal(await destino(auth, '/nf-cadastros', { user: OPERADOR }), '/controle-estoque', 'o operador não abre mais o Faturador')
   assert.equal(await destino(auth, '/nf-faturamento', { user: OPERADOR }), '/controle-estoque')
-  for (const user of [ADMIN, OPERADOR]) {
+  const COM_FATURADOR = { ...OPERADOR, permissions: { controle_estoque: { view: true }, nf_faturador: { view: true } } }
+  assert.equal(await destino(auth, '/nf-cadastros', { user: COM_FATURADOR }), undefined, 'com a tela liberada no grupo, abre')
+  assert.equal(await destino(dominio, '/nf-cadastros', { user: OPERADOR, host: 'gestaoestoque.com' }), '/controle-estoque')
+  for (const user of [ADMIN, COM_FATURADOR]) {
     assert.equal(await destino(dominio, '/nf-cadastros', { user, host: 'gestaoestoque.com' }), undefined)
+  }
+  for (const user of [ADMIN, OPERADOR]) {
     assert.equal(await destino(dominio, '/nf-faturamento', { user, host: 'gestaoestoque.com' }), '/controle-estoque')
   }
   const OPERADOR_PEDIDOS = { ...OPERADOR, erp_pedidos_estoque: true }

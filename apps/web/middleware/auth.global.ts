@@ -58,7 +58,9 @@ export default defineNuxtRouteMiddleware(async (to) => {
     && (auth.user.stock_tags?.length ?? 0) > 0
     && !hasOtherGrant
     && !/^\/controle-estoque\/?$/i.test(to.path)
-    && !(temControle && to.path === '/nf-cadastros')
+    // 11/12/2026 (Eduardo: "está aparecendo faturador para os estoques"): saiu daqui a exceção do /nf-cadastros
+    // (o Upload NF de quem só tem o Controle de Estoque). O Faturador é do administrador e de quem tem a tela
+    // liberada no grupo (nf_faturador), e essa pessoa já não cai neste desvio (hasOtherGrant).
     // M-258: quem tem a aba Movimentação (erp_movimentacao) ou a Produtos (erp_produtos) também abre o Estoque.
     && !(temEstoque && to.path === '/erp-produtos')
     // M-718: a aba Gerente do Estoque é a página /gerente num quadro dentro do Estoque; sem isto o

@@ -304,8 +304,10 @@ const sections = computed<Section[]>(() => [
       // Integrações (com Sincronizações, Alertas e Histórico) também.
       groupItem(TABS_CADASTROS, { label: 'Cadastros', icon: ContactRound }),
       // No portal de estoque o Faturador abre exclusivamente o Upload NF.
+      // 11/12/2026 (Eduardo: "está aparecendo faturador para os estoques"): ali ele é só do administrador e de
+      // quem tem a tela Faturador liberada no grupo (nf_faturador "ver"); o Controle de Estoque não o abre mais.
       naGestaoEstoque
-        ? (auth.isAdmin || auth.user?.permissions?.controle_estoque?.view === true ? itemFaturadorUpload : null)
+        ? (auth.isAdmin || auth.user?.permissions?.nf_faturador?.view === true ? itemFaturadorUpload : null)
         : groupItem(TABS_NF, { label: 'Faturador', icon: ReceiptText }),
     ].filter((x): x is Item => x !== null),
   },
@@ -393,7 +395,9 @@ const visibleSections = computed(() => {
           ...(temPedidos.value ? [itemPedidos] : []),
           // M-258: o operador de estoque ganha só o item e a página "Estoque" (a aba Movimentação).
           ...(soMovimentacao.value ? [{ to: '/erp-produtos', label: 'Estoque', icon: Package }] : []),
-          ...(auth.user?.permissions?.controle_estoque?.view === true ? [itemFaturadorUpload] : []),
+          // 11/12/2026 (Eduardo: "está aparecendo faturador para os estoques"): o Faturador (Upload NF) saiu daqui.
+          // Ele é do administrador e de quem tem a tela Faturador liberada no grupo (nf_faturador "ver"), e quem a
+          // tem já não é operador: vê o menu inteiro, com o Faturador em Cadastros.
         ],
       },
     ]

@@ -233,8 +233,9 @@ async function navegar(user, endereco, host = APP) {
     const m = menu(OPERADOR, host)
     assert.ok(m.rotas.includes('/erp-pedidos') && !m.rotas.includes('/controle-estoque') && !m.rotas.includes('/produtos'), `${host}: ${m.rotas}`)
   }
-  assert.deepEqual(menu(OPERADOR).rotas, ['/erp-pedidos', '/erp-produtos', '/nf-cadastros'])
-  assert.deepEqual(menu(OPERADOR, PORTAL).rotas, ['/erp-pedidos', '/nf-cadastros'])
+  // 11/12/2026 (Eduardo: "está aparecendo faturador para os estoques"): sem o Faturador (Upload NF) também.
+  assert.deepEqual(menu(OPERADOR).rotas, ['/erp-pedidos', '/erp-produtos'])
+  assert.deepEqual(menu(OPERADOR, PORTAL).rotas, ['/erp-pedidos'])
   // O servidor de antes (sem erp_pedidos): a casa dele continua o Controle de Estoque (sem círculo), só sem o item.
   for (const host of [APP, PORTAL]) {
     assert.equal((await navegar(ANTIGO, '/', host)).fim, '/controle-estoque', `antigo em ${host}`)

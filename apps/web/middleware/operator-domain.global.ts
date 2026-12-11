@@ -18,8 +18,11 @@ export default defineNuxtRouteMiddleware((to) => {
   if (to.path === '/erp' || to.path.startsWith('/erp/')) return navigateTo('/403')
 
   // O Upload NF migrou para o Faturador; neste portal a página exibe só essa aba.
-  if (to.path === '/nf-cadastros') {
-    if (user?.role === 'admin' || user?.permissions?.controle_estoque?.view === true) return
+  // 11/12/2026 (Eduardo: "está aparecendo faturador para os estoques"): só o administrador e quem tem a tela
+  // Faturador liberada no grupo (nf_faturador "ver", Cadastros › Usuários grupos). Ter só o Controle de Estoque não
+  // abre mais: a pessoa volta para a casa dela (o pessoal de armazém, /erp-pedidos).
+  if (to.path === '/nf-cadastros' && temControle) {
+    if (user?.role === 'admin' || user?.permissions?.nf_faturador?.view === true) return
   }
 
   // /403: quem não tem o Controle de Estoque para ali (sem ele, o desvio não teria fim).

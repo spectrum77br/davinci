@@ -118,7 +118,8 @@ function menu(user, host) {
       assert.equal(await rodar(DOMINIO, u, '/erp-pedidos', host), undefined, `${quem}: operator-domain deixa`)
       assert.equal(await rodar(ERP, u, '/erp-pedidos', host), undefined, `${quem}: middleware erp deixa`)
       assert.equal(await rodar(GLOBAL, u, '/erp-pedidos', host), undefined, `${quem}: auth.global deixa`)
-      assert.equal(await rodar(DOMINIO, u, '/nf-cadastros', host), undefined, `${quem}: o Upload NF continua`)
+      // 11/12/2026 (Eduardo: "está aparecendo faturador para os estoques"): o Upload NF saiu do portal para eles.
+      assert.equal(await rodar(DOMINIO, u, '/nf-cadastros', host), '/erp-pedidos', `${quem}: o Faturador volta para o Pedidos`)
       const t = moldura('/erp-pedidos', u, host)
       assert.equal(t.soPedidos.value, true, `${quem}: o quadro do Pedidos monta no portal`)
       assert.equal(t.completo.value, false)
@@ -150,11 +151,11 @@ function menu(user, host) {
       const r = menu(u, host)
       assert.ok(!r.includes('/controle-estoque'), `${u.name} em ${host}: sem Controle de Estoque (${r})`)
       assert.ok(r.includes('/erp-pedidos'), `${u.name} em ${host}: com Pedidos`)
-      assert.ok(r.includes('/nf-cadastros'), `${u.name} em ${host}: o Faturador (Upload NF) fica`)
+      assert.ok(!r.includes('/nf-cadastros'), `${u.name} em ${host}: sem o Faturador (11/12/2026)`)
     }
   }
-  assert.deepEqual(menu(COREIA, 'gestaoestoque.com'), ['/erp-pedidos', '/nf-cadastros'])
-  assert.deepEqual(menu(COREIA, 'app.hadken.com'), ['/erp-pedidos', '/erp-produtos', '/nf-cadastros'])
+  assert.deepEqual(menu(COREIA, 'gestaoestoque.com'), ['/erp-pedidos'])
+  assert.deepEqual(menu(COREIA, 'app.hadken.com'), ['/erp-pedidos', '/erp-produtos'])
   const thatcher = menu(THATCHER, 'app.hadken.com')
   assert.ok(!thatcher.includes('/controle-estoque') && thatcher.includes('/erp-pedidos') && thatcher.includes('/devolucoes'), String(thatcher))
 
@@ -191,8 +192,9 @@ function menu(user, host) {
   assert.equal(await rodar(GLOBAL, ANTIGO, '/controle-estoque'), undefined)
   assert.equal(await rodar(DOMINIO, ANTIGO, '/controle-estoque', 'gestaoestoque.com'), undefined)
   assert.equal(await rodar(DOMINIO, ANTIGO, '/', 'gestaoestoque.com'), '/controle-estoque')
-  // 11/12/2026: o item saiu do menu também aqui; o desvio para a página (acima) continua.
-  assert.deepEqual(menu(ANTIGO, 'gestaoestoque.com'), ['/erp-pedidos', '/nf-cadastros'])
+  // 11/12/2026: o item saiu do menu também aqui; o desvio para a página (acima) continua. E o Faturador (Upload NF)
+  // saiu do menu do pessoal de armazém (só o administrador e quem tem a tela Faturador no grupo).
+  assert.deepEqual(menu(ANTIGO, 'gestaoestoque.com'), ['/erp-pedidos'])
   assert.equal(paginaPedidos(ANTIGO, 'gestaoestoque.com').tabelaOperacional.value, true, 'a PedidosEstoque de antes')
   assert.deepEqual(moldura('/erp-pedidos', ANTIGO, 'gestaoestoque.com').abertas.value, [])
   // O Pedidos só pela permissão erp_pedidos (sem o Controle de Estoque): fora do portal, como antes.
