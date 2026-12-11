@@ -163,6 +163,11 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
         "0462_garantia_contato",
         "0461_certificacao_garantia",
     )
+    # O Custo do SAC e o vínculo "cpf" (M-737/M-738, 10/12/2026).
+    mod_custo = _carregar("0611_garantia_sac_custo")
+    assert mod_custo.revision == "0611_garantia_sac_custo"
+    for passo in (mod_custo.upgrade, mod_custo.downgrade):
+        assert "SET LOCAL lock_timeout" in inspect.getsource(passo)
 
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{rascunho}"'))
@@ -188,6 +193,7 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
     mod_sac.SCHEMA = rascunho
     mod_zero.SCHEMA = rascunho
     mod_contato.SCHEMA = rascunho
+    mod_custo.SCHEMA = rascunho
     try:
         conn = await db.connection()
         await conn.run_sync(_rodar, "upgrade")
@@ -196,6 +202,7 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
         await conn.run_sync(_rodar, "upgrade", mod_sac)
         await conn.run_sync(_rodar, "upgrade", mod_zero)
         await conn.run_sync(_rodar, "upgrade", mod_contato)
+        await conn.run_sync(_rodar, "upgrade", mod_custo)
         await db.commit()
 
         da_migration = await _catalogo(db, rascunho)
@@ -373,6 +380,7 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
 
         # A volta da 0462 tira só as 3 colunas do contato.
         conn = await db.connection()
+        await conn.run_sync(_rodar, "downgrade", mod_custo)
         await conn.run_sync(_rodar, "downgrade", mod_contato)
         await db.commit()
         colunas_contato = text(

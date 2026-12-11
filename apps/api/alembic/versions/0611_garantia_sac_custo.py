@@ -59,6 +59,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '5s'")
     op.execute(f'ALTER TABLE "{SCHEMA}".{TABELA} DROP CONSTRAINT IF EXISTS {CK_VINCULO}')
     op.execute(
         f'ALTER TABLE "{SCHEMA}".{TABELA} ADD CONSTRAINT {CK_VINCULO} '

@@ -153,16 +153,17 @@ async def _linhas_do_reembolso(db, pedido="310001"):
 
 async def test_custo_cria_e_atualiza_a_linha_do_reembolso(client, db, make_user, auth_as):
     ligado, _solto = await _dois_casos(db)
+    sac_id = ligado.id  # guardado: o expire_all abaixo apaga o que está carregado
     # Uma linha que já existe no mesmo pedido: nunca muda.
     db.add(Refund(pedido_bling="310001", conta="Loja X", tipo="Logistica", prejuizo=12.0))
     await db.commit()
     auth_as(await make_user(role=UserRole.ADMIN))
-    r = await client.put(f"/api/garantias/sac/{ligado.id}/custo", json={"custo": "150.50"})
+    r = await client.put(f"/api/garantias/sac/{sac_id}/custo", json={"custo": "150.50"})
     assert r.status_code == 200, r.text
-    assert r.json() == {"id": ligado.id, "custo": 150.5, "no_reembolso": True}
+    assert r.json() == {"id": sac_id, "custo": 150.5, "no_reembolso": True}
     db.expire_all()
     linhas = await _linhas_do_reembolso(db)
-    achado = await db.execute(select(GarantiaSac).where(GarantiaSac.id == ligado.id))
+    achado = await db.execute(select(GarantiaSac).where(GarantiaSac.id == sac_id))
     garantia = achado.scalar_one()
     assert garantia.custo == Decimal("150.50")
     nossa = [x for x in linhas if x.motivo == "Garantia US-26-0009"]
@@ -170,14 +171,14 @@ async def test_custo_cria_e_atualiza_a_linha_do_reembolso(client, db, make_user,
     assert len(nossa) == 1 and (nossa[0].tipo, nossa[0].prejuizo) == ("Manutenção", 150.5)
     assert outra[0].prejuizo == 12.0
     # Salvar de novo só muda o Prejuízo da MESMA linha.
-    r = await client.put(f"/api/garantias/sac/{ligado.id}/custo", json={"custo": 90})
+    r = await client.put(f"/api/garantias/sac/{sac_id}/custo", json={"custo": 90})
     assert r.status_code == 200
     db.expire_all()
     linhas = await _linhas_do_reembolso(db)
     nossa = [x for x in linhas if x.motivo == "Garantia US-26-0009"]
     assert len(nossa) == 1 and nossa[0].prejuizo == 90.0 and len(linhas) == 2
     # Apagar o custo zera o Prejuízo sem apagar a linha.
-    r = await client.put(f"/api/garantias/sac/{ligado.id}/custo", json={"custo": None})
+    r = await client.put(f"/api/garantias/sac/{sac_id}/custo", json={"custo": None})
     assert r.status_code == 200 and r.json()["custo"] is None
     db.expire_all()
     linhas = await _linhas_do_reembolso(db)

@@ -533,8 +533,9 @@ async def garantia_do_formulario(
     venda é achada pela NF do produto e, se não achar, pelo CPF do formulário
     — UMA venda só; o CPF com mais de uma venda (ou nenhuma) fica "não
     reconhecida" para a equipe usar o Vincular venda. O nº do pedido continua
-    valendo para o formulário antigo que o tem. O CPF + o produto saiu da
-    ligação automática (o CPF sozinho, com uma venda, já liga)."""
+    valendo para o formulário antigo que o tem. No passo do CPF, a venda única
+    também precisa ser do produto do formulário ("Modelo"): o caso de um fone
+    não liga na venda de um celular do mesmo CPF."""
     pedido, nf, cpf = (
         pedido_do_formulario(campos),
         nf_do_formulario(campos),
@@ -547,6 +548,11 @@ async def garantia_do_formulario(
             ids = await _garantias_pela_nf(session, nf, cpf)
         elif como == "cpf" and cpf:
             ids = await _garantias_pelo_cpf(session, cpf)
+            if len(ids) == 1:
+                do_produto = await _garantias_pelo_cpf_e_produto(
+                    session, cpf, campos.get("modelo"), tabela
+                )
+                ids = ids if ids == do_produto else []
         else:
             continue
         if len(ids) == 1:
