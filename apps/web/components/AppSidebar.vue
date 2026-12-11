@@ -4,7 +4,7 @@ import {
   ContactRound,
   Package, DollarSign, Undo2,
   Receipt, Settings, BarChart3,
-  ClipboardList, ChevronDown, ChevronLeft, ChevronRight, Warehouse,
+  ClipboardList, ChevronDown, ChevronLeft, ChevronRight,
   Coins, Ship, Landmark, Headset,
   ReceiptText, MessagesSquare, Radar, Flag, Inbox, Smartphone, X, Scale, Gavel,
   GitPullRequest, ShoppingCart,
@@ -152,8 +152,9 @@ type Item = {
   soComPermissao?: boolean
   // Com soComPermissao: também aparece pra quem tem `view` num destes recursos.
   tambemCom?: string[]
-  // 10/12/2026: some para quem já trabalha na tela Pedidos do ERP no lugar do Controle de Estoque.
-  foraDaTelaNova?: boolean
+  // 11/12/2026 (Eduardo: "porque em estoque já temos o que ela faz"): some do menu para quem tem o ERP
+  // completo (`erp: true` no /me), que usa o Estoque (/erp-produtos). Só o item: a página continua.
+  foraDoErpCompleto?: boolean
   featureFlag?: 'marketing'
   // Grupo unificado (lib/navGroups): o item destaca quando QUALQUER rota
   // do grupo está ativa, e some quando o usuário não pode ver nenhuma aba.
@@ -188,10 +189,10 @@ function groupItem(
   }
 }
 
-const itemControleEstoque: Item = {
-  to: '/controle-estoque', label: 'Controle de Estoque', icon: Warehouse,
-  resource: 'controle_estoque', soComPermissao: true, foraDaTelaNova: true,
-}
+// 11/12/2026 (Eduardo: remova "Controle de Estoque", "porque em estoque já temos o que ela faz"): o item
+// Controle de Estoque saiu do menu de todos, administrador também (o operador de estoque já não o via desde
+// 10/12). A página continua: o administrador a abre pelo endereço /controle-estoque, e os desvios dos
+// middlewares (auth.global, erp, operator-domain.global) ficam como estavam.
 const itemPedidos: Item = { to: '/erp-pedidos', label: 'Pedidos', icon: ShoppingCart, pedidos: true }
 const itemFaturadorUpload: Item = { to: '/nf-cadastros', label: 'Faturador', icon: ReceiptText }
 
@@ -205,7 +206,13 @@ const sections = computed<Section[]>(() => [
       // 13/11/2026: Anúncios saiu do menu e virou a aba "Anúncios" de Produtos,
       // que se divide em Celular · Mala · Eletro como a Tabela de Preços
       // (/anuncios redireciona para /produtos?aba=anuncios).
-      { to: '/produtos', label: 'Produtos', icon: Package, resource: 'produtos', match: ['/produtos', '/anuncios'] },
+      // 11/12/2026 (Eduardo: "porque em estoque já temos o que ela faz"): o item some para quem tem o ERP completo,
+      // que usa o Estoque logo abaixo (Produtos, Anúncios, Produto x Anúncio). Só o item: a página continua
+      // abrindo pelo endereço /produtos (e /anuncios) para quem tem a permissão, sem desvio, como o Controle de
+      // Estoque para o administrador; os botões que só existem lá (Importar do Bling, Importar CSV, Atualizar,
+      // Vincular, Sincronizar, Sincronizar este SKU, Organizar) continuam alcançáveis. Quem não tem o ERP
+      // completo fica como antes, com o item.
+      { to: '/produtos', label: 'Produtos', icon: Package, resource: 'produtos', match: ['/produtos', '/anuncios'], foraDoErpCompleto: true },
       // 23/11/2026 (Marco): as tabelas de produtos e pedidos do DaVinci ERP aqui dentro, só para
       // quem entra no ERP. O ERP continua com as telas dele por enquanto.
       // 02/12/2026 (pedido do dono): "Produtos 2" passou a se chamar "Estoque" (só o nome; a tela é a mesma).
@@ -222,7 +229,6 @@ const sections = computed<Section[]>(() => [
       // 19/10 (Vinicius): a Margem saiu do menu — já é aba da Conciliação. Quem só tem
       // Margem continua chegando por aqui (a página aceita conciliacao OU margem).
       { to: '/conciliacao', label: 'Conciliação', icon: Scale, resource: 'conciliacao', tambemCom: ['margem'], soComPermissao: true },
-      itemControleEstoque,
       // 02/12/2026 (pedido do dono): o item "DaVinci ERP" saiu do menu. As telas dele que se usam
       // estão aqui dentro (Estoque e Pedidos); o endereço /erp continua abrindo para quem entra no ERP.
     ],
@@ -371,10 +377,9 @@ const soMovimentacao = computed(() => auth.user?.erp !== true && (auth.user?.erp
 
 const soPedidos = computed(() => !naGestaoEstoque && auth.user?.erp_pedidos === true)
 // 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"): o pessoal de estoque que já vem
-// com erp_pedidos (não administrador, Controle de Estoque "ver" + tag) fica com Pedidos e perde o item Controle de
-// Estoque, em qualquer domínio (middleware/auth.global.ts leva o endereço antigo para /erp-pedidos).
-const telaNova = computed(() => !auth.isAdmin && auth.user?.erp_pedidos === true &&
-  auth.user?.permissions?.controle_estoque?.view === true)
+// com erp_pedidos (não administrador, Controle de Estoque "ver" + tag) fica com Pedidos, em qualquer domínio
+// (middleware/auth.global.ts leva o endereço antigo para /erp-pedidos). 11/12/2026: o item Controle de Estoque
+// saiu do menu de todos (ver acima de itemPedidos).
 const temPedidos = computed(() => auth.isAdmin || auth.user?.erp_pedidos_estoque === true ||
   auth.user?.permissions?.controle_estoque?.view === true || soPedidos.value || (auth.user?.erp === true && !naGestaoEstoque))
 
@@ -383,7 +388,8 @@ const visibleSections = computed(() => {
     return [
       {
         items: [
-          ...(auth.user?.permissions?.controle_estoque?.view === true && !telaNova.value ? [itemControleEstoque] : []),
+          // 11/12/2026: sem o item Controle de Estoque, também com o servidor de antes (sem erp_pedidos): quem
+          // ainda tem a página como tela continua chegando a ela pelo início (/), como o auth.global manda.
           ...(temPedidos.value ? [itemPedidos] : []),
           // M-258: o operador de estoque ganha só o item e a página "Estoque" (a aba Movimentação).
           ...(soMovimentacao.value ? [{ to: '/erp-produtos', label: 'Estoque', icon: Package }] : []),
@@ -404,7 +410,7 @@ const visibleSections = computed(() => {
         if (it.appUranyxOnly && auth.user?.app_uranyx !== true) return false
         if (it.celularesOnly && auth.user?.celulares !== true) return false
         if (it.pedidos && !temPedidos.value) return false
-        if (it.foraDaTelaNova && telaNova.value) return false
+        if (it.foraDoErpCompleto && auth.user?.erp === true) return false
         if (it.erpOnly && (naGestaoEstoque || (auth.user?.erp !== true && !(it.erpMovimentacao && soMovimentacao.value)))) return false
         if (
           it.soComPermissao && it.resource && !auth.isAdmin

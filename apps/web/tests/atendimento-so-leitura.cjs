@@ -229,7 +229,8 @@ const rotas = (secoes) => secoes.flatMap((s) => s.items.map((i) => i.to))
   for (const u of [SEM_CHAVE, { ...ADMIN_FORA, atendimento: false }]) {
     assert.ok(!rotas(menuPara(u)).includes('/atendimento'), `${u.id}: sem a chave, sem o item`)
   }
-  assert.deepEqual(rotas(menuPara(OPERADOR)), ['/controle-estoque', '/erp-pedidos', '/nf-cadastros'], 'o operador continua preso no estoque')
+  // 11/12/2026: o item Controle de Estoque saiu do menu de todos.
+  assert.deepEqual(rotas(menuPara(OPERADOR)), ['/erp-pedidos', '/nf-cadastros'], 'o operador continua preso no estoque')
   const item = menuPara(COMUM).flatMap((s) => s.items).find((i) => i.to === '/atendimento')
   assert.equal(item.atendimentoOnly, true)
   assert.equal(item.adminOnly, undefined, 'não é mais só de admin')

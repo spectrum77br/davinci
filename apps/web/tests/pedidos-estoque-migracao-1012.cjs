@@ -10,6 +10,8 @@
 //  · no app.hadken.com o operador também vai para a tela nova;
 //  · com o servidor antigo (erp_pedidos_estoque sem erp_pedidos) nada muda;
 //  · /erp que chegou ao site (sem a rota do Caddy) para no /403, e a moldura não se abre dentro dela mesma.
+// 11/12/2026 (Eduardo: remova "Controle de Estoque"): o item saiu do menu de todos (administrador e servidor de
+// antes também); os desvios ficam iguais, e o administrador ainda abre /controle-estoque pelo endereço.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -162,11 +164,11 @@ function menu(user, host) {
     assert.equal(await rodar(DOMINIO, ADMIN, '/controle-estoque', host), undefined)
     assert.equal(await rodar(ERP, ADMIN, '/erp-pedidos', host), '/controle-estoque', 'o portal não monta o ERP do admin')
     assert.deepEqual(moldura('/erp-pedidos', ADMIN, host).abertas.value, [])
-    assert.ok(menu(ADMIN, host).includes('/controle-estoque'))
+    assert.ok(!menu(ADMIN, host).includes('/controle-estoque'), '11/12/2026: sem o item no menu')
   }
   for (const u of [ADMIN, ADMIN_FORA]) {
     assert.equal(await rodar(GLOBAL, u, '/controle-estoque'), undefined, 'admin abre o Controle de Estoque')
-    assert.ok(menu(u, 'app.hadken.com').includes('/controle-estoque'))
+    assert.ok(!menu(u, 'app.hadken.com').includes('/controle-estoque'), '11/12/2026: só pelo endereço')
   }
   assert.equal(await rodar(ERP, ADMIN, '/erp-pedidos'), undefined)
   assert.equal(moldura('/erp-pedidos', ADMIN, 'app.hadken.com').completo.value, true, 'fora do portal, o completo')
@@ -189,7 +191,8 @@ function menu(user, host) {
   assert.equal(await rodar(GLOBAL, ANTIGO, '/controle-estoque'), undefined)
   assert.equal(await rodar(DOMINIO, ANTIGO, '/controle-estoque', 'gestaoestoque.com'), undefined)
   assert.equal(await rodar(DOMINIO, ANTIGO, '/', 'gestaoestoque.com'), '/controle-estoque')
-  assert.ok(menu(ANTIGO, 'gestaoestoque.com').includes('/controle-estoque'))
+  // 11/12/2026: o item saiu do menu também aqui; o desvio para a página (acima) continua.
+  assert.deepEqual(menu(ANTIGO, 'gestaoestoque.com'), ['/erp-pedidos', '/nf-cadastros'])
   assert.equal(paginaPedidos(ANTIGO, 'gestaoestoque.com').tabelaOperacional.value, true, 'a PedidosEstoque de antes')
   assert.deepEqual(moldura('/erp-pedidos', ANTIGO, 'gestaoestoque.com').abertas.value, [])
   // O Pedidos só pela permissão erp_pedidos (sem o Controle de Estoque): fora do portal, como antes.
