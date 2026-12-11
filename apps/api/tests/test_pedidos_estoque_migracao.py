@@ -7,7 +7,10 @@ migrados para a aba nova pedidos ... eles so vao ver os processos deles ... trav
 - o operador de estoque (Controle de Estoque "ver" + tag) lê a tela Pedidos sem a permissão
   erp_pedidos, dentro da cerca das tags dele (a de 09/12, erp_local_tests/
   test_pedidos_cerca_tag_envio.py), e o /me manda a tabela travada (sem Layout, só as colunas de
-  trabalho); quem não tem tag continua fora; o administrador não muda;
+  trabalho), a não ser que o Layout dele esteja liberado (11/12: a caixinha "A pessoa usa o Layout"
+  do grupo que lhe abre Pedidos; sem Pedidos, a chave por pessoa — erp_acesso.layout_liberado; o
+  caminho inteiro pelo cadastro está em tests/test_layout_caixinha_grupos.py); quem não tem tag
+  continua fora; o administrador não muda;
 - Status na plataforma/Envio abrem para ele, sempre na cerca; Chamado e Vídeo não (o Eduardo: não
   são usados), e a Manutenção (custo e valor) continua só do Pedidos dos grupos;
 - o Imprimir some no pedido dividido (`restrita`) e a etiqueta continua exigindo todos os itens.
@@ -137,11 +140,16 @@ async def test_o_que_o_grupo_fecha_continua_fechado_para_o_estoque(
 ):
     # Revisão de 10/12: a trava do estoque SOMA com o que os grupos da pessoa fecham — o Cliente e
     # o Código fechados pelo grupo não voltam (nem na tela nem na resposta).
-    paris = await pessoa_de(role=UserRole.USER, permissions=ESTOQUE, stock_tags=["pi"])
-    paris.colunas_grupo = {"pedidos": {"ocultas": ["cliente", "sku"], "sem_layout": False}}
+    # 11/12: como o cadastro grava de verdade — a tabela Pedidos só entra no grupo que abre a tela
+    # (erp_pedidos "ver"), e a pessoa só fica travada com a caixinha do Layout desmarcada
+    # (sem_layout). Com a caixinha marcada ela é liberada, e o fechado continua fechado do mesmo
+    # jeito (test_a_caixinha_do_grupo_libera_o_layout_do_operador).
+    paris = await pessoa_de(role=UserRole.USER, permissions={**ESTOQUE, **VER}, stock_tags=["pi"])
+    paris.colunas_grupo = {"pedidos": {"ocultas": ["cliente", "sku"], "sem_layout": True}}
     await db.commit()
+    assert not erp_acesso.layout_liberado(paris)
     travada = acesso_colunas.da_pessoa(paris)["pedidos"]
-    assert travada["sem_layout"] is True
+    assert travada["sem_layout"] is True and travada["situacoes"] == [6, 21, 15]
     assert {"cliente", "sku"} <= set(travada["ocultas"])
     assert set(travada["ocultas"]) >= set(acesso_colunas.POR_CHAVE["pedidos"].chaves) - set(
         acesso_colunas.COLUNAS_DO_ESTOQUE
@@ -232,14 +240,30 @@ async def test_status_e_chamado_so_dos_pedidos_da_cerca(client, db, harry, make_
     )
     assert r.status_code == 200, r.text
     assert {v["pedido_bling"] for v in r.json()["pedidos"].values()} == {"313501", "313502"}
-    # Um grupo que fecha o Status na plataforma e o Envio: o servidor também não manda.
-    paris.colunas_grupo = {"pedidos": {"ocultas": ["status", "envio"], "sem_layout": False}}
-    await db.commit()
-    auth_as(paris)
-    r = await client.post("/api/pedidos-venda/logistica", json={"numeros": ["313501"]})
-    assert r.status_code == 200 and r.json() == {"envios": {}, "pedidos": {}}
+    # Um grupo que fecha o Status na plataforma e o Envio: o servidor também não manda. 11/12: como
+    # o cadastro grava (o grupo abre Pedidos para fechar colunas dela), com a caixinha do Layout
+    # desmarcada (travado) e marcada (liberado: aí o Chamado, que só a trava fechava, responde).
+    for sem_layout, chamados in ((True, set()), (False, {"313501"})):
+        paris.permissions = {**ESTOQUE, **VER}
+        paris.colunas_grupo = {
+            "pedidos": {"ocultas": ["status", "envio"], "sem_layout": sem_layout}
+        }
+        await db.commit()
+        assert erp_acesso.layout_liberado(paris) is not sem_layout
+        auth_as(paris)
+        r = await client.post("/api/pedidos-venda/logistica", json={"numeros": ["313501"]})
+        assert r.status_code == 200 and r.json() == {"envios": {}, "pedidos": {}}, sem_layout
+        r = await client.post(
+            "/api/pedidos-venda/chamados",
+            json={"pedidos": [{"numero": "313501"}, {"numero": "313502"}]},
+        )
+        assert r.status_code == 200, r.text
+        vistos = {v["pedido_bling"] for v in r.json()["pedidos"].values()}
+        assert vistos == chamados, sem_layout  # o 313502 (.sp) fica fora da cerca nos dois casos
+    paris.permissions = dict(ESTOQUE)
     paris.colunas_grupo = None
     await db.commit()
+    auth_as(paris)
     # O painel e os urgentes seguem só para o Pedidos inteiro.
     assert (await client.get("/api/pedidos-venda/313501/logistica")).status_code == 403
 
@@ -296,6 +320,8 @@ async def test_pedido_dividido_aparece_mas_o_imprimir_some(client, db, harry, ma
 # Eduardo: "pro pessoal israel, marrocos e londres tem que liberar layout". A chave solta por pessoa
 # (erp_acesso.LAYOUT_LIBERADO) tira a trava: a tabela fica como a de quem consulta (o que os grupos
 # fecham continua fechado), com o Layout, e a tela começa nas colunas de trabalho (`padrao`).
+# À tarde ("tem que valer ali no cadastro"): para quem tem a tela Pedidos (erp_pedidos "ver")
+# manda SÓ a caixinha do grupo, nos dois sentidos; a chave fica valendo para quem não tem Pedidos.
 
 
 async def test_layout_liberado_tira_a_trava_e_comeca_nas_colunas_de_trabalho(
@@ -330,9 +356,10 @@ async def test_layout_liberado_tira_a_trava_e_comeca_nas_colunas_de_trabalho(
 
 
 async def test_layout_liberado_respeita_o_que_o_grupo_fecha(client, db, erp, pessoa_de, auth_as):
+    # marrocos como está em produção: a chave por pessoa E o grupo que lhe abre Pedidos.
     marrocos = await pessoa_de(
         role=UserRole.USER,
-        permissions={**ESTOQUE, erp_acesso.LAYOUT_LIBERADO: True},
+        permissions={**ESTOQUE, **VER, erp_acesso.LAYOUT_LIBERADO: True},
         stock_tags=["pi"],
     )
     marrocos.colunas_grupo = {"pedidos": {"ocultas": ["cliente", "total"], "sem_layout": False}}
@@ -344,10 +371,60 @@ async def test_layout_liberado_respeita_o_que_o_grupo_fecha(client, db, erp, pes
     auth_as(marrocos)
     item = (await client.post(ROTA, json={})).json()["items"][0]
     assert not item["buyer"] and item["total"] is None
-    # O grupo que tira o Layout continua tirando.
-    marrocos.colunas_grupo = {"pedidos": {"ocultas": [], "sem_layout": True}}
+
+
+async def test_com_pedidos_a_caixinha_desmarcada_trava_mesmo_com_a_chave(
+    client, db, erp, pessoa_de, auth_as
+):
+    # 11/12 (revisão do 4a8c00ad): churchill, israel, londres e marrocos têm a chave por pessoa E
+    # o grupo que abre Pedidos. Antes a chave vencia sempre: desmarcar a caixinha tirava só o botão
+    # (ficavam as 23 colunas e todas as situações). O cadastro manda nos dois sentidos.
+    com_chave = {**ESTOQUE, **VER, erp_acesso.LAYOUT_LIBERADO: True}
+    churchill = await pessoa_de(
+        role=UserRole.USER, permissions=com_chave, stock_tags=["mala", "pi"]
+    )
+    # A caixinha marcada (nada gravado): liberado, como antes.
+    assert erp_acesso.layout_liberado(churchill)
+    assert erp_acesso.situacoes_do_armazem(churchill) is None
+    assert acesso_colunas.da_pessoa(churchill)["pedidos"] == {
+        "ocultas": [],
+        "sem_layout": False,
+        "padrao": list(acesso_colunas.COLUNAS_DO_ESTOQUE),
+    }
+    auth_as(churchill)
+    assert numeros(await client.post(ROTA, json={})) == [V2, PI, MALAS]
+
+    # A caixinha desmarcada em todos os grupos dele que abrem a tela: a trava inteira, igual à de
+    # quem não tem a chave (as colunas de trabalho, sem Layout, as três situações).
+    churchill.colunas_grupo = {"pedidos": {"ocultas": [], "sem_layout": True}}
     await db.commit()
-    assert acesso_colunas.da_pessoa(marrocos)["pedidos"]["sem_layout"] is True
+    assert not erp_acesso.layout_liberado(churchill)
+    assert erp_acesso.situacoes_do_armazem(churchill) == erp_acesso.SITUACOES_DO_ARMAZEM
+    sem_chave = await pessoa_de(
+        role=UserRole.USER, permissions={**ESTOQUE, **VER}, stock_tags=["mala", "pi"]
+    )
+    sem_chave.colunas_grupo = {"pedidos": {"ocultas": [], "sem_layout": True}}
+    await db.commit()
+    travada = acesso_colunas.da_pessoa(churchill)["pedidos"]
+    assert travada == acesso_colunas.da_pessoa(sem_chave)["pedidos"]
+    todas = set(acesso_colunas.POR_CHAVE["pedidos"].chaves)
+    assert set(travada["ocultas"]) == todas - set(acesso_colunas.COLUNAS_DO_ESTOQUE)
+    assert travada["sem_layout"] is True and travada["situacoes"] == [6, 21, 15]
+    assert "padrao" not in travada
+    me = (await client.get("/api/auth/me")).json()
+    assert me["colunas"]["pedidos"] == travada
+    r = await client.post(ROTA, json={})
+    assert numeros(r) == [PI]
+    item = r.json()["items"][0]
+    assert item["total"] is None and item["cep"] is None
+    assert numeros(await client.post(ROTA, json={"q": "310854"})) == []  # o Atendido, pelo número
+
+    # Marcada de novo: liberado de novo. A chave não foi apagada (a soma dos grupos não mexe nela).
+    churchill.colunas_grupo = None
+    await db.commit()
+    assert erp_acesso.layout_liberado(churchill)
+    assert churchill.permissions[erp_acesso.LAYOUT_LIBERADO] is True
+    assert numeros(await client.post(ROTA, json={})) == [V2, PI, MALAS]
 
 
 async def test_a_caixinha_do_grupo_libera_o_layout_do_operador(client, db, erp, pessoa_de, auth_as):
@@ -398,23 +475,32 @@ async def test_a_caixinha_do_grupo_libera_o_layout_do_operador(client, db, erp, 
 async def test_sem_o_pedidos_dos_grupos_a_caixinha_nao_existe_e_a_trava_fica(pessoa_de):
     # O pessoal dos armazéns: o grupo só lhes dá o Controle de Estoque. A tabela Pedidos não entra
     # no grupo (services/acesso_colunas.limpar: só as telas que ele abre), então nada a liberar.
+    # Permissão em formato torto (lista, texto, true, 1: só por gravação direta no banco) não é
+    # Pedidos e não derruba nada: no 4a8c00ad dava AttributeError no /me e na lista.
+    tortas = (["view"], "view", True, 1, [], 0, {}, {"view": 1}, {"edit": True})
     for perms in (
         ESTOQUE,
         {**ESTOQUE, "erp_pedidos": {"view": False, "edit": False, "delete": False}},
         {**ESTOQUE, "erp_pedidos": {"view": "true"}},
         {**ESTOQUE, "erp_pedidos": None},
+        *({**ESTOQUE, "erp_pedidos": torta} for torta in tortas),
     ):
         paris = await pessoa_de(role=UserRole.USER, permissions=perms, stock_tags=["pi"])
         assert erp_acesso.operador_de_estoque(paris) and not erp_acesso.layout_liberado(paris)
         assert erp_acesso.situacoes_do_armazem(paris) == erp_acesso.SITUACOES_DO_ARMAZEM
         assert acesso_colunas.da_pessoa(paris)["pedidos"]["sem_layout"] is True, perms
-    # A chave solta por pessoa continua valendo sozinha, mesmo sem o Pedidos dos grupos...
-    israel = await pessoa_de(
-        role=UserRole.USER,
-        permissions={**ESTOQUE, erp_acesso.LAYOUT_LIBERADO: True},
-        stock_tags=["pi"],
-    )
-    assert erp_acesso.layout_liberado(israel)
+        assert "total" in acesso_colunas.campos_cortados(paris, "pedidos"), perms
+    # A chave solta por pessoa continua valendo para quem NÃO tem o Pedidos dos grupos (também
+    # com a permissão torta, que não é Pedidos)...
+    for perms in (ESTOQUE, *({**ESTOQUE, "erp_pedidos": torta} for torta in tortas)):
+        israel = await pessoa_de(
+            role=UserRole.USER,
+            permissions={**perms, erp_acesso.LAYOUT_LIBERADO: True},
+            stock_tags=["pi"],
+        )
+        assert erp_acesso.layout_liberado(israel), perms
+        assert erp_acesso.situacoes_do_armazem(israel) is None
+        assert acesso_colunas.da_pessoa(israel)["pedidos"]["sem_layout"] is False, perms
     # ... e quem só consulta pelos grupos (sem o Controle de Estoque) não muda: nunca foi travado.
     marco = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"])
     assert not erp_acesso.operador_de_estoque(marco) and acesso_colunas.da_pessoa(marco) == {}

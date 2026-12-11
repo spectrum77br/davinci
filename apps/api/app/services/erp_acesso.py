@@ -8,6 +8,8 @@ portão do Caddy (/api/erp-gate/authorize) e a chave `erp` do `/api/auth/me` (qu
 esta mesma função, então nunca discordam. Sem ninguém nas listas, ninguém entra.
 """
 
+from collections.abc import Mapping
+
 from app.config import get_settings
 from app.models import User, UserRole
 from app.models.enums import UserStatus
@@ -108,34 +110,43 @@ def ve_pedidos(user: User) -> bool:
 def operador_de_estoque(user: User) -> bool:
     """Quem trabalha na tela Pedidos no lugar do Controle de Estoque (10/12/2026): o Layout dele é
     travado nas colunas de trabalho (services/acesso_colunas.da_pessoa), menos para quem tem o
-    Layout liberado (`layout_liberado`: a caixinha do grupo que lhe abre Pedidos, ou a chave)."""
+    Layout liberado (`layout_liberado`: a caixinha do grupo que lhe abre Pedidos; sem Pedidos, a
+    chave por pessoa)."""
     return ve_pedidos_estoque(user)
 
 
 # 11/12/2026 (Eduardo: "pro pessoal israel, marrocos e londres tem que liberar layout"): a chave
-# solta por pessoa (como a `controle_estoque_pedidos_todas_tags`; a soma dos grupos não mexe nela)
-# tira a trava do operador de estoque na tela Pedidos: o botão Layout volta, com as colunas da
-# consulta que os grupos dele não fecham, e a tela começa nas colunas de trabalho.
+# solta por pessoa (como a `controle_estoque_pedidos_todas_tags`; a soma dos grupos não mexe nela;
+# não tem tela) tira a trava do operador de estoque na tela Pedidos: o botão Layout volta, com as
+# colunas da consulta, e a tela começa nas colunas de trabalho. Só vale para quem NÃO tem a tela
+# Pedidos (`erp_pedidos` "ver"); para quem tem, manda a caixinha do grupo (abaixo).
 LAYOUT_LIBERADO = "controle_estoque_pedidos_layout"
 
 
 # 11/12/2026, à tarde (Eduardo marcou "A pessoa usa o Layout nesta tabela" na Pedidos do grupo do
 # churchill e o Layout não apareceu: "tem que valer ali no cadastro onde eu tentei; se eu cliquei
-# ali eu libero para quem eu quiser"): a caixinha do grupo também solta a trava. Ela só existe no
-# grupo que abre a tela Pedidos (`erp_pedidos` "ver"); o operador de estoque que tem esse Pedidos
-# dos grupos fica com o Layout liberado, a não ser que TODOS os grupos dele que abrem a tela o
-# tirem (services/acesso_colunas.resultado: vale o mais aberto). Quem só tem o Controle de Estoque
-# (nenhum grupo lhe abre Pedidos: o pessoal dos armazéns) continua travado, e a chave solta por
-# pessoa continua valendo sozinha.
+# ali eu libero para quem eu quiser"): a caixinha do grupo solta a trava. Ela só existe no grupo
+# que abre a tela Pedidos (`erp_pedidos` "ver"); o operador de estoque que tem esse Pedidos fica
+# com o Layout liberado, a não ser que TODOS os grupos dele que abrem a tela o tirem
+# (services/acesso_colunas.resultado: vale o mais aberto).
+# O CADASTRO MANDA NOS DOIS SENTIDOS: para quem tem Pedidos quem decide é SÓ a caixinha, mesmo
+# com a chave por pessoa ligada (churchill, israel, londres e marrocos têm as duas: seguem
+# liberados enquanto a caixinha do grupo estiver marcada; desmarcada, volta a trava inteira, as
+# colunas de trabalho e as três situações). Antes a chave vencia sempre e o cadastro só ligava.
+# Quem só tem o Controle de Estoque (nenhum grupo lhe abre Pedidos: o pessoal dos armazéns)
+# continua travado, a não ser pela chave.
+# O que se olha é `users.permissions["erp_pedidos"]`: a soma dos grupos e também a permissão antiga
+# por pessoa, de quem nunca entrou em grupo (essa não tem caixinha: fica liberada). Permissão em
+# formato torto (lista, texto, true, 1: só por gravação direta no banco) não é Pedidos e não
+# derruba o /me nem a lista.
 def layout_liberado(user: User) -> bool:
-    permissoes = user.permissions or {}
-    if permissoes.get(LAYOUT_LIBERADO) is True:
-        return True
-    if (permissoes.get("erp_pedidos") or {}).get("view") is not True:
-        return False
-    from app.services import acesso_colunas  # ela importa este módulo dentro de da_pessoa
+    permissoes = user.permissions if isinstance(user.permissions, Mapping) else {}
+    pedidos = permissoes.get("erp_pedidos")
+    if isinstance(pedidos, Mapping) and pedidos.get("view") is True:
+        from app.services import acesso_colunas  # ela importa este módulo dentro de da_pessoa
 
-    return not acesso_colunas.sem_layout_dos_grupos(user, "pedidos")
+        return not acesso_colunas.sem_layout_dos_grupos(user, "pedidos")
+    return permissoes.get(LAYOUT_LIBERADO) is True
 
 
 # 11/12/2026 (Eduardo, sobre o pessoal dos armazéns: "preciso que eles possam ver a situação também
@@ -145,8 +156,8 @@ def layout_liberado(user: User) -> bool:
 # busca pelo número dele (services/pedidos_consulta.cerca), e a tela abre com as três, sem o
 # filtro de fábrica em Em aberto (services/acesso_colunas.da_pessoa, `situacoes`). Vale para o
 # operador de estoque com o Layout travado; quem tem o Layout liberado (`layout_liberado`: o grupo
-# que lhe abre Pedidos com o Layout, ou a chave), quem só consulta pelos grupos (`erp_pedidos`) e
-# o administrador continuam com todas.
+# que lhe abre Pedidos com o Layout; sem Pedidos, a chave), quem só consulta pelos grupos
+# (`erp_pedidos`) e o administrador continuam com todas.
 SITUACOES_DO_ARMAZEM = (6, 21, 15)
 
 

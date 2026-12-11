@@ -266,8 +266,11 @@ def resultado(grupos: Iterable[tuple[Any, Any]]) -> dict[str, dict[str, Any]] | 
 
 # 10/12/2026 (Eduardo: o pessoal do Controle de Estoque passa a trabalhar na tela Pedidos,
 # "travada em layout"): para o operador de estoque (services/erp_acesso.operador_de_estoque) a
-# tabela "pedidos" abre sempre com as colunas de trabalho — as do Controle de Estoque que a tela
-# Pedidos já tem — e sem o botão Layout; o que os grupos dele fecham continua fechado (da_pessoa).
+# tabela "pedidos" abre com as colunas de trabalho — as do Controle de Estoque que a tela Pedidos
+# já tem — e sem o botão Layout; o que os grupos dele fecham continua fechado (da_pessoa).
+# 11/12/2026: travado, a não ser que `erp_acesso.layout_liberado` (a caixinha "A pessoa usa o
+# Layout nesta tabela" do grupo que lhe abre Pedidos; sem Pedidos, a chave por pessoa): aí as
+# colunas de trabalho são só o começo (`padrao`) e o Layout é dele.
 # O Pedido marketplace é fixo na tela. Revisão de 10/12: o Número (Pedido Bling) e o Horário de
 # corte (o prazo de envio que o Controle de Estoque mostra) entram; Chamado e Vídeo envio saem (o
 # Eduardo: "eles nem usam isso").
@@ -301,18 +304,20 @@ def _travada_do_estoque() -> dict[str, Any]:
 
 def da_pessoa(user: User | None) -> dict[str, dict[str, Any]]:
     """O que o /me manda para a tela: por tabela, as colunas desligadas e se o Layout saiu.
-    Administrador (e quem não tem nada fechado): vazio. O operador de estoque: a "pedidos" travada
-    nas colunas do Controle de Estoque, SOMADA ao que os grupos dele fecham (uma coluna que o grupo
-    fecha continua fechada, também no que o servidor manda: campos_cortados)."""
+    Administrador (e quem não tem nada fechado): vazio. O operador de estoque travado (sem o
+    `erp_acesso.layout_liberado`): a "pedidos" nas colunas do Controle de Estoque, SOMADA ao que os
+    grupos dele fecham (uma coluna que o grupo fecha continua fechada, também no que o servidor
+    manda: campos_cortados), sem Layout e com as três situações. O liberado: só o que os grupos
+    fecham, com o Layout e `padrao` (as colunas de trabalho, para começar)."""
     saida = _dos_grupos(user)
     if user is not None and user.role != UserRole.ADMIN:
         from app.services import erp_acesso
 
         if erp_acesso.operador_de_estoque(user) and erp_acesso.layout_liberado(user):
             # 11/12/2026: o Layout liberado (erp_acesso.layout_liberado: a caixinha do grupo que
-            # abre Pedidos para a pessoa, ou a chave solta dela). A tabela fica como a de quem
-            # consulta (só o que os grupos fecham, e o Layout que eles não tiram); `padrao` = as
-            # colunas que a tela marca enquanto a pessoa não escolhe as dela no Layout.
+            # abre Pedidos para a pessoa; sem Pedidos, a chave solta dela). A tabela fica como a
+            # de quem consulta (só o que os grupos fecham); `padrao` = as colunas que a tela marca
+            # enquanto a pessoa não escolhe as dela no Layout.
             do_grupo = dict(saida.get(_PEDIDOS.chave) or {"ocultas": [], "sem_layout": False})
             fechadas = set(do_grupo["ocultas"])
             do_grupo["padrao"] = [c for c in COLUNAS_DO_ESTOQUE if c not in fechadas]
