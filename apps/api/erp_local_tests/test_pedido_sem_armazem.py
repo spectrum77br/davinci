@@ -568,3 +568,95 @@ def test_coluna_tag_de_envio_do_pedido_mostra_o_cd_da_mala_e_do_eletro():
     assert filtros._item(src, "a076", "", Decimal(1))[0]["tag"] == ""
     escolhido = filtros._item(src, "dg9", "", Decimal(1), ("dg9.sp", ".sp"))[0]
     assert escolhido["tag"] == ".sp"
+
+
+# 11/12/2026, Marco (com a tela: 509 pedidos Em andamento em "Sem tag", todos mostrando .cd): "tem
+# vários pedidos sem tag… eles não vêm com tag, ela é botada aqui… esse filtro não devia nem
+# existir e ele não tem em cadastro, retire ele e arrume esses pedidos pq eles têm tag calculada
+# sim". A peça do kit de mala (b007.12) não tinha a regra do item e punha o pedido em "Sem tag";
+# o celular z (z2831, .dv no campo Tag de envio do cadastro, M-463) ficava sem tag.
+@pytest.mark.parametrize(
+    "caso",
+    [c for c in CASOS_DA_TELA["casos"] if c["gravadas"]],
+    ids=lambda c: c["codigo"],
+)
+def test_tag_do_codigo_segue_o_campo_tag_de_envio_do_cadastro_como_a_aba_produtos(caso):
+    src = {"tags_envio": CASOS_DA_TELA["tags"], "tags_produto": caso["gravadas"]}
+    assert filtros.tag_do_codigo(src, caso["codigo"], caso["categoria"]) == (caso["tag"] or "")
+
+
+def test_campo_do_cadastro_so_vale_se_a_tag_esta_em_cadastros_e_depois_do_fim_do_codigo():
+    src = {"tags_envio": TAGS, "tags_produto": {"z1": ".dv", "z2": ".us", "z3.sp": ".dv"}}
+    assert filtros.tag_do_codigo(src, "z1", "Celular") == ".dv"
+    assert filtros.tag_do_codigo(src, "z2", "Celular") == ""  # .us não é Tag de envio
+    assert filtros.tag_do_codigo(src, "z3.sp", "Celular") == ".sp"  # o fim do código vence
+    assert filtros.tag_do_codigo(src, "z9", "Celular") == ""  # sem campo e sem ser mala/eletro
+    assert filtros.tag_do_codigo(src, "b9.20", "Mala") == ".cd"
+    # Sem a lista de Cadastros lida: como antes (os lotes de sempre, sem o campo).
+    assert filtros.tag_do_codigo({"tags_produto": {"z1": ".dv"}}, "z1", "Celular") == ""
+
+
+def test_peca_do_kit_de_mala_e_cd_e_o_pedido_nao_cai_em_sem_tag():
+    src = {
+        "items": {},
+        "products": {
+            "b007.8.12": ("kit", "kit", [{"sku": "b007.8", "quantity": "1"}, {"sku": "b007.12"}]),
+            "b007.8": ("mala 8", "simple", []),
+            "b007.12": ("mala 12", "simple", []),
+        },
+        "categories": {"b007.8.12": "Mala Kit", "b007.8": "Mala", "b007.12": "Mala"},
+        "tags_envio": TAGS,
+    }
+    feito, (_skus, _cats, tags, _palavras) = filtros._item(src, "b007.8.12", "", Decimal(1))
+    assert feito["tag"] == ".cd"
+    assert [p["tag"] for p in feito["componentes"]] == [".cd", ".cd"]
+    assert tags == {".cd"}  # era {".cd", ""}: o pedido passava no filtro "Sem tag"
+
+
+def test_peca_sem_tag_propria_sai_do_armazem_do_kit():
+    # A reserva pôs o kit no .sp; a peça que o cadastro mostra sem armazém sai dali também.
+    src = {
+        "items": {},
+        "products": {
+            "dg9.sp+a7.sp": ("kit", "kit", [{"sku": "dg9", "quantity": "1"}, {"sku": "a7.ci"}]),
+        },
+        "categories": {"dg9.sp+a7.sp": "Celular Kit", "dg9": "Celular"},
+        "tags_envio": TAGS,
+    }
+    feito, facetas = filtros._item(src, "dg9+a7", "", Decimal(1), ("dg9.sp+a7.sp", ".sp"))
+    assert feito["tag"] == ".sp"
+    assert [p["tag"] for p in feito["componentes"]] == [".sp", ".ci"]  # a tag própria vale
+    assert facetas[2] == {".sp", ".ci"}
+
+
+def test_celular_z_mostra_a_tag_do_cadastro_e_o_sem_nada_segue_sem_tag():
+    src = {
+        "items": {},
+        "products": {"z2831": ("usado", "simple", []), "z2814": ("usado", "simple", [])},
+        "categories": {"z2831": "Celular", "z2814": "Celular"},
+        "tags_envio": TAGS,
+        "tags_produto": {"z2831": ".dv"},
+    }
+    feito, facetas = filtros._item(src, "Z2831", "", Decimal(1))
+    assert feito["tag"] == ".dv" and facetas[2] == {".dv"}
+    feito, facetas = filtros._item(src, "z2814", "", Decimal(1))
+    assert feito["tag"] == "" and facetas[2] == {""}
+
+
+def test_a_lista_le_a_tag_do_cadastro_que_o_robo_guardou_e_refaz_quando_ela_muda(erp):
+    from app.erp_local import anuncios_flex
+
+    with erp.connection() as db:
+        assert filtros._tags_produto(db) == {}  # o robô ainda não leu
+        antes = filtros._signature(db, filtros.CONTENT_SQL)
+    lida = {"contas": {}, "anuncios": {}, "tags_produto": {"Z2831": ".DV", "b061.20": ".cd"}}
+    assert anuncios_flex.atualizar(erp, reader=lambda: lida) == {"contas": 0, "anuncios": 0}
+    with erp.connection() as db:
+        assert filtros._tags_produto(db) == {"z2831": ".dv", "b061.20": ".cd"}
+        depois = filtros._signature(db, filtros.CONTENT_SQL)
+        assert filtros._sources(db)["tags_produto"] == {"z2831": ".dv", "b061.20": ".cd"}
+    assert antes != depois
+    # A mesma leitura de novo (o robô lê a cada rodada) não refaz a lista.
+    anuncios_flex.atualizar(erp, reader=lambda: lida)
+    with erp.connection() as db:
+        assert filtros._signature(db, filtros.CONTENT_SQL) == depois

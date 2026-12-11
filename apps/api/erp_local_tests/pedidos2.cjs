@@ -690,8 +690,10 @@ test('M-177: "Filtrar" in the Layout sends each filter (categories, tags, label,
  assert.ok(lay().classList.contains('is-filtered'));assert.equal(d.querySelector('[data-pv-layout-filter="produtos_categoria"]').textContent,'Filtro ligado');
  assert.ok(!d.querySelector('[data-pv-column="produtos_categoria"]').checked,'vale com a coluna desmarcada');
  d.querySelector('[data-pv-lall="produtos_categoria"]').click();await settle();assert.equal(e.last().categorias,undefined,'todas marcadas = sem filtro');
- box=e.filter('tag_envio');assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['.ci','.pi','.sp','Sem tag']);
- e.change(e.option('data-pv-lvalue','tag_envio','sem'),false);await settle();assert.deepEqual(e.last().tags,['.ci','.pi','.sp']);
+ // 11/12/2026, Marco: só as tags de Cadastros › Tag de envio; "Sem tag" não é opção (a tag é posta aqui).
+ box=e.filter('tag_envio');assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['.ci','.pi','.sp']);
+ assert.equal(e.option('data-pv-lvalue','tag_envio','sem'),null);
+ e.change(e.option('data-pv-lvalue','tag_envio','.ci'),false);await settle();assert.deepEqual(e.last().tags,['.pi','.sp']);
  box=e.filter('etiqueta');assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['Aguardando','Disponível']);
  e.change(e.option('data-pv-lvalue','etiqueta','aguardando'),false);await settle();assert.deepEqual(e.last().etiqueta,['disponivel']);
  box=e.filter('rastreamento');assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['Com código','Sem código']);
@@ -2339,7 +2341,7 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  e.menu('situacao');d.querySelector('[data-pv-none="situacao"]').click();await settle();
  assert.deepEqual(e.ultima(),{offset:0,limit:50});
  e.change(e.filter('tag_envio').querySelector('input[value=".ci"]'),false);await settle();
- assert.deepEqual(e.ultima(),{tags:['.pi','.sp','sem'],offset:0,limit:50});
+ assert.deepEqual(e.ultima(),{tags:['.pi','.sp'],offset:0,limit:50});
  d.querySelector('[data-pv-lall="tag_envio"]').click();await settle();
  // Atualizar: só a lista e o que o DaVinci guarda, de novo; nunca o estado do ERP.
  const antes=[e.consultas().length,e.calls(EXP_ROTA).length];

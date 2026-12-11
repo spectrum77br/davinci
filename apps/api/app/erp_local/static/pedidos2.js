@@ -259,7 +259,9 @@ function pvOptions(key){
   return [...pvSituationList().map(s=>[s.id,s.nome]).sort((a,b)=>pvAZ(a[1],b[1])),['sem','Sem situação']];
  }
  if(key==='produtos_categoria')return [...[...pvOpcoes.categorias].sort(pvAZ).map(c=>[c,c]),['sem','Sem categoria']];
- if(key==='tag_envio')return [...[...pvOpcoes.tags].sort(pvAZ).map(t=>[t,t]),['sem','Sem tag']];
+ // 11/12/2026, Marco ("esse filtro não devia nem existir e ele não tem em cadastro"): só as tags de Cadastros ›
+ // Tag de envio. "Sem tag" saiu: o pedido chega só com o código e a tag é posta aqui (a reserva, o cadastro).
+ if(key==='tag_envio')return [...pvOpcoes.tags].sort(pvAZ).map(t=>[t,t]);
  if(key==='categoria_venda')return [...pvRuleValues('categoria_venda').map(v=>[v,v]),['sem','Sem categoria de venda']];
  if(key==='centro_custo')return [...pvRuleValues('centro').map(v=>[v,v]),['sem','Sem centro de custo']];
  if(key==='produtos_condicoes')return [...pvRuleValues('condicoes').map(v=>[v,v]),['sem','Sem condição']];

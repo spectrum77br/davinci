@@ -181,7 +181,10 @@ CONTENT_SQL = (
     "SELECT sku,category_id FROM r_own_product_categories",
     "SELECT id,name FROM own_categories",
     "SELECT nomes FROM envio_tags",
+    # A Tag de envio do cadastro de cada produto (M-463), da leitura que o robô guarda.
+    "SELECT json_extract(dados,'$.tags_produto') FROM anuncios_flex",
 )
+TAGS_PRODUTO_SQL = CONTENT_SQL[-1]
 # 10/12/2026, Marco: o item chega sem o armazém no código (dg019+a001) e a reserva escolhe de qual
 # armazém ele sai. O livro da reserva guarda o registro escolhido (`saida`): é ele que a coluna Tag
 # de envio mostra e que a cerca por tag olha.
@@ -280,7 +283,7 @@ def _tag(sku, tags=()):
 # estoque_movimentacao.tag_do_codigo): a tag de Cadastros que TODAS as peças trazem; sem tag
 # nenhuma e sem fim fora do cadastro (.us), mala e eletro ficam no ".cd". Os mesmos casos de
 # erp_local_tests/tag_envio_casos.json. A Tag de envio gravada no cadastro do produto (M-463) mora
-# no DaVinci e não entra aqui.
+# no DaVinci: entra pela leitura que o robô guarda (`tag_do_codigo`, 11/12/2026).
 TAG_PADRAO = ".cd"
 _FIM_FORA = re.compile(r".(\.[a-z]{2})\Z")
 _CATEGORIA_PADRAO = re.compile(r"(?:mala|eletro)", re.IGNORECASE | re.ASCII)
@@ -301,6 +304,42 @@ def tag_do_cadastro(sku, categoria, tags):
         and TAG_PADRAO in lista
     )
     return TAG_PADRAO if padrao else ""
+
+
+def _tags_produto(db):
+    """{código: a Tag de envio do campo do cadastro dele} (M-463: z0218 → .dv), da última leitura
+    que o robô guardou do DaVinci (anuncios_flex). Sem leitura, nenhuma."""
+    lidas = _safe(db, TAGS_PRODUTO_SQL)
+    try:
+        dados = json.loads(lidas[0][0]) if lidas and lidas[0][0] else {}
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(dados, dict):
+        return {}
+    return {
+        str(sku).strip().lower(): tag.strip().lower()
+        for sku, tag in dados.items()
+        if isinstance(tag, str) and tag.strip()
+    }
+
+
+def tag_do_codigo(src, sku, categoria):
+    """A Tag de envio de um código que a reserva não pôs num armazém, pela regra da aba Produtos
+    (product-number.js numeroLer): a do fim do código; sem ela, a do campo Tag de envio do
+    cadastro do produto (M-463: z0218 → .dv; nunca no kit com "+"), se estiver em Cadastros › Tag
+    de envio; sem ela, a padrão da mala e do eletro (`tag_do_cadastro`).
+
+    11/12/2026, Marco ("tem vários pedidos sem tag… eles têm tag calculada sim"): o campo do
+    cadastro não entrava aqui, e o celular z (z2831, .dv no cadastro) aparecia sem tag."""
+    tags = src.get("tags_envio", ())
+    escrita = _tag(sku, tags)
+    if escrita:
+        return escrita
+    codigo = str(sku or "").strip().lower()
+    campo = "" if "+" in codigo else src.get("tags_produto", {}).get(codigo, "")
+    if campo and campo in tags:
+        return campo
+    return tag_do_cadastro(sku, categoria, tags)
 
 
 def _saidas(db):
@@ -538,6 +577,7 @@ def _sources(db, before=None):
         "situations": bling_compat.situation_names(db)[0],
         "saidas": _saidas(db),
         "tags_envio": tags_envio.lidas(db),
+        "tags_produto": _tags_produto(db),
         "items": items,
         "catalog": catalog,
     }
@@ -582,6 +622,7 @@ def _item(src, sku, name, quantity, saida=None):
     record = saida[0] if saida else sku
     product = src["products"].get(record)
     kit = bool(product and product[1] == "kit")
+    tag = saida[1] if saida else tag_do_codigo(src, sku, src["categories"].get(record, ""))
     parts = []
     if kit:
         for part in product[2]:
@@ -597,7 +638,9 @@ def _item(src, sku, name, quantity, saida=None):
                     ),
                     "por_kit": _qty(per_kit),
                     "categoria": src["categories"].get(code, ""),
-                    "tag": _tag(code, src.get("tags_envio", ())),
+                    # 11/12/2026, Marco: a peça segue a mesma regra do item (a mala b007.12 do kit
+                    # b007.8.12 é .cd, não "sem tag") e, sem tag própria, sai do armazém do kit.
+                    "tag": tag_do_codigo(src, code, src["categories"].get(code, "")) or tag,
                 }
             )
     item = {
@@ -605,10 +648,7 @@ def _item(src, sku, name, quantity, saida=None):
         "nome": name or (product[0] if product else "") or "",
         "quantidade": _qty(quantity),
         "categoria": src["categories"].get(record, ""),
-        "tag": saida[1]
-        if saida
-        else _tag(sku, src.get("tags_envio", ()))
-        or tag_do_cadastro(sku, src["categories"].get(record, ""), src.get("tags_envio", ())),
+        "tag": tag,
         "kit": kit,
         "componentes": parts,
         "descricao": _descricao(src, record, sku, product),
