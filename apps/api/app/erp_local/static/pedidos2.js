@@ -912,7 +912,7 @@ function pvConsultaErro(r,d){
 }
 // Lê de novo a lista e o que o DaVinci guarda dos pedidos da página (o Atualizar e a releitura de cada minuto).
 // 10/12/2026 (revisão): o Atualizar também lê de novo o Status/Envio e o Chamado da página.
-function pvConsultaReler(desenhar=false){pvLoad={...pvLoad,key:null,error:''};pvExp={...pvExp,key:''};pvStatus={...pvStatus,key:''};pvChamados={...pvChamados,from:''};loadStoreSales();if(desenhar)pvRender();}
+function pvConsultaReler(desenhar=false){pvLoad={...pvLoad,key:null,error:''};pvExp={...pvExp,key:''};pvStatus={...pvStatus,key:''};pvChamados={...pvChamados,from:''};if(typeof pvPrevReler==='function')pvPrevReler();loadStoreSales();if(desenhar)pvRender();}
 function pvRetry(){
  if(pvLoad.key==='regras')pvRulesEnsure({force:true});
  if(pvLoad.key==='chamados')pvChamadosEnsure({force:true});
@@ -1033,7 +1033,7 @@ function pvCount(){
 function pvBar(){
  // Quem só consulta: sem o Envio (vem da Logística), sem o Excel e, com uma equipe só, sem o filtro Equipes.
  const consulta=pvConsulta();
- return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto" autocomplete="off"></label>${(consulta?['plataforma','conta',...pvOpcoes.equipes.length>1?['equipe']:[],'situacao']:['plataforma','conta','equipe','situacao','envio']).map(pvFilterMenu).join('')}${pvDataMenu()}${pvLayoutMenu()}${consulta?'':`<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`}${pvImprime()?pvEtiquetasBotoes():''}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
+ return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto" autocomplete="off"></label>${(consulta?['plataforma','conta',...pvOpcoes.equipes.length>1?['equipe']:[],'situacao']:['plataforma','conta','equipe','situacao','envio']).map(pvFilterMenu).join('')}${typeof pvPrevBotoes==='function'?pvPrevBotoes():''}${pvDataMenu()}${pvLayoutMenu()}${consulta?'':`<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`}${pvImprime()?pvEtiquetasBotoes():''}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
 }
 
 // ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────
@@ -1210,10 +1210,12 @@ function pvRow(s){
  // Ao lado, o botão que copia o número (30/11/2026: o clique no número abre o resumo); a cópia é a do
  // [data-copy] de todas as telas (chrome.js), que não deixa o clique chegar ao número.
  const copy=s.number?`<button type="button" class="pv-copiar" data-copy="${esc(s.number)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(s.number)}">${icon('copy')}</button>`:'';
+ // 11/12/2026: a ampulheta (em previsão) ou o caminhão (liberado) do pedido Em aberto, antes do copiar (pedidos2-previsao.js).
+ const prev=typeof pvPrevIcone==='function'?pvPrevIcone(s):'';
  // Quem só consulta não abre o resumo: o número é só texto (com o botão de copiar). 11/12/2026: menos as três
  // equipes de venda (pvConsultaAltera), que abrem o painel reduzido do pedido para alterar os produtos.
  const textoResumo=pvPresencial(s)?'Ver resumo':s.number||pvDash;
- const number=consulta&&!pvConsultaAltera(s)?`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(s.status_nome?`${s.number} · ${s.status_nome}`:'')}>${esc(s.number||pvDash)}</span>${copy}</span></td>`:`<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(textoResumo)}</button>${copy}</span></td>`;
+ const number=consulta&&!pvConsultaAltera(s)?`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(s.status_nome?`${s.number} · ${s.status_nome}`:'')}>${esc(s.number||pvDash)}</span>${prev}${copy}</span></td>`:`<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(textoResumo)}</button>${prev}${copy}</span></td>`;
  return `<tr data-pv-row="${esc(key)}"${open?` class="is-open" data-pv-open="${open}"`:''}>${pick}${number}${pvVisible().map(c=>pvCell(c,s,key)).join('')}${PV_RESTO_TD}</tr>`;
 }
 // 30/11/2026: a coluna do resto. As colunas à vista ficam com as larguras pedidas e esta, vazia e sem

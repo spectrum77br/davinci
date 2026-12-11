@@ -2631,7 +2631,10 @@ function pedidosDoServidor(){
  const bloco=fonte.split(/^_PEDIDOS = Tabela\(/m)[1].split(/^TABELAS/m)[0];
  return {tela:/^    tela="([^"]+)",$/m.exec(bloco)[1],colunas:[...bloco.matchAll(/^        Coluna\("([^"]+)", "([^"]+)"/gm)].map(m=>[m[1],m[2]])};
 }
-const SO_PEDIDOS=[CONSULTA_ROTA,EXP_ROTA,LOTE_ROTA,'/api/auth/me'];
+// 11/12/2026: a ampulheta e o caminhão ao lado do número (pedidos2-previsao.js; o teste dela é pedidos2-previsao.cjs).
+// Aqui o dublê responde 404 (a API de antes): a tela pede a leitura e fica como sempre foi.
+const PREV_ROTA='/api/pedidos-venda/previsao';
+const SO_PEDIDOS=[CONSULTA_ROTA,EXP_ROTA,LOTE_ROTA,PREV_ROTA,'/api/auth/me'];
 const CLICAVEIS='[data-store-sale],[data-pv-resumo],[data-pv-situacoes],[data-pv-status],[data-pv-envio],[data-pv-label],[data-pv-rastreio],[data-pv-excel],[data-pv-dica]';
 
 test('09/12 consulta: with erp_pedidos the screen opens only the list, read from DaVinci inside the person\'s fence — no ERP route, no panel, no Excel, no label read at the account; the columns are the ones of the server registry; filters, Atualizar and the kept label (button and marked ones) work',async()=>{
@@ -2643,7 +2646,7 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  assert.ok(d.querySelector('section.pv-consulta[data-pv-consulta]'));
  // Só o /me, a lista do DaVinci e o que ele guarda dos pedidos da página (10/12: com o Controle de Estoque
  // "ver", também o Status/Envio da Logística, deps.erp.require_pedidos_do_estoque).
- assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA,EXP_ROTA,'/api/pedidos-venda/logistica']);
+ assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA,PREV_ROTA,EXP_ROTA,'/api/pedidos-venda/logistica']);
  assert.deepEqual(e.consultas().map(c=>[c.method,c.body,c.credentials]),[['POST',{situacoes:[6],offset:0,limit:50},'same-origin']]);
  assert.equal(e.consultas()[0].headers['X-ERP-Local'],undefined);
  assert.deepEqual(e.calls(EXP_ROTA).map(c=>c.body),[{numeros:['303455','310854','311214','311299']}]);
@@ -2732,7 +2735,7 @@ test('09/12 consulta: without Controle de Estoque "ver" there is nothing to prin
  assert.ok(d.querySelector('section.pv-consulta.pv-sem-pick'));
  assert.equal(d.querySelector('[data-pv-pick],[data-pv-pick-all],col.pv-col-pick,[data-pv-imprimir],[data-pv-etiquetas]'),null);
  assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos');
- assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA],'sem coluna que peça a leitura da etiqueta');
+ assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA,PREV_ROTA],'sem coluna que peça a leitura da etiqueta (a previsão é do número, que é fixo)');
  assert.deepEqual(e.bar(),['Plataforma','Contas','Situação (1)','Data','Layout','Atualizar']);
  d.querySelector('[data-pv-menu="layout"]').click();
  assert.ok(!e.linhas().includes('imprimir'));assert.equal(e.linhas().length,18);
@@ -2986,7 +2989,7 @@ test('09/12 consulta: which screen opens — Pedidos for who came by it (#orders
  // Com o Estoque e o Pedidos, vindo pelo Pedidos: a lista (e nada da Movimentação é pedido).
  const dois=await setupConsulta({...EU_PEDIDOS,erp_movimentacao:true});
  assert.equal(dois.d.getElementById('title').textContent,'Pedidos');
- assert.deepEqual(dois.caminhos(),['/api/auth/me',CONSULTA_ROTA,EXP_ROTA,'/api/pedidos-venda/logistica']);
+ assert.deepEqual(dois.caminhos(),['/api/auth/me',CONSULTA_ROTA,PREV_ROTA,EXP_ROTA,'/api/pedidos-venda/logistica']);
  // Só com o Pedidos, vindo por outro endereço: a lista, e o endereço passa a ser o dela.
  const so=await setupConsulta(EU_PEDIDOS,{address:'http://127.0.0.1:8765/erp?embed=1#products'});
  assert.equal(so.d.getElementById('title').textContent,'Pedidos');assert.equal(so.w.location.hash,'#orders/store');

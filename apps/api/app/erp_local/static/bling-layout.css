@@ -1127,6 +1127,14 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 /* M-784 e M-785: os botões de copiar um embaixo do outro: o número com a largura do maior da página (pvAlinharCopiar). */
 .pv-pedido>.pv-num{flex:0 1 var(--pv-num-l,auto);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pv-medindo .pv-pedido>.pv-num{font-weight:600}
+/* 11/12/2026 (Eduardo): a ampulheta âmbar (em previsão: o Mercado Livre ainda segura a etiqueta) e o caminhão verde
+   (liberado para enviar) ao lado do número do pedido, antes do copiar, e nos dois botões da barra
+   (pedidos2-previsao.js). No botão ligado o desenho segue a cor do texto. */
+.pv-prev{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px}
+.pv-prev svg{flex:none}
+.pv-prev-previsao{color:rgb(217,119,6)}
+.pv-prev-liberado{color:rgb(22,163,74)}
+.catalog-bar .pv-prev-botao.is-filtered .pv-prev{color:inherit}
 /* 09/12/2026: o Pedidos de consulta sem a caixinha de marcar (quem não imprime): o número encosta na borda. */
 .pv-sem-pick .pv-grid>thead>tr>.pv-numero,.pv-sem-pick .pv-grid>tbody>tr>.pv-numero{left:0}
 .pv-consulta .pv-pedido>.pv-num{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
