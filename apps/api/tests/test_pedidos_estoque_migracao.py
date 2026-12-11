@@ -21,10 +21,21 @@ from datetime import UTC, datetime
 
 import pytest
 
+from app.erp_local import store_sales_filtros
 from app.models import BlingOrder, Chamado, NfEtiquetaArquivo, UserRole
 from app.routers import pedido_logistica
 from app.services import acesso_colunas, erp_acesso
-from tests.test_pedidos_consulta import MALAS, PI, ROTA, V2, erp, numeros, pessoa_de  # noqa: F401
+from app.services import pedidos_consulta as svc
+from tests.test_pedidos_consulta import (  # noqa: F401
+    MALAS,
+    PI,
+    ROTA,
+    V2,
+    erp,
+    exemplo,
+    numeros,
+    pessoa_de,
+)
 
 ESTOQUE = {"controle_estoque": {"view": True, "edit": True, "delete": True}}
 VER = {"erp_pedidos": {"view": True, "edit": False, "delete": False}}
@@ -86,11 +97,16 @@ async def test_operador_de_estoque_le_a_tela_pedidos_na_cerca_dele(client, erp, 
     )
     assert {"chamado", "video_envio"} <= set(travada["ocultas"])
 
-    # factor (mala, eletro e cd): os pedidos de mala.
+    # factor (mala, eletro e cd): os pedidos de mala, nas situações do armazém (11/12: o 310854
+    # está Atendido e o V2 ainda não tem pedido no sistema; ver o teste das situações abaixo).
     factor = await pessoa_de(
         role=UserRole.USER, permissions=ESTOQUE, stock_tags=["mala", "eletro", "cd"]
     )
     auth_as(factor)
+    assert numeros(await client.post(ROTA, json={})) == []
+    exemplo.mirror(erp, MALAS, "310854", "15")
+    exemplo.mirror(erp, V2, "311400", "21")
+    store_sales_filtros.forget()
     assert numeros(await client.post(ROTA, json={})) == [V2, MALAS]
 
 
@@ -340,6 +356,85 @@ async def test_a_soma_dos_grupos_nao_apaga_o_layout_liberado():
     atual = {**ESTOQUE, erp_acesso.LAYOUT_LIBERADO: True}
     novo = acesso_grupos.calcular(atual, [{"controle_estoque": {"view": True}}])
     assert novo[erp_acesso.LAYOUT_LIBERADO] is True
+
+
+# ── As situações do armazém (11/12) ─────────────────────────────────────────────────────────────
+# Eduardo: "o pessoal dos armazéns vê só em digitação e em andamento hoje, correto?... preciso que
+# eles possam ver a situação também em aberto... Sim, travar nas 3". A tela Pedidos entregava
+# todas as situações (cancelado, entregue, a venda não paga que nem entrou no sistema).
+
+
+async def test_o_armazem_le_so_em_aberto_em_digitacao_e_em_andamento(
+    client, erp, pessoa_de, auth_as
+):
+    assert erp_acesso.SITUACOES_DO_ARMAZEM == (6, 21, 15)
+    # 311299 (.pi) Em aberto; 310854 (mala) Atendido; V2 (mala) e V3 ainda sem pedido no sistema.
+    armazem = await pessoa_de(
+        role=UserRole.USER, permissions=ESTOQUE, stock_tags=["mala", "pi"]
+    )
+    assert svc.situacoes_da_pessoa(armazem) == ["6", "21", "15"]
+    auth_as(armazem)
+    # O /me conta à tela, que abre com as três de uma vez (sem o filtro de fábrica em Em aberto).
+    me = (await client.get("/api/auth/me")).json()
+    assert me["colunas"]["pedidos"]["situacoes"] == [6, 21, 15]
+    assert me["colunas"]["pedidos"]["sem_layout"] is True
+    r = await client.post(ROTA, json={})
+    assert numeros(r) == [PI] and r.json()["total"] == 1
+    # O menu Situação só oferece o que ele lê.
+    assert [s["nome"] for s in r.json()["opcoes"]["situacoes"]] == ["Em aberto"]
+    # A busca pelo número inteiro não fura a trava (nem o número da loja), e o filtro da tela não
+    # alarga: o Atendido e a venda sem pedido no sistema não aparecem.
+    for busca in ("310854", MALAS, "V2"):
+        r = await client.post(ROTA, json={"q": busca})
+        assert numeros(r) == [] and r.json()["total"] == 0 and r.json()["fora_do_filtro"] == 0
+    assert numeros(await client.post(ROTA, json={"situacoes": [9, "sem"]})) == []
+    # A cerca que o navegador mandar não vale: as situações são sempre as da pessoa.
+    for falsa in ({"situacoes": None}, {"situacoes": ["9"]}, {"tags": ["mala"]}, None, {}):
+        assert numeros(await client.post(ROTA, json={"cerca": falsa})) == [PI]
+
+    # O pedido entra quando chega a uma das três e sai quando passa delas.
+    exemplo.mirror(erp, V2, "311400", "21")  # Em digitação: a etiqueta
+    exemplo.mirror(erp, MALAS, "310854", "15")  # Em andamento: saiu
+    store_sales_filtros.forget()
+    assert numeros(await client.post(ROTA, json={})) == [V2, PI, MALAS]
+    for fora in ("12", "83953", "9", "83955"):  # Cancelado, Entregue, Atendido, Aguard. cancel.
+        exemplo.mirror(erp, MALAS, "310854", fora)
+        store_sales_filtros.forget()
+        assert numeros(await client.post(ROTA, json={})) == [V2, PI], fora
+
+
+async def test_as_situacoes_do_armazem_nao_valem_para_quem_nao_e_do_armazem(
+    client, erp, pessoa_de, auth_as
+):
+    # Layout liberado (israel, londres, marrocos): todas as situações, dentro da tag.
+    vendas = await pessoa_de(
+        role=UserRole.USER,
+        permissions={**ESTOQUE, erp_acesso.LAYOUT_LIBERADO: True},
+        stock_tags=["mala", "pi"],
+    )
+    assert erp_acesso.operador_de_estoque(vendas) and svc.situacoes_da_pessoa(vendas) is None
+    auth_as(vendas)
+    me = (await client.get("/api/auth/me")).json()
+    assert "situacoes" not in me["colunas"]["pedidos"]
+    assert numeros(await client.post(ROTA, json={})) == [V2, PI, MALAS]
+    assert numeros(await client.post(ROTA, json={"situacoes": [6], "q": "310854"})) == [MALAS]
+
+    # Quem só consulta pelos grupos (erp_pedidos, sem o Controle de Estoque): como antes.
+    consulta = await pessoa_de(
+        role=UserRole.USER,
+        permissions={"erp_pedidos": {"view": True, "edit": False, "delete": False}},
+        stock_tags=["mala"],
+    )
+    assert not erp_acesso.operador_de_estoque(consulta)
+    assert svc.situacoes_da_pessoa(consulta) is None
+    auth_as(consulta)
+    me = (await client.get("/api/auth/me")).json()
+    assert "situacoes" not in (me["colunas"].get("pedidos") or {})
+    assert numeros(await client.post(ROTA, json={})) == [V2, MALAS]
+
+    # O administrador: sem cerca nenhuma.
+    admin = await pessoa_de(role=UserRole.ADMIN, permissions=ESTOQUE, stock_tags=["pi"])
+    assert svc.situacoes_da_pessoa(admin) is None and await svc.cerca(None, admin) is None
 
 
 # ── A tela antiga aberta no navegador (11/12) ───────────────────────────────────────────────────

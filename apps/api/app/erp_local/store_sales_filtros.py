@@ -1275,18 +1275,26 @@ def _fence(cerca):
     proxy only lets administrators in); DaVinci's API asks on the inner network.
 
     {"tags": ["pi", …] | None, "equipes": ["1", …] | None, "z_centro": {sku: "mala"|"eletro"}}:
-    None = no fence on that side; an empty list = nothing passes."""
+    None = no fence on that side; an empty list = nothing passes.
+
+    11/12/2026 (Eduardo: "travar nas 3"): "situacoes": ["6", "21", "15"] | None, the situations of
+    the order the person reads (the warehouse staff: Em aberto, Em digitação, Em andamento). A sale
+    in any other situation, or still without an order in the system, stays outside the fence."""
     if cerca is None:
         return None
     if not isinstance(cerca, dict):
         raise _fail("cerca")
     tags, teams = _list(cerca, "tags"), _list(cerca, "equipes")
+    situations = _list(cerca, "situacoes")
+    if situations is not None and not all(s.isdigit() for s in situations):
+        raise _fail("cerca")
     centros = cerca.get("z_centro") or {}
     if not isinstance(centros, dict) or len(centros) > MAX_LIST:
         raise _fail("cerca")
     return {
         "tags": None if tags is None else {t.lower() for t in tags},
         "equipes": None if teams is None else set(teams),
+        "situacoes": None if situations is None else {int(s) for s in situations},
         "centros": {str(k): str(v) for k, v in centros.items()},
         "memo": {},
     }
@@ -1299,6 +1307,9 @@ def within(row, cerca):
     if cerca is None:
         return True
     if cerca["equipes"] is not None and (row["equipe"] or "") not in cerca["equipes"]:
+        return False
+    situations = cerca.get("situacoes")
+    if situations is not None and row["bling_situation"] not in situations:
         return False
     if cerca["tags"] is None:
         return True

@@ -123,6 +123,24 @@ def layout_liberado(user: User) -> bool:
     return (user.permissions or {}).get(LAYOUT_LIBERADO) is True
 
 
+# 11/12/2026 (Eduardo, sobre o pessoal dos armazéns: "preciso que eles possam ver a situação também
+# em aberto... Sim, travar nas 3"): Em aberto (o pedido com a previsão de envio, antes de a etiqueta
+# liberar), Em digitação (a etiqueta) e Em andamento (o que já saiu). O Cancelado, o Entregue e a
+# venda que ainda nem tem pedido no sistema (não paga, cancelada na plataforma) saem da lista e da
+# busca pelo número dele (services/pedidos_consulta.cerca), e a tela abre com as três, sem o
+# filtro de fábrica em Em aberto (services/acesso_colunas.da_pessoa, `situacoes`). Vale para o
+# operador de estoque com o Layout travado; quem tem o Layout liberado (israel, londres, marrocos),
+# quem só consulta pelos grupos (`erp_pedidos`) e o administrador continuam com todas.
+SITUACOES_DO_ARMAZEM = (6, 21, 15)
+
+
+def situacoes_do_armazem(user: User) -> tuple[int, ...] | None:
+    """As situações do pedido que a pessoa lê na tela Pedidos; None = todas."""
+    if operador_de_estoque(user) and not layout_liberado(user):
+        return SITUACOES_DO_ARMAZEM
+    return None
+
+
 def nivel(user: User) -> str | None:
     """ "completo" (o ERP inteiro), "movimentacao" (só o que é da pessoa: as abas Produtos, de
     consulta, e/ou Movimentação do Estoque, das tags dela, e/ou o Pedidos de consulta) ou None."""

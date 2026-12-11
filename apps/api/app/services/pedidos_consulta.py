@@ -17,6 +17,10 @@ do navegador é jogado fora; o daqui é sempre o da pessoa.
 
 As colunas que os grupos dela fecham (services/acesso_colunas, tabela "pedidos") somem da tela;
 Cliente, CEP e Total também saem da resposta.
+
+11/12/2026 (Eduardo: "Sim, travar nas 3"): o pessoal de armazém (o operador de estoque com o
+Layout travado) lê só os pedidos nas situações de trabalho do armazém
+(erp_acesso.SITUACOES_DO_ARMAZEM: Em aberto, Em digitação e Em andamento).
 """
 
 from __future__ import annotations
@@ -30,7 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.deps.team_scope import numero_da_equipe
 from app.models import User, UserRole
-from app.services import acesso_colunas
+from app.services import acesso_colunas, erp_acesso
 from app.services.sku_tags import z_do_centro
 
 logger = structlog.get_logger(__name__)
@@ -68,17 +72,26 @@ def _equipes(user: User) -> list[str] | None:
     return sorted(str(n) for n in numeros)
 
 
+def situacoes_da_pessoa(user: User) -> list[str] | None:
+    """As situações do pedido que a pessoa lê, no formato do ERP; None = todas
+    (erp_acesso.situacoes_do_armazem: o pessoal de armazém, só as três de trabalho)."""
+    do_armazem = erp_acesso.situacoes_do_armazem(user)
+    return None if do_armazem is None else [str(s) for s in do_armazem]
+
+
 async def cerca(session: AsyncSession, user: User) -> dict[str, Any] | None:
     """A cerca da pessoa no formato do ERP; None = nenhuma (administrador)."""
     from app.routers.estoque import _tags_pedidos
 
     tags = _tags_pedidos(user, None)  # 403 no_stock_tag para quem não tem tag nem é o gerente
     equipes = _equipes(user)
-    if tags is None and equipes is None:
+    situacoes = situacoes_da_pessoa(user)
+    if tags is None and equipes is None and situacoes is None:
         return None
     return {
         "tags": tags,
         "equipes": equipes,
+        "situacoes": situacoes,
         # O z sem tag com o Centro de custo Mala/Eletro é da mala/do eletro (M-464), como lá.
         "z_centro": await z_do_centro(session) if tags is not None else {},
     }

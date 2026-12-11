@@ -862,6 +862,55 @@ def test_the_fence_holds_for_everything(base, cerca, expected):
     assert [r["number"] for r in inside] == expected
 
 
+# 11/12/2026 (Eduardo: "travar nas 3"): the fence also carries the situations of the order the
+# person reads (the warehouse staff: Em aberto 6, Em digitação 21, Em andamento 15). 311299 is
+# Em aberto, 310854 is Atendido (9) and V2/V3 have no order in the system yet.
+@pytest.mark.parametrize(
+    ("cerca", "expected"),
+    [
+        ({"situacoes": ["6", "21", "15"]}, ["261130KQCTTCRB"]),
+        ({"situacoes": [6, 21, 15]}, ["261130KQCTTCRB"]),
+        ({"situacoes": ["9"]}, ["2000016301250687"]),
+        ({"situacoes": ["6", "9"]}, ["261130KQCTTCRB", "2000016301250687"]),
+        ({"situacoes": ["6", "21", "15"], "tags": ["pi"]}, ["261130KQCTTCRB"]),
+        ({"situacoes": ["6", "21", "15"], "tags": ["mala"]}, []),
+        ({"situacoes": ["9"], "tags": ["mala"], "equipes": ["1"]}, ["2000016301250687"]),
+        ({"situacoes": ["21", "15"]}, []),
+        ({"situacoes": []}, []),
+        # None = every situation, also the sale without an order in the system (as before).
+        ({"situacoes": None, "tags": ["mala"]}, ["V2", "2000016301250687"]),
+    ],
+)
+def test_the_fence_of_situations_holds_for_everything(base, cerca, expected):
+    reply = lista(base, {"cerca": cerca})
+    assert numbers(reply) == expected and reply["total"] == len(expected)
+    with base.connection() as db:
+        inside = store_sales_filtros.filtered(db, {"cerca": cerca})
+    assert [r["number"] for r in inside] == expected
+    # The menu of situations only offers what the person reads.
+    read = cerca["situacoes"]
+    offered = {s["id"] for s in reply["opcoes"]["situacoes"]}
+    assert read is None or offered <= {int(x) for x in read}
+
+
+def test_the_search_by_the_whole_number_does_not_go_around_the_situations_of_the_fence(base):
+    armazem = {"situacoes": ["6", "21", "15"], "tags": ["mala", "pi"]}
+    # 310854 is Atendido: outside the fence, by its number in the system or in the store.
+    for q in ("310854", "2000016301250687", "V2"):
+        reply = lista(base, {"q": q, "cerca": armazem})
+        assert reply["items"] == [] and reply["total"] == 0 and reply["fora_do_filtro"] == 0
+    # A filter of the screen never widens it.
+    assert numbers(lista(base, {"situacoes": [9, "sem"], "cerca": armazem})) == []
+    assert numbers(lista(base, {"situacoes": [6], "cerca": armazem})) == ["261130KQCTTCRB"]
+    # The order that changes situation comes in (and goes out) on the next reading.
+    mirror(base, "2000016301250687", "310854", "15")
+    store_sales_filtros.forget()
+    assert numbers(lista(base, {"cerca": armazem})) == ["261130KQCTTCRB", "2000016301250687"]
+    mirror(base, "2000016301250687", "310854", "12")
+    store_sales_filtros.forget()
+    assert numbers(lista(base, {"cerca": armazem})) == ["261130KQCTTCRB"]
+
+
 def test_the_search_by_the_whole_number_does_not_go_around_the_fence(base):
     # Without a fence, a sale of another situation is found by its whole number (30/11/2026).
     reply = lista(base, {"situacoes": [6], "q": "310854"})
@@ -904,6 +953,10 @@ def test_the_fence_reads_the_codes_the_order_has_in_the_system_and_the_center_of
         {"cerca": {"equipes": "1"}},
         {"cerca": {"tags": [True]}},
         {"cerca": {"z_centro": "mala"}},
+        {"cerca": {"situacoes": "6"}},
+        {"cerca": {"situacoes": ["sem"]}},
+        {"cerca": {"situacoes": ["6", "em aberto"]}},
+        {"cerca": {"situacoes": [True]}},
         {"ordem": "cliente_asc"},
         {"ordem": "DATA_ASC"},
         {"ordem": 1},

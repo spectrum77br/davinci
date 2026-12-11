@@ -323,6 +323,10 @@ def da_pessoa(user: User | None) -> dict[str, dict[str, Any]]:
             saida[_PEDIDOS.chave] = {
                 "ocultas": [c for c in _PEDIDOS.chaves if c in fechadas],
                 "sem_layout": True,
+                # 11/12/2026: as situações que ele lê (erp_acesso.SITUACOES_DO_ARMAZEM; o servidor
+                # já cerca a lista nelas). Com elas a tela abre sem o filtro Situação de fábrica
+                # (só Em aberto): as três de uma vez.
+                "situacoes": list(erp_acesso.SITUACOES_DO_ARMAZEM),
             }
     return saida
 

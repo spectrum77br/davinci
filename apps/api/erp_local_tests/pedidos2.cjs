@@ -2454,6 +2454,38 @@ test('11/12 consulta: the stock staff with the Layout released (israel, marrocos
  assert.deepEqual(t.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Prev. entrega','Conta','Imprimir']);
 });
 
+test('11/12 consulta: the warehouse staff (the server fences the list on Em aberto, Em digitação and Em andamento and says so in the /me) open with the three at once, without the factory filter on Em aberto; the Situação button still narrows to one; everybody else opens on Em aberto as always',async()=>{
+ // `colunas` = o que o /me manda (acesso_colunas.da_pessoa: a trava do estoque com `situacoes`).
+ const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio'],sem_layout:true,situacoes:[6,21,15]}};
+ const opcoes={...CONSULTA_OPCOES,situacoes:[{id:6,nome:'Em aberto'},{id:15,nome:'Em andamento'},{id:21,nome:'Em digitação'}]};
+ const e=await setupConsulta({...EU_PEDIDOS,colunas:trava},{prepara:f=>{f.opcoes=opcoes;}}),d=e.d;
+ // A primeira leitura já sai sem o filtro Situação: as três de uma vez (o servidor cerca o resto).
+ assert.deepEqual(e.consultas().map(c=>c.body),[{offset:0,limit:50}]);
+ assert.ok(!('cerca' in e.ultima()),'a cerca é do servidor, a tela não manda');
+ const botao=()=>d.querySelector('[data-pv-menu="situacao"]');
+ assert.equal(botao().textContent.trim(),'Situação','sem contagem: nada marcado');
+ // O menu só oferece as três (mais "Sem situação", que para ele nunca traz nada), e ele fica com uma só se quiser.
+ e.menu('situacao');
+ assert.deepEqual([...d.querySelectorAll('[data-pv-option="situacao"]')].map(c=>[c.value,c.checked]),[['6',false],['15',false],['21',false],['sem',false]]);
+ e.change(e.option('data-pv-option','situacao','21'),true);await settle();
+ assert.deepEqual(e.ultima(),{situacoes:[21],offset:0,limit:50});
+ assert.equal(botao().textContent.trim(),'Situação (1)');
+ // Desmarcando, volta às três; reler (o minuto, o Atualizar) não põe o Em aberto de volta.
+ e.change(e.option('data-pv-option','situacao','21'),false);await settle();
+ assert.deepEqual(e.ultima(),{offset:0,limit:50});
+ d.querySelector('[data-pv-refresh]').click();await settle();
+ assert.deepEqual(e.ultima(),{offset:0,limit:50});
+ // Quem tem o Layout liberado (sem `situacoes` no /me) e quem só consulta: Em aberto de fábrica, como sempre.
+ const padrao=['data','cliente','situacao','status','envio','previsao_entrega','conta','corte','numero','produtos','sku','qtd','tag_envio','imprimir','etiqueta','impressao','rastreamento'];
+ const livre=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:[],sem_layout:false,padrao}}});
+ assert.deepEqual(livre.consultas().map(c=>c.body),[{situacoes:[6],offset:0,limit:50}]);
+ const consulta=await setupConsulta(EU_PEDIDOS);
+ assert.deepEqual(consulta.consultas().map(c=>c.body),[{situacoes:[6],offset:0,limit:50}]);
+ // Uma lista vazia de situações não é trava (nada a abrir de uma vez): Em aberto, como sempre.
+ const vazia=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:[],sem_layout:true,situacoes:[]}}});
+ assert.deepEqual(vazia.consultas().map(c=>c.body),[{situacoes:[6],offset:0,limit:50}]);
+});
+
 test('09/12 consulta: which screen opens — Pedidos for who came by it (#orders) or has no Estoque; the ERP menus, the back button and the quick search do nothing; without erp_pedidos nothing of it is asked',async()=>{
  // Com o Estoque e o Pedidos, vindo pelo Pedidos: a lista (e nada da Movimentação é pedido).
  const dois=await setupConsulta({...EU_PEDIDOS,erp_movimentacao:true});

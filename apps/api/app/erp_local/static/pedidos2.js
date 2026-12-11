@@ -702,6 +702,7 @@ function pvCabecalho(c){
 // ─── Leitura da lista ────────────────────────────────────────────────────────────────────────────
 // O corpo do contrato §7.1 só com os filtros ligados (o resto ausente = sem filtro).
 function pvBody(){
+ pvSituacaoDoArmazem();
  const b={},q=String(storeSalesQuery||'').trim().slice(0,PV_QUERY_MAX);if(q)b.q=q;
  if(pvBarOn('plataforma'))b.plataformas=[...pvPlataformas];
  if(pvBarOn('conta'))b.contas=[...pvContas].map(k=>{const i=k.indexOf('|');return {channel:k.slice(0,i),store_id:k.slice(i+1)};});
@@ -1182,8 +1183,18 @@ function pvSemEstado(){
  if(typeof gerenteAfterRender==='function')gerenteAfterRender();
 }
 // O Pedidos de quem só consulta (nível "movimentacao", sem o estado do ERP): a tela é só a lista.
+// 11/12/2026 (Eduardo, sobre o pessoal dos armazéns: "preciso que eles possam ver a situação também em aberto...
+// travar nas 3"): o armazém lê só Em aberto, Em digitação e Em andamento (o servidor cerca a lista; o /me conta em
+// colunas.pedidos.situacoes). Para ele a tela abre com as três de uma vez, sem o filtro de fábrica em Em aberto
+// (storeSituation, store-sales.js); o botão Situação continua ali para ele ficar com uma só. Uma vez por abertura.
+let pvSituacaoDoArmazemPosta=false;
+function pvSituacaoDoArmazem(){
+ if(pvSituacaoDoArmazemPosta||!pvConsulta()||!pvDoGrupo().situacoes)return;
+ pvSituacaoDoArmazemPosta=true;storeSituation=null;
+}
 function pvConsultaDesenhar(){
  if(ordemEspera())return;
+ pvSituacaoDoArmazem();
  page='orders';salesView='store';storeSaleDetail=null;
  const b=document.body;b.dataset.screen='orders';b.dataset.ordersView='store';b.dataset.productsTab='';b.dataset.productEditor='false';
  document.getElementById('title').textContent='Pedidos';document.getElementById('subtitle').textContent='';

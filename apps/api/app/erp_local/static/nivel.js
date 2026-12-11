@@ -83,7 +83,7 @@ function erpPessoaDe(me){
 // são as de apps/api/app/services/acesso_colunas.py; o /me traz o resultado em `colunas`). Só para quem não é
 // administrador (o completo vê tudo, sempre com Layout). {ocultas: Set das chaves fechadas, semLayout: sem o botão
 // Layout nesta tabela — valem as liberadas, na ordem de fábrica}.
-const ERP_SEM_COLUNAS_FECHADAS={ocultas:new Set(),semLayout:false,padrao:null};
+const ERP_SEM_COLUNAS_FECHADAS={ocultas:new Set(),semLayout:false,padrao:null,situacoes:null};
 let erpColunasLidas=null,erpColunasDe=null;
 function erpColunasDoGrupo(tabela){
  if(erpNivel!=='movimentacao'||!erpPessoa)return ERP_SEM_COLUNAS_FECHADAS;
@@ -92,8 +92,11 @@ function erpColunasDoGrupo(tabela){
   const r=erpPessoa.colunas?.[tabela];
   // 11/12/2026: `padrao` (o Layout liberado do operador de estoque, acesso_colunas.da_pessoa) = as colunas que a tela
   // marca enquanto a pessoa não escolhe as dela; null = as de fábrica da tela.
+  // 11/12/2026: `situacoes` (o pessoal de armazém, erp_acesso.SITUACOES_DO_ARMAZEM) = as situações do pedido que a
+  // pessoa lê na tela Pedidos (o servidor já cerca a lista nelas); null = todas.
   erpColunasLidas.set(tabela,{ocultas:new Set(Array.isArray(r?.ocultas)?r.ocultas.map(String):[]),semLayout:r?.sem_layout===true,
-   padrao:Array.isArray(r?.padrao)?new Set(r.padrao.map(String)):null});
+   padrao:Array.isArray(r?.padrao)?new Set(r.padrao.map(String)):null,
+   situacoes:Array.isArray(r?.situacoes)&&r.situacoes.length?r.situacoes.map(Number):null});
  }
  return erpColunasLidas.get(tabela);
 }
