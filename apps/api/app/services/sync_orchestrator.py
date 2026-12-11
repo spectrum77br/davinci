@@ -22,7 +22,6 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal
 from typing import Iterable
 from uuid import UUID
 
@@ -38,7 +37,6 @@ from app.models import (
     AlertType,
     BackgroundJob,
     BackgroundJobStatus,
-    ImportProduct,
     Integration,
     IntegrationPlatform,
     LinkSyncStatus,
@@ -404,27 +402,9 @@ class SyncOrchestrator:
             product.observation = parsed["observation"]
         if parsed.get("bling_cost_price") is not None:
             product.bling_cost_price = parsed["bling_cost_price"]
-            # Real-time: o MESMO custo fresco do Bling propaga agora pra
-            # import_products.custo_bling (casado por SKU), na mesma
-            # transação que atualiza products.bling_cost_price. Esse refresh
-            # roda toda vez que o produto sincroniza (webhook de estoque,
-            # sync manual), então a aba Importação acompanha o custo do
-            # Bling na hora — o cron diário (run_sync_import_bling_costs)
-            # fica só de safety-net. quantize HALF_UP p/ bater com o
-            # func.round(.,2) do cron (custo_bling é Numeric(10,2)) e não
-            # ficar pingando 1 centavo. IS DISTINCT FROM: só grava se mudou.
-            new_custo = Decimal(str(parsed["bling_cost_price"])).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
-            )
-            await self.session.execute(
-                update(ImportProduct)
-                .where(
-                    ImportProduct.sku == product.sku,
-                    ImportProduct.custo_bling.is_distinct_from(new_custo),
-                )
-                .values(custo_bling=new_custo, updated_at=func.now())
-                .execution_options(synchronize_session=False)
-            )
+            # 11/12/2026: o custo da Compras (import_products.custo_bling) não é mais regravado
+            # daqui — ele segue o Custo do Estoque › Produtos (services/importacao_estoque,
+            # "CUSTO PELO ESTOQUE"); o repasse do Bling desfazia o Custo mudado no Estoque.
         if parsed.get("price") is not None and not bling_e_o_erp():
             # No dia da troca quem responde é o ERP, que não tem preço no produto (0.0): o
             # espelho guarda o último preço em vez de zerar a cada envio.

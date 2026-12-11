@@ -102,7 +102,6 @@ from app.services.prioridade_estoque import prioridade_estoque_sweep
 from app.services.prioridade_estoque_movimentos import manutencao_movimentos_sweep
 from app.services.product_cost_sync import (
     run_restamp_order_costs,
-    run_sync_import_bling_costs,
     run_sync_product_bling_costs,
 )
 from app.services.refresh_bling_stock import run_refresh_bling_stock
@@ -2894,9 +2893,9 @@ async def product_bling_cost_sync(ctx: dict) -> None:
     em situacao=6, então o refresh diário mantém o custo de cada pedido novo
     atualizado.
 
-    Em seguida propaga esse custo fresco pra `import_products.custo_bling`
-    (casando por SKU) — a aba Importação passa a seguir o Bling sozinha,
-    igual à Tabela de Preços, sem ajuste manual."""
+    11/12/2026: o custo da Compras (`import_products.custo_bling`) não é mais
+    repassado daqui — ele segue o Custo do Estoque › Produtos
+    (services/importacao_estoque, "CUSTO PELO ESTOQUE")."""
     async with session_scope() as s:
         summary = await run_sync_product_bling_costs(s)
     logger.info("product_bling_cost_sync_done", **summary)
@@ -2906,11 +2905,6 @@ async def product_bling_cost_sync(ctx: dict) -> None:
     async with session_scope() as s:
         restamp_summary = await run_restamp_order_costs(s)
     logger.info("order_cost_restamp_done", **restamp_summary)
-    # Sessão nova: o sync de products já commitou. Se a propagação pra
-    # Importação falhar, o refresh de products permanece.
-    async with session_scope() as s:
-        import_summary = await run_sync_import_bling_costs(s)
-    logger.info("import_bling_cost_sync_done", **import_summary)
 
 
 async def kit_components_sync(ctx: dict) -> None:

@@ -99,6 +99,23 @@ diária. Agora:
   religado no cadastro (e com o Compras = Sim), volta a mesma linha;
 - a prévia da lixeira (POST /api/importacao/previa-exclusao, só leitura): `efeito_da_exclusao`
   sobre a vista como ficaria sem os códigos (`depois_de_excluir`).
+
+CUSTO PELO ESTOQUE (11/12/2026), pedido do Marco com a tela: "ao mudar o custo de um produto na
+tabela de estoque, as cafeteiras não atualizaram na tabela de compras, sendo que era para elas
+estarem coligadas entre si, e o mesmo deve ir também para a tabela de vendas". A Vendas já seguia
+(o acerto da linha põe o Custo do cadastro no kit 1); a Compras guardava o custo do Bling
+(`products.bling_cost_price`, pelo cron diário e a cada envio do produto), que o Custo mudado no
+Estoque › Produtos nunca alcança (o Bling só é consultado). Agora o `custo_bling` da linha é o
+Custo do Estoque › Produtos:
+- vem do cadastro do ERP, pela MESMA leitura (`custos_do_erp`: o `cost_price` do código exato da
+  linha, com a tag — o número que a coluna Custo da lista mostra e que a Vendas usa);
+- a linha que diverge é acertada ao ler a lista ou a contagem (`Plano.custos`, junto dos itens 3 e
+  5, na mesma trava), em até 60 s (o guardado da vista), como "Sistema" no Histórico; o
+  `updated_at` fica o mesmo, como na troca de código (a DUIMP da base não muda de dona);
+- a linha que nasce já nasce com ele; código que o cadastro não traz (ou cadastro não lido): fica
+  o custo que a linha tem (na que nasce, o da cópia `products`);
+- o Bling não regrava mais o custo da Compras (saíram o repasse do cron diário,
+  product_cost_sync, e o do envio do produto, sync_orchestrator): senão os dois se desfaziam.
 """
 
 from __future__ import annotations
@@ -293,9 +310,27 @@ class VistaEstoque:
     # M-673: {sku_base: nome da Cor do cadastro (produto_regras.cor_id)} — a Cor que o Estoque ›
     # Produtos mostra (a da `produto_regras.lista`). None = a leitura falhou.
     cores: dict[str, str] | None = None
+    # 11/12/2026: {código (minúsculo, sem espaços em volta): Custo do cadastro do ERP} — o Custo
+    # que o Estoque › Produtos mostra (`custos_do_erp`). None = o cadastro do ERP não foi lido.
+    custos_erp: dict[str, Decimal] | None = None
 
     def base_de(self, sku: str | None) -> str:
         return pregras.sku_base(sku, self.tags)
+
+    def custo_de(self, sku: str | None) -> Decimal | None:
+        """11/12/2026: o Custo do Estoque › Produtos do código exato (com a tag), em centavos,
+        como cabe em custo_bling. None = não dá para saber (cadastro do ERP não lido ou sem o
+        código) ou não cabe na coluna: a linha fica com o custo que tem."""
+        if self.custos_erp is None:
+            return None
+        custo = self.custos_erp.get(str(sku or "").strip().lower())
+        if custo is None:
+            return None
+        try:
+            valor = Decimal(custo).quantize(_CENTAVO)
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+        return valor if valor.is_finite() and 0 <= valor < _CUSTO_TETO else None
 
     def da_linha(self, sku: str | None) -> BaseEstoque | None:
         return self.bases.get(self.base_de(sku))
@@ -404,10 +439,11 @@ async def centros_de_custo(session: AsyncSession, skus: Iterable[str]) -> dict[s
 # --------------------------------------------------------------- a leitura do Estoque
 
 
-def _custo(bling: Decimal | None, manual: Decimal | None) -> Decimal:
-    """O custo do produto: o do Bling (`bling_cost_price`, o que o "Enviar pro Bling" da Importação
-    grava); sem ele, o `cost_price`; sem nenhum, 0."""
-    for v in (bling, manual):
+def _custo(estoque: Decimal | None, bling: Decimal | None, manual: Decimal | None) -> Decimal:
+    """O custo do produto: o do Estoque › Produtos (o cadastro do ERP, 11/12/2026); o cadastro não
+    traz o código (ou não foi lido): o da cópia — o do Bling (`bling_cost_price`, o que o "Enviar
+    pro Bling" da Importação grava); sem ele, o `cost_price`; sem nenhum, 0."""
+    for v in (estoque, bling, manual):
         if v is not None:
             return Decimal(v)
     return Decimal("0")
@@ -484,6 +520,23 @@ def nomes_do_erp(cadastro: Sequence | None) -> dict[str, str] | None:
                 chave, str(p.nome or "")
             )
     return {**apagados, **vivos}
+
+
+def custos_do_erp(cadastro: Sequence | None) -> dict[str, Decimal] | None:
+    """11/12/2026 (PURA): {código (minúsculo, sem espaços em volta): Custo} do cadastro do ERP — o
+    `cost_price`, o número da coluna Custo do Estoque › Produtos (o mesmo que o acerto da Vendas
+    põe no kit 1 da linha). Só os registros não excluídos e com custo; código em mais de um: o
+    primeiro. O código que não está aqui fica com o custo que a linha da Compras já tem. None = o
+    cadastro não foi lido."""
+    if cadastro is None:
+        return None
+    custos: dict[str, Decimal] = {}
+    for p in cadastro:
+        chave = str(p.sku or "").strip().lower()
+        custo = getattr(p, "custo", None)
+        if chave and p.situacao != SITUACAO_EXCLUIDO_ERP and custo is not None:
+            custos.setdefault(chave, Decimal(custo))
+    return custos
 
 
 async def cores_do_cadastro(session: AsyncSession) -> dict[str, str] | None:
@@ -564,6 +617,8 @@ async def _montar_vista(session: AsyncSession) -> VistaEstoque:
     excluidos_erp, numeros_excluidos = excluidos_do_erp(
         cadastro, (r.sku for r in linhas if r.sku), tags
     )
+    # 11/12/2026: e o Custo de cada código (`custos_do_erp`), o que a linha da Compras segue.
+    custos_erp = custos_do_erp(cadastro)
     existentes: set[str] = set()
     excluidos: set[str] = set()
     bases: dict[str, BaseEstoque] = {}
@@ -636,7 +691,7 @@ async def _montar_vista(session: AsyncSession) -> VistaEstoque:
             ProdutoEstoque(
                 sku=sku,
                 nome=(r.name or "").strip(),
-                custo=_custo(r.bling_cost_price, r.cost_price),
+                custo=_custo((custos_erp or {}).get(chave), r.bling_cost_price, r.cost_price),
                 dados=dados.get(sku),
                 bling_id=int(r.bling_product_id) if r.bling_product_id is not None else None,
             )
@@ -652,6 +707,7 @@ async def _montar_vista(session: AsyncSession) -> VistaEstoque:
         numeros_excluidos=numeros_excluidos,
         nomes_erp=nomes_do_erp(cadastro),
         cores=await cores_do_cadastro(session),
+        custos_erp=custos_erp,
     )
 
 
@@ -838,10 +894,23 @@ class LinhaGravada:
     bling_product_id: int | None = None
     bling_sync_status: str | None = None
     bling_sync_done_at: datetime | None = None
+    # 11/12/2026: o custo gravado na linha (o que o `Plano.custos` compara com o do Estoque).
+    custo_bling: Decimal | None = None
 
     @property
     def chave(self) -> str:
         return str(self.sku or "").strip().lower()
+
+
+@dataclass(frozen=True)
+class Custo:
+    """11/12/2026: a linha `id` (de código `sku`) passa do custo `de` para `para`, o Custo que o
+    Estoque › Produtos mostra para esse código."""
+
+    id: UUID
+    sku: str
+    de: Decimal | None
+    para: Decimal
 
 
 @dataclass(frozen=True)
@@ -872,13 +941,15 @@ class SinaisDaTroca:
 
 @dataclass
 class Plano:
-    # Linhas a criar (valores do INSERT) e trocas de código.
+    # Linhas a criar (valores do INSERT), trocas de código e, desde 11/12/2026, os custos que
+    # passam a ser o do Estoque › Produtos.
     criar: list[dict] = field(default_factory=list)
     trocar: list[Troca] = field(default_factory=list)
+    custos: list[Custo] = field(default_factory=list)
 
     @property
     def vazio(self) -> bool:
-        return not self.criar and not self.trocar
+        return not self.criar and not self.trocar and not self.custos
 
 
 def _alvo_da_troca(
@@ -1041,6 +1112,15 @@ def planejar(
         estado = [replace(x, sku=novo.sku) if x.id == linha.id else x for x in estado]
         plano.trocar.append(Troca(linha.id, linha.sku, novo.sku, novo.bling_id, linha.updated_at))
 
+    # 11/12/2026: o Custo da linha é o do Estoque › Produtos, pelo código exato (já com a troca
+    # acima). Código que o cadastro do ERP não traz: fica o custo da linha.
+    for linha in sorted(estado, key=lambda x: (x.chave, str(x.id))):
+        if linha.categoria not in categorias:
+            continue
+        alvo = vista.custo_de(linha.sku)
+        if alvo is not None and alvo != linha.custo_bling:
+            plano.custos.append(Custo(linha.id, linha.sku, linha.custo_bling, alvo))
+
     # Item 3: a numeração do departamento sem linha nele → a linha nasce.
     for cat in categorias:
         ja_tem = bases_do_departamento.get(cat, set())
@@ -1083,6 +1163,7 @@ async def _linhas_gravadas(session: AsyncSession) -> list[LinhaGravada]:
                     ImportProduct.bling_product_id,
                     ImportProduct.bling_sync_status,
                     ImportProduct.bling_sync_done_at,
+                    ImportProduct.custo_bling,
                 )
             )
         ).all()
@@ -1157,7 +1238,7 @@ async def _planejar_agora(
     return planejar(vista, linhas, categorias, sinais)
 
 
-def _acao(criadas: int, trocadas: int) -> str:
+def _acao(criadas: int, trocadas: int, custos: int = 0) -> str:
     partes = []
     if criadas:
         partes.append(
@@ -1170,6 +1251,12 @@ def _acao(criadas: int, trocadas: int) -> str:
             "trocou o código de uma linha de Compras pelo do Estoque"
             if trocadas == 1
             else f"trocou o código de {trocadas} linhas de Compras pelo do Estoque"
+        )
+    if custos:
+        partes.append(
+            "acertou o Custo de uma linha de Compras pelo do Estoque"
+            if custos == 1
+            else f"acertou o Custo de {custos} linhas de Compras pelo do Estoque"
         )
     return " e ".join(partes)
 
@@ -1226,11 +1313,38 @@ async def _gravar(session: AsyncSession, plano: Plano) -> tuple[int, int]:
                 para=t.novo,
                 bling_product_id=t.bling_product_id,
             )
-    if criadas or trocadas:
+    acertados: list[Custo] = []
+    for c in plano.custos:
+        # O updated_at fica o mesmo, como na troca de código: a DUIMP da base não muda de dona.
+        # Só grava se o código ainda é o lido (a troca acima pode não ter passado) e o custo
+        # ainda diverge.
+        r = await session.execute(
+            update(ImportProduct)
+            .where(
+                ImportProduct.id == c.id,
+                func.lower(func.btrim(ImportProduct.sku)) == c.sku.strip().lower(),
+                ImportProduct.custo_bling.is_distinct_from(c.para),
+            )
+            .values(custo_bling=c.para, updated_at=ImportProduct.updated_at)
+            .execution_options(synchronize_session=False)
+        )
+        if r.rowcount:
+            acertados.append(c)
+    if criadas or trocadas or acertados:
         await historico_sistema.registrar(
-            session, req_id, metodo="GET", rota=ROTA_LISTA, acao=_acao(len(criadas), trocadas)
+            session,
+            req_id,
+            metodo="GET",
+            rota=ROTA_LISTA,
+            acao=_acao(len(criadas), trocadas, len(acertados)),
         )
     await historico_sistema.desmarcar(session)
+    if acertados:
+        logger.info(
+            "importacao_custos_pelo_estoque",
+            n=len(acertados),
+            linhas=[f"{c.sku}: {c.de} → {c.para}" for c in acertados][:50],
+        )
     if criadas:
         logger.info(
             "importacao_linhas_criadas",
