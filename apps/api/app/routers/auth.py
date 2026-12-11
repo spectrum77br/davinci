@@ -429,6 +429,8 @@ async def me(
     extra["video_trava_tags"] = user.video_trava_tags or None
     # 09/12/2026: Operação › Pedidos só para consultar (erp_pedidos, pelos grupos). Vem SEMPRE.
     extra["erp_pedidos"] = erp_acesso.ve_pedidos(user)
+    # 11/12/2026: as abas Anúncios e Produto x Anúncio do Estoque (`produtos` ver). Vem SEMPRE.
+    extra["erp_anuncios"] = erp_acesso.ve_anuncios(user)
     # Sistema › Mudanças (17/11/2026): como o Histórico, a chave só aparece
     # para quem aprova; falha aqui nunca tranca o login.
     try:

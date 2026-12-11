@@ -42,7 +42,11 @@ function pxaColumnSet(keys,shown){
  try{localStorage.setItem(PXA_COLUMNS_KEY,JSON.stringify(Object.fromEntries(pxaColumns.map(c=>[c.key,pxaColumnShown(c.key)]))));}catch(_){}
 }
 // M-467 (04/12/2026): a ordem da pessoa, como na aba Anúncios; o Descrição do produto fica parado no começo.
-const PXA_ORDEM={...ANU_ORDEM,colunas:['erp.produtos2.produto_anuncio.colunas_ordem',()=>pxaColumns]};
+// 11/12/2026: Cor, Categoria de venda e Condição vêm das regras do produto no DaVinci, que só o nível completo lê
+// (product-list.js, p2Rules): fora dele essas três colunas não existem (nem no Layout).
+const PXA_SO_COMPLETO=new Set(['cor','categoria_venda','condicao']);
+const pxaColunasDaPessoa=()=>anuLeve()?pxaColumns.filter(c=>!PXA_SO_COMPLETO.has(c.key)):pxaColumns;
+const PXA_ORDEM={...ANU_ORDEM,colunas:['erp.produtos2.produto_anuncio.colunas_ordem',pxaColunasDaPessoa]};
 
 // Filtros: cada um guarda o que foi DESMARCADO (tudo marcado = sem filtro; nada marcado = nenhuma
 // linha). Plataforma, Contas e Equipes são os botões da barra; os outros, o "Filtrar" do Layout: Cor,
@@ -63,12 +67,12 @@ const pxaPlatformName=id=>ANU_PLATFORMS[id]||String(id||'');
 // A lista: lida ao abrir a aba e de novo quando muda o state do ERP (o de cada minuto no modo
 // consulta, o Atualizar do alto) — o Estoque acompanha a lista de Produtos — e no fim do Atualizar.
 // M-300 item 4: e o Estoque sozinho, quando a rota leve do saldo traz um lote da linha (fim do arquivo).
-function pxaEnsure(){if(pxaFrom===stateAt&&(pxaData||pxaLoading||pxaError))return;pxaLoad();}
+function pxaEnsure(){if(anuLeveEsperando()||pxaFrom===anuEpoca()&&(pxaData||pxaLoading||pxaError))return;pxaLoad();}
 async function pxaLoad(){
- pxaFrom=stateAt;const seq=++pxaSeq;pxaLoading=true;
+ pxaFrom=anuEpoca();const seq=++pxaSeq;pxaLoading=true;
  let d=null,error='';
  try{
-  const r=await fetch('/api/erp-local/produto-anuncio',{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
+  const r=await fetch(anuRota('produto-anuncio'),{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
   if(!r.ok||!d||!Array.isArray(d.rows))throw new Error(d?.message||d?.detail?.message||(typeof d?.detail==='string'?d.detail:'')||'Não foi possível ler os produtos e anúncios.');
  }catch(e){error=e?.message||'Não foi possível ler os produtos e anúncios.';d=null;}
  if(seq!==pxaSeq)return;
@@ -92,9 +96,11 @@ function pxaBase(sku){
 // nome). É por ele que a linha lê Cor, Categoria de venda e Condição.
 let pxaMemberMap=new Map(),pxaMemberFrom;
 function pxaMembers(){
- if(pxaMemberFrom===state?.products)return pxaMemberMap;
- pxaMemberFrom=state?.products;pxaMemberMap=new Map();
- const active=(state?.products||[]).filter(p=>p.kind!=='service'&&productStatusOf(p)==='active').sort((a,b)=>pxaCmp(String(a.sku),String(b.sku)));
+ // 11/12/2026: fora do nível completo não há as regras do produto (Cor, Categoria de venda, Condição): sem membro.
+ const produtos=anuLeve()?ERP_SEM_PRODUTOS:erpProdutos();
+ if(pxaMemberFrom===produtos)return pxaMemberMap;
+ pxaMemberFrom=produtos;pxaMemberMap=new Map();
+ const active=produtos.filter(p=>p.kind!=='service'&&productStatusOf(p)==='active').sort((a,b)=>pxaCmp(String(a.sku),String(b.sku)));
  for(const p of active){const base=pxaBase(p.sku);if(base&&!pxaMemberMap.has(base))pxaMemberMap.set(base,p);}
  return pxaMemberMap;
 }
@@ -220,7 +226,7 @@ function pxaTable(rows,cols,byPlatform){
 // As contas à vista no formato do atualizarBotao (o contas_visiveis da aba Anúncios).
 const pxaForAtualizar=visible=>visible.map(a=>({integration_id:a.integration_id,conta:a.conta,plataforma:a.plataforma,plataforma_nome:pxaPlatformName(a.plataforma),equipe:a.equipe??null}));
 function productAdsPage(){
- pxaEnsure();p2RulesEnsure();
+ anuLeveGarantir();pxaEnsure();if(!anuLeve())p2RulesEnsure();
  const visible=pxaVisible(),byPlatform=pxaByPlatform(visible),cols=pxaShownColumns(),matches=pxaData?pxaMatches(visible,byPlatform):[];
  // A lista encolheu (outra cópia, outro filtro) e a página passou do fim: a última que existe.
  if(pxaOffset>0&&pxaOffset>=matches.length)pxaOffset=matches.length?Math.floor((matches.length-1)/PXA_PAGE)*PXA_PAGE:0;
@@ -300,7 +306,7 @@ async function pxaReler(){
  pxaRelidoEm=Date.now();
  const lido=pxaData,leitura=pxaSeq,seq=++pxaRelerSeq;
  let d=null;
- try{const r=await fetch('/api/erp-local/produto-anuncio',{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);if(!r.ok||!d||!Array.isArray(d.rows))d=null;}catch(_){d=null;}
+ try{const r=await fetch(anuRota('produto-anuncio'),{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);if(!r.ok||!d||!Array.isArray(d.rows))d=null;}catch(_){d=null;}
  // Outra leitura (a lista inteira, o Atualizar) ou outra releitura depois desta: a resposta não vale.
  if(!d||seq!==pxaRelerSeq||leitura!==pxaSeq||pxaData!==lido)return;
  const novas=new Map(d.rows.map(r=>[r.base,r])),mudou=[];

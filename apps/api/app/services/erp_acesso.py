@@ -107,6 +107,19 @@ def ve_pedidos(user: User) -> bool:
     return _tem_tag(user) or permissoes.get("controle_estoque_pedidos_todas_tags") is True
 
 
+# 11/12/2026 (Marco, para tirar a tela antiga Operação › Produtos: "deixa eles de venda ali, as 3
+# equipes, ver essa parte de anúncio toda pra vincular"): as abas Anúncios e Produto x Anúncio do
+# Estoque para quem não é administrador e tem a permissão `produtos` "ver" (londres, israel e
+# marrocos, que vinculavam pela tela antiga). Pela mesma porta da Movimentação (a tela, sem nenhum
+# dado do ERP no navegador): quem lê o ERP é a API do DaVinci (routers/estoque_anuncios). Vincular,
+# desfazer, o estoque virtual e o "Atualizar por conta" continuam nas rotas de sempre, com a
+# permissão delas (`produtos` "editar").
+def ve_anuncios(user: User) -> bool:
+    if user.role == UserRole.ADMIN or getattr(user, "status", None) != UserStatus.ACTIVE:
+        return False
+    return ((user.permissions or {}).get("produtos") or {}).get("view") is True
+
+
 def operador_de_estoque(user: User) -> bool:
     """Quem trabalha na tela Pedidos no lugar do Controle de Estoque (10/12/2026): o Layout dele é
     travado nas colunas de trabalho (services/acesso_colunas.da_pessoa), menos para quem tem o
@@ -170,9 +183,10 @@ def situacoes_do_armazem(user: User) -> tuple[int, ...] | None:
 
 def nivel(user: User) -> str | None:
     """ "completo" (o ERP inteiro), "movimentacao" (só o que é da pessoa: as abas Produtos, de
-    consulta, e/ou Movimentação do Estoque, das tags dela, e/ou o Pedidos de consulta) ou None."""
+    consulta, e/ou Movimentação do Estoque, das tags dela, e/ou o Pedidos de consulta, e/ou as
+    abas Anúncios e Produto x Anúncio) ou None."""
     if liberado(user):
         return "completo"
-    if so_movimentacao(user) or ve_produtos(user) or ve_pedidos(user):
+    if so_movimentacao(user) or ve_produtos(user) or ve_pedidos(user) or ve_anuncios(user):
         return "movimentacao"
     return None

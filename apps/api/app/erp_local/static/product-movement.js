@@ -514,12 +514,13 @@ function movSoAbrir(){
  document.getElementById('abertura')?.remove();
  // 09/12/2026: quem tem o Pedidos de consulta (erp_pedidos) e veio por ele (#orders), ou não tem o Estoque, abre o
  // Pedidos (pedidos2.js, pvConsultaAbrir; se o arquivo ainda não rodou, assim que rodar).
- const estoque=!!(erpPessoa?.produtos||erpPessoa?.movimentacao);
+ // 11/12/2026: quem tem as abas de anúncios (erp_anuncios) também tem o Estoque.
+ const estoque=!!(erpPessoa?.produtos||erpPessoa?.movimentacao||erpPessoa?.anuncios);
  if(erpPessoa?.pedidos&&(!estoque||location.hash.slice(1).split('/')[0]==='orders')){
   if(typeof pvConsultaAbrir==='function')pvConsultaAbrir();else document.addEventListener('DOMContentLoaded',()=>pvConsultaAbrir(),{once:true});
   return;
  }
- page='products';productsView=erpPessoa?.produtos?CONS_VIEW:'movimentacao';editingProduct=null;
+ page='products';productsView=erpPessoa?.produtos?CONS_VIEW:erpPessoa?.movimentacao||!erpPessoa?.anuncios?'movimentacao':'listings';editingProduct=null;
  try{history.replaceState(null,'',`${location.pathname}${location.search}#products`);}catch(_){}
  if(erpPessoa?.produtos)consLer();
  render();
@@ -530,23 +531,28 @@ function movSoRender(){
  // M-718 (10/12/2026): a aba Gerente, para quem tem a permissão das tarefas da Vendas (gerente.js).
  const gerente=productsView==='gerente'&&movSoGerente();
  // 05/12/2026: com a permissão estoque_produtos, também a aba Produtos de consulta (product-consulta.js).
- const consulta=!gerente&&!!erpPessoa?.produtos&&(productsView===CONS_VIEW||!erpPessoa.movimentacao);
+ // 11/12/2026: as abas Anúncios e Produto x Anúncio (listings-tab.js, produto-anuncio.js), para quem tem a permissão
+ // `produtos` (erp_anuncios): as mesmas do completo, lendo pela API do DaVinci. Sem outra aba, é nelas que a tela abre.
+ const anuncios=!gerente&&!!erpPessoa?.anuncios&&(MOV_SO_ANUNCIOS.includes(productsView)||!erpPessoa.produtos&&!erpPessoa.movimentacao)?(productsView==='product_ads'?'product_ads':'listings'):'';
+ const consulta=!gerente&&!anuncios&&!!erpPessoa?.produtos&&(productsView===CONS_VIEW||!erpPessoa.movimentacao);
  // 11/12/2026 (dono: "a aba Conferência é só do administrador"): quem entra por tag não tem a Conferência. Qualquer
  // outra aba pedida (o clique, o endereço, um passo antigo do Voltar, o productsView que ficou de antes) cai na
  // Movimentação — também no redesenho de cada minuto, que passa por aqui.
- const vista=gerente?'gerente':consulta?CONS_VIEW:'movimentacao';
+ const vista=gerente?'gerente':anuncios||(consulta?CONS_VIEW:'movimentacao');
  page='products';productsView=vista;editingProduct=null;
  const b=document.body;b.dataset.screen='products';b.dataset.productsTab=consulta?'products':vista;b.dataset.productEditor='false';b.dataset.ordersView='';
  document.getElementById('title').textContent='Estoque';document.getElementById('subtitle').textContent='';
- content.innerHTML=`${movSoAbas()}${gerente?gerentePage():consulta?consultaPage():movimentacaoPage()}`;
- movAfterRender();if(consulta)movMenuCabe();
+ content.innerHTML=`${movSoAbas()}${gerente?gerentePage():anuncios==='listings'?listingsPage():anuncios?productAdsPage():consulta?consultaPage():movimentacaoPage()}`;
+ movAfterRender();if(consulta)movMenuCabe();if(anuncios)anunciosAfterRender();
  if(typeof gerenteAfterRender==='function')gerenteAfterRender();
 }
+const MOV_SO_ANUNCIOS=['listings','product_ads'];
 // M-718: o Gerente por último (gerente.js: gerenteAbaVisivel).
 const movSoGerente=()=>typeof gerenteAbaVisivel==='function'&&gerenteAbaVisivel();
 // A fileira de abas. 11/12/2026: sem a Conferência (só do administrador, que vê as abas do ERP inteiro, listings-tab.js).
 function movSoAbas(){
- const abas=[...(erpPessoa?.produtos?[[CONS_VIEW,'Produtos']]:[]),...(erpPessoa?.movimentacao||!erpPessoa?.produtos?[['movimentacao','Movimentação']]:[]),...(movSoGerente()?[['gerente','Gerente']]:[])];
+ // 11/12/2026: Anúncios e Produto x Anúncio na frente, na ordem das abas do completo (listings-tab.js, productViews).
+ const abas=[...(erpPessoa?.anuncios?[['listings','Anúncios'],['product_ads','Produto x Anúncio']]:[]),...(erpPessoa?.produtos?[[CONS_VIEW,'Produtos']]:[]),...(erpPessoa?.movimentacao||!erpPessoa?.produtos&&!erpPessoa?.anuncios?[['movimentacao','Movimentação']]:[]),...(movSoGerente()?[['gerente','Gerente']]:[])];
  const aba=([k,nome])=>`<button type="button" role="tab" aria-selected="${k===productsView}"${k===productsView?' class="active"':''} data-so-aba="${k}">${nome}</button>`;
  return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Estoque">${abas.map(aba).join('')}</div>`;
 }

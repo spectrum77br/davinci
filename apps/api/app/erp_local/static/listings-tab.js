@@ -105,6 +105,30 @@ const anuNothing=()=>lstNothing(anuTab);
 // nos pedidos da lista, do Excel e do Filtrar, e cada linha volta com produto_numero e o "SKU diferente" já pelo
 // número; a soma de todas as tags que aparece é sempre a da função única (anuWithOverlay). Sem as tags, ou sem
 // produto_numero na resposta, tudo como antes (pelo código).
+// 11/12/2026 (Marco: as 3 equipes de venda veem os anúncios aqui para vincular): fora do nível completo (nivel.js),
+// as duas abas são as mesmas e só muda de onde vem a leitura: o navegador não fala com o ERP, quem lê é a API do
+// DaVinci (/api/estoque-anuncios/*, a permissão `produtos`). Os produtos (nome, situação e saldo: o que as abas
+// usavam do state) vêm do catálogo de lá, relido a cada minuto com a aba na tela, como o state do completo.
+const anuLeve=()=>erpNivel==='movimentacao';
+const ANU_ROTAS_ERP={lista:'/api/erp-local/anuncios',codigos:'/api/erp-local/anuncios/codigos',produtos:'/api/erp-local/anuncios/produtos','produto-anuncio':'/api/erp-local/produto-anuncio',releitura:'/api/erp-local/anuncios/releitura',copia:'/api/erp-local/reference'};
+const anuRota=nome=>anuLeve()?`/api/estoque-anuncios/${nome}`:ANU_ROTAS_ERP[nome];
+// A marca de "os produtos mudaram": o state do ERP no completo, o catálogo no outro nível.
+const anuEpoca=()=>anuLeve()?erpCatalogo?.lido||null:stateAt;
+const ANU_LEVE_MS=60000,ANU_LEVE_FORA='O Estoque não respondeu: o nome e o estoque dos produtos podem faltar. A tela tenta de novo sozinha.';
+let anuLeveLendo=false,anuLeveEm=-Infinity,anuLeveTentou=false;
+function anuLeveGarantir(){if(anuLeve()&&!anuLeveLendo&&Date.now()-anuLeveEm>=ANU_LEVE_MS)anuLeveLer();}
+// Antes da 1ª resposta do catálogo a lista espera (senão leria duas vezes ao abrir).
+const anuLeveEsperando=()=>anuLeve()&&!anuLeveTentou;
+async function anuLeveLer(){
+ anuLeveLendo=true;let d=null;
+ try{const r=await fetch('/api/estoque-anuncios/catalogo',{credentials:'same-origin',headers:{Accept:'application/json'}});d=r.ok?await r.json().catch(()=>null):null;}catch(_){}
+ anuLeveLendo=false;anuLeveEm=Date.now();
+ const veio=!!d&&Array.isArray(d.products),primeira=!anuLeveTentou;anuLeveTentou=true;
+ if(veio)erpCatalogo={products:d.products,lido:new Date()};
+ else if(primeira&&typeof message==='function')message(ANU_LEVE_FORA,true);
+ if((veio||primeira)&&page==='products'&&!editingProduct&&lstNaAba())anuRender();
+}
+setInterval(()=>{if(anuLeve()&&erpPessoa?.anuncios&&page==='products'&&lstNaAba()&&!document.hidden)anuLeveGarantir();},15000);
 const ANU_TAGS_MAX=2000,ANU_TAGS_ESPERA=3000; // letras que o ERP aceita; ms que a lista espera pelas tags
 function anuPorNumero(p){
  const tags=numeroTags().join(',');
@@ -114,8 +138,8 @@ function anuPorNumero(p){
 // Ainda sem as tags, quem pede as linhas as lê e espera: um pedido por state; sem resposta no prazo, segue sem elas.
 let anuTagsDe,anuTagsVindo;
 function anuTagsEsperar(){
- if(anuTagsDe!==stateAt){
-  let t;anuTagsDe=stateAt;
+ if(anuTagsDe!==anuEpoca()){
+  let t;anuTagsDe=anuEpoca();
   anuTagsVindo=Promise.race([loadCatalogLists(),new Promise(r=>{t=setTimeout(r,ANU_TAGS_ESPERA);})]).catch(()=>{}).finally(()=>clearTimeout(t));
  }
  return anuTagsVindo;
@@ -150,18 +174,19 @@ let anuQuery='',anuOffset=0,anuData=null,anuError='',anuKey=null,anuFrom=null,an
 const anuOnTab=()=>page==='products'&&!editingProduct&&productsView==='listings';
 function anuAsk(){const p=anuParams();p.set('offset',String(anuOffset));p.set('limit',String(ANU_PAGE));return p.toString();}
 function anuEnsure(){
+ if(anuLeveEsperando())return;
  const key=anuAsk();
- if(key===anuKey&&anuFrom===stateAt)return;
- if(anuNothing()){anuKey=key;anuFrom=stateAt;anuSeq++;anuLoading=false;anuError='';anuData={...(anuData||{}),rows:[],total:0,fora_da_lista:0,offset:0,contas_visiveis:[]};return;}
+ if(key===anuKey&&anuFrom===anuEpoca())return;
+ if(anuNothing()){anuKey=key;anuFrom=anuEpoca();anuSeq++;anuLoading=false;anuError='';anuData={...(anuData||{}),rows:[],total:0,fora_da_lista:0,offset:0,contas_visiveis:[]};return;}
  anuLoad(key);
 }
 async function anuLoad(key){
- anuKey=key;anuFrom=stateAt;const seq=++anuSeq;anuLoading=true;
+ anuKey=key;anuFrom=anuEpoca();const seq=++anuSeq;anuLoading=true;
  // M-359: as tags chegando, a tela redesenha e pede de novo (outro seq); senão, segue daqui.
  if(!catalogLists){await anuTagsEsperar();if(seq!==anuSeq)return;key=anuKey=anuAsk();}
  let d=null,error='';
  try{
-  const r=await fetch('/api/erp-local/anuncios?'+key,{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
+  const r=await fetch(anuRota('lista')+'?'+key,{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
   if(!r.ok||!d||!Array.isArray(d.rows))throw new Error(d?.message||d?.detail?.message||(typeof d?.detail==='string'?d.detail:'')||'Não foi possível ler os anúncios.');
  }catch(e){error=e?.message||'Não foi possível ler os anúncios.';d=null;}
  if(seq!==anuSeq)return;
@@ -205,7 +230,7 @@ const anuNum=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?nul
 const anuSel=v=>String(v).replace(/["\\]/g,'\\$&');
 const anuAnchor=(chave,tipo)=>`[data-lst-anchor="${anuSel(`${chave}|${tipo}`)}"]`;
 // O Estoque produto de um SKU = o número da coluna Estoque da lista de Produtos (productAvailable); por número, anuNumberStock.
-function anuProductStock(sku){const p=(state?.products||[]).find(x=>x.sku===sku);return !p||p.kind==='service'?null:productAvailable(p);}
+function anuProductStock(sku){const p=erpProdutos().find(x=>x.sku===sku);return !p||p.kind==='service'?null:productAvailable(p);}
 
 // Células: centradas com a linha à esquerda (os nomes à esquerda), códigos e SKUs em letra de máquina,
 // texto longo com "…" e a dica, vazio "—".
@@ -219,8 +244,9 @@ const anuTip=t=>t?` title="${esc(t)}"`:'';
 // filtros nem a página.
 let anuNomesDe=null,anuNomes=new Map(),anuNomeMedida=null;
 function anuNomesDoCadastro(){
- if(anuNomesDe!==state.products||anuNomes.size!==state.products.length){
-  anuNomesDe=state.products;anuNomes=new Map(state.products.map(p=>[p.sku,p]));anuNomeMedida=null;
+ const produtos=erpProdutos();
+ if(anuNomesDe!==produtos||anuNomes.size!==produtos.length){
+  anuNomesDe=produtos;anuNomes=new Map(produtos.map(p=>[p.sku,p]));anuNomeMedida=null;
  }
  return anuNomes;
 }
@@ -378,7 +404,7 @@ async function anuCodLer(key){
  let d=null,erro='';
  try{
   const p=anuPorNumero(new URLSearchParams({coluna:ANU_COD_COLUNA[key],q,limite:'50'}));
-  const r=await fetch('/api/erp-local/anuncios/codigos?'+p,{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
+  const r=await fetch(anuRota('codigos')+'?'+p,{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
   if(!r.ok||!d||!Array.isArray(d.itens))throw new Error(d?.message||d?.detail?.message||(typeof d?.detail==='string'?d.detail:'')||'Não foi possível ler os códigos.');
  }catch(e){erro=e?.message||'Não foi possível ler os códigos.';d=null;}
  if(c.seq!==seq)return;
@@ -463,7 +489,7 @@ function anuForaVoltar(){
  lstFilterChanged(anuTab,anuOpt('data-lst-menu','layout'));
 }
 function listingsPage(){
- anuEnsure();
+ anuLeveGarantir();anuEnsure();
  const d=anuData,cols=anuVisibleColumns();
  const aviso=d?.copia?.aviso?`<p class="lst-aviso" role="note">${esc(d.copia.aviso)}</p>`:'';
  const erro=anuError?`<p class="lst-erro" role="alert">${esc(anuError)} <button type="button" class="lst-link" data-lst-retry>Tentar de novo</button></p>`:'';
@@ -488,7 +514,7 @@ async function anuExcel(){
  anuExcelBusy=true;anuRender();
  try{
   const p=anuParams();p.set('todas','1');
-  const r=await fetch('/api/erp-local/anuncios?'+p,{headers:{Accept:'application/json'}}),d=await r.json().catch(()=>null);
+  const r=await fetch(anuRota('lista')+'?'+p,{headers:{Accept:'application/json'}}),d=await r.json().catch(()=>null);
   if(!r.ok||!d||!Array.isArray(d.rows))throw new Error(d?.message||'Não foi possível montar a planilha.');
   const rows=d.rows.map(anuWithOverlay);
   if(!rows.length){message('Nenhum anúncio nesta seleção.',true);return;}
@@ -619,7 +645,7 @@ async function atualizarPasso(s){
 async function atualizarCopia(s){
  s.fase='copia';s.desde=Date.now();s.fim=Date.parse(s.job?.finished_at||'')||Date.now();atualizarDesenhar();
  let captured=null;
- try{const r=await fetch('/api/erp-local/anuncios/releitura',{method:'POST',headers:{'Content-Type':'application/json','X-ERP-Local':'1'},body:'{}'});const d=await r.json().catch(()=>null);if(r.ok&&d)captured=d.captured_at||null;}catch(_){}
+ try{const r=await fetch(anuRota('releitura'),{method:'POST',headers:{'Content-Type':'application/json','X-ERP-Local':'1'},body:'{}'});const d=await r.json().catch(()=>null);if(r.ok&&d)captured=d.captured_at||null;}catch(_){}
  if(atualizarEstado!==s)return;
  if(captured&&Date.parse(captured)>s.fim){atualizarFim(s,{captured});return;}
  setTimeout(()=>atualizarCopiaPasso(s),atualizarTempos.copia);
@@ -627,7 +653,7 @@ async function atualizarCopia(s){
 async function atualizarCopiaPasso(s){
  if(atualizarEstado!==s)return;
  let info=null;
- try{const r=await fetch('/api/erp-local/reference',{headers:{Accept:'application/json'}});info=r.ok?await r.json().catch(()=>null):null;}catch(_){}
+ try{const r=await fetch(anuRota('copia'),{headers:{Accept:'application/json'}});info=r.ok?await r.json().catch(()=>null):null;}catch(_){}
  if(atualizarEstado!==s)return;
  const captured=info?.snapshot?.captured_at||null;
  if(info&&state&&typeof info==='object'){state.reference=info;if(typeof updateReferenceAge==='function')updateReferenceAge();}
@@ -755,7 +781,7 @@ async function anuVincularSearch(pop,q,first){
  const seq=++pop.seq,p=new URLSearchParams({chave_id:pop.chave_id});if(q!==null)p.set('q',String(q).slice(0,LST_QUERY_MAX));
  let d=null,erro='';
  try{
-  const r=await fetch('/api/erp-local/anuncios/produtos?'+p,{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
+  const r=await fetch(anuRota('produtos')+'?'+p,{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
   if(!r.ok||!d||!Array.isArray(d.itens))throw new Error(d?.message||'Não foi possível ler os produtos.');
  }catch(e){erro=e?.message||'Não foi possível ler os produtos.';d=null;}
  if(anuPop!==pop||pop.seq!==seq)return;
@@ -789,7 +815,7 @@ async function anuVincularEnter(pop,text){
  const seq=++pop.enterSeq,p=new URLSearchParams({chave_id:pop.chave_id,q:q.slice(0,LST_QUERY_MAX),exato:'1'});
  let d=null,erro='';
  try{
-  const r=await fetch('/api/erp-local/anuncios/produtos?'+p,{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
+  const r=await fetch(anuRota('produtos')+'?'+p,{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
   if(!r.ok||!d||!Array.isArray(d.itens))throw new Error(d?.message||'Não foi possível ler os produtos.');
  }catch(e){erro=e?.message||'Não foi possível ler os produtos.';d=null;}
  if(anuPop!==pop||pop.enterSeq!==seq||pop.q!==raw||anuBusy.has(row.chave_id))return;

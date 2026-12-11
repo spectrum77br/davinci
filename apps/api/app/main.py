@@ -59,6 +59,7 @@ from app.routers import estoque as estoque_router
 from app.routers import estoque_consulta as estoque_consulta_router
 from app.routers import pedidos_operacao as pedidos_operacao_router
 from app.routers import estoque_entradas as estoque_entradas_router
+from app.routers import estoque_anuncios as estoque_anuncios_router
 from app.routers import estoque_movimentacao as estoque_movimentacao_router
 from app.routers import estoque_saidas as estoque_saidas_router
 from app.routers import estoque_transferencias as estoque_transferencias_router
@@ -526,6 +527,7 @@ app.include_router(estoque_saidas_router.disponivel_router)
 app.include_router(estoque_movimentacao_router.router)
 # M-633: Estoque › aba Conferência: os pedidos conferidos por dia em cada armazém (só leitura).
 app.include_router(estoque_movimentacao_router.conferencia_router)
+app.include_router(estoque_anuncios_router.router)
 # 05/12/2026: Estoque › aba Produtos só para consultar (permissão estoque_produtos, sem custo).
 app.include_router(estoque_consulta_router.router)
 app.include_router(faturamento_router.router)

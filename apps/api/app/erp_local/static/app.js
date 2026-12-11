@@ -594,7 +594,7 @@ async function erpAbrir(){
     erpNivel='completo';erpNivelAvisar('completo');if(typeof erpAbrirCompleto==='function')erpAbrirCompleto();
     refresh().catch(e=>message(e.message,true)).finally(openingDone);return;
   }
-  if(me?.erp_movimentacao===true||me?.erp_produtos===true||me?.erp_pedidos===true){erpNivel='movimentacao';erpPessoa=erpPessoaDe(me);erpNivelAvisar('movimentacao');movSoAbrir();openingDone();return;}
+  if(me?.erp_movimentacao===true||me?.erp_produtos===true||me?.erp_pedidos===true||me?.erp_anuncios===true){erpNivel='movimentacao';erpPessoa=erpPessoaDe(me);erpNivelAvisar('movimentacao');movSoAbrir();openingDone();return;}
   erpNivel='nenhum';erpNivelAvisar('nenhum');document.body.classList.add('so-movimentacao');erpNivelAviso(MOV_SEM_ACESSO,false);openingDone();
 }
 // Sem resposta do /me (com "Tentar de novo") ou sem acesso: no lugar da tela, nada mais.

@@ -27,12 +27,27 @@ const ERP_ROTAS_MOVIMENTACAO=['/api/auth/me','/api/estoque/consulta','/api/estoq
 // 10/12/2026 (o pessoal do Controle de Estoque passa a trabalhar aqui): e as colunas Status na plataforma e Envio
 // (POST /api/pedidos-venda/logistica) e Chamado (POST /api/pedidos-venda/chamados), as duas na cerca da pessoa.
 const ERP_ROTAS_PEDIDOS=['/api/pedidos-consulta/lista','/api/pedidos-venda/expedicao','/api/estoque/pedidos/etiquetas','/api/pedidos-venda/manutencao','/api/pedidos-venda/logistica','/api/pedidos-venda/chamados'];
+// 11/12/2026 (Marco, para tirar a tela antiga Operação › Produtos: "deixa eles de venda ali, as 3 equipes, ver essa
+// parte de anúncio toda pra vincular"): as abas Anúncios e Produto x Anúncio (listings-tab.js, produto-anuncio.js)
+// para quem tem a permissão `produtos` (o /me traz erp_anuncios: true). As leituras do ERP vêm pela API do DaVinci
+// (GET /api/estoque-anuncios/*: a lista, os códigos do Filtrar, os produtos do menu Vincular, a Produto x Anúncio, a
+// hora da cópia e o catálogo; POST …/releitura); vincular, desfazer, o estoque virtual e o Atualizar por conta são as
+// rotas de sempre do DaVinci, com a permissão delas. Só para quem as tem.
+const ERP_ROTAS_ANUNCIOS=['/api/vinculos/manual','/api/vinculos/manual/desfazer','/api/anuncios/atualizar-contas','/api/anuncios/atualizar-contas/contas','/api/produto-cadastros/listas'];
+const ERP_ROTAS_ANUNCIOS_RE=/^\/api\/(estoque-anuncios\/[a-z-]+|jobs\/[0-9a-f-]{36}|product-links\/[0-9a-f-]{36}\/estoque-virtual)$/i;
+const erpRotaDeAnuncios=c=>ERP_ROTAS_ANUNCIOS.includes(c)||ERP_ROTAS_ANUNCIOS_RE.test(c);
 const erpAtrasDoPortao=()=>document.body?.dataset?.erpPortao==='1';
 // null = ainda lendo o /me; 'completo' | 'movimentacao' | 'nenhum'.
 let erpNivel=erpAtrasDoPortao()?null:'completo';
 // Na Movimentação: {editar: Controle de Estoque "editar", tags: as tags de estoque da pessoa, produtos e
 // movimentacao: as abas que ela tem}.
 let erpPessoa=null;
+// 11/12/2026: os produtos que as abas Anúncios e Produto x Anúncio leem. No completo, os do state do ERP; no outro
+// nível, o catálogo que a API do DaVinci entrega (GET /api/estoque-anuncios/catalogo: código, nome, tipo, categoria,
+// situação e saldo; `lido` = quando chegou), lido por listings-tab.js (anuLeveLer).
+let erpCatalogo=null;
+const ERP_SEM_PRODUTOS=Object.freeze([]);
+const erpProdutos=()=>erpNivel==='movimentacao'?erpCatalogo?.products||ERP_SEM_PRODUTOS:(typeof state!=='undefined'&&state?.products)||ERP_SEM_PRODUTOS;
 let erpNivelAvisar=()=>{};
 const erpNivelDecidido=new Promise(r=>{erpNivelAvisar=r;});
 // O que a tela tentou pedir fora do nível (nunca saiu daqui).
@@ -42,7 +57,7 @@ const erpBarrados=[];
  document.body.classList.add('erp-nivel-lendo');
  const real=window.fetch.bind(window);
  const caminho=url=>{try{return new URL(String(url?.url??url),location.href).pathname;}catch(_){return '';}};
- const pode=(nivel,c)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c));
+ const pode=(nivel,c)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c));
  const barrar=c=>{erpBarrados.push(c);return Promise.reject(new TypeError('Fora do acesso desta tela.'));};
  window.fetch=function(url,options){
   const c=caminho(url);
@@ -71,6 +86,8 @@ function erpPessoaDe(me){
  const tags=[...new Set((Array.isArray(me?.stock_tags)?me.stock_tags:[]).filter(t=>typeof t==='string').map(t=>t.trim().toLowerCase()).filter(t=>validas.includes(t)))];
  return {editar:me?.permissions?.controle_estoque?.edit===true,tags,produtos:me?.erp_produtos===true,movimentacao:me?.erp_movimentacao===true,
   // 09/12/2026: o Pedidos de consulta; `imprime` = Controle de Estoque "ver" (as rotas da etiqueta são as de lá).
+  // 11/12/2026: as abas Anúncios e Produto x Anúncio (a permissão `produtos`).
+  anuncios:me?.erp_anuncios===true,
   pedidos:me?.erp_pedidos===true,imprime:me?.permissions?.controle_estoque?.view===true,
   // 10/12/2026: a subaba Manutenção (custo e valor) só para quem tem o Pedidos dos grupos (erp_pedidos "ver").
   manutencao:me?.permissions?.erp_pedidos?.view===true,

@@ -1,0 +1,92 @@
+"""Estoque › Anúncios e Produto x Anúncio para quem não é administrador (11/12/2026).
+
+As leituras que as duas abas fazem no ERP, pela API do DaVinci, para quem tem a permissão
+`produtos` "ver" (services/estoque_anuncios, services/erp_acesso.ve_anuncios). Só leitura; gravar
+continua nas rotas de sempre (/api/vinculos, /api/anuncios, /api/product-links).
+"""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_session
+from app.deps.auth import require_permission
+from app.models import User
+from app.services import estoque_anuncios as svc
+from app.services import estoque_movimentacao as mov
+
+router = APIRouter(prefix="/api/estoque-anuncios", tags=["estoque"])
+
+Ver = Annotated[User, Depends(require_permission("produtos", "view"))]
+Sessao = Annotated[AsyncSession, Depends(get_session)]
+
+
+def _erp_fora() -> HTTPException:
+    return HTTPException(503, detail={"code": "estoque_indisponivel", "message": svc.ERP_FORA})
+
+
+async def _ler(nome: str, request: Request, cerca: svc.Cerca | None = None) -> JSONResponse:
+    try:
+        status, corpo = await svc.ler(nome, list(request.query_params.multi_items()), cerca)
+    except mov.ErpForaError:
+        raise _erp_fora() from None
+    return JSONResponse(corpo, status_code=status)
+
+
+@router.get("/lista")
+async def lista(request: Request, user: Ver, session: Sessao) -> JSONResponse:
+    """Aba Anúncios: uma linha por variação de anúncio (os mesmos filtros da tela), só das contas
+    da equipe de quem pede."""
+    return await _ler("lista", request, await svc.cerca_da_pessoa(session, user))
+
+
+@router.get("/codigos")
+async def codigos(request: Request, _user: Ver) -> JSONResponse:
+    """Os códigos do Filtrar de Código do anúncio / Código do produto."""
+    return await _ler("codigos", request)
+
+
+@router.get("/produtos")
+async def produtos(request: Request, _user: Ver) -> JSONResponse:
+    """Os produtos que o menu Vincular oferece."""
+    return await _ler("produtos", request)
+
+
+@router.get("/produto-anuncio")
+async def produto_anuncio(request: Request, user: Ver, session: Sessao) -> JSONResponse:
+    """Aba Produto x Anúncio: todas as linhas de uma vez, com as contas da equipe de quem pede."""
+    return await _ler("produto-anuncio", request, await svc.cerca_da_pessoa(session, user))
+
+
+@router.get("/copia")
+async def copia(_user: Ver) -> dict:
+    """De quando é a cópia dos anúncios que o Estoque tem (depois do Atualizar): só a hora."""
+    try:
+        _status, corpo = await svc.ler("copia", [])
+    except mov.ErpForaError:
+        raise _erp_fora() from None
+    foto = corpo.get("snapshot") if isinstance(corpo, dict) else None
+    return {
+        "snapshot": {"captured_at": foto.get("captured_at") if isinstance(foto, dict) else None}
+    }
+
+
+@router.post("/releitura", status_code=202)
+async def releitura(_user: Ver) -> JSONResponse:
+    """Pede ao Estoque a releitura da cópia dos anúncios (só o DaVinci é lido)."""
+    try:
+        status, corpo = await svc.pedir_releitura()
+    except mov.ErpForaError:
+        raise _erp_fora() from None
+    return JSONResponse(corpo, status_code=status)
+
+
+@router.get("/catalogo")
+async def catalogo(_user: Ver) -> dict:
+    """Os produtos e kits do Estoque que as duas abas usam (nome, situação, saldo); sem custo."""
+    try:
+        return {"products": await svc.catalogo()}
+    except mov.ErpForaError:
+        raise _erp_fora() from None

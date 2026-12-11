@@ -119,8 +119,9 @@ document.addEventListener('click',e=>{
  const t=e.target;if(!t?.closest)return;
  const aba=t.closest('[data-so-aba]');
  // M-718: a aba Gerente também (gerente.js). 11/12/2026: a Conferência saiu (só do administrador): qualquer outra aba
- // clicada é a Movimentação (movSoRender, product-movement.js).
- if(aba){if(aba.dataset.soAba===CONS_VIEW)consAbrir();else{productsView=aba.dataset.soAba==='gerente'?'gerente':'movimentacao';render();}return;}
+ // clicada é a Movimentação (movSoRender, product-movement.js). 11/12/2026: e as abas Anúncios e Produto x Anúncio
+ // (listings-tab.js, produto-anuncio.js), de quem tem a permissão `produtos`.
+ if(aba){if(typeof anuCloseAll==='function')anuCloseAll();if(aba.dataset.soAba===CONS_VIEW)consAbrir();else{const k=aba.dataset.soAba;productsView=['gerente','listings','product_ads'].includes(k)?k:'movimentacao';render();}return;}
  if(!consNaTela())return;
  const menu=t.closest('[data-cons-menu]')?.dataset.consMenu;
  if(menu){consMenu=consMenu===menu?'':menu;consBarra();return;}

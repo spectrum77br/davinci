@@ -15,7 +15,8 @@ const NUMERO_TAG_PADRAO='.cd';
 // As tags que Cadastros › Tag de envio respondeu, A–Z e em minúsculas; sem resposta, nenhuma (nunca as
 // iniciais do catalogListDefaults).
 function numeroTags(lista=catalogLists?catalogListOf('tags_envio'):[]){return [...new Set(lista.map(t=>String(t).trim().toLowerCase()))].filter(t=>t&&!t.includes('+'));}
-const numeroCategoria=p=>String(catalogCategoryNamesOf().get(p.category?.id)||'').trim();
+// 11/12/2026: o produto do catálogo de quem não é administrador (nivel.js, erpCatalogo) já traz o nome da categoria.
+const numeroCategoria=p=>String((p.category_name!==undefined?p.category_name:catalogCategoryNamesOf().get(p.category?.id))||'').trim();
 // O que o código diz, peça por peça ("+" separa):
 //  numero: sem a tag de cada peça (só sai tag do cadastro: b025.12, z2817.mala e z2827.us ficam inteiros);
 //  tag: a que TODAS as peças têm (`escrita`); sem tag nenhuma, a do campo Tag de envio do cadastro (M-463:
@@ -70,8 +71,8 @@ function numeroAbreArmazem(grupo,tag){
 }
 let numeroGuardado=null,numeroGuardadoDe=[];
 function produtosPorNumero(){
- const de=[state?.products,state?.categories,catalogLists];
- if(!numeroGuardado||de.some((v,i)=>v!==numeroGuardadoDe[i])){numeroGuardadoDe=de;numeroGuardado=numeroAgrupar(state?.products||[]);}
+ const produtos=erpProdutos(),de=[produtos,state?.categories,catalogLists];
+ if(!numeroGuardado||de.some((v,i)=>v!==numeroGuardadoDe[i])){numeroGuardadoDe=de;numeroGuardado=numeroAgrupar(produtos);}
  return numeroGuardado;
 }
 // O saldo de um código pelos depósitos do total (os da coluna Estoque, productAvailable); null = "—"
