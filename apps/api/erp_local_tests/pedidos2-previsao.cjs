@@ -388,6 +388,35 @@ test('consulta and the locked warehouse tab see the icons and the two buttons (t
  assert.deepEqual(a.barrados(),[]);
 });
 
+// 11/12/2026, depois de o main ganhar (no mesmo dia) o painel do pedido das três equipes de venda (o número vira
+// botão para elas, pvConsultaAltera) e a trava da etiqueta em Aguardando cancelamento e Cancelado (nao_imprime).
+test('beside what the main gained today: for the three sales teams the number is the button of the order panel and the icon stays between it and the copy; an order the list shows in Aguardando cancelamento or Cancelado never gets a truck or an hourglass, even while the reading still brings it as Em aberto',async()=>{
+ // A equipe de venda (o /me: erp_pedido_produtos): o número é o botão do painel; o ícone, entre ele e o copiar.
+ const v=await setup({me:{...EU,id:'u-israel',name:'israel',sales_teams:[102],erp_pedido_produtos:true}});
+ assert.equal(v.prev.nivel(),'movimentacao');
+ for(const n of [ML,KIT,SHOPEE]){
+  const partes=[...v.row(n).querySelector('.pv-pedido').children].map(x=>x.matches('button[data-pv-resumo]')?'painel':x.matches('[data-pv-prev]')?'icone':x.matches('.pv-copiar')?'copiar':x.tagName);
+  assert.deepEqual(partes,['painel','icone','copiar'],n);
+ }
+ assert.deepEqual(v.icones(),TODOS);assert.deepEqual(v.icone(KIT),['previsao',DICA_KIT]);
+ assert.equal(v.row(KIT).querySelector('[data-pv-prev]').closest('button'),null,'o ícone não é o botão do painel');
+ assert.deepEqual(v.bar().slice(3,6),['Situação (1)','Liberados (3)','Em previsão (1)']);
+ assert.deepEqual(v.barrados(),[]);
+ // A lista já mostra o 311214 em Aguardando cancelamento (83955) e o 311299 em Cancelado (12), e a leitura da
+ // previsão (a situação do DaVinci atrasa) ainda traz os dois como liberados: sem ícone nos dois; o 310854, que
+ // segue Em aberto, continua com a ampulheta. Vale para o administrador e para quem consulta.
+ const cancela=f=>{f.vendas.find(x=>x.bling_number==='311214').bling_situation=83955;f.vendas.find(x=>x.bling_number==='311299').bling_situation=12;};
+ for(const me of [null,EU]){
+  const c=await setup({...(me?{me}:{}),prepara:cancela});
+  assert.deepEqual(c.icones(),{...TODOS,[ML]:null,[SHOPEE]:null},me?'consulta':'administrador');
+  assert.equal(c.row(ML).querySelector('[data-pv-prev]'),null);assert.equal(c.row(SHOPEE).querySelector('[data-pv-prev]'),null);
+  assert.deepEqual(c.icone(KIT),['previsao',DICA_KIT]);
+  // Com "Liberados" ligado a lista pede só Em aberto: o pedido em cancelamento não volta por este botão.
+  await c.ligar('liberado');
+  assert.deepEqual(c.ultima().situacoes,[6]);assert.deepEqual(c.ultima().numeros,['303455','311214','311299']);
+ }
+});
+
 test('when the person\'s group closes "Horário de corte" nothing is read or drawn; if the server says so later (no group in the answer) icons and buttons leave too',async()=>{
  const fechada={pedidos:{ocultas:['corte'],sem_layout:false}};
  const e=await setup({me:{...EU,colunas:fechada}});
