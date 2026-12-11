@@ -124,7 +124,8 @@ function prPedidoCelula(i){
  const copia=`<button type="button" class="pv-copiar" data-copy="${esc(i.pedido)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(i.pedido)}">${icon('copy')}</button>`;
  return `<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip([i.conta,dia].filter(Boolean).join(' · '))}>${esc(i.pedido)}</span>${copia}</span></td>`;
 }
-// Contas: só texto. "Gerar conta" e "A pagar"/"A receber" agem no clique (pv-link); o resto, não.
+// Contas: "Gerar conta" e "A pagar"/"A receber" abrem a janela do pedido já na etapa (pv-link): a conta é gerada e
+// estornada só lá, no lugar em que o reembolso é incluído (Marco, 11/12/2026). O resto é só texto.
 function prContasCelula(i){
  if(i.estado==='gerar')return `<td class="pr-contas"><button type="button" class="pv-link" data-pr-gerar="${esc(i.id)}"${pvTip(i.contas_dica)}>${esc(i.contas)}</button></td>`;
  if(i.estado==='pagar'||i.estado==='receber')return `<td class="pr-contas"><button type="button" class="pv-link" data-pr-estornar="${esc(i.id)}"${pvTip(i.contas_dica)}>${esc(i.contas)}</button></td>`;
@@ -275,79 +276,77 @@ function prIncluirAbrir(){
    if(!c.f.tipo_id){prJanelaErro(c,'Escolha o Tipo do reembolso.');return;}
    prJanelaEnviar(c,async()=>{
     const item=await prPedir('POST',PR_ROTA,{pedido:c.f.pedido.trim(),tipo_id:c.f.tipo_id,valor:c.f.valor,observacoes:c.f.observacoes.trim()||null,centro_custo_id:c.f.centro_custo_id||null});
-    prTrocar(item);prJanelaFechar(c);message('Reembolso incluído: a coluna Contas mostra “Gerar conta”.');prOffset=0;prDesenhar();
+    prTrocar(item);prJanelaFechar(c);message('Reembolso incluído.');prOffset=0;prDesenhar();
+    // A etapa seguinte é a conta, na janela do pedido (o lugar em que a conta é gerada).
+    if(item.estado==='gerar')prContaNoPedido({gerar:item.id,veio:true});
    });
   }};
  prJanelaAbrir('pr-incluir','Incluir reembolso',c);
 }
 
-// Gerar conta (M-750, itens 2 a 4). Valor negativo: Contas › Pagar, com o Fornecedor (só o que tem dados de
-// pagamento; sem eles, completa ali; ou um novo). Positivo: Contas › Receber, com a plataforma do pedido.
-function prGerarAbrir(id){
- const i=pr.itens.find(x=>x.id===id);if(!i||i.estado!=='gerar')return;
+// Gerar conta (M-750, itens 2 a 4), como ETAPA da janela do pedido: a conta é gerada (e estornada) só lá, no mesmo
+// lugar em que o reembolso é incluído (Marco, 11/12/2026: "todo processo por ali", "1 etapa pós gerar o
+// reembolso"). Valor negativo: Contas › Pagar, com o Fornecedor (só o que tem dados de pagamento; sem eles, completa
+// ali; ou um novo). Positivo: Contas › Receber, com a plataforma do pedido. `c` é a janela que hospeda a etapa.
+function prGerarEtapa(c,i,veio=false){
  const pagar=Number(i.valor)<0;
- const c={i,pagar,vencimento:prHoje(),agente:'',fornecedores:null,lendo:pagar,f:{nome:'',tipo_pessoa:'PJ',documento:'',forma_pagamento:'pix',chave_pix:'',banco:'',agencia:'',conta:''},
-  escolhido(){return c.agente&&c.agente!=='novo'?(c.fornecedores||[]).find(f=>f.id===c.agente):null;},
-  completar(){const f=c.escolhido();return c.agente==='novo'||!!(f&&!f.com_dados_de_pagamento);},
+ const g={i,pagar,veio,vencimento:prHoje(),agente:'',fornecedores:null,lendo:pagar,f:{nome:'',tipo_pessoa:'PJ',documento:'',forma_pagamento:'pix',chave_pix:'',banco:'',agencia:'',conta:''},
+  escolhido(){return g.agente&&g.agente!=='novo'?(g.fornecedores||[]).find(f=>f.id===g.agente):null;},
+  completar(){const f=g.escolhido();return g.agente==='novo'||!!(f&&!f.com_dados_de_pagamento);},
   corpo(){
+   const cab=`<p class="pm-fin-pedido" data-pr-sub>${veio?'Reembolso incluído. ':''}Gerar conta a ${pagar?'pagar':'receber'}</p>`;
    const obs=`Reembolso ${i.tipo||'Sem tipo'} · pedido ${i.pedido||'interno'}${i.chamado?` · Chamado ${i.chamado}`:''}`;
    const lidos=`${prLido('Valor',`R$ ${esc(prNum(Math.abs(Number(i.valor))))}`)}${prLido('Centro de custo',esc(i.centro||pvDash))}${prLido('Observação',esc(obs))}`;
-   const venc=prCampo('Vencimento *',`<input type="date" data-pr-campo="vencimento" value="${esc(c.vencimento)}">`);
+   const venc=prCampo('Vencimento *',`<input type="date" data-pr-campo="vencimento" value="${esc(g.vencimento)}">`);
    if(!pagar){
     const sem=!i.plataforma?'<p class="pr-aviso is-erro" role="alert">Este pedido não tem plataforma (Amazon, Mercado Livre, Shopee ou TikTok Shop): não gera conta a receber.</p>':'';
-    return `${prLido('Cliente',esc(i.plataforma||pvDash))}${venc}${lidos}${sem}`;
+    return `${cab}${prLido('Cliente',esc(i.plataforma||pvDash))}${venc}${lidos}${sem}`;
    }
-   if(c.lendo)return '<p class="pr-nota">Carregando os fornecedores…</p>';
-   const com=c.fornecedores.filter(f=>f.com_dados_de_pagamento),sem=c.fornecedores.filter(f=>!f.com_dados_de_pagamento);
-   const op=f=>`<option value="${esc(f.id)}" ${f.id===c.agente?'selected':''}>${esc(f.nome)}</option>`;
-   const lista=`<select data-pr-campo="agente"><option value="">Escolha…</option><option value="novo" ${c.agente==='novo'?'selected':''}>Incluir fornecedor novo</option>${com.length?`<optgroup label="Com dados de pagamento">${com.map(op).join('')}</optgroup>`:''}${sem.length?`<optgroup label="Sem dados de pagamento: completar">${sem.map(op).join('')}</optgroup>`:''}</select>`;
+   if(g.lendo)return `${cab}<p class="pr-nota">Carregando os fornecedores…</p>`;
+   const com=g.fornecedores.filter(f=>f.com_dados_de_pagamento),sem=g.fornecedores.filter(f=>!f.com_dados_de_pagamento);
+   const op=f=>`<option value="${esc(f.id)}" ${f.id===g.agente?'selected':''}>${esc(f.nome)}</option>`;
+   const lista=`<select data-pr-campo="agente"><option value="">Escolha…</option><option value="novo" ${g.agente==='novo'?'selected':''}>Incluir fornecedor novo</option>${com.length?`<optgroup label="Com dados de pagamento">${com.map(op).join('')}</optgroup>`:''}${sem.length?`<optgroup label="Sem dados de pagamento: completar">${sem.map(op).join('')}</optgroup>`:''}</select>`;
    let bloco='';
-   if(c.completar()){
-    const f=c.escolhido(),pix=c.f.forma_pagamento==='pix';
-    const titulo=c.agente==='novo'?'Incluir fornecedor':`Dados de pagamento de ${esc(f.nome)}`;
-    bloco=`<fieldset class="pr-bloco" data-pr-bloco="pagamento"><legend>${titulo}</legend>${c.agente==='novo'?prCampo('Nome *',prInput('f.nome',c.f.nome,'maxlength="200"')):''}${prCampo('Tipo',prSelect('f.tipo_pessoa',[{id:'PJ',nome:'Pessoa jurídica'},{id:'PF',nome:'Pessoa física'}],c.f.tipo_pessoa))}${prCampo('CPF / CNPJ *',prInput('f.documento',c.f.documento,'maxlength="20"'))}${prCampo('Forma *',prSelect('f.forma_pagamento',[{id:'pix',nome:'PIX'},{id:'transferencia',nome:'Transferência'}],c.f.forma_pagamento))}${pix?prCampo('Chave PIX *',prInput('f.chave_pix',c.f.chave_pix,'maxlength="140"')):`${prCampo('Banco *',prInput('f.banco',c.f.banco,'maxlength="80"'))}${prCampo('Agência *',prInput('f.agencia',c.f.agencia,'maxlength="20"'))}${prCampo('Conta *',prInput('f.conta',c.f.conta,'maxlength="30"'))}`}</fieldset>`;
+   if(g.completar()){
+    const f=g.escolhido(),pix=g.f.forma_pagamento==='pix';
+    const titulo=g.agente==='novo'?'Incluir fornecedor':`Dados de pagamento de ${esc(f.nome)}`;
+    bloco=`<fieldset class="pr-bloco" data-pr-bloco="pagamento"><legend>${titulo}</legend>${g.agente==='novo'?prCampo('Nome *',prInput('f.nome',g.f.nome,'maxlength="200"')):''}${prCampo('Tipo',prSelect('f.tipo_pessoa',[{id:'PJ',nome:'Pessoa jurídica'},{id:'PF',nome:'Pessoa física'}],g.f.tipo_pessoa))}${prCampo('CPF / CNPJ *',prInput('f.documento',g.f.documento,'maxlength="20"'))}${prCampo('Forma *',prSelect('f.forma_pagamento',[{id:'pix',nome:'PIX'},{id:'transferencia',nome:'Transferência'}],g.f.forma_pagamento))}${pix?prCampo('Chave PIX *',prInput('f.chave_pix',g.f.chave_pix,'maxlength="140"')):`${prCampo('Banco *',prInput('f.banco',g.f.banco,'maxlength="80"'))}${prCampo('Agência *',prInput('f.agencia',g.f.agencia,'maxlength="20"'))}${prCampo('Conta *',prInput('f.conta',g.f.conta,'maxlength="30"'))}`}</fieldset>`;
    }
-   return `${prCampo('Fornecedor *',lista)}${venc}${lidos}<p class="pr-aviso">${esc(PR_AVISO_FORNECEDOR)}</p>${bloco}`;
+   return `${cab}${prCampo('Fornecedor *',lista)}${venc}${lidos}<p class="pr-aviso">${esc(PR_AVISO_FORNECEDOR)}</p>${bloco}`;
   },
-  botoes(){const travado=c.busy||c.lendo||(!pagar&&!i.plataforma);return `<button type="button" class="secondary" data-pr-cancelar ${c.busy?'disabled':''}>Cancelar</button><button type="button" data-pr-ir ${travado?'disabled':''}>${c.busy?'Gerando…':'Gerar conta'}</button>`;},
-  por(t){const k=t.dataset?.prCampo;if(!k)return false;if(k.startsWith('f.'))c.f[k.slice(2)]=t.value;else c[k]=t.value;return true;},
-  digitou(t){c.por(t);},
+  // "Agora não" (logo depois de incluir) e "Voltar" levam à lista do pedido: o reembolso fica como "Gerar conta".
+  botoes(){const travado=c.busy||g.lendo||(!pagar&&!i.plataforma);return `<button type="button" class="secondary" data-pr-voltar ${c.busy?'disabled':''}>${veio?'Agora não':'Voltar'}</button><button type="button" data-pr-ir ${travado?'disabled':''}>${c.busy?'Gerando…':'Gerar conta'}</button>`;},
+  por(t){const k=t.dataset?.prCampo;if(!k)return false;if(k.startsWith('f.'))g.f[k.slice(2)]=t.value;else if(k==='agente'||k==='vencimento')g[k]=t.value;else return false;return true;},
+  digitou(t){g.por(t);},
   mudou(t){
-   if(!c.por(t))return;
+   if(!g.por(t))return;
    const k=t.dataset.prCampo;
-   if(k==='agente'){const f=c.escolhido();c.f={...c.f,tipo_pessoa:f?.tipo_pessoa||'PJ',documento:f?.documento||''};prJanelaErro(c,'');prJanelaDesenhar(c,'[data-pr-campo="agente"]');}
+   if(k==='agente'){const f=g.escolhido();g.f={...g.f,tipo_pessoa:f?.tipo_pessoa||'PJ',documento:f?.documento||''};prJanelaErro(c,'');prJanelaDesenhar(c,'[data-pr-campo="agente"]');}
    if(k==='f.forma_pagamento')prJanelaDesenhar(c,'[data-pr-campo="f.forma_pagamento"]');
   },
-  clique(t){if(t.closest('[data-pr-ir]'))c.enter();},
-  enter(){
-   if(!c.vencimento){prJanelaErro(c,'Escolha o Vencimento.');return;}
-   const corpo={vencimento:c.vencimento};
+  // O que vai ao DaVinci; faltando algo, a janela diz e nada é mandado.
+  pedido(){
+   if(!g.vencimento){prJanelaErro(c,'Escolha o Vencimento.');return null;}
+   const corpo={vencimento:g.vencimento};
    if(pagar){
-    if(!c.agente){prJanelaErro(c,'Escolha o Fornecedor.');return;}
-    if(c.agente==='novo'){if(!c.f.nome.trim()){prJanelaErro(c,'Digite o Nome do fornecedor.');return;}corpo.fornecedor_novo=c.f.nome.trim();}else corpo.agente_id=c.agente;
-    if(c.completar()){
-     const pix=c.f.forma_pagamento==='pix';
-     if(!c.f.documento.trim()||(pix?!c.f.chave_pix.trim():!(c.f.banco.trim()&&c.f.agencia.trim()&&c.f.conta.trim()))){prJanelaErro(c,`${PR_AVISO_FORNECEDOR}: complete o CPF / CNPJ e a forma de pagamento.`);return;}
-     corpo.pagamento={tipo_pessoa:c.f.tipo_pessoa,documento:c.f.documento.trim(),forma_pagamento:c.f.forma_pagamento,...(pix?{chave_pix:c.f.chave_pix.trim()}:{banco:c.f.banco.trim(),agencia:c.f.agencia.trim(),conta:c.f.conta.trim()})};
+    if(!g.agente){prJanelaErro(c,'Escolha o Fornecedor.');return null;}
+    if(g.agente==='novo'){if(!g.f.nome.trim()){prJanelaErro(c,'Digite o Nome do fornecedor.');return null;}corpo.fornecedor_novo=g.f.nome.trim();}else corpo.agente_id=g.agente;
+    if(g.completar()){
+     const pix=g.f.forma_pagamento==='pix';
+     if(!g.f.documento.trim()||(pix?!g.f.chave_pix.trim():!(g.f.banco.trim()&&g.f.agencia.trim()&&g.f.conta.trim()))){prJanelaErro(c,`${PR_AVISO_FORNECEDOR}: complete o CPF / CNPJ e a forma de pagamento.`);return null;}
+     corpo.pagamento={tipo_pessoa:g.f.tipo_pessoa,documento:g.f.documento.trim(),forma_pagamento:g.f.forma_pagamento,...(pix?{chave_pix:g.f.chave_pix.trim()}:{banco:g.f.banco.trim(),agencia:g.f.agencia.trim(),conta:g.f.conta.trim()})};
     }
    }
-   prJanelaEnviar(c,async()=>{
-    const d=await prPedir('POST',`${PR_ROTA}/${encodeURIComponent(i.id)}/conta`,corpo);
-    if(d.item)prTrocar(d.item);prJanelaFechar(c);message(d.aviso||'Conta gerada.');prDesenhar();
-   });
+   return corpo;
   }};
- prJanelaAbrir('pr-gerar',pagar?'Gerar conta a pagar':'Gerar conta a receber',c);
- if(pagar)prPedir('GET',`${PR_ROTA}/fornecedores`).then(d=>{c.fornecedores=Array.isArray(d.fornecedores)?d.fornecedores:[];}).catch(err=>{c.fornecedores=[];prJanelaErro(c,err?.message||'Não foi possível ler os fornecedores.');}).finally(()=>{c.lendo=false;prJanelaDesenhar(c,'[data-pr-campo="agente"]');});
+ if(pagar)prPedir('GET',`${PR_ROTA}/fornecedores`).then(d=>{g.fornecedores=Array.isArray(d.fornecedores)?d.fornecedores:[];}).catch(err=>{g.fornecedores=[];if(c.gerar===g)prJanelaErro(c,err?.message||'Não foi possível ler os fornecedores.');}).finally(()=>{g.lendo=false;if(c.gerar===g)prJanelaDesenhar(c,'[data-pr-campo="agente"]');});
+ return g;
 }
-
-// Estornar a conta (M-750, item 5): a conta sai de Financeiro › Contas e o reembolso volta para "Gerar conta".
-function prEstornarAbrir(id){
- const i=pr.itens.find(x=>x.id===id);if(!i||!['pagar','receber'].includes(i.estado))return;
- const onde=i.estado==='pagar'?'Pagar':'Receber';
- const c={corpo(){return `<p class="pr-pergunta">A conta de ${esc(i.conta_de||pvDash)} sai de Contas › ${onde} e o reembolso volta para Gerar conta.</p>`;},
-  botoes(){return `<button type="button" class="secondary" data-pr-cancelar ${c.busy?'disabled':''}>Cancelar</button><button type="button" data-pr-ir ${c.busy?'disabled':''}>${c.busy?'Estornando…':'Estornar'}</button>`;},
-  clique(t){if(t.closest('[data-pr-ir]'))prJanelaEnviar(c,async()=>{const d=await prPedir('DELETE',`${PR_ROTA}/${encodeURIComponent(i.id)}/conta`);if(d.item)prTrocar(d.item);prJanelaFechar(c);message('Conta estornada: o reembolso voltou para “Gerar conta”.');prDesenhar();});}};
- prJanelaAbrir('pr-estornar','Estornar a conta',c);
+// A subaba só leva até a janela do pedido, já na etapa: gerar a conta (`gerar`) ou estornar a conta (`conta`).
+const prRecarregar=()=>{prCarregar(true);prDesenhar();};
+function prContaNoPedido(o){
+ const i=pr.itens.find(x=>x.id===(o.gerar||o.conta));if(!i)return;
+ prPedidoAbrir(i.pedido||i.pedido_interno||'',prRecarregar,{...o,item:i});
 }
 
 // A lixeira (M-748, item 5): tira as linhas marcadas "—" e "Gerar conta"; a com conta aberta e a Finalizada ficam,
@@ -370,13 +369,30 @@ function prLixeiraAbrir(){
 }
 
 // ─── A janela "Reembolsos do pedido <nº>" (M-751), aberta pela célula Reembolso da lista de Pedidos ───
-// Lista (Tipo | Valor | Contas | Observações | ação) com a linha Soma; embaixo, o bloco "Incluir reembolso". O
-// Estornar daqui APAGA o reembolso novo ainda sem conta (o estorno da conta é na subaba). Esc na pergunta volta.
-function prPedidoAbrir(numero,aoMudar){
- const c={numero,d:null,lendo:true,erro:'',estornar:null,f:{tipo_id:'',valor:'',observacoes:'',centro_custo_id:''},
+// Lista (Tipo | Valor | Contas | Observações | ação) com a linha Soma; embaixo, o bloco "Incluir reembolso". É
+// aqui, e só aqui, que a conta é gerada e estornada (Marco, 11/12/2026): incluído o reembolso, a janela passa para
+// a etapa "Gerar conta" (prGerarEtapa); "Gerar conta" e "A pagar"/"A receber" da lista abrem a etapa de cada linha;
+// a subaba Reembolsos abre esta janela já na etapa (`abrir`). O Estornar da última coluna APAGA o reembolso novo
+// ainda sem conta. Esc numa etapa volta para a lista.
+function prPedidoAbrir(numero,aoMudar,abrir=null){
+ const c={numero,d:null,lendo:true,erro:'',estornar:null,gerar:null,conta:null,feito:'',f:{tipo_id:'',valor:'',observacoes:'',centro_custo_id:''},
+  item(id){return (c.d?.itens||[]).find(x=>x.id===id)||pr.itens.find(x=>x.id===id)||null;},
   acao(i){return i.estado==='gerar'?`<button type="button" class="pm-fin-botao" data-pr-estornar-um="${esc(i.id)}">Estornar</button>`:i.estado==='finalizado'?'Pago':i.antigo?'Antigo':'';},
+  contas(i){
+   if(i.estado==='gerar')return `<td><button type="button" class="pv-link" data-pr-gerar-um="${esc(i.id)}"${pvTip(i.contas_dica)}>${esc(i.contas)}</button></td>`;
+   if(i.estado==='pagar'||i.estado==='receber')return `<td><button type="button" class="pv-link" data-pr-conta-um="${esc(i.id)}"${pvTip(i.contas_dica)}>${esc(i.contas)}</button></td>`;
+   return `<td${pvTip(i.contas_dica)}>${esc(i.contas||pvDash)}</td>`;
+  },
+  // Abre a etapa de uma linha: gerar a conta (a linha "Gerar conta") ou estornar a conta (a com conta aberta).
+  etapa(o){
+   const i=o&&(c.item(o.gerar||o.conta)||o.item);if(!i)return;
+   if(o.gerar&&i.estado==='gerar')c.gerar=prGerarEtapa(c,i,!!o.veio);
+   else if(o.conta&&(i.estado==='pagar'||i.estado==='receber'))c.conta=i.id;
+  },
   corpo(){
    if(c.lendo)return '<p class="pr-nota">Carregando os reembolsos do pedido…</p>';
+   if(c.gerar)return c.gerar.corpo();
+   if(c.conta){const i=c.item(c.conta);return `<p class="pr-pergunta">A conta de ${esc(i?.conta_de||pvDash)} sai de Contas › ${i?.estado==='receber'?'Receber':'Pagar'} e o reembolso volta para Gerar conta.</p>`;}
    if(!c.d)return `<p class="pr-aviso is-erro" role="alert">${esc(c.erro||'Não foi possível ler os reembolsos do pedido.')}</p>`;
    const itens=c.d.itens||[];
    if(c.estornar){
@@ -385,19 +401,22 @@ function prPedidoAbrir(numero,aoMudar){
    }
    const pode=itens.some(i=>i.estado==='gerar');
    const sub=itens.length?`${plural(itens.length,'reembolso','reembolsos')} · ${pode?'o novo que não foi pago pode ser estornado':'nada a estornar (só os novos não pagos)'}`:'Sem reembolso: inclua abaixo';
-   const linhas=itens.map(i=>`<tr><td>${esc(i.tipo||'Sem tipo')}</td><td class="pv-right">${prValorHtml(i.valor)}</td><td${pvTip(i.contas_dica)}>${esc(i.contas||pvDash)}</td><td>${esc(prObs(i)||pvDash)}</td><td>${c.acao(i)}</td></tr>`).join('');
+   const feito=c.feito?`<p class="pr-nota" data-pr-feito role="status">${esc(c.feito)}</p>`:'';
+   const linhas=itens.map(i=>`<tr><td>${esc(i.tipo||'Sem tipo')}</td><td class="pv-right">${prValorHtml(i.valor)}</td>${c.contas(i)}<td>${esc(prObs(i)||pvDash)}</td><td>${c.acao(i)}</td></tr>`).join('');
    const tabela=itens.length?`<table class="pm-fin-tabela pr-tabela"><thead><tr><th>Tipo</th><th class="pv-right">Valor</th><th>Contas</th><th>Observações</th><th></th></tr></thead><tbody>${linhas}</tbody><tfoot><tr><td>Soma</td><td class="pv-right">${prValorHtml(itens.some(i=>prTem(i.valor))?c.d.soma:null)}</td><td colspan="3"></td></tr></tfoot></table>`:'';
    const centros=c.d.centros||[];
    const centro=centros.length>1?prCampo('Centro de custo *',prSelect('centro_custo_id',centros,c.f.centro_custo_id,'Escolha…')):prLido('Centro de custo',esc(centros[0]?.nome||pvDash));
-   return `<p class="pm-fin-pedido" data-pr-sub>${esc(sub)}</p>${tabela}<fieldset class="pr-bloco" data-pr-bloco="incluir"><legend>Incluir reembolso</legend>${prCampo('Tipo *',prSelect('tipo_id',c.d.tipos||[],c.f.tipo_id,'Escolha…'))}${prCampo('Valor *',prInput('valor',c.f.valor,'maxlength="30" inputmode="decimal" placeholder="-50,00"'))}${prCampo('Observações',prInput('observacoes',c.f.observacoes,'maxlength="1000"'))}${centro}</fieldset>`;
+   return `<p class="pm-fin-pedido" data-pr-sub>${esc(sub)}</p>${feito}${tabela}<fieldset class="pr-bloco" data-pr-bloco="incluir"><legend>Incluir reembolso</legend>${prCampo('Tipo *',prSelect('tipo_id',c.d.tipos||[],c.f.tipo_id,'Escolha…'))}${prCampo('Valor *',prInput('valor',c.f.valor,'maxlength="30" inputmode="decimal" placeholder="-50,00"'),'Negativo: sai dinheiro (conta a pagar). Positivo: entra (conta a receber). Depois de incluir, a janela pede a conta.')}${prCampo('Observações',prInput('observacoes',c.f.observacoes,'maxlength="1000"'))}${centro}</fieldset>`;
   },
   botoes(){
-   if(c.estornar)return `<button type="button" class="secondary" data-pr-voltar ${c.busy?'disabled':''}>Voltar</button><button type="button" data-pr-ir ${c.busy?'disabled':''}>${c.busy?'Estornando…':'Estornar'}</button>`;
-   return `<button type="button" class="secondary" data-pr-cancelar ${c.busy?'disabled':''}>Cancelar</button><button type="button" data-pr-ir ${c.busy||!c.d?'disabled':''}>${c.busy?'Incluindo…':'Incluir'}</button>`;
+   const off=c.busy?'disabled':'';
+   if(c.gerar)return c.gerar.botoes();
+   if(c.conta||c.estornar)return `<button type="button" class="secondary" data-pr-voltar ${off}>Voltar</button><button type="button" data-pr-ir ${off}>${c.busy?'Estornando…':'Estornar'}</button>`;
+   return `<button type="button" class="secondary" data-pr-cancelar ${off}>Cancelar</button><button type="button" data-pr-ir ${c.busy||!c.d?'disabled':''}>${c.busy?'Incluindo…':'Incluir'}</button>`;
   },
-  digitou(t){if(t.dataset?.prCampo)c.f[t.dataset.prCampo]=t.value;},
-  mudou(t){if(t.dataset?.prCampo)c.f[t.dataset.prCampo]=t.value;},
-  esc(){if(!c.estornar)return false;c.estornar=null;prJanelaErro(c,'');prJanelaDesenhar(c);return true;},
+  digitou(t){if(c.gerar){c.gerar.digitou(t);return;}if(t.dataset?.prCampo)c.f[t.dataset.prCampo]=t.value;},
+  mudou(t){if(c.gerar){c.gerar.mudou(t);return;}if(t.dataset?.prCampo)c.f[t.dataset.prCampo]=t.value;},
+  esc(){if(!c.estornar&&!c.gerar&&!c.conta)return false;c.estornar=null;c.gerar=null;c.conta=null;prJanelaErro(c,'');prJanelaDesenhar(c);return true;},
   async ler(){
    try{c.d=await prPedir('GET',`${PR_ROTA}/pedido?numero=${encodeURIComponent(c.numero)}`);c.erro='';}
    catch(err){c.d=null;c.erro=err?.message||'';}
@@ -405,28 +424,51 @@ function prPedidoAbrir(numero,aoMudar){
    const titulo=c.dialog.querySelector('h2');if(titulo&&c.d)titulo.textContent=`Reembolsos do pedido ${c.d.pedido?.pedido||c.d.pedido?.numero||c.numero}`;
   },
   async depois(){await c.ler();prJanelaDesenhar(c);pr={...pr,estado:''};aoMudar?.();},
+  // A conta gerada ou estornada: a janela volta para a lista do pedido com o que foi feito escrito nela. Sem a
+  // lista (o pedido que o DaVinci não achou, aberto pela subaba), fecha e o aviso fica na tela.
+  async fim(texto){
+   c.estornar=null;c.gerar=null;c.conta=null;message(texto);
+   if(!c.d){prJanelaFechar(c);pr={...pr,estado:''};aoMudar?.();return;}
+   c.feito=texto;await c.depois();
+  },
   clique(t){
-   const um=t.closest('[data-pr-estornar-um]');
-   if(um){c.estornar=um.dataset.prEstornarUm;prJanelaErro(c,'');prJanelaDesenhar(c,'[data-pr-voltar]');return;}
+   const g=t.closest('[data-pr-gerar-um]'),k=t.closest('[data-pr-conta-um]'),um=t.closest('[data-pr-estornar-um]');
+   if(g||k||um){
+    c.feito='';prJanelaErro(c,'');
+    if(g)c.etapa({gerar:g.dataset.prGerarUm});else if(k)c.etapa({conta:k.dataset.prContaUm});else c.estornar=um.dataset.prEstornarUm;
+    prJanelaDesenhar(c,g?'[data-pr-campo="vencimento"]':'[data-pr-voltar]');return;
+   }
    if(t.closest('[data-pr-voltar]')){c.esc();return;}
    if(t.closest('[data-pr-ir]'))c.enter();
   },
   enter(){
+   if(c.gerar){
+    const g=c.gerar,corpo=g.pedido();if(!corpo)return;
+    prJanelaEnviar(c,async()=>{const d=await prPedir('POST',`${PR_ROTA}/${encodeURIComponent(g.i.id)}/conta`,corpo);await c.fim(d.aviso||'Conta gerada.');});
+    return;
+   }
+   if(c.conta){
+    const id=c.conta;
+    prJanelaEnviar(c,async()=>{await prPedir('DELETE',`${PR_ROTA}/${encodeURIComponent(id)}/conta`);await c.fim('Conta estornada: o reembolso voltou para “Gerar conta”.');});
+    return;
+   }
    if(!c.d)return;
    if(c.estornar){
     const id=c.estornar;
-    prJanelaEnviar(c,async()=>{await prPedir('DELETE',`${PR_ROTA}/${encodeURIComponent(id)}`);c.estornar=null;await c.depois();});
+    prJanelaEnviar(c,async()=>{await prPedir('DELETE',`${PR_ROTA}/${encodeURIComponent(id)}`);c.estornar=null;c.feito='';await c.depois();});
     return;
    }
    if(!c.f.tipo_id){prJanelaErro(c,'Escolha o Tipo.');return;}
    if((c.d.centros||[]).length>1&&!c.f.centro_custo_id){prJanelaErro(c,'Escolha o Centro de custo.');return;}
    prJanelaEnviar(c,async()=>{
-    await prPedir('POST',PR_ROTA,{pedido:c.numero,tipo_id:c.f.tipo_id,valor:c.f.valor,observacoes:c.f.observacoes.trim()||null,centro_custo_id:c.f.centro_custo_id||null});
-    c.f={tipo_id:'',valor:'',observacoes:'',centro_custo_id:''};await c.depois();
+    const novo=await prPedir('POST',PR_ROTA,{pedido:c.numero,tipo_id:c.f.tipo_id,valor:c.f.valor,observacoes:c.f.observacoes.trim()||null,centro_custo_id:c.f.centro_custo_id||null});
+    c.f={tipo_id:'',valor:'',observacoes:'',centro_custo_id:''};c.feito='';await c.depois();
+    // A etapa seguinte, no mesmo lugar: a conta do reembolso que acabou de entrar.
+    if(novo?.estado==='gerar')c.etapa({gerar:novo.id,veio:true,item:novo});
    });
   }};
  const d=prJanelaAbrir('pr-pedido',`Reembolsos do pedido ${esc(numero)}`,c,'pr-pedido-dialog');
- c.ler().finally(()=>prJanelaDesenhar(c));
+ c.ler().finally(()=>{c.etapa(abrir);prJanelaDesenhar(c);});
  return d;
 }
 
@@ -452,10 +494,9 @@ document.addEventListener('click',e=>{
  if(t.closest('[data-pr-atualizar]')){prMenu='';prCarregar(true);prDesenhar();return;}
  if(t.closest('[data-pr-incluir]')){if(fechou)prDesenhar();prIncluirAbrir();return;}
  if(t.closest('[data-pr-lixeira]')){if(fechou)prDesenhar();prLixeiraAbrir();return;}
- const gerar=t.closest('[data-pr-gerar]');
- if(gerar){if(fechou)prDesenhar();prGerarAbrir(gerar.dataset.prGerar);return;}
- const estornar=t.closest('[data-pr-estornar]');
- if(estornar){if(fechou)prDesenhar();prEstornarAbrir(estornar.dataset.prEstornar);return;}
+ // "Gerar conta" e "A pagar"/"A receber": a conta é gerada e estornada na janela do pedido.
+ const gerar=t.closest('[data-pr-gerar]'),estornar=t.closest('[data-pr-estornar]');
+ if(gerar||estornar){if(fechou)prDesenhar();prContaNoPedido(gerar?{gerar:gerar.dataset.prGerar}:{conta:estornar.dataset.prEstornar});return;}
  if(fechou)prDesenhar();
 });
 document.addEventListener('change',e=>{

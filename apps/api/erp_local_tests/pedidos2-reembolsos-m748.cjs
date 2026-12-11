@@ -267,6 +267,15 @@ test('M-748 item 4: + Incluir asks Pedido, Tipo do reembolso, Valor and Observa�
  assert.deepEqual(e.calls(ROTA,'POST').at(-1).body,{pedido:'2000016301250687',tipo_id:'t-cli',valor:'-50,00',observacoes:'pix',centro_custo_id:'c-cel'},'o valor vai como foi digitado: quem confere é o DaVinci');
  assert.equal(e.janela('pr-incluir'),null);assert.equal(e.ids()[0],'n1');assert.equal(e.texto('n1','Contas'),'Gerar conta');assert.equal(e.contagem(),'7 reembolsos · 0 selecionados');
  assert.equal(e.calls(ROTA,'GET').length,1,'sem ler a lista de novo');
+ // 11/12/2026 (Marco): a etapa seguinte é a conta, na janela do pedido — ela abre já em "Gerar conta a pagar" do
+ // reembolso que entrou; "Agora não" deixa o reembolso como "Gerar conta".
+ const p=e.janela('pr-pedido');
+ assert.deepEqual(e.calls(`${ROTA}/pedido`,'GET').at(-1).params,{numero:'2000016301250687'});
+ assert.equal(p.querySelector('[data-pr-sub]').textContent,'Reembolso incluído. Gerar conta a pagar');
+ assert.deepEqual([...p.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Agora não','Gerar conta']);
+ assert.equal([...p.querySelectorAll('.pr-campo.is-lido output')].map(o=>o.textContent)[0],'R$ 50,00');
+ await e.click(p.querySelector('[data-pr-voltar]'));
+ assert.equal(e.janela('pr-pedido'),p,'volta para a lista do pedido');assert.ok(p.querySelector('[data-pr-gerar-um="n1"]'));assert.equal(e.calls(`${ROTA}/n1/conta`).length,0);
 });
 
 test('M-748 item 5: the trash sends the marked rows to DaVinci, takes out what it excluded and says why the others stayed',async()=>{
@@ -286,11 +295,17 @@ test('M-748 item 5: the trash sends the marked rows to DaVinci, takes out what i
  assert.equal(e.janela('pr-lixeira'),null);assert.equal(e.calls(`${ROTA}/excluir-varios`).length,1);
 });
 
-test('M-750 itens 2 e 3: "Gerar conta" on a negative value opens "Gerar conta a pagar" — the supplier list in two groups plus the new one, Vencimento today, the rest read-only, the amber notice; a supplier without payment data is completed there',async()=>{
+// 11/12/2026 (Marco): "o gerar conta … só deve ocorrer no mesmo lugar daonde ele já gera o reembolso ali no pedido
+// … todo processo por ali". Não há mais janela à parte: o "Gerar conta" e o "A pagar"/"A receber" da subaba abrem a
+// janela "Reembolsos do pedido" já na etapa, e é nela que a conta é gerada e estornada.
+test('M-750 itens 2 e 3, in the window of the order: "Gerar conta" on a negative value opens "Reembolsos do pedido" on the step "Gerar conta a pagar" — the supplier list in two groups plus the new one, Vencimento today, the rest read-only, the amber notice; a supplier without payment data is completed there; done, the window goes back to the list of the order',async()=>{
  const e=await setup(),d=e.d;await e.entrar();
  await e.click('[data-pr-gerar="r1"]');
- const j=e.janela('pr-gerar');
- assert.equal(j.querySelector('h2').textContent,'Gerar conta a pagar');
+ assert.equal(e.janela('pr-gerar'),null,'sem janela à parte');
+ const j=e.janela('pr-pedido');
+ assert.deepEqual(e.calls(`${ROTA}/pedido`,'GET').at(-1).params,{numero:'2000016301250687'});
+ assert.equal(j.querySelector('h2').textContent,'Reembolsos do pedido 2000016301250687');
+ assert.equal(j.querySelector('[data-pr-sub]').textContent,'Gerar conta a pagar');assert.equal(j.querySelector('.pr-tabela'),null,'a etapa no lugar da lista');
  assert.equal(e.calls(`${ROTA}/fornecedores`,'GET').length,1);
  const lista=e.campo(j,'agente');
  assert.deepEqual([...lista.children].map(o=>o.tagName==='OPTGROUP'?[o.label,[...o.children].map(x=>x.textContent)]:o.textContent),
@@ -300,7 +315,7 @@ test('M-750 itens 2 e 3: "Gerar conta" on a negative value opens "Gerar conta a 
   [['Valor','R$ 1.234,56'],['Centro de custo','Mala'],['Observação','Reembolso Cliente · pedido 2000016301250687']]);
  assert.equal(j.querySelector('.pr-aviso').textContent,'Só chega em Contas › Pagar fornecedor com dados de pagamento');
  assert.equal(e.css(j.querySelector('.pr-aviso')).backgroundColor,'rgb(255, 251, 235)');
- assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Gerar conta']);
+ assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Voltar','Gerar conta']);
  // Sem escolher: a janela pede. Com dados: sem bloco nenhum e gera.
  await e.ir(j);assert.equal(e.erro(j),'Escolha o Fornecedor.');
  lista.value='f-1';await e.change(e.campo(j,'agente'));assert.equal(j.querySelector('[data-pr-bloco="pagamento"]'),null);
@@ -316,13 +331,20 @@ test('M-750 itens 2 e 3: "Gerar conta" on a negative value opens "Gerar conta a 
  await e.type(e.campo(j,'f.documento'),'529.982.247-25');await e.type(e.campo(j,'f.banco'),'Banco X');await e.type(e.campo(j,'f.agencia'),'0001');await e.type(e.campo(j,'f.conta'),'12345-6');
  await e.ir(j);
  assert.deepEqual(e.calls(`${ROTA}/r1/conta`,'POST').at(-1).body,{vencimento:e.w.__pr.hoje(),agente_id:'f-2',pagamento:{tipo_pessoa:'PF',documento:'529.982.247-25',forma_pagamento:'transferencia',banco:'Banco X',agencia:'0001',conta:'12345-6'}});
- assert.equal(e.janela('pr-gerar'),null);assert.equal(e.texto('r1','Contas'),'A pagar');assert.match(e.notice(),/^R\$ 1234,56 em Contas › Pagar para Zé do Frete, vencimento /);
- assert.ok(e.cell('r1','Contas').querySelector('[data-pr-estornar="r1"]'),'agora o clique estorna');
+ // Gerada: a janela fica, de volta na lista do pedido, com o que foi feito escrito nela; a subaba atrás lê de novo.
+ assert.equal(e.janela('pr-pedido'),j,'a janela fica');
+ assert.match(j.querySelector('[data-pr-feito]').textContent,/^R\$ 1234,56 em Contas › Pagar para Zé do Frete, vencimento /);
+ assert.deepEqual([...j.querySelectorAll('.pr-tabela tbody tr')].map(tr=>tr.children[2].textContent),['A pagar']);
+ assert.ok(j.querySelector('[data-pr-conta-um="r1"]'),'na janela, o clique agora estorna a conta');
+ assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>[b.textContent,b.disabled]),[['Cancelar',false],['Incluir',false]]);
+ assert.equal(e.calls(ROTA,'GET').length,2,'a subaba leu de novo');
+ assert.equal(e.texto('r1','Contas'),'A pagar');assert.match(e.notice(),/^R\$ 1234,56 em Contas › Pagar para Zé do Frete, vencimento /);
+ assert.ok(e.cell('r1','Contas').querySelector('[data-pr-estornar="r1"]'),'na subaba, o clique leva ao estorno da conta');
 });
 
-test('M-750 item 3: "Incluir fornecedor novo" asks the name and the payment data in the same window; the refusal of DaVinci stays in it',async()=>{
+test('M-750 item 3, in the window of the order: "Incluir fornecedor novo" asks the name and the payment data in the same step; the refusal of DaVinci stays in it; Voltar and Esc go back to the list of the order without generating',async()=>{
  const e=await setup(),d=e.d;await e.entrar();await e.click('[data-pr-gerar="r1"]');
- const j=e.janela('pr-gerar');
+ const j=e.janela('pr-pedido');
  e.campo(j,'agente').value='novo';await e.change(e.campo(j,'agente'));
  assert.equal(j.querySelector('[data-pr-bloco="pagamento"] legend').textContent,'Incluir fornecedor');
  assert.deepEqual([...j.querySelectorAll('[data-pr-bloco="pagamento"] .pr-campo>span')].map(s=>s.textContent),['Nome *','Tipo','CPF / CNPJ *','Forma *','Chave PIX *']);
@@ -330,38 +352,64 @@ test('M-750 item 3: "Incluir fornecedor novo" asks the name and the payment data
  await e.type(e.campo(j,'f.nome'),' Maria Costura ');await e.type(e.campo(j,'f.documento'),'11.222.333/0001-81');await e.type(e.campo(j,'f.chave_pix'),'chave-de-teste');
  e.campo(j,'vencimento').value='2026-12-20';await e.change(e.campo(j,'vencimento'));
  e.r.conta=[422,{detail:{code:'documento_invalido',mensagem:'CNPJ inválido.'}}];await e.ir(j);
- assert.equal(e.erro(j),'CNPJ inválido.');assert.equal(e.campo(j,'f.nome').value,' Maria Costura ','o digitado fica');
+ assert.equal(e.erro(j),'CNPJ inválido.');assert.equal(e.campo(j,'f.nome').value,' Maria Costura ','o digitado fica');assert.equal(j.querySelector('[data-pr-sub]').textContent,'Gerar conta a pagar','segue na etapa');
+ // Voltar e o Esc: a lista do pedido, sem gerar; a linha segue "Gerar conta" e abre a etapa de novo (em branco).
+ await e.click(j.querySelector('[data-pr-voltar]'));
+ assert.ok(j.querySelector('.pr-tabela'));assert.equal(e.erro(j),'');assert.equal(j.querySelector('[data-pr-gerar-um="r1"]').textContent,'Gerar conta');
+ await e.click(j.querySelector('[data-pr-gerar-um="r1"]'));assert.equal(e.campo(j,'agente').value,'');
+ const esc=new e.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true});j.dispatchEvent(esc);await settle();
+ assert.equal(e.janela('pr-pedido'),j,'o Esc volta, não fecha');assert.ok(j.querySelector('.pr-tabela'));
+ await e.click(j.querySelector('[data-pr-gerar-um="r1"]'));
+ e.campo(j,'agente').value='novo';await e.change(e.campo(j,'agente'));
+ await e.type(e.campo(j,'f.nome'),' Maria Costura ');await e.type(e.campo(j,'f.documento'),'11.222.333/0001-81');await e.type(e.campo(j,'f.chave_pix'),'chave-de-teste');
+ e.campo(j,'vencimento').value='2026-12-20';await e.change(e.campo(j,'vencimento'));
  e.r.conta=null;await e.ir(j);
  assert.deepEqual(e.calls(`${ROTA}/r1/conta`,'POST').at(-1).body,{vencimento:'2026-12-20',fornecedor_novo:'Maria Costura',pagamento:{tipo_pessoa:'PJ',documento:'11.222.333/0001-81',forma_pagamento:'pix',chave_pix:'chave-de-teste'}});
  assert.equal(e.texto('r1','Contas'),'A pagar');
 });
 
-test('M-750 itens 4 e 5: a positive value opens "Gerar conta a receber" with the platform as the client (no platform: it says so and does not generate); the click on "A pagar" asks before taking the account out',async()=>{
+test('M-750 itens 4 e 5, in the window of the order: a positive value opens the step "Gerar conta a receber" with the platform as the client (no platform: it says so and does not generate); "A pagar"/"A receber" open the question that takes the account out; an order DaVinci does not find still generates from the subtab',async()=>{
  const e=await setup(),d=e.d;await e.entrar();
  await e.click('[data-pr-gerar="r2"]');
- let j=e.janela('pr-gerar');
- assert.equal(j.querySelector('h2').textContent,'Gerar conta a receber');assert.equal(e.calls(`${ROTA}/fornecedores`).length,0,'sem fornecedor');
+ let j=e.janela('pr-pedido');
+ assert.equal(j.querySelector('[data-pr-sub]').textContent,'Gerar conta a receber');assert.equal(e.calls(`${ROTA}/fornecedores`).length,0,'sem fornecedor');
  assert.deepEqual([...j.querySelectorAll('.pr-campo.is-lido')].map(c=>[c.querySelector('span').textContent,c.querySelector('output').textContent]),
   [['Cliente','Shopee'],['Valor','R$ 30,00'],['Centro de custo','Celular'],['Observação','Reembolso Logistica · pedido 261130KQCTTCRB']]);
  assert.equal(e.campo(j,'agente'),null);
  await e.ir(j);
  assert.deepEqual(e.calls(`${ROTA}/r2/conta`,'POST').at(-1).body,{vencimento:e.w.__pr.hoje()});
- assert.equal(e.texto('r2','Contas'),'A receber');
- // Sem plataforma: o erro fica na janela e o botão não gera.
+ assert.equal(e.texto('r2','Contas'),'A receber');assert.equal(j.querySelector('[data-pr-conta-um="r2"]').textContent,'A receber');
+ await e.click(j.querySelector('[data-pr-cancelar]'));assert.equal(e.janela('pr-pedido'),null);
+ // Sem plataforma: o erro fica na etapa e o botão não gera.
  const s=await setup({itens:[item('x1',{centro:'Mala',pedido:'PO-1',conta:'Temu',plataforma:null,tipo_id:'t-cli',tipo:'Cliente',valor:12})]});await s.entrar();
- await s.click('[data-pr-gerar="x1"]');j=s.janela('pr-gerar');
+ await s.click('[data-pr-gerar="x1"]');j=s.janela('pr-pedido');
  assert.match(j.querySelector('.pr-aviso.is-erro').textContent,/não tem plataforma/);assert.equal(j.querySelector('[data-pr-ir]').disabled,true);
- await s.click(j.querySelector('[data-pr-fechar]'));assert.equal(s.janela('pr-gerar'),null);
- // Estornar a conta aberta: a pergunta com o nome; Cancelar não chama nada; Estornar volta para "Gerar conta".
- await e.click('[data-pr-estornar="r3"]');j=e.janela('pr-estornar');
+ await s.click(j.querySelector('[data-pr-fechar]'));assert.equal(s.janela('pr-pedido'),null);
+ // Estornar a conta aberta: a pergunta com o nome; Voltar não chama nada e mostra a lista do pedido; Estornar volta
+ // a linha para "Gerar conta", na janela e na subaba.
+ await e.click('[data-pr-estornar="r3"]');j=e.janela('pr-pedido');
+ assert.equal(e.janela('pr-estornar'),null,'sem janela à parte');
  assert.equal(j.querySelector('.pr-pergunta').textContent,'A conta de Oficina Silva sai de Contas › Pagar e o reembolso volta para Gerar conta.');
- assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Estornar']);
- await e.click(j.querySelector('[data-pr-cancelar]'));assert.equal(e.calls(`${ROTA}/r3/conta`).length,0);
- await e.click('[data-pr-estornar="r3"]');await e.ir(e.janela('pr-estornar'));
+ assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Voltar','Estornar']);
+ await e.click(j.querySelector('[data-pr-voltar]'));assert.equal(e.calls(`${ROTA}/r3/conta`).length,0);
+ assert.deepEqual([...j.querySelectorAll('.pr-tabela tbody tr')].map(tr=>tr.children[2].textContent),['A pagar']);
+ await e.click(j.querySelector('[data-pr-conta-um="r3"]'));await e.ir(j);
  assert.deepEqual(e.calls(`${ROTA}/r3/conta`).map(c=>c.method),['DELETE']);
- assert.equal(e.janela('pr-estornar'),null);assert.equal(e.texto('r3','Contas'),'Gerar conta');assert.ok(e.cell('r3','Contas').querySelector('[data-pr-gerar="r3"]'));
+ assert.equal(e.janela('pr-pedido'),j);assert.equal(j.querySelector('[data-pr-feito]').textContent,'Conta estornada: o reembolso voltou para “Gerar conta”.');
+ assert.ok(j.querySelector('[data-pr-gerar-um="r3"]'));
+ assert.equal(e.texto('r3','Contas'),'Gerar conta');assert.ok(e.cell('r3','Contas').querySelector('[data-pr-gerar="r3"]'));
+ await e.click(j.querySelector('[data-pr-cancelar]'));
  // A que entrou em Receber diz "Contas › Receber" na pergunta.
- await e.click('[data-pr-estornar="r2"]');assert.equal(e.janela('pr-estornar').querySelector('.pr-pergunta').textContent,'A conta de Shopee sai de Contas › Receber e o reembolso volta para Gerar conta.');
+ await e.click('[data-pr-estornar="r2"]');assert.equal(e.janela('pr-pedido').querySelector('.pr-pergunta').textContent,'A conta de Shopee sai de Contas › Receber e o reembolso volta para Gerar conta.');
+ await e.click(e.janela('pr-pedido').querySelector('[data-pr-fechar]'));
+ // O pedido que o DaVinci não acha (um automático antigo): a etapa abre com a linha da subaba, gera, e a janela
+ // fecha com o aviso na tela (não há lista do pedido para onde voltar).
+ e.r.doPedido['2000016301250687']=404;
+ await e.click('[data-pr-gerar="r1"]');j=e.janela('pr-pedido');
+ assert.equal(j.querySelector('[data-pr-sub]').textContent,'Gerar conta a pagar');
+ e.campo(j,'agente').value='f-1';await e.change(e.campo(j,'agente'));await e.ir(j);
+ assert.equal(e.calls(`${ROTA}/r1/conta`,'POST').length,1);assert.equal(e.janela('pr-pedido'),null);
+ assert.match(e.notice(),/^R\$ 1234,56 em Contas › Pagar para Oficina Silva/);assert.equal(e.texto('r1','Contas'),'A pagar');
 });
 
 test('M-751: the Reembolso column of Pedidos is the signed sum (red or green, "—" without) with the tip, and the whole cell opens "Reembolsos do pedido <nº>" — the list with Soma and the action of each row, and the block to include one',async()=>{
@@ -388,6 +436,8 @@ test('M-751: the Reembolso column of Pedidos is the signed sum (red or green, "�
  assert.deepEqual([...j.querySelectorAll('.pr-tabela tbody tr')].map(tr=>[tr.children[0].textContent,tr.children[1].textContent,tr.children[2].textContent,tr.children[4].textContent]),
   [['Cliente','-1.234,56','Gerar conta','Estornar'],['Cliente','-80,00','A pagar',''],['Manutenção','-20,00','—','Antigo'],['Manutenção','-45,90','Finalizado','Pago']]);
  assert.deepEqual([...j.querySelectorAll('.pr-tabela tfoot td')].slice(0,2).map(t=>t.textContent),['Soma','-1.380,46']);
+ // 11/12/2026: na coluna Contas, "Gerar conta" e "A pagar" são cliques (a conta é gerada e estornada aqui).
+ assert.deepEqual([...j.querySelectorAll('.pr-tabela tbody tr')].map(tr=>{const b=tr.children[2].querySelector('button.pv-link');return b?Object.keys(b.dataset)[0]:'';}),['prGerarUm','prContaUm','','']);
  const bloco=j.querySelector('[data-pr-bloco="incluir"]');
  assert.equal(bloco.querySelector('legend').textContent,'Incluir reembolso');
  assert.deepEqual([...bloco.querySelectorAll('.pr-campo>span')].map(s=>s.textContent),['Tipo *','Valor *','Observações','Centro de custo']);
@@ -398,8 +448,17 @@ test('M-751: the Reembolso column of Pedidos is the signed sum (red or green, "�
  await e.ir(j);assert.equal(e.erro(j),'Escolha o Tipo.');
  e.campo(j,'tipo_id').value='t-log';await e.change(e.campo(j,'tipo_id'));await e.type(e.campo(j,'valor'),'10,00');await e.ir(j);
  assert.deepEqual(e.calls(ROTA,'POST').at(-1).body,{pedido:'2000016301250687',tipo_id:'t-log',valor:'10,00',observacoes:null,centro_custo_id:null});
- assert.equal(e.janela('pr-pedido'),j,'a janela fica');assert.equal(j.querySelector('[data-pr-sub]').textContent,'5 reembolsos · o novo que não foi pago pode ser estornado');
- assert.equal(e.campo(j,'valor').value,'','o bloco limpo');assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>[b.textContent,b.disabled]),[['Cancelar',false],['Incluir',false]]);assert.equal(e.calls('/api/pedidos-venda/reembolso').length,somas+1,'a soma da lista lida de novo');
+ // Incluído: a janela fica e passa para a etapa da conta do reembolso que entrou (positivo: a receber, com a
+ // plataforma do pedido). "Agora não" volta para a lista, com o reembolso como "Gerar conta".
+ assert.equal(e.janela('pr-pedido'),j,'a janela fica');assert.equal(j.querySelector('[data-pr-sub]').textContent,'Reembolso incluído. Gerar conta a receber');
+ assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>[b.textContent,b.disabled]),[['Agora não',false],['Gerar conta',false]]);
+ assert.deepEqual([...j.querySelectorAll('.pr-campo.is-lido')].map(c=>c.querySelector('output').textContent).slice(0,2),['Mercado Livre','R$ 10,00']);
+ await e.ir(j);
+ assert.deepEqual(e.calls(`${ROTA}/n1/conta`,'POST').at(-1).body,{vencimento:e.w.__pr.hoje()});
+ assert.equal(j.querySelector('[data-pr-sub]').textContent,'5 reembolsos · o novo que não foi pago pode ser estornado');
+ assert.match(j.querySelector('[data-pr-feito]').textContent,/^R\$ 10,00 em Contas › Receber para Mercado Livre, vencimento /);
+ assert.equal(j.querySelector('[data-pr-conta-um="n1"]').textContent,'A receber');
+ assert.equal(e.campo(j,'valor').value,'','o bloco limpo');assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>[b.textContent,b.disabled]),[['Cancelar',false],['Incluir',false]]);assert.equal(e.calls('/api/pedidos-venda/reembolso').length,somas+2,'a soma da lista lida de novo: ao incluir e ao gerar a conta');
 });
 
 test('M-751: Estornar in the window asks first (Voltar returns to the list, Esc too) and takes the new unpaid reimbursement out; an order without any says "Sem reembolso: inclua abaixo"; different centres ask which',async()=>{
