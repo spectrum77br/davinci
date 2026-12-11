@@ -104,6 +104,7 @@ VALORES_DIVERGEM = "valores_divergem"
 ESPERAS: dict[str, int] = {
     "robo_ocupado": 0,
     "bling_indisponivel": 5 * 60,
+    "estoque_indisponivel": 5 * 60,
     "ainda_nao_pago": 5 * 60,
     "espere_incerto": 3 * 60,
     INCERTO_PASSAGEIRO: 4 * 60,
@@ -115,6 +116,9 @@ ESPERAS: dict[str, int] = {
 # Passa sozinha, mas a equipe pode resolver antes (repor o brinde, pôr outro pelo botão):
 # uma nota, uma vez.
 AVISAM_UMA_VEZ = frozenset({"sem_saldo"})
+# Deixados à pessoa por um motivo que era só do PUT no pedido do Bling: com o brinde entrando
+# pelo DaVinci (11/12/2026) o robô volta a esses pedidos, uma vez (`_caducou`).
+CADUCAM_SEM_O_BLING = frozenset({"bling_recusou", "incerto_esgotado", "desconto_percentual"})
 # Não passa e não precisa de nota: alguém já decidiu, ou não há o que dizer.
 SEM_NOTA = frozenset({"sem_oferta", "dispensado"})
 
@@ -225,6 +229,15 @@ async def pedidos_da_rodada(
 # ── A memória de cada pedido (Redis) ──────────────────────────────────────
 
 
+def _caducou(fim: Any) -> bool:
+    """O pedido foi deixado à pessoa por um motivo que só existia no PUT do Bling, e o brinde
+    agora entra pelo DaVinci (11/12/2026): a marca não vale mais. PURA (lê só a chave)."""
+    if brinde._pelo_bling():
+        return False
+    code = fim.decode() if isinstance(fim, bytes) else str(fim)
+    return code in CADUCAM_SEM_O_BLING
+
+
 def _chave(tipo: str, c: Candidato) -> str:
     schema = get_settings().database_schema
     return f"atendimento:brinde_auto:{schema}:{tipo}:{c.integration_id}:{c.pedido}"
@@ -233,7 +246,14 @@ def _chave(tipo: str, c: Candidato) -> str:
 async def _fora_da_rodada(c: Candidato) -> str | None:
     """Por que a rodada não toca este pedido agora (None = pode tentar)."""
     try:
-        if await redis.get(_chave("fim", c)) is not None:
+        fim = await redis.get(_chave("fim", c))
+        if fim is not None and _caducou(fim):
+            # O motivo era do pedido do Bling, e o brinde não passa mais por lá: tenta de novo. A
+            # marca sai (a próxima, se houver, é a de agora, com a nota dela).
+            await redis.delete(_chave("fim", c))
+            logger.info("atendimento_brinde_auto_volta_ao_pedido", pedido=c.pedido)
+            fim = None
+        if fim is not None:
             return DA_PESSOA
         if await redis.get(_chave("espera", c)) is not None:
             return DESCANSANDO

@@ -34,6 +34,7 @@ from app.models import (
     Store,
 )
 from app.security.cipher import decrypt_json, encrypt_json
+from app.services import pedido_itens_locais
 from app.services.bling_situacoes import SITUACOES_ENVIADO_ETIQUETA_STR
 
 # Cutoff operacional (< 10h BRT = dia anterior). Webhooks/sync do Bling
@@ -645,6 +646,16 @@ async def upsert_order(
 
     situacao = _situacao_id(raw_order)
 
+    # Os itens que o DaVinci pôs no pedido e que a conta de origem não conhece (o brinde,
+    # 11/12/2026) entram no fim, toda vez: esta gravação reescreve o pedido pelo que a conta
+    # devolveu, e sem isto o item sumiria daqui (e do Estoque, que reserva pelos itens do espelho).
+    locais = await pedido_itens_locais.do_pedido(session, bling_id)
+    pinos_locais = pedido_itens_locais.pinos_de(locais)
+    if locais:
+        raw_order = pedido_itens_locais.com_os_itens(
+            raw_order, [pedido_itens_locais.como_item(x) for x in locais]
+        )
+
     itens = raw_order.get("itens") or []
     if not isinstance(itens, list):
         itens = []
@@ -896,6 +907,9 @@ async def upsert_order(
             BlingOrder.item_index.notin_(kept_item_index),
         )
     )
+
+    # A linha do item local nasce com a decisão da Margem que o item traz (o brinde: Aprovado).
+    await pedido_itens_locais.aplicar_pinos(session, bling_id, itens, pinos_locais)
 
     # Re-aplica o reembolso dos refunds CONFERIDOS deste pedido. A coluna
     # `reembolso` não vem do Bling (não está em _row_from_item), então o upsert

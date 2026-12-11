@@ -60,6 +60,21 @@ Pedido já `Pendente`/`Reprovado` é recusado: quem decide é a Margem. A priori
 estoque segue valendo: o lote de venda do brinde anda junto com o celular
 (`_plano_estoque_unico`); `.cd` e sem lote ficam de fora dessa conta.
 
+PELO DAVINCI, SEM O PUT NO BLING (11/12/2026, o Marco: "o estoque também é em Estoque no
+DaVinci, o pedido é em Pedidos no DaVinci; alterar tem que alterar no DaVinci e mostrar que
+alterou, não tem mais Bling"). Desde 10/12 o código do item chega sem o armazém (dg057+a001) e o
+Bling não tem esse produto: o PUT do brinde foi recusado ("Não é possível integrar o estoque…")
+e o brinde não entrou em lugar nenhum (pedido 313862). Agora o `adicionar`:
+  * lê o pedido na conta (situação, NF, rastreio) como antes, mas NÃO escreve lá;
+  * escolhe o brinde pelo armazém de onde sai o item vendido: o do fim do código, quando vem
+    escrito, senão o que a reserva do Estoque escolheu para o pedido (`pedido_item_armazem`, a
+    coluna "Tag de envio" de Pedidos): dg057+a001 no ".ci" ganha `a019.ci`; sem saldo lá, `.cd`;
+  * confere o Disponível no ESTOQUE do DaVinci (`saldo_lojas_erp.ler_saldos`), não no Bling;
+  * guarda o item em `pedido_item_local`: o espelho do pedido passa a levá-lo toda vez que é
+    gravado (`bling_orders.upsert_order`), e por ele o Estoque reserva e dá baixa, a planilha da
+    NF e a separação o leem. O pino, a linha em Pedidos, o estado e a nota são os de sempre.
+`ATENDIMENTO_BRINDE_PELO_BLING=true` volta ao PUT de antes (de reserva).
+
 Texto de cliente nunca vai para o log nem para a tabela: só ids, códigos e SKUs.
 """
 
@@ -79,19 +94,21 @@ import structlog
 from sqlalchemy import String, and_, cast, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.models import (
     AtendimentoAutomacaoRegistro,
     AtendimentoConversa,
     AtendimentoPedidoComprador,
     BlingOrder,
     NfFaturamento,
+    Product,
     StoreInfo,
     User,
 )
 from app.models.atendimento_brinde import AtendimentoBrinde
 from app.models.pedido_situacao import TIPO_PRODUTO_INCLUIDO, PedidoAlteracao
 from app.services import bling_orders as bling_orders_svc
-from app.services import verificar_margem
+from app.services import pedido_armazem, pedido_itens_locais, saldo_lojas_erp, verificar_margem
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.atendimento import troca as _troca
 from app.services.atendimento.automacoes_catalogo import ESTADOS_OFERTA_BRINDE, brinde_do_resumo
@@ -135,6 +152,8 @@ ROTULOS = {"airtag": "AirTag", "chaveiro": "chaveiro"}
 NOME_ROBO = "Sistema"
 # A origem gravada em `pedido_alteracoes.dados` da linha do brinde em Pedidos.
 ORIGEM_NO_PEDIDOS = "atendimento_brinde"
+# A origem do brinde em `pedido_item_local` (o item que o DaVinci põe no pedido).
+ORIGEM_LOCAL = "atendimento_brinde"
 # `.us` é capa de iPhone (`a019.us`, `a075.us`), não o brinde: nunca.
 LOTE_PROIBIDO = "us"
 LOTE_RESERVA = "cd"
@@ -173,7 +192,10 @@ TEXTOS = {
     "bling_indisponivel": (
         "O Bling não respondeu agora: tente de novo em instantes. Nada foi escrito."
     ),
-    "sem_saldo": "Sem saldo do brinde no Bling, nem no lote do pedido, nem no CD.",
+    "sem_saldo": "Sem saldo do brinde no Estoque, nem no armazém do pedido, nem no CD.",
+    "estoque_indisponivel": (
+        "O Estoque não respondeu agora: tente de novo em instantes. Nada foi escrito."
+    ),
     "desconto_percentual": (
         "O pedido tem desconto em percentual: não dá para manter o total igual. Adicione à mão."
     ),
@@ -1011,6 +1033,145 @@ async def _conferir_put(cliente, bling_id: int, tipo: str) -> dict[str, Any] | N
     return None
 
 
+def _pelo_bling() -> bool:
+    """A chave de reserva: True = o PUT no pedido do Bling, como até 10/12/2026."""
+    return bool(get_settings().atendimento_brinde_pelo_bling)
+
+
+async def _ler_estoque() -> saldo_lojas_erp.Leitura:
+    """A leitura do Estoque do DaVinci (o ERP), fresca. À parte para os testes."""
+    return await saldo_lojas_erp.ler_saldos()
+
+
+async def _escolher_no_estoque(
+    session: AsyncSession,
+    tipo: str,
+    bling_id: int,
+    vendidos: list[str],
+    sku_pedido: str | None,
+) -> tuple[str, dict[str, Any]]:
+    """O primeiro candidato com Disponível >= 1 no Estoque do DaVinci. Sem nenhum, recusa.
+
+    O armazém é o do item vendido: o do fim do código quando vem escrito (anúncio antigo), senão
+    o que a reserva do Estoque escolheu para o pedido (`pedido_item_armazem`); depois o CD.
+    Leitura incompleta do Estoque = `estoque_indisponivel` (passa sozinha). Com o Estoque de
+    venda em Desligado o Estoque não manda saldo nenhum: vale o cadastro do DaVinci
+    (`products.stock`). Devolve o código e o produto do cadastro (nome e id).
+    """
+    escolhas = await pedido_armazem.mapa(session, [bling_id])
+    de_saida = [pedido_armazem.codigo_de_saida(escolhas, bling_id, c) or c for c in vendidos]
+    candidatos = (
+        [sku_pedido.strip().lower()]
+        if sku_pedido
+        else skus_candidatos(tipo, lote_do_vendido(de_saida))
+    )
+    cadastro: dict[str, dict[str, Any]] = {}
+    for p in (
+        await session.execute(
+            select(
+                Product.sku, Product.name, Product.bling_product_id, Product.stock, Product.situacao
+            )
+            .where(func.lower(func.btrim(Product.sku)).in_(candidatos))
+            # O ativo por último: é ele que fica no dicionário.
+            .order_by((func.coalesce(Product.situacao, "A") == "A").asc())
+        )
+    ).all():
+        cadastro[p.sku.strip().lower()] = {
+            "name": p.name,
+            "id": p.bling_product_id,
+            "stock": p.stock,
+            "ativo": (p.situacao or "A") == "A",
+        }
+    leitura = await _ler_estoque()
+    if not leitura.completa:
+        raise BrindeRecusado("estoque_indisponivel")
+    for candidato in candidatos:
+        produto = cadastro.get(candidato, {})
+        if leitura.codigos:
+            codigo = leitura.codigo(candidato)
+            tem = codigo is not None and codigo.ativo and codigo.disponivel >= 1
+        else:
+            tem = bool(produto.get("ativo")) and int(produto.get("stock") or 0) >= 1
+        if tem:
+            return candidato, produto
+    raise BrindeRecusado("sem_saldo")
+
+
+async def _brinde_local(
+    session: AsyncSession, bling_id: int, tipo: str
+) -> pedido_itens_locais.PedidoItemLocal | None:
+    """O brinde que o DaVinci já pôs neste pedido (`pedido_item_local`), se houver."""
+    for local in await pedido_itens_locais.do_pedido_por_origem(session, bling_id, ORIGEM_LOCAL):
+        if familia_do_sku(local.item_codigo) == tipo:
+            return local
+    return None
+
+
+def _com_o_brinde(
+    order: Mapping[str, Any], local: pedido_itens_locais.PedidoItemLocal
+) -> dict[str, Any]:
+    """O pedido lido da conta com o brinde do DaVinci no fim: é o que vai ao espelho. PURA."""
+    return pedido_itens_locais.com_os_itens(order, [pedido_itens_locais.como_item(local)])
+
+
+async def _adicionar_no_davinci(
+    session: AsyncSession,
+    cliente,
+    order: dict[str, Any],
+    *,
+    sku: str | None,
+    antes: Mapping[str, Any] | None,
+    contexto: dict[str, Any],
+) -> dict[str, Any]:
+    """O brinde entra pelo DaVinci: `pedido_item_local` + o espelho. Nada é escrito no Bling.
+
+    `order` é o GET de agora (situação 6, sem NF, sem rastreio, sem o brinde). O que já está em
+    `pedido_item_local` (a tentativa em que o espelho falhou) só refaz o espelho.
+    """
+    e: _Espelho = contexto["e"]
+    tipo: str = contexto["tipo"]
+    user: User | None = contexto["user"]
+    local = await _brinde_local(session, int(e.bling_id), tipo)
+    if local is not None:
+        return await _confirmar(
+            session,
+            cliente,
+            _com_o_brinde(order, local),
+            sku=local.item_codigo,
+            ja_estava=True,
+            antes=antes,
+            **contexto,
+        )
+    vendidos = [
+        str(i.get("codigo") or "")
+        for i in _troca._itens_vivos(order)
+        if not familia_do_sku(str(i.get("codigo") or ""))
+    ]
+    sku_final, produto = await _escolher_no_estoque(session, tipo, int(e.bling_id), vendidos, sku)
+    local = await pedido_itens_locais.incluir(
+        session,
+        bling_id=int(e.bling_id),
+        numero=e.numero,
+        codigo=sku_final,
+        descricao=produto.get("name") or ROTULOS.get(tipo) or sku_final,
+        valor=BRINDE_VALOR_NF,
+        origem=ORIGEM_LOCAL,
+        produto_id=produto.get("id"),
+        pino=PINO_APROVADO,
+        pino_por=e.aprovado_por or _uid(user),
+        por=_uid(user),
+    )
+    return await _confirmar(
+        session,
+        cliente,
+        _com_o_brinde(order, local),
+        sku=sku_final,
+        ja_estava=False,
+        antes=order,
+        **contexto,
+    )
+
+
 async def adicionar(
     session: AsyncSession,
     integration_id: UUID,
@@ -1074,6 +1235,10 @@ async def adicionar(
             session, cliente, order, sku=presente, ja_estava=True, antes=antes, **contexto
         )
     _conferir_vivo(order)
+    if not _pelo_bling():
+        return await _adicionar_no_davinci(
+            session, cliente, order, sku=sku, antes=antes, contexto=contexto
+        )
     if (
         linha is not None
         and linha.estado == INCERTO

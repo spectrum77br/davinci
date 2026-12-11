@@ -729,6 +729,11 @@ class Settings(BaseSettings):
     # ninguém clicou em 12 h. LIGADO de fábrica (é o pedido do dono); `false` volta a depender
     # só do botão (ATENDIMENTO_BRINDE_AUTO=false).
     atendimento_brinde_auto: bool = True
+    # O brinde entra no pedido pelo DaVinci (11/12/2026, o Marco: "alterar tem que alterar no
+    # DaVinci e mostrar que alterou, não tem mais Bling"): o item fica em `pedido_item_local`, o
+    # espelho do pedido o mantém e o Estoque reserva por ele. True volta ao PUT no pedido do Bling
+    # (o caminho de antes, que o Bling recusa no pedido de código sem armazém).
+    atendimento_brinde_pelo_bling: bool = False
 
     # Sugestões de TROCA DE PRODUTO no pedido em "Aguardando Cancelamento" por
     # falta de estoque (item 4, fase 4b, 05/10/2026): o painel do pedido e a

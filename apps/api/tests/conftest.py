@@ -701,6 +701,7 @@ _CLEANUP_TABLES = (
     "flex_anuncio_estado",
     "flex_pedido",
     "pedido_item_armazem",  # 0602: o armazém do item que chegou sem ele no código
+    "pedido_item_local",  # 0613: o item que o DaVinci pôs no pedido (FK SET NULL → users)
     "pedido_item_armazem_leitura",
     "integrations",
     "stores",

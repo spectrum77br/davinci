@@ -173,6 +173,9 @@ async def _chave_do_upsert(db):
 @pytest.fixture(autouse=True)
 def _sem_esperas(monkeypatch):
     monkeypatch.setattr(brinde, "ESPERAS_CONFERENCIA_S", (0.0, 0.0))
+    # Este arquivo (e o do automático, que importa esta fixture) segura o caminho de reserva: o
+    # PUT no pedido do Bling. O de fábrica (pelo DaVinci) está em test_atendimento_brinde_davinci.
+    monkeypatch.setattr(brinde, "_pelo_bling", lambda: True)
     monkeypatch.setattr(painel, "invalidar_observacoes", _nop)
     # O retrato da Margem lê a view pesada: aqui só importa que é chamado depois.
     monkeypatch.setattr(brinde.verificar_margem, "refresh_silent", _nop)
