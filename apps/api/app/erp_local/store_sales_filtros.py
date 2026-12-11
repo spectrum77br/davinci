@@ -45,6 +45,9 @@ from app.erp_local.listings import PLATFORMS
 ZONE = ZoneInfo("America/Sao_Paulo")
 LIMIT_MAX = 100
 MAX_LIST = 20000  # numbers or SKUs in one filter (the Chamado filter sends every number)
+# The orders shipped in a period (Data > "Dia do envio"): DaVinci sends at most 92 days of them
+# (services/pedidos_consulta.ENVIO_JANELA_DIAS), far more numbers than any other filter.
+MAX_ENVIADOS = 100000
 OPEN, TYPING = 6, 21
 # The label (M-175 item 3, the preview's rule, final on 29/11/2026):
 # - nothing to print (None): Full (the marketplace ships it), every order of the sale cancelled,
@@ -1301,6 +1304,17 @@ def filters(body):
     # screen sends the numbers of the modes left unmarked, Flex, Correios, envio próprio).
     v = _list(body, "numeros_fora")
     f["numeros_fora"] = None if v is None else set(v) - {""}
+    # 11/12/2026 (the warehouse staff came from Controle de Estoque › Pedidos, which filters by the
+    # day the order left): only the orders shipped in a period (Data > "Dia do envio"). That day
+    # lives in DaVinci (bling_orders.em_andamento_data), not in this base, so DaVinci sends the
+    # system's numbers of the orders shipped in the period. It holds together with the other
+    # filters and only narrows what the fence lets through; an empty list = no order.
+    v = _list(body, "enviados", items=MAX_ENVIADOS)
+    f["enviados"] = None if v is None else set(v) - {""}
+    # `data_por` never arrives here (who asks for the day of the shipment sends `enviados` in the
+    # place of the dates): refused, so a period of the shipment is never read as the purchase's.
+    if body.get("data_por") is not None:
+        raise _fail("data_por")
     f["ordem"] = _order(body)
     f["cerca"] = _fence(body.get("cerca"))
     return f
@@ -1427,6 +1441,10 @@ def passes(row, f):
     if f["numeros"] is not None and not numbers & f["numeros"]:
         return False
     if f["numeros_fora"] is not None and numbers & f["numeros_fora"]:
+        return False
+    # Only the system's number counts (never the marketplace's): a sale still without an order in
+    # the system has no day of shipment.
+    if f["enviados"] is not None and row["bling_number"] not in f["enviados"]:
         return False
     if f["incluir"] is not None and not numbers & f["incluir"]:
         return False

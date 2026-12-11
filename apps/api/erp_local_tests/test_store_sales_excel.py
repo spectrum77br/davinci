@@ -191,6 +191,40 @@ def test_excel_holds_the_fence_for_the_filtered_and_for_the_marked_ones(base):
     assert numbers({"marcados": marked, "cerca": {"tags": ["mala"], "equipes": ["1"]}}) == []
 
 
+def test_o_excel_da_lista_filtrada_segue_os_enviados(base):
+    """11/12/2026, Data > "Dia do envio": a planilha da lista filtrada sai com os mesmos pedidos
+    da tela (os números dos enviados no período); com pedidos marcados os filtros não contam."""
+
+    def numbers(body):
+        with base.connection() as db:
+            content, count = store_sales_excel.workbook(db, {"colunas": ["numero"], **body})
+            na_lista = store_sales_filtros.filtered(db, body) if "marcados" not in body else None
+        rows = sheet_of(content)[1:]
+        assert count == len(rows)
+        if na_lista is not None:  # a planilha e a lista saem do mesmo filtro
+            assert [r[0] for r in rows] == [r["number"] for r in na_lista]
+        return [r[0] for r in rows]
+
+    assert numbers({"enviados": ["310854"]}) == ["2000016301250687"]
+    assert numbers({"enviados": ["311299", "310854"], "situacoes": [6]}) == ["261130KQCTTCRB"]
+    assert numbers({"enviados": []}) == []
+    assert numbers({"enviados": ["V2", "261130KQCTTCRB"]}) == []
+    # A cerca vem antes: enviado no período, mas de outra tag, não vai para a planilha.
+    assert numbers({"enviados": ["311299", "310854"], "cerca": {"tags": ["pi"]}}) == [
+        "261130KQCTTCRB"
+    ]
+    assert numbers({"enviados": ["310854"], "cerca": {"tags": ["pi"]}}) == []
+    # Os marcados: os filtros não contam (como os outros), a cerca sim.
+    marked = [{"channel": "shopee", "store_id": SEM_EQUIPE, "number": "V2"}]
+    assert numbers({"marcados": marked, "enviados": ["310854"]}) == ["V2"]
+    assert numbers({"marcados": marked, "enviados": [], "cerca": {"tags": ["pi"]}}) == []
+    # O dia que a Data filtra nunca chega ao ERP, nem com marcados.
+    for body in ({"data_por": "envio"}, {"data_por": "envio", "marcados": marked}):
+        with base.connection() as db, pytest.raises(ERPError) as refused:
+            store_sales_excel.workbook(db, {"colunas": ["numero"], **body})
+        assert refused.value.status == 422 and refused.value.code == "filtro_invalido"
+
+
 def test_excel_qtd_is_a_number_for_one_item_and_a_line_per_item_for_several(base):
     """08/12/2026 (Marco, beside the QTD of Controle de Estoque): the Qtd column of the Layout, and
     the rows in its order (the sale with more units first)."""

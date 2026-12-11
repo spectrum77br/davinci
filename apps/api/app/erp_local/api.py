@@ -365,6 +365,14 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 "/api/erp-local/logistics/"
             ) and request.url.path.endswith("/labels"):
                 limit = 2 * 1024 * 1024
+            elif request.url.path in {
+                "/api/erp-local/store-sales/lista",
+                "/api/erp-local/store-sales/excel",
+            }:
+                # Data > "Dia do envio": the numbers of the orders shipped in the period come in
+                # the body (store_sales_filtros.MAX_ENVIADOS, about 1 MB of them). With the
+                # general 256 KB a period of some 70 days was turned away. Both only read.
+                limit = 2 * 1024 * 1024
             if len(await request.body()) > limit:
                 return JSONResponse(
                     {"code": "payload_too_large", "message": "Operação acima do limite local."},

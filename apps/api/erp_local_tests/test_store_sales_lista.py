@@ -788,12 +788,30 @@ def test_options_come_from_the_whole_list_a_to_z(base):
         ),
         ({"numeros_fora": []}, ["V2", "261130KQCTTCRB", "2000016301250687", "V3"]),
         ({"plataformas": ["shopee"], "situacoes": ["sem"], "q": "b007"}, ["V2"]),
+        # 11/12/2026, a Data pelo "Dia do envio": só os pedidos enviados no período (o DaVinci manda
+        # os números do SISTEMA), junto com os outros filtros; lista vazia = nenhum; o número da
+        # conta não conta e a venda ainda sem pedido no sistema nunca passa.
+        ({"enviados": ["311299", "310854", "999"]}, ["261130KQCTTCRB", "2000016301250687"]),
+        ({"enviados": [311299]}, ["261130KQCTTCRB"]),
+        ({"enviados": []}, []),
+        ({"enviados": [""]}, []),
+        ({"enviados": ["261130KQCTTCRB", "2000016301250687", "V2"]}, []),
+        ({"enviados": ["311299", "310854"], "situacoes": [9]}, ["2000016301250687"]),
+        ({"enviados": ["311299", "310854"], "situacoes": ["sem"]}, []),
+        ({"enviados": ["311299", "310854"], "numeros": ["311299"]}, ["261130KQCTTCRB"]),
+        ({"enviados": ["311299", "310854"], "numeros_fora": ["311299"]}, ["2000016301250687"]),
+        # Junto com o dia da COMPRA (o ERP aceita os dois; a tela manda um ou o outro).
+        ({"enviados": ["311299", "310854"], "data_de": "2026-11-30"}, []),
+        ({"enviados": ["311299", "310854"], "data_ate": "2026-11-27"}, ["2000016301250687"]),
+        ({"enviados": None}, ["V2", "261130KQCTTCRB", "2000016301250687", "V3"]),
     ],
 )
 def test_filters_hold_together_before_the_cut(base, body, expected):
     reply = lista(base, body)
     assert numbers(reply) == expected
     assert reply["total"] == len(expected)
+    with base.connection() as db:
+        assert [r["number"] for r in store_sales_filtros.filtered(db, body)] == expected
 
 
 def test_total_is_what_passes_and_the_page_is_cut_after(base):
@@ -928,6 +946,58 @@ def test_the_search_by_the_whole_number_does_not_go_around_the_fence(base):
     assert numbers(reply) == ["261130KQCTTCRB"]
 
 
+def test_os_enviados_so_estreitam_dentro_da_cerca(base):
+    """11/12/2026, Data > "Dia do envio": os números dos enviados no período são um filtro como os
+    outros. Rodam DEPOIS da cerca: nenhuma lista de números faz a pessoa ver pedido de fora."""
+    todos = ["311299", "310854"]
+    armazem = {"situacoes": ["6", "21", "15"], "tags": ["mala", "pi"]}
+    # 310854 está em Atendido (9): fora da cerca do armazém, mesmo "enviado" no período.
+    reply = lista(base, {"enviados": todos, "cerca": armazem})
+    assert numbers(reply) == ["261130KQCTTCRB"] and reply["total"] == 1
+    # Enviado no dia, mas de outra tag ou de outra equipe: não aparece.
+    for cerca in ({"tags": ["pi"]}, {"equipes": ["2"]}, {"tags": ["mala"], "equipes": ["2"]}):
+        reply = lista(base, {"enviados": ["310854"], "cerca": cerca})
+        assert reply["items"] == [] and reply["total"] == 0 and reply["fora_do_filtro"] == 0
+        with base.connection() as db:
+            assert store_sales_filtros.filtered(db, {"enviados": ["310854"], "cerca": cerca}) == []
+    # A cerca sozinha deixa mais do que a cerca com os enviados: o filtro só tira.
+    so_a_cerca = numbers(lista(base, {"cerca": {"tags": ["mala", "pi"]}}))
+    com_enviados = numbers(lista(base, {"enviados": todos, "cerca": {"tags": ["mala", "pi"]}}))
+    assert so_a_cerca == ["V2", "261130KQCTTCRB", "2000016301250687"]
+    assert com_enviados == ["261130KQCTTCRB", "2000016301250687"]
+    # A busca pelo número inteiro acha o pedido fora dos enviados e avisa, como com os outros
+    # filtros; fora da cerca, nunca.
+    reply = lista(base, {"enviados": ["310854"], "q": "311299"})
+    assert numbers(reply) == ["261130KQCTTCRB"] and reply["fora_do_filtro"] == 1
+    reply = lista(base, {"enviados": ["310854"], "q": "311299", "cerca": {"tags": ["mala"]}})
+    assert reply["items"] == [] and reply["total"] == 0 and reply["fora_do_filtro"] == 0
+    # As opções dos menus não dependem do filtro (com e sem a cerca).
+    assert lista(base, {"enviados": []})["opcoes"] == lista(base, {})["opcoes"]
+    com, sem = {"enviados": [], "cerca": armazem}, {"cerca": armazem}
+    assert lista(base, com)["opcoes"] == lista(base, sem)["opcoes"]
+    # A página é cortada depois do filtro: o total é o que passa.
+    reply = lista(base, {"enviados": todos, "offset": 1, "limit": 1})
+    assert numbers(reply) == ["2000016301250687"] and reply["total"] == 2 and reply["offset"] == 1
+    reply = lista(base, {"enviados": todos, "ordem": "numero_asc", "limit": 1})
+    assert numbers(reply) == ["2000016301250687"] and reply["total"] == 2
+
+
+def test_o_teto_dos_enviados_e_maior_que_o_dos_outros_filtros(base):
+    """Um período do envio traz muito mais números do que qualquer outro filtro manda."""
+    assert store_sales_filtros.MAX_ENVIADOS > store_sales_filtros.MAX_LIST
+    muitos = [str(n) for n in range(400000, 400000 + store_sales_filtros.MAX_LIST + 1)]
+    reply = lista(base, {"enviados": muitos + ["311299"]})
+    assert numbers(reply) == ["261130KQCTTCRB"] and reply["total"] == 1
+    with pytest.raises(ERPError) as refused:
+        lista(base, {"numeros": muitos})  # os outros continuam no teto de sempre
+    assert refused.value.code == "filtro_invalido"
+    demais = ["1"] * (store_sales_filtros.MAX_ENVIADOS + 1)
+    with pytest.raises(ERPError) as refused:
+        lista(base, {"enviados": demais})
+    assert refused.value.status == 422 and refused.value.code == "filtro_invalido"
+    assert refused.value.message == "Filtro inválido: enviados."
+
+
 def test_the_fence_reads_the_codes_the_order_has_in_the_system_and_the_center_of_a_z(erp):
     catalog(erp)
     account(erp, "shopee", VORTAN, "vortan")
@@ -971,6 +1041,16 @@ def test_the_fence_reads_the_codes_the_order_has_in_the_system_and_the_center_of
         {"q": "x" * 301},
         {"listas_skus": ["a"]},
         {"chamado": ["1"]},
+        {"enviados": "311299"},
+        {"enviados": [True]},
+        {"enviados": [{"numero": "311299"}]},
+        {"enviados": {"311299": True}},
+        # O dia que a Data filtra nunca chega ao ERP: um período do envio lido como o da compra
+        # mostraria o dia errado sem avisar.
+        {"data_por": "envio"},
+        {"data_por": "compra"},
+        {"data_por": "envio", "enviados": ["311299"]},
+        {"data_por": "envio", "data_de": "2026-11-29"},
     ],
 )
 def test_bad_filters_are_refused(base, body):
@@ -1188,3 +1268,36 @@ def test_route_of_the_list_answers_while_in_consulta(tmp_path, monkeypatch):
         old = c.get("/api/erp-local/store-sales", params={"q": "261130"}).json()
         assert old["total"] == 1 and old["items"][0]["itens"][0]["tag"] == ".pi"
     assert "/api/erp-local/store-sales/lista" in consulta.READ_POSTS
+
+
+def test_a_rota_da_lista_aceita_o_corpo_com_os_enviados_de_um_periodo_longo(tmp_path, monkeypatch):
+    """11/12/2026: os enviados de 92 dias passam dos 256 KB do limite geral dos POSTs do ERP (cada
+    número são uns 9 bytes). A lista e o Excel, que só leem, aceitam até 2 MB; o resto, não."""
+    with app_with_one_sale(tmp_path, monkeypatch) as c:
+        one_sale_in(c)
+        mirror(c.app.state.erp, "261130KQCTTCRB", "311299", "6", [("dg090.pi+a001.pi", "1")])
+        store_sales_filtros.forget()
+        muitos = [str(n) for n in range(400000, 400000 + store_sales_filtros.MAX_ENVIADOS - 1)]
+        corpo = {"enviados": [*muitos, "311299"]}
+        assert len(json.dumps(corpo, separators=(",", ":"))) > 256_000
+        reply = c.post("/api/erp-local/store-sales/lista", json=corpo, headers=LOCAL)
+        assert reply.status_code == 200, reply.text[:200]
+        assert [s["bling_number"] for s in reply.json()["items"]] == ["311299"]
+        fora = c.post("/api/erp-local/store-sales/lista", json={"enviados": muitos}, headers=LOCAL)
+        assert fora.status_code == 200 and fora.json()["total"] == 0
+        planilha = c.post(
+            "/api/erp-local/store-sales/excel",
+            json={"colunas": ["numero"], **corpo},
+            headers=LOCAL,
+        )
+        assert planilha.status_code == 200, planilha.text[:200]
+        # Acima do teto dos enviados: recusa com o nome do filtro, não com "acima do limite".
+        demais = c.post(
+            "/api/erp-local/store-sales/lista",
+            json={"enviados": [*muitos, "311299", "1"]},
+            headers=LOCAL,
+        )
+        assert demais.status_code == 422 and demais.json()["code"] == "filtro_invalido"
+        # O limite geral continua valendo para as outras rotas.
+        outra = c.post("/api/erp-local/store-sales/tracking", json=corpo, headers=LOCAL)
+        assert outra.status_code == 413 and outra.json()["code"] == "payload_too_large"
