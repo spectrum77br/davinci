@@ -87,7 +87,8 @@ async function run() {
       if (url.startsWith('/api/atendimento/email/contagens')) return emailCounts.promise
     } })
     assert.equal(m.calls.length, 0, 'nenhum pedido de dados durante SSR/setup')
-    assert.equal(m.state.emailContagensProntas, false)
+    // M-733 (10/12/2026): as Filas saíram; a aba E-mail não espera mais o contador.
+    assert.equal('emailContagensProntas' in m.state, false)
     assert.equal(m.state.carregando, true, 'a primeira lista já tem indicador de carregamento')
     m.start(); await settle()
     const lists = m.calls.filter((c) => c.url.includes('/conversas?'))
@@ -99,7 +100,8 @@ async function run() {
     assert.equal(m.state.carregando, false)
     assert.equal(m.count('/modelos'), 0, 'respostas prontas não atrasam a abertura sem conversa')
     summary.resolve({ lojas: [] }); emailCounts.resolve({ aguardando: 0, chamados: 0 }); await settle()
-    assert.equal(m.state.emailContagensProntas, true, 'E-mail pode decidir sua seção após o contador')
+    const contagens = m.calls.filter((c) => c.url.startsWith('/api/atendimento/email/contagens'))
+    assert.ok(contagens.every((c) => c.url.endsWith('?por_loja=true')), 'só a barra de lojas pergunta (M-733)')
     m.stop()
   }
   {
@@ -150,11 +152,12 @@ async function run() {
     } })
     m.start(); await settle()
     const summaryRefresh = m.state.carregarResumo(), emailRefresh = m.state.carregarContagensEmail()
-    freshSummary.resolve({ lojas: [], nao_lidas_duoke: 0 }); freshEmail.resolve({ aguardando: 0, chamados: 0 })
+    freshSummary.resolve({ lojas: [], nao_lidas_duoke: 0 }); freshEmail.resolve({ por_loja: [] })
     await summaryRefresh; await emailRefresh; await settle()
-    oldSummary.resolve({ lojas: [], nao_lidas_duoke: 9 }); oldEmail.resolve({ aguardando: 8, chamados: 0 }); await settle()
+    oldSummary.resolve({ lojas: [], nao_lidas_duoke: 9 }); oldEmail.resolve({ por_loja: [{ integration_id: 'velha' }] }); await settle()
     assert.equal(m.state.resumo.nao_lidas_duoke, 0, 'resumo antigo não reintroduz avisos após a leitura')
-    assert.equal(m.state.emailEsperando, 0, 'contagem antiga de e-mail também é ignorada')
+    assert.ok(m.count('/email/contagens?por_loja=true') >= 1)
+    assert.deepEqual(m.state.emailPorLoja, [], 'contagem antiga de e-mail também é ignorada')
     assert.equal(m.state.resumoErro, null)
     m.stop()
   }
@@ -240,7 +243,7 @@ async function run() {
     assert.equal(m.state.carregando, false)
     assert.equal(m.state.listaErro, 'Falha controlada')
     assert.equal(m.state.resumoErro, 'Falha controlada', 'erro é local; a página permanece montada')
-    assert.equal(m.state.emailContagensProntas, true, 'falha no contador não deixa a aba E-mail esperando para sempre')
+    assert.equal(m.state.emailPorLoja, null, 'falha no contador deixa a barra com a leitura anterior (nenhuma)')
     m.stop()
   }
   {

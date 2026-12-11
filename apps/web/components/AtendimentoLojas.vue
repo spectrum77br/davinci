@@ -179,6 +179,10 @@ export type SiteDaBarra = {
   emails_30d?: number
   grupos: Partial<Record<string, ContaDoGrupo>>
 }
+// GET /api/atendimento/email/contagens (`?por_loja=true` na Caixa): os números das conversas de
+// e-mail e a barra das lojas. Vinha de AtendimentoMailFilas.vue, apagado na M-733 (10/12/2026).
+export type NaoLidasDeEmail = { total: number; aguardando: number; chamados: number; chamados_por_tipo: Record<string, number>; por_tipo_email: Record<string, number> }
+export type ContagensDeConversa = { aguardando: number; chamados: number; chamados_por_tipo: Record<string, number>; por_tipo_email?: Record<string, number>; nao_lidas?: NaoLidasDeEmail; por_loja?: EmailsDaLoja[]; grupos_na_barra?: GrupoDaBarra[]; sites_na_barra?: SiteDaBarra[]; dias?: number }
 // Um e-mail da caixa (GET /api/atendimento/email/lojas/emails): sem o texto.
 export type EmailDaCaixa = {
   id: string

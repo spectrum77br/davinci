@@ -93,7 +93,8 @@ async def test_marked_reader_does_not_learn_owner_empty_catalog_names(
     db, cena, client, make_user, auth_as
 ):
     """12/11/2026: quem o admin marcou na caixa não conhece as pastas vazias
-    (o nome de uma pasta particular do dono); o dono, sim."""
+    (o nome de uma pasta particular do dono); o dono, sim. M-732 (10/12/2026): a caixa é só de
+    administrador — quem foi marcado não abre nem as pastas (403)."""
     person = await make_user(
         role=UserRole.USER, permissions={"atendimento_email_leitura": {"view": True}}
     )
@@ -104,7 +105,9 @@ async def test_marked_reader_does_not_learn_owner_empty_catalog_names(
     await db.commit()
     await _catalog(db, caixa, [("private", "Banco particular", "custom")])
     auth_as(person)
-    assert [x["nome"] for x in (await _pastas(client, caixa))["pastas"]] == ["Todas"]
+    r = await client.get(f"/api/mail/mailboxes/{caixa.id}/pastas")
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "admin_only", r.text
+    assert "Banco particular" not in r.text
     auth_as(cena.dono)
     assert [x["nome"] for x in (await _pastas(client, caixa))["pastas"]] == [
         "Todas",
@@ -268,11 +271,14 @@ async def test_marked_reader_hides_removed_folder_without_learning_private_catal
         [("private", "Banco particular", "custom")],
         [("inbox", message), ("private", private)],
     )
+    # M-732 (10/12/2026): a caixa é só de administrador — quem foi marcado recebe 403 em tudo.
     auth_as(person)
-    result = await _pastas(client, caixa)
-    assert [item["nome"] for item in result["pastas"]] == ["Todas", "Entrada"]
-    assert result["pastas"][0]["total"] == 1
-    visible = (await _lista(client, caixa))["itens"]
-    assert [item["id"] for item in visible] == [str(message)]
-    assert str(private) not in {item["id"] for item in visible}
-    assert (await client.get(f"/api/mail/messages/{private}")).status_code == 404
+    for path in (
+        f"/api/mail/mailboxes/{caixa.id}/pastas",
+        f"/api/mail/mailboxes/{caixa.id}/lista",
+        f"/api/mail/messages/{message}",
+        f"/api/mail/messages/{private}",
+    ):
+        r = await client.get(path)
+        assert r.status_code == 403 and r.json()["detail"]["code"] == "admin_only", (path, r.text)
+        assert "Banco particular" not in r.text and "Extrato privado" not in r.text

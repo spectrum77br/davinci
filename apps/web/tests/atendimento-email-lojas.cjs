@@ -861,9 +861,8 @@ async function principal() {
     assert.match(tpl, /v-for="a in abasVisiveis"/)
     assert.doesNotMatch(tpl, /v-for="a in ABAS"/)
     assert.match(tpl, /<template v-if="aba === 'mail' && veAbaEmail">/)
-    // Filas e Central têm concessões separadas; o recurso legado não abre a aba.
-    assert.match(pagina, /const podeVerAbaEmail = useCan\('atendimento_email_aba', 'view'\)/)
-    assert.match(pagina, /const podeLerCaixaEmail = useCan\('atendimento_email_leitura', 'view'\)/)
+    // M-733: as concessões da aba (atendimento_email_aba/_leitura/_operacao) não são mais lidas pela página.
+    assert.doesNotMatch(pagina, /useCan\('atendimento_email_(aba|leitura|operacao)'/)
     assert.match(pagina, /const veAbaEmail = computed\(\(\) => ehAdmin\.value\)\n/)
     assert.doesNotMatch(pagina, /useCan\('atendimento_email'/, 'a permissão não abre mais a aba')
 
@@ -876,7 +875,7 @@ async function principal() {
     }
     {
       // A conta da página com o useCan de verdade (admin, permissão, sem permissão).
-      const corpo = trecho('const podeVerAbaEmail = ', 'function abasDe(')
+      const corpo = trecho('const veAbaEmail = ', 'function abasDe(')
       const auth = Vue.reactive({ user: null })
       const can = {}
       new Function('exports', 'require', 'useAuthStore', transpile(web('composables/useCan.ts')))(can, require, () => auth)
@@ -983,7 +982,7 @@ async function principal() {
       assert.deepEqual([admin.aba.value, admin.avulsos.length], ['mail', 0], 'admin: a aba E-mail como antes')
     }
     {
-      // As contagens: quem não é admin só pergunta pela barra; os números por loja ficam guardados.
+      // As contagens: só a barra pergunta (M-733); os números por loja ficam guardados.
       const corpo = trecho('async function carregarContagensEmail()', '// Faixa do topo:')
       const montarContagens = ({ admin, porLoja, resposta }) => {
         const pedidos = []
@@ -1003,11 +1002,12 @@ async function principal() {
       await c.fn()
       assert.deepEqual(c.pedidos, ['/api/atendimento/email/contagens?por_loja=true'])
       assert.deepEqual([c.emailPorLoja.value.length, c.emailGruposNaBarra.value, c.emailDias.value], [POR_LOJA.length, GRUPOS, 30])
+      // M-733 (10/12/2026): a aba E-mail não tem mais contadores — fora da barra, nem o admin pergunta.
       c = montarContagens({ admin: true, porLoja: false, resposta: { aguardando: 3 } })
       c.emailPorLoja.value = POR_LOJA
       await c.fn()
-      assert.deepEqual(c.pedidos, ['/api/atendimento/email/contagens'], 'admin fora da barra: a leitura de sempre (o número da aba)')
-      assert.deepEqual(c.emailPorLoja.value, POR_LOJA, 'a leitura sem por_loja não apaga as setas')
+      assert.deepEqual(c.pedidos, [], 'admin fora da barra: nada a perguntar')
+      assert.deepEqual(c.emailPorLoja.value, POR_LOJA, 'as setas ficam')
     }
 
     // ── o bloco dos e-mails na Caixa (a página de verdade, com dublês, sem rede)

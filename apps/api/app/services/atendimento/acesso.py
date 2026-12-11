@@ -97,68 +97,41 @@ def so_le(user: User) -> bool:
     return pode_ver(user) and not pode_mexer(user)
 
 
-def _leitura_email_concedida(user: User, recurso: str) -> bool:
-    grant = (user.permissions or {}).get(recurso)
-    return (
-        user.status == UserStatus.ACTIVE
-        and isinstance(grant, dict)
-        and grant.get("view") is True
-    )
-
-
+# M-732/M-733 (Harry 10/12/2026, Prévia 139): "A caixa de e-mail só pode ser acessada por
+# usuário do tipo administrador" — administrador = perfil Administrador no cadastro de usuários.
+# As concessões `atendimento_email_aba`, `atendimento_email_leitura` e
+# `atendimento_email_operacao` não abrem mais nada da aba E-mail nem de /api/mail (ficam
+# guardadas no usuário, sem efeito). A Caixa do Atendimento não muda: as rotas dela (conversas,
+# barra das lojas, e-mails da loja) seguem `pode_ver` + escopo.
 def ve_caixa_email(user: User) -> bool:
-    """A caixa completa: admin ou leitura explícita, ainda limitada por caixa.
-
-    A permissão da aba/Filas sozinha não abre mensagens da Central. Operações
-    exigem concessão própria; configurar e administrar continuam de admin.
-    """
-    return user.role == UserRole.ADMIN or _leitura_email_concedida(
-        user, "atendimento_email_leitura"
-    ) or _leitura_email_concedida(user, "atendimento_email_operacao")
+    """A caixa completa (a Central, /api/mail): só administrador (M-732)."""
+    return user.role == UserRole.ADMIN
 
 
 def ve_aba_email(user: User) -> bool:
-    """Admin ou concessões novas de leitura da aba ou da caixa (04/11/2026).
-
-    `atendimento_email_aba` mantém acesso às Filas. `atendimento_email_leitura`
-    também abre a aba para consultar as caixas autorizadas. Nenhuma delas
-    permite enviar/configurar nem amplia o escopo das lojas. A permissão
-    antiga `atendimento_email` continua sem abrir a aba.
-    """
-    return ve_caixa_email(user) or _leitura_email_concedida(user, "atendimento_email_aba")
+    """A aba E-mail e as rotas que só ela usa: só administrador (M-732)."""
+    return user.role == UserRole.ADMIN
 
 
 def so_le_filas_email(user: User) -> bool:
-    """Quem VÊ as filas da aba E-mail sem mexer: não é admin e tem
-    `atendimento_email_aba` view (04/11/2026, o Eduardo, do marrocos: "dxa ele ver
-    tdo na aba de email dele la as lojas sege so as dele"). As rotas recortam pelas
-    lojas dele (`routers/atendimento_email.py`, `_email_nas_lojas`). A leitura da
-    caixa (`atendimento_email_leitura`) e a permissão antiga não entram aqui."""
-    return user.role != UserRole.ADMIN and _leitura_email_concedida(user, "atendimento_email_aba")
+    """Quem só VIA as Filas da aba (`atendimento_email_aba`, 04/11/2026). As Filas saíram
+    (M-733) e a aba é só de administrador: ninguém mais cai aqui. A função fica para as rotas
+    que ainda a consultam."""
+    return False
 
 
 def le_filas_email(user: User) -> bool:
-    """As LEITURAS das filas, das pastas e das regras: quem mexe ou `so_le_filas_email`."""
-    return pode_mexer(user) or so_le_filas_email(user)
+    """As LEITURAS das filas, das pastas e das regras: quem mexe (sempre administrador, M-733)."""
+    return pode_mexer(user)
 
 
 def opera_caixa_email(user: User, *, excluir: bool = False) -> bool:
-    """Operação explícita das caixas já autorizadas, sem conceder administração."""
-    if user.status != UserStatus.ACTIVE:
-        return False
-    if user.role == UserRole.ADMIN:
-        return True
-    grant = (user.permissions or {}).get("atendimento_email_operacao")
-    return (
-        isinstance(grant, dict)
-        and grant.get("view") is True
-        and grant.get("edit") is True
-        and (not excluir or grant.get("delete") is True)
-    )
+    """Operar as caixas (responder, compor, excluir): só administrador ativo (M-732)."""
+    return user.status == UserStatus.ACTIVE and user.role == UserRole.ADMIN
 
 
 def responde_email(user: User) -> bool:
-    """A concessão nova habilita envio sem reativar permissões antigas."""
+    """Quem não é admin e operava a caixa (a concessão de operação). Desde a M-732, ninguém."""
     return user.role != UserRole.ADMIN and opera_caixa_email(user)
 
 

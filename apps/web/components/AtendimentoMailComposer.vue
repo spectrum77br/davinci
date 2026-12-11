@@ -1,19 +1,17 @@
 <script setup lang="ts">
-import { FileText, LoaderCircle, MailPlus, Paperclip, Save, Send, Trash2, X } from 'lucide-vue-next'
+import { LoaderCircle, Paperclip, Send, X } from 'lucide-vue-next'
 import { attachmentProblem, base64Bytes, composeRecipients, forwardedText, prefixedSubject, replyRecipients } from '~/lib/mailCompose'
 import type { ComposeAction, ComposeContent, ComposeSource } from '~/lib/mailCompose'
 
 type Context = { allowed_from_addresses: string[]; send_ready: boolean; can_compose: boolean; reply_to?: string[]; reply_all_to?: string[]; reply_all_cc?: string[] }
-type DraftSummary = { id: string; action: ComposeAction; subject: string; source_message_id: string | null; updated_at: string }
-type SavedDraft = ComposeContent & { id: string; mailbox_id: string; created_at: string; updated_at: string }
-type Outgoing = { id: string; status: string; action: ComposeAction; to: string[] | string; cc?: string[]; bcc?: string[]; subject: string; text: string; created_at: string; error_code?: string | null; attachments?: { filename: string; size: number }[] }
-// `semBarra` (M-732, 10/12/2026): a aba E-mail tem a "Nova mensagem" na linha do filtro; a linha
-// Nova mensagem | Rascunhos do DaVinci | Meus envios sai e a tela chama `open('new')`.
-const props = withDefaults(defineProps<{ mailboxId: string; mailboxLabel: string; ownAddresses?: string[]; disabled?: boolean; restricted?: boolean; semBarra?: boolean }>(), { ownAddresses: () => [], semBarra: false })
+// M-733 (Harry 10/12/2026): saem os botões e as telas "Rascunhos do DaVinci" e "Meus envios" (e o
+// "Salvar rascunho", que só servia para a tela de rascunhos). Os registros ficam no banco e seguem
+// usados pelo envio do Atendimento. A aba E-mail abre o editor pela "Nova mensagem" da linha do filtro
+// (`open('new')`); responder/encaminhar abrem do e-mail. Enviado, o editor fecha (`sent`).
+const props = withDefaults(defineProps<{ mailboxId: string; mailboxLabel: string; ownAddresses?: string[]; disabled?: boolean; restricted?: boolean }>(), { ownAddresses: () => [] })
 const emit = defineEmits<{ (event: 'active', value: boolean): void; (event: 'sent', sourceId: string | null): void }>()
 const { api } = useApi()
 const visible = ref(false)
-const view = ref<'editor' | 'drafts' | 'outbox'>('editor')
 const loading = ref(false)
 const busy = ref(false)
 const fileBusy = ref(false)
@@ -22,9 +20,6 @@ const notice = ref('')
 const context = ref<Context | null>(null)
 const composeAllowed = ref(false)
 const source = ref<ComposeSource | null>(null)
-const drafts = ref<DraftSummary[]>([])
-const outgoing = ref<Outgoing[]>([])
-const draftId = ref<string | null>(null)
 const action = ref<ComposeAction>('new')
 const from = ref('')
 const to = ref('')
@@ -43,19 +38,16 @@ const fileInput = ref<HTMLInputElement | null>(null)
 let disposed = false
 let generation = 0
 const titles: Record<ComposeAction, string> = { new: 'Nova mensagem', reply: 'Responder', reply_all: 'Responder a todos', forward: 'Encaminhar' }
-const statuses: Record<string, string> = { queued: 'Na fila para envio', leased: 'Envio em andamento', sent: 'Aceita pelo serviço de e-mail', failed: 'Não enviada', uncertain: 'Confira nos Enviados do Tuta antes de reenviar' }
 const locked = computed(() => busy.value || loading.value || fileBusy.value)
 const pending = computed(() => source.value?.outbox?.some((item) => ['queued', 'leased', 'uncertain'].includes(item.status)) ?? false)
 const selectedOriginals = computed(() => (source.value?.attachments ?? []).filter((item) => sourceAttachmentIds.value.includes(item.id)))
 const attachmentSizes = computed(() => [...attachments.value.map((item) => base64Bytes(item.data_base64)), ...selectedOriginals.value.map((item) => item.size)])
 const attachmentCount = computed(() => attachmentSizes.value.length)
 const attachmentSize = computed(() => attachmentSizes.value.reduce((sum, size) => sum + size, 0))
-const dirty = computed(() => visible.value && view.value === 'editor' && fingerprint() !== savedFingerprint.value)
+const dirty = computed(() => visible.value && fingerprint() !== savedFingerprint.value)
 const canSend = computed(() => context.value?.can_compose && context.value.send_ready && context.value.allowed_from_addresses.includes(from.value) && !locked.value && !pending.value && !props.disabled)
 function fingerprint() { return JSON.stringify([action.value, source.value?.id ?? null, from.value, to.value, cc.value, bcc.value, subject.value, text.value, attachments.value, sourceAttachmentIds.value]) }
 function sizeLabel(bytes: number) { return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB` }
-function date(value: string) { return new Date(value).toLocaleString('pt-BR') }
-function addresses(value: string[] | string) { return Array.isArray(value) ? value.join(', ') : value }
 function failure(reason: any) {
   const code = reason?.data?.detail?.code
   const messages: Record<string, string> = {
@@ -80,17 +72,17 @@ function failure(reason: any) {
   }
   return messages[code] || (Number(reason?.status || reason?.statusCode) === 403 ? 'Seu usuário não pode executar esta ação nesta caixa.' : 'Não foi possível concluir. Seu conteúdo foi preservado; tente novamente.')
 }
-function reveal(next: typeof view.value) { visible.value = true; view.value = next; emit('active', true); nextTick(() => dialog.value?.focus()) }
+function reveal() { visible.value = true; emit('active', true); nextTick(() => dialog.value?.focus()) }
 function discardAllowed() {
   if (ambiguous.value) { error.value = 'Confirme esta tentativa com “Tentar confirmar envio” antes de fechar ou abrir outra mensagem. Assim evitamos enviar o mesmo e-mail duas vezes.'; return false }
-  return !dirty.value || window.confirm('Há alterações que ainda não foram salvas. Descartar essas alterações?')
+  return !dirty.value || window.confirm('Há uma mensagem escrita e não enviada. Descartar?')
 }
 function close() {
   if (locked.value || !discardAllowed()) return
   ++generation; visible.value = false; emit('active', false)
 }
 function reset() {
-  context.value = null; source.value = null; draftId.value = null; action.value = 'new'; from.value = ''; to.value = ''; cc.value = ''; bcc.value = ''; subject.value = ''; text.value = ''; attachments.value = []; sourceAttachmentIds.value = []; sendRequestId.value = ''; ambiguous.value = false; expandedCopies.value = false; error.value = ''; notice.value = ''; savedFingerprint.value = fingerprint()
+  context.value = null; source.value = null; action.value = 'new'; from.value = ''; to.value = ''; cc.value = ''; bcc.value = ''; subject.value = ''; text.value = ''; attachments.value = []; sourceAttachmentIds.value = []; sendRequestId.value = ''; ambiguous.value = false; expandedCopies.value = false; error.value = ''; notice.value = ''; savedFingerprint.value = fingerprint()
 }
 async function loadContext(kind: ComposeAction, sourceId?: string | null) {
   const query = new URLSearchParams({ action: kind })
@@ -105,7 +97,7 @@ async function open(kind: ComposeAction = 'new', original: ComposeSource | null 
   if (kind === 'forward') sourceAttachmentIds.value = original?.attachments.map((item) => item.id) ?? []
   const recipients = original ? replyRecipients(original, kind, props.ownAddresses) : { to: [], cc: [] }
   to.value = recipients.to.join(', '); cc.value = recipients.cc.join(', '); expandedCopies.value = !!cc.value
-  loading.value = true; reveal('editor'); const current = ++generation
+  loading.value = true; reveal(); const current = ++generation
   try {
     const result = await loadContext(kind, original?.id)
     if (disposed || current !== generation) return
@@ -115,29 +107,6 @@ async function open(kind: ComposeAction = 'new', original: ComposeSource | null 
     if (kind === 'reply' && result.reply_to) to.value = result.reply_to.join(', ')
     savedFingerprint.value = fingerprint()
     if (initialText.trim()) savedFingerprint.value = ''
-  } catch (reason) { if (current === generation) error.value = failure(reason) }
-  finally { if (current === generation) loading.value = false }
-}
-async function showList(kind: 'drafts' | 'outbox') {
-  if (props.disabled || locked.value || !discardAllowed()) return
-  reset(); reveal(kind); loading.value = true; const current = ++generation
-  try {
-    const result = await api<{ items: any[] }>(`/api/mail/mailboxes/${props.mailboxId}/${kind}`, { retry: 0 })
-    if (disposed || current !== generation) return
-    if (kind === 'drafts') drafts.value = result.items
-    else outgoing.value = result.items
-  } catch (reason) { if (current === generation) error.value = failure(reason) }
-  finally { if (current === generation) loading.value = false }
-}
-async function restore(id: string) {
-  if (locked.value || !discardAllowed()) return
-  loading.value = true; error.value = ''; const current = ++generation
-  try {
-    const item = await api<SavedDraft>(`/api/mail/drafts/${id}`, { retry: 0 })
-    const original = item.source_message_id ? await api<ComposeSource>(`/api/mail/messages/${item.source_message_id}`, { retry: 0 }) : null
-    const authorization = await loadContext(item.action, item.source_message_id)
-    if (disposed || current !== generation) return
-    source.value = original; draftId.value = item.id; action.value = item.action; from.value = item.from_address || ''; to.value = item.to.join(', '); cc.value = item.cc.join(', '); bcc.value = item.bcc.join(', '); subject.value = item.subject; text.value = item.text; attachments.value = item.attachments; sourceAttachmentIds.value = item.source_attachment_ids; context.value = authorization; sendRequestId.value = ''; ambiguous.value = false; expandedCopies.value = !!cc.value || !!bcc.value; reveal('editor'); savedFingerprint.value = fingerprint()
   } catch (reason) { if (current === generation) error.value = failure(reason) }
   finally { if (current === generation) loading.value = false }
 }
@@ -153,35 +122,6 @@ async function refreshAuthorization() {
   try { context.value = await loadContext(action.value, source.value?.id) }
   catch (reason) { error.value = failure(reason) }
   finally { loading.value = false }
-}
-async function resolveOutgoing(item: Outgoing, sent: boolean) {
-  if (locked.value || item.status !== 'uncertain') return
-  if (!window.confirm(sent ? 'Você conferiu que esta mensagem está nos Enviados do Tuta?' : 'Você conferiu nos Enviados do Tuta e esta mensagem NÃO saiu? Esta ação apenas registra a conferência; não reenvia.')) return
-  busy.value = true; error.value = ''
-  try {
-    await api(`/api/mail/outbox/${item.id}/resolve`, { method: 'POST', body: { saiu: sent }, retry: 0 })
-    const result = await api<{ items: Outgoing[] }>(`/api/mail/mailboxes/${props.mailboxId}/outbox`, { retry: 0 })
-    outgoing.value = result.items
-  } catch (reason) { error.value = failure(reason) }
-  finally { busy.value = false }
-}
-async function saveDraft() {
-  if (locked.value || ambiguous.value || !context.value?.can_compose) return
-  let content: ComposeContent
-  try { content = payload() } catch (reason) { error.value = (reason as Error).message; return }
-  busy.value = true; error.value = ''; notice.value = ''
-  try {
-    const saved = await api<SavedDraft>(draftId.value ? `/api/mail/drafts/${draftId.value}` : `/api/mail/mailboxes/${props.mailboxId}/drafts`, { method: draftId.value ? 'PATCH' : 'POST', body: content, retry: 0 })
-    draftId.value = saved.id; savedFingerprint.value = fingerprint(); notice.value = 'Rascunho salvo no DaVinci, com os anexos.'
-  } catch (reason) { error.value = failure(reason) }
-  finally { busy.value = false }
-}
-async function removeDraft(id: string) {
-  if (locked.value || !window.confirm('Excluir este rascunho do DaVinci?')) return
-  busy.value = true; error.value = ''
-  try { await api(`/api/mail/drafts/${id}`, { method: 'DELETE', retry: 0 }); drafts.value = drafts.value.filter((item) => item.id !== id) }
-  catch (reason) { error.value = failure(reason) }
-  finally { busy.value = false }
 }
 async function addFiles(event: Event) {
   const input = event.target as HTMLInputElement
@@ -217,19 +157,13 @@ async function send() {
   if (!window.confirm(`Enviar esta mensagem?\n\n${destinations.join('\n')}`)) return
   sendRequestId.value ||= crypto.randomUUID(); busy.value = true; error.value = ''; notice.value = ''
   try {
-    const result = await api<{ id: string; status: string }>(`/api/mail/mailboxes/${props.mailboxId}/send`, { method: 'POST', body: { request_id: sendRequestId.value, ...content }, retry: 0 })
-    // Acceptance is the only point at which the draft can be cleared.
+    await api<{ id: string; status: string }>(`/api/mail/mailboxes/${props.mailboxId}/send`, { method: 'POST', body: { request_id: sendRequestId.value, ...content }, retry: 0 })
     const sentSource = content.source_message_id
-    const oldDraft = draftId.value
     savedFingerprint.value = fingerprint(); ambiguous.value = false
-    if (oldDraft) {
-      try { await api(`/api/mail/drafts/${oldDraft}`, { method: 'DELETE', retry: 0 }) }
-      catch { notice.value = 'O envio foi registrado, mas não foi possível remover o rascunho. Exclua-o em Rascunhos para não repetir o envio.' }
-    }
+    text.value = ''; attachments.value = []; sourceAttachmentIds.value = []; sendRequestId.value = ''; savedFingerprint.value = fingerprint()
+    // Aceito: o editor fecha e a aba avisa (a tela Meus envios saiu na M-733).
+    ++generation; visible.value = false; emit('active', false)
     emit('sent', sentSource)
-    draftId.value = null; text.value = ''; attachments.value = []; sourceAttachmentIds.value = []; sendRequestId.value = ''; savedFingerprint.value = fingerprint()
-    const jobs = await api<{ items: Outgoing[] }>(`/api/mail/mailboxes/${props.mailboxId}/outbox`, { retry: 0 }).catch(() => ({ items: [{ id: result.id, status: result.status, action: content.action, subject: content.subject, text: content.text, to: content.to, cc: content.cc, bcc: content.bcc, created_at: new Date().toISOString() }] }))
-    outgoing.value = jobs.items; view.value = 'outbox'; notice.value ||= 'Mensagem registrada. Acompanhe a confirmação do envio abaixo.'
   } catch (reason: any) {
     const status = Number(reason?.status || reason?.statusCode || reason?.response?.status)
     ambiguous.value = !status || status >= 500
@@ -256,43 +190,18 @@ defineExpose({ open, composeAllowed })
 </script>
 
 <template>
-  <div class="flex flex-wrap items-center gap-2" data-mail-composer-toolbar>
-    <template v-if="!restricted && composeAllowed && !semBarra">
-      <button type="button" :disabled="disabled || locked" class="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-40" data-mail-compose-new @click="open('new')"><MailPlus class="size-4" /> Nova mensagem</button>
-      <button type="button" :disabled="disabled || locked" class="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm disabled:opacity-40" data-mail-compose-drafts @click="showList('drafts')"><FileText class="size-4" /> Rascunhos do DaVinci</button>
-      <button type="button" :disabled="disabled || locked" class="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm disabled:opacity-40" data-mail-compose-outbox @click="showList('outbox')"><Send class="size-4" /> Meus envios</button>
-    </template>
+  <div class="contents" data-mail-composer>
     <Teleport to="body">
       <div v-if="visible" class="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-2 sm:p-6" @click.self="close">
         <section ref="dialog" role="dialog" aria-modal="true" aria-labelledby="mail-composer-title" tabindex="-1" class="flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border bg-background shadow-2xl outline-none" @keydown="keydown">
           <header class="flex items-center gap-3 border-b px-5 py-4">
-            <div class="min-w-0 flex-1"><h2 id="mail-composer-title" class="font-semibold">{{ view === 'drafts' ? 'Rascunhos do DaVinci' : view === 'outbox' ? 'Meus envios' : titles[action] }}</h2><p class="truncate text-xs text-muted-foreground">{{ mailboxLabel }}</p></div>
+            <div class="min-w-0 flex-1"><h2 id="mail-composer-title" class="font-semibold">{{ titles[action] }}</h2><p class="truncate text-xs text-muted-foreground">{{ mailboxLabel }}</p></div>
             <button type="button" :disabled="locked" class="rounded p-2 hover:bg-muted disabled:opacity-40" aria-label="Fechar editor de e-mail" @click="close"><X class="size-5" /></button>
           </header>
           <div class="overflow-y-auto p-5">
             <p v-if="error" role="alert" class="mb-4 rounded border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{{ error }}</p>
             <p v-if="notice" role="status" class="mb-4 rounded border bg-muted/40 p-3 text-sm">{{ notice }}</p>
             <p v-if="loading" class="flex items-center gap-2 py-6 text-sm text-muted-foreground"><LoaderCircle class="size-4 animate-spin" /> Carregando…</p>
-            <template v-else-if="view === 'drafts'">
-              <p class="mb-4 text-xs text-muted-foreground">Rascunhos pessoais salvos no DaVinci. Eles não aparecem na pasta Rascunhos do Tuta.</p>
-              <p v-if="!drafts.length" class="py-6 text-center text-sm text-muted-foreground">Nenhum rascunho salvo nesta caixa.</p>
-              <div v-for="item in drafts" :key="item.id" class="flex items-center gap-3 border-b py-3">
-                <button type="button" class="min-w-0 flex-1 text-left" :disabled="locked" @click="restore(item.id)"><span class="block truncate text-sm font-medium">{{ item.subject || '(Sem assunto)' }}</span><span class="text-xs text-muted-foreground">{{ titles[item.action] }} · {{ date(item.updated_at) }}</span></button>
-                <button type="button" class="rounded p-2 text-muted-foreground hover:text-destructive" :disabled="locked" :aria-label="`Excluir rascunho ${item.subject || 'sem assunto'}`" @click="removeDraft(item.id)"><Trash2 class="size-4" /></button>
-              </div>
-            </template>
-            <template v-else-if="view === 'outbox'">
-              <button type="button" class="mb-4 rounded border px-3 py-2 text-sm" :disabled="locked" @click="showList('outbox')">Atualizar envios</button>
-              <p v-if="!outgoing.length" class="py-6 text-center text-sm text-muted-foreground">Nenhum envio registrado pelo seu usuário nesta caixa.</p>
-              <article v-for="item in outgoing" :key="item.id" class="mb-3 space-y-2 rounded-lg border p-4">
-                <p class="text-sm font-medium">{{ item.subject || '(Sem assunto)' }}</p><p class="text-xs text-muted-foreground">{{ statuses[item.status] || item.status }} · {{ date(item.created_at) }}</p>
-                <p v-if="item.to.length" class="break-all text-xs">Para: {{ addresses(item.to) }}</p><p v-if="item.cc?.length" class="break-all text-xs">CC: {{ item.cc.join(', ') }}</p><p v-if="item.bcc?.length" class="break-all text-xs">CCO: {{ item.bcc.join(', ') }}</p>
-                <p v-if="item.status === 'failed'" class="text-xs text-destructive">{{ failure({ data: { detail: { code: item.error_code } } }) }}</p>
-                <p v-if="item.attachments?.length" class="text-xs text-muted-foreground">Anexos: {{ item.attachments.map((file) => file.filename).join(', ') }}</p>
-                <div v-if="item.status === 'uncertain'" class="flex flex-wrap items-center gap-2 text-xs"><span>Conferiu nos Enviados do Tuta?</span><button type="button" class="rounded border px-2 py-1" :disabled="locked" @click="resolveOutgoing(item, true)">Saiu</button><button type="button" class="rounded border px-2 py-1" :disabled="locked" @click="resolveOutgoing(item, false)">Não saiu</button></div>
-                <details><summary class="cursor-pointer text-xs text-muted-foreground">Ver mensagem</summary><p class="mt-2 whitespace-pre-wrap break-words text-sm">{{ item.text }}</p></details>
-              </article>
-            </template>
             <form v-else class="space-y-4" @submit.prevent="send">
               <p v-if="!context?.can_compose" class="rounded bg-muted p-3 text-sm">Sua permissão nesta caixa não permite este tipo de envio.</p>
               <fieldset :disabled="locked || ambiguous || !context?.can_compose" class="space-y-3 disabled:opacity-70">
@@ -313,12 +222,11 @@ defineExpose({ open, composeAllowed })
                 </div>
               </fieldset>
               <p v-if="pending" class="text-xs text-amber-700">Há um envio pendente ou em conferência para a mensagem original. Confira os envios antes de continuar.</p>
-              <div v-else-if="context?.can_compose && !context.send_ready" class="space-y-1 text-xs text-muted-foreground"><p>Envio indisponível no momento. Você pode salvar o rascunho e enviar quando o Mac estiver conectado.</p><button type="button" :disabled="locked" class="text-primary underline" @click="refreshAuthorization">Atualizar conexão</button></div>
-              <p v-if="from && context && !context.allowed_from_addresses.includes(from)" class="text-xs text-destructive">O remetente do rascunho não está mais autorizado. Selecione outro.</p>
+              <div v-else-if="context?.can_compose && !context.send_ready" class="space-y-1 text-xs text-muted-foreground"><p>Envio indisponível no momento: o Mac precisa estar conectado.</p><button type="button" :disabled="locked" class="text-primary underline" @click="refreshAuthorization">Atualizar conexão</button></div>
+              <p v-if="from && context && !context.allowed_from_addresses.includes(from)" class="text-xs text-destructive">O remetente escolhido não está mais autorizado. Selecione outro.</p>
               <div class="flex flex-wrap items-center gap-2 border-t pt-4">
                 <button type="submit" :disabled="!canSend" class="inline-flex items-center gap-2 rounded bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-40" data-mail-compose-send><Send class="size-4" /> {{ busy ? 'Aguarde…' : ambiguous ? 'Tentar confirmar envio' : 'Conferir e enviar' }}</button>
-                <button type="button" :disabled="locked || !context?.can_compose || ambiguous" class="inline-flex items-center gap-2 rounded border px-3 py-2 text-sm disabled:opacity-40" data-mail-compose-save @click="saveDraft"><Save class="size-4" /> Salvar rascunho</button>
-                <span class="text-xs text-muted-foreground">{{ dirty ? 'Alterações não salvas' : draftId ? 'Rascunho salvo' : '' }}</span>
+                <span class="text-xs text-muted-foreground">{{ dirty ? 'Alterações não enviadas' : '' }}</span>
               </div>
             </form>
           </div>

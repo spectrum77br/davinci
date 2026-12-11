@@ -62,7 +62,8 @@ pytestmark = pytest.mark.lojas_por_pessoa
 EMAIL = f"{URL}/email"
 VE = {"atendimento_sites": {"view": True, "edit": False, "delete": False}}
 RESPONDE = {"atendimento_sites": {"view": True, "edit": True, "delete": False}}
-# A lista /conversas?caixa=email pede a aba E-mail (como em produção para quem a vê).
+# A lista /conversas?caixa=email pede a aba E-mail. Desde a M-732 (10/12/2026) a aba é só de
+# administrador: a concessão antiga não abre mais a lista (os testes abaixo conferem o 403).
 ABA = {"atendimento_email_aba": {"view": True}}
 
 
@@ -227,19 +228,24 @@ async def test_com_view_ve_so_sac_e_laudo_dos_4_sites(db, cena, client, make_use
     assert contagens["chamados_por_tipo"]["atacado"] == 0
 
 
-async def test_com_view_e_a_aba_a_lista_de_email_so_traz_sac_e_laudo(
+async def test_com_view_e_a_aba_a_lista_de_email_e_so_do_admin_m732(
     db, cena, client, make_user, auth_as
 ):
+    """M-732 (10/12/2026): a lista de todos os e-mails dos sites é da aba E-mail, só de
+    administrador — a concessão antiga da aba não abre. SAC e Laudo seguem pela barra da Caixa."""
     ids = await _cena_da_barra(db, cena)
     ids["laudo"] = await _com_laudo(db, cena)
     conversas = await _conversas(db, ids)
     pessoa = await _pessoa(db, make_user, cena, {**VE, "atendimento_email_aba": {"view": True}})
     auth_as(pessoa)
     r = await client.get(f"{URL}/conversas", params={"caixa": "email", "plataforma": "site"})
-    assert r.status_code == 200, r.text
-    vistos = {i["id"] for i in r.json()["itens"]}
-    assert vistos == {conversas["sac"], conversas["charlots"], conversas["laudo"]}
-    assert conversas["admin"] not in vistos
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "aba_email_so_admin"
+    r = await _lista(client, "charlots", "laudo")
+    assert r.status_code == 200 and [i["id"] for i in r.json()["itens"]] == [ids["laudo"]]
+    for chave in ("sac", "charlots", "laudo"):
+        assert (await client.get(f"{URL}/conversas/{conversas[chave]}")).status_code == 200, chave
+    assert (await client.get(f"{URL}/conversas/{conversas['admin']}")).status_code == 404
 
 
 async def test_o_admin_igual_a_antes(db, cena, client, auth_as):
@@ -479,10 +485,10 @@ async def test_chamado_que_nasceu_no_admin_nao_vira_sac_pelo_ultimo_email(
     assert (await client.get(f"{EMAIL}/conversas/{cid}/emails")).status_code == 404
     assert (await client.get(f"{EMAIL}/conversas/{cid}/previa")).status_code == 404
     assert (await _responder(client, cid, texto="Segue.")).status_code == 404
+    # A lista inteira é da aba E-mail, só de admin (M-732); o SAC dele abre pelo id.
     r = await client.get(f"{URL}/conversas", params={"caixa": "email", "plataforma": "site"})
-    assert r.status_code == 200, r.text
-    vistos = {i["id"] for i in r.json()["itens"]}
-    assert cid not in vistos and conversas["sac"] in vistos
+    assert r.status_code == 403, r.text
+    assert (await client.get(f"{URL}/conversas/{conversas['sac']}")).status_code == 200
     contagens = (await client.get(f"{EMAIL}/contagens")).json()
     assert contagens["chamados_por_tipo"]["atacado"] == 0
     assert (await client.get(f"{EMAIL}/lojas/emails/{ids['admin']}")).status_code == 404
@@ -576,10 +582,9 @@ async def test_chamado_de_outra_marca_nao_entra(db, cena, client, make_user, aut
     await db.commit()
     auth_as(await _pessoa(db, make_user, cena, {**RESPONDE, **ABA}))
     assert (await client.get(f"{URL}/conversas/{conversas['sac']}")).status_code == 404
+    # A lista inteira é da aba E-mail, só de admin (M-732); pelo id, a outra marca não abre.
     r = await client.get(f"{URL}/conversas", params={"caixa": "email", "plataforma": "site"})
-    assert r.status_code == 200, r.text
-    vistos = {i["id"] for i in r.json()["itens"]}
-    assert conversas["sac"] not in vistos and conversas["charlots"] in vistos
+    assert r.status_code == 403, r.text
     assert (await client.get(f"{URL}/conversas/{conversas['charlots']}")).status_code == 200
 
 

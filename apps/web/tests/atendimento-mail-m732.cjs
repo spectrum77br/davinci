@@ -192,7 +192,7 @@ async function principal() {
     assert.match(pagina, /const veAbaEmail = computed\(\(\) => ehAdmin\.value\)\n/, 'a aba E-mail só para administrador')
     assert.match(pagina, /<Button v-if="aba !== 'mail'" size="sm" variant="outline" :disabled="carregando" @click="atualizarTudo">/, 'o atualizar do título some na aba E-mail')
     const composer = fs.readFileSync(path.resolve(__dirname, '../components/AtendimentoMailComposer.vue'), 'utf8')
-    assert.match(composer, /<template v-if="!restricted && composeAllowed && !semBarra">/, 'a linha Nova mensagem | Rascunhos | Meus envios sai da aba')
+    assert.ok(!composer.includes('data-mail-composer-toolbar'), 'a linha Nova mensagem | Rascunhos | Meus envios sai da aba (apagada de vez na M-733)')
     assert.match(composer, /defineExpose\(\{ open, composeAllowed \}\)/)
     const mail = sfc('../components/AtendimentoMail.vue').descriptor.template.content
     const tpl = semComentarios(mail)
@@ -200,7 +200,6 @@ async function principal() {
       assert.ok(!tpl.includes(saiu), `saiu: ${saiu}`)
     }
     assert.equal((tpl.match(/:lojas="\[\]"/g) || []).length, 2, 'a coluna e o seletor de pastas sem a lista CONTAS')
-    assert.match(tpl, /<AtendimentoMailComposer[\s\S]*?sem-barra/)
   }
 
   // ------------------------------------------------ a linha do filtro

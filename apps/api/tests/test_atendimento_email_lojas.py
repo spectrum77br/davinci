@@ -534,7 +534,10 @@ async def test_a_permissao_da_aba_nao_abre_mais_a_aba(db, cena, client, quem_le,
     """28/10/2026 a permissão `atendimento_email` view abria a aba E-mail a quem não
     é admin (o marrocos). 30/10/2026, o Eduardo: "o email ninguém pode ver a não ser
     admin né, já no atendimento eles vão ver só das caixas dele" — de novo SÓ ADMIN,
-    com ou sem a permissão; o e-mail da loja dele continua pela barra."""
+    com ou sem a permissão; o e-mail da loja dele continua pela barra.
+
+    M-732 (10/12/2026): as concessões que vieram depois (`atendimento_email_aba`, de 04/11,
+    `atendimento_email_leitura` e `atendimento_email_operacao`) também não abrem mais."""
     await _historico(db, cena)
     assert quem_le.role == UserRole.USER
     for perms in (
@@ -543,6 +546,9 @@ async def test_a_permissao_da_aba_nao_abre_mais_a_aba(db, cena, client, quem_le,
         {"atendimento": {"view": True}},
         {"atendimento_email": {"view": True}},
         {"atendimento_email": {"view": True, "edit": True}},
+        {"atendimento_email_aba": {"view": True, "edit": True}},
+        {"atendimento_email_leitura": {"view": True}},
+        {"atendimento_email_operacao": {"view": True, "edit": True, "delete": True}},
     ):
         quem_le.permissions = perms or {}
         await db.commit()
@@ -553,46 +559,6 @@ async def test_a_permissao_da_aba_nao_abre_mais_a_aba(db, cena, client, quem_le,
         assert r.status_code == 403 and r.json()["detail"]["code"] == SO_ADMIN, (perms, r.text)
     me = (await client.get("/api/auth/me")).json()
     assert me["role"] == "user" and me["atendimento"] is True and me["atendimento_mexe"] is False
-
-
-async def test_a_permissao_nova_abre_a_aba_so_para_ver(db, cena, client, quem_le, auth_as):
-    """04/11/2026, o Eduardo: "libere a visualização da aba de email pro user marrocos".
-    `atendimento_email_aba` view lê a aba; as ações seguem de admin, mesmo com o edit."""
-    await _historico(db, cena)
-    quem_le.permissions = {"atendimento_email_aba": {"view": True, "edit": True}}
-    await db.commit()
-    auth_as(quem_le)
-    for rota in ("saude", "filas", "informativos", "envios", "pastas", "regras"):
-        r = await client.get(f"{EMAIL}/{rota}")
-        assert r.status_code != 403 or r.json()["detail"]["code"] != SO_ADMIN, (rota, r.text)
-    r = await client.get(f"{URL}/conversas", params={"caixa": "email", "filtro": "todas"})
-    assert r.status_code == 200, r.text
-    nada = "00000000-0000-0000-0000-000000000000"
-    for rota in (
-        f"emails/{nada}/loja",
-        f"emails/{nada}/vincular",
-        f"emails/{nada}/ignorar",
-        f"emails/{nada}/reprocessar",
-        f"envios/{nada}/resolver",
-    ):
-        r = await client.post(f"{EMAIL}/{rota}", json={})
-        assert r.status_code == 403, (rota, r.text)
-        assert r.json()["detail"]["code"] == "atendimento_so_leitura", (rota, r.text)
-
-
-async def test_concessao_nova_abre_aba_sem_tornar_admin(db, cena, client, quem_le, auth_as):
-    await _historico(db, cena)
-    quem_le.permissions = {"atendimento_email_leitura": {"view": True}}
-    await db.commit()
-    auth_as(quem_le)
-    result = await client.get(f"{EMAIL}/saude")
-    assert result.status_code == 200, result.text
-    me = (await client.get("/api/auth/me")).json()
-    assert me["role"] == "user" and me["atendimento_mexe"] is False
-    assert me["permissions"]["atendimento_email_leitura"]["view"] is True
-    # Configurar a ponte e ver as filas operacionais continuam restritos.
-    result = await client.get(f"{EMAIL}/filas")
-    assert result.status_code == 403, result.text
 
 
 async def test_escopo_corta_os_numeros(

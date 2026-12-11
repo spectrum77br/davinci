@@ -3,9 +3,8 @@
 // e-mail agora"). Sem rede, sem caixa de verdade, sem e-mail de verdade:
 //  - o contrato com o backend (as rotas GET/PUT .../leitores, o `so_leitura`
 //    da lista de caixas, a regra de ler separada da de escrever);
-//  - as funções puras do seletor (AtendimentoMailLeitores);
-//  - o componente de verdade (setup + Vue SSR, API falsa): carregar, marcar,
-//    confirmar, salvar, erro;
+//  - (M-733, 10/12/2026: o seletor AtendimentoMailLeitores e o Configurar foram apagados; a caixa
+//    e /api/mail são só de administrador — services/atendimento/acesso.py);
 //  - a aba E-mail para o LEITOR: vê a caixa, a lista e o e-mail aberto, sem
 //    responder, sem Saiu/Não saiu, sem Configurar, sem trocar envio; com o
 //    aviso "você só vê esta caixa"; sem Filas (não mexe).
@@ -125,101 +124,22 @@ function montar(rel, props, { respostas = {}, confirmar = true, filhos = {} } = 
   }
 }
 
-const L = requerer('~/components/AtendimentoMailLeitores.vue')
-
 async function principal() {
   // ------------------------------------------------ contrato com o backend
   {
-    const rotas = api('routers/mail_atendimento.py')
-    assert.match(rotas, /@router\.get\("\/mailboxes\/\{mailbox_id\}\/leitores"\)/)
-    assert.match(rotas, /@router\.put\("\/mailboxes\/\{mailbox_id\}\/leitores"\)/)
-    assert.match(rotas, /pode_mexer\(user\)[\s\S]*atendimento_permission_required/)
-    const svc = api('services/mail_atendimento/leitores.py')
-    for (const code of ['leitor_inativo', 'leitores_demais']) {
-      assert.match(svc, new RegExp(`"${code}"`), code)
-      assert.ok(L.ERROS_LEITORES[code], `texto para ${code}`)
-    }
-    for (const chave of ['"leitores"', '"candidatos"', '"atualizado_por"', '"atualizado_em"', '"ativo"', '"nome"']) assert.ok(svc.includes(chave), chave)
     const central = api('routers/mail.py')
     // A permissão nova abre leitura sujeita ao acesso específico da caixa.
     // Responder e resolver exigem a concessão nova; os grants antigos não bastam.
     assert.match(central, /item\["so_leitura"\] = True/)
     assert.match(central, /async def require_mail_reader[\s\S]*?acesso\.ve_caixa_email\(user\)/)
-    assert.match(api('services/atendimento/acesso.py'), /def ve_caixa_email[\s\S]*?_leitura_email_concedida\(\s*user, "atendimento_email_leitura"\s*\)/)
+    // M-732: a caixa só para administrador (as concessões atendimento_email_* não abrem mais).
+    assert.match(api('services/atendimento/acesso.py'), /def ve_caixa_email\(user: User\) -> bool:\n    """[^"]*"""\n    return user\.role == UserRole\.ADMIN\n/)
     assert.match(central, /async def readable_mailbox[\s\S]*pode_ver_caixa/)
     assert.match(central, /def list_messages[\s\S]*?await readable_mailbox\(/)
     assert.match(central, /def get_message[\s\S]*?user_message\(session, message_id, user, read=True\)/)
     assert.match(central, /def download_attachment[\s\S]*?read=True\)/)
     assert.match(central, /def reply\([^\n]+user: MailOperator\):/)
     assert.match(central, /def resolve_outbox\([^\n]+user: MailOperator\):/)
-  }
-
-  // ------------------------------------------------ funções puras
-  {
-    const v = { mailbox_id: 'b', leitores: [{ id: 'u9', nome: 'Zé', ativo: false }, { id: 'u1', nome: 'Israel', ativo: true }], candidatos: [{ id: 'u1', nome: 'Israel' }, { id: 'u2', nome: 'Ana' }], atualizado_por: null, atualizado_em: null }
-    assert.deepEqual(L.opcoesDeLeitores(v).map((o) => [o.id, o.ativo]), [['u2', true], ['u1', true], ['u9', false]])
-    assert.equal(L.mesmaLista(['a', 'b'], ['b', 'a']), true)
-    assert.equal(L.mesmaLista(['a'], ['a', 'b']), false)
-    assert.equal(L.mesmaLista([], []), true)
-  }
-
-  // ------------------------------------------------ o seletor "Quem mais vê"
-  {
-    const caixa = { id: 'box1', label: 'Principal 061' }
-    const rota = '/api/mail/mailboxes/box1/leitores'
-    const visao = { mailbox_id: 'box1', leitores: [], candidatos: [{ id: 'isr', nome: 'Israel' }, { id: 'ana', nome: 'Ana' }], atualizado_por: null, atualizado_em: null }
-    let confirma = false
-    const m = montar('../components/AtendimentoMailLeitores.vue', { mailbox: caixa }, {
-      respostas: { [rota]: (url, o) => (o.method === 'PUT' ? { ...visao, leitores: o.body.leitores.map((id) => ({ id, nome: 'Israel', ativo: true })), atualizado_por: { id: 'adm', nome: 'Thorfinn' }, atualizado_em: '2026-10-09T12:00:00Z' } : visao) },
-      confirmar: () => confirma,
-    })
-    await m.montar()
-    let html = await m.html()
-    assert.match(html, /Quem mais vê/)
-    assert.match(html, /permissão de leitura da Central/)
-    assert.match(html, /autorizações necessárias em conjunto/)
-    assert.match(html, /sem responder, enviar ou configurar/)
-    assert.match(html, /Permissões antigas de e-mail não liberam esse acesso/)
-    assert.match(html, /data-leitor="isr"[\s\S]*Israel/)
-    assert.match(html, /Nenhuma autorização adicional registrada/)
-    assert.equal(m.estado.mudou, false)
-    await m.estado.salvar()
-    assert.equal(m.chamadas.filter((c) => c.metodo === 'PUT').length, 0, 'sem mudança: nada')
-    m.estado.alternar('isr', true)
-    assert.equal(m.estado.mudou, true)
-    await m.estado.salvar()
-    assert.equal(m.chamadas.filter((c) => c.metodo === 'PUT').length, 0, 'desistiu: nada')
-    assert.match(m.perguntas[0], /Pôr Israel na lista de quem vê a caixa "Principal 061"\? A pessoa também precisa da permissão de leitura da Central/)
-    assert.match(m.perguntas[0], /sem responder, enviar ou configurar/)
-    confirma = true
-    await m.estado.salvar()
-    const put = m.chamadas.find((c) => c.metodo === 'PUT')
-    assert.deepEqual([put.url, put.body], [rota, { leitores: ['isr'] }])
-    assert.deepEqual(m.emitidos, [['mudou']])
-    assert.deepEqual(m.avisos, [['ok', 'Quem vê a caixa: salvo']])
-    html = await m.html()
-    assert.match(html, /Mudou por último: Thorfinn/)
-    assert.equal(m.estado.mudou, false)
-    // Tirar não pergunta (só fecha); o erro da rota vira texto.
-    const e = new Error('x'); e.data = { detail: { code: 'leitor_inativo' } }
-    const m2 = montar('../components/AtendimentoMailLeitores.vue', { mailbox: caixa }, {
-      respostas: { [rota]: (url, o) => (o.method === 'PUT' ? e : { ...visao, leitores: [{ id: 'isr', nome: 'Israel', ativo: false }] }) },
-    })
-    await m2.montar()
-    assert.match(await m2.html(), /inativo — tire da lista/)
-    m2.estado.alternar('isr', false)
-    m2.estado.alternar('ana', true)
-    await m2.estado.salvar()
-    assert.match(m2.estado.erro, /Só usuários ativos/)
-    assert.match(await m2.html(), /role="alert"[^>]*>Só usuários ativos/)
-  }
-
-  // A configuração explica os dois requisitos sem reabrir concessões antigas.
-  {
-    const fonte = web('components/AtendimentoMailConfigurar.vue')
-    assert.doesNotMatch(fonte, /<AtendimentoMailLeitores/)
-    assert.match(fonte, /data-caixa-acesso>Administradores podem acessar a caixa completa/)
-    assert.match(fonte, /permissão de leitura da Central e de autorização para esta caixa/)
   }
 
   // ------------------------------------------------ a aba E-mail para o LEITOR
@@ -242,7 +162,7 @@ async function principal() {
     await m.estado.loadMailboxes()
     await Vue.nextTick(); await esperar()
     await m.estado.openMessage('m1')
-    assert.equal(m.estado.section, 'mailboxes')
+    assert.equal(m.estado.section, undefined, 'M-733: sem seções')
     assert.equal(m.estado.readOnly, true)
     assert.equal(m.estado.canAnswer, false)
     assert.equal(m.estado.canCompose, false)

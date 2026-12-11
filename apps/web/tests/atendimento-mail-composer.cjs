@@ -71,13 +71,8 @@ async function run() {
   m.state.bcc = 'hidden@example.com'
   await m.state.addFiles({ target: { value: 'selected', files: [{ name: 'pedido.txt', type: 'text/plain', size: 3, arrayBuffer: async () => Uint8Array.from([65, 66, 67]).buffer }] } })
   assert.deepEqual([...m.state.attachments].map((file) => ({ ...file })), [{ filename: 'pedido.txt', content_type: 'text/plain', data_base64: 'QUJD' }])
-  await m.state.saveDraft()
-  const saved = m.calls.find((call) => call.url.endsWith('/drafts') && call.opts.method === 'POST')
-  assert.equal(saved.opts.body.request_id, undefined)
-  assert.equal(saved.opts.body.bcc[0], 'hidden@example.com')
-  assert.equal(m.state.draftId, 'draft1')
-  assert.equal(m.state.dirty, false)
-  m.state.text = 'Alterada'
+  // M-733 (10/12/2026): sem "Salvar rascunho" (a tela Rascunhos do DaVinci saiu).
+  assert.equal(m.state.saveDraft, undefined)
   assert.equal(m.state.dirty, true)
   await m.state.send()
   const sent = m.calls.find((call) => call.url.endsWith('/send'))
@@ -87,8 +82,10 @@ async function run() {
   assert.equal(sent.opts.body.attachments[0].data_base64, 'QUJD')
   assert.match(m.confirmations[0], /CCO: hidden@example.com/)
   assert.match(m.confirmations[0], /Anexos: 1/)
-  assert.ok(m.calls.some((call) => call.url === '/api/mail/drafts/draft1' && call.opts.method === 'DELETE'))
-  assert.equal(m.state.view, 'outbox')
+  assert.equal(sent.opts.body.bcc[0], 'hidden@example.com')
+  // M-733: sem a tela Meus envios — enviado, o editor fecha; nada de rascunho nem lista de envios.
+  assert.equal(m.state.visible, false, 'enviado, o editor fecha')
+  assert.ok(!m.calls.some((call) => /\/drafts|\/outbox/.test(call.url)), 'nem rascunhos nem Meus envios')
   assert.deepEqual(m.emitted.find((event) => event[0] === 'sent'), ['sent', 'source1'])
 
   const forward = mount()
@@ -121,10 +118,7 @@ async function run() {
   uncertain.state.close()
   assert.equal(uncertain.state.visible, true, 'cannot close an unresolved send')
   await uncertain.state.open('new')
-  await uncertain.state.showList('drafts')
-  await uncertain.state.restore('draft1')
-  assert.equal(uncertain.state.view, 'editor')
-  assert.equal(uncertain.state.text, 'Preservar')
+  assert.equal(uncertain.state.text, 'Preservar', 'abrir outra mensagem não apaga a tentativa sem confirmação')
   assert.equal(uncertain.state.sendRequestId, attemptId)
   let prevented = false
   const unload = { preventDefault: () => { prevented = true }, returnValue: undefined }
@@ -144,17 +138,13 @@ async function run() {
   const offline = mount({ unavailable: true })
   await offline.state.open('new')
   offline.state.subject = 'Salvar offline'; offline.state.text = 'Sem envio'
-  await offline.state.saveDraft(); await offline.state.send()
-  assert.equal(offline.state.draftId, 'draft1')
+  await offline.state.send()
   assert.equal(offline.calls.filter((call) => call.url.endsWith('/send')).length, 0)
 
-  const restored = mount({ files: [{ filename: 'anexo.txt', content_type: 'text/plain', data_base64: 'QQ==' }] })
-  await restored.state.showList('drafts'); await restored.state.restore('draft1')
-  assert.equal(restored.state.bcc, 'hidden@example.com')
-  assert.equal(restored.state.attachments[0].filename, 'anexo.txt')
-  assert.deepEqual([...restored.state.sourceAttachmentIds], ['original1'])
-  assert.equal(restored.state.dirty, false)
-  assert.equal(restored.state.source.id, 'source1')
-  console.log('Mail composer passed: recipients, attachments, forwarding, private drafts, confirmation, permissions and idempotent retry.')
+  // M-733: os botões e as telas Rascunhos do DaVinci e Meus envios saíram do editor.
+  const fonte = require('node:fs').readFileSync(require('node:path').resolve(__dirname, '../components/AtendimentoMailComposer.vue'), 'utf8')
+  const semComentarios = fonte.split('\n').filter((linha) => !linha.trim().startsWith('//')).join('\n').replace(/<!--[\s\S]*?-->/g, '')
+  for (const saiu of ['Rascunhos do DaVinci', 'Meus envios', 'Salvar rascunho', 'showList', 'restore(', 'data-mail-compose-new', 'data-mail-composer-toolbar']) assert.ok(!semComentarios.includes(saiu), `saiu: ${saiu}`)
+  console.log('Mail composer passed: recipients, attachments, forwarding, confirmation, permissions and idempotent retry (M-733: sem rascunhos nem Meus envios).')
 }
 run().catch((error) => { console.error(error); process.exitCode = 1 })

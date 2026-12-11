@@ -98,7 +98,8 @@ async def test_lista_mostra_admin_com_todas_e_usuario_com_as_dele(
     assert dono["admin"] and dono["ligado"] and dono["todas"]
     linha = await _linha(client, pessoa)
     assert linha["login"] == pessoa.email and not linha["admin"]
-    assert linha["ligado"] is True and linha["todas"] is False
+    # M-732 (10/12/2026): a caixa é só de administrador — a concessão não liga mais ninguém.
+    assert linha["ligado"] is False and linha["todas"] is False
     assert linha["caixas"] == [str(cena.geral.id)]
     assert linha["criado_em"] and "ultimo_acesso" in linha
 
@@ -111,7 +112,8 @@ async def test_marcar_e_desmarcar_caixas_e_ligar_desligar(db, client, cena, make
     auth_as(cena.dono)
     r = await _put(client, pessoa, caixas=[cena.geral])
     assert r.status_code == 200, r.text
-    assert r.json()["ligado"] is True and r.json()["caixas"] == [str(cena.geral.id)]
+    # M-732 (10/12/2026): grava a marcação, mas quem não é admin não liga nem abre nada.
+    assert r.json()["ligado"] is False and r.json()["caixas"] == [str(cena.geral.id)]
     await db.refresh(pessoa)
     assert pessoa.permissions["atendimento_email_leitura"]["view"] is True
     assert await _leitores(db, cena.geral) == [str(pessoa.id)]
@@ -122,8 +124,8 @@ async def test_marcar_e_desmarcar_caixas_e_ligar_desligar(db, client, cena, make
         (cena.geral.id, "leitor_incluido", {"user_id": str(pessoa.id)})
     ]
     auth_as(pessoa)
-    assert await _caixas_que_abre(client) == [str(cena.geral.id)], "só a caixa marcada"
-    assert (await client.get(f"/api/mail/mailboxes/{cena.goslin.id}/messages")).status_code == 404
+    assert await _caixas_que_abre(client) == 403, "M-732: só administrador"
+    assert (await client.get(f"/api/mail/mailboxes/{cena.goslin.id}/messages")).status_code == 403
 
     auth_as(cena.dono)
     r = await _put(client, pessoa, caixas=[cena.geral, cena.goslin])
@@ -132,7 +134,7 @@ async def test_marcar_e_desmarcar_caixas_e_ligar_desligar(db, client, cena, make
     assert r.json()["caixas"] == [str(cena.goslin.id)]
     assert await _leitores(db, cena.geral) == []
     auth_as(pessoa)
-    assert await _caixas_que_abre(client) == [str(cena.goslin.id)]
+    assert await _caixas_que_abre(client) == 403
 
     auth_as(cena.dono)
     r = await _put(client, pessoa, ligado=False, caixas=[cena.goslin])
@@ -235,27 +237,23 @@ async def test_email_privado_e_de_seguranca_so_para_admin_e_dono(
     todos = {privado, loja, seguranca, sem_indice}
     assert await visiveis(pessoa) == {loja}, "só o e-mail da loja; sem índice = fechado"
     assert await visiveis(cena.dono) == todos, "admin vê tudo"
+    # M-732 (10/12/2026): pela API, quem não é admin não abre nada (o recorte acima fica).
     auth_as(pessoa)
-    r = await client.get(f"/api/mail/mailboxes/{cena.goslin.id}/messages")
-    assert r.status_code == 200, r.text
-    assert [i["id"] for i in r.json()["items"]] == [str(loja)]
-    assert "Extrato do banco" not in r.text and "731604" not in r.text
-    for mid in (privado, seguranca, sem_indice):
-        assert (await client.get(f"/api/mail/messages/{mid}")).status_code == 404
-    assert (await client.get(f"/api/mail/messages/{loja}")).status_code == 200
-    lista = await client.get(f"/api/mail/mailboxes/{cena.goslin.id}/lista")
-    assert lista.status_code == 200, lista.text
-    # A lista indexa na hora o que faltava: o recém-chegado (alias de loja) vira
-    # "sem loja" e aparece; o privado e o de segurança, nunca.
-    assert {i["id"] for i in lista.json()["itens"]} == {str(loja), str(sem_indice)}
-    assert "Extrato do banco" not in lista.text and "731604" not in lista.text
+    for path in (
+        f"/api/mail/mailboxes/{cena.goslin.id}/messages",
+        f"/api/mail/mailboxes/{cena.goslin.id}/lista",
+        *(f"/api/mail/messages/{mid}" for mid in (privado, seguranca, sem_indice, loja)),
+    ):
+        r = await client.get(path)
+        assert r.status_code == 403, (path, r.text)
+        assert "Extrato do banco" not in r.text and "731604" not in r.text
 
     # O dono (não admin) da caixa vê o privado dele.
     dono = await make_user(role=UserRole.USER, permissions=LEITURA)
     cena.goslin.owner_user_id = dono.id
     await db.commit()
     assert {privado, loja} <= await visiveis(dono)
-    assert await visiveis(pessoa) == {loja, sem_indice}
+    assert await visiveis(pessoa) == {loja}
 
 
 async def test_pastas_marcadas_de_uma_conta(db, client, cena, make_user, auth_as):
@@ -283,12 +281,15 @@ async def test_pastas_marcadas_de_uma_conta(db, client, cena, make_user, auth_as
     assert r.json()["caixas"] == [str(cena.goslin.id)]
     assert r.json()["pastas"] == {str(cena.goslin.id): [chave_ml]}
     assert r.json()["todas"] is False
+    # M-732 (10/12/2026): pela API, quem não é admin não abre nada.
     auth_as(pessoa)
-    itens = (await client.get(f"/api/mail/mailboxes/{cena.goslin.id}/messages")).json()["items"]
-    assert [i["id"] for i in itens] == [str(ml)]
-    assert (await client.get(f"/api/mail/messages/{shopee}")).status_code == 404
-    pastas = (await client.get(f"/api/mail/mailboxes/{cena.goslin.id}/pastas")).json()["pastas"]
-    assert "problema shopee" not in {p["nome"] for p in pastas}
+    for path in (
+        f"/api/mail/mailboxes/{cena.goslin.id}/messages",
+        f"/api/mail/mailboxes/{cena.goslin.id}/pastas",
+        f"/api/mail/messages/{ml}",
+        f"/api/mail/messages/{shopee}",
+    ):
+        assert (await client.get(path)).status_code == 403, path
 
     # A conta inteira de novo: a linha das pastas some e ela vê as duas.
     auth_as(cena.dono)
@@ -296,8 +297,7 @@ async def test_pastas_marcadas_de_uma_conta(db, client, cena, make_user, auth_as
     assert r.json()["pastas"] == {}
     assert await db.scalar(select(MailLeitorPastas.user_id)) is None
     auth_as(pessoa)
-    itens = (await client.get(f"/api/mail/mailboxes/{cena.goslin.id}/messages")).json()["items"]
-    assert {i["id"] for i in itens} == {str(ml), str(shopee)}
+    assert (await client.get(f"/api/mail/mailboxes/{cena.goslin.id}/messages")).status_code == 403
 
     # Lista vazia ou chave fora do formato: recusa, nada muda.
     auth_as(cena.dono)

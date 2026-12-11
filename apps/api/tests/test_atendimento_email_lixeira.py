@@ -194,7 +194,7 @@ async def test_admin_fora_da_lista_de_operacao_nao_exclui(
 
 
 @pytest.mark.parametrize("restricao", ["nenhuma", "loja", "caixa"])
-async def test_operador_explicito_mantem_escopo_e_acesso_da_caixa(
+async def test_operador_explicito_nao_exclui_mais_m732(
     db,
     cena,
     client,
@@ -202,6 +202,8 @@ async def test_operador_explicito_mantem_escopo_e_acesso_da_caixa(
     make_user,
     restricao,
 ):
+    """M-732 (10/12/2026): a caixa de e-mail é só de administrador. A concessão de operação
+    (com excluir, na lista de leitores e com as lojas) não exclui mais nada."""
     meta = await _caso(db, cena)
     pessoa = await make_user(
         role=UserRole.USER,
@@ -216,8 +218,8 @@ async def test_operador_explicito_mantem_escopo_e_acesso_da_caixa(
     await db.commit()
     auth_as(pessoa)
     response = await client.post(_url(meta.conversa_id), json=await _snapshot(db, meta.conversa_id))
-    assert response.status_code == (200 if restricao == "nenhuma" else 404), response.text
-    assert await _excluidos(db) == ({meta.message_id} if restricao == "nenhuma" else set())
+    assert response.status_code == 403, response.text
+    assert await _excluidos(db) == set()
 
 
 async def test_snapshot_obrigatorio_com_fuso_e_atual(db, cena, client, auth_as):
@@ -403,7 +405,7 @@ async def test_lote_emails_nao_inclui_novas_chegadas_e_pode_restaurar(
 
 @pytest.mark.parametrize("tipo", ["conversas", "emails"])
 @pytest.mark.parametrize("restricao", ["nenhuma", "caixa", "loja"])
-async def test_lote_mantem_permissao_e_escopo_da_operacao_individual(
+async def test_lote_recusa_o_operador_como_a_operacao_individual_m732(
     db,
     cena,
     client,
@@ -412,6 +414,7 @@ async def test_lote_mantem_permissao_e_escopo_da_operacao_individual(
     tipo,
     restricao,
 ):
+    """M-732: o lote segue a mesma regra da exclusão de um item — só administrador."""
     meta = await _caso(db, cena)
     pessoa = await make_user(
         role=UserRole.USER,
@@ -428,13 +431,8 @@ async def test_lote_mantem_permissao_e_escopo_da_operacao_individual(
     ident = meta.conversa_id if tipo == "conversas" else meta.message_id
     item = {"id": str(ident), **await _snapshot(db, meta.conversa_id)}
     response = await client.post(LOTE, json={"tipo": tipo, "itens": [item]})
-    assert response.status_code == 200, response.text
-    # E-mail original segue o mesmo grant de sua Caixa inteira; conversa
-    # segue também o recorte por lojas do Atendimento.
-    permitido = restricao == "nenhuma" or (tipo == "emails" and restricao == "loja")
-    assert response.json()["excluidos"] == ([str(ident)] if permitido else [])
-    assert len(response.json()["falhas"]) == (0 if permitido else 1)
-    assert await _excluidos(db) == ({meta.message_id} if permitido else set())
+    assert response.status_code == 403, response.text
+    assert await _excluidos(db) == set()
 
 
 @pytest.mark.parametrize(

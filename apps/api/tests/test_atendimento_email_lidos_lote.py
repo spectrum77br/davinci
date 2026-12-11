@@ -114,24 +114,20 @@ async def test_lote_marca_exatamente_o_mesmo_recorte_da_lista(
     assert {str(i) for i in await _marcadas(db)} == esperados
 
 
-async def test_lote_aceita_leitor_da_aba_so_nas_lojas_dele(
+async def test_lote_recusa_quem_nao_e_admin_mesmo_com_a_aba_m732(
     db, cena, client, admin, make_user, auth_as
 ):
-    minha = await _conversa(db, plataforma="ml", integration_id=cena.ml.id)
+    """M-732 (10/12/2026): a aba E-mail é só de administrador. Quem tinha a concessão da aba
+    (e lia nas lojas dele) agora recebe 403 e nada é marcado."""
+    await _conversa(db, plataforma="ml", integration_id=cena.ml.id)
     await _conversa(db, plataforma="shopee", integration_id=cena.shopee.id)
-    await _conversa(db)
-    await _conversa(db, plataforma="ml", canal="chat", integration_id=cena.ml.id)
     leitor = await make_user(permissions={"atendimento_email_aba": {"view": True}})
     await dar_lojas(db, leitor, cena.ml)
-    auth_as(leitor)
-    r = await client.post(LOTE, json={"fila": "todas"})
-    assert r.status_code == 200, r.text
-    assert r.json() == {"conversas": 1}
-    assert await _marcadas(db) == {minha.id}
-    auth_as(await make_user(role=UserRole.USER))
-    r = await client.post(LOTE, json={"fila": "todas"})
-    assert r.status_code == 403, r.text
-    assert await _marcadas(db) == {minha.id}
+    for pessoa in (leitor, await make_user(role=UserRole.USER)):
+        auth_as(pessoa)
+        r = await client.post(LOTE, json={"fila": "todas"})
+        assert r.status_code == 403, r.text
+        assert await _marcadas(db) == set()
 
 
 async def test_chegada_durante_o_lote_nao_e_consumida(db, cena, client, admin):

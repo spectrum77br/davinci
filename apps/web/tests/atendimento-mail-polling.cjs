@@ -81,39 +81,12 @@ async function run() {
     assert.equal(m.state.draft, 'Keep this reply while folders synchronize')
     m.stop()
   }
-  for (const isAdmin of [true, false]) {
-    const m = mount({ isAdmin, canView: true, waitingReady: false }); await m.start()
-    m.props.waiting = 0; m.props.waitingReady = true; await settle()
-    assert.equal(m.state.section, 'mailboxes', 'sem filas pendentes, descobre as caixas ao receber a contagem')
-    assert.equal(m.count('/lista?'), 1)
-    m.stop()
-  }
   {
-    const m = mount({ isAdmin: false, canView: true }); await m.start()
-    assert.equal(m.state.section, 'mailboxes', 'sem escolha anterior, a descoberta de caixas mantém o destino de quem tem acesso')
+    // M-733: sem seções — ao abrir, descobre as caixas e lê a lista uma vez.
+    const m = mount({ isAdmin: true }); await m.start()
+    assert.equal(m.state.section, undefined)
     assert.equal(m.calls.filter((call) => call.url === '/api/mail/mailboxes').length, 1)
     assert.equal(m.count('/lista?'), 1)
-    m.stop()
-  }
-  {
-    const m = mount(); await m.start(); await m.state.openMessage('m1')
-    m.state.draft = 'Keep my unsent answer'; m.state.fromAddress = 'alias@example.com'; m.state.draftRequestId = 'keep-request'
-    const original = m.state.detail
-    const detailReads = m.count('/api/mail/messages/'), metadataReads = m.count('/api/mail/mailboxes') - m.count('/lista?') - m.count('/pastas')
-    m.data.first = page(['new-code', 'm1'])
-    await m.advance(5_000)
-    assert.equal(m.state.messages[0].id, 'new-code', 'new code appears after 5 seconds')
-    assert.equal(m.state.detail, original, 'body/iframe unchanged at 5 seconds')
-    assert.equal(m.count('/api/mail/messages/'), detailReads)
-    for (let i = 0; i < 5; i++) await m.advance(5_000)
-    assert.equal(m.count('/api/mail/messages/'), detailReads + 1, 'detail still refreshes every 30 seconds')
-    assert.equal(m.calls.filter((x) => x.url === '/api/mail/mailboxes').length, metadataReads + 1)
-    assert.equal(m.state.draft, 'Keep my unsent answer'); assert.equal(m.state.fromAddress, 'alias@example.com'); assert.equal(m.state.draftRequestId, 'keep-request')
-    assert.equal(m.state.detail.id, 'm1'); assert.equal(m.state.detail.reply.to, 'customer@example.com')
-    m.data.detail.outbox = [{ status: 'queued' }]; m.state.detail.outbox = [{ status: 'queued' }]
-    await m.advance(5_000)
-    assert.equal(m.count('/api/mail/messages/'), detailReads + 2, 'pending reply refreshes at 5 seconds')
-    assert.equal(m.calls.filter((x) => x.opts.method).length, 0, 'poll never sends or changes anything')
     m.stop()
   }
   {

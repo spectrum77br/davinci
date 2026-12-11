@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { ChevronDown, Download, Folder, MessageSquare, Paperclip, RefreshCw, Search, Send, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-vue-next'
-import { plataformaInfo, type ResumoLoja } from '~/components/AtendimentoPlataforma.vue'
+import { plataformaInfo } from '~/components/AtendimentoPlataforma.vue'
 import { useSelecaoLote, type RespostaLote } from '~/composables/useSelecaoLote'
-import type { ContagensDeConversa } from '~/components/AtendimentoMailFilas.vue'
 import type { MailAttachment } from '~/lib/mailHtml'
 import type { ComposeAction, ComposeSource } from '~/lib/mailCompose'
 
@@ -29,28 +28,13 @@ type IndexItem = { id: string; recebido_em: string; direcao: string; tem_anexos:
 type Outbox = { id: string; status: string; text: string; to: string; from_address: string; created_at: string; error_code: string | null; pode_conferir?: boolean }
 type Detail = Summary & { text: string; html?: string | null; to: string[]; cc: string[]; reply_to: string | null; attachments: MailAttachment[]; reply: { to: string; from_address: string | null; allowed_from_addresses?: string[]; can_reply: boolean; send_ready: boolean }; outbox: Outbox[] }
 
-// `canReadQueues` (04/11/2026, `atendimento_email_aba`) = vê todas as Filas, as
-// pastas e a saúde, recortadas pelas lojas dela na API, sem nenhuma ação.
-// `canOperate` = the person operates /atendimento (`atendimento_mexe`): sees the
-// Atendimento queues ("Filas", AtendimentoMailFilas). `canView` (13/10/2026) =
-// the person sees /atendimento (read-only included): email left the chat inbox,
-// so whoever read the email conversations there sees the conversation queues
-// here (site tickets, waiting for a reply) — only those. `stores` = the stores
-// of the /atendimento summary, to pick one for an email without store.
-// `waiting` (13/10/2026) = email conversations waiting for a reply (GET
-// /api/atendimento/email/contagens, read by the page): initial section only.
-// The badge uses conversationCounts.nao_lidas; reading never closes a ticket.
-// `paused` = the page shows an email conversation over this component (kept
-// mounted, hidden): no background refresh while nobody sees it.
-// `refreshTick` = goes up on every 30 s poll of the page (the number of the
-// E-mail tab): the conversation queues follow it (AtendimentoMailFilas `tique`).
-// `rememberedSection` (v-model) = the section the person clicked earlier in
-// this visit to /atendimento: the page keeps it, since this component mounts
-// again every time the E-mail tab opens.
-type Section = 'mailboxes' | 'queues' | 'admin'
-const props = withDefaults(defineProps<{ isAdmin: boolean; isRoleAdmin?: boolean; canOperate?: boolean; canReadQueues?: boolean; canManageQueues?: boolean; canView?: boolean; stores?: ResumoLoja[]; waiting?: number; waitingReady?: boolean; conversationCounts?: ContagensDeConversa | null; refreshConversationCounts?: () => Promise<void>; paused?: boolean; refreshTick?: number; rememberedSection?: '' | Section }>(), { waitingReady: true })
-const unreadCount = computed(() => props.conversationCounts?.nao_lidas?.total || 0)
-const emit = defineEmits<{ (e: 'openConversation', id: string): void; (e: 'update:rememberedSection', value: Section): void }>()
+// `isAdmin` = administrador E quem mexe no Atendimento (`atendimento_mexe`); `canOperate` = quem
+// mexe. M-733 (Harry 10/12/2026): saíram as Filas, a Administração, Pastas e regras e Configurar —
+// com elas, as propriedades das Filas (contagens, seção lembrada, lojas, "só ver").
+// `paused` = the page shows an email conversation over this component (kept mounted, hidden): no
+// background refresh while nobody sees it.
+const props = defineProps<{ isAdmin: boolean; canOperate?: boolean; paused?: boolean }>()
+const emit = defineEmits<{ (e: 'openConversation', id: string): void }>()
 const { api, url } = useApi()
 const mailboxes = ref<Mailbox[]>([])
 const mailboxId = ref('')
@@ -77,11 +61,6 @@ const fromAddress = ref('')
 const draftRequestId = ref('')
 const composer = ref<{ open: (action: ComposeAction, source: ComposeSource | null, text?: string, from?: string) => Promise<void>; composeAllowed: boolean } | null>(null)
 const composerActive = ref(false)
-const showSetup = ref(false)
-const setupBusy = ref(false)
-const setup = reactive({ label: '', address: '', aliases: '' })
-const newAgentToken = ref('')
-const newMailboxId = ref('')
 let listGeneration = 0
 let detailGeneration = 0
 // Folders/stores of the selected mailbox (empty = routes unavailable: no column).
@@ -150,44 +129,7 @@ const lojasDoFiltro = computed<string[]>(() => {
   return contasDaCaixa.value.filter((item) => plats.has(item.plataforma!)).map((item) => item.chave).sort()
 })
 const filtrando = computed(() => lojasDoFiltro.value.length > 0)
-// Sections (08/10/2026): "Caixas" is this screen, unchanged; "Filas" is the
-// Atendimento layer on top of it (emails without store/link, suspicious,
-// summaries, sends to review). Whoever is neither a mailbox owner nor an admin
-// lands on "Filas" when they can see it.
-// Who sees "Filas": whoever operates Atendimento (every queue) and whoever only
-// reads it (the conversation queues only — AtendimentoMailFilas `podeMexer`).
-const seesQueues = computed(() => !!props.canOperate || !!props.canView)
 const canAdminister = computed(() => props.isAdmin && !!props.canOperate)
-// A Administração (lista de usuários do e-mail): qualquer admin (12/11/2026,
-// "habilite o user harry potter"). `isAdmin` aqui é admin E quem mexe; o papel
-// de admin puro vem em `isRoleAdmin`.
-const canAdministerUsers = computed(() => props.isAdmin || !!props.isRoleAdmin)
-// Email waiting for a reply when the tab opens (13/10/2026 — it no longer
-// counts in the Caixa Humano): the tab opens on "Filas", admins and mailbox
-// owners included. Decided ONCE, when the tab opens (this component mounts
-// with it): the number changing later never moves someone working in
-// "Caixas", and a section clicked earlier in this visit wins (the page keeps
-// it across tab switches) — whoever picked "Caixas" keeps landing there.
-const initialSectionResolved = ref(props.waitingReady !== false)
-const chosenSection = ref<'' | Section>(props.rememberedSection || (initialSectionResolved.value && seesQueues.value && (props.waiting ?? 0) > 0 ? 'queues' : ''))
-function chooseSection(value: Section) {
-  if (sending.value || deleting.value || composerActive.value || resolving.value || (value === 'admin' && !canAdministerUsers.value)) return
-  chosenSection.value = value
-  emit('update:rememberedSection', value)
-}
-// M-732: saem as subabas — a aba E-mail é só a visão das caixas (e só para administrador).
-const section = computed<Section | 'loading'>(() => 'mailboxes')
-watch(() => props.waitingReady, (ready) => {
-  if (!ready || initialSectionResolved.value) return
-  // Só decide o destino inicial; uma seção escolhida pela pessoa ou lembrada
-  // da visita continua aberta quando a contagem chega mais tarde.
-  if (!chosenSection.value && seesQueues.value && (props.waiting ?? 0) > 0) chosenSection.value = 'queues'
-  initialSectionResolved.value = true
-  if (mounted && !disposed && (!props.isAdmin || !chosenSection.value)) void loadMailboxes()
-})
-// "Configurar": aliases and the Atendimento settings of the selected mailbox
-// (AtendimentoMailConfigurar) — admins who operate Atendimento only.
-const configuring = ref(false)
 const resolving = ref('')
 
 const pending = computed(() => detail.value?.outbox.some((job) => ['queued', 'leased', 'uncertain'].includes(job.status)) ?? false)
@@ -285,12 +227,12 @@ function listKey() {
 }
 
 async function loadFolders(): Promise<void> {
-  if (disposed || deleting.value || section.value !== 'mailboxes') return
+  if (disposed || deleting.value) return
   const key = listKey()
   if (folderRequest) {
     const previous = folderRequest
     await previous.promise
-    if (disposed || section.value !== 'mailboxes' || key !== listKey() || previous.key === key) return
+    if (disposed || key !== listKey() || previous.key === key) return
     return loadFolders()
   }
   const promise = readFolders(key)
@@ -308,7 +250,7 @@ async function readFolders(key: string) {
   const search = query.toString()
   try {
     const result = await api<{ pastas: FolderItem[]; lojas: StoreItem[]; faltam: number; inventario_tuta?: InventarioTuta | null; acesso_versao?: string }>(`/api/mail/mailboxes/${id}/pastas${search ? `?${search}` : ''}`, READ_OPTIONS)
-    if (disposed || section.value !== 'mailboxes' || generation !== foldersGeneration || key !== listKey()) return
+    if (disposed || generation !== foldersGeneration || key !== listKey()) return
     const scopeChanged = accessVersion.value !== null && !!result.acesso_versao && accessVersion.value !== result.acesso_versao
     if (result.acesso_versao) accessVersion.value = result.acesso_versao
     folders.value = result.pastas
@@ -354,7 +296,7 @@ async function readFolders(key: string) {
 // The list first (its route indexes what just arrived), then the counts, so
 // both read the same index.
 async function loadList() {
-  if (disposed || deleting.value || section.value !== 'mailboxes') return
+  if (disposed || deleting.value) return
   const key = listKey()
   await loadMessages()
   if (!disposed && key === listKey()) await loadFolders()
@@ -372,7 +314,7 @@ function resetList() {
 }
 
 function chooseFilter(kind: 'folder' | 'store', value: string | null) {
-  if (sending.value || deleting.value || disposed || section.value !== 'mailboxes') return
+  if (sending.value || deleting.value || disposed) return
   if (kind !== 'folder') return // M-732: a conta é escolhida na linha do filtro
   folderId.value = value
   resetList()
@@ -381,7 +323,7 @@ function chooseFilter(kind: 'folder' | 'store', value: string | null) {
 
 // O filtro Plataforma/Conta mudou: relê a lista e os números (só se o que vai ao servidor mudou).
 function aplicarFiltro(antes: string) {
-  if (disposed || section.value !== 'mailboxes' || antes === JSON.stringify(lojasDoFiltro.value)) return
+  if (disposed || antes === JSON.stringify(lojasDoFiltro.value)) return
   resetList()
   void loadList()
 }
@@ -434,7 +376,7 @@ function novaMensagem() {
 // Search runs on Enter/Buscar: encrypted mail is searched on the server,
 // beyond the loaded page. Changing the list never discards an open reply.
 function submitSearch() {
-  if (sending.value || deleting.value || disposed || !mailboxId.value || section.value !== 'mailboxes') return
+  if (sending.value || deleting.value || disposed || !mailboxId.value) return
   const term = searchInput.value.trim().slice(0, 120)
   searchInput.value = term
   if (term === searchTerm.value) { void refresh(); return }
@@ -464,18 +406,7 @@ async function loadMailboxes() {
         mailboxId.value = primary?.id || result.items[0]?.id || ''
       }
     } catch (reason) {
-      if (disposed) return
-      // A permissão da aba, sozinha, só abre Filas. Uma seleção anterior de
-      // Caixas não pode manter a pessoa numa seção cujo acesso foi recusado.
-      if (!props.isAdmin && Number((reason as any)?.status ?? (reason as any)?.statusCode ?? (reason as any)?.response?.status) === 403) {
-        mailboxes.value = []
-        mailboxId.value = ''
-        error.value = ''
-        if (seesQueues.value && chosenSection.value !== 'queues') {
-          chosenSection.value = 'queues'
-          emit('update:rememberedSection', 'queues')
-        }
-      } else error.value = errorText(reason)
+      if (!disposed) error.value = errorText(reason)
     }
   })()
   mailboxRequest = promise
@@ -485,12 +416,12 @@ async function loadMailboxes() {
 // Share the current read instead of invalidating a page that is still loading.
 // A different box/filter waits for that read, then fetches its own selection.
 async function loadMessages(append = false, preservePages = false): Promise<void> {
-  if (disposed || deleting.value || section.value !== 'mailboxes') return
+  if (disposed || deleting.value) return
   const key = listKey()
   if (listRequest) {
     const previous = listRequest
     await previous.promise
-    if (disposed || section.value !== 'mailboxes' || key !== listKey()) return
+    if (disposed || key !== listKey()) return
     if (previous.key === key && previous.append === append) return
     return loadMessages(append, preservePages)
   }
@@ -528,7 +459,7 @@ async function readMessages(append: boolean, preservePages: boolean, key: string
   const generation = ++listGeneration
   const id = mailboxId.value
   loading.value = true
-  const current = () => !disposed && !deleting.value && section.value === 'mailboxes' && generation === listGeneration && key === listKey()
+  const current = () => !disposed && !deleting.value && generation === listGeneration && key === listKey()
   try {
     if (!append || listSource.value === 'index') {
       let indexed = await loadIndexed(id, append).catch((reason) => {
@@ -568,7 +499,7 @@ async function readMessages(append: boolean, preservePages: boolean, key: string
 }
 
 async function openMessage(id: string, preserveDraft = false) {
-  if (disposed || deleting.value || section.value !== 'mailboxes') return
+  if (disposed || deleting.value) return
   if (!preserveDraft && draft.value.trim() && detail.value?.id !== id && !window.confirm('Descartar o rascunho desta resposta e abrir outra mensagem?')) return
   const listed = messages.value.find((item) => item.id === id)
   if (listed || !preserveDraft) openedSummary.value = listed?.store ? listed : null
@@ -586,7 +517,7 @@ async function openMessage(id: string, preserveDraft = false) {
   error.value = ''
   try {
     const result = await api<Detail>(`/api/mail/messages/${id}`, READ_OPTIONS)
-    if (disposed || section.value !== 'mailboxes' || generation !== detailGeneration || mailboxId.value !== selectedMailbox) return
+    if (disposed || generation !== detailGeneration || mailboxId.value !== selectedMailbox) return
     detail.value = result
     lastDetailAt = Date.now()
     if (!preserveDraft) fromAddress.value = result.reply.from_address || replyAddresses.value[0] || ''
@@ -601,7 +532,7 @@ async function openMessage(id: string, preserveDraft = false) {
 // One refresh at a time, including manual clicks and the two resume events.
 // A manual request during polling is fulfilled as a full refresh afterwards.
 async function refresh(background = false): Promise<void> {
-  if (disposed || deleting.value || section.value !== 'mailboxes') return
+  if (disposed || deleting.value) return
   if (!background) manualRefreshRequested = true
   if (refreshRequest) return refreshRequest
   const promise = (async () => {
@@ -610,18 +541,18 @@ async function refresh(background = false): Promise<void> {
       manualRefreshRequested = false
       if (full) error.value = ''
       if (full || Date.now() - lastMailboxesAt >= METADATA_MS) await loadMailboxes()
-      if (disposed || deleting.value || section.value !== 'mailboxes' || (background && document.hidden)) return
+      if (disposed || deleting.value || (background && document.hidden)) return
       const key = listKey()
       // Keep the search and its older pages until an explicit refresh. A
       // five-second poll must not repeatedly decrypt the same mailbox or
       // replace progress with an empty first scan. Access/detail still refresh.
       if (full || !searchTerm.value) await loadMessages(false, !full)
-      if (disposed || deleting.value || section.value !== 'mailboxes' || key !== listKey() || (background && document.hidden)) return
+      if (disposed || deleting.value || key !== listKey() || (background && document.hidden)) return
       if (manualRefreshRequested && !full) continue
       if (full || organizing.value || Date.now() - lastFoldersAt >= METADATA_MS) await loadFolders()
-      if (disposed || deleting.value || section.value !== 'mailboxes' || key !== listKey() || (background && document.hidden)) return
+      if (disposed || deleting.value || key !== listKey() || (background && document.hidden)) return
       if (detail.value && (full || pending.value || Date.now() - lastDetailAt >= METADATA_MS)) await openMessage(detail.value.id, true)
-    } while (manualRefreshRequested && !disposed && section.value === 'mailboxes')
+    } while (manualRefreshRequested && !disposed)
   })()
   refreshRequest = promise
   try { await promise } finally { if (refreshRequest === promise) refreshRequest = null }
@@ -630,12 +561,12 @@ async function refresh(background = false): Promise<void> {
 function schedulePoll() {
   clearTimeout(timer)
   timer = undefined
-  if (!mounted || disposed || document.hidden || props.paused || section.value !== 'mailboxes') return
+  if (!mounted || disposed || document.hidden || props.paused) return
   timer = setTimeout(() => { timer = undefined; void poll() }, POLL_MS)
 }
 
 async function poll() {
-  if (!mounted || disposed || document.hidden || props.paused || section.value !== 'mailboxes') return
+  if (!mounted || disposed || document.hidden || props.paused) return
   try {
     if (!sending.value && !deleting.value && !resolving.value) await refresh(true)
   } finally { schedulePoll() }
@@ -673,24 +604,6 @@ watch(mailboxId, () => {
   void loadList()
 })
 
-async function createMailbox() {
-  if (setupBusy.value) return
-  setupBusy.value = true
-  error.value = ''
-  try {
-    const created = await api<Mailbox & { agent_token: string }>('/api/mail/mailboxes', {
-      method: 'POST', body: { label: setup.label.trim(), address: setup.address.trim(), aliases: setup.aliases.split(/[\n,;]/).map((item) => item.trim()).filter(Boolean) },
-    })
-    newAgentToken.value = created.agent_token
-    newMailboxId.value = created.id
-    showSetup.value = false
-    setup.label = ''; setup.address = ''; setup.aliases = ''
-    await loadMailboxes()
-    mailboxId.value = created.id
-  } catch (reason) { error.value = errorText(reason) }
-  finally { setupBusy.value = false }
-}
-
 async function changeSending() {
   if (!mailbox.value || !props.isAdmin || readOnly.value) return
   const enabled = !mailbox.value.send_enabled
@@ -706,6 +619,8 @@ async function openComposer(action: ComposeAction) {
   await composer.value?.open(action, detail.value, action === 'reply' ? draft.value : '', fromAddress.value)
 }
 async function composerSent(sourceId: string | null) {
+  // M-733: sem a tela Meus envios — o aviso fica aqui; a resposta a um e-mail aparece no e-mail aberto.
+  notice.value = 'Mensagem registrada para envio pelo Mac. Ela aparece nos Enviados do Tuta quando sair.'
   if (sourceId && detail.value?.id === sourceId) {
     draft.value = ''; draftRequestId.value = ''
     await openMessage(sourceId, true)
@@ -832,22 +747,6 @@ function atualizar() {
   void refresh()
 }
 
-function changedAdministration() {
-  ++detailGeneration
-  resetList()
-  detail.value = null; openedSummary.value = null
-  folders.value = []; mailStores.value = []; organizing.value = 0
-}
-watch(section, (value, previous) => {
-  if (value !== 'mailboxes') {
-    clearTimeout(timer); timer = undefined
-    ++detailGeneration; ++listGeneration; ++foldersGeneration; ++selectionEpoch
-    loading.value = false
-    manualRefreshRequested = false
-    deleteTarget.value = null
-  } else if (previous !== 'mailboxes' && mounted) resumePolling()
-}, { flush: 'sync' })
-
 // Paused (an email conversation open over this tab): stop; back: refresh now.
 watch(() => props.paused, (paused) => {
   if (paused) {
@@ -856,21 +755,15 @@ watch(() => props.paused, (paused) => {
   } else resumePolling()
 })
 
-// A mailbox was just registered: open its settings (aliases, Atendimento).
-watch(newMailboxId, (id) => { if (id && props.isAdmin) configuring.value = true })
-
 onMounted(async () => {
   mounted = true
   document.addEventListener('click', fecharMenu)
   document.addEventListener('keydown', fecharMenuNoEsc)
   document.addEventListener('visibilitychange', resumePolling)
   window.addEventListener('focus', resumePolling)
-  // Leitores precisam descobrir as caixas autorizadas mesmo começando nas
-  // Filas: o botão Caixas depende dessa lista. Quem só tem acesso à aba recebe
-  // 403 e continua nas Filas. Administradores já veem o botão sem essa consulta.
-  if ((initialSectionResolved.value && (!props.isAdmin || !chosenSection.value)) || section.value === 'mailboxes') await loadMailboxes()
+  await loadMailboxes()
   if (!disposed) {
-    if (section.value === 'mailboxes') await loadList()
+    await loadList()
     schedulePoll()
   }
 })
@@ -953,7 +846,6 @@ onBeforeUnmount(() => {
         v-if="canCompose"
         ref="composer"
         :key="mailbox.id"
-        sem-barra
         :mailbox-id="mailbox.id"
         :mailbox-label="mailbox.label"
         :own-addresses="mailbox.aliases"

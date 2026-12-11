@@ -125,29 +125,22 @@ async def test_selecao_emails_tem_o_mesmo_recorte_da_lista(db, cena, client, adm
     assert {i["id"] for i in r.json()["itens"]} == esperados
 
 
-async def test_selecao_respeita_lojas_acesso_da_caixa_e_lixeira(
+async def test_selecao_recusa_quem_nao_e_admin_mesmo_com_excluir_m732(
     db, cena, client, make_user, auth_as
 ):
+    """M-732 (10/12/2026): a caixa de e-mail é só de administrador. Com a operação (excluir),
+    a aba e as lojas, quem não é admin recebe 403 e não fica sabendo de nada."""
     grant = {"atendimento_email_operacao": {"view": True, "edit": True, "delete": True},
              "atendimento_email_aba": {"view": True}}
     user = await make_user(permissions=grant)
     await dar_lojas(db, user, cena.ml)
-    minha = await _conversa(db, plataforma="ml", integration_id=cena.ml.id)
-    await _conversa(db, plataforma="shopee", integration_id=cena.shopee.id)
-    await _conversa(db)
-    await _conversa(db, plataforma="ml", canal="chat", integration_id=cena.ml.id)
-    meu = await _raw(db, cena, integration_id=cena.ml.id)
-    await _raw(db, cena, integration_id=cena.shopee.id)
-    apagado = await _raw(db, cena, integration_id=cena.ml.id)
-    db.add(MailLixeira(message_id=apagado, excluido_em=AGORA))
-    await db.commit()
+    await _conversa(db, plataforma="ml", integration_id=cena.ml.id)
+    await _raw(db, cena, integration_id=cena.ml.id)
     auth_as(user)
-    r = await client.post(SELECAO, json={"fila": "todas"})
-    assert r.status_code == 200, r.text
-    assert {i["id"] for i in r.json()["itens"]} == {str(minha.id)}
-    r = await client.post(SELECAO, json={"fila": "sem_loja"})
-    assert r.status_code == 200, r.text
-    assert r.json()["itens"] == [{"id": str(meu)}]
+    for fila in ("todas", "sem_loja"):
+        r = await client.post(SELECAO, json={"fila": fila})
+        assert r.status_code == 403, (fila, r.text)
+        assert "itens" not in r.json()
 
 
 @pytest.mark.parametrize("permissions", [{}, {"atendimento_email_aba": {"view": True}},

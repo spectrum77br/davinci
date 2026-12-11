@@ -23,12 +23,17 @@ pode ver a não ser admin né, já no atendimento eles vão ver só das caixas
 dele". A aba E-mail volta a ser só de admin e `acesso.responde_email` não
 concede mais nada: com ver+editar, quem não é dono/admin NÃO responde nem
 escreve e-mail novo (os testes de antes, do marrocos respondendo, saíram).
+
+M-732 (10/12/2026): a caixa de e-mail é só de administrador, e por inteiro — quem não é admin
+nem lista as caixas: toda rota recusa com 403 (`admin_only`), com ou sem a permissão, leitor
+da caixa ou não, e nada entra na fila.
 """
 
 from __future__ import annotations
 
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 
 from app.models import UserRole
@@ -58,59 +63,28 @@ async def _responde(client, message_id, texto="Resposta do marrocos"):
     )
 
 
-async def test_so_ver_continua_sem_responder(client, account, make_user, auth_as, db):  # noqa: F811
-    message_id, pessoa = await _cena(client, account, make_user, permissoes=SO_VE)
-    auth_as(pessoa)
-    itens = (await client.get(f"{ROOT}/mailboxes")).json()["items"]
-    assert itens[0]["pode_responder"] is False
-    assert (await _responde(client, message_id)).status_code == 404
-    assert await db.scalar(select(MailOutbox.id)) is None
-
-
-async def test_sem_ver_a_caixa_nao_responde(client, account, make_user, auth_as, db):  # noqa: F811
-    message_id, pessoa = await _cena(client, account, make_user, permissoes=RESPONDE, leitor=False)
-    auth_as(pessoa)
-    assert (await client.get(f"{ROOT}/mailboxes")).json()["items"] == []
-    assert (await _responde(client, message_id)).status_code == 404
-    assert await db.scalar(select(MailOutbox.id)) is None
-
-
-async def test_so_ver_nao_escreve_novo(client, account, make_user, auth_as, db):  # noqa: F811
-    _, pessoa = await _cena(client, account, make_user, permissoes=SO_VE)
-    box = account["mailbox"]["id"]
-    auth_as(pessoa)
-    assert (await client.get(f"{ROOT}/mailboxes")).json()["items"][0]["pode_compor"] is False
-    contexto = (await client.get(f"{ROOT}/mailboxes/{box}/compose-context")).json()
-    assert contexto["can_compose"] is False
-    assert (await send(client, account, compose())).status_code == 403
-    assert (await client.post(f"{ROOT}/mailboxes/{box}/drafts", json={})).status_code == 403
-    assert await db.scalar(select(MailOutbox.id)) is None
-
-
-async def test_sem_ver_a_caixa_nao_escreve_novo(client, account, make_user, auth_as, db):  # noqa: F811
-    _, pessoa = await _cena(client, account, make_user, permissoes=RESPONDE, leitor=False)
-    auth_as(pessoa)
-    assert (await send(client, account, compose())).status_code == 404
-    assert await db.scalar(select(MailOutbox.id)) is None
-
-
-async def test_desde_30_10_a_permissao_nao_responde_nem_escreve(
+@pytest.mark.parametrize(
+    ("permissoes", "leitor"),
+    [(SO_VE, True), (RESPONDE, True), (RESPONDE, False)],
+)
+async def test_quem_nao_e_admin_nao_le_responde_nem_escreve_m732(
     client,
     account,  # noqa: F811
     make_user,
     auth_as,
     db,
+    permissoes,
+    leitor,
 ):
-    message_id, marrocos = await _cena(client, account, make_user, permissoes=RESPONDE)
-    auth_as(marrocos)
-    itens = (await client.get(f"{ROOT}/mailboxes")).json()["items"]
-    assert itens[0]["pode_responder"] is False
-    assert (await _responde(client, message_id)).status_code == 404
+    message_id, pessoa = await _cena(
+        client, account, make_user, permissoes=permissoes, leitor=leitor
+    )
     box = account["mailbox"]["id"]
-    assert (await client.get(f"{ROOT}/mailboxes/{box}/compose-context")).json()[
-        "can_compose"
-    ] is False
-    assert (
-        await send(client, account, compose(text="Mensagem nova do marrocos"))
-    ).status_code == 403
+    auth_as(pessoa)
+    for path in (f"{ROOT}/mailboxes", f"{ROOT}/mailboxes/{box}/compose-context"):
+        r = await client.get(path)
+        assert r.status_code == 403 and r.json()["detail"]["code"] == "admin_only", (path, r.text)
+    assert (await _responde(client, message_id)).status_code == 403
+    assert (await send(client, account, compose())).status_code == 403
+    assert (await client.post(f"{ROOT}/mailboxes/{box}/drafts", json={})).status_code == 403
     assert await db.scalar(select(MailOutbox.id)) is None

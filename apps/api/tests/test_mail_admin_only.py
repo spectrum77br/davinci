@@ -49,7 +49,9 @@ def human_routes(box, mid, aid, job, draft):
     ]
 
 
-@pytest.mark.parametrize("tipo", ["comum", "dono", "leitor", "permissoes_antigas", "aba_apenas"])
+@pytest.mark.parametrize(
+    "tipo", ["comum", "dono", "leitor", "permissoes_antigas", "aba_apenas", "leitura", "operacao"],
+)
 async def test_central_recusa_todas_rotas_humanas_sem_admin(
     client, account, db, make_user, auth_as, tipo,
 ):
@@ -67,15 +69,19 @@ async def test_central_recusa_todas_rotas_humanas_sem_admin(
     permissions = {"atendimento_email": {"view": True, "edit": True, "delete": True}}
     if tipo == "aba_apenas":
         permissions = {"atendimento_email_aba": {"view": True, "edit": True}}
-    user = await make_user(
-        permissions=permissions if tipo in {"permissoes_antigas", "aba_apenas"} else {}
-    )
+    # M-732 (10/12/2026): as concessões novas de leitura e de operação também não abrem a caixa.
+    if tipo == "leitura":
+        permissions = {"atendimento_email_leitura": {"view": True, "edit": True, "delete": True}}
+    if tipo == "operacao":
+        permissions = {"atendimento_email_operacao": {"view": True, "edit": True, "delete": True}}
+    concedidas = {"permissoes_antigas", "aba_apenas", "leitura", "operacao"}
+    user = await make_user(permissions=permissions if tipo in concedidas else {})
     mailbox = await db.get(MailMailbox, UUID(box))
     draft = await db.get(MailDraft, UUID(draft_response.json()["id"]))
     job = await db.get(MailOutbox, UUID(queued.json()["id"]))
     if tipo == "dono":
         mailbox.owner_user_id = user.id
-    if tipo in {"leitor", "permissoes_antigas", "aba_apenas"}:
+    if tipo in {"leitor", "permissoes_antigas", "aba_apenas", "leitura", "operacao"}:
         db.add(MailMailboxSettings(mailbox_id=mailbox.id, leitores=[str(user.id)]))
     # Mesmo ser autor dos objetos da caixa não substitui a função de admin.
     draft.author_user_id = user.id
@@ -164,18 +170,16 @@ def test_novas_rotas_humanas_nao_podem_ficar_sem_trava_admin():
 
 
 @pytest.mark.parametrize("dono", [False, True])
-async def test_excecao_nova_le_so_a_caixa_liberada_sem_poder_escrever(
+async def test_excecao_de_leitura_nao_abre_mais_a_caixa_m732(
     client, account, db, make_user, auth_as, dono,
 ):
+    """De 12/11 a 10/12/2026, `atendimento_email_leitura` + dono ou leitor da caixa lia a caixa
+    liberada. M-732 (10/12/2026): só administrador — toda rota humana recusa, sem escrever."""
     box = account["mailbox"]["id"]
     mid = await ingest(client, account)
-    await de_loja(db, UUID(mid))  # 12/11/2026: o leitor vê só o e-mail das lojas
+    await de_loja(db, UUID(mid))
     aid = (await client.get(f"{ROOT}/messages/{mid}")).json()["attachments"][0]["id"]
     await enable(client, account)
-    other = await client.post(f"{ROOT}/mailboxes", json={
-        "label": "Caixa não autorizada", "address": "restricted@example.com",
-    })
-    assert other.status_code == 201
     user = await make_user(permissions={
         "atendimento_email_leitura": {"view": True, "edit": False, "delete": False},
         "atendimento_email": {"view": True, "edit": True, "delete": False},
@@ -187,38 +191,20 @@ async def test_excecao_nova_le_so_a_caixa_liberada_sem_poder_escrever(
         db.add(MailMailboxSettings(mailbox_id=mailbox.id, leitores=[str(user.id)]))
     await db.commit()
     auth_as(user)
-    paths = {
-        f"{ROOT}/mailboxes", f"{ROOT}/mailboxes/{box}/messages", f"{ROOT}/messages/{mid}",
-        f"{ROOT}/attachments/{aid}", f"{ROOT}/mailboxes/{box}/pastas",
-        f"{ROOT}/mailboxes/{box}/lista",
-    }
     for method, path, body in human_routes(box, mid, aid, uuid4(), uuid4()):
         result = await getattr(client, method)(path, **({"json": body} if body is not None else {}))
-        if method == "get" and path in paths:
-            assert result.status_code == 200, (path, result.text)
-        else:
-            assert result.status_code == 403, (method, path, result.text)
-    listed = (await client.get(f"{ROOT}/mailboxes")).json()["items"]
-    assert len(listed) == 1 and listed[0]["id"] == box
-    assert listed[0]["so_leitura"] is True
-    assert listed[0]["pode_responder"] is listed[0]["pode_compor"] is False
-    detail = (await client.get(f"{ROOT}/messages/{mid}")).json()
-    assert detail["reply"]["can_reply"] is False
-    assert (await client.get(f"{ROOT}/mailboxes/{other.json()['id']}/messages")).status_code == 404
+        assert result.status_code == 403, (method, path, result.text)
+        assert result.json()["detail"]["code"] == "admin_only", (method, path)
     assert await db.scalar(select(func.count()).select_from(MailOutbox)) == 0
 
-    # Retirar somente a nova permissão fecha inclusive links diretos antigos.
-    user.permissions = {"atendimento_email": {"view": True, "edit": True}}
-    await db.commit()
-    for path in paths:
-        assert (await client.get(path)).status_code == 403
 
-
-async def test_permissao_nova_sem_concessao_de_caixa_nao_libera_conteudo(
+async def test_permissao_de_leitura_sem_caixa_tambem_recusa_m732(
     client, account, db, make_user, auth_as,
 ):
     mid = await ingest(client, account)
     user = await make_user(permissions={"atendimento_email_leitura": {"view": True}})
     auth_as(user)
-    assert (await client.get(f"{ROOT}/mailboxes")).json() == {"items": []}
-    assert (await client.get(f"{ROOT}/messages/{mid}")).status_code == 404
+    for path in (f"{ROOT}/mailboxes", f"{ROOT}/messages/{mid}"):
+        result = await client.get(path)
+        assert result.status_code == 403, (path, result.text)
+        assert result.json()["detail"]["code"] == "admin_only", path

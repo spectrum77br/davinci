@@ -19,7 +19,7 @@ import {
   type Resumo,
 } from '~/components/AtendimentoPlataforma.vue'
 import type { FiltrosLista } from '~/components/AtendimentoLista.vue'
-import type { ContagensDeConversa } from '~/components/AtendimentoMailFilas.vue'
+import type { ContagensDeConversa } from '~/components/AtendimentoLojas.vue'
 import { emailsDoSite, gruposDoSite, sitesSemANaoLida } from '~/components/AtendimentoLojas.vue'
 import type { EmailDaCaixa, EmailsDaLoja, EscolhaEmail, GrupoDaBarra, SiteDaBarra } from '~/components/AtendimentoLojas.vue'
 import { GRUPOS_CAIXA, plataformasDoValor, topoDoValor } from '~/components/AtendimentoFiltroPlataforma.vue'
@@ -138,24 +138,11 @@ const isAdmin = computed(() => mexe.value && ehAdmin.value)
 const canSugerir = computed(() => auth.user?.atendimento === true)
 const agora = useRelogio()
 
-// Administradores e usuários expressamente autorizados veem a aba. A permissão
-// `atendimento_email_aba` permite ver as Filas; `atendimento_email_leitura`
-// também permite ler as caixas liberadas pelo servidor. Nenhuma delas habilita
-// alterações. A permissão legada `atendimento_email` não reabre a aba.
 // Sem acesso, links para `?tab=mail` e `abrirAba('mail')` voltam à Caixa.
-const podeVerAbaEmail = useCan('atendimento_email_aba', 'view')
-const podeLerCaixaEmail = useCan('atendimento_email_leitura', 'view')
-const podeOperarCaixaEmail = useCan('atendimento_email_operacao', 'view')
-const podeEditarCaixaEmail = useCan('atendimento_email_operacao', 'edit')
-const podeApagarCaixaEmail = useCan('atendimento_email_operacao', 'delete')
-const podeExcluirNasFilasEmail = computed(() => ehAdmin.value ? mexe.value : podeOperarCaixaEmail.value && podeEditarCaixaEmail.value && podeApagarCaixaEmail.value)
 // M-732/M-733 (Harry 10/12/2026, Prévia 139): "A caixa de e-mail só pode ser acessada por usuário do
 // tipo administrador" — administrador = perfil Administrador no cadastro de usuários. As permissões
 // `atendimento_email_*` não abrem mais a aba; a Caixa do Atendimento não muda.
 const veAbaEmail = computed(() => ehAdmin.value)
-// Quem lê TODAS as Filas (04/11/2026): quem mexe, e quem não é admin e tem a
-// permissão da aba, nas lojas dele (a mesma conta de `acesso.le_filas_email`).
-const leFilasEmail = computed(() => (mexe.value && ehAdmin.value) || (!ehAdmin.value && podeVerAbaEmail.value))
 function abasDe(veEmail: boolean) {
   return ABAS.filter((a) => (a.value !== 'mail' || veEmail) && (a.value !== 'gerente' || ABA_GERENTE_NA_TELA))
 }
@@ -254,13 +241,9 @@ async function zerarNaoLidas() {
   }
 }
 
-// A aba E-mail avisa quantas conversas ainda não foram lidas no DaVinci.
-// `aguardando` continua indicando trabalho pendente, sem virar notificação
-// depois de marcar como lido. Relido junto com o /resumo
-// (o polling de 30 s, o "atualizar") e quando a conversa de e-mail muda.
-// Na Caixa (27/10/2026) a MESMA leitura traz também os números por loja
-// (`?por_loja=true`): o ampliável de e-mails da barra de lojas.
-const emailContagens = ref<ContagensDeConversa | null>(null)
+// GET /api/atendimento/email/contagens?por_loja=true (27/10/2026): o ampliável de e-mails da barra
+// de lojas da Caixa. Relido junto com o /resumo (o polling de 30 s, o "atualizar") e quando a
+// conversa de e-mail muda.
 // A última leitura COM os números por loja e as pastas da barra (a API manda a
 // lista: a escolha do dono mora lá, GRUPOS_EMAIL_NA_BARRA_DE_LOJAS) e a janela.
 const emailPorLoja = ref<EmailsDaLoja[] | null>(null)
@@ -272,27 +255,20 @@ const emailGruposNaBarra = ref<GrupoDaBarra[]>([])
 // desde 01/12/2026 também para quem tem Atendimento › Sites, só com SAC e Laudo).
 const emailSitesNaBarra = ref<SiteDaBarra[]>([])
 const emailDias = ref(30)
-const emailContagensProntas = ref(false)
-const emailEsperando = computed(() => emailContagens.value?.aguardando || 0)
-// O número da aba E-mail (as não lidas) saiu da aba na M-729 (10/12/2026); a contagem segue
-// servindo às Filas e às caixas da barra.
-// Sobe a cada tique do polling: as Filas da aba E-mail se releem junto com o número.
+// O número da aba E-mail saiu na M-729 e as Filas na M-733 (10/12/2026): a contagem serve só às
+// caixas da barra de lojas da Caixa (`?por_loja=true`).
+// Sobe a cada tique do polling: os e-mails da loja e do site na Caixa se releem junto com o número.
 const emailTique = ref(0)
-// A seção da aba E-mail que a pessoa escolheu nesta visita (Caixas | Filas):
-// o AtendimentoMail monta de novo a cada vez que a aba abre e respeita a escolha.
-const emailSecao = ref<'' | 'mailboxes' | 'queues' | 'admin'>('')
 let geracaoContagensEmail = 0
 async function carregarContagensEmail() {
   // Sem o /atendimento, sem as conversas de e-mail (a rota recusaria): não pergunta.
   if (!canSugerir.value) return
-  // Quem não vê a aba E-mail não tem o número dela: só a barra pergunta.
-  const porLoja = querPorLoja.value
-  if (!porLoja && !veAbaEmail.value) return
+  // Só a barra de lojas da Caixa pergunta (M-733: a aba E-mail não tem mais contadores).
+  if (!querPorLoja.value) return
   const g = ++geracaoContagensEmail
   try {
-    const recebidas = await api<ContagensDeConversa>(porLoja ? '/api/atendimento/email/contagens?por_loja=true' : '/api/atendimento/email/contagens')
+    const recebidas = await api<ContagensDeConversa>('/api/atendimento/email/contagens?por_loja=true')
     if (g !== geracaoContagensEmail) return
-    emailContagens.value = recebidas
     // Os números por loja ficam até a próxima leitura com eles (voltar da aba
     // E-mail para a Caixa não apaga as setas enquanto a nova leitura chega).
     if (Array.isArray(recebidas?.por_loja)) {
@@ -302,9 +278,7 @@ async function carregarContagensEmail() {
       emailDias.value = Number(recebidas.dias) || 30
     }
   } catch {
-    // só o número da aba
-  } finally {
-    if (g === geracaoContagensEmail) emailContagensProntas.value = true
+    // a barra fica com a leitura anterior
   }
 }
 
@@ -1379,7 +1353,7 @@ watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
             <AtendimentoConversa
               :key="`${emailConversa}:${emailConversaVersao}`"
               :conversa-id="emailConversa"
-              :can-edit="(ehAdmin || podeVerAbaEmail) && canResponder"
+              :can-edit="ehAdmin && canResponder"
               :can-sugerir="canSugerir"
               :modelos="modelos"
               :flags="resumo?.flags || null"
@@ -1397,19 +1371,8 @@ watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
       <LazyAtendimentoMail
         v-show="!emailConversa"
         :is-admin="isAdmin"
-        :is-role-admin="ehAdmin"
         :can-operate="mexe && ehAdmin"
-        :can-read-queues="leFilasEmail"
-        :can-manage-queues="podeExcluirNasFilasEmail"
-        :can-view="canSugerir"
-        :stores="resumo?.lojas || []"
-        :waiting="emailEsperando"
-        :waiting-ready="emailContagensProntas"
-        :conversation-counts="emailContagens"
-        :refresh-conversation-counts="carregarContagensEmail"
         :paused="!!emailConversa"
-        :refresh-tick="emailTique"
-        v-model:remembered-section="emailSecao"
         @open-conversation="abrirConversaDoEmail"
       />
     </template>
