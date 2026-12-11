@@ -208,7 +208,13 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   // nada a mais (excluir produto continua só do administrador).
   estoque_produtos:
     'Estoque — aba Produtos (Ver: a lista e a página do produto só para olhar, com o Custo · Editar: altera Descrição, Cor, Produto modelo, Garantia, EAN, medidas e peso · Excluir: nada a mais · só nas tags de estoque da pessoa)',
-  erp_pedidos: 'Pedidos (só ver, nas tags de estoque e nas lojas da equipe da pessoa)',
+  // 11/12/2026 (dono: "acesso tem que valer no cadastro de grupos"; e, na alteração de produto do pedido, "a do
+  // Marco"): o texto diz o que o servidor faz com cada caixinha. Ver abre a tela (services/erp_acesso.ve_pedidos);
+  // Editar e Excluir ninguém lê; alterar, incluir e tirar produto do pedido é da EQUIPE, não da caixinha
+  // (erp_acesso.altera_produtos_do_pedido: o administrador e as três equipes de venda); o reembolso é da linha
+  // Reembolso (routers/pedido_reembolsos.py).
+  erp_pedidos:
+    'Pedidos (Ver: a tela Pedidos, só nas tags de estoque e nas lojas da equipe da pessoa · Editar e Excluir: nada a mais · alterar, incluir e tirar produto do pedido: só o administrador e as três equipes de venda, pela equipe e não por esta caixinha · o reembolso segue a linha Reembolso)',
   marketing: 'Marketing (Ads)',
   marketing_criativos: 'Marketing — Criativos',
   marketing_lives: 'Marketing — só a aba Lives',

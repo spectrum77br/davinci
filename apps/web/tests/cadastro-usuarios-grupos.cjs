@@ -875,6 +875,13 @@ const celula = (linha, i) => linha[i]
     assert.doesNotMatch(rotuloProdutos, /só ver|sem Custo/)
     assert.equal(t.texto(j().querySelector('tr[data-tela="estoque_produtos"] td')), rotuloProdutos, 'a linha do cadastro mostra esse texto')
     for (const acao of ['Ver', 'Editar', 'Excluir']) assert.ok(j().querySelector(`tr[data-tela="estoque_produtos"] input[aria-label="${acao}: ${rotuloProdutos}"]`), acao)
+    // 11/12/2026: a linha Pedidos também diz o que cada caixinha faz. Editar e Excluir não liberam nada (ninguém
+    // lê no servidor); alterar, incluir e tirar produto do pedido é da equipe de venda (erp_acesso.altera_produtos_do_pedido),
+    // e o reembolso é da linha Reembolso. Antes dizia só "só ver", e quem marcava Editar achava que liberava a alteração.
+    const rotuloPedidos = CAN.RESOURCE_LABELS.erp_pedidos
+    assert.match(rotuloPedidos, /^Pedidos \(Ver: a tela Pedidos, só nas tags de estoque e nas lojas da equipe da pessoa · Editar e Excluir: nada a mais · alterar, incluir e tirar produto do pedido: só o administrador e as três equipes de venda, pela equipe e não por esta caixinha · o reembolso segue a linha Reembolso\)$/)
+    assert.equal(t.texto(j().querySelector('tr[data-tela="erp_pedidos"] td')), rotuloPedidos, 'a linha do cadastro mostra esse texto')
+    for (const acao of ['Ver', 'Editar', 'Excluir']) assert.ok(j().querySelector(`tr[data-tela="erp_pedidos"] input[aria-label="${acao}: ${rotuloPedidos}"]`), acao)
     for (const [tela, nome] of [['controle_estoque', 'Controle de Estoque'], ['estoque_produtos', CAN.RESOURCE_LABELS.estoque_produtos], ['erp_pedidos', CAN.RESOURCE_LABELS.erp_pedidos]]) {
       await t.clicar(j().querySelector(`tr[data-tela="${tela}"] input[aria-label="Ver: ${nome}"]`))
       await t.clicar(j().querySelector(`[data-colunas-de="${tela}"]`))
