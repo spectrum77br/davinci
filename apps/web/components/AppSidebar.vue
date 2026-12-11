@@ -418,7 +418,10 @@ const visibleSections = computed(() => {
         if (it.appUranyxOnly && auth.user?.app_uranyx !== true) return false
         if (it.celularesOnly && auth.user?.celulares !== true) return false
         if (it.pedidos && !temPedidos.value) return false
-        if (it.foraDoErpCompleto && auth.user?.erp === true) return false
+        // 11/12/2026 (Eduardo: "o marrocos ainda aparece produtos"): o Produtos antigo sai também do menu de quem tem
+        // o Estoque novo (a Movimentação e/ou a aba Produtos de consulta, item Estoque). Fica só para quem não tem
+        // nenhuma tela de produtos no Estoque (ex.: jinshi). A página continua abrindo pelo endereço.
+        if (it.foraDoErpCompleto && (auth.user?.erp === true || soMovimentacao.value)) return false
         if (it.erpOnly && !(it.erpMovimentacao && soMovimentacao.value) && (naGestaoEstoque || auth.user?.erp !== true)) return false
         if (
           it.soComPermissao && it.resource && !auth.isAdmin

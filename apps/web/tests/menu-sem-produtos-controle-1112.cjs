@@ -6,7 +6,7 @@
 //    só o item saiu: /produtos abre SEM desvio (com a query dele) e /anuncios continua indo para
 //    /produtos?aba=anuncios, porque há botões que só existem lá (Importar do Bling, Importar CSV, Atualizar,
 //    Vincular, Sincronizar, Organizar). Não existe desvio de /produtos nem de /anuncios para /erp-produtos;
-//  · quem não tem o ERP completo e vê Produtos (israel, londres, marrocos, jinshi) continua com o item e a página;
+//  · quem não tem o ERP completo e vê Produtos: com o Estoque novo (israel, londres, marrocos) perde o item, sem ele (jinshi) fica; a página abre;
 //  · o operador de estoque continua caindo no Pedidos;
 //  · o administrador ainda abre /controle-estoque pelo endereço (sem desvio), e os desvios de antes não mudaram;
 //  · nenhum caminho anda em círculo, e a página, as permissões e a API de Produtos continuam.
@@ -206,10 +206,17 @@ async function navegar(user, endereco, host = APP) {
     assert.equal((await navegar(ADMIN_FORA, '/erp-pedidos')).fim, '/controle-estoque')
   }
 
-  // ── 3) quem vê Produtos sem o ERP completo: o item e a página como hoje
+  // ── 3) quem vê Produtos sem o ERP completo. 11/12/2026 (Eduardo: "o marrocos ainda aparece produtos"): quem tem
+  // o Estoque novo (israel, londres, marrocos) perde o item Produtos; quem não tem nenhum Estoque (jinshi) fica com
+  // ele. A página continua abrindo pelo endereço para os dois.
+  {
+    const m = menu(ISRAEL)
+    assert.ok(!m.rotas.includes('/produtos') && !m.rotulos.includes('Produtos'), `israel: sem Produtos (${m.rotulos})`)
+    assert.ok(m.rotas.includes('/erp-produtos'), 'israel: com o Estoque')
+  }
+  assert.ok(menu(JINSHI).rotas.includes('/produtos'), 'jinshi (sem Estoque): continua com Produtos')
   for (const u of [ISRAEL, JINSHI]) {
     const m = menu(u)
-    assert.ok(m.rotas.includes('/produtos') && m.rotulos.includes('Produtos'), `${u.name}: com Produtos (${m.rotulos})`)
     assert.ok(!m.rotas.includes('/controle-estoque'), `${u.name}: sem Controle de Estoque`)
     for (const endereco of ['/produtos', '/produtos?aba=anuncios']) {
       const r = await navegar(u, endereco)
@@ -250,7 +257,7 @@ async function navegar(user, endereco, host = APP) {
   assert.doesNotMatch(sidebar, /to: '\/controle-estoque'/)
   assert.doesNotMatch(sidebar, /\bWarehouse\b/, 'o ícone dele não fica sobrando')
   assert.match(sidebar, /\{ to: '\/produtos', label: 'Produtos', icon: Package, resource: 'produtos', match: \['\/produtos', '\/anuncios'\], foraDoErpCompleto: true \}/)
-  assert.match(sidebar, /if \(it\.foraDoErpCompleto && auth\.user\?\.erp === true\) return false/)
+  assert.match(sidebar, /if \(it\.foraDoErpCompleto && \(auth\.user\?\.erp === true \|\| soMovimentacao\.value\)\) return false/)
   for (const rel of ['../pages/produtos.vue', '../pages/controle-estoque.vue', '../components/ProdutosAnunciosPainel.vue']) {
     assert.ok(fs.existsSync(path.resolve(__dirname, rel)), `${rel} continua`)
   }
