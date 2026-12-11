@@ -2775,11 +2775,11 @@ test('11/12 consulta: who only consults has the same choice in the Data menu —
  const a=await setupConsulta({...EU_PEDIDOS,permissions:{controle_estoque:{view:true,edit:true}},colunas:trava},{prepara:f=>{f.opcoes=opcoes;}}),at=dataTela(a),av=envioTela(a);
  relogio(a,'2026-12-11T10:00:00-03:00');
  assert.equal(a.d.querySelector('[data-pv-menu="layout"]'),null,'sem o botão Layout');
- assert.deepEqual(a.consultas().map(c=>c.body),[{offset:0,limit:50}]);
+ assert.deepEqual(a.consultas().map(c=>c.body),[{situacoes:[6,21,15],offset:0,limit:50}]); // a aba travada pede sempre as situações dela (11/12)
  at.abre();
  assert.deepEqual([...a.d.querySelectorAll('[data-pv-data-por]')].map(c=>[c.dataset.pvDataPor,c.checked]),[['compra',true],['envio',false]]);
  a.change(av.dia('envio'),true);await settle();a.change(at.caixa('hoje'),true);await settle();
- const doArmazem={data_de:'2026-12-11',data_ate:'2026-12-11',data_por:'envio',offset:0,limit:50};
+ const doArmazem={situacoes:[6,21,15],data_de:'2026-12-11',data_ate:'2026-12-11',data_por:'envio',offset:0,limit:50};
  assert.deepEqual(a.ultima(),doArmazem);assert.equal(at.botao().textContent.trim(),'Data do envio');
  // "Em andamento + Dia do envio de hoje": o que a tela antiga chamava de enviados do dia.
  a.menu('situacao');a.change(a.option('data-pv-option','situacao','15'),true);await settle();
