@@ -208,7 +208,8 @@ function menu(user, host) {
       assert.equal(await navegar(u, '/controle-estoque', host), undefined)
       assert.equal(await navegar(u, '/nf-cadastros', host, PAGINA_FATURADOR), undefined, `${quem}: o Faturador › Upload NF abre`)
       const m = menu(u, host)
-      assert.ok(m.rotas.includes('/controle-estoque'), `${quem}: o item Controle de Estoque`)
+      // 11/12/2026 (Eduardo: remova "Controle de Estoque"): o item saiu do menu de todos; a casa (acima) continua.
+      assert.ok(!m.rotas.includes('/controle-estoque'), `${quem}: sem o item Controle de Estoque`)
       assert.equal(m.item('/nf-cadastros')?.label, 'Faturador', `${quem}: o item Faturador`)
       assert.ok(!m.rotas.includes('/erp-produtos'), `${quem}: sem o Estoque (o ERP completo não monta no portal)`)
       assert.equal(await rodar(DOMINIO, u, '/erp-produtos', host), '/controle-estoque')
@@ -234,7 +235,9 @@ function menu(user, host) {
   // O administrador: o grupo Faturador (com o Faturamento NF), o Estoque e o Pedidos do ERP completo, o Controle.
   const adm = menu(ADMIN, APP)
   assert.equal(adm.item('/nf-cadastros')?.label, 'Faturador')
-  for (const r of ['/erp-produtos', '/erp-pedidos', '/controle-estoque']) assert.ok(adm.rotas.includes(r), `admin no app: ${r}`)
+  for (const r of ['/erp-produtos', '/erp-pedidos']) assert.ok(adm.rotas.includes(r), `admin no app: ${r}`)
+  // 11/12/2026 (Eduardo: remova "Controle de Estoque"): o item saiu do menu de todos (a página abre pelo endereço).
+  assert.ok(!adm.rotas.includes('/controle-estoque'), 'admin no app: sem o item Controle de Estoque')
   assert.equal(moldura('/erp-produtos', ADMIN, APP).completo.value, true)
   const fora = menu(ADMIN_FORA, APP)
   assert.ok(!fora.rotas.includes('/erp-produtos') && fora.rotas.includes('/erp-pedidos') && fora.rotas.includes('/nf-cadastros'))
