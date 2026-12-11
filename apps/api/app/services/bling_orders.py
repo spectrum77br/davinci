@@ -34,7 +34,7 @@ from app.models import (
     Store,
 )
 from app.security.cipher import decrypt_json, encrypt_json
-from app.services import pedido_itens_locais
+from app.services import custo_do_estoque, pedido_itens_locais
 from app.services.bling_situacoes import SITUACOES_ENVIADO_ETIQUETA_STR
 
 # Cutoff operacional (< 10h BRT = dia anterior). Webhooks/sync do Bling
@@ -447,8 +447,9 @@ async def _cost_price_by_sku(
     client: "BlingClient | None" = None,
     max_age: timedelta = _COST_INGEST_MAX_AGE,
 ) -> dict[str, float]:
-    """Custo unitário p/ snapshot do pedido = `products.bling_cost_price`
-    (custo sincronizado do Bling), não `cost_price`.
+    """Custo unitário p/ snapshot do pedido = o Custo do Estoque › Produtos
+    (11/12/2026, services/custo_do_estoque); para o que ele não resolve,
+    `products.bling_cost_price` (custo sincronizado do Bling), não `cost_price`.
 
     Quando `client` é fornecido (caminho de ingestão), os SKUs cujo custo
     local está velho (`bling_cost_synced_at` NULL ou além de `max_age`) são
@@ -497,6 +498,11 @@ async def _cost_price_by_sku(
                         bling_cost_synced_at=now,
                     )
                 )
+    # 11/12/2026 (Marco): o carimbo segue o Custo do Estoque › Produtos — o simples pelo custo
+    # dele lá, o kit pela soma das peças; o que o Estoque não resolve fica o do Bling, acima
+    # (services/custo_do_estoque).
+    for sku, do_estoque in (await custo_do_estoque.custos_dos_codigos(session, skus)).items():
+        cost[sku] = float(do_estoque)
     return cost
 
 

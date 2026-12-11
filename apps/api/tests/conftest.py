@@ -1127,3 +1127,20 @@ def _lojas_por_pessoa_legado(request, monkeypatch):
     for nome, mod in list(sys.modules.items()):
         if nome.startswith("app.") and getattr(mod, "escopo_do_atendimento", None) is real:
             monkeypatch.setattr(mod, "escopo_do_atendimento", legado)
+
+
+@pytest.fixture(autouse=True)
+def _custo_do_estoque_fora(monkeypatch):
+    """11/12/2026: o custo carimbado no pedido segue o Custo do Estoque › Produtos
+    (`services/custo_do_estoque`), lido do serviço erp pela rede. Nos testes não há rede: o
+    cadastro "não foi lido" e o custo fica o do Bling, como antes. O teste que quer a regra põe o
+    cadastro dele em `custo_do_estoque._ler_cadastro`."""
+    from app.services import custo_do_estoque
+
+    async def _nao_lido():
+        return None
+
+    monkeypatch.setattr(custo_do_estoque, "_ler_cadastro", _nao_lido)
+    custo_do_estoque.limpar_cache()
+    yield
+    custo_do_estoque.limpar_cache()

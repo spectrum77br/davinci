@@ -132,6 +132,7 @@ from app.models.pedido_situacao import (
     TIPO_PRODUTO_TROCADO,
     PedidoAlteracao,
 )
+from app.services import custo_do_estoque
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.atendimento import troca
 from app.services.bling_situacoes import (
@@ -947,6 +948,11 @@ async def _espelhar(
         .order_by(Product.situacao.is_distinct_from("A"))
         .limit(1)
     )
+    # 11/12/2026 (Marco): como no pedido que entra, vale o Custo do Estoque › Produtos quando
+    # ele resolve o código (services/custo_do_estoque); senão o do Bling, acima.
+    do_estoque = (await custo_do_estoque.custos_dos_codigos(session, {sku_novo})).get(sku_novo)
+    if do_estoque is not None:
+        custo = do_estoque
     valores: dict[str, Any] = {
         "item_codigo": sku_novo,
         "item_produto_id": int(produto_id),
