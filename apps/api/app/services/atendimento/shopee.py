@@ -1797,7 +1797,8 @@ def _recusa_da_shopee(exc: BaseException) -> str:
 
     O pedido de apagar não leva texto da conversa, então a frase da Shopee
     não repete nada do comprador — e é o que o primeiro uso real precisa ver
-    para confirmar o formato. Para o log vai só o código (`_codigo_shopee`).
+    para confirmar o formato. Vai também para o log do adaptador
+    (`atendimento_shopee_apagar_recusado`); o da rota guarda só o código.
     """
     _, _, resto = str(exc).partition(" ")
     return f"shopee {resto.strip() or _codigo_shopee(exc) or 'erro'}"[:160]
@@ -1832,7 +1833,18 @@ async def apagar_mensagem(
     except RuntimeError as exc:
         codigo = _codigo_shopee(exc)
         if codigo and not any(p in codigo for p in _PISTAS_AMBIGUAS):
-            return ResultadoEnvio(ok=False, erro=_recusa_da_shopee(exc))
+            recusa = _recusa_da_shopee(exc)
+            # A frase inteira da Shopee (sem texto de conversa: o pedido só
+            # leva o id e o tipo) — o formato do `delete_message` nunca foi
+            # confirmado na doc, e é isto que diz o que ela não aceitou.
+            logger.warning(
+                "atendimento_shopee_apagar_recusado",
+                conversa_id=str(conversa.id),
+                mensagem_id=str(mensagem.id),
+                tipo=tipo,
+                recusa=recusa,
+            )
+            return ResultadoEnvio(ok=False, erro=recusa)
         if "refresh_token" in str(exc):
             return ResultadoEnvio(ok=False, erro="shopee sem_refresh_token")
         http = _RE_HTTP.match(str(exc))

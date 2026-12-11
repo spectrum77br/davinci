@@ -517,8 +517,9 @@ async def test_cliente_manda_o_corpo_do_delete_message(monkeypatch):
         {
             "method": "POST",
             "path": "/api/v2/sellerchat/delete_message",
-            # Numérico, como a Shopee devolveu no send_message.
-            "json": {"message_id": int(MID), "message_type": "text"},
+            # Em TEXTO, como a Shopee devolveu no send_message: em número ela
+            # recusa com `param_error` (11/12/2026).
+            "json": {"message_id": MID, "message_type": "text"},
             "what": "shopee_chat_delete",
         }
     ]

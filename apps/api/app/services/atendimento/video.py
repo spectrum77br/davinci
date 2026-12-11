@@ -34,9 +34,12 @@ uma leitura de verdade confirmou):
                        `video` com `{vid, video_url: <caminho>, thumb_url:
                        <id da capa>, thumb_width, thumb_height,
                        duration_seconds}` — o mesmo formato que o próprio
-                       Seller Center manda (gravado na tela). A API NÃO apaga
-                       vídeo (`delete_message` → `param_error`): o "apagar" do
-                       DaVinci já não oferece. Teto: o do chat da Shopee na
+                       Seller Center manda (gravado na tela). O `delete_message`
+                       do vídeo respondeu `param_error` — mas com o id em
+                       NÚMERO, o defeito de 11/12/2026 que recusava qualquer
+                       tipo (`marketplaces/shopee.chat_delete_message`): se a
+                       API apaga vídeo NÃO está medido. O "apagar" do DaVinci
+                       segue sem oferecer. Teto: o do chat da Shopee na
                        ajuda dela (30 MB, até 3 min); o vídeo vai sozinho.
   TikTok (chat)        A mensagem aceita `VIDEO` com `{"vid": ...}` (doc "Send
                        Message"; a visão geral diz "até 100 MB"), mas nenhuma

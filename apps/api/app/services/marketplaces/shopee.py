@@ -921,13 +921,25 @@ class ShopeeClient:
         `message_option` — medido em produção nas que o Duoke apagou).
 
         03/11/2026, o botão "apagar" do Atendimento (o "Retirar" do Duoke). O
-        corpo é JSON `{"message_id": <número, como a Shopee devolveu no
-        send_message>, "message_type": "text" | "image" | "order" | "item" |
+        corpo é JSON `{"message_id": "<o id, em TEXTO, como a Shopee devolveu no
+        send_message>", "message_type": "text" | "image" | "order" | "item" |
         "sticker"}` — o formato do cliente EcomPHP (`deleteMessage($message_id,
-        $message_type)`). NÃO CONFIRMADO na doc oficial (a API Reference é
-        restrita ao login de parceiro) nem o prazo da Shopee (o Duoke recusa
-        depois de 3 min): o primeiro uso real confirma. Id não numérico ou tipo
-        vazio → `ValueError` antes de sair."""
+        $message_type)`).
+
+        11/12/2026: o id ia como NÚMERO (`int`) e a Shopee recusou todo uso
+        real com `param_error` (HTTP 491, "Error or loss in request
+        parameter"): o vídeo de 19/11 e a imagem de 11/12 — nenhuma mensagem
+        foi apagada pelo DaVinci até aqui. A Shopee devolve o `message_id`
+        como TEXTO no `send_message` e no `get_message`, e a chamada irmã que
+        funciona em produção (`read_conversation`) manda o
+        `last_read_message_id` como texto: agora vai como veio. Continua NÃO
+        CONFIRMADO na doc oficial (a API Reference é restrita ao login de
+        parceiro), e o prazo da Shopee também (o Duoke recusa depois de
+        3 min): o primeiro uso real confirma — a recusa agora vai inteira
+        para o log (`atendimento_shopee_apagar_recusado`). Conta na leitura:
+        a mensagem JÁ apagada responde o mesmo `param_error`, com o id em
+        número ou em texto (medido em 11/12), então ela não serve de teste.
+        Id não numérico ou tipo vazio → `ValueError` antes de sair."""
         mid = str(message_id or "").strip()
         tipo = str(message_type or "").strip().lower()
         if not mid.isdigit() or not tipo:
@@ -935,7 +947,7 @@ class ShopeeClient:
         return await self._call(
             "POST",
             "/api/v2/sellerchat/delete_message",
-            json={"message_id": int(mid), "message_type": tipo},
+            json={"message_id": mid, "message_type": tipo},
             what="shopee_chat_delete",
         )
 
