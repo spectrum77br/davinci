@@ -900,8 +900,6 @@ defineExpose({ mostrarDevolucao, mostrarReembolso })
           :carregando="garantiaCarregando"
           :erro="garantiaErro"
           :pode-vincular="garantiaAcesso.registra"
-          :pode-abrir="garantiaAcesso.consulta"
-          :pode-cadastrar="garantiaAcesso.cadastra"
           @vincular="emit('vincularGarantia')"
           @recarregar="emit('recarregarGarantia')"
         />

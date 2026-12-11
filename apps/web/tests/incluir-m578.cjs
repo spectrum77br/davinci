@@ -1,3 +1,4 @@
+// M-738 item 4 (11/12/2026): a tela Garantia (/garantias) saiu; ficam Imobilizado e Redes sociais.
 // node tests/incluir-m578.cjs — M-578 (07/12/2026, regra 18 do dono: "um checkbox na frente do item e um
 // botão para incluir"; nestas três telas a foto muda SÓ o botão de incluir): Garantia (Resumo, Garantia
 // e Atendimento, nas abas Celular, Eletro e Mala), Cadastros › Imobilizado e Cadastros › Redes sociais
@@ -59,7 +60,6 @@ function requerer(nome) {
   }
   return libs.get(nome)
 }
-const G = requerer('~/lib/garantias')
 // As permissões pelas regras de verdade (composables/useCan.ts e useGarantiaAcesso.ts).
 function composavel(nome, auth) {
   const exp = {}
@@ -188,55 +188,6 @@ function semSelecao(raiz, barra, onde) {
 const ADMIN = { id: 'a', role: 'admin', status: 'active', permissions: {} }
 const pessoa = (permissions) => ({ id: 'u', role: 'user', status: 'active', permissions })
 
-// Garantia (o molde de garantias-sfc.cjs).
-const SAC = { id: 32, protocolo: 'US-26-0032', recebido_em: '2026-10-23T12:00:00Z', confirmado_em: '2026-10-24T14:00:00Z', confirmado_por: { id: 'u', nome: 'Ana' }, encerrado_em: null, encerrado_motivo: null }
-const LINHA = {
-  id: 7, cliente_nome: 'João Silva', cpf_mascarado: '***.982.247-**', nf_numero: '10234', nf_serie: '1',
-  pedido_bling: '55001', pedido_marketplace: '2000012345', plataforma: 'ml', conta: 'Loja X',
-  data_inicio: '2026-10-07', fim_hardware: '2027-01-07', fim_software: '2027-10-07',
-  status: 'ativa', status_rotulo: 'Ativa', entregue_sem_data: false, atendimentos: 0, criado_em: '2026-10-07T15:00:00Z',
-  nome: 'João Silva', produto_nome: 'A17 pro max', produto_na_tabela: true, garantia_meses: 12, fim_garantia: '2027-10-07',
-  status_pedido: 'Atendido', sac: null,
-}
-const INDICADORES = { ativas: 1, vence_30d: 0, sem_prazo: 0, sem_garantia: 0, atendimentos_no_mes: 0, acionadas: 0, aguardando_entrega: 0, entregue_sem_data: 0, expiradas: 0, total: 1, vendidas: 1 }
-const LISTA = { itens: [LINHA], total: 1, indicadores: INDICADORES, hoje: '2026-12-07', pedido_sem_garantia: null, sac_sem_pedido: 0 }
-const EM_ATENDIMENTO = {
-  ...LISTA,
-  itens: [{ ...LINHA, id: 9, sac: SAC, atendimento: { motivo: 'pedido_sem_resposta', rotulo: 'Pedido de garantia sem resposta', desde: '2026-12-03T15:00:00Z', vencido: false } }],
-}
-const VAZIA = { ...LISTA, itens: [], total: 0, indicadores: { ...INDICADORES, ativas: 0, total: 0, vendidas: 0 } }
-const LEITURAS_GARANTIA = ['/api/garantias/lista', '/api/garantias/resumo', '/api/garantias/regras']
-function servidorGarantia({ vazia = false } = {}) {
-  const chamadas = []
-  const api = async (url, opts = {}) => {
-    chamadas.push({ url, metodo: opts.method || 'GET', corpo: opts.body })
-    if (url === '/api/garantias/regras') return { ...G.REGRAS_PADRAO }
-    if (url === '/api/garantias/lista' && opts.method === 'POST') {
-      // Na Mala não há garantia (a garantia do DaVinci hoje é só da linha Uranyx).
-      if (vazia || opts.body.departamento === 'mala') return structuredClone(VAZIA)
-      return structuredClone(opts.body.em_atendimento ? EM_ATENDIMENTO : LISTA)
-    }
-    if (url === '/api/garantias/resumo' && opts.method === 'POST') return { vendidas: 0, pediram: 0, seguiram: 0, hoje: '2026-12-07', ve_valores: true, departamentos: [], produtos: [] }
-    throw new Error(`chamada inesperada ${opts.method || 'GET'} ${url}`)
-  }
-  return { api, chamadas, gravacoes: () => chamadas.filter((c) => !LEITURAS_GARANTIA.includes(c.url)) }
-}
-async function telaGarantia(user, opcoes = {}) {
-  const s = servidorGarantia(opcoes)
-  const g = globaisDe({ user, api: s.api })
-  const nulo = { render: () => null }
-  const extras = {
-    GarantiaForm: componente('components/GarantiaForm.vue', g),
-    GarantiaResumo: { render: () => Vue.h('div', { 'data-garantia-resumo': '' }) },
-    ...Object.fromEntries(['GarantiaDetalhe', 'GarantiaStatus', 'GarantiaAparelho', 'GarantiaHistorico', 'GarantiaSacSemPedido', 'AtendimentoIconePlataforma'].map((n) => [n, nulo])),
-  }
-  const t = await montar(componente('pages/garantias.vue', g), { extras })
-  const barra = () => t.$('[data-barra]')
-  const incluir = () => barra().querySelector('[data-nova-garantia]')
-  const janela = () => t.$('#garantia-form-titulo')
-  return { ...t, s, barra, incluir, janela, atualizar: () => barra().querySelector('[data-atualizar]') }
-}
-
 // Imobilizado: 74 itens, como na foto.
 const itemImob = (i) => ({
   id: i, numero: `IMB-${String(i).padStart(6, '0')}`, descricao: `Bem ${i}`, valor: '100.00', responsavel: { id: 'u1', nome: 'Ana' },
@@ -336,117 +287,13 @@ async function preencher(no, valor) {
 }
 
 ;(async () => {
-  // ─────────────── 0) as três telas, pelo código: nada da peça de seleção (só o botão muda)
-  for (const rel of ['pages/garantias.vue', 'pages/imobilizado.vue', 'pages/redes-sociais.vue']) {
+  // ─────────────── 0) as telas, pelo código: nada da peça de seleção (só o botão muda)
+  for (const rel of ['pages/imobilizado.vue', 'pages/redes-sociais.vue']) {
     const fonte = ler(rel)
     assert.doesNotMatch(fonte, /useSelecaoLote|SelecaoLote(Barra|Caixa|Resultado)|excluir-varios/, `${rel}: sem a peça de seleção (M-578 é só o botão)`)
   }
 
-  // ─────────────── (a) (b) (c) (h) Garantia: as três abas × os três departamentos (o administrador vê o Resumo)
-  const BARRA_GARANTIA = {
-    resumo: ['[Buscar SKU ou produto]', 'Vendas de', '[Vendas de]', 'até', '[Até]', 'Como funciona', 'Atualizar', 'Incluir'],
-    garantia: ['[Buscar]', 'Status', 'Mostrar', 'Vendas de', '[Vendas de]', 'até', '[Até]', 'Como funciona', 'Atualizar', 'Incluir'],
-    atendimento: ['Como funciona', 'Atualizar', 'Incluir'],
-  }
-  {
-    const t = await telaGarantia(ADMIN)
-    assert.equal(t.$('[data-aba].aba-ativa')?.dataset.aba, 'resumo', 'o administrador abre no Resumo')
-    for (const dept of ['celular', 'eletro', 'mala']) {
-      await t.clicar(t.$(`[data-departamento="${dept}"]`))
-      for (const aba of ['resumo', 'garantia', 'atendimento']) {
-        await t.clicar(t.$(`[data-aba="${aba}"]`))
-        const onde = `Garantia › ${dept} › ${aba}`
-        assert.equal(t.$('[data-departamento].aba-ativa')?.dataset.departamento, dept, `${onde}: o departamento`)
-        assert.equal(t.$('[data-aba].aba-ativa')?.dataset.aba, aba, `${onde}: a aba`)
-        // (a) a barra de hoje, com "Atualizar | + Incluir" no fim; na Garantia, Vendas de/até continuam.
-        assert.deepEqual(itensDaBarra(t.barra()), BARRA_GARANTIA[aba], `${onde}: a barra`)
-        conferirIncluir(t.barra(), t.incluir(), t.atualizar(), onde)
-        if (aba === 'garantia') assert.ok(t.$('#gar-de') && t.$('#gar-ate'), `${onde}: Vendas de/até continuam`)
-        // (h)
-        semSelecao(t.el, t.barra(), onde)
-        // (b) "+ Incluir" abre a janela de hoje; Cancelar não grava.
-        const antes = t.s.chamadas.length
-        assert.equal(t.janela(), null, `${onde}: a janela começa fechada`)
-        await t.clicar(t.incluir())
-        assert.equal(texto(t.janela()), 'Nova garantia', `${onde}: + Incluir abre a janela de hoje ("Nova garantia")`)
-        const form = t.janela().closest('[data-garantia-form]')
-        assert.equal(form.querySelector('#gar-pedido')?.value, '', `${onde}: a janela de cadastro vazia, com o pedido primeiro (como hoje)`)
-        await t.clicar(botaoComTexto(t.el, 'Cancelar'))
-        assert.equal(t.janela(), null, `${onde}: Cancelar fecha`)
-        assert.deepEqual(t.s.chamadas.slice(antes).filter((c) => !LEITURAS_GARANTIA.includes(c.url)), [], `${onde}: Cancelar não grava nada`)
-      }
-    }
-    assert.deepEqual(t.s.gravacoes(), [], 'Garantia: nada gravado no teste inteiro')
-    t.fechar()
-  }
-  // Quem cadastra sem ser administrador: Garantia e Atendimento (sem o Resumo), com o + Incluir.
-  {
-    const t = await telaGarantia(pessoa({ garantias: { view: true, edit: true } }))
-    assert.equal(t.$('[data-aba="resumo"]'), null, 'sem o Resumo')
-    for (const aba of ['garantia', 'atendimento']) {
-      await t.clicar(t.$(`[data-aba="${aba}"]`))
-      assert.deepEqual(itensDaBarra(t.barra()), BARRA_GARANTIA[aba], `quem cadastra › ${aba}: a barra`)
-      conferirIncluir(t.barra(), t.incluir(), t.atualizar(), `quem cadastra › ${aba}`)
-    }
-    t.fechar()
-  }
-
-  // ─────────────── (d) Garantia, lista vazia: botão e texto com "+ Incluir"; na Mala, sem botão
-  {
-    const t = await telaGarantia(pessoa({ garantias: { view: true, edit: true } }), { vazia: true })
-    for (const dept of ['celular', 'eletro', 'mala']) {
-      await t.clicar(t.$(`[data-departamento="${dept}"]`))
-      await t.clicar(t.$('[data-aba="garantia"]'))
-      const onde = `Garantia › ${dept} › lista vazia`
-      const vazio = t.$('[data-empty]')
-      assert.ok(vazio, `${onde}: o aviso de lista vazia`)
-      assert.ok(!/Nova garantia/.test(texto(vazio)), `${onde}: sem "Nova garantia" no aviso`)
-      const botao = botaoComTexto(vazio, 'Incluir')
-      if (dept === 'mala') {
-        assert.equal(texto(t.$('[data-empty-texto]')), 'A garantia do DaVinci hoje é só da linha Uranyx (celular e eletro).', `${onde}: o texto de hoje (não manda cadastrar)`)
-        assert.equal(vazio.querySelectorAll('button').length, 0, `${onde}: sem botão`)
-        continue
-      }
-      assert.equal(texto(t.$('[data-empty-texto]')), 'Cadastre a primeira pelo + Incluir: informe o pedido e a data de entrega vira o início da garantia.', `${onde}: o texto`)
-      assert.ok(botao, `${onde}: o botão "+ Incluir"`)
-      assert.equal(botao.firstElementChild?.getAttribute('data-icone'), 'Plus', `${onde}: com o "+"`)
-      assert.equal(botao.dataset.variant, 'outline', `${onde}: branco, como o da barra`)
-      assert.ok(!/bling/i.test(texto(vazio)), `${onde}: texto sem Bling`)
-      await t.clicar(botao)
-      assert.equal(texto(t.janela()), 'Nova garantia', `${onde}: abre a mesma janela`)
-      await t.clicar(botaoComTexto(t.el, 'Cancelar'))
-      assert.equal(t.janela(), null)
-    }
-    assert.deepEqual(t.s.gravacoes(), [], 'lista vazia: nada gravado')
-    t.fechar()
-  }
-  // Com filtro, a lista vazia segue oferecendo o "limpar filtros" (e não o + Incluir), como hoje.
-  {
-    const t = await telaGarantia(pessoa({ garantias: { view: true, edit: true } }), { vazia: true })
-    await preencher(t.$('#gar-de'), '2026-11-01')
-    await t.clicar(t.atualizar())
-    const vazio = t.$('[data-empty]')
-    assert.ok(botaoComTexto(vazio, 'limpar filtros'), 'com filtro: limpar filtros')
-    assert.equal(botaoComTexto(vazio, 'Incluir'), undefined, 'com filtro: sem o + Incluir no aviso')
-    t.fechar()
-  }
-
-  // ─────────────── (i) Garantia sem Cadastrar: o + Incluir some (na barra e no aviso), como o de hoje
-  for (const vazia of [false, true]) {
-    const t = await telaGarantia(pessoa({ garantias: { view: true } }), { vazia })
-    for (const dept of ['celular', 'eletro', 'mala']) {
-      await t.clicar(t.$(`[data-departamento="${dept}"]`))
-      for (const aba of ['garantia', 'atendimento']) {
-        await t.clicar(t.$(`[data-aba="${aba}"]`))
-        const onde = `Garantia só consulta › ${dept} › ${aba}${vazia ? ' (vazia)' : ''}`
-        assert.equal(t.incluir(), null, `${onde}: sem o + Incluir`)
-        assert.deepEqual(itensDaBarra(t.barra()), BARRA_GARANTIA[aba].slice(0, -1), `${onde}: a barra termina no Atualizar`)
-        if (vazia && aba === 'garantia') assert.equal(botaoComTexto(t.$('[data-empty]'), 'Incluir'), undefined, `${onde}: nem no aviso`)
-        semSelecao(t.el, t.barra(), onde)
-      }
-    }
-    t.fechar()
-  }
+  // M-738 item 4 (11/12/2026): a tela /garantias saiu; as partes (a)–(d) e (i) da Garantia saíram junto.
 
   // ─────────────── (e) (h) Imobilizado
   {

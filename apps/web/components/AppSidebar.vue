@@ -6,7 +6,7 @@ import {
   Receipt, Settings, BarChart3,
   ClipboardList, ChevronDown, ChevronLeft, ChevronRight, Warehouse,
   Coins, Ship, Landmark, Headset,
-  ReceiptText, MessagesSquare, Radar, Flag, Inbox, Smartphone, ShieldCheck, X, Scale, Gavel,
+  ReceiptText, MessagesSquare, Radar, Flag, Inbox, Smartphone, X, Scale, Gavel,
   GitPullRequest, ShoppingCart,
 } from 'lucide-vue-next'
 import { allowedTabs, destinoDoGrupo, tabRoutes, TABS_CADASTROS, TABS_CONFIGURACOES, TABS_NF } from '~/lib/navGroups'
@@ -238,12 +238,9 @@ const sections = computed<Section[]>(() => [
       // tem Notas fiscais vê só essa aba) e fica marcada nas duas rotas.
       { to: '/logistica', label: 'Logística', icon: Headset, resource: 'logistica', match: ['/logistica', '/notas-fiscais'] },
       { to: '/chamados', label: 'Chamados', icon: MessagesSquare, resource: 'chamados' },
-      // Garantias (07/10/2026): Painel de Garantia Uranyx — cadastro, prazos de
-      // hardware/software e os atendimentos vinculados no /atendimento. Só
-      // para quem tem "Consultar" (garantias.view); quem só registra
-      // atendimento vincula pela conversa, sem a página. M-393 (03/12/2026): o
-      // nome no menu é "Garantia" (o mesmo da página; o endereço continua /garantias).
-      { to: '/garantias', label: 'Garantia', icon: ShieldCheck, resource: 'garantias', soComPermissao: true },
+      // M-738 item 4 (11/12/2026): o PÓS-VENDA › Garantia (/garantias) saiu do
+      // menu e a tela deixou de existir; os formulários do SAC ficam no
+      // Atendimento › Garantia (M-737). As rotas /api/garantias continuam.
       // Atendimento (25/09/2026): conversas de Shopee, ML, TikTok e Amazon numa
       // caixa só, com a resposta sugerida pela IA. Fase de observação
       // (07/10/2026): toda pessoa ativa vê (só leitura, com "Sugerir" e 👍/👎);

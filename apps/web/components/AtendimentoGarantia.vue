@@ -10,7 +10,7 @@
 // "garantia até …" ou "prazo não cadastrado", sem os dois prazos antigos, que
 // davam outra resposta ao lado do selo. O tipo do atendimento vinculado vem
 // com o rótulo do modal (Defeito no aparelho / Sistema / aplicativo).
-import { ExternalLink, Loader2, RotateCcw, ShieldAlert, ShieldCheck } from 'lucide-vue-next'
+import { Loader2, RotateCcw, ShieldAlert, ShieldCheck } from 'lucide-vue-next'
 import { dataCurta, dataHoraBR, rotuloDoTipo, textoNf, type SituacaoConversa } from '~/lib/garantias'
 
 const props = defineProps<{
@@ -19,10 +19,6 @@ const props = defineProps<{
   erro?: string | null
   // garantias_atendimento.edit
   podeVincular: boolean
-  // garantias.view (abre o detalhe no painel)
-  podeAbrir: boolean
-  // garantias.edit (o link para cadastrar a do pedido)
-  podeCadastrar: boolean
 }>()
 const emit = defineEmits<{
   (e: 'vincular'): void
@@ -67,7 +63,6 @@ const semGarantia = computed(() => {
         <ShieldAlert class="mt-px size-3.5 shrink-0" aria-hidden="true" />
         <span>
           <strong>CPF sem garantia cadastrada.</strong> O pedido tem produto Uranyx e o CPF do cliente não tem garantia.
-          <NuxtLink v-if="podeCadastrar && s.pedido_bling" :to="`/garantias?novo=${encodeURIComponent(s.pedido_bling)}`" target="_blank" class="font-medium underline">Cadastrar</NuxtLink>
         </span>
       </div>
 
@@ -83,7 +78,6 @@ const semGarantia = computed(() => {
               :title="`garantia do pedido ${g.pedido_bling}, não do pedido desta conversa`"
               data-outro-pedido
             >outro pedido</span>
-            <NuxtLink v-if="podeAbrir" :to="`/garantias?garantia=${g.id}`" target="_blank" class="ml-auto inline-flex items-center gap-0.5 text-primary hover:underline" title="abrir a garantia (outra aba)">abrir<ExternalLink class="size-3" /></NuxtLink>
           </div>
           <div class="text-muted-foreground">{{ g.cliente_nome }} · {{ g.cpf_mascarado || '—' }}</div>
           <div class="text-muted-foreground" data-fim-garantia><template v-if="g.fim_garantia">garantia até {{ dataCurta(g.fim_garantia) }}</template><template v-else-if="g.garantia_meses === 0">sem garantia</template><template v-else-if="g.data_inicio && !g.garantia_meses">prazo não cadastrado</template><template v-else>garantia até —</template> · {{ g.atendimentos }} atend.</div>

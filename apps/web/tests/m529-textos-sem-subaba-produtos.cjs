@@ -36,7 +36,7 @@ function textosDoVue(rel) {
   return [tpl, ...scripts.flatMap((s) => textosDoCodigo(s, filename))].join('\n')
 }
 const textos = {
-  'pages/garantias.vue': textosDoVue('pages/garantias.vue'),
+  // M-738 item 4 (11/12/2026): a tela /garantias saiu; os textos dela saíram junto.
   'components/GarantiaDetalhe.vue': textosDoVue('components/GarantiaDetalhe.vue'),
   'components/GarantiaForm.vue': textosDoVue('components/GarantiaForm.vue'),
   'components/GarantiaVincular.vue': textosDoVue('components/GarantiaVincular.vue'),
@@ -55,14 +55,6 @@ for (const [arquivo, t] of Object.entries(textos)) {
 // As frases no lugar: o prazo é a Garantia do produto, em Estoque › Produtos.
 const G = 'na Garantia do produto, em Estoque › Produtos'
 const tem = (arquivo, frase) => assert.ok(textos[arquivo].includes(frase), `${arquivo}: ${frase}`)
-tem('pages/garantias.vue', `O produto foi vendido sem garantia (prazo 0 ${G}).`)
-tem('pages/garantias.vue', 'O produto não tem prazo da garantia em Estoque › Produtos (Garantia do produto): a garantia fica sem data final até ele ser cadastrado.')
-tem('pages/garantias.vue', 'prazo do produto em Estoque › Produtos</strong> (Garantia do produto, em meses)')
-tem('pages/garantias.vue', 'Produto sem prazo em Estoque › Produtos: a garantia fica sem data final')
-tem('pages/garantias.vue', 'só os produtos da tela Vendas.')
-tem('pages/garantias.vue', `title="prazo não cadastrado ${G}"`)
-tem('pages/garantias.vue', 'title="o prazo da garantia do produto (Estoque › Produtos, Garantia do produto)"')
-tem('pages/garantias.vue', 'title="o SKU não está na tela Vendas: o nome é o da nota fiscal"')
 tem('components/GarantiaForm.vue', 'fim = entrega + o prazo do produto em Estoque › Produtos (Garantia do produto)')
 tem('components/GarantiaHistorico.vue', `title="o produto foi vendido sem garantia (prazo 0 ${G})"`)
 tem('components/GarantiaHistorico.vue', 'title="o produto não tem o prazo da garantia em Estoque › Produtos (Garantia do produto)"')

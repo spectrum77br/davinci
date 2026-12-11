@@ -219,7 +219,7 @@ onKeyStroke('Escape', () => { if (!salvando.value) emit('fechar') })
           <ShieldAlert class="mt-px size-4 shrink-0" aria-hidden="true" />
           <div>
             <div class="font-medium">O CPF deste pedido não tem garantia cadastrada.</div>
-            <div>O pedido tem produto Uranyx. Confira com o cliente<template v-if="acesso.cadastra && situacao.pedido_bling"> ou <NuxtLink :to="`/garantias?novo=${encodeURIComponent(situacao.pedido_bling)}`" target="_blank" class="font-medium underline">cadastre a garantia do pedido {{ situacao.pedido_bling }}</NuxtLink></template>.</div>
+            <div>O pedido tem produto Uranyx. Confira com o cliente.</div>
           </div>
         </div>
 
@@ -236,7 +236,7 @@ onKeyStroke('Escape', () => { if (!salvando.value) emit('fechar') })
             </Button>
           </div>
           <p v-if="erroBusca" class="text-xs text-destructive">{{ erroBusca }}</p>
-          <p v-else-if="buscou && !resultados.length" class="text-xs text-muted-foreground">Nenhuma garantia encontrada.<template v-if="acesso.cadastra && situacao?.pedido_bling">{{ ' ' }}<NuxtLink :to="`/garantias?novo=${encodeURIComponent(situacao.pedido_bling)}`" target="_blank" class="underline">Cadastrar a do pedido {{ situacao.pedido_bling }}</NuxtLink></template></p>
+          <p v-else-if="buscou && !resultados.length" class="text-xs text-muted-foreground">Nenhuma garantia encontrada.</p>
           <p v-else-if="!buscou && resultados.length" class="text-xs text-muted-foreground">Garantias do pedido/CPF desta conversa:</p>
           <p v-if="resultados.length && resultados.every(outroPedido)" class="text-xs text-amber-800 dark:text-amber-300" data-so-outros-pedidos>
             Nenhuma é do pedido desta conversa ({{ pedidoDaConversa }}): vincule só se for o mesmo aparelho.
