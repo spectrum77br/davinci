@@ -975,8 +975,17 @@ def _em_conferencia(db, peca) -> bool:
 # um produto que tem registro por armazém (dg019+a001 → dg019.ra+a001.ra, dg019.sp+a001.sp): o
 # item que chega com o armazém, e a mala e o eletro (o código sem armazém É o registro), seguem
 # como eram.
+#
+# 11/12/2026 (Marco): "acompanhar o armazém do produto principal… celular + fone segue o maior do
+# celular e bota o mesmo do fone". Cada item escolhia o seu maior, e o pedido de celular + fone
+# marcava dois armazéns (dg053 no .ci e a001 no .sp). Agora o item sem o armazém no código segue o
+# armazém do produto principal do pedido (`seguir_principal`): o celular escolhe como sempre e os
+# outros itens saem do mesmo armazém, quando têm registro ativo ali e a quantidade cabe no
+# Disponível dali; sem caber, ficam no de maior Disponível, como antes. O pedido Flex não muda (o
+# armazém é o da conta, para todos os itens), nem o item que já chega com o armazém no código.
 FORA_DO_CELULAR = frozenset({".cd", ".dv"})
 REGRA_MAIOR, REGRA_PEDIDO, REGRA_RESERVA = "maior", "pedido", "reserva"
+REGRA_PRINCIPAL = "principal"
 
 
 def _ativo(db, sku) -> bool:
@@ -1091,6 +1100,121 @@ def _sem_armazem(db, item, codigo, bruto, grafo) -> dict | None:
         regra, lido = REGRA_MAIOR, lidos[tag]
     saida = {"armazem": tag, "codigo": registros[tag], "regra": regra, "pedido": pedido}
     return {k: v for k, v in lido.items() if k not in ("codigo", "quantidade")} | {"saida": saida}
+
+
+def _produtos_do_aberto(db, aberto) -> set[str]:
+    """Os produtos de um item aberto: o do código (o registro do armazém, quando foi escolhido) e
+    os das peças. A categoria é deles (`_celular`)."""
+    saida = aberto.get("saida")
+    codigo = saida.get("codigo") if isinstance(saida, dict) else aberto.get("codigo")
+    produtos = set()
+    if codigo:
+        produtos.add((armazem.local(db, codigo) or (codigo,))[0])
+    for peca in aberto.get("pecas") or []:
+        produtos.add(armazem.onde(db, peca["sku"])[0])
+    return produtos
+
+
+def _tem_celular(db, aberto) -> bool:
+    return any(_celular(db, sku) for sku in _produtos_do_aberto(db, aberto))
+
+
+def _armazem_do_aberto(db, aberto) -> str | None:
+    """O armazém em que o item reserva: o escolhido (`saida`) ou o que o código traz; None no item
+    que não reserva e no produto sem armazém (mala, eletro)."""
+    if aberto.get("resultado") != "pecas":
+        return None
+    saida = aberto.get("saida")
+    if isinstance(saida, dict):
+        return str(saida.get("armazem") or "") or None
+    codigo = aberto.get("codigo")
+    achado = armazem.local(db, codigo)
+    if achado and armazem.e_armazem(achado[1]):
+        return achado[1]
+    return armazem.ler(codigo, armazem.armazens(db))[1] or None
+
+
+def _principal(db, abertos) -> tuple[int, str] | None:
+    """(posição, armazém) do produto principal do pedido: o primeiro item com celular que reserva
+    num armazém; sem celular no pedido, o primeiro item que reserva num armazém."""
+    com = [(i, tag) for i, a in enumerate(abertos) if (tag := _armazem_do_aberto(db, a))]
+    for i, tag in com:
+        if _tem_celular(db, abertos[i]):
+            return i, tag
+    return com[0] if com else None
+
+
+def _no_principal(db, aberto, tag, grafo) -> dict | None:
+    """O item que a regra geral abriu sem o armazém no código ("maior"; ou "principal", de um
+    principal que mudou), conferido com o armazém `tag` do produto principal. Devolve o item no
+    armazém do principal (regra "principal") quando o número tem registro ativo ali e a quantidade
+    cabe no Disponível dali; sem isso (ou celular no .cd e no .dv), o item onde está, só com a
+    marca `principal` na `saida`: foi conferido e não é de novo enquanto o principal for esse (a
+    reserva fica onde nasceu, mesmo se a peça chegar depois ao armazém do principal). None = nada
+    a fazer: o pedido disse o armazém (Flex), a baixa repete o da reserva, o item já está no
+    armazém do principal ou já foi conferido com ele."""
+    saida = aberto.get("saida")
+    if (
+        aberto.get("resultado") != "pecas"
+        or not isinstance(saida, dict)
+        or saida.get("regra") not in (REGRA_MAIOR, REGRA_PRINCIPAL)
+        or saida.get("armazem") == tag
+        or saida.get("principal") == tag
+    ):
+        return None
+    ficou = {**aberto, "saida": {**saida, "principal": tag}}
+    codigo, bruto = aberto.get("codigo"), aberto.get("quantidade")
+    q = _quantidade(bruto)
+    registros = armazens_do_item(db, codigo)
+    if q is None or tag not in registros:
+        return ficou
+    if tag in FORA_DO_CELULAR and _tem_celular(db, aberto):
+        return ficou
+    lido = pecas_do_item(db, {"codigo": registros[tag], "quantidade": bruto}, grafo)
+    if lido["resultado"] != "pecas" or _folga(db, lido) < q:
+        return ficou
+    nova = {
+        **saida,
+        "armazem": tag,
+        "codigo": registros[tag],
+        "regra": REGRA_PRINCIPAL,
+        "principal": tag,
+    }
+    fixo = {k: aberto[k] for k in ("codigo", "quantidade") if k in aberto}
+    return (
+        fixo
+        | {k: v for k, v in lido.items() if k not in ("codigo", "quantidade")}
+        | {"saida": nova}
+    )
+
+
+def seguir_principal(db, abertos, grafo=None) -> tuple[list[dict], list[int]]:
+    """11/12/2026 (Marco): os itens abertos de um pedido, com os que chegaram sem o armazém no
+    código no armazém do produto principal (ver o bloco acima). Devolve (os itens, na mesma ordem;
+    as posições mexidas: as que mudaram de armazém e as que só ganharam a marca `principal`)."""
+    abertos = list(abertos or [])
+    achado = _principal(db, abertos) if len(abertos) > 1 else None
+    if achado is None:
+        return abertos, []
+    grafo = grafo or _Grafo(db)
+    posicao, tag = achado
+    mexidos = []
+    for i, aberto in enumerate(abertos):
+        novo = None if i == posicao else _no_principal(db, aberto, tag, grafo)
+        if novo is not None:
+            abertos[i] = novo
+            mexidos.append(i)
+    return abertos, mexidos
+
+
+def segue_agora(db, livro_itens, grafo=None) -> bool:
+    """Algum item do livro ainda não foi conferido com o armazém do produto principal: a reserva
+    viva que nasceu antes da regra (11/12/2026). Uma vez só por item e principal."""
+    itens = [i for i in livro_itens or [] if isinstance(i, dict)]
+    regras = {i["saida"].get("regra") for i in itens if isinstance(i.get("saida"), dict)}
+    if len(itens) < 2 or not regras & {REGRA_MAIOR, REGRA_PRINCIPAL}:
+        return False
+    return bool(seguir_principal(db, itens, grafo)[1])
 
 
 def _mudou_saida(davinci, livro) -> bool:
@@ -1240,9 +1364,11 @@ def _bruto(valor) -> str:
 
 
 def pecas_do_pedido(db, itens, grafo=None) -> list[dict]:
-    """Os itens do pedido, um a um, como o livro guarda (pecas_do_item)."""
+    """Os itens do pedido como o livro guarda: um a um (pecas_do_item) e, depois, os que
+    chegaram sem o armazém no código no armazém do produto principal (seguir_principal)."""
     grafo = grafo or _Grafo(db)
-    return [pecas_do_item(db, item, grafo) for item in itens or []]
+    abertos = [pecas_do_item(db, item, grafo) for item in itens or []]
+    return seguir_principal(db, abertos, grafo)[0]
 
 
 def somar(itens) -> dict[str, Decimal]:
@@ -1580,23 +1706,40 @@ def _refazer_itens(erp, db, key, numero, livro, itens_davinci) -> tuple[list, di
     faltou, mudou)."""
     plano = casar_itens(itens_davinci, livro["itens"])
     grafo = _Grafo(db)
-    novos_itens, entram = [], defaultdict(Decimal)
-    for tipo, item in plano["ordem"]:
-        if tipo == "mantidos":
-            novos_itens.append(item)
-            continue
-        aberto = pecas_do_item(db, item, grafo)
-        novos_itens.append(aberto)
-        for sku, q in somar([aberto]).items():
-            entram[sku] += q
-    saem = somar(plano["sumidos"])
+    tipos = [tipo for tipo, _item in plano["ordem"]]
+    abertos = [
+        item if tipo == "mantidos" else pecas_do_item(db, item, grafo)
+        for tipo, item in plano["ordem"]
+    ]
+    # 11/12/2026: o item sem o armazém no código segue o armazém do produto principal. O que já
+    # estava reservado em outro armazém sai de lá e entra no do principal.
+    novos_itens, mexidos = seguir_principal(db, abertos, grafo)
+    seguiram = [
+        i for i in mexidos if novos_itens[i]["saida"]["armazem"] != abertos[i]["saida"]["armazem"]
+    ]
+    movidos = [abertos[i] for i in seguiram if tipos[i] == "mantidos"]
+    entram = defaultdict(Decimal)
+    for i, aberto in enumerate(novos_itens):
+        if tipos[i] != "mantidos" or i in seguiram:
+            for sku, q in somar([aberto]).items():
+                entram[sku] += q
+    saem = somar([*plano["sumidos"], *movidos])
     faltou = {}
     if saem:
         sumidos = ", ".join(i.get("codigo") or "sem código" for i in plano["sumidos"])
         vieram = ", ".join(i.get("codigo") or "sem código" for i in plano["novos"])
-        faltou = _tirar(
-            erp, db, key, numero, saem, f"{sumidos} → {vieram or 'item tirado do pedido'}"
-        )
+        texto = f"{sumidos} → {vieram or 'item tirado do pedido'}" if plano["sumidos"] else ""
+        if movidos:
+            seguem = ", ".join(
+                f"{novos_itens[i].get('codigo')} {abertos[i]['saida']['armazem']} → "
+                f"{novos_itens[i]['saida']['armazem']}"
+                for i in seguiram
+                if tipos[i] == "mantidos"
+            )
+            texto = "; ".join(
+                x for x in (texto, f"segue o armazém do produto principal ({seguem})") if x
+            )
+        faltou = _tirar(erp, db, key, numero, saem, texto)
     for sku, q in sorted(entram.items()):
         _mover(erp, db, key, sku, q, MOTIVO_NASCE.format(numero=numero))
     mudou = bool(saem or entram) or novos_itens != livro["itens"]
@@ -2647,6 +2790,8 @@ class _Rodada:
                     mudados.append((bid, "itens"))
                 elif reabre_agora(db, livro_itens, grafo):
                     mudados.append((bid, "codigo"))
+                elif segue_agora(db, livro_itens, grafo):
+                    mudados.append((bid, "principal"))
         for bid, origem in mudados:
             pedido = self.pedidos[bid]
 
@@ -2655,14 +2800,16 @@ class _Rodada:
                     return None
                 versao = livro["versao"]
                 troca = {
-                    "origem": origem,
+                    # "principal" é só a chave do comando: no livro a origem é "itens".
+                    "origem": "itens" if origem == "principal" else origem,
                     "hist_id": None,
                     "de": livro["situacao"],
                     "para": livro["situacao"],
                     "quando": pedido.get("atualizado_em"),
-                    "texto": "itens do pedido mudaram"
-                    if origem == "itens"
-                    else "código passou a reservar",
+                    "texto": {
+                        "itens": "itens do pedido mudaram",
+                        "principal": "item segue o armazém do produto principal",
+                    }.get(origem, "código passou a reservar"),
                     "efeito": "refaz",
                 }
                 payload = _payload(

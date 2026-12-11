@@ -189,7 +189,8 @@ def antes_do_corte(pedido) -> bool:
 def _pecas(db, itens, bling_id=None) -> dict[str, Decimal]:
     """As peças Simples dos itens, somadas, no código que o pedido traz (com a Tag de envio); o
     item que veio sem o armazém sai do armazém em que a reserva do pedido ficou (`bling_id`,
-    reserva_pedidos.saidas_do_livro) e, sem reserva, do que a mesma regra escolhe agora. Item
+    reserva_pedidos.saidas_do_livro) e, sem reserva, do que a mesma regra escolhe agora (o de
+    maior Disponível, e os outros itens no armazém do produto principal). Item
     com quantidade negativa (pedido de troca) fica negativo: entra em vez de sair; quantidade zero
     não conta. Item que não dá para baixar segura o pedido inteiro (ERPError), salvo serviço, que
     não tem estoque. O código que só muda nas maiúsculas é o do ERP (como movement_report.code)."""
@@ -220,6 +221,10 @@ def _pecas(db, itens, bling_id=None) -> dict[str, Decimal]:
         ):
             lido = reserva_pedidos.pecas_do_item(db, {**item, "codigo": dica})
         lidos.append((sinal, lido))
+    # 11/12/2026: sem reserva, o item sem o armazém no código segue o armazém do produto
+    # principal, como a reserva faria (com reserva, cada item já repete o armazém dela).
+    seguidos, _mudaram = reserva_pedidos.seguir_principal(db, [lido for _sinal, lido in lidos])
+    lidos = [(sinal, lido) for (sinal, _antes), lido in zip(lidos, seguidos, strict=True)]
     ruins = [lido for _sinal, lido in lidos if lido["resultado"] not in ("pecas", "servico")]
     if ruins:
         texto = "; ".join(

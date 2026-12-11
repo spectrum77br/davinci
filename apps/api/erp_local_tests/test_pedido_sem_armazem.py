@@ -135,10 +135,160 @@ def test_celular_nao_sai_do_cd_nem_do_dv_e_o_resto_sai(erp):
     armazens(erp)
     ligar(erp)
     dv = Davinci()
-    dv.pedido(1001, "6", itens=(("dg9", 1), ("a8", 1)))
+    dv.pedido(1001, "6", itens=(("dg9", 1),))
+    dv.pedido(1002, "6", itens=(("a8", 1),))
     rodar(erp, dv)
     assert item(erp, 1001)["saida"]["armazem"] == ".ci"
-    assert item(erp, 1001, "a8")["saida"]["armazem"] == ".cd"
+    assert item(erp, 1002, "a8")["saida"]["armazem"] == ".cd"
+
+
+# ------------------------------------------------- o item segue o produto principal (11/12/2026)
+
+
+def cena_principal(erp, a8_ci=5):
+    """Celular dg9 com mais no .ci; fone a8 com mais no .sp (a regra geral o mandaria para lá)."""
+    saldos = {"dg9.ci": 9, "dg9.sp": 2, "dg9.cd": 100, "a8.ci": a8_ci, "a8.sp": 80, "a8.cd": 300}
+    for sku, fisico in saldos.items():
+        produto(erp, sku, fisico)
+    celular(erp, "dg9.ci", "dg9.sp", "dg9.cd")
+    armazens(erp)
+    ligar(erp)
+    return Davinci()
+
+
+def test_fone_segue_o_armazem_do_celular_e_o_pedido_marca_um_armazem_so(erp):
+    # Marco (11/12): "celular + fone segue o maior do celular e bota o mesmo do fone".
+    dv = cena_principal(erp)
+    dv.pedido(1001, "6", itens=(("dg9", 1), ("a8", 1)), numero="313734")
+    rodar(erp, dv)
+    assert item(erp, 1001)["saida"] == {
+        "armazem": ".ci",
+        "codigo": "dg9.ci",
+        "regra": "maior",
+        "pedido": "",
+    }
+    assert item(erp, 1001, "a8")["saida"] == {
+        "armazem": ".ci",
+        "codigo": "a8.ci",
+        "regra": "principal",
+        "pedido": "",
+        "principal": ".ci",
+    }
+    assert pecas(erp, 1001) == {"a8.ci": "1", "dg9.ci": "1"}
+    assert (reservado(erp, "a8.ci"), reservado(erp, "a8.sp"), reservado(erp, "a8.cd")) == (1, 0, 0)
+
+
+def test_fone_segue_o_celular_tambem_quando_vem_antes_dele_no_pedido(erp):
+    dv = cena_principal(erp)
+    dv.pedido(1001, "6", itens=(("a8", 2), ("dg9", 1)))
+    rodar(erp, dv)
+    assert item(erp, 1001, "a8")["saida"]["armazem"] == ".ci"
+    assert pecas(erp, 1001) == {"a8.ci": "2", "dg9.ci": "1"}
+
+
+def test_fone_segue_o_celular_que_ja_chega_com_o_armazem_no_codigo(erp):
+    dv = cena_principal(erp)
+    dv.pedido(1001, "6", itens=(("dg9.sp", 1), ("a8", 1)))
+    rodar(erp, dv)
+    assert "saida" not in item(erp, 1001, "dg9.sp")
+    assert item(erp, 1001, "a8")["saida"]["armazem"] == ".sp"
+    assert pecas(erp, 1001) == {"a8.sp": "1", "dg9.sp": "1"}
+
+
+def test_fone_que_nao_cabe_no_armazem_do_celular_fica_no_de_maior_e_nao_muda_depois(erp):
+    dv = cena_principal(erp, a8_ci=1)
+    dv.pedido(1001, "6", itens=(("dg9", 1), ("a8", 2)))
+    rodar(erp, dv)  # a8.ci tem 1 e o pedido leva 2: fica no de maior Disponível, fora do celular
+    lido = item(erp, 1001, "a8")
+    assert (lido["saida"]["armazem"], lido["saida"]["regra"]) == (".cd", "maior")
+    assert lido["saida"]["principal"] == ".ci"  # conferido com o principal: não confere de novo
+    versao = livro(erp, 1001)["versao"]
+    entrada(erp, "a8.ci", 50)  # a reserva fica onde nasceu
+    rodar(erp, dv)
+    rodar(erp, dv)
+    assert (reservado(erp, "a8.cd"), reservado(erp, "a8.ci")) == (2, 0)
+    assert livro(erp, 1001)["versao"] == versao
+
+
+def test_sem_celular_no_pedido_o_principal_e_o_primeiro_item(erp):
+    for sku, fisico in {"a7.pi": 9, "a7.sp": 2, "a8.pi": 3, "a8.sp": 80}.items():
+        produto(erp, sku, fisico)
+    armazens(erp)
+    ligar(erp)
+    dv = Davinci()
+    dv.pedido(1001, "6", itens=(("a7", 1), ("a8", 1)))
+    rodar(erp, dv)
+    assert pecas(erp, 1001) == {"a7.pi": "1", "a8.pi": "1"}
+
+
+def test_pedido_flex_nao_muda_o_armazem_e_o_da_conta_para_todos_os_itens(erp):
+    dv = cena_principal(erp)
+    dv.pedido(1001, "6", itens=(("dg9", 1), ("a8", 1)))
+    for i in dv.pedidos[1001]["itens"]:
+        i["armazem"] = ".sp"
+    rodar(erp, dv)
+    assert pecas(erp, 1001) == {"a8.sp": "1", "dg9.sp": "1"}
+    assert item(erp, 1001, "a8")["saida"]["regra"] == "pedido"
+
+
+def test_celular_que_segue_outro_nao_vai_para_o_cd(erp):
+    # O principal veio com o .cd no código; o segundo celular, sem armazém, não o segue para lá.
+    for sku, fisico in {"dg9.cd": 9, "dg7.cd": 50, "dg7.ci": 2}.items():
+        produto(erp, sku, fisico)
+    celular(erp, "dg9.cd", "dg7.cd", "dg7.ci")
+    armazens(erp)
+    ligar(erp)
+    dv = Davinci()
+    dv.pedido(1001, "6", itens=(("dg9.cd", 1), ("dg7", 1)))
+    rodar(erp, dv)
+    assert item(erp, 1001, "dg7")["saida"]["armazem"] == ".ci"
+
+
+def test_reserva_viva_de_antes_da_regra_passa_para_o_armazem_do_celular_uma_vez(erp):
+    # "já atualiza nos pedidos que decidiu isso": o livro de antes da regra tem o fone no .sp.
+    dv = cena_principal(erp)
+    dv.pedido(1001, "6", itens=(("dg9", 1), ("a8", 1)), numero="313805")
+    rodar(erp, dv)
+    with erp.connection() as db:  # desfaz o que a regra nova fez: o livro como era em 10/12
+        linha = rp._livro(db, 1001)
+        for i in linha["itens"]:
+            if i["codigo"] == "a8":
+                i["pecas"] = [{"sku": "a8.sp", "quantidade": "1"}]
+                i["saida"] = {"armazem": ".sp", "codigo": "a8.sp", "regra": "maior", "pedido": ""}
+        db.execute(
+            "UPDATE reserva_pedidos SET itens=? WHERE bling_id=1001", (json.dumps(linha["itens"]),)
+        )
+        db.execute(
+            "UPDATE reserva_pedidos_pecas SET sku='a8.sp' WHERE bling_id=1001 AND sku='a8.ci'"
+        )
+        db.execute("UPDATE balances SET reserved='0' WHERE sku='a8.ci'")
+        db.execute("UPDATE balances SET reserved='1' WHERE sku='a8.sp'")
+    assert (reservado(erp, "a8.sp"), reservado(erp, "a8.ci")) == (1, 0)
+
+    r = rodar(erp, dv)
+
+    assert r["itens"] == 1
+    assert (reservado(erp, "a8.sp"), reservado(erp, "a8.ci"), reservado(erp, "dg9.ci")) == (0, 1, 1)
+    assert pecas(erp, 1001) == {"a8.ci": "1", "dg9.ci": "1"}
+    assert item(erp, 1001, "a8")["saida"]["regra"] == "principal"
+    with erp.connection() as db:
+        motivos = [
+            r[0]
+            for r in db.execute(
+                "SELECT reason FROM movements WHERE sku IN ('a8.sp','a8.ci') ORDER BY id DESC"
+                " LIMIT 2"
+            )
+        ]
+    assert any("segue o armazém do produto principal (a8 .sp → .ci)" in m for m in motivos)
+    versao = livro(erp, 1001)["versao"]
+    assert rodar(erp, dv)["itens"] == 0 and livro(erp, 1001)["versao"] == versao
+
+
+def test_a_baixa_sem_reserva_tambem_segue_o_armazem_do_celular(erp):
+    cena_principal(erp)
+    itens = [{"codigo": "dg9", "quantidade": 1}, {"codigo": "a8", "quantidade": 1}]
+    with erp.connection() as db:
+        assert bp._pecas(db, itens) == {"a8.ci": Decimal(1), "dg9.ci": Decimal(1)}
 
 
 def test_celular_so_com_registro_no_cd_nao_reserva_e_diz_por_que(erp):
