@@ -119,8 +119,12 @@ const canEdit = computed(() => podeEditar.value && !soLeitura.value)
 
 // Coluna "Situação Bling" restrita a estes usuários.
 const _auth = useAuthStore()
-// M-749: o link do aviso só para quem abre o Pedidos inteiro (a subaba Reembolsos é de lá).
-const temReembolsosNovos = computed(() => _auth.user?.erp === true)
+// M-749: o link do aviso para quem tem a subaba Reembolsos — quem abre o Pedidos inteiro e, desde 11/12/2026, as
+// equipes de venda no Pedidos de consulta (o Pedidos dos grupos; o Reembolso "ver" é o que abre esta tela).
+const veOPedidosDosGrupos = useCan('erp_pedidos', 'view')
+const temReembolsosNovos = computed(
+  () => _auth.user?.erp === true || (_auth.user?.erp_pedidos === true && veOPedidosDosGrupos.value),
+)
 const SITUACAO_BLING_USERS = [
   'spectrum77@tuta.com',
   'joffer4@tuta.com',

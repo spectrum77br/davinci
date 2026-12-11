@@ -80,6 +80,13 @@ async function principal() {
   assert.deepEqual(r.enviados, [])
   assert.equal(r.m.origem('/erp-pedidos'), '/erp?embed=1#orders/store')
   assert.deepEqual(r.navegacoes, [[{ path: '/erp-pedidos', query: {}, hash: '' }, { replace: true }]])
+  // 11/12/2026 (Marco: "ativa pedidos pra eles ver o reembolso"): as equipes de venda (o Pedidos dos grupos com a
+  // permissão Reembolso) têm a subaba: o quadro nasce com o ?subaba=.
+  const EQUIPE = { ...SO_PEDIDOS, permissions: { erp_pedidos: { view: true }, reembolso: { view: true, edit: true } } }
+  rota = Vue.reactive({ path: '/erp-pedidos', query: { subaba: 'reembolsos' }, hash: '' })
+  r = montar(rota, EQUIPE, ['/erp-pedidos'])
+  assert.equal(r.m.origem('/erp-pedidos'), '/erp?embed=1&subaba=reembolsos#orders/store')
+  assert.deepEqual(r.navegacoes, [[{ path: '/erp-pedidos', query: {}, hash: '' }, { replace: true }]])
   // O ERP atende a mesma mensagem e o mesmo ?subaba=.
   const erp = fs.readFileSync(path.resolve(__dirname, '../../api/app/erp_local/static/pedidos2.js'), 'utf8')
   assert.match(erp, /e\.data\?\.tipo!=='erp-abrir-subaba'/)
@@ -94,7 +101,9 @@ async function principal() {
   assert.ok(aviso, 'o aviso')
   assert.match(aviso[0], /Esta tela ficou só de leitura/)
   assert.match(aviso[0], /<NuxtLink v-if="temReembolsosNovos" to="\/erp-pedidos\?subaba=reembolsos"/)
-  assert.match(pagina, /const temReembolsosNovos = computed\(\(\) => _auth\.user\?\.erp === true\)/)
+  // 11/12/2026: o link também para as equipes de venda (o Pedidos dos grupos; o Reembolso "ver" é o que abre a tela).
+  assert.match(pagina, /const veOPedidosDosGrupos = useCan\('erp_pedidos', 'view'\)/)
+  assert.match(pagina, /_auth\.user\?\.erp === true \|\| \(_auth\.user\?\.erp_pedidos === true && veOPedidosDosGrupos\.value\)/)
   // A API manda o `so_leitura` na lista e recusa incluir, editar e excluir.
   const rotas = fs.readFileSync(path.resolve(__dirname, '../../api/app/routers/refunds.py'), 'utf8')
   assert.match(rotas, /so_leitura=await reembolsos\.virada\(session\) is not None/)

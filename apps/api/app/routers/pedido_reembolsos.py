@@ -10,8 +10,15 @@
   DELETE /api/pedidos-venda/reembolsos/{id}/conta       Estornar a conta
 
 Quem pode: quem abre o Pedidos inteiro (`deps.erp.require_erp_pedidos`), como a coluna Reembolso
-da lista (routers/pedido_reembolso.py) e as contas de Financeiro › Contas (só administrador). O
-Pedidos de consulta dos grupos não tem esta subaba. As regras: services/reembolsos.py.
+da lista (routers/pedido_reembolso.py) e as contas de Financeiro › Contas (só administrador).
+
+11/12/2026 (Marco, depois da virada: "ativa pedidos pra eles ver o reembolso", "quem usa hoje"):
+as equipes de venda, que lançavam pela tela antiga, entram pelo Pedidos de consulta — quem tem o
+Pedidos dos grupos (`erp_pedidos` "ver") E a permissão `reembolso` "ver" lê a lista e a janela do
+pedido; com `reembolso` "editar", inclui e estorna o novo ainda sem conta. Sempre dentro da cerca
+da equipe (services/reembolsos.clausula_da_equipe, a régua da tela antiga): a linha e o pedido de
+outra equipe são "não encontrados" ou recusados. Gerar e estornar a CONTA, os fornecedores e a
+lixeira continuam só de quem abre o Pedidos inteiro. As regras: services/reembolsos.py.
 """
 
 from __future__ import annotations
@@ -21,16 +28,19 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
+from app.deps.auth import require_active_user
 from app.deps.erp import require_erp_pedidos
+from app.deps.team_scope import TeamScope, resolve_team_scope
 from app.models import User
 from app.models.financeiro_contas import FinanceiroAgente
 from app.models.reembolso import Reembolso
+from app.services import erp_acesso
 from app.services import reembolsos as regras
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 
@@ -38,8 +48,52 @@ logger = structlog.get_logger()
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
+
+def _permissao(user: User, nivel: str) -> bool:
+    return ((user.permissions or {}).get("reembolso") or {}).get(nivel) is True
+
+
+def _da_equipe(user: User) -> bool:
+    """O Pedidos dos grupos (`erp_pedidos` "ver", que abre a tela) com o Reembolso "ver"."""
+    ver_pedidos = ((user.permissions or {}).get("erp_pedidos") or {}).get("view") is True
+    return ver_pedidos and erp_acesso.ve_pedidos(user) and _permissao(user, "view")
+
+
+async def require_reembolsos_ler(user: Annotated[User, Depends(require_active_user)]) -> User:
+    if not (erp_acesso.liberado(user) or _da_equipe(user)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
+    return user
+
+
+async def require_reembolsos_incluir(user: Annotated[User, Depends(require_active_user)]) -> User:
+    if not (erp_acesso.liberado(user) or _da_equipe(user) and _permissao(user, "edit")):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
+    return user
+
+
 Sessao = Annotated[AsyncSession, Depends(get_session)]
 Quem = Annotated[User, Depends(require_erp_pedidos)]
+QuemLe = Annotated[User, Depends(require_reembolsos_ler)]
+QuemInclui = Annotated[User, Depends(require_reembolsos_incluir)]
+
+
+async def _escopo(session: AsyncSession, user: User) -> TeamScope:
+    """Sem cerca para o Pedidos inteiro; a equipe de venda, as lojas dela."""
+    if erp_acesso.liberado(user):
+        return TeamScope(unrestricted=True)
+    return await resolve_team_scope(session, user)
+
+
+def _pode(user: User) -> dict[str, bool]:
+    """O que a tela oferece: incluir/estornar o novo (`pode_editar`) e a conta (`pode_conta`)."""
+    inteiro = erp_acesso.liberado(user)
+    return {"pode_editar": inteiro or _permissao(user, "edit"), "pode_conta": inteiro}
+
+
+def _outra_equipe() -> HTTPException:
+    return regras.recusa(
+        "pedido_de_outra_equipe", "Este pedido é de uma loja de outra equipe.", 403
+    )
 
 
 class IncluirIn(BaseModel):
@@ -74,24 +128,27 @@ async def _um(session: AsyncSession, r: Reembolso) -> dict[str, Any]:
 
 
 @router.get("/reembolsos")
-async def listar(session: Sessao, _user: Quem) -> dict[str, Any]:
+async def listar(session: Sessao, user: QuemLe) -> dict[str, Any]:
     await regras.em_dia(session)
+    cerca = regras.clausula_da_equipe(await _escopo(session, user), user.id)
     return {
-        "itens": await regras.lista(session),
+        "itens": await regras.lista(session, cerca),
         "tipos": [{"id": str(t.id), "nome": t.nome} for t in await regras.tipos(session)],
-        "pode_editar": True,
+        **_pode(user),
     }
 
 
 @router.get("/reembolsos/pedido")
 async def do_pedido(
-    session: Sessao, _user: Quem, numero: Annotated[str, Query(max_length=60)]
+    session: Sessao, user: QuemLe, numero: Annotated[str, Query(max_length=60)]
 ) -> dict[str, Any]:
     pedido = await regras.achar_pedido(session, numero)
     if pedido is None:
         raise regras.recusa(
             "pedido_nao_encontrado", "Pedido não encontrado: confira o número.", 404
         )
+    if not await regras.pedido_da_equipe(session, await _escopo(session, user), pedido):
+        raise _outra_equipe()
     await regras.em_dia(session)
     linhas = await regras.do_pedido(session, pedido)
     m = await regras._mapas(session, linhas)
@@ -109,6 +166,7 @@ async def do_pedido(
         "tipos": [{"id": str(t.id), "nome": t.nome} for t in await regras.tipos(session)],
         "itens": itens,
         "soma": round(sum(i["valor"] or 0 for i in itens), 2),
+        **_pode(user),
     }
 
 
@@ -140,7 +198,12 @@ async def fornecedores(session: Sessao, _user: Quem) -> dict[str, Any]:
 
 
 @router.post("/reembolsos", status_code=status.HTTP_201_CREATED)
-async def incluir(body: IncluirIn, session: Sessao, user: Quem) -> dict[str, Any]:
+async def incluir(body: IncluirIn, session: Sessao, user: QuemInclui) -> dict[str, Any]:
+    escopo = await _escopo(session, user)
+    if not escopo.unrestricted:
+        pedido = await regras.achar_pedido(session, body.pedido)
+        if pedido is not None and not await regras.pedido_da_equipe(session, escopo, pedido):
+            raise _outra_equipe()
     r = await regras.incluir(
         session,
         numero=body.pedido,
@@ -182,8 +245,11 @@ async def excluir_varios(body: LoteIn, session: Sessao, _user: Quem) -> dict[str
 
 
 @router.delete("/reembolsos/{id_}", status_code=status.HTTP_204_NO_CONTENT)
-async def estornar(id_: UUID, session: Sessao, _user: Quem) -> None:
+async def estornar(id_: UUID, session: Sessao, user: QuemInclui) -> None:
     """O Estornar da janela "Reembolsos do pedido": apaga o reembolso NOVO ainda sem conta."""
+    cerca = regras.clausula_da_equipe(await _escopo(session, user), user.id)
+    if not await regras.na_cerca(session, id_, cerca):
+        raise regras.recusa("nao_encontrado", "Reembolso não encontrado: atualize a lista.", 404)
     await regras.excluir(session, id_, so_novo=True)
     await session.commit()
     logger.info("reembolso_estornado", id=str(id_))

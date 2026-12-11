@@ -51,6 +51,7 @@ from sqlalchemy import Text, cast, delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.deps.team_scope import TeamScope, clausula_conta
 from app.models import BlingOrder, Devolution, Refund, Store
 from app.models.centro_custo import CentroCusto
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
@@ -464,12 +465,59 @@ def _visiveis():
     return Reembolso.excluido_em.is_(None)
 
 
-async def lista(session: AsyncSession) -> list[dict[str, Any]]:
+# ── A cerca da equipe (11/12/2026, Marco: as equipes de venda lançam o reembolso pelo Pedidos) ──
+# A mesma régua da tela antiga (routers/refunds._team_scope_clause), nas linhas novas: a linha é
+# da equipe quando foi a pessoa que lançou, quando a loja da linha (plataforma + conta) é da equipe
+# ou quando o pedido é de uma loja da equipe (bling_orders.loja). None = sem cerca (quem abre o
+# Pedidos inteiro e quem não tem equipe de vendas, como no resto do DaVinci).
+
+
+def clausula_da_equipe(scope: TeamScope, user_id: UUID):
+    if scope.unrestricted:
+        return None
+    ors = [Reembolso.created_by == user_id]
+    pela_conta = clausula_conta(scope, Reembolso.plataforma, Reembolso.conta)
+    if pela_conta is not None:
+        ors.append(pela_conta)
+    if scope.bling_store_ids:
+        da_equipe = select(BlingOrder.numero).where(
+            BlingOrder.loja.in_(sorted(scope.bling_store_ids))
+        )
+        ors.append(Reembolso.pedido_interno.in_(da_equipe))
+    return or_(*ors)
+
+
+async def pedido_da_equipe(session: AsyncSession, scope: TeamScope, pedido: Pedido) -> bool:
+    """O pedido é de uma loja da equipe? (Incluir e a janela do pedido.) Sem cerca: sempre."""
+    if scope.unrestricted:
+        return True
+    lojas = (
+        (
+            await session.execute(
+                select(BlingOrder.loja).where(BlingOrder.numero == pedido.numero).distinct()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return any(str(lj) in scope.bling_store_ids for lj in lojas if lj)
+
+
+async def na_cerca(session: AsyncSession, id_: UUID, cerca: Any) -> bool:
+    """A linha é das que a pessoa vê na lista? A de outra equipe é "não encontrada"."""
+    if cerca is None:
+        return True
+    achou = await session.execute(select(Reembolso.id).where(Reembolso.id == id_, cerca))
+    return achou.scalar_one_or_none() is not None
+
+
+async def lista(session: AsyncSession, cerca: Any = None) -> list[dict[str, Any]]:
+    conds = [_visiveis()] if cerca is None else [_visiveis(), cerca]
     linhas = (
         (
             await session.execute(
                 select(Reembolso)
-                .where(_visiveis())
+                .where(*conds)
                 .order_by(Reembolso.data.desc(), Reembolso.created_at.desc(), Reembolso.id)
             )
         )

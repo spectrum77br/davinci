@@ -19,6 +19,11 @@ const portalEstoque = /^(www\.)?gestaoestoque\.com$/i.test(host)
 const dentroDeMoldura = typeof window !== 'undefined' && !!window.self && window.self !== window.top
 // M-258: quem tem só a aba Movimentação (erp_movimentacao) monta só o Estoque; o completo (erp), os dois.
 const completo = computed(() => !portalEstoque && auth.user?.erp === true)
+// 11/12/2026 (Marco: "ativa pedidos pra eles ver o reembolso"): a subaba Reembolsos da Pedidos é de quem abre o
+// Pedidos inteiro e das equipes de venda no Pedidos de consulta (o Pedidos dos grupos com a permissão `reembolso`);
+// a mesma régua do ERP (nivel.js erpPessoaDe) e do DaVinci (routers/pedido_reembolsos.py).
+const comReembolsos = computed(() => completo.value || (!portalEstoque && auth.user?.erp_pedidos === true &&
+  auth.user?.permissions?.erp_pedidos?.view === true && auth.user?.permissions?.reembolso?.view === true))
 // 05/12/2026: ou a aba Produtos só para consultar (erp_produtos), que também abre as fotos, só para ver.
 // 11/12/2026 (Eduardo: "não aparece a conferência de estoque para eles"): o Estoque de quem tem o nível dele (as abas
 // Movimentação e Conferência, e/ou a Produtos de consulta) monta também no gestaoestoque.com, para quem tem o
@@ -213,8 +218,8 @@ watch(
   { immediate: true },
 )
 // M-752 (11/12/2026, Prévia 142, Parte G): /erp-pedidos?subaba=reembolsos abre a Pedidos já na subaba Reembolsos
-// (o aviso da tela Reembolso antiga e, quando ela sair do menu, o endereço /reembolso). Só para quem abre o Pedidos
-// inteiro (a subaba é de lá; o ERP confere de novo: pedidos2.js pvAbrirSubaba). Como o sino do Gerente: com o quadro
+// (o aviso da tela Reembolso antiga e, quando ela sair do menu, o endereço /reembolso). Só para quem tem a subaba
+// (`comReembolsos`; o ERP confere de novo: pedidos2.js pvAbrirSubaba). Como o sino do Gerente: com o quadro
 // carregado, a mensagem {tipo: 'erp-abrir-subaba'}; senão, o quadro nasce com o ?subaba=. Depois, o ?subaba= sai do
 // endereço do DaVinci. Este watch vem depois do da M-693 ('erp-entrou-pedidos', que volta à subaba Pedidos).
 function subabaPedida(): string {
@@ -226,7 +231,7 @@ watch(
   subabaPedida,
   (subaba) => {
     if (!subaba) return
-    if (completo.value) {
+    if (comReembolsos.value) {
       const quadro = abertas.value.includes(PEDIDOS) ? quadros[PEDIDOS] : null
       if (quadro?.contentWindow) quadro.contentWindow.postMessage({ tipo: 'erp-abrir-subaba', subaba }, window.location.origin)
       else subabaPedidosInicial.value = subaba

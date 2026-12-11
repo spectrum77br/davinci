@@ -18,7 +18,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, text
 
 from app.config import get_settings
-from app.models import BlingOrder, Devolution, Refund, UserRole
+from app.models import BlingOrder, Devolution, Refund, StoreInfo, UserRole
 from app.models.centro_custo import CentroCusto
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.models.reembolso import Reembolso, ReembolsoTipo, ReembolsoVirada
@@ -291,18 +291,160 @@ async def test_o_centro_de_custo_do_pedido(client, db, harry, base):
     assert (await client.get(ROTA + "/pedido", params={"numero": "X"})).status_code == 404
 
 
-async def test_so_o_pedidos_inteiro_abre_a_subaba(client, db, base, make_user, auth_as):
-    ver = {"erp_pedidos": {"view": True}, "reembolso": {"view": True, "edit": True}}
-    pessoa = await make_user(role=UserRole.USER, permissions=ver)
-    pessoa.stock_tags = ["pi"]
+async def test_quem_nao_tem_o_pedidos_com_o_reembolso_nao_entra(
+    client, db, base, make_user, auth_as
+):
+    """Só o Pedidos dos grupos, só o Reembolso (sem abrir o Pedidos) ou administrador fora da lista
+    do ERP: nada abre."""
+    so_pedidos = await make_user(role=UserRole.USER, permissions={"erp_pedidos": {"view": True}})
+    so_pedidos.stock_tags = ["pi"]
+    so_reembolso = await make_user(
+        role=UserRole.USER, permissions={"reembolso": {"view": True, "edit": True}}
+    )
     await db.commit()
-    auth_as(pessoa)
-    assert (await client.get(ROTA)).status_code == 403
-    assert (await client.post(ROTA, json=_corpo(base))).status_code == 403
-    assert (await client.get(ROTA + "/fornecedores")).status_code == 403
+    for pessoa in (so_pedidos, so_reembolso):
+        auth_as(pessoa)
+        assert (await client.get(ROTA)).status_code == 403
+        assert (await client.get(ROTA + "/pedido", params={"numero": "313500"})).status_code == 403
+        assert (await client.post(ROTA, json=_corpo(base))).status_code == 403
+        assert (await client.get(ROTA + "/fornecedores")).status_code == 403
     admin = await make_user(role=UserRole.ADMIN, email="outro@davinci-test.com")
     auth_as(admin)  # administrador que não está na lista do ERP
     assert (await client.get(ROTA)).status_code == 403
+
+
+async def _equipe(db, make_user, *, equipe=101, editar=True):
+    """Uma pessoa de equipe de venda como as de 11/12/2026: Pedidos dos grupos e Reembolso."""
+    perms = {"erp_pedidos": {"view": True}, "reembolso": {"view": True, "edit": editar}}
+    pessoa = await make_user(role=UserRole.USER, permissions=perms)
+    pessoa.stock_tags = ["pi"]
+    pessoa.sales_teams = [equipe]
+    await db.commit()
+    return pessoa
+
+
+async def _lojas_das_equipes(db, dono):
+    """313500 é de loja da equipe 101; 313501, da 102; 313502 fica sem loja."""
+    db.add_all(
+        [
+            StoreInfo(
+                user_id=dono.id,
+                platform="shopee",
+                account_name="vortan",
+                bling_store_id="9101",
+                sales_team=101,
+            ),
+            StoreInfo(
+                user_id=dono.id,
+                platform="ml",
+                account_name="aguiar",
+                bling_store_id="9102",
+                sales_team=102,
+            ),
+        ]
+    )
+    for numero, loja in (("313500", "9101"), ("313501", "9102")):
+        for linha in (
+            await db.execute(select(BlingOrder).where(BlingOrder.numero == numero))
+        ).scalars():
+            linha.loja = loja
+    await db.commit()
+
+
+async def test_a_equipe_de_venda_ve_e_inclui_so_o_que_e_das_lojas_dela(
+    client, db, harry, base, make_user, auth_as
+):
+    """11/12/2026 (Marco: "ativa pedidos pra eles ver o reembolso", "quem usa hoje"): quem tem o
+    Pedidos dos grupos e o Reembolso lê e inclui pelo Pedidos, dentro da cerca da equipe; a conta,
+    os fornecedores e a lixeira seguem só de quem abre o Pedidos inteiro."""
+    await _lojas_das_equipes(db, harry)
+    da_101 = (await client.post(ROTA, json=_corpo(base))).json()  # 313500, pelo administrador
+    da_102 = (
+        await client.post(ROTA, json=_corpo(base, pedido="2000019926924118", centro_custo_id=None))
+    ).json()
+    if "id" not in da_102:  # dois centros de custo: escolhe um
+        centro = str(base["centros"]["Celular"].id)
+        corpo = _corpo(base, pedido="2000019926924118", centro_custo_id=centro)
+        da_102 = (await client.post(ROTA, json=corpo)).json()
+    inteiro = (await client.get(ROTA)).json()
+    assert {i["id"] for i in inteiro["itens"]} == {da_101["id"], da_102["id"]}
+    assert (inteiro["pode_editar"], inteiro["pode_conta"]) == (True, True)
+
+    pessoa = await _equipe(db, make_user)
+    auth_as(pessoa)
+    lista = (await client.get(ROTA)).json()
+    assert [i["id"] for i in lista["itens"]] == [da_101["id"]], "só o da loja da equipe"
+    assert (lista["pode_editar"], lista["pode_conta"]) == (True, False)
+    assert [t["nome"] for t in lista["tipos"]][0] == "Cliente"
+
+    # A janela do pedido: o da equipe abre; o de outra equipe e o sem loja, não.
+    janela = await client.get(ROTA + "/pedido", params={"numero": "261024E8WWBNPK"})
+    assert janela.status_code == 200
+    assert (janela.json()["pode_editar"], janela.json()["pode_conta"]) == (True, False)
+    for de_fora in ("2000019926924118", "260808RXSGH0JK"):
+        r = await client.get(ROTA + "/pedido", params={"numero": de_fora})
+        assert (r.status_code, r.json()["detail"]["code"]) == (403, "pedido_de_outra_equipe")
+        r = await client.post(ROTA, json=_corpo(base, pedido=de_fora))
+        assert (r.status_code, r.json()["detail"]["code"]) == (403, "pedido_de_outra_equipe")
+    assert (await client.post(ROTA, json=_corpo(base, pedido="nao-existe"))).status_code == 404
+
+    # Inclui no pedido da equipe (fica com o nome dela) e estorna o novo sem conta.
+    meu = await client.post(ROTA, json=_corpo(base, valor="-12,00"))
+    assert meu.status_code == 201
+    assert (await db.get(Reembolso, meu.json()["id"])).created_by == pessoa.id
+    assert len((await client.get(ROTA)).json()["itens"]) == 2
+    assert (await client.delete(f"{ROTA}/{meu.json()['id']}")).status_code == 204
+    # A linha de outra equipe é "não encontrada".
+    r = await client.delete(f"{ROTA}/{da_102['id']}")
+    assert (r.status_code, r.json()["detail"]["code"]) == (404, "nao_encontrado")
+    assert await db.get(Reembolso, da_102["id"]) is not None
+
+    # A conta, os fornecedores e a lixeira: só o Pedidos inteiro.
+    conta = {"vencimento": "2026-12-20"}
+    assert (await client.post(f"{ROTA}/{da_101['id']}/conta", json=conta)).status_code == 403
+    assert (await client.delete(f"{ROTA}/{da_101['id']}/conta")).status_code == 403
+    assert (await client.get(ROTA + "/fornecedores")).status_code == 403
+    lote = await client.post(ROTA + "/excluir-varios", json={"ids": [da_101["id"]]})
+    assert lote.status_code == 403
+    assert await db.scalar(select(func.count()).select_from(FinanceiroConta)) == 0
+
+
+async def test_a_equipe_so_com_o_ver_le_e_nao_inclui(client, db, harry, base, make_user, auth_as):
+    await _lojas_das_equipes(db, harry)
+    da_101 = (await client.post(ROTA, json=_corpo(base))).json()
+    auth_as(await _equipe(db, make_user, editar=False))
+    lista = (await client.get(ROTA)).json()
+    assert [i["id"] for i in lista["itens"]] == [da_101["id"]]
+    assert (lista["pode_editar"], lista["pode_conta"]) == (False, False)
+    assert (await client.post(ROTA, json=_corpo(base))).status_code == 403
+    assert (await client.delete(f"{ROTA}/{da_101['id']}")).status_code == 403
+
+
+async def test_a_equipe_ve_a_linha_antiga_pela_conta_e_a_que_ela_lancou(
+    client, db, harry, base, make_user, auth_as
+):
+    """A régua da tela antiga: sem pedido no espelho, vale a loja da linha (plataforma + conta) e
+    quem lançou."""
+    await _lojas_das_equipes(db, harry)
+    pessoa = await _equipe(db, make_user)
+    tipo = base["tipos"]["Cliente"].id
+    db.add_all(
+        [
+            Reembolso(conta="Shopee Vortan", tipo_id=tipo, valor=Decimal("-5"), origem="migrado"),
+            Reembolso(conta="ML Aguiar", tipo_id=tipo, valor=Decimal("-6"), origem="migrado"),
+            Reembolso(
+                conta="ML Aguiar",
+                tipo_id=tipo,
+                valor=Decimal("-7"),
+                origem="migrado",
+                created_by=pessoa.id,
+            ),
+        ]
+    )
+    await db.commit()
+    auth_as(pessoa)
+    valores = sorted(i["valor"] for i in (await client.get(ROTA)).json()["itens"])
+    assert valores == [-7.0, -5.0]
 
 
 # ------------------------------------------------------------------ a coluna Contas

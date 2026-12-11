@@ -27,6 +27,13 @@ const ERP_ROTAS_MOVIMENTACAO=['/api/auth/me','/api/estoque/consulta','/api/estoq
 // 10/12/2026 (o pessoal do Controle de Estoque passa a trabalhar aqui): e as colunas Status na plataforma e Envio
 // (POST /api/pedidos-venda/logistica) e Chamado (POST /api/pedidos-venda/chamados), as duas na cerca da pessoa.
 const ERP_ROTAS_PEDIDOS=['/api/pedidos-consulta/lista','/api/pedidos-venda/expedicao','/api/estoque/pedidos/etiquetas','/api/pedidos-venda/manutencao','/api/pedidos-venda/logistica','/api/pedidos-venda/chamados'];
+// 11/12/2026 (Marco, depois da virada dos reembolsos: "ativa pedidos pra eles ver o reembolso", "quem usa hoje"): a
+// subaba Reembolsos do Pedidos de consulta para as equipes de venda (o Pedidos dos grupos com a permissão `reembolso`,
+// pedidos2-reembolsos.js): a lista, a janela do pedido, o Incluir e o Estornar do novo sem conta (DELETE …/<id>). A
+// conta (…/<id>/conta), os fornecedores e a lixeira não saem daqui: são de quem abre o Pedidos inteiro.
+const ERP_ROTAS_REEMBOLSOS=['/api/pedidos-venda/reembolsos','/api/pedidos-venda/reembolsos/pedido'];
+const ERP_ROTAS_REEMBOLSOS_RE=/^\/api\/pedidos-venda\/reembolsos\/[0-9a-f-]{36}$/i;
+const erpRotaDeReembolsos=c=>ERP_ROTAS_REEMBOLSOS.includes(c)||ERP_ROTAS_REEMBOLSOS_RE.test(c);
 // 11/12/2026 (Marco, para tirar a tela antiga Operação › Produtos: "deixa eles de venda ali, as 3 equipes, ver essa
 // parte de anúncio toda pra vincular"): as abas Anúncios e Produto x Anúncio (listings-tab.js, produto-anuncio.js)
 // para quem tem a permissão `produtos` (o /me traz erp_anuncios: true). As leituras do ERP vêm pela API do DaVinci
@@ -62,7 +69,7 @@ const erpBarrados=[];
  document.body.classList.add('erp-nivel-lendo');
  const real=window.fetch.bind(window);
  const caminho=url=>{try{return new URL(String(url?.url??url),location.href).pathname;}catch(_){return '';}};
- const pode=(nivel,c)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c));
+ const pode=(nivel,c)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c));
  const barrar=c=>{erpBarrados.push(c);return Promise.reject(new TypeError('Fora do acesso desta tela.'));};
  window.fetch=function(url,options){
   const c=caminho(url);
@@ -99,6 +106,9 @@ function erpPessoaDe(me){
   pedidos:me?.erp_pedidos===true,imprime:me?.permissions?.controle_estoque?.view===true,
   // 10/12/2026: a subaba Manutenção (custo e valor) só para quem tem o Pedidos dos grupos (erp_pedidos "ver").
   manutencao:me?.permissions?.erp_pedidos?.view===true,
+  // 11/12/2026: a subaba Reembolsos das equipes de venda (o Pedidos dos grupos + `reembolso` "ver"; "editar" inclui).
+  reembolsos:me?.erp_pedidos===true&&me?.permissions?.erp_pedidos?.view===true&&me?.permissions?.reembolso?.view===true,
+  reembolsosEdita:me?.erp_pedidos===true&&me?.permissions?.erp_pedidos?.view===true&&me?.permissions?.reembolso?.view===true&&me?.permissions?.reembolso?.edit===true,
   // M-718 (10/12/2026): a aba Estoque › Gerente (a regra é a do gerente.js, gerentePodeDe).
   gerente:typeof gerentePodeDe==='function'&&gerentePodeDe(me),
   // M-724: o Gerente da Pedidos (gerente.js, gerentePedidosDe), separado de `pedidos` (quem abre a tela).

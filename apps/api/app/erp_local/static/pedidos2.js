@@ -87,8 +87,10 @@ let pvSubaba='pedidos';
 // 10/12/2026: na consulta, a Manutenção (custo e valor) só para quem tem o Pedidos dos grupos (nivel.js erpPessoaDe).
 const pvComManutencao=()=>!pvConsulta()||erpPessoa?.manutencao===true;
 // M-748 (11/12/2026, Prévia 142, Parte C): + "Reembolsos" por último (Manutenção | Pedidos | Gerente | Reembolsos),
-// só para quem abre o Pedidos inteiro (pedidos2-reembolsos.js; o DaVinci diz o mesmo: deps.erp.require_erp_pedidos).
-const pvComReembolsos=()=>!pvConsulta()&&typeof prPagina==='function';
+// para quem abre o Pedidos inteiro (pedidos2-reembolsos.js) e, desde 11/12/2026 (Marco: "ativa pedidos pra eles ver o
+// reembolso"), para as equipes de venda no Pedidos de consulta (nivel.js erpPessoaDe: o Pedidos dos grupos com a
+// permissão `reembolso`; sem a conta e sem a lixeira). O DaVinci diz o mesmo (routers/pedido_reembolsos.py).
+const pvComReembolsos=()=>(!pvConsulta()||erpPessoa?.reembolsos===true)&&typeof prPagina==='function';
 const pvOnList=()=>pvNaTela()&&!pvNoFlex()&&pvSubaba==='pedidos';
 // M-724 (10/12/2026, Prévia 136): + "Gerente" depois de "Pedidos" (fora do A–Z, como no pedido: Manutenção |
 // Pedidos | Gerente), para quem vê a tela Pedidos (gerente.js: gerenteVisivel). Embaixo, só as Tarefas e o Resumo
@@ -1197,7 +1199,7 @@ function storeSalesPage(){
  if(pvSubaba==='manutencao'&&(pvConsulta()||!storeSaleDetail))return pvManutencaoPage();
  // M-724: a subaba Gerente (também no modo consulta), do mesmo jeito.
  if(pvSubaba==='gerente'&&(pvConsulta()||!storeSaleDetail))return pvGerentePage(pvConsulta());
- // M-748: a subaba Reembolsos (só no Pedidos inteiro).
+ // M-748: a subaba Reembolsos (no Pedidos inteiro e, no de consulta, para as equipes de venda).
  if(pvSubaba==='reembolsos'&&!storeSaleDetail)return prPagina();
  if(pvConsulta()){
   // Quem só consulta: a lista e o que o DaVinci guarda dos pedidos da página; nada da Logística, do Flex ou do ERP.
@@ -1507,7 +1509,7 @@ function pvAbrirSubaba(nome){
  page='orders';salesView='store';storeSaleDetail=null;pvSubaba='reembolsos';pvMenu='';prEntrar();
  if(typeof pvPainelFechar==='function')pvPainelFechar();
  try{const q=new URLSearchParams(location.search);if(q.has('subaba')){q.delete('subaba');const qs=q.toString();history.replaceState(history.state,'',`${location.pathname}${qs?'?'+qs:''}#orders/store`);}}catch(_){}
- if(typeof state!=='undefined'&&state)render();
+ if(pvConsulta())pvConsultaDesenhar();else if(typeof state!=='undefined'&&state)render(); // 11/12: as equipes de venda, no de consulta
 }
 window.addEventListener('message',e=>{
  if(e.origin!==location.origin||e.source!==window.parent||window.parent===window||e.data?.tipo!=='erp-abrir-subaba')return;
