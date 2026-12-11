@@ -126,7 +126,8 @@ function menu(user, host) {
       assert.equal(t.atual.value, '/erp-pedidos')
       assert.deepEqual(t.abertas.value, ['/erp-pedidos'])
       assert.equal(t.origem('/erp-pedidos'), '/erp?embed=1#orders/store', 'a mesma tela do ERP')
-      assert.equal(moldura('/erp-produtos', u, host).atual.value, '', `${quem}: o Estoque continua fora do portal`)
+      // 11/12/2026 (Eduardo: "não aparece a conferência de estoque para eles"): o Estoque monta também no portal.
+      assert.equal(moldura('/erp-produtos', u, host).atual.value, '/erp-produtos', `${quem}: o Estoque monta no portal`)
       const pagina = paginaPedidos(u, host)
       assert.equal(pagina.tabelaOperacional.value, false, `${quem}: a PedidosEstoque não aparece mais`)
       assert.equal(pagina.tabelaComercial.value, false)
@@ -154,7 +155,7 @@ function menu(user, host) {
       assert.ok(!r.includes('/nf-cadastros'), `${u.name} em ${host}: sem o Faturador (11/12/2026)`)
     }
   }
-  assert.deepEqual(menu(COREIA, 'gestaoestoque.com'), ['/erp-pedidos'])
+  assert.deepEqual(menu(COREIA, 'gestaoestoque.com'), ['/erp-pedidos', '/erp-produtos'])
   assert.deepEqual(menu(COREIA, 'app.hadken.com'), ['/erp-pedidos', '/erp-produtos'])
   const thatcher = menu(THATCHER, 'app.hadken.com')
   assert.ok(!thatcher.includes('/controle-estoque') && thatcher.includes('/erp-pedidos') && thatcher.includes('/devolucoes'), String(thatcher))
@@ -193,8 +194,9 @@ function menu(user, host) {
   assert.equal(await rodar(DOMINIO, ANTIGO, '/controle-estoque', 'gestaoestoque.com'), undefined)
   assert.equal(await rodar(DOMINIO, ANTIGO, '/', 'gestaoestoque.com'), '/controle-estoque')
   // 11/12/2026: o item saiu do menu também aqui; o desvio para a página (acima) continua. E o Faturador (Upload NF)
-  // saiu do menu do pessoal de armazém (só o administrador e quem tem a tela Faturador no grupo).
-  assert.deepEqual(menu(ANTIGO, 'gestaoestoque.com'), ['/erp-pedidos'])
+  // saiu do menu do pessoal de armazém (só o administrador e quem tem a tela Faturador no grupo); o Estoque (a
+  // Movimentação das tags dele) aparece também no gestaoestoque.com (tests/portal-estoque-1112.cjs).
+  assert.deepEqual(menu(ANTIGO, 'gestaoestoque.com'), ['/erp-pedidos', '/erp-produtos'])
   assert.equal(paginaPedidos(ANTIGO, 'gestaoestoque.com').tabelaOperacional.value, true, 'a PedidosEstoque de antes')
   assert.deepEqual(moldura('/erp-pedidos', ANTIGO, 'gestaoestoque.com').abertas.value, [])
   // O Pedidos só pela permissão erp_pedidos (sem o Controle de Estoque): fora do portal, como antes.

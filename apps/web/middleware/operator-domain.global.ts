@@ -12,6 +12,14 @@ export default defineNuxtRouteMiddleware((to) => {
   const novaTela = temControle && user?.role !== 'admin' && user?.erp_pedidos === true
   const casa = novaTela ? '/erp-pedidos' : '/controle-estoque'
   if (to.path === '/erp-pedidos' && temControle) return
+  // 11/12/2026 (Eduardo: "não aparece a conferência de estoque para eles, que creio eu que já está em Estoque"): o
+  // Estoque do ERP (/erp-produtos, a moldura /erp?embed=1#products: as abas Movimentação e Conferência, nas tags da
+  // pessoa) abre também aqui para quem vem com o nível dele no /me (erp_movimentacao ou erp_produtos; nunca o
+  // administrador, que não monta o ERP no portal). Com ele, a aba Gerente do Estoque (a página /gerente?area=estoque
+  // num quadro dentro da moldura, M-718), como no app.
+  const temEstoque = temControle && user?.role !== 'admin' && (user?.erp_movimentacao === true || user?.erp_produtos === true)
+  if (temEstoque && to.path === '/erp-produtos') return
+  if (temEstoque && /^\/gerente\/?$/.test(to.path) && to.query?.area === 'estoque') return
 
   // A página do ERP (/erp e /erp/assets/*) é do Caddy (o @erp_tela do bloco do portal): se ela chegou ao site, a
   // rota do Caddy não está no ar. Para no /403 em vez de abrir o site dentro da moldura dele mesmo.

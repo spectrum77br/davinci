@@ -235,7 +235,8 @@ async function navegar(user, endereco, host = APP) {
   }
   // 11/12/2026 (Eduardo: "está aparecendo faturador para os estoques"): sem o Faturador (Upload NF) também.
   assert.deepEqual(menu(OPERADOR).rotas, ['/erp-pedidos', '/erp-produtos'])
-  assert.deepEqual(menu(OPERADOR, PORTAL).rotas, ['/erp-pedidos'])
+  // E o Estoque (a Movimentação das tags dele) aparece também no gestaoestoque.com (tests/portal-estoque-1112.cjs).
+  assert.deepEqual(menu(OPERADOR, PORTAL).rotas, ['/erp-pedidos', '/erp-produtos'])
   // O servidor de antes (sem erp_pedidos): a casa dele continua o Controle de Estoque (sem círculo), só sem o item.
   for (const host of [APP, PORTAL]) {
     assert.equal((await navegar(ANTIGO, '/', host)).fim, '/controle-estoque', `antigo em ${host}`)

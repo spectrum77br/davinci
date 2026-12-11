@@ -366,7 +366,10 @@ const isOperator = computed(() => {
 
 const isOwner = computed(() => auth.user?.email === 'spectrum77@tuta.com')
 
-// M-258: o item "Estoque" para quem tem só a aba Movimentação; no gestaoestoque.com, como hoje (sem ele).
+// M-258: o item "Estoque" para quem tem só a aba Movimentação.
+// 11/12/2026 (Eduardo: "não aparece a conferência de estoque para eles"): também no gestaoestoque.com, para quem
+// tem o Controle de Estoque "ver" (o portal é só dele, middleware/operator-domain.global.ts): o Estoque do ERP
+// com as abas Movimentação e Conferência, na cerca das tags da pessoa.
 // O host da requisição (useRequestURL, como o middleware operator-domain): o servidor e o navegador desenham o
 // mesmo menu (sem diferença na hidratação). Fora do Nuxt (os testes que montam o menu), o window.
 function hostAtual(): string {
@@ -375,7 +378,8 @@ function hostAtual(): string {
 }
 const naGestaoEstoque = hostAtual().toLowerCase().endsWith('gestaoestoque.com')
 // 05/12/2026: ou só a aba Produtos de consulta (erp_produtos).
-const soMovimentacao = computed(() => auth.user?.erp !== true && (auth.user?.erp_movimentacao === true || auth.user?.erp_produtos === true) && !naGestaoEstoque)
+const soMovimentacao = computed(() => auth.user?.erp !== true && (auth.user?.erp_movimentacao === true || auth.user?.erp_produtos === true)
+  && (!naGestaoEstoque || auth.user?.permissions?.controle_estoque?.view === true))
 
 const soPedidos = computed(() => !naGestaoEstoque && auth.user?.erp_pedidos === true)
 // 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"): o pessoal de estoque que já vem
@@ -415,7 +419,7 @@ const visibleSections = computed(() => {
         if (it.celularesOnly && auth.user?.celulares !== true) return false
         if (it.pedidos && !temPedidos.value) return false
         if (it.foraDoErpCompleto && auth.user?.erp === true) return false
-        if (it.erpOnly && (naGestaoEstoque || (auth.user?.erp !== true && !(it.erpMovimentacao && soMovimentacao.value)))) return false
+        if (it.erpOnly && !(it.erpMovimentacao && soMovimentacao.value) && (naGestaoEstoque || auth.user?.erp !== true)) return false
         if (
           it.soComPermissao && it.resource && !auth.isAdmin
           && ![it.resource, ...(it.tambemCom ?? [])].some((r) => auth.user?.permissions?.[r]?.view === true)

@@ -20,11 +20,16 @@ const dentroDeMoldura = typeof window !== 'undefined' && !!window.self && window
 // M-258: quem tem só a aba Movimentação (erp_movimentacao) monta só o Estoque; o completo (erp), os dois.
 const completo = computed(() => !portalEstoque && auth.user?.erp === true)
 // 05/12/2026: ou a aba Produtos só para consultar (erp_produtos), que também abre as fotos, só para ver.
-const soProdutos = computed(() => !portalEstoque && !completo.value && auth.user?.erp_produtos === true)
-const soMovimentacao = computed(() => !portalEstoque && !completo.value && (auth.user?.erp_movimentacao === true || soProdutos.value))
+// 11/12/2026 (Eduardo: "não aparece a conferência de estoque para eles"): o Estoque de quem tem o nível dele (as abas
+// Movimentação e Conferência, e/ou a Produtos de consulta) monta também no gestaoestoque.com, para quem tem o
+// Controle de Estoque "ver" (o portal é só dele) — como o quadro do Pedidos, abaixo. O completo continua fora do portal.
+const estoqueAqui = computed(() => !portalEstoque ||
+  (!dentroDeMoldura && auth.user?.erp !== true && auth.user?.permissions?.controle_estoque?.view === true))
+const soProdutos = computed(() => estoqueAqui.value && !completo.value && auth.user?.erp_produtos === true)
+const soMovimentacao = computed(() => estoqueAqui.value && !completo.value && (auth.user?.erp_movimentacao === true || soProdutos.value))
 // 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"): o Pedidos de consulta monta também
 // para o pessoal de estoque (Controle de Estoque "ver" + tag; o servidor manda erp_pedidos para eles) e, para eles,
-// também no gestaoestoque.com — só este quadro (o Estoque e o completo continuam fora do portal). Quem não tem o
+// também no gestaoestoque.com (o completo continua fora do portal; o Estoque deles, desde 11/12/2026, acima). Quem não tem o
 // Controle de Estoque (o Pedidos só pela permissão erp_pedidos) continua sem ele no portal, como antes.
 const soPedidos = computed(() => !completo.value && !dentroDeMoldura && auth.user?.erp_pedidos === true &&
   (!portalEstoque || auth.user?.permissions?.controle_estoque?.view === true))
