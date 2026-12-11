@@ -816,6 +816,7 @@ function pvBody(){
  if(Object.keys(listas).length)b.listas_skus=listas;
  if(pvLayoutOn('chamado'))b.chamado=pvChamadoFiltro();
  if(pvOrdem!==PV_ORDEM_PADRAO)b.ordem=pvOrdem;
+ if(typeof pvPrevNoCorpo==='function')pvPrevNoCorpo(b); // 11/12/2026: "Liberados" / "Em previsão" ligado (pedidos2-previsao.js)
  return b;
 }
 // 11/12/2026, Data > "Dia do envio": o dia do envio mora no DaVinci, não no ERP. Quem só consulta manda `data_por` e
@@ -874,6 +875,8 @@ async function loadStoreSales(){
    if(!fpLido){pvLoad.waiting=true;return;}
   }
  }
+ // 11/12/2026: com "Liberados" ou "Em previsão" ligado, a lista espera a leitura da previsão (pedidos2-previsao.js).
+ if(typeof pvPrevEspera==='function'){const p=pvPrevEspera();if(p==='erro'){pvLoad={...pvLoad,waiting:false,error:PV_PREV_ERRO,key:'previsao'};return;}if(p){pvLoad.waiting=true;return;}}
  pvLoad.waiting=false;
  let body={...pvBody(),offset:storeSalesOffset,limit:PV_PAGE},key=pvKeyOf({...body,limit:undefined});
  // 01/12/2026: a lista pedida ANTES do primeiro estado (junto com ele, para a tela abrir mais cedo) vale
@@ -917,6 +920,7 @@ function pvRetry(){
  if(pvLoad.key==='regras')pvRulesEnsure({force:true});
  if(pvLoad.key==='chamados')pvChamadosEnsure({force:true});
  if(pvLoad.key==='urgentes')pvUrgEnsure({force:true});
+ if(pvLoad.key==='previsao'&&typeof pvPrevEnsure==='function')pvPrevEnsure({force:true});
  pvLoad={...pvLoad,key:null,error:''};loadStoreSales();pvRender();
 }
 // Filtro, busca ou página mudou: a 1ª página (menos na página), sem perder os marcados.
