@@ -2262,6 +2262,17 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 erp, db, todas=situacao == stock_consult.TODAS, skus=sku, saldos=saldos
             )
 
+    # 11/12/2026: the product page of the same tab (one product, the codes of its number, the
+    # Real measures and the cost, read only; no price, supplier or tax). Asked only by DaVinci's
+    # server (GET and PUT /api/estoque/consulta/produto), after it fenced the person by tag.
+    @app.get("/api/erp-local/estoque-consulta/produto")
+    def stock_consult_product(sku: str = Query(min_length=1, max_length=120)):
+        from app.erp_local import stock_consult
+
+        with erp.connection() as db:
+            db.execute("BEGIN")
+            return stock_consult.produto(erp, db, sku)
+
     # M-528 (06/12/2026): tela Vendas, the columns Comprimento/Largura/Altura/Peso real and
     # Categoria. Read only, asked by DaVinci's server (GET /api/pricing/grid), in one call.
     @app.get("/api/erp-local/vendas-cadastro")
