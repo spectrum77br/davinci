@@ -56,7 +56,8 @@ assert.equal(G.fraseTarefasVazia('atendimento'), 'Nenhuma tarefa do Atendimento 
 assert.equal(G.fraseResumoVazio('atendimento'), 'Nenhuma linha. O resumo aparece quando as tarefas do Atendimento forem feitas.')
 
 // ------------------------------------------------ GerenteArea: o Atendimento lê os centros (só a Marketing não)
-assert.match(web('components/GerenteArea.vue'), /const centros = useCentrosDasTarefas\(props\.area !== 'marketing'\)/)
+// M-728: a Contas também não lê os segments (o Centro de custo dela é o do cadastro de centros).
+assert.match(web('components/GerenteArea.vue'), /const centros = useCentrosDasTarefas\(props\.area !== 'marketing' && props\.area !== 'contas'\)/)
 
 // ------------------------------------------------ o link do sino (API)
 const servico = fs.readFileSync(path.resolve(__dirname, '../../api/app/services/gerentes.py'), 'utf8')

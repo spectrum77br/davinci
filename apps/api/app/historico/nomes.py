@@ -48,6 +48,7 @@ PAGINAS: dict[str, str] = {
     "/financeiro/contas": "Financeiro › Contas",
     "/financeiro/contas/pagar": "Financeiro › Contas › Pagar",
     "/financeiro/contas/receber": "Financeiro › Contas › Receber",
+    "/financeiro/contas/gerente": "Financeiro › Contas › Gerente",
     "/financeiro/contas-a-pagar": "Financeiro › Contas › Pagar",
     "/financeiro/contas-a-receber": "Financeiro › Contas › Receber",
     "/financeiro/valuation": "Valuation",

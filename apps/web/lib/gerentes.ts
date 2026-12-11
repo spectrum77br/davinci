@@ -8,7 +8,8 @@
 // tests/gerentes-m718.cjs roda estas funções soltas.
 
 // M-723: + a Conciliação. M-722: + a Marketing. M-724: + a Pedidos. M-730: + o Atendimento.
-export type AreaGerente = 'estoque' | 'pedidos' | 'conciliacao' | 'marketing' | 'atendimento'
+// M-728: + a Contas (Financeiro › Contas › Gerente).
+export type AreaGerente = 'estoque' | 'pedidos' | 'conciliacao' | 'marketing' | 'atendimento' | 'contas'
 export type Permissoes = Record<string, { view?: boolean } | undefined> | null | undefined
 // O que /api/auth/me devolve e a regra usa: as permissões e as chaves do ERP (services/erp_acesso).
 export type Pessoa = {
@@ -60,7 +61,16 @@ export const REGRAS_GERENTE: Record<AreaGerente, RegraDaArea> = {
   conciliacao: { doNome: 'da Conciliação', tarefas: veAConciliacao, resumo: veAConciliacao },
   marketing: { doNome: 'da Marketing', tarefas: veAMarketing, resumo: veAMarketing },
   atendimento: { doNome: 'do Atendimento', tarefas: veOAtendimento, resumo: veOAtendimento },
+  // M-728 (10/12/2026): a Contas é só do administrador (ver e mexer), como a própria Contas
+  // (pages/financeiro/contas.vue, middleware 'admin'; o servidor responde 403 admin_only). Ninguém
+  // mais passa: o administrador passa antes da regra (podeVerTarefas / podeVerResumo).
+  contas: { doNome: 'da Contas', tarefas: () => false, resumo: () => false },
 }
+
+// M-722 / M-728: as áreas sem o centro da Vendas (os segments): a lista e o Resumo delas não leem
+// /api/segments (a Contas tem o Centro de custo do cadastro de centros, que vem nas opções da lista).
+// O espelho de AREAS_SEM_CENTRO de apps/api/app/models/pricing_tarefa.py.
+export const AREAS_SEM_CENTRO_WEB: readonly AreaGerente[] = ['marketing', 'contas']
 
 export function ehAreaGerente(v: unknown): v is AreaGerente {
   return typeof v === 'string' && Object.prototype.hasOwnProperty.call(REGRAS_GERENTE, v)

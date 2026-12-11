@@ -31,6 +31,11 @@ lê.
 M-722 (10/12/2026): a área sem centro (a Marketing, `AREAS_SEM_CENTRO`) lê a lista e o Resumo sem
 `segment_id`/`dept` (são ignorados); as opções dela trazem as marcas e as redes sociais no lugar das
 plataformas e das contas.
+
+M-728 (10/12/2026): a Contas (Financeiro › Contas › Gerente) também é sem o centro da Vendas: as
+opções trazem os centros do cadastro e os agentes (Fornecedor e Cliente); o Resumo dela, o centro e
+o Agente da tarefa de cada linha (de hoje). É só do administrador: quem não é leva 403
+{"code": "admin_only"} nas leituras (`gerentes.exigir`), como a tela da Contas.
 Criar, editar e excluir são conferidos na rota (`require_admin`), como em /tarefas. As regras
 da M-218 (422 com frase curta) ficam em `services/precos_tarefas.aplicar`. M-504 (05/12/2026): o
 corpo aceita a cobrança "nenhuma" e o Informativo (`informativo_tipo`, `informativo_usuario_id`;
@@ -62,7 +67,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.deps.auth import require_active_user, require_admin
 from app.models import PricingTarefa, PricingTarefaResumo, User, UserRole
-from app.models.pricing_tarefa import AREA_VENDAS, AREAS_SEM_CENTRO
+from app.models.pricing_tarefa import AREA_CONTAS, AREA_VENDAS, AREAS_SEM_CENTRO
 from app.schemas.pricing_tarefas import (
     MelhoriaIn,
     ResumoListaOut,
@@ -410,7 +415,13 @@ async def listar_resumo(
         .all()
     )
     linhas = [svc.resumo_out(r) for r in rows[: svc.TETO_RESUMO]]
-    if sem_centro:
+    if area_ok == AREA_CONTAS:
+        # M-728: o centro do cadastro e o Agente da tarefa de cada linha (os de hoje).
+        da_contas = await svc.centro_e_agente_das_linhas(session, rows[: svc.TETO_RESUMO])
+        for out in linhas:
+            if out.tarefa_id in da_contas:
+                out.centro_custo, out.agente = da_contas[out.tarefa_id]
+    elif sem_centro:
         # M-722: as marcas e as redes da tarefa de cada linha (as de hoje).
         da_tarefa = await svc.marcas_e_redes_das_linhas(session, rows[: svc.TETO_RESUMO])
         for out in linhas:

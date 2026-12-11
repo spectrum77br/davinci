@@ -41,8 +41,8 @@ async function principal() {
   // ------------------------------------------------ lib/gerentes.ts
   const G = modulo('lib/gerentes.ts')
   assert.equal(G.ehAreaGerente('estoque'), true)
-  // (M-722: a Marketing ganhou o Gerente; a Contas não tem.)
-  for (const v of ['vendas', 'contas', 'ESTOQUE', '', null, undefined, 'toString', '__proto__']) assert.equal(G.ehAreaGerente(v), false, String(v))
+  // (M-722, M-724, M-730 e M-728: Marketing, Pedidos, Atendimento e Contas ganharam o Gerente.)
+  for (const v of ['vendas', 'compras', 'ESTOQUE', '', null, undefined, 'toString', '__proto__']) assert.equal(G.ehAreaGerente(v), false, String(v))
 
   // Quem vê (decisão do Eduardo, 10/12/2026: "quem já vê a tela"): quem abre o Estoque — o ERP inteiro
   // (`erp`), a Movimentação ou a Produtos (as chaves do /api/auth/me, middleware/erp.ts). As
@@ -170,6 +170,16 @@ async function principal() {
     assert.match(r.html, /data-gerente-sem-acesso[^>]*>Sem acesso ao Gerente\.</)
     r = await montar(null, { area: 'estoque' })
     assert.equal(r.stub, null)
+
+    // M-728: a Contas também não lê os centros (o Centro de custo dela é o do cadastro de centros).
+    // O GerenteArea escreve as áreas por extenso: têm de bater com AREAS_SEM_CENTRO_WEB da lib.
+    assert.deepEqual([...G.AREAS_SEM_CENTRO_WEB], ['marketing', 'contas'])
+    for (const area of Object.keys(G.REGRAS_GERENTE)) {
+      lerCentros.length = 0
+      await montar(admin, { area })
+      assert.deepEqual(lerCentros, [!G.AREAS_SEM_CENTRO_WEB.includes(area)], `lerCentros ${area}`)
+    }
+    assert.deepEqual(Object.keys(G.REGRAS_GERENTE), ['estoque', 'pedidos', 'conciliacao', 'marketing', 'atendimento', 'contas'])
 
     // As sub-abas mudam só a tela (sem rota) e usam os mesmos botões da Vendas.
     const fonte = semComentarios(descriptor.template.content)

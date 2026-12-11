@@ -82,11 +82,14 @@ export function tabPontos(t: RouteTab): NonNullable<RouteTab['ponto']>[] {
 }
 
 // M-727 (Prévia 137, 10/12/2026): Financeiro › Contas, um item só do menu no lugar de Contas a
-// pagar e Contas a receber, com as abas Pagar | Receber (o Gerente é a M-728). Só administrador,
-// como o item do menu. A bolinha de vencimento fica na Pagar (e no item Contas do menu).
+// pagar e Contas a receber, com as abas Pagar | Receber. Só administrador, como o item do menu. A
+// bolinha de vencimento fica na Pagar (e no item Contas do menu).
+// M-728 (10/12/2026): + a aba Gerente depois de Receber (Tarefas e Resumo, a lista PRÓPRIA da
+// Contas: pages/financeiro/contas.vue), só administrador e sem bolinha.
 export const TABS_CONTAS: RouteTab[] = [
   { to: '/financeiro/contas/pagar', label: 'Pagar', adminOnly: true, ponto: 'contas' },
   { to: '/financeiro/contas/receber', label: 'Receber', adminOnly: true },
+  { to: '/financeiro/contas/gerente', label: 'Gerente', adminOnly: true },
 ]
 
 // Configurações gerais. As tarefas ficam em Cadastros e as contas no Financeiro.

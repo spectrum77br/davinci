@@ -8,6 +8,9 @@
   Inscrição que estava gravada (não sobra dado de PJ escondido); mandar Inscrição junto com PF é
   recusado.
 - Nome e CPF/CNPJ não se repetem dentro do mesmo cadastro (fornecedor ou cliente).
+- M-728 (10/12/2026): o uso conta também as tarefas da Contas › Gerente que marcam o agente
+  (`pricing_tarefas.agente_ids`, sem FK): excluir o único agente marcado numa tarefa nunca pode
+  virar "Todos", então o marcado não sai (409 "em uso").
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.financeiro_contas import FinanceiroAgente
+from app.models.pricing_tarefa import AREA_CONTAS, PricingTarefa
 from app.services.nfse.texto import cnpj_valido, documento_valido, normalizar_documento
 
 NOME_DO_PAPEL = {"fornecedor": "fornecedor", "cliente": "cliente"}
@@ -107,13 +111,55 @@ async def conferir_repetidos(
             raise recusa("documento_repetido", f"Este CPF / CNPJ já está no {quem} “{outro}”.", 409)
 
 
-async def usos(session: AsyncSession, agente_id: UUID) -> int:
-    """Em quantas contas (Financeiro › Contas, M-727) o cadastro é o Fornecedor ou o Cliente. A
-    lixeira só tira o que não tem uso (e a chave do banco, RESTRICT, também não deixa)."""
+async def tarefas_do_agente(session: AsyncSession, agente_id: UUID) -> int:
+    """M-728: em quantas tarefas da Contas › Gerente o cadastro está marcado (`agente_ids`)."""
+    return int(
+        (
+            await session.execute(
+                select(func.count())
+                .select_from(PricingTarefa)
+                .where(
+                    PricingTarefa.area == AREA_CONTAS,
+                    PricingTarefa.agente_ids.any(agente_id),
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+
+
+async def usos_por_tipo(session: AsyncSession, agente_id: UUID) -> tuple[int, int]:
+    """(contas, tarefas): em quantas contas (Financeiro › Contas, M-727) o cadastro é o Fornecedor
+    ou o Cliente e em quantas tarefas da Contas › Gerente (M-728) ele está marcado."""
     from app.services.financeiro_contas import contas_do_agente
 
-    return await contas_do_agente(session, agente_id)
+    return (
+        await contas_do_agente(session, agente_id),
+        await tarefas_do_agente(session, agente_id),
+    )
 
 
-def texto_dos_usos(n: int) -> str:
-    return "sem uso" if not n else f"em uso em {n} conta" + ("" if n == 1 else "s")
+async def usos(session: AsyncSession, agente_id: UUID) -> int:
+    """Em quantas contas (Financeiro › Contas, M-727) o cadastro é o Fornecedor ou o Cliente e,
+    desde a M-728, em quantas tarefas da Contas › Gerente ele está marcado (a soma). A lixeira só
+    tira o que não tem uso (nas contas a chave do banco, RESTRICT, também não deixa; nas tarefas,
+    sem FK, só esta conta)."""
+    return sum(await usos_por_tipo(session, agente_id))
+
+
+def texto_dos_usos(n: int, tarefas: int = 0) -> str:
+    """O texto do uso: "sem uso", "em uso em N conta(s)", "em uso em N tarefa(s) da Contas ›
+    Gerente" ou "em uso em N conta(s) e N tarefa(s) da Contas › Gerente" (`n` = as contas;
+    `tarefas`, M-728)."""
+    partes = []
+    if n:
+        partes.append(f"{n} conta" + ("" if n == 1 else "s"))
+    if tarefas:
+        partes.append(f"{tarefas} tarefa" + ("" if tarefas == 1 else "s") + " da Contas › Gerente")
+    return "sem uso" if not partes else "em uso em " + " e ".join(partes)
+
+
+def frase_dos_usos(contas: int, tarefas: int = 0) -> str:
+    """O motivo do 409 "em uso" (a 1ª letra maiúscula, o resto como está: "Contas › Gerente")."""
+    texto = texto_dos_usos(contas, tarefas)
+    return texto[:1].upper() + texto[1:] + "."

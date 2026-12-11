@@ -15,6 +15,8 @@
 // Resumo, o detalhe do erro e a Melhoria por inteiro; clicar de novo fecha (caso 7b).
 // M-479 (04/12/2026): as colunas do Layout na ordem da tabela, que muda arrastando a linha (o
 // arrasto e a ordem guardada em pricing-resumo-ordem-colunas.cjs).
+// M-728 (10/12/2026): a área Contas (`ehContas`, `semCentro`) é conferida em
+// contas-gerente-resumo-m728.cjs; aqui, só que a Vendas continua a mesma.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -42,8 +44,11 @@ const declaracao = (nome) => {
 const ref = (v) => ({ value: v })
 const computed = (fn) => ({ get value() { return fn() } })
 function modulo(nomes, ctx, expor, extra = '') {
-  // M-722: a Vendas (e as outras áreas) não são a Marketing, a menos que o caso diga.
-  if (!('ehMkt' in ctx) && !nomes.includes('ehMkt')) ctx = { ...ctx, ehMkt: false }
+  // M-722: a Vendas (e as outras áreas) não são a Marketing, a menos que o caso diga. M-728: nem a
+  // Contas (e têm o centro da Vendas).
+  for (const [nome, valor] of [['ehMkt', false], ['ehContas', false], ['semCentro', false]]) {
+    if (!(nome in ctx) && !nomes.includes(nome)) ctx = { ...ctx, [nome]: valor }
+  }
   const chaves = ['ref', 'computed', ...Object.keys(ctx)]
   const corpo = nomes.map(declaracao).join('\n')
   return new Function(...chaves, `${corpo}\n${extra}\nreturn { ${expor.join(', ')} }`)(ref, computed, ...Object.values(ctx))
@@ -684,7 +689,8 @@ async function main() {
     assert.match(bloco, />Marcar todas<\/button>\s*<span class="text-muted-foreground">·<\/span>\s*<button [\s\S]*?">Limpar<\/button>/, menu)
   }
   // M-237 (02/12/2026): filtro ligado cheio na cor do tema (antes só a borda azul).
-  // M-722: + Marcas ▾ / Redes sociais ▾ da Marketing (um laço só, `v-if="ehMkt"`).
+  // M-722: + Marcas ▾ / Redes sociais ▾ da Marketing (um laço só). M-728: o mesmo laço faz o Centro de
+  // custo ▾ e o Agente ▾ da Contas (`v-if="semCentro"`).
   assert.equal(barra.split("'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground'").length - 1, 6, 'Departamento (04/12/2026), Plataforma, Contas, Equipes, Data e os da Marketing')
   {
     // Departamento ▾ no molde dos outros: "Marcar todos · Limpar" e as caixas.
@@ -719,12 +725,15 @@ async function main() {
   const tabela = tpl.slice(tpl.indexOf('data-tabela-resumo'))
   const cab = tabela.slice(tabela.indexOf('<thead'), tabela.indexOf('</thead>'))
   // M-722: as colunas Marcas e Redes sociais são só da Marketing (`ehMkt && …`), antes da Plataforma;
-  // a Vendas confere as de sempre.
+  // a Vendas confere as de sempre. M-728: Centro de custo e Agente só da Contas (`ehContas && …`).
   const thsComMkt = [...cab.matchAll(/<th([^>]*)>([^<]*)<\/th>/g)].map((m) => ({ attrs: m[1], texto: m[2] }))
   assert.deepEqual(thsComMkt.filter((t) => /ehMkt/.test(t.attrs)).map((t) => [/^ v-if="ehMkt && mostraColuna\('(\w+)'\)"/.exec(t.attrs)?.[1], t.texto]),
     [['marcas', 'Marcas'], ['redes', 'Redes sociais']])
+  assert.deepEqual(thsComMkt.filter((t) => /ehContas/.test(t.attrs)).map((t) => [/^ v-if="ehContas && mostraColuna\('(\w+)'\)"/.exec(t.attrs)?.[1], t.texto]),
+    [['centro', 'Centro de custo'], ['agente', 'Agente']])
   assert.ok(cab.indexOf('data-coluna="redes"') < cab.indexOf('data-coluna="plataforma"'))
-  const thsTodos = thsComMkt.filter((t) => !/ehMkt/.test(t.attrs))
+  assert.ok(cab.indexOf('data-coluna="agente"') < cab.indexOf('data-coluna="plataforma"'))
+  const thsTodos = thsComMkt.filter((t) => !/ehMkt|ehContas/.test(t.attrs))
   // 04/12/2026: a coluna Departamento na frente, só com mais de um departamento na tela
   // (100px, à esquerda, o mesmo cabeçalho); as outras são as de antes.
   assert.equal(thsTodos[0].texto, 'Centro de custo')
@@ -775,7 +784,8 @@ async function main() {
   const corpo = tabela.slice(tabela.indexOf('<tbody>'), iDet)
   const tdsComMkt = [...corpo.matchAll(/<td\b([^>]*)>/g)].map((m) => m[1])
   assert.deepEqual(tdsComMkt.filter((a) => /ehMkt/.test(a)).map((a) => /^ v-if="ehMkt && mostraColuna\('(\w+)'\)"/.exec(a)?.[1]), ['marcas', 'redes'])
-  const tds = tdsComMkt.filter((a) => !/ehMkt/.test(a))
+  assert.deepEqual(tdsComMkt.filter((a) => /ehContas/.test(a)).map((a) => /^ v-if="ehContas && mostraColuna\('(\w+)'\)"/.exec(a)?.[1]), ['centro', 'agente'])
+  const tds = tdsComMkt.filter((a) => !/ehMkt|ehContas/.test(a))
   // (a 1ª é a do Departamento, só com vários na tela.)
   assert.match(tds[0], /^ v-if="variosDeptos && mostraColuna\('departamento'\)" class="px-2 py-1 text-left" data-coluna="departamento"$/)
   assert.deepEqual(tds.slice(1, 6).map((a) => /^ v-if="mostraColuna\('(\w+)'\)"/.exec(a)?.[1]), ['plataforma', 'conta', 'equipe', 'tarefa', 'data'])

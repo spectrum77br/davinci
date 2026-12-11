@@ -16,6 +16,10 @@ M-501 (05/12/2026, migration 0573): a tarefa guarda um ou mais centros de custo
 M-504 (05/12/2026, migration 0574): a cobrança pode ser "nenhuma" (ninguém cobra, nada sai) e a
 tarefa ganha o Informativo (`informativo_tipo`/`informativo_usuario_id`): um aviso pelo Threema,
 sem cobrança e sem linha no Resumo, para as equipes das contas ou para um usuário.
+
+M-728 (10/12/2026, migration 0612): a tarefa da Contas (Financeiro › Contas › Gerente) tem os
+centros de custo do cadastro (`centro_custo_ids`, opcional) e o Agente (`agente_tipo` e
+`agente_ids`); a Observação dela é só Nenhuma/Usuário (cobrança) e Nenhum/Usuário (informativo).
 """
 
 from datetime import datetime
@@ -99,11 +103,38 @@ AREAS: tuple[str, ...] = (
 )
 # M-722 (migration 0609): as áreas cuja tarefa não tem centro de custo (nem plataforma, nem conta).
 # A Marketing tem as marcas e as redes sociais; a Contas (M-728, Financeiro) vem depois.
+# M-728 (10/12/2026, migration 0612): "sem centro" = sem o centro da Vendas (`segments`). A Contas
+# tem o centro do CADASTRO de centros (`centro_custo_ids`, opcional) e o Agente.
 AREAS_SEM_CENTRO: tuple[str, ...] = (AREA_MARKETING, AREA_CONTAS)
+
+# M-728 (10/12/2026, migration 0612): o Agente da tarefa da Contas — o tipo ("Todos (fornecedores
+# e clientes)", "Só fornecedores", "Só clientes") e, se marcados, só alguns nomes de Cadastros ›
+# Financeiro › Fornecedor / Cliente (`agente_ids`; vazio = todos os agentes do tipo).
+AGENTE_TODOS = "todos"
+AGENTE_FORNECEDOR = "fornecedor"
+AGENTE_CLIENTE = "cliente"
+TIPOS_AGENTE: tuple[str, ...] = (AGENTE_TODOS, AGENTE_FORNECEDOR, AGENTE_CLIENTE)
+# A Observação da Contas (M-728): a cobrança é Nenhuma ou um usuário, e o Informativo, Nenhum ou um
+# usuário (sem "Direto na plataforma" e sem equipes: a cobrança da Contas nunca vai à equipe de
+# vendas). O CHECK `contas_observacao` defende o banco.
+COBRANCAS_DA_CONTAS: tuple[str, ...] = (COBRANCA_NENHUMA, COBRANCA_USUARIO)
+INFORMATIVOS_DA_CONTAS: tuple[str, ...] = (INFORMATIVO_NENHUM, INFORMATIVO_USUARIO)
 
 
 def _in(coluna: str, valores: tuple) -> str:
     return f"{coluna} IN ({', '.join(repr(v) for v in valores)})"
+
+
+# M-728 (migration 0612, o mesmo texto lá): o centro do cadastro e o Agente só na Contas (nas
+# outras áreas, vazios e "todos"); a Observação da Contas só Nenhuma/Usuário e Nenhum/Usuário.
+SO_NA_CONTAS = (
+    f"area = '{AREA_CONTAS}' OR (centro_custo_ids = '{{}}' AND agente_ids = '{{}}'"
+    f" AND agente_tipo = '{AGENTE_TODOS}')"
+)
+CONTAS_OBSERVACAO = (
+    f"area <> '{AREA_CONTAS}' OR ({_in('cobranca_tipo', COBRANCAS_DA_CONTAS)}"
+    f" AND {_in('informativo_tipo', INFORMATIVOS_DA_CONTAS)})"
+)
 
 
 class PricingTarefa(Base):
@@ -136,6 +167,11 @@ class PricingTarefa(Base):
             f"segment_id IS NOT NULL OR {_in('area', AREAS_SEM_CENTRO)}", name="centro"
         ),
         Index("ix_pricing_tarefas_segment_id", "segment_id"),
+        # M-728 (migration 0612): o Agente da Contas; centro do cadastro e Agente só na Contas; e a
+        # Observação da Contas (cobrança Nenhuma/Usuário, informativo Nenhum/Usuário).
+        CheckConstraint(_in("agente_tipo", TIPOS_AGENTE), name="agente_tipo"),
+        CheckConstraint(SO_NA_CONTAS, name="so_na_contas"),
+        CheckConstraint(CONTAS_OBSERVACAO, name="contas_observacao"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -226,6 +262,26 @@ class PricingTarefa(Base):
     )
     redes: Mapped[list[str]] = mapped_column(
         ARRAY(Text), nullable=False, default=list, server_default=text("'{}'::text[]")
+    )
+    # M-728 (10/12/2026, migration 0612): a Contas — os centros de custo do CADASTRO (ids de
+    # `centros_custo`, opcionais, vários; sem FK, como o `conta_ids`: o cadastro não deixa excluir
+    # o centro marcado, services/centros_custo.uso_do_centro), o tipo do Agente (`TIPOS_AGENTE`) e
+    # os agentes marcados (ids de `financeiro_agentes`, sem FK; vazio = todos os do tipo; o
+    # cadastro não deixa excluir o marcado, services/financeiro_agentes.usos).
+    centro_custo_ids: Mapped[list[UUID]] = mapped_column(
+        ARRAY(PG_UUID(as_uuid=True)),
+        nullable=False,
+        default=list,
+        server_default=text("'{}'::uuid[]"),
+    )
+    agente_tipo: Mapped[str] = mapped_column(
+        Text, nullable=False, default=AGENTE_TODOS, server_default=text("'todos'")
+    )
+    agente_ids: Mapped[list[UUID]] = mapped_column(
+        ARRAY(PG_UUID(as_uuid=True)),
+        nullable=False,
+        default=list,
+        server_default=text("'{}'::uuid[]"),
     )
 
 

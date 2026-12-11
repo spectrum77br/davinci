@@ -47,7 +47,8 @@ async function principal() {
   // ------------------------------------------------ lib/gerentes.ts
   const G = modulo('lib/gerentes.ts')
   assert.equal(G.ehAreaGerente('pedidos'), true)
-  for (const v of ['PEDIDOS', 'pedido', 'contas']) assert.equal(G.ehAreaGerente(v), false, v)
+  // (M-728: a Contas ganhou o Gerente.)
+  for (const v of ['PEDIDOS', 'pedido', 'compras']) assert.equal(G.ehAreaGerente(v), false, v)
   // Quem vê (item 6: "a permissão é a mesma de quem vê a Pedidos"): o ERP inteiro (`erp`) ou o Pedidos de
   // consulta (`erp_pedidos`, que o servidor só dá a quem não é do Controle de Estoque). O administrador sempre
   // (pela API; a tela é que só abre para quem entra no ERP).

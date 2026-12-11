@@ -110,10 +110,12 @@ const CONTAS = () => [
 }
 
 // ─────────────── o menu, as abas, a página e os endereços antigos
+// M-728 (10/12/2026): + a aba Gerente depois de Receber (a tela dela em contas-gerente-resumo-m728.cjs).
 {
   assert.deepEqual(nav.TABS_CONTAS.map((t) => [t.label, t.to, !!t.adminOnly, t.ponto ?? null]), [
     ['Pagar', '/financeiro/contas/pagar', true, 'contas'],
     ['Receber', '/financeiro/contas/receber', true, null],
+    ['Gerente', '/financeiro/contas/gerente', true, null],
   ])
   assert.equal(nav.allowedTabs(nav.TABS_CONTAS, { role: 'user', permissions: { faturas: { view: true } } }).length, 0, 'só administrador')
   const menu = ler('components/AppSidebar.vue')
@@ -122,10 +124,10 @@ const CONTAS = () => [
   assert.match(menu, /'\/api\/financeiro\/contas\/vencendo-count'/)
   assert.match(menu, /useState<number>\('davinci\.pendentes\.contas'/)
   const pagina = ler('pages/financeiro/contas.vue')
-  assert.match(pagina, /path: '\/financeiro\/contas\/:aba\(pagar\|receber\)\?'/)
+  assert.match(pagina, /path: '\/financeiro\/contas\/:aba\(pagar\|receber\|gerente\)\?'/)
   assert.match(pagina, /'admin',/)
   assert.match(pagina, /<RouteTabs :tabs="TABS_CONTAS" \/>/)
-  assert.match(pagina, /<ContasTabela :key="aba" :tipo="aba" \/>/)
+  assert.match(pagina, /<ContasTabela v-else :key="aba" :tipo="aba" \/>/)
   // Sem a senha extra das telas de antes (decisão do Eduardo, 10/12): nem a página nem a tabela.
   assert.doesNotMatch(pagina, /FinanceiroContasAcesso|useAcessoValuation/)
   assert.doesNotMatch(ler('components/ContasTabela.vue'), /useFinanceiroContasApi|FinanceiroBloquear|valuation/i)
@@ -142,6 +144,7 @@ const CONTAS = () => [
   for (const linha of [
     '"/financeiro/contas/pagar": "Financeiro › Contas › Pagar"',
     '"/financeiro/contas/receber": "Financeiro › Contas › Receber"',
+    '"/financeiro/contas/gerente": "Financeiro › Contas › Gerente"',
     '"/api/financeiro/contas/pagar": "Financeiro › Contas › Pagar"',
     '"Financeiro › Contas a pagar": "Financeiro › Contas › Pagar"',
     '"financeiro_contas": "Conta (Financeiro › Contas)"',

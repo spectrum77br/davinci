@@ -63,6 +63,14 @@
 // Equipe ficam mesmo vazios). A leitura é sem centro (?area=marketing); as marcas e as redes de cada
 // linha vêm do servidor (as da tarefa, de hoje). Marcas ▾ e Redes sociais ▾ são os "Filtrar" das
 // colunas. Nada grava no Resumo da Marketing ainda: ele nasce vazio. A Vendas não muda (`ehMkt` falso).
+// M-728 (10/12/2026; pedido do dono): o Resumo do Gerente da Contas (`area="contas"`), no molde da
+// Marketing (`semCentro`: uma leitura só, ?area=contas, sem o centro da Vendas): a barra é Centro de
+// custo ▾ | Agente ▾ | Equipes ▾ | Data ▾ | Layout ▾ | Excel | Atualizar … "N linha(s)" e as colunas,
+// Centro de custo, Agente, Equipe, Tarefa, Data e hora, Resumo, Erro e Melhoria (sem Plataforma e
+// Conta). O Centro de custo (os do cadastro de centros, por linha) e o Agente ("Todos", "Fornecedores",
+// "Clientes" ou os nomes) vêm do servidor com cada linha (os da tarefa, de hoje); Centro de custo ▾ e
+// Agente ▾ são os "Filtrar" das colunas, pelo texto da célula. O Resumo da Contas nasce vazio.
+// Vendas e Marketing não mudam (`ehContas` falso).
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, RefreshCw, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -86,13 +94,18 @@ const areaDaTela = props.area && props.area !== 'vendas' ? props.area : ''
 const PREFIXO_GUARDADO = areaDaTela ? `gerente.${areaDaTela}.resumo` : 'precos.resumo'
 // M-722: a área sem centro de custo (Marcas e Redes sociais no lugar de Plataforma e Conta).
 const ehMkt = areaDaTela === 'marketing'
+// M-728: a Contas (Centro de custo e Agente no lugar de Plataforma e Conta). Ela e a Marketing não
+// têm o centro da Vendas (os departamentos): `semCentro`.
+const ehContas = areaDaTela === 'contas'
+const semCentro = ehMkt || ehContas
 
 // Os departamentos da tela: a lista de `departamentos` ou, sem ela, o único de
 // segmentId/departamento. A chave é o slug (ou, sem ele, o id da raiz).
 type Depto = { chave: string; slug: string; nome: string; segmentId: string }
 const deptos = computed<Depto[]>(() => {
-  // M-722: a Marketing não tem centro — um só "departamento" vazio (a leitura vai sem ele).
-  if (ehMkt) return [{ chave: 'marketing', slug: '', nome: '', segmentId: '' }]
+  // M-722: a Marketing não tem centro — um só "departamento" vazio (a leitura vai sem ele). M-728: a
+  // Contas também (a chave é a área).
+  if (semCentro) return [{ chave: areaDaTela, slug: '', nome: '', segmentId: '' }]
   if (props.departamentos) {
     return props.departamentos
       .filter((d) => d.slug || d.segmentId)
@@ -135,6 +148,10 @@ type ResumoOut = {
   // M-722 (Marketing): as marcas (nomes) e as redes (códigos) da tarefa da linha.
   marcas?: string[]
   redes?: string[]
+  // M-728 (Contas): os centros de custo da tarefa da linha (nomes com ", ") e o Agente ("Todos",
+  // "Fornecedores", "Clientes" ou os nomes); null sem nenhum.
+  centro_custo?: string | null
+  agente?: string | null
 }
 type ResumoLista = { linhas: ResumoOut[]; cortado: boolean }
 
@@ -181,6 +198,13 @@ function textoRedes(l: ResumoOut): string {
 }
 function compararAZ(a: string, b: string): number {
   return a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })
+}
+// M-728 (Contas): a célula é o texto que veio do servidor ("—" sem nenhum).
+function textoCentro(l: ResumoOut): string {
+  return (l.centro_custo || '').trim() || '—'
+}
+function textoAgente(l: ResumoOut): string {
+  return (l.agente || '').trim() || '—'
 }
 
 // ---------------------------------------------------------------- Data e hora
@@ -283,7 +307,7 @@ function opcoesEquipe(linhas: ResumoOut[]): Opcao[] {
 // Layout ▾ (peça comum, M-470), elas trocam de lugar entre si; as 6 primeiras colunas da
 // tabela ficam paradas. Marcar e desmarcar não mexem na ordem.
 // M-721: as 6 primeiras (paradas, na ordem da tabela) também entram, com caixinha e Filtrar.
-type ColunaFixa = 'departamento' | 'plataforma' | 'conta' | 'equipe' | 'tarefa' | 'data' | 'marcas' | 'redes'
+type ColunaFixa = 'departamento' | 'plataforma' | 'conta' | 'equipe' | 'tarefa' | 'data' | 'marcas' | 'redes' | 'centro' | 'agente'
 type ColunaDaOrdem = 'erro' | 'melhoria' | 'resumo'
 type ColunaResumo = ColunaFixa | ColunaDaOrdem
 type FiltroResumo = ColunaResumo
@@ -294,10 +318,19 @@ const ITENS_LAYOUT: ItemLayout[] = [
   { chave: 'melhoria', rotulo: 'Melhoria', filtro: 'melhoria' },
 ]
 // M-722: a Marketing tem as suas 5 primeiras (Marcas, Redes sociais, Equipe, Tarefa, Data e hora).
+// M-728: a Contas, as dela (Centro de custo, Agente, Equipe, Tarefa, Data e hora).
 const COLUNAS_FIXAS: { chave: ColunaFixa; rotulo: string }[] = ehMkt
   ? [
       { chave: 'marcas', rotulo: 'Marcas' },
       { chave: 'redes', rotulo: 'Redes sociais' },
+      { chave: 'equipe', rotulo: 'Equipe' },
+      { chave: 'tarefa', rotulo: 'Tarefa' },
+      { chave: 'data', rotulo: 'Data e hora' },
+    ]
+  : ehContas
+  ? [
+      { chave: 'centro', rotulo: 'Centro de custo' },
+      { chave: 'agente', rotulo: 'Agente' },
       { chave: 'equipe', rotulo: 'Equipe' },
       { chave: 'tarefa', rotulo: 'Tarefa' },
       { chave: 'data', rotulo: 'Data e hora' },
@@ -327,8 +360,8 @@ const CHAVE_COLUNAS_OCULTAS = `${PREFIXO_GUARDADO}.colunasOcultas`
 const colunasOcultas = ref<ColunaResumo[]>([])
 
 function mostraColuna(chave: ColunaResumo): boolean {
-  // M-722: na Marketing, só as colunas dela (Plataforma e Conta não existem lá).
-  if (ehMkt && !COLUNAS_FIXAS.some((c) => c.chave === chave) && !ITENS_LAYOUT.some((i) => i.chave === chave)) return false
+  // M-722: na Marketing, só as colunas dela (Plataforma e Conta não existem lá). M-728: na Contas também.
+  if (semCentro && !COLUNAS_FIXAS.some((c) => c.chave === chave) && !ITENS_LAYOUT.some((i) => i.chave === chave)) return false
   return !colunasOcultas.value.includes(chave)
 }
 // O cabeçalho e as linhas andam por esta lista, depois das 6 primeiras colunas.
@@ -446,6 +479,9 @@ function valoresDaLinha(f: FiltroResumo, l: ResumoOut): string[] {
   // M-722: cada marca e cada rede da linha ("—" sem nenhuma: a linha nunca some sem valor).
   if (f === 'marcas') return l.marcas?.length ? l.marcas : [VAZIO_DO_FILTRO]
   if (f === 'redes') return l.redes?.length ? l.redes : [VAZIO_DO_FILTRO]
+  // M-728: o texto da célula ("—" sem nenhum: a linha nunca some sem valor).
+  if (f === 'centro') return [textoCentro(l)]
+  if (f === 'agente') return [textoAgente(l)]
   if (f === 'tarefa') return [tituloDaTarefa(l.tarefa) || VAZIO_DO_FILTRO]
   if (f === 'data') return [diaDaLinha(l.executada_em).valor]
   if (f === 'resumo') return [(l.resumo || '').trim() ? 'com' : 'vazio']
@@ -487,13 +523,30 @@ const opcoesMarcasRedes = computed<Record<'marcas' | 'redes', OpcaoFiltro[]>>(()
   }
 })
 
+// M-728: o Centro de custo e o Agente das linhas que vieram (o texto da célula), A–Z; "—" no fim.
+const opcoesCentroAgente = computed<Record<'centro' | 'agente', OpcaoFiltro[]>>(() => {
+  const vazioNoFim = (a: string, b: string) => (a === VAZIO_DO_FILTRO ? 1 : 0) - (b === VAZIO_DO_FILTRO ? 1 : 0)
+  const da = (f: 'centro' | 'agente') => [...new Set(linhasOrdenadas.value.flatMap((l) => valoresDaLinha(f, l)))]
+    .sort((a, b) => vazioNoFim(a, b) || compararAZ(a, b))
+    .map((v) => ({ value: v, label: v }))
+  return { centro: da('centro'), agente: da('agente') }
+})
+
 // M-722: os botões Marcas ▾ e Redes sociais ▾ da barra (os "Filtrar" das colunas): "Marcas (2)" com
-// filtro parcial, como o Contas ▾.
-const FILTROS_DA_BARRA_MKT: { chave: 'marcas' | 'redes'; rotulo: string }[] = [
-  { chave: 'marcas', rotulo: 'Marcas' },
-  { chave: 'redes', rotulo: 'Redes sociais' },
-]
-function rotuloFiltroDaBarra(f: 'marcas' | 'redes', rotulo: string): string {
+// filtro parcial, como o Contas ▾. M-728: na Contas, Centro de custo ▾ e Agente ▾ (o mesmo laço).
+type FiltroDaBarra = 'marcas' | 'redes' | 'centro' | 'agente'
+const FILTROS_DA_BARRA: { chave: FiltroDaBarra; rotulo: string }[] = ehMkt
+  ? [
+      { chave: 'marcas', rotulo: 'Marcas' },
+      { chave: 'redes', rotulo: 'Redes sociais' },
+    ]
+  : ehContas
+  ? [
+      { chave: 'centro', rotulo: 'Centro de custo' },
+      { chave: 'agente', rotulo: 'Agente' },
+    ]
+  : []
+function rotuloFiltroDaBarra(f: FiltroDaBarra, rotulo: string): string {
   const todas = opcoesDaColuna(f)
   const marcadas = todas.filter((o) => opcaoFiltroMarcada(f, o.value)).length
   return marcadas < todas.length ? `${rotulo} (${marcadas})` : rotulo
@@ -509,6 +562,7 @@ function opcoesDaColuna(f: FiltroResumo): OpcaoFiltro[] {
   if (f === 'equipe') return deOpcao(equipesPresentes.value)
   if (f === 'tarefa' || f === 'data') return opcoesDasLinhas.value[f]
   if (f === 'marcas' || f === 'redes') return opcoesMarcasRedes.value[f]
+  if (f === 'centro' || f === 'agente') return opcoesCentroAgente.value[f]
   return OPCOES_TEXTO
 }
 
@@ -727,8 +781,8 @@ async function carregar() {
     // Uma leitura por departamento (o slug do ?dept= ou, sem ele, o id da raiz),
     // todas com a mesma Data e o mesmo Erro; as linhas entram juntas.
     const respostas = await Promise.all(lista.map((d) => {
-      // M-722: a Marketing lê sem centro (só ?area=marketing).
-      const qs = new URLSearchParams(ehMkt ? {} : d.slug ? { dept: d.slug } : { segment_id: d.segmentId })
+      // M-722: a Marketing lê sem centro (só ?area=marketing). M-728: a Contas também (?area=contas).
+      const qs = new URLSearchParams(semCentro ? {} : d.slug ? { dept: d.slug } : { segment_id: d.segmentId })
       if (intervalo.de) qs.set('de', intervalo.de)
       if (intervalo.ate) qs.set('ate', intervalo.ate)
       if (erro) qs.set('erro', erro)
@@ -922,10 +976,11 @@ async function gravarMelhoria() {
     rascunhos.delete(id)
     const i = linhas.value.findIndex((x) => x.id === id)
     // A resposta não traz o departamento da tela: fica o que a linha já tinha. M-722: nem as
-    // marcas e as redes da Marketing (ficam as da linha).
+    // marcas e as redes da Marketing (ficam as da linha). M-728: nem o Centro de custo e o Agente da
+    // Contas (ficam os da linha).
     if (i >= 0 && nova) {
-      const { depto, marcas, redes } = linhas.value[i]
-      linhas.value[i] = { ...nova, depto, ...(ehMkt ? { marcas, redes } : {}) }
+      const { depto, marcas, redes, centro_custo, agente } = linhas.value[i]
+      linhas.value[i] = { ...nova, depto, ...(ehMkt ? { marcas, redes } : {}), ...(ehContas ? { centro_custo, agente } : {}) }
     }
     piscarGravada(id)
   } catch (e: any) {
@@ -954,6 +1009,9 @@ function linhasExcel(
   // M-722 (Marketing): Marcas e Redes sociais no lugar de Plataforma e Conta.
   if (ehMkt && mostra('marcas')) cab.push('Marcas')
   if (ehMkt && mostra('redes')) cab.push('Redes sociais')
+  // M-728 (Contas): Centro de custo e Agente no lugar de Plataforma e Conta.
+  if (ehContas && mostra('centro')) cab.push('Centro de custo')
+  if (ehContas && mostra('agente')) cab.push('Agente')
   if (mostra('plataforma')) cab.push('Plataforma')
   if (mostra('conta')) cab.push('Conta')
   if (mostra('equipe')) cab.push('Equipe')
@@ -968,6 +1026,8 @@ function linhasExcel(
     if (comDepto) linha.push(departamentoDe!(l))
     if (ehMkt && mostra('marcas')) linha.push(semTraco(textoMarcas(l)))
     if (ehMkt && mostra('redes')) linha.push(semTraco(textoRedes(l)))
+    if (ehContas && mostra('centro')) linha.push(semTraco(textoCentro(l)))
+    if (ehContas && mostra('agente')) linha.push(semTraco(textoAgente(l)))
     if (mostra('plataforma')) linha.push(rotuloPlataforma(l.plataforma))
     if (mostra('conta')) linha.push(l.conta || '')
     if (mostra('equipe')) linha.push(semTraco(textoEquipe(l.equipe)))
@@ -1003,8 +1063,8 @@ function exportarExcel() {
   a.download = marcados.length === 1
     ? `resumo-${slugDepartamento(marcados[0].nome)}-${isoToday()}.xlsx`
     : `resumo-${isoToday()}.xlsx`
-  // M-722: o da Marketing (sem centro).
-  if (ehMkt) a.download = `resumo-marketing-${isoToday()}.xlsx`
+  // M-722: o da Marketing (sem centro). M-728: o da Contas (resumo-contas-<data>.xlsx).
+  if (semCentro) a.download = `resumo-${areaDaTela}-${isoToday()}.xlsx`
   a.click()
   URL.revokeObjectURL(url)
 }
@@ -1086,8 +1146,8 @@ onMounted(() => {
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
-      <!-- Plataforma ▾ (como na aba Contas). M-722: a Marketing não tem. -->
-      <PopoverRoot v-if="!ehMkt">
+      <!-- Plataforma ▾ (como na aba Contas). M-722: a Marketing não tem. M-728: nem a Contas. -->
+      <PopoverRoot v-if="!semCentro">
         <PopoverTrigger as-child>
           <button
             type="button"
@@ -1132,8 +1192,9 @@ onMounted(() => {
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
-      <!-- Contas ▾ (como na aba Contas): pelo nome; filtro parcial "Contas (2)". M-722: a Marketing não tem. -->
-      <PopoverRoot v-if="!ehMkt">
+      <!-- Contas ▾ (como na aba Contas): pelo nome; filtro parcial "Contas (2)". M-722: a Marketing não tem.
+           M-728: nem a Contas. -->
+      <PopoverRoot v-if="!semCentro">
         <PopoverTrigger as-child>
           <button
             type="button"
@@ -1191,9 +1252,10 @@ onMounted(() => {
         </PopoverPortal>
       </PopoverRoot>
       <!-- M-722 (Marketing): Marcas ▾ e Redes sociais ▾, no molde do Plataforma ▾; são os "Filtrar"
-           das colunas Marcas e Redes sociais (marcar num muda o outro). -->
-      <template v-if="ehMkt">
-        <PopoverRoot v-for="f in FILTROS_DA_BARRA_MKT" :key="f.chave">
+           das colunas Marcas e Redes sociais (marcar num muda o outro). M-728 (Contas): Centro de
+           custo ▾ e Agente ▾, o mesmo laço. -->
+      <template v-if="semCentro">
+        <PopoverRoot v-for="f in FILTROS_DA_BARRA" :key="f.chave">
           <PopoverTrigger as-child>
             <button
               type="button"
@@ -1548,6 +1610,9 @@ onMounted(() => {
             <th v-if="variosDeptos && mostraColuna('departamento')" class="h-6 w-[100px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="departamento">Centro de custo</th>
             <th v-if="ehMkt && mostraColuna('marcas')" class="h-6 w-[150px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="marcas">Marcas</th>
             <th v-if="ehMkt && mostraColuna('redes')" class="h-6 w-[150px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="redes">Redes sociais</th>
+            <!-- M-728: Centro de custo e Agente só na Contas (Plataforma e Conta saem pelo mostraColuna). -->
+            <th v-if="ehContas && mostraColuna('centro')" class="h-6 w-[150px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="centro">Centro de custo</th>
+            <th v-if="ehContas && mostraColuna('agente')" class="h-6 w-[150px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="agente">Agente</th>
             <th v-if="mostraColuna('plataforma')" class="h-6 w-[100px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="plataforma">Plataforma</th>
             <th v-if="mostraColuna('conta')" class="h-6 w-[110px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="conta">Conta</th>
             <th v-if="mostraColuna('equipe')" class="h-6 w-[70px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="equipe">Equipe</th>
@@ -1581,6 +1646,12 @@ onMounted(() => {
             </td>
             <td v-if="ehMkt && mostraColuna('redes')" class="px-2 py-1 text-left" data-coluna="redes">
               <div class="truncate" :title="textoRedes(l)">{{ textoRedes(l) }}</div>
+            </td>
+            <td v-if="ehContas && mostraColuna('centro')" class="px-2 py-1 text-left" data-coluna="centro">
+              <div class="truncate" :title="textoCentro(l)">{{ textoCentro(l) }}</div>
+            </td>
+            <td v-if="ehContas && mostraColuna('agente')" class="px-2 py-1 text-left" data-coluna="agente">
+              <div class="truncate" :title="textoAgente(l)">{{ textoAgente(l) }}</div>
             </td>
             <td v-if="mostraColuna('plataforma')" class="px-2 py-1 text-left">
               <div class="truncate">{{ rotuloPlataforma(l.plataforma) }}</div>

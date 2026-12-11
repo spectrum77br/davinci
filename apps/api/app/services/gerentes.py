@@ -13,6 +13,8 @@ tem o ver de `conciliacao` (quem só tem a Margem abre a tela, mas não o Gerent
 (M-722): quem abre os Criativos (`marketing_criativos`; quem só tem as Lives não vê o Gerente).
 A Pedidos (M-724): quem abre a tela Pedidos do ERP (o ERP inteiro ou o Pedidos de consulta).
 O Atendimento (M-730): quem vê o Atendimento (toda pessoa ativa, menos o operador de estoque).
+A Contas (M-728, Financeiro › Contas › Gerente): só o administrador, como a própria Contas (ver e
+mexer); quem não é leva o 403 {"code": "admin_only"} da Contas (`RegraDaArea.so_administrador`).
 Incluir, editar e excluir continuam só do administrador, em todas. A regra é uma função (`Regra`),
 não uma lista de permissões: cabe "só administrador" e telas sem permissão própria (o ERP).
 
@@ -32,6 +34,7 @@ from app.models import User, UserRole
 from app.models.pricing_tarefa import (
     AREA_ATENDIMENTO,
     AREA_CONCILIACAO,
+    AREA_CONTAS,
     AREA_ESTOQUE,
     AREA_MARKETING,
     AREA_PEDIDOS,
@@ -54,6 +57,11 @@ def com_permissao(*recursos: str) -> Regra:
         return any(bool((perms.get(r) or {}).get("view", False)) for r in recursos)
 
     return ve
+
+
+def ninguem(_user: User) -> bool:
+    """M-728: ninguém além do administrador (a área "só administrador", como a Contas)."""
+    return False
 
 
 def ve_o_estoque(user: User) -> bool:
@@ -94,7 +102,9 @@ class RegraDaArea:
     """Quem lê a lista de tarefas e o Resumo da área (`tarefas`, `resumo`), além do administrador,
     que lê sempre pela API. `recurso_*`: o "resource" do 403 (como o `require_permission` de antes).
     `aviso_so_quem_ve`: o aviso "Escreva a melhoria" vai só a quem abre a tela (também entre os
-    administradores: o de fora do ERP leva 403 no link do Estoque), e não ao sino de todos eles."""
+    administradores: o de fora do ERP leva 403 no link do Estoque), e não ao sino de todos eles.
+    `so_administrador` (M-728): a área é só do administrador (a Contas): quem não é leva o 403
+    {"code": "admin_only"} do `require_admin`, o mesmo da tela."""
 
     nome: str
     tarefas: Regra
@@ -102,6 +112,7 @@ class RegraDaArea:
     recurso_tarefas: str
     recurso_resumo: str
     aviso_so_quem_ve: bool = False
+    so_administrador: bool = False
 
 
 REGRAS: Mapping[str, RegraDaArea] = {
@@ -145,6 +156,17 @@ REGRAS: Mapping[str, RegraDaArea] = {
         "conciliacao",
         "conciliacao",
     ),
+    # M-728 (10/12/2026): a Contas (Financeiro › Contas › Gerente) é só do administrador, como a
+    # tela (ver e mexer); o aviso vai ao sino de todos os administradores (como na Vendas). A tarefa
+    # de lá não tem o centro da Vendas: tem o centro do cadastro e o Agente.
+    AREA_CONTAS: RegraDaArea(
+        "Contas",
+        ninguem,
+        ninguem,
+        "financeiro_contas",
+        "financeiro_contas",
+        so_administrador=True,
+    ),
 }
 AREAS_COM_TELA: tuple[str, ...] = tuple(REGRAS)
 
@@ -168,10 +190,13 @@ def pode_ver(user: User, area: str, oque: Oque) -> bool:
 
 
 def exigir(user: User, area: str, oque: Oque) -> None:
-    """403 de quem não lê, no formato do `require_permission` de antes (na Vendas, o MESMO)."""
+    """403 de quem não lê, no formato do `require_permission` de antes (na Vendas, o MESMO). M-728:
+    a área só do administrador (a Contas), o 403 do `require_admin` ({"code": "admin_only"})."""
     if pode_ver(user, area, oque):
         return
     regra = REGRAS[area]
+    if regra.so_administrador:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "admin_only"})
     recurso = regra.recurso_tarefas if oque == "tarefas" else regra.recurso_resumo
     raise HTTPException(
         status.HTTP_403_FORBIDDEN,
@@ -195,6 +220,8 @@ LINKS_DO_RESUMO: Mapping[str, str] = {
     AREA_CONCILIACAO: "/conciliacao?visao=gerente&gerente=resumo",
     # M-722: a aba Gerente da Marketing (?aba=gerente) e a sub-aba Resumo.
     AREA_MARKETING: "/marketing?aba=gerente&gerente=resumo",
+    # M-728: a aba Gerente da Contas (/financeiro/contas/gerente) e a sub-aba Resumo.
+    AREA_CONTAS: "/financeiro/contas/gerente?gerente=resumo",
 }
 
 

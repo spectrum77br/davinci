@@ -8,7 +8,8 @@ valores e os documentos dos fornecedores e clientes são do Financeiro, como a C
 era a permissão dos outros Cadastros (`cadastro_produtos`).
 
 A lixeira (POST …/excluir-varios, a peça da M-550) tira cada um pela exclusão de um só: o
-que está em uso é recusado com o motivo ("em uso em 3 contas").
+que está em uso é recusado com o motivo ("em uso em 3 contas"). M-728: também o marcado numa tarefa
+da Contas › Gerente ("em uso em 1 tarefa da Contas › Gerente").
 """
 
 from typing import Annotated
@@ -121,9 +122,9 @@ async def editar(
 
 async def _remover(session: AsyncSession, papel: str, id_: UUID) -> None:
     agente = await _buscar(session, papel, id_)
-    n = await regras.usos(session, agente.id)
-    if n:
-        raise regras.recusa("em_uso", regras.texto_dos_usos(n).capitalize() + ".", 409)
+    contas, tarefas = await regras.usos_por_tipo(session, agente.id)
+    if contas or tarefas:
+        raise regras.recusa("em_uso", regras.frase_dos_usos(contas, tarefas), 409)
     await session.delete(agente)
     await session.commit()
 
@@ -149,7 +150,7 @@ async def excluir_varios(
         agente = await session.get(FinanceiroAgente, id_uuid(id_))
         if agente is None or agente.papel != papel:
             raise _nao_encontrado(papel)
-        return regras.texto_dos_usos(await regras.usos(session, agente.id))
+        return regras.texto_dos_usos(*await regras.usos_por_tipo(session, agente.id))
 
     async def fazer_um(id_: str) -> None:
         await _remover(session, papel, id_uuid(id_))

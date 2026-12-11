@@ -77,6 +77,16 @@
 // marcas (Cadastros › Marcas) e as redes vêm de /tarefas/opcoes?area=marketing; a linha nova e a
 // edição trocam Centro de custo/Plataforma/Contas por Marcas e Redes sociais (várias de cada) e deixam
 // só o Informativo (Nenhum ou um usuário). A Vendas e as outras áreas não mudam (`ehMkt` falso).
+// M-728 (10/12/2026; pedido do dono): o Gerente da Contas (Financeiro › Contas › Gerente, `area="contas"`,
+// só administrador). Também sem o centro da Vendas: as colunas são Centro de custo (o CADASTRO de centros,
+// vários, opcional: vazio = "—"), Agente (no lugar de Plataforma e Conta, de propósito), Tarefa, Frequência
+// e Observação (Cobrança: Nenhuma ou um usuário; Informativo: Nenhum ou um usuário — sem "Plataforma" e
+// sem Equipes); a barra, Buscar tarefa… | Centro de custo ▾ | Agente ▾ | Layout ▾ | Excel | + Incluir (os
+// dois botões são os "Filtrar" das colunas, no mesmo laço da Marketing). O Agente: primeiro o "Tipo de
+// agente" (Todos (fornecedores e clientes) | Só fornecedores | Só clientes); sem nome marcado, a tarefa vale
+// para todos daquele tipo (a célula mostra "Todos", "Fornecedores" ou "Clientes"); com nomes, os nomes A–Z
+// (o que sumiu do cadastro, "(agente excluído)"). Os centros e os agentes (Financeiro › Fornecedor/Cliente)
+// vêm de /tarefas/opcoes?area=contas. A Vendas, a Marketing e as outras áreas não mudam (`ehContas` falso).
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, Loader2, Plus, Search, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -104,6 +114,10 @@ function comArea(url: string): string {
 }
 // M-722: a área sem centro de custo (Marcas e Redes sociais no lugar de Centro/Plataforma/Conta).
 const ehMkt = areaDaTela === 'marketing'
+// M-728: a Contas — Centro de custo (do cadastro de centros) e Agente no lugar de Centro/Plataforma/Conta.
+const ehContas = areaDaTela === 'contas'
+// As áreas sem o centro da Vendas (os segments): a Marketing e a Contas (uma leitura só, sem ?dept=).
+const semCentro = ehMkt || ehContas
 // O Layout guardado: o da Vendas como antes; o de cada área, à parte.
 const PREFIXO_GUARDADO = areaDaTela ? `gerente.${areaDaTela}.tarefas` : 'precos.tarefas'
 // 'mudou': depois de criar ou excluir (o [tab].vue relê o "Tarefas (N)").
@@ -116,13 +130,18 @@ const podeEditar = useIsAdmin()
 // M-505: a cobrança pode ser "nenhuma" (M-504) e a tarefa tem o Informativo ("nenhum" é o padrão).
 type CobrancaTipo = 'nenhuma' | 'plataforma' | 'equipe' | 'usuario'
 type InformativoTipo = 'nenhum' | 'equipe' | 'usuario'
-type Campo = 'departamento' | 'plataformas' | 'contas' | 'tarefa' | 'frequencia' | 'cobranca' | 'marcas' | 'redes'
+type Campo = 'departamento' | 'plataformas' | 'contas' | 'tarefa' | 'frequencia' | 'cobranca' | 'marcas' | 'redes' | 'centro' | 'agente'
 // equipe = o rótulo da coluna Equipe da aba Contas ("1", "1 / 2" ou null).
 // segment_id = o centro de custo da conta (M-501): a mesma loja em dois centros são duas contas.
 type ContaDaTarefa = { id: string; nome: string; plataforma: string; equipe: string | null; segment_id?: string | null }
 type Usuario = { id: string; nome: string }
 // M-722: uma marca de Cadastros › Marcas (a tarefa da Marketing guarda o id; o nome é o de hoje).
 type MarcaDaTarefa = { id: string; nome: string }
+// M-728 (Contas): o centro do cadastro de centros e o agente do Financeiro › Fornecedor/Cliente (o papel
+// diz qual). O tipo: todos os agentes, só os fornecedores ou só os clientes.
+type CentroDaTarefa = { id: string; nome: string }
+type AgenteTipo = 'todos' | 'fornecedor' | 'cliente'
+type AgenteDaTarefa = { id: string; nome: string; papel: string }
 type Tarefa = {
   id: string
   // M-502: os centros da tarefa (M-501), A–Z pelo nome; o segment_id é o 1º deles (o de
@@ -152,6 +171,13 @@ type Tarefa = {
   // M-722 (só na Marketing): as marcas A–Z e as redes (códigos) na ordem das colunas.
   marcas?: MarcaDaTarefa[]
   redes?: string[]
+  // M-728 (só na Contas): os ids GRAVADOS (centro_custo_ids, agente_ids) e os que ainda existem no
+  // cadastro (centros_custo na ordem do cadastro; agentes A–Z); o tipo do agente ("todos" sem a chave).
+  centro_custo_ids?: string[]
+  centros_custo?: CentroDaTarefa[]
+  agente_tipo?: AgenteTipo
+  agente_ids?: string[]
+  agentes?: AgenteDaTarefa[]
 }
 type Opcoes = {
   plataformas: { valor: string; rotulo: string }[]
@@ -161,6 +187,9 @@ type Opcoes = {
   // M-722 (só na Marketing): as marcas ativas A–Z e as redes sociais (código e nome).
   marcas?: MarcaDaTarefa[]
   redes?: { valor: string; rotulo: string }[]
+  // M-728 (só na Contas): os centros do cadastro (na ordem dele) e os fornecedores e clientes (A–Z).
+  centros_custo?: CentroDaTarefa[]
+  agentes?: AgenteDaTarefa[]
 }
 // Uma linha da tela: a tarefa gravada ou a nova (a do "+ Incluir", no alto; M-573).
 type Linha = {
@@ -182,6 +211,12 @@ type Linha = {
   // M-722 (Marketing): as marcas e as redes da linha ([] fora dela).
   marcas: MarcaDaTarefa[]
   redes: string[]
+  // M-728 (Contas): os centros (os que existem), o tipo do agente (null só fora da Contas), os ids
+  // gravados dos agentes e os que existem ([] e "todos" fora dela).
+  centros: CentroDaTarefa[]
+  agenteTipo: AgenteTipo | null
+  agenteIds: string[]
+  agentes: AgenteDaTarefa[]
 }
 
 // M-722: as redes sociais da Marketing, na ordem das colunas (o espelho de lib/redesSociais.ts; o
@@ -300,8 +335,9 @@ function nomeArquivoExcel(departamento: string, dia: string): string {
 type Depto = { chave: string; slug: string; nome: string; segmentId: string }
 const deptos = computed<Depto[]>(() => {
   // M-722: a Marketing não tem centro — um só "departamento" vazio (a lista e as opções leem só com
-  // ?area=marketing; os centros da página não entram).
-  if (ehMkt) return [{ chave: 'marketing', slug: '', nome: '', segmentId: '' }]
+  // ?area=marketing; os centros da página não entram). M-728: a Contas também (o centro dela é outro, o do
+  // cadastro de centros, por tarefa).
+  if (semCentro) return [{ chave: areaDaTela, slug: '', nome: '', segmentId: '' }]
   if (props.departamentos) {
     return props.departamentos
       .filter((d) => d.slug || d.segmentId)
@@ -470,16 +506,18 @@ function contaPorId(id: string): ContaDaTarefa | undefined {
 function chaveOrdem(t: Tarefa): string {
   // M-722: na Marketing, pelas marcas (A–Z).
   if (ehMkt) return (t.marcas ?? []).map((m) => m.nome).sort(comparar).join(', ')
+  // M-728: na Contas, depois do centro, pelo texto da célula Agente.
+  if (ehContas) return textoAgenteDaTarefa(t)
   return t.plataformas.map(rotuloPlataforma).sort(comparar).join(', ')
 }
 
 // Com vários departamentos: primeiro o departamento (A–Z, a ordem dos botões), depois como era.
 // M-502: pelos nomes dos centros da tarefa ("Celular" antes de "Celular, Eletro", que vem
 // antes de "Eletro"). Com vários na tela, a tarefa sem nenhum centro da tela não entra (a
-// tela de antes lia só os da barra).
+// tela de antes lia só os da barra). M-728: na Contas, pelos centros do cadastro da tarefa (sem centro, antes).
 const tarefasOrdenadas = computed(() =>
   tarefas.value
-    .map((t) => ({ t, centros: textoCentros(centrosDaTarefa(t), '') }))
+    .map((t) => ({ t, centros: ehContas ? textoCentrosCusto(t.centros_custo ?? [], '') : textoCentros(centrosDaTarefa(t), '') }))
     .filter((x) => x.centros || !variosDeptos.value)
     .sort((a, b) =>
       comparar(a.centros, b.centros)
@@ -558,6 +596,11 @@ const tarefasVisiveis = computed(() => {
       return [t.tarefa, ...(t.marcas ?? []).map((m) => m.nome), ...(t.redes ?? []).map(rotuloRede)]
         .some((s) => (s || '').toLocaleLowerCase('pt-BR').includes(q))
     }
+    // M-728: na Contas, a tarefa, os centros e o Agente (o texto da célula e os nomes).
+    if (ehContas) {
+      return [t.tarefa, ...(t.centros_custo ?? []).map((c) => c.nome), textoAgenteDaTarefa(t), ...(t.agentes ?? []).map((a) => a.nome)]
+        .some((s) => (s || '').toLocaleLowerCase('pt-BR').includes(q))
+    }
     return [t.tarefa, ...centros.map(nomeDoDepto), ...t.plataformas.map(rotuloPlataforma), ...t.contas.map((c) => c.nome)]
       .some((s) => (s || '').toLocaleLowerCase('pt-BR').includes(q))
   })
@@ -574,10 +617,19 @@ const tarefasVisiveis = computed(() => {
 // Layout ▾ (peça comum, M-470), as 5 dele mudam de lugar; a Plataforma fica parada e a
 // lixeira, no fim. Marcar e desmarcar não mexem na ordem.
 // M-722: a Marketing tem as suas 5 (Marcas, Redes sociais, Tarefa, Frequência, Observação).
+// M-728: a Contas também (Centro de custo, Agente, Tarefa, Frequência, Observação); sem Plataforma e Conta.
 const COLUNAS = ehMkt
   ? [
       { chave: 'marcas', rotulo: 'Marcas' },
       { chave: 'redes', rotulo: 'Redes sociais' },
+      { chave: 'tarefa', rotulo: 'Tarefa' },
+      { chave: 'frequencia', rotulo: 'Frequência' },
+      { chave: 'cobranca', rotulo: 'Observação' },
+    ]
+  : ehContas
+  ? [
+      { chave: 'centro', rotulo: 'Centro de custo' },
+      { chave: 'agente', rotulo: 'Agente' },
       { chave: 'tarefa', rotulo: 'Tarefa' },
       { chave: 'frequencia', rotulo: 'Frequência' },
       { chave: 'cobranca', rotulo: 'Observação' },
@@ -666,6 +718,16 @@ function valoresDaColuna(chave: string, t: Tarefa): ValorDoFiltro[] {
   // M-722: cada marca e cada rede da linha (como a Conta e a Plataforma).
   if (chave === 'marcas') return (t.marcas ?? []).map((m) => ({ valor: m.id, rotulo: m.nome }))
   if (chave === 'redes') return (t.redes ?? []).map((r) => ({ valor: r, rotulo: rotuloRede(r) }))
+  // M-728: cada centro da linha (sem centro, o "—", que também filtra); o Agente: com nomes, os que
+  // existem; sem nome, todos os do tipo no cadastro (assim "Só clientes" esconde a tarefa só de fornecedores).
+  if (chave === 'centro') {
+    const centros = t.centros_custo ?? []
+    return centros.length ? centros.map((c) => ({ valor: c.id, rotulo: c.nome })) : um('')
+  }
+  if (chave === 'agente') {
+    const agentes = idsDosAgentes(t).length ? (t.agentes ?? []) : agentesDoTipo(t.agente_tipo ?? 'todos')
+    return agentes.map((a) => ({ valor: a.id, rotulo: a.nome }))
+  }
   if (chave === 'tarefa') return um(tituloDaTarefa(t.tarefa))
   if (chave === 'frequencia') return um(textoFrequencia(t.vezes_por_dia, t.dia_da_semana, ''))
   // M-722: a Observação da Marketing é só o Informativo ("Nenhum" = "—").
@@ -695,6 +757,16 @@ const opcoesDoFiltro = computed<Record<string, ValorDoFiltro[]>>(() => {
     departamento: deptos.value.map((d) => ({ valor: d.chave, rotulo: d.nome })),
     plataforma: opcoesFiltroPlataforma.value.map((p) => ({ valor: p, rotulo: rotuloPlataforma(p) })),
     conta: opcoesFiltroContas.value,
+  }
+  // M-728 (Contas): os centros e os agentes do cadastro (não só os das tarefas); o "—" do centro no fim,
+  // quando alguma tarefa não tem centro.
+  if (ehContas) {
+    const semNenhum = tarefasOrdenadas.value.some((t) => !(t.centros_custo ?? []).length)
+    out.centro = [
+      ...centrosDoCadastro.value.map((c) => ({ valor: c.id, rotulo: c.nome })),
+      ...(semNenhum ? [{ valor: VAZIO_DO_FILTRO, rotulo: VAZIO_DO_FILTRO }] : []),
+    ]
+    out.agente = agentesDoCadastro.value.map((a) => ({ valor: a.id, rotulo: a.nome }))
   }
   for (const c of COLUNAS) {
     if (c.chave in out) continue
@@ -772,11 +844,20 @@ function aoAbrirFecharLayout(aberto: boolean) {
 }
 
 // M-722: os botões Marcas ▾ e Redes sociais ▾ da barra são os "Filtrar" das colunas (o mesmo estado):
-// "Marcas (2)" com filtro parcial, como o Contas ▾.
-const FILTROS_DA_BARRA_MKT = [
-  { chave: 'marcas', rotulo: 'Marcas' },
-  { chave: 'redes', rotulo: 'Redes sociais' },
-]
+// "Marcas (2)" com filtro parcial, como o Contas ▾. M-728: a lista é por área — na Contas, Centro de
+// custo ▾ e Agente ▾ (o do Agente tem o menu dele: o Tipo de agente, a busca e os nomes); na Vendas,
+// nenhum (os botões dela são os de sempre).
+const FILTROS_DA_BARRA = ehMkt
+  ? [
+      { chave: 'marcas', rotulo: 'Marcas', marcarTodos: 'Marcar todas' },
+      { chave: 'redes', rotulo: 'Redes sociais', marcarTodos: 'Marcar todas' },
+    ]
+  : ehContas
+  ? [
+      { chave: 'centro', rotulo: 'Centro de custo', marcarTodos: 'Marcar todos' },
+      { chave: 'agente', rotulo: 'Agente', marcarTodos: 'Marcar todos' },
+    ]
+  : []
 
 function rotuloFiltroDaBarra(chave: string, rotulo: string): string {
   const todos = opcoesDoFiltro.value[chave] ?? []
@@ -827,6 +908,134 @@ function textoRedes(redes: string[], vazio = '—'): string {
 
 function tituloRedes(redes: string[]): string | undefined {
   return redes.length ? ordenarRedes(redes).map(rotuloRede).join(', ') : undefined
+}
+
+// ------------------------------------------ Centro de custo e Agente (M-728, Contas)
+// Os do cadastro, de /tarefas/opcoes?area=contas: os centros na ordem do cadastro de centros; os
+// fornecedores e os clientes (Financeiro › Fornecedor/Cliente) A–Z.
+const centrosDoCadastro = computed<CentroDaTarefa[]>(() => opcoes.value?.centros_custo ?? [])
+const agentesDoCadastro = computed<AgenteDaTarefa[]>(() => opcoes.value?.agentes ?? [])
+
+// O Tipo de agente: o texto do menu (o do pedido) e o da célula quando nenhum nome está marcado.
+const TIPOS_DE_AGENTE: { valor: AgenteTipo; rotulo: string; celula: string }[] = [
+  { valor: 'todos', rotulo: 'Todos (fornecedores e clientes)', celula: 'Todos' },
+  { valor: 'fornecedor', rotulo: 'Só fornecedores', celula: 'Fornecedores' },
+  { valor: 'cliente', rotulo: 'Só clientes', celula: 'Clientes' },
+]
+// O agente marcado que sumiu do cadastro (o cadastro não deixa excluir, mas a tela não inventa "Todos").
+const AGENTE_EXCLUIDO = '(agente excluído)'
+// Com "Todos", o menu separa os nomes (o mesmo nome pode ser fornecedor e cliente): o título como o
+// do menu Contas da M-502.
+const GRUPOS_DE_AGENTES: { papel: string; titulo: string }[] = [
+  { papel: 'fornecedor', titulo: 'Fornecedores' },
+  { papel: 'cliente', titulo: 'Clientes' },
+]
+
+function agentesDoTipo(tipo: AgenteTipo): AgenteDaTarefa[] {
+  return tipo === 'todos' ? agentesDoCadastro.value : agentesDoCadastro.value.filter((a) => a.papel === tipo)
+}
+
+// Os ids gravados (servidor sem a chave: os que vieram com o nome).
+function idsDosAgentes(t: Tarefa): string[] {
+  return t.agente_ids ?? (t.agentes ?? []).map((a) => a.id)
+}
+
+// "Celular, Mala": os nomes na ordem do cadastro; sem centro, o vazio ("—").
+function textoCentrosCusto(centros: CentroDaTarefa[], vazio = '—'): string {
+  return centros.length ? centros.map((c) => c.nome).join(', ') : vazio
+}
+
+// A célula Agente: sem nome gravado, "Todos", "Fornecedores" ou "Clientes"; com nomes, os que existem A–Z
+// e um "(agente excluído)" para cada um que sumiu — nunca o rótulo do tipo quando há nome gravado. Sem
+// tipo (fora da Contas), o vazio.
+function textoAgente(tipo: AgenteTipo | null, ids: string[], agentes: AgenteDaTarefa[], vazio = '—'): string {
+  if (!tipo) return vazio
+  if (!ids.length) return TIPOS_DE_AGENTE.find((o) => o.valor === tipo)?.celula ?? vazio
+  const achados = ids.map((id) => agentes.find((a) => a.id === id))
+  const nomes = achados.filter((a): a is AgenteDaTarefa => !!a).map((a) => a.nome).sort(comparar)
+  return [...nomes, ...achados.filter((a) => !a).map(() => AGENTE_EXCLUIDO)].join(', ')
+}
+
+function textoAgenteDaTarefa(t: Tarefa): string {
+  return textoAgente(t.agente_tipo ?? 'todos', idsDosAgentes(t), t.agentes ?? [])
+}
+
+// O menu do Agente é o mesmo na célula (l = a linha) e no Agente ▾ da barra (l = null): o Tipo de
+// agente (uma escolha), "Buscar agente…", "Marcar todos · Limpar" e os nomes do tipo. A busca é uma só
+// (um menu aberto por vez) e zera ao abrir ou fechar.
+const buscaAgente = ref('')
+// O tipo escolhido no Agente ▾ da barra. O filtro mesmo são os desmarcados do "Filtrar" da coluna Agente
+// (o mesmo estado): "Só fornecedores" desmarca todos os clientes. Se algum do outro tipo voltar a ficar
+// marcado (pelo Layout, ou a tarefa nova), o menu volta a "Todos".
+const tipoEscolhidoNoFiltro = ref<AgenteTipo>('todos')
+const tipoDoFiltroAgente = computed<AgenteTipo>(() => {
+  const tipo = tipoEscolhidoNoFiltro.value
+  if (tipo === 'todos') return 'todos'
+  const d = desmarcadosDaColuna('agente')
+  return agentesDoCadastro.value.every((a) => a.papel === tipo || d.includes(a.id)) ? tipo : 'todos'
+})
+
+function tipoNoMenuAgente(l: Linha | null): AgenteTipo {
+  return l ? (l.agenteTipo ?? 'todos') : tipoDoFiltroAgente.value
+}
+
+function agenteMarcadoNoMenu(l: Linha | null, id: string): boolean {
+  return l ? l.agentes.some((a) => a.id === id) : valorDoFiltroMarcado('agente', id)
+}
+
+// Os nomes à vista (do tipo e da busca): com "Todos", em dois grupos com título (o grupo vazio sai);
+// com um tipo só, um grupo sem título.
+function gruposDoMenuAgente(l: Linha | null): { papel: string; titulo: string; agentes: AgenteDaTarefa[] }[] {
+  const tipo = tipoNoMenuAgente(l)
+  const q = semAcento(buscaAgente.value)
+  const achados = agentesDoTipo(tipo).filter((a) => !q || semAcento(a.nome).includes(q))
+  if (tipo !== 'todos') return [{ papel: tipo, titulo: '', agentes: achados }]
+  return GRUPOS_DE_AGENTES
+    .map((g) => ({ ...g, agentes: achados.filter((a) => a.papel === g.papel) }))
+    .filter((g) => g.agentes.length)
+}
+
+function agentesNoMenuAgente(l: Linha | null): AgenteDaTarefa[] {
+  return gruposDoMenuAgente(l).flatMap((g) => g.agentes)
+}
+
+// Sem nome à vista: "Nenhum agente encontrado." (com busca) ou "Nenhum agente no cadastro.".
+function semAgenteNoMenu(): string {
+  return buscaAgente.value.trim() ? 'Nenhum agente encontrado.' : 'Nenhum agente no cadastro.'
+}
+
+// Na linha: troca o tipo (os nomes do outro papel saem). Na barra: "Todos" marca todos; "Só
+// fornecedores" marca todos os fornecedores e desmarca os clientes (e vice-versa). O marcado não desmarca.
+function escolherTipoNoMenuAgente(l: Linha | null, tipo: AgenteTipo, ev?: Event) {
+  manterMarcada(ev)
+  if (tipoNoMenuAgente(l) === tipo) return
+  if (!l) {
+    tipoEscolhidoNoFiltro.value = tipo
+    filtrarColuna('agente', tipo === 'todos' ? [] : agentesDoCadastro.value.filter((a) => a.papel !== tipo).map((a) => a.id))
+    return
+  }
+  mudarAgente(l, tipo, l.agentes.map((a) => a.id))
+}
+
+function alternarNoMenuAgente(l: Linha | null, id: string) {
+  if (!l) {
+    marcarValorDoFiltro('agente', id, !valorDoFiltroMarcado('agente', id))
+    return
+  }
+  mudarAgente(l, tipoNoMenuAgente(l), alternarNaLista(l.agentes.map((a) => a.id), id))
+}
+
+// "Marcar todos · Limpar": os nomes à vista (com busca, só os achados). Na linha, "Limpar" sem busca deixa
+// nenhum nome marcado = todos do tipo.
+function marcarNoMenuAgente(l: Linha | null, marcar: boolean) {
+  const visiveis = agentesNoMenuAgente(l).map((a) => a.id)
+  if (!l) {
+    const resto = desmarcadosDaColuna('agente').filter((v) => !visiveis.includes(v))
+    filtrarColuna('agente', marcar ? resto : [...resto, ...visiveis])
+    return
+  }
+  const fora = l.agentes.map((a) => a.id).filter((id) => !visiveis.includes(id))
+  mudarAgente(l, tipoNoMenuAgente(l), marcar ? [...fora, ...visiveis] : fora)
 }
 
 // `centros`: os da linha — o "Todas (N)" conta as plataformas DELES, cada uma uma vez (M-502).
@@ -997,6 +1206,10 @@ const rodapeCobranca = computed(() => {
 const NOTA_OBSERVACAO = ehMkt
   // M-722: a Marketing só tem o Informativo (sem conta, não há equipe: Nenhum ou um usuário).
   ? 'Informativo: quem só recebe o aviso pelo Threema, sem cobrança.'
+  : ehContas
+  // M-728: a Contas não tem plataforma nem equipe (Nenhuma/Nenhum ou um usuário em cada bloco).
+  ? 'Cobrança: quem faz ou cobra a tarefa (pelo Threema cobra o usuário). '
+    + 'Informativo: quem só recebe o aviso pelo Threema, sem cobrança.'
   : 'Cobrança: quem faz ou cobra a tarefa (a plataforma faz sozinha; pelo Threema cobra o usuário). '
     + 'Informativo: quem só recebe o aviso pelo Threema, sem cobrança.'
 
@@ -1039,6 +1252,10 @@ const nova = reactive({
   // M-722 (Marketing): as marcas e as redes da tarefa nova.
   marca_ids: [] as string[],
   redes: [] as string[],
+  // M-728 (Contas): os centros (opcionais) e o Agente; o tipo nasce "todos" (o padrão do servidor), sem nome.
+  centro_custo_ids: [] as string[],
+  agente_tipo: 'todos' as AgenteTipo,
+  agente_ids: [] as string[],
 })
 
 // Salva só com tudo preenchido (M-502: pelo menos um centro, cada um com a raiz).
@@ -1050,6 +1267,14 @@ const novaCompleta = computed(() => (ehMkt
     && nova.redes.length > 0
     && nova.tarefa.trim() !== ''
     && nova.vezes_por_dia != null
+    && (nova.informativo_tipo !== 'usuario' || !!nova.informativo_usuario_id)
+  : ehContas
+  // M-728: o centro é opcional e o Agente já nasce "Todos"; a tarefa, a frequência e a Cobrança ("Nenhuma"
+  // vale) como na Vendas, e o usuário de cada bloco quando é um usuário.
+  ? nova.tarefa.trim() !== ''
+    && nova.vezes_por_dia != null
+    && nova.cobranca_tipo != null
+    && (nova.cobranca_tipo !== 'usuario' || !!nova.cobranca_usuario_id)
     && (nova.informativo_tipo !== 'usuario' || !!nova.informativo_usuario_id)
   : nova.deptos.length > 0
   && nova.deptos.every((c) => !!deptoPorChave(c)?.segmentId)
@@ -1084,6 +1309,9 @@ function abrirNova() {
   nova.informativo_usuario_id = null
   nova.marca_ids = []
   nova.redes = []
+  nova.centro_custo_ids = []
+  nova.agente_tipo = 'todos'
+  nova.agente_ids = []
   novaAberta.value = true
   void nextTick(() => {
     const el = document.getElementById('nova-tarefa') as HTMLTextAreaElement | null
@@ -1100,8 +1328,8 @@ async function salvarNova() {
   if (!podeEditar.value || !novaCompleta.value || salvandoNova.value) return
   salvandoNova.value = true
   try {
-    // M-502: os centros vão em segment_ids (a M-501), A–Z.
-    const centros = ehMkt ? [] : ordenarCentros(nova.deptos)
+    // M-502: os centros vão em segment_ids (a M-501), A–Z. M-728: a Contas não tem esse centro.
+    const centros = semCentro ? [] : ordenarCentros(nova.deptos)
     // M-722: a Marketing manda as marcas e as redes no lugar dos centros, das plataformas, das
     // contas e da cobrança (o servidor grava a cobrança "nenhuma").
     const corpo: Record<string, unknown> = ehMkt
@@ -1111,6 +1339,19 @@ async function salvarNova() {
           tarefa: nova.tarefa.trim(),
           vezes_por_dia: nova.vezes_por_dia,
           fim_de_semana: nova.fim_de_semana,
+          informativo_tipo: nova.informativo_tipo,
+        }
+      : ehContas
+      // M-728: a Contas manda os centros do cadastro (podem ser nenhum) e o Agente no lugar dos centros,
+      // das plataformas e das contas; a Cobrança e o Informativo como na Vendas (o usuário vai embaixo).
+      ? {
+          centro_custo_ids: nova.centro_custo_ids,
+          agente_tipo: nova.agente_tipo,
+          agente_ids: nova.agente_ids,
+          tarefa: nova.tarefa.trim(),
+          vezes_por_dia: nova.vezes_por_dia,
+          fim_de_semana: nova.fim_de_semana,
+          cobranca_tipo: nova.cobranca_tipo,
           informativo_tipo: nova.informativo_tipo,
         }
       : {
@@ -1185,6 +1426,14 @@ const linhas = computed<Linha[]>(() => {
         .map((id) => opcoes.value?.marcas?.find((m) => m.id === id))
         .filter((m): m is MarcaDaTarefa => !!m),
       redes: nova.redes,
+      centros: nova.centro_custo_ids
+        .map((id) => centrosDoCadastro.value.find((c) => c.id === id))
+        .filter((c): c is CentroDaTarefa => !!c),
+      agenteTipo: ehContas ? nova.agente_tipo : null,
+      agenteIds: nova.agente_ids,
+      agentes: nova.agente_ids
+        .map((id) => agentesDoCadastro.value.find((a) => a.id === id))
+        .filter((a): a is AgenteDaTarefa => !!a),
     })
   }
   for (const t of tarefasVisiveis.value) {
@@ -1204,6 +1453,10 @@ const linhas = computed<Linha[]>(() => {
       informativoUsuario: informativoUsuarioDa(t),
       marcas: t.marcas ?? [],
       redes: t.redes ?? [],
+      centros: t.centros_custo ?? [],
+      agenteTipo: ehContas ? (t.agente_tipo ?? 'todos') : null,
+      agenteIds: idsDosAgentes(t),
+      agentes: t.agentes ?? [],
     })
   }
   return out
@@ -1455,6 +1708,58 @@ function marcarRedes(l: Linha, marcar: boolean) {
   mudarRedes(l, marcar ? redesDoMenu.value.map((o) => o.valor) : [])
 }
 
+// M-728 (Contas): o Centro de custo da linha — os do cadastro (na ordem dele) e os que a linha já tem
+// fora dele; vários ou nenhum ("—"). Na gravada vai só centro_custo_ids, na ordem do menu; sem mudança,
+// não grava.
+function centrosDoMenu(l: Linha): CentroDaTarefa[] {
+  return [...centrosDoCadastro.value, ...l.centros.filter((c) => !centrosDoCadastro.value.some((x) => x.id === c.id))]
+}
+
+function mudarCentrosCusto(l: Linha, ids: string[]) {
+  const escolhidos = centrosDoMenu(l).filter((c) => ids.includes(c.id))
+  const novos = escolhidos.map((c) => c.id)
+  if (l.nova) {
+    nova.centro_custo_ids = novos
+    return
+  }
+  const t = tarefaPorId(l.id)
+  if (!t || novos.join('|') === l.centros.map((c) => c.id).join('|')) return
+  t.centro_custo_ids = novos
+  t.centros_custo = escolhidos
+  void gravar(t.id, 'centro', { centro_custo_ids: novos })
+}
+
+function alternarCentroCusto(l: Linha, id: string) {
+  mudarCentrosCusto(l, alternarNaLista(l.centros.map((c) => c.id), id))
+}
+
+function marcarCentrosCusto(l: Linha, marcar: boolean) {
+  mudarCentrosCusto(l, marcar ? centrosDoMenu(l).map((c) => c.id) : [])
+}
+
+// M-728 (Contas): o Agente da linha — o tipo e os nomes que cabem nele (trocar o tipo tira os do outro
+// papel; o que sumiu do cadastro não vai). Na gravada o PATCH leva os dois; sem mudança, não grava.
+function mudarAgente(l: Linha, tipo: AgenteTipo, ids: string[]) {
+  const achar = (id: string) => agentesDoCadastro.value.find((a) => a.id === id) ?? l.agentes.find((a) => a.id === id)
+  const cabem = [...new Set(ids)]
+    .map(achar)
+    .filter((a): a is AgenteDaTarefa => !!a && (tipo === 'todos' || a.papel === tipo))
+  const novos = cabem.map((a) => a.id)
+  if (l.nova) {
+    nova.agente_tipo = tipo
+    nova.agente_ids = novos
+    return
+  }
+  const t = tarefaPorId(l.id)
+  if (!t) return
+  const antes = idsDosAgentes(t)
+  if ((t.agente_tipo ?? 'todos') === tipo && antes.length === novos.length && antes.every((id) => novos.includes(id))) return
+  t.agente_tipo = tipo
+  t.agente_ids = novos
+  t.agentes = cabem.slice().sort((a, b) => comparar(a.nome, b.nome))
+  void gravar(t.id, 'agente', { agente_tipo: tipo, agente_ids: novos })
+}
+
 // Frequência e Cobrança são de uma escolha: a caixa marcada não desmarca
 // sozinha (clicar nela de novo deixa como está), como o Data do Resumo.
 function manterMarcada(ev?: Event) {
@@ -1680,6 +1985,12 @@ function nomeNaJanela(t: Tarefa): string {
       .filter((x) => x)
       .join(' · ')
   }
+  // M-728: na Contas, o nome · os centros · o Agente.
+  if (ehContas) {
+    return [nomeCurtoDaTarefa(t.tarefa), textoCentrosCusto(t.centros_custo ?? [], ''), textoAgenteDaTarefa(t)]
+      .filter((x) => x)
+      .join(' · ')
+  }
   const centros = centrosDaTarefa(t)
   return [nomeCurtoDaTarefa(t.tarefa), textoCentros(centros, ''), textoPlataformas(t.plataformas, '', centros)]
     .filter((x) => x)
@@ -1734,6 +2045,7 @@ const selecao = useSelecaoLote<Tarefa>({
 function linhasExcel(): CelulaPlanilha[][] {
   const semTraco = (s: string) => (s === '—' ? '' : s)
   if (ehMkt) return linhasExcelMkt()
+  if (ehContas) return linhasExcelContas()
   // Com vários departamentos, a coluna Departamento na frente. Sempre na ordem de fábrica (M-478).
   const comDepto = variosDeptos.value && mostra('departamento')
   const cab: CelulaPlanilha[] = comDepto ? ['Centro de custo'] : []
@@ -1783,6 +2095,31 @@ function linhasExcelMkt(): CelulaPlanilha[][] {
   return out
 }
 
+// M-728: o Excel da Contas — Centro de custo, Agente, Tarefa, Frequência, Cobrança e Informativo (as duas da
+// Observação, como na Vendas), com as colunas à vista, na ordem de fábrica. Sem centro, em branco.
+function linhasExcelContas(): CelulaPlanilha[][] {
+  const semTraco = (s: string) => (s === '—' ? '' : s)
+  const cab: CelulaPlanilha[] = []
+  if (mostra('centro')) cab.push('Centro de custo')
+  if (mostra('agente')) cab.push('Agente')
+  if (mostra('tarefa')) cab.push('Tarefa')
+  if (mostra('frequencia')) cab.push('Frequência')
+  if (mostra('cobranca')) cab.push('Cobrança', 'Informativo')
+  const out: CelulaPlanilha[][] = [cab]
+  for (const t of tarefasVisiveis.value) {
+    const l: CelulaPlanilha[] = []
+    if (mostra('centro')) l.push(textoCentrosCusto(t.centros_custo ?? [], ''))
+    if (mostra('agente')) l.push(textoAgenteDaTarefa(t))
+    if (mostra('tarefa')) l.push(t.tarefa)
+    if (mostra('frequencia')) l.push(semTraco(textoFrequencia(t.vezes_por_dia, t.dia_da_semana)))
+    if (mostra('cobranca')) {
+      l.push(textoCobranca(t.cobranca_tipo, t.cobranca_usuario), textoInformativo(t.informativo_tipo, informativoUsuarioDa(t)))
+    }
+    out.push(l)
+  }
+  return out
+}
+
 function exportarExcel() {
   if (!tarefasVisiveis.value.length) return
   const bytes = gerarXlsx(linhasExcel(), 'Tarefas')
@@ -1792,7 +2129,8 @@ function exportarExcel() {
   a.href = url
   // O nome do departamento só quando o arquivo é de um (o único da tela ou o do filtro).
   const marcados = deptos.value.filter((d) => !deptosDesmarcados.value.includes(d.chave))
-  a.download = nomeArquivoExcel(ehMkt ? 'marketing' : marcados.length === 1 ? marcados[0].nome : '', isoToday())
+  // M-722/M-728: a área sem centro dá o nome (tarefas-marketing-… e tarefas-contas-…).
+  a.download = nomeArquivoExcel(semCentro ? areaDaTela : marcados.length === 1 ? marcados[0].nome : '', isoToday())
   a.click()
   URL.revokeObjectURL(url)
 }
@@ -1809,6 +2147,9 @@ watch(
     nomesDesmarcados.value = []
     filtrosColunas.value = {}
     filtroLayoutAberto.value = null
+    // M-728: o Tipo de agente do Agente ▾ e a busca do menu do Agente também.
+    tipoEscolhidoNoFiltro.value = 'todos'
+    buscaAgente.value = ''
     menu.value = null
     cancelarTarefa()
     novaAberta.value = false
@@ -1900,7 +2241,7 @@ onMounted(() => {
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
-      <PopoverRoot v-if="!ehMkt">
+      <PopoverRoot v-if="!semCentro">
         <PopoverTrigger as-child>
           <button
             type="button"
@@ -1944,7 +2285,7 @@ onMounted(() => {
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
-      <PopoverRoot v-if="!ehMkt">
+      <PopoverRoot v-if="!semCentro">
         <PopoverTrigger as-child>
           <button
             type="button"
@@ -1989,9 +2330,12 @@ onMounted(() => {
         </PopoverPortal>
       </PopoverRoot>
       <!-- M-722 (Marketing): Marcas ▾ e Redes sociais ▾ no lugar de Plataforma ▾ e Contas ▾, no mesmo
-           molde; são os "Filtrar" das colunas Marcas e Redes sociais (marcar num muda o outro). -->
-      <template v-if="ehMkt">
-        <PopoverRoot v-for="f in FILTROS_DA_BARRA_MKT" :key="f.chave">
+           molde; são os "Filtrar" das colunas Marcas e Redes sociais (marcar num muda o outro).
+           M-728 (Contas): o mesmo laço com Centro de custo ▾ e Agente ▾ (os "Filtrar" das colunas). O
+           Agente ▾ tem o menu do Agente: o Tipo de agente ("Só fornecedores" desmarca os clientes),
+           "Buscar agente…", "Marcar todos · Limpar" e os nomes do cadastro (com "Todos", em grupos). -->
+      <template v-if="semCentro">
+        <PopoverRoot v-for="f in FILTROS_DA_BARRA" :key="f.chave" @update:open="buscaAgente = ''">
           <PopoverTrigger as-child>
             <button
               type="button"
@@ -2012,27 +2356,85 @@ onMounted(() => {
               :data-menu-filtro-barra="f.chave"
               class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
             >
-              <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-                <button type="button" class="text-primary hover:underline" @click="filtrarColuna(f.chave, [])">Marcar todas</button>
-                <span class="text-muted-foreground">·</span>
-                <button type="button" class="text-primary hover:underline" @click="filtrarColuna(f.chave, (opcoesDoFiltro[f.chave] ?? []).map((o) => o.valor))">Limpar</button>
-              </div>
-              <div class="max-h-72 overflow-y-auto border-t pt-1">
+              <template v-if="f.chave === 'agente'">
+                <div class="flex h-6 items-center px-1 text-[11px] font-bold uppercase text-muted-foreground" data-grupo-agente="tipo">Tipo de agente</div>
                 <label
-                  v-for="o in opcoesDoFiltro[f.chave] ?? []"
+                  v-for="o in TIPOS_DE_AGENTE"
                   :key="o.valor"
-                  class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
+                  class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 text-xs hover:bg-muted/50"
                 >
                   <input
                     type="checkbox"
-                    class="size-4 accent-primary"
-                    :checked="valorDoFiltroMarcado(f.chave, o.valor)"
-                    :data-opcao-barra="`${f.chave}:${o.valor}`"
-                    @change="marcarValorDoFiltro(f.chave, o.valor, ($event.target as HTMLInputElement).checked)"
+                    class="size-4 shrink-0 accent-primary"
+                    :checked="tipoNoMenuAgente(null) === o.valor"
+                    :data-tipo-agente="o.valor"
+                    @change="escolherTipoNoMenuAgente(null, o.valor, $event)"
                   />
-                  <span class="truncate">{{ o.rotulo }}</span>
+                  <span>{{ o.rotulo }}</span>
                 </label>
-              </div>
+                <div class="my-1 border-t" />
+                <input
+                  v-model="buscaAgente"
+                  type="text"
+                  autocomplete="off"
+                  placeholder="Buscar agente…"
+                  aria-label="Buscar agente"
+                  class="h-6 w-full rounded border bg-background px-1.5 text-xs"
+                  data-campo="busca-agente"
+                />
+                <div class="flex h-6 items-center gap-2 px-1 text-xs">
+                  <button type="button" class="text-primary hover:underline" data-acao="agente-marcar-todos" @click="marcarNoMenuAgente(null, true)">Marcar todos</button>
+                  <span class="text-muted-foreground">·</span>
+                  <button type="button" class="text-primary hover:underline" data-acao="agente-limpar" @click="marcarNoMenuAgente(null, false)">Limpar</button>
+                </div>
+                <div class="max-h-72 overflow-y-auto border-t pt-1">
+                  <template v-for="g in gruposDoMenuAgente(null)" :key="g.papel">
+                    <div
+                      v-if="g.titulo"
+                      class="flex h-6 items-center px-1 text-[11px] font-bold uppercase text-muted-foreground"
+                      :data-grupo-agentes="g.papel"
+                    >{{ g.titulo }}</div>
+                    <label
+                      v-for="a in g.agentes"
+                      :key="a.id"
+                      class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
+                    >
+                      <input
+                        type="checkbox"
+                        class="size-4 accent-primary"
+                        :checked="agenteMarcadoNoMenu(null, a.id)"
+                        :data-agente="a.id"
+                        @change="alternarNoMenuAgente(null, a.id)"
+                      />
+                      <span class="truncate">{{ a.nome }}</span>
+                    </label>
+                  </template>
+                  <p v-if="!agentesNoMenuAgente(null).length" class="px-1 py-1 text-xs text-muted-foreground" data-sem-agente>{{ semAgenteNoMenu() }}</p>
+                </div>
+              </template>
+              <template v-else>
+                <div class="flex items-center gap-2 px-1 pb-1 text-xs">
+                  <button type="button" class="text-primary hover:underline" @click="filtrarColuna(f.chave, [])">{{ f.marcarTodos }}</button>
+                  <span class="text-muted-foreground">·</span>
+                  <button type="button" class="text-primary hover:underline" @click="filtrarColuna(f.chave, (opcoesDoFiltro[f.chave] ?? []).map((o) => o.valor))">Limpar</button>
+                </div>
+                <div class="max-h-72 overflow-y-auto border-t pt-1">
+                  <label
+                    v-for="o in opcoesDoFiltro[f.chave] ?? []"
+                    :key="o.valor"
+                    class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
+                  >
+                    <input
+                      type="checkbox"
+                      class="size-4 accent-primary"
+                      :checked="valorDoFiltroMarcado(f.chave, o.valor)"
+                      :data-opcao-barra="`${f.chave}:${o.valor}`"
+                      @change="marcarValorDoFiltro(f.chave, o.valor, ($event.target as HTMLInputElement).checked)"
+                    />
+                    <span class="truncate">{{ o.rotulo }}</span>
+                  </label>
+                </div>
+              </template>
             </PopoverContent>
           </PopoverPortal>
         </PopoverRoot>
@@ -2193,6 +2595,9 @@ onMounted(() => {
             <template v-for="col in colunasNaTela" :key="col.chave">
             <th v-if="col.chave === 'marcas'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[150px] min-w-[150px] max-w-[150px]" data-coluna="marcas" v-bind="cabecalhoDaColuna('marcas')">Marcas</th>
             <th v-else-if="col.chave === 'redes'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[150px] min-w-[150px] max-w-[150px]" data-coluna="redes" v-bind="cabecalhoDaColuna('redes')">Redes sociais</th>
+            <!-- M-728 (Contas): Centro de custo (130px) e Agente (150px), à esquerda. -->
+            <th v-else-if="col.chave === 'centro'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[130px] min-w-[130px] max-w-[130px]" data-coluna="centro" v-bind="cabecalhoDaColuna('centro')">Centro de custo</th>
+            <th v-else-if="col.chave === 'agente'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[150px] min-w-[150px] max-w-[150px]" data-coluna="agente" v-bind="cabecalhoDaColuna('agente')">Agente</th>
             <th v-else-if="col.chave === 'departamento'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[110px] min-w-[110px] max-w-[110px]" data-coluna="departamento" v-bind="cabecalhoDaColuna('departamento')">Centro de custo</th>
             <th v-else-if="col.chave === 'plataforma'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[150px] min-w-[150px] max-w-[150px]" data-coluna="plataforma" v-bind="cabecalhoDaColuna('plataforma')">Plataforma</th>
             <th v-else-if="col.chave === 'conta'" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[130px] min-w-[130px] max-w-[130px]" data-coluna="conta" v-bind="cabecalhoDaColuna('conta')">Conta</th>
@@ -2310,6 +2715,163 @@ onMounted(() => {
                 :title="col.chave === 'marcas' ? tituloMarcas(l.marcas) : tituloRedes(l.redes)"
                 :data-leitura="col.chave"
               >{{ col.chave === 'marcas' ? textoMarcas(l.marcas) : textoRedes(l.redes) }}</div>
+            </td>
+            <!-- M-728 (Contas): Centro de custo — os centros do cadastro, vários ou nenhum ("—", também na
+                 nova: é opcional), num menu de caixinhas ("Marcar todos · Limpar"); a célula mostra os nomes
+                 com vírgula, na ordem do cadastro. -->
+            <td
+              v-else-if="col.chave === 'centro'"
+              class="px-2 py-1 text-xs text-left w-[130px] min-w-[130px] max-w-[130px]"
+              :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': estaVerde(l.id, 'centro'), 'cursor-pointer': podeEditar }"
+              data-coluna="centro"
+            >
+              <PopoverRoot
+                v-if="podeEditar"
+                :open="menuAberto(l.id, 'centro')"
+                @update:open="alternarMenu(l.id, 'centro', $event)"
+              >
+                <PopoverTrigger as-child>
+                  <button
+                    type="button"
+                    class="block w-full text-left"
+                    :class="{ 'text-muted-foreground': l.nova && !l.centros.length }"
+                    :title="textoCentrosCusto(l.centros, '') || undefined"
+                    data-celula="centro"
+                  ><span class="line-clamp-3 [overflow-wrap:anywhere]">{{ textoCentrosCusto(l.centros) }}</span></button>
+                </PopoverTrigger>
+                <PopoverPortal>
+                  <PopoverContent
+                    side="bottom"
+                    align="start"
+                    :side-offset="4"
+                    :collision-padding="8"
+                    data-menu-celula="centro"
+                    class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-lg border bg-background p-2 text-xs shadow-lg"
+                  >
+                    <div class="flex h-6 items-center gap-2 px-1">
+                      <button type="button" class="text-primary hover:underline" @click="marcarCentrosCusto(l, true)">Marcar todos</button>
+                      <span class="text-muted-foreground">·</span>
+                      <button type="button" class="text-primary hover:underline" @click="marcarCentrosCusto(l, false)">Limpar</button>
+                    </div>
+                    <div class="max-h-72 overflow-y-auto border-t pt-1">
+                      <label
+                        v-for="c in centrosDoMenu(l)"
+                        :key="c.id"
+                        class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50"
+                      >
+                        <input
+                          type="checkbox"
+                          class="size-4 shrink-0 accent-primary"
+                          :checked="l.centros.some((x) => x.id === c.id)"
+                          :data-centro-custo="c.id"
+                          @change="alternarCentroCusto(l, c.id)"
+                        />
+                        <span class="truncate">{{ c.nome }}</span>
+                      </label>
+                      <p v-if="!centrosDoMenu(l).length" class="px-1 py-1 text-muted-foreground" data-sem-centro>Nenhum centro no cadastro.</p>
+                    </div>
+                  </PopoverContent>
+                </PopoverPortal>
+              </PopoverRoot>
+              <div v-else class="line-clamp-3 [overflow-wrap:anywhere]" :title="textoCentrosCusto(l.centros, '') || undefined" data-leitura="centro">{{ textoCentrosCusto(l.centros) }}</div>
+            </td>
+            <!-- M-728 (Contas): Agente — primeiro o Tipo de agente (uma escolha; a nova nasce "Todos"), depois
+                 "Buscar agente…", "Marcar todos · Limpar" e os nomes do tipo (com "Todos", Fornecedores e Clientes
+                 separados). Sem nome marcado, a célula mostra "Todos", "Fornecedores" ou "Clientes"; com nomes, os
+                 nomes A–Z (o que sumiu, "(agente excluído)"), em até 3 linhas e inteiros ao passar o mouse. -->
+            <td
+              v-else-if="col.chave === 'agente'"
+              class="px-2 py-1 text-xs text-left w-[150px] min-w-[150px] max-w-[150px]"
+              :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': estaVerde(l.id, 'agente'), 'cursor-pointer': podeEditar }"
+              data-coluna="agente"
+            >
+              <PopoverRoot
+                v-if="podeEditar"
+                :open="menuAberto(l.id, 'agente')"
+                @update:open="alternarMenu(l.id, 'agente', $event); buscaAgente = ''"
+              >
+                <PopoverTrigger as-child>
+                  <button
+                    type="button"
+                    class="block w-full text-left"
+                    :class="{ 'text-muted-foreground': l.nova && !l.agenteTipo }"
+                    :title="textoAgente(l.agenteTipo, l.agenteIds, l.agentes, '') || undefined"
+                    data-celula="agente"
+                  ><span class="line-clamp-3 [overflow-wrap:anywhere]">{{ textoAgente(l.agenteTipo, l.agenteIds, l.agentes, vazioDa(l)) }}</span></button>
+                </PopoverTrigger>
+                <PopoverPortal>
+                  <PopoverContent
+                    side="bottom"
+                    align="start"
+                    :side-offset="4"
+                    :collision-padding="8"
+                    data-menu-celula="agente"
+                    class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-lg border bg-background p-2 text-xs shadow-lg"
+                  >
+                    <p class="px-1 pb-1 text-[11px] leading-snug text-muted-foreground" data-nota-agente>Sem nenhum nome marcado, a tarefa vale para todos do tipo.</p>
+                    <div class="flex h-6 items-center border-t px-1 text-[11px] font-bold uppercase text-muted-foreground" data-grupo-agente="tipo">Tipo de agente</div>
+                    <label
+                      v-for="o in TIPOS_DE_AGENTE"
+                      :key="o.valor"
+                      class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50"
+                    >
+                      <input
+                        type="checkbox"
+                        class="size-4 shrink-0 accent-primary"
+                        :checked="tipoNoMenuAgente(l) === o.valor"
+                        :data-tipo-agente="o.valor"
+                        @change="escolherTipoNoMenuAgente(l, o.valor, $event)"
+                      />
+                      <span>{{ o.rotulo }}</span>
+                    </label>
+                    <div class="my-1 border-t" />
+                    <input
+                      v-model="buscaAgente"
+                      type="text"
+                      autocomplete="off"
+                      placeholder="Buscar agente…"
+                      aria-label="Buscar agente"
+                      class="h-6 w-full rounded border bg-background px-1.5 text-xs"
+                      data-campo="busca-agente"
+                    />
+                    <div class="flex h-6 items-center gap-2 px-1">
+                      <button type="button" class="text-primary hover:underline" data-acao="agente-marcar-todos" @click="marcarNoMenuAgente(l, true)">Marcar todos</button>
+                      <span class="text-muted-foreground">·</span>
+                      <button type="button" class="text-primary hover:underline" data-acao="agente-limpar" @click="marcarNoMenuAgente(l, false)">Limpar</button>
+                    </div>
+                    <div class="max-h-72 overflow-y-auto border-t pt-1">
+                      <template v-for="g in gruposDoMenuAgente(l)" :key="g.papel">
+                        <div
+                          v-if="g.titulo"
+                          class="flex h-6 items-center px-1 text-[11px] font-bold uppercase text-muted-foreground"
+                          :data-grupo-agentes="g.papel"
+                        >{{ g.titulo }}</div>
+                        <label
+                          v-for="a in g.agentes"
+                          :key="a.id"
+                          class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50"
+                        >
+                          <input
+                            type="checkbox"
+                            class="size-4 shrink-0 accent-primary"
+                            :checked="agenteMarcadoNoMenu(l, a.id)"
+                            :data-agente="a.id"
+                            @change="alternarNoMenuAgente(l, a.id)"
+                          />
+                          <span class="truncate">{{ a.nome }}</span>
+                        </label>
+                      </template>
+                      <p v-if="!agentesNoMenuAgente(l).length" class="px-1 py-1 text-muted-foreground" data-sem-agente>{{ semAgenteNoMenu() }}</p>
+                    </div>
+                  </PopoverContent>
+                </PopoverPortal>
+              </PopoverRoot>
+              <div
+                v-else
+                class="line-clamp-3 [overflow-wrap:anywhere]"
+                :title="textoAgente(l.agenteTipo, l.agenteIds, l.agentes, '') || undefined"
+                data-leitura="agente"
+              >{{ textoAgente(l.agenteTipo, l.agenteIds, l.agentes) }}</div>
             </td>
             <td
               v-else-if="col.chave === 'departamento'"
@@ -2711,7 +3273,8 @@ onMounted(() => {
                     <p class="shrink-0 px-1 pb-1 text-[11px] leading-snug text-muted-foreground" data-nota-cobranca>{{ NOTA_OBSERVACAO }}</p>
                     <div class="min-h-[72px] max-h-[60vh] overflow-y-auto border-t pt-1" data-lista-observacao>
                       <!-- COBRANÇA (título de grupo como o do menu Contas da M-502). M-722: a Marketing não
-                           tem (só o bloco do Informativo, sem Equipes). -->
+                           tem (só o bloco do Informativo, sem Equipes). M-728: a Contas tem, sem a Plataforma e
+                           sem Equipes (Nenhuma ou um usuário); no Informativo também sem Equipes, e sem o rodapé. -->
                       <template v-if="!ehMkt">
                       <div class="flex h-6 items-center px-1 text-[11px] font-bold uppercase text-muted-foreground" data-grupo-observacao="cobranca">Cobrança</div>
                       <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
@@ -2724,7 +3287,7 @@ onMounted(() => {
                         />
                         <span>Nenhuma</span>
                       </label>
-                      <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
+                      <label v-if="!ehContas" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
                         <input
                           type="checkbox"
                           class="size-4 shrink-0 accent-primary"
@@ -2735,7 +3298,7 @@ onMounted(() => {
                         <span>Plataforma</span>
                       </label>
                       <div class="flex h-6 items-center px-1 text-[11px] text-muted-foreground">Pelo Threema</div>
-                      <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
+                      <label v-if="!ehContas" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
                         <input
                           type="checkbox"
                           class="size-4 shrink-0 accent-primary"
@@ -2774,7 +3337,7 @@ onMounted(() => {
                         <span>Nenhum</span>
                       </label>
                       <div class="flex h-6 items-center px-1 text-[11px] text-muted-foreground">Pelo Threema</div>
-                      <label v-if="!ehMkt" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
+                      <label v-if="!semCentro" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
                         <input
                           type="checkbox"
                           class="size-4 shrink-0 accent-primary"
@@ -2799,7 +3362,7 @@ onMounted(() => {
                         <span class="truncate">{{ u.nome }}</span>
                       </label>
                     </div>
-                    <p v-if="!ehMkt" class="mt-1 shrink-0 border-t px-1 pt-1 text-[11px] leading-snug text-muted-foreground" data-rodape-cobranca>{{ rodapeCobranca }}</p>
+                    <p v-if="!semCentro" class="mt-1 shrink-0 border-t px-1 pt-1 text-[11px] leading-snug text-muted-foreground" data-rodape-cobranca>{{ rodapeCobranca }}</p>
                   </PopoverContent>
                 </PopoverPortal>
               </PopoverRoot>

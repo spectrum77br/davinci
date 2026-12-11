@@ -20,6 +20,9 @@ M-153 (Harry 28/11/2026), etapa 1 — a caixinha "Tabela de Preços" (`centros_c
   filhos dela não vão para o produto da tela Produtos (`products.segment_id`) nem para a linha da
   Tabela de Preços (`pricing_products.segment_id`) — o segmento do produto vence a Tabela de Preços
   na nota (nf_emissao_gerar) e o produto perderia a DUIMP e a mensagem da nota. A etapa 2 libera.
+
+M-728 (10/12/2026): o uso conta também as tarefas da Contas › Gerente que marcam o centro
+(`pricing_tarefas.centro_custo_ids`, sem FK): o centro marcado numa tarefa não sai.
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from app.models import (
     ConferenciaShopeeConta,
     PricingAccount,
     PricingProduct,
+    PricingTarefa,
     Product,
     ProdutoCadastro,
     ProdutoCadastroTipo,
@@ -46,6 +50,7 @@ from app.models import (
     User,
 )
 from app.models.centro_custo import NOME_MAX
+from app.models.pricing_tarefa import AREA_CONTAS
 from app.models.produto_cadastro import CHAVE_COMPOSICAO, CHAVE_MODELO
 from app.schemas.segments import _slugify
 from app.services.categorias_ordem import posicao_categoria
@@ -211,6 +216,8 @@ class UsoCentro:
     modelos_produto: int = 0
     # M-727: contas de Financeiro › Contas (Pagar e Receber) com este centro.
     contas_financeiro: int = 0
+    # M-728: tarefas da Contas › Gerente que marcam o centro (`pricing_tarefas.centro_custo_ids`).
+    tarefas_contas: int = 0
 
     @property
     def produtos(self) -> int:
@@ -227,6 +234,7 @@ class UsoCentro:
             + self.lojas
             + self.produtos
             + self.contas_financeiro
+            + self.tarefas_contas
         )
 
     def texto(self) -> str:
@@ -253,6 +261,14 @@ class UsoCentro:
                     self.contas_financeiro,
                     "conta do Financeiro › Contas",
                     "contas do Financeiro › Contas",
+                )
+            )
+        if self.tarefas_contas:
+            partes.append(
+                _qtd(
+                    self.tarefas_contas,
+                    "tarefa da Contas › Gerente",
+                    "tarefas da Contas › Gerente",
                 )
             )
         if self.produtos_tabela:
@@ -340,6 +356,15 @@ async def uso_do_centro(session: AsyncSession, centro: CentroCusto, quem: User) 
         "modelos_produto": modelos_produto,
         # M-727: as contas do Financeiro com o centro (vale também para centro sem raiz).
         "contas_financeiro": await contas_do_centro(session, centro.id),
+        # M-728: as tarefas da Contas › Gerente com o centro (também para centro sem raiz).
+        "tarefas_contas": await conta(
+            select(func.count())
+            .select_from(PricingTarefa)
+            .where(
+                PricingTarefa.area == AREA_CONTAS,
+                PricingTarefa.centro_custo_ids.any(centro.id),
+            )
+        ),
     }
     if centro.segment_id is None:
         return UsoCentro(0, 0, 0, 0, 0, produtos_centro, **cadastros)

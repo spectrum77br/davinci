@@ -332,7 +332,10 @@ async def excluir_varios(
         return DETALHE_SEM_USO if trava is None else trava[1]
 
     async def fazer_um(id_: str) -> None:
-        centro = await svc.obter(session, id_uuid(id_))
+        # Travado (FOR UPDATE) antes de contar os usos, como o DELETE de um só: quem grava ao mesmo
+        # tempo uma conta (M-727) ou uma tarefa da Contas › Gerente (M-728, `centro_custo_ids`, sem
+        # FK) com este centro termina antes, e o uso dela entra na conta → 409 "em uso".
+        centro = await svc.travar(session, id_uuid(id_))
         if (trava := await _trava_lote(session, centro, admin)) is not None:
             code, frase = trava
             raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": code, "mensagem": frase})

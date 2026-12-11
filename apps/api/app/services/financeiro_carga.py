@@ -67,13 +67,14 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, delete, exists, func, select
+from sqlalchemy import and_, any_, delete, exists, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.historico.sistema import NOME_SISTEMA, VIA_SISTEMA
 from app.models import ContaAReceber, Fatura, HistoricoEvento
 from app.models.financeiro_contas import PAPEL_DO_TIPO, FinanceiroAgente, FinanceiroConta
+from app.models.pricing_tarefa import AREA_CONTAS, PricingTarefa
 from app.services import financeiro_agentes
 
 ORIGEM_CARGA = "carga_m726"
@@ -468,9 +469,11 @@ async def planejar_desfazer(session: AsyncSession) -> PlanoDesfazer:
         )
     ).all()
     for id_, papel, nome in linhas:
-        n = await financeiro_agentes.usos(session, id_) - saem_do_agente[id_]
-        if n:
-            plano.ficam.append((papel, nome, financeiro_agentes.texto_dos_usos(n)))
+        # M-728: as tarefas da Contas › Gerente que marcam o cadastro também seguram (sem FK).
+        n_contas, n_tarefas = await financeiro_agentes.usos_por_tipo(session, id_)
+        n_contas -= saem_do_agente[id_]
+        if n_contas or n_tarefas:
+            plano.ficam.append((papel, nome, financeiro_agentes.texto_dos_usos(n_contas, n_tarefas)))
         elif id_ not in intocados:
             plano.ficam.append((papel, nome, "editado pela equipe"))
         else:
@@ -492,12 +495,27 @@ async def desfazer(session: AsyncSession, plano: PlanoDesfazer) -> tuple[int, in
         contas = len(r.scalars().all())
     cadastros = 0
     if plano.ids:
+        # M-728: trava os cadastros (FOR UPDATE, na ordem do id) ANTES do DELETE. Quem grava ao mesmo
+        # tempo uma tarefa da Contas › Gerente marcando um deles (FOR KEY SHARE) termina primeiro, e
+        # o DELETE, um comando novo com uma foto nova do banco, já vê a tarefa e deixa o cadastro.
+        # Sem a trava, o DELETE conferia a foto de antes e só esperava a linha: apagava o marcado.
+        await session.execute(
+            select(FinanceiroAgente.id)
+            .where(FinanceiroAgente.id.in_(plano.ids))
+            .order_by(FinanceiroAgente.id)
+            .with_for_update()
+        )
         r = await session.execute(
             delete(FinanceiroAgente)
             .where(
                 FinanceiroAgente.id.in_(plano.ids),
                 _intocado(),
                 ~exists().where(FinanceiroConta.agente_id == FinanceiroAgente.id),
+                # M-728: nem o marcado numa tarefa da Contas › Gerente (`agente_ids`, sem FK).
+                ~exists().where(
+                    PricingTarefa.area == AREA_CONTAS,
+                    FinanceiroAgente.id == any_(PricingTarefa.agente_ids),
+                ),
             )
             .returning(FinanceiroAgente.id)
         )

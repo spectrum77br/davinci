@@ -15,10 +15,15 @@ Criar sem o campo = "nenhum"; editar sem o campo não mexe. A tela de antes não
 
 M-722 (10/12/2026): a tarefa da Marketing não tem centro (`segment_id` null e `segment_ids` vazio),
 plataforma, conta nem cobrança: tem as marcas (`marca_ids`, ids de Cadastros › Marcas) e as redes
-sociais (`redes`, os códigos). As outras áreas não mandam nem leem esses campos."""
+sociais (`redes`, os códigos). As outras áreas não mandam nem leem esses campos.
+
+M-728 (10/12/2026): a tarefa da Contas (Financeiro › Contas › Gerente) não tem o centro da Vendas,
+plataforma nem conta: tem os centros de custo do CADASTRO (`centro_custo_ids`, vários, opcional) e
+o Agente (`agente_tipo`: "todos", "fornecedor" ou "cliente"; `agente_ids`: os marcados, vazio =
+todos os do tipo). As outras áreas recebem as chaves novas com o padrão vazio ([] e "todos")."""
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -56,6 +61,26 @@ class MarcaDaTarefaOut(BaseModel):
     nome: str
 
 
+class CentroDaTarefaOut(BaseModel):
+    """M-728: um centro de custo de Cadastros › Centro de custo (o nome de hoje)."""
+
+    id: UUID
+    nome: str
+
+
+class AgenteDaTarefaOut(BaseModel):
+    """M-728: um agente de Cadastros › Financeiro › Fornecedor / Cliente (`papel`: "fornecedor"
+    ou "cliente")."""
+
+    id: UUID
+    nome: str
+    papel: str
+
+
+# M-728: o tipo do Agente da Contas (o serviço também confere, com a frase dele).
+TipoAgenteIn = Literal["todos", "fornecedor", "cliente"]
+
+
 class TarefaOut(BaseModel):
     id: UUID
     # O primeiro centro (A–Z pelo nome), gravado na tarefa só para compatibilidade (M-501).
@@ -87,6 +112,14 @@ class TarefaOut(BaseModel):
     # M-722: as marcas (as que ainda existem, A–Z) e as redes (códigos, na ordem das colunas).
     marcas: list[MarcaDaTarefaOut] = []
     redes: list[str] = []
+    # M-728 (Contas): os ids GRAVADOS (os centros do cadastro e os agentes marcados, como estão na
+    # tarefa) e, deles, os que ainda existem: os centros na ordem do cadastro e os agentes A–Z
+    # pelo nome. Nas outras áreas, vazios e "todos".
+    centro_custo_ids: list[UUID] = []
+    centros_custo: list[CentroDaTarefaOut] = []
+    agente_tipo: str = "todos"
+    agente_ids: list[UUID] = []
+    agentes: list[AgenteDaTarefaOut] = []
 
 
 class TarefaCreate(BaseModel):
@@ -111,6 +144,11 @@ class TarefaCreate(BaseModel):
     # M-722: só na Marketing (pelo menos uma de cada).
     marca_ids: list[UUID] | None = None
     redes: list[str] | None = None
+    # M-728: só na Contas — os centros do cadastro (opcional; [] = nenhum), o tipo do Agente
+    # (ausente = "todos") e os agentes marcados (vazio = todos os do tipo).
+    centro_custo_ids: list[UUID] | None = None
+    agente_tipo: TipoAgenteIn | None = None
+    agente_ids: list[UUID] | None = None
 
 
 class TarefaPatch(BaseModel):
@@ -139,6 +177,10 @@ class TarefaPatch(BaseModel):
     # M-722: só na Marketing.
     marca_ids: list[UUID] | None = None
     redes: list[str] | None = None
+    # M-728: só na Contas. Trocar o tipo sem mandar os agentes tira os que não cabem no tipo novo.
+    centro_custo_ids: list[UUID] | None = None
+    agente_tipo: TipoAgenteIn | None = None
+    agente_ids: list[UUID] | None = None
 
 
 class PlataformaOpcao(BaseModel):
@@ -162,6 +204,11 @@ class TarefasOpcoesOut(BaseModel):
     # não lê /api/marcas) e as redes sociais (código e nome, na ordem das colunas).
     marcas: list[MarcaDaTarefaOut] = []
     redes: list[PlataformaOpcao] = []
+    # M-728 (só na Contas): os centros de Cadastros › Centro de custo (na ordem do cadastro) e os
+    # agentes de Cadastros › Financeiro › Fornecedor e Cliente (A–Z): quem abre o Gerente da Contas
+    # não lê /api/centros-custo nem /api/financeiro/agentes.
+    centros_custo: list[CentroDaTarefaOut] = []
+    agentes: list[AgenteDaTarefaOut] = []
 
 
 class ResumoOut(BaseModel):
@@ -187,6 +234,10 @@ class ResumoOut(BaseModel):
     # M-722 (Marketing): as marcas (nomes) e as redes (códigos) da tarefa da linha, de hoje.
     marcas: list[str] = []
     redes: list[str] = []
+    # M-728 (Contas): o centro de custo (os nomes, ", ") e o Agente (o rótulo da coluna) da tarefa
+    # da linha, de hoje.
+    centro_custo: str | None = None
+    agente: str | None = None
 
 
 class ResumoListaOut(BaseModel):

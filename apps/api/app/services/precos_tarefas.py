@@ -24,6 +24,11 @@
 - Cobrança "nenhuma" e Informativo (M-504, 05/12/2026, migration 0574): `aplicar` aceita a
   cobrança "nenhuma" e confere o informativo com as mesmas regras e frases da cobrança ("do
   informativo"); tipo diferente de "usuario" limpa o usuário, nos dois.
+- Contas (M-728, 10/12/2026, migration 0612): a tarefa da Financeiro › Contas › Gerente não tem o
+  centro da Vendas, plataforma nem conta; tem os centros de custo do CADASTRO (`centro_custo_ids`,
+  vários, opcional) e o Agente (`agente_tipo` e `agente_ids`, de Cadastros › Financeiro ›
+  Fornecedor / Cliente). A Observação é Cobrança Nenhuma/Usuário e Informativo Nenhum/Usuário.
+  O texto do Agente (a coluna, o Resumo e o disparo) é `rotulo_do_agente`.
 """
 
 from __future__ import annotations
@@ -43,6 +48,7 @@ from app.deps.team_scope import numero_da_equipe
 from app.models import (
     Alert,
     AlertType,
+    CentroCusto,
     Marca,
     PricingAccount,
     PricingPlatform,
@@ -54,21 +60,30 @@ from app.models import (
     UserRole,
     UserStatus,
 )
+from app.models.financeiro_contas import FinanceiroAgente
 from app.models.pricing import CANAL_KIT
 from app.models.pricing_tarefa import (
+    AGENTE_CLIENTE,
+    AGENTE_FORNECEDOR,
+    AGENTE_TODOS,
+    AREA_CONTAS,
     AREA_MARKETING,
     AREA_VENDAS,
     AREAS_SEM_CENTRO,
     COBRANCA_NENHUMA,
     COBRANCA_USUARIO,
+    COBRANCAS_DA_CONTAS,
     INFORMATIVO_NENHUM,
     INFORMATIVO_USUARIO,
+    TIPOS_AGENTE,
     TIPOS_COBRANCA,
     TIPOS_INFORMATIVO,
     VEZES_GRAVAVEIS,
     VEZES_POR_DIA,
 )
 from app.schemas.pricing_tarefas import (
+    AgenteDaTarefaOut,
+    CentroDaTarefaOut,
     ContaDaTarefaOut,
     EquipeDaCobranca,
     MarcaDaTarefaOut,
@@ -135,6 +150,28 @@ FRASE_SO_NA_MARKETING = "Marcas e redes sociais são só da Marketing."
 FRASE_SEM_CENTRO_NA_AREA = "Esta área não tem centro de custo, plataforma nem conta."
 FRASE_SEM_COBRANCA_NA_AREA = "Esta área não tem cobrança: só o Informativo."
 FRASE_INFORMATIVO_DA_AREA = "Informativo: Nenhum ou um usuário."
+
+# M-728 (10/12/2026): a Contas (Financeiro › Contas › Gerente).
+FRASE_SO_NA_CONTAS = "Centro de custo e Agente: só na Contas."
+FRASE_CONTAS_SEM_PLATAFORMA = (
+    "Na Contas não há plataforma nem conta, e o centro de custo é o do cadastro Centro de custo."
+)
+FRASE_COBRANCA_DA_CONTAS = "Na Contas, a cobrança é Nenhuma ou um usuário."
+FRASE_CENTRO_CUSTO_INVALIDO = "Centro de custo não encontrado. Atualize e escolha de novo."
+FRASE_AGENTE_TIPO_INVALIDO = "Tipo de agente inválido."
+FRASE_AGENTE_INVALIDO = "Agente não encontrado. Atualize e escolha de novo."
+FRASE_AGENTE_DE_OUTRO_TIPO: dict[str, str] = {
+    AGENTE_FORNECEDOR: "Só fornecedores: marque só nomes de Cadastros › Financeiro › Fornecedor.",
+    AGENTE_CLIENTE: "Só clientes: marque só nomes de Cadastros › Financeiro › Cliente.",
+}
+# O texto da coluna Agente sem nenhum nome marcado (vale para todos os agentes do tipo) e o de
+# cada marcado que saiu do cadastro (nunca vira "Todos": `rotulo_do_agente`).
+ROTULO_DO_TIPO_DE_AGENTE: dict[str, str] = {
+    AGENTE_TODOS: "Todos",
+    AGENTE_FORNECEDOR: "Fornecedores",
+    AGENTE_CLIENTE: "Clientes",
+}
+AGENTE_EXCLUIDO = "(agente excluído)"
 
 
 class TarefaInvalidaError(ValueError):
@@ -564,26 +601,39 @@ async def aplicar(
     Trocar a frequência na edição (vezes ou dia: diária ↔ semanal, outro dia, outras vezes)
     nunca dispara para trás (M-345 item 7): `ultimo_disparo_em` passa ao maior entre o atual
     e o último horário já vencido da frequência nova (sem olhar o fim de semana; nunca
-    recua), e vale o próximo horário. Regravar a mesma frequência não mexe."""
+    recua), e vale o próximo horário. Regravar a mesma frequência não mexe.
+
+    M-728 (a Contas): sem o centro da Vendas, plataforma e conta; os centros do cadastro e o Agente
+    (`_aplicar_centros_e_agentes`); a cobrança só "nenhuma" ou "usuario" (obrigatória na tarefa
+    nova, como na Vendas) e o informativo só "nenhum" ou "usuario". As outras áreas recusam centro
+    do cadastro, agentes e tipo diferente de "todos" (`FRASE_SO_NA_CONTAS`)."""
     frequencia_antes = (tarefa.vezes_por_dia, tarefa.dia_da_semana)
     # M-722: a área sem centro (a Marketing) não tem centro, plataforma, conta nem cobrança; a
     # Marketing tem as marcas e as redes sociais. As outras áreas (a Contas, M-728, também) não
-    # aceitam marcas nem redes.
-    sem_centro = (tarefa.area or AREA_VENDAS) in AREAS_SEM_CENTRO
+    # aceitam marcas nem redes. M-728: a Contas tem a cobrança (Nenhuma ou um usuário).
+    area = tarefa.area or AREA_VENDAS
+    sem_centro = area in AREAS_SEM_CENTRO
+    contas_area = area == AREA_CONTAS
     centros_pedidos = _centros_do_corpo(dados)
     centros_novos: list[UUID] | None = None
     if sem_centro:
-        _recusar_o_que_a_area_nao_tem(dados)
+        _recusar_o_que_a_area_nao_tem(dados, area)
         if nova:
             tarefa.segment_id = None
             tarefa.plataformas = []
             tarefa.conta_ids = []
-            tarefa.cobranca_tipo = COBRANCA_NENHUMA
-            tarefa.cobranca_usuario_id = None
-    if (tarefa.area or AREA_VENDAS) == AREA_MARKETING:
+            if not contas_area:
+                tarefa.cobranca_tipo = COBRANCA_NENHUMA
+                tarefa.cobranca_usuario_id = None
+    if area == AREA_MARKETING:
         await _aplicar_marcas_e_redes(session, tarefa, dados, nova=nova)
     elif dados.get("marca_ids") or dados.get("redes"):
         raise TarefaInvalidaError(FRASE_SO_NA_MARKETING)
+    # M-728: o centro do cadastro e o Agente, só na Contas.
+    if contas_area:
+        await _aplicar_centros_e_agentes(session, tarefa, dados, nova=nova)
+    elif _fala_de_centro_ou_agente(dados):
+        raise TarefaInvalidaError(FRASE_SO_NA_CONTAS)
     if not sem_centro and (nova or centros_pedidos is not None):
         centros_novos = await _centros_validos(session, centros_pedidos or [])
         # Só para compatibilidade (a tela de antes e quem lê a coluna): o primeiro A–Z.
@@ -627,13 +677,15 @@ async def aplicar(
     if not nova and dados.get("ativo") is not None:
         tarefa.ativo = bool(dados["ativo"])
 
-    # Cobrança: o tipo final e o usuário (só no tipo "usuario"). M-722: a área sem centro fica
-    # sempre "nenhuma" (acima).
+    # Cobrança: o tipo final e o usuário (só no tipo "usuario"). M-722: a Marketing fica sempre
+    # "nenhuma" (acima). M-728: a Contas, só "nenhuma" ou "usuario".
     mexeu_cobranca = nova or "cobranca_tipo" in dados or "cobranca_usuario_id" in dados
-    if mexeu_cobranca and not sem_centro:
+    if mexeu_cobranca and (not sem_centro or contas_area):
         tipo = dados.get("cobranca_tipo", None if nova else tarefa.cobranca_tipo)
         if tipo not in TIPOS_COBRANCA:
             raise TarefaInvalidaError("Cobrança inválida.")
+        if contas_area and tipo not in COBRANCAS_DA_CONTAS:
+            raise TarefaInvalidaError(FRASE_COBRANCA_DA_CONTAS)
         if tipo == COBRANCA_USUARIO:
             usuario = dados.get("cobranca_usuario_id", None if nova else tarefa.cobranca_usuario_id)
             await _usuario_valido(session, usuario)
@@ -718,16 +770,23 @@ async def aplicar(
     return centros_novos
 
 
-def _recusar_o_que_a_area_nao_tem(dados: dict[str, Any]) -> None:
+def _recusar_o_que_a_area_nao_tem(dados: dict[str, Any], area: str = AREA_MARKETING) -> None:
     """M-722: a área sem centro (a Marketing) recusa centro, plataforma e conta (preenchidos) e a
-    cobrança que não é "nenhuma" (vazios e "nenhuma" passam: a tela manda o corpo de sempre)."""
+    cobrança que não é "nenhuma" (vazios e "nenhuma" passam: a tela manda o corpo de sempre).
+
+    M-728: a Contas recusa o centro da Vendas, a plataforma e a conta com a frase dela (o centro
+    dela é o do cadastro); a cobrança dela é conferida em `aplicar` (Nenhuma ou um usuário)."""
     if (
         dados.get("segment_id")
         or dados.get("segment_ids")
         or dados.get("plataformas")
         or dados.get("conta_ids")
     ):
-        raise TarefaInvalidaError(FRASE_SEM_CENTRO_NA_AREA)
+        raise TarefaInvalidaError(
+            FRASE_CONTAS_SEM_PLATAFORMA if area == AREA_CONTAS else FRASE_SEM_CENTRO_NA_AREA
+        )
+    if area == AREA_CONTAS:
+        return
     tipo = dados.get("cobranca_tipo")
     if (tipo is not None and tipo != COBRANCA_NENHUMA) or dados.get("cobranca_usuario_id"):
         raise TarefaInvalidaError(FRASE_SEM_COBRANCA_NA_AREA)
@@ -762,6 +821,162 @@ async def _aplicar_marcas_e_redes(
         if not pedidas_r <= set(codigos):
             raise TarefaInvalidaError(FRASE_REDE_INVALIDA)
         tarefa.redes = [c for c in codigos if c in pedidas_r]
+
+
+def _fala_de_centro_ou_agente(dados: dict[str, Any]) -> bool:
+    """M-728: o corpo pede centro do cadastro, agentes ou um tipo de agente diferente de "todos"
+    (vazios, null e "todos" passam: é o padrão das outras áreas)."""
+    tipo = dados.get("agente_tipo")
+    return bool(
+        dados.get("centro_custo_ids")
+        or dados.get("agente_ids")
+        or (tipo is not None and tipo != AGENTE_TODOS)
+    )
+
+
+_TRAVA_LEVE = {"read": True, "key_share": True}
+
+
+async def _aplicar_centros_e_agentes(
+    session: AsyncSession, tarefa: PricingTarefa, dados: dict[str, Any], *, nova: bool
+) -> None:
+    """M-728: os centros de custo do CADASTRO (opcionais, vários; cada um existe em
+    `centros_custo`; o repetido conta uma vez; [] vale) e o Agente: o tipo (`TIPOS_AGENTE`; a
+    tarefa nova sem ele fica "todos"; null na edição não mexe) e os agentes marcados (cada um
+    existe em `financeiro_agentes` e, no tipo "fornecedor" ou "cliente", é desse papel; o repetido
+    conta uma vez; [] = todos os do tipo). A edição que troca o tipo sem mandar os agentes tira os
+    que não cabem no tipo novo. Na edição, só o que veio.
+
+    Os centros e os agentes escolhidos ficam travados (FOR KEY SHARE) até o fim da gravação, como
+    em Financeiro › Contas: a exclusão do cadastro ao mesmo tempo espera e depois vê a tarefa (409
+    "em uso"), ou vem antes e aqui dá a recusa."""
+    if nova:
+        tarefa.centro_custo_ids = []
+        tarefa.agente_tipo = AGENTE_TODOS
+        tarefa.agente_ids = []
+    if "centro_custo_ids" in dados:
+        pedidos = list(dict.fromkeys(dados.get("centro_custo_ids") or ()))
+        if pedidos:
+            existem = set(
+                (
+                    await session.execute(
+                        select(CentroCusto.id)
+                        .where(CentroCusto.id.in_(pedidos))
+                        .with_for_update(**_TRAVA_LEVE)
+                    )
+                ).scalars()
+            )
+            if len(existem) != len(pedidos):
+                raise TarefaInvalidaError(FRASE_CENTRO_CUSTO_INVALIDO)
+        tarefa.centro_custo_ids = pedidos
+
+    tipo_antes = tarefa.agente_tipo or AGENTE_TODOS
+    if dados.get("agente_tipo") is not None:
+        if dados["agente_tipo"] not in TIPOS_AGENTE:
+            raise TarefaInvalidaError(FRASE_AGENTE_TIPO_INVALIDO)
+        tarefa.agente_tipo = dados["agente_tipo"]
+    tipo = tarefa.agente_tipo or AGENTE_TODOS
+
+    if "agente_ids" in dados:
+        pedidos = list(dict.fromkeys(dados.get("agente_ids") or ()))
+        if pedidos:
+            papeis = {
+                r.id: r.papel
+                for r in await session.execute(
+                    select(FinanceiroAgente.id, FinanceiroAgente.papel)
+                    .where(FinanceiroAgente.id.in_(pedidos))
+                    .with_for_update(**_TRAVA_LEVE)
+                )
+            }
+            if len(papeis) != len(pedidos):
+                raise TarefaInvalidaError(FRASE_AGENTE_INVALIDO)
+            if tipo != AGENTE_TODOS and any(papeis[a] != tipo for a in pedidos):
+                raise TarefaInvalidaError(FRASE_AGENTE_DE_OUTRO_TIPO[tipo])
+        tarefa.agente_ids = pedidos
+    elif tipo != tipo_antes and tipo != AGENTE_TODOS and tarefa.agente_ids:
+        # Trocou o tipo sem mandar os agentes: ficam só os do papel novo (o que nem existe mais
+        # sai junto).
+        papeis = {
+            r.id: r.papel
+            for r in await session.execute(
+                select(FinanceiroAgente.id, FinanceiroAgente.papel).where(
+                    FinanceiroAgente.id.in_(list(tarefa.agente_ids))
+                )
+            )
+        }
+        tarefa.agente_ids = [a for a in tarefa.agente_ids if papeis.get(a) == tipo]
+
+
+def rotulo_do_agente(tipo: str | None, ids: Iterable[UUID] | None, nomes: dict[UUID, str]) -> str:
+    """M-728: o texto da coluna Agente (a tela, o Resumo e o disparo). Sem nenhum id gravado, o do
+    tipo: "Todos", "Fornecedores" ou "Clientes". Com ids, os nomes dos que existem (A–Z, ", ") e
+    "(agente excluído)" para cada um que saiu do cadastro — NUNCA o rótulo do tipo (excluir o único
+    marcado não pode virar "Todos")."""
+    lista = list(dict.fromkeys(ids or ()))
+    if not lista:
+        return ROTULO_DO_TIPO_DE_AGENTE.get(
+            tipo or AGENTE_TODOS, ROTULO_DO_TIPO_DE_AGENTE[AGENTE_TODOS]
+        )
+    existem = sorted((nomes[a] for a in lista if a in nomes), key=str.casefold)
+    sumiram = [AGENTE_EXCLUIDO for a in lista if a not in nomes]
+    return ", ".join([*existem, *sumiram])
+
+
+async def agentes_por_id(
+    session: AsyncSession, ids: Iterable[UUID]
+) -> dict[UUID, AgenteDaTarefaOut]:
+    """M-728: agente → (nome e papel de hoje), de Cadastros › Financeiro. O excluído não volta."""
+    lista = list(dict.fromkeys(ids))
+    if not lista:
+        return {}
+    rows = await session.execute(
+        select(FinanceiroAgente.id, FinanceiroAgente.nome, FinanceiroAgente.papel).where(
+            FinanceiroAgente.id.in_(lista)
+        )
+    )
+    return {r.id: AgenteDaTarefaOut(id=r.id, nome=r.nome or "", papel=r.papel) for r in rows}
+
+
+def agentes_da_tarefa(
+    tarefa: Any, agentes: dict[UUID, AgenteDaTarefaOut]
+) -> list[AgenteDaTarefaOut]:
+    """M-728: os agentes marcados na tarefa que ainda existem, A–Z pelo nome."""
+    marcados = [agentes[a] for a in dict.fromkeys(tarefa.agente_ids or ()) if a in agentes]
+    return sorted(marcados, key=lambda a: (a.nome.casefold(), str(a.id)))
+
+
+async def centros_do_cadastro(session: AsyncSession) -> list[CentroDaTarefaOut]:
+    """M-728: os centros de Cadastros › Centro de custo, na ordem do cadastro (Celular, Eletro,
+    Mala e depois os novos por nome: `services/centros_custo.listar`)."""
+    from app.services.centros_custo import listar  # tardio: o cadastro importa muito
+
+    return [CentroDaTarefaOut(id=c.id, nome=c.nome or "") for c, _raiz in await listar(session)]
+
+
+def centros_da_tarefa_contas(
+    tarefa: Any, centros: Sequence[CentroDaTarefaOut]
+) -> list[CentroDaTarefaOut]:
+    """M-728: os centros do cadastro marcados na tarefa que ainda existem, na ordem do cadastro."""
+    marcados = set(tarefa.centro_custo_ids or ())
+    return [c for c in centros if c.id in marcados]
+
+
+async def linhas_da_contas(session: AsyncSession, tarefa: Any) -> list[str]:
+    """M-728: as linhas da mensagem da tarefa da Contas (cobrança e informativo): "Centro de custo:
+    …" (só se houver um que ainda existe; os nomes na ordem do cadastro) e "Agente: …" (o texto da
+    coluna, `rotulo_do_agente`)."""
+    centros = (
+        centros_da_tarefa_contas(tarefa, await centros_do_cadastro(session))
+        if tarefa.centro_custo_ids
+        else []
+    )
+    agentes = await agentes_por_id(session, tarefa.agente_ids or ())
+    nomes = {a: x.nome for a, x in agentes.items()}
+    agente = rotulo_do_agente(tarefa.agente_tipo, tarefa.agente_ids, nomes)
+    return [
+        *([f"Centro de custo: {', '.join(c.nome for c in centros)}"] if centros else []),
+        f"Agente: {agente}",
+    ]
 
 
 async def marcas_por_id(session: AsyncSession, ids: Iterable[UUID]) -> dict[UUID, str]:
@@ -833,6 +1048,12 @@ async def tarefas_out(session: AsyncSession, tarefas: Sequence[PricingTarefa]) -
         }
     # M-722: os nomes das marcas da Marketing (uma leitura para todas).
     nomes_marcas = await marcas_por_id(session, {m for t in tarefas for m in t.marca_ids or ()})
+    # M-728: os centros do cadastro e os agentes da Contas (uma leitura de cada, só se alguma
+    # tarefa os marca).
+    centros_cadastro = (
+        await centros_do_cadastro(session) if any(t.centro_custo_ids for t in tarefas) else []
+    )
+    agentes = await agentes_por_id(session, {a for t in tarefas for a in t.agente_ids or ()})
     saida: list[TarefaOut] = []
     for t in tarefas:
         cobrado = pessoas.get(t.cobranca_usuario_id) if t.cobranca_usuario_id else None
@@ -875,6 +1096,11 @@ async def tarefas_out(session: AsyncSession, tarefas: Sequence[PricingTarefa]) -
                 area=t.area or AREA_VENDAS,
                 marcas=marcas_da_tarefa(t, nomes_marcas),
                 redes=redes_da_tarefa(t),
+                centro_custo_ids=list(t.centro_custo_ids or ()),
+                centros_custo=centros_da_tarefa_contas(t, centros_cadastro),
+                agente_tipo=t.agente_tipo or AGENTE_TODOS,
+                agente_ids=list(t.agente_ids or ()),
+                agentes=agentes_da_tarefa(t, agentes),
             )
         )
     saida.sort(
@@ -892,9 +1118,24 @@ async def opcoes_sem_centro(
     """M-722: as opções da área sem centro (a Marketing): sem plataformas, contas e equipes; as
     marcas ATIVAS de Cadastros › Marcas (A–Z; quem vê a Marketing não lê /api/marcas) e as redes
     sociais (na ordem das colunas); os usuários com Threema só para o administrador (o menu do
-    Informativo é dele)."""
+    Informativo é dele).
+
+    M-728 (a Contas): sem marcas e redes; os centros de Cadastros › Centro de custo (na ordem do
+    cadastro) e os agentes de Cadastros › Financeiro › Fornecedor e Cliente (A–Z pelo nome)."""
     marcas: list[MarcaDaTarefaOut] = []
     redes: list[PlataformaOpcao] = []
+    centros: list[CentroDaTarefaOut] = []
+    agentes: list[AgenteDaTarefaOut] = []
+    if area == AREA_CONTAS:
+        centros = await centros_do_cadastro(session)
+        agentes = [
+            AgenteDaTarefaOut(id=r.id, nome=r.nome or "", papel=r.papel)
+            for r in await session.execute(
+                select(FinanceiroAgente.id, FinanceiroAgente.nome, FinanceiroAgente.papel).order_by(
+                    func.lower(FinanceiroAgente.nome), FinanceiroAgente.papel, FinanceiroAgente.id
+                )
+            )
+        ]
     if area == AREA_MARKETING:
         rows = await session.execute(
             select(Marca.id, Marca.nome).where(Marca.ativo.is_(True)).order_by(Marca.nome)
@@ -912,6 +1153,8 @@ async def opcoes_sem_centro(
         equipes=[],
         marcas=marcas,
         redes=redes,
+        centros_custo=centros,
+        agentes=agentes,
     )
 
 
@@ -932,6 +1175,29 @@ async def marcas_e_redes_das_linhas(
     return {
         t.id: ([m.nome for m in marcas_da_tarefa(t, nomes)], redes_da_tarefa(t)) for t in tarefas
     }
+
+
+async def centro_e_agente_das_linhas(
+    session: AsyncSession, linhas: Sequence[PricingTarefaResumo]
+) -> dict[UUID, tuple[str | None, str]]:
+    """M-728: tarefa → (os centros do cadastro, ", ", ou None; o texto do Agente) de hoje, para as
+    linhas do Resumo da Contas (a linha não guarda; a tarefa apagada fica sem)."""
+    ids = list({linha.tarefa_id for linha in linhas if linha.tarefa_id is not None})
+    if not ids:
+        return {}
+    tarefas = (
+        (await session.execute(select(PricingTarefa).where(PricingTarefa.id.in_(ids))))
+        .scalars()
+        .all()
+    )
+    centros = await centros_do_cadastro(session) if any(t.centro_custo_ids for t in tarefas) else []
+    agentes = await agentes_por_id(session, {a for t in tarefas for a in t.agente_ids or ()})
+    nomes = {a: x.nome for a, x in agentes.items()}
+    out: dict[UUID, tuple[str | None, str]] = {}
+    for t in tarefas:
+        seus = ", ".join(c.nome for c in centros_da_tarefa_contas(t, centros))
+        out[t.id] = (seus or None, rotulo_do_agente(t.agente_tipo, t.agente_ids, nomes))
+    return out
 
 
 async def opcoes(
