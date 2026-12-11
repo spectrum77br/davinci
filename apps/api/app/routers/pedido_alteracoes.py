@@ -18,7 +18,7 @@ Arquivo da frente ALT (o esqueleto e o registro em app/main.py vieram da BASE). 
   M-188/M-189/M-190 (30/11/2026):
   GET  /api/pedidos-venda/{numero}/alteracoes também devolve `pode_incluir`, `pode_tirar` e
        `estoque` ({código: {"disponivel", "falta"}}, lido ao vivo, só quando `pode_alterar`).
-  GET  /api/pedidos-venda/{numero}/produtos-com-estoque?q=&quantidade=1&sem=a&sem=b
+  GET  /api/pedidos-venda/{numero}/produtos-com-estoque?q=&quantidade=1&sem=a&sem=b[&incluir=1]
        a busca com saldo (a permissão do GET) → {"itens": [{"sku", "nome", "disponivel"}…] (até
        8, A–Z), "total"}. "Trocar por": a quantidade do item, sem o atual; "Incluir": 1, sem os
        do pedido.
@@ -105,6 +105,7 @@ async def _resposta(session: AsyncSession, numero: str, alteracao, user_flags) -
         "pode_incluir": saida["pode_incluir"],
         "pode_tirar": saida["pode_tirar"],
         "pode_tirar_o_unico": saida["pode_tirar_o_unico"],
+        "incluidos": saida["incluidos"],
         "estoque": saida["estoque"],
         # Incluir/Tirar: o PUT valeu, mas o total ou as parcelas mudaram (a nota fica segura).
         "aviso": svc.aviso_da_alteracao(alteracao),
@@ -143,7 +144,15 @@ async def produtos_com_estoque(
     q: Annotated[str, Query(max_length=120)] = "",
     quantidade: Annotated[int, Query(ge=1, le=100000)] = 1,
     sem: Annotated[list[str] | None, Query(max_length=200)] = None,
+    incluir: Annotated[bool, Query()] = False,
 ) -> dict[str, Any]:
+    # 11/12/2026: a busca do "Incluir" é pelo NÚMERO do produto (sem o armazém no código), com o
+    # saldo do Estoque do DaVinci; a do "Alterar" segue a de sempre.
+    if incluir and not svc._incluir_pelo_bling():
+        try:
+            return await svc.buscar_pelo_numero(session, q, quantidade=quantidade, sem=sem or [])
+        except svc.AlteracaoRecusada as e:
+            raise HTTPException(e.status, detail={"code": e.code, "message": e.message}) from e
     return await svc.buscar_com_estoque(session, q, quantidade=quantidade, sem=sem or [])
 
 

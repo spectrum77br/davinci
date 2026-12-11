@@ -1332,12 +1332,14 @@ test('M-188: "Incluir" at the right of PRODUTOS (only with pode_incluir); the bo
  assert.equal(caixa().querySelector('.pv-trocar-titulo').textContent,'Incluir produto');
  const busca=()=>e.panel().querySelector('[data-pv-incluir-q]');assert.equal(d.activeElement,busca());assert.equal(busca().placeholder,'Nome ou código do produto...');
  const aviso=caixa().querySelector('.pv-trocar-aviso');
- assert.equal(aviso.textContent,'Entra com Qtd 1 e valor 0,01; o desconto do pedido sobe 0,01 e o total da venda não muda.');assert.equal(e.css(aviso).fontSize,'11px');
+ assert.equal(aviso.textContent,'Entra com Qtd 1 e valor 0,01; o total da venda não muda.');assert.equal(e.css(aviso).fontSize,'11px');
  const salvar=()=>e.panel().querySelector('[data-pv-incluir-salvar]');assert.equal(salvar().textContent,'Incluir');assert.ok(salvar().disabled);assert.ok(salvar().classList.contains('is-primario'));
  // A busca com saldo: 1 unidade, sem os produtos do pedido.
  e.type(busca(),'kit malas');await settle();
  const ultima=new URLSearchParams(e.calls('/api/pedidos-venda/310854/produtos-com-estoque').at(-1).search);
  assert.deepEqual([ultima.get('q'),ultima.get('quantidade'),ultima.getAll('sem')],['kit malas','1',['b112.16.20.24','b115.16.20.24']]);
+ // 11/12/2026: a busca do Incluir pede o produto pelo número (o código sem o armazém); a do Alterar não.
+ assert.equal(ultima.get('incluir'),'1');
  assert.equal(e.panel().querySelector('.pv-trocar-nota').textContent,'Mostrando 8 de 11; continue digitando.');
  e.type(busca(),'zzz');await settle();assert.equal(e.panel().querySelector('.pv-trocar-nota').textContent,'Nada encontrado com estoque disponível.');
  e.type(busca(),'carregador');await settle();
@@ -1417,6 +1419,18 @@ test('M-189: a gray trash button (24px, 14px icon) in a 28px column on each sold
  // Sem pode_tirar (a rota diz): sem lixeira, mesmo com 2 produtos.
  e.f.alt['310854']=[];e.f.altExtra['310854']={...PODE_TUDO,pode_tirar:false};e.key(d.body,'Escape');open('2000016301250687');await settle();
  assert.equal(lixeiras().length,0);
+});
+
+test('11/12: the trash of a product that Incluir put through DaVinci says no value moves and the total stays',async()=>{
+ const e=await setup();
+ const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ e.f.altExtra['310854']={...PODE_TUDO,incluidos:['B115.16.20.24']};open('2000016301250687');await settle();
+ const lixeiras=()=>[...e.panel().querySelectorAll('[data-pv-tirar]')];
+ lixeiras()[1].click();
+ assert.equal(e.panel().querySelector('tr.pv-tirar .pv-trocar-aviso').textContent,'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Preto (b115.16.20.24) sai do pedido. Ele foi incluído por aqui a 0,01: o total da venda continua 1.315,61.');
+ // O produto vendido segue com a pergunta de sempre (o valor passa para o que fica).
+ e.panel().querySelector('[data-pv-tirar-cancelar]').click();lixeiras()[0].click();
+ assert.match(e.panel().querySelector('tr.pv-tirar .pv-trocar-aviso').textContent,/O valor dele \(639,73\) passa para /);
 });
 
 test('M-189/M-190 (revisão 30/11): the trash only with the account summary read; the box follows the PRODUCT clicked, not its position, when the summary arrives in another order; focus on Cancelar; one aria-label per product',async()=>{

@@ -338,7 +338,7 @@ async function pvLerResumo(p){
  await Promise.all([resumo,frete,alt,sit]);
 }
 // A resposta das ALTERAÇÕES (GET, ou a das rotas que gravam): a lista, quem pode o quê e o estoque.
-const pvAltDe=d=>({estado:'ok',alteracoes:Array.isArray(d.alteracoes)?d.alteracoes:[],pode_alterar:d.pode_alterar===true,motivo:d.motivo||null,aviso_nota:typeof d.aviso_nota==='string'&&d.aviso_nota.trim()?d.aviso_nota.trim():null,pode_incluir:d.pode_incluir===true,pode_tirar:d.pode_tirar===true,pode_tirar_o_unico:d.pode_tirar_o_unico===true,estoque:d.estoque&&typeof d.estoque==='object'?d.estoque:null});
+const pvAltDe=d=>({estado:'ok',alteracoes:Array.isArray(d.alteracoes)?d.alteracoes:[],pode_alterar:d.pode_alterar===true,motivo:d.motivo||null,aviso_nota:typeof d.aviso_nota==='string'&&d.aviso_nota.trim()?d.aviso_nota.trim():null,pode_incluir:d.pode_incluir===true,pode_tirar:d.pode_tirar===true,pode_tirar_o_unico:d.pode_tirar_o_unico===true,incluidos:Array.isArray(d.incluidos)?d.incluidos.map(String):[],estoque:d.estoque&&typeof d.estoque==='object'?d.estoque:null});
 const pvCampo=(rotulo,valor)=>`<div class="pv-campo"><span class="pv-rotulo">${esc(rotulo)}</span><span class="pv-valor">${valor}</span></div>`;
 const pvTexto=t=>t===null||t===undefined||t===''?pvDash:esc(String(t));
 // Os produtos do cadastro (Produtos 2): nome e composição de cada código.
@@ -480,13 +480,15 @@ function pvTrocarAbrir(idx){
 function pvTrocarCancelar(){const p=pvPainel;if(!p?.trocar||p.trocar.enviando)return;pvFecharCaixas(p);pvPainelDesenhar();}
 // A busca com saldo (M-190), a mesma do "Trocar por" e do "Incluir": espera a pessoa parar de digitar e
 // só a última resposta vale.
-function pvBuscar(p,caixa,{quantidade,sem}){
+function pvBuscar(p,caixa,{quantidade,sem,incluir=false}){
  clearTimeout(caixa.timer);
  const q=caixa.q.trim(),seq=++caixa.seq;
  if(!q){caixa.busca={estado:'vazio',itens:[],total:0};caixa.escolhido='';return;}
  caixa.busca={...caixa.busca,estado:'carregando'};
  caixa.timer=setTimeout(async()=>{
   const params=new URLSearchParams({q,quantidade:String(quantidade)});for(const x of sem)params.append('sem',String(x));
+  // 11/12/2026: a busca do Incluir vem pelo número do produto (o código sem o armazém), com o saldo do Estoque.
+  if(incluir)params.set('incluir','1');
   let busca;
   try{const d=await pvDavinciGet(`/api/pedidos-venda/${encodeURIComponent(pvNumeroDe(p.venda))}/produtos-com-estoque?${params}`);busca={estado:'ok',itens:Array.isArray(d.itens)?d.itens.slice(0,PV_TROCAR_MAX):[],total:Number(d.total)||0};}
   catch(_){busca={estado:'erro',itens:[],total:0};}
@@ -542,7 +544,7 @@ function pvIncluirAbrir(){
 function pvIncluirCancelar(){const p=pvPainel;if(!p?.incluir||p.incluir.enviando)return;pvFecharCaixas(p);pvPainelDesenhar();}
 function pvIncluirHtml(p,cols=3){
  const t=p.incluir;
- return `<tr class="pv-trocar pv-incluir"><td colspan="${cols}"><div class="pv-trocar-caixa" data-idem-scope="${esc(t.escopo)}"><div class="pv-trocar-titulo">Incluir produto</div><input class="pv-trocar-busca" data-pv-incluir-q data-pv-focus="incluir-q" value="${esc(t.q)}" maxlength="120" placeholder="Nome ou código do produto..." aria-label="Nome ou código do produto" autocomplete="off" ${t.enviando?'disabled':''}><p class="pv-trocar-aviso">Entra com Qtd 1 e valor 0,01; o desconto do pedido sobe 0,01 e o total da venda não muda.</p>${pvAchadosHtml(t,'data-pv-incluir-item')}<div class="pv-trocar-pe"><button type="button" class="pv-botao" data-pv-incluir-cancelar ${t.enviando?'disabled':''}>Cancelar</button><button type="button" class="pv-botao is-primario" data-pv-incluir-salvar ${t.escolhido&&!t.enviando?'':'disabled'}>${t.enviando?'Incluindo…':'Incluir'}</button></div></div></td></tr>`;
+ return `<tr class="pv-trocar pv-incluir"><td colspan="${cols}"><div class="pv-trocar-caixa" data-idem-scope="${esc(t.escopo)}"><div class="pv-trocar-titulo">Incluir produto</div><input class="pv-trocar-busca" data-pv-incluir-q data-pv-focus="incluir-q" value="${esc(t.q)}" maxlength="120" placeholder="Nome ou código do produto..." aria-label="Nome ou código do produto" autocomplete="off" ${t.enviando?'disabled':''}><p class="pv-trocar-aviso">Entra com Qtd 1 e valor 0,01; o total da venda não muda.</p>${pvAchadosHtml(t,'data-pv-incluir-item')}<div class="pv-trocar-pe"><button type="button" class="pv-botao" data-pv-incluir-cancelar ${t.enviando?'disabled':''}>Cancelar</button><button type="button" class="pv-botao is-primario" data-pv-incluir-salvar ${t.escolhido&&!t.enviando?'':'disabled'}>${t.enviando?'Incluindo…':'Incluir'}</button></div></div></td></tr>`;
 }
 async function pvIncluirSalvar(){
  const p=pvPainel,t=p?.incluir;if(!t||!t.escolhido||t.enviando)return;
@@ -579,7 +581,9 @@ const pvQueFica=(itens,idx)=>itens.find((_,k)=>k!==idx)||null;
 function pvTirarHtml(p,itens,cols){
  const t=p.tirar,k=pvIndiceDe(itens,t.sku),item=itens[k],fica=pvQueFica(itens,k);if(!item)return '';
  const total=pvMoney(pvTotais(p).total??p.venda.total);
- const texto=!fica?`${item.nome||item.sku} (${item.sku}) sai do pedido e o pedido fica sem produto: nada fica reservado nem sai do estoque por ele. O total da venda deixa de ser ${total} e a nota não sai sozinha.`:`${item.nome||item.sku} (${item.sku}) sai do pedido. O valor dele (${pvMoney(item.valor_total)}) passa para ${fica.nome||fica.sku}: o total da venda e a nota continuam ${total}.`;
+ // 11/12/2026: o produto que o Incluir pôs pelo DaVinci sai sem passar valor para outro (entrou a 0,01 sem mexer no total).
+ const incluido=(p.alt?.incluidos||[]).some(c=>pvMesmo(c,item.sku));
+ const texto=incluido?`${item.nome||item.sku} (${item.sku}) sai do pedido. Ele foi incluído por aqui a 0,01: o total da venda continua ${total}.`:!fica?`${item.nome||item.sku} (${item.sku}) sai do pedido e o pedido fica sem produto: nada fica reservado nem sai do estoque por ele. O total da venda deixa de ser ${total} e a nota não sai sozinha.`:`${item.nome||item.sku} (${item.sku}) sai do pedido. O valor dele (${pvMoney(item.valor_total)}) passa para ${fica.nome||fica.sku}: o total da venda e a nota continuam ${total}.`;
  return `<tr class="pv-trocar pv-tirar"><td colspan="${cols}"><div class="pv-trocar-caixa" data-idem-scope="${esc(t.escopo)}"><div class="pv-trocar-titulo">Tirar este produto do pedido?</div><p class="pv-trocar-aviso">${esc(texto)}</p><div class="pv-trocar-pe"><button type="button" class="pv-botao" data-pv-tirar-cancelar ${t.enviando?'disabled':''}>Cancelar</button><button type="button" class="pv-botao is-primario" data-pv-tirar-confirmar data-pv-focus="tirar-confirmar" ${t.enviando?'disabled':''}>${t.enviando?'Tirando…':'Tirar'}</button></div></div></td></tr>`;
 }
 async function pvTirarSalvar(){
@@ -644,7 +648,7 @@ document.addEventListener('input',e=>{
  }
  if(e.target.matches?.('#pv-painel [data-pv-incluir-q]')&&p.incluir){
   const t=p.incluir;t.q=e.target.value;
-  pvBuscar(p,t,{quantidade:1,sem:pvProdutos(p).map(i=>i.sku)});pvPainelDesenhar();
+  pvBuscar(p,t,{quantidade:1,sem:pvProdutos(p).map(i=>i.sku),incluir:true});pvPainelDesenhar();
  }
 });
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches?.('#pv-painel [data-pv-trocar-q], #pv-painel [data-pv-incluir-q], #pv-painel [data-pv-mudar-obs]'))e.preventDefault();});

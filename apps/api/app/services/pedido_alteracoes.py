@@ -141,7 +141,7 @@ from app.models.pedido_situacao import (
     TIPO_PRODUTO_TROCADO,
     PedidoAlteracao,
 )
-from app.services import custo_do_estoque
+from app.services import custo_do_estoque, pedido_itens_locais, saldo_lojas_erp
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.atendimento import troca
 from app.services.bling_situacoes import (
@@ -547,6 +547,8 @@ async def consultar(
         "pode_incluir": pode_incluir,
         "pode_tirar": pode_tirar,
         "pode_tirar_o_unico": pode_tirar_o_unico,
+        # 11/12/2026: os códigos que o Incluir pôs pelo DaVinci (a lixeira deles não passa valor).
+        "incluidos": await incluidos_no_pedido(session, p.bling_id) if pode_incluir and p else [],
         "estoque": estoque,
         "alteracoes": [alteracao_out(a) for a in await listar(session, numero)],
     }
@@ -762,6 +764,148 @@ async def buscar_com_estoque(
             }
     lista = sorted(achados.values(), key=lambda x: (_sem_acento(x["nome"]), _sem_acento(x["sku"])))
     return {"itens": lista[:maximo], "total": len(lista)}
+
+
+# ── O Incluir pelo DaVinci (11/12/2026) ───────────────────────────────────
+#
+# O Marco, com o pedido 313791 na tela: "não tá dando pra add produto … tá aparecendo .pi também
+# ao invés de só o código; tem que adicionar e entrar se tiver no estoque, e esse tem 20 em pi".
+# O Incluir gravava o pedido na conta de origem, que recusava pelo saldo DELA ("Não é possível
+# integrar o estoque…"): desde 10/12 o estoque é o do Estoque do DaVinci e o código do item chega
+# sem o armazém. Agora, como o brinde do Atendimento (`brinde._adicionar_no_davinci`): o item fica
+# em `pedido_item_local` com o NÚMERO do produto (dg1016+a001), o espelho do pedido o leva e a
+# reserva do Estoque escolhe o armazém (`erp_local/reserva_pedidos.seguir_principal`). Nada é
+# escrito na conta de origem.
+
+# A `origem` do item em `pedido_item_local` (o brinde é "atendimento_brinde").
+ORIGEM_LOCAL_INCLUIR = "pedidos_incluir"
+PINO_DO_INCLUIDO = "Aprovado"
+
+
+def _incluir_pelo_bling() -> bool:
+    """A chave de reserva: True = o PUT no pedido da conta de origem, como até 11/12/2026."""
+    return bool(get_settings().pedidos_incluir_pelo_bling)
+
+
+async def _ler_estoque() -> saldo_lojas_erp.Leitura:
+    """A leitura do Estoque do DaVinci (o ERP), fresca. À parte para os testes."""
+    return await saldo_lojas_erp.ler_saldos()
+
+
+async def _estoque_para_incluir() -> saldo_lojas_erp.Leitura:
+    """A leitura inteira do Estoque, ou `indisponivel` (nada decide com leitura pela metade)."""
+    try:
+        leitura = await _ler_estoque()
+    except Exception as e:  # noqa: BLE001 — o Estoque não respondeu: não sei
+        logger.info("pedido_alteracao_estoque_sem_leitura", err=type(e).__name__)
+        raise AlteracaoRecusada("indisponivel") from e
+    if not leitura.completa:
+        raise AlteracaoRecusada("indisponivel")
+    return leitura
+
+
+def _ativo(situacao: Any) -> bool:
+    return str(situacao or "A").strip().upper() == "A"
+
+
+async def _cadastro_do_numero(
+    session: AsyncSession, numero: str, tags: tuple[str, ...]
+) -> list[Any]:
+    """Os registros do cadastro com este número (um por armazém: dg1016.pi+a001.pi, …): o ativo
+    primeiro, depois pelo código — o nome sai sempre do mesmo registro."""
+    primeira = numero.split("+")[0]
+    if not primeira:
+        return []
+    linhas = (
+        await session.execute(
+            select(Product.sku, Product.name, Product.stock, Product.situacao).where(
+                func.lower(func.btrim(Product.sku)).startswith(primeira, autoescape=True)
+            )
+        )
+    ).all()
+    achados = [r for r in linhas if saldo_lojas_erp.numero_do_codigo(r.sku, tags) == numero]
+    achados.sort(key=lambda r: (not _ativo(r.situacao), _chave(r.sku)))
+    return achados
+
+
+def saldo_do_numero(
+    leitura: saldo_lojas_erp.Leitura, numero: str, cadastro: Sequence[Any]
+) -> tuple[bool, int, int]:
+    """(o número tem registro ativo, o maior Disponível num armazém, a soma do que há). PURA.
+
+    O item entra num armazém só (a reserva do Estoque escolhe qual): serve quando ALGUM registro
+    ativo do número tem o Disponível pedido; a soma é o que a tela mostra. Com o Estoque de venda
+    em Desligado o Estoque não manda saldo nenhum: vale o cadastro (`products.stock`)."""
+    if leitura.codigos:
+        saldos = [int(c.disponivel) for c in leitura.do_numero(numero) if c.ativo]
+    else:
+        saldos = [int(r.stock or 0) for r in cadastro if _ativo(r.situacao)]
+    if not saldos:
+        return False, 0, 0
+    return True, max(saldos), sum(s for s in saldos if s > 0)
+
+
+def _nome_do_numero(cadastro: Sequence[Any]) -> str | None:
+    return next(((r.name or "").strip() for r in cadastro if (r.name or "").strip()), None)
+
+
+async def buscar_pelo_numero(
+    session: AsyncSession,
+    termo: str,
+    *,
+    quantidade: int = 1,
+    sem: Sequence[str] = (),
+    maximo: int = BUSCA_MAXIMO,
+) -> dict[str, Any]:
+    """A busca do Incluir: UM resultado por produto, com o código sem o armazém (dg1016+a001) e o
+    saldo do Estoque do DaVinci. Acha pelo nome, pelo número ou pelo código de qualquer armazém,
+    sem acento e sem maiúscula; só entra o que tem o Disponível pedido em algum armazém. A–Z pelo
+    nome; até `maximo` e o `total` achado. Estoque sem leitura = `indisponivel`."""
+    alvo = _sem_acento(termo).strip()
+    if not alvo:
+        return {"itens": [], "total": 0}
+    leitura = await _estoque_para_incluir()
+    tags = leitura.tags
+    fora = {saldo_lojas_erp.numero_do_codigo(s, tags) for s in sem}
+    linhas = (
+        await session.execute(
+            select(Product.sku, Product.name, Product.stock, Product.situacao).where(
+                Product.situacao == "A"
+            )
+        )
+    ).all()
+    grupos: dict[str, list[Any]] = {}
+    for r in linhas:
+        n = saldo_lojas_erp.numero_do_codigo(r.sku, tags)
+        if n and n not in fora:
+            grupos.setdefault(n, []).append(r)
+    minimo = max(1, int(quantidade))
+    achados: list[dict[str, Any]] = []
+    for n, registros in grupos.items():
+        if alvo not in _sem_acento(n) and not any(
+            alvo in _sem_acento(r.name) or alvo in _sem_acento(r.sku) for r in registros
+        ):
+            continue
+        registros.sort(key=lambda r: _chave(r.sku))
+        tem, melhor, soma = saldo_do_numero(leitura, n, registros)
+        if not tem or melhor < minimo:
+            continue
+        achados.append({"sku": n, "nome": _nome_do_numero(registros) or n, "disponivel": soma})
+    achados.sort(key=lambda x: (_sem_acento(x["nome"]), x["sku"]))
+    return {"itens": achados[:maximo], "total": len(achados)}
+
+
+async def incluidos_no_pedido(session: AsyncSession, bling_id: int | None) -> list[str]:
+    """Os códigos que o Incluir pôs neste pedido pelo DaVinci (a lixeira deles tira daqui)."""
+    try:
+        async with session.begin_nested():
+            locais = await pedido_itens_locais.do_pedido_por_origem(
+                session, bling_id, ORIGEM_LOCAL_INCLUIR
+            )
+    except Exception as e:  # noqa: BLE001 — a tabela ainda não existe (deploy antes da migration)
+        logger.info("pedido_alteracao_incluidos_sem_leitura", err=type(e).__name__)
+        return []
+    return [x.item_codigo for x in locais]
 
 
 # ── A troca ───────────────────────────────────────────────────────────────
@@ -1650,6 +1794,17 @@ def texto_produto_removido(
     return f"Produto tirado: {_parte(nome, sku)} · Qtd {quantidade} · {_reais(valor)}; {destino}"
 
 
+def texto_produto_tirado_do_davinci(
+    nome: str | None, sku: str, quantidade: int, valor: Decimal
+) -> str:
+    """ "Produto tirado: nome (sku) · Qtd q · valor; o total da venda não mudou": a lixeira do
+    produto que o Incluir pôs pelo DaVinci (nenhum valor passa para outro produto). PURA."""
+    return (
+        f"Produto tirado: {_parte(nome, sku)} · Qtd {quantidade} · {_reais(valor)}; "
+        "o total da venda não mudou"
+    )
+
+
 def _centavos(valor: Any) -> Decimal | None:
     """O número no centavo (o espelho guarda o float do pedido em Numeric: 0,01 vira
     0,0100000000000000002…). PURA."""
@@ -2506,20 +2661,27 @@ async def _concluir_inclusao(
     *,
     antes: Mapping[str, Any] | None,
     sku: str,
-    produto_id: int,
+    produto_id: int | None,
     nome: str | None,
     pedido: Mapping[str, str],
     idem_key: str,
     usuario_id: UUID | None,
     usuario_nome: str,
+    local: pedido_itens_locais.PedidoItemLocal | None = None,
 ) -> tuple[PedidoAlteracao, bool]:
     """O produto ESTÁ no pedido lido (`depois`): o espelho e o pino, a conferência do total e a
     linha da alteração, num commit só. `antes` = o GET logo antes do PUT; None = o clique seguinte
-    registra, sem PUT, o que o PUT de um `incerto` fez."""
+    registra, sem PUT, o que o PUT de um `incerto` fez. `local` = o item entrou pelo DaVinci
+    (`pedido_item_local`, sem PUT): `depois` é o pedido lido com ele no fim."""
     numero = p.numero
     await _espelhar_do_pedido(
         session, p, depois, evento="incluir", pino_sku=sku, usuario_id=usuario_id
     )
+    if local is not None:
+        # A decisão da Margem acompanha o item: a linha dele renasce Aprovada sempre que o aviso
+        # do pedido reescrever o espelho (`pedido_itens_locais.aplicar_pinos`). Só agora, para o
+        # pino desta vez sair com o rastro na Margem (`_espelhar_do_pedido`).
+        local.pino, local.pino_por = PINO_DO_INCLUIDO, usuario_id
     d_depois = _desconto_em_reais(depois)
     if antes is not None:
         d_antes = _desconto_em_reais(antes)
@@ -2527,7 +2689,7 @@ async def _concluir_inclusao(
         d_antes = d_depois - VALOR_INCLUIDO if d_depois is not None else None
     dados: dict[str, Any] = {
         "pedido": dict(pedido),
-        "produto_id_depois": int(produto_id),
+        "produto_id_depois": int(produto_id) if produto_id else None,
         "quantidade": 1,
         "valor": float(VALOR_INCLUIDO),
         "desconto_antes": float(d_antes) if d_antes is not None else None,
@@ -2536,6 +2698,8 @@ async def _concluir_inclusao(
     }
     if antes is None:
         dados["sem_put"] = True
+    if local is not None:
+        dados["pelo_davinci"] = True
     alteracao = PedidoAlteracao(
         numero=numero,
         bling_id=int(p.bling_id),
@@ -2560,8 +2724,182 @@ async def _concluir_inclusao(
         usuario=str(usuario_id) if usuario_id else None,
         alteracao=int(alteracao.id),
         sem_put=antes is None,
+        pelo_davinci=local is not None,
     )
     await _depois_da_inclusao(session, numero, sku, usuario_id)
+    return alteracao, True
+
+
+async def _incluir_pelo_davinci(
+    session: AsyncSession,
+    *,
+    numero: str,
+    sku: str,
+    pedido: Mapping[str, str],
+    idem_key: str,
+    usuario_id: UUID | None,
+    usuario_nome: str,
+) -> tuple[PedidoAlteracao, bool]:
+    """O Incluir sem escrever na conta de origem: o item em `pedido_item_local` com o NÚMERO do
+    produto (sem o armazém), o espelho refeito do pedido lido e a linha da alteração, num commit
+    só. O saldo é o do Estoque do DaVinci; o armazém, a reserva do Estoque escolhe."""
+    # 2. As travas do banco antes de qualquer chamada de fora; 3. os locks e as travas de novo.
+    await _travas_do_pedido(session, numero)
+    await _segurar(session, idem_key)
+    await troca._lock_pedido(session, numero)
+    existente = await por_idem(session, idem_key)
+    if existente is not None:
+        _repetida_pedido(existente, numero, pedido)
+        return existente, False
+    p = await _travas_do_pedido(session, numero)
+
+    # 4. O Estoque do DaVinci: o produto pelo número (ativo) e o saldo (>= 1 em algum armazém).
+    leitura = await _estoque_para_incluir()
+    tags = leitura.tags
+    alvo = saldo_lojas_erp.numero_do_codigo(sku, tags)
+    cadastro = await _cadastro_do_numero(session, alvo, tags)
+    existe, melhor, _soma = saldo_do_numero(leitura, alvo, cadastro)
+    if not alvo or not existe:
+        raise AlteracaoRecusada("produto_invalido")
+    ja = next(
+        (i for i in p.itens if saldo_lojas_erp.numero_do_codigo(i["sku"], tags) == alvo), None
+    )
+    if ja is not None:
+        raise AlteracaoRecusada("ja_no_pedido", _frase("ja_no_pedido", ja["sku"]))
+    if melhor < 1:
+        raise AlteracaoRecusada("sem_estoque", _frase("sem_estoque", alvo))
+
+    # 5. O pedido lido da conta (só leitura: o espelho é refeito dele, com o item no fim).
+    cliente = await _cliente_bling(session)
+    if cliente is None:
+        raise AlteracaoRecusada("indisponivel")
+    order = await _ler_pedido_ao_vivo(session, cliente, p)
+    viva = next(
+        (
+            it
+            for it in troca._itens_vivos(order)
+            if saldo_lojas_erp.numero_do_codigo(str(it.get("codigo") or ""), tags) == alvo
+        ),
+        None,
+    )
+    if viva is not None:
+        raise AlteracaoRecusada(
+            "ja_no_pedido", _frase("ja_no_pedido", str(viva.get("codigo") or alvo).strip())
+        )
+
+    # 6. O item (sem o id do produto: seria o de um armazém, e o armazém não é daqui) e 7. o
+    #    espelho, o pino e a linha da alteração.
+    nome = _nome_do_numero(cadastro)
+    local = await pedido_itens_locais.incluir(
+        session,
+        bling_id=int(p.bling_id),
+        numero=numero,
+        codigo=alvo,
+        descricao=nome or alvo,
+        valor=VALOR_INCLUIDO,
+        origem=ORIGEM_LOCAL_INCLUIR,
+        produto_id=None,
+        por=usuario_id,
+    )
+    depois = pedido_itens_locais.com_os_itens(order, [pedido_itens_locais.como_item(local)])
+    return await _concluir_inclusao(
+        session,
+        p,
+        depois,
+        antes=order,
+        sku=alvo,
+        produto_id=None,
+        nome=nome,
+        pedido=pedido,
+        idem_key=idem_key,
+        usuario_id=usuario_id,
+        usuario_nome=usuario_nome,
+        local=local,
+    )
+
+
+async def _incluido_local(
+    session: AsyncSession, bling_id: int | None, sku: str
+) -> pedido_itens_locais.PedidoItemLocal | None:
+    """O item que o Incluir pôs neste pedido pelo DaVinci com este código, se houver."""
+    alvo = pedido_itens_locais.chave(sku)
+    for local in await pedido_itens_locais.do_pedido_por_origem(
+        session, bling_id, ORIGEM_LOCAL_INCLUIR
+    ):
+        if local.item_codigo == alvo:
+            return local
+    return None
+
+
+async def _tirar_o_incluido(
+    session: AsyncSession,
+    *,
+    numero: str,
+    sku: str,
+    pedido: Mapping[str, str],
+    idem_key: str,
+    usuario_id: UUID | None,
+    usuario_nome: str,
+) -> tuple[PedidoAlteracao, bool] | None:
+    """A lixeira do produto que o Incluir pôs pelo DaVinci: o item sai de `pedido_item_local`, o
+    espelho é refeito do pedido lido e a linha da alteração é gravada, num commit só. Nada é
+    escrito na conta de origem e nenhum valor passa para outro produto (o item entrou a 0,01 sem
+    mexer no total). None = o código não é um item desses (segue a lixeira de sempre)."""
+    p = await pedido_no_sistema(session, numero)
+    if p is None or p.bling_id is None:
+        return None
+    if await _incluido_local(session, p.bling_id, sku) is None:
+        return None
+    await _travas_do_pedido(session, numero)
+    await _segurar(session, idem_key)
+    await troca._lock_pedido(session, numero)
+    existente = await por_idem(session, idem_key)
+    if existente is not None:
+        _repetida_pedido(existente, numero, pedido)
+        return existente, False
+    p = await _travas_do_pedido(session, numero)
+    local = await _incluido_local(session, p.bling_id, sku)
+    if local is None:
+        raise AlteracaoRecusada("item_nao_encontrado")
+    cliente = await _cliente_bling(session)
+    if cliente is None:
+        raise AlteracaoRecusada("indisponivel")
+    order = await _ler_pedido_ao_vivo(session, cliente, p)
+
+    codigo, nome = local.item_codigo, local.descricao
+    quantidade, valor = int(local.quantidade or 1), Decimal(str(local.valor))
+    await pedido_itens_locais.remover(session, local)
+    await _espelhar_do_pedido(session, p, order, evento="tirar", saiu=codigo)
+    alteracao = PedidoAlteracao(
+        numero=numero,
+        bling_id=int(p.bling_id),
+        quando=_agora(),
+        usuario_id=usuario_id,
+        usuario_nome=usuario_nome,
+        tipo=TIPO_PRODUTO_REMOVIDO,
+        texto=texto_produto_tirado_do_davinci(nome, codigo, quantidade, valor),
+        sku_antes=codigo,
+        nome_antes=nome,
+        dados={
+            "pedido": dict(pedido),
+            "quantidade": quantidade,
+            "valor": float(valor),
+            "sku_recebe": None,
+            "pelo_davinci": True,
+            "situacao": troca._id_situacao(order),
+        },
+        idem_key=idem_key,
+    )
+    await _gravar_alteracao(session, alteracao, evento="tirar", numero=numero)
+    logger.info(
+        "pedido_alteracao_produto_tirado",
+        numero=numero,
+        sku=codigo,
+        usuario=str(usuario_id) if usuario_id else None,
+        alteracao=int(alteracao.id),
+        pelo_davinci=True,
+    )
+    await _depois_da_retirada(session, numero)
     return alteracao, True
 
 
@@ -2586,6 +2924,17 @@ async def incluir_produto(
     if existente is not None:
         _repetida_pedido(existente, numero, pedido)
         return existente, False
+    if not _incluir_pelo_bling():
+        # 11/12/2026: pelo DaVinci, com o número do produto e o saldo do Estoque do DaVinci.
+        return await _incluir_pelo_davinci(
+            session,
+            numero=numero,
+            sku=sku,
+            pedido=pedido,
+            idem_key=idem_key,
+            usuario_id=usuario_id,
+            usuario_nome=usuario_nome,
+        )
     # 2. As travas do banco antes de qualquer chamada de fora; 3. os locks e as travas de novo.
     await _travas_incluir(session, numero, sku)
     await _segurar(session, idem_key)
@@ -2774,6 +3123,18 @@ async def tirar_produto(
     if existente is not None:
         _repetida_pedido(existente, numero, pedido)
         return existente, False
+    # 11/12/2026: o produto que o Incluir pôs pelo DaVinci sai pelo DaVinci (sem PUT, sem valor).
+    do_davinci = await _tirar_o_incluido(
+        session,
+        numero=numero,
+        sku=sku,
+        pedido=pedido,
+        idem_key=idem_key,
+        usuario_id=usuario_id,
+        usuario_nome=usuario_nome,
+    )
+    if do_davinci is not None:
+        return do_davinci
     await _travas_tirar(session, numero, sku, sku_recebe)
     await _segurar(session, idem_key)
     await troca._lock_pedido(session, numero)

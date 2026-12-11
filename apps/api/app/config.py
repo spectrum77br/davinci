@@ -734,6 +734,12 @@ class Settings(BaseSettings):
     # espelho do pedido o mantém e o Estoque reserva por ele. True volta ao PUT no pedido do Bling
     # (o caminho de antes, que o Bling recusa no pedido de código sem armazém).
     atendimento_brinde_pelo_bling: bool = False
+    # O "Incluir" do painel do pedido entra pelo DaVinci (11/12/2026, o Marco: "tem que adicionar
+    # e entrar se tiver no estoque"): o item fica em `pedido_item_local` com o código SEM o
+    # armazém, o saldo é o do Estoque do DaVinci e a reserva do Estoque escolhe o armazém. True
+    # volta ao PUT no pedido do Bling (o caminho de antes, que o Bling recusa: "Não é possível
+    # integrar o estoque…").
+    pedidos_incluir_pelo_bling: bool = False
 
     # Sugestões de TROCA DE PRODUTO no pedido em "Aguardando Cancelamento" por
     # falta de estoque (item 4, fase 4b, 05/10/2026): o painel do pedido e a

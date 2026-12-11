@@ -430,6 +430,7 @@ async def test_troca_ok_grava_uma_linha_e_nao_muda_situacao_quantidade_valor(
         "pode_incluir": True,
         "pode_tirar": True,
         "pode_tirar_o_unico": False,
+        "incluidos": [],
         "estoque": corpo["estoque"],
         "alteracoes": [a],
     }
@@ -943,6 +944,7 @@ async def test_lista_mais_nova_primeiro_e_numero_sem_pedido(client, db, harry, m
         "pode_incluir": False,
         "pode_tirar": False,
         "pode_tirar_o_unico": False,
+        "incluidos": [],
         "estoque": None,
         "alteracoes": [],
     }
