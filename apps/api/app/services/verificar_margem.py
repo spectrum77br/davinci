@@ -382,6 +382,50 @@ async def patch_status_for_pedido_silent(
         )
 
 
+async def espelhar_decisao_silent(session: AsyncSession, *, pedido_bling: str) -> None:
+    """Depois do COMMIT de uma decisão de pessoa (Aprovar/Reprovar da aba e dos links): a cópia
+    do pedido fica com a situação, o pino e quem decidiu que estão no pedido (bling_orders).
+
+    11/12/2026 — pedidos 313844, 313860, 313873 e 313915: aprovados às 11:58, voltaram a Em
+    aberto na hora (é o que a tela Pedidos mostrava), e a aba Margem seguiu com eles em
+    "Pendente / Aguardando Cancelamento" até o rebuild das 12:15. O `patch_status_for_pedido`
+    de dentro da transação tinha caído no vazio: um rebuild em curso (cron ou o abrir da aba)
+    já tinha apagado as linhas não decididas e as reinseria com a leitura de ANTES da
+    aprovação; o UPDATE da aprovação espera esse commit, não acha mais as linhas antigas e
+    não enxerga as novas. Aqui, já com tudo commitado, as linhas que o rebuild deixou são
+    acertadas pelo pedido. Só linha diferente é tocada; nunca levanta."""
+    try:
+        await session.execute(
+            text(
+                f"UPDATE {SNAPSHOT_TABLE} s "
+                "SET situacao = bo.situacao, "
+                "    situacao_nome = COALESCE("
+                f"       (SELECT sb.nome FROM {SITUACAO_BLING_TABLE} sb"
+                "         WHERE sb.id::text = bo.situacao::text), s.situacao_nome), "
+                "    bling_status_margem = bo.status, "
+                "    aprovado_por = bo.aprovado_por "
+                f"FROM {BLING_ORDERS_TABLE} bo "
+                "WHERE bo.id = s.bling_order_item_id AND s.pedido_bling = :p "
+                "  AND bo.status IN ('Aprovado', 'Reprovado') AND bo.aprovado_por IS NOT NULL "
+                "  AND (s.bling_status_margem IS DISTINCT FROM bo.status "
+                "       OR s.situacao IS DISTINCT FROM bo.situacao "
+                "       OR s.aprovado_por IS DISTINCT FROM bo.aprovado_por)"
+            ),
+            {"p": str(pedido_bling)},
+        )
+        await session.commit()
+    except Exception as e:  # noqa: BLE001 — a decisão já está gravada; o rebuild acerta depois
+        try:
+            await session.rollback()
+        except Exception as rb_err:  # noqa: BLE001
+            logger.debug("verificar_margem_rollback_failed", error=str(rb_err)[:200])
+        logger.warning(
+            "verificar_margem_espelhar_decisao_failed",
+            pedido_bling=pedido_bling,
+            error=str(e)[:200],
+        )
+
+
 async def patch_financials_for_item(
     session: AsyncSession,
     *,

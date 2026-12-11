@@ -56,7 +56,7 @@ from app.routers.aprovar_margem import (
     _usuario_sistema,
 )
 from app.services import aprovar_link
-from app.services.verificar_margem import travar_pedido
+from app.services.verificar_margem import espelhar_decisao_silent, travar_pedido
 
 logger = structlog.get_logger()
 
@@ -217,6 +217,7 @@ async def reprovar(
             status_code=502,
         )
     await session.commit()
+    await espelhar_decisao_silent(session, pedido_bling=pedido)
     logger.info("reprovar_link_ok", pedido_bling=pedido)
     return _pagina(
         "Pedido reprovado",

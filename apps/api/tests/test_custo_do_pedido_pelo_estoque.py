@@ -12,6 +12,7 @@ Só dados FALSOS; nenhuma rede.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -335,3 +336,51 @@ async def test_a_rodada_preenche_o_pedido_que_entrou_sem_custo(cena, cadastro):
     }
     # De novo: nada a fazer.
     assert await product_cost_sync.run_restamp_order_costs(db) == {"updated": 0, "pelo_estoque": 0}
+
+
+# ─── o nome do produto pelo Estoque (11/12/2026: a coluna Produto da Margem) ────────────────
+
+
+def test_nomes_do_cadastro_e_por_numero():
+    assert custo_do_estoque.nomes_do_cadastro(None) == {}
+    cad = _erp(
+        ("DG113 ", "simple", "active", None),  # sem custo: o nome vale do mesmo jeito
+        ("dg200.pi", "simple", "active", "900"),
+        ("dg200.sp", "simple", "active", "950"),
+        ("dg300", "simple", "deleted", "10"),
+    )
+    # os dois armazéns com o mesmo nome: o número resolve
+    cad[2] = replace(cad[2], nome="Produto dg200.pi")
+    nomes = custo_do_estoque.nomes_do_cadastro(cad)
+    assert nomes == {
+        "dg113": "Produto DG113",  # sem as pontas
+        "dg200.pi": "Produto dg200.pi",
+        "dg200.sp": "Produto dg200.pi",
+    }
+    assert custo_do_estoque.nomes_por_numero(nomes, _TAGS) == {
+        "dg113": "Produto DG113",  # sem as pontas
+        "dg200": "Produto dg200.pi",
+    }
+    cad[2] = replace(cad[2], nome="Outro nome")  # nomes diferentes no mesmo número: de fora
+    por_numero = custo_do_estoque.nomes_por_numero(custo_do_estoque.nomes_do_cadastro(cad), _TAGS)
+    assert "dg200" not in por_numero
+
+
+async def test_nome_do_produto_pelo_estoque(cena, cadastro):
+    await _monta(cena)
+    db = cena.db
+    cadastro.produtos = _erp(
+        ("dg113", "simple", "active", "1050"),
+        ("dg113+a001", "kit", "active", "1054.5"),
+        ("b022.12", "simple", "active", "36"),
+    )
+    codigos = {"dg113.pi", "DG113.SP+A001.SP", "b022.12", "nada", ""}
+    assert await custo_do_estoque.nomes_dos_codigos(db, codigos) == {
+        "dg113.pi": "Produto dg113",  # o item do pedido traz o armazém; o Estoque, só o número
+        "DG113.SP+A001.SP": "Produto dg113+a001",
+        "b022.12": "Produto b022.12",
+    }
+    # Estoque fora do ar: nada resolvido, a tela fica com o nome do pedido.
+    cadastro.produtos = None
+    custo_do_estoque.limpar_cache()
+    assert await custo_do_estoque.nomes_dos_codigos(db, codigos) == {}

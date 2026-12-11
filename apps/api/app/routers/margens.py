@@ -38,6 +38,7 @@ from app.schemas.margens import (
     SaldoRaioXOut,
 )
 from app.security.cipher import decrypt_json
+from app.services import custo_do_estoque
 from app.services.bling_situacoes import (
     SITUACAO_CANCELADO,
     SITUACOES_ENVIADO_ETIQUETA_STR,
@@ -51,6 +52,9 @@ from app.services.produto_regras import sku_base_sql
 from app.services.rentabilidade_xlsx import build_rentabilidade_xlsx
 from app.services.verificar_margem import (
     SNAPSHOT_TABLE as _VERIFICAR_MARGEM_TABLE,
+)
+from app.services.verificar_margem import (
+    espelhar_decisao_silent as _espelhar_decisao_silent,
 )
 from app.services.verificar_margem import (
     patch_financials_for_item_silent as _patch_verificar_margem_financials_silent,
@@ -826,6 +830,20 @@ def _marketplace_list_where(
     return where, params
 
 
+async def _com_nome_do_estoque(
+    session: AsyncSession, items: list[MargensMarketplaceOut]
+) -> list[MargensMarketplaceOut]:
+    """11/12/2026 (Marco: "até os nomes do produto aqui deveria usar os de estoque"): a coluna
+    Produto mostra o nome que o produto tem no Estoque (pelo código do item; senão pelo número).
+    O que o Estoque não tem, ou com ele fora do ar, fica com o nome que o pedido trouxe."""
+    nomes = await custo_do_estoque.nomes_dos_codigos(session, {i.sku for i in items if i.sku})
+    for item in items:
+        nome = nomes.get(item.sku) if item.sku else None
+        if nome:
+            item.produto = nome
+    return items
+
+
 @router.get("/marketplace", response_model=MargensMarketplacePage)
 async def list_margens_marketplace(
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -901,7 +919,9 @@ async def list_margens_marketplace(
     situacoes = [r[0] for r in (await session.execute(situacoes_sql, situacao_params)).all()]
 
     return MargensMarketplacePage(
-        items=[MargensMarketplaceOut.model_validate(dict(r)) for r in rows],
+        items=await _com_nome_do_estoque(
+            session, [MargensMarketplaceOut.model_validate(dict(r)) for r in rows]
+        ),
         total=int(total or 0),
         limit=limit,
         offset=offset,
@@ -1102,7 +1122,9 @@ async def lookup_marketplace(
     # mesmo de pedidos fora da janela (snapshot possivelmente defasado).
     historico_disponivel = bool(refresh_key)
 
-    items = [MargensMarketplaceOut.model_validate(dict(r)) for r in rows]
+    items = await _com_nome_do_estoque(
+        session, [MargensMarketplaceOut.model_validate(dict(r)) for r in rows]
+    )
     return MargensMarketplacePage(
         items=items,
         total=len(items),
@@ -1993,6 +2015,8 @@ async def patch_marketplace_status(
         )
 
     await session.commit()
+    if new_status in ("Aprovado", "Reprovado"):
+        await _espelhar_decisao_silent(session, pedido_bling=pedido_bling)
     logger.info(
         "marketplace_status_patched",
         pedido_bling=pedido_bling,

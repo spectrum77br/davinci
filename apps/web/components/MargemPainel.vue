@@ -1388,7 +1388,7 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
          esquerda só Produto e Observação (texto comprido). Número vermelho/verde e avisos ficam.
          Fora da Conciliação (/margem) nada muda. -->
     <div v-if="embutido" class="nome-tabela flex items-center rounded-t border-[0.75px] border-b-0 px-3 py-1.5">
-      Margem — uma linha por pedido do Bling, antes de enviar
+      Margem — uma linha por pedido, antes de enviar
       <span class="ml-auto text-[11px] font-normal">aprovar, reprovar ou inverter; o que entrou de fato está em Pedidos</span>
     </div>
     <div class="overflow-auto max-h-[75vh] focus:outline-none" :class="embutido ? 'rounded-b border-[0.75px]' : 'rounded border'" tabindex="0">
@@ -1407,7 +1407,7 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
           </tr>
           <tr class="border-b">
             <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[80px]" :class="!embutido && 'text-left font-semibold text-muted-foreground'">Data</th>
-            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[110px]" :class="!embutido && 'text-left font-semibold text-muted-foreground'">Pedido Bling</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[110px]" :class="!embutido && 'text-left font-semibold text-muted-foreground'" title="O número do pedido, o mesmo da tela Pedidos">Número</th>
             <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[140px]" :class="!embutido && 'text-left font-semibold text-muted-foreground'">Pedido Marketplace</th>
             <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[90px]" :class="!embutido && 'text-left font-semibold text-muted-foreground border-l-[3px] border-gray-400 dark:border-gray-600'">Plataforma</th>
             <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[130px]" :class="!embutido && 'text-left font-semibold text-muted-foreground'">Conta</th>

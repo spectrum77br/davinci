@@ -65,9 +65,14 @@ _cache: tuple[float, dict[str, Decimal] | None, dict[str, Decimal]] | None = Non
 _trava = asyncio.Lock()
 
 
+# {código minúsculo: nome} dos produtos não excluídos, da mesma leitura (nomes_dos_codigos).
+_nomes: dict[str, str] = {}
+
+
 def limpar_cache() -> None:
-    global _cache
+    global _cache, _nomes
     _cache = None
+    _nomes = {}
 
 
 def simples_do_cadastro(cadastro: Iterable | None) -> dict[str, Decimal] | None:
@@ -143,10 +148,76 @@ async def _lido() -> tuple[dict[str, Decimal] | None, dict[str, Decimal]]:
         if _cache is not None and agora < _cache[0]:
             return _cache[1], _cache[2]
         cadastro = await _ler_cadastro()
+        global _nomes
+        _nomes = nomes_do_cadastro(cadastro)
         simples = simples_do_cadastro(cadastro)
         validade = VALIDADE_S if simples is not None else VALIDADE_DA_FALHA_S
         _cache = (time.monotonic() + validade, simples, todos_do_cadastro(cadastro))
         return _cache[1], _cache[2]
+
+
+def nomes_do_cadastro(cadastro: Iterable | None) -> dict[str, str]:
+    """{código minúsculo: nome} de todo produto não excluído do cadastro do ERP que tem nome."""
+    nomes: dict[str, str] = {}
+    for p in cadastro or ():
+        chave = str(p.sku or "").strip().lower()
+        nome = str(getattr(p, "nome", "") or "").strip()
+        if chave and nome and not p.excluido:
+            nomes.setdefault(chave, nome)
+    return nomes
+
+
+def nomes_por_numero(nomes: dict[str, str], tags: Iterable[str]) -> dict[str, str]:
+    """{número: nome}, como `por_numero` faz com o custo: o número cujos códigos trazem nomes
+    diferentes fica de fora (não há como saber qual vale)."""
+    tags = tuple(tags)
+    saida: dict[str, str] = {}
+    divergentes: set[str] = set()
+    for codigo, nome in nomes.items():
+        numero = numero_do_codigo(codigo, tags)
+        if numero in divergentes:
+            continue
+        if numero in saida and saida[numero] != nome:
+            divergentes.add(numero)
+            del saida[numero]
+            continue
+        saida[numero] = nome
+    return saida
+
+
+async def nomes_dos_codigos(session: AsyncSession, skus: Iterable[str]) -> dict[str, str]:
+    """{código, como veio: nome do produto no Estoque} — 11/12/2026 (Marco: "até os nomes do
+    produto aqui [na Margem] deveria usar os de estoque"). Pelo código exato; o que sobrar, pelo
+    número (o código sem a tag de envio de cada peça: o item do pedido ainda traz o armazém e o
+    cadastro do Estoque não). Quem não está aqui fica com o nome que o pedido trouxe. Nunca
+    levanta: a tela abre de qualquer jeito."""
+    pedidos = {s for s in skus if s and str(s).strip()}
+    if not pedidos:
+        return {}
+    try:
+        await _lido()
+        nomes = _nomes
+        if not nomes:
+            return {}
+        saida: dict[str, str] = {}
+        resto: set[str] = set()
+        for sku in pedidos:
+            nome = nomes.get(str(sku).strip().lower())
+            if nome:
+                saida[sku] = nome
+            else:
+                resto.add(sku)
+        if resto:
+            tags = await sku_tag_envio.tags_de_envio(session)
+            numeros = nomes_por_numero(nomes, tags)
+            for sku in resto:
+                nome = numeros.get(numero_do_codigo(sku, tags))
+                if nome:
+                    saida[sku] = nome
+        return saida
+    except Exception as e:  # noqa: BLE001 — sem o nome do Estoque: fica o do pedido
+        logger.warning("nome_do_estoque_falhou", err=type(e).__name__, msg=str(e)[:200])
+        return {}
 
 
 async def custos_dos_simples() -> dict[str, Decimal] | None:

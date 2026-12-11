@@ -51,7 +51,7 @@ from app.db import get_session
 from app.historico.contexto import identificar
 from app.models import User, UserRole, UserStatus
 from app.services import aprovar_link
-from app.services.verificar_margem import travar_pedido
+from app.services.verificar_margem import espelhar_decisao_silent, travar_pedido
 
 logger = structlog.get_logger()
 
@@ -345,6 +345,7 @@ async def aprovar(
                 status_code=502,
             )
     await session.commit()
+    await espelhar_decisao_silent(session, pedido_bling=pedido)
     logger.info("aprovar_link_ok", pedido_bling=pedido, bling=bling_ok)
     if bling_ok and dados["situacao"] == _SITUACAO_AGUARDANDO:
         depois = "Ele volta ao fluxo normal no Bling."

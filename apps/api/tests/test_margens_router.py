@@ -376,6 +376,75 @@ async def test_marketplace_status_updates_snapshot_without_view_refresh(
     assert snapshot["verificado"] is True
 
 
+async def test_aprovacao_chega_na_copia_mesmo_com_o_patch_perdido(
+    client,
+    db: AsyncSession,
+    make_user,
+    auth_as,
+    monkeypatch,
+):
+    """11/12/2026 (313844 e mais três): com um rebuild da cópia em curso, o acerto de dentro da
+    transação caía no vazio e a aba seguia mostrando Pendente / Aguardando Cancelamento num
+    pedido já aprovado e de volta a Em aberto. Depois do commit a cópia é acertada pelo pedido."""
+    from app.routers import margens as rota
+
+    async def perdido(*_a, **_k) -> None:
+        return None
+
+    monkeypatch.setattr(rota, "_patch_verificar_margem_status_silent", perdido)
+    user = await make_user(permissions=_margem_permissions())
+    auth_as(user)
+    order = BlingOrder(
+        bling_id=987655,
+        numero="123457",
+        item_codigo="sku-1",
+        item_index=0,
+        situacao="6",
+        status="Pendente",
+    )
+    db.add(order)
+    await db.commit()
+    await db.refresh(order)
+    await db.execute(
+        text(
+            """
+            INSERT INTO verificar_margem (
+                bling_order_item_id, pedido_bling, bling_id, sku,
+                situacao, situacao_nome, bling_status_margem, verificado
+            )
+            VALUES (:id, '123457', 987655, 'sku-1',
+                    '83955', 'Aguardando Cancelamento', 'Pendente', false)
+            """
+        ),
+        {"id": str(order.id)},
+    )
+    await db.commit()
+
+    response = await client.patch(
+        "/api/margens/marketplace/status/123457",
+        json={"status": "Aprovado", "sku": "sku-1", "local_only": True},
+    )
+
+    assert response.status_code == 200
+    copia = (
+        await db.execute(
+            text(
+                """
+                SELECT situacao, bling_status_margem, aprovado_por::text AS aprovado_por
+                FROM verificar_margem
+                WHERE bling_order_item_id = CAST(:id AS uuid)
+                """
+            ),
+            {"id": str(order.id)},
+        )
+    ).mappings().one()
+    assert dict(copia) == {
+        "situacao": "6",
+        "bling_status_margem": "Aprovado",
+        "aprovado_por": str(user.id),
+    }
+
+
 async def test_marketplace_saldo_filter_uses_absolute_cent_threshold(
     client,
     db: AsyncSession,
@@ -1199,6 +1268,38 @@ async def test_sync_saldo_final_keeps_pending_when_margin_below_minimum(
 # M-499 (05/12/2026): os testes da Condição Especial do SEGMENTO (por período, nome e SKU, com
 # herança da raiz) saíram com ela. A Condição de venda do produto, que ficou, está em
 # test_produto_regras.py e test_margem_sem_condicao_segmento_m499.py.
+
+
+async def test_marketplace_produto_com_o_nome_do_estoque(
+    client,
+    db: AsyncSession,
+    make_user,
+    auth_as,
+    categoria_de_venda,
+    monkeypatch,
+):
+    """11/12/2026 (Marco): a coluna Produto mostra o nome que o produto tem no Estoque (pelo
+    código do item; o que o Estoque não tem fica com o nome do pedido)."""
+    from app.services import custo_do_estoque
+    from app.services.pricing import linhas_do_cadastro_leitura as leitura
+
+    async def cadastro():
+        return [
+            leitura.ProdutoErp(
+                sku="SKU-400001", nome="Nome no Estoque", tipo="simple", situacao="active"
+            )
+        ]
+
+    monkeypatch.setattr(custo_do_estoque, "_ler_cadastro", cadastro)
+    custo_do_estoque.limpar_cache()
+    user = await make_user(permissions=_margem_permissions())
+    auth_as(user)
+    await _seed_reprovados_por_situacao(db, categoria_de_venda)
+
+    itens = (await client.get("/api/margens/marketplace?status=Reprovado")).json()["items"]
+    nomes = {i["pedido_bling"]: i["produto"] for i in itens}
+    assert nomes["400001"] == "Nome no Estoque"
+    assert nomes["400002"] != "Nome no Estoque"  # o Estoque não tem: fica o do pedido
 
 
 async def _seed_reprovados_por_situacao(db: AsyncSession, categoria_de_venda) -> None:
