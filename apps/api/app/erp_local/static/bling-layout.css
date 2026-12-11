@@ -1054,6 +1054,9 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 /* M-257 (02/12/2026): os atalhos da Data (Hoje, Últimos 7 dias, Últimos 30 dias) são as caixinhas da barra
    (.catalog-bar-options) sem o traço de cima: o traço fica embaixo delas, em cima de De e Até. */
 .catalog-bar .pv-data-atalhos{border-top:0;padding:0 0 4px}
+/* 11/12/2026: o dia que a Data filtra (Dia da compra | Dia do envio), em cima dos atalhos: as bolinhas da barra,
+   sem o traço de cima e com um traço embaixo, que as separa dos atalhos. */
+.catalog-bar .pv-data-por{border-top:0;border-bottom:1px solid rgb(229,231,235);padding:0 0 4px;margin-bottom:4px}
 .catalog-bar .pv-data-linha{display:flex;align-items:center;gap:8px;margin:0;padding:4px;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,42)}
 .catalog-bar .pv-data-linha span{flex:none;width:28px}
 .catalog-bar .pv-data-linha input{flex:1 1 auto;width:auto;min-width:0;height:28px;min-height:28px;margin:0;padding:0 6px;border:.75px solid rgb(229,231,235);border-radius:4px;background:#fff;color:rgb(15,23,42);font:inherit;font-size:12px;line-height:16px;box-shadow:none}

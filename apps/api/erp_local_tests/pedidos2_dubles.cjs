@@ -216,6 +216,9 @@ function fake(opts={}){
  // A impressão em lote do Controle de Estoque (POST /api/estoque/pedidos/etiquetas): o PDF com as etiquetas
  // pedidas; `etiquetasResp` = outra resposta (404 sem etiqueta, 403 de outra equipe).
  f.etiquetasResp=null;
+ // 11/12/2026, Data > "Dia do envio": os números (do sistema) dos pedidos enviados no período que o DaVinci devolve ao
+ // administrador (POST /api/pedidos-venda/enviados); `enviadosErro` = o DaVinci fora do ar; `enviadosResp` = outra resposta.
+ f.enviados=plain(opts.enviados||[]);f.enviadosErro=opts.enviadosErro===true;f.enviadosResp=null;
  f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta};
  // Segura a resposta de um caminho até f.release(caminho) (para ver o "Carregando…").
  f.hold=p=>{let open;const gate=new Promise(r=>{open=r;});f.held[p]={gate,open};};
@@ -266,6 +269,7 @@ function fake(opts={}){
    const so=Array.isArray(body?.numeros)?new Set(body.numeros):null;
    return reply(200,{pedidos:Object.fromEntries(Object.entries(f.reembolso).filter(([k,v])=>!so||[k,v.pedido_bling,v.pedido_marketplace].some(n=>so.has(n))))});
   }
+  if(u.pathname==='/api/pedidos-venda/enviados')return f.enviadosErro?reply(503,{}):f.enviadosResp?reply(...f.enviadosResp):reply(200,{de:body.de,ate:body.ate,numeros:f.enviados});
   if(u.pathname==='/api/estoque/pedidos/etiquetas')return f.etiquetasResp?reply(...f.etiquetasResp):reply(200,{},{'X-Etiquetas-Total':String(body.pedidos.length)});
   if(u.pathname==='/api/erp-local/store-sales/lista'){
    // `numeros` (o filtro "Logística"): só os pedidos com um desses números, do sistema ou da conta.
@@ -273,9 +277,12 @@ function fake(opts={}){
    // `numeros_fora` (o filtro "Envio" com a Agência marcada): todos menos os pedidos com um desses números.
    const fora=Array.isArray(body.numeros_fora)?new Set(body.numeros_fora):null,passa=v=>!fora||!(fora.has(String(v.bling_number))||fora.has(String(v.number)));
    let items=body.q==='nada'?[]:(so?f.vendas.filter(v=>so.has(String(v.bling_number))||so.has(String(v.number))):f.vendas).filter(passa);
+   // `enviados` (11/12/2026, a Data pelo dia do envio): só os pedidos com um desses números do SISTEMA.
+   const enviados=Array.isArray(body.enviados)?new Set(body.enviados.map(String)):null;
+   if(enviados)items=items.filter(v=>enviados.has(String(v.bling_number)));
    // `ordem` (08/12/2026, o clique no cabeçalho): o servidor ordena; aqui, qualquer ordem que não a de fábrica vem ao contrário.
    if(body.ordem&&body.ordem!=='data_desc')items=[...items].reverse();
-   return reply(200,{items,total:body.q==='nada'?0:so||fora?items.length:f.total,offset:body.offset,limit:body.limit,...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:OPCOES});
+   return reply(200,{items,total:body.q==='nada'?0:so||fora||enviados?items.length:f.total,offset:body.offset,limit:body.limit,...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:OPCOES});
   }
   if(u.pathname==='/api/erp-local/store-sales/excel')return f.excelResp?reply(...f.excelResp):reply(200,{}, {'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   if(u.pathname==='/api/erp-local/store-sales/labels')return f.labelResp?reply(...f.labelResp):reply(200,{},{'X-Labels-Missing':'0'});

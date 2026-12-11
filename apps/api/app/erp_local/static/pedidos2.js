@@ -11,6 +11,8 @@
 // servidor). Centro de custo e Produtos condições moram no DaVinci (POST /api/produto-regras/lista, o
 // mesmo corpo do Produtos 2) e Chamado também (POST /api/chamados/por-pedidos): a tela monta as listas
 // de SKUs e de números dos filtros e manda ao ERP. Só leitura: nada daqui grava no ERP.
+// 11/12/2026: a Data filtra pelo dia da compra (de fábrica) ou pelo DIA DO ENVIO (o do Controle de Estoque,
+// que mora no DaVinci): o menu Data escolhe (pvDataPor) e o período vira os pedidos enviados nele (pvEnvioResolver).
 // 08/12/2026: a hora da etiqueta, a da impressão, o horário de corte da plataforma e os vídeos do pedido vêm
 // do que o Controle de Estoque e a Devolução guardam (POST /api/pedidos-venda/expedicao, uma vez por página).
 // E a etiqueta imprime daqui pelas rotas do Controle de Estoque (a 1ª impressão é carimbada lá, no DaVinci).
@@ -216,6 +218,11 @@ const pvVisible=()=>pvLayoutColumns().filter(c=>pvShown(c.key));
 let pvPlataformas=new Set(),pvContas=new Set(),pvEquipes=new Set(),pvDataDe='',pvDataAte='';
 // M-257 (02/12/2026): o atalho marcado na Data ('hoje', '7', '30' ou nenhum), só na memória, como De e Até.
 let pvDataAtalho='';
+// 11/12/2026 (Eduardo, comparando com o Controle de Estoque › Pedidos, que filtra pelo dia em que o pedido saiu): o
+// dia que a Data filtra, 'compra' (de fábrica) ou 'envio'. Só na memória, como De e Até: recarregar volta ao dia da
+// compra. Sem De nem Até a escolha não filtra nada (nem vai no corpo).
+let pvDataPor='compra';
+const pvPorEnvio=()=>pvDataPor==='envio'&&!!(pvDataDe||pvDataAte);
 const pvBarNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação',envio:'Envio'};
 const PV_RULE_COLUMNS=['centro_custo','produtos_condicoes','categoria_venda'];
 const PV_LAYOUT_CHECKS=['produtos_categoria','categoria_venda','produtos_condicoes','centro_custo','tag_envio','etiqueta','rastreamento','chamado'];
@@ -735,6 +742,7 @@ function pvBody(){
  else{const doArmazem=pvConsulta()?pvDoGrupo().situacoes:null;if(doArmazem)b.situacoes=[...doArmazem];}
  if(pvDataDe)b.data_de=pvDataDe;
  if(pvDataAte)b.data_ate=pvDataAte;
+ if(pvPorEnvio())b.data_por='envio';
  if(pvLayoutOn('produtos_categoria'))b.categorias=pvLayoutChecked('produtos_categoria');
  if(pvLayoutOn('tag_envio'))b.tags=pvLayoutChecked('tag_envio');
  if(pvLayoutOn('etiqueta'))b.etiqueta=pvLayoutChecked('etiqueta');
@@ -749,6 +757,23 @@ function pvBody(){
  if(pvLayoutOn('chamado'))b.chamado=pvChamadoFiltro();
  if(pvOrdem!==PV_ORDEM_PADRAO)b.ordem=pvOrdem;
  return b;
+}
+// 11/12/2026, Data > "Dia do envio": o dia do envio mora no DaVinci, não no ERP. Quem só consulta manda `data_por` e
+// as datas para a rota dele, que faz a troca no servidor. Quem lê direto no ERP (o administrador) pede aqui os números
+// dos pedidos enviados no período, logo antes de cada leitura da lista e do Excel, e manda `enviados` no lugar das
+// datas (o ERP recusa `data_por`: um período do envio nunca é lido como dia da compra). Nada fica guardado: cada
+// leitura pede de novo. `semLer` (o Excel dos marcados, onde os filtros não contam): só tira as três chaves.
+const PV_ENVIADOS_ROTA='/api/pedidos-venda/enviados',PV_ENVIADOS_ERRO='Não foi possível ler os pedidos enviados no período agora.';
+async function pvEnvioResolver(body,{semLer=false}={}){
+ if(body.data_por!=='envio')return body;
+ const {data_por,data_de,data_ate,...resto}=body;
+ if(semLer)return resto;
+ let r,d=null;
+ try{r=await pvConsultaPost({de:data_de||null,ate:data_ate||null},PV_ENVIADOS_ROTA);d=await r.json().catch(()=>null);}catch(_){throw new Error(PV_ENVIADOS_ERRO);}
+ // A recusa do período (mais de 92 dias, data ruim) diz o que fazer: vale a frase do servidor.
+ if(r.status===422&&typeof d?.detail?.message==='string'&&d.detail.message)throw new Error(d.detail.message);
+ if(!r.ok||!d||!Array.isArray(d.numeros))throw new Error(PV_ENVIADOS_ERRO);
+ return {...resto,enviados:d.numeros.map(String)};
 }
 // loading = pedido ao ERP no caminho; waiting = esperando o DaVinci (regras ou chamados) para montar o corpo.
 let pvLoad={key:null,seq:0,loading:false,waiting:false,error:'',data:null};
@@ -801,7 +826,11 @@ async function loadStoreSales(){
  const seq=++pvLoad.seq;pvLoad.key=key;pvLoad.loading=true;pvLoad.error='';
  let d=null,error='';
  try{
-  const consulta=pvConsulta(),r=consulta?await pvConsultaPost(body):await storePost('/api/erp-local/store-sales/lista',body);d=await r.json().catch(()=>null);
+  // Dia do envio (só quem lê direto no ERP): primeiro os números do período; se essa leitura falhar, a lista NÃO é
+  // pedida (nunca cai para o dia da compra). A chave acima é a do corpo com as datas, sem os números.
+  const consulta=pvConsulta(),pronto=consulta||body.data_por!=='envio'?body:await pvEnvioResolver(body);
+  if(seq!==pvLoad.seq)return;
+  const r=consulta?await pvConsultaPost(pronto):await storePost('/api/erp-local/store-sales/lista',pronto);d=await r.json().catch(()=>null);
   if(!r.ok||!d||!Array.isArray(d.items))throw new Error(consulta?pvConsultaErro(r,d):pvReplyText(d,'Não foi possível ler os pedidos agora.'));
  }catch(e){error=e?.message||'Não foi possível ler os pedidos agora.';d=null;}
  if(seq!==pvLoad.seq)return;
@@ -814,7 +843,7 @@ async function loadStoreSales(){
  if(pvOnList())pvRender();
 }
 // A lista de quem só consulta: a rota do DaVinci, com a sessão da pessoa.
-const pvConsultaPost=body=>fetch(PV_CONSULTA_ROTA,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(body)});
+const pvConsultaPost=(body,rota=PV_CONSULTA_ROTA)=>fetch(rota,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(body)});
 function pvConsultaErro(r,d){
  const det=d?.detail;
  if(r.status===401)return 'Sua sessão terminou. Entre de novo no DaVinci.';
@@ -870,11 +899,15 @@ function pvFilterMenu(key){
 }
 // M-257 (02/12/2026): Limpar; os atalhos Hoje, Últimos 7 dias e Últimos 30 dias (periodoCaixinhas e
 // periodoDoAtalho, do app.js); o traço; De e Até. O botão segue ligado só por De ou Até preenchido.
+// 11/12/2026: entre o Limpar e os atalhos, o dia que a Data filtra (Dia da compra | Dia do envio); atalhos, De e Até
+// valem para os dois. No dia do envio o botão diz "Data do envio" (o Limpar não muda a escolha).
 function pvDataMenu(){
- const open=pvMenu==='data',on=!!(pvDataDe||pvDataAte);
+ const open=pvMenu==='data',on=!!(pvDataDe||pvDataAte),envio=pvDataPor==='envio';
+ const por=(k,label,dica)=>`<label title="${dica}"><input type="radio" name="pv-data-por" data-pv-data-por="${k}"${pvDataPor===k?' checked':''}>${label}</label>`;
+ const dias=`<div class="catalog-bar-options pv-data-por" role="radiogroup" aria-label="Dia que a Data filtra">${por('compra','Dia da compra','O dia em que a venda foi feita')}${por('envio','Dia do envio','O dia em que o pedido saiu, como no Controle de Estoque')}</div>`;
  const line=(k,label,value)=>`<label class="pv-data-linha"><span>${label}</span><input type="date" data-pv-data="${k}" data-pv-focus="data-${k}" value="${esc(value)}" aria-label="Data ${label==='De'?'de':'até'}"></label>`;
- const menu=open?`<div class="catalog-bar-menu lst-menu pv-menu pv-menu-data" data-pv-menu-box="data" role="group" aria-label="Data"><div class="catalog-bar-menu-head"><button type="button" data-pv-data-clear>Limpar</button></div><div class="catalog-bar-options pv-data-atalhos">${periodoCaixinhas('data-pv-data-atalho',pvDataAtalho)}</div><div class="pv-data">${line('de','De',pvDataDe)}${line('ate','Até',pvDataAte)}</div></div>`:'';
- return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${on?' is-filtered':''}" data-pv-menu="data" aria-haspopup="true" aria-expanded="${open}" title="Dia da venda">Data${catalogBarIcons.down}</button>${menu}</div>`;
+ const menu=open?`<div class="catalog-bar-menu lst-menu pv-menu pv-menu-data" data-pv-menu-box="data" role="group" aria-label="Data"><div class="catalog-bar-menu-head"><button type="button" data-pv-data-clear>Limpar</button></div>${dias}<div class="catalog-bar-options pv-data-atalhos">${periodoCaixinhas('data-pv-data-atalho',pvDataAtalho)}</div><div class="pv-data">${line('de','De',pvDataDe)}${line('ate','Até',pvDataAte)}</div></div>`:'';
+ return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${on?' is-filtered':''}" data-pv-menu="data" aria-haspopup="true" aria-expanded="${open}" title="${envio?'Dia do envio: o dia em que o pedido saiu':'Dia da venda'}">${envio?'Data do envio':'Data'}${catalogBarIcons.down}</button>${menu}</div>`;
 }
 // M-257: De e Até de novo pelo atalho marcado (hoje em Brasília); true se mudaram (e a lista volta à 1ª página).
 function pvDataAtalhoRefaz(){
@@ -1176,7 +1209,7 @@ function storeSalesPage(){
 // ─── Desenho, foco e rolagem ─────────────────────────────────────────────────────────────────────
 // Redesenha mantendo o foco (e o cursor) onde a pessoa estava, a rolagem da página, a da moldura e as do Layout: a do
 // menu e a de cada "Filtrar" aberto (busca nova de Produtos ou SKU volta ao alto).
-const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-ordem-original','data-pv-excel','data-pv-refresh','data-pv-data-clear','data-pv-data-atalho'];
+const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-ordem-original','data-pv-excel','data-pv-refresh','data-pv-data-clear','data-pv-data-atalho','data-pv-data-por'];
 const pvSel=v=>String(v).replace(/["\\]/g,'\\$&');
 function pvFocusOf(el){
  if(!el||el===document.body||!el.getAttribute||!el.closest?.('#content'))return '';
@@ -1307,7 +1340,9 @@ async function pvExcel(){
    if(pvUrg.state==='erro')throw new Error('Não foi possível ler os pedidos da Logística agora.');
    if(pvUrg.lendo||pvUrg.state!=='ok')throw new Error('Lendo os pedidos da Logística; tente de novo em instantes.');
   }
-  const body={...pvBody(),colunas:cols};
+  // 11/12/2026: com a Data no dia do envio a planilha sai com os mesmos pedidos da lista (os enviados no período,
+  // lidos agora); com pedidos marcados os filtros não contam e nada é lido.
+  const body=await pvEnvioResolver({...pvBody(),colunas:cols},{semLer:pvPicks.size>0});
   if(pvPicks.size)body.marcados=[...pvPicks.values()];
   const porSku={};
   if(cols.includes('categoria_venda'))porSku.categoria_venda=pvPorSku('categoria_venda');
@@ -1474,6 +1509,9 @@ document.addEventListener('change',e=>{
  if(value){const key=value.dataset.pvLvalue,off=new Set(pvOff[key]);if(value.checked)off.delete(value.value);else off.add(value.value);pvOff[key]=off;pvChanged();return;}
  const sku=e.target.closest('[data-pv-skuopt]');
  if(sku){const key=sku.dataset.pvSkuopt,picked=new Set(pvSkuPick[key]);if(sku.checked)picked.add(sku.value);else picked.delete(sku.value);pvSkuPick[key]=picked;pvChanged();return;}
+ // 11/12/2026: o dia que a Data filtra (compra ou envio); sem De nem Até o corpo não muda e nada é lido.
+ const por=e.target.closest('[data-pv-data-por]');
+ if(por){if(por.checked){pvDataPor=por.dataset.pvDataPor==='envio'?'envio':'compra';pvChanged();}return;}
  // M-257 (02/12/2026): marcar um atalho da Data troca o outro e o que estiver em De e Até; desmarcar
  // esvazia os dois, como o Limpar. Um clique, uma leitura. Mexer em De ou Até desmarca o atalho.
  const atalho=e.target.closest('[data-pv-data-atalho]');

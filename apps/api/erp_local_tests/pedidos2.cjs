@@ -236,8 +236,9 @@ test('M-176: the bar filters send the contract body (nothing or all checked = no
  assert.deepEqual(e.last().situacoes,[6,21]);assert.equal(d.querySelector('[data-pv-menu="situacao"]').textContent.trim(),'Situação (2)');
  d.querySelector('[data-pv-none="situacao"]').click();await settle();assert.equal(e.last().situacoes,undefined);assert.equal(d.querySelector('[data-pv-menu="situacao"]').textContent.trim(),'Situação');
  // Data: "Limpar" no alto; M-257 (02/12/2026): os atalhos Hoje, Últimos 7 dias e Últimos 30 dias, nada
- // marcado; o traço; De e Até (o resto dos atalhos no teste da M-257).
- box=e.menu('data');assert.deepEqual([...box.querySelectorAll('button,label')].map(x=>x.textContent.trim()),['Limpar','Hoje','Últimos 7 dias','Últimos 30 dias','De','Até']);
+ // marcado; o traço; De e Até (o resto dos atalhos no teste da M-257). 11/12/2026: entre o Limpar e os atalhos, o
+ // dia que a Data filtra (Dia da compra, de fábrica, ou Dia do envio; os testes dele mais abaixo).
+ box=e.menu('data');assert.deepEqual([...box.querySelectorAll('button,label')].map(x=>x.textContent.trim()),['Limpar','Dia da compra','Dia do envio','Hoje','Últimos 7 dias','Últimos 30 dias','De','Até']);
  assert.deepEqual([...box.querySelectorAll('[data-pv-data-atalho]')].map(c=>c.checked),[false,false,false]);
  assert.deepEqual([...box.querySelectorAll('.pv-data-linha span')].map(s=>s.textContent),['De','Até']);
  e.change(Object.assign(d.querySelector('[data-pv-data="de"]'),{value:'2026-10-31'}));await settle();
@@ -288,9 +289,9 @@ test('M-257: Data has Limpar, Hoje / Últimos 7 dias / Últimos 30 dias, the lin
  assert.deepEqual(e.lists().map(c=>c.body),[sem]);
  assert.equal(t.botao().textContent.trim(),'Data');assert.equal(t.botao().title,'Dia da venda');assert.equal(t.botao().classList.contains('is-filtered'),false);
  let box=t.abre();
- // A ordem: Limpar; as três caixinhas; o traço (o de cima de De e Até); De e Até.
- assert.deepEqual([...box.children].map(c=>c.className),['catalog-bar-menu-head','catalog-bar-options pv-data-atalhos','pv-data']);
- assert.deepEqual([...box.querySelectorAll('button,label')].map(x=>x.textContent.trim()),['Limpar','Hoje','Últimos 7 dias','Últimos 30 dias','De','Até']);
+ // A ordem: Limpar; o dia que a Data filtra (11/12/2026); as três caixinhas; o traço (o de cima de De e Até); De e Até.
+ assert.deepEqual([...box.children].map(c=>c.className),['catalog-bar-menu-head','catalog-bar-options pv-data-por','catalog-bar-options pv-data-atalhos','pv-data']);
+ assert.deepEqual([...box.querySelectorAll('button,label')].map(x=>x.textContent.trim()),['Limpar','Dia da compra','Dia do envio','Hoje','Últimos 7 dias','Últimos 30 dias','De','Até']);
  assert.deepEqual(t.marcadas(),[]);assert.deepEqual(t.campos(),['','']);
  assert.doesNotMatch(box.textContent,/Bling|\blojas?\b/i);
  // As caixinhas das outras da barra: 16px na cor do tema, texto 12px em linhas de 24px (4 + 16 + 4); o
@@ -449,6 +450,213 @@ test('M-257: the answer of the last click is the one that stays (a slower answer
  falha=false;d.querySelector('[data-pv-retry]').click();await settle();
  assert.equal(d.querySelector('.lst-erro'),null);assert.deepEqual([e.last().data_de,e.last().data_ate],['2026-11-03','2026-12-02']);
  t.abre();assert.deepEqual(t.marcadas(),['30']);
+});
+
+// ─── 11/12/2026: a Data pelo DIA DO ENVIO ────────────────────────────────────────────────────────
+// Eduardo comparou o Controle de Estoque › Pedidos (51 pedidos enviados em 10/12) com esta lista (18): a tela antiga
+// filtra pelo dia em que o pedido saiu (bling_orders.em_andamento_data, no DaVinci) e esta, pelo dia da compra. O menu
+// Data ganhou a escolha "Dia da compra | Dia do envio" (só na memória, como De e Até). O ERP não tem o dia do envio:
+// quem lê a lista direto nele (o administrador) pede antes ao DaVinci os números dos pedidos enviados no período (POST
+// /api/pedidos-venda/enviados) e manda `enviados` no lugar das datas; quem só consulta manda `data_por: "envio"` para a
+// rota dele, que faz a troca no servidor.
+const ENVIADOS_ROTA='/api/pedidos-venda/enviados',LISTA_ROTA='/api/erp-local/store-sales/lista',EXCEL_ROTA='/api/erp-local/store-sales/excel';
+const ENVIADOS_ERRO='Não foi possível ler os pedidos enviados no período agora.',PERIODO_GRANDE='Dia do envio: escolha um período de até 92 dias.';
+function envioTela(e){
+ const d=e.d;
+ return {
+  dia:k=>d.querySelector(`[data-pv-data-por="${k}"]`),
+  vale:()=>[...d.querySelectorAll('[data-pv-data-por]')].filter(c=>c.checked).map(c=>c.dataset.pvDataPor),
+  enviados:()=>e.calls(ENVIADOS_ROTA),
+  // O que foi pedido desde a chamada de número `desde`, na ordem (os números do período sempre antes da lista).
+  ordem:desde=>e.f.calls.slice(desde).filter(c=>[ENVIADOS_ROTA,LISTA_ROTA,EXCEL_ROTA].includes(c.path)).map(c=>c.path),
+  erro:()=>d.querySelector('.lst-erro')?.textContent??null,
+ };
+}
+// Sessenta pedidos (mais de uma página) com o número do sistema de cada um.
+function muitosPedidos(e){
+ const molde=e.f.vendas[0],vendas=Array.from({length:60},(_,i)=>({...molde,number:`20000198631${String(i).padStart(5,'0')}`,bling_number:String(320000+i)}));
+ e.f.vendas=vendas;e.f.enviados=vendas.map(v=>v.bling_number);
+ return e.f.enviados;
+}
+
+test('11/12: the Data menu chooses the day it filters — Dia da compra (the button, the tip and the body of always) or Dia do envio: without De and Até nothing is read; with a period the screen first asks DaVinci for the orders shipped in it and sends `enviados` to the ERP in the place of the dates, on every reading (shortcut, typed date, page); back on the purchase the dates go as always; Limpar keeps the choice; nothing is kept in the browser',async()=>{
+ const e=await setup({enviados:['311299','310854']}),d=e.d,t=dataTela(e),v=envioTela(e);relogio(e,'2026-12-11T10:00:00-03:00');
+ const sem={situacoes:[6],offset:0,limit:50},doEnvio={...sem,enviados:['311299','310854']};
+ // Abre no dia da compra: o botão, a dica e o corpo de sempre; nada é pedido ao DaVinci.
+ assert.deepEqual(e.lists().map(c=>c.body),[sem]);assert.deepEqual(v.enviados(),[]);
+ assert.equal(t.botao().textContent.trim(),'Data');assert.equal(t.botao().title,'Dia da venda');
+ const box=t.abre(),dias=box.querySelector('.pv-data-por');
+ assert.equal(dias.getAttribute('role'),'radiogroup');assert.equal(dias.getAttribute('aria-label'),'Dia que a Data filtra');
+ assert.deepEqual([...dias.querySelectorAll('label')].map(l=>{const c=l.querySelector('input');return [l.textContent,l.title,c.type,c.name,c.dataset.pvDataPor,c.checked];}),
+  [['Dia da compra','O dia em que a venda foi feita','radio','pv-data-por','compra',true],['Dia do envio','O dia em que o pedido saiu, como no Controle de Estoque','radio','pv-data-por','envio',false]]);
+ assert.doesNotMatch(box.textContent,/Bling|\blojas?\b/i);
+ // As bolinhas da barra (16px, texto de 12px), sem o traço de cima e com o traço embaixo, que as separa dos atalhos.
+ assert.ok(v.dia('envio').closest('.lst-menu .catalog-bar-options'),'a regra das caixinhas da barra');
+ assert.deepEqual([e.css(v.dia('envio')).width,e.css(v.dia('envio')).height,e.css(v.dia('envio').closest('label')).fontSize],['16px','16px','12px']);
+ assert.ok(realCss.includes('.catalog-bar .pv-data-por{border-top:0;border-bottom:1px solid rgb(229,231,235);padding:0 0 4px;margin-bottom:4px}'));
+ assert.equal(e.css(dias).paddingTop,'0px');assert.match(e.css(dias).borderBottom,/^1px solid/);
+ // Dia do envio sem De nem Até: nada é lido (o corpo não mudou); o botão diz qual dia vale e continua apagado.
+ let antes=e.f.calls.length;
+ v.dia('envio').focus();e.change(v.dia('envio'),true);await settle();
+ assert.equal(e.f.calls.length,antes,'sem período, nada a ler');
+ assert.ok(t.aberto(),'o menu continua aberto');assert.deepEqual(v.vale(),['envio']);assert.equal(d.activeElement,v.dia('envio'),'o foco continua na bolinha');
+ assert.equal(t.botao().textContent.trim(),'Data do envio');assert.equal(t.botao().title,'Dia do envio: o dia em que o pedido saiu');assert.equal(t.botao().classList.contains('is-filtered'),false);
+ // Hoje: primeiro os números do período (DaVinci, com a sessão da pessoa), depois a lista com eles, SEM as datas.
+ antes=e.f.calls.length;
+ e.change(t.caixa('hoje'),true);await settle();
+ assert.deepEqual(v.ordem(antes),[ENVIADOS_ROTA,LISTA_ROTA],'um clique: os números e a lista, nessa ordem, uma vez cada');
+ assert.deepEqual(v.enviados().map(c=>[c.method,c.body,c.credentials,c.headers['X-ERP-Local']]),[['POST',{de:'2026-12-11',ate:'2026-12-11'},'same-origin',undefined]]);
+ assert.deepEqual(e.last(),doEnvio);
+ for(const k of ['data_de','data_ate','data_por'])assert.ok(!(k in e.last()),`${k} não vai ao ERP`);
+ assert.deepEqual(t.marcadas(),['hoje']);assert.deepEqual(t.campos(),['2026-12-11','2026-12-11']);assert.deepEqual(v.vale(),['envio']);
+ assert.equal(t.botao().textContent.trim(),'Data do envio');assert.ok(t.botao().classList.contains('is-filtered'));
+ assert.equal(d.querySelector('[data-pv-count]').textContent,'2 pedidos · 0 selecionados');
+ assert.deepEqual([...d.querySelectorAll('tr[data-pv-row]')].map(tr=>tr.dataset.pvRow.split('|').at(-1)),['2000016301250687','261130KQCTTCRB']);
+ // Últimos 7 dias, Últimos 30 dias e as datas digitadas (só De = sem teto; só Até = o servidor conta a janela).
+ for(const [faz,periodo] of [[()=>e.change(t.caixa('7'),true),{de:'2026-12-05',ate:'2026-12-11'}],[()=>e.change(t.caixa('30'),true),{de:'2026-11-12',ate:'2026-12-11'}],
+  [()=>t.digita('ate',''),{de:'2026-11-12',ate:null}],[()=>t.digita('de','2026-12-10'),{de:'2026-12-10',ate:null}],[()=>t.digita('ate','2026-12-10'),{de:'2026-12-10',ate:'2026-12-10'}],[()=>t.digita('de',''),{de:null,ate:'2026-12-10'}]]){
+  antes=e.f.calls.length;faz();await settle();
+  assert.deepEqual(v.ordem(antes),[ENVIADOS_ROTA,LISTA_ROTA]);assert.deepEqual(v.enviados().at(-1).body,periodo);assert.deepEqual(e.last(),doEnvio);
+ }
+ // Com outro filtro junto: o período é lido de novo e os dois valem.
+ e.change(t.caixa('hoje'),true);await settle();
+ antes=e.f.calls.length;e.menu('situacao');e.change(e.option('data-pv-option','situacao','21'),true);await settle();
+ assert.deepEqual(v.ordem(antes),[ENVIADOS_ROTA,LISTA_ROTA]);assert.deepEqual(e.last(),{...doEnvio,situacoes:[6,21]});
+ e.change(e.option('data-pv-option','situacao','21'),false);await settle();
+ // Mais de uma página: a Próxima lê os números de novo e leva os mesmos, no offset 50.
+ const muitos=muitosPedidos(e);
+ d.querySelector('[data-pv-refresh]').click();await settle(12);
+ assert.equal(d.querySelector('.pv-pager span').textContent,'1–50 de 60');
+ antes=e.f.calls.length;d.querySelector('[data-pv-page="1"]').click();await settle();
+ assert.deepEqual(v.ordem(antes),[ENVIADOS_ROTA,LISTA_ROTA]);assert.deepEqual(v.enviados().at(-1).body,{de:'2026-12-11',ate:'2026-12-11'});
+ assert.deepEqual(e.last(),{situacoes:[6],enviados:muitos,offset:50,limit:50});assert.equal(d.querySelector('.pv-pager span').textContent,'51–60 de 60');
+ // De volta ao dia da compra: as datas vão como sempre e nada é pedido ao DaVinci; o botão volta a "Data", aceso.
+ antes=e.f.calls.length;const lidos=v.enviados().length;
+ t.abre();e.change(v.dia('compra'),true);await settle();
+ assert.deepEqual(v.ordem(antes),[LISTA_ROTA]);assert.equal(v.enviados().length,lidos);
+ assert.deepEqual(e.last(),{...sem,data_de:'2026-12-11',data_ate:'2026-12-11'});assert.deepEqual(v.vale(),['compra']);
+ assert.equal(t.botao().textContent.trim(),'Data');assert.equal(t.botao().title,'Dia da venda');assert.ok(t.botao().classList.contains('is-filtered'));
+ // Limpar esvazia o atalho, De e Até e NÃO muda o dia escolhido (o botão continua dizendo qual vale).
+ e.change(v.dia('envio'),true);await settle();
+ antes=e.f.calls.length;d.querySelector('[data-pv-data-clear]').click();await settle();
+ assert.deepEqual(v.ordem(antes),[LISTA_ROTA],'sem período não há o que pedir ao DaVinci');assert.deepEqual(e.last(),sem);
+ assert.deepEqual(t.marcadas(),[]);assert.deepEqual(t.campos(),['','']);assert.deepEqual(v.vale(),['envio']);
+ assert.equal(t.botao().textContent.trim(),'Data do envio');assert.equal(t.botao().classList.contains('is-filtered'),false);
+ // Redesenhar não fecha o menu nem muda a escolha.
+ e.w.eval('render()');assert.ok(t.aberto());assert.deepEqual(v.vale(),['envio']);
+ // Nada fica guardado no navegador: recarregar volta ao dia da compra.
+ e.change(t.caixa('30'),true);await settle();
+ const chaves=s=>Array.from({length:s.length},(_,i)=>s.key(i)).filter(k=>/data|atalho|periodo|dias|envi/i.test(k));
+ assert.deepEqual(chaves(e.w.localStorage),[]);assert.deepEqual(chaves(e.w.sessionStorage),[]);
+ const r=await setup({enviados:['311299']}),rt=dataTela(r),rv=envioTela(r);
+ assert.deepEqual(r.lists().map(c=>c.body),[sem]);assert.deepEqual(rv.enviados(),[]);rt.abre();
+ assert.deepEqual(rv.vale(),['compra']);assert.equal(rt.botao().textContent.trim(),'Data');assert.deepEqual(rt.campos(),['','']);
+});
+
+test('11/12: the Excel follows the day of the shipment — without marked orders it reads the shipped ones of the period and sends `enviados` (no dates) to the ERP, the same filter of the list; with marked orders the filters do not count and nothing is read; if the reading fails no sheet comes out (never the one of the purchase day)',async()=>{
+ const e=await setup({enviados:['311299','310854']}),d=e.d,t=dataTela(e),v=envioTela(e);relogio(e,'2026-12-11T10:00:00-03:00');
+ t.abre();e.change(v.dia('envio'),true);await settle();e.change(t.caixa('hoje'),true);await settle();
+ let antes=e.f.calls.length;
+ d.querySelector('[data-pv-excel]').click();await settle();
+ assert.deepEqual(v.ordem(antes),[ENVIADOS_ROTA,EXCEL_ROTA],'os números do período antes da planilha; a lista não é lida de novo');
+ assert.deepEqual(v.enviados().at(-1).body,{de:'2026-12-11',ate:'2026-12-11'});
+ let {colunas,...excel}=e.calls(EXCEL_ROTA).at(-1).body;
+ assert.ok(colunas.length);assert.deepEqual(excel,{situacoes:[6],enviados:['311299','310854']});
+ assert.deepEqual(e.downloads,['pedidos.xlsx']);assert.equal(e.notice(),'Planilha com 2 pedidos baixada.');
+ // Com pedidos marcados os filtros não contam: nada é lido e o corpo vai sem o dia, as datas e os números.
+ e.change(e.row('261130KQCTTCRB').querySelector('[data-pv-pick]'),true);
+ antes=e.f.calls.length;
+ d.querySelector('[data-pv-excel]').click();await settle();
+ assert.deepEqual(v.ordem(antes),[EXCEL_ROTA]);
+ ({colunas,...excel}=e.calls(EXCEL_ROTA).at(-1).body);
+ assert.deepEqual(excel,{situacoes:[6],marcados:[{channel:'shopee',store_id:VORTAN,number:'261130KQCTTCRB'}]});
+ assert.equal(e.notice(),'Planilha com 1 pedido marcado baixada.');
+ // A leitura dos enviados falhou: a planilha não é pedida e a tela diz por quê.
+ d.querySelector('[data-pv-picks-clear]').click();
+ e.f.enviadosErro=true;antes=e.f.calls.length;
+ d.querySelector('[data-pv-excel]').click();await settle();
+ assert.deepEqual(v.ordem(antes),[ENVIADOS_ROTA]);assert.equal(e.notice(),ENVIADOS_ERRO);assert.ok(d.getElementById('notice').classList.contains('error'));
+ assert.deepEqual(e.downloads,['pedidos.xlsx','pedidos.xlsx']);
+ // No dia da compra a planilha sai como sempre, sem pedir nada ao DaVinci.
+ e.f.enviadosErro=false;t.abre();e.change(v.dia('compra'),true);await settle();
+ antes=e.f.calls.length;d.querySelector('[data-pv-excel]').click();await settle();
+ assert.deepEqual(v.ordem(antes),[EXCEL_ROTA]);
+ ({colunas,...excel}=e.calls(EXCEL_ROTA).at(-1).body);
+ assert.deepEqual(excel,{situacoes:[6],data_de:'2026-12-11',data_ate:'2026-12-11'});
+});
+
+test('11/12: when the reading of the shipped orders fails the list is NOT asked (it never falls back to the purchase day) — the reason with Tentar de novo, the choice and the shortcut stay; the refusal of the period shows the server\'s sentence; the answer of the last click is the one that stays',async()=>{
+ let lento=null;
+ const resposta=(status,data)=>({ok:status<400,status,headers:{get:()=>null},json:async()=>data});
+ const e=await setup({enviados:['311299'],rotas:async({u,body})=>{
+  // Os números de "Hoje" demoram (e trazem um pedido que os outros períodos não têm).
+  if(u.pathname===ENVIADOS_ROTA&&lento&&body.de==='2026-12-11'){await lento.gate;return resposta(200,{de:body.de,ate:body.ate,numeros:['310854']});}
+  return null;
+ }});
+ const d=e.d,t=dataTela(e),v=envioTela(e);relogio(e,'2026-12-11T10:00:00-03:00');
+ const comOsNumeros={situacoes:[6],enviados:['311299'],offset:0,limit:50};
+ t.abre();e.change(v.dia('envio'),true);await settle();
+ // O DaVinci fora do ar: a lista não é pedida, nem com as datas (seria o dia da compra) nem sem filtro.
+ e.f.enviadosErro=true;
+ let antes=e.f.calls.length;
+ e.change(t.caixa('hoje'),true);await settle();
+ assert.deepEqual(v.ordem(antes),[ENVIADOS_ROTA]);
+ assert.equal(v.erro(),`${ENVIADOS_ERRO} Tentar de novo`);
+ assert.ok(t.aberto());assert.deepEqual(t.marcadas(),['hoje']);assert.deepEqual(v.vale(),['envio']);
+ assert.equal(t.botao().textContent.trim(),'Data do envio');assert.ok(t.botao().classList.contains('is-filtered'));
+ // Tentar de novo ainda fora: pede os números outra vez e continua sem pedir a lista.
+ antes=e.f.calls.length;d.querySelector('[data-pv-retry]').click();await settle();
+ assert.deepEqual(v.ordem(antes),[ENVIADOS_ROTA]);assert.equal(v.erro(),`${ENVIADOS_ERRO} Tentar de novo`);
+ // De volta: lê tudo de novo, os números e a lista.
+ e.f.enviadosErro=false;antes=e.f.calls.length;
+ d.querySelector('[data-pv-retry]').click();await settle();
+ assert.deepEqual(v.ordem(antes),[ENVIADOS_ROTA,LISTA_ROTA]);assert.equal(v.erro(),null);assert.deepEqual(e.last(),comOsNumeros);
+ t.abre();assert.deepEqual(t.marcadas(),['hoje']);assert.deepEqual(v.vale(),['envio']);
+ // Uma resposta que não é a lista de números (uma API sem a rota, um corpo estranho): o mesmo aviso, sem lista.
+ for(const estranha of [[404,{detail:'Not Found'}],[200,{}],[200,{numeros:'311299'}],[403,{detail:{code:'erp_sem_acesso',message:'Sem acesso.'}}]]){
+  e.f.enviadosResp=estranha;antes=e.f.calls.length;
+  d.querySelector('[data-pv-refresh]').click();await settle(12);
+  assert.deepEqual(v.ordem(antes),[ENVIADOS_ROTA],JSON.stringify(estranha));assert.equal(v.erro(),`${ENVIADOS_ERRO} Tentar de novo`);
+ }
+ // A recusa do período (mais de 92 dias): a frase do servidor, que diz o que fazer.
+ e.f.enviadosResp=[422,{detail:{code:'filtro_invalido',message:PERIODO_GRANDE}}];antes=e.f.calls.length;
+ t.abre();t.digita('de','2026-01-01');await settle();
+ assert.deepEqual(v.ordem(antes),[ENVIADOS_ROTA]);assert.deepEqual(v.enviados().at(-1).body,{de:'2026-01-01',ate:'2026-12-11'});
+ assert.equal(v.erro(),`${PERIODO_GRANDE} Tentar de novo`);
+ // O Atualizar com o DaVinci de volta limpa o aviso.
+ e.f.enviadosResp=null;t.digita('de','2026-12-01');await settle();
+ assert.equal(v.erro(),null);assert.deepEqual(e.last(),comOsNumeros);
+ // Vale o último clique: os números de "Hoje" chegam depois dos de "Últimos 7 dias" e não entram.
+ let abrir;lento={gate:new Promise(r=>{abrir=r;})};
+ e.change(t.caixa('hoje'),true);await settle();
+ assert.equal(d.querySelector('section.pv-list').classList.contains('is-loading'),true);
+ antes=e.lists().length;
+ e.change(t.caixa('7'),true);await settle();
+ assert.equal(e.lists().length,antes+1);assert.deepEqual(e.last(),comOsNumeros);assert.deepEqual(v.enviados().at(-1).body,{de:'2026-12-05',ate:'2026-12-11'});
+ abrir();await settle();await settle();
+ assert.equal(e.lists().length,antes+1,'os números atrasados do Hoje não pedem lista nenhuma');
+ assert.ok(e.lists().every(c=>!(c.body.enviados||[]).includes('310854')));
+ assert.deepEqual(t.marcadas(),['7']);assert.equal(d.querySelector('[data-pv-count]').textContent,'1 pedido · 0 selecionados');
+ assert.equal(d.querySelector('section.pv-list').classList.contains('is-loading'),false);
+});
+
+test('11/12: with the shortcut Hoje on the day of the shipment, after midnight the Atualizar asks for the orders shipped on the new day and goes back to the first page (as M-257 does for the purchase day)',async()=>{
+ const e=await setup(),d=e.d,t=dataTela(e),v=envioTela(e),acerta=relogio(e,'2026-12-10T23:58:00-03:00');
+ const muitos=muitosPedidos(e);
+ t.abre();e.change(v.dia('envio'),true);await settle();e.change(t.caixa('hoje'),true);await settle();
+ assert.deepEqual(v.enviados().at(-1).body,{de:'2026-12-10',ate:'2026-12-10'});
+ d.querySelector('[data-pv-page="1"]').click();await settle();
+ assert.deepEqual(e.last(),{situacoes:[6],enviados:muitos,offset:50,limit:50});
+ // No mesmo dia o Atualizar fica na página (e lê os números de novo: um pedido pode ter saído agora).
+ let antes=e.f.calls.length;
+ d.querySelector('[data-pv-refresh]').click();await settle(12);
+ assert.deepEqual(v.ordem(antes),[ENVIADOS_ROTA,LISTA_ROTA]);assert.deepEqual(v.enviados().at(-1).body,{de:'2026-12-10',ate:'2026-12-10'});assert.equal(e.last().offset,50);
+ // Virou o dia: os enviados do dia novo, na 1ª página.
+ acerta('2026-12-11T00:01:00-03:00');antes=e.f.calls.length;
+ d.querySelector('[data-pv-refresh]').click();await settle(12);
+ assert.deepEqual(v.ordem(antes),[ENVIADOS_ROTA,LISTA_ROTA]);assert.deepEqual(v.enviados().at(-1).body,{de:'2026-12-11',ate:'2026-12-11'});
+ assert.deepEqual(e.last(),{situacoes:[6],enviados:muitos,offset:0,limit:50});assert.equal(d.querySelector('.pv-pager span').textContent,'1–50 de 60');
+ t.abre();assert.deepEqual(t.marcadas(),['hoje']);assert.deepEqual(t.campos(),['2026-12-11','2026-12-11']);assert.deepEqual(v.vale(),['envio']);
 });
 
 // M-257 (02/12/2026): "uma função só" com a aba Movimentação do Estoque (M-256): os atalhos da Data e a
@@ -2515,6 +2723,70 @@ test('11/12 consulta: the warehouse staff (the server fences the list on Em aber
  // Uma lista vazia de situações não é trava (nada a abrir de uma vez): Em aberto, como sempre.
  const vazia=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:[],sem_layout:true,situacoes:[]}}});
  assert.deepEqual(vazia.consultas().map(c=>c.body),[{situacoes:[6],offset:0,limit:50}]);
+});
+
+test('11/12 consulta: who only consults has the same choice in the Data menu — the screen sends `data_por: "envio"` with De and Até to DaVinci\'s own route (the server swaps the period for the shipped orders, inside the person\'s fence) and never asks for the numbers; the Atualizar, the reading of every minute and the page keep it; the refusal of the period shows the server\'s sentence; the warehouse staff with the Layout locked have it too',async()=>{
+ const e=await setupConsulta(EU_PEDIDOS),d=e.d,t=dataTela(e),v=envioTela(e);relogio(e,'2026-12-11T10:00:00-03:00');
+ const sem={situacoes:[6],offset:0,limit:50},hoje={...sem,data_de:'2026-12-11',data_ate:'2026-12-11',data_por:'envio'};
+ assert.deepEqual(e.consultas().map(c=>c.body),[sem]);
+ t.abre();
+ assert.deepEqual([...d.querySelectorAll('[data-pv-menu-box="data"] .pv-data-por label')].map(l=>l.textContent),['Dia da compra','Dia do envio']);
+ assert.deepEqual(v.vale(),['compra']);assert.equal(t.botao().textContent.trim(),'Data');
+ // Dia do envio sem De nem Até: nada a ler.
+ e.change(v.dia('envio'),true);await settle();
+ assert.equal(e.consultas().length,1);assert.equal(t.botao().textContent.trim(),'Data do envio');assert.equal(t.botao().classList.contains('is-filtered'),false);
+ // Hoje: um pedido só, à rota do DaVinci, com o dia que vale e as datas; os números nunca passam pelo navegador.
+ e.change(t.caixa('hoje'),true);await settle();
+ assert.equal(e.consultas().length,2);assert.deepEqual(e.ultima(),hoje);
+ assert.ok(!('enviados' in e.ultima())&&!('cerca' in e.ultima()),'os números e a cerca são do servidor');
+ assert.ok(t.botao().classList.contains('is-filtered'));
+ // O Atualizar e a releitura de cada minuto mantêm o dia do envio.
+ d.querySelector('[data-pv-refresh]').click();await settle();
+ assert.equal(e.consultas().length,3);assert.deepEqual(e.ultima(),hoje);
+ e.w.eval('pvConsultaReler()');await settle();
+ assert.equal(e.consultas().length,4);assert.deepEqual(e.ultima(),hoje);
+ // A Próxima também; outro filtro junto volta à 1ª página.
+ d.querySelector('[data-pv-page="1"]').click();await settle();assert.deepEqual(e.ultima(),{...hoje,offset:50});
+ e.menu('situacao');e.change(e.option('data-pv-option','situacao','21'),true);await settle();
+ assert.deepEqual(e.ultima(),{...hoje,situacoes:[6,21]});
+ e.change(e.option('data-pv-option','situacao','21'),false);await settle();
+ // A recusa do período (mais de 92 dias): a frase do servidor, com Tentar de novo.
+ e.f.consultaResp=[422,{detail:{code:'filtro_invalido',message:PERIODO_GRANDE}}];
+ t.abre();t.digita('de','2026-01-01');await settle();
+ assert.deepEqual(e.ultima(),{...sem,data_de:'2026-01-01',data_ate:'2026-12-11',data_por:'envio'});
+ assert.equal(v.erro(),`${PERIODO_GRANDE} Tentar de novo`);
+ e.f.consultaResp=null;
+ // De volta ao dia da compra: o corpo de sempre, sem `data_por`.
+ t.abre();e.change(v.dia('compra'),true);await settle();
+ assert.deepEqual(e.ultima(),{...sem,data_de:'2026-01-01',data_ate:'2026-12-11'});assert.equal(v.erro(),null);
+ assert.equal(t.botao().textContent.trim(),'Data');
+ // Limpar no dia do envio: sem datas, o corpo de fábrica (e a escolha fica).
+ e.change(v.dia('envio'),true);await settle();
+ d.querySelector('[data-pv-data-clear]').click();await settle();
+ assert.deepEqual(e.ultima(),sem);assert.deepEqual(v.vale(),['envio']);
+ // Do começo ao fim: a rota dos números (só de quem lê direto no ERP) nunca foi chamada e nada foi barrado.
+ assert.deepEqual(v.enviados(),[]);
+ assert.ok(e.caminhos().every(c=>[...SO_PEDIDOS,'/api/pedidos-venda/logistica','/api/pedidos-venda/chamados'].includes(c)),JSON.stringify(e.caminhos()));
+ assert.deepEqual(e.n.barrados(),[]);
+ assert.ok(!fs.readFileSync(path.join(assets,'nivel.js'),'utf8').includes(ENVIADOS_ROTA),'a rota dos números não é de quem só consulta');
+ // O pessoal de armazém (o Layout travado, as três situações de uma vez): a mesma escolha, junto com a Situação.
+ const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio'],sem_layout:true,situacoes:[6,21,15]}};
+ const opcoes={...CONSULTA_OPCOES,situacoes:[{id:6,nome:'Em aberto'},{id:15,nome:'Em andamento'},{id:21,nome:'Em digitação'}]};
+ const a=await setupConsulta({...EU_PEDIDOS,permissions:{controle_estoque:{view:true,edit:true}},colunas:trava},{prepara:f=>{f.opcoes=opcoes;}}),at=dataTela(a),av=envioTela(a);
+ relogio(a,'2026-12-11T10:00:00-03:00');
+ assert.equal(a.d.querySelector('[data-pv-menu="layout"]'),null,'sem o botão Layout');
+ assert.deepEqual(a.consultas().map(c=>c.body),[{offset:0,limit:50}]);
+ at.abre();
+ assert.deepEqual([...a.d.querySelectorAll('[data-pv-data-por]')].map(c=>[c.dataset.pvDataPor,c.checked]),[['compra',true],['envio',false]]);
+ a.change(av.dia('envio'),true);await settle();a.change(at.caixa('hoje'),true);await settle();
+ const doArmazem={data_de:'2026-12-11',data_ate:'2026-12-11',data_por:'envio',offset:0,limit:50};
+ assert.deepEqual(a.ultima(),doArmazem);assert.equal(at.botao().textContent.trim(),'Data do envio');
+ // "Em andamento + Dia do envio de hoje": o que a tela antiga chamava de enviados do dia.
+ a.menu('situacao');a.change(a.option('data-pv-option','situacao','15'),true);await settle();
+ assert.deepEqual(a.ultima(),{...doArmazem,situacoes:[15]});
+ a.d.querySelector('[data-pv-refresh]').click();await settle();
+ assert.deepEqual(a.ultima(),{...doArmazem,situacoes:[15]});
+ assert.deepEqual(av.enviados(),[]);assert.deepEqual(a.n.barrados(),[]);
 });
 
 test('09/12 consulta: which screen opens — Pedidos for who came by it (#orders) or has no Estoque; the ERP menus, the back button and the quick search do nothing; without erp_pedidos nothing of it is asked',async()=>{
