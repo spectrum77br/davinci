@@ -109,6 +109,24 @@ async function principal() {
   assert.match(rotas, /so_leitura=await reembolsos\.virada\(session\) is not None/)
   assert.equal((rotas.match(/await _so_leitura_depois_da_virada\(session\)/g) || []).length, 3)
 
+  // ------------------------------------------------ M-752: fora do menu; o endereço antigo leva à subaba
+  const menu = web('components/AppSidebar.vue')
+  assert.doesNotMatch(menu, /to: '\/reembolso'/, '"Reembolso" saiu do menu Pós-venda')
+  assert.doesNotMatch(menu, /\bReceipt,/, 'o ícone que só ele usava')
+  for (const fica of ["to: '/devolucoes'", "to: '/logistica'", "to: '/chamados'"]) assert.ok(menu.includes(fica), fica)
+  // A página continua (os dados antigos ficam), com a permissão de sempre; quem tem a subaba nova (o Pedidos inteiro
+  // e as equipes de venda) é levado para Pedidos › Reembolsos; os outros ficam nela.
+  const meta = /definePageMeta\(\{([\s\S]*?)\n\}\)/.exec(pagina)[1]
+  assert.match(meta, /permission: \{ resource: 'reembolso', action: 'view' \}/)
+  assert.match(meta, /middleware: \[\s*'permission',/, 'a permissão antes do desvio')
+  const desvio = /\(\) => \{([\s\S]*?)\n    \},/.exec(meta)[1]
+  const ir = (user) => new Function('useAuthStore', 'navigateTo', desvio)(() => ({ user }), (...a) => a)
+  assert.deepEqual(ir(ADMIN_ERP), [{ path: '/erp-pedidos', query: { subaba: 'reembolsos' } }, { replace: true }])
+  assert.deepEqual(ir(EQUIPE), [{ path: '/erp-pedidos', query: { subaba: 'reembolsos' } }, { replace: true }])
+  assert.equal(ir(SO_PEDIDOS), undefined, 'quem só consulta a Pedidos não tem a subaba: fica na tela antiga')
+  assert.equal(ir({ status: 'active', role: 'user', permissions: { reembolso: { view: true, edit: true } } }), undefined)
+  assert.equal(ir(null), undefined)
+
   console.log('ok: erp-pedidos-reembolsos-m752')
 }
 

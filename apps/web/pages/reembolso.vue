@@ -14,7 +14,22 @@ import {
 import { isoToday } from '~/lib/date'
 import { rotuloForma, rotuloMotivo, urlAprovar } from '~/components/AtendimentoReembolsoCliente.vue'
 
-definePageMeta({ middleware: ['permission'], permission: { resource: 'reembolso', action: 'view' } })
+// M-752 (11/12/2026, Prévia 142, Parte G): a tela saiu do menu. Quem tem a subaba nova — quem abre o Pedidos inteiro
+// e as equipes de venda no Pedidos de consulta (o Pedidos dos grupos com o Reembolso "ver") — é levado para
+// Pedidos › Reembolsos (favoritos e links antigos continuam valendo); os outros ainda veem aqui os dados antigos,
+// só de leitura (M-749).
+definePageMeta({
+  middleware: [
+    'permission',
+    () => {
+      const u = useAuthStore().user
+      const daEquipe = u?.erp_pedidos === true && u?.permissions?.erp_pedidos?.view === true && u?.permissions?.reembolso?.view === true
+      if (u?.erp === true || daEquipe)
+        return navigateTo({ path: '/erp-pedidos', query: { subaba: 'reembolsos' } }, { replace: true })
+    },
+  ],
+  permission: { resource: 'reembolso', action: 'view' },
+})
 
 // Sucata (10/09): reembolso automático da devolução em condição Sucata — mesma
 // regra do Extraviado (prejuízo = custo do produto).

@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
 import {
   ContactRound,
   Package, DollarSign, Undo2,
-  Receipt, Settings, BarChart3,
+  Settings, BarChart3,
   ClipboardList, ChevronDown, ChevronLeft, ChevronRight,
   Coins, Ship, Landmark, Headset,
   ReceiptText, MessagesSquare, Radar, Flag, Inbox, Smartphone, X, Scale, Gavel,
@@ -237,7 +237,9 @@ const sections = computed<Section[]>(() => [
     label: 'Pós-venda',
     items: [
       { to: '/devolucoes', label: 'Devoluções', icon: Undo2, resource: 'devolucoes' },
-      { to: '/reembolso', label: 'Reembolso', icon: Receipt, resource: 'reembolso' },
+      // M-752 (11/12/2026, Prévia 142, Parte G): "Reembolso" saiu do menu. Os reembolsos são lançados em
+      // Pedidos › Reembolsos (ERP); o endereço /reembolso leva para lá quem abre o Pedidos inteiro e, para os
+      // outros, continua mostrando os dados antigos, só de leitura (pages/reembolso.vue).
       // 17/11/2026 (Novos procedimentos 7): Notas fiscais saiu do menu e virou a
       // aba "Notas fiscais" da Logística (/logistica?tab=notas; /notas-fiscais
       // redireciona). A Logística abre para logistica OU notas_fiscais (quem só
