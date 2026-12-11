@@ -131,7 +131,6 @@ from app.models import (
     Product,
     SituacaoBling,
     User,
-    UserRole,
 )
 from app.models.atendimento_brinde import AtendimentoBrinde
 from app.models.pedido_situacao import (
@@ -193,7 +192,11 @@ _ORIGEM_ROBO_NA_MARGEM = "prioridade_estoque"
 # True e passam a valer as mesmas permissões do "Alterar" (quem vê o Pedidos 2 e pode a troca de
 # produto do Atendimento, `troca.pode_escrever`). O GET (`pode_incluir`/`pode_tirar`) e as duas
 # rotas leem só daqui.
-INCLUIR_TIRAR_PARA_TODOS = False
+# 11/12/2026 (Marco: "só admin e as equipes podem alterar, fazer essas coisas ... as 3 de vendas"):
+# o Incluir e o Tirar deixaram de ser só do administrador. Valem para quem altera
+# (`erp_acesso.altera_produtos_do_pedido`): o administrador com o Pedidos inteiro e as três equipes
+# de venda. A constante fica True só para quem ainda a lê.
+INCLUIR_TIRAR_PARA_TODOS = True
 
 # M-188: o produto incluído entra com Qtd 1 a 0,01 e o desconto do pedido sobe o mesmo 0,01.
 VALOR_INCLUIDO = Decimal("0.01")
@@ -291,12 +294,19 @@ def _incerto(evento: str) -> AlteracaoRecusada:
     return AlteracaoRecusada("incerto", TEXTOS.get(f"incerto_{evento}"))
 
 
+def pode_alterar_produtos(user: User | None) -> bool:
+    """Pode o "Alterar", o "Incluir" e a lixeira? 11/12/2026 (Marco): o administrador com o Pedidos
+    inteiro e as três equipes de venda (`erp_acesso.altera_produtos_do_pedido`). Antes: o Alterar
+    era de quem responde no Atendimento (`troca.pode_escrever`) e o Incluir/Tirar, só do
+    administrador."""
+    from app.services import erp_acesso
+
+    return erp_acesso.altera_produtos_do_pedido(user)
+
+
 def libera_incluir_tirar(user: User | None) -> bool:
-    """Pode o "Incluir" e a lixeira? Quem pode o "Alterar" (`troca.pode_escrever`) E — enquanto
-    `INCLUIR_TIRAR_PARA_TODOS` for False — é administrador."""
-    if user is None or not troca.pode_escrever(user):
-        return False
-    return INCLUIR_TIRAR_PARA_TODOS or user.role == UserRole.ADMIN
+    """O nome de antes (M-188/M-189): hoje é a mesma régua do "Alterar"."""
+    return pode_alterar_produtos(user)
 
 
 class AlteracaoRecusada(Exception):  # noqa: N818 — nome do domínio, como TrocaRecusada

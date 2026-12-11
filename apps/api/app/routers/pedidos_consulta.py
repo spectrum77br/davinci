@@ -10,6 +10,13 @@
        = os 92 dias até o `data_ate`). A troca pelos pedidos enviados no período é feita aqui no
        servidor; `enviados` e `cerca` vindos do navegador são jogados fora.
 
+  GET  /api/pedidos-consulta/resumo?channel=&store=&number=   (11/12/2026)
+       o pedido para o painel de quem altera os produtos (`deps.erp.require_pedido_produtos`: o
+       administrador com o Pedidos inteiro e as três equipes de venda): {number, channel,
+       store_id, store, plataforma, bling_number, created_at, source, produtos}, sem o cliente e
+       sem os totais. Fora da cerca da pessoa, sem número no sistema ou venda que não existe: 404
+       `pedido_nao_encontrado`. ERP fora: 503 `pedidos_indisponiveis`.
+
 Quem pode: quem lê os pedidos (`deps.erp.require_pedidos_ler`): a permissão `erp_pedidos` dos
 grupos (não administrador, com tag de estoque) ou o Pedidos inteiro (administrador liberado, sem
 cerca, para conferir).
@@ -24,11 +31,11 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.deps.erp import require_pedidos_ler
+from app.deps.erp import require_pedido_produtos, require_pedidos_ler
 from app.models import User
 from app.services import pedidos_consulta as svc
 
@@ -46,6 +53,26 @@ async def lista(
         return await svc.lista(session, user, corpo)
     except svc.FiltroInvalidoError as e:
         raise HTTPException(422, detail={"code": "filtro_invalido", "message": str(e)}) from None
+    except svc.ErpForaError:
+        raise HTTPException(
+            503, detail={"code": "pedidos_indisponiveis", "message": svc.ERP_FORA}
+        ) from None
+
+
+@router.get("/resumo")
+async def resumo(
+    session: Sessao,
+    user: Annotated[User, Depends(require_pedido_produtos)],
+    channel: Annotated[str, Query(max_length=40)],
+    store: Annotated[str, Query(max_length=120)],
+    number: Annotated[str, Query(max_length=120)],
+) -> dict[str, Any]:
+    try:
+        return await svc.resumo(session, user, channel, store, number)
+    except svc.PedidoForaError:
+        raise HTTPException(
+            404, detail={"code": "pedido_nao_encontrado", "message": "Pedido não encontrado."}
+        ) from None
     except svc.ErpForaError:
         raise HTTPException(
             503, detail={"code": "pedidos_indisponiveis", "message": svc.ERP_FORA}

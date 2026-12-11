@@ -31,6 +31,13 @@ ao ERP no filtro `enviados` (store_sales_filtros), que roda DEPOIS da cerca: só
 `enviados` que vier do navegador é jogado fora, como a `cerca`. Sem `data_por` (ou "compra"),
 tudo como antes. O filtro é só a data: a situação continua com o filtro Situação e com a cerca
 (o Em digitação também tem dia do envio, o da etiqueta).
+
+11/12/2026 (Marco: "só admin e as equipes podem alterar, fazer essas coisas que botamos tudo em
+Produtos ... as 3 de vendas"): as três equipes de venda passam a abrir o painel do pedido para o
+Alterar, o Incluir e o Tirar produto (routers/pedido_alteracoes). O painel delas lê o pedido por
+aqui (`resumo`): o resumo do ERP (GET /api/erp-local/store-sales/resumo) SEM o cliente e SEM os
+totais, só de pedido da cerca da pessoa; com a coluna Total fechada pelo grupo, os valores das
+linhas também saem.
 """
 
 from __future__ import annotations
@@ -54,6 +61,18 @@ logger = structlog.get_logger(__name__)
 
 TABELA = "pedidos"
 ROTA_LISTA = "/api/erp-local/store-sales/lista"
+ROTA_RESUMO = "/api/erp-local/store-sales/resumo"
+# O que o painel de quem altera recebe do resumo do ERP (nunca `cliente` nem `totais`).
+CAMPOS_DO_RESUMO = (
+    "number",
+    "channel",
+    "store_id",
+    "store",
+    "plataforma",
+    "bling_number",
+    "created_at",
+    "source",
+)
 ATOR_ERP = "davinci-api/pedidos-consulta"  # cabeçalho HTTP: só ASCII
 TIMEOUT_ERP = 25.0
 ERP_FORA = "Não foi possível ler os pedidos agora."
@@ -76,6 +95,10 @@ class ErpForaError(Exception):
 
 class FiltroInvalidoError(Exception):
     """O ERP recusou o que a tela pediu (um filtro fora do formato): a mensagem é a dele."""
+
+
+class PedidoForaError(Exception):
+    """O pedido não existe ou não é da cerca da pessoa (a resposta é a mesma: 404)."""
 
 
 def _equipes(user: User) -> list[str] | None:
@@ -210,6 +233,27 @@ async def _postar(rota: str, corpo: dict[str, Any]) -> dict[str, Any]:
     return dados
 
 
+async def _ler(rota: str, params: dict[str, str]) -> dict[str, Any] | None:
+    """GET numa rota de leitura do ERP, pela rede interna, como em `_postar`. None = o ERP disse
+    que não existe (404)."""
+    url = get_settings().erp_interno_url.rstrip("/") + rota
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT_ERP, transport=_TRANSPORTE_ERP) as client:
+            r = await client.get(
+                url, params=params, headers={"X-ERP-Actor": ATOR_ERP, "X-ERP-Role": "user"}
+            )
+        dados = r.json()
+    except (httpx.HTTPError, ValueError) as e:
+        logger.warning("pedidos_consulta.erp_fora", rota=rota, erro=type(e).__name__)
+        raise ErpForaError from None
+    if r.status_code == 404:
+        return None
+    if r.status_code != 200 or not isinstance(dados, dict):
+        logger.warning("pedidos_consulta.erp_resposta", rota=rota, status=r.status_code)
+        raise ErpForaError
+    return dados
+
+
 def _opcoes_da_equipe(opcoes: Any, equipes: list[str] | None) -> Any:
     """Os menus Contas e Equipes só com o que é das equipes da pessoa."""
     if equipes is None or not isinstance(opcoes, dict):
@@ -218,7 +262,8 @@ def _opcoes_da_equipe(opcoes: Any, equipes: list[str] | None) -> Any:
     return {
         **opcoes,
         "contas": [
-            c for c in opcoes.get("contas") or []
+            c
+            for c in opcoes.get("contas") or []
             if isinstance(c, dict) and c.get("equipe") in dentro
         ],
         "equipes": [e for e in opcoes.get("equipes") or [] if e in dentro],
@@ -266,3 +311,22 @@ async def numeros_na_cerca(session: AsyncSession, user: User, numeros: list[str]
         return numeros
     dentro = await _pedidos_na_cerca(session, numeros, tags, lojas=lojas)
     return [n for n in numeros if n in dentro]
+
+
+async def resumo(
+    session: AsyncSession, user: User, channel: str, store: str, number: str
+) -> dict[str, Any]:
+    """O pedido para o painel de quem altera os produtos (11/12/2026): a venda e os produtos com
+    as peças de cada kit, sem o cliente e sem os totais. Quem não é administrador só lê o pedido
+    da cerca dela (pelo número do pedido no sistema); fora dela ou sem número, `PedidoForaError`."""
+    dados = await _ler(ROTA_RESUMO, {"channel": channel, "store": store, "number": number})
+    if dados is None:
+        raise PedidoForaError
+    numero = str(dados.get("bling_number") or "")
+    produtos = [p for p in dados.get("produtos") or [] if isinstance(p, dict)]
+    if user.role != UserRole.ADMIN:
+        if not numero or numero not in await numeros_na_cerca(session, user, [numero]):
+            raise PedidoForaError
+        if "total" in acesso_colunas.campos_cortados(user, TABELA):
+            produtos = [{**p, "valor_total": None} for p in produtos]
+    return {**{c: dados.get(c) for c in CAMPOS_DO_RESUMO}, "produtos": produtos}

@@ -27,7 +27,16 @@ import pytest
 from sqlalchemy import func, select, text, update
 
 from app.config import get_settings
-from app.models import BlingOrder, NfCommand, NfFaturamento, NfNota, Product, UserRole
+from app.models import (
+    BlingOrder,
+    NfCommand,
+    NfFaturamento,
+    NfNota,
+    Product,
+    StoreInfo,
+    UserRole,
+    UserStatus,
+)
 from app.models.margem_audit import MargemAudit
 from app.models.pedido_situacao import PedidoAlteracao
 from app.services import erp_acesso, nf_emissao_gerar, prioridade_estoque, verificar_margem
@@ -779,53 +788,137 @@ async def test_situacao_lida_na_hora_e_nota_no_pedido_nao_seguram(
     assert len(pedido.puts()) == 1 and len(await _linhas(db)) == 1
 
 
-# ─────────────── só administrador (por enquanto) ───────────────
+# ─────────────── quem altera: o administrador e as três equipes de venda ───────────────
+# 11/12/2026 (Marco: "só admin e as equipes podem alterar, fazer essas coisas que botamos tudo em
+# Produtos ... as 3 de vendas"). Saem o "só administrador" do Incluir/Tirar e a régua do
+# Atendimento (`troca.pode_escrever`).
+
+VER_PEDIDOS = {"erp_pedidos": {"view": True, "edit": False, "delete": False}}
 
 
-async def test_nao_administrador_nao_inclui_nem_tira_enquanto_nao_libera(
+async def _da_equipe(db, make_user, dono, *, nome="israel", equipes=(102,), tags=("mala",)):
+    """Uma pessoa de equipe de venda que lê os pedidos, e a loja do pedido na equipe 102."""
+    ja_tem = await db.scalar(
+        select(func.count()).select_from(StoreInfo).where(StoreInfo.bling_store_id == str(LOJA))
+    )
+    if not ja_tem:
+        db.add(
+            StoreInfo(
+                user_id=dono.id,
+                platform="ml",
+                account_name="loja-israel",
+                bling_store_id=str(LOJA),
+                sales_team=102,
+            )
+        )
+    u = await make_user(
+        role=UserRole.USER, email=f"{nome}@davinci-test.com", permissions=VER_PEDIDOS
+    )
+    u.name, u.sales_teams, u.stock_tags = nome, list(equipes), list(tags)
+    await db.commit()
+    await db.refresh(u)
+    return u
+
+
+async def test_a_equipe_de_venda_altera_inclui_e_tira_no_pedido_da_loja_dela(
     client, db, harry, make_user, auth_as, monkeypatch
 ):
     pedido = await _cenario(db, monkeypatch, harry)
-    rony = await make_user(role=UserRole.USER, email="rony@davinci-test.com")
-    rony.name = "rony"
-    await db.commit()
-    # Hoje o ERP só abre para administrador (`erp_acesso.liberado`); o teste abre para o rony,
-    # que também pode o "Alterar": a trava do Incluir/Tirar é a de cima, a constante.
-    monkeypatch.setattr(erp_acesso, "liberado", lambda user: True)
-    monkeypatch.setattr(troca, "pode_escrever", lambda user: True)
-    auth_as(rony)
-
-    assert svc.INCLUIR_TIRAR_PARA_TODOS is False
+    israel = await _da_equipe(db, make_user, harry)
+    assert erp_acesso.altera_produtos_do_pedido(israel) is True
+    assert svc.libera_incluir_tirar(israel) is True
+    auth_as(israel)
+    assert (await client.get("/api/auth/me")).json()["erp_pedido_produtos"] is True
     g = (await client.get(f"{URL}/alteracoes")).json()
-    assert (g["pode_alterar"], g["pode_incluir"], g["pode_tirar"]) == (True, False, False)
-    for r in (await _incluir(client), await _tirar(client)):
-        assert r.status_code == 403
-        assert r.json()["detail"] == {
-            "code": "so_administrador",
-            "message": "Incluir e tirar produto do pedido ainda estão em teste: por enquanto, "
-            "só o administrador pode usar.",
-        }
-    assert [c for c in pedido.chamadas if c[0] != "SALDOS"] == []
-    await _nada_gravado(db, pedido, None)
-
-    # Depois do teste no pedido real e da conferência da nota: vira True e vale para quem altera.
-    monkeypatch.setattr(svc, "INCLUIR_TIRAR_PARA_TODOS", True)
-    g = (await client.get(f"{URL}/alteracoes")).json()
-    assert (g["pode_incluir"], g["pode_tirar"]) == (True, True)
+    assert (g["pode_alterar"], g["pode_incluir"], g["pode_tirar"]) == (True, True, True)
+    assert set(g["estoque"]) == {AZUL, ROSA}
+    r = await client.get(f"{URL}/produtos-com-estoque", params={"q": "uranyx"})
+    assert r.status_code == 200
     r = await _incluir(client)
     assert r.status_code == 201, r.text
-    assert r.json()["alteracao"]["usuario"] == "rony"
+    assert r.json()["alteracao"]["usuario"] == "israel"
+    assert (r.json()["pode_incluir"], r.json()["pode_tirar"]) == (True, True)
+    assert len(pedido.puts()) == 1
 
 
-async def test_sem_a_permissao_do_alterar_nem_o_administrador_passa(client, db, harry, monkeypatch):
+async def test_a_equipe_nao_alcanca_pedido_de_outra_loja_nem_de_outra_tag(
+    client, db, harry, make_user, auth_as, monkeypatch
+):
+    pedido = await _cenario(db, monkeypatch, harry)
+    await _da_equipe(db, make_user, harry)
+    fora = {"code": "pedido_nao_encontrado", "message": "Pedido não encontrado."}
+    # Londres (101): a loja do pedido é da equipe 102. Israel sem a tag dos produtos: também não.
+    londres = await _da_equipe(db, make_user, harry, nome="londres", equipes=(101,))
+    sem_tag = await _da_equipe(db, make_user, harry, nome="israel2", tags=("pi",))
+    for pessoa in (londres, sem_tag):
+        assert erp_acesso.altera_produtos_do_pedido(pessoa) is True
+        auth_as(pessoa)
+        for r in (
+            await client.get(f"{URL}/alteracoes"),
+            await client.get(f"{URL}/produtos-com-estoque?q=uranyx"),
+            await _incluir(client),
+            await _tirar(client),
+            await client.post(
+                f"{URL}/trocar-produto",
+                json={"sku_antes": AZUL, "sku_depois": FONE},
+                headers={"Idempotency-Key": str(uuid.uuid4())},
+            ),
+        ):
+            assert r.status_code == 404, r.text
+            assert r.json()["detail"] == fora
+    assert pedido.chamadas == []
+    await _nada_gravado(db, pedido, None)
+
+
+async def test_quem_nao_e_administrador_nem_de_equipe_de_venda_nao_altera(
+    client, db, harry, make_user, auth_as, monkeypatch
+):
+    pedido = await _cenario(db, monkeypatch, harry)
+    await _da_equipe(db, make_user, harry)
+    estoque = {"controle_estoque": {"view": True, "edit": True, "delete": False}}
+    # O pessoal do estoque (lê os pedidos, sem equipe), o código de equipe que não é das três
+    # (o cairo tem 201 e 10001), a equipe sem o Pedidos e a pessoa inativa.
+    do_estoque = await make_user(
+        role=UserRole.USER, email="azeroth@davinci-test.com", permissions=estoque
+    )
+    do_estoque.stock_tags = ["mala"]
+    outro_codigo = await _da_equipe(db, make_user, harry, nome="cairo", equipes=(201, 10001))
+    sem_pedidos = await _da_equipe(db, make_user, harry, nome="semtela")
+    sem_pedidos.permissions = {}
+    inativa = await _da_equipe(db, make_user, harry, nome="inativa")
+    inativa.status = UserStatus.PENDING
+    await db.commit()
+    for pessoa in (do_estoque, outro_codigo, sem_pedidos):
+        await db.refresh(pessoa)
+        assert erp_acesso.altera_produtos_do_pedido(pessoa) is False
+        auth_as(pessoa)
+        assert (await client.get("/api/auth/me")).json()["erp_pedido_produtos"] is False
+        for r in (
+            await client.get(f"{URL}/alteracoes"),
+            await client.get(f"{URL}/produtos-com-estoque?q=uranyx"),
+            await _incluir(client),
+            await _tirar(client),
+        ):
+            assert r.status_code == 403, r.text
+            assert r.json()["detail"] == {"code": "erp_sem_acesso"}
+    await db.refresh(inativa)
+    assert erp_acesso.altera_produtos_do_pedido(inativa) is False
+    assert erp_acesso.altera_produtos_do_pedido(None) is False
+    assert pedido.chamadas == []
+    await _nada_gravado(db, pedido, None)
+
+
+async def test_a_regua_do_atendimento_nao_segura_mais_o_administrador(
+    client, db, harry, monkeypatch
+):
     pedido = await _cenario(db, monkeypatch, harry)
     monkeypatch.setattr(troca, "pode_escrever", lambda user: False)
-    r = await _incluir(client)
-    assert r.status_code == 403
-    assert r.json()["detail"]["code"] == "sem_permissao_alterar"
+    assert svc.INCLUIR_TIRAR_PARA_TODOS is True
     g = (await client.get(f"{URL}/alteracoes")).json()
-    assert (g["pode_alterar"], g["pode_incluir"], g["pode_tirar"]) == (False, False, False)
-    assert pedido.chamadas == []
+    assert (g["pode_alterar"], g["pode_incluir"], g["pode_tirar"]) == (True, True, True)
+    r = await _incluir(client)
+    assert r.status_code == 201, r.text
+    assert len(pedido.puts()) == 1
 
 
 async def test_quem_nao_ve_o_pedidos_2_leva_403(client, db, make_user, auth_as, monkeypatch):

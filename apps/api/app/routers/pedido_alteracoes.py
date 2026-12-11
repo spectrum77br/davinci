@@ -26,10 +26,19 @@ Arquivo da frente ALT (o esqueleto e o registro em app/main.py vieram da BASE). 
   POST /api/pedidos-venda/{numero}/tirar-produto     {"sku", "sku_recebe"}
        sem `sku_recebe` = tirar o ÚNICO produto (o pedido fake fica sem produto): só com os
        pedidos no ERP próprio (`pode_tirar_o_unico` no GET).
-       as mesmas regras do trocar-produto (Idempotency-Key, 201/409/404/422) e, enquanto
-       `svc.INCLUIR_TIRAR_PARA_TODOS` for False, SÓ ADMINISTRADOR (senão 403 `so_administrador`).
+       as mesmas regras do trocar-produto (Idempotency-Key, 201/409/404/422). Até 11/12/2026
+       eram só do administrador (403 `so_administrador`); hoje, de quem altera (ver abaixo).
        O 201 traz `aviso` (texto, senão null) quando o pedido mudou mas o total ou as parcelas
        não ficaram como o pago: a alteração fica gravada e a nota não sai sozinha.
+
+  11/12/2026 (Marco: "só admin e as equipes podem alterar, fazer essas coisas ... as 3 de vendas"):
+  as cinco rotas passam a ser de quem mexe nos produtos do pedido
+  (`deps.erp.require_pedido_produtos`: o administrador com o Pedidos inteiro e as três equipes de
+  venda; os outros, 403 `erp_sem_acesso`). O Incluir e o Tirar deixam de ser só do administrador e
+  a régua do Atendimento (`troca.pode_escrever`) sai daqui. Quem não é administrador só alcança os
+  pedidos da cerca dela (as lojas da equipe e as tags de estoque,
+  `pedidos_consulta.numeros_na_cerca`); fora dela, 404 `pedido_nao_encontrado`, como um número que
+  não existe.
 
 O número é o do pedido no sistema (`bling_orders.numero`, só dígitos; fora disso, 422).
 """
@@ -43,10 +52,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.deps.erp import require_erp_pedidos
-from app.models import User
+from app.deps.erp import require_pedido_produtos
+from app.models import User, UserRole
 from app.services import pedido_alteracoes as svc
-from app.services.atendimento import troca
+from app.services import pedidos_consulta
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
@@ -54,32 +63,22 @@ Sessao = Annotated[AsyncSession, Depends(get_session)]
 Numero = Annotated[str, Path(pattern=r"^[0-9]{1,20}$")]
 
 
-async def _quem_troca(user: Annotated[User, Depends(require_erp_pedidos)]) -> User:
-    """Quem vê o Pedidos 2 E pode a troca de produto do Atendimento (a mesma régua do botão
-    "Trocar" de lá: `troca.pode_escrever`)."""
-    if not troca.pode_escrever(user):
+async def _quem_altera(
+    numero: Numero,
+    session: Sessao,
+    user: Annotated[User, Depends(require_pedido_produtos)],
+) -> User:
+    """Quem mexe nos produtos do pedido (o administrador com o Pedidos inteiro e as três equipes
+    de venda) e, para quem não é administrador, só nos pedidos da cerca dela."""
+    if user.role != UserRole.ADMIN and numero not in await pedidos_consulta.numeros_na_cerca(
+        session, user, [numero]
+    ):
         raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail={"code": "sem_permissao_troca", "message": svc.TEXTOS["sem_permissao_troca"]},
-        )
-    return user
-
-
-async def _quem_inclui_ou_tira(user: Annotated[User, Depends(require_erp_pedidos)]) -> User:
-    """M-188/M-189: quem pode o "Alterar" E, enquanto `svc.INCLUIR_TIRAR_PARA_TODOS` for False,
-    é administrador (o teste no pedido real e a conferência da nota vêm antes de liberar)."""
-    if not troca.pode_escrever(user):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
+            status.HTTP_404_NOT_FOUND,
             detail={
-                "code": "sem_permissao_alterar",
-                "message": svc.TEXTOS["sem_permissao_alterar"],
+                "code": "pedido_nao_encontrado",
+                "message": svc.TEXTOS["pedido_nao_encontrado"],
             },
-        )
-    if not svc.libera_incluir_tirar(user):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail={"code": "so_administrador", "message": svc.TEXTOS["so_administrador"]},
         )
     return user
 
@@ -131,21 +130,16 @@ class TirarProdutoIn(BaseModel):
 async def alteracoes_do_pedido(
     numero: Numero,
     session: Sessao,
-    user: Annotated[User, Depends(require_erp_pedidos)],
+    user: Annotated[User, Depends(_quem_altera)],
 ) -> dict[str, Any]:
-    return await svc.consultar(
-        session,
-        numero,
-        pode=troca.pode_escrever(user),
-        pode_incluir_tirar=svc.libera_incluir_tirar(user),
-    )
+    return await svc.consultar(session, numero, pode=True, pode_incluir_tirar=True)
 
 
 @router.get("/{numero}/produtos-com-estoque")
 async def produtos_com_estoque(
     numero: Numero,
     session: Sessao,
-    user: Annotated[User, Depends(require_erp_pedidos)],
+    user: Annotated[User, Depends(_quem_altera)],
     q: Annotated[str, Query(max_length=120)] = "",
     quantidade: Annotated[int, Query(ge=1, le=100000)] = 1,
     sem: Annotated[list[str] | None, Query(max_length=200)] = None,
@@ -158,13 +152,13 @@ async def trocar_produto(
     numero: Numero,
     body: TrocarProdutoIn,
     session: Sessao,
-    user: Annotated[User, Depends(_quem_troca)],
+    user: Annotated[User, Depends(_quem_altera)],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> dict[str, Any]:
     chave = _chave_da_tela(idempotency_key)
     # Antes do serviço: a recusa faz rollback e expira o usuário (a mesma sessão da autenticação).
     usuario_id, usuario_nome = user.id, svc.nome_de_quem(user)
-    flags = (True, svc.libera_incluir_tirar(user))
+    flags = (True, True)
     try:
         alteracao, _nova = await svc.trocar_produto(
             session,
@@ -186,7 +180,7 @@ async def incluir_produto(
     numero: Numero,
     body: IncluirProdutoIn,
     session: Sessao,
-    user: Annotated[User, Depends(_quem_inclui_ou_tira)],
+    user: Annotated[User, Depends(_quem_altera)],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> dict[str, Any]:
     chave = _chave_da_tela(idempotency_key)
@@ -211,7 +205,7 @@ async def tirar_produto(
     numero: Numero,
     body: TirarProdutoIn,
     session: Sessao,
-    user: Annotated[User, Depends(_quem_inclui_ou_tira)],
+    user: Annotated[User, Depends(_quem_altera)],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> dict[str, Any]:
     chave = _chave_da_tela(idempotency_key)

@@ -52,6 +52,11 @@ const PV_CONSULTA=new Set(['data','cliente','total','situacao','status','envio',
 // O "Filtrar" do Layout que não depende do cadastro do ERP (Produtos e Código buscam nele).
 const PV_CONSULTA_FILTRA=new Set(['produtos_categoria','tag_envio','etiqueta','rastreamento']);
 const pvConsulta=()=>erpNivel==='movimentacao'&&erpPessoa?.pedidos===true;
+// 11/12/2026 (Marco: "só admin e as equipes podem alterar, fazer essas coisas que botamos tudo em Produtos ... as 3
+// de vendas"): quem só consulta e é de uma das três equipes de venda (o /me: erp_pedido_produtos) abre o painel do
+// pedido que já tem número no sistema, só com a venda, os produtos (Alterar, Incluir e Tirar) e as alterações, lido
+// do DaVinci na cerca dela (GET /api/pedidos-consulta/resumo). Para os outros o número continua só texto.
+const pvConsultaAltera=s=>erpPessoa?.pedidoProdutos===true&&!!s?.bling_number&&!(s.source||s.copia);
 const pvDoGrupo=()=>erpColunasDoGrupo('pedidos');
 const pvSemLayout=()=>pvConsulta()&&pvDoGrupo().semLayout;
 const pvImprime=()=>!pvConsulta()||erpPessoa?.imprime===true;
@@ -1143,13 +1148,14 @@ function pvRow(s){
  const pick=pvImprime()?`<td class="pv-pick"><input type="checkbox" data-pv-pick="${esc(key)}" ${pvPicks.has(key)?'checked':''} aria-label="Marcar o pedido ${esc(pvNumeroDaVenda(s))}"></td>`:'';
  // A dica: o número e a situação NA CONTA (status_nome). Nas cópias ela vem vazia de propósito (o status
  // é "Cópia do Bling"/"Cópia do UpSeller"): só o número.
- const tip=`${pvNumeroDaVenda(s)}${s.status_nome?` · ${s.status_nome}`:''} — clique para ver o resumo do pedido`;
+ const tip=`${pvNumeroDaVenda(s)}${s.status_nome?` · ${s.status_nome}`:''} — clique para ver ${consulta?'os produtos':'o resumo'} do pedido`;
  // Ao lado, o botão que copia o número (30/11/2026: o clique no número abre o resumo); a cópia é a do
  // [data-copy] de todas as telas (chrome.js), que não deixa o clique chegar ao número.
  const copy=s.number?`<button type="button" class="pv-copiar" data-copy="${esc(s.number)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(s.number)}">${icon('copy')}</button>`:'';
- // Quem só consulta não abre o resumo: o número é só texto (com o botão de copiar).
+ // Quem só consulta não abre o resumo: o número é só texto (com o botão de copiar). 11/12/2026: menos as três
+ // equipes de venda (pvConsultaAltera), que abrem o painel reduzido do pedido para alterar os produtos.
  const textoResumo=pvPresencial(s)?'Ver resumo':s.number||pvDash;
- const number=consulta?`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(s.status_nome?`${s.number} · ${s.status_nome}`:'')}>${esc(s.number||pvDash)}</span>${copy}</span></td>`:`<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(textoResumo)}</button>${copy}</span></td>`;
+ const number=consulta&&!pvConsultaAltera(s)?`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(s.status_nome?`${s.number} · ${s.status_nome}`:'')}>${esc(s.number||pvDash)}</span>${copy}</span></td>`:`<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(textoResumo)}</button>${copy}</span></td>`;
  return `<tr data-pv-row="${esc(key)}"${open?` class="is-open" data-pv-open="${open}"`:''}>${pick}${number}${pvVisible().map(c=>pvCell(c,s,key)).join('')}${PV_RESTO_TD}</tr>`;
 }
 // 30/11/2026: a coluna do resto. As colunas à vista ficam com as larguras pedidas e esta, vazia e sem

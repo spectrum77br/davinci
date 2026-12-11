@@ -23,7 +23,7 @@ import pytest
 from app.config import get_settings
 from app.erp_local import bling_old_orders, store_sales_filtros
 from app.erp_local.api import create_app
-from app.models import BlingOrder, NfEtiquetaArquivo, UserRole
+from app.models import BlingOrder, NfEtiquetaArquivo, StoreInfo, UserRole
 from app.services import erp_acesso
 from app.services import pedidos_consulta as svc
 
@@ -259,6 +259,101 @@ async def test_etiqueta_corte_e_videos_so_dos_pedidos_da_cerca(client, db, pesso
     auth_as(await pessoa_de(role=UserRole.USER, permissions={}, stock_tags=["pi"]))
     r = await client.post(rota, json=corpo)
     assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
+
+
+# ── 11/12/2026: o pedido para o painel de quem altera os produtos ────────────────────────────────
+# Marco: "só admin e as equipes podem alterar, fazer essas coisas que botamos tudo em Produtos ...
+# as 3 de vendas". As três equipes de venda abrem o painel do pedido (venda, produtos e
+# alterações) lendo o resumo do ERP por aqui: sem o cliente, sem os totais e só na cerca delas.
+RESUMO = "/api/pedidos-consulta/resumo"
+
+
+async def test_o_resumo_para_quem_altera_sem_cliente_sem_totais_e_so_na_cerca(
+    client, erp, db, pessoa_de, auth_as, monkeypatch
+):
+    e = exemplo
+    dono = await pessoa_de(role=UserRole.ADMIN, email="harry@davinci-test.com")
+    monkeypatch.setattr(erp_acesso, "usuarios_liberados", lambda: frozenset({dono.email}))
+    db.add_all([
+        StoreInfo(
+            user_id=dono.id, platform="ml", account_name="marquezini", bling_store_id="8811",
+            sales_team=101,
+        ),
+        BlingOrder(
+            bling_id=41, numero="310854", item_codigo="b115.16.20.24", item_index=0,
+            situacao="9", loja="8811",
+        ),
+        BlingOrder(
+            bling_id=41, numero="310854", item_codigo="b112.16.20.24", item_index=1,
+            situacao="9", loja="8811",
+        ),
+    ])
+    await db.commit()
+    malas = {"channel": "ml", "store": e.MARQUEZINI, "number": MALAS}
+    fora = {"code": "pedido_nao_encontrado", "message": "Pedido não encontrado."}
+
+    londres = await pessoa_de(
+        role=UserRole.USER, permissions=VER, stock_tags=["mala"], sales_teams=[101]
+    )
+    auth_as(londres)
+    r = await client.get(RESUMO, params=malas)
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert set(corpo) == {*svc.CAMPOS_DO_RESUMO, "produtos"}
+    assert (corpo["number"], corpo["bling_number"]) == (MALAS, "310854")
+    assert corpo["store"] == "marquezini"
+    assert [p["sku"] for p in corpo["produtos"]] == ["b115.16.20.24", "b112.16.20.24"]
+    assert all(p["valor_total"] not in (None, "") for p in corpo["produtos"])
+    # A coluna Total fechada pelo grupo: os valores das linhas também saem.
+    londres.colunas_grupo = {"pedidos": {"ocultas": ["total"], "sem_layout": False}}
+    await db.commit()
+    corpo = (await client.get(RESUMO, params=malas)).json()
+    assert [p["valor_total"] for p in corpo["produtos"]] == [None, None]
+    assert [p["sku"] for p in corpo["produtos"]] == ["b115.16.20.24", "b112.16.20.24"]
+
+    # Fora da cerca (outra equipe ou outra tag), venda sem pedido no sistema e venda que não
+    # existe: a mesma resposta.
+    israel = await pessoa_de(
+        role=UserRole.USER, permissions=VER, stock_tags=["mala"], sales_teams=[102]
+    )
+    outra_tag = await pessoa_de(
+        role=UserRole.USER, permissions=VER, stock_tags=["pi"], sales_teams=[101]
+    )
+    for pessoa in (israel, outra_tag):
+        auth_as(pessoa)
+        r = await client.get(RESUMO, params=malas)
+        assert r.status_code == 404 and r.json()["detail"] == fora
+    auth_as(israel)
+    for onde in (
+        {"channel": "shopee", "store": e.SEM_EQUIPE, "number": V2},
+        {"channel": "ml", "store": e.MARQUEZINI, "number": "NAO-EXISTE"},
+    ):
+        r = await client.get(RESUMO, params=onde)
+        assert r.status_code == 404 and r.json()["detail"] == fora
+
+    # Quem lê os pedidos sem ser de equipe de venda (o pessoal do estoque) não abre o painel.
+    auth_as(await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["mala"]))
+    r = await client.get(RESUMO, params=malas)
+    assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
+
+    # O administrador com o Pedidos inteiro lê sem cerca; também sem o cliente e os totais.
+    auth_as(dono)
+    r = await client.get(RESUMO, params={"channel": "shopee", "store": e.SEM_EQUIPE, "number": V2})
+    assert r.status_code == 200 and set(r.json()) == {*svc.CAMPOS_DO_RESUMO, "produtos"}
+
+    # O ERP fora: nunca um pedido vazio no lugar.
+    def sem_rede(_request):
+        raise httpx.ConnectError("sem rede")
+
+    for transporte in (
+        httpx.MockTransport(sem_rede),
+        httpx.MockTransport(lambda _r: httpx.Response(500, json={"x": 1})),
+        httpx.MockTransport(lambda _r: httpx.Response(200, text="<html>")),
+    ):
+        monkeypatch.setattr(svc, "_TRANSPORTE_ERP", transporte)
+        r = await client.get(RESUMO, params=malas)
+        assert r.status_code == 503, r.text
+        assert r.json()["detail"] == {"code": "pedidos_indisponiveis", "message": svc.ERP_FORA}
 
 
 # ── 11/12/2026: a Data pelo DIA DO ENVIO ─────────────────────────────────────────────────────────

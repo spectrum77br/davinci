@@ -431,6 +431,9 @@ async def me(
     extra["erp_pedidos"] = erp_acesso.ve_pedidos(user)
     # 11/12/2026: as abas Anúncios e Produto x Anúncio do Estoque (`produtos` ver). Vem SEMPRE.
     extra["erp_anuncios"] = erp_acesso.ve_anuncios(user)
+    # 11/12/2026: Alterar, Incluir e Tirar produto no painel do pedido (o administrador com o
+    # Pedidos inteiro e as três equipes de venda). Vem SEMPRE.
+    extra["erp_pedido_produtos"] = erp_acesso.altera_produtos_do_pedido(user)
     # Sistema › Mudanças (17/11/2026): como o Histórico, a chave só aparece
     # para quem aprova; falha aqui nunca tranca o login.
     try:

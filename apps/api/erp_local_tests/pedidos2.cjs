@@ -2529,6 +2529,8 @@ test('M-658: Pedidos — every item of the Produtos column shows whole with no "
 // erp_pedidos a tela abre só a lista, lida do DaVinci (POST /api/pedidos-consulta/lista, já na cerca da pessoa), com
 // as colunas que os grupos dela deixam; nada de /api/erp-local, de painel, de Excel ou de etiqueta lida na conta.
 const CONSULTA_ROTA='/api/pedidos-consulta/lista',LOTE_ROTA='/api/estoque/pedidos/etiquetas';
+// 11/12/2026: o pedido para o painel das equipes de venda (sem o cliente e sem os totais, na cerca da pessoa).
+const RESUMO_ROTA='/api/pedidos-consulta/resumo';
 const EU_PEDIDOS={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true},erp_pedidos:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
 const CONSULTA_OPCOES={plataformas:[{id:'ml',nome:'Mercado Livre'},{id:'shopee',nome:'Shopee'}],contas:[{channel:'ml',store_id:FORPAPER,nome:'forpaper',plataforma:'Mercado Livre',equipe:'2'},{channel:'shopee',store_id:VORTAN,nome:'vortan',plataforma:'Shopee',equipe:'1'}],
  equipes:['1','2'],situacoes:[{id:6,nome:'Em aberto'},{id:21,nome:'Em digitação'}],categorias:['Mala','Celular'],tags:['.ci','.pi','.sp']};
@@ -2536,6 +2538,12 @@ async function setupConsulta(me=EU_PEDIDOS,opts={}){
  const resposta=(status,data)=>({ok:status<400,status,headers:{get:()=>null},json:async()=>JSON.parse(JSON.stringify(data)),blob:async()=>new Blob(['%PDF'])});
  const rotas=({u,body,f})=>{
   if(u.pathname==='/api/auth/me')return resposta(200,f.me);
+  if(u.pathname===RESUMO_ROTA){
+   if(f.resumoResp)return resposta(...f.resumoResp);
+   const lido=RESUMO[u.searchParams.get('number')];
+   if(!lido)return resposta(404,{detail:{code:'pedido_nao_encontrado',message:'Pedido não encontrado.'}});
+   const {cliente,totais,...resto}=lido;return resposta(200,resto);
+  }
   if(u.pathname!==CONSULTA_ROTA)return null;
   if(f.consultaResp)return resposta(...f.consultaResp);
   const vazia=body.q==='nada';
@@ -2842,6 +2850,69 @@ test('11/12 consulta: who only consults has the same choice in the Data menu —
  a.d.querySelector('[data-pv-refresh]').click();await settle();
  assert.deepEqual(a.ultima(),{...doArmazem,situacoes:[15]});
  assert.deepEqual(av.enviados(),[]);assert.deepEqual(a.n.barrados(),[]);
+});
+
+// ─── 11/12/2026 (Marco: "só admin e as equipes podem alterar, fazer essas coisas que botamos tudo em Produtos ... as
+// 3 de vendas"): as três equipes de venda abrem o painel do pedido para o Alterar, o Incluir e o Tirar produto ───────
+const EU_VENDAS={...EU_PEDIDOS,id:'u-israel',name:'israel',sales_teams:[102],erp_pedido_produtos:true};
+test('11/12 consulta: the three sales teams open the order panel from the number — only Venda, Produtos and Alterações, read from DaVinci inside the fence (no client, no totals, nothing of the ERP) — and use Alterar, Incluir and the trash; who is not of a sales team keeps the number as text',async()=>{
+ const KIT='2000016301250687',ML='2000019863142634';
+ const e=await setupConsulta(EU_VENDAS,{prepara:f=>{f.altExtra['310854']=PODE_TUDO;}}),d=e.d;semEspera(e);
+ assert.equal(e.n.nivel(),'movimentacao');
+ // O número do pedido que já está no sistema vira o botão do painel; a situação e o cliente continuam texto.
+ const numero=e.row(KIT).querySelector('.pv-numero [data-pv-resumo]');
+ assert.equal(numero.tagName,'BUTTON');assert.equal(numero.textContent,KIT);assert.match(numero.title,/ — clique para ver os produtos do pedido$/);
+ assert.equal(e.row(KIT).querySelector('[data-copy]').dataset.copy,KIT);
+ assert.equal(d.querySelector('[data-store-sale],[data-pv-situacoes],[data-pv-status],[data-pv-envio],[data-pv-excel]'),null);
+ // A cópia (sem pedido para alterar) continua só texto.
+ const copias=[...d.querySelectorAll('tr[data-pv-row]')].filter(tr=>!tr.querySelector('[data-pv-resumo]'));
+ for(const tr of copias)assert.equal(tr.querySelector('.pv-numero .pv-num').tagName,'SPAN');
+ numero.click();await settle();
+ // O painel: a venda, os produtos e as alterações. Nada do cliente, dos totais, do frete ou da situação lida à parte.
+ assert.equal(e.panel().querySelector('h2').textContent.trim(),`Pedido ${KIT}`);
+ assert.deepEqual([...e.panel().querySelectorAll('.pv-grupo-titulo')].map(h=>h.textContent),['Venda','Produtos','Alterações']);
+ assert.equal(campoDe(e,'Número'),'310854');assert.equal(campoDe(e,'Pedido marketplace'),KIT);
+ assert.equal(campoDe(e,'Nome'),undefined);assert.equal(campoDe(e,'Endereço'),undefined);assert.equal(campoDe(e,'Total da venda'),undefined);assert.equal(campoDe(e,'Frete da plataforma'),undefined);
+ assert.doesNotMatch(e.panel().textContent,/Cliente Marquezini|Rua X|01310/);
+ assert.deepEqual(e.calls(RESUMO_ROTA).map(c=>[c.method,c.params,c.credentials]),[['GET',{channel:'ml',store:MARQUEZINI,number:KIT},'same-origin']]);
+ assert.equal(e.calls('/api/pedidos-venda/310854/alteracoes').length,1);
+ assert.deepEqual(e.caminhos().filter(c=>c.startsWith('/api/erp-local/')||/\/(frete|situacoes)$/.test(c)),[]);
+ assert.deepEqual(e.n.barrados(),[]);
+ // Os produtos com o valor de cada linha, o estoque, o "Alterar" em todos, o "Incluir" e a lixeira.
+ assert.deepEqual(linhasDosProdutos(e).filter(r=>r[0]==='pv-item'),[
+  ['pv-item','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosab112.16.20.24 · sem estoque · Alterar','1','639,73',''],
+  ['pv-item','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Pretob115.16.20.24 · estoque 7 · Alterar','1','678,88','']]);
+ assert.ok(e.panel().querySelector('[data-pv-incluir]'));assert.equal(e.panel().querySelectorAll('[data-pv-tirar]').length,2);
+ // Alterar: a busca com saldo e a troca pelas rotas de sempre do DaVinci, com a sessão da pessoa.
+ e.panel().querySelector('[data-pv-alterar]').click();
+ e.type(e.panel().querySelector('[data-pv-trocar-q]'),'b111.16.20');await settle();
+ assert.deepEqual(e.calls('/api/pedidos-venda/310854/produtos-com-estoque').at(-1).params,{q:'b111.16.20',quantidade:'1',sem:'b112.16.20.24'});
+ e.change(e.panel().querySelector('[data-pv-trocar-item="b111.16.20.24"]'),true);
+ e.panel().querySelector('[data-pv-trocar-salvar]').click();await settle();
+ const posts=e.calls('/api/pedidos-venda/310854/trocar-produto');
+ assert.deepEqual(posts.map(c=>[c.method,c.body,c.credentials]),[['POST',{sku_antes:'b112.16.20.24',sku_depois:'b111.16.20.24'},'same-origin']]);
+ assert.match(posts[0].headers['Idempotency-Key'],/^[0-9a-f-]{36}$/);
+ assert.equal(e.notice(),`Produto trocado no pedido ${KIT}.`);
+ assert.match(linhasDosProdutos(e)[0][1],/^Kit Malas Onda P7 tamanho 16\.20\.24 Polegadas - Azul Clarob111\.16\.20\.24/);
+ assert.deepEqual(e.panelRows().slice(-1),[['29/11/202617:42','harry potter',ALTERACAO.texto]]);
+ assert.deepEqual(e.n.barrados(),[]);
+ // Fora da cerca (ou o pedido sumiu): a rota responde 404 e o painel diz que não leu; nada de botão para alterar.
+ e.key(d.body,'Escape');assert.equal(e.panel(),null);
+ e.f.resumoResp=[404,{detail:{code:'pedido_nao_encontrado',message:'Pedido não encontrado.'}}];e.f.altResp=[404,{detail:{code:'pedido_nao_encontrado',message:'Pedido não encontrado.'}}];
+ e.row(KIT).querySelector('[data-pv-resumo]').click();await settle();
+ assert.equal(e.panel().querySelectorAll('[data-pv-alterar],[data-pv-incluir],[data-pv-tirar]').length,0);
+ assert.match(e.panel().textContent,/Não foi possível ler agora\./);
+ // Quem só consulta e não é de equipe de venda (o pessoal do estoque): o número continua texto e o portão da tela
+ // não deixa passar as rotas do painel.
+ const estoque=await setupConsulta(EU_PEDIDOS);
+ assert.equal(estoque.d.querySelector('[data-pv-resumo]'),null);assert.equal(estoque.row(KIT).querySelector('.pv-numero .pv-num').tagName,'SPAN');
+ await assert.rejects(estoque.w.fetch('/api/pedidos-venda/310854/alteracoes'),/Fora do acesso desta tela/);
+ await assert.rejects(estoque.w.fetch(`${RESUMO_ROTA}?channel=ml&store=x&number=${KIT}`),/Fora do acesso desta tela/);
+ assert.deepEqual(estoque.n.barrados(),['/api/pedidos-venda/310854/alteracoes',RESUMO_ROTA]);
+ // A equipe de venda só passa as rotas do painel dela: o frete, a situação e o ERP continuam fora.
+ await assert.rejects(e.w.fetch('/api/pedidos-venda/310854/frete'),/Fora do acesso desta tela/);
+ await assert.rejects(e.w.fetch('/api/pedidos-venda/310854/situacao',{method:'POST'}),/Fora do acesso desta tela/);
+ await assert.rejects(e.w.fetch(`/api/erp-local/store-sales/resumo?number=${KIT}`),/Fora do acesso desta tela/);
 });
 
 test('09/12 consulta: which screen opens — Pedidos for who came by it (#orders) or has no Estoque; the ERP menus, the back button and the quick search do nothing; without erp_pedidos nothing of it is asked',async()=>{

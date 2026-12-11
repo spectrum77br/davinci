@@ -120,6 +120,30 @@ def ve_anuncios(user: User) -> bool:
     return ((user.permissions or {}).get("produtos") or {}).get("view") is True
 
 
+# 11/12/2026 (Marco, sobre o Alterar, o Incluir e o Tirar produto do painel do pedido: "só admin e
+# as equipes podem alterar, fazer essas coisas que botamos tudo em Produtos ... as 3 de vendas"):
+# mexe nos produtos do pedido o administrador que abre o Pedidos inteiro (`liberado`) e quem é de
+# uma das três equipes de venda (`users.sales_teams` com 101 Londres, 102 Israel ou 103 Marrocos,
+# `deps/team_scope.NOMES_EQUIPES`) e lê os pedidos (`ve_pedidos`). Ninguém mais: o pessoal do
+# estoque e dos armazéns continua só consultando. Para a equipe o painel abre só com a venda, os
+# produtos e as alterações (routers/pedidos_consulta, GET /resumo), dentro da cerca dela.
+def das_equipes_de_venda(user: User) -> bool:
+    from app.deps.team_scope import NOMES_EQUIPES
+
+    return any(
+        isinstance(n, int) and not isinstance(n, bool) and n in NOMES_EQUIPES
+        for n in (getattr(user, "sales_teams", None) or [])
+    )
+
+
+def altera_produtos_do_pedido(user: User | None) -> bool:
+    if user is None or getattr(user, "status", None) != UserStatus.ACTIVE:
+        return False
+    if user.role == UserRole.ADMIN:
+        return liberado(user)
+    return das_equipes_de_venda(user) and ve_pedidos(user)
+
+
 def operador_de_estoque(user: User) -> bool:
     """Quem trabalha na tela Pedidos no lugar do Controle de Estoque (10/12/2026): o Layout dele é
     travado nas colunas de trabalho (services/acesso_colunas.da_pessoa), menos para quem tem o

@@ -36,6 +36,11 @@ const ERP_ROTAS_PEDIDOS=['/api/pedidos-consulta/lista','/api/pedidos-venda/exped
 const ERP_ROTAS_ANUNCIOS=['/api/vinculos/manual','/api/vinculos/manual/desfazer','/api/anuncios/atualizar-contas','/api/anuncios/atualizar-contas/contas','/api/produto-cadastros/listas'];
 const ERP_ROTAS_ANUNCIOS_RE=/^\/api\/(estoque-anuncios\/[a-z-]+|jobs\/[0-9a-f-]{36}|product-links\/[0-9a-f-]{36}\/estoque-virtual)$/i;
 const erpRotaDeAnuncios=c=>ERP_ROTAS_ANUNCIOS.includes(c)||ERP_ROTAS_ANUNCIOS_RE.test(c);
+// 11/12/2026 (Marco: "só admin e as equipes podem alterar ... as 3 de vendas"): o painel do pedido das três equipes de
+// venda (erpPessoa.pedidoProdutos): o pedido lido do DaVinci na cerca dela e as rotas do Alterar, do Incluir e do
+// Tirar produto (routers/pedido_alteracoes). Nada do ERP.
+const ERP_ROTAS_PEDIDO_PRODUTOS_RE=/^\/api\/pedidos-venda\/[0-9]{1,20}\/(?:alteracoes|produtos-com-estoque|trocar-produto|incluir-produto|tirar-produto)$/;
+const erpRotaDePedidoProdutos=c=>c==='/api/pedidos-consulta/resumo'||ERP_ROTAS_PEDIDO_PRODUTOS_RE.test(c);
 const erpAtrasDoPortao=()=>document.body?.dataset?.erpPortao==='1';
 // null = ainda lendo o /me; 'completo' | 'movimentacao' | 'nenhum'.
 let erpNivel=erpAtrasDoPortao()?null:'completo';
@@ -57,7 +62,7 @@ const erpBarrados=[];
  document.body.classList.add('erp-nivel-lendo');
  const real=window.fetch.bind(window);
  const caminho=url=>{try{return new URL(String(url?.url??url),location.href).pathname;}catch(_){return '';}};
- const pode=(nivel,c)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c));
+ const pode=(nivel,c)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c));
  const barrar=c=>{erpBarrados.push(c);return Promise.reject(new TypeError('Fora do acesso desta tela.'));};
  window.fetch=function(url,options){
   const c=caminho(url);
@@ -88,6 +93,9 @@ function erpPessoaDe(me){
   // 09/12/2026: o Pedidos de consulta; `imprime` = Controle de Estoque "ver" (as rotas da etiqueta são as de lá).
   // 11/12/2026: as abas Anúncios e Produto x Anúncio (a permissão `produtos`).
   anuncios:me?.erp_anuncios===true,
+  // 11/12/2026 (Marco: "só admin e as equipes podem alterar ... as 3 de vendas"): as três equipes de venda abrem o
+  // painel do pedido para o Alterar, o Incluir e o Tirar produto (erp_acesso.altera_produtos_do_pedido).
+  pedidoProdutos:me?.erp_pedido_produtos===true,
   pedidos:me?.erp_pedidos===true,imprime:me?.permissions?.controle_estoque?.view===true,
   // 10/12/2026: a subaba Manutenção (custo e valor) só para quem tem o Pedidos dos grupos (erp_pedidos "ver").
   manutencao:me?.permissions?.erp_pedidos?.view===true,

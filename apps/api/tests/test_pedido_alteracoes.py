@@ -739,28 +739,20 @@ async def test_quem_nao_ve_o_pedidos_2_leva_403(client, db, make_user, auth_as, 
     assert bling.chamadas == []
 
 
-async def test_sem_a_permissao_da_troca_leva_403(client, db, harry, monkeypatch):
+async def test_a_regua_do_atendimento_nao_segura_mais_a_troca(client, db, harry, monkeypatch):
+    """11/12/2026 (Marco: "só admin e as equipes podem alterar ... as 3 de vendas"): quem altera é
+    o administrador com o Pedidos inteiro e as três equipes de venda
+    (`erp_acesso.altera_produtos_do_pedido`); a régua do Atendimento (`troca.pode_escrever`) saiu
+    daqui. As equipes e a cerca estão em test_pedido_alteracoes_incluir_tirar.py."""
     bling = await _cenario(db, monkeypatch, harry)
     monkeypatch.setattr(troca, "pode_escrever", lambda user: False)
-    r = await _trocar(client)
-    assert r.status_code == 403
-    assert r.json()["detail"] == {
-        "code": "sem_permissao_troca",
-        "message": "Você não pode trocar produto neste pedido.",
-    }
-    assert bling.chamadas == []
-    assert await _linhas(db) == []
+    assert erp_acesso.altera_produtos_do_pedido(harry) is True
     g = await client.get(f"{URL}/alteracoes")
     assert g.status_code == 200
-    assert (g.json()["pode_alterar"], g.json()["motivo"]) == (
-        False,
-        "Você não pode trocar produto neste pedido.",
-    )
-
-
-async def test_a_permissao_e_a_da_troca_do_atendimento(harry):
-    """`troca.pode_escrever`: na fase de observação, quem responde no Atendimento (admin passa)."""
-    assert troca.pode_escrever(harry) is True
+    assert (g.json()["pode_alterar"], g.json()["motivo"]) == (True, None)
+    r = await _trocar(client)
+    assert r.status_code == 201, r.text
+    assert len(bling.puts()) == 1
 
 
 # ─────────────── entrada e cadastro ───────────────

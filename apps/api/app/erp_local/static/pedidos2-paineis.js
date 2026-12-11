@@ -311,13 +311,16 @@ function pvEnvioHtml(p){
 // ─── Pedido N: o resumo (M-179) ──────────────────────────────────────────────────────────────────
 async function pvLerResumo(p){
  const v=p.venda,n=pvNumeroDe(v);
+ // 11/12/2026: quem só consulta (as três equipes de venda) lê o pedido pelo DaVinci, na cerca dela, sem o cliente e
+ // sem os totais; o frete e a situação de agora são do Pedidos inteiro.
+ const consulta=pvConsulta(),onde=`channel=${encodeURIComponent(v.channel)}&store=${encodeURIComponent(v.store_id)}&number=${encodeURIComponent(pvNumeroDaVenda(v))}`;
  const resumo=(async()=>{
-  try{const r=await fetch(`/api/erp-local/store-sales/resumo?channel=${encodeURIComponent(v.channel)}&store=${encodeURIComponent(v.store_id)}&number=${encodeURIComponent(pvNumeroDaVenda(v))}`,{headers:{Accept:'application/json'}});const d=await r.json().catch(()=>null);if(!r.ok||!d||typeof d!=='object')throw new Error('resumo');p.resumo=d;p.resumoEstado='ok';}
+  try{const r=consulta?await fetch(`/api/pedidos-consulta/resumo?${onde}`,{credentials:'same-origin',headers:{Accept:'application/json'}}):await fetch(`/api/erp-local/store-sales/resumo?${onde}`,{headers:{Accept:'application/json'}});const d=await r.json().catch(()=>null);if(!r.ok||!d||typeof d!=='object')throw new Error('resumo');p.resumo=d;p.resumoEstado='ok';}
   catch(_){p.resumoEstado='erro';}
   if(pvPainel===p)pvPainelDesenhar();
  })();
  if(!n){await resumo;return;}
- const frete=(async()=>{
+ const frete=consulta?null:(async()=>{
   try{const d=await pvDavinciGet(`/api/pedidos-venda/${encodeURIComponent(n)}/frete`);p.frete=d.frete_plataforma??null;p.freteEstado='ok';}catch(_){p.freteEstado='erro';}
   if(pvPainel===p)pvPainelDesenhar();
  })();
@@ -328,7 +331,7 @@ async function pvLerResumo(p){
  })();
  // 30/11/2026: a situação de agora, para o resumo não dizer "Em aberto" de um pedido que o robô já levou
  // adiante (a frase de por que não dá para alterar já vinha certa; a Situação do grupo VENDA, não).
- const sit=(async()=>{
+ const sit=consulta?null:(async()=>{
   try{const d=await pvDavinciGet(`/api/pedidos-venda/${encodeURIComponent(n)}/situacoes`);pvSituacaoDeAgora(p,d.situacao);}catch(_){return;}
   if(pvPainel===p)pvPainelDesenhar();
  })();
@@ -441,6 +444,8 @@ function pvResumoHtml(p){
  const totais=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Totais</h3>${pvCampo('Produtos',carregando?'Carregando…':pvMoney(t.produtos))}${desconto}${pvCampo('Frete da plataforma',frete)}${pvCampo('Total da venda',`<strong>${pvMoney(t.total??v.total)}</strong>`)}</section>`;
  const titulo=pvPodeIncluir(p)?`<div class="pv-grupo-cabeca"><h3 class="pv-grupo-titulo">Produtos</h3><button type="button" class="pv-botao" data-pv-incluir ${p.incluir?.enviando?'disabled':''}>Incluir</button></div>`:'<h3 class="pv-grupo-titulo">Produtos</h3>';
  const produtos=`<section class="pv-grupo">${titulo}${pvProdutosHtml(p)}</section>`;
+ // 11/12/2026: o painel das equipes de venda (quem só consulta): a venda, os produtos e as alterações.
+ if(pvConsulta())return venda+produtos+(n?pvAlteracoesHtml(p):'');
  return cliente+venda+produtos+totais+(n?pvAlteracoesHtml(p):'');
 }
 function pvAlteracoesHtml(p){

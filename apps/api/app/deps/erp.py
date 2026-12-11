@@ -22,6 +22,15 @@ async def require_erp_pedidos(user: Annotated[User, Depends(require_active_user)
     return user
 
 
+async def require_pedido_produtos(user: Annotated[User, Depends(require_active_user)]) -> User:
+    """11/12/2026 (Marco): quem mexe nos produtos do pedido (Alterar, Incluir e Tirar): o
+    administrador com o Pedidos inteiro e as três equipes de venda
+    (`erp_acesso.altera_produtos_do_pedido`). A rota ainda confere a cerca da pessoa."""
+    if not erp_acesso.altera_produtos_do_pedido(user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
+    return user
+
+
 async def require_pedidos_ler(user: Annotated[User, Depends(require_active_user)]) -> User:
     """Quem LÊ os pedidos: o Pedidos inteiro (`liberado`) ou o de consulta (09/12/2026, a
     permissão `erp_pedidos` dos grupos, `erp_acesso.ve_pedidos`). Só para rotas de leitura que
