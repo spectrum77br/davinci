@@ -115,18 +115,19 @@ test('M-718 itens 1 e 2: a aba abre o quadro do Gerente do Estoque fora do #cont
 });
 
 test('M-718: no nível restrito, a aba é de quem abre o Estoque ("quem já vê a tela"), sem outro /me',async()=>{
- // A Movimentação: Gerente depois da Conferência (sem nenhuma permissão da Vendas).
+ // A Movimentação: Gerente logo depois dela (sem nenhuma permissão da Vendas). 11/12/2026: sem a Conferência, que é
+ // só do administrador.
  let e=await setup({me:OPERADOR});
- assert.equal(e.g.nivel(),'movimentacao');assert.deepEqual(e.abas(),['Movimentação','Conferência','Gerente']);
+ assert.equal(e.g.nivel(),'movimentacao');assert.deepEqual(e.abas(),['Movimentação','Gerente']);
  // Só a Produtos de consulta: Produtos e Gerente.
  e=await setup({me:{...OPERADOR,erp_movimentacao:false,erp_produtos:true}});
  assert.deepEqual(e.abas(),['Produtos','Gerente']);
  // Quem não abre o Estoque (só o Pedidos de consulta) não vê, mesmo com as permissões da Vendas.
  e=await setup({me:SO_PEDIDOS});
  assert.ok(!e.abas().includes('Gerente'));
- // As duas abas do Estoque: Produtos, Movimentação, Conferência e Gerente.
+ // As duas abas do Estoque: Produtos, Movimentação e Gerente.
  e=await setup({me:{...OPERADOR,erp_produtos:true}});
- assert.deepEqual(e.abas(),['Produtos','Movimentação','Conferência','Gerente']);
+ assert.deepEqual(e.abas(),['Produtos','Movimentação','Gerente']);
  // Entrar: o quadro, e nenhuma rota fora das da Movimentação (o /me só o do portão).
  const {d,f}=e;
  await e.clicar('Gerente');
@@ -140,6 +141,8 @@ test('M-718: no nível restrito, a aba é de quem abre o Estoque ("quem já vê 
  assert.equal(e.moldura().hidden,true);assert.ok(d.querySelector('[data-mov-tela]'));
  await e.clicar('Gerente');
  assert.equal(e.quadro(),quadro);assert.equal(e.moldura().hidden,false);
+ // 11/12/2026: o Gerente não depende da rota da Conferência (que agora é só do administrador): nunca a pediu.
+ assert.ok(!f.calls.includes('/api/estoque/conferencia'),JSON.stringify(f.calls));assert.equal(e.g.barrados().length,0);
 });
 
 test('M-718 (sino): a mensagem erp-abrir-gerente abre Estoque › Gerente › Resumo; só do próprio site e da moldura',async()=>{

@@ -118,8 +118,9 @@ function consAbrir(){productsView=CONS_VIEW;consMenu='';consLer();render();}
 document.addEventListener('click',e=>{
  const t=e.target;if(!t?.closest)return;
  const aba=t.closest('[data-so-aba]');
- // 07/12/2026 (M-634): a aba Conferência também (movSoRender, product-movement.js). M-718: e a Gerente (gerente.js).
- if(aba){if(aba.dataset.soAba===CONS_VIEW)consAbrir();else{const k=aba.dataset.soAba;productsView=k==='conferencia'||k==='gerente'?k:'movimentacao';render();}return;}
+ // M-718: a aba Gerente também (gerente.js). 11/12/2026: a Conferência saiu (só do administrador): qualquer outra aba
+ // clicada é a Movimentação (movSoRender, product-movement.js).
+ if(aba){if(aba.dataset.soAba===CONS_VIEW)consAbrir();else{productsView=aba.dataset.soAba==='gerente'?'gerente':'movimentacao';render();}return;}
  if(!consNaTela())return;
  const menu=t.closest('[data-cons-menu]')?.dataset.consMenu;
  if(menu){consMenu=consMenu===menu?'':menu;consBarra();return;}

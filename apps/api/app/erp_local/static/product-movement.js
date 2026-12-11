@@ -531,21 +531,22 @@ function movSoRender(){
  const gerente=productsView==='gerente'&&movSoGerente();
  // 05/12/2026: com a permissão estoque_produtos, também a aba Produtos de consulta (product-consulta.js).
  const consulta=!gerente&&!!erpPessoa?.produtos&&(productsView===CONS_VIEW||!erpPessoa.movimentacao);
- // 07/12/2026 (M-634): quem vê a Movimentação vê também a Conferência, logo depois dela (product-conferencia.js).
- const conferencia=typeof conferenciaPage==='function',vista=gerente?'gerente':consulta?CONS_VIEW:conferencia&&productsView==='conferencia'?'conferencia':'movimentacao';
+ // 11/12/2026 (dono: "a aba Conferência é só do administrador"): quem entra por tag não tem a Conferência. Qualquer
+ // outra aba pedida (o clique, o endereço, um passo antigo do Voltar, o productsView que ficou de antes) cai na
+ // Movimentação — também no redesenho de cada minuto, que passa por aqui.
+ const vista=gerente?'gerente':consulta?CONS_VIEW:'movimentacao';
  page='products';productsView=vista;editingProduct=null;
  const b=document.body;b.dataset.screen='products';b.dataset.productsTab=consulta?'products':vista;b.dataset.productEditor='false';b.dataset.ordersView='';
  document.getElementById('title').textContent='Estoque';document.getElementById('subtitle').textContent='';
- content.innerHTML=`${movSoAbas()}${gerente?gerentePage():consulta?consultaPage():vista==='conferencia'?conferenciaPage():movimentacaoPage()}`;
- movAfterRender();if(conferencia)confAfterRender();if(consulta)movMenuCabe();
+ content.innerHTML=`${movSoAbas()}${gerente?gerentePage():consulta?consultaPage():movimentacaoPage()}`;
+ movAfterRender();if(consulta)movMenuCabe();
  if(typeof gerenteAfterRender==='function')gerenteAfterRender();
 }
-// M-718: o Gerente depois da Conferência (gerente.js: gerenteAbaVisivel).
+// M-718: o Gerente por último (gerente.js: gerenteAbaVisivel).
 const movSoGerente=()=>typeof gerenteAbaVisivel==='function'&&gerenteAbaVisivel();
-// A fileira de abas.
+// A fileira de abas. 11/12/2026: sem a Conferência (só do administrador, que vê as abas do ERP inteiro, listings-tab.js).
 function movSoAbas(){
- const conferencia=typeof conferenciaPage==='function';
- const abas=[...(erpPessoa?.produtos?[[CONS_VIEW,'Produtos']]:[]),...(erpPessoa?.movimentacao||!erpPessoa?.produtos?[['movimentacao','Movimentação'],...(conferencia?[['conferencia','Conferência']]:[])]:[]),...(movSoGerente()?[['gerente','Gerente']]:[])];
+ const abas=[...(erpPessoa?.produtos?[[CONS_VIEW,'Produtos']]:[]),...(erpPessoa?.movimentacao||!erpPessoa?.produtos?[['movimentacao','Movimentação']]:[]),...(movSoGerente()?[['gerente','Gerente']]:[])];
  const aba=([k,nome])=>`<button type="button" role="tab" aria-selected="${k===productsView}"${k===productsView?' class="active"':''} data-so-aba="${k}">${nome}</button>`;
  return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Estoque">${abas.map(aba).join('')}</div>`;
 }

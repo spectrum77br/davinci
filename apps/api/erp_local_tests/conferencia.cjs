@@ -417,8 +417,11 @@ test('M-634: uma função só — a Data e a ordem do Layout são as do app.js; 
  assert.deepEqual([...new Set(sem.match(/\/api\/[\w/-]+/g))],['/api/estoque/conferencia']);assert.doesNotMatch(sem,/method\s*:/);
 });
 
-// ─── M-258: atrás do portão, quem não é administrador vê a Conferência ao lado da Movimentação (só das suas tags) ───
+// ─── 11/12/2026 (dono: "a aba Conferência é só do administrador"): atrás do portão, o /me decide o nível. Quem entra
+// por tag (nível "movimentacao": Controle de Estoque "ver" + tag) NÃO vê a aba nem cai nela; o administrador (o ERP
+// inteiro) continua igual. De 07/12 (M-634) a 11/12 ela aparecia para os dois. ───
 const EU={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true}},stock_tags:['pi'],erp:false,erp_movimentacao:true};
+const ADMIN={id:'u-adm',name:'adm',role:'admin',status:'active',permissions:{},stock_tags:[],erp:true,erp_movimentacao:false};
 // 08/12/2026 (Marco: "queria que fosse possível também arrastar a própria coluna"): a coluna arrastada pelo próprio
 // cabeçalho na tabela (ordemTh, app.js; as regras do arrasto estão no pedidos2.cjs). Aqui cada título tem 100px, um
 // ao lado do outro; leva(de,ate) solta o título `de` na borda esquerda do `ate` (entra antes dele).
@@ -444,66 +447,150 @@ test('08/12: Conferência — o armazém (a coluna) é arrastado pelo próprio c
  const lay=await e.layout();assert.deepEqual([...lay.querySelectorAll('.ordem-alca[data-conf-ordem]')].map(a=>a.getAttribute('data-conf-ordem')).filter(t=>depois.includes(t)),depois);
 });
 
-async function setupPortao(me,prepara){
+async function setupPortao(me,{prepara,hash='products'}={}){
  const pagina=html.replace('<body>','<body data-erp-portao="1" class="embedded">');
- const dom=new JSDOM(pagina,{url:'http://127.0.0.1:8765/erp?embed=1#products',runScripts:'outside-only'});doms.add(dom);
+ const dom=new JSDOM(pagina,{url:`http://127.0.0.1:8765/erp?embed=1#${hash}`,runScripts:'outside-only'});doms.add(dom);
  const w=dom.window,d=w.document,f=fake();f.me=me;prepara?.(f);
  w.Date=class extends w.Date{constructor(...a){if(a.length)super(...a);else super(Date.parse(AGORA));}static now(){return Date.parse(AGORA);}};
  w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};
  w.fetch=(url,options)=>f.handle(url,options);
+ // Os relógios da tela (setInterval) ficam à mão: o teste bate os de 1 minuto na hora, sem esperar.
+ const relogios=[],relogio=w.setInterval;w.setInterval=(fn,ms,...a)=>{relogios.push({fn,ms});return relogio.call(w,fn,ms,...a);};
  w.eval(code+`
-;window.__nivel={nivel:()=>erpNivel,barrados:()=>erpBarrados.slice(),rotas:()=>ERP_ROTAS_MOVIMENTACAO.slice()};
+;window.__nivel={nivel:()=>erpNivel,barrados:()=>erpBarrados.slice(),rotas:()=>ERP_ROTAS_MOVIMENTACAO.slice(),vista:()=>productsView,
+ guardar:k=>{productsView=k;},desenhar:()=>render(),ir:k=>{productsView=k;render();},naTela:()=>confNaTela(),pagina:()=>conferenciaPage()};
 window.__confTeste={planilhas:[],baixados:[],refresh:()=>render(),estado:()=>({confMenu,movMenu})};
 xlsxWorkbook=(o=>(...a)=>{window.__confTeste.planilhas.push(JSON.parse(JSON.stringify(a)));return o(...a);})(xlsxWorkbook);
 xlsxDownload=(nome)=>{window.__confTeste.baixados.push(nome);};`);
  await settle(12);
  const e=ajudantes({dom,w,d,f,n:w.__nivel,t:w.__confTeste});
+ e.relogios=relogios;
  e.caminhos=()=>f.calls.map(c=>c.path);
  e.abas=()=>[...d.querySelectorAll('#products-view-tabs [role=tab]')].map(b=>b.textContent);
  e.aba=async k=>{d.querySelector(`[data-so-aba="${k}"]`).click();await settle();};
+ e.marcada=()=>d.querySelector('#products-view-tabs [role=tab][aria-selected=true]').textContent;
  return e;
 }
+const ROTAS_DO_NIVEL=['/api/auth/me','/api/estoque/consulta','/api/estoque/movimentacao','/api/estoque/movimentacao/entradas','/api/estoque/movimentacao/saidas','/api/estoque/check'];
 
-test('M-634 itens 1 e 5 (M-258): quem só tem acesso por tag vê a Conferência depois da Movimentação; "Tags: .pi" travado; Centro de custo da rota',async()=>{
- const e=await setupPortao(EU,f=>{f.tags=['.pi'];f.centros=['Eletro','Celular'];}),{d}=e;
+test('11/12 (dono): quem entra por tag não vê a Conferência — só Movimentação e Gerente; a rota dela saiu das do nível (as da Movimentação ficam)',async()=>{
+ const e=await setupPortao(EU,{prepara:f=>{f.tags=['.pi'];}}),{d}=e;
  assert.equal(e.n.nivel(),'movimentacao');
- assert.ok(e.n.rotas().includes('/api/estoque/conferencia'),'a rota liberada no nivel.js');
- assert.deepEqual(e.abas(),['Movimentação','Conferência','Gerente']);assert.equal(e.leituras().length,0,'só lê ao entrar na aba');
- await e.aba('conferencia');
- assert.equal(d.querySelector('[role=tab][aria-selected=true]').textContent,'Conferência');assert.equal(d.body.dataset.productsTab,'conferencia');
- assert.equal(d.getElementById('title').textContent,'Estoque');
- assert.deepEqual(e.ultima(),{de:'2026-12-01',ate:'2026-12-07',centros:[]});
- // Nada barrado no caminho; só o /me e as rotas das abas.
- assert.equal(JSON.stringify(e.n.barrados()),'[]');
- assert.ok(e.caminhos().every(c=>['/api/auth/me','/api/estoque/movimentacao','/api/estoque/conferencia'].includes(c)),JSON.stringify(e.caminhos()));
- // Tags: uma só = rótulo cinza, sem seta, travado (sem menu).
- const tag=d.querySelector('[data-conf-tag-fixa]');
- assert.equal(tag.textContent,'Tags: .pi');assert.ok(tag.disabled);assert.equal(tag.querySelector('svg'),null);assert.ok(tag.classList.contains('mov-tag-fixa'));
- assert.equal(d.querySelector('[data-conf-menu=tag]'),null);
- assert.deepEqual(e.cabeca(),[['Data','Pedidos conferidos'],['.pi']]);assert.deepEqual(e.total(),['Total','4']);assert.equal(e.count(),'7 dias · 4 pedidos conferidos');
- // O Centro de custo vem da rota (também para quem só tem acesso por tag) e lê de novo com ?centro=.
- await e.menu('centro');assert.deepEqual(e.opcoes('centro'),[['Celular',false],['Eletro',false]]);
- await e.marca('centro','Eletro');assert.deepEqual(e.ultima().centros,['Eletro']);assert.equal(e.count(),'7 dias · 2 pedidos conferidos');
- // Layout e Excel também.
- await e.coluna('data',false);assert.deepEqual(e.total(),['2']);
- const [,cab,lin]=await e.excel();assert.deepEqual(cab,['.pi']);assert.equal(lin.at(-1)[0],2);
- assert.ok(!/Bling/.test(d.getElementById('content').textContent));
- // De volta à Movimentação, e à Conferência de novo (relê).
- await e.aba('movimentacao');assert.ok(d.querySelector('[data-mov-tela]'));assert.equal(d.body.dataset.productsTab,'movimentacao');
- const n=e.leituras().length;await e.aba('conferencia');assert.equal(e.leituras().length,n+1);
+ assert.deepEqual(e.abas(),['Movimentação','Gerente']);assert.equal(e.marcada(),'Movimentação');
+ assert.equal(d.querySelector('[data-so-aba=conferencia]'),null);assert.equal(d.querySelector('[data-products-view=conferencia]'),null);
+ assert.ok(!/Conferência/.test(d.getElementById('products-view-tabs').textContent));
+ assert.ok(d.querySelector('[data-mov-tela]'),'a Movimentação, como antes');assert.equal(d.querySelector('[data-conf-tela]'),null);
+ assert.equal(d.body.dataset.productsTab,'movimentacao');assert.equal(d.getElementById('title').textContent,'Estoque');
+ assert.deepEqual(plain(e.n.rotas()),ROTAS_DO_NIVEL,'sem /api/estoque/conferencia; as da Movimentação, a consulta e o ✓ intactos');
+ assert.equal(e.leituras().length,0);assert.equal(JSON.stringify(e.n.barrados()),'[]');
+ // Com duas tags, igual.
+ const duas=await setupPortao({...EU,stock_tags:['pi','ci']},{prepara:f=>{f.tags=['.pi','.ci'];}});
+ assert.deepEqual(duas.abas(),['Movimentação','Gerente']);assert.equal(duas.leituras().length,0);
+});
+
+test('11/12 (dono): por tag, toda tentativa de abrir a Conferência (clique, productsView guardado, relógio de 1 minuto, endereço, tecla) cai na Movimentação e a tela nunca chama /api/estoque/conferencia',async()=>{
+ const e=await setupPortao(EU),{d,w}=e;
+ const naMovimentacao=como=>{
+  assert.equal(e.n.vista(),'movimentacao',como);assert.equal(d.body.dataset.productsTab,'movimentacao',como);
+  assert.ok(d.querySelector('[data-mov-tela]'),como);assert.equal(d.querySelector('[data-conf-tela]'),null,como);assert.equal(d.getElementById('conferencia-bar'),null,como);
+  assert.deepEqual(e.abas(),['Movimentação','Gerente'],como);assert.equal(e.marcada(),'Movimentação',como);
+  assert.equal(e.n.naTela(),false,como);assert.equal(e.leituras().length,0,como);
+ };
+ naMovimentacao('ao abrir');
+ // 1. O clique: a aba de antes (uma tela que ficou aberta), posta à mão na fileira; e o botão das abas do ERP inteiro.
+ d.getElementById('products-view-tabs').insertAdjacentHTML('beforeend','<button type="button" role="tab" data-so-aba="conferencia">Conferência</button>');
+ d.querySelector('[data-so-aba=conferencia]').click();await settle();naMovimentacao('clique na aba antiga');
+ d.getElementById('products-view-tabs').insertAdjacentHTML('beforeend','<button type="button" data-products-view="conferencia">Conferência</button>');
+ d.querySelector('[data-products-view=conferencia]').click();await settle();e.n.desenhar();await settle();naMovimentacao('clique no botão do ERP inteiro');
+ // 2. O productsView que ficou guardado de antes (um passo antigo): o desenho seguinte devolve a Movimentação.
+ e.n.guardar('conferencia');assert.equal(e.n.naTela(),false,'nem com o productsView trocado por baixo a aba "está na tela"');
+ e.n.desenhar();await settle();naMovimentacao('productsView guardado');
+ e.n.ir('conferencia');await settle();naMovimentacao('productsView + desenho');
+ // 3. Os relógios de 1 minuto da tela (o da Conferência inclusive) e o redesenho de cada minuto.
+ const minuto=e.relogios.filter(r=>r.ms===60000);assert.ok(minuto.length>=2,'os relógios de 1 minuto existem');
+ e.n.guardar('conferencia');for(const r of minuto)r.fn();await settle();
+ await e.t.refresh();await settle();naMovimentacao('relógio e redesenho de cada minuto');
+ // 4. O endereço: o hash trocado com a tela aberta e o Voltar/Avançar do navegador.
+ w.location.hash='#products/conferencia';w.dispatchEvent(new w.HashChangeEvent('hashchange'));
+ w.dispatchEvent(new w.PopStateEvent('popstate',{state:{erpStep:0}}));await settle();e.n.desenhar();await settle();naMovimentacao('hash e Voltar');
+ // 5. A tecla: com o productsView trocado por baixo, nenhuma tecla (nem o clique fora) acorda a Conferência.
+ e.n.guardar('conferencia');
+ for(const key of ['Escape','Enter',' ','ArrowRight','ArrowLeft','Tab'])d.querySelector('[data-so-aba=movimentacao]').dispatchEvent(new w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+ d.body.click();await settle();e.n.desenhar();await settle();naMovimentacao('tecla');
+ // A função da aba, chamada à força, não lê (confEnsure).
+ e.n.pagina();await settle();assert.equal(e.leituras().length,0,'conferenciaPage() à força não lê');
+ e.n.desenhar();await settle();naMovimentacao('depois de tudo');
+ // Nunca pediu a rota, e nem tentou (nada ficou barrado no nivel.js): só o /me e a Movimentação.
+ assert.ok(!e.caminhos().includes('/api/estoque/conferencia'));assert.equal(JSON.stringify(e.n.barrados()),'[]');
+ assert.ok(e.caminhos().every(c=>['/api/auth/me','/api/estoque/movimentacao'].includes(c)),JSON.stringify(e.caminhos()));
+ // E se algo da tela pedisse a rota, o nivel.js não deixaria sair.
+ await assert.rejects(w.fetch('/api/estoque/conferencia?de=2026-12-01&ate=2026-12-07'),/Fora do acesso desta tela/);
+ assert.deepEqual(plain(e.n.barrados()),['/api/estoque/conferencia']);assert.equal(e.leituras().length,0);
+});
+
+test('11/12 (dono): por tag, o endereço da Conferência (F5 em #products/conferencia, #conferencia) abre a Movimentação; a aba Gerente continua, sem a rota',async()=>{
+ for(const hash of ['products/conferencia','conferencia','products']){
+  const e=await setupPortao(EU,{hash}),{d,w}=e;
+  assert.deepEqual(e.abas(),['Movimentação','Gerente'],hash);assert.equal(e.marcada(),'Movimentação',hash);assert.equal(e.n.vista(),'movimentacao',hash);
+  assert.equal(w.location.hash,'#products',hash);assert.equal(e.leituras().length,0,hash);assert.equal(JSON.stringify(e.n.barrados()),'[]',hash);
+  // O Gerente abre o quadro dele (a página /gerente do DaVinci) e volta; nada pede a Conferência.
+  await e.aba('gerente');assert.equal(e.marcada(),'Gerente',hash);assert.equal(d.body.dataset.productsTab,'gerente',hash);
+  assert.equal(d.querySelector('#gerente-moldura iframe[data-gerente-quadro]').getAttribute('src'),'/gerente?area=estoque&aba=tarefas',hash);
+  await e.aba('movimentacao');assert.ok(d.querySelector('[data-mov-tela]'),hash);
+  assert.equal(e.leituras().length,0,hash);assert.equal(JSON.stringify(e.n.barrados()),'[]',hash);
+ }
+});
+
+test('11/12 (dono): com Produtos e Movimentação, Produtos · Movimentação · Gerente; só com a Produtos de consulta, a tentativa cai nela',async()=>{
+ const tres=await setupPortao({...EU,erp_produtos:true,permissions:{...EU.permissions,estoque_produtos:{view:true}}});
+ assert.deepEqual(tres.abas(),['Produtos','Movimentação','Gerente']);assert.equal(tres.marcada(),'Produtos');
+ tres.n.ir('conferencia');await settle();
+ assert.equal(tres.n.vista(),'movimentacao');assert.equal(tres.marcada(),'Movimentação');assert.ok(tres.d.querySelector('[data-mov-tela]'));assert.equal(tres.d.querySelector('[data-conf-tela]'),null);
+ await tres.aba('consulta');assert.equal(tres.marcada(),'Produtos');assert.ok(tres.d.querySelector('[data-cons-tela]'));
+ assert.equal(tres.leituras().length,0);assert.equal(JSON.stringify(tres.n.barrados()),'[]');
+ const so=await setupPortao({...EU,erp_movimentacao:false,erp_produtos:true,permissions:{estoque_produtos:{view:true}}});
+ assert.deepEqual(so.abas(),['Produtos','Gerente']);
+ so.d.getElementById('products-view-tabs').insertAdjacentHTML('beforeend','<button type="button" role="tab" data-so-aba="conferencia">Conferência</button>');
+ so.d.querySelector('[data-so-aba=conferencia]').click();await settle();
+ so.n.ir('conferencia');await settle();
+ assert.equal(so.n.vista(),'consulta');assert.deepEqual(so.abas(),['Produtos','Gerente']);assert.equal(so.marcada(),'Produtos');
+ assert.ok(so.d.querySelector('[data-cons-tela]'));assert.equal(so.d.querySelector('[data-conf-tela]'),null);assert.equal(so.d.querySelector('[data-mov-tela]'),null);
+ assert.equal(so.d.body.dataset.productsTab,'products');
+ assert.equal(so.leituras().length,0);assert.equal(JSON.stringify(so.n.barrados()),'[]');
+ assert.ok(so.caminhos().every(c=>['/api/auth/me','/api/estoque/consulta'].includes(c)),JSON.stringify(so.caminhos()));
+});
+
+test('11/12 (dono): o administrador (o ERP inteiro, atrás do portão) vê e usa a Conferência igual a antes',async()=>{
+ const e=await setupPortao(ADMIN),{d}=e;
+ assert.equal(e.n.nivel(),'completo');
+ assert.deepEqual([...d.querySelectorAll('#products-view-tabs [data-products-view]')].map(b=>b.textContent),['Anúncios','Produto x Anúncio','Produtos','Movimentação','Conferência','Gerente']);
+ assert.equal(e.leituras().length,0,'só lê ao entrar na aba');
+ d.querySelector('[data-products-view=conferencia]').click();await settle();
+ assert.equal(d.querySelector('#products-view-tabs .active').dataset.productsView,'conferencia');assert.equal(d.body.dataset.productsTab,'conferencia');
+ assert.equal(e.n.vista(),'conferencia');assert.equal(e.n.naTela(),true);
+ // A leitura, a barra, a tabela e o Total: os de sempre (todas as tags, com o menu Tags).
+ assert.deepEqual(e.leituras().map(c=>[c.params,c.centros,c.method,c.credentials]),[[{de:'2026-12-01',ate:'2026-12-07'},[],'GET','same-origin']]);
+ assert.deepEqual(e.botoes(),['Data','Tags','Centro de custo','Layout','Excel','Atualizar']);
+ assert.equal(d.querySelector('[data-conf-tag-fixa]'),null);assert.ok(d.querySelector('[data-conf-menu=tag]'));
+ assert.deepEqual(e.cabeca(),[['Data','Pedidos conferidos'],TAGS_AZ]);assert.equal(e.count(),'7 dias · 1.244 pedidos conferidos');
+ assert.equal(e.total()[0],'Total');assert.equal(e.linhas().length,7);
+ // Centro de custo relê com ?centro=; Layout e Excel também.
+ await e.marca('centro','Eletro');assert.deepEqual(e.ultima(),{de:'2026-12-01',ate:'2026-12-07',centros:['Eletro']});assert.equal(e.count(),'7 dias · 4 pedidos conferidos');
+ await e.coluna('.sp',false);assert.ok(!e.cabeca()[1].includes('.sp'));
+ const [,cab,lin]=await e.excel();assert.deepEqual(cab,['Data',...TAGS_AZ.filter(t=>t!=='.sp')]);assert.equal(lin.at(-1)[0],'Total');
+ // O redesenho de cada minuto fica na aba e não relê; sair e entrar de novo relê.
+ const n=e.leituras().length;await e.t.refresh();await settle();
+ for(const r of e.relogios.filter(r=>r.ms===60000))r.fn();await settle();
+ assert.equal(e.n.vista(),'conferencia');assert.ok(d.querySelector('[data-conf-tela]'));assert.equal(e.leituras().length,n);
+ d.querySelector('[data-products-view=movimentacao]').click();await settle();assert.ok(d.getElementById('movimentacao-bar'));assert.equal(d.getElementById('conferencia-bar'),null);
+ d.querySelector('[data-products-view=conferencia]').click();await settle();assert.equal(e.leituras().length,n+1);assert.ok(d.querySelector('[data-conf-tela]'));
  assert.equal(JSON.stringify(e.n.barrados()),'[]');
 });
 
-test('M-634 (M-258): com Produtos e Movimentação, as três abas; só Produtos, sem a Conferência; 403 = sem acesso, sem "Tentar de novo"',async()=>{
- const tres=await setupPortao({...EU,erp_produtos:true,permissions:{...EU.permissions,estoque_produtos:{view:true}}});
- assert.deepEqual(tres.abas(),['Produtos','Movimentação','Conferência','Gerente']);
- const so=await setupPortao({...EU,erp_movimentacao:false,erp_produtos:true,permissions:{estoque_produtos:{view:true}}});
- assert.deepEqual(so.abas(),['Produtos','Gerente']);
- const e=await setupPortao(EU,f=>{f.status=403;}),{d}=e;await e.aba('conferencia');
+test('11/12 (dono): o administrador que recebe 403 da rota vê "Você não tem acesso à Conferência.", sem "Tentar de novo" (como antes)',async()=>{
+ const e=await setupPortao(ADMIN,{prepara:f=>{f.status=403;}}),{d}=e;
+ d.querySelector('[data-products-view=conferencia]').click();await settle();
  const aviso=d.querySelector('[data-conf-sem-acesso]');
  assert.equal(aviso.textContent,'Você não tem acesso à Conferência.');assert.equal(aviso.getAttribute('role'),'alert');
  assert.equal(d.querySelector('[data-conf-retry]'),null);assert.equal(e.tabela(),null);
- // Com duas tags, o menu (as da rota).
- const duas=await setupPortao({...EU,stock_tags:['pi','ci']},f=>{f.tags=['.pi','.ci'];});await duas.aba('conferencia');
- assert.equal(duas.d.querySelector('[data-conf-tag-fixa]'),null);await duas.menu('tag');assert.deepEqual(duas.opcoes('tag'),[['.ci',false],['.pi',false]]);
 });

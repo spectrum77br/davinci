@@ -1292,13 +1292,14 @@ async function setupPortao(me,{hash='products',status,prepara,antes}={}){
  e.count=()=>d.querySelector('[data-mov-count]').textContent;
  return e;
 }
-// 07/12/2026 (M-634): ao lado da Movimentação fica a aba Conferência (conferencia.cjs); a rota dela só sai ao entrar nela.
+// 11/12/2026 (dono: "a aba Conferência é só do administrador"): quem entra por tag não tem a Conferência (esteve ao
+// lado da Movimentação de 07/12, M-634, a 11/12); a rota dela não está entre as permitidas (conferencia.cjs).
 const PERMITIDAS=['/api/auth/me','/api/estoque/movimentacao','/api/estoque/movimentacao/entradas','/api/estoque/movimentacao/saidas','/api/estoque/check'];
 
 test('M-258 itens 5 e 6: só a aba Movimentação, já aberta; só o /me e as rotas da aba; "Tags: .pi" travado; o pedido não abre',async()=>{
  const e=await setupPortao(EU),{d,f,w}=e;
  assert.equal(e.n.nivel(),'movimentacao');
- assert.deepEqual(e.abas(),['Movimentação','Conferência','Gerente']);
+ assert.deepEqual(e.abas(),['Movimentação','Gerente']);
  assert.equal(d.getElementById('title').textContent,'Estoque');
  assert.ok(d.body.classList.contains('so-movimentacao')&&d.body.classList.contains('embedded'));
  assert.equal(e.count(),'125 produtos · 0 conferidos');
@@ -1319,7 +1320,7 @@ test('M-258 itens 5 e 6: só a aba Movimentação, já aberta; só o /me e as ro
  for(const sel of ['nav [data-page=orders]','[data-top-menu=vendas]','#refresh','#back','.sidebar [data-page=stock]'])d.querySelector(sel)?.click();
  w.postMessage({tipo:'erp-abrir-pedido',numero:'311900'},'http://127.0.0.1:8765');
  await settle(12);await wait(30);
- assert.deepEqual(e.abas(),['Movimentação','Conferência','Gerente']);assert.equal(f.calls.length,antes);
+ assert.deepEqual(e.abas(),['Movimentação','Gerente']);assert.equal(f.calls.length,antes);
  assert.ok(!e.caminhos().some(c=>c.startsWith('/api/erp-local/')||c.startsWith('/api/flex/')||c.startsWith('/api/produto-')));
  // Nem tentou: nenhum pedido fora da aba ficou barrado no caminho (nivel.js).
  assert.equal(JSON.stringify(e.n.barrados()),'[]');
@@ -1332,7 +1333,7 @@ test('M-258 itens 5 e 6: só a aba Movimentação, já aberta; só o /me e as ro
 test('M-258 item 5: endereço de outra tela (F5 em #orders/store/…) abre a Movimentação; duas tags = o menu das linhas',async()=>{
  const e=await setupPortao({...EU,stock_tags:['pi','CI','zz']},{hash:'orders/store/311900'}),{d}=e;
  await wait(30);await settle();
- assert.deepEqual(e.abas(),['Movimentação','Conferência','Gerente']);
+ assert.deepEqual(e.abas(),['Movimentação','Gerente']);
  assert.ok(e.caminhos().every(c=>PERMITIDAS.includes(c)),JSON.stringify(e.caminhos()));
  assert.equal(d.querySelector('[data-mov-tag-fixa]'),null);
  assert.equal(d.querySelector('[data-mov-menu=tag]').textContent.trim(),'Tags');
@@ -1406,7 +1407,7 @@ test('M-258 item 6: sem resposta do /me nada abre ("Tentar de novo"); sem nível
  assert.deepEqual(e.caminhos(),['/api/auth/me'],'nem o state, nem a lista');
  assert.equal(d.querySelector('[data-mov-tela]'),null);assert.equal(e.n.nivel(),null);
  f.meStatus=200;f.me=EU;d.querySelector('[data-erp-nivel-retry]').click();await settle(12);
- assert.equal(e.n.nivel(),'movimentacao');assert.deepEqual(e.abas(),['Movimentação','Conferência','Gerente']);assert.equal(d.querySelector('[data-erp-nivel-erro]'),null);
+ assert.equal(e.n.nivel(),'movimentacao');assert.deepEqual(e.abas(),['Movimentação','Gerente']);assert.equal(d.querySelector('[data-erp-nivel-erro]'),null);
  // 500 no /me: o mesmo "Tentar de novo".
  const r5=await setupPortao(null,{status:500});
  assert.ok(r5.d.querySelector('[data-erp-nivel-retry]'));assert.deepEqual(r5.caminhos(),['/api/auth/me']);
@@ -1444,12 +1445,12 @@ test('M-382 item 8: só a Movimentação, com o /erp aberto sozinho, fica com os
 test('M-258 + M-304 item 8: quem só tem a Movimentação não abre o cadastro (#products/CÓDIGO, erp-abrir-produto, link)',async()=>{
  const e=await setupPortao(EU,{hash:'products/a001.pi'}),{d,w,f}=e;
  await wait(30);await settle(12);
- assert.deepEqual(e.abas(),['Movimentação','Conferência','Gerente']);assert.equal(d.getElementById('product-edit-form'),null);
+ assert.deepEqual(e.abas(),['Movimentação','Gerente']);assert.equal(d.getElementById('product-edit-form'),null);
  w.postMessage({tipo:'erp-abrir-produto',sku:'a001.pi'},'http://127.0.0.1:8765');await settle(12);await wait(30);
  // Um link "Abrir produto" que aparecesse na tela também não abre (nivel.js barra o clique).
  d.getElementById('content').insertAdjacentHTML('beforeend','<a href="#" data-open-product="a001.pi" id="m258-link">Abrir produto</a>');
  d.getElementById('m258-link').click();await settle(12);await wait(30);
- assert.deepEqual(e.abas(),['Movimentação','Conferência','Gerente']);assert.equal(d.getElementById('product-edit-form'),null);
+ assert.deepEqual(e.abas(),['Movimentação','Gerente']);assert.equal(d.getElementById('product-edit-form'),null);
  assert.ok(e.caminhos().every(c=>PERMITIDAS.includes(c)),JSON.stringify(e.caminhos()));
  assert.equal(JSON.stringify(e.n.barrados()),'[]','nem tentou ler o produto');
  assert.match(w.location.hash,/^#products$/);
@@ -1487,7 +1488,7 @@ test('M-258: o link do endereço (#products/CÓDIGO) só parte depois do nível 
  const m=await setupPortao(null,{status:0,hash:'products/dg088.ci'});
  m.w.eval(`window.__abriu=[];const __abrir=openProductBySku;openProductBySku=function(sku){window.__abriu.push(sku);return __abrir(sku);};`);
  m.f.meStatus=200;m.f.me=EU;m.d.querySelector('[data-erp-nivel-retry]').click();await settle(20);await wait(40);
- assert.equal(m.n.nivel(),'movimentacao');assert.equal(m.w.__abriu.length,0);assert.deepEqual(m.abas(),['Movimentação','Conferência','Gerente']);
+ assert.equal(m.n.nivel(),'movimentacao');assert.equal(m.w.__abriu.length,0);assert.deepEqual(m.abas(),['Movimentação','Gerente']);
 });
 
 // ─── 05/12/2026: a aba Produtos só para consultar (permissão estoque_produtos) ───
@@ -1500,7 +1501,7 @@ const CONSULTA=[
 const comConsulta=(me,o={})=>setupPortao({...EU,erp_produtos:true,...me},{prepara:f=>{f.consulta=CONSULTA;f.consultaTags=['.ci','.pi'];o.prepara?.(f);},...o});
 test('estoque_produtos: as abas Produtos (aberta) e Movimentação; uma linha por produto, o kit na dele, sem custo e sem nada para mudar',async()=>{
  const e=await comConsulta({}),{d,w,f}=e,linhas=()=>[...d.querySelectorAll('[data-cons-row]')].map(tr=>[...tr.children].map(td=>td.textContent).join(' | '));
- assert.deepEqual(e.abas(),['Produtos','Movimentação','Conferência','Gerente']);assert.equal(d.querySelector('[role=tab][aria-selected=true]').textContent,'Produtos');
+ assert.deepEqual(e.abas(),['Produtos','Movimentação','Gerente']);assert.equal(d.querySelector('[role=tab][aria-selected=true]').textContent,'Produtos');
  assert.deepEqual(e.heads(),['Descrição','Produto modelo','Cor','Condição','Código','.ci','.pi','Total','Fotos']);
  assert.deepEqual(linhas(),['Fone A001 | A001 | Preto | Novo | a001 | 422 | 5 | 427 | 3 fotos','Kit <b>Fone</b> | — | — | — | a001+b002 | — | — | — | —','Mala B009 | — | — | — | b009 | — | 0 | 0 | —']);
  assert.equal(d.querySelector('[data-cons-count]').textContent,'3 produtos');
@@ -1738,10 +1739,10 @@ function tabelasDoServidor(){
 }
 test('09/12: quem tem o Estoque e o Pedidos de consulta (erp_pedidos) e veio pelo Estoque abre o Estoque de sempre, sem pedir nada do Pedidos; quem veio pelo endereço do Pedidos sem tê-lo, também',async()=>{
  const e=await setupPortao({...EU,erp_pedidos:true});
- assert.deepEqual(e.abas(),['Movimentação','Conferência','Gerente']);assert.equal(e.d.getElementById('title').textContent,'Estoque');
+ assert.deepEqual(e.abas(),['Movimentação','Gerente']);assert.equal(e.d.getElementById('title').textContent,'Estoque');
  assert.ok(e.caminhos().every(c=>PERMITIDAS.includes(c)),JSON.stringify(e.caminhos()));
  const semPedidos=await setupPortao(EU,{hash:'orders/store'});
- assert.deepEqual(semPedidos.abas(),['Movimentação','Conferência','Gerente']);assert.equal(semPedidos.d.getElementById('title').textContent,'Estoque');
+ assert.deepEqual(semPedidos.abas(),['Movimentação','Gerente']);assert.equal(semPedidos.d.getElementById('title').textContent,'Estoque');
  assert.ok(semPedidos.caminhos().every(c=>PERMITIDAS.includes(c)),JSON.stringify(semPedidos.caminhos()));
 });
 test('colunas por grupo: o registro do servidor tem as mesmas colunas (chave e nome do Layout) das duas tabelas do Estoque',()=>{

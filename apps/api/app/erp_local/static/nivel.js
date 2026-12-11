@@ -13,8 +13,10 @@
 // tela passa por aqui. Enquanto o nível não chega, todo pedido (menos o /me) espera; no completo, tudo
 // segue; na Movimentação, só as rotas abaixo saem (nada de /api/erp-local/*, nem ao abrir nem ao reler).
 // O servidor confere tudo de novo (o Caddy, o /api/estoque/*): isto só evita chamar o que não é da pessoa.
-// 07/12/2026 (M-634): e a da aba Conferência (GET /api/estoque/conferencia, a mesma permissão e a mesma cerca por tag).
-const ERP_ROTAS_MOVIMENTACAO=['/api/auth/me','/api/estoque/consulta','/api/estoque/movimentacao','/api/estoque/movimentacao/entradas','/api/estoque/movimentacao/saidas','/api/estoque/check','/api/estoque/conferencia'];
+// 11/12/2026 (dono: "a aba Conferência é só do administrador"): a rota da Conferência (GET /api/estoque/conferencia)
+// saiu daqui — quem entra por tag não vê a aba nem a chama (o servidor responde 403 admin_only a quem não é
+// administrador). Entre 07/12 (M-634) e 11/12 ela esteve nesta lista.
+const ERP_ROTAS_MOVIMENTACAO=['/api/auth/me','/api/estoque/consulta','/api/estoque/movimentacao','/api/estoque/movimentacao/entradas','/api/estoque/movimentacao/saidas','/api/estoque/check'];
 // 09/12/2026 (Marco, os grupos de Cadastros › Usuários grupos: "pedidos também poderá ver"): o Pedidos só para
 // consultar (o /me traz erp_pedidos: true; a permissão erp_pedidos de quem não é administrador, pedidos2.js:
 // pvConsulta). A lista vem do DaVinci, já dentro da cerca da pessoa (POST /api/pedidos-consulta/lista), com a

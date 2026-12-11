@@ -30,7 +30,9 @@ let confTagsMarcadas=new Set(),confCentrosMarcados=new Set();
 // O "Filtrar" de cada coluna do Layout ('data' e 't:<tag>'): o que foi DESMARCADO, como na Movimentação (tudo marcado =
 // sem filtro; nada marcado = nenhuma linha). E os quadros dele abertos no menu.
 const confOff=new Map(),confFiltrarAbertos=new Set();
-const confNaTela=()=>typeof page!=='undefined'&&page==='products'&&!editingProduct&&productsView===CONF_VIEW;
+// 11/12/2026 (dono: "a aba Conferência é só do administrador"): para quem entra por tag (movSo) a aba não existe —
+// nunca está na tela, não lê, não redesenha e os cliques, as teclas e o relógio de cada minuto daqui não fazem nada.
+const confNaTela=()=>typeof page!=='undefined'&&page==='products'&&!editingProduct&&productsView===CONF_VIEW&&!movSo();
 const confAZ=(a,b)=>a.localeCompare(b,'pt-BR');
 
 // ─── Layout (a escolha fica neste navegador, chaves próprias) ────────────────────────────────────
@@ -112,6 +114,7 @@ function confRecalcula(){
 }
 // Chamado a cada desenho da aba: só lê quando o período ou o Centro de custo mudou (ou foi pedido de novo).
 function confEnsure(){
+ if(movSo())return; // só o administrador lê a rota (11/12/2026)
  confRecalcula();
  confInvalida=!movPeriodoValido(confDe,confAte);
  if(confInvalida){confSeq++;confChave=null;confCarregando=false;confDias=null;confLido=null;confErro='';return;}
@@ -197,8 +200,8 @@ function confBarra(linhas,tags){
  const conta=confDias?confContaTexto(linhas,tags):confCarregando?CONF_CARREGANDO:'';
  return `<div id="conferencia-bar" class="catalog-bar" role="group" aria-label="Conferência" data-conf-bar>${confDataMenu()}${confMarcaMenu('tag')}${confMarcaMenu('centro')}${confLayoutMenu()}<button type="button" class="catalog-bar-button" data-conf-excel ${confDias&&tags.length?'':'disabled'}>${catalogBarIcons.download}Excel</button><button type="button" class="catalog-bar-button catalog-bar-primary" data-conf-atualizar>${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-conf-count>${conta}</span></div></div>`;
 }
-// A aba (app.js products() e, para quem só tem acesso por tag, product-movement.js movSoRender). Ao entrar: lê de novo,
-// sem menu aberto.
+// A aba (app.js products(): só o ERP inteiro, o do administrador; quem entra por tag não a tem desde 11/12/2026). Ao
+// entrar: lê de novo, sem menu aberto.
 function conferenciaPage(){
  confFoco=confFocoAgora();confRolagem=[...document.querySelectorAll('[data-conf-rola]')].map(el=>[el.dataset.confRola,el.scrollTop]);
  if(!confNaTelaAntes){confChave=null;confMenu='';confFiltrarAbertos.clear();}
