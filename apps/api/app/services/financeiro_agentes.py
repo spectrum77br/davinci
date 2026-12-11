@@ -8,6 +8,9 @@
   Inscrição que estava gravada (não sobra dado de PJ escondido); mandar Inscrição junto com PF é
   recusado.
 - Nome e CPF/CNPJ não se repetem dentro do mesmo cadastro (fornecedor ou cliente).
+- M-747 (Prévia 142, Parte B): o Fornecedor tem Forma de pagamento (PIX ou Transferência), Chave
+  PIX, Banco, Agência e Conta. Opcionais; o campo que não vale na Forma escolhida é apagado. O
+  Cliente não tem dados de pagamento (mandar algum é recusado).
 - M-728 (10/12/2026): o uso conta também as tarefas da Contas › Gerente que marcam o agente
   (`pricing_tarefas.agente_ids`, sem FK): excluir o único agente marcado numa tarefa nunca pode
   virar "Todos", então o marcado não sai (409 "em uso").
@@ -85,7 +88,25 @@ def conferir(dados: dict[str, Any], mudou: set[str]) -> dict[str, Any]:
     email = out.get("email")
     if email and not _EMAIL.fullmatch(email):
         raise recusa("email_invalido", "E-mail inválido.")
+    out.update(pagamento_limpo(out))
     return out
+
+
+CAMPOS_PAGAMENTO = ("forma_pagamento", "chave_pix", "banco", "agencia", "conta")
+# O que vale em cada Forma (M-747): o resto fica vazio, como o campo desligado da janela.
+_VALE_NA_FORMA = {"pix": ("chave_pix",), "transferencia": ("banco", "agencia", "conta")}
+
+
+def pagamento_limpo(dados: dict[str, Any]) -> dict[str, Any]:
+    """Os 5 campos de pagamento já coerentes: com PIX só a Chave PIX; com Transferência só Banco,
+    Agência e Conta; sem Forma, nenhum. No cadastro são opcionais (quem decide se o fornecedor
+    pode receber conta a pagar é `FinanceiroAgente.com_dados_de_pagamento`)."""
+    forma = dados.get("forma_pagamento") or None
+    valem = _VALE_NA_FORMA.get(forma or "", ())
+    return {
+        "forma_pagamento": forma,
+        **{c: (dados.get(c) or None) if c in valem else None for c in CAMPOS_PAGAMENTO[1:]},
+    }
 
 
 async def conferir_repetidos(

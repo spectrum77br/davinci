@@ -7,6 +7,10 @@ Permissão: só administrador — ver, incluir, editar e excluir (decisão do Ed
 valores e os documentos dos fornecedores e clientes são do Financeiro, como a Contas). Antes, ver
 era a permissão dos outros Cadastros (`cadastro_produtos`).
 
+M-747 (Prévia 142, Parte B, 11/12/2026): o Fornecedor tem os dados de pagamento (Forma, Chave PIX,
+Banco, Agência, Conta), opcionais; a resposta traz `com_dados_de_pagamento` (a regra que a conta a
+pagar de reembolso usa, M-750).
+
 A lixeira (POST …/excluir-varios, a peça da M-550) tira cada um pela exclusão de um só: o
 que está em uso é recusado com o motivo ("em uso em 3 contas"). M-728: também o marcado numa tarefa
 da Contas › Gerente ("em uso em 1 tarefa da Contas › Gerente").
@@ -40,7 +44,15 @@ CAMPOS = (
     "email",
     "telefone",
     "contato",
+    *regras.CAMPOS_PAGAMENTO,
 )
+
+
+def _pagamento_so_do_fornecedor(papel: str, mandou: dict) -> None:
+    """M-747: os dados de pagamento são do Fornecedor (quem recebe conta a pagar). No Cliente a
+    janela não os tem; mandar algum é recusado, sem gravar."""
+    if papel != "fornecedor" and any(mandou.get(c) for c in regras.CAMPOS_PAGAMENTO):
+        raise regras.recusa("pagamento_so_fornecedor", "Dados de pagamento são só do Fornecedor.")
 
 
 def _nao_encontrado(papel: str) -> HTTPException:
@@ -87,6 +99,7 @@ async def incluir(
     session: Sessao,
     _admin: Annotated[User, Depends(require_admin)],
 ) -> AgenteOut:
+    _pagamento_so_do_fornecedor(papel, body.model_dump())
     dados = regras.conferir(body.model_dump(), set(body.model_fields_set))
     await regras.conferir_repetidos(session, papel, dados["nome"], dados["documento"], None)
     agente = FinanceiroAgente(papel=papel, **{c: dados.get(c) for c in CAMPOS})
@@ -111,6 +124,7 @@ async def editar(
 ) -> AgenteOut:
     agente = await _buscar(session, papel, id_)
     mudou = body.model_dump(exclude_unset=True)
+    _pagamento_so_do_fornecedor(papel, mudou)
     juntos = {c: getattr(agente, c) for c in CAMPOS} | mudou
     dados = regras.conferir(juntos, set(mudou))
     await regras.conferir_repetidos(session, papel, dados["nome"], dados["documento"], agente.id)

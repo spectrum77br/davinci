@@ -117,14 +117,17 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
   {
     const pedidos = nav.TABS_CADASTROS_GRUPO.find((g) => g.label === 'Pedidos')
     assert.deepEqual(pedidos.abas.map((t) => [t.label, t.to, t.resource]), [
+      // M-746 (11/12/2026): Reembolso entrou antes (A–Z).
+      ['Reembolso', '/cadastros/pedidos-reembolso', 'cadastro_produtos'],
       ['Situação', '/cadastros/pedidos-situacao', 'cadastro_produtos'],
       ['Transições', '/cadastros/pedidos-transicoes', 'cadastro_produtos'],
-    ], 'Situação antes de Transições (A–Z), com a permissão das vizinhas')
+    ], 'Reembolso, Situação e Transições (A–Z), com a permissão das vizinhas')
     const ver = { role: 'user', status: 'active', permissions: { cadastro_produtos: { view: true } } }
     const nao = { role: 'user', status: 'active', permissions: { cadastro: { view: true }, marcas: { view: true } } }
     const grupoDe = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).find((g) => g.label === 'Pedidos')
-    assert.equal(grupoDe({ role: 'admin' }).to, '/cadastros/pedidos-situacao', 'o grupo Pedidos abre em Situação')
-    assert.equal(grupoDe(ver).to, '/cadastros/pedidos-situacao')
+    // M-746: o grupo abre na primeira aba que a pessoa vê, que passou a ser Reembolso.
+    assert.equal(grupoDe({ role: 'admin' }).to, '/cadastros/pedidos-reembolso', 'o grupo Pedidos abre na primeira aba (Reembolso)')
+    assert.equal(grupoDe(ver).to, '/cadastros/pedidos-reembolso')
     assert.equal(grupoDe(nao), undefined, 'sem cadastro_produtos, nem o grupo')
     assert.equal(grupoDe({ role: 'user', status: 'active', permissions: { cadastro_produtos: { edit: true } } }), undefined, 'edit sem view não abre')
     assert.match(scriptSrc, /definePageMeta\(\{\s*path: '\/cadastros\/pedidos-situacao',\s*middleware: \['permission'\],\s*permission: \{ resource: 'cadastro_produtos', action: 'view' \},\s*\}\)/)
@@ -160,7 +163,7 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     assert.equal(f.length, 3, 'três fileiras')
     assert.ok(f[0].includes('*Cadastros'))
     assert.deepEqual(f[1], ['Conciliação', 'Contas', 'Estoque', 'Financeiro', 'Marketing', '*Pedidos', 'Venda'])
-    assert.deepEqual(f[2], ['*Situação', 'Transições'])
+    assert.deepEqual(f[2], ['Reembolso', '*Situação', 'Transições'])
     // A barra: Layout | Excel | Atualizar e, à direita, Selecionar todos | contador (sem lixeira).
     const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
     assert.deepEqual([...barra.matchAll(/data-acao="([^"]+)"/g)].map((m) => m[1]).filter((a) => !/^nome-/.test(a)), ['layout', 'excel', 'atualizar', 'selecionar-todos'])

@@ -112,6 +112,8 @@ const GRUPOS = [
     ['Redes sociais', '/cadastros/redes-sociais-cadastro', 'redes_sociais', 'Cadastros › Marketing › Redes sociais'],
   ]],
   ['Pedidos', [
+    // M-746 (11/12/2026): os tipos de reembolso, só de ver; a primeira em A–Z (o grupo abre nela).
+    ['Reembolso', '/cadastros/pedidos-reembolso', 'cadastro_produtos', 'Cadastros › Pedidos › Reembolso'],
     ['Situação', '/cadastros/pedidos-situacao', 'cadastro_produtos', 'Cadastros › Pedidos › Situação'],
     ['Transições', '/cadastros/pedidos-transicoes', 'cadastro_produtos', 'Cadastros › Pedidos › Transições'],
   ]],
@@ -137,7 +139,7 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   assert.deepEqual(az(antes), antes, 'grupos em A–Z')
   assert.equal(GRUPOS.at(-1)[0], 'Atendimento', 'M-731: Atendimento no fim, depois de Venda')
   for (const [g, abas] of GRUPOS) assert.deepEqual(az(abas.map(([n]) => n)), abas.map(([n]) => n), `${g}: abas em A–Z`)
-  assert.equal(SUBABAS.length, 21, 'as 15 de antes, Situação, Redes sociais (M-720), Contas e Zap (M-731) e Fornecedor e Cliente (M-726)')
+  assert.equal(SUBABAS.length, 22, 'as 15 de antes, Situação, Redes sociais (M-720), Contas e Zap (M-731), Fornecedor e Cliente (M-726) e Pedidos › Reembolso (M-746)')
   for (const g of nav.TABS_CADASTROS_GRUPO) {
     assert.ok(g.abas?.length && !g.resource && !g.adminOnly, `${g.label}: grupo sem permissão própria (vale a de cada aba)`)
     assert.ok(g.abas.every((t) => !t.abas && t.to.startsWith('/cadastros/') && t.to !== '/cadastros'), `${g.label}: abas com caminho próprio`)
@@ -186,12 +188,12 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   // O clique em cada grupo: a primeira aba dele que a pessoa vê.
   assert.deepEqual(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ADMIN).map((g) => [g.label, g.to]), [
     ['Conciliação', '/cadastros/centro-custo'], ['Contas', '/cadastros/lojas-celular'], ['Estoque', '/cadastros/produtos-categoria'],
-    ['Financeiro', '/cadastros/financeiro-cliente'], ['Marketing', '/cadastros/marcas'], ['Pedidos', '/cadastros/pedidos-situacao'], ['Venda', '/cadastros/categoria-venda'],
+    ['Financeiro', '/cadastros/financeiro-cliente'], ['Marketing', '/cadastros/marcas'], ['Pedidos', '/cadastros/pedidos-reembolso'], ['Venda', '/cadastros/categoria-venda'],
   ])
   const casos = [
     // [permissões, abas que vê (Grupo › Aba)]
     [{ cadastro: v }, ['Contas › Celular', 'Contas › E-mail', 'Contas › Servidor']],
-    [{ cadastro_produtos: v }, ['Conciliação › Centro de custo', 'Estoque › Categoria', 'Estoque › Composição', 'Estoque › Condições', 'Estoque › Cor', 'Estoque › Modelo', 'Estoque › Tag de envio', 'Pedidos › Situação', 'Pedidos › Transições', 'Venda › Categoria']],
+    [{ cadastro_produtos: v }, ['Conciliação › Centro de custo', 'Estoque › Categoria', 'Estoque › Composição', 'Estoque › Condições', 'Estoque › Cor', 'Estoque › Modelo', 'Estoque › Tag de envio', 'Pedidos › Reembolso', 'Pedidos › Situação', 'Pedidos › Transições', 'Venda › Categoria']],
     [{ marcas: v }, ['Marketing › Marcas']],
     [{ redes_sociais: v }, ['Marketing › Marcas x redes sociais', 'Marketing › Redes sociais']],
     [{ marcas: v, redes_sociais: v }, ['Marketing › Marcas', 'Marketing › Marcas x redes sociais', 'Marketing › Redes sociais']],
@@ -285,6 +287,8 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
     ['cadastro-pedidos-transicoes.vue', '/cadastros/pedidos-transicoes', 'cadastro_produtos'],
     // M-692: Pedidos › Situação, com a permissão das vizinhas.
     ['cadastro-pedidos-situacao.vue', '/cadastros/pedidos-situacao', 'cadastro_produtos'],
+    // M-746: Pedidos › Reembolso, com a permissão das vizinhas.
+    ['cadastro-pedidos-reembolso.vue', '/cadastros/pedidos-reembolso', 'cadastro_produtos'],
     // M-720: Marketing › Redes sociais, com a permissão da Marcas x redes sociais.
     ['redes-sociais-cadastro.vue', '/cadastros/redes-sociais-cadastro', 'redes_sociais'],
   ]) {
@@ -301,7 +305,7 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   // M-413 e M-414: as páginas das 15 sub-abas — o topo de Cadastros, sem RouteTabs nem PageHeader.
   // M-692: e a de Pedidos › Situação; nas oito, a moldura conta as três fileiras (100vh − 340px).
   // M-731: e as duas do Atendimento (Contas e Zap). M-720: e a Marketing › Redes sociais.
-  for (const arquivo of ['cadastro-produtos.vue', 'cadastros/lojas.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue', 'cadastro-atendimento-contas.vue', 'cadastro-atendimento-zap.vue', 'cadastro-financeiro.vue', 'redes-sociais-cadastro.vue']) {
+  for (const arquivo of ['cadastro-produtos.vue', 'cadastros/lojas.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue', 'cadastro-pedidos-reembolso.vue', 'cadastro-atendimento-contas.vue', 'cadastro-atendimento-zap.vue', 'cadastro-financeiro.vue', 'redes-sociais-cadastro.vue']) {
     const t = parse(ler(`../pages/${arquivo}`)).descriptor.template.content
     assert.equal((t.match(/<CadastrosTopo>/g) || []).length, 1, `${arquivo}: um topo`)
     assert.match(t, /<CadastrosTopo>\s*<CadastrosSubAbas \/>/, `${arquivo}: a 2ª fileira no topo`)
@@ -317,7 +321,7 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   // uma página, com o :aba certo, e caminho inventado não abre nenhuma.
   const { createRouter, createMemoryHistory } = require('vue-router')
   const caminhoDe = (arquivo) => /definePageMeta\(\{[\s\S]*?\bpath: '([^']+)'/.exec(ler(`../pages/${arquivo}`))?.[1]
-  const paginas = ['cadastros/lojas.vue', 'cadastro-produtos.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue', 'cadastro-atendimento-contas.vue', 'cadastro-atendimento-zap.vue', 'cadastro-financeiro.vue', 'redes-sociais-cadastro.vue']
+  const paginas = ['cadastros/lojas.vue', 'cadastro-produtos.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue', 'cadastro-pedidos-reembolso.vue', 'cadastro-atendimento-contas.vue', 'cadastro-atendimento-zap.vue', 'cadastro-financeiro.vue', 'redes-sociais-cadastro.vue']
   const rotas = [
     { path: '/cadastros', name: 'cadastros/index.vue', component: {} },
     ...paginas.map((arquivo) => ({ path: caminhoDe(arquivo), name: arquivo, component: {} })),
@@ -334,6 +338,7 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
     'cadastro-pedidos-transicoes.vue': ['/cadastros/pedidos-transicoes'],
     'cadastro-origem-fiscal.vue': ['/cadastros/origem-fiscal'],
     'cadastro-pedidos-situacao.vue': ['/cadastros/pedidos-situacao'],
+    'cadastro-pedidos-reembolso.vue': ['/cadastros/pedidos-reembolso'],
     'cadastro-atendimento-contas.vue': ['/cadastros/atendimento-contas'],
     'cadastro-atendimento-zap.vue': ['/cadastros/atendimento-zap'],
     // M-726: Fornecedor e Cliente na mesma página (o :aba diz qual).

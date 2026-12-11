@@ -12,6 +12,11 @@
 //   Inscrição estadual (número ou "isento"); PF: só CPF (000.000.000-00); depois Endereço (um campo
 //   só), E-mail, Telefone e Contato. O servidor confere os dígitos do CPF/CNPJ e não deixa repetir
 //   nome nem documento.
+// - M-747 (Prévia 142, Parte B, 11/12/2026): só no Fornecedor, 5 colunas depois das de hoje (Forma de
+//   pagamento, Chave PIX, Banco, Agência, Conta; entram no Layout) e, na janela, o bloco "Dados de
+//   pagamento": a Forma (lista: PIX ou Transferência); com PIX pede a Chave PIX, com Transferência
+//   pede Banco, Agência e Conta — o campo que não vale fica desligado. Opcionais no cadastro: o
+//   asterisco quer dizer "obrigatório para receber conta a pagar" (a nota do bloco).
 // - Permissão: só administrador (decisão do Eduardo, 10/12/2026), como a Contas — a aba, a página
 //   (middleware `admin`) e o servidor. Os botões ainda conferem o isAdmin (desligados com a dica)
 //   para quem deixa de ser administrador com a tela aberta.
@@ -21,7 +26,8 @@ import { caixasLigado, chaveNome, opcoesDeNomes, passaCaixas, type OpcaoFiltro }
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import {
-  COLUNAS, PALAVRAS, TIPOS, VAZIO, camposDo, formularioDe, formularioVazio, mascaraDocumento, mudancas, textoDaColuna,
+  FORMAS, NOTA_PAGAMENTO, PALAVRAS, TIPOS, VAZIO, camposDo, colunasDo, formularioDe, formularioVazio, mascaraDocumento,
+  mudancas, textoDaColuna,
   type Agente, type ChaveColuna, type Formulario, type Papel,
 } from '~/lib/financeiroAgentes'
 
@@ -39,6 +45,9 @@ const isAdmin = useIsAdmin()
 const papel: Papel = String(route.params.aba) === 'financeiro-cliente' ? 'cliente' : 'fornecedor'
 const palavras = PALAVRAS[papel]
 const rota = `/api/financeiro/agentes/${papel}`
+// As colunas deste cadastro (M-747: o Fornecedor tem as 5 do pagamento depois das de sempre).
+const COLUNAS = colunasDo(papel)
+const ehFornecedor = papel === 'fornecedor'
 
 const agentes = ref<Agente[]>([])
 const carregando = ref(false)
@@ -146,6 +155,11 @@ function escolherTipo(tipo: Formulario['tipo_pessoa']) {
   // O documento muda de tipo: começa vazio (CNPJ não vira CPF).
   form.value.documento = ''
 }
+// M-747: a Forma da lista ('' = sem forma; os campos do pagamento ficam desligados).
+function escolherForma(e: Event) {
+  const valor = (e.target as HTMLSelectElement).value
+  form.value.forma_pagamento = valor === 'pix' || valor === 'transferencia' ? valor : null
+}
 function digitarDocumento(e: Event) {
   const alvo = e.target as HTMLInputElement
   form.value.documento = mascaraDocumento(alvo.value, form.value.tipo_pessoa)
@@ -154,7 +168,7 @@ function digitarDocumento(e: Event) {
 
 async function salvar() {
   if (salvando.value) return
-  const campos = camposDo(form.value)
+  const campos = camposDo(form.value, papel)
   if (!campos.nome) {
     erroJanela.value = 'Digite o nome.'
     return
@@ -163,7 +177,7 @@ async function salvar() {
   erroJanela.value = null
   try {
     if (editando.value) {
-      const mudou = mudancas(camposDo(formularioDe(editando.value)), campos)
+      const mudou = mudancas(camposDo(formularioDe(editando.value), papel), campos)
       if (Object.keys(mudou).length) await api(`${rota}/${editando.value.id}`, { method: 'PATCH', body: mudou })
     } else {
       await api(rota, { method: 'POST', body: campos })
@@ -218,7 +232,7 @@ await carregar()
 
     <!-- Moldura de três fileiras (CadastrosTopo): rola por dentro a partir de 1024px. -->
     <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))]">
-      <table class="tabela-padrao w-full min-w-[900px] text-sm border-collapse" :data-tabela-financeiro="papel">
+      <table class="tabela-padrao w-full text-sm border-collapse" :class="ehFornecedor ? 'min-w-[1300px]' : 'min-w-[900px]'" :data-tabela-financeiro="papel">
         <thead class="sticky top-0 z-10">
           <tr>
             <th class="w-8 px-2 py-2" aria-label="Seleção" data-coluna="selecao"></th>
@@ -274,7 +288,7 @@ await carregar()
       data-janela="agente"
       @click.self="fechar"
     >
-      <form class="w-full max-w-md rounded-lg border border-border bg-background p-4 shadow-xl space-y-3" @submit.prevent="salvar">
+      <form class="w-full max-w-md max-h-[calc(100vh-2rem)] overflow-y-auto rounded-lg border border-border bg-background p-4 shadow-xl space-y-3" @submit.prevent="salvar">
         <div class="flex items-center justify-between">
           <h3 class="font-semibold text-sm">{{ editando ? `Editar ${palavras.singular}` : `Incluir ${palavras.singular}` }}</h3>
           <button type="button" class="p-1 hover:bg-muted rounded" title="Fechar" @click="fechar"><X class="h-4 w-4" /></button>
@@ -335,6 +349,42 @@ await carregar()
           Contato
           <input v-model="form.contato" type="text" maxlength="120" placeholder="nome de quem atende" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="contato" />
         </label>
+        <!-- M-747: os dados de pagamento, só do Fornecedor. Opcionais aqui; o asterisco = "obrigatório
+             para receber conta a pagar". O campo que não vale na Forma escolhida fica desligado. -->
+        <fieldset v-if="ehFornecedor" class="rounded border border-border p-2 space-y-2" data-bloco="pagamento">
+          <legend class="px-1 text-xs font-semibold text-foreground">Dados de pagamento</legend>
+          <label class="block text-xs text-muted-foreground">
+            Forma de pagamento *
+            <select
+              class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground"
+              :value="form.forma_pagamento ?? ''"
+              data-campo="forma_pagamento"
+              @change="escolherForma"
+            >
+              <option value="">—</option>
+              <option v-for="f in FORMAS" :key="f.valor" :value="f.valor">{{ f.rotulo }}</option>
+            </select>
+          </label>
+          <label class="block text-xs text-muted-foreground">
+            Chave PIX *
+            <input v-model="form.chave_pix" type="text" maxlength="140" :disabled="form.forma_pagamento !== 'pix'" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground disabled:opacity-50 disabled:cursor-not-allowed" data-campo="chave_pix" />
+          </label>
+          <div class="grid grid-cols-3 gap-2">
+            <label class="block text-xs text-muted-foreground">
+              Banco *
+              <input v-model="form.banco" type="text" maxlength="80" :disabled="form.forma_pagamento !== 'transferencia'" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground disabled:opacity-50 disabled:cursor-not-allowed" data-campo="banco" />
+            </label>
+            <label class="block text-xs text-muted-foreground">
+              Agência *
+              <input v-model="form.agencia" type="text" maxlength="20" :disabled="form.forma_pagamento !== 'transferencia'" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground disabled:opacity-50 disabled:cursor-not-allowed" data-campo="agencia" />
+            </label>
+            <label class="block text-xs text-muted-foreground">
+              Conta *
+              <input v-model="form.conta" type="text" maxlength="30" :disabled="form.forma_pagamento !== 'transferencia'" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground disabled:opacity-50 disabled:cursor-not-allowed" data-campo="conta" />
+            </label>
+          </div>
+          <p class="text-[11px] text-muted-foreground" data-nota-pagamento>{{ NOTA_PAGAMENTO }}</p>
+        </fieldset>
         <div class="flex justify-end gap-2">
           <Button type="button" size="sm" variant="ghost" :disabled="salvando" @click="fechar">Cancelar</Button>
           <Button type="submit" size="sm" :disabled="salvando" data-acao="salvar">

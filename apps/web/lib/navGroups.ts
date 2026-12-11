@@ -200,7 +200,11 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // (origem → destino, as ações e o Status), em paralelo ao sistema de hoje — nada é executado por
   // ele. M-692: virou Pedidos › Transições, e Pedidos › Situação (as situações ativas, só de ver)
   // entrou ao lado. Vê quem vê Produtos; nas Transições, criar, editar e excluir, só admin.
-  { to: '/cadastros/pedidos-situacao', label: 'Pedidos', abas: abasEmOrdemAZ([
+  // M-746 (Prévia 142, 11/12/2026): Pedidos › Reembolso (pages/cadastro-pedidos-reembolso.vue), os
+  // tipos de reembolso, só de ver como a Situação. Em A–Z: Reembolso | Situação | Transições; por
+  // ser a primeira, é onde o grupo abre para quem vê as três.
+  { to: '/cadastros/pedidos-reembolso', label: 'Pedidos', abas: abasEmOrdemAZ([
+    { to: '/cadastros/pedidos-reembolso', label: 'Reembolso', resource: 'cadastro_produtos' },
     { to: '/cadastros/pedidos-situacao', label: 'Situação', resource: 'cadastro_produtos' },
     { to: '/cadastros/pedidos-transicoes', label: 'Transições', resource: 'cadastro_produtos' },
   ]) },

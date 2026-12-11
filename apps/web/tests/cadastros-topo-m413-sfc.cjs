@@ -133,7 +133,7 @@ function fileiras(h) {
     for (const [r, grupo, abas] of [
       ['/cadastros/centro-custo', 'Conciliação', ['*Centro de custo']],
       ['/cadastros/origem-fiscal', 'Estoque', ['Categoria', 'Composição', 'Condições', 'Cor', 'Modelo', '*Origem fiscal', 'Tag de envio']],
-      ['/cadastros/pedidos-situacao', 'Pedidos', ['*Situação', 'Transições']],
+      ['/cadastros/pedidos-situacao', 'Pedidos', ['Reembolso', '*Situação', 'Transições']],
       ['/cadastros/redes-sociais', 'Marketing', ['Marcas', '*Marcas x redes sociais', 'Redes sociais']],
       ['/cadastros/categoria-venda', 'Venda', ['*Categoria']],
     ]) {
@@ -243,7 +243,7 @@ function fileiras(h) {
     // (cadastro-atendimento-m731.cjs). M-726: Financeiro › Fornecedor e Cliente também
     // (cadastro-financeiro-m726.cjs).
     const doPedido = nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas)
-      .filter((t) => !['Marcas', 'Marcas x redes sociais', 'Redes sociais', 'Origem fiscal', 'Situação', 'Fornecedor', 'Cliente'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-')).map((t) => t.to)
+      .filter((t) => !['Marcas', 'Marcas x redes sociais', 'Redes sociais', 'Origem fiscal', 'Situação', 'Reembolso', 'Fornecedor', 'Cliente'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-')).map((t) => t.to)
     assert.equal(subabas.length, 12, '12 sub-abas')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }

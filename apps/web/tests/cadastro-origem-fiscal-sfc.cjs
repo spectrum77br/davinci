@@ -224,7 +224,7 @@ const contagem = (h) => texto(/data-contador>([\s\S]*?)<\/span>/.exec(h)[1]).rep
     const h = await html()
     assert.doesNotMatch(h, /href="\/cadastros\/origem-fiscal"/)
     assert.match(h, /href="\/cadastros\/tag-envio"/, 'as outras abas de Estoque continuam')
-    assert.match(h, /href="\/cadastros\/pedidos-situacao"[^>]*>Pedidos/, 'e os outros grupos')
+    assert.match(h, /href="\/cadastros\/pedidos-reembolso"[^>]*>Pedidos/, 'e os outros grupos')
   }
 
   // ─────────────── editar a Descrição na célula

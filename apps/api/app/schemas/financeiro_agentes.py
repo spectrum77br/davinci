@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
 
 Papel = Literal["fornecedor", "cliente"]
 TipoPessoa = Literal["PJ", "PF"]
+FormaPagamento = Literal["pix", "transferencia"]
 
 Nome = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 
@@ -34,6 +35,12 @@ class _Campos(BaseModel):
     email: Annotated[str, StringConstraints(max_length=200)] | None = None
     telefone: Annotated[str, StringConstraints(max_length=40)] | None = None
     contato: Annotated[str, StringConstraints(max_length=120)] | None = None
+    # M-747: os dados de pagamento (só do Fornecedor; no Cliente a rota recusa).
+    forma_pagamento: FormaPagamento | None = None
+    chave_pix: Annotated[str, StringConstraints(max_length=140)] | None = None
+    banco: Annotated[str, StringConstraints(max_length=80)] | None = None
+    agencia: Annotated[str, StringConstraints(max_length=20)] | None = None
+    conta: Annotated[str, StringConstraints(max_length=30)] | None = None
 
     @field_validator(
         "tipo_pessoa",
@@ -43,6 +50,11 @@ class _Campos(BaseModel):
         "email",
         "telefone",
         "contato",
+        "forma_pagamento",
+        "chave_pix",
+        "banco",
+        "agencia",
+        "conta",
         mode="before",
     )
     @classmethod
@@ -78,5 +90,11 @@ class AgenteOut(BaseModel):
     email: str | None
     telefone: str | None
     contato: str | None
+    forma_pagamento: FormaPagamento | None = None
+    chave_pix: str | None = None
+    banco: str | None = None
+    agencia: str | None = None
+    conta: str | None = None
+    com_dados_de_pagamento: bool = False
     created_at: datetime
     updated_at: datetime

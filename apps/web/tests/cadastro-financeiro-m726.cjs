@@ -156,10 +156,12 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     assert.equal(f.length, 3, 'três fileiras')
     assert.ok(f[1].includes('*Financeiro'), f[1].join())
     assert.deepEqual(f[2], ['Cliente', '*Fornecedor'])
-    assert.deepEqual(titulos(h), ['', 'Nome', 'Tipo', 'CPF / CNPJ', 'Inscrição estadual', 'Endereço', 'E-mail', 'Telefone', 'Contato'])
+    // M-747 (11/12/2026): no Fornecedor, as 5 do pagamento depois das de hoje (vazio = "—").
+    assert.deepEqual(titulos(h), ['', 'Nome', 'Tipo', 'CPF / CNPJ', 'Inscrição estadual', 'Endereço', 'E-mail', 'Telefone', 'Contato',
+      'Forma de pagamento', 'Chave PIX', 'Banco', 'Agência', 'Conta'])
     assert.deepEqual(linhas(h), [
-      ['adspower', '—', '—', '—', '—', '—', '—', '—'],
-      ['company hero', 'Pessoa jurídica', '11.222.333/0001-81', 'isento', 'Av. Paulista, 1636', 'a@b.com', '11 4000', 'Ana'],
+      ['adspower', '—', '—', '—', '—', '—', '—', '—', '—', '—', '—', '—', '—'],
+      ['company hero', 'Pessoa jurídica', '11.222.333/0001-81', 'isento', 'Av. Paulista, 1636', 'a@b.com', '11 4000', 'Ana', '—', '—', '—', '—', '—'],
     ])
     const barra = h.slice(h.indexOf('data-cadastros-barra'))
     const acoes = [...barra.matchAll(/data-acao="([^"]+)"/g)].map((m) => m[1])
@@ -173,6 +175,7 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     await p.salvar()
     assert.deepEqual(chamadas[1], ['POST', '/api/financeiro/agentes/fornecedor', {
       nome: 'Ana', tipo_pessoa: 'PF', documento: '11144477735', inscricao_estadual: null, endereco: null, email: 'ana@x.com', telefone: null, contato: null,
+      forma_pagamento: null, chave_pix: null, banco: null, agencia: null, conta: null,
     }])
     assert.equal(p.janela, false)
     // Editar: só o que mudou.
@@ -203,6 +206,92 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     assert.deepEqual(fileiras(h)[2], ['*Cliente', 'Fornecedor'])
     assert.match(texto(h), /Nenhum cliente\./)
     assert.match(texto(h), /0 clientes · 0 selecionados/)
+  }
+
+  // ─────────────── M-747 (Prévia 142, Parte B, 11/12/2026): os dados de pagamento do Fornecedor
+  {
+    // A lib: o campo que não vale na Forma vai vazio; a regra "com dados de pagamento".
+    const base = { ...lib.formularioVazio(), nome: 'X', chave_pix: ' a@b.com ', banco: 'Itaú', agencia: '0001', conta: '12345-6' }
+    assert.deepEqual(lib.pagamentoDo({ ...base, forma_pagamento: 'pix' }), { forma_pagamento: 'pix', chave_pix: 'a@b.com', banco: null, agencia: null, conta: null })
+    assert.deepEqual(lib.pagamentoDo({ ...base, forma_pagamento: 'transferencia' }), { forma_pagamento: 'transferencia', chave_pix: null, banco: 'Itaú', agencia: '0001', conta: '12345-6' })
+    assert.deepEqual(lib.pagamentoDo(base), { forma_pagamento: null, chave_pix: null, banco: null, agencia: null, conta: null })
+    assert.deepEqual(Object.keys(lib.camposDo(base)), ['nome', 'tipo_pessoa', 'documento', 'inscricao_estadual', 'endereco', 'email', 'telefone', 'contato'], 'sem o papel (o Cliente), só os campos de sempre')
+    assert.equal(lib.camposDo({ ...base, forma_pagamento: 'pix' }, 'fornecedor').chave_pix, 'a@b.com')
+    assert.equal('forma_pagamento' in lib.camposDo({ ...base, forma_pagamento: 'pix' }, 'cliente'), false)
+    const pix = { documento: '11222333000181', forma_pagamento: 'pix', chave_pix: 'a@b.com', banco: null, agencia: null, conta: null }
+    const ted = { documento: '11144477735', forma_pagamento: 'transferencia', chave_pix: null, banco: 'Itaú', agencia: '0001', conta: '1-2' }
+    assert.equal(lib.temDadosDePagamento(pix), true)
+    assert.equal(lib.temDadosDePagamento(ted), true)
+    for (const falta of [{ ...pix, documento: null }, { ...pix, chave_pix: null }, { ...pix, forma_pagamento: null }, { ...ted, banco: null }, { ...ted, agencia: null }, { ...ted, conta: null }, { ...ted, chave_pix: 'x', banco: null }]) {
+      assert.equal(lib.temDadosDePagamento(falta), false, JSON.stringify(falta))
+    }
+    assert.deepEqual(lib.colunasDo('fornecedor').map((c) => c.rotulo).slice(-5), ['Forma de pagamento', 'Chave PIX', 'Banco', 'Agência', 'Conta'])
+    assert.deepEqual(lib.colunasDo('cliente').map((c) => c.chave), lib.COLUNAS.map((c) => c.chave), 'o Cliente não tem as colunas do pagamento')
+  }
+  {
+    // A lista: as 5 colunas com o que o fornecedor tem (PIX mostra a Chave; Transferência, os três).
+    const agentes = [
+      { ...AGENTES()[0], forma_pagamento: 'pix', chave_pix: 'financeiro@ads.com', com_dados_de_pagamento: false },
+      { ...AGENTES()[1], forma_pagamento: 'transferencia', banco: 'Itaú', agencia: '0001', conta: '12345-6', com_dados_de_pagamento: true },
+    ]
+    const { html, chamadas, p } = await pagina({ agentes })
+    let h = await html()
+    assert.deepEqual(linhas(h).map((l) => l.slice(-5)), [
+      ['PIX', 'financeiro@ads.com', '—', '—', '—'],
+      ['Transferência', '—', 'Itaú', '0001', '12345-6'],
+    ])
+    assert.match(h, /<table class="tabela-padrao w-full text-sm border-collapse min-w-\[1300px\]"/, 'a tabela do fornecedor mais larga (13 colunas)')
+    // A janela: o bloco depois do Contato, com a nota; sem Forma, os 4 campos desligados.
+    p.abrir(null)
+    h = await html()
+    const janela = h.slice(h.indexOf('data-janela="agente"'))
+    assert.ok(janela.indexOf('data-campo="contato"') < janela.indexOf('data-bloco="pagamento"'), 'depois dos campos de hoje')
+    const bloco = janela.slice(janela.indexOf('data-bloco="pagamento"'), janela.indexOf('</fieldset>', janela.indexOf('data-bloco="pagamento"')))
+    assert.match(bloco, /<legend[^>]*>Dados de pagamento<\/legend>/)
+    assert.match(texto(bloco), /Forma de pagamento \* — PIX Transferência Chave PIX \* Banco \* Agência \* Conta \* Sem estes dados o fornecedor não recebe conta a pagar/)
+    // O atributo `disabled` (e não o "disabled:" das classes).
+    const desligado = (campo, trecho) => new RegExp(`<input[^>]*\\sdisabled(?![:\\w-])[^>]*data-campo="${campo}"`).test(trecho)
+    const blocoDe = async () => { const x = await html(); const i = x.indexOf('data-bloco="pagamento"'); return x.slice(i, x.indexOf('</fieldset>', i)) }
+    for (const campo of ['chave_pix', 'banco', 'agencia', 'conta']) assert.ok(desligado(campo, bloco), `${campo} desligado sem Forma`)
+    // PIX: só a Chave ligada; Transferência: só Banco, Agência e Conta.
+    p.escolherForma({ target: { value: 'pix' } })
+    let b = await blocoDe()
+    assert.deepEqual(['chave_pix', 'banco', 'agencia', 'conta'].map((c) => desligado(c, b)), [false, true, true, true])
+    p.escolherForma({ target: { value: 'transferencia' } })
+    b = await blocoDe()
+    assert.deepEqual(['chave_pix', 'banco', 'agencia', 'conta'].map((c) => desligado(c, b)), [true, false, false, false])
+    // Incluir com Transferência: a Chave PIX digitada antes não vai.
+    Object.assign(p.form, { nome: 'Oficina', chave_pix: 'sobrou', banco: ' Itaú ', agencia: '0001', conta: '9-9' })
+    await p.salvar()
+    const post = chamadas.find((c) => c[0] === 'POST')
+    assert.deepEqual([post[2].forma_pagamento, post[2].chave_pix, post[2].banco, post[2].agencia, post[2].conta], ['transferencia', null, 'Itaú', '0001', '9-9'])
+    // Editar: trocar para PIX manda só o que mudou (os três do banco viram vazio).
+    p.abrir(agentes[1])
+    assert.equal(p.form.forma_pagamento, 'transferencia')
+    p.escolherForma({ target: { value: 'pix' } })
+    p.form.chave_pix = '11222333000181'
+    await p.salvar()
+    assert.deepEqual(chamadas.find((c) => c[0] === 'PATCH'), ['PATCH', '/api/financeiro/agentes/fornecedor/a2',
+      { forma_pagamento: 'pix', chave_pix: '11222333000181', banco: null, agencia: null, conta: null }])
+    // Tirar a Forma ("—") limpa o pagamento.
+    p.abrir(agentes[0])
+    p.escolherForma({ target: { value: '' } })
+    await p.salvar()
+    assert.deepEqual(chamadas.filter((c) => c[0] === 'PATCH')[1], ['PATCH', '/api/financeiro/agentes/fornecedor/a1', { forma_pagamento: null, chave_pix: null }])
+  }
+  {
+    // Cliente: sem as 5 colunas, sem o bloco e sem mandar campo de pagamento.
+    const { html, chamadas, p } = await pagina({ aba: 'financeiro-cliente', agentes: [{ ...AGENTES()[0], papel: 'cliente', nome: 'Shopee' }] })
+    let h = await html()
+    assert.deepEqual(titulos(h), ['', 'Nome', 'Tipo', 'CPF / CNPJ', 'Inscrição estadual', 'Endereço', 'E-mail', 'Telefone', 'Contato'])
+    assert.deepEqual(linhas(h), [['Shopee', '—', '—', '—', '—', '—', '—', '—']], 'só o Nome; o resto "—"')
+    assert.match(h, /min-w-\[900px\]/)
+    p.abrir(null)
+    h = await html()
+    assert.doesNotMatch(h, /data-bloco="pagamento"|Dados de pagamento/)
+    p.form.nome = 'Amazon'
+    await p.salvar()
+    assert.deepEqual(chamadas.find((c) => c[0] === 'POST')[2], { nome: 'Amazon', tipo_pessoa: null, documento: null, inscricao_estadual: null, endereco: null, email: null, telefone: null, contato: null })
   }
   console.log('cadastro-financeiro-m726: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

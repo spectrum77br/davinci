@@ -100,6 +100,8 @@ PAGINAS: dict[str, str] = {
     "/cadastros/origem-fiscal": "Cadastros › Origem fiscal",
     # M-172 (29/11/2026, migration 0532): o quadro de transições de situação dos pedidos.
     # M-692 (10/12/2026): as situações ativas dos pedidos, só de ver.
+    # M-746 (11/12/2026): os tipos de reembolso, só de ver.
+    "/cadastros/pedidos-reembolso": "Cadastros › Pedidos › Reembolso",
     "/cadastros/pedidos-situacao": "Cadastros › Pedidos › Situação",
     "/cadastros/pedidos-transicoes": "Cadastros › Pedidos › Transições",
     "/cadastros/produtos-categoria": "Cadastros › Estoque › Categoria",
@@ -844,6 +846,8 @@ TABELAS: dict[str, str] = {
     "financeiro_contas": "Conta (Financeiro › Contas)",
     # M-726: Cadastros › Financeiro (o papel diz se é fornecedor ou cliente).
     "financeiro_agentes": "Fornecedor / Cliente (Cadastros › Financeiro)",
+    # M-746: Cadastros › Pedidos › Reembolso (os tipos de reembolso).
+    "reembolso_tipos": "Tipo de reembolso (Cadastros › Pedidos)",
     "integrations": "Integração",
     "claude_conectores": "Conector do Claude",
     "nf_faturador": "Faturador de NF",
@@ -891,6 +895,12 @@ CAMPOS: dict[str, str] = {
     "razao_social": "Razão social",
     "cnpj": "CNPJ",
     "inscricao_estadual": "Inscrição estadual",
+    # M-747: os dados de pagamento do Fornecedor.
+    "forma_pagamento": "Forma de pagamento",
+    "chave_pix": "Chave PIX",
+    "banco": "Banco",
+    "agencia": "Agência",
+    "conta": "Conta",
     "ip": "IP",
     "situacao": "Situação",
     "status": "Status",

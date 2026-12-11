@@ -11,6 +11,9 @@ Gerente da Contas.
 - `inscricao_estadual`: só PJ — números ou "isento".
 - `origem`: 'carga_m726' nos nomes criados pela carga inicial (scripts/financeiro_carga.py), para o
   --desfazer achar só o que ela criou; vazio no que a tela cria.
+- M-747 (Prévia 142, 11/12/2026): o Fornecedor ganha `forma_pagamento` ('pix' ou 'transferencia'),
+  `chave_pix`, `banco`, `agencia` e `conta` (opcionais no cadastro; "com dados de pagamento" =
+  `com_dados_de_pagamento`). O Cliente nasce com as 4 plataformas (`origem` 'carga_m747').
 
 M-727: Financeiro › Contas (abas Pagar e Receber) numa tabela só (`financeiro_contas`), separada
 pelo `tipo`. Cada linha é UMA conta; o Parcelamento e a Frequência lançam várias de uma vez (o mesmo
@@ -36,6 +39,9 @@ from app.models.base import Base, TimestampMixin
 
 PAPEIS = ("fornecedor", "cliente")
 TIPOS_PESSOA = ("PJ", "PF")
+# M-747 (Prévia 142, Parte B, 11/12/2026): os dados de pagamento do Fornecedor. Com PIX vale a
+# Chave PIX; com Transferência, Banco, Agência e Conta (o campo que não vale fica vazio).
+FORMAS_PAGAMENTO = ("pix", "transferencia")
 
 
 class FinanceiroAgente(Base, TimestampMixin):
@@ -46,6 +52,10 @@ class FinanceiroAgente(Base, TimestampMixin):
             "tipo_pessoa IS NULL OR tipo_pessoa IN ('PJ', 'PF')", name="tipo_pessoa_valido"
         ),
         CheckConstraint("inscricao_estadual IS NULL OR tipo_pessoa = 'PJ'", name="ie_so_pj"),
+        CheckConstraint(
+            "forma_pagamento IS NULL OR forma_pagamento IN ('pix', 'transferencia')",
+            name="forma_pagamento_valida",
+        ),
         Index("uq_financeiro_agentes_papel_nome", "papel", text("lower(nome)"), unique=True),
         Index(
             "uq_financeiro_agentes_papel_documento",
@@ -67,6 +77,24 @@ class FinanceiroAgente(Base, TimestampMixin):
     telefone: Mapped[str | None] = mapped_column(Text)
     contato: Mapped[str | None] = mapped_column(Text)
     origem: Mapped[str | None] = mapped_column(Text)
+    forma_pagamento: Mapped[str | None] = mapped_column(Text)
+    chave_pix: Mapped[str | None] = mapped_column(Text)
+    banco: Mapped[str | None] = mapped_column(Text)
+    agencia: Mapped[str | None] = mapped_column(Text)
+    conta: Mapped[str | None] = mapped_column(Text)
+
+    @property
+    def com_dados_de_pagamento(self) -> bool:
+        """M-747, a REGRA "com dados de pagamento" (só ele recebe conta a pagar de reembolso,
+        M-750): CPF/CNPJ e Forma preenchidos e, além deles, a Chave PIX (PIX) ou Banco, Agência e
+        Conta (Transferência)."""
+        if not self.documento:
+            return False
+        if self.forma_pagamento == "pix":
+            return bool(self.chave_pix)
+        if self.forma_pagamento == "transferencia":
+            return bool(self.banco and self.agencia and self.conta)
+        return False
 
 
 TIPOS_CONTA = ("pagar", "receber")

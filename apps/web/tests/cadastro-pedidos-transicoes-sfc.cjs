@@ -194,7 +194,7 @@ function dubleApi({ respostas = {}, lista = LISTA, podeEditar, vivo = false } = 
   // M-731: o Atendimento no fim, depois de Venda (fora da A–Z).
   assert.deepEqual(grupos, ['Conciliação', 'Contas', 'Estoque', 'Financeiro', 'Marketing', 'Pedidos', 'Venda', 'Atendimento'], 'Pedidos entre Marketing e Venda (A–Z)')
   const pedidos = nav.TABS_CADASTROS_GRUPO.find((g) => g.label === 'Pedidos')
-  assert.deepEqual(pedidos.abas.map((t) => t.label), ['Situação', 'Transições'], 'Transições depois de Situação (A–Z)')
+  assert.deepEqual(pedidos.abas.map((t) => t.label), ['Reembolso', 'Situação', 'Transições'], 'Transições depois de Reembolso e Situação (A–Z)')
   const aba = pedidos.abas.find((t) => t.label === 'Transições')
   assert.deepEqual(aba, { to: '/cadastros/pedidos-transicoes', label: 'Transições', resource: 'cadastro_produtos' })
   assert.ok(!nav.TABS_CADASTROS.some((t) => t.label === 'Pedidos transições' || t.label === 'Transições'), 'só dentro do grupo')
