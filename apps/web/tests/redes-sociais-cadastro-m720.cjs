@@ -161,7 +161,8 @@ const contagem = (h) => texto(/data-contador>([\s\S]*?)<\/span>/.exec(h)[1]).rep
     assert.deepEqual(t.chamadas, [['GET', ROTA]])
     const f = fileiras(h)
     assert.equal(f.length, 3, 'três fileiras')
-    assert.deepEqual(f[1], ['Conciliação', 'Contas', 'Estoque', '*Marketing', 'Pedidos', 'Venda'])
+    // M-726 (base): o grupo Financeiro (Fornecedor e Cliente) entrou na fileira de Cadastros.
+    assert.deepEqual(f[1], ['Conciliação', 'Contas', 'Estoque', 'Financeiro', '*Marketing', 'Pedidos', 'Venda'])
     assert.deepEqual(f[2], ['Marcas', 'Marcas x redes sociais', '*Redes sociais'], 'só a aba da vez marcada')
     const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
     assert.deepEqual([...barra.matchAll(/data-acao="([^"]+)"/g)].map((m) => m[1]).filter((a) => !/^nome-/.test(a)),
