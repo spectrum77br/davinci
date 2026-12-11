@@ -157,11 +157,13 @@ async def test_custo_cria_e_atualiza_a_linha_do_reembolso(client, db, make_user,
     # Uma linha que já existe no mesmo pedido: nunca muda.
     db.add(Refund(pedido_bling="310001", conta="Loja X", tipo="Logistica", prejuizo=12.0))
     await db.commit()
-    auth_as(await make_user(role=UserRole.ADMIN))
+    admin = await make_user(role=UserRole.ADMIN)
+    auth_as(admin)
     r = await client.put(f"/api/garantias/sac/{sac_id}/custo", json={"custo": "150.50"})
     assert r.status_code == 200, r.text
     assert r.json() == {"id": sac_id, "custo": 150.5, "no_reembolso": True}
     db.expire_all()
+    await db.refresh(admin)  # o usuário do auth_as volta carregado (senão MissingGreenlet)
     linhas = await _linhas_do_reembolso(db)
     achado = await db.execute(select(GarantiaSac).where(GarantiaSac.id == sac_id))
     garantia = achado.scalar_one()
@@ -174,6 +176,7 @@ async def test_custo_cria_e_atualiza_a_linha_do_reembolso(client, db, make_user,
     r = await client.put(f"/api/garantias/sac/{sac_id}/custo", json={"custo": 90})
     assert r.status_code == 200
     db.expire_all()
+    await db.refresh(admin)  # o usuário do auth_as volta carregado (senão MissingGreenlet)
     linhas = await _linhas_do_reembolso(db)
     nossa = [x for x in linhas if x.motivo == "Garantia US-26-0009"]
     assert len(nossa) == 1 and nossa[0].prejuizo == 90.0 and len(linhas) == 2
@@ -181,6 +184,7 @@ async def test_custo_cria_e_atualiza_a_linha_do_reembolso(client, db, make_user,
     r = await client.put(f"/api/garantias/sac/{sac_id}/custo", json={"custo": None})
     assert r.status_code == 200 and r.json()["custo"] is None
     db.expire_all()
+    await db.refresh(admin)  # o usuário do auth_as volta carregado (senão MissingGreenlet)
     linhas = await _linhas_do_reembolso(db)
     nossa = [x for x in linhas if x.motivo == "Garantia US-26-0009"]
     assert len(nossa) == 1 and nossa[0].prejuizo == 0.0 and len(linhas) == 2
