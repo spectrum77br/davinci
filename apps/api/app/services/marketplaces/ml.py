@@ -32,7 +32,8 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
@@ -56,8 +57,110 @@ ML_AUTH_URL = "https://auth.mercadolivre.com.br/authorization"
 ML_TOKEN_URL = "https://api.mercadolibre.com/oauth/token"
 ML_API_BASE = "https://api.mercadolibre.com"
 
+# ── Ler vários anúncios: o bloco e, com o bloco recusado, um a um (11/12/2026) ──
+#
+# O ML está desativando a leitura em bloco (`GET /items?ids=`, o multiget) para
+# o app do DaVinci. Medido em 11/12/2026, em 6 contas: 9 de 18 chamadas
+# responderam 403 {"error": "ResourceDeprecated", "message": "Resource
+# deprecated - client no longer allowed to consume this resource"} — de forma
+# INTERMITENTE (a mesma conta responde 200 e, na chamada seguinte, 403). O
+# `GET /items/{id}` respondeu 200 em todas. Não é conta sem acesso: na
+# Conferência de preços a recusa virava "o Mercado Livre recusou o acesso da
+# conta (403)" em 786 células; na leitura dos anúncios, buraco; no Atendimento,
+# erro. Agora os três leem por `MercadoLivreClient.ler_lote_de_itens`.
+
+# O `error` da recusa do bloco desativado, só as letras e em minúsculas (a
+# mensagem "Resource deprecated - ..." cai no mesmo texto).
+ERRO_BLOCO_DESATIVADO = "resourcedeprecated"
+# Recusas "deprecated" SEGUIDAS até a instância do cliente largar o bloco e ir
+# direto no um a um. 3, e não 2: com a recusa em metade das chamadas (o medido),
+# duas seguidas saem por acaso 1 vez em 4 — e cada bloco que ainda responde
+# poupa 19 chamadas. Quando o ML desligar o bloco de vez, o custo são 3
+# chamadas perdidas por instância (uma conta, um job). Bloco com 200 zera.
+RECUSAS_ATE_LARGAR_O_BLOCO = 3
+# Ritmo do um a um (até 20 vezes mais chamadas que o bloco): poucas chamadas ao
+# mesmo tempo e uma pausa depois de cada rajada — no máximo 20 chamadas por
+# segundo por conta, e na prática umas 7 (com ~0,4 s por chamada, estimado: a
+# latência do `GET /items/{id}` na produção não foi medida). Em série, a conta
+# com alguns milhares de anúncios passaria dos 15 min que o Vincular dá para
+# ler a lista (`produtos_botoes.LISTA_TIMEOUT_S`).
+UM_A_UM_AO_MESMO_TEMPO = 4
+UM_A_UM_PAUSA_S = 0.2
+# Token a menos disto de vencer, sem validade conhecida ou que ainda não
+# respondeu nenhuma chamada nesta instância: o um a um vai em SÉRIE, para o
+# `_request` renovar numa chamada só. O refresh token do ML é de uso único —
+# duas chamadas ao mesmo tempo renovariam duas vezes (e a loja pode ficar sem
+# acesso até reautorizar).
+UM_A_UM_FOLGA_DO_TOKEN_S = 300
+HTTP_RECUSA = (401, 403)
+
+
+@dataclass(frozen=True)
+class LoteDeItens:
+    """Um lote de anúncios lido no ML (`MercadoLivreClient.ler_lote_de_itens`).
+
+    `resposta` tem SEMPRE o formato do bloco (`GET /items?ids=`): com 200, o
+    corpo é a lista `[{"code": 200, "body": {anúncio}}, {"code": 404, ...}]`;
+    qualquer outro status = o lote inteiro falhou (401/403 = a conta sem
+    acesso). É a resposta do próprio bloco ou, quando o ML o recusou como
+    desativado, a montada com a leitura um a um (uma entrada por id, na ordem
+    pedida).
+
+    `sem_ler`: só no um a um — os ids a que o ML não respondeu nem 200 nem 404
+    (recusa só naquele anúncio, 429/5xx depois das tentativas do `_request`,
+    rede, corpo inválido). Não é "anúncio não encontrado": é erro ao ler.
+    """
+
+    resposta: httpx.Response
+    sem_ler: frozenset[str] = frozenset()
+
+
+def _so_letras(texto: Any) -> str:
+    return "".join(c for c in str(texto or "").lower() if c.isalpha())
+
+
+def _bloco_desativado(r: httpx.Response) -> bool:
+    """O ML recusou o `GET /items?ids=` como recurso desativado para o app?
+
+    403 com o `error` "ResourceDeprecated" (sem depender de maiúscula) ou com a
+    mensagem "Resource deprecated ..." (corpo que não é objeto JSON: vale o
+    texto dele). Qualquer outro 401/403 é token ou permissão: a conta sem
+    acesso, como sempre foi."""
+    if r.status_code != 403:
+        return False
+    try:
+        corpo = r.json()
+    except ValueError:
+        corpo = None
+    if isinstance(corpo, dict):
+        erro, mensagem = corpo.get("error"), corpo.get("message")
+    else:
+        erro, mensagem = None, r.text
+    if _so_letras(erro) == ERRO_BLOCO_DESATIVADO:
+        return True
+    return ERRO_BLOCO_DESATIVADO in _so_letras(mensagem)
+
+
+def _corpo_de_um_item(r: httpx.Response | None) -> dict | None:
+    """O corpo (objeto JSON) da resposta de UM anúncio; None = sem corpo que sirva."""
+    if r is None:
+        return None
+    try:
+        corpo = r.json()
+    except ValueError:
+        return None
+    return corpo if isinstance(corpo, dict) else None
+
 
 class MercadoLivreClient:
+    # Recusas "deprecated" seguidas do bloco nesta instância (ver
+    # `ler_lote_de_itens`). Na classe, para valer também em quem monta o
+    # cliente sem passar pelo `__init__`.
+    _recusas_do_bloco = 0
+    # O access token que já respondeu (sem 401) a uma leitura de anúncio nesta
+    # instância: só com ele o um a um chama em paralelo (`_pode_em_paralelo`).
+    _token_que_respondeu: str | None = None
+
     def __init__(self, creds: dict, on_token_refresh=None):
         self.creds = dict(creds)
         self._on_refresh = on_token_refresh
@@ -223,6 +326,135 @@ class MercadoLivreClient:
         r = await self._request("GET", f"/items/{item_id}", params=params)
         r.raise_for_status()
         return r.json() or {}
+
+    async def ler_lote_de_itens(self, ids: Sequence[str], params: dict[str, str]) -> LoteDeItens:
+        """UM lote (até 20) de anúncios — o caminho ÚNICO da leitura de vários
+        anúncios: Conferência de preços, `list_listings` e `itens`. `params` é
+        o de quem chama (`attributes=...` ou `include_attributes=all`). SÓ LEITURA.
+
+        Tenta o bloco (`GET /items?ids=`) e devolve a resposta dele como veio,
+        200 ou não: com o bloco funcionando, nada muda e não há chamada a mais.
+        Só quando o ML recusa o bloco como desativado (403 "ResourceDeprecated")
+        os mesmos ids são lidos UM A UM (`_ler_um_a_um`) e a resposta volta
+        montada no formato do bloco.
+
+        Depois de `RECUSAS_ATE_LARGAR_O_BLOCO` recusas dessas seguidas, esta
+        instância não tenta mais o bloco (não dobra chamada à toa). Um bloco
+        que volta 200 zera a conta. Erro de rede levanta, como no `_request`."""
+        ids = list(ids)
+        if self._recusas_do_bloco < RECUSAS_ATE_LARGAR_O_BLOCO:
+            r = await self._request("GET", "/items", params={"ids": ",".join(ids), **params})
+            self._anotar_token(r)
+            if r.status_code == 200:
+                self._recusas_do_bloco = 0
+            if not _bloco_desativado(r):
+                return LoteDeItens(r)
+            self._recusas_do_bloco += 1
+            largou = self._recusas_do_bloco >= RECUSAS_ATE_LARGAR_O_BLOCO
+            (logger.warning if largou else logger.info)(
+                "ml_bloco_desativado",
+                ids=len(ids),
+                seguidas=self._recusas_do_bloco,
+                largou_o_bloco=largou,
+            )
+        return await self._ler_um_a_um(ids, params)
+
+    def _anotar_token(self, r: httpx.Response) -> None:
+        """Depois de uma chamada do `_request`: sem 401, o token de agora serve."""
+        if r.status_code != 401:
+            self._token_que_respondeu = self.access_token
+
+    def _pode_em_paralelo(self) -> bool:
+        """Dá para chamar em paralelo sem que duas chamadas renovem o token ao
+        mesmo tempo? Só com o token de validade conhecida, que não vence nos
+        próximos minutos e que já respondeu a uma chamada nesta instância."""
+        return (
+            bool(self.access_token)
+            and self._token_que_respondeu == self.access_token
+            and self.expires_at != 0
+            and not self._expired(skew=UM_A_UM_FOLGA_DO_TOKEN_S)
+        )
+
+    async def _ler_um_a_um(self, ids: list[str], params: dict[str, str]) -> LoteDeItens:
+        """Os anúncios do bloco recusado, um por chamada (`GET /items/{id}` com
+        os mesmos `params`), pelo `_request` (renova o token no 401, insiste no
+        429/5xx). Volta no formato do bloco: uma entrada `{"code", "body"}` por
+        id, na ordem pedida — 200 com o anúncio, 404 = não encontrado; o resto
+        entra em `sem_ler` (erro ao ler só daquele anúncio).
+
+        Ritmo: `UM_A_UM_AO_MESMO_TEMPO` chamadas por rajada (uma só enquanto
+        o token não serve para o paralelo, `_pode_em_paralelo`) e
+        `UM_A_UM_PAUSA_S` depois de cada uma. Um 429 que o `_request` não
+        venceu encerra o lote: o ML pediu para esperar, e os que faltam voltam
+        sem ler em vez de insistir.
+
+        Nenhum anúncio respondeu (nem 200 nem 404) = o lote inteiro falhou,
+        como um bloco que falha: TODOS recusados (401/403) é a conta sem acesso
+        e volta a recusa; senão volta a última falha (429/5xx) ou levanta o
+        erro de rede."""
+        voltas: dict[str, httpx.Response | None] = {}
+        sem_rede: httpx.TransportError | None = None
+        fila = list(ids)
+        limitado = False
+        while fila and not limitado:
+            largura = UM_A_UM_AO_MESMO_TEMPO if self._pode_em_paralelo() else 1
+            rajada, fila = fila[:largura], fila[largura:]
+            respostas = await asyncio.gather(
+                *(self._request("GET", f"/items/{i}", params=dict(params)) for i in rajada),
+                return_exceptions=True,
+            )
+            for item_id, r in zip(rajada, respostas, strict=True):
+                if isinstance(r, httpx.TransportError):
+                    sem_rede, voltas[item_id] = r, None
+                elif isinstance(r, BaseException):
+                    raise r
+                else:
+                    voltas[item_id] = r
+                    self._anotar_token(r)
+                    limitado = limitado or r.status_code == 429
+            await asyncio.sleep(UM_A_UM_PAUSA_S)
+
+        entradas: list[dict] = []
+        sem_ler: set[str] = set()
+        algum_respondeu = False
+        for item_id in ids:
+            r = voltas.get(item_id)
+            corpo = _corpo_de_um_item(r)
+            if r is not None and r.status_code == 200 and corpo is not None:
+                algum_respondeu = True
+                entradas.append({"code": 200, "body": corpo})
+            elif r is not None and r.status_code == 404:
+                algum_respondeu = True
+                entradas.append({"code": 404, "body": corpo or {}})
+            else:
+                sem_ler.add(item_id)
+                if item_id not in voltas:  # o lote parou no 429
+                    codigo = 429
+                else:  # 0 = sem resposta que sirva (rede, corpo inválido)
+                    codigo = r.status_code if r is not None and r.status_code != 200 else 0
+                entradas.append({"code": codigo, "body": corpo or {}})
+
+        if ids and not algum_respondeu:
+            falhas = [r for r in voltas.values() if r is not None and r.status_code != 200]
+            recusas = [r for r in falhas if r.status_code in HTTP_RECUSA]
+            outras = [r for r in falhas if r.status_code not in HTTP_RECUSA]
+            if len(recusas) == len(sem_ler):
+                return LoteDeItens(recusas[-1])
+            if outras:
+                return LoteDeItens(outras[-1])
+            if sem_rede is not None:
+                raise sem_rede
+        if sem_ler:
+            logger.warning(
+                "ml_um_a_um_sem_ler",
+                ids=len(ids),
+                sem_ler=len(sem_ler),
+                codigos=sorted({e["code"] for e in entradas} - {200, 404}),
+            )
+        montada = httpx.Response(
+            200, json=entradas, request=httpx.Request("GET", f"{ML_API_BASE}/items")
+        )
+        return LoteDeItens(montada, frozenset(sem_ler))
 
     async def get_order(self, order_id: str) -> dict:
         r = await self._request("GET", f"/orders/{order_id}")
@@ -1044,7 +1276,9 @@ class MercadoLivreClient:
 
         Walks /users/{seller}/items/search to enumerate ids, then
         /items?ids=...&attributes=... in batches of 20 (ML's multi-get cap)
-        to fetch listing details.
+        to fetch listing details — via `ler_lote_de_itens`: com o bloco
+        recusado como desativado (403 "ResourceDeprecated", 11/12/2026), os
+        anúncios do lote são lidos um a um e não fica buraco.
 
         `ao_ler_corpo` (M-157, 29/11/2026): chamado com o item INTEIRO lido
         (todas as variações, com e sem SKU) antes do que sai daqui — o coletor
@@ -1094,11 +1328,8 @@ class MercadoLivreClient:
             n_chunks = (len(ids) + 19) // 20
             for chunk_idx, chunk_start in enumerate(range(0, len(ids), 20)):
                 chunk = ids[chunk_start : chunk_start + 20]
-                rr = await self._request(
-                    "GET",
-                    "/items",
-                    params={"ids": ",".join(chunk), "include_attributes": "all"},
-                )
+                lido = await self.ler_lote_de_itens(chunk, {"include_attributes": "all"})
+                rr = lido.resposta
                 if rr.status_code != 200:
                     algum_buraco = True
                     logger.warning(
@@ -1410,16 +1641,14 @@ class MercadoLivreClient:
         a ficha (`attributes`).
 
         Devolve o `body` de cada anúncio que o ML achou (`code` 200); os outros
-        ficam de fora. Levanta em não-2xx da chamada inteira."""
+        ficam de fora. Levanta em não-2xx da chamada inteira. Com o bloco
+        recusado como desativado, lê um a um (`ler_lote_de_itens`)."""
         unicos = [str(i).strip() for i in dict.fromkeys(ids) if str(i or "").strip()]
         saida: list[dict] = []
         for inicio in range(0, len(unicos), 20):
             lote = unicos[inicio : inicio + 20]
-            r = await self._request(
-                "GET",
-                "/items",
-                params={"ids": ",".join(lote), "attributes": self._CAMPOS_ITEM_ATENDIMENTO},
-            )
+            lido = await self.ler_lote_de_itens(lote, {"attributes": self._CAMPOS_ITEM_ATENDIMENTO})
+            r = lido.resposta
             r.raise_for_status()
             corpo = r.json()
             for entrada in corpo if isinstance(corpo, list) else []:

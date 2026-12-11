@@ -506,6 +506,58 @@ async def test_erro_na_conta_marca_erro_conta_e_o_job_segue(
 
 
 @pytest.mark.asyncio
+async def test_bloco_do_ml_recusado_como_desativado_nao_vira_erro_conta(
+    db: AsyncSession, admin: User, cenario, marketplaces, monkeypatch
+):
+    """11/12/2026: o ML recusa o `GET /items?ids=` com 403 "ResourceDeprecated"
+    (eram 786 células "o Mercado Livre recusou o acesso da conta (403)", com as
+    contas liberadas). O leitor de VERDADE lê um a um e a conta fica conferida;
+    a conta em que o ML recusa também o anúncio continua sem acesso."""
+    from app.services.marketplaces import ml as ml_mod
+    from app.services.pricing import conferencia_ml
+    from tests.test_conferencia_ml import MLFalso
+    from tests.test_conferencia_ml import _item as _anuncio_ml
+
+    clientes: dict[str, MLFalso] = {}
+
+    async def _cliente(integ):
+        ml = clientes[integ.name] = MLFalso()
+        ml.bloco_desativado = True
+        for mlb, preco in (("MLB101", 59), ("MLB200", 85), ("MLB300", 128), ("MLB900", 59)):
+            ml.anuncios[mlb] = _anuncio_ml(mlb, price=preco, listing_type_id="gold_special")
+        if integ.name == "ml quebrado":
+            ml.status_do_anuncio["MLB900"] = 403
+        return ml
+
+    monkeypatch.setattr(ml_mod, "UM_A_UM_PAUSA_S", 0)
+    monkeypatch.setattr(conferencia, "cliente_da_integracao", _cliente)
+    marketplaces.leitores = {"ml": conferencia_ml.ler_precos_ml}
+    job = await _rodar(db, admin)
+    assert job.status == BackgroundJobStatus.SUCCEEDED
+    gravadas = await _gravadas(db)
+
+    kit = gravadas[(cenario.kit.id, cenario.a003.id)]
+    assert (kit.situacao, kit.motivo) == ("conferida", None)
+    assert [(a["anuncio"], a["preco"], a["motivo"]) for a in kit.anuncios] == [
+        ("MLB101", 59.0, None)
+    ]
+    assert gravadas[(cenario.filha.id, cenario.a003.id)].anuncios[0]["preco"] == 85.0
+    assert gravadas[(cenario.kit.id, cenario.x010.id)].anuncios[0]["preco"] == 128.0
+    # 1 ida ao bloco (recusada) e os 3 anúncios um a um; nada além de GET.
+    boa = clientes["counhago"]
+    assert len(boa.do_bloco()) == 1
+    assert sorted(boa.do_um_a_um()) == ["MLB101", "MLB200", "MLB300"]
+    assert {c["method"] for ml in clientes.values() for c in ml.chamadas} == {"GET"}
+
+    # Recusa de verdade (o único anúncio da conta também volta 403): a conta.
+    quebrada = gravadas[(cenario.quebrada.id, cenario.a003.id)]
+    assert quebrada.situacao == "erro_conta"
+    assert quebrada.motivo == "o Mercado Livre recusou o acesso da conta (403)"
+    assert job.result["situacoes"]["erro_conta"] == 1
+    assert [c["conta"] for c in job.result["contas_com_erro"]] == ["ml quebrado"]
+
+
+@pytest.mark.asyncio
 async def test_leitor_que_devolve_lixo_vira_erro_conta(
     db: AsyncSession, admin: User, cenario, marketplaces
 ):

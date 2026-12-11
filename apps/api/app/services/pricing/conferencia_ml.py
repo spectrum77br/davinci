@@ -16,10 +16,19 @@ encerrado (`closed`), removido por moderação (`under_review` com `forbidden`
 no `sub_status`) e de outro tipo que o da coluna (`_conferir_tipo_ml`: o
 anúncio virou premium e o vínculo/a coluna é clássico, ou o contrário).
 
-Leitura em lote, de 20 em 20 anúncios (`GET /items?ids=...`, como o
-`MercadoLivreClient.itens`). 401/403 no lote = a conta inteira sem acesso
-(levanta); qualquer outra falha do lote vira "erro ao ler" só nos anúncios
-daquele lote.
+Leitura em lote, de 20 em 20 anúncios (`GET /items?ids=...`, pelo
+`MercadoLivreClient.ler_lote_de_itens`, como o `itens`). 401/403 no lote = a
+conta inteira sem acesso (levanta); qualquer outra falha do lote vira "erro ao
+ler" só nos anúncios daquele lote.
+
+11/12/2026: o ML está desativando a leitura em bloco para o app — responde, de
+forma intermitente, 403 "ResourceDeprecated" ("Resource deprecated - client no
+longer allowed to consume this resource"). Não é a conta sem acesso (eram 786
+células com "o Mercado Livre recusou o acesso da conta (403)", com as contas
+liberadas): o cliente lê os anúncios daquele lote UM A UM (`GET /items/{id}`)
+e devolve no mesmo formato. No um a um, 404 = "anúncio não encontrado"; o
+anúncio que o ML não respondeu (recusa só nele, 429/5xx, rede) = "erro ao ler"
+só nele; TODOS os do lote recusados (401/403) = a conta sem acesso (levanta).
 
 M-324 (03/12/2026): anúncio fora de `active` ganha `sem_estoque` — True só
 pausado (`paused`) com o `sub_status` exatamente ["out_of_stock"] (o pausado
@@ -151,19 +160,20 @@ def _leitura_do_preco(
     return LeituraAnuncio(preco=preco_vivo, ativo=ativo, motivo="; ".join(motivos) or None)
 
 
-async def _ler_lote(cliente: Any, ids: list[str]) -> dict[str, dict] | None:
-    """{id: anúncio} dos que o ML devolveu com 200 no lote; None = o lote
-    inteiro falhou (rede, 429/5xx depois das tentativas do cliente, corpo
-    inválido). Levanta `AcessoRecusadoError` em 401/403."""
+async def _ler_lote(cliente: Any, ids: list[str]) -> tuple[dict[str, dict], frozenset[str]] | None:
+    """({id: anúncio} dos que o ML devolveu com 200 no lote, ids que a leitura
+    um a um não conseguiu ler); None = o lote inteiro falhou (rede, 429/5xx
+    depois das tentativas do cliente, corpo inválido). Levanta
+    `AcessoRecusadoError` em 401/403 — o do bloco que NÃO é "ResourceDeprecated"
+    ou o de todos os anúncios do lote no um a um."""
     try:
-        # O mesmo caminho do `MercadoLivreClient.itens` (renova o token no 401
-        # e insiste no 429/5xx).
-        r = await cliente._request(
-            "GET", "/items", params={"ids": ",".join(ids), "attributes": CAMPOS}
-        )
+        # O mesmo caminho do `MercadoLivreClient.itens` (renova o token no 401,
+        # insiste no 429/5xx e, com o bloco desativado, lê um a um).
+        lote = await cliente.ler_lote_de_itens(ids, {"attributes": CAMPOS})
     except httpx.TransportError as e:
         logger.warning("conferencia_ml_lote_falhou", erro=type(e).__name__, ids=len(ids))
         return None
+    r = lote.resposta
     if r.status_code in HTTP_ACESSO_RECUSADO:
         raise AcessoRecusadoError(f"o Mercado Livre recusou o acesso da conta ({r.status_code})")
     if r.status_code != HTTP_OK:
@@ -181,7 +191,7 @@ async def _ler_lote(cliente: Any, ids: list[str]) -> dict[str, dict] | None:
         body = entrada.get("body")
         if isinstance(body, dict) and body.get("id"):
             achados[str(body["id"]).strip()] = body
-    return achados
+    return achados, lote.sem_ler
 
 
 @registrar("ml")
@@ -197,10 +207,11 @@ async def ler_precos_ml(cliente: Any, vinculos: list[ProductLink]) -> dict[UUID,
     ids = list(por_anuncio)
     for inicio in range(0, len(ids), LOTE):
         lote = ids[inicio : inicio + LOTE]
-        achados = await _ler_lote(cliente, lote)
+        lido = await _ler_lote(cliente, lote)
+        achados, sem_ler = lido if lido is not None else ({}, frozenset())
         for item_id in lote:
             for lk in por_anuncio[item_id]:
-                if achados is None:
+                if lido is None or item_id in sem_ler:
                     saida[lk.id] = LeituraAnuncio(preco=None, motivo=MOTIVO_ERRO_AO_LER)
                 elif item_id not in achados:
                     saida[lk.id] = LeituraAnuncio(preco=None, motivo=MOTIVO_NAO_ENCONTRADO)
