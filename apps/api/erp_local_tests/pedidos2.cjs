@@ -2406,6 +2406,53 @@ test('08/12: "Imprimir selecionadas" joins in one PDF the ready labels of the ma
  assert.equal(d.querySelectorAll('[data-pv-pick]:checked').length,1);assert.equal(e.downloads.length,2);
 });
 
+// 11/12/2026 (Eduardo: "quando o pedido estiver em aguardando cancelamento, não pode aparecer para imprimir etiqueta"):
+// o pedido em Aguardando cancelamento (83955) ou Cancelado (12) não imprime, para ninguém. A leitura do DaVinci traz
+// `nao_imprime` (a situação lida no espelho do Bling, a mesma das rotas de impressão); a situação da linha da lista
+// também vale. As rotas recusam com 409 (o pedido pode ter mudado depois da tela carregar): a frase é a do servidor.
+const AG_CANC={code:'pedido_aguardando_cancelamento',situacao:'83955',nome:'Aguardando cancelamento'};
+test('11/12: an order in Aguardando cancelamento or Cancelado shows the short name in place of the Imprimir button, no link; "Imprimir selecionadas" leaves it out and says so, prints nothing when only those are marked; a 409 of the route shows the server sentence and reads the list again',async()=>{
+ const e=etqJanela(await setup({expedicao:{'311214':etq({nao_imprime:AG_CANC}),'310854':etq(),'311299':etq()},prepara:f=>{f.vendas.find(v=>v.bling_number==='311299').bling_situation=12;}})),d=e.d,ML='2000019863142634',KIT='2000016301250687',SHOPEE='261130KQCTTCRB';
+ const marcar=(...ns)=>{for(const n of ns)e.change(e.row(n).querySelector('[data-pv-pick]'),true);},botao=q=>d.querySelector(`[data-pv-etiquetas="${q}"]`);
+ // A linha em Aguardando cancelamento (pelo DaVinci) e a Cancelado (pela situação da lista): o nome, sem link nem botão.
+ for(const [n,nome] of [[ML,'Aguardando cancelamento'],[SHOPEE,'Cancelado']]){
+  const td=e.cell(n,'Imprimir');
+  assert.equal(td.textContent,nome,n);assert.equal(td.querySelector('a,button,[data-pv-imprimir]'),null,n);
+  assert.ok(td.hasAttribute('data-pv-imprimir-cancelamento'),n);assert.equal(td.className,'pv-sem-impressao',n);
+  assert.equal(td.title,'Pedido cancelado ou aguardando cancelamento: a etiqueta não pode ser impressa.',n);
+  assert.equal(e.css(td).whiteSpace,'normal','o nome inteiro, em duas linhas se precisar');
+ }
+ assert.equal(e.cell(KIT,'Imprimir').querySelector('a.pv-imprimir').getAttribute('href'),'/api/estoque/pedidos/310854/etiqueta','os outros imprimem como antes');
+ assert.equal(d.querySelectorAll('a[data-pv-imprimir="311214"],a[data-pv-imprimir="311299"]').length,0);
+ // Os marcados: os dois ficam de fora (nem vão à rota) e a tela diz quais; o outro imprime.
+ marcar(SHOPEE,ML,KIT);botao('etiquetas').click();await settle();await settle();
+ assert.deepEqual(e.calls(ETQ_ROTA).map(c=>c.body),[{pedidos:['310854'],incluir_relatorio:false}]);
+ assert.deepEqual(e.downloads,['etiquetas_lote_1.pdf']);
+ assert.equal(e.notice(),'1 etiqueta no PDF baixado. Ficaram de fora 311214 (Aguardando cancelamento) e 311299 (Cancelado), que não imprimem etiqueta.');
+ // Só desses marcados: nada sai, os marcados ficam e a tela avisa.
+ marcar(ML);botao('etiquetas').click();await settle();await settle();
+ assert.equal(e.calls(ETQ_ROTA).length,1);assert.deepEqual(e.downloads,['etiquetas_lote_1.pdf']);
+ assert.equal(e.notice(),'Nada foi impresso: 311214 (Aguardando cancelamento) não imprime etiqueta.');
+ assert.equal(d.querySelectorAll('[data-pv-pick]:checked').length,1);
+ marcar(SHOPEE);botao('relatorio').click();await settle();await settle();
+ assert.equal(e.calls(ETQ_ROTA).length,1);
+ assert.equal(e.notice(),'Nada foi impresso: 311214 (Aguardando cancelamento) e 311299 (Cancelado) não imprimem etiqueta.');
+ d.querySelector('[data-pv-picks-clear]').click();
+ // O 310854 mudou para Aguardando cancelamento depois da leitura: a rota recusa o lote inteiro (409) e a frase é a dela;
+ // nada baixa, os marcados ficam e a lista é lida de novo (o botão dá lugar à situação).
+ const frase='Nada foi impresso. Pedido cancelado ou aguardando cancelamento não imprime etiqueta: 310854 (Aguardando cancelamento). Tire da seleção e imprima de novo.';
+ e.f.etiquetasResp=[409,{detail:{code:'pedidos_nao_imprimem',message:frase,pedidos:['310854'],situacoes:[{pedido:'310854',...AG_CANC}]}}];
+ marcar(KIT);const lidas=e.calls(EXP_ROTA).length;
+ e.f.hold(ETQ_ROTA);botao('etiquetas').click();await settle();await settle();
+ assert.equal(e.calls(EXP_ROTA).length,lidas+1,'leu os marcados: o 310854 ainda imprimia');assert.equal(e.calls(ETQ_ROTA).length,2);
+ e.f.expedicao['310854'].nao_imprime=AG_CANC;e.f.release(ETQ_ROTA);await settle();await settle();
+ assert.equal(e.notice(),frase);assert.deepEqual(e.downloads,['etiquetas_lote_1.pdf']);
+ assert.equal(d.querySelectorAll('[data-pv-pick]:checked').length,1);
+ await wait(20);await settle();
+ assert.equal(e.calls(EXP_ROTA).length,lidas+2,'a lista é lida de novo');
+ assert.equal(e.cell(KIT,'Imprimir').textContent,'Aguardando cancelamento');assert.equal(e.cell(KIT,'Imprimir').querySelector('a'),null);
+});
+
 // 08/12/2026 (Marco, ao lado da lista do Controle de Estoque, que começa no pedido mais antigo: "qual a ordem
 // utilizada, como podemos chegar num comum"): a lista abre como sempre e o clique no cabeçalho pede outra ordem
 // ao servidor (`ordem`), que ordena antes de cortar a página.

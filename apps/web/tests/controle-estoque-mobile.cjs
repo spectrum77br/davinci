@@ -388,6 +388,27 @@ async function run() {
   assert.match(selectedMobile.slice(0, selectedMobile.indexOf('<article')), /<input\b[^>]*checked/, 'select-all checkbox reflects selection')
   admin.state.toggleTodasEtiquetas()
   assert.equal(admin.state.selecionadosCount, 0, 'select all toggles off')
+  // 11/12/2026: an order in Aguardando cancelamento or Cancelado in the batch — the server refuses the whole batch
+  // (409, nothing printed, nothing stamped); its sentence is the warning, not the generic error.
+  {
+    const alertas = []
+    const antes = { fetch: globalThis.fetch, alert: globalThis.alert }
+    const frase = 'Nada foi impresso. Pedido cancelado ou aguardando cancelamento não imprime etiqueta: 101 (Aguardando cancelamento). Tire da seleção e imprima de novo.'
+    globalThis.alert = (m) => { alertas.push(m) }
+    try {
+      globalThis.fetch = async () => ({ status: 409, ok: false,
+        json: async () => ({ detail: { code: 'pedidos_nao_imprimem', message: frase, pedidos: ['101'] } }) })
+      await admin.state.executarLote(['101'], false)
+      assert.deepEqual(alertas, [frase], 'the server sentence')
+      assert.equal(admin.state.imprimindoLote, null)
+      globalThis.fetch = async () => ({ status: 409, ok: false, json: async () => { throw new Error('sem corpo') } })
+      await admin.state.executarLote(['101'], true)
+      assert.equal(alertas[1], 'Pedido cancelado ou aguardando cancelamento na seleção. Nada foi impresso.')
+    } finally {
+      globalThis.fetch = antes.fetch
+      globalThis.alert = antes.alert
+    }
+  }
   admin.state.abrirVideo(first.row)
   assert.equal(admin.state.videoModal.pedido, '101', 'video editor targets the same order')
   admin.state.videoModal = null

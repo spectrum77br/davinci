@@ -1086,6 +1086,8 @@ function pvCell(c,s,key){
    // Estoque, em qualquer modo e também na venda de uma cópia ou que já saiu (a etiqueta é a do sistema, não
    // a lida na conta). A caixinha avisa que a última página vai dentro da caixa.
    const x=pvExpOf(s);if(pvPresencial(s)||!x?.etiqueta_em)return pvExpVazio();
+   // 11/12/2026: Aguardando cancelamento e Cancelado não imprimem (para ninguém): o nome no lugar do botão.
+   const sem=pvSemImpressao(x,s);if(sem)return `<td class="pv-sem-impressao"${pvTip(PV_IMPRIMIR_CANCELAMENTO)} data-pv-imprimir-cancelamento>${esc(sem)}</td>`;
    if(x.restrita)return `<td${pvTip(PV_IMPRIMIR_RESTRITA)} data-pv-imprimir-restrita>${pvDash}</td>`;
    return `<td><a class="pv-imprimir" data-pv-imprimir="${esc(s.bling_number)}" href="${esc(pvEtiquetaUrl(s.bling_number))}" target="_blank" rel="noopener" title="${esc(x.nf_caixa?PV_IMPRIMIR_CAIXA:PV_IMPRIMIR)}">${PV_IMPRESSORA}Imprimir${x.nf_caixa?PV_CAIXA:''}</a></td>`;
   }
@@ -1382,6 +1384,15 @@ async function pvExcel(){
 // etiqueta" (abrir é imprimir); as dos marcados saem juntas num PDF baixado, na ordem da lista.
 const PV_IMPRIMIR='Abrir a etiqueta pronta para impressão';
 const PV_IMPRIMIR_RESTRITA='Etiqueta restrita: o pedido tem item de outro armazém ou de outra equipe. Quem imprime é o responsável pelo pacote inteiro.';
+// 11/12/2026 (Eduardo: "quando o pedido estiver em aguardando cancelamento, não pode aparecer para imprimir etiqueta"):
+// o pedido em Aguardando cancelamento (83955) ou Cancelado (12) não imprime, para ninguém. A situação vem da leitura
+// da expedição (`nao_imprime`: a do DaVinci, a mesma das rotas de impressão, que recusam com 409) ou da linha da lista.
+const PV_IMPRIMIR_CANCELAMENTO='Pedido cancelado ou aguardando cancelamento: a etiqueta não pode ser impressa.';
+const PV_SEM_IMPRESSAO={83955:'Aguardando cancelamento',12:'Cancelado'};
+const pvSemImpressao=(x,s)=>String(x?.nao_imprime?.nome||(s?PV_SEM_IMPRESSAO[String(s.bling_situation)]:'')||'');
+const pvVendaDoNumero=n=>(storeSales?.items||[]).find(v=>String(v.bling_number||'')===n)||null;
+// "313138 (Aguardando cancelamento) e 313140 (Cancelado)".
+const pvListaSemImpressao=(ns,lido)=>{const l=ns.map(n=>`${n} (${pvSemImpressao(lido[n],pvVendaDoNumero(n))})`);return l.length<2?l.join(''):`${l.slice(0,-1).join(', ')} e ${l.at(-1)}`;};
 const PV_IMPRIMIR_CAIXA='Saem 3 páginas: etiqueta, NF de 1% (vai com a etiqueta) e NF de 100% — a última vai DENTRO DA CAIXA';
 // Os desenhos do botão (os mesmos de lá: a impressora e, com a nota da caixa, a caixinha).
 const pvIcone12=(paths,extra='')=>`<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>${paths}</svg>`;
@@ -1420,8 +1431,12 @@ async function pvImprimirLote(qual){
  try{
   // O que o sistema tem de cada marcado agora (os de outras páginas e com as colunas desligadas também).
   let lido;try{lido=(await davinciPost('/api/pedidos-venda/expedicao',{numeros})).pedidos||{};}catch(err){message(err?.message||'Sem resposta do DaVinci. Tente de novo.',true);return;}
-  const prontos=numeros.filter(n=>lido[n]?.etiqueta_em&&!lido[n].restrita);
-  if(!prontos.length){message(PV_ETQ_NENHUMA,true);return;}
+  // 11/12/2026: os em Aguardando cancelamento ou Cancelado ficam de fora (o servidor recusaria o lote inteiro).
+  const semImpressao=numeros.filter(n=>lido[n]?.etiqueta_em&&pvSemImpressao(lido[n],pvVendaDoNumero(n)));
+  const prontos=numeros.filter(n=>lido[n]?.etiqueta_em&&!lido[n].restrita&&!semImpressao.includes(n));
+  const listaSem=semImpressao.length?pvListaSemImpressao(semImpressao,lido):'',naoImprime=semImpressao.length===1?'não imprime':'não imprimem';
+  // Só desses: nada sai; a lista é lida de novo (o botão dá lugar à situação, se ainda estava lá).
+  if(!prontos.length){message(listaSem?`Nada foi impresso: ${listaSem} ${naoImprime} etiqueta.`:PV_ETQ_NENHUMA,true);if(listaSem)pvExpReler(0);return;}
   // Imprimir de novo pode (a etiqueta rasga), mas avisa, para não duplicar sem querer.
   const impressas=prontos.filter(n=>lido[n].impressa_em);
   if(impressas.length&&!await fxConfirmar('Imprimir de novo?',[`${plural(impressas.length,'etiqueta já foi impressa','etiquetas já foram impressas')} (${impressas.join(', ')}).`],'Imprimir de novo'))return;
@@ -1431,12 +1446,16 @@ async function pvImprimirLote(qual){
   if(r.status===404){message(PV_ETQ_NENHUMA,true);return;}
   if(!r.ok){
    const det=(await r.json().catch(()=>null))?.detail;
-   message(r.status===403&&det?.code==='pedido_de_outra_equipe'?`Pedido de conta de outra equipe entre os marcados: ${(det.pedidos||[]).join(', ')}. Nada foi impresso.`:r.status===403?'Sem permissão para imprimir etiquetas.':'Não foi possível gerar o PDF das etiquetas.',true);return;
+   // 409: algum mudou para Aguardando cancelamento ou Cancelado depois da leitura; a frase é a do servidor.
+   message(r.status===409&&det?.message?String(det.message):r.status===403&&det?.code==='pedido_de_outra_equipe'?`Pedido de conta de outra equipe entre os marcados: ${(det.pedidos||[]).join(', ')}. Nada foi impresso.`:r.status===403?'Sem permissão para imprimir etiquetas.':'Não foi possível gerar o PDF das etiquetas.',true);
+   if(r.status===409)pvExpReler(0);
+   return;
   }
-  const total=Number(r.headers?.get?.('X-Etiquetas-Total'))||prontos.length,fora=marcados-total;
+  const total=Number(r.headers?.get?.('X-Etiquetas-Total'))||prontos.length,fora=marcados-total-semImpressao.length;
   await downloadBlob(r,qual==='relatorio'?`etiquetas_relatorio_${total}.pdf`:`etiquetas_lote_${total}.pdf`);
   pvPicksClear();
-  message(`${plural(total,'etiqueta','etiquetas')} no PDF baixado.${fora>0?` ${plural(fora,'marcado ficou','marcados ficaram')} de fora, sem etiqueta pronta.`:''}`);
+  const foraSem=listaSem?` ${semImpressao.length===1?'Ficou':'Ficaram'} de fora ${listaSem}, que ${naoImprime} etiqueta.`:'';
+  message(`${plural(total,'etiqueta','etiquetas')} no PDF baixado.${foraSem}${fora>0?` ${plural(fora,'marcado ficou','marcados ficaram')} de fora, sem etiqueta pronta.`:''}`);
   pvExpReler(0);
  }finally{pvEtqBusy='';if(pvOnList())pvRender();}
 }

@@ -1100,6 +1100,8 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-grid a.pv-imprimir{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:20px;padding:0 8px;border:.75px solid var(--tema);border-radius:4px;background:var(--tema);color:var(--tema-sobre);font-size:11px;font-weight:500;line-height:16px;white-space:nowrap;text-decoration:none;vertical-align:middle}
 .pv-grid a.pv-imprimir:hover{background:var(--tema-forte);border-color:var(--tema-forte)}
 .pv-grid a.pv-imprimir svg{flex:none}
+/* 11/12/2026: no lugar do Imprimir, o pedido em Aguardando cancelamento ou Cancelado (não imprime): o nome inteiro, em duas linhas se precisar. */
+.pv-grid td.pv-sem-impressao{white-space:normal;font-size:11px;font-weight:500;line-height:13px;color:rgb(185,28,28)}
 /* 08/12/2026: o cabeçalho que ordena a lista (Data e Número): o nome é o clique e a seta diz o sentido. */
 .pv-grid .pv-ordenar{display:inline-flex;align-items:center;gap:2px}
 .pv-grid .pv-ordenar svg{flex:none}

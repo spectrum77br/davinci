@@ -1896,6 +1896,18 @@ async function executarLote(pedidos: string[], comRelatorio: boolean) {
       )
       return
     }
+    if (resp.status === 409) {
+      // 11/12/2026 (Eduardo: "quando o pedido estiver em aguardando
+      // cancelamento, não pode aparecer para imprimir etiqueta"): pedido em
+      // Aguardando cancelamento ou Cancelado na seleção — o servidor recusa o
+      // lote inteiro (nada impresso, nada carimbado) e a frase é a dele.
+      const det = (await resp.json().catch(() => null))?.detail
+      alert(
+        det?.message
+        || 'Pedido cancelado ou aguardando cancelamento na seleção. Nada foi impresso.',
+      )
+      return
+    }
     if (resp.status === 403) {
       // Equipe (30/10/2026): pedido de loja de outra equipe na seleção — o
       // servidor recusa o lote inteiro (nada impresso, nada carimbado).
