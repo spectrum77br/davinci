@@ -8,8 +8,11 @@ o AirTag em todo lugar.
 O Bling aqui é FALSO e só é LIDO: qualquer PUT derruba o teste. O Estoque é uma leitura falsa do
 ERP (`brinde._ler_estoque`). O que estes testes seguram:
 
-- o brinde sai do armazém que a reserva escolheu para o pedido (`pedido_item_armazem`), ou do que
-  vem escrito no código; sem saldo lá, do CD; sem saldo nenhum, recusa e nada é gravado;
+- o brinde é escrito só com o NÚMERO (a019, a075), sem o armazém no código (o Marco, 11/12: "era
+  só pra escrever a019… o brinde vai vir do mesmo armazém do pedido"): de onde ele sai é a reserva
+  do Estoque que decide (o item sem armazém segue o do produto principal do pedido,
+  `erp_local/reserva_pedidos.seguir_principal`, coberto em erp_local_tests/test_pedido_sem_armazem);
+  aqui só se confere que algum registro do número tem saldo; sem nenhum, recusa e nada é gravado;
 - o item fica em `pedido_item_local`, entra no espelho (a linha e o `itens` que o Estoque lê) com
   o pino Aprovado só nele, e ganha a linha em Pedidos, o estado e a nota;
 - o espelho MANTÉM o item nas leituras seguintes da conta (situação 6 e depois);
@@ -180,8 +183,8 @@ def test_com_os_itens_soma_aos_produtos_e_nao_repete():
 # ─────────────── adicionar ───────────────
 
 
-async def test_brinde_no_armazem_que_a_reserva_escolheu_sem_put(db, make_user, monkeypatch):
-    """O caso do pedido 313862: dg057+a001 no ".ci" ganha a019.ci, e nada vai ao Bling."""
+async def test_brinde_entra_so_com_o_numero_sem_put(db, make_user, monkeypatch):
+    """O caso do pedido 313862: dg057+a001 ganha `a019` (sem armazém), e nada vai ao Bling."""
     dono, integ, c = await _cenario(
         db, make_user, resumo="1x Uranyx A17", itens=(("dg057+a001", 1),)
     )
@@ -196,10 +199,10 @@ async def test_brinde_no_armazem_que_a_reserva_escolheu_sem_put(db, make_user, m
 
     r = await brinde.adicionar(db, integ_id, PEDIDO, None)
 
-    assert r["ok"] is True and r["estado"] == "adicionado" and r["sku"] == "a019.ci"
+    assert r["ok"] is True and r["estado"] == "adicionado" and r["sku"] == "a019"
     assert set(bling.chamadas) == {"get"}
     linhas = await _espelho(db)
-    assert [x.item_codigo for x in linhas] == ["dg057+a001", "a019.ci"]
+    assert [x.item_codigo for x in linhas] == ["dg057+a001", "a019"]
     assert [x.item_quantidade for x in linhas] == [1, 1]
     assert float(linhas[1].itemvalor) == 0.01 and linhas[1].item_descricao == "AirTag CI"
     # Só a linha do brinde nasce aprovada; sem pessoa, sem autor.
@@ -207,11 +210,13 @@ async def test_brinde_no_armazem_que_a_reserva_escolheu_sem_put(db, make_user, m
     assert linhas[1].aprovado_por is None
     # O `itens` do pedido é o que a reserva do Estoque lê: o brinde está nele, em todas as linhas.
     for x in linhas:
-        assert [i["codigo"] for i in x.itens] == ["dg057+a001", "a019.ci"]
+        assert [i["codigo"] for i in x.itens] == ["dg057+a001", "a019"]
         assert float(x.total) == 899.0 and float(x.totalprodutos) == 899.01
+    # Como o item da loja que chega sem armazém: sem o id de produto de armazém nenhum.
+    assert "produto" not in linhas[0].itens[1]
     [local] = await _locais(db)
-    assert local.item_codigo == "a019.ci" and local.bling_id == BLING_ID
-    assert local.numero == NUMERO and float(local.valor) == 0.01 and local.produto_id == 9019
+    assert local.item_codigo == "a019" and local.bling_id == BLING_ID
+    assert local.numero == NUMERO and float(local.valor) == 0.01 and local.produto_id is None
     assert local.origem == "atendimento_brinde" and local.pino == "Aprovado"
     # A tela Pedidos: a linha "Brinde incluído".
     [alt] = (
@@ -219,12 +224,14 @@ async def test_brinde_no_armazem_que_a_reserva_escolheu_sem_put(db, make_user, m
         .scalars()
         .all()
     )
-    assert alt.tipo == TIPO_PRODUTO_INCLUIDO and alt.sku_depois == "a019.ci"
+    assert alt.tipo == TIPO_PRODUTO_INCLUIDO and alt.sku_depois == "a019"
     assert alt.nome_depois == "AirTag CI" and alt.dados["origem"] == "atendimento_brinde"
-    assert alt.dados["automatico"] is True and alt.dados["produto_id_depois"] == 9019
-    assert any("a019.ci" in n and "automático" in n for n in await _notas(db, c_id))
+    assert alt.dados["automatico"] is True and "produto_id_depois" not in alt.dados
+    assert alt.texto == "Brinde incluído (oferta do não pago): AirTag CI (a019) · Qtd 1 · 0,01"
+    notas = await _notas(db, c_id)
+    assert any("a019 (automático" in n for n in notas) and not any("a019." in n for n in notas)
     linha = await _estado(db, integ_id)
-    assert linha.estado == "adicionado" and linha.sku == "a019.ci" and linha.erro is None
+    assert linha.estado == "adicionado" and linha.sku == "a019" and linha.erro is None
 
 
 async def test_espelho_mantem_o_brinde_nas_leituras_seguintes(db, make_user, monkeypatch):
@@ -245,7 +252,7 @@ async def test_espelho_mantem_o_brinde_nas_leituras_seguintes(db, make_user, mon
         await bling_orders.upsert_order(db, bling.order)
         await db.commit()
         linhas = await _espelho(db)
-        assert [x.item_codigo for x in linhas] == ["dg057+a001", "a019.ci"]
+        assert [x.item_codigo for x in linhas] == ["dg057+a001", "a019"]
         assert {x.situacao for x in linhas} == {str(situacao)}
         assert [x.status for x in linhas] == [None, "Aprovado"]
         assert linhas[1].aprovado_por == dono_id
@@ -261,14 +268,14 @@ async def test_linha_do_brinde_que_some_volta_com_o_pino(db, make_user, monkeypa
     _ligar(monkeypatch, bling)
     _estoque(monkeypatch, _leitura())
     await brinde.adicionar(db, integ.id, PEDIDO, None)
-    await db.execute(text("DELETE FROM bling_orders WHERE item_codigo = 'a019.ci'"))
+    await db.execute(text("DELETE FROM bling_orders WHERE item_codigo = 'a019'"))
     await db.commit()
 
     bling.order["situacao"] = {"id": 21, "valor": 0}
     await bling_orders.upsert_order(db, bling.order)
     await db.commit()
     linhas = await _espelho(db)
-    assert [x.item_codigo for x in linhas] == ["dg057+a001", "a019.ci"]
+    assert [x.item_codigo for x in linhas] == ["dg057+a001", "a019"]
     assert [x.status for x in linhas] == [None, "Aprovado"]
 
 
@@ -288,43 +295,47 @@ async def test_item_removido_sai_do_espelho(db, make_user, monkeypatch):
     assert [i["codigo"] for i in linhas[0].itens] == ["dg057+a001"]
 
 
-async def test_armazem_escrito_no_codigo_vale(db, make_user, monkeypatch):
-    """Anúncio antigo (dg002.sp): o brinde sai do armazém escrito, sem olhar a reserva."""
+async def test_pedido_com_armazem_no_codigo_tambem_ganha_o_numero(db, make_user, monkeypatch):
+    """Anúncio antigo (dg002.sp): o brinde é `a019` do mesmo jeito; a reserva o põe no ".sp"."""
     dono, integ, _ = await _cenario(db, make_user)
     bling = BlingSoLeitura()
     _ligar(monkeypatch, bling)
     _estoque(monkeypatch, _leitura())
     dono_id = dono.id
     r = await brinde.adicionar(db, integ.id, PEDIDO, dono)
-    assert r["sku"] == "a019.sp" and "put" not in bling.chamadas
+    assert r["sku"] == "a019" and "put" not in bling.chamadas
     linhas = await _espelho(db)
-    assert [x.item_codigo for x in linhas] == ["dg002.sp", "a019.sp"]
+    assert [x.item_codigo for x in linhas] == ["dg002.sp", "a019"]
     assert linhas[1].aprovado_por == dono_id
 
 
-async def test_sem_saldo_no_armazem_vai_para_o_cd(db, make_user, monkeypatch):
+async def test_sem_saldo_no_armazem_do_pedido_entra_assim_mesmo(db, make_user, monkeypatch):
+    """Sem AirTag no armazém do celular, mas com em outro: entra, e a reserva o deixa no de maior
+    Disponível (a regra do Estoque para o item que não cabe no armazém do principal)."""
     dono, integ, _ = await _cenario(db, make_user, itens=(("dg057+a001", 1),))
     await _armazem(db, ".ci")
     _ligar(monkeypatch, BlingSoLeitura(_sem_armazem()))
     _estoque(monkeypatch, _leitura({"a019.ci": 0}))
     r = await brinde.adicionar(db, integ.id, PEDIDO, None)
-    assert r["sku"] == "a019.cd"
+    assert r["sku"] == "a019"
 
 
-async def test_sem_escolha_da_reserva_vai_para_o_cd(db, make_user, monkeypatch):
-    """A reserva ainda não leu o pedido (sem linha em pedido_item_armazem): o CD."""
+async def test_nao_depende_da_escolha_da_reserva(db, make_user, monkeypatch):
+    """A reserva ainda não leu o pedido (sem linha em pedido_item_armazem): o número igual."""
     dono, integ, _ = await _cenario(db, make_user, itens=(("dg057+a001", 1),))
     _ligar(monkeypatch, BlingSoLeitura(_sem_armazem()))
     _estoque(monkeypatch, _leitura())
     r = await brinde.adicionar(db, integ.id, PEDIDO, None)
-    assert r["sku"] == "a019.cd"
+    assert r["sku"] == "a019"
+    assert [x.item_codigo for x in await _espelho(db)] == ["dg057+a001", "a019"]
 
 
 async def test_sem_saldo_nenhum_recusa_e_nada_fica(db, make_user, monkeypatch):
     dono, integ, _ = await _cenario(db, make_user, itens=(("dg057+a001", 1),))
     await _armazem(db, ".ci")
     _ligar(monkeypatch, BlingSoLeitura(_sem_armazem()))
-    _estoque(monkeypatch, _leitura({"a019.ci": 0, "a019.cd": 0}))
+    # A capa de iPhone (a019.us) tem saldo e não é o brinde: não conta.
+    _estoque(monkeypatch, _leitura({"a019.ci": 0, "a019.cd": 0, "a019.sp": 0, "a019.us": 50}))
     integ_id = integ.id
     with pytest.raises(brinde.BrindeRecusado) as e:
         await brinde.adicionar(db, integ_id, PEDIDO, None)
@@ -356,7 +367,23 @@ async def test_estoque_de_venda_desligado_decide_pelo_cadastro(db, make_user, mo
     _ligar(monkeypatch, BlingSoLeitura(_sem_armazem()))
     _estoque(monkeypatch, _leitura(ligada=False))
     r = await brinde.adicionar(db, integ.id, PEDIDO, None)
-    assert r["sku"] == "a019.cd"
+    assert r["sku"] == "a019"
+    # O nome sai sempre do mesmo registro do cadastro (o primeiro ativo pelo código).
+    assert (await _espelho(db))[1].item_descricao == "AirTag CD"
+
+
+async def test_desligado_sem_saldo_no_cadastro_recusa(db, make_user, monkeypatch):
+    """Só a capa de iPhone (a019.us) e um registro inativo têm saldo: não é o brinde."""
+    dono, integ, _ = await _cenario(db, make_user, itens=(("dg057+a001", 1),))
+    db.add(Product(user_id=dono.id, sku="a019.ci", name="AirTag CI", stock=0))
+    db.add(Product(user_id=dono.id, sku="a019.sp", name="AirTag SP", stock=7, situacao="I"))
+    db.add(Product(user_id=dono.id, sku="a019.us", name="Capa iPhone", stock=9))
+    _ligar(monkeypatch, BlingSoLeitura(_sem_armazem()))
+    _estoque(monkeypatch, _leitura(ligada=False))
+    with pytest.raises(brinde.BrindeRecusado) as e:
+        await brinde.adicionar(db, integ.id, PEDIDO, None)
+    await db.rollback()
+    assert e.value.code == "sem_saldo" and await _locais(db) == []
 
 
 async def test_chaveiro_da_mala(db, make_user, monkeypatch):
@@ -407,11 +434,46 @@ async def test_espelho_que_falha_fica_incerto_e_a_seguinte_so_refaz(db, make_use
 
     monkeypatch.setattr(brinde.bling_orders_svc, "upsert_order", de_verdade)
     r = await brinde.adicionar(db, integ_id, PEDIDO, None)
-    assert r["ok"] is True and r["estado"] == "adicionado" and r["sku"] == "a019.ci"
+    assert r["ok"] is True and r["estado"] == "adicionado" and r["sku"] == "a019"
     assert len(await _locais(db)) == 1
-    assert [x.item_codigo for x in await _espelho(db)] == ["dg057+a001", "a019.ci"]
+    assert [x.item_codigo for x in await _espelho(db)] == ["dg057+a001", "a019"]
     # A segunda não escolhe de novo: o item já estava guardado.
     assert len(leituras) == 1
+
+
+async def test_brinde_guardado_com_armazem_segue_como_esta(db, make_user, monkeypatch):
+    """O brinde escrito antes desta mudança (a019.ci, o do pedido 313862): a tentativa seguinte só
+    refaz o espelho com o código guardado. Não nasce um segundo brinde sem armazém."""
+    dono, integ, _ = await _cenario(db, make_user, itens=(("dg057+a001", 1),))
+    integ_id = integ.id
+    await pedido_itens_locais.incluir(
+        db,
+        bling_id=BLING_ID,
+        numero=NUMERO,
+        codigo="a019.ci",
+        descricao="AirTag CI",
+        valor=0.01,
+        origem=brinde.ORIGEM_LOCAL,
+        pino="Aprovado",
+    )
+    await db.commit()
+    _ligar(monkeypatch, BlingSoLeitura(_sem_armazem()))
+    _estoque(monkeypatch, _leitura())
+    r = await brinde.adicionar(db, integ_id, PEDIDO, None)
+    assert r["ok"] is True and r["sku"] == "a019.ci" and r["ja_estava"] is True
+    assert [x.item_codigo for x in await _locais(db)] == ["a019.ci"]
+    assert [x.item_codigo for x in await _espelho(db)] == ["dg057+a001", "a019.ci"]
+    assert (await _estado(db, integ_id)).sku == "a019.ci"
+
+
+def test_painel_sugere_o_numero(monkeypatch):
+    """O que o painel mostra antes do clique: o número; o lote só no caminho do Bling (reserva)."""
+    itens = [{"sku": "dg002.sp"}]
+    assert brinde._sugestao("airtag", itens) == "a019"
+    assert brinde._sugestao("chaveiro", [{"sku": "b008.18.24"}]) == "a075"
+    assert brinde._sugestao(None, itens) is None
+    monkeypatch.setattr(brinde, "_pelo_bling", lambda: True)
+    assert brinde._sugestao("airtag", itens) == "a019.sp"
 
 
 async def test_brinde_que_ja_esta_na_conta_nao_ganha_outro(db, make_user, monkeypatch):
@@ -494,10 +556,10 @@ async def test_robo_volta_ao_pedido_que_o_bling_recusou(db, make_user, monkeypat
     _estoque(monkeypatch, _leitura())
     resumo = await brinde_auto.rodada()
     assert resumo["adicionados"] == 1 and resumo["deixados"] == 0
-    assert [x.item_codigo for x in await _espelho(db)] == ["dg057+a001", "a019.ci"]
+    assert [x.item_codigo for x in await _espelho(db)] == ["dg057+a001", "a019"]
     assert redis.chaves("fim") == []
     notas = await _notas(db, c_id)
-    assert len(notas) == 2 and "Brinde adicionado" in notas[-1] and "a019.ci" in notas[-1]
+    assert len(notas) == 2 and "Brinde adicionado" in notas[-1] and "a019 (" in notas[-1]
     # Feito: a rodada seguinte não tem mais o que tentar.
     assert (await brinde_auto.rodada())["tentados"] == 0
 

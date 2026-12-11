@@ -284,6 +284,65 @@ def test_reserva_viva_de_antes_da_regra_passa_para_o_armazem_do_celular_uma_vez(
     assert rodar(erp, dv)["itens"] == 0 and livro(erp, 1001)["versao"] == versao
 
 
+def cena_brinde(erp, a19_ci=97):
+    """O brinde do pedido não pago (Atendimento, 11/12/2026): o pedido nasce com o kit do celular
+    (dg9+a8) e o AirTag (a19) entra DEPOIS, só com o número, no pedido já reservado. O a19 tem
+    muito mais no .cd: a regra geral o mandaria para lá, longe do celular."""
+    saldos = {"dg9.ci": 9, "dg9.sp": 2, "a8.ci": 50, "a8.sp": 80}
+    saldos |= {"a19.ci": a19_ci, "a19.sp": 97, "a19.cd": 2598}
+    for sku, fisico in saldos.items():
+        produto(erp, sku, fisico)
+    kit(erp, "dg9.ci+a8.ci", ("dg9.ci", 1), ("a8.ci", 1))
+    kit(erp, "dg9.sp+a8.sp", ("dg9.sp", 1), ("a8.sp", 1))
+    celular(erp, "dg9.ci", "dg9.sp")
+    armazens(erp)
+    ligar(erp)
+    dv = Davinci()
+    dv.pedido(1001, "6", itens=(("dg9+a8", 1),), numero="313862")
+    rodar(erp, dv)
+    assert item(erp, 1001, "dg9+a8")["saida"]["armazem"] == ".ci"
+    return dv
+
+
+def test_brinde_posto_depois_no_pedido_segue_o_armazem_do_kit_do_celular(erp):
+    # Marco (11/12): "era só pra escrever a019… o brinde vai vir do mesmo armazém do pedido".
+    dv = cena_brinde(erp)
+    dv.itens(1001, ("dg9+a8", 1), ("a19", 1))  # o Atendimento põe o brinde, sem armazém
+    r = rodar(erp, dv)
+    assert r["itens"] == 1
+    assert item(erp, 1001, "a19")["saida"] == {
+        "armazem": ".ci",
+        "codigo": "a19.ci",
+        "regra": "principal",
+        "pedido": "",
+        "principal": ".ci",
+    }
+    assert pecas(erp, 1001) == {"a19.ci": "1", "a8.ci": "1", "dg9.ci": "1"}
+    assert [reservado(erp, s) for s in ("a19.ci", "a19.sp", "a19.cd")] == [1, 0, 0]
+    # o kit do celular não se mexe: as peças do nascer, uma reserva só
+    assert (reservado(erp, "dg9.ci"), reservado(erp, "a8.ci")) == (1, 1)
+    # e o DaVinci lê de onde o brinde sai (separação, etiqueta, cerca por equipe)
+    with erp.connection() as db:
+        lido = rp.saidas_para_o_davinci(db)
+    assert lido["pedidos"] == [
+        {
+            "bling_id": 1001,
+            "itens": [{"codigo": "a19", "armazem": ".ci"}, {"codigo": "dg9+a8", "armazem": ".ci"}],
+        }
+    ]
+    versao = livro(erp, 1001)["versao"]
+    assert rodar(erp, dv)["itens"] == 0 and livro(erp, 1001)["versao"] == versao
+
+
+def test_brinde_sem_saldo_no_armazem_do_celular_fica_no_de_maior(erp):
+    dv = cena_brinde(erp, a19_ci=0)
+    dv.itens(1001, ("dg9+a8", 1), ("a19", 1))
+    rodar(erp, dv)
+    saida = item(erp, 1001, "a19")["saida"]
+    assert (saida["armazem"], saida["regra"], saida["principal"]) == (".cd", "maior", ".ci")
+    assert pecas(erp, 1001) == {"a19.cd": "1", "a8.ci": "1", "dg9.ci": "1"}
+
+
 def test_a_baixa_sem_reserva_tambem_segue_o_armazem_do_celular(erp):
     cena_principal(erp)
     itens = [{"codigo": "dg9", "quantidade": 1}, {"codigo": "a8", "quantidade": 1}]

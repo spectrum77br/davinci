@@ -107,7 +107,7 @@ async function executar() {
     </div>
     <div v-if="confirmando" class="rounded-md border bg-muted/40 p-2 text-xs" data-brinde-confirmar>
       <p v-if="confirmando === 'adicionar'">
-        Põe {{ rotulo || 'o brinde' }}<template v-if="sku"> ({{ sku }}, ou o do armazém do pedido com saldo)</template> no pedido aqui no DaVinci por R$ 0,01: entra em Pedidos e reserva no Estoque, sem passar pelo Bling. O total do pedido não muda e só a linha do brinde fica aprovada na Margem, no seu nome: o resto do pedido continua sendo julgado.
+        Põe {{ rotulo || 'o brinde' }}<template v-if="sku"> ({{ sku }})</template> no pedido aqui no DaVinci por R$ 0,01: entra em Pedidos e o Estoque reserva no mesmo armazém do produto do pedido, sem passar pelo Bling. O total do pedido não muda e só a linha do brinde fica aprovada na Margem, no seu nome: o resto do pedido continua sendo julgado.
       </p>
       <p v-else>O pedido segue sem o brinde e a NF é liberada.</p>
       <div class="mt-1.5 flex items-center gap-1.5">

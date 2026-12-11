@@ -51,7 +51,8 @@ class PedidoItemLocal(Base):
     # O pedido no espelho (`bling_orders.bling_id`) e o número dele, para quem lê a tabela.
     bling_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     numero: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # O código como vai ao espelho, em minúsculas, já com o armazém de onde sai (a019.ci).
+    # O código como vai ao espelho, em minúsculas: só o número (a019), sem o armazém, que a
+    # reserva do Estoque escolhe. O brinde de antes de 11/12/2026 foi escrito com ele (a019.ci).
     item_codigo: Mapped[str] = mapped_column(Text, nullable=False)
     descricao: Mapped[str | None] = mapped_column(Text, nullable=True)
     unidade: Mapped[str | None] = mapped_column(Text, nullable=True)
