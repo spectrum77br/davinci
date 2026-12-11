@@ -461,6 +461,43 @@ def test_mala_e_eletro_sem_tag_ficam_no_cd(codigo, categoria, tag):
     assert filtros.tag_do_cadastro(codigo, categoria, (".sp",)) == (tag if tag == ".sp" else "")
 
 
+def test_tag_do_item_e_so_a_de_cadastros_tag_de_envio():
+    # Marco (11/12): "as tags não são essas, tem .us, os .dv não tão" — a lista fixa de antes
+    # tinha .sa e .us (que não são Tag de envio) e não tinha a .dv.
+    assert filtros._tag("dg9.dv", TAGS) == ".dv"
+    assert filtros._tag("dg9.us", TAGS) == "" and filtros._tag("dg9.sa", TAGS) == ""
+    assert filtros._tag("dg9.ci+a7.ci", TAGS) == ".ci"
+    assert filtros._tag("dg9.ci+a7.sp", TAGS) == ".ci .sp"
+    assert filtros._tag("dg9+a7", TAGS) == ""
+    assert filtros._tag("dg9.us") == ".us"  # sem a lista lida: os lotes de sempre
+    src = {
+        "items": {},
+        "products": {"dg9.us": ("usado", "simple", []), "dg9.dv": ("devolvido", "simple", [])},
+        "categories": {"dg9.us": "Celular", "dg9.dv": "Celular"},
+        "tags_envio": TAGS,
+    }
+    assert filtros._item(src, "dg9.us", "", Decimal(1))[0]["tag"] == ""
+    assert filtros._item(src, "dg9.dv", "", Decimal(1))[0]["tag"] == ".dv"
+
+
+def test_filtro_tag_de_envio_lista_todas_as_tags_do_cadastro():
+    # Também a que nenhum pedido tem agora (.dv); a que não é do cadastro (.us) não aparece.
+    assert filtros._options([], {}, TAGS)["tags"] == [".cd", ".ci", ".dv", ".pi", ".ra", ".sp"]
+    # Sem a lista (não lida ainda, ou pessoa com cerca): as tags dos pedidos que ela vê.
+    linha = {
+        "channel": "ml",
+        "plataforma": "Mercado Livre",
+        "store_id": "1",
+        "store": "Loja",
+        "equipe": "",
+        "bling_situation": None,
+        "_cats": set(),
+        "_tags": {".pi", ""},
+    }
+    assert filtros._options([linha], {})["tags"] == [".pi"]
+    assert filtros._options([linha], {}, TAGS)["tags"] == [".cd", ".ci", ".dv", ".pi", ".ra", ".sp"]
+
+
 def test_coluna_tag_de_envio_do_pedido_mostra_o_cd_da_mala_e_do_eletro():
     src = {
         "items": {},

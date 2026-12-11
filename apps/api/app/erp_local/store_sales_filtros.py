@@ -257,12 +257,22 @@ def _cep(value):
     return f"{digits[:5]}-{digits[5:]}" if len(digits) == 8 else digits
 
 
-def _tag(sku):
-    lots = sorted(
-        {stock_families.lot(p.strip().lower()) for p in str(sku or "").split("+") if p.strip()}
-        - {None}
-    )
-    return " ".join("." + lot for lot in lots)
+def _tag(sku, tags=()):
+    """As tags que as peças do código trazem no fim (.ci; kit de dois armazéns: ".ci .sp").
+
+    11/12/2026, Marco ("as tags não são essas, tem .us, os .dv não tão"): valem as tags de
+    Cadastros › Tag de envio (`tags`: .cd .ci .dv .pi .ra .sp), não a lista fixa de lotes de
+    antes (stock_families.KNOWN_LOTS: tinha .sa e .us, que não são tag, e não tinha .dv). O código
+    com fim fora do cadastro (dg054.us) fica sem tag. Sem a lista lida, os lotes de sempre."""
+    pecas = [p.strip().lower() for p in str(sku or "").split("+") if p.strip()]
+    lista = sorted((t for t in tags if t.startswith(".") and "+" not in t), key=len, reverse=True)
+    if not lista:
+        lots = sorted({stock_families.lot(p) for p in pecas} - {None})
+        return " ".join("." + lot for lot in lots)
+    achadas = {
+        next((t for t in lista if len(peca) > len(t) and peca.endswith(t)), "") for peca in pecas
+    }
+    return " ".join(sorted(achadas - {""}))
 
 
 # 10/12/2026, Marco ("mas tá .cd esse"): o item sem armazém no código que a reserva não pôs num
@@ -587,7 +597,7 @@ def _item(src, sku, name, quantity, saida=None):
                     ),
                     "por_kit": _qty(per_kit),
                     "categoria": src["categories"].get(code, ""),
-                    "tag": _tag(code),
+                    "tag": _tag(code, src.get("tags_envio", ())),
                 }
             )
     item = {
@@ -597,7 +607,7 @@ def _item(src, sku, name, quantity, saida=None):
         "categoria": src["categories"].get(record, ""),
         "tag": saida[1]
         if saida
-        else _tag(sku)
+        else _tag(sku, src.get("tags_envio", ()))
         or tag_do_cadastro(sku, src["categories"].get(record, ""), src.get("tags_envio", ())),
         "kit": kit,
         "componentes": parts,
@@ -995,7 +1005,11 @@ def _old_rows(db, src, have, before):
     return rows, kept
 
 
-def _options(rows, situations):
+def _options(rows, situations, tags_envio=()):
+    """As opções dos menus. As da Tag de envio são as de Cadastros › Tag de envio (`tags_envio`),
+    todas, também a que nenhum pedido tem agora (11/12/2026, Marco: faltava a .dv e sobravam .sa e
+    .us); sem a lista (não lida ainda, ou a pessoa tem cerca), as que os pedidos trazem — que já
+    são só as do cadastro (`_tag`)."""
     accounts, platforms, teams, found, cats, tags = {}, {}, set(), set(), set(), set()
     for row in rows:
         platforms[row["channel"]] = row["plataforma"]
@@ -1028,7 +1042,9 @@ def _options(rows, situations):
             key=lambda s: (fold(s["nome"]), s["id"]),
         ),
         "categorias": sorted(cats - {""}, key=fold),
-        "tags": sorted(tags - {""}, key=fold),
+        "tags": sorted(
+            {t for t in tags_envio if t.startswith(".") and "+" not in t} or tags - {""}, key=fold
+        ),
     }
 
 
@@ -1077,7 +1093,7 @@ def _build(db, previous):
         "recipients": recipients,
         "recipients_sig": recipients_sig,
         "rows": rows,
-        "options": _options(rows, src["situations"]),
+        "options": _options(rows, src["situations"], src.get("tags_envio", ())),
         "situations": src["situations"],
     }
 
@@ -1447,6 +1463,7 @@ def lista(db, body=None):
     built = rows(db)
     visible = scoped_rows(built["rows"], f["cerca"])
     chosen, outside = _chosen(visible, f)
+    # Com cerca, as opções são só as do que a pessoa vê (as tags dos pedidos dela).
     options = built["options"] if f["cerca"] is None else _options(visible, built["situations"])
     items = _page(db, chosen, offset, limit, outside)
     catalogo = stock_consult.dos_pedidos(db, items)
