@@ -13,6 +13,7 @@ mala) e V3 (kfa, um código sem tag). Nada sai daqui.
 from __future__ import annotations
 
 import importlib.util
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -20,7 +21,7 @@ import httpx
 import pytest
 
 from app.config import get_settings
-from app.erp_local import store_sales_filtros
+from app.erp_local import bling_old_orders, store_sales_filtros
 from app.erp_local.api import create_app
 from app.models import BlingOrder, NfEtiquetaArquivo, UserRole
 from app.services import erp_acesso
@@ -258,3 +259,370 @@ async def test_etiqueta_corte_e_videos_so_dos_pedidos_da_cerca(client, db, pesso
     auth_as(await pessoa_de(role=UserRole.USER, permissions={}, stock_tags=["pi"]))
     r = await client.post(rota, json=corpo)
     assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
+
+
+# ── 11/12/2026: a Data pelo DIA DO ENVIO ─────────────────────────────────────────────────────────
+# Eduardo comparou o Controle de Estoque › Pedidos (51 pedidos enviados em 10/12) com esta lista
+# (18): a tela antiga filtra pelo dia em que o pedido saiu (bling_orders.em_andamento_data) e esta,
+# pelo dia da compra. Com `data_por: "envio"` o servidor troca o período pelos pedidos enviados
+# nele (o filtro `enviados` do ERP, que roda depois da cerca). No exemplo, o 311299 (.pi, vortan)
+# foi comprado em 29/11 e o 310854 (malas, marquezini), em 27/11.
+ENVIADOS = "/api/pedidos-venda/enviados"
+HOJE = date(2026, 12, 11)
+
+
+def _enviado(bling_id, numero, dia, codigos=("x",), situacao="15"):
+    """As linhas de um pedido (uma por item) com o dia do envio carimbado."""
+    return [
+        BlingOrder(
+            bling_id=bling_id,
+            numero=numero,
+            item_codigo=codigo,
+            item_index=i,
+            situacao=situacao,
+            em_andamento_data=dia,
+        )
+        for i, codigo in enumerate(codigos)
+    ]
+
+
+def _envio(de=None, ate=None, **mais):
+    return {"data_por": "envio", "data_de": de, "data_ate": ate, **mais}
+
+
+@pytest.fixture
+def no_dia_11(monkeypatch):
+    """O relógio do serviço parado em 11/12/2026 (os períodos sem De ou sem Até contam de hoje)."""
+    monkeypatch.setattr(svc, "_hoje", lambda: HOJE)
+
+
+@pytest.fixture
+def para_o_erp(monkeypatch):
+    """O que o serviço manda ao ERP a cada leitura (o corpo já com a cerca)."""
+    mandados: list[dict] = []
+    de_verdade = svc._postar
+
+    async def espia(rota, corpo):
+        mandados.append(corpo)
+        return await de_verdade(rota, corpo)
+
+    monkeypatch.setattr(svc, "_postar", espia)
+    return mandados
+
+
+@pytest.fixture
+async def enviados_do_exemplo(db):
+    db.add_all(
+        [
+            *_enviado(41, "311299", date(2026, 12, 10), ["dg090.pi", "a001.pi"]),
+            *_enviado(42, "310854", date(2026, 12, 9), ["b115.16.20.24", "b112.16.20.24"]),
+            *_enviado(43, "999999", date(2026, 12, 10)),  # o ERP não tem este pedido
+        ]
+    )
+    await db.commit()
+
+
+async def test_o_dia_do_envio_traz_os_pedidos_enviados_no_periodo_dentro_da_cerca(
+    client, erp, pessoa_de, auth_as, enviados_do_exemplo, no_dia_11, para_o_erp
+):
+    gerente = await pessoa_de(
+        role=UserRole.USER, permissions={**VER, "controle_estoque_pedidos_todas_tags": True}
+    )
+    auth_as(gerente)
+    # Enviado em 10/12 e comprado em 29/11: prova que o período não é o da compra.
+    r = await client.post(ROTA, json=_envio("2026-12-10", "2026-12-10"))
+    assert numeros(r) == [PI] and r.json()["total"] == 1
+    assert numeros(await client.post(ROTA, json={"data_de": "2026-12-10"})) == []
+    # Ao ERP vão os números do período (um por pedido, em ordem), no lugar das datas.
+    assert para_o_erp[0]["enviados"] == ["311299", "999999"]
+    assert not {"data_por", "data_de", "data_ate"} & para_o_erp[0].keys()
+    r = await client.post(ROTA, json=_envio("2026-12-09", "2026-12-10"))
+    assert numeros(r) == [PI, MALAS] and r.json()["total"] == 2
+    assert para_o_erp[-1]["enviados"] == ["310854", "311299", "999999"]
+    r = await client.post(ROTA, json=_envio("2026-12-11", "2026-12-20"))
+    assert numeros(r) == [] and r.json()["total"] == 0 and para_o_erp[-1]["enviados"] == []
+    # Só De = sem teto; só Até = os 92 dias até ele.
+    assert numeros(await client.post(ROTA, json=_envio("2026-12-10"))) == [PI]
+    assert numeros(await client.post(ROTA, json=_envio(None, "2026-12-09"))) == [MALAS]
+    assert numeros(await client.post(ROTA, json=_envio("", "2026-12-09"))) == [MALAS]
+    # Junto com os outros filtros da tela, e a página é cortada depois.
+    corpo = _envio("2026-12-09", "2026-12-10", situacoes=[9])
+    assert numeros(await client.post(ROTA, json=corpo)) == [MALAS]
+    r = await client.post(ROTA, json=_envio("2026-12-09", "2026-12-10", offset=1, limit=1))
+    assert numeros(r) == [MALAS] and r.json()["total"] == 2
+    # A busca pelo número inteiro acha o pedido da pessoa enviado fora do período, e avisa.
+    r = await client.post(ROTA, json=_envio("2026-12-10", "2026-12-10", q="310854"))
+    assert numeros(r) == [MALAS] and r.json()["fora_do_filtro"] == 1
+    # As opções dos menus não dependem do filtro.
+    sem_filtro = (await client.post(ROTA, json={})).json()["opcoes"]
+    assert (await client.post(ROTA, json=_envio("2026-12-11"))).json()["opcoes"] == sem_filtro
+
+    # A pessoa .pi: só o dela, mesmo com os dois enviados no período; a busca não fura a cerca.
+    pi = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"])
+    auth_as(pi)
+    r = await client.post(ROTA, json=_envio("2026-12-09", "2026-12-10"))
+    assert numeros(r) == [PI] and r.json()["total"] == 1
+    assert para_o_erp[-1]["cerca"]["tags"] and para_o_erp[-1]["enviados"][0] == "310854"
+    assert numeros(await client.post(ROTA, json=_envio("2026-12-09", "2026-12-09"))) == []
+    r = await client.post(ROTA, json=_envio("2026-12-10", "2026-12-10", q="310854"))
+    assert numeros(r) == [] and r.json()["fora_do_filtro"] == 0
+    # O que o navegador mandar em `enviados` e em `cerca` é jogado fora: valem os do servidor.
+    for falso in (
+        {"enviados": ["310854"]},
+        {"enviados": []},
+        {"enviados": "tudo"},
+        {"cerca": {"tags": ["mala"]}},
+        {"cerca": None, "enviados": ["310854", "311299"]},
+    ):
+        r = await client.post(ROTA, json=_envio("2026-12-09", "2026-12-10", **falso))
+        assert numeros(r) == [PI], falso
+        assert para_o_erp[-1]["enviados"] == ["310854", "311299", "999999"], falso
+        assert numeros(await client.post(ROTA, json=falso)) == [PI], falso
+        assert "enviados" not in para_o_erp[-1], falso
+    # A equipe por cima da tag: mala da equipe 1 vê o dela; a da equipe 2 não vê nenhum.
+    for equipe, esperado in ((101, [MALAS]), (102, [])):
+        auth_as(
+            await pessoa_de(
+                role=UserRole.USER, permissions=VER, stock_tags=["mala"], sales_teams=[equipe]
+            )
+        )
+        r = await client.post(ROTA, json=_envio("2026-12-09", "2026-12-10"))
+        assert numeros(r) == esperado, equipe
+
+
+async def test_o_dia_da_compra_continua_de_fabrica(
+    client, erp, pessoa_de, auth_as, enviados_do_exemplo, para_o_erp, monkeypatch
+):
+    """Sem `data_por` (ou com "compra") nada muda: as datas seguem para o ERP como dia da compra e
+    nenhuma leitura dos enviados é feita."""
+
+    async def nunca(*_a, **_k):
+        raise AssertionError("o dia da compra não lê os enviados")
+
+    monkeypatch.setattr(svc, "numeros_enviados", nunca)
+    gerente = await pessoa_de(
+        role=UserRole.USER, permissions={**VER, "controle_estoque_pedidos_todas_tags": True}
+    )
+    auth_as(gerente)
+    for datas in (
+        {},
+        {"data_de": "2026-11-29"},
+        {"data_ate": "2026-11-27"},
+        {"data_de": "2026-11-27", "data_ate": "2026-11-29"},
+        {"data_de": "2026-12-10", "data_ate": "2026-12-10"},
+    ):
+        do_erp = exemplo.numbers(exemplo.lista(erp, datas))
+        for corpo in (datas, {**datas, "data_por": "compra"}, {**datas, "data_por": None}):
+            assert numeros(await client.post(ROTA, json=corpo)) == do_erp, corpo
+            mandado = para_o_erp[-1]
+            assert not {"data_por", "enviados"} & mandado.keys(), corpo
+            assert {k: mandado.get(k) for k in ("data_de", "data_ate")} == {
+                k: datas.get(k) for k in ("data_de", "data_ate")
+            }, corpo
+    assert exemplo.numbers(exemplo.lista(erp, {"data_de": "2026-11-29"})) == [V2, PI]
+    # O dia do envio sem De nem Até não filtra nada (e também não lê os enviados).
+    for corpo in (_envio(), _envio("", ""), {"data_por": "envio"}):
+        assert numeros(await client.post(ROTA, json=corpo)) == [V2, PI, MALAS, V3], corpo
+        assert not {"data_por", "enviados", "data_de", "data_ate"} & para_o_erp[-1].keys()
+
+
+async def test_recusas_do_dia_do_envio(
+    client, erp, db, pessoa_de, auth_as, no_dia_11, para_o_erp, monkeypatch
+):
+    assert svc.ENVIADOS_MAX == store_sales_filtros.MAX_ENVIADOS
+    assert svc.ENVIO_JANELA_DIAS == bling_old_orders.DAYS == 92
+    auth_as(await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"]))
+
+    async def recusa(corpo):
+        antes = len(para_o_erp)
+        r = await client.post(ROTA, json=corpo)
+        assert r.status_code == 422, (corpo, r.text)
+        assert r.json()["detail"]["code"] == "filtro_invalido", corpo
+        assert len(para_o_erp) == antes, "a recusa vem antes de o ERP ser lido"
+        return r.json()["detail"]["message"]
+
+    # O dia que não existe: nunca é lido como o da compra.
+    for por in ("entrega", "", "ENVIO", ["envio"], 1, True, {"envio": 1}):
+        corpo = {"data_por": por, "data_de": "2026-12-10"}
+        assert await recusa(corpo) == "Filtro inválido: data_por.", por
+    # A data ruim: a mesma frase do ERP.
+    assert await recusa(_envio("10/12/2026")) == "Filtro inválido: data_de."
+    assert await recusa(_envio("2026-12-10", "2026-13-01")) == "Filtro inválido: data_ate."
+    assert await recusa(_envio("2026-02-30", "ontem")) == "Filtro inválido: data_de."
+    # O período: até 92 dias, contando os dois (com De só, conta até hoje; com Até só, é a janela).
+    assert await recusa(_envio("2026-09-10", "2026-12-11")) == svc.ENVIO_PERIODO_GRANDE
+    assert await recusa(_envio("2026-09-10")) == svc.ENVIO_PERIODO_GRANDE
+    assert svc.ENVIO_PERIODO_GRANDE == "Dia do envio: escolha um período de até 92 dias."
+    for corpo in (
+        _envio("2026-09-11", "2026-12-11"),
+        _envio("2026-09-11"),
+        _envio(None, "2026-12-11"),
+        _envio(None, "2020-01-01"),
+        _envio("2026-12-11", "2026-12-01"),  # De depois de Até: nenhum pedido, como na compra
+    ):
+        r = await client.post(ROTA, json=corpo)
+        assert r.status_code == 200 and r.json()["total"] == 0, (corpo, r.text)
+    # Números demais para um filtro (o teto do ERP): a mesma frase, sem ler o ERP.
+    db.add_all(
+        [*_enviado(61, "313701", date(2026, 12, 10)), *_enviado(62, "313702", date(2026, 12, 10))]
+    )
+    await db.commit()
+    monkeypatch.setattr(svc, "ENVIADOS_MAX", 2)
+    assert numeros(await client.post(ROTA, json=_envio("2026-12-10"))) == []
+    assert para_o_erp[-1]["enviados"] == ["313701", "313702"]
+    monkeypatch.setattr(svc, "ENVIADOS_MAX", 1)
+    assert await recusa(_envio("2026-12-10")) == svc.ENVIO_PERIODO_GRANDE
+    monkeypatch.setattr(svc, "ENVIADOS_MAX", store_sales_filtros.MAX_ENVIADOS)
+    # A recusa do ERP continua chegando com a frase dele; e o `data_por` nunca chega lá.
+    r = await client.post(ROTA, json=_envio("2026-12-10", situacoes=["aberto"]))
+    assert r.status_code == 422 and r.json()["detail"]["message"] == "Filtro inválido: situacoes."
+    assert all("data_por" not in corpo for corpo in para_o_erp)
+
+
+async def test_periodo_do_envio_sem_ate_nao_tem_teto_e_sem_de_vale_a_janela(db):
+    # Sem Até = sem teto (a etiqueta de domingo é carimbada na segunda).
+    assert svc.periodo_do_envio(date(2026, 12, 11), None, HOJE) == (date(2026, 12, 11), None)
+    assert svc.periodo_do_envio(date(2026, 12, 9), HOJE, HOJE) == (date(2026, 12, 9), HOJE)
+    # Sem De = a janela de 92 dias até o Até (o próprio dia conta).
+    assert svc.periodo_do_envio(None, HOJE, HOJE) == (date(2026, 9, 11), HOJE)
+    assert (HOJE - date(2026, 9, 11)).days == svc.ENVIO_JANELA_DIAS - 1
+    antigo = date(2020, 3, 1)
+    assert svc.periodo_do_envio(None, antigo, HOJE) == (antigo - timedelta(days=91), antigo)
+    # Sem nenhum dos dois (ninguém chama assim pela tela): a janela até hoje, sem teto.
+    assert svc.periodo_do_envio(None, None, HOJE) == (date(2026, 9, 11), None)
+    # O teto de dias conta até hoje quando não há Até.
+    svc.periodo_do_envio(date(2026, 9, 11), None, HOJE)
+    for de, ate in ((date(2026, 9, 10), None), (date(2026, 9, 10), HOJE), (date(2026, 1, 1), HOJE)):
+        with pytest.raises(svc.FiltroInvalidoError, match="até 92 dias"):
+            svc.periodo_do_envio(de, ate, HOJE)
+
+    amanha = HOJE + timedelta(days=1)
+    db.add_all(
+        [
+            *_enviado(51, "313501", HOJE, ["a", "b", "c"]),  # três itens: uma vez só
+            *_enviado(52, "313502", amanha, situacao="21"),  # o domingo carimbado na segunda
+            *_enviado(53, "313503", HOJE - timedelta(days=1), situacao="83953"),
+            *_enviado(54, "313504", None, situacao="6"),  # sem dia do envio: nunca vem
+            *_enviado(55, "313505", HOJE, situacao="12"),  # só a data conta, a situação não
+            *_enviado(56, None, HOJE),  # linha sem número
+            *_enviado(57, "  ", HOJE),
+            *_enviado(58, " 313508 ", HOJE),
+        ]
+    )
+    await db.commit()
+    assert await svc.numeros_enviados(db, HOJE, None) == ["313501", "313502", "313505", "313508"]
+    assert await svc.numeros_enviados(db, HOJE, HOJE) == ["313501", "313505", "313508"]
+    assert await svc.numeros_enviados(db, amanha, None) == ["313502"]
+    ate_ontem = await svc.numeros_enviados(db, *svc.periodo_do_envio(None, HOJE - timedelta(1)))
+    assert ate_ontem == ["313503"]
+    assert await svc.numeros_enviados(db, amanha + timedelta(days=1), None) == []
+    assert await svc.numeros_enviados(db, amanha, HOJE) == []
+
+
+async def test_a_rota_dos_enviados_e_so_do_administrador(
+    client, db, pessoa_de, auth_as, enviados_do_exemplo, no_dia_11, monkeypatch
+):
+    harry = await pessoa_de(role=UserRole.ADMIN, email="harry@davinci-test.com")
+    monkeypatch.setattr(erp_acesso, "usuarios_liberados", lambda: frozenset({harry.email}))
+    auth_as(harry)
+    r = await client.post(ENVIADOS, json={"de": "2026-12-10", "ate": "2026-12-10"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"de": "2026-12-10", "ate": "2026-12-10", "numeros": ["311299", "999999"]}
+    r = await client.post(ENVIADOS, json={"de": "2026-12-09", "ate": None})
+    assert r.json() == {"de": "2026-12-09", "ate": None, "numeros": ["310854", "311299", "999999"]}
+    r = await client.post(ENVIADOS, json={"de": None, "ate": "2026-12-09"})
+    assert r.json() == {"de": "2026-09-09", "ate": "2026-12-09", "numeros": ["310854"]}
+    assert (await client.post(ENVIADOS, json={})).json()["de"] == "2026-09-11"
+    assert (await client.post(ENVIADOS, json={"de": "2026-12-11"})).json()["numeros"] == []
+    # O período grande: a recusa com a frase que a tela mostra.
+    for corpo in ({"de": "2026-09-10", "ate": "2026-12-11"}, {"de": "2026-01-01"}):
+        r = await client.post(ENVIADOS, json=corpo)
+        assert r.status_code == 422, corpo
+        assert r.json()["detail"] == {
+            "code": "filtro_invalido",
+            "message": svc.ENVIO_PERIODO_GRANDE,
+        }
+    assert (await client.post(ENVIADOS, json={"de": "10/12/2026"})).status_code == 422
+    # Só leitura: nada mudou no banco.
+    assert await svc.numeros_enviados(db, date(2026, 12, 9), None) == ["310854", "311299", "999999"]
+    # A resposta não passa pela cerca de ninguém: só o Pedidos inteiro (o administrador liberado).
+    corpo = {"de": "2026-12-10", "ate": "2026-12-10"}
+    estoque = {"controle_estoque": {"view": True, "edit": True, "delete": True}}
+    for outro in (
+        await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"]),
+        await pessoa_de(role=UserRole.USER, permissions=estoque, stock_tags=["pi"]),
+        await pessoa_de(
+            role=UserRole.USER, permissions={**VER, "controle_estoque_pedidos_todas_tags": True}
+        ),
+        await pessoa_de(role=UserRole.ADMIN, email="fora@davinci-test.com"),
+    ):
+        auth_as(outro)
+        r = await client.post(ENVIADOS, json=corpo)
+        assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
+
+
+async def test_o_dia_do_envio_e_o_mesmo_dia_da_tela_antiga(
+    client, db, pessoa_de, auth_as, monkeypatch
+):
+    """Paridade com Controle de Estoque › Pedidos (GET /api/estoque/pedidos, status "enviado"): com
+    as mesmas linhas no banco, os pedidos Em andamento que a tela antiga mostra num período são os
+    mesmos que o dia do envio traz. As diferenças, de propósito (o filtro novo é só a data; a
+    situação fica com o filtro Situação e com a cerca):
+    - Entregue, Resolvido e afins com data: "enviado" na antiga; na nova, vêm pelo dia do envio e
+      aparecem conforme a Situação marcada (o armazém, travado nas três, não os vê);
+    - Em digitação com data (a etiqueta do dia): "não enviado" na antiga; na nova, vem no dia;
+    - Em aberto e etiqueta ainda sem data: a antiga os prende em HOJE; na nova não têm dia;
+    - Cancelado que chegou a ter data: escondido na antiga; na nova, só com a Situação dele."""
+    d9, d10, d11 = date(2026, 12, 9), date(2026, 12, 10), date(2026, 12, 11)
+    em_andamento = {"313601": d10, "313602": d10, "313603": d9, "313604": d11}
+    outros = {
+        "313611": ("83953", d10),  # Entregue
+        "313612": ("545902", d10),  # Resolvido
+        "313613": ("21", d10),  # Em digitação: a etiqueta do dia
+        "313614": ("12", d10),  # Cancelado depois de carimbado
+        "313615": ("6", None),  # Em aberto: sem dia do envio
+        "313616": ("21", None),  # etiqueta ainda sem data
+    }
+    linhas, bling_id = [], 600
+    for numero, dia in em_andamento.items():
+        bling_id += 1
+        linhas += _enviado(bling_id, numero, dia, ["b007.20", "b007.24"])
+    for numero, (situacao, dia) in outros.items():
+        bling_id += 1
+        linhas += _enviado(bling_id, numero, dia, ["b007.20"], situacao=situacao)
+    db.add_all(linhas)
+    await db.commit()
+    harry = await pessoa_de(
+        role=UserRole.ADMIN,
+        email="harry@davinci-test.com",
+        permissions={"controle_estoque": {"view": True, "edit": True, "delete": True}},
+    )
+    monkeypatch.setattr(erp_acesso, "usuarios_liberados", lambda: frozenset({harry.email}))
+    auth_as(harry)
+
+    async def da_antiga(de, ate):
+        r = await client.get(
+            "/api/estoque/pedidos",
+            params={
+                "data_inicio": de.isoformat(),
+                "data_fim": ate.isoformat(),
+                "status": "enviado",
+            },
+        )
+        assert r.status_code == 200, r.text
+        return {linha["pedido_bling"] for linha in r.json()["data"]}
+
+    async def da_nova(de, ate):
+        r = await client.post(ENVIADOS, json={"de": de.isoformat(), "ate": ate.isoformat()})
+        assert r.status_code == 200, r.text
+        return set(r.json()["numeros"])
+
+    for de, ate in ((d10, d10), (d9, d10), (d9, d11), (d11, d11), (d9, d9)):
+        esperado = {n for n, dia in em_andamento.items() if de <= dia <= ate}
+        antiga, nova = await da_antiga(de, ate), await da_nova(de, ate)
+        assert antiga & em_andamento.keys() == nova & em_andamento.keys() == esperado, (de, ate)
+    # As diferenças documentadas, no dia 10/12.
+    antiga, nova = await da_antiga(d10, d10), await da_nova(d10, d10)
+    assert antiga == {"313601", "313602", "313611", "313612"}
+    assert nova == {"313601", "313602", "313611", "313612", "313613", "313614"}
+    assert not {"313615", "313616"} & (antiga | nova)

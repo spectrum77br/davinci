@@ -20,7 +20,7 @@ migrados para a aba nova pedidos ... eles so vao ver os processos deles ... trav
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -613,6 +613,72 @@ async def test_as_situacoes_do_armazem_nao_valem_para_quem_nao_e_do_armazem(
     # O administrador: sem cerca nenhuma.
     admin = await pessoa_de(role=UserRole.ADMIN, permissions=ESTOQUE, stock_tags=["pi"])
     assert svc.situacoes_da_pessoa(admin) is None and await svc.cerca(None, admin) is None
+
+
+async def test_o_armazem_com_dia_do_envio_continua_nas_tres_situacoes(
+    client, erp, db, pessoa_de, auth_as
+):
+    """11/12/2026, Data > "Dia do envio" (o dia que o Controle de Estoque › Pedidos usava): o
+    período só estreita o que o armazém já lê. A trava nas três situações continua: o pedido
+    enviado no dia que já passou delas (Atendido, Entregue) não aparece, nem pela busca."""
+
+    def carimbado(bling_id, numero, codigos, situacao, dia):
+        linhas = _pedido(bling_id, numero, codigos, situacao)
+        for linha in linhas:
+            linha.em_andamento_data = dia
+        return linhas
+
+    def envio(de, ate, **mais):
+        return {"data_por": "envio", "data_de": de, "data_ate": ate, **mais}
+
+    d9, d10 = date(2026, 12, 9), date(2026, 12, 10)
+    db.add_all(
+        [
+            *carimbado(71, "311299", ["dg090.pi", "a001.pi"], "6", d10),
+            *carimbado(72, "310854", ["b115.16.20.24", "b112.16.20.24"], "9", d10),
+            *carimbado(73, "311400", ["b007.20"], "21", d9),
+        ]
+    )
+    await db.commit()
+    exemplo.mirror(erp, V2, "311400", "21")  # Em digitação: a etiqueta de 09/12
+    store_sales_filtros.forget()
+    armazem = await pessoa_de(role=UserRole.USER, permissions=ESTOQUE, stock_tags=["mala", "pi"])
+    assert svc.situacoes_da_pessoa(armazem) == ["6", "21", "15"]
+    auth_as(armazem)
+    assert numeros(await client.post(ROTA, json={})) == [V2, PI]
+    # 10/12: o Em aberto dele com o dia do envio; o 310854, Atendido e enviado no mesmo dia, não.
+    r = await client.post(ROTA, json=envio("2026-12-10", "2026-12-10"))
+    assert numeros(r) == [PI] and r.json()["total"] == 1
+    for mais in ({"q": "310854"}, {"q": MALAS}, {"situacoes": [9]}, {"situacoes": [9, 6, 15]}):
+        r = await client.post(ROTA, json=envio("2026-12-10", "2026-12-10", **mais))
+        assert [n for n in numeros(r) if n != PI] == [], mais
+        assert r.json()["fora_do_filtro"] == 0, mais
+    # 09/12: a etiqueta do dia (Em digitação). 09 a 10: os dois. Outro período: nenhum.
+    assert numeros(await client.post(ROTA, json=envio("2026-12-09", "2026-12-09"))) == [V2]
+    assert numeros(await client.post(ROTA, json=envio("2026-12-09", "2026-12-10"))) == [V2, PI]
+    assert numeros(await client.post(ROTA, json=envio("2026-12-09", None))) == [V2, PI]
+    assert numeros(await client.post(ROTA, json=envio("2026-12-01", "2026-12-08"))) == []
+    # O pedido dele fora do período é achado pelo número inteiro, com o aviso de sempre.
+    r = await client.post(ROTA, json=envio("2026-12-09", "2026-12-09", q="311299"))
+    assert numeros(r) == [PI] and r.json()["fora_do_filtro"] == 1
+    # O 310854 sai (Em andamento): entra no dia dele; "Em andamento + dia 10/12" é só ele.
+    exemplo.mirror(erp, MALAS, "310854", "15")
+    store_sales_filtros.forget()
+    assert numeros(await client.post(ROTA, json=envio("2026-12-10", "2026-12-10"))) == [PI, MALAS]
+    r = await client.post(ROTA, json=envio("2026-12-10", "2026-12-10", situacoes=[15]))
+    assert numeros(r) == [MALAS] and r.json()["total"] == 1
+    # Entregue: some de novo, com o mesmo dia do envio (a trava é a das situações).
+    exemplo.mirror(erp, MALAS, "310854", "83953")
+    store_sales_filtros.forget()
+    assert numeros(await client.post(ROTA, json=envio("2026-12-10", "2026-12-10"))) == [PI]
+    # Nada do que o navegador mandar alarga: nem `enviados`, nem `cerca`.
+    for falso in (
+        {"enviados": ["310854"]},
+        {"cerca": {"situacoes": ["83953"]}},
+        {"cerca": None, "enviados": ["310854", "311400"]},
+    ):
+        r = await client.post(ROTA, json=envio("2026-12-10", "2026-12-10", **falso))
+        assert numeros(r) == [PI], falso
 
 
 # ── A tela antiga aberta no navegador (11/12) ───────────────────────────────────────────────────

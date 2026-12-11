@@ -21,19 +21,32 @@ Cliente, CEP e Total também saem da resposta.
 11/12/2026 (Eduardo: "Sim, travar nas 3"): o pessoal de armazém (o operador de estoque com o
 Layout travado) lê só os pedidos nas situações de trabalho do armazém
 (erp_acesso.SITUACOES_DO_ARMAZEM: Em aberto, Em digitação e Em andamento).
+
+11/12/2026 (Eduardo, comparando com o Controle de Estoque › Pedidos: 51 pedidos lá, 18 aqui, com
+as mesmas datas): a tela antiga filtra pelo DIA DO ENVIO (`bling_orders.em_andamento_data`: o dia
+da etiqueta, recarimbado quando o pedido sai) e esta, pelo dia da compra. O menu Data ganhou a
+escolha. O dia do envio mora aqui no DaVinci, não no ERP: com `data_por: "envio"` no corpo, o
+`data_de`/`data_ate` viram os números dos pedidos enviados no período (`numeros_enviados`) e vão
+ao ERP no filtro `enviados` (store_sales_filtros), que roda DEPOIS da cerca: só estreita. O
+`enviados` que vier do navegador é jogado fora, como a `cerca`. Sem `data_por` (ou "compra"),
+tudo como antes. O filtro é só a data: a situação continua com o filtro Situação e com a cerca
+(o Em digitação também tem dia do envio, o da etiqueta).
 """
 
 from __future__ import annotations
 
+from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 import structlog
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.deps.team_scope import numero_da_equipe
-from app.models import User, UserRole
+from app.models import BlingOrder, User, UserRole
 from app.services import acesso_colunas, erp_acesso
 from app.services.sku_tags import z_do_centro
 
@@ -46,6 +59,15 @@ TIMEOUT_ERP = 25.0
 ERP_FORA = "Não foi possível ler os pedidos agora."
 # Os testes ligam aqui o próprio app do ERP (httpx.ASGITransport); em produção, a rede.
 _TRANSPORTE_ERP: httpx.AsyncBaseTransport | None = None
+_BRT = ZoneInfo("America/Sao_Paulo")
+# O dia que o filtro Data da tela usa: o da compra (de fábrica, o ERP filtra) ou o do envio.
+DATAS_POR = ("compra", "envio")
+# O período do dia do envio: a cópia de pedidos que a lista do ERP guarda
+# (erp_local/bling_old_orders.DAYS); mais para trás não há linha para mostrar.
+ENVIO_JANELA_DIAS = 92
+# Igual a erp_local/store_sales_filtros.MAX_ENVIADOS (o teto que o ERP aceita no filtro).
+ENVIADOS_MAX = 100_000
+ENVIO_PERIODO_GRANDE = "Dia do envio: escolha um período de até 92 dias."
 
 
 class ErpForaError(Exception):
@@ -77,6 +99,73 @@ def situacoes_da_pessoa(user: User) -> list[str] | None:
     (erp_acesso.situacoes_do_armazem: o pessoal de armazém, só as três de trabalho)."""
     do_armazem = erp_acesso.situacoes_do_armazem(user)
     return None if do_armazem is None else [str(s) for s in do_armazem]
+
+
+def _dia(valor: Any, nome: str) -> date | None:
+    """A data do filtro (AAAA-MM-DD); vazio = None. A recusa tem a mesma frase do ERP."""
+    if valor in (None, ""):
+        return None
+    try:
+        return date.fromisoformat(str(valor))
+    except ValueError:
+        raise FiltroInvalidoError(f"Filtro inválido: {nome}.") from None
+
+
+def _hoje() -> date:
+    """O dia de hoje em Brasília (o mesmo relógio do carimbo do dia do envio)."""
+    return datetime.now(_BRT).date()
+
+
+def periodo_do_envio(
+    de: date | None, ate: date | None, hoje: date | None = None
+) -> tuple[date, date | None]:
+    """O período do dia do envio a ler: (de, ate). Sem `ate` = SEM TETO (a etiqueta de domingo é
+    carimbada na segunda: "de hoje em diante" tem de trazê-la); sem `de` = a janela inteira até o
+    `ate`. Mais de ENVIO_JANELA_DIAS dias (contando até hoje quando não há `ate`): recusa."""
+    hoje = hoje or _hoje()
+    fim = ate or hoje
+    de = de or fim - timedelta(days=ENVIO_JANELA_DIAS - 1)
+    if (fim - de).days >= ENVIO_JANELA_DIAS:
+        raise FiltroInvalidoError(ENVIO_PERIODO_GRANDE)
+    return de, ate
+
+
+async def numeros_enviados(session: AsyncSession, de: date, ate: date | None) -> list[str]:
+    """Os números (do sistema) dos pedidos com o dia do envio no período, um por pedido, em ordem.
+
+    O dia do envio é `bling_orders.em_andamento_data`, o mesmo de Controle de Estoque › Pedidos
+    (routers/estoque.itens_do_estoque): o dia da etiqueta (Em digitação), recarimbado quando o
+    pedido sai (Em andamento). Só a data: nenhuma situação é tirada aqui (fica com o filtro
+    Situação e com a cerca). SEM cerca de propósito: os números não saem do servidor na consulta,
+    e a rota que os devolve (routers/pedido_expedicao, /enviados) é só do administrador; quem
+    cerca é o ERP, antes deste filtro."""
+    consulta = select(BlingOrder.numero).where(
+        BlingOrder.em_andamento_data >= de, BlingOrder.numero.isnot(None)
+    )
+    if ate is not None:
+        consulta = consulta.where(BlingOrder.em_andamento_data <= ate)
+    linhas = (await session.execute(consulta.distinct())).scalars().all()
+    numeros = sorted({str(n).strip() for n in linhas} - {""})
+    if len(numeros) > ENVIADOS_MAX:
+        raise FiltroInvalidoError(ENVIO_PERIODO_GRANDE)
+    return numeros
+
+
+async def filtros_da_tela(session: AsyncSession, corpo: dict[str, Any] | None) -> dict[str, Any]:
+    """O corpo que a tela mandou, pronto para o ERP (ainda sem a cerca): sem o que só o servidor
+    põe (`cerca`, `enviados`) e com o período do dia do envio trocado pelos pedidos enviados."""
+    corpo = corpo or {}
+    pedido = {k: v for k, v in corpo.items() if k not in ("cerca", "data_por", "enviados")}
+    por = corpo.get("data_por")
+    if por is not None and (not isinstance(por, str) or por not in DATAS_POR):
+        raise FiltroInvalidoError("Filtro inválido: data_por.")
+    if por == "envio":
+        # As datas deixam de ser o dia da compra: não seguem para o ERP.
+        de = _dia(pedido.pop("data_de", None), "data_de")
+        ate = _dia(pedido.pop("data_ate", None), "data_ate")
+        if de or ate:
+            pedido["enviados"] = await numeros_enviados(session, *periodo_do_envio(de, ate))
+    return pedido
 
 
 async def cerca(session: AsyncSession, user: User) -> dict[str, Any] | None:
@@ -139,8 +228,8 @@ def _opcoes_da_equipe(opcoes: Any, equipes: list[str] | None) -> Any:
 async def lista(session: AsyncSession, user: User, corpo: dict[str, Any] | None) -> dict[str, Any]:
     """A página da lista de pedidos da pessoa: os filtros e a ordem que a tela pediu, dentro da
     cerca dela, sem os campos das colunas que os grupos dela fecham."""
-    pedido = {k: v for k, v in (corpo or {}).items() if k != "cerca"}
     da_pessoa = await cerca(session, user)
+    pedido = await filtros_da_tela(session, corpo)
     if da_pessoa is not None:
         pedido["cerca"] = da_pessoa
     dados = await _postar(ROTA_LISTA, pedido)

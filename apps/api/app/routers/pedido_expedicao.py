@@ -44,22 +44,38 @@ agora aqui que teremos esse controle"): o Pedidos 2 imprime pelas MESMAS rotas d
 Estoque (`GET /api/estoque/pedidos/{numero}/etiqueta` e `POST /api/estoque/pedidos/etiquetas`): o
 mesmo PDF, o mesmo carimbo da 1ª impressão e a mesma cerca de equipe. Daqui saem só os dois avisos
 que a tela de lá dá antes (`nf_caixa`, `compartilhado`).
+
+11/12/2026 (Eduardo, comparando com o Controle de Estoque › Pedidos): o menu Data da tela filtra
+também pelo DIA DO ENVIO (`bling_orders.em_andamento_data`, o dia que a tela antiga usa). O ERP
+não tem esse dia; quem lê a lista direto nele (o administrador) pede aqui os números do período,
+logo antes de cada leitura da lista e do Excel, e os manda no filtro `enviados`:
+
+  POST /api/pedidos-venda/enviados   {"de": "AAAA-MM-DD" | null, "ate": "AAAA-MM-DD" | null}
+       → 200 {"de": "AAAA-MM-DD", "ate": "AAAA-MM-DD" | null, "numeros": ["313138", …]}
+       um número por pedido, em ordem. Sem `ate` = sem teto; sem `de` = os 92 dias até o `ate`.
+       422 filtro_invalido "Dia do envio: escolha um período de até 92 dias."
+
+SÓ para o Pedidos inteiro (`deps.erp.require_erp_pedidos`, o administrador liberado; 403
+erp_sem_acesso para os outros): a resposta NÃO passa pela cerca de ninguém. Quem só consulta nunca
+chama esta rota (ela não está em static/nivel.js): manda `data_por: "envio"` para
+/api/pedidos-consulta/lista e o servidor faz a troca sem os números saírem dele
+(services/pedidos_consulta.filtros_da_tela). Só leitura, só banco.
 """
 
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any
 
 import structlog
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.deps.erp import require_pedidos_ler
+from app.deps.erp import require_erp_pedidos, require_pedidos_ler
 from app.models import (
     BlingOrder,
     DevolucaoRastreio,
@@ -77,6 +93,8 @@ logger = structlog.get_logger()
 
 Sessao = Annotated[AsyncSession, Depends(get_session)]
 Quem = Annotated[User, Depends(require_pedidos_ler)]
+# O Pedidos inteiro (o administrador liberado): para o que não passa pela cerca de ninguém.
+QuemInteiro = Annotated[User, Depends(require_erp_pedidos)]
 MAX_NUMEROS = 200
 _NUMERO = re.compile(r"[0-9]{1,20}")
 _LINK = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -88,6 +106,11 @@ ORIGEM_DEVOLUCAO = "devolucao"
 
 class ExpedicaoIn(BaseModel):
     numeros: list[str] = Field(..., max_length=MAX_NUMEROS)
+
+
+class EnviadosIn(BaseModel):
+    de: date | None = None
+    ate: date | None = None
 
 
 def _iso(valor: datetime | None) -> str | None:
@@ -286,3 +309,17 @@ async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, user: Quem) 
             "video_devolucao": devolucao.get(numero),
         }
     return {"pedidos": pedidos}
+
+
+@router.post("/enviados")
+async def enviados_no_periodo(
+    body: EnviadosIn, session: Sessao, _user: QuemInteiro
+) -> dict[str, Any]:
+    """Os números dos pedidos com o dia do envio no período (o filtro Data > "Dia do envio" de
+    quem lê a lista direto no ERP)."""
+    try:
+        de, ate = pedidos_consulta.periodo_do_envio(body.de, body.ate)
+        numeros = await pedidos_consulta.numeros_enviados(session, de, ate)
+    except pedidos_consulta.FiltroInvalidoError as e:
+        raise HTTPException(422, detail={"code": "filtro_invalido", "message": str(e)}) from None
+    return {"de": de.isoformat(), "ate": ate.isoformat() if ate else None, "numeros": numeros}
