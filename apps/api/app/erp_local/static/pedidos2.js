@@ -81,6 +81,9 @@ const PV_SUBABAS=[['manutencao','Manutenção'],['pedidos','Pedidos']];
 let pvSubaba='pedidos';
 // 10/12/2026: na consulta, a Manutenção (custo e valor) só para quem tem o Pedidos dos grupos (nivel.js erpPessoaDe).
 const pvComManutencao=()=>!pvConsulta()||erpPessoa?.manutencao===true;
+// M-748 (11/12/2026, Prévia 142, Parte C): + "Reembolsos" por último (Manutenção | Pedidos | Gerente | Reembolsos),
+// só para quem abre o Pedidos inteiro (pedidos2-reembolsos.js; o DaVinci diz o mesmo: deps.erp.require_erp_pedidos).
+const pvComReembolsos=()=>!pvConsulta()&&typeof prPagina==='function';
 const pvOnList=()=>pvNaTela()&&!pvNoFlex()&&pvSubaba==='pedidos';
 // M-724 (10/12/2026, Prévia 136): + "Gerente" depois de "Pedidos" (fora do A–Z, como no pedido: Manutenção |
 // Pedidos | Gerente), para quem vê a tela Pedidos (gerente.js: gerenteVisivel). Embaixo, só as Tarefas e o Resumo
@@ -90,7 +93,7 @@ const pvGerenteVisivel=()=>typeof gerenteVisivel==='function'&&gerenteVisivel('p
 // tela Pedidos): a Manutenção, pvComManutencao (na consulta, só quem tem erp_pedidos "ver"); a Pedidos, sempre; a
 // Gerente, pvGerenteVisivel (o pessoal do estoque não vê até o Eduardo decidir; o servidor diz o mesmo,
 // services/gerentes.ve_os_pedidos). Com uma aba só (o pessoal do estoque: só a Pedidos), nem a fileira.
-const pvSubabasDaPessoa=()=>PV_SUBABAS.filter(([id])=>id!=='manutencao'||pvComManutencao()).concat(pvGerenteVisivel()?[['gerente','Gerente']]:[]);
+const pvSubabasDaPessoa=()=>PV_SUBABAS.filter(([id])=>id!=='manutencao'||pvComManutencao()).concat(pvGerenteVisivel()?[['gerente','Gerente']]:[]).concat(pvComReembolsos()?[['reembolsos','Reembolsos']]:[]);
 function pvSubabas(){
  const abas=pvSubabasDaPessoa();
  if(abas.length<2)return '';
@@ -104,9 +107,10 @@ function pvGerentePage(consulta){
 }
 // Troca de subaba: fecha o que estava aberto na que sai (menu da barra, painel do lado) e desenha a outra.
 function pvTrocarSubaba(nova){
- nova=nova==='manutencao'&&pvComManutencao()?'manutencao':nova==='gerente'&&pvGerenteVisivel()?'gerente':'pedidos';if(nova===pvSubaba||!pvNaTela())return;
+ nova=nova==='manutencao'&&pvComManutencao()?'manutencao':nova==='gerente'&&pvGerenteVisivel()?'gerente':nova==='reembolsos'&&pvComReembolsos()?'reembolsos':'pedidos';if(nova===pvSubaba||!pvNaTela())return;
  pvSubaba=nova;pvMenu='';if(typeof pvPainelFechar==='function')pvPainelFechar();
  if(nova==='manutencao'&&typeof pmEntrar==='function')pmEntrar(); // M-694: a lista é lida de novo ao entrar
+ if(nova==='reembolsos')prEntrar(); // M-748: idem
  pvRender();
 }
 // Entrar pela porta da tela: a subaba Pedidos (quem chama desenha depois).
@@ -534,8 +538,14 @@ function pvVideoCell(s,qual){
 // pelo do sistema primeiro. Os da leitura anterior ficam na tela até a nova chegar. Sem a rota (API antiga ou
 // fora do ar), "—" com o motivo na dica. O Excel lê todos os pedidos com valor (pvReembolsosTodos).
 const PV_REEMBOLSO_ROTA='/api/pedidos-venda/reembolso';
-const PV_REEMBOLSO_DICA='Valor digitado na Manutenção';
+// M-751 (11/12/2026, Prévia 142, Parte F: "a coluna reembolso passa a somar todos os reembolsos dos pedidos"): o
+// valor passa a ser a SOMA COM SINAL dos reembolsos do pedido na tabela nova (o custo da Manutenção entra porque
+// vira linha lá, negativo). Negativo vermelho, positivo verde. A célula inteira é clicável e parece texto
+// (pv-link): abre a janela "Reembolsos do pedido <nº>" (pedidos2-reembolsos.js: prPedidoAbrir).
+const PV_REEMBOLSO_DICA='Soma dos reembolsos do pedido (subaba Reembolsos)';
 const PV_REEMBOLSO_ERRO='Não foi possível ler o Reembolso agora.';
+// O valor com o sinal na frente (-70,00; o pvMoney é do Total, sem sinal).
+const pvComSinal=v=>Number(v).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 let pvReemb={key:'',state:'',valores:new Map(),seq:0};
 const pvNumerosDaPagina=()=>[...new Set((storeSales?.items||[]).flatMap(s=>[s.bling_number,s.number]).map(n=>String(n??'').trim()).filter(n=>n&&n.length<=60))].sort();
 // {chave: {valor, pedido_bling, pedido_marketplace}} → número (do sistema ou do marketplace) → valor.
@@ -1024,9 +1034,11 @@ function pvCell(c,s,key){
   case 'total':return `<td class="pv-right">${pvMoney(s.total)}</td>`;
   // M-696: o Valor do conserto (1.234,56), com a classe e o alinhamento do Total; sem valor, "—".
   case 'reembolso':{
-   const v=pvReembolsoOf(s);
-   if(v===null)return `<td class="pv-right"${pvReemb.state==='erro'?pvTip(PV_REEMBOLSO_ERRO):''}>${pvDash}</td>`;
-   return `<td class="pv-right" data-pv-reembolso title="${esc(PV_REEMBOLSO_DICA)}">${pvMoney(v)}</td>`;
+   const v=pvReembolsoOf(s),numero=String(s.number??s.bling_number??'').trim(),abre=numero&&pvComReembolsos();
+   const dentro=v===null?pvDash:`<span class="pr-valor ${v<0?'is-neg':'is-pos'}">${esc(pvComSinal(v))}</span>`;
+   const dica=v===null&&pvReemb.state==='erro'?PV_REEMBOLSO_ERRO:PV_REEMBOLSO_DICA;
+   if(!abre)return `<td class="pv-right"${v===null?'':' data-pv-reembolso'}${pvTip(dica)}>${dentro}</td>`;
+   return `<td class="pv-right pv-reembolso-celula"${v===null?'':' data-pv-reembolso'}><button type="button" class="pv-link" data-pv-reembolso-abrir="${esc(numero)}" title="${esc(dica)}" aria-label="Reembolsos do pedido ${esc(numero)}">${dentro}</button></td>`;
   }
   case 'previsao_entrega':return `<td>${s.previsao_entrega?esc(s.previsao_entrega):pvDash}</td>`;
   case 'status':{
@@ -1177,6 +1189,8 @@ function storeSalesPage(){
  if(pvSubaba==='manutencao'&&(pvConsulta()||!storeSaleDetail))return pvManutencaoPage();
  // M-724: a subaba Gerente (também no modo consulta), do mesmo jeito.
  if(pvSubaba==='gerente'&&(pvConsulta()||!storeSaleDetail))return pvGerentePage(pvConsulta());
+ // M-748: a subaba Reembolsos (só no Pedidos inteiro).
+ if(pvSubaba==='reembolsos'&&!storeSaleDetail)return prPagina();
  if(pvConsulta()){
   // Quem só consulta: a lista e o que o DaVinci guarda dos pedidos da página; nada da Logística, do Flex ou do ERP.
   loadStoreSales();
@@ -1304,6 +1318,8 @@ function pvAfterRender(){
  if(pvSubaba==='manutencao'){if(typeof pmDepois==='function')pmDepois();return;}
  // M-724: na Gerente não há tabela nem menu desta tela (o quadro é do gerente.js).
  if(pvSubaba==='gerente'){if(typeof pvPainelFechar==='function')pvPainelFechar();return;}
+ // M-748: a Reembolsos tem a tabela e os menus dela (pedidos2-reembolsos.js).
+ if(pvSubaba==='reembolsos'){if(typeof pvPainelFechar==='function')pvPainelFechar();if(typeof prDepois==='function')prDepois();return;}
  const table=document.querySelector('table.pv-grid');
  // 03/12/2026: --pv-outras = as colunas à vista fora o Status. O Status (bling-layout.css) usa só a sobra
  // delas: ligar uma coluna no Layout (a Logística, por exemplo) encolhe o Status em vez de fazer a lista rolar.
@@ -1452,6 +1468,27 @@ window.addEventListener('message',e=>{
  if(e.origin!==location.origin||e.source!==window.parent||window.parent===window||e.data?.tipo!=='erp-entrou-pedidos'||pvSubaba==='pedidos')return;
  pvSubabaDoMenu();if(pvNaTela())pvRender();
 });
+// M-751: a célula Reembolso abre a janela do pedido; depois de Incluir ou Estornar, a soma da página é lida de novo.
+document.addEventListener('click',e=>{
+ const abrir=e.target.closest?.('[data-pv-reembolso-abrir]');
+ if(!abrir||!pvOnList()||typeof prPedidoAbrir!=='function')return;
+ e.preventDefault();e.stopPropagation();
+ prPedidoAbrir(abrir.dataset.pvReembolsoAbrir,()=>{pvReemb={...pvReemb,key:''};pvReembolsoEnsure();});
+},true);
+// M-752: o endereço antigo /reembolso do DaVinci abre o Pedidos já na subaba Reembolsos (components/ErpTelas.vue
+// manda {tipo:'erp-abrir-subaba'} para a tela carregada, ou ?subaba=reembolsos na primeira carga).
+function pvAbrirSubaba(nome){
+ if(nome!=='reembolsos'||!pvComReembolsos())return;
+ page='orders';salesView='store';storeSaleDetail=null;pvSubaba='reembolsos';pvMenu='';prEntrar();
+ if(typeof pvPainelFechar==='function')pvPainelFechar();
+ try{const q=new URLSearchParams(location.search);if(q.has('subaba')){q.delete('subaba');const qs=q.toString();history.replaceState(history.state,'',`${location.pathname}${qs?'?'+qs:''}#orders/store`);}}catch(_){}
+ if(typeof state!=='undefined'&&state)render();
+}
+window.addEventListener('message',e=>{
+ if(e.origin!==location.origin||e.source!==window.parent||window.parent===window||e.data?.tipo!=='erp-abrir-subaba')return;
+ pvAbrirSubaba(String(e.data.subaba||''));
+});
+document.addEventListener('DOMContentLoaded',()=>{const nome=new URLSearchParams(location.search).get('subaba');if(nome)erpNivelDecidido.then(()=>pvAbrirSubaba(nome));});
 document.addEventListener('click',e=>{
  if(!pvOnList())return;
  // Clique fora fecha o menu aberto (sem redesenhar: o clique segue para onde foi).

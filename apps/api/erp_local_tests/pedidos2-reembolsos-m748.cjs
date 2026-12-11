@@ -1,0 +1,453 @@
+// M-748, M-750, M-751 e M-752 (Prévia 142, Partes C, E, F e G, aprovadas pelo dono em 11/12/2026): a subaba
+// Reembolsos da tela Pedidos do ERP com as telas de verdade (os arquivos na ordem do index.html) num navegador de
+// mentira (jsdom), como o pedidos2-manutencao-m694.cjs. A lista, a busca, os filtros, o Layout, as páginas e o
+// Excel são da tela; o que grava (Incluir, lixeira, Gerar conta, Estornar) é do DaVinci
+// (routers/pedido_reembolsos.py, test_reembolsos_m748_m751.py): aqui, o que a tela manda e o que ela mostra.
+const {test,afterEach}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {createRequire}=require('node:module');
+const {randomUUID}=require('node:crypto');
+const webRequire=createRequire(path.resolve(__dirname,'../../web/package.json'));
+const {JSDOM}=webRequire('jsdom');
+const assets=path.resolve(__dirname,'../app/erp_local/static');
+const html=fs.readFileSync(path.join(assets,'index.html'),'utf8');
+const scripts=[...html.matchAll(/<script src="\/assets\/([^"]+)"/g)].map(m=>m[1]);
+const code=scripts.map(name=>fs.readFileSync(path.join(assets,name),'utf8')).join('\n');
+const realCss=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');
+const doms=new Set();
+afterEach(()=>{for(const dom of doms)dom.window.close();doms.clear();});
+const settle=async(n=10)=>{for(let i=0;i<n;i++)await new Promise(r=>setImmediate(r));};
+const {fake}=require('./pedidos2_dubles.cjs');
+const ORIGEM='http://127.0.0.1:8765',ROTA='/api/pedidos-venda/reembolsos';
+const plain=v=>JSON.parse(JSON.stringify(v));
+const resposta=(status,data)=>({ok:status<400,status,headers:{get:()=>null},json:async()=>plain(data),blob:async()=>new Blob([])});
+const ADMIN={id:'u-adm',name:'adm',role:'admin',status:'active',permissions:{},stock_tags:[],erp:true,erp_movimentacao:false};
+const SO_PEDIDOS={id:'u-ped',name:'so pedidos',role:'user',status:'active',permissions:{erp_pedidos:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
+const TIPOS=[{id:'t-cli',nome:'Cliente'},{id:'t-log',nome:'Logistica'},{id:'t-man',nome:'Manutenção'}];
+const item=(id,o)=>({id,centro_id:null,centro:null,pedido:null,pedido_interno:null,conta:null,plataforma:null,tipo_id:null,tipo:null,valor:null,observacoes:null,chamado:null,data:'2026-12-11',antigo:false,estado:'gerar',contas:'Gerar conta',contas_dica:'',conta_de:null,conta_vencimento:null,...o});
+// Na ordem do DaVinci (Data ↓): um novo a pagar, um novo a receber, um com conta aberta, um antigo Finalizado com
+// Chamado, um antigo interno (sem pedido do marketplace, sem centro e sem tipo) e um sem valor.
+const ITENS=[
+ item('r1',{centro:'Mala',pedido:'2000016301250687',conta:'marquezini',plataforma:'Mercado Livre',tipo_id:'t-cli',tipo:'Cliente',valor:-1234.56,observacoes:'pix do cliente',contas_dica:'Valor negativo: clique para gerar em Contas › Pagar'}),
+ item('r2',{centro:'Celular',pedido:'261130KQCTTCRB',conta:'vortan',plataforma:'Shopee',tipo_id:'t-log',tipo:'Logistica',valor:30,data:'2026-12-10',contas_dica:'Valor positivo: clique para gerar em Contas › Receber'}),
+ item('r3',{centro:'Mala',pedido:'2000019863142634',conta:'forpaper',plataforma:'Mercado Livre',tipo_id:'t-cli',tipo:'Cliente',valor:-80,data:'2026-12-09',estado:'pagar',contas:'A pagar',conta_de:'Oficina Silva',conta_vencimento:'2026-12-15',contas_dica:'Oficina Silva · vencimento 15/12/2026 · clique para estornar'}),
+ item('r4',{centro:'Mala',pedido:'2611070MEUH6DQQ',conta:'atlas',plataforma:'Shopee',tipo_id:'t-man',tipo:'Manutenção',valor:-45.9,chamado:'4455',observacoes:'troca da roda',data:'2026-11-20',antigo:true,estado:'finalizado',contas:'Finalizado',contas_dica:'Reembolso antigo: já foi pago ou recebido (não estorna)'}),
+ item('r5',{pedido_interno:'205660518-77',conta:'Loja 205660518',valor:-10,data:'2026-11-02',antigo:true,estado:'antigo',contas:'—',contas_dica:'Reembolso antigo: não gera conta'}),
+ item('r6',{centro:'Celular',pedido:'PO-029-1',conta:'Temu 205925390',plataforma:null,tipo_id:'t-log',tipo:'Logistica',data:'2026-10-30',estado:'sem_valor',contas:'—',contas_dica:'Sem valor: não gera conta'}),
+];
+const FORNECEDORES=[{id:'f-1',nome:'Oficina Silva',tipo_pessoa:'PJ',documento:'11222333000181',com_dados_de_pagamento:true},{id:'f-2',nome:'Zé do Frete',tipo_pessoa:'PF',documento:'',com_dados_de_pagamento:false}];
+// A coluna Reembolso da lista de Pedidos (a soma com sinal): negativa no 310854 e positiva no 2611SEMNUMERO.
+const SOMAS={'310854':{valor:-70,n:2,pedido_bling:'310854',pedido_marketplace:'2000016301250687'},'2611SEMNUMERO':{valor:15,n:1,pedido_bling:null,pedido_marketplace:'2611SEMNUMERO'}};
+
+async function setup(opts={}){
+ const me=opts.me||ADMIN,busca=opts.busca||'?embed=1';
+ const dom=new JSDOM(html.replace('<body>','<body data-erp-portao="1" class="embedded">'),{url:`${ORIGEM}/erp${busca}#orders/store`,runScripts:'outside-only'});doms.add(dom);
+ const w=dom.window,d=w.document;
+ const r={itens:plain(opts.itens||ITENS),fornecedores:plain(FORNECEDORES),doPedido:{},incluir:null,conta:null,lote:null,listaResp:null,seq:0};
+ const rotas=({u,method,body})=>{
+  const p=u.pathname;
+  if(p==='/api/auth/me')return resposta(200,me);
+  if(p==='/api/pedidos-consulta/lista')return resposta(200,{itens:[],total:0});
+  if(!p.startsWith(ROTA)||p==='/api/pedidos-venda/reembolso')return null;
+  if(p===ROTA&&method==='GET')return r.listaResp?resposta(...r.listaResp):resposta(200,{itens:r.itens,tipos:TIPOS,pode_editar:true});
+  if(p===`${ROTA}/fornecedores`)return resposta(200,{fornecedores:r.fornecedores});
+  if(p===`${ROTA}/pedido`){
+   const numero=u.searchParams.get('numero'),itens=r.itens.filter(i=>i.pedido===numero);
+   if(r.doPedido[numero]===404)return resposta(404,{detail:{code:'pedido_nao_encontrado',mensagem:'Pedido não encontrado: confira o número.'}});
+   return resposta(200,{pedido:{numero:'310854',pedido:numero,conta:'marquezini',plataforma:'Mercado Livre',data:'2026-11-27'},centros:r.doPedido.centros||[{id:'c-mala',nome:'Mala'}],tipos:TIPOS,itens,soma:Math.round(itens.reduce((n,i)=>n+(i.valor||0),0)*100)/100});
+  }
+  if(p===ROTA&&method==='POST'){
+   if(r.incluir)return resposta(...r.incluir);
+   const tipo=TIPOS.find(t=>t.id===body.tipo_id),valor=Number(String(body.valor).replace(/\./g,'').replace(',','.'));
+   const novo=item(`n${++r.seq}`,{centro:'Mala',pedido:body.pedido,conta:'marquezini',plataforma:'Mercado Livre',tipo_id:tipo.id,tipo:tipo.nome,valor,observacoes:body.observacoes,contas_dica:'Valor negativo: clique para gerar em Contas › Pagar'});
+   r.itens.unshift(novo);return resposta(201,novo);
+  }
+  if(p===`${ROTA}/excluir-varios`){
+   if(r.lote)return resposta(...r.lote);
+   const fora=body.ids.filter(id=>['gerar','sem_valor','antigo'].includes(r.itens.find(i=>i.id===id)?.estado));
+   const recusados=body.ids.filter(id=>!fora.includes(id)).map(id=>({id,nome:id,motivo:r.itens.find(i=>i.id===id)?.estado==='finalizado'?'Já foi paga ou recebida: não pode ser excluída.':'Tem conta aberta: estorne a conta antes.'}));
+   r.itens=r.itens.filter(i=>!fora.includes(i.id));return resposta(200,{excluidos:fora,recusados,notas:[]});
+  }
+  const conta=p.match(/^\/api\/pedidos-venda\/reembolsos\/([^/]+)\/conta$/);
+  if(conta){
+   const i=r.itens.find(x=>x.id===conta[1]);
+   if(method==='DELETE'){Object.assign(i,{estado:'gerar',contas:'Gerar conta',conta_de:null,conta_vencimento:null});return resposta(200,{item:i});}
+   if(r.conta)return resposta(...r.conta);
+   const pagar=i.valor<0,de=pagar?(body.fornecedor_novo||r.fornecedores.find(f=>f.id===body.agente_id)?.nome):i.plataforma;
+   Object.assign(i,{estado:pagar?'pagar':'receber',contas:pagar?'A pagar':'A receber',conta_de:de,conta_vencimento:body.vencimento});
+   return resposta(201,{item:i,aviso:`R$ ${Math.abs(i.valor).toFixed(2).replace('.',',')} em Contas › ${pagar?'Pagar':'Receber'} para ${de}, vencimento ${body.vencimento.split('-').reverse().join('/')}`});
+  }
+  const um=p.match(/^\/api\/pedidos-venda\/reembolsos\/([^/]+)$/);
+  if(um&&method==='DELETE'){r.itens=r.itens.filter(i=>i.id!==um[1]);return resposta(204,{});}
+  return null;
+ };
+ const f=fake({rotas,reembolso:opts.somas||SOMAS});
+ w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};w.scrollTo=()=>{};
+ const downloads=[];w.URL.createObjectURL=()=>'blob:x';w.URL.revokeObjectURL=()=>{};
+ w.HTMLAnchorElement.prototype.click=function(){downloads.push(this.download);};
+ const st=d.createElement('style');st.textContent=realCss;d.head.append(st);
+ w.fetch=(url,options)=>f.handle(url,options);
+ let pai=null;
+ if(opts.davinci){pai=new JSDOM('<!doctype html><html><body></body></html>',{url:`${ORIGEM}/erp-pedidos`});doms.add(pai);Object.defineProperty(w,'parent',{value:pai.window,configurable:true});}
+ // O Excel: guarda o que a tela manda para o xlsxWorkbook (a planilha em si é do xlsx.js).
+ w.eval(code+';window.__pr={subaba:()=>pvSubaba,hoje:()=>localDay(),trocar:n=>pvTrocarSubaba(n),planilhas:[]};{const feito=xlsxWorkbook;xlsxWorkbook=function(folha,cabeca,corpo,o){window.__pr.planilhas.push({folha,cabeca,corpo,o});return feito(folha,cabeca,corpo,o);};}');
+ await settle();
+ const e={dom,w,d,f,r,downloads,pai:pai?.window||null};
+ e.calls=(p,m)=>f.calls.filter(c=>c.path===p&&(!m||c.method===m));
+ e.subabas=()=>[...d.querySelectorAll('#pv-subabas [data-pv-subaba]')].map(b=>`${b.textContent}${b.classList.contains('active')?'*':''}`);
+ e.entrar=async()=>{d.querySelector('[data-pv-subaba="reembolsos"]').click();await settle();};
+ e.headers=()=>[...d.querySelectorAll('table[data-pr-grid] thead th:not(.pv-resto):not(.pv-pick)')].map(th=>th.textContent.trim());
+ e.ids=()=>[...d.querySelectorAll('tr[data-pr-linha]')].map(tr=>tr.dataset.prLinha);
+ e.row=id=>d.querySelector(`tr[data-pr-linha="${id}"]`);
+ e.cell=(id,label)=>{const i=e.headers().indexOf(label);assert.ok(i>=0,'coluna à vista: '+label);return [...e.row(id).querySelectorAll('td:not(.pv-pick):not(.pv-resto)')][i];};
+ e.texto=(id,label)=>e.cell(id,label).textContent.trim();
+ e.css=el=>w.getComputedStyle(el);
+ e.notice=()=>d.getElementById('notice').textContent;
+ e.contagem=()=>d.querySelector('[data-pr-contagem]').textContent;
+ e.click=async sel=>{(typeof sel==='string'?d.querySelector(sel):sel).click();await settle();};
+ e.change=async(el,checked)=>{if(checked!==undefined)el.checked=checked;el.dispatchEvent(new w.Event('change',{bubbles:true}));await settle();};
+ e.type=async(el,value)=>{el.focus();el.value=value;el.dispatchEvent(new w.Event('input',{bubbles:true}));await settle();};
+ e.pick=async(id,on=true)=>e.change(d.querySelector(`[data-pr-pick="${id}"]`),on);
+ e.janela=id=>d.getElementById(id);
+ e.campo=(j,nome)=>j.querySelector(`[data-pr-campo="${nome}"]`);
+ e.erro=j=>{const b=j.querySelector('.p2-dialog-error');return b&&!b.hidden?b.textContent:'';};
+ e.ir=async j=>{j.querySelector('[data-pr-ir]').click();await settle();};
+ e.mensagem=async(data,source=e.pai,origin=ORIGEM)=>{const ev=new w.Event('message');Object.defineProperties(ev,{data:{value:data},source:{value:source},origin:{value:origin}});w.dispatchEvent(ev);await settle();};
+ e.listaRow=n=>[...d.querySelectorAll('tr[data-pv-row]')].find(tr=>tr.dataset.pvRow.endsWith('|'+n));
+ return e;
+}
+
+test('M-748 item 1: Reembolsos is the last subtab (Manutenção | Pedidos | Gerente | Reembolsos), only for the whole Pedidos; entering reads the list once from DaVinci and nothing of Pedidos; the bar follows the others',async()=>{
+ const e=await setup(),d=e.d;
+ assert.deepEqual(e.subabas(),['Manutenção','Pedidos*','Gerente','Reembolsos']);
+ assert.equal(e.calls(ROTA).length,0,'só lê ao entrar');
+ const antes=e.f.calls.length;await e.entrar();
+ assert.deepEqual(e.subabas(),['Manutenção','Pedidos','Gerente','Reembolsos*']);
+ assert.deepEqual(e.f.calls.slice(antes).map(c=>[c.method,c.path,c.credentials]),[['GET',ROTA,'same-origin']]);
+ assert.equal(d.getElementById('pv-bar'),null);assert.equal(d.querySelector('tr[data-pv-row]'),null);
+ assert.equal(d.querySelector('[data-pv-reembolsos]').firstElementChild,d.getElementById('pv-subabas'));
+ const barra=d.getElementById('pr-bar');assert.equal(d.getElementById('pv-subabas').nextElementSibling,barra);
+ // Buscar, Centro de custo, Tipo de reembolso, Layout, Excel, Atualizar, + Incluir; no fim, a lixeira e a contagem.
+ assert.ok(barra.querySelector('.catalog-bar-search input[data-pr-busca]'));
+ assert.deepEqual([...barra.querySelectorAll('button')].map(b=>b.textContent.trim()||b.getAttribute('aria-label')),['Centro de custo','Tipo de reembolso','Layout','Excel','Atualizar','+ Incluir','Excluir os reembolsos marcados']);
+ assert.ok(barra.querySelector('[data-pr-incluir]').classList.contains('catalog-bar-primary'));
+ assert.equal(barra.querySelector('.catalog-bar-end').firstElementChild,barra.querySelector('[data-pr-lixeira]'));
+ assert.equal(barra.querySelector('[data-pr-lixeira]').disabled,true,'sem marcados');
+ assert.equal(e.contagem(),'6 reembolsos · 0 selecionados');
+ // Voltar e entrar de novo lê de novo (como a Manutenção); o Pedidos de consulta não tem a subaba.
+ await e.click('[data-pv-subaba="pedidos"]');await e.entrar();assert.equal(e.calls(ROTA).length,2);
+ const c=await setup({me:SO_PEDIDOS});
+ assert.deepEqual(c.subabas(),['Manutenção','Pedidos*','Gerente']);
+ c.w.__pr.trocar('reembolsos');await settle();assert.equal(c.w.__pr.subaba(),'pedidos');assert.equal(c.calls(ROTA).length,0);
+});
+
+test('M-748 itens 2 e 3: the columns Centro de custo | Pedido | Tipo do reembolso | Valor | Contas | Observações, in the DaVinci order; the signed Valor red or green; the Pedido tip says account and date; the internal order explains itself; Chamado goes into Observações',async()=>{
+ const e=await setup(),d=e.d;await e.entrar();
+ assert.deepEqual(e.headers(),['Centro de custo','Pedido','Tipo do reembolso','Valor','Contas','Observações']);
+ assert.deepEqual(e.ids(),['r1','r2','r3','r4','r5','r6'],'a ordem do DaVinci (Data ↓)');
+ const v1=e.cell('r1','Valor').querySelector('.pr-valor'),v2=e.cell('r2','Valor').querySelector('.pr-valor');
+ assert.deepEqual([v1.textContent,v1.className,e.css(v1).color],['-1.234,56','pr-valor is-neg','rgb(220, 38, 38)']);
+ assert.deepEqual([v2.textContent,v2.className,e.css(v2).color],['30,00','pr-valor is-pos','rgb(22, 163, 74)']);
+ assert.equal(e.texto('r6','Valor'),'—');assert.ok(e.cell('r1','Valor').classList.contains('pv-right'));
+ // Pedido: o número do marketplace com o copiar; a dica diz a conta e a data.
+ const p=e.cell('r1','Pedido');
+ assert.equal(p.querySelector('.pv-num').textContent,'2000016301250687');assert.equal(p.querySelector('.pv-num').title,'marquezini · 11/12/2026');
+ assert.equal(p.querySelector('[data-copy]').dataset.copy,'2000016301250687');
+ // O interno: "—" com o motivo; o número antigo do sistema não aparece em lugar nenhum.
+ const interno=e.cell('r5','Pedido');
+ assert.equal(interno.textContent,'—');assert.equal(interno.title,'Pedido interno (conta Loja 205660518): o número antigo não tem pedido do marketplace · 02/11/2026');
+ assert.doesNotMatch(d.querySelector('table[data-pr-grid]').outerHTML,/205660518-77/);
+ assert.deepEqual([e.texto('r5','Centro de custo'),e.texto('r5','Tipo do reembolso')],['—','—']);
+ // Observações: "Chamado <nº>" e o texto.
+ assert.equal(e.texto('r4','Observações'),'Chamado 4455 · troca da roda');assert.equal(e.texto('r1','Observações'),'pix do cliente');assert.equal(e.texto('r5','Observações'),'—');
+ // Contas é só texto: "Gerar conta" e "A pagar" agem no clique (parecem texto); o resto não tem botão.
+ const gerar=e.cell('r1','Contas').querySelector('button.pv-link[data-pr-gerar="r1"]');
+ assert.deepEqual([gerar.textContent,gerar.title],['Gerar conta','Valor negativo: clique para gerar em Contas › Pagar']);
+ const aberta=e.cell('r3','Contas').querySelector('button.pv-link[data-pr-estornar="r3"]');
+ assert.deepEqual([aberta.textContent,aberta.title],['A pagar','Oficina Silva · vencimento 15/12/2026 · clique para estornar']);
+ for(const [id,texto,dica] of [['r4','Finalizado','Reembolso antigo: já foi pago ou recebido (não estorna)'],['r5','—','Reembolso antigo: não gera conta'],['r6','—','Sem valor: não gera conta']]){
+  const c=e.cell(id,'Contas');assert.deepEqual([c.textContent,c.title,c.querySelector('button')],[texto,dica,null],id);
+ }
+});
+
+test('M-748 item 2: Buscar looks at everything the row shows; Centro de custo and Tipo de reembolso are boxes with Marcar todas · Limpar, "Sem …" last and the count on the button',async()=>{
+ const e=await setup(),d=e.d;await e.entrar();
+ const busca=()=>d.querySelector('[data-pr-busca]');
+ for(const [q,ids] of [['vortan',['r2']],['10/12/2026',['r2']],['261130',['r2']],['1.234,56',['r1']],['chamado 4455',['r4']],['finalizado',['r4']],['MANUTENCAO',['r4']],['mala cliente',['r1','r3']],['205660518-77',[]]]){
+  await e.type(busca(),q);assert.deepEqual(e.ids(),ids,q);
+ }
+ assert.equal(e.contagem(),'0 reembolsos · 0 selecionados');assert.match(d.querySelector('tr.pv-vazio').textContent,/Nenhum reembolso com estes filtros/);
+ await e.type(busca(),'');assert.equal(e.ids().length,6);
+ // (a Conta e a Data, colunas do Layout, também entram; o número antigo do sistema, não.)
+ await e.click('[data-pr-menu="centro"]');
+ const caixa=d.querySelector('[data-pr-menu-box="centro"]');
+ assert.deepEqual([...caixa.querySelectorAll('.catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
+ assert.deepEqual([...caixa.querySelectorAll('label')].map(l=>l.textContent),['Celular','Mala','Sem centro de custo']);
+ await e.change(d.querySelector('[data-pr-opcao="centro"][value="Mala"]'),true);
+ assert.deepEqual(e.ids(),['r1','r3','r4']);assert.equal(d.querySelector('[data-pr-menu="centro"]').textContent,'Centro de custo (1)');
+ assert.ok(d.querySelector('[data-pr-menu="centro"]').classList.contains('is-filtered'));assert.ok(d.querySelector('[data-pr-menu-box="centro"]'),'o menu segue aberto');
+ await e.change(d.querySelector('[data-pr-opcao="centro"][value=""]'),true);
+ assert.deepEqual(e.ids(),['r1','r3','r4','r5']);assert.equal(d.querySelector('[data-pr-menu="centro"]').textContent,'Centro de custo (2)');
+ // O Tipo soma com o Centro; as opções vêm do cadastro e das linhas, com "Sem tipo" no fim.
+ await e.click('[data-pr-menu="tipo"]');
+ assert.equal(d.querySelector('[data-pr-menu-box="centro"]'),null,'um menu por vez');
+ assert.deepEqual([...d.querySelectorAll('[data-pr-menu-box="tipo"] label')].map(l=>l.textContent),['Cliente','Logistica','Manutenção','Sem tipo']);
+ await e.change(d.querySelector('[data-pr-opcao="tipo"][value=""]'),true);assert.deepEqual(e.ids(),['r5']);
+ await e.click('[data-pr-todas="tipo"]');assert.deepEqual(e.ids(),['r1','r3','r4','r5']);assert.equal(d.querySelector('[data-pr-menu="tipo"]').textContent,'Tipo de reembolso (4)');
+ await e.click('[data-pr-nenhuma="tipo"]');await e.click('[data-pr-menu="centro"]');await e.click('[data-pr-nenhuma="centro"]');
+ assert.equal(e.ids().length,6);assert.equal(d.querySelector('[data-pr-menu="centro"]').textContent,'Centro de custo');
+});
+
+test('M-748 item 2: Layout has every column in the owner order with Data and Conta off; the choice stays in this browser; pages of 100 with Anterior and Próxima; the header box marks the page',async()=>{
+ const muitos=Array.from({length:205},(_,n)=>item(`m${n}`,{centro:'Mala',pedido:`P${String(n).padStart(4,'0')}`,conta:'marquezini',tipo_id:'t-cli',tipo:'Cliente',valor:-(n+1)}));
+ const e=await setup({itens:muitos}),d=e.d;await e.entrar();
+ await e.click('[data-pr-menu="layout"]');
+ assert.deepEqual([...d.querySelectorAll('[data-pr-layout-linha]')].map(l=>[l.textContent.trim(),l.querySelector('input').checked]),
+  [['Centro de custo',true],['Pedido',true],['Tipo do reembolso',true],['Valor',true],['Contas',true],['Observações',true],['Data',false],['Conta',false]]);
+ assert.ok(d.querySelector('[data-pr-layout-linha="data"] [data-pr-ordem="data"]'),'arrasta como as outras');
+ await e.change(d.querySelector('[data-pr-coluna="data"]'),true);await e.change(d.querySelector('[data-pr-coluna="conta"]'),true);
+ assert.deepEqual(e.headers().slice(-2),['Data','Conta']);assert.equal(e.texto('m0','Data'),'11/12/2026');assert.equal(e.texto('m0','Conta'),'marquezini');
+ assert.deepEqual(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.reembolsos.colunas')).data,true);
+ await e.change(d.querySelector('[data-pr-coluna="observacoes"]'),false);assert.equal(e.headers().includes('Observações'),false);
+ await e.click('[data-pr-menu="layout"]');
+ // Páginas de 100.
+ const pager=()=>d.querySelector('.pv-pager');
+ assert.equal(e.ids().length,100);assert.equal(pager().querySelector('span').textContent,'1–100 de 205');
+ assert.deepEqual([...pager().querySelectorAll('button')].map(b=>[b.textContent,b.disabled]),[['Anterior',true],['Próxima',false]]);
+ // A caixa do cabeçalho marca a página; a contagem soma as marcadas de todas as páginas.
+ await e.change(d.querySelector('[data-pr-pick-todos]'),true);assert.equal(e.contagem(),'205 reembolsos · 100 selecionados×');
+ await e.click('[data-pr-pagina="1"]');await e.click('[data-pr-pagina="1"]');
+ assert.equal(pager().querySelector('span').textContent,'201–205 de 205');assert.deepEqual(e.ids(),['m200','m201','m202','m203','m204']);
+ assert.equal(d.querySelector('[data-pr-pick-todos]').checked,false);await e.pick('m204');assert.equal(e.contagem(),'205 reembolsos · 101 selecionados×');
+ await e.click('[data-pr-picks-limpar]');assert.equal(e.contagem(),'205 reembolsos · 0 selecionados');
+ // A busca volta à primeira página.
+ await e.type(d.querySelector('[data-pr-busca]'),'P00');assert.equal(pager().querySelector('span').textContent,'1–100 de 100');
+});
+
+test('M-748 item 2: the Excel takes the marked rows or, without them, the filtered list, in the Layout columns; Valor as a number and empty cells empty',async()=>{
+ const e=await setup(),d=e.d;await e.entrar();
+ await e.click('[data-pr-excel]');
+ const tudo=e.w.__pr.planilhas.at(-1);
+ assert.deepEqual(plain([tudo.folha,tudo.cabeca]),['Reembolsos',['Centro de custo','Pedido','Tipo do reembolso','Valor','Contas','Observações']]);
+ assert.equal(tudo.corpo.length,6);
+ assert.deepEqual(plain(tudo.corpo[0]),['Mala','2000016301250687','Cliente',-1234.56,'Gerar conta','pix do cliente']);
+ assert.deepEqual(plain(tudo.corpo[4]),[null,null,null,-10,null,null],'vazio é célula vazia, nunca "—"');
+ assert.deepEqual(plain(tudo.o.money),[3]);assert.match(e.downloads.at(-1),/^reembolsos-\d{4}-\d{2}-\d{2}\.xlsx$/);
+ // Filtrada: só as do filtro. Marcadas: só elas, mesmo fora do filtro de agora.
+ await e.type(d.querySelector('[data-pr-busca]'),'mala');await e.click('[data-pr-excel]');
+ assert.deepEqual(plain(e.w.__pr.planilhas.at(-1).corpo.map(l=>l[1])),['2000016301250687','2000019863142634','2611070MEUH6DQQ']);
+ await e.pick('r4');await e.type(d.querySelector('[data-pr-busca]'),'');await e.click('[data-pr-excel]');
+ assert.deepEqual(plain(e.w.__pr.planilhas.at(-1).corpo),[['Mala','2611070MEUH6DQQ','Manutenção',-45.9,'Finalizado','Chamado 4455 · troca da roda']]);
+});
+
+test('M-748 item 4: + Incluir asks Pedido, Tipo do reembolso, Valor and Observações; the DaVinci answer goes to the top as "Gerar conta"; its refusals show in the window, and different centres of cost bring the Centro de custo field',async()=>{
+ const e=await setup(),d=e.d;await e.entrar();
+ await e.click('[data-pr-incluir]');
+ const j=e.janela('pr-incluir');
+ assert.equal(j.querySelector('h2').textContent,'Incluir reembolso');
+ assert.deepEqual([...j.querySelectorAll('.pr-campo>span')].map(s=>s.textContent),['Pedido *','Tipo do reembolso *','Valor *','Observações']);
+ assert.deepEqual([...e.campo(j,'tipo_id').options].map(o=>o.textContent),['Escolha…','Cliente','Logistica','Manutenção']);
+ assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Incluir']);
+ // Sem o pedido ou sem o tipo: a janela diz, sem chamar o DaVinci.
+ await e.ir(j);assert.equal(e.erro(j),'Digite o número do pedido.');
+ await e.type(e.campo(j,'pedido'),' 2000016301250687 ');await e.ir(j);assert.equal(e.erro(j),'Escolha o Tipo do reembolso.');
+ assert.equal(e.calls(ROTA,'POST').length,0);
+ // A recusa do DaVinci (o valor) aparece na janela, que segue aberta com o que foi digitado.
+ e.campo(j,'tipo_id').value='t-cli';await e.change(e.campo(j,'tipo_id'));await e.type(e.campo(j,'valor'),'abc');await e.type(e.campo(j,'observacoes'),' pix ');
+ e.r.incluir=[422,{detail:{code:'valor_invalido',mensagem:'Valor inválido. Use o formato 1.500,00 ou -50,00.'}}];await e.ir(j);
+ assert.equal(e.erro(j),'Valor inválido. Use o formato 1.500,00 ou -50,00.');assert.equal(e.campo(j,'valor').value,'abc');
+ // Produtos com centros diferentes: o campo Centro de custo aparece com as opções da recusa.
+ e.r.incluir=[422,{detail:{code:'escolher_centro',mensagem:'Os produtos do pedido têm centros de custo diferentes: escolha um.',centros:[{id:'c-mala',nome:'Mala'},{id:'c-cel',nome:'Celular'}]}}];
+ await e.type(e.campo(j,'valor'),'-50,00');await e.ir(j);
+ assert.deepEqual([...e.campo(j,'centro_custo_id').options].map(o=>o.textContent),['Escolha…','Mala','Celular']);
+ e.campo(j,'centro_custo_id').value='c-cel';await e.change(e.campo(j,'centro_custo_id'));
+ e.r.incluir=null;await e.ir(j);
+ assert.deepEqual(e.calls(ROTA,'POST').at(-1).body,{pedido:'2000016301250687',tipo_id:'t-cli',valor:'-50,00',observacoes:'pix',centro_custo_id:'c-cel'},'o valor vai como foi digitado: quem confere é o DaVinci');
+ assert.equal(e.janela('pr-incluir'),null);assert.equal(e.ids()[0],'n1');assert.equal(e.texto('n1','Contas'),'Gerar conta');assert.equal(e.contagem(),'7 reembolsos · 0 selecionados');
+ assert.equal(e.calls(ROTA,'GET').length,1,'sem ler a lista de novo');
+});
+
+test('M-748 item 5: the trash sends the marked rows to DaVinci, takes out what it excluded and says why the others stayed',async()=>{
+ const e=await setup(),d=e.d;await e.entrar();
+ for(const id of ['r1','r3','r4','r6'])await e.pick(id);
+ assert.equal(d.querySelector('[data-pr-lixeira]').disabled,false);await e.click('[data-pr-lixeira]');
+ const j=e.janela('pr-lixeira');
+ assert.match(j.querySelector('.pr-pergunta').textContent,/^Excluir 4 reembolsos marcados\?/);
+ assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Excluir']);
+ await e.ir(j);
+ assert.deepEqual(e.calls(`${ROTA}/excluir-varios`,'POST').at(-1).body,{ids:['r1','r3','r4','r6']});
+ assert.equal(e.janela('pr-lixeira'),null);assert.deepEqual(e.ids(),['r2','r3','r4','r5']);
+ assert.equal(e.notice(),'2 reembolsos excluídos · 2 ficaram: Tem conta aberta: estorne a conta antes. Já foi paga ou recebida: não pode ser excluída.');
+ assert.equal(e.contagem(),'4 reembolsos · 2 selecionados×','os que ficaram seguem marcados');
+ // Cancelar não chama nada.
+ await e.click('[data-pr-lixeira]');await e.click(e.janela('pr-lixeira').querySelector('[data-pr-cancelar]'));
+ assert.equal(e.janela('pr-lixeira'),null);assert.equal(e.calls(`${ROTA}/excluir-varios`).length,1);
+});
+
+test('M-750 itens 2 e 3: "Gerar conta" on a negative value opens "Gerar conta a pagar" — the supplier list in two groups plus the new one, Vencimento today, the rest read-only, the amber notice; a supplier without payment data is completed there',async()=>{
+ const e=await setup(),d=e.d;await e.entrar();
+ await e.click('[data-pr-gerar="r1"]');
+ const j=e.janela('pr-gerar');
+ assert.equal(j.querySelector('h2').textContent,'Gerar conta a pagar');
+ assert.equal(e.calls(`${ROTA}/fornecedores`,'GET').length,1);
+ const lista=e.campo(j,'agente');
+ assert.deepEqual([...lista.children].map(o=>o.tagName==='OPTGROUP'?[o.label,[...o.children].map(x=>x.textContent)]:o.textContent),
+  ['Escolha…','Incluir fornecedor novo',['Com dados de pagamento',['Oficina Silva']],['Sem dados de pagamento: completar',['Zé do Frete']]]);
+ assert.equal(e.campo(j,'vencimento').value,e.w.__pr.hoje(),'hoje');
+ assert.deepEqual([...j.querySelectorAll('.pr-campo.is-lido')].map(c=>[c.querySelector('span').textContent,c.querySelector('output').textContent]),
+  [['Valor','R$ 1.234,56'],['Centro de custo','Mala'],['Observação','Reembolso Cliente · pedido 2000016301250687']]);
+ assert.equal(j.querySelector('.pr-aviso').textContent,'Só chega em Contas › Pagar fornecedor com dados de pagamento');
+ assert.equal(e.css(j.querySelector('.pr-aviso')).backgroundColor,'rgb(255, 251, 235)');
+ assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Gerar conta']);
+ // Sem escolher: a janela pede. Com dados: sem bloco nenhum e gera.
+ await e.ir(j);assert.equal(e.erro(j),'Escolha o Fornecedor.');
+ lista.value='f-1';await e.change(e.campo(j,'agente'));assert.equal(j.querySelector('[data-pr-bloco="pagamento"]'),null);
+ // Sem dados de pagamento: o bloco "Dados de pagamento de X" (PIX pede a chave; transferência, banco, agência e conta).
+ e.campo(j,'agente').value='f-2';await e.change(e.campo(j,'agente'));
+ const bloco=()=>j.querySelector('[data-pr-bloco="pagamento"]');
+ assert.equal(bloco().querySelector('legend').textContent,'Dados de pagamento de Zé do Frete');
+ assert.deepEqual([...bloco().querySelectorAll('.pr-campo>span')].map(s=>s.textContent),['Tipo','CPF / CNPJ *','Forma *','Chave PIX *']);
+ assert.equal(e.campo(j,'f.tipo_pessoa').value,'PF','o tipo do cadastro');
+ await e.ir(j);assert.match(e.erro(j),/^Só chega em Contas › Pagar fornecedor com dados de pagamento: complete/);assert.equal(e.calls(`${ROTA}/r1/conta`).length,0);
+ e.campo(j,'f.forma_pagamento').value='transferencia';await e.change(e.campo(j,'f.forma_pagamento'));
+ assert.deepEqual([...bloco().querySelectorAll('.pr-campo>span')].map(s=>s.textContent),['Tipo','CPF / CNPJ *','Forma *','Banco *','Agência *','Conta *']);
+ await e.type(e.campo(j,'f.documento'),'529.982.247-25');await e.type(e.campo(j,'f.banco'),'Banco X');await e.type(e.campo(j,'f.agencia'),'0001');await e.type(e.campo(j,'f.conta'),'12345-6');
+ await e.ir(j);
+ assert.deepEqual(e.calls(`${ROTA}/r1/conta`,'POST').at(-1).body,{vencimento:e.w.__pr.hoje(),agente_id:'f-2',pagamento:{tipo_pessoa:'PF',documento:'529.982.247-25',forma_pagamento:'transferencia',banco:'Banco X',agencia:'0001',conta:'12345-6'}});
+ assert.equal(e.janela('pr-gerar'),null);assert.equal(e.texto('r1','Contas'),'A pagar');assert.match(e.notice(),/^R\$ 1234,56 em Contas › Pagar para Zé do Frete, vencimento /);
+ assert.ok(e.cell('r1','Contas').querySelector('[data-pr-estornar="r1"]'),'agora o clique estorna');
+});
+
+test('M-750 item 3: "Incluir fornecedor novo" asks the name and the payment data in the same window; the refusal of DaVinci stays in it',async()=>{
+ const e=await setup(),d=e.d;await e.entrar();await e.click('[data-pr-gerar="r1"]');
+ const j=e.janela('pr-gerar');
+ e.campo(j,'agente').value='novo';await e.change(e.campo(j,'agente'));
+ assert.equal(j.querySelector('[data-pr-bloco="pagamento"] legend').textContent,'Incluir fornecedor');
+ assert.deepEqual([...j.querySelectorAll('[data-pr-bloco="pagamento"] .pr-campo>span')].map(s=>s.textContent),['Nome *','Tipo','CPF / CNPJ *','Forma *','Chave PIX *']);
+ await e.ir(j);assert.equal(e.erro(j),'Digite o Nome do fornecedor.');
+ await e.type(e.campo(j,'f.nome'),' Maria Costura ');await e.type(e.campo(j,'f.documento'),'11.222.333/0001-81');await e.type(e.campo(j,'f.chave_pix'),'chave-de-teste');
+ e.campo(j,'vencimento').value='2026-12-20';await e.change(e.campo(j,'vencimento'));
+ e.r.conta=[422,{detail:{code:'documento_invalido',mensagem:'CNPJ inválido.'}}];await e.ir(j);
+ assert.equal(e.erro(j),'CNPJ inválido.');assert.equal(e.campo(j,'f.nome').value,' Maria Costura ','o digitado fica');
+ e.r.conta=null;await e.ir(j);
+ assert.deepEqual(e.calls(`${ROTA}/r1/conta`,'POST').at(-1).body,{vencimento:'2026-12-20',fornecedor_novo:'Maria Costura',pagamento:{tipo_pessoa:'PJ',documento:'11.222.333/0001-81',forma_pagamento:'pix',chave_pix:'chave-de-teste'}});
+ assert.equal(e.texto('r1','Contas'),'A pagar');
+});
+
+test('M-750 itens 4 e 5: a positive value opens "Gerar conta a receber" with the platform as the client (no platform: it says so and does not generate); the click on "A pagar" asks before taking the account out',async()=>{
+ const e=await setup(),d=e.d;await e.entrar();
+ await e.click('[data-pr-gerar="r2"]');
+ let j=e.janela('pr-gerar');
+ assert.equal(j.querySelector('h2').textContent,'Gerar conta a receber');assert.equal(e.calls(`${ROTA}/fornecedores`).length,0,'sem fornecedor');
+ assert.deepEqual([...j.querySelectorAll('.pr-campo.is-lido')].map(c=>[c.querySelector('span').textContent,c.querySelector('output').textContent]),
+  [['Cliente','Shopee'],['Valor','R$ 30,00'],['Centro de custo','Celular'],['Observação','Reembolso Logistica · pedido 261130KQCTTCRB']]);
+ assert.equal(e.campo(j,'agente'),null);
+ await e.ir(j);
+ assert.deepEqual(e.calls(`${ROTA}/r2/conta`,'POST').at(-1).body,{vencimento:e.w.__pr.hoje()});
+ assert.equal(e.texto('r2','Contas'),'A receber');
+ // Sem plataforma: o erro fica na janela e o botão não gera.
+ const s=await setup({itens:[item('x1',{centro:'Mala',pedido:'PO-1',conta:'Temu',plataforma:null,tipo_id:'t-cli',tipo:'Cliente',valor:12})]});await s.entrar();
+ await s.click('[data-pr-gerar="x1"]');j=s.janela('pr-gerar');
+ assert.match(j.querySelector('.pr-aviso.is-erro').textContent,/não tem plataforma/);assert.equal(j.querySelector('[data-pr-ir]').disabled,true);
+ await s.click(j.querySelector('[data-pr-fechar]'));assert.equal(s.janela('pr-gerar'),null);
+ // Estornar a conta aberta: a pergunta com o nome; Cancelar não chama nada; Estornar volta para "Gerar conta".
+ await e.click('[data-pr-estornar="r3"]');j=e.janela('pr-estornar');
+ assert.equal(j.querySelector('.pr-pergunta').textContent,'A conta de Oficina Silva sai de Contas › Pagar e o reembolso volta para Gerar conta.');
+ assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Estornar']);
+ await e.click(j.querySelector('[data-pr-cancelar]'));assert.equal(e.calls(`${ROTA}/r3/conta`).length,0);
+ await e.click('[data-pr-estornar="r3"]');await e.ir(e.janela('pr-estornar'));
+ assert.deepEqual(e.calls(`${ROTA}/r3/conta`).map(c=>c.method),['DELETE']);
+ assert.equal(e.janela('pr-estornar'),null);assert.equal(e.texto('r3','Contas'),'Gerar conta');assert.ok(e.cell('r3','Contas').querySelector('[data-pr-gerar="r3"]'));
+ // A que entrou em Receber diz "Contas › Receber" na pergunta.
+ await e.click('[data-pr-estornar="r2"]');assert.equal(e.janela('pr-estornar').querySelector('.pr-pergunta').textContent,'A conta de Shopee sai de Contas › Receber e o reembolso volta para Gerar conta.');
+});
+
+test('M-751: the Reembolso column of Pedidos is the signed sum (red or green, "—" without) with the tip, and the whole cell opens "Reembolsos do pedido <nº>" — the list with Soma and the action of each row, and the block to include one',async()=>{
+ const e=await setup(),d=e.d;
+ const th=d.querySelector('table.pv-grid th[data-column="reembolso"]');assert.equal(th.title,'Soma dos reembolsos do pedido (subaba Reembolsos)');
+ const cel=n=>e.listaRow(n).querySelector('td.pv-reembolso-celula');
+ const neg=cel('2000016301250687'),pos=cel('2611SEMNUMERO'),sem=cel('261130KQCTTCRB');
+ assert.deepEqual([neg.textContent,neg.querySelector('.pr-valor').className,e.css(neg.querySelector('.pr-valor')).color],['-70,00','pr-valor is-neg','rgb(220, 38, 38)']);
+ assert.deepEqual([pos.textContent,pos.querySelector('.pr-valor').className],['15,00','pr-valor is-pos']);
+ assert.equal(sem.textContent,'—');
+ for(const c of [neg,pos,sem]){const b=c.querySelector('button.pv-link');assert.equal(b.title,'Soma dos reembolsos do pedido (subaba Reembolsos)');assert.equal(e.css(b).display,'block','a célula inteira');}
+ // O clique não abre a ficha do pedido: abre a janela, que lê os reembolsos do pedido no DaVinci.
+ e.r.itens.push(item('p1',{centro:'Mala',pedido:'2000016301250687',tipo_id:'t-man',tipo:'Manutenção',valor:-20,observacoes:'antigo',antigo:true,estado:'antigo',contas:'—'}),
+  item('p2',{centro:'Mala',pedido:'2000016301250687',tipo_id:'t-man',tipo:'Manutenção',valor:-45.9,antigo:true,estado:'finalizado',contas:'Finalizado'}));
+ e.r.itens.find(i=>i.id==='r3').pedido='2000016301250687';
+ await e.click(neg.querySelector('button'));
+ const j=e.janela('pr-pedido');
+ assert.ok(j);assert.ok(d.querySelector('table.pv-grid'),'a lista segue atrás');
+ assert.deepEqual(e.calls(`${ROTA}/pedido`,'GET').at(-1).params,{numero:'2000016301250687'});
+ assert.equal(j.querySelector('h2').textContent,'Reembolsos do pedido 2000016301250687');
+ assert.equal(j.querySelector('[data-pr-sub]').textContent,'4 reembolsos · o novo que não foi pago pode ser estornado');
+ assert.deepEqual([...j.querySelectorAll('.pr-tabela thead th')].map(h=>h.textContent),['Tipo','Valor','Contas','Observações','']);
+ // A ação: "Estornar" só no novo sem conta; nada com a conta aberta; "Pago" no Finalizado; "Antigo" no antigo.
+ assert.deepEqual([...j.querySelectorAll('.pr-tabela tbody tr')].map(tr=>[tr.children[0].textContent,tr.children[1].textContent,tr.children[2].textContent,tr.children[4].textContent]),
+  [['Cliente','-1.234,56','Gerar conta','Estornar'],['Cliente','-80,00','A pagar',''],['Manutenção','-20,00','—','Antigo'],['Manutenção','-45,90','Finalizado','Pago']]);
+ assert.deepEqual([...j.querySelectorAll('.pr-tabela tfoot td')].slice(0,2).map(t=>t.textContent),['Soma','-1.380,46']);
+ const bloco=j.querySelector('[data-pr-bloco="incluir"]');
+ assert.equal(bloco.querySelector('legend').textContent,'Incluir reembolso');
+ assert.deepEqual([...bloco.querySelectorAll('.pr-campo>span')].map(s=>s.textContent),['Tipo *','Valor *','Observações','Centro de custo']);
+ assert.equal(bloco.querySelector('.is-lido output').textContent,'Mala','um centro só: só mostra');
+ assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Incluir']);
+ // Incluir pela janela: grava no pedido clicado, a janela lê de novo e a soma da página também.
+ const somas=e.calls('/api/pedidos-venda/reembolso').length;
+ await e.ir(j);assert.equal(e.erro(j),'Escolha o Tipo.');
+ e.campo(j,'tipo_id').value='t-log';await e.change(e.campo(j,'tipo_id'));await e.type(e.campo(j,'valor'),'10,00');await e.ir(j);
+ assert.deepEqual(e.calls(ROTA,'POST').at(-1).body,{pedido:'2000016301250687',tipo_id:'t-log',valor:'10,00',observacoes:null,centro_custo_id:null});
+ assert.equal(e.janela('pr-pedido'),j,'a janela fica');assert.equal(j.querySelector('[data-pr-sub]').textContent,'5 reembolsos · o novo que não foi pago pode ser estornado');
+ assert.equal(e.campo(j,'valor').value,'','o bloco limpo');assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>[b.textContent,b.disabled]),[['Cancelar',false],['Incluir',false]]);assert.equal(e.calls('/api/pedidos-venda/reembolso').length,somas+1,'a soma da lista lida de novo');
+});
+
+test('M-751: Estornar in the window asks first (Voltar returns to the list, Esc too) and takes the new unpaid reimbursement out; an order without any says "Sem reembolso: inclua abaixo"; different centres ask which',async()=>{
+ const e=await setup(),d=e.d;
+ const cel=n=>e.listaRow(n).querySelector('td.pv-reembolso-celula button');
+ e.r.itens.push(item('p2',{centro:'Mala',pedido:'2000016301250687',tipo_id:'t-man',tipo:'Manutenção',valor:-45.9,antigo:true,estado:'finalizado',contas:'Finalizado'}));
+ await e.click(cel('2000016301250687'));
+ const j=e.janela('pr-pedido');
+ await e.click(j.querySelector('[data-pr-estornar-um="r1"]'));
+ assert.equal(j.querySelector('.pr-pergunta').textContent,'O reembolso ainda não foi pago: ele sai do pedido e da subaba Reembolsos. A soma da coluna Reembolso passa a -45,90.');
+ assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Voltar','Estornar']);assert.equal(j.querySelector('.pr-tabela'),null);
+ // Voltar e o Esc voltam para a lista da janela, sem fechar e sem apagar.
+ await e.click(j.querySelector('[data-pr-voltar]'));assert.ok(j.querySelector('.pr-tabela'));
+ await e.click(j.querySelector('[data-pr-estornar-um="r1"]'));
+ const esc=new e.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true});j.dispatchEvent(esc);await settle();
+ assert.equal(esc.defaultPrevented,true);assert.equal(e.janela('pr-pedido'),j,'o Esc volta, não fecha');assert.ok(j.querySelector('.pr-tabela'));assert.equal(e.calls(`${ROTA}/r1`,'DELETE').length,0);
+ await e.click(j.querySelector('[data-pr-estornar-um="r1"]'));await e.ir(j);
+ assert.equal(e.calls(`${ROTA}/r1`,'DELETE').length,1);
+ assert.equal(j.querySelector('[data-pr-sub]').textContent,'1 reembolso · nada a estornar (só os novos não pagos)');
+ assert.deepEqual([...j.querySelectorAll('.pr-tabela tbody tr')].map(tr=>tr.children[4].textContent),['Pago']);
+ await e.click(j.querySelector('[data-pr-cancelar]'));assert.equal(e.janela('pr-pedido'),null);
+ // Sem reembolso nenhum: a frase no lugar da lista e o bloco de incluir; centros diferentes pedem a escolha.
+ e.r.doPedido.centros=[{id:'c-mala',nome:'Mala'},{id:'c-cel',nome:'Celular'}];e.r.itens=e.r.itens.filter(i=>i.id!=='r2');
+ await e.click(cel('261130KQCTTCRB'));
+ const v=e.janela('pr-pedido');
+ assert.equal(v.querySelector('[data-pr-sub]').textContent,'Sem reembolso: inclua abaixo');assert.equal(v.querySelector('.pr-tabela'),null);
+ assert.deepEqual([...e.campo(v,'centro_custo_id').options].map(o=>o.textContent),['Escolha…','Mala','Celular']);
+ e.campo(v,'tipo_id').value='t-cli';await e.change(e.campo(v,'tipo_id'));await e.type(e.campo(v,'valor'),'-5,00');await e.ir(v);
+ assert.equal(e.erro(v),'Escolha o Centro de custo.');
+ // O pedido que o DaVinci não acha: a janela diz e não deixa incluir.
+ await e.click(v.querySelector('[data-pr-fechar]'));e.r.doPedido['2611SEMNUMERO']=404;
+ await e.click(cel('2611SEMNUMERO'));
+ const n=e.janela('pr-pedido');assert.equal(n.querySelector('.pr-aviso.is-erro').textContent,'Pedido não encontrado: confira o número.');assert.equal(n.querySelector('[data-pr-ir]').disabled,true);
+});
+
+test('M-752: the old address of DaVinci opens Pedidos already on Reembolsos — by the message of the frame (only from the site itself and from the frame) and by ?subaba=reembolsos on the first load, which leaves the address',async()=>{
+ const e=await setup({davinci:true});
+ await e.mensagem({tipo:'erp-abrir-subaba',subaba:'reembolsos'},{postMessage(){}});await e.mensagem({tipo:'erp-abrir-subaba',subaba:'reembolsos'},e.pai,'https://outro.test');
+ await e.mensagem({tipo:'erp-abrir-subaba',subaba:'outra'});
+ assert.equal(e.w.__pr.subaba(),'pedidos');
+ await e.mensagem({tipo:'erp-abrir-subaba',subaba:'reembolsos'});
+ assert.deepEqual(e.subabas(),['Manutenção','Pedidos','Gerente','Reembolsos*']);assert.equal(e.calls(ROTA,'GET').length,1);assert.ok(e.d.querySelector('table[data-pr-grid]'));
+ // Entrar de novo em Pedidos pelo menu do DaVinci volta à subaba Pedidos, como sempre.
+ await e.mensagem({tipo:'erp-entrou-pedidos'});assert.equal(e.w.__pr.subaba(),'pedidos');
+ // A primeira carga com ?subaba=reembolsos.
+ const p=await setup({busca:'?embed=1&subaba=reembolsos'});
+ assert.deepEqual(p.subabas(),['Manutenção','Pedidos','Gerente','Reembolsos*']);assert.equal(p.w.location.search,'?embed=1');assert.match(p.w.location.hash,/^#orders/);
+ // Quem só consulta a Pedidos não tem a subaba: fica na Pedidos.
+ const c=await setup({me:SO_PEDIDOS,busca:'?embed=1&subaba=reembolsos'});
+ assert.equal(c.w.__pr.subaba(),'pedidos');assert.equal(c.calls(ROTA).length,0);
+});

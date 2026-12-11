@@ -641,6 +641,10 @@ _CLEANUP_TABLES = (
     "pricing_accounts",
     # 0607 (M-727): as contas do Financeiro apontam para o centro de custo e para o cadastro
     # Financeiro (RESTRICT): saem antes dos dois; o cadastro (0606, M-726) logo depois.
+    # 0615 (M-748): os reembolsos apontam para a conta (SET NULL), o tipo e o centro de custo
+    # (RESTRICT): saem antes dos três. A virada (uma linha) junto.
+    "reembolsos",
+    "reembolso_virada",
     "financeiro_contas",
     "financeiro_agentes",
     # 0614 (M-746): os tipos de reembolso (Cadastros › Pedidos › Reembolso); o teste põe os dele.

@@ -196,6 +196,9 @@ class RefundPatch(BaseModel):
 class RefundPage(BaseModel):
     items: list[RefundOut]
     total: int
+    # M-749 (Prévia 142, Parte D): depois da migração para Pedidos › Reembolsos a tela antiga só
+    # mostra (as rotas de incluir, editar e excluir recusam com 409 `so_leitura`).
+    so_leitura: bool = False
     limit: int
     offset: int
     platforms: list[str]

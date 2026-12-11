@@ -58,10 +58,14 @@ const produtoInicial = ref('')
 const gerenteInicial = ref('')
 // M-724: a do Pedidos › Gerente com que o quadro da Pedidos nasce (o sino antes de a Pedidos abrir).
 const gerentePedidosInicial = ref('')
+// M-752: a subaba com que o quadro da Pedidos nasce (/erp-pedidos?subaba=reembolsos antes de a Pedidos abrir).
+const subabaPedidosInicial = ref('')
 function origem(caminho: string) {
   if (caminho === PEDIDOS && pedidoInicial.value) return `/erp?embed=1#orders/store/${pedidoInicial.value}`
   if (caminho === PEDIDOS && gerentePedidosInicial.value)
     return `/erp?embed=1&gerente=${gerentePedidosInicial.value}#orders/store`
+  if (caminho === PEDIDOS && subabaPedidosInicial.value)
+    return `/erp?embed=1&subaba=${subabaPedidosInicial.value}#orders/store`
   if (caminho === PRODUTOS && produtoInicial.value)
     return `/erp?embed=1#products/${encodeURIComponent(produtoInicial.value)}`
   if (caminho === PRODUTOS && gerenteInicial.value) return `/erp?embed=1&gerente=${gerenteInicial.value}#products`
@@ -205,6 +209,30 @@ watch(
     else gerenteInicial.value = aba
     const { gerente: _gerente, ...resto } = route.query
     navigateTo({ path: caminho, query: resto, hash: route.hash }, { replace: true })
+  },
+  { immediate: true },
+)
+// M-752 (11/12/2026, Prévia 142, Parte G): /erp-pedidos?subaba=reembolsos abre a Pedidos já na subaba Reembolsos
+// (o aviso da tela Reembolso antiga e, quando ela sair do menu, o endereço /reembolso). Só para quem abre o Pedidos
+// inteiro (a subaba é de lá; o ERP confere de novo: pedidos2.js pvAbrirSubaba). Como o sino do Gerente: com o quadro
+// carregado, a mensagem {tipo: 'erp-abrir-subaba'}; senão, o quadro nasce com o ?subaba=. Depois, o ?subaba= sai do
+// endereço do DaVinci. Este watch vem depois do da M-693 ('erp-entrou-pedidos', que volta à subaba Pedidos).
+function subabaPedida(): string {
+  if (route.path !== PEDIDOS) return ''
+  const s = route.query?.subaba
+  return String((Array.isArray(s) ? s[0] : s) ?? '') === 'reembolsos' ? 'reembolsos' : ''
+}
+watch(
+  subabaPedida,
+  (subaba) => {
+    if (!subaba) return
+    if (completo.value) {
+      const quadro = abertas.value.includes(PEDIDOS) ? quadros[PEDIDOS] : null
+      if (quadro?.contentWindow) quadro.contentWindow.postMessage({ tipo: 'erp-abrir-subaba', subaba }, window.location.origin)
+      else subabaPedidosInicial.value = subaba
+    }
+    const { subaba: _subaba, ...resto } = route.query
+    navigateTo({ path: PEDIDOS, query: resto, hash: route.hash }, { replace: true })
   },
   { immediate: true },
 )

@@ -1,0 +1,220 @@
+"""Pedidos › subaba Reembolsos (M-748 a M-751, Prévia 142, Partes C a F).
+
+  GET    /api/pedidos-venda/reembolsos                  a lista inteira (a tela filtra e pagina)
+  GET    /api/pedidos-venda/reembolsos/pedido?numero=   os reembolsos de UM pedido (a janela)
+  GET    /api/pedidos-venda/reembolsos/fornecedores     a lista da janela "Gerar conta a pagar"
+  POST   /api/pedidos-venda/reembolsos                  + Incluir
+  POST   /api/pedidos-venda/reembolsos/excluir-varios   a lixeira ("—" e "Gerar conta")
+  DELETE /api/pedidos-venda/reembolsos/{id}             Estornar da janela (o novo sem conta)
+  POST   /api/pedidos-venda/reembolsos/{id}/conta       Gerar conta (Pagar ou Receber)
+  DELETE /api/pedidos-venda/reembolsos/{id}/conta       Estornar a conta
+
+Quem pode: quem abre o Pedidos inteiro (`deps.erp.require_erp_pedidos`), como a coluna Reembolso
+da lista (routers/pedido_reembolso.py) e as contas de Financeiro › Contas (só administrador). O
+Pedidos de consulta dos grupos não tem esta subaba. As regras: services/reembolsos.py.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Annotated, Any
+from uuid import UUID
+
+import structlog
+from fastapi import APIRouter, Depends, Query, status
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_session
+from app.deps.erp import require_erp_pedidos
+from app.models import User
+from app.models.financeiro_contas import FinanceiroAgente
+from app.models.reembolso import Reembolso
+from app.services import reembolsos as regras
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
+
+logger = structlog.get_logger()
+
+router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
+
+Sessao = Annotated[AsyncSession, Depends(get_session)]
+Quem = Annotated[User, Depends(require_erp_pedidos)]
+
+
+class IncluirIn(BaseModel):
+    pedido: str = Field(max_length=60)
+    tipo_id: UUID | None = None
+    # Como a pessoa digitou ("1.500,00", "-50,00"): quem confere o formato é o servidor.
+    valor: str | None = Field(default=None, max_length=30)
+    observacoes: str | None = Field(default=None, max_length=1000)
+    centro_custo_id: UUID | None = None
+
+
+class PagamentoIn(BaseModel):
+    tipo_pessoa: str | None = Field(default=None, max_length=2)
+    documento: str | None = Field(default=None, max_length=20)
+    forma_pagamento: str | None = Field(default=None, max_length=20)
+    chave_pix: str | None = Field(default=None, max_length=140)
+    banco: str | None = Field(default=None, max_length=80)
+    agencia: str | None = Field(default=None, max_length=20)
+    conta: str | None = Field(default=None, max_length=30)
+
+
+class ContaIn(BaseModel):
+    vencimento: date
+    agente_id: UUID | None = None
+    fornecedor_novo: str | None = Field(default=None, max_length=200)
+    pagamento: PagamentoIn | None = None
+
+
+async def _um(session: AsyncSession, r: Reembolso) -> dict[str, Any]:
+    await session.refresh(r)
+    return regras.saida(r, await regras._mapas(session, [r]))
+
+
+@router.get("/reembolsos")
+async def listar(session: Sessao, _user: Quem) -> dict[str, Any]:
+    await regras.em_dia(session)
+    return {
+        "itens": await regras.lista(session),
+        "tipos": [{"id": str(t.id), "nome": t.nome} for t in await regras.tipos(session)],
+        "pode_editar": True,
+    }
+
+
+@router.get("/reembolsos/pedido")
+async def do_pedido(
+    session: Sessao, _user: Quem, numero: Annotated[str, Query(max_length=60)]
+) -> dict[str, Any]:
+    pedido = await regras.achar_pedido(session, numero)
+    if pedido is None:
+        raise regras.recusa(
+            "pedido_nao_encontrado", "Pedido não encontrado: confira o número.", 404
+        )
+    await regras.em_dia(session)
+    linhas = await regras.do_pedido(session, pedido)
+    m = await regras._mapas(session, linhas)
+    itens = [regras.saida(r, m) for r in linhas]
+    centros = await regras.centros_do_pedido(session, pedido)
+    return {
+        "pedido": {
+            "numero": pedido.numero,
+            "pedido": pedido.do_marketplace,
+            "conta": pedido.apelido,
+            "plataforma": regras.plataforma_de(pedido.marketplace, None, pedido.apelido),
+            "data": regras._dia(pedido.data),
+        },
+        "centros": [{"id": str(c.id), "nome": c.nome} for c in centros],
+        "tipos": [{"id": str(t.id), "nome": t.nome} for t in await regras.tipos(session)],
+        "itens": itens,
+        "soma": round(sum(i["valor"] or 0 for i in itens), 2),
+    }
+
+
+@router.get("/reembolsos/fornecedores")
+async def fornecedores(session: Sessao, _user: Quem) -> dict[str, Any]:
+    """Só o que a janela precisa: o nome e se já tem os dados de pagamento (e o Tipo e o CPF/CNPJ
+    do cadastro, para completar). A chave PIX e a conta do banco não saem daqui."""
+    linhas = (
+        (
+            await session.execute(
+                select(FinanceiroAgente).where(FinanceiroAgente.papel == "fornecedor")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {
+        "fornecedores": [
+            {
+                "id": str(a.id),
+                "nome": a.nome,
+                "tipo_pessoa": a.tipo_pessoa,
+                "documento": a.documento,
+                "com_dados_de_pagamento": a.com_dados_de_pagamento,
+            }
+            for a in sorted(linhas, key=lambda a: regras.chave(a.nome))
+        ]
+    }
+
+
+@router.post("/reembolsos", status_code=status.HTTP_201_CREATED)
+async def incluir(body: IncluirIn, session: Sessao, user: Quem) -> dict[str, Any]:
+    r = await regras.incluir(
+        session,
+        numero=body.pedido,
+        tipo_id=body.tipo_id,
+        valor=body.valor,
+        observacoes=body.observacoes,
+        centro_custo_id=body.centro_custo_id,
+        user_id=user.id,
+    )
+    item = await _um(session, r)
+    await session.commit()
+    logger.info("reembolso_incluido", id=item["id"])
+    return item
+
+
+@router.post("/reembolsos/excluir-varios")
+async def excluir_varios(body: LoteIn, session: Sessao, _user: Quem) -> dict[str, Any]:
+    async def conferir_um(id_: str) -> str:
+        r = await regras._buscar(session, id_uuid(id_))
+        return regras.TEXTO_DO_ESTADO[regras.estado(r, await regras._conta_de(session, r))]
+
+    async def fazer_um(id_: str) -> None:
+        await regras.excluir(session, id_uuid(id_))
+
+    async def nomes(ids: list[str]) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for i in ids:
+            try:
+                r = await session.get(Reembolso, UUID(i))
+            except ValueError:
+                r = None
+            if r is not None:
+                out[i] = f"{r.pedido or 'pedido interno'} · {regras.brl(r.valor)}"
+        return out
+
+    return await responder_lote(
+        body, fazer_um=fazer_um, conferir_um=conferir_um, nomes=nomes, sessao=session
+    )
+
+
+@router.delete("/reembolsos/{id_}", status_code=status.HTTP_204_NO_CONTENT)
+async def estornar(id_: UUID, session: Sessao, _user: Quem) -> None:
+    """O Estornar da janela "Reembolsos do pedido": apaga o reembolso NOVO ainda sem conta."""
+    await regras.excluir(session, id_, so_novo=True)
+    await session.commit()
+    logger.info("reembolso_estornado", id=str(id_))
+
+
+@router.post("/reembolsos/{id_}/conta", status_code=status.HTTP_201_CREATED)
+async def gerar_conta(id_: UUID, body: ContaIn, session: Sessao, user: Quem) -> dict[str, Any]:
+    r, conta, agente = await regras.gerar_conta(
+        session,
+        id_,
+        vencimento=body.vencimento,
+        agente_id=body.agente_id,
+        fornecedor_novo=body.fornecedor_novo,
+        dados_pagamento=body.pagamento.model_dump(exclude_unset=True) if body.pagamento else None,
+        user_id=user.id,
+    )
+    onde = "Pagar" if conta.tipo == "pagar" else "Receber"
+    aviso = (
+        f"R$ {regras.brl(conta.valor)} em Contas › {onde} para {agente.nome},"
+        f" vencimento {conta.vencimento.strftime('%d/%m/%Y')}"
+    )
+    item = await _um(session, r)
+    await session.commit()
+    logger.info("reembolso_conta_gerada", id=str(id_), tipo=conta.tipo)
+    return {"item": item, "aviso": aviso}
+
+
+@router.delete("/reembolsos/{id_}/conta")
+async def estornar_conta(id_: UUID, session: Sessao, _user: Quem) -> dict[str, Any]:
+    r = await regras.estornar_conta(session, id_)
+    item = await _um(session, r)
+    await session.commit()
+    logger.info("reembolso_conta_estornada", id=str(id_))
+    return {"item": item}

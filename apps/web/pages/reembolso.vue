@@ -58,6 +58,8 @@ type RefundRow = {
 type RefundPage = {
   items: RefundRow[]
   total: number
+  // M-749: depois da migração para Pedidos › Reembolsos a tela só mostra (a API antiga não manda).
+  so_leitura?: boolean
   limit: number
   offset: number
   platforms: string[]
@@ -107,10 +109,18 @@ type ConferidoFilter = 'all' | 'true' | 'false'
 const PAGE_SIZE = 100
 
 const { api } = useApi()
-const canEdit = useCan('reembolso', 'edit')
+// M-749 (Prévia 142, Parte D, 11/12/2026): depois que os reembolsos antigos migram para Pedidos › Reembolsos,
+// esta tela fica só de leitura (a API diz `so_leitura` na lista e recusa incluir, editar e excluir). O que já
+// dependia de editar (adicionar, os campos, o Finalizado) desliga junto; aprovar o reembolso do Atendimento
+// (só o ADM) continua, porque é do Atendimento.
+const podeEditar = useCan('reembolso', 'edit')
+const soLeitura = ref(false)
+const canEdit = computed(() => podeEditar.value && !soLeitura.value)
 
 // Coluna "Situação Bling" restrita a estes usuários.
 const _auth = useAuthStore()
+// M-749: o link do aviso só para quem abre o Pedidos inteiro (a subaba Reembolsos é de lá).
+const temReembolsosNovos = computed(() => _auth.user?.erp === true)
 const SITUACAO_BLING_USERS = [
   'spectrum77@tuta.com',
   'joffer4@tuta.com',
@@ -352,6 +362,7 @@ async function load() {
     const res = await api<RefundPage>(`/api/refunds?${params.toString()}`)
     items.value = res.items
     total.value = res.total
+    soLeitura.value = res.so_leitura === true
     platforms.value = res.platforms
     totalPrejuizo.value = res.total_prejuizo
     totalReembolso.value = res.total_reembolso
@@ -631,6 +642,16 @@ async function saveRow(row: RefundRow): Promise<void> {
         </Button>
       </template>
     </PageHeader>
+
+    <p
+      v-if="soLeitura"
+      class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
+      data-so-leitura
+    >
+      Esta tela ficou só de leitura: os reembolsos agora são lançados em
+      <NuxtLink v-if="temReembolsosNovos" to="/erp-pedidos?subaba=reembolsos" class="font-medium underline">Pedidos › Reembolsos</NuxtLink>
+      <span v-else class="font-medium">Pedidos › Reembolsos</span>.
+    </p>
 
     <div v-if="error" class="flex items-center gap-2 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-400">
       <AlertCircle class="size-4" />

@@ -100,6 +100,14 @@ async def test_0614_desce_e_sobe_com_a_carga(db):
         await conn.run_sync(_rodar, funcao)
         await db.commit()
 
+    # A 0615 (a tabela `reembolsos`, que aponta para os tipos) desce antes e sobe depois.
+    spec = importlib.util.spec_from_file_location(
+        "migration_0615", _RAIZ / "alembic/versions/0615_reembolsos.py"
+    )
+    depois = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(depois)
+    depois.SCHEMA = schema
+    await _passo(depois.downgrade)
     await _passo(mod.downgrade)
     assert not await tem_tabela()
     assert not set(mod.CAMPOS_PAGAMENTO) & await colunas()
@@ -112,6 +120,7 @@ async def test_0614_desce_e_sobe_com_a_carga(db):
     )
     await db.commit()
     await _passo(mod.upgrade)
+    await _passo(depois.upgrade)
     assert await tem_tabela()
     assert set(mod.CAMPOS_PAGAMENTO) <= await colunas()
     nomes = [n for (n,) in await db.execute(text("SELECT nome FROM reembolso_tipos"))]
@@ -148,12 +157,14 @@ async def test_0614_desce_e_sobe_com_a_carga(db):
         )
     )
     await db.commit()
+    await _passo(depois.downgrade)
     await _passo(mod.downgrade)
     restam = [
         n for (n,) in await db.execute(text("SELECT nome FROM financeiro_agentes ORDER BY 1"))
     ]
     assert restam == ["Amazon", "shopee"]
     await _passo(mod.upgrade)
+    await _passo(depois.upgrade)
     total = await db.scalar(text("SELECT count(*) FROM financeiro_agentes WHERE papel = 'cliente'"))
     assert total == 4
     await db.commit()

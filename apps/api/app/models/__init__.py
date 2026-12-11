@@ -376,7 +376,7 @@ from app.models.produto_regras import (
     ProdutoSemCertificado,
 )
 from app.models.produto_troca_tag import ProdutoTrocaTag, ProdutoTrocaTagItem
-from app.models.reembolso import ReembolsoTipo
+from app.models.reembolso import Reembolso, ReembolsoTipo, ReembolsoVirada
 from app.models.refund import Refund
 from app.models.segment import Segment
 from app.models.situacao_bling import SituacaoBling
@@ -711,7 +711,9 @@ __all__ = [
     "ChamadoRevisao",
     "ChamadoRevisaoDia",
     "ChamadoPedido",
+    "Reembolso",
     "ReembolsoTipo",
+    "ReembolsoVirada",
     "Refund",
     "Segment",
     "STATUS_EM_VOO",

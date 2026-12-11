@@ -787,8 +787,13 @@ def test_m141_obrigatorio_vazio_sem_borda_vermelha():
     # lista de pedidos (.pm-grid), não o cadastro do Produto: as regras .pm-grid ficam fora desta
     # conta, e fora delas o único vermelho continua sendo a lixeira da Estrutura.
     fora_da_manutencao = re.sub(r"\.pm-grid [^{}]*\{[^{}]*\}", "", css)
+    # M-748 e M-751 (11/12/2026): o Valor negativo dos Reembolsos do Pedidos é vermelho (pedido do
+    # dono: "negativo vermelho, positivo verde"). É a letra do valor (.pr-valor), não uma borda do
+    # cadastro: também fica fora desta conta.
+    fora_da_manutencao = fora_da_manutencao.replace(".pr-valor.is-neg{color:rgb(220,38,38)}", "")
     assert fora_da_manutencao.count("rgb(220,38,38)") == 1
-    assert css.count("rgb(220,38,38)") == 2
+    assert css.count("rgb(220,38,38)") == 3
+    assert ".pr-valor.is-neg{color:rgb(220,38,38)}" in css
     assert ".pm-grid .pm-valor-campo[aria-invalid=true]{border-color:rgb(220,38,38)}" in css
     assert "border-radius:4px;background:none;color:rgb(220,38,38);" in css
     # A borda de todas as caixas do cadastro (obrigatórias ou não) continua a mesma.

@@ -391,9 +391,12 @@ async def list_refunds(
             out.situacao_bling = situacoes.get(item.pedido_bling)
         out_items.append(out)
 
+    from app.services import reembolsos
+
     return RefundPage(
         items=out_items,
         total=int(total or 0),
+        so_leitura=await reembolsos.virada(session) is not None,
         limit=limit,
         offset=offset,
         platforms=platforms,
@@ -784,12 +787,30 @@ async def get_order_cost(
     )
 
 
+async def _so_leitura_depois_da_virada(session: AsyncSession) -> None:
+    """M-749 (Prévia 142, Parte D): depois da migração para Pedidos › Reembolsos, a tela antiga
+    fica só de leitura (sem incluir, editar, finalizar nem excluir) até sair do menu (M-752). Os
+    lançamentos automáticos e o Atendimento não passam por estas rotas."""
+    from app.services import reembolsos
+
+    if await reembolsos.virada(session) is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={
+                "code": "so_leitura",
+                "message": "A tela Reembolso ficou só de leitura: use Pedidos › Reembolsos.",
+            },
+        )
+
+
+
 @router.post("", response_model=RefundOut, status_code=status.HTTP_201_CREATED)
 async def create_refund(
     body: RefundCreate,
     session: Annotated[AsyncSession, Depends(get_session)],
     u: Annotated[User, Depends(require_permission("reembolso", "edit"))],
 ) -> RefundOut:
+    await _so_leitura_depois_da_virada(session)
     agora = datetime.now(UTC)
     # 17/11/2026 (3/6): o reembolso Cliente lançado por aqui segue o limite do
     # ADM da conversa; o ADM que lança já aprova (decisão 3), como lá.
@@ -844,6 +865,7 @@ async def patch_refund(
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(require_permission("reembolso", "edit"))],
 ) -> RefundOut:
+    await _so_leitura_depois_da_virada(session)
     # Só a linha que a pessoa enxerga na lista (o recorte de equipe): a de
     # outra equipe é "não encontrada" (30/10/2026).
     onde = [Refund.id == refund_id]
@@ -967,6 +989,7 @@ async def delete_refund(
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(require_permission("reembolso", "delete"))],
 ) -> None:
+    await _so_leitura_depois_da_virada(session)
     onde = [Refund.id == refund_id]
     team_clause = _team_scope_clause(await resolve_team_scope(session, _u), _u.id)
     if team_clause is not None:

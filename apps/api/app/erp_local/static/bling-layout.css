@@ -1189,6 +1189,32 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pm-grid .pm-fin-botao:hover{background:rgb(243,244,246);filter:none}
 .product-supplier-dialog.pm-fin-dialog{width:min(860px,calc(100vw - 48px));padding:20px 24px;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;line-height:16px;color:rgb(15,23,41)}
 .pm-fin-dialog:focus{outline:none}
+/* M-748, M-750 e M-751 (11/12/2026): Pedidos › Reembolsos. O Valor com sinal (negativo vermelho, positivo verde), a
+   coluna Contas como texto que age no clique e as janelas (o visual da "Finalizar manutenção"). */
+.pr-valor{font-variant-numeric:tabular-nums}
+.pr-valor.is-neg{color:rgb(220,38,38)}
+.pr-valor.is-pos{color:rgb(22,163,74)}
+.pr-grid td.pr-contas,.pr-grid td.pr-obs{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pv-grid td.pv-reembolso-celula .pv-link{display:block;width:100%;text-align:right}
+.catalog-bar .pr-lixeira{padding:0 8px}
+.catalog-bar .pr-lixeira:disabled{opacity:.45;cursor:not-allowed}
+.product-supplier-dialog.pr-dialog{width:min(520px,calc(100vw - 48px))}
+.product-supplier-dialog.pr-dialog.pr-pedido-dialog{width:min(760px,calc(100vw - 48px))}
+.pr-dialog .pr-corpo{display:grid;gap:10px;margin-top:10px}
+.pr-dialog .pr-campo{display:grid;gap:4px;margin:0;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,41)}
+.pr-dialog .pr-campo>span{font-size:11px;font-weight:600;color:rgb(55,65,81)}
+.pr-dialog .pr-campo small{font-size:11px;color:rgb(107,114,128)}
+.pr-dialog .pr-campo input,.pr-dialog .pr-campo select{width:100%;height:32px;min-height:32px;margin:0;padding:0 8px;border:1px solid rgb(209,213,219);border-radius:6px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;box-shadow:none}
+.pr-dialog .pr-campo.is-lido output{display:block;min-height:16px;color:rgb(15,23,41);overflow-wrap:anywhere}
+.pr-dialog .pr-bloco{display:grid;gap:10px;margin:4px 0 0;padding:10px 12px;border:1px solid rgb(229,231,235);border-radius:8px}
+.pr-dialog .pr-bloco legend{padding:0 4px;font-size:12px;font-weight:600;color:rgb(15,23,41)}
+.pr-dialog .pr-aviso{margin:0;padding:6px 8px;border:1px solid rgb(252,211,77);border-radius:6px;background:rgb(255,251,235);color:rgb(146,64,14);font-size:12px;line-height:16px}
+.pr-dialog .pr-aviso.is-erro{border-color:rgb(252,165,165);background:rgb(254,242,242);color:rgb(185,28,28)}
+.pr-dialog .pr-nota,.pr-dialog .pr-pergunta{margin:0;font-size:12px;line-height:16px;color:rgb(55,65,81)}
+.pr-dialog .pr-pergunta{font-size:13px;line-height:20px;color:rgb(15,23,41)}
+.pr-dialog .pr-tabela tfoot td{font-weight:600;border-bottom:0}
+.pr-dialog .pm-fin-botao{display:inline-flex;align-items:center;justify-content:center;height:24px;min-height:24px;margin:0;padding:0 8px;border:1px solid rgb(229,231,235);border-radius:6px;background:#fff;color:rgb(15,23,41);box-shadow:none;font:inherit;font-size:12px;font-weight:500;line-height:16px;white-space:nowrap}
+.pr-dialog .pm-fin-botao:hover{background:rgb(243,244,246);filter:none}
 .product-supplier-dialog.pm-fin-dialog h2{margin:0 40px 2px 0;font-size:16px;font-weight:600;line-height:24px;color:rgb(15,23,41)}
 .pm-fin-dialog .pm-fin-x{position:absolute;top:14px;right:14px;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;min-height:28px;margin:0;padding:0;border:0;border-radius:6px;background:none;color:rgb(107,114,128);box-shadow:none;font-size:20px;font-weight:400;line-height:1}
 .pm-fin-dialog .pm-fin-x:hover{background:rgb(243,244,246);color:rgb(15,23,41);filter:none}

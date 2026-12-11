@@ -1,0 +1,772 @@
+"""M-748 a M-751 (Prévia 142, Partes C a F): a tabela nova de reembolsos — a subaba Pedidos ›
+Reembolsos (lista, + Incluir, lixeira), a migração das linhas antigas, a coluna Contas (Gerar
+conta, Estornar) e a soma da coluna Reembolso. A migration 0615 roda de verdade (desce e sobe)."""
+
+from __future__ import annotations
+
+import importlib.util
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
+from fastapi import HTTPException
+from sqlalchemy import func, select, text
+
+from app.config import get_settings
+from app.models import BlingOrder, Devolution, Refund, UserRole
+from app.models.centro_custo import CentroCusto
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.reembolso import Reembolso, ReembolsoTipo, ReembolsoVirada
+from app.services import erp_acesso
+from app.services import reembolsos as regras
+
+_RAIZ = Path(__file__).resolve().parent.parent
+_MIGRATION = _RAIZ / "alembic/versions/0615_reembolsos.py"
+ROTA = "/api/pedidos-venda/reembolsos"
+SOMA = "/api/pedidos-venda/reembolso"
+CNPJ = "11.222.333/0001-81"
+
+
+@pytest.fixture
+async def harry(db, make_user, auth_as, monkeypatch):
+    """Administrador liberado no ERP: abre o Pedidos inteiro."""
+    u = await make_user(role=UserRole.ADMIN, email="harry@davinci-test.com")
+    monkeypatch.setattr(erp_acesso, "usuarios_liberados", lambda: frozenset({u.email}))
+    auth_as(u)
+    return u
+
+
+@pytest.fixture
+async def base(db):
+    """Os 5 tipos, dois centros de custo e três pedidos (um com dois centros, um sem produto)."""
+    tipos = {n: ReembolsoTipo(nome=n) for n in regras.CLIENTE_DA_PLATAFORMA and ()}
+    for nome in ("Cliente", "Extraviado", "Logística", "Manutenção", "Sucata"):
+        tipos[nome] = ReembolsoTipo(nome=nome)
+    centros = {n: CentroCusto(nome=n) for n in ("Celular", "Mala")}
+    db.add_all([*tipos.values(), *centros.values()])
+    db.add_all(
+        [
+            BlingOrder(
+                bling_id=1,
+                numero="313500",
+                numeroloja="261024E8WWBNPK",
+                data=datetime(2026, 12, 1, 15, tzinfo=UTC),
+                item_codigo="dg010.pi",
+                item_index=0,
+            ),
+            BlingOrder(
+                bling_id=2,
+                numero="313501",
+                numeroloja="2000019926924118",
+                item_codigo="dg020.pi",
+                item_index=0,
+            ),
+            BlingOrder(
+                bling_id=3,
+                numero="313501",
+                numeroloja="2000019926924118",
+                item_codigo="b007.20",
+                item_index=1,
+            ),
+            BlingOrder(bling_id=4, numero="313502", numeroloja="260808RXSGH0JK", item_index=0),
+        ]
+    )
+    await db.commit()
+    return {"tipos": tipos, "centros": centros}
+
+
+def _corpo(base, pedido="261024E8WWBNPK", valor="-50,00", tipo="Cliente", **mais):
+    return {"pedido": pedido, "tipo_id": str(base["tipos"][tipo].id), "valor": valor, **mais}
+
+
+# ------------------------------------------------------------------ o que é puro
+
+
+def test_o_valor_da_tela():
+    assert regras.valor_da_tela("1.500,00") == Decimal("1500.00")
+    assert regras.valor_da_tela(" -50,00 ") == Decimal("-50.00")
+    assert regras.valor_da_tela("R$ 1.234.567,8") == Decimal("1234567.80")
+    assert regras.valor_da_tela("70") == Decimal("70.00")
+    for ruim in ("", None, "0", "0,00", "abc", "1,500.00", "12,345", "1.50,00", "--5", "5-"):
+        with pytest.raises(HTTPException) as e:
+            regras.valor_da_tela(ruim)
+        assert e.value.detail["mensagem"] == "Valor inválido. Use o formato 1.500,00 ou -50,00."
+    assert regras.brl(Decimal("1234.5")) == "1.234,50"
+    assert regras.brl(-50) == "-50,00"
+    assert regras.brl(1281.35) == "1.281,35"
+
+
+def test_as_partes_da_linha_antiga():
+    # Só Prejuízo → Valor = −Prejuízo; só Reembolso → Valor = Reembolso; os dois → duas linhas.
+    assert regras.partes_do_antigo(130.0, 0) == [regras.Parte("prejuizo", Decimal("-130.00"), None)]
+    assert regras.partes_do_antigo(None, -40.0) == [
+        regras.Parte("reembolso", Decimal("-40.00"), None)
+    ]
+    assert regras.partes_do_antigo(1180.0, 1281.35) == [
+        regras.Parte("prejuizo", Decimal("-1180.00"), "Prejuízo"),
+        regras.Parte("reembolso", Decimal("1281.35"), "Reembolso da plataforma"),
+    ]
+    assert regras.partes_do_antigo(0, None) == [regras.Parte("vazio", None, None)]
+
+
+def test_o_chamado_a_plataforma_e_a_chave():
+    url = "https://www.mercadolivre.com.br/cases/detail/"
+    assert regras.chamado_da_url(url + "412345678") == "412345678"
+    assert regras.chamado_da_url(url + "Chamado - 55123") == "55123"
+    assert regras.chamado_da_url(None) is None
+    assert regras.chamado_da_url("sem chamado") is None
+    assert regras.chave("Logistica") == regras.chave("Logística")
+    assert regras.plataforma_de("ml", None, None) == "Mercado Livre"
+    assert regras.plataforma_de(None, "TikTok", None) == "TikTok Shop"
+    assert regras.plataforma_de(None, None, "Shopee ATV") == "Shopee"
+    assert regras.plataforma_de(None, None, "ML Marquezini") == "Mercado Livre"
+    assert regras.plataforma_de(None, None, "Temu 1") == "Temu"
+    assert regras.plataforma_de(None, None, "Loja 205660518") is None
+    assert (
+        regras.observacao_da_conta("Cliente", "261024E8WWBNPK", "412")
+        == "Reembolso Cliente · pedido 261024E8WWBNPK · Chamado 412"
+    )
+    assert regras.observacao_da_conta("Sucata", "X1", None) == "Reembolso Sucata · pedido X1"
+
+
+# ------------------------------------------------------------------ a migration 0615
+
+
+def _carregar():
+    spec = importlib.util.spec_from_file_location("migration_0615", _MIGRATION)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_0615_na_corrente_com_uma_ponta_so():
+    mod = _carregar()
+    assert mod.revision == "0615_reembolsos"
+    assert mod.down_revision == "0614_reembolso_tipos_pagamento_fornecedor"
+    cfg = Config(str(_RAIZ / "alembic.ini"))
+    cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
+    pontas = ScriptDirectory.from_config(cfg).get_heads()
+    assert pontas == ["0615_reembolsos"], pontas
+
+
+async def test_0615_desce_e_sobe(db):
+    mod = _carregar()
+    schema = get_settings().database_schema
+    mod.SCHEMA = schema
+
+    def _rodar(conn, funcao):
+        with Operations.context(MigrationContext.configure(conn)):
+            funcao()
+
+    async def _passo(funcao) -> None:
+        conn = await db.connection()
+        await conn.run_sync(_rodar, funcao)
+        await db.commit()
+
+    async def tabelas() -> set[str]:
+        linhas = await db.execute(
+            text(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema = :s"
+                " AND table_name IN ('reembolsos', 'reembolso_virada')"
+            ),
+            {"s": schema},
+        )
+        return {t for (t,) in linhas}
+
+    async def tem_coluna() -> bool:
+        return bool(
+            await db.scalar(
+                text(
+                    "SELECT 1 FROM information_schema.columns WHERE table_schema = :s"
+                    " AND table_name = 'financeiro_contas' AND column_name = 'reembolso_id'"
+                ),
+                {"s": schema},
+            )
+        )
+
+    await _passo(mod.downgrade)
+    assert await tabelas() == set()
+    assert not await tem_coluna()
+    await _passo(mod.upgrade)
+    assert await tabelas() == {"reembolsos", "reembolso_virada"}
+    assert await tem_coluna()
+    indices = {
+        i
+        for (i,) in await db.execute(
+            text("SELECT indexname FROM pg_indexes WHERE schemaname = :s"), {"s": schema}
+        )
+    }
+    assert {
+        "uq_reembolsos_origem_ref",
+        "uq_reembolsos_conta_id",
+        "uq_reembolsos_lancamento_id",
+        "uq_financeiro_contas_reembolso_id",
+    } <= indices
+    # A tabela que a migration cria aceita o que o modelo grava (e as travas valem).
+    db.add(Reembolso(valor=Decimal("-10.00"), origem="tela"))
+    await db.commit()
+    with pytest.raises(Exception, match="ck_reembolsos_origem_valida"):
+        await db.execute(text("INSERT INTO reembolsos (origem) VALUES ('outra')"))
+    await db.rollback()
+    await db.execute(text("INSERT INTO reembolso_virada (por) VALUES ('teste')"))
+    await db.commit()
+    with pytest.raises(Exception, match="reembolso_virada"):
+        await db.execute(text("INSERT INTO reembolso_virada (id, por) VALUES (2, 'outra')"))
+    await db.rollback()
+
+
+# ------------------------------------------------------------------ a subaba: lista e + Incluir
+
+
+async def test_incluir_e_a_lista(client, db, harry, base):
+    r = await client.post(ROTA, json=_corpo(base, observacoes="  combinado no chat  "))
+    assert r.status_code == 201, r.text
+    item = r.json()
+    assert item["pedido"] == "261024E8WWBNPK"
+    assert item["pedido_interno"] == "313500"
+    assert item["tipo"] == "Cliente"
+    assert item["valor"] == -50.0
+    assert item["centro"] == "Celular"  # o do produto do pedido (dg…)
+    assert item["observacoes"] == "combinado no chat"
+    assert item["data"] == regras.hoje().isoformat()
+    # O incluído é NOVO: a coluna Contas mostra "Gerar conta".
+    assert (item["antigo"], item["estado"], item["contas"]) == (False, "gerar", "Gerar conta")
+    assert item["contas_dica"] == "Valor negativo: clique para gerar em Contas › Pagar"
+    # Pelo número do sistema o pedido também é achado; positivo gera em Receber.
+    r2 = await client.post(ROTA, json=_corpo(base, pedido="313500", valor="1.281,35"))
+    assert r2.status_code == 201, r2.text
+    assert r2.json()["pedido"] == "261024E8WWBNPK"
+    assert r2.json()["contas_dica"] == "Valor positivo: clique para gerar em Contas › Receber"
+
+    lista = (await client.get(ROTA)).json()
+    assert [i["valor"] for i in lista["itens"]] == [1281.35, -50.0]  # a mais nova em cima
+    assert [t["nome"] for t in lista["tipos"]] == [
+        "Cliente",
+        "Extraviado",
+        "Logística",
+        "Manutenção",
+        "Sucata",
+    ]
+    assert lista["pode_editar"] is True
+
+
+async def test_incluir_recusa_o_que_esta_errado(client, db, harry, base):
+    for ruim in ("0", "", "1,500.00", "abc"):
+        r = await client.post(ROTA, json=_corpo(base, valor=ruim))
+        assert r.status_code == 422, ruim
+        assert r.json()["detail"]["mensagem"] == regras.VALOR_INVALIDO
+    r = await client.post(ROTA, json=_corpo(base, pedido="NAOEXISTE"))
+    assert (r.status_code, r.json()["detail"]["code"]) == (404, "pedido_nao_encontrado")
+    r = await client.post(ROTA, json={"pedido": "313500", "valor": "-5,00"})
+    assert (r.status_code, r.json()["detail"]["code"]) == (422, "tipo_obrigatorio")
+    assert (await db.scalar(select(func.count()).select_from(Reembolso))) == 0
+
+
+async def test_o_centro_de_custo_do_pedido(client, db, harry, base):
+    # Produtos de centros diferentes: a tela precisa escolher (a recusa traz as opções).
+    r = await client.post(ROTA, json=_corpo(base, pedido="2000019926924118"))
+    assert r.status_code == 422, r.text
+    detalhe = r.json()["detail"]
+    assert detalhe["code"] == "escolher_centro"
+    assert [c["nome"] for c in detalhe["centros"]] == ["Celular", "Mala"]
+    mala = str(base["centros"]["Mala"].id)
+    r = await client.post(ROTA, json=_corpo(base, pedido="2000019926924118", centro_custo_id=mala))
+    assert (r.status_code, r.json()["centro"]) == (201, "Mala")
+    # O centro que não é de nenhum produto do pedido não entra.
+    r = await client.post(ROTA, json=_corpo(base, centro_custo_id=mala))
+    assert (r.status_code, r.json()["detail"]["code"]) == (422, "centro_invalido")
+    # Pedido sem produto: sem centro ("—").
+    r = await client.post(ROTA, json=_corpo(base, pedido="260808RXSGH0JK"))
+    assert (r.status_code, r.json()["centro"]) == (201, None)
+    # A janela do pedido traz os centros e os reembolsos dele, com a soma.
+    j = (await client.get(ROTA + "/pedido", params={"numero": "2000019926924118"})).json()
+    assert j["pedido"]["numero"] == "313501"
+    assert [c["nome"] for c in j["centros"]] == ["Celular", "Mala"]
+    assert (len(j["itens"]), j["soma"]) == (1, -50.0)
+    assert (await client.get(ROTA + "/pedido", params={"numero": "X"})).status_code == 404
+
+
+async def test_so_o_pedidos_inteiro_abre_a_subaba(client, db, base, make_user, auth_as):
+    ver = {"erp_pedidos": {"view": True}, "reembolso": {"view": True, "edit": True}}
+    pessoa = await make_user(role=UserRole.USER, permissions=ver)
+    pessoa.stock_tags = ["pi"]
+    await db.commit()
+    auth_as(pessoa)
+    assert (await client.get(ROTA)).status_code == 403
+    assert (await client.post(ROTA, json=_corpo(base))).status_code == 403
+    assert (await client.get(ROTA + "/fornecedores")).status_code == 403
+    admin = await make_user(role=UserRole.ADMIN, email="outro@davinci-test.com")
+    auth_as(admin)  # administrador que não está na lista do ERP
+    assert (await client.get(ROTA)).status_code == 403
+
+
+# ------------------------------------------------------------------ a coluna Contas
+
+
+async def test_gerar_conta_a_pagar_e_estornar(client, db, harry, base):
+    id_ = (await client.post(ROTA, json=_corpo(base))).json()["id"]
+    sem = FinanceiroAgente(papel="fornecedor", nome="Oficina do Zé")
+    db.add(sem)
+    await db.commit()
+    lista = (await client.get(ROTA + "/fornecedores")).json()["fornecedores"]
+    assert [(f["nome"], f["com_dados_de_pagamento"]) for f in lista] == [("Oficina do Zé", False)]
+    assert "chave_pix" not in lista[0]
+
+    venc = (regras.hoje() + timedelta(days=7)).isoformat()
+    # Fornecedor sem dados de pagamento não gera.
+    r = await client.post(
+        f"{ROTA}/{id_}/conta", json={"vencimento": venc, "agente_id": str(sem.id)}
+    )
+    assert (r.status_code, r.json()["detail"]["code"]) == (422, "fornecedor_sem_dados")
+    # Completando ali mesmo (grava em Cadastros › Financeiro › Fornecedor).
+    pagamento = {
+        "tipo_pessoa": "PJ",
+        "documento": CNPJ,
+        "forma_pagamento": "pix",
+        "chave_pix": "oficina@exemplo.com",
+    }
+    r = await client.post(
+        f"{ROTA}/{id_}/conta",
+        json={"vencimento": venc, "agente_id": str(sem.id), "pagamento": pagamento},
+    )
+    assert r.status_code == 201, r.text
+    j = r.json()
+    dia = (regras.hoje() + timedelta(days=7)).strftime("%d/%m/%Y")
+    assert j["aviso"] == f"R$ 50,00 em Contas › Pagar para Oficina do Zé, vencimento {dia}"
+    assert (j["item"]["estado"], j["item"]["contas"]) == ("pagar", "A pagar")
+    assert j["item"]["contas_dica"] == f"Oficina do Zé · vencimento {dia} · clique para estornar"
+    conta = (await db.execute(select(FinanceiroConta))).scalar_one()
+    assert (conta.tipo, conta.valor, conta.origem) == ("pagar", Decimal("50.00"), "reembolso")
+    assert str(conta.reembolso_id) == id_
+    assert conta.emissao == regras.hoje()
+    assert conta.centro_custo_id == base["centros"]["Celular"].id
+    assert conta.observacao == "Reembolso Cliente · pedido 261024E8WWBNPK"
+    await db.refresh(sem)
+    assert (sem.documento, sem.forma_pagamento, sem.com_dados_de_pagamento) == (
+        "11222333000181",
+        "pix",
+        True,
+    )
+    # Já tem conta: não gera outra, e não sai pela lixeira nem pelo Estornar da janela.
+    r = await client.post(
+        f"{ROTA}/{id_}/conta", json={"vencimento": venc, "agente_id": str(sem.id)}
+    )
+    assert r.status_code == 409
+    lote = (await client.post(ROTA + "/excluir-varios", json={"ids": [id_]})).json()
+    assert lote["excluidos"] == []
+    assert lote["recusados"][0]["motivo"] == "Tem conta aberta: estorne a conta antes."
+    assert (await client.delete(f"{ROTA}/{id_}")).status_code == 409
+
+    r = await client.delete(f"{ROTA}/{id_}/conta")
+    assert (r.status_code, r.json()["item"]["estado"]) == (200, "gerar")
+    assert (await db.scalar(select(func.count()).select_from(FinanceiroConta))) == 0
+    assert (await client.delete(f"{ROTA}/{id_}/conta")).status_code == 409  # nada a estornar
+
+
+async def test_fornecedor_novo_e_conta_apagada_em_contas(client, db, harry, base):
+    id_ = (await client.post(ROTA, json=_corpo(base, valor="-130,00"))).json()["id"]
+    venc = regras.hoje().isoformat()
+    corpo = {
+        "vencimento": venc,
+        "fornecedor_novo": "Técnico Novo",
+        "pagamento": {
+            "tipo_pessoa": "PJ",
+            "documento": CNPJ,
+            "forma_pagamento": "transferencia",
+            "banco": "Banco X",
+            "agencia": "0001",
+            "conta": "12345-6",
+        },
+    }
+    r = await client.post(f"{ROTA}/{id_}/conta", json=corpo)
+    assert r.status_code == 201, r.text
+    novo = (await db.execute(select(FinanceiroAgente))).scalar_one()
+    assert (novo.papel, novo.nome, novo.banco) == ("fornecedor", "Técnico Novo", "Banco X")
+    # Nome repetido não entra.
+    outro = (await client.post(ROTA, json=_corpo(base))).json()["id"]
+    r = await client.post(f"{ROTA}/{outro}/conta", json=corpo)
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "nome_repetido")
+    # A conta excluída em Financeiro › Contas devolve o reembolso para "Gerar conta".
+    await db.execute(text("DELETE FROM financeiro_contas"))
+    await db.commit()
+    itens = {i["id"]: i for i in (await client.get(ROTA)).json()["itens"]}
+    assert itens[id_]["estado"] == "gerar"
+
+
+async def test_gerar_conta_a_receber_com_a_plataforma(client, db, harry, base):
+    db.add(FinanceiroAgente(papel="cliente", nome="Shopee", origem="carga_m747"))
+    db.add_all(
+        [
+            Reembolso(valor=Decimal("1281.35"), plataforma="Shopee", origem="tela", pedido="A1"),
+            Reembolso(valor=Decimal("10.00"), plataforma=None, origem="tela", pedido="A2"),
+            Reembolso(valor=Decimal("10.00"), plataforma="Temu", origem="tela", pedido="A3"),
+        ]
+    )
+    await db.commit()
+    ids = {i["pedido"]: i["id"] for i in (await client.get(ROTA)).json()["itens"]}
+    venc = regras.hoje().isoformat()
+    r = await client.post(f"{ROTA}/{ids['A1']}/conta", json={"vencimento": venc})
+    assert r.status_code == 201, r.text
+    assert r.json()["item"]["estado"] == "receber"
+    assert r.json()["aviso"].startswith("R$ 1.281,35 em Contas › Receber para Shopee, vencimento")
+    conta = (await db.execute(select(FinanceiroConta))).scalar_one()
+    assert (conta.tipo, conta.valor) == ("receber", Decimal("1281.35"))
+    for sem in ("A2", "A3"):
+        r = await client.post(f"{ROTA}/{ids[sem]}/conta", json={"vencimento": venc})
+        assert (r.status_code, r.json()["detail"]["code"]) == (422, "sem_plataforma")
+
+
+# ------------------------------------------------------------------ a migração e a virada
+
+
+def _antigo(**campos):
+    padrao = {
+        "conta": "Shopee ATV",
+        "pedido_bling": "313500",
+        "pedido_marketplace": "261024E8WWBNPK",
+    }
+    return Refund(**{**padrao, **campos})
+
+
+async def _migrar(db) -> regras.Contagem:
+    antigos = (await db.execute(select(Refund).order_by(Refund.created_at))).scalars().all()
+    n = await regras.espelhar_antigos(db, antigos, migracao=True)
+    n += await regras.espelhar_lancamentos(db, migracao=True)
+    await db.commit()
+    return n
+
+
+async def test_a_migracao_das_linhas_antigas(client, db, harry, base):
+    url = "https://www.mercadolivre.com.br/cases/detail/412345678"
+    db.add_all(
+        [
+            _antigo(tipo="Logistica", prejuizo=100.0, reembolso=0, chamado_url=url, conferido=True),
+            _antigo(tipo="Manutenção", prejuizo=0, reembolso=-30.0, observacao="troca de tela"),
+            _antigo(
+                tipo="Extraviado",
+                prejuizo=1180.0,
+                reembolso=1281.35,
+                pedido_bling="313502",
+                pedido_marketplace="260808RXSGH0JK",
+                conferido=True,
+            ),
+            # Pedido interno: sem o número do marketplace, o Pedido fica vazio.
+            _antigo(tipo=None, pedido_bling="287000", pedido_marketplace=None, conta="Sem loja"),
+            _antigo(tipo="Cliente", reembolso=-50.0, pedido_marketplace=None, conferido=False),
+        ]
+    )
+    await db.commit()
+
+    n = await _migrar(db)
+    assert (n.criadas, n.mudadas, n.tiradas) == (6, 0, 0)  # 5 antigas → 6 (uma tinha os dois)
+    # De novo: nada repete.
+    n = await _migrar(db)
+    assert (n.criadas, n.mudadas, n.tiradas) == (0, 0, 0)
+
+    itens = (await client.get(ROTA)).json()["itens"]
+    assert len(itens) == 6
+    assert all(i["antigo"] for i in itens)
+    por = {(i["tipo"], i["valor"]): i for i in itens}
+    logistica = por[("Logística", -100.0)]  # "Logistica" vira "Logística"
+    assert (logistica["contas"], logistica["estado"]) == ("Finalizado", "finalizado")
+    assert (logistica["chamado"], logistica["pedido"]) == ("412345678", "261024E8WWBNPK")
+    assert logistica["centro"] == "Celular"
+    assert logistica["plataforma"] == "Shopee"
+    manut = por[("Manutenção", -30.0)]
+    assert (manut["contas"], manut["contas_dica"]) == ("—", "Reembolso antigo: não gera conta")
+    assert manut["observacoes"] == "troca de tela"
+    # A linha com os dois valores vira duas, com o rótulo de cada uma.
+    assert por[("Extraviado", -1180.0)]["observacoes"] == "Prejuízo"
+    assert por[("Extraviado", 1281.35)]["observacoes"] == "Reembolso da plataforma"
+    assert por[("Extraviado", 1281.35)]["contas"] == "Finalizado"
+    vazio = por[(None, None)]
+    assert (vazio["pedido"], vazio["pedido_interno"]) == (None, "287000")
+    assert (vazio["contas"], vazio["contas_dica"]) == ("—", "Sem valor: não gera conta")
+    # Sem o número do marketplace na linha antiga, vem o do pedido.
+    assert por[("Cliente", -50.0)]["pedido"] == "261024E8WWBNPK"
+    # A antiga nunca gera conta nem estorna; a lixeira tira o "—" e recusa o Finalizado.
+    r = await client.post(
+        f"{ROTA}/{manut['id']}/conta", json={"vencimento": regras.hoje().isoformat()}
+    )
+    assert (r.status_code, r.json()["detail"]["mensagem"]) == (
+        409,
+        "Reembolso antigo: não gera conta.",
+    )
+    assert (await client.delete(f"{ROTA}/{manut['id']}")).status_code == 409
+    lote = (
+        await client.post(
+            ROTA + "/excluir-varios", json={"ids": [manut["id"], logistica["id"], vazio["id"]]}
+        )
+    ).json()
+    assert sorted(lote["excluidos"]) == sorted([manut["id"], vazio["id"]])
+    assert lote["recusados"][0]["motivo"] == "Já foi paga ou recebida: não pode ser excluída."
+    # A excluída não volta na próxima migração (fica guardada e escondida).
+    n = await _migrar(db)
+    assert n.criadas == 0
+    assert len((await client.get(ROTA)).json()["itens"]) == 4
+    # A soma do pedido (M-751): -1.180,00 + 1.281,35 = 101,35.
+    soma = (await client.post(SOMA, json={"numeros": ["260808RXSGH0JK"]})).json()["pedidos"]
+    assert soma == {
+        "313502": {
+            "valor": 101.35,
+            "n": 2,
+            "pedido_bling": "313502",
+            "pedido_marketplace": "260808RXSGH0JK",
+        }
+    }
+
+
+async def test_depois_da_virada_o_automatico_entra_como_novo(client, db, harry, base):
+    velho = _antigo(tipo="Logistica", prejuizo=20.0)
+    db.add(velho)
+    await db.commit()
+    await _migrar(db)
+    db.add(ReembolsoVirada(id=1, por="teste"))
+    await db.commit()
+
+    novo = _antigo(tipo="Extraviado", prejuizo=300.0)
+    gemeo = _antigo(
+        tipo="Manutenção", prejuizo=0, reembolso=-70.0
+    )  # o custo é a linha do lançamento
+    garantia = _antigo(tipo="Manutenção", prejuizo=45.0, motivo="Garantia US-26-0006")
+    db.add_all([novo, gemeo, garantia])
+    # A linha antiga que ganhou o reembolso da plataforma depois da virada: a parte nova é NOVA.
+    velho.reembolso = 20.0
+    await db.commit()
+
+    itens = (await client.get(ROTA)).json()["itens"]  # a leitura traz o que nasceu
+    por = {(i["tipo"], i["valor"]): i for i in itens}
+    assert set(por) == {
+        ("Logística", -20.0),
+        ("Logística", 20.0),
+        ("Extraviado", -300.0),
+        ("Manutenção", -45.0),
+    }
+    assert por[("Logística", -20.0)]["antigo"] is True
+    assert (por[("Logística", 20.0)]["antigo"], por[("Logística", 20.0)]["contas"]) == (
+        False,
+        "Gerar conta",
+    )
+    assert por[("Extraviado", -300.0)]["contas"] == "Gerar conta"
+    assert por[("Manutenção", -45.0)]["observacoes"] == "Garantia US-26-0006"
+
+    # O valor que muda na antiga muda aqui; com conta aberta, fica como está.
+    novo.prejuizo = 310.0
+    garantia.prejuizo = 60.0
+    db.add(
+        FinanceiroAgente(
+            papel="fornecedor",
+            nome="F",
+            tipo_pessoa="PJ",
+            documento="11222333000181",
+            forma_pagamento="pix",
+            chave_pix="f@exemplo.com",
+        )
+    )
+    await db.commit()
+    forn = (await db.execute(select(FinanceiroAgente))).scalar_one()
+    r = await client.post(
+        f"{ROTA}/{por[('Manutenção', -45.0)]['id']}/conta",
+        json={"vencimento": regras.hoje().isoformat(), "agente_id": str(forn.id)},
+    )
+    assert r.status_code == 201, r.text
+    await regras.em_dia(db, forcar=True)
+    valores = sorted(i["valor"] for i in (await client.get(ROTA)).json()["itens"])
+    assert valores == [-310.0, -45.0, -20.0, 20.0]
+    # A antiga apagada (a devolução desfeita) leva a linha daqui, menos a que tem conta.
+    await db.delete(novo)
+    await db.delete(garantia)
+    await db.commit()
+    await regras.em_dia(db, forcar=True)
+    valores = sorted(i["valor"] for i in (await client.get(ROTA)).json()["itens"])
+    assert valores == [-45.0, -20.0, 20.0]
+
+
+async def test_o_custo_da_manutencao_e_a_linha_do_lancamento(client, db, harry, base):
+    lanc = Devolution(
+        pedido_bling="313500",
+        pedido_marketplace="261024E8WWBNPK",
+        conta="Shopee ATV",
+        sku="dg010.pi",
+        condicao_produto="Manutenção",
+        custo_manutencao=100.0,
+    )
+    db.add(lanc)
+    # O custo que já estava na tela antiga (a linha gêmea): na migração não repete.
+    db.add(_antigo(tipo="Manutenção", prejuizo=0, reembolso=-100.0))
+    await db.commit()
+    # Antes da virada, a coluna mostra o custo do lançamento, já como débito.
+    soma = (await client.post(SOMA, json={"numeros": ["313500"]})).json()["pedidos"]
+    assert (soma["313500"]["valor"], soma["313500"]["n"]) == (-100.0, 1)
+
+    n = await _migrar(db)
+    assert (n.criadas, n.ligadas) == (1, 1)
+    db.add(ReembolsoVirada(id=1, por="teste"))
+    await db.commit()
+    soma = (await client.post(SOMA, json={"numeros": ["313500"]})).json()["pedidos"]
+    assert (soma["313500"]["valor"], soma["313500"]["n"]) == (-100.0, 1)
+
+    # Lançamento novo depois da virada: linha NOVA, Tipo Manutenção, Valor = −custo.
+    outro = Devolution(
+        pedido_bling="313501",
+        conta="ML Marquezini",
+        sku="b007.20",
+        condicao_produto="Manutenção",
+        custo_manutencao=30.0,
+    )
+    db.add(outro)
+    await db.commit()
+    await regras.custo_gravado(db, outro)
+    await db.commit()
+    itens = {i["pedido_interno"]: i for i in (await client.get(ROTA)).json()["itens"]}
+    nova = itens["313501"]
+    assert (nova["tipo"], nova["valor"], nova["contas"]) == ("Manutenção", -30.0, "Gerar conta")
+    assert (nova["observacoes"], nova["centro"], nova["pedido"]) == (
+        "Manutenção",
+        "Mala",
+        "2000019926924118",
+    )
+    assert nova["plataforma"] == "Mercado Livre"
+    # Mudar o custo muda a MESMA linha.
+    outro.custo_manutencao = 45.5
+    await regras.custo_gravado(db, outro)
+    await db.commit()
+    itens = [i for i in (await client.get(ROTA)).json()["itens"] if i["pedido_interno"] == "313501"]
+    assert [(i["id"], i["valor"]) for i in itens] == [(nova["id"], -45.5)]
+    # Com conta aberta, o custo não muda: "estorne a conta antes".
+    db.add(
+        FinanceiroAgente(
+            papel="fornecedor",
+            nome="F",
+            tipo_pessoa="PJ",
+            documento="11222333000181",
+            forma_pagamento="pix",
+            chave_pix="f@exemplo.com",
+        )
+    )
+    await db.commit()
+    forn = (await db.execute(select(FinanceiroAgente))).scalar_one()
+    r = await client.post(
+        f"{ROTA}/{nova['id']}/conta",
+        json={"vencimento": date(2027, 1, 10).isoformat(), "agente_id": str(forn.id)},
+    )
+    assert r.status_code == 201, r.text
+    outro.custo_manutencao = 60.0
+    with pytest.raises(HTTPException) as e:
+        await regras.custo_gravado(db, outro)
+    assert (e.value.status_code, e.value.detail["mensagem"]) == (409, regras.TEM_CONTA)
+    outro.custo_manutencao = 45.5  # a tela que recebe a recusa não grava o custo
+    await db.commit()
+    # Estornada a conta, o custo apagado tira a linha.
+    assert (await client.delete(f"{ROTA}/{nova['id']}/conta")).status_code == 200
+    outro.custo_manutencao = None
+    await regras.custo_gravado(db, outro)
+    await db.commit()
+    itens = [i for i in (await client.get(ROTA)).json()["itens"] if i["pedido_interno"] == "313501"]
+    assert itens == []
+
+
+async def test_o_estornar_da_janela_apaga_so_o_novo_sem_conta(client, db, harry, base):
+    id_ = (await client.post(ROTA, json=_corpo(base, valor="-100,00"))).json()["id"]
+    await client.post(ROTA, json=_corpo(base, valor="-30,00"))
+    j = (await client.get(ROTA + "/pedido", params={"numero": "313500"})).json()
+    assert (len(j["itens"]), j["soma"]) == (2, -130.0)  # o exemplo da prévia: -100,00 + -30,00
+    assert (await client.delete(f"{ROTA}/{id_}")).status_code == 204
+    j = (await client.get(ROTA + "/pedido", params={"numero": "261024E8WWBNPK"})).json()
+    assert (len(j["itens"]), j["soma"]) == (1, -30.0)
+    assert (await client.delete(f"{ROTA}/{id_}")).status_code == 404
+    soma = (await client.post(SOMA, json={"numeros": ["261024E8WWBNPK", "313501"]})).json()
+    assert soma["pedidos"]["313500"]["valor"] == -30.0
+    assert "313501" not in soma["pedidos"]
+
+
+# ─────────────────────── Parte D (M-749): a tela antiga só de leitura depois da virada
+
+
+@pytest.mark.asyncio
+async def test_depois_da_virada_a_tela_antiga_so_mostra(client, db, harry, base):
+    velho = _antigo(tipo="Cliente", prejuizo=15.0)
+    db.add(velho)
+    await db.commit()
+    corpo = {"conta": "marquezini", "tipo": "Cliente", "prejuizo": 10.0}
+
+    # Antes da virada: a lista diz que grava, e grava.
+    antes = (await client.get("/api/refunds")).json()
+    assert antes["so_leitura"] is False and antes["total"] == 1
+    criado = await client.post("/api/refunds", json=corpo)
+    assert criado.status_code == 201, criado.text
+
+    db.add(ReembolsoVirada(id=1, por="teste"))
+    await db.commit()
+
+    # Depois: a lista continua (os dados antigos ficam) e diz `so_leitura`; incluir, editar,
+    # finalizar e excluir recusam com o motivo.
+    depois = (await client.get("/api/refunds")).json()
+    assert depois["so_leitura"] is True and depois["total"] == 2
+    aviso = {
+        "code": "so_leitura",
+        "message": "A tela Reembolso ficou só de leitura: use Pedidos › Reembolsos.",
+    }
+    for metodo, rota, json in (
+        ("POST", "/api/refunds", corpo),
+        ("PATCH", f"/api/refunds/{velho.id}", {"observacao": "x"}),
+        ("PATCH", f"/api/refunds/{velho.id}", {"conferido": True}),
+        ("DELETE", f"/api/refunds/{velho.id}", None),
+    ):
+        r = await client.request(metodo, rota, json=json)
+        assert (r.status_code, r.json()["detail"]) == (409, aviso), (metodo, r.text)
+    assert (await client.get("/api/refunds")).json()["total"] == 2
+
+
+# ─────────────────────── o script da migração (scripts/reembolsos_migrar.py)
+
+
+@pytest.mark.asyncio
+async def test_o_script_da_migracao_conta_grava_e_desfaz(client, db, harry, base, capsys):
+    from scripts import reembolsos_migrar as script
+
+    db.add_all(
+        [
+            _antigo(tipo="Logistica", prejuizo=20.0, reembolso=20.0, conferido=True),
+            _antigo(tipo="Cliente", prejuizo=15.0),
+            _antigo(tipo="Extraviado"),
+        ]
+    )
+    await db.commit()
+
+    # O que o script mostra são só contagens (nenhum pedido, nenhuma conta, nenhum nome).
+    await script._migrar(db)
+    saida = capsys.readouterr().out
+    assert "Linhas antigas → novas: 4 a criar, 0 a mudar, 0 a tirar" in saida
+    assert "Tabela antiga: 3 linhas" in saida
+    assert "Tabela nova (migradas): 4 linhas" in saida
+    assert "linhas antigas que viraram duas: 1" in saida
+    assert 'Contas "Finalizado": 2' in saida
+    assert 'Contas "—" (antiga não finalizada): 1 (1 a pagar, 0 a receber)' in saida
+    assert 'Contas "—" (sem valor): 1' in saida
+    assert "marquezini" not in saida and "2000" not in saida
+    db.add(ReembolsoVirada(id=1, por=script.QUEM))
+    await db.commit()
+
+    # Rodar de novo não repete nada.
+    await script._migrar(db)
+    assert "Linhas antigas → novas: 0 a criar, 0 a mudar, 0 a tirar" in capsys.readouterr().out
+    await db.commit()
+
+    # Um reembolso novo, incluído na tela depois da virada, fica quando a migração é desfeita.
+    novo = await client.post(ROTA, json=_corpo(base, valor="-5,00"))
+    assert novo.status_code == 201, novo.text
+    await script._desfazer(db)
+    await db.commit()
+    saida = capsys.readouterr().out
+    assert "Desfazer: 4 linhas migradas sairiam; 1 novas ficam; a virada sai" in saida
+    assert await regras.virada(db) is None
+    restam = (await db.execute(select(Reembolso))).scalars().all()
+    assert [(r.origem, float(r.valor)) for r in restam] == [("tela", -5.0)]
+    # A tabela antiga não mudou.
+    assert (await db.execute(select(func.count()).select_from(Refund))).scalar_one() == 3

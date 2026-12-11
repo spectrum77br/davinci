@@ -1,6 +1,10 @@
 """M-696 (10/12/2026) — Pedidos › coluna Reembolso: o valor do conserto digitado no lançamento
 Manutenção da Devolução (`devolutions.custo_manutencao`), lido sempre de lá
 (`routers/pedido_reembolso.py`). Só leitura, só banco.
+
+M-751 (11/12/2026): a coluna passa a ser a soma COM SINAL dos reembolsos do pedido. Antes da virada
+(a migração dos antigos), o custo da Manutenção entra daqui como débito (negativo), com `n`; depois
+dela, ele é linha da tabela nova (tests/test_reembolsos_m748_m751.py).
 """
 
 from __future__ import annotations
@@ -48,7 +52,7 @@ async def test_o_reembolso_e_o_valor_digitado_no_lancamento_manutencao(client, d
             _lanc("313503", "261103A8GSPSH6"),
             # Sem o número do sistema: a chave é o do marketplace. Condição com espaço sobrando.
             _lanc(None, "261119P0T83BCG", condicao=" Manutenção ", custo=30.0),
-            # Zero digitado é valor (não é vazio).
+            # M-751: zero digitado não é reembolso (a coluna mostra "—").
             _lanc("313505", "261026K38S60YH", custo=0.0),
             # Sem pedido nenhum: não há linha da lista para ele.
             _lanc(None, None, custo=15.0),
@@ -76,24 +80,22 @@ async def test_o_reembolso_e_o_valor_digitado_no_lancamento_manutencao(client, d
     assert r.json() == {
         "pedidos": {
             "313500": {
-                "valor": 70.0,
+                "valor": -70.0,
+                "n": 1,
                 "pedido_bling": "313500",
                 "pedido_marketplace": "2000018509205724",
             },
             "313503": {
-                "valor": 120.5,
+                "valor": -120.5,
+                "n": 2,
                 "pedido_bling": "313503",
                 "pedido_marketplace": "261103A8GSPSH6",
             },
             "261119P0T83BCG": {
-                "valor": 30.0,
+                "valor": -30.0,
+                "n": 1,
                 "pedido_bling": None,
                 "pedido_marketplace": "261119P0T83BCG",
-            },
-            "313505": {
-                "valor": 0.0,
-                "pedido_bling": "313505",
-                "pedido_marketplace": "261026K38S60YH",
             },
         }
     }
@@ -102,7 +104,7 @@ async def test_o_reembolso_e_o_valor_digitado_no_lancamento_manutencao(client, d
     assert list(pelo_marketplace["pedidos"]) == ["313500"]
     # `null`: todos os pedidos com valor (o Excel da lista filtrada).
     todos = (await client.post(ROTA, json={"numeros": None})).json()["pedidos"]
-    assert sorted(todos) == ["261119P0T83BCG", "313500", "313503", "313505"]
+    assert sorted(todos) == ["261119P0T83BCG", "313500", "313503"]
     assert (await client.post(ROTA, json={})).json()["pedidos"] == todos
     # Vazio e limite.
     assert (await client.post(ROTA, json={"numeros": []})).json() == {"pedidos": {}}
@@ -121,7 +123,7 @@ async def test_o_valor_novo_vem_na_proxima_leitura_e_nada_e_gravado(client, db, 
     assert (await client.post(ROTA, json=corpo)).json() == {"pedidos": {}}
     lanc.custo_manutencao = 150.0
     await db.commit()
-    assert (await client.post(ROTA, json=corpo)).json()["pedidos"]["313600"]["valor"] == 150.0
+    assert (await client.post(ROTA, json=corpo)).json()["pedidos"]["313600"]["valor"] == -150.0
     lanc.custo_manutencao = None
     await db.commit()
     assert (await client.post(ROTA, json=corpo)).json() == {"pedidos": {}}

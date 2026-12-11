@@ -61,7 +61,7 @@ from sqlalchemy.orm import aliased
 from app.db import get_session
 from app.deps.erp import require_erp_pedidos, require_pedidos_ler_dos_grupos
 from app.models import BlingOrder, Devolution, Store, User, UserRole
-from app.services import erp_acesso
+from app.services import erp_acesso, reembolsos
 from app.services import manutencao_finalizar as mf
 from app.services import pedido_manutencao as pm
 
@@ -296,6 +296,9 @@ async def gravar(
         if v is not None and (not math.isfinite(v) or v < 0 or v > pm.VALOR_MAX):
             raise _recusa(422, "valor_invalido", VALOR_INVALIDO)
         d.custo_manutencao = pm.valor_gravado(v)
+        # M-749: depois da virada dos reembolsos, o custo é a linha do lançamento em Pedidos ›
+        # Reembolsos (com conta aberta lá, recusa: "estorne a conta antes").
+        await reembolsos.custo_gravado(session, d)
     await session.commit()
     return {
         "id": str(d.id),

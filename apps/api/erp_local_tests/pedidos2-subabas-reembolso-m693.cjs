@@ -25,7 +25,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await new Promise(r=>setImmediate(
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const {fake}=require('./pedidos2_dubles.cjs');
 const ORIGEM='http://127.0.0.1:8765';
-const DICA='Valor digitado na Manutenção';
+// M-751 (11/12/2026): a coluna passou a ser a soma com sinal dos reembolsos do pedido (pedidos2-reembolsos-m748.cjs).
+const DICA='Soma dos reembolsos do pedido (subaba Reembolsos)';
 
 async function setup(opts={}){
  const address=opts.address||`${ORIGEM}/erp?embed=1#orders/store`;
@@ -73,7 +74,7 @@ test('M-693: the title is "Pedidos" (menu too), the phrase under it is gone, and
  assert.doesNotMatch(d.body.textContent,/Pedidos de venda/);
  assert.equal(d.querySelector('[data-pv-dica],.pv-dica'),null);assert.doesNotMatch(d.getElementById('content').textContent,/Clique no pedido/);
  // As subabas: só os nomes, A–Z, a Pedidos ligada; logo antes da barra, no topo da lista.
- assert.deepEqual(e.subabas(),[['Manutenção',false,'false'],['Pedidos',true,'true']]);
+ assert.deepEqual(e.subabas(),[['Manutenção',false,'false'],['Pedidos',true,'true'],['Reembolsos',false,'false']]);
  const fila=d.getElementById('pv-subabas');
  assert.equal(fila.getAttribute('role'),'tablist');assert.equal(d.querySelector('.pv-list').firstElementChild,fila);assert.equal(fila.nextElementSibling,d.getElementById('pv-bar'));
  assert.ok(d.querySelector('table.pv-grid'),'a Pedidos é a lista de sempre');
@@ -92,7 +93,7 @@ test('M-693: the title is "Pedidos" (menu too), the phrase under it is gone, and
 test('M-693: Manutenção shows its own list (M-694: its bar and its one DaVinci reading; the Pedidos list, bar and readings stay with Pedidos); back by the subtab; the browser back returns to the subtab before; the menu entries always open on Pedidos (Vendas › Gestão, the DaVinci frame on re-entry, the "V 310306" of stock)',async()=>{
  const e=await setup({davinci:true}),d=e.d,listas=e.lists().length,leituras=e.f.calls.length;
  e.aba('manutencao');await settle();
- assert.deepEqual(e.subabas(),[['Manutenção',true,'true'],['Pedidos',false,'false']]);
+ assert.deepEqual(e.subabas(),[['Manutenção',true,'true'],['Pedidos',false,'false'],['Reembolsos',false,'false']]);
  // M-694 (10/12/2026): no lugar do aviso, a lista da Manutenção, com a barra dela logo depois das subabas; nada
  // da lista da Pedidos (nem a barra, nem as linhas).
  assert.equal(d.querySelector('[data-pv-manutencao-espera]'),null);assert.ok(d.querySelector('table[data-pm-grid]'));
@@ -144,9 +145,11 @@ test('M-696: Reembolso right after Total (96px, right-aligned like it, on by def
  const numeros=e.reembolsos()[0].body.numeros;
  assert.ok(['310854','2000016301250687','2611SEMNUMERO','311299','261130KQCTTCRB'].every(n=>numeros.includes(n)));
  const kit=e.cell('2000016301250687','Reembolso');
- assert.deepEqual([kit.textContent,kit.className,kit.title],['70,00','pv-right',DICA]);
+ // M-751: a célula inteira é um texto clicável (pv-link) com a dica; o valor, positivo, em verde.
+ const botao=kit.querySelector('button.pv-link[data-pv-reembolso-abrir]');
+ assert.deepEqual([kit.textContent,kit.className,botao.title,botao.dataset.pvReembolsoAbrir,botao.querySelector('.pr-valor').className],['70,00','pv-right pv-reembolso-celula',DICA,'2000016301250687','pr-valor is-pos']);
  assert.equal(e.cell('2611SEMNUMERO','Reembolso').textContent,'1.234,56','sem número do sistema, pelo do marketplace');
- const sem=e.cell('261130KQCTTCRB','Reembolso');assert.deepEqual([sem.textContent,sem.className,sem.title],['—','pv-right','']);
+ const sem=e.cell('261130KQCTTCRB','Reembolso');assert.deepEqual([sem.textContent,sem.className,sem.querySelector('button.pv-link').title],['—','pv-right pv-reembolso-celula',DICA]);
  assert.equal(e.cell('2000016301250687','Total (R$)').textContent,'1.315,61','o Total não muda: o Reembolso não entra em conta nenhuma');
  // O valor é lido sempre da Manutenção: mudou lá, o Atualizar traz o novo. Redesenhar sem nova leitura não relê.
  d.querySelector('[data-pv-menu="layout"]').click();await settle();d.querySelector('[data-pv-menu="layout"]').click();await settle();
@@ -155,7 +158,7 @@ test('M-696: Reembolso right after Total (96px, right-aligned like it, on by def
  assert.equal(e.cell('2000016301250687','Reembolso').textContent,'95,50');assert.equal(e.reembolsos().length,2);
  // Sem a rota (a API antiga ou fora do ar): "—" e o motivo na dica.
  const x=await setup({reembolsoErro:true});
- const c=x.cell('2000016301250687','Reembolso');assert.deepEqual([c.textContent,c.title],['—','Não foi possível ler o Reembolso agora.']);
+ const c=x.cell('2000016301250687','Reembolso');assert.deepEqual([c.textContent,c.querySelector('button.pv-link').title],['—','Não foi possível ler o Reembolso agora.']);
 });
 
 test('M-696: the Excel takes Reembolso right after Total, as numbers of every order with a value (the ERP writes the number, an empty cell without one); with the column off, none of it; without the reading, it says why',async()=>{

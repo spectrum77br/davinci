@@ -24,7 +24,8 @@ pelo `tipo`. Cada linha é UMA conta; o Parcelamento e a Frequência lançam vá
   conferido no servidor; RESTRICT: o cadastro usado não sai;
 - `centro_custo_id`: Cadastros › Centro de custo; RESTRICT (o centro em uso não sai);
 - `origem`: 'fatura' ou 'conta_a_receber' nas contas copiadas das telas antigas pela carga (o `id`
-  é o mesmo da linha de lá); vazio no que a tela cria.
+  é o mesmo da linha de lá); 'reembolso' na conta gerada por um reembolso (M-750, com o
+  `reembolso_id`); vazio no que a tela cria.
 """
 
 from datetime import date
@@ -120,6 +121,12 @@ class FinanceiroConta(Base, TimestampMixin):
             " AND parcela_numero BETWEEN 1 AND parcela_total)",
             name="parcela_coerente",
         ),
+        Index(
+            "uq_financeiro_contas_reembolso_id",
+            "reembolso_id",
+            unique=True,
+            postgresql_where=text("reembolso_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -143,3 +150,7 @@ class FinanceiroConta(Base, TimestampMixin):
         PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
     origem: Mapped[str | None] = mapped_column(Text)
+    # M-750 (Prévia 142, Parte E): a conta gerada por um reembolso (`origem` 'reembolso') guarda o
+    # id dele (tabela `reembolsos`; sem FK de volta: o reembolso com conta não é excluído, e é ele
+    # que aponta para a conta, com SET NULL). Um reembolso tem no máximo uma conta.
+    reembolso_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))

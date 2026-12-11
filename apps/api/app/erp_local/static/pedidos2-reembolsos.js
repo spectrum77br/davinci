@@ -1,0 +1,477 @@
+'use strict';
+// ─── Pedidos › subaba Reembolsos (M-748, M-750) e a janela "Reembolsos do pedido" (M-751) ────────
+// Prévia 142, Partes C, E e F, aprovada pelo dono em 11/12/2026: "crie uma subaba reembolsos dentro de pedidos"
+// com "Centro de custo, pedido, tipo do reembolso, valor, contas, observações"; "valor positivo gera contas a
+// receber, negativo gera contas a pagar"; "coloque uma opçao para extornar contas"; "a coluna reembolso passa a
+// somar todos os reembolsos dos pedidos". A lista vem inteira do DaVinci (GET /api/pedidos-venda/reembolsos,
+// routers/pedido_reembolsos.py; ~1.600 linhas): aqui ficam a busca, os filtros, o Layout, as páginas de 100 e o
+// Excel (xlsx.js, no navegador). A ordem é a do DaVinci (Data ↓). Só para quem abre o Pedidos inteiro (o Pedidos de
+// consulta não tem esta subaba). Os atributos daqui são data-pr-*; nada do estado do Pedidos (pvMenu, pvPicks…).
+const PR_ROTA='/api/pedidos-venda/reembolsos',PR_PAGE=100;
+const PR_VAZIO='Nenhum reembolso com estes filtros.';
+const PR_VALOR_ERRO='Valor inválido. Use o formato 1.500,00 ou -50,00.';
+const PR_AVISO_FORNECEDOR='Só chega em Contas › Pagar fornecedor com dados de pagamento';
+const PR_SOMA_DICA='Soma dos reembolsos do pedido (subaba Reembolsos)';
+// As colunas (todas no Layout, na ordem do dono); Data e Conta vêm desmarcadas.
+const prColunas=[['centro','Centro de custo'],['pedido','Pedido'],['tipo','Tipo do reembolso'],['valor','Valor'],['contas','Contas'],['observacoes','Observações'],['data','Data'],['conta','Conta']].map(([key,label])=>({key,label}));
+const PR_DESLIGADAS=new Set(['data','conta']);
+const PR_LARGURA={centro:150,pedido:214,tipo:150,valor:110,contas:110,observacoes:320,data:96,conta:180};
+const PR_FILTROS={centro:['Centro de custo','Sem centro de custo'],tipo:['Tipo de reembolso','Sem tipo']};
+
+// ─── Estado ──────────────────────────────────────────────────────────────────────────────────────
+let pr={estado:'',itens:[],tipos:[],erro:'',seq:0};
+let prMenu='',prOffset=0,prFrameLeft=0,prBusca='',prPicks=new Set(),prExcelOcupado=false;
+let prMarcados={centro:new Set(),tipo:new Set()};
+const prNaTela=()=>typeof pvNaTela==='function'&&pvNaTela()&&pvSubaba==='reembolsos';
+const prDia=iso=>{const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso||''));return m?`${m[3]}/${m[2]}/${m[1]}`:'';};
+const prNum=v=>Number(v).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+const prTem=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v));
+// 1.234,56 com sinal: negativo vermelho, positivo verde; sem valor, "—".
+const prValorHtml=v=>prTem(v)?`<span class="pr-valor ${Number(v)<0?'is-neg':'is-pos'}">${esc(prNum(v))}</span>`:pvDash;
+const prObs=i=>[i.chamado?`Chamado ${i.chamado}`:'',i.observacoes||''].filter(Boolean).join(' · ');
+const prHoje=()=>localDay();
+
+// ─── Layout: colunas à vista e a ordem ───────────────────────────────────────────────────────────
+const PR_COLUNAS_KEY='erp.pedidos2.reembolsos.colunas';
+const PR_ORDEM={attr:'data-pr-ordem',colunas:['erp.pedidos2.reembolsos.colunas_ordem',()=>prColunas],desenhar:()=>prDesenhar()};
+let prEscolha=null;
+function prEscolhida(key){
+ if(!prEscolha){prEscolha={};try{const s=JSON.parse(localStorage.getItem(PR_COLUNAS_KEY)||'{}');if(s&&typeof s==='object')for(const c of prColunas)if(typeof s[c.key]==='boolean')prEscolha[c.key]=s[c.key];}catch(_){}}
+ return prEscolha[key]??!PR_DESLIGADAS.has(key);
+}
+function prColunaMarca(keys,on){
+ prEscolhida('');for(const k of keys)prEscolha[k]=on;
+ try{localStorage.setItem(PR_COLUNAS_KEY,JSON.stringify(Object.fromEntries(prColunas.map(c=>[c.key,prEscolhida(c.key)]))));}catch(_){}
+}
+const prVisiveis=()=>ordemLista(PR_ORDEM).filter(c=>prEscolhida(c.key));
+const prLayoutCheio=()=>prColunas.some(c=>prEscolhida(c.key)===PR_DESLIGADAS.has(c.key));
+
+// ─── Leitura ─────────────────────────────────────────────────────────────────────────────────────
+// O erro leva o `detail` do DaVinci (a janela do Incluir precisa das opções de centro de custo da recusa).
+async function prPedir(method,url,body){
+ let r;
+ try{r=await fetch(url,{method,credentials:'same-origin',headers:{Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});}
+ catch(_){throw new Error('Sem resposta do DaVinci. Tente de novo.');}
+ let d=null;try{d=await r.json();}catch(_){}
+ if(r.ok)return d||{};
+ const detalhe=d&&typeof d.detail==='object'&&d.detail?d.detail:null;
+ const texto=r.status===401?'Sua sessão terminou. Entre de novo no DaVinci.':r.status===403?'Você não tem acesso a esta ação.':detalhe?.mensagem||detalhe?.message||davinciErrorText(d,r.status,false);
+ throw Object.assign(new Error(texto),{detalhe,status:r.status});
+}
+function prEntrar(){pr={...pr,estado:''};prMenu='';}
+function prCarregar(forcar=false){
+ if(!forcar&&pr.estado)return;
+ const seq=pr.seq+1;pr={...pr,estado:'lendo',erro:'',seq};
+ prPedir('GET',PR_ROTA).then(d=>{
+  if(seq!==pr.seq)return;
+  pr={...pr,estado:'ok',itens:Array.isArray(d.itens)?d.itens:[],tipos:Array.isArray(d.tipos)?d.tipos:[]};
+  const ids=new Set(pr.itens.map(i=>i.id));prPicks=new Set([...prPicks].filter(id=>ids.has(id)));
+ }).catch(err=>{if(seq===pr.seq)pr={...pr,estado:'erro',erro:err?.message||'Não foi possível ler os Reembolsos agora.'};})
+ .finally(()=>{if(seq===pr.seq&&prNaTela())prDesenhar();});
+}
+function prTrocar(item){const n=pr.itens.findIndex(i=>i.id===item.id);if(n>=0)pr.itens[n]=item;else pr.itens.unshift(item);}
+
+// ─── Busca e filtros ─────────────────────────────────────────────────────────────────────────────
+// A busca olha tudo o que a linha mostra (o número antigo do sistema não entra: ele "não existe mais").
+const prTextoDe=i=>pvNorm([i.centro,i.pedido,i.tipo,prTem(i.valor)?prNum(i.valor):'',i.contas,prObs(i),prDia(i.data),i.conta].filter(Boolean).join(' '));
+const prValorDe=(i,k)=>String((k==='centro'?i.centro:i.tipo)||'');
+function prPassa(i,fora=''){
+ for(const k of ['centro','tipo'])if(k!==fora&&prMarcados[k].size&&!prMarcados[k].has(prValorDe(i,k)))return false;
+ const q=pvNorm(prBusca.trim());
+ if(q){const texto=prTextoDe(i);if(!q.split(/\s+/).every(p=>texto.includes(p)))return false;}
+ return true;
+}
+const prFiltrados=()=>pr.itens.filter(i=>prPassa(i));
+// As opções: as que existem nas linhas (o Tipo, também as do cadastro), A–Z, e por último "Sem …".
+function prOpcoes(key){
+ const vals=new Set(pr.itens.map(i=>prValorDe(i,key)));
+ if(key==='tipo')pr.tipos.forEach(t=>vals.add(String(t?.nome??'')));
+ vals.add('');
+ return [...vals].sort((a,b)=>(a?0:1)-(b?0:1)||pvAZ(a,b)).map(v=>[v,v||PR_FILTROS[key][1]]);
+}
+
+// ─── Barra ───────────────────────────────────────────────────────────────────────────────────────
+function prFiltro(key){
+ const aberto=prMenu===key,marcadas=prMarcados[key],nome=PR_FILTROS[key][0],on=marcadas.size>0;
+ let menu='';
+ if(aberto){
+  const corpo=prOpcoes(key).map(([v,t])=>`<label><input type="checkbox" data-pr-opcao="${key}" value="${esc(v)}" ${marcadas.has(v)?'checked':''}>${esc(t)}</label>`).join('');
+  menu=`<div class="catalog-bar-menu lst-menu pv-menu" data-pr-menu-box="${key}" role="group" aria-label="${nome}"><div class="catalog-bar-menu-head"><button type="button" data-pr-todas="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pr-nenhuma="${key}">Limpar</button></div><div class="catalog-bar-options">${corpo}</div></div>`;
+ }
+ return `<div class="catalog-bar-filter" data-pr-menu-wrap><button type="button" class="catalog-bar-button${on?' is-filtered':''}" data-pr-menu="${key}" aria-haspopup="true" aria-expanded="${aberto}">${esc(on?`${nome} (${marcadas.size})`:nome)}${catalogBarIcons.down}</button>${menu}</div>`;
+}
+function prLayoutMenu(){
+ const aberto=prMenu==='layout';
+ const linha=c=>`<div class="p2-layout-row" data-pr-layout-linha="${c.key}">${ordemAlca(PR_ORDEM,c.key)}<label><input type="checkbox" data-pr-coluna="${c.key}" ${prEscolhida(c.key)?'checked':''}>${esc(c.label)}</label></div>`;
+ const menu=aberto?`<div class="catalog-bar-menu p2-layout-menu lst-menu pv-menu" data-pr-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-pr-layout-todas>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pr-layout-nenhuma>Limpar</button>${ordemOriginal(PR_ORDEM)}</div><div class="p2-layout-options">${ordemLista(PR_ORDEM).map(linha).join('')}</div></div>`:'';
+ return `<div class="catalog-bar-filter" data-pr-menu-wrap><button type="button" class="catalog-bar-button${prLayoutCheio()?' is-filtered':''}" data-pr-menu="layout" aria-haspopup="true" aria-expanded="${aberto}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
+}
+function prContagem(){
+ if(pr.estado!=='ok'&&!pr.itens.length)return pr.estado==='erro'?plural(0,'reembolso','reembolsos'):'Carregando…';
+ const n=prPicks.size;
+ return `${plural(prFiltrados().length,'reembolso','reembolsos')} · ${plural(n,'selecionado','selecionados')}${n?'<button type="button" data-pr-picks-limpar aria-label="Limpar seleção" title="Limpar seleção">×</button>':''}`;
+}
+function prBarra(){
+ const lixeira=`<button type="button" class="catalog-bar-button pr-lixeira" data-pr-lixeira ${prPicks.size?'':'disabled'} title="Excluir os reembolsos marcados (só os que mostram — ou Gerar conta)" aria-label="Excluir os reembolsos marcados">${icon('trash')}</button>`;
+ return `<form id="pr-bar" class="catalog-bar pv-bar pr-bar" role="search" data-pr-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pr-busca data-pr-focus="q" value="${esc(prBusca)}" maxlength="120" placeholder="Buscar..." aria-label="Buscar reembolso" autocomplete="off"></label>${prFiltro('centro')}${prFiltro('tipo')}${prLayoutMenu()}<button type="button" class="catalog-bar-button" data-pr-excel ${prExcelOcupado?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button><button type="button" class="catalog-bar-button" data-pr-atualizar title="Ler de novo os Reembolsos">${catalogBarIcons.refresh}Atualizar</button><button type="button" class="catalog-bar-button catalog-bar-primary" data-pr-incluir title="Incluir um reembolso">+ Incluir</button><div class="catalog-bar-end">${lixeira}<span class="catalog-bar-count" data-pr-contagem>${prContagem()}</span></div></form>`;
+}
+
+// ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────
+// Pedido: o número do marketplace; a dica diz a conta e a data. Pedido interno (sem marketplace): "—" com o motivo.
+function prPedidoCelula(i){
+ const dia=prDia(i.data);
+ if(!i.pedido)return `<td class="pv-numero"${pvTip(`Pedido interno (conta ${i.conta||pvDash}): o número antigo não tem pedido do marketplace${dia?` · ${dia}`:''}`)}>${pvDash}</td>`;
+ const copia=`<button type="button" class="pv-copiar" data-copy="${esc(i.pedido)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(i.pedido)}">${icon('copy')}</button>`;
+ return `<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip([i.conta,dia].filter(Boolean).join(' · '))}>${esc(i.pedido)}</span>${copia}</span></td>`;
+}
+// Contas: só texto. "Gerar conta" e "A pagar"/"A receber" agem no clique (pv-link); o resto, não.
+function prContasCelula(i){
+ if(i.estado==='gerar')return `<td class="pr-contas"><button type="button" class="pv-link" data-pr-gerar="${esc(i.id)}"${pvTip(i.contas_dica)}>${esc(i.contas)}</button></td>`;
+ if(i.estado==='pagar'||i.estado==='receber')return `<td class="pr-contas"><button type="button" class="pv-link" data-pr-estornar="${esc(i.id)}"${pvTip(i.contas_dica)}>${esc(i.contas)}</button></td>`;
+ return `<td class="pr-contas"${pvTip(i.contas_dica)}>${esc(i.contas||pvDash)}</td>`;
+}
+function prCelula(k,i){
+ if(k==='pedido')return prPedidoCelula(i);
+ if(k==='valor')return `<td class="pv-right">${prValorHtml(i.valor)}</td>`;
+ if(k==='contas')return prContasCelula(i);
+ if(k==='observacoes'){const t=prObs(i);return `<td class="pr-obs"${pvTip(t)}><span class="pv-linha">${esc(t||pvDash)}</span></td>`;}
+ if(k==='data')return `<td>${esc(prDia(i.data)||pvDash)}</td>`;
+ const t=k==='centro'?i.centro:k==='tipo'?i.tipo:i.conta;
+ return `<td${pvTip(t)}><span class="pv-linha">${esc(t||pvDash)}</span></td>`;
+}
+function prLinha(i){
+ return `<tr data-pr-linha="${esc(i.id)}"><td class="pv-pick"><input type="checkbox" data-pr-pick="${esc(i.id)}" ${prPicks.has(i.id)?'checked':''} aria-label="Marcar o reembolso do pedido ${esc(i.pedido||'interno')}"></td>${prVisiveis().map(c=>prCelula(c.key,i)).join('')}<td class="pv-resto" aria-hidden="true"></td></tr>`;
+}
+function prTabela(){
+ const cols=prVisiveis(),lista=prFiltrados();
+ if(prOffset>=lista.length)prOffset=Math.max(0,Math.floor((lista.length-1)/PR_PAGE)*PR_PAGE);
+ const pagina=lista.slice(prOffset,prOffset+PR_PAGE),todos=pagina.length>0&&pagina.every(i=>prPicks.has(i.id));
+ const head=`<th class="pv-pick"><input type="checkbox" data-pr-pick-todos ${todos?'checked':''} aria-label="Marcar os reembolsos desta página"></th>${cols.map(c=>`<th data-column="${c.key}"${ordemTh(PR_ORDEM,c.key)}${c.key==='valor'?' class="pv-right"':''}>${esc(c.label)}</th>`).join('')}<th class="pv-resto" aria-hidden="true"></th>`;
+ const vazio=pr.estado==='ok'||pr.itens.length?PR_VAZIO:pr.estado==='erro'?'':'Carregando os Reembolsos…';
+ const corpo=pagina.length?pagina.map(prLinha).join(''):`<tr class="pv-vazio"><td colspan="${cols.length+2}">${esc(vazio)}</td></tr>`;
+ const largura=34+cols.reduce((n,c)=>n+PR_LARGURA[c.key],0);
+ return `<div class="p2-frame p2-list-frame pv-frame pr-frame" data-pr-frame><table class="p2-grid pv-grid pr-grid" data-pr-grid style="min-width:${largura}px;width:100%"><colgroup><col class="pv-col-pick">${cols.map(c=>`<col style="width:${PR_LARGURA[c.key]}px">`).join('')}<col class="pv-col-resto"></colgroup><thead><tr>${head}</tr></thead><tbody>${corpo}</tbody></table></div>`;
+}
+function prPaginador(){
+ const total=prFiltrados().length,de=total?prOffset+1:0,ate=Math.min(prOffset+PR_PAGE,total);
+ return `<div class="lst-pager pv-pager"><span>${qty(de)}–${qty(ate)} de ${qty(total)}</span><div><button type="button" class="lst-page" data-pr-pagina="-1" ${prOffset<=0?'disabled':''}>Anterior</button><button type="button" class="lst-page" data-pr-pagina="1" ${prOffset+PR_PAGE>=total?'disabled':''}>Próxima</button></div></div>`;
+}
+function prPagina(){
+ prCarregar();
+ const erro=pr.estado==='erro'?`<p class="lst-erro" role="alert">${esc(pr.erro)} <button type="button" class="lst-link" data-pr-atualizar>Tentar de novo</button></p>`:'';
+ return `<section class="native-list pv-list pv-reembolsos${pr.estado==='lendo'&&pr.itens.length?' is-loading':''}" data-pv-reembolsos>${pvOwnTab()?salesTabs():''}${pvSubabas()}${prBarra()}${erro}<div class="pv-split"><div class="pv-split-list">${prTabela()}${prPaginador()}</div></div></section>`;
+}
+
+// ─── Desenho ─────────────────────────────────────────────────────────────────────────────────────
+const PR_FOCO_ATTRS=['data-pr-focus','data-pr-opcao','data-pr-coluna','data-pr-todas','data-pr-nenhuma','data-pr-menu','data-pr-pagina','data-pr-pick','data-pr-pick-todos','data-pr-layout-todas','data-pr-layout-nenhuma','data-pr-ordem-original','data-pr-excel','data-pr-atualizar','data-pr-incluir','data-pr-lixeira','data-pr-gerar','data-pr-estornar'];
+function prFocoDe(el){
+ if(!el||el===document.body||!el.getAttribute||!el.closest?.('#content'))return '';
+ const attr=PR_FOCO_ATTRS.find(a=>el.hasAttribute(a));if(!attr)return '';
+ return `[${attr}="${pvSel(el.getAttribute(attr))}"]${attr==='data-pr-opcao'?`[value="${pvSel(el.value)}"]`:''}`;
+}
+function prDesenhar(foco){
+ if(!prNaTela())return;
+ const a=document.activeElement,seletor=foco||prFocoDe(a);let pos=null;
+ if(!foco&&seletor&&a.dataset?.prFocus)try{pos=[a.selectionStart,a.selectionEnd];}catch(_){}
+ const y=window.scrollY,rolagem=document.querySelector('[data-pr-menu-box="layout"]')?.scrollTop;
+ pvRender();
+ const box=document.querySelector('[data-pr-menu-box="layout"]');if(box&&rolagem)box.scrollTop=rolagem;
+ if(window.scrollY!==y)try{window.scrollTo(0,y);}catch(_){}
+ if(!seletor)return;
+ const el=document.querySelector(seletor);if(!el||el.disabled)return;
+ el.focus();if(pos&&pos[0]!==null&&pos[0]!==undefined)try{el.setSelectionRange(pos[0],pos[1]);}catch(_){}
+}
+// Depois de cada desenho (pvAfterRender chama com a subaba Reembolsos aberta): a rolagem da moldura e o menu que
+// passaria da janela volta para dentro.
+function prDepois(){
+ const frame=document.querySelector('[data-pr-frame]');if(frame&&prFrameLeft)frame.scrollLeft=prFrameLeft;
+ const box=document.querySelector('[data-pr-menu-box]');
+ if(box){box.style.transform='';const r=box.getBoundingClientRect(),w=document.documentElement.clientWidth;if(r.width&&w){let dx=0;if(r.right>w-8)dx=w-8-r.right;if(r.left+dx<8)dx=8-r.left;if(dx)box.style.transform=`translateX(${Math.round(dx)}px)`;}}
+}
+document.addEventListener('scroll',e=>{const t=e.target;if(t&&t.nodeType===1&&t.matches('[data-pr-frame]'))prFrameLeft=t.scrollLeft;},true);
+
+// ─── Excel ───────────────────────────────────────────────────────────────────────────────────────
+// Os marcados ou, sem marcados, a lista filtrada (todas as páginas), nas colunas do Layout. Vazio é célula vazia;
+// o Valor é número (1.234,56 no Excel).
+function prExcel(){
+ if(prExcelOcupado)return;
+ const filtrados=prFiltrados(),linhas=prPicks.size?pr.itens.filter(i=>prPicks.has(i.id)):filtrados;
+ if(!linhas.length){message('Nada para baixar: nenhum reembolso com estes filtros.',true);return;}
+ const cols=prVisiveis();
+ const valor=(k,i)=>k==='valor'?(prTem(i.valor)?Number(i.valor):null):k==='observacoes'?prObs(i)||null:k==='data'?prDia(i.data)||null:k==='contas'?(i.contas&&i.contas!==pvDash?i.contas:null):(k==='centro'?i.centro:k==='pedido'?i.pedido:k==='tipo'?i.tipo:i.conta)||null;
+ const cabeca=cols.map(c=>c.label),corpo=linhas.map(i=>cols.map(c=>valor(c.key,i)));
+ const larguras={centro:22,pedido:24,tipo:20,valor:14,contas:14,observacoes:60,data:12,conta:24};
+ prExcelOcupado=true;
+ try{xlsxDownload(`reembolsos-${localDay()}.xlsx`,xlsxWorkbook('Reembolsos',cabeca,corpo,{widths:cols.map(c=>larguras[c.key]),money:cols.flatMap((c,n)=>c.key==='valor'?[n]:[]),left:cols.flatMap((c,n)=>c.key==='valor'?[]:[n])}));}
+ catch(err){message(err?.message||'Não foi possível montar a planilha.',true);}
+ finally{prExcelOcupado=false;}
+}
+
+// ─── Janelas ─────────────────────────────────────────────────────────────────────────────────────
+// No molde das janelas do ERP (openProductDialog, com o visual da "Finalizar manutenção"): × no canto, o corpo, a
+// linha de erro e os botões. `c` guarda o estado; `prJanelaDesenhar` troca só o corpo. Enviando, nada fecha.
+let prJanela=null;
+function prJanelaAbrir(id,titulo,c,classe=''){
+ const d=openProductDialog(id,titulo,`<button type="button" class="pm-fin-x" data-pr-fechar aria-label="Fechar" title="Fechar">×</button><div class="pr-corpo" data-pr-corpo></div><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer" data-pr-botoes></div>`);
+ d.classList.add('pm-fin-dialog','pr-dialog');if(classe)d.classList.add(classe);d.tabIndex=-1;
+ c.dialog=d;c.busy=false;prJanela=c;
+ d.addEventListener('click',e=>{const t=e.target;if(c.busy)return;if(t.closest('[data-pr-fechar],[data-pr-cancelar]')){prJanelaFechar(c);return;}c.clique?.(t);});
+ d.addEventListener('input',e=>c.digitou?.(e.target));
+ d.addEventListener('change',e=>c.mudou?.(e.target));
+ // Esc: a pergunta aberta dentro da janela (o Estornar do pedido) volta para a lista em vez de fechar; enviando,
+ // nada fecha. O `cancel` é o Esc que o navegador manda à janela modal: uma tecla, uma ação só.
+ let escAgora=false;
+ const esc=e=>{e.preventDefault();if(escAgora||c.busy)return;escAgora=true;setTimeout(()=>{escAgora=false;},0);if(!c.esc?.())prJanelaFechar(c);};
+ d.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){e.stopPropagation();esc(e);return;}
+  if(e.key==='Enter'&&e.target.matches?.('input')){e.preventDefault();if(!c.busy)c.enter?.();}
+ });
+ d.addEventListener('cancel',esc);
+ prJanelaDesenhar(c);
+ return d;
+}
+// Fecha como as outras janelas do ERP (a "Finalizar manutenção"): solta as chaves do envio e tira a janela.
+function prJanelaFechar(c){
+ const d=c.dialog;if(prJanela===c)prJanela=null;
+ if(d?.isConnected){actionKeysDrop(d.dataset.idemScope);d.remove();}
+}
+function prJanelaErro(c,texto){const p=c.dialog.querySelector('.p2-dialog-error');if(!p)return;p.textContent=texto||'';p.hidden=!texto;}
+function prJanelaDesenhar(c,foco=''){
+ const d=c.dialog;if(!d?.isConnected)return;
+ const a=document.activeElement,sel=foco||(a&&d.contains(a)&&a.dataset?.prCampo?`[data-pr-campo="${a.dataset.prCampo}"]`:'');
+ d.dataset.busy=c.busy?'1':'';
+ d.querySelector('[data-pr-corpo]').innerHTML=c.corpo();
+ d.querySelector('[data-pr-botoes]').innerHTML=c.botoes();
+ d.querySelector('[data-pr-fechar]').disabled=c.busy;
+ if(c.busy){d.focus();return;}
+ if(sel){const el=d.querySelector(sel);if(el&&!el.disabled)el.focus();}
+}
+async function prJanelaEnviar(c,fazer){
+ if(c.busy)return;
+ c.busy=true;prJanelaErro(c,'');prJanelaDesenhar(c);
+ try{await fazer();}
+ catch(err){c.busy=false;if(c.dialog.isConnected){c.recusa?.(err);prJanelaErro(c,err?.message||'Não foi possível gravar agora.');prJanelaDesenhar(c);}else message(err?.message||'Não foi possível gravar agora.',true);return;}
+ c.busy=false;
+ // A janela que fica aberta depois de gravar (a do pedido) volta a aceitar cliques.
+ if(c.dialog.isConnected)prJanelaDesenhar(c);
+}
+const prCampo=(rotulo,html,nota='')=>`<label class="pr-campo"><span>${rotulo}</span>${html}${nota?`<small>${esc(nota)}</small>`:''}</label>`;
+const prLido=(rotulo,texto)=>`<div class="pr-campo is-lido"><span>${rotulo}</span><output>${texto}</output></div>`;
+const prSelect=(campo,opcoes,valor,vazio='')=>`<select data-pr-campo="${campo}">${vazio?`<option value="">${esc(vazio)}</option>`:''}${opcoes.map(o=>`<option value="${esc(o.id)}" ${o.id===valor?'selected':''}>${esc(o.nome)}</option>`).join('')}</select>`;
+const prInput=(campo,valor,mais='')=>`<input data-pr-campo="${campo}" value="${esc(valor??'')}" autocomplete="off" ${mais}>`;
+
+// + Incluir (M-748, item 4): Pedido*, Tipo do reembolso*, Valor*, Observações; o Centro de custo vem do produto do
+// pedido (o campo só aparece quando os produtos têm centros diferentes: a recusa do DaVinci traz as opções).
+function prIncluirAbrir(){
+ const c={f:{pedido:'',tipo_id:'',valor:'',observacoes:'',centro_custo_id:''},centros:[],
+  corpo(){return `${prCampo('Pedido *',prInput('pedido',c.f.pedido,'maxlength="60" placeholder="Número do pedido no marketplace"'))}${prCampo('Tipo do reembolso *',prSelect('tipo_id',pr.tipos,c.f.tipo_id,'Escolha…'))}${prCampo('Valor *',prInput('valor',c.f.valor,'maxlength="30" inputmode="decimal" placeholder="-50,00"'),'Negativo: sai dinheiro (conta a pagar). Positivo: entra (conta a receber).')}${prCampo('Observações',prInput('observacoes',c.f.observacoes,'maxlength="1000"'))}${c.centros.length?prCampo('Centro de custo *',prSelect('centro_custo_id',c.centros,c.f.centro_custo_id,'Escolha…'),'Os produtos do pedido têm centros de custo diferentes.'):''}`;},
+  botoes(){return `<button type="button" class="secondary" data-pr-cancelar ${c.busy?'disabled':''}>Cancelar</button><button type="button" data-pr-ir ${c.busy?'disabled':''}>${c.busy?'Incluindo…':'Incluir'}</button>`;},
+  digitou(t){if(t.dataset?.prCampo)c.f[t.dataset.prCampo]=t.value;},
+  mudou(t){if(t.dataset?.prCampo)c.f[t.dataset.prCampo]=t.value;},
+  clique(t){if(t.closest('[data-pr-ir]'))c.enter();},
+  recusa(err){if(err?.detalhe?.code==='escolher_centro'&&Array.isArray(err.detalhe.centros))c.centros=err.detalhe.centros;},
+  enter(){
+   if(!c.f.pedido.trim()){prJanelaErro(c,'Digite o número do pedido.');return;}
+   if(!c.f.tipo_id){prJanelaErro(c,'Escolha o Tipo do reembolso.');return;}
+   prJanelaEnviar(c,async()=>{
+    const item=await prPedir('POST',PR_ROTA,{pedido:c.f.pedido.trim(),tipo_id:c.f.tipo_id,valor:c.f.valor,observacoes:c.f.observacoes.trim()||null,centro_custo_id:c.f.centro_custo_id||null});
+    prTrocar(item);prJanelaFechar(c);message('Reembolso incluído: a coluna Contas mostra “Gerar conta”.');prOffset=0;prDesenhar();
+   });
+  }};
+ prJanelaAbrir('pr-incluir','Incluir reembolso',c);
+}
+
+// Gerar conta (M-750, itens 2 a 4). Valor negativo: Contas › Pagar, com o Fornecedor (só o que tem dados de
+// pagamento; sem eles, completa ali; ou um novo). Positivo: Contas › Receber, com a plataforma do pedido.
+function prGerarAbrir(id){
+ const i=pr.itens.find(x=>x.id===id);if(!i||i.estado!=='gerar')return;
+ const pagar=Number(i.valor)<0;
+ const c={i,pagar,vencimento:prHoje(),agente:'',fornecedores:null,lendo:pagar,f:{nome:'',tipo_pessoa:'PJ',documento:'',forma_pagamento:'pix',chave_pix:'',banco:'',agencia:'',conta:''},
+  escolhido(){return c.agente&&c.agente!=='novo'?(c.fornecedores||[]).find(f=>f.id===c.agente):null;},
+  completar(){const f=c.escolhido();return c.agente==='novo'||!!(f&&!f.com_dados_de_pagamento);},
+  corpo(){
+   const obs=`Reembolso ${i.tipo||'Sem tipo'} · pedido ${i.pedido||'interno'}${i.chamado?` · Chamado ${i.chamado}`:''}`;
+   const lidos=`${prLido('Valor',`R$ ${esc(prNum(Math.abs(Number(i.valor))))}`)}${prLido('Centro de custo',esc(i.centro||pvDash))}${prLido('Observação',esc(obs))}`;
+   const venc=prCampo('Vencimento *',`<input type="date" data-pr-campo="vencimento" value="${esc(c.vencimento)}">`);
+   if(!pagar){
+    const sem=!i.plataforma?'<p class="pr-aviso is-erro" role="alert">Este pedido não tem plataforma (Amazon, Mercado Livre, Shopee ou TikTok Shop): não gera conta a receber.</p>':'';
+    return `${prLido('Cliente',esc(i.plataforma||pvDash))}${venc}${lidos}${sem}`;
+   }
+   if(c.lendo)return '<p class="pr-nota">Carregando os fornecedores…</p>';
+   const com=c.fornecedores.filter(f=>f.com_dados_de_pagamento),sem=c.fornecedores.filter(f=>!f.com_dados_de_pagamento);
+   const op=f=>`<option value="${esc(f.id)}" ${f.id===c.agente?'selected':''}>${esc(f.nome)}</option>`;
+   const lista=`<select data-pr-campo="agente"><option value="">Escolha…</option><option value="novo" ${c.agente==='novo'?'selected':''}>Incluir fornecedor novo</option>${com.length?`<optgroup label="Com dados de pagamento">${com.map(op).join('')}</optgroup>`:''}${sem.length?`<optgroup label="Sem dados de pagamento: completar">${sem.map(op).join('')}</optgroup>`:''}</select>`;
+   let bloco='';
+   if(c.completar()){
+    const f=c.escolhido(),pix=c.f.forma_pagamento==='pix';
+    const titulo=c.agente==='novo'?'Incluir fornecedor':`Dados de pagamento de ${esc(f.nome)}`;
+    bloco=`<fieldset class="pr-bloco" data-pr-bloco="pagamento"><legend>${titulo}</legend>${c.agente==='novo'?prCampo('Nome *',prInput('f.nome',c.f.nome,'maxlength="200"')):''}${prCampo('Tipo',prSelect('f.tipo_pessoa',[{id:'PJ',nome:'Pessoa jurídica'},{id:'PF',nome:'Pessoa física'}],c.f.tipo_pessoa))}${prCampo('CPF / CNPJ *',prInput('f.documento',c.f.documento,'maxlength="20"'))}${prCampo('Forma *',prSelect('f.forma_pagamento',[{id:'pix',nome:'PIX'},{id:'transferencia',nome:'Transferência'}],c.f.forma_pagamento))}${pix?prCampo('Chave PIX *',prInput('f.chave_pix',c.f.chave_pix,'maxlength="140"')):`${prCampo('Banco *',prInput('f.banco',c.f.banco,'maxlength="80"'))}${prCampo('Agência *',prInput('f.agencia',c.f.agencia,'maxlength="20"'))}${prCampo('Conta *',prInput('f.conta',c.f.conta,'maxlength="30"'))}`}</fieldset>`;
+   }
+   return `${prCampo('Fornecedor *',lista)}${venc}${lidos}<p class="pr-aviso">${esc(PR_AVISO_FORNECEDOR)}</p>${bloco}`;
+  },
+  botoes(){const travado=c.busy||c.lendo||(!pagar&&!i.plataforma);return `<button type="button" class="secondary" data-pr-cancelar ${c.busy?'disabled':''}>Cancelar</button><button type="button" data-pr-ir ${travado?'disabled':''}>${c.busy?'Gerando…':'Gerar conta'}</button>`;},
+  por(t){const k=t.dataset?.prCampo;if(!k)return false;if(k.startsWith('f.'))c.f[k.slice(2)]=t.value;else c[k]=t.value;return true;},
+  digitou(t){c.por(t);},
+  mudou(t){
+   if(!c.por(t))return;
+   const k=t.dataset.prCampo;
+   if(k==='agente'){const f=c.escolhido();c.f={...c.f,tipo_pessoa:f?.tipo_pessoa||'PJ',documento:f?.documento||''};prJanelaErro(c,'');prJanelaDesenhar(c,'[data-pr-campo="agente"]');}
+   if(k==='f.forma_pagamento')prJanelaDesenhar(c,'[data-pr-campo="f.forma_pagamento"]');
+  },
+  clique(t){if(t.closest('[data-pr-ir]'))c.enter();},
+  enter(){
+   if(!c.vencimento){prJanelaErro(c,'Escolha o Vencimento.');return;}
+   const corpo={vencimento:c.vencimento};
+   if(pagar){
+    if(!c.agente){prJanelaErro(c,'Escolha o Fornecedor.');return;}
+    if(c.agente==='novo'){if(!c.f.nome.trim()){prJanelaErro(c,'Digite o Nome do fornecedor.');return;}corpo.fornecedor_novo=c.f.nome.trim();}else corpo.agente_id=c.agente;
+    if(c.completar()){
+     const pix=c.f.forma_pagamento==='pix';
+     if(!c.f.documento.trim()||(pix?!c.f.chave_pix.trim():!(c.f.banco.trim()&&c.f.agencia.trim()&&c.f.conta.trim()))){prJanelaErro(c,`${PR_AVISO_FORNECEDOR}: complete o CPF / CNPJ e a forma de pagamento.`);return;}
+     corpo.pagamento={tipo_pessoa:c.f.tipo_pessoa,documento:c.f.documento.trim(),forma_pagamento:c.f.forma_pagamento,...(pix?{chave_pix:c.f.chave_pix.trim()}:{banco:c.f.banco.trim(),agencia:c.f.agencia.trim(),conta:c.f.conta.trim()})};
+    }
+   }
+   prJanelaEnviar(c,async()=>{
+    const d=await prPedir('POST',`${PR_ROTA}/${encodeURIComponent(i.id)}/conta`,corpo);
+    if(d.item)prTrocar(d.item);prJanelaFechar(c);message(d.aviso||'Conta gerada.');prDesenhar();
+   });
+  }};
+ prJanelaAbrir('pr-gerar',pagar?'Gerar conta a pagar':'Gerar conta a receber',c);
+ if(pagar)prPedir('GET',`${PR_ROTA}/fornecedores`).then(d=>{c.fornecedores=Array.isArray(d.fornecedores)?d.fornecedores:[];}).catch(err=>{c.fornecedores=[];prJanelaErro(c,err?.message||'Não foi possível ler os fornecedores.');}).finally(()=>{c.lendo=false;prJanelaDesenhar(c,'[data-pr-campo="agente"]');});
+}
+
+// Estornar a conta (M-750, item 5): a conta sai de Financeiro › Contas e o reembolso volta para "Gerar conta".
+function prEstornarAbrir(id){
+ const i=pr.itens.find(x=>x.id===id);if(!i||!['pagar','receber'].includes(i.estado))return;
+ const onde=i.estado==='pagar'?'Pagar':'Receber';
+ const c={corpo(){return `<p class="pr-pergunta">A conta de ${esc(i.conta_de||pvDash)} sai de Contas › ${onde} e o reembolso volta para Gerar conta.</p>`;},
+  botoes(){return `<button type="button" class="secondary" data-pr-cancelar ${c.busy?'disabled':''}>Cancelar</button><button type="button" data-pr-ir ${c.busy?'disabled':''}>${c.busy?'Estornando…':'Estornar'}</button>`;},
+  clique(t){if(t.closest('[data-pr-ir]'))prJanelaEnviar(c,async()=>{const d=await prPedir('DELETE',`${PR_ROTA}/${encodeURIComponent(i.id)}/conta`);if(d.item)prTrocar(d.item);prJanelaFechar(c);message('Conta estornada: o reembolso voltou para “Gerar conta”.');prDesenhar();});}};
+ prJanelaAbrir('pr-estornar','Estornar a conta',c);
+}
+
+// A lixeira (M-748, item 5): tira as linhas marcadas "—" e "Gerar conta"; a com conta aberta e a Finalizada ficam,
+// com o motivo de cada uma.
+function prLixeiraAbrir(){
+ const ids=pr.itens.filter(i=>prPicks.has(i.id)&&prPassa(i)).map(i=>i.id);
+ if(!ids.length){message('Marque os reembolsos a excluir.',true);return;}
+ const c={corpo(){return `<p class="pr-pergunta">Excluir ${plural(ids.length,'reembolso marcado','reembolsos marcados')}? Só saem os que mostram “—” ou “Gerar conta”: com conta aberta, estorne a conta antes; o Finalizado não pode ser excluído.</p>`;},
+  botoes(){return `<button type="button" class="secondary" data-pr-cancelar ${c.busy?'disabled':''}>Cancelar</button><button type="button" data-pr-ir ${c.busy?'disabled':''}>${c.busy?'Excluindo…':'Excluir'}</button>`;},
+  clique(t){if(t.closest('[data-pr-ir]'))prJanelaEnviar(c,async()=>{
+   const d=await prPedir('POST',`${PR_ROTA}/excluir-varios`,{ids});
+   const fora=new Set((d.excluidos||[]).map(String)),recusados=Array.isArray(d.recusados)?d.recusados:[];
+   pr.itens=pr.itens.filter(i=>!fora.has(i.id));for(const id of fora)prPicks.delete(id);
+   prJanelaFechar(c);
+   const motivos=[...new Set(recusados.map(r=>r.motivo).filter(Boolean))].join(' ');
+   message(`${plural(fora.size,'reembolso excluído','reembolsos excluídos')}${recusados.length?` · ${plural(recusados.length,'ficou','ficaram')}: ${motivos}`:''}`,recusados.length>0&&!fora.size);
+   prDesenhar();
+  });}};
+ prJanelaAbrir('pr-lixeira','Excluir reembolsos',c);
+}
+
+// ─── A janela "Reembolsos do pedido <nº>" (M-751), aberta pela célula Reembolso da lista de Pedidos ───
+// Lista (Tipo | Valor | Contas | Observações | ação) com a linha Soma; embaixo, o bloco "Incluir reembolso". O
+// Estornar daqui APAGA o reembolso novo ainda sem conta (o estorno da conta é na subaba). Esc na pergunta volta.
+function prPedidoAbrir(numero,aoMudar){
+ const c={numero,d:null,lendo:true,erro:'',estornar:null,f:{tipo_id:'',valor:'',observacoes:'',centro_custo_id:''},
+  acao(i){return i.estado==='gerar'?`<button type="button" class="pm-fin-botao" data-pr-estornar-um="${esc(i.id)}">Estornar</button>`:i.estado==='finalizado'?'Pago':i.antigo?'Antigo':'';},
+  corpo(){
+   if(c.lendo)return '<p class="pr-nota">Carregando os reembolsos do pedido…</p>';
+   if(!c.d)return `<p class="pr-aviso is-erro" role="alert">${esc(c.erro||'Não foi possível ler os reembolsos do pedido.')}</p>`;
+   const itens=c.d.itens||[];
+   if(c.estornar){
+    const i=itens.find(x=>x.id===c.estornar),depois=itens.filter(x=>x.id!==c.estornar&&prTem(x.valor)).reduce((n,x)=>n+Number(x.valor),0),resta=itens.some(x=>x.id!==c.estornar&&prTem(x.valor));
+    return `<p class="pr-pergunta">O reembolso ainda não foi pago: ele sai do pedido e da subaba Reembolsos. A soma da coluna Reembolso passa a ${resta?esc(prNum(depois)):pvDash}.</p><p class="pr-nota">${esc(i?.tipo||'Sem tipo')} · ${i&&prTem(i.valor)?esc(prNum(i.valor)):pvDash}</p>`;
+   }
+   const pode=itens.some(i=>i.estado==='gerar');
+   const sub=itens.length?`${plural(itens.length,'reembolso','reembolsos')} · ${pode?'o novo que não foi pago pode ser estornado':'nada a estornar (só os novos não pagos)'}`:'Sem reembolso: inclua abaixo';
+   const linhas=itens.map(i=>`<tr><td>${esc(i.tipo||'Sem tipo')}</td><td class="pv-right">${prValorHtml(i.valor)}</td><td${pvTip(i.contas_dica)}>${esc(i.contas||pvDash)}</td><td>${esc(prObs(i)||pvDash)}</td><td>${c.acao(i)}</td></tr>`).join('');
+   const tabela=itens.length?`<table class="pm-fin-tabela pr-tabela"><thead><tr><th>Tipo</th><th class="pv-right">Valor</th><th>Contas</th><th>Observações</th><th></th></tr></thead><tbody>${linhas}</tbody><tfoot><tr><td>Soma</td><td class="pv-right">${prValorHtml(itens.some(i=>prTem(i.valor))?c.d.soma:null)}</td><td colspan="3"></td></tr></tfoot></table>`:'';
+   const centros=c.d.centros||[];
+   const centro=centros.length>1?prCampo('Centro de custo *',prSelect('centro_custo_id',centros,c.f.centro_custo_id,'Escolha…')):prLido('Centro de custo',esc(centros[0]?.nome||pvDash));
+   return `<p class="pm-fin-pedido" data-pr-sub>${esc(sub)}</p>${tabela}<fieldset class="pr-bloco" data-pr-bloco="incluir"><legend>Incluir reembolso</legend>${prCampo('Tipo *',prSelect('tipo_id',c.d.tipos||[],c.f.tipo_id,'Escolha…'))}${prCampo('Valor *',prInput('valor',c.f.valor,'maxlength="30" inputmode="decimal" placeholder="-50,00"'))}${prCampo('Observações',prInput('observacoes',c.f.observacoes,'maxlength="1000"'))}${centro}</fieldset>`;
+  },
+  botoes(){
+   if(c.estornar)return `<button type="button" class="secondary" data-pr-voltar ${c.busy?'disabled':''}>Voltar</button><button type="button" data-pr-ir ${c.busy?'disabled':''}>${c.busy?'Estornando…':'Estornar'}</button>`;
+   return `<button type="button" class="secondary" data-pr-cancelar ${c.busy?'disabled':''}>Cancelar</button><button type="button" data-pr-ir ${c.busy||!c.d?'disabled':''}>${c.busy?'Incluindo…':'Incluir'}</button>`;
+  },
+  digitou(t){if(t.dataset?.prCampo)c.f[t.dataset.prCampo]=t.value;},
+  mudou(t){if(t.dataset?.prCampo)c.f[t.dataset.prCampo]=t.value;},
+  esc(){if(!c.estornar)return false;c.estornar=null;prJanelaErro(c,'');prJanelaDesenhar(c);return true;},
+  async ler(){
+   try{c.d=await prPedir('GET',`${PR_ROTA}/pedido?numero=${encodeURIComponent(c.numero)}`);c.erro='';}
+   catch(err){c.d=null;c.erro=err?.message||'';}
+   c.lendo=false;
+   const titulo=c.dialog.querySelector('h2');if(titulo&&c.d)titulo.textContent=`Reembolsos do pedido ${c.d.pedido?.pedido||c.d.pedido?.numero||c.numero}`;
+  },
+  async depois(){await c.ler();prJanelaDesenhar(c);pr={...pr,estado:''};aoMudar?.();},
+  clique(t){
+   const um=t.closest('[data-pr-estornar-um]');
+   if(um){c.estornar=um.dataset.prEstornarUm;prJanelaErro(c,'');prJanelaDesenhar(c,'[data-pr-voltar]');return;}
+   if(t.closest('[data-pr-voltar]')){c.esc();return;}
+   if(t.closest('[data-pr-ir]'))c.enter();
+  },
+  enter(){
+   if(!c.d)return;
+   if(c.estornar){
+    const id=c.estornar;
+    prJanelaEnviar(c,async()=>{await prPedir('DELETE',`${PR_ROTA}/${encodeURIComponent(id)}`);c.estornar=null;await c.depois();});
+    return;
+   }
+   if(!c.f.tipo_id){prJanelaErro(c,'Escolha o Tipo.');return;}
+   if((c.d.centros||[]).length>1&&!c.f.centro_custo_id){prJanelaErro(c,'Escolha o Centro de custo.');return;}
+   prJanelaEnviar(c,async()=>{
+    await prPedir('POST',PR_ROTA,{pedido:c.numero,tipo_id:c.f.tipo_id,valor:c.f.valor,observacoes:c.f.observacoes.trim()||null,centro_custo_id:c.f.centro_custo_id||null});
+    c.f={tipo_id:'',valor:'',observacoes:'',centro_custo_id:''};await c.depois();
+   });
+  }};
+ const d=prJanelaAbrir('pr-pedido',`Reembolsos do pedido ${esc(numero)}`,c,'pr-pedido-dialog');
+ c.ler().finally(()=>prJanelaDesenhar(c));
+ return d;
+}
+
+// ─── Cliques, caixinhas e campos da subaba ───────────────────────────────────────────────────────
+function prMudouFiltro(){prOffset=0;prDesenhar();}
+document.addEventListener('submit',e=>{if(e.target?.matches?.('[data-pr-bar]'))e.preventDefault();});
+document.addEventListener('click',e=>{
+ if(!prNaTela())return;
+ const t=e.target;
+ if(t.closest('dialog'))return;
+ const fechou=!!prMenu&&!t.closest('[data-pr-menu-wrap]');
+ if(fechou)prMenu='';
+ const menu=t.closest('[data-pr-menu]');
+ if(menu){const k=menu.dataset.prMenu;prMenu=prMenu===k?'':k;prDesenhar();return;}
+ const todas=t.closest('[data-pr-todas]'),nenhuma=t.closest('[data-pr-nenhuma]');
+ if(todas||nenhuma){const k=(todas||nenhuma).dataset[todas?'prTodas':'prNenhuma'];prMarcados[k].clear();if(todas)prOpcoes(k).forEach(([v])=>prMarcados[k].add(v));prMudouFiltro();return;}
+ if(t.closest('[data-pr-layout-todas]')){prColunaMarca(prColunas.map(c=>c.key),true);prDesenhar('[data-pr-layout-todas]');return;}
+ if(t.closest('[data-pr-layout-nenhuma]')){prColunaMarca(prColunas.map(c=>c.key),false);prDesenhar('[data-pr-layout-nenhuma]');return;}
+ const pagina=t.closest('[data-pr-pagina]');
+ if(pagina&&!pagina.disabled){prOffset=Math.max(0,prOffset+Number(pagina.dataset.prPagina)*PR_PAGE);prDesenhar();return;}
+ if(t.closest('[data-pr-picks-limpar]')){prPicks.clear();prDesenhar();return;}
+ if(t.closest('[data-pr-excel]')){prExcel();return;}
+ if(t.closest('[data-pr-atualizar]')){prMenu='';prCarregar(true);prDesenhar();return;}
+ if(t.closest('[data-pr-incluir]')){if(fechou)prDesenhar();prIncluirAbrir();return;}
+ if(t.closest('[data-pr-lixeira]')){if(fechou)prDesenhar();prLixeiraAbrir();return;}
+ const gerar=t.closest('[data-pr-gerar]');
+ if(gerar){if(fechou)prDesenhar();prGerarAbrir(gerar.dataset.prGerar);return;}
+ const estornar=t.closest('[data-pr-estornar]');
+ if(estornar){if(fechou)prDesenhar();prEstornarAbrir(estornar.dataset.prEstornar);return;}
+ if(fechou)prDesenhar();
+});
+document.addEventListener('change',e=>{
+ if(!prNaTela())return;
+ const t=e.target;if(t.closest?.('dialog'))return;
+ if(t.matches?.('[data-pr-opcao]')){const alvo=prMarcados[t.dataset.prOpcao];if(t.checked)alvo.add(t.value);else alvo.delete(t.value);prMudouFiltro();return;}
+ if(t.matches?.('[data-pr-coluna]')){prColunaMarca([t.dataset.prColuna],t.checked);prDesenhar();return;}
+ if(t.matches?.('[data-pr-pick]')){if(t.checked)prPicks.add(t.dataset.prPick);else prPicks.delete(t.dataset.prPick);prDesenhar();return;}
+ if(t.matches?.('[data-pr-pick-todos]')){const pagina=prFiltrados().slice(prOffset,prOffset+PR_PAGE);for(const i of pagina){if(t.checked)prPicks.add(i.id);else prPicks.delete(i.id);}prDesenhar();}
+});
+document.addEventListener('input',e=>{
+ if(!prNaTela())return;
+ const t=e.target;
+ if(t.matches?.('[data-pr-busca]')){prBusca=t.value;prOffset=0;prDesenhar();}
+});
+document.addEventListener('keydown',e=>{
+ if(!prNaTela()||e.target.closest?.('dialog'))return;
+ if(e.key==='Escape'&&prMenu){const era=prMenu;prMenu='';prDesenhar(`[data-pr-menu="${era}"]`);}
+});

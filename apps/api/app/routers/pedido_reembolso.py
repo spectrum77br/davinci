@@ -1,11 +1,17 @@
 """Pedidos › coluna Reembolso (M-696, Prévia 130 Parte D, aprovada pelo dono em 09/12/2026).
 
+M-751 (Prévia 142, Parte F, 11/12/2026): "a coluna reembolso passa a somar todos os reembolsos dos
+pedidos". O `valor` passa a ser a SOMA COM SINAL dos reembolsos do pedido na tabela nova
+(`reembolsos`, services/reembolsos.somas), e vem também `n` (quantos). O custo da Manutenção entra
+porque vira linha lá (negativo). O texto abaixo é o da M-696 (o que valia até a virada).
+
 Pedido do dono: "Crie uma coluna reembolso em pedidos e vamos colocar esse custo em reembolso". O
 valor é o `custo_manutencao` do lançamento da Devolução com condição Manutenção do pedido (a tabela
 `devolutions`): o mesmo campo que a Devolução grava, o que a subaba Manutenção vai gravar (M-694) e
 o débito da tela Reembolso (P-663). Lido SEMPRE de lá, sem cópia no pedido: Pedidos, Manutenção,
-Devolução e Reembolso mostram o mesmo número. O lançamento finalizado na Manutenção (M-695) continua
-com a condição Manutenção e com o valor: o Reembolso segue na linha do pedido, que passa a Resolvido.
+Devolução e Reembolso mostram o mesmo número. O lançamento finalizado na Manutenção (M-695)
+continua com a condição Manutenção e com o valor: o Reembolso segue na linha do pedido, que passa a
+Resolvido.
 
   POST /api/pedidos-venda/reembolso   {"numeros": ["313138", "2000018509205724", …] | null}
        → 200 {"pedidos": {chave: {"valor", "pedido_bling", "pedido_marketplace"}}}
@@ -37,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.deps.erp import require_erp_pedidos
 from app.models import Devolution, User
+from app.services import reembolsos as regras
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
@@ -59,34 +66,57 @@ def _txt(valor: str | None) -> str:
 
 @router.post("/reembolso")
 async def reembolso_dos_pedidos(body: ReembolsoIn, session: Sessao, _user: Quem) -> dict[str, Any]:
+    """M-751: a soma (com sinal) dos reembolsos do pedido na tabela nova. Antes da virada (a
+    migração dos antigos ainda não rodou), o custo da Manutenção ainda não virou linha: entra
+    daqui, já com o sinal de débito, para a coluna não perder o que mostrava."""
+    await regras.em_dia(session)
+    pedidos = await regras.somas(session, body.numeros)
+    if await regras.virada(session) is None:
+        for chave, p in (await _custos_da_manutencao(session, body.numeros)).items():
+            atual = pedidos.setdefault(
+                chave, {"valor": 0.0, "n": 0, "pedido_bling": None, "pedido_marketplace": None}
+            )
+            atual["valor"] = round(atual["valor"] - p["valor"], 2)
+            atual["n"] += p["n"]
+            atual["pedido_bling"] = atual["pedido_bling"] or p["pedido_bling"]
+            atual["pedido_marketplace"] = atual["pedido_marketplace"] or p["pedido_marketplace"]
+    for p in pedidos.values():
+        p["valor"] = round(p["valor"], 2)
+    return {"pedidos": pedidos}
+
+
+async def _custos_da_manutencao(
+    session: AsyncSession, numeros: list[str] | None
+) -> dict[str, dict[str, Any]]:
+    """O que a coluna mostrava até a M-751 (M-696): o `custo_manutencao` dos lançamentos."""
     consulta = select(
         Devolution.pedido_bling, Devolution.pedido_marketplace, Devolution.custo_manutencao
     ).where(
         func.btrim(Devolution.condicao_produto) == CONDICAO_MANUTENCAO,
         Devolution.custo_manutencao.isnot(None),
     )
-    if body.numeros is not None:
-        numeros = sorted({_txt(n) for n in body.numeros} - {""})
-        if not numeros:
-            return {"pedidos": {}}
+    if numeros is not None:
+        alvo = sorted({_txt(n) for n in numeros} - {""})
+        if not alvo:
+            return {}
         consulta = consulta.where(
             or_(
-                func.btrim(Devolution.pedido_bling).in_(numeros),
-                func.btrim(Devolution.pedido_marketplace).in_(numeros),
+                func.btrim(Devolution.pedido_bling).in_(alvo),
+                func.btrim(Devolution.pedido_marketplace).in_(alvo),
             )
         )
     pedidos: dict[str, dict[str, Any]] = {}
     for bling, marketplace, valor in (await session.execute(consulta)).all():
         bling, marketplace = _txt(bling), _txt(marketplace)
         chave = bling or marketplace
-        if not chave:
+        if not chave or not valor:
             continue  # lançamento sem pedido: não há linha da lista para ele
         atual = pedidos.setdefault(
-            chave, {"valor": 0.0, "pedido_bling": bling or None, "pedido_marketplace": None}
+            chave,
+            {"valor": 0.0, "n": 0, "pedido_bling": bling or None, "pedido_marketplace": None},
         )
         atual["valor"] += float(valor)
+        atual["n"] += 1
         if marketplace and not atual["pedido_marketplace"]:
             atual["pedido_marketplace"] = marketplace
-    for p in pedidos.values():
-        p["valor"] = round(p["valor"], 2)
-    return {"pedidos": pedidos}
+    return pedidos

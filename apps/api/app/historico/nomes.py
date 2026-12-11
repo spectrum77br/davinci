@@ -606,6 +606,25 @@ ACOES: dict[tuple[str, str], str] = {
         "POST",
         "/api/pedidos-venda/manutencao/{lancamento_id}/finalizar",
     ): "finalizou a manutenção (Pedidos)",
+    # M-748 a M-751 (11/12/2026): a subaba Pedidos › Reembolsos e a janela "Reembolsos do pedido".
+    # O antes e o depois vêm do gatilho, nas linhas de `reembolsos` e de `financeiro_contas`.
+    ("POST", "/api/pedidos-venda/reembolsos"): "incluiu um reembolso (Pedidos › Reembolsos)",
+    (
+        "POST",
+        "/api/pedidos-venda/reembolsos/excluir-varios",
+    ): "excluiu reembolsos (Pedidos › Reembolsos)",
+    (
+        "DELETE",
+        "/api/pedidos-venda/reembolsos/{id_}",
+    ): "estornou um reembolso do pedido (Pedidos)",
+    (
+        "POST",
+        "/api/pedidos-venda/reembolsos/{id_}/conta",
+    ): "gerou a conta de um reembolso (Pedidos › Reembolsos)",
+    (
+        "DELETE",
+        "/api/pedidos-venda/reembolsos/{id_}/conta",
+    ): "estornou a conta de um reembolso (Pedidos › Reembolsos)",
     # M-439 (04/12/2026): a tabela `bancos` fica fora do gatilho e o corpo não fica (SEM_CORPO),
     # por causa da agência e da conta.
     # 08/12/2026: Cadastros › Usuários grupos (as permissões por grupo).
@@ -848,6 +867,9 @@ TABELAS: dict[str, str] = {
     "financeiro_agentes": "Fornecedor / Cliente (Cadastros › Financeiro)",
     # M-746: Cadastros › Pedidos › Reembolso (os tipos de reembolso).
     "reembolso_tipos": "Tipo de reembolso (Cadastros › Pedidos)",
+    # M-748: os reembolsos da tabela nova (Pedidos › Reembolsos) e a marca da virada.
+    "reembolsos": "Reembolso (Pedidos › Reembolsos)",
+    "reembolso_virada": "Virada dos reembolsos (migração da tela antiga)",
     "integrations": "Integração",
     "claude_conectores": "Conector do Claude",
     "nf_faturador": "Faturador de NF",
