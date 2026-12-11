@@ -157,7 +157,7 @@ async def test_carimbo_bate_com_o_bling_e_segue_o_estoque(cena, cadastro):
         ("b022.12.24", "kit", "active", "181"),
         ("b022", "kit", "active", "999"),
         ("b030.12", "simple", "active", "40"),
-        ("b030.12.24", "kit", "active", "170"),
+        ("b030.12.24", "kit", "active", "200"),
     )
     custo_do_estoque.limpar_cache()
     assert await bling_orders._cost_price_by_sku(db, set(_TODOS)) == do_bling
@@ -202,3 +202,136 @@ async def test_o_cadastro_e_lido_uma_vez_e_a_falha_nao_quebra(cena, cadastro, mo
     monkeypatch.setattr(custo_do_estoque, "custos_dos_simples", quebra)
     assert await custo_do_estoque.custos_dos_codigos(db, {"ucm001m1.110"}) == {}
     assert await bling_orders._cost_price_by_sku(db, {"ucm001m1.110"}) == {"ucm001m1.110": 850.0}
+
+
+# ─── o código sem o armazém (11/12/2026, à tarde) ────────────────────────────────────────────────
+# Marco trouxe 19 pedidos em que o Bling avisa "Produto não cadastrado" (dg113+a001, sem .pi):
+# desde 10/12 o anúncio manda só o número. Esses pedidos entravam sem custo.
+
+_TAGS = (".cd", ".ci", ".pi", ".ra", ".sa", ".sp")
+
+
+def test_todos_do_cadastro_e_por_numero():
+    assert custo_do_estoque.todos_do_cadastro(None) == {}
+    cad = _erp(
+        ("dg113.pi", "simple", "active", "1050"),
+        ("DG113.SP ", "simple", "active", "1050"),
+        ("dg113.pi+a001.pi", "kit", "active", "1054.5"),  # o kit entra (soma das peças no ERP)
+        ("a001", "simple", "active", "4.5"),
+        ("b025.12", "simple", "active", "36"),  # ".12" não é armazém: fica inteiro
+        ("dg200.pi", "simple", "active", "900"),
+        ("dg200.sp", "simple", "active", "950"),  # custos diferentes: o número fica de fora
+        ("dg200.cd", "simple", "active", "900"),
+        ("dg300.pi", "simple", "deleted", "10"),
+        ("dg301.pi", "simple", "active", None),
+        ("frete", "service", "active", "5"),
+    )
+    todos = custo_do_estoque.todos_do_cadastro(cad)
+    assert todos["dg113.pi+a001.pi"] == Decimal("1054.5")
+    assert set(todos) == {
+        "dg113.pi",
+        "dg113.sp",
+        "dg113.pi+a001.pi",
+        "a001",
+        "b025.12",
+        "dg200.pi",
+        "dg200.sp",
+        "dg200.cd",
+    }
+    assert custo_do_estoque.por_numero(todos, _TAGS) == {
+        "dg113": Decimal("1050"),
+        "dg113+a001": Decimal("1054.5"),
+        "a001": Decimal("4.5"),
+        "b025.12": Decimal("36"),
+    }
+    # Sem as tags de Cadastros, o número é o código inteiro.
+    assert "dg113" not in custo_do_estoque.por_numero(todos, ())
+
+
+async def test_pedido_com_o_codigo_sem_armazem_ganha_o_custo_do_estoque(cena, cadastro):
+    await _monta(cena)
+    db = cena.db
+    cadastro.produtos = _erp(
+        ("dg113.pi", "simple", "active", "1050"),
+        ("dg113.sp", "simple", "active", "1050"),
+        ("a001.pi", "simple", "active", "4.5"),
+        ("dg113.pi+a001.pi", "kit", "active", "1054.5"),
+        ("dg200.pi", "simple", "active", "900"),
+        ("dg200.sp", "simple", "active", "950"),
+        ("b022.12", "simple", "active", "36"),
+        ("b030.12", "simple", "active", "40"),
+        ("b030.12.24", "kit", "active", "170"),
+    )
+    codigos = {"dg113", "DG113+A001", "dg113.ra", "dg200", "b022.12", "b030.12.24", "nada"}
+    # O Bling não conhece dg113 nem dg113+a001: antes ficavam sem custo.
+    assert await bling_orders._cost_price_by_sku(db, set(codigos)) == {
+        "dg113": 1050.0,
+        "DG113+A001": 1054.5,
+        "dg113.ra": 1050.0,  # outro armazém do mesmo número
+        "b022.12": 36.0,  # o código exato continua valendo primeiro
+        # dg200: os armazéns divergem no Estoque — fica sem resolver
+        "b030.12.24": 170.0,  # a composição do Bling não fecha: o custo do kit no Estoque
+    }
+
+
+async def test_a_rodada_preenche_o_pedido_que_entrou_sem_custo(cena, cadastro):
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select
+
+    from app.models import BlingOrder
+    from app.services import product_cost_sync
+
+    await _monta(cena)
+    db = cena.db
+    agora = datetime.now(UTC)
+
+    def item(n: int, codigo: str, custo: float | None, criado: datetime) -> BlingOrder:
+        return BlingOrder(
+            numero=str(990000 + n),
+            situacao="15",
+            item_codigo=codigo,
+            item_descricao="x",
+            item_quantidade=1,
+            preco_custo=custo,
+            created_at=criado,
+        )
+
+    db.add_all(
+        [
+            item(1, "dg113+a001", None, agora),
+            item(2, "dg113", None, agora),
+            item(3, "dg113", 999.0, agora),  # já tem custo: não é tocado
+            item(4, "xx1", None, agora),  # ninguém conhece: continua sem
+            item(5, "dg113", None, agora - timedelta(days=90)),  # fora da janela
+            item(6, "zfora", None, agora),  # o Bling conhece: a regra antiga preenche
+        ]
+    )
+    await db.commit()
+    cadastro.produtos = _erp(
+        ("dg113.pi", "simple", "active", "1050"),
+        ("a001.pi", "simple", "active", "4.5"),
+        ("dg113.pi+a001.pi", "kit", "active", "1054.5"),
+    )
+    custo_do_estoque.limpar_cache()
+
+    assert await product_cost_sync.run_restamp_order_costs(db) == {"updated": 1, "pelo_estoque": 2}
+    linhas = dict(
+        (
+            await db.execute(
+                select(BlingOrder.numero, BlingOrder.preco_custo).where(
+                    BlingOrder.numero.in_([str(990000 + n) for n in range(1, 7)])
+                )
+            )
+        ).all()
+    )
+    assert linhas == {
+        "990001": 1054.5,
+        "990002": 1050.0,
+        "990003": 999.0,
+        "990004": None,
+        "990005": None,
+        "990006": 7.0,
+    }
+    # De novo: nada a fazer.
+    assert await product_cost_sync.run_restamp_order_costs(db) == {"updated": 0, "pelo_estoque": 0}

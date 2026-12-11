@@ -20,6 +20,16 @@ Agora, na hora de carimbar:
 Vale para o pedido que entra e para a troca de item (services/pedido_alteracoes). O pedido já
 carimbado fica com o custo do dia da venda, como sempre foi.
 
+O CÓDIGO SEM O ARMAZÉM (11/12/2026, à tarde). Desde 10/12 os anúncios mandam o código só com o
+número (dg113+a001, sem .pi): o Bling não acha esse produto ("Produto não cadastrado") e a cópia
+dos produtos também não, então o pedido entrava SEM custo (81 de 93 itens assim em 10 e 11/12 —
+os 19 pedidos que o Marco trouxe, todos). O que o código exato não resolve vai pelo NÚMERO: o
+código sem a tag de envio de cada peça (erp_local/numero, as tags de Cadastros › Tag de envio).
+No Estoque o produto é um por número e o custo é dele; o kit sai do CSV já com a soma das peças
+(erp_local/custo_kit). Número cujos códigos tragam custos diferentes fica sem resolver.
+E os pedidos que já entraram sem custo são preenchidos pelo mesmo caminho na rodada que já
+preenchia o custo que faltava (product_cost_sync.run_restamp_order_costs).
+
 Simulado em produção (11/12, só leitura): nos 463 itens de pedidos de três dias, nenhum carimbo
 muda; nos produtos, mudam só os três simples com o custo mexido no Estoque e o kit de um deles.
 """
@@ -36,8 +46,10 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.erp_local.numero import numero as numero_do_codigo
 from app.models import Product
 from app.models.bling_kit_component import BlingKitComponent
+from app.services import sku_tag_envio
 
 logger = structlog.get_logger()
 
@@ -48,7 +60,8 @@ VALIDADE_DA_FALHA_S = 30.0
 TIMEOUT_S = 15.0
 _TETO = Decimal("10000000")
 
-_cache: tuple[float, dict[str, Decimal] | None] | None = None
+# (validade, simples por código, todos os custos por código — simples e kits) da última leitura.
+_cache: tuple[float, dict[str, Decimal] | None, dict[str, Decimal]] | None = None
 _trava = asyncio.Lock()
 
 
@@ -85,20 +98,60 @@ async def _ler_cadastro() -> list | None:
         return None
 
 
-async def custos_dos_simples() -> dict[str, Decimal] | None:
-    """O Custo do Estoque de cada produto simples, com a validade acima. None = não deu para ler."""
+def todos_do_cadastro(cadastro: Iterable | None) -> dict[str, Decimal]:
+    """{código minúsculo: Custo} de todo produto não excluído do cadastro que tem custo, simples
+    ou kit (o do kit já é a soma das peças, erp_local/custo_kit). Para a procura pelo número."""
+    custos: dict[str, Decimal] = {}
+    for p in cadastro or ():
+        chave = str(p.sku or "").strip().lower()
+        custo = getattr(p, "custo", None)
+        if not chave or p.tipo not in ("simple", "kit") or p.excluido or custo is None:
+            continue
+        valor = Decimal(custo)
+        if Decimal(0) <= valor < _TETO:
+            custos.setdefault(chave, valor)
+    return custos
+
+
+def por_numero(todos: dict[str, Decimal], tags: Iterable[str]) -> dict[str, Decimal]:
+    """{número: Custo}: o código sem a tag de envio de cada peça (dg113.pi+a001 → dg113+a001).
+    `tags`: as de Cadastros › Tag de envio, a mais longa primeiro. Número cujos códigos trazem
+    custos diferentes fica de fora (não há como saber qual vale)."""
+    tags = tuple(tags)
+    custos: dict[str, Decimal] = {}
+    divergentes: set[str] = set()
+    for codigo, custo in todos.items():
+        numero = numero_do_codigo(codigo, tags)
+        if numero in divergentes:
+            continue
+        if numero in custos and custos[numero] != custo:
+            divergentes.add(numero)
+            del custos[numero]
+            continue
+        custos[numero] = custo
+    return custos
+
+
+async def _lido() -> tuple[dict[str, Decimal] | None, dict[str, Decimal]]:
+    """(simples, todos) do cadastro, com a validade acima. simples None = não deu para ler."""
     global _cache
     agora = time.monotonic()
     if _cache is not None and agora < _cache[0]:
-        return _cache[1]
+        return _cache[1], _cache[2]
     async with _trava:
         agora = time.monotonic()
         if _cache is not None and agora < _cache[0]:
-            return _cache[1]
-        custos = simples_do_cadastro(await _ler_cadastro())
-        validade = VALIDADE_S if custos is not None else VALIDADE_DA_FALHA_S
-        _cache = (time.monotonic() + validade, custos)
-        return custos
+            return _cache[1], _cache[2]
+        cadastro = await _ler_cadastro()
+        simples = simples_do_cadastro(cadastro)
+        validade = VALIDADE_S if simples is not None else VALIDADE_DA_FALHA_S
+        _cache = (time.monotonic() + validade, simples, todos_do_cadastro(cadastro))
+        return _cache[1], _cache[2]
+
+
+async def custos_dos_simples() -> dict[str, Decimal] | None:
+    """O Custo do Estoque de cada produto simples, com a validade acima. None = não deu para ler."""
+    return (await _lido())[0]
 
 
 def custo_do_kit(
@@ -119,8 +172,9 @@ def custo_do_kit(
 
 async def custos_dos_codigos(session: AsyncSession, skus: Iterable[str]) -> dict[str, Decimal]:
     """{código, como veio: custo pelo Estoque} dos códigos que o Estoque resolve (simples pelo
-    custo dele; kit pela soma das peças). Quem não está aqui fica com o custo do Bling. Nunca
-    levanta: o pedido entra de qualquer jeito."""
+    custo dele; kit pela soma das peças; o que sobrar, pelo número — o código sem o armazém).
+    Quem não está aqui fica com o custo do Bling. Nunca levanta: o pedido entra de qualquer
+    jeito."""
     pedidos = {s for s in skus if s and str(s).strip()}
     if not pedidos:
         return {}
@@ -138,10 +192,29 @@ async def custos_dos_codigos(session: AsyncSession, skus: Iterable[str]) -> dict
                 resto.add(sku)
         if resto:
             saida.update(await _custos_dos_kits(session, resto, simples))
+            resto -= set(saida)
+        if resto:
+            saida.update(await _custos_pelo_numero(session, resto))
         return saida
     except Exception as e:  # noqa: BLE001 — sem o custo do Estoque: fica o do Bling
         logger.warning("custo_do_estoque_falhou", err=type(e).__name__, msg=str(e)[:200])
         return {}
+
+
+async def _custos_pelo_numero(session: AsyncSession, skus: set[str]) -> dict[str, Decimal]:
+    """O que o código exato não resolveu, pelo número (o código sem a tag de envio de cada peça):
+    o pedido do anúncio que manda só o número."""
+    todos = (await _lido())[1]
+    if not todos:
+        return {}
+    tags = await sku_tag_envio.tags_de_envio(session)
+    numeros = por_numero(todos, tags)
+    saida: dict[str, Decimal] = {}
+    for sku in skus:
+        custo = numeros.get(numero_do_codigo(sku, tags))
+        if custo is not None:
+            saida[sku] = custo
+    return saida
 
 
 async def _custos_dos_kits(

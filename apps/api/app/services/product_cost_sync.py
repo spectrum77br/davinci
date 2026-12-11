@@ -148,7 +148,55 @@ async def run_restamp_order_costs(
         .execution_options(synchronize_session=False)
     )
     result = await session.execute(stmt)
-    await session.commit()
     updated = result.rowcount or 0
-    logger.info("order_cost_restamp_done", updated=updated, window_days=window_days)
-    return {"updated": updated}
+    pelo_estoque = await _restamp_pelo_estoque(session, cutoff)
+    await session.commit()
+    logger.info(
+        "order_cost_restamp_done",
+        updated=updated,
+        pelo_estoque=pelo_estoque,
+        window_days=window_days,
+    )
+    return {"updated": updated, "pelo_estoque": pelo_estoque}
+
+
+async def _restamp_pelo_estoque(session: AsyncSession, cutoff: datetime) -> int:
+    """11/12/2026: o que continua sem custo porque o Bling não conhece o código (o anúncio que
+    manda só o número, sem o armazém: dg113+a001) é preenchido pelo Custo do Estoque › Produtos,
+    a mesma regra do pedido que entra (services/custo_do_estoque). Só linhas SEM custo, na
+    mesma janela; quem já tem custo não é tocado."""
+    from app.services import custo_do_estoque
+
+    codigos = set(
+        (
+            await session.execute(
+                select(BlingOrder.item_codigo)
+                .where(
+                    BlingOrder.preco_custo.is_(None),
+                    BlingOrder.created_at >= cutoff,
+                    BlingOrder.item_codigo.isnot(None),
+                    BlingOrder.item_codigo != "",
+                )
+                .distinct()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not codigos:
+        return 0
+    total = 0
+    custos = await custo_do_estoque.custos_dos_codigos(session, codigos)
+    for codigo, custo in custos.items():
+        feito = await session.execute(
+            update(BlingOrder)
+            .where(
+                BlingOrder.preco_custo.is_(None),
+                BlingOrder.created_at >= cutoff,
+                BlingOrder.item_codigo == codigo,
+            )
+            .values(preco_custo=float(custo))
+            .execution_options(synchronize_session=False)
+        )
+        total += feito.rowcount or 0
+    return total
