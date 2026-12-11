@@ -33,6 +33,7 @@ VAZIO = {
     "nf_caixa": False,
     "compartilhado": False,
     "restrita": False,
+    "nao_imprime": None,
     "corte": None,
     "corte_agenda": None,
     "a_enviar": False,

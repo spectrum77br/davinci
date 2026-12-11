@@ -98,3 +98,17 @@ SITUACOES_DEPOIS_DO_ENVIO: tuple[int, ...] = (
     SITUACAO_RESOLVIDO,
 )
 SITUACOES_DEPOIS_DO_ENVIO_STR: tuple[str, ...] = tuple(str(s) for s in SITUACOES_DEPOIS_DO_ENVIO)
+
+# --- etiqueta que não imprime ------------------------------------------------
+# Eduardo, 11/12/2026: "quando o pedido estiver em aguardando cancelamento, não
+# pode aparecer para imprimir etiqueta". Vale também para o já Cancelado. As
+# rotas de impressão (routers/estoque.py) recusam com 409 e a tela Pedidos
+# (routers/pedido_expedicao.py, `nao_imprime`) troca o Imprimir pelo nome da
+# situação. {situação em texto: (código da recusa, nome curto na tela)}.
+SITUACOES_SEM_IMPRESSAO: dict[str, tuple[str, str]] = {
+    SITUACAO_AGUARDANDO_CANCELAMENTO_STR: (
+        "pedido_aguardando_cancelamento",
+        "Aguardando cancelamento",
+    ),
+    str(SITUACAO_CANCELADO): ("pedido_cancelado", "Cancelado"),
+}

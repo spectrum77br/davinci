@@ -17,6 +17,12 @@ seguem como estão; o Pedidos 2 só LÊ o que eles já guardam, uma vez por pág
              "restrita"         (10/12/2026) a pessoa não imprime esta etiqueta: algum item do
                                 pacote é de outro armazém ou de outra equipe (a regra da rota da
                                 etiqueta); a tela esconde o Imprimir. Administrador: sempre false
+             "nao_imprime"      (11/12/2026) {"code", "situacao", "nome"} quando a etiqueta não
+                                imprime para ninguém pela situação do pedido: Aguardando
+                                cancelamento (83955) ou Cancelado (12) (`bling_orders.situacao`,
+                                a mesma regra e a mesma leitura das rotas de impressão, que
+                                recusam com 409); a tela mostra o nome no lugar do Imprimir e o
+                                tira das marcadas. Senão null
              "corte"            o "despachar até" da plataforma (o "envio dd/mm hh:mm" embaixo
                                 da Conta: `bling_orders.marketplace_ship_deadline`)
              "corte_agenda"     {"vendido_ate", "envie_ate"} quando o prazo saiu da agenda da
@@ -285,11 +291,14 @@ async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, user: Quem) 
     # 10/12/2026: o pedido cuja etiqueta a pessoa não imprime (algum item de outro armazém ou de
     # outra equipe; a rota da etiqueta recusa com 403): a tela esconde o Imprimir, como o
     # Controle de Estoque (etiqueta_restrita).
+    from app.routers.estoque import pacotes_fora_da_cerca, pedidos_que_nao_imprimem
+
     restritos: set[str] = set()
     if not erp_acesso.liberado(user):
-        from app.routers.estoque import pacotes_fora_da_cerca
-
         restritos = set(await pacotes_fora_da_cerca(session, user, numeros))
+    # 11/12/2026 (Eduardo: "quando o pedido estiver em aguardando cancelamento, não pode aparecer
+    # para imprimir etiqueta"): para todo mundo, administrador também.
+    sem_impressao = await pedidos_que_nao_imprimem(session, numeros)
     pedidos: dict[str, dict[str, Any]] = {}
     for numero in numeros:
         if not (numero in etiquetas or numero in cortes or numero in envio or numero in devolucao):
@@ -300,6 +309,7 @@ async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, user: Quem) 
             "nf_caixa": False,
             "compartilhado": numero in compartilhados,
             "restrita": numero in restritos,
+            "nao_imprime": sem_impressao.get(numero),
             "corte": None,
             "corte_agenda": None,
             "a_enviar": False,

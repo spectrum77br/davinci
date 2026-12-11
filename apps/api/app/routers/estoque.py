@@ -32,12 +32,13 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, date, datetime, time, timedelta
+from html import escape as _escape_html
 from typing import Annotated, Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Date, and_, case, cast, exists, false, func, or_, select, text
@@ -68,6 +69,7 @@ from app.services import acesso_colunas, erp_acesso, pedido_armazem, pedidos_est
 from app.services.bling_situacoes import (
     SITUACOES_ENVIADO_ETIQUETA_STR as _SITUACOES_ENVIADO_ETIQUETA,
 )
+from app.services.bling_situacoes import SITUACOES_SEM_IMPRESSAO
 from app.services.estoque_relatorio_pdf import relatorio_pedidos_pdf
 from app.services.link_mega import com_https, erro_link_mega
 from app.services.nf_etiqueta_declaracao import ItemDeclaracao, reescrever_declaracao
@@ -419,6 +421,62 @@ async def pacotes_fora_da_cerca(
         if not _item_na_operacao(sku, loja, tags, lojas, centros):
             impedidos.add(numero)
     return [n for n in numeros if n not in encontrados or n in impedidos]
+
+
+async def pedidos_que_nao_imprimem(
+    session: AsyncSession, numeros: list[str],
+) -> dict[str, dict[str, str]]:
+    """Os pedidos cuja etiqueta NÃO imprime pela situação no espelho do Bling, lida na hora:
+    Aguardando cancelamento (83955) ou Cancelado (12). Eduardo, 11/12/2026: "quando o pedido
+    estiver em aguardando cancelamento, não pode aparecer para imprimir etiqueta".
+
+    {numero: {"code", "situacao", "nome"}} (bling_situacoes.SITUACOES_SEM_IMPRESSAO). Basta uma
+    linha do pedido numa dessas situações (os itens andam juntos no Bling). Pedido fora do
+    espelho imprime como antes. Vale para todo mundo, administrador também; a cerca de equipe e
+    de tags continua sendo a de `pacotes_fora_da_cerca`. Também a tela Pedidos
+    (routers/pedido_expedicao, `nao_imprime`), para trocar o Imprimir pelo nome da situação."""
+    if not numeros:
+        return {}
+    linhas = (await session.execute(
+        select(BlingOrder.numero, BlingOrder.situacao)
+        .where(
+            BlingOrder.numero.in_(numeros),
+            BlingOrder.situacao.in_(tuple(SITUACOES_SEM_IMPRESSAO)),
+        )
+        .distinct()
+        .order_by(BlingOrder.numero, BlingOrder.situacao)
+    )).all()
+    presos: dict[str, dict[str, str]] = {}
+    for numero, situacao in linhas:
+        code, nome = SITUACOES_SEM_IMPRESSAO[situacao]
+        presos.setdefault(numero, {"code": code, "situacao": situacao, "nome": nome})
+    return presos
+
+
+def _frase_nao_imprime(numero: str, preso: dict[str, str]) -> str:
+    if preso["code"] == "pedido_cancelado":
+        return f"O pedido {numero} está cancelado: a etiqueta não pode ser impressa."
+    return f"O pedido {numero} está em Aguardando cancelamento: a etiqueta não pode ser impressa."
+
+
+def _pagina_da_recusa(frase: str) -> Response:
+    """A recusa no lugar do PDF, para quem abriu a etiqueta numa aba (o botão Imprimir das duas
+    telas é um link): a frase numa página, e não o JSON. Mesmo 409, nada carimbado."""
+    corpo = (
+        '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">'
+        "<title>Etiqueta não impressa</title></head>"
+        '<body style="font-family:system-ui,sans-serif;margin:48px;color:#1f2937">'
+        '<h1 style="font-size:20px">Etiqueta não impressa</h1>'
+        f'<p style="font-size:16px" data-recusa>{_escape_html(frase)}</p>'
+        "<p>Nada foi marcado como impresso. Feche esta aba e atualize a lista.</p>"
+        "</body></html>"
+    )
+    return Response(
+        content=corpo,
+        status_code=409,
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store, must-revalidate"},
+    )
 
 
 def _resolve_dates(
@@ -1565,10 +1623,34 @@ async def get_pedidos_etiquetas_lote(
     da equipe só mostra os pedidos dela, então isso só acontece com seleção
     velha ou forjada; pular entregaria um PDF faltando etiqueta sem ninguém
     perceber. Recusando, nada sai na impressora e nada é carimbado.
+
+    Cancelamento (11/12/2026, Eduardo: "quando o pedido estiver em aguardando
+    cancelamento, não pode aparecer para imprimir etiqueta"): pedido em
+    Aguardando cancelamento (83955) ou Cancelado (12), pela situação lida
+    AGORA no espelho do Bling, recusa o lote inteiro do mesmo jeito (409
+    `pedidos_nao_imprimem`, com os números e a situação de cada um). As telas
+    já tiram esses pedidos da seleção; a recusa pega o que mudou de situação
+    depois que a lista carregou.
     """
     # dict.fromkeys: dedupe preservando a ordem da seleção.
     pedidos = [p for p in dict.fromkeys(payload.pedidos) if p]
     await _exigir_pacotes_visiveis(session, user, pedidos)
+    sem_impressao = await pedidos_que_nao_imprimem(session, pedidos)
+    if sem_impressao:
+        presos = [p for p in pedidos if p in sem_impressao]
+        lista = ", ".join(f"{p} ({sem_impressao[p]['nome']})" for p in presos)
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "pedidos_nao_imprimem",
+                "message": (
+                    "Nada foi impresso. Pedido cancelado ou aguardando cancelamento não "
+                    f"imprime etiqueta: {lista}. Tire da seleção e imprima de novo."
+                ),
+                "pedidos": presos,
+                "situacoes": [{"pedido": p, **sem_impressao[p]} for p in presos],
+            },
+        )
     rows = (
         await session.execute(
             select(NfEtiquetaArquivo).where(
@@ -1647,6 +1729,7 @@ async def get_pedidos_etiquetas_lote(
 @router.get("/pedidos/{pedido_bling}/etiqueta")
 async def get_pedido_etiqueta(
     pedido_bling: str,
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_permission("controle_estoque", "view"))],
     carimbar: bool = Query(
@@ -1663,8 +1746,30 @@ async def get_pedido_etiqueta(
     Autenticado por cookie — o botão "Imprimir Etiqueta" abre a URL numa aba
     nova e o browser manda o cookie sozinho. 404 se ainda não há etiqueta
     (a etapa de visualização da NF automática não rodou pra este pedido).
-    Quem tem equipe só abre etiqueta de pedido das lojas dela (403)."""
+    Quem tem equipe só abre etiqueta de pedido das lojas dela (403).
+
+    Cancelamento (11/12/2026): pedido em Aguardando cancelamento (83955) ou
+    Cancelado (12), pela situação lida agora no espelho do Bling, não imprime:
+    409 `pedido_aguardando_cancelamento` / `pedido_cancelado` com a frase, sem
+    carimbar. Aberto numa aba (Accept text/html: o link das telas), a mesma
+    frase vem numa página. `carimbar=false` (consulta da aba Notas Fiscais)
+    continua abrindo."""
     await _exigir_pacotes_visiveis(session, user, [pedido_bling], consulta_fiscal=not carimbar)
+    if carimbar:
+        preso = (await pedidos_que_nao_imprimem(session, [pedido_bling])).get(pedido_bling)
+        if preso:
+            frase = _frase_nao_imprime(pedido_bling, preso)
+            if "text/html" in (request.headers.get("accept") or ""):
+                return _pagina_da_recusa(frase)
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": preso["code"],
+                    "message": frase,
+                    "pedido": pedido_bling,
+                    "situacao": preso["situacao"],
+                },
+            )
     row = (
         await session.execute(
             select(NfEtiquetaArquivo).where(
