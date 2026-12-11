@@ -453,6 +453,17 @@ async def pedidos_que_nao_imprimem(
     return presos
 
 
+def _tem_a_aba_notas_fiscais(user: User) -> bool:
+    """Quem ainda CONSULTA (`carimbar=false`) a etiqueta do pedido em Aguardando cancelamento ou
+    Cancelado: só quem abre a aba Notas Fiscais, a auditoria de onde essa consulta sai (permissão
+    Notas Fiscais "ver", a mesma de routers/notas_fiscais; administrador sempre). Para o operador
+    do armazém a consulta desses pedidos recusa como a impressão: senão bastava escrever
+    `?carimbar=false` no endereço para imprimir sem carimbo (revisão de 11/12/2026)."""
+    if user.role == UserRole.ADMIN:
+        return True
+    return ((user.permissions or {}).get("notas_fiscais") or {}).get("view") is True
+
+
 def _frase_nao_imprime(numero: str, preso: dict[str, str]) -> str:
     if preso["code"] == "pedido_cancelado":
         return f"O pedido {numero} está cancelado: a etiqueta não pode ser impressa."
@@ -1737,7 +1748,9 @@ async def get_pedido_etiqueta(
         description=(
             "false = só consultar (não marca como impressa). A aba Notas "
             "Fiscais é auditoria de pedido JÁ enviado: abrir de lá não pode "
-            "carimbar 'primeira impressão' na coluna ao lado."
+            "carimbar 'primeira impressão' na coluna ao lado. Pedido em "
+            "Aguardando cancelamento ou Cancelado: só consulta quem tem a "
+            "aba Notas Fiscais."
         ),
     ),
 ) -> Response:
@@ -1753,23 +1766,34 @@ async def get_pedido_etiqueta(
     409 `pedido_aguardando_cancelamento` / `pedido_cancelado` com a frase, sem
     carimbar. Aberto numa aba (Accept text/html: o link das telas), a mesma
     frase vem numa página. `carimbar=false` (consulta da aba Notas Fiscais)
-    continua abrindo."""
+    continua abrindo esses pedidos só para quem tem a aba Notas Fiscais
+    (`_tem_a_aba_notas_fiscais`), e a consulta fica no log da API
+    (`etiqueta_consulta_pedido_sem_impressao`); para os outros recusa igual:
+    o PDF da consulta é o mesmo que imprime."""
     await _exigir_pacotes_visiveis(session, user, [pedido_bling], consulta_fiscal=not carimbar)
-    if carimbar:
-        preso = (await pedidos_que_nao_imprimem(session, [pedido_bling])).get(pedido_bling)
-        if preso:
-            frase = _frase_nao_imprime(pedido_bling, preso)
-            if "text/html" in (request.headers.get("accept") or ""):
-                return _pagina_da_recusa(frase)
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "code": preso["code"],
-                    "message": frase,
-                    "pedido": pedido_bling,
-                    "situacao": preso["situacao"],
-                },
-            )
+    preso = (await pedidos_que_nao_imprimem(session, [pedido_bling])).get(pedido_bling)
+    if preso and (carimbar or not _tem_a_aba_notas_fiscais(user)):
+        frase = _frase_nao_imprime(pedido_bling, preso)
+        if "text/html" in (request.headers.get("accept") or ""):
+            return _pagina_da_recusa(frase)
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": preso["code"],
+                "message": frase,
+                "pedido": pedido_bling,
+                "situacao": preso["situacao"],
+            },
+        )
+    if preso:
+        # A consulta de auditoria abre o pedido que não imprime. A rota não grava nada (sem
+        # carimbo), então o Histórico não tem o que registrar: o rastro de quem abriu fica aqui.
+        logger.info(
+            "etiqueta_consulta_pedido_sem_impressao",
+            pedido=pedido_bling,
+            situacao=preso["situacao"],
+            user_id=str(user.id),
+        )
     row = (
         await session.execute(
             select(NfEtiquetaArquivo).where(
