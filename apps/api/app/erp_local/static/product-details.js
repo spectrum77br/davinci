@@ -1967,9 +1967,12 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&p2Menu.campo&&!p2Me
 // pessoa mexe (productSavePayload), para as duas casas da tela nunca cortarem as outras.
 const p2Money=v=>v===null||v===undefined||v===''?'':Number.isFinite(Number(v))?p2Num(Number(v)):String(v);
 // M-125: Custo (R$) obrigatório (em branco ou zero = marcado vazio, com a dica enquanto vazio; M-141: sem borda vermelha).
+// 11/12/2026: no kit o Custo é a soma das peças (cost_from_parts, custo_kit.py): só leitura, com a dica; muda
+// mudando o custo da peça. Kit com peça sem custo continua com o custo dele, editável como antes.
+const P2_CUSTO_DO_KIT='O custo do kit é a soma das peças (aba Estrutura). Para mudar, altere o custo da peça.';
 function productCostCell(product,consulta){
- const value=p2Money(product.cost_price),vazio=p2SemNumero(value),dica=vazio?` title="${esc(p2DicaBling())}"`:'';
- return `<label${dica}>Custo (R$) *<input name="cost_price" inputmode="decimal" autocomplete="off" maxlength="20" value="${esc(value)}" data-p2-conta="numero" data-p2-dica="${esc(p2DicaBling())}"${dica}${p2Marca(vazio)}${consulta?' readonly':''}></label>`;
+ const soma=!!product.cost_from_parts,value=p2Money(product.cost_price),vazio=p2SemNumero(value),dica=soma?` title="${esc(P2_CUSTO_DO_KIT)}"`:vazio?` title="${esc(p2DicaBling())}"`:'';
+ return `<label${dica}>Custo (R$) *<input name="cost_price" inputmode="decimal" autocomplete="off" maxlength="20" value="${esc(value)}" data-p2-conta="numero" data-p2-dica="${esc(p2DicaBling())}"${dica}${p2Marca(vazio)}${consulta||soma?' readonly':''}></label>`;
 }
 function productDetailsForm(){
  catalogListsAgora(); // M-366: as tags da aba Envio

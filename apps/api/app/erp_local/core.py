@@ -1312,12 +1312,13 @@ class LocalERP:
         (the screen's full product, opened one at a time)."""
         with self.connection() as db:
             db.execute("BEGIN")
-            from app.erp_local import categories, product_details, product_structures
+            from app.erp_local import categories, custo_kit, product_details, product_structures
 
             products = []
             pricing = {
                 r["sku"]: dict(r) for r in db.execute("SELECT sku,cost_price FROM product_pricing")
             }
+            custos = {sku: linha["cost_price"] for sku, linha in pricing.items()}
             from app.erp_local import product_suppliers, product_tax
 
             suppliers = product_suppliers.snapshot(db)
@@ -1356,6 +1357,15 @@ class LocalERP:
                 product["components"] = json.loads(product["components"])
                 # M-490: no "price": the product has no own price (only the cost).
                 product["cost_price"] = pricing.get(product["sku"], {}).get("cost_price")
+                # 11/12/2026 (custo_kit): no kit, a soma das peças; sem ela, o guardado no kit.
+                soma = (
+                    custo_kit.pela_soma(product["components"], custos)
+                    if product["kind"] == "kit"
+                    else None
+                )
+                product["cost_from_parts"] = soma is not None
+                if soma is not None:
+                    product["cost_price"] = soma
                 product["origin"] = self.origin(db, product["sku"])
                 product["details"] = product_details.details(db, product["sku"])
                 product["price_table"] = price_table.for_sku(lines, product["sku"])
