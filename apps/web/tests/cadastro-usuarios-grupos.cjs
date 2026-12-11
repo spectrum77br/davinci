@@ -867,6 +867,14 @@ const celula = (linha, i) => linha[i]
       ['pedidos', 'erp_pedidos', 'Pedidos', true, 23],
     ])
     await t.clicar('[data-acao="incluir"]')
+    // 11/12/2026 (dono, para o pessoal de vendas): na tela "Estoque — aba Produtos" a caixinha vale inteira, e o
+    // texto da linha diz o que cada uma faz (o servidor: services/erp_acesso.ve_produtos e produtos_edita). Antes
+    // dizia "só ver ... sem Custo", e o Editar marcado não mudava nada.
+    const rotuloProdutos = CAN.RESOURCE_LABELS.estoque_produtos
+    assert.match(rotuloProdutos, /^Estoque — aba Produtos \(Ver: .*página do produto só para olhar, com o Custo · Editar: altera Descrição, Cor, Produto modelo, Garantia, EAN, medidas e peso · Excluir: nada a mais · só nas tags de estoque da pessoa\)$/)
+    assert.doesNotMatch(rotuloProdutos, /só ver|sem Custo/)
+    assert.equal(t.texto(j().querySelector('tr[data-tela="estoque_produtos"] td')), rotuloProdutos, 'a linha do cadastro mostra esse texto')
+    for (const acao of ['Ver', 'Editar', 'Excluir']) assert.ok(j().querySelector(`tr[data-tela="estoque_produtos"] input[aria-label="${acao}: ${rotuloProdutos}"]`), acao)
     for (const [tela, nome] of [['controle_estoque', 'Controle de Estoque'], ['estoque_produtos', CAN.RESOURCE_LABELS.estoque_produtos], ['erp_pedidos', CAN.RESOURCE_LABELS.erp_pedidos]]) {
       await t.clicar(j().querySelector(`tr[data-tela="${tela}"] input[aria-label="Ver: ${nome}"]`))
       await t.clicar(j().querySelector(`[data-colunas-de="${tela}"]`))

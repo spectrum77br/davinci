@@ -45,6 +45,8 @@ export type AuthUser = {
   erp_movimentacao?: boolean
   // 05/12/2026: a aba Produtos do Estoque só para consultar (permissão estoque_produtos).
   erp_produtos?: boolean
+  // 11/12/2026: o Editar da mesma tela (a página do produto ganha o Salvar dos campos combinados).
+  erp_produtos_editar?: boolean
   // Pedidos de expedição: projeção por equipe, sem acesso ao ERP completo.
   erp_pedidos_estoque?: boolean
   // 09/12/2026: Operação › Pedidos só para consultar (permissão erp_pedidos, pelos grupos): os pedidos

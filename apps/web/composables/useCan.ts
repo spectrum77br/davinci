@@ -203,7 +203,11 @@ export const ACTIONS: Action[] = ['view', 'edit', 'delete']
 export const RESOURCE_LABELS: Record<Resource, string> = {
   produtos: 'Produtos',
   anuncios: 'Anúncios (desde 13/11/2026 é a aba Anúncios de Produtos)',
-  estoque_produtos: 'Estoque — aba Produtos (só ver, nas tags de estoque da pessoa, sem Custo)',
+  // 11/12/2026 (dono, para o pessoal de vendas): a caixinha vale inteira — o texto diz o que o servidor faz com
+  // cada uma (services/erp_acesso.ve_produtos e produtos_edita; routers/estoque_consulta.py). Excluir não libera
+  // nada a mais (excluir produto continua só do administrador).
+  estoque_produtos:
+    'Estoque — aba Produtos (Ver: a lista e a página do produto só para olhar, com o Custo · Editar: altera Descrição, Cor, Produto modelo, Garantia, EAN, medidas e peso · Excluir: nada a mais · só nas tags de estoque da pessoa)',
   erp_pedidos: 'Pedidos (só ver, nas tags de estoque e nas lojas da equipe da pessoa)',
   marketing: 'Marketing (Ads)',
   marketing_criativos: 'Marketing — Criativos',
