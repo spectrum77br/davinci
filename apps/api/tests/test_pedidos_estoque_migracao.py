@@ -369,9 +369,7 @@ async def test_o_armazem_le_so_em_aberto_em_digitacao_e_em_andamento(
 ):
     assert erp_acesso.SITUACOES_DO_ARMAZEM == (6, 21, 15)
     # 311299 (.pi) Em aberto; 310854 (mala) Atendido; V2 (mala) e V3 ainda sem pedido no sistema.
-    armazem = await pessoa_de(
-        role=UserRole.USER, permissions=ESTOQUE, stock_tags=["mala", "pi"]
-    )
+    armazem = await pessoa_de(role=UserRole.USER, permissions=ESTOQUE, stock_tags=["mala", "pi"])
     assert svc.situacoes_da_pessoa(armazem) == ["6", "21", "15"]
     auth_as(armazem)
     # O /me conta à tela, que abre com as três de uma vez (sem o filtro de fábrica em Em aberto).
@@ -460,6 +458,22 @@ async def test_a_tela_antiga_avisa_o_operador_para_recarregar(client, erp, pesso
         assert detalhe["recarregar"] is True
     # A tela Pedidos continua funcionando para ele (a lista dela e a etiqueta não passam por aqui).
     assert (await client.post(ROTA, json={})).status_code == 200
+    # A tela antiga pede as listas com os filtros dela (o dia, a tag): o aviso vem antes de tudo.
+    com_filtros = "?data_inicio=2026-12-11&data_fim=2026-12-11&tag=ra"
+    for rota in LISTAS_DA_TELA_ANTIGA:
+        assert (await client.get(rota + com_filtros)).status_code == 409, rota
+    # O gerente de etiquetas (todas as tags nos pedidos, sem tag de estoque: na tela antiga ele só
+    # tinha a aba Pedidos) também já trabalha na tela Pedidos.
+    gerente = await pessoa_de(
+        role=UserRole.USER,
+        permissions={**ESTOQUE, "controle_estoque_pedidos_todas_tags": True},
+        stock_tags=[],
+    )
+    assert erp_acesso.operador_de_estoque(gerente)
+    auth_as(gerente)
+    for rota in LISTAS_DA_TELA_ANTIGA:
+        r = await client.get(rota)
+        assert r.status_code == 409 and r.json()["detail"]["code"] == estoque.TELA_MUDOU, rota
 
 
 async def test_a_tela_antiga_continua_para_o_administrador_e_para_quem_nao_migrou(
