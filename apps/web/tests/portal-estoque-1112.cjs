@@ -257,7 +257,9 @@ function menu(user, host) {
   const movimento = estatico('product-movement.js')
   assert.match(movimento, /\[\['movimentacao','Movimentação'\]\]/, 'a aba Movimentação')
   assert.doesNotMatch(movimento, /\['conferencia','Conferência'\]/, 'sem a aba Conferência para quem entra por tag')
-  assert.match(movimento, /page='products';productsView=erpPessoa\?\.produtos\?CONS_VIEW:'movimentacao'/, '#products abre a Movimentação de quem não tem a Produtos')
+  // 11/12/2026 (5ae1dbfb5): a equipe de venda sem a Movimentação cai na aba Anúncios; quem tem a Movimentação (o
+  // armazém), como antes.
+  assert.match(movimento, /page='products';productsView=erpPessoa\?\.produtos\?CONS_VIEW:erpPessoa\?\.movimentacao\|\|!erpPessoa\?\.anuncios\?'movimentacao':'listings'/, '#products abre a Movimentação de quem não tem a Produtos')
   // O portal serve a página /erp e os arquivos dela pelo portão dos dois níveis, e /api/* pela API.
   const caddy = ler('../../../infra/caddy/Caddyfile')
   const portal = caddy.slice(caddy.indexOf('gestaoestoque.com, www.gestaoestoque.com {'))
