@@ -17,6 +17,12 @@
 // saiu daqui — quem entra por tag não vê a aba nem a chama (o servidor responde 403 admin_only a quem não é
 // administrador). Entre 07/12 (M-634) e 11/12 ela esteve nesta lista.
 const ERP_ROTAS_MOVIMENTACAO=['/api/auth/me','/api/estoque/consulta','/api/estoque/movimentacao','/api/estoque/movimentacao/entradas','/api/estoque/movimentacao/saidas','/api/estoque/check'];
+// 11/12/2026 (dono, para o pessoal de vendas: "em estoque ... eles possam abrir"; "o pessoal de vendas podem alterar"):
+// a página do produto da aba Produtos de consulta (product-consulta.js). Uma rota só, de caminho exato (o código vai
+// na consulta e no corpo): GET abre a página (a caixinha Ver da tela "Estoque — aba Produtos" do grupo) e PUT grava os
+// campos combinados (a caixinha Editar; o /me traz erp_produtos_editar). Só para quem tem a aba Produtos; quem tranca
+// de verdade é o servidor (a caixinha, as tags de estoque da pessoa e a lista fechada de campos).
+const ERP_ROTAS_PRODUTO=['/api/estoque/consulta/produto'];
 // 09/12/2026 (Marco, os grupos de Cadastros › Usuários grupos: "pedidos também poderá ver"): o Pedidos só para
 // consultar (o /me traz erp_pedidos: true; a permissão erp_pedidos de quem não é administrador, pedidos2.js:
 // pvConsulta). A lista vem do DaVinci, já dentro da cerca da pessoa (POST /api/pedidos-consulta/lista), com a
@@ -69,7 +75,7 @@ const erpBarrados=[];
  document.body.classList.add('erp-nivel-lendo');
  const real=window.fetch.bind(window);
  const caminho=url=>{try{return new URL(String(url?.url??url),location.href).pathname;}catch(_){return '';}};
- const pode=(nivel,c)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c));
+ const pode=(nivel,c)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c));
  const barrar=c=>{erpBarrados.push(c);return Promise.reject(new TypeError('Fora do acesso desta tela.'));};
  window.fetch=function(url,options){
   const c=caminho(url);
@@ -97,6 +103,9 @@ function erpPessoaDe(me){
  const validas=[...ERP_TAGS_SUFIXO,...ERP_TAGS_PREFIXO,...ERP_TAGS_NOME];
  const tags=[...new Set((Array.isArray(me?.stock_tags)?me.stock_tags:[]).filter(t=>typeof t==='string').map(t=>t.trim().toLowerCase()).filter(t=>validas.includes(t)))];
  return {editar:me?.permissions?.controle_estoque?.edit===true,tags,produtos:me?.erp_produtos===true,movimentacao:me?.erp_movimentacao===true,
+  // 11/12/2026: o Editar da tela "Estoque — aba Produtos" (a página do produto ganha o Salvar; o servidor diz, em cada
+  // produto, quais campos a pessoa altera). Sem a aba Produtos não vale.
+  produtosEditar:me?.erp_produtos===true&&me?.erp_produtos_editar===true,
   // 09/12/2026: o Pedidos de consulta; `imprime` = Controle de Estoque "ver" (as rotas da etiqueta são as de lá).
   // 11/12/2026: as abas Anúncios e Produto x Anúncio (a permissão `produtos`).
   anuncios:me?.erp_anuncios===true,

@@ -77,3 +77,23 @@ body.erp-nivel-lendo .workspace,body.so-movimentacao .workspace{margin-left:0;wi
 .mov-pedido-texto{cursor:default}
 .mov-pedido-texto:hover{text-decoration:none}
 .catalog-bar-button.mov-tag-fixa,.catalog-bar-button.mov-tag-fixa:hover{color:var(--muted,#6b7280);background:var(--surface-2,#f3f4f6);cursor:not-allowed;filter:none}
+/* 11/12/2026 (dono, para o pessoal de vendas): a página do produto da aba Produtos de consulta
+   (product-consulta.js, consProdutoPage). As divisões e as caixas são as do cadastro do administrador
+   (bling-layout.css: .product-head-row, .product-group, .p2-medida-par, .p2-envio); aqui só o que lá é preso ao
+   #product-edit-form (a letra do rótulo e a medida das caixas), o topo (Voltar, o aviso e o Salvar) e a caixa
+   travada em cinza (só leitura: o que a pessoa não altera). */
+.cons-produto-topo{display:flex;align-items:center;gap:12px;min-height:28px;margin:0 0 16px}
+.cons-produto-topo h2{flex:1 1 auto;min-width:0;margin:0;font-size:15px;line-height:20px;font-weight:600;color:#4d5d73;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cons-produto-topo .action{display:inline-flex;align-items:center;justify-content:center;flex:none;height:28px;min-height:28px;margin:0;padding:0 10px;border:1px solid rgb(229,231,235);border-radius:8px;background:#fff;color:rgb(15,23,41);font-size:12px;font-weight:500;line-height:16px;box-shadow:none;cursor:pointer}
+.cons-produto-topo .action:hover{background:rgb(243,244,246);filter:none}
+.cons-produto-topo .action.primary{border-color:var(--tema-texto,#2b5be8);background:var(--tema-texto,#2b5be8);color:#fff}
+.cons-produto-topo .action:disabled{opacity:.5;cursor:default}
+.cons-produto-aviso{flex:0 1 auto;min-width:0;font-size:12px;font-weight:500;line-height:16px;text-align:right;color:rgb(18,99,72)}
+.cons-produto-aviso.error{color:rgb(185,28,28)}
+.cons-produto .product-head-cell>label{font-size:11px;line-height:16px;font-weight:600;color:rgb(15,23,41)}
+.cons-produto .product-head-cell input,.cons-produto .product-head-cell select{width:100%;height:28px;min-height:28px;margin:0;padding:0 8px;border:.75px solid rgb(229,231,235);border-radius:4px;background:#fff;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,41);box-shadow:none}
+.cons-produto .product-head-cell .p2-medida-par input{padding:0 4px}
+.cons-produto .product-head-cell input:disabled,.cons-produto .product-head-cell select:disabled{background:rgb(246,247,249);color:rgb(74,85,104);opacity:1;-webkit-text-fill-color:rgb(74,85,104)}
+.cons-produto .reference-tabs{margin:8px 0 12px}
+.cons-produto .p2-envio.cons-envio>thead>tr>th,.cons-produto .p2-envio.cons-envio>thead>tr>th:first-child,.cons-produto .p2-envio.cons-envio>thead>tr>th:last-child{width:auto}
+.cons-produto .p2-envio-moldura{max-width:560px}
