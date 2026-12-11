@@ -107,8 +107,20 @@ def ve_pedidos(user: User) -> bool:
 
 def operador_de_estoque(user: User) -> bool:
     """Quem trabalha na tela Pedidos no lugar do Controle de Estoque (10/12/2026): o Layout dele é
-    travado nas colunas de trabalho (services/acesso_colunas.da_pessoa)."""
+    travado nas colunas de trabalho (services/acesso_colunas.da_pessoa), menos para quem tem o
+    Layout liberado (`layout_liberado`)."""
     return ve_pedidos_estoque(user)
+
+
+# 11/12/2026 (Eduardo: "pro pessoal israel, marrocos e londres tem que liberar layout"): a chave
+# solta por pessoa (como a `controle_estoque_pedidos_todas_tags`; a soma dos grupos não mexe nela)
+# tira a trava do operador de estoque na tela Pedidos: o botão Layout volta, com as colunas da
+# consulta que os grupos dele não fecham, e a tela começa nas colunas de trabalho.
+LAYOUT_LIBERADO = "controle_estoque_pedidos_layout"
+
+
+def layout_liberado(user: User) -> bool:
+    return (user.permissions or {}).get(LAYOUT_LIBERADO) is True
 
 
 def nivel(user: User) -> str | None:

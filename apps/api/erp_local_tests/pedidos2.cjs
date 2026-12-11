@@ -2433,6 +2433,27 @@ test('10/12 consulta: the stock staff (Controle de Estoque "ver", no erp_pedidos
  assert.deepEqual([...g.d.querySelectorAll('[data-pv-subaba]')].map(b=>b.dataset.pvSubaba),['manutencao','pedidos']);
 });
 
+test('11/12 consulta: the stock staff with the Layout released (israel, marrocos, londres) start on the same work columns, but have the Layout button with every consulta column to add; what they save in this browser wins',async()=>{
+ // `colunas` = o que o /me manda (acesso_colunas.da_pessoa com erp_acesso.layout_liberado): nada fechado, Layout, `padrao`.
+ const padrao=['data','cliente','situacao','status','envio','previsao_entrega','conta','corte','numero','produtos','sku','qtd','tag_envio','imprimir','etiqueta','impressao','rastreamento'];
+ const livre={...EU_PEDIDOS,permissions:{controle_estoque:{view:true,edit:true}},colunas:{pedidos:{ocultas:[],sem_layout:false,padrao}}};
+ const e=await setupConsulta(livre),d=e.d;
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Situação','Status','Envio','Prev. entrega','Conta','Corte','Número','Descrição','Código','Qtd','Tag de envio','Imprimir','Etiqueta','Impressão','Rastreamento']);
+ assert.ok(d.querySelector('[data-pv-menu="layout"]'),'com o botão Layout');assert.ok(e.bar().includes('Layout'));
+ d.querySelector('[data-pv-menu="layout"]').click();
+ for(const k of ['total','cep','produtos_categoria','chamado','video_envio','video_devolucao'])assert.ok(e.linhas().includes(k),k);
+ d.querySelector('[data-pv-layout-all]').click();await settle();
+ for(const h of ['Total (R$)','CEP','Produtos categoria','Chamado'])assert.ok(e.headers().includes(h),h);
+ assert.ok(d.querySelector('th[data-column="data"]').hasAttribute('data-ordem-th'),'com Layout, o cabeçalho arrasta');
+ // A escolha guardada neste navegador vale sobre o padrão.
+ const guardado={'erp.pedidos2.colunas':JSON.stringify({cliente:false,total:true})};
+ const g=await setupConsulta(livre,{guardado});
+ assert.ok(!g.headers().includes('Cliente'));assert.ok(g.headers().includes('Total (R$)'));assert.ok(g.headers().includes('Rastreamento'));
+ // Sem `padrao` (quem consulta pelos grupos), as de fábrica, como antes.
+ const t=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:[],sem_layout:false}}});
+ assert.deepEqual(t.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Prev. entrega','Conta','Imprimir']);
+});
+
 test('09/12 consulta: which screen opens — Pedidos for who came by it (#orders) or has no Estoque; the ERP menus, the back button and the quick search do nothing; without erp_pedidos nothing of it is asked',async()=>{
  // Com o Estoque e o Pedidos, vindo pelo Pedidos: a lista (e nada da Movimentação é pedido).
  const dois=await setupConsulta({...EU_PEDIDOS,erp_movimentacao:true});

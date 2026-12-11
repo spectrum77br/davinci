@@ -274,3 +274,69 @@ async def test_pedido_dividido_aparece_mas_o_imprimir_some(client, db, harry, ma
     # A etiqueta do pedido dividido continua recusada (o PDF é do pacote inteiro).
     r = await client.post("/api/estoque/pedidos/etiquetas", json={"pedidos": ["313601"]})
     assert r.status_code == 403 and r.json()["detail"]["code"] == "pedido_de_outra_equipe"
+
+
+# ── Layout liberado (11/12) ─────────────────────────────────────────────────────────────────────
+# Eduardo: "pro pessoal israel, marrocos e londres tem que liberar layout". A chave solta por pessoa
+# (erp_acesso.LAYOUT_LIBERADO) tira a trava: a tabela fica como a de quem consulta (o que os grupos
+# fecham continua fechado), com o Layout, e a tela começa nas colunas de trabalho (`padrao`).
+
+
+async def test_layout_liberado_tira_a_trava_e_comeca_nas_colunas_de_trabalho(
+    client, db, erp, pessoa_de, auth_as
+):
+    israel = await pessoa_de(
+        role=UserRole.USER,
+        permissions={**ESTOQUE, erp_acesso.LAYOUT_LIBERADO: True},
+        stock_tags=["pi"],
+    )
+    assert erp_acesso.operador_de_estoque(israel) and erp_acesso.layout_liberado(israel)
+    auth_as(israel)
+    me = (await client.get("/api/auth/me")).json()
+    assert me["erp_pedidos"] is True
+    livre = me["colunas"]["pedidos"]
+    assert livre == {
+        "ocultas": [],
+        "sem_layout": False,
+        "padrao": list(acesso_colunas.COLUNAS_DO_ESTOQUE),
+    }
+    # A cerca é a mesma (as tags dele), e as colunas que a trava cortava voltam na resposta.
+    r = await client.post(ROTA, json={})
+    assert numeros(r) == [PI]
+    item = r.json()["items"][0]
+    assert item["buyer"] and "total" in item and item["total"] is not None
+
+    # Quem não tem a chave (ou a tem diferente de true) continua travado.
+    for valor in (None, False, "true", 1):
+        perms = dict(ESTOQUE) if valor is None else {**ESTOQUE, erp_acesso.LAYOUT_LIBERADO: valor}
+        paris = await pessoa_de(role=UserRole.USER, permissions=perms, stock_tags=["pi"])
+        assert acesso_colunas.da_pessoa(paris)["pedidos"]["sem_layout"] is True, valor
+
+
+async def test_layout_liberado_respeita_o_que_o_grupo_fecha(client, db, erp, pessoa_de, auth_as):
+    marrocos = await pessoa_de(
+        role=UserRole.USER,
+        permissions={**ESTOQUE, erp_acesso.LAYOUT_LIBERADO: True},
+        stock_tags=["pi"],
+    )
+    marrocos.colunas_grupo = {"pedidos": {"ocultas": ["cliente", "total"], "sem_layout": False}}
+    await db.commit()
+    livre = acesso_colunas.da_pessoa(marrocos)["pedidos"]
+    assert livre["ocultas"] == ["cliente", "total"] and livre["sem_layout"] is False
+    assert "cliente" not in livre["padrao"]
+    assert livre["padrao"] == [c for c in acesso_colunas.COLUNAS_DO_ESTOQUE if c != "cliente"]
+    auth_as(marrocos)
+    item = (await client.post(ROTA, json={})).json()["items"][0]
+    assert not item["buyer"] and item["total"] is None
+    # O grupo que tira o Layout continua tirando.
+    marrocos.colunas_grupo = {"pedidos": {"ocultas": [], "sem_layout": True}}
+    await db.commit()
+    assert acesso_colunas.da_pessoa(marrocos)["pedidos"]["sem_layout"] is True
+
+
+async def test_a_soma_dos_grupos_nao_apaga_o_layout_liberado():
+    from app.services import acesso_grupos
+
+    atual = {**ESTOQUE, erp_acesso.LAYOUT_LIBERADO: True}
+    novo = acesso_grupos.calcular(atual, [{"controle_estoque": {"view": True}}])
+    assert novo[erp_acesso.LAYOUT_LIBERADO] is True

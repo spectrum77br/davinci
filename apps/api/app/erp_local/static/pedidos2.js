@@ -195,8 +195,10 @@ let pvColumnChoice=null;
 const pvShown=key=>pvColunaAberta(key)&&(pvSemLayout()||pvEscolhida(key));
 function pvEscolhida(key){
  if(!pvColumnChoice){pvColumnChoice={};try{const saved=JSON.parse(localStorage.getItem(PV_COLUMNS_KEY)||'{}');if(saved&&typeof saved==='object')for(const c of pvColumns)if(typeof saved[c.key]==='boolean')pvColumnChoice[c.key]=saved[c.key];}catch(_){}}
- return pvColumnChoice[key]??pvDefault.has(key);
+ return pvColumnChoice[key]??pvPadrao().has(key);
 }
+// 11/12/2026: o operador de estoque com o Layout liberado começa nas colunas de trabalho (as da trava), não nas de fábrica.
+function pvPadrao(){return (pvConsulta()&&pvDoGrupo().padrao)||pvDefault;}
 function pvColumnSet(keys,shown){
  pvEscolhida('');for(const key of keys)pvColumnChoice[key]=shown;
  try{localStorage.setItem(PV_COLUMNS_KEY,JSON.stringify(Object.fromEntries(pvColumns.map(c=>[c.key,pvEscolhida(c.key)]))));}catch(_){}
