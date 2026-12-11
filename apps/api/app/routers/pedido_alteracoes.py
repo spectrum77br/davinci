@@ -146,9 +146,9 @@ async def produtos_com_estoque(
     sem: Annotated[list[str] | None, Query(max_length=200)] = None,
     incluir: Annotated[bool, Query()] = False,
 ) -> dict[str, Any]:
-    # 11/12/2026: a busca do "Incluir" é pelo NÚMERO do produto (sem o armazém no código), com o
-    # saldo do Estoque do DaVinci; a do "Alterar" segue a de sempre.
-    if incluir and not svc._incluir_pelo_bling():
+    # 11/12/2026: a busca do "Incluir" e a do "Alterar" são pelo NÚMERO do produto (sem o armazém
+    # no código), com o saldo do Estoque do DaVinci. `incluir` fica aceito (a tela o manda).
+    if not svc._incluir_pelo_bling():
         try:
             return await svc.buscar_pelo_numero(session, q, quantidade=quantidade, sem=sem or [])
         except svc.AlteracaoRecusada as e:

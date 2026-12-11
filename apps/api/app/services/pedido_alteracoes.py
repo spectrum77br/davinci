@@ -141,7 +141,12 @@ from app.models.pedido_situacao import (
     TIPO_PRODUTO_TROCADO,
     PedidoAlteracao,
 )
-from app.services import custo_do_estoque, pedido_itens_locais, saldo_lojas_erp
+from app.services import (
+    custo_do_estoque,
+    pedido_ajustes_locais,
+    pedido_itens_locais,
+    saldo_lojas_erp,
+)
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.atendimento import troca
 from app.services.bling_situacoes import (
@@ -253,6 +258,13 @@ TEXTOS: dict[str, str] = {
     ),
     "recebe_fora": "{sku} não está neste pedido: o valor tem de ir para um produto que fica.",
     "recebe_igual": "O valor tem de ir para outro produto, que fica no pedido.",
+    "recebe_incluido": (
+        "{sku} foi incluído por aqui a 0,01 e não recebe o valor de outro produto. Para trocar "
+        "o produto vendido, use o Alterar."
+    ),
+    "brinde_nao_altera": (
+        "{sku} é o brinde da oferta do pedido não pago: ele não é alterado por aqui."
+    ),
     "brinde_da_oferta": (
         "{sku} é o brinde da oferta do pedido não pago: ele não sai nem recebe valor por aqui."
     ),
@@ -1223,6 +1235,17 @@ async def trocar_produto(
     if existente is not None:
         _repetida(existente, numero, antes, depois)
         return existente, False
+    # 11/12/2026: o Alterar grava só no DaVinci (a conta de origem recusa o código sem o armazém).
+    if not _incluir_pelo_bling():
+        return await _trocar_pelo_davinci(
+            session,
+            numero=numero,
+            antes=antes,
+            depois=depois,
+            idem_key=idem_key,
+            usuario_id=usuario_id,
+            usuario_nome=usuario_nome,
+        )
     # 2. As travas do banco, antes de qualquer chamada de fora.
     await _travas_do_banco(session, numero, antes, depois)
 
@@ -2774,10 +2797,12 @@ async def _incluir_pelo_davinci(
     if cliente is None:
         raise AlteracaoRecusada("indisponivel")
     order = await _ler_pedido_ao_vivo(session, cliente, p)
+    # Como o DaVinci o guarda: o produto que o Alterar ou a lixeira tiraram daqui pode entrar.
+    atual = await _como_o_davinci_ve(session, p, order)
     viva = next(
         (
             it
-            for it in troca._itens_vivos(order)
+            for it in troca._itens_vivos(atual)
             if saldo_lojas_erp.numero_do_codigo(str(it.get("codigo") or ""), tags) == alvo
         ),
         None,
@@ -2801,7 +2826,7 @@ async def _incluir_pelo_davinci(
         produto_id=None,
         por=usuario_id,
     )
-    depois = pedido_itens_locais.com_os_itens(order, [pedido_itens_locais.como_item(local)])
+    depois = await _como_o_davinci_ve(session, p, order)
     return await _concluir_inclusao(
         session,
         p,
@@ -2901,6 +2926,238 @@ async def _tirar_o_incluido(
     )
     await _depois_da_retirada(session, numero)
     return alteracao, True
+
+
+# ── O Alterar e a lixeira pelo DaVinci (11/12/2026) ───────────────────────
+#
+# O Marco: "alterar tem que alterar no DaVinci e mostrar que alterou, não tem mais Bling". Desde
+# 10/12 o código do item chega sem o armazém e a conta de origem não tem esse produto: o PUT do
+# pedido inteiro é recusado. A mudança fica em `pedido_ajuste_local` e o espelho a refaz toda vez
+# que é gravado (services/pedido_ajustes_locais); a conta de origem só é lida.
+
+
+async def _como_o_davinci_ve(
+    session: AsyncSession, p: PedidoNoSistema, bruto: Mapping[str, Any]
+) -> dict[str, Any]:
+    """O pedido lido da conta como o DaVinci o guarda: com o que o Alterar e a lixeira já
+    mudaram e, no fim, os itens incluídos por aqui. É o que `upsert_order` grava no espelho."""
+    ajustes = await pedido_ajustes_locais.do_pedido(session, p.bling_id)
+    locais = await pedido_itens_locais.do_pedido(session, p.bling_id)
+    atual = pedido_ajustes_locais.aplicar(bruto, ajustes)
+    return pedido_itens_locais.com_os_itens(
+        atual, [pedido_itens_locais.como_item(x) for x in locais]
+    )
+
+
+async def _travas_da_troca_local(
+    session: AsyncSession, numero: str, sku_antes: str
+) -> tuple[PedidoNoSistema, dict[str, Any]]:
+    """As travas do banco do Alterar (`_travas_do_banco`), sem o produto novo: ele vem do Estoque
+    do DaVinci, pelo número."""
+    p = await pedido_no_sistema(session, numero)
+    if p is None or p.bling_id is None:
+        raise AlteracaoRecusada("pedido_nao_encontrado", status=404)
+    motivo = await motivo_de_nao_alterar(session, p, pode=True)
+    if motivo is not None:
+        raise AlteracaoRecusada(*motivo)
+    item = p.item(sku_antes)
+    if item is None:
+        raise AlteracaoRecusada("item_nao_encontrado")
+    return p, item
+
+
+async def _trocar_pelo_davinci(
+    session: AsyncSession,
+    *,
+    numero: str,
+    antes: str,
+    depois: str,
+    idem_key: str,
+    usuario_id: UUID | None,
+    usuario_nome: str,
+) -> tuple[PedidoAlteracao, bool]:
+    """O Alterar sem escrever na conta de origem: a troca em `pedido_ajuste_local` (ou, no item
+    que o Incluir pôs por aqui, na linha dele em `pedido_item_local`), o espelho refeito do pedido
+    lido e a linha da alteração, num commit só. O produto novo entra com o NÚMERO dele (sem o
+    armazém) e o saldo é o do Estoque do DaVinci."""
+    # 2. As travas do banco antes de qualquer chamada de fora; 3. os locks e as travas de novo.
+    await _travas_da_troca_local(session, numero, antes)
+    await _segurar(session, idem_key)
+    await troca._lock_pedido(session, numero)
+    existente = await por_idem(session, idem_key)
+    if existente is not None:
+        _repetida(existente, numero, antes, depois)
+        return existente, False
+    p, item = await _travas_da_troca_local(session, numero, antes)
+
+    # 4. O Estoque do DaVinci: o produto novo pelo número (ativo), fora do pedido, com saldo para
+    #    a quantidade do item em algum armazém.
+    leitura = await _estoque_para_incluir()
+    tags = leitura.tags
+    alvo = saldo_lojas_erp.numero_do_codigo(depois, tags)
+    cadastro = await _cadastro_do_numero(session, alvo, tags)
+    existe, melhor, _soma = saldo_do_numero(leitura, alvo, cadastro)
+    if not alvo or not existe:
+        raise AlteracaoRecusada("produto_invalido")
+    if alvo == saldo_lojas_erp.numero_do_codigo(antes, tags):
+        raise AlteracaoRecusada("produto_invalido", TEXTOS["produto_igual"])
+    ja = next(
+        (i for i in p.itens if saldo_lojas_erp.numero_do_codigo(i["sku"], tags) == alvo), None
+    )
+    if ja is not None:
+        raise AlteracaoRecusada("ja_no_pedido", _frase("ja_no_pedido", ja["sku"]))
+    quantidade = max(1, int(item.get("quantidade") or 1))
+    if melhor < quantidade:
+        raise AlteracaoRecusada("sem_estoque", _frase("sem_estoque", alvo))
+
+    # 5. O pedido lido da conta (só leitura), como o DaVinci o guarda.
+    cliente = await _cliente_bling(session)
+    if cliente is None:
+        raise AlteracaoRecusada("indisponivel")
+    bruto = await _ler_pedido_ao_vivo(session, cliente, p)
+    atual = await _como_o_davinci_ve(session, p, bruto)
+    viva = _linha_viva(atual, antes)
+    if viva is None:
+        raise AlteracaoRecusada("item_nao_encontrado")
+    for it in troca._itens_vivos(atual):
+        codigo = str(it.get("codigo") or "").strip()
+        if saldo_lojas_erp.numero_do_codigo(codigo, tags) == alvo:
+            raise AlteracaoRecusada("ja_no_pedido", _frase("ja_no_pedido", codigo or alvo))
+    codigo_antigo = str(viva.get("codigo") or antes).strip()
+    nome_novo = _nome_do_numero(cadastro)
+    nome_antigo = (
+        await _nome_no_cadastro(session, codigo_antigo)
+        or (str(viva.get("descricao") or "").strip() or None)
+        or item.get("descricao")
+    )
+
+    # 6. A troca guardada e 7. o espelho refeito do pedido lido (a decisão da Margem fica na
+    #    linha, que é a mesma posição do pedido).
+    marca = viva.get(pedido_itens_locais.MARCA)
+    if marca:
+        local = next(
+            (
+                x
+                for x in await pedido_itens_locais.do_pedido(session, p.bling_id)
+                if str(x.id) == str(marca)
+            ),
+            None,
+        )
+        if local is None:
+            raise AlteracaoRecusada("item_nao_encontrado")
+        if local.origem != ORIGEM_LOCAL_INCLUIR:
+            raise AlteracaoRecusada("brinde_da_oferta", _frase("brinde_nao_altera", codigo_antigo))
+        local.item_codigo = pedido_itens_locais.chave(alvo)
+        local.descricao = nome_novo or alvo
+        await session.flush()
+    else:
+        await pedido_ajustes_locais.trocar(
+            session,
+            bling_id=int(p.bling_id),
+            numero=numero,
+            codigo=codigo_antigo,
+            codigo_novo=alvo,
+            descricao_nova=nome_novo,
+            por=usuario_id,
+        )
+    await _espelhar_do_pedido(session, p, bruto, evento="trocar")
+    alteracao = PedidoAlteracao(
+        numero=numero,
+        bling_id=int(p.bling_id),
+        quando=_agora(),
+        usuario_id=usuario_id,
+        usuario_nome=usuario_nome,
+        tipo=TIPO_PRODUTO_TROCADO,
+        texto=texto_produto_trocado(nome_antigo, codigo_antigo, nome_novo, alvo),
+        sku_antes=codigo_antigo,
+        nome_antes=nome_antigo,
+        sku_depois=alvo,
+        nome_depois=nome_novo,
+        dados={
+            "pedido": {"sku_antes": antes, "sku_depois": depois},
+            "produto_id_antes": item.get("produto_id"),
+            "produto_id_depois": None,
+            "quantidade": viva.get("quantidade"),
+            "valor": viva.get("valor"),
+            "situacao": troca._id_situacao(bruto),
+            "pelo_davinci": True,
+        },
+        idem_key=idem_key,
+    )
+    await _gravar_alteracao(session, alteracao, evento="trocar", numero=numero)
+    logger.info(
+        "pedido_alteracao_produto_trocado",
+        numero=numero,
+        de=codigo_antigo,
+        para=alvo,
+        usuario=str(usuario_id) if usuario_id else None,
+        alteracao=int(alteracao.id),
+        pelo_davinci=True,
+    )
+    # O retrato da Margem com o custo do produto novo (a conta de origem não vai avisar nada).
+    await _depois_da_retirada(session, numero)
+    return alteracao, True
+
+
+async def _tirar_pelo_davinci(
+    session: AsyncSession,
+    p: PedidoNoSistema,
+    *,
+    numero: str,
+    sku: str,
+    sku_recebe: str,
+    pedido: Mapping[str, str],
+    idem_key: str,
+    usuario_id: UUID | None,
+    usuario_nome: str,
+) -> tuple[PedidoAlteracao, bool]:
+    """A lixeira do produto vendido sem escrever na conta de origem (já com as travas e os locks
+    de `tirar_produto`): a retirada em `pedido_ajuste_local`, o espelho refeito do pedido lido
+    (cada linha com a sua decisão da Margem) e a linha da alteração, num commit só. O valor do
+    que sai vai para o produto vendido que fica: o total da venda não muda."""
+    cliente = await _cliente_bling(session)
+    if cliente is None:
+        raise AlteracaoRecusada("indisponivel")
+    bruto = await _ler_pedido_ao_vivo(session, cliente, p)
+    atual = await _como_o_davinci_ve(session, p, bruto)
+    viva = _linha_viva(atual, sku)
+    if viva is None:
+        raise AlteracaoRecusada("item_nao_encontrado")
+    if viva.get(pedido_itens_locais.MARCA):
+        # O item que entrou por aqui e não é do Incluir (esse já saiu por `_tirar_o_incluido`).
+        raise AlteracaoRecusada("brinde_da_oferta", _frase("brinde_da_oferta", sku))
+    recebe = _linha_viva(atual, sku_recebe)
+    if recebe is not None and recebe.get(pedido_itens_locais.MARCA):
+        raise AlteracaoRecusada("recebe_incluido", _frase("recebe_incluido", sku_recebe))
+    # As recusas e a conta são as de sempre (`corpo_para_tirar`); o corpo não vai a lugar nenhum.
+    _corpo, r = corpo_para_tirar(atual, sku=sku, sku_recebe=sku_recebe)
+    nome = await _nome_no_cadastro(session, r.codigo) or r.nome
+    decisoes = await _decisoes_do_espelho(session, p)
+    await pedido_ajustes_locais.tirar(
+        session,
+        bling_id=int(p.bling_id),
+        numero=numero,
+        codigo=r.codigo,
+        codigo_recebe=r.codigo_recebe,
+        por=usuario_id,
+    )
+    depois = await _como_o_davinci_ve(session, p, bruto)
+    return await _concluir_retirada(
+        session,
+        p,
+        depois,
+        r,
+        antes=atual,
+        sem_put=False,
+        decisoes=decisoes,
+        pendente=None,
+        nome=nome,
+        pedido=pedido,
+        idem_key=idem_key,
+        usuario_id=usuario_id,
+        usuario_nome=usuario_nome,
+        pelo_davinci=True,
+    )
 
 
 async def incluir_produto(
@@ -3033,6 +3290,7 @@ async def _concluir_retirada(
     idem_key: str,
     usuario_id: UUID | None,
     usuario_nome: str,
+    pelo_davinci: bool = False,
 ) -> tuple[PedidoAlteracao, bool]:
     """O produto SAIU do pedido lido (`depois`): o espelho (cada linha com a sua decisão da
     Margem), a conferência do total e a linha da alteração, num commit só — que também apaga o
@@ -3057,6 +3315,8 @@ async def _concluir_retirada(
         "recebe_linha_nova": r.quantidade_extra,
         "situacao": troca._id_situacao(depois),
     }
+    if pelo_davinci:  # a retirada ficou em `pedido_ajuste_local`: nada foi escrito na conta
+        dados["pelo_davinci"] = True
     if sem_put:
         dados["sem_put"] = True
         if pendente is not None:  # quem clicou primeiro (o PUT saiu daquele clique)
@@ -3143,6 +3403,20 @@ async def tirar_produto(
         _repetida_pedido(existente, numero, pedido)
         return existente, False
     p, pendente = await _travas_tirar(session, numero, sku, sku_recebe)
+    # 11/12/2026: a lixeira do produto vendido grava só no DaVinci. Ficam no caminho de antes o
+    # único produto do pedido (o pedido fake) e o Tirar pendente de um PUT que ficou `incerto`.
+    if not unico and pendente is None and not _incluir_pelo_bling():
+        return await _tirar_pelo_davinci(
+            session,
+            p,
+            numero=numero,
+            sku=sku,
+            sku_recebe=sku_recebe,
+            pedido=pedido,
+            idem_key=idem_key,
+            usuario_id=usuario_id,
+            usuario_nome=usuario_nome,
+        )
 
     cliente = await _cliente_bling(session)
     if cliente is None:

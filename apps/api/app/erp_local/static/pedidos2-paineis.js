@@ -634,9 +634,10 @@ function pvTirarAbrir(idx){
  document.querySelector('#pv-painel [data-pv-tirar-cancelar]')?.focus();
 }
 function pvTirarCancelar(){const p=pvPainel;if(!p?.tirar||p.tirar.enviando)return;pvFecharCaixas(p);pvPainelDesenhar();}
-const pvQueFica=(itens,idx)=>itens.find((_,k)=>k!==idx)||null;
+// 11/12/2026: o valor do que sai vai para um produto VENDIDO que fica; o incluído por aqui (a 0,01) só recebe se não houver outro (e aí o servidor recusa, dizendo para usar o Alterar).
+const pvQueFica=(itens,idx,p=pvPainel)=>{const inc=p?.alt?.incluidos||[];return itens.find((x,k)=>k!==idx&&!inc.some(c=>pvMesmo(c,x.sku)))||itens.find((_,k)=>k!==idx)||null;};
 function pvTirarHtml(p,itens,cols){
- const t=p.tirar,k=pvIndiceDe(itens,t.sku),item=itens[k],fica=pvQueFica(itens,k);if(!item)return '';
+ const t=p.tirar,k=pvIndiceDe(itens,t.sku),item=itens[k],fica=pvQueFica(itens,k,p);if(!item)return '';
  const total=pvMoney(pvTotais(p).total??p.venda.total);
  // 11/12/2026: o produto que o Incluir pôs pelo DaVinci sai sem passar valor para outro (entrou a 0,01 sem mexer no total).
  const incluido=(p.alt?.incluidos||[]).some(c=>pvMesmo(c,item.sku));
@@ -645,7 +646,7 @@ function pvTirarHtml(p,itens,cols){
 }
 async function pvTirarSalvar(){
  const p=pvPainel,t=p?.tirar;if(!t||t.enviando)return;
- const itens=pvProdutos(p),k=pvIndiceDe(itens,t.sku),item=itens[k],fica=pvQueFica(itens,k);if(!item||!pvPodeTirar(p,itens))return;
+ const itens=pvProdutos(p),k=pvIndiceDe(itens,t.sku),item=itens[k],fica=pvQueFica(itens,k,p);if(!item||!pvPodeTirar(p,itens))return;
  const n=pvNumeroDe(p.venda);
  t.enviando=true;pvPainelDesenhar();
  try{

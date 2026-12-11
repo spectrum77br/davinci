@@ -321,9 +321,9 @@ async def test_a_busca_do_incluir_traz_o_numero_sem_o_armazem(
     d = (await client.get(rota, params={"q": "dg1016", "incluir": "1"})).json()
     assert d["itens"] == [{"sku": KIT, "nome": NOME_KIT, "disponivel": 23}]
 
-    # A busca do "Alterar" (sem `incluir`) segue a de sempre: o registro do armazém com saldo.
+    # A busca do "Alterar" (sem `incluir`) é a mesma: o número, sem o armazém.
     d = (await client.get(rota, params={"q": "dg1016"})).json()
-    assert [x["sku"] for x in d["itens"]] == [KIT_PI]
+    assert [x["sku"] for x in d["itens"]] == [KIT]
 
     # Estoque sem leitura inteira: a busca do Incluir não lista nada (a tela avisa e tenta de novo).
     _estoque(monkeypatch, _leitura(completa=False))

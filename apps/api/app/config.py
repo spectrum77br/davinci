@@ -738,7 +738,8 @@ class Settings(BaseSettings):
     # e entrar se tiver no estoque"): o item fica em `pedido_item_local` com o código SEM o
     # armazém, o saldo é o do Estoque do DaVinci e a reserva do Estoque escolhe o armazém. True
     # volta ao PUT no pedido do Bling (o caminho de antes, que o Bling recusa: "Não é possível
-    # integrar o estoque…").
+    # integrar o estoque…"). A mesma chave vale para o "Alterar" e a lixeira dos produtos vendidos
+    # (`pedido_ajuste_local`, migration 0616): False = a mudança fica só no DaVinci.
     pedidos_incluir_pelo_bling: bool = False
 
     # Sugestões de TROCA DE PRODUTO no pedido em "Aguardando Cancelamento" por

@@ -1476,6 +1476,19 @@ test('11/12: the trash of a product that Incluir put through DaVinci says no val
  assert.match(e.panel().querySelector('tr.pv-tirar .pv-trocar-aviso').textContent,/O valor dele \(639,73\) passa para /);
 });
 
+test('11/12: the value of a sold product that leaves goes to another SOLD product, not to the one Incluir put at 0,01',async()=>{
+ const e=await setup();
+ const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ // O Rosa (o 1º da lista) é o incluído por aqui; o Fone entrou depois e é tratado como vendido: a lixeira dele manda o valor para o Preto.
+ e.f.alt['310854']=[{id:9,tipo:'produto_incluido',sku_depois:'a777',nome_depois:'Fone',quantidade:1,valor:0.01,texto:'Produto incluído: Fone (a777)',quando:'2026-12-11T19:00:00-03:00',usuario_nome:'thorfinn'}];
+ e.f.altExtra['310854']={...PODE_TUDO,incluidos:['B112.16.20.24']};open('2000016301250687');await settle();
+ const lixeiras=()=>[...e.panel().querySelectorAll('[data-pv-tirar]')];
+ assert.equal(lixeiras().length,3);lixeiras()[2].click();
+ assert.match(e.panel().querySelector('tr.pv-tirar .pv-trocar-aviso').textContent,/^Fone \(a777\) sai do pedido\. O valor dele \(0,01\) passa para Kit Malas Onda P7 tamanho 16\.20\.24 Polegadas - Preto:/);
+ e.panel().querySelector('[data-pv-tirar-confirmar]').click();await settle();
+ assert.deepEqual(e.calls('/api/pedidos-venda/310854/tirar-produto').map(c=>c.body),[{sku:'a777',sku_recebe:'b115.16.20.24'}]);
+});
+
 test('M-189/M-190 (revisão 30/11): the trash only with the account summary read; the box follows the PRODUCT clicked, not its position, when the summary arrives in another order; focus on Cancelar; one aria-label per product',async()=>{
  const e=await setup(),d=e.d;
  const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();

@@ -34,7 +34,7 @@ from app.models import (
     Store,
 )
 from app.security.cipher import decrypt_json, encrypt_json
-from app.services import custo_do_estoque, pedido_itens_locais
+from app.services import custo_do_estoque, pedido_ajustes_locais, pedido_itens_locais
 from app.services.bling_situacoes import SITUACOES_ENVIADO_ETIQUETA_STR
 
 # Cutoff operacional (< 10h BRT = dia anterior). Webhooks/sync do Bling
@@ -655,6 +655,12 @@ async def upsert_order(
     # Os itens que o DaVinci pôs no pedido e que a conta de origem não conhece (o brinde,
     # 11/12/2026) entram no fim, toda vez: esta gravação reescreve o pedido pelo que a conta
     # devolveu, e sem isto o item sumiria daqui (e do Estoque, que reserva pelos itens do espelho).
+    # Antes deles, o que o Alterar e a lixeira do painel do pedido mudaram num item vendido
+    # (11/12/2026): a conta continua com o item como foi vendido, e esta gravação desfaria a
+    # mudança. Refeitas aqui, na ordem, o pedido fica como o DaVinci o deixou.
+    ajustes = await pedido_ajustes_locais.do_pedido(session, bling_id)
+    if ajustes:
+        raw_order = pedido_ajustes_locais.aplicar(raw_order, ajustes)
     locais = await pedido_itens_locais.do_pedido(session, bling_id)
     pinos_locais = pedido_itens_locais.pinos_de(locais)
     if locais:

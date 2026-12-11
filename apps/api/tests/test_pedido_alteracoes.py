@@ -204,6 +204,10 @@ def _ambiente(monkeypatch):
     monkeypatch.setattr(svc, "ESPERAS_CONFERENCIA_S", (0.0, 0.0, 0.0))
     monkeypatch.setattr(svc, "ESPERAS_DOS_ROBOS_S", (0.0,))
     monkeypatch.setattr(svc, "CHAVES_DOS_ROBOS", CHAVES_DO_TESTE)
+    # 11/12/2026: o Alterar de fábrica grava só no DaVinci
+    # (`test_pedido_alterar_tirar_pelo_davinci.py`). Este arquivo segura o caminho de reserva: o
+    # PUT no pedido da conta de origem.
+    monkeypatch.setattr(svc, "_incluir_pelo_bling", lambda: True)
     esquecidas: list = []
 
     async def _esquecer(bling_id):
