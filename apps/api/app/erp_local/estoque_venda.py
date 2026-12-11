@@ -15,15 +15,16 @@ produto (dg054) é a soma do Disponível (Físico − Reservado) de todos os reg
     que contam no total, o mesmo da coluna Estoque, da prévia e do saldoVirtualTotal da API
     compatível: stock_publish_preview.erp_available). Kit: o que a peça mais curta dele monta;
   * sem piso por registro: .ci −1 + .sp 5 = 4. O piso 0 é de quem manda à loja, no total;
-  * decisões do dono (10/12, 13:40): (1) o .cd e o .dv NÃO entram no número, de nenhum produto
+  * decisão do dono (10/12, 13:40): o .cd e o .dv NÃO entram no número, de nenhum produto
     (nem acessório) — o registro com essa tag no código fica fora da soma (`FORA_DA_VENDA`, o
     mesmo par de reserva_pedidos.FORA_DO_CELULAR, aqui para todo produto); o código sem tag (a
-    mala, b061.20) entra como hoje; (2) o kit conta só o MELHOR armazém, o que monta o kit
-    inteiro sozinho — o maior, entre os registros de kit de um armazém, de "quantos kits inteiros
-    saem daquele armazém" (o Disponível do registro: a menor peça, a mesma conta da reserva do
-    Marco, reserva_pedidos._folga). Nunca a soma de vários armazéns, e o kit com peças de
-    armazéns diferentes (dg054.ci+a003.sp) não conta. O registro Simples do número (o "+" ainda
-    Simples) soma como sempre, e o melhor kit entra por cima dele;
+    mala, b061.20) entra como hoje;
+  * kit (Marco, 11/12: "kit mantém a mesma regra que é hoje também, pra gente bater os mesmos
+    números no saldo das lojas"): a regra de hoje das lojas (services/estoque_familia) — o kit
+    de cada armazém (o Disponível do registro: a menor peça) e depois a SOMA dos armazéns:
+    dg054.ci+a001.ci 116 + dg054.sp+a001.sp 129 = 245. Troca o "melhor armazém" de 10/12 (que
+    daria 129). O kit com peças de armazéns diferentes (dg054.ci+a003.sp) não conta. O registro
+    Simples do número (o "+" ainda Simples) soma junto;
   * registro inativo ou excluído no ERP não soma; e NÃO zera o anúncio: o anúncio de um código
     excluído (dg054.ci) recebe a soma do número (os outros registros ativos). Número sem nenhum
     registro ativo: 0;
@@ -111,7 +112,7 @@ def armazem_do_registro(
 
 def varios_armazens(sku: str, tags) -> bool:
     """O kit tem peças de armazéns diferentes (dg054.ci+a003.sp) ou só parte delas com tag
-    (dg054.ci+a003)? Esse registro não é "um armazém que monta o kit sozinho". Kit sem tag
+    (dg054.ci+a003)? Esse registro não é o kit de UM armazém e não entra na soma. Kit sem tag
     nenhuma (b002.12.18, a mala) não é: é o próprio número."""
     achadas = set()
     for peca in str(sku or "").split("+"):
@@ -137,28 +138,18 @@ def calcular(db, tags, *, lidos=None, ativo=None) -> dict[str, Codigo]:
         ativo = {sku: product_details.details(db, sku)["status"] == "active" for sku in disponivel}
     tags = tuple(tags or ())
     numeros: dict[str, str] = {sku: numero_de(sku, tags) for sku in disponivel}
-    # Por número: a soma dos Simples e o melhor kit (o maior, nunca a soma); desconhecido = None.
-    simples: dict[str, Decimal | None] = {}
-    melhor_kit: dict[str, Decimal | None] = {}
+    # Por número: a soma dos registros que contam, Simples e kit de cada armazém (11/12: o kit
+    # soma, como hoje nas lojas); desconhecido = None.
+    somas: dict[str, Decimal | None] = {}
     for sku, valor in disponivel.items():
         n = numeros[sku]
-        kit = tipos.get(sku) == "kit"
-        simples.setdefault(n, Decimal(0))
-        if not conta_na_venda(sku, tags, ativo=ativo[sku], kit=kit):
+        somas.setdefault(n, Decimal(0))
+        if not conta_na_venda(sku, tags, ativo=ativo[sku], kit=tipos.get(sku) == "kit"):
             continue
-        if kit:
-            if valor is None or (n in melhor_kit and melhor_kit[n] is None):
-                melhor_kit[n] = None
-            else:
-                melhor_kit[n] = max(melhor_kit.get(n, Decimal(valor)), Decimal(valor))
-        elif valor is None or simples[n] is None:
-            simples[n] = None
+        if valor is None or somas[n] is None:
+            somas[n] = None
         else:
-            simples[n] += Decimal(valor)
-    somas: dict[str, Decimal | None] = {}
-    for n, soma in simples.items():
-        kit = melhor_kit.get(n, Decimal(0))
-        somas[n] = None if soma is None or kit is None else soma + kit
+            somas[n] += Decimal(valor)
     resultado = {}
     for sku, valor in disponivel.items():
         soma = somas.get(numeros[sku])

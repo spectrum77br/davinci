@@ -150,9 +150,10 @@ def test_lista_de_tags_vazia_cada_codigo_e_o_seu_numero(erp):
     assert (feito["dg054.ci"].numero, feito["dg054.ci"].venda) == ("dg054.ci", 3)
 
 
-def test_kit_conta_so_o_melhor_armazem_nunca_a_soma(erp):
-    # Decisão do dono (10/12, 13:40): o kit vale o armazém que monta mais kits inteiros sozinho
-    # (a menor peça, como a reserva do Marco): .ci monta 3, .sp monta 1 → 3 (não 4).
+def test_kit_soma_o_kit_de_cada_armazem(erp):
+    # Marco (11/12): "kit mantém a mesma regra que é hoje também, pra gente bater os mesmos números
+    # no saldo das lojas" — o kit de cada armazém (a menor peça) e depois a soma: .ci monta 3,
+    # .sp monta 1 → 4 (o "melhor armazém" de 10/12 daria 3).
     produto(erp, "dg054.ci", 3)
     produto(erp, "a001.ci", 10)
     produto(erp, "dg054.sp", 5)
@@ -162,8 +163,8 @@ def test_kit_conta_so_o_melhor_armazem_nunca_a_soma(erp):
     feito = conta(erp)
     assert feito["dg054.ci+a001.ci"].numero == "dg054+a001"
     assert (feito["dg054.ci+a001.ci"].armazem, feito["dg054.ci+a001.ci"].kit) == (".ci", True)
-    assert feito["dg054.ci+a001.ci"].venda == 3
-    assert feito["dg054.sp+a001.sp"].venda == 3
+    assert feito["dg054.ci+a001.ci"].venda == 4
+    assert feito["dg054.sp+a001.sp"].venda == 4
     # As peças seguem o número delas: o kit não tira nada da soma da peça.
     assert feito["dg054.ci"].venda == 8 and feito["a001.ci"].venda == 11
 
@@ -193,15 +194,15 @@ def test_kit_do_cd_nao_conta_mesmo_sendo_o_maior(erp):
     assert conta(erp)["dg054.cd+a001.cd"].venda == 2
 
 
-def test_kit_negativo_e_o_melhor_mesmo_assim(erp):
-    # Todos os armazéns devendo: vale o menos ruim (o maior), sem piso — o piso é de quem manda.
+def test_kit_negativo_soma_sem_piso(erp):
+    # Todos os armazéns devendo: .ci −2 + .sp −1 = −3, sem piso — o piso é de quem manda à loja.
     produto(erp, "dg054.ci", 0, 2)
     produto(erp, "a001.ci", 5)
     produto(erp, "dg054.sp", 0, 1)
     produto(erp, "a001.sp", 5)
     kit(erp, "dg054.ci+a001.ci", "dg054.ci", "a001.ci")
     kit(erp, "dg054.sp+a001.sp", "dg054.sp", "a001.sp")
-    assert conta(erp)["dg054.ci+a001.ci"].venda == -1
+    assert conta(erp)["dg054.ci+a001.ci"].venda == -3
 
 
 def test_kit_sem_peca_num_armazem_nao_soma_nada_ali(erp):

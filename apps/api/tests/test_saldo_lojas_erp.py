@@ -538,7 +538,7 @@ async def test_desligado_e_observar_o_anuncio_recebe_o_numero_de_hoje(db, user, 
 async def test_desligado_o_erp_nem_calcula_o_estoque_de_venda(db, user, erp, fila, monkeypatch):
     """Desligado (com os dois motores ligados e a lista de tags guardada: só a chave desliga): o ERP
     devolve a posição sem calcular nada (erp_local/saldo_lojas.leitura) e o anúncio recebe o número
-    de hoje. Prova de que as regras de 10/12 13:40 (.cd/.dv fora, kit pelo melhor armazém) não
+    de hoje. Prova de que as regras do Estoque de venda (.cd/.dv fora, kit pela soma) não
     chegam às lojas em Desligado: com o .cd e um kit em dois armazéns, a conta nova nem roda."""
     from app.erp_local import estoque_venda
     from app.services import estoque_familia

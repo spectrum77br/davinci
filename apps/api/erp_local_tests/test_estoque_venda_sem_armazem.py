@@ -53,9 +53,10 @@ def leitura(erp):
 
 def test_a_leitura_e_a_mesma_antes_e_depois_da_migracao(cena):
     antes = leitura(cena)
-    # As decisões de 10/12: dg9 = .ra 3 + .sp 8 (o .cd fora); o kit, o melhor armazém (.ra, 3).
+    # dg9 = .ra 3 + .sp 8 (o .cd fora, decisão de 10/12); o kit, a soma do kit de cada armazém
+    # (Marco, 11/12: a regra de hoje das lojas): 4.
     assert antes["numeros"]["dg9"] == 11
-    assert antes["numeros"]["dg9+a7"] == 3
+    assert antes["numeros"]["dg9+a7"] == 4
     assert antes["numeros"]["z1"] == 5
     assert sorted(antes["partes"]["dg9.sp+a7.sp"]) == ["a7.sp", "dg9.sp"]
     migrar(cena)

@@ -160,10 +160,10 @@ def test_o_exemplo_do_pedido(aba):
     )
 
 
-def test_kit_pelo_melhor_armazem(aba):
-    # dg053+a001: o kit .ci monta 1 (a001.ci) e o .sp 2 (a001.sp): vale o melhor, 2 (decisão do
-    # dono, 10/12 13:40: nunca a soma dos armazéns); no Flex .sp, o kit .sp.
-    assert campos(linhas(aba)[KIT]) == (2, ".sp", 2, "Ativado", None)
+def test_kit_pela_soma_dos_armazens(aba):
+    # dg053+a001: o kit .ci monta 1 (a001.ci) e o .sp 2 (a001.sp): a soma, 3 (Marco, 11/12: o kit
+    # mantém a regra de hoje das lojas; o "melhor armazém" de 10/12 daria 2); no Flex .sp, o kit .sp.
+    assert campos(linhas(aba)[KIT]) == (3, ".sp", 2, "Ativado", None)
     # Kit sem tag no código (b002.12.18): o armazém das peças, pelo cadastro (.cd), só para o
     # Flex; no número ele entra como hoje (o código não tem a tag). A menor peça.
     assert campos(linhas(aba)[KIT_SEM_TAG]) == (30, ".cd", 30, "Ativado", None)
@@ -405,9 +405,9 @@ def test_produto_sem_tag_acha_o_numero_tirando_a_tag(aba):
         "estoque_flex": 132,
         "flex": "Ativado",
     }
-    # O kit sem tag no código (dg053+a001) = o melhor armazém: o kit .sp (2), não .ci 1 + .sp 2.
+    # O kit sem tag no código (dg053+a001) = a soma do kit de cada armazém: .ci 1 + .sp 2 = 3.
     kit_sem_tag = listings.venda_da_linha(aba, produto_sku="dg053+a001", integration_id=FIORE)
-    assert (kit_sem_tag["estoque_produto"], kit_sem_tag["sem_registro_estoque"]) == (2, False)
+    assert (kit_sem_tag["estoque_produto"], kit_sem_tag["sem_registro_estoque"]) == (3, False)
 
 
 def test_mala_sem_tag_e_o_proprio_numero(erp):
