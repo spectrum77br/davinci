@@ -948,13 +948,13 @@ async function principal() {
       // M-729 (10/12/2026): sem o Manual do agente, as Automáticas e o Banco de respostas. M-731: sem
       // "Contas e modo" (foi para Cadastros › Atendimento). M-730: com a Gerente, depois de Métricas, para
       // quem abre a página (a chave `atendimento` do /me é a mesma do Gerente).
-      assert.deepEqual(leitor.abasVisiveis.value.map((a) => a.value), ['caixa', 'metricas', 'gerente'])
+      assert.deepEqual(leitor.abasVisiveis.value.map((a) => a.value), ['caixa', 'metricas', 'garantia', 'gerente'])
       assert.equal(montarAbas(true, 'humano').aba.value, 'caixa')
       assert.equal(leitor.aba.value, 'caixa', 'o ?tab=mail de quem não é admin cai na Caixa')
       assert.deepEqual(idas, [], 'só o ?tab=lojas sai da página')
       assert.equal(montarAbas(false, 'lojas').aba.value, 'caixa')
       assert.deepEqual(idas, [[{ path: '/cadastros/atendimento-contas' }, { replace: true }]], '?tab=lojas → Cadastros › Atendimento › Contas')
-      assert.deepEqual(admin.abasVisiveis.value.map((a) => a.value), ['caixa', 'mail', 'metricas', 'gerente'])
+      assert.deepEqual(admin.abasVisiveis.value.map((a) => a.value), ['caixa', 'mail', 'metricas', 'garantia', 'gerente'])
       // Os links antigos das abas que saíram (M-729) abrem a Caixa, até para o admin.
       for (const velha of ['banco', 'manual', 'automaticas']) {
         assert.equal(montarAbas(true, velha).aba.value, 'caixa', `?tab=${velha}`)

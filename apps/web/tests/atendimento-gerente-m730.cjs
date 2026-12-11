@@ -63,13 +63,15 @@ const servico = fs.readFileSync(path.resolve(__dirname, '../../api/app/services/
 assert.match(servico, /AREA_ATENDIMENTO: "\/atendimento\?tab=gerente&gerente=resumo"/)
 
 // ------------------------------------------------ a tela (pages/atendimento.vue)
-// A aba Gerente depois de Métricas, ligada; o quadro é o GerenteArea do Atendimento, com Tarefas | Resumo no
+// A aba Gerente depois de Métricas e da Garantia (M-737), ligada; o quadro é o GerenteArea do Atendimento, com Tarefas | Resumo no
 // endereço (?gerente=). As abas visíveis e o ?tab=gerente estão em atendimento-email-lojas.cjs.
 {
   const pagina = web('pages/atendimento.vue')
   assert.match(pagina, /const ABA_GERENTE_NA_TELA = true/)
   const abas = [...pagina.matchAll(/\{ value: '([a-z]+)', label: '([^']+)' \}/g)].map((m) => `${m[1]}:${m[2]}`)
-  assert.deepEqual(abas.slice(abas.indexOf('metricas:Métricas'), abas.indexOf('metricas:Métricas') + 2), ['metricas:Métricas', 'gerente:Gerente'], 'Gerente depois de Métricas')
+  // M-737 (10/12/2026): a Garantia entra entre Métricas e Gerente; o Gerente segue a última.
+  assert.deepEqual(abas.slice(abas.indexOf('metricas:Métricas'), abas.indexOf('metricas:Métricas') + 3), ['metricas:Métricas', 'garantia:Garantia', 'gerente:Gerente'], 'Garantia e Gerente depois de Métricas')
+  assert.equal(abas.at(-1), 'gerente:Gerente', 'Gerente é a última aba')
   // O quadro: só na aba Gerente, a área do Atendimento e a sub-aba ligada ao endereço.
   const quadros = pagina.match(/<GerenteArea[^>]*\/>/g) || []
   assert.equal(quadros.length, 1)
