@@ -31,13 +31,20 @@ const ADMIN={id:'u-adm',name:'adm',role:'admin',status:'active',permissions:{},s
 const SO_PEDIDOS={id:'u-ped',name:'so pedidos',role:'user',status:'active',permissions:{erp_pedidos:{view:true}},stock_tags:['pi'],
  erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
 // O pessoal do estoque (coordenadora, 10/12): Controle de Estoque "ver" e a tag pi, sem a permissão erp_pedidos, com
-// as colunas da Pedidos travadas pelo grupo. O /me como a API o monta desde a migração do estoque para a tela
-// Pedidos (services/erp_acesso.ve_pedidos inclui ve_pedidos_estoque): erp_pedidos E erp_pedidos_estoque ligados.
+// a Pedidos travada (services/acesso_colunas.da_pessoa: as colunas de trabalho, sem Layout e, desde 11/12, as três
+// situações do armazém). O /me como a API o monta desde a migração do estoque para a tela Pedidos
+// (services/erp_acesso.ve_pedidos inclui ve_pedidos_estoque): erp_pedidos E erp_pedidos_estoque ligados.
+const TRAVADA={ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio'],sem_layout:true,situacoes:[6,21,15]};
 const ESTOQUE_PI={id:'u-est',name:'estoque pi',role:'user',status:'active',permissions:{controle_estoque:{view:true}},stock_tags:['pi'],
- erp:false,erp_movimentacao:true,erp_produtos:false,erp_pedidos:true,erp_pedidos_estoque:true,
- colunas:{pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio'],sem_layout:true}}};
-// O mesmo, com um grupo que lhe dá o erp_pedidos "ver" (a Manutenção é dele; o Gerente, ainda não).
-const ESTOQUE_PI_COM_GRUPO={...ESTOQUE_PI,id:'u-est2',name:'estoque pi + grupo',permissions:{controle_estoque:{view:true},erp_pedidos:{view:true}}};
+ erp:false,erp_movimentacao:true,erp_produtos:false,erp_pedidos:true,erp_pedidos_estoque:true,colunas:{pedidos:TRAVADA}};
+// O mesmo, com um grupo que lhe dá o erp_pedidos "ver" (a Manutenção é dele; o Gerente, ainda não). 11/12: o /me que
+// a API monta para ele é o do Layout liberado (a caixinha "A pessoa usa o Layout nesta tabela" do grupo nasce marcada:
+// erp_acesso.layout_liberado) — nada fechado, com o Layout, e `padrao` = as colunas de trabalho para começar...
+const TRABALHO=['data','cliente','situacao','status','envio','previsao_entrega','conta','corte','numero','produtos','sku','qtd','tag_envio','imprimir','etiqueta','impressao','rastreamento'];
+const ESTOQUE_PI_COM_GRUPO={...ESTOQUE_PI,id:'u-est2',name:'estoque pi + grupo',permissions:{controle_estoque:{view:true},erp_pedidos:{view:true}},
+ colunas:{pedidos:{ocultas:[],sem_layout:false,padrao:TRABALHO}}};
+// ... e, com a caixinha do grupo desmarcada, o travado de sempre (só ganha a Manutenção).
+const ESTOQUE_PI_COM_GRUPO_SEM_LAYOUT={...ESTOQUE_PI_COM_GRUPO,id:'u-est3',name:'estoque pi + grupo sem Layout',colunas:{pedidos:TRAVADA}};
 // O operador do Estoque (a Movimentação), que não vê a Pedidos.
 const OPERADOR={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true}},stock_tags:['pi'],
  erp:false,erp_movimentacao:true,erp_pedidos:false};
@@ -241,18 +248,26 @@ test('M-724 × migração do estoque: o pessoal do estoque (Controle de Estoque 
   await e.mensagem({tipo:'erp-abrir-gerente',aba:'resumo',area:'pedidos'});
   assert.equal(g.subaba(),'pedidos');assert.equal(e.quadro('pedidos'),null);
   assert.equal(d.querySelector('[data-gerente-lugar="pedidos"]'),null);
-  // As colunas travadas do grupo chegam à tela (o /me `colunas`): as 6 ocultas e sem o Layout.
+  // A trava do estoque chega à tela (o /me `colunas`): as 6 ocultas, sem o Layout e as três situações do armazém.
   const c=g.colunas('pedidos');
   assert.deepEqual([...c.ocultas].sort(),['cep','chamado','produtos_categoria','total','video_devolucao','video_envio']);
-  assert.equal(c.semLayout,true);
+  assert.equal(c.semLayout,true);assert.deepEqual(c.situacoes,[6,21,15]);
+  assert.equal(d.querySelector('[data-pv-menu="layout"]'),null,'sem o botão Layout');
  }
 });
 
-test('M-724 × migração do estoque: com um grupo que dá o erp_pedidos "ver", o pessoal do estoque ganha a Manutenção, não o Gerente',async()=>{
- const e=await setup({me:ESTOQUE_PI_COM_GRUPO}),{g}=e;
- assert.equal(g.pessoa().manutencao,true);assert.equal(g.pessoa().gerentePedidos,false);
- assert.deepEqual(e.subabas(),['Manutenção','Pedidos*']);
- g.trocar('gerente');await settle();assert.equal(g.subaba(),'pedidos');
+test('M-724 × migração do estoque: com um grupo que dá o erp_pedidos "ver", o pessoal do estoque ganha a Manutenção, não o Gerente — com a caixinha do Layout do grupo marcada (liberado) ou desmarcada (travado)',async()=>{
+ for(const [me,comLayout] of [[ESTOQUE_PI_COM_GRUPO,true],[ESTOQUE_PI_COM_GRUPO_SEM_LAYOUT,false]]){
+  const e=await setup({me}),{d,g}=e;
+  assert.equal(g.pessoa().manutencao,true,me.name);assert.equal(g.pessoa().gerentePedidos,false,me.name);
+  assert.deepEqual(e.subabas(),['Manutenção','Pedidos*'],me.name);
+  g.trocar('gerente');await settle();assert.equal(g.subaba(),'pedidos',me.name);
+  // O Layout é o que a caixinha do grupo diz (11/12): liberado = o botão e nada fechado; travado = sem o botão.
+  const c=g.colunas('pedidos');
+  assert.equal(c.semLayout,!comLayout,me.name);assert.equal(c.ocultas.size,comLayout?0:6,me.name);
+  assert.deepEqual(c.situacoes,comLayout?null:[6,21,15],me.name);
+  assert.equal(!!d.querySelector('[data-pv-menu="layout"]'),comLayout,me.name);
+ }
 });
 
 test('M-724 × migração do estoque: sem o erp_pedidos_estoque no /me, a regra ainda pede o erp_pedidos "ver" dos grupos (a mesma do servidor)',async()=>{
