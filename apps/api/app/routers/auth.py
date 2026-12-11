@@ -424,6 +424,8 @@ async def me(
     extra["erp_movimentacao"] = erp_acesso.so_movimentacao(user)
     # 05/12/2026: a aba Produtos do Estoque só para consultar (estoque_produtos). Vem SEMPRE.
     extra["erp_produtos"] = erp_acesso.ve_produtos(user)
+    # 11/12/2026: e altera, na página do produto, os campos da lista combinada (o Editar do grupo).
+    extra["erp_produtos_editar"] = erp_acesso.produtos_edita(user)
     extra["erp_pedidos_estoque"] = erp_acesso.ve_pedidos_estoque(user)
     extra["sales_teams"] = user.sales_teams or None
     extra["video_trava_tags"] = user.video_trava_tags or None

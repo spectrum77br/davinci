@@ -72,6 +72,25 @@ def ve_produtos(user: User) -> bool:
     return _tem_tag(user)
 
 
+# 11/12/2026 (dono, para o pessoal de vendas: "em estoque ... eles possam abrir"; "o pessoal de
+# vendas podem alterar"): a caixinha da tela "Estoque — aba Produtos" (estoque_produtos) no cadastro
+# dos grupos passa a valer inteira, sempre pela soma dos grupos da pessoa (users.permissions):
+#   Ver     → a lista (como antes) e a página do produto só para olhar, com o Custo (R$) só para
+#             ler (Eduardo, 11/12: "pode liberar o custo também"; alterar custo continua só do
+#             administrador), sem Fiscal, fornecedor, Condição de venda e Prioridade;
+#   Editar  → também altera, na página, SÓ Descrição, Cor, Produto modelo, Garantia, EAN e as
+#             medidas e o peso Reais (services/estoque_consulta_produto.CAMPOS);
+#   Excluir → nada a mais (excluir produto continua só do administrador; marcar Excluir liga Editar
+#             e Ver sozinho, services/acesso_grupos._uma).
+# Sempre dentro das tags de estoque da pessoa (sem tag, nada). Esta é a regra única: as rotas, o /me
+# (`erp_produtos`, `erp_produtos_editar`) e a tela leem daqui. Editar sem Ver não vale.
+def produtos_edita(user: User) -> bool:
+    if not ve_produtos(user):
+        return False
+    p = (user.permissions or {}).get("estoque_produtos")
+    return isinstance(p, Mapping) and (p.get("edit") is True or p.get("delete") is True)
+
+
 def ve_pedidos_estoque(user: User) -> bool:
     """Consulta operacional em Pedidos. Não libera o ERP nem suas rotas de dados."""
     if user.role != UserRole.USER or getattr(user, "status", None) != UserStatus.ACTIVE:

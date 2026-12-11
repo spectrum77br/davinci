@@ -7,8 +7,12 @@ Resource = Literal[
     "anuncios",
     # Estoque › aba Produtos só para consultar (05/12/2026, o dono: "se não estiver lá na
     # tabela de permissão (...) já crie"): produtos, kits, fotos e o estoque de cada tag de envio,
-    # só das tags de estoque da pessoa, sem Custo e sem mudar nada. Só o `view` vale. Lida em
-    # services/erp_acesso.ve_produtos e routers/estoque_consulta.py; mesmo nome no useCan.ts.
+    # só das tags de estoque da pessoa. 11/12/2026 (dono, para o pessoal de vendas): a caixinha
+    # vale inteira. `view` = a lista (sem Custo) e a página do produto só para olhar, com o Custo
+    # só para ler; `edit` = também altera, na página, Descrição, Cor, Produto modelo, Garantia,
+    # EAN e as medidas e o peso Reais; `delete` = nada a mais (excluir produto é só do
+    # administrador). Lida em services/erp_acesso.ve_produtos e produtos_edita e em
+    # routers/estoque_consulta.py; mesmo nome no useCan.ts.
     "estoque_produtos",
     # Marketing — dashboards de Ads (ML/Shopee) e aba Criativos (briefing
     # + arquivos + aprovação → MEGA). Mesmos nomes usados no useCan e nos
