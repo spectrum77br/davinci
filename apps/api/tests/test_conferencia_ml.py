@@ -491,3 +491,86 @@ async def test_um_a_um_que_falha_inteiro_sem_recusa_e_erro_ao_ler_so_no_lote():
             assert out[v.id] == LeituraAnuncio(preco=None, motivo="erro ao ler"), i
         else:
             assert out[v.id].preco == Decimal("10.00"), i
+
+
+@pytest.mark.parametrize(
+    ("total", "recusados", "bloco_desativado"),
+    [
+        # O último lote tem 1 anúncio só, e o ML recusa esse um.
+        (21, {"MLB20"}, True),
+        # O último lote (5 anúncios) recusado inteiro.
+        (25, {f"MLB{i}" for i in range(20, 25)}, True),
+        # O 1º lote veio pelo bloco (200); o 2º, um a um, recusado inteiro.
+        (22, {"MLB20", "MLB21"}, {1}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_lote_recusado_inteiro_depois_que_a_conta_respondeu_e_so_dele(
+    total: int, recusados: set[str], bloco_desativado: bool | set[int]
+):
+    """A recusa de todos os anúncios do lote no um a um é a conta — a não ser
+    que a conta já tenha respondido nesta leitura: aí é só daqueles anúncios
+    ("erro ao ler") e os já lidos ficam. Antes, um anúncio recusado sozinho no
+    último lote levava a conta inteira (e o preço de todos) junto."""
+    ml = MLFalso()
+    ml.bloco_desativado = bloco_desativado
+    vinculos = [_vinculo(f"MLB{i}") for i in range(total)]
+    for v in vinculos:
+        ml.anuncios[v.external_id] = _item(v.external_id, price=10)
+        if v.external_id in recusados:
+            ml.status_do_anuncio[v.external_id] = 403
+    out = await _ler(ml, vinculos)  # não levanta AcessoRecusadoError
+    for v in vinculos:
+        if v.external_id in recusados:
+            assert out[v.id] == LeituraAnuncio(preco=None, motivo=conferencia_ml.MOTIVO_ERRO_AO_LER)
+        else:
+            assert out[v.id] == LeituraAnuncio(preco=Decimal("10.00"), ativo=True), v.external_id
+
+
+@pytest.mark.asyncio
+async def test_primeiro_lote_recusado_inteiro_continua_sendo_a_conta():
+    """O lote de 20 recusado inteiro logo no começo (a conta ainda não
+    respondeu): a conta sem acesso, como antes — mesmo com os anúncios de
+    depois que o ML aceitaria."""
+    ml = MLFalso()
+    ml.bloco_desativado = True
+    vinculos = [_vinculo(f"MLB{i}") for i in range(25)]
+    for i, v in enumerate(vinculos):
+        ml.anuncios[v.external_id] = _item(v.external_id, price=10)
+        if i < 20:
+            ml.status_do_anuncio[v.external_id] = 403
+    with pytest.raises(conferencia_ml.AcessoRecusadoError, match="403"):
+        await _ler(ml, vinculos)
+    assert len(ml.do_um_a_um()) == 20
+
+
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.asyncio
+async def test_bloco_recusado_de_verdade_no_meio_continua_sendo_a_conta(status: int):
+    """A conta já respondeu (1º lote) e o ML passa a recusar o BLOCO com uma
+    recusa que NÃO é "desativado" (token revogado, conta ou IP bloqueado no
+    meio da leitura): é a conta, como sempre — a folga do "já respondeu" vale
+    só para a recusa que veio do um a um."""
+    ml = MLFalso()
+    vinculos = [_vinculo(f"MLB{i}") for i in range(25)]
+    for v in vinculos:
+        ml.anuncios[v.external_id] = _item(v.external_id, price=10)
+    ml.status_da_chamada[1] = status  # o bloco do 2º lote
+    with pytest.raises(conferencia_ml.AcessoRecusadoError, match=str(status)):
+        await _ler(ml, vinculos)
+    assert [c["path"] for c in ml.chamadas] == ["/items", "/items"]  # sem um a um
+
+
+@pytest.mark.asyncio
+async def test_lote_que_falhou_sem_resposta_nao_conta_como_a_conta_respondeu():
+    """O 1º lote sem rede (ninguém respondeu) não prova que a conta tem acesso:
+    o 2º recusado inteiro continua sendo a conta."""
+    ml = MLFalso()
+    ml.bloco_desativado = True
+    vinculos = [_vinculo(f"MLB{i}") for i in range(22)]
+    for v in vinculos:
+        ml.anuncios[v.external_id] = _item(v.external_id, price=10)
+    ml.sem_rede_na_chamada = set(range(1, 21))  # os 20 do 1º lote, um a um
+    ml.status_do_anuncio.update({"MLB20": 403, "MLB21": 403})
+    with pytest.raises(conferencia_ml.AcessoRecusadoError, match="403"):
+        await _ler(ml, vinculos)

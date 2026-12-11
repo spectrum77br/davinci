@@ -28,7 +28,12 @@ células com "o Mercado Livre recusou o acesso da conta (403)", com as contas
 liberadas): o cliente lê os anúncios daquele lote UM A UM (`GET /items/{id}`)
 e devolve no mesmo formato. No um a um, 404 = "anúncio não encontrado"; o
 anúncio que o ML não respondeu (recusa só nele, 429/5xx, rede) = "erro ao ler"
-só nele; TODOS os do lote recusados (401/403) = a conta sem acesso (levanta).
+só nele; TODOS os do lote recusados (401/403) = a conta sem acesso (levanta) —
+a não ser que a conta já tenha respondido num lote anterior desta mesma
+leitura: aí a recusa é só daqueles anúncios ("erro ao ler"). O último lote
+pode ter 1 anúncio só, e a recusa dele derrubava a conta inteira, com os
+anúncios já lidos (o lote de 20 recusado inteiro no começo continua sendo a
+conta).
 
 M-324 (03/12/2026): anúncio fora de `active` ganha `sem_estoque` — True só
 pausado (`paused`) com o `sub_status` exatamente ["out_of_stock"] (o pausado
@@ -160,12 +165,16 @@ def _leitura_do_preco(
     return LeituraAnuncio(preco=preco_vivo, ativo=ativo, motivo="; ".join(motivos) or None)
 
 
-async def _ler_lote(cliente: Any, ids: list[str]) -> tuple[dict[str, dict], frozenset[str]] | None:
+async def _ler_lote(
+    cliente: Any, ids: list[str], *, conta_respondeu: bool = False
+) -> tuple[dict[str, dict], frozenset[str]] | None:
     """({id: anúncio} dos que o ML devolveu com 200 no lote, ids que a leitura
     um a um não conseguiu ler); None = o lote inteiro falhou (rede, 429/5xx
     depois das tentativas do cliente, corpo inválido). Levanta
     `AcessoRecusadoError` em 401/403 — o do bloco que NÃO é "ResourceDeprecated"
-    ou o de todos os anúncios do lote no um a um."""
+    ou o de todos os anúncios do lote no um a um. Este último, com a conta
+    que já respondeu nesta leitura (`conta_respondeu`), é só daqueles
+    anúncios: todos voltam em "sem ler"."""
     try:
         # O mesmo caminho do `MercadoLivreClient.itens` (renova o token no 401,
         # insiste no 429/5xx e, com o bloco desativado, lê um a um).
@@ -174,6 +183,9 @@ async def _ler_lote(cliente: Any, ids: list[str]) -> tuple[dict[str, dict], froz
         logger.warning("conferencia_ml_lote_falhou", erro=type(e).__name__, ids=len(ids))
         return None
     r = lote.resposta
+    if r.status_code in HTTP_ACESSO_RECUSADO and lote.um_a_um and conta_respondeu:
+        logger.warning("conferencia_ml_lote_recusado_um_a_um", status=r.status_code, ids=len(ids))
+        return {}, frozenset(ids)
     if r.status_code in HTTP_ACESSO_RECUSADO:
         raise AcessoRecusadoError(f"o Mercado Livre recusou o acesso da conta ({r.status_code})")
     if r.status_code != HTTP_OK:
@@ -205,10 +217,14 @@ async def ler_precos_ml(cliente: Any, vinculos: list[ProductLink]) -> dict[UUID,
         lk.id: LeituraAnuncio(preco=None, motivo=MOTIVO_NAO_ENCONTRADO) for lk in sem_id
     }
     ids = list(por_anuncio)
+    # Algum anúncio desta conta já voltou 200 ou 404 nesta leitura: a conta tem acesso.
+    conta_respondeu = False
     for inicio in range(0, len(ids), LOTE):
         lote = ids[inicio : inicio + LOTE]
-        lido = await _ler_lote(cliente, lote)
+        lido = await _ler_lote(cliente, lote, conta_respondeu=conta_respondeu)
         achados, sem_ler = lido if lido is not None else ({}, frozenset())
+        if lido is not None and any(i not in sem_ler for i in lote):
+            conta_respondeu = True
         for item_id in lote:
             for lk in por_anuncio[item_id]:
                 if lido is None or item_id in sem_ler:
