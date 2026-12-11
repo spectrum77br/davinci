@@ -38,10 +38,12 @@ Observar e Ligado só valem com a reserva e o Físico pelos pedidos ligados; se 
 a leitura diz `efetivo` "desligada" (tudo o que lê a chave age como Desligado) e o DaVinci avisa
 no sino. Em Observar e em Ligado a leitura traz, de cada código, também o número do produto
 (`numero`, o código sem a tag), o armazém (`armazem`, estoque_venda.armazem_do_registro) e o
-Estoque de venda (`venda`: a soma do Disponível de todos os registros do número, sem piso; também
-com o código inativo ou excluído aqui), pela conta de erp_local/estoque_venda.py; a soma de cada
-número (`numeros`), para o DaVinci achar o número de um produto sem tag (dg054) que não é código
-aqui; a lista de Tag de envio (`tags`) e quantos códigos vieram (`produtos`), para o DaVinci
+Estoque de venda (`venda`: o que o anúncio do código recebe — a soma do Disponível dos registros
+do número, cada um com piso 0, também com o código inativo ou excluído aqui; no código do .cd ou
+do .dv, o saldo do próprio código, como hoje nas lojas — e `soma`, a soma do número sem piso),
+pela conta de erp_local/estoque_venda.py; a soma de cada número (`numeros`, sem piso), para o
+DaVinci achar o número de um produto sem tag (dg054) que não é código aqui; a lista de Tag de
+envio (`tags`) e quantos códigos vieram (`produtos`), para o DaVinci
 perceber uma leitura incompleta. Regra nova (10/12): sem a lista de Tag de envio guardada
 (tags_envio) a leitura vale do mesmo jeito, com cada código como o seu número.
 """
@@ -173,6 +175,7 @@ def saldos(db, tags=None) -> dict:
                 numero=codigo.numero,
                 armazem=codigo.armazem,
                 venda=codigo.venda,
+                soma=codigo.total,
                 kit=not simples,
             )
         resultado[chave] = item
@@ -209,8 +212,10 @@ def leitura(erp) -> dict:
         numeros = saldos(db, tags)
         por_numero = {}
         for item in numeros.values():
-            if "numero" in item:
-                por_numero[item["numero"]] = item["venda"]
+            # A soma do número (sem piso), não a `venda` do código: a do código do .cd ou do
+            # .dv é o saldo do próprio código (11/12), e não vale para o número.
+            if "numero" in item and item.get("soma") is not None:
+                por_numero[item["numero"]] = item["soma"]
         return {
             **corpo,
             "saldos": numeros,

@@ -379,8 +379,9 @@ async def test_primeira_rodada_em_ligado_so_manda_o_que_difere_da_loja(db, user,
 
 @pytest.mark.asyncio
 async def test_ligado_todo_anuncio_do_numero_recebe_a_soma_dos_armazens(db, user, erp, fila):
-    """dg054.ci −1 + dg054.sp 5 = 4 nos dois anúncios (hoje 5); mudou um armazém sem anúncio:
-    vai a todos os anúncios do número."""
+    """dg054.ci −1 + dg054.sp 5: os dois anúncios recebem 5, como hoje (Marco, 11/12: cada
+    armazém entra com piso 0; a soma do número segue 4); mudou um armazém sem anúncio: vai a
+    todos os anúncios do número."""
     ml = await _conta(db, user, IntegrationPlatform.ML)
     _codigo(erp, "dg054.ci", 0, 1)
     _codigo(erp, "dg054.sp", 5)
@@ -389,17 +390,17 @@ async def test_ligado_todo_anuncio_do_numero_recebe_a_soma_dos_armazens(db, user
     ci = await _produto(db, user, "dg054.ci", stock=0)  # sem anúncio
     sp = await _produto(db, user, "dg054.sp", stock=5, loja=ml)
     await svc.rodada(db)
-    assert await svc.venda_do_anuncio(sp) == 4 and await svc.venda_do_anuncio(ci) == 4
+    assert await svc.venda_do_anuncio(sp) == 5 and await svc.venda_do_anuncio(ci) == 5
     from app.services import estoque_familia
 
-    assert await estoque_familia.saldo_publicavel(db, sp) == 4
-    (job,) = await _jobs(db, sp)
-    assert job.payload["stock"] == 4
+    assert await estoque_familia.saldo_publicavel(db, sp) == 5
+    # O anúncio já está com 5, o número de hoje: a primeira rodada só marca, não reenvia.
+    assert list(await _jobs(db, sp)) == []
 
     with erp.connection() as banco:
         banco.execute("UPDATE balances SET physical='3' WHERE sku='dg054.ra'")
     await svc.rodada(db)
-    assert sorted(j.payload["stock"] for j in await _jobs(db, sp)) == [4, 7]
+    assert sorted(j.payload["stock"] for j in await _jobs(db, sp)) == [8]
 
 
 @pytest.mark.asyncio
@@ -486,9 +487,9 @@ async def test_ligado_estoque_virtual_fica_com_o_menor_dos_dois(db, user, erp, f
         await db.execute(select(ProductLink).where(ProductLink.product_id == sp.id))
     ).scalar_one()
     link.estoque_virtual_ligado, link.estoque_virtual = True, 2
-    assert await estoque_virtual.numero_para_o_anuncio(db, sp, link) == (2, 4)
+    assert await estoque_virtual.numero_para_o_anuncio(db, sp, link) == (2, 5)
     link.estoque_virtual = 9
-    assert await estoque_virtual.numero_para_o_anuncio(db, sp, link) == (4, 4)
+    assert await estoque_virtual.numero_para_o_anuncio(db, sp, link) == (5, 5)
 
 
 @pytest.mark.asyncio
@@ -582,10 +583,12 @@ async def test_observar_guarda_o_que_mandaria_e_nao_envia(db, user, erp, fila):
         ).all()
     }
     mandaria = await redis.hgetall(svc.MANDARIA)
-    assert mandaria[str(links[sp.id])].split("|")[0] == "4"
+    # 11/12: o anúncio do código recebe a soma com cada armazém no piso 0 (.ci −1 → 0): 5.
+    assert mandaria[str(links[sp.id])].split("|")[0] == "5"
     assert mandaria[str(links[fora.id])].split("|")[0] == "sem registro"
     hora = mandaria[str(links[sp.id])].split("|")[1]
-    # Regra nova (10/12): o produto sem tag (dg054) mandaria a soma do número.
+    # Regra nova (10/12): o produto sem tag (dg054) mandaria a soma do número (sem piso por
+    # armazém: 4 — ele não é código no Estoque e vai pelo `numeros` da leitura).
     sem_tag = await _produto(db, user, "dg054", stock=0, loja=ml)
     await svc.rodada(db)
     link_sem_tag = (

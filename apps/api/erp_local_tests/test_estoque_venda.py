@@ -56,33 +56,40 @@ def conta(erp):
         return ev.calcular(db, tags_da_lista(",".join(TAGS)))
 
 
-def test_soma_de_todos_os_armazens_sem_piso_por_armazem(erp):
-    # .ci −1 + .sp 5 = 4 (hoje 5): o piso 0 é só do total, na hora de mandar.
+def test_soma_de_todos_os_armazens_o_anuncio_com_piso_por_armazem(erp):
+    # Marco (11/12): o anúncio bate com a regra de hoje das lojas — cada armazém entra com piso 0
+    # (.ci −1 + .sp 5 = 5, o que o anúncio mostra hoje). A soma do número segue sem piso: 4.
     produto(erp, "dg054.ci", 0, 1)
     produto(erp, "dg054.sp", 5)
     feito = conta(erp)
     assert (feito["dg054.ci"].numero, feito["dg054.ci"].armazem) == ("dg054", ".ci")
-    assert (feito["dg054.ci"].venda, feito["dg054.sp"].venda) == (4, 4)
+    assert (feito["dg054.ci"].venda, feito["dg054.sp"].venda) == (5, 5)
+    assert (feito["dg054.ci"].total, feito["dg054.sp"].total) == (4, 4)
+    assert ev.por_numero(feito)["dg054"] == 4
     assert feito["dg054.ci"].disponivel == -1
 
 
-def test_total_negativo_vem_como_e_o_piso_e_de_quem_manda(erp):
+def test_total_negativo_vem_na_soma_e_o_anuncio_recebe_zero(erp):
     produto(erp, "dg056.ci", 0, 1)
     produto(erp, "dg056.sp", 0)
-    assert conta(erp)["dg056.sp"].venda == -1
+    feito = conta(erp)
+    assert (feito["dg056.sp"].total, feito["dg056.sp"].venda) == (-1, 0)
 
 
 def test_cd_e_dv_nao_entram_no_numero_nem_de_acessorio(erp):
     # Decisão do dono (10/12, 13:40): o .cd e o .dv não entram no número dos anúncios, de nenhum
-    # produto (a001 é acessório). O anúncio do a001.cd recebe o número (o .ci).
+    # produto (a001 é acessório). Marco (11/12): o anúncio ligado ao código do .cd ou do .dv
+    # recebe o saldo do PRÓPRIO código, como hoje nas lojas; a soma do número segue sem eles.
     produto(erp, "a001.cd", 3)
     produto(erp, "a001.dv", 2)
     produto(erp, "a001.ci", 1)
     produto(erp, "dg054.cd", 40)
     produto(erp, "dg054.sp", 5)
     feito = conta(erp)
-    assert {feito[s].venda for s in ("a001.cd", "a001.dv", "a001.ci")} == {1}
-    assert feito["dg054.cd"].venda == 5
+    assert (feito["a001.ci"].venda, feito["dg054.sp"].venda) == (1, 5)
+    assert (feito["a001.cd"].venda, feito["a001.dv"].venda, feito["dg054.cd"].venda) == (3, 2, 40)
+    assert {feito[s].total for s in ("a001.cd", "a001.dv", "a001.ci")} == {1}
+    assert (feito["dg054.cd"].total, ev.por_numero(feito)["a001"]) == (5, 1)
     assert (feito["a001.cd"].armazem, feito["a001.dv"].armazem) == (".cd", ".dv")
 
 
@@ -91,6 +98,9 @@ def test_numero_so_no_cd_e_no_dv_vale_zero(erp):
     produto(erp, "a002.dv", 1)
     feito = conta(erp)
     assert ev.por_numero(feito)["a002"] == 0
+    # A soma do número é 0; o anúncio ligado ao código do .cd ou do .dv recebe o saldo do próprio
+    # código, como hoje nas lojas (11/12: o a018.cd, que só existe no .cd, não zera).
+    assert (feito["a002.cd"].venda, feito["a002.dv"].venda) == (7, 1)
 
 
 def test_fora_da_venda_e_o_mesmo_par_da_reserva_do_marco():
@@ -128,7 +138,8 @@ def test_produto_sem_tag_dg054_puro_soma_com_os_que_ainda_tem_tag(erp):
     produto(erp, "dg054.sp", 5)
     feito = conta(erp)
     assert {feito[s].numero for s in ("dg054", "dg054.ci", "dg054.sp")} == {"dg054"}
-    assert (feito["dg054"].venda, feito["dg054"].armazem) == (6, None)
+    # dg054 2 + .ci −1 + .sp 5: a soma 6; o anúncio, com o .ci no piso 0, 7.
+    assert (feito["dg054"].venda, feito["dg054"].armazem) == (7, None)
     assert ev.por_numero(feito)["dg054"] == 6
 
 
@@ -184,25 +195,29 @@ def test_kit_nao_soma_pecas_de_armazens_diferentes(erp):
     assert not ev.varios_armazens("b002.12.18", TAGS_LIDAS)
 
 
-def test_kit_do_cd_nao_conta_mesmo_sendo_o_maior(erp):
+def test_kit_do_cd_nao_conta_na_soma_e_o_anuncio_dele_recebe_o_proprio(erp):
     produto(erp, "dg054.cd", 50)
     produto(erp, "a001.cd", 50)
     produto(erp, "dg054.sp", 2)
     produto(erp, "a001.sp", 9)
     kit(erp, "dg054.cd+a001.cd", "dg054.cd", "a001.cd")
     kit(erp, "dg054.sp+a001.sp", "dg054.sp", "a001.sp")
-    assert conta(erp)["dg054.cd+a001.cd"].venda == 2
+    feito = conta(erp)
+    assert (feito["dg054.sp+a001.sp"].venda, feito["dg054.cd+a001.cd"].total) == (2, 2)
+    assert feito["dg054.cd+a001.cd"].venda == 50
 
 
-def test_kit_negativo_soma_sem_piso(erp):
-    # Todos os armazéns devendo: .ci −2 + .sp −1 = −3, sem piso — o piso é de quem manda à loja.
+def test_kit_negativo_soma_sem_piso_e_o_anuncio_recebe_zero(erp):
+    # Todos os armazéns devendo: a soma do número é .ci −2 + .sp −1 = −3, sem piso; o anúncio,
+    # com cada armazém no piso 0, recebe 0.
     produto(erp, "dg054.ci", 0, 2)
     produto(erp, "a001.ci", 5)
     produto(erp, "dg054.sp", 0, 1)
     produto(erp, "a001.sp", 5)
     kit(erp, "dg054.ci+a001.ci", "dg054.ci", "a001.ci")
     kit(erp, "dg054.sp+a001.sp", "dg054.sp", "a001.sp")
-    assert conta(erp)["dg054.ci+a001.ci"].venda == -3
+    feito = conta(erp)
+    assert (feito["dg054.ci+a001.ci"].total, feito["dg054.ci+a001.ci"].venda) == (-3, 0)
 
 
 def test_kit_sem_peca_num_armazem_nao_soma_nada_ali(erp):
@@ -275,7 +290,8 @@ def test_observar_traz_a_soma_mas_nao_vale(erp):
     assert (feito["estado"], feito["valendo"]) == ("observar", False)
     lido = sl.leitura(erp)
     assert (lido["chave"], lido["efetivo"], lido["valendo"]) == ("observar", "observar", False)
-    assert lido["saldos"]["dg054.ci"]["venda"] == 4
+    assert (lido["saldos"]["dg054.ci"]["venda"], lido["saldos"]["dg054.ci"]["soma"]) == (5, 4)
+    assert lido["numeros"]["dg054"] == 4
     assert lido["saldos"]["dg054.ci"]["disponivel"] == -1
     assert lido["produtos"] == len(lido["saldos"])
 

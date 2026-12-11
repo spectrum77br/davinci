@@ -77,6 +77,7 @@ def test_ligada_traz_o_disponivel_de_simples_e_de_kit(erp):
         "numero": "demo.aparelho",
         "armazem": None,
         "venda": 8,
+        "soma": 8,
         "kit": False,
     }
     assert lido["saldos"]["demo.fone"] == {
@@ -88,6 +89,7 @@ def test_ligada_traz_o_disponivel_de_simples_e_de_kit(erp):
         "numero": "demo.fone",
         "armazem": None,
         "venda": 3,
+        "soma": 3,
         "kit": False,
     }
     assert lido["saldos"]["demo.kit"] == {
@@ -99,6 +101,7 @@ def test_ligada_traz_o_disponivel_de_simples_e_de_kit(erp):
         "numero": "demo.kit",
         "armazem": None,
         "venda": 3,
+        "soma": 3,
         "kit": True,
     }
 

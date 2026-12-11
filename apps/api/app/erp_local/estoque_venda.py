@@ -14,7 +14,14 @@ produto (dg054) é a soma do Disponível (Físico − Reservado) de todos os reg
   * Disponível de cada registro = o do código no ERP (core.available_total sobre os depósitos
     que contam no total, o mesmo da coluna Estoque, da prévia e do saldoVirtualTotal da API
     compatível: stock_publish_preview.erp_available). Kit: o que a peça mais curta dele monta;
-  * sem piso por registro: .ci −1 + .sp 5 = 4. O piso 0 é de quem manda à loja, no total;
+  * a SOMA do número (`total`: a coluna Estoque produto da M-709 e o `numeros` da leitura) não
+    tem piso por registro: .ci −1 + .sp 5 = 4;
+  * o que o ANÚNCIO recebe (`venda`) segue as regras de hoje das lojas (Marco, 11/12: "precisamos
+    bater com as regras de hoje pra não ter problema nos saldos das lojas"): (a) cada registro
+    entra com piso 0, como o espelho do Bling, que nunca é negativo: .pi −1 + .sp 2 = 2 (hoje o
+    anúncio mostra 2); (b) o anúncio ligado a um código do .cd ou do .dv recebe o saldo do
+    PRÓPRIO código, como hoje (a018.cd, que só existe no .cd: 6.289, não 0) — o .cd e o .dv
+    seguem fora da soma dos outros registros do número;
   * decisão do dono (10/12, 13:40): o .cd e o .dv NÃO entram no número, de nenhum produto
     (nem acessório) — o registro com essa tag no código fica fora da soma (`FORA_DA_VENDA`, o
     mesmo par de reserva_pedidos.FORA_DO_CELULAR, aqui para todo produto); o código sem tag (a
@@ -50,8 +57,9 @@ FORA_DA_VENDA = frozenset({".cd", ".dv"})
 @dataclass(frozen=True)
 class Codigo:
     """Um código do ERP no Estoque de venda. `disponivel` é o do próprio código (None =
-    desconhecido); `venda` é o número do produto que o anúncio deste código recebe: a soma do
-    número, também com o código inativo ou excluído (None = desconhecido)."""
+    desconhecido); `venda` é o que o anúncio deste código recebe: a soma do número com cada
+    registro no piso 0, também com o código inativo ou excluído — ou, no código do .cd ou do
+    .dv, o saldo do próprio código (None = desconhecido). `total` é a soma do número sem piso."""
 
     sku: str
     numero: str
@@ -60,7 +68,7 @@ class Codigo:
     ativo: bool
     disponivel: Decimal | None
     venda: int | None
-    total: int | None  # a soma do número (igual a `venda`; fica pelo nome antigo)
+    total: int | None  # a soma do número, sem piso por registro
 
 
 def inteiro(valor: Decimal) -> int:
@@ -139,29 +147,43 @@ def calcular(db, tags, *, lidos=None, ativo=None) -> dict[str, Codigo]:
     tags = tuple(tags or ())
     numeros: dict[str, str] = {sku: numero_de(sku, tags) for sku in disponivel}
     # Por número: a soma dos registros que contam, Simples e kit de cada armazém (11/12: o kit
-    # soma, como hoje nas lojas); desconhecido = None.
+    # soma, como hoje nas lojas); desconhecido = None. `pisos` é a mesma soma com cada registro
+    # no piso 0: o que o anúncio recebe.
     somas: dict[str, Decimal | None] = {}
+    pisos: dict[str, Decimal] = {}
     for sku, valor in disponivel.items():
         n = numeros[sku]
         somas.setdefault(n, Decimal(0))
+        pisos.setdefault(n, Decimal(0))
         if not conta_na_venda(sku, tags, ativo=ativo[sku], kit=tipos.get(sku) == "kit"):
             continue
         if valor is None or somas[n] is None:
             somas[n] = None
         else:
             somas[n] += Decimal(valor)
+            pisos[n] += max(Decimal(0), Decimal(valor))
     resultado = {}
     for sku, valor in disponivel.items():
-        soma = somas.get(numeros[sku])
+        n = numeros[sku]
+        soma = somas.get(n)
         total = None if soma is None else inteiro(soma)
+        armazem = armazem_do_registro(sku, tags)
+        if total is None:
+            venda = None
+        elif armazem in FORA_DA_VENDA:
+            # Anúncio ligado ao código do .cd ou do .dv: o saldo do próprio código, como hoje
+            # (inativo ou excluído: 0; saldo que o ERP não sabe: None, e o código fica de fora).
+            venda = None if valor is None else (inteiro(Decimal(valor)) if ativo[sku] else 0)
+        else:
+            venda = inteiro(pisos[n])
         resultado[sku] = Codigo(
             sku=sku,
-            numero=numeros[sku],
-            armazem=armazem_do_registro(sku, tags),
+            numero=n,
+            armazem=armazem,
             kit=tipos.get(sku) == "kit",
             ativo=ativo[sku],
             disponivel=None if valor is None else Decimal(valor),
-            venda=total,
+            venda=venda,
             total=total,
         )
     return resultado
