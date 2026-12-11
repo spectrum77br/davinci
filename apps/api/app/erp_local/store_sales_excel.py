@@ -15,6 +15,10 @@ has one (POST /api/pedidos-venda/reembolso with `numeros: null`, a few dozen) an
 without a value gets an EMPTY cell, not "—" (the owner's rule for this column). It enters no other sum.
 M-693 (10/12/2026): the screen is "Pedidos" now ("Pedidos de venda" left every place): the sheet
 and the file too.
+M-785 (11/12/2026): "Plataforma" is a column of its own, with the platform's name written (Shopee,
+Mercado Livre…), and "Conta" carries only the account's name, as on screen (before: "Shopee · conta"
+in one cell). M-786 took "Número" and "Rastreamento" off the screen, so it no longer asks for them;
+the keys stay here for a tab opened before the change.
 """
 
 import io
@@ -31,6 +35,7 @@ COLUMNS = {
     "reembolso": ("Reembolso", 13),
     "situacao": ("Situação", 18),
     "previsao_entrega": ("Previsão de entrega", 18),
+    "plataforma": ("Plataforma", 16),
     "conta": ("Conta", 26),
     "pedido_marketplace": ("Pedido marketplace", 24),
     "produtos": ("Descrição", 48),  # M-743: a Descrição do cadastro (chave igual)
@@ -199,7 +204,8 @@ def _cells(row, keys, situations, por_sku, chamados, catalogo, reembolsos):
             else situations.get(str(situation)) or f"Situação {situation}"
         ),
         "previsao_entrega": lambda: row.get("previsao_entrega") or EMPTY,
-        "conta": lambda: f"{row['plataforma']} · {row['store']}",
+        "plataforma": lambda: row["plataforma"] or EMPTY,
+        "conta": lambda: row["store"] or EMPTY,
         "pedido_marketplace": lambda: row["number"] or EMPTY,
         "produtos": lambda: per_item(lambda i: _times(i["quantidade"]) + descricao(i)),
         "sku": lambda: per_item(lambda i: _times(i["quantidade"]) + i["sku"] if i["sku"] else ""),

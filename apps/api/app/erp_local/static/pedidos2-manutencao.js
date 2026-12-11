@@ -29,7 +29,10 @@ const PM_FIN_MSG='Finalizado: a situação do pedido passa para Resolvido.';
 // as duas com 503 estoque_fora), a janela oferece o Tentar de novo.
 const PM_FIN_ESTOQUE_FORA='Não foi possível ler o Estoque agora: tente de novo em instantes.';
 // As colunas do Layout (a caixinha e o Pedido marketplace ficam paradas, fora dele), na ordem da prévia.
-const pmColunas=[['produto','Produto'],['codigo','Código'],['custo','Custo'],['tecnico','Técnico'],['servico','Serviço'],['valor','Valor'],['finalizado','Finalizado']].map(([key,label])=>({key,label}));
+// M-784 (11/12/2026): a coluna "Produto" passou a "Descrição" (a chave segue 'produto': o Layout salvo abre igual) e
+// mostra a Descrição do produto no cadastro do Estoque, que o servidor acha pelo número do código (sem cadastro, o
+// texto escrito na Devolução).
+const pmColunas=[['produto','Descrição'],['codigo','Código'],['custo','Custo'],['tecnico','Técnico'],['servico','Serviço'],['valor','Valor'],['finalizado','Finalizado']].map(([key,label])=>({key,label}));
 const PM_DIREITA=new Set(['custo','valor']);
 const PM_FILTRAVEIS=['produto','codigo','tecnico','servico','finalizado'];
 // M-703 item 3 (troca o item 9 da M-694): caixinha 34; Pedido marketplace 214; Código 120; Custo e Valor 96
@@ -328,6 +331,7 @@ function pmLarguras(){
  for(const col of table.querySelectorAll('col[data-pm-col]')){const k=col.dataset.pmCol;if(k in larg)col.style.width=`${larg[k]}px`;}
  table.style.minWidth=`${ocupadas+(larg.produto||0)}px`;table.style.width='100%';
  table.dataset.pmLarguras=porPct?'porcento':'px';
+ pvAlinharCopiar(table);
 }
 window.addEventListener('resize',()=>{if(pmNaTela())pmLarguras();});
 document.addEventListener('scroll',e=>{

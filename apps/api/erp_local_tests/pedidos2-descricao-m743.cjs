@@ -98,7 +98,7 @@ test('M-743: the column is "Descrição" (header and Layout; the key stays "prod
  // Layout: "Descrição" na lista de colunas; a chave guardada continua 'produtos'.
  const box=d.querySelector('[data-pv-menu-box="layout"]')||(d.querySelector('[data-pv-menu="layout"]').click(),d.querySelector('[data-pv-menu-box="layout"]'));
  assert.match(box.textContent,/Descrição/);assert.doesNotMatch(box.textContent.replace(/Produtos (categoria|condições)/g,''),/Produtos/);
- assert.match(fs.readFileSync(path.join(assets,'pedidos2.js'),'utf8'),/\['produtos','Descrição',300\]/);
+ assert.match(fs.readFileSync(path.join(assets,'pedidos2.js'),'utf8'),/\['produtos','Descrição',300,/);
  // Nenhum texto de tela cita o Bling.
  assert.doesNotMatch(e.cell(313759,'Descrição').outerHTML,/Bling/i);
 });

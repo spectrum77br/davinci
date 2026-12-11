@@ -644,6 +644,9 @@ html[data-tema] .p2-side .p2-moves:not(.p2-parts) .p2-col-qty{width:52px}
 .p2-layout-row:hover{background:rgba(243,244,246,.5)}
 /* M-255: depois das colunas, o traço fino (o mesmo do alto da lista) e a caixinha "Tabela de estoque". */
 .p2-layout-extra{margin-top:4px;border-top:1px solid rgb(229,231,235);padding-top:4px}
+/* M-786: o Layout da Pedidos em grupos, como o do Estoque: a linha-título, as colunas recuadas e um traço fino entre os grupos. */
+.pv-layout-grupo+.pv-layout-grupo{margin-top:4px;border-top:1px solid rgb(229,231,235);padding-top:4px}
+.catalog-bar .p2-layout-menu .pv-layout-titulo>label{font-weight:600}
 .catalog-bar .p2-layout-menu label{display:flex;align-items:center;gap:8px;margin:0;padding:4px;border-radius:4px;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,42);cursor:pointer}
 .catalog-bar .p2-layout-row>label{flex:1 1 auto;min-width:0}
 .catalog-bar .p2-layout-menu input[type=checkbox],.catalog-bar .p2-layout-menu input[type=radio]{width:16px;height:16px;min-height:16px;margin:0;padding:0;flex:none}
@@ -682,7 +685,7 @@ html[data-tema] .p2-side .p2-moves:not(.p2-parts) .p2-col-qty{width:52px}
 /* Sem o :active, o Chrome joga o toque na caixinha ao lado. */
 .ordem-alca:active{cursor:grabbing}
 .ordem-alca+label{-webkit-user-select:none;user-select:none}
-.p2-layout-options>.ordem-levantada{position:relative;z-index:2;background:var(--tema-cabecalho);box-shadow:-8px 0 var(--tema-cabecalho),0 4px 12px rgba(15,23,41,.18)}
+.p2-layout-options>.ordem-levantada,.pv-layout-grupo>.ordem-levantada{position:relative;z-index:2;background:var(--tema-cabecalho);box-shadow:-8px 0 var(--tema-cabecalho),0 4px 12px rgba(15,23,41,.18)}
 .ordem-traco{position:absolute;left:8px;right:8px;z-index:3;height:2px;margin-top:-1px;background:var(--tema-forte);pointer-events:none}
 /* 08/12/2026: a coluna arrastada pelo cabeçalho dela (ordemTh, app.js). A mão diz que ele se move; o traço em pé,
    preso à janela, mostra onde a coluna entra. */
@@ -1079,18 +1082,18 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
    inteiro: de 150px (como era) até 320px. 1360px = as outras colunas padrão (1312) + as margens da tela; com o
    painel do lado aberto a lista perde 480px. Tela estreita fica como era, sem rolagem a mais.
    03/12/2026 (Logística no Layout): as "outras colunas" são as que estão à vista (--pv-outras, gravada na
-   tabela pelo pvAfterRender; 1408px = as padrão, se faltar; eram 1208 até o "Imprimir etiqueta" de 08/12 e 1312
+   tabela pelo pvAfterRender; 1492px = as padrão, se faltar (1408 até a coluna Plataforma da M-785, de 11/12); eram 1208 até o "Imprimir etiqueta" de 08/12 e 1312
    até o Reembolso da M-696, de 96px, de 10/12): com uma coluna a mais ligada o Status encolhe
    em vez de a lista rolar para o lado. 48px = as margens da tela; 528px = elas + o painel de 480px. */
-.pv-grid .pv-col-status{width:150px;width:clamp(150px,calc(100vw - var(--pv-outras,1408px) - 48px),320px)}body[data-painel-lateral] .pv-grid .pv-col-status{width:150px;width:clamp(150px,calc(100vw - var(--pv-outras,1408px) - 528px),320px)}.pv-grid .pv-col-envio{width:104px}.pv-grid td.pv-envio.is-flex{font-weight:600}.pv-grid td.pv-envio.is-cadastro{color:rgb(100,116,139)}.pv-grid .pv-col-previsao_entrega{width:96px}.pv-grid .pv-col-total,.pv-grid .pv-col-reembolso{width:96px}.pv-grid .pv-col-situacao{width:196px}.pv-grid .pv-col-conta{width:170px}.pv-grid .pv-col-pedido_marketplace{width:214px}
+.pv-grid .pv-col-status{width:150px;width:clamp(150px,calc(100vw - var(--pv-outras,1492px) - 48px),320px)}body[data-painel-lateral] .pv-grid .pv-col-status{width:150px;width:clamp(150px,calc(100vw - var(--pv-outras,1492px) - 528px),320px)}.pv-grid .pv-col-envio{width:104px}.pv-grid td.pv-envio.is-flex{font-weight:600}.pv-grid td.pv-envio.is-cadastro{color:rgb(100,116,139)}.pv-grid .pv-col-previsao_entrega{width:96px}.pv-grid .pv-col-total,.pv-grid .pv-col-reembolso{width:96px}.pv-grid .pv-col-situacao{width:196px}.pv-grid .pv-col-conta{width:170px}.pv-grid .pv-col-pedido_marketplace{width:214px}
 .pv-grid .pv-col-produtos{width:300px}.pv-grid .pv-col-sku{width:170px}.pv-grid .pv-col-qtd{width:64px}
 .pv-grid .pv-col-estoque{width:84px}.pv-grid .pv-col-categoria_venda{width:150px}
 .pv-grid .pv-col-resto{width:auto}.pv-grid>thead>tr>.pv-resto,.pv-grid>tbody>tr>.pv-resto{padding:0}
 .pv-grid .pv-col-produtos_categoria,.pv-grid .pv-col-produtos_condicoes,.pv-grid .pv-col-centro_custo,.pv-grid .pv-col-tag_envio{width:130px}
 /* 09/12/2026 (Marco): a Localização saiu do painel do Status e virou coluna do Layout; o texto comprido corta com "…" e vem inteiro na dica. */
 .pv-grid .pv-col-localizacao{width:220px}
-.pv-grid .pv-col-logistica{width:170px}.pv-grid .pv-linha.pv-log-grave{color:rgb(190,18,60);font-weight:500}
-.pv-grid .pv-col-cep{width:90px}.pv-grid .pv-col-etiqueta{width:156px}.pv-grid .pv-col-rastreamento{width:170px}.pv-grid .pv-col-chamado{width:104px}
+.pv-grid .pv-col-logistica{width:96px}.pv-grid .pv-linha.pv-log-grave{color:rgb(190,18,60);font-weight:500}
+.pv-grid .pv-col-cep{width:90px}.pv-grid .pv-col-etiqueta{width:156px}.pv-grid .pv-col-plataforma{width:84px}.pv-grid .pv-col-chamado{width:104px}
 /* 08/12/2026: Horário de corte, Impressão e os vídeos (o que o Controle de Estoque e a Devolução guardam do
    pedido). O "Abrir" do vídeo é o selo do "Ler na conta" num link. */
 .pv-grid .pv-col-corte,.pv-grid .pv-col-impressao,.pv-grid .pv-col-video_envio{width:96px}.pv-grid .pv-col-video_devolucao{width:116px}.pv-grid a.pv-selo{text-decoration:none}
@@ -1110,6 +1113,9 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-grid .pv-pick input{width:16px;height:16px;min-height:16px;margin:0;vertical-align:middle;accent-color:var(--tema-caixa)}
 .pv-grid>thead>tr>.pv-right,.pv-grid>tbody>tr>.pv-right{text-align:right;font-variant-numeric:tabular-nums}
 .pv-pedido{display:flex;align-items:center;gap:4px;min-width:0}
+/* M-784 e M-785: os botões de copiar um embaixo do outro: o número com a largura do maior da página (pvAlinharCopiar). */
+.pv-pedido>.pv-num{flex:0 1 var(--pv-num-l,auto);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pv-medindo .pv-pedido>.pv-num{font-weight:600}
 /* 09/12/2026: o Pedidos de consulta sem a caixinha de marcar (quem não imprime): o número encosta na borda. */
 .pv-sem-pick .pv-grid>thead>tr>.pv-numero,.pv-sem-pick .pv-grid>tbody>tr>.pv-numero{left:0}
 .pv-consulta .pv-pedido>.pv-num{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1125,6 +1131,10 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-conta .store-mark{width:16px;height:16px;margin-right:6px}
 .pv-conta .store-mark svg{width:16px;height:16px}
 .pv-conta-nome{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* M-785: a coluna Plataforma: só o símbolo, centralizado; sem símbolo, a bolinha cinza com a inicial. */
+.pv-grid>thead>tr>th[data-column=plataforma],.pv-grid>tbody>tr>td.pv-plataforma{text-align:center}
+.pv-grid td.pv-plataforma .store-mark{width:18px;height:18px;margin-right:0}
+.pv-plataforma-inicial{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:rgb(229,231,235);color:rgb(75,85,99);font-size:11px;font-weight:600;line-height:1;vertical-align:middle}
 .pv-grid>tbody>tr>td.pv-multi{white-space:normal}
 .pv-grid .pv-linha{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* "Ler na conta": o selo do Rastreio de antes (11px/500, 20px), preenchendo a célula. */
@@ -1340,6 +1350,13 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
    o "estoque N"/"sem estoque" (11px, cinza, letra do sistema) após o código; a lixeira cinza de 14px num
    botão de 24px sem borda, numa coluna de 28px à direita do Valor total. */
 .pv-grupo-cabeca{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 6px}
+/* M-787: o botão "Alterar cliente e endereço" no alto do painel do pedido e, aberto, os campos dele. */
+.pv-painel-acoes{display:flex;justify-content:flex-start;margin:0 0 12px}
+.pv-painel-acoes+.pv-grupo{margin-top:0}
+.pv-painel .pv-comprador .pv-campo-editar{align-items:center;margin:0}
+.pv-painel .pv-comprador .pv-campo-editar>input{flex:1 1 auto;min-width:0;width:auto}
+.pv-painel .pv-grupo-sub{margin:10px 0 4px;font-size:11px;font-weight:600;line-height:16px;color:rgb(75,85,99)}
+.pv-painel .pv-comprador .pv-trocar-pe{margin-top:8px}
 .pv-painel .pv-grupo-cabeca .pv-grupo-titulo{margin:0}
 .pv-painel .pv-trocar-aviso{margin:0;font-size:11px;line-height:14px;color:rgb(107,114,128)}
 .pv-estoque{font-family:ui-sans-serif,system-ui,sans-serif;font-size:11px;line-height:14px;color:rgb(107,114,128)}

@@ -134,9 +134,10 @@ test('M-693: the ERP opened alone keeps its tabs, and its left menu also opens P
  assert.equal(e.ligada(),'Pedidos');assert.ok(d.querySelector('table.pv-grid'));
 });
 
-test('M-696: Reembolso right after Total (96px, right-aligned like it, on by default) with the repair value read from DaVinci for the orders of the page — 70,00 by the system number, 1.234,56 by the marketplace one, "—" without; the tip says where it comes from; Atualizar brings the new value; without the route, "—" and why',async()=>{
+test('M-696 (M-786: Reembolso opens the Devolução group, after the Envio columns): Reembolso (96px, right-aligned like Total, on by default) with the repair value read from DaVinci for the orders of the page — 70,00 by the system number, 1.234,56 by the marketplace one, "—" without; the tip says where it comes from; Atualizar brings the new value; without the route, "—" and why',async()=>{
  const e=await setup({reembolso:REEMBOLSO}),d=e.d;
- const h=e.headers();assert.equal(h.indexOf('Reembolso'),h.indexOf('Total (R$)')+1);
+ // M-786: o Layout em grupos — o Reembolso abre o grupo Devolução, o último; o Total fica no grupo Pedido.
+ const h=e.headers();assert.equal(h.at(-1),'Reembolso');assert.ok(h.indexOf('Total (R$)')<h.indexOf('Status'));
  const th=d.querySelector('table.pv-grid th[data-column="reembolso"]');
  assert.ok(th.classList.contains('pv-right'));assert.equal(th.title,DICA);
  assert.equal(e.css(d.querySelector('table.pv-grid col.pv-col-reembolso')).width,'96px');
@@ -161,11 +162,11 @@ test('M-696: Reembolso right after Total (96px, right-aligned like it, on by def
  const c=x.cell('2000016301250687','Reembolso');assert.deepEqual([c.textContent,c.querySelector('button.pv-link').title],['—','Não foi possível ler o Reembolso agora.']);
 });
 
-test('M-696: the Excel takes Reembolso right after Total, as numbers of every order with a value (the ERP writes the number, an empty cell without one); with the column off, none of it; without the reading, it says why',async()=>{
+test('M-696: the Excel takes Reembolso in its place of the screen (M-786: the Devolução group, the last), as numbers of every order with a value (the ERP writes the number, an empty cell without one); with the column off, none of it; without the reading, it says why',async()=>{
  const e=await setup({reembolso:REEMBOLSO}),d=e.d;
  d.querySelector('[data-pv-excel]').click();await settle(12);
  const x=e.calls('/api/erp-local/store-sales/excel').at(-1).body;
- assert.deepEqual(x.colunas,['pedido_marketplace','data','cliente','total','reembolso','situacao','previsao_entrega','conta']);
+ assert.deepEqual(x.colunas,['pedido_marketplace','data','cliente','plataforma','conta','situacao','total','previsao_entrega','reembolso']);
  assert.deepEqual(x.reembolsos,{'310854':70,'2000016301250687':70,'2611SEMNUMERO':1234.56},'número, nunca "70,00" nem "—"');
  assert.deepEqual(e.reembolsos().at(-1).body,{numeros:null},'a planilha passa da página: todos os pedidos com valor');
  assert.deepEqual(e.downloads,['pedidos.xlsx']);
@@ -183,16 +184,17 @@ test('M-696: the Excel takes Reembolso right after Total, as numbers of every or
  assert.equal(sem.colunas.includes('reembolso'),false);assert.equal('reembolsos' in sem,false);assert.equal(e.reembolsos().length,lidas);
 });
 
-test('M-696: Layout has Reembolso right after Total (R$), on by default, with the tip; turning it off hides the column and keeps the choice in this browser; turning it on reads again for the page',async()=>{
+test('M-696: Layout has Reembolso (M-786: the first of the Devolução group), on by default, with the tip; turning it off hides the column and keeps the choice in this browser; turning it on reads again for the page',async()=>{
  const e=await setup({reembolso:REEMBOLSO}),d=e.d;
  const linhas=[...e.layout().querySelectorAll('[data-pv-layout-row]')].map(r=>[r.dataset.pvLayoutRow,r.querySelector('input').checked]);
- const i=linhas.findIndex(([k])=>k==='total');assert.deepEqual(linhas[i+1],['reembolso',true]);
+ const grupo=[...d.querySelectorAll('[data-pv-layout-grupo="devolucao"] [data-pv-layout-row]')].map(r=>r.dataset.pvLayoutRow);
+ assert.deepEqual(grupo,['reembolso','chamado','video_devolucao']);assert.deepEqual(linhas.find(([k])=>k==='reembolso'),['reembolso',true]);
  const linha=d.querySelector('[data-pv-layout-row="reembolso"]');
  assert.equal(linha.querySelector('label').textContent,'Reembolso');assert.equal(linha.querySelector('label').title,DICA);
  assert.ok(linha.querySelector('[data-pv-ordem="reembolso"]'),'arrasta como as outras');assert.equal(linha.querySelector('[data-pv-layout-filter]'),null,'sem Filtrar');
  const caixa=linha.querySelector('[data-pv-column="reembolso"]');caixa.checked=false;caixa.dispatchEvent(new e.w.Event('change',{bubbles:true}));await settle();
  assert.equal(e.headers().includes('Reembolso'),false);assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).reembolso,false);
- assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),`${34+214+88+210+96+196+104+96+170+104}px`,'sem ela, as outras sem os 96px');
+ assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),`${34+214+88+210+84+170+196+96+96+104+104}px`,'sem ela, as outras sem os 96px');
  const lidas=e.reembolsos().length;
  const outra=d.querySelector('[data-pv-column="reembolso"]');outra.checked=true;outra.dispatchEvent(new e.w.Event('change',{bubbles:true}));await settle();
  assert.equal(e.cell('2000016301250687','Reembolso').textContent,'70,00');assert.equal(e.reembolsos().length,lidas,'a mesma leitura da página');

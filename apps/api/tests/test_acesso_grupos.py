@@ -742,8 +742,11 @@ def test_colunas_do_pedidos_de_consulta():
     t = acesso_colunas.POR_CHAVE["pedidos"]
     assert (t.tela, t.nome, t.layout) == ("erp_pedidos", "Pedidos", True)
     # 10/12/2026: + Status na plataforma, Envio e Chamado (as colunas que o Controle de Estoque tinha).
-    assert t.tela in RESOURCES and len(t.chaves) == 23 == len(set(t.chaves))
-    assert {"status", "envio", "chamado"} <= set(t.chaves)
+    # M-785 e M-786 (11/12/2026): + Plataforma; sem Número e sem Rastreamento (saíram da tela).
+    assert t.tela in RESOURCES and len(t.chaves) == 22 == len(set(t.chaves))
+    assert {"status", "envio", "chamado", "plataforma"} <= set(t.chaves)
+    assert not {"numero", "rastreamento"} & set(t.chaves)
+    assert t.chaves.index("plataforma") + 1 == t.chaves.index("conta")
     cortes = {c.chave: c.campos for c in t.colunas if c.campos}
     assert cortes == {"cliente": ("buyer",), "total": ("total",), "cep": ("cep",)}
     pedido = {"pedidos": {"ocultas": ["cep", "cliente", "saldo"], "sem_layout": True}}
@@ -753,7 +756,7 @@ def test_colunas_do_pedidos_de_consulta():
     }
     assert acesso_colunas.limpar(pedido, {"controle_estoque": VER}) == {}
     na_tela = {x["chave"]: x for x in acesso_colunas.para_a_tela()}["pedidos"]
-    assert [c["chave"] for c in na_tela["colunas"] if c["servidor"]] == ["cliente", "total", "cep"]
+    assert [c["chave"] for c in na_tela["colunas"] if c["servidor"]] == ["cliente", "cep", "total"]
 
 
 async def test_colunas_do_grupo_gravar_recusar_e_recalcular_as_pessoas(

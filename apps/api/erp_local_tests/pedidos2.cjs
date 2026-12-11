@@ -64,8 +64,8 @@ async function setup(opts={}){
 }
 
 // A largura do Status como o jsdom a devolve (ele não resolve var(); o navegador dá 150 a 320px).
-// M-696 (10/12/2026): 1408px = as outras colunas padrão com o Reembolso (eram 1312).
-const PV_STATUS_LARGURA='clamp(150px,calc(100vw - var(--pv-outras,1408px) - 48px),320px)';
+// M-696 (10/12/2026): 1408px = as outras colunas padrão com o Reembolso (eram 1312). M-785 (11/12/2026): 1492px com a Plataforma (84).
+const PV_STATUS_LARGURA='clamp(150px,calc(100vw - var(--pv-outras,1492px) - 48px),320px)';
 test('Vendas presenciais distintas abrem e exportam pelo número do Bling, sem preencher Pedido marketplace',async()=>{
  const store='205975478',numeros=['812311','812312'];
  const e=await setup({prepara(f){
@@ -73,12 +73,10 @@ test('Vendas presenciais distintas abrem e exportam pelo número do Bling, sem p
   f.total=f.vendas.length;
  }});
  const {d}=e;
- e.columns(['numero']);
  const chave=n=>'presencial|'+store+'|'+n;
  for(const n of numeros){
   const row=e.row(n);
   assert.equal(row.dataset.pvRow,chave(n));
-  assert.equal(e.cell(n,'Número').textContent,n);
   assert.equal(e.cell(n,'Pedido marketplace').textContent,'Ver resumo');
   assert.equal(row.querySelector('[data-copy],[data-pv-situacoes],[data-pv-imprimir]'),null);
   e.change(row.querySelector('[data-pv-pick]'),true);
@@ -91,8 +89,8 @@ test('Vendas presenciais distintas abrem e exportam pelo número do Bling, sem p
   assert.equal(d.querySelector('#pv-painel-titulo').textContent,'Pedido '+n);
   assert.equal(d.querySelector('#pv-painel-titulo [data-copy]').dataset.copy,n);
   const campos=Object.fromEntries([...d.querySelectorAll('#pv-painel .pv-campo')].map(el=>[el.querySelector('.pv-rotulo').textContent,el.querySelector('.pv-valor').textContent]));
-  assert.equal(campos['Pedido marketplace'],'—');
-  assert.equal(campos['Número'],n);
+  // M-787: a ficha no painel; sem pedido na conta, o "Número do pedido" fica "—" (o número da venda está no título).
+  assert.equal(campos['Número do pedido'],'—');assert.equal(campos['Origem canal venda'],'Presencial');
   assert.equal(d.querySelector('[data-pv-alterar],[data-pv-incluir],[data-pv-tirar]'),null);
   d.querySelector('#pv-painel-fechar').click();
  }
@@ -124,7 +122,8 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  // 01/12/2026: "Previsão de entrega" (o dia que a loja promete ao comprador) entra depois de Situação, já marcada.
  // 01/12/2026: "Status" (o status na plataforma, da Logística) entra entre Situação e a previsão, já marcada.
  // M-696 (10/12/2026): "Reembolso" (o Valor do conserto da Manutenção) logo depois do Total, já marcada.
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Reembolso','Situação','Status','Envio','Prev. entrega','Conta','Imprimir']);
+ // M-785 e M-786 (11/12/2026): a Plataforma antes da Conta, e as colunas na ordem dos 5 grupos do Layout.
+ assert.deepEqual(e.headers(),M786_VISTAS_TITULOS);
  assert.equal(d.querySelector('table.pv-grid th[data-column="previsao_entrega"]').title,'Previsão de entrega','o nome inteiro na dica');
  assert.equal(d.querySelector('table.pv-grid th[data-column="status"]').title,'Status na plataforma');
  // 30/11/2026: a soma das colunas é a largura MÍNIMA (abaixo dela a moldura rola); a tabela ocupa a moldura
@@ -132,17 +131,17 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  // linhas vão até a borda da moldura e as larguras pedidas valem em qualquer tela.
  const tabela=d.querySelector('table.pv-grid');
  // M-696: +96px do Reembolso (a largura do Total).
- assert.equal(tabela.style.minWidth,`${34+214+88+210+96+96+104+196+150+96+170+104}px`);assert.equal(tabela.style.width,'100%');
- // O Status (8ª desde o Reembolso da M-696) usa a sobra das outras colunas à vista (--pv-outras): o jsdom não
+ assert.equal(tabela.style.minWidth,`${34+214+88+210+84+170+196+96+150+96+104+104+96}px`);assert.equal(tabela.style.width,'100%');
+ // O Status (9ª desde a Plataforma da M-785) usa a sobra das outras colunas à vista (--pv-outras): o jsdom não
  // resolve var() e devolve a regra; num navegador de verdade ela dá 150 a 320px (medido no E2E da Logística no
  // Layout, 03/12/2026).
  const larguras=[...tabela.querySelectorAll('col')].map(c=>e.css(c).width);
- assert.deepEqual(larguras.filter((_,i)=>i!==7),['34px','214px','88px','210px','96px','96px','196px','104px','96px','170px','104px','auto']);assert.equal(larguras[7],PV_STATUS_LARGURA);
- assert.equal(tabela.style.getPropertyValue('--pv-outras'),`${34+214+88+210+96+96+196+104+96+170+104}px`,'as outras colunas padrão: 1408px');
+ assert.deepEqual(larguras.filter((_,i)=>i!==8),['34px','214px','88px','210px','84px','170px','196px','96px','96px','104px','104px','96px','auto']);assert.equal(larguras[8],PV_STATUS_LARGURA);
+ assert.equal(tabela.style.getPropertyValue('--pv-outras'),`${34+214+88+210+84+170+196+96+96+104+104+96}px`,'as outras colunas padrão: 1492px');
  assert.equal(tabela.querySelector('col:last-child').className,'pv-col-resto');
  const ultimas=[tabela.querySelector('thead tr'),...tabela.querySelectorAll('tbody tr')].map(tr=>tr.lastElementChild);
  assert.equal(ultimas.length,6);assert.ok(ultimas.every(c=>c.classList.contains('pv-resto')&&c.textContent===''&&c.getAttribute('aria-hidden')==='true'&&e.css(c).paddingLeft==='0px'));
- assert.ok([...tabela.querySelectorAll('tr')].every(tr=>tr.children.length===13),'uma célula por coluna');
+ assert.ok([...tabela.querySelectorAll('tr')].every(tr=>tr.children.length===14),'uma célula por coluna');
  // 03/12/2026 (pedido do dono): com o painel fechado a lista vai até o fim da tela (como a de Estoque), sem
  // lugar guardado para o painel. Aberto o painel, o conteúdo recua 480px e a lista encolhe; fechado, volta.
  // M-693 (10/12/2026): a dica de antes da barra saiu; no lugar dela, as subabas Manutenção | Pedidos.
@@ -158,7 +157,7 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  d.querySelector('[data-pv-painel-fechar]').click();assert.equal(recuo(),fechado,'fechado, a lista volta até o fim');
  assert.equal(e.css(d.querySelector('td.pv-pick')).position,'sticky');assert.equal(e.css(d.querySelector('td.pv-numero')).left,'34px');
  // A linha do exemplo do dono: 311299, Alex Douglas Oliveira Pinto, 3.095,00, Em aberto, [Shopee] vortan, 261130KQCTTCRB.
- assert.deepEqual([...e.row('261130KQCTTCRB').children].filter(td=>!td.classList.contains('pv-resto')).slice(1).map(td=>(td.querySelector('.pv-conta-nome')||td).textContent.trim()),['261130KQCTTCRB','29/11/2026','Alex Douglas Oliveira Pinto','3.095,00','—','Em aberto','Pronto p/ envio','Correios','05/12/2026','vortan','—']);
+ assert.deepEqual([...e.row('261130KQCTTCRB').children].filter(td=>!td.classList.contains('pv-resto')).slice(1).map(td=>td.classList.contains('pv-plataforma')?td.title:(td.querySelector('.pv-conta-nome')||td).textContent.trim()),['261130KQCTTCRB','29/11/2026','Alex Douglas Oliveira Pinto','Shopee','vortan','Em aberto','3.095,00','Pronto p/ envio','05/12/2026','Correios','—','—']);
  // A loja que não diz o dia (TikTok, cópias, venda ainda sem leitura) mostra "—".
  assert.equal(e.cell('2000019863142634','Prev. entrega').textContent,'03/12/2026');assert.equal(e.cell('PO-029-1','Prev. entrega').textContent,'—');assert.equal(e.cell('2611SEMNUMERO','Prev. entrega').textContent,'—');
  assert.doesNotMatch(d.querySelector('.pv-grid').textContent,/311299/,'o número do sistema não aparece na lista');
@@ -173,7 +172,10 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  const sit=e.cell('261130KQCTTCRB','Situação');
  assert.equal(sit.querySelector('[data-pv-situacoes]').title,'Clique para ver as situações do pedido');
  assert.equal(sit.querySelector('.situation-clock,.situation-dot,.badge'),null,'só o nome, sem relógio, cor ou selo');
- assert.equal(e.cell('261130KQCTTCRB','Conta').title,'Shopee · vortan');assert.ok(e.cell('261130KQCTTCRB','Conta').querySelector('.store-mark[title="Shopee"]'));
+ assert.equal(e.cell('261130KQCTTCRB','Conta').title,'Shopee · vortan');
+ // M-785: o símbolo saiu da Conta (só o nome) e foi para a coluna Plataforma (só o símbolo, com o nome na dica).
+ assert.equal(e.cell('261130KQCTTCRB','Conta').querySelector('.store-mark'),null);assert.equal(e.cell('261130KQCTTCRB','Conta').textContent,'vortan');
+ assert.ok(e.cell('261130KQCTTCRB','Plataforma').querySelector('.store-mark[title="Shopee"]'));assert.equal(e.cell('261130KQCTTCRB','Plataforma').title,'Shopee');
  assert.ok(e.cell('261130KQCTTCRB','Pedido marketplace').querySelector('[data-pv-resumo]').classList.contains('pv-mono'));
  // Cópia: o Cliente não abre a venda; sem número do sistema: o pedido abre o resumo do mesmo jeito e a Situação é "—" sem clique.
  assert.equal(e.cell('PO-029-1','Cliente').querySelector('button'),null);
@@ -201,8 +203,8 @@ test('M-176: Data is the day of the sale in Brasília, as the server sends it (t
  assert.equal(e.cell('261130KQCTTCRB','Data').textContent,'29/11/2026');
  // O resumo do pedido mostra o mesmo dia.
  e.cell('261129NOITE','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();
- const venda=[...e.panel().querySelectorAll('.pv-grupo')].find(g=>g.querySelector('h3').textContent==='Venda');
- assert.match(venda.textContent,/Data\s*28\/11\/2026/);
+ const venda=[...e.panel().querySelectorAll('.pv-grupo')].find(g=>g.querySelector('h3').textContent==='Detalhes da venda');
+ assert.match(venda.textContent,/Data da venda\s*28\/11\/2026/);
 });
 
 test('M-176: the bar filters send the contract body (nothing or all checked = no filter), Contas has a search and groups by marketplace, Data has De/Até/Limpar, search waits 250 ms, pages of 50 keep the filters',async()=>{
@@ -682,19 +684,22 @@ test('M-177: Layout has the 29 columns in table order (M-469; the 10 of M-177, L
  const e=await setup({labels:true}),d=e.d;
  const box=e.menu('layout');
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-row]')].map(r=>[r.querySelector('label').textContent,r.querySelector('input').checked]),[
-  ['Data',true],['Cliente',true],['Total (R$)',true],['Reembolso',true],['Situação',true],['Status na plataforma',true],['Envio',true],['Localização',false],['Logística',false],['Previsão de entrega',true],['Conta',true],['Horário de corte',false],['Número',false],['Descrição',false],['Código',false],['Quantidade',false],['Estoque',false],
-  ['Produtos categoria',false],['Categoria de venda',false],['Produtos condições',false],['Centro de custo',false],['Tag de envio',false],['CEP',false],['Imprimir etiqueta',true],['Etiqueta',false],['Impressão',false],['Rastreamento',false],['Chamado',false],['Vídeo envio',false],['Vídeo devolução',false]]);
- // "Filtrar" nas novas menos CEP, e na Logística (03/12/2026: o filtro dela saiu da barra); as de antes filtram pela barra.
- assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['categoria_venda','centro_custo','chamado','etiqueta','logistica','produtos','produtos_categoria','produtos_condicoes','rastreamento','sku','tag_envio']);
+  ['Data',true],['Cliente',true],['CEP',false],['Plataforma',true],['Conta',true],['Situação',true],['Total (R$)',true],
+  ['Descrição',false],['Código',false],['Quantidade',false],['Estoque',false],['Produtos categoria',false],['Categoria de venda',false],['Produtos condições',false],['Centro de custo',false],
+  ['Status na plataforma',true],['Localização',false],['Previsão de entrega',true],['Monitorar',false],
+  ['Envio',true],['Horário de corte',false],['Imprimir etiqueta',true],['Etiqueta',false],['Tag de envio',false],['Vídeo envio',false],['Impressão',false],
+  ['Reembolso',true],['Chamado',false],['Vídeo devolução',false]]);
+ // "Filtrar" nas novas menos CEP, na Logística (03/12/2026: o filtro dela saiu da barra) e na Plataforma (M-785); as de antes filtram pela barra.
+ assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['categoria_venda','centro_custo','chamado','etiqueta','logistica','plataforma','produtos','produtos_categoria','produtos_condicoes','sku','tag_envio']);
  d.querySelector('[data-pv-layout-all]').click();await settle();await settle();
- // M-696 (10/12/2026): o Reembolso, marcado, logo depois do Total (por isso as larguras abaixo começam na 8ª).
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Reembolso','Situação','Status','Envio','Localização','Logística','Prev. entrega','Conta','Corte','Número','Descrição','Código','Qtd','Estoque','Produtos categoria','Categoria de venda','Produtos condições','Centro de custo','Tag de envio','CEP','Imprimir','Etiqueta','Impressão','Rastreamento','Chamado','Vídeo envio','Vídeo devolução']);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','CEP','Plataforma','Conta','Situação','Total (R$)','Descrição','Código','Qtd','Estoque','Produtos categoria','Categoria de venda','Produtos condições','Centro de custo','Status','Localização','Prev. entrega','Monitorar','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Vídeo envio','Impressão','Reembolso','Chamado','Vídeo devolução']);
  // M-658 (08/12/2026): a coluna Produtos tem os 300px ou a largura do maior item da página (sem tela, 6,5px por letra + 18).
  const maiorItem=Math.max(...[...d.querySelectorAll('table.pv-grid td.desc-inteira>.pv-linha')].map(s=>s.textContent.length)),produtos=Math.max(300,Math.ceil(maiorItem*6.5)+18);
  assert.ok(produtos>300,'o maior item da página passa dos 300px');
- assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(8).map(c=>e.css(c).width),['104px','220px','170px','96px','170px','96px','78px',`${produtos}px`,'170px','64px','84px','130px','150px','130px','130px','130px','90px','104px','156px','96px','170px','104px','96px','116px','auto']);
- assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+96+196+150+104+220+170+96+170+96+78+produtos+170+64+84+150+130*4+90+104+156+96+170+104+96+116}px`);assert.equal(d.querySelector('table.pv-grid').style.width,'100%');
- assert.equal(e.cell('261130KQCTTCRB','Número').textContent,'311299','marcado no Layout, o número do sistema aparece');
+ assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(4).map(c=>e.css(c).width),['90px','84px','170px','196px','96px',`${produtos}px`,'170px','64px','84px','130px','150px','130px','130px',PV_STATUS_LARGURA,'220px','96px','96px','104px','96px','104px','156px','130px','96px','96px','96px','104px','116px','auto']);
+ assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+90+84+170+196+96+produtos+170+64+84+130+150+130+130+150+220+96+96+104+96+104+156+130+96+96+96+104+116}px`);assert.equal(d.querySelector('table.pv-grid').style.width,'100%');
+ // M-786: a coluna Número (o número do sistema antigo) e a Rastreamento saíram da tela e do Layout.
+ assert.equal(d.querySelector('[data-pv-column="numero"],[data-pv-column="rastreamento"],th[data-column="numero"],th[data-column="rastreamento"],[data-pv-rastreio]'),null);
  assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).chamado,true,'a escolha fica neste navegador');
  // 310854: dois kits, um por linha, "2× " no de quantidade 2; kit numa linha com os de dentro na dica.
  const prod=e.cell('2000016301250687','Descrição');
@@ -715,19 +720,15 @@ test('M-177: Layout has the 29 columns in table order (M-469; the 10 of M-177, L
  assert.deepEqual([...e.cell('2000016301250687','Produtos condições').querySelectorAll('.pv-linha')].map(l=>l.textContent),['—','Novo, Avulso']);
  assert.equal(e.cell('2000016301250687','CEP').textContent,'01310-100');assert.ok(e.cell('2000016301250687','CEP').classList.contains('pv-mono'));
  assert.equal(e.cell('261130KQCTTCRB','CEP').textContent,'—');
- // Etiqueta, Rastreamento e Chamado.
+ // Etiqueta e Chamado.
  const disp=e.cell('2000019863142634','Etiqueta').querySelector('[data-pv-label]');assert.equal(disp.textContent,'Disponível');assert.equal(disp.title,'Clique para imprimir a etiqueta');
  assert.equal(e.cell('261130KQCTTCRB','Etiqueta').textContent,'Aguardando');assert.equal(e.cell('PO-029-1','Etiqueta').textContent,'—');
- assert.equal(e.cell('2000016301250687','Rastreamento').textContent,'AE117561356BR');
- assert.equal(e.cell('261130KQCTTCRB','Rastreamento').querySelector('[data-pv-rastreio]').textContent,'Ler na conta');
- assert.equal(e.cell('PO-029-1','Rastreamento').textContent,'—');assert.equal(e.cell('2611SEMNUMERO','Rastreamento').textContent,'—');
  assert.deepEqual(e.calls('/api/chamados/por-pedidos').map(c=>[c.body,c.credentials]),[[{numeros:null},'same-origin']]);
  assert.equal(e.cell('2000019863142634','Chamado').textContent,'Aberto');assert.equal(e.cell('2000019863142634','Chamado').title,'Chamado 2611070MEUH6DQQ · Devolução');
  assert.equal(e.cell('261130KQCTTCRB','Chamado').textContent,'—');
- // "Ler na conta" lê o rastreio e o põe na célula.
- e.cell('261130KQCTTCRB','Rastreamento').querySelector('[data-pv-rastreio]').click();await settle();
- assert.deepEqual(e.calls('/api/erp-local/store-sales/tracking').at(-1).body,{channel:'shopee',store:VORTAN,number:'261130KQCTTCRB'});
- assert.equal(e.cell('261130KQCTTCRB','Rastreamento').textContent,'BR123');assert.match(e.notice(),/Rastreio: BR123 · Postado/);
+ // M-786: sem a Rastreamento, a tela não lê mais o rastreio na conta.
+ assert.equal(e.calls('/api/erp-local/store-sales/tracking').length,0);
+ d.querySelector('table.pv-grid').click();await settle();
  // O clique na lista fechou o Layout; Limpar desmarca todas as colunas (Pedido marketplace e a caixinha ficam).
  assert.equal(d.querySelector('[data-pv-menu-box]'),null);
  e.menu('layout');d.querySelector('[data-pv-layout-none]').click();await settle();assert.deepEqual(e.headers(),['','Pedido marketplace']);
@@ -736,17 +737,23 @@ test('M-177: Layout has the 29 columns in table order (M-469; the 10 of M-177, L
 // M-469 (04/12/2026): a ordem das colunas pelo Layout, com a função comum da M-466 (app.js; o arrasto em si está no
 // ui.cjs). O jsdom não tem tela: o menu ganha aqui linhas de 24px, uma embaixo da outra.
 const M469_ORDEM='erp.pedidos2.colunas_ordem',M469_COLUNAS='erp.pedidos2.colunas',M469_PRODUTOS='["cost","condicao"]';
-// M-696 (10/12/2026): o Reembolso, marcado, logo depois do Total.
-const m469Fabrica=['data','cliente','total','reembolso','situacao','status','envio','localizacao','logistica','previsao_entrega','conta','corte','numero','produtos','sku','qtd','estoque','produtos_categoria','categoria_venda','produtos_condicoes','centro_custo','tag_envio','cep','imprimir','etiqueta','impressao','rastreamento','chamado','video_envio','video_devolucao'];
+// M-786 (11/12/2026): a ordem de fábrica é a dos 5 grupos do Layout (Pedido, Estoque, Logística, Envio, Devolução); a
+// coluna só muda de lugar dentro do grupo dela. M-785: a Plataforma antes da Conta.
+const M786_GRUPOS={pedido:['data','cliente','cep','plataforma','conta','situacao','total'],estoque:['produtos','sku','qtd','estoque','produtos_categoria','categoria_venda','produtos_condicoes','centro_custo'],logistica:['status','localizacao','previsao_entrega','logistica'],envio:['envio','corte','imprimir','etiqueta','tag_envio','video_envio','impressao'],devolucao:['reembolso','chamado','video_devolucao']};
+const m469Fabrica=Object.values(M786_GRUPOS).flat();
+const M786_VISTAS=['data','cliente','plataforma','conta','situacao','total','status','previsao_entrega','envio','imprimir','reembolso'];
+const M786_VISTAS_TITULOS=['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir','Reembolso'];
 const m469Antes=(chave,de)=>{const r=m469Fabrica.filter(k=>k!==chave);r.splice(r.indexOf(de),0,chave);return r;};
 async function m469(opts={}){
  const e=await setup({...opts,guardado:{'erp.produtos2.colunas_ordem':M469_PRODUTOS,...opts.guardado}}),{w,d}=e;
  w.HTMLElement.prototype.getBoundingClientRect=function(){
-  const lista=this.closest('.p2-layout-menu')?.querySelector('.p2-layout-options');let linha=this;
-  while(linha&&linha!==lista&&linha.parentElement!==lista)linha=linha.parentElement;
-  const i=lista&&linha&&linha!==lista?[...lista.children].indexOf(linha):-1,n=lista?.children.length||0;
-  const top=i<0?0:24*i+Number(/,\s*(-?[\d.]+)px\)/.exec(linha.style.transform)?.[1]||0),height=i<0?24*n:24;
-  return {top,height,bottom:top+height,left:0,right:256,width:256,x:0,y:top};
+  // Cada linha do menu (o título do grupo, a coluna, a caixa do "Filtrar") tem 24px, uma embaixo da outra; o grupo
+  // vai do título dele até a última linha dele; o menu, do alto ao fim.
+  const lista=this.closest('.p2-layout-menu')?.querySelector('.p2-layout-options'),linhas=lista?[...lista.querySelectorAll('.pv-layout-grupo>*')]:[];
+  const caixa=(i,n,dy=0)=>{const top=24*i+dy,height=24*n;return {top,height,bottom:top+height,left:0,right:256,width:256,x:0,y:top};};
+  if(this.matches('.pv-layout-grupo'))return caixa(linhas.indexOf(this.firstElementChild),this.children.length);
+  let linha=this;while(linha&&!linha.parentElement?.matches?.('.pv-layout-grupo'))linha=linha.parentElement;
+  return linha?caixa(linhas.indexOf(linha),1,Number(/,\s*(-?[\d.]+)px\)/.exec(linha.style.transform)?.[1]||0)):caixa(0,linhas.length);
  };
  e.layout=()=>d.querySelector('[data-pv-menu-box="layout"]')||e.menu('layout');
  e.linhas=()=>[...e.layout().querySelectorAll('[data-pv-layout-row]')].map(l=>l.dataset.pvLayoutRow);
@@ -766,7 +773,7 @@ async function m469(opts={}){
 test('M-469: Conta dragged before Data — menu, titles, widths, cells and Excel follow at once; the box and Pedido marketplace stay first; no new reading; page, selection, filters and the open menu stay; the other keys are untouched',async()=>{
  const e=await m469({guardado:{[M469_COLUNAS]:'{"cliente":false,"total":false,"produtos":true}'}}),{d,w}=e;
  assert.deepEqual(e.linhas(),m469Fabrica);assert.equal(e.guardado(),null,'abrir não grava');
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Reembolso','Situação','Status','Envio','Prev. entrega','Conta','Descrição','Imprimir']);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Plataforma','Conta','Situação','Descrição','Status','Prev. entrega','Envio','Imprimir','Reembolso']);
  assert.deepEqual([...e.layout().querySelectorAll(':scope > .catalog-bar-menu-head button')].map(b=>[b.textContent,b.type]),[['Marcar todas','button'],['Limpar','button'],['Ordem original','button']]);
  assert.doesNotMatch(e.layout().outerHTML,/\s(style|on\w+)=/);
  d.querySelector('[data-pv-page="1"]').click();await settle();e.change(e.row('261130KQCTTCRB').querySelector('[data-pv-pick]'),true);
@@ -775,13 +782,13 @@ test('M-469: Conta dragged before Data — menu, titles, widths, cells and Excel
  const antes=largura(),fica=()=>[e.f.calls.length,d.querySelector('[data-pv-count]').textContent,d.querySelector('.pv-pager span').textContent,d.querySelectorAll('[data-pv-pick]:checked').length,d.querySelector('[data-pv-menu="situacao"]').textContent,w.localStorage.getItem(M469_COLUNAS),w.localStorage.getItem('erp.produtos2.colunas_ordem')],igual=fica();
  await e.leva(e.alca('conta'),'data');
  const ordem=['conta',...m469Fabrica.filter(k=>k!=='conta')];
- assert.deepEqual(e.headers(),['','Pedido marketplace','Conta','Data','Reembolso','Situação','Status','Envio','Prev. entrega','Descrição','Imprimir']);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Conta','Data','Plataforma','Situação','Descrição','Status','Prev. entrega','Envio','Imprimir','Reembolso']);
  assert.deepEqual(largura(),antes,'a largura vai com a coluna');assert.equal(d.querySelector('table.pv-grid col:last-child').className,'pv-col-resto');
  assert.equal(e.cell('261130KQCTTCRB','Conta').title,'Shopee · vortan');assert.equal(e.cell('261130KQCTTCRB','Data').textContent,'29/11/2026');
  assert.deepEqual([e.linhas(),JSON.parse(e.guardado())],[ordem,ordem]);
  assert.deepEqual(fica(),igual);assert.equal(e.layout().scrollTop,90,'a rolagem do menu');assert.equal(d.querySelector('[data-pv-frame]').scrollLeft,40);
  assert.ok(d.querySelector('[data-pv-column="data"]').checked,'o clique de soltar não desmarca');assert.ok(!d.querySelector('[data-pv-menu="layout"]').classList.contains('is-filtered'),'a ordem não acende o Layout');
- d.querySelector('[data-pv-picks-clear]').click();assert.deepEqual(await e.excel(),['pedido_marketplace','conta','data','reembolso','situacao','previsao_entrega','produtos']);
+ d.querySelector('[data-pv-picks-clear]').click();assert.deepEqual(await e.excel(),['pedido_marketplace','conta','data','plataforma','situacao','produtos','previsao_entrega','reembolso']);
  // A escondida guarda o lugar; recarregar mantém.
  e.nome('conta').click();assert.equal(e.colunas()[0],'data');e.nome('conta').click();assert.equal(e.colunas()[0],'conta');
  const outra=await m469({guardado:{...w.localStorage}});assert.deepEqual([outra.headers(),outra.linhas()],[e.headers(),ordem]);
@@ -790,15 +797,15 @@ test('M-469: Conta dragged before Data — menu, titles, widths, cells and Excel
 test('M-469: by the name too; "Filtrar" and its box never drag and walk with the row; Esc, pointercancel and a redraw in the middle change nothing and keep the menu open',async()=>{
  const e=await m469(),{d,w}=e,naMao=()=>d.querySelectorAll('.ordem-levantada,.ordem-traco').length;
  const quadro=e.filter('sku');
- for(const alvo of [d.querySelector('[data-pv-column="sku"]'),d.querySelector('[data-pv-layout-filter="sku"]'),quadro.querySelector('label'),quadro.querySelector('[data-pv-skuq]')]){e.pega(alvo,'data');assert.equal(naMao(),0);e.ponteiro('pointerup',alvo,0);}
+ for(const alvo of [d.querySelector('[data-pv-column="sku"]'),d.querySelector('[data-pv-layout-filter="sku"]'),quadro.querySelector('label'),quadro.querySelector('[data-pv-skuq]')]){e.pega(alvo,'produtos');assert.equal(naMao(),0);e.ponteiro('pointerup',alvo,0);}
  const esc=()=>e.key(d.body,'Escape'),igual=texto=>assert.deepEqual([naMao(),e.linhas(),e.guardado()],[0,m469Fabrica,null],texto);
- e.pega(e.nome('sku'),'data');assert.equal(naMao(),2);const menu=e.layout();
+ e.pega(e.nome('sku'),'produtos');assert.equal(naMao(),2);const menu=e.layout();
  // Uma leitura que chega no meio do arrasto espera.
  w.eval('pvRender()');assert.equal(e.layout(),menu);assert.equal(naMao(),2);
  esc();assert.equal(e.layout(),menu,'o Esc não fecha o menu');await e.solta();igual('Esc');assert.notEqual(e.layout(),menu,'o desenho que esperou sai depois');
- e.pega(e.alca('sku'),'data');e.ponteiro('pointercancel',d.body,0);igual('pointercancel');
+ e.pega(e.alca('sku'),'produtos');e.ponteiro('pointercancel',d.body,0);igual('pointercancel');
  const valores=()=>d.querySelector('[data-pv-layout-box="sku"] .p2-layout-values');e.type(d.querySelector('[data-pv-skuq]'),'mala');valores().scrollTop=30;
- await e.leva(e.nome('sku'),'data');assert.deepEqual(e.linhas(),m469Antes('sku','data'));
+ await e.leva(e.nome('sku'),'produtos');assert.deepEqual(e.linhas(),m469Antes('sku','produtos'));
  assert.equal(d.querySelector('[data-pv-layout-row="sku"]').nextElementSibling,d.querySelector('[data-pv-layout-box="sku"]'),'o Filtrar aberto anda junto');
  assert.equal(valores().scrollTop,30,'com a rolagem dele');e.type(d.querySelector('[data-pv-skuq]'),'kit');assert.equal(valores().scrollTop,0,'a busca nova volta ao alto');
  esc();assert.equal(d.querySelector('[data-pv-menu-box]'),null,'sem arrasto, o Esc fecha o menu');
@@ -827,8 +834,8 @@ test('08/12: a column is also dragged by its own header — after 4px, with the 
  const traco=()=>d.querySelector('.ordem-traco-th'),naMao=()=>d.querySelectorAll('.ordem-levantada,.ordem-traco').length;
  // Solta, e o navegador manda o clique em seguida no que estava apertado.
  const solta=async(k,x)=>{pt('pointerup',d.body,x);bt(k).click();await settle();};
- // M-696 (10/12/2026): o Reembolso (à vista) entre o Total e a Situação; os pontos de soltar andaram 100px.
- const vistas=['data','cliente','total','reembolso','situacao','status','envio','previsao_entrega','conta','imprimir'];
+ // M-786: à vista, na ordem dos grupos: Data 200, Cliente 300, Plataforma 400, Conta 500, Situação 600, Total 700, Status 800…
+ const vistas=M786_VISTAS;
  // As que se movem levam a marca (e a mão do CSS); a caixinha, o Pedido marketplace e a sobra, não.
  assert.deepEqual(e.colunas(),vistas);assert.deepEqual([...d.querySelectorAll('table.pv-grid th[data-ordem-th]')].map(t=>t.getAttribute('data-pv-ordem-th')),vistas);
  assert.equal(d.querySelectorAll('table.pv-grid thead th').length,vistas.length+3);
@@ -846,25 +853,30 @@ test('08/12: a column is also dragged by its own header — after 4px, with the 
  // No próprio lugar (o vão de antes ou o de depois dela) não há traço.
  pt('pointermove',bt('data'),215);assert.equal(traco().hidden,true);pt('pointermove',bt('data'),290);assert.equal(traco().hidden,true);
  pt('pointermove',bt('data'),595);await solta('data',595);
- assert.deepEqual(e.colunas(),['cliente','total','reembolso','data','situacao','status','envio','previsao_entrega','conta','imprimir']);assert.equal(naMao(),0);
+ assert.deepEqual(e.colunas(),['cliente','plataforma','conta','data','situacao','total','status','previsao_entrega','envio','imprimir','reembolso']);assert.equal(naMao(),0);
  assert.deepEqual(JSON.parse(e.guardado()),m469Antes('data','situacao'));
  assert.equal(e.lists().length,leituras,'nenhuma leitura');assert.equal('ordem' in e.last(),false,'o clique de soltar não ordena');
  assert.equal(th('data').getAttribute('aria-sort'),'descending');
  // O menu Layout segue a mesma ordem (é a mesma chave).
  assert.deepEqual(e.linhas(),m469Antes('data','situacao'));d.querySelector('[data-pv-menu="layout"]').click();await settle();
- // No fim: depois da última à vista (Imprimir etiqueta); as desmarcadas (Logística, Número…) ficam onde estavam.
- pt('pointerdown',th('cliente'),250);pt('pointermove',th('cliente'),1198);assert.equal(traco().style.left,'1200px');await solta('cliente',1198);
- const fim=m469Antes('data','situacao').filter(k=>k!=='cliente');fim.splice(fim.indexOf('imprimir')+1,0,'cliente');
- assert.deepEqual(JSON.parse(e.guardado()),fim);assert.deepEqual(e.colunas(),['total','reembolso','data','situacao','status','envio','previsao_entrega','conta','imprimir','cliente']);
- assert.deepEqual(fim.slice(fim.indexOf('envio'),fim.indexOf('envio')+4),['envio','localizacao','logistica','previsao_entrega']);
+ // M-786: no fim do grupo dela: o Cliente solto no vão entre o Total (do grupo Pedido) e o Status (da Logística)
+ // entra depois do Total; as desmarcadas (CEP, Localização, Monitorar…) ficam onde estavam.
+ pt('pointerdown',th('cliente'),250);pt('pointermove',th('cliente'),798);assert.equal(traco().style.left,'800px');await solta('cliente',798);
+ const fim=m469Antes('data','situacao').filter(k=>k!=='cliente');fim.splice(fim.indexOf('total')+1,0,'cliente');
+ assert.deepEqual(JSON.parse(e.guardado()),fim);assert.deepEqual(e.colunas(),['plataforma','conta','data','situacao','total','cliente','status','previsao_entrega','envio','imprimir','reembolso']);
+ assert.deepEqual(fim.slice(fim.indexOf('status'),fim.indexOf('status')+4),['status','localizacao','previsao_entrega','logistica']);
+ // M-786: solta no meio de outro grupo (o Cliente depois do Reembolso, no fim da tabela; o Status antes da Data), nada muda.
+ pt('pointerdown',th('cliente'),750);pt('pointermove',th('cliente'),1298);assert.equal(traco().style.left,'1300px');await solta('cliente',1298);
+ pt('pointerdown',th('status'),850);pt('pointermove',th('status'),202);assert.equal(traco().style.left,'200px');await solta('status',202);
+ assert.deepEqual(JSON.parse(e.guardado()),fim);assert.equal(e.colunas()[5],'cliente');assert.equal(naMao(),0);
  // O Excel sai na ordem nova.
- assert.deepEqual(await e.excel(),['pedido_marketplace','total','reembolso','data','situacao','previsao_entrega','conta','cliente']);
+ assert.deepEqual(await e.excel(),['pedido_marketplace','plataforma','conta','data','situacao','total','cliente','previsao_entrega','reembolso']);
  // Esc no meio cancela (e o clique de soltar não ordena); o toque não arrasta; soltar no mesmo lugar não grava.
  const antes=e.guardado();
  pt('pointerdown',bt('data'),350);pt('pointermove',bt('data'),800);assert.equal(naMao(),2);e.key(d.body,'Escape');assert.equal(naMao(),0);await solta('data',800);
  assert.equal(e.guardado(),antes);assert.equal('ordem' in e.last(),false);await wait(5);
  pt('pointerdown',th('total'),250,{pointerType:'touch'});pt('pointermove',th('total'),800,{pointerType:'touch'});assert.equal(naMao(),0);pt('pointerup',d.body,800,{pointerType:'touch'});
- pt('pointerdown',th('total'),250);pt('pointermove',th('total'),270);assert.equal(naMao(),2);pt('pointerup',d.body,270);await settle();assert.equal(e.guardado(),antes);assert.equal(naMao(),0);
+ pt('pointerdown',th('plataforma'),250);pt('pointermove',th('plataforma'),270);assert.equal(naMao(),2);pt('pointerup',d.body,270);await settle();assert.equal(e.guardado(),antes);assert.equal(naMao(),0);
  // A caixinha e o Pedido marketplace não se arrastam.
  const fixo=d.querySelector('table.pv-grid th.pv-numero');pt('pointerdown',fixo,150);pt('pointermove',fixo,800);assert.equal(naMao(),0);pt('pointerup',d.body,800);
  // "Ordem original" do menu desfaz também o que foi arrastado pelo cabeçalho.
@@ -872,13 +884,15 @@ test('08/12: a column is also dragged by its own header — after 4px, with the 
 });
 
 test('M-469: reading the order (unknown and repeated out, a missing one after the one before it, broken = factory, nothing written); Marcar todas and Limpar keep it; "Ordem original" clears only its key',async()=>{
- // 08/12/2026: as colunas novas que na fábrica vêm depois do Chamado (os dois vídeos) seguem com ele.
- const comVideos=(()=>{const r=m469Fabrica.filter(k=>!['chamado','video_envio','video_devolucao'].includes(k));r.splice(r.indexOf('conta'),0,'chamado','video_envio','video_devolucao');return r;})();
+ // M-786: a ordem guardada antes dos grupos (o Chamado antes da Conta) é lida com cada coluna de volta ao grupo dela: o
+ // Chamado, e o Vídeo devolução que na fábrica vem depois dele, passam à frente do Reembolso, dentro da Devolução.
+ const comVideos=[...m469Fabrica.filter(k=>!M786_GRUPOS.devolucao.includes(k)),'chamado','video_devolucao','reembolso'];
  for(const [texto,ordem] of [['{',m469Fabrica],['{"a":1}',m469Fabrica],['["chamado","pedido_marketplace","conta","chamado"]',comVideos],[JSON.stringify(m469Antes('conta','data').filter(k=>k!=='chamado')),m469Antes('conta','data')]]){
   const e=await m469({guardado:{[M469_ORDEM]:texto}});assert.deepEqual(e.linhas(),ordem,texto);assert.equal(e.guardado(),texto,'ler não grava');
  }
- const e=await m469(),{d,w}=e;await e.leva(e.alca('chamado'),'data');const ordem=e.guardado();assert.deepEqual(JSON.parse(ordem),m469Antes('chamado','data'));
- for(const b of ['none','all']){e.layout().querySelector(`[data-pv-layout-${b}]`).click();assert.equal(e.guardado(),ordem);assert.equal(e.linhas()[0],'chamado');}
+ // M-786: puxado para outro grupo (até a Data), o Chamado para no alto do grupo dele: antes do Reembolso.
+ const e=await m469(),{d,w}=e;await e.leva(e.alca('chamado'),'data');const ordem=e.guardado();assert.deepEqual(JSON.parse(ordem),m469Antes('chamado','reembolso'));
+ for(const b of ['none','all']){e.layout().querySelector(`[data-pv-layout-${b}]`).click();assert.equal(e.guardado(),ordem);assert.equal(e.linhas().at(-3),'chamado');}
  await settle();e.nome('cep').click();const colunas=w.localStorage.getItem(M469_COLUNAS),leituras=e.f.calls.length,botao=e.layout().querySelector('[data-pv-ordem-original]');
  botao.focus();botao.click();
  assert.deepEqual([e.guardado(),e.linhas(),e.colunas()],[null,m469Fabrica,m469Fabrica.filter(k=>k!=='cep')]);
@@ -904,8 +918,14 @@ test('M-177: "Filtrar" in the Layout sends each filter (categories, tags, label,
  e.change(e.option('data-pv-lvalue','tag_envio','.ci'),false);await settle();assert.deepEqual(e.last().tags,['.pi','.sp']);
  box=e.filter('etiqueta');assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['Aguardando','Disponível']);
  e.change(e.option('data-pv-lvalue','etiqueta','aguardando'),false);await settle();assert.deepEqual(e.last().etiqueta,['disponivel']);
- box=e.filter('rastreamento');assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['Com código','Sem código']);
- e.change(e.option('data-pv-lvalue','rastreamento','sem'),false);await settle();assert.deepEqual(e.last().rastreio,['com']);
+ assert.equal(d.querySelector('[data-pv-layout-filter="rastreamento"]'),null,'M-786: sem a Rastreamento e sem o filtro dela');assert.equal('rastreio' in e.last(),false);
+ // M-785: o "Filtrar" da Plataforma tem as mesmas opções do filtro Plataforma da barra, e os dois valem juntos.
+ box=e.filter('plataforma');assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['Mercado Livre','Shopee','Temu']);
+ e.change(e.option('data-pv-lvalue','plataforma','temu'),false);await settle();assert.deepEqual(e.last().plataformas,['ml','shopee']);
+ assert.equal(d.querySelector('[data-pv-layout-filter="plataforma"]').textContent,'Filtro ligado');
+ e.menu('plataforma');for(const v of ['shopee','temu'])e.change(e.option('data-pv-option','plataforma',v),true);await settle();assert.deepEqual(e.last().plataformas,['shopee'],'o da barra (Shopee e Temu) e o do Layout (sem a Temu): só a Shopee');
+ for(const v of ['shopee','temu'])e.change(e.option('data-pv-option','plataforma',v),false);await settle();assert.deepEqual(e.last().plataformas,['ml','shopee'],'sem o da barra, fica o do Layout');
+ e.filter('plataforma');d.querySelector('[data-pv-lall="plataforma"]').click();await settle();assert.equal(e.last().plataformas,undefined,'todas marcadas = sem filtro');
  // Centro de custo: as opções vêm do DaVinci; o filtro vira a lista de SKUs do cadastro.
  box=e.filter('centro_custo');await settle();box=d.querySelector('[data-pv-layout-box="centro_custo"]');
  assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['Celular','Mala','Sem centro de custo']);
@@ -942,7 +962,7 @@ test('M-177: "Filtrar" in the Layout sends each filter (categories, tags, label,
  assert.equal(d.querySelectorAll('[data-pv-layout-box="sku"] .pv-sku-opcao').length,11);
  d.querySelector('[data-pv-lall="sku"]').click();await settle();assert.equal(e.last().listas_skus.sku.length,11);
  // A barra conta junto: o corpo inteiro.
- const b=e.last();assert.deepEqual(Object.keys(b),['situacoes','tags','etiqueta','rastreio','listas_skus','chamado','offset','limit']);
+ const b=e.last();assert.deepEqual(Object.keys(b),['situacoes','tags','etiqueta','listas_skus','chamado','offset','limit']);
  assert.deepEqual(Object.keys(b.listas_skus),['produtos','sku','categoria_venda','centro_custo','condicoes']);
 });
 
@@ -951,7 +971,7 @@ test('M-176: Excel takes the marked (or the filtered) with the Layout columns in
  d.querySelector('[data-pv-excel]').click();await settle();
  let x=e.calls('/api/erp-local/store-sales/excel').at(-1);
  // M-696 (10/12/2026): o Reembolso vai junto, logo depois do Total; sem pedido com valor, sem `reembolsos` (células vazias).
- assert.deepEqual(x.body,{situacoes:[6],colunas:['pedido_marketplace','data','cliente','total','reembolso','situacao','previsao_entrega','conta']});
+ assert.deepEqual(x.body,{situacoes:[6],colunas:['pedido_marketplace','data','cliente','plataforma','conta','situacao','total','previsao_entrega','reembolso']});
  assert.equal(x.headers['X-ERP-Local'],'1');
  // M-693 (10/12/2026): a planilha se chama "pedidos.xlsx" (era pedidos-de-venda.xlsx).
  assert.deepEqual(e.downloads,['pedidos.xlsx']);assert.equal(e.notice(),'Planilha com 197 pedidos baixada.');
@@ -964,7 +984,7 @@ test('M-176: Excel takes the marked (or the filtered) with the Layout columns in
  d.querySelector('[data-pv-excel]').click();await settle();await settle();
  x=e.calls('/api/erp-local/store-sales/excel').at(-1).body;
  assert.deepEqual(x.marcados,[{channel:'ml',store_id:MARQUEZINI,number:'2000016301250687'},{channel:'shopee',store_id:VORTAN,number:'261130KQCTTCRB'}]);
- assert.deepEqual(x.colunas,['pedido_marketplace','data','cliente','total','reembolso','situacao','previsao_entrega','conta','estoque','categoria_venda','produtos_condicoes','centro_custo','cep','chamado']);
+ assert.deepEqual(x.colunas,['pedido_marketplace','data','cliente','cep','plataforma','conta','situacao','total','estoque','categoria_venda','produtos_condicoes','centro_custo','previsao_entrega','reembolso','chamado']);
  assert.equal(x.por_sku.categoria_venda['b112.16.20.24'],'Viagem');
  assert.equal(x.por_sku.centro_custo['b112.16.20.24'],'Mala');assert.equal(x.por_sku.condicoes['b112.16.20.24'],'Novo, Avulso');assert.equal(x.por_sku.condicoes['a001.pi'],undefined);
  assert.deepEqual(x.chamados,{'311214':'Aberto','306472':'Resolvido'});
@@ -1001,18 +1021,15 @@ test('M-177: "Disponível" prints that sale\'s label; still missing, refused and
  assert.equal(e.calls('/api/erp-local/store-sales/labels').length,1);assert.equal(e.notice(),'Etiqueta baixada.');
 });
 
-test('M-177/M-180: a sale kept from a copy (Bling\'s or UpSeller\'s, no source) is a copy too: Rastreamento "—", no label to print, no Alterar; the Cliente opens the sale as always',async()=>{
+test('M-177/M-180: a sale kept from a copy (Bling\'s or UpSeller\'s, no source) is a copy too: no label to print, no Alterar; the Cliente opens the sale as always',async()=>{
  const e=await setup({labels:true}),d=e.d;
  e.f.vendas.push(JSON.parse(JSON.stringify(COPIA_LIDA)));d.querySelector('[data-pv-refresh]').click();await settle();
- e.columns(['etiqueta','rastreamento']);
+ e.columns(['etiqueta']);
  assert.equal(COPIA_LIDA.source,undefined);assert.equal(COPIA_LIDA.copia,true);
- const rastreio=e.cell('PO-211-123','Rastreamento');
- assert.equal(rastreio.textContent,'—');assert.equal(rastreio.querySelector('[data-pv-rastreio]'),null,'sem "Ler na conta": o ERP não lê a Temu');
  const etiqueta=e.cell('PO-211-123','Etiqueta');
  assert.equal(etiqueta.textContent,'Disponível');assert.equal(etiqueta.querySelector('[data-pv-label]'),null,'nada a imprimir daqui');
  assert.ok(e.cell('PO-211-123','Cliente').querySelector('[data-store-sale]'),'o Cliente abre a venda, como hoje');
- // A venda lida direto, ao lado, continua com o selo e a etiqueta.
- assert.ok(e.cell('261130KQCTTCRB','Rastreamento').querySelector('[data-pv-rastreio]'));
+ // A venda lida direto, ao lado, continua com a etiqueta.
  assert.ok(e.cell('2000019863142634','Etiqueta').querySelector('[data-pv-label]'));
  // O resumo: a rota diz que pode, mas é cópia — sem "Alterar".
  e.cell('PO-211-123','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();
@@ -1163,10 +1180,14 @@ test('30/11: Situações do pedido joins the occurrences the reader brought with
  assert.equal(e.panelRows().length,3);
 });
 
-test('M-179: the Pedido marketplace opens "Pedido N" (N = the order at the account) with CLIENTE, VENDA, PRODUTOS (each kit with its compositions under it) and TOTAIS with the platform freight; one panel at a time',async()=>{
- const e=await setup(),d=e.d;
+// M-787 (11/12/2026): o painel mostra a ficha inteira da venda (a leitura da janela "Pedido de venda"), na ordem
+// aprovada; saíram as seções "Cliente" e "Venda" e a linha do número do sistema.
+const M787_FICHA={buyer:{name:'Cliente Marquezini',document:'52998224725'},recipient:{name:'Maria Recebe',postal_code:'01310-100',state:'SP',city:'São Paulo',district:'Centro',street:'Rua X',number:'123',complement:'apto 4',phone:'11 4000-0000'},freight:'12.00',captured_at:'2026-11-27T15:00:00+00:00',missing:[]};
+const M787_TITULOS=['Dados do cliente','Itens do pedido de venda','Totais','Alterações','Detalhes da venda','Transportador','Endereço de entrega','Dados adicionais'];
+test('M-179 (M-787): the Pedido marketplace opens "Pedido N" (N = the order at the account) with the whole sale window in the approved order — DADOS DO CLIENTE, ITENS DO PEDIDO DE VENDA (each kit with its compositions under it), TOTAIS, ALTERAÇÕES, DETALHES DA VENDA, TRANSPORTADOR, ENDEREÇO DE ENTREGA and DADOS ADICIONAIS; no Rastreio or Imprimir etiqueta button, no system number; one panel at a time',async()=>{
+ const e=await setup(),d=e.d;e.f.comprador=M787_FICHA;
  e.cell('2000019863142634','Situação').querySelector('[data-pv-situacoes]').click();await settle();
- e.f.hold('/api/erp-local/store-sales/resumo');
+ e.f.hold('/api/erp-local/store-sales/resumo');e.f.hold('/api/erp-local/store-sales/detail');
  e.cell('2000016301250687','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle(3);
  const p=e.panel();
  assert.equal(p.querySelector('h2').textContent,'Pedido 2000016301250687','um painel por vez: o resumo troca o quadro de situações');
@@ -1174,18 +1195,29 @@ test('M-179: the Pedido marketplace opens "Pedido N" (N = the order at the accou
  assert.equal(p.querySelector('.pv-painel-sub').textContent,'Mercado Livre · marquezini');
  assert.ok(e.row('2000016301250687').classList.contains('is-open'));assert.equal(e.row('2000016301250687').dataset.pvOpen,'resumo');assert.ok(!e.row('2000019863142634').classList.contains('is-open'));
  const campo=r=>[...e.panel().querySelectorAll('.pv-campo')].find(c=>c.querySelector('.pv-rotulo').textContent===r)?.querySelector('.pv-valor').textContent;
- assert.equal(campo('Endereço'),'Carregando…');assert.equal(campo('Cidade'),'Carregando…');assert.equal(campo('Nome'),'Cliente Marquezini');assert.equal(campo('CEP'),'01310-100');
- e.f.release('/api/erp-local/store-sales/resumo');await settle();
+ // As duas leituras a caminho: o nome da lista na hora; o resto da ficha e os totais, "Carregando…"; sem a ficha, sem o botão.
+ assert.equal(campo('Cliente'),'Cliente Marquezini');for(const r of ['CPF/CNPJ','Situação na conta','Total dos itens','Frete','Desconto','Número loja virtual','Logística','Endereço','Cidade','CEP','Comprador guardado em'])assert.equal(campo(r),'Carregando…',r);
+ assert.equal(e.panel().querySelector('[data-pv-comprador]'),null);
+ e.f.release('/api/erp-local/store-sales/resumo');e.f.release('/api/erp-local/store-sales/detail');await settle();
+ assert.deepEqual(e.calls('/api/erp-local/store-sales/detail')[0].params,{channel:'ml',store:MARQUEZINI,number:'2000016301250687'});
  assert.deepEqual(e.calls('/api/erp-local/store-sales/resumo')[0].params,{channel:'ml',store:MARQUEZINI,number:'2000016301250687'});
  assert.equal(e.calls('/api/pedidos-venda/310854/frete')[0].credentials,'same-origin');assert.equal(e.calls('/api/pedidos-venda/310854/alteracoes')[0].credentials,'same-origin');
- assert.deepEqual([...e.panel().querySelectorAll('.pv-grupo-titulo')].map(h=>h.textContent),['Cliente','Venda','Produtos','Totais','Alterações']);
+ assert.deepEqual([...e.panel().querySelectorAll('.pv-grupo-titulo')].map(h=>h.textContent),M787_TITULOS);
  assert.equal(e.css(e.panel().querySelector('.pv-grupo-titulo')).textTransform,'uppercase');assert.equal(e.css(e.panel().querySelector('.pv-rotulo')).width,'128px');
- assert.deepEqual([...e.panel().querySelectorAll('.pv-campo')].map(c=>[c.querySelector('.pv-rotulo').textContent,c.querySelector('.pv-valor').textContent]),[
-  ['Nome','Cliente Marquezini'],['Endereço','Rua X, 123 · apto 4 · Centro'],['CEP','01310-100'],['Cidade','São Paulo / SP'],
-  ['Data','27/11/2026'],['Situação','Em aberto'],['Conta','marquezini'],['Marketplace','Mercado Livre'],['Pedido marketplace','2000016301250687'],['Número','310854'],
-  ['Produtos','1.318,61'],['Desconto','3,00'],['Frete da plataforma','135,75'],['Total da venda','1.315,61']]);
+ const pares=()=>[...e.panel().querySelectorAll('.pv-campo')].map(c=>[c.querySelector('.pv-rotulo').textContent,c.querySelector('.pv-valor').textContent]);
+ assert.deepEqual(pares().filter(c=>c[0]!=='Comprador guardado em'),[
+  ['Cliente','Cliente Marquezini'],['CPF/CNPJ','52998224725'],['Conta','marquezini'],['Situação na conta','paid'],
+  ['Nº de itens','2'],['Soma das quantidades','2'],['Total dos itens','1.318,61'],['Frete','12,00'],['Frete da plataforma','135,75'],['Desconto','3,00'],['Total da venda','1.315,61'],
+  ['Número do pedido','2000016301250687'],['Data da venda','27/11/2026'],['Número loja virtual','2000016301250687'],['Origem canal venda','Mercado Livre'],['Situação','Em aberto'],
+  ['Logística','Envio pelo vendedor'],['Serviço','Logística Mercado Livre'],
+  ['Nome','Maria Recebe'],['CEP','01310-100'],['UF','SP'],['Cidade','São Paulo'],['Bairro','Centro'],['Endereço','Rua X'],['Número','123'],['Complemento','apto 4'],['Telefone','11 4000-0000'],
+  ['O que falta na leitura','Nada']]);
+ assert.match(campo('Comprador guardado em'),/^27\/11\/2026,? 12:00$/);
  assert.ok([...e.panel().querySelectorAll('.pv-campo')].find(c=>c.textContent.startsWith('Total da venda')).querySelector('strong'));
- assert.ok([...e.panel().querySelectorAll('.pv-campo')].find(c=>c.textContent.startsWith('Conta')).querySelector('.store-mark'));
+ // M-785: a Conta só com o nome. M-787: o botão do alto; sem "Rastreio", sem "Imprimir etiqueta" e sem o número do sistema.
+ assert.equal([...e.panel().querySelectorAll('.pv-campo')].find(c=>c.textContent.startsWith('Conta')).querySelector('.store-mark'),null);
+ const alto=e.panel().querySelector('.pv-painel-corpo').firstElementChild;assert.ok(alto.matches('.pv-painel-acoes'));assert.equal(alto.querySelector('[data-pv-comprador]').textContent,'Alterar cliente e endereço');
+ assert.equal(e.panel().querySelector('[data-tracking],[data-detail-label],[data-pv-rastreio],[data-pv-imprimir]'),null);assert.doesNotMatch(e.panel().textContent,/Rastreio|Imprimir etiqueta|310854/);
  // PRODUTOS: kit, as composições logo abaixo (recuadas, valor "—"), o outro kit embaixo.
  const prods=[...e.panel().querySelectorAll('.pv-tabela-produtos tbody tr')].map(tr=>[tr.className,...[...tr.children].map(td=>td.textContent.trim())]);
  assert.deepEqual(prods.map(r=>r[0]),['pv-item','pv-comp','pv-comp','pv-comp','pv-item','pv-comp']);
@@ -1200,16 +1232,25 @@ test('M-179: the Pedido marketplace opens "Pedido N" (N = the order at the accou
  e.cell('2000016301250687','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();e.key(d.body,'Escape');assert.equal(e.panel(),null);
  // Sem número do sistema: abre, sem frete, sem ALTERAÇÕES e sem chamar o DaVinci; sem comprador, "—".
  const davinci=e.f.calls.filter(c=>c.path.startsWith('/api/pedidos-venda/')).length;
+ e.f.comprador=null;
  e.cell('2611SEMNUMERO','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();
  assert.equal(e.panel().querySelector('h2').textContent,'Pedido 2611SEMNUMERO');
  assert.equal(e.f.calls.filter(c=>c.path.startsWith('/api/pedidos-venda/')).length,davinci);
  assert.equal(campo('Frete da plataforma'),'—');assert.equal(campo('Endereço'),'—');assert.equal(campo('Cidade'),'—');assert.equal(campo('CEP'),'—');
- assert.deepEqual([...e.panel().querySelectorAll('.pv-grupo-titulo')].map(h=>h.textContent),['Cliente','Venda','Produtos','Totais']);
+ assert.deepEqual([...e.panel().querySelectorAll('.pv-grupo-titulo')].map(h=>h.textContent),M787_TITULOS.filter(t=>t!=='Alterações'));
  assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,0);
- // Erro do resumo: Endereço e Cidade avisam; o resto vem da lista.
+ // Erro do resumo: os totais dele ficam "—"; o cliente, o total e os produtos vêm da lista.
  e.f.resumoResp=[503,{}];e.cell('261130KQCTTCRB','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();
- assert.equal(campo('Endereço'),'Não foi possível ler agora.');assert.equal(campo('Cidade'),'Não foi possível ler agora.');assert.equal(campo('Nome'),'Alex Douglas Oliveira Pinto');assert.equal(campo('Total da venda'),'3.095,00');
+ assert.equal(campo('Total dos itens'),'—');assert.equal(campo('Cliente'),'Alex Douglas Oliveira Pinto');assert.equal(campo('Total da venda'),'3.095,00');
  assert.match(e.panel().querySelector('.pv-tabela-produtos').textContent,/Kit DG090 \+ A001.*Celular DG090.*Carregador A001/);
+ // M-787: a ficha não achou a venda (404): as partes dela mostram "—", sem o botão; o resto do painel aparece normal.
+ e.f.resumoResp=null;e.f.comprador=M787_FICHA;e.f.detalheResp=[404,{message:'Venda não encontrada.'}];
+ e.cell('2000016301250687','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();
+ for(const r of ['CPF/CNPJ','Situação na conta','Frete','Número loja virtual','Logística','Nome','CEP','Cidade','Telefone','Comprador guardado em','O que falta na leitura'])assert.equal(campo(r),'—',r);
+ assert.equal(e.panel().querySelector('[data-pv-comprador]'),null);assert.equal(d.querySelector('.lst-erro'),null);
+ assert.deepEqual([...e.panel().querySelectorAll('.pv-grupo-titulo')].map(h=>h.textContent),M787_TITULOS);
+ assert.deepEqual(['Cliente','Total dos itens','Frete da plataforma','Total da venda','Situação'].map(campo),['Cliente Marquezini','1.318,61','135,75','1.315,61','Em aberto']);
+ assert.equal(e.panel().querySelectorAll('.pv-tabela-produtos tbody tr.pv-item').length,2);
 });
 
 // M-190: o estoque de cada produto do 310854 como a rota das ALTERAÇÕES o devolve (o Rosa sem estoque
@@ -1310,7 +1351,8 @@ test('M-180/M-190: after each sold product\'s code, "estoque N" or "sem estoque"
  // 30/11/2026: a tela diz por que não dá para alterar agora (antes só escondia o botão).
  assert.equal(e.panel().querySelector('[data-pv-sem-alterar]').textContent,'O pedido não está em aberto.');
  e.f.altResp=null;open('PO-029-1');await settle();assert.equal(e.panel().querySelector('h2').textContent,'Pedido PO-029-1');assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,0);assert.equal(e.panel().querySelector('[data-pv-sem-alterar]'),null,'cópia: nem botão nem motivo');
- assert.doesNotMatch(e.panel().textContent,/\blojas?\b|Bling/i);
+ // M-787: "Número loja virtual" é o rótulo da ficha aprovada pelo dono; fora ele, nada diz loja nem cita o Bling.
+ assert.doesNotMatch(e.panel().textContent.replace('Número loja virtual',''),/\blojas?\b|Bling/i);
 });
 
 test('M-188: "Incluir" at the right of PRODUTOS (only with pode_incluir); the box at the end lists products with stock (1, without the order\'s); the new line with Qtd 1 and 0,01, Produtos and Desconto +0,01, the same total; ALTERAÇÕES; reopening keeps it',async()=>{
@@ -1322,8 +1364,8 @@ test('M-188: "Incluir" at the right of PRODUTOS (only with pode_incluir); the bo
  e.key(d.body,'Escape');e.f.altExtra['310854']=PODE_TUDO;open('2000016301250687');await settle();
  const incluir=()=>e.panel().querySelector('[data-pv-incluir]');
  assert.equal(incluir().textContent,'Incluir');assert.ok(incluir().classList.contains('pv-botao'));
- const cabeca=incluir().closest('.pv-grupo-cabeca');assert.equal(cabeca.querySelector('.pv-grupo-titulo').textContent,'Produtos');
- assert.equal(e.css(cabeca).justifyContent,'space-between');assert.equal(incluir().previousElementSibling.textContent,'Produtos','à direita do título');
+ const cabeca=incluir().closest('.pv-grupo-cabeca');assert.equal(cabeca.querySelector('.pv-grupo-titulo').textContent,'Itens do pedido de venda');
+ assert.equal(e.css(cabeca).justifyContent,'space-between');assert.equal(incluir().previousElementSibling.textContent,'Itens do pedido de venda','à direita do título');
  // O pv-botao (28px, 12px/500, raio 8px; o peso o jsdom não resolve com o `font:inherit` antes dele).
  const b=e.css(incluir());assert.deepEqual([b.height,b.fontSize,b.borderRadius,b.backgroundColor],['28px','12px','8px','rgb(255, 255, 255)']);
  incluir().click();
@@ -1358,20 +1400,21 @@ test('M-188: "Incluir" at the right of PRODUTOS (only with pode_incluir); the bo
  const itens=linhasDosProdutos(e).filter(r=>r[0]==='pv-item');
  assert.deepEqual(itens.at(-1),['pv-item','Carregador A001a001.pi · estoque 4 · Alterar','1','0,01','']);
  assert.ok(e.panel().querySelector('.pv-tabela-produtos tbody').lastElementChild.querySelector('[data-pv-tirar]'),'a linha incluída também tem lixeira');
- assert.deepEqual(['Produtos','Desconto','Total da venda'].map(r=>campoDe(e,r)),['1.318,62','3,01','1.315,61']);
+ assert.deepEqual(['Total dos itens','Desconto','Total da venda'].map(r=>campoDe(e,r)),['1.318,62','3,01','1.315,61']);
  assert.equal(e.panelRows().find(r=>r[2]&&r[2].startsWith('Produto incluído'))[2],'Produto incluído: Carregador A001 (a001.pi) · Qtd 1 · 0,01');
  // Reabrir: a mesma lista e os mesmos totais, pelas ALTERAÇÕES.
  e.key(d.body,'Escape');open('2000016301250687');await settle();
  assert.deepEqual(linhasDosProdutos(e).filter(r=>r[0]==='pv-item').at(-1),['pv-item','Carregador A001a001.pi · estoque 4 · Alterar','1','0,01','']);
- assert.deepEqual(['Produtos','Desconto','Total da venda'].map(r=>campoDe(e,r)),['1.318,62','3,01','1.315,61']);
+ assert.deepEqual(['Total dos itens','Desconto','Total da venda'].map(r=>campoDe(e,r)),['1.318,62','3,01','1.315,61']);
  // Sem desconto antes: o Desconto aparece com 0,01.
  e.key(d.body,'Escape');e.f.resumoResp=[200,{...RESUMO['2000016301250687'],totais:{produtos:'1318.61',desconto:null,total:'1318.61'}}];open('2000016301250687');await settle();
- assert.deepEqual(['Produtos','Desconto','Total da venda'].map(r=>campoDe(e,r)),['1.318,62','0,01','1.318,61']);
+ assert.deepEqual(['Total dos itens','Desconto','Total da venda'].map(r=>campoDe(e,r)),['1.318,62','0,01','1.318,61']);
  // Esc fecha só a caixa.
  incluir().click();assert.ok(caixa());e.key(busca(),'Escape');assert.equal(caixa(),null);assert.ok(e.panel());
  // Cópia: nada de "Incluir".
  e.f.altExtra['303455']=PODE_TUDO;open('PO-029-1');await settle();assert.equal(e.panel().querySelector('[data-pv-incluir]'),null);
- assert.doesNotMatch(e.panel().textContent,/\blojas?\b|Bling/i);
+ // M-787: "Número loja virtual" é o rótulo da ficha aprovada pelo dono; fora ele, nada diz loja nem cita o Bling.
+ assert.doesNotMatch(e.panel().textContent.replace('Número loja virtual',''),/\blojas?\b|Bling/i);
 });
 
 test('M-189: a gray trash button (24px, 14px icon) in a 28px column on each sold product with 2 or more; the question under the product; Tirar sends sku and sku_recebe; the line leaves, the value goes to the one that stays, totals equal; one product left, no trash',async()=>{
@@ -1410,7 +1453,7 @@ test('M-189: a gray trash button (24px, 14px icon) in a 28px column on each sold
  assert.equal(e.notice(),'Produto tirado do pedido 2000016301250687.');
  // A linha sai (com as composições); o Preto fica com 678,88 + 639,73; os totais iguais; sem lixeira.
  assert.deepEqual(linhasDosProdutos(e),[['pv-item','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Pretob115.16.20.24 · estoque 7 · Alterar','1','1.318,61'],['pv-comp','Mala 16b115.16','1','—']]);
- assert.deepEqual(['Produtos','Desconto','Total da venda'].map(r=>campoDe(e,r)),['1.318,61','3,00','1.315,61']);
+ assert.deepEqual(['Total dos itens','Desconto','Total da venda'].map(r=>campoDe(e,r)),['1.318,61','3,00','1.315,61']);
  assert.equal(lixeiras().length,0);assert.deepEqual([...e.panel().querySelectorAll('.pv-tabela-produtos thead th')].map(th=>th.textContent),['Produto','Qtd','Valor total']);
  assert.equal(e.panelRows().find(r=>r[2]&&r[2].startsWith('Produto tirado'))[2],'Produto tirado: Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa (b112.16.20.24) · Qtd 1 · 639,73; o valor passou para b115.16.20.24');
  // Reabrir: o mesmo, pelas ALTERAÇÕES (todas, da mais antiga para a mais nova).
@@ -1634,7 +1677,7 @@ test('M-304: "Abrir produto" — inside DaVinci the click asks the frame (erp-ab
 test('30/11: the summary shows the situation DaVinci has NOW (a robot may have moved the order after the list was read): VENDA and the list cell follow, the list is not read again; the old route changes nothing',async()=>{
  const e=await setup(),d=e.d,P=()=>e.panel();
  const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
- const venda=()=>[...P().querySelectorAll('.pv-grupo')].find(g=>g.querySelector('.pv-grupo-titulo').textContent==='Venda').textContent;
+ const venda=()=>[...P().querySelectorAll('.pv-grupo')].find(g=>g.querySelector('.pv-grupo-titulo').textContent==='Detalhes da venda').textContent;
  // A lista diz Em aberto; o robô já levou o pedido para Em digitação.
  assert.equal(e.cell('2000019863142634','Situação').textContent.trim(),'Em aberto');
  e.f.sit['311214']={situacao:{id:21,nome:'Em digitação'},destinos:[],pode_mudar:true,motivo:null};
@@ -1647,7 +1690,7 @@ test('30/11: the summary shows the situation DaVinci has NOW (a robot may have m
  assert.match(P().querySelector('[data-pv-sem-alterar]').textContent,/^O pedido está em Em digitação\./);
  // A mesma situação da lista: nada muda. Rota de antes (sem `situacao`): fica a da lista.
  e.f.altResp=null;open('2000016301250687');await settle();assert.match(venda(),/SituaçãoEm aberto/);
- e.f.situacoesResp=[503,{}];open('261130KQCTTCRB');await settle();assert.match(venda(),/SituaçãoEm aberto/);assert.match(P().textContent,/Produtos/,'o resumo abre mesmo sem essa leitura');
+ e.f.situacoesResp=[503,{}];open('261130KQCTTCRB');await settle();assert.match(venda(),/SituaçãoEm aberto/);assert.match(P().textContent,/Itens do pedido de venda/,'o resumo abre mesmo sem essa leitura');
  // Venda sem número do sistema: nenhuma rota do DaVinci é chamada.
  const antes=e.f.calls.filter(c=>c.path.startsWith('/api/pedidos-venda/')).length;open('2611SEMNUMERO');await settle();
  assert.equal(e.f.calls.filter(c=>c.path.startsWith('/api/pedidos-venda/')).length,antes);
@@ -1674,9 +1717,9 @@ test('01/12: Status shows what Logística keeps of each order on the page (the a
  assert.deepEqual(lote().map(c=>[c.method,c.body,c.credentials]),[['POST',{numeros:['303455','310854','311214','311299']},'same-origin']]);
  assert.equal(e.css(d.querySelector('table.pv-grid col.pv-col-status')).width,PV_STATUS_LARGURA);
  // 03/12/2026: num navegador de verdade o Status usa a sobra da tela (150 a 320px); com o painel aberto desconta os 480px dele.
- // (Logística no Layout) A sobra é a das colunas à vista (--pv-outras, gravada pelo pvAfterRender; 1408px = as padrão,
+ // (Logística no Layout) A sobra é a das colunas à vista (--pv-outras, gravada pelo pvAfterRender; 1492px = as padrão,
  // com o Reembolso da M-696; eram 1312px).
- assert.match(realCss,/\.pv-grid \.pv-col-status\{width:150px;width:clamp\(150px,calc\(100vw - var\(--pv-outras,1408px\) - 48px\),320px\)\}body\[data-painel-lateral\] \.pv-grid \.pv-col-status\{width:150px;width:clamp\(150px,calc\(100vw - var\(--pv-outras,1408px\) - 528px\),320px\)\}/);
+ assert.match(realCss,/\.pv-grid \.pv-col-status\{width:150px;width:clamp\(150px,calc\(100vw - var\(--pv-outras,1492px\) - 48px\),320px\)\}body\[data-painel-lateral\] \.pv-grid \.pv-col-status\{width:150px;width:clamp\(150px,calc\(100vw - var\(--pv-outras,1492px\) - 528px\),320px\)\}/);
  const b=e.cell('2000016301250687','Status').querySelector('[data-pv-status]');
  assert.equal(b.textContent,'Pago | Enviado');assert.equal(b.title,'Pago | Enviado — clique para ver o status e o envio');
  assert.equal(e.cell('2000019863142634','Status').textContent,'Pago | Pronto para enviar | Etiqueta impressa');
@@ -1753,17 +1796,17 @@ test('01/12: Status shows what Logística keeps of each order on the page (the a
 test('09/12: Localização is a Layout column of its own (off at first, after Envio, with the tip that says where the text comes from): the same reading of Status, the whole text in the tip, "—" where there is none; it reads the DaVinci even with Status and Envio off; no "Filtrar"; the Excel never takes it',async()=>{
  const e=await setup(),d=e.d,lote=()=>e.calls('/api/pedidos-venda/logistica');
  assert.equal(e.headers().includes('Localização'),false,'começa desmarcada');
- // No Layout: a linha depois do Envio, desmarcada, com a dica e sem "Filtrar".
+ // No Layout: a linha depois do Status (M-786: no grupo Logística), desmarcada, com a dica e sem "Filtrar".
  const caixa=e.menu('layout'),linhas=[...caixa.querySelectorAll('[data-pv-layout-row]')].map(r=>r.dataset.pvLayoutRow);
- assert.deepEqual(linhas.slice(linhas.indexOf('envio'),linhas.indexOf('envio')+3),['envio','localizacao','logistica']);
+ assert.deepEqual(linhas.slice(linhas.indexOf('status'),linhas.indexOf('status')+4),['status','localizacao','previsao_entrega','logistica']);
  const linha=caixa.querySelector('[data-pv-layout-row="localizacao"]');
  assert.equal(linha.querySelector('label').textContent,'Localização');assert.equal(linha.querySelector('[data-pv-column]').checked,false);
  assert.equal(linha.querySelector('label').title,'Onde o envio está: o último movimento dos Correios ou, sem Correios, a situação do envio na plataforma (não o local físico)');
  assert.equal(linha.querySelector('[data-pv-layout-filter]'),null);
- // Marcada: a coluna entra depois do Envio, com a largura pedida, sem ler nada de novo (é a leitura do Status).
+ // Marcada: a coluna entra depois do Status (M-786: no grupo Logística), com a largura pedida, sem ler nada de novo (é a leitura do Status).
  const antes=lote().length,listas=e.lists().length;
  e.columns(['localizacao']);await settle();
- const titulos=e.headers();assert.deepEqual(titulos.slice(titulos.indexOf('Envio'),titulos.indexOf('Envio')+3),['Envio','Localização','Prev. entrega']);
+ const titulos=e.headers();assert.deepEqual(titulos.slice(titulos.indexOf('Status'),titulos.indexOf('Status')+3),['Status','Localização','Prev. entrega']);
  assert.equal(lote().length,antes);assert.equal(e.lists().length,listas);
  assert.match(realCss,/\.pv-grid \.pv-col-localizacao\{width:220px\}/);
  const longa='Objeto em transferência — de Unidade de Tratamento, CAJAMAR/SP para Unidade de Distribuição, SAO PAULO/SP';
@@ -1810,9 +1853,9 @@ test('03/12: the Logística filter left the bar for the Layout ("Filtrar" of the
  assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Layout','Excel','Atualizar']);
  assert.equal(botao('logistica'),null);
  assert.equal(d.querySelector('[data-pv-urgentes]'),null);assert.equal(d.getElementById('pv-bar').nextElementSibling.classList.contains('pv-split'),true);
- // No Layout: a linha Logística, desmarcada, com a explicação na dica e o "Filtrar".
+ // No Layout: a linha Monitorar (M-786: era "Logística"), desmarcada, com a explicação na dica e o "Filtrar".
  const linha=e.menu('layout').querySelector('[data-pv-layout-row="logistica"]');
- assert.equal(linha.querySelector('label').textContent,'Logística');assert.equal(linha.querySelector('[data-pv-column]').checked,false);
+ assert.equal(linha.querySelector('label').textContent,'Monitorar');assert.equal(linha.querySelector('[data-pv-column]').checked,false);
  assert.equal(linha.querySelector('label').title,'Pedidos que a Logística destaca: problemas, sem regra, divergência, Correios parados e monitorar');
  assert.equal(link().textContent,'Filtrar');assert.equal(link().classList.contains('is-on'),false);assert.equal(layoutLigado(),false);
  // O "Filtrar": Marcar todas · Limpar, uma caixinha por grupo com a contagem (a explicação na dica; o grave em vermelho) e a nota.
@@ -1851,7 +1894,7 @@ test('03/12: the Logística filter left the bar for the Layout ("Filtrar" of the
  e.change(e.option('data-pv-option','plataforma','ml'),false);await settle();
  // A coluna ligada não muda o filtro.
  e.columns(['logistica']);await settle();
- assert.deepEqual(e.last().numeros,['303455','310854','311299']);assert.ok(e.headers().includes('Logística'));
+ assert.deepEqual(e.last().numeros,['303455','310854','311299']);assert.ok(e.headers().includes('Monitorar'));
  // Limpar desmarca tudo e a Situação volta a valer; Marcar todas é filtro (os pedidos de todos os grupos).
  e.filter('logistica').querySelector('[data-pv-lnone="logistica"]').click();await settle();
  assert.equal('numeros' in e.last(),false);assert.deepEqual(e.last().situacoes,[6]);assert.equal(link().textContent,'Filtrar');assert.equal(layoutLigado(),false);
@@ -1912,27 +1955,28 @@ test('03/12: the Logística filter left the bar for the Layout ("Filtrar" of the
  e.filter('logistica').querySelector('[data-pv-lnone="logistica"]').click();await settle();await settle();
  assert.equal(d.querySelector('.lst-erro'),null);assert.equal('numeros' in e.last(),false);assert.deepEqual(e.last().situacoes,[6]);assert.equal(link().textContent,'Filtrar');assert.equal(layoutLigado(),false);
 });
-test('03/12: the Logística column (off by default, after Envio, 170px) says which Logística groups each order is in, one per line in the filter order, the grave one in red and the explanation in the tip; the order without the system number is found by the marketplace one; an order in none shows "—"; Atualizar follows the new groups; without the read it shows "—" and says why; the Excel never takes it',async()=>{
+// M-786 (11/12/2026): a coluna passou a se chamar "Monitorar" e a célula diz só "Atenção" (em vermelho se algum grupo
+// é grave); os grupos, com as explicações, ficam na dica.
+test('03/12 (M-786): the Monitorar column (the old Logística; off by default, last of the Logística group, 96px) says only "Atenção" when the order is in any Logística group, red when one of them is grave, with the groups and their explanations in the tip; the order without the system number is found by the marketplace one; an order in none shows "—"; Atualizar follows the new groups; without the read it shows "—" and says why; the Excel never takes it',async()=>{
  const e=await setup(),d=e.d;
- assert.equal(e.headers().includes('Logística'),false,'começa desmarcada');
+ assert.equal(e.headers().includes('Monitorar'),false,'começa desmarcada');assert.equal(e.headers().includes('Logística'),false);
  e.columns(['logistica']);await settle();
- // M-696 (10/12/2026): o Reembolso (96px, padrão) depois do Total.
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Reembolso','Situação','Status','Envio','Logística','Prev. entrega','Conta','Imprimir']);
- assert.equal(e.css(d.querySelector('table.pv-grid col.pv-col-logistica')).width,'170px');
- assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),`${1408+170}px`,'com a Logística à vista o Status conta com ela');
- assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+96+196+150+104+170+96+170+104}px`);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Monitorar','Envio','Imprimir','Reembolso']);
+ assert.equal(e.css(d.querySelector('table.pv-grid col.pv-col-logistica')).width,'96px');
+ assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),`${1492+96}px`,'com a Monitorar à vista o Status conta com ela');
+ assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${1642+96}px`);
  assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).logistica,true,'a escolha fica neste navegador');
  assert.equal(e.calls('/api/pedidos-venda/logistica/urgentes').length,1,'a mesma leitura do filtro; ligar a coluna não lê de novo');
- const linhas=n=>[...e.cell(n,'Logística').querySelectorAll('.pv-linha')];
- assert.ok(e.cell('2000016301250687','Logística').classList.contains('pv-multi'));
- assert.deepEqual(linhas('2000016301250687').map(l=>[l.textContent,l.classList.contains('pv-log-grave')]),[['Problemas sem chamado',true],['Problemas',false],['Correios parados',false]]);
- assert.equal(e.css(linhas('2000016301250687')[0]).color,'rgb(190, 18, 60)');assert.notEqual(e.css(linhas('2000016301250687')[1]).color,'rgb(190, 18, 60)');
- assert.equal(linhas('2000016301250687')[0].title,'Problemas sem chamado: Situação "Problemas" e nenhum chamado aberto: ninguém está olhando.');
- assert.equal(linhas('2000016301250687')[2].title,'Correios parados: Sem movimento nos Correios há mais de 3 dias e ainda sem entrega.');
- assert.deepEqual(linhas('261130KQCTTCRB').map(l=>l.textContent),['Divergência']);
- assert.deepEqual(linhas('PO-029-1').map(l=>l.textContent),['Problemas']);
- assert.deepEqual(linhas('2000019863142634').map(l=>l.textContent),['Monitorar']);
- assert.equal(e.cell('2611SEMNUMERO','Logística').textContent,'—');assert.equal(e.cell('2611SEMNUMERO','Logística').title,'');
+ const cel=n=>e.cell(n,'Monitorar'),grupos=n=>cel(n).dataset.pvMonitorar.split(' '),grave=n=>cel(n).querySelector('.pv-linha').classList.contains('pv-log-grave');
+ // Em três grupos, um deles grave: "Atenção" em vermelho; a dica lista os três, um por linha, na ordem do filtro.
+ assert.equal(cel('2000016301250687').textContent,'Atenção');assert.equal(grave('2000016301250687'),true);
+ assert.equal(e.css(cel('2000016301250687').querySelector('.pv-linha')).color,'rgb(190, 18, 60)');
+ assert.deepEqual(grupos('2000016301250687'),['problemas_sem_chamado','problemas','correios_parado']);
+ assert.equal(cel('2000016301250687').title,'Problemas sem chamado: Situação "Problemas" e nenhum chamado aberto: ninguém está olhando.\nProblemas: Todos os pedidos na situação "Problemas".\nCorreios parados: Sem movimento nos Correios há mais de 3 dias e ainda sem entrega.');
+ // Num grupo só, sem grave: "Atenção" na cor de sempre.
+ for(const [n,g] of [['261130KQCTTCRB','divergencia'],['PO-029-1','problemas'],['2000019863142634','monitorar']]){assert.equal(cel(n).textContent,'Atenção');assert.deepEqual(grupos(n),[g]);assert.equal(grave(n),false);assert.notEqual(e.css(cel(n).querySelector('.pv-linha')).color,'rgb(190, 18, 60)');}
+ assert.equal(cel('261130KQCTTCRB').title,'Divergência: A plataforma e o rastreio dizem coisas diferentes.');
+ assert.equal(cel('2611SEMNUMERO').textContent,'—');assert.equal(cel('2611SEMNUMERO').title,'');
  // Mesmo com a coluna à vista, sem nada marcado no "Filtrar" a lista é a de sempre.
  assert.deepEqual(e.last().situacoes,[6]);assert.equal('numeros' in e.last(),false);
  // O Excel não leva a coluna (como Status e Envio).
@@ -1943,20 +1987,20 @@ test('03/12: the Logística column (off by default, after Envio, 170px) says whi
  e.f.urgentes.grupos[2]={...e.f.urgentes.grupos[2],pedidos:1,numeros:['311299']};
  e.f.urgentes.grupos[5]={...e.f.urgentes.grupos[5],pedidos:2,numeros:['2611SEMNUMERO','311214']};
  d.querySelector('[data-pv-refresh]').click();await settle();await settle();
- assert.deepEqual(linhas('261130KQCTTCRB').map(l=>l.textContent),['Sem regra']);
- assert.deepEqual(linhas('2611SEMNUMERO').map(l=>l.textContent),['Monitorar']);
+ assert.deepEqual(grupos('261130KQCTTCRB'),['sem_regra']);
+ assert.deepEqual([cel('2611SEMNUMERO').textContent,grupos('2611SEMNUMERO')],['Atenção',['monitorar']]);
  // O mesmo pedido com dois casos (um pelo número do sistema, outro pelo do marketplace): a célula junta os
  // grupos dos dois, na ordem do filtro (a lista do ERP aceita os dois números).
  e.f.urgentes.grupos[0]={...e.f.urgentes.grupos[0],pedidos:2,numeros:['261130KQCTTCRB','310854']};
  d.querySelector('[data-pv-refresh]').click();await settle();await settle();
- assert.deepEqual(linhas('261130KQCTTCRB').map(l=>l.textContent),['Problemas sem chamado','Sem regra']);
+ assert.deepEqual([grupos('261130KQCTTCRB'),grave('261130KQCTTCRB')],[['problemas_sem_chamado','sem_regra'],true]);
  // Sem a leitura (fora do ar): "—" com o motivo na dica; sem filtro marcado, a lista não reclama.
  e.f.urgentesErro=true;d.querySelector('[data-pv-refresh]').click();await settle();await settle();
- assert.equal(e.cell('2000016301250687','Logística').textContent,'—');assert.equal(e.cell('2000016301250687','Logística').title,'Não foi possível ler a Logística agora.');
+ assert.equal(e.cell('2000016301250687','Monitorar').textContent,'—');assert.equal(e.cell('2000016301250687','Monitorar').title,'Não foi possível ler a Logística agora.');
  assert.equal(d.querySelector('.lst-erro'),null);
  // A leitura volta: a célula também.
  e.f.urgentesErro=false;d.querySelector('[data-pv-refresh]').click();await settle();await settle();
- assert.deepEqual(linhas('2000016301250687').map(l=>l.textContent),['Problemas sem chamado','Problemas','Correios parados']);
+ assert.deepEqual([cel('2000016301250687').textContent,grupos('2000016301250687')],['Atenção',['problemas_sem_chamado','problemas','correios_parado']]);
  // Desmarcar no Layout tira a coluna.
  e.columns([]);e.change(d.querySelector('[data-pv-column="logistica"]'),false);await settle();
  assert.equal(e.headers().includes('Logística'),false);assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).logistica,false);
@@ -1973,7 +2017,7 @@ test('01/12 (03/12): with an API that does not have the Logística route yet the
  box.querySelector('[data-pv-lall="logistica"]').click();await settle();
  assert.equal(e.lists().length,listas,'nada mudou na lista');assert.equal(d.querySelector('[data-pv-layout-filter="logistica"]').textContent,'Filtrar');assert.equal(d.querySelector('.lst-erro'),null);
  e.columns(['logistica']);await settle();
- assert.equal(e.cell('261130KQCTTCRB','Logística').textContent,'—');assert.equal(e.cell('261130KQCTTCRB','Logística').title,'Não foi possível ler a Logística agora.');
+ assert.equal(e.cell('261130KQCTTCRB','Monitorar').textContent,'—');assert.equal(e.cell('261130KQCTTCRB','Monitorar').title,'Não foi possível ler a Logística agora.');
  // A leitura a caminho: "Carregando…"; quando chega, as caixinhas.
  const h=await setup({hold:['/api/pedidos-venda/logistica/urgentes']});
  assert.equal(h.filter('logistica').querySelector('.p2-layout-values').textContent,'Carregando…');
@@ -1989,9 +2033,9 @@ test('01/12: Pedidos 2 draws at once and asks for its list together with the sta
  // M-693/M-696 (10/12/2026): o título "Pedidos" e o Reembolso (96px) depois do Total.
  assert.equal(d.querySelector('header h1').textContent,'Pedidos');assert.ok(d.getElementById('pv-bar'));
  assert.equal(d.querySelectorAll('tr[data-pv-row]').length,5,'a lista aparece sem esperar o estado');
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Reembolso','Situação','Status','Envio','Prev. entrega','Conta','Imprimir']);
- assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+96+104+196+150+96+170+104}px`);
- assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),'1408px','as outras colunas padrão, fora o Status');
+ assert.deepEqual(e.headers(),M786_VISTAS_TITULOS);
+ assert.equal(d.querySelector('table.pv-grid').style.minWidth,'1642px');
+ assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),'1492px','as outras colunas padrão, fora o Status');
  assert.equal(e.cell('261130KQCTTCRB','Situação').textContent,'Em aberto','os nomes das situações vêm com a lista');
  assert.equal(e.cell('2000016301250687','Status').textContent,'Pago | Enviado');assert.equal(e.calls('/api/pedidos-venda/logistica').length,1);
  assert.equal(e.notice(),'');
@@ -2059,7 +2103,7 @@ test('M-177: with a filter that needs DaVinci on, Atualizar reads the list again
 test('02/12: the "Envio" column says how each order ships: what the platform said, or the account registration (grey, said in the hint); Flex in bold; nothing known stays "—"; it comes in the same batch read of Status',async()=>{
  const e=await setup(),d=e.d,cel=n=>e.cell(n,'Envio');
  assert.equal(e.css(d.querySelector('table.pv-grid col.pv-col-envio')).width,'104px');
- assert.equal(e.headers()[e.headers().indexOf('Status')+1],'Envio');
+ assert.equal(e.headers()[e.headers().indexOf('Prev. entrega')+1],'Envio');
  // O que a plataforma disse: o modo e, na dica, o dado dela.
  assert.equal(cel('2000019863142634').textContent,'Flex');assert.ok(cel('2000019863142634').classList.contains('is-flex'));assert.equal(e.css(cel('2000019863142634')).fontWeight,'600');
  assert.equal(cel('2000019863142634').querySelector('button[data-pv-envio]').title,'Flex: a plataforma informa "self_service" — clique para ver o envio, o status e o chamado');
@@ -2345,7 +2389,7 @@ test('08/12: the button of Imprimir etiqueta, in the theme colour, opens the lab
  const e=etqJanela(await setup({expedicao:{'311214':etq({nf_caixa:true}),'310854':etq({compartilhado:true})},guardado:{'erp.pedidos2.colunas':ETQ_LIGADAS}})),d=e.d,ML='2000019863142634',KIT='2000016301250687';
  const abertas=[];e.w.open=(...a)=>{abertas.push(a);return null;};
  const clicar=n=>{const a=e.cell(n,'Imprimir').querySelector('a[data-pv-imprimir]'),ev=new e.w.MouseEvent('click',{bubbles:true,cancelable:true});a.dispatchEvent(ev);return ev.defaultPrevented;};
- assert.equal(e.headers().at(-3),'Imprimir','de fábrica, logo antes da Etiqueta');
+ assert.equal(e.headers()[e.headers().indexOf('Etiqueta')-1],'Imprimir','de fábrica, logo antes da Etiqueta');
  const link=e.cell(ML,'Imprimir').querySelector('a[data-pv-imprimir]');
  assert.deepEqual([link.textContent,link.getAttribute('href'),link.target,link.rel,link.className],['Imprimir','/api/estoque/pedidos/311214/etiqueta','_blank','noopener','pv-imprimir']);
  assert.equal(link.title,'Saem 3 páginas: etiqueta, NF de 1% (vai com a etiqueta) e NF de 100% — a última vai DENTRO DA CAIXA');
@@ -2470,16 +2514,16 @@ test('11/12: an order in Aguardando cancelamento or Cancelado shows the short na
 // 08/12/2026 (Marco, ao lado da lista do Controle de Estoque, que começa no pedido mais antigo: "qual a ordem
 // utilizada, como podemos chegar num comum"): a lista abre como sempre e o clique no cabeçalho pede outra ordem
 // ao servidor (`ordem`), que ordena antes de cortar a página.
-test('08/12: the list opens newest first; the click on the Data header asks the server for the oldest first, from the first page and keeping the marked ones, and the arrow and the tip say the order; Número orders by the system number; the Excel and the labels of the marked ones follow the order; nothing of it is saved',async()=>{
+test('08/12: the list opens newest first; the click on the Data header asks the server for the oldest first, from the first page and keeping the marked ones, and the arrow and the tip say the order; the Excel and the labels of the marked ones follow the order; nothing of it is saved',async()=>{
  const e=etqJanela(await setup({expedicao:{'311214':etq(),'310854':etq()},guardado:{'erp.pedidos2.colunas':'{"numero":true}'}})),d=e.d,ML='2000019863142634',KIT='2000016301250687';
  const th=k=>d.querySelector(`th[data-column="${k}"]`),bt=k=>th(k).querySelector('button[data-pv-ordenar]'),linhas=()=>[...d.querySelectorAll('tr[data-pv-row]')].map(tr=>tr.dataset.pvRow.split('|').at(-1));
  const guardado=()=>JSON.stringify(Array.from({length:e.w.localStorage.length},(_,i)=>e.w.localStorage.key(i)).sort().map(k=>[k,e.w.localStorage.getItem(k)]));
  const antes=guardado(),fabrica=linhas();assert.equal(fabrica.length,5);
- // Só Data e Número ordenam. De fábrica: Data, a compra mais recente primeiro (nada vai no pedido da lista).
- assert.deepEqual([...d.querySelectorAll('[data-pv-ordenar]')].map(b=>b.dataset.pvOrdenar),['data','numero']);
+ // Só a Data ordena (e a Quantidade, quando à vista); M-786: a coluna Número saiu, mesmo guardada como marcada neste
+ // navegador. De fábrica: Data, a compra mais recente primeiro (nada vai no pedido da lista).
+ assert.deepEqual([...d.querySelectorAll('[data-pv-ordenar]')].map(b=>b.dataset.pvOrdenar),['data']);assert.equal(th('numero'),null);
  assert.deepEqual([bt('data').textContent,bt('data').type,th('data').getAttribute('aria-sort')],['Data','button','descending']);
  assert.equal(bt('data').title,'Na ordem: a compra mais recente primeiro. Clique para ver a compra mais antiga primeiro.');assert.equal(bt('data').querySelectorAll('svg[aria-hidden="true"]').length,1);
- assert.equal(bt('numero').title,'Clique para ordenar: o menor número primeiro.');assert.equal(bt('numero').querySelector('svg'),null);assert.equal(th('numero').hasAttribute('aria-sort'),false);
  assert.equal('ordem' in e.last(),false);assert.equal(e.css(bt('data')).display,'inline-flex');assert.ok(bt('data').classList.contains('pv-link'));
  // Na 2ª página, com um pedido marcado: o clique na Data pede a mais antiga primeiro, da 1ª página; o marcado fica.
  e.change(e.row(ML).querySelector('[data-pv-pick]'),true);d.querySelector('[data-pv-page="1"]').click();await settle();
@@ -2493,21 +2537,14 @@ test('08/12: the list opens newest first; the click on the Data header asks the 
  e.change(e.row(KIT).querySelector('[data-pv-pick]'),true);
  d.querySelector('[data-pv-etiquetas="etiquetas"]').click();await settle();await settle();
  assert.deepEqual(e.calls(ETQ_ROTA).at(-1).body.pedidos,['310854','311214']);
- // Outro clique volta à de fábrica; o Número entra pelo menor e inverte; a Data volta pela mais recente.
+ // Outro clique volta à de fábrica.
  bt('data').click();await settle();
  assert.equal('ordem' in e.last(),false);assert.equal(th('data').getAttribute('aria-sort'),'descending');assert.deepEqual(linhas(),fabrica);
- bt('numero').click();await settle();
- assert.equal(e.last().ordem,'numero_asc');assert.equal(th('numero').getAttribute('aria-sort'),'ascending');assert.equal(th('data').hasAttribute('aria-sort'),false);assert.equal(bt('data').querySelector('svg'),null);
- assert.equal(bt('numero').title,'Na ordem: o menor número primeiro. Clique para ver o maior número primeiro.');assert.equal(bt('data').title,'Clique para ordenar: a compra mais recente primeiro.');
- bt('numero').click();await settle();
- assert.equal(e.last().ordem,'numero_desc');assert.equal(th('numero').getAttribute('aria-sort'),'descending');assert.equal(bt('numero').querySelectorAll('svg').length,1);
- bt('data').click();await settle();
- assert.equal('ordem' in e.last(),false);assert.equal(th('data').getAttribute('aria-sort'),'descending');
  // A escolha não fica guardada e nenhum texto novo cita o Bling.
- assert.equal(guardado(),antes);assert.doesNotMatch(th('data').outerHTML+th('numero').outerHTML,/bling/i);
+ assert.equal(guardado(),antes);assert.doesNotMatch(th('data').outerHTML,/bling/i);
  // Qtd (marcada no Layout): entra pela maior quantidade, o 2º clique inverte; a Data volta à de fábrica.
  e.columns(['qtd']);await settle();d.querySelector('[data-pv-menu="layout"]').click();await settle();
- assert.deepEqual([...d.querySelectorAll('[data-pv-ordenar]')].map(b=>b.dataset.pvOrdenar),['data','numero','qtd']);
+ assert.deepEqual([...d.querySelectorAll('[data-pv-ordenar]')].map(b=>b.dataset.pvOrdenar),['data','qtd']);
  assert.equal(bt('qtd').title,'Clique para ordenar: a maior quantidade primeiro.');
  bt('qtd').click();await settle();
  assert.equal(e.last().ordem,'qtd_desc');assert.equal(th('qtd').getAttribute('aria-sort'),'descending');assert.equal(bt('qtd').title,'Na ordem: a maior quantidade primeiro. Clique para ver a menor quantidade primeiro.');
@@ -2600,17 +2637,17 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  // A barra: sem Envio e sem Excel; a contagem de sempre.
  assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Layout','Atualizar']);
  assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos · 0 selecionados');
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Prev. entrega','Conta','Imprimir']);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir']);
  // O Layout: as colunas do registro do servidor, na ordem, com o mesmo nome; "Filtrar" só nas quatro que não pedem o cadastro do ERP.
  const registro=pedidosDoServidor();
- assert.equal(registro.tela,'erp_pedidos');assert.equal(registro.colunas.length,23);
+ assert.equal(registro.tela,'erp_pedidos');assert.equal(registro.colunas.length,22);
  assert.deepEqual(e.n.colunas(),registro.colunas);
  d.querySelector('[data-pv-menu="layout"]').click();
  assert.deepEqual(e.linhas(),registro.colunas.map(c=>c[0]));
  assert.deepEqual([...d.querySelectorAll('[data-pv-layout-row] label')].map(l=>l.textContent),registro.colunas.map(c=>c[1]));
- assert.deepEqual([...d.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),['produtos_categoria','tag_envio','etiqueta','rastreamento']);
- assert.deepEqual(e.n.filtra().sort(),['etiqueta','produtos_categoria','rastreamento','tag_envio']);
- e.columns(['etiqueta','rastreamento']);await settle();
+ assert.deepEqual([...d.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),['plataforma','produtos_categoria','etiqueta','tag_envio']);
+ assert.deepEqual(e.n.filtra().sort(),['etiqueta','plataforma','produtos_categoria','tag_envio']);
+ e.columns(['etiqueta']);await settle();
  // Número, cliente e situação são só texto; a etiqueta da conta não baixa; nada de "Ler na conta".
  const numero=e.row(ML).querySelector('.pv-numero .pv-num');
  assert.equal(numero.tagName,'SPAN');assert.equal(numero.textContent,ML);assert.equal(numero.title,`${ML} · Pronto para envio`);
@@ -2618,7 +2655,8 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  assert.equal(e.cell(ML,'Cliente').textContent,'Cliente Forpaper');assert.equal(e.cell(ML,'Cliente').querySelector('button'),null);
  assert.equal(e.cell(ML,'Situação').textContent,'Em aberto');assert.equal(e.cell(ML,'Situação').querySelector('button'),null);
  assert.match(e.cell(ML,'Etiqueta').textContent,/^Disponível /);assert.equal(e.cell(ML,'Etiqueta').querySelector('button'),null);
- assert.equal(e.cell(ML,'Rastreamento').textContent,'—');assert.equal(e.cell(KIT,'Rastreamento').textContent,'AE117561356BR');
+ // M-785: quem só consulta vê a Plataforma (o símbolo, o nome na dica) e a Conta (só o nome) do mesmo jeito.
+ assert.equal(e.cell(ML,'Plataforma').title,'Mercado Livre');assert.ok(e.cell(ML,'Plataforma').querySelector('.store-mark'));assert.equal(e.cell(ML,'Conta').querySelector('.store-mark'),null);
  assert.equal(d.querySelector(CLICAVEIS),null);
  // A etiqueta guardada no sistema: o botão de sempre, pela rota do Controle de Estoque.
  assert.equal(e.cell(ML,'Imprimir').querySelector('a.pv-imprimir').getAttribute('href'),'/api/estoque/pedidos/311214/etiqueta');
@@ -2650,40 +2688,41 @@ test('09/12 consulta: the columns the person\'s groups close leave the table and
  // O que a pessoa guardou vale para o que está aberto: a Conta na frente (as que vinham depois dela seguem com ela,
  // M-469), a Data desligada, sem Cliente nem Total.
  // 10/12: com o Controle de Estoque "ver" (o pessoal do estoque), Status, Envio e Chamado são colunas dele.
- assert.deepEqual(e.headers(),['','Pedido marketplace','Conta','Imprimir','Situação','Status','Envio','Prev. entrega']);
+ // M-786: a ordem guardada antes dos grupos vale dentro de cada grupo (no Pedido: a Conta na frente).
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Conta','Situação','Plataforma','Status','Prev. entrega','Envio','Imprimir']);
  d.querySelector('[data-pv-menu="layout"]').click();
- assert.equal(e.linhas().length,20);
+ assert.equal(e.linhas().length,19);
  for(const k of ['status','envio','chamado'])assert.ok(e.linhas().includes(k),k);
  for(const k of ['cliente','total','cep','logistica','centro_custo','produtos_condicoes'])assert.ok(!e.linhas().includes(k),k);
  d.querySelector('[data-pv-layout-all]').click();await settle();
- assert.equal(e.headers().length,22);
- for(const h of ['Cliente','Total (R$)','CEP','Logística'])assert.ok(!e.headers().includes(h),h);
+ assert.equal(e.headers().length,21);
+ for(const h of ['Cliente','Total (R$)','CEP','Monitorar','Número','Rastreamento'])assert.ok(!e.headers().includes(h),h);
  for(const h of ['Status','Envio','Chamado'])assert.ok(e.headers().includes(h),h);
  assert.ok(d.querySelector('th[data-column="data"]').hasAttribute('data-ordem-th'),'com Layout, o cabeçalho arrasta');
  // Sem Layout: todas as abertas, na ordem de fábrica; o que estava guardado neste navegador não muda nada.
  const s=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['cliente','total','cep'],sem_layout:true}}},{guardado});
- assert.deepEqual(s.headers(),['','Pedido marketplace','Data','Situação','Status','Envio','Prev. entrega','Conta','Corte','Número','Descrição','Código','Qtd','Produtos categoria','Tag de envio','Imprimir','Etiqueta','Impressão','Rastreamento','Chamado','Vídeo envio','Vídeo devolução']);
+ assert.deepEqual(s.headers(),['','Pedido marketplace','Data','Plataforma','Conta','Situação','Descrição','Código','Qtd','Produtos categoria','Status','Prev. entrega','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Vídeo envio','Impressão','Chamado','Vídeo devolução']);
  assert.deepEqual(s.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Atualizar']);
  assert.equal(s.d.querySelector('[data-pv-menu="layout"]'),null);
  assert.equal(s.d.querySelector('th[data-ordem-th]'),null);
  assert.equal(s.w.localStorage.getItem('erp.pedidos2.colunas'),guardado['erp.pedidos2.colunas'],'a escolha guardada fica como estava');
  // Uma tabela que o grupo não fechou (ou outra tabela fechada) não muda o Pedidos.
  const t=await setupConsulta({...EU_PEDIDOS,colunas:{estoque_movimentacao:{ocultas:['code'],sem_layout:true}}});
- assert.deepEqual(t.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Prev. entrega','Conta','Imprimir']);
+ assert.deepEqual(t.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir']);
  assert.ok(t.d.querySelector('[data-pv-menu="layout"]'));
 });
 
 test('09/12 consulta: without Controle de Estoque "ver" there is nothing to print — no box to mark, no Imprimir column, no label read; with one team only the Equipes filter leaves; an error of the route says why and "Tentar de novo" reads again',async()=>{
  const semImprimir={...EU_PEDIDOS,permissions:{erp_pedidos:{view:true}}};
  const e=await setupConsulta(semImprimir,{prepara:f=>{f.opcoes={...CONSULTA_OPCOES,equipes:['1']};}}),d=e.d;
- assert.deepEqual(e.headers(),['Pedido marketplace','Data','Cliente','Total (R$)','Situação','Prev. entrega','Conta']);
+ assert.deepEqual(e.headers(),['Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Prev. entrega']);
  assert.ok(d.querySelector('section.pv-consulta.pv-sem-pick'));
  assert.equal(d.querySelector('[data-pv-pick],[data-pv-pick-all],col.pv-col-pick,[data-pv-imprimir],[data-pv-etiquetas]'),null);
  assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos');
  assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA],'sem coluna que peça a leitura da etiqueta');
  assert.deepEqual(e.bar(),['Plataforma','Contas','Situação (1)','Data','Layout','Atualizar']);
  d.querySelector('[data-pv-menu="layout"]').click();
- assert.ok(!e.linhas().includes('imprimir'));assert.equal(e.linhas().length,19);
+ assert.ok(!e.linhas().includes('imprimir'));assert.equal(e.linhas().length,18);
  // O número encosta na borda (não há a caixinha de 34px antes dele).
  assert.equal(e.css(d.querySelector('td.pv-numero')).left,'0px');
  // Erros da rota: o motivo e o "Tentar de novo".
@@ -2702,7 +2741,8 @@ test('09/12 consulta: without Controle de Estoque "ver" there is nothing to prin
 
 test('10/12 consulta: the stock staff (Controle de Estoque "ver", no erp_pedidos) work in Pedidos without the Manutenção sub-tab — cost and value stay with the groups\' Pedidos',async()=>{
  // `colunas` = o que o /me manda para ele (services/acesso_colunas.da_pessoa, a trava do estoque de 10/12):
- // Número e Corte entram; Chamado, os vídeos, Total, CEP e Produtos categoria ficam fora; sem Layout.
+ // o Corte entra; Chamado, os vídeos, Total, CEP e Produtos categoria ficam fora; sem Layout. M-785 e M-786 (11/12): entra a
+ // Plataforma e saem o Número e o Rastreamento, que a tela não tem mais.
  const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio'],sem_layout:true}};
  const so={...EU_PEDIDOS,permissions:{controle_estoque:{view:true,edit:true}},colunas:trava};
  const e=await setupConsulta(so),d=e.d;
@@ -2711,7 +2751,7 @@ test('10/12 consulta: the stock staff (Controle de Estoque "ver", no erp_pedidos
  assert.equal(d.querySelector('[data-pv-subaba]'),null,'sem a subaba Manutenção');
  assert.equal(d.getElementById('pv-subabas'),null);
  assert.ok(!e.caminhos().includes('/api/pedidos-venda/manutencao'));
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Situação','Status','Envio','Prev. entrega','Conta','Corte','Número','Descrição','Código','Qtd','Tag de envio','Imprimir','Etiqueta','Impressão','Rastreamento']);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Descrição','Código','Qtd','Status','Prev. entrega','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Impressão']);
  assert.equal(d.querySelector('[data-pv-menu="layout"]'),null,'sem o botão Layout');assert.ok(!e.bar().includes('Layout'));
  assert.ok(!e.caminhos().includes('/api/pedidos-venda/chamados'),'sem a coluna Chamado, nada de ler chamados');
  // Com o Pedidos dos grupos (erp_pedidos "ver"), as subabas continuam. O /me de verdade dele (Controle "ver" + tag)
@@ -2722,10 +2762,10 @@ test('10/12 consulta: the stock staff (Controle de Estoque "ver", no erp_pedidos
 
 test('11/12 consulta: the stock staff with the Layout released (israel, marrocos, londres) start on the same work columns, but have the Layout button with every consulta column to add; what they save in this browser wins',async()=>{
  // `colunas` = o que o /me manda (acesso_colunas.da_pessoa com erp_acesso.layout_liberado): nada fechado, Layout, `padrao`.
- const padrao=['data','cliente','situacao','status','envio','previsao_entrega','conta','corte','numero','produtos','sku','qtd','tag_envio','imprimir','etiqueta','impressao','rastreamento'];
+ const padrao=['data','cliente','plataforma','conta','situacao','produtos','sku','qtd','status','previsao_entrega','envio','corte','imprimir','etiqueta','tag_envio','impressao'];
  const livre={...EU_PEDIDOS,permissions:{controle_estoque:{view:true,edit:true}},colunas:{pedidos:{ocultas:[],sem_layout:false,padrao}}};
  const e=await setupConsulta(livre),d=e.d;
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Situação','Status','Envio','Prev. entrega','Conta','Corte','Número','Descrição','Código','Qtd','Tag de envio','Imprimir','Etiqueta','Impressão','Rastreamento']);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Descrição','Código','Qtd','Status','Prev. entrega','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Impressão']);
  assert.ok(d.querySelector('[data-pv-menu="layout"]'),'com o botão Layout');assert.ok(e.bar().includes('Layout'));
  d.querySelector('[data-pv-menu="layout"]').click();
  for(const k of ['total','cep','produtos_categoria','chamado','video_envio','video_devolucao'])assert.ok(e.linhas().includes(k),k);
@@ -2735,10 +2775,10 @@ test('11/12 consulta: the stock staff with the Layout released (israel, marrocos
  // A escolha guardada neste navegador vale sobre o padrão.
  const guardado={'erp.pedidos2.colunas':JSON.stringify({cliente:false,total:true})};
  const g=await setupConsulta(livre,{guardado});
- assert.ok(!g.headers().includes('Cliente'));assert.ok(g.headers().includes('Total (R$)'));assert.ok(g.headers().includes('Rastreamento'));
+ assert.ok(!g.headers().includes('Cliente'));assert.ok(g.headers().includes('Total (R$)'));assert.ok(g.headers().includes('Impressão'));
  // Sem `padrao` (quem consulta pelos grupos), as de fábrica, como antes.
  const t=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:[],sem_layout:false}}});
- assert.deepEqual(t.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Prev. entrega','Conta','Imprimir']);
+ assert.deepEqual(t.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir']);
 });
 
 test('11/12 consulta: the warehouse staff (the server fences the list on Em aberto, Em digitação and Em andamento and says so in the /me) open with the three at once, without the factory filter on Em aberto, and the locked tab always asks for its own situations (it never trusts the fence alone); the Situação button still narrows to one; everybody else opens on Em aberto as always',async()=>{
@@ -2783,7 +2823,7 @@ test('11/12 consulta: the warehouse staff (the server fences the list on Em aber
  e.type(d.querySelector('#pv-bar [name=query]'),'310854');await wait(280);await settle();
  assert.deepEqual(e.ultima(),{q:'310854',...tres});
  // Quem tem o Layout liberado (sem `situacoes` no /me) e quem só consulta: Em aberto de fábrica, como sempre.
- const padrao=['data','cliente','situacao','status','envio','previsao_entrega','conta','corte','numero','produtos','sku','qtd','tag_envio','imprimir','etiqueta','impressao','rastreamento'];
+ const padrao=['data','cliente','plataforma','conta','situacao','produtos','sku','qtd','status','previsao_entrega','envio','corte','imprimir','etiqueta','tag_envio','impressao'];
  const livre=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:[],sem_layout:false,padrao}}});
  assert.deepEqual(livre.consultas().map(c=>c.body),[{situacoes:[6],offset:0,limit:50}]);
  const consulta=await setupConsulta(EU_PEDIDOS);
@@ -2885,7 +2925,7 @@ test('11/12 consulta: the three sales teams open the order panel from the number
  // O painel: a venda, os produtos e as alterações. Nada do cliente, dos totais, do frete ou da situação lida à parte.
  assert.equal(e.panel().querySelector('h2').textContent.trim(),`Pedido ${KIT}`);
  assert.deepEqual([...e.panel().querySelectorAll('.pv-grupo-titulo')].map(h=>h.textContent),['Venda','Produtos','Alterações']);
- assert.equal(campoDe(e,'Número'),'310854');assert.equal(campoDe(e,'Pedido marketplace'),KIT);
+ assert.equal(campoDe(e,'Número'),undefined,'M-787: sem o número do sistema');assert.doesNotMatch(e.panel().textContent,/310854/);assert.equal(campoDe(e,'Pedido marketplace'),KIT);
  assert.equal(campoDe(e,'Nome'),undefined);assert.equal(campoDe(e,'Endereço'),undefined);assert.equal(campoDe(e,'Total da venda'),undefined);assert.equal(campoDe(e,'Frete da plataforma'),undefined);
  assert.doesNotMatch(e.panel().textContent,/Cliente Marquezini|Rua X|01310/);
  assert.deepEqual(e.calls(RESUMO_ROTA).map(c=>[c.method,c.params,c.credentials]),[['GET',{channel:'ml',store:MARQUEZINI,number:KIT},'same-origin']]);
@@ -2951,4 +2991,121 @@ test('09/12 consulta: which screen opens — Pedidos for who came by it (#orders
  const nada=await setupConsulta({...EU_PEDIDOS,erp_pedidos:false});
  assert.equal(nada.n.nivel(),'nenhum');assert.deepEqual(nada.caminhos(),['/api/auth/me']);
  assert.equal(nada.d.querySelector('table.pv-grid'),null);
+});
+
+// ─── M-785, M-786 e M-787 (11/12/2026, prévias aprovadas pelo dono com fotos) ──────────────────────────────────────
+test('M-785: Plataforma is a column of its own right before Conta — only the mark, centred, with the name in the tip; a platform with no mark shows a grey circle with its initial; with no platform, "—"; Conta shows only the account name; the Excel takes both; the copy buttons line up one under the other',async()=>{
+ const e=await setup({prepara(f){
+  f.vendas=[...f.vendas,{...f.vendas[0],number:'KABUM-1',channel:'kabum',store_id:'9001',store:'kabum oficial',plataforma:'KaBuM!',bling_number:'311901'},{...f.vendas[0],number:'SEM-PLAT-1',channel:'',store_id:'9002',store:'avulsa',plataforma:'',bling_number:'311902'}];
+ }}),d=e.d;
+ const titulos=e.headers();assert.equal(titulos[titulos.indexOf('Conta')-1],'Plataforma');
+ assert.equal(e.css(d.querySelector('table.pv-grid col.pv-col-plataforma')).width,'84px');
+ // O símbolo de sempre, só ele, com o nome na dica.
+ const shopee=e.cell('261130KQCTTCRB','Plataforma');
+ assert.ok(shopee.classList.contains('pv-plataforma'));assert.equal(shopee.title,'Shopee');assert.ok(shopee.querySelector('.store-mark[title="Shopee"]'));assert.equal(shopee.querySelector('.pv-conta-nome'),null);
+ assert.equal(e.css(shopee).textAlign,'center');assert.equal(e.css(d.querySelector('th[data-column="plataforma"]')).textAlign,'center');
+ // Plataforma sem símbolo: a bolinha cinza com a inicial. Sem plataforma: "—".
+ const kabum=e.cell('KABUM-1','Plataforma'),bolinha=kabum.querySelector('.pv-plataforma-inicial');
+ assert.equal(kabum.title,'KaBuM!');assert.equal(bolinha.textContent,'K');assert.equal(bolinha.getAttribute('aria-label'),'KaBuM!');assert.equal(kabum.querySelector('.store-mark'),null);
+ assert.deepEqual([e.css(bolinha).borderRadius,e.css(bolinha).backgroundColor,e.css(bolinha).width],['50%','rgb(229, 231, 235)','18px']);
+ assert.equal(e.cell('SEM-PLAT-1','Plataforma').textContent,'—');assert.equal(e.cell('SEM-PLAT-1','Plataforma').title,'');
+ // A Conta: só o nome; a dica segue "Plataforma · Conta".
+ const conta=e.cell('261130KQCTTCRB','Conta');assert.equal(conta.textContent,'vortan');assert.equal(conta.title,'Shopee · vortan');assert.equal(conta.querySelector('.store-mark,svg'),null);
+ assert.equal(e.cell('KABUM-1','Conta').title,'KaBuM! · kabum oficial');
+ // Esconder a Plataforma no Layout não mexe na Conta; o Excel leva as duas à vista, a Plataforma antes.
+ d.querySelector('[data-pv-excel]').click();await settle();
+ const colunas=e.calls('/api/erp-local/store-sales/excel').at(-1).body.colunas;assert.equal(colunas[colunas.indexOf('conta')-1],'plataforma');
+ e.menu('layout');e.change(d.querySelector('[data-pv-column="plataforma"]'),false);await settle();
+ assert.ok(!e.headers().includes('Plataforma'));assert.ok(e.headers().includes('Conta'));assert.equal(e.cell('261130KQCTTCRB','Conta').textContent,'vortan');
+ // O botão de copiar alinhado: o número de cada linha com a largura do maior da página (aqui, 7px por letra).
+ assert.match(realCss,/\.pv-pedido>\.pv-num\{flex:0 1 var\(--pv-num-l,auto\);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}/);
+ const real=e.w.HTMLElement.prototype.getBoundingClientRect;
+ e.w.HTMLElement.prototype.getBoundingClientRect=function(){if(this.matches('.pv-pedido>.pv-num')){const width=7*this.textContent.length;return {width,height:16,top:0,left:0,right:width,bottom:16,x:0,y:0};}return real.call(this);};
+ d.querySelector('[data-pv-refresh]').click();await settle();
+ const maior=Math.max(...[...d.querySelectorAll('tbody .pv-pedido>.pv-num')].map(n=>n.textContent.length));
+ assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-num-l'),`${7*maior}px`);
+ for(const tr of d.querySelectorAll('tr[data-pv-row]')){const num=tr.querySelector('.pv-pedido>.pv-num'),copiar=tr.querySelector('.pv-pedido>.pv-copiar');if(copiar)assert.equal(num.nextElementSibling,copiar,'o botão logo depois do número');}
+});
+
+test('M-786: the Layout shows the columns in 5 groups (Pedido, Estoque, Logística, Envio, Devolução) — a title row with a box that ticks or clears the whole group and is ticked only when all of it is, the columns indented under it and a thin line between groups; a column is dragged only inside its group; the saved order of before is read back with every column in its group',async()=>{
+ const antiga=['conta','reembolso','data','chamado','cliente','total','situacao','status','envio','localizacao','logistica','previsao_entrega','corte','numero','produtos','sku','rastreamento'];
+ const e=await m469({guardado:{[M469_ORDEM]:JSON.stringify(antiga)}}),{d,w}=e;
+ // A ordem guardada antes dos grupos (com o Número e o Rastreamento, que saíram): cada coluna no grupo dela, na ordem
+ // que a pessoa tinha lá dentro; as que faltavam entram depois da vizinha de fábrica; ler não grava.
+ const lidas=e.linhas();assert.equal(e.guardado(),JSON.stringify(antiga));
+ assert.deepEqual(lidas.slice(0,7),['conta','data','cliente','cep','plataforma','total','situacao']);
+ assert.deepEqual(lidas.slice(-3),['reembolso','chamado','video_devolucao']);
+ assert.deepEqual(lidas.filter(k=>M786_GRUPOS.logistica.includes(k)),['status','localizacao','logistica','previsao_entrega']);
+ assert.equal(lidas.length,29);assert.ok(!lidas.includes('numero')&&!lidas.includes('rastreamento'));
+ for(const [id,chaves] of Object.entries(M786_GRUPOS))assert.deepEqual([...lidas].filter(k=>chaves.includes(k)).sort(),[...chaves].sort(),id);
+ // Os 5 grupos, na ordem fixa: o título com a caixinha, as colunas recuadas embaixo, o traço fino entre eles.
+ const grupos=()=>[...e.layout().querySelectorAll('.pv-layout-grupo')];
+ assert.deepEqual(grupos().map(g=>[g.dataset.pvLayoutGrupo,g.querySelector('.pv-layout-titulo label').textContent,g.querySelectorAll('[data-pv-layout-row]').length]),[['pedido','Pedido',7],['estoque','Estoque',8],['logistica','Logística',4],['envio','Envio',7],['devolucao','Devolução',3]]);
+ assert.ok(grupos().every(g=>g.firstElementChild.matches('.p2-layout-row.pv-layout-titulo')&&!g.firstElementChild.querySelector('.ordem-alca,[data-pv-layout-filter]')));
+ assert.ok([...e.layout().querySelectorAll('[data-pv-layout-row]>label')].every(l=>l.classList.contains('p2-layout-sub')),'as colunas recuadas');
+ assert.match(realCss,/\.pv-layout-grupo\+\.pv-layout-grupo\{margin-top:4px;border-top:1px solid rgb\(229,231,235\);padding-top:4px\}/);
+ assert.equal(e.css(grupos()[1]).borderTopWidth,'1px');assert.equal(e.css(grupos()[0]).borderTopWidth,'0px');
+ // A caixinha do grupo: marcada só com todas as colunas dele marcadas; o clique marca ou desmarca o grupo inteiro.
+ const caixa=id=>e.layout().querySelector(`[data-pv-grupo="${id}"]`),marcadas=id=>M786_GRUPOS[id].filter(k=>d.querySelector(`[data-pv-column="${k}"]`).checked);
+ assert.deepEqual(['pedido','estoque','logistica','envio','devolucao'].map(id=>caixa(id).checked),[false,false,false,false,false]);
+ e.change(caixa('logistica'),true);await settle();
+ assert.equal(caixa('logistica').checked,true);assert.deepEqual(marcadas('logistica'),M786_GRUPOS.logistica);
+ const titulos=e.headers(),i=titulos.indexOf('Status');assert.deepEqual(titulos.slice(i,i+4),['Status','Localização','Monitorar','Prev. entrega'],'as do grupo lado a lado, na ordem da pessoa');
+ e.change(d.querySelector('[data-pv-column="localizacao"]'),false);await settle();assert.equal(caixa('logistica').checked,false,'faltando uma, a do grupo desmarca');
+ e.change(caixa('logistica'),true);await settle();e.change(caixa('logistica'),false);await settle();
+ assert.deepEqual(marcadas('logistica'),[]);assert.ok(!e.headers().includes('Status'));assert.deepEqual(marcadas('pedido').length>0,true,'os outros grupos não mudam');
+ assert.equal(JSON.parse(w.localStorage.getItem(M469_COLUNAS)).status,false,'a escolha fica neste navegador');assert.equal(e.guardado(),JSON.stringify(antiga),'marcar não mexe na ordem');
+ // Arrastar: só dentro do grupo. A Situação até o alto do Pedido; puxada para dentro do Estoque, para no fim do Pedido.
+ await e.leva(e.alca('situacao'),'conta');
+ assert.deepEqual(e.linhas().slice(0,7),['situacao','conta','data','cliente','cep','plataforma','total']);assert.deepEqual(e.linhas().slice(7),lidas.slice(7),'os outros grupos como estavam');
+ await e.leva(e.alca('situacao'),'qtd');
+ assert.deepEqual(e.linhas().slice(0,7),['conta','data','cliente','cep','plataforma','total','situacao']);assert.deepEqual(e.linhas().slice(7),lidas.slice(7));
+ const guardada=JSON.parse(e.guardado());assert.equal(guardada.length,29);assert.deepEqual(guardada,e.linhas());
+ // "Ordem original": a de fábrica, grupo a grupo.
+ e.layout().querySelector('[data-pv-ordem-original]').click();await settle();assert.equal(e.guardado(),null);assert.deepEqual(e.linhas(),m469Fabrica);
+});
+
+test('M-787: "Alterar cliente e endereço" at the top of the panel opens the eleven fields with what the sale window has; typing survives a redraw; a refusal loses nothing; Salvar sends them to the ERP only, the panel shows the new data and reads again, and the list is read again; Cancelar and Esc close the box first; who only follows has no button; clicking the same number again closes the panel',async()=>{
+ const e=await setup(),d=e.d,KIT='2000016301250687';e.f.comprador=JSON.parse(JSON.stringify(M787_FICHA));
+ const abrir=()=>e.cell(KIT,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ const botao=()=>e.panel().querySelector('[data-pv-comprador]'),campo=n=>e.panel().querySelector(`[data-pv-comprador-campo="${n}"]`),caixa=()=>e.panel().querySelector('[data-pv-comprador-caixa]');
+ abrir();await settle();
+ assert.equal(botao().title,'Corrigir o cliente e o endereço de entrega desta venda. Fica guardado só aqui.');assert.equal(caixa(),null);
+ botao().click();await settle();
+ assert.equal(botao(),null);assert.equal(e.panel().querySelector('.pv-painel-corpo').firstElementChild,caixa(),'no alto do painel');
+ assert.deepEqual([...caixa().querySelectorAll('[data-pv-comprador-campo]')].map(i=>[i.closest('label').querySelector('.pv-rotulo').textContent,i.dataset.pvCompradorCampo,i.value]),[
+  ['Cliente','buyer.name','Cliente Marquezini'],['CPF/CNPJ','buyer.document','52998224725'],['Nome','recipient.name','Maria Recebe'],['CEP','recipient.postal_code','01310-100'],['UF','recipient.state','SP'],['Cidade','recipient.city','São Paulo'],
+  ['Bairro','recipient.district','Centro'],['Endereço','recipient.street','Rua X'],['Número','recipient.number','123'],['Complemento','recipient.complement','apto 4'],['Telefone','recipient.phone','11 4000-0000']]);
+ assert.equal(d.activeElement,campo('buyer.name'));for(const i of caixa().querySelectorAll('input'))assert.equal(i.maxLength,120);
+ assert.deepEqual([...caixa().querySelectorAll('.pv-trocar-pe button')].map(b=>[b.textContent,b.type,b.classList.contains('is-primario')]),[['Cancelar','button',false],['Salvar','button',true]]);
+ assert.doesNotMatch(caixa().textContent,/\blojas?\b|Bling/i);
+ // O que a pessoa digita não some num redesenho do painel (uma leitura que chega), e o foco fica no campo.
+ campo('recipient.city').focus();e.type(campo('recipient.city'),'Camanducaia');e.w.eval('pvPainelDesenhar()');
+ assert.equal(campo('recipient.city').value,'Camanducaia');assert.equal(d.activeElement,campo('recipient.city'));
+ // Esc e Cancelar fecham só a caixa (o painel fica) e nada é gravado.
+ e.key(d.body,'Escape');assert.ok(e.panel());assert.equal(caixa(),null);assert.equal(e.calls('/api/erp-local/store-sales/comprador').length,0);
+ botao().click();await settle();assert.equal(campo('recipient.city').value,'São Paulo','abre de novo com o que a ficha tem');
+ e.type(campo('recipient.city'),'Outra');e.panel().querySelector('[data-pv-comprador-cancelar]').click();await settle();assert.equal(caixa(),null);assert.equal(e.calls('/api/erp-local/store-sales/comprador').length,0);
+ // A recusa do servidor diz o motivo e não apaga o que foi digitado.
+ botao().click();await settle();e.type(campo('buyer.name'),'Cliente Corrigido');e.type(campo('recipient.city'),'Camanducaia');
+ e.f.compradorResp=[422,{code:'recipient_masked',message:'Cliente: tire os asteriscos.'}];
+ e.panel().querySelector('[data-pv-comprador-salvar]').click();await settle();
+ assert.equal(e.notice(),'Cliente: tire os asteriscos.');assert.equal(campo('recipient.city').value,'Camanducaia');assert.equal(e.panel().querySelector('[data-pv-comprador-salvar]').disabled,false);
+ // Salvar: só a leitura do comprador que o ERP guarda; o painel mostra a ficha nova, relê o resto, e a lista é relida.
+ e.f.compradorResp=null;const listas=e.lists().length,resumos=e.calls('/api/erp-local/store-sales/resumo').length,fichas=e.calls('/api/erp-local/store-sales/detail').length;
+ e.panel().querySelector('[data-pv-comprador-salvar]').click();await settle();await settle();
+ const post=e.calls('/api/erp-local/store-sales/comprador').at(-1);
+ assert.deepEqual(post.body,{channel:'ml',store:MARQUEZINI,number:KIT,buyer:{name:'Cliente Corrigido',document:'52998224725'},recipient:{...M787_FICHA.recipient,city:'Camanducaia'}});
+ assert.equal(post.headers['X-ERP-Local'],'1');assert.equal(e.notice(),'Guardado: Cliente, Cidade.');
+ assert.equal(caixa(),null);assert.ok(botao());assert.equal(campoDe(e,'Cliente'),'Cliente Corrigido');assert.equal(campoDe(e,'Cidade'),'Camanducaia');assert.match(campoDe(e,'Corrigido à mão'),/^Marco, .*: Cliente, Cidade$/);
+ assert.equal(e.lists().length,listas+1,'a lista é relida');assert.equal(e.calls('/api/erp-local/store-sales/resumo').length,resumos+1,'o painel relê');assert.equal(e.calls('/api/erp-local/store-sales/detail').length,fichas+1);
+ // Salvar sem mudar nada: "Nada mudou.", sem reler a lista.
+ botao().click();await settle();e.key(campo('recipient.phone'),'Enter');await settle();
+ assert.equal(e.notice(),'Nada mudou.');assert.equal(e.lists().length,listas+1);assert.equal(caixa(),null);
+ // Clicar de novo no número do mesmo pedido fecha o painel; outro pedido troca o conteúdo.
+ abrir();assert.equal(e.panel(),null);abrir();await settle();assert.equal(e.panel().querySelector('h2').textContent,`Pedido ${KIT}`);
+ e.cell('261130KQCTTCRB','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();assert.equal(e.panel().querySelector('h2').textContent,'Pedido 261130KQCTTCRB');
+ // Quem só acompanha (state.me.read_only) lê a ficha e não tem o botão.
+ e.f.state.me={actor:'equipe@x.com',profile:'acompanhamento',admin:false,read_only:true,areas:['vendas']};await e.w.eval('refresh()');await settle();
+ abrir();await settle();assert.equal(e.panel().querySelector('h2').textContent,`Pedido ${KIT}`);assert.equal(botao(),null);assert.equal(campoDe(e,'Cliente'),'Cliente Corrigido');
 });

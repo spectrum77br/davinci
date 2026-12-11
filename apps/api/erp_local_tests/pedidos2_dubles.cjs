@@ -290,7 +290,8 @@ function fake(opts={}){
   // `f.comprador` (08/12/2026): o cliente e o endereço que a janela da venda mostra; o "Alterar cliente
   // e endereço" grava em /store-sales/comprador e devolve a janela de novo, com o que mudou.
   const janela=(numero,canal,conta,mais={})=>({number:numero,channel:canal,store_id:conta,store:'conta',status:'paid',items:[],item_count:0,quantity_sum:0,items_total:'0',freight:null,discount:null,order_total:'0',orders:[numero],fulfilled_by:'MERCHANT',recipient:{},buyer:{},missing:[],manual:false,edits:[],...(f.comprador||{}),...mais});
-  if(u.pathname==='/api/erp-local/store-sales/detail')return reply(200,janela(u.searchParams.get('number'),u.searchParams.get('channel'),u.searchParams.get('store')));
+  // `f.detalheResp` (M-787): a resposta da ficha quando ela falha (404 = a venda não foi achada).
+  if(u.pathname==='/api/erp-local/store-sales/detail')return f.detalheResp?reply(...f.detalheResp):reply(200,janela(u.searchParams.get('number'),u.searchParams.get('channel'),u.searchParams.get('store')));
   if(u.pathname==='/api/erp-local/store-sales/comprador'){
    if(f.compradorResp)return reply(...f.compradorResp);
    const antes=f.comprador||{},mudou=[];

@@ -184,6 +184,8 @@ async def test_consulta_e_estoque_juntos_usam_apenas_a_operacao_com_as_colunas_d
 ):
     equipe.permissions = {**PERMISSAO, "erp_pedidos": {"view": True}}
     equipe.colunas_grupo = {
+        # M-786 (11/12/2026): "numero" não é mais coluna do grupo (a coluna Número saiu da tela
+        # Pedidos): guardado de antes, é ignorado e o número do pedido segue na separação.
         "pedidos": {"ocultas": ["cliente", "sku", "corte", "numero"], "sem_layout": True}
     }
     await db.commit()
@@ -201,8 +203,9 @@ async def test_consulta_e_estoque_juntos_usam_apenas_a_operacao_com_as_colunas_d
     operacao = resposta.json()
     assert operacao["sem_layout"]
     assert catalogo.await_args.args[0] == {"item.pi", "historico.pi", "kit.pi+brinde.ci"}
-    campos = {"sku", "cliente", "pedido_bling", "pedido_marketplace", "bling_id",
-              "ship_deadline", "ship_deadline_agenda"}
+    fechadas = set(me["colunas"]["pedidos"]["ocultas"])
+    assert {"cliente", "sku", "corte"} <= fechadas and "numero" not in fechadas
+    campos = {"sku", "cliente", "ship_deadline", "ship_deadline_agenda"}
     assert not campos.intersection(operacao["colunas"])
     antiga = await client.get("/api/estoque/pedidos", params=PERIODO)
     assert antiga.status_code == 200, antiga.text

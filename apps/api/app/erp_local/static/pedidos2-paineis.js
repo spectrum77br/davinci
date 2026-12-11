@@ -43,7 +43,7 @@ function pvPainelAbrir(tipo,chave){
  // O envio é guardado como estava no clique: a lista pode ser relida com o painel aberto.
  if(tipo==='envio'){p.envio=pvEnvioOf(venda);p.flex=p.envio.modo==='flex';}
  if(tipo==='situacoes'||tipo==='status'||tipo==='envio')p.estado='carregando';
- else{p.resumoEstado='carregando';p.freteEstado=pvNumeroDe(venda)?'carregando':'sem';p.alt=pvNumeroDe(venda)?{estado:'carregando'}:null;}
+ else{p.resumoEstado='carregando';p.freteEstado=pvNumeroDe(venda)?'carregando':'sem';p.alt=pvNumeroDe(venda)?{estado:'carregando'}:null;p.detalheEstado=pvConsulta()?'sem':'carregando';}
  pvPainel=p;pvPainelDesenhar({topo:true});pvMarcarLinha();
  document.getElementById('pv-painel-fechar')?.focus();
  if(tipo==='situacoes')pvLerSituacoes(p);else if(tipo==='status')pvLerStatus(p);else if(tipo==='envio')pvLerEnvio(p);else pvLerResumo(p);
@@ -63,7 +63,8 @@ function pvPainelEsc(){
  const p=pvPainel;if(!p)return;
  // Uma janela do Flex aberta por cima (confirmação, "Não conseguiu entregar", Editar caso) fecha antes.
  if(document.querySelector('#fx-confirma,#fp-nao-entregue,#fp-editar'))return;
- if(pvEnviando(p)||p.mudar?.enviando)return;
+ if(pvEnviando(p)||p.mudar?.enviando||p.editar?.enviando)return;
+ if(p.editar){p.editar=null;pvPainelDesenhar();return;}
  if(p.trocar||p.incluir||p.tirar){pvFecharCaixas(p);pvPainelDesenhar();return;}
  if(p.mudar?.confirmando){p.mudar.confirmando=false;pvPainelDesenhar();return;}
  pvPainelFechar({focus:true});
@@ -239,7 +240,7 @@ function pvStatusHtml(p){
  const previsao=pvCampo('Previsão de entrega',pvTexto(v.previsao_entrega));
  const situacaoNome=v.bling_situation!==null&&v.bling_situation!==undefined&&v.bling_situation!==''?String(pvNames()[String(v.bling_situation)]||v.bling_situation):'';
  if(!c){
-  const rastreio=v.rastreio||pvTracking.get(key)||'';
+  const rastreio=v.rastreio||'';
   return `<section class="pv-grupo"><h3 class="pv-grupo-titulo">Status na plataforma</h3>${naConta||pvCampo('Na conta',pvDash)}${pvNota('A Logística não acompanha este pedido: sem linha do tempo.')}</section>`
    +`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Envio</h3>${pvCampo('Rastreio',rastreio?`<span class="pv-mono">${esc(rastreio)}</span>${pvCopiarBotao(rastreio,'o rastreio')}`:pvDash)}${previsao}</section>`
    +(situacaoNome?`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Situação</h3>${pvCampo('Situação',esc(situacaoNome))}</section>`:'');
@@ -252,7 +253,7 @@ function pvStatusHtml(p){
  // localização saiu daqui em 09/12/2026 (Marco): é a coluna Localização do Layout (pedidos2.js).
  const volta=c.volta&&typeof c.volta==='object'?c.volta:null,ida=volta?' (ida)':'';
  const voltaTexto=volta?[volta.rastreio,volta.localizacao].filter(Boolean).join(' — ')+(volta.em?` (${volta.em})`:''):'';
- const rastreio=c.rastreio||v.rastreio||pvTracking.get(key)||'';
+ const rastreio=c.rastreio||v.rastreio||'';
  const lido=c.correios?(c.localizacao_em?`Correios · lido em ${c.rastreio_lido_em||c.localizacao_em} · último movimento ${c.localizacao_em}`:'Sem leitura dos Correios ainda.'):'';
  const envio=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Envio</h3>`
   +(volta?pvCampo('Devolução',`<span${volta.grave?' class="pv-grave"':''}>${esc(voltaTexto)}</span>`):'')
@@ -319,7 +320,14 @@ async function pvLerResumo(p){
   catch(_){p.resumoEstado='erro';}
   if(pvPainel===p)pvPainelDesenhar();
  })();
- if(!n){await resumo;return;}
+ // M-787: a ficha da venda (a mesma leitura da janela "Pedido de venda"): o cliente, o endereço de entrega, o frete
+ // e o transporte. Quem só consulta não a lê (o painel das equipes não mostra o cliente).
+ const detalhe=consulta?null:(async()=>{
+  try{const r=await fetch(`/api/erp-local/store-sales/detail?${onde}`,{headers:{Accept:'application/json'}});const d=await r.json().catch(()=>null);if(!r.ok||!d||typeof d!=='object')throw new Error('detalhe');p.detalhe=d;p.detalheEstado='ok';}
+  catch(_){p.detalhe=null;p.detalheEstado='erro';p.editar=null;}
+  if(pvPainel===p)pvPainelDesenhar();
+ })();
+ if(!n){await Promise.all([resumo,detalhe]);return;}
  const frete=consulta?null:(async()=>{
   try{const d=await pvDavinciGet(`/api/pedidos-venda/${encodeURIComponent(n)}/frete`);p.frete=d.frete_plataforma??null;p.freteEstado='ok';}catch(_){p.freteEstado='erro';}
   if(pvPainel===p)pvPainelDesenhar();
@@ -335,7 +343,7 @@ async function pvLerResumo(p){
   try{const d=await pvDavinciGet(`/api/pedidos-venda/${encodeURIComponent(n)}/situacoes`);pvSituacaoDeAgora(p,d.situacao);}catch(_){return;}
   if(pvPainel===p)pvPainelDesenhar();
  })();
- await Promise.all([resumo,frete,alt,sit]);
+ await Promise.all([resumo,detalhe,frete,alt,sit]);
 }
 // A resposta das ALTERAÇÕES (GET, ou a das rotas que gravam): a lista, quem pode o quê e o estoque.
 const pvAltDe=d=>({estado:'ok',alteracoes:Array.isArray(d.alteracoes)?d.alteracoes:[],pode_alterar:d.pode_alterar===true,motivo:d.motivo||null,aviso_nota:typeof d.aviso_nota==='string'&&d.aviso_nota.trim()?d.aviso_nota.trim():null,pode_incluir:d.pode_incluir===true,pode_tirar:d.pode_tirar===true,pode_tirar_o_unico:d.pode_tirar_o_unico===true,incluidos:Array.isArray(d.incluidos)?d.incluidos.map(String):[],estoque:d.estoque&&typeof d.estoque==='object'?d.estoque:null});
@@ -431,22 +439,71 @@ function pvProdutosHtml(p){
  const porque=pvPorQueNaoAltera(p),nota=pvAvisoDaNota(p),incluir=p.incluir&&pvPodeIncluir(p)?pvIncluirHtml(p,cols):'';
  return `<div class="pv-moldura"><table class="pv-tabela pv-tabela-produtos"><colgroup><col><col class="pv-c44"><col class="pv-c96">${lixeira?'<col class="pv-c28">':''}</colgroup><thead><tr><th>Produto</th><th class="pv-right">Qtd</th><th class="pv-right">Valor total</th>${lixeira?'<th aria-label="Tirar"></th>':''}</tr></thead><tbody>${rows}${incluir}</tbody></table></div>${porque?`<p class="pv-painel-nota" data-pv-sem-alterar>${esc(porque)}</p>`:''}${nota?`<p class="pv-painel-nota" data-pv-aviso-nota>${esc(nota)}</p>`:''}`;
 }
+// M-787 (11/12/2026, prévia aprovada pelo dono com fotos): o clique no número do pedido abre aqui a ficha inteira da
+// venda — o que antes se dividia entre este painel (Cliente, Venda, Produtos, Totais, Alterações) e a janela "Pedido
+// de venda" de página inteira (store-sales.js, que continua no clique do Cliente). A ordem: o botão "Alterar cliente e
+// endereço", Dados do cliente, Itens do pedido de venda (Alterar, Incluir e a lixeira de sempre), Totais, Alterações,
+// Detalhes da venda, Transportador, Endereço de entrega e Dados adicionais. Sem os botões "Rastreio" e "Imprimir
+// etiqueta" (a etiqueta segue nas colunas da lista) e sem o número do sistema antigo. As partes da ficha vêm da
+// leitura dela (p.detalhe): a caminho, "Carregando…"; se ela não achou a venda, "—", e o resto do painel fica normal.
 function pvResumoHtml(p){
- const v=p.venda,r=p.resumo,c=r?.cliente||{},n=pvNumeroDe(v);
- const lido=campo=>p.resumoEstado==='carregando'?'Carregando…':p.resumoEstado==='erro'?'Não foi possível ler agora.':pvTexto(c[campo]);
- const cep=p.resumoEstado==='ok'?(c.cep||''):(v.cep||'');
+ const v=p.venda,n=pvNumeroDe(v);
  const situacao=v.bling_situation!==null&&v.bling_situation!==undefined&&v.bling_situation!==''?String(pvNames()[String(v.bling_situation)]||v.bling_situation):'';
- const cliente=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Cliente</h3>${pvCampo('Nome',pvTexto(c.nome||v.buyer))}${pvCampo('Endereço',lido('endereco'))}${pvCampo('CEP',`<span class="pv-mono">${pvTexto(cep)}</span>`)}${pvCampo('Cidade',lido('cidade'))}</section>`;
- const venda=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Venda</h3>${pvCampo('Data',esc(pvDay(v)))}${pvCampo('Situação',pvTexto(situacao))}${pvCampo('Conta',`<span class="pv-conta">${storeMark(v.channel)}<span class="pv-conta-nome">${pvTexto(v.store)}</span></span>`)}${pvCampo('Marketplace',pvTexto(pvMarketplace(v)))}${pvCampo('Pedido marketplace',`<span class="pv-mono">${pvTexto(v.number)}</span>`)}${n?pvCampo('Número',esc(n)):''}</section>`;
- const t=pvTotais(p),carregando=p.resumoEstado==='carregando';
- const desconto=t.desconto!==null&&t.desconto!==undefined&&t.desconto!==''&&Number(t.desconto)!==0?pvCampo('Desconto',pvMoney(t.desconto)):'';
- const frete=!n?pvDash:p.freteEstado==='carregando'?'Carregando…':p.freteEstado==='erro'?'Não foi possível ler agora.':pvMoney(p.frete);
- const totais=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Totais</h3>${pvCampo('Produtos',carregando?'Carregando…':pvMoney(t.produtos))}${desconto}${pvCampo('Frete da plataforma',frete)}${pvCampo('Total da venda',`<strong>${pvMoney(t.total??v.total)}</strong>`)}</section>`;
- const titulo=pvPodeIncluir(p)?`<div class="pv-grupo-cabeca"><h3 class="pv-grupo-titulo">Produtos</h3><button type="button" class="pv-botao" data-pv-incluir ${p.incluir?.enviando?'disabled':''}>Incluir</button></div>`:'<h3 class="pv-grupo-titulo">Produtos</h3>';
- const produtos=`<section class="pv-grupo">${titulo}${pvProdutosHtml(p)}</section>`;
+ const grupo=(titulo,campos)=>`<section class="pv-grupo"><h3 class="pv-grupo-titulo">${esc(titulo)}</h3>${campos.join('')}</section>`;
+ const itensTitulo=pvConsulta()?'Produtos':'Itens do pedido de venda';
+ const titulo=pvPodeIncluir(p)?`<div class="pv-grupo-cabeca"><h3 class="pv-grupo-titulo">${itensTitulo}</h3><button type="button" class="pv-botao" data-pv-incluir ${p.incluir?.enviando?'disabled':''}>Incluir</button></div>`:`<h3 class="pv-grupo-titulo">${itensTitulo}</h3>`;
+ const produtos=`<section class="pv-grupo" data-pv-itens>${titulo}${pvProdutosHtml(p)}</section>`;
  // 11/12/2026: o painel das equipes de venda (quem só consulta): a venda, os produtos e as alterações.
- if(pvConsulta())return venda+produtos+(n?pvAlteracoesHtml(p):'');
- return cliente+venda+produtos+totais+(n?pvAlteracoesHtml(p):'');
+ // M-787: sem a linha do número do sistema (a coluna Número saiu, M-786).
+ if(pvConsulta())return grupo('Venda',[pvCampo('Data',esc(pvDay(v))),pvCampo('Situação',pvTexto(situacao)),pvCampo('Conta',`<span class="pv-conta">${storeMark(v.channel)}<span class="pv-conta-nome">${pvTexto(v.store)}</span></span>`),pvCampo('Marketplace',pvTexto(pvMarketplace(v))),pvCampo('Pedido marketplace',`<span class="pv-mono">${pvTexto(v.number)}</span>`)])+produtos+(n?pvAlteracoesHtml(p):'');
+ const f=p.detalheEstado==='ok'&&p.detalhe?p.detalhe:null,b=f?.buyer||{},e=f?.recipient||{};
+ const daFicha=valor=>p.detalheEstado==='carregando'?'Carregando…':pvTexto(valor);
+ const dinheiro=valor=>valor===null||valor===undefined||valor===''?pvDash:pvMoney(valor);
+ const cliente=grupo('Dados do cliente',[pvCampo('Cliente',pvTexto(b.name||p.resumo?.cliente?.nome||v.buyer)),pvCampo('CPF/CNPJ',daFicha(b.document)),pvCampo('Conta',pvTexto(v.store)),pvCampo('Situação na conta',daFicha(f?.status))]);
+ // TOTAIS: com as alterações gravadas (pvProdutos e pvTotais); o Frete é o da venda (o da ficha).
+ const itens=pvProdutos(p),t=pvTotais(p),carregando=p.resumoEstado==='carregando';
+ const fretePlataforma=!n?pvDash:p.freteEstado==='carregando'?'Carregando…':p.freteEstado==='erro'?'Não foi possível ler agora.':pvMoney(p.frete);
+ const totais=grupo('Totais',[pvCampo('Nº de itens',esc(qty(itens.length))),pvCampo('Soma das quantidades',esc(qty(itens.reduce((soma,i)=>soma+(pvNum(i.quantidade)??0),0)))),
+  pvCampo('Total dos itens',carregando?'Carregando…':dinheiro(t.produtos)),pvCampo('Frete',p.detalheEstado==='carregando'?'Carregando…':dinheiro(f?.freight)),pvCampo('Frete da plataforma',fretePlataforma),
+  pvCampo('Desconto',carregando?'Carregando…':dinheiro(t.desconto??f?.discount)),pvCampo('Total da venda',`<strong>${dinheiro(t.total??v.total)}</strong>`)]);
+ const detalhes=grupo('Detalhes da venda',[pvCampo('Número do pedido',`<span class="pv-mono">${pvTexto(v.number)}</span>`),pvCampo('Data da venda',esc(pvDay(v))),pvCampo('Número loja virtual',`<span class="pv-mono">${daFicha((f?.orders||[]).join(', '))}</span>`),pvCampo('Origem canal venda',pvTexto(pvMarketplace(v))),pvCampo('Situação',pvTexto(situacao))]);
+ const transporte=grupo('Transportador',[pvCampo('Logística',daFicha(f?saleLogistica(f.fulfilled_by):'')),pvCampo('Serviço',pvTexto(channelNames[v.channel]?`Logística ${channelNames[v.channel]}`:''))]);
+ const endereco=grupo('Endereço de entrega',[['Nome',e.name],['CEP',e.postal_code],['UF',e.state],['Cidade',e.city],['Bairro',e.district],['Endereço',e.street],['Número',e.number],['Complemento',e.complement],['Telefone',e.phone]].map(([rotulo,valor])=>pvCampo(rotulo,daFicha(valor))));
+ const corrigido=(f?.edits||[]).map(x=>`${x.actor}, ${when(x.at)}: ${(x.fields||[]).join(', ')}`).join(' · ');
+ const adicionais=grupo('Dados adicionais',[pvCampo('Comprador guardado em',daFicha(f?.captured_at?when(f.captured_at):'')),pvCampo('O que falta na leitura',daFicha(f?(f.missing||[]).join(', ')||'Nada':'')),...(corrigido?[pvCampo('Corrigido à mão',esc(corrigido))]:[])]);
+ return pvCompradorHtml(p)+cliente+produtos+totais+(n?pvAlteracoesHtml(p):'')+detalhes+transporte+endereco+adicionais;
+}
+// "Alterar cliente e endereço" (M-787: o mesmo da janela da venda, de 08/12/2026): o botão no alto do painel para quem
+// pode corrigir (saleEditAllowed) e com a ficha lida; aberto, os campos do cliente e do endereço de entrega com o que a
+// ficha tem. Salvar grava só na leitura do comprador que o ERP guarda (POST /api/erp-local/store-sales/comprador), a
+// resposta já é a ficha nova e o painel relê o resto; nada vai à conta. O que a pessoa digita fica em p.editar: um
+// redesenho do painel (uma leitura que chega) não apaga.
+function pvCompradorHtml(p){
+ const ed=p.editar;
+ if(!ed)return saleEditAllowed()&&p.detalheEstado==='ok'&&p.detalhe?'<div class="pv-painel-acoes"><button type="button" class="pv-botao" data-pv-comprador title="Corrigir o cliente e o endereço de entrega desta venda. Fica guardado só aqui.">Alterar cliente e endereço</button></div>':'';
+ const campo=(lado,[chave,rotulo])=>`<label class="pv-campo pv-campo-editar"><span class="pv-rotulo">${esc(rotulo)}</span><input type="text" class="pv-trocar-busca" data-pv-comprador-campo="${lado}.${chave}" data-pv-focus="comprador.${lado}.${chave}" value="${esc(ed[lado][chave])}" maxlength="120" autocomplete="off" ${ed.enviando?'disabled':''}></label>`;
+ return `<section class="pv-grupo pv-comprador" data-pv-comprador-caixa><h3 class="pv-grupo-titulo">Alterar cliente e endereço</h3>${SALE_EDIT_FIELDS.buyer.map(x=>campo('buyer',x)).join('')}<h4 class="pv-grupo-sub">Endereço de entrega</h4>${SALE_EDIT_FIELDS.recipient.map(x=>campo('recipient',x)).join('')}<p class="pv-painel-nota">A correção fica guardada só no DaVinci: a etiqueta e a nota que a conta emite seguem com o dado da conta.</p><div class="pv-trocar-pe"><button type="button" class="pv-botao" data-pv-comprador-cancelar ${ed.enviando?'disabled':''}>Cancelar</button><button type="button" class="pv-botao is-primario" data-pv-comprador-salvar ${ed.enviando?'disabled':''}>${ed.enviando?'Salvando…':'Salvar'}</button></div></section>`;
+}
+function pvCompradorAbrir(){
+ const p=pvPainel,d=p?.detalhe;if(!p||p.tipo!=='resumo'||!d||p.detalheEstado!=='ok'||!saleEditAllowed()||pvEnviando(p))return;
+ pvFecharCaixas(p);
+ p.editar={buyer:{},recipient:{},enviando:false};
+ for(const lado of ['buyer','recipient'])for(const [chave] of SALE_EDIT_FIELDS[lado])p.editar[lado][chave]=String((d[lado]||{})[chave]??'');
+ pvPainelDesenhar({topo:true});document.querySelector('#pv-painel [data-pv-comprador-campo]')?.focus();
+}
+async function pvCompradorSalvar(){
+ const p=pvPainel,ed=p?.editar,d=p?.detalhe;if(!ed||ed.enviando||!d)return;
+ ed.enviando=true;pvPainelDesenhar();
+ let r,reply;
+ try{r=await storePost('/api/erp-local/store-sales/comprador',{channel:d.channel,store:d.store_id,number:d.number,buyer:ed.buyer,recipient:ed.recipient});reply=await r.json();}
+ catch(_){r=null;reply={};}
+ if(!r?.ok||!reply||typeof reply!=='object'){ed.enviando=false;if(pvPainel===p)pvPainelDesenhar();message(reply?.message||'Não foi possível guardar agora. Nada mudou.',true);return;}
+ const mudou=Array.isArray(reply.changed)&&reply.changed.length>0;
+ p.detalhe=reply;p.detalheEstado='ok';p.editar=null;
+ message(mudou?`Guardado: ${reply.changed.join(', ')}.${reply.missing?.length?' Ainda falta: '+reply.missing.join(', ')+'.':''}`:'Nada mudou.');
+ if(pvPainel===p){pvPainelDesenhar();if(mudou)pvLerResumo(p);}
+ // O nome do cliente na lista é o da leitura guardada: a lista é relida.
+ if(mudou&&typeof pvRetry==='function')pvRetry();
 }
 function pvAlteracoesHtml(p){
  const a=p.alt||{estado:'carregando'};
@@ -616,6 +673,9 @@ document.addEventListener('click',e=>{
  if(envio&&pvOnList()){pvPainelAbrir('envio',envio.dataset.pvEnvio);return;}
  if(!pvPainel||!e.target.closest('#pv-painel'))return;
  if(e.target.closest('[data-pv-painel-fechar]')){pvPainelFechar({focus:true});return;}
+ if(e.target.closest('[data-pv-comprador]')){pvCompradorAbrir();return;}
+ if(e.target.closest('[data-pv-comprador-cancelar]')){if(pvPainel.editar&&!pvPainel.editar.enviando){pvPainel.editar=null;pvPainelDesenhar();}return;}
+ if(e.target.closest('[data-pv-comprador-salvar]')){pvCompradorSalvar();return;}
  const alterar=e.target.closest('[data-pv-alterar]');if(alterar){pvTrocarAbrir(Number(alterar.dataset.pvAlterar));return;}
  if(e.target.closest('[data-pv-trocar-cancelar]')){pvTrocarCancelar();return;}
  if(e.target.closest('[data-pv-trocar-salvar]')){pvTrocarSalvar();return;}
@@ -641,6 +701,8 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('input',e=>{
  const p=pvPainel;if(!p)return;
+ const doComprador=e.target.closest?.('#pv-painel [data-pv-comprador-campo]');
+ if(doComprador){const [lado,chave]=doComprador.dataset.pvCompradorCampo.split('.');if(p.editar?.[lado]&&chave in p.editar[lado])p.editar[lado][chave]=doComprador.value;return;}
  if(e.target.matches?.('#pv-painel [data-pv-mudar-obs]')){if(p.mudar)p.mudar.obs=e.target.value;return;}
  if(e.target.matches?.('#pv-painel [data-pv-trocar-q]')&&p.trocar){
   const t=p.trocar;t.q=e.target.value;
@@ -652,3 +714,5 @@ document.addEventListener('input',e=>{
  }
 });
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches?.('#pv-painel [data-pv-trocar-q], #pv-painel [data-pv-incluir-q], #pv-painel [data-pv-mudar-obs]'))e.preventDefault();});
+// O Enter num campo do "Alterar cliente e endereço" salva, como na janela da venda.
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches?.('#pv-painel [data-pv-comprador-campo]')){e.preventDefault();pvCompradorSalvar();}});

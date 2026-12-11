@@ -76,10 +76,12 @@ const ordemLidas={},ordemTelas={};
 function ordemLista(tela,nivel='colunas'){
   const [chave,fabrica]=tela[nivel],itens=fabrica();
   if(!(chave in ordemLidas)){ordemLidas[chave]=null;try{ordemLidas[chave]=JSON.parse(localStorage.getItem(chave));}catch(_){}}
-  if(!Array.isArray(ordemLidas[chave]))return itens;
+  // M-786: a tela com as colunas em grupos (Pedidos) arruma a lista lida (`arrumar`): cada coluna no grupo dela.
+  const arrumar=lista=>nivel==='colunas'&&tela.arrumar?tela.arrumar(lista):lista;
+  if(!Array.isArray(ordemLidas[chave]))return arrumar(itens);
   const por=new Map(itens.map(item=>[ordemId(item),item])),ids=[...new Set(ordemLidas[chave])].filter(id=>por.has(id));
   itens.forEach((item,i)=>{const id=ordemId(item);if(!ids.includes(id))ids.splice(i?ids.indexOf(ordemId(itens[i-1]))+1:0,0,id);});
-  return ids.map(id=>por.get(id));
+  return arrumar(ids.map(id=>por.get(id)));
 }
 // ids=null volta à ordem de fábrica.
 function ordemGuardar(tela,nivel,ids){
@@ -166,15 +168,20 @@ function ordemFim(solta){
     clearInterval(a.relogio);a.traco.remove();a.linha.classList.remove('ordem-levantada');a.linha.style.transform='';
     if(solta&&a.linha.isConnected&&!a.traco.hidden){
       let ids=a.alcas.map(x=>x.getAttribute(a.attr));const [id]=ids.splice(a.de,1);
+      // As vizinhas do vão onde soltou (entre as que estavam à vista do arrasto): a de antes e a de depois.
+      const vao=a.em-(a.em>a.de),antes=ids[vao-1],depois=ids[vao];
       if(a.th){
         // Na tabela só as marcadas aparecem: a coluna entra antes da que ficou à direita dela (no fim: depois da última
         // à vista) e as desmarcadas ficam onde estavam.
-        const depois=ids[a.em-(a.em>a.de)],ultima=ids.at(-1);
+        const ultima=ids.at(-1);
         ids=ordemLista(a.tela,a.nivel).map(ordemId).filter(x=>String(x)!==id);
         const dela=ids.find(x=>String(x)===(depois??ultima));
         ids.splice(ids.indexOf(dela)+(depois===undefined),0,ordemLista(a.tela,a.nivel).map(ordemId).find(x=>String(x)===id));
-      }else ids.splice(a.em-(a.em>a.de),0,id);
-      ordemGuardar(a.tela,a.nivel,ids);ordemDesenhar(a.tela);return;
+      }else ids.splice(vao,0,id);
+      // M-786: a tela com as colunas em grupos diz o que guardar (`soltar`), a partir da coluna solta e das vizinhas do
+      // vão, ou nada (a coluna solta fora do grupo dela não muda de lugar).
+      const guardar=a.nivel==='colunas'&&a.tela.soltar?a.tela.soltar(ids.map(String),{id,th:!!a.th,antes,depois}):ids;
+      if(guardar){ordemGuardar(a.tela,a.nivel,guardar);ordemDesenhar(a.tela);return;}
     }
   }
   // O desenho que esperou sai depois do clique (o clique simples no nome ainda marca a caixinha).

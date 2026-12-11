@@ -94,7 +94,7 @@ async def test_operador_de_estoque_le_a_tela_pedidos_na_cerca_dele(client, erp, 
     todas = set(acesso_colunas.POR_CHAVE["pedidos"].chaves)
     assert set(travada["ocultas"]) == todas - set(acesso_colunas.COLUNAS_DO_ESTOQUE)
     assert (
-        {"status", "envio", "numero", "corte", "tag_envio", "imprimir"}
+        {"status", "envio", "plataforma", "corte", "tag_envio", "imprimir"}
         <= set(acesso_colunas.COLUNAS_DO_ESTOQUE)
         <= todas
     )

@@ -89,7 +89,7 @@ test('M-694: Manutenção lists one row per Manutenção entry from DaVinci (one
  assert.equal(e.calls(ROTA).length,0,'a Pedidos não lê a Manutenção');
  await e.entrar();
  assert.deepEqual(e.calls(ROTA).map(c=>[c.method,c.path]),[['GET',ROTA]]);
- assert.deepEqual(e.headers(),['Pedido marketplace','Produto','Código','Custo','Técnico','Serviço','Valor','Finalizado']);
+ assert.deepEqual(e.headers(),['Pedido marketplace','Descrição','Código','Custo','Técnico','Serviço','Valor','Finalizado']);
  assert.deepEqual(e.linhas(),['m1','m2','m3','m5','m4']);
  assert.equal(e.contagem(),'5 pedidos · 0 selecionados');
  assert.equal(d.querySelector('.pv-pager span').textContent,'1–5 de 5');
@@ -99,7 +99,7 @@ test('M-694: Manutenção lists one row per Manutenção entry from DaVinci (one
  assert.equal(pedido.querySelector('.pv-num').getAttribute('title'),'No sistema: 313500');
  assert.equal(pedido.querySelector('[data-copy]').dataset.copy,'2000018509205724');
  assert.equal(pedido.querySelector('[data-pv-resumo]'),null);
- assert.deepEqual(['Produto','Código','Custo','Técnico','Serviço','Valor','Finalizado'].map(c=>e.texto('m1',c)),['Uranyx F105 12.64 - Preto','dg010','1.720,00','Ozarias','—','70,00','Finalizar']);
+ assert.deepEqual(['Descrição','Código','Custo','Técnico','Serviço','Valor','Finalizado'].map(c=>e.texto('m1',c)),['Uranyx F105 12.64 - Preto','dg010','1.720,00','Ozarias','—','70,00','Finalizar']);
  // M-695: a peça ainda com o técnico mostra o botão Finalizar (pedidos2-manutencao-finalizar-m695.cjs); sem ele, "—".
  assert.ok(e.row('m1').querySelector('[data-pm-finalizar="m1"]'));
  assert.deepEqual(['Técnico','Valor','Finalizado'].map(c=>e.texto('m2',c)),['Bogota','—','09/12/2026']);
@@ -232,7 +232,7 @@ test('M-694: Valor opens a 24px field ("0,00" placeholder); Enter or leaving wri
 
 test('M-703: Produto shows one product per row on one line (no wrap, no "…"), as wide as the longest name; Técnico/Serviço 104/112 below (648 + longest)/0,77 and 11%/12% from there (redone when the window crosses it); when it does not fit the table scrolls sideways',async()=>{
  const e=await setup(),d=e.d;e.tela.lista=1390;await e.entrar();
- const linha=e.cell('m3','Produto');
+ const linha=e.cell('m3','Descrição');
  assert.ok(linha.classList.contains('desc-inteira'));
  assert.equal(linha.querySelectorAll('.pv-linha').length,1);assert.equal(linha.querySelector('.pv-linha').textContent,MAIOR);
  assert.deepEqual([e.css(linha.querySelector('.pv-linha')).whiteSpace,e.css(linha.querySelector('.pv-linha')).display,e.css(linha).overflow],['nowrap','block','visible']);
@@ -265,7 +265,7 @@ test('M-694: Excel brings the checked rows or, without, the filtered list (all p
  d.querySelector('[data-pm-excel]').click();await settle();
  assert.match(e.downloads[0],/^manutencao-\d{4}-\d{2}-\d{2}\.xlsx$/);
  const [cab,...linhas]=await planilha(e.blobs[0]);
- assert.deepEqual(cab,['Pedido marketplace','Produto','Código','Custo','Técnico','Serviço','Valor','Finalizado']);
+ assert.deepEqual(cab,['Pedido marketplace','Descrição','Código','Custo','Técnico','Serviço','Valor','Finalizado']);
  assert.deepEqual(linhas.map(l=>l[0]),['2000018509205724','261028QWSD5BTF','261119P0T83BCG','2000019000000001','261026K38S60YH']);
  assert.deepEqual(linhas[0],['2000018509205724','Uranyx F105 12.64 - Preto','dg010',1720,'Ozarias',undefined,70]);
  assert.deepEqual(linhas[1],['261028QWSD5BTF','Uranyx A17 Pro Max 12.128 - Vermelho','dg023',940,'Bogota',undefined,undefined,'09/12/2026']);
@@ -278,14 +278,14 @@ test('M-694: Excel brings the checked rows or, without, the filtered list (all p
  e.menu('layout');e.change(d.querySelector('[data-pm-coluna="servico"]'),false);await settle();
  d.querySelector('[data-pm-excel]').click();await settle();
  const [cab2,...so]=await planilha(e.blobs[1]);
- assert.deepEqual(cab2,['Pedido marketplace','Produto','Código','Custo','Técnico','Valor','Finalizado']);
+ assert.deepEqual(cab2,['Pedido marketplace','Descrição','Código','Custo','Técnico','Valor','Finalizado']);
  assert.deepEqual(so,[['2000019000000001','Liquidificador Turbo 700W','uaf012',89.9,'Ozarias',25,'03/12/2026']]);
 });
 
 test('M-694: own Layout (own keys, the Pedidos ones untouched): hide a column, "Filtrar" Técnico/Serviço ("—" + names A–Z), Finalizado ("—" + dates ↓), Código (without the tag, no note) and Produto by search, lists by the other filters; Layout full with a filter or a hidden column; bar Plataforma/Contas "(1)" and Data',async()=>{
  const ordem=JSON.stringify(['valor','produto','codigo','custo','tecnico','servico','finalizado']);
  const e=await setup({guardado:{'erp.pedidos2.manutencao.colunas_ordem':ordem}}),d=e.d;await e.entrar();
- assert.deepEqual(e.headers(),['Pedido marketplace','Valor','Produto','Código','Custo','Técnico','Serviço','Finalizado'],'a ordem guardada (M-466)');
+ assert.deepEqual(e.headers(),['Pedido marketplace','Valor','Descrição','Código','Custo','Técnico','Serviço','Finalizado'],'a ordem guardada (M-466)');
  const lay=e.menu('layout');
  assert.deepEqual([...lay.querySelectorAll('[data-pm-layout-linha]')].map(r=>r.dataset.pmLayoutLinha),['valor','produto','codigo','custo','tecnico','servico','finalizado']);
  assert.equal(lay.querySelectorAll('.ordem-alca').length,7);assert.ok(lay.querySelector('[data-pm-ordem-original]'));
@@ -340,7 +340,7 @@ test('M-694 consulta: with erp_pedidos the Manutenção list is read-only — no
  const e=await setup({portao:true,rotas,podeEditar:false,prepara:f=>{f.me=EU_PEDIDOS;}}),d=e.d;
  await settle(12);await e.entrar();
  assert.ok(d.querySelector('[data-pv-manutencao].pv-consulta'));
- assert.deepEqual(e.headers(),['Pedido marketplace','Produto','Código','Custo','Técnico','Serviço','Valor','Finalizado']);
+ assert.deepEqual(e.headers(),['Pedido marketplace','Descrição','Código','Custo','Técnico','Serviço','Valor','Finalizado']);
  assert.equal(d.querySelector('[data-pm-pick],[data-pm-pick-todos],[data-pm-excel],[data-pm-abrir],[data-pm-valor],[data-pm-finalizar]'),null);
  assert.ok(d.querySelector('[data-pm-menu="layout"]'));
  assert.equal(d.querySelector('[data-pm-bar] ~ .lst-erro')?.textContent||'',''); assert.equal(e.contagem(),'5 pedidos');

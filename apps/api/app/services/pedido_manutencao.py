@@ -309,6 +309,26 @@ def codigo_e_custo(
     return CodigoCusto(sem, gravado, f"{sem} {motivo}: custo gravado na Devolução", "devolucao")
 
 
+def descricao_do_estoque(
+    sku: str | None, estoque: Mapping[str, NoEstoque] | None, tags: Sequence[str]
+) -> str | None:
+    """PURA. M-784: a Descrição do produto no cadastro do Estoque para a coluna Descrição da
+    Manutenção, achada pelo número do código (o código sem a tag de envio; o kit pelo kit:
+    dg023.ci+a004.ci → dg023+a004). Os mesmos registros do Custo, na mesma ordem (o produto sem a
+    tag; o código do lançamento; o de cada armazém, na ordem das tags): o ativo primeiro, senão o
+    inativo. O excluído não conta. None = sem cadastro (ou sem a leitura do Estoque): a lista
+    mostra o texto escrito na Devolução, nunca vazio."""
+    codigo = (sku or "").strip()
+    if not codigo or estoque is None:
+        return None
+    sem = codigo_sem_tag(codigo, tags)
+    registros = [estoque.get(sem.lower()), estoque.get(codigo.lower())]
+    registros += [no_armazem(sem, t, codigo, estoque) for t in sorted(tags)]
+    com_nome = [p for p in registros if p is not None and not p.excluido and p.nome]
+    achado = next((p for p in com_nome if p.ativo), com_nome[0] if com_nome else None)
+    return achado.nome if achado else None
+
+
 # --------------------------------------------------------------- o Valor e os nomes gravados
 
 

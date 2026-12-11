@@ -10882,7 +10882,7 @@ test('the clock beside the status changes the situation like in Bling',async()=>
 // M-176/M-177 (29/11/2026): sem o "Imprimir etiquetas selecionadas" nem o Rastreio da linha — a caixinha
 // marca a venda (para o Excel), a Etiqueta "Disponível" baixa a etiqueta daquela venda e o selo "Ler na
 // conta" lê o rastreio dela, que entra na célula.
-test('read sales can be picked, the Disponível label prints that sale and tracking is asked per sale',async()=>{
+test('read sales can be picked and the Disponível label prints that sale; the Rastreamento column and its "Ler na conta" left the screen (M-786)',async()=>{
   const {dom,document:d,requests}=await setup({});
   dom.window.fetch=async (url,options)=>{
     if(url==='/api/erp-local/store-sales/lista')return {ok:true,status:200,json:async()=>({total:1,offset:0,items:[{number:'P1',channel:'ml',store_id:'c1',store:'ML',created_at:'2026-11-09',status:'paid',total:'10.00',buyer:'',skus:[],blocked:[],bling_number:'310001',bling_situation:6,etiqueta:'disponivel',rastreio:null}]})};
@@ -10894,20 +10894,19 @@ test('read sales can be picked, the Disponível label prints that sale and track
   dom.window.eval("salesView='store'");
   d.querySelector('[data-sales-view="store"]').click();
   await new Promise(r=>setTimeout(r,20));
-  // As colunas Etiqueta e Rastreamento entram pelo Layout (começam desmarcadas).
+  // A coluna Etiqueta entra pelo Layout (começa desmarcada). M-786: o Layout não tem mais a Rastreamento.
   d.querySelector('[data-pv-menu="layout"]').click();
-  for(const key of ['etiqueta','rastreamento']){const box=d.querySelector(`[data-pv-column="${key}"]`);box.checked=true;box.dispatchEvent(new dom.window.Event('change',{bubbles:true}));}
+  assert.equal(d.querySelector('[data-pv-column="rastreamento"]'),null);
+  for(const key of ['etiqueta']){const box=d.querySelector(`[data-pv-column="${key}"]`);box.checked=true;box.dispatchEvent(new dom.window.Event('change',{bubbles:true}));}
   const pick=d.querySelector('[data-pv-pick]');
   pick.checked=true;pick.dispatchEvent(new dom.window.Event('change',{bubbles:true}));
   assert.match(d.querySelector('[data-pv-count]').textContent,/1 pedido · 1 selecionado/);
   d.querySelector('[data-pv-label]').click();
   await new Promise(r=>setTimeout(r,20));
   assert.deepEqual(requests.at(-1),{url:'/api/erp-local/store-sales/labels',body:{items:[{channel:'ml',store:'c1',number:'P1'}]}});
-  d.querySelector('[data-pv-rastreio]').click();
-  await new Promise(r=>setTimeout(r,20));
-  assert.equal(requests.at(-1).url,'/api/erp-local/store-sales/tracking');
-  assert.deepEqual(requests.at(-1).body,{channel:'ml',store:'c1',number:'P1'});
-  assert.equal(d.querySelector('[data-pv-rastreio]'),null);assert.ok(d.querySelector('main').textContent.includes('BR1'));
+  // M-786: sem o selo "Ler na conta" — a tela não pede mais o rastreio à conta.
+  assert.equal(d.querySelector('[data-pv-rastreio]'),null);assert.equal(d.querySelector('th[data-column="rastreamento"]'),null);
+  assert.ok(requests.every(r=>r.url!=='/api/erp-local/store-sales/tracking'));
 });
 
 test('Temu sales from the Bling copy show without labels, tracking or detail',async()=>{
@@ -10921,14 +10920,14 @@ test('Temu sales from the Bling copy show without labels, tracking or detail',as
   d.querySelector('[data-sales-view="store"]').click();
   await new Promise(r=>setTimeout(r,20));
   assert.ok(d.body.textContent.includes('PO-029-1'));
-  // 30/11/2026: o pedido é o da conta; o Número do sistema só aparece se marcado no Layout.
+  // 30/11/2026: o pedido é o da conta. M-786: o Número do sistema e o Rastreamento saíram da tela e do Layout.
   assert.ok(!d.querySelector('.pv-grid').textContent.includes('303455'));
-  // M-176/M-177: com as colunas Etiqueta e Rastreamento à vista, a cópia não tem etiqueta para imprimir
-  // nem o selo "Ler na conta" ("—"), e o Cliente não abre a venda.
+  // M-176/M-177: com a coluna Etiqueta à vista, a cópia não tem etiqueta para imprimir, e o Cliente não abre a venda.
   d.querySelector('[data-pv-menu="layout"]').click();
-  for(const key of ['numero','etiqueta','rastreamento']){const box=d.querySelector(`[data-pv-column="${key}"]`);box.checked=true;box.dispatchEvent(new dom.window.Event('change',{bubbles:true}));}
-  assert.ok(d.querySelector('th[data-column="etiqueta"]')&&d.querySelector('th[data-column="rastreamento"]'));
-  assert.ok(d.querySelector('th[data-column="numero"]')&&d.querySelector('.pv-grid').textContent.includes('303455'));
+  assert.equal(d.querySelector('[data-pv-column="numero"],[data-pv-column="rastreamento"]'),null);
+  for(const key of ['etiqueta']){const box=d.querySelector(`[data-pv-column="${key}"]`);box.checked=true;box.dispatchEvent(new dom.window.Event('change',{bubbles:true}));}
+  assert.ok(d.querySelector('th[data-column="etiqueta"]'));
+  assert.equal(d.querySelector('th[data-column="numero"],th[data-column="rastreamento"]'),null);assert.ok(!d.querySelector('.pv-grid').textContent.includes('303455'));
   assert.equal(d.querySelector('[data-pv-label]'),null);
   assert.equal(d.querySelector('[data-pv-rastreio]'),null);
   assert.equal(d.querySelector('[data-tracking]'),null);

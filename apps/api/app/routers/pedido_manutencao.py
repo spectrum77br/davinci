@@ -216,7 +216,11 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
                 "plataforma": _plataforma(p.get("marketplace"), conta),
                 "conta": conta or _txt(p.get("apelido")) or None,
                 "data": _dia(p.get("data")),
-                "produto": _txt(d.produtos) or None,
+                # M-784: a Descrição do cadastro do Estoque (pelo número do código); sem cadastro,
+                # o texto escrito na Devolução.
+                "produto": pm.descricao_do_estoque(d.sku, estoque, tags)
+                or _txt(d.produtos)
+                or None,
                 "quantidade": max(1, int(d.quantidade or 1)),
                 # Sempre sem a tag de envio (dg053.sp → dg053; dg023.ci+a004.ci → dg023+a004).
                 "codigo": cc.codigo,

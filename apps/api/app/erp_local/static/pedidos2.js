@@ -48,9 +48,9 @@ const pvOwnTab=()=>!state?.consulta?.active&&!document.body.classList.contains('
 // some no pedido cuja etiqueta a pessoa não imprime (`restrita`: algum item de outro armazém ou equipe), como no
 // Controle de Estoque.
 const PV_CONSULTA_ROTA='/api/pedidos-consulta/lista';
-const PV_CONSULTA=new Set(['data','cliente','total','situacao','status','envio','previsao_entrega','conta','corte','numero','produtos','sku','qtd','produtos_categoria','tag_envio','cep','imprimir','etiqueta','impressao','rastreamento','chamado','video_envio','video_devolucao']);
+const PV_CONSULTA=new Set(['data','cliente','total','situacao','status','envio','previsao_entrega','plataforma','conta','corte','produtos','sku','qtd','produtos_categoria','tag_envio','cep','imprimir','etiqueta','impressao','chamado','video_envio','video_devolucao']);
 // O "Filtrar" do Layout que não depende do cadastro do ERP (Produtos e Código buscam nele).
-const PV_CONSULTA_FILTRA=new Set(['produtos_categoria','tag_envio','etiqueta','rastreamento']);
+const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos_categoria','tag_envio','etiqueta']);
 const pvConsulta=()=>erpNivel==='movimentacao'&&erpPessoa?.pedidos===true;
 // 11/12/2026 (Marco: "só admin e as equipes podem alterar, fazer essas coisas que botamos tudo em Produtos ... as 3
 // de vendas"): quem só consulta e é de uma das três equipes de venda (o /me: erp_pedido_produtos) abre o painel do
@@ -145,65 +145,99 @@ function pvReplyText(d,fallback){
 
 // ─── Colunas (M-176 item 5, M-177 itens 1–2) ─────────────────────────────────────────────────────
 // Caixinha e Pedido marketplace sempre (fixos ao rolar para o lado; 30/11/2026: o pedido é o da conta, é
-// ele que abre o resumo). O Número do sistema virou coluna do Layout, desmarcada: fica à mão enquanto os
-// dois andam em paralelo. As outras na ordem da tela, com a largura do pedido (a mesma do
-// .pv-col-<chave> do bling-layout.css). As chaves são as do Excel (contrato §7.2).
+// ele que abre o painel). As outras com a largura do pedido (a mesma do .pv-col-<chave> do bling-layout.css).
+// As chaves são as do Excel (contrato §7.2).
+// M-786 (11/12/2026, prévia aprovada pelo dono com fotos): as colunas em 5 GRUPOS, na ordem do menu Layout e da
+// tabela (o grupo é o 5º campo de cada coluna). A ordem dos grupos é fixa; dentro do grupo a pessoa arruma
+// (PV_ORDEM, abaixo). Saíram a coluna Número (o número do sistema antigo, que não é mais usado: o dado segue no
+// pedido e a busca por ele não muda) e a Rastreamento (com o selo "Ler na conta" e o filtro "Com código / Sem
+// código"; o código de rastreio continua guardado). A coluna Logística passou a se chamar Monitorar.
+const PV_GRUPOS=[['pedido','Pedido'],['estoque','Estoque'],['logistica','Logística'],['envio','Envio'],['devolucao','Devolução']].map(([id,nome])=>({id,nome}));
 const pvColumns=[
- ['data','Data',88],['cliente','Cliente',210],['total','Total (R$)',96],
- // M-696 (Prévia 130, Parte D, aprovada pelo dono em 09/12/2026: "Crie uma coluna reembolso em pedidos e vamos
- // colocar esse custo em reembolso"): o Valor do conserto digitado na Manutenção, logo depois do Total, com a
- // largura e o alinhamento dele. "Reembolso" é a palavra do dono. Já ligada; vai ao Excel como número. Só mostra
- // (pvReembolsoEnsure, abaixo) e não entra em conta nenhuma (Total, margem, relatórios). Não é o "Reembolso
- // cliente" nem o "Reembolso (R$)" da Prévia 123, que são outras colunas.
- ['reembolso','Reembolso',96],
- ['situacao','Situação',196],
+ // ── Pedido
+ ['data','Data',88,'','pedido'],['cliente','Cliente',210,'','pedido'],['cep','CEP',90,'','pedido'],
+ // M-785 (11/12/2026, Prévia 143 aprovada pelo dono com fotos): a Plataforma (só o símbolo, com o nome na dica)
+ // separada da Conta (só o nome da conta), logo antes dela. No Excel vai o nome escrito.
+ ['plataforma','Plataforma',84,'','pedido'],['conta','Conta',170,'','pedido'],
+ ['situacao','Situação',196,'','pedido'],['total','Total (R$)',96,'','pedido'],
+ // ── Estoque
+ // Qtd (08/12/2026, Marco, ao lado do QTD do Controle de Estoque: "a qtd também poderia ser um desses"): a
+ // quantidade de cada item, linha a linha com Descrição e Código; o cabeçalho ordena pela soma da venda.
+ // "Quantidade" por extenso no Layout e no Excel; "Qtd" só no cabeçalho da lista (Marco, 08/12/2026).
+ ['produtos','Descrição',300,'','estoque'],['sku','Código',170,'','estoque'],['qtd','Quantidade',64,'Qtd','estoque'],['estoque','Estoque',84,'','estoque'],
+ ['produtos_categoria','Produtos categoria',130,'','estoque'],['categoria_venda','Categoria de venda',150,'','estoque'],
+ ['produtos_condicoes','Produtos condições',130,'','estoque'],['centro_custo','Centro de custo',130,'','estoque'],
+ // ── Logística
  // 01/12/2026: o status do pedido NA PLATAFORMA, o mesmo da coluna "Status Plataforma" da Logística (lido
  // de lá para os pedidos da página). O clique abre o painel "Status do pedido N", com o envio e a
  // localização. Só na tela: o Excel não leva esta coluna (PV_SO_NA_TELA).
- ['status','Status na plataforma',150,'Status'],
+ ['status','Status na plataforma',150,'Status','logistica'],
+ // 09/12/2026 (Marco: "a localização do status tem que ser um campo do Layout, se desvincular do Status,
+ // como na Logística"): onde o envio está, que só se via abrindo o painel "Status do pedido N". É a mesma
+ // leitura do Status (o que a Logística guarda do pedido); a linha saiu do painel e virou esta coluna, que
+ // a pessoa marca ou não no Layout. Começa desmarcada e é só da tela, como Status, Envio e Monitorar.
+ ['localizacao','Localização',220,'','logistica'],
+ // 01/12/2026: o dia que a loja promete ao comprador (Shopee e Amazon no pedido, Mercado Livre no envio);
+ // onde a loja não diz (TikTok, cópias), "—". No cabeçalho vai abreviada (96px: com ela as colunas de
+ // sempre ainda cabem na lista ao lado do painel, sem rolar); no Layout e no Excel, o nome inteiro.
+ ['previsao_entrega','Previsão de entrega',96,'Prev. entrega','logistica'],
+ // 03/12/2026 (pedido do dono: "a parte de logística toda vai para dentro de Layout, com a mesma regra que
+ // já é hoje, a pessoa escolhe se quer que apareça a coluna ou não"): o filtro "Logística" saiu da barra e
+ // virou esta coluna, com o "Filtrar" dela no Layout. M-786: chama-se "Monitorar" e a célula diz só "Atenção"
+ // quando o pedido está em algum grupo da Logística (em vermelho se algum é grave), com os grupos e as
+ // explicações na dica. Começa desmarcada. Só na tela, como Status e Envio (o Excel não a leva). A chave segue
+ // 'logistica': o Layout salvo e o "Filtrar" abrem iguais.
+ ['logistica','Monitorar',96,'','logistica'],
+ // ── Envio
  // 02/12/2026 (pedido do dono: "terá uma nova coluna envio e nela estará se é flex ou se é agência ou
  // envio próprio ou correios, para todos esses tipos de pedidos"): como o pedido sai. Vem com o Status
  // (a mesma leitura do DaVinci): o que a plataforma disse e, onde ela não diz, a Impressão cadastrada
  // na conta (em cinza, e a dica diz que veio do cadastro). Só na tela, como o Status.
- ['envio','Envio',104],
- // 09/12/2026 (Marco: "a localização do status tem que ser um campo do Layout, se desvincular do Status,
- // como na Logística"): onde o envio está, que só se via abrindo o painel "Status do pedido N". É a mesma
- // leitura do Status (o que a Logística guarda do pedido); a linha saiu do painel e virou esta coluna, que
- // a pessoa marca ou não no Layout. Começa desmarcada e é só da tela, como Status, Envio e Logística.
- ['localizacao','Localização',220],
- // 03/12/2026 (pedido do dono: "a parte de logística toda vai para dentro de Layout, com a mesma regra que
- // já é hoje, a pessoa escolhe se quer que apareça a coluna ou não"): o filtro "Logística" saiu da barra e
- // virou esta coluna, com o "Filtrar" dela no Layout. A célula diz em quais grupos da Logística o pedido
- // está (os mesmos do filtro, na ordem dele: o mais grave primeiro, em vermelho), um por linha, com a
- // explicação na dica. Começa desmarcada. Só na tela, como Status e Envio (o Excel não a leva).
- ['logistica','Logística',170],
- // 01/12/2026: o dia que a loja promete ao comprador (Shopee e Amazon no pedido, Mercado Livre no envio);
- // onde a loja não diz (TikTok, cópias), "—". No cabeçalho vai abreviada (96px: com ela as colunas de
- // sempre ainda cabem na lista ao lado do painel, sem rolar); no Layout e no Excel, o nome inteiro.
- ['previsao_entrega','Previsão de entrega',96,'Prev. entrega'],['conta','Conta',170],
+ ['envio','Envio',104,'','envio'],
  // 08/12/2026 (pedido do Marco: "na aba de pedidos faremos igual essa parte no controle de estoque:
  // adicionaremos as colunas de etiqueta, impressão, o horário de corte da plataforma que está ali em conta, e
  // também coluna de vídeo envio e vídeo devolução"): o que o Controle de Estoque e a Devolução guardam do
  // pedido, lido do DaVinci para os pedidos da página (pvExpEnsure). Começam desmarcadas e são só da tela.
  // Horário de corte: o "envio dd/mm hh:mm" que lá fica embaixo da Conta (o "despachar até" da plataforma).
- ['corte','Horário de corte',96,'Corte'],
- // Qtd (08/12/2026, Marco, ao lado do QTD do Controle de Estoque: "a qtd também poderia ser um desses"): a
- // quantidade de cada item, linha a linha com Produtos e Código; o cabeçalho ordena pela soma da venda.
- // "Quantidade" por extenso no Layout e no Excel; "Qtd" só no cabeçalho da lista (Marco, 08/12/2026).
- ['numero','Número',78],['produtos','Descrição',300],['sku','Código',170],['qtd','Quantidade',64,'Qtd'],['estoque','Estoque',84],['produtos_categoria','Produtos categoria',130],['categoria_venda','Categoria de venda',150],
- ['produtos_condicoes','Produtos condições',130],['centro_custo','Centro de custo',130],['tag_envio','Tag de envio',130],['cep','CEP',90],
+ ['corte','Horário de corte',96,'Corte','envio'],
  // Imprimir etiqueta: o botão que abre a etiqueta guardada no sistema, como no Controle de Estoque.
  // Etiqueta: a palavra de sempre (Aguardando, Disponível) e, ao lado, a hora em que ela ficou pronta.
  // Impressão: a hora da 1ª impressão. Vídeo envio: o da embalagem. Vídeo devolução: o da abertura do pacote.
- ['imprimir','Imprimir etiqueta',104,'Imprimir'],['etiqueta','Etiqueta',156],['impressao','Impressão',96],['rastreamento','Rastreamento',170],['chamado','Chamado',104],
- ['video_envio','Vídeo envio',96],['video_devolucao','Vídeo devolução',116],
-].map(([key,label,width,head])=>({key,label,width,head:head||label}));
+ ['imprimir','Imprimir etiqueta',104,'Imprimir','envio'],['etiqueta','Etiqueta',156,'','envio'],['tag_envio','Tag de envio',130,'','envio'],
+ ['video_envio','Vídeo envio',96,'','envio'],['impressao','Impressão',96,'','envio'],
+ // ── Devolução
+ // M-696 (Prévia 130, Parte D, aprovada pelo dono em 09/12/2026: "Crie uma coluna reembolso em pedidos e vamos
+ // colocar esse custo em reembolso"): "Reembolso" é a palavra do dono. Já ligada; vai ao Excel como número. Só
+ // mostra (pvReembolsoEnsure, abaixo) e não entra em conta nenhuma (Total, margem, relatórios). Não é o
+ // "Reembolso cliente" nem o "Reembolso (R$)" da Prévia 123, que são outras colunas.
+ ['reembolso','Reembolso',96,'','devolucao'],['chamado','Chamado',104,'','devolucao'],['video_devolucao','Vídeo devolução',116,'','devolucao'],
+].map(([key,label,width,head,grupo])=>({key,label,width,head:head||label,grupo}));
 const PV_PICK_COL=34,PV_NUMBER_COL=214;
-const pvDefault=new Set(['data','cliente','total','reembolso','situacao','status','envio','previsao_entrega','conta','imprimir']);
+const pvDefault=new Set(['data','cliente','total','reembolso','situacao','status','envio','previsao_entrega','plataforma','conta','imprimir']);
 const PV_SO_NA_TELA=new Set(['status','envio','localizacao','logistica','corte','imprimir','impressao','video_envio','video_devolucao']);
 // M-469 (04/12/2026): o Layout, a tabela e o Excel na ordem da pessoa (app.js, ordemLista), arrastando a linha no Layout;
 // a de fábrica é a de pvColumns. Caixinha e Pedido marketplace ficam parados. A escolha fica neste navegador.
-const PV_ORDEM={attr:'data-pv-ordem',colunas:['erp.pedidos2.colunas_ordem',()=>pvColumns],desenhar:()=>pvRender()};
+// M-786: a coluna só troca de lugar com outra do MESMO grupo, e a ordem dos grupos é fixa. A ordem guardada (a
+// mesma chave de antes) é lida com cada coluna de volta ao grupo dela, na ordem que a pessoa tinha lá dentro
+// (`arrumar`). Ao soltar (`soltar`): pela alça do menu vêm só as colunas do grupo arrastado, que entram nos
+// lugares delas na lista inteira; pelo cabeçalho da tabela, a coluna entra antes da vizinha da direita do vão, ou
+// depois da vizinha da esquerda, a que for do grupo dela (solta entre colunas de outros grupos, nada muda).
+const pvGrupoDe=key=>pvColumns.find(c=>c.key===key)?.grupo;
+const PV_ORDEM={attr:'data-pv-ordem',colunas:['erp.pedidos2.colunas_ordem',()=>pvColumns],desenhar:()=>pvRender(),
+ arrumar:lista=>PV_GRUPOS.flatMap(g=>lista.filter(c=>c.grupo===g.id)),
+ soltar(ids,{id,th,antes,depois}){
+  const todas=ordemLista(PV_ORDEM).map(c=>c.key),grupo=pvGrupoDe(id);
+  if(!th){
+   if(!ids.every(k=>pvGrupoDe(k)===grupo))return null;
+   const dentro=new Set(ids),fila=[...ids];
+   return todas.map(k=>dentro.has(k)?fila.shift():k);
+  }
+  const sem=todas.filter(k=>k!==id);
+  if(depois!==undefined&&pvGrupoDe(depois)===grupo)sem.splice(sem.indexOf(depois),0,id);
+  else if(antes!==undefined&&pvGrupoDe(antes)===grupo)sem.splice(sem.indexOf(antes)+1,0,id);
+  else return null;
+  return sem;
+ }};
 const pvLayoutColumns=()=>(pvSemLayout()?pvColumns:ordemLista(PV_ORDEM)).filter(c=>pvColunaAberta(c.key));
 const PV_COLUMNS_KEY='erp.pedidos2.colunas';
 let pvColumnChoice=null;
@@ -236,7 +270,8 @@ let pvDataPor='compra';
 const pvPorEnvio=()=>pvDataPor==='envio'&&!!(pvDataDe||pvDataAte);
 const pvBarNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação',envio:'Envio'};
 const PV_RULE_COLUMNS=['centro_custo','produtos_condicoes','categoria_venda'];
-const PV_LAYOUT_CHECKS=['produtos_categoria','categoria_venda','produtos_condicoes','centro_custo','tag_envio','etiqueta','rastreamento','chamado'];
+// M-785: e a Plataforma (as mesmas opções do filtro Plataforma da barra; os dois valem juntos, pvPlataformasDoFiltro).
+const PV_LAYOUT_CHECKS=['plataforma','produtos_categoria','categoria_venda','produtos_condicoes','centro_custo','tag_envio','etiqueta','chamado'];
 const PV_LAYOUT_SKUS=['produtos','sku'];
 // 03/12/2026: e a Logística, que guarda o que está MARCADO (como fazia na barra: nada marcado = sem filtro).
 const PV_FILTERABLE=new Set([...PV_LAYOUT_CHECKS,...PV_LAYOUT_SKUS,'logistica']);
@@ -287,7 +322,6 @@ function pvOptions(key){
  if(key==='centro_custo')return [...pvRuleValues('centro').map(v=>[v,v]),['sem','Sem centro de custo']];
  if(key==='produtos_condicoes')return [...pvRuleValues('condicoes').map(v=>[v,v]),['sem','Sem condição']];
  if(key==='etiqueta')return [['aguardando','Aguardando'],['disponivel','Disponível']];
- if(key==='rastreamento')return [['com','Com código'],['sem','Sem código']];
  if(key==='chamado')return [['aberto','Aberto'],['resolvido','Resolvido'],['sem','Sem chamado']];
  // Logística: na ordem em que o DaVinci manda (o mais grave primeiro), com quantos pedidos há em cada.
  if(key==='logistica')return pvUrg.grupos.map(g=>[g.chave,`${g.nome} (${qty(g.pedidos)})`,g.dica]);
@@ -716,8 +750,9 @@ function pvDepsArrived(){if(!pvOnList())return;loadStoreSales();pvRender();}
 // sistema (o menor primeiro, como lá; outro clique inverte). Quem ordena é o servidor (`ordem`), antes de
 // cortar a página: o Excel e as etiquetas dos marcados saem na mesma ordem. Como os filtros, a escolha não
 // fica guardada: zera ao recarregar.
-const PV_ORDEM_PADRAO='data_desc',PV_ORDENS={data:['desc','asc'],numero:['asc','desc'],qtd:['desc','asc']};
-const PV_ORDEM_TEXTO={data_desc:'a compra mais recente primeiro',data_asc:'a compra mais antiga primeiro',numero_asc:'o menor número primeiro',numero_desc:'o maior número primeiro',qtd_desc:'a maior quantidade primeiro',qtd_asc:'a menor quantidade primeiro'};
+// M-786: a coluna Número saiu da tela, e com ela o clique que ordenava por ele (o servidor segue aceitando).
+const PV_ORDEM_PADRAO='data_desc',PV_ORDENS={data:['desc','asc'],qtd:['desc','asc']};
+const PV_ORDEM_TEXTO={data_desc:'a compra mais recente primeiro',data_asc:'a compra mais antiga primeiro',qtd_desc:'a maior quantidade primeiro',qtd_asc:'a menor quantidade primeiro'};
 let pvOrdem=PV_ORDEM_PADRAO;
 // A coluna clicada entra no 1º sentido dela; a que já ordena troca de sentido. Volta à 1ª página.
 function pvOrdenar(col){
@@ -735,12 +770,21 @@ function pvCabecalho(c){
  return `<button type="button" class="pv-link pv-ordenar" data-pv-ordenar="${c.key}" title="${esc(dica)}">${esc(c.head)}${sentido?(sentido==='asc'?PV_SETA_CIMA:PV_SETA_BAIXO):''}</button>`;
 }
 
+// M-785: o filtro Plataforma da barra (guarda as marcadas) e o "Filtrar" da coluna Plataforma no Layout (guarda as
+// desmarcadas) valem juntos: vão as plataformas que passam nos dois. null = nenhum dos dois ligado (sem filtro).
+function pvPlataformasDoFiltro(){
+ const barra=pvBarOn('plataforma'),layout=pvLayoutOn('plataforma');
+ if(!barra&&!layout)return null;
+ const doLayout=layout?new Set(pvLayoutChecked('plataforma')):null;
+ return (barra?[...pvPlataformas]:pvOptions('plataforma').map(([v])=>v)).filter(v=>!doLayout||doLayout.has(v));
+}
+
 // ─── Leitura da lista ────────────────────────────────────────────────────────────────────────────
 // O corpo do contrato §7.1 só com os filtros ligados (o resto ausente = sem filtro).
 function pvBody(){
  pvSituacaoDoArmazem();
  const b={},q=String(storeSalesQuery||'').trim().slice(0,PV_QUERY_MAX);if(q)b.q=q;
- if(pvBarOn('plataforma'))b.plataformas=[...pvPlataformas];
+ const plataformas=pvPlataformasDoFiltro();if(plataformas)b.plataformas=plataformas;
  if(pvBarOn('conta'))b.contas=[...pvContas].map(k=>{const i=k.indexOf('|');return {channel:k.slice(0,i),store_id:k.slice(i+1)};});
  if(pvBarOn('equipe'))b.equipes=[...pvEquipes];
  const soLogistica=pvLogisticaNumeros(),doFlex=pvFlexNumeros(),doEnvio=pvEnvioFiltro(),noFlex=doFlex&&new Set(doFlex);
@@ -763,7 +807,6 @@ function pvBody(){
  if(pvLayoutOn('produtos_categoria'))b.categorias=pvLayoutChecked('produtos_categoria');
  if(pvLayoutOn('tag_envio'))b.tags=pvLayoutChecked('tag_envio');
  if(pvLayoutOn('etiqueta'))b.etiqueta=pvLayoutChecked('etiqueta');
- if(pvLayoutOn('rastreamento'))b.rastreio=pvLayoutChecked('rastreamento');
  const listas={};
  if(pvSkuPick.produtos.size)listas.produtos=[...pvSkuPick.produtos];
  if(pvSkuPick.sku.size)listas.sku=[...pvSkuPick.sku];
@@ -968,9 +1011,17 @@ function pvLayoutMenu(){
  const row=c=>{
   const filter=PV_FILTERABLE.has(c.key)&&(!consulta||PV_CONSULTA_FILTRA.has(c.key)),on=filter&&pvLayoutOn(c.key),expanded=filter&&pvLayoutOpen.has(c.key);
   const link=filter?`<button type="button" class="p2-layout-link${on?' is-on':''}" data-pv-layout-filter="${c.key}" aria-expanded="${expanded}" aria-label="${on?'Filtro ligado':'Filtrar'}: ${esc(c.label)}">${on?'Filtro ligado':'Filtrar'}</button>`:'';
-  return `<div class="p2-layout-row" data-pv-layout-row="${c.key}">${ordemAlca(PV_ORDEM,c.key)}<label${c.key==='logistica'?pvTip(PV_LOGISTICA_DICA):c.key==='localizacao'?pvTip(PV_LOCALIZACAO_DICA):c.key==='reembolso'?pvTip(PV_REEMBOLSO_DICA):''}><input type="checkbox" data-pv-column="${c.key}" ${pvShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?pvLayoutBox(c.key):''}`;
+  return `<div class="p2-layout-row" data-pv-layout-row="${c.key}">${ordemAlca(PV_ORDEM,c.key)}<label class="p2-layout-sub"${c.key==='logistica'?pvTip(PV_LOGISTICA_DICA):c.key==='localizacao'?pvTip(PV_LOCALIZACAO_DICA):c.key==='reembolso'?pvTip(PV_REEMBOLSO_DICA):''}><input type="checkbox" data-pv-column="${c.key}" ${pvShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?pvLayoutBox(c.key):''}`;
  };
- const menu=open?`<div class="catalog-bar-menu p2-layout-menu lst-menu pv-menu" data-pv-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-pv-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-layout-none>Limpar</button>${ordemOriginal(PV_ORDEM)}</div><div class="p2-layout-options">${pvLayoutColumns().map(row).join('')}</div></div>`:'';
+ // M-786: um grupo por vez, igual ao Estoque: a linha-título com a caixinha que marca ou desmarca todas as colunas do
+ // grupo (marcada quando todas estão), as colunas recuadas embaixo e um traço fino entre os grupos. Cada grupo tem a
+ // sua lista: a alça só leva a coluna para outro lugar do mesmo grupo. Grupo sem coluna aberta para a pessoa não aparece.
+ const colunas=open?pvLayoutColumns():[];
+ const grupos=PV_GRUPOS.map(g=>{
+  const dele=colunas.filter(c=>c.grupo===g.id);if(!dele.length)return '';
+  return `<div class="pv-layout-grupo" data-pv-layout-grupo="${g.id}" role="group" aria-label="${esc(g.nome)}"><div class="p2-layout-row pv-layout-titulo"><label title="Marcar ou desmarcar todas as colunas de ${esc(g.nome)}"><input type="checkbox" data-pv-grupo="${g.id}" ${dele.every(c=>pvShown(c.key))?'checked':''}>${esc(g.nome)}</label></div>${dele.map(row).join('')}</div>`;
+ }).join('');
+ const menu=open?`<div class="catalog-bar-menu p2-layout-menu lst-menu pv-menu" data-pv-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-pv-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-layout-none>Limpar</button>${ordemOriginal(PV_ORDEM)}</div><div class="p2-layout-options pv-layout-grupos">${grupos}</div></div>`:'';
  return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${pvLayoutFiltered()?' is-filtered':''}" data-pv-menu="layout" aria-haspopup="true" aria-expanded="${open}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
 }
 function pvCount(){
@@ -1020,8 +1071,15 @@ function pvDescricao(i){
  return pvDescGuardada.exato.get(sku)||'';
 }
 const pvProdutoText=i=>`${pvTimes(i)}${String(i.descricao||'').trim()||pvDescricao(i)||i.nome||i.sku||pvDash}`;
-// O rastreio que a pessoa leu agora no selo "Ler na conta" (até a próxima leitura da lista trazê-lo).
-const pvTracking=new Map();
+// M-785: o símbolo da plataforma (o de sempre, storeMarks). Plataforma sem símbolo: a bolinha cinza com a inicial.
+// O cadastro Plataforma de Cadastros › Contas (M-756) e a imagem dele (M-783) ainda não existem: quando entrarem,
+// a imagem cadastrada passa na frente aqui.
+const pvPlataformaNome=s=>String(s?.plataforma||channelNames[s?.channel]||s?.channel||'').trim();
+function pvPlataformaMarca(s){
+ const nome=pvPlataformaNome(s);if(!nome)return '';
+ if(storeMarks[String(s.channel||'').toLowerCase()])return storeMark(s.channel);
+ return `<span class="pv-plataforma-inicial" role="img" aria-label="${esc(nome)}">${esc(nome.charAt(0).toUpperCase())}</span>`;
+}
 const pvLabel={aguardando:'Aguardando',disponivel:'Disponível'};
 const PV_LABELS_OFF='A etiqueta não pode ser impressa no modo consulta.';
 const pvLabelsOff=()=>typeof window.erpConsultaRefuses==='function'&&window.erpConsultaRefuses('POST','/api/erp-local/store-sales/labels');
@@ -1074,8 +1132,10 @@ function pvCell(c,s,key){
    if(pvConsulta()||pvPresencial(s))return `<td${pvTip(name)}>${esc(name||pvDash)}</td>`;
    return `<td><button type="button" class="pv-link pv-situacao" data-pv-situacoes="${esc(key)}" title="Clique para ver as situações do pedido">${esc(name||pvDash)}</button></td>`;
   }
-  case 'conta':{const plat=s.plataforma||channelNames[s.channel]||s.channel||'';return `<td title="${esc(`${plat} · ${s.store||''}`)}"><span class="pv-conta">${storeMark(s.channel)}<span class="pv-conta-nome">${esc(s.store||pvDash)}</span></span></td>`;}
-  case 'numero':return `<td>${esc(s.bling_number||pvDash)}</td>`;
+  // M-785: só o símbolo, centralizado, com o nome da plataforma na dica; sem plataforma, "—".
+  case 'plataforma':{const nome=pvPlataformaNome(s);return nome?`<td class="pv-plataforma" title="${esc(nome)}" data-pv-plataforma="${esc(s.channel||'')}">${pvPlataformaMarca(s)}</td>`:`<td class="pv-plataforma">${pvDash}</td>`;}
+  // M-785: só o nome da conta (o símbolo foi para a coluna Plataforma); a dica segue "Plataforma · Conta".
+  case 'conta':return `<td title="${esc(`${pvPlataformaNome(s)} · ${s.store||''}`)}"><span class="pv-conta"><span class="pv-conta-nome">${esc(s.store||pvDash)}</span></span></td>`;
   case 'produtos':return pvLines(s,pvProdutoText,{kitTip:'anuncio',cls:'desc-inteira'});
   case 'sku':return pvLines(s,i=>i.sku||pvDash,{cls:'pv-mono',kitTip:true});
   case 'qtd':return pvLines(s,i=>i.quantidade||pvDash,{kitTip:true});
@@ -1123,17 +1183,13 @@ function pvCell(c,s,key){
    return `<td title="${esc(pvCorteDica(x,atrasado))}"${atrasado?' data-pv-corte-atrasado':''}>${atrasado?`<span class="pv-linha pv-log-grave">${texto}</span>`:texto}</td>`;
   }
   case 'video_envio':case 'video_devolucao':return pvVideoCell(s,c.key);
-  case 'rastreamento':{
-   const code=s.rastreio||pvTracking.get(key);
-   if(code)return `<td class="pv-mono"${pvTip(code)}>${esc(code)}</td>`;
-   if(copied||!s.bling_number||pvConsulta())return `<td>${pvDash}</td>`;
-   return `<td><button type="button" class="pv-selo" data-pv-rastreio="${esc(key)}" title="Ler o rastreio na conta">Ler na conta</button></td>`;
-  }
   case 'logistica':{
    const grupos=pvGruposDoPedido(s);
    // Sem a leitura do DaVinci não dá para dizer que o pedido está fora dos grupos: "—" com o motivo.
    if(!grupos.length)return `<td${pvUrg.state==='erro'?pvTip('Não foi possível ler a Logística agora.'):''}>${pvDash}</td>`;
-   return `<td class="pv-multi pv-logistica">${grupos.map(g=>`<span class="pv-linha${g.grave?' pv-log-grave':''}"${pvTip(g.dica?`${g.nome}: ${g.dica}`:g.nome)}>${esc(g.nome)}</span>`).join('')}</td>`;
+   // M-786: só "Atenção" (em vermelho se algum grupo é grave); os grupos, com as explicações, ficam na dica.
+   const dica=grupos.map(g=>g.dica?`${g.nome}: ${g.dica}`:g.nome).join('\n');
+   return `<td class="pv-logistica" title="${esc(dica)}" data-pv-monitorar="${esc(grupos.map(g=>g.chave).join(' '))}"><span class="pv-linha${grupos.some(g=>g.grave)?' pv-log-grave':''}">Atenção</span></td>`;
   }
   case 'chamado':{
    const ch=s.bling_number||s.number?pvChamadoOf(s):null;
@@ -1233,7 +1289,7 @@ function storeSalesPage(){
 // ─── Desenho, foco e rolagem ─────────────────────────────────────────────────────────────────────
 // Redesenha mantendo o foco (e o cursor) onde a pessoa estava, a rolagem da página, a da moldura e as do Layout: a do
 // menu e a de cada "Filtrar" aberto (busca nova de Produtos ou SKU volta ao alto).
-const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-ordem-original','data-pv-excel','data-pv-refresh','data-pv-data-clear','data-pv-data-atalho','data-pv-data-por'];
+const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-grupo','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-ordem-original','data-pv-excel','data-pv-refresh','data-pv-data-clear','data-pv-data-atalho','data-pv-data-por'];
 const pvSel=v=>String(v).replace(/["\\]/g,'\\$&');
 function pvFocusOf(el){
  if(!el||el===document.body||!el.getAttribute||!el.closest?.('#content'))return '';
@@ -1338,12 +1394,26 @@ function pvAfterRender(){
  if(table){const vis=pvVisible(),coluna=table.querySelector('col.pv-col-produtos');
   const larga=c=>c.key==='produtos'&&coluna?descLargura('pedidos',[...table.querySelectorAll('td.desc-inteira>.pv-linha')].map(e=>e.textContent),c.width):c.width;
   const produtos=vis.find(c=>c.key==='produtos');if(produtos&&coluna)coluna.style.width=`${larga(produtos)}px`;
-  const px=(pvImprime()?PV_PICK_COL:0)+PV_NUMBER_COL+vis.reduce((n,c)=>n+larga(c),0);table.style.minWidth=`${px}px`;table.style.width='100%';table.style.setProperty('--pv-outras',`${px-vis.filter(c=>c.key==='status').reduce((n,c)=>n+c.width,0)}px`);}
+  const px=(pvImprime()?PV_PICK_COL:0)+PV_NUMBER_COL+vis.reduce((n,c)=>n+larga(c),0);table.style.minWidth=`${px}px`;table.style.width='100%';table.style.setProperty('--pv-outras',`${px-vis.filter(c=>c.key==='status').reduce((n,c)=>n+c.width,0)}px`);pvAlinharCopiar(table);}
  const frame=document.querySelector('[data-pv-frame]');if(frame&&pvFrameLeft)frame.scrollLeft=pvFrameLeft;
  const box=document.querySelector('[data-pv-menu-box]');
  if(box){box.style.transform='';const r=box.getBoundingClientRect(),w=document.documentElement.clientWidth;if(r.width&&w){let dx=0;if(r.right>w-8)dx=w-8-r.right;if(r.left+dx<8)dx=8-r.left;if(dx)box.style.transform=`translateX(${Math.round(dx)}px)`;}}
 }
 document.addEventListener('scroll',e=>{const t=e.target;if(t&&t.nodeType===1&&t.matches('[data-pv-frame]'))pvFrameLeft=t.scrollLeft;},true);
+
+// M-784 e M-785 (11/12/2026): os botões de copiar um embaixo do outro em todas as linhas da página. O número de cada
+// linha (.pv-num) fica com a largura do maior número da página (--pv-num-l, lida pelo bling-layout.css) e o botão vem
+// logo depois; maior que a coluna, todos encolhem igual. Vale para a Pedidos e para a Manutenção.
+function pvAlinharCopiar(table){
+ if(!table)return;
+ table.style.removeProperty('--pv-num-l');
+ // Medido em negrito (.pv-medindo): o número do pedido aberto no painel fica em negrito e, com a largura do texto
+ // comum, saía cortado com "…".
+ table.classList.add('pv-medindo');
+ const maior=Math.max(0,...[...table.querySelectorAll('tbody .pv-pedido>.pv-num')].map(e=>Math.ceil(e.getBoundingClientRect?.().width||0)));
+ table.classList.remove('pv-medindo');
+ if(maior)table.style.setProperty('--pv-num-l',`${maior}px`);
+}
 
 // ─── Excel (contrato §7.2) ───────────────────────────────────────────────────────────────────────
 // Os marcados ou, sem marcados, a lista filtrada; as colunas do Layout na ordem da tela (Pedido
@@ -1477,13 +1547,6 @@ async function pvEtiqueta(key){
  if(Number(r.headers?.get?.('X-Labels-Missing')||0)){message('Etiqueta ainda não disponível na conta.',true);return;}
  await downloadBlob(r,'etiqueta.pdf');message('Etiqueta baixada.');
 }
-async function pvRastreio(key){
- const s=pvSaleOf(key);if(!s)return;
- let r,d={};try{r=await storePost('/api/erp-local/store-sales/tracking',{channel:s.channel,store:s.store_id,number:s.number});d=await r.json().catch(()=>({}))||{};}catch(_){message('Sem resposta do ERP. Tente de novo.',true);return;}
- if(!r.ok){message(pvReplyText(d,'Rastreio indisponível.'),true);return;}
- if(d.tracking_number){pvTracking.set(key,String(d.tracking_number));if(pvOnList())pvRender();}
- message(`Rastreio: ${d.tracking_number||'ainda sem código'}${d.status?' · '+d.status:''}`);
-}
 
 // ─── Eventos ─────────────────────────────────────────────────────────────────────────────────────
 // M-693: as subabas valem nas duas vistas (o clique da lista, logo abaixo, só age na Pedidos).
@@ -1560,7 +1623,6 @@ document.addEventListener('click',e=>{
  const ordenar=e.target.closest('[data-pv-ordenar]');if(ordenar){pvOrdenar(ordenar.dataset.pvOrdenar);return;}
  const imprimir=e.target.closest('[data-pv-imprimir]');if(imprimir){pvImprimir(e,imprimir);return;}
  const lote=e.target.closest('[data-pv-etiquetas]');if(lote){pvImprimirLote(lote.dataset.pvEtiquetas);return;}
- const track=e.target.closest('[data-pv-rastreio]');if(track){pvRastreio(track.dataset.pvRastreio);return;}
 });
 document.addEventListener('change',e=>{
  if(!pvOnList())return;
@@ -1568,6 +1630,9 @@ document.addEventListener('change',e=>{
  if(option){const key=option.dataset.pvOption,checked=new Set(pvBarChecked(key));if(option.checked)checked.add(option.value);else checked.delete(option.value);pvBarSet(key,checked);if(key==='situacao'){pvLogistica=new Set();pvFlexGrupos=new Set();}pvChanged();return;}
  const column=e.target.closest('[data-pv-column]');
  if(column){pvColumnSet([column.dataset.pvColumn],column.checked);pvRender();return;}
+ // M-786: a caixinha do grupo marca ou desmarca todas as colunas dele (as abertas para a pessoa).
+ const grupo=e.target.closest('[data-pv-grupo]');
+ if(grupo){pvColumnSet(pvColumns.filter(c=>c.grupo===grupo.dataset.pvGrupo&&pvColunaAberta(c.key)).map(c=>c.key),grupo.checked);pvRender();return;}
  const value=e.target.closest('[data-pv-lvalue]');
  if(value&&value.dataset.pvLvalue==='logistica'){const checked=new Set(pvLogistica);if(value.checked)checked.add(value.value);else checked.delete(value.value);pvLogistica=checked;pvChanged();return;}
  if(value){const key=value.dataset.pvLvalue,off=new Set(pvOff[key]);if(value.checked)off.delete(value.value);else off.add(value.value);pvOff[key]=off;pvChanged();return;}

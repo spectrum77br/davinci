@@ -260,6 +260,14 @@ async def test_lista_pendentes_e_finalizados_com_codigo_e_custo_pelo_estoque(
         520.0,
         "Custo do produto no Estoque",
     )
+    # M-784: a coluna Descrição é a do cadastro do Estoque, pelo número do código (não o texto da
+    # Devolução, "Uranyx F105 12.64 - Preto"); sem cadastro (dg1017), o texto da Devolução.
+    assert (ia["produto"], ib["produto"], ikit["produto"]) == (
+        "Uranyx F105",
+        "Uranyx A17",
+        "Kit Uranyx A17 + capa",
+    )
+    assert ic["produto"] == _txt_do_lancamento(c) and idd["produto"] == "Mala Lisa M2"
     assert (ic["centro"], idd["centro"]) == ("Celular", "Mala")
 
 
@@ -281,6 +289,30 @@ async def test_sem_o_estoque_o_custo_fica_vazio_com_o_motivo(client, db, harry, 
         None,
         "Não foi possível ler o Estoque agora.",
     )
+
+
+def _txt_do_lancamento(d):
+    return (d.produtos or "").strip() or None
+
+
+def test_m784_a_descricao_vem_do_cadastro_do_estoque_pelo_numero_do_codigo():
+    estoque = pm.indice_do_estoque(leitura.ler_produtos_csv(CSV))
+    tags = list(TAGS)
+    # O produto sem a tag (o número) primeiro, mesmo com o registro do armazém ativo.
+    assert pm.descricao_do_estoque("dg050.sp", estoque, tags) == "Uranyx G50"
+    assert pm.descricao_do_estoque("z0399", estoque, tags) == "Uranyx salvado"
+    # Sem o produto sem a tag: o registro do armazém; o kit pelo kit.
+    assert pm.descricao_do_estoque("dg010.pi", estoque, tags) == "Uranyx F105"
+    assert pm.descricao_do_estoque("dg023.ci+a004.ci", estoque, tags) == "Kit Uranyx A17 + capa"
+    # O ativo vence o inativo; só com inativo, o nome dele (tem cadastro).
+    assert pm.descricao_do_estoque("dg053.sp", estoque, tags) == "Uranyx G53 armazém ci"
+    assert pm.descricao_do_estoque("b030.18", estoque, tags) == "Mala Lisa M2"
+    # Sem cadastro, excluído, sem código ou sem a leitura do Estoque: None (fica o texto da
+    # Devolução).
+    assert pm.descricao_do_estoque("dg1017.pi", estoque, tags) is None
+    assert pm.descricao_do_estoque("dg060.ci", estoque, tags) is None
+    assert pm.descricao_do_estoque("", estoque, tags) is None
+    assert pm.descricao_do_estoque("dg050", None, tags) is None
 
 
 def test_codigo_e_custo_sempre_sem_tag_e_o_custo_do_produto():

@@ -138,31 +138,33 @@ _PEDIDOS = Tabela(
     chave="pedidos",
     tela="erp_pedidos",
     nome="Pedidos",
+    # M-785 e M-786 (11/12/2026): na ordem dos 5 grupos do Layout da tela (Pedido, Estoque,
+    # Logística, Envio, Devolução). Entrou a Plataforma (só o símbolo, antes da Conta); saíram o
+    # Número (o número do sistema antigo) e o Rastreamento, que a tela não tem mais.
     colunas=(
         Coluna("data", "Data"),
         Coluna("cliente", "Cliente", campos=("buyer",)),
-        Coluna("total", "Total (R$)", campos=("total",)),
-        Coluna("situacao", "Situação"),
-        # 10/12/2026: Status na plataforma e Envio (a leitura da Logística) e Chamado entram na
-        # consulta para o pessoal do estoque (as colunas de trabalho deles, abaixo).
-        Coluna("status", "Status na plataforma"),
-        Coluna("envio", "Envio"),
-        Coluna("previsao_entrega", "Previsão de entrega"),
+        Coluna("cep", "CEP", campos=("cep",)),
+        Coluna("plataforma", "Plataforma"),
         Coluna("conta", "Conta"),
-        Coluna("corte", "Horário de corte"),
-        Coluna("numero", "Número"),
+        Coluna("situacao", "Situação"),
+        Coluna("total", "Total (R$)", campos=("total",)),
         Coluna("produtos", "Descrição"),
         Coluna("sku", "Código"),
         Coluna("qtd", "Quantidade"),
         Coluna("produtos_categoria", "Produtos categoria"),
-        Coluna("tag_envio", "Tag de envio"),
-        Coluna("cep", "CEP", campos=("cep",)),
+        # 10/12/2026: Status na plataforma e Envio (a leitura da Logística) e Chamado entram na
+        # consulta para o pessoal do estoque (as colunas de trabalho deles, abaixo).
+        Coluna("status", "Status na plataforma"),
+        Coluna("previsao_entrega", "Previsão de entrega"),
+        Coluna("envio", "Envio"),
+        Coluna("corte", "Horário de corte"),
         Coluna("imprimir", "Imprimir etiqueta"),
         Coluna("etiqueta", "Etiqueta"),
-        Coluna("impressao", "Impressão"),
-        Coluna("rastreamento", "Rastreamento"),
-        Coluna("chamado", "Chamado"),
+        Coluna("tag_envio", "Tag de envio"),
         Coluna("video_envio", "Vídeo envio"),
+        Coluna("impressao", "Impressão"),
+        Coluna("chamado", "Chamado"),
         Coluna("video_devolucao", "Vídeo devolução"),
     ),
 )
@@ -271,27 +273,27 @@ def resultado(grupos: Iterable[tuple[Any, Any]]) -> dict[str, dict[str, Any]] | 
 # 11/12/2026: travado, a não ser que `erp_acesso.layout_liberado` (a caixinha "A pessoa usa o
 # Layout nesta tabela" do grupo que lhe abre Pedidos; sem Pedidos, a chave por pessoa): aí as
 # colunas de trabalho são só o começo (`padrao`) e o Layout é dele.
-# O Pedido marketplace é fixo na tela. Revisão de 10/12: o Número (Pedido Bling) e o Horário de
-# corte (o prazo de envio que o Controle de Estoque mostra) entram; Chamado e Vídeo envio saem (o
-# Eduardo: "eles nem usam isso").
+# O Pedido marketplace é fixo na tela. Revisão de 10/12: o Horário de corte (o prazo de envio que
+# o Controle de Estoque mostra) entra; Chamado e Vídeo envio saem (o Eduardo: "eles nem usam
+# isso"). M-785 e M-786 (11/12/2026): entra a Plataforma (o símbolo saiu da Conta) e saem o
+# Número e o Rastreamento, que a tela Pedidos não tem mais.
 COLUNAS_DO_ESTOQUE = (
     "data",
     "cliente",
-    "situacao",
-    "status",
-    "envio",
-    "previsao_entrega",
+    "plataforma",
     "conta",
-    "corte",
-    "numero",
+    "situacao",
     "produtos",
     "sku",
     "qtd",
-    "tag_envio",
+    "status",
+    "previsao_entrega",
+    "envio",
+    "corte",
     "imprimir",
     "etiqueta",
+    "tag_envio",
     "impressao",
-    "rastreamento",
 )
 
 
@@ -375,7 +377,6 @@ _PEDIDOS_OPERACIONAIS = {
     "situacao": ("status",),
     "conta": ("loja",),
     "corte": ("ship_deadline", "ship_deadline_agenda"),
-    "numero": ("pedido_bling", "pedido_marketplace", "bling_id"),
     "produtos": ("produto",),
     "sku": ("sku",),
     "qtd": ("quantidade",),
