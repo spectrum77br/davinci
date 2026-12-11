@@ -234,6 +234,12 @@ def _preco_num(v: Decimal) -> float:
     return float(v.quantize(Decimal("0.01")))
 
 
+def tem_preco(v: Decimal) -> bool:
+    """O preço vai pra planilha como pelo menos R$ 0,01? Abaixo disso o import
+    do Upseller recusa o pedido inteiro (ver `_preco_num`)."""
+    return _preco_num(v) > 0
+
+
 def usa_catalogo_mala(conta: str | None, plataforma: str | None) -> bool:
     """A conta importa no Upseller com os SKUs de mala (m100/m200)?"""
     return (_s(conta).lower(), _s(plataforma).lower()) in _CONTAS_CATALOGO_MALA

@@ -278,3 +278,41 @@ def test_loja_upseller_contas_shopee_renomeadas_23_09():
     assert nf_upseller.loja_upseller("fiore") == "kia/fiore"
     assert nf_upseller.loja_upseller("kia") == "kia/fiore"
     assert nf_upseller.loja_upseller("mega") == "mega"
+
+
+def _montado(linhas, categorias=None):
+    from uuid import uuid4
+
+    from app.services.nf_emissao_gerar import _PedidoMontado
+
+    info, _ = _pedido()
+    return _PedidoMontado(
+        numero=info.numero, faturador_id=uuid4(), etiqueta_id=None, info=info,
+        linhas=linhas, categorias=categorias or [], plataforma="tiktok",
+    )
+
+
+def _l(sku: str, preco: str) -> NfLinha:
+    return NfLinha(sku=sku, nome=sku, ncm=None, quantidade=1,
+                   valor_unitario=Decimal(preco), valor_total=Decimal(preco))
+
+
+def test_brinde_de_preco_zero_nao_vai_pra_planilha():
+    """11/12/2026: TikTok mini com o fone a001 de brinde (R$ 0) — o Upseller
+    recusava o pedido inteiro ("preço unitário entre 0,01 e 999999999"). O item
+    de R$ 0 sai e o que sobra pega o SKU base (e3), em qualquer ordem."""
+    from app.services.nf_emissao_gerar import _linhas_upseller
+
+    for linhas in ([_l("a001", "0"), _l("dg115.ci", "9.17")],
+                   [_l("dg053", "8.77"), _l("a001", "0.00")]):
+        out = _linhas_upseller(_montado(linhas))
+        assert [(x.sku, x.valor_unitario) for x in out] == [
+            ("e3", next(x.valor_unitario for x in linhas if x.valor_unitario))
+        ]
+    # menos de meio centavo vira 0,00 na planilha: também sai.
+    assert [x.sku for x in _linhas_upseller(_montado([_l("a", "5"), _l("b", "0.004")]))] == ["e3"]
+    # pedido sem brinde segue igual: dois itens, SKUs sem repetir.
+    dois = _linhas_upseller(_montado([_l("a", "5"), _l("b", "0.01")]))
+    assert [x.sku for x in dois] == ["e3", "E4"]
+    # só item de R$ 0: vai como está (o import aponta o erro, não some o pedido).
+    assert [x.sku for x in _linhas_upseller(_montado([_l("a001", "0")]))] == ["e3"]

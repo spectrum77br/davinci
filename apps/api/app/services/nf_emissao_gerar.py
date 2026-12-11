@@ -1306,10 +1306,19 @@ def _linhas_upseller(m: _PedidoMontado) -> list:
     rejeita SKU que não exista lá. Só o arquivo .xlsx do Upseller usa; o CSV do
     Bling mantém o SKU real. O catálogo é por CONTA: Shopee poofy usa m200/m100
     (por categoria), as demais usam e3/e4/e2/e5. SKUs NÃO se repetem no mesmo
-    pedido (Upseller rejeita duplicados) — itens seguintes andam na cadeia."""
+    pedido (Upseller rejeita duplicados) — itens seguintes andam na cadeia.
+
+    Item de R$ 0 (o brinde, como o fone a001 do TikTok mini, 10/12/2026) NÃO
+    entra: o import recusa o pedido INTEIRO com preço unitário 0 ("entre 0,01
+    e 999999999") e o total da nota não muda sem ele. Pedido só com item de
+    R$ 0 vai como está (o import aponta o erro em vez de sumir com o pedido)."""
     cats = m.categorias or [None] * len(m.linhas)
-    skus = nf_upseller.skus_para_itens(cats, catalogo_mala=m.catalogo_mala)
-    return [replace(linha, sku=sku) for linha, sku in zip(m.linhas, skus)]
+    pares = list(zip(m.linhas, cats, strict=False))
+    cobrados = [p for p in pares if nf_upseller.tem_preco(p[0].valor_unitario)] or pares
+    skus = nf_upseller.skus_para_itens(
+        [cat for _, cat in cobrados], catalogo_mala=m.catalogo_mala
+    )
+    return [replace(linha, sku=sku) for (linha, _), sku in zip(cobrados, skus, strict=True)]
 
 
 async def _itens_e_faturadores(
