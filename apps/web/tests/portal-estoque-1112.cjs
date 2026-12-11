@@ -246,14 +246,17 @@ function menu(user, host) {
   assert.equal(moldura('/erp-produtos', SO_ESTOQUE, APP).atual.value, '/erp-produtos')
   assert.equal(await navegar(SO_ESTOQUE, '/erp-produtos', APP, PAGINA_ESTOQUE), undefined)
 
-  // ── 7) dentro da tela do ERP, o nível restrito tem a Movimentação e a Conferência, só com as rotas dele
+  // ── 7) dentro da tela do ERP, o nível restrito tem só a Movimentação, com as rotas dele. 11/12/2026 (dono: "a
+  // conferência é só do administrador"): a Conferência saiu das rotas e das abas de quem entra por tag
   // (o comportamento de verdade está em apps/api/erp_local_tests/conferencia.cjs e movimentacao.cjs).
   const estatico = (nome) => ler(`../../api/app/erp_local/static/${nome}`)
   const rotasDoNivel = estatico('nivel.js').match(/const ERP_ROTAS_MOVIMENTACAO=\[([^\]]*)\]/)[1]
-  for (const r of ['/api/estoque/movimentacao', '/api/estoque/conferencia', '/api/estoque/check']) assert.ok(rotasDoNivel.includes(`'${r}'`), r)
+  for (const r of ['/api/estoque/movimentacao', '/api/estoque/check']) assert.ok(rotasDoNivel.includes(`'${r}'`), r)
+  assert.ok(!rotasDoNivel.includes("'/api/estoque/conferencia'"), 'a Conferência é só do administrador')
   assert.ok(!rotasDoNivel.includes('erp-local'), 'nenhum dado do ERP no nível restrito')
   const movimento = estatico('product-movement.js')
-  assert.match(movimento, /\[\['movimentacao','Movimentação'\],\.\.\.\(conferencia\?\[\['conferencia','Conferência'\]\]:\[\]\)\]/, 'a Conferência logo depois da Movimentação')
+  assert.match(movimento, /\[\['movimentacao','Movimentação'\]\]/, 'a aba Movimentação')
+  assert.doesNotMatch(movimento, /\['conferencia','Conferência'\]/, 'sem a aba Conferência para quem entra por tag')
   assert.match(movimento, /page='products';productsView=erpPessoa\?\.produtos\?CONS_VIEW:'movimentacao'/, '#products abre a Movimentação de quem não tem a Produtos')
   // O portal serve a página /erp e os arquivos dela pelo portão dos dois níveis, e /api/* pela API.
   const caddy = ler('../../../infra/caddy/Caddyfile')
