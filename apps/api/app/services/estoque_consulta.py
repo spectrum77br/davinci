@@ -86,11 +86,10 @@ async def lista(session: AsyncSession, user: User) -> tuple[list[dict[str, Any]]
                 "numero": chave.split("|", 1)[1],
                 "tag_envio": tag_envio,
                 "nome": p.get("nome") or None,
-                # M-515: com o Produto modelo e o Centro de custo (a regra da mala).
-                "descricao": mov.titulo_limpo(
-                    p.get("nome"), c.cor, c.condicoes, c.china, c.produto(bool(p.get("kit")))
-                )
-                or None,
+                # M-639 (dono, 08/12/2026: "tem que ser igual"): o nome como está gravado no
+                # cadastro, o mesmo texto da lista Produtos (M-647), sem limpar de novo. A busca
+                # desta tela não usa a Descrição (product-consulta.js, consFiltradas).
+                "descricao": p.get("nome") or None,
                 "produto_modelo": c.produto_modelo,
                 "cor": c.cor,
                 # M-643: para a busca da tela (vazio = ""); a Descrição não muda.

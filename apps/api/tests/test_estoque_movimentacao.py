@@ -59,6 +59,7 @@ CAMPOS = {
     "situacao",
     "tag",
     "descricao",
+    "titulo_limpo",  # M-639: só para a busca da tela
     "entrada",
     "saida",
     "saldo",
@@ -281,7 +282,9 @@ async def test_lista_campos_somas_saldo_e_conferido(db, client, auth_as, erp, ce
         "categoria": "Fones",
         "situacao": "Ativo",
         "tag": ".ci",
-        "descricao": "Fone Bluetooth A001",
+        # M-639: a Descrição é o nome gravado; o título limpo de antes vai à parte (busca).
+        "descricao": "Fone Bluetooth A001 - Preto",
+        "titulo_limpo": "Fone Bluetooth A001",
         "entrada": 12,
         "saida": 3,
         "saldo": 423,
@@ -309,8 +312,11 @@ async def test_lista_campos_somas_saldo_e_conferido(db, client, auth_as, erp, ce
     # M-379: a Condição do cadastro; celular sem tag no código: só no Total.
     assert (z["condicao"], z["numero"], z["tag_envio"]) == ("Salvado", "z2825", None)
     assert (b009["numero"], b009["tag_envio"], b009["condicao"]) == ("b009", ".pi", None)
-    # Sem a Condição: a cor e o AVULSO (M-462) saem do título; o SALVADO fica.
-    assert z["descricao"] == "Uranyx A17 Pro Max 8.256 SALVADO"
+    # M-639: a Descrição é o nome como está gravado (com a cor, o AVULSO e o SALVADO).
+    assert z["descricao"] == z["nome"] == "Uranyx A17 Pro Max 8.256 - Preto AVULSO SALVADO"
+    # O título limpo de antes, para a busca: sem a Condição, a cor e o AVULSO (M-462) saem; o
+    # SALVADO fica.
+    assert z["titulo_limpo"] == "Uranyx A17 Pro Max 8.256 SALVADO"
     # Vários dias: a saída do dia 2 entra; a marca de 30/11 de outra pessoa não é a mais nova.
     r = await _pegar(client, "", de="2026-11-30", ate="2026-12-02")
     a001 = next(x for x in r.json()["data"] if x["sku"] == "a001.ci")
@@ -556,8 +562,10 @@ async def test_cadastros_nao_lidos(client, auth_as, erp, cena, monkeypatch):
         ("b009.pi", "b009.pi", None, None),
         ("z2825", "z2825", None, None),
     ]
-    # M-462: sem o cadastro, o nome só sem o AVULSO.
-    assert corpo["data"][-1]["descricao"] == "Uranyx A17 Pro Max 8.256 - Preto SALVADO"
+    # M-639: sem o cadastro, a Descrição continua o nome gravado; M-462: o título limpo da busca
+    # é o nome só sem o AVULSO.
+    assert corpo["data"][-1]["descricao"] == "Uranyx A17 Pro Max 8.256 - Preto AVULSO SALVADO"
+    assert corpo["data"][-1]["titulo_limpo"] == "Uranyx A17 Pro Max 8.256 - Preto SALVADO"
 
 
 @pytest.mark.asyncio
@@ -1455,15 +1463,19 @@ async def test_m515_descricao_da_mala_na_lista(
     r = await _pegar(client, "", de=DIA, ate=DIA)
     assert r.status_code == 200, r.text
     linhas = {x["sku"]: x for x in r.json()["data"]}
-    assert {s: linhas[s]["descricao"] for s in nomes} == {
+    # M-639: a Descrição é o nome gravado, inteiro, na mala com Produto modelo e no celular com
+    # cor; a regra da mala (M-515) fica só no título limpo que vai à parte para a busca.
+    assert {s: linhas[s]["descricao"] for s in nomes} == nomes
+    assert linhas["z2825"]["descricao"] == "Uranyx A17 Pro Max 8.256 - Preto AVULSO SALVADO"
+    assert {s: linhas[s]["titulo_limpo"] for s in nomes} == {
         "b072.14": "Mala tamanho 14",
         "b117.20": "Mala tamanho 20 (Trava Tripla)",
-        # Sem o Centro de custo Mala: a Descrição de hoje.
+        # Sem o Centro de custo Mala: o título de antes.
         "b072.16": "Mala Arco P2 tamanho 16 (DT - PPDT804 - DT07)",
     }
     assert {s: linhas[s]["nome"] for s in nomes} == nomes
     assert linhas["b072.14"]["produto_modelo"] == "P2 Arco"
-    assert linhas["z2825"]["descricao"] == "Uranyx A17 Pro Max 8.256 SALVADO"
+    assert linhas["z2825"]["titulo_limpo"] == "Uranyx A17 Pro Max 8.256 SALVADO"
     # M-626: o Centro de custo vai na resposta, o mesmo que a Descrição usou (o escolhido).
     assert (linhas["b072.14"]["centro_custo"], linhas["b117.20"]["centro_custo"]) == (
         "Mala",
@@ -1482,7 +1494,8 @@ async def test_m515_descricao_da_mala_na_lista(
     r = await _pegar(client, "", de=DIA, ate=DIA)
     assert r.status_code == 200, r.text
     linhas = {x["sku"]: x for x in r.json()["data"]}
-    assert linhas["b072.14"]["descricao"] == "Mala Arco P2 tamanho 14 (DT - PPDT804 - DT07)"
+    assert linhas["b072.14"]["descricao"] == nomes["b072.14"]
+    assert linhas["b072.14"]["titulo_limpo"] == "Mala Arco P2 tamanho 14 (DT - PPDT804 - DT07)"
     # M-626: sem o centro lido, null em todos (nunca um valor inventado).
     assert all(x["centro_custo"] is None for x in linhas.values())
 
@@ -1523,7 +1536,7 @@ async def test_m643_cor_produto_modelo_e_fabricante_na_linha(db, client, auth_as
     auth_as(cena.admin)
     r = await _pegar(client, "", de=DIA, ate=DIA)
     assert r.status_code == 200, r.text
-    antes = {x["sku"]: x["descricao"] for x in r.json()["data"]}
+    antes = {x["sku"]: (x["descricao"], x["titulo_limpo"]) for x in r.json()["data"]}
 
     # O Produto modelo fabricante digitado no cadastro (M-250).
     await db.execute(
@@ -1545,8 +1558,9 @@ async def test_m643_cor_produto_modelo_e_fabricante_na_linha(db, client, auth_as
     assert campos("z2825") == ("Preto", "A17", "")
     # Sem cadastro: vazio.
     assert linhas["b009.pi"]["produto_modelo_fabricante"] == ""
-    # A Descrição é a mesma de antes do Produto modelo fabricante, em todas as linhas.
-    assert {s: x["descricao"] for s, x in linhas.items()} == antes
+    # A Descrição (e o título da busca) é a mesma de antes do Produto modelo fabricante.
+    assert {s: (x["descricao"], x["titulo_limpo"]) for s, x in linhas.items()} == antes
+    assert linhas["b001.24"]["descricao"] == nome  # M-639: o nome gravado
 
 
 def test_periodo_e_hora_com_fuso():

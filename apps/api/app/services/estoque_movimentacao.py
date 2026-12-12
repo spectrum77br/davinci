@@ -559,10 +559,14 @@ async def lista(
     for (p, no_erp), (numero, _, _), tag_envio in zip(escolhidos, leituras, na_tag, strict=True):
         nome = (no_erp or {}).get("nome") or p.name or None
         c = cadastros.get(p.sku)
-        # p2TituloOf com Cor e Produto modelo à vista, sem Condição; em dúvida, só sem o AVULSO.
-        # M-515: com o Produto modelo e o Centro de custo (a regra da mala); kit = o tipo do ERP.
+        # M-639 (dono, 08/12/2026: "tem que ser igual"): a Descrição é o nome como está gravado no
+        # cadastro, o mesmo texto da lista Produtos (M-647), sem limpar de novo. O título limpo de
+        # antes vai à parte, em "titulo_limpo", só para a busca da tela achar tudo o que achava
+        # (item 4): p2TituloOf com Cor e Produto modelo à vista, sem Condição; em dúvida, só sem
+        # o AVULSO. M-515: com o Produto modelo e o Centro de custo (a regra da mala); kit = o
+        # tipo do ERP.
         composto = (no_erp or {}).get("tipo") == "kit"
-        descricao = titulo_limpo(
+        limpo = titulo_limpo(
             nome,
             c.cor if c else None,
             [],
@@ -591,7 +595,8 @@ async def lista(
                 "centro_custo": (c.centro or None) if c else None,
                 "situacao": (no_erp or {}).get("situacao") or "Ativo",
                 "tag": tag_de_envio(p.sku, tags_envio, gravadas) if c else None,
-                "descricao": descricao or None,
+                "descricao": nome,
+                "titulo_limpo": limpo or None,  # M-639: só para a busca (o que a tela mostrava)
                 "entrada": _num(_dec(no_erp.get("entrada", 0))) if no_erp else 0,
                 "saida": _num(_dec(no_erp.get("saida", 0))) if no_erp else 0,
                 "saldo": int(p.stock or 0) + reserva,

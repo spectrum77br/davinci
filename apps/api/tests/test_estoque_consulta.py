@@ -90,7 +90,8 @@ async def test_produtos_kits_estoque_e_fotos_so_das_tags_e_sem_custo(
         "numero": "a001",
         "tag_envio": ".pi",
         "nome": "Fone Bluetooth A001 - Preto",
-        "descricao": "Fone Bluetooth A001",
+        # M-639: a Descrição é o nome como está gravado no cadastro (a lista Produtos, M-647).
+        "descricao": "Fone Bluetooth A001 - Preto",
         "produto_modelo": None,
         "cor": "Preto",
         "produto_modelo_fabricante": "",  # M-643: vazio = ""
@@ -150,8 +151,9 @@ async def test_erp_fora_avisa_e_nunca_vira_zero(
 async def test_m515_descricao_da_mala_simples_e_kit(
     db, client, auth_as, make_user, erp, cena, variantes  # noqa: F811
 ):
-    """M-515: no centro Mala a Descrição sai sem o Produto modelo; o kit de malas vira "Kit Malas
-    tamanho …" e o simples fica "Mala tamanho …". O Nome não muda."""
+    """M-515 (até a M-639): no centro Mala a Descrição saía sem o Produto modelo ("Kit Malas
+    tamanho …", "Mala tamanho …"). M-639 (dono, 08/12/2026: "tem que ser igual"): a Descrição é
+    o nome gravado, inteiro, como a lista Produtos mostra; o Nome não muda."""
     from app.models import CentroCusto, ProdutoCadastro, ProdutoCadastroTipo, ProdutoRegra
     from app.models.produto_cadastro import CHAVE_MODELO
 
@@ -195,14 +197,15 @@ async def test_m515_descricao_da_mala_simples_e_kit(
     assert r.status_code == 200, r.text
     d = {p["sku"]: p for p in r.json()["data"]}
     assert {s: (d[s]["kit"], d[s]["descricao"]) for s in (*nomes, "b064.14.24.pi")} == {
-        "b064.14.pi": (False, "Mala tamanho 14"),
-        "b064.24.pi": (False, "Mala tamanho 24"),
-        "b064.14.24.pi": (True, "Kit Malas tamanho 14.24"),
+        "b064.14.pi": (False, "Mala Brilho Listrada P1 tamanho 14 - Preto"),
+        "b064.24.pi": (False, "Mala Brilho Listrada P1 tamanho 24 - Preto"),
+        "b064.14.24.pi": (True, "Mala Brilho Listrada P1 tamanho 14.24 - Preto"),
     }
+    assert all(d[s]["descricao"] == d[s]["nome"] for s in (*nomes, "b064.14.24.pi"))
     assert d["b064.14.pi"]["nome"] == nomes["b064.14.pi"]
     assert d["b064.14.pi"]["produto_modelo"] == "P1 Brilho Listrada"
-    # O celular e o fone, fora do centro Mala: como hoje.
-    assert d["a001.pi"]["descricao"] == "Fone Bluetooth A001"
+    # O fone com cor, fora do centro Mala: também o nome gravado, com a cor.
+    assert d["a001.pi"]["descricao"] == "Fone Bluetooth A001 - Preto"
 
 
 @pytest.mark.asyncio
@@ -288,6 +291,91 @@ async def test_m643_cor_produto_modelo_e_fabricante_em_cada_linha(
     assert d["a004.pi"]["produto_modelo_fabricante"] == ""
     # A Descrição é a mesma de antes do Produto modelo fabricante, em todas as linhas.
     assert {s: p["descricao"] for s, p in d.items()} == antes
+    # M-639: e é o nome gravado (a mala do Produto modelo ME1 e o celular com cor).
+    assert d["b096.20.pi"]["descricao"] == "Mala Executiva ME1 tamanho 20 - Champanhe"
+    assert d["dg009.pi"]["descricao"] == "Uranyx S7 32.256 - Cinza"
+    assert all(p["descricao"] == p["nome"] for p in d.values())
+
+
+@pytest.mark.asyncio
+async def test_m639_descricao_igual_ao_cadastro_com_o_layout_que_for(
+    db, client, auth_as, make_user, erp, cena  # noqa: F811
+):
+    """M-639: o exemplo de produção (11/12/2026). O kit b096.20+a075+bp003+a076 está gravado
+    "Mala ME1 20 Acessorios" (Produto modelo ME1 Executivo, centro Mala) e a consulta mostrava
+    "Mala 20 Acessorios"; o celular salvado z2839 mostrava sem a cor. Agora: o nome gravado."""
+    from app.models import CentroCusto, ProdutoCadastro, ProdutoCadastroTipo, ProdutoRegra
+    from app.models import ProdutoRegraCondicao
+    from app.models.produto_cadastro import CHAVE_COR, CHAVE_MODELO
+
+    mala = CentroCusto(nome="Mala")
+    db.add(mala)
+    await db.flush()
+
+    def tipo(chave):
+        return select(ProdutoCadastroTipo.id).where(ProdutoCadastroTipo.chave == chave)
+
+    champanhe = ProdutoCadastro(tipo_id=await db.scalar(tipo(CHAVE_COR)), nome="Champanhe")
+    me1 = ProdutoCadastro(
+        tipo_id=await db.scalar(tipo(CHAVE_MODELO)), nome="ME1 Executivo", centro_custo_id=mala.id
+    )
+    db.add_all([champanhe, me1])
+    await db.flush()
+    preto = await db.scalar(select(ProdutoCadastro.id).where(ProdutoCadastro.nome == "Preto"))
+    salvado = await db.scalar(select(ProdutoCadastro.id).where(ProdutoCadastro.nome == "Salvado"))
+    db.add_all(
+        [
+            ProdutoRegra(
+                sku_base=b,
+                cor_id=champanhe.id,
+                produto_modelo_id=me1.id,
+                centro_custo_id=mala.id,
+            )
+            for b in ("b096.20", "b096.20+a075+bp003+a076")
+        ]
+        + [ProdutoRegra(sku_base="z2839", cor_id=preto)]
+    )
+    if salvado:
+        db.add(ProdutoRegraCondicao(sku_base="z2839", condicao_id=salvado))
+    await db.commit()
+    nomes = {
+        "b096.20.pi": "Mala ME1 20",
+        "a075.pi": "Relógio A075",
+        "bp003.pi": "Tag BP003",
+        "a076.pi": "Relógio A076",
+        "z2839.pi": "Uranyx F105 12.64 - Preto + cartão 64GB SALVADO",
+    }
+    for sku, nome in nomes.items():
+        erp.command("criar-" + sku, "product.create", {"sku": sku, "name": nome, "kind": "simple"})
+        _saldo(erp, sku, 1)
+    pecas = ("b096.20.pi", "a075.pi", "bp003.pi", "a076.pi")
+    kit = "+".join(pecas)
+    erp.command(
+        "criar-" + kit,
+        "product.create",
+        {
+            "sku": kit,
+            "name": "Mala ME1 20 Acessorios",
+            "kind": "kit",
+            "components": [{"sku": p, "quantity": "1"} for p in pecas],
+        },
+    )
+
+    auth_as(await _pessoa(db, make_user, ["pi"]))
+    r = await client.get("/api/estoque/consulta")
+    assert r.status_code == 200, r.text
+    d = {p["sku"]: p for p in r.json()["data"]}
+    assert (d[kit]["kit"], d[kit]["descricao"], d[kit]["produto_modelo"]) == (
+        True,
+        "Mala ME1 20 Acessorios",
+        "ME1 Executivo",
+    )
+    assert d["b096.20.pi"]["descricao"] == "Mala ME1 20"
+    assert (d["z2839.pi"]["descricao"], d["z2839.pi"]["cor"]) == (
+        "Uranyx F105 12.64 - Preto + cartão 64GB SALVADO",
+        "Preto",
+    )
+    assert all(p["descricao"] == p["nome"] for p in d.values() if p["nome"])
 
 
 @pytest.mark.asyncio

@@ -137,7 +137,7 @@ const movPedidos=v=>Array.isArray(v)?[...new Set(v.map(movTexto))].filter(Boolea
 function movLinha(r){
  const sku=movTexto(r?.sku);
  return {sku,numero:movTexto(r?.numero)||sku,tag_envio:movTexto(r?.tag_envio),condicao:movTexto(r?.condicao),
-  nome:movTexto(r?.nome),descricao:movTexto(r?.descricao)||movTexto(r?.nome),produto_modelo:movTexto(r?.produto_modelo),
+  nome:movTexto(r?.nome),descricao:movTexto(r?.descricao)||movTexto(r?.nome),titulo_limpo:movTexto(r?.titulo_limpo)||movTexto(r?.descricao)||movTexto(r?.nome),produto_modelo:movTexto(r?.produto_modelo),
   produto_modelo_fabricante:movTexto(r?.produto_modelo_fabricante),cor:movTexto(r?.cor),categoria:movTexto(r?.categoria),centro_custo:movTexto(r?.centro_custo),situacao:movTexto(r?.situacao),
   entrada:Math.abs(movNum(r?.entrada)),saida:Math.abs(movNum(r?.saida)),saldo:movNum(r?.saldo),reserva:movNum(r?.reserva),
   pedidos_enviados:movPedidos(r?.pedidos_enviados),pedidos_conferidos:movPedidos(r?.pedidos_conferidos),conferido:r?.conferido===true};
@@ -213,7 +213,9 @@ function movJuntar(codigos){
 }
 function movFiltradas(){
  const q=movQuery.trim().toLowerCase(),ligados=Object.keys(movOff).filter(k=>!MOV_POR_CODIGO.includes(k)&&movOff[k].size);
- const acha=l=>!q||l.chave.toLowerCase().includes(q)||l.codigos.some(r=>`${r.sku} ${r.nome} ${r.descricao} ${r.cor} ${r.produto_modelo} ${r.produto_modelo_fabricante}`.toLowerCase().includes(q));
+ // M-639: a Descrição à vista é o nome gravado (igual ao nome); a busca procura no título limpo de antes
+ // (titulo_limpo, que o servidor manda à parte), no mesmo lugar, para achar tudo o que achava (item 4).
+ const acha=l=>!q||l.chave.toLowerCase().includes(q)||l.codigos.some(r=>`${r.sku} ${r.nome} ${r.titulo_limpo} ${r.cor} ${r.produto_modelo} ${r.produto_modelo_fabricante}`.toLowerCase().includes(q));
  return movJuntar(movCodigosFiltrados()).filter(l=>acha(l)&&!ligados.some(k=>movOff[k].has(movFatia(l,k))));
 }
 
