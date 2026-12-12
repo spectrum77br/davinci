@@ -1,0 +1,222 @@
+// Run from apps/web: node tests/chamados-plataformas-m771.cjs
+// M-771 (11/12/2026), a TELA (itens 6–9 e 13): Pós-venda › Chamados segue o cadastro de Plataforma
+// (Cadastros › Contas). O servidor (services/chamados.py, plataforma_canonica) devolve as opções e os
+// totais das abas pelo CÓDIGO (ml, shopee...); a tela:
+//  (a) abas: rótulo = Nome do cadastro ("ML", não "Mercado Livre"); ordem do cadastro, depois o
+//      Melhor Envio, depois o que está fora; clicar manda ?plataforma=<código>;
+//  (b) o nome em MAIÚSCULAS (Última ação "plataforma · ML", subtítulo da exclusão, Jurídico, histórico)
+//      vem do cadastro; texto fora do cadastro continua como vinha;
+//  (c) o aviso da exclusão com o artigo de hoje ("no ML", "na Shopee", "no Melhor Envio", "na
+//      plataforma"); plataforma nova do cadastro: "na <Nome>";
+//  (d) o botão Conciliação vai pela aba do código, só as 5 que têm aba lá;
+//  (e) renomear e reordenar no cadastro muda as abas na hora, sem publicar código.
+// Monta o ChamadosPainel.vue DE VERDADE (jsdom, servidor dublê, nada de rede) com o composable de
+// verdade (composables/usePlataformas, a base M-756); as funções do item (b)–(d) rodam tiradas do
+// próprio componente.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { JSDOM } = require('jsdom')
+const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/chamados' })
+for (const nome of ['window', 'document', 'navigator', 'Element', 'HTMLElement', 'SVGElement', 'Node', 'Text', 'Comment', 'Event', 'MouseEvent', 'KeyboardEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+  if (window[nome] !== undefined) globalThis[nome] = nome === 'window' ? window : window[nome]
+}
+const ts = require('typescript')
+const Vue = require('vue')
+const { parse, compileScript } = require('vue/compiler-sfc')
+
+const transpile = (source) => ts.transpileModule(source, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+}).outputText
+const ler = (rel) => fs.readFileSync(path.resolve(__dirname, rel), 'utf8')
+const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) }) })
+const casca = { setup: (_p, { slots }) => () => Vue.h('div', slots.default?.()) }
+const libs = new Map()
+function requerer(nome) {
+  if (nome === 'lucide-vue-next') return icones
+  if (nome === 'reka-ui') return new Proxy({}, { get: () => casca })
+  if (nome === 'vue') return Vue
+  const m = /^~\/(lib|composables)\/(.+)$/.exec(nome)
+  if (!m) return require(nome)
+  if (!libs.has(nome)) {
+    const exp = {}
+    new Function('exports', 'require', transpile(ler(`../${m[1]}/${m[2]}.ts`)))(exp, requerer)
+    libs.set(nome, exp)
+  }
+  return libs.get(nome)
+}
+const plat = requerer('~/composables/usePlataformas')
+const ONZE = [['ml', 'ML'], ['shopee', 'Shopee'], ['amazon', 'Amazon'], ['aliexpress', 'AliExpress'], ['temu', 'Temu'],
+  ['tiktok', 'TikTok'], ['shein', 'Shein'], ['magalu', 'Magalu'], ['carrefour', 'Carrefour'], ['netshoes', 'Netshoes'], ['site', 'Site']]
+const usarCadastro = (pares) => plat.aplicarPlataformas(pares.map(([codigo, nome], i) => ({ codigo, nome, ordem: i + 1, simbolo: '' })))
+usarCadastro(ONZE)
+
+let G = null
+const AUTO = {
+  ref: Vue.ref, computed: Vue.computed, reactive: Vue.reactive, watch: Vue.watch, nextTick: Vue.nextTick,
+  onBeforeUnmount: Vue.onBeforeUnmount, onMounted: Vue.onMounted,
+  useApi: () => ({ api: (...a) => G.api(...a) }),
+  useToasts: () => ({ push() {}, success() {}, error() {}, warning() {}, info() {} }),
+  useAuthStore: () => ({ user: G.user }),
+  useCan: () => Vue.computed(() => true),
+  useRoute: () => ({ query: {} }),
+}
+const fontePainel = ler('../components/ChamadosPainel.vue')
+function componente(rel) {
+  const { descriptor, errors } = parse(ler(rel), { filename: rel })
+  assert.deepEqual(errors, [], rel)
+  const s = compileScript(descriptor, { id: path.basename(rel), inlineTemplate: true })
+  const mod = { exports: {} }
+  const nomes = Object.keys(AUTO)
+  new Function('require', 'module', 'exports', ...nomes, transpile(s.content))(requerer, mod, mod.exports, ...nomes.map((n) => AUTO[n]))
+  return mod.exports.default
+}
+const Painel = componente('../components/ChamadosPainel.vue')
+const nada = { render: () => null }
+const STUBS = {
+  Button: { props: ['disabled', 'size', 'variant', 'type'], setup: (p, { slots, attrs }) => () => Vue.h('button', { ...attrs, type: 'button', disabled: p.disabled }, slots.default?.()) },
+  NuxtLink: { props: ['to'], setup: (_p, { slots, attrs }) => () => Vue.h('a', attrs, slots.default?.()) },
+  ChamadoRevisaoSeletor: nada, ChamadosDias: nada, ChamadoServidor: nada, ChamadosIa: nada, InformarThreemaModal: nada,
+  ObservacaoPopover: nada, ThreemaQuemRecebe: nada, ChamadoRaioX: nada, SelecaoLoteBarra: nada, SelecaoLoteCaixa: nada, SelecaoLoteResultado: nada,
+}
+
+// ---------------------------------------------------------------- servidor dublê (como o da M-771)
+function linha(id, o) {
+  return {
+    id, data: '2026-12-01', pedido_bling: null, pedido_marketplace: null, plataforma: 'shopee', conta: 'Teste',
+    produto: 'produto de teste', sku: 'zz-teste', status_bling: 'Problemas', status_bling_atual: 'Problemas',
+    origem: 'devolucao', origem_ref: null, chamado: null, chamado_url: null, canal: 'manual', chamado_de_tela: false,
+    leitura_robo_at: null, alterar_status_bling: null, valor_recuperado: null, auto_ligada: false, auto_dias: null,
+    auto_mensagem: null, auto_ultimo_envio_at: null, auto_proximo_envio_at: null, resolvido: false, resolvido_at: null,
+    observacao: null, created_at: '2026-12-01T12:00:00Z', updated_at: '2026-12-01T12:00:00Z', mensagens_total: 0,
+    ultima_mensagem_at: null, status_plataforma: null, status_plataforma_at: null, status_aba: 'analise_humano',
+    status_aba_at: null, ultima_resposta_at: null, ultima_resposta_direcao: null, ultima_resposta_autor: null, anexos_auto: [],
+    revisao_estado: 'falta', revisao_ate: null, revisao_motivo: null, revisao_por_nome: null,
+    ...o,
+  }
+}
+// A coluna guarda como cada caminho gravou ("mercado livre", "ml", "Tik Tok"...); o servidor da
+// M-771 junta pela chave canônica = o código do cadastro.
+const CANONICA = { 'mercado livre': 'ml', ml: 'ml', 'tik tok': 'tiktok', tiktok: 'tiktok', shopee: 'shopee', amazon: 'amazon', temu: 'temu', 'melhor envio': 'melhor envio', xpto: 'xpto' }
+function mundo() {
+  const w = {
+    user: { role: 'admin', permissions: {} },
+    chamadas: [],
+    chamados: [
+      linha('c1', { plataforma: 'mercado livre', ultima_resposta_at: '2026-12-10T12:00:00Z', ultima_resposta_direcao: 'recebida', ultima_resposta_autor: 'monitor' }),
+      linha('c2', { plataforma: 'ml' }),
+      linha('c3', { plataforma: 'shopee', ultima_resposta_at: '2026-12-10T12:00:00Z', ultima_resposta_direcao: 'recebida', ultima_resposta_autor: 'monitor' }),
+      linha('c4', { plataforma: 'Tik Tok' }),
+      linha('c5', { plataforma: 'amazon' }),
+      linha('c6', { plataforma: 'temu' }),
+      linha('c7', { plataforma: 'melhor envio' }),
+      linha('c8', { plataforma: 'xpto' }),
+    ],
+  }
+  w.api = async (url, opts = {}) => {
+    w.chamadas.push([opts.method || 'GET', url])
+    await new Promise((r) => setTimeout(r, 0))
+    if (url.startsWith('/api/chamados?')) {
+      const pedida = new URLSearchParams(url.split('?')[1]).get('plataforma')
+      const chave = (c) => CANONICA[(c.plataforma || '').trim().toLowerCase()]
+      const items = w.chamados.filter((c) => !pedida || chave(c) === pedida)
+      const totais = {}
+      for (const c of w.chamados) totais[chave(c)] = (totais[chave(c)] || 0) + 1
+      return { items, total: items.length, limit: 100, offset: 0, plataformas: Object.keys(totais).sort(), plataforma_totais: totais, contas: [], pode_encerrar: true }
+    }
+    if (url === '/api/chamados/situacoes') return { nomes: ['Em aberto'] }
+    throw Object.assign(new Error('404'), { statusCode: 404, data: { detail: 'not_found' } })
+  }
+  return w
+}
+const esperar = async () => { for (let i = 0; i < 8; i++) { await new Promise((r) => setTimeout(r, 0)); await Vue.nextTick() } }
+const limpo = (s) => (s || '').replace(/\s+/g, ' ').trim()
+
+// ---------------------------------------------------------------- as funções tiradas do componente
+function funcoes() {
+  const { descriptor } = parse(fontePainel, { filename: 'ChamadosPainel.vue' })
+  const src = ts.createSourceFile('p.ts', descriptor.scriptSetup.content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+  const NOMES = ['cadastroPlataformas', 'APELIDOS_PLATAFORMA', 'chavePlataforma', 'nomePlataforma', 'FORA_DO_CADASTRO', 'rotuloPlataforma',
+    'quemFalou', 'ARTIGO_PLATAFORMA', 'plataformaNa', 'ABA_CONCILIACAO', 'linkConciliacao', 'subtituloLinha']
+  const nomeDe = (s) => (ts.isFunctionDeclaration(s) ? s.name?.text : ts.isVariableStatement(s) ? s.declarationList.declarations[0].name.getText(src) : null)
+  const partes = NOMES.map((n) => {
+    const st = src.statements.find((s) => nomeDe(s) === n)
+    assert.ok(st, `${n} existe no componente`)
+    return ts.transpileModule(st.getText(src), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  })
+  const canConciliacao = { value: true }
+  return new Function('usePlataformas', 'canConciliacao', `${partes.join('\n')}\nreturn { ${NOMES.join(', ')} }`)(plat.usePlataformas, canConciliacao)
+}
+
+;(async () => {
+  // (a) as abas montadas
+  G = mundo()
+  const el = document.createElement('div')
+  document.body.appendChild(el)
+  const app = Vue.createApp({ render: () => Vue.h(Vue.Suspense, null, { default: () => Vue.h(Painel) }) })
+  app.config.warnHandler = () => {}
+  for (const [n, c] of Object.entries(STUBS)) app.component(n, c)
+  app.mount(el)
+  await esperar()
+  const botaoTodas = [...el.querySelectorAll('button')].find((b) => /^Todas\b/.test(limpo(b.textContent)))
+  assert.ok(botaoTodas, 'achou a aba Todas')
+  const abas = () => [...botaoTodas.parentElement.querySelectorAll('button')].slice(1).map((b) => limpo(b.textContent))
+  assert.deepEqual(abas(), ['ML 2', 'Shopee 1', 'Amazon 1', 'Temu 1', 'TikTok 1', 'Melhor Envio 1', 'xpto 1'],
+    'Nome do cadastro; ordem do cadastro, depois Melhor Envio, depois o resto')
+  // Última ação: o nome em maiúsculas vem do cadastro ("ML", não "MERCADO LIVRE" trocado por "ML")
+  const ultima = (id) => limpo(el.querySelector(`#chamado-${id}`)?.textContent)
+  assert.match(ultima('c1'), /plataforma · ML\b/)
+  assert.match(ultima('c3'), /plataforma · SHOPEE\b/)
+  // clicar na aba ML manda o código e traz os 2 ("mercado livre" e "ml" gravados)
+  G.chamadas.length = 0
+  ;[...botaoTodas.parentElement.querySelectorAll('button')].find((b) => limpo(b.textContent) === 'ML 2').click()
+  await esperar()
+  const pedido = G.chamadas.map(([, u]) => u).find((u) => u.startsWith('/api/chamados?'))
+  assert.equal(new URLSearchParams(pedido.split('?')[1]).get('plataforma'), 'ml')
+  assert.deepEqual([...el.querySelectorAll('tbody tr[id^="chamado-"]')].map((tr) => tr.id), ['chamado-c1', 'chamado-c2'])
+
+  // (e) renomear e reordenar no cadastro: as abas mudam na hora
+  usarCadastro([['shopee', 'Shopee'], ['tiktok', 'TikTok'], ['ml', 'Mercado Livre'], ['amazon', 'Amazon'], ['temu', 'Temu']])
+  await esperar()
+  assert.deepEqual(abas(), ['Shopee 1', 'TikTok 1', 'Mercado Livre 2', 'Amazon 1', 'Temu 1', 'Melhor Envio 1', 'xpto 1'])
+  usarCadastro(ONZE)
+  await esperar()
+  app.unmount()
+  el.remove()
+
+  // (b)–(d) as funções do componente
+  const f = funcoes()
+  assert.equal(f.nomePlataforma('Mercado Livre'), 'ml')
+  assert.equal(f.nomePlataforma(' meli '), 'ml')
+  assert.equal(f.nomePlataforma('Tik Tok'), 'tiktok')
+  assert.equal(f.nomePlataforma('AliExpress'), 'aliexpress', 'o Nome do cadastro também é reconhecido')
+  assert.equal(f.nomePlataforma('Melhor  Envio'), 'melhor  envio', 'fora do cadastro: como antes (minúsculas)')
+  assert.equal(f.nomePlataforma(null), '')
+  assert.equal(f.rotuloPlataforma('mercado livre'), 'ML')
+  assert.equal(f.rotuloPlataforma('melhor envio'), 'Melhor Envio')
+  assert.equal(f.rotuloPlataforma('xpto'), 'xpto')
+  assert.equal(f.quemFalou({ plataforma: 'ml' }, 'recebida', 'monitor'), 'plataforma · ML')
+  assert.equal(f.quemFalou({ plataforma: null }, 'recebida', null), 'plataforma · PLATAFORMA')
+  assert.equal(f.quemFalou({ plataforma: 'shopee' }, 'recebida', 'Ana (Shopee)'), 'plataforma · Ana (Shopee)', 'o autor de verdade continua')
+  assert.equal(f.subtituloLinha({ plataforma: 'mercado livre', chamados: [{ conta: 'Aguiar 2', produto: 'Mala' }] }), 'ML Aguiar 2 · Mala')
+  assert.equal(f.subtituloLinha({ plataforma: null, chamados: [{ plataforma: 'tiktok', conta: 'X', produto: '' }] }), 'TIKTOK X')
+  // (c) o aviso com o artigo
+  assert.equal(f.plataformaNa('mercado livre'), 'no ML')
+  assert.equal(f.plataformaNa('shopee'), 'na Shopee')
+  assert.equal(f.plataformaNa('tik tok'), 'na TikTok')
+  assert.equal(f.plataformaNa('amazon'), 'na Amazon')
+  assert.equal(f.plataformaNa('temu'), 'na Temu')
+  assert.equal(f.plataformaNa('melhor envio'), 'no Melhor Envio')
+  assert.equal(f.plataformaNa('xpto'), 'na plataforma')
+  assert.equal(f.plataformaNa(null), 'na plataforma')
+  assert.equal(f.plataformaNa('carrefour'), 'na Carrefour', 'do cadastro sem artigo fixo: "na <Nome>"')
+  // (d) Conciliação: a aba é o código; só as 5
+  const conc = (p) => f.linkConciliacao({ plataforma: p, pedido_bling: '900001' })?.query.tab ?? null
+  assert.deepEqual(['mercado livre', 'ml', 'shopee', 'Tik Tok', 'amazon', 'temu', 'magalu', 'melhor envio', null].map(conc),
+    ['ml', 'ml', 'shopee', 'tiktok', 'amazon', 'temu', null, null, null])
+  assert.equal(f.linkConciliacao({ plataforma: 'ml', pedido_bling: null }), null)
+
+  // os textos fixos saíram (as abas e o aviso vêm do cadastro)
+  assert.doesNotMatch(fontePainel, /const NOME_ABA\b|const ORDEM_ABA\b|const PLATAFORMA_NA\b/)
+  console.log('ok — chamados (M-771, tela): abas pelo código com o Nome e a ordem do cadastro, maiúsculas do cadastro, aviso com artigo, Conciliação pelo código, cadastro novo na hora')
+})().catch((e) => { console.error(e); process.exit(1) })

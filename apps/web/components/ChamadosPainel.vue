@@ -27,6 +27,7 @@ import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka
 import { REVISAO_DOT, REVISAO_FILTROS, REVISAO_ORDEM, REVISAO_PRECISA_VER, diaMes, passaNoFiltroRevisao, rotuloRevisao } from '~/lib/chamadosRevisao'
 import type { RevisaoCampos, RevisaoDia, RevisaoDias, RevisaoEstado, RevisaoMarca } from '~/lib/chamadosRevisao'
 import { hojeISO } from '~/lib/conciliacao'
+import { usePlataformas } from '~/composables/usePlataformas'
 import { detalheTextoLote, erroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import type { ContextoLote, DetalhesLote, RecusaLote, RespostaLote } from '~/composables/useSelecaoLote'
 import type { ComputedRef } from 'vue'
@@ -104,13 +105,32 @@ function statusTitle(row: ChamadoRow): string {
 }
 // 28/09 (Vinicius): "ml" e "mercado livre" são a mesma plataforma — a coluna
 // guarda como cada caminho gravou; a tela mostra um nome só (o filtro também).
+// M-771 (11/12/2026): a chave é o CÓDIGO do cadastro de Plataforma (Cadastros › Contas) — a mesma
+// do servidor (services/chamados.py, plataforma_canonica): o código, os apelidos de hoje e o Nome do
+// cadastro. Não reconhecido: como antes (minúsculas, sem os espaços das pontas, com os do meio:
+// 'melhor envio'). O que APARECE é o Nome do cadastro (`rotuloPlataforma`); nada gravado muda.
+const cadastroPlataformas = usePlataformas()
 const APELIDOS_PLATAFORMA: Record<string, string> = {
-  ml: 'mercado livre', mercadolivre: 'mercado livre', meli: 'mercado livre',
+  'mercado livre': 'ml', mercadolivre: 'ml', meli: 'ml',
   'tik tok': 'tiktok', 'tiktok shop': 'tiktok',
 }
+const chavePlataforma = (t: string) => t.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/\s+/).filter(Boolean).join(' ')
 function nomePlataforma(p: string | null | undefined): string {
   const k = (p || '').trim().toLowerCase()
-  return APELIDOS_PLATAFORMA[k] || k
+  if (!k) return k
+  const lista = cadastroPlataformas.lista()
+  if (lista.some((x) => x.codigo === k)) return k
+  if (APELIDOS_PLATAFORMA[k]) return APELIDOS_PLATAFORMA[k]
+  const chave = chavePlataforma(k)
+  return lista.find((x) => chavePlataforma(x.codigo) === chave || chavePlataforma(x.nome) === chave)?.codigo ?? k
+}
+// O que aparece: o Nome do cadastro; fora dele, o texto de hoje ('Melhor Envio' não é marketplace e
+// fica fixo; o resto, a chave como vinha).
+const FORA_DO_CADASTRO: Record<string, string> = { 'melhor envio': 'Melhor Envio' }
+function rotuloPlataforma(p: string | null | undefined): string {
+  const k = nomePlataforma(p)
+  if (!k) return k
+  return cadastroPlataformas.nome(k, FORA_DO_CADASTRO[k] ?? k)
 }
 // Quem falou por último, pra coluna Última ação: "nós · robô" / "plataforma · Shopee".
 function quemRespondeu(row: ChamadoRow): string {
@@ -119,7 +139,7 @@ function quemRespondeu(row: ChamadoRow): string {
 function quemFalou(row: ChamadoRow, direcao: string | null | undefined, autorNome: string | null | undefined): string {
   const autor = (autorNome || '').trim()
   if (direcao === 'recebida') {
-    const plat = autor && autor !== 'monitor' ? autor : (nomePlataforma(row.plataforma) || 'plataforma').toUpperCase()
+    const plat = autor && autor !== 'monitor' ? autor : (rotuloPlataforma(row.plataforma) || 'plataforma').toUpperCase()
     return `plataforma · ${plat}`
   }
   // 24/09: o cérebro virou "IA de Chamado" (a resposta que ela decide sai assinada "cérebro")
@@ -390,15 +410,20 @@ const visiveis = computed(() => {
 // Temu (26/11/2026): sem API de reclamação — o chamado é registrado à mão (Novo
 // chamado, pelo nº do pedido) e a equipe acompanha a "Resgates em andamento" no
 // Seller Center. A aba aparece sozinha quando houver o primeiro chamado Temu.
-const NOME_ABA: Record<string, string> = { 'mercado livre': 'Mercado Livre', shopee: 'Shopee', tiktok: 'TikTok', amazon: 'Amazon', temu: 'Temu', 'melhor envio': 'Melhor Envio' }
-const ORDEM_ABA = ['mercado livre', 'shopee', 'tiktok', 'amazon', 'temu', 'melhor envio']
+// M-771 (11/12/2026): a chave da aba é o código (o servidor manda as opções e os totais por código);
+// o rótulo é o Nome do cadastro. Ordem: a do cadastro, depois o Melhor Envio, depois o que está fora
+// (na ordem do servidor, A–Z), como antes. Só aparece aba com chamado ou a escolhida.
 const plataformaAbas = computed(() => {
   const totais = plataformaTotais.value
-  const posicao = (p: string) => { const i = ORDEM_ABA.indexOf(p); return i < 0 ? ORDEM_ABA.length : i }
+  const posicao = (p: string): [number, number] => {
+    const k = nomePlataforma(p)
+    const ordem = cadastroPlataformas.ordem(k)
+    return ordem < 9999 ? [0, ordem] : k === 'melhor envio' ? [1, 0] : [2, 0]
+  }
   return plataformas.value
     .filter((p) => (totais[p] || 0) > 0 || p === plataformaFilter.value)
-    .map((p) => ({ value: p, label: NOME_ABA[p] || p, n: totais[p] || 0 }))
-    .sort((a, b) => posicao(a.value) - posicao(b.value))
+    .map((p) => ({ value: p, label: rotuloPlataforma(p), n: totais[p] || 0 }))
+    .sort((a, b) => { const [fa, oa] = posicao(a.value); const [fb, ob] = posicao(b.value); return fa - fb || oa - ob })
 })
 const plataformaTotal = computed(() => Object.values(plataformaTotais.value).reduce((s, n) => s + n, 0))
 
@@ -614,9 +639,12 @@ function atualizarDias() {
 
 // Botão Conciliação do histórico (05/11): a Conciliação acha o pedido em todas as lojas
 // da aba e vai pra loja dele — o nome da loja no chamado não é o mesmo de lá.
-const ABA_CONCILIACAO: Record<string, string> = { 'mercado livre': 'ml', shopee: 'shopee', tiktok: 'tiktok', amazon: 'amazon', temu: 'temu' }
+// M-771: a chave é o código e a aba da Conciliação é o próprio código; continuam só as 5 que têm
+// aba lá.
+const ABA_CONCILIACAO = new Set(['ml', 'shopee', 'tiktok', 'amazon', 'temu'])
 function linkConciliacao(row: ChamadoRow) {
-  const aba = ABA_CONCILIACAO[nomePlataforma(row.plataforma)]
+  const codigo = nomePlataforma(row.plataforma)
+  const aba = ABA_CONCILIACAO.has(codigo) ? codigo : null
   if (!aba || !row.pedido_bling || !canConciliacao.value) return null
   return { path: '/conciliacao', query: { visao: 'pedidos', tab: aba, loja: 'todas', q: row.pedido_bling } }
 }
@@ -2123,20 +2151,18 @@ function tituloLinha(l: LinhaExclusao): string {
 }
 function subtituloLinha(l: LinhaExclusao): string {
   const c = l.chamados[0]
-  return [`${nomePlataforma(l.plataforma || c.plataforma).toUpperCase()} ${c.conta || ''}`.trim(), c.produto || ''].filter(Boolean).join(' · ')
+  return [`${rotuloPlataforma(l.plataforma || c.plataforma).toUpperCase()} ${c.conta || ''}`.trim(), c.produto || ''].filter(Boolean).join(' · ')
 }
 
-// Nome da plataforma pro aviso ("na Shopee", não "na SHOPEE").
-const PLATAFORMA_NA: Record<string, string> = {
-  'mercado livre': 'no Mercado Livre',
-  shopee: 'na Shopee',
-  tiktok: 'na TikTok',
-  amazon: 'na Amazon',
-  temu: 'na Temu',
-  'melhor envio': 'no Melhor Envio',
-}
+// Nome da plataforma pro aviso ("na Shopee", não "na SHOPEE"). M-771: o Nome do cadastro, com o
+// artigo de hoje por código ("no ML", "na Shopee"); do cadastro sem artigo fixo, "na <Nome>";
+// "no Melhor Envio" fixo; fora do cadastro, "na plataforma" como antes.
+const ARTIGO_PLATAFORMA: Record<string, string> = { ml: 'no', shopee: 'na', tiktok: 'na', amazon: 'na', temu: 'na' }
 function plataformaNa(p: string | null | undefined): string {
-  return PLATAFORMA_NA[nomePlataforma(p)] || 'na plataforma'
+  const k = nomePlataforma(p)
+  if (k === 'melhor envio') return 'no Melhor Envio'
+  if (!k || cadastroPlataformas.ordem(k) >= 9999) return 'na plataforma'
+  return `${ARTIGO_PLATAFORMA[k] ?? 'na'} ${cadastroPlataformas.nome(k)}`
 }
 
 function lancamentoTexto(l: ExclusaoLancamento) {
@@ -2301,7 +2327,7 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
               <td class="px-2 py-1 whitespace-nowrap text-muted-foreground">{{ fmtDate(draft.data) }}</td>
               <td class="px-2 py-1 font-mono">{{ draft.pedido_bling || '—' }}</td>
               <td class="px-2 py-1 font-mono text-muted-foreground">{{ draft.pedido_marketplace || '—' }}</td>
-              <td class="px-2 py-1 uppercase">{{ nomePlataforma(draft.plataforma) || '—' }}</td>
+              <td class="px-2 py-1 uppercase">{{ rotuloPlataforma(draft.plataforma) || '—' }}</td>
               <td class="px-2 py-1 max-w-[320px] truncate" :title="draft.produto || ''">{{ draft.produto || '—' }}</td>
               <td class="px-2 py-1 font-mono">{{ draft.sku || '—' }}</td>
               <td class="px-2 py-1">{{ draft.conta || '—' }}</td>
@@ -2697,7 +2723,7 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
           <div>
             <div class="text-sm font-semibold inline-flex items-center gap-1.5"><Scale class="size-4 text-violet-600" /> Encaminhar ao jurídico</div>
             <div class="text-xs text-muted-foreground">
-              Chamado {{ juridico.row.chamado || '(sem nº)' }} · pedido {{ juridico.row.pedido_bling || juridico.row.pedido_marketplace }} · {{ nomePlataforma(juridico.row.plataforma).toUpperCase() }} {{ juridico.row.conta || '' }}
+              Chamado {{ juridico.row.chamado || '(sem nº)' }} · pedido {{ juridico.row.pedido_bling || juridico.row.pedido_marketplace }} · {{ rotuloPlataforma(juridico.row.plataforma).toUpperCase() }} {{ juridico.row.conta || '' }}
             </div>
           </div>
           <button type="button" class="rounded p-1 hover:bg-muted" @click="closeJuridico"><X class="size-4" /></button>
@@ -2745,10 +2771,10 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
             <!-- 21/09 (Vinicius): o pedido do marketplace junto do Bling — é o número
                  que a pessoa procura na plataforma. -->
             <div class="text-sm font-semibold">
-              Chamado {{ hist.row.chamado || '(sem nº)' }} · pedido {{ hist.row.pedido_bling || hist.row.pedido_marketplace }}<template v-if="hist.row.pedido_bling && hist.row.pedido_marketplace"> · {{ (nomePlataforma(hist.row.plataforma) || 'marketplace').toUpperCase() }} {{ hist.row.pedido_marketplace }}</template>
+              Chamado {{ hist.row.chamado || '(sem nº)' }} · pedido {{ hist.row.pedido_bling || hist.row.pedido_marketplace }}<template v-if="hist.row.pedido_bling && hist.row.pedido_marketplace"> · {{ (rotuloPlataforma(hist.row.plataforma) || 'marketplace').toUpperCase() }} {{ hist.row.pedido_marketplace }}</template>
             </div>
             <div class="text-xs text-muted-foreground">
-              {{ origemLabel(hist.row.origem) }} · {{ nomePlataforma(hist.row.plataforma).toUpperCase() }} {{ hist.row.conta || '' }} · canal {{ hist.row.canal }}
+              {{ origemLabel(hist.row.origem) }} · {{ rotuloPlataforma(hist.row.plataforma).toUpperCase() }} {{ hist.row.conta || '' }} · canal {{ hist.row.canal }}
               <a v-if="hist.row.chamado_url" :href="hist.row.chamado_url" target="_blank" rel="noopener" class="ml-1 underline">abrir na plataforma</a>
             </div>
             <!-- 25/09 (294571): consulta aberta à mão no Portal de Atendimento — o
