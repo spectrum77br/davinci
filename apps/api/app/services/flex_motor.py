@@ -100,7 +100,12 @@ anúncio aprovado; com a rodada ocupada, um job que tenta de novo), o gancho do
 pedido Flex (`flex_reavaliar_run`: passe barato, sem leitura, que só DESLIGA
 — ver worker) e a emergência (job `flex_emergencia_run`).
 
-M-707 (10/12/2026) — o Flex pela chave "Estoque de venda" (services/saldo_lojas_erp):
+M-707 (10/12/2026) — o Flex pela chave "Estoque de venda" (services/saldo_lojas_erp).
+11/12/2026: TUDO o que segue só vale com a chave das regras novas ligada
+(ESTOQUE_VENDA_PRIORIDADE_FLEX, nasce "desligado"; services/saldo_lojas_erp.com_regras e
+flex_config.sem_aprovacao). Desligada = o robô de antes, letra por letra (a aprovação, o
+desligado à mão, products.stock e o Bling), em qualquer posição do Estoque de venda; em
+"observar", a regra nova só é registrada (flex_tag_conta).
   • Sem aprovação em NENHUMA posição: o LIGAR não espera pessoa, "Esperando
     aprovação" e "Desligado à mão" saem (a marca velha é limpa na rodada) e o
     desligado por uma pessoa volta pela regra da posição. A recusa da
@@ -4536,10 +4541,12 @@ async def desligar(integration_id: UUID, external_id: str, *, por: UUID | None) 
     local de saída. O Flex de outra cidade não é desta tela (desliga-se no
     painel da plataforma).
 
-    Tira a aprovação. M-707 item 6: sem "desligado à mão" — com peça no
-    local, a regra religa na rodada que relê a conta; a parada de verdade é o
-    Modo do Flex desligado. Devolve `resultado` = o tipo da escrita
-    (`_escrever`: ok, ja_desligado, ocupado, repetir, erro…)."""
+    Tira a aprovação: com peça no local, a rodada seguinte pede aprovação de
+    novo — o motor nunca religa sozinho. M-707 item 6 (só com a chave das
+    regras novas em "ligado"): sem "desligado à mão" — com peça no local, a
+    regra religa na rodada que relê a conta; a parada de verdade é o Modo do
+    Flex desligado. Devolve `resultado` = o tipo da escrita (`_escrever`: ok,
+    ja_desligado, ocupado, repetir, erro…)."""
     m = flex_config.modo()
     if not flex_config.pode_escrever(m):
         raise FlexRegraError(
@@ -4826,10 +4833,12 @@ async def preparar_emergencia(
     *, por: UUID | None, contas_escopo: Collection[UUID] | None = None
 ) -> dict:
     """O que o botão faz DENTRO do pedido HTTP (rápido, só banco): tira toda
-    aprovação das contas (em piloto/ativo) e cria a linha da `flex_emergencia`
-    que o job (`executar_emergencia`, worker `flex_emergencia_run`) vai cumprir.
-    M-707 item 6: sem aprovação, a regra religa na rodada seguinte que relê a
-    conta — a parada que segura é o Modo do Flex desligado.
+    aprovação das contas (em piloto/ativo — nada volta a ligar sem uma pessoa
+    aprovar de novo) e cria a linha da `flex_emergencia` que o job
+    (`executar_emergencia`, worker `flex_emergencia_run`) vai cumprir. M-707
+    item 6 (só com a chave das regras novas em "ligado"): sem aprovação, a
+    regra religa na rodada seguinte que relê a conta — a parada que segura é o
+    Modo do Flex desligado.
 
     Em observar/desligado não tira nada (a tela promete uma simulação):
     `aprovacoes` diz quantas sairiam. Sem conta: devolve `motivo` e nenhuma

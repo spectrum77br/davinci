@@ -786,7 +786,10 @@ def com_regras(posicao: str) -> str:
 
 
 async def estado_regras() -> str:
-    """`estado()` para a Prioridade e o Flex (M-706/M-707): limitada pela chave das regras."""
+    """`estado()` para a Prioridade e o Flex (M-706/M-707): limitada pela chave das regras. Com a
+    chave desligada, nem lê o Redis."""
+    if chave_regras() == REGRAS_DESLIGADO:
+        return DESLIGADO
     return com_regras(await estado())
 
 
