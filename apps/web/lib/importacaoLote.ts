@@ -38,6 +38,11 @@ export type LoteImportacao = {
   tem_simulacao_pdf?: boolean
   tem_di_pdf?: boolean
   di_pagamento?: Record<string, any> | null
+  // M-753/M-754: o Fornecedor do lote (Cadastros › Financeiro › Fornecedor) e para onde foi o
+  // pagamento ao fechar ('frete' | 'contas'; vazio nos lotes de antes).
+  fornecedor_id?: string | null
+  fornecedor?: string | null
+  pagamento_destino?: string | null
 }
 
 // O teto do PDF (o mesmo do servidor, _DI_PDF_MAX_BYTES): 8 MB.

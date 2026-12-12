@@ -43,6 +43,7 @@ LIBS['~/lib/categorias'] = lib('../lib/categorias.ts')
 LIBS['~/lib/date'] = lib('../lib/date.ts')
 LIBS['~/lib/number'] = lib('../lib/number.ts')
 const L = LIBS['~/lib/importacaoLote'] = lib('../lib/importacaoLote.ts')
+LIBS['~/lib/importacaoPagamento'] = lib('../lib/importacaoPagamento.ts') // M-754
 const F = LIBS['~/lib/importacaoFecharLote'] = lib('../lib/importacaoFecharLote.ts')
 const HOJE = LIBS['~/lib/date'].isoToday()
 
@@ -164,6 +165,8 @@ const loteBase = (o) => ({
   // ═══════════════════════════════════════════════════════════════ 2. a janela de verdade
   const JANELA = componenteDe('../components/ImportacaoFecharLote.vue')
   const PAINEL = componenteDe('../components/ImportacaoLotePainel.vue')
+  // M-754: a lista do Fornecedor (painel e janela; os casos dela em tests/importacao-m754.cjs).
+  const FORNECEDOR = componenteDe('../components/ImportacaoFornecedor.vue')
   const servidor = { previa: {}, lotes: {}, recusa: null, aoFechar: {}, falhas: [] }
   const chamadas = []
   const apiFalsa = async (url, opts = {}) => {
@@ -238,6 +241,7 @@ const loteBase = (o) => ({
     const app = Vue.createApp({
       render: () => Vue.h(JANELA.C, { lote, iso, api: apiFalsa, onCancelar: () => { registro.cancelou++ }, onFechado: (l) => { registro.fechados.push(l) } }),
     })
+    app.component('ImportacaoFornecedor', FORNECEDOR.C)
     app.config.warnHandler = (m) => { avisosVue.push(m) }
     app.mount(raiz)
     await tick()
@@ -459,6 +463,7 @@ const loteBase = (o) => ({
       }),
     })
     app.component('ImportacaoFecharLote', JANELA.C)
+    app.component('ImportacaoFornecedor', FORNECEDOR.C)
     app.component('ImportacaoLotePdf', { render: () => null })
     app.component('ImportacaoLotePagamento', { render: () => null })
     app.config.warnHandler = (m) => { avisosVue.push(m) }

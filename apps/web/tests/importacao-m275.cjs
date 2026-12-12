@@ -338,6 +338,8 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     const app = Vue.createApp(Pai)
     app.component('ImportacaoLotePdf', PDF.C)
     app.component('ImportacaoLotePagamento', PAGAMENTO.C)
+    // M-754: a lista do Fornecedor (a de verdade é testada em tests/importacao-m754.cjs).
+    app.component('ImportacaoFornecedor', { props: ['valor', 'nome', 'api', 'desligado', 'rotulo', 'compacto'], emits: ['escolher'], render() { return Vue.h('button', { type: 'button', 'data-fornecedor-lista': '' }, this.nome || 'Escolher fornecedor') } })
     // M-740: a janela Fechar lote (a de verdade é testada em tests/importacao-m740.cjs); aqui, só
     // o que o painel passa para ela e o que faz com as respostas.
     app.component('ImportacaoFecharLote', {
@@ -367,7 +369,8 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
   const clicar = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
   const ordenar = (a) => [...a].sort((x, y) => (JSON.stringify(x) < JSON.stringify(y) ? -1 : 1))
   const patches = (desde = 0) => chamadas.slice(desde).filter((c) => c.metodo === 'PATCH').map((c) => [c.url.split('/').pop(), c.corpo])
-  const ROTULOS = ['DUIMP', 'Abertura', 'Fechamento', 'Prazo do processo', 'Valor previsto', 'Valor realizado', 'Saldo', 'Simulação', 'Transportadora', 'Taxa', 'Frete %', 'Adicional']
+  // M-754 (11/12/2026): o Fornecedor entra logo acima da DUIMP (testado em tests/importacao-m754.cjs).
+  const ROTULOS = ['Fornecedor', 'DUIMP', 'Abertura', 'Fechamento', 'Prazo do processo', 'Valor previsto', 'Valor realizado', 'Saldo', 'Simulação', 'Transportadora', 'Taxa', 'Frete %', 'Adicional']
   const semBlingNemDi = (onde, raiz) => {
     const t = [texto(raiz), ...[...raiz.querySelectorAll('[title],[aria-label],[placeholder]')].flatMap((e) => [e.getAttribute('title'), e.getAttribute('aria-label'), e.getAttribute('placeholder')])].filter(Boolean).join(' | ')
     assert.doesNotMatch(t, /Bling|\bDI\b/, `${onde}: sem "Bling" nem "DI"`)

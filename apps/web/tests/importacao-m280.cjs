@@ -351,6 +351,8 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     app.component('ImportacaoLotePainel', PAINEL.C)
     app.component('ImportacaoLotePdf', PDF.C)
     app.component('ImportacaoLotePagamento', PAGAMENTO.C)
+    // M-754: a lista do Fornecedor do painel (a de verdade é testada em tests/importacao-m754.cjs).
+    app.component('ImportacaoFornecedor', { props: ['valor', 'nome', 'api', 'desligado', 'rotulo', 'compacto'], emits: ['escolher'], render() { return Vue.h('button', { type: 'button', 'data-fornecedor-lista': '' }, this.nome || 'Escolher fornecedor') } })
     // M-740: a janela Fechar lote (a de verdade é testada em tests/importacao-m740.cjs).
     app.component('ImportacaoFecharLote', {
       props: ['lote', 'iso', 'api'],

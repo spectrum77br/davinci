@@ -3,6 +3,7 @@
 // entre os armazéns marcados; com um só marcado, tudo entra nele; com mais de um, a pessoa escreve
 // quanto de cada produto vai para cada um e a soma tem de dar a quantidade do lote.
 import { departamentoDoLote, nomeDoLote, textoData, textoRodape, type LoteImportacao } from '~/lib/importacaoLote'
+import type { PagamentoDaPrevia } from '~/lib/importacaoPagamento'
 
 // A recusa do servidor e as partes que falharam ficam em lib/importacaoLote.ts (o painel também usa).
 export { SEM_PERMISSAO_FECHAR as SEM_PERMISSAO, textoDaRecusa, textoDasFalhas } from '~/lib/importacaoLote'
@@ -16,6 +17,8 @@ export type PreviaDoFechar = {
   itens: ItemDoFechar[]
   /** O que este lote já lançou (fechado, reaberto): fechar de novo só com a mesma divisão. */
   lancadas?: ParteDoFechar[]
+  /** M-754: a seção Pagamento (lib/importacaoPagamento.ts). */
+  pagamento?: PagamentoDaPrevia | null
 }
 /** quantidade[item_id][armazem] — o que está escrito nos campos (texto vazio = 0). */
 export type Divisao = Record<string, Record<string, number>>

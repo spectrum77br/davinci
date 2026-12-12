@@ -27,6 +27,11 @@
 // mesmo painel. As respostas vão para quem abriu por funções (`onAtualizado`, `onFechamento`,
 // `onExcluido`, `onErro`, `onRecarregar`), não eventos: a gravação que termina depois de o painel
 // fechar (fechar grava o pendente) ainda chega à lista. Textos sem "Bling" nem "DI".
+//
+// M-754 (Prévia 143, 11/12/2026): linha "Fornecedor" logo acima da DUIMP — a lista de Cadastros ›
+// Financeiro › Fornecedor com caixa de busca (components/ImportacaoFornecedor.vue); vazio, "Escolher
+// fornecedor". Grava fornecedor_id pelo PATCH de sempre, na mesma fila. Quem não pode editar vê só o
+// nome. A Transportadora continua como está (são campos diferentes).
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { isoToday } from '~/lib/date'
@@ -123,6 +128,28 @@ function esquecer(k: string) {
 // Enter sai do campo (e o sair grava).
 function sair(ev: Event) {
   (ev.target as HTMLElement).blur()
+}
+
+// ── Fornecedor (M-754) ───────────────────────────────────────────────────────
+// O escolhido aparece já (enquanto grava); a recusa do servidor volta ao nome de antes e avisa.
+const fornecedorGravando = reactive<Record<string, { id: string; nome: string }>>({})
+const fornecedorId = computed(() => fornecedorGravando[props.lote.id]?.id ?? props.lote.fornecedor_id ?? null)
+const fornecedorNome = computed(() => fornecedorGravando[props.lote.id]?.nome ?? props.lote.fornecedor ?? null)
+async function gravarFornecedor(f: { id: string; nome: string }) {
+  const lote = props.lote
+  if (!podeEditar.value || f.id === lote.fornecedor_id) return
+  fornecedorGravando[lote.id] = f
+  try {
+    await enfileirar(async () => {
+      const novo = await chamar(`/api/importacao/lotes/${lote.id}`, { method: 'PATCH', body: { fornecedor_id: f.id } })
+      props.onAtualizado?.(novo)
+    })
+  } catch (e: any) {
+    const m = e?.data?.detail?.message
+    props.onErro?.(typeof m === 'string' && m.trim() ? `Fornecedor: ${m}` : `Falha ao salvar o fornecedor: ${e?.data?.detail?.code || 'erro'}`)
+  } finally {
+    if (fornecedorGravando[lote.id]?.id === f.id) delete fornecedorGravando[lote.id]
+  }
 }
 
 // ── Gravar ────────────────────────────────────────────────────────────────────
@@ -421,6 +448,23 @@ defineExpose({ gravarPendente })
     </div>
 
     <div :key="lote.id" class="painel-corpo">
+      <!-- M-754: o Fornecedor (Cadastros › Financeiro › Fornecedor), logo acima da DUIMP. -->
+      <div class="painel-linha" data-linha="fornecedor">
+        <span class="painel-rotulo">Fornecedor</span>
+        <div class="painel-valor">
+          <ImportacaoFornecedor
+            v-if="podeEditar"
+            :valor="fornecedorId"
+            :nome="fornecedorNome"
+            :api="api"
+            rotulo="Fornecedor do lote"
+            compacto
+            @escolher="gravarFornecedor"
+          />
+          <span v-else class="painel-texto" :title="lote.fornecedor || undefined" data-fornecedor-texto>{{ lote.fornecedor || '—' }}</span>
+        </div>
+      </div>
+
       <!-- DUIMP: o número (di_numero) e, à direita, o botão do PDF. -->
       <div class="painel-linha" data-linha="duimp">
         <span class="painel-rotulo">DUIMP</span>
