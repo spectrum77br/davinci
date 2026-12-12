@@ -6,7 +6,15 @@
 //   2) Estoque Bling: último snapshot diário do estoque por local
 //      (PI/SA/SP/RA/CD/CI/US/Eletro/Mala/Outros). Gravado pelo cron arq
 //      `valuation_estoque_snapshot` (~08h BRT) em valuation_estoque_bling_diario.
-import { computed, ref, watch } from 'vue'
+//
+// M-802 (11/12/2026; regra do dono: o Gerente é a 1ª aba e é ela que abre; as demais em A–Z): as abas
+// Gerente | A Receber | Estoque Bling | Resumo, no padrão .abas-padrao das outras telas. O Gerente é o
+// GerenteArea com a lista PRÓPRIA da Valuation (area = 'valuation', M-801; só administrador, como a
+// tela). A aba fica no endereço (?tab=gerente|saldo|estoque|resumo: lida na entrada, gravada ao trocar;
+// sem ?tab=, o Gerente, depois da senha extra como hoje); a sub-aba do Gerente, no ?gerente=
+// (tarefas|resumo; o link do sino abre o Resumo), que sai fora do Gerente. O Gerente não carrega nada
+// da Valuation (nem o Recarregar aparece); as outras abas não mudam por dentro.
+import { computed, onMounted, ref, watch } from 'vue'
 import { Info, Loader2, RefreshCw } from 'lucide-vue-next'
 
 definePageMeta({
@@ -102,8 +110,23 @@ type SaldoSnapshot = {
   total_disponivel: number
 }
 
-type Tab = 'resumo' | 'estoque' | 'saldo'
-const tab = ref<Tab>('resumo')
+type Tab = 'gerente' | 'saldo' | 'estoque' | 'resumo'
+// M-802: o Gerente primeiro; as demais em A–Z (A Receber, Estoque Bling, Resumo).
+const ABAS: { valor: Tab; rotulo: string }[] = [
+  { valor: 'gerente', rotulo: 'Gerente' },
+  { valor: 'saldo', rotulo: 'A Receber' },
+  { valor: 'estoque', rotulo: 'Estoque Bling' },
+  { valor: 'resumo', rotulo: 'Resumo' },
+]
+function ehTab(v: unknown): v is Tab {
+  return typeof v === 'string' && ABAS.some((a) => a.valor === v)
+}
+const route = useRoute()
+const router = useRouter()
+// M-802: a aba do endereço; sem ela (ou com uma que não existe), o Gerente.
+const tab = ref<Tab>(ehTab(route.query.tab) ? route.query.tab : 'gerente')
+// M-802: a sub-aba do Gerente (Tarefas | Resumo) no endereço; o link do sino abre o Resumo.
+const gerenteAba = ref<'tarefas' | 'resumo'>(route.query.gerente === 'resumo' ? 'resumo' : 'tarefas')
 
 // Loading/erro por aba — cada uma carrega na primeira ativação (lazy).
 const loadingResumo = ref(false)
@@ -272,6 +295,8 @@ async function loadSaldo() {
 
 function setTab(t: Tab) {
   tab.value = t
+  // M-802: o Gerente não carrega nada da Valuation (o GerenteArea lê as tarefas dele).
+  if (t === 'gerente') return
   if (!unlockToken.value) return
   if (t === 'resumo' && !resumo.value && !loadingResumo.value) void loadResumo()
   if (t === 'estoque' && !estoque.value && !loadingEstoque.value) void loadEstoque()
@@ -280,6 +305,8 @@ function setTab(t: Tab) {
 
 function reload() {
   if (!unlockToken.value) return
+  // M-802: no Gerente, nada (sem cair no A Receber).
+  if (tab.value === 'gerente') return
   if (tab.value === 'resumo') void loadResumo()
   else if (tab.value === 'estoque') void loadEstoque()
   else void loadSaldo()
@@ -293,6 +320,31 @@ watch(unlockToken, (chave) => {
     saldo.value = null
   }
 }, { flush: 'sync' })
+
+// M-802: a aba e a sub-aba do Gerente vão para o endereço ao trocar (o F5 volta nelas); fora do
+// Gerente o ?gerente= sai. Também ao montar (só no navegador): quem chega a outra aba com ?gerente=
+// perde o dele.
+function sincronizarUrl() {
+  const query = { ...route.query }
+  query.tab = tab.value
+  if (tab.value === 'gerente') query.gerente = gerenteAba.value
+  else delete query.gerente
+  if (query.tab === route.query.tab && query.gerente === route.query.gerente) return
+  void router.replace({ query })
+}
+watch([tab, gerenteAba], sincronizarUrl)
+onMounted(() => {
+  if (tab.value !== 'gerente' && 'gerente' in route.query) sincronizarUrl()
+})
+// O endereço muda com a página aberta (o link do sino, voltar/avançar): a aba e a sub-aba seguem.
+watch(
+  () => [route.query.tab, route.query.gerente],
+  ([t, g]) => {
+    const nova: Tab = ehTab(t) ? t : 'gerente'
+    if (nova !== tab.value) setTab(nova)
+    if (nova === 'gerente') gerenteAba.value = g === 'resumo' ? 'resumo' : 'tarefas'
+  },
+)
 
 function fmtBRL(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return '—'
@@ -362,11 +414,13 @@ function colTotalDisp(m: string): number {
   return (saldo.value?.lojas ?? []).reduce((s, l) => s + (l.saldos[m]?.disponivel ?? 0), 0)
 }
 const loading = computed(() =>
-  tab.value === 'resumo'
-    ? loadingResumo.value
-    : tab.value === 'estoque'
-      ? loadingEstoque.value
-      : loadingSaldo.value,
+  tab.value === 'gerente'
+    ? false
+    : tab.value === 'resumo'
+      ? loadingResumo.value
+      : tab.value === 'estoque'
+        ? loadingEstoque.value
+        : loadingSaldo.value,
 )
 </script>
 
@@ -378,14 +432,18 @@ const loading = computed(() =>
     <div class="flex flex-wrap items-center gap-2">
       <h1 class="text-xl font-semibold">Valuation</h1>
       <span class="text-xs text-muted-foreground ml-2">
-        {{ tab === 'resumo'
-          ? 'Faturamento, custo, rentabilidade e margem dos últimos 3 meses.'
-          : tab === 'estoque'
-            ? 'Estoque Bling por local — snapshot diário.'
-            : 'Saldo das contas por marketplace — snapshot diário.' }}
+        {{ tab === 'gerente'
+          ? 'Tarefas e resumo do Gerente da Valuation.'
+          : tab === 'resumo'
+            ? 'Faturamento, custo, rentabilidade e margem dos últimos 3 meses.'
+            : tab === 'estoque'
+              ? 'Estoque Bling por local — snapshot diário.'
+              : 'Saldo das contas por marketplace — snapshot diário.' }}
       </span>
       <FinanceiroBloquear class="ml-auto" @click="lockOut" />
+      <!-- M-802: no Gerente, sem o Recarregar (ele não carrega nada da Valuation). -->
       <button
+        v-if="tab !== 'gerente'"
         class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
         :disabled="loading"
         @click="reload"
@@ -394,30 +452,26 @@ const loading = computed(() =>
       </button>
     </div>
 
-    <!-- Tabs -->
-    <div class="inline-flex rounded-md border overflow-hidden text-sm">
+    <!-- M-802: as abas no padrão das outras telas (.abas-padrao/.aba-padrao/.aba-ativa, do
+         globals.css): Gerente primeiro, as demais em A–Z. -->
+    <div class="abas-padrao" role="tablist" aria-label="Abas da Valuation" data-abas-valuation>
       <button
-        class="px-4 py-1.5 hover:bg-muted"
-        :class="tab === 'resumo' ? 'bg-primary text-primary-foreground' : ''"
-        @click="setTab('resumo')"
+        v-for="a in ABAS"
+        :key="a.valor"
+        type="button"
+        role="tab"
+        class="aba-padrao"
+        :class="tab === a.valor ? 'aba-ativa' : ''"
+        :aria-selected="tab === a.valor"
+        :data-aba="a.valor"
+        @click="setTab(a.valor)"
       >
-        Resumo
-      </button>
-      <button
-        class="px-4 py-1.5 hover:bg-muted border-l"
-        :class="tab === 'estoque' ? 'bg-primary text-primary-foreground' : ''"
-        @click="setTab('estoque')"
-      >
-        Estoque Bling
-      </button>
-      <button
-        class="px-4 py-1.5 hover:bg-muted border-l"
-        :class="tab === 'saldo' ? 'bg-primary text-primary-foreground' : ''"
-        @click="setTab('saldo')"
-      >
-        A Receber
+        {{ a.rotulo }}
       </button>
     </div>
+
+    <!-- M-802: o Gerente (Tarefas | Resumo, a lista da Valuation). -->
+    <GerenteArea v-if="tab === 'gerente'" v-model:aba="gerenteAba" area="valuation" />
 
     <!-- ─────────────────────────────────────────  Aba RESUMO  ───────────────────── -->
     <template v-if="tab === 'resumo'">
