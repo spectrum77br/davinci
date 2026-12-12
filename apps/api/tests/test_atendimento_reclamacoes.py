@@ -416,9 +416,10 @@ async def test_caso_297840_reclamacao_encerrada_vira_conversa_mesmo_sem_pack(db,
     assert autores.count(AUTOR_MEDIADOR) == 7
     assert autores.count(AUTOR_LOJA) == 3
     assert autores.count(AUTOR_SISTEMA) == 2  # aberta + encerrada
-    assert msgs[0].texto.startswith("Mediação 5582543195 aberta no Mercado Livre")
+    # M-763 (11/12/2026): o nome do cadastro de Plataforma ("ML").
+    assert msgs[0].texto.startswith("Mediação 5582543195 aberta no ML")
     assert "Produto diferente do anunciado" in msgs[0].texto
-    assert msgs[-1].texto.startswith("Mediação encerrada no Mercado Livre")
+    assert msgs[-1].texto.startswith("Mediação encerrada no ML")
     assert "change_cancelled_meli" in msgs[-1].texto
     # A loja que respondeu pelo Duoke é `externo`; o mediador, o sistema.
     assert {m.origem for m in msgs if m.autor == AUTOR_LOJA} == {"externo"}
@@ -540,7 +541,7 @@ async def test_reclamacao_aberta_muda_a_etiqueta_do_pack_e_volta(db, make_user, 
     linha = await _linha(db)
     assert reclamacoes.para_tela(linha)["status_rotulo"] == "Encerrada — a favor da loja"
     sistema = [m.texto for m in await _mensagens(db, conversa) if m.autor == AUTOR_SISTEMA]
-    assert sistema[-1].startswith("Mediação encerrada no Mercado Livre — decisão a favor da loja")
+    assert sistema[-1].startswith("Mediação encerrada no ML — decisão a favor da loja")  # M-763
 
 
 async def test_reclamacao_aberta_sem_mensagem_tambem_ganha_conversa(db, make_user, ml):
@@ -556,7 +557,7 @@ async def test_reclamacao_aberta_sem_mensagem_tambem_ganha_conversa(db, make_use
     assert conversa is not None
     msgs = await _mensagens(db, conversa)
     assert [m.autor for m in msgs] == [AUTOR_SISTEMA]
-    assert msgs[0].texto.startswith("Devolução 5582543195 aberta no Mercado Livre")
+    assert msgs[0].texto.startswith("Devolução 5582543195 aberta no ML")  # M-763
     assert conversa.ultima_mensagem_em is not None  # entra na lista pela data
     assert conversa.etiqueta == "devolucao"
 

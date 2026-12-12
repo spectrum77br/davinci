@@ -403,8 +403,8 @@ async def test_contexto_e_consultar_pedido_mostram_a_reclamacao_da_plataforma(db
     admin = await make_user(role=UserRole.ADMIN)
     texto = await claude_tarefas.consultar_pedido(db, dono=admin, args={"pedido": "297840"})
     assert (
-        f"Na plataforma: Mediação {RECLAMACAO} no Mercado Livre (pedido {ORDER_CARRINHO})"
-        " · ABERTA"
+        # M-763: o nome do cadastro de Plataforma ("ML").
+        f"Na plataforma: Mediação {RECLAMACAO} no ML (pedido {ORDER_CARRINHO}) · ABERTA"
     ) in texto
     assert "prazo para responder" in texto
     assert "Devolução: nenhuma." not in texto
