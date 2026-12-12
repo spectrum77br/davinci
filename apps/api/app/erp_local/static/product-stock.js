@@ -565,8 +565,11 @@ document.addEventListener('click',e=>{
  if(open){
   const inSide=!!open.closest('.p2-side'),sku=open.dataset.stockSide;
   if(open.closest('#p2-resumo')){resumoMostrar(sku,resumo.sku);return;} // M-369: no próprio resumo, sem sair do cadastro
-  if(!inSide&&sku===sideStockSku&&!p2SideTableOn()){sideStockClose();sideStockRender();return;}
-  sideStockFromKit=inSide?sideStockSku:'';openSideStock(sku);return;
+  // 12/12/2026: a célula do kit diz a tag dela (o mesmo código pode estar em mais de uma): outra tag do mesmo kit troca
+  // o contorno, a mesma fecha.
+  const kitTag=inSide?p2KitTagAberta:open.closest('[data-kit-tag]')?.dataset.kitTag||'';
+  if(!inSide&&sku===sideStockSku&&!p2SideTableOn()&&kitTag===p2KitTagAberta){sideStockClose();sideStockRender();return;}
+  p2KitTagAberta=kitTag;sideStockFromKit=inSide?sideStockSku:'';openSideStock(sku);return;
  }
  // M-742: o 0 do armazém não aberto (lista e aba Envio do cadastro) abre a Entrada nele.
  const abrir=e.target.closest('[data-stock-abrir]');
@@ -818,12 +821,29 @@ function stockPaintSkus(skus,panel=true){
  if(productsView!=='products')return;
  const want=new Set(skus),by=new Map((state.products||[]).map(p=>[p.sku,p]));
  for(const b of document.querySelectorAll('.product-list .p2-split-list button.p2-stock[data-stock-side]')){
+  if(b.closest('[data-kit-tag]'))continue; // o composto: abaixo, pelas peças
   const p=want.has(b.dataset.stockSide)?by.get(b.dataset.stockSide):null;if(!p)continue;
   const text=p2StockShown(p);if(b.textContent!==text)b.textContent=text;
  }
+ // 12/12/2026, Eduardo: o número do composto em cada tag vem das peças daquele armazém (numeroKitSaldos): mudou
+ // uma peça (ou o próprio kit), a célula do kit é refeita no lugar — o "—" vira número (e botão) e volta.
+ const numeros=new Set(skus.map(s=>numeroDoCodigo(s))),kits=new Map();
+ const kitDe=sku=>{
+  if(kits.has(sku))return kits.get(sku);
+  const p=by.get(sku),grupo=p&&p2Grupo(p),pecas=grupo?.kit&&numeroKitPecas(grupo);
+  const tocou=!!grupo?.kit&&(grupo.codigos.some(c=>want.has(c.sku))||!!pecas&&pecas.some(x=>numeros.has(x.numero)));
+  const k=tocou?{p,grupo,saldos:numeroKitSaldos(grupo,stockShownAvailable)}:null;kits.set(sku,k);return k;
+ };
+ for(const td of document.querySelectorAll('.product-list .p2-split-list td[data-kit-tag]')){
+  const k=kitDe(td.dataset.kitDe);if(!k)continue;
+  const html=p2KitConteudo(k.grupo,td.dataset.kitTag,k.saldos,k.p);if(td.innerHTML!==html)td.innerHTML=html;
+  td.classList.toggle('is-open',p2KitAberta(td.querySelector('button')?.dataset.stockSide,td.dataset.kitTag));
+ }
  // M-363: e o Total do número de cada um.
  for(const td of document.querySelectorAll('.product-list .p2-split-list [data-stock-total]')){
-  const p=by.get(td.dataset.stockTotal),grupo=p&&p2Grupo(p);if(!grupo?.codigos.some(c=>want.has(c.sku)))continue;
+  const p=by.get(td.dataset.stockTotal),grupo=p&&p2Grupo(p);
+  if(grupo?.kit){const k=kitDe(td.dataset.stockTotal);if(!k)continue;const text=p2KitTotal(k.saldos);if(td.textContent!==text)td.textContent=text;continue;}
+  if(!grupo?.codigos.some(c=>want.has(c.sku)))continue;
   const text=p2StockTotal(grupo);if(td.textContent!==text)td.textContent=text;
  }
  // M-371: e o saldo das tags no Layout aberto.

@@ -8,6 +8,7 @@
 //   ('.sp'), o que aparece nela. Código = {sku, ativo, tag, escrita, misto, fim, produto}.
 //  numeroSaldos(grupo) → {tags, total}: Estoque, Reservado e Disponível de cada tag e do Total, lidos na
 //   hora (o saldo que muda ao vivo e o produto relido pelo cadastro já valem, sem agrupar de novo).
+//  numeroKitSaldos(grupo) → {tags, total}: do kit, quantos as peças de cada armazém montam (12/12/2026, abaixo).
 //  numeroDoCodigo('dg054.ci+a003.ci') → 'dg054+a003': a mesma regra do servidor (erp_local/numero.py);
 //   os mesmos casos nos dois testes (erp_local_tests/numero_casos.json).
 // Mala e eletro sem tag no código contam aqui (se esta tag está em Cadastros › Tag de envio).
@@ -53,7 +54,8 @@ function numeroAgrupar(produtos,tags=numeroTags(),categoriaDe=numeroCategoria){
  return {tags,grupos:[...grupos.values()],porCodigo};
 }
 // 10/12/2026, Marco: "produto simples que não tem ele não pode mostrar traço e sim zero" — o simples sem
-// registro num armazém mostra 0 nele (lista, Excel e aba Envio); o composto e o serviço seguem "—".
+// registro num armazém mostra 0 nele (lista, Excel e aba Envio); o serviço segue "—" e o composto, o número
+// das peças naquele armazém ou "—" (Eduardo, 12/12/2026: numeroKitSaldos, abaixo).
 const numeroZeraSemArmazem=grupo=>!!grupo&&!grupo.kit&&grupo.codigos.some(c=>c.produto.kind!=='service');
 const NUMERO_SALDO_ZERO=Object.freeze({estoque:0,reservado:0,disponivel:0});
 // M-742 (10/12/2026): o armazém que o produto Simples ainda não abriu. O Estoque abre o armazém na 1ª Entrada
@@ -93,3 +95,51 @@ function numeroSaldos(grupo,saldoDe=numeroSaldo){
  }
  return {tags,total:{estoque:sideSum(soma,'estoque'),reservado:sideSum(soma,'reservado'),disponivel:sideSum(soma,'disponivel')}};
 }
+// 12/12/2026, Eduardo: o kit (Composto) mostra, em cada armazém, quantos kits dá para montar com as peças DAQUELE
+// armazém — o menor, entre as peças, de (disponível da peça no armazém ÷ quantidade dela no kit), para baixo. O
+// disponível da peça é o número que a lista mostra para o produto simples naquele armazém (o código do número da
+// peça na tag). Peça sem registro no armazém, desconhecida, com 0 ou negativa (não dá 1 kit): "—" nesse armazém;
+// nunca 0. O Total é a soma dos armazéns que deram número ("—" se nenhum deu). O kit continua sem saldo e sem baixa
+// próprios: este número é só o que a lista e o Excel mostram e nunca entra em soma de outra coisa (o saldo das tags
+// no Layout e o Total do simples seguem sem o kit). Só o kit virtual (kind 'kit'); o produto com estrutura física
+// segue "—".
+//  numeroKitSaldos(grupo, disponivelDe) → {tags: {'.pi': 85, '.sp': 2}, total: 87 | null}; `disponivelDe(p)`: o
+//   disponível de um código (a lista: stockShownAvailable, com o lançamento recente; o Excel: productAvailable).
+//  numeroKitPecas(grupo, tags) → [{numero, quantidade}] (a mesma peça repetida soma) ou null (sem peças, quantidade ruim).
+// O produto simples pelo número da peça: um Map por agrupamento (nunca um find por célula).
+const numeroSimplesGuardado=new WeakMap();
+function numeroSimplesPorNumero(n=produtosPorNumero()){
+ let m=numeroSimplesGuardado.get(n);
+ if(!m){m=new Map(n.grupos.filter(g=>!g.kit).map(g=>[g.numero,g]));numeroSimplesGuardado.set(n,m);}
+ return m;
+}
+function numeroKitPecas(grupo,tags=numeroTags()){
+ if(!grupo?.kit)return null;
+ const kits=grupo.codigos.filter(c=>c.produto.kind==='kit'),c=kits.find(c=>c.ativo)||kits[0];if(!c)return null;
+ const p=c.produto,s=p.structure,lista=s?.expanded?.length?s.expanded:s?.components?.length?s.components:p.components||[];
+ const pecas=new Map();
+ for(const x of lista){
+  const numero=numeroDoCodigo(x?.sku,tags),q=Number(x?.quantity);
+  if(!numero||!Number.isFinite(q)||q<=0)return null;
+  pecas.set(numero,(pecas.get(numero)||0)+q);
+ }
+ return pecas.size?[...pecas].map(([numero,quantidade])=>({numero,quantidade})):null;
+}
+function numeroKitSaldos(grupo,disponivelDe=productAvailable,n=produtosPorNumero()){
+ const tags={},pecas=numeroKitPecas(grupo,n.tags);let total=null;
+ if(!pecas)return {tags,total};
+ const simples=numeroSimplesPorNumero(n);
+ for(const t of n.tags){
+  let menor=Infinity;
+  for(const {numero,quantidade} of pecas){
+   const c=simples.get(numero)?.tags[t],d=c?disponivelDe(c.produto):null,v=d===null||d===undefined?NaN:Number(d);
+   // 1e-9: 3 ÷ 0,1 dá 29,999… em ponto flutuante.
+   menor=Number.isFinite(v)?Math.min(menor,Math.floor(v/quantidade+1e-9)):-Infinity;
+   if(menor<1)break;
+  }
+  if(menor>=1&&Number.isFinite(menor)){tags[t]=menor;total=(total??0)+menor;}
+ }
+ return {tags,total};
+}
+// Os três números do Excel no formato do numeroSaldo (kit: Estoque = Disponível, Reservado 0; "—" = fora).
+const numeroKitTres=v=>({estoque:v,reservado:0,disponivel:v});

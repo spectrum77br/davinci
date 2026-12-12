@@ -291,8 +291,15 @@ function excelPecas(p){
  return p2StructureOrder(p.sku,productStructureOf(p).components||[]).map(c=>{const q=Number(p2Decimal(c.quantity));return `${Number.isFinite(q)?p2Casas(q,3):excelTexto(c.quantity)} ${c.sku}`;}).join(' + ')||'—';
 }
 // Estoque, Reservado e Disponível de cada tag e do Total, como a aba Envio (M-300: sem o lançamento provisório da tela).
-// 10/12/2026, Marco: o composto sai "—" em toda tag e no Total, como na lista.
-const excelSaldos=({grupo,p})=>(grupo?grupo.kit:hasComposition(p))?{tags:{},total:null}:grupo?numeroSaldos(grupo):{tags:{},total:numeroSaldo(p)};
+// 12/12/2026, Eduardo: o composto, como na lista — em cada tag, quantos kits as peças daquele armazém montam
+// (numeroKitSaldos; Estoque = Disponível = esse número, Reservado 0) e o Total, a soma; onde a lista dá "—", as três
+// colunas saem "—". Sem as tags de Cadastros (sem armazém para olhar), o composto segue "—".
+function excelSaldos({grupo,p}){
+ if(!grupo)return hasComposition(p)?{tags:{},total:null}:{tags:{},total:numeroSaldo(p)};
+ if(!grupo.kit)return numeroSaldos(grupo);
+ const k=numeroKitSaldos(grupo,productAvailable);
+ return {tags:Object.fromEntries(Object.entries(k.tags).map(([t,v])=>[t,numeroKitTres(v)])),total:k.total===null?null:numeroKitTres(k.total)};
+}
 const EXCEL_ESQUERDA=new Set(['Descrição','Origem fiscal','DUIMP padrão','Peças','Descrição curta']);
 // M-514 (06/12/2026): sem o bloco "Outros" (Modelo China e Cor China; Peças fecha o arquivo, sob "Estrutura") e o
 // Produto modelo fabricante só com o gravado (vazio, "—"; antes, o modelo da China no lugar). Os dados da China
@@ -720,23 +727,43 @@ const p2SearchExtra=p=>p2CellsOf(p).busca;
 // Custo como o Preço escrevia (vírgula e 2 casas); sem custo, "—" como o Preço sem preço.
 const p2Cost=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'—':brl(v).replace(/^R\$\s*/,'');
 // M-363: o número de um código é o botão do quadro de estoque dele (contorno só nesta célula); sem código
-// naquela tag, ou serviço, "—" sem clique. O Total soma o produto inteiro — o código fora das tags e o kit
-// misto só aparecem nele — e não abre nada. Os dois com o lançamento recente da tela (stockShownAvailable).
+// naquela tag, ou serviço, "—" sem clique. O Total soma o produto inteiro — o código fora das tags só aparece
+// nele — e não abre nada. Os dois com o lançamento recente da tela (stockShownAvailable).
 // 10/12/2026, Marco: o simples sem registro naquele armazém mostra 0 (numeroZeraSemArmazem), sem clique: não há
-// código para abrir; o serviço segue "—". O composto é sempre "—", em toda tag e no Total (Marco, 10/12/2026:
-// "os compostos não são dados baixa diretamente" — o estoque é só do produto simples; o número fica nas peças).
-// O "—" do composto continua sendo o botão do quadro dele, que mostra as peças (M-42).
+// código para abrir; o serviço segue "—". O composto não tem baixa nem saldo próprios ("os compostos não são dados
+// baixa diretamente").
+// 12/12/2026, Eduardo (no lugar do "—" sempre, de 10/12): em cada tag o composto mostra quantos kits as peças
+// DAQUELE armazém montam (numeroKitSaldos, product-number.js: a peça com menos, dividida pela quantidade no kit,
+// para baixo; o disponível da peça é o número que esta lista mostra para ela, com o lançamento recente). Peça sem
+// registro, desconhecida, 0 ou negativa naquele armazém: "—", nunca 0. O Total é a soma das tags que deram número.
+// O número do composto é o botão do quadro dele, com as peças (M-42): o código do kit naquela tag ou, sem ele, o
+// principal da linha; o "—" é botão só onde o kit tem código (como antes). Sem as tags de Cadastros, "—".
 const p2StockShown=p=>hasComposition(p)?'—':qty(stockShownAvailable(p));
+const p2StockBotao=(p,texto)=>`<button type="button" class="p2-stock" data-stock-side="${esc(p.sku)}" title="Ver o estoque de ${esc(p.sku)}">${texto}</button>`;
 function p2StockCell(p,saldo='',vazio='—'){
- const stock=!p?vazio:p.kind==='service'?'—':`<button type="button" class="p2-stock" data-stock-side="${esc(p.sku)}" title="Ver o estoque de ${esc(p.sku)}">${p2StockShown(p)}</button>`;
+ const stock=!p?vazio:p.kind==='service'?'—':p2StockBotao(p,p2StockShown(p));
  return `<td class="p2-num p2-stock-cell${saldo}${p&&p.sku===sideStockSku?' is-open':''}">${stock}</td>`;
 }
-const p2StockTotal=grupo=>grupo.kit?'—':qty(numeroSaldos(grupo,p=>({disponivel:stockShownAvailable(p)})).total.disponivel);
+// A célula do composto numa tag: `kit` = numeroKitSaldos(grupo) já lido (uma vez por linha); `principal` = o código
+// principal da linha, que vai em data-kit-de para o stockPaintSkus refazer a célula no lugar (com data-kit-tag).
+const p2KitCodigo=(grupo,t,n,principal)=>grupo.tags[t]?.produto||(n===undefined?null:principal);
+const p2KitConteudo=(grupo,t,kit,principal)=>{const n=kit.tags[t],p=p2KitCodigo(grupo,t,n,principal);return p?p2StockBotao(p,n===undefined?'—':qty(n)):'—';};
+// O kit sem código na tag usa o mesmo código em mais de uma célula: o contorno fica só na tag clicada (a da lista
+// guardada no clique, product-stock.js), como no simples (M-363). '' = não veio de uma célula de kit.
+let p2KitTagAberta='';
+const p2KitAberta=(sku,t)=>!!sku&&sku===sideStockSku&&(!p2KitTagAberta||p2KitTagAberta===t);
+function p2KitCell(grupo,t,kit,principal){
+ const n=kit.tags[t],p=p2KitCodigo(grupo,t,n,principal);
+ return `<td class="p2-num p2-stock-cell p2-saldo${p2KitAberta(p?.sku,t)?' is-open':''}" data-kit-tag="${esc(t)}" data-kit-de="${esc(principal.sku)}">${p2KitConteudo(grupo,t,kit,principal)}</td>`;
+}
+const p2KitTotal=kit=>kit.total===null?'—':qty(kit.total);
+const p2StockTotal=grupo=>grupo.kit?p2KitTotal(numeroKitSaldos(grupo,stockShownAvailable)):qty(numeroSaldos(grupo,p=>({disponivel:stockShownAvailable(p)})).total.disponivel);
 // M-742 (10/12/2026): o 0 do armazém que o Simples ainda não abriu é o botão da Entrada nele (numeroAbreArmazem
 // diz o código, dg200.ci; sem ele — mala e eletro fora do .cd, inativo, composto — o 0 fica sem clique).
 const p2StockAbre=codigo=>`<button type="button" class="p2-stock p2-stock-abrir" data-stock-abrir="${esc(codigo)}" title="Lançar a entrada no ${esc(codigo)} (abre o armazém)">0</button>`;
 function p2StockCells(linha){
  const {grupo,p}=linha;if(!grupo)return p2StockCell(p);
+ if(grupo.kit){const kit=numeroKitSaldos(grupo,stockShownAvailable);return p2StockCols().slice(0,-1).map(t=>p2KitCell(grupo,t,kit,p)).join('')+`<td class="p2-num p2-saldo p2-total" data-stock-total="${esc(p.sku)}">${p2KitTotal(kit)}</td>`;}
  const vazio=numeroZeraSemArmazem(grupo)?'0':'—';
  return p2StockCols().slice(0,-1).map(t=>{const abre=grupo.tags[t]?'':numeroAbreArmazem(grupo,t);return p2StockCell(grupo.tags[t]?.produto,' p2-saldo',abre?p2StockAbre(abre):vazio);}).join('')+`<td class="p2-num p2-saldo p2-total" data-stock-total="${esc(p.sku)}">${p2StockTotal(grupo)}</td>`;
 }

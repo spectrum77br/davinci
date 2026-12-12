@@ -6923,7 +6923,7 @@ test('M-138…M-140: the Excel file ignores the Layout filters (Fotos, Embalagem
  d.querySelector('[data-layout-filter-none=photo]').click();assert.deepEqual(listed(d),[]);
  assert.deepEqual((await e.download()).rows,before,'o arquivo não muda');
  onlyThese(e.dom,d,'stock',['Negativo','Zerado']);
- assert.deepEqual((await e.download()).rows.slice(1).map(r=>r[0]),before.slice(1).filter(r=>!(Number(r[before[0].indexOf('Total Disponível')])>0)&&r[0]!=='dg019.ra+a001.ra').map(r=>r[0]),'M-371: sem os de estoque positivo, como na tela — o composto sai "—" no arquivo (10/12/2026), e o filtro segue a conta das peças dele');
+ assert.deepEqual((await e.download()).rows.slice(1).map(r=>r[0]),before.slice(1).filter(r=>!(Number(r[before[0].indexOf('Total Disponível')])>0)&&r[0]!=='dg019.ra+a001.ra').map(r=>r[0]),'M-371: sem os de estoque positivo, como na tela — aqui sem as tags de Cadastros (o DaVinci não respondeu), o composto sai "—" no arquivo (não há armazém para olhar as peças; 12/12/2026) e o filtro segue a conta do servidor');
 });
 
 // M-229 (02/12/2026): Certificado, Composição, Dimensões, DUIMP, Formato e Garantia como coluna e filtro do
@@ -9394,13 +9394,14 @@ test('M-255: off — a kit piece: Abrir componente switches to the piece, the ki
 const M300_T0=Date.parse('2026-12-02T21:15:00Z');
 const m300Opening=(id,q)=>({id,created_at:'2026-11-05T12:00:00Z',physical_delta:String(q),reserved_delta:'0',reason:'saldo e reserva de abertura',kind:'catalog.bootstrap',depot:'geral',unit_cost:null,orders:[],transferencias:[],manuais:[]});
 const m300Anuncio=(sku,estoque)=>({chave_id:`i1|ml|MLB-${sku}|`,chave:{integration_id:'i1',external_id:`MLB-${sku}`,variation_id:null},plataforma:'ml',plataforma_nome:'Mercado Livre',integration_id:'i1',conta:'atlas',equipe:'1',anuncio:`MLB-${sku}`,variacao:'',nome_anuncio:'Mala',sku_anuncio:sku,produto_id:'p-'+sku,produto_sku:sku,produto_nome:'Mala',produto_situacao:'A',estoque_anuncio:estoque,estoque_fonte:'lido',last_sync_status:null,last_sync_at:null,estoque_produto:estoque,situacao:'Vinculado',link_id:null,origem:'automatico',antes_sku:null,sku_diferente:false,virtual_ligado:false,virtual:null,desfeito_a_mao:false,variacoes_nao_lidas:false,status_loja:'active',motivo:null});
-async function m300Page({routes={},beforeLoad,consulta,marca=true,stock={'mala.sucata':54,'a900.cd':30,'a900.sp':5},anuncios=[]}={}){
+// `extra`: outros produtos na lista, como vêm (12/12/2026: o kit feito das peças do `stock`).
+async function m300Page({routes={},beforeLoad,consulta,marca=true,stock={'mala.sucata':54,'a900.cd':30,'a900.sp':5},anuncios=[],extra=[]}={}){
  const clock={t:M300_T0};
  const w={stock:{...stock},reserved:{},moves:{},seq:100,log:[],nextId:10,disponivel:null,me:{name:'harry potter',email:'harry@exemplo.com'},holdNext:null,changesStatus:200,recarregar:false};
  for(const [sku,q] of Object.entries(stock))w.moves[sku]=[m300Opening(++w.nextId,q)];
  const balances=sku=>[{depot:'geral',physical:String(w.stock[sku]),reserved:String(w.reserved[sku]||0),available:String(w.stock[sku]-(w.reserved[sku]||0))}];
  const copy=sku=>({reserved:String(w.reserved[sku]||0),available:String(w.stock[sku]-(w.reserved[sku]||0)),updated_at:'2026-12-02T21:00:00Z'});
- const products=()=>[...JSON.parse(JSON.stringify(p2Rows)),...Object.keys(w.stock).map((sku,i)=>({...m233Row(sku,w.stock[sku],w.stock[sku],{name:`Mala ${sku}`,position:30+i}),balances:balances(sku)}))];
+ const products=()=>[...JSON.parse(JSON.stringify(p2Rows)),...Object.keys(w.stock).map((sku,i)=>({...m233Row(sku,w.stock[sku],w.stock[sku],{name:`Mala ${sku}`,position:30+i}),balances:balances(sku)})),...JSON.parse(JSON.stringify(extra))];
  // Um lançamento no ERP: o saldo muda e entra na rota leve; ligar (S/E/T) também entra nela (M-298).
  w.launch=(sku,delta,created_at='2026-12-02T21:15:20Z')=>{const m={...m300Opening(++w.nextId,delta),created_at,reason:'Espelho do Bling',kind:'bling.mirror'};w.moves[sku].push(m);w.stock[sku]+=delta;w.log.push({seq:++w.seq,sku});return m;};
  w.link=(sku,m,manual)=>{m.manuais.push({tipo:'saida',quantidade:String(Math.abs(Number(m.physical_delta))),observacao:'',quem:'harry potter',lancada_em:'2026-12-02T21:15:12+00:00',...manual});w.log.push({seq:++w.seq,sku});};
@@ -11930,7 +11931,7 @@ test('M-363: one row per number — the tags side by side (A–Z) and the Total,
  assert.deepEqual(c.saldos('dg054.sp'),['0','118','0','0','0','152','270']);
  assert.deepEqual(c.saldos('a019.cd'),['2.598','97','0','86','100','97','2.978']);
  assert.deepEqual(c.saldos('dg054.sp+a003.sp+a004.sp'),['—','—','—','—','—','—','—']);
- assert.deepEqual(c.saldos('dg054.ci+a003.sp'),['—','—','—','—','—','—','—'],'o composto é sempre "—", também o misto e no Total');
+ assert.deepEqual(c.saldos('dg054.ci+a003.sp'),['—','—','—','—','—','—','—'],'12/12/2026: sem a peça a003 em armazém nenhum, o composto fica "—" em toda tag e no Total (também o misto)');
  assert.deepEqual(c.saldos('b025.12'),['84','0','0','0','0','0','84'],'a mala sem tag no código, no .cd');
  assert.deepEqual(c.saldos('z2827.us'),['0','0','0','0','0','0','1'],'fora das tags: 0 em cada uma e o número só no Total');
  const codigo=sku=>cellsOf(c.linha(sku))[5];
@@ -12612,9 +12613,11 @@ test('M-460: the Excel as the screen — only active, one row per number with th
  assert.deepEqual(['dg057+a004','b054.12.24','b001','dg080+a004','dg057+dg081'].map(k=>de(k,'Formato','Custo')[0]),[['Composto',595],['Composto',181],['Composto',180.5],['Composto',777.5],['Composto',595]]);
  assert.deepEqual(de('dg080','Custo'),[['—']],'sem custo: "—", como na lista');
  // (e) a mala sem tag no código conta no .cd, também na escolha da Tag.
- assert.deepEqual(de('b054.12.24','Tags','.cd','.sp','Total'),[['.cd','—','—','—']]);
+ // 12/12/2026: o composto com o número das peças de cada armazém (b054.12 30 e b054.24 20 no .cd: 20).
+ assert.deepEqual(de('b054.12.24','Tags','.cd','.sp','Total'),[['.cd',20,'—',20]]);
  // (f) o kit e o simples com o mesmo número ficam em linhas separadas.
- assert.deepEqual(de('dg070','Formato','Tags','.ci','.sp','Total'),[['Simples','.sp',0,5,5],['Composto','.ci','—','—','—']]);
+ // 12/12/2026: o kit dg070.ci é feito do dg057, que só tem estoque no .sp (10): é lá que ele monta.
+ assert.deepEqual(de('dg070','Formato','Tags','.ci','.sp','Total'),[['Simples','.sp',0,5,5],['Composto','.ci','—',10,10]]);
  // (a) e (b): o inativo fora por padrão e dentro quando marcado; o excluído nunca.
  const codigos=()=>file.rows.slice(1).map(r=>r[0]),padrao=codigos();
  assert.ok(!padrao.includes('dg090')&&!padrao.includes('dg091'));
@@ -13680,4 +13683,101 @@ test('Prévia 144: renamed in the cadastro, the newest reading wins (a list of a
   assert.equal(w.nomePlataforma('ml'),'Meli 2');
   w.__erp("state={...state,plataformas_cadastro:[]}");
   assert.equal(w.nomePlataforma('ml'),'Meli 2','state sem o cadastro: fica a última leitura, não a reserva');
+});
+
+// 12/12/2026, Eduardo (depois do vídeo da tela Estoque › Produtos): o kit (Composto) mostra, em cada armazém, quantos
+// kits as peças DAQUELE armazém montam — a peça com menos, dividida pela quantidade dela no kit, para baixo. Peça sem
+// registro, 0 ou negativa no armazém: "—", nunca 0. O Total soma os armazéns que deram número. Antes (Marco, 10/12),
+// o kit era "—" em tudo. O kit continua sem saldo próprio: o número não entra em soma nenhuma de outra coisa.
+// dg018 e a001: os números da produção (físico/reservado). O kit chega com o saldo do servidor 0, que a lista ignora.
+const kitPeca=(sku,fisico,reservado=0)=>m363P(sku,fisico-reservado,{balances:[{depot:'geral',physical:String(fisico),reserved:String(reservado),available:String(fisico-reservado)}]});
+const kitDoPedido=(sku,pecas,extra={})=>m363P(sku,0,{kind:'kit',category:{id:'c2'},components:pecas.map(([s,quantity])=>({sku:s,quantity})),...extra});
+const kitRows=()=>[
+ kitPeca('dg018.pi',85),kitPeca('dg018.sp',2),
+ kitPeca('a001.ci',376,22),kitPeca('a001.pi',216,10),kitPeca('a001.ra',457,2),kitPeca('a001.sp',574,5),kitPeca('a001.cd',0,0),
+ kitPeca('a003.pi',11),kitPeca('a003.sp',0),kitPeca('a004.pi',9,2),kitPeca('a005.pi',-3),
+ // O kit sem o armazém no código (a forma nova) e um com um código em cada armazém (como antes).
+ kitDoPedido('dg018+a001',[['dg018','1'],['a001','1']]),
+ kitDoPedido('dg018.pi+a003.pi',[['dg018.pi','1'],['a003.pi','1']]),kitDoPedido('dg018.sp+a003.sp',[['dg018.sp','1'],['a003.sp','1']]),
+ kitDoPedido('dg018+a003+a004',[['dg018','1'],['a003','1'],['a004','1']]),
+ // Duas a003 por kit, pela estrutura como o servidor manda (`expanded`).
+ kitDoPedido('a003+a004',[['a003','2'],['a004','1']],{structure:{version:1,mode:'virtual',components:[{sku:'a003',quantity:'2.000'},{sku:'a004',quantity:'1'}],expanded:[{sku:'a003',quantity:'2.000'},{sku:'a004',quantity:'1'}],history:[]}}),
+ kitDoPedido('dg018+a005',[['dg018','1'],['a005','1']]),
+];
+const KIT_COLUNAS=['.cd','.ci','.dv','.pi','.ra','.sp','Total'];
+
+test('Eduardo 12/12: the kit shows, in each armazém, how many kits the parts of THAT armazém build — the smallest part over its quantity, rounded down; "—" where a part is missing, 0 or negative; the Total adds them up',async()=>{
+ const c=await m363Page({products:kitRows()}),d=c.document;
+ assert.deepEqual(cellsOf(d.querySelectorAll('.product-list table.p2-list thead tr')[1]),KIT_COLUNAS);
+ assert.deepEqual(listed(d),['dg018.pi','a001.ci','a003.pi','a004.pi','a005.pi','dg018+a001','dg018.pi+a003.pi','dg018+a003+a004','a003+a004','dg018+a005']);
+ // O exemplo da produção: dg018 + a001, 1 de cada.
+ assert.deepEqual(c.saldos('dg018+a001'),['—','—','—','85','—','2','87'],'.pi 85 e .sp 2 (a peça com menos); .ci e .ra sem o dg018, .cd com o a001 em 0, .dv sem nada');
+ assert.deepEqual(c.saldos('dg018.pi'),['0','0','0','85','0','2','87'],'o simples como antes');
+ assert.deepEqual(c.saldos('a001.ci'),['0','354','0','206','455','569','1.584'],'o simples com o reservado descontado');
+ assert.deepEqual(c.saldos('dg018.pi+a003.pi'),['—','—','—','11','—','—','11'],'.sp: a003 com 0 → "—", nunca 0');
+ assert.deepEqual(c.saldos('dg018+a003+a004'),['—','—','—','7','—','—','7'],'a004 no .pi: 9 − 2 reservados = 7; no .sp, sem registro → "—"');
+ assert.deepEqual(c.saldos('a003+a004'),['—','—','—','5','—','—','5'],'duas a003 por kit: 11 ÷ 2 = 5, para baixo');
+ assert.deepEqual(c.saldos('dg018+a005'),['—','—','—','—','—','—','—'],'a005 negativa: nenhum armazém monta, e o Total fica "—"');
+ // O número é o botão do quadro do kit: o código do kit naquela tag ou, sem ele, o da linha. O "—" só é botão onde o
+ // kit tem código (como antes); o Total nunca.
+ const botoes=sku=>[...c.linha(sku).querySelectorAll('.p2-saldo')].map(td=>td.querySelector('button')?.dataset.stockSide||null);
+ assert.deepEqual(botoes('dg018+a001'),[null,null,null,'dg018+a001',null,'dg018+a001',null]);
+ assert.deepEqual(botoes('dg018.pi+a003.pi'),[null,null,null,'dg018.pi+a003.pi',null,'dg018.sp+a003.sp',null]);
+ // O clique abre o quadro do kit, com as peças (M-42).
+ const side=()=>d.querySelector('.p2-split > .p2-side'),pecas=()=>[...side().querySelectorAll('.p2-parts tbody tr')].map(cellsOf);
+ c.linha('dg018+a001').querySelectorAll('.p2-saldo')[3].querySelector('button').click();await tick();
+ assert.match(side().textContent,/A movimentação ocorre nas peças da composição\./);
+ assert.deepEqual(pecas(),[['dg018','1','Abrir componente'],['a001','1','Abrir componente']]);
+ const abertas=()=>[...d.querySelectorAll('.p2-list td.is-open')].map(td=>td.dataset.kitTag);
+ assert.deepEqual(abertas(),['.pi'],'contorno só na célula clicada, mesmo com o mesmo código no .sp');
+ c.linha('dg018+a001').querySelectorAll('.p2-saldo')[5].querySelector('button').click();await tick();
+ assert.deepEqual(abertas(),['.sp'],'outra tag do mesmo kit troca o contorno');assert.deepEqual(pecas(),[['dg018','1','Abrir componente'],['a001','1','Abrir componente']]);
+ c.linha('dg018+a001').querySelectorAll('.p2-saldo')[5].querySelector('button').click();await tick();
+ assert.equal(side(),null,'o 2º clique na mesma célula fecha, como no simples');
+ c.linha('dg018.pi+a003.pi').querySelectorAll('.p2-saldo')[3].querySelector('button').click();await tick();
+ assert.deepEqual(pecas(),[['dg018.pi','1','Abrir componente'],['a003.pi','1','Abrir componente']]);
+ assert.deepEqual(c.saldos('dg018+a001'),['—','—','—','85','—','2','87'],'com o quadro aberto, os mesmos números');
+ // A rota leve pode trazer o próprio código do kit (o saldo pronto do servidor): os números seguem os das peças.
+ c.dom.window.__erp("stockPaintSkus(['dg018+a001','dg018.pi+a003.pi','dg018.sp+a003.sp'])");
+ assert.deepEqual(c.saldos('dg018+a001'),['—','—','—','85','—','2','87']);assert.deepEqual(c.saldos('dg018.pi+a003.pi'),['—','—','—','11','—','—','11']);
+ assert.equal(c.requests.length,0,'nada gravado');
+});
+
+test('Eduardo 12/12: the kit number never enters a sum of the simple products — the saldo of each tag in the Layout and the Total of the parts stay the same with or without the kits',async()=>{
+ const com=await m363Page({products:kitRows()}),sem=await m363Page({products:kitRows().filter(p=>p.kind!=='kit')});
+ const simples={'.cd':'0','.ci':'354','.dv':'0','.pi':'306','.ra':'455','.sp':'571'};
+ assert.deepEqual(m371Tags(sem.document),simples);
+ assert.deepEqual(m371Tags(com.document),simples,'só os simples: com o kit, o .pi teria mais 85 + 11 + 7 + 5');
+ for(const sku of ['dg018.pi','a001.ci','a003.pi','a004.pi','a005.pi'])assert.deepEqual(com.saldos(sku),sem.saldos(sku),sku);
+ assert.deepEqual(com.saldos('a005.pi'),['0','0','0','-3','0','0','-3']);
+});
+
+test('Eduardo 12/12: the Excel takes the same kit numbers — Estoque = Disponível = the kits the parts build, Reservado 0; "—" in the three columns where the list says "—"',async()=>{
+ const c=await excelPage(await m363Page({products:kitRows()})),d=c.document,file=await c.download();
+ const tres=t=>[`${t} Estoque`,`${t} Reservado`,`${t} Disponível`],traco=['—','—','—'];
+ const de=codigo=>{const r=excelCampos(file,'Código',...KIT_COLUNAS.flatMap(tres)).filter(r=>r[0]===codigo);assert.equal(r.length,1,codigo);return r[0].slice(1);};
+ assert.deepEqual(de('dg018+a001'),[...traco,...traco,...traco,85,0,85,...traco,2,0,2,87,0,87]);
+ assert.deepEqual(de('dg018+a003'),[...traco,...traco,...traco,11,0,11,...traco,...traco,11,0,11]);
+ assert.deepEqual(de('a003+a004'),[...traco,...traco,...traco,5,0,5,...traco,...traco,5,0,5]);
+ assert.deepEqual(de('dg018+a005'),Array(21).fill('—'));
+ assert.deepEqual(de('dg018'),[0,0,0,0,0,0,0,0,0,85,0,85,0,0,0,2,0,2,87,0,87],'o simples como antes');
+ assert.deepEqual(de('a001'),[0,0,0,376,22,354,0,0,0,216,10,206,457,2,455,574,5,569,1623,39,1584]);
+ // Linha por linha, o Disponível de cada tag e do Total é o que a lista mostra.
+ const texto=v=>v==='—'?v:v.toLocaleString('pt-BR');
+ assert.deepEqual(excelCampos(file,...KIT_COLUNAS.map(t=>`${t} Disponível`)).map(r=>r.map(texto)),listed(d).map(c.saldos));
+});
+
+test('Eduardo 12/12: the kit number follows its parts live — the change read by the light route and the Saída on a part (the provisional line) redo the kit cells and the Total in place',async()=>{
+ const kit={sku:'a900+a901',name:'Kit malas',kind:'kit',position:50,components:[{sku:'a900',quantity:'1'},{sku:'a901',quantity:'2'}],price:'1',balances:[{depot:'geral',physical:'0',reserved:null,available:'0'}],details:{version:1,status:'active'},category:{id:'c2'}};
+ const c=await m300Page({stock:{'a900.cd':30,'a900.sp':5,'a901.sp':2,'a901.cd':9},extra:[kit],routes:{'/api/produto-cadastros/listas':{body:{categorias:['Mala'],tags_envio:m363Tags}},'/api/estoque/saidas':m300Ok('S1')}}),d=c.document;
+ const linha=()=>d.querySelector('[data-product-select="a900+a901"]').closest('tr'),saldos=()=>[...linha().querySelectorAll('.p2-saldo')].map(td=>td.textContent);
+ assert.deepEqual(saldos(),['4','—','—','—','—','1','5'],'.cd: 30 e 9 ÷ 2 = 4; .sp: 5 e 2 ÷ 2 = 1');
+ const celulas=[...linha().querySelectorAll('.p2-saldo')];
+ c.w.launch('a901.cd',1);await c.tickAt(10000);
+ assert.deepEqual(saldos(),['5','—','—','—','—','1','6'],'a mudança lida pela rota leve: 10 ÷ 2 = 5');
+ assert.ok(celulas.every(td=>td.isConnected),'no lugar, sem redesenhar a lista');
+ await c.open('a900.sp');await c.send('saida',5);
+ assert.equal(c.cell('a900.sp'),'0');
+ assert.deepEqual(saldos(),['5','—','—','—','—','—','5'],'a Saída na peça, na hora: o .sp do kit vira "—" e o Total acompanha');
+ assert.equal(linha().querySelectorAll('.p2-saldo')[5].querySelector('button'),null,'sem código do kit no .sp, o "—" fica sem clique');
 });
