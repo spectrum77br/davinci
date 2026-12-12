@@ -189,6 +189,9 @@ function escolherData(v: EscolhaData) {
 function mudouPeriodo() {
   escolhaData.value = 'periodo'
 }
+// De / Até já abrem com o período escolhido (Últimos 7 dias).
+periodoDe.value = intervalo.value?.de ?? ''
+periodoAte.value = intervalo.value?.ate ?? ''
 // Ligado (cheio na cor do tema) fora do de fábrica: Dia da compra, Últimos 7 dias.
 const dataLigada = computed(() => porData.value !== 'compra' || escolhaData.value !== 'dias7')
 
@@ -1199,7 +1202,7 @@ function badgeLabel(status: string): string {
             :side-offset="4"
             :collision-padding="8"
             data-menu="data"
-            class="z-[70] w-72 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+            class="z-[70] w-80 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
           >
             <div class="flex flex-col gap-0.5 pb-1" role="radiogroup" aria-label="Dia que a Data filtra">
               <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50" title="O dia em que a venda foi feita">
@@ -1462,10 +1465,10 @@ function badgeLabel(status: string): string {
               <template v-else-if="c.chave === 'conta'"><span class="whitespace-nowrap">{{ r.conta || '—' }}</span></template>
               <template v-else-if="c.chave === 'situacao'"><span class="whitespace-nowrap">{{ r.status_bling || '—' }}</span></template>
               <template v-else-if="c.chave === 'sku'">
-                <span class="mx-auto line-clamp-2 block max-w-[160px] break-words" :title="r.sku || undefined">{{ r.sku || '—' }}</span>
+                <span class="mx-auto line-clamp-2 block min-w-[90px] max-w-[160px] break-words" :title="r.sku || undefined">{{ r.sku || '—' }}</span>
               </template>
               <template v-else-if="c.chave === 'produto'">
-                <span class="mx-auto line-clamp-2 block max-w-[260px]" :title="r.produto || undefined">{{ r.produto || '—' }}</span>
+                <span class="mx-auto line-clamp-2 block min-w-[200px] max-w-[260px]" :title="r.produto || undefined">{{ r.produto || '—' }}</span>
               </template>
               <template v-else-if="c.chave === 'valor'"><span class="whitespace-nowrap tabular-nums">{{ brl(r.valor) }}</span></template>
               <template v-else-if="c.chave === 'faturamento'">
@@ -1490,7 +1493,7 @@ function badgeLabel(status: string): string {
               </template>
               <template v-else-if="nfDe(r, c.chave)">
                 <template v-if="c.chave.endsWith('_emitente')">
-                  <span class="mx-auto line-clamp-1 block max-w-[220px]" :title="nfDe(r, c.chave)!.emitente || undefined">{{ nfDe(r, c.chave)!.emitente || 'conta sem nome' }}</span>
+                  <span class="mx-auto line-clamp-2 block min-w-[170px] max-w-[220px]" :title="nfDe(r, c.chave)!.emitente || undefined">{{ nfDe(r, c.chave)!.emitente || 'conta sem nome' }}</span>
                 </template>
                 <template v-else-if="c.chave.endsWith('_numero')">
                   <span class="whitespace-nowrap">{{ nfDe(r, c.chave)!.numero || '—' }}<span
