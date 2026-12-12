@@ -1108,6 +1108,8 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 /* 08/12/2026: Horário de corte, Impressão e os vídeos (o que o Controle de Estoque e a Devolução guardam do
    pedido). O "Abrir" do vídeo é o selo do "Ler na conta" num link. */
 .pv-grid .pv-col-corte,.pv-grid .pv-col-impressao,.pv-grid .pv-col-video_envio{width:96px}.pv-grid .pv-col-video_devolucao{width:116px}.pv-grid a.pv-selo{text-decoration:none}
+/* M-808: a coluna Nota (os botões XML e PDF da NF produto, lado a lado, no meio da célula). */
+.pv-grid .pv-col-nota{width:112px}.pv-grid .pv-nota{display:flex;justify-content:center;gap:4px}.pv-grid .pv-nota .pv-selo{width:auto;flex:0 0 auto}
 /* 08/12/2026: o botão "Imprimir" da coluna "Imprimir etiqueta" (a etiqueta guardada no sistema), cheio na cor
    do tema da pessoa como o do Controle de Estoque. Da altura do selo: a linha da lista não cresce. */
 .pv-grid .pv-col-imprimir{width:104px}

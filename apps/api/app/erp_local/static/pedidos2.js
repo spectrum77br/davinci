@@ -232,6 +232,11 @@ const pvColumns=[
  // Impressão: a hora da 1ª impressão. Vídeo envio: o da embalagem. Vídeo devolução: o da abertura do pacote.
  ['imprimir','Imprimir etiqueta',104,'Imprimir','envio'],['etiqueta','Etiqueta',156,'','envio'],['tag_envio','Tag de envio',130,'','envio'],
  ['video_envio','Vídeo envio',96,'','envio'],['impressao','Impressão',96,'','envio'],
+ // M-808 (11/12/2026, Prévia 146, 2 de 3, aprovada pelo dono): "Nota", depois de Impressão: os botões XML e PDF da NF
+ // PRODUTO, os mesmos da Notas fiscais / Faturamento NF (pvNfEnsure, abaixo). Sem NF produto, "—"; a NF embalagem
+ // não entra (decisão do dono). Começa desmarcada e é só da tela (botões não vão ao Excel). Só no Pedidos inteiro
+ // (fora de PV_CONSULTA): a leitura pede a permissão Notas fiscais "ver" no DaVinci.
+ ['nota','Nota',112,'','envio'],
  // ── Devolução
  // M-696 (Prévia 130, Parte D, aprovada pelo dono em 09/12/2026: "Crie uma coluna reembolso em pedidos e vamos
  // colocar esse custo em reembolso"): "Reembolso" é a palavra do dono. Já ligada; vai ao Excel como número. Só
@@ -241,7 +246,7 @@ const pvColumns=[
 ].map(([key,label,width,head,grupo])=>({key,label,width,head:head||label,grupo}));
 const PV_PICK_COL=34,PV_NUMBER_COL=214;
 const pvDefault=new Set(['data','cliente','total','reembolso','situacao','status','envio','previsao_entrega','plataforma','conta','imprimir']);
-const PV_SO_NA_TELA=new Set(['status','envio','localizacao','logistica','corte','imprimir','impressao','video_envio','video_devolucao']);
+const PV_SO_NA_TELA=new Set(['status','envio','localizacao','logistica','corte','imprimir','impressao','video_envio','video_devolucao','nota']);
 // M-469 (04/12/2026): o Layout, a tabela e o Excel na ordem da pessoa (app.js, ordemLista), arrastando a linha no Layout;
 // a de fábrica é a de pvColumns. Caixinha e Pedido marketplace ficam parados. A escolha fica neste navegador.
 // M-786: a coluna só troca de lugar com outra do MESMO grupo, e a ordem dos grupos é fixa. A ordem guardada (a
@@ -597,6 +602,56 @@ function pvVideoCell(s,qual){
  }
  return `<td><a class="pv-selo" data-pv-video="${qual}" href="${esc(v.link)}" target="_blank" rel="noopener noreferrer" title="${esc(dica)}">Abrir</a></td>`;
 }
+// ─── Nota (M-808, DaVinci, POST /api/notas-fiscais/pos-vendas/notas-produto) ──────────────────────
+// A NF produto de cada pedido da página, a MESMA da Notas fiscais / Faturamento NF (o `nf_produto` do Pós Vendas do
+// DaVinci, casando pelo número do pedido na plataforma: o "Pedido marketplace"). Uma leitura para os pedidos da página
+// à vista, só com a coluna ligada; de novo só quando a página muda ou no Atualizar (a nota não muda a cada minuto). Os
+// da leitura anterior ficam na tela até a nova chegar. Sem a rota, sem a permissão ou fora do ar: "—" com o motivo na
+// dica. Os botões baixam pelas rotas de sempre (GET /api/notas-fiscais/pos-vendas/nota/<id>/xml e /pdf).
+const PV_NOTA_ROTA='/api/notas-fiscais/pos-vendas/notas-produto';
+const PV_NOTA_ERRO='Não foi possível ler a nota agora.';
+let pvNf={key:'',state:'',pedidos:{},seq:0,gen:0};
+const pvNfNumeros=()=>[...new Set((storeSales?.items||[]).filter(s=>!pvPresencial(s)).map(s=>String(s.number??'').trim()).filter(n=>n&&n.length<=60))].sort();
+function pvNfEnsure(){
+ if(typeof davinciPost!=='function'||!storeSales)return;
+ const numeros=pvNfNumeros(),key=`${pvNf.gen}|${numeros.join(',')}`;
+ if(key===pvNf.key)return;
+ const seq=++pvNf.seq;
+ if(!numeros.length){pvNf={...pvNf,key,state:'ok',pedidos:{},seq};return;}
+ pvNf={...pvNf,key,state:pvNf.state==='ok'?'ok':'loading',seq};
+ davinciPost(PV_NOTA_ROTA,{numeros}).then(d=>{
+  if(seq!==pvNf.seq)return;
+  if(!d||typeof d.pedidos!=='object'||!d.pedidos)throw new Error('formato');
+  pvNf={...pvNf,state:'ok',pedidos:d.pedidos};
+ }).catch(()=>{if(seq===pvNf.seq)pvNf={...pvNf,state:'erro',pedidos:{}};})
+ .finally(()=>{if(seq===pvNf.seq&&pvOnList())pvRender();});
+}
+const pvNfOf=s=>{if(pvPresencial(s))return null;const n=pvNf.pedidos[String(s?.number??'').trim()];return n&&typeof n==='object'&&n.nota_id?n:null;};
+const pvCnpj=v=>{const d=String(v??'').replace(/\D/g,'');return d.length===14?`${d.slice(0,2)}.${d.slice(2,5)}.${d.slice(5,8)}/${d.slice(8,12)}-${d.slice(12)}`:String(v??'');};
+// A dica: "NF produto 1355 · COMERCIAL NASCIMENTO · CNPJ 67.568.697/0001-72" (e, casada pelo CPF, como a Notas fiscais diz).
+const pvNfDica=n=>['NF produto '+(n.numero||pvDash),n.emitente||'',n.cnpj?'CNPJ '+pvCnpj(n.cnpj):'',n.via==='cpf'?'≈ casada pelo CPF do destinatário':''].filter(Boolean).join(' · ');
+function pvNfCell(s){
+ const n=pvNfOf(s);if(!n)return `<td${pvNf.state==='erro'?pvTip(PV_NOTA_ERRO):''}>${pvDash}</td>`;
+ // Os botões sem dica própria: a da célula (a nota) aparece em qualquer ponto dela.
+ const botao=(arq,texto,rotulo)=>`<button type="button" class="pv-selo" data-pv-nota="${arq}" data-pv-nota-id="${esc(n.nota_id)}" data-pv-nota-numero="${esc(n.numero||'')}" aria-label="${esc(`${rotulo} da NF produto ${n.numero||''}`.trim())}">${texto}</button>`;
+ return `<td title="${esc(pvNfDica(n))}" data-pv-nota-celula><span class="pv-nota">${botao('xml','XML','Baixar o XML')}${n.xml_guardado===true?botao('pdf','PDF','Baixar a DANFE (PDF)'):''}</span></td>`;
+}
+// O clique baixa o arquivo (o mesmo da Notas fiscais), com o motivo do DaVinci quando não dá.
+let pvNfBaixando='';
+async function pvNfBaixar(arq,id,numero){
+ const chave=`${arq}:${id}`;if(pvNfBaixando===chave)return;pvNfBaixando=chave;
+ const nome=arq==='pdf'?'PDF':'XML';
+ try{
+  let r;try{r=await fetch(`/api/notas-fiscais/pos-vendas/nota/${encodeURIComponent(id)}/${arq}`,{credentials:'same-origin'});}catch(_){message(`${nome} da nota ${numero}: sem resposta do DaVinci. Tente de novo.`,true);return;}
+  if(!r.ok){const d=await r.json().catch(()=>null),det=d?.detail;message(`${nome} da nota ${numero}: ${(det&&typeof det==='object'?det.message||det.code:det)||'não foi possível baixar agora.'}`,true);return;}
+  await downloadBlob(r,arq==='pdf'?`DANFE_NF_${numero||id}.pdf`:`NF_${numero||id}.xml`);
+ }finally{if(pvNfBaixando===chave)pvNfBaixando='';}
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest?.('[data-pv-nota]');if(!b||!pvOnList())return;
+ e.preventDefault();e.stopPropagation();
+ pvNfBaixar(b.dataset.pvNota==='pdf'?'pdf':'xml',b.dataset.pvNotaId,b.dataset.pvNotaNumero);
+},true);
 // ─── Reembolso (M-696, DaVinci, POST /api/pedidos-venda/reembolso) ──────────────────────────────
 // 10/12/2026: o custo_manutencao do lançamento Manutenção do pedido na Devolução (a tabela devolutions), o
 // mesmo número da Devolução, da subaba Manutenção (M-694) e do débito da tela Reembolso. Lido sempre de lá,
@@ -1214,6 +1269,7 @@ function pvCell(c,s,key){
    return `<td title="${esc(pvCorteDica(x,atrasado))}"${atrasado?' data-pv-corte-atrasado':''}>${atrasado?`<span class="pv-linha pv-log-grave">${texto}</span>`:texto}</td>`;
   }
   case 'video_envio':case 'video_devolucao':return pvVideoCell(s,c.key);
+  case 'nota':return pvNfCell(s);
   case 'logistica':{
    const grupos=pvGruposDoPedido(s);
    // Sem a leitura do DaVinci não dá para dizer que o pedido está fora dos grupos: "—" com o motivo.
@@ -1315,6 +1371,7 @@ function storeSalesPage(){
  if(pvShown('status')||pvShown('envio')||pvShown('localizacao'))pvStatusEnsure();
  if(PV_EXP_COLUNAS.some(pvShown))pvExpEnsure();
  if(pvShown('reembolso'))pvReembolsoEnsure();
+ if(pvShown('nota'))pvNfEnsure(); // M-808
  // Os casos do Flex só são lidos quando o menu Situação abre (ou com um grupo do Flex marcado, em loadStoreSales).
  pvUrgEnsure();pvFlexAcesso();if(pvMenu==='situacao')pvFlexEnsure();
  const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
@@ -1654,7 +1711,7 @@ document.addEventListener('click',e=>{
  const step=e.target.closest('[data-pv-page]');
  if(step){if(step.disabled)return;storeSalesOffset=Math.max(0,storeSalesOffset+PV_PAGE*Number(step.dataset.pvPage));pvChanged({keepPage:true});return;}
  if(e.target.closest('[data-pv-excel]')){pvExcel();return;}
- if(e.target.closest('[data-pv-refresh]')){if(pvConsulta())pvConsultaReler(true);else document.getElementById('refresh')?.click();return;}
+ if(e.target.closest('[data-pv-refresh]')){pvNf={...pvNf,gen:pvNf.gen+1};if(pvConsulta())pvConsultaReler(true);else document.getElementById('refresh')?.click();return;}
  if(e.target.closest('[data-pv-picks-clear]')){pvPicksClear();pvRender();return;}
  if(e.target.closest('[data-pv-retry]')){pvRetry();return;}
  const label=e.target.closest('[data-pv-label]');if(label){pvEtiqueta(label.dataset.pvLabel);return;}

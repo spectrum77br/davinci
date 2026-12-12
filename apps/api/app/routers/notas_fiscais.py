@@ -1004,6 +1004,95 @@ async def list_pos_vendas(
     return PosVendasPage(items=items, total=len(items))
 
 
+# ─── M-808 (11/12/2026, Prévia 146, 2 de 3): a coluna Nota da Pedidos ────────
+#
+# Pedidos › Pedidos (ERP, pedidos2.js) ganhou a coluna "Nota" no grupo Envio
+# do Layout, com o XML e o PDF da NF PRODUTO de cada pedido da página: os
+# MESMOS dados e arquivos da Notas fiscais / Faturamento NF (o `nf_produto` do
+# Pós Vendas acima, casando pelo número do pedido na plataforma). Esta rota só
+# monta o Pós Vendas dos dias de envio dos pedidos pedidos e devolve a NF
+# produto de cada um; os botões baixam pelas rotas de sempre (/pos-vendas/nota/
+# {id}/xml e /pdf). Mesma permissão (Notas fiscais "ver") e mesma cerca de
+# equipe (o pedido de outra equipe não vem). Só leitura.
+
+# Uma página da Pedidos tem 50 pedidos; o teto deixa folga e segura o corpo.
+MAX_NOTAS_PRODUTO_PEDIDOS = 200
+# Dias de envio a mais de 3 dias um do outro viram leituras separadas (cada
+# uma com o Pós Vendas daqueles dias), cada leitura com até 62 dias.
+_NOTAS_PRODUTO_INTERVALO = 3
+
+
+class NotasProdutoIn(BaseModel):
+    # Os números dos pedidos na plataforma (o "Pedido marketplace" da lista).
+    numeros: list[str]
+
+
+class NotasProdutoOut(BaseModel):
+    # nº do pedido na plataforma → a NF produto (a mesma linha do Pós Vendas).
+    # Pedido sem NF produto (ou ainda não enviado) fica de fora.
+    pedidos: dict[str, PosVendaNfOut]
+
+
+def _janelas_de_envio(dias: list[date]) -> list[tuple[date, date]]:
+    """Os dias de envio agrupados em períodos do Pós Vendas: um período novo
+    quando o próximo dia está a mais de `_NOTAS_PRODUTO_INTERVALO` dias do
+    anterior ou passaria de MAX_POS_VENDAS_DAYS desde o começo do período."""
+    janelas: list[tuple[date, date]] = []
+    for dia in sorted(set(dias)):
+        if janelas:
+            de, ate = janelas[-1]
+            if (dia - ate).days <= _NOTAS_PRODUTO_INTERVALO and (
+                dia - de
+            ).days <= MAX_POS_VENDAS_DAYS:
+                janelas[-1] = (de, dia)
+                continue
+        janelas.append((dia, dia))
+    return janelas
+
+
+@router.post("/pos-vendas/notas-produto", response_model=NotasProdutoOut)
+async def notas_produto_dos_pedidos(
+    body: NotasProdutoIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(_PERM)],
+) -> NotasProdutoOut:
+    numeros = {
+        n.strip() for n in body.numeros if isinstance(n, str) and 0 < len(n.strip()) <= 60
+    }
+    if len(numeros) > MAX_NOTAS_PRODUTO_PEDIDOS:
+        raise HTTPException(
+            422,
+            detail={
+                "code": "pedidos_demais",
+                "message": f"no máximo {MAX_NOTAS_PRODUTO_PEDIDOS} pedidos por leitura",
+            },
+        )
+    if not numeros:
+        return NotasProdutoOut(pedidos={})
+    # O Pós Vendas lista pelo dia de envio: só os dias desses pedidos.
+    dias = (
+        await session.scalars(
+            select(BlingOrder.em_andamento_data)
+            .where(
+                BlingOrder.numeroloja.in_(numeros),
+                BlingOrder.em_andamento_data.is_not(None),
+                BlingOrder.numero.is_not(None),
+            )
+            .distinct()
+        )
+    ).all()
+    lojas_equipe = await _lojas_da_equipe(session, user)
+    pedidos: dict[str, PosVendaNfOut] = {}
+    for de, ate in _janelas_de_envio([d for d in dias if d is not None]):
+        for linha in await montar_pos_vendas(
+            session, de, ate, lojas_equipe=lojas_equipe
+        ):
+            mk = linha.pedido_marketplace
+            if mk in numeros and linha.nf_produto is not None and mk not in pedidos:
+                pedidos[mk] = linha.nf_produto
+    return NotasProdutoOut(pedidos=pedidos)
+
+
 async def montar_pos_vendas(
     session: AsyncSession,
     date_from: date,
