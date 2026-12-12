@@ -53,7 +53,8 @@ function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
   if (nome === 'vue') return vueDoTeste
   if (nome === '~/components/OuvidoriaPlataforma.vue') {
-    return { PLATAFORMAS: [], plataformaInfo: (p) => ({ nome: String(p), curto: String(p) }) }
+    // M-779: o filtro na ordem do cadastro (ordemDasPlataformas); aqui, a ordem dada.
+    return { ordemDasPlataformas: (c) => [...c], plataformaInfo: (p) => ({ nome: String(p), curto: String(p) }) }
   }
   const m = /^~\/lib\/(.+)$/.exec(nome)
   if (!m) return require(nome)

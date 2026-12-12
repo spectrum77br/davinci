@@ -60,7 +60,7 @@ export function ordemDasPlataformas(codigos: Iterable<string>): string[] {
 </script>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 const props = withDefaults(defineProps<{
   codigo: string | null | undefined
@@ -73,10 +73,15 @@ const props = withDefaults(defineProps<{
 }>(), { curto: false, caixa: false })
 
 const info = computed(() => plataformaInfo(props.codigo))
+// M-779 (achado da M-764, usePlataformas): o servidor desenha com a lista de reserva e a hidratação não corrige o
+// `title` nem a `class`; depois de montado, o chip é desenhado de novo com a lista do cadastro.
+const montado = ref(false)
+onMounted(() => { montado.value = true })
 </script>
 
 <template>
   <span
+    :key="montado ? 'cliente' : 'servidor'"
     class="inline-flex items-center gap-1.5 whitespace-nowrap"
     :class="caixa ? 'rounded border px-1.5 py-px text-[11px]' : ''"
     :title="info.nome"
