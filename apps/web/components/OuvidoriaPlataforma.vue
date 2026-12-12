@@ -3,23 +3,59 @@
 // Ouvidoria › Robôs. Fica aqui (e não em lib/) porque só a Ouvidoria usa o
 // código curto ("ML") e a cor — as outras telas mostram o nome que vem do
 // banco. Exportado pro `<select>` de plataforma da página reusar os nomes.
+import { usePlataformas } from '~/composables/usePlataformas'
+
 export type PlataformaInfo = { nome: string; curto: string; cor: string }
 
-export const PLATAFORMAS: Record<string, PlataformaInfo> = {
-  ml: { nome: 'Mercado Livre', curto: 'ML', cor: 'bg-yellow-400 ring-1 ring-yellow-500/70' },
-  shopee: { nome: 'Shopee', curto: 'Shopee', cor: 'bg-orange-600' },
-  tiktok: { nome: 'TikTok', curto: 'TikTok', cor: 'bg-black dark:bg-white' },
-  amazon: { nome: 'Amazon', curto: 'Amazon', cor: 'bg-amber-500' },
-  magalu: { nome: 'Magalu', curto: 'Magalu', cor: 'bg-sky-500' },
+// O NOME (e o nome curto) vem do cadastro de Plataforma (M-779, 11/12/2026;
+// Cadastros › Contas › Plataforma, `usePlataformas` — sem a leitura, as 11 de
+// reserva): "ML" no chip da aba Robôs E na coluna de Ocorrências. O código
+// continua a chave (o filtro compara o código). As cores ficam aqui (o
+// cadastro não tem cor); a do cadastro sem cor usa o cinza de "desconhecida".
+// Bling e "interno" não são marketplace: fixos.
+const COR_DESCONHECIDA = 'bg-gray-400 dark:bg-gray-500'
+const CORES: Record<string, string> = {
+  ml: 'bg-yellow-400 ring-1 ring-yellow-500/70',
+  shopee: 'bg-orange-600',
+  tiktok: 'bg-black dark:bg-white',
+  amazon: 'bg-amber-500',
+  magalu: 'bg-sky-500',
+}
+export const PLATAFORMAS_FIXAS: Record<string, PlataformaInfo> = {
   bling: { nome: 'Bling', curto: 'Bling', cor: 'bg-emerald-500' },
-  interno: { nome: 'interno', curto: 'interno', cor: 'bg-gray-400 dark:bg-gray-500' },
+  interno: { nome: 'interno', curto: 'interno', cor: COR_DESCONHECIDA },
+}
+// O texto de antes, para o código que aparece nos dados e saiu do cadastro.
+const NOMES_DE_HOJE: Record<string, PlataformaInfo> = {
+  ml: { nome: 'Mercado Livre', curto: 'ML', cor: CORES.ml },
+  shopee: { nome: 'Shopee', curto: 'Shopee', cor: CORES.shopee },
+  tiktok: { nome: 'TikTok', curto: 'TikTok', cor: CORES.tiktok },
+  amazon: { nome: 'Amazon', curto: 'Amazon', cor: CORES.amazon },
+  magalu: { nome: 'Magalu', curto: 'Magalu', cor: CORES.magalu },
 }
 
-// Plataforma desconhecida (código novo no backend antes da tela saber dele):
-// mostra o código cru com um quadradinho cinza em vez de quebrar.
+// Plataforma desconhecida (código novo no backend, fora do cadastro): mostra o
+// código cru com um quadradinho cinza em vez de quebrar.
 export function plataformaInfo(codigo: string | null | undefined): PlataformaInfo {
   const cod = (codigo || '').trim().toLowerCase()
-  return PLATAFORMAS[cod] ?? { nome: cod || '—', curto: cod || '—', cor: 'bg-gray-400 dark:bg-gray-500' }
+  if (PLATAFORMAS_FIXAS[cod]) return PLATAFORMAS_FIXAS[cod]
+  const plataformas = usePlataformas()
+  if (cod && plataformas.lista().some((p) => p.codigo === cod)) {
+    const nome = plataformas.nome(cod)
+    return { nome, curto: nome, cor: CORES[cod] || COR_DESCONHECIDA }
+  }
+  return NOMES_DE_HOJE[cod] ?? { nome: cod || '—', curto: cod || '—', cor: COR_DESCONHECIDA }
+}
+
+// A ordem do filtro Plataforma: a do cadastro, depois Bling e interno, por
+// último as desconhecidas em A–Z. Só os códigos dados (o que aparece nos
+// robôs e nas ocorrências).
+export function ordemDasPlataformas(codigos: Iterable<string>): string[] {
+  const tem = new Set([...codigos].map((c) => (c || '').trim().toLowerCase()).filter(Boolean))
+  const doCadastro = usePlataformas().lista().map((p) => p.codigo).filter((c) => !PLATAFORMAS_FIXAS[c])
+  const fixas = Object.keys(PLATAFORMAS_FIXAS)
+  const fora = [...tem].filter((c) => !doCadastro.includes(c) && !fixas.includes(c)).sort((a, b) => a.localeCompare(b))
+  return [...doCadastro, ...fixas, ...fora].filter((c) => tem.has(c))
 }
 </script>
 

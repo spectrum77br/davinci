@@ -28,7 +28,7 @@ import {
   linkDoEnvio,
   roboNoCadastro,
 } from '~/lib/enviosThreema'
-import { PLATAFORMAS, plataformaInfo } from '~/components/OuvidoriaPlataforma.vue'
+import { ordemDasPlataformas, plataformaInfo } from '~/components/OuvidoriaPlataforma.vue'
 import type { ModoRobo } from '~/components/OuvidoriaModoToggle.vue'
 
 definePageMeta({ middleware: ['permission'], permission: { resource: 'ouvidoria', action: 'view' } })
@@ -876,11 +876,9 @@ const opcoesPlataforma = computed(() => {
   for (const r of robos.value) for (const p of r.plataformas || []) vistas.add(p.toLowerCase())
   for (const o of ocorrencias.value) if (o.plataforma) vistas.add(o.plataforma.toLowerCase())
   if (filtroPlataforma.value) vistas.add(filtroPlataforma.value)
-  const ordem = Object.keys(PLATAFORMAS)
-  return [...vistas].sort((a, b) => {
-    const ia = ordem.indexOf(a); const ib = ordem.indexOf(b)
-    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || a.localeCompare(b)
-  }).map((cod) => ({ cod, nome: plataformaInfo(cod).nome }))
+  // M-779 (11/12/2026): a ordem do cadastro de Plataforma, depois Bling e
+  // interno, por último as desconhecidas em A–Z; o valor continua o código.
+  return ordemDasPlataformas(vistas).map((cod) => ({ cod, nome: plataformaInfo(cod).nome }))
 })
 const opcoesConta = computed(() => [...contasConhecidas.value].sort((a, b) => a.localeCompare(b, 'pt-BR')))
 const temFiltroOc = computed(() =>
@@ -968,10 +966,11 @@ function linkInfo(link: string | null): { label: string; interno: boolean } | nu
     return { label: 'Abrir', interno: true }
   }
   if (l.includes('bling.com')) return { label: 'Abrir no Bling', interno: false }
-  if (l.includes('mercadolivre') || l.includes('mercadolibre')) return { label: 'Mercado Livre', interno: false }
-  if (l.includes('shopee')) return { label: 'Shopee', interno: false }
-  if (l.includes('tiktok')) return { label: 'TikTok', interno: false }
-  if (l.includes('amazon')) return { label: 'Amazon', interno: false }
+  // A plataforma sai do domínio; o texto é o Nome do cadastro (M-779: "ML").
+  if (l.includes('mercadolivre') || l.includes('mercadolibre')) return { label: plataformaInfo('ml').nome, interno: false }
+  if (l.includes('shopee')) return { label: plataformaInfo('shopee').nome, interno: false }
+  if (l.includes('tiktok')) return { label: plataformaInfo('tiktok').nome, interno: false }
+  if (l.includes('amazon')) return { label: plataformaInfo('amazon').nome, interno: false }
   return { label: 'Abrir', interno: false }
 }
 

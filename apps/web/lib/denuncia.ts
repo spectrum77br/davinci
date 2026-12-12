@@ -309,3 +309,82 @@ export function pillAtivo(s: string | null | undefined): string {
   if (s === 'fora do ar') return 'pill-success'
   return 'pill-muted'
 }
+
+// ── Relatório do dia: uma linha por plataforma (M-779, 11/12/2026) ─────────
+// O robô do Mac mini grava o NOME do site ("Mercado Livre", "TikTok Shop"…) e
+// isso não muda. A tela descobre o código de cada um — os quatro de sempre
+// pelo nome; outro texto casa se for igual ao código ou ao Nome do cadastro
+// de Plataforma (sem diferenciar maiúscula nem acento) — e mostra o Nome do
+// cadastro, na ordem dele: ML, Shopee, Amazon, TikTok. Dois textos no mesmo
+// código somam numa linha. A Anatel (não é marketplace) fica fixa logo
+// depois; texto sem par vai para o fim com o texto do robô ("TikTok Shop"
+// vira "TikTok", como antes). Os números e o Total não mudam.
+export type PlataformaDoCadastro = { codigo: string; nome: string }
+type PorGrupoSite = { Nosso?: number; Diversos?: number; Outros?: number }
+type PorRespostaSite = { removidos?: number; recusados?: number; sem_resposta?: number }
+export type NumerosPorSite = {
+  achou: { por_site: Record<string, PorGrupoSite> }
+  denunciou: { por_site: Record<string, PorGrupoSite> }
+  respostas: { por_site: Record<string, PorRespostaSite> }
+}
+export type LinhaPorSite = {
+  site: string
+  achouNosso: number
+  achouDiversos: number
+  denNosso: number
+  denDiversos: number
+  removidos: number
+  recusados: number
+  semResposta: number
+}
+const CODIGO_DO_SITE: Record<string, string> = { 'mercado livre': 'ml', 'tiktok shop': 'tiktok', shopee: 'shopee', amazon: 'amazon' }
+export const NOME_SITE: Record<string, string> = { 'TikTok Shop': 'TikTok' }
+const chaveDoTexto = (t: string | null | undefined) => (t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase()
+
+export function codigoDoSite(site: string | null | undefined, cadastro: readonly PlataformaDoCadastro[]): string | null {
+  const k = chaveDoTexto(site)
+  if (!k) return null
+  if (CODIGO_DO_SITE[k]) return CODIGO_DO_SITE[k]
+  const p = cadastro.find((x) => chaveDoTexto(x.codigo) === k || chaveDoTexto(x.nome) === k)
+  return p ? p.codigo : null
+}
+
+export function linhasPorSite(n: NumerosPorSite | null | undefined, cadastro: readonly PlataformaDoCadastro[]): LinhaPorSite[] {
+  if (!n) return []
+  const achou = n.achou?.por_site || {}
+  const denunciou = n.denunciou?.por_site || {}
+  const respostas = n.respostas?.por_site || {}
+  const textos = [...new Set([...Object.keys(achou), ...Object.keys(denunciou), ...Object.keys(respostas)])]
+  const grupos = new Map<string, { site: string; textos: string[] }>()
+  for (const t of textos) {
+    let chave: string
+    let site: string
+    const cod = chaveDoTexto(t) === 'anatel' ? null : codigoDoSite(t, cadastro)
+    const p = cod ? cadastro.find((x) => x.codigo === cod) : undefined
+    if (chaveDoTexto(t) === 'anatel') { chave = 'anatel'; site = 'Anatel' }
+    else if (p) { chave = `c:${p.codigo}`; site = p.nome }
+    else { chave = `t:${t}`; site = NOME_SITE[t] || t }
+    const g = grupos.get(chave) || { site, textos: [] }
+    g.textos.push(t)
+    grupos.set(chave, g)
+  }
+  const ordem = [
+    ...cadastro.map((p) => `c:${p.codigo}`).filter((k) => grupos.has(k)),
+    ...(grupos.has('anatel') ? ['anatel'] : []),
+    ...[...grupos.keys()].filter((k) => k.startsWith('t:')),
+  ]
+  return ordem.map((k) => {
+    const g = grupos.get(k)!
+    const soma = (f: (t: string) => number) => g.textos.reduce((s, t) => s + f(t), 0)
+    return {
+      site: g.site,
+      achouNosso: soma((t) => achou[t]?.Nosso || 0),
+      achouDiversos: soma((t) => (achou[t]?.Diversos || 0) + (achou[t]?.Outros || 0)),
+      denNosso: soma((t) => denunciou[t]?.Nosso || 0),
+      denDiversos: soma((t) => (denunciou[t]?.Diversos || 0) + (denunciou[t]?.Outros || 0)),
+      removidos: soma((t) => respostas[t]?.removidos || 0),
+      recusados: soma((t) => respostas[t]?.recusados || 0),
+      semResposta: soma((t) => respostas[t]?.sem_resposta || 0),
+    }
+  })
+}

@@ -6,7 +6,8 @@
 // passou vem congelado (contas em services/denuncia_relatorio.py).
 import { watch, ref, computed } from 'vue'
 import { Check, FileSpreadsheet, Flag, Landmark, Loader2, MailCheck, Search, Trash2, Camera } from 'lucide-vue-next'
-import { numero } from '~/lib/denuncia'
+import { NOME_SITE, linhasPorSite, numero } from '~/lib/denuncia'
+import { usePlataformas } from '~/composables/usePlataformas'
 
 type PorGrupo = { Nosso: number; Diversos: number; Outros: number }
 type PorResposta = { removidos: number; recusados: number; sem_resposta: number; outras: number }
@@ -98,28 +99,11 @@ const SITUACOES: [string, string][] = [
 const NOME_SITUACAO: Record<string, string> = {
   Recebida: 'recebido', 'Em tratamento': 'na fiscalização', 'Respondida — analisar': 'Anatel respondeu', Exigência: 'pede complemento',
 }
-const SITES = ['Mercado Livre', 'Shopee', 'TikTok Shop', 'Amazon', 'Anatel']
-const NOME_SITE: Record<string, string> = { 'TikTok Shop': 'TikTok' }
-const porSite = computed(() => {
-  const n = rel.value?.numeros
-  if (!n) return []
-  const nomes = new Set([...Object.keys(n.achou.por_site), ...Object.keys(n.denunciou.por_site), ...Object.keys(n.respostas.por_site)])
-  return SITES.filter((s) => nomes.has(s)).concat([...nomes].filter((s) => !SITES.includes(s))).map((s) => {
-    const a = n.achou.por_site[s]
-    const d = n.denunciou.por_site[s]
-    const r = n.respostas.por_site[s]
-    return {
-      site: NOME_SITE[s] || s,
-      achouNosso: a?.Nosso || 0,
-      achouDiversos: (a?.Diversos || 0) + (a?.Outros || 0),
-      denNosso: d?.Nosso || 0,
-      denDiversos: (d?.Diversos || 0) + (d?.Outros || 0),
-      removidos: r?.removidos || 0,
-      recusados: r?.recusados || 0,
-      semResposta: r?.sem_resposta || 0,
-    }
-  })
-})
+// Uma linha por plataforma, na ordem e com o Nome do cadastro de Plataforma
+// (M-779, 11/12/2026: ML, Shopee, Amazon, TikTok), a Anatel logo depois e o
+// texto sem par no fim — a régua mora em lib/denuncia.ts (`linhasPorSite`).
+const plataformas = usePlataformas()
+const porSite = computed(() => linhasPorSite(rel.value?.numeros, plataformas.lista()))
 const total = computed(() => porSite.value.reduce((t, l) => ({
   achouNosso: t.achouNosso + l.achouNosso, achouDiversos: t.achouDiversos + l.achouDiversos,
   denNosso: t.denNosso + l.denNosso, denDiversos: t.denDiversos + l.denDiversos,
