@@ -141,6 +141,20 @@ const {
 } = useOrdemColunas(COLUNAS, { chave: CHAVE_COLUNAS_ORDEM })
 const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => !colunasOcultas.value.includes(c.chave)))
 
+// M-805: a moldura desconta a altura de verdade da barra. Com o quadro do % (M-806) ela quebra em 2
+// linhas em tela de 1366px com o menu aberto; sem isso, a página rolaria junto com a tabela.
+const barraEl = ref<HTMLElement | null>(null)
+const alturaBarra = ref(28)
+let observaBarra: ResizeObserver | null = null
+onMounted(() => {
+  if (typeof ResizeObserver === 'undefined' || !barraEl.value) return
+  observaBarra = new ResizeObserver(() => {
+    alturaBarra.value = Math.round(barraEl.value?.getBoundingClientRect().height ?? 28) || 28
+  })
+  observaBarra.observe(barraEl.value)
+})
+onBeforeUnmount(() => observaBarra?.disconnect())
+
 // Lido só depois de montar (no servidor não há localStorage).
 onMounted(() => {
   try {
@@ -261,6 +275,8 @@ async function enviar(id: string) {
 function gravarAntesDeSair() {
   if (digitando.value) (document.activeElement as HTMLElement | null)?.blur()
   for (const row of rows.value) void enviar(row.id)
+  // M-806: o % digitado e ainda no campo (F5, fechar a aba, outra aba da Contas) também vai.
+  if (editandoImposto.value) void gravarImposto()
 }
 
 async function addRow() {
@@ -360,6 +376,11 @@ const textoImposto = ref('')
 const editandoImposto = ref(false)
 // As gravações do % vão uma depois da outra, e a releitura (Atualizar) espera a que estiver indo.
 let gravandoImposto: Promise<unknown> = Promise.resolve()
+// O último % mandado ao servidor enquanto a gravação ainda vai (o "mudou?" compara com ele, não com o
+// gravado: 7 → 8 → 7 rápido manda os dois) e quantos já foram mandados (uma leitura que começou antes
+// de uma gravação não troca o que ela gravou).
+let pedidoImposto: number | null = null
+let gravacoesImposto = 0
 
 // 7.5 → "7,5"; sem o %, vazio.
 function percentualNaTela(n: number | null): string {
@@ -377,12 +398,15 @@ function mostrarPercentual() {
 }
 async function lerImposto() {
   await gravandoImposto
+  const antes = gravacoesImposto
   try {
     const r = await api<{ percentual: number }>(ROTA_IMPOSTO)
+    if (gravacoesImposto !== antes) return
     const n = Number(r?.percentual)
     if (r?.percentual == null || !Number.isFinite(n)) throw new Error('sem o % do imposto')
     percentual.value = n
   } catch (e: any) {
+    if (gravacoesImposto !== antes) return
     percentual.value = null
     // O aviso de erro de sempre, embaixo da barra.
     errorText.value ??= e?.data?.detail?.code || e?.message || 'erro'
@@ -394,12 +418,15 @@ async function lerImposto() {
 async function gravarImposto() {
   editandoImposto.value = false
   const n = lerPercentual(textoImposto.value)
-  if (!canEdit.value || percentual.value == null || n === undefined || n === percentual.value) {
+  if (!canEdit.value || percentual.value == null || n === undefined || n === (pedidoImposto ?? percentual.value)) {
     mostrarPercentual()
     return
   }
   textoImposto.value = percentualNaTela(n)
-  const gravando = gravandoImposto.then(() => api<{ percentual: number }>(ROTA_IMPOSTO, { method: 'PUT', body: { percentual: n } }))
+  pedidoImposto = n
+  const minha = ++gravacoesImposto
+  // keepalive: a gravação termina mesmo se a aba for fechada no meio (como as das células).
+  const gravando = gravandoImposto.then(() => api<{ percentual: number }>(ROTA_IMPOSTO, { method: 'PUT', body: { percentual: n }, keepalive: true }))
   gravandoImposto = gravando.catch(() => {})
   try {
     const r = await gravando
@@ -407,6 +434,8 @@ async function gravarImposto() {
     percentual.value = r?.percentual != null && Number.isFinite(gravado) ? gravado : n
   } catch (e) {
     errorText.value = `Falha ao salvar o % do imposto: ${erroDoServidor(e)}`
+  } finally {
+    if (minha === gravacoesImposto) pedidoImposto = null
   }
   mostrarPercentual()
 }
@@ -471,9 +500,9 @@ function textoDaCelula(row: Row, c: Coluna): string {
   return valor.trim() || VAZIO
 }
 // M-806: o Fundo de reserva aparece com vírgula ("5.3%" → "5,3%"), na célula e no Filtrar; a edição
-// e o texto gravado não mudam.
+// e o texto gravado não mudam. Só texto com "%": um valor em reais escrito ali ("R$ 1.500") fica igual.
 function comVirgula(texto: string): string {
-  return texto.replace(/(\d)\.(\d)/g, '$1,$2')
+  return texto.includes('%') ? texto.replace(/(\d)\.(\d)/g, '$1,$2') : texto
 }
 // O texto cortado aparece inteiro com o mouse em cima.
 function dicaDaCelula(row: Row, c: Coluna): string | undefined {
@@ -711,7 +740,7 @@ await load()
     <!-- Barra (28px): busca | Layout ▾ | Atualizar | + Incluir | Imposto [7] %. Tela estreita: quebra a
          linha. M-576: "+ Incluir" branco no lugar do "Nova linha" (a mesma linha em branco) e, à
          direita, a peça da M-550: Selecionar todos | lixeira | "62 linhas · 0 selecionadas" ×. -->
-    <div class="flex flex-wrap items-center gap-2" data-barra-consorcio>
+    <div ref="barraEl" class="flex flex-wrap items-center gap-2" data-barra-consorcio>
       <div class="relative w-[384px] max-w-full">
         <Search class="absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <input
@@ -907,8 +936,9 @@ await load()
 
     <!-- M-239/M-402: tabela no padrão do tema (.tabela-padrao), UMA moldura (a de fora). No computador
          ela rola por dentro, com o cabeçalho preso; as larguras são mínimas e a sobra se reparte.
-         M-805: a altura desconta também o título "Contas" e a fileira de abas (sem rolagem dupla). -->
-    <div class="mt-[13px] overflow-auto rounded border-[0.75px] scroll-pt-10 lg:max-h-[max(240px,calc(100vh-246px))]" data-moldura @scroll.passive="fecharAoRolar" @mousedown="ignorarSegundoClique">
+         M-805: a altura desconta também o título "Contas", a fileira de abas e a altura de verdade da
+         barra (28px numa linha; mais, quando ela quebra): sem rolagem dupla. -->
+    <div class="mt-[13px] overflow-auto rounded border-[0.75px] scroll-pt-10 lg:max-h-[max(240px,calc(100vh-218px-var(--barra-consorcio,28px)))]" :style="{ '--barra-consorcio': `${alturaBarra}px` }" data-moldura @scroll.passive="fecharAoRolar" @mousedown="ignorarSegundoClique">
       <table class="tabela-padrao w-full border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>

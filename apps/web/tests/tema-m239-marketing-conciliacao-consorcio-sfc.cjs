@@ -262,7 +262,8 @@ assert.match(tplDe('components/ConciliacaoResumo.vue'), /:aria-selected="d\.dia 
       const t2 = tplDe(rel2)
       // 03/12/2026 (M-401 a M-405): cabeçalho e células saem da lista de colunas (nomes, larguras e
       // alinhamento em tests/consorcio-filtros-imposto-sfc.cjs); o campo só aparece no foco.
-      assert.match(t2, /<div class="[^"]*\boverflow-auto rounded border-\[0\.75px\][^"]*" data-moldura[^>]*>\s*<table class="tabela-padrao w-full border-collapse">/, 'moldura única')
+      // M-805: entre a classe e o data-moldura, a altura de verdade da barra (:style).
+      assert.match(t2, /<div class="[^"]*\boverflow-auto rounded border-\[0\.75px\][^"]*"(?: :style="[^"]*")? data-moldura[^>]*>\s*<table class="tabela-padrao w-full border-collapse">/, 'moldura única')
       for (const f of ['bg-emerald-800', 'uppercase', 'tracking-wide', 'even:bg-', 'hover:bg-amber', 'class="calc', 'text-right']) {
         assert.ok(!t2.includes(f), `Consórcio sem ${f}`)
       }

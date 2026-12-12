@@ -89,7 +89,8 @@ class ConsorcioImpostoIn(BaseModel):
             raise ValueError("o % do imposto vai de 0 a 100")
         if d.as_tuple().exponent < -2 and d != d.quantize(Decimal("0.01")):
             raise ValueError("o % do imposto tem no máximo 2 casas")
-        return d.quantize(Decimal("0.01"))
+        # -0 vira 0 (senão "-0.00" ficaria gravado e apareceria assim no Histórico).
+        return d.quantize(Decimal("0.01")) + Decimal("0.00")
 
 
 # ── Suprimentos ────────────────────────────────────────────────────────

@@ -148,6 +148,38 @@ async def test_put_recusa_e_nada_muda(client, make_user, auth_as, db, corpo):
     assert (await _guardado(db)).detalhe == {"percentual": "8.00"}
 
 
+async def test_put_menos_zero_grava_zero(client, make_user, auth_as, db):
+    """-0 é 0: nada de "-0.00" gravado (e no Histórico)."""
+    auth_as(await make_user(role=UserRole.ADMIN))
+    r = await client.put(IMPOSTO, json={"percentual": -0.0})
+    assert (r.status_code, r.json()) == (200, {"percentual": 0})
+    assert (await _guardado(db)).detalhe == {"percentual": "0.00"}
+
+
+async def test_dois_primeiros_puts_juntos_sem_erro_500(client, make_user, auth_as, db, monkeypatch):
+    """O outro PUT criou a linha entre a leitura e a gravação deste: grava por cima, sem 500."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    auth_as(await make_user(role=UserRole.ADMIN))
+    assert (await client.put(IMPOSTO, json={"percentual": 8})).status_code == 200
+    original = AsyncSession.get
+    vezes = []
+
+    async def get_sem_ver_a_linha(self, entidade, chave, *a, **k):
+        if entidade is ConfiguracaoSegura and not vezes:
+            vezes.append(1)
+            return None  # como se a linha ainda não existisse quando este PUT leu
+        return await original(self, entidade, chave, *a, **k)
+
+    monkeypatch.setattr(AsyncSession, "get", get_sem_ver_a_linha)
+    r = await client.put(IMPOSTO, json={"percentual": 7.5})
+    assert (r.status_code, r.json()) == (200, {"percentual": 7.5}), r.text
+    assert vezes == [1], "passou pelo caminho da linha repetida"
+    monkeypatch.setattr(AsyncSession, "get", original)
+    assert (await _guardado(db)).detalhe == {"percentual": "7.50"}
+    assert (await client.get(IMPOSTO)).json() == {"percentual": 7.5}
+
+
 async def test_imposto_nao_cai_na_rota_com_id(client, make_user, auth_as):
     """As rotas do % vêm antes de todas as /consorcio/{row_id}; o GET responde o %, não um 404/422
     de cota."""

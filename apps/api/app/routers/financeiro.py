@@ -185,14 +185,23 @@ async def put_consorcio_imposto(
 ) -> ConsorcioImpostoOut:
     from app.models import ConfiguracaoSegura
 
-    row = await session.get(ConfiguracaoSegura, CHAVE_CONSORCIO_IMPOSTO)
-    if row is None:
-        row = ConfiguracaoSegura(chave=CHAVE_CONSORCIO_IMPOSTO, valor=b"", detalhe={})
-        session.add(row)
-    # Texto ("7.50"), para o JSON guardar o número exato; o GET devolve 7.5.
-    row.detalhe = {"percentual": str(body.percentual)}
-    row.atualizado_por = user.name or user.email
-    await session.commit()
+    async def gravar() -> None:
+        row = await session.get(ConfiguracaoSegura, CHAVE_CONSORCIO_IMPOSTO)
+        if row is None:
+            row = ConfiguracaoSegura(chave=CHAVE_CONSORCIO_IMPOSTO, valor=b"", detalhe={})
+            session.add(row)
+        # Texto ("7.50"), para o JSON guardar o número exato; o GET devolve 7.5.
+        row.detalhe = {"percentual": str(body.percentual)}
+        row.atualizado_por = user.name or user.email
+        await session.commit()
+
+    try:
+        await gravar()
+    except IntegrityError:
+        # Os dois primeiros PUTs ao mesmo tempo: o outro criou a linha antes. Grava por cima dela
+        # (sem o erro 500 da chave repetida).
+        await session.rollback()
+        await gravar()
     return ConsorcioImpostoOut(percentual=float(body.percentual))
 
 

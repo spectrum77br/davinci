@@ -108,7 +108,7 @@ function pagina(dados, { auth = ADMIN, guardado = {} } = {}) {
   let novo = 100
   const api = async (url, opts = {}) => {
     if (url === '/api/financeiro/consorcio/imposto') {
-      doImposto.push({ method: opts.method || 'GET', body: opts.body })
+      doImposto.push({ method: opts.method || 'GET', body: opts.body, ...(opts.keepalive ? { keepalive: true } : {}) })
       if (opts.method === 'PUT') {
         await servidor.aoGravarImposto?.(opts.body)
         servidor.imposto = opts.body.percentual
@@ -230,6 +230,8 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 96, 80, 80, 96, 64
   }
   // Fundo de reserva com vírgula (só o que se vê).
   assert.deepEqual(['5.3%', '2.5%', '10%', '3', '1.5 + 2.5%', ''].map(f.comVirgula), ['5,3%', '2,5%', '10%', '3', '1,5 + 2,5%', ''])
+  // Só texto com "%" (revisão): um valor em reais escrito no campo fica como está.
+  assert.deepEqual(['R$ 1.500', '1.500', '2.5'].map(f.comVirgula), ['R$ 1.500', '1.500', '2.5'])
 
   // ── A leitura do número digitado ou colado (M-403) ──
   for (const [texto, valor] of [
@@ -401,6 +403,50 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 96, 80, 80, 96, 64
     soltarPut()
     await Promise.all([primeira, segunda])
     assert.deepEqual([doImposto.map((x) => x.body), p.percentual.value, p.textoImposto.value], [[{ percentual: 6 }, { percentual: 5 }], 5, '5'])
+    assert.deepEqual(await escrever('7,5'), [{ percentual: 7.5 }])
+    // Revisão: 7,5 → 8 (ainda gravando) → 7,5 de novo: o "mudou?" compara com o 8 que está indo, então
+    // os dois vão e vale o último (antes o 7,5 era comparado com o 7,5 gravado e se perdia).
+    doImposto.length = 0
+    let soltar8
+    servidor.aoGravarImposto = () => new Promise((r) => { soltar8 = r; servidor.aoGravarImposto = null })
+    p.textoImposto.value = '8'
+    const vai8 = p.gravarImposto()
+    await dormir(5)
+    p.textoImposto.value = '7,5'
+    const volta = p.gravarImposto()
+    await dormir(5)
+    soltar8()
+    await Promise.all([vai8, volta])
+    assert.deepEqual([doImposto.map((x) => x.body), p.percentual.value, p.textoImposto.value], [[{ percentual: 8 }, { percentual: 7.5 }], 7.5, '7,5'])
+    // E de novo o mesmo, sem gravação indo: não manda nada.
+    assert.deepEqual(await escrever('7,5'), [])
+    // Revisão: o Atualizar lê o % e, antes da resposta, alguém grava outro: a leitura (mais velha) não
+    // troca o que foi gravado.
+    doImposto.length = 0
+    let soltarGet
+    servidor.aoLerImposto = () => new Promise((r) => { soltarGet = r; servidor.aoLerImposto = null })
+    const lendo = p.lerImposto()
+    await dormir(5)
+    servidor.imposto = 7.5 // o GET vai responder 7,5 (o de antes)
+    const gravaNoMeio = escrever('9')
+    await dormir(5)
+    servidor.imposto = 7.5
+    soltarGet()
+    await Promise.all([lendo, gravaNoMeio])
+    assert.deepEqual([p.percentual.value, p.textoImposto.value], [9, '9'], 'a leitura velha não volta o % para 7,5')
+    assert.deepEqual(await escrever('7,5'), [{ percentual: 7.5 }])
+    // Revisão: F5 ou fechar a aba com o % digitado e ainda no campo: grava (keepalive, como as células).
+    doImposto.length = 0
+    p.editandoImposto.value = true
+    p.textoImposto.value = '6,25'
+    p.gravarAntesDeSair()
+    await dormir(5)
+    assert.deepEqual(doImposto, [{ method: 'PUT', body: { percentual: 6.25 }, keepalive: true }])
+    assert.equal(p.percentual.value, 6.25)
+    doImposto.length = 0
+    p.gravarAntesDeSair() // sem estar digitando no quadro: nada do %
+    await dormir(5)
+    assert.deepEqual(doImposto, [])
     assert.deepEqual(await escrever('7,5'), [{ percentual: 7.5 }])
     // Enter sai do campo (e a saída grava); Esc volta ao gravado e sai.
     let saiu = 0
