@@ -31,7 +31,9 @@
 // M-754 (Prévia 143, 11/12/2026): linha "Fornecedor" logo acima da DUIMP — a lista de Cadastros ›
 // Financeiro › Fornecedor com caixa de busca (components/ImportacaoFornecedor.vue); vazio, "Escolher
 // fornecedor". Grava fornecedor_id pelo PATCH de sempre, na mesma fila. Quem não pode editar vê só o
-// nome. A Transportadora continua como está (são campos diferentes).
+// nome; e o lote que já lançou as contas na Contas › Pagar (pagamento_destino 'contas') também só
+// mostra o nome: as contas são daquele Fornecedor (o servidor recusa a troca, fornecedor_lancado).
+// A Transportadora continua como está (são campos diferentes).
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { isoToday } from '~/lib/date'
@@ -132,12 +134,13 @@ function sair(ev: Event) {
 
 // ── Fornecedor (M-754) ───────────────────────────────────────────────────────
 // O escolhido aparece já (enquanto grava); a recusa do servidor volta ao nome de antes e avisa.
+const fornecedorTravado = computed(() => props.lote.pagamento_destino === 'contas')
 const fornecedorGravando = reactive<Record<string, { id: string; nome: string }>>({})
 const fornecedorId = computed(() => fornecedorGravando[props.lote.id]?.id ?? props.lote.fornecedor_id ?? null)
 const fornecedorNome = computed(() => fornecedorGravando[props.lote.id]?.nome ?? props.lote.fornecedor ?? null)
 async function gravarFornecedor(f: { id: string; nome: string }) {
   const lote = props.lote
-  if (!podeEditar.value || f.id === lote.fornecedor_id) return
+  if (!podeEditar.value || fornecedorTravado.value || f.id === lote.fornecedor_id) return
   fornecedorGravando[lote.id] = f
   try {
     await enfileirar(async () => {
@@ -453,7 +456,7 @@ defineExpose({ gravarPendente })
         <span class="painel-rotulo">Fornecedor</span>
         <div class="painel-valor">
           <ImportacaoFornecedor
-            v-if="podeEditar"
+            v-if="podeEditar && !fornecedorTravado"
             :valor="fornecedorId"
             :nome="fornecedorNome"
             :api="api"

@@ -9,7 +9,8 @@ ESTRUTURA (só aditiva, nada muda no que existe):
     Excluir o cadastro do Fornecedor só tira o nome do lote (SET NULL); a conta a pagar lançada
     pelo lote segura o cadastro (RESTRICT, como toda conta).
   * `import_lotes.pagamento_destino`: 'frete' ou 'contas', gravado ao fechar o lote. Vazio nos lotes
-    de hoje (abertos e fechados): continuam na aba Frete como estão.
+    de hoje (abertos e fechados): continuam na aba Frete como estão. 'antes' = lote fechado antes
+    desta mudança e reaberto (gravado ao reabrir): fecha de novo sem pedir o pagamento.
 
 DOWNGRADE: tira as duas colunas (as contas a pagar já lançadas ficam na Contas › Pagar).
 
@@ -61,7 +62,7 @@ def upgrade() -> None:
     # O nome inteiro, como o model gera (ck_<tabela>_<nome>): igual com e sem a convenção do env.
     op.execute(
         f'ALTER TABLE "{SCHEMA}".import_lotes ADD CONSTRAINT {CK}'
-        " CHECK (pagamento_destino IS NULL OR pagamento_destino IN ('frete', 'contas'))"
+        " CHECK (pagamento_destino IS NULL OR pagamento_destino IN ('frete', 'contas', 'antes'))"
     )
 
 

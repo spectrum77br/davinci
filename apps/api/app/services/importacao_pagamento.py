@@ -15,7 +15,13 @@ e continua texto livre). Ao fechar, o pagamento vai para:
   (`pagamento_destino` = 'contas': não é cobrado duas vezes).
 
 Não duplica: o lote que já tem conta (reaberto e fechado de novo) não lança outra e não muda o
-destino. Nada sai do DaVinci (o pagamento da DUIMP, di-pagamento, é outro e não muda).
+destino; e o Fornecedor dele não muda mais (as contas são dele). Nada sai do DaVinci (o pagamento
+da DUIMP, di-pagamento, é outro e não muda).
+
+Lote fechado ANTES da M-753 (`pagamento_destino` vazio) e reaberto: ao reabrir ganha 'antes' e fecha
+de novo como sempre fechou, sem pedir o pagamento e sem lançar conta (o pagamento dele já foi
+tratado; pedir agora lançaria em dobro ou, sem Valor realizado, deixaria o lote preso aberto). Ele
+continua na aba Frete como estava.
 
 `conferir` é PURA: um problema = `RecusaError` 400 e nada é gravado (a rota chama antes de gravar).
 """
@@ -40,6 +46,8 @@ from app.services import financeiro_contas as contas
 from app.services.importacao_fechar import RecusaError
 
 FRETE, CONTAS = "frete", "contas"
+# O lote fechado antes da M-753 e reaberto (marcado ao reabrir): fecha sem pedir o pagamento.
+ANTES = "antes"
 ORIGEM = "importacao_lote:"
 CENTAVO = Decimal("0.01")
 ZERO = Decimal("0")
@@ -50,6 +58,9 @@ MSG_DESTINO = "O lote tem Frete %: escolha Planilha de frete ou Contas › Pagar
 MSG_SO_CONTAS = "O lote não tem Frete %: o pagamento vai para Contas › Pagar."
 MSG_PARCELAS = f"Parcelas: de 1 a {PARCELAS_MAX}."
 MSG_VENCIMENTO = "Informe o vencimento."
+MSG_FORNECEDOR_LANCADO = (
+    "As contas deste lote já foram lançadas na Contas › Pagar: o Fornecedor não muda mais."
+)
 ROTULO_DEPARTAMENTO = {"celular": "Celular", "eletro": "Eletro", "mala": "Mala"}
 
 
@@ -201,6 +212,17 @@ async def fornecedores(session: AsyncSession) -> list[dict[str, str]]:
     return [{"id": str(i), "nome": n} for i, n in linhas.all()]
 
 
+def pede_pagamento(lote: ImportLote) -> bool:
+    """Fechar pede o pagamento? Não no lote fechado antes da M-753 e reaberto ('antes')."""
+    return lote.pagamento_destino != ANTES
+
+
+def marcar_ao_reabrir(lote: ImportLote) -> None:
+    """Reabrindo: o lote fechado antes da M-753 (sem destino) fica 'antes' (sem commit)."""
+    if lote.pagamento_destino is None:
+        lote.pagamento_destino = ANTES
+
+
 async def conta_lancada(session: AsyncSession, lote_id: UUID) -> bool:
     """O lote já lançou as contas dele (fechado antes, reaberto)."""
     return bool(
@@ -298,7 +320,14 @@ async def preparar(
             f"Cadastre o centro de custo {departamento(lote.categoria)} em Cadastros › "
             "Centro de custo.",
         )
-    await contas.conferir_centro(session, centro.id)
+    try:
+        await contas.conferir_centro(session, centro.id)
+    except HTTPException as exc:
+        detalhe = exc.detail if isinstance(exc.detail, dict) else {}
+        raise RecusaError(
+            "centro_custo",
+            str(detalhe.get("mensagem") or detalhe.get("message") or "Centro de custo inválido."),
+        ) from None
     return Plano(pagamento, tuple(lista), centro.id)
 
 

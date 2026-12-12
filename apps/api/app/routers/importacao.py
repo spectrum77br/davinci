@@ -1820,7 +1820,17 @@ async def patch_lote(
                 "message": "Feche o lote pela janela Fechar lote.",
             },
         )
-    # M-753: o Fornecedor é do cadastro Financeiro (papel fornecedor); null tira.
+    # M-753: o Fornecedor é do cadastro Financeiro (papel fornecedor); null tira. Com as contas
+    # do lote já lançadas, ele não muda mais (as contas são do Fornecedor de quando fechou).
+    if "fornecedor_id" in data and data["fornecedor_id"] != row.fornecedor_id:
+        if await importacao_pagamento.conta_lancada(session, row.id):
+            raise HTTPException(
+                400,
+                detail={
+                    "code": "fornecedor_lancado",
+                    "message": importacao_pagamento.MSG_FORNECEDOR_LANCADO,
+                },
+            )
     if data.get("fornecedor_id") is not None:
         try:
             await importacao_pagamento.conferir_fornecedor(session, data["fornecedor_id"])
@@ -1828,6 +1838,10 @@ async def patch_lote(
             raise _recusa_do_fechar(exc) from None
     for k, v in data.items():
         setattr(row, k, v)
+    # M-753: reabrindo um lote fechado antes do pagamento no fechamento, ele fecha de novo sem
+    # pedir o pagamento (services/importacao_pagamento.marcar_ao_reabrir).
+    if was_closed and row.fechamento is None:
+        importacao_pagamento.marcar_ao_reabrir(row)
     await session.commit()
     await session.refresh(row)
 
@@ -1890,7 +1904,9 @@ async def previa_do_fechar_lote(
         raise HTTPException(404, detail={"code": "lote_not_found"})
     saida = await importacao_fechar.previa(session, row)
     realizado = (await _enrich_lote(session, row)).realizado
-    saida["pagamento"] = await importacao_pagamento.previa(session, row, realizado)
+    # Lote fechado antes da M-753 e reaberto: sem a seção (fecha como sempre fechou).
+    if importacao_pagamento.pede_pagamento(row):
+        saida["pagamento"] = await importacao_pagamento.previa(session, row, realizado)
     return saida
 
 
@@ -1968,8 +1984,9 @@ async def fechar_lote(
             row.fechamento is not None, itens, tags, body.get("divisao"), lancadas
         )
         # M-753: o pagamento (Fornecedor; Planilha de frete ou Contas › Pagar). Já lançado
-        # (lote reaberto): nada a pedir.
-        if not await importacao_pagamento.conta_lancada(session, row.id):
+        # (lote reaberto) ou lote fechado antes da M-753 e reaberto: nada a pedir.
+        pede = importacao_pagamento.pede_pagamento(row)
+        if pede and not await importacao_pagamento.conta_lancada(session, row.id):
             realizado = (await _enrich_lote(session, row)).realizado
             plano = await importacao_pagamento.preparar(
                 session,

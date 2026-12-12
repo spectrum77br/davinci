@@ -7,8 +7,8 @@
 // fora fecha sem mudar nada.
 // A caixa fica presa à tela (position: fixed), alinhada pela direita do campo e com pelo menos
 // 220px: na janela Fechar lote ela não é cortada pela parte que rola e no painel do lote não passa
-// da borda direita. Sem espaço embaixo, abre para cima. Rolar a página ou mudar o tamanho da janela
-// fecha a caixa (ela não acompanharia o campo).
+// da borda direita. Sem espaço embaixo, abre para cima. Rolar a página fecha a caixa (ela não
+// acompanharia o campo); mudar o tamanho da janela só a reposiciona.
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
 import {
@@ -88,7 +88,7 @@ function escutar(sim: boolean) {
   const muda = sim ? 'addEventListener' : 'removeEventListener'
   document[muda]('mousedown', foraDaLista as EventListener, true)
   document[muda]('scroll', aoRolar, true)
-  window[muda]('resize', fechar)
+  window[muda]('resize', posicionar)
 }
 function fechar() {
   aberto.value = false
@@ -109,12 +109,13 @@ function escolher(f: Fornecedor) {
   fechar()
   if (f.id !== props.valor) emit('escolher', f)
 }
-// Esc fecha só a lista (não a janela de baixo); Enter escolhe o primeiro da busca.
+// Esc fecha só a lista (não a janela de baixo); Enter na busca escolhe o primeiro da lista (Enter
+// numa opção, chegando nela pelo Tab, escolhe ela mesma: o clique do botão).
 function tecla(ev: KeyboardEvent) {
   if (ev.key === 'Escape') {
     ev.stopPropagation()
     fechar()
-  } else if (ev.key === 'Enter') {
+  } else if (ev.key === 'Enter' && ev.target === campoBusca.value) {
     ev.preventDefault()
     const primeiro = visiveis.value[0]
     if (primeiro) escolher(primeiro)

@@ -134,7 +134,10 @@ watch(
   },
 )
 
-const pode = computed(() => !carregando.value && !enviando.value && podeFechar(itens.value, marcados.value, divisao.value) && !falta.value)
+// A prévia das contas recusada (ex.: parcela menor que R$ 0,01) também segura o botão: o servidor
+// recusaria o fechamento com a mesma frase.
+const pode = computed(() => !carregando.value && !enviando.value && podeFechar(itens.value, marcados.value, divisao.value) && !falta.value
+  && !erroPrevia.value)
 const botao = computed(() => textoDoBotao(itens.value))
 
 function escrever(d: Divisao) {

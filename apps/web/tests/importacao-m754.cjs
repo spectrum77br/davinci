@@ -273,6 +273,19 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     raiz.querySelector('[data-campo="busca-fornecedor"]').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await tick()
     assert.deepEqual(escolhidos.at(-1), { id: 'f-zeta', nome: 'zeta importados' })
+    // Enter numa opção (chegou nela pelo Tab) não escolhe o primeiro da busca: fica com o clique dela.
+    clicar(botao())
+    await tick()
+    const naOpcao = raiz.querySelector('[data-fornecedor="f-sao"]')
+    const enter = new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    naOpcao.dispatchEvent(enter)
+    await tick()
+    assert.equal(enter.defaultPrevented, false, 'o Enter da opção segue para o botão dela')
+    assert.ok(caixa(), 'nada escolhido pelo Enter da opção')
+    assert.deepEqual(escolhidos.at(-1), { id: 'f-zeta', nome: 'zeta importados' })
+    clicar(naOpcao)
+    await tick()
+    assert.deepEqual(escolhidos.at(-1), { id: 'f-sao', nome: 'São Jorge Importação' })
     // Clicar fora fecha.
     clicar(botao())
     await tick()
@@ -303,9 +316,16 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     assert.equal(caixa().style.top, '', 'sem espaço embaixo: abre para cima')
     assert.equal(caixa().style.bottom, '64px')
     assert.equal(caixa().style.width, '400px', 'o campo é mais largo que 220px: a largura dele')
+    // Mudar o tamanho da janela (no tablet, o teclado que abre) só reposiciona.
+    lugar({ left: 100, right: 500, top: 100, bottom: 124 })
     window.dispatchEvent(new window.Event('resize'))
     await tick()
-    assert.equal(caixa(), null, 'mudar o tamanho da janela fecha')
+    assert.ok(caixa(), 'mudar o tamanho da janela não fecha')
+    assert.equal(caixa().style.top, '128px')
+    assert.equal(caixa().style.bottom, '')
+    document.body.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }))
+    await tick()
+    assert.equal(caixa(), null)
     assert.deepEqual(avisos, [])
     app.unmount()
 
@@ -480,6 +500,14 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     await radio('contas')
     await depoisDaPrevia()
     assert.equal(texto(secao().querySelector('[data-erro-previa]')), 'O valor não dá para dividir em 120 parcelas (menos de 1 centavo).')
+    // A prévia recusada segura o botão (o servidor recusaria com a mesma frase).
+    await marcarCaixa('.sp')
+    assert.equal(confirmar().disabled, true, 'prévia recusada: desligado')
+    servidor.contasRecusa = null
+    await janela().querySelector('[data-prazo-modo="parcelado"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+    await depoisDaPrevia()
+    assert.equal(secao().querySelector('[data-erro-previa]'), null)
+    assert.equal(confirmar().disabled, false, 'prévia certa: liga')
   }
 
   // ── sem fornecedor: botão desligado com a frase; escolhido na lista, liga e vai no envio ──
@@ -620,6 +648,16 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     const v2 = await abrirPainel({ ...AG299, fornecedor_id: null, fornecedor: null }, { isAdmin: false, user: { role: 'user', permissions: { importacao: { view: true } } } })
     assert.equal(texto(v2.raiz.querySelector('[data-linha="fornecedor"] [data-fornecedor-texto]')), '—')
     v2.desmontar()
+    // O lote que já lançou as contas: quem edita também só vê o nome (as contas são dele).
+    const t = await abrirPainel({ ...AG299, pagamento_destino: 'contas' }, { isAdmin: false, user: { role: 'user', permissions: { importacao: { view: true, edit: true } } } })
+    const l3 = t.raiz.querySelector('[data-linha="fornecedor"]')
+    assert.equal(texto(l3.querySelector('[data-fornecedor-texto]')), 'King Trading')
+    assert.equal(l3.querySelector('[data-fornecedor-lista]'), null)
+    t.desmontar()
+    // Na Planilha de frete (sem conta), quem edita ainda troca.
+    const f = await abrirPainel({ ...AG299, pagamento_destino: 'frete' }, { isAdmin: false, user: { role: 'user', permissions: { importacao: { view: true, edit: true } } } })
+    assert.ok(f.raiz.querySelector('[data-linha="fornecedor"] [data-fornecedor-lista]'))
+    f.desmontar()
   }
 
   // ═══════════════════════════════════════════════════════════════ as fontes
@@ -635,5 +673,5 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     assert.match(PAINEL.fonte, /data-acao="lancar-pagamento"/)
   }
 
-  console.log('importacao-m754: regras (AG299, EL06, o que falta, envio, prévia); a lista do Fornecedor (abrir, buscar, escolher, Esc, Enter, fora, presa à tela, rolar, para cima, erro, vazia); a janela (Planilha de frete, Contas à vista e 3x, sem fornecedor, sem Frete %, EL06 sem realizado, recusa, já lançadas); o painel (acima da DUIMP, grava, recusa, só ver); fontes ok')
+  console.log('importacao-m754: regras (AG299, EL06, o que falta, envio, prévia); a lista do Fornecedor (abrir, buscar, escolher, Esc, Enter, fora, Enter na opção, presa à tela, rolar, para cima, reposiciona, erro, vazia); a janela (Planilha de frete, Contas à vista e 3x, sem fornecedor, sem Frete %, EL06 sem realizado, recusa, prévia recusada segura o botão, já lançadas); o painel (acima da DUIMP, grava, recusa, só ver, travado com as contas lançadas); fontes ok')
 })().catch((e) => { console.error(e); process.exit(1) })

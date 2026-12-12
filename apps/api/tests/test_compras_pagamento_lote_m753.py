@@ -572,6 +572,124 @@ async def test_excluir_o_fornecedor_so_tira_o_nome_do_lote(client, auth_as, cena
     assert (r.status_code, r.json()["detail"]["code"]) == (409, "em_uso")
 
 
+async def test_fornecedor_nao_muda_depois_das_contas_lancadas(client, auth_as, cena, db):
+    """Revisão: as contas são do Fornecedor de quando fechou; trocar no painel deixaria o lote com
+    um nome e as contas com outro. Recusa e nada muda; na Planilha de frete (sem conta) troca."""
+    lote = await cena.ag299()
+    auth_as(cena.compras)
+    url = f"{API}/lotes/{lote.id}"
+    r = await _fechar(
+        client,
+        lote,
+        {
+            "fornecedor_id": str(cena.king.id),
+            "destino": "contas",
+            "prazo": {"parcelas": 1, "vencimento": HOJE},
+        },
+    )
+    assert r.status_code == 200, r.text
+    for novo in (str(cena.zeta.id), None):
+        r = await client.patch(url, json={"fornecedor_id": novo})
+        assert (r.status_code, r.json()["detail"]) == (
+            400,
+            {
+                "code": "fornecedor_lancado",
+                "message": "As contas deste lote já foram lançadas na Contas › Pagar: o "
+                "Fornecedor não muda mais.",
+            },
+        )
+    assert (await _lote(db, lote)).fornecedor_id == cena.king.id
+    # O mesmo Fornecedor (o painel grava junto com outros campos) e os outros campos passam.
+    r = await client.patch(url, json={"fornecedor_id": str(cena.king.id), "obs": "ok"})
+    assert (r.status_code, r.json()["fornecedor"]) == (200, "King Trading")
+    assert {c.agente_id for c in await _contas(db)} == {cena.king.id}
+
+    frete = await cena.lote(
+        "AG302", "celular", (("dg302.ci", 2, "50.00"),), transportadora="king",
+        frete_pct=Decimal("0.18"), realizado=Decimal("100"),
+    )
+    r = await _fechar(client, frete, {"fornecedor_id": str(cena.king.id), "destino": "frete"})
+    assert r.status_code == 200, r.text
+    r = await client.patch(f"{API}/lotes/{frete.id}", json={"fornecedor_id": str(cena.zeta.id)})
+    assert (r.status_code, r.json()["fornecedor"]) == (200, "zeta importados")
+
+
+async def test_lote_fechado_antes_e_reaberto_fecha_como_antes(client, auth_as, cena, db):
+    """Revisão: o lote fechado antes da M-753 (sem destino) e reaberto não pode ficar preso aberto
+    (sem Valor realizado) nem lançar em dobro o que já foi pago: ao reabrir fica 'antes' e fecha de
+    novo como sempre fechou, sem pedir o pagamento e sem conta; segue na aba Frete."""
+    el04 = await cena.lote(
+        "EL04", "eletro", (("uaf004", 10, None),), fechamento=date(2026, 11, 2)
+    )
+    ag200 = await cena.lote(
+        "AG200", "celular", (("dg200.ci", 10, "100.00"),), transportadora="king",
+        frete_pct=Decimal("0.18"), fechamento=date(2026, 11, 1),
+    )
+    auth_as(cena.compras)
+    for lote in (el04, ag200):
+        r = await client.patch(f"{API}/lotes/{lote.id}", json={"fechamento": None})
+        assert (r.status_code, r.json()["pagamento_destino"]) == (200, "antes"), r.text
+        previa = (await client.get(f"{API}/lotes/{lote.id}/fechar")).json()
+        assert "pagamento" not in previa, "sem a seção Pagamento"
+        r = await _fechar(client, lote, ...)
+        assert (r.status_code, r.json()["pagamento_destino"]) == (200, "antes"), r.text
+        # Mandar o pagamento não muda nada (como o lote com as contas já lançadas).
+        assert (
+            await client.patch(f"{API}/lotes/{lote.id}", json={"fechamento": None})
+        ).status_code == 200
+        r = await _fechar(
+            client, lote, {"fornecedor_id": str(cena.king.id), "destino": "contas",
+                           "prazo": {"parcelas": 1, "vencimento": HOJE}},
+        )
+        assert (r.status_code, r.json()["pagamento_destino"]) == (200, "antes"), r.text
+    assert await _contas(db) == [], "nada lançado na Contas › Pagar"
+    frete = (await client.get(f"{API}/frete", params={"categoria": "celular"})).json()
+    assert {x["lote_nome"] for x in frete["rows"]} == {"AG200"}, "segue na aba Frete"
+
+    # O lote fechado DEPOIS da M-753 e reaberto continua pedindo (com o destino de antes).
+    novo = await cena.ag299()
+    r = await _fechar(client, novo, {"fornecedor_id": str(cena.king.id), "destino": "frete"})
+    assert r.status_code == 200, r.text
+    r = await client.patch(f"{API}/lotes/{novo.id}", json={"fechamento": None})
+    assert (r.status_code, r.json()["pagamento_destino"]) == (200, "frete")
+    previa = (await client.get(f"{API}/lotes/{novo.id}/fechar")).json()
+    assert previa["pagamento"]["pagamento_destino"] == "frete"
+    r = await _fechar(client, novo, ...)
+    assert (r.status_code, r.json()["detail"]["code"]) == (400, "fornecedor"), "pede de novo"
+    r = await _fechar(client, novo, {"fornecedor_id": str(cena.king.id), "destino": "frete"})
+    assert (r.status_code, r.json()["pagamento_destino"]) == (200, "frete")
+
+
+async def test_centro_recusado_pela_contas_vira_recusa_com_frase(client, auth_as, cena, db,
+                                                                  monkeypatch):
+    """Revisão: a recusa do centro de custo da Contas ({code, mensagem}, 422) chega à tela com a
+    frase (a janela lê `message`) e nada é gravado."""
+    from fastapi import HTTPException
+
+    from app.services import financeiro_contas
+
+    async def _recusa(_session, _centro_id):
+        raise HTTPException(422, detail={"code": "centro_custo", "mensagem": "Centro X inativo."})
+
+    monkeypatch.setattr(financeiro_contas, "conferir_centro", _recusa)
+    lote = await cena.ag299()
+    auth_as(cena.compras)
+    r = await _fechar(
+        client,
+        lote,
+        {
+            "fornecedor_id": str(cena.king.id),
+            "destino": "contas",
+            "prazo": {"parcelas": 1, "vencimento": HOJE},
+        },
+    )
+    assert (r.status_code, r.json()["detail"]) == (
+        400,
+        {"code": "centro_custo", "message": "Centro X inativo."},
+    )
+    await _nada_gravado(db, lote)
+
+
 async def test_regras_puras():
     assert svc.tem_frete(Decimal("0.18")) and not svc.tem_frete(Decimal("0"))
     assert not svc.tem_frete(None)
@@ -661,12 +779,14 @@ async def test_migration_0623_so_cria_as_duas_colunas(db: AsyncSession):
             ("nome", "text", "YES"),
             ("pagamento_destino", "text", "YES"),
         ]
-        linha = (
-            await db.execute(
-                text(f'SELECT nome, fornecedor_id, pagamento_destino FROM "{rascunho}".import_lotes')
-            )
-        ).all()
+        consulta = f'SELECT nome, fornecedor_id, pagamento_destino FROM "{rascunho}".import_lotes'
+        linha = (await db.execute(text(consulta))).all()
         assert [tuple(x) for x in linha] == [("AG299", None, None)], "o lote de hoje não muda"
+        # 'antes' = o lote fechado antes da M-753 e reaberto (gravado ao reabrir).
+        for valor in ("frete", "contas", "antes"):
+            await db.execute(
+                text(f"UPDATE \"{rascunho}\".import_lotes SET pagamento_destino = '{valor}'")
+            )
         with pytest.raises(Exception, match="pagamento_destino_valido"):
             await db.execute(
                 text(f"UPDATE \"{rascunho}\".import_lotes SET pagamento_destino = 'outro'")

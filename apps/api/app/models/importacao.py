@@ -150,7 +150,7 @@ class ImportLote(Base, TimestampMixin):
     __tablename__ = "import_lotes"
     __table_args__ = (
         CheckConstraint(
-            "pagamento_destino IS NULL OR pagamento_destino IN ('frete', 'contas')",
+            "pagamento_destino IS NULL OR pagamento_destino IN ('frete', 'contas', 'antes')",
             name="pagamento_destino_valido",
         ),
     )
