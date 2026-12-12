@@ -43,11 +43,14 @@ from app.models import (
     User,
 )
 from app.schemas.financeiro import (
+    CONSORCIO_IMPOSTO_PADRAO,
     CertificacoesAnatelStatusOut,
     CertificacoesFonteStatusOut,
     CertificacoesHistoricoOut,
     ComercialEmpresaOut,
     ComercialSecaoOut,
+    ConsorcioImpostoIn,
+    ConsorcioImpostoOut,
     ConsorcioOut,
     ConsorcioPatch,
     DNPConfigOut,
@@ -143,6 +146,54 @@ async def list_consorcio(
     _u: Annotated[User, Depends(require_permission("financeiro_consorcio", "view"))],
 ) -> list[ConsorcioOut]:
     return await _consorcios(session)
+
+
+# M-804 (11/12/2026, pedido do dono: "Junte as colunas imposto numa só e coloque um campo em
+# filtro para preencher o valor do imposto"): o "% do imposto" do Consórcio, um valor só, igual
+# para todas as cotas. Fica na tabela de configurações que já existe (configuracoes_seguras, a
+# linha CHAVE_CONSORCIO_IMPOSTO: o número em `detalhe`, nada cifrado em `valor`): nenhuma coluna
+# nova em financeiro_consorcio e nenhuma migration. Sem a linha vale 7 (o Imposto 7% de antes); o
+# GET não grava o 7. A troca entra no Histórico pelo gatilho da tabela, na tela "Consórcio" (pela
+# rota e pela página, historico/nomes.py).
+# A conta (Imposto = crédito × % ÷ 100, Crédito líquido) continua na tela: o servidor não devolve
+# Imposto nem Crédito líquido por cota, e nenhum outro código do servidor faz essa conta.
+# Declaradas antes das rotas com /consorcio/{row_id}, para "imposto" não cair no {row_id}.
+CHAVE_CONSORCIO_IMPOSTO = "consorcio_imposto_percentual"
+
+
+async def _percentual_consorcio(session: AsyncSession) -> Decimal:
+    from app.models import ConfiguracaoSegura
+
+    row = await session.get(ConfiguracaoSegura, CHAVE_CONSORCIO_IMPOSTO)
+    guardado = (row.detalhe or {}).get("percentual") if row is not None else None
+    return CONSORCIO_IMPOSTO_PADRAO if guardado is None else Decimal(str(guardado))
+
+
+@router.get("/consorcio/imposto", response_model=ConsorcioImpostoOut)
+async def get_consorcio_imposto(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("financeiro_consorcio", "view"))],
+) -> ConsorcioImpostoOut:
+    return ConsorcioImpostoOut(percentual=float(await _percentual_consorcio(session)))
+
+
+@router.put("/consorcio/imposto", response_model=ConsorcioImpostoOut)
+async def put_consorcio_imposto(
+    body: ConsorcioImpostoIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("financeiro_consorcio", "edit"))],
+) -> ConsorcioImpostoOut:
+    from app.models import ConfiguracaoSegura
+
+    row = await session.get(ConfiguracaoSegura, CHAVE_CONSORCIO_IMPOSTO)
+    if row is None:
+        row = ConfiguracaoSegura(chave=CHAVE_CONSORCIO_IMPOSTO, valor=b"", detalhe={})
+        session.add(row)
+    # Texto ("7.50"), para o JSON guardar o número exato; o GET devolve 7.5.
+    row.detalhe = {"percentual": str(body.percentual)}
+    row.atualizado_por = user.name or user.email
+    await session.commit()
+    return ConsorcioImpostoOut(percentual=float(body.percentual))
 
 
 @router.post("/consorcio", response_model=ConsorcioOut, status_code=status.HTTP_201_CREATED)

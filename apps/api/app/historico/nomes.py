@@ -49,6 +49,10 @@ PAGINAS: dict[str, str] = {
     "/financeiro/contas/pagar": "Financeiro › Contas › Pagar",
     "/financeiro/contas/receber": "Financeiro › Contas › Receber",
     "/financeiro/contas/gerente": "Financeiro › Contas › Gerente",
+    # M-805 (11/12/2026): o Consórcio virou a aba Consórcio da Contas (/financeiro/contas/consorcio;
+    # /financeiro/consorcio leva para lá). No Histórico o nome continua "Consórcio" (o da tela e o
+    # das rotas /api/financeiro/consorcio).
+    "/financeiro/contas/consorcio": "Consórcio",
     "/financeiro/contas-a-pagar": "Financeiro › Contas › Pagar",
     "/financeiro/contas-a-receber": "Financeiro › Contas › Receber",
     "/financeiro/valuation": "Valuation",

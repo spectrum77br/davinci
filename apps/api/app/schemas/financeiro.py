@@ -64,6 +64,34 @@ class ConsorcioPatch(BaseModel):
         return (v or "").strip() or None
 
 
+# M-804 (11/12/2026, pedido do dono): o "% do imposto" do Consórcio, um só para todas as cotas
+# (GET e PUT /api/financeiro/consorcio/imposto). Sem valor gravado vale 7, o Imposto 7% de antes.
+CONSORCIO_IMPOSTO_PADRAO = Decimal(7)
+
+
+class ConsorcioImpostoOut(BaseModel):
+    percentual: float
+
+
+class ConsorcioImpostoIn(BaseModel):
+    """Número com ponto (7.5), de 0 a 100, até 2 casas. Vazio, nulo, texto (mesmo "7.5" entre
+    aspas), sim/não, negativo, acima de 100 ou 3 casas: 422."""
+
+    percentual: Decimal
+
+    @field_validator("percentual", mode="before")
+    @classmethod
+    def _so_numero(cls, v: object) -> Decimal:
+        if isinstance(v, bool) or not isinstance(v, int | float):
+            raise ValueError("o % do imposto é um número, de 0 a 100")
+        d = Decimal(str(v))
+        if not d.is_finite() or d < 0 or d > 100:
+            raise ValueError("o % do imposto vai de 0 a 100")
+        if d.as_tuple().exponent < -2 and d != d.quantize(Decimal("0.01")):
+            raise ValueError("o % do imposto tem no máximo 2 casas")
+        return d.quantize(Decimal("0.01"))
+
+
 # ── Suprimentos ────────────────────────────────────────────────────────
 
 
