@@ -94,6 +94,7 @@ from app.models import (
 )
 from app.redis_client import redis
 from app.services import links_shopee, logistica_rules
+from app.services import plataformas as cadastro_plataformas
 from app.services.atendimento import etiqueta, etiqueta_fatos, gravar, lojas
 from app.services.atendimento.constantes import (
     AUTOR_CLIENTE,
@@ -115,6 +116,7 @@ from app.services.atendimento.constantes import (
     RECLAMACAO_TIPO_RECLAMACAO,
     TIPOS_QUE_SAO_RECLAMACAO,
 )
+from app.services.atendimento.nome_plataforma import nome_no_texto
 
 logger = structlog.get_logger()
 
@@ -230,6 +232,10 @@ NOME_TIPO = {
     RECLAMACAO_TIPO_MEDIACAO: "Mediação",
     RECLAMACAO_TIPO_DEVOLUCAO: "Devolução",
 }
+# O texto de hoje de cada plataforma: vale fora do cadastro de Plataforma.
+# Desde a M-763 (11/12/2026) o nome das linhas NOVAS ("… aberta no ML") e o da
+# tela vêm do Nome do cadastro (`nome_plataforma`); as linhas já gravadas ficam
+# como estão (a mensagem do sistema é gravada uma vez, pela chave).
 NOME_PLATAFORMA = {
     "ml": "Mercado Livre",
     "shopee": "Shopee",
@@ -238,6 +244,13 @@ NOME_PLATAFORMA = {
     # (`mail_atendimento/reivindicacao.py`).
     "amazon": "Amazon",
 }
+
+
+def nome_plataforma(codigo: str | None) -> str:
+    """O nome da plataforma na reclamação: o do cadastro (M-763); fora dele, o de hoje. PURA."""
+    return nome_no_texto(codigo, NOME_PLATAFORMA) or ""
+
+
 # `externo_id` da devolução da Shopee/TikTok cujo id na plataforma a
 # Logística ainda não tem ("pedido 250930ABC"): troca pelo id quando ele
 # aparecer (`reclamacoes_devolucoes`). Lido assim na linha do tempo:
@@ -561,7 +574,7 @@ def mensagens_do_sistema(
     """
     cid = _id(claim.get("id"))
     nome = NOME_TIPO.get(tipo, "Reclamação")
-    onde = NOME_PLATAFORMA.get(plataforma, plataforma)
+    onde = nome_plataforma(plataforma)
     saida = []
     aberta = data_ml(claim.get("date_created"))
     texto = f"{nome} {cid} aberta no {onde}"
@@ -1327,6 +1340,9 @@ async def sincronizar_todas_ml(
     agora = agora or _agora()
     async with _db.SessionLocal() as session:
         ids = await contas_ml(session, agora)
+        # O nome da plataforma nas linhas novas ("… aberta no ML", M-763): o
+        # cadastro lido uma vez por rodada (a leitura falha → a última/reserva).
+        await cadastro_plataformas.plataformas_do_cadastro(session)
     sem = asyncio.Semaphore(CONCORRENCIA_CONTAS)
 
     async def _uma(integration_id: UUID) -> dict:
@@ -1631,7 +1647,7 @@ def para_tela(
     return {
         "id": r.id,
         "plataforma": r.plataforma,
-        "plataforma_nome": NOME_PLATAFORMA.get(r.plataforma, r.plataforma),
+        "plataforma_nome": nome_plataforma(r.plataforma),
         "numero": numero or None,
         "tipo": r.tipo,
         "tipo_rotulo": tipo_nome,

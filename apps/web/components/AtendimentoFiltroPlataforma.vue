@@ -43,31 +43,41 @@
 // Funções puras aqui em cima (testadas em tests/atendimento-filtro-plataforma.cjs
 // e tests/atendimento-caixa-humano.cjs).
 import type { FiltrosLista } from '~/components/AtendimentoLista.vue'
-import type { Resumo } from '~/components/AtendimentoPlataforma.vue'
+import { PLATAFORMAS_FIXAS, nomeDoGrupo, plataformasDoCadastro, type Resumo } from '~/components/AtendimentoPlataforma.vue'
 
 export type GrupoCaixa = { valor: string; plataformas: string[]; nome: string }
-// A ordem do Eduardo (07/10/2026). O WhatsApp (19/10/2026, o Zap — todos os
-// números juntos) entra no fim, depois das Redes, como a aba Zap vem depois
-// do E-mail.
 // As plataformas SEM chat nenhum no DaVinci, só os e-mails da loja (30/10/2026):
 // no menu pela loja nos e-mails (`extras`) e, na barra, a linha da loja sempre.
 export const PLATAFORMAS_SO_EMAIL: readonly string[] = ['netshoes']
-export const GRUPOS_CAIXA: GrupoCaixa[] = [
-  { valor: 'ml', plataformas: ['ml'], nome: 'Mercado Livre' },
-  { valor: 'shopee', plataformas: ['shopee'], nome: 'Shopee' },
-  { valor: 'tiktok', plataformas: ['tiktok'], nome: 'TikTok' },
-  { valor: 'amazon', plataformas: ['amazon'], nome: 'Amazon' },
-  { valor: 'magalu', plataformas: ['magalu'], nome: 'Magalu' },
-  { valor: 'carrefour', plataformas: ['carrefour'], nome: 'Carrefour' },
-  // Netshoes (30/10/2026): sem chat, só os e-mails da loja na barra — entra no
-  // menu pela loja dela nos e-mails (`extras`), não pelo /resumo.
-  { valor: 'netshoes', plataformas: ['netshoes'], nome: 'Netshoes' },
-  { valor: 'temu', plataformas: ['temu'], nome: 'Temu' },
-  { valor: 'aliexpress', plataformas: ['aliexpress'], nome: 'AliExpress' },
-  { valor: 'site', plataformas: ['site'], nome: 'Sites' },
+// O MENU SEGUE O CADASTRO DE PLATAFORMA (M-761, 11/12/2026; era a lista fixa
+// da ordem do Eduardo de 07/10, sem a Shein): as do cadastro (Cadastros ›
+// Contas › Plataforma), na ordem e com o Nome dele — o valor continua o
+// CÓDIGO (o filtro, o endereço e o corte da barra) —; o grupo do site
+// continua "Sites". No fim, fixos, Redes (Instagram + Facebook) e o WhatsApp
+// (19/10/2026, o Zap — todos os números juntos), como a aba Zap vem depois do
+// E-mail. Sem a leitura do cadastro, as 11 de reserva (`usePlataformas`).
+export const GRUPOS_FIXOS: readonly GrupoCaixa[] = [
   { valor: 'instagram,facebook', plataformas: ['instagram', 'facebook'], nome: 'Redes' },
   { valor: 'whatsapp', plataformas: ['whatsapp'], nome: 'WhatsApp' },
 ]
+// Os grupos do menu, na ordem (lida na hora: plataforma incluída ou renomeada
+// no cadastro aparece sem publicar código). Quais aparecem para a pessoa:
+// `chipsDoResumo`.
+export function gruposCaixa(): GrupoCaixa[] {
+  return [
+    ...plataformasDoCadastro().map((p) => ({ valor: p.codigo, plataformas: [p.codigo], nome: nomeDoGrupo(p.codigo) })),
+    ...GRUPOS_FIXOS.map((g) => ({ ...g, plataformas: [...g.plataformas] })),
+  ]
+}
+// A ORDEM das plataformas no menu E na barra de lojas (a mesma nos dois): as
+// do cadastro, depois as que aparecem nos dados e não estão nele (A–Z; nada
+// some), por último Instagram, Facebook e WhatsApp. Só as `codigos` dados.
+export function ordemDasPlataformas(codigos: Iterable<string>): string[] {
+  const tem = new Set([...codigos].map((c) => (c || '').trim().toLowerCase()).filter(Boolean))
+  const doCadastro = plataformasDoCadastro().map((p) => p.codigo)
+  const fora = [...tem].filter((c) => !doCadastro.includes(c) && !PLATAFORMAS_FIXAS.includes(c)).sort()
+  return [...doCadastro, ...fora, ...PLATAFORMAS_FIXAS].filter((c) => tem.has(c))
+}
 
 // O número do chip: o do Duoke (`nao_lidas_duoke`, na Caixa), o "falta
 // responder" (`aguardando`) ou o da Caixa Humano (`humano`) — o mesmo campo
@@ -89,10 +99,14 @@ export function plataformasDoValor(valor: string | null | undefined): string[] {
 // O grupo do menu que contém estas plataformas ('' = nenhum): "shopee" →
 // "shopee"; "instagram" → "instagram,facebook" (Redes). É o corte de quem
 // escolhe a plataforma pela barra, e o do filtro salvo antes do corte.
+// A plataforma fora do cadastro (M-761: ela entra no menu quando tem loja) é
+// o grupo dela mesma.
 export function topoDoValor(valor: string | null | undefined): string {
   const ps = plataformasDoValor(valor)
   if (!ps.length) return ''
-  return GRUPOS_CAIXA.find((g) => ps.every((p) => g.plataformas.includes(p)))?.valor ?? ''
+  const g = gruposCaixa().find((x) => ps.every((p) => x.plataformas.includes(p)))
+  if (g) return g.valor
+  return ps.length === 1 && !PLATAFORMAS_FIXAS.includes(ps[0]) ? ps[0] : ''
 }
 
 // O CORTE da barra de lojas ([] = a barra inteira): a plataforma do topo,
@@ -144,6 +158,25 @@ export function textoCurtoDoNumero(numero: NumeroDaCaixa = 'aguardando'): string
   return 'falta responder'
 }
 
+// Os grupos que o menu pode mostrar: os do cadastro e os fixos e, entre eles
+// (antes de Redes), a plataforma que aparece nos dados e não está no cadastro
+// (com loja, conversa contada ou escolhida — M-761: nada some), com o nome de
+// `plataformaInfo` e na ordem de `ordemDasPlataformas` (a mesma da barra).
+export function gruposDoResumo(resumo: Resumo | null | undefined, escolhidas: string[] = [], extras: readonly string[] = []): GrupoCaixa[] {
+  const grupos = gruposCaixa()
+  const conhecidas = new Set(grupos.flatMap((g) => g.plataformas))
+  const nosDados = [
+    ...(resumo?.lojas || []).map((l) => l.plataforma),
+    ...(resumo?.plataformas || []).map((p) => p.plataforma),
+    ...extras,
+    ...escolhidas,
+  ].map((c) => (c || '').trim().toLowerCase()).filter((c) => c && !conhecidas.has(c))
+  if (!nosDados.length) return grupos
+  const fora = ordemDasPlataformas(nosDados).map((c) => ({ valor: c, plataformas: [c], nome: nomeDoGrupo(c) }))
+  const antesDasFixas = grupos.length - GRUPOS_FIXOS.length
+  return [...grupos.slice(0, antesDasFixas), ...fora, ...grupos.slice(antesDasFixas)]
+}
+
 // Os chips da pessoa: a plataforma EXISTE para ela quando o /resumo traz uma
 // loja dela (o /resumo já vem no escopo da equipe), ou conversa esperando (o
 // "falta responder" ou o número do chip) — e a que está escolhida fica
@@ -163,7 +196,7 @@ export function chipsDoResumo(resumo: Resumo | null | undefined, atual = '', num
   const noModo = (g: GrupoCaixa) => !modos || (resumo.canais || []).some((c) => g.plataformas.includes(c.plataforma) && modos.includes(c.modo))
   // O número do Duoke também diz que existe (nenhum número some da tela).
   const pelaContagem = (g: GrupoCaixa) => numero === 'nao_lidas_duoke' && aguardandoDe(resumo, g.plataformas, numero) > 0
-  return GRUPOS_CAIXA
+  return gruposDoResumo(resumo, escolhidas, extras)
     .map((g) => ({ ...g, aguardando: aguardandoDe(resumo, g.plataformas) }))
     .filter((g) => g.plataformas.some((p) => comLoja.has(p)) || g.aguardando > 0 || pelaContagem(g) || escolhida(g))
     .map((g) => (numero === 'aguardando' ? g : { ...g, aguardando: aguardandoDe(resumo, g.plataformas, numero) }))

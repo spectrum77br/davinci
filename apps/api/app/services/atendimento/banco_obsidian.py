@@ -37,6 +37,7 @@ from sqlalchemy import select
 
 from app.services.atendimento import tipos_pergunta
 from app.services.atendimento.banco_respostas import ia_enviou_igual
+from app.services.atendimento.nome_plataforma import nome_no_texto
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -110,6 +111,8 @@ ORDEM_GRUPOS = (
     tipos_pergunta.GRUPO_CORTESIA,
     tipos_pergunta.INDEFINIDO,
 )
+# O rótulo de hoje; desde a M-763 (11/12/2026) vale o Nome do cadastro de
+# Plataforma e este fica para o código fora dele.
 PLATAFORMA_ROTULO = {
     "shopee": "Shopee",
     "ml": "Mercado Livre",
@@ -146,7 +149,7 @@ def nome_de_arquivo(texto: str) -> str:
 
 
 def _plat(p: str | None) -> str:
-    return PLATAFORMA_ROTULO.get(p or "", p or "")
+    return nome_no_texto(p, PLATAFORMA_ROTULO) or ""
 
 
 def _nota_tipo(tipo: str) -> str:

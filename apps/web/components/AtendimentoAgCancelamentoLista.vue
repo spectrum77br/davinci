@@ -25,8 +25,10 @@
 // Retomar (quem só lê vê o estado).
 //
 // Este bloco (não o setup) é o módulo dos ajudantes puros, testados em
-// tests/atendimento-troca-sugestoes.cjs — por isso só importa TIPO.
+// tests/atendimento-troca-sugestoes.cjs — por isso só importa TIPO (e a lista
+// de plataformas do menu da Caixa, M-761).
 import type { AgCancelamento, SugestoesTroca } from '~/components/AtendimentoPedido.vue'
+import { gruposCaixa } from '~/components/AtendimentoFiltroPlataforma.vue'
 import type { Troca } from '~/components/AtendimentoTroca.vue'
 
 export const URL_AG_CANCELAMENTO = '/api/atendimento/ag-cancelamento'
@@ -100,35 +102,25 @@ export function filtrosDaLista(porCodigo: Record<string, number> | null | undefi
 // FILTRO POR PLATAFORMA (08/10/2026, Eduardo: "coloque um filtro para mim
 // escolher por plataforma"; e no mesmo dia, como o da Caixa, um MENU igual ao
 // Duoke — um botão que abre a lista com a logo e quantos tem): acima dos motivos, só com as
-// plataformas que têm pedido na lista, na MESMA ordem dos chips da Caixa
-// (GRUPOS_CAIXA de AtendimentoFiltroPlataforma — o teste confere que não
-// divergem), cada uma com quantos pedidos tem. Plataforma que a tela não
-// conhece vai no fim, com o código cru.
-export const PLATAFORMAS_AG: { valor: string; nome: string }[] = [
-  { valor: 'ml', nome: 'Mercado Livre' },
-  { valor: 'shopee', nome: 'Shopee' },
-  { valor: 'tiktok', nome: 'TikTok' },
-  { valor: 'amazon', nome: 'Amazon' },
-  { valor: 'magalu', nome: 'Magalu' },
-  { valor: 'carrefour', nome: 'Carrefour' },
-  // A Netshoes (30/10/2026) está nos chips da Caixa (só e-mail, sem chat).
-  { valor: 'netshoes', nome: 'Netshoes' },
-  { valor: 'temu', nome: 'Temu' },
-  { valor: 'aliexpress', nome: 'AliExpress' },
-  { valor: 'site', nome: 'Sites' },
-  // O WhatsApp (19/10/2026) está nos chips da Caixa; aqui só aparece se algum
-  // pedido da lista vier dele (com o nome, não o código cru).
-  { valor: 'whatsapp', nome: 'WhatsApp' },
-]
+// plataformas que têm pedido na lista, cada uma com quantos pedidos tem.
+// DA MESMA FONTE DO MENU DA CAIXA (M-761, 11/12/2026; antes era uma cópia
+// fixa): os grupos de UMA plataforma de `gruposCaixa` — as do cadastro de
+// Plataforma, na ordem e com o Nome dele, e o WhatsApp fixo no fim (Redes,
+// duas plataformas, não entra). Plataforma que não está no cadastro vai no
+// fim, com o código cru.
+export function plataformasDoAg(): { valor: string; nome: string }[] {
+  return gruposCaixa().filter((g) => g.plataformas.length === 1).map((g) => ({ valor: g.valor, nome: g.nome }))
+}
 export function plataformasDaLista(pedidos: { plataforma: string | null }[] | null | undefined): { valor: string; nome: string; n: number }[] {
   const conta: Record<string, number> = {}
   for (const p of pedidos || []) {
     const k = (p.plataforma || '').trim().toLowerCase()
     if (k) conta[k] = (conta[k] || 0) + 1
   }
-  const conhecidas = PLATAFORMAS_AG.filter((x) => conta[x.valor]).map((x) => ({ ...x, n: conta[x.valor] }))
+  const lista = plataformasDoAg()
+  const conhecidas = lista.filter((x) => conta[x.valor]).map((x) => ({ ...x, n: conta[x.valor] }))
   const outras = Object.keys(conta)
-    .filter((k) => !PLATAFORMAS_AG.some((x) => x.valor === k))
+    .filter((k) => !lista.some((x) => x.valor === k))
     .sort()
     .map((k) => ({ valor: k, nome: k, n: conta[k] }))
   return [...conhecidas, ...outras]

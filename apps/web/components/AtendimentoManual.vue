@@ -758,7 +758,7 @@ function abrirLinha(r: Regra) {
         </div>
         <select v-model="filtroPlataforma" class="h-8 rounded-md border bg-background px-2 text-xs" aria-label="filtrar por plataforma">
           <option value="">todas as plataformas</option>
-          <option v-for="p in PLATAFORMAS_COM_CANAL" :key="p.value" :value="p.value">valem para {{ p.nome }}</option>
+          <option v-for="p in PLATAFORMAS_COM_CANAL" :key="p.value" :value="p.value">valem para {{ plataformaInfo(p.value).nome }}</option>
         </select>
         <Button size="sm" variant="outline" class="h-8" :disabled="carregando" title="recarregar o manual" aria-label="recarregar o manual" data-acao="atualizar" @click="atualizar()">
           <RotateCcw class="size-4" :class="{ 'animate-spin': carregando }" />
@@ -963,7 +963,7 @@ function abrirLinha(r: Regra) {
         </select>
         <select v-model="filtroFatos.plataforma" class="h-8 rounded-md border bg-background px-2 text-xs" aria-label="filtrar fatos pela plataforma">
           <option value="">toda plataforma</option>
-          <option v-for="p in PLATAFORMAS_COM_CANAL" :key="p.value" :value="p.value">{{ p.nome }}</option>
+          <option v-for="p in PLATAFORMAS_COM_CANAL" :key="p.value" :value="p.value">{{ plataformaInfo(p.value).nome }}</option>
         </select>
         <input v-model="filtroFatos.busca" class="h-8 w-44 rounded-md border bg-background px-2 text-xs" placeholder="buscar no texto…" aria-label="buscar no texto dos fatos" maxlength="200" />
         <Button size="sm" variant="outline" class="h-8" :disabled="carregandoFatos" title="recarregar os fatos" aria-label="recarregar os fatos" @click="carregarFatos()">
@@ -1011,7 +1011,7 @@ function abrirLinha(r: Regra) {
               </select>
               <select v-if="novoFato.vale === 'plataforma'" v-model="novoFato.plataforma" class="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" aria-label="qual plataforma">
                 <option value="" disabled>escolha a plataforma</option>
-                <option v-for="p in PLATAFORMAS_COM_CANAL" :key="p.value" :value="p.value">{{ p.nome }}</option>
+                <option v-for="p in PLATAFORMAS_COM_CANAL" :key="p.value" :value="p.value">{{ plataformaInfo(p.value).nome }}</option>
               </select>
               <select v-else-if="novoFato.vale === 'marca'" v-model="novoFato.marca" class="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" aria-label="qual marca">
                 <option value="" disabled>escolha a marca</option>

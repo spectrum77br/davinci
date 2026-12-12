@@ -60,9 +60,11 @@ from app.routers.atendimento import _nomes_das_lojas
 from app.routers.mail import MailReader, readable_mailbox
 from app.security.cipher import decrypt_json
 from app.services import mail_bridge_sync
+from app.services import plataformas as cadastro_plataformas
 from app.services.atendimento import acesso, separa_email
 from app.services.atendimento import lojas as lojas_svc
 from app.services.atendimento.escopo import escopo_do_atendimento
+from app.services.atendimento.nome_plataforma import nome_no_texto
 from app.services.mail_atendimento import administracao as mail_admin
 from app.services.mail_atendimento import indice, pastas, ponte, regras, rotear
 
@@ -80,7 +82,10 @@ _RE_LOJA = re.compile(rf"^([fim]:{_UUID}|sem_loja|seguranca|privado)$")
 _RE_ANTES = re.compile(rf"^(\d{{1,20}})_({_UUID})$")
 _EPOCA = datetime(1970, 1, 1, tzinfo=UTC)
 _MICRO = timedelta(microseconds=1)
-# A plataforma curta do selo ("JLAS2 · ML").
+# A plataforma curta do selo ("JLAS2 · ML"): desde a M-763 (11/12/2026) é o
+# Nome do cadastro de Plataforma (Carrefour e Netshoes ganham "· Carrefour" e
+# "· Netshoes"); esta é a de hoje, que vale para o código fora do cadastro (o
+# que não está aqui nem lá fica sem sigla, como antes).
 SIGLA = {
     "ml": "ML",
     "shopee": "Shopee",
@@ -213,9 +218,11 @@ async def rotulos(session: AsyncSession, chaves: set[str], cad: rotear.Cadastro)
         else {}
     )
     nomes = await _nomes_das_lojas(session, set(todas_integs))
+    # A leitura do cadastro, uma vez por chamada (o nome renomeado aparece na hora).
+    await cadastro_plataformas.plataformas_do_cadastro(session)
 
     def selo_de_loja(nome: str, plataforma: str | None) -> dict:
-        sigla = SIGLA.get(plataforma or "")
+        sigla = nome_no_texto(plataforma, SIGLA, cru=False) if plataforma else None
         return {
             "tipo": indice.SELO_LOJA,
             "rotulo": f"{nome} · {sigla}" if sigla else nome,

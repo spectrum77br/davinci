@@ -108,6 +108,7 @@ from app.services.atendimento.constantes import (
     NOTA_BAIXA_AVALIACAO,
     PLATAFORMAS_AVALIACAO,
 )
+from app.services.atendimento.nome_plataforma import nome_no_texto
 
 logger = structlog.get_logger()
 
@@ -181,6 +182,9 @@ MOTIVO_ETIQUETA_RESPONDIDA = "avaliação respondida"
 MOTIVO_ETIQUETA_DAVINCI = "resposta enviada pelo DaVinci"
 MOTIVO_ETIQUETA_TRATADA = "avaliação marcada como tratada"
 
+# O nome de hoje: é o que vai para a IA no contexto (`resumo_para_contexto`,
+# não muda). O cartão da tela usa o Nome do cadastro de Plataforma (M-763,
+# 11/12/2026) e este fica para o código fora dele.
 NOME_PLATAFORMA = {SHOPEE: "Shopee", ML: "Mercado Livre"}
 # O aviso da caixa de resposta (RF8: "a resposta é pública; avisar").
 AVISO_RESPOSTA_PUBLICA = (
@@ -1642,7 +1646,7 @@ def para_tela(
     return {
         "id": a.id,
         "plataforma": a.plataforma,
-        "plataforma_nome": NOME_PLATAFORMA.get(a.plataforma, a.plataforma),
+        "plataforma_nome": nome_no_texto(a.plataforma, NOME_PLATAFORMA),
         "comentario_id": a.comentario_id,
         "pedido": a.pedido,
         "item_id": a.item_id,
@@ -1698,6 +1702,8 @@ async def resumo_para_contexto(
             {
                 "id": str(a.id),
                 "plataforma": NOME_PLATAFORMA.get(a.plataforma, a.plataforma),
+                # O código (M-763): a tela decide por ele, não pelo nome.
+                "plataforma_codigo": a.plataforma,
                 "estrelas": int(a.estrelas),
                 "pedido": a.pedido,
                 "do_pedido": do_pedido,

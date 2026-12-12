@@ -19,7 +19,7 @@
 // - cortada, o número de "Todas · Shopee" é o da plataforma no /resumo (o
 //   mesmo do botão do topo e da lista: conta também a conversa sem loja
 //   identificada, que não tem linha na barra).
-import { GRUPOS_CAIXA, PLATAFORMAS_SO_EMAIL, aguardandoDe, corteDaBarra, numeroDe, plataformasDoValor, topoDoValor } from '~/components/AtendimentoFiltroPlataforma.vue'
+import { PLATAFORMAS_SO_EMAIL, aguardandoDe, corteDaBarra, gruposCaixa, numeroDe, ordemDasPlataformas, plataformasDoValor, topoDoValor } from '~/components/AtendimentoFiltroPlataforma.vue'
 import type { FiltrosLista } from '~/components/AtendimentoLista.vue'
 import { lojaNosModos, nomeDoGrupo } from '~/components/AtendimentoPlataforma.vue'
 
@@ -44,7 +44,7 @@ export function gruposVisiveis<G extends { plataforma: string }>(grupos: G[], co
 }
 // "Shopee", "Redes" — o nome do menu do topo para o corte.
 export function nomeDoCorte(corte: string[]): string {
-  const g = GRUPOS_CAIXA.find((x) => x.plataformas.join(',') === corte.join(','))
+  const g = gruposCaixa().find((x) => x.plataformas.join(',') === corte.join(','))
   return g ? g.nome : corte.map((p) => nomeDoGrupo(p)).join(' + ')
 }
 // A linha "Todas · Shopee" está acesa: a plataforma do corte inteira, sem
@@ -472,13 +472,13 @@ const emit = defineEmits<{
   (e: 'abrirEmail', escolha: EscolhaEmail, email: EmailDaCaixa): void
 }>()
 
-// Ordem do Duoke: Shopee, TikTok, Mercado Livre; depois as que o Duoke não
-// tem — Amazon, Magalu e Carrefour (por API, como as de cima), as lojas do robô (Temu,
-// AliExpress) —, os sites, as redes (Instagram com o Direct, Facebook) e o
-// WhatsApp (19/10/2026, o Zap): UMA linha por número — o /resumo manda cada
-// número com o `externo_ref` dele ("zap:<phone_number_id>"), e a linha filtra
-// a lista por ela, como o site.
-const ORDEM = ['shopee', 'tiktok', 'ml', 'amazon', 'magalu', 'carrefour', 'temu', 'aliexpress', 'site', 'instagram', 'facebook', 'whatsapp']
+// A ORDEM DOS GRUPOS é a do menu Plataforma do topo (M-761, 11/12/2026; antes
+// era a do Duoke, Shopee primeiro): as plataformas do cadastro, na ordem dele;
+// depois as que estão nas lojas e não no cadastro (A–Z); no fim as redes
+// (Instagram com o Direct, Facebook) e o WhatsApp (19/10/2026, o Zap): UMA
+// linha por número — o /resumo manda cada número com o `externo_ref` dele
+// ("zap:<phone_number_id>"), e a linha filtra a lista por ela, como o site.
+// Sem grupo vazio (`ordemDasPlataformas` só devolve as que têm loja).
 
 type LojaBarra = {
   // Chave da linha: o integration_id; a loja do robô que vier sem integração
@@ -696,9 +696,9 @@ const grupos = computed<Grupo[]>(() => {
     ? [...chat, ...lojasSoEmail.value, ...sitesSoEmail.value].filter((l) => !!emailsDe(l))
     : [...chat, ...lojasSoEmail.value, ...sitesSoEmail.value]
   for (const l of base) porPlat.set(l.plataforma, [...(porPlat.get(l.plataforma) || []), l])
-  const ordem = [...ORDEM, ...[...porPlat.keys()].filter((p) => !ORDEM.includes(p)).sort()]
-  return ordem
-    .filter((p) => porPlat.has(p))
+  const ordem = ordemDasPlataformas(porPlat.keys()).filter((p) => porPlat.has(p))
+  // A loja sem código de plataforma fica no fim, como antes (nenhuma linha some).
+  return [...ordem, ...[...porPlat.keys()].filter((p) => !ordem.includes(p))]
     .map((p) => {
       const ls = (porPlat.get(p) || []).slice().sort((a, b) => a.conta.localeCompare(b.conta, 'pt-BR'))
       return { plataforma: p, nome: nomeDoGrupo(p), lojas: ls, nao_lidas: ls.reduce((s, l) => s + (l.apagada ? 0 : l.nao_lidas), 0) }

@@ -254,15 +254,18 @@ export function podeMarcarTratada(a: Pick<AvaliacaoLoja, 'pendente' | 'respondid
 
 // O painel do pedido sem o cartão (a rota falhou ou ainda não respondeu): o
 // resumo do contexto (nota e estado, sem texto nem foto) no mesmo formato.
-// O contexto manda o NOME da plataforma ("Shopee", "Mercado Livre"); a tela
-// decide pelo código.
+// O contexto manda o NOME da plataforma ("Shopee", "Mercado Livre" — é o
+// texto que vai para a IA) e, desde a M-763 (11/12/2026), o CÓDIGO em
+// `plataforma_codigo`: a tela decide pelo código. O nome → código fica só
+// para a resposta antiga (sem o campo).
 const CODIGO_DO_NOME: Record<string, string> = { shopee: 'shopee', 'mercado livre': 'ml', ml: 'ml' }
 export function doContexto(c: AvaliacaoContexto): AvaliacaoLoja {
   const estrelas = Number(c.estrelas) || 0
   const nome = String(c.plataforma || '').trim()
+  const codigo = String(c.plataforma_codigo || '').trim().toLowerCase()
   return {
     id: String(c.id),
-    plataforma: CODIGO_DO_NOME[nome.toLowerCase()] || nome.toLowerCase(),
+    plataforma: codigo || CODIGO_DO_NOME[nome.toLowerCase()] || nome.toLowerCase(),
     plataforma_nome: nome,
     comentario_id: '',
     pedido: c.pedido ?? null,

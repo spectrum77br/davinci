@@ -8,6 +8,7 @@
 // línguas. Os códigos (plataforma, canal, modo, origem, status) são os de
 // apps/api/app/services/atendimento/constantes.py.
 import { onBeforeUnmount, onMounted, reactive, ref, type InjectionKey } from 'vue'
+import { usePlataformas } from '~/composables/usePlataformas'
 
 // ─── contrato da API (spec seção 6) ─────────────────────────────────────────
 export type Flags = {
@@ -468,7 +469,10 @@ export type Contexto = {
 }
 export type AvaliacaoContexto = {
   id: string
+  // O NOME ("Mercado Livre": o texto que vai para a IA) e o CÓDIGO (M-763,
+  // 11/12/2026: a tela decide por ele; a resposta antiga não manda).
   plataforma: string
+  plataforma_codigo?: string
   estrelas: number
   pedido: string | null
   do_pedido: boolean
@@ -845,10 +849,44 @@ export const MODOS_EXTERNOS: Record<string, string[]> = {
   whatsapp: ['observar', 'humano'],
 }
 
+// O CADASTRO de Plataforma (M-756, Cadastros › Contas › Plataforma; M-761/762,
+// 11/12/2026): o CÓDIGO (ml, shopee…) continua a chave de tudo o que se grava,
+// compara, filtra ou vai no endereço; só o NOME que aparece vem do cadastro
+// (`usePlataformas`, que lê GET /api/plataformas uma vez e, sem a leitura, usa
+// as 11 de reserva). Instagram, Facebook e WhatsApp não são do cadastro: ficam
+// fixos (nome, sigla, cor e "do Instagram" de sempre), como o grupo "Sites".
+export const PLATAFORMAS_FIXAS: readonly string[] = ['instagram', 'facebook', 'whatsapp']
+export type PlataformaDoCadastro = { codigo: string; nome: string; ordem: number }
+// As do cadastro, na ordem dele (sem as fixas acima).
+export function plataformasDoCadastro(): PlataformaDoCadastro[] {
+  return (usePlataformas().lista() || []).filter((p) => p && p.codigo && !PLATAFORMAS_FIXAS.includes(p.codigo))
+}
+// O Nome do cadastro, ou null quando o código não está nele (fora do cadastro:
+// cada tela mostra o que mostrava antes — nada some).
+export function nomeNoCadastro(codigo: string | null | undefined): string | null {
+  const cod = (codigo || '').trim().toLowerCase()
+  if (!cod || !plataformasDoCadastro().some((p) => p.codigo === cod)) return null
+  return usePlataformas().nome(cod) || null
+}
+const COR_DESCONHECIDA = 'bg-gray-400 dark:bg-gray-500'
+
+// O nome que aparece vem do cadastro; a sigla curta, a cor e o artigo ("da",
+// "do") das plataformas de hoje ficam (o cadastro não tem esses campos): "do
+// ML", "da Shopee"; o site continua "do site". A do cadastro que a tela não
+// conhecia (Netshoes, Shein, uma nova) usa o selo cinza de "desconhecida", com
+// o Nome do cadastro no nome, na sigla e no "de <Nome>". Fora do cadastro,
+// como antes (o código cru, ou o nome de hoje das que a tela já conhecia).
 export function plataformaInfo(codigo: string | null | undefined): PlataformaInfo {
   const cod = (codigo || '').trim().toLowerCase()
-  return PLATAFORMAS_ATENDIMENTO.find((p) => p.value === cod)
-    ?? { value: cod, nome: cod || '—', curto: cod || '—', cor: 'bg-gray-400 dark:bg-gray-500', de: cod ? `de ${cod}` : 'da plataforma' }
+  const hoje = PLATAFORMAS_ATENDIMENTO.find((p) => p.value === cod)
+  const nome = PLATAFORMAS_FIXAS.includes(cod) ? null : nomeNoCadastro(cod)
+  if (hoje) {
+    if (!nome) return hoje
+    const artigo = hoje.de.split(' ')[0]
+    return { ...hoje, nome, de: cod === 'site' ? hoje.de : `${artigo} ${nome}` }
+  }
+  if (nome) return { value: cod, nome, curto: nome, cor: COR_DESCONHECIDA, de: `de ${nome}` }
+  return { value: cod, nome: cod || '—', curto: cod || '—', cor: COR_DESCONHECIDA, de: cod ? `de ${cod}` : 'da plataforma' }
 }
 
 // ─── Temu e AliExpress: lidos pelo robô, respondidos no Seller Center ───────

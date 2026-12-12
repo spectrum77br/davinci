@@ -428,7 +428,7 @@ async function sincronizar() {
       </div>
       <select v-model="plataforma" class="h-9 rounded-md border bg-background px-2 text-sm" aria-label="plataforma">
         <option value="">todas plataformas</option>
-        <option v-for="p in plataformasDaAba" :key="p.value" :value="p.value">{{ p.nome }}</option>
+        <option v-for="p in plataformasDaAba" :key="p.value" :value="p.value">{{ plataformaInfo(p.value).nome }}</option>
       </select>
       <div class="ml-auto flex items-center gap-2">
         <Button size="sm" variant="outline" :disabled="carregando" @click="carregar">

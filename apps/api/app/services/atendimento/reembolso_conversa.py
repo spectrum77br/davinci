@@ -102,7 +102,9 @@ _RETRATO_CANCELADO = {
     "shopee": frozenset({"CANCELLED"}),
     "ml": frozenset({"cancelled", "partially_refunded"}),
 }
-_NOME_PLATAFORMA = {**reclamacoes.NOME_PLATAFORMA}
+# O nome da plataforma nos motivos: o do cadastro (M-763, 11/12/2026), o mesmo
+# da reclamação (`reclamacoes.nome_plataforma`); fora dele, o de hoje.
+_nome_plataforma = reclamacoes.nome_plataforma
 
 
 class ReembolsoRecusado(Exception):  # noqa: N818 — nome do domínio, como EnvioRecusado
@@ -338,7 +340,7 @@ def reembolso_da_reclamacao(r: AtendimentoReclamacao) -> str | None:
     """
     status = (r.status or "").strip()
     dados = r.dados if isinstance(r.dados, dict) else {}
-    nome = _NOME_PLATAFORMA.get(r.plataforma, r.plataforma)
+    nome = _nome_plataforma(r.plataforma)
     rotulo = reclamacoes.status_para_tela(r) or status
     if r.plataforma == "shopee":
         from app.services.atendimento.reclamacoes_devolucoes import SHOPEE_REEMBOLSADA
@@ -369,7 +371,7 @@ def reembolso_do_retrato(plataforma: str | None, retrato: Any) -> str | None:
         return None
     if not retrato.get("pago_em") and valor_pago_do_retrato(retrato) is None:
         return None  # nunca foi pago: não houve dinheiro a devolver
-    nome = _NOME_PLATAFORMA.get(plataforma or "", plataforma)
+    nome = _nome_plataforma(plataforma) if plataforma else plataforma
     texto = str(retrato.get("status_texto") or "").strip() or status
     return f"{nome}: pedido {texto.lower()} depois de pago"
 

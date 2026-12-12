@@ -14,6 +14,7 @@
 // Admin vê tudo sem marcar nada; quem não é admin e não tem loja não vê nenhuma.
 // Só admin abre a tela (middleware `admin` da página) e a API confere de novo.
 // Funções puras aqui em cima (tests/usuario-lojas-atendimento.cjs).
+import { usePlataformas } from '~/composables/usePlataformas'
 
 export type LojaParaVincular = {
   chave: string
@@ -31,19 +32,14 @@ export type LojasDaPessoa = {
   outros: Record<string, string[]>
 }
 
-export const PLATAFORMAS: Record<string, string> = {
-  shopee: 'Shopee',
-  ml: 'Mercado Livre',
-  tiktok: 'TikTok',
-  amazon: 'Amazon',
-  magalu: 'Magalu',
-  shein: 'Shein',
-  temu: 'Temu',
-  aliexpress: 'AliExpress',
-  carrefour: 'Carrefour',
-  netshoes: 'Netshoes',
+// O nome do grupo (e o texto da busca) é o do cadastro de Plataforma (M-762,
+// 11/12/2026; Cadastros › Contas › Plataforma — sem a leitura, as 11 de
+// reserva). Fora do cadastro: a 1ª letra maiúscula, como antes.
+export function nomeDaPlataforma(p: string): string {
+  const plataformas = usePlataformas()
+  if (p && plataformas.lista().some((x) => x.codigo === p)) return plataformas.nome(p)
+  return p ? p[0].toUpperCase() + p.slice(1) : '—'
 }
-export const nomeDaPlataforma = (p: string) => PLATAFORMAS[p] || (p ? p[0].toUpperCase() + p.slice(1) : '—')
 
 // A loja está marcada quando TODAS as chaves dela estão na seleção.
 export function marcada(loja: LojaParaVincular, selecao: Set<string>): boolean {

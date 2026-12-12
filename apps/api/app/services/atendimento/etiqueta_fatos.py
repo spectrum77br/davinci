@@ -165,6 +165,7 @@ from app.services.atendimento.constantes import (
 )
 from app.services.atendimento.contexto import _chaves_do_pedido
 from app.services.atendimento.etiqueta import FatosEtiqueta
+from app.services.atendimento.nome_plataforma import nome_no_texto
 from app.services.bling_situacoes import (
     SITUACAO_AGUARDANDO_CANCELAMENTO_STR,
     SITUACAO_AGUARDANDO_DEVOLUCAO_STR,
@@ -194,7 +195,8 @@ _APELIDOS_PLATAFORMA = {
 # chega pela tabela (a busca do ML lê TODAS as abertas da conta).
 SUBSTATUS_ML_RECLAMACAO = frozenset({"blocked_by_claim", "blocked_by_mediation"})
 
-# Nome da plataforma no motivo ("aberta no ML").
+# Nome da plataforma no motivo ("aberta no ML"): desde a M-763 (11/12/2026) o
+# do cadastro de Plataforma; este é o texto de hoje, que vale fora dele.
 _NOME_PLATAFORMA = {
     "ml": "ML",
     "shopee": "Shopee",
@@ -756,7 +758,7 @@ def _motivo_reclamacao(r: AtendimentoReclamacao) -> str:
         dados = r.dados if isinstance(r.dados, dict) else {}
         nome = reivindicacao.NOME_TIPO.get(str(dados.get("tipo_caso") or ""), "Reclamação")
         return f"{nome} do pedido {r.pedido_marketplace or '?'} aberta na Amazon"
-    plataforma = _NOME_PLATAFORMA.get(r.plataforma, r.plataforma)
+    plataforma = nome_no_texto(r.plataforma, _NOME_PLATAFORMA)
     tipo = _NOME_TIPO.get(r.tipo, "Reclamação")
     return f"{tipo} {r.externo_id} aberta no {plataforma}"
 

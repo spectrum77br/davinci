@@ -34,6 +34,7 @@ import {
   PLATAFORMAS_COM_CANAL,
   canaisDa,
   categoriaLabel,
+  plataformaInfo,
   type Categoria,
 } from '~/components/AtendimentoPlataforma.vue'
 
@@ -99,7 +100,7 @@ function aoMudarPrioridade(e: Event) {
         <div class="flex gap-1.5">
           <select v-model="form.plataforma" class="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" aria-label="vale para qual plataforma" @change="aoMudarPlataforma">
             <option value="">todas as contas</option>
-            <option v-for="p in PLATAFORMAS_COM_CANAL" :key="p.value" :value="p.value">{{ p.nome }}</option>
+            <option v-for="p in PLATAFORMAS_COM_CANAL" :key="p.value" :value="p.value">{{ plataformaInfo(p.value).nome }}</option>
           </select>
           <select v-if="canaisDa(form.plataforma).length > 1" v-model="form.canal" class="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" aria-label="caixa">
             <option value="">todas as caixas</option>

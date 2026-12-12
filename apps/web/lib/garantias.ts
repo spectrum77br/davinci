@@ -15,6 +15,8 @@
 // O status do PAINEL (06/11/2026): pelo fim único da garantia. `sem_garantia`
 // (decisão do dono, 06/11/2026: "se for avulso não tem garantia") = o prazo 0
 // na Tabela de Preços — vale antes dos outros (com ou sem entrega).
+import { codigoDaPlataforma, usePlataformas } from '~/composables/usePlataformas'
+
 export type StatusGarantia = 'aguardando_entrega' | 'ativa' | 'expirada' | 'sem_prazo' | 'sem_garantia'
 export type FiltroStatus = 'todos' | StatusGarantia | 'entregue_sem_data' | 'vence_30d'
 export type Cobertura = 'coberto' | 'fora_da_garantia' | 'sem_data_de_entrega'
@@ -632,13 +634,17 @@ export const CAMPOS_LOG: Record<string, string> = {
   pedido_de_garantia: 'Pedido de garantia',
 }
 
-const NOMES_PLATAFORMA: Record<string, string> = {
-  ml: 'Mercado Livre', mercadolivre: 'Mercado Livre', shopee: 'Shopee', tiktok: 'TikTok', amazon: 'Amazon',
-  magalu: 'Magalu', temu: 'Temu', aliexpress: 'AliExpress', site: 'Site', instagram: 'Instagram',
-}
+// O nome da plataforma é o do cadastro de Plataforma (M-762, 11/12/2026;
+// Cadastros › Contas › Plataforma, `usePlataformas` — sem a leitura, as 11 de
+// reserva): ML, Shopee… 'mercadolivre' continua valendo ml; o Instagram não é
+// do cadastro e fica "Instagram". Fora do cadastro, o código, como antes.
+const NOMES_FIXOS: Record<string, string> = { instagram: 'Instagram' }
 export function nomePlataforma(p: string | null | undefined): string {
   if (!p) return ''
-  return NOMES_PLATAFORMA[p.toLowerCase()] || p
+  const cod = codigoDaPlataforma(p)
+  if (NOMES_FIXOS[cod]) return NOMES_FIXOS[cod]
+  const plataformas = usePlataformas()
+  return plataformas.lista().some((x) => x.codigo === cod) ? plataformas.nome(cod) : p
 }
 
 // ─── erros ──────────────────────────────────────────────────────────────────

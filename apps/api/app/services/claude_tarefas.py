@@ -67,6 +67,7 @@ from app.models.instagram_dm import (
     DmMensagem,
 )
 from app.services.alerts import emit_alert
+from app.services.atendimento.nome_plataforma import nome_no_texto
 from app.services.bling_situacoes import SITUACAO_CANCELADO
 from app.services.chamados import lookup_pedido
 from app.services.devolution_stock_return import ESTOQUE_PENDENTES, status_estoque
@@ -732,6 +733,8 @@ _CANAL_TEXTO = {
     "comentario": "comentário",
     "zap": "WhatsApp",
 }
+# O texto de hoje; desde a M-763 (11/12/2026) a plataforma sai com o Nome do
+# cadastro de Plataforma ("site" e os canais externos ficam como estão).
 _PLATAFORMA_TEXTO = {
     "ml": "Mercado Livre",
     "shopee": "Shopee",
@@ -768,7 +771,7 @@ def linha_da_conversa(
     `avisos` = (quando, assunto), do mais velho ao mais novo.
     """
     canal = _CANAL_TEXTO.get(c.canal, c.canal or "?")
-    plataforma = _PLATAFORMA_TEXTO.get(c.plataforma, c.plataforma or "?")
+    plataforma = nome_no_texto(c.plataforma, _PLATAFORMA_TEXTO) or "?"
     cabeca = f"{canal} {plataforma}" + (f" ({c.conta})" if c.conta else "")
     partes = [cabeca + (" [aba E-mail]" if de_email else " [Caixa]")]
     if c.aguardando_resposta:

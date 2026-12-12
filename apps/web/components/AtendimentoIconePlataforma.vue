@@ -20,9 +20,14 @@
 // desenho próprio, só a cor da marca; NÃO o `Zap` do lucide, que é um raio e
 // já é o ícone das Automáticas).
 import { computed, useId } from 'vue'
+import { usePlataformas } from '~/composables/usePlataformas'
 
-// Nome para o leitor de tela. Cópia curta de propósito: importar de
-// AtendimentoPlataforma.vue faria um ciclo (o chip de lá usa este ícone).
+// Nome para o leitor de tela e o title. Desde a M-762 (11/12/2026) vem do
+// cadastro de Plataforma (`usePlataformas`, direto do composable: importar de
+// AtendimentoPlataforma.vue faria um ciclo — o chip de lá usa este ícone).
+// Instagram, Facebook e WhatsApp não são do cadastro: nome fixo. Fora do
+// cadastro, o nome de hoje (abaixo) ou o código.
+const FIXOS: Record<string, string> = { instagram: 'Instagram', facebook: 'Facebook', whatsapp: 'WhatsApp' }
 const NOMES: Record<string, string> = {
   shopee: 'Shopee',
   ml: 'Mercado Livre',
@@ -47,10 +52,17 @@ const props = withDefaults(defineProps<{
 }>(), { tamanho: 16, decorativo: false })
 
 const cod = computed(() => (props.plataforma || '').trim().toLowerCase())
-const nome = computed(() => NOMES[cod.value] || cod.value || 'plataforma')
+const plataformas = usePlataformas()
+const nome = computed(() => {
+  const c = cod.value
+  if (FIXOS[c]) return FIXOS[c]
+  const doCadastro = c && plataformas.lista().some((p) => p.codigo === c) ? plataformas.nome(c) : ''
+  return doCadastro || NOMES[c] || c || 'plataforma'
+})
 // O degradê do Instagram precisa de id único na página (vários ícones juntos).
 const gradId = `atd-ig-${useId()}`
-const letra = computed(() => (cod.value[0] || '?').toUpperCase())
+// A bolinha cinza da plataforma sem desenho (uma nova do cadastro): a inicial do Nome.
+const letra = computed(() => ((nome.value !== 'plataforma' ? nome.value : cod.value)[0] || '?').toUpperCase())
 </script>
 
 <template>

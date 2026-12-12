@@ -225,6 +225,7 @@ from app.schemas.atendimento import (
     SincronizarOut,
     SugestaoOut,
 )
+from app.services import plataformas as cadastro_plataformas
 from app.services import vigia_leitura_atendimento
 from app.services.atendimento import (
     acesso,
@@ -3149,7 +3150,13 @@ async def listar_conversas(
     etiqueta = (etiqueta or "").strip().lower() or None
     externo_ref = (externo_ref or "").strip() or None
     if any(p not in PLATAFORMAS_LISTA for p in plataformas):
-        raise HTTPException(422, detail={"code": "plataforma_invalida"})
+        # M-761 (11/12/2026): além das de sempre, qualquer código do cadastro de
+        # Plataforma, lido NA HORA (a incluída agora vale sem publicar código).
+        # Sem leitor, a lista do chat vem vazia (como a Netshoes).
+        lidas = await cadastro_plataformas.plataformas_do_cadastro(session)
+        do_cadastro = {p["codigo"] for p in lidas}
+        if any(p not in PLATAFORMAS_LISTA and p not in do_cadastro for p in plataformas):
+            raise HTTPException(422, detail={"code": "plataforma_invalida"})
     if externo_ref and canais_externos.partes(externo_ref) is None:
         raise HTTPException(422, detail={"code": "externo_ref_invalido"})
     if filtro not in FILTROS:

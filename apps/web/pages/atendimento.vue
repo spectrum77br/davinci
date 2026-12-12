@@ -22,7 +22,7 @@ import type { FiltrosLista } from '~/components/AtendimentoLista.vue'
 import type { ContagensDeConversa } from '~/components/AtendimentoLojas.vue'
 import { emailsDoSite, gruposDoSite, sitesSemANaoLida } from '~/components/AtendimentoLojas.vue'
 import type { EmailDaCaixa, EmailsDaLoja, EscolhaEmail, GrupoDaBarra, SiteDaBarra } from '~/components/AtendimentoLojas.vue'
-import { GRUPOS_CAIXA, plataformasDoValor, topoDoValor } from '~/components/AtendimentoFiltroPlataforma.vue'
+import { gruposCaixa, plataformasDoValor, topoDoValor } from '~/components/AtendimentoFiltroPlataforma.vue'
 
 // FASE DE OBSERVAÇÃO (SO_ADMIN em apps/api/app/routers/atendimento.py): a
 // mesma trava do menu (AppSidebar) e da API. Desde 07/10/2026 ("pode liberar
@@ -248,7 +248,7 @@ async function zerarNaoLidas() {
   const plataformas = loja ? [] : plataformasDoValor(filtros.value.plataforma || filtros.value.plataforma_topo)
   const achada = loja ? (resumo.value?.lojas || []).find((l) => l.integration_id === loja) : null
   const nome = achada?.conta || achada?.integracao || 'escolhida'
-  const grupo = GRUPOS_CAIXA.find((g) => plataformas.length && plataformas.every((p) => g.plataformas.includes(p)))
+  const grupo = gruposCaixa().find((g) => plataformas.length && plataformas.every((p) => g.plataformas.includes(p)))
   const alvo = loja ? `da conta ${nome}` : plataformas.length ? `de ${grupo?.nome || plataformas.join(', ')}` : 'de todas as contas'
   if (!confirm(`Zerar as não lidas ${alvo}?\n\nComo o "Limpar não lidas" do Duoke: as conversas ficam como vistas no DaVinci e os números contam só o que chegar depois. Nada muda na Shopee, no Mercado Livre nem no TikTok.`)) return
   zerando.value = true
