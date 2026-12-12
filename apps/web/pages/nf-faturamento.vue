@@ -5,7 +5,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, Download, FileDown, FileText, L
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
-import { isoToday } from '~/lib/date'
+import { isoDateBrt, isoToday } from '~/lib/date'
 
 // M-807 (11/12/2026, Prévia 146, 1 de 3): o Faturamento NF recebe as colunas da Logística › Notas
 // fiscais, UMA linha por pedido (casando pelo número do pedido), sem as colunas de Etiqueta, e a
@@ -71,6 +71,7 @@ type NotaLinha = {
   pedido_bling: string
   pedido_marketplace: string | null
   data_envio: string | null
+  envio_com_hora?: boolean
   loja: string | null
   plataforma: string | null
   sku: string | null
@@ -186,6 +187,12 @@ function escolherData(v: EscolhaData) {
     periodoAte.value = i.ate
   }
 }
+// A caixinha da Data é escolha de uma só: clicar de novo na marcada não a desmarca.
+function marcarData(e: Event, v: EscolhaData) {
+  const caixa = e.target as HTMLInputElement | null
+  if (caixa) caixa.checked = true
+  escolherData(v)
+}
 function mudouPeriodo() {
   escolhaData.value = 'periodo'
 }
@@ -218,6 +225,15 @@ const ROTULO_PLATAFORMA: Record<string, string> = {
 function rotuloPlataforma(codigo: string | null): string | null {
   if (!codigo) return null
   return ROTULO_PLATAFORMA[codigo] ?? codigo.replace(/\w+/g, (p) => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase())
+}
+
+// O dia do envio da Notas fiscais: com etiqueta é o horário dela (UTC), então o dia é o de Brasília
+// (a etiqueta das 21h às 23h59 não pode cair no dia seguinte); sem etiqueta já é o dia.
+function diaDoEnvio(n: NotaLinha): string | null {
+  if (!n.data_envio) return null
+  if (!n.envio_com_hora) return n.data_envio.slice(0, 10)
+  const d = new Date(n.data_envio)
+  return Number.isNaN(d.getTime()) ? n.data_envio.slice(0, 10) : isoDateBrt(d)
 }
 
 function juntar(fat: Row[], notas: NotaLinha[], por: PorData): Linha[] {
@@ -256,7 +272,7 @@ function juntar(fat: Row[], notas: NotaLinha[], por: PorData): Linha[] {
         sku: n.sku,
         produto: n.produto,
         valor: n.valor,
-        data_envio: n.data_envio ? n.data_envio.slice(0, 10) : null,
+        data_envio: diaDoEnvio(n),
         nf_embalagem: n.nf_embalagem,
         nf_produto: n.nf_produto,
         pedido_cancelado: !!n.pedido_cancelado,
@@ -300,19 +316,31 @@ async function load() {
   }
   const linhasFat = fat.status === 'fulfilled' ? fat.value : []
   cortado.value = linhasFat.length >= LIMITE
-  rows.value = juntar(linhasFat, notas.status === 'fulfilled' ? notas.value : [], por)
+  // Sem o Faturamento, as notas sozinhas não viram linhas: pareceriam pedidos sem cadastro de NF.
+  rows.value = fat.status === 'fulfilled' ? juntar(linhasFat, notas.status === 'fulfilled' ? notas.value : [], por) : []
+  // Linha que só a Notas fiscais tem nunca fica marcada (não vai para Enfileirar nem Gerar planilha).
+  const soNotas = new Set(rows.value.filter((r) => r.soNotas).map((r) => r.pedido_bling))
+  if ([...selected.value].some((n) => soNotas.has(n))) selected.value = new Set([...selected.value].filter((n) => !soNotas.has(n)))
   loading.value = false
 }
-load()
+// Lê só no navegador: no servidor do Nuxt as duas leituras pesadas rodariam à toa (o resultado não
+// vai para a página) e o navegador leria tudo de novo.
+onMounted(() => {
+  void load()
+})
 // A Data trocada relê; o mesmo período (outra escolha que dá as mesmas datas) não.
 watch(
   () => [porData.value, intervalo.value?.de ?? '', intervalo.value?.ate ?? ''].join('|'),
   () => load(),
 )
+// O Atualizar traz o "hoje" de agora (tela aberta de um dia para o outro): os atalhos regravam De/Até
+// e o Dia da compra lê as notas até hoje. Se o período mudou, o watch relê; senão relê aqui.
 function atualizar() {
-  const novo = isoToday()
-  if (novo !== hoje.value && escolhaData.value !== 'periodo') hoje.value = novo // o watch relê
-  else load()
+  const chave = () => [porData.value, intervalo.value?.de ?? '', intervalo.value?.ate ?? ''].join('|')
+  const antes = chave()
+  hoje.value = isoToday()
+  if (escolhaData.value !== 'periodo') escolherData(escolhaData.value)
+  if (chave() === antes) void load()
 }
 
 // -- Filtros da barra (na tela; guardam os DESMARCADOS: tudo marcado = sem filtro) ----------
@@ -456,15 +484,18 @@ function toggle(numero: string) {
   selected.value = s
 }
 
+// Só as linhas do Faturamento podem ser marcadas: a que só a Notas fiscais tem (conta sem cadastro
+// de NF, arquivada, pedido excluído) nunca vai para Enfileirar nem Gerar planilha.
+const selecionaveis = computed(() => filteredRows.value.filter((r) => !r.soNotas))
 const allFilteredSelected = computed(
-  () => filteredRows.value.length > 0 && filteredRows.value.every((r) => selected.value.has(r.pedido_bling)),
+  () => selecionaveis.value.length > 0 && selecionaveis.value.every((r) => selected.value.has(r.pedido_bling)),
 )
 function toggleAll() {
   const s = new Set(selected.value)
   if (allFilteredSelected.value) {
-    for (const r of filteredRows.value) s.delete(r.pedido_bling)
+    for (const r of selecionaveis.value) s.delete(r.pedido_bling)
   } else {
-    for (const r of filteredRows.value) s.add(r.pedido_bling)
+    for (const r of selecionaveis.value) s.add(r.pedido_bling)
   }
   selected.value = s
 }
@@ -1225,7 +1256,7 @@ function badgeLabel(status: string): string {
                   class="size-4 accent-primary"
                   :checked="escolhaData === o.valor"
                   :data-data="o.valor"
-                  @change="escolherData(o.valor)"
+                  @change="marcarData($event, o.valor)"
                 />
                 {{ o.rotulo }}
               </label>
@@ -1411,7 +1442,7 @@ function badgeLabel(status: string): string {
                 type="checkbox"
                 class="accent-primary"
                 :checked="allFilteredSelected"
-                :disabled="!filteredRows.length"
+                :disabled="!selecionaveis.length"
                 title="Marcar todos os pedidos filtrados"
                 data-marcar-todos
                 @change="toggleAll"
@@ -1422,6 +1453,7 @@ function badgeLabel(status: string): string {
               :key="c.chave"
               class="whitespace-nowrap px-3 py-2"
               :data-th="c.chave"
+              v-bind="ordens[c.grupo].cabecalho(c.chave)"
               :title="c.chave === 'data' ? (porData === 'envio' ? 'Dia do envio' : 'Dia da compra') : undefined"
             >{{ c.rotulo }}</th>
           </tr>
@@ -1442,6 +1474,7 @@ function badgeLabel(status: string): string {
           <tr v-for="r in pagedRows" :key="r.pedido_bling" :data-pedido="r.pedido_bling">
             <td v-if="canEdit" class="px-3 py-2">
               <input
+                v-if="!r.soNotas"
                 type="checkbox"
                 class="accent-primary"
                 :checked="selected.has(r.pedido_bling)"

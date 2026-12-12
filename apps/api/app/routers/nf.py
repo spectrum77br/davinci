@@ -33,6 +33,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, asc, exists, func, literal, or_, select, text, update
@@ -43,6 +44,7 @@ from sqlalchemy.orm import aliased
 from app.config import get_settings
 from app.db import get_session
 from app.deps.auth import require_admin, require_permission
+from app.deps.team_scope import resolve_team_scope
 from app.models import (
     BlingKitComponent,
     BlingOrder,
@@ -799,7 +801,8 @@ async def delete_catalogo_mala(
 
 def _sql_faturamento(data_expr: str, janela: str):
     """O SELECT do painel com a data da linha e o recorte de datas trocáveis (M-807). A janela de
-    `dias` de sempre é `_FATURAMENTO_SQL`, letra por letra a de antes."""
+    `dias` de sempre é `_FATURAMENTO_SQL`, letra por letra a de antes. `data_expr` e `janela` são
+    sempre as constantes deste arquivo (nunca texto de quem chama); os valores vão por parâmetro."""
     return text(
         f"""
     SELECT * FROM (
@@ -839,29 +842,40 @@ def _sql_faturamento(data_expr: str, janela: str):
     ) t
     ORDER BY t.data DESC, t.pedido_bling
     LIMIT :limit
-    """
+    """  # noqa: S608 — só constantes do arquivo no f-string
     )
 
 
-_FATURAMENTO_SQL = _sql_faturamento("bo.data::date", "bo.data >= now() - make_interval(days => :dias)")
-# M-807 (11/12/2026): a barra nova manda o período (De/Até, dias de Brasília) e o dia que ele filtra:
-# o da compra (`bling_orders.data`) ou o do envio (`em_andamento_data`, o mesmo da Logística ›
-# Notas fiscais). A Data da linha é o dia da compra em Brasília.
+_FATURAMENTO_SQL = _sql_faturamento(
+    "bo.data::date", "bo.data >= now() - make_interval(days => :dias)"
+)
+# M-807 (11/12/2026): a barra nova manda o período (De/Até, dias de Brasília) e o dia que ele
+# filtra: o da compra (`bling_orders.data`) ou o do envio (`em_andamento_data`, o mesmo da
+# Logística › Notas fiscais). A Data da linha é o dia da compra em Brasília.
 _DATA_COMPRA_SP = "(bo.data AT TIME ZONE 'America/Sao_Paulo')::date"
 _FATURAMENTO_SQL_COMPRA = _sql_faturamento(_DATA_COMPRA_SP, "bo.data >= :ini AND bo.data < :fim")
-_FATURAMENTO_SQL_ENVIO = _sql_faturamento(_DATA_COMPRA_SP, "bo.em_andamento_data BETWEEN :de AND :ate")
+_FATURAMENTO_SQL_ENVIO = _sql_faturamento(
+    _DATA_COMPRA_SP, "bo.em_andamento_data BETWEEN :de AND :ate"
+)
 
 
 _FATURAMENTO_LIMITE = 10000
 _FATURAMENTO_MAX_DIAS = 62  # o mesmo teto da Logística › Notas fiscais (MAX_POS_VENDAS_DAYS)
 _SAO_PAULO = ZoneInfo("America/Sao_Paulo")
 _SEM_ITENS = {"sku": None, "produto": None, "valor": None, "data_envio": None}
+_LIMITE_ANTIGO = 2000  # o teto do `limit` sem `por` (a chamada de antes da M-807)
 
 
-async def _faturamento_itens(session: AsyncSession, numeros: list[str]) -> dict[str, dict]:
+async def _faturamento_itens(
+    session: AsyncSession, numeros: list[str], lojas: set[str] | None
+) -> dict[str, dict]:
     """M-807: SKU, Produto e Valor do pedido e o dia do envio, por número — as mesmas contas da
     Logística › Notas fiscais (`montar_pos_vendas`: os itens na ordem, ", " e " | ", o maior
-    total). Só leitura."""
+    total), sem as linhas "excluido" (como o SQL do Faturamento). Só leitura.
+
+    Cerca de equipe (`lojas`, a mesma da Notas fiscais; None = sem cerca): SKU, Produto e Valor
+    só dos pedidos das lojas da equipe; dos outros saem vazios (o Faturamento nunca mostrou o
+    conteúdo do pedido, só o número e as etapas). O dia do envio sai sempre (só ordena a lista)."""
     bo = BlingOrder
     out: dict[str, dict] = {}
     for i in range(0, len(numeros), 5000):
@@ -870,15 +884,23 @@ async def _faturamento_itens(session: AsyncSession, numeros: list[str]) -> dict[
             await session.execute(
                 select(
                     bo.numero,
-                    func.string_agg(bo.item_codigo, aggregate_order_by(literal(", "), bo.item_index)),
-                    func.string_agg(bo.item_descricao, aggregate_order_by(literal(" | "), bo.item_index)),
+                    func.string_agg(
+                        bo.item_codigo, aggregate_order_by(literal(", "), bo.item_index)
+                    ),
+                    func.string_agg(
+                        bo.item_descricao, aggregate_order_by(literal(" | "), bo.item_index)
+                    ),
                     func.max(bo.total),
                     func.max(bo.em_andamento_data),
+                    func.max(bo.loja),
                 )
-                .where(bo.numero.in_(lote))
+                .where(bo.numero.in_(lote), bo.situacao.is_distinct_from("excluido"))
                 .group_by(bo.numero)
             )
         ).all():
+            if lojas is not None and r[5] not in lojas:
+                out[r[0]] = {**_SEM_ITENS, "data_envio": r[4]}
+                continue
             out[r[0]] = {
                 "sku": r[1],
                 "produto": r[2],
@@ -909,13 +931,27 @@ async def list_faturamento(
     # o SKU, o Produto e o Valor do próprio pedido e o dia do envio. Sem `por`: a janela de `dias`
     # e a linha de antes (os campos novos nem saem: `response_model_exclude_unset`).
     if por is None:
+        if limit > _LIMITE_ANTIGO:
+            # A chamada de antes responde como antes: o mesmo 422 do Query(le=2000).
+            raise RequestValidationError(
+                [
+                    {
+                        "type": "less_than_equal",
+                        "loc": ("query", "limit"),
+                        "msg": f"Input should be less than or equal to {_LIMITE_ANTIGO}",
+                        "input": str(limit),
+                        "ctx": {"le": _LIMITE_ANTIGO},
+                    }
+                ]
+            )
         rows = (
             await session.execute(_FATURAMENTO_SQL, {"dias": dias, "limit": limit})
         ).mappings().all()
     else:
         if de is None or ate is None:
             raise HTTPException(422, detail={"code": "periodo_obrigatorio"})
-        if ate < de:
+        # Data fora de 2000–2100 (ex.: 9999-12-31) é engano: 422, nunca erro 500 no "Até + 1 dia".
+        if ate < de or de.year < 2000 or ate.year > 2100:
             raise HTTPException(422, detail={"code": "periodo_invalido"})
         if (ate - de).days > _FATURAMENTO_MAX_DIAS:
             raise HTTPException(
@@ -938,7 +974,9 @@ async def list_faturamento(
         rows = (await session.execute(sql, params)).mappings().all()
     linhas = [dict(r) for r in rows]
     if por is not None and linhas:
-        extras = await _faturamento_itens(session, [x["pedido_bling"] for x in linhas])
+        scope = await resolve_team_scope(session, _user)
+        lojas = None if scope.unrestricted else set(scope.bling_store_ids)
+        extras = await _faturamento_itens(session, [x["pedido_bling"] for x in linhas], lojas)
         for linha in linhas:
             linha.update(extras.get(linha["pedido_bling"], _SEM_ITENS))
     # M-302, item 6: o que falta (DUIMP / NCM) no pedido Em aberto, sem nota e pendente —
