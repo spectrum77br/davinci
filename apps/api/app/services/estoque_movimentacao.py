@@ -28,7 +28,7 @@ De onde vem cada coisa:
   * Pedidos conferidos (M-381): dos enviados, os que saíram num dia com a marca de Conferido do
     código feita no próprio dia (em Brasília); marca feita depois não conta. Servem para pagar o
     estoque de terceiros. Exceção do dono (12/12/2026): nos dias de TOLERANCIA_M381 (05/12 a
-    13/12/2026) a marca vale feita no dia ou depois.
+    13/12/2026) a marca vale feita no dia ou depois, até segunda 14/12 (PRAZO_M381).
   * Aba Conferência (M-633): os mesmos pedidos conferidos, por dia e por armazém (a tag de envio
     do código), cada pedido uma vez por armazém, no primeiro dia em que valeu (`conferencia`).
   * O detalhe de um produto: cada venda é uma linha por pedido (hora em que saiu, quem vazio);
@@ -91,9 +91,10 @@ SO_ADMINISTRADOR = False
 # sábado 12/12: "a semana passada ali, dos últimos 7 dias atrás, pode liberar para eles marcar e
 # aparecer os pedidos corretos ali. Mas a partir de segunda-feira pode deixar essa trava e a gente
 # tem que comunicar eles". Para os dias deste intervalo (inclusive), a marca vale feita no dia ou
-# depois (antes do dia, não); de segunda 14/12/2026 em diante, só a feita no próprio dia, como
-# sempre foi a M-381.
+# depois (antes do dia, não), até o fim do PRAZO_M381 (dono: "Até segunda 14/12"); de segunda
+# 14/12/2026 em diante, só a feita no próprio dia, como sempre foi a M-381.
 TOLERANCIA_M381: tuple[date, date] | None = (date(2026, 12, 5), date(2026, 12, 13))
+PRAZO_M381 = date(2026, 12, 14)
 
 PERIODO_INVALIDO = "Período inválido."
 ERP_FORA = "Não foi possível ler a movimentação."
@@ -454,18 +455,21 @@ async def _conferidos(
         if r.reference_date in (
             _dia_de_brasilia(r.created_at),
             _dia_de_brasilia(r.updated_at),
-        ) or _feita_depois_na_tolerancia(r.reference_date, r.updated_at):
+        ) or _feita_depois_na_tolerancia(r.reference_date, r.created_at, r.updated_at):
             out[r.reference_id][2].add(r.reference_date)
     return out
 
 
-def _feita_depois_na_tolerancia(dia: date, mexida: datetime) -> bool:
-    """O dia está no intervalo de TOLERANCIA_M381 e a marca foi mexida por último nele ou depois.
-    Marca feita ANTES do dia (ex.: hoje para domingo) continua não valendo: ninguém conferiu."""
+def _feita_depois_na_tolerancia(dia: date, criada: datetime, mexida: datetime) -> bool:
+    """O dia está no intervalo de TOLERANCIA_M381 e a linha da marca nasceu ou foi mexida por
+    último entre o próprio dia e o fim do PRAZO_M381 (em Brasília). Marca feita ANTES do dia (ex.:
+    no sábado para o domingo) não vale — ninguém conferiu —, nem a feita depois do prazo."""
     if TOLERANCIA_M381 is None:
         return False
     de, ate = TOLERANCIA_M381
-    return de <= dia <= ate and _dia_de_brasilia(mexida) >= dia
+    if not de <= dia <= ate:
+        return False
+    return any(dia <= _dia_de_brasilia(m) <= PRAZO_M381 for m in (criada, mexida))
 
 
 def _dia_do_erp(v: Any) -> date:

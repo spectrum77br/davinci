@@ -1254,9 +1254,11 @@ async def test_m381_marca_pela_caixinha_de_verdade(db, client, auth_as, erp, cen
 
 @pytest.mark.asyncio
 async def test_m381_tolerancia_de_05_a_13_12(db, client, auth_as, erp, cena, monkeypatch):
-    """Dono, 12/12/2026: os dias de 05/12 a 13/12 valem com a marca feita depois; 04/12 e de 14/12
-    em diante, só a feita no próprio dia. A cerca das marcas e o "desmarcado" continuam valendo."""
+    """Dono, 12/12/2026: os dias de 05/12 a 13/12 valem com a marca feita depois, até segunda
+    14/12; 04/12 e de 14/12 em diante, só a feita no próprio dia. A cerca das marcas e o
+    "desmarcado" continuam valendo."""
     assert svc.TOLERANCIA_M381 == (date(2026, 12, 5), date(2026, 12, 13))
+    assert svc.PRAZO_M381 == date(2026, 12, 14)
     monkeypatch.setattr(svc, "SO_ADMINISTRADOR", False)
     paris = await _usuario(db, "paris", UserRole.USER, tags=["pi"])
     joana = await _usuario(db, "joana", UserRole.USER, tags=["pi"])
@@ -1268,7 +1270,6 @@ async def test_m381_tolerancia_de_05_a_13_12(db, client, auth_as, erp, cena, mon
         ("2026-12-09", "360109", paris, 0, True),  # no próprio dia: conta como sempre
         ("2026-12-10", "360110", joana, 2, True),  # outra pessoa, 2 dias depois
         ("2026-12-11", "360111", paris, 1, False),  # desmarcada: não conta
-        ("2026-12-13", "360113", paris, 1, True),  # último dia: conta
         ("2026-12-14", "360114", paris, 1, True),  # segunda: a trava volta
         ("2026-12-15", "360115", paris, 0, True),  # no próprio dia: conta
     ]
@@ -1276,11 +1277,13 @@ async def test_m381_tolerancia_de_05_a_13_12(db, client, auth_as, erp, cena, mon
         vender(erp, "a001.pi", pedido, brasilia(dia, 10))
         feita = (date.fromisoformat(dia) + timedelta(days=depois)).isoformat()
         marcar(db, quem, "a001.pi", dia, brasilia(feita, 11), conferido=conferido)
-    # Marca feita ANTES do dia, na tolerância: não conta (ninguém conferiu) — a de 12/12, feita em
-    # 11/12; a de 08/12, nascida em 07/12 e mexida por último em 09/12, conta.
+    # (dia, pedido, linha nasceu, linha mexida por último): conta se uma das duas cai entre o dia e
+    # o fim de segunda 14/12.
     for dia, pedido, criada, mexida in (
-        ("2026-12-12", "360112", "2026-12-11", None),
-        ("2026-12-08", "360108", "2026-12-07", "2026-12-09"),
+        ("2026-12-12", "360112", "2026-12-11", None),  # feita ANTES do dia: não conta
+        ("2026-12-08", "360108", "2026-12-07", "2026-12-09"),  # nasceu antes, mexida depois: conta
+        ("2026-12-13", "360113", "2026-12-14", "2026-12-20"),  # feita na segunda: conta
+        ("2026-12-06", "360106", "2026-12-15", None),  # feita depois do prazo: não conta
     ):
         vender(erp, "a001.pi", pedido, brasilia(dia, 10))
         casos.append((dia, pedido, paris, None, True))
