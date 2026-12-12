@@ -11279,8 +11279,9 @@ test('inside DaVinci (embed=1) only the screen shows, and #orders/store opens th
   const orders=await setup({consulta},'http://127.0.0.1:8765/erp?embed=1#orders/store');
   // M-176 (29/11/2026): a lista das contas, sem as abas (Pedidos próprios sai da tela) e com a barra nova.
   assert.equal(orders.document.body.dataset.ordersView,'store');
-  // M-792: a tela abre na fileira de subabas, na de entrada (aqui, sem o portal, a Manutenção); a barra é a da Pedidos.
-  assert.deepEqual([...orders.document.querySelectorAll('[data-pv-subaba]')].map(b=>[b.dataset.pvSubaba,b.getAttribute('aria-selected')]),[['manutencao','true'],['pedidos','false']]);
+  // M-792: a tela abre na fileira de subabas, na de entrada (aqui, sem o portal, a 1ª: a Logística da M-794); a barra
+  // é a da Pedidos.
+  assert.deepEqual([...orders.document.querySelectorAll('[data-pv-subaba]')].map(b=>[b.dataset.pvSubaba,b.getAttribute('aria-selected')]),[['logistica','true'],['manutencao','false'],['pedidos','false']]);
   orders.document.querySelector('[data-pv-subaba="pedidos"]').click();
   for(let i=0;i<4;i++)await new Promise(r=>setImmediate(r));
   assert.ok(orders.document.querySelector('main #pv-bar'));

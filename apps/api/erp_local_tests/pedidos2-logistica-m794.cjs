@@ -250,7 +250,7 @@ test('M-794: + Incluir sends the form of Logística › Status (POST /api/logist
  assert.equal(e.notice(),'2 regras excluídas');assert.equal(e.ids().length,4);assert.equal(d.querySelector('[data-pl-excluir]'),null);
 });
 
-test('M-794: the Pedidos of consulta — Logística only for who has the Logística "ver" in the groups; without "editar" only reading (no + Incluir, no Excluir, the cells do not open, the boxes locked); the access fence lets out only the Logística routes of the rules',async()=>{
+test('M-794: the Pedidos of consulta — Logística only for who has the Logística "ver" in the groups; without "editar" only reading (no + Incluir, no Excluir, the cells do not open, the boxes locked); the access fence lets out only the Logística routes of the rules, by METHOD (review: "ver" does not send the Incluir)',async()=>{
  // Sem a Logística nos grupos: a subaba não aparece e nada da Logística sai.
  const sem=await setup({me:SO_PEDIDOS});
  assert.deepEqual(sem.subabas().map(s=>s.replace('*','')),['Gerente','Manutenção','Pedidos']);assert.equal(sem.w.__pl.pessoa().logistica,false);
@@ -264,7 +264,16 @@ test('M-794: the Pedidos of consulta — Logística only for who has the Logíst
  assert.ok(v.cell(1,'Monitorar').querySelector('input').disabled);
  await v.change(v.d.querySelector(`[data-pl-pick="${id(4)}"]`),true);assert.equal(v.d.querySelector('[data-pl-excluir]'),null);
  assert.equal(v.calls(`${ROTA}/${id(4)}`).length,0);
- // "ver" e "editar": grava; o Flex não é lido (a rota dele fica fora da cerca da consulta).
+ // A cerca de quem só tem "ver" (revisão da M-794): lê; o Incluir, a célula, o Excluir e o Flex não saem.
+ assert.equal(v.calls('/api/flex/acesso').length,0);
+ const saida=(e,url,method='GET')=>e.w.fetch(url,{method,headers:{'Content-Type':'application/json'},body:method==='GET'?undefined:'{}'}).then(()=>'saiu',()=>'barrada');
+ assert.equal(await saida(v,ROTA),'saiu');assert.equal(await saida(v,OPCOES),'saiu');
+ assert.equal(await saida(v,ROTA,'POST'),'barrada');
+ assert.equal(await saida(v,`${ROTA}/${id(4)}`,'PATCH'),'barrada');
+ assert.equal(await saida(v,`${ROTA}/excluir-varios`,'POST'),'barrada');
+ assert.equal(await saida(v,'/api/flex/acesso'),'barrada');
+ assert.deepEqual(v.calls(ROTA,'POST').length,0);
+ // "ver" e "editar": grava; o Flex é lido uma vez, como a Logística do DaVinci (aqui ele responde 403: sem o Flex).
  const ed=await setup({me:LOG_EDITA});await ed.entrar();
  ed.cell(4,'Plataforma').click();await settle();
  const sel=ed.cell(4,'Plataforma').querySelector('select');sel.value='Shopee';await ed.change(sel);
@@ -272,10 +281,22 @@ test('M-794: the Pedidos of consulta — Logística only for who has the Logíst
  await ed.change(ed.d.querySelector(`[data-pl-pick="${id(5)}"]`),true);ed.d.querySelector('[data-pl-excluir]').click();await settle();
  ed.d.querySelector('dialog.pl-dialog [data-pl-ir]').click();await settle(20);
  assert.deepEqual(ed.calls(`${ROTA}/excluir-varios`,'POST').length,1);
- assert.deepEqual([...ed.w.__pl.barrados()],[]);assert.equal(ed.calls('/api/flex/acesso').length,0);
- // A cerca: as rotas das regras saem; as outras da Logística, não.
- const fora=await ed.w.fetch('/api/logistica/status/repetidas').then(()=>'saiu',()=>'barrada');
- assert.equal(fora,'barrada');
+ assert.deepEqual([...ed.w.__pl.barrados()],[]);assert.equal(ed.calls('/api/flex/acesso').length,1);
+ ed.cell(3,'Plataforma').click();await settle();
+ // Sem o Flex: a lista não ganha o "Mercado Livre Flex" (nenhuma regra o tem; o valor antigo de uma regra fica só nela).
+ assert.ok(![...ed.cell(3,'Plataforma').querySelectorAll('option')].some(o=>o.textContent==='Mercado Livre Flex'));
+ // A cerca: as rotas das regras saem, cada uma com o seu método; as outras da Logística, não.
+ assert.equal(await saida(ed,'/api/logistica/status/repetidas'),'barrada');
+ assert.equal(await saida(ed,`${ROTA}/${id(4)}`,'DELETE'),'barrada');
+ assert.equal(await saida(ed,`${ROTA}/excluir-varios`),'barrada');
+ assert.equal(await saida(ed,OPCOES,'POST'),'barrada');
+ // Com o Flex (o /api/flex/acesso responde 200): Shopee Flex e Mercado Livre Flex também na consulta.
+ const fx=await setup({me:LOG_EDITA,flex:true});await fx.entrar();await settle(20);
+ fx.cell(4,'Plataforma').click();await settle();
+ assert.deepEqual([...fx.cell(4,'Plataforma').querySelectorAll('option')].map(o=>o.textContent).slice(-2),['Shopee Flex','Mercado Livre Flex']);
+ // A Logística sem a tela Pedidos (o /me sem erp_pedidos): nada da Logística sai.
+ const semPedidos=await setup({me:{...LOG_EDITA,erp_pedidos:false}});
+ assert.equal(await saida(semPedidos,ROTA),'barrada');
 });
 
 test('M-794: who sees the Flex (whole Pedidos, GET /api/flex/acesso 200) also has Shopee Flex and Mercado Livre Flex in Plataforma',async()=>{

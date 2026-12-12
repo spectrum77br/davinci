@@ -32,7 +32,12 @@ const plNaTela=()=>typeof pvNaTela==='function'&&pvNaTela()&&pvSubaba==='logisti
 // Com o /me lido (o ERP dentro do DaVinci): a Logística "editar" dos grupos (o administrador sempre; nivel.js). O ERP
 // aberto sozinho não tem o /me: o DaVinci confere em cada gravação.
 const plEdita=()=>erpPessoa?erpPessoa.logisticaEdita===true:true;
-const plVeFlex=()=>!(typeof pvConsulta==='function'&&pvConsulta())&&typeof flexAcesso!=='undefined'&&flexAcesso.ok===true;
+// "Shopee Flex" e "Mercado Livre Flex" para quem vê o Flex, como a Logística do DaVinci (o GET /api/flex/acesso responde
+// 200). No Pedidos inteiro, o flexAcesso do flex-tab.js; na consulta (revisão da M-794), a mesma leitura feita aqui, só
+// para quem edita a Logística (só a lista de Plataforma da gravação usa).
+let plFlexConsulta=null;
+const plNaConsulta=()=>typeof pvConsulta==='function'&&pvConsulta();
+const plVeFlex=()=>plNaConsulta()?plFlexConsulta===true:typeof flexAcesso!=='undefined'&&flexAcesso.ok===true;
 const plLista=v=>String(v||'').split(';').map(p=>p.trim()).filter(Boolean);
 const plPlataforma=v=>{const p=String(v||'').trim();return [...PL_PLATAFORMAS,...PL_PLATAFORMAS_FLEX].find(o=>o.toLowerCase()===p.toLowerCase())||p;};
 function plPlataformasPara(v){const base=plVeFlex()?[...PL_PLATAFORMAS,...PL_PLATAFORMAS_FLEX]:PL_PLATAFORMAS,p=plPlataforma(v);return p&&!base.includes(p)?[...base,p]:base;}
@@ -85,7 +90,11 @@ function plCarregar(forcar=false){
  if(!forcar&&plEstado.estado)return;
  const seq=plEstado.seq+1;plEstado={...plEstado,estado:'lendo',erro:'',seq};
  if(!plEstado.opcoes)plPedir('GET',PL_OPCOES).then(d=>{plEstado={...plEstado,opcoes:d};if(plNaTela())plDesenhar();}).catch(()=>{});
- if(!(typeof pvConsulta==='function'&&pvConsulta())&&typeof flexAcessoEnsure==='function')flexAcessoEnsure();
+ if(!plNaConsulta()){if(typeof flexAcessoEnsure==='function')flexAcessoEnsure();}
+ else if(plFlexConsulta===null&&plEdita()){
+  plFlexConsulta=false;
+  fetch('/api/flex/acesso',{credentials:'same-origin',headers:{Accept:'application/json'}}).then(r=>{plFlexConsulta=r.ok;if(r.ok&&plNaTela())plDesenhar();}).catch(()=>{});
+ }
  plPedir('GET',PL_ROTA).then(d=>{
   if(seq!==plEstado.seq)return;
   plEstado={...plEstado,estado:'ok',itens:Array.isArray(d)?d:[]};
@@ -100,7 +109,12 @@ const plAvisos=d=>(Array.isArray(d?.avisos)?d.avisos:[]).filter(Boolean).join(' 
 async function plGravar(id,corpo){
  if(plOcupados.has(id))return;
  plOcupados.add(id);plDesenhar();
- try{const d=await plPedir('PATCH',`${PL_ROTA}/${encodeURIComponent(id)}`,corpo);const a=plAvisos(d);if(a)message(a);}
+ try{
+  const d=await plPedir('PATCH',`${PL_ROTA}/${encodeURIComponent(id)}`,corpo);const a=plAvisos(d);if(a)message(a);
+  // A regra gravada já aparece com o valor novo (revisão da M-794: sem isto, a célula voltava ao antigo até a
+  // releitura chegar). Com junção (M-793: `removidas`), espera a releitura.
+  if(d&&d.id===id&&!(Array.isArray(d.removidas)&&d.removidas.length)){const {avisos:_a,removidas:_r,...regra}=d;plEstado={...plEstado,itens:plEstado.itens.map(x=>x.id===id?{...x,...regra}:x)};}
+ }
  catch(err){message(err?.message||'Não foi possível gravar agora.',true);}
  finally{plOcupados.delete(id);plCarregar(true);plDesenhar();}
 }
@@ -242,10 +256,23 @@ function plDesenhar(foco){
 // janela volta para dentro.
 function plDepois(){
  const frame=document.querySelector('[data-pl-frame]');if(frame&&plFrameLeft)frame.scrollLeft=plFrameLeft;
- const box=document.querySelector('[data-pl-menu-box],[data-pl-situacoes]');
+ const box=document.querySelector('[data-pl-menu-box]');
  if(box){box.style.transform='';const r=box.getBoundingClientRect(),w=document.documentElement.clientWidth;if(r.width&&w){let dx=0;if(r.right>w-8)dx=w-8-r.right;if(r.left+dx<8)dx=8-r.left;if(dx)box.style.transform=`translateX(${Math.round(dx)}px)`;}}
+ plSituacoesNoLugar();
 }
-document.addEventListener('scroll',e=>{const t=e.target;if(t&&t.nodeType===1&&t.matches('[data-pl-frame]'))plFrameLeft=t.scrollLeft;},true);
+// O quadro da Situação (revisão da M-794): a moldura da tabela corta o que passa dela (overflow), então o quadro fica
+// preso à JANELA (position:fixed), logo abaixo da célula — ou acima, quando embaixo não cabe (a última linha, a página
+// com uma regra só) —, e sempre inteiro dentro da janela. Refeito a cada desenho e a cada rolagem.
+function plSituacoesNoLugar(){
+ const box=document.querySelector('[data-pl-situacoes]'),cel=box?.closest('td');if(!box||!cel)return;
+ const c=cel.getBoundingClientRect(),bw=box.offsetWidth,bh=box.offsetHeight,W=document.documentElement.clientWidth,H=window.innerHeight;
+ if(!bw||!bh||!W||!H)return;
+ let top=c.bottom+2;if(top+bh>H-8)top=c.top-bh-2;top=Math.max(8,Math.min(top,H-8-bh));
+ const left=Math.max(8,Math.min(c.left+c.width/2-bw/2,W-8-bw));
+ Object.assign(box.style,{position:'fixed',top:`${Math.round(top)}px`,left:`${Math.round(left)}px`,marginLeft:'0',transform:''});
+}
+document.addEventListener('scroll',e=>{const t=e.target;if(t&&t.nodeType===1&&t.matches('[data-pl-frame]'))plFrameLeft=t.scrollLeft;if(document.querySelector('[data-pl-situacoes]'))plSituacoesNoLugar();},true);
+window.addEventListener('resize',()=>{if(document.querySelector('[data-pl-situacoes]'))plSituacoesNoLugar();});
 
 // ─── A edição da célula ──────────────────────────────────────────────────────────────────────────
 function plEditar(id,coluna){
@@ -355,6 +382,9 @@ document.addEventListener('click',e=>{
   else return;
  }
  if(plEditando&&t.closest('[data-pl-editor]'))return;
+ // Revisão da M-794: o clique que tirou o foco da célula aberta grava ela ANTES e depois vale (antes, a gravação
+ // redesenhava a tabela no meio do clique e ele se perdia). A caixinha fica para depois do clique (o pointerup).
+ if(plEditando&&!t.matches?.('input[type=checkbox]'))plConfirmar();
  const fechou=!!plMenu&&!t.closest('[data-pl-menu-wrap]');
  if(fechou)plMenu='';
  const menu=t.closest('[data-pl-menu]');
@@ -388,10 +418,18 @@ document.addEventListener('change',e=>{
  // As listas da célula gravam ao escolher.
  if(t.matches?.('select[data-pl-editor]'))plConfirmar();
 });
-// O texto da célula grava ao sair dela (e no Enter); Esc fecha sem gravar.
+// O texto da célula grava ao sair dela (e no Enter); Esc fecha sem gravar. Saindo com o mouse (o botão apertado), quem
+// grava é o clique (acima) ou, sem clique, o soltar do botão — nunca no meio do clique.
+let plApertado=false;
+document.addEventListener('pointerdown',()=>{plApertado=true;},true);
+document.addEventListener('pointerup',()=>{setTimeout(()=>{
+ plApertado=false;
+ if(!plNaTela()||!plEditando||plEditando.coluna==='situacao')return;
+ const ed=document.querySelector('[data-pl-editor]');if(ed&&document.activeElement!==ed)plConfirmar();
+},0);},true);
 document.addEventListener('focusout',e=>{
  const t=e.target;if(!plNaTela()||!t?.matches?.('[data-pl-editor]')||!plEditando||t.dataset.plEditor!==plEditando.coluna)return;
- setTimeout(()=>{if(plEditando&&document.activeElement!==t&&t.isConnected)plConfirmar();},0);
+ setTimeout(()=>{if(!plApertado&&plEditando&&document.activeElement!==t&&t.isConnected)plConfirmar();},0);
 });
 document.addEventListener('input',e=>{
  if(!plNaTela())return;
