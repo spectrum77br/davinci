@@ -92,6 +92,7 @@ from app.routers import nfse_compras as nfse_compras_router
 from app.routers import nfse_webhook as nfse_webhook_router
 from app.routers import margem_audit as margem_audit_router
 from app.routers import margens as margens_router
+from app.routers import marketing_insumos as marketing_insumos_router
 from app.routers import metrics as metrics_router
 from app.routers import midias_dimensoes as midias_dimensoes_router
 from app.routers import nf as nf_router
@@ -376,6 +377,9 @@ app.include_router(nfse_compras_router.router)  # Contabilidade › Compra (mesm
 app.include_router(nfse_compras_router.agent_router)
 app.include_router(redes_sociais_router.router)
 app.include_router(redes_sociais_cadastro_router.router)  # M-720: prefixo próprio
+# M-788: Cadastros › Marketing › Tipos e Insumos (prefixos próprios, fora de /api/marketing).
+app.include_router(marketing_insumos_router.router_tipos)
+app.include_router(marketing_insumos_router.router_insumos)
 app.include_router(email_padroes_router.router)
 app.include_router(marca_emails_router.router)
 app.include_router(audit_router.router)

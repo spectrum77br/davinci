@@ -26,6 +26,8 @@ from app.models import (
     FinanceiroConta,
     Integration,
     IntegrationPlatform,
+    MarketingInsumo,
+    MarketingTipo,
     Product,
     ProductLink,
     User,
@@ -50,7 +52,14 @@ from app.services import (
     threema_registro,
 )
 from app.services.advisory_lock import release_stale_sync_locks, try_user_sync_lock
-from app.services.alertas_cerca import MENSAGEM_VENCIMENTO, PREFIXO_VENCIMENTO, TITULO_VENCIMENTO
+from app.services.alertas_cerca import (
+    MENSAGEM_INSUMO,
+    MENSAGEM_VENCIMENTO,
+    PREFIXO_INSUMO,
+    PREFIXO_VENCIMENTO,
+    TITULO_VENCIMENTO,
+    titulo_insumo,
+)
 from app.services.alerts import emit_alert
 from app.services.audit.runner import run_audit
 from app.services.auto_link import run_auto_link
@@ -5783,7 +5792,13 @@ async def faturas_vencimento_scan(ctx: dict) -> None:
     O dedupe_key inclui o vencimento (não a data de hoje): garante um único aviso por conta e
     vencimento; mudar a data gera o próximo aviso. As contas copiadas das faturas guardam o MESMO
     id (scripts/financeiro_carga.py), então quem já foi avisado não é avisado de novo. Um alerta
-    ADM por conta, que todo administrador vê (M-19)."""
+    ADM por conta, que todo administrador vê (M-19).
+
+    M-788 (Prévia 145, 11/12/2026): também um alerta ADM por INSUMO (Cadastros › Marketing ›
+    Insumos) que vence hoje ou amanhã, com a chave própria "insumo_venc:<id>:<vencimento>" (nunca
+    a "fatura_venc:", que a lista troca pelo texto da Pagar), o título "Insumo vencendo: <Nome> ·
+    <Tipo> · dd/mm/aaaa" e o Tipo "Insumo" no sino. Sem conta a pagar no período, os insumos
+    continuam sendo avisados (e vice-versa)."""
     today = datetime.now(UTC).date()
     tomorrow = today + timedelta(days=1)
     async with session_scope() as s:
@@ -5796,7 +5811,22 @@ async def faturas_vencimento_scan(ctx: dict) -> None:
                 )
             )
         ).all()
-        if not contas:
+        insumos = (
+            await s.execute(
+                select(
+                    MarketingInsumo.id,
+                    MarketingInsumo.nome,
+                    MarketingInsumo.vencimento,
+                    MarketingTipo.nome,
+                )
+                .join(MarketingTipo, MarketingTipo.id == MarketingInsumo.tipo_id)
+                .where(
+                    MarketingInsumo.vencimento >= today,
+                    MarketingInsumo.vencimento <= tomorrow,
+                )
+            )
+        ).all()
+        if not contas and not insumos:
             logger.debug("faturas_vencimento_scan_noop")
             return
         emitted = 0
@@ -5813,10 +5843,26 @@ async def faturas_vencimento_scan(ctx: dict) -> None:
             )
             if a is not None:
                 emitted += 1
+        emitidos_insumos = 0
+        for insumo_id, nome, venc, tipo in insumos:
+            a = await emit_alert(
+                s,
+                type=AlertType.GENERIC,
+                severity=AlertSeverity.WARNING,
+                title=titulo_insumo(nome, tipo, venc),
+                message=MENSAGEM_INSUMO,
+                payload={},
+                dedupe_key=f"{PREFIXO_INSUMO}{insumo_id}:{venc.isoformat()}",
+                escopo=ESCOPO_ADM,
+            )
+            if a is not None:
+                emitidos_insumos += 1
         logger.info(
             "faturas_vencimento_scan_done",
             contas=len(contas),
             emitted=emitted,
+            insumos=len(insumos),
+            emitidos_insumos=emitidos_insumos,
         )
 
 

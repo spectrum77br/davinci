@@ -16,6 +16,7 @@ equipe leva os alertas). Sem integração (apagada), vale a `equipe` gravada.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -40,6 +41,17 @@ TITULO_VENCIMENTO = "Vencimento de conta a pagar"
 # M-727: a Contas a pagar virou a aba Pagar de Financeiro › Contas (vale também para os alertas
 # já gravados: o texto é trocado na leitura).
 MENSAGEM_VENCIMENTO = "Consulte o vencimento em Financeiro › Contas › Pagar."
+# M-788 (Prévia 145, 11/12/2026): o aviso de vencimento dos insumos (Cadastros › Marketing ›
+# Insumos), do mesmo robô (worker.faturas_vencimento_scan). Chave PRÓPRIA, nunca a
+# PREFIXO_VENCIMENTO: com ela, a lista (routers/alerts._saida) troca o texto pelo da Pagar. O alerta
+# não tem link: a mensagem diz onde consultar (como a MENSAGEM_VENCIMENTO).
+PREFIXO_INSUMO = "insumo_venc:"
+MENSAGEM_INSUMO = "Consulte em Cadastros › Marketing › Insumos."
+
+
+def titulo_insumo(nome: str, tipo: str, vencimento: date) -> str:
+    """'Insumo vencendo: hostinguer · Domínio · 18/12/2026'."""
+    return f"Insumo vencendo: {nome} · {tipo} · {vencimento.strftime('%d/%m/%Y')}"
 
 
 def e_admin(user: User) -> bool:
@@ -175,6 +187,7 @@ _TIPO_POR_CHAVE: tuple[tuple[str, str], ...] = (
     ("zap:", "WhatsApp"),
     ("mudanca:", "DaVinci"),
     (PREFIXO_VENCIMENTO, "Fatura"),
+    (PREFIXO_INSUMO, "Insumo"),  # M-788
     ("flex_sem_sp:", "Flex"),
     ("pricing_confirmacao:", "Preço não aplicado"),
     ("webhook_", "Robô"),

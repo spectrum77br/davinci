@@ -118,6 +118,9 @@ PAGINAS: dict[str, str] = {
     # sociais). Com "Marketing" no meio: "Cadastros › Redes sociais" é o nome de antes da Marcas x
     # redes sociais (TELAS_RENOMEADAS) e o filtro por tela misturaria as duas.
     "/cadastros/redes-sociais-cadastro": "Cadastros › Marketing › Redes sociais",
+    # M-788 (11/12/2026, migration 0620): Cadastros › Marketing › Insumos e › Tipos.
+    "/cadastros/marketing-insumos": "Cadastros › Marketing › Insumos",
+    "/cadastros/marketing-tipos": "Cadastros › Marketing › Tipos",
     "/cadastros/tag-envio": "Cadastros › Tag de envio",
     # M-731 (10/12/2026): o grupo Atendimento, no fim de Cadastros — Contas (as caixas de todas
     # as contas, que eram a aba "Contas e modo" do Atendimento) e Zap (números do WhatsApp e
@@ -227,6 +230,9 @@ API: dict[str, str] = {
     # M-720 (10/12/2026): prefixo próprio (o casamento é por trecho inteiro do caminho, então não
     # cai no "/api/redes-sociais" de cima).
     "/api/redes-sociais-cadastro": "Cadastros › Marketing › Redes sociais",
+    # M-788 (11/12/2026): prefixos próprios (fora de "/api/marketing", que é "Marketing").
+    "/api/marketing-insumos": "Cadastros › Marketing › Insumos",
+    "/api/marketing-tipos": "Cadastros › Marketing › Tipos",
     "/api/marca-emails": "Cadastros › E-mails",
     "/api/email-padroes": "Cadastros › E-mails",
     "/api/marketing/legendas": "Cadastros › Legendas",
@@ -784,6 +790,9 @@ TABELAS: dict[str, str] = {
     "redes_sociais": "Rede social",
     # M-720 (10/12/2026, migration 0610): Cadastros › Marketing › Redes sociais.
     "redes_sociais_cadastro": "Rede social (Cadastros)",
+    # M-788 (11/12/2026, migration 0620): Cadastros › Marketing › Insumos e › Tipos.
+    "marketing_insumos": "Insumo (Cadastros › Marketing)",
+    "marketing_tipos": "Tipo (Cadastros › Marketing)",
     "marca_emails": "E-mail da marca (Tuta)",
     "users": "Usuário",
     # Cadastros › Usuários grupos (08/12/2026, migration 0592).
@@ -1157,6 +1166,9 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     # M-549 (06/12/2026, migration 0586): a marca de que o sistema desligou o Vendas (queima de
     # estoque). Some do Histórico de uma pessoa quando ela mexe no Vendas (o gatilho a apaga).
     ("produto_regras", "vendas_desligado_pelo_sistema_em"): "Vendas desligado pelo sistema",
+    # M-788 (11/12/2026): as colunas da tela Cadastros › Marketing › Insumos.
+    ("marketing_insumos", "tipo_id"): "Tipo",
+    ("marketing_insumos", "obs"): "Obs",
 }
 
 
