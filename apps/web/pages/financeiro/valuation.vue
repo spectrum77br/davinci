@@ -16,6 +16,7 @@
 // da Valuation (nem o Recarregar aparece); as outras abas não mudam por dentro.
 import { computed, onMounted, ref, watch } from 'vue'
 import { Info, Loader2, RefreshCw } from 'lucide-vue-next'
+import { usePlataformas } from '~/composables/usePlataformas'
 
 definePageMeta({
   middleware: ['admin'],
@@ -179,13 +180,19 @@ type MargemTabela = {
   totalPct: (number | null)[]
   totalGiroPct: (number | null)[]
 }
-function pivotMargem(secoes: FaturamentoMesSecao[] | undefined): MargemTabela {
+// M-777: nomes e ordem das plataformas vêm do cadastro (lido uma vez para o app inteiro).
+const plataformas = usePlataformas()
+// `ordenar` (M-777): a ordem das linhas; sem ele, A–Z como sempre (o bloco por categoria).
+function pivotMargem(
+  secoes: FaturamentoMesSecao[] | undefined,
+  ordenar: (a: string, b: string) => number = (a, b) => a.localeCompare(b, 'pt-BR'),
+): MargemTabela {
   const secs = secoes ?? []
   const meses = secs.map((s) => s.mes)
   const grps = new Set<string>()
   for (const s of secs) for (const l of s.linhas) grps.add(l.grp)
   const rows: MargemRow[] = [...grps]
-    .sort((a, b) => a.localeCompare(b, 'pt-BR'))
+    .sort(ordenar)
     .map((grp) => ({
       grp,
       faturamento: secs.map((s) => s.linhas.find((l) => l.grp === grp)?.faturamento ?? null),
@@ -227,7 +234,16 @@ function mesBand(i: number) {
 }
 
 const catTabela = computed(() => pivotMargem(resumo.value?.por_categoria))
-const mktTabela = computed(() => pivotMargem(resumo.value?.por_marketplace))
+// M-777 (11/12/2026): o bloco plataforma segue a ordem do cadastro de Plataforma (Cadastros › Contas);
+// o que não está no cadastro, inclusive "Sem marketplace", vai para o fim, em A–Z pelo nome que aparece.
+// Só as linhas com venda no período (as que vieram do servidor), como antes.
+// (fora do cadastro, plataformas.ordem() dá 9999)
+function ordemPlataforma(a: string, b: string): number {
+  return plataformas.ordem(a) - plataformas.ordem(b)
+    || (plataformas.ordem(a) >= 9999 ? mktTitle(a).localeCompare(mktTitle(b), 'pt-BR') : 0)
+    || a.localeCompare(b, 'pt-BR')
+}
+const mktTabela = computed(() => pivotMargem(resumo.value?.por_marketplace, ordemPlataforma))
 // `rich` = bloco por categoria (colunas Faturamento + Rent. + Rent.% + Giro%).
 // Plataforma segue enxuto (só Valor + %).
 const margemBlocos = computed(() => [
@@ -393,18 +409,11 @@ const estoqueUpdatedEm = computed(() =>
 const saldoUpdatedEm = computed(() =>
   saldo.value ? new Date(saldo.value.updated_at).toLocaleString('pt-BR') : '',
 )
-const mktLabel: Record<string, string> = {
-  ml: 'Mercado Livre',
-  shopee: 'Shopee',
-  amazon: 'Amazon',
-  magalu: 'Magalu',
-  tiktok: 'TikTok',
-  shein: 'Shein',
-  temu: 'Temu',
-  aliexpress: 'AliExpress',
-}
+// M-777 (11/12/2026): o nome é o do cadastro de Plataforma (Cadastros › Contas): "Mercado Livre"
+// virou "ML"; 'mercadolivre' vale ml. Saiu o dicionário fixo. Chave fora do cadastro: 1ª letra
+// maiúscula, como antes. A chave (o código) continua a mesma em tudo; só o texto muda.
 function mktTitle(m: string): string {
-  return mktLabel[m] || m.charAt(0).toUpperCase() + m.slice(1)
+  return plataformas.nome(m, m.charAt(0).toUpperCase() + m.slice(1))
 }
 // Totais por coluna de marketplace (rodapé da planilha).
 function colTotalReceber(m: string): number {

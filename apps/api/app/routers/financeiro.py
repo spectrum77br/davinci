@@ -92,6 +92,7 @@ from app.services.certificacao_produto import (
     skus_sem_produto,
 )
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
+from app.services.plataformas import ordem_da_plataforma, plataformas_do_cadastro
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/financeiro", tags=["financeiro"])
@@ -2107,9 +2108,12 @@ async def valuation_estoque_bling(
     )
 
 
-# Ordem preferida das colunas de marketplace; extras presentes no snapshot
-# entram depois, em ordem alfabética (suporta marketplaces futuros).
-_SALDO_MKT_ORDEM = ["ml", "shopee", "amazon", "magalu", "tiktok", "shein", "temu", "aliexpress"]
+# M-777 (11/12/2026): a ordem das colunas de marketplace é a do cadastro de Plataforma
+# (Cadastros › Contas; `plataformas_do_cadastro`), no lugar da lista fixa _SALDO_MKT_ORDEM.
+# Só as que vieram no snapshot: nenhuma coluna vazia. A chave continua a gravada ('mercadolivre'
+# fica no lugar do ML). Fora do cadastro a ordem é 9999, então elas vão para o fim, em A–Z.
+def _ordem_colunas_marketplace(presentes: set[str], cadastro) -> list[str]:
+    return sorted(presentes, key=lambda m: (ordem_da_plataforma(m, cadastro), m))
 
 
 def _f_or_none(v) -> float | None:
@@ -2188,8 +2192,7 @@ async def valuation_saldo_marketplace(
         for k in (entry or {}):
             if k != "loja":
                 presentes.add(k)
-    marketplaces = [m for m in _SALDO_MKT_ORDEM if m in presentes]
-    marketplaces += sorted(presentes - set(marketplaces))
+    marketplaces = _ordem_colunas_marketplace(presentes, await plataformas_do_cadastro(session))
 
     lojas: list[SaldoMarketplaceLojaOut] = []
     for entry in por_loja:
