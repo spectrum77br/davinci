@@ -7,7 +7,7 @@
 // /api/financeiro/consorcio/excluir-varios (sem "só conferir": o Excluir liga assim que a janela
 // abre). A exclusão é FÍSICA, como hoje: a janela avisa em destaque.
 //
-// Monta o pages/financeiro/consorcio.vue DE VERDADE num DOM do jsdom (com a peça de verdade), com
+// Monta o components/ContasConsorcio.vue (M-805: a tela do Consórcio virou a aba da Contas) DE VERDADE num DOM do jsdom (com a peça de verdade), com
 // um servidor dublê (nenhuma linha real, nada de rede): 62 linhas "de hoje" e as linhas de teste do
 // pedido ("TESTE P542" na Observação). Os testes do pedido:
 //  (a) sem coluna Ações e lixeira desligada; "62 linhas · 0 selecionadas"; Grupo, Cota e Crédito de
@@ -130,7 +130,7 @@ function componente(rel) {
   new Function('require', 'module', 'exports', ...nomes, transpile(s.content))(requerer, mod, mod.exports, ...nomes.map((n) => AUTO[n]))
   return { comp: mod.exports.default, fonte }
 }
-const { comp: Tela, fonte } = componente('../pages/financeiro/consorcio.vue')
+const { comp: Tela, fonte } = componente('../components/ContasConsorcio.vue')
 const { comp: Barra } = componente('../components/SelecaoLoteBarra.vue')
 const { comp: Caixa } = componente('../components/SelecaoLoteCaixa.vue')
 const { comp: Resultado } = componente('../components/SelecaoLoteResultado.vue')
@@ -233,6 +233,8 @@ function mundo({ user, extras = 0, quebrar = [], rotaRecusa = null } = {}) {
     }
     if (uma && metodo === 'DELETE') throw new Error('a tela não usa mais o DELETE de uma linha')
     if (url.startsWith('/api/bancos/opcoes')) return []
+    // M-804/M-806: o % do imposto (um só, para todas as cotas); este teste não o muda.
+    if (url === '/api/financeiro/consorcio/imposto' && metodo === 'GET') return { percentual: 7 }
     throw recusa(404, `rota de teste não prevista: ${metodo} ${url}`)
   }
   return w
@@ -312,7 +314,7 @@ const lotes = (w) => w.chamadas.filter(([m, u]) => m === 'POST' && u === URL_LOT
 const NOME_TESTE = `(em branco) · (em branco) · (em branco) · (em branco) · ${MARCA}`
 
 const ADMIN = { role: 'admin' }
-const NOMES = ['Banco', 'Crédito', 'Empresa', 'Grupo', 'Cota', 'Alienação', 'NF', 'Parcela a pagar', 'Lance', 'Imposto 7%', 'Imposto 1%',
+const NOMES = ['Banco', 'Crédito', 'Empresa', 'Grupo', 'Cota', 'Alienação', 'NF', 'Parcela a pagar', 'Lance', 'Imposto',
   'Valor parc.', 'Devedor', 'Atualizado', 'Finalizado', 'Crédito líquido', 'Fundo de reserva', 'Observação']
 
 ;(async () => {
@@ -346,23 +348,24 @@ const NOMES = ['Banco', 'Crédito', 'Empresa', 'Grupo', 'Cota', 'Alienação', '
     const ths = t.$$('thead th')
     assert.equal(ths[0].getAttribute('aria-label'), 'Seleção')
     assert.equal(texto(ths[0]), '')
-    assert.deepEqual(ths.slice(1).map(texto), NOMES, 'as 18 colunas de hoje, sem Ações')
+    assert.deepEqual(ths.slice(1).map(texto), NOMES, 'as 17 colunas (M-806: um só Imposto), sem Ações')
     for (const tr of t.linhas()) {
       assert.equal(tr.children[0].getAttribute('data-coluna'), 'selecao')
       assert.ok(t.caixaDa(tr), 'caixinha em cada linha')
-      assert.equal(tr.children.length, 19, 'sem a coluna da lixeira')
+      assert.equal(tr.children.length, 18, 'sem a coluna da lixeira')
       assert.equal(tr.querySelector('[title="Excluir linha"]'), null)
     }
     assert.equal(t.lixeira().disabled, true, 'sem marcadas, a lixeira fica desligada')
     assert.equal(t.$('[data-acao="limpar-selecao"]'), null, 'o × só com marcadas')
-    // A barra: Buscar | Layout | Atualizar | + Incluir e, à direita, a peça.
+    // A barra: Buscar | Layout | Atualizar | + Incluir | Imposto % (M-806) e, à direita, a peça.
     const barra = t.$('[data-barra-consorcio]')
     const filhos = [...barra.children].map((c) => {
       if (c.querySelector('[data-busca]')) return 'busca'
       if (c.matches('[data-selecao]')) return 'peça'
+      if (c.matches('[data-imposto]')) return 'imposto'
       return texto(c)
     })
-    assert.deepEqual(filhos, ['busca', 'Layout', 'Atualizar', 'Incluir', 'peça'])
+    assert.deepEqual(filhos, ['busca', 'Layout', 'Atualizar', 'Incluir', 'imposto', 'peça'], 'M-806: o quadro do % depois do Incluir')
     const incluir = t.$('[data-acao="incluir"]')
     assert.equal(incluir.className, 'btn btn-sm h-7 py-0', '"+ Incluir" branco, no tamanho da barra')
     assert.ok(incluir.querySelector('[data-icone="Plus"]'), '"+ Incluir"')
@@ -373,7 +376,7 @@ const NOMES = ['Banco', 'Crédito', 'Empresa', 'Grupo', 'Cota', 'Alienação', '
     assert.ok(t.lixeira().querySelector('[data-icone="Trash2"]'), 'a lixeira')
     // A caixinha fica fora do Layout.
     await t.clicar('[data-acao="layout"]')
-    assert.equal(t.$$('[data-layout-item]').length, 18)
+    assert.equal(t.$$('[data-layout-item]').length, 17)
     assert.equal(t.$('[data-layout-item="selecao"]'), null)
     await t.clicar('[data-acao="layout"]')
     const antes = t.foto()

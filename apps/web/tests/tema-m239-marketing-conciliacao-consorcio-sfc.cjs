@@ -76,8 +76,11 @@ for (const [rel, n] of Object.entries(ABAS)) {
 // ------------------------------------------------------------------ títulos e caixinhas
 // M-394: o título do Marketing vem do PageHeader (22px/600), igual ao da Tabela de Preços.
 assert.match(tplDe('pages/marketing.vue'), /<PageHeader title="Marketing" \/>/)
-assert.match(tplDe('pages/financeiro/consorcio.vue'), /<PageHeader title="Consórcio" \/>/) // M-401: o título da Tabela de Preços
-for (const rel of ['pages/conciliacao.vue', 'pages/financeiro/consorcio.vue', 'components/MarketingCriativos.vue', 'components/MarketingConferencia.vue']) {
+// M-805: o Consórcio virou a aba da Contas: o título é o da Contas ("Contas", 22px/600) e a aba não
+// tem título próprio.
+assert.doesNotMatch(tplDe('components/ContasConsorcio.vue'), /<PageHeader|<h1/)
+assert.match(tplDe('pages/financeiro/contas.vue'), /<h1 class="text-\[22px\] font-semibold tracking-\[-0\.55px\]">Contas<\/h1>/)
+for (const rel of ['pages/conciliacao.vue', 'components/ContasConsorcio.vue', 'components/MarketingCriativos.vue', 'components/MarketingConferencia.vue']) {
   const t = tplDe(rel)
   // cada <input ... type="checkbox|radio"> (de uma ou várias linhas) tem accent-primary
   for (const m of t.matchAll(/<input\b[^>]*type="(?:checkbox|radio)"[^>]*>/g)) {
@@ -255,7 +258,7 @@ assert.match(tplDe('components/ConciliacaoResumo.vue'), /:aria-selected="d\.dia 
 
     // ------------------------------------------------------------------ Consórcio
     {
-      const rel2 = 'pages/financeiro/consorcio.vue'
+      const rel2 = 'components/ContasConsorcio.vue' // M-805: a aba Consórcio da Contas
       const t2 = tplDe(rel2)
       // 03/12/2026 (M-401 a M-405): cabeçalho e células saem da lista de colunas (nomes, larguras e
       // alinhamento em tests/consorcio-filtros-imposto-sfc.cjs); o campo só aparece no foco.
