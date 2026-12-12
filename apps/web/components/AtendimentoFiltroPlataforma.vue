@@ -158,9 +158,16 @@ export function textoCurtoDoNumero(numero: NumeroDaCaixa = 'aguardando'): string
   return 'falta responder'
 }
 
+// O que o filtro `?plataforma=` da lista aceita SEM o cadastro (constantes.py
+// PLATAFORMAS_LISTA — o teste confere que são as mesmas). A plataforma fora do
+// cadastro só entra no menu se for uma destas: as lojas só de e-mail trazem o
+// texto livre da ficha ("kwai"), que a lista recusaria (422) — a revisão da
+// M-761. Na barra de lojas ela continua aparecendo (nada some).
+export const PLATAFORMAS_DA_LISTA: readonly string[] = ['shopee', 'ml', 'tiktok', 'amazon', 'magalu', 'carrefour', 'temu', 'aliexpress', 'site', 'instagram', 'facebook', 'whatsapp', 'netshoes']
 // Os grupos que o menu pode mostrar: os do cadastro e os fixos e, entre eles
 // (antes de Redes), a plataforma que aparece nos dados e não está no cadastro
-// (com loja, conversa contada ou escolhida — M-761: nada some), com o nome de
+// (com loja, conversa contada ou escolhida — M-761: nada some — e que a lista
+// aceita, `PLATAFORMAS_DA_LISTA`), com o nome de
 // `plataformaInfo` e na ordem de `ordemDasPlataformas` (a mesma da barra).
 export function gruposDoResumo(resumo: Resumo | null | undefined, escolhidas: string[] = [], extras: readonly string[] = []): GrupoCaixa[] {
   const grupos = gruposCaixa()
@@ -170,7 +177,7 @@ export function gruposDoResumo(resumo: Resumo | null | undefined, escolhidas: st
     ...(resumo?.plataformas || []).map((p) => p.plataforma),
     ...extras,
     ...escolhidas,
-  ].map((c) => (c || '').trim().toLowerCase()).filter((c) => c && !conhecidas.has(c))
+  ].map((c) => (c || '').trim().toLowerCase()).filter((c) => c && !conhecidas.has(c) && PLATAFORMAS_DA_LISTA.includes(c))
   if (!nosDados.length) return grupos
   const fora = ordemDasPlataformas(nosDados).map((c) => ({ valor: c, plataformas: [c], nome: nomeDoGrupo(c) }))
   const antesDasFixas = grupos.length - GRUPOS_FIXOS.length

@@ -28,7 +28,8 @@
 // tests/atendimento-troca-sugestoes.cjs — por isso só importa TIPO (e a lista
 // de plataformas do menu da Caixa, M-761).
 import type { AgCancelamento, SugestoesTroca } from '~/components/AtendimentoPedido.vue'
-import { gruposCaixa } from '~/components/AtendimentoFiltroPlataforma.vue'
+import { gruposCaixa, ordemDasPlataformas } from '~/components/AtendimentoFiltroPlataforma.vue'
+import { nomeDoGrupo } from '~/components/AtendimentoPlataforma.vue'
 import type { Troca } from '~/components/AtendimentoTroca.vue'
 
 export const URL_AG_CANCELAMENTO = '/api/atendimento/ag-cancelamento'
@@ -106,8 +107,9 @@ export function filtrosDaLista(porCodigo: Record<string, number> | null | undefi
 // DA MESMA FONTE DO MENU DA CAIXA (M-761, 11/12/2026; antes era uma cópia
 // fixa): os grupos de UMA plataforma de `gruposCaixa` — as do cadastro de
 // Plataforma, na ordem e com o Nome dele, e o WhatsApp fixo no fim (Redes,
-// duas plataformas, não entra). Plataforma que não está no cadastro vai no
-// fim, com o código cru.
+// duas plataformas, não entra). A plataforma que não está no cadastro vem
+// como no menu e na barra (`ordemDasPlataformas`): depois das do cadastro,
+// A–Z, com o nome de `plataformaInfo`; Instagram, Facebook e WhatsApp no fim.
 export function plataformasDoAg(): { valor: string; nome: string }[] {
   return gruposCaixa().filter((g) => g.plataformas.length === 1).map((g) => ({ valor: g.valor, nome: g.nome }))
 }
@@ -117,13 +119,8 @@ export function plataformasDaLista(pedidos: { plataforma: string | null }[] | nu
     const k = (p.plataforma || '').trim().toLowerCase()
     if (k) conta[k] = (conta[k] || 0) + 1
   }
-  const lista = plataformasDoAg()
-  const conhecidas = lista.filter((x) => conta[x.valor]).map((x) => ({ ...x, n: conta[x.valor] }))
-  const outras = Object.keys(conta)
-    .filter((k) => !lista.some((x) => x.valor === k))
-    .sort()
-    .map((k) => ({ valor: k, nome: k, n: conta[k] }))
-  return [...conhecidas, ...outras]
+  const nomes = new Map(plataformasDoAg().map((x) => [x.valor, x.nome]))
+  return ordemDasPlataformas(Object.keys(conta)).map((k) => ({ valor: k, nome: nomes.get(k) ?? nomeDoGrupo(k), n: conta[k] }))
 }
 // Quantos por motivo num pedaço da lista (com uma plataforma escolhida, os
 // contadores dos motivos passam a ser os dela).

@@ -30,7 +30,7 @@
 //
 // Este bloco (não o setup) é o módulo dos ajudantes puros, testados em
 // tests/atendimento-avaliacao.cjs — por isso só importa TIPO.
-import type { AvaliacaoContexto } from '~/components/AtendimentoPlataforma.vue'
+import { plataformaInfo, type AvaliacaoContexto } from '~/components/AtendimentoPlataforma.vue'
 
 export type MidiaAvaliacao = { tipo: string; url: string; miniatura?: string | null }
 
@@ -256,8 +256,8 @@ export function podeMarcarTratada(a: Pick<AvaliacaoLoja, 'pendente' | 'respondid
 // resumo do contexto (nota e estado, sem texto nem foto) no mesmo formato.
 // O contexto manda o NOME da plataforma ("Shopee", "Mercado Livre" — é o
 // texto que vai para a IA) e, desde a M-763 (11/12/2026), o CÓDIGO em
-// `plataforma_codigo`: a tela decide pelo código. O nome → código fica só
-// para a resposta antiga (sem o campo).
+// `plataforma_codigo`: a tela decide pelo código e mostra o Nome do cadastro
+// (o mesmo do cartão). O nome → código fica só para a resposta antiga (sem o campo).
 const CODIGO_DO_NOME: Record<string, string> = { shopee: 'shopee', 'mercado livre': 'ml', ml: 'ml' }
 export function doContexto(c: AvaliacaoContexto): AvaliacaoLoja {
   const estrelas = Number(c.estrelas) || 0
@@ -266,7 +266,7 @@ export function doContexto(c: AvaliacaoContexto): AvaliacaoLoja {
   return {
     id: String(c.id),
     plataforma: codigo || CODIGO_DO_NOME[nome.toLowerCase()] || nome.toLowerCase(),
-    plataforma_nome: nome,
+    plataforma_nome: codigo ? plataformaInfo(codigo).nome : nome,
     comentario_id: '',
     pedido: c.pedido ?? null,
     item_id: null,

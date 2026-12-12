@@ -247,6 +247,10 @@ for (const a of aval.fonte.match(/<a\s[\s\S]*?>/g)) assert.match(a, /target="_bl
   assert.equal(a.texto, null, 'o contexto não traz texto')
   assert.deepEqual(a.midia, [])
   assert.equal(A.doContexto({ ...ctx, plataforma: 'Shopee' }).plataforma, 'shopee')
+  // M-763: com o código, o nome mostrado é o do cadastro (o mesmo do cartão: "ML"); o nome do
+  // contexto ("Mercado Livre") é o texto que vai para a IA e não muda.
+  const comCodigo = A.doContexto({ ...ctx, plataforma_codigo: 'ml' })
+  assert.deepEqual([comCodigo.plataforma, comCodigo.plataforma_nome], ['ml', 'ML'])
   assert.equal(A.situacaoAvaliacao(A.doContexto({ ...ctx, pendente: false, tratada: true })).rotulo, 'Tratada')
 }
 

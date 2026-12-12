@@ -131,6 +131,16 @@ function filtros(o = {}) {
   // Conversa esperando sem loja (canal apagado) também mostra o chip.
   const soConversa = { ...RESUMO, lojas: [], plataformas: [{ plataforma: 'temu', aguardando: 2 }] }
   assert.deepEqual(F.chipsDoResumo(soConversa, '').map((c) => c.valor), ['temu'])
+  // M-761 (revisão): fora do cadastro, o menu só oferece o que a lista aceita (sem 422): a loja só de
+  // e-mail com a ficha "Kwai" (texto livre) ou o "xyz" lembrado no navegador não viram opção.
+  assert.deepEqual(F.chipsDoResumo({ ...RESUMO, lojas: [...RESUMO.lojas, { integration_id: 'i-xy', plataforma: 'xyz', conta: 'x', aguardando: 1, vencidas: 0 }] }, 'xyz', 'aguardando', ['kwai']).map((c) => c.valor),
+    ['ml', 'shopee', 'amazon', 'site', 'instagram,facebook'])
+  {
+    const constantes = api('services/atendimento/constantes.py')
+    for (const p of F.PLATAFORMAS_DA_LISTA) assert.match(constantes, new RegExp(`"${p}"`), `${p} a lista da API aceita`)
+    assert.match(constantes, /PLATAFORMAS_LISTA = \(\*PLATAFORMAS_CAIXA, \*PLATAFORMAS_EXTERNAS, PLATAFORMA_NETSHOES\)/, 'se a API mudar a lista, mude PLATAFORMAS_DA_LISTA junto')
+    assert.equal(F.PLATAFORMAS_DA_LISTA.length, 13)
+  }
   assert.equal(F.aguardandoDe(RESUMO, ['instagram', 'facebook']), 3)
   assert.equal(F.contadorChip(150), '99+')
 

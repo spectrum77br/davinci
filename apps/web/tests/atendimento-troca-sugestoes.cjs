@@ -180,6 +180,12 @@ const igual = (a, b, msg) => assert.deepEqual(a.slice().sort(), b.slice().sort()
     L.plataformasDaLista([{ plataforma: 'shopee' }, { plataforma: 'ML' }, { plataforma: null }, { plataforma: 'shopee' }, { plataforma: 'nova' }]).map((c) => [c.valor, c.nome, c.n]),
     [['ml', 'ML', 1], ['shopee', 'Shopee', 2], ['nova', 'nova', 1]],
   )
+  // M-761 (revisão): a mesma ordem e os mesmos nomes do menu da Caixa e da barra — as do cadastro,
+  // as de fora A–Z (com o nome de plataformaInfo), e Instagram, Facebook e WhatsApp no fim.
+  assert.deepEqual(
+    L.plataformasDaLista([{ plataforma: 'whatsapp' }, { plataforma: 'instagram' }, { plataforma: 'zeta' }, { plataforma: 'amazon' }, { plataforma: 'site' }, { plataforma: 'alfa' }]).map((c) => [c.valor, c.nome]),
+    [['amazon', 'Amazon'], ['site', 'Sites'], ['alfa', 'alfa'], ['zeta', 'zeta'], ['instagram', 'Instagram'], ['whatsapp', 'WhatsApp']],
+  )
   assert.deepEqual(L.contarPorCodigo([{ motivo: { codigo: 'a' } }, { motivo: { codigo: 'a' } }, { motivo: { codigo: 'b' } }]), { a: 2, b: 1 })
   assert.deepEqual(L.contarPorCodigo(null), {})
   {
