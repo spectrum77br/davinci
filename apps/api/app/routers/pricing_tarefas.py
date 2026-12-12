@@ -36,6 +36,10 @@ M-728 (10/12/2026): a Contas (Financeiro › Contas › Gerente) também é sem 
 opções trazem os centros do cadastro e os agentes (Fornecedor e Cliente); o Resumo dela, o centro e
 o Agente da tarefa de cada linha (de hoje). É só do administrador: quem não é leva 403
 {"code": "admin_only"} nas leituras (`gerentes.exigir`), como a tela da Contas.
+
+M-801 (11/12/2026): a Valuation (só do administrador, como a Contas) e a Compras (quem tem o ver de
+`importacao`) também sem centro: as opções sem centros, agentes, marcas e redes (só os usuários do
+menu, para o administrador); o Resumo delas nasce vazio (nada grava nele).
 Criar, editar e excluir são conferidos na rota (`require_admin`), como em /tarefas. As regras
 da M-218 (422 com frase curta) ficam em `services/precos_tarefas.aplicar`. M-504 (05/12/2026): o
 corpo aceita a cobrança "nenhuma" e o Informativo (`informativo_tipo`, `informativo_usuario_id`;
@@ -67,7 +71,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.deps.auth import require_active_user, require_admin
 from app.models import PricingTarefa, PricingTarefaResumo, User, UserRole
-from app.models.pricing_tarefa import AREA_CONTAS, AREA_VENDAS, AREAS_SEM_CENTRO
+from app.models.pricing_tarefa import AREA_CONTAS, AREA_MARKETING, AREA_VENDAS, AREAS_SEM_CENTRO
 from app.schemas.pricing_tarefas import (
     MelhoriaIn,
     ResumoListaOut,
@@ -421,8 +425,9 @@ async def listar_resumo(
         for out in linhas:
             if out.tarefa_id in da_contas:
                 out.centro_custo, out.agente = da_contas[out.tarefa_id]
-    elif sem_centro:
-        # M-722: as marcas e as redes da tarefa de cada linha (as de hoje).
+    elif area_ok == AREA_MARKETING:
+        # M-722: as marcas e as redes da tarefa de cada linha (as de hoje). M-801: a Valuation e
+        # a Compras não têm marcas nem redes (e nada grava no Resumo delas).
         da_tarefa = await svc.marcas_e_redes_das_linhas(session, rows[: svc.TETO_RESUMO])
         for out in linhas:
             if out.tarefa_id in da_tarefa:

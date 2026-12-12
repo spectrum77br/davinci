@@ -273,7 +273,8 @@ async def test_0612_colunas_vazias_checks_desce_e_sobe(db: AsyncSession, capsys)
 
 def test_a_contas_tem_tela_e_regra_so_administrador():
     assert AREA_CONTAS == "contas"
-    assert AREAS_SEM_CENTRO == ("marketing", "contas")
+    # M-801: a Valuation e a Compras também são sem centro.
+    assert AREAS_SEM_CENTRO == ("marketing", "contas", "valuation", "compras")
     assert "contas" in gerentes.AREAS_COM_TELA
     assert gerentes.validar_area("contas") == "contas"
     regra = gerentes.REGRAS["contas"]

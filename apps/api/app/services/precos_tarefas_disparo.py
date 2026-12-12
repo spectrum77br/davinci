@@ -84,6 +84,10 @@ a mesma com "Informativo, sem cobrança" antes (o "não repetir" vale). Pelo mes
 a falha vai ao sino dos administradores, uma vez por horário, com o link do Gerente da Contas.
 Qualquer equipe ou "Direto na plataforma" gravado numa tarefa da Contas (fora do CHECK) é
 ignorado: a cobrança da Contas nunca chega à equipe de vendas.
+
+Valuation e Compras (M-801, 11/12/2026; `AREAS_COMO_CONTAS`): o caminho da Contas, sem as linhas
+"Centro de custo" e "Agente" (as tarefas delas não têm): a mensagem é só a "Tarefa: …". Nada no
+Resumo; a falha vai ao sino com o link do Gerente da tela.
 """
 
 from __future__ import annotations
@@ -115,6 +119,7 @@ from app.models.pricing_tarefa import (
     AGENTE_TODOS,
     AREA_CONTAS,
     AREA_VENDAS,
+    AREAS_COMO_CONTAS,
     AREAS_SEM_CENTRO,
     COBRANCA_EQUIPE,
     COBRANCA_NENHUMA,
@@ -352,8 +357,9 @@ async def disparar(agora: datetime | None = None) -> dict[str, int]:
         return ligado
 
     for tarefa, alvo in reservadas:
-        if tarefa.area == AREA_CONTAS:
-            # M-728: a Contas tem o caminho dela (sem conta, sem equipe, sem Resumo).
+        if tarefa.area in AREAS_COMO_CONTAS:
+            # M-728: a Contas tem o caminho dela (sem conta, sem equipe, sem Resumo). M-801: a
+            # Valuation e a Compras também.
             await _disparar_da_contas(tarefa, alvo, out, envio_ligado)
             continue
         try:
@@ -936,6 +942,14 @@ async def _texto_da_marketing(session: AsyncSession, tarefa: TarefaDoDisparo) ->
     return texto_do_informativo_sem_centro(tarefa.tarefa, marcas, redes)
 
 
+async def _linhas_como_contas(session: AsyncSession, tarefa: TarefaDoDisparo) -> list[str]:
+    """As linhas da mensagem no lugar das contas: na Contas, "Centro de custo" e "Agente" (M-728);
+    na Valuation e na Compras (M-801), nenhuma (as tarefas delas não têm centro nem Agente)."""
+    if tarefa.area == AREA_CONTAS:
+        return await linhas_da_contas(session, tarefa)
+    return []
+
+
 async def _informar_sem_centro(tarefa: TarefaDoDisparo, *, alvo: datetime) -> list[_Parte]:
     """M-722: o Informativo da área sem centro (a Marketing): uma mensagem só, ao usuário do
     Informativo (lá não há equipe da conta), com as marcas e as redes; o que não chegou vai ao
@@ -946,8 +960,8 @@ async def _informar_sem_centro(tarefa: TarefaDoDisparo, *, alvo: datetime) -> li
         informado = None
         if tarefa.informativo_usuario_id is not None:
             informado = await s.get(User, tarefa.informativo_usuario_id)
-        if tarefa.area == AREA_CONTAS:
-            texto = texto_sem_centro(tarefa.tarefa, await linhas_da_contas(s, tarefa))
+        if tarefa.area in AREAS_COMO_CONTAS:
+            texto = texto_sem_centro(tarefa.tarefa, await _linhas_como_contas(s, tarefa))
         else:
             texto = await _texto_da_marketing(s, tarefa)
     partes = _partes(
@@ -978,7 +992,7 @@ async def cobrar_da_contas(tarefa: TarefaDoDisparo, *, alvo: datetime) -> list[_
         if tarefa.cobranca_usuario_id is not None:
             cobrado = await s.get(User, tarefa.cobranca_usuario_id)
         texto = texto_sem_centro(
-            tarefa.tarefa, await linhas_da_contas(s, tarefa), informativo=False
+            tarefa.tarefa, await _linhas_como_contas(s, tarefa), informativo=False
         )
     partes = _partes(
         tarefa,

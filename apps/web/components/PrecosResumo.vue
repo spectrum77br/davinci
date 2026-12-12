@@ -71,6 +71,9 @@
 // "Clientes" ou os nomes) vêm do servidor com cada linha (os da tarefa, de hoje); Centro de custo ▾ e
 // Agente ▾ são os "Filtrar" das colunas, pelo texto da célula. O Resumo da Contas nasce vazio.
 // Vendas e Marketing não mudam (`ehContas` falso).
+// M-801 (11/12/2026): o Resumo do Gerente da Valuation e o da Compras, como o da Contas sem o Centro de
+// custo e sem o Agente: a barra é Equipes ▾ | Data ▾ | Layout ▾ | Excel | Atualizar e as colunas, Equipe,
+// Tarefa, Data e hora, Resumo, Erro e Melhoria. Nasce vazio (nada grava nele).
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, RefreshCw, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -97,7 +100,10 @@ const ehMkt = areaDaTela === 'marketing'
 // M-728: a Contas (Centro de custo e Agente no lugar de Plataforma e Conta). Ela e a Marketing não
 // têm o centro da Vendas (os departamentos): `semCentro`.
 const ehContas = areaDaTela === 'contas'
-const semCentro = ehMkt || ehContas
+// M-801: a Valuation e a Compras também não têm o centro da Vendas (nem marcas, redes, centro do
+// cadastro ou Agente): a lista sem centro (AREAS_SEM_CENTRO_WEB de lib/gerentes.ts, por extenso).
+const ehSoTarefa = areaDaTela === 'valuation' || areaDaTela === 'compras'
+const semCentro = ehMkt || ehContas || ehSoTarefa
 
 // Os departamentos da tela: a lista de `departamentos` ou, sem ela, o único de
 // segmentId/departamento. A chave é o slug (ou, sem ele, o id da raiz).
@@ -331,6 +337,13 @@ const COLUNAS_FIXAS: { chave: ColunaFixa; rotulo: string }[] = ehMkt
   ? [
       { chave: 'centro', rotulo: 'Centro de custo' },
       { chave: 'agente', rotulo: 'Agente' },
+      { chave: 'equipe', rotulo: 'Equipe' },
+      { chave: 'tarefa', rotulo: 'Tarefa' },
+      { chave: 'data', rotulo: 'Data e hora' },
+    ]
+  : semCentro
+  // M-801: a Valuation e a Compras (sem Plataforma e Conta, sem Centro de custo e Agente).
+  ? [
       { chave: 'equipe', rotulo: 'Equipe' },
       { chave: 'tarefa', rotulo: 'Tarefa' },
       { chave: 'data', rotulo: 'Data e hora' },

@@ -64,9 +64,13 @@ def test_0604_numa_ponta_so_depois_da_0603_com_as_areas_do_model():
     pontas = roteiro.get_heads()
     assert len(pontas) == 1, pontas
     assert REVISAO in {r.revision for r in roteiro.walk_revisions("base", pontas[0])}
-    assert mod.AREAS == AREAS == (
-        "vendas", "estoque", "marketing", "conciliacao", "pedidos", "contas", "atendimento"
+    # A 0608 tem a lista dela (fixa); M-801 (0625): a Valuation e a Compras vêm depois.
+    assert (
+        mod.AREAS
+        == AREAS[:7]
+        == ("vendas", "estoque", "marketing", "conciliacao", "pedidos", "contas", "atendimento")
     )
+    assert AREAS[7:] == ("valuation", "compras")
 
 
 @pytest.mark.asyncio
@@ -202,8 +206,9 @@ async def test_a_lista_de_cada_area_e_propria(client: AsyncClient, auth_as, cena
     assert [t["tarefa"] for t in r.json()] == [TAREFA]
 
     # Área que ainda não tem tela (ou que não existe): 422 nas leituras e no Incluir.
-    # (M-722, M-724, M-730 e M-728: as 7 áreas do CHECK têm tela; sobra só o que não existe.)
-    for area in ("compras", "xyz", "ESTOQUE"):
+    # (M-722, M-724, M-730, M-728 e M-801: as 9 áreas do CHECK têm tela; sobra só o que não
+    # existe.)
+    for area in ("financeiro", "xyz", "ESTOQUE", "COMPRAS"):
         assert (await client.get("/api/pricing/tarefas", params={"area": area})).status_code == 422
         assert (
             await client.get("/api/pricing/resumo", params={"area": area, "dept": "celular"})

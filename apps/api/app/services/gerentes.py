@@ -15,6 +15,9 @@ A Pedidos (M-724): quem abre a tela Pedidos do ERP (o ERP inteiro ou o Pedidos d
 O Atendimento (M-730): quem vê o Atendimento (toda pessoa ativa, menos o operador de estoque).
 A Contas (M-728, Financeiro › Contas › Gerente): só o administrador, como a própria Contas (ver e
 mexer); quem não é leva o 403 {"code": "admin_only"} da Contas (`RegraDaArea.so_administrador`).
+A Valuation (M-801, Financeiro › Valuation › Gerente): só o administrador, como a Contas (a tela é
+só dele; os dados do Gerente não pedem a senha extra da Valuation). A Compras (M-801): quem tem o
+ver de `importacao` (quem abre a Compras).
 Incluir, editar e excluir continuam só do administrador, em todas. A regra é uma função (`Regra`),
 não uma lista de permissões: cabe "só administrador" e telas sem permissão própria (o ERP).
 
@@ -33,11 +36,13 @@ from fastapi import HTTPException, status
 from app.models import User, UserRole
 from app.models.pricing_tarefa import (
     AREA_ATENDIMENTO,
+    AREA_COMPRAS,
     AREA_CONCILIACAO,
     AREA_CONTAS,
     AREA_ESTOQUE,
     AREA_MARKETING,
     AREA_PEDIDOS,
+    AREA_VALUATION,
     AREA_VENDAS,
 )
 
@@ -167,6 +172,26 @@ REGRAS: Mapping[str, RegraDaArea] = {
         "financeiro_contas",
         so_administrador=True,
     ),
+    # M-801 (11/12/2026): a Valuation (Financeiro › Valuation › Gerente) é só do administrador,
+    # como a tela e como a Contas (quem não é leva o 403 {"code": "admin_only"}); o aviso vai ao
+    # sino de todos os administradores. A tarefa de lá não tem centro (nem o do cadastro).
+    AREA_VALUATION: RegraDaArea(
+        "Valuation",
+        ninguem,
+        ninguem,
+        "financeiro_valuation",
+        "financeiro_valuation",
+        so_administrador=True,
+    ),
+    # M-801: a Compras (Compras › Gerente) segue quem abre a Compras (o ver de `importacao`); o
+    # administrador abre a Compras, então o aviso vai ao sino de todos eles (como na Vendas).
+    AREA_COMPRAS: RegraDaArea(
+        "Compras",
+        com_permissao("importacao"),
+        com_permissao("importacao"),
+        "importacao",
+        "importacao",
+    ),
 }
 AREAS_COM_TELA: tuple[str, ...] = tuple(REGRAS)
 
@@ -222,6 +247,9 @@ LINKS_DO_RESUMO: Mapping[str, str] = {
     AREA_MARKETING: "/marketing?aba=gerente&gerente=resumo",
     # M-728: a aba Gerente da Contas (/financeiro/contas/gerente) e a sub-aba Resumo.
     AREA_CONTAS: "/financeiro/contas/gerente?gerente=resumo",
+    # M-801: a aba Gerente da Valuation (?tab=gerente) e a da Compras (?cat=gerente), no Resumo.
+    AREA_VALUATION: "/financeiro/valuation?tab=gerente&gerente=resumo",
+    AREA_COMPRAS: "/importacao?cat=gerente&gerente=resumo",
 }
 
 

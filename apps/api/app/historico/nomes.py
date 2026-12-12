@@ -288,6 +288,9 @@ GERENTE_DAS_AREAS: dict[str, str] = {
     "pedidos": "Pedidos",
     "contas": "Contas",
     "atendimento": "Atendimento",
+    # M-801 (11/12/2026): o Gerente da Financeiro › Valuation e o da Compras.
+    "valuation": "Valuation",
+    "compras": "Compras",
 }
 
 

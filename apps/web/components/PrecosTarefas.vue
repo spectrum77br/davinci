@@ -87,6 +87,9 @@
 // para todos daquele tipo (a célula mostra "Todos", "Fornecedores" ou "Clientes"); com nomes, os nomes A–Z
 // (o que sumiu do cadastro, "(agente excluído)"). Os centros e os agentes (Financeiro › Fornecedor/Cliente)
 // vêm de /tarefas/opcoes?area=contas. A Vendas, a Marketing e as outras áreas não mudam (`ehContas` falso).
+// M-801 (11/12/2026): o Gerente da Valuation e o da Compras (`ehSoTarefa`), como a Contas sem o Centro de custo
+// e sem o Agente: as colunas Tarefa, Frequência e Observação (Cobrança: Nenhuma ou um usuário; Informativo:
+// Nenhum ou um usuário); a barra, Buscar tarefa… | Layout ▾ | Excel | + Incluir. `comoContas` = a Contas e elas.
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, Loader2, Plus, Search, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -116,8 +119,15 @@ function comArea(url: string): string {
 const ehMkt = areaDaTela === 'marketing'
 // M-728: a Contas — Centro de custo (do cadastro de centros) e Agente no lugar de Centro/Plataforma/Conta.
 const ehContas = areaDaTela === 'contas'
-// As áreas sem o centro da Vendas (os segments): a Marketing e a Contas (uma leitura só, sem ?dept=).
-const semCentro = ehMkt || ehContas
+// M-801: a Valuation e a Compras — só Tarefa, Frequência e Observação (sem centro nenhum e sem Agente).
+// São as AREAS_SO_TAREFA_WEB de lib/gerentes.ts, escritas aqui por extenso (sem nome novo no import, que os
+// testes das telas dublam; tests/gerentes-valuation-compras-m801.cjs confere).
+const ehSoTarefa = areaDaTela === 'valuation' || areaDaTela === 'compras'
+// A Cobrança da Contas (Nenhuma ou um usuário, sem Plataforma e sem Equipes): a Contas e as do M-801.
+const comoContas = ehContas || ehSoTarefa
+// As áreas sem o centro da Vendas (os segments): a Marketing, a Contas, a Valuation e a Compras (uma
+// leitura só, sem ?dept=).
+const semCentro = ehMkt || comoContas
 // O Layout guardado: o da Vendas como antes; o de cada área, à parte.
 const PREFIXO_GUARDADO = areaDaTela ? `gerente.${areaDaTela}.tarefas` : 'precos.tarefas'
 // 'mudou': depois de criar ou excluir (o [tab].vue relê o "Tarefas (N)").
@@ -508,6 +518,8 @@ function chaveOrdem(t: Tarefa): string {
   if (ehMkt) return (t.marcas ?? []).map((m) => m.nome).sort(comparar).join(', ')
   // M-728: na Contas, depois do centro, pelo texto da célula Agente.
   if (ehContas) return textoAgenteDaTarefa(t)
+  // M-801: na Valuation e na Compras, só pela tarefa.
+  if (ehSoTarefa) return ''
   return t.plataformas.map(rotuloPlataforma).sort(comparar).join(', ')
 }
 
@@ -517,7 +529,7 @@ function chaveOrdem(t: Tarefa): string {
 // tela de antes lia só os da barra). M-728: na Contas, pelos centros do cadastro da tarefa (sem centro, antes).
 const tarefasOrdenadas = computed(() =>
   tarefas.value
-    .map((t) => ({ t, centros: ehContas ? textoCentrosCusto(t.centros_custo ?? [], '') : textoCentros(centrosDaTarefa(t), '') }))
+    .map((t) => ({ t, centros: ehContas ? textoCentrosCusto(t.centros_custo ?? [], '') : ehSoTarefa ? '' : textoCentros(centrosDaTarefa(t), '') }))
     .filter((x) => x.centros || !variosDeptos.value)
     .sort((a, b) =>
       comparar(a.centros, b.centros)
@@ -618,6 +630,7 @@ const tarefasVisiveis = computed(() => {
 // lixeira, no fim. Marcar e desmarcar não mexem na ordem.
 // M-722: a Marketing tem as suas 5 (Marcas, Redes sociais, Tarefa, Frequência, Observação).
 // M-728: a Contas também (Centro de custo, Agente, Tarefa, Frequência, Observação); sem Plataforma e Conta.
+// M-801: a Valuation e a Compras, as 3 (Tarefa, Frequência, Observação).
 const COLUNAS = ehMkt
   ? [
       { chave: 'marcas', rotulo: 'Marcas' },
@@ -630,6 +643,12 @@ const COLUNAS = ehMkt
   ? [
       { chave: 'centro', rotulo: 'Centro de custo' },
       { chave: 'agente', rotulo: 'Agente' },
+      { chave: 'tarefa', rotulo: 'Tarefa' },
+      { chave: 'frequencia', rotulo: 'Frequência' },
+      { chave: 'cobranca', rotulo: 'Observação' },
+    ]
+  : ehSoTarefa
+  ? [
       { chave: 'tarefa', rotulo: 'Tarefa' },
       { chave: 'frequencia', rotulo: 'Frequência' },
       { chave: 'cobranca', rotulo: 'Observação' },
@@ -1206,8 +1225,9 @@ const rodapeCobranca = computed(() => {
 const NOTA_OBSERVACAO = ehMkt
   // M-722: a Marketing só tem o Informativo (sem conta, não há equipe: Nenhum ou um usuário).
   ? 'Informativo: quem só recebe o aviso pelo Threema, sem cobrança.'
-  : ehContas
-  // M-728: a Contas não tem plataforma nem equipe (Nenhuma/Nenhum ou um usuário em cada bloco).
+  : comoContas
+  // M-728: a Contas não tem plataforma nem equipe (Nenhuma/Nenhum ou um usuário em cada bloco). M-801:
+  // a Valuation e a Compras também.
   ? 'Cobrança: quem faz ou cobra a tarefa (pelo Threema cobra o usuário). '
     + 'Informativo: quem só recebe o aviso pelo Threema, sem cobrança.'
   : 'Cobrança: quem faz ou cobra a tarefa (a plataforma faz sozinha; pelo Threema cobra o usuário). '
@@ -1268,9 +1288,10 @@ const novaCompleta = computed(() => (ehMkt
     && nova.tarefa.trim() !== ''
     && nova.vezes_por_dia != null
     && (nova.informativo_tipo !== 'usuario' || !!nova.informativo_usuario_id)
-  : ehContas
+  : comoContas
   // M-728: o centro é opcional e o Agente já nasce "Todos"; a tarefa, a frequência e a Cobrança ("Nenhuma"
-  // vale) como na Vendas, e o usuário de cada bloco quando é um usuário.
+  // vale) como na Vendas, e o usuário de cada bloco quando é um usuário. M-801: a Valuation e a Compras
+  // também (sem centro e sem Agente).
   ? nova.tarefa.trim() !== ''
     && nova.vezes_por_dia != null
     && nova.cobranca_tipo != null
@@ -1341,13 +1362,14 @@ async function salvarNova() {
           fim_de_semana: nova.fim_de_semana,
           informativo_tipo: nova.informativo_tipo,
         }
-      : ehContas
+      : comoContas
       // M-728: a Contas manda os centros do cadastro (podem ser nenhum) e o Agente no lugar dos centros,
       // das plataformas e das contas; a Cobrança e o Informativo como na Vendas (o usuário vai embaixo).
+      // M-801: a Valuation e a Compras, o mesmo sem os centros e o Agente.
       ? {
-          centro_custo_ids: nova.centro_custo_ids,
-          agente_tipo: nova.agente_tipo,
-          agente_ids: nova.agente_ids,
+          ...(ehContas
+            ? { centro_custo_ids: nova.centro_custo_ids, agente_tipo: nova.agente_tipo, agente_ids: nova.agente_ids }
+            : {}),
           tarefa: nova.tarefa.trim(),
           vezes_por_dia: nova.vezes_por_dia,
           fim_de_semana: nova.fim_de_semana,
@@ -2045,7 +2067,7 @@ const selecao = useSelecaoLote<Tarefa>({
 function linhasExcel(): CelulaPlanilha[][] {
   const semTraco = (s: string) => (s === '—' ? '' : s)
   if (ehMkt) return linhasExcelMkt()
-  if (ehContas) return linhasExcelContas()
+  if (comoContas) return linhasExcelContas()
   // Com vários departamentos, a coluna Departamento na frente. Sempre na ordem de fábrica (M-478).
   const comDepto = variosDeptos.value && mostra('departamento')
   const cab: CelulaPlanilha[] = comDepto ? ['Centro de custo'] : []
@@ -2100,16 +2122,17 @@ function linhasExcelMkt(): CelulaPlanilha[][] {
 function linhasExcelContas(): CelulaPlanilha[][] {
   const semTraco = (s: string) => (s === '—' ? '' : s)
   const cab: CelulaPlanilha[] = []
-  if (mostra('centro')) cab.push('Centro de custo')
-  if (mostra('agente')) cab.push('Agente')
+  // M-801: a Valuation e a Compras não têm as duas (só Tarefa, Frequência e Observação).
+  if (ehContas && mostra('centro')) cab.push('Centro de custo')
+  if (ehContas && mostra('agente')) cab.push('Agente')
   if (mostra('tarefa')) cab.push('Tarefa')
   if (mostra('frequencia')) cab.push('Frequência')
   if (mostra('cobranca')) cab.push('Cobrança', 'Informativo')
   const out: CelulaPlanilha[][] = [cab]
   for (const t of tarefasVisiveis.value) {
     const l: CelulaPlanilha[] = []
-    if (mostra('centro')) l.push(textoCentrosCusto(t.centros_custo ?? [], ''))
-    if (mostra('agente')) l.push(textoAgenteDaTarefa(t))
+    if (ehContas && mostra('centro')) l.push(textoCentrosCusto(t.centros_custo ?? [], ''))
+    if (ehContas && mostra('agente')) l.push(textoAgenteDaTarefa(t))
     if (mostra('tarefa')) l.push(t.tarefa)
     if (mostra('frequencia')) l.push(semTraco(textoFrequencia(t.vezes_por_dia, t.dia_da_semana)))
     if (mostra('cobranca')) {
@@ -3287,7 +3310,7 @@ onMounted(() => {
                         />
                         <span>Nenhuma</span>
                       </label>
-                      <label v-if="!ehContas" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
+                      <label v-if="!comoContas" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
                         <input
                           type="checkbox"
                           class="size-4 shrink-0 accent-primary"
@@ -3298,7 +3321,7 @@ onMounted(() => {
                         <span>Plataforma</span>
                       </label>
                       <div class="flex h-6 items-center px-1 text-[11px] text-muted-foreground">Pelo Threema</div>
-                      <label v-if="!ehContas" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
+                      <label v-if="!comoContas" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
                         <input
                           type="checkbox"
                           class="size-4 shrink-0 accent-primary"

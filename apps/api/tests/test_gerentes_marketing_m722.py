@@ -68,7 +68,8 @@ def test_0605_depois_da_0604_numa_ponta_so():
     mod = _carregar()
     assert mod.revision == REVISAO
     assert mod.down_revision == "0608_pricing_tarefas_area"
-    assert mod.AREAS_SEM_CENTRO == AREAS_SEM_CENTRO == ("marketing", "contas")
+    # A 0609 tem a lista dela (fixa); M-801 (0625): a Valuation e a Compras vêm depois.
+    assert mod.AREAS_SEM_CENTRO == AREAS_SEM_CENTRO[:2] == ("marketing", "contas")
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
     roteiro = ScriptDirectory.from_config(cfg)

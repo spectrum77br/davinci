@@ -69,6 +69,7 @@ from app.models.pricing_tarefa import (
     AREA_CONTAS,
     AREA_MARKETING,
     AREA_VENDAS,
+    AREAS_COMO_CONTAS,
     AREAS_SEM_CENTRO,
     COBRANCA_NENHUMA,
     COBRANCA_USUARIO,
@@ -157,6 +158,8 @@ FRASE_CONTAS_SEM_PLATAFORMA = (
     "Na Contas não há plataforma nem conta, e o centro de custo é o do cadastro Centro de custo."
 )
 FRASE_COBRANCA_DA_CONTAS = "Na Contas, a cobrança é Nenhuma ou um usuário."
+# M-801 (11/12/2026): a Valuation e a Compras (como a Contas, sem o centro do cadastro e o Agente).
+FRASE_COBRANCA_DA_AREA = "Nesta área, a cobrança é Nenhuma ou um usuário."
 FRASE_CENTRO_CUSTO_INVALIDO = "Centro de custo não encontrado. Atualize e escolha de novo."
 FRASE_AGENTE_TIPO_INVALIDO = "Tipo de agente inválido."
 FRASE_AGENTE_INVALIDO = "Agente não encontrado. Atualize e escolha de novo."
@@ -606,7 +609,11 @@ async def aplicar(
     M-728 (a Contas): sem o centro da Vendas, plataforma e conta; os centros do cadastro e o Agente
     (`_aplicar_centros_e_agentes`); a cobrança só "nenhuma" ou "usuario" (obrigatória na tarefa
     nova, como na Vendas) e o informativo só "nenhum" ou "usuario". As outras áreas recusam centro
-    do cadastro, agentes e tipo diferente de "todos" (`FRASE_SO_NA_CONTAS`)."""
+    do cadastro, agentes e tipo diferente de "todos" (`FRASE_SO_NA_CONTAS`).
+
+    M-801 (a Valuation e a Compras, `AREAS_COMO_CONTAS`): como a Contas, sem centro nenhum (nem o
+    do cadastro) e sem o Agente: a cobrança só "nenhuma" ou "usuario" (`FRASE_COBRANCA_DA_AREA`) e
+    o informativo só "nenhum" ou "usuario"; sem marcas e redes (da Marketing)."""
     frequencia_antes = (tarefa.vezes_por_dia, tarefa.dia_da_semana)
     # M-722: a área sem centro (a Marketing) não tem centro, plataforma, conta nem cobrança; a
     # Marketing tem as marcas e as redes sociais. As outras áreas (a Contas, M-728, também) não
@@ -614,6 +621,8 @@ async def aplicar(
     area = tarefa.area or AREA_VENDAS
     sem_centro = area in AREAS_SEM_CENTRO
     contas_area = area == AREA_CONTAS
+    # M-801: a cobrança Nenhuma/Usuário da Contas também na Valuation e na Compras.
+    como_contas = area in AREAS_COMO_CONTAS
     centros_pedidos = _centros_do_corpo(dados)
     centros_novos: list[UUID] | None = None
     if sem_centro:
@@ -622,7 +631,7 @@ async def aplicar(
             tarefa.segment_id = None
             tarefa.plataformas = []
             tarefa.conta_ids = []
-            if not contas_area:
+            if not como_contas:
                 tarefa.cobranca_tipo = COBRANCA_NENHUMA
                 tarefa.cobranca_usuario_id = None
     if area == AREA_MARKETING:
@@ -680,12 +689,14 @@ async def aplicar(
     # Cobrança: o tipo final e o usuário (só no tipo "usuario"). M-722: a Marketing fica sempre
     # "nenhuma" (acima). M-728: a Contas, só "nenhuma" ou "usuario".
     mexeu_cobranca = nova or "cobranca_tipo" in dados or "cobranca_usuario_id" in dados
-    if mexeu_cobranca and (not sem_centro or contas_area):
+    if mexeu_cobranca and (not sem_centro or como_contas):
         tipo = dados.get("cobranca_tipo", None if nova else tarefa.cobranca_tipo)
         if tipo not in TIPOS_COBRANCA:
             raise TarefaInvalidaError("Cobrança inválida.")
-        if contas_area and tipo not in COBRANCAS_DA_CONTAS:
-            raise TarefaInvalidaError(FRASE_COBRANCA_DA_CONTAS)
+        if como_contas and tipo not in COBRANCAS_DA_CONTAS:
+            raise TarefaInvalidaError(
+                FRASE_COBRANCA_DA_CONTAS if contas_area else FRASE_COBRANCA_DA_AREA
+            )
         if tipo == COBRANCA_USUARIO:
             usuario = dados.get("cobranca_usuario_id", None if nova else tarefa.cobranca_usuario_id)
             await _usuario_valido(session, usuario)
@@ -775,7 +786,10 @@ def _recusar_o_que_a_area_nao_tem(dados: dict[str, Any], area: str = AREA_MARKET
     cobrança que não é "nenhuma" (vazios e "nenhuma" passam: a tela manda o corpo de sempre).
 
     M-728: a Contas recusa o centro da Vendas, a plataforma e a conta com a frase dela (o centro
-    dela é o do cadastro); a cobrança dela é conferida em `aplicar` (Nenhuma ou um usuário)."""
+    dela é o do cadastro); a cobrança dela é conferida em `aplicar` (Nenhuma ou um usuário).
+
+    M-801: a Valuation e a Compras recusam centro, plataforma e conta com a frase da área sem
+    centro; a cobrança delas é conferida em `aplicar`, como a da Contas."""
     if (
         dados.get("segment_id")
         or dados.get("segment_ids")
@@ -785,7 +799,7 @@ def _recusar_o_que_a_area_nao_tem(dados: dict[str, Any], area: str = AREA_MARKET
         raise TarefaInvalidaError(
             FRASE_CONTAS_SEM_PLATAFORMA if area == AREA_CONTAS else FRASE_SEM_CENTRO_NA_AREA
         )
-    if area == AREA_CONTAS:
+    if area in AREAS_COMO_CONTAS:
         return
     tipo = dados.get("cobranca_tipo")
     if (tipo is not None and tipo != COBRANCA_NENHUMA) or dados.get("cobranca_usuario_id"):

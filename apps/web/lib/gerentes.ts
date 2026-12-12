@@ -8,8 +8,10 @@
 // tests/gerentes-m718.cjs roda estas funções soltas.
 
 // M-723: + a Conciliação. M-722: + a Marketing. M-724: + a Pedidos. M-730: + o Atendimento.
-// M-728: + a Contas (Financeiro › Contas › Gerente).
-export type AreaGerente = 'estoque' | 'pedidos' | 'conciliacao' | 'marketing' | 'atendimento' | 'contas'
+// M-728: + a Contas (Financeiro › Contas › Gerente). M-801: + a Valuation (Financeiro › Valuation › Gerente)
+// e a Compras (Compras › Gerente).
+export type AreaGerente =
+  | 'estoque' | 'pedidos' | 'conciliacao' | 'marketing' | 'atendimento' | 'contas' | 'valuation' | 'compras'
 export type Permissoes = Record<string, { view?: boolean } | undefined> | null | undefined
 // O que /api/auth/me devolve e a regra usa: as permissões e as chaves do ERP (services/erp_acesso).
 export type Pessoa = {
@@ -55,6 +57,9 @@ export const veAMarketing: Regra = (p) => p.permissions?.marketing_criativos?.vi
 // de estoque) — services/gerentes.ve_o_atendimento, a mesma regra.
 export const veOAtendimento: Regra = (p) => p.atendimento === true
 
+// M-801: quem abre a Compras (o ver de `importacao`) — services/gerentes.py, a mesma regra.
+export const veACompras: Regra = (p) => p.permissions?.importacao?.view === true
+
 export const REGRAS_GERENTE: Record<AreaGerente, RegraDaArea> = {
   estoque: { doNome: 'do Estoque', tarefas: veOEstoque, resumo: veOEstoque },
   pedidos: { doNome: 'da Pedidos', tarefas: veOsPedidos, resumo: veOsPedidos },
@@ -65,12 +70,21 @@ export const REGRAS_GERENTE: Record<AreaGerente, RegraDaArea> = {
   // (pages/financeiro/contas.vue, middleware 'admin'; o servidor responde 403 admin_only). Ninguém
   // mais passa: o administrador passa antes da regra (podeVerTarefas / podeVerResumo).
   contas: { doNome: 'da Contas', tarefas: () => false, resumo: () => false },
+  // M-801 (11/12/2026): a Valuation é só do administrador, como a própria tela (pages/financeiro/valuation.vue,
+  // middleware 'admin') e como a Contas (o servidor responde 403 admin_only).
+  valuation: { doNome: 'da Valuation', tarefas: () => false, resumo: () => false },
+  // M-801: a Compras, quem abre a Compras (o ver de `importacao`) — services/gerentes.py, a mesma regra.
+  compras: { doNome: 'da Compras', tarefas: veACompras, resumo: veACompras },
 }
 
 // M-722 / M-728: as áreas sem o centro da Vendas (os segments): a lista e o Resumo delas não leem
 // /api/segments (a Contas tem o Centro de custo do cadastro de centros, que vem nas opções da lista).
-// O espelho de AREAS_SEM_CENTRO de apps/api/app/models/pricing_tarefa.py.
-export const AREAS_SEM_CENTRO_WEB: readonly AreaGerente[] = ['marketing', 'contas']
+// O espelho de AREAS_SEM_CENTRO de apps/api/app/models/pricing_tarefa.py. M-801: + a Valuation e a Compras.
+export const AREAS_SEM_CENTRO_WEB: readonly AreaGerente[] = ['marketing', 'contas', 'valuation', 'compras']
+
+// M-801: as áreas que têm só Tarefa, Frequência e Observação (como a Contas, sem o Centro de custo do
+// cadastro e sem o Agente; a Cobrança Nenhuma ou um usuário). O espelho de AREAS_COMO_CONTAS menos a Contas.
+export const AREAS_SO_TAREFA_WEB: readonly AreaGerente[] = ['valuation', 'compras']
 
 export function ehAreaGerente(v: unknown): v is AreaGerente {
   return typeof v === 'string' && Object.prototype.hasOwnProperty.call(REGRAS_GERENTE, v)

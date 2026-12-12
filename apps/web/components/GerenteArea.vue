@@ -42,10 +42,12 @@ const aba = computed<'tarefas' | 'resumo' | ''>(() => {
 })
 
 // M-722: a Marketing não tem centro (a lista e o Resumo dela não usam os centros). M-728: nem a
-// Contas (o Centro de custo dela é o do cadastro de centros, que vem nas opções da lista). As duas
-// são as AREAS_SEM_CENTRO_WEB de lib/gerentes.ts, escritas aqui por extenso (sem nome novo no
-// import; tests/gerentes-m718.cjs confere que batem com a lista).
-const centros = useCentrosDasTarefas(props.area !== 'marketing' && props.area !== 'contas')
+// Contas (o Centro de custo dela é o do cadastro de centros, que vem nas opções da lista). M-801: nem
+// a Valuation e a Compras. São as AREAS_SEM_CENTRO_WEB de lib/gerentes.ts, escritas aqui por extenso
+// (sem nome novo no import, que os testes das telas dublam; tests/gerentes-m718.cjs confere cada área).
+const centros = useCentrosDasTarefas(
+  props.area !== 'marketing' && props.area !== 'contas' && props.area !== 'valuation' && props.area !== 'compras',
+)
 </script>
 
 <template>

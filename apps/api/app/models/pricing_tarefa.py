@@ -83,7 +83,8 @@ TIPOS_INFORMATIVO: tuple[str, ...] = (INFORMATIVO_NENHUM, INFORMATIVO_EQUIPE, IN
 # A área da tarefa (M-718, 10/12/2026, migration 0608): de qual tela "Gerente" ela é. A Vendas
 # (as tarefas de antes, o padrão), o Estoque (M-718), a Marketing (M-722), a Conciliação (M-723),
 # a Pedidos (M-724), a Contas (M-728) e o Atendimento (M-730): as 7 num lugar só (o CHECK da 0608
-# tem a mesma lista). Cada Gerente lê só as tarefas e o Resumo da sua área; o disparo é o mesmo.
+# tem a mesma lista). M-801: a 0625 recria o CHECK com a Valuation e a Compras (9 áreas).
+# Cada Gerente lê só as tarefas e o Resumo da sua área; o disparo é o mesmo.
 # A API recusa a área que ainda não tem tela (services/gerentes.AREAS_COM_TELA).
 AREA_VENDAS = "vendas"
 AREA_ESTOQUE = "estoque"
@@ -92,6 +93,9 @@ AREA_CONCILIACAO = "conciliacao"
 AREA_PEDIDOS = "pedidos"
 AREA_CONTAS = "contas"
 AREA_ATENDIMENTO = "atendimento"
+# M-801 (11/12/2026, migration 0625): o Gerente da Financeiro › Valuation e o da Compras.
+AREA_VALUATION = "valuation"
+AREA_COMPRAS = "compras"
 AREAS: tuple[str, ...] = (
     AREA_VENDAS,
     AREA_ESTOQUE,
@@ -100,12 +104,19 @@ AREAS: tuple[str, ...] = (
     AREA_PEDIDOS,
     AREA_CONTAS,
     AREA_ATENDIMENTO,
+    AREA_VALUATION,
+    AREA_COMPRAS,
 )
 # M-722 (migration 0609): as áreas cuja tarefa não tem centro de custo (nem plataforma, nem conta).
 # A Marketing tem as marcas e as redes sociais; a Contas (M-728, Financeiro) vem depois.
 # M-728 (10/12/2026, migration 0612): "sem centro" = sem o centro da Vendas (`segments`). A Contas
 # tem o centro do CADASTRO de centros (`centro_custo_ids`, opcional) e o Agente.
-AREAS_SEM_CENTRO: tuple[str, ...] = (AREA_MARKETING, AREA_CONTAS)
+# M-801 (migration 0625): a Valuation e a Compras também, sem centro nenhum (nem o do cadastro).
+AREAS_SEM_CENTRO: tuple[str, ...] = (AREA_MARKETING, AREA_CONTAS, AREA_VALUATION, AREA_COMPRAS)
+# M-801: as áreas sem centro que funcionam como a Contas: cobrança Nenhuma ou um usuário,
+# Informativo Nenhum ou um usuário, a mensagem sem contas e nada no Resumo. Sem marcas e redes (da
+# Marketing); o centro do cadastro e o Agente seguem só da Contas (o CHECK `so_na_contas`).
+AREAS_COMO_CONTAS: tuple[str, ...] = (AREA_CONTAS, AREA_VALUATION, AREA_COMPRAS)
 
 # M-728 (10/12/2026, migration 0612): o Agente da tarefa da Contas — o tipo ("Todos (fornecedores
 # e clientes)", "Só fornecedores", "Só clientes") e, se marcados, só alguns nomes de Cadastros ›
@@ -162,7 +173,8 @@ class PricingTarefa(Base):
         CheckConstraint("btrim(tarefa) <> ''", name="tarefa_preenchida"),
         # M-718 (migration 0608): a área da tarefa.
         CheckConstraint(_in("area", AREAS), name="area"),
-        # M-722 (migration 0609): sem centro só nas áreas sem centro (Marketing, Contas).
+        # M-722 (migration 0609): sem centro só nas áreas sem centro (Marketing, Contas; M-801,
+        # migration 0625: Valuation e Compras).
         CheckConstraint(
             f"segment_id IS NOT NULL OR {_in('area', AREAS_SEM_CENTRO)}", name="centro"
         ),
