@@ -74,6 +74,9 @@ async function abrirTela(me,{pagina=PAGINA}={}){
  w.eval(code+`
 ;window.__cons={nivel:()=>erpNivel,barrados:()=>erpBarrados.slice(),pessoa:()=>erpPessoa,redesenhar:()=>render(),produto:()=>consProduto};`);
  await settle(14);
+ // M-795 (11/12/2026): o Estoque abre no Gerente (a 1ª aba); os testes daqui são da aba Produtos de consulta.
+ const aba=d.querySelector('[data-so-aba=consulta]');
+ if(aba&&aba.getAttribute('aria-selected')!=='true'){aba.click();await settle(14);}
  const e={dom,w,d,f,n:w.__cons};
  e.caminhos=()=>f.calls.map(c=>`${c.method} ${c.path}`);
  e.linhas=()=>[...d.querySelectorAll('[data-cons-row]')].map(tr=>[...tr.children].map(td=>td.textContent).join(' | '));
