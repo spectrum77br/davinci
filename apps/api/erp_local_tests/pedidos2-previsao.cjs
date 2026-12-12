@@ -16,6 +16,11 @@ const assets=path.resolve(__dirname,'../app/erp_local/static');
 const html=fs.readFileSync(path.join(assets,'index.html'),'utf8');
 const scripts=[...html.matchAll(/<script src="\/assets\/([^"]+)"/g)].map(m=>m[1]);
 const code=scripts.map(name=>fs.readFileSync(path.join(assets,name),'utf8')).join('\n');
+// M-792 (11/12/2026): a tela Pedidos abre na subaba de ENTRADA (o Gerente; sem ele, a 1ª que a pessoa vê). Os testes
+// deste arquivo são da LISTA da Pedidos: ela já começa na subaba Pedidos, como se a pessoa tivesse clicado nela
+// (o mesmo de pedidos2.cjs e flex.cjs).
+const codeNaPedidos=code.replace("let pvSubaba=null;","let pvSubaba='pedidos';");
+if(codeNaPedidos===code)throw new Error('pedidos2.js: a subaba nasce null (ainda não decidida)');
 const realCss=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');
 const doms=new Set();
 afterEach(()=>{for(const dom of doms)dom.window.close();doms.clear();});
@@ -64,7 +69,7 @@ async function setup(opts={}){
  for(const p of opts.hold||[])f.hold(p);
  // O relógio deste navegador de mentira: `adiantar(ms)` soma ao Date.now() das telas.
  const real=w.Date.now.bind(w.Date);let adiantado=0;w.Date.now=()=>real()+adiantado;
- w.eval(code+';window.__prev={filtro:()=>pvPrevFiltro,estado:()=>pvPrev.state,lendo:()=>pvPrev.lendo,desenhar:()=>pvRender(),conferir:()=>pvPrevConferir(),barrados:()=>erpBarrados.slice(),nivel:()=>erpNivel,carga:()=>pvLoad.error};');
+ w.eval((opts.entrada?code:codeNaPedidos)+';window.__prev={filtro:()=>pvPrevFiltro,estado:()=>pvPrev.state,lendo:()=>pvPrev.lendo,desenhar:()=>pvRender(),conferir:()=>pvPrevConferir(),barrados:()=>erpBarrados.slice(),nivel:()=>erpNivel,carga:()=>pvLoad.error};');
  await settle(14);
  const e={dom,w,d,f};
  e.adiantar=ms=>{adiantado+=ms;};
@@ -463,11 +468,22 @@ test('the reading is asked again with each reading of the state (Atualizar) and 
  w.fetch=(url,options)=>f.handle(url,options);
  assert.ok(scripts.includes('pedidos2-previsao.js'),'o index.html carrega o arquivo novo');
  assert.ok(scripts.indexOf('pedidos2-previsao.js')>scripts.indexOf('pedidos2.js'),'depois do pedidos2.js');
- w.eval(scripts.filter(s=>s!=='pedidos2-previsao.js').map(name=>fs.readFileSync(path.join(assets,name),'utf8')).join('\n'));
+ w.eval(scripts.filter(s=>s!=='pedidos2-previsao.js').map(name=>fs.readFileSync(path.join(assets,name),'utf8')).join('\n').replace("let pvSubaba=null;","let pvSubaba='pedidos';")); // M-792: na subaba Pedidos, como acima
  await settle(14);
  assert.equal(w.document.querySelectorAll('tr[data-pv-row]').length,5);
  assert.equal(w.document.querySelector('[data-pv-prev],[data-pv-prev-filtro]'),null);
  assert.ok(!f.calls.some(c=>c.path===PREV_ROTA));
  w.document.querySelector('[data-pv-refresh]').click();await settle(14);
  assert.equal(w.document.querySelectorAll('tr[data-pv-row]').length,5);assert.equal(w.document.querySelector('.lst-erro'),null);
+});
+
+test('M-792: the screen opens on the entry subaba (not the list); clicking Pedidos shows the hourglass and the truck of the same reading, without reading again',async()=>{
+ const e=await setup({entrada:true}),d=e.d;
+ assert.equal(d.querySelector('#pv-subabas [data-pv-subaba="pedidos"]').classList.contains('active'),false,'abre na subaba de entrada');
+ assert.equal(d.querySelector('tr[data-pv-row]'),null,'a lista não aparece fora da subaba Pedidos');
+ d.querySelector('#pv-subabas [data-pv-subaba="pedidos"]').click();await settle(14);
+ assert.ok(d.querySelector('#pv-subabas [data-pv-subaba="pedidos"]').classList.contains('active'));
+ assert.deepEqual(e.icones(),TODOS);
+ assert.deepEqual(e.bar().filter(t=>/Liberados|Em previsão/.test(t)).length,2,'os dois botões na barra');
+ assert.equal(e.previsoes().length,1,'uma leitura só');
 });
