@@ -25,6 +25,9 @@
 //  - o aviso amarelo do Enfileirar com os pulados "Estoque de venda: …" (sem a faixa vermelha) e, no
 //    422 só com eles, o aviso com o código (o motivo fica no title depois do Recarregar);
 //  - o aviso dos `avisos` do Enfileirar (Observar · pelo Estoque iria …), kind "warning".
+// M-807 (11/12/2026): a barra nova (Atualizar no lugar do Recarregar, Data no lugar da Janela, busca "Buscar por
+// número ou nome...", contador "N pedidos · N selecionados"); sem as colunas Etiqueta e Impressão. O resto da
+// tela nova está em tests/nf-faturamento-m807.cjs.
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path')
 const { JSDOM } = require('jsdom')
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://davinci.invalid/' })
@@ -34,6 +37,15 @@ globalThis.history = window.history // o vue-router olha o history do navegador 
 const { createRouter, createMemoryHistory, RouterLink } = require('vue-router')
 const transpile = (s) => ts.transpileModule(s, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText
 const icons = new Proxy({}, { get: (_, n) => ({ render: () => Vue.h('i', { 'data-icon': String(n) }) }) })
+// M-807: os menus da barra (reka-ui) abertos sempre; a ordem das colunas e o Excel, os de verdade.
+const { pecaDaOrdem } = require('./topo-cadastros.cjs')
+const caixa = { inheritAttrs: false, setup: (_, { slots }) => () => slots.default?.() }
+const pecas = {
+  'reka-ui': { PopoverRoot: caixa, PopoverTrigger: caixa, PopoverPortal: caixa, PopoverContent: { inheritAttrs: false, setup: (_, { slots, attrs }) => () => Vue.h('div', attrs, slots.default?.()) } },
+  '~/composables/useOrdemColunas': pecaDaOrdem({ localStorage: window.localStorage }),
+  '~/lib/planilhaXlsx': (() => { const m = {}; new Function('exports', 'require', transpile(fs.readFileSync(path.resolve(__dirname, '../lib/planilhaXlsx.ts'), 'utf8')))(m, require); return m })(),
+  '~/lib/date': { isoToday: () => '2026-12-11' },
+}
 
 // O download da planilha: sem navegação de verdade.
 window.HTMLAnchorElement.prototype.click = function () {}
@@ -71,6 +83,7 @@ function carregar(ligada) {
       api: async (url, opts = {}) => {
         chamadas.push({ url, method: opts.method || 'GET', body: opts.body })
         if (url.startsWith('/api/nf-cadastro/faturamento?')) return structuredClone(resposta)
+        if (url.startsWith('/api/notas-fiscais/pos-vendas?')) return { items: [], total: 0 }
         if (url === '/api/nf-cadastro/faturamento/enfileirar') {
           const r = enfileirarResp
           if (r.erro) throw r.erro
@@ -86,7 +99,7 @@ function carregar(ligada) {
     useAuthStore: () => auth,
   }
   const mod = { exports: {} }
-  const req = (n) => (n === 'lucide-vue-next' ? icons : n === '~/lib/navGroups' ? { TABS_NF: [] } : require(n))
+  const req = (n) => (n === 'lucide-vue-next' ? icons : n === '~/lib/navGroups' ? { TABS_NF: [] } : n in pecas ? pecas[n] : require(n))
   new Function('require', 'module', 'exports', ...Object.keys(globals), transpile(source))(req, mod, mod.exports, ...Object.values(globals))
   return mod.exports
 }
@@ -138,7 +151,7 @@ async function montar(ligada) {
     if (cb.checked) return
     cb.checked = true; cb.dispatchEvent(new window.Event('change', { bubbles: true })); await tick()
   }
-  const recarregar = () => click(botao(el, /^Recarregar$/))
+  const recarregar = () => click(botao(el, /^Atualizar$/))
   const enfileirar = async (numero, r) => { enfileirarResp = r; await marcar(numero); await click(botao(el, /^Enfileirar/)) }
   const planilha = async (numero, r) => { planilhaResp = r; await marcar(numero); await click(botao(el, /^Gerar planilha/)) }
   const fim = () => { assert.deepEqual(avisos, []); app.unmount(); el.remove() }
@@ -166,7 +179,7 @@ async function semCampos() {
     assert.equal(t.texto(n), null, `${n}: sem texto embaixo`)
   }
   assert.equal(t.selo('4').textContent.trim(), 'Erro')
-  assert.equal(t.contador(), '4 de 4', 'contador de antes')
+  assert.equal(t.contador(), '4 pedidos · 0 selecionados', 'contador da barra nova')
   assert.equal(t.faixa(), null)
   assert.equal(t.el.querySelector('[data-abrir-produto]'), null)
   t.fim()
@@ -203,26 +216,27 @@ async function ativoObservar() {
   assert.equal(t.selo('311901').textContent.trim(), 'OK')
   assert.equal(t.texto('311901'), null)
   // os outros selos e colunas não mudam
-  assert.equal(t.linhaDe('311870').querySelectorAll('td')[8].textContent.trim(), 'Pendente', 'Etiqueta igual')
-  assert.equal(t.linhaDe('311870').querySelectorAll('td')[9].textContent.trim(), 'Pendente', 'Impressão igual')
+  // M-807: as colunas de Etiqueta (Emissão, Impressão, Imprimir) saíram
+  const titulos = [...t.el.querySelectorAll('thead th')].map((th) => th.textContent.trim())
+  assert.ok(!titulos.includes('Etiqueta') && !titulos.includes('Impressão') && !titulos.includes('Imprimir'), titulos.join('|'))
   assert.deepEqual([...t.el.querySelectorAll('tbody tr')].map((tr) => tr.querySelectorAll('td')[2].textContent.trim()),
     resposta.map((r) => r.pedido_bling), 'a ordem das linhas é a do servidor')
   // contador: 8 ativos e 1 observar, sobre todas as linhas, também filtrado
-  assert.equal(t.contador(), '11 de 11 · 8 bloqueados · 1 sem DUIMP ou NCM')
-  const busca = t.el.querySelector('input[placeholder="Buscar pedido, conta, status…"]')
+  assert.equal(t.contador(), '11 pedidos · 0 selecionados · 8 bloqueados · 1 sem DUIMP ou NCM')
+  const busca = t.el.querySelector('input[placeholder="Buscar por número ou nome..."]')
   busca.value = '311902'; busca.dispatchEvent(new window.Event('input', { bubbles: true })); await tick()
-  assert.equal(t.contador(), '1 de 11 · 8 bloqueados · 1 sem DUIMP ou NCM', 'o filtro não muda a conta')
+  assert.equal(t.contador(), '1 pedido · 0 selecionados · 8 bloqueados · 1 sem DUIMP ou NCM', 'o filtro não muda a conta do bloqueio')
   busca.value = ''; busca.dispatchEvent(new window.Event('input', { bubbles: true })); await tick()
   // 1 bloqueado (singular), só observar, e zero depois de cadastrar o NCM + Recarregar
   resposta = [linha(311870, { bloqueio: NCM }), linha(311902)]
   await t.recarregar()
-  assert.equal(t.contador(), '2 de 2 · 1 bloqueado')
+  assert.equal(t.contador(), '2 pedidos · 0 selecionados · 1 bloqueado')
   resposta = [linha(311900, { bloqueio: { modo: 'observar', texto: 'x', skus: [] } })]
   await t.recarregar()
-  assert.equal(t.contador(), '1 de 1 · 1 sem DUIMP ou NCM')
+  assert.equal(t.contador(), '1 pedido · 0 selecionados · 1 sem DUIMP ou NCM')
   resposta = [linha(311870)]
   await t.recarregar()
-  assert.equal(t.contador(), '1 de 1', 'zero: como antes')
+  assert.equal(t.contador(), '1 pedido · 0 selecionados', 'zero: só o contador')
   assert.equal(t.selo('311870').textContent.trim(), 'Pendente', 'NCM cadastrado + Recarregar: "Pendente"')
   assert.equal(t.texto('311870'), null)
   t.fim()
@@ -309,11 +323,11 @@ async function faixa() {
   // Recarregar, Janela e busca não a tiram (o Enfileirar já releu a lista)
   await t.recarregar()
   assert.ok(t.faixa(), 'Recarregar não tira')
-  const janela = t.el.querySelector('select')
-  janela.value = '30'; janela.dispatchEvent(new window.Event('change', { bubbles: true })); await tick()
-  assert.ok(chamadas.some((c) => c.url.includes('dias=30')))
-  assert.ok(t.faixa(), 'Janela não tira')
-  const busca = t.el.querySelector('input[placeholder="Buscar pedido, conta, status…"]')
+  const trinta = t.el.querySelector('[data-menu="data"] input[data-data="dias30"]')
+  trinta.checked = true; trinta.dispatchEvent(new window.Event('change', { bubbles: true })); await tick()
+  assert.ok(chamadas.some((c) => c.url.includes('por=compra&de=2026-11-12&ate=2026-12-11')))
+  assert.ok(t.faixa(), 'Data não tira')
+  const busca = t.el.querySelector('input[placeholder="Buscar por número ou nome..."]')
   busca.value = 'nada'; busca.dispatchEvent(new window.Event('input', { bubbles: true })); await tick()
   assert.ok(t.faixa(), 'busca não tira')
   busca.value = ''; busca.dispatchEvent(new window.Event('input', { bubbles: true })); await tick()
@@ -447,7 +461,7 @@ async function seloEstoqueDeVenda() {
   assert.match(t.selo('830004').getAttribute('title'), /saldo negativo: dg054\.ci$/)
   // a anotação do Observar vem À FRENTE do motivo de hoje
   assert.ok(t.selo('830005').getAttribute('title').startsWith('Observar · pelo Estoque iria para Aguardando Cancelamento ('))
-  assert.equal(t.contador(), '8 de 8', 'o contador não conta o Estoque de venda (só o bloqueio da M-303)')
+  assert.equal(t.contador(), '8 pedidos · 0 selecionados', 'o contador não conta o Estoque de venda (só o bloqueio da M-303)')
   assert.equal(t.faixa(), null)
   // a anotação seguinte troca a anterior (nf.py:2475-2476): Recarregar mostra a nova
   resposta = [linha(830001, { erro_faturamento: NAO_ACHOU }), linha(830006, { status_faturamento: 'erro', erro_faturamento: 'falha na importação' })]
