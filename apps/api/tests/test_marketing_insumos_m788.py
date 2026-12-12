@@ -945,6 +945,10 @@ async def test_m790_conta_mudou_depois_da_simulacao_nada_grava(db):
     na tela): mudou → ContaMudouError antes de criar qualquer insumo; quem chama desfaz."""
     b = await _pagar_de_teste(db)
     c = b["contas"]
+    # As contas presas na sessão (como no roteiro, que planeja e grava na mesma): sem o
+    # populate_existing, o gravar compararia o objeto velho e não veria a mudança.
+    vivas = (await db.scalars(select(FinanceiroConta))).all()
+    assert vivas
     plano = await m790.planejar(db)
     await db.execute(text("UPDATE financeiro_contas SET valor = 999 WHERE id = :i"), {"i": c["h2"]})
     with pytest.raises(m790.ContaMudouError, match="mudou depois da simulação"):
@@ -1006,6 +1010,36 @@ async def test_m790_falha_no_meio_nao_grava_nada(db, monkeypatch):
     ).scalar_one()
     assert pagar == 5
     assert (await db.execute(select(func.count()).select_from(HistoricoEvento))).scalar_one() == 0
+    await db.execute(delete(FinanceiroConta))
+    await db.execute(delete(FinanceiroAgente))
+    await db.commit()
+
+
+async def test_m790_roteiro_conta_mudou_vira_parado(db, monkeypatch, capsys):
+    """Conta que muda entre a simulação e a gravação: o roteiro diz PARADO e devolve 3 (nada grava),
+    em vez de sair com o erro cru."""
+    from scripts import insumos_da_pagar as script
+
+    b = await _pagar_de_teste(db)
+    c = b["contas"]
+    await db.execute(
+        delete(FinanceiroConta).where(FinanceiroConta.id.in_([c["reemb"], c["novo"], c["parc"]]))
+    )
+    await db.commit()
+
+    async def mudou(*_a, **_k):
+        raise m790.ContaMudouError("a conta X (hostinguer) mudou depois da simulação; rode de novo")
+
+    monkeypatch.setattr(m790, "gravar", mudou)
+    r = await script._rodar(
+        gravar=True,
+        total=5,
+        passam=Counter({("hostinguer", "Domínio"): 2, ("ip", "Servidor"): 1, ("canva", "IA"): 1}),
+        ficam=Counter({("company hero", date(2027, 4, 28)): 1}),
+    )
+    assert r == 3
+    assert "PARADO: não gravo nada (a conta X (hostinguer) mudou" in capsys.readouterr().out
+    assert (await db.execute(select(func.count()).select_from(MarketingInsumo))).scalar_one() == 0
     await db.execute(delete(FinanceiroConta))
     await db.execute(delete(FinanceiroAgente))
     await db.commit()

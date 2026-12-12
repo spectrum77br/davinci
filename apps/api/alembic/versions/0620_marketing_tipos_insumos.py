@@ -17,7 +17,8 @@ NÃO MUDA: Contas (Pagar/Receber/Gerente), o enum CadastroTipo, o centro de cust
 insumos do estoque, as tabelas de /api/marketing de hoje. As contas da Pagar NÃO são copiadas aqui
 (M-790: roteiro à parte, que simula por padrão).
 
-DOWNGRADE: apaga as duas tabelas (com os insumos).
+DOWNGRADE: recusa (e nada muda) se houver insumo cadastrado; vazio, apaga as duas tabelas (com os
+Tipos).
 
 ENCADEAMENTO: o `down_revision` é a cabeça do origin/main na hora de publicar (uma só).
 

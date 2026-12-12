@@ -84,13 +84,16 @@ async function carregar() {
   }
 }
 
+let leituraTipos = 0
 async function carregarTipos() {
+  const atual = ++leituraTipos
   try {
     const r = await api<Tipo[]>('/api/marketing-tipos')
-    tipos.value = ordenarTipos(Array.isArray(r) ? r : [])
+    if (atual === leituraTipos) tipos.value = ordenarTipos(Array.isArray(r) ? r : [])
   } catch (e) {
     // Sem a lista, o menu do Tipo fica vazio: o motivo na janela (e não só o "Escolha o Tipo.").
-    if (janela.value) erroJanela.value = `Não carregou os Tipos: ${msgErro(e)}`
+    // Resposta de uma abertura anterior da janela não conta.
+    if (atual === leituraTipos && janela.value) erroJanela.value = `Não carregou os Tipos: ${msgErro(e)}`
   }
 }
 

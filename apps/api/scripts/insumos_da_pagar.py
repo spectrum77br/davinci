@@ -178,7 +178,13 @@ async def _rodar(
             return 3
         req = uuid4()
         await historico_sistema.marcar(s, req)
-        n = await m790.gravar(s, plano)
+        try:
+            n = await m790.gravar(s, plano)
+        except m790.ContaMudouError as e:
+            # Uma conta mudou entre a simulação e a gravação (alguém editando na tela).
+            await s.rollback()
+            print(f"PARADO: não gravo nada ({e}).")
+            return 3
         acao = m790.acao(n)
         await historico_sistema.registrar(s, req, metodo="POST", rota=m790.ROTA, acao=acao)
         await historico_sistema.desmarcar(s)

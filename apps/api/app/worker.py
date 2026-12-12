@@ -5878,6 +5878,9 @@ async def faturas_vencimento_scan(ctx: dict) -> None:
                     emitidos_insumos += 1
     except Exception:  # noqa: BLE001 — os avisos da Pagar já foram gravados acima
         logger.exception("faturas_vencimento_scan_insumos_falhou")
+        emitidos_insumos = 0  # a transação dos insumos voltou atrás
+        if not contas:
+            return
     if not contas and not insumos:
         logger.debug("faturas_vencimento_scan_noop")
         return
