@@ -1712,3 +1712,30 @@ body[data-products-tab=gerente]:not([data-product-editor=true]) #content{min-hei
 #gerente-moldura iframe[hidden]{display:none}
 body[data-gerente=pedidos] #content{min-height:0;padding-bottom:0}
 @media print{#gerente-moldura{display:none!important}}
+/* M-794 (11/12/2026): Pedidos › Logística, as regras de status (pedidos2-logistica.js) no padrão da lista de Pedidos.
+   Todo o texto centralizado (cabeçalho e células); a Situação e a Nova situação como etiquetas cinza, a Localização em
+   amarelo; Monitorar e Chamado só com a caixinha (grava na hora). Clicar na célula edita nela: a lista, o texto ou as
+   caixinhas das situações do Bling (um quadro sob a célula, com Gravar e Cancelar). As janelas usam o visual da
+   Reembolsos (.pr-dialog). */
+.pv-grid.pl-grid>thead>tr>th,.pv-grid.pl-grid>tbody>tr>td{text-align:center}
+.pl-grid td[data-pl-editar]{cursor:pointer}
+.pl-grid td[data-pl-editar]:hover{background:rgb(249,250,251)}
+.pl-grid tr.is-gravando{opacity:.6}
+.pl-etiquetas{display:inline-flex;flex-wrap:wrap;justify-content:center;gap:4px;max-width:100%}
+.pl-etiqueta{display:inline-block;max-width:100%;padding:1px 6px;border:1px solid rgb(229,231,235);border-radius:9999px;background:rgb(243,244,246);color:rgb(55,65,81);font-size:11px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pl-etiqueta.is-localizacao{border-color:rgb(252,211,77);background:rgb(255,251,235);color:rgb(146,64,14)}
+.pl-etiqueta.is-nova{border-color:rgb(191,219,254);background:rgb(239,246,255);color:rgb(30,64,175)}
+.pl-grid td.pl-caixa input{margin:0;vertical-align:middle}
+.pl-grid td.pl-editando{position:relative;padding:2px 4px;overflow:visible}
+.pl-grid td.pl-editando>input,.pl-grid td.pl-editando>select{width:100%;height:28px;min-height:28px;margin:0;padding:0 6px;border:1px solid rgb(209,213,219);border-radius:6px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;text-align:center;box-shadow:none}
+.pl-situacoes{position:absolute;top:100%;left:50%;z-index:30;min-width:240px;margin-left:-120px;padding:8px;border:1px solid rgb(229,231,235);border-radius:8px;background:#fff;box-shadow:0 8px 24px rgba(15,23,41,.12);text-align:left}
+.pl-situacoes-lista{display:grid;gap:2px;max-height:240px;overflow:auto}
+.pl-situacoes-lista label{display:flex;align-items:center;gap:6px;margin:0;padding:3px 4px;font-size:12px;font-weight:400;color:rgb(15,23,41);white-space:nowrap}
+.pl-situacoes-nota{margin:6px 0 0;font-size:11px;color:rgb(107,114,128)}
+.pl-situacoes-botoes{display:flex;justify-content:flex-end;gap:6px;margin-top:8px}
+.pl-situacoes-botoes button{height:28px;min-height:28px;padding:0 10px;font-size:12px}
+.pl-dialog .pl-novo-situacoes{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px 10px}
+.pl-dialog .pl-novo-situacoes label,.pl-dialog .pl-novo-caixas label{display:flex;align-items:center;gap:6px;margin:0;font-size:12px;font-weight:400;color:rgb(15,23,41)}
+.pl-dialog .pl-novo-caixas{display:flex;flex-wrap:wrap;gap:6px 16px}
+.pl-dialog textarea{width:100%;margin:0;padding:6px 8px;border:1px solid rgb(209,213,219);border-radius:6px;font:inherit;font-size:12px;resize:vertical}
+.pl-dialog .pl-excluir-lista{margin:6px 0 0;padding-left:18px;font-size:12px;color:rgb(55,65,81)}

@@ -42,6 +42,11 @@ const ERP_ROTAS_PEDIDOS=['/api/pedidos-consulta/lista','/api/pedidos-venda/exped
 const ERP_ROTAS_REEMBOLSOS=['/api/pedidos-venda/reembolsos','/api/pedidos-venda/reembolsos/pedido'];
 const ERP_ROTAS_REEMBOLSOS_RE=/^\/api\/pedidos-venda\/reembolsos\/[0-9a-f-]{36}$/i;
 const erpRotaDeReembolsos=c=>ERP_ROTAS_REEMBOLSOS.includes(c)||ERP_ROTAS_REEMBOLSOS_RE.test(c);
+// M-794 (11/12/2026): a subaba Logística (pedidos2-logistica.js): ler as regras e as situações do Bling (Logística
+// "ver"); gravar a regra, uma regra e a remoção de várias (Logística "editar"). Nada mais da Logística.
+const ERP_ROTAS_LOGISTICA=['/api/logistica/status','/api/logistica/opcoes'];
+const ERP_ROTAS_LOGISTICA_EDITA_RE=/^\/api\/logistica\/status\/(?:excluir-varios|[0-9a-f-]{36})$/i;
+const erpRotaDeLogistica=c=>erpPessoa?.logistica===true&&ERP_ROTAS_LOGISTICA.includes(c)||erpPessoa?.logisticaEdita===true&&ERP_ROTAS_LOGISTICA_EDITA_RE.test(c);
 // 11/12/2026 (Marco, para tirar a tela antiga Operação › Produtos: "deixa eles de venda ali, as 3 equipes, ver essa
 // parte de anúncio toda pra vincular"): as abas Anúncios e Produto x Anúncio (listings-tab.js, produto-anuncio.js)
 // para quem tem a permissão `produtos` (o /me traz erp_anuncios: true). As leituras do ERP vêm pela API do DaVinci
@@ -77,7 +82,7 @@ const erpBarrados=[];
  document.body.classList.add('erp-nivel-lendo');
  const real=window.fetch.bind(window);
  const caminho=url=>{try{return new URL(String(url?.url??url),location.href).pathname;}catch(_){return '';}};
- const pode=(nivel,c)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c));
+ const pode=(nivel,c)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c));
  const barrar=c=>{erpBarrados.push(c);return Promise.reject(new TypeError('Fora do acesso desta tela.'));};
  window.fetch=function(url,options){
   const c=caminho(url);
@@ -120,6 +125,11 @@ function erpPessoaDe(me){
   // 11/12/2026: a subaba Reembolsos das equipes de venda (o Pedidos dos grupos + `reembolso` "ver"; "editar" inclui).
   reembolsos:me?.erp_pedidos===true&&me?.permissions?.erp_pedidos?.view===true&&me?.permissions?.reembolso?.view===true,
   reembolsosEdita:me?.erp_pedidos===true&&me?.permissions?.erp_pedidos?.view===true&&me?.permissions?.reembolso?.view===true&&me?.permissions?.reembolso?.edit===true,
+  // M-794 (11/12/2026): a subaba Logística da Pedidos (as regras da Logística › Status): a linha Logística do cadastro
+  // de grupos, "ver" para ler e "editar" para gravar (o administrador sempre, como no DaVinci). Na consulta, sem ela a
+  // subaba não aparece; no Pedidos inteiro ela aparece sempre e, sem "editar", só lê.
+  logistica:me?.role==='admin'||me?.permissions?.logistica?.view===true,
+  logisticaEdita:me?.role==='admin'||me?.permissions?.logistica?.view===true&&me?.permissions?.logistica?.edit===true,
   // M-718 (10/12/2026): a aba Estoque › Gerente (a regra é a do gerente.js, gerentePodeDe).
   gerente:typeof gerentePodeDe==='function'&&gerentePodeDe(me),
   // M-724: o Gerente da Pedidos (gerente.js, gerentePedidosDe), separado de `pedidos` (quem abre a tela).

@@ -1363,6 +1363,8 @@ function storeSalesPage(){
  if(pvSubaba==='gerente'&&(pvConsulta()||!storeSaleDetail))return pvGerentePage(pvConsulta());
  // M-748: a subaba Reembolsos (no Pedidos inteiro e, no de consulta, para as equipes de venda).
  if(pvSubaba==='reembolsos'&&!storeSaleDetail)return prPagina();
+ // M-794: a subaba Logística (as regras de status da Logística › Status do DaVinci; pedidos2-logistica.js).
+ if(pvSubaba==='logistica'&&!storeSaleDetail)return plPagina();
  if(pvConsulta()){
   // Quem só consulta: a lista e o que o DaVinci guarda dos pedidos da página; nada da Logística, do Flex ou do ERP.
   loadStoreSales();
@@ -1493,6 +1495,8 @@ function pvAfterRender(){
  if(pvSubaba==='gerente'){if(typeof pvPainelFechar==='function')pvPainelFechar();return;}
  // M-748: a Reembolsos tem a tabela e os menus dela (pedidos2-reembolsos.js).
  if(pvSubaba==='reembolsos'){if(typeof pvPainelFechar==='function')pvPainelFechar();if(typeof prDepois==='function')prDepois();return;}
+ // M-794: a Logística também (pedidos2-logistica.js).
+ if(pvSubaba==='logistica'){if(typeof pvPainelFechar==='function')pvPainelFechar();if(typeof plDepois==='function')plDepois();return;}
  const table=document.querySelector('table.pv-grid');
  // 03/12/2026: --pv-outras = as colunas à vista fora o Status. O Status (bling-layout.css) usa só a sobra
  // delas: ligar uma coluna no Layout (a Logística, por exemplo) encolhe o Status em vez de fazer a lista rolar.
