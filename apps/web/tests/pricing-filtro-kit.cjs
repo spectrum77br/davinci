@@ -87,7 +87,7 @@ const PRODS = Array.from({ length: 46 }, (_, i) => ({
 const NOMES = [
   // contas, ordem e grupos (Plataforma, Contas e Equipes)
   'PLATFORMS', 'platformLabel', 'ehCatalogo', 'contasPorId', 'contaBase', 'contaParametros', 'nomeColuna', 'tipoDe', 'rotuloTipo',
-  'PLATFORM_ORDER', 'ordemTipo', 'compararContasKit', 'gridAccountsOrdenadas', 'chavePlataforma', 'rotuloPlataforma', 'chaveConta',
+  'ordemTipo', 'compararContasKit', 'gridAccountsOrdenadas', 'chavePlataforma', 'rotuloPlataforma', 'chaveConta',
   'equipesPorConta', 'chavesEquipeDaColuna', 'EQUIPES_DO_FILTRO', 'gridEquipeOptions', 'gridAccounts', 'gridPlatformOptions',
   'gridContaOptions', 'alternarFiltro', 'marcarEquipes', 'grupoDaConta', 'agruparContas', 'accountGroups',
   // M-528 (06/12/2026): as contas da tela (com os grupos do Layout; aqui nenhum escondido) e as do Excel
@@ -138,6 +138,8 @@ function montar({ contas = CONTAS, kits = KITS_DO_EXEMPLO, semCampo = false, adm
   const enviados = []
   let csv = ''
   const ctx = {
+    // M-768: as plataformas vêm do cadastro (dublê com as 11 de hoje).
+    ...require('./plataformas-vendas-duble.cjs').vendas(),
     grid: ref(grid), accounts: ref(daAba), isAdmin: ref(admin), department: ref(dept),
     plataformasDesmarcadas: ref(new Set()), contasDesmarcadas: ref(new Set()), equipesDesmarcadas: ref(new Set()),
     produtosDaBusca: ref(PRODS), cartoes: ref(cartoes),

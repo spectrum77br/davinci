@@ -618,7 +618,13 @@ async function slots() {
 // ---------- 7) troca de plataforma: "ML" só para quem já é do ML; o 400 do
 // servidor (tipo_obrigatorio) aparece no campo
 async function plataforma() {
-  const PLATS = new Function(js([constante('PLATFORMS'), funcao('plataformasDaTroca'), 'return plataformasDaTroca'].join('\n')))()
+  // M-768 (11/12/2026): a lista vem do cadastro de Plataforma (sem o Site), em A–Z pelo nome.
+  const { plataformasDaVendas } = require('./plataformas-vendas-duble.cjs').vendas()
+  const computed = (fn) => ({ get value() { return fn() } })
+  const PLATS = new Function('computed', 'plataformasDaVendas',
+    js([constante('PLATFORMS'), funcao('plataformasDaTroca'), 'return plataformasDaTroca'].join('\n')))(computed, plataformasDaVendas)
+  assert.deepEqual(PLATS(conta('mlSolta0', { listing_type: 'ml premium' })).map((x) => x.label),
+    ['AliExpress', 'Amazon', 'Carrefour', 'Magalu', 'ML', 'Netshoes', 'Shein', 'Shopee', 'Temu', 'TikTok'], 'A–Z, sem o Site')
   const amz = conta('amz', { platform: 'amazon' })
   const mlSolta = conta('mlSolta', { listing_type: 'ml premium' })
   assert.ok(!PLATS(amz).some((x) => x.value === 'mercadolivre'), 'conta Amazon: sem ML na lista')

@@ -46,6 +46,9 @@ function modulo(nomes, ctx, expor) {
 const semComentarios = (t) => t.replace(/<!--[\s\S]*?-->/g, '')
 const lib = {}
 new Function('exports', js(fs.readFileSync(path.join(__dirname, '..', 'lib', 'ordemColunas.ts'), 'utf8'), ts.ModuleKind.CommonJS))(lib)
+// M-768 (11/12/2026): as plataformas vêm do cadastro (M-756) pela peça comum da Vendas; aqui, as 11 de hoje.
+const PV = require('./plataformas-vendas-duble.cjs')
+const CAD_PLAT = { ...PV.vendas(), PLATAFORMAS_RESERVA: PV.ONZE, codigoNaVendas: PV.lib.codigoNaVendas, FORA_DA_VENDAS: PV.lib.FORA_DA_VENDAS }
 
 // ---------- os dados do pedido
 const campo = (valor, diferentes = []) => ({ valor, divergente: diferentes.length > 0, diferentes })
@@ -419,36 +422,59 @@ const segs = (m) => m.segmentosCabecalho.value.map((s) => `${s.rotulo || '·'}×
 }
 
 // ---------- 6) grupos de contas: ordem de fábrica, a ordem da pessoa e o escondido
-const NOMES_GRUPOS = ['PLATFORMS', 'platformLabel', 'ehCatalogo', 'PLATFORM_ORDER', 'chavePlataforma', 'rotuloPlataforma', 'grupoDaConta',
+const NOMES_GRUPOS = ['PLATFORMS', 'platformLabel', 'ehCatalogo', 'PLATAFORMAS_DA_FABRICA', 'chavePlataforma', 'rotuloPlataforma', 'grupoDaConta',
   'agruparContas', 'GRUPOS_FABRICA', 'posicaoDoGrupo', 'POSICAO_FORA', 'gruposDoLayout', 'contasNaOrdemDoLayout']
 const CONTAS = [
   { id: 'a1', platform: 'amazon', name: 'atlas', kit_number: 1 }, { id: 'a2', platform: 'amazon', name: 'kia', kit_number: 1 },
   { id: 'm1', platform: 'mercadolivre', name: 'atlas', kit_number: 1 }, { id: 'm2', platform: 'mercadolivre', name: 'atlas cat', kit_number: 1, canal: 'catalogo' },
   { id: 's1', platform: 'shopee', name: 'atlas', kit_number: 1 }, { id: 's2', platform: 'shopee', name: 'fiore', kit_number: 2 },
 ]
-function montarGrupos(ordem = null, ocultas = []) {
-  const { GRUPOS_FABRICA } = modulo(['PLATFORM_ORDER', 'GRUPOS_FABRICA'], {}, ['GRUPOS_FABRICA'])
-  const fabrica = GRUPOS_FABRICA.map((g) => g.chave)
+function montarGrupos(ordem = null, ocultas = [], cadastro = CAD_PLAT) {
+  const { GRUPOS_FABRICA } = modulo(['PLATAFORMAS_DA_FABRICA', 'GRUPOS_FABRICA'], cadastro, ['GRUPOS_FABRICA'])
+  const fabrica = GRUPOS_FABRICA.value.map((g) => g.chave)
   const lista = ordem ? lib.lerOrdem(JSON.stringify(ordem), fabrica) : fabrica
   return modulo(NOMES_GRUPOS, {
-    gridAccountsOrdenadas: ref(CONTAS), gruposOrdenados: ref(lista.map((chave) => ({ chave }))), colunasOcultas: ref(new Set(ocultas)),
+    ...cadastro, gridAccountsOrdenadas: ref(CONTAS), gruposOrdenados: ref(lista.map((chave) => ({ chave }))), colunasOcultas: ref(new Set(ocultas)),
   }, ['GRUPOS_FABRICA', 'gruposDoLayout', 'contasNaOrdemDoLayout', 'agruparContas'])
 }
 {
   const g = montarGrupos()
   // Todos os grupos possíveis na fábrica (a peça lê a ordem antes de as contas chegarem).
-  const fabrica = g.GRUPOS_FABRICA.map((x) => x.chave)
-  assert.deepEqual(fabrica.slice(0, 10), ['amazon-kit1', 'amazon-kit2', 'amazon-kit3', 'amazon-kit4', 'amazon-kit5', 'amazon-kit6', 'amazon-kit7',
-    'amazon-kit8', 'amazon', 'amazon-catalogo'])
-  assert.ok(fabrica.includes('ml_kit') && fabrica.includes('mercadolivre-catalogo') && fabrica.includes('shopee-kit2'))
-  assert.deepEqual(g.gruposDoLayout.value.map((x) => x.rotulo), ['Amazon kit 1', 'ML kit 1', 'ML Catálogo', 'Shopee kit 1', 'Shopee kit 2'])
-  assert.deepEqual(g.contasNaOrdemDoLayout(CONTAS).map((a) => a.id), ['a1', 'a2', 'm1', 'm2', 's1', 's2'], 'sem mudança, a de sempre')
+  const fabrica = g.GRUPOS_FABRICA.value.map((x) => x.chave)
+  // M-768 (11/12/2026): a fábrica segue o cadastro de Plataforma (ML, Shopee, Amazon, AliExpress, Temu,
+  // TikTok, Shein, Magalu, Carrefour, Netshoes), sem o Site.
+  assert.deepEqual(fabrica.slice(0, 10), ['mercadolivre-kit1', 'mercadolivre-kit2', 'mercadolivre-kit3', 'mercadolivre-kit4',
+    'mercadolivre-kit5', 'mercadolivre-kit6', 'mercadolivre-kit7', 'mercadolivre-kit8', 'ml_kit', 'mercadolivre-catalogo'])
+  assert.deepEqual([...new Set(fabrica.map((c) => c.replace(/-kit\d$|-catalogo$/, '').replace('ml_kit', 'mercadolivre')))],
+    ['mercadolivre', 'shopee', 'amazon', 'aliexpress', 'temu', 'tiktok', 'shein', 'magalu', 'carrefour', 'netshoes'])
+  assert.ok(!fabrica.some((c) => c.startsWith('site')), 'sem o Site (não tem tabela de preços)')
+  assert.deepEqual(g.gruposDoLayout.value.map((x) => x.rotulo), ['ML kit 1', 'ML Catálogo', 'Shopee kit 1', 'Shopee kit 2', 'Amazon kit 1'])
+  assert.deepEqual(g.contasNaOrdemDoLayout(CONTAS).map((a) => a.id), ['m1', 'm2', 's1', 's2', 'a1', 'a2'], 'sem mudança: a do cadastro')
   // A Shopee kit 1 para o começo; o ML Catálogo escondido (sai da tela e do Excel).
-  const h = montarGrupos(lib.moverColuna(fabrica, 'shopee-kit1', 'amazon-kit1'), ['grupo:mercadolivre-catalogo'])
-  assert.deepEqual(h.gruposDoLayout.value.map((x) => x.rotulo), ['Shopee kit 1', 'Amazon kit 1', 'ML kit 1', 'ML Catálogo', 'Shopee kit 2'])
-  assert.deepEqual(h.contasNaOrdemDoLayout(CONTAS).map((a) => a.id), ['s1', 'a1', 'a2', 'm1', 's2'])
+  const h = montarGrupos(lib.moverColuna(fabrica, 'shopee-kit1', 'mercadolivre-kit1'), ['grupo:mercadolivre-catalogo'])
+  assert.deepEqual(h.gruposDoLayout.value.map((x) => x.rotulo), ['Shopee kit 1', 'ML kit 1', 'ML Catálogo', 'Shopee kit 2', 'Amazon kit 1'])
+  assert.deepEqual(h.contasNaOrdemDoLayout(CONTAS).map((a) => a.id), ['s1', 'm1', 's2', 'a1', 'a2'])
   assert.deepEqual(h.agruparContas(h.contasNaOrdemDoLayout(CONTAS)).map((x) => `${x.label}: ${x.accounts.length}`),
-    ['Shopee kit 1: 1', 'Amazon kit 1: 2', 'ML kit 1: 1', 'Shopee kit 2: 1'])
+    ['Shopee kit 1: 1', 'ML kit 1: 1', 'Shopee kit 2: 1', 'Amazon kit 1: 2'])
+  // A ordem guardada de antes (Amazon primeiro, como era a fábrica fixa) continua valendo inteira.
+  const antiga = ['amazon', 'magalu', 'mercadolivre', 'shopee', 'shein', 'temu', 'aliexpress', 'tiktok', 'carrefour', 'netshoes']
+    .flatMap((p) => [...[1, 2, 3, 4, 5, 6, 7, 8].map((k) => `${p}-kit${k}`), p === 'mercadolivre' ? 'ml_kit' : p, `${p}-catalogo`])
+  assert.deepEqual(lib.lerOrdem(JSON.stringify(antiga), fabrica), antiga, 'nada da ordem guardada é cortado')
+  const a = montarGrupos(antiga)
+  assert.deepEqual(a.gruposDoLayout.value.map((x) => x.rotulo), ['Amazon kit 1', 'ML kit 1', 'ML Catálogo', 'Shopee kit 1', 'Shopee kit 2'])
+  // Plataforma nova no cadastro (depois da Shopee): ganha alça logo depois da Shopee, também na ordem guardada.
+  const comNova = [...PV.ONZE.slice(0, 2), { codigo: 'kabum', nome: 'KaBuM', ordem: 3, simbolo: '' }, ...PV.ONZE.slice(2)]
+  const CAD_NOVA = { ...CAD_PLAT, ...PV.vendas(comNova) }
+  const { GRUPOS_FABRICA: fNova } = modulo(['PLATAFORMAS_DA_FABRICA', 'GRUPOS_FABRICA'], CAD_NOVA, ['GRUPOS_FABRICA'])
+  const fabricaNova = fNova.value.map((x) => x.chave)
+  assert.equal(fabricaNova.indexOf('kabum-kit1'), fabricaNova.indexOf('shopee-catalogo') + 1)
+  const relida = lib.lerOrdem(JSON.stringify(antiga), fabricaNova)
+  assert.equal(relida.indexOf('kabum-kit1'), relida.indexOf('shopee-catalogo') + 1, 'na ordem guardada, logo depois da Shopee')
+  assert.equal(relida.length, antiga.length + 10)
+  // Renomear o ml para "Mercado Livre": "Mercado Livre kit 1" e "Mercado Livre Catálogo".
+  const ren = PV.ONZE.map((p) => (p.codigo === 'ml' ? { ...p, nome: 'Mercado Livre' } : p))
+  const r = montarGrupos(null, [], { ...CAD_PLAT, ...PV.vendas(ren) })
+  assert.deepEqual(r.gruposDoLayout.value.map((x) => x.rotulo), ['Mercado Livre kit 1', 'Mercado Livre Catálogo', 'Shopee kit 1', 'Shopee kit 2', 'Amazon kit 1'])
   // As contas da tela (cabeçalho e células) com o Layout; o Atualizar ▾ e as Pendências continuam com as da barra.
   assert.match(setup, /const contasNaTela = computed<Account\[\]>\(\(\) => contasNaOrdemDoLayout\(gridAccounts\.value\)\)/)
   assert.match(declaracao('temPendencia'), /gridAccounts\.value/)
@@ -464,13 +490,13 @@ function excel({ ordem = null, ocultas = [], ocultasGrupos = [], dept = 'celular
     const porChave = new Map(COLUNAS_LAYOUT.map((c) => [c.chave, c]))
     colunasOrdenadas.value = lib.lerOrdem(JSON.stringify(ordem), COLUNAS_LAYOUT.map((c) => c.chave)).map((c) => porChave.get(c))
   }
-  const { GRUPOS_FABRICA } = modulo(['PLATFORM_ORDER', 'GRUPOS_FABRICA'], {}, ['GRUPOS_FABRICA'])
+  const { GRUPOS_FABRICA } = modulo(['PLATAFORMAS_DA_FABRICA', 'GRUPOS_FABRICA'], CAD_PLAT, ['GRUPOS_FABRICA'])
   const m = modulo(['textoCondicao', 'textoCor', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'ehColunaKit', 'numeroDaColunaKit',
     'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'codigosDaLinha', ...NOMES_CADASTRO, ...NOMES_GRUPOS.filter((n) => n !== 'GRUPOS_FABRICA'),
     'textoCatalogo', 'textoExcelDaColuna', 'handleExportExcel'], {
-    ...ocultos(), colunasOrdenadas, colunasOcultas: ref(new Set([...ocultas, ...ocultasGrupos])), isAdmin: ref(true), department: ref(dept),
+    ...CAD_PLAT, ...ocultos(), colunasOrdenadas, colunasOcultas: ref(new Set([...ocultas, ...ocultasGrupos])), isAdmin: ref(true), department: ref(dept),
     grid: ref({ products: [CELULAR, SEM_CADASTRO], cadastro_erp_lido: true }), filteredGridProducts: ref([CELULAR, SEM_CADASTRO]),
-    gridAccountsOrdenadas: ref(CONTAS.slice(0, 2).concat(CONTAS.slice(4))), gruposOrdenados: ref(GRUPOS_FABRICA),
+    gridAccountsOrdenadas: ref(CONTAS.slice(0, 2).concat(CONTAS.slice(4))), gruposOrdenados: ref(GRUPOS_FABRICA.value),
     estoqueEstado: ref('ok'), vendas7Estado: ref('ok'), vendasEstado: ref('ok'), stockMap: ref({ p1: 3 }), salesMap7d: ref({}),
     salesMap30d: ref({}), reposicaoDe: () => null, nomeColuna: (a) => a.name, rotuloTipo: () => '',
     cellOf: (p, a) => ({ price: p === 'p1' ? (a === 's1' ? '1299' : '1349') : null }), isoToday: () => '2026-12-06',
@@ -487,19 +513,20 @@ function excel({ ordem = null, ocultas = [], ocultasGrupos = [], dept = 'celular
   // M-547: a Cor depois da Condição, com o texto da célula ("—" sem cor).
   assert.deepEqual(cabecalho, ['SKU', 'Descrição', 'Código', 'Condição', 'Cor', 'Produto modelo', 'Comprimento real cm', 'Largura real cm',
     'Altura real cm', 'Peso real kg', 'Certificado', 'Modelo do certificado', 'Garantia meses', 'Centro de custo', 'Categoria',
-    'Categoria de venda', 'Condição de venda', 'Estoque', '7d', '30d', 'Reposição', ...KIT_EXCEL, 'Catálogo', 'atlas', 'kia', 'atlas', 'fiore'])
+    'Categoria de venda', 'Condição de venda', 'Estoque', '7d', '30d', 'Reposição', ...KIT_EXCEL, 'Catálogo', 'atlas', 'fiore', 'atlas', 'kia'])
+  // M-768: as contas na ordem do cadastro de Plataforma (Shopee antes da Amazon).
   // O Código com todos os códigos; o texto da tela (o cinza não vai: só o valor); vazio em branco.
   assert.deepEqual(l1.slice(0, 17), ['dg052', 'Doogee S118 Pro 8.256', 'dg052, dg053, dg054, dg115', 'Novo', 'Cinza, Dourado, Preto', '—', '20',
     '15', '8', '0,50', 'Anatel', 'USM003', '12', 'Celular', 'Celular', 'regular', '—'])
   assert.deepEqual(l2.slice(2, 15), ['', '—', '—', '—', '', '', '', '', '', '', '', '', ''])
   assert.deepEqual(l1.slice(21, 23), ['900', '1800'])
-  assert.deepEqual(l1.slice(-4), ['1349', '1349', '1299', '1349'])
-  // Com o Layout: Peso e kits 3–8 escondidos, a Categoria antes do Código, o grupo Shopee kit 2 escondido e a Shopee kit 1 primeiro.
+  assert.deepEqual(l1.slice(-4), ['1299', '1349', '1349', '1349'])
+  // Com o Layout: Peso e kits 3–8 escondidos, a Categoria antes do Código, o grupo Shopee kit 2 escondido.
   const ordem = lib.moverColuna(COLUNAS_LAYOUT.map((c) => c.chave), 'categoria', 'codigo')
   const [cab2, linha2] = excel({ ordem, ocultas: ['peso', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8'], ocultasGrupos: ['grupo:shopee-kit2'] })
   assert.deepEqual(cab2.slice(0, 5), ['SKU', 'Descrição', 'Categoria', 'Código', 'Condição'])
   assert.ok(!cab2.includes('Peso real kg') && !cab2.includes('Kit3') && cab2.includes('Kit2'))
-  assert.deepEqual(cab2.slice(-4), ['Catálogo', 'atlas', 'kia', 'atlas'], 'sem a fiore (Shopee kit 2 escondida)')
+  assert.deepEqual(cab2.slice(-4), ['Catálogo', 'atlas', 'atlas', 'kia'], 'sem a fiore (Shopee kit 2 escondida)')
   assert.equal(linha2.length, cab2.length)
   assert.deepEqual(linha2.slice(2, 4), ['Celular', 'dg052, dg053, dg054, dg115'])
   // Mala: o Custo no lugar dele.

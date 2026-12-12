@@ -63,6 +63,9 @@ const { default: PrecosResumo } = rodar(compilado.content, (n) => ({
   '~/lib/date': { isoToday: () => '2026-12-04' },
   '~/lib/planilhaXlsx': { gerarXlsx: (linhas) => { planilhas.push(linhas); return new Uint8Array() }, TIPO_XLSX: 'xlsx' },
   '~/composables/useOrdemColunas': peca,
+  // M-769: o cadastro de Plataforma (dublê com as 11 de hoje) e a peça real da Vendas.
+  '~/composables/usePlataformas': { usePlataformas: () => require('./plataformas-vendas-duble.cjs').usePlataformas() },
+  '~/lib/plataformasVendas': { plataformasVendas: require('./plataformas-vendas-duble.cjs').plataformasVendas },
 }[n] ?? assert.fail(n)), {
   useApi: () => ({
     api: async (url, opts) => {

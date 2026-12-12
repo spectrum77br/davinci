@@ -71,6 +71,8 @@ from app.models import (
 from app.services import anuncios_variacoes as av
 from app.services import produtos_botoes as pb
 from app.services.job_details import append_job_detail, sinal_de_vida
+from app.services.plataformas import nome_da_plataforma as _nome_do_cadastro
+from app.services.plataformas import plataformas_do_cadastro
 
 logger = structlog.get_logger()
 
@@ -84,17 +86,6 @@ LEITOR_LISTA = frozenset({P.CARREFOUR})
 # O que o robô do Flex lê (flex_motor.montar_anuncios): com a trava dele.
 PLATAFORMAS_FLEX = frozenset({P.ML, P.SHOPEE})
 
-NOMES_PLATAFORMA = {
-    P.ML: "Mercado Livre",
-    P.SHOPEE: "Shopee",
-    P.AMAZON: "Amazon",
-    P.TIKTOK: "TikTok",
-    P.TEMU: "Temu",
-    P.SHEIN: "Shein",
-    P.MAGALU: "Magalu",
-    P.CARREFOUR: "Carrefour",
-    P.BLING: "Bling",
-}
 
 # Módulo-level para os testes encurtarem.
 CONCORRENCIA = 4
@@ -163,10 +154,14 @@ def prazo_da_conta(platform: IntegrationPlatform) -> float:
 
 
 def nome_da_plataforma(platform: IntegrationPlatform | str) -> str:
-    try:
-        return NOMES_PLATAFORMA[IntegrationPlatform(platform)]
-    except (ValueError, KeyError):
-        return str(platform)
+    """M-776 (11/12/2026): o Nome do cadastro de Plataforma (M-756) pelo código (`.value`, sem
+    o enum: aceita código novo do cadastro); "Bling" fica fixo; fora do cadastro, o código cru.
+    Síncrono: usa a última leitura do cadastro (quem chama lê uma vez com
+    `plataformas_do_cadastro`, na rota ou no começo do job)."""
+    codigo = str(getattr(platform, "value", platform) or "")
+    if codigo == P.BLING.value:
+        return "Bling"
+    return _nome_do_cadastro(codigo)
 
 
 def _contagem(por_resultado: dict[str, int]) -> str:
@@ -802,6 +797,8 @@ async def run_atualizar_contas(job_id: UUID, integration_ids: list[UUID]) -> Non
         if job.finished_at is not None or job.status in _TERMINAIS:
             logger.info("atualizar_contas_ja_terminado", job_id=str(job_id), status=str(job.status))
             return
+        # M-776: os nomes do cadastro de Plataforma, lidos uma vez por job.
+        await plataformas_do_cadastro(s)
         job.status = BackgroundJobStatus.RUNNING
         job.started_at = _now()
         job.last_heartbeat_at = _now()

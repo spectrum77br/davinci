@@ -51,7 +51,6 @@ from app.models import (
     CentroCusto,
     Marca,
     PricingAccount,
-    PricingPlatform,
     PricingTarefa,
     PricingTarefaCentro,
     PricingTarefaResumo,
@@ -94,24 +93,20 @@ from app.schemas.pricing_tarefas import (
     TarefasOpcoesOut,
     UsuarioDaCobrancaOut,
 )
+from app.services.store_departments import (
+    ler_plataformas_da_vendas,
+    nome_na_vendas,
+    plataformas_da_vendas,
+)
 from app.services.threema import threema_id_valido
 
 # Os dias do Resumo e do disparo são os de Brasília.
 SP_TZ = ZoneInfo("America/Sao_Paulo")
 
-# O rótulo de cada plataforma, o mesmo da Tabela de Preços (pages/pricing/[tab].vue, PLATFORMS).
-ROTULO_PLATAFORMA: dict[str, str] = {
-    PricingPlatform.ALIEXPRESS.value: "AliExpress",
-    PricingPlatform.AMAZON.value: "Amazon",
-    PricingPlatform.CARREFOUR.value: "Carrefour",
-    PricingPlatform.MAGALU.value: "Magalu",
-    PricingPlatform.ML.value: "ML",
-    PricingPlatform.NETSHOES.value: "Netshoes",
-    PricingPlatform.SHEIN.value: "Shein",
-    PricingPlatform.SHOPEE.value: "Shopee",
-    PricingPlatform.TEMU.value: "Temu",
-    PricingPlatform.TIKTOK.value: "TikTok",
-}
+# M-769 (11/12/2026): o rótulo de cada plataforma é o Nome do cadastro de Plataforma (M-756), pela
+# troca da Vendas (store_departments.nome_na_vendas: 'mercadolivre' → o nome do ml). A lista fica em
+# memória: as rotas e o disparo leem o cadastro uma vez (ler_plataformas_da_vendas) e o
+# rotulo_plataforma, síncrono, roda por linha sem banco.
 
 # O Resumo devolve no máximo tantas linhas (as mais novas); o resto fica para o filtro de data.
 TETO_RESUMO = 5000
@@ -189,9 +184,9 @@ class TarefaInvalidaError(ValueError):
 
 
 def rotulo_plataforma(valor: object) -> str:
-    """'mercadolivre' → 'ML'; valor fora da lista volta como veio."""
+    """'mercadolivre' → o Nome do ml no cadastro ('ML'); valor fora do cadastro volta como veio."""
     v = getattr(valor, "value", valor)
-    return ROTULO_PLATAFORMA.get(str(v), str(v))
+    return nome_na_vendas(str(v))
 
 
 def numero_da_equipe_da_conta(sales_team: int) -> int:
@@ -487,8 +482,13 @@ def equipes_da_cobranca(usuarios: Sequence[User]) -> list[EquipeDaCobranca]:
 # ------------------------------------------------------------------ validação (M-218 item 3)
 
 
-def _plataformas(valores: Iterable[Any] | None) -> list[str]:
-    validas = {p.value for p in PricingPlatform}
+def _plataformas(
+    valores: Iterable[Any] | None, ja_gravadas: Iterable[Any] | None = None
+) -> list[str]:
+    # M-769: aceita qualquer plataforma do cadastro que esteja na Vendas (a lista lida em
+    # `aplicar`) e as já gravadas na tarefa (nada some se sair do cadastro depois); fora disso,
+    # "Plataforma inválida." como antes. Grava o código da Vendas.
+    validas = set(plataformas_da_vendas()) | {str(v) for v in ja_gravadas or ()}
     saida: set[str] = set()
     for v in valores or ():
         valor = str(getattr(v, "value", v)).strip().lower()
@@ -614,6 +614,10 @@ async def aplicar(
     M-801 (a Valuation e a Compras, `AREAS_COMO_CONTAS`): como a Contas, sem centro nenhum (nem o
     do cadastro) e sem o Agente: a cobrança só "nenhuma" ou "usuario" (`FRASE_COBRANCA_DA_AREA`) e
     o informativo só "nenhum" ou "usuario"; sem marcas e redes (da Marketing)."""
+    # M-769: a lista do cadastro de Plataforma, lida ANTES de mexer na tarefa (a leitura da base é
+    # num SAVEPOINT, que grava antes o que estiver pendente na sessão).
+    if nova or "plataformas" in dados:
+        await ler_plataformas_da_vendas(session)
     frequencia_antes = (tarefa.vezes_por_dia, tarefa.dia_da_semana)
     # M-722: a área sem centro (a Marketing) não tem centro, plataforma, conta nem cobrança; a
     # Marketing tem as marcas e as redes sociais. As outras áreas (a Contas, M-728, também) não
@@ -731,7 +735,7 @@ async def aplicar(
     if sem_centro:
         pass
     elif nova or "plataformas" in dados:
-        tarefa.plataformas = _plataformas(dados.get("plataformas"))
+        tarefa.plataformas = _plataformas(dados.get("plataformas"), tarefa.plataformas)
     plataformas = set(tarefa.plataformas or ())
     if sem_centro:
         pass
@@ -1042,6 +1046,7 @@ async def tarefas_out(session: AsyncSession, tarefas: Sequence[PricingTarefa]) -
     plataforma e nome, com a equipe da coluna Equipe da aba Contas. M-501: `segment_ids` =
     os centros da tarefa (A–Z pelo nome) e as contas são as de todos eles; o `segment_id` é o
     gravado na tarefa (a tela de antes). Uma leitura de contas para todas as tarefas."""
+    await ler_plataformas_da_vendas(session)  # M-769: os nomes do cadastro, lidos uma vez
     centros = await centros_das_tarefas(session, tarefas)
     todas_as_contas = await contas_dos_centros(
         session, {s for lista in centros.values() for s in lista}
@@ -1224,6 +1229,7 @@ async def opcoes(
     que não abre o menu Cobrança) vem sem usuários e sem equipes. M-501: com mais de um
     centro, a união das contas deles (`contas_dos_centros`), cada uma com o seu centro."""
     lista = [centros] if isinstance(centros, UUID) else list(centros)
+    await ler_plataformas_da_vendas(session)  # M-769: os nomes do cadastro, lidos uma vez
     contas = await contas_dos_centros(session, lista)
     plataformas = sorted({c.plataforma for c in contas}, key=lambda v: rotulo_plataforma(v).lower())
     usuarios = await usuarios_com_threema(session) if com_usuarios else []

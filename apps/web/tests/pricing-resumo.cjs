@@ -43,10 +43,12 @@ const declaracao = (nome) => {
 }
 const ref = (v) => ({ value: v })
 const computed = (fn) => ({ get value() { return fn() } })
+const PV = require('./plataformas-vendas-duble.cjs')
 function modulo(nomes, ctx, expor, extra = '') {
   // M-722: a Vendas (e as outras áreas) não são a Marketing, a menos que o caso diga. M-728: nem a
   // Contas (e têm o centro da Vendas).
-  for (const [nome, valor] of [['ehMkt', false], ['ehContas', false], ['semCentro', false]]) {
+  // M-769 (11/12/2026): o nome da plataforma vem do cadastro (dublê com as 11 de hoje).
+  for (const [nome, valor] of [['ehMkt', false], ['ehContas', false], ['semCentro', false], ['nomeNaVendas', PV.vendas().nomeNaVendas]]) {
     if (!(nome in ctx) && !nomes.includes(nome)) ctx = { ...ctx, [nome]: valor }
   }
   const chaves = ['ref', 'computed', ...Object.keys(ctx)]
@@ -54,11 +56,19 @@ function modulo(nomes, ctx, expor, extra = '') {
   return new Function(...chaves, `${corpo}\n${extra}\nreturn { ${expor.join(', ')} }`)(ref, computed, ...Object.values(ctx))
 }
 
-const BASE = ['ROTULO_PLATAFORMA', 'rotuloPlataforma', 'compararAZ', 'FORMATO_DATA_HORA', 'textoDataHora', 'textoEquipe',
+const BASE = ['rotuloPlataforma', 'compararAZ', 'FORMATO_DATA_HORA', 'textoDataHora', 'textoEquipe',
   'ordenarLinhas', 'SEM_EQUIPE', 'chaveConta', 'chavesEquipe', 'opcoesPlataforma', 'opcoesContas', 'opcoesEquipe',
   'ITENS_LAYOUT', 'OPCOES_FILTRO', 'filtrosIniciais', 'filtrarLinhas', 'OPCOES_DATA', 'diasAntes', 'periodoInvalidoEm',
   'intervaloDaData', 'linhasExcel', 'slugDepartamento', 'COLUNAS_FIXAS', 'lerColunasOcultas']
 const P = modulo(BASE, {}, BASE)
+{
+  // M-769: os nomes do cadastro (os de hoje); renomeado o ml, o Resumo mostra o nome novo; fora do cadastro, o código.
+  assert.deepEqual(['mercadolivre', 'aliexpress', 'tiktok', 'xyz'].map(P.rotuloPlataforma), ['ML', 'AliExpress', 'TikTok', 'xyz'])
+  const ren = PV.ONZE.map((p) => (p.codigo === 'ml' ? { ...p, nome: 'Mercado Livre' } : p))
+  const R = modulo(['rotuloPlataforma'], { nomeNaVendas: PV.vendas(ren).nomeNaVendas }, ['rotuloPlataforma'])
+  assert.equal(R.rotuloPlataforma('mercadolivre'), 'Mercado Livre')
+  console.log('pricing-resumo: nomes do cadastro (M-769) ok')
+}
 // M-721: o Filtrar das 9 colunas (dependências de filtroLinhaLigado, marcarTodasDoFiltro, linhasFiltradas…).
 const FILTRAR_M721 = ['COLUNAS_FIXAS', 'fixasNoLayout', 'filtrosColunas', 'buscasTexto', 'buscaDoFiltro', 'FILTROS_DE_TEXTO',
   'OPCOES_TEXTO', 'VAZIO_DO_FILTRO', 'ehFiltroDeTexto', 'semAcento', 'QUEBRA_TAREFA', 'NUMERO_DO_ITEM', 'COMECA_COM_NUMERO', 'separarNumeros', 'espacoDepoisDoNumero', 'itensDaTarefa', 'tituloDaTarefa', 'FORMATO_DATA_HORA', 'textoDataHora',
@@ -179,7 +189,7 @@ const EXEMPLO = [
     'marcarColunasLayout', 'filtrosLinhas', 'filtroLayoutAberto', 'opcaoFiltroMarcada', 'marcarOpcaoFiltro',
     'marcarTodasDoFiltro', 'erroDaBusca', 'filtroLinhaLigado', 'filtroLayoutLigado', 'alternarFiltroLayoutAberto',
     'aoAbrirFecharLayout', 'zerarFiltrosResumo',
-    'ROTULO_PLATAFORMA', 'rotuloPlataforma', 'compararAZ', 'ordenarLinhas', 'SEM_EQUIPE', 'chaveConta', 'chavesEquipe',
+    'rotuloPlataforma', 'compararAZ', 'ordenarLinhas', 'SEM_EQUIPE', 'chaveConta', 'chavesEquipe',
     'filtrarLinhas', 'linhas', 'linhasOrdenadas', 'plataformasDesmarcadas', 'contasDesmarcadas', 'equipesDesmarcadas',
     'deptosDesmarcados', 'linhasDosDeptos', 'linhasFiltradas', ...FILTRAR_M721.filter((x) => !['textoDataHora', 'FORMATO_DATA_HORA'].includes(x))]
   let buscas = 0
@@ -434,7 +444,7 @@ async function main() {
       api: async (url) => { pedidos.push(url); return porDepto[qs(url).dept] },
     }
     const nomesT = [...nomes, 'variosDeptos', 'nomeDoDepto', 'deptosDesmarcados', 'rotuloFiltroDeptos', 'linhasOrdenadas', 'linhasDosDeptos',
-      'linhasFiltradas', 'plataformasDesmarcadas', 'contasDesmarcadas', 'equipesDesmarcadas', 'ROTULO_PLATAFORMA', 'rotuloPlataforma',
+      'linhasFiltradas', 'plataformasDesmarcadas', 'contasDesmarcadas', 'equipesDesmarcadas', 'rotuloPlataforma',
       'compararAZ', 'ordenarLinhas', 'SEM_EQUIPE', 'chaveConta', 'chavesEquipe', 'filtrarLinhas', 'OPCOES_FILTRO',
       // M-721: o Filtrar das colunas que não estão na barra
       'filtrosColunas', 'buscasTexto', 'FILTROS_DE_TEXTO', 'VAZIO_DO_FILTRO', 'semAcento', 'QUEBRA_TAREFA', 'NUMERO_DO_ITEM', 'COMECA_COM_NUMERO', 'separarNumeros', 'espacoDepoisDoNumero', 'itensDaTarefa', 'tituloDaTarefa', 'FORMATO_DATA_HORA',

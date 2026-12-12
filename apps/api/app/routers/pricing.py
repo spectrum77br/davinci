@@ -34,6 +34,7 @@ from app.models import (
     BackgroundJobStatus,
     BackgroundJobType,
     CellStatus,
+    CodigoPlataforma,
     FinanceiroSuprimentos,
     FlexAnuncioEstado,
     Integration,
@@ -183,8 +184,12 @@ from app.services.store_departments import (
     STORE_TO_PRICING_PLATFORM as _STORE_TO_PRICING_PLATFORM,
 )
 from app.services.store_departments import (
+    ler_plataformas_da_vendas as _ler_plataformas_da_vendas,
+)
+from app.services.store_departments import (
     manual_store_departments as _manual_store_departments,
 )
+from app.services.store_departments import nome_na_vendas as _nome_na_vendas
 from app.services.store_departments import resolve_store_departments
 from app.worker_pool import get_arq_pool
 
@@ -206,6 +211,22 @@ def _coerce_platform(v: str | None) -> PricingPlatform | None:
         return PricingPlatform(v)
     except ValueError as e:
         raise HTTPException(400, detail={"code": "invalid_platform"}) from e
+
+
+async def _plataforma_da_conta(
+    session: AsyncSession, v: str | None
+) -> PricingPlatform | CodigoPlataforma | None:
+    """M-768 (12/12/2026): a plataforma da conta da Vendas. As de sempre (PricingPlatform) como
+    antes; plataforma incluída no cadastro de Plataforma (M-756) também vale — o enum do banco já a
+    recebeu na inclusão (services/plataformas.aceitar_codigo_nos_enums) — e vem como
+    CodigoPlataforma. O Site e código fora do cadastro continuam recusados (invalid_platform). O
+    cadastro só é lido quando o código não é um dos de sempre."""
+    try:
+        return _coerce_platform(v)
+    except HTTPException:
+        if v and v in await _ler_plataformas_da_vendas(session):
+            return CodigoPlataforma(v)
+        raise
 
 
 def _coerce_cell_status(v: str | None) -> CellStatus | None:
@@ -1096,7 +1117,9 @@ async def list_accounts(
             raise HTTPException(400, detail={"code": "invalid_department"})
         stmt = stmt.where(PricingAccount.segment_id == rid)
     if platform:
-        stmt = stmt.where(PricingAccount.platform == _coerce_platform(platform))
+        stmt = stmt.where(
+            PricingAccount.platform == await _plataforma_da_conta(session, platform)
+        )
     stmt = _exclude_archived_accounts(stmt)
     stmt = _team_scope_accounts(stmt, await _escopo_precos(session, user))
     stmt = stmt.order_by(PricingAccount.sort_order, PricingAccount.name)
@@ -1120,7 +1143,7 @@ async def create_account(
 ) -> PricingAccountOut:
     _recusar_campos_so_admin(user, body)
     data = body.model_dump(exclude={"password", "department"})
-    data["platform"] = _coerce_platform(body.platform)
+    data["platform"] = await _plataforma_da_conta(session, body.platform)
     # Resolve segment_id: prefer explicit, fall back to department slug, then
     # default to root "celular" for backward compatibility.
     if data.get("segment_id") is None:
@@ -1196,7 +1219,7 @@ async def patch_account(
 
     data = body.model_dump(exclude_unset=True)
     if "platform" in data and data["platform"] is not None:
-        data["platform"] = _coerce_platform(data["platform"])
+        data["platform"] = await _plataforma_da_conta(session, data["platform"])
     _recusar_troca_de_tipo_no_par(row, data)
     _recusar_ml_sem_tipo(row, data)
     # Translate legacy department-string into segment_id; explicit segment_id
@@ -1288,19 +1311,9 @@ _CONTA_NAO_ENCONTRADA = {
     "code": "account_not_found",
     "mensagem": "Conta não encontrada (já foi excluída?).",
 }
-# Os nomes das plataformas como a aba Contas mostra (PLATFORMS da tela).
-_ROTULO_PLATAFORMA_CONTA = {
-    "aliexpress": "AliExpress",
-    "amazon": "Amazon",
-    "carrefour": "Carrefour",
-    "magalu": "Magalu",
-    "mercadolivre": "ML",
-    "netshoes": "Netshoes",
-    "shein": "Shein",
-    "shopee": "Shopee",
-    "temu": "Temu",
-    "tiktok": "TikTok",
-}
+# M-769 (11/12/2026): o nome da plataforma é o do cadastro de Plataforma (M-756), pela troca
+# da Vendas (store_departments.nome_na_vendas: 'mercadolivre' → o nome do ml), como a aba
+# Contas mostra.
 
 
 async def _nomes_das_contas_de_venda(
@@ -1322,9 +1335,10 @@ async def _nomes_das_contas_de_venda(
     linhas = (
         await session.execute(_team_scope_accounts(stmt, await _escopo_precos(session, user)))
     ).all()
+    await _ler_plataformas_da_vendas(session)
     nomes: dict[str, str] = {}
     for i, plataforma, nome in linhas:
-        rotulo = _ROTULO_PLATAFORMA_CONTA.get(str(plataforma), str(plataforma or ""))
+        rotulo = _nome_na_vendas(plataforma)
         nomes[str(i)] = " ".join(x for x in (rotulo, (nome or "").strip()) if x)
     return nomes
 

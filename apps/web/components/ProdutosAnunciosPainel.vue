@@ -18,6 +18,7 @@ import {
   Trash2,
   X,
 } from 'lucide-vue-next'
+import { usePlataformas } from '~/composables/usePlataformas'
 
 const props = defineProps<{ departamento: string }>()
 // `mudou`: um anúncio pode ter trocado de departamento (vincular/desvincular,
@@ -99,16 +100,12 @@ const expanded = ref<Set<string>>(new Set())
 const loading = ref(true)
 const error = ref<string | null>(null)
 
-const PLATFORM_LABEL: Record<string, string> = {
-  bling: 'Bling',
-  ml: 'Mercado Livre',
-  shopee: 'Shopee',
-  amazon: 'Amazon',
-  carrefour: 'Carrefour',
-  // Desde 17/11/2026 o "Atualizar" lê também a lista do TikTok e da Magalu.
-  tiktok: 'TikTok',
-  magalu: 'Magalu',
-  temu: 'Temu',
+// M-776 (11/12/2026): o nome do canal vem do cadastro de Plataforma (M-756); "Bling" fica fixo;
+// código fora do cadastro aparece cru. O valor do filtro continua o código (?platform=).
+const plataformas = usePlataformas()
+function nomeDoCanal(codigo: string | null | undefined): string {
+  if (!codigo) return ''
+  return codigo === 'bling' ? 'Bling' : plataformas.nome(codigo)
 }
 
 const STATUS_LABEL: Record<Listing['status'], string> = {
@@ -340,7 +337,7 @@ defineExpose({ openImport, refreshAll, importableIntegrations })
       >
         <option value="">todas integrações</option>
         <option v-for="i in integrations" :key="i.id" :value="i.id">
-          {{ PLATFORM_LABEL[i.platform] || i.platform }} — {{ i.name }}
+          {{ nomeDoCanal(i.platform) }} — {{ i.name }}
         </option>
       </select>
       <select
@@ -349,13 +346,7 @@ defineExpose({ openImport, refreshAll, importableIntegrations })
         @change="page = 1; refreshAll()"
       >
         <option value="">todos canais</option>
-        <option value="ml">Mercado Livre</option>
-        <option value="shopee">Shopee</option>
-        <option value="amazon">Amazon</option>
-        <option value="tiktok">TikTok</option>
-        <option value="magalu">Magalu</option>
-        <option value="carrefour">Carrefour</option>
-        <option value="temu">Temu</option>
+        <option v-for="pl in plataformas.lista()" :key="pl.codigo" :value="pl.codigo" data-canal-cadastro>{{ pl.nome }}</option>
         <option value="bling">Bling</option>
       </select>
       <select
@@ -411,7 +402,7 @@ defineExpose({ openImport, refreshAll, importableIntegrations })
               </td>
               <td class="font-mono text-xs text-muted-foreground">{{ l.external_id }}</td>
               <td class="font-medium max-w-xs truncate" :title="l.title">{{ l.title }}</td>
-              <td><span class="pill pill-muted">{{ PLATFORM_LABEL[l.platform] || l.platform }}</span></td>
+              <td><span class="pill pill-muted">{{ nomeDoCanal(l.platform) }}</span></td>
               <td class="font-mono text-xs">
                 <span :class="!l.sku ? 'text-red-500' : ''">{{ l.sku || '—' }}</span>
               </td>
@@ -520,7 +511,7 @@ defineExpose({ openImport, refreshAll, importableIntegrations })
               class="h-9 w-full rounded-md border bg-background px-2 text-sm"
             >
               <option v-for="i in importableIntegrations" :key="i.id" :value="i.id">
-                {{ PLATFORM_LABEL[i.platform] }} — {{ i.name }}
+                {{ nomeDoCanal(i.platform) }} — {{ i.name }}
               </option>
               <option v-if="importableIntegrations.length === 0" disabled value="">
                 sem integração ML ou Shopee conectada

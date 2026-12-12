@@ -312,8 +312,9 @@ async function montar({ admin = true, contas = TUDO, dept = 'celular' } = {}) {
     assert.deepEqual(ths.slice(1, 3).map(t.texto), ['Plataforma', 'Conta'])
     assert.equal(t.texto(ths.at(-1)), 'Obs', 'a última é a Obs (saiu a das ações)')
     assert.equal(t.$$('tbody [data-icone="Trash2"]').length, 0, 'sem lixeira nas linhas')
-    // Uma linha por conta (o par do ML uma vez só; o Catálogo ML não é linha), A–Z por plataforma.
-    assert.deepEqual(t.linhas(), ['Amazon kfa', 'ML teste-ml', 'Shopee bravo', 'Shopee loja-sh'])
+    // Uma linha por conta (o par do ML uma vez só; o Catálogo ML não é linha), na ordem do cadastro de
+    // Plataforma (M-768: ML, Shopee, Amazon…).
+    assert.deepEqual(t.linhas(), ['ML teste-ml', 'Shopee bravo', 'Shopee loja-sh', 'Amazon kfa'])
     for (const tr of t.linhasTr()) {
       const tds = [...tr.cells]
       assert.equal(tds[0].dataset.coluna, 'selecao', 'a caixinha é a 1ª')
@@ -386,7 +387,7 @@ async function montar({ admin = true, contas = TUDO, dept = 'celular' } = {}) {
     let j = t.janela()
     assert.ok(j, 'a janela abriu')
     assert.equal(t.texto(j.querySelector('[data-texto="titulo"]')), 'Excluir selecionadas')
-    assert.deepEqual([...j.querySelectorAll('[data-lista-contas-excluir] li')].map(t.texto), ['Amazon kfa', 'Shopee bravo'])
+    assert.deepEqual([...j.querySelectorAll('[data-lista-contas-excluir] li')].map(t.texto), ['Shopee bravo', 'Amazon kfa'])
     assert.equal(j.querySelector('[data-lista-selecao]'), null, 'a lista é a da tela (com os avisos), não a padrão')
     assert.equal(j.querySelector('[data-aviso="detalhe-carregando"]'), null, 'sem "Conferindo…"')
     const excluir = j.querySelector('[data-acao="confirmar-selecao"]')
@@ -406,7 +407,7 @@ async function montar({ admin = true, contas = TUDO, dept = 'celular' } = {}) {
     await t.clicar(t.janela().querySelector('[data-acao="confirmar-selecao"]'))
     assert.equal(t.janela(), null)
     assert.equal(t.lotes().length, 1)
-    assert.deepEqual(t.lotes()[0][2], { ids: ['am-a', 'sh-a'], confirmados: [], vistos: {} }, '1 id por linha, nada confirmado, sem o "só conferir"')
+    assert.deepEqual(t.lotes()[0][2], { ids: ['sh-a', 'am-a'], confirmados: [], vistos: {} }, '1 id por linha, nada confirmado, sem o "só conferir"')
     assert.equal(t.texto(t.resultado().querySelector('[data-texto="resultado"]')), '2 excluídas.')
     assert.deepEqual(t.linhas(), ['ML teste-ml', 'Shopee loja-sh'], 'saíram da lista (relida)')
     assert.equal(t.contador(), '2 contas · 0 selecionadas')
@@ -553,14 +554,14 @@ async function montar({ admin = true, contas = TUDO, dept = 'celular' } = {}) {
     assert.equal(t.contador(), '4 contas · 1 selecionada')
     await t.departamento('Eletro')
     assert.equal(t.route.query.dept, 'eletro')
-    assert.deepEqual(t.linhas(), ['Amazon eletro-a', 'Shopee eletro-b'])
+    assert.deepEqual(t.linhas(), ['Shopee eletro-b', 'Amazon eletro-a'])
     assert.equal(t.contador(), '2 contas · 0 selecionadas', 'trocar Celular → Eletro limpou')
     await t.clicar('[data-acao="selecionar-todos"]')
     await t.clicar('[data-acao="excluir-selecionados"]')
-    assert.deepEqual([...t.janela().querySelectorAll('[data-lista-contas-excluir] li')].map(t.texto), ['Amazon eletro-a', 'Shopee eletro-b'])
+    assert.deepEqual([...t.janela().querySelectorAll('[data-lista-contas-excluir] li')].map(t.texto), ['Shopee eletro-b', 'Amazon eletro-a'])
     await t.clicar(t.janela().querySelector('[data-acao="confirmar-selecao"]'))
     assert.equal(t.texto(t.resultado().querySelector('[data-texto="resultado"]')), '2 excluídas.')
-    assert.deepEqual(t.lotes().at(-1)[2].ids, ['el-a', 'el-b'])
+    assert.deepEqual(t.lotes().at(-1)[2].ids, ['el-b', 'el-a'])
     assert.deepEqual(t.linhas(), [])
     assert.equal(t.contador(), '0 contas · 0 selecionadas')
     await t.departamento('Mala')

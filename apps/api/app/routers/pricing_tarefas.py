@@ -316,6 +316,7 @@ async def _nomes_tarefas(session: AsyncSession, ids: list[str]) -> dict[str, str
     nomes_centros = await svc.nomes_dos_centros(
         session, {c for lista in centros.values() for c in lista}
     )
+    await svc.ler_plataformas_da_vendas(session)  # M-769: os nomes do cadastro, lidos uma vez
     out: dict[str, str] = {}
     for t in tarefas:
         partes = [_nome_curto(t.tarefa)]

@@ -32,9 +32,16 @@ function evaluate(source, globals = {}) {
   assert.deepEqual(output.diagnostics, [])
   const exports = {}
   new Function('exports', 'require', ...Object.keys(globals), output.outputText)(
-    exports, require, ...Object.values(globals),
+    exports, requerer, ...Object.values(globals),
   )
   return exports
+}
+// M-776 (11/12/2026): o cadastro de Plataforma (dublê com as 11 de hoje; `cadastro` troca a lista).
+const PV = require('./plataformas-vendas-duble.cjs')
+let cadastro = PV.ONZE
+function requerer(nome) {
+  if (nome === '~/composables/usePlataformas') return { usePlataformas: () => PV.usePlataformas(() => cadastro) }
+  return require(nome)
 }
 const render = evaluate(template.code).render
 
@@ -111,6 +118,12 @@ async function run() {
   assert.match(html, /Mala 24/)
   assert.match(html, /Anúncio solto/)
   assert.match(html, /2 de 2 · pág 1\/1/)
+  // M-776: o filtro de canal com as plataformas do cadastro (todas, na ordem e com o Nome) e o Bling no fim;
+  // o valor continua o código.
+  const canais = [...html.matchAll(/<option value="([^"]*)"[^>]*>([^<]*)<\/option>/g)].map((m) => [m[1], m[2]])
+    .filter(([v]) => v === 'bling' || PV.ONZE.some((pl) => pl.codigo === v))
+  assert.deepEqual(canais, [...PV.ONZE.map((pl) => [pl.codigo, pl.nome]), ['bling', 'Bling']])
+  assert.match(html, /<span class="pill pill-muted">Shopee<\/span>/, 'o selo da linha com o nome do cadastro')
   assert.deepEqual([...html.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)].map((m) => m[1]),
     ['', 'External ID', 'Título', 'Canal', 'SKU', 'Produto', 'Preço', 'Estoque', 'Status', 'Ações'])
   // Solicitações de anúncio saíram.

@@ -125,6 +125,8 @@ function armazenamento(inicial = {}) {
 
 const settle = () => new Promise(setImmediate)
 
+const PV = require('./plataformas-vendas-duble.cjs')
+let cadastroPlataformas = PV.ONZE
 function montar({ admin = true, segmentId = 'seg-cel', departamentoNome = 'Celular', departamento, departamentos, confirmar = true, ls, area } = {}) {
   const calls = []
   const api = (url, opts = {}) => new Promise((resolve, reject) => calls.push({ url, opts, resolve, reject }))
@@ -146,7 +148,7 @@ function montar({ admin = true, segmentId = 'seg-cel', departamentoNome = 'Celul
   const s = new Function(
     'ref', 'reactive', 'computed', 'watch', 'nextTick', 'onMounted', 'defineProps', 'defineEmits',
     'useApi', 'useIsAdmin', 'isoToday', 'gerarXlsx', 'TIPO_XLSX', 'document', 'URL', 'Blob', 'confirm',
-    'localStorage', 'setTimeout', 'useOrdemColunas', 'rotaDeLote', 'useSelecaoLote',
+    'localStorage', 'setTimeout', 'useOrdemColunas', 'rotaDeLote', 'useSelecaoLote', 'usePlataformas', 'plataformasVendas',
     `${transpile(script)}\nreturn { ${NOMES.join(', ')} }`,
   )(
     Vue.ref, Vue.reactive, Vue.computed, Vue.watch, Vue.nextTick, (fn) => mounted.push(() => { antes.forEach((f) => f()); fn() }), () => props,
@@ -172,6 +174,9 @@ function montar({ admin = true, segmentId = 'seg-cel', departamentoNome = 'Celul
     (...a) => (ordem = peca.useOrdemColunas(...a)),
     selecaoLote.rotaDeLote,
     selecaoLote.useSelecaoLote,
+    // M-769: o cadastro de Plataforma (dublê com as 11 de hoje, ou a lista do caso) e a peça real da Vendas.
+    () => PV.usePlataformas(cadastroPlataformas),
+    PV.plataformasVendas,
   )
   // Soltar a linha `chave` logo antes da linha `antesDe` do menu (null = depois da última).
   const soltar = (chave, antesDe) => ordem.mover(chave, antesDe, s.COLUNAS_LAYOUT.value.map((c) => c.chave))
@@ -348,6 +353,18 @@ function partesNaTela(html, id) {
 }
 
 async function run() {
+  // ------------------------------------------------ M-769: nomes do cadastro de Plataforma
+  {
+    // Antes de /tarefas/opcoes chegar: o nome do cadastro; código fora dele, o próprio código.
+    const { s } = montar()
+    assert.deepEqual(['mercadolivre', 'aliexpress', 'tiktok', 'xyz'].map(s.rotuloPlataforma), ['ML', 'AliExpress', 'TikTok', 'xyz'])
+    // Renomeado o ml no cadastro: "Mercado Livre" (o que /tarefas/opcoes trouxer, também do cadastro, vale primeiro).
+    cadastroPlataformas = PV.ONZE.map((p) => (p.codigo === 'ml' ? { ...p, nome: 'Mercado Livre' } : p))
+    const r = montar().s
+    assert.equal(r.rotuloPlataforma('mercadolivre'), 'Mercado Livre')
+    cadastroPlataformas = PV.ONZE
+    console.log('pricing-tarefas-sfc: nomes do cadastro (M-769) ok')
+  }
   // ------------------------------------------------ horários e textos
   {
     const { s } = montar()

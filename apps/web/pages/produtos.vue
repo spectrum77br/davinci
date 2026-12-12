@@ -6,6 +6,7 @@ import {
 } from 'lucide-vue-next'
 import type ProdutosAnunciosPainel from '~/components/ProdutosAnunciosPainel.vue'
 import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
+import { usePlataformas } from '~/composables/usePlataformas'
 
 // 13/11/2026 (Organização do DaVinci, item 2): Anúncios virou aba daqui. Entra
 // quem vê Produtos OU Anúncios; cada aba pede a sua permissão.
@@ -244,13 +245,12 @@ function mobileLinksFor(product: Product): ProductLink[] {
     ? product.links.filter((link) => link.integration_id === filtroIntegration.value)
     : product.links
 }
-const mobilePlatformLabels: Record<string, string> = {
-  bling: 'Bling', ml: 'Mercado Livre', shopee: 'Shopee', amazon: 'Amazon',
-  tiktok: 'TikTok', magalu: 'Magalu', temu: 'Temu', aliexpress: 'AliExpress',
-  carrefour: 'Carrefour',
-}
+// M-776 (11/12/2026): o nome da plataforma vem do cadastro de Plataforma (M-756); "Bling" fica
+// fixo; código fora do cadastro aparece cru. O código continua a chave de tudo.
+const plataformas = usePlataformas()
 function nomePlataforma(p: string | null | undefined): string {
-  return (p && mobilePlatformLabels[p]) || p || ''
+  if (!p) return ''
+  return p === 'bling' ? 'Bling' : plataformas.nome(p)
 }
 
 // Busca por ID do anúncio (estado declarado aqui em cima porque `refreshAll`
@@ -550,13 +550,37 @@ const plataformasForaDoAtualizar = computed(() => agruparContas(
 const plataformasForaDoVincular = computed(() => agruparContas(
   marketplaceIntegrations.value.filter((i) => !PLATAFORMAS_VINCULAR.includes(i.platform)), []))
 
-type MarketCol = 'shopee' | 'amazon' | 'ml_classico' | 'ml_premium' | 'tiktok' | 'magalu'
+// M-776 (11/12/2026): uma coluna de vínculo por plataforma do cadastro, na ordem dele, com o Nome;
+// o ML em duas ("<nome> Clássico" e "<nome> Premium"). ML, Shopee, Amazon, TikTok e Magalu sempre;
+// as outras só com ao menos uma conta (sem coluna vazia). Nada some: plataforma com conta fora do
+// cadastro (ou uma das cinco que saia dele) ganha coluna no fim, com o código cru.
+type MarketCol = string // 'ml_classico' | 'ml_premium' | o código da plataforma
+type ColunaVinculo = { chave: MarketCol; rotulo: string }
+const PLATAFORMAS_SEMPRE = ['ml', 'shopee', 'amazon', 'tiktok', 'magalu']
+function colunasDaPlataforma(codigo: string, nome: string): ColunaVinculo[] {
+  if (codigo === 'ml') return [{ chave: 'ml_classico', rotulo: `${nome} Clássico` }, { chave: 'ml_premium', rotulo: `${nome} Premium` }]
+  return [{ chave: codigo, rotulo: nome }]
+}
+const colunasVinculo = computed<ColunaVinculo[]>(() => {
+  const comConta = new Set(marketplaceIntegrations.value.map((i) => i.platform as string))
+  const vistas = new Set<string>()
+  const out: ColunaVinculo[] = []
+  for (const p of plataformas.lista()) {
+    vistas.add(p.codigo)
+    if (p.codigo === 'bling' || (!PLATAFORMAS_SEMPRE.includes(p.codigo) && !comConta.has(p.codigo))) continue
+    out.push(...colunasDaPlataforma(p.codigo, p.nome))
+  }
+  const fora = [...new Set([...PLATAFORMAS_SEMPRE, ...comConta])]
+    .filter((c) => c && c !== 'bling' && !vistas.has(c))
+    .sort((a, b) => a.localeCompare(b, 'pt-BR'))
+  for (const c of fora) out.push(...colunasDaPlataforma(c, nomePlataforma(c)))
+  return out
+})
+const chavesVinculo = computed(() => colunasVinculo.value.map((c) => c.chave))
+// Seleção, seta, SKU, Produto, Segmento, Bling, as de vínculo e Status (o colspan do detalhe).
+const totalColunasProdutos = computed(() => 7 + colunasVinculo.value.length)
 
 function linkCol(l: ProductLink): MarketCol | null {
-  if (l.platform === 'shopee') return 'shopee'
-  if (l.platform === 'amazon') return 'amazon'
-  if (l.platform === 'tiktok') return 'tiktok'
-  if (l.platform === 'magalu') return 'magalu'
   if (l.platform === 'ml') {
     const t = (l.listing_type || '').toLowerCase()
     // ML API values (preserved at ingestion):
@@ -565,7 +589,7 @@ function linkCol(l: ProductLink): MarketCol | null {
     if (t === 'gold_pro' || t === 'gold_premium' || t === 'ml premium') return 'ml_premium'
     return 'ml_classico'
   }
-  return null
+  return (l.platform as string) || null
 }
 
 function linksFor(p: Product, col: MarketCol): ProductLink[] {
@@ -2799,7 +2823,7 @@ onUnmounted(() => {
       <div class="flex flex-wrap items-start gap-3 border-b px-4 py-3">
         <div class="min-w-[240px] flex-1">
           <div class="flex items-center gap-2">
-            <span :class="platformBadgeClass(anuncio.plataforma || '')">{{ anuncio.plataforma }}</span>
+            <span :class="platformBadgeClass(anuncio.plataforma || '')">{{ nomePlataforma(anuncio.plataforma) }}</span>
             <span class="font-medium">{{ anuncio.titulo || anuncio.external_id }}</span>
           </div>
           <div class="mt-1 text-xs text-muted-foreground">
@@ -2950,7 +2974,7 @@ onUnmounted(() => {
             <div v-for="link in mobileLinksFor(p)" :key="link.id" class="rounded-lg border p-2.5 text-xs">
               <div class="flex flex-wrap items-start justify-between gap-2">
                 <div class="min-w-0">
-                  <span :class="platformBadgeClass(link.platform)">{{ mobilePlatformLabels[link.platform] || link.platform }}</span>
+                  <span :class="platformBadgeClass(link.platform)">{{ nomePlataforma(link.platform) }}</span>
                   <div class="mt-1 font-medium">{{ integrationById[link.integration_id]?.name || link.platform }}</div>
                 </div>
                 <div class="text-right"><div class="text-[10px] text-muted-foreground">Estoque no canal</div><strong class="tabular-nums" :class="link.morto_desde ? 'line-through text-muted-foreground' : ''">{{ link.stock ?? '—' }}</strong></div>
@@ -2987,12 +3011,7 @@ onUnmounted(() => {
             <th>Produto</th>
             <th>Segmento</th>
             <th class="text-center">Bling</th>
-            <th class="text-center">Shopee</th>
-            <th class="text-center">Amazon</th>
-            <th class="text-center">ML Clássico</th>
-            <th class="text-center">ML Premium</th>
-            <th class="text-center">TikTok</th>
-            <th class="text-center">Magalu</th>
+            <th v-for="c in colunasVinculo" :key="c.chave" class="text-center" data-coluna-vinculo>{{ c.rotulo }}</th>
             <th class="text-center">Status</th>
           </tr>
         </thead>
@@ -3058,12 +3077,12 @@ onUnmounted(() => {
                   {{ p.stock }}
                 </span>
               </td>
-              <td v-for="col in (['shopee','amazon','ml_classico','ml_premium','tiktok','magalu'] as const)" :key="col" class="text-center">
+              <td v-for="col in chavesVinculo" :key="col" class="text-center">
                 <template v-if="linksFor(p, col).length === 0">
                   <button
                     v-if="(col === 'amazon' || col === 'tiktok') && hasIntegrationsForCol(col)"
                     class="text-[10px] text-blue-500 hover:text-blue-700 hover:underline cursor-pointer"
-                    :title="`Vincular manualmente à ${col === 'amazon' ? 'Amazon' : 'TikTok'}`"
+                    :title="`Vincular manualmente à ${nomePlataforma(col)}`"
                     @click="manualLink(p, col)"
                   >+ vincular</button>
                   <span v-else class="text-xs text-muted-foreground">—</span>
@@ -3104,7 +3123,7 @@ onUnmounted(() => {
               </td>
             </tr>
             <tr v-if="expanded.has(p.id)" class="bg-muted/30">
-              <td colspan="13" class="p-3">
+              <td :colspan="totalColunasProdutos" class="p-3">
                 <!-- M-577: os botões da coluna Ações (que saiu) no topo do painel da seta, com a
                      mesma função e a mesma permissão (quem edita produtos). -->
                 <div v-if="canEdit" class="flex flex-wrap items-center gap-2 mb-2" data-painel-acoes>
@@ -3163,7 +3182,7 @@ onUnmounted(() => {
                             :checked="syncPopoverSelectedIds.has(integ.id)"
                             @change="toggleSyncPopoverIntegration(integ.id)"
                           />
-                          <span :class="platformBadgeClass(integ.platform)">{{ integ.platform }}</span>
+                          <span :class="platformBadgeClass(integ.platform)">{{ nomePlataforma(integ.platform) }}</span>
                           <span class="truncate">{{ integ.name }}</span>
                         </label>
                       </div>
@@ -3269,7 +3288,7 @@ onUnmounted(() => {
             </tr>
           </template>
           <tr v-if="items.length === 0">
-            <td colspan="13" class="py-8 text-center text-sm text-muted-foreground">
+            <td :colspan="totalColunasProdutos" class="py-8 text-center text-sm text-muted-foreground">
               Nenhum produto. Use "importar Bling" para começar.
             </td>
           </tr>
@@ -3768,7 +3787,7 @@ onUnmounted(() => {
                   :checked="selectedAutoLinkIds.has(integ.id)"
                   @change="toggleSelectedAutoLink(integ.id)"
                 />
-                <span :class="platformBadgeClass(integ.platform)">{{ integ.platform }}</span>
+                <span :class="platformBadgeClass(integ.platform)">{{ nomePlataforma(integ.platform) }}</span>
                 <span class="text-sm truncate">{{ integ.name }}</span>
               </label>
             </div>
@@ -3986,7 +4005,7 @@ onUnmounted(() => {
                   :checked="selectedSyncAllIds.has(integ.id)"
                   @change="toggleSelectedSyncAll(integ.id)"
                 />
-                <span :class="platformBadgeClass(integ.platform)">{{ integ.platform }}</span>
+                <span :class="platformBadgeClass(integ.platform)">{{ nomePlataforma(integ.platform) }}</span>
                 <span class="text-sm flex-1 truncate">{{ integ.name }}</span>
               </label>
             </div>

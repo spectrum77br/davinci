@@ -20,7 +20,7 @@
 // lista, `v-bind="cabecalho(c.chave)"` (coluna de vários <th> seguidos: em todos, com a mesma
 // chave; <th> de coluna parada, fora da lista: nada acontece). Vale a mesma ordem do menu.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, toValue, type MaybeRefOrGetter } from 'vue'
-import { alvoDoTraco, lerOrdem, mesmaOrdem, moverColuna, ordemGuardada, vaoDoCabecalho, type CaixaDoCabecalho } from '~/lib/ordemColunas'
+import { alvoDoTraco, lerOrdem, mesmaOrdem, moverColuna, vaoDoCabecalho, type CaixaDoCabecalho } from '~/lib/ordemColunas'
 import '~/assets/css/ordemColunas.css'
 
 export const DICA_DA_ALCA = 'Arraste para mudar a ordem'
@@ -58,6 +58,43 @@ function armazem(): Storage | null {
   }
 }
 
+// M-768 (11/12/2026): a lista guardada INTEIRA (só textos), sem cortar pela fábrica de agora: a
+// fábrica pode crescer depois de montar (ex.: as plataformas do cadastro chegam depois da tela) e a
+// ordem guardada não pode ser cortada. `ordem` aplica a fábrica a cada leitura (lerOrdem), sem gravar.
+// Sem chave, sem armazém ou estragada = null (a de fábrica), como antes.
+function listaGuardada(chave: string | null | undefined, arm: Storage | null): string[] | null {
+  if (!chave || !arm) return null
+  try {
+    const lida: unknown = JSON.parse(arm.getItem(chave) ?? 'null')
+    return Array.isArray(lida) ? lida.filter((c): c is string => typeof c === 'string') : null
+  } catch {
+    return null
+  }
+}
+
+// M-768 (12/12/2026): ao gravar, a chave guardada que não está na fábrica de agora (ex.: plataforma
+// do cadastro que ainda não chegou à tela, ou a leitura que falhou e deixou a reserva) continua na
+// lista, logo depois da que vinha antes dela na guardada: gravar também não corta a ordem guardada.
+function comAsDeFora(nova: readonly string[], antiga: readonly string[] | null): string[] {
+  const saida = [...nova]
+  if (!antiga) return saida
+  const presentes = new Set(saida)
+  antiga.forEach((c, i) => {
+    if (presentes.has(c)) return
+    let pos = 0
+    for (let j = i - 1; j >= 0; j--) {
+      const k = saida.indexOf(antiga[j])
+      if (k >= 0) {
+        pos = k + 1
+        break
+      }
+    }
+    saida.splice(pos, 0, c)
+    presentes.add(c)
+  })
+  return saida
+}
+
 type ArrastoTh = {
   chave: string
   th: HTMLElement // o cabeçalho pego
@@ -92,7 +129,7 @@ export function useOrdemColunas<T>(colunas: MaybeRefOrGetter<readonly T[]>, opco
 
   // Lida só depois de montar (no servidor não há localStorage). Ler nunca grava.
   onMounted(() => {
-    guardada.value = ordemGuardada(opcoes.chave, fabrica.value, armazem())
+    guardada.value = listaGuardada(opcoes.chave, armazem())
   })
 
   // A ordem de todas as colunas, sempre inteira (coluna nova ou que saiu também aqui).
@@ -113,7 +150,7 @@ export function useOrdemColunas<T>(colunas: MaybeRefOrGetter<readonly T[]>, opco
   /** Leva a coluna para antes de `antesDe` (null = no fim do menu). Na mesma ordem, nada grava. */
   function mover(chave: string, antesDe: string | null, noMenu?: readonly string[]) {
     const nova = moverColuna(ordem.value, chave, antesDe, noMenu)
-    if (!mesmaOrdem(nova, ordem.value)) gravar(nova)
+    if (!mesmaOrdem(nova, ordem.value)) gravar(comAsDeFora(nova, guardada.value))
   }
 
   /** "Ordem original": a de fábrica, sem a chave guardada. Caixinhas e filtros ficam. */

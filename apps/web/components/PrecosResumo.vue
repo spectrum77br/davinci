@@ -80,6 +80,8 @@ import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka
 import { isoToday } from '~/lib/date'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { usePlataformas } from '~/composables/usePlataformas'
+import { plataformasVendas } from '~/lib/plataformasVendas'
 
 type DepartamentoDoResumo = { slug: string; nome: string; segmentId: string }
 const props = defineProps<{
@@ -161,21 +163,11 @@ type ResumoOut = {
 }
 type ResumoLista = { linhas: ResumoOut[]; cortado: boolean }
 
-// Os mesmos rótulos da Tabela de Preços (PLATFORMS do [tab].vue).
-const ROTULO_PLATAFORMA: Record<string, string> = {
-  aliexpress: 'AliExpress',
-  amazon: 'Amazon',
-  carrefour: 'Carrefour',
-  magalu: 'Magalu',
-  mercadolivre: 'ML',
-  netshoes: 'Netshoes',
-  shein: 'Shein',
-  shopee: 'Shopee',
-  temu: 'Temu',
-  tiktok: 'TikTok',
-}
+// M-769 (11/12/2026): o nome da plataforma é o do cadastro de Plataforma (M-756), pela troca da
+// Vendas (lib/plataformasVendas.ts: 'mercadolivre' → o nome do ml), o mesmo da Tabela de Preços.
+const { nomeNaVendas } = plataformasVendas(usePlataformas())
 function rotuloPlataforma(p: string): string {
-  return ROTULO_PLATAFORMA[p] ?? p
+  return nomeNaVendas(p)
 }
 // M-722: as redes sociais da Marketing, na ordem das colunas (o espelho de lib/redesSociais.ts).
 const REDES_DA_MARKETING: { valor: string; rotulo: string }[] = [

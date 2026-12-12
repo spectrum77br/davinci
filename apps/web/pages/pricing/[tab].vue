@@ -9,6 +9,8 @@ import { onKeyStroke } from '@vueuse/core'
 import { isoToday } from '~/lib/date'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { PLATAFORMAS_RESERVA, usePlataformas } from '~/composables/usePlataformas'
+import { FORA_DA_VENDAS, codigoNaVendas, plataformasVendas } from '~/lib/plataformasVendas'
 import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import {
   MOTIVO_ANUNCIO, cartoesDaGrade, celulaComparavel, divergenciasDaConferencia, margemDaResposta,
@@ -496,31 +498,28 @@ async function saveSlotPopover(accId: string) {
   }
 }
 
-const PLATFORMS = [
-  { value: 'aliexpress', label: 'AliExpress' },
-  { value: 'amazon', label: 'Amazon' },
-  { value: 'carrefour', label: 'Carrefour' },
-  { value: 'magalu', label: 'Magalu' },
-  { value: 'mercadolivre', label: 'ML' },
-  { value: 'netshoes', label: 'Netshoes' },
-  { value: 'shein', label: 'Shein' },
-  { value: 'shopee', label: 'Shopee' },
-  { value: 'temu', label: 'Temu' },
-  { value: 'tiktok', label: 'TikTok' },
-] as const
+// M-768 (11/12/2026): as plataformas vêm do cadastro (Cadastros › Contas › Plataforma, M-756) pela
+// peça comum da Vendas (lib/plataformasVendas.ts): o código gravado continua o da Vendas
+// ('mercadolivre' é o "ml" do cadastro); só o NOME vem do cadastro; o Site fica fora. Plataforma
+// incluída ou renomeada no cadastro aparece na hora.
+const { plataformasDaVendas, nomeNaVendas, ordemNaVendas } = plataformasVendas(usePlataformas())
+// Os menus Plataforma (célula da conta e "+ Incluir"): as do cadastro, sem o Site, em A–Z pelo nome.
+const PLATFORMS = computed(() => plataformasDaVendas().slice().sort((a, b) =>
+  a.label.localeCompare(b.label, 'pt-BR', { sensitivity: 'base' })))
 
 // Troca de plataforma na célula: conta ML só nasce pelo "+ Incluir" (M-572; antes "+ Adicionar Conta")
 // (com Clássico e Premium juntos), então "ML" só aparece para quem já é do ML
 // (o servidor recusa a troca para ML com 400 tipo_obrigatorio).
 function plataformasDaTroca(acc: Account) {
-  return PLATFORMS.filter((p) => p.value !== 'mercadolivre' || acc.platform === 'mercadolivre')
+  return PLATFORMS.value.filter((p) => p.value !== 'mercadolivre' || acc.platform === 'mercadolivre')
 }
 
 // Recusa do servidor na troca de plataforma: a mensagem dele, no campo.
 const erroPlataforma = ref<{ id: string; mensagem: string } | null>(null)
 
+// M-768: o nome do cadastro; código fora dele mostra o próprio código.
 function platformLabel(p: string) {
-  return PLATFORMS.find((x) => x.value === p)?.label ?? p
+  return nomeNaVendas(p)
 }
 
 function comparePlatformLabels(a: string, b: string) {
@@ -1505,16 +1504,10 @@ const accountsGrouped = computed<{ platform: string; label: string; rows: Accoun
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key)!.push(a)
   }
-  const order = ['amazon', 'magalu', 'mercadolivre', 'shopee', 'shein', 'temu', 'aliexpress', 'tiktok', 'carrefour', 'netshoes']
+  // M-768 (11/12/2026): os grupos na ordem do cadastro de Plataforma; código fora dele no fim, em
+  // A–Z pelo que aparece. Só grupo com conta (nada vazio).
   return Array.from(groups.entries())
-    .sort(([a], [b]) => {
-      const ia = order.indexOf(a)
-      const ib = order.indexOf(b)
-      if (ia === -1 && ib === -1) return a.localeCompare(b)
-      if (ia === -1) return 1
-      if (ib === -1) return -1
-      return ia - ib
-    })
+    .sort(([a], [b]) => (ordemNaVendas(a) - ordemNaVendas(b)) || comparePlatformLabels(a, b))
     .map(([platform, rows]) => ({
       platform,
       label: platformLabel(platform).toUpperCase(),
@@ -4944,15 +4937,11 @@ function separarBloqueadas(
 
 // =========================================================== grid extras (features)
 
-// Feature 1: account groups by platform + kit (SSH order)
-// Platform order chosen to match the SSH UI (Shein sits next to Shopee):
-//   amazon → magalu → mercadolivre → shopee → shein → temu → aliexpress → tiktok
-// Carrefour e Netshoes ficam no fim, preservando a posição das contas existentes.
-const PLATFORM_ORDER: Record<string, number> = {
-  amazon: 0, magalu: 1, mercadolivre: 2, shopee: 3,
-  shein: 4, temu: 5, aliexpress: 6, tiktok: 7,
-  carrefour: 8, netshoes: 9,
-}
+// Feature 1: account groups by platform + kit.
+// M-768 (11/12/2026): a ordem das plataformas (colunas na tela e no Excel, filtro Plataforma ▾ e a
+// fábrica do Layout ▾) é a do cadastro de Plataforma (ordemNaVendas); antes era fixa
+// (amazon → magalu → mercadolivre → shopee → shein → temu → aliexpress → tiktok → carrefour → netshoes).
+// Código fora do cadastro vai para o fim, em A–Z pelo nome.
 
 // Same SSH order is reused by the body iteration so each data column lines
 // up with its grouped header — see `gridAccounts` below.
@@ -4982,9 +4971,10 @@ function compararContasKit(a: Account, b: Account): number {
 // Catálogo"), na mesma ordem das contas de kit de onde saíram.
 const gridAccountsOrdenadas = computed<Account[]>(() => {
   return (grid.value?.accounts ?? []).slice().sort((a, b) => {
-    const pa = PLATFORM_ORDER[a.platform] ?? 99
-    const pb = PLATFORM_ORDER[b.platform] ?? 99
+    const pa = ordemNaVendas(a.platform)
+    const pb = ordemNaVendas(b.platform)
     if (pa !== pb) return pa - pb
+    if (a.platform !== b.platform) return comparePlatformLabels(a.platform, b.platform)
     const ca = ehCatalogo(a) ? 1 : 0
     const cb = ehCatalogo(b) ? 1 : 0
     if (ca !== cb) return ca - cb
@@ -5001,8 +4991,10 @@ function chavePlataforma(a: Account): string {
   return a.platform
 }
 
+// M-768 (11/12/2026): o "ML" de "ML Kit" e "ML Catálogo" é o nome do ml no cadastro; as chaves
+// (ml_kit, ml_catalogo) não mudam.
 function rotuloPlataforma(a: Account): string {
-  if (a.platform === 'mercadolivre') return ehCatalogo(a) ? 'ML Catálogo' : 'ML Kit'
+  if (a.platform === 'mercadolivre') return `${platformLabel('mercadolivre')} ${ehCatalogo(a) ? 'Catálogo' : 'Kit'}`
   return ehCatalogo(a) ? `${platformLabel(a.platform)} Catálogo` : platformLabel(a.platform)
 }
 
@@ -5095,7 +5087,7 @@ const gridPlatformOptions = computed<{ value: string; label: string; disabled?: 
     vistas.add(chave)
     out.push({ value: chave, label: rotuloPlataforma(a) })
     if (chave === 'ml_kit' && !temCatalogoMl) {
-      out.push({ value: 'ml_catalogo', label: 'ML Catálogo (ligue na aba Contas)', disabled: true })
+      out.push({ value: 'ml_catalogo', label: `${platformLabel('mercadolivre')} Catálogo (ligue na aba Contas)`, disabled: true })
     }
   }
   return out
@@ -5190,14 +5182,25 @@ const accountGroups = computed<GrupoDeContas[]>(() => agruparContas(gridAccounts
 // linhas pelos preços das colunas do grupo). A ordem de fábrica tem TODOS os grupos que podem
 // existir — a peça comum lê a ordem guardada uma vez, ao montar, antes de as contas chegarem —,
 // na ordem natural da grade: por plataforma, os kits 1–8, a plataforma inteira (quem não é ADM) e o
-// catálogo. Grupo de fora dela (plataforma nova) fica no fim, sem alça.
-const GRUPOS_FABRICA: { chave: string }[] = Object.keys(PLATFORM_ORDER)
-  .sort((a, b) => PLATFORM_ORDER[a]! - PLATFORM_ORDER[b]!)
+// catálogo. Grupo de fora dela fica no fim, sem alça.
+// M-768 (11/12/2026): a fábrica vem do cadastro de Plataforma (computed): plataforma nova ganha alça e
+// entra logo depois da que vem antes dela no cadastro (lib/ordemColunas.ts, lerOrdem). As 10 de hoje
+// (a reserva da M-756, sem o Site) estão sempre nela, mesmo antes de o cadastro chegar, para a ordem
+// guardada (precos.gruposOrdem) nunca ser cortada; "Ordem original" volta à ordem do cadastro.
+const PLATAFORMAS_DA_FABRICA = computed<string[]>(() => {
+  const lista = plataformasDaVendas().map((p) => p.value)
+  for (const p of PLATAFORMAS_RESERVA) {
+    const v = codigoNaVendas(p.codigo)
+    if (v && !FORA_DA_VENDAS.has(v) && !lista.includes(v)) lista.push(v)
+  }
+  return lista
+})
+const GRUPOS_FABRICA = computed<{ chave: string }[]>(() => PLATAFORMAS_DA_FABRICA.value
   .flatMap((p) => [
     ...[1, 2, 3, 4, 5, 6, 7, 8].map((k) => ({ chave: `${p}-kit${k}` })),
     { chave: p === 'mercadolivre' ? 'ml_kit' : p },
     { chave: `${p}-catalogo` },
-  ])
+  ]))
 const CHAVE_GRUPOS_ORDEM = 'precos.gruposOrdem'
 const {
   lista: gruposOrdenados,

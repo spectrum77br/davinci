@@ -56,6 +56,7 @@ from app.services.atualizar_contas import (
     leitor_da_plataforma,
     nome_da_plataforma,
 )
+from app.services.plataformas import plataformas_do_cadastro
 from app.services.produtos_botoes import contas_do_botao
 from app.worker_pool import get_arq_sync_pool
 
@@ -115,6 +116,7 @@ async def contas_para_atualizar(
     contas = await _contas(session, user)
     equipes = await equipes_das_integracoes(session)
     ultimas = await _ultimas_leituras(session, [c.id for c in contas])
+    await plataformas_do_cadastro(session)  # M-776: os nomes do cadastro, lidos uma vez
     itens = []
     for c in contas:
         leitor = leitor_da_plataforma(c.platform)
@@ -186,6 +188,7 @@ async def atualizar_contas(
         )
     com_leitor = [c for c in escolhidas if leitor_da_plataforma(c.platform) is not None]
     if not com_leitor:
+        await plataformas_do_cadastro(session)  # M-776: os nomes do cadastro
         nomes = sorted({nome_da_plataforma(c.platform) for c in escolhidas})
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,

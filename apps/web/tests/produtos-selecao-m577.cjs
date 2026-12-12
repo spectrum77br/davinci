@@ -328,7 +328,8 @@ async function montar(estado) {
     assert.equal(t.$('[data-acao="excluir-selecionados"]').getAttribute('aria-label'), 'Excluir selecionados')
     // Colunas: caixinha (cabeçalho vazio), seta e as de hoje, sem Ações.
     const ths = t.$$('.table-card thead th').map(t.texto)
-    assert.deepEqual(ths, ['', '', 'SKU', 'Produto', 'Segmento', 'Bling', 'Shopee', 'Amazon', 'ML Clássico', 'ML Premium', 'TikTok', 'Magalu', 'Status'])
+    // M-776: as colunas de vínculo na ordem do cadastro de Plataforma (sem conta: só as cinco de sempre).
+    assert.deepEqual(ths, ['', '', 'SKU', 'Produto', 'Segmento', 'Bling', 'ML Clássico', 'ML Premium', 'Shopee', 'Amazon', 'TikTok', 'Magalu', 'Status'])
     assert.equal(t.$('.table-card thead th').getAttribute('data-coluna'), 'selecao')
     assert.equal(t.linhas().length, 50)
     for (const tr of t.linhas()) {

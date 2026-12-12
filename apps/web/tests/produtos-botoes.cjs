@@ -53,8 +53,11 @@ function evaluate(source, globals = {}, requireFn = require) {
 // M-577: a peça de seleção da M-550 (composables/useSelecaoLote.ts e components/SelecaoLote*.vue),
 // a de verdade.
 const pecaDaSelecao = evaluate(fs.readFileSync(path.resolve(__dirname, '../composables/useSelecaoLote.ts'), 'utf8'))
+// M-776: a tela de Produtos lê o cadastro de Plataforma (as 11 de hoje, peça comum dos testes).
+const PV = require('./plataformas-vendas-duble.cjs')
 function requerer(nome) {
   if (nome === '~/composables/useSelecaoLote') return pecaDaSelecao
+  if (nome === '~/composables/usePlataformas') return { usePlataformas: () => PV.usePlataformas() }
   return require(nome)
 }
 function componentePeca(nome) {

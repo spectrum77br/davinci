@@ -39,7 +39,8 @@ const computado = (nome) => {
 }
 
 // ---------- 1) chaves e rótulos
-const LABELS = { amazon: 'Amazon', mercadolivre: 'Mercado Livre', shopee: 'Shopee', magalu: 'Magalu' }
+// M-768 (11/12/2026): o nome vem do cadastro de Plataforma ("ML" hoje); o rótulo do ML Kit/Catálogo segue ele.
+const LABELS = { amazon: 'Amazon', mercadolivre: 'ML', shopee: 'Shopee', magalu: 'Magalu' }
 const platformLabel = (p) => LABELS[p] ?? p
 const nomeColuna = (a) => a.coluna ?? a.name
 const ajudantes = new Function('platformLabel', 'nomeColuna', [
@@ -64,6 +65,14 @@ assert.equal(chavePlataforma(mlCatAtlas), 'ml_catalogo')
 assert.equal(rotuloPlataforma(mlAtlas), 'ML Kit')
 assert.equal(rotuloPlataforma(mlCatAtlas), 'ML Catálogo')
 assert.equal(rotuloPlataforma(shpKia), 'Shopee')
+{
+  // Renomeado no cadastro para "Mercado Livre": "Mercado Livre Kit" e "Mercado Livre Catálogo"; a chave não muda.
+  const r = new Function('platformLabel', 'nomeColuna', [funcao('ehCatalogo'), funcao('chavePlataforma'), funcao('rotuloPlataforma'),
+    'return { chavePlataforma, rotuloPlataforma }'].join('\n'))((p) => (p === 'mercadolivre' ? 'Mercado Livre' : platformLabel(p)), nomeColuna)
+  assert.equal(r.rotuloPlataforma(mlAtlas), 'Mercado Livre Kit')
+  assert.equal(r.rotuloPlataforma(mlCatAtlas), 'Mercado Livre Catálogo')
+  assert.equal(r.chavePlataforma(mlCatAtlas), 'ml_catalogo')
+}
 // Conta: pelo nome da coluna (o catálogo usa o nome da conta de kit), sem
 // separar maiúscula/minúscula nem espaço sobrando.
 assert.equal(chaveConta(mlCatAtlas), 'atlas')

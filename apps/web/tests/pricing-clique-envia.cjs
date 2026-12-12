@@ -78,6 +78,8 @@ function montar({ pode = true, celulas, resposta, conferidas = [], admin = false
     celula(A17, CAT, { source: 'disabled' }),
   ]).map((c) => [`${c.pricing_product_id}::${c.pricing_account_id}`, c]))
   const ctx = {
+    // M-768: os nomes das plataformas vêm do cadastro (dublê com as 11 de hoje).
+    ...require('./plataformas-vendas-duble.cjs').vendas(),
     podeEnviarPreco: ref(pode),
     pushing,
     cellOf: (p, a) => cellMap.get(`${p}::${a}`),

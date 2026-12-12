@@ -34,7 +34,10 @@ function evaluate(source, globals = {}) {
 // M-577: a peça de seleção da M-550 (composables/useSelecaoLote.ts e components/SelecaoLote*.vue),
 // a de verdade: a caixinha do cartão e a da tabela são dela.
 let pecaDaSelecao = null
+// M-776 (11/12/2026): o cadastro de Plataforma (dublê com as 11 de hoje).
+const PV = require('./plataformas-vendas-duble.cjs')
 function requerer(nome) {
+  if (nome === '~/composables/usePlataformas') return { usePlataformas: () => PV.usePlataformas() }
   if (nome === '~/composables/useSelecaoLote') {
     pecaDaSelecao ??= evaluate(fs.readFileSync(path.resolve(__dirname, '../composables/useSelecaoLote.ts'), 'utf8'))
     return pecaDaSelecao

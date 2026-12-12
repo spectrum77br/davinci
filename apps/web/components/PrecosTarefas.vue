@@ -96,7 +96,9 @@ import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka
 import { isoToday } from '~/lib/date'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { usePlataformas } from '~/composables/usePlataformas'
 import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
+import { plataformasVendas } from '~/lib/plataformasVendas'
 
 type DepartamentoDasTarefas = { slug: string; nome: string; segmentId: string }
 const props = defineProps<{
@@ -241,20 +243,10 @@ const REDES_PADRAO: { valor: string; rotulo: string }[] = [
   { valor: 'shopee', rotulo: 'Shopee Vídeo' },
 ]
 
-// Os rótulos das plataformas, os mesmos da aba Contas (enquanto /tarefas/opcoes,
-// que também traz os rótulos, não chega).
-const PLATAFORMAS: Record<string, string> = {
-  aliexpress: 'AliExpress',
-  amazon: 'Amazon',
-  carrefour: 'Carrefour',
-  magalu: 'Magalu',
-  mercadolivre: 'ML',
-  netshoes: 'Netshoes',
-  shein: 'Shein',
-  shopee: 'Shopee',
-  temu: 'Temu',
-  tiktok: 'TikTok',
-}
+// M-769 (11/12/2026): o nome da plataforma é o do cadastro de Plataforma (M-756), pela troca da
+// Vendas (lib/plataformasVendas.ts: 'mercadolivre' → o nome do ml), o mesmo da aba Contas. O que
+// /tarefas/opcoes traz (também do cadastro, no servidor) vale primeiro.
+const { nomeNaVendas } = plataformasVendas(usePlataformas())
 
 // As vezes por dia do menu: os horários se dividem por igual nas 24 horas, a partir
 // das 09:00 (o disparo calcula igual, M-220). M-349: saíram 12 e 24 (o servidor ainda
@@ -277,7 +269,7 @@ function comparar(a: string, b: string): number {
 }
 
 function rotuloPlataforma(p: string): string {
-  return opcoes.value?.plataformas.find((o) => o.valor === p)?.rotulo ?? PLATAFORMAS[p] ?? p
+  return opcoes.value?.plataformas.find((o) => o.valor === p)?.rotulo ?? nomeNaVendas(p)
 }
 
 function ordenarPlataformas(lista: string[]): string[] {

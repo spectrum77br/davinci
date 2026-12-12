@@ -153,6 +153,7 @@ from app.services.precos_tarefas import (
     usuarios_com_threema,
     usuarios_por_equipe,
 )
+from app.services.store_departments import ler_plataformas_da_vendas
 from app.services.threema_catalogo import CATALOGO, K
 
 logger = structlog.get_logger()
@@ -339,6 +340,9 @@ async def disparar(agora: datetime | None = None) -> dict[str, int]:
     (`informar`), à parte: o Informativo que quebra também não derruba as outras."""
     agora = agora or datetime.now(UTC)
     reservadas = await _reservar(agora)
+    if reservadas:
+        # M-769: os nomes do cadastro de Plataforma ("ML · conta · …"), lidos uma vez por passada.
+        await ler_plataformas_da_vendas()
     out = {
         "disparadas": len(reservadas),
         "plataforma": 0,

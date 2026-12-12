@@ -561,7 +561,8 @@ async def test_contas_para_marcar(client: AsyncClient, db: AsyncSession, auth_as
     assert r.status_code == 200, r.text
     out = r.json()
     assert [c["rotulo"] for c in out["contas"]] == [
-        "Atlas · Mercado Livre",
+        # M-776: o nome do cadastro de Plataforma ("ML" hoje).
+        "Atlas · ML",
         "b-shein · Shein",
         "kia · Amazon",
         "VR · Carrefour",

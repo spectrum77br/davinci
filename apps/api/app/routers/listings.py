@@ -12,7 +12,7 @@ from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
@@ -44,6 +44,7 @@ from app.schemas.listings import (
 from app.schemas.products import JobCreatedOut
 from app.services import departamento as dep_svc
 from app.services import organizar
+from app.services.plataformas import codigos_das_plataformas, plataformas_do_cadastro
 from app.worker_pool import get_arq_pool
 
 logger = structlog.get_logger()
@@ -97,10 +98,14 @@ async def list_listings(
         filtros.append(Listing.integration_id == integration_id)
     if platform:
         try:
-            p_enum = IntegrationPlatform(platform)
+            filtros.append(Listing.platform == IntegrationPlatform(platform))
         except ValueError as e:
-            raise HTTPException(400, detail={"code": "invalid_platform"}) from e
-        filtros.append(Listing.platform == p_enum)
+            # M-776 (12/12/2026): o filtro "todos canais" mostra o cadastro de Plataforma inteiro
+            # (M-756), haja anúncio ou não. Canal do cadastro sem integração (AliExpress, Netshoes,
+            # Site, plataforma nova) não tem anúncio: lista vazia. Fora do cadastro, recusa.
+            if platform not in codigos_das_plataformas(await plataformas_do_cadastro(session)):
+                raise HTTPException(400, detail={"code": "invalid_platform"}) from e
+            filtros.append(false())
     if status_filter:
         try:
             s_enum = ListingStatus(status_filter)

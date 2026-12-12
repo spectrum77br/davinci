@@ -195,6 +195,46 @@ const COLS = [{ chave: 'a', rotulo: 'A' }, { chave: 'b', rotulo: 'B' }, { chave:
   colunas.value = [{ id: 'x' }, { id: 'nova' }, { id: 'y' }]
   assert.deepEqual(o.lista.value.map((x) => x.id), ['y', 'x', 'nova'])
 }
+{
+  // M-768 (11/12/2026): coluna que chega DEPOIS de montar (ex.: a plataforma nova do cadastro, lido
+  // depois da tela) e que já estava na ordem guardada volta ao lugar guardado: a guardada não é
+  // cortada pela fábrica do momento de montar. Ler continua sem gravar.
+  const s = loja({ 't.ordem': '["c","nova","a","b"]' })
+  const m = carregar(s)
+  const colunas = vue.ref(COLS)
+  const o = m.useOrdemColunas(() => colunas.value, { chave: 't.ordem' })
+  m.montar()
+  assert.deepEqual(o.ordem.value, ['c', 'a', 'b'], 'sem a nova enquanto ela não existe')
+  colunas.value = [...COLS, { chave: 'nova', rotulo: 'Nova' }]
+  assert.deepEqual(o.ordem.value, ['c', 'nova', 'a', 'b'], 'a nova no lugar guardado')
+  assert.deepEqual(s.dados, { 't.ordem': '["c","nova","a","b"]' }, 'ler não grava')
+  // M-768 (revisão, 12/12): arrastar ANTES de a coluna chegar também não a corta da guardada: ela
+  // continua gravada logo depois da que vinha antes dela, e volta ao lugar quando chegar.
+  const s3 = loja({ 't.ordem': '["c","nova","a","b"]' })
+  const m3 = carregar(s3)
+  const colunas3 = vue.ref(COLS)
+  const o3 = m3.useOrdemColunas(() => colunas3.value, { chave: 't.ordem' })
+  m3.montar()
+  o3.mover('b', 'c')
+  assert.deepEqual(o3.ordem.value, ['b', 'c', 'a'])
+  assert.deepEqual(JSON.parse(s3.dados['t.ordem']), ['b', 'c', 'nova', 'a'], 'a nova continua guardada')
+  colunas3.value = [...COLS, { chave: 'nova', rotulo: 'Nova' }]
+  assert.deepEqual(o3.ordem.value, ['b', 'c', 'nova', 'a'])
+  // A primeira da guardada que ainda não chegou fica no começo.
+  const s4 = loja({ 't.ordem': '["nova","c","a","b"]' })
+  const m4 = carregar(s4)
+  const o4 = m4.useOrdemColunas(COLS, { chave: 't.ordem' })
+  m4.montar()
+  o4.mover('a', null)
+  assert.deepEqual(JSON.parse(s4.dados['t.ordem']), ['nova', 'c', 'b', 'a'])
+  // Guardada estragada ou que não é lista: a de fábrica, como antes.
+  for (const ruim of ['{x', '{"a":1}', '"a"']) {
+    const m2 = carregar(loja({ 't.ordem': ruim }))
+    const o2 = m2.useOrdemColunas(COLS, { chave: 't.ordem' })
+    m2.montar()
+    assert.deepEqual(o2.ordem.value, ['a', 'b', 'c'])
+  }
+}
 
 // ── 08/12/2026: a coluna arrastada pelo próprio cabeçalho da tabela ──
 // A peça de verdade num DOM do jsdom: uma moldura que rola, a tabela e os cabeçalhos com o que o
