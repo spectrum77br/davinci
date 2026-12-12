@@ -91,7 +91,13 @@ function resumoTesteTemu(info: Record<string, any> | null | undefined): TemuTest
 const cooldownUntil = ref<Record<string, number>>({})
 const nowTs = ref(Math.floor(Date.now() / 1000))
 let _cooldownTimer: ReturnType<typeof setInterval> | null = null
+// M-778: o servidor desenha os grupos na ordem da reserva de plataformas; no navegador a lista do
+// cadastro chega antes da hidratação, e a hidratação corrige o texto, mas não as classes (selo
+// "falhou" verde, "Férias ON" sem destaque no cartão de outra plataforma). Depois de montar, a
+// chave dos grupos muda e eles são redesenhados com a ordem certa (como a Conciliação na M-764).
+const montado = ref(false)
 onMounted(() => {
+  montado.value = true
   _cooldownTimer = setInterval(() => { nowTs.value = Math.floor(Date.now() / 1000) }, 1000)
 })
 onUnmounted(() => { if (_cooldownTimer) clearInterval(_cooldownTimer) })
@@ -498,7 +504,7 @@ function atualizar() {
     <!-- M-570: o fim da lixeira — "2 excluídas" e, em vermelho, as recusadas com o motivo. -->
     <SelecaoLoteResultado :selecao="selecao" />
 
-    <div v-for="group in grouped" :key="group.platform" class="space-y-2">
+    <div v-for="group in grouped" :key="(montado ? 'grupo-' : 'grupo-servidor-') + group.platform" class="space-y-2">
       <h2 class="font-bold text-xs uppercase tracking-wide text-foreground/80 border-b border-border pb-1">
         {{ nomePlataforma(group.platform).toUpperCase() }}
         <span class="font-normal text-muted-foreground normal-case">
