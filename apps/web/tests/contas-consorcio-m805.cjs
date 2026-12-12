@@ -347,6 +347,41 @@ const esperar = async (n = 20) => {
   }
 
   {
+    // A moldura da tabela (computador): desconta o topo, o título "Contas", a fileira de abas e a
+    // altura DE VERDADE da barra. 218px + 28px (a barra numa linha) = 246px; medido na prévia a
+    // 1440×900: a tabela acaba no mesmo lugar da tela antiga (874px), sem a página rolar. A 1366px
+    // com o menu aberto a barra (com o quadro do %) quebra em 2 linhas: a moldura encolhe junto.
+    const fonte = ler('../components/ContasConsorcio.vue')
+    assert.match(fonte, /<div ref="barraEl" class="flex flex-wrap items-center gap-2" data-barra-consorcio>/)
+    assert.match(fonte, /class="mt-\[13px\] overflow-auto rounded border-\[0\.75px\] scroll-pt-10 lg:max-h-\[max\(240px,calc\(100vh-218px-var\(--barra-consorcio,28px\)\)\)\]" :style="\{ '--barra-consorcio': `\$\{alturaBarra\}px` \}" data-moldura/)
+    const observadores = []
+    globalThis.ResizeObserver = class {
+      constructor(fn) { this.fn = fn; this.alvos = []; observadores.push(this) }
+      observe(el) { this.alvos.push(el) }
+      disconnect() { this.desligado = true }
+    }
+    localStorage.clear()
+    const t = await montar(mundo(ADMIN))
+    const barra = t.el.querySelector('[data-barra-consorcio]')
+    const moldura = t.el.querySelector('[data-moldura]')
+    assert.equal(moldura.style.getPropertyValue('--barra-consorcio'), '28px', 'sem medir: uma linha')
+    const obs = observadores.find((o) => o.alvos.includes(barra))
+    assert.ok(obs, 'a barra é observada')
+    barra.getBoundingClientRect = () => ({ height: 64 })
+    obs.fn([])
+    await esperar()
+    assert.equal(moldura.style.getPropertyValue('--barra-consorcio'), '64px', 'a barra em 2 linhas: a moldura desconta 64px')
+    barra.getBoundingClientRect = () => ({ height: 28 })
+    obs.fn([])
+    await esperar()
+    assert.equal(moldura.style.getPropertyValue('--barra-consorcio'), '28px')
+    t.fechar()
+    assert.ok(obs.desligado, 'ao sair da aba, para de observar')
+    delete globalThis.ResizeObserver
+    console.log('PASS moldura: desconta a altura de verdade da barra (sem rolagem dupla)')
+  }
+
+  {
     // O Layout guardado neste navegador: as mesmas chaves; o "Imposto" herda o do "Imposto 7%".
     const ORDEM_FABRICA = ['Banco', 'Crédito', 'Empresa', 'Grupo', 'Cota', 'Alienação', 'NF', 'Parcela a pagar', 'Lance', 'Imposto',
       'Valor parc.', 'Devedor', 'Atualizado', 'Finalizado', 'Crédito líquido', 'Fundo de reserva', 'Observação']
