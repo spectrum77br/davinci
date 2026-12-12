@@ -154,9 +154,19 @@ function platformLabel(p: string) {
   return nome === nome.toLocaleLowerCase('pt-BR') ? nome.charAt(0).toLocaleUpperCase('pt-BR') + nome.slice(1) : nome
 }
 
-// M-445: a linha de grupo ("ML · 7 CONTAS"), com o mesmo nome da coluna Plataforma.
-function tituloGrupo(g: { platform: string; count: number }): string {
-  return `${platformLabel(g.platform)} · ${g.count} conta${g.count === 1 ? '' : 's'}`.toLocaleUpperCase('pt-BR')
+// M-445: a linha de grupo, com o mesmo nome da coluna Plataforma.
+// M-782 (dono, 11/12/2026, Prévia 144): sem a contagem ("ML", não "ML · 7 CONTAS") — o número de
+// contas continua no contador da barra.
+function tituloGrupo(g: { platform: string }): string {
+  return platformLabel(g.platform).toLocaleUpperCase('pt-BR')
+}
+
+// M-782: o símbolo na frente do nome do grupo é o desenho do Atendimento (AtendimentoIconePlataforma),
+// que chama o Mercado Livre de "ml". Plataforma sem desenho (Shein, Presencial, código novo) sai
+// como a bolinha cinza com a inicial, que o componente já faz.
+function iconeGrupo(platform: string): string {
+  const cod = normPlatform((platform || '').trim())
+  return cod === 'mercadolivre' ? 'ml' : cod
 }
 
 // M-23 (23/11/2026): categorias em ordem alfabética (Celular, Eletro, Mala),
@@ -1521,7 +1531,7 @@ await load()
       <p v-if="loading && !items.length" class="text-sm text-muted-foreground" role="status">Carregando contas…</p>
       <p v-else-if="!sorted.length" class="rounded-lg border p-4 text-sm text-muted-foreground">Nenhuma conta encontrada.</p>
       <div v-for="group in groups" :key="group.platform" class="space-y-2">
-        <h2 class="text-[11px] font-bold leading-4 tracking-[0.55px] text-muted-foreground">{{ tituloGrupo(group) }}</h2>
+        <h2 class="flex items-center gap-1.5 text-[11px] font-bold leading-4 tracking-[0.55px] text-muted-foreground"><AtendimentoIconePlataforma :plataforma="iconeGrupo(group.platform)" :tamanho="16" decorativo class="shrink-0" />{{ tituloGrupo(group) }}</h2>
         <div class="store-cards grid min-w-0 gap-3">
           <article v-for="row in group.rows" :key="row.id" class="store-card relative min-w-0 rounded-xl border bg-card p-3" :data-cartao="row.id">
             <!-- M-568: a caixinha de seleção no canto (só marca: não abre nada). -->
@@ -1654,7 +1664,7 @@ await load()
           <!-- platform groups: header + rows -->
           <template v-for="group in groups" :key="group.platform">
             <tr class="bg-muted/60">
-              <td :colspan="totalColunas" class="px-3 py-1.5 text-left text-[11px] font-bold tracking-[0.55px] text-muted-foreground border-b border-border">{{ tituloGrupo(group) }}</td>
+              <td :colspan="totalColunas" class="px-3 py-1.5 text-left text-[11px] font-bold tracking-[0.55px] text-muted-foreground border-b border-border"><span class="inline-flex items-center gap-1.5 align-middle"><AtendimentoIconePlataforma :plataforma="iconeGrupo(group.platform)" :tamanho="16" decorativo class="shrink-0" />{{ tituloGrupo(group) }}</span></td>
             </tr>
           <tr v-for="row in group.rows" :id="`store-row-${row.id}`" :key="row.id">
             <!-- M-568: a caixinha de seleção (só marca: não edita nem abre nada). -->

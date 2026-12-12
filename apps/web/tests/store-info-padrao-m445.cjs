@@ -1,8 +1,9 @@
 // Run from apps/web: node tests/store-info-padrao-m445.cjs
 // M-445 (dono, 04/12/2026): Cadastros › Contas no padrão das tabelas. A página de verdade (setup + HTML de
 // SSR) com a API falsa; só dados FALSOS, nenhuma rede. Trava:
-//  - a linha de grupo: "NOME · N CONTAS" ("1 CONTA"), com o nome da coluna Plataforma, as medidas do padrão
-//    e o número das contas à vista (busca e Filtrar), mesmo com a Plataforma escondida;
+//  - a linha de grupo: "NOME" (M-782, 11/12/2026: sem a contagem, com o símbolo da plataforma na frente),
+//    com o nome da coluna Plataforma e as medidas do padrão, mesmo com a Plataforma escondida; o número
+//    das contas à vista continua no contador da barra;
 //  - Horário Etiqueta sem caixinha (o do sábado também); o clique do administrador abre o editor;
 //  - "presencial" vira "Presencial"; Equipe e célula de texto vazias (ou "-") mostram "—", só na tela:
 //    o campo abre com o valor gravado e sair sem digitar não grava;
@@ -89,6 +90,12 @@ async function mount({ admin = true } = {}) {
     app.config.warnHandler = () => {}
     registrarTopo(app, { user: auth.user, rota: '/store-info' })
     app.component('Button', { setup: (_p, { slots }) => () => Vue.h('button', slots.default?.()) })
+    // M-782: o símbolo do grupo é o componente do Atendimento (auto-importado no Nuxt); aqui um dublê que
+    // diz qual plataforma recebeu, se é decorativo e o tamanho.
+    app.component('AtendimentoIconePlataforma', {
+      props: { plataforma: String, tamanho: Number, decorativo: Boolean },
+      setup: (p) => () => Vue.h('i', { 'data-icone-plataforma': p.plataforma, 'data-decorativo': String(!!p.decorativo), 'data-tamanho': String(p.tamanho) }),
+    })
     return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
   }
   // A célula de uma conta pela coluna (todas à vista) e o clique ou a saída do que está dentro dela.
@@ -110,8 +117,11 @@ async function mount({ admin = true } = {}) {
 
 // ═══════════════════════════════════════════════ leitura do HTML
 const limpa = (h) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
-const grupos = (h) => [...h.matchAll(/<tr class="bg-muted\/60"><td colspan="\d+"[^>]*>([^<]*)<\/td><\/tr>/g)].map((m) => m[1])
-const cartoes = (h) => [...h.matchAll(/<h2 [^>]*>([^<]*)<\/h2>/g)].map((m) => m[1])
+const grupos = (h) => [...h.matchAll(/<tr class="bg-muted\/60"><td colspan="\d+"[^>]*>([\s\S]*?)<\/td><\/tr>/g)].map((m) => limpa(m[1]))
+const cartoes = (h) => [...h.matchAll(/<h2 [^>]*>([\s\S]*?)<\/h2>/g)].map((m) => limpa(m[1]))
+// M-782: a plataforma que cada símbolo de grupo recebeu (tabela e cartões).
+const simbolosGrupo = (h) => [...h.matchAll(/<tr class="bg-muted\/60"><td colspan="\d+"[^>]*><span[^>]*><i data-icone-plataforma="([^"]*)" data-decorativo="([^"]*)" data-tamanho="([^"]*)"/g)].map((m) => m.slice(1).join('|'))
+const simbolosCartao = (h) => [...h.matchAll(/<h2 [^>]*><i data-icone-plataforma="([^"]*)"/g)].map((m) => m[1])
 const celulas = (h, id) => h.match(new RegExp(`<tr id="store-row-${id}"[\\s\\S]*?</tr>`))[0].match(/<td[\s\S]*?<\/td>/g)
 
 ;(async () => {
@@ -122,30 +132,45 @@ const celulas = (h, id) => h.match(new RegExp(`<tr id="store-row-${id}"[\\s\\S]*
   const texto = (h, id, chave) => limpa(celulas(h, id)[col(chave)])
   let h = await p.html()
 
-  // ─────────────── 1) a linha de grupo: "NOME · N CONTAS", na ordem de hoje
+  // ─────────────── 1) a linha de grupo: "NOME" (M-782: sem a contagem), na ordem de hoje
   {
-    const TODOS = ['ALIEXPRESS · 1 CONTA', 'IFOOD · 1 CONTA', 'ML · 7 CONTAS', 'PRESENCIAL · 2 CONTAS']
-    assert.deepEqual(grupos(h), TODOS, 'um texto só, com o nome da coluna Plataforma')
+    const TODOS = ['ALIEXPRESS', 'IFOOD', 'ML', 'PRESENCIAL']
+    assert.deepEqual(grupos(h), TODOS, 'um texto só, com o nome da coluna Plataforma e sem "· N CONTAS"')
     assert.deepEqual(cartoes(h), TODOS, 'o título do grupo no celular também')
+    assert.doesNotMatch(h, /· \d+ CONTAS?</, 'nenhum título de grupo com a contagem')
+    // M-782: o símbolo na frente do nome, decorativo (o nome já está escrito), 16 px; o ML vai como "ml"
+    // (o código do desenho); iFood e Presencial vão com o código deles (o componente põe a bolinha cinza).
+    assert.deepEqual(simbolosGrupo(h), ['aliexpress|true|16', 'ifood|true|16', 'ml|true|16', 'presencial|true|16'])
+    assert.deepEqual(simbolosCartao(h), ['aliexpress', 'ifood', 'ml', 'presencial'], 'o cartão do celular também')
+    assert.equal(s.iconeGrupo('ML'), 'ml')
+    assert.equal(s.iconeGrupo('mercadolivre'), 'ml')
+    assert.equal(s.iconeGrupo('Shein'), 'shein')
+    assert.equal(s.iconeGrupo(' mercadolivre '), 'ml', 'espaço em volta não tira o logo')
+    // O contador da barra continua com o número das contas à vista.
+    assert.match(limpa(h), /\b11 contas\b/, 'o contador da barra continua contando')
     // M-676: 26 colunas (a caixinha + 25; saiu a Exceções).
     const classe = /<tr class="bg-muted\/60"><td colspan="26" class="([^"]*)"/.exec(h)[1]
     // Recuo 12px × 6px, à esquerda, 11px, 700, 0,55px, cinza.
     assert.equal(classe, 'px-3 py-1.5 text-left text-[11px] font-bold tracking-[0.55px] text-muted-foreground border-b border-border')
 
-    // O número é o das contas à vista: busca e Filtrar.
+    // M-782: o título não conta; o número das contas à vista (busca e Filtrar) é o do contador da barra.
     s.search = 'ml-a'
     await tick()
-    assert.deepEqual(grupos(await p.html()), ['ML · 1 CONTA'])
+    let hh = await p.html()
+    assert.deepEqual(grupos(hh), ['ML'])
+    assert.match(limpa(hh), /\b1 conta\b/, 'o contador da barra conta só a conta à vista')
     s.search = ''
     s.marcarValores('platform', false)
     s.marcarValor('platform', 'ML', true)
     s.marcarValor('account_name', 'ml-g', false)
     await tick()
-    assert.deepEqual(grupos(await p.html()), ['ML · 6 CONTAS'])
+    hh = await p.html()
+    assert.deepEqual(grupos(hh), ['ML'])
+    assert.match(limpa(hh), /\b6 contas\b/, 'com o Filtrar, o contador da barra conta só as 6 à vista')
     s.marcarValor('account_name', 'ml-g', true)
     s.mostrarColuna('platform', false)
     await tick()
-    assert.deepEqual(grupos(await p.html()), ['ML · 7 CONTAS'], 'com a Plataforma escondida, o mesmo nome')
+    assert.deepEqual(grupos(await p.html()), ['ML'], 'com a Plataforma escondida, o mesmo nome')
     s.mostrarColuna('platform', true)
     s.marcarValores('platform', true)
     await tick()
@@ -226,7 +251,7 @@ const celulas = (h, id) => h.match(new RegExp(`<tr id="store-row-${id}"[\\s\\S]*
     s.toggleArchivedView()
     await tick()
     h = await p.html()
-    assert.deepEqual(grupos(h), ['PRESENCIAL · 1 CONTA'])
+    assert.deepEqual(grupos(h), ['PRESENCIAL'])
     assert.deepEqual(['platform', 'etiqueta_horarios', 'commercial_team', 'cnpj'].map((c) => texto(h, 'velha', c)), ['Presencial', 'contínuo', '—', '—'])
   }
 
