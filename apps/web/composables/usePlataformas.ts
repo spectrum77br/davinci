@@ -14,6 +14,13 @@
 // de 60 s, ou com carregar(true) — o cadastro chama depois de mudar). Se a leitura falhar, valem as
 // 11 de antes do cadastro (PLATAFORMAS_RESERVA). composables/useMarketplaces.ts segue esta lista
 // (MARKETPLACES, MARKETPLACE_LABELS e MARKETPLACE_SHORT).
+//
+// Hidratação (achado da M-764, 12/12/2026): o servidor desenha sempre com a reserva; se a lista lida
+// for aplicada ANTES de o Vue terminar de hidratar o HTML do servidor, ele corrige o texto mas não
+// `class`/`title`, e a aba marcada ou a dica ficam erradas depois que o cadastro for reordenado ou
+// renomeado. Por isso, enquanto o app hidrata, a lista lida fica guardada e só vale quando ele
+// termina (plugins/plataformas-hidratacao.client.ts → esperarHidratacao); aí as telas redesenham
+// normalmente.
 import { reactive, ref } from 'vue'
 
 export interface Plataforma {
@@ -44,6 +51,37 @@ let leitura: Promise<void> | null = null
 let lidoEm = 0
 const ouvintes: Array<(lista: readonly Plataforma[]) => void> = []
 
+// 'antes': o plugin ainda não rodou (o app nem montou); 'hidratando'; 'pronta'.
+let fase: 'antes' | 'hidratando' | 'pronta' = 'antes'
+let guardada: Plataforma[] | null = null
+
+/** A página veio desenhada do servidor (o mesmo critério do Nuxt). */
+function veioDoServidor(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false
+  const nuxt = (window as any).__NUXT__
+  if (nuxt?.serverRendered != null) return !!nuxt.serverRendered
+  return (document.getElementById('__NUXT_DATA__') as HTMLElement | null)?.dataset?.ssr === 'true'
+}
+
+function segurar(): boolean {
+  if (typeof window === 'undefined') return false
+  return fase === 'hidratando' || (fase === 'antes' && veioDoServidor())
+}
+
+/** Para plugins/plataformas-hidratacao.client.ts: o app vai hidratar. Devolve o "terminou". */
+export function esperarHidratacao(): () => void {
+  fase = 'hidratando'
+  return hidratacaoTerminou
+}
+
+/** O app terminou de hidratar (ou nem hidrata): a lista guardada vale agora. */
+export function hidratacaoTerminou(): void {
+  fase = 'pronta'
+  const lista = guardada
+  guardada = null
+  if (lista) trocar(lista)
+}
+
 /** Para quem espelha a lista (useMarketplaces): chamado já com a lista de agora e a cada mudança. */
 export function aoMudarPlataformas(fn: (lista: readonly Plataforma[]) => void) {
   ouvintes.push(fn)
@@ -60,14 +98,21 @@ function valida(dados: unknown): Plataforma[] | null {
   return lista.length ? lista.sort((a, b) => a.ordem - b.ordem || a.codigo.localeCompare(b.codigo)) : null
 }
 
-/** Troca a lista (de todas as telas abertas). */
-export function aplicarPlataformas(dados: unknown): boolean {
-  const lista = valida(dados)
-  if (!lista) return false
+function trocar(lista: Plataforma[]) {
   estado.lista.splice(0, estado.lista.length, ...lista)
   carregado.value = true
   lidoEm = Date.now()
   for (const fn of ouvintes) fn(estado.lista)
+}
+
+/** Troca a lista (de todas as telas abertas); durante a hidratação, guarda para quando ela terminar. */
+export function aplicarPlataformas(dados: unknown): boolean {
+  const lista = valida(dados)
+  if (!lista) return false
+  if (segurar()) {
+    guardada = lista
+    lidoEm = Date.now()
+  } else trocar(lista)
   return true
 }
 
@@ -75,7 +120,7 @@ export function aplicarPlataformas(dados: unknown): boolean {
 export function carregarPlataformas(forcar = false): Promise<void> {
   if (typeof window === 'undefined') return Promise.resolve()
   if (leitura) return leitura
-  if (!forcar && carregado.value && Date.now() - lidoEm < RELER_APOS_MS) return Promise.resolve()
+  if (!forcar && (carregado.value || guardada) && Date.now() - lidoEm < RELER_APOS_MS) return Promise.resolve()
   const buscar = (globalThis as any).$fetch as ((url: string, opts?: any) => Promise<unknown>) | undefined
   if (!buscar) return Promise.resolve()
   leitura = buscar('/api/plataformas', { credentials: 'include' })
