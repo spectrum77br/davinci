@@ -478,12 +478,15 @@ async def test_gancho_em_observar_so_guarda_e_nunca_falha(c, estoque, monkeypatc
 
 def test_o_gancho_esta_na_rodada_do_minuto_depois_da_leitura_completa():
     fonte = inspect.getsource(saldo_lojas_erp.rodada)
-    gancho = fonte.index("flex_motor.estoque_no_minuto(leitura)")
+    # 11/12: o gancho só roda com a chave das regras novas (com_regras) e leva a posição dela.
+    gancho = fonte.index("flex_motor.estoque_no_minuto(leitura_com_regras(leitura))")
+    assert fonte.index("if com_regras(leitura.estado) != DESLIGADO:") < gancho
     assert fonte.index("if not leitura.completa:") < gancho < fonte.index("== OBSERVAR:")
 
 
-async def test_flex_tag_conta_sem_desligado_a_mao(c, db, estoque):  # noqa: F811
-    """Item 6 no registro: o desligado à mão entra no "ligaria"."""
+async def test_flex_tag_conta_sem_desligado_a_mao(c, db, estoque, monkeypatch):  # noqa: F811
+    """Item 6 no registro: o desligado à mão entra no "ligaria" (só com a chave das regras novas
+    em "ligado"; desligada, o desligado à mão continua fora, como sempre)."""
     await c.produto("dg010.sp", 5)
     await c.produto("dg010.ci", 1)
     await c.conta("atlas", ".sp")
@@ -493,4 +496,7 @@ async def test_flex_tag_conta_sem_desligado_a_mao(c, db, estoque):  # noqa: F811
     await db.execute(update(FlexAnuncioEstado).values(desligado_mao_em=datetime.now(UTC)))
     await db.commit()
     assert (await c.calcular())["atlas"].ligaria == 1
-    assert flex_tag_conta._acao.__code__.co_argcount == 2
+    monkeypatch.setattr(get_settings(), "estoque_venda_prioridade_flex", "desligado")
+    flex_config.limpar_cache()
+    assert not flex_config.sem_aprovacao()
+    assert (await c.calcular())["atlas"].ligaria == 0
