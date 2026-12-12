@@ -72,8 +72,6 @@ async function mount({ admin = true } = {}) {
     if (name === '~/composables/useOrdemColunas') return pecaDaOrdem()
     // M-568: a peça de seleção da M-550 (composables/useSelecaoLote.ts), a de verdade.
     if (name === '~/composables/useSelecaoLote') return lib(name)
-    // M-772: o cadastro de Plataformas (composables/usePlataformas.ts, o de verdade; sem servidor, a reserva).
-    if (name === '~/composables/usePlataformas') return lib(name)
     if (name.startsWith('~/lib/')) return lib(name)
     if (name === 'lucide-vue-next') return new Proxy({}, { get: (_, icone) => ({ render: () => Vue.h('i', { 'data-icone': icone }) }) })
     if (name === 'reka-ui') return new Proxy({}, { get: (_, nome) => (nome === 'PopoverPortal' ? { render: () => null } : { setup: (_p, { slots }) => () => slots.default?.() }) })

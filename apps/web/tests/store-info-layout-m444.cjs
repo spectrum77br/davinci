@@ -111,8 +111,6 @@ async function mount({ admin = true, guardado, ordemGuardada, contas = ATIVAS, c
     }
     // M-568: a peça de seleção da M-550 (composables/useSelecaoLote.ts), a de verdade.
     if (name === '~/composables/useSelecaoLote') return lib(name)
-    // M-772: o cadastro de Plataformas (composables/usePlataformas.ts, o de verdade; sem servidor, a reserva).
-    if (name === '~/composables/usePlataformas') return lib(name)
     if (name.startsWith('~/lib/')) return lib(name)
     if (name === 'lucide-vue-next') return new Proxy({}, { get: (_, icone) => ({ render: () => Vue.h('i', { 'data-icone': icone }) }) })
     // O menu do Layout ▾ desenhado aberto, no lugar (popover-root, popover-content…).

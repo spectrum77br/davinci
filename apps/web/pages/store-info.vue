@@ -4,7 +4,6 @@ import { vMenuCelula } from '~/lib/menuCelula'
 import { apiErrMsg } from '~/lib/apiError'
 import { EM_BRANCO, caixasLigado, nomeEscondido, opcoesDeNomes, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
-import { usePlataformas } from '~/composables/usePlataformas'
 import { numeroLote, rotaDeLote, useSelecaoLote, type AcaoLote, type ResultadoLote } from '~/composables/useSelecaoLote'
 import { codigoDaPlataforma, usePlataformas } from '~/composables/usePlataformas'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -211,8 +210,7 @@ const archivedView = ref(false)
 
 // M-772: a coluna Etiqueta mostra o Nome de Cadastros › Plataformas da plataforma da etiqueta
 // (pelo código, pelo Nome ou pelo apelido, sem diferenciar maiúsculas); o texto gravado quando não
-// bate (a mesma regra de NF › Cadastros › Etiqueta).
-const plataformas = usePlataformas()
+// bate (a mesma regra de NF › Cadastros › Etiqueta). `plataformas` é o mesmo da M-757 (lá em cima).
 function nomeDaEtiqueta(texto: string | null | undefined): string {
   const t = String(texto ?? '').trim()
   const lista = plataformas.lista()
