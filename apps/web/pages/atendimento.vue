@@ -85,8 +85,9 @@ definePageMeta({ middleware: ['atendimento'] })
 
 type Aba = 'caixa' | 'humano' | 'mail' | 'lojas' | 'manual' | 'modelos' | 'automaticas' | 'metricas' | 'garantia' | 'banco' | 'gerente'
 // M-729 (Prévia 138, 10/12/2026), pedido do dono: as abas no padrão da Vendas (.abas-padrao, a
-// ativa na cor do tema), só o nome — sem símbolo e sem os contadores (56, 99+, 7):
-//   Caixa | E-mail | Métricas | Gerente.
+// ativa na cor do tema), só o nome — sem símbolo e sem os contadores (56, 99+, 7).
+// M-798 (11/12/2026), regra do dono para toda tela com Gerente: o Gerente é a 1ª aba e é ela que
+// abre ao entrar; as demais em ordem alfabética — Gerente | Caixa | E-mail | Garantia | Métricas.
 // "Excluir abas manual do agente, automático, banco de respostas": o Manual do agente, as
 // Automáticas e o Banco de respostas saíram SÓ DA TELA ("Deixe como está por trás da tela"): as
 // 49 regras do manual, o banco que a IA usa, a revisão do dia (👍/👎 na régua), o motor das
@@ -99,20 +100,20 @@ type Aba = 'caixa' | 'humano' | 'mail' | 'lojas' | 'manual' | 'modelos' | 'autom
 // `?tab=lojas` e os botões que abriam a aba (`abrirAba('lojas')`) levam a Cadastros › Atendimento ›
 // Contas. O componente da aba (AtendimentoCanais) fica no código.
 const CONTAS_DO_ATENDIMENTO = '/cadastros/atendimento-contas'
-// M-730 (Prévia 138, 2 de 3): a aba "Gerente" depois de Métricas — Tarefas e Resumo iguais aos da
+// M-730 (Prévia 138, 2 de 3): a aba "Gerente" (a 1ª desde a M-798) — Tarefas e Resumo iguais aos da
 // Vendas › Gerente, com a lista PRÓPRIA do Atendimento (area = 'atendimento'). Quem vê: quem vê o
 // Atendimento — a chave `atendimento` do /me, a mesma que abre esta página (middleware/atendimento.ts)
 // e a do Gerente (lib/gerentes.ts; o servidor confere de novo). Incluir, editar e excluir, só o
 // administrador. O endereço é ?tab=gerente&gerente=tarefas|resumo (o link do sino abre o Resumo).
 const ABA_GERENTE_NA_TELA = true
 const ABAS: { value: Aba; label: string }[] = [
+  { value: 'gerente', label: 'Gerente' },
   { value: 'caixa', label: 'Caixa' },
   { value: 'mail', label: 'E-mail' },
-  { value: 'metricas', label: 'Métricas' },
-  // M-737 (Prévia 140, 10/12/2026): os formulários do SAC do site, entre Métricas e Gerente
+  // M-737 (Prévia 140, 10/12/2026): os formulários do SAC do site
   // (components/AtendimentoAbaGarantia.vue).
   { value: 'garantia', label: 'Garantia' },
-  { value: 'gerente', label: 'Gerente' },
+  { value: 'metricas', label: 'Métricas' },
 ]
 
 const { api } = useApi()
@@ -147,17 +148,28 @@ function abasDe(veEmail: boolean) {
   return ABAS.filter((a) => (a.value !== 'mail' || veEmail) && (a.value !== 'gerente' || ABA_GERENTE_NA_TELA))
 }
 const abasVisiveis = computed(() => abasDe(veAbaEmail.value))
+// A aba que abre ao entrar (M-798, 11/12/2026): a pedida no ?tab= (se a pessoa a vê); um ?tab=
+// antigo ou inválido, ou um ?conversa= sem ?tab=, abre a Caixa (como antes); sem nenhum dos
+// dois, a 1ª aba que a pessoa vê — o Gerente.
+function abaInicial(abas: { value: Aba }[], tab: string, conversa: string | null): Aba {
+  if (abas.some((a) => a.value === tab)) return tab as Aba
+  if (tab || conversa) return 'caixa'
+  return abas[0]?.value ?? 'caixa'
+}
 
 // `?tab=metricas` abre direto na aba; `?conversa=<id>` abre a conversa (é o link
 // que o alerta de prazo no sino leva; M-20) — com `?tab=mail`, a conversa de
 // e-mail na aba E-mail (quem não vê a aba: na Caixa).
+// M-798 (11/12/2026): sem ?tab= nem ?conversa=, a tela abre na 1ª aba que a pessoa vê (o
+// Gerente). ?conversa= sem ?tab= continua abrindo a Caixa com a conversa; ?tab= antigo ou
+// inválido (humano, banco, manual, automaticas; mail para quem não é admin) cai na Caixa.
 const abaQuery = typeof route.query.tab === 'string' ? route.query.tab : ''
-const aba = ref<Aba>(abasDe(veAbaEmail.value).some((a) => a.value === abaQuery) ? (abaQuery as Aba) : 'caixa')
+const conversaQuery = typeof route.query.conversa === 'string' && route.query.conversa ? route.query.conversa : null
+const aba = ref<Aba>(abaInicial(abasDe(veAbaEmail.value), abaQuery, conversaQuery))
 // M-730: a sub-aba do Gerente (Tarefas | Resumo) no endereço; fora do Gerente o ?gerente= sai.
 const gerenteAba = ref<'tarefas' | 'resumo'>(route.query.gerente === 'resumo' ? 'resumo' : 'tarefas')
 // M-731: a aba "Contas e modo" virou Cadastros › Atendimento › Contas.
 if (abaQuery === 'lojas') void navigateTo({ path: CONTAS_DO_ATENDIMENTO }, { replace: true })
-const conversaQuery = typeof route.query.conversa === 'string' && route.query.conversa ? route.query.conversa : null
 const selecionada = ref<string | null>(aba.value === 'mail' ? null : conversaQuery)
 // A conversa de E-MAIL aberta na aba E-mail (13/10/2026): nunca na Caixa.
 const emailConversa = ref<string | null>(aba.value === 'mail' ? conversaQuery : null)
@@ -182,9 +194,10 @@ function filtroPadraoDa(a: Aba): string {
   return a === 'humano' ? 'aguardando' : 'todas'
 }
 
+// M-798: o endereço sem ?tab= é o Gerente (a aba que abre); a Caixa grava ?tab=caixa.
 function sincronizarUrl() {
   const query = { ...route.query }
-  if (aba.value === 'caixa') delete query.tab
+  if (aba.value === 'gerente') delete query.tab
   else query.tab = aba.value
   const aberta = naCaixa.value ? selecionada.value : aba.value === 'mail' ? emailConversa.value : null
   if (aberta) query.conversa = aberta
