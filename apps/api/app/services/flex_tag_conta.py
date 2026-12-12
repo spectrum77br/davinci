@@ -5,6 +5,10 @@ O robô do Flex (`flex_motor`) usa um local de saída só. Com a chave `flex_tag
 Contas e a Cidade dela: `calcular` é a função única (a conferência e o modo ativo usam ela) e
 `observar` guarda os totais em `flex_tag_conta`. Nada vai para a plataforma nem para as tabelas que
 a tela Anúncios Flex, a aprovação e o vigia leem.
+
+M-707 (10/12/2026): com o Estoque de venda em Observar ou Ligado, a conta é a da regra nova — o
+Estoque Flex do Estoque no armazém da conta, liga com 1 ou mais, desliga com 0 (item 11: em
+Observar, é só este registro) — e o desligado à mão não fica mais de fora (item 6).
 """
 
 from __future__ import annotations
@@ -26,7 +30,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import session_scope
 from app.models import (
     BlingKitComponent,
-    FlexAnuncioEstado,
     FlexConta,
     FlexTagConta,
     FlexTagLeitura,
@@ -330,18 +333,6 @@ async def calcular(session: AsyncSession, so: UUID | None = None) -> list[ContaT
     # Conta que o robô não move hoje: vale a leitura desta rodada, e o ligado conta como dele.
     novas = {c.integration_id for c in vale if not c.movida_hoje}
     lidos = await _leituras(session, novas) if novas else {}
-    na_mao = set(
-        (
-            await session.execute(
-                select(FlexAnuncioEstado.integration_id, FlexAnuncioEstado.external_id).where(
-                    FlexAnuncioEstado.integration_id.in_(ids),
-                    FlexAnuncioEstado.desligado_mao_em.is_not(None),
-                )
-            )
-        )
-        .tuples()
-        .all()
-    )
     shopee_escreve = flex_config.shopee_escrita()
     da_conta: dict[UUID, list[flex_motor.Anuncio]] = defaultdict(list)
     for a in anuncios:
@@ -354,7 +345,9 @@ async def calcular(session: AsyncSession, so: UUID | None = None) -> list[ContaT
         pode = shopee_escreve or a.plataforma != "shopee"
         da_conta[a.integration_id].append(replace(a, pode_ligar=pode))
 
-    cfg = flex_motor.ConfigFlex.das_configuracoes()
+    # M-707: em Observar e Ligado, a regra nova pelo Estoque (a leitura do minuto, ou uma nova).
+    estoque = await flex_motor.estoque_para_registrar()
+    cfg = flex_motor.ConfigFlex.das_configuracoes(estoque=estoque is not None)
     prontos: dict[UUID, tuple[AnuncioTag, ...]] = {}
     for tag in {c.tag: c for c in vale}.values():
         lote = _tag(tag)
@@ -363,28 +356,25 @@ async def calcular(session: AsyncSession, so: UUID | None = None) -> list[ContaT
             lote = _tag(tag, await _sem_tag(session, kits=cfg.kits, da_tag=da_tag))
         do_lote = {c.integration_id for c in vale if c.tag == tag.tag}
         lista = [a for iid in do_lote for a in da_conta[iid]]
-        saldos = await flex_motor.calcular_saldos(
-            session, flex_motor._skus_sp(lista, cfg, lote), lote
-        )
+        skus = flex_motor._skus_sp(lista, cfg, lote)
+        if estoque is not None:
+            saldos = flex_motor.saldos_do_estoque(estoque, skus)
+        else:
+            saldos = await flex_motor.calcular_saldos(session, skus, lote)
         decisoes = flex_motor.decidir_lote(lista, saldos, cfg, lote)
         for iid in do_lote:
             prontos[iid] = tuple(
-                AnuncioTag(a, decisoes[a.chave], _acao(a, decisoes[a.chave], na_mao))
-                for a in da_conta[iid]
+                AnuncioTag(a, decisoes[a.chave], _acao(a, decisoes[a.chave])) for a in da_conta[iid]
             )
     return [replace(c, anuncios=prontos.get(c.integration_id, ())) for c in contas]
 
 
-def _acao(
-    a: flex_motor.Anuncio, d: flex_motor.Decisao, na_mao: Collection[tuple[UUID, str]]
-) -> str | None:
-    """Como o robô: sem leitura, não mexe; o desligado à mão não é religado; na Shopee só leitura,
-    nada é escrito."""
+def _acao(a: flex_motor.Anuncio, d: flex_motor.Decisao) -> str | None:
+    """Como o robô: sem leitura, não mexe; na Shopee só leitura, nada é escrito. M-707 item 6: o
+    desligado à mão volta pela regra, como o resto."""
     if a.observado is None or not a.pode_ligar or (d.desejado == LIGADO) == (a.observado == LIGADO):
         return None
-    if d.desejado != LIGADO:
-        return "desligar"
-    return None if a.chave in na_mao else "ligar"
+    return "desligar" if d.desejado != LIGADO else "ligar"
 
 
 # ---- A rodada de observar (worker, de hora em hora) --------------------------------

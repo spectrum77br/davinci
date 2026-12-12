@@ -1172,6 +1172,9 @@ async def rodada(session: AsyncSession) -> dict[str, Any]:
         await _avisar_incompleta(leitura)
         return {"estado": leitura.estado, "incompleta": leitura.motivo}
     await redis.set(CONTAGEM, leitura.produtos)
+    from app.services import flex_motor  # M-707 item 5: o Flex na hora, por esta mesma leitura
+
+    await flex_motor.estoque_no_minuto(leitura)
     if leitura.estado == OBSERVAR:
         await _guardar(VAZIO)
         await _mudou_de_posicao(session, antes, OBSERVAR)

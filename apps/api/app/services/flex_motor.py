@@ -99,16 +99,41 @@ flex_intervalo_min), o botão "Sincronizar" da tela (job), a aprovação (só o
 anúncio aprovado; com a rodada ocupada, um job que tenta de novo), o gancho do
 pedido Flex (`flex_reavaliar_run`: passe barato, sem leitura, que só DESLIGA
 — ver worker) e a emergência (job `flex_emergencia_run`).
+
+M-707 (10/12/2026) — o Flex pela chave "Estoque de venda" (services/saldo_lojas_erp):
+  • Sem aprovação em NENHUMA posição: o LIGAR não espera pessoa, "Esperando
+    aprovação" e "Desligado à mão" saem (a marca velha é limpa na rodada) e o
+    desligado por uma pessoa volta pela regra da posição. A recusa da
+    plataforma continua só saindo com "tentar de novo" (POST …/aprovar).
+  • Desligado e Observar: a regra de sempre (products.stock, liga com
+    `n_liga`, Bling antes de ligar); em Observar a regra nova só é registrada
+    (services/flex_tag_conta, de hora em hora).
+  • Ligado: a tag por conta em "ativo" (as contas do local entram juntas —
+    `_entrar_do_local`) e o Estoque Flex = o Disponível do Estoque (a leitura
+    `ler_saldos`, uma por rodada) do código no armazém da conta (kit sem código
+    nesse armazém: a menor peça; sem produto lá: 0). Liga com 1 ou mais em
+    todas as variações, desliga com alguma em 0 (o Flex do ML e da Shopee é do
+    anúncio inteiro). Os 3 pontos de `calcular_saldos` (products.stock, pedidos
+    Flex fora do .sp, levados ao .sp) e o `_conferir_no_bling` passam juntos ao
+    Estoque (`EstoqueFlex`). Leitura falhou/incompleta: a rodada não liga nem
+    desliga nada.
+  • Na hora: a cada minuto a rodada do Estoque de venda passa a MESMA leitura
+    a `estoque_no_minuto`, que guarda o Disponível no Redis e, em Ligado, põe na
+    fila o passe dos códigos que passaram de 0 para 1 ou de 1 para 0
+    (`flex_reavaliar_run` → `rodar_motor(origem="evento")`): lê só os anúncios
+    deles e escreve (desligar antes de ligar, com o teto de sempre).
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 import time
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -361,15 +386,23 @@ class ConfigFlex:
         )
 
     @classmethod
-    def das_configuracoes(cls) -> ConfigFlex:
+    def das_configuracoes(cls, *, estoque: bool | None = None) -> ConfigFlex:
+        """Os números da regra. `estoque` (M-707): a regra do Estoque de venda — liga com 1 ou
+        mais, desliga com 0 ou menos; None = a da posição da chave (Ligado: ela; senão, o .env)."""
         s = get_settings()
+        if estoque is None:
+            estoque = flex_config.estoque_venda() == flex_config.ESTOQUE_LIGADO
         return cls(
-            n_liga=s.flex_n_liga,
-            n_desliga=s.flex_n_desliga,
+            n_liga=ESTOQUE_LIGA_COM if estoque else s.flex_n_liga,
+            n_desliga=ESTOQUE_LIGA_COM if estoque else s.flex_n_desliga,
             # A tela vence o .env (0475, 12/11/2026 — "Kits entram").
             kits=flex_config.kits(),
             max_anuncios_por_familia=s.flex_max_anuncios_por_familia,
         )
+
+
+# M-707 item 4: com o Estoque de venda, liga com 1 ou mais e desliga com 0 ou menos.
+ESTOQUE_LIGA_COM = 1
 
 
 # De onde veio a variação (ver `montar_anuncios`).
@@ -1453,6 +1486,277 @@ async def calcular_saldos(
     return out
 
 
+# =============================================================================
+# M-707: o Estoque Flex pelo Estoque de venda (services/saldo_lojas_erp)
+# =============================================================================
+
+# O Disponível da última leitura completa do minuto (`estoque_no_minuto`, em Observar ou Ligado) e
+# os códigos que passaram de 0 para 1 ou de 1 para 0 desde o último passe na hora.
+ESTOQUE_GUARDADO = "flex:estoque_venda:disponivel"
+ESTOQUE_MUDOU = "flex:estoque_venda:mudou"
+# A leitura do minuto vale para o passe na hora e para a conferência antes de ligar até…
+ESTOQUE_GUARDADO_VALE_S = 300
+_ESTOQUE_GUARDADO_TTL_S = 3600
+# O passe na hora: a mesma função do gancho do pedido Flex (worker `flex_reavaliar_run`).
+ORIGEM_EVENTO = "evento"
+
+
+@dataclass(frozen=True)
+class EstoqueFlex:
+    """O Disponível do Estoque (M-705) de uma leitura completa, por código em minúsculas (código
+    inativo no Estoque: 0). `lido_em`: time.time() da leitura; `estado`: a posição dela."""
+
+    disponivel: Mapping[str, int]
+    lido_em: float = 0.0
+    estado: str = flex_config.ESTOQUE_LIGADO
+
+    def de(self, alvo: str | None) -> int:
+        """O Estoque Flex do código no armazém da conta (item 3): o Disponível dele; kit sem
+        código no Estoque, a menor peça; sem produto: 0."""
+        codigo = (alvo or "").strip().lower()
+        if codigo in self.disponivel:
+            return int(self.disponivel[codigo])
+        pecas = [p.strip() for p in codigo.split("+") if p.strip()]
+        if len(pecas) > 1:
+            return min(self.de(p) for p in pecas)
+        return 0
+
+    def positivos(self) -> set[str]:
+        return {k for k, v in self.disponivel.items() if v >= ESTOQUE_LIGA_COM}
+
+    @classmethod
+    def da_leitura(cls, leitura: Any) -> EstoqueFlex:
+        """De uma `saldo_lojas_erp.Leitura`."""
+        return cls(
+            {sku: (c.disponivel if c.ativo else 0) for sku, c in leitura.codigos.items()},
+            time.time(),
+            leitura.estado,
+        )
+
+
+# O Estoque da rodada em andamento (None = a regra de sempre, por products.stock).
+_estoque_da_rodada: ContextVar[EstoqueFlex | None] = ContextVar(
+    "flex_estoque_da_rodada", default=None
+)
+
+
+def saldos_do_estoque(estoque: EstoqueFlex, skus: Iterable[str]) -> dict[str, SaldoSp]:
+    """O saldo Flex de cada código no armazém da conta (`_skus_sp`) pelo Estoque: nada a
+    descontar — os pedidos (Flex ou não) já estão no Disponível."""
+    out: dict[str, SaldoSp] = {}
+    for sku in skus:
+        s = (sku or "").strip().lower()
+        if s:
+            out[s] = SaldoSp(sku_sp=s, estoque=estoque.de(s))
+    return out
+
+
+async def _ler_estoque() -> tuple[EstoqueFlex | None, str | None]:
+    """A leitura do Estoque de venda desta rodada (`ler_saldos`, uma por rodada) ou o porquê de ela
+    não valer (item 7: falhou, incompleta, ou a chave mudou de posição no meio)."""
+    from app.services import saldo_lojas_erp
+
+    try:
+        leitura = await saldo_lojas_erp.ler_saldos()
+    except Exception as exc:  # noqa: BLE001 — sem leitura, a rodada não mexe em nada
+        logger.warning("flex_estoque_nao_leu", erro=str(exc)[:200])
+        return None, "a leitura do Estoque falhou"
+    if leitura.estado != flex_config.estoque_venda():
+        return None, f"a chave do Estoque de venda está mudando ({leitura.estado})"
+    if not leitura.completa:
+        return None, f"leitura do Estoque incompleta ({leitura.motivo or 'sem motivo'})"
+    return EstoqueFlex.da_leitura(leitura), None
+
+
+async def estoque_guardado() -> EstoqueFlex | None:
+    """A leitura do minuto guardada no Redis (None: nenhuma, ou não deu para ler)."""
+    from app.redis_client import redis
+
+    try:
+        bruto = await redis.get(ESTOQUE_GUARDADO)
+    except Exception as exc:  # noqa: BLE001 — sem Redis, sem leitura guardada
+        logger.warning("flex_estoque_guardado_nao_leu", erro=str(exc)[:200])
+        return None
+    if not bruto:
+        return None
+    try:
+        corpo = json.loads(bruto)
+        return EstoqueFlex(
+            {str(k): int(v) for k, v in (corpo.get("d") or {}).items()},
+            float(corpo.get("t") or 0),
+            str(corpo.get("estado") or ""),
+        )
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+async def estoque_para_registrar() -> EstoqueFlex | None:
+    """Item 11: o Estoque de quem só registra o que a regra nova faria (Observar) ou mostra o que
+    ela faz (Ligado — services/flex_tag_conta): a leitura do minuto, se ainda vale; senão, uma
+    nova. Desligado, ou sem leitura que valha: None (a regra de sempre)."""
+    posicao = flex_config.estoque_venda()
+    if posicao == flex_config.ESTOQUE_DESLIGADO:
+        return None
+    guardado = await estoque_guardado()
+    if (
+        guardado is not None
+        and guardado.estado == posicao
+        and time.time() - guardado.lido_em <= ESTOQUE_GUARDADO_VALE_S
+    ):
+        return guardado
+    estoque, porque = await _ler_estoque()
+    if estoque is None:
+        logger.warning("flex_estoque_registro_sem_leitura", motivo=porque)
+    return estoque
+
+
+def _vale_agora(estoque: EstoqueFlex | None) -> bool:
+    """A leitura do minuto ainda vale para decidir em Ligado?"""
+    return (
+        estoque is not None
+        and estoque.estado == flex_config.ESTOQUE_LIGADO
+        and time.time() - estoque.lido_em <= ESTOQUE_GUARDADO_VALE_S
+    )
+
+
+async def _conferir_no_estoque(skus: Collection[str], estoque: EstoqueFlex) -> str | None:
+    """O `_conferir_no_bling` em Ligado: o Estoque Flex de cada código pela leitura mais nova (a do
+    minuto, se veio depois da desta rodada). None = confirma."""
+    guardado = await estoque_guardado()
+    if _vale_agora(guardado) and guardado is not None and guardado.lido_em > estoque.lido_em:
+        estoque = guardado
+    n_liga = ConfigFlex.das_configuracoes(estoque=True).n_liga
+    for sku in sorted(skus):
+        livre = estoque.de(sku)
+        if livre < n_liga:
+            return (
+                f"o Estoque mostra só {max(livre, 0)} peça(s) livre(s) em {sku} — "
+                f"precisa de {n_liga} para ligar"
+            )
+    return None
+
+
+async def estoque_no_minuto(leitura: Any) -> dict[str, Any]:
+    """Item 5 — o gancho da rodada do Estoque de venda (`saldo_lojas_erp.rodada`, a cada minuto,
+    com a leitura completa em Observar ou Ligado), com a MESMA leitura: guarda o Disponível dela e,
+    em Ligado, põe na fila o passe na hora dos códigos que passaram de 0 para 1 ou de 1 para 0 (e a
+    rodada inteira quando a chave entra em Ligado ou sai dele). Rápido (só Redis) e nunca falha: o
+    que der errado fica para a rodada de 15 min."""
+    try:
+        return await _estoque_no_minuto(leitura)
+    except Exception as exc:  # noqa: BLE001 — a rodada do minuto segue
+        logger.warning("flex_estoque_minuto_falhou", erro=str(exc)[:200])
+        return {}
+
+
+async def _estoque_no_minuto(leitura: Any) -> dict[str, Any]:
+    from app.redis_client import redis
+
+    estados = (flex_config.ESTOQUE_OBSERVAR, flex_config.ESTOQUE_LIGADO)
+    if not getattr(leitura, "completa", False) or leitura.estado not in estados:
+        return {}
+    agora = EstoqueFlex.da_leitura(leitura)
+    antes = await estoque_guardado()
+    corpo = {"t": agora.lido_em, "estado": agora.estado, "em": leitura.em, "d": agora.disponivel}
+    await redis.set(
+        ESTOQUE_GUARDADO, json.dumps(corpo, separators=(",", ":")), ex=_ESTOQUE_GUARDADO_TTL_S
+    )
+    resumo: dict[str, Any] = {"codigos": len(agora.disponivel)}
+    ligado = agora.estado == flex_config.ESTOQUE_LIGADO
+    if (antes is None and ligado) or (
+        antes is not None
+        and antes.estado != agora.estado
+        and flex_config.ESTOQUE_LIGADO in (antes.estado, agora.estado)
+    ):
+        # Entrou em Ligado (ou saiu dele para Observar): a regra muda para todos — a rodada
+        # inteira agora, no mesmo instante da Prioridade e da trava da NF (item 12).
+        resumo["rodada"] = await _por_na_fila("flex_motor_run", "flex_estoque_chave")
+        return resumo
+    if antes is None or not ligado:
+        return resumo
+    mudaram = antes.positivos() ^ agora.positivos()
+    resumo["mudaram"] = len(mudaram)
+    if not mudaram:
+        return resumo
+    await redis.hset(ESTOQUE_MUDOU, mapping={k: agora.de(k) for k in sorted(mudaram)})
+    await redis.expire(ESTOQUE_MUDOU, _ESTOQUE_GUARDADO_TTL_S)
+    resumo["na_fila"] = await _por_na_fila("flex_reavaliar_run", "flex_estoque")
+    logger.info("flex_estoque_minuto", **resumo)
+    return resumo
+
+
+async def _por_na_fila(job: str, prefixo: str) -> bool:
+    """Um job do Flex no worker de sempre, no máximo um por minuto (o id pelo minuto). Com o Modo
+    do Flex desligado, nada."""
+    await flex_config.carregar()
+    if flex_config.modo() == flex_config.MODO_DESLIGADO:
+        return False
+    from app.worker_pool import get_arq_pool
+
+    pool = await get_arq_pool()
+    minuto = datetime.now(UTC).strftime("%Y%m%d%H%M")
+    # Uns segundos depois: a posição nova da chave já está gravada (`_mudou_de_posicao`).
+    feito = await pool.enqueue_job(job, _job_id=f"{prefixo}:{minuto}", _defer_by=5)
+    return feito is not None
+
+
+async def _tirar_mudaram() -> set[str]:
+    """Os códigos que mudaram desde o último passe na hora (e esvazia a lista)."""
+    from app.redis_client import redis
+
+    async with redis.pipeline(transaction=True) as pipe:
+        pipe.hgetall(ESTOQUE_MUDOU)
+        pipe.delete(ESTOQUE_MUDOU)
+        lidos, _ = await pipe.execute()
+    return {str(k).strip().lower() for k in (lidos or {}) if k}
+
+
+def _toca(a: Anuncio, mudaram: Collection[str], cfg: ConfigFlex) -> bool:
+    """O anúncio tem variação cujo código no armazém da conta (ou uma peça dele) mudou?"""
+    tag = a.tag or flex_local.da_conta(a.integration_id)
+    for v in a.variacoes:
+        r = analisar_sku(v.sku, kits=cfg.kits, tag=tag)
+        if isinstance(r, str):
+            continue
+        alvo = r[1]
+        if alvo in mudaram or any(p.strip() in mudaram for p in alvo.split("+")):
+            return True
+    return False
+
+
+async def _entrar_do_local(local: flex_local.LocalFlex) -> int:
+    """Item 1/12: em Ligado, com a tag por conta em "ativo" e nenhuma conta ainda em uso (o comando
+    de entrada da M-370 nunca rodou), as contas na tag e na Cidade do local de saída entram juntas —
+    como no comando, mas sem recusar: a conta em "—", em outra tag (as de mala: `liberar`, item 8)
+    ou que o robô não moveria fica sem tag em uso, e o robô não mexe nela. Devolve quantas
+    entraram."""
+    from app.models import StoreInfoFlex
+    from app.services import flex_tag_conta, flex_tag_em_uso, store_info_flex
+
+    novas = 0
+    async with session_scope() as s:
+        if not await store_info_flex.tabela_no_ar(s):
+            return 0
+        integracoes = await integracoes_permitidas(s, flex_config.contas())
+        linhas = {f.store_info_id: f for f in (await s.execute(select(StoreInfoFlex))).scalars()}
+        if any(f.tag_em_uso for f in linhas.values()):
+            return 0
+        for c in await flex_tag_conta._contas(s):
+            linha = linhas.get(c.store_id)
+            if (
+                linha is None
+                or c.motivo is not None
+                or c.integration_id not in integracoes
+                or not flex_tag_em_uso.do_local(c, local)
+            ):
+                continue
+            await flex_tag_em_uso.por_em_uso(s, linha, c, local.cidade, refazer=False)
+            novas += 1
+    if novas:
+        logger.info("flex_contas_do_local_entraram", contas=novas)
+    return novas
+
+
 @dataclass
 class _Estado:
     """Foto do `flex_anuncio_estado` no começo da rodada."""
@@ -1693,13 +1997,19 @@ def _skus_sp(
 async def _saldos(
     session: AsyncSession, anuncios: Iterable[Anuncio], cfg: ConfigFlex
 ) -> dict[str, SaldoSp]:
-    """O saldo Flex das peças dos anúncios: no local de saída e em cada tag em uso (M-370)."""
+    """O saldo Flex das peças dos anúncios: no local de saída e em cada tag em uso (M-370). Com o
+    Estoque de venda em Ligado (M-707), o Estoque Flex da leitura desta rodada."""
+    estoque = _estoque_da_rodada.get()
     por_tag: dict[flex_local.TagDaConta | None, list[Anuncio]] = {None: []}
     for a in anuncios:
         por_tag.setdefault(a.tag, []).append(a)
     out: dict[str, SaldoSp] = {}
     for tag, lista in por_tag.items():
-        out.update(await calcular_saldos(session, _skus_sp(lista, cfg, tag), tag))
+        skus = _skus_sp(lista, cfg, tag)
+        if estoque is not None:
+            out.update(saldos_do_estoque(estoque, skus))
+        else:
+            out.update(await calcular_saldos(session, skus, tag))
     return out
 
 
@@ -2633,13 +2943,6 @@ async def _gravar(
     if not lista:
         return []
     acoes: list[_Acao] = []
-    # "Aprovar sozinho" (13/11/2026): só onde a aprovação liga de verdade —
-    # modo que escreve, rodada que pode ligar e, na Shopee, com a escrita
-    # ligada (senão a aprovação ficaria pendurada e dispararia depois).
-    aprova_sozinho = (
-        flex_config.aprovar_sozinho() and flex_config.pode_escrever(modo) and not so_desligar
-    )
-    shopee_escreve = flex_config.shopee_escrita()
     async with session_scope() as s:
         ids = {a.integration_id for a in lista}
         rows = await s.execute(
@@ -2744,77 +3047,16 @@ async def _gravar(
                 est.aprovado_em = None
                 est.aprovado_por = None
                 mudou_algo = True
-            # Desligado à mão (13/11/2026): lido ligado, a marca some (alguém
-            # religou, ou a ligação aprovada valeu). Lido DESLIGADO quando
-            # estava ligado e a regra quer ligado = alguém desligou no painel
-            # da plataforma — o sistema não religa sozinho.
-            if est.observado == LIGADO and est.desligado_mao_em is not None:
+            # M-707 item 6 (10/12/2026): sem aprovação em nenhuma posição da
+            # chave — nem "Esperando aprovação", nem "Desligado à mão só volta
+            # com Aprovar". A marca que ficou de antes some na rodada; o
+            # desligado por uma pessoa (no painel ou aqui) volta pela regra.
+            if est.desligado_mao_em is not None or est.desligado_mao_por is not None:
                 est.desligado_mao_em = None
                 est.desligado_mao_por = None
                 mudou_algo = True
-            elif (
-                mudou_obs
-                and observado_antes == LIGADO
-                and est.observado == DESLIGADO
-                and d.desejado == LIGADO
-                and est.desligado_mao_em is None
-                and not a.nao_mexe
-            ):
-                est.desligado_mao_em = agora
-                est.desligado_mao_por = None
-                mudou_algo = True
-            # Aprovar sozinho: o anúncio que pediria aprovação — a regra quer
-            # ligado (peça no local, anúncio ativo, conta pronta) e ele foi
-            # LIDO desligado — é aprovado pelo sistema, menos o que uma pessoa
-            # desligou. A ligação segue as mesmas conferências de sempre
-            # (leitura fresca, conta relida — por ter aprovação, a rodada
-            # seguinte relê —, saldo no Bling na hora de escrever).
-            if (
-                aprova_sozinho
-                and not a.bloqueio
-                and not a.nao_mexe
-                and (a.plataforma != flex_envio.PLATAFORMA_SHOPEE or shopee_escreve)
-                and d.desejado == LIGADO
-                and est.observado == DESLIGADO
-                and est.aprovado_em is None
-                and est.desligado_mao_em is None
-            ):
-                est.aprovado_em = agora
-                est.aprovado_por = None
-                mudou_algo = True
-                resumo["aprovado_sozinho"] = resumo.get("aprovado_sozinho", 0) + 1
-                s.add(
-                    _log(
-                        acao="aprovar",
-                        modo=modo,
-                        resultado="ok",
-                        integration_id=a.integration_id,
-                        external_id=a.external_id,
-                        plataforma=a.plataforma,
-                        estado_antes=est.observado,
-                        estado_depois=LIGADO,
-                        saldo_sp=d.saldo,
-                        sku=",".join(d.skus_sp) or None,
-                        motivo=(
-                            f"{MOTIVO_APROVADO_SOZINHO}: {d.motivo}"
-                            if d.motivo
-                            else MOTIVO_APROVADO_SOZINHO
-                        ),
-                        por=None,
-                    )
-                )
-            # Pede aprovação só de quem foi LIDO desligado: sem leitura não se
-            # sabe (nas contas "in" o Flex já está ligado na maioria) — pedir
-            # ali era um aviso falso, e aprovar deixava a aprovação pendurada.
-            precisa = (
-                d.desejado == LIGADO
-                and est.observado == DESLIGADO
-                and est.aprovado_em is None
-                and not a.nao_mexe
-            )
-            pediu_agora = precisa and not est.aguardando_aprovacao
-            if est.aguardando_aprovacao != precisa:
-                est.aguardando_aprovacao = precisa
+            if est.aguardando_aprovacao:
+                est.aguardando_aprovacao = False
                 mudou_algo = True
             if mudou_algo:
                 est.atualizado_em = agora
@@ -2858,24 +3100,6 @@ async def _gravar(
                         por=por,
                     )
                 )
-            if pediu_agora:
-                resumo["pedir_aprovacao"] = resumo.get("pedir_aprovacao", 0) + 1
-                s.add(
-                    _log(
-                        acao="pedir_aprovacao",
-                        modo=modo,
-                        resultado="pendente",
-                        integration_id=a.integration_id,
-                        external_id=a.external_id,
-                        plataforma=a.plataforma,
-                        estado_antes=est.observado,
-                        estado_depois=LIGADO,
-                        saldo_sp=d.saldo,
-                        sku=sku_txt,
-                        motivo=d.motivo,
-                        por=por,
-                    )
-                )
 
             # Escrita possível nesta rodada? Conta que não pode ter Flex: nada
             # por anúncio (nem desligar — não há Flex na conta para tirar).
@@ -2909,13 +3133,7 @@ async def _gravar(
                         saldo=d.saldo,
                     )
                 )
-            elif (
-                not so_desligar
-                and d.desejado == LIGADO
-                and est.observado == DESLIGADO
-                and fresco
-                and est.aprovado_em is not None
-            ):
+            elif not so_desligar and d.desejado == LIGADO and est.observado == DESLIGADO and fresco:
                 acoes.append(
                     _Acao(
                         a.integration_id,
@@ -3211,6 +3429,11 @@ async def _conferir_no_bling(
     skus = sorted({x.strip().lower() for x in skus_sp if x and x.strip()})
     if not skus:
         return f"o anúncio não tem .{_lote_flex(tag)} para conferir no Bling"
+    estoque = _estoque_da_rodada.get()
+    if estoque is not None:
+        # M-707 item 3: com o Estoque de venda em Ligado, a conferência é no Estoque (a leitura
+        # mais nova: a do minuto, se veio depois da desta rodada), não no Bling.
+        return await _conferir_no_estoque(skus, estoque)
     bling = await saldos_bling(skus)
     if bling is None:
         return f"não deu para conferir o saldo do .{_lote_flex(tag)} no Bling agora"
@@ -3418,10 +3641,9 @@ async def _escrever(
             est.aguardando_aprovacao = False
             est.aprovado_em = None
             est.aprovado_por = None
-            # Uma pessoa desligou: com "Aprovar sozinho" o sistema não religa
-            # este anúncio — espera alguém aprovar (13/11/2026).
-            est.desligado_mao_em = agora
-            est.desligado_mao_por = por
+            # M-707 item 6: não marca mais "desligado à mão" — a rodada
+            # seguinte religa pela regra da posição (a parada de verdade é o
+            # Modo do Flex em desligado).
             if est.observado == DESLIGADO:
                 # Relido DENTRO da trava: a plataforma está desligada (a
                 # rodada que segurava a trava não chegou a ligar). Nada a
@@ -3430,9 +3652,7 @@ async def _escrever(
                 return "ja_desligado"
         elif est is None:
             return "mudou"
-        elif acao == "ligar" and not (
-            est.desejado == LIGADO and est.aprovado_em is not None and est.observado == DESLIGADO
-        ):
+        elif acao == "ligar" and not (est.desejado == LIGADO and est.observado == DESLIGADO):
             return "mudou"
         elif acao == "desligar" and not (est.desejado != LIGADO and est.observado == LIGADO):
             return "mudou"
@@ -3825,7 +4045,13 @@ async def rodar_motor(
     `ler=False, so_desligar=True`: o passe barato do gancho do pedido Flex —
     só banco + os DESLIGAR que o novo saldo pede (pelo último estado lido).
     `somente`: grava/lê/escreve só esses anúncios (a aprovação) — a regra e o
-    limite por família continuam olhando todos."""
+    limite por família continuam olhando todos.
+
+    M-707: com o Estoque de venda em Ligado, a rodada decide pelo Estoque
+    (`_ler_estoque`, uma leitura; o passe rápido e o `origem="evento"` usam a
+    do minuto, `estoque_guardado`). Sem leitura que valha: nada é ligado nem
+    desligado. `origem="evento"` com códigos que mudaram (`estoque_no_minuto`):
+    lê e escreve só os anúncios deles, ligando também."""
     inicio = time.monotonic()
     m = flex_config.modo(modo)
     resumo: dict[str, Any] = {"modo": m, "origem": origem, "rodou": False}
@@ -3838,10 +4064,11 @@ async def rodar_motor(
     if not contas:
         resumo["motivo"] = "nenhuma conta em flex_contas"
         return resumo
-    cfg = ConfigFlex.das_configuracoes()
     # O local de saída (cidade + lote), relido do banco e FIXADO: vale a rodada
-    # inteira, mesmo que alguém troque no meio dela.
+    # inteira, mesmo que alguém troque no meio dela. Relê junto a posição do
+    # Estoque de venda (M-707), de que a regra depende.
     local = await flex_local.carregar(forcar=True)
+    cfg = ConfigFlex.das_configuracoes()
     resumo["local"] = f"{local.cidade} (.{local.lote})"
     async with session_scope() as trava:
         travou = (
@@ -3856,40 +4083,73 @@ async def rodar_motor(
         if esperou >= 1.0:
             resumo["esperou_trava_s"] = round(esperou)
         resumo["rodou"] = True
+        estoque: EstoqueFlex | None = None
+        mudaram: set[str] | None = None
+        if flex_config.estoque_venda() == flex_config.ESTOQUE_LIGADO:
+            resumo["estoque_venda"] = flex_config.ESTOQUE_LIGADO
+            if origem == ORIGEM_EVENTO or rapida:
+                # A leitura do minuto (item 5: a mesma, não uma segunda).
+                guardado = await estoque_guardado()
+                estoque = guardado if _vale_agora(guardado) else None
+                porque = None if estoque is not None else "sem a leitura do minuto"
+                if origem == ORIGEM_EVENTO:
+                    mudaram = await _tirar_mudaram()
+            else:
+                estoque, porque = await _ler_estoque()
+            if estoque is None:
+                # Item 7: leitura falhou ou incompleta — a rodada não liga nem desliga nada.
+                resumo["motivo"] = f"Estoque de venda: {porque} — nada ligado nem desligado"
+                logger.warning("flex_motor_sem_estoque", motivo=porque, origem=origem)
+                return resumo
+            if mudaram:
+                resumo["codigos_mudaram"] = len(mudaram)
+                ler, so_desligar = True, False
+            if flex_config.tag_por_conta() == flex_config.TAG_ATIVO and local.contas is None:
+                # Item 1/12: as contas do local entram juntas na tag por conta.
+                if await _entrar_do_local(local):
+                    local = await flex_local.carregar(forcar=True)
         if flex_config.tag_por_conta() == flex_config.TAG_ATIVO:
             from app.services import flex_tag_em_uso
 
             local, contas = await flex_tag_em_uso.da_rodada(local, contas)
-        with flex_local.fixar(local):
-            await _rodada(
-                cfg,
-                contas,
-                modo=m,
-                ler=ler,
-                so_desligar=so_desligar,
-                alvo=set(somente) if somente is not None else None,
-                por=por,
-                resumo=resumo,
-                reler_contas=reler_contas,
-                rapida=rapida,
-                inicio=inicio,
-            )
+        token = _estoque_da_rodada.set(estoque)
+        try:
+            with flex_local.fixar(local):
+                await _rodada(
+                    cfg,
+                    contas,
+                    modo=m,
+                    ler=ler,
+                    so_desligar=so_desligar,
+                    alvo=set(somente) if somente is not None else None,
+                    por=por,
+                    resumo=resumo,
+                    reler_contas=reler_contas,
+                    rapida=rapida,
+                    inicio=inicio,
+                    mudaram=mudaram or None,
+                )
+        finally:
+            _estoque_da_rodada.reset(token)
     logger.info("flex_motor_rodada", **{k: v for k, v in resumo.items() if v not in (0, None)})
     return resumo
 
 
-async def _contas_com_aprovacao(contas: Collection[UUID]) -> set[UUID]:
-    """Contas com algum anúncio aprovado para LIGAR (a aprovação ainda não
-    usada) — a rodada relê a assinatura delas antes de ligar."""
+async def _contas_para_ligar(contas: Collection[UUID], *, regra: bool = True) -> set[UUID]:
+    """Contas com um "tentar de novo" ainda não usado ou — `regra`, no modo que escreve — com
+    algum anúncio que a regra queria LIGAR na rodada anterior (lido desligado): a rodada relê a
+    assinatura delas antes de ligar. M-707 item 6: era só o aprovado (sem aprovação, a regra
+    basta); em observar nada liga, então a regra não força a releitura (cache de 1 h)."""
     if not contas:
         return set()
+    est = FlexAnuncioEstado
+    quer: Any = est.aprovado_em.is_not(None)
+    if regra:
+        quer = or_(quer, and_(est.desejado == LIGADO, est.observado == DESLIGADO))
     async with session_scope() as s:
         rows = await s.execute(
-            select(FlexAnuncioEstado.integration_id)
-            .where(
-                FlexAnuncioEstado.integration_id.in_(list(contas)),
-                FlexAnuncioEstado.aprovado_em.is_not(None),
-            )
+            select(est.integration_id)
+            .where(est.integration_id.in_(list(contas)), quer)
             .distinct()
         )
         return {r[0] for r in rows.all()}
@@ -3908,6 +4168,7 @@ async def _rodada(
     reler_contas: bool = False,
     rapida: bool = False,
     inicio: float | None = None,
+    mudaram: Collection[str] | None = None,
 ) -> None:
     """Uma rodada. `rapida` (passe rápido da Shopee, 07/12/2026): a regra
     olha todas as contas (o limite por família é de todas), mas só LÊ os
@@ -3935,8 +4196,15 @@ async def _rodada(
         so_desligar = True
     async with session_scope() as s:
         integracoes = await integracoes_permitidas(s, contas)
+        if integracoes and mudaram:
+            # M-707 item 5: o passe na hora — só os anúncios dos códigos que mudaram.
+            todos = await montar_anuncios(s, integracoes)
+            alvo = {a.chave for a in todos if _toca(a, mudaram, cfg)} | (alvo or set())
+            resumo["anuncios_na_hora"] = len(alvo)
     if not integracoes:
         resumo["motivo"] = "nenhuma conta permitida ativa (ML/Shopee)"
+        return
+    if mudaram and not alvo:
         return
     clientes: dict[UUID, Any] = {}
     # A conta pode ter Flex? (cache de 1 h; o passe barato só lê o banco.)
@@ -3950,7 +4218,9 @@ async def _rodada(
         else:
             if alvo:
                 forcar |= {iid for iid, _ext in alvo}
-            forcar |= await _contas_com_aprovacao(integracoes.keys())
+            forcar |= await _contas_para_ligar(
+                integracoes.keys(), regra=flex_config.pode_escrever(modo)
+            )
     relidas: set[UUID] = set()
     contas_flex = await _conferir_contas(
         integracoes,
@@ -4146,9 +4416,10 @@ async def desligar(integration_id: UUID, external_id: str, *, por: UUID | None) 
     local de saída. O Flex de outra cidade não é desta tela (desliga-se no
     painel da plataforma).
 
-    Tira a aprovação: com peça no local, a rodada seguinte pede aprovação de
-    novo — o motor nunca religa sozinho. Devolve `resultado` = o tipo da
-    escrita (`_escrever`: ok, ja_desligado, ocupado, repetir, erro…)."""
+    Tira a aprovação. M-707 item 6: sem "desligado à mão" — com peça no
+    local, a regra religa na rodada que relê a conta; a parada de verdade é o
+    Modo do Flex desligado. Devolve `resultado` = o tipo da escrita
+    (`_escrever`: ok, ja_desligado, ocupado, repetir, erro…)."""
     m = flex_config.modo()
     if not flex_config.pode_escrever(m):
         raise FlexRegraError(
@@ -4435,9 +4706,10 @@ async def preparar_emergencia(
     *, por: UUID | None, contas_escopo: Collection[UUID] | None = None
 ) -> dict:
     """O que o botão faz DENTRO do pedido HTTP (rápido, só banco): tira toda
-    aprovação das contas (em piloto/ativo — nada volta a ligar sem uma pessoa
-    aprovar de novo) e cria a linha da `flex_emergencia` que o job
-    (`executar_emergencia`, worker `flex_emergencia_run`) vai cumprir.
+    aprovação das contas (em piloto/ativo) e cria a linha da `flex_emergencia`
+    que o job (`executar_emergencia`, worker `flex_emergencia_run`) vai cumprir.
+    M-707 item 6: sem aprovação, a regra religa na rodada seguinte que relê a
+    conta — a parada que segura é o Modo do Flex desligado.
 
     Em observar/desligado não tira nada (a tela promete uma simulação):
     `aprovacoes` diz quantas sairiam. Sem conta: devolve `motivo` e nenhuma

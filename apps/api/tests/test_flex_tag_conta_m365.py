@@ -597,9 +597,9 @@ async def test_conta_que_o_robo_nao_move_hoje(c, db):
         "b002": "ligar",
         "b003": "desligar",
     }
-    # Desligado à mão não é religado.
+    # M-707 item 6: a marca "desligado à mão" não segura mais — a regra religa.
     await db.execute(update(FlexAnuncioEstado).values(desligado_mao_em=agora))
-    assert (await c.calcular())["poofy"].ligaria == 0
+    assert (await c.calcular())["poofy"].ligaria == 1
 
 
 async def test_shopee_so_leitura_nao_conta_nada(c, db):

@@ -130,9 +130,12 @@ from app.services.prioridade_estoque import (
 )
 from app.services.prioridade_estoque import (
     _ConsultaFalhouError,
+    _Estoque,
+    _lendo_do_estoque,
     _produto_exato,
     _saldo,
     _tag_de,
+    estoque_de_venda,
 )
 from app.services.prioridade_estoque_movimentos import _SITUACOES_MORTAS
 
@@ -751,20 +754,46 @@ def _conferir_vivo(order: Mapping[str, Any]) -> None:
         raise BrindeRecusado("rastreio")
 
 
+# M-706: com o Estoque de venda em Ligado, o saldo do brinde é o Disponível do Estoque (os mesmos
+# códigos de recusa; o texto diz de onde veio).
+TEXTO_ESTOQUE_SEM_RESPOSTA = (
+    "O Estoque não respondeu agora (ou não tem o registro do brinde): tente de novo em "
+    "instantes. Nada foi escrito."
+)
+TEXTO_ESTOQUE_SEM_SALDO = "Sem saldo do brinde no Estoque, nem no lote do pedido, nem no CD."
+
+
+def _candidatos(tipo: str, lote: str | None, sku_pedido: str | None) -> list[str]:
+    return [sku_pedido.strip().lower()] if sku_pedido else skus_candidatos(tipo, lote)
+
+
 async def _escolher_produto(
-    cliente, tipo: str, lote: str | None, sku_pedido: str | None
+    cliente,
+    tipo: str,
+    lote: str | None,
+    sku_pedido: str | None,
+    *,
+    estoque: _Estoque | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """O primeiro candidato ativo com saldo ao vivo >= 1. Sem nenhum, recusa."""
-    candidatos = [sku_pedido.strip().lower()] if sku_pedido else skus_candidatos(tipo, lote)
+    """O primeiro candidato ativo com saldo ao vivo >= 1. Sem nenhum, recusa.
+
+    M-706: `estoque` (Estoque de venda em Ligado) = o saldo é o Disponível do Estoque, pela
+    mesma leitura da prioridade (`prioridade_estoque._buscar`), sem consultar o Bling."""
+    candidatos = _candidatos(tipo, lote, sku_pedido)
     cache: dict = {}
-    for sku in candidatos:
-        try:
-            produto = await _produto_exato(cliente, cache, sku)
-        except _ConsultaFalhouError as e:
-            raise BrindeRecusado("bling_indisponivel") from e
-        saldo = _saldo(produto)
-        if produto is not None and saldo is not None and saldo >= 1:
-            return sku, produto
+    with _lendo_do_estoque(estoque):
+        for sku in candidatos:
+            try:
+                produto = await _produto_exato(cliente, cache, sku)
+            except _ConsultaFalhouError as e:
+                if estoque is not None:
+                    raise BrindeRecusado("bling_indisponivel", TEXTO_ESTOQUE_SEM_RESPOSTA) from e
+                raise BrindeRecusado("bling_indisponivel") from e
+            saldo = _saldo(produto)
+            if produto is not None and saldo is not None and saldo >= 1:
+                return sku, produto
+    if estoque is not None:
+        raise BrindeRecusado("sem_saldo", TEXTO_ESTOQUE_SEM_SALDO)
     raise BrindeRecusado("sem_saldo")
 
 
@@ -1239,7 +1268,10 @@ async def adicionar(
         raise BrindeRecusado("espere_incerto")
 
     vendidos = [str(i.get("codigo") or "") for i in _troca._itens_vivos(order)]
-    sku_final, produto = await _escolher_produto(cliente, tipo, lote_do_vendido(vendidos), sku)
+    lote = lote_do_vendido(vendidos)
+    # M-706: com o Estoque de venda em Ligado, o saldo é o do Estoque (None: o Bling, como antes).
+    estoque = await estoque_de_venda(session, codigos=_candidatos(tipo, lote, sku))
+    sku_final, produto = await _escolher_produto(cliente, tipo, lote, sku, estoque=estoque)
 
     # O ÚLTIMO GET antes do PUT: o corpo sai daqui.
     order = await _get(cliente, e.bling_id)

@@ -99,14 +99,19 @@ async def test_aprovacao_velha_nao_religa_sozinha(db, mundo, monkeypatch):
     est = (await _estados(db))["MLB2"]
     assert (est.observado, est.aprovado_em, est.aprovado_por) == ("ligado", None, None)
 
-    # O vendedor desliga no painel do ML: o motor NÃO religa — pede de novo.
+    # O vendedor desliga no painel do ML. M-707 item 6: sem aprovação, não é a
+    # aprovação velha que religa — é a regra (tem peça), na rodada que relê a
+    # conta (cache de 1 h: a seguinte).
     monkeypatch.setattr(flex_motor, "_TETO_LEITURAS_ML", 400)
     ml.estado["MLB2"] = False
     ml.chamadas.clear()
-    await flex_motor.rodar_motor()
+    resumo = await flex_motor.rodar_motor()
     assert ("ligar", "MLB2") not in ml.escritas
+    assert resumo["ligar_esperando_releitura"] == 1
     est = (await _estados(db))["MLB2"]
-    assert (est.observado, est.aguardando_aprovacao) == ("desligado", True)
+    assert (est.observado, est.aprovado_em, est.aguardando_aprovacao) == ("desligado", None, False)
+    await flex_motor.rodar_motor()
+    assert ("ligar", "MLB2") in ml.escritas
 
 
 @pytest.mark.asyncio
@@ -501,8 +506,8 @@ async def test_anuncio_pausado_desliga_e_nao_pede_aprovacao(db, mundo, monkeypat
     assert est["MLB1"].motivo.startswith("anúncio pausado na plataforma")
     assert (est["MLB2"].desejado, est["MLB2"].status_anuncio) == ("desligado", "paused")
     assert est["MLB2"].aguardando_aprovacao is False
-    # O MLB3 (ativo) fica com a vaga e pede aprovação.
-    assert (est["MLB3"].desejado, est["MLB3"].aguardando_aprovacao) == ("ligado", True)
+    # O MLB3 (ativo) fica com a vaga — M-707 item 6: sem pedir aprovação.
+    assert (est["MLB3"].desejado, est["MLB3"].aguardando_aprovacao) == ("ligado", False)
 
 
 # ---- 5. desligar recusado ----------------------------------------------------------------

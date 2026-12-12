@@ -376,7 +376,7 @@ async def da_volta(
             for linha in _linhas(p, None, {}, regras)
             if (p.bling_id, linha["sku_base"]) not in guardadas
         ]
-        if novas:
+        if novas and not prio._SIMULANDO.get():  # M-706: a volta de Observar não grava
             await _gravar(novas)
     except Exception as exc:  # noqa: BLE001 — os sem a hora guardada ficam para a próxima volta
         horas |= {linha["bling_id"]: None for linha in novas}
@@ -464,8 +464,12 @@ async def observar(vistos: list[tuple]) -> None:
     ativo = get_settings().prioridade_regras == "ativo"
     pelas_regras: dict[int, dict[str, Destino]] = {}  # os pedidos que as regras decidiram
     ficaram: dict[int, dict[str, Destino]] = {}  # onde os itens estão, depois das trocas feitas
+    # M-706: a volta leu o Estoque de venda (Ligado): o resto da conta também lê por ele.
+    estoque = None
     for tipo, *dados in vistos:
-        if tipo == "pedido":
+        if tipo == "estoque":
+            estoque = dados[0]
+        elif tipo == "pedido":
             pedidos.append(p := _Pedido(*dados))
             ficaram[p.bling_id] = {c: Destino(c) for c in p.itens}
             ficaram[p.bling_id] |= pelas_regras.get(p.bling_id, {})
@@ -511,6 +515,8 @@ async def observar(vistos: list[tuple]) -> None:
         ativas = await _simples_ativas(session, regras)
         chegaram = await _chegaram(session, [p for p in pedidos if p.bling_id in pelas_regras])
         client = await nf_emissao_gerar._bling_client_opt(session)
+    if estoque is not None:
+        existentes = estoque.nos_armazens  # M-706: os armazéns do número, pelo Estoque
 
     consultar: dict[str, int] = {}
     for c in codigos:
@@ -523,11 +529,50 @@ async def observar(vistos: list[tuple]) -> None:
                 lidos[c] = {"id": pid, "sku": c}
             else:
                 consultar[c] = pid
-    saldos = await _consultar(client, dict(islice(consultar.items(), _CODIGOS_MAX)))
+    if estoque is not None:
+        # M-706: o saldo que a volta não leu sai da mesma leitura do Estoque, não do Bling.
+        saldos = {
+            c: saldo for c in consultar if (saldo := estoque.saldo_do_registro(c)) is not None
+        }
+    else:
+        saldos = await _consultar(client, dict(islice(consultar.items(), _CODIGOS_MAX)))
     for c, saldo in saldos.items():
         lidos[c] = _antes({"id": ativos[c], "sku": c, "stock": saldo}, trocado[c])
 
-    copia = _Copia(lidos)
+    with prio._lendo_do_estoque(estoque):
+        linhas = await _registro_da_rodada(
+            pedidos,
+            copia=_Copia(lidos),
+            entradas=entradas,
+            chegaram=chegaram,
+            ficaram=ficaram,
+            pelas_regras=pelas_regras,
+            regras=regras,
+            ativas=ativas,
+            existentes=existentes,
+            ativo=ativo,
+            visto_em=visto_em,
+        )
+    if linhas:
+        await _gravar(linhas)
+
+
+async def _registro_da_rodada(
+    pedidos: list[_Pedido],
+    *,
+    copia: _Copia,
+    entradas: Mapping[int, _Entrada],
+    chegaram: Mapping[int, dict[str, str]],
+    ficaram: dict[int, dict[str, Destino]],
+    pelas_regras: Mapping[int, dict[str, Destino]],
+    regras: Mapping[str, Regras],
+    ativas: Collection[str],
+    existentes: set[str],
+    ativo: bool,
+    visto_em: datetime,
+) -> list[dict]:
+    """As linhas do registro da rodada (a conta de hoje e a das regras de cada pedido), na cópia
+    dos saldos de antes das trocas. Não lê o banco."""
     # A conta de hoje parte de onde o pedido chegou, não de onde as regras já o puseram.
     for i, p in enumerate(pedidos):
         if (chegou := chegaram.get(p.bling_id)) is not None:
@@ -571,8 +616,7 @@ async def observar(vistos: list[tuple]) -> None:
             ]
         for cod, alvo in deixa.items():
             _trocar(copia.saiu, cod, alvo, p.itens[cod])
-    if linhas:
-        await _gravar(linhas)
+    return linhas
 
 
 async def _chegaram(session: AsyncSession, pedidos: Iterable[_Pedido]) -> dict[int, dict[str, str]]:

@@ -360,11 +360,13 @@ async def test_troca_de_tag_vale_na_rodada_seguinte(c, db):  # noqa: F811
     await _ativar(c, db)
     await flex_motor.rodar_motor()
     e = (await _estados(db))["MLBatlas0"]
-    assert (e.aguardando_aprovacao, e.saldo_sp) == (True, 16)
+    # M-707 item 6: liga sem pedir aprovação; o "tentar de novo" que ficou da
+    # .sp é refeito com a .dv.
+    assert (e.aguardando_aprovacao, e.saldo_sp) == (False, 16)
     await db.execute(
         update(FlexAnuncioEstado)
         .where(FlexAnuncioEstado.external_id == "MLBatlas0")
-        .values(aguardando_aprovacao=False, aprovado_em=datetime.now().astimezone())
+        .values(aprovado_em=datetime.now().astimezone())
     )
     # No ML, com a Cidade da tag nova: a conta sai de São Bernardo.
     await db.execute(
@@ -379,11 +381,11 @@ async def test_troca_de_tag_vale_na_rodada_seguinte(c, db):  # noqa: F811
     assert (await _em_uso(db))["atlas"] == (".dv", SBC)
     assert (estados["MLBatlas0"].desejado, estados["MLBatlas0"].aprovado_em) == ("inelegivel", None)
     assert estados["MLBatlas0"].motivo.startswith("dg010.dv não existe ativo")
-    assert (estados["MLBatlas3"].saldo_sp, estados["MLBatlas3"].aguardando_aprovacao) == (9, True)
+    assert (estados["MLBatlas3"].saldo_sp, estados["MLBatlas3"].aguardando_aprovacao) == (9, False)
     assert estados["MLBfiore0"].saldo_sp == 16  # as outras, como antes
-    # O saldo conferido no Bling ao ligar é o da tag da conta.
-    r = await flex_motor.aprovar(c.iid["atlas"], "MLBatlas3", por=c.dono)
-    assert r["aplicado"] and c.ml.estado["MLBatlas3"]
+    # O saldo conferido no Bling ao ligar é o da tag da conta (M-707 item 6: a
+    # regra liga sozinha, nesta mesma rodada).
+    assert c.ml.estado.get("MLBatlas3") is True
 
 
 async def test_tag_renomeada_e_cidade_trocada(c, db):  # noqa: F811
@@ -422,6 +424,14 @@ async def test_sem_tag_sai_na_hora(c, db, client, auth_as, como):  # noqa: F811
     c.mp.setattr(get_settings(), "flex_aprovar_sozinho", False)
     await _ativar(c, db)
     await flex_motor.rodar_motor()
+    # M-707 item 6: o motor não marca mais "esperando aprovação"; a marca que
+    # ficou de antes (no banco) é a que a tela mostra — e sai na hora sem tag.
+    await db.execute(
+        update(FlexAnuncioEstado)
+        .where(FlexAnuncioEstado.desejado == "ligado")
+        .values(aguardando_aprovacao=True)
+    )
+    await db.commit()
     dono = await db.get(User, c.dono)
     db.expunge(dono)
     dono.role = UserRole.ADMIN
@@ -1097,7 +1107,10 @@ async def test_aprovacao_feita_com_a_tag_antiga_nao_passa_pelo_traco(c, db):  # 
     for _ in range(2):
         await flex_motor.rodar_motor()
     e = (await _estados(db))["MLBatlas0"]
-    assert (c.ml.estado["MLBatlas0"], e.aprovado_em, e.aguardando_aprovacao) == (False, None, True)
+    # M-707 item 6: a aprovação velha some e não é ela que liga — é a regra da
+    # .dv (9 peças), sem pedir aprovação.
+    assert (e.aprovado_em, e.aguardando_aprovacao, e.saldo_sp) == (None, False, 9)
+    assert c.ml.estado["MLBatlas0"] is True
 
 
 async def test_troca_feita_pelo_robo_nao_e_de_quem_aprovou(c, db):  # noqa: F811

@@ -13,6 +13,11 @@ Mesma ideia do local de saída (services/flex_local): o valor fica num cache
 do processo, recarregado do banco por `carregar()` — que o `flex_local.carregar`
 chama junto (o motor, o robô de prioridade e o /api/flex já relêem por ali) e
 os jobs do Flex no worker chamam no começo.
+
+M-707 (10/12/2026): a posição da chave "Estoque de venda" (services/saldo_lojas_erp, a do ERP)
+vai junto no mesmo cache (`estoque_venda`), relida por `carregar()`. Ela manda na tag por conta
+(`tag_por_conta`): Desligado = o .env de sempre; Observar = no mínimo "observar"; Ligado =
+"ativo" (M-370).
 """
 
 from __future__ import annotations
@@ -73,6 +78,11 @@ class Ajustes:
 _SEM_AJUSTE = Ajustes()
 _cache: tuple[float, Ajustes] | None = None
 
+# M-707: as três posições do Estoque de venda (os valores de services/saldo_lojas_erp; repetidos
+# aqui para este módulo não importar o serviço no topo) e a última lida por `carregar`.
+ESTOQUE_DESLIGADO, ESTOQUE_OBSERVAR, ESTOQUE_LIGADO = "desligada", "observar", "ligada"
+_estoque_venda: str = ESTOQUE_DESLIGADO
+
 
 class AjusteInvalidoError(ValueError):
     def __init__(self, codigo: str, detalhe: str) -> None:
@@ -88,8 +98,37 @@ def ajustes() -> Ajustes:
 
 def limpar_cache() -> None:
     """Testes: esquecer o que o processo carregou."""
-    global _cache
+    global _cache, _estoque_venda
     _cache = None
+    _estoque_venda = ESTOQUE_DESLIGADO
+
+
+def estoque_venda() -> str:
+    """M-707: a posição do Estoque de venda que este processo leu por último ("desligada" de
+    fábrica, antes de ler e com o Redis fora)."""
+    return _estoque_venda
+
+
+def usar_estoque_venda(posicao: str | None) -> str:
+    """Guarda a posição lida (valor estranho = Desligado)."""
+    global _estoque_venda
+    p = (posicao or "").strip().lower()
+    _estoque_venda = (
+        p if p in (ESTOQUE_DESLIGADO, ESTOQUE_OBSERVAR, ESTOQUE_LIGADO) else ESTOQUE_DESLIGADO
+    )
+    return _estoque_venda
+
+
+async def carregar_estoque_venda() -> str:
+    """Relê a posição do Estoque de venda (Redis, a que valeu na última leitura completa do ERP);
+    nunca falha: sem Redis, Desligado."""
+    try:
+        from app.services import saldo_lojas_erp
+
+        return usar_estoque_venda(await saldo_lojas_erp.estado())
+    except Exception as exc:  # noqa: BLE001 — sem a posição, vale a de fábrica
+        logger.warning("flex_estoque_venda_nao_leu", erro=str(exc)[:200])
+        return usar_estoque_venda(ESTOQUE_DESLIGADO)
 
 
 def usar(a: Ajustes) -> Ajustes:
@@ -124,6 +163,8 @@ async def carregar(*, forcar: bool = False) -> Ajustes:
     PRÓPRIA; banco fora: fica o que já estava no cache (ou o .env)."""
     if not forcar and _cache is not None and time.monotonic() - _cache[0] < _VALIDADE_S:
         return _cache[1]
+    # M-707: a posição do Estoque de venda anda junto (a tag por conta depende dela).
+    await carregar_estoque_venda()
     try:
         from app.db import session_scope
 
@@ -235,9 +276,17 @@ def modo(valor: str | None = None) -> str:
 
 def tag_por_conta() -> str:
     """A chave da tag por conta (M-365): "desligado" (o padrão e qualquer valor errado), "observar"
-    ou "ativo". Não é o modo do Flex nem tem botão na tela: só o `flex_tag_por_conta` do .env."""
+    ou "ativo". Não é o modo do Flex nem tem botão na tela: o `flex_tag_por_conta` do .env e,
+    desde a M-707, a posição do Estoque de venda (`estoque_venda`): Desligado = o .env, letra por
+    letra; Observar = pelo menos "observar"; Ligado = "ativo" (M-370)."""
     valor = (get_settings().flex_tag_por_conta or "").strip().lower()
-    return valor if valor in (MODO_OBSERVAR, TAG_ATIVO) else MODO_DESLIGADO
+    env = valor if valor in (MODO_OBSERVAR, TAG_ATIVO) else MODO_DESLIGADO
+    posicao = estoque_venda()
+    if posicao == ESTOQUE_LIGADO:
+        return TAG_ATIVO
+    if posicao == ESTOQUE_OBSERVAR and env == MODO_DESLIGADO:
+        return MODO_OBSERVAR
+    return env
 
 
 def shopee_escrita() -> bool:
@@ -267,8 +316,11 @@ def kits() -> bool:
 def aprovar_sozinho() -> bool:
     """O sistema aprova sozinho LIGAR o anúncio que passou em todas as
     conferências? (a tela; sem ela, `flex_aprovar_sozinho` do .env). Vale para
-    Shopee e ML (Vinicius, 13/11/2026). O desligado por uma pessoa nunca volta
-    sozinho (`flex_anuncio_estado.desligado_mao_em`)."""
+    Shopee e ML (Vinicius, 13/11/2026).
+
+    M-707 item 6 (10/12/2026): o robô não espera mais aprovação para LIGAR, em
+    nenhuma posição do Estoque de venda — a chave só aparece na tela e no
+    registro; o motor não a consulta."""
     da_tela = ajustes().aprovar_sozinho
     if da_tela is None:
         return bool(getattr(get_settings(), "flex_aprovar_sozinho", False))
