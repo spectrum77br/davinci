@@ -81,8 +81,20 @@ function mount({ tab, conversation, saved, intercept } = {}) {
 
 async function run() {
   {
+    // M-798 (11/12/2026): sem ?tab= nem ?conversa=, a página abre no Gerente e não busca a lista
+    // escondida da Caixa; a primeira visita à Caixa busca. (Os casos abaixo pedem a Caixa: ?tab=caixa.)
+    const m = mount({ saved: { plataforma: 'shopee', integration_id: 'store1' } })
+    assert.equal(m.state.aba, 'gerente', 'sem ?tab= abre no Gerente')
+    assert.equal(m.state.carregando, false, 'o Gerente não mostra o carregando da Caixa')
+    m.start(); await settle()
+    assert.equal(m.count('/conversas?'), 0, 'abrir no Gerente não busca a lista da Caixa')
+    m.state.aba = 'caixa'; await settle()
+    assert.equal(m.count('/conversas?'), 1, 'primeira visita à Caixa busca sua lista')
+    m.stop()
+  }
+  {
     const summary = deferred(), emailCounts = deferred()
-    const m = mount({ saved: { plataforma: 'shopee', integration_id: 'store1', filtro: 'aguardando' }, intercept: (url) => {
+    const m = mount({ tab: 'caixa', saved: { plataforma: 'shopee', integration_id: 'store1', filtro: 'aguardando' }, intercept: (url) => {
       if (url === '/api/atendimento/resumo') return summary.promise
       if (url.startsWith('/api/atendimento/email/contagens')) return emailCounts.promise
     } })
@@ -132,7 +144,7 @@ async function run() {
   {
     const first = deferred()
     let held = false
-    const m = mount({ intercept: (url) => {
+    const m = mount({ tab: 'caixa', intercept: (url) => {
       if (url.includes('/conversas?') && !held) { held = true; return first.promise }
     } })
     m.start(); await settle()
@@ -146,7 +158,7 @@ async function run() {
   {
     const oldSummary = deferred(), freshSummary = deferred(), oldEmail = deferred(), freshEmail = deferred()
     let summaries = 0, emails = 0
-    const m = mount({ intercept: (url) => {
+    const m = mount({ tab: 'caixa', intercept: (url) => {
       if (url === '/api/atendimento/resumo') return ++summaries === 1 ? oldSummary.promise : freshSummary.promise
       if (url.startsWith('/api/atendimento/email/contagens')) return ++emails === 1 ? oldEmail.promise : freshEmail.promise
     } })
@@ -226,7 +238,7 @@ async function run() {
     m.stop()
   }
   {
-    const m = mount(); m.start(); await settle()
+    const m = mount({ tab: 'caixa' }); m.start(); await settle()
     m.state.itens = [{ id: 'same', ultima_mensagem_em: '2026-10-19T15:00:00Z', numero_duoke: 1 }]
     const before = m.count('/conversas?')
     m.state.aoMudarConversa({ ...m.state.itens[0], comprador_id: 'extra', anuncio_id: 'extra', email_da_ponte: false })
@@ -238,7 +250,7 @@ async function run() {
     m.stop()
   }
   {
-    const m = mount({ intercept: () => Promise.reject(Error('offline')) })
+    const m = mount({ tab: 'caixa', intercept: () => Promise.reject(Error('offline')) })
     m.start(); await settle()
     assert.equal(m.state.carregando, false)
     assert.equal(m.state.listaErro, 'Falha controlada')
@@ -247,7 +259,7 @@ async function run() {
     m.stop()
   }
   {
-    const m = mount(); m.start(); m.stop(); await settle()
+    const m = mount({ tab: 'caixa' }); m.start(); m.stop(); await settle()
     assert.equal(m.count('/conversas?'), 0, 'saída antes do próximo frame cancela a carga inicial agendada')
     assert.equal(m.count('/resumo'), 0)
   }
