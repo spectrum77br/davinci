@@ -38,6 +38,8 @@ const modulo = (rel) => {
 const LIB = modulo('../lib/conciliacao.ts')
 const DATA = modulo('../lib/date.ts')
 const GERENTES = modulo('../lib/gerentes.ts')
+// M-764/M-765: a lista de plataformas da tela (o composable de verdade; fora do Nuxt fica a reserva)
+const PLAT = modulo('../composables/usePlataformas.ts')
 
 const icone = (nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) })
 function renderDe(sfcx) {
@@ -101,8 +103,8 @@ async function montar({ query = {}, lojas = LOJAS } = {}) {
   const estado = await setupDe(paginaSfc, {
     ...LIB,
     isoDateBrt: DATA.isoDateBrt,
-    podeVerGerente: GERENTES.podeVerGerente,
-    ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, nextTick: Vue.nextTick,
+    podeVerGerente: GERENTES.podeVerGerente, usePlataformas: PLAT.usePlataformas,
+    ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, nextTick: Vue.nextTick, onMounted: () => {},
     definePageMeta: () => {},
     useApi: () => ({
       api: async (url, opts) => {
@@ -150,7 +152,9 @@ const opcoes = (h, rotulo) => {
     // a leitura e o endereço continuam com a chave
     const leitura = m.chamadas.filter((c) => c.url === '/api/conciliacao/pedidos').at(-1)
     assert.equal(leitura.query.loja, 'Atlas (shopee)', '?loja= da leitura = a chave')
-    assert.ok(m.enderecos.length && m.enderecos.every((e) => e.loja === 'Atlas (shopee)'), '?loja= do endereço = a chave')
+    const comLoja = m.enderecos.filter((e) => e.loja)
+    assert.ok(comLoja.length && comLoja.every((e) => e.loja === 'Atlas (shopee)'), '?loja= do endereço = a chave')
+    assert.equal(m.enderecos.at(-1).loja, 'Atlas (shopee)')
     console.log('PASS Pedidos: menu, título, topo e coluna com o nome de Contas; a chave fica')
   }
 

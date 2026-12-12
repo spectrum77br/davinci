@@ -35,6 +35,7 @@ import {
 } from '~/lib/conciliacao'
 import { isoDateBrt } from '~/lib/date'
 import { podeVerGerente } from '~/lib/gerentes'
+import { usePlataformas } from '~/composables/usePlataformas'
 
 definePageMeta({
   middleware: ['permission'],
@@ -179,14 +180,15 @@ const visoesVisiveis = computed(() => VISOES.filter((v) =>
   (v.key !== 'margem' || podeMargem.value) && (v.key !== 'gerente' || podeGerente.value)))
 const toasts = useToasts()
 
-const MARKETPLACES = [
-  { key: 'ml', label: 'Mercado Livre', ativo: true },
-  { key: 'shopee', label: 'Shopee', ativo: true },
-  { key: 'amazon', label: 'Amazon', ativo: true },
-  { key: 'tiktok', label: 'TikTok', ativo: true },
-  // 17/11: Temu lida da tela pelo robô do Mac mini (piloto na Eron)
-  { key: 'temu', label: 'Temu', ativo: true },
-]
+// M-764 (11/12/2026, Prévia 144): as abas de plataforma seguem o cadastro Cadastros › Contas ›
+// Plataforma (nome e ordem); o CÓDIGO (ml, shopee…) continua a chave (tab, ?tab=, lojas.platform).
+const plataformas = usePlataformas()
+// M-764: o servidor desenha a página com a lista de reserva (ele não lê o cadastro); no navegador o
+// cadastro pode chegar antes de a página "acordar", e nessa hora o Vue corrige o texto mas não a
+// classe nem a dica — depois de reordenar o cadastro, a aba marcada ficaria na posição errada.
+// Depois de montar, as abas de plataforma e o "Sincronizar agora" são redesenhados (a :key muda).
+const montado = ref(false)
+onMounted(() => { montado.value = true })
 type Visao = 'resumo' | 'pedidos' | 'extrato' | 'margem' | 'fechamento' | 'gerente'
 // M-799 (11/12/2026, regra do dono para toda tela com Gerente): o Gerente é a 1ª visão e é nela
 // que a tela abre; as demais, em ordem alfabética (Extrato do dia, Margem, Pedidos, Resumo).
@@ -474,9 +476,16 @@ async function removerTokenMe() {
 const lojaAtual = computed(() => lojas.value.find((l) => l.conta === loja.value) || null)
 // Cada aba mostra só as lojas da plataforma dela (15/10: Shopee entrou).
 const lojasDaAba = computed(() => lojas.value.filter((l) => l.platform === tab.value))
-// 17/11: a aba da Temu só existe enquanto houver loja da Temu ligada — desligar a loja
-// (o caminho de volta do piloto) tira a aba em vez de deixar uma aba vazia
-const marketplacesVisiveis = computed(() => MARKETPLACES.filter((m) => m.key !== 'temu' || lojas.value.some((l) => l.platform === 'temu')))
+// 17/11: a aba da Temu só existia enquanto houvesse loja da Temu ligada. M-764: a regra vale para
+// todas — só aparece a plataforma com pelo menos uma loja (do cadastro sem loja não ganha aba
+// vazia), na ordem e com o nome do cadastro; loja de plataforma fora do cadastro ganha aba com o
+// código, no fim (nada some).
+const marketplacesVisiveis = computed(() => {
+  const comLoja = new Set(lojas.value.map((l) => l.platform).filter(Boolean))
+  const abas = plataformas.lista().filter((p) => comLoja.has(p.codigo)).map((p) => ({ key: p.codigo, label: p.nome }))
+  const doCadastro = new Set(abas.map((m) => m.key))
+  return [...abas, ...[...comLoja].filter((c) => !doCadastro.has(c)).sort().map((c) => ({ key: c, label: c }))]
+})
 // "De" padrão com todas as lojas: o início mais antigo entre elas
 const inicioDaAba = computed(() => lojasDaAba.value.map((l) => l.inicio).filter(Boolean).sort()[0] || '')
 const inicioPadrao = computed(() => (loja.value === TODAS ? inicioDaAba.value : lojaAtual.value?.inicio || ''))
@@ -563,7 +572,16 @@ async function enviarUpload() {
     upload.value.ocupado = false
   }
 }
-const nomeVenda = computed(() => (tab.value === 'shopee' ? 'Venda Shopee' : tab.value === 'tiktok' ? 'Venda TikTok' : tab.value === 'amazon' ? 'Venda Amazon' : tab.value === 'temu' ? 'Venda Temu' : 'Venda ML'))
+// M-764: "Venda {nome do cadastro}" (fora do cadastro, "Venda {código}"); antes, qualquer aba
+// fora de Shopee, TikTok, Amazon e Temu virava "Venda ML".
+const nomeVenda = computed(() => `Venda ${plataformas.nome(tab.value)}`)
+// M-764: a dica do "Sincronizar agora": ML e Temu como sempre; as demais com o nome do cadastro.
+const dicaSincronizar = computed(() =>
+  tab.value === 'temu'
+    ? 'Pede ao robô do Mac mini pra ler a tela da Temu agora (extrato, previsto e saldo) e recalcula os pedidos desta conta'
+    : tab.value === 'ml'
+      ? 'Lê a fatura do ML e o extrato do Mercado Pago agora e recalcula os pedidos desta conta'
+      : `Lê os dados da ${plataformas.nome(tab.value)} agora e recalcula os pedidos desta conta`)
 function escolherLojaDaAba() {
   const primeira = lojasDaAba.value[0]
   if (!primeira) {
@@ -615,6 +633,8 @@ function params() {
 async function carregarLojas() {
   const r = await api<{ lojas: Loja[] }>('/api/conciliacao/lojas')
   lojas.value = r.lojas
+  // M-764: a aba inicial continua 'ml' quando existir; senão, a primeira visível
+  if (marketplacesVisiveis.value.length && !marketplacesVisiveis.value.some((m) => m.key === tab.value)) tab.value = marketplacesVisiveis.value[0].key
   if (!loja.value && lojasDaAba.value.length) {
     loja.value = lojasDaAba.value[0].conta
     if (!de.value) de.value = lojasDaAba.value[0].inicio
@@ -934,7 +954,8 @@ await carregarLojas()
 // Link do Vigia de Conciliação (Threema/Ouvidoria): /conciliacao?loja=&visao=extrato&dia= ou
 // ?loja=&visao=pedidos&situacao=|etapa= — abre direto no lugar certo (15/10).
 const q0 = useRoute().query
-if (typeof q0.tab === 'string' && marketplacesVisiveis.value.some((m) => m.key === q0.tab && m.ativo)) {
+// M-764: o ?tab= aceita qualquer aba visível (a chave é o código)
+if (typeof q0.tab === 'string' && marketplacesVisiveis.value.some((m) => m.key === q0.tab)) {
   tab.value = q0.tab
   escolherLojaDaAba()
 }
@@ -983,18 +1004,14 @@ await carregar()
              tema (.abas-padrao/.aba-padrao/.aba-ativa, globals.css), na mesma linha, 28px entre elas -->
         <h1 class="text-[22px] font-semibold">Conciliação</h1>
         <div class="flex flex-wrap items-center gap-x-[28px] gap-y-2">
-        <div class="abas-padrao">
+        <div :key="montado ? 'plataformas' : 'plataformas-servidor'" class="abas-padrao">
           <button
             v-for="m in marketplacesVisiveis"
             :key="m.key"
             type="button"
             class="aba-padrao"
-            :class="[
-              !semMarketplace && tab === m.key && 'aba-ativa',
-              !m.ativo && 'opacity-50 cursor-not-allowed',
-            ]"
-            :disabled="!m.ativo"
-            :title="m.ativo ? (semMarketplace ? 'abre os pedidos deste marketplace' : '') : 'entra depois do Mercado Livre'"
+            :class="!semMarketplace && tab === m.key && 'aba-ativa'"
+            :title="semMarketplace ? 'abre os pedidos deste marketplace' : ''"
             @click="escolherMarketplace(m.key)"
           >
             {{ m.label }}
@@ -1041,10 +1058,11 @@ await carregar()
         </button>
         <button
           v-if="canEdit && !semMarketplace"
+          :key="montado ? 'sincronizar' : 'sincronizar-servidor'"
           type="button"
           class="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1.5 font-semibold text-primary-foreground"
           :disabled="sincronizando || loja === TODAS"
-          :title="loja === TODAS ? 'escolha uma conta no filtro pra sincronizar' : tab === 'temu' ? 'Pede ao robô do Mac mini pra ler a tela da Temu agora (extrato, previsto e saldo) e recalcula os pedidos desta conta' : 'Lê a fatura do ML e o extrato do Mercado Pago agora e recalcula os pedidos desta conta'"
+          :title="loja === TODAS ? 'escolha uma conta no filtro pra sincronizar' : dicaSincronizar"
           @click="sincronizar()"
         >
           <Loader2 v-if="sincronizando" class="size-3.5 animate-spin" /><Wand2 v-else class="size-3.5" /> Sincronizar agora

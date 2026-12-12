@@ -58,6 +58,12 @@ const GERENTES = (() => {
   new Function('require', 'module', 'exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/gerentes.ts'), 'utf8')))(require, mod, mod.exports)
   return mod.exports
 })()
+// M-764/M-765: a lista de plataformas da tela (o composable de verdade; fora do Nuxt fica a reserva)
+const PLAT = (() => {
+  const mod = { exports: {} }
+  new Function('require', 'module', 'exports', transpile(fs.readFileSync(path.join(__dirname, '../composables/usePlataformas.ts'), 'utf8')))(require, mod, mod.exports)
+  return mod.exports
+})()
 const cache = new Map()
 const icone =(nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) })
 const icones = new Proxy({}, { get: (_, nome) => icone(nome) })
@@ -868,7 +874,7 @@ async function montarExtrato({ canEdit = true, movs = [MOV()], fechado = true, r
   const toasts = toastsFalsos()
   const emitidos = []
   const estado = await setupDe(extratoSfc, {
-    ...LIB, periodoDaSemana: RT.periodoDaSemana,
+    ...LIB, periodoDaSemana: RT.periodoDaSemana, usePlataformas: PLAT.usePlataformas,
     ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, onMounted: () => {},
     defineProps: () => p,
     defineEmits: () => (...a) => emitidos.push(a),
@@ -1051,7 +1057,7 @@ async function montarResumo({ canEdit = true, rotas = {} } = {}) {
   const emitidos = []
   const router = { resolve: ({ path: caminho, query }) => ({ href: `${caminho}?${new URLSearchParams(query).toString()}` }) }
   const estado = await setupDe(resumoSfc, {
-    ...LIB, periodoDoMes: RT.periodoDoMes,
+    ...LIB, periodoDoMes: RT.periodoDoMes, usePlataformas: PLAT.usePlataformas,
     ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, onMounted: () => {},
     defineProps: () => p,
     defineEmits: () => (...a) => emitidos.push(a),
@@ -1156,12 +1162,12 @@ async function montarPagina({ canEdit = true, rotas = {}, itens = [PEDIDO()] } =
   const estado = await setupDe(paginaSfc, {
     ...LIB,
     isoDateBrt: DATA.isoDateBrt,
-    ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, nextTick: Vue.nextTick,
+    ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, nextTick: Vue.nextTick, onMounted: () => {},
     definePageMeta: () => {},
     useApi: () => ({ api: falsa.api }),
     useCan: (recurso) => Vue.ref(recurso === 'conciliacao' ? canEdit : true),
     useToasts: () => toasts,
-    podeVerGerente: GERENTES.podeVerGerente,
+    podeVerGerente: GERENTES.podeVerGerente, usePlataformas: PLAT.usePlataformas,
     useAuthStore: () => ({ user: { role: 'user', permissions: { conciliacao: { view: true } } } }),
     useRouter: () => ({ replace: async () => {}, resolve: () => ({ href: '' }) }),
     useRoute: () => ({ query: {} }),

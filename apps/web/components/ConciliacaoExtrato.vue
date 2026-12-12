@@ -4,6 +4,7 @@
 // uma classificação — e o dia só fecha com 100%. Prova dos nove no rodapé.
 import { ChevronLeft, ChevronRight, Loader2, Lock, LockOpen, Search, Split } from 'lucide-vue-next'
 import { periodoDaSemana } from '~/components/ConciliacaoRateio.vue'
+import { usePlataformas } from '~/composables/usePlataformas'
 import {
   CLASSIFICACAO_RATEADO,
   ERROS_RATEIO,
@@ -37,7 +38,11 @@ import {
 // 19/11 (tarefa 14): `integrationId` é a loja que o rateio usa (a página sabe; o extrato só traz o nome)
 const props = defineProps<{ loja: string; canEdit: boolean; dia?: string; plataforma?: string; integrationId?: string | null }>()
 const fonte = computed(() => (props.plataforma === 'shopee' ? 'carteira da Shopee' : props.plataforma === 'tiktok' ? 'extrato diário da TikTok' : props.plataforma === 'amazon' ? 'transações da Amazon' : props.plataforma === 'temu' ? 'extrato da Temu' : 'extrato do Mercado Pago'))
-const quemInforma = computed(() => (props.plataforma === 'shopee' ? 'Shopee' : props.plataforma === 'tiktok' ? 'TikTok' : props.plataforma === 'amazon' ? 'Amazon' : props.plataforma === 'temu' ? 'Temu' : 'Mercado Pago'))
+// M-764 (11/12/2026): quem informa o saldo no rodapé padrão — ML continua "Mercado Pago" (o saldo é
+// da carteira); as outras que caem no rodapé padrão (hoje só a Shopee) usam o nome do cadastro de
+// plataformas (fora do cadastro, o código). TikTok, Amazon e Temu têm rodapé próprio (abaixo).
+const plataformas = usePlataformas()
+const quemInforma = computed(() => (!props.plataforma || props.plataforma === 'ml' ? 'Mercado Pago' : plataformas.nome(props.plataforma)))
 // TikTok não tem saldo: o extrato do dia começa em 0, cada pedido liquidado sobe e o
 // repasse pro banco zera — a prova dos nove é "pedidos = extrato = repasse".
 const rodape = computed(() =>

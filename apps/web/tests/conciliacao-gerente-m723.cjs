@@ -41,6 +41,8 @@ const modulo = (rel) => {
 const LIB = modulo('../lib/conciliacao.ts')
 const DATA = modulo('../lib/date.ts')
 const GERENTES = modulo('../lib/gerentes.ts')
+// M-764/M-765: a lista de plataformas da tela (o composable de verdade; fora do Nuxt fica a reserva)
+const PLAT = modulo('../composables/usePlataformas.ts')
 
 const icone = (nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) })
 function renderDe(sfcx) {
@@ -74,7 +76,9 @@ async function html(sfcx, estado) {
 }
 
 const paginaSfc = sfc('../pages/conciliacao.vue')
-const LOJAS = [{ conta: 'Loja A', integration_id: 'int-a', platform: 'ml', inicio: '2026-10-24', ultimo_extrato_em: null, ultimo_fatura_em: null, ultimo_recalculo_em: null, ultimo_erro: null }]
+const LOJA = (conta, platform) => ({ conta, integration_id: `int-${conta}`, platform, inicio: '2026-10-24', ultimo_extrato_em: null, ultimo_fatura_em: null, ultimo_recalculo_em: null, ultimo_erro: null })
+// M-764: só aparece a aba da plataforma com loja
+const LOJAS = [LOJA('Loja A', 'ml'), LOJA('Loja S', 'shopee'), LOJA('Loja Z', 'amazon'), LOJA('Loja T', 'tiktok')]
 const VAZIO = { itens: [], total: 0, resumo: { pedidos: 0, vendido: 0, tarifas_frete: 0, previsto: 0, recebido: 0, diferenca: 0, custo: 0, reembolso: 0, sobrou: 0, margem: null, liberados: 0, rateio: 0, com_rateio: 0, por_situacao: {}, por_etapa: {} } }
 
 const QUEM = {
@@ -90,8 +94,8 @@ async function montar({ user = QUEM.conciliacao, query = {} } = {}) {
   const estado = await setupDe(paginaSfc, {
     ...LIB,
     isoDateBrt: DATA.isoDateBrt,
-    podeVerGerente: GERENTES.podeVerGerente,
-    ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, nextTick: Vue.nextTick,
+    podeVerGerente: GERENTES.podeVerGerente, usePlataformas: PLAT.usePlataformas,
+    ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, nextTick: Vue.nextTick, onMounted: () => {},
     definePageMeta: () => {},
     useApi: () => ({
       api: async (url) => {
