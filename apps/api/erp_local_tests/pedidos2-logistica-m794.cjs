@@ -345,3 +345,38 @@ test('M-794 (review): in the Pedidos of consulta the Flex read of the subaba goe
  assert.equal(geral,'barrada');
  assert.equal(e.calls('/api/flex/acesso').length,1);
 });
+
+test('M-794 (review 3): another cell of a rule that is still saving opens when the save ends; the queued change of a rule the M-793 joined into another goes to the one that stayed; selecting the text by dragging out of the field does not close it',async()=>{
+ const e=await setup();await e.entrar();
+ const {d,w,f}=e;
+ const pe=(tipo,botoes)=>{const ev=new w.Event(tipo,{bubbles:true});Object.defineProperty(ev,'pointerId',{value:1});Object.defineProperty(ev,'buttons',{value:botoes});return ev;};
+ const clica=async(el,soltaEm=el)=>{el.dispatchEvent(pe('pointerdown',1));if(!el.closest('[data-pl-editor]'))d.activeElement?.blur?.();await settle(2);soltaEm.dispatchEvent(pe('pointerup',0));soltaEm.click();await settle(20);};
+ const abre=async(n,col,texto)=>{e.cell(n,col).click();await settle();const ed=d.querySelector('[data-pl-editor]');ed.value=texto;ed.dispatchEvent(new w.Event('input',{bubbles:true}));await settle();return ed;};
+ const espera=()=>new Promise(r=>setTimeout(r,5));
+ // 1) A Localização da regra 2 aberta; o clique no Status plataforma da MESMA regra, com a gravação presa: abre depois.
+ f.hold(`${ROTA}/${id(2)}`);
+ await abre(2,'Localização','correio');
+ await clica(e.cell(2,'Status plataforma'));
+ assert.equal(d.querySelector('[data-pl-editor]'),null,'gravando: ainda não abre');
+ f.release(`${ROTA}/${id(2)}`);await espera();await settle(40);
+ assert.deepEqual(e.calls(`${ROTA}/${id(2)}`,'PATCH').map(c=>c.body),[{localizacao_contem:'correio'}]);
+ assert.equal(d.querySelector('[data-pl-editor]')?.dataset.plEditor,'status_plataforma');
+ d.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await settle();
+ // 2) A junção (M-793) tira a regra 2: a caixinha que esperava vai para a regra que ficou (a 1).
+ e.r.patch=(pid,body)=>pid===id(2)?[200,{...e.r.regras.find(x=>x.id===id(1)),id:id(1),removidas:[id(2)],avisos:['Situação acrescentada na regra existente.']}]:[200,{...e.r.regras.find(x=>x.id===pid),...body,avisos:[],removidas:[]}];
+ f.hold(`${ROTA}/${id(2)}`);
+ await abre(2,'Localização','agência');
+ const caixa=e.cell(2,'Chamado').querySelector('input');await clica(caixa);
+ f.release(`${ROTA}/${id(2)}`);await espera();await settle(40);
+ assert.deepEqual(e.calls(`${ROTA}/${id(2)}`,'PATCH').map(c=>c.body).slice(-1),[{localizacao_contem:'agência'}]);
+ assert.equal(e.calls(`${ROTA}/${id(2)}`,'PATCH').length,2,'a caixinha não vai para a regra que saiu');
+ assert.deepEqual(e.calls(`${ROTA}/${id(1)}`,'PATCH').map(c=>Object.keys(c.body)),[['abrir_chamado']]);
+ e.r.patch=null;
+ // 3) Marcar o texto arrastando e soltar fora do campo: a célula continua aberta e nada grava.
+ const antes=f.calls.filter(c=>c.method==='PATCH').length;
+ const ed=await abre(3,'Localização','avariado');ed.focus();
+ await clica(ed,e.row(3));
+ await espera();await settle(20);
+ assert.equal(d.querySelector('[data-pl-editor]')?.dataset.plEditor,'localizacao');
+ assert.equal(f.calls.filter(c=>c.method==='PATCH').length,antes);
+});

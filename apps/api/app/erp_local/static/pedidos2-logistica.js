@@ -113,11 +113,16 @@ const plAvisos=d=>(Array.isArray(d?.avisos)?d.avisos:[]).filter(Boolean).join(' 
 // da mesma linha no mesmo clique). `adiar`: o desenho espera o clique terminar (o clique que fechou a célula).
 const plFila=new Map();
 const plDesenharDepois=adiar=>{if(adiar)setTimeout(()=>{if(plNaTela())plDesenhar();},0);else plDesenhar();};
+// A célula de uma regra que ainda grava abre quando a gravação termina (o clique não se perde).
+let plAbrirDepois=null;
 async function plGravar(id,corpo,adiar=false){
  if(plOcupados.has(id)){plFila.set(id,{...(plFila.get(id)||{}),...corpo});return;}
  plOcupados.add(id);plDesenharDepois(adiar);
+ // A regra que ficou: a própria, ou a outra em que a M-793 juntou esta (`removidas` com o id desta).
+ let ficou=id;
  try{
   const d=await plPedir('PATCH',`${PL_ROTA}/${encodeURIComponent(id)}`,corpo);const a=plAvisos(d);if(a)message(a);
+  if(d?.id&&Array.isArray(d.removidas)&&d.removidas.map(String).includes(String(id)))ficou=String(d.id);
   // A regra gravada já aparece com o valor novo (revisão da M-794: sem isto, a célula voltava ao antigo até a
   // releitura chegar). Com junção (M-793: `removidas`), espera a releitura.
   if(d&&d.id===id&&!(Array.isArray(d.removidas)&&d.removidas.length)){const {avisos:_a,removidas:_r,...regra}=d;plEstado={...plEstado,itens:plEstado.itens.map(x=>x.id===id?{...x,...regra}:x)};}
@@ -126,8 +131,10 @@ async function plGravar(id,corpo,adiar=false){
  finally{
   plOcupados.delete(id);
   const depois=plFila.get(id);plFila.delete(id);
-  if(depois){plGravar(id,depois);return;}
-  plCarregar(true);plDesenhar();
+  if(depois){plGravar(ficou,depois);return;}
+  const abrir=plAbrirDepois?.id===id?plAbrirDepois:null;if(abrir)plAbrirDepois=null;
+  plCarregar(true);
+  if(abrir&&ficou===id&&!plEditando&&plNaTela())plEditar(abrir.id,abrir.coluna);else plDesenhar();
  }
 }
 
@@ -288,7 +295,8 @@ window.addEventListener('resize',()=>{if(document.querySelector('[data-pl-situac
 
 // ─── A edição da célula ──────────────────────────────────────────────────────────────────────────
 function plEditar(id,coluna){
- const i=plEstado.itens.find(x=>x.id===id);if(!i||!plEdita()||plOcupados.has(id))return;
+ const i=plEstado.itens.find(x=>x.id===id);if(!i||!plEdita())return;
+ if(plOcupados.has(id)){plAbrirDepois={id,coluna};return;}
  plMenu='';plEditando={id,coluna,valor:undefined,marcadas:new Set(coluna==='situacao'?plSituacoes(i.status_atual):[])};
  plDesenhar();
 }
@@ -432,14 +440,16 @@ document.addEventListener('change',e=>{
 // adiado para o fim do clique, que vale inteiro (revisão da M-794) — ou, sem clique, o soltar do botão.
 let plApertado=false;
 const plCelulaAberta=()=>plNaTela()&&!!plEditando&&plEditando.coluna!=='situacao';
-document.addEventListener('pointerdown',()=>{plApertado=true;},true);
-document.addEventListener('pointercancel',()=>{plApertado=false;},true);
+// O botão apertado DENTRO do campo (marcar o texto arrastando e soltar fora): o clique que vem disso não fecha a célula.
+let plApertadoNoCampo=false;
+document.addEventListener('pointerdown',e=>{plApertado=true;plApertadoNoCampo=!!e.target?.closest?.('[data-pl-editor]');},true);
+document.addEventListener('pointercancel',()=>{plApertado=false;plApertadoNoCampo=false;},true);
 document.addEventListener('click',e=>{
- if(!plCelulaAberta()||e.target?.closest?.('[data-pl-editor],dialog'))return;
+ if(!plCelulaAberta()||e.target?.closest?.('[data-pl-editor],dialog')||plApertadoNoCampo)return;
  plConfirmar(true);
 },true);
 document.addEventListener('pointerup',()=>{setTimeout(()=>{
- plApertado=false;
+ plApertado=false;plApertadoNoCampo=false;
  if(!plCelulaAberta())return;
  const ed=document.querySelector('[data-pl-editor]');if(ed&&document.activeElement!==ed)plConfirmar();
 },0);},true);
