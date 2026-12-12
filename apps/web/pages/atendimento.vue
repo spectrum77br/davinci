@@ -207,6 +207,15 @@ function sincronizarUrl() {
   void router.replace({ query })
 }
 watch([aba, selecionada, emailConversa, gerenteAba], sincronizarUrl)
+// M-798: com a página já aberta, o menu "Atendimento" (o `/atendimento` puro: sem ?tab= nem
+// ?conversa=) leva à 1ª aba, como ao entrar — e o F5 depois volta nela. O sincronizarUrl só deixa o
+// endereço sem ?tab= no Gerente, então os dois não brigam.
+function aoVoltarAoEnderecoPuro() {
+  if (route.query.tab || route.query.conversa) return
+  const primeira = abasVisiveis.value[0]?.value
+  if (primeira && aba.value !== primeira) aba.value = primeira
+}
+watch(() => [route.query.tab, route.query.conversa], aoVoltarAoEnderecoPuro)
 
 // ─── resumo (contadores, lojas, flags) ──────────────────────────────────────
 const resumo = ref<Resumo | null>(null)

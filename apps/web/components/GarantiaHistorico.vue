@@ -229,7 +229,8 @@ function protocoloDa(m: HistoricoMensagem): string | null {
   return conversaPorId.value.get(m.conversa_id)?.protocolo || null
 }
 function linkDa(m: HistoricoMensagem): string {
-  return conversaPorId.value.get(m.conversa_id)?.link || '/atendimento'
+  // M-798: o `/atendimento` puro abre no Gerente; sem o link da conversa, a Caixa.
+  return conversaPorId.value.get(m.conversa_id)?.link || '/atendimento?tab=caixa'
 }
 const sacAberto = ref<Set<string>>(new Set())
 function alternarSac(id: string) {

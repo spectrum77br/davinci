@@ -499,9 +499,13 @@ async def _devolver_avisos(chaves: list[str]) -> None:
 
 
 def _link_da_tela(conversa_id: UUID | None = None) -> str:
-    """A caixa do DaVinci (`app_url`); com id, já aberta na conversa (`?conversa=`)."""
+    """A caixa do DaVinci (`app_url`); com id, já aberta na conversa (`?conversa=`).
+
+    Sem id, `?tab=caixa`: desde a M-798 (11/12/2026) o `/atendimento` puro abre no Gerente, e o
+    aviso de prazos manda para a Caixa (o filtro "vencendo" fica lá).
+    """
     base = (get_settings().app_url or "").rstrip("/")
-    return f"{base}/atendimento" + (f"?conversa={conversa_id}" if conversa_id else "")
+    return f"{base}/atendimento" + (f"?conversa={conversa_id}" if conversa_id else "?tab=caixa")
 
 
 def _linha_do_aviso(c: AtendimentoConversa, prazo: datetime, nivel: str) -> str:

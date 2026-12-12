@@ -107,6 +107,24 @@ assert.match(servico, /AREA_ATENDIMENTO: "\/atendimento\?tab=gerente&gerente=res
   assert.deepEqual(url('caixa', {}, { selecionada: 'c-1' }), { tab: 'caixa', conversa: 'c-1' }, 'Caixa com a conversa aberta')
   assert.deepEqual(url('metricas', { conversa: 'c-1' }), { tab: 'metricas' })
   assert.deepEqual(url('mail', {}, { email: 'e-1' }), { tab: 'mail', conversa: 'e-1' })
+  // M-798: o menu "Atendimento" com a página aberta (endereço sem ?tab= nem ?conversa=) volta à 1ª aba.
+  assert.match(pagina, /\nwatch\(\(\) => \[route\.query\.tab, route\.query\.conversa\], aoVoltarAoEnderecoPuro\)\n/)
+  const j = pagina.indexOf('function aoVoltarAoEnderecoPuro() {')
+  const k = pagina.indexOf('\nwatch(() => [route.query.tab', j)
+  assert.ok(j > 0 && k > j)
+  const volta = ts.transpileModule(pagina.slice(j, k), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const depois = (abaAtual, query, primeira = 'gerente') => {
+    const aba = { value: abaAtual }
+    new Function('route', 'aba', 'abasVisiveis', `${volta}\naoVoltarAoEnderecoPuro()`)({ query }, aba, { value: primeira ? [{ value: primeira }, { value: 'caixa' }] : [] })
+    return aba.value
+  }
+  assert.equal(depois('caixa', {}), 'gerente', 'na Caixa, o menu leva ao Gerente')
+  assert.equal(depois('metricas', { gerente: 'tarefas' }), 'gerente')
+  assert.equal(depois('caixa', { tab: 'caixa' }), 'caixa', 'o endereço que a Caixa grava não mexe')
+  assert.equal(depois('caixa', { conversa: 'c-1' }), 'caixa', 'link de conversa não tira da Caixa')
+  assert.equal(depois('mail', { tab: 'mail', conversa: 'e-1' }), 'mail')
+  assert.equal(depois('gerente', { gerente: 'resumo' }), 'gerente')
+  assert.equal(depois('metricas', {}, 'caixa'), 'caixa', 'sem a aba Gerente na tela, a 1ª é a Caixa')
 }
 
 console.log('ok: atendimento-gerente-m730')
