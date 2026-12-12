@@ -4,6 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { ChevronDown, ChevronLeft, ChevronRight, Download, FileDown, FileText, Loader2, RefreshCw, Search, Send, Truck, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { codigoDaPlataforma, usePlataformas } from '~/composables/usePlataformas'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 import { isoDateBrt, isoToday } from '~/lib/date'
 
@@ -18,6 +19,9 @@ import { isoDateBrt, isoToday } from '~/lib/date'
 //     com os mesmos botões XML/PDF. Sem essa permissão a tela nem pede: as notas ficam "—".
 // Pela Data do envio entram também os enviados que só a Notas fiscais tem (os mesmos pedidos dela).
 // A Logística › Notas fiscais (components/NotasFiscaisPainel.vue) continua igual.
+// M-772 (Prévia 144): a plataforma segue Cadastros › Contas › Plataforma (M-756). O servidor manda o
+// código (`plataforma_codigo`) e o Nome do cadastro (`plataforma`); o filtro Plataforma tem só as das
+// linhas, na ordem do cadastro (as de fora no fim, em A–Z), e compara pelo código.
 
 definePageMeta({
   middleware: ['permission'],
@@ -40,6 +44,8 @@ type Row = {
   pedido_bling: string
   pedido_marketplace: string | null
   plataforma: string | null
+  // M-772: o código da plataforma da conta (a chave do filtro); `plataforma` é o Nome do cadastro.
+  plataforma_codigo?: string | null
   conta: string | null
   status_bling: string | null
   status_faturamento: string
@@ -216,15 +222,14 @@ function erroDaApi(e: any): string {
   return d || e?.message || 'erro'
 }
 
-// O rótulo que o servidor do Faturamento dá à plataforma (nf.py, _sql_faturamento), para os enviados
-// que só a Notas fiscais tem (ela manda o código).
-const ROTULO_PLATAFORMA: Record<string, string> = {
-  ml: 'Mercado Livre', shopee: 'Shopee', amazon: 'Amazon', tiktok: 'TikTok', magalu: 'Magalu',
-  aliexpress: 'AliExpress', shein: 'Shein', temu: 'Temu',
-}
+// M-772: o nome da plataforma dos enviados que só a Notas fiscais tem (ela manda o código) é o mesmo
+// que o servidor do Faturamento dá (nf.py, _com_plataforma): o Nome do cadastro e, fora dele, o código
+// com a 1ª letra maiúscula. Até 11/12 era uma cópia fixa de 8 nomes (ML "Mercado Livre").
+const cadastroPlataformas = usePlataformas()
 function rotuloPlataforma(codigo: string | null): string | null {
   if (!codigo) return null
-  return ROTULO_PLATAFORMA[codigo] ?? codigo.replace(/\w+/g, (p) => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase())
+  const antes = codigo.replace(/\w+/g, (p) => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase())
+  return cadastroPlataformas.nome(codigo, antes)
 }
 
 // O dia do envio da Notas fiscais: com etiqueta é o horário dela (UTC), então o dia é o de Brasília
@@ -261,6 +266,7 @@ function juntar(fat: Row[], notas: NotaLinha[], por: PorData): Linha[] {
         pedido_bling: n.pedido_bling,
         pedido_marketplace: n.pedido_marketplace,
         plataforma: rotuloPlataforma(n.plataforma),
+        plataforma_codigo: codigoDaPlataforma(n.plataforma) || null,
         conta: n.loja,
         status_bling: null,
         status_faturamento: '',
@@ -306,6 +312,8 @@ async function load() {
   const [fat, notas] = await Promise.allSettled([
     api<Row[]>(`/api/nf-cadastro/faturamento?por=${por}&de=${i.de}&ate=${i.ate}&limit=${LIMITE}`),
     veNotas.value ? lerNotas(por, i.de, i.ate) : Promise.resolve([] as NotaLinha[]),
+    // M-772: o cadastro de Plataformas lido antes de juntar (o nome dos enviados só da Notas fiscais).
+    cadastroPlataformas.carregar(false),
   ])
   if (minha !== leitura) return // outra leitura (Data trocada) já começou
   if (fat.status === 'rejected') {
@@ -376,7 +384,24 @@ function notasDe(r: Linha): string {
   if (r.nf_embalagem) return 'sem_produto'
   return 'nenhuma'
 }
-const plataformasPresentes = computed(() => opcoesDe(rows.value.map((r) => r.plataforma)))
+// M-772: Plataforma pelo código (o valor) com o Nome do cadastro (o texto), só as das linhas, na ordem
+// do cadastro; as de fora dele no fim, em A–Z; "—" (sem plataforma) por último.
+// (Servidor de antes, sem `plataforma_codigo`: o texto da plataforma.)
+const codigoDe = (r: Row) => r.plataforma_codigo ?? r.plataforma ?? ''
+const plataformasPresentes = computed<Opcao[]>(() => {
+  const vistas = new Map<string, string>()
+  let sem = false
+  for (const r of rows.value) {
+    const codigo = codigoDe(r)
+    if (!codigo.trim()) sem = true
+    else if (!vistas.has(codigo)) vistas.set(codigo, r.plataforma || codigo)
+  }
+  const lista = [...vistas]
+    .map(([valor, rotulo]) => ({ valor, rotulo, ordem: cadastroPlataformas.ordem(valor) }))
+    .sort((a, b) => a.ordem - b.ordem || a.rotulo.localeCompare(b.rotulo, 'pt-BR', { sensitivity: 'base' }))
+    .map(({ valor, rotulo }) => ({ valor, rotulo }))
+  return sem ? [...lista, { valor: SEM, rotulo: SEM }] : lista
+})
 const contasPresentes = computed(() => opcoesDe(rows.value.map((r) => r.conta)))
 const situacoesPresentes = computed(() => opcoesDe(rows.value.map((r) => r.status_bling)))
 const faturamentosPresentes = computed(() => opcoesDe(rows.value.map(rotuloFaturamento)))
@@ -440,7 +465,7 @@ const filteredRows = computed(() => {
   }
   const ou = (v: string | null | undefined) => (v && v.trim() ? v : SEM)
   return rows.value.filter((r) => {
-    if (fora.plataforma.has(ou(r.plataforma))) return false
+    if (fora.plataforma.has(ou(codigoDe(r)))) return false
     if (fora.contas.has(ou(r.conta))) return false
     if (fora.situacao.has(ou(r.status_bling))) return false
     if (fora.faturamento.has(rotuloFaturamento(r))) return false

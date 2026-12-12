@@ -15,6 +15,11 @@ teste. Só dados FALSOS.
 - a gravação muda só tecnico/servico/custo_manutencao, com o Histórico (gatilho + evento), sem
   mexer no Reembolso, no estoque ou no Bling; Valor aceito e recusado; nome fora do cadastro;
 - a migration 0601 sobe igual ao modelo e desce.
+- M-772: a plataforma pelo cadastro de Plataformas (services/plataformas.py, M-756): `plataforma`
+  com o Nome do cadastro e `plataforma_codigo` com o código; o marketplace da loja; sem loja, a 1ª
+  palavra da conta pelos apelidos ('mercado', 'meli'), pelo código ou pelo Nome (sem diferenciar
+  maiúsculas); fora do cadastro, None. O cadastro é o de mentira do teste (`cadastro`), lido uma
+  vez por chamada da lista.
 """
 
 # ruff: noqa: S608
@@ -52,6 +57,7 @@ from app.models.produto_regras import ProdutoRegra
 from app.security.jwt import issue_session_token
 from app.services import erp_acesso
 from app.services import pedido_manutencao as pm
+from app.services.plataformas import RESERVA_PLATAFORMAS
 from app.services.pricing import linhas_do_cadastro_leitura as leitura
 
 ROTA = "/api/pedidos-venda/manutencao"
@@ -89,6 +95,23 @@ def estoque(monkeypatch):
         return estado["texto"]
 
     monkeypatch.setattr(leitura, "buscar_produtos_do_erp", _buscar)
+    return estado
+
+
+@pytest.fixture(autouse=True)
+def cadastro(monkeypatch):
+    """M-772: o cadastro de Plataformas de mentira (as 11 de hoje; cada teste pode renomear,
+    incluir ou tirar), no lugar da leitura do banco que a rota faz. `lidas` guarda a sessão de
+    cada leitura."""
+    from app.routers import pedido_manutencao as rota
+
+    estado = {"lista": [dict(p) for p in RESERVA_PLATAFORMAS], "lidas": []}
+
+    async def _ler(session=None):
+        estado["lidas"].append(session)
+        return [dict(p) for p in estado["lista"]]
+
+    monkeypatch.setattr(rota, "plataformas_do_cadastro", _ler)
     return estado
 
 
@@ -213,9 +236,12 @@ async def test_lista_pendentes_e_finalizados_com_codigo_e_custo_pelo_estoque(
     # Nenhum código com a tag de envio na lista (nem o do lançamento à parte).
     for item in itens.values():
         assert "sku" not in item and "codigo_dica" not in item
-    assert {k: ia[k] for k in ("pedido_marketplace", "plataforma", "conta", "data")} == {
+    assert {
+        k: ia[k] for k in ("pedido_marketplace", "plataforma", "plataforma_codigo", "conta", "data")
+    } == {
         "pedido_marketplace": "2000018509205724",
         "plataforma": "Shopee",
+        "plataforma_codigo": "shopee",
         "conta": "Shopee ATV",
         "data": "2026-12-07",
     }
@@ -242,13 +268,14 @@ async def test_lista_pendentes_e_finalizados_com_codigo_e_custo_pelo_estoque(
     # A dica da coluna Finalizado: o código sem a tag, o armazém à parte.
     assert ib["finalizado_resumo"] == "Resolvido em 09/12/2026. dg023 voltou Novo ao armazém ra"
     # c) sem cadastro: o código sem a tag e o custo gravado; sem pedido do sistema, a conta diz a
-    # plataforma.
+    # plataforma (M-772: o Nome do cadastro, "ML").
     assert (ic["codigo"], ic["custo"], ic["custo_dica"], ic["plataforma"]) == (
         "dg1017",
         55.5,
         "dg1017 não tem cadastro no Estoque: custo gravado na Devolução",
-        "Mercado Livre",
+        "ML",
     )
+    assert ic["plataforma_codigo"] == "ml"
     assert (idd["codigo"], idd["custo"], idd["custo_dica"]) == (
         "b030.18",
         100.0,
@@ -293,6 +320,92 @@ async def test_sem_o_estoque_o_custo_fica_vazio_com_o_motivo(client, db, harry, 
 
 def _txt_do_lancamento(d):
     return (d.produtos or "").strip() or None
+
+
+# ================================================================ M-772: a plataforma pelo cadastro
+
+
+async def test_m772_plataforma_pelo_marketplace_da_loja_com_o_nome_do_cadastro(
+    client, db, harry, auth_as, estoque, cadastro
+):
+    await _loja(db, harry)  # Shopee, bling_store_id 990001
+    db.add(BlingOrder(bling_id=95, numero="313700", loja="990001", item_index=0))
+    # A conta diz outra coisa ("ML Fiore"): vale o marketplace da loja do pedido.
+    a = _lanc(pedido_bling="313700", conta="ML Fiore", sku="dg010.pi")
+    db.add(a)
+    await db.commit()
+    auth_as(harry)
+
+    item = (await _por_id(client))[str(a.id)]
+    assert (item["plataforma"], item["plataforma_codigo"]) == ("Shopee", "shopee")
+    assert len(cadastro["lidas"]) == 1 and cadastro["lidas"][0] is not None, "lido uma vez"
+
+    # Renomeada no cadastro: o nome que aparece muda; o código (a chave) não.
+    for p in cadastro["lista"]:
+        if p["codigo"] == "shopee":
+            p["nome"] = "Shopee Brasil"
+    item = (await _por_id(client))[str(a.id)]
+    assert (item["plataforma"], item["plataforma_codigo"]) == ("Shopee Brasil", "shopee")
+    assert len(cadastro["lidas"]) == 2, "uma leitura por chamada da lista"
+
+    # O marketplace fora do cadastro: a 1ª palavra da conta decide ("ML" → ml).
+    cadastro["lista"] = [p for p in cadastro["lista"] if p["codigo"] != "shopee"]
+    item = (await _por_id(client))[str(a.id)]
+    assert (item["plataforma"], item["plataforma_codigo"]) == ("ML", "ml")
+
+
+async def test_m772_sem_loja_a_primeira_palavra_da_conta(
+    client, db, harry, auth_as, estoque, cadastro
+):
+    # Uma plataforma nova no cadastro, com o Nome diferente do código.
+    cadastro["lista"].append({"codigo": "cbahia", "nome": "Casas", "ordem": 12, "simbolo": ""})
+    contas = {
+        "ML Fiore": ("ML", "ml"),  # o código
+        "mercado Livre Atlas": ("ML", "ml"),  # o apelido 'mercado'
+        "MELI teste": ("ML", "ml"),  # o apelido 'meli', sem diferenciar maiúsculas
+        "TIKTOK Loja": ("TikTok", "tiktok"),  # o código em maiúsculas
+        "aliexpress conta": ("AliExpress", "aliexpress"),
+        "casas bahia": ("Casas", "cbahia"),  # o Nome do cadastro
+        "Bahia casas": (None, None),  # só a 1ª palavra conta
+        "Loja Qualquer": (None, None),  # fora do cadastro
+        "Mercadolivre Fiore": (None, None),  # não é apelido da 1ª palavra
+        "": (None, None),  # sem conta
+    }
+    lancs = {
+        conta: _lanc(pedido_marketplace=f"MP{i}", conta=conta, sku="dg010.pi")
+        for i, conta in enumerate(contas)
+    }
+    db.add_all(lancs.values())
+    await db.commit()
+    auth_as(harry)
+
+    itens = await _por_id(client)
+
+    for conta, esperado in contas.items():
+        item = itens[str(lancs[conta].id)]
+        assert (item["plataforma"], item["plataforma_codigo"]) == esperado, conta
+
+
+async def test_m772_apelido_fora_do_cadastro_fica_none(
+    client, db, harry, auth_as, estoque, cadastro
+):
+    # Sem a ml no cadastro, o apelido não inventa plataforma: fora do cadastro continua None.
+    cadastro["lista"] = [p for p in cadastro["lista"] if p["codigo"] != "ml"]
+    a = _lanc(pedido_marketplace="MP1", conta="Mercado Fiore", sku="dg010.pi")
+    b = _lanc(pedido_marketplace="MP2", conta="ML Fiore", sku="dg010.pi")
+    c = _lanc(pedido_marketplace="MP3", conta="Shopee ATV", sku="dg010.pi")
+    db.add_all([a, b, c])
+    await db.commit()
+    auth_as(harry)
+
+    itens = await _por_id(client)
+
+    assert (itens[str(a.id)]["plataforma"], itens[str(a.id)]["plataforma_codigo"]) == (None, None)
+    assert (itens[str(b.id)]["plataforma"], itens[str(b.id)]["plataforma_codigo"]) == (None, None)
+    assert (itens[str(c.id)]["plataforma"], itens[str(c.id)]["plataforma_codigo"]) == (
+        "Shopee",
+        "shopee",
+    )
 
 
 def test_m784_a_descricao_vem_do_cadastro_do_estoque_pelo_numero_do_codigo():

@@ -64,6 +64,11 @@ from app.models import BlingOrder, Devolution, Store, User, UserRole
 from app.services import erp_acesso, reembolsos
 from app.services import manutencao_finalizar as mf
 from app.services import pedido_manutencao as pm
+from app.services.plataformas import (
+    codigo_da_plataforma,
+    nome_da_plataforma,
+    plataformas_do_cadastro,
+)
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
@@ -74,22 +79,10 @@ Grava = Annotated[User, Depends(require_erp_pedidos)]
 
 _BRT = ZoneInfo("America/Sao_Paulo")
 # A plataforma pelo marketplace da loja do pedido; sem loja, pela 1ª palavra da conta
-# ("Shopee ATV").
-NOMES_PLATAFORMA = {
-    "ml": "Mercado Livre",
-    "shopee": "Shopee",
-    "amazon": "Amazon",
-    "tiktok": "TikTok",
-    "temu": "Temu",
-    "shein": "Shein",
-    "magalu": "Magalu",
-    "carrefour": "Carrefour",
-    "aliexpress": "AliExpress",
-    "netshoes": "Netshoes",
-    "site": "Site",
-    "mercado": "Mercado Livre",
-    "meli": "Mercado Livre",
-}
+# ("Shopee ATV"). M-772: o código é a chave e o nome que aparece é o Nome de Cadastros ›
+# Plataformas (services/plataformas.py); a 1ª palavra da conta vale pelo código, pelo Nome do
+# cadastro (sem diferenciar maiúsculas) ou por um destes apelidos.
+APELIDOS_DA_CONTA = {"mercado": "ml", "meli": "ml"}
 VALOR_INVALIDO = "Digite só o número, por exemplo 150,00."
 
 
@@ -106,12 +99,22 @@ def _dia(v: datetime | None) -> str | None:
     return v.astimezone(_BRT).date().isoformat()
 
 
-def _plataforma(marketplace: Any, conta: str) -> str | None:
-    chave = str(getattr(marketplace, "value", marketplace) or "").strip().lower()
-    if chave in NOMES_PLATAFORMA:
-        return NOMES_PLATAFORMA[chave]
-    primeira = conta.split()[0].lower() if conta.split() else ""
-    return NOMES_PLATAFORMA.get(primeira)
+def _codigo_plataforma(marketplace: Any, conta: str, cadastro: list[dict]) -> str | None:
+    """O código da plataforma do lançamento, sempre um do cadastro; fora do cadastro, None."""
+    codigos = {p["codigo"] for p in cadastro}
+    chave = codigo_da_plataforma(getattr(marketplace, "value", marketplace) or "")
+    if chave in codigos:
+        return chave
+    primeira = conta.split()[0].casefold() if conta.split() else ""
+    if not primeira:
+        return None
+    apelido = APELIDOS_DA_CONTA.get(primeira)
+    if apelido in codigos:
+        return apelido
+    for p in cadastro:
+        if primeira in (str(p["codigo"]).casefold(), str(p["nome"]).strip().casefold()):
+            return p["codigo"]
+    return None
 
 
 async def _pedidos(session: AsyncSession, numeros: set[str]) -> dict[str, dict[str, Any]]:
@@ -181,6 +184,8 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
     from app.services.produto_tag_envio import tags_gravadas
     from app.services.sku_tag_envio import tags_de_envio
 
+    # M-772: o cadastro de Plataformas, lido uma vez (o nome de cada linha vem dele).
+    cadastro = await plataformas_do_cadastro(session)
     linhas = (
         (
             await session.execute(
@@ -206,6 +211,7 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
         conta = _txt(d.conta)
         p = pedidos.get(_txt(d.pedido_bling)) or {}
         cc = pm.codigo_e_custo(d.sku, d.quantidade, d.custo_produto, estoque, tags)
+        plataforma = _codigo_plataforma(p.get("marketplace"), conta, cadastro)
         itens.append(
             {
                 "id": str(d.id),
@@ -213,7 +219,9 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
                 "pedido_marketplace": _txt(d.pedido_marketplace)
                 or _txt(p.get("numeroloja"))
                 or None,
-                "plataforma": _plataforma(p.get("marketplace"), conta),
+                # M-772: o Nome do cadastro (a tela mostra e filtra por ele) e o código (a chave).
+                "plataforma": nome_da_plataforma(plataforma, cadastro) if plataforma else None,
+                "plataforma_codigo": plataforma,
                 "conta": conta or _txt(p.get("apelido")) or None,
                 "data": _dia(p.get("data")),
                 # M-784: a Descrição do cadastro do Estoque (pelo número do código); sem cadastro,

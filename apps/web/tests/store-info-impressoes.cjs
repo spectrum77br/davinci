@@ -57,6 +57,9 @@ async function mount(admin) {
   new Function('exports', transpile(fs.readFileSync(path.resolve(__dirname, '../lib/apiError.ts'), 'utf8')))(libErros)
   const pecaDaSelecao = {}
   new Function('exports', 'require', transpile(fs.readFileSync(path.resolve(__dirname, '../composables/useSelecaoLote.ts'), 'utf8')))(pecaDaSelecao, require)
+  // M-772: o cadastro de Plataformas (composables/usePlataformas.ts, o de verdade; sem servidor, a reserva).
+  const pecaDasPlataformas = {}
+  new Function('exports', 'require', transpile(fs.readFileSync(path.resolve(__dirname, '../composables/usePlataformas.ts'), 'utf8')))(pecaDasPlataformas, require)
   const requireMock = (name) => {
     if (name === 'vue') return { ...Vue, withAsyncContext: (fn) => [fn(), () => {}] }
     if (name === '~/lib/categorias') return libCategorias
@@ -67,6 +70,7 @@ async function mount(admin) {
     if (name === '~/composables/useOrdemColunas') return pecaDaOrdem()
     // M-568: a peça de seleção da M-550 (composables/useSelecaoLote.ts), a de verdade.
     if (name === '~/composables/useSelecaoLote') return pecaDaSelecao
+    if (name === '~/composables/usePlataformas') return pecaDasPlataformas
     if (name === 'lucide-vue-next') return new Proxy({}, { get: () => ({ render: () => Vue.h('i') }) })
     // M-757: o campo Plataforma lê o cadastro (composables/usePlataformas.ts, de verdade; sem navegador, as 11).
     if (name === '~/composables/usePlataformas') return plataformasDeVerdade()

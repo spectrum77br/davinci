@@ -6,6 +6,7 @@ import { EM_BRANCO, caixasLigado, nomeEscondido, opcoesDeNomes, passaCaixas, typ
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { usePlataformas } from '~/composables/usePlataformas'
 import { numeroLote, rotaDeLote, useSelecaoLote, type AcaoLote, type ResultadoLote } from '~/composables/useSelecaoLote'
+import { codigoDaPlataforma, usePlataformas } from '~/composables/usePlataformas'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { Plus, RefreshCw, Search, X, Check, Loader2, Eye, EyeOff, Copy, ExternalLink, AlertCircle, Unlink, Link2, Archive, ChevronDown } from 'lucide-vue-next'
 
@@ -208,6 +209,20 @@ async function openStoreTable(row: StoreInfo) {
 // tiradas de circulação, com botão "Ativar" pra reverter).
 const archivedView = ref(false)
 
+// M-772: a coluna Etiqueta mostra o Nome de Cadastros › Plataformas da plataforma da etiqueta
+// (pelo código, pelo Nome ou pelo apelido, sem diferenciar maiúsculas); o texto gravado quando não
+// bate (a mesma regra de NF › Cadastros › Etiqueta).
+const plataformas = usePlataformas()
+function nomeDaEtiqueta(texto: string | null | undefined): string {
+  const t = String(texto ?? '').trim()
+  const lista = plataformas.lista()
+  const achada = t
+    ? lista.find((p) => p.codigo === codigoDaPlataforma(t))
+      ?? lista.find((p) => p.nome.trim().toLocaleLowerCase('pt-BR') === t.toLocaleLowerCase('pt-BR'))
+    : undefined
+  return achada ? achada.nome : String(texto ?? '')
+}
+
 async function load() {
   loading.value = true
   error.value = null
@@ -220,11 +235,12 @@ async function load() {
       api<any[]>('/api/nf-cadastro/etiquetas').catch(() => [] as any[]),
       api<any[]>('/api/nf-cadastro/impressoes').catch(() => [] as any[]),
       api<{ tags_envio: string[] }>('/api/produto-cadastros/listas').catch(() => null),
+      plataformas.carregar().catch(() => undefined), // M-772: o cadastro de Plataformas (o Nome da coluna Etiqueta)
     ])
     items.value = storeInfo
     integrations.value = integs
     faturadores.value = fats.map((f) => ({ id: f.id, label: f.nome }))
-    etiquetas.value = etqs.map((e) => ({ id: e.id, label: e.plataforma }))
+    etiquetas.value = etqs.map((e) => ({ id: e.id, label: nomeDaEtiqueta(e.plataforma) }))
     impressoes.value = imps.map((i) => ({ id: i.id, label: i.tipo }))
     tagsEnvio.value = listas?.tags_envio ?? null
     // M-444: a busca e os filtros (que ficam) valem para a lista que chegou.

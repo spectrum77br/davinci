@@ -121,6 +121,11 @@ from app.services.nf_etiqueta_transform import (
     transformar_etiqueta,
 )
 from app.services.pedido_situacao_historico import ROBO_NF, quem_fez
+from app.services.plataformas import (
+    codigo_da_plataforma,
+    nome_da_plataforma,
+    plataformas_do_cadastro,
+)
 from app.services.prioridade_estoque import aplicar_prioridade_estoque
 
 # Teto do PDF cru da etiqueta que a marionete sobe pra transformação (item 2).
@@ -801,8 +806,9 @@ async def delete_catalogo_mala(
 
 def _sql_faturamento(data_expr: str, janela: str):
     """O SELECT do painel com a data da linha e o recorte de datas trocáveis (M-807). A janela de
-    `dias` de sempre é `_FATURAMENTO_SQL`, letra por letra a de antes. `data_expr` e `janela` são
-    sempre as constantes deste arquivo (nunca texto de quem chama); os valores vão por parâmetro."""
+    `dias` de sempre é `_FATURAMENTO_SQL`. `data_expr` e `janela` são sempre as constantes deste
+    arquivo (nunca texto de quem chama); os valores vão por parâmetro. M-772: sai o VALUES fixo dos
+    nomes; a linha traz o código (`plataforma_codigo`) e o nome vem do cadastro (`_com_plataforma`)."""
     return text(
         f"""
     SELECT * FROM (
@@ -810,7 +816,8 @@ def _sql_faturamento(data_expr: str, janela: str):
             {data_expr}                         AS data,
             bo.numero                             AS pedido_bling,
             bo.numeroloja                         AS pedido_marketplace,
-            COALESCE(pl.label, initcap(si.platform)) AS plataforma,
+            si.platform                           AS plataforma_codigo,
+            initcap(si.platform)                  AS plataforma,
             si.account_name                       AS conta,
             sb.nome                               AS status_bling,
             COALESCE(nf.status_faturamento, 'pendente') AS status_faturamento,
@@ -824,11 +831,6 @@ def _sql_faturamento(data_expr: str, janela: str):
             ON si.bling_store_id::text = bo.loja
         LEFT JOIN "{_SCHEMA}".situacao_bling sb ON sb.id::text = bo.situacao
         LEFT JOIN "{_SCHEMA}".nf_faturamento nf ON nf.pedido_bling = bo.numero
-        LEFT JOIN (VALUES
-            ('ml', 'Mercado Livre'), ('shopee', 'Shopee'), ('amazon', 'Amazon'),
-            ('tiktok', 'TikTok'), ('magalu', 'Magalu'), ('aliexpress', 'AliExpress'),
-            ('shein', 'Shein'), ('temu', 'Temu')
-        ) AS pl(code, label) ON pl.code = si.platform
         WHERE {janela}
           AND bo.numero IS NOT NULL
           AND bo.situacao IS DISTINCT FROM 'excluido'
@@ -910,12 +912,29 @@ async def _faturamento_itens(
     return out
 
 
+class NfFaturamentoLinhaOut(NfFaturamentoRowOut):
+    """M-772: a linha do Painel com o código da plataforma da loja (`plataforma_codigo`: a chave
+    do filtro da tela); `plataforma` é o Nome de Cadastros › Plataformas."""
+
+    plataforma_codigo: str | None = None
+
+
+def _com_plataforma(linha: dict, cadastro: list[dict]) -> dict:
+    """M-772: `plataforma_codigo` = si.platform normalizado ('mercadolivre' → 'ml'); `plataforma`
+    = o Nome do cadastro e, fora do cadastro, o initcap(si.platform) de antes (nada some)."""
+    codigo = codigo_da_plataforma(linha.get("plataforma_codigo") or "") or None
+    linha["plataforma_codigo"] = codigo
+    if codigo:
+        linha["plataforma"] = nome_da_plataforma(codigo, cadastro, padrao=linha.get("plataforma"))
+    return linha
+
+
 # `response_model_exclude_unset`: o campo `bloqueio` (M-302) só sai com alguma chave da falta de
 # DUIMP/NCM ligada; desligadas (como nascem), a linha é a de antes. As outras colunas vêm sempre
 # do SQL (todas "set").
 @router.get(
     "/faturamento",
-    response_model=list[NfFaturamentoRowOut],
+    response_model=list[NfFaturamentoLinhaOut],
     response_model_exclude_unset=True,
 )
 async def list_faturamento(
@@ -926,7 +945,7 @@ async def list_faturamento(
     por: Annotated[Literal["compra", "envio"] | None, Query()] = None,
     de: Annotated[date | None, Query()] = None,
     ate: Annotated[date | None, Query()] = None,
-) -> list[NfFaturamentoRowOut]:
+) -> list[NfFaturamentoLinhaOut]:
     # M-807: com `por` (a barra nova), o período De/Até pelo dia da compra ou do envio e, na linha,
     # o SKU, o Produto e o Valor do próprio pedido e o dia do envio. Sem `por`: a janela de `dias`
     # e a linha de antes (os campos novos nem saem: `response_model_exclude_unset`).
@@ -972,7 +991,9 @@ async def list_faturamento(
             sql = _FATURAMENTO_SQL_ENVIO
             params = {"de": de, "ate": ate, "limit": limit}
         rows = (await session.execute(sql, params)).mappings().all()
-    linhas = [dict(r) for r in rows]
+    # M-772: o cadastro de Plataformas, lido uma vez (o nome de cada linha vem dele).
+    cadastro = await plataformas_do_cadastro(session)
+    linhas = [_com_plataforma(dict(r), cadastro) for r in rows]
     if por is not None and linhas:
         scope = await resolve_team_scope(session, _user)
         lojas = None if scope.unrestricted else set(scope.bling_store_ids)
@@ -984,14 +1005,14 @@ async def list_faturamento(
     # consulta nem o campo. Falha ao ler: `bloqueio` null em todas.
     modos = nf_falta_duimp_ncm.modos_em_vigor()
     if modos.desligadas:
-        return [NfFaturamentoRowOut(**linha) for linha in linhas]
+        return [NfFaturamentoLinhaOut(**linha) for linha in linhas]
     pendentes = [x["pedido_bling"] for x in linhas if x["status_faturamento"] == "pendente"]
     av = await nf_falta_duimp_ncm.avaliar(session, pendentes, modos=modos, avisar=False)
-    out: list[NfFaturamentoRowOut] = []
+    out: list[NfFaturamentoLinhaOut] = []
     for linha in linhas:
         pendente = linha["status_faturamento"] == "pendente"
         b = av.bloqueio(linha["pedido_bling"]) if pendente else None
-        out.append(NfFaturamentoRowOut(**linha, bloqueio=b.painel() if b else None))
+        out.append(NfFaturamentoLinhaOut(**linha, bloqueio=b.painel() if b else None))
     return out
 
 

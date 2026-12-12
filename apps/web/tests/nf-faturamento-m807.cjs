@@ -45,6 +45,12 @@ const pecas = {
   },
   '~/lib/navGroups': { TABS_NF: [] },
   'lucide-vue-next': icons,
+  // M-772: o cadastro de Plataformas (o arquivo de verdade; sem $fetch aqui, fica a reserva da M-756: ML, Shopee…).
+  '~/composables/usePlataformas': (() => {
+    const m = {}
+    new Function('exports', 'require', transpile(fs.readFileSync(path.resolve(__dirname, '../composables/usePlataformas.ts'), 'utf8')))(m, require)
+    return m
+  })(),
 }
 
 // ---------------------------------------------------------------- a API de mentira
@@ -126,7 +132,7 @@ const CSS_ESC = (v) => v.replace(/"/g, '\\"')
 const NF_EMB = { nota_id: 'n-emb-9748', emitente: 'KFA COMERCIO VAREJISTA DE CALCADOS LTDA', cnpj: '12345678000199', numero: '9748', valor: 3.18, data_emissao: '2026-12-11 10:00:00', via: 'pedido', xml_guardado: true }
 const NF_PROD = { nota_id: 'n-prod-1355', emitente: 'COMERCIAL NASCIMENTO', cnpj: '67568697000172', numero: '1355', valor: 158.96, data_emissao: '2026-12-11 10:05:00', via: 'cpf', xml_guardado: false }
 const linhaFat = (n, o = {}) => ({
-  data: '2026-12-11', pedido_bling: String(n), pedido_marketplace: `MP${n}`, plataforma: 'Shopee', conta: 'kfa',
+  data: '2026-12-11', pedido_bling: String(n), pedido_marketplace: `MP${n}`, plataforma: 'Shopee', plataforma_codigo: 'shopee', conta: 'kfa',
   status_bling: 'Em andamento', status_faturamento: 'pendente', erro_faturamento: null, status_etiqueta: 'pendente',
   erro_etiqueta: null, status_impressao: 'pendente', erro_impressao: null, sku: 'x1', produto: 'Produto do pedido',
   valor: 10, data_envio: null, ...o,
@@ -140,8 +146,8 @@ function cenario() {
   fat = [
     linhaFat(313988, { pedido_marketplace: '261212N6U2QYYS', status_faturamento: 'erro', erro_faturamento: 'timeout no Bling', sku: 'b009.18', produto: 'Mala Lisa M2 tamanho 18 - Preto', valor: 158.96, data_envio: '2026-12-11' }),
     linhaFat(313990, { status_bling: 'Em aberto', sku: 'a001, b002', produto: 'Item A | Item B', valor: 300 }),
-    linhaFat(313991, { data: '2026-12-10', plataforma: 'Mercado Livre', conta: 'fiore', status_faturamento: 'ok', data_envio: '2026-12-11' }),
-    linhaFat(313992, { data: '2026-12-09', plataforma: 'Amazon', conta: 'kfa amz', status_faturamento: 'processando', data_envio: '2026-12-10' }),
+    linhaFat(313991, { data: '2026-12-10', plataforma: 'ML', plataforma_codigo: 'ml', conta: 'fiore', status_faturamento: 'ok', data_envio: '2026-12-11' }),
+    linhaFat(313992, { data: '2026-12-09', plataforma: 'Amazon', plataforma_codigo: 'amazon', conta: 'kfa amz', status_faturamento: 'processando', data_envio: '2026-12-10' }),
   ]
   notas = [
     linhaNota(313988, { pedido_marketplace: '261212N6U2QYYS', sku: 'b009.18', produto: 'Mala Lisa M2 tamanho 18 - Preto', valor: 158.96, nf_embalagem: NF_EMB }),
@@ -265,13 +271,15 @@ async function barra() {
 
   // Plataforma: Limpar e marcar uma
   assert.equal(t.filtro('plataforma').dataset.ligado, undefined)
-  assert.deepEqual([...t.menu('plataforma').querySelectorAll('input')].map((i) => i.dataset.opcao), ['Amazon', 'Mercado Livre', 'Shopee'], 'A–Z')
+  // M-772: o valor é o código e o texto o Nome do cadastro, na ordem do cadastro (ML, Shopee, Amazon).
+  assert.deepEqual([...t.menu('plataforma').querySelectorAll('input')].map((i) => i.dataset.opcao), ['ml', 'shopee', 'amazon'], 'na ordem do cadastro')
+  assert.deepEqual([...t.menu('plataforma').querySelectorAll('label')].map((l) => limpo(l.textContent)), ['ML', 'Shopee', 'Amazon'])
   await click(t.menu('plataforma').querySelector('[data-acao="plataforma-limpar"]'))
   assert.deepEqual(t.pedidos(), [])
   assert.equal(t.filtro('plataforma').dataset.ligado, '1')
   assert.ok(t.filtro('plataforma').classList.contains('bg-primary'), 'ligado: cheio na cor do tema')
   assert.match(limpo(t.el.querySelector('[data-vazio]').textContent), /Nenhum pedido com esses filtros/)
-  await marcarCaixa(t.opcao('plataforma', 'Shopee'), true)
+  await marcarCaixa(t.opcao('plataforma', 'shopee'), true)
   assert.deepEqual(t.pedidos(), ['313988', '313990'])
   await click(t.menu('plataforma').querySelector('[data-acao="plataforma-marcar-todas"]'))
   assert.equal(t.pedidos().length, 4)

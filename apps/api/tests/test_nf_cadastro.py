@@ -306,6 +306,8 @@ async def test_painel_faturamento(
     assert "700002" not in pedidos
     row = pedidos["700001"]
     assert row["plataforma"] == "Amazon"
+    # M-772: o código da loja vai junto (a chave do filtro da tela).
+    assert row["plataforma_codigo"] == "amazon"
     assert row["conta"] == "loja-amz"
     assert row["status_bling"] == "Em andamento"
     assert row["pedido_marketplace"] == "123-ABC"

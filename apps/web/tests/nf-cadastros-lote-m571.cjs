@@ -22,6 +22,11 @@
 //  (g) com e sem a permissão de hoje (nf_faturador › editar / excluir; administrador sempre); a
 //      rota inteira recusada (403) e 1.001 marcados;
 //  (h) no fim, sem TESTE-, 8/8/4, e nenhum DELETE de um item.
+// M-772 (11/12/2026): a Plataforma da etiqueta virou a lista de Cadastros › Plataformas (grava o
+// código). Aqui o cadastro de mentira tem as 11 de hoje e TESTE-1…TESTE-4 (códigos teste-1…
+// teste-4): na Etiqueta, o "digitar TESTE-1" vira escolher TESTE-1 na lista, o POST/PATCH leva o
+// código e a lista mostra o Nome (o resto do teste é o mesmo). As regras da lista estão em
+// tests/nf-cadastros-etiqueta-plataforma-m772.cjs.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -60,6 +65,21 @@ function requerer(nome) {
   }
   return libs.get(nome)
 }
+
+// M-772: o cadastro de Plataformas de mentira (o composables/usePlataformas.ts de verdade lê daqui).
+const CADASTRO_PLATAFORMAS = [
+  ['ml', 'ML'], ['shopee', 'Shopee'], ['amazon', 'Amazon'], ['aliexpress', 'AliExpress'], ['temu', 'Temu'],
+  ['tiktok', 'TikTok'], ['shein', 'Shein'], ['magalu', 'Magalu'], ['carrefour', 'Carrefour'], ['netshoes', 'Netshoes'],
+  ['site', 'Site'], ['teste-1', 'TESTE-1'], ['teste-2', 'TESTE-2'], ['teste-3', 'TESTE-3'], ['teste-4', 'TESTE-4'],
+].map(([codigo, nome], i) => ({ codigo, nome, ordem: i + 1, simbolo: '' }))
+const servirPlataformas = async (url) => {
+  assert.equal(url, '/api/plataformas')
+  return { ok: true, status: 200, json: async () => structuredClone(CADASTRO_PLATAFORMAS) }
+}
+globalThis.fetch = servirPlataformas
+globalThis.$fetch = async (url) => (await servirPlataformas(url)).json()
+// O que a etiqueta grava para o nome escolhido (o código); nas outras sub-abas, o próprio texto.
+const gravado = (tipo, nome) => (tipo === 'etiqueta' ? CADASTRO_PLATAFORMAS.find((p) => p.nome === nome)?.codigo ?? nome : nome)
 
 // O mundo de cada montagem (a pessoa e o servidor dublê) — as auto-importações do Nuxt leem daqui.
 let G = null
@@ -166,7 +186,7 @@ function mundo({ user, recusar = [], rotaRecusa = null, nFat = 8 } = {}) {
       for (const id of b.ids) {
         const lista = w.dados[b.tipo]
         const x = lista.find((y) => y.id === id) // só na tabela do tipo
-        if (!x || w.recusar.has(x[a.campo])) recusados.push({ id, nome: x ? x[a.campo] : id, motivo: a.sumiu })
+        if (!x || [...w.recusar].some((n) => gravado(b.tipo, n) === x[a.campo])) recusados.push({ id, nome: x ? x[a.campo] : id, motivo: a.sumiu })
         else {
           w.dados[b.tipo] = lista.filter((y) => y.id !== id)
           excluidos.push(id)
@@ -244,22 +264,33 @@ async function montar(w) {
     s.dispatchEvent(new window.Event('input'))
     await esperar()
   }
+  // O campo obrigatório da janela: o texto (Faturador, Impressão) ou, na Etiqueta (M-772), a
+  // plataforma escolhida na lista pelo Nome.
+  const preencher = async (m, tipo, nome) => {
+    if (tipo !== 'etiqueta') return digitar(m.querySelector(`input[placeholder="${ABAS[tipo].placeholder}"]`), nome)
+    const s = m.querySelector('select[data-etq-plataforma]')
+    const op = [...s.options].find((o) => texto(o) === nome)
+    assert.ok(op, `a opção ${nome} existe`)
+    s.value = op.value
+    s.dispatchEvent(new window.Event('change'))
+    await esperar()
+  }
   // + Incluir → a janela do criar de hoje da sub-aba → Criar.
   const criar = async (tipo, nome) => {
     await clicar('[data-acao="incluir"]')
     const m = modal(ABAS[tipo].nova)
     assert.ok(m, `a janela "${ABAS[tipo].nova}" abriu`)
-    await digitar(m.querySelector(`input[placeholder="${ABAS[tipo].placeholder}"]`), nome)
+    await preencher(m, tipo, nome)
     await clicar(botao(m, 'Criar'))
     assert.equal(modal(ABAS[tipo].nova), null, 'a janela fechou')
   }
   return {
-    el, $, $$, clicar, aba, linhas, linha, caixa, marcadas, contador, lixeira, modal, botao, digitar, criar, avisos,
+    el, $, $$, clicar, aba, linhas, linha, caixa, marcadas, contador, lixeira, modal, botao, digitar, preencher, criar, avisos,
     fechar: () => { app.unmount(); el.remove() },
   }
 }
 const marcar = async (t, nomes) => { for (const n of nomes) await t.clicar(t.caixa(n)) }
-const testes = (w, tipo) => w.dados[tipo].filter((x) => String(x[ABAS[tipo].campo]).startsWith('TESTE-'))
+const testes = (w, tipo) => w.dados[tipo].filter((x) => String(x[ABAS[tipo].campo]).startsWith(tipo === 'etiqueta' ? 'teste-' : 'TESTE-'))
 
 const ADMIN = { id: 'u-adm', role: 'admin', email: 'adm@teste', permissions: {} }
 const SO_VE = { id: 'u-ve', role: 'user', email: 've@teste', permissions: { nf_faturador: { view: true } } }
@@ -363,7 +394,7 @@ const EXCLUI = { id: 'u-exclui', role: 'user', email: 'exclui@teste', permission
     await t.criar(tipo, 'TESTE-1')
     await t.criar(tipo, 'TESTE-2')
     const posts = w.chamadas.filter(([m, u]) => m === 'POST' && u === `/api/nf-cadastro/${a.rota}`)
-    assert.deepEqual(posts.map(([, , b]) => b[a.campo]), ['TESTE-1', 'TESTE-2'], `${tipo}: o POST de sempre`)
+    assert.deepEqual(posts.map(([, , b]) => b[a.campo]), ['TESTE-1', 'TESTE-2'].map((n) => gravado(tipo, n)), `${tipo}: o POST de sempre`)
     assert.equal(t.contador(), a.contador(a.total + 2, 0), `${tipo}: o contador subiu 2`)
 
     // (c) a linha abre a edição de hoje, sem "remover"; salva como hoje. A caixinha não abre.
@@ -373,12 +404,13 @@ const EXCLUI = { id: 'u-exclui', role: 'user', email: 'exclui@teste', permission
     const botoes = [...ed.querySelectorAll('button')].map(texto)
     assert.ok(!botoes.some((b) => /remover|excluir/i.test(b)), `${tipo}: sem o "remover": ${botoes}`)
     assert.ok(botoes.includes('Salvar') && botoes.includes('cancelar'), 'o resto da janela fica')
-    await t.digitar(ed.querySelector(`input[placeholder="${a.placeholder}"]`), 'TESTE-1')
+    if (tipo === 'etiqueta') assert.equal(ed.querySelector('select[data-etq-plataforma]').value, 'teste-1', 'a etiqueta abre com a plataforma dela')
+    await t.preencher(ed, tipo, 'TESTE-1')
     await t.clicar(t.botao(ed, 'Salvar'))
     const patch = w.chamadas.filter(([m]) => m === 'PATCH')
     assert.equal(patch.length, 1, `${tipo}: salva como hoje`)
     assert.equal(patch[0][1], `/api/nf-cadastro/${a.rota}/${tipo}-novo-1`)
-    assert.equal(patch[0][2][a.campo], 'TESTE-1')
+    assert.equal(patch[0][2][a.campo], gravado(tipo, 'TESTE-1'))
     assert.equal(t.modal(a.editar), null, 'a janela fechou ao salvar')
     await t.clicar(t.caixa('TESTE-1'))
     assert.equal(t.modal(a.editar), null, `${tipo}: a caixinha não abre a janela`)

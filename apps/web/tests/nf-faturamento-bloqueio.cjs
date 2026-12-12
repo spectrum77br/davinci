@@ -100,12 +100,23 @@ function carregar(ligada) {
     useAuthStore: () => auth,
   }
   const mod = { exports: {} }
-  const req = (n) => (n === 'lucide-vue-next' ? icons : n === '~/lib/navGroups' ? { TABS_NF: [] } : n in pecas ? pecas[n] : require(n))
+  const req = (n) => (n === 'lucide-vue-next' ? icons : n === '~/lib/navGroups' ? { TABS_NF: [] } : n === '~/composables/usePlataformas' ? pecaDasPlataformas() : n in pecas ? pecas[n] : require(n))
   new Function('require', 'module', 'exports', ...Object.keys(globals), transpile(source))(req, mod, mod.exports, ...Object.values(globals))
   return mod.exports
 }
 
+// M-772: o cadastro de Plataformas (composables/usePlataformas.ts, o de verdade), uma vez por processo.
+let plataformasLidas = null
+function pecaDasPlataformas() {
+  if (!plataformasLidas) {
+    plataformasLidas = {}
+    new Function('exports', 'require', transpile(fs.readFileSync(path.resolve(__dirname, '../composables/usePlataformas.ts'), 'utf8')))(plataformasLidas, require)
+  }
+  return plataformasLidas
+}
 globalThis.fetch = async (url, opts) => {
+  // M-772: a leitura do cadastro de Plataformas (as 11 de hoje) não entra nas chamadas da tela.
+  if (url === '/api/plataformas') return { ok: true, status: 200, json: async () => [['ml', 'ML'], ['shopee', 'Shopee'], ['amazon', 'Amazon'], ['aliexpress', 'AliExpress'], ['temu', 'Temu'], ['tiktok', 'TikTok'], ['shein', 'Shein'], ['magalu', 'Magalu'], ['carrefour', 'Carrefour'], ['netshoes', 'Netshoes'], ['site', 'Site']].map(([codigo, nome], i) => ({ codigo, nome, ordem: i + 1, simbolo: '' })) }
   chamadas.push({ url, method: opts?.method || 'GET', body: opts?.body })
   assert.equal(url, '/api/nf-cadastro/faturamento/gerar-planilha')
   const r = planilhaResp

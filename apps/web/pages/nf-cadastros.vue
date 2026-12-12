@@ -21,6 +21,7 @@ import { PopoverRoot, PopoverTrigger, PopoverPortal, PopoverContent } from 'reka
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { ChevronDown, Plus, RefreshCw, X, Lock, Eye, EyeOff } from 'lucide-vue-next'
 import { numeroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
+import { codigoDaPlataforma, usePlataformas } from '~/composables/usePlataformas'
 
 definePageMeta({
   middleware: ['permission'],
@@ -246,6 +247,39 @@ const etqForm = ref<EtqForm>(emptyEtq())
 const etqEditing = ref<Etiqueta | null>(null)
 const etqShowNew = ref(false)
 
+// M-772: a Plataforma da etiqueta é uma das de Cadastros › Plataformas e grava o código (ml,
+// shopee…). A etiqueta antiga (texto livre) vale pelo código, pelo Nome ou pelo apelido
+// ("Mercado Livre"), sem diferenciar maiúsculas; se não bate, o texto gravado continua aparecendo.
+// Nada é migrado: o texto antigo só vira código quando alguém salva.
+const plataformas = usePlataformas()
+function plataformaDaEtiqueta(texto: string | null | undefined): string | null {
+  const t = String(texto ?? '').trim()
+  if (!t) return null
+  const lista = plataformas.lista()
+  const codigo = codigoDaPlataforma(t)
+  const nome = t.toLocaleLowerCase('pt-BR')
+  const achada = lista.find((p) => p.codigo === codigo)
+    ?? lista.find((p) => p.nome.trim().toLocaleLowerCase('pt-BR') === nome)
+  return achada?.codigo ?? null
+}
+// O que a lista mostra: o Nome do cadastro; o texto gravado quando não bate.
+function nomeDaEtiqueta(texto: string | null | undefined): string {
+  const codigo = plataformaDaEtiqueta(texto)
+  return codigo ? plataformas.nome(codigo) : String(texto ?? '')
+}
+// As opções do campo: as do cadastro em A–Z pelo Nome (como o + Incluir da Contas); a etiqueta
+// aberta com texto que não bate ganha a opção extra com o texto dela, para não sumir.
+const etqPlataformaOpcoes = computed(() => {
+  const opcoes = plataformas.lista()
+    .map((p) => ({ value: p.codigo, label: p.nome }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'))
+  const antiga = etqEditing.value?.plataforma?.trim() || ''
+  if (antiga && !plataformaDaEtiqueta(antiga) && !opcoes.some((o) => o.value === antiga)) {
+    opcoes.push({ value: antiga, label: antiga })
+  }
+  return opcoes
+})
+
 function buildEtqBody(f: EtqForm) {
   return {
     plataforma: f.plataforma.trim(),
@@ -258,7 +292,7 @@ function buildEtqBody(f: EtqForm) {
 function openEtqNew() { etqForm.value = emptyEtq(); saveErr.value = null; etqShowNew.value = true }
 function openEtqEdit(e: Etiqueta) {
   etqEditing.value = e
-  etqForm.value = { plataforma: e.plataforma, modo: e.modo || '', ads_power: e.ads_power || '', observacao: e.observacao || '', sort_order: String(e.sort_order ?? 0) }
+  etqForm.value = { plataforma: plataformaDaEtiqueta(e.plataforma) ?? (e.plataforma || '').trim(), modo: e.modo || '', ads_power: e.ads_power || '', observacao: e.observacao || '', sort_order: String(e.sort_order ?? 0) }
   saveErr.value = null
 }
 async function createEtq() {
@@ -281,7 +315,7 @@ async function loadEtiquetas() {
 const sortedEtiquetas = computed(() =>
   [...etiquetas.value].sort((a, b) =>
     a.sort_order !== b.sort_order ? a.sort_order - b.sort_order
-      : (a.plataforma || '').localeCompare(b.plataforma || '', 'pt-BR', { sensitivity: 'base', numeric: true })),
+      : nomeDaEtiqueta(a.plataforma).localeCompare(nomeDaEtiqueta(b.plataforma), 'pt-BR', { sensitivity: 'base', numeric: true })),
 )
 function etqModoLabel(m: string | null) { return ETQ_MODO_OPTIONS.find((o) => o.value === (m || ''))?.label || m || '—' }
 
@@ -395,7 +429,7 @@ const layoutFat = useLayoutCadastro<Faturador>('faturador', [
   { chave: 'has_senha', rotulo: 'Senha', texto: () => '—' },
 ])
 const layoutEtq = useLayoutCadastro<Etiqueta>('etiqueta', [
-  { chave: 'plataforma', rotulo: 'Plataforma', esquerda: true, texto: e => e.plataforma },
+  { chave: 'plataforma', rotulo: 'Plataforma', esquerda: true, texto: e => nomeDaEtiqueta(e.plataforma) },
   { chave: 'modo', rotulo: 'Regra', texto: e => etqModoLabel(e.modo) },
   { chave: 'ads_power', rotulo: 'AdsPower', texto: e => e.ads_power || '—' },
   { chave: 'observacao', rotulo: 'Observação', esquerda: true, texto: e => e.observacao || '—' },
@@ -453,7 +487,7 @@ const loteEtq = rotaDeLote<Etiqueta>({ api, url: URL_LOTE, idDe: (e) => e.id, co
 const selEtq = useSelecaoLote<Etiqueta>({
   itens: sortedEtiquetas,
   idDe: (e) => e.id,
-  nomeDe: (e) => e.plataforma,
+  nomeDe: (e) => nomeDaEtiqueta(e.plataforma),
   singular: 'etiqueta',
   plural: 'etiquetas',
   genero: 'a', // "8 etiquetas · 0 selecionadas", "2 excluídas"
@@ -832,7 +866,13 @@ await loadCurrent()
           <Button class="ml-auto" size="sm" variant="ghost" @click="etqShowNew = false; etqEditing = null"><X class="size-4" /></Button>
         </div>
         <div class="space-y-3">
-          <div><Label>Plataforma *</Label><Input v-model="etqForm.plataforma" placeholder="ex: amazon, ml, shopee" /></div>
+          <div><Label>Plataforma *</Label>
+            <!-- M-772: a lista de Cadastros › Plataformas (grava o código). -->
+            <select v-model="etqForm.plataforma" class="w-full rounded-md border bg-background px-2 py-1.5 text-sm" data-etq-plataforma>
+              <option value="" disabled>Escolha a plataforma</option>
+              <option v-for="o in etqPlataformaOpcoes" :key="o.value" :value="o.value">{{ o.label }}</option>
+            </select>
+          </div>
           <div><Label>Regra</Label>
             <select v-model="etqForm.modo" class="w-full rounded-md border bg-background px-2 py-1.5 text-sm">
               <option v-for="o in ETQ_MODO_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
