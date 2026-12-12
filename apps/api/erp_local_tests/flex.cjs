@@ -14,6 +14,11 @@ const {JSDOM}=webRequire('jsdom');
 const assets=path.resolve(__dirname,'../app/erp_local/static');
 const html=fs.readFileSync(path.join(assets,'index.html'),'utf8');
 const code=[...html.matchAll(/<script src="\/assets\/([^"]+)"/g)].map(m=>fs.readFileSync(path.join(assets,m[1]),'utf8')).join('\n');
+// M-792 (11/12/2026): a tela Pedidos abre na subaba de ENTRADA (o Gerente; sem ele, a 1ª que a pessoa vê: aqui, o ERP
+// sem o portão do DaVinci, a Manutenção). Os testes deste arquivo são da lista da Pedidos: ela já começa na subaba
+// Pedidos, como se a pessoa tivesse clicado nela.
+const codeNaPedidos=code.replace("let pvSubaba=null;","let pvSubaba='pedidos';");
+if(codeNaPedidos===code)throw new Error('pedidos2.js: a subaba nasce null (ainda não decidida)');
 const realCss=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');
 const doms=new Set();
 afterEach(()=>{for(const dom of doms)dom.window.close();doms.clear();});
@@ -38,7 +43,7 @@ async function setup(opts={}){
  if(opts.visivel)Object.defineProperty(d,'visibilityState',{value:'visible',configurable:true});
  w.URL.createObjectURL=()=>'blob:x';w.URL.revokeObjectURL=()=>{};
  // (No mesmo eval: em modo estrito as variáveis das telas só existem dentro dele.)
- w.eval(code+'\n;fpTkEspaco=0;fpTkPausa=0;fpMotorEspera=0;window.__vista=v=>pvTrocarVista(v);');await settle();
+ w.eval(codeNaPedidos+'\n;fpTkEspaco=0;fpTkPausa=0;fpMotorEspera=0;window.__vista=v=>pvTrocarVista(v);');await settle();
  const e={dom,w,d,f,fx};
  e.pai=pai?pai.window.document.documentElement:null;e.tema=()=>d.documentElement.getAttribute('data-tema');e.cor=nome=>w.getComputedStyle(d.documentElement).getPropertyValue(nome).trim();
  e.calls=(p,method)=>f.calls.filter(c=>c.path===p&&(!method||c.method===method));

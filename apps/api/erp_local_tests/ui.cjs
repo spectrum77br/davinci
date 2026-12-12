@@ -2016,6 +2016,8 @@ test('M-121: z0400 in Produtos 2 (modo Consulta) — on the product line only th
   // As outras telas continuam com o Atualizar do canto (o Pedidos 2, desde a M-176, tem o da barra).
   d.querySelector('nav [data-page=stock]').click();assert.ok(visible().includes('Atualizar'));
   d.querySelector('nav [data-page=orders]').click();assert.ok(!visible().includes('Atualizar'));
+  // M-792: o menu abre na subaba de entrada (aqui, sem o portal, a Manutenção); a barra é a da subaba Pedidos.
+  d.querySelector('[data-pv-subaba="pedidos"]').click();assert.ok(!visible().includes('Atualizar'));
   assert.equal(d.querySelector('#pv-bar [data-pv-refresh]').textContent.trim(),'Atualizar');
 });
 
@@ -10895,6 +10897,9 @@ test('read sales can be picked and the Disponível label prints that sale; the R
   dom.window.eval("salesView='store'");
   d.querySelector('[data-sales-view="store"]').click();
   await new Promise(r=>setTimeout(r,20));
+  // M-792: a fileira abre na subaba de entrada (aqui, sem o portal, a Manutenção); a lista é a da subaba Pedidos.
+  d.querySelector('[data-pv-subaba="pedidos"]').click();
+  await new Promise(r=>setTimeout(r,20));
   // A coluna Etiqueta entra pelo Layout (começa desmarcada). M-786: o Layout não tem mais a Rastreamento.
   d.querySelector('[data-pv-menu="layout"]').click();
   assert.equal(d.querySelector('[data-pv-column="rastreamento"]'),null);
@@ -10919,6 +10924,9 @@ test('Temu sales from the Bling copy show without labels, tracking or detail',as
   d.querySelector('[data-menu-target="orders"]')?.click();
   dom.window.eval("salesView='store'");
   d.querySelector('[data-sales-view="store"]').click();
+  await new Promise(r=>setTimeout(r,20));
+  // M-792: a fileira abre na subaba de entrada (aqui, sem o portal, a Manutenção); a lista é a da subaba Pedidos.
+  d.querySelector('[data-pv-subaba="pedidos"]').click();
   await new Promise(r=>setTimeout(r,20));
   assert.ok(d.body.textContent.includes('PO-029-1'));
   // 30/11/2026: o pedido é o da conta. M-786: o Número do sistema e o Rastreamento saíram da tela e do Layout.
@@ -11271,6 +11279,10 @@ test('inside DaVinci (embed=1) only the screen shows, and #orders/store opens th
   const orders=await setup({consulta},'http://127.0.0.1:8765/erp?embed=1#orders/store');
   // M-176 (29/11/2026): a lista das contas, sem as abas (Pedidos próprios sai da tela) e com a barra nova.
   assert.equal(orders.document.body.dataset.ordersView,'store');
+  // M-792: a tela abre na fileira de subabas, na de entrada (aqui, sem o portal, a Manutenção); a barra é a da Pedidos.
+  assert.deepEqual([...orders.document.querySelectorAll('[data-pv-subaba]')].map(b=>[b.dataset.pvSubaba,b.getAttribute('aria-selected')]),[['manutencao','true'],['pedidos','false']]);
+  orders.document.querySelector('[data-pv-subaba="pedidos"]').click();
+  for(let i=0;i<4;i++)await new Promise(r=>setImmediate(r));
   assert.ok(orders.document.querySelector('main #pv-bar'));
   assert.doesNotMatch(orders.document.querySelector('main').textContent,/Lidos das contas|Pedidos próprios/);
   const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
@@ -11391,6 +11403,9 @@ test('Atualizar on the store sales list fetches the list again, keeping the old 
  // M-176: a lista é o POST /store-sales/lista; o Atualizar da barra é o mesmo do canto.
  dom.window.fetch=async(url,options)=>{if(String(url)==='/api/erp-local/store-sales/lista'){asked.push(String(url));return {ok:true,status:200,json:async()=>({items:[{number:'A1',channel:'ml',store_id:'c1',store:'ML',created_at:'2026-11-09',total:'1.00',bling_number:'9'}],total:1,offset:0})};}return before(url,options);};
  d.querySelector('nav [data-page=orders]').click();d.querySelector('[data-sales-view=store]').click();
+ for(let i=0;i<4;i++)await new Promise(r=>setImmediate(r));
+ // M-792: a fileira abre na subaba de entrada (aqui, sem o portal, a Manutenção); a lista é a da subaba Pedidos.
+ d.querySelector('[data-pv-subaba="pedidos"]').click();
  for(let i=0;i<4;i++)await new Promise(r=>setImmediate(r));
  assert.equal(asked.length,1);
  d.getElementById('refresh').click();
