@@ -101,7 +101,7 @@ const BARRA_COM=['Plataforma','Contas','Equipes','Situação (1)','Liberados (3)
 const EU={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true},erp_pedidos:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
 const TRAVA={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio'],sem_layout:true,situacoes:[6,21,15]}};
 
-test('the hourglass (em previsão) and the truck (liberado) sit beside the order number, before the copy button, only on the orders the reading brings and the list shows as Em aberto; the tip says the deadline in Brasília; the reading is one GET with the person\'s session',async()=>{
+test('the hourglass (em previsão) and the truck (liberado) sit beside the order number, right after the copy button (which stays glued to the number, M-785), only on the orders the reading brings and the list shows as Em aberto; the tip says the deadline in Brasília; the reading is one GET with the person\'s session',async()=>{
  const e=await setup(),d=e.d;
  assert.deepEqual(e.previsoes().map(c=>[c.method,c.credentials,c.body]),[['GET','same-origin',null]],'uma leitura só, junto com a lista e o estado');
  assert.deepEqual(e.icone(ML),['liberado',DICA_ML]);
@@ -110,11 +110,13 @@ test('the hourglass (em previsão) and the truck (liberado) sit beside the order
  // Sem dado, nada: a venda sem pedido no sistema e a que a lista já mostra em outra situação (o DaVinci atrasa).
  assert.equal(e.icone(SEM),null);assert.equal(e.icone(TEMU),null,'Em andamento na lista: sem caminhão');
  assert.deepEqual(e.icones(),TODOS);
- // O lugar: dentro do número fixo, depois do número e antes do copiar; um por pedido.
+ // O lugar: dentro do número fixo, logo depois do copiar; um por pedido. O copiar continua colado no número em todas
+ // as linhas, com ou sem ícone (M-785: os botões de copiar um embaixo do outro), e os ícones ficam em fila depois dele.
  for(const n of [ML,KIT,SHOPEE]){
   const partes=[...e.row(n).querySelector('.pv-pedido').children].map(x=>x.matches('[data-pv-prev]')?'icone':x.matches('.pv-copiar')?'copiar':'numero');
-  assert.deepEqual(partes,['numero','icone','copiar'],n);
+  assert.deepEqual(partes,['numero','copiar','icone'],n);
  }
+ for(const tr of d.querySelectorAll('tr[data-pv-row]')){const num=tr.querySelector('.pv-pedido>.pv-num'),copiar=tr.querySelector('.pv-pedido>.pv-copiar');if(copiar)assert.equal(num.nextElementSibling,copiar,'o copiar logo depois do número (M-785)');}
  const ampulheta=e.row(KIT).querySelector('[data-pv-prev]'),caminhao=e.row(ML).querySelector('[data-pv-prev]');
  assert.equal(ampulheta.getAttribute('role'),'img');assert.equal(ampulheta.getAttribute('aria-label'),DICA_KIT);
  assert.ok(ampulheta.querySelector('svg')&&caminhao.querySelector('svg circle'),'ampulheta e caminhão (com rodas) em desenho');
@@ -363,8 +365,8 @@ test('consulta and the locked warehouse tab see the icons and the two buttons (t
  assert.deepEqual(c.caminhos(),['/api/auth/me',CONSULTA_ROTA,PREV_ROTA,EXP_ROTA,'/api/pedidos-venda/logistica']);
  assert.deepEqual(c.icones(),TODOS);assert.deepEqual(c.icone(KIT),['previsao',DICA_KIT]);
  assert.deepEqual(c.bar(),['Plataforma','Contas','Equipes','Situação (1)','Liberados (3)','Em previsão (1)','Data','Layout','Atualizar']);
- // O número de quem consulta é só texto (sem resumo): o ícone fica entre ele e o copiar do mesmo jeito.
- assert.deepEqual([...c.row(KIT).querySelector('.pv-pedido').children].map(x=>x.matches('[data-pv-prev]')?'icone':x.matches('.pv-copiar')?'copiar':x.tagName),['SPAN','icone','copiar']);
+ // O número de quem consulta é só texto (sem resumo): o ícone fica logo depois do copiar do mesmo jeito.
+ assert.deepEqual([...c.row(KIT).querySelector('.pv-pedido').children].map(x=>x.matches('[data-pv-prev]')?'icone':x.matches('.pv-copiar')?'copiar':x.tagName),['SPAN','copiar','icone']);
  await c.ligar('previsao');
  assert.deepEqual(c.ultima(),{numeros:['310854'],situacoes:[6],offset:0,limit:50});
  assert.ok(!('cerca' in c.ultima()),'a cerca é do servidor');
@@ -390,13 +392,13 @@ test('consulta and the locked warehouse tab see the icons and the two buttons (t
 
 // 11/12/2026, depois de o main ganhar (no mesmo dia) o painel do pedido das três equipes de venda (o número vira
 // botão para elas, pvConsultaAltera) e a trava da etiqueta em Aguardando cancelamento e Cancelado (nao_imprime).
-test('beside what the main gained today: for the three sales teams the number is the button of the order panel and the icon stays between it and the copy; an order the list shows in Aguardando cancelamento or Cancelado never gets a truck or an hourglass, even while the reading still brings it as Em aberto',async()=>{
- // A equipe de venda (o /me: erp_pedido_produtos): o número é o botão do painel; o ícone, entre ele e o copiar.
+test('beside what the main gained today: for the three sales teams the number is the button of the order panel and the icon stays right after the copy; an order the list shows in Aguardando cancelamento or Cancelado never gets a truck or an hourglass, even while the reading still brings it as Em aberto',async()=>{
+ // A equipe de venda (o /me: erp_pedido_produtos): o número é o botão do painel; o ícone, logo depois do copiar.
  const v=await setup({me:{...EU,id:'u-israel',name:'israel',sales_teams:[102],erp_pedido_produtos:true}});
  assert.equal(v.prev.nivel(),'movimentacao');
  for(const n of [ML,KIT,SHOPEE]){
   const partes=[...v.row(n).querySelector('.pv-pedido').children].map(x=>x.matches('button[data-pv-resumo]')?'painel':x.matches('[data-pv-prev]')?'icone':x.matches('.pv-copiar')?'copiar':x.tagName);
-  assert.deepEqual(partes,['painel','icone','copiar'],n);
+  assert.deepEqual(partes,['painel','copiar','icone'],n);
  }
  assert.deepEqual(v.icones(),TODOS);assert.deepEqual(v.icone(KIT),['previsao',DICA_KIT]);
  assert.equal(v.row(KIT).querySelector('[data-pv-prev]').closest('button'),null,'o ícone não é o botão do painel');

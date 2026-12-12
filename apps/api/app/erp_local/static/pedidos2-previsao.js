@@ -10,7 +10,9 @@
 //   GET /api/pedidos-venda/previsao → {grupos:[{chave:'liberado',pedidos,numeros},{chave:'previsao',…}],
 //                                      itens:{numero:{grupo,prazo}}, sem_icone, lido_em}
 // já na cerca da pessoa, que serve para as três coisas da tela, de modo que os números sempre batem entre si:
-//   1. o ícone ao lado do número do pedido (pvPrevIcone, chamado por pvRow), só para pedido Em aberto com dado;
+//   1. o ícone ao lado do número do pedido, logo depois do botão de copiar (pvPrevIcone, chamado por pvRow), só para
+//      pedido Em aberto com dado. Depois do copiar, e não entre ele e o número, porque o main (M-785, 11/12) deixa o
+//      copiar colado no número e um embaixo do outro em todas as linhas: assim os ícones também ficam em fila;
 //   2. os dois botões de ligar/desligar da barra, "Liberados (N)" e "Em previsão (N)" (pvPrevBotoes, chamado por
 //      pvBar), com a contagem do servidor;
 //   3. o filtro: com um botão ligado a lista leva os números do grupo no campo `numeros` (o que o ERP já aceita)

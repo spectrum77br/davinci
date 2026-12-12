@@ -1214,12 +1214,14 @@ function pvRow(s){
  // Ao lado, o botão que copia o número (30/11/2026: o clique no número abre o resumo); a cópia é a do
  // [data-copy] de todas as telas (chrome.js), que não deixa o clique chegar ao número.
  const copy=s.number?`<button type="button" class="pv-copiar" data-copy="${esc(s.number)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(s.number)}">${icon('copy')}</button>`:'';
- // 11/12/2026: a ampulheta (em previsão) ou o caminhão (liberado) do pedido Em aberto, antes do copiar (pedidos2-previsao.js).
+ // 11/12/2026: a ampulheta (em previsão) ou o caminhão (liberado) do pedido Em aberto, logo depois do copiar
+ // (pedidos2-previsao.js): o copiar continua colado no número e um embaixo do outro (M-785, pvAlinharCopiar), e os
+ // ícones também ficam um embaixo do outro.
  const prev=typeof pvPrevIcone==='function'?pvPrevIcone(s):'';
  // Quem só consulta não abre o resumo: o número é só texto (com o botão de copiar). 11/12/2026: menos as três
  // equipes de venda (pvConsultaAltera), que abrem o painel reduzido do pedido para alterar os produtos.
  const textoResumo=pvPresencial(s)?'Ver resumo':s.number||pvDash;
- const number=consulta&&!pvConsultaAltera(s)?`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(s.status_nome?`${s.number} · ${s.status_nome}`:'')}>${esc(s.number||pvDash)}</span>${prev}${copy}</span></td>`:`<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(textoResumo)}</button>${prev}${copy}</span></td>`;
+ const number=consulta&&!pvConsultaAltera(s)?`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(s.status_nome?`${s.number} · ${s.status_nome}`:'')}>${esc(s.number||pvDash)}</span>${copy}${prev}</span></td>`:`<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(textoResumo)}</button>${copy}${prev}</span></td>`;
  return `<tr data-pv-row="${esc(key)}"${open?` class="is-open" data-pv-open="${open}"`:''}>${pick}${number}${pvVisible().map(c=>pvCell(c,s,key)).join('')}${PV_RESTO_TD}</tr>`;
 }
 // 30/11/2026: a coluna do resto. As colunas à vista ficam com as larguras pedidas e esta, vazia e sem
