@@ -12,13 +12,22 @@
   - Excluir (um, DELETE, ou vários, POST /excluir-varios): bloqueado enquanto alguma conta, empresa,
     número de celular ou pedido usar a plataforma; a mensagem diz quais
     (services/plataformas.uso_da_plataforma).
+- Símbolo (M-783, Prévia 144, 11/12/2026): GET /{codigo}/simbolo devolve a imagem enviada (todo
+  usuário logado: é o que aparece na frente do nome em Cadastros › Contas); PUT /{codigo}/simbolo
+  (arquivo, só administrador) troca: PNG, JPG ou SVG até 200 KB, o tipo pelos primeiros bytes (não
+  pelo que o navegador diz), o SVG filtrado (ver _SVG_PROIBIDO); DELETE
+  /{codigo}/simbolo (só administrador) tira e volta ao desenho de hoje. A imagem sai com
+  nosniff + Content-Security-Policy "sandbox": mesmo aberta direto no navegador, nada nela roda.
 """
 
 from __future__ import annotations
 
+import re
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+import structlog
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -31,6 +40,61 @@ from app.services import plataformas as svc
 from app.services.excluir_varios import LoteIn, responder_lote
 
 router = APIRouter(prefix="/api/plataformas", tags=["plataformas"])
+logger = structlog.get_logger()
+
+# M-783: o símbolo da plataforma (bytes no banco, como o logo das Marcas).
+SIMBOLO_MAX_BYTES = 200 * 1024
+_MAGIC_SIMBOLO = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+)
+# O SVG enviado é servido com Content-Security-Policy "sandbox" + default-src 'none' e nosniff
+# (ver_simbolo): essa é a proteção de verdade. Nada nele roda nem busca fora, mesmo aberto direto,
+# e no <img> o navegador nunca roda script. O filtro abaixo é a segunda camada: recusa o que não
+# tem por que estar num logo:
+# - o que roda ou embute (com ou sem prefixo, <x:script>), folha XSLT, entidade e atributo do DTD;
+# - evento (onload=…), caractere por número (&#106;… esconde "javascript:"), escape de CSS
+#   (\68ttps), javascript:/vbscript:, @import, data: que não seja imagem comum;
+# - link que não seja para dentro do próprio SVG (href="#id", url(#id)), <set>/<animate> no href;
+# - codificação que não seja UTF-8 e caractere de controle.
+# Logo comum (Figma com <use href="#a">, Illustrator, Inkscape com sodipodi:/inkscape:) passa.
+_SVG_PROIBIDO = re.compile(
+    rb"<\s*(?:[\w.-]+:)?(?:script|foreignobject|iframe|frame|embed|object|handler|listener)\b"
+    rb"|<\?xml-stylesheet|<!entity|<!attlist"
+    rb"|\s(?:[\w.-]+:)?on[a-z]+\s*="
+    rb"|&#|\\[0-9a-f]"
+    rb"|(?:java|vb)script\s*:|@import"
+    rb"|data\s*:(?!\s*image/(?:png|jpe?g|gif|webp)[;,])"
+    rb"|\b(?:href|src)\s*=\s*(?![\"']?\s*(?:#|data\s*:))"
+    rb"|url\s*\(\s*(?![\"']?\s*#)"
+    rb"|<\s*(?:[\w.-]+:)?(?:set|animate)\b[^>]*\battributename\s*=\s*[\"']?\s*(?:[\w.-]+:)?href"
+    rb"|<\?xml[^>]*\bencoding\s*=\s*(?![\"']?\s*utf-?8[\"'\s?])"
+    rb"|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]",
+    re.IGNORECASE,
+)
+_SVG_INICIO = re.compile(
+    rb"^(?:\xef\xbb\xbf)?\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--.*?-->\s*)*(?:<!doctype[^>]*>\s*)?(?:<!--.*?-->\s*)*<svg[\s>]",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _parece_svg(raw: bytes) -> bool:
+    return bool(_SVG_INICIO.match(raw))
+
+
+def tipo_do_simbolo(raw: bytes) -> str | None:
+    """PNG, JPG ou SVG pelos primeiros bytes; SVG só se começar como SVG, for UTF-8 e não tiver nada
+    da lista de _SVG_PROIBIDO. None = recusado."""
+    for magic, mime in _MAGIC_SIMBOLO:
+        if raw.startswith(magic):
+            return mime
+    if not _parece_svg(raw) or _SVG_PROIBIDO.search(raw):
+        return None
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return "image/svg+xml"
 
 
 class PlataformaOut(BaseModel):
@@ -236,6 +300,102 @@ async def _excluir(session: AsyncSession, codigo: str) -> None:
         )
     await session.delete(p)
     await session.flush()
+
+
+# ---------------------------------------------------------------- símbolo (M-783)
+
+
+@router.get("/{codigo}/simbolo")
+async def ver_simbolo(
+    codigo: str,
+    _user: Annotated[User, Depends(require_active_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> Response:
+    p = (
+        await session.execute(
+            select(Plataforma.simbolo, Plataforma.simbolo_mime).where(Plataforma.codigo == codigo)
+        )
+    ).one_or_none()
+    if p is None or not p.simbolo or not p.simbolo_mime:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail={"code": "sem_simbolo", "mensagem": "Esta plataforma não tem símbolo enviado."},
+        )
+    # O endereço muda a cada troca (?v=), então pode guardar por um dia. nosniff + sandbox: nem um
+    # SVG aberto direto no navegador roda alguma coisa.
+    return Response(
+        content=p.simbolo,
+        media_type=p.simbolo_mime,
+        headers={
+            "Cache-Control": "private, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": "inline",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        },
+    )
+
+
+@router.put("/{codigo}/simbolo", response_model=PlataformaOut)
+async def trocar_simbolo(
+    codigo: str,
+    file: Annotated[UploadFile, File(...)],
+    admin: Annotated[User, Depends(require_admin)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> PlataformaOut:
+    p = await _obter(session, codigo, travar=True)
+    raw = await file.read(SIMBOLO_MAX_BYTES + 1)
+    if len(raw) > SIMBOLO_MAX_BYTES:
+        raise HTTPException(
+            status.HTTP_413_CONTENT_TOO_LARGE,
+            detail={
+                "code": "simbolo_grande",
+                "mensagem": "A imagem passa de 200 KB. Envie uma menor.",
+            },
+        )
+    mime = tipo_do_simbolo(raw) if raw else None
+    if mime is None and raw and _parece_svg(raw):
+        raise HTTPException(
+            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail={
+                "code": "simbolo_svg",
+                "mensagem": "Este SVG tem partes que o sistema não aceita (script, link para fora "
+                "ou código embutido). Exporte de novo como SVG simples ou envie em PNG.",
+            },
+        )
+    if mime is None:
+        raise HTTPException(
+            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail={"code": "simbolo_tipo", "mensagem": "Envie uma imagem PNG, JPG ou SVG."},
+        )
+    p.simbolo = raw
+    p.simbolo_mime = mime
+    p.simbolo_em = datetime.now(UTC)
+    await session.commit()
+    await session.refresh(p)
+    logger.info(
+        "plataforma_simbolo_trocado",
+        codigo=codigo,
+        mime=mime,
+        bytes=len(raw),
+        user_id=str(admin.id),
+    )
+    return _out(p)
+
+
+@router.delete("/{codigo}/simbolo", response_model=PlataformaOut)
+async def tirar_simbolo(
+    codigo: str,
+    admin: Annotated[User, Depends(require_admin)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> PlataformaOut:
+    p = await _obter(session, codigo, travar=True)
+    p.simbolo = None
+    p.simbolo_mime = None
+    p.simbolo_em = datetime.now(UTC)
+    await session.commit()
+    await session.refresh(p)
+    logger.info("plataforma_simbolo_tirado", codigo=codigo, user_id=str(admin.id))
+    return _out(p)
 
 
 @router.delete("/{codigo}", status_code=status.HTTP_204_NO_CONTENT)

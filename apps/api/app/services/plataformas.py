@@ -82,7 +82,8 @@ def endereco_do_simbolo(codigo: str, mime: str | None, quando) -> str:
     """O endereço da imagem do cadastro (M-783) ou "" sem imagem enviada (vale o desenho de hoje)."""
     if not mime:
         return ""
-    versao = int(quando.timestamp()) if quando is not None else 0
+    # Em milissegundos: duas trocas no mesmo segundo dão endereços diferentes (o GET guarda 1 dia).
+    versao = int(quando.timestamp() * 1000) if quando is not None else 0
     return f"/api/plataformas/{codigo}/simbolo?v={versao}"
 
 

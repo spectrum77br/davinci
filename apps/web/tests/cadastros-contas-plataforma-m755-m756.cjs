@@ -11,6 +11,10 @@
 //    ordem, Atualizar | + Incluir | Selecionar todos | lixeira | "11 plataformas · 0 selecionadas";
 //    incluir (código do nome, no fim), renomear, mudar a ordem, a lixeira com a recusa de quem está em
 //    uso; quem não é administrador só vê.
+//  - M-783: a coluna Símbolo antes do Nome (components/PlataformaSimbolo.vue de verdade: a imagem
+//    enviada ou o desenho; Shein e plataforma nova com "(sem símbolo)"); Trocar (PNG/JPG/SVG até
+//    200 KB, a recusa antes de mandar) e Tirar, só para administrador; depois da troca a lista nova vale
+//    na hora (o símbolo aparece em quem lê o cadastro, como Cadastros › Contas).
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const Vue = require('vue')
@@ -130,6 +134,15 @@ const COMPONENTES = Object.fromEntries(['SelecaoLoteBarra', 'SelecaoLoteCaixa', 
   new Function('require', 'module', 'exports', transpile(compileScript(d, { id: nome, inlineTemplate: true }).content))(requererComp, mod, mod.exports)
   return [nome, mod.exports.default]
 }))
+// M-783: o PlataformaSimbolo de verdade; o desenho (AtendimentoIconePlataforma) por um dublê que diz qual.
+const SIMBOLO = (() => {
+  const { descriptor: d } = parse(ler('components/PlataformaSimbolo.vue'), { filename: 'PlataformaSimbolo.vue' })
+  const mod = { exports: {} }
+  const req = (n) => ({ vue: Vue, '~/composables/usePlataformas': plat })[n] ?? require(n)
+  new Function('require', 'module', 'exports', transpile(compileScript(d, { id: 'PlataformaSimbolo', inlineTemplate: true }).content))(req, mod, mod.exports)
+  return mod.exports.default
+})()
+const DESENHO = { props: { plataforma: String, tamanho: Number, decorativo: Boolean }, setup: (p) => () => Vue.h('i', { 'data-desenho': p.plataforma, 'data-tamanho': p.tamanho }) }
 function registrarTopo(app, { user, rota }) {
   const globais = { useAuthStore: () => ({ user }), useRoute: () => ({ path: rota }), useState: () => Vue.ref(0) }
   const requerer = (n) => {
@@ -196,6 +209,13 @@ function servidor(estado) {
       estado.lista = estado.lista.filter((p) => !livres.includes(p.codigo))
       return { excluidos: livres, recusados, notas: [] }
     }
+    m = /^\/api\/plataformas\/([a-z0-9]+)\/simbolo$/.exec(url)
+    if (m && (method === 'PUT' || method === 'DELETE')) {
+      const p = estado.lista.find((x) => x.codigo === m[1])
+      estado.versao = (estado.versao || 0) + 1
+      p.simbolo = method === 'PUT' ? `/api/plataformas/${p.codigo}/simbolo?v=${estado.versao}` : ''
+      return structuredClone(p)
+    }
     throw new Error(`api falsa não conhece ${method} ${url}`)
   }
 }
@@ -203,7 +223,8 @@ function servidor(estado) {
 async function montar({ user = ADMIN, estado, naJanela = true }) {
   const chamadas = []
   const api = async (url, { method = 'GET', body } = {}) => {
-    chamadas.push([method, url, ...(body ? [structuredClone(body)] : [])])
+    const corpo = body instanceof FormData ? { arquivo: body.get('file')?.name } : body
+    chamadas.push([method, url, ...(corpo ? [structuredClone(corpo)] : [])])
     return servidor(estado)(method, url, body)
   }
   const auth = { user }
@@ -229,6 +250,8 @@ async function montar({ user = ADMIN, estado, naJanela = true }) {
     registrarTopo(app, { user, rota: '/cadastros/plataforma' })
     for (const [nome, c] of Object.entries(COMPONENTES)) app.component(nome, c)
     app.component('Button', { inheritAttrs: false, setup: (_, { slots, attrs }) => () => Vue.h('button', { 'data-acao': attrs['data-acao'], disabled: attrs.disabled }, slots.default?.()) })
+    app.component('PlataformaSimbolo', SIMBOLO)
+    app.component('AtendimentoIconePlataforma', DESENHO)
     return semComentario(await renderToString(app))
   }
   return { p, chamadas, html }
@@ -250,7 +273,7 @@ const nomes = (h) => [...tabela(h).split('<tbody>')[1].matchAll(/<td [^>]*data-c
     const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
     assert.deepEqual([...barra.matchAll(/data-acao="([^"]+)"/g)].map((m) => m[1]), ['atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'], 'Atualizar | + Incluir | Selecionar todos | lixeira')
     assert.equal(contagem(h), '11 plataformas · 0 selecionadas')
-    assert.deepEqual([...tabela(h).matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map((m) => texto(m[1])), ['', 'Nome', 'Ordem'])
+    assert.deepEqual([...tabela(h).matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map((m) => texto(m[1])), ['', 'Símbolo', 'Nome', 'Ordem'])
     assert.deepEqual(nomes(h), ONZE.map(([, n]) => n), 'as 11, na ordem do cadastro')
     assert.match(h, /<table class="tabela-padrao w-full table-fixed text-sm border-collapse">/)
     assert.doesNotMatch(semComentario(pag.tpl), /#[0-9a-fA-F]{3,6}\b|rgb\(|text-white/, 'cores só pelo tema')
@@ -351,6 +374,84 @@ const nomes = (h) => [...tabela(h).split('<tbody>')[1].matchAll(/<td [^>]*data-c
     // A recusa do servidor aparece no aviso da tela.
     const e = await montar({ estado: { ...ESTADO(), recusar: recusa(500, 'erro no servidor') } })
     assert.match(await e.html(), /role="alert"[^>]*>[\s\S]*erro no servidor/)
+  }
+  {
+    // M-783: a coluna Símbolo.
+    const celulas = (h) => [...tabela(h).split('<tbody>')[1].matchAll(/<td [^>]*data-coluna="simbolo"[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1])
+    const estado = ESTADO()
+    estado.lista.push({ codigo: 'mercadopago', nome: 'Mercado Pago', ordem: 12, simbolo: '' })
+    const t = await montar({ estado })
+    let h = await t.html()
+    let c = celulas(h)
+    assert.equal(c.length, 12)
+    // Sem imagem enviada: o desenho de hoje, em 22 px; quem não tem desenho (Shein, nova) diz "(sem símbolo)".
+    assert.deepEqual(c.map((x) => /data-desenho="([^"]+)"/.exec(x)?.[1]), ['ml', 'shopee', 'amazon', 'aliexpress', 'temu', 'tiktok', 'shein', 'magalu', 'carrefour', 'netshoes', 'site', 'mercadopago'])
+    assert.ok(c.every((x) => /data-tamanho="22"/.test(x)))
+    const semSimb = (cs) => cs.map((x, i) => (/\(sem símbolo\)/.test(x) ? i : -1)).filter((i) => i >= 0).map((i) => t.p.naOrdem[i].codigo)
+    assert.deepEqual(semSimb(c), ['shein', 'mercadopago'])
+    // Administrador: Trocar em todas; Tirar só onde há imagem própria (nenhuma ainda).
+    assert.equal(c.filter((x) => /data-acao="trocar-simbolo"/.test(x)).length, 12)
+    assert.equal(c.filter((x) => /data-acao="tirar-simbolo"/.test(x)).length, 0)
+    assert.match(h, /<input[^>]*type="file"[^>]*accept="image\/png,image\/jpeg,image\/svg\+xml,\.png,\.jpg,\.jpeg,\.svg"/)
+    // Recusas antes de mandar: tipo errado e maior que 200 KB.
+    const shein = () => t.p.naOrdem.find((x) => x.codigo === 'shein')
+    const n0 = t.chamadas.length
+    t.p.escolherSimbolo(shein())
+    await t.p.aoEscolherSimbolo({ target: { files: [new File(['GIF89a'], 'a.gif', { type: 'image/gif' })] } })
+    assert.equal(t.p.error, 'Envie uma imagem PNG, JPG ou SVG.')
+    t.p.escolherSimbolo(shein())
+    await t.p.aoEscolherSimbolo({ target: { files: [new File([new Uint8Array(200 * 1024 + 1)], 'g.png', { type: 'image/png' })] } })
+    assert.equal(t.p.error, 'A imagem passa de 200 KB. Envie uma menor.')
+    assert.equal(t.chamadas.length, n0, 'recusado na tela: nada vai ao servidor')
+    // Trocar: PUT com o arquivo, relê a lista; a imagem aparece no lugar do desenho e vale para quem lê o cadastro.
+    t.p.escolherSimbolo(shein())
+    assert.equal(t.p.error, null)
+    await t.p.aoEscolherSimbolo({ target: { files: [new File([new Uint8Array(200 * 1024)], 'shein.png', { type: 'image/png' })] } })
+    assert.deepEqual(t.chamadas.slice(n0), [['PUT', '/api/plataformas/shein/simbolo', { arquivo: 'shein.png' }], ['GET', '/api/plataformas']])
+    h = await t.html()
+    c = celulas(h)
+    const iShein = t.p.naOrdem.findIndex((x) => x.codigo === 'shein')
+    assert.match(c[iShein], /<img[^>]*src="\/api\/plataformas\/shein\/simbolo\?v=1"[^>]*width="22"[^>]*height="22"/)
+    assert.match(c[iShein], /<img[^>]* alt(?:="")? [^>]*aria-hidden="true"/, 'decorativa: o nome já está ao lado')
+    assert.doesNotMatch(c[iShein], /data-desenho|\(sem símbolo\)/)
+    assert.equal(c.filter((x) => /data-acao="tirar-simbolo"/.test(x)).length, 1, 'Tirar só na que tem imagem')
+    assert.equal(plat.usePlataformas().simbolo('shein'), '/api/plataformas/shein/simbolo?v=1', 'a lista nova vale na hora')
+    // SVG pelo nome do arquivo (navegador que não diz o tipo) também vai.
+    t.p.escolherSimbolo(t.p.naOrdem.find((x) => x.codigo === 'ml'))
+    await t.p.aoEscolherSimbolo({ target: { files: [new File(['<svg/>'], 'ml.svg', { type: '' })] } })
+    assert.equal(estado.lista.find((x) => x.codigo === 'ml').simbolo, '/api/plataformas/ml/simbolo?v=2')
+    // Tirar: DELETE e volta ao desenho.
+    const n1 = t.chamadas.length
+    await t.p.tirarSimbolo(shein())
+    assert.deepEqual(t.chamadas.slice(n1), [['DELETE', '/api/plataformas/shein/simbolo'], ['GET', '/api/plataformas']])
+    h = await t.html()
+    assert.match(celulas(h)[iShein], /data-desenho="shein"[\s\S]*\(sem símbolo\)/)
+    assert.equal(plat.usePlataformas().simbolo('shein'), '')
+    // Recusa do servidor aparece no aviso.
+    estado.recusar = recusa(415, { code: 'simbolo_svg', mensagem: 'Este SVG tem partes que o sistema não aceita (script, link para fora ou código embutido). Exporte de novo como SVG simples ou envie em PNG.' })
+    t.p.escolherSimbolo(shein())
+    await t.p.aoEscolherSimbolo({ target: { files: [new File(['<svg onload=x>'], 'm.svg', { type: 'image/svg+xml' })] } })
+    assert.equal(t.p.error, 'Este SVG tem partes que o sistema não aceita (script, link para fora ou código embutido). Exporte de novo como SVG simples ou envie em PNG.')
+    delete estado.recusar
+    // Quem não é administrador: vê os símbolos, sem Trocar nem Tirar nem a escolha de arquivo.
+    const u = await montar({ user: COMUM, estado })
+    const hu = await u.html()
+    const cu = celulas(hu)
+    assert.equal(cu.length, 12)
+    assert.match(cu[0], /<img[^>]*src="\/api\/plataformas\/ml\/simbolo\?v=2"/)
+    assert.doesNotMatch(tabela(hu), /data-acao="trocar-simbolo"|data-acao="tirar-simbolo"/)
+    assert.doesNotMatch(hu, /type="file"/)
+    const n2 = u.chamadas.length
+    u.p.escolherSimbolo(u.p.naOrdem[0])
+    await u.p.tirarSimbolo(u.p.naOrdem[0])
+    assert.equal(u.chamadas.length, n2, 'quem não é administrador nem chama o servidor')
+    // O PlataformaSimbolo sozinho (como o título dos grupos em Cadastros › Contas): sem o endereço em mãos,
+    // pega do cadastro; "mercadolivre" é o ML; sem imagem, o desenho.
+    const so = async (props) => semComentario(await renderToString(Vue.createSSRApp({ render: () => Vue.h(SIMBOLO, props) }).component('AtendimentoIconePlataforma', DESENHO)))
+    assert.match(await so({ plataforma: 'mercadolivre', tamanho: 16, decorativo: true }), /^<img[^>]*src="\/api\/plataformas\/ml\/simbolo\?v=2"[^>]*width="16"[^>]*aria-hidden="true"/)
+    assert.match(await so({ plataforma: 'ML' }), /^<img[^>]* alt="ML"/, 'não decorativa: o nome no alt')
+    assert.match(await so({ plataforma: 'Shein', tamanho: 16 }), /^<i data-desenho="shein" data-tamanho="16"/)
+    assert.match(await so({ plataforma: 'ml', simbolo: '' }), /^<i data-desenho="ml"/, 'o endereço dado ("" = sem imagem) vale sobre o cadastro')
   }
   console.log('cadastros-contas-plataforma-m755-m756: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

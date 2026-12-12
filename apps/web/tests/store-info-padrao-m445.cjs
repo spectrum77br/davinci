@@ -90,9 +90,9 @@ async function mount({ admin = true } = {}) {
     app.config.warnHandler = () => {}
     registrarTopo(app, { user: auth.user, rota: '/store-info' })
     app.component('Button', { setup: (_p, { slots }) => () => Vue.h('button', slots.default?.()) })
-    // M-782: o símbolo do grupo é o componente do Atendimento (auto-importado no Nuxt); aqui um dublê que
+    // M-782/M-783: o símbolo do grupo é o PlataformaSimbolo (auto-importado no Nuxt); aqui um dublê que
     // diz qual plataforma recebeu, se é decorativo e o tamanho.
-    app.component('AtendimentoIconePlataforma', {
+    app.component('PlataformaSimbolo', {
       props: { plataforma: String, tamanho: Number, decorativo: Boolean },
       setup: (p) => () => Vue.h('i', { 'data-icone-plataforma': p.plataforma, 'data-decorativo': String(!!p.decorativo), 'data-tamanho': String(p.tamanho) }),
     })

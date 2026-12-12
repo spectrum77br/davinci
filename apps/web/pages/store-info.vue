@@ -161,6 +161,8 @@ function tituloGrupo(g: { platform: string }): string {
   return platformLabel(g.platform).toLocaleUpperCase('pt-BR')
 }
 
+// M-783: o símbolo vem do cadastro de Plataforma (components/PlataformaSimbolo.vue: a imagem enviada na
+// coluna Símbolo ou, sem ela, o desenho). Trocar no cadastro aparece aqui na hora, sem publicar código.
 // M-782: o símbolo na frente do nome do grupo é o desenho do Atendimento (AtendimentoIconePlataforma),
 // que chama o Mercado Livre de "ml". Plataforma sem desenho (Shein, Presencial, código novo) sai
 // como a bolinha cinza com a inicial, que o componente já faz.
@@ -1534,7 +1536,7 @@ await load()
       <p v-if="loading && !items.length" class="text-sm text-muted-foreground" role="status">Carregando contas…</p>
       <p v-else-if="!sorted.length" class="rounded-lg border p-4 text-sm text-muted-foreground">Nenhuma conta encontrada.</p>
       <div v-for="group in groups" :key="group.platform" class="space-y-2">
-        <h2 class="flex items-center gap-1.5 text-[11px] font-bold leading-4 tracking-[0.55px] text-muted-foreground"><AtendimentoIconePlataforma :plataforma="iconeGrupo(group.platform)" :tamanho="16" decorativo class="shrink-0" />{{ tituloGrupo(group) }}</h2>
+        <h2 class="flex items-center gap-1.5 text-[11px] font-bold leading-4 tracking-[0.55px] text-muted-foreground"><PlataformaSimbolo :plataforma="iconeGrupo(group.platform)" :tamanho="16" decorativo class="shrink-0" />{{ tituloGrupo(group) }}</h2>
         <div class="store-cards grid min-w-0 gap-3">
           <article v-for="row in group.rows" :key="row.id" class="store-card relative min-w-0 rounded-xl border bg-card p-3" :data-cartao="row.id">
             <!-- M-568: a caixinha de seleção no canto (só marca: não abre nada). -->
@@ -1667,7 +1669,7 @@ await load()
           <!-- platform groups: header + rows -->
           <template v-for="group in groups" :key="group.platform">
             <tr class="bg-muted/60">
-              <td :colspan="totalColunas" class="px-3 py-1.5 text-left text-[11px] font-bold tracking-[0.55px] text-muted-foreground border-b border-border"><span class="inline-flex items-center gap-1.5 align-middle"><AtendimentoIconePlataforma :plataforma="iconeGrupo(group.platform)" :tamanho="16" decorativo class="shrink-0" />{{ tituloGrupo(group) }}</span></td>
+              <td :colspan="totalColunas" class="px-3 py-1.5 text-left text-[11px] font-bold tracking-[0.55px] text-muted-foreground border-b border-border"><span class="inline-flex items-center gap-1.5 align-middle"><PlataformaSimbolo :plataforma="iconeGrupo(group.platform)" :tamanho="16" decorativo class="shrink-0" />{{ tituloGrupo(group) }}</span></td>
             </tr>
           <tr v-for="row in group.rows" :id="`store-row-${row.id}`" :key="row.id">
             <!-- M-568: a caixinha de seleção (só marca: não edita nem abre nada). -->

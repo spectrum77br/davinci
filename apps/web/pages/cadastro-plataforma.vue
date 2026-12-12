@@ -12,6 +12,10 @@
 //   plataforma; a janela e a recusa dizem quais (o servidor conta).
 // - Depois de mudar, a lista nova vale na hora nas telas abertas que leem o cadastro
 //   (aplicarPlataformas).
+// - M-783 (Prévia 144, foto 7): coluna Símbolo antes do Nome — a imagem em 22 px (a enviada ou, sem
+//   ela, o desenho de hoje; Shein e plataforma nova: a bolinha com a inicial e "(sem símbolo)").
+//   Administrador: "Trocar" (PNG, JPG ou SVG até 200 KB, de preferência quadrada) e, com imagem
+//   própria, "Tirar" (volta ao desenho). Vale na hora em Cadastros › Contas (título dos grupos).
 import { AlertCircle, ArrowDown, ArrowUp, Loader2, Plus, RefreshCw, X } from 'lucide-vue-next'
 import { detalheTextoLote, numeroLote, rotaDeLote, useSelecaoLote, type DetalhesLote } from '~/composables/useSelecaoLote'
 import { aplicarPlataformas, type Plataforma } from '~/composables/usePlataformas'
@@ -110,6 +114,67 @@ async function mover(p: Plataforma, direcao: 'subir' | 'descer') {
   }
 }
 
+// ---------------------------------------------------------------- Símbolo (M-783)
+// As que já têm desenho próprio no AtendimentoIconePlataforma; as outras saem com a bolinha da inicial.
+const COM_DESENHO = new Set(['ml', 'shopee', 'amazon', 'aliexpress', 'temu', 'tiktok', 'magalu', 'carrefour', 'netshoes', 'site'])
+const SIMBOLO_MAX_BYTES = 200 * 1024
+const SIMBOLO_TIPOS = ['image/png', 'image/jpeg', 'image/svg+xml']
+const arquivoSimbolo = ref<HTMLInputElement | null>(null)
+const simboloDe = ref<Plataforma | null>(null)
+const simboloSalvando = ref<string | null>(null)
+
+function semSimbolo(p: Plataforma): boolean {
+  return !p.simbolo && !COM_DESENHO.has(p.codigo)
+}
+function escolherSimbolo(p: Plataforma) {
+  if (!isAdmin.value || simboloSalvando.value) return
+  simboloDe.value = p
+  error.value = null
+  if (arquivoSimbolo.value) {
+    arquivoSimbolo.value.value = ''
+    arquivoSimbolo.value.click()
+  }
+}
+async function aoEscolherSimbolo(ev: Event) {
+  const p = simboloDe.value
+  const file = (ev.target as HTMLInputElement | null)?.files?.[0]
+  if (!p || !file) return
+  const tipoOk = SIMBOLO_TIPOS.includes(file.type) || /\.(png|jpe?g|svg)$/i.test(file.name)
+  if (!tipoOk) {
+    error.value = 'Envie uma imagem PNG, JPG ou SVG.'
+    return
+  }
+  if (file.size > SIMBOLO_MAX_BYTES) {
+    error.value = 'A imagem passa de 200 KB. Envie uma menor.'
+    return
+  }
+  simboloSalvando.value = p.codigo
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    await api(`/api/plataformas/${p.codigo}/simbolo`, { method: 'PUT', body: fd })
+    await load()
+  } catch (e: any) {
+    error.value = msgErro(e)
+  } finally {
+    simboloSalvando.value = null
+    simboloDe.value = null
+  }
+}
+async function tirarSimbolo(p: Plataforma) {
+  if (!isAdmin.value || simboloSalvando.value || !p.simbolo) return
+  simboloSalvando.value = p.codigo
+  error.value = null
+  try {
+    await api(`/api/plataformas/${p.codigo}/simbolo`, { method: 'DELETE' })
+    await load()
+  } catch (e: any) {
+    error.value = msgErro(e)
+  } finally {
+    simboloSalvando.value = null
+  }
+}
+
 // ---------------------------------------------------------------- + Incluir / renomear
 const cadAberto = ref(false)
 const cadEditando = ref<Plataforma | null>(null)
@@ -192,24 +257,27 @@ async function salvarCadastro() {
       <table class="tabela-padrao w-full table-fixed text-sm border-collapse">
         <colgroup>
           <col class="w-8" data-coluna="selecao" />
+          <!-- M-783: no celular a coluna Símbolo estreita e o Trocar/Tirar/"(sem símbolo)" quebram linha (o Nome não some). -->
+          <col :class="isAdmin ? 'w-[84px] sm:w-[190px]' : 'w-[84px] sm:w-[130px]'" data-coluna="simbolo" />
           <col />
           <col class="w-[96px]" data-coluna="ordem" />
         </colgroup>
         <thead class="sticky top-0 z-10">
           <tr>
             <th class="px-2 py-2" aria-label="Seleção"></th>
+            <th class="px-2 py-2 text-left">Símbolo</th>
             <th class="px-2 py-2 text-left">Nome</th>
             <th class="px-2 py-2">Ordem</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="loading && !plataformas.length">
-            <td colspan="3" class="text-center py-6 text-xs text-muted-foreground">
+            <td colspan="4" class="text-center py-6 text-xs text-muted-foreground">
               <Loader2 class="inline h-4 w-4 animate-spin" /> carregando…
             </td>
           </tr>
           <tr v-else-if="!plataformas.length">
-            <td colspan="3" class="text-center py-6 text-xs text-muted-foreground">Nenhuma plataforma.</td>
+            <td colspan="4" class="text-center py-6 text-xs text-muted-foreground">Nenhuma plataforma.</td>
           </tr>
           <tr
             v-for="(p, i) in naOrdem"
@@ -223,6 +291,35 @@ async function salvarCadastro() {
           >
             <td class="px-2 py-1 text-center" data-coluna="selecao" @click.stop>
               <SelecaoLoteCaixa :selecao="selecao" :item="p" />
+            </td>
+            <td class="px-2 py-1 text-left sm:whitespace-nowrap" data-coluna="simbolo" @click.stop>
+              <span class="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 sm:flex-nowrap">
+                <PlataformaSimbolo :plataforma="p.codigo" :simbolo="p.simbolo" :tamanho="22" decorativo />
+                <span v-if="semSimbolo(p)" class="text-xs text-muted-foreground" data-aviso="sem-simbolo">(sem símbolo)</span>
+                <template v-if="isAdmin">
+                  <button
+                    type="button"
+                    class="text-xs text-primary hover:underline disabled:opacity-40"
+                    :disabled="simboloSalvando !== null"
+                    :aria-label="`Trocar o símbolo de ${p.nome}`"
+                    data-acao="trocar-simbolo"
+                    @click="escolherSimbolo(p)"
+                  >
+                    <Loader2 v-if="simboloSalvando === p.codigo" class="inline size-3 animate-spin" /> Trocar
+                  </button>
+                  <button
+                    v-if="p.simbolo"
+                    type="button"
+                    class="text-xs text-muted-foreground hover:text-destructive hover:underline disabled:opacity-40"
+                    :disabled="simboloSalvando !== null"
+                    :aria-label="`Tirar o símbolo de ${p.nome} (volta ao desenho)`"
+                    data-acao="tirar-simbolo"
+                    @click="tirarSimbolo(p)"
+                  >
+                    Tirar
+                  </button>
+                </template>
+              </span>
             </td>
             <td class="px-2 py-1 truncate text-left" data-coluna="nome">{{ p.nome }}</td>
             <td class="px-2 py-1 whitespace-nowrap" data-coluna="ordem" @click.stop>
@@ -256,6 +353,17 @@ async function salvarCadastro() {
         </tbody>
       </table>
     </div>
+
+    <!-- M-783: a escolha do arquivo do símbolo (uma para a tabela toda; "Trocar" diz de qual plataforma). -->
+    <input
+      v-if="isAdmin"
+      ref="arquivoSimbolo"
+      type="file"
+      accept="image/png,image/jpeg,image/svg+xml,.png,.jpg,.jpeg,.svg"
+      class="hidden"
+      data-campo="arquivo-simbolo"
+      @change="aoEscolherSimbolo"
+    />
 
     <!-- + Incluir e renomear: só o nome. O código sai do nome ao incluir e nunca muda. -->
     <div
