@@ -31,9 +31,20 @@ const transpile = (source) => ts.transpileModule(source, {
 }).outputText
 const ler = (rel) => fs.readFileSync(path.resolve(__dirname, rel), 'utf8')
 const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) }) })
+// M-777: a Valuation lê os nomes e a ordem das plataformas do cadastro (composables/usePlataformas,
+// a base M-756). Aqui vale o composable de verdade, sem leitura (sem $fetch: fica a reserva das 11).
+let plataformasMod = null
+function usePlataformasDeVerdade() {
+  if (!plataformasMod) {
+    plataformasMod = { exports: {} }
+    new Function('require', 'module', 'exports', transpile(ler('../composables/usePlataformas.ts')))(requerer, plataformasMod, plataformasMod.exports)
+  }
+  return plataformasMod.exports
+}
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
   if (nome === 'vue') return Vue
+  if (nome === '~/composables/usePlataformas') return usePlataformasDeVerdade()
   return require(nome)
 }
 
