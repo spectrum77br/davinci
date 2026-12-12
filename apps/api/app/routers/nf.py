@@ -14,9 +14,9 @@ import re
 import secrets
 from collections import Counter
 from contextlib import nullcontext
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Annotated, NamedTuple
+from typing import Annotated, Literal, NamedTuple
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -35,7 +35,8 @@ from fastapi import (
 )
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, asc, exists, func, or_, select, text, update
+from sqlalchemy import and_, asc, exists, func, literal, or_, select, text, update
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -796,11 +797,14 @@ async def delete_catalogo_mala(
 # acompanhamento pra ver onde cada pedido travou.
 # ---------------------------------------------------------------------------
 
-_FATURAMENTO_SQL = text(
-    f"""
+def _sql_faturamento(data_expr: str, janela: str):
+    """O SELECT do painel com a data da linha e o recorte de datas trocáveis (M-807). A janela de
+    `dias` de sempre é `_FATURAMENTO_SQL`, letra por letra a de antes."""
+    return text(
+        f"""
     SELECT * FROM (
         SELECT DISTINCT ON (bo.numero)
-            bo.data::date                         AS data,
+            {data_expr}                         AS data,
             bo.numero                             AS pedido_bling,
             bo.numeroloja                         AS pedido_marketplace,
             COALESCE(pl.label, initcap(si.platform)) AS plataforma,
@@ -822,7 +826,7 @@ _FATURAMENTO_SQL = text(
             ('tiktok', 'TikTok'), ('magalu', 'Magalu'), ('aliexpress', 'AliExpress'),
             ('shein', 'Shein'), ('temu', 'Temu')
         ) AS pl(code, label) ON pl.code = si.platform
-        WHERE bo.data >= now() - make_interval(days => :dias)
+        WHERE {janela}
           AND bo.numero IS NOT NULL
           AND bo.situacao IS DISTINCT FROM 'excluido'
           AND si.archived_at IS NULL
@@ -836,7 +840,52 @@ _FATURAMENTO_SQL = text(
     ORDER BY t.data DESC, t.pedido_bling
     LIMIT :limit
     """
-)
+    )
+
+
+_FATURAMENTO_SQL = _sql_faturamento("bo.data::date", "bo.data >= now() - make_interval(days => :dias)")
+# M-807 (11/12/2026): a barra nova manda o período (De/Até, dias de Brasília) e o dia que ele filtra:
+# o da compra (`bling_orders.data`) ou o do envio (`em_andamento_data`, o mesmo da Logística ›
+# Notas fiscais). A Data da linha é o dia da compra em Brasília.
+_DATA_COMPRA_SP = "(bo.data AT TIME ZONE 'America/Sao_Paulo')::date"
+_FATURAMENTO_SQL_COMPRA = _sql_faturamento(_DATA_COMPRA_SP, "bo.data >= :ini AND bo.data < :fim")
+_FATURAMENTO_SQL_ENVIO = _sql_faturamento(_DATA_COMPRA_SP, "bo.em_andamento_data BETWEEN :de AND :ate")
+
+
+_FATURAMENTO_LIMITE = 10000
+_FATURAMENTO_MAX_DIAS = 62  # o mesmo teto da Logística › Notas fiscais (MAX_POS_VENDAS_DAYS)
+_SAO_PAULO = ZoneInfo("America/Sao_Paulo")
+_SEM_ITENS = {"sku": None, "produto": None, "valor": None, "data_envio": None}
+
+
+async def _faturamento_itens(session: AsyncSession, numeros: list[str]) -> dict[str, dict]:
+    """M-807: SKU, Produto e Valor do pedido e o dia do envio, por número — as mesmas contas da
+    Logística › Notas fiscais (`montar_pos_vendas`: os itens na ordem, ", " e " | ", o maior
+    total). Só leitura."""
+    bo = BlingOrder
+    out: dict[str, dict] = {}
+    for i in range(0, len(numeros), 5000):
+        lote = numeros[i : i + 5000]
+        for r in (
+            await session.execute(
+                select(
+                    bo.numero,
+                    func.string_agg(bo.item_codigo, aggregate_order_by(literal(", "), bo.item_index)),
+                    func.string_agg(bo.item_descricao, aggregate_order_by(literal(" | "), bo.item_index)),
+                    func.max(bo.total),
+                    func.max(bo.em_andamento_data),
+                )
+                .where(bo.numero.in_(lote))
+                .group_by(bo.numero)
+            )
+        ).all():
+            out[r[0]] = {
+                "sku": r[1],
+                "produto": r[2],
+                "valor": float(r[3]) if r[3] is not None else None,
+                "data_envio": r[4],
+            }
+    return out
 
 
 # `response_model_exclude_unset`: o campo `bloqueio` (M-302) só sai com alguma chave da falta de
@@ -851,12 +900,47 @@ async def list_faturamento(
     session: Annotated[AsyncSession, Depends(get_session)],
     _user: Annotated[User, Depends(_painel_view)],
     dias: Annotated[int, Query(ge=1, le=90)] = 7,
-    limit: Annotated[int, Query(ge=1, le=2000)] = 500,
+    limit: Annotated[int, Query(ge=1, le=_FATURAMENTO_LIMITE)] = 500,
+    por: Annotated[Literal["compra", "envio"] | None, Query()] = None,
+    de: Annotated[date | None, Query()] = None,
+    ate: Annotated[date | None, Query()] = None,
 ) -> list[NfFaturamentoRowOut]:
-    rows = (
-        await session.execute(_FATURAMENTO_SQL, {"dias": dias, "limit": limit})
-    ).mappings().all()
+    # M-807: com `por` (a barra nova), o período De/Até pelo dia da compra ou do envio e, na linha,
+    # o SKU, o Produto e o Valor do próprio pedido e o dia do envio. Sem `por`: a janela de `dias`
+    # e a linha de antes (os campos novos nem saem: `response_model_exclude_unset`).
+    if por is None:
+        rows = (
+            await session.execute(_FATURAMENTO_SQL, {"dias": dias, "limit": limit})
+        ).mappings().all()
+    else:
+        if de is None or ate is None:
+            raise HTTPException(422, detail={"code": "periodo_obrigatorio"})
+        if ate < de:
+            raise HTTPException(422, detail={"code": "periodo_invalido"})
+        if (ate - de).days > _FATURAMENTO_MAX_DIAS:
+            raise HTTPException(
+                422,
+                detail={
+                    "code": "periodo_muito_longo",
+                    "message": f"período máximo de {_FATURAMENTO_MAX_DIAS} dias",
+                },
+            )
+        if por == "compra":
+            sql = _FATURAMENTO_SQL_COMPRA
+            params = {
+                "ini": datetime.combine(de, time.min, tzinfo=_SAO_PAULO),
+                "fim": datetime.combine(ate + timedelta(days=1), time.min, tzinfo=_SAO_PAULO),
+                "limit": limit,
+            }
+        else:
+            sql = _FATURAMENTO_SQL_ENVIO
+            params = {"de": de, "ate": ate, "limit": limit}
+        rows = (await session.execute(sql, params)).mappings().all()
     linhas = [dict(r) for r in rows]
+    if por is not None and linhas:
+        extras = await _faturamento_itens(session, [x["pedido_bling"] for x in linhas])
+        for linha in linhas:
+            linha.update(extras.get(linha["pedido_bling"], _SEM_ITENS))
     # M-302, item 6: o que falta (DUIMP / NCM) no pedido Em aberto, sem nota e pendente —
     # calculado na leitura, sem gravar e sem sino (`avisar=False`). Chaves desligadas: nem a
     # consulta nem o campo. Falha ao ler: `bloqueio` null em todas.

@@ -287,3 +287,10 @@ class NfFaturamentoRowOut(BaseModel):
     # dg1021.pi", skus: ["dg1021.pi"]}. Só vem com alguma chave (NF_EXIGIR_DUIMP / NF_EXIGIR_NCM)
     # ligada; desligadas, a linha não traz o campo (a rota usa `response_model_exclude_unset`).
     bloqueio: NfBloqueioOut | None = None
+    # M-807 (11/12/2026): só com `por` na chamada (a barra nova do Faturamento NF), do próprio
+    # pedido (bling_orders, as contas da Logística › Notas fiscais): os códigos dos itens, os nomes,
+    # o maior total e o dia do envio (em_andamento_data). Sem `por`, a linha não traz estes campos.
+    sku: str | None = None
+    produto: str | None = None
+    valor: float | None = None
+    data_envio: date | None = None
