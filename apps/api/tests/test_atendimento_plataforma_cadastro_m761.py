@@ -100,7 +100,7 @@ async def test_filtro_aceita_codigo_do_cadastro_lido_na_hora(client, db, make_us
     assert await _status("ml,xyz") == 422
     # Incluída no cadastro: vale na hora, sem publicar código.
     db.add(Plataforma(codigo="kwai", nome="Kwai", ordem=1))
-    await db.flush()
+    await db.commit()  # a rota lê com a sessão dela
     r = await client.get(f"{URL}/conversas", params={"plataforma": "kwai"})
     assert r.status_code == 200, r.text
     assert r.json()["itens"] == []
