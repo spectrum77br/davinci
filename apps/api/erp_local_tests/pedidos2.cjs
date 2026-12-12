@@ -14,6 +14,12 @@ const assets=path.resolve(__dirname,'../app/erp_local/static');
 const html=fs.readFileSync(path.join(assets,'index.html'),'utf8');
 const scripts=[...html.matchAll(/<script src="\/assets\/([^"]+)"/g)].map(m=>m[1]);
 const code=scripts.map(name=>fs.readFileSync(path.join(assets,name),'utf8')).join('\n');
+// M-792 (11/12/2026): a porta da tela abre na subaba de ENTRADA (o Gerente; sem ele, a 1ª que a pessoa vê: aqui, o ERP
+// aberto sozinho, a Manutenção). Os testes deste arquivo são da LISTA: a tela já começa na subaba Pedidos, como se a
+// pessoa tivesse clicado nela. `entrada: true` = a abertura de verdade (a entrada tem os testes dela em
+// pedidos2-subabas-reembolso-m693.cjs e gerente-m724.cjs).
+const codeNaPedidos=code.replace("let pvSubaba=null;","let pvSubaba='pedidos';");
+assert.notEqual(codeNaPedidos,code,'pedidos2.js: a subaba nasce null (ainda não decidida)');
 const realCss=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');
 const doms=new Set();
 afterEach(()=>{for(const dom of doms)dom.window.close();doms.clear();});
@@ -38,7 +44,7 @@ async function setup(opts={}){
  for(const p of opts.hold||[])f.hold(p);
  // `guardado`: o que o navegador da pessoa já tinha (as escolhas do Layout).
  for(const [k,v] of Object.entries(opts.guardado||{}))w.localStorage.setItem(k,v);
- w.eval(code+(opts.cauda||''));
+ w.eval((opts.entrada?code:codeNaPedidos)+(opts.cauda||''));
  await settle();
  const e={dom,w,d,f,downloads};
  e.pai=pai?pai.window.document.documentElement:null;e.tema=()=>d.documentElement.getAttribute('data-tema');e.cor=nome=>w.getComputedStyle(d.documentElement).getPropertyValue(nome).trim();
@@ -1016,7 +1022,9 @@ test('M-177: "Disponível" prints that sale\'s label; still missing, refused and
  cell.click();await settle();assert.equal(e.calls('/api/erp-local/store-sales/labels').length,0);
  // O ERP aberto fora do modo consulta (banco local): o clique imprime.
  e=await setup({address:'http://127.0.0.1:8765/#orders',consulta:false});d=e.d;
- d.querySelector('nav [data-page=orders]').click();d.querySelector('[data-sales-view=store]').click();await settle();e.columns(['etiqueta']);
+ d.querySelector('nav [data-page=orders]').click();d.querySelector('[data-sales-view=store]').click();await settle();
+ // M-792: o menu abre na subaba de entrada (o ERP sozinho não tem o Gerente: a 1ª que a pessoa vê); a lista é a Pedidos.
+ d.querySelector('[data-pv-subaba=pedidos]').click();await settle();e.columns(['etiqueta']);
  e.cell('2000019863142634','Etiqueta').querySelector('[data-pv-label]').click();await settle();
  assert.equal(e.calls('/api/erp-local/store-sales/labels').length,1);assert.equal(e.notice(),'Etiqueta baixada.');
 });
@@ -2085,6 +2093,10 @@ test('M-176: the ERP opened alone — in modo consulta the same list (its strip 
  assert.equal(d.body.dataset.ordersView,'own');assert.deepEqual([...d.querySelectorAll('[data-sales-view]')].map(b=>b.textContent),['Pedidos próprios','Lidos das contas']);
  assert.equal(e.lists().length,0,'os Pedidos próprios não pedem a lista das contas');
  d.querySelector('[data-sales-view=store]').click();await settle();
+ // M-792: a porta da tela abre na subaba de entrada: sem o Gerente (o ERP sozinho), a 1ª que a pessoa vê.
+ assert.deepEqual([...d.querySelectorAll('[data-pv-subaba]')].map(b=>`${b.textContent}${b.classList.contains('active')?'*':''}`),['Manutenção*','Pedidos','Reembolsos']);
+ assert.equal(e.lists().length,0);
+ d.querySelector('[data-pv-subaba=pedidos]').click();await settle();
  assert.equal(d.body.dataset.ordersView,'store');assert.ok(d.querySelector('#pv-bar'));assert.equal(e.lists().length,1);
  assert.ok(d.querySelector('main .reference-tabs'),'fora do modo consulta as abas continuam em cima da lista');
 });

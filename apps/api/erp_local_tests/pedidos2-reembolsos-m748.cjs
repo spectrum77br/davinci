@@ -124,12 +124,12 @@ async function setup(opts={}){
  return e;
 }
 
-test('M-748 item 1: Reembolsos is the last subtab (Manutenção | Pedidos | Gerente | Reembolsos), only for the whole Pedidos; entering reads the list once from DaVinci and nothing of Pedidos; the bar follows the others',async()=>{
+test('M-748 item 1 + M-792: Reembolsos is the last subtab (Gerente | Manutenção | Pedidos | Reembolsos; the screen opens on Gerente), only for the whole Pedidos; entering reads the list once from DaVinci and nothing of Pedidos; the bar follows the others',async()=>{
  const e=await setup(),d=e.d;
- assert.deepEqual(e.subabas(),['Manutenção','Pedidos*','Gerente','Reembolsos']);
+ assert.deepEqual(e.subabas(),['Gerente*','Manutenção','Pedidos','Reembolsos']);
  assert.equal(e.calls(ROTA).length,0,'só lê ao entrar');
  const antes=e.f.calls.length;await e.entrar();
- assert.deepEqual(e.subabas(),['Manutenção','Pedidos','Gerente','Reembolsos*']);
+ assert.deepEqual(e.subabas(),['Gerente','Manutenção','Pedidos','Reembolsos*']);
  assert.deepEqual(e.f.calls.slice(antes).map(c=>[c.method,c.path,c.credentials]),[['GET',ROTA,'same-origin']]);
  assert.equal(d.getElementById('pv-bar'),null);assert.equal(d.querySelector('tr[data-pv-row]'),null);
  assert.equal(d.querySelector('[data-pv-reembolsos]').firstElementChild,d.getElementById('pv-subabas'));
@@ -144,8 +144,8 @@ test('M-748 item 1: Reembolsos is the last subtab (Manutenção | Pedidos | Gere
  // Voltar e entrar de novo lê de novo (como a Manutenção); o Pedidos de consulta não tem a subaba.
  await e.click('[data-pv-subaba="pedidos"]');await e.entrar();assert.equal(e.calls(ROTA).length,2);
  const c=await setup({me:SO_PEDIDOS});
- assert.deepEqual(c.subabas(),['Manutenção','Pedidos*','Gerente']);
- c.w.__pr.trocar('reembolsos');await settle();assert.equal(c.w.__pr.subaba(),'pedidos');assert.equal(c.calls(ROTA).length,0);
+ assert.deepEqual(c.subabas(),['Gerente*','Manutenção','Pedidos']);
+ c.w.__pr.trocar('reembolsos');await settle();assert.equal(c.w.__pr.subaba(),'gerente','a que a pessoa não tem não faz nada');assert.equal(c.calls(ROTA).length,0);
 });
 
 test('M-748 itens 2 e 3: the columns Centro de custo | Pedido | Tipo do reembolso | Valor | Contas | Observações, in the DaVinci order; the signed Valor red or green; the Pedido tip says account and date; the internal order explains itself; Chamado goes into Observações',async()=>{
@@ -421,9 +421,9 @@ test('M-750 itens 4 e 5, in the window of the order: a positive value opens the 
 // venda (israel, londres, marrocos) lançavam pela tela antiga; passam a ter a subaba no Pedidos de consulta.
 test('11/12: the sales teams (Pedidos de consulta + Reembolso) get the Reembolsos subtab — the list of their stores, + Incluir and the window of the order by the number; without the account (Contas is only text, no step after Incluir) and without the trash',async()=>{
  const e=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},novoId:NOVO_ID}),d=e.d;
- assert.deepEqual(e.subabas(),['Manutenção','Pedidos*','Gerente','Reembolsos']);
+ assert.deepEqual(e.subabas(),['Gerente*','Manutenção','Pedidos','Reembolsos'],'M-792: abre no Gerente');
  await e.entrar();
- assert.deepEqual(e.subabas(),['Manutenção','Pedidos','Gerente','Reembolsos*']);
+ assert.deepEqual(e.subabas(),['Gerente','Manutenção','Pedidos','Reembolsos*']);
  assert.ok(d.querySelector('[data-pv-reembolsos]').classList.contains('pv-consulta'));assert.equal(d.querySelector('.sales-tabs'),null,'sem as abas do ERP');
  assert.equal(e.ids().length,6);
  // A barra: + Incluir sim; a lixeira, não.
@@ -483,6 +483,7 @@ test('11/12: the team with Reembolso only "ver" reads the list and the window of
 
 test('M-751: the Reembolso column of Pedidos is the signed sum (red or green, "—" without) with the tip, and the whole cell opens "Reembolsos do pedido <nº>" — the list with Soma and the action of each row, and the block to include one',async()=>{
  const e=await setup(),d=e.d;
+ await e.click('[data-pv-subaba="pedidos"]'); // M-792: a tela abre no Gerente
  const th=d.querySelector('table.pv-grid th[data-column="reembolso"]');assert.equal(th.title,'Soma dos reembolsos do pedido (subaba Reembolsos)');
  const cel=n=>e.listaRow(n).querySelector('td.pv-reembolso-celula');
  const neg=cel('2000016301250687'),pos=cel('2611SEMNUMERO'),sem=cel('261130KQCTTCRB');
@@ -532,6 +533,7 @@ test('M-751: the Reembolso column of Pedidos is the signed sum (red or green, "�
 
 test('M-751: Estornar in the window asks first (Voltar returns to the list, Esc too) and takes the new unpaid reimbursement out; an order without any says "Sem reembolso: inclua abaixo"; different centres ask which',async()=>{
  const e=await setup(),d=e.d;
+ await e.click('[data-pv-subaba="pedidos"]'); // M-792: a tela abre no Gerente
  const cel=n=>e.listaRow(n).querySelector('td.pv-reembolso-celula button');
  e.r.itens.push(item('p2',{centro:'Mala',pedido:'2000016301250687',tipo_id:'t-man',tipo:'Manutenção',valor:-45.9,antigo:true,estado:'finalizado',contas:'Finalizado'}));
  await e.click(cel('2000016301250687'));
@@ -563,25 +565,30 @@ test('M-751: Estornar in the window asks first (Voltar returns to the list, Esc 
  const n=e.janela('pr-pedido');assert.equal(n.querySelector('.pr-aviso.is-erro').textContent,'Pedido não encontrado: confira o número.');assert.equal(n.querySelector('[data-pr-ir]').disabled,true);
 });
 
-test('M-752: the old address of DaVinci opens Pedidos already on Reembolsos — by the message of the frame (only from the site itself and from the frame) and by ?subaba=reembolsos on the first load, which leaves the address',async()=>{
+test('M-752 + M-792: the old address of DaVinci opens Pedidos already on Reembolsos — by the message of the frame (only from the site itself and from the frame) and by ?subaba=reembolsos on the first load, which leaves the address; any other ?subaba= (or Reembolsos for who does not have it) opens straight on Pedidos',async()=>{
  const e=await setup({davinci:true});
  await e.mensagem({tipo:'erp-abrir-subaba',subaba:'reembolsos'},{postMessage(){}});await e.mensagem({tipo:'erp-abrir-subaba',subaba:'reembolsos'},e.pai,'https://outro.test');
- await e.mensagem({tipo:'erp-abrir-subaba',subaba:'outra'});
- assert.equal(e.w.__pr.subaba(),'pedidos');
+ assert.equal(e.w.__pr.subaba(),'gerente','M-792: a tela abre no Gerente; a mensagem de fora não muda nada');
  await e.mensagem({tipo:'erp-abrir-subaba',subaba:'reembolsos'});
- assert.deepEqual(e.subabas(),['Manutenção','Pedidos','Gerente','Reembolsos*']);assert.equal(e.calls(ROTA,'GET').length,1);assert.ok(e.d.querySelector('table[data-pr-grid]'));
- // Entrar de novo em Pedidos pelo menu do DaVinci volta à subaba Pedidos, como sempre.
- await e.mensagem({tipo:'erp-entrou-pedidos'});assert.equal(e.w.__pr.subaba(),'pedidos');
+ assert.deepEqual(e.subabas(),['Gerente','Manutenção','Pedidos','Reembolsos*']);assert.equal(e.calls(ROTA,'GET').length,1);assert.ok(e.d.querySelector('table[data-pr-grid]'));
+ // M-792: entrar de novo em Pedidos pelo menu do DaVinci volta à subaba de entrada (o Gerente).
+ await e.mensagem({tipo:'erp-entrou-pedidos'});assert.equal(e.w.__pr.subaba(),'gerente');
+ // M-792: outro ?subaba= abre direto na Pedidos (a busca do pedido, como até hoje).
+ await e.mensagem({tipo:'erp-abrir-subaba',subaba:'outra'});
+ assert.equal(e.w.__pr.subaba(),'pedidos');assert.ok(e.d.getElementById('pv-bar'));
  // A primeira carga com ?subaba=reembolsos.
  const p=await setup({busca:'?embed=1&subaba=reembolsos'});
- assert.deepEqual(p.subabas(),['Manutenção','Pedidos','Gerente','Reembolsos*']);assert.equal(p.w.location.search,'?embed=1');assert.match(p.w.location.hash,/^#orders/);
- // Quem só consulta a Pedidos não tem a subaba: fica na Pedidos.
+ assert.deepEqual(p.subabas(),['Gerente','Manutenção','Pedidos','Reembolsos*']);assert.equal(p.w.location.search,'?embed=1');assert.match(p.w.location.hash,/^#orders/);
+ // E com ?subaba=pedidos: a Pedidos (e o ?subaba= sai do endereço).
+ const pp=await setup({busca:'?embed=1&subaba=pedidos'});
+ assert.deepEqual(pp.subabas(),['Gerente','Manutenção','Pedidos*','Reembolsos']);assert.equal(pp.w.location.search,'?embed=1');assert.ok(pp.d.getElementById('pv-bar'));
+ // Quem só consulta a Pedidos não tem a subaba: fica na Pedidos (como até hoje, não no Gerente).
  const c=await setup({me:SO_PEDIDOS,busca:'?embed=1&subaba=reembolsos'});
  assert.equal(c.w.__pr.subaba(),'pedidos');assert.equal(c.calls(ROTA).length,0);
  // 11/12/2026: a equipe de venda (Pedidos de consulta + Reembolso) tem a subaba — pelo ?subaba= e pela mensagem.
  const q=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},busca:'?embed=1&subaba=reembolsos'});
- assert.deepEqual(q.subabas(),['Manutenção','Pedidos','Gerente','Reembolsos*']);assert.equal(q.calls(ROTA,'GET').length,1);assert.equal(q.ids().length,6);
+ assert.deepEqual(q.subabas(),['Gerente','Manutenção','Pedidos','Reembolsos*']);assert.equal(q.calls(ROTA,'GET').length,1);assert.equal(q.ids().length,6);
  const m=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},davinci:true});
  await m.mensagem({tipo:'erp-abrir-subaba',subaba:'reembolsos'});
- assert.deepEqual(m.subabas(),['Manutenção','Pedidos','Gerente','Reembolsos*']);assert.equal(m.ids().length,6);
+ assert.deepEqual(m.subabas(),['Gerente','Manutenção','Pedidos','Reembolsos*']);assert.equal(m.ids().length,6);
 });

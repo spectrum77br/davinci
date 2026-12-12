@@ -2,8 +2,9 @@
 // the browser's back (and the Voltar button) returns to where the person was, not to the start.
 // Filters, searches and the minute refresh are not steps. The page name stays in the address
 // (#pagina), so F5 reopens the same page.
-// M-693 (10/12/2026): a subaba da tela Pedidos (Manutenção | Pedidos, pedidos2.js: pvSubaba) também é um passo,
-// como salesView: o Voltar volta à subaba de antes. F5 e a porta da tela (menu) abrem na Pedidos.
+// M-693 (10/12/2026): a subaba da tela Pedidos (Gerente | Logística | Manutenção | Pedidos | Reembolsos, pedidos2.js:
+// pvSubaba) também é um passo, como salesView: o Voltar volta à subaba de antes. M-792 (11/12/2026): F5 e a porta da
+// tela (menu) abrem na subaba de entrada (o Gerente, ou a 1ª que a pessoa vê); o pedido do endereço, na Pedidos.
 const navigationSteps=[];
 let navigationIndex=-1, navigationRestoring=false;
 function navigationPlace(){
@@ -67,7 +68,7 @@ document.addEventListener('click',e=>{if(e.target.closest('#back')&&navigationIn
 // DaVinci; product-details.js, openProductBySku). Endereço com "%" quebrado não derruba a tela: vale só a página.
 // M-258: os dois só partem depois do nível (nivel.js, erpNivelDecidido) e só no completo: um "Tentar de novo" do /me
 // mais de 10 s depois não perde o produto ou o pedido do endereço.
-(function(){const cru=location.hash.slice(1).split('/');let partes;try{partes=cru.map(decodeURIComponent);}catch{partes=[cru[0]];}const [asked,view,number]=partes;if(asked&&titles[asked])page=asked;if(page==='orders'&&view==='store'){salesView='store';if(/^\d{1,20}$/.test(number||''))erpNivelDecidido.then(n=>{if(n==='completo')setTimeout(()=>openSaleByNumber(number));});}if(page==='products'&&view)erpNivelDecidido.then(n=>{if(n==='completo')setTimeout(()=>openProductBySku(view));});})();
+(function(){const cru=location.hash.slice(1).split('/');let partes;try{partes=cru.map(decodeURIComponent);}catch{partes=[cru[0]];}const [asked,view,number]=partes;if(asked&&titles[asked])page=asked;if(page==='orders'&&view==='store'){salesView='store';if(/^\d{1,20}$/.test(number||'')){pvSubaba='pedidos';erpNivelDecidido.then(n=>{if(n==='completo')setTimeout(()=>openSaleByNumber(number));});}}if(page==='products'&&view)erpNivelDecidido.then(n=>{if(n==='completo')setTimeout(()=>openProductBySku(view));});})();
 // Tema do DaVinci (02/12/2026, pedido do dono: "o Pedidos tem que seguir a adaptação de tema"): dentro do
 // DaVinci a tela usa a cor que a pessoa escolheu na engrenagem (M-235). O DaVinci põe a cor no
 // <html data-tema="id"> dele; a tela, que é do mesmo site, lê de lá já na abertura e acompanha a troca,

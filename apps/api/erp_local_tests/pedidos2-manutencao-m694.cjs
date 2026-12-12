@@ -18,6 +18,11 @@ const assets=path.resolve(__dirname,'../app/erp_local/static');
 const html=fs.readFileSync(path.join(assets,'index.html'),'utf8');
 const scripts=[...html.matchAll(/<script src="\/assets\/([^"]+)"/g)].map(m=>m[1]);
 const code=scripts.map(name=>fs.readFileSync(path.join(assets,name),'utf8')).join('\n');
+// M-792 (11/12/2026): a porta da tela abre na subaba de ENTRADA (o Gerente; sem ele, a 1ª que a pessoa vê: aqui, o ERP
+// aberto sozinho, a Manutenção). Os testes deste arquivo partem da subaba Pedidos, como se a pessoa tivesse clicado
+// nela (a entrada tem os testes dela em pedidos2-subabas-reembolso-m693.cjs e gerente-m724.cjs).
+const codeNaPedidos=code.replace("let pvSubaba=null;","let pvSubaba='pedidos';");
+assert.notEqual(codeNaPedidos,code,'pedidos2.js: a subaba nasce null (ainda não decidida)');
 const realCss=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');
 const doms=new Set();
 afterEach(()=>{for(const dom of doms)dom.window.close();doms.clear();});
@@ -45,7 +50,7 @@ async function setup(opts={}){
  const st=d.createElement('style');st.textContent=realCss;d.head.append(st);
  w.fetch=(url,options)=>f.handle(url,options);
  for(const [k,v] of Object.entries(opts.guardado||{}))w.localStorage.setItem(k,v);
- w.eval(code+';window.__pm={valorLido:t=>pmValorLido(t)};');
+ w.eval(codeNaPedidos+';window.__pm={valorLido:t=>pmValorLido(t)};');
  await settle();
  const e={dom,w,d,f,tela,blobs,downloads};
  e.calls=(p,m)=>f.calls.filter(c=>c.path.startsWith(p)&&(!m||c.method===m));

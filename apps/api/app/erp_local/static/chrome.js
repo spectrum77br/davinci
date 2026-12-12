@@ -165,7 +165,7 @@ document.addEventListener('click',e=>{
     if(target==='accounts'&&['payable','receivable'].includes(context)){financeLedgerKind=context;financeSelection.clear();}
     if(target==='contacts'){contactRole=context==='supplier'?'supplier':'';contactOffset=0;}
     if(target==='logistics')logisticsView=context==='objects'?'objects':'own';
-    // M-693 (10/12/2026): Vendas › Gestão › "Pedidos" (era "Pedidos de venda") abre sempre na subaba Pedidos.
+    // M-693 (10/12/2026): Vendas › Gestão › "Pedidos" (era "Pedidos de venda") abre na subaba de entrada (M-792: o Gerente).
     if(target==='orders'&&typeof pvSubabaDoMenu==='function')pvSubabaDoMenu();
     page=target;render();if(context.endsWith('-form'))document.querySelector(`[data-open-form="${context}"]`)?.click();
     if(context==='depot-form'){const form=document.getElementById(context);form?.closest('.panel').classList.add('form-open');form?.scrollIntoView({behavior:'smooth'});}

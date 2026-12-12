@@ -21,7 +21,7 @@
 // moldura do DaVinci (components/ErpTelas.vue): a mensagem {tipo:'erp-abrir-gerente', aba} com o quadro já
 // carregado, ou o ?gerente=resumo no endereço do ERP na primeira carga.
 //
-// M-724 (10/12/2026, Prévia 136): e Pedidos › Gerente, a subaba depois de "Manutenção | Pedidos" (pedidos2.js),
+// M-724 (10/12/2026, Prévia 136): e Pedidos › Gerente (pedidos2.js; M-792, 11/12/2026: a 1ª subaba, e a tela abre nela),
 // com a lista PRÓPRIA da Pedidos (/gerente?area=pedidos). Quem vê: quem vê a tela Pedidos — o ERP inteiro (o
 // administrador liberado, dentro do DaVinci) ou, no nível restrito, o Pedidos de consulta (erpPessoa.pedidos, a
 // permissão erp_pedidos). Um quadro por área, na mesma moldura (só o da tela aparece). O sino da Pedidos

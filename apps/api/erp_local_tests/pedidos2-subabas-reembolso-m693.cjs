@@ -18,6 +18,11 @@ const assets=path.resolve(__dirname,'../app/erp_local/static');
 const html=fs.readFileSync(path.join(assets,'index.html'),'utf8');
 const scripts=[...html.matchAll(/<script src="\/assets\/([^"]+)"/g)].map(m=>m[1]);
 const code=scripts.map(name=>fs.readFileSync(path.join(assets,name),'utf8')).join('\n');
+// M-792 (11/12/2026): a porta da tela abre na subaba de ENTRADA (o Gerente; sem ele, a 1ª que a pessoa vê: aqui, o ERP
+// sem o portão do DaVinci, a Manutenção). Os testes da lista partem da subaba Pedidos, como se a pessoa tivesse clicado
+// nela; `entrada: true` = a abertura de verdade (com o Gerente: gerente-m724.cjs).
+const codeNaPedidos=code.replace("let pvSubaba=null;","let pvSubaba='pedidos';");
+assert.notEqual(codeNaPedidos,code,'pedidos2.js: a subaba nasce null (ainda não decidida)');
 const realCss=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');
 const doms=new Set();
 afterEach(()=>{for(const dom of doms)dom.window.close();doms.clear();});
@@ -41,7 +46,7 @@ async function setup(opts={}){
  let pai=null;
  if(opts.davinci){pai=new JSDOM('<!doctype html><html><body></body></html>',{url:`${ORIGEM}/erp-pedidos`});doms.add(pai);Object.defineProperty(w,'parent',{value:pai.window,configurable:true});}
  // A subaba e a busca guardadas (os `let` das telas ficam dentro deste eval): só para conferir, sem mexer.
- w.eval(code+';window.__pv={subaba:()=>pvSubaba,busca:()=>storeSalesQuery};');
+ w.eval((opts.entrada?code:codeNaPedidos)+';window.__pv={subaba:()=>pvSubaba,busca:()=>storeSalesQuery};');
  await settle();
  const e={dom,w,d,f,downloads,pai:pai?.window||null};
  e.calls=p=>f.calls.filter(c=>c.path===p);
@@ -67,13 +72,14 @@ const REEMBOLSO={
  '2611SEMNUMERO':{valor:1234.56,pedido_bling:null,pedido_marketplace:'2611SEMNUMERO'},
 };
 
-test('M-693: the title is "Pedidos" (menu too), the phrase under it is gone, and in its place the subtabs Manutenção | Pedidos (A–Z, Pedidos on) sit before the bar, drawn like the Estoque tabs in the theme color; header, subtabs, bar and list start at the same 10px',async()=>{
+test('M-693 + M-792: the title is "Pedidos" (menu too), the phrase under it is gone, and in its place the subtabs (the fixed order Gerente | Logística | Manutenção | Pedidos | Reembolsos, each for who has it; here Manutenção | Pedidos | Reembolsos, Pedidos on) sit before the bar, drawn like the Estoque tabs in the theme color; header, subtabs, bar and list start at the same 10px',async()=>{
  const e=await setup(),d=e.d;
  assert.equal(d.querySelector('header h1').textContent,'Pedidos');assert.equal(d.getElementById('subtitle').textContent,'');
  assert.equal(d.querySelector('[data-menu-target="orders"]').textContent,'Pedidos','Vendas › Gestão › Pedidos');
  assert.doesNotMatch(d.body.textContent,/Pedidos de venda/);
  assert.equal(d.querySelector('[data-pv-dica],.pv-dica'),null);assert.doesNotMatch(d.getElementById('content').textContent,/Clique no pedido/);
- // As subabas: só os nomes, A–Z, a Pedidos ligada; logo antes da barra, no topo da lista.
+ // As subabas: só os nomes, na ordem fixa (M-792: Gerente | Logística | Manutenção | Pedidos | Reembolsos; o ERP sem o
+ // portão não tem o Gerente, e a Logística é da M-794), a Pedidos ligada; logo antes da barra, no topo da lista.
  assert.deepEqual(e.subabas(),[['Manutenção',false,'false'],['Pedidos',true,'true'],['Reembolsos',false,'false']]);
  const fila=d.getElementById('pv-subabas');
  assert.equal(fila.getAttribute('role'),'tablist');assert.equal(d.querySelector('.pv-list').firstElementChild,fila);assert.equal(fila.nextElementSibling,d.getElementById('pv-bar'));
@@ -90,7 +96,7 @@ test('M-693: the title is "Pedidos" (menu too), the phrase under it is gone, and
  assert.equal(e.css(d.querySelector('.workspace header')).paddingLeft,'10px');assert.equal(e.css(d.getElementById('content')).paddingLeft,'10px');
 });
 
-test('M-693: Manutenção shows its own list (M-694: its bar and its one DaVinci reading; the Pedidos list, bar and readings stay with Pedidos); back by the subtab; the browser back returns to the subtab before; the menu entries always open on Pedidos (Vendas › Gestão, the DaVinci frame on re-entry, the "V 310306" of stock)',async()=>{
+test('M-693 + M-792: Manutenção shows its own list (M-694: its bar and its one DaVinci reading; the Pedidos list, bar and readings stay with Pedidos); back by the subtab; the browser back returns to the subtab before; the menu entries open on the entry subtab (Vendas › Gestão, the DaVinci frame on re-entry) and the "V 310306" of stock goes straight to Pedidos',async()=>{
  const e=await setup({davinci:true}),d=e.d,listas=e.lists().length,leituras=e.f.calls.length;
  e.aba('manutencao');await settle();
  assert.deepEqual(e.subabas(),[['Manutenção',true,'true'],['Pedidos',false,'false'],['Reembolsos',false,'false']]);
@@ -110,28 +116,33 @@ test('M-693: Manutenção shows its own list (M-694: its bar and its one DaVinci
  e.aba('manutencao');await settle();e.aba('pedidos');await settle();
  const volta=new Promise(r=>e.w.addEventListener('popstate',()=>setTimeout(r,0),{once:true}));e.w.history.back();await volta;await settle();
  assert.equal(e.ligada(),'Manutenção','o passo de antes');
- // Vendas › Gestão › Pedidos: sempre a Pedidos.
+ // M-792: Vendas › Gestão › Pedidos: a subaba de ENTRADA (o Gerente; sem ele, a 1ª que a pessoa vê: aqui, sem o
+ // portão do DaVinci, a Manutenção). Da Pedidos, volta para ela.
  d.querySelector('[data-menu-target="orders"]').click();await settle();
- assert.equal(e.ligada(),'Pedidos');assert.ok(d.querySelector('table.pv-grid'));
- // O DaVinci guarda o quadro carregado; ao entrar de novo em Pedidos pelo menu dele, a moldura avisa: a Pedidos.
- e.aba('manutencao');await settle();
+ assert.equal(e.ligada(),'Manutenção');assert.ok(d.querySelector('table[data-pm-grid]'));
+ // O DaVinci guarda o quadro carregado; ao entrar de novo em Pedidos pelo menu dele, a moldura avisa: a de entrada.
+ e.aba('pedidos');await settle();
  e.mensagem({tipo:'erp-entrou-pedidos'},{postMessage(){}});e.mensagem({tipo:'erp-entrou-pedidos'},e.pai,'https://outro.test');e.mensagem({tipo:'outra-coisa'});await settle();
- assert.equal(e.ligada(),'Manutenção','só a mensagem do próprio site, vinda da moldura');
+ assert.equal(e.ligada(),'Pedidos','só a mensagem do próprio site, vinda da moldura');
  e.mensagem({tipo:'erp-entrou-pedidos'});await settle();
- assert.equal(e.ligada(),'Pedidos');assert.ok(d.querySelector('table.pv-grid'));
- // O "V 310306" do estoque (e o pedido aberto pelo DaVinci): a busca (ou a ficha da venda) é a da subaba Pedidos.
- e.aba('manutencao');await settle();
+ assert.equal(e.ligada(),'Manutenção');assert.ok(d.querySelector('table[data-pm-grid]'));
+ // Já na de entrada, a mensagem não redesenha nada.
+ const antes=e.f.calls.length;e.mensagem({tipo:'erp-entrou-pedidos'});await settle();
+ assert.equal(e.ligada(),'Manutenção');assert.equal(e.f.calls.length,antes);
+ // O "V 310306" do estoque (e o pedido aberto pelo DaVinci): DIRETO na subaba Pedidos (pvSubabaPedidos), com a busca.
  e.mensagem({tipo:'erp-abrir-pedido',numero:'310854'});await settle(12);await wait(20);
  assert.deepEqual([e.w.__pv.subaba(),e.w.__pv.busca()],['pedidos','310854']);
+ assert.equal(e.ligada(),'Pedidos');
 });
 
-test('M-693: the ERP opened alone keeps its tabs, and its left menu also opens Pedidos on the Pedidos subtab',async()=>{
- const e=await setup({address:`${ORIGEM}/#orders`,consulta:false}),d=e.d;
+test('M-693 + M-792: the ERP opened alone keeps its tabs, and its left menu opens Pedidos on the entry subtab (no Gerente outside DaVinci: the first one the person sees)',async()=>{
+ const e=await setup({address:`${ORIGEM}/#orders`,consulta:false,entrada:true}),d=e.d;
+ assert.equal(e.w.__pv.subaba(),null,'antes do 1º desenho da Pedidos, ainda não decidida');
  d.querySelector('nav [data-page=orders]').click();d.querySelector('[data-sales-view=store]').click();await settle();
- assert.equal(e.ligada(),'Pedidos');assert.equal(d.getElementById('pv-subabas').nextElementSibling,d.getElementById('pv-bar'));
- e.aba('manutencao');await settle();assert.equal(e.ligada(),'Manutenção');
+ assert.equal(e.ligada(),'Manutenção');assert.equal(d.getElementById('pv-subabas').nextElementSibling,d.getElementById('pm-bar'));
+ e.aba('pedidos');await settle();assert.equal(e.ligada(),'Pedidos');assert.equal(d.getElementById('pv-subabas').nextElementSibling,d.getElementById('pv-bar'));
  d.querySelector('nav [data-page=orders]').click();await settle();
- assert.equal(e.ligada(),'Pedidos');assert.ok(d.querySelector('table.pv-grid'));
+ assert.equal(e.ligada(),'Manutenção');assert.ok(d.querySelector('table[data-pm-grid]'));
 });
 
 test('M-696 (M-786: Reembolso opens the Devolução group, after the Envio columns): Reembolso (96px, right-aligned like Total, on by default) with the repair value read from DaVinci for the orders of the page — 70,00 by the system number, 1.234,56 by the marketplace one, "—" without; the tip says where it comes from; Atualizar brings the new value; without the route, "—" and why',async()=>{

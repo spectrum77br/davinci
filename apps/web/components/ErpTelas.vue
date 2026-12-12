@@ -88,10 +88,11 @@ function aoMensagem(evento: MessageEvent) {
 }
 onMounted(() => window.addEventListener('message', aoMensagem))
 onBeforeUnmount(() => window.removeEventListener('message', aoMensagem))
-// M-693 (10/12/2026): a tela Pedidos tem as subabas Manutenção | Pedidos e "o menu Pedidos abre sempre na
-// subaba Pedidos". O quadro fica carregado enquanto a pessoa anda pelo DaVinci; quando ela entra de novo em
-// Pedidos (pelo menu), a moldura avisa o quadro, que volta para a subaba Pedidos (pedidos2.js). Na primeira
-// visita o quadro ainda não existe: ele já nasce na Pedidos.
+// M-693 (10/12/2026) + M-792 (11/12/2026): a tela Pedidos tem as subabas Gerente | Logística | Manutenção | Pedidos |
+// Reembolsos e "o menu Pedidos abre sempre na subaba de entrada" (o Gerente, ou a 1ª que a pessoa vê). O quadro fica
+// carregado enquanto a pessoa anda pelo DaVinci; quando ela entra de novo em Pedidos (pelo menu), a moldura avisa o
+// quadro, que volta para a subaba de entrada (pedidos2.js). Na primeira visita o quadro ainda não existe: ele já nasce
+// nela.
 watch(atual, (caminho, antes) => {
   if (caminho !== PEDIDOS || antes === PEDIDOS) return
   quadros[PEDIDOS]?.contentWindow?.postMessage({ tipo: 'erp-entrou-pedidos' }, window.location.origin)
@@ -195,7 +196,7 @@ watch(
 // ?gerente= sai do endereço do DaVinci, para o mesmo link abrir de novo no próximo clique.
 // M-724 (10/12/2026): o mesmo para o Resumo da Pedidos (/erp-pedidos?gerente=resumo): a mensagem leva
 // `area: 'pedidos'` e o quadro da Pedidos abre a subaba Gerente. Este watch vem depois do da M-693 (o
-// 'erp-entrou-pedidos', que volta à subaba Pedidos): a ordem das mensagens é a dos watches.
+// 'erp-entrou-pedidos', que volta à subaba de entrada): a ordem das mensagens é a dos watches.
 function abaDoGerente(): string {
   if (route.path !== PRODUTOS && route.path !== PEDIDOS) return ''
   const g = route.query?.gerente
@@ -221,7 +222,7 @@ watch(
 // (o aviso da tela Reembolso antiga e, quando ela sair do menu, o endereço /reembolso). Só para quem tem a subaba
 // (`comReembolsos`; o ERP confere de novo: pedidos2.js pvAbrirSubaba). Como o sino do Gerente: com o quadro
 // carregado, a mensagem {tipo: 'erp-abrir-subaba'}; senão, o quadro nasce com o ?subaba=. Depois, o ?subaba= sai do
-// endereço do DaVinci. Este watch vem depois do da M-693 ('erp-entrou-pedidos', que volta à subaba Pedidos).
+// endereço do DaVinci. Este watch vem depois do da M-693 ('erp-entrou-pedidos', que volta à subaba de entrada).
 function subabaPedida(): string {
   if (route.path !== PEDIDOS) return ''
   const s = route.query?.subaba

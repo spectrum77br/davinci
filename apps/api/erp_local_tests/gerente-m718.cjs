@@ -54,6 +54,7 @@ async function setup({me=null,portao=true,busca='?embed=1',hash='products'}={}){
  e.clicar=async nome=>{e.aba(nome).click();await settle();};
  e.moldura=()=>d.getElementById('gerente-moldura');
  e.quadro=()=>d.querySelector('#gerente-moldura iframe[data-gerente-quadro]');
+ e.quadroEstoque=()=>d.querySelector('#gerente-moldura iframe[data-gerente-quadro="estoque"]');
  e.mensagem=async(data,{origin=ORIGEM,source=w}={})=>{w.dispatchEvent(new w.MessageEvent('message',{data,origin,source}));await settle();};
  return e;
 }
@@ -173,7 +174,8 @@ test('M-718 (sino): a mensagem erp-abrir-gerente abre Estoque › Gerente › Re
 test('M-718 (sino): quem não vê o Gerente não abre pela mensagem',async()=>{
  const e=await setup({me:SO_PEDIDOS}),{g}=e;
  await e.mensagem({tipo:'erp-abrir-gerente',aba:'resumo'});
- assert.notEqual(g.vista(),'gerente');assert.equal(e.moldura(),null);assert.ok(!e.abas().includes('Gerente'));
+ // M-792 (11/12/2026): ele abre a tela Pedidos, que entra no Gerente DA PEDIDOS (o quadro dela); o do Estoque, nunca.
+ assert.notEqual(g.vista(),'gerente');assert.equal(e.quadroEstoque(),null);assert.ok(!e.abas().includes('Gerente'));
 });
 
 test('M-718 (sino): a primeira carga com ?gerente=resumo abre o Resumo e o ?gerente= sai do endereço',async()=>{
@@ -186,7 +188,7 @@ test('M-718 (sino): a primeira carga com ?gerente=resumo abre o Resumo e o ?gere
  }
  // Sem a permissão: o Estoque de sempre.
  const s=await setup({me:SO_PEDIDOS,busca:'?embed=1&gerente=resumo'});
- assert.notEqual(s.g.vista(),'gerente');assert.equal(s.moldura(),null);
+ assert.notEqual(s.g.vista(),'gerente');assert.equal(s.quadroEstoque(),null);
 });
 
 test('M-718 (sino, revisão): o Voltar do ERP continua valendo depois da mensagem (o passo não some)',async()=>{
