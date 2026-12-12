@@ -29,6 +29,7 @@ import hashlib
 from collections.abc import Sequence
 from contextvars import ContextVar
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -68,6 +69,7 @@ from app.models import (
 )
 from app.config import get_settings
 from app.schemas.logistica import (
+    AnexoEnviadoOut,
     AnexoOut,
     AtualizarRastreioOut,
     CandidatoOut,
@@ -111,12 +113,6 @@ from app.schemas.logistica import (
     StatusBlingOut,
     StatusBlingPreviewOut,
     StatusDetalheOut,
-    StatusJuntarIn,
-    StatusJuntarOut,
-    StatusRepetidaConflito,
-    StatusRepetidaGrupo,
-    StatusRepetidaLinha,
-    StatusRepetidasOut,
     SugestaoIn,
     SugestaoOut,
     ThreemaDestinatarioOut,
@@ -138,6 +134,7 @@ from app.services import (
     logistica_robo,
     logistica_rules,
     logistica_shopee,
+    logistica_status_juntar,
     logistica_suspensao_me,
     logistica_temu,
     logistica_tiktok,
@@ -698,134 +695,80 @@ async def create_status(
         created_by=user.id,
     )
     session.add(s)
+    # M-793: a regra que contradiz outra não grava (409); a igual a outra(s)
+    # vira uma só com ela (fica a mais antiga — pode não ser esta).
+    ret = await _conferir_contradicao(session, s)
+    juntada = await logistica_status_juntar.juntar_iguais(
+        session, s.id, usuario=str(user.id), origem="incluir", ret=ret
+    )
     await session.commit()
     avisos = []
     if _clean(body.threema_recipients):
         # O 👤 não é mais gravado (tarefa 16, F4/C11): a regra nova usa a lista
         # padrão do envio até o admin dar uma lista própria a ela.
         avisos.append(_AVISO_PESSOA_IGNORADA)
-        logger.info("logistica_status_threema_ignorado", status_id=str(s.id), por=str(user.id))
-    s = await _load_status(session, s.id)
-    return _to_status_out(s, avisos)
+        # Juntou: o id que existe é o da regra que ficou.
+        ficou = juntada.manter.id if juntada is not None else s.id
+        logger.info("logistica_status_threema_ignorado", status_id=str(ficou), por=str(user.id))
+    return await _status_gravado(session, s.id, avisos, juntada)
 
 
-# ---- Juntar linhas repetidas da aba Status ----
-# Vinicius 24/09: com o Status Atual aceitando vários estados, as linhas iguais
-# (mesma plataforma + chave + MESMAS ações, só o Status Atual diferente) viram
-# uma. A prévia só lê; o juntar recalcula e só mexe no grupo que continua
-# exatamente como a pessoa viu. Nada do pedido guarda o id da regra (Threema
-# enviado, chamado e troca de status ficam na linha da Logística), então apagar
-# a repetida não faz ação nenhuma rodar de novo.
-
-
-async def _regras_repetidas(
+async def _conferir_contradicao(
     session: AsyncSession,
-) -> tuple[
-    list[logistica_match.GrupoRepetido],
-    list[list[LogisticaStatus]],
-    dict[UUID, tuple[str, ...]] | None,
-]:
-    """(grupos, conflitos, escopos). `escopos`: quem recebe a Mensagem
-    Threema de cada regra em Cadastros › Envios Threema (tarefa 16, F4/C11) —
-    só junta regras com o mesmo escopo; None = o envio ainda segue o 👤 (sem
-    semente), e a comparação usa o 👤."""
-    rows = (
-        await session.execute(select(LogisticaStatus).options(selectinload(LogisticaStatus.anexos)))
-    ).scalars().all()
-    anexos = {r.id: [hashlib.sha256(a.blob).hexdigest() for a in r.anexos] for r in rows}
-    escopos = await threema_envios.escopo_das_regras(session, K.LOGISTICA_MENSAGEM_REGRA)
-    grupos, conflitos = logistica_match.regras_repetidas(
-        list(rows), anexos=anexos, escopos=escopos
-    )
-    return grupos, conflitos, escopos
-
-
-def _escopo_log(escopos: dict[UUID, tuple[str, ...]] | None, regra: LogisticaStatus) -> object:
-    """Quem recebe a Mensagem Threema da regra, para o log da junção (refazer
-    à mão): a lista própria no Cadastro (`tipo:id`, sem ID do Threema), "padrao"
-    ou, antes da semente, "👤" (o `threema_recipients` já vai na linha)."""
-    if escopos is None:
-        return "👤"
-    return list(escopos.get(regra.id, ())) or "padrao"
-
-
-def _linha_repetida(r: LogisticaStatus) -> StatusRepetidaLinha:
-    return StatusRepetidaLinha(
-        id=r.id, status_atual=r.status_atual, acoes=logistica_match.resumo_acoes(r)
-    )
-
-
-@router.get("/status/repetidas", response_model=StatusRepetidasOut)
-async def status_repetidas(
-    session: Annotated[AsyncSession, Depends(get_session)],
-    _user: Annotated[User, Depends(require_permission("logistica", "view"))],
-) -> StatusRepetidasOut:
-    grupos, conflitos, _ = await _regras_repetidas(session)
-    return StatusRepetidasOut(
-        grupos=[
-            StatusRepetidaGrupo(
-                plataforma=g.manter.plataforma,
-                status_plataforma=g.manter.status_plataforma,
-                localizacao_contem=g.manter.localizacao_contem,
-                manter_id=g.manter.id,
-                apagar_ids=[r.id for r in g.apagar],
-                status_atual_final=g.status_atual,
-                acoes=logistica_match.resumo_acoes(g.manter),
-                linhas=[_linha_repetida(r) for r in [g.manter, *g.apagar]],
-            )
-            for g in grupos
-        ],
-        conflitos=[
-            StatusRepetidaConflito(
-                plataforma=c[0].plataforma,
-                status_plataforma=c[0].status_plataforma,
-                localizacao_contem=c[0].localizacao_contem,
-                linhas=[_linha_repetida(r) for r in c],
-            )
-            for c in conflitos
-        ],
-    )
-
-
-@router.post("/status/juntar", response_model=StatusJuntarOut)
-async def juntar_status_repetidas(
-    body: StatusJuntarIn,
-    session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("logistica", "edit"))],
-) -> StatusJuntarOut:
-    grupos, _, escopos = await _regras_repetidas(session)
-    atuais = {(g.manter.id, frozenset(r.id for r in g.apagar)): g for g in grupos}
-    juntados = apagadas = pulados = 0
-    for pedido in body.grupos:
-        g = atuais.pop((pedido.manter_id, frozenset(pedido.apagar_ids)), None)
-        if g is None:
-            pulados += 1
-            continue
-        # O log guarda as linhas apagadas por inteiro — dá pra refazer à mão.
-        logger.info(
-            "logistica_status_juntada",
-            usuario=str(user.id),
-            manter=str(g.manter.id),
-            status_atual_antes=g.manter.status_atual,
-            status_atual_depois=g.status_atual,
-            # Quem recebe a Mensagem Threema (o mesmo em todas: só junta regras
-            # com o mesmo escopo no Cadastro, tarefa 16, F4/C11).
-            escopo_threema=_escopo_log(escopos, g.manter),
-            apagadas=[
-                {
-                    **_to_status_out(r).model_dump(mode="json", exclude={"anexos", "avisos"}),
-                    "escopo_threema": _escopo_log(escopos, r),
-                }
-                for r in g.apagar
-            ],
+    s: LogisticaStatus,
+    antes: SimpleNamespace | None = None,
+) -> logistica_status_juntar.Retrato:
+    """M-793: 409 (`detail.message` + o `id` da outra) quando a regra gravada
+    tem a mesma chave de outra, alguma Situação em comum e ações diferentes.
+    `antes` = a regra antes do PATCH (só barra se a edição mudou chave,
+    Situação ou ações). Desfaz o que estava pendente na sessão."""
+    ret = await logistica_status_juntar.retrato(session)
+    try:
+        logistica_status_juntar.conferir(
+            s, ret, antes=logistica_status_juntar.foto(antes, ret) if antes is not None else None
         )
-        g.manter.status_atual = g.status_atual
-        for r in g.apagar:
-            await session.delete(r)
-        juntados += 1
-        apagadas += len(g.apagar)
-    await session.commit()
-    return StatusJuntarOut(juntados=juntados, linhas_apagadas=apagadas, pulados=pulados)
+    except logistica_status_juntar.RegraContradizError as e:
+        detail = e.detail()  # antes do rollback, que expira as linhas
+        await session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=detail) from e
+    return ret
+
+
+async def _status_gravado(
+    session: AsyncSession,
+    status_id: UUID,
+    avisos: Sequence[str],
+    juntada: logistica_status_juntar.Juntada | None,
+) -> LogisticaStatusOut:
+    """A resposta do POST/PATCH: a regra que ficou (a mais antiga, se juntou),
+    os ids que saíram e os avisos."""
+    if juntada is None:
+        return _to_status_out(await _load_status(session, status_id), avisos)
+    out = _to_status_out(
+        await _load_status(session, juntada.manter.id),
+        logistica_status_juntar.avisos_sem_repetir(avisos, juntada.avisos),
+    )
+    out.removidas = list(juntada.removidas)
+    return out
+
+
+def _copia_da_regra(s: LogisticaStatus) -> SimpleNamespace:
+    """A regra antes da edição (só o que conta na chave, Situação e ações)."""
+    return SimpleNamespace(
+        id=s.id,
+        plataforma=s.plataforma,
+        status_plataforma=s.status_plataforma,
+        status_atual=s.status_atual,
+        localizacao_contem=s.localizacao_contem,
+        alterar_status_bling=s.alterar_status_bling,
+        monitoramento=s.monitoramento,
+        abrir_chamado=s.abrir_chamado,
+        abrir_reembolso=s.abrir_reembolso,
+        mensagem_chamado=s.mensagem_chamado,
+        mensagem_bling=s.mensagem_bling,
+        mensagem_threema=s.mensagem_threema,
+        threema_recipients=s.threema_recipients,
+    )
 
 
 @router.patch("/status/{status_id}", response_model=LogisticaStatusOut)
@@ -842,6 +785,7 @@ async def patch_status(
     s = await _load_status(session, status_id)
     if s is None:
         raise HTTPException(404, detail={"code": "logistica_status_not_found"})
+    antes = _copia_da_regra(s)
 
     data = body.model_dump(exclude_unset=True)
     if "plataforma" in data:
@@ -875,9 +819,13 @@ async def patch_status(
         avisos.append(_AVISO_PESSOA_IGNORADA)
         logger.info("logistica_status_threema_ignorado", status_id=str(s.id), por=str(user.id))
 
+    # M-793: barra a edição que cria contradição; junta se ficou igual a outra.
+    ret = await _conferir_contradicao(session, s, antes)
+    juntada = await logistica_status_juntar.juntar_iguais(
+        session, s.id, usuario=str(user.id), origem="editar", ret=ret
+    )
     await session.commit()
-    s = await _load_status(session, s.id)
-    return _to_status_out(s, avisos)
+    return await _status_gravado(session, s.id, avisos, juntada)
 
 
 # O item único da rota de antes do seletor (abaixo): não é ID do Threema (não
@@ -1095,7 +1043,7 @@ _ANEXO_MAX_BYTES = 8 * 1024 * 1024  # 8 MB
 
 @router.post(
     "/status/{status_id}/anexos",
-    response_model=AnexoOut,
+    response_model=AnexoEnviadoOut,
     status_code=status.HTTP_201_CREATED,
 )
 async def upload_status_anexo(
@@ -1103,7 +1051,7 @@ async def upload_status_anexo(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_permission("logistica", "edit"))],
     file: Annotated[UploadFile, File(...)],
-) -> AnexoOut:
+) -> AnexoEnviadoOut:
     s = (
         await session.execute(select(LogisticaStatus).where(LogisticaStatus.id == status_id))
     ).scalar_one_or_none()
@@ -1128,14 +1076,38 @@ async def upload_status_anexo(
         created_by=user.id,
     )
     session.add(a)
+    await session.flush()
+    # M-793: a imagem conta nas ações — se a regra ficou igual a outra, junta.
+    juntada = await logistica_status_juntar.juntar_iguais(
+        session, status_id, usuario=str(user.id), origem="imagem"
+    )
     await session.commit()
-    await session.refresh(a)
-    return AnexoOut(
+    if juntada is not None and status_id in juntada.removidas:
+        # A regra que recebeu a imagem saiu (a mais antiga, igual a ela e com a
+        # mesma imagem, ficou): devolve a imagem igual da que ficou.
+        # Procurada pelo hash no banco (o arquivo não vem para a memória).
+        a = (
+            await session.execute(
+                select(LogisticaStatusAnexo)
+                .where(
+                    LogisticaStatusAnexo.status_id == juntada.manter.id,
+                    func.sha256(LogisticaStatusAnexo.blob) == hashlib.sha256(raw).digest(),
+                )
+                .order_by(LogisticaStatusAnexo.created_at)
+                .limit(1)
+            )
+        ).scalar_one()
+    else:
+        await session.refresh(a)
+    return AnexoEnviadoOut(
         id=a.id,
         filename=a.filename,
         content_type=a.content_type,
         size_bytes=a.size_bytes,
         created_at=a.created_at,
+        status_id=juntada.manter.id if juntada is not None else status_id,
+        removidas=list(juntada.removidas) if juntada is not None else [],
+        avisos=list(juntada.avisos) if juntada is not None else [],
     )
 
 
@@ -1163,7 +1135,7 @@ async def get_status_anexo(
 async def delete_status_anexo(
     anexo_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
-    _user: Annotated[User, Depends(require_permission("logistica", "edit"))],
+    user: Annotated[User, Depends(require_permission("logistica", "edit"))],
 ) -> None:
     a = (
         await session.execute(
@@ -1172,7 +1144,13 @@ async def delete_status_anexo(
     ).scalar_one_or_none()
     if a is None:
         raise HTTPException(404, detail={"code": "logistica_anexo_not_found"})
+    status_id = a.status_id
     await session.delete(a)
+    await session.flush()
+    # M-793: sem a imagem, a regra pode ter ficado igual a outra — junta.
+    await logistica_status_juntar.juntar_iguais(
+        session, status_id, usuario=str(user.id), origem="imagem"
+    )
     await session.commit()
     return None
 

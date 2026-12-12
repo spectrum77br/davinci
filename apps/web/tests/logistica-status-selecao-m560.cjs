@@ -25,8 +25,10 @@
 //  (g) clicar na caixinha (ou em volta dela) não abre nem edita nada;
 //  (h) sem a permissão de hoje (logistica:edit): + Incluir, caixinhas, Selecionar todos e lixeira
 //      desligados com a dica; o servidor recusa. Quem edita sem ser administrador inclui e remove;
-//  (i) Juntar repetidas e Informar continuam na barra, no mesmo lugar e com o mesmo texto; a busca
-//      filtra como hoje e atualiza o contador.
+//  (i) Informar continua na barra, no mesmo lugar e com o mesmo texto (o "Juntar repetidas" saiu na
+//      M-793: o servidor junta sozinho ao gravar); a busca filtra como hoje e atualiza o contador.
+// M-793: depois de incluir/editar a tela relê a lista e mostra os avisos do servidor; o 409 da
+//      regra que contradiz outra mostra a frase do servidor (no "Novo status" e na edição da célula).
 // E o contrato da peça: o que vai ao servidor é só o marcado E listado; a janela fecha se a seleção
 // perde uma regra (o chip mudou) e nada vai; erro da rota inteira = todas recusadas e marcadas.
 const assert = require('node:assert/strict')
@@ -67,7 +69,7 @@ let G = null
 const AUTO = {
   definePageMeta: () => {},
   useApi: () => ({ api: (...a) => G.api(...a) }),
-  useToasts: () => ({ push() {}, success() {}, error() {}, warning() {}, info() {} }),
+  useToasts: () => ({ push() {}, success() {}, error() {}, warning() {}, info: (titulo, msg) => G.toasts.push([titulo, msg]) }),
   useAuthStore: () => ({ user: G.user }),
   useCan: (r, a) => Vue.computed(() => G.user?.role === 'admin' || G.user?.permissions?.[r]?.[a] === true),
   useIsAdmin: () => Vue.computed(() => G.user?.role === 'admin'),
@@ -129,6 +131,9 @@ function mundo({ user }) {
     falharNoMeio: new Set(), // as regras que o servidor recusa (erro no meio: voltam inteiras)
     quebrar: false, // a próxima lixeira cai inteira (erro de rede)
     novas: 0,
+    toasts: [], // os avisos (toasts.info) que a tela mostrou
+    aoIncluir: null, // M-793: o que o servidor faz no POST (junta ou recusa); null = cria
+    aoEditar: null, // M-793: idem no PATCH
   }
   const pode = () => user.role === 'admin' || user.permissions?.logistica?.edit === true
   const recusa = (status, detail) => Object.assign(new Error(String(status)), { statusCode: status, data: { detail } })
@@ -138,9 +143,13 @@ function mundo({ user }) {
     const corpo = opts.body === undefined ? undefined : JSON.parse(JSON.stringify(opts.body))
     w.chamadas.push([metodo, url, corpo])
     await new Promise((r) => setTimeout(r, 0))
-    if (url === '/api/logistica/status' && metodo === 'GET') return structuredClone(ordenadas())
+    if (url === '/api/logistica/status' && metodo === 'GET') {
+      w.aoLer?.() // M-793: espia a tela no meio (antes da releitura chegar)
+      return structuredClone(ordenadas())
+    }
     if (url === '/api/logistica/status' && metodo === 'POST') {
       if (!pode()) throw recusa(403, { code: 'forbidden' })
+      if (w.aoIncluir) return w.aoIncluir(corpo)
       const nova = regra(`nova-${++w.novas}`, corpo.plataforma, corpo.status_plataforma, { ...corpo, status_atual: null })
       w.regras.push(nova)
       return structuredClone(nova)
@@ -150,6 +159,7 @@ function mundo({ user }) {
       if (!pode()) throw recusa(403, { code: 'forbidden' })
       const r = w.regras.find((x) => x.id === um[1])
       if (!r) throw recusa(404, { code: 'logistica_status_not_found' })
+      if (w.aoEditar) return w.aoEditar(r, corpo)
       Object.assign(r, corpo)
       return structuredClone(r)
     }
@@ -302,11 +312,11 @@ async function incluir(t, plataforma, status) {
   }
 
   // (b) + Incluir: branco, logo depois do Atualizar; abre o mesmo "Novo status"; criar as 2.
-  // (i) Juntar repetidas e Informar no mesmo lugar e com o mesmo texto; a busca e o contador.
+  // (i) Informar no mesmo lugar e com o mesmo texto (o Juntar repetidas saiu: M-793); a busca e o contador.
   {
     const w = mundo({ user: ADMIN })
     const t = await montar(w)
-    assert.deepEqual(t.barra(), ['Atualizar', 'Incluir', 'Juntar repetidas', 'Informar'], 'a barra: + Incluir depois do Atualizar; o "novo status" saiu')
+    assert.deepEqual(t.barra(), ['Atualizar', 'Incluir', 'Informar'], 'a barra: + Incluir depois do Atualizar; o "novo status" e o "Juntar repetidas" (M-793) saíram')
     const inc = t.$('[data-acao="incluir"]')
     assert.equal(inc.className, 'btn btn-sm h-7 py-0', 'branco, no tamanho da barra')
     assert.ok(inc.querySelector('[data-icone="Plus"]'), '"+ Incluir"')
@@ -503,7 +513,7 @@ async function incluir(t, plataforma, status) {
   }
 
   // (h) sem logistica:edit: + Incluir, caixinhas, Selecionar todos e lixeira desligados com a dica;
-  //     sem Juntar repetidas e Informar (como hoje); o servidor recusa.
+  //     sem o Informar (como hoje); o servidor recusa.
   {
     const w = mundo({ user: SO_VE })
     const t = await montar(w)
@@ -511,7 +521,7 @@ async function incluir(t, plataforma, status) {
     const inc = t.$('[data-acao="incluir"]')
     assert.ok(inc.disabled, '+ Incluir desligado')
     assert.equal(inc.title, DICA)
-    assert.deepEqual(t.barra(), ['Atualizar', 'Incluir'], 'Juntar repetidas e Informar não aparecem para ele (como hoje)')
+    assert.deepEqual(t.barra(), ['Atualizar', 'Incluir'], 'o Informar não aparece para ele (como hoje)')
     assert.ok(t.linhas().every((tr) => tr.querySelector('input[data-selecionar]').disabled), 'caixinhas desligadas')
     assert.equal(t.linha('CANCELLED').querySelector('[data-caixa-selecao]').title, DICA)
     assert.ok(t.cartoes().every((c) => c.querySelector('input[data-selecionar]').disabled))
@@ -528,7 +538,7 @@ async function incluir(t, plataforma, status) {
   {
     const w = mundo({ user: EDITA })
     const t = await montar(w)
-    assert.deepEqual(t.barra(), ['Atualizar', 'Incluir', 'Juntar repetidas'], 'sem o Informar (só admin, como hoje)')
+    assert.deepEqual(t.barra(), ['Atualizar', 'Incluir'], 'sem o Informar (só admin, como hoje)')
     await incluir(t, 'Shopee', 'TESTE-XYZ-1')
     assert.equal(t.contador(), '8 regras · 0 selecionadas')
     await marcar(t, 'TESTE-XYZ-1')
@@ -537,6 +547,87 @@ async function incluir(t, plataforma, status) {
     assert.equal(texto(t.$('[data-texto="resultado"]')), '1 removida.')
     assert.equal(t.contador(), '7 regras · 0 selecionadas')
     assert.equal(w.regras.length, 7)
+    t.fechar()
+  }
+
+  // ---------------------------------------------------------------- M-793
+  assert.doesNotMatch(fontePagina, /Juntar repetidas|status\/repetidas|status\/juntar|juntarModal|\bCombine\b/, 'o botão, a janela, o código e o ícone do Juntar saíram')
+  // Incluir uma regra igual a outra: a resposta é a que ficou (r4), a tela relê e avisa.
+  {
+    const w = mundo({ user: ADMIN })
+    const AVISO = 'Situação Em andamento acrescentada na regra existente (Mercado Livre · Pago | Enviado)'
+    w.aoIncluir = () => {
+      const r4 = w.regras.find((x) => x.id === 'r4')
+      r4.status_atual = 'Em aberto; Em andamento'
+      return { ...structuredClone(r4), removidas: ['nova-que-saiu'], avisos: [AVISO] }
+    }
+    const t = await montar(w)
+    await incluir(t, 'Mercado Livre', 'Pago | Enviado')
+    await esperar()
+    const post = w.chamadas.findIndex(([m, u]) => m === 'POST' && u === '/api/logistica/status')
+    assert.ok(w.chamadas.slice(post + 1).some(([m, u]) => m === 'GET' && u === '/api/logistica/status'), 'relê a lista depois de gravar')
+    assert.equal(t.contador(), '7 regras · 0 selecionadas', 'nenhuma linha a mais: juntou na r4')
+    assert.ok(![...document.querySelectorAll('h2')].some((h) => texto(h) === 'Novo status'), 'o "Novo status" fechou')
+    assert.deepEqual(w.toasts, [['Regra gravada', AVISO]], 'mostra o aviso do servidor')
+    t.fechar()
+  }
+  // Incluir uma regra que contradiz outra: 409 com a frase do servidor dentro do "Novo status".
+  {
+    const w = mundo({ user: ADMIN })
+    const FRASE = 'Já existe regra para Mercado Livre · Pago | Enviado · Situação Em aberto que faz outra coisa. Ajuste a existente.'
+    const recusa409 = () => Object.assign(new Error('409'), { statusCode: 409, data: { detail: { code: 'logistica_status_contradiz', message: FRASE, id: 'r4' } } })
+    w.aoIncluir = () => { throw recusa409() }
+    const t = await montar(w)
+    await incluir(t, 'Mercado Livre', 'Pago | Enviado')
+    await esperar()
+    const modal = [...document.querySelectorAll('h2')].find((h) => texto(h) === 'Novo status')?.closest('.fixed')
+    assert.ok(modal, 'o "Novo status" continua aberto')
+    assert.equal(texto(modal.querySelector('[data-erro-nova-regra]')), FRASE, 'a frase do servidor, não o código')
+    assert.equal(t.contador(), '7 regras · 0 selecionadas')
+    // A edição da célula recusada: a frase aparece na aba e a regra fica como estava.
+    w.aoEditar = () => { throw recusa409() }
+    await t.clicar([...modal.querySelectorAll('button')].find((b) => texto(b) === 'Cancelar'))
+    const tr = t.linha('CANCELLED')
+    await t.clicar(tr.children[9])
+    const campo = t.linha('CANCELLED').children[9].querySelector('textarea')
+    await t.digitar(campo, 'outra coisa')
+    campo.dispatchEvent(new window.Event('blur'))
+    await esperar()
+    assert.ok(texto(t.el).includes(`erro: ${FRASE}`), 'a frase do 409 na aba')
+    assert.ok(!texto(t.el).includes('logistica_status_contradiz'), 'sem o código')
+    assert.ok(!texto(t.linha('CANCELLED')).includes('outra coisa'), 'o texto recusado não fica na linha (nada gravou)')
+    // A caixinha recusada (Monitoramento) volta desmarcada: a linha é redesenhada com o gravado.
+    const monit = () => t.linha('SHIPPED').querySelector('input[type="checkbox"]:not([data-selecionar])')
+    assert.equal(monit().checked, false)
+    monit().click()
+    await esperar()
+    assert.equal(monit().checked, false, 'a caixinha não fica marcada sem ter gravado')
+    assert.equal(w.regras.find((x) => x.id === 'r2').monitoramento, false)
+    t.fechar()
+  }
+  // Editar e juntar em OUTRA regra (a mais antiga ficou): a linha editada sai na hora — nem por um
+  // instante a mesma regra aparece duas vezes — e o aviso aparece.
+  {
+    const w = mundo({ user: ADMIN })
+    const AVISO = 'Já havia regra igual (Shopee · CANCELLED): ficou só a existente.'
+    w.aoEditar = (r) => {
+      const r1 = w.regras.find((x) => x.id === 'r1')
+      w.regras = w.regras.filter((x) => x.id !== r.id)
+      return { ...structuredClone(r1), removidas: [r.id], avisos: [AVISO] }
+    }
+    const t = await montar(w)
+    const ids = () => [...t.el.querySelectorAll('table tbody tr input[data-selecionar]')].map((x) => x.getAttribute('aria-label'))
+    let noMeio = null
+    w.aoLer = () => { noMeio = ids() }
+    const monit = t.linha('SHIPPED').querySelector('input[type="checkbox"]:not([data-selecionar])')
+    monit.click()
+    await esperar()
+    assert.ok(noMeio, 'releu a lista')
+    assert.equal(noMeio.length, 6, 'antes da releitura: a editada já saiu')
+    assert.equal(new Set(noMeio).size, noMeio.length, 'sem linha repetida')
+    assert.equal(t.contador(), '6 regras · 0 selecionadas')
+    assert.ok(!t.linha('SHIPPED'))
+    assert.deepEqual(w.toasts, [['Regra gravada', AVISO]])
     t.fechar()
   }
 

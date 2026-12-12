@@ -60,7 +60,7 @@ from app.schemas.threema_envios import (
     RegistrosRoboIn,
     RegraIn,
 )
-from app.services import threema
+from app.services import logistica_status_juntar, threema
 from app.services import threema_envios_edicao as edicao
 from app.services import threema_envios_tela as tela
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
@@ -280,6 +280,7 @@ async def editar_regra(
     except tela.TelaError as e:
         await session.rollback()
         raise _erro(e) from e
+    await _juntar_regra(session, status_id, admin)
     await session.commit()
     return await tela.detalhe(session, chave)
 
@@ -294,8 +295,20 @@ async def regra_volta_ao_padrao(chave: str, status_id: UUID, session: Sessao, ad
     except tela.TelaError as e:
         await session.rollback()
         raise _erro(e) from e
+    await _juntar_regra(session, status_id, admin)
     await session.commit()
     return await tela.detalhe(session, chave)
+
+
+async def _juntar_regra(session: AsyncSession, status_id: UUID, admin: User) -> None:
+    """M-793: quem recebe a Mensagem Threema conta nas ações da regra da aba
+    Status — se a regra ficou igual a outra, as duas viram uma (a mais antiga
+    fica, com as Situações das duas; o log `logistica_status_juntada` guarda a
+    que saiu). Na mesma transação da edição."""
+    await session.flush()
+    await logistica_status_juntar.juntar_iguais(
+        session, status_id, usuario=str(admin.id), origem="envios_threema"
+    )
 
 
 @router.post("/envios/{chave}/teste")

@@ -660,59 +660,55 @@ async def test_juntar_status_repetidas(
     db: AsyncSession,
     auth_as: Callable[[User | None], None],
 ):
-    """Prévia lista só as iguais; juntar deixa uma linha com os dois estados e
-    não mexe no grupo que mudou depois da prévia."""
+    """M-793 (o botão "Juntar repetidas" saiu): incluir uma regra igual a outra
+    (mesma chave e mesmas ações) junta na hora — fica a mais antiga, com as
+    Situações das duas; o que faz outra coisa fica de fora; editar a caixinha
+    que iguala duas também junta."""
     auth_as(admin)
     chave = "Pago | Pronto p/ envio | Aguardando NF"
 
-    async def cria(**kw) -> str:
+    async def cria(**kw) -> dict:
         rs = await client.post("/api/logistica/status", json={"status_plataforma": chave, **kw})
         assert rs.status_code == 201, rs.text
-        return rs.json()["id"]
+        return rs.json()
 
-    a = await cria(plataforma="Mercado Livre", status_atual="Em aberto", monitoramento=True)
-    b = await cria(plataforma="Mercado Livre", status_atual="Em andamento", monitoramento=True)
-    # Faz outra coisa (troca status + chamado): fica de fora.
-    c = await cria(plataforma="Mercado Livre", status_atual="Entregue",
-                   alterar_status_bling="Aguardando Devolução", abrir_chamado=True)
-    # Outra chave, iguais entre si: segundo grupo.
-    d = await cria(plataforma="Shopee", status_plataforma="X", status_atual="Em aberto")
-    e = await cria(plataforma="Shopee", status_plataforma="X", status_atual="Cancelado")
+    a = (await cria(plataforma="Mercado Livre", status_atual="Em aberto", monitoramento=True))["id"]
+    rb = await cria(plataforma="Mercado Livre", status_atual="Em andamento", monitoramento=True)
+    assert rb["id"] == a  # a resposta é a regra que ficou (a mais antiga)
+    assert rb["status_atual"] == "Em aberto; Em andamento"
+    assert len(rb["removidas"]) == 1 and rb["removidas"][0] != a
+    assert rb["avisos"] == [
+        "Situação Em andamento acrescentada na regra existente "
+        f"(Mercado Livre · {chave})"
+    ]
+    # Faz outra coisa (troca status + chamado), em outra Situação: fica de fora.
+    c = (await cria(plataforma="Mercado Livre", status_atual="Entregue",
+                    alterar_status_bling="Aguardando Devolução", abrir_chamado=True))["id"]
+    # Outra chave: d e e diferem só no Monitorar.
+    d = (await cria(plataforma="Shopee", status_plataforma="X", status_atual="Em aberto"))["id"]
+    re_ = await cria(plataforma="Shopee", status_plataforma="X", status_atual="Cancelado",
+                     monitoramento=True)
+    e = re_["id"]
+    assert re_["removidas"] == [] and re_["avisos"] == []
+    assert len((await client.get("/api/logistica/status")).json()) == 4
 
-    rp = await client.get("/api/logistica/status/repetidas")
+    # Tirar o Monitorar de "e" a deixa igual a "d": juntam (fica "d", a mais antiga).
+    rp = await client.patch(f"/api/logistica/status/{e}", json={"monitoramento": False})
     assert rp.status_code == 200, rp.text
-    prev = rp.json()
-    assert prev["conflitos"] == []
-    grupos = {g["status_plataforma"]: g for g in prev["grupos"]}
-    assert set(grupos) == {chave, "X"}
-    g1 = grupos[chave]
-    assert {g1["manter_id"], *g1["apagar_ids"]} == {a, b}
-    assert g1["status_atual_final"] == "Em aberto; Em andamento"
-    assert g1["acoes"] == ["Monitorar"]
-
-    # Alguém mexe no grupo "X" depois da prévia → esse não junta.
-    await client.patch(f"/api/logistica/status/{e}", json={"monitoramento": True})
-
-    rj = await client.post(
-        "/api/logistica/status/juntar",
-        json={"grupos": [
-            {"manter_id": g["manter_id"], "apagar_ids": g["apagar_ids"]} for g in prev["grupos"]
-        ]},
-    )
-    assert rj.status_code == 200, rj.text
-    assert rj.json() == {"juntados": 1, "linhas_apagadas": 1, "pulados": 1}
+    assert rp.json()["id"] == d
+    assert rp.json()["status_atual"] == "Em aberto; Cancelado"
+    assert rp.json()["removidas"] == [e]
 
     rows = {r["id"]: r for r in (await client.get("/api/logistica/status")).json()}
-    assert set(rows) == {a, c, d, e}
+    assert set(rows) == {a, c, d}
     assert rows[a]["status_atual"] == "Em aberto; Em andamento"
     assert rows[a]["monitoramento"] is True
     assert rows[c]["status_atual"] == "Entregue"
-    # Repetir o mesmo pedido não faz nada (já não há grupo).
-    rj2 = await client.post(
-        "/api/logistica/status/juntar",
-        json={"grupos": [{"manter_id": g1["manter_id"], "apagar_ids": g1["apagar_ids"]}]},
+    # As rotas do botão saíram.
+    assert (await client.get("/api/logistica/status/repetidas")).status_code in (404, 405, 422)
+    assert (await client.post("/api/logistica/status/juntar", json={"grupos": []})).status_code in (
+        404, 405, 422,
     )
-    assert rj2.json() == {"juntados": 0, "linhas_apagadas": 0, "pulados": 1}
 
 
 @pytest.mark.asyncio

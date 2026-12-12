@@ -388,6 +388,16 @@ class AnexoOut(BaseModel):
     created_at: datetime
 
 
+class AnexoEnviadoOut(AnexoOut):
+    """A imagem enviada (M-793): com ela a regra pode ter ficado igual a outra
+    e se juntado — `status_id` = a regra que ficou com a imagem, `removidas` =
+    as que saíram e `avisos` = o que a tela mostra."""
+
+    status_id: UUID
+    removidas: list[UUID] = Field(default_factory=list)
+    avisos: list[str] = Field(default_factory=list)
+
+
 class LogisticaStatusOut(BaseModel):
     id: UUID
     plataforma: str | None = None
@@ -407,8 +417,11 @@ class LogisticaStatusOut(BaseModel):
     # O 👤 de antes, congelado (reserva de emergência): quem recebe agora é
     # escolhido em Cadastros › Envios Threema (tarefa 16, F4/C11).
     threema_recipients: str | None = None
-    # O que o POST/PATCH não gravou (o 👤 é ignorado, não 422).
+    # O que o POST/PATCH não gravou (o 👤 é ignorado, não 422) e o que juntou
+    # (M-793: "Situação X acrescentada na regra existente (…)").
     avisos: list[str] = Field(default_factory=list)
+    # M-793: regras que saíram ao gravar esta (iguais a ela: juntadas nesta).
+    removidas: list[UUID] = Field(default_factory=list)
     anexos: list[AnexoOut] = Field(default_factory=list)
     created_by: UUID | None = None
     created_at: datetime
@@ -446,57 +459,6 @@ class LogisticaStatusPatch(BaseModel):
     mensagem_bling: str | None = None
     mensagem_threema: str | None = None
     threema_recipients: str | None = None
-
-
-class StatusRepetidaLinha(BaseModel):
-    id: UUID
-    status_atual: str | None = None
-    acoes: list[str] = Field(default_factory=list)
-
-
-class StatusRepetidaGrupo(BaseModel):
-    """Linhas da aba Status que fazem a mesma coisa e viram uma só: fica a
-    `manter_id` com `status_atual_final`; as `apagar_ids` saem."""
-
-    plataforma: str | None = None
-    status_plataforma: str | None = None
-    localizacao_contem: str | None = None
-    manter_id: UUID
-    apagar_ids: list[UUID]
-    status_atual_final: str
-    acoes: list[str] = Field(default_factory=list)
-    linhas: list[StatusRepetidaLinha]
-
-
-class StatusRepetidaConflito(BaseModel):
-    """Mesma chave e mesmo Status Atual, mas ações diferentes: não se junta."""
-
-    plataforma: str | None = None
-    status_plataforma: str | None = None
-    localizacao_contem: str | None = None
-    linhas: list[StatusRepetidaLinha]
-
-
-class StatusRepetidasOut(BaseModel):
-    grupos: list[StatusRepetidaGrupo]
-    conflitos: list[StatusRepetidaConflito]
-
-
-class StatusJuntarGrupoIn(BaseModel):
-    manter_id: UUID
-    apagar_ids: list[UUID]
-
-
-class StatusJuntarIn(BaseModel):
-    grupos: list[StatusJuntarGrupoIn]
-
-
-class StatusJuntarOut(BaseModel):
-    juntados: int
-    linhas_apagadas: int
-    # Grupo da prévia que mudou até a confirmação (alguém editou uma linha):
-    # não mexe, a pessoa abre a prévia de novo.
-    pulados: int
 
 
 class ThreemaDestinatarioOut(BaseModel):

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { Plus, RefreshCw, X, Search, Send, ImagePlus, ChevronLeft, ChevronRight, Copy, NotebookPen, ArrowLeftRight, MessageCircle, Megaphone, MapPin, Mail, Ban, ExternalLink, Combine, Download, Truck, PackageX } from 'lucide-vue-next'
+import { Plus, RefreshCw, X, Search, Send, ImagePlus, ChevronLeft, ChevronRight, Copy, NotebookPen, ArrowLeftRight, MessageCircle, Megaphone, MapPin, Mail, Ban, ExternalLink, Download, Truck, PackageX } from 'lucide-vue-next'
 import { isoToday } from '~/lib/date'
 import { avisoCepDivergente, consultarUmTracken as consultarTrackenDe, tituloCepDivergente, type TrackenAlvo, type TrackenResultado } from '~/lib/tracken'
 import { AVISO_CONFIGURACAO_ANTIGA_DA_REGRA, CHAVE_MENSAGEM_REGRA, linkDaRegra, quemRecebeDaRegra, textoVaiPara, type QuemRecebeRegras } from '~/lib/enviosThreema'
@@ -1920,6 +1920,10 @@ type LogisticaStatus = {
   created_by: string | null
   created_at: string
   updated_at: string
+  // M-793: o que o POST/PATCH avisa ("Situação X acrescentada na regra
+  // existente (…)") e as regras que saíram por serem iguais a esta.
+  avisos?: string[]
+  removidas?: string[]
 }
 
 type Anexo = {
@@ -2195,6 +2199,33 @@ function setStatusBusy(id: string, on: boolean) {
   statusBusy.value = next
 }
 
+// M-793: o servidor junta sozinho a regra que ficou igual a outra (fica a mais
+// antiga, com as Situações das duas) e barra com 409 a que contradiz outra —
+// a frase do servidor (detail.message) é o que aparece, não o código.
+function erroDaRegra(e: any): string {
+  return e?.data?.detail?.message || e?.data?.detail?.code || e?.message || 'erro'
+}
+
+function mostrarAvisosDaRegra(avisos: string[] | undefined) {
+  if (avisos?.length) toasts.info('Regra gravada', avisos.join(' '))
+}
+
+// Relê as regras depois de gravar (a junção pode ter tirado uma e mudado a
+// Situação de outra), sem o "carregando" da lista.
+let releituraRegrasSeq = 0
+// M-793: a edição recusada (409) redesenha a linha: o :checked / :value igual ao
+// de antes não volta sozinho a caixinha clicada nem o texto digitado.
+const statusLinhaVersao = ref<Record<string, number>>({})
+async function relerRegras() {
+  const meu = ++releituraRegrasSeq
+  try {
+    const rows = await api<LogisticaStatus[]>('/api/logistica/status')
+    if (meu === releituraRegrasSeq) statusRows.value = rows
+  } catch (e: any) {
+    statusError.value = erroDaRegra(e)
+  }
+}
+
 async function patchStatusField(id: string, body: Record<string, unknown>) {
   setStatusBusy(id, true)
   statusError.value = null
@@ -2204,9 +2235,19 @@ async function patchStatusField(id: string, body: Record<string, unknown>) {
       body,
     })
     const i = statusRows.value.findIndex((r) => r.id === id)
-    if (i >= 0) statusRows.value[i] = updated
+    if (i >= 0) {
+      // M-793: juntou e quem ficou foi outra (a mais antiga) — esta linha sai; a
+      // que ficou já está na lista (a releitura abaixo põe as Situações dela).
+      if (updated.id !== id && statusRows.value.some((r) => r.id === updated.id)) statusRows.value.splice(i, 1)
+      else statusRows.value[i] = updated
+    }
+    mostrarAvisosDaRegra(updated.avisos)
+    await relerRegras()
   } catch (e: any) {
-    statusError.value = e?.data?.detail?.code || e?.message || 'erro'
+    statusError.value = erroDaRegra(e)
+    // A caixinha clicada (ou o texto) volta ao que está gravado: nada gravou.
+    await relerRegras()
+    statusLinhaVersao.value = { ...statusLinhaVersao.value, [id]: (statusLinhaVersao.value[id] || 0) + 1 }
   } finally {
     setStatusBusy(id, false)
   }
@@ -2233,6 +2274,8 @@ async function toggleStatusBool(
 // ---- Modal "Novo status" ----
 const showStatusForm = ref(false)
 const statusSaving = ref(false)
+// O 409 da regra que contradiz outra aparece dentro do modal (M-793).
+const statusFormErro = ref<string | null>(null)
 const statusForm = ref({
   plataforma: '',
   status_plataforma: '',
@@ -2261,12 +2304,14 @@ function openStatusForm() {
     mensagem_bling: '',
     mensagem_threema: '',
   }
+  statusFormErro.value = null
   showStatusForm.value = true
 }
 
 async function saveStatusForm() {
   statusSaving.value = true
   statusError.value = null
+  statusFormErro.value = null
   try {
     const f = statusForm.value
     const created = await api<LogisticaStatus>('/api/logistica/status', {
@@ -2285,83 +2330,16 @@ async function saveStatusForm() {
         mensagem_threema: f.mensagem_threema.trim() || null,
       },
     })
-    statusRows.value.unshift(created)
+    // A resposta é a regra que ficou: a nova ou, se ela era igual a outra, a
+    // mais antiga com as Situações das duas (M-793).
+    if (!statusRows.value.some((r) => r.id === created.id)) statusRows.value.unshift(created)
     showStatusForm.value = false
+    mostrarAvisosDaRegra(created.avisos)
+    await relerRegras()
   } catch (e: any) {
-    statusError.value = e?.data?.detail?.code || e?.message || 'erro'
+    statusFormErro.value = erroDaRegra(e)
   } finally {
     statusSaving.value = false
-  }
-}
-
-// ---- Juntar linhas repetidas (mesma plataforma + chave + mesmas ações) ----
-// A prévia vem do backend (só lê); confirmar manda exatamente os grupos que a
-// pessoa viu — grupo que mudou no meio do caminho o backend pula.
-type RepetidaLinha = { id: string; status_atual: string | null; acoes: string[] }
-type RepetidaGrupo = {
-  plataforma: string | null
-  status_plataforma: string | null
-  localizacao_contem: string | null
-  manter_id: string
-  apagar_ids: string[]
-  status_atual_final: string
-  acoes: string[]
-  linhas: RepetidaLinha[]
-}
-type RepetidaConflito = {
-  plataforma: string | null
-  status_plataforma: string | null
-  localizacao_contem: string | null
-  linhas: RepetidaLinha[]
-}
-const juntarModal = ref<{
-  open: boolean
-  loading: boolean
-  saving: boolean
-  grupos: RepetidaGrupo[]
-  conflitos: RepetidaConflito[]
-  erro: string | null
-}>({ open: false, loading: false, saving: false, grupos: [], conflitos: [], erro: null })
-
-async function abrirJuntarRepetidas() {
-  juntarModal.value = { open: true, loading: true, saving: false, grupos: [], conflitos: [], erro: null }
-  try {
-    const r = await api<{ grupos: RepetidaGrupo[]; conflitos: RepetidaConflito[] }>(
-      '/api/logistica/status/repetidas',
-    )
-    juntarModal.value.grupos = r.grupos
-    juntarModal.value.conflitos = r.conflitos
-  } catch (e: any) {
-    juntarModal.value.erro = e?.data?.detail?.code || e?.message || 'erro'
-  } finally {
-    juntarModal.value.loading = false
-  }
-}
-
-async function confirmarJuntarRepetidas() {
-  const m = juntarModal.value
-  if (!m.grupos.length) return
-  m.saving = true
-  m.erro = null
-  try {
-    const r = await api<{ juntados: number; linhas_apagadas: number; pulados: number }>(
-      '/api/logistica/status/juntar',
-      {
-        method: 'POST',
-        body: { grupos: m.grupos.map((g) => ({ manter_id: g.manter_id, apagar_ids: g.apagar_ids })) },
-      },
-    )
-    m.open = false
-    await refreshStatus()
-    const pulados = r.pulados ? ` ${r.pulados} grupo(s) mudaram desde a prévia e ficaram como estavam.` : ''
-    toasts.success(
-      'Regras juntadas',
-      `${r.juntados} grupo(s) juntado(s), ${r.linhas_apagadas} linha(s) repetida(s) removida(s).${pulados}`,
-    )
-  } catch (e: any) {
-    m.erro = e?.data?.detail?.code || e?.message || 'erro'
-  } finally {
-    m.saving = false
   }
 }
 
@@ -2641,14 +2619,19 @@ async function uploadAnexo(s: LogisticaStatus, ev: Event) {
   try {
     const fd = new FormData()
     fd.append('file', file)
-    const anexo = await api<Anexo>(`/api/logistica/status/${s.id}/anexos`, {
-      method: 'POST',
-      body: fd,
-    })
+    const anexo = await api<Anexo & { status_id?: string; removidas?: string[]; avisos?: string[] }>(
+      `/api/logistica/status/${s.id}/anexos`,
+      { method: 'POST', body: fd },
+    )
     if (!Array.isArray(s.anexos)) s.anexos = []
     s.anexos.push(anexo)
+    // M-793: a imagem conta nas ações — a regra pode ter se juntado a outra.
+    if (anexo.removidas?.length) {
+      mostrarAvisosDaRegra(anexo.avisos)
+      await relerRegras()
+    }
   } catch (e: any) {
-    statusError.value = e?.data?.detail?.code || e?.message || 'erro'
+    statusError.value = erroDaRegra(e)
   } finally {
     setStatusBusy(s.id, false)
   }
@@ -2661,8 +2644,10 @@ async function removeAnexo(s: LogisticaStatus, anexoId: string) {
   try {
     await api(`/api/logistica/anexos/${anexoId}`, { method: 'DELETE' })
     s.anexos = (s.anexos || []).filter((a) => a.id !== anexoId)
+    // M-793: sem a imagem a regra pode ter ficado igual a outra e se juntado.
+    await relerRegras()
   } catch (e: any) {
-    statusError.value = e?.data?.detail?.code || e?.message || 'erro'
+    statusError.value = erroDaRegra(e)
   } finally {
     setStatusBusy(s.id, false)
   }
@@ -3375,15 +3360,6 @@ async function aplicarStatusBling(c: Logistica) {
             @click="openStatusForm"
           >
             <Plus class="size-4 mr-1" /> Incluir
-          </button>
-          <button
-            v-if="canEdit"
-            type="button"
-            class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 hover:bg-muted"
-            title="Junta as regras repetidas (mesmo Status Plataforma e mesmas ações)"
-            @click="abrirJuntarRepetidas"
-          >
-            <Combine class="size-3.5" /> Juntar repetidas
           </button>
         </template>
         <button
@@ -4496,7 +4472,7 @@ async function aplicarStatusBling(c: Logistica) {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="s in statusRowsFiltradas" :key="s.id" class="border-b align-top hover:bg-muted/40">
+            <tr v-for="s in statusRowsFiltradas" :key="`${s.id}:${statusLinhaVersao[s.id] || 0}`" class="border-b align-top hover:bg-muted/40">
               <!-- M-560: a caixinha só marca (não abre nem edita a célula). -->
               <td class="px-2 py-1 text-center align-top" data-coluna="selecao" @click.stop>
                 <SelecaoLoteCaixa :selecao="selecaoStatus" :item="s" />
@@ -4705,7 +4681,7 @@ async function aplicarStatusBling(c: Logistica) {
 
       <!-- Mobile cards (campos editáveis diretos) -->
       <div class="md:hidden space-y-2">
-        <div v-for="s in statusRowsFiltradas" :key="s.id" class="border rounded-md p-3 space-y-2">
+        <div v-for="s in statusRowsFiltradas" :key="`${s.id}:${statusLinhaVersao[s.id] || 0}`" class="border rounded-md p-3 space-y-2">
           <!-- M-560: a caixinha na frente do cartão (no lugar da lixeira, que foi para a barra). -->
           <div class="flex items-start gap-2">
             <SelecaoLoteCaixa :selecao="selecaoStatus" :item="s" />
@@ -4952,86 +4928,11 @@ async function aplicarStatusBling(c: Logistica) {
           </p>
         </div>
 
+        <p v-if="statusFormErro" class="text-sm text-red-500" data-erro-nova-regra>{{ statusFormErro }}</p>
         <div class="flex justify-end gap-2">
           <Button variant="ghost" @click="showStatusForm = false">Cancelar</Button>
           <Button :disabled="statusSaving" @click="saveStatusForm">
             {{ statusSaving ? 'Salvando…' : 'Salvar' }}
-          </Button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Modal: juntar linhas repetidas da aba Status (prévia + confirmar) -->
-    <div v-if="juntarModal.open" class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" @click.self="juntarModal.open = false">
-      <div class="bg-background border rounded-lg w-full max-w-3xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
-        <div class="flex items-center">
-          <h2 class="text-lg font-semibold">Juntar regras repetidas</h2>
-          <Button class="ml-auto" size="sm" variant="ghost" @click="juntarModal.open = false">
-            <X class="size-4" />
-          </Button>
-        </div>
-        <p class="text-sm text-muted-foreground">
-          Só junta linhas com a mesma plataforma, o mesmo Status Plataforma, a mesma condição de Localização e exatamente as mesmas ações
-          (Alterar Status Bling, Monitoramento, Abrir chamado, mensagens, destinatários e imagens). Cada grupo
-          vira uma linha só com todos os Status Atual. Linha sem Status Atual nunca entra.
-        </p>
-
-        <div v-if="juntarModal.loading" class="text-sm text-muted-foreground">Procurando…</div>
-        <div v-else-if="juntarModal.erro" class="text-sm text-red-500">erro: {{ juntarModal.erro }}</div>
-        <template v-else>
-          <div v-if="!juntarModal.grupos.length" class="text-sm">Nenhuma linha repetida pra juntar.</div>
-          <div v-else class="space-y-2">
-            <div class="text-sm font-medium">
-              {{ juntarModal.grupos.length }} grupo(s) —
-              {{ juntarModal.grupos.reduce((n, g) => n + g.linhas.length, 0) }} linhas viram
-              {{ juntarModal.grupos.length }}
-            </div>
-            <div v-for="g in juntarModal.grupos" :key="g.manter_id" class="border rounded-md p-3 space-y-1.5">
-              <div class="text-sm">
-                <span class="text-muted-foreground">{{ plataformaCanonica(g.plataforma) || 'Geral' }} ·</span>
-                <span class="font-medium">{{ g.status_plataforma }}</span>
-                <span v-if="g.localizacao_contem" class="text-muted-foreground"> · Localização contém: {{ g.localizacao_contem }}</span>
-              </div>
-              <div class="flex flex-wrap items-center gap-1 text-xs">
-                <template v-for="(l, i) in g.linhas" :key="l.id">
-                  <span v-if="i" class="text-muted-foreground">+</span>
-                  <span class="px-2 py-0.5 rounded border border-border">{{ l.status_atual }}</span>
-                </template>
-                <span class="text-muted-foreground px-1">→ uma linha:</span>
-                <span v-for="st in statusAtuaisDe(g.status_atual_final)" :key="st" class="px-2 py-0.5 rounded border border-primary/60 font-medium">{{ st }}</span>
-              </div>
-              <div class="text-xs text-muted-foreground">
-                Faz: {{ g.acoes.length ? g.acoes.join(' · ') : 'nada (regra sem ação)' }}
-              </div>
-            </div>
-          </div>
-
-          <div v-if="juntarModal.conflitos.length" class="space-y-2">
-            <div class="text-sm font-medium text-amber-600">
-              Não mexi em {{ juntarModal.conflitos.length }} caso(s): o mesmo Status Atual aparece em outra linha
-              da mesma chave que faz outra coisa. Vale conferir à mão.
-            </div>
-            <div v-for="(c, ci) in juntarModal.conflitos" :key="ci" class="border border-amber-500/40 rounded-md p-3 space-y-1">
-              <div class="text-sm">
-                <span class="text-muted-foreground">{{ plataformaCanonica(c.plataforma) || 'Geral' }} ·</span>
-                <span class="font-medium">{{ c.status_plataforma }}</span>
-                <span v-if="c.localizacao_contem" class="text-muted-foreground"> · Localização contém: {{ c.localizacao_contem }}</span>
-              </div>
-              <div v-for="l in c.linhas" :key="l.id" class="text-xs">
-                <span class="px-2 py-0.5 rounded border border-border">{{ l.status_atual }}</span>
-                <span class="text-muted-foreground ml-1">{{ l.acoes.length ? l.acoes.join(' · ') : 'sem ação' }}</span>
-              </div>
-            </div>
-          </div>
-        </template>
-
-        <div class="flex justify-end gap-2">
-          <Button variant="ghost" @click="juntarModal.open = false">Cancelar</Button>
-          <Button
-            :disabled="juntarModal.loading || juntarModal.saving || !juntarModal.grupos.length"
-            @click="confirmarJuntarRepetidas"
-          >
-            {{ juntarModal.saving ? 'Juntando…' : `Juntar ${juntarModal.grupos.length} grupo(s)` }}
           </Button>
         </div>
       </div>

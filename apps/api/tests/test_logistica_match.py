@@ -840,12 +840,29 @@ async def test_list_condicao_localizacao_mostra_o_apreendido(
     assert linhas["300065"]["acao_monitorar"] is False
     assert linhas["300065"]["acao_resolvido"] is True
 
-    # Apagar a condição (texto vazio) volta a regra a ser "normal".
+    # M-793: apagar a condição deixaria a regra na chave da normal, com a mesma
+    # Situação e outra ação (Monitorar) — contradição: 409, nada muda.
     rp = await client.patch(
         f"/api/logistica/status/{rc.json()['id']}", json={"localizacao_contem": ""}
     )
+    assert rp.status_code == 409, rp.text
+    assert rp.json()["detail"]["id"] == rn.json()["id"]
+    assert rp.json()["detail"]["message"] == (
+        f"Já existe regra para Mercado Livre · {chave} · Situação Em andamento que faz "
+        "outra coisa. Ajuste a existente."
+    )
+    regras = {x["id"]: x for x in (await client.get("/api/logistica/status")).json()}
+    assert regras[rc.json()["id"]]["localizacao_contem"] == "apreendido"
+    # Sem a condição E sem o Monitorar ela fica igual à normal: as duas juntam
+    # (fica a normal, a mais antiga).
+    rp = await client.patch(
+        f"/api/logistica/status/{rc.json()['id']}",
+        json={"localizacao_contem": "", "monitoramento": False},
+    )
     assert rp.status_code == 200, rp.text
+    assert rp.json()["id"] == rn.json()["id"]
     assert rp.json()["localizacao_contem"] is None
+    assert rp.json()["removidas"] == [rc.json()["id"]]
 
 
 @pytest.mark.asyncio

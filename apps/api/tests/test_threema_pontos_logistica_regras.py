@@ -630,29 +630,32 @@ async def _duas_iguais(db, **kw) -> tuple[LogisticaStatus, LogisticaStatus]:
 async def test_juntar_so_junta_regras_com_o_mesmo_escopo_e_o_log_leva_o_escopo(
     db, client, make_user, auth_as
 ):
+    """M-793: a junção roda sozinha ao gravar a regra e quando muda quem recebe
+    em Cadastros › Envios Threema — só junta regras com o mesmo escopo, e o log
+    leva o escopo."""
     _admin, joana, harry, _sumido = await _pessoas(db)
     a, b = await _duas_iguais(db)
     auth_as(await make_user(role=UserRole.ADMIN))
-    # sem semente: compara o 👤 (iguais, os dois sem) → juntam
-    assert len((await client.get("/api/logistica/status/repetidas")).json()["grupos"]) == 1
     await semeado(db, CHAVE, harry)
     await semeado(db, CHAVE, joana, regra=a.id)
-    # com semente: escopos diferentes (a tem lista própria, b usa a padrão)
-    assert (await client.get("/api/logistica/status/repetidas")).json()["grupos"] == []
-    await semeado(db, CHAVE, joana, regra=b.id)
-    prev = (await client.get("/api/logistica/status/repetidas")).json()
-    (g,) = prev["grupos"]
-    assert {g["manter_id"], *g["apagar_ids"]} == {str(a.id), str(b.id)}
+    # escopos diferentes (a tem lista própria, b usa a padrão): gravar b não junta
+    r = await client.patch(f"/api/logistica/status/{b.id}", json={"mensagem_threema": "avisar"})
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == str(b.id) and r.json()["removidas"] == []
+    # b ganha a mesma lista própria de a em Envios Threema → juntam (fica a)
     with capture_logs() as logs:
-        r = await client.post(
-            "/api/logistica/status/juntar",
-            json={"grupos": [{"manter_id": g["manter_id"], "apagar_ids": g["apagar_ids"]}]},
+        r = await client.put(
+            f"/api/threema/envios/{CHAVE}/regras/{b.id}",
+            json={"destinatarios": [{"tipo": "usuario", "id": str(joana.id)}]},
         )
-    assert r.json() == {"juntados": 1, "linhas_apagadas": 1, "pulados": 0}
+    assert r.status_code == 200, r.text
     (log,) = [x for x in logs if x["event"] == "logistica_status_juntada"]
     esperado = [f"usuario:{joana.id}"]
+    assert log["manter"] == str(a.id)
+    assert log["status_atual_depois"] == "Em aberto; Em andamento"
     assert log["escopo_threema"] == esperado
     assert [x["escopo_threema"] for x in log["apagadas"]] == [esperado]
+    assert [x["id"] for x in log["apagadas"]] == [str(b.id)]
     # a apagada leva junto a lista própria dela; a que ficou mantém a sua
     restantes = (
         (
@@ -666,6 +669,8 @@ async def test_juntar_so_junta_regras_com_o_mesmo_escopo_e_o_log_leva_o_escopo(
         .all()
     )
     assert restantes == [a.id]
+    ids = [x["id"] for x in (await client.get("/api/logistica/status")).json()]
+    assert ids == [str(a.id)]
 
 
 async def test_juntar_com_o_mesmo_escopo_nao_olha_o_pessoa_congelado(db):
