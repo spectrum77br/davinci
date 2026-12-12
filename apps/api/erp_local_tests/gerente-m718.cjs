@@ -239,12 +239,17 @@ test('M-795: Estoque — Gerente first and the screen opens on it (also on F5); 
  // O link direto: o produto do endereço, não o Gerente.
  const link=await setup({me:ADMIN,hash:'products/a001'});await settle(14);
  assert.equal(link.g.vista(),'products');assert.equal(link.g.pagina(),'products');
- // Outra tela no endereço: a entrada não mexe nela.
- const outra=await setup({me:ADMIN,hash:'orders'});
+ // Outra tela no endereço: a entrada não mexe nela; a 1ª entrada no Estoque pelo menu abre no Gerente; depois, a aba
+ // em que a pessoa estava continua quando ela volta.
+ const outra=await setup({me:ADMIN,hash:'orders'}),od=outra.d;
  assert.equal(outra.g.pagina(),'orders');
- // O ERP local aberto sozinho (sem o Gerente): a 1ª aba que a pessoa vê, a Anúncios.
+ od.querySelector('nav [data-page=products]').click();await settle();
+ assert.equal(outra.g.pagina(),'products');assert.equal(outra.g.vista(),'gerente');
+ await outra.clicar('Movimentação');od.querySelector('nav [data-page=orders]').click();await settle();
+ od.querySelector('nav [data-page=products]').click();await settle();assert.equal(outra.g.vista(),'movimentacao');
+ // O ERP local aberto sozinho (fora do DaVinci) não tem o Gerente: a regra não vale e fica como era (Produtos).
  const sozinho=await setup({portao:false,busca:''});
- assert.deepEqual(sozinho.abas(),['Anúncios','Conferência','Movimentação','Produto x Anúncio','Produtos']);assert.equal(sozinho.g.vista(),'listings');
+ assert.deepEqual(sozinho.abas(),['Anúncios','Conferência','Movimentação','Produto x Anúncio','Produtos']);assert.equal(sozinho.g.vista(),'products');
  // Restrito (por tag), com Produtos de consulta e Movimentação: abre no Gerente, e a lista da Produtos só é lida no clique.
  const tres=await setup({me:{...OPERADOR,erp_produtos:true,permissions:{...OPERADOR.permissions,estoque_produtos:{view:true}}}});
  assert.equal(tres.g.nivel(),'movimentacao');

@@ -9,7 +9,7 @@
 
 // Abas em A–Z (M-162 item 1). M-795 (11/12/2026, regra do dono para toda tela com Gerente): o Gerente é a 1ª aba e é
 // nela que o Estoque abre; as demais seguem em A–Z; quem não vê o Gerente abre na 1ª que vê (productsEntrar, chamado
-// pelo app.js na 1ª leitura). Até 11/12 a lista abria em Produtos. A aba "Produto x Anúncio" (M-164) mora em
+// pelo app.js). Até 11/12 a lista abria em Produtos (e continua abrindo nela no ERP aberto sozinho, sem o Gerente). A aba "Produto x Anúncio" (M-164) mora em
 // produto-anuncio.js (productAdsPage) e usa a mesma barra, o mesmo Layout, o mesmo Excel e o mesmo
 // Atualizar daqui (lstBar, lstLayoutMenu, os cliques data-lst-… e atualizarBotao/atualizarFaixa).
 let productsView='products';
@@ -25,14 +25,19 @@ const productViewOn=id=>productsView===id;
 // M-718 (10/12/2026): e "Gerente", para quem tem a permissão das tarefas da Vendas (gerente.js: gerenteAbaVisivel).
 // M-795: o Gerente na frente (até 11/12, por último).
 const productViewsDaPessoa=()=>typeof gerenteAbaVisivel==='function'&&gerenteAbaVisivel()?[[GERENTE_VIEW,'Gerente'],...productViews]:productViews;
-// M-795: a aba de entrada, uma vez, na 1ª leitura do state (1ª carga e F5; o nível da pessoa já é conhecido): só quando
-// a tela abre no Estoque (#products) sem um produto no endereço (#products/CÓDIGO continua abrindo o cadastro,
-// openProductBySku) e sem um produto aberto. O Gerente para quem o vê; senão, a 1ª aba da fileira.
+// M-795: a aba de entrada, uma vez por carga (1ª carga e F5), na 1ª vez que a pessoa entra no Estoque — abrindo nele
+// (#products) ou pelo menu depois (products() do app.js chama; o nível da pessoa já é conhecido, porque o completo só
+// desenha o Estoque com o state). Quem vê o Gerente entra nele. Sem o Gerente na tela (o ERP local aberto sozinho,
+// fora do DaVinci), a regra não vale e fica como era (Produtos). Não mexe quando um produto foi pedido (o endereço
+// #products/CÓDIGO ou a mensagem erp-abrir-produto: openProductBySku chama productsEntradaFeita) nem com um produto
+// aberto. Depois da 1ª entrada, a aba em que a pessoa estava continua quando ela volta ao Estoque.
 let productsEntrou=false;
+function productsEntradaFeita(){productsEntrou=true;}
 function productsEntrar(){
- if(productsEntrou)return;productsEntrou=true;
- if(page!=='products'||editingProduct||location.hash.slice(1).split('/')[1])return;
- productsView=productViewsDaPessoa()[0][0];
+ if(productsEntrou||page!=='products')return;
+ productsEntrou=true;
+ if(editingProduct||location.hash.slice(1).split('/')[1])return;
+ if(typeof gerenteAbaVisivel==='function'&&gerenteAbaVisivel())productsView=GERENTE_VIEW;
 }
 function productViewTabs(){if(typeof flexAcessoEnsure==='function')flexAcessoEnsure();return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Produtos e anúncios">${productViewsDaPessoa().map(([id,label])=>`<button type="button" role="tab" data-products-view="${id}" aria-selected="${productViewOn(id)}" class="${productViewOn(id)?'active':''}">${label}</button>`).join('')}</div>`;}
 

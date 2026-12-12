@@ -2033,6 +2033,8 @@ function productOtherTag(list,sku){
 async function openProductBySku(sku){
  if(erpNivel==='movimentacao'||erpNivel==='nenhum')return;
  sku=String(sku??'').trim();if(!sku)return;
+ // M-795: um produto pedido (endereço ou mensagem) vence a aba de entrada do Estoque (o Gerente não abre antes).
+ if(typeof productsEntradaFeita==='function')productsEntradaFeita();
  for(let i=0;i<100&&!state;i++)await new Promise(r=>setTimeout(r,100));
  if(!state||erpNivel!=='completo')return;
  const list=state.products||[],alvo=sku.toLowerCase();

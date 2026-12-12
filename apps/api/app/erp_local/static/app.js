@@ -305,6 +305,8 @@ function inicioPage(){
 }
 
 function products() {
+  // M-795: na 1ª entrada no Estoque desta carga, a aba de entrada (o Gerente para quem o vê; listings-tab.js).
+  if(typeof productsEntrar==='function')productsEntrar();
   if(editingProduct&&state.products.some(p=>p.sku===editingProduct))return productDetailsForm();
   if(productsView==='listings')return productViewTabs()+listingsPage();
   if(productsView==='product_ads')return productViewTabs()+productAdsPage();
@@ -434,10 +436,7 @@ async function refresh() {
     if(!response.ok) throw new Error('Não foi possível ler o banco local.');
     lido=await response.json();if(tags)await tags;
   }finally{stockMarcaDepois(marca,lido);}
-  const primeira=stateAt===null;
-  state=lido;stateAt=new Date();window.erpConsulta=state.consulta||null;applyAccessMenus();
-  // M-795: na 1ª leitura, a aba de entrada do Estoque (listings-tab.js, productsEntrar).
-  if(primeira&&typeof productsEntrar==='function')productsEntrar();if(page==='stock'&&selectedStockSku)stockHistory=null;render();updateReferenceAge();
+  state=lido;stateAt=new Date();window.erpConsulta=state.consulta||null;applyAccessMenus();if(page==='stock'&&selectedStockSku)stockHistory=null;render();updateReferenceAge();
   if(page==='stock'&&selectedStockSku)await loadStockHistory();
   // Produtos 2 (M-42): o produto aberto à direita continua aberto e relê os lançamentos.
   if(page==='products'&&sideStockSku&&!editingProduct)await loadSideStock().catch(()=>{});
