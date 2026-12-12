@@ -212,9 +212,10 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   // Marco"): o texto diz o que o servidor faz com cada caixinha. Ver abre a tela (services/erp_acesso.ve_pedidos);
   // Editar e Excluir ninguém lê; alterar, incluir e tirar produto do pedido é da EQUIPE, não da caixinha
   // (erp_acesso.altera_produtos_do_pedido: o administrador e as três equipes de venda); o reembolso é da linha
-  // Reembolso (routers/pedido_reembolsos.py).
+  // Reembolso (routers/pedido_reembolsos.py). M-794: a subaba Logística segue a linha Logística (ver lê as regras de
+  // status, editar grava; nivel.js, erpPessoa.logistica / logisticaEdita).
   erp_pedidos:
-    'Pedidos (Ver: a tela Pedidos, só nas tags de estoque e nas lojas da equipe da pessoa · Editar e Excluir: nada a mais · alterar, incluir e tirar produto do pedido: só o administrador e as três equipes de venda, pela equipe e não por esta caixinha · o reembolso segue a linha Reembolso)',
+    'Pedidos (Ver: a tela Pedidos, só nas tags de estoque e nas lojas da equipe da pessoa · Editar e Excluir: nada a mais · alterar, incluir e tirar produto do pedido: só o administrador e as três equipes de venda, pela equipe e não por esta caixinha · o reembolso segue a linha Reembolso · a subaba Logística segue a linha Logística)',
   marketing: 'Marketing (Ads)',
   marketing_criativos: 'Marketing — Criativos',
   marketing_lives: 'Marketing — só a aba Lives',

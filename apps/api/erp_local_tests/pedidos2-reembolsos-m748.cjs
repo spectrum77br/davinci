@@ -126,10 +126,10 @@ async function setup(opts={}){
 
 test('M-748 item 1 + M-792: Reembolsos is the last subtab (Gerente | Manutenção | Pedidos | Reembolsos; the screen opens on Gerente), only for the whole Pedidos; entering reads the list once from DaVinci and nothing of Pedidos; the bar follows the others',async()=>{
  const e=await setup(),d=e.d;
- assert.deepEqual(e.subabas(),['Gerente*','Manutenção','Pedidos','Reembolsos']);
+ assert.deepEqual(e.subabas(),['Gerente*','Logística','Manutenção','Pedidos','Reembolsos']);
  assert.equal(e.calls(ROTA).length,0,'só lê ao entrar');
  const antes=e.f.calls.length;await e.entrar();
- assert.deepEqual(e.subabas(),['Gerente','Manutenção','Pedidos','Reembolsos*']);
+ assert.deepEqual(e.subabas(),['Gerente','Logística','Manutenção','Pedidos','Reembolsos*']);
  assert.deepEqual(e.f.calls.slice(antes).map(c=>[c.method,c.path,c.credentials]),[['GET',ROTA,'same-origin']]);
  assert.equal(d.getElementById('pv-bar'),null);assert.equal(d.querySelector('tr[data-pv-row]'),null);
  assert.equal(d.querySelector('[data-pv-reembolsos]').firstElementChild,d.getElementById('pv-subabas'));
@@ -570,7 +570,7 @@ test('M-752 + M-792: the old address of DaVinci opens Pedidos already on Reembol
  await e.mensagem({tipo:'erp-abrir-subaba',subaba:'reembolsos'},{postMessage(){}});await e.mensagem({tipo:'erp-abrir-subaba',subaba:'reembolsos'},e.pai,'https://outro.test');
  assert.equal(e.w.__pr.subaba(),'gerente','M-792: a tela abre no Gerente; a mensagem de fora não muda nada');
  await e.mensagem({tipo:'erp-abrir-subaba',subaba:'reembolsos'});
- assert.deepEqual(e.subabas(),['Gerente','Manutenção','Pedidos','Reembolsos*']);assert.equal(e.calls(ROTA,'GET').length,1);assert.ok(e.d.querySelector('table[data-pr-grid]'));
+ assert.deepEqual(e.subabas(),['Gerente','Logística','Manutenção','Pedidos','Reembolsos*']);assert.equal(e.calls(ROTA,'GET').length,1);assert.ok(e.d.querySelector('table[data-pr-grid]'));
  // M-792: entrar de novo em Pedidos pelo menu do DaVinci volta à subaba de entrada (o Gerente).
  await e.mensagem({tipo:'erp-entrou-pedidos'});assert.equal(e.w.__pr.subaba(),'gerente');
  // M-792: outro ?subaba= abre direto na Pedidos (a busca do pedido, como até hoje).
@@ -578,10 +578,10 @@ test('M-752 + M-792: the old address of DaVinci opens Pedidos already on Reembol
  assert.equal(e.w.__pr.subaba(),'pedidos');assert.ok(e.d.getElementById('pv-bar'));
  // A primeira carga com ?subaba=reembolsos.
  const p=await setup({busca:'?embed=1&subaba=reembolsos'});
- assert.deepEqual(p.subabas(),['Gerente','Manutenção','Pedidos','Reembolsos*']);assert.equal(p.w.location.search,'?embed=1');assert.match(p.w.location.hash,/^#orders/);
+ assert.deepEqual(p.subabas(),['Gerente','Logística','Manutenção','Pedidos','Reembolsos*']);assert.equal(p.w.location.search,'?embed=1');assert.match(p.w.location.hash,/^#orders/);
  // E com ?subaba=pedidos: a Pedidos (e o ?subaba= sai do endereço).
  const pp=await setup({busca:'?embed=1&subaba=pedidos'});
- assert.deepEqual(pp.subabas(),['Gerente','Manutenção','Pedidos*','Reembolsos']);assert.equal(pp.w.location.search,'?embed=1');assert.ok(pp.d.getElementById('pv-bar'));
+ assert.deepEqual(pp.subabas(),['Gerente','Logística','Manutenção','Pedidos*','Reembolsos']);assert.equal(pp.w.location.search,'?embed=1');assert.ok(pp.d.getElementById('pv-bar'));
  // Quem só consulta a Pedidos não tem a subaba: fica na Pedidos (como até hoje, não no Gerente).
  const c=await setup({me:SO_PEDIDOS,busca:'?embed=1&subaba=reembolsos'});
  assert.equal(c.w.__pr.subaba(),'pedidos');assert.equal(c.calls(ROTA).length,0);

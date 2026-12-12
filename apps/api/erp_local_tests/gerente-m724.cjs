@@ -81,7 +81,7 @@ async function setup({me=ADMIN,portao=true,busca='?embed=1',hash='orders/store',
 test('M-724 item 1 + M-792: o administrador (o ERP inteiro, dentro do DaVinci) vê Gerente | Manutenção | Pedidos | Reembolsos e a tela ABRE no Gerente, sem ler nada a mais',async()=>{
  const e=await setup(),{d,f,g}=e;
  assert.equal(g.nivel(),'completo');
- assert.deepEqual(e.subabas(),['Gerente*','Manutenção','Pedidos','Reembolsos']);
+ assert.deepEqual(e.subabas(),['Gerente*','Logística','Manutenção','Pedidos','Reembolsos']);
  assert.equal(g.subaba(),'gerente');
  assert.equal(d.getElementById('pv-bar'),null,'no Gerente, nem a barra nem a lista');
  assert.ok(e.quadro(),'o quadro nasce com a entrada');assert.equal(e.moldura().hidden,false);
@@ -95,10 +95,10 @@ test('M-724 item 1 + M-792: o administrador (o ERP inteiro, dentro do DaVinci) v
 test('M-724 + M-792: o ERP local aberto sozinho (sem o DaVinci em volta) não tem o Gerente: abre na 1ª subaba que a pessoa vê',async()=>{
  const e=await setup({portao:false,busca:''});
  assert.equal(e.g.nivel(),'completo');
- assert.deepEqual(e.subabas(),['Manutenção*','Pedidos','Reembolsos']);
+ assert.deepEqual(e.subabas(),['Logística*','Manutenção','Pedidos','Reembolsos']);
  // Nem pela mensagem.
  await e.mensagem({tipo:'erp-abrir-gerente',aba:'resumo',area:'pedidos'});
- assert.equal(e.g.subaba(),'manutencao');assert.equal(e.moldura(),null);
+ assert.equal(e.g.subaba(),'logistica');assert.equal(e.moldura(),null);
 });
 
 test('M-724 itens 1 e 2: a subaba Gerente esconde a barra e a lista e abre o quadro da Pedidos fora do #content; trocar e redesenhar não recarrega',async()=>{
@@ -107,7 +107,7 @@ test('M-724 itens 1 e 2: a subaba Gerente esconde a barra e a lista e abre o qua
  await e.aba('pedidos');
  const antes=f.calls.length;
  await e.aba('gerente');
- assert.deepEqual(e.subabas(),['Gerente*','Manutenção','Pedidos','Reembolsos']);
+ assert.deepEqual(e.subabas(),['Gerente*','Logística','Manutenção','Pedidos','Reembolsos']);
  assert.equal(g.subaba(),'gerente');
  // Com o Gerente aceso, a barra e a lista não aparecem: só as subabas e o lugar do quadro.
  assert.equal(d.getElementById('pv-bar'),null);assert.equal(d.querySelector('.pv-split'),null);assert.equal(d.querySelector('table.pv-grid'),null);
@@ -174,7 +174,7 @@ test('M-724 (sino): a mensagem erp-abrir-gerente com area=pedidos abre Pedidos �
  // Da moldura: a subaba Gerente, no Resumo.
  await e.mensagem({tipo:'erp-abrir-gerente',aba:'resumo',area:'pedidos'});
  assert.equal(g.pagina(),'orders');assert.equal(g.subaba(),'gerente');
- assert.deepEqual(e.subabas(),['Gerente*','Manutenção','Pedidos','Reembolsos']);
+ assert.deepEqual(e.subabas(),['Gerente*','Logística','Manutenção','Pedidos','Reembolsos']);
  const quadro=e.quadro();
  assert.equal(quadro.getAttribute('src'),'/gerente?area=pedidos&aba=resumo');
  // Da Pedidos, a mesma mensagem volta ao Gerente e o quadro (o mesmo) recarrega no Resumo.
@@ -207,7 +207,7 @@ test('M-724 (sino): a primeira carga do quadro da Pedidos com ?gerente=resumo ab
   const e=await setup({me,busca:'?embed=1&gerente=resumo'}),{w,g}=e;
   assert.equal(g.subaba(),'gerente',me.name);
   // M-748: a Reembolsos só no Pedidos inteiro (o Pedidos de consulta não tem).
-  assert.deepEqual(e.subabas(),['Gerente*','Manutenção','Pedidos',...(me===ADMIN?['Reembolsos']:[])],me.name);
+  assert.deepEqual(e.subabas(),['Gerente*',...(me===ADMIN?['Logística']:[]),'Manutenção','Pedidos',...(me===ADMIN?['Reembolsos']:[])],me.name);
   assert.equal(e.quadro().getAttribute('src'),'/gerente?area=pedidos&aba=resumo');
   // (o completo guarda só a página no endereço, navigation.js: #orders)
   assert.equal(w.location.search,'?embed=1');assert.match(w.location.hash,/^#orders/);
@@ -313,7 +313,7 @@ const marcada=e=>e.d.querySelector('#pv-subabas .active')?.dataset.pvSubaba||e.g
 test('M-792: a entrada é o Gerente — na 1ª abertura (e no F5, com o endereço #orders), pelo menu do ERP (Vendas › Gestão e o da esquerda), na volta pelo menu do DaVinci e num passo guardado que a pessoa não tem',async()=>{
  for(const hash of ['orders/store','orders']){
   const e=await setup({hash});
-  assert.equal(e.g.subaba(),'gerente',hash);assert.deepEqual(e.subabas(),['Gerente*','Manutenção','Pedidos','Reembolsos'],hash);
+  assert.equal(e.g.subaba(),'gerente',hash);assert.deepEqual(e.subabas(),['Gerente*','Logística','Manutenção','Pedidos','Reembolsos'],hash);
  }
  const e=await setup({davinci:true}),{d,g}=e;
  await e.aba('manutencao');assert.equal(g.subaba(),'manutencao');
@@ -328,9 +328,10 @@ test('M-792: a entrada é o Gerente — na 1ª abertura (e no F5, com o endereç
  assert.equal(g.subaba(),'gerente');
  // A moldura do DaVinci avisa a volta à tela: da Pedidos, o Gerente.
  await e.aba('pedidos');await e.mensagem({tipo:'erp-entrou-pedidos'});
- assert.equal(g.subaba(),'gerente');assert.deepEqual(e.subabas(),['Gerente*','Manutenção','Pedidos','Reembolsos']);
- // Um passo guardado que a pessoa não tem (a Logística ainda sem o arquivo dela; um nome estranho): a de entrada.
- for(const sub of ['logistica','xyz']){await e.aba('pedidos');g.passo(sub);g.render();await settle();assert.equal(g.subaba(),'gerente',sub);}
+ assert.equal(g.subaba(),'gerente');assert.deepEqual(e.subabas(),['Gerente*','Logística','Manutenção','Pedidos','Reembolsos']);
+ // Um passo guardado que não existe (um nome estranho): a de entrada. M-794: a Logística agora existe e vale.
+ for(const sub of ['xyz']){await e.aba('pedidos');g.passo(sub);g.render();await settle();assert.equal(g.subaba(),'gerente',sub);}
+ await e.aba('pedidos');g.passo('logistica');g.render();await settle();assert.equal(g.subaba(),'logistica');
  assert.equal(g.barrados().length,0);
 });
 
