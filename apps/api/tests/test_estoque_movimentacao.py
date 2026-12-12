@@ -1276,25 +1276,43 @@ async def test_m381_tolerancia_de_05_a_13_12(db, client, auth_as, erp, cena, mon
         vender(erp, "a001.pi", pedido, brasilia(dia, 10))
         feita = (date.fromisoformat(dia) + timedelta(days=depois)).isoformat()
         marcar(db, quem, "a001.pi", dia, brasilia(feita, 11), conferido=conferido)
+    # Marca feita ANTES do dia, na tolerância: não conta (ninguém conferiu) — a de 12/12, feita em
+    # 11/12; a de 08/12, nascida em 07/12 e mexida por último em 09/12, conta.
+    for dia, pedido, criada, mexida in (
+        ("2026-12-12", "360112", "2026-12-11", None),
+        ("2026-12-08", "360108", "2026-12-07", "2026-12-09"),
+    ):
+        vender(erp, "a001.pi", pedido, brasilia(dia, 10))
+        casos.append((dia, pedido, paris, None, True))
+        marcar(
+            db,
+            paris,
+            "a001.pi",
+            dia,
+            brasilia(criada, 11),
+            brasilia(mexida, 11) if mexida else None,
+        )
     await db.commit()
     de, ate = "2026-12-04", "2026-12-15"
-    todos = ["360105", "360107", "360109", "360110", "360113", "360115"]
+    todos = ["360105", "360107", "360108", "360109", "360110", "360113", "360115"]
+
+    async def periodo():
+        return {k: sorted(v) for k, v in (await _conferidos_da_lista(client, de, ate)).items()}
+
     auth_as(cena.admin)
-    assert await _conferidos_da_lista(client, de, ate) == {"a001.pi": todos}
+    assert await periodo() == {"a001.pi": todos}
     for dia, pedido, *_ in casos:
         esperado = {"a001.pi": [pedido]} if pedido in todos else {}
         assert await _conferidos_da_lista(client, dia, dia) == esperado, dia
     # Quem vê só as próprias marcas: a da Joana não conta para a Paris, e vice-versa.
     auth_as(paris)
-    assert await _conferidos_da_lista(client, de, ate) == {
-        "a001.pi": [p for p in todos if p != "360110"]
-    }
+    assert await periodo() == {"a001.pi": [p for p in todos if p != "360110"]}
     auth_as(joana)
-    assert await _conferidos_da_lista(client, de, ate) == {"a001.pi": ["360110"]}
+    assert await periodo() == {"a001.pi": ["360110"]}
     # Sem a tolerância (como fica quando ela sair): só as marcas do próprio dia.
     monkeypatch.setattr(svc, "TOLERANCIA_M381", None)
     auth_as(cena.admin)
-    assert await _conferidos_da_lista(client, de, ate) == {"a001.pi": ["360109", "360115"]}
+    assert await periodo() == {"a001.pi": ["360109", "360115"]}
 
 
 @pytest.mark.asyncio
