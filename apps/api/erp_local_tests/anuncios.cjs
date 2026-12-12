@@ -2066,3 +2066,15 @@ test('M-710: Vincular and Desfazer — the row gets the server numbers of the pr
  assert.ok(venda().every(c=>c.method==='GET'));
 });
 
+test('Prévia 144: renamed in the cadastro, the newest reading wins on Anúncios — cells and the Plataforma filter together (codes stay the keys)',async()=>{
+ const e=await setup(),d=e.d;await e.listings();
+ const ml=e.f.rows.find(r=>r.plataforma==='ml').anuncio;
+ assert.equal(e.text(ml,'Plataforma'),'ML');
+ // Uma resposta mais nova (a da Produto x Anúncio, por exemplo) trouxe o cadastro renomeado; o state é o de antes.
+ e.w.erpPlataformasGuardar([...CADASTRO.filter(p=>p.codigo!=='ml'),{codigo:'ml',nome:'Meli',ordem:1}]);
+ e.w.__anuTeste.reler();await settle();
+ assert.equal(e.text(ml,'Plataforma'),'Meli');
+ d.querySelector('[data-lst-menu=plataforma]').click();
+ assert.deepEqual(e.menuLabels(),['Amazon','Magalu','Meli','Shopee'],'o filtro com o mesmo nome das células, A–Z');
+ assert.ok(e.option('plataforma','ml'),'a opção continua pelo código');
+});

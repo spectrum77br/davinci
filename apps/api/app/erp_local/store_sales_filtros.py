@@ -1624,7 +1624,8 @@ def lista(db, body=None):
     built = rows(db)
     visible = scoped_rows(built["rows"], f["cerca"])
     chosen, outside = _chosen(visible, f)
-    # Com cerca, as opções são só as do que a pessoa vê (as tags dos pedidos dela).
+    # Com cerca, as opções são as do que a pessoa vê (as tags dos pedidos dela); a Plataforma
+    # mostra também as do cadastro (M-758: só nomes, que já vão a todos no state).
     options = (
         built["options"]
         if f["cerca"] is None

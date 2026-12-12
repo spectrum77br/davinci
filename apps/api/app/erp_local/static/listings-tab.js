@@ -116,7 +116,7 @@ const anuCodTexto=lista=>[...lista].join('\n');
 let anuLists={plataformas:[],contas:[],equipes:['1','2','3']};
 const anuAZ=(a,b)=>a[1].localeCompare(b[1],'pt-BR');
 function anuOptions(key){
- if(key==='plataforma')return anuLists.plataformas.filter(p=>Number(p.contas)>0).map(p=>[String(p.id),String(p.nome)]).sort(anuAZ);
+ if(key==='plataforma')return anuLists.plataformas.filter(p=>Number(p.contas)>0).map(p=>[String(p.id),anuPlataformaNome(p.id,p.nome)]).sort(anuAZ);
  if(key==='conta')return anuLists.contas.map(c=>[String(c.nome),String(c.nome)]).sort(anuAZ);
  if(key==='equipe')return anuLists.equipes.map(e=>[String(e),String(e)]);
  if(key==='situacao')return ANU_SITUACOES;

@@ -13666,3 +13666,18 @@ test('Prévia 144: before any reading of the cadastro the ERP screens use the 11
   assert.equal(cw.nomePlataforma('shopee'),'Shopee BR');assert.equal(cw.nomePlataforma('novaplat'),'Nova');assert.equal(cw.nomePlataforma('ml'),'ml','fora do cadastro lido: o código cru');
   assert.deepEqual(JSON.parse(JSON.stringify(cw.plataformasDoCadastro())),[{codigo:'shopee',nome:'Shopee BR'},{codigo:'novaplat',nome:'Nova'}]);
 });
+
+test('Prévia 144: renamed in the cadastro, the newest reading wins (a list of an answer over the state read before it; the state read after it wins again)',async()=>{
+  const {dom}=await setup({}),w=dom.window;
+  assert.equal(w.nomePlataforma('ml'),'ML','o state, lido ao abrir');
+  w.erpPlataformasGuardar([{codigo:'ml',nome:'Meli',ordem:1},{codigo:'shopee',nome:'Shopee',ordem:2}]);
+  assert.equal(w.nomePlataforma('ml'),'Meli','a resposta da Pedidos/Anúncios chegou depois do state: vale ela');
+  w.erpPlataformasGuardar([]);w.erpPlataformasGuardar(null);
+  assert.equal(w.nomePlataforma('ml'),'Meli','resposta sem o cadastro não apaga o que chegou');
+  w.__erp("state={...state,plataformas_cadastro:[{codigo:'ml',nome:'Mercado Livre',ordem:1}]}");
+  assert.equal(w.nomePlataforma('ml'),'Mercado Livre','o state relido depois vale mais');
+  w.erpPlataformasGuardar([{codigo:'ml',nome:'Meli 2',ordem:1}]);
+  assert.equal(w.nomePlataforma('ml'),'Meli 2');
+  w.__erp("state={...state,plataformas_cadastro:[]}");
+  assert.equal(w.nomePlataforma('ml'),'Meli 2','state sem o cadastro: fica a última leitura, não a reserva');
+});

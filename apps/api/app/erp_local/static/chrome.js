@@ -31,12 +31,15 @@ const iconPaths={copy:'M9 9h11v11H9zM5 15H4V4h11v1',
 // endereços); o nome só aparece. Se a leitura do cadastro falhar, o servidor manda as 11 de reserva (M-756).
 // Reserva (a mesma do contrato M-756): as 11 de hoje, usadas só enquanto nenhuma leitura do cadastro chegou à tela.
 const ERP_PLATAFORMAS_RESERVA=[['ml','ML'],['shopee','Shopee'],['amazon','Amazon'],['aliexpress','AliExpress'],['temu','Temu'],['tiktok','TikTok'],['shein','Shein'],['magalu','Magalu'],['carrefour','Carrefour'],['netshoes','Netshoes'],['site','Site']].map(([codigo,nome],i)=>({codigo,nome,ordem:i+1,simbolo:''}));
-let erpPlataformasLidas=null;
-function erpPlataformasGuardar(lista){if(Array.isArray(lista)&&lista.length)erpPlataformasLidas=lista;}
+// Vale a leitura mais nova: a guardada de uma resposta vale enquanto o state for o mesmo de quando ela chegou; o
+// state relido depois dela vale mais. Assim, renomear no cadastro troca o nome em todo lugar no 1º Atualizar.
+let erpPlataformasLidas=null,erpPlataformasLidasNoState;
+function erpPlataformasGuardar(lista){if(Array.isArray(lista)&&lista.length){erpPlataformasLidas=lista;erpPlataformasLidasNoState=typeof state!=='undefined'?state:undefined;}}
 const erpPlataformasMapas=new WeakMap();
 function erpPlataformasMapa(){
-  const doState=typeof state!=='undefined'&&Array.isArray(state?.plataformas_cadastro)&&state.plataformas_cadastro.length?state.plataformas_cadastro:null;
-  const lista=doState||erpPlataformasLidas||ERP_PLATAFORMAS_RESERVA;
+  const st=typeof state!=='undefined'?state:undefined;
+  const doState=Array.isArray(st?.plataformas_cadastro)&&st.plataformas_cadastro.length?st.plataformas_cadastro:null;
+  const lista=(erpPlataformasLidas&&(!doState||st===erpPlataformasLidasNoState)?erpPlataformasLidas:doState)||erpPlataformasLidas||ERP_PLATAFORMAS_RESERVA;
   let mapa=erpPlataformasMapas.get(lista);
   if(!mapa){
     mapa=new Map();
