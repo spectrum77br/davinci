@@ -13781,3 +13781,53 @@ test('Eduardo 12/12: the kit number follows its parts live — the change read b
  assert.deepEqual(saldos(),['5','—','—','—','—','—','5'],'a Saída na peça, na hora: o .sp do kit vira "—" e o Total acompanha');
  assert.equal(linha().querySelectorAll('.p2-saldo')[5].querySelector('button'),null,'sem código do kit no .sp, o "—" fica sem clique');
 });
+
+// 12/12/2026 (revisão do kit pelas peças): o quadro do kit aberto pela célula de uma tag. O "Abrir componente" da peça
+// sem tag no código abre a peça DAQUELE armazém (dg018 pelo .pi → dg018.pi), a mesma que deu o número do kit; a peça
+// que não está no cadastro fica sem botão (antes, o clique sumia com o quadro, sem aviso). E a peça aberta pelo kit
+// fecha no 1º clique no número dela na lista, como antes (M-255): o clique dentro do quadro não guarda a tag do kit.
+test('Eduardo 12/12: the kit panel opened by a tag cell — "Abrir componente" of a part without tag opens the part of THAT armazém, a part not in the cadastro has no button, and the part opened by the kit closes on the 1st click on its number in the list',async()=>{
+ // kitz.sp: o kit com código só no .sp e as peças sem tag; o a004 não tem .sp.
+ const rows=()=>[...kitRows(),kitDoPedido('kitz.sp',[['dg018','1'],['a004','1']])];
+ const c=await m363Page({products:rows()}),d=c.document,w=c.dom.window;
+ const side=()=>d.querySelector('.p2-split > .p2-side'),celula=(sku,i)=>c.linha(sku).querySelectorAll('.p2-saldo')[i];
+ // [peça como o kit grava, o código que o nome abre, o que o "Abrir componente" abre] ou, sem botão, [peça, '1', '—'].
+ const pecas=()=>[...side().querySelectorAll('.p2-parts tbody tr')].map(tr=>tr.querySelector('button')?[tr.cells[0].textContent,...[...tr.querySelectorAll('button')].map(b=>b.dataset.stockSide)]:cellsOf(tr));
+ const abrir=sku=>[...side().querySelectorAll('.p2-parts button')].find(b=>b.textContent==='Abrir componente'&&b.dataset.stockSide===sku).click();
+ const abertas=()=>[...d.querySelectorAll('.p2-list td.is-open')].map(td=>`${td.closest('tr').querySelector('[data-product-select]').dataset.productSelect} ${td.dataset.kitTag||td.textContent}`);
+ celula('dg018+a001',3).querySelector('button').click();await tick();
+ assert.deepEqual(pecas(),[['dg018','dg018.pi','dg018.pi'],['a001','a001.pi','a001.pi']],'pelo .pi, as peças do .pi');
+ assert.deepEqual(cellsOf(side().querySelector('.p2-parts tbody tr')),['dg018','1','Abrir componente'],'o texto como o kit grava');
+ celula('dg018+a001',5).querySelector('button').click();await tick();
+ assert.deepEqual(pecas(),[['dg018','dg018.sp','dg018.sp'],['a001','a001.sp','a001.sp']],'pelo .sp, as do .sp');
+ abrir('dg018.sp');await tick();
+ assert.equal(w.__erp('sideStockSku'),'dg018.sp','o quadro não some: abre a peça do .sp');
+ assert.equal(side().querySelector('.p2-side-code').textContent,'dg018.sp');assert.deepEqual(abertas(),['dg018.pi 2']);
+ celula('dg018.pi',5).querySelector('button').click();await tick();
+ assert.equal(side(),null,'o 1º clique no número da peça aberta pelo kit fecha (M-255)');
+ // O kit com código no .pi (as peças com a tag escrita), como o revisor achou: o mesmo, e o número do kit volta a ele.
+ celula('dg018.pi+a003.pi',3).querySelector('button').click();await tick();
+ assert.deepEqual(pecas(),[['dg018.pi','dg018.pi','dg018.pi'],['a003.pi','a003.pi','a003.pi']]);
+ abrir('dg018.pi');await tick();assert.deepEqual(abertas(),['dg018.pi 85']);
+ celula('dg018.pi+a003.pi',3).querySelector('button').click();await tick();
+ assert.deepEqual(abertas(),['dg018.pi+a003.pi .pi'],'o número do kit volta a ele, com o contorno na tag');
+ abrir('dg018.pi');await tick();
+ celula('dg018.pi',3).querySelector('button').click();await tick();
+ assert.equal(side(),null,'fecha no 1º clique');
+ celula('dg018.pi+a003.pi',3).querySelector('button').click();await tick();
+ celula('dg018.pi+a003.pi',3).querySelector('button').click();await tick();
+ assert.equal(side(),null,'o 2º clique na mesma célula do kit segue fechando');
+ // A peça sem código naquele armazém: sem botão, com a dica do código que falta.
+ assert.deepEqual(c.saldos('kitz.sp'),['—','—','—','7','—','—','7']);
+ celula('kitz.sp',5).querySelector('button').click();await tick();
+ assert.deepEqual(pecas(),[['dg018','dg018.sp','dg018.sp'],['a004','1','—']]);
+ assert.equal(side().querySelector('.p2-parts tbody tr:last-child span').title,'a004.sp não está no cadastro');
+ assert.equal(c.requests.length,0,'nada gravado');
+ // O resumo da aba Envio do cadastro do kit: a tag é a do código do kit (.sp).
+ const e=await envioM369('kitz.sp',{products:rows(),guardada:{}}),{r}=e;
+ assert.equal(await r.tag('.sp'),'kitz.sp');
+ const resumo=()=>[...r.box().querySelectorAll('.p2-parts tbody tr')].map(tr=>tr.querySelector('button')?[tr.cells[0].textContent,...[...tr.querySelectorAll('button')].map(b=>b.dataset.stockSide)]:cellsOf(tr));
+ assert.deepEqual(resumo(),[['dg018','dg018.sp','dg018.sp'],['a004','1','—']]);
+ [...r.box().querySelectorAll('.p2-parts button')].at(-1).click();await tick(8);
+ assert.equal(r.sku(),'dg018.sp','abre a peça do .sp no próprio resumo');
+});

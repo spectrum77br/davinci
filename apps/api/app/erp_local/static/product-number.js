@@ -9,6 +9,7 @@
 //  numeroSaldos(grupo) → {tags, total}: Estoque, Reservado e Disponível de cada tag e do Total, lidos na
 //   hora (o saldo que muda ao vivo e o produto relido pelo cadastro já valem, sem agrupar de novo).
 //  numeroKitSaldos(grupo) → {tags, total}: do kit, quantos as peças de cada armazém montam (12/12/2026, abaixo).
+//  numeroKitPeca(peça, tag) → o código da peça do kit naquele armazém (o "Abrir componente" do quadro do kit).
 //  numeroDoCodigo('dg054.ci+a003.ci') → 'dg054+a003': a mesma regra do servidor (erp_local/numero.py);
 //   os mesmos casos nos dois testes (erp_local_tests/numero_casos.json).
 // Mala e eletro sem tag no código contam aqui (se esta tag está em Cadastros › Tag de envio).
@@ -54,8 +55,9 @@ function numeroAgrupar(produtos,tags=numeroTags(),categoriaDe=numeroCategoria){
  return {tags,grupos:[...grupos.values()],porCodigo};
 }
 // 10/12/2026, Marco: "produto simples que não tem ele não pode mostrar traço e sim zero" — o simples sem
-// registro num armazém mostra 0 nele (lista, Excel e aba Envio); o serviço segue "—" e o composto, o número
-// das peças naquele armazém ou "—" (Eduardo, 12/12/2026: numeroKitSaldos, abaixo).
+// registro num armazém mostra 0 nele (lista, Excel e aba Envio); o serviço segue "—" e o composto, na lista e no
+// Excel, o número das peças naquele armazém ou "—" (Eduardo, 12/12/2026: numeroKitSaldos, abaixo; a aba Envio do
+// cadastro do kit segue com o saldo do servidor).
 const numeroZeraSemArmazem=grupo=>!!grupo&&!grupo.kit&&grupo.codigos.some(c=>c.produto.kind!=='service');
 const NUMERO_SALDO_ZERO=Object.freeze({estoque:0,reservado:0,disponivel:0});
 // M-742 (10/12/2026): o armazém que o produto Simples ainda não abriu. O Estoque abre o armazém na 1ª Entrada
@@ -143,3 +145,14 @@ function numeroKitSaldos(grupo,disponivelDe=productAvailable,n=produtosPorNumero
 }
 // Os três números do Excel no formato do numeroSaldo (kit: Estoque = Disponível, Reservado 0; "—" = fora).
 const numeroKitTres=v=>({estoque:v,reservado:0,disponivel:v});
+// A peça do kit num armazém, para o "Abrir componente" do quadro do kit (product-stock.js): a peça sem a tag no código
+// ('dg018') é o código do número dela naquela tag (dg018.pi), o mesmo que deu o número do kit (numeroKitSaldos); sem
+// código lá, a própria peça. A peça com a tag escrita (dg018.pi) e o quadro sem tag ficam com a peça como está.
+//  numeroKitPeca('dg018', '.pi') → {sku: 'dg018.pi', esperado: 'dg018.pi'}; sem o dg018.pi: {sku: 'dg018', esperado:
+//   'dg018.pi'} (`esperado`: o código que o quadro diz que falta, quando nem ele nem a peça estão no cadastro).
+function numeroKitPeca(sku,tag,n=produtosPorNumero()){
+ const lido=numeroLer(sku,'',n.tags);
+ if(!tag||lido.escrita)return {sku,esperado:sku};
+ const c=numeroSimplesPorNumero(n).get(lido.numero)?.tags[tag];
+ return c?{sku:c.sku,esperado:c.sku}:{sku,esperado:numeroEscrito(sku,n.tags)+tag};
+}

@@ -290,10 +290,12 @@ function excelPecas(p){
  if(p.kind!=='kit')return '—';
  return p2StructureOrder(p.sku,productStructureOf(p).components||[]).map(c=>{const q=Number(p2Decimal(c.quantity));return `${Number.isFinite(q)?p2Casas(q,3):excelTexto(c.quantity)} ${c.sku}`;}).join(' + ')||'—';
 }
-// Estoque, Reservado e Disponível de cada tag e do Total, como a aba Envio (M-300: sem o lançamento provisório da tela).
-// 12/12/2026, Eduardo: o composto, como na lista — em cada tag, quantos kits as peças daquele armazém montam
-// (numeroKitSaldos; Estoque = Disponível = esse número, Reservado 0) e o Total, a soma; onde a lista dá "—", as três
-// colunas saem "—". Sem as tags de Cadastros (sem armazém para olhar), o composto segue "—".
+// Estoque, Reservado e Disponível de cada tag e do Total (M-300: sem o lançamento provisório da tela): o simples, como a
+// aba Envio do cadastro.
+// 12/12/2026, Eduardo: o composto, como na lista (não como a aba Envio, que no kit segue com o saldo do servidor) —
+// em cada tag, quantos kits as peças daquele armazém montam (numeroKitSaldos; Estoque = Disponível = esse número,
+// Reservado 0) e o Total, a soma; onde a lista dá "—", as três colunas saem "—". Sem as tags de Cadastros (sem
+// armazém para olhar), o composto segue "—".
 function excelSaldos({grupo,p}){
  if(!grupo)return hasComposition(p)?{tags:{},total:null}:{tags:{},total:numeroSaldo(p)};
  if(!grupo.kit)return numeroSaldos(grupo);

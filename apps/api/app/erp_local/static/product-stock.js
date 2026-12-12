@@ -62,7 +62,7 @@ function openSideStock(sku){
  // Sem resposta (rede): o aviso só se este produto ainda está no quadro.
  loadSideStock().catch(error=>{if(sideStockSku===sku)message(error.message,true);});
 }
-function sideStockClose(){sideStockSku='';sideStockHistory=null;sideStockFromKit='';}
+function sideStockClose(){sideStockSku='';sideStockHistory=null;sideStockFromKit='';p2KitTagAberta='';}
 // M-255: abrir, trocar e fechar redesenham a tela sem mexer na rolagem — a da página e a da lista para o
 // lado (a moldura da lista nasce de novo e voltaria ao começo). Página, busca, filtros e caixas marcadas
 // moram fora do desenho e não mudam.
@@ -255,7 +255,10 @@ function sideStockButtons(product){
 // `shown`: os códigos das linhas que a lista mostra agora (a página, depois da busca e dos filtros).
 // Sem a lista (ou fora dela) não há linha azul-clara para dizer qual é o produto: o código aparece.
 // M-369: `sku` e `fromKit` são os do quadro da lista; o resumo da aba Envio manda os dele.
-function sideStockPanel(shown,sku=sideStockSku,fromKit=sideStockFromKit){
+// 12/12/2026: `kitTag` = a tag da célula do kit que abriu o quadro (a da lista; o resumo manda ''): o "Abrir
+// componente" da peça sem tag no código abre a peça daquele armazém (numeroKitPeca, product-number.js); sem a tag da
+// célula, a do código do kit. A peça que não está no cadastro fica sem botão (antes, o clique sumia com o quadro).
+function sideStockPanel(shown,sku=sideStockSku,fromKit=sideStockFromKit,kitTag=p2KitTagAberta){
  const product=sku&&state.products.find(p=>p.sku===sku);
  // M-255: desligada a Tabela de estoque, sem produto não há quadro (nem o espaço dele).
  if(!product)return p2SideTableOn()?'<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame p2-side-empty">Clique no estoque de um produto para ver os lançamentos</div></aside>':'';
@@ -265,7 +268,12 @@ function sideStockPanel(shown,sku=sideStockSku,fromKit=sideStockFromKit){
  const fact=(k,v)=>`<td class="p2-fact"><div class="p2-fact-box"><span title="${k}">${k}</span><strong>${v}</strong></div></td>`;
  const cols=`<colgroup>${'<col>'.repeat(6)}</colgroup>`,tag=fact('Tag de envio',esc(numeroTagDoProduto(product)));
  if(product.kind==='kit'){
-  const parts=(product.components||[]).map(c=>`<tr><td><button type="button" class="p2-link" data-stock-side="${esc(c.sku)}">${esc(c.sku)}</button></td><td class="p2-num">${qty(c.quantity)}</td><td class="p2-num"><button type="button" class="p2-link" data-stock-side="${esc(c.sku)}">Abrir componente</button></td></tr>`).join('');
+  const t=kitTag||numeroLer(product.sku,numeroCategoria(product)).tag;
+  const parts=(product.components||[]).map(c=>{
+   const peca=numeroKitPeca(c.sku,t),ha=state.products.some(p=>p.sku===peca.sku),dica=peca.sku!==c.sku?` title="Abrir ${esc(peca.sku)}"`:'';
+   const abre=texto=>`<button type="button" class="p2-link" data-stock-side="${esc(peca.sku)}"${dica}>${texto}</button>`;
+   return `<tr><td>${ha?abre(esc(c.sku)):esc(c.sku)}</td><td class="p2-num">${qty(c.quantity)}</td><td class="p2-num">${ha?abre('Abrir componente'):`<span title="${esc(peca.esperado)} não está no cadastro">—</span>`}</td></tr>`;
+  }).join('');
   return `<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame"><table class="p2-grid p2-facts">${cols}<tbody>${title}<tr class="p2-row">${tag}<td colspan="5" class="p2-note">A movimentação ocorre nas peças da composição.</td></tr></tbody></table><table class="p2-grid p2-moves p2-parts"><colgroup><col><col class="p2-col-qty"><col class="p2-col-open"></colgroup><thead><tr><th>Componente</th><th class="p2-num">Por kit</th><th class="p2-num"></th></tr></thead><tbody>${parts||empty(3,'Kit sem componentes.')}</tbody></table></div></aside>`;
  }
  // M-300: com lançamento provisório, os lançamentos do 1º clique e, no topo, a linha de cada lançamento ok.
@@ -566,8 +574,9 @@ document.addEventListener('click',e=>{
   const inSide=!!open.closest('.p2-side'),sku=open.dataset.stockSide;
   if(open.closest('#p2-resumo')){resumoMostrar(sku,resumo.sku);return;} // M-369: no próprio resumo, sem sair do cadastro
   // 12/12/2026: a célula do kit diz a tag dela (o mesmo código pode estar em mais de uma): outra tag do mesmo kit troca
-  // o contorno, a mesma fecha.
-  const kitTag=inSide?p2KitTagAberta:open.closest('[data-kit-tag]')?.dataset.kitTag||'';
+  // o contorno, a mesma fecha. Dentro do quadro só há as peças do kit: a peça aberta por ele não leva a tag (o número
+  // dela na lista fecha no 1º clique, M-255).
+  const kitTag=inSide?'':open.closest('[data-kit-tag]')?.dataset.kitTag||'';
   if(!inSide&&sku===sideStockSku&&!p2SideTableOn()&&kitTag===p2KitTagAberta){sideStockClose();sideStockRender();return;}
   p2KitTagAberta=kitTag;sideStockFromKit=inSide?sideStockSku:'';openSideStock(sku);return;
  }
@@ -1021,7 +1030,7 @@ async function resumoLer(){
  aberto.valeu=vez;resumoLidos[sku]={...data,sku,marca};provReading(sku,resumoLidos[sku]);resumoMudou();
 }
 function resumoPintar(){
- const html=sideStockPanel([resumo.linha],resumo.sku,resumo.kit),aside=resumo.box.firstElementChild;
+ const html=sideStockPanel([resumo.linha],resumo.sku,resumo.kit,''),aside=resumo.box.firstElementChild; // '': a tag do kit (não a da lista)
  if(aside)sideStockTroca(aside,html);else resumo.box.innerHTML=html;
 }
 // O saldo mudou: relê o que está aberto; até a leitura chegar, fica o que se vê (`pintar` = já mostra, como o da lista).
