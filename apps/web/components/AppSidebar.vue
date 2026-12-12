@@ -5,7 +5,7 @@ import {
   Package, DollarSign, Undo2,
   Settings, BarChart3,
   ClipboardList, ChevronDown, ChevronLeft, ChevronRight,
-  Coins, Ship, Landmark, Headset,
+  Ship, Landmark, Headset,
   ReceiptText, MessagesSquare, Radar, Flag, Inbox, Smartphone, X, Scale, Gavel,
   GitPullRequest, ShoppingCart,
 } from 'lucide-vue-next'
@@ -287,10 +287,17 @@ const sections = computed<Section[]>(() => [
     label: 'Financeiro',
     items: [
       { to: '/financeiro/valuation', label: 'Valuation', icon: Landmark, adminOnly: true },
-      { to: '/financeiro/consorcio', label: 'Consórcio', icon: Coins, resource: 'financeiro_consorcio' },
       // M-727: um item só, "Contas" (abas Pagar | Receber), no lugar de Contas a pagar e Contas a
       // receber; os endereços antigos levam à aba certa.
-      { to: '/financeiro/contas/pagar', label: 'Contas', icon: ReceiptText, adminOnly: true, match: ['/financeiro/contas'] },
+      // M-800 (11/12/2026): o item abre o Gerente, a 1ª aba da Contas.
+      // M-805 (11/12/2026): o item Consórcio saiu: o Consórcio é a aba Consórcio da Contas. O item
+      // Contas aparece também para quem não é administrador e tem o Consórcio "ver"
+      // (financeiro_consorcio), e para essa pessoa abre a aba Consórcio, sem bolinha (a contagem das
+      // contas vencendo é só do administrador).
+      {
+        to: auth.isAdmin ? '/financeiro/contas/gerente' : '/financeiro/contas/consorcio',
+        label: 'Contas', icon: ReceiptText, resource: 'financeiro_consorcio', soComPermissao: true, match: ['/financeiro/contas'],
+      },
     ],
   },
   {

@@ -2,33 +2,48 @@
 // M-727 (Prévia 137, 10/12/2026): Financeiro › Contas — um item só do menu, no lugar de Contas a
 // pagar e Contas a receber, com as abas Pagar | Receber. Cada aba é a mesma tabela
 // (components/ContasTabela.vue), trocando Fornecedor por Cliente. Os endereços antigos
-// (/financeiro/contas-a-pagar, /financeiro/contas-a-receber e /faturas) levam à aba certa, e
-// /financeiro/contas leva à Pagar. Só administrador, como o item do menu, e sem a senha extra das
-// telas de antes (decisão do Eduardo, 10/12/2026; o Valuation continua com a dele).
+// (/financeiro/contas-a-pagar, /financeiro/contas-a-receber e /faturas) levam à aba certa. Sem a
+// senha extra das telas de antes (decisão do Eduardo, 10/12/2026; o Valuation continua com a dele).
 //
-// M-728 (10/12/2026): + a aba Gerente depois de Receber (/financeiro/contas/gerente), com as
-// sub-abas Tarefas | Resumo da Vendas › Gerente (components/GerenteArea.vue) e a lista PRÓPRIA da
-// Contas (area = 'contas'). Só administrador, como a Contas inteira. A sub-aba fica no endereço
-// (?gerente=tarefas|resumo; sem ele, Tarefas; o link do sino abre o Resumo) e acompanha o endereço
-// com a página aberta (o clique no sino de quem já está no Gerente). Fora do Gerente o ?gerente= sai.
+// M-728 (10/12/2026): + a aba Gerente (/financeiro/contas/gerente), com as sub-abas Tarefas | Resumo
+// da Vendas › Gerente (components/GerenteArea.vue) e a lista PRÓPRIA da Contas (area = 'contas'). A
+// sub-aba fica no endereço (?gerente=tarefas|resumo; sem ele, Tarefas; o link do sino abre o Resumo)
+// e acompanha o endereço com a página aberta (o clique no sino de quem já está no Gerente). Fora do
+// Gerente o ?gerente= sai.
+//
+// M-800 (11/12/2026, regra do dono: em toda tela com Gerente, ele é a 1ª aba e é ela que abre): as
+// abas ficam Gerente | Pagar | Receber, e /financeiro/contas sem aba leva ao Gerente (com a query e o
+// hash: /financeiro/contas?gerente=resumo abre Gerente › Resumo).
+// M-805 (11/12/2026, pedido do dono; Prévia 147): o Consórcio virou a aba Consórcio daqui
+// (/financeiro/contas/consorcio, a tela de components/ContasConsorcio.vue), e a fileira ficou
+// Gerente | Consórcio | Pagar | Receber (Gerente 1º, as outras em A–Z). Quem entra:
+//  - administrador: todas as abas; sem aba, o Gerente;
+//  - quem não é administrador e tem o Consórcio "ver" (financeiro_consorcio, a permissão do
+//    /financeiro/consorcio de antes): só a aba Consórcio; /financeiro/contas, /gerente, /pagar e
+//    /receber levam a ela (nada do Gerente, da Pagar ou da Receber é chamado);
+//  - os outros: 403, como antes.
 import { computed, onMounted, watch } from 'vue'
 import { TABS_CONTAS } from '~/lib/navGroups'
 import type { TipoConta } from '~/lib/financeiroContas'
 
 definePageMeta({
-  path: '/financeiro/contas/:aba(pagar|receber|gerente)?',
+  path: '/financeiro/contas/:aba(gerente|consorcio|pagar|receber)?',
   middleware: [
-    'admin',
     (to) => {
-      if (!to.params.aba) return navigateTo({ path: '/financeiro/contas/pagar', query: to.query, hash: to.hash }, { replace: true })
+      const u = useAuthStore().user
+      const leva = (path: string) => navigateTo({ path, query: to.query, hash: to.hash }, { replace: true })
+      if (u?.role === 'admin') return to.params.aba ? undefined : leva('/financeiro/contas/gerente')
+      if ((u?.permissions as any)?.financeiro_consorcio?.view !== true) return navigateTo('/403')
+      if (to.params.aba !== 'consorcio') return leva('/financeiro/contas/consorcio')
     },
   ],
 })
 
 const route = useRoute()
 const router = useRouter()
-// M-728: a aba Gerente; Pagar e Receber continuam a tabela de sempre.
+// M-728: a aba Gerente; M-805: a aba Consórcio; Pagar e Receber continuam a tabela de sempre.
 const ehGerente = computed(() => route.params.aba === 'gerente')
+const ehConsorcio = computed(() => route.params.aba === 'consorcio')
 const aba = computed<TipoConta>(() => (route.params.aba === 'receber' ? 'receber' : 'pagar'))
 // M-728: a sub-aba do Gerente é a do endereço (o F5, o sino e o sino com a página já aberta);
 // escolher outra grava no endereço.
@@ -39,9 +54,9 @@ const gerenteAba = computed<'tarefas' | 'resumo'>({
   },
 })
 // Fora do Gerente, o ?gerente= sai (as abas já levam sem ele). Também ao montar: o Nuxt monta a
-// página de novo a cada aba (a chave da página é o caminho), então quem chega à Pagar ou à Receber
-// já com ?gerente= (ex.: /financeiro/contas?gerente=resumo → /financeiro/contas/pagar) também perde
-// o dele. No onMounted, e não no `immediate`: só no navegador, nunca na montagem do servidor (SSR).
+// página de novo a cada aba (a chave da página é o caminho), então quem chega à Pagar, à Receber ou
+// ao Consórcio já com ?gerente= também perde o dele. No onMounted, e não no `immediate`: só no
+// navegador, nunca na montagem do servidor (SSR).
 function tirarOGerente(g: boolean) {
   if (g || !('gerente' in route.query)) return
   const query = { ...route.query }
@@ -55,9 +70,12 @@ onMounted(() => tirarOGerente(ehGerente.value))
 <template>
   <div class="space-y-4">
     <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Contas</h1>
-    <RouteTabs :tabs="TABS_CONTAS" />
-    <!-- M-728: o Gerente (Tarefas | Resumo, a lista da Contas); Pagar e Receber, a tabela. -->
+    <!-- M-805: a fileira aparece mesmo com uma aba só (quem só vê o Consórcio sabe onde está). -->
+    <RouteTabs :tabs="TABS_CONTAS" mesmo-com-uma />
+    <!-- M-728: o Gerente (Tarefas | Resumo, a lista da Contas); M-805: o Consórcio; Pagar e Receber,
+         a tabela. -->
     <GerenteArea v-if="ehGerente" v-model:aba="gerenteAba" area="contas" />
+    <ContasConsorcio v-else-if="ehConsorcio" />
     <ContasTabela v-else :key="aba" :tipo="aba" />
   </div>
 </template>

@@ -1,10 +1,24 @@
 <script setup lang="ts">
-// Consórcio — planilha editável inline com auto-save (debounce 500ms).
+// Financeiro › Contas › Consórcio — planilha editável inline com auto-save (debounce 500ms).
+// M-805 (11/12/2026, pedido do dono; Prévia 147): até aqui era a página /financeiro/consorcio, com
+// o título "Consórcio" e item próprio no menu. Virou a aba Consórcio da Contas
+// (pages/financeiro/contas.vue, /financeiro/contas/consorcio): o arquivo foi movido para cá, sem
+// cópia, e sem o título (o da página é "Contas", como nas outras abas). A permissão é a de sempre
+// (financeiro_consorcio; a página da Contas confere). Nada mais mudou nela com a M-805.
+// M-806 (11/12/2026, pedido do dono: "Junte as colunas imposto numa só e coloque um campo em filtro
+// para preencher o valor do imposto. Ele muda de acordo com o campo"; "Sim, um % só"): as colunas
+// Imposto 7% e Imposto 1% viraram uma só, "Imposto", no lugar da 7% e só de leitura. A conta é feita
+// aqui com o % gravado no servidor (GET/PUT /api/financeiro/consorcio/imposto, M-804; um só para
+// todas as cotas): Imposto = crédito × % ÷ 100, ao centavo com metade para cima, só com lance maior
+// que 0; Crédito líquido = crédito − lance − Imposto. O imposto1_manual (o 1% digitado) fica no banco
+// e o servidor continua devolvendo, mas não entra mais na conta. O % aparece e muda no quadro
+// "Imposto [7] %" da barra, depois do Incluir. Sem o % (a leitura falhou), o quadro fica vazio e as
+// duas colunas ficam "—" (nunca supor 7). O Fundo de reserva aparece com vírgula ("5,3%").
 // M-401 a M-405 (03/12/2026): no enquadramento da Tabela de Preços, com busca por
 // extenso, Layout ▾ (colunas e "Filtrar") e a coluna Banco. Toda célula é texto
 // simples (valores com R$, datas em dd/mm/aaaa) e o campo só aparece no foco;
-// campos calculados (Imposto 7%, Devedor, Finalizado, Crédito líquido) ficam
-// read-only. O Imposto 1% é calculado, mas aceita um valor digitado (0 zera).
+// campos calculados (Imposto, Devedor, Finalizado, Crédito líquido) ficam
+// read-only.
 // M-447 (04/12/2026): o Banco é escolhido entre os da aba Banco, não mais digitado.
 // M-470 (04/12/2026): a ordem das colunas muda arrastando a linha no Layout ▾ (peça comum).
 // M-576 (06/12/2026, pedido do dono; regra 18): incluir e excluir como Estoque › Produtos, com a
@@ -27,11 +41,6 @@ import { apiErrMsg } from '~/lib/apiError'
 import { EM_BRANCO, ROTULO_EM_BRANCO, caixasLigado, chaveNome, nomeEscondido, opcoesDeNomes, passaBusca, passaCaixas, semAcento, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { numeroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
-
-definePageMeta({
-  middleware: ['permission'],
-  permission: { resource: 'financeiro_consorcio', action: 'view' },
-})
 
 const { api } = useApi()
 const auth = useAuthStore()
@@ -62,7 +71,8 @@ type Row = {
   atualizado: string | null  // YYYY-MM-DD
   fundo_reserva: string | null
   obs: string | null
-  imposto1_manual: number | null  // null = automático (1% do crédito)
+  // O 1% digitado de antes (0447). M-806: o servidor continua devolvendo, mas a tela não usa mais.
+  imposto1_manual: number | null
 }
 
 // ── Colunas ───────────────────────────────────────────────────────────
@@ -89,11 +99,11 @@ const COLUNAS: Coluna[] = [
   { chave: 'nf', rotulo: 'NF', largura: 92, tipo: 'texto' },
   { chave: 'parc_a_pagar', rotulo: 'Parcela a pagar', largura: 64, tipo: 'numero', filtro: 'numero' },
   { chave: 'lance', rotulo: 'Lance', largura: 92, tipo: 'reais' },
-  { chave: 'imposto7', rotulo: 'Imposto 7%', largura: 84 },
-  {
-    chave: 'imposto1_manual', rotulo: 'Imposto 1%', largura: 84, tipo: 'reais',
-    dica: 'Em branco calcula sozinho (1% do crédito, em cinza). Digite 0 para zerar.',
-  },
+  // M-806: "Imposto" (o % da barra), no lugar da Imposto 7%; saiu a Imposto 1%. A chave continua
+  // 'imposto7': o Layout guardado neste navegador (consorcio.colunasOcultas e consorcio.colunasOrdem)
+  // vale para ela como valia para a 7%, e o 'imposto1_manual' guardado é ignorado (coluna que não
+  // existe sai da leitura).
+  { chave: 'imposto7', rotulo: 'Imposto', largura: 84 },
   { chave: 'valor_parc', rotulo: 'Valor parc.', largura: 84, tipo: 'reais' },
   { chave: 'devedor', rotulo: 'Devedor', largura: 96, filtro: 'numero' },
   { chave: 'atualizado', rotulo: 'Atualizado', largura: 80, tipo: 'data', filtro: 'data' },
@@ -172,6 +182,8 @@ async function load() {
   errorText.value = null
   editadosNaLeitura = {}
   for (const row of rows.value) void persist(row)
+  // M-806: o % do imposto é relido junto (o Atualizar também relê).
+  const lendoImposto = lerImposto()
   await Promise.all(Object.values(gravacoes))
   try {
     const r = await api<Row[]>('/api/financeiro/consorcio')
@@ -196,6 +208,7 @@ async function load() {
     if (digitando.value) idsVisiveis.value.add(digitando.value.id)
     loading.value = false
   }
+  await lendoImposto
 }
 
 function marcarEditado(row: Row, field: keyof Row) {
@@ -274,7 +287,7 @@ const menuBanco = ref<{ linha: string, opcoes: OpcaoBanco[], aviso: string } | n
 // As linhas com o banco sendo gravado: o menu espera, para a escolha mais velha não vencer.
 const bancosGravando = reactive(new Set<string>())
 // Sem mensagem do servidor (queda, erro 500), a do $fetch é técnica e em inglês.
-const erroDoBanco = (e: any) => apiErrMsg({ data: e?.data, message: 'O servidor não respondeu, tente de novo' })
+const erroDoServidor = (e: any) => apiErrMsg({ data: e?.data, message: 'O servidor não respondeu, tente de novo' })
 
 async function abrirBanco(row: Row, abrir: boolean) {
   const semBanco = { id: null, rotulo: VAZIO }
@@ -287,7 +300,7 @@ async function abrirBanco(row: Row, abrir: boolean) {
     menu.aviso = bancos.length ? '' : 'Nenhum banco cadastrado na aba Banco'
   } catch (e) {
     menu.opcoes = [semBanco]
-    menu.aviso = erroDoBanco(e)
+    menu.aviso = erroDoServidor(e)
   }
 }
 
@@ -321,7 +334,7 @@ async function escolherBanco(row: Row, escolhido: string | null) {
       ;(editadosNaLeitura[row.id] ??= new Set()).add(campo)
     }
   } catch (e) {
-    errorText.value = `Falha ao salvar banco: ${erroDoBanco(e)}`
+    errorText.value = `Falha ao salvar banco: ${erroDoServidor(e)}`
   } finally {
     bancosGravando.delete(row.id)
   }
@@ -332,21 +345,87 @@ function numOrZero(v: number | null | undefined): number {
   return v == null || isNaN(Number(v)) ? 0 : Number(v)
 }
 
-function imposto7(row: Row): number | null {
-  if (!row.lance || numOrZero(row.lance) <= 0) return null
-  return numOrZero(row.credito) * 0.07
+// Em centavos inteiros ("131042.96" → 13104296): as contas sem o erro da vírgula flutuante.
+function centavosDe(v: number | string | null | undefined): number {
+  return Math.round(numOrZero(v as number | null) * 100)
 }
-// 1% do crédito, nas mesmas cotas do 7% (com lance) — Eduardo, 03/11/2026.
-function imposto1Automatico(row: Row): number | null {
-  if (!row.lance || numOrZero(row.lance) <= 0) return null
-  return numOrZero(row.credito) * 0.01
+
+// ── O % do imposto (M-806) ────────────────────────────────────────────
+// Um só para todas as cotas, gravado no servidor (M-804). null = sem o % (a leitura falhou ou ainda
+// não chegou): o quadro da barra fica vazio e Imposto e Crédito líquido ficam "—" (nunca supor 7).
+const ROTA_IMPOSTO = '/api/financeiro/consorcio/imposto'
+const percentual = ref<number | null>(null)
+// O que está no quadro: o % gravado com vírgula ("7,5") ou, no foco, o que se digita.
+const textoImposto = ref('')
+const editandoImposto = ref(false)
+// As gravações do % vão uma depois da outra, e a releitura (Atualizar) espera a que estiver indo.
+let gravandoImposto: Promise<unknown> = Promise.resolve()
+
+// 7.5 → "7,5"; sem o %, vazio.
+function percentualNaTela(n: number | null): string {
+  return n == null ? '' : String(n).replace('.', ',')
 }
-// O valor digitado (0 inclusive) vale no lugar do automático.
-function imposto1Digitado(row: Row): boolean {
-  return row.imposto1_manual != null && String(row.imposto1_manual).trim() !== ''
+// "7", "7,5" ou "7.5": de 0 a 100, até 2 casas. O resto (vazio, texto, negativo, 3 casas) = undefined.
+function lerPercentual(texto: string): number | undefined {
+  const m = /^\s*(\d{1,3})(?:[.,](\d{1,2}))?\s*$/.exec(texto)
+  if (!m) return undefined
+  const n = Number(`${m[1]}.${m[2] ?? '0'}`)
+  return n <= 100 ? n : undefined
 }
-function imposto1(row: Row): number | null {
-  return imposto1Digitado(row) ? numOrZero(row.imposto1_manual) : imposto1Automatico(row)
+function mostrarPercentual() {
+  if (!editandoImposto.value) textoImposto.value = percentualNaTela(percentual.value)
+}
+async function lerImposto() {
+  await gravandoImposto
+  try {
+    const r = await api<{ percentual: number }>(ROTA_IMPOSTO)
+    const n = Number(r?.percentual)
+    if (r?.percentual == null || !Number.isFinite(n)) throw new Error('sem o % do imposto')
+    percentual.value = n
+  } catch (e: any) {
+    percentual.value = null
+    // O aviso de erro de sempre, embaixo da barra.
+    errorText.value ??= e?.data?.detail?.code || e?.message || 'erro'
+  }
+  mostrarPercentual()
+}
+// Enter ou sair do quadro grava (PUT) só se mudou; gravado, as duas colunas mudam na hora, em todas as
+// cotas com lance. Inválido, vazio ou erro na gravação: o quadro volta ao gravado.
+async function gravarImposto() {
+  editandoImposto.value = false
+  const n = lerPercentual(textoImposto.value)
+  if (!canEdit.value || percentual.value == null || n === undefined || n === percentual.value) {
+    mostrarPercentual()
+    return
+  }
+  textoImposto.value = percentualNaTela(n)
+  const gravando = gravandoImposto.then(() => api<{ percentual: number }>(ROTA_IMPOSTO, { method: 'PUT', body: { percentual: n } }))
+  gravandoImposto = gravando.catch(() => {})
+  try {
+    const r = await gravando
+    const gravado = Number(r?.percentual)
+    percentual.value = r?.percentual != null && Number.isFinite(gravado) ? gravado : n
+  } catch (e) {
+    errorText.value = `Falha ao salvar o % do imposto: ${erroDoServidor(e)}`
+  }
+  mostrarPercentual()
+}
+function soltarImposto(e: KeyboardEvent, voltar: boolean) {
+  if (voltar) {
+    editandoImposto.value = false
+    mostrarPercentual()
+  }
+  ;(e.target as HTMLInputElement).blur()
+}
+
+// Imposto = crédito × % ÷ 100, ao centavo com metade para cima, só com lance maior que 0. Em centavos
+// inteiros (BigInt: crédito grande não perde centavo).
+function imposto(row: Row): number | null {
+  if (percentual.value == null || !row.lance || numOrZero(row.lance) <= 0) return null
+  const produto = BigInt(centavosDe(row.credito)) * BigInt(Math.round(percentual.value * 100))
+  const negativo = produto < BigInt(0)
+  const centavos = ((negativo ? -produto : produto) + BigInt(5000)) / BigInt(10000)
+  return Number(negativo ? -centavos : centavos) / 100
 }
 function devedor(row: Row): number {
   return numOrZero(row.parc_a_pagar) * numOrZero(row.valor_parc)
@@ -359,9 +438,11 @@ function finalizado(row: Row): string | null {
   dt.setDate(dt.getDate() + row.parc_a_pagar * 30)
   return dt.toLocaleDateString('pt-BR')
 }
+// Crédito líquido = crédito − lance − Imposto (M-806: sem o 1%); sem lance, ou sem o %, "—".
 function creditoLiquido(row: Row): number | null {
-  if (!row.lance || numOrZero(row.lance) <= 0) return null
-  return numOrZero(row.credito) - (numOrZero(row.lance) + (imposto7(row) ?? 0) + (imposto1(row) ?? 0))
+  const i = imposto(row)
+  if (i == null) return null
+  return (centavosDe(row.credito) - centavosDe(row.lance) - centavosDe(i)) / 100
 }
 
 // ── O que a célula mostra ─────────────────────────────────────────────
@@ -372,8 +453,7 @@ function fmtMoney(n: number | string | null | undefined): string {
 }
 
 const CALCULADAS: Record<string, (row: Row) => string | null> = {
-  imposto7: (row) => fmtMoney(imposto7(row)),
-  imposto1_manual: (row) => fmtMoney(imposto1(row)),
+  imposto7: (row) => fmtMoney(imposto(row)),
   devedor: (row) => fmtMoney(devedor(row)),
   finalizado,
   credito_liquido: (row) => fmtMoney(creditoLiquido(row)),
@@ -387,11 +467,16 @@ function textoDaCelula(row: Row, c: Coluna): string {
   const valor = valorDaCelula(row, c)
   if (c.tipo === 'reais') return fmtMoney(valor) || VAZIO
   if (c.tipo === 'data') return valor.split('-').reverse().join('/') || VAZIO
+  if (c.chave === 'fundo_reserva') return comVirgula(valor.trim()) || VAZIO
   return valor.trim() || VAZIO
+}
+// M-806: o Fundo de reserva aparece com vírgula ("5.3%" → "5,3%"), na célula e no Filtrar; a edição
+// e o texto gravado não mudam.
+function comVirgula(texto: string): string {
+  return texto.replace(/(\d)\.(\d)/g, '$1,$2')
 }
 // O texto cortado aparece inteiro com o mouse em cima.
 function dicaDaCelula(row: Row, c: Coluna): string | undefined {
-  if (c.chave === 'imposto1_manual') return 'Em branco: 1% do crédito, automático. Digite 0 para zerar.'
   return (c.corta && valorDaCelula(row, c).trim()) || undefined
 }
 
@@ -419,8 +504,7 @@ function lerCelula(c: Coluna, campo: HTMLInputElement): string | number | null |
   if (c.tipo === 'numero') return Number(texto) || null
   if (c.tipo === 'data') return texto === '' ? null : dataCompleta(texto) ? texto : undefined
   if (c.tipo !== 'reais') return texto
-  const n = lerNumero(texto)
-  return c.chave === 'imposto1_manual' && n != null && n < 0 ? undefined : n
+  return lerNumero(texto)
 }
 
 // A célula em que se digita: até sair dela, o campo fica com o texto como foi digitado
@@ -496,7 +580,8 @@ const opcoes = computed<Record<string, OpcaoFiltro[]>>(() => Object.fromEntries(
       const n = Number.parseFloat(o.valor.replace(',', '.'))
       return Number.isNaN(n) ? (o.valor === EM_BRANCO ? 2e9 : 1e9) : n
     }
-    return [c.chave, lista.sort((a, b) => numero(a) - numero(b))]
+    const ordenada = lista.sort((a, b) => numero(a) - numero(b))
+    return [c.chave, c.chave === 'fundo_reserva' ? ordenada.map((o) => ({ ...o, rotulo: comVirgula(o.rotulo) })) : ordenada]
   }),
 ))
 
@@ -620,12 +705,11 @@ await load()
 </script>
 
 <template>
-  <!-- M-401 (03/12/2026): no enquadramento da Tabela de Preços. -->
+  <!-- M-401 (03/12/2026): no enquadramento da Tabela de Preços. M-805: sem o título (o da página
+       é "Contas", com as abas em cima). -->
   <div>
-    <PageHeader title="Consórcio" />
-
-    <!-- Barra (28px): busca | Layout ▾ | Atualizar | + Incluir. Tela estreita: quebra a linha.
-         M-576: "+ Incluir" branco no lugar do "Nova linha" (a mesma linha em branco) e, à
+    <!-- Barra (28px): busca | Layout ▾ | Atualizar | + Incluir | Imposto [7] %. Tela estreita: quebra a
+         linha. M-576: "+ Incluir" branco no lugar do "Nova linha" (a mesma linha em branco) e, à
          direita, a peça da M-550: Selecionar todos | lixeira | "62 linhas · 0 selecionadas" ×. -->
     <div class="flex flex-wrap items-center gap-2" data-barra-consorcio>
       <div class="relative w-[384px] max-w-full">
@@ -779,6 +863,31 @@ await load()
       <button v-if="canEdit" type="button" class="btn btn-sm h-7 py-0" data-acao="incluir" @click="addRow">
         <Plus class="size-4 mr-1" /> Incluir
       </button>
+      <!-- M-806 (foto 1 da Prévia 147): o % do imposto de todas as cotas, num quadro com borda da altura
+           dos botões (28px): "Imposto" e "%" em 12px, a caixinha de 36×20px com o número em 14px.
+           Quem edita as células muda o número; os outros só veem. -->
+      <label
+        class="flex h-7 shrink-0 items-center gap-1 rounded-md border border-input bg-background px-2"
+        data-imposto
+        :title="canEdit ? 'O % do imposto de todas as cotas com lance. Enter ou sair do campo grava.' : 'O % do imposto de todas as cotas com lance'"
+      >
+        <span class="text-xs">Imposto</span>
+        <input
+          v-model="textoImposto"
+          type="text"
+          inputmode="decimal"
+          autocomplete="off"
+          aria-label="% do imposto"
+          class="h-5 w-9 rounded border border-input bg-background px-0.5 text-center text-sm read-only:border-transparent"
+          :readonly="!canEdit || percentual == null"
+          data-imposto-campo
+          @focus="editandoImposto = canEdit && percentual != null"
+          @blur="gravarImposto"
+          @keydown.enter.prevent="soltarImposto($event, false)"
+          @keydown.esc.prevent="soltarImposto($event, true)"
+        />
+        <span class="text-xs">%</span>
+      </label>
       <SelecaoLoteBarra :selecao="selecao">
         <!-- Na janela, depois da lista: o aviso novo (M-576), em destaque. -->
         <template #janela="{ itens }">
@@ -795,8 +904,9 @@ await load()
     <SelecaoLoteResultado :selecao="selecao" class="mt-2" />
 
     <!-- M-239/M-402: tabela no padrão do tema (.tabela-padrao), UMA moldura (a de fora). No computador
-         ela rola por dentro, com o cabeçalho preso; as larguras são mínimas e a sobra se reparte. -->
-    <div class="mt-[13px] overflow-auto rounded border-[0.75px] scroll-pt-10 lg:max-h-[max(240px,calc(100vh-194px))]" data-moldura @scroll.passive="fecharAoRolar" @mousedown="ignorarSegundoClique">
+         ela rola por dentro, com o cabeçalho preso; as larguras são mínimas e a sobra se reparte.
+         M-805: a altura desconta também o título "Contas" e a fileira de abas (sem rolagem dupla). -->
+    <div class="mt-[13px] overflow-auto rounded border-[0.75px] scroll-pt-10 lg:max-h-[max(240px,calc(100vh-246px))]" data-moldura @scroll.passive="fecharAoRolar" @mousedown="ignorarSegundoClique">
       <table class="tabela-padrao w-full border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>
@@ -833,13 +943,10 @@ await load()
               :title="dicaDaCelula(row, c)"
               :data-celula="c.chave"
             >
-              <!-- O Imposto 1% calculado sozinho fica em cinza; o Banco sendo gravado, mais claro. -->
+              <!-- O Banco sendo gravado fica mais claro. -->
               <span
                 class="block truncate"
-                :class="{
-                  'text-muted-foreground': c.chave === 'imposto1_manual' && !imposto1Digitado(row) && imposto1(row) != null,
-                  'opacity-50': c.tipo === 'banco' && bancosGravando.has(row.id),
-                }"
+                :class="{ 'opacity-50': c.tipo === 'banco' && bancosGravando.has(row.id) }"
               >{{ textoDaCelula(row, c) }}</span>
               <!-- O campo está sempre aqui, por cima do texto; só aparece no foco (.cell-input). -->
               <template v-if="canEdit && c.tipo">

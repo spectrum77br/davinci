@@ -84,14 +84,19 @@ export function tabPontos(t: RouteTab): NonNullable<RouteTab['ponto']>[] {
 }
 
 // M-727 (Prévia 137, 10/12/2026): Financeiro › Contas, um item só do menu no lugar de Contas a
-// pagar e Contas a receber, com as abas Pagar | Receber. Só administrador, como o item do menu. A
-// bolinha de vencimento fica na Pagar (e no item Contas do menu).
-// M-728 (10/12/2026): + a aba Gerente depois de Receber (Tarefas e Resumo, a lista PRÓPRIA da
-// Contas: pages/financeiro/contas.vue), só administrador e sem bolinha.
+// pagar e Contas a receber, com as abas Pagar | Receber. Só administrador. A bolinha de vencimento
+// fica na Pagar (e no item Contas do menu).
+// M-728 (10/12/2026): + a aba Gerente (Tarefas e Resumo, a lista PRÓPRIA da Contas:
+// pages/financeiro/contas.vue), só administrador e sem bolinha.
+// M-800 (11/12/2026, regra do dono): o Gerente é a 1ª aba (e a que abre) e as outras ficam em A–Z.
+// M-805 (11/12/2026): + a aba Consórcio (o Consórcio saiu do menu lateral e veio para cá), para o
+// administrador e para quem tem o Consórcio "ver" (financeiro_consorcio), como a tela de antes; essa
+// pessoa vê só ela. Gerente, Pagar e Receber continuam só do administrador.
 export const TABS_CONTAS: RouteTab[] = [
+  { to: '/financeiro/contas/gerente', label: 'Gerente', adminOnly: true },
+  { to: '/financeiro/contas/consorcio', label: 'Consórcio', resource: 'financeiro_consorcio' },
   { to: '/financeiro/contas/pagar', label: 'Pagar', adminOnly: true, ponto: 'contas' },
   { to: '/financeiro/contas/receber', label: 'Receber', adminOnly: true },
-  { to: '/financeiro/contas/gerente', label: 'Gerente', adminOnly: true },
 ]
 
 // Configurações gerais. As tarefas ficam em Cadastros e as contas no Financeiro.
