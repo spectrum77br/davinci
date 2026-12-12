@@ -23,6 +23,7 @@ from app.models import (
     StoreStatus,
     User,
 )
+from app.models.plataforma import como_plataforma
 from app.schemas.companies import (
     StoreAccountCreate,
     StoreAccountEmail,
@@ -38,16 +39,24 @@ from app.services.cadastro_availability import (
     ocupacao_global,
     quem_usa,
 )
+from app.services.plataformas import codigos_das_plataformas, plataformas_do_cadastro
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/stores", tags=["stores"])
 
 
-def _to_marketplace(v: str) -> Marketplace:
+async def _to_marketplace(session: AsyncSession, v: str) -> Marketplace:
+    """O código da plataforma da conta. M-757 (Prévia 144, 12/12/2026): além dos 11 de sempre,
+    vale o código de uma plataforma incluída no cadastro Cadastros › Contas › Plataforma (a coluna
+    nova da Empresas tem o "+"); ele vem como `CodigoPlataforma` (str com `.value`, como o membro
+    do enum). Fora dos dois: 400, como antes."""
     try:
         return Marketplace(v)
-    except ValueError as e:
-        raise HTTPException(400, detail={"code": "marketplace_invalid", "value": v}) from e
+    except ValueError:
+        pass
+    if v and v in codigos_das_plataformas(await plataformas_do_cadastro(session)):
+        return como_plataforma(v, Marketplace)
+    raise HTTPException(400, detail={"code": "marketplace_invalid", "value": v})
 
 
 def _to_status(v: str) -> StoreStatus:
@@ -69,7 +78,7 @@ async def list_stores(
     if company_id:
         stmt = stmt.where(Store.company_id == company_id)
     if marketplace:
-        stmt = stmt.where(Store.marketplace == _to_marketplace(marketplace))
+        stmt = stmt.where(Store.marketplace == await _to_marketplace(session, marketplace))
     if status_q:
         stmt = stmt.where(Store.status == _to_status(status_q))
     rows = (await session.execute(stmt)).scalars().all()
@@ -87,7 +96,7 @@ async def create_store(
     ).scalar_one_or_none()
     if company is None:
         raise HTTPException(404, detail={"code": "company_not_found"})
-    mk = _to_marketplace(body.marketplace)
+    mk = await _to_marketplace(session, body.marketplace)
     # Gate: the marketplace has to be in `companies.enabled_marketplaces`. The
     # default value seeded by 0033 contains every canonical marketplace, so
     # legacy companies are unaffected; toggling one off makes the "+" cell
@@ -129,7 +138,7 @@ async def create_store_account(
     _info: Annotated[User, Depends(require_permission("lojas_info", "edit"))],
 ) -> StoreOut:
     """Cria conta, dados da loja e vínculos em uma única transação."""
-    mk = _to_marketplace(body.marketplace)
+    mk = await _to_marketplace(session, body.marketplace)
     company = (await session.execute(
         select(Company).where(Company.id == body.company_id).with_for_update()
     )).scalar_one_or_none()
@@ -237,7 +246,7 @@ async def trocar_email_da_conta(
     de conta, porque mexe nas três telas, e o mesmo escopo de equipe da aba
     Lojas (quem não vê a loja lá não troca aqui).
     """
-    mk = _to_marketplace(body.marketplace)
+    mk = await _to_marketplace(session, body.marketplace)
     novo = body.email.strip()
     if not novo:
         raise HTTPException(422, detail={"code": "email_vazio"})

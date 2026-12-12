@@ -22,7 +22,7 @@ const assert = require('node:assert/strict')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
-const { registrarTopo, ler, transpile, pecaDaOrdem } = require('./topo-cadastros.cjs')
+const { registrarTopo, ler, transpile, pecaDaOrdem, plataformasDeVerdade } = require('./topo-cadastros.cjs')
 
 const REL = 'pages/store-info.vue'
 const CHAVE = 'storeInfo.colunasOcultas'
@@ -115,6 +115,8 @@ async function mount({ admin = true, guardado, ordemGuardada, contas = ATIVAS, c
     if (name === 'lucide-vue-next') return new Proxy({}, { get: (_, icone) => ({ render: () => Vue.h('i', { 'data-icone': icone }) }) })
     // O menu do Layout ▾ desenhado aberto, no lugar (popover-root, popover-content…).
     if (name === 'reka-ui') return new Proxy({}, { get: (_, nome) => ({ inheritAttrs: false, setup: (_p, { slots }) => () => Vue.h(nome.replace(/[A-Z]/g, (l, i) => (i ? '-' : '') + l.toLowerCase()), slots.default?.()) }) })
+    // M-757: o campo Plataforma lê o cadastro (composables/usePlataformas.ts, de verdade; sem navegador, as 11).
+    if (name === '~/composables/usePlataformas') return plataformasDeVerdade()
     return require(name)
   }
   const mod = { exports: {} }

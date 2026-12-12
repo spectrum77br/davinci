@@ -6,7 +6,7 @@ const assert = require('node:assert/strict')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
-const { registrarTopo, ler, transpile, pecaDaOrdem } = require('./topo-cadastros.cjs')
+const { registrarTopo, ler, transpile, pecaDaOrdem, plataformasDeVerdade } = require('./topo-cadastros.cjs')
 
 const REL = 'pages/store-info.vue'
 const { descriptor, errors } = parse(ler(REL), { filename: REL })
@@ -99,6 +99,8 @@ async function mount({ admin = true, guardado = '', semServidor = false, erroLis
       if (doBanco) conteudo = attrs
       return Vue.h(nome, { 'data-menu': doBanco ? 'banco' : undefined }, slots.default?.())
     } }) })
+    // M-757: o campo Plataforma lê o cadastro (composables/usePlataformas.ts, de verdade; sem navegador, as 11).
+    if (name === '~/composables/usePlataformas') return plataformasDeVerdade()
     return require(name)
   }
   const mod = { exports: {} }

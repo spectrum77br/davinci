@@ -211,6 +211,23 @@ async def aceitar_codigo_nos_enums(session: AsyncSession, codigo: str) -> None:
         )
 
 
+async def liberar_nas_empresas(session: AsyncSession, codigo: str) -> None:
+    """M-757 (Prévia 144, 12/12/2026): "Plataforma nova = coluna nova com '+' em cada empresa".
+    `companies.enabled_marketplaces` é a lista do que está LIBERADO para a empresa (o "×" vermelho
+    da Empresas é a plataforma fora dela); a plataforma recém-incluída entra liberada em todas, na
+    mesma transação da inclusão. Quem quiser bloquear numa empresa clica no "+" › bloquear, como
+    nas outras. Empresa que já tem o código fica como está."""
+    from sqlalchemy import update
+
+    from app.models import Company
+
+    await session.execute(
+        update(Company)
+        .where(~Company.enabled_marketplaces.any(codigo))
+        .values(enabled_marketplaces=func.array_append(Company.enabled_marketplaces, codigo))
+    )
+
+
 @dataclass
 class UsoPlataforma:
     contas: int = 0

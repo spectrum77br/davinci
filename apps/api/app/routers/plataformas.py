@@ -195,6 +195,7 @@ async def incluir(
     try:
         await session.flush()
         await svc.aceitar_codigo_nos_enums(session, codigo)
+        await svc.liberar_nas_empresas(session, codigo)
         await session.commit()
     except IntegrityError as e:
         await session.rollback()

@@ -563,5 +563,36 @@ async function montar({ tipo = 'email', role = 'admin', permissoes, quantos } = 
     t.fechar()
   }
 
+  // ---------------------------------------------------------------- M-757 (12/12/2026): uma coluna por
+  // plataforma do cadastro (Cadastros › Contas › Plataforma), na ordem e com o Nome dele; plataforma
+  // incluída = coluna nova (a largura e a linha "Nenhum cadastro." acompanham)
+  {
+    const plat = requerer('~/composables/usePlataformas')
+    const t = await montar({ tipo: 'fone' })
+    const cab = () => [...t.el.querySelectorAll('thead th')].map(texto)
+    const largura = () => t.$('table').style.minWidth
+    assert.deepEqual(cab(), ['', 'Provedor', 'Código', 'ID', 'ML', 'Shopee', 'Amazon', 'AliExpress', 'Temu', 'TikTok', 'Shein', 'Magalu', 'Carrefour', 'Netshoes', 'Site'], 'as 11 de hoje, na ordem e com os nomes de hoje')
+    assert.equal(largura(), `${32 + 96 + 200 + 120 + 11 * 110}px`)
+    // A leitura do cadastro chega com a tela aberta: o TikTok renomeado e o Mercado Pago no fim.
+    const lista = plat.PLATAFORMAS_RESERVA.map((p) => ({ ...p, nome: p.codigo === 'tiktok' ? 'TikTok Shop' : p.nome }))
+    plat.aplicarPlataformas([...lista, { codigo: 'mercadopago', nome: 'Mercado Pago', ordem: 12, simbolo: '' }])
+    await esperar()
+    assert.deepEqual(cab().slice(4), ['ML', 'Shopee', 'Amazon', 'AliExpress', 'Temu', 'TikTok Shop', 'Shein', 'Magalu', 'Carrefour', 'Netshoes', 'Site', 'Mercado Pago'])
+    assert.equal(t.el.querySelectorAll('col[data-coluna="plataforma"]').length, 12)
+    assert.equal(largura(), `${32 + 96 + 200 + 120 + 12 * 110}px`, 'a tabela cresce uma coluna')
+    // A conta da plataforma nova vinculada ao celular aparece na coluna dela.
+    t.srv.estado.stores.push({ id: 'st-mp', company_id: 'co-falsa', marketplace: 'mercadopago', apelido_override: null, status: 'active' })
+    t.srv.estado.links.push({ cadastro_id: 'f0', store_id: 'st-mp', alias: null })
+    await t.clicar('[data-acao="atualizar"]')
+    const tds = [...t.linha('11888000000').querySelectorAll('td')].map(texto)
+    assert.equal(tds.length, 16)
+    assert.equal(tds.at(-1), 'FALSA', 'na coluna Mercado Pago')
+    assert.ok(tds.slice(4, -1).every((x) => x === ''), 'nas outras, nada')
+    await t.buscar('nada-disso-existe')
+    assert.equal(t.$('tbody td[colspan]').getAttribute('colspan'), '16', '"Nenhum cadastro." ocupa as 16')
+    t.fechar()
+    plat.aplicarPlataformas(plat.PLATAFORMAS_RESERVA)
+  }
+
   console.log('cadastros-lojas-lote-m555: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

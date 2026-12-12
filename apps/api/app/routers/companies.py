@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps.auth import require_permission
-from app.models import MARKETPLACES, Company, CompanyCertificate, Store, StoreInfo, User
+from app.models import Company, CompanyCertificate, Store, StoreInfo, User
 from app.models.enums import UserRole
 from app.schemas.companies import (
     CertificadoResumo,
@@ -29,6 +29,7 @@ from app.schemas.companies import (
 from app.security import senha_extra
 from app.security.senha_extra import require_empresas_unlock
 from app.services.excluir_varios import MOTIVO_NAO_ENCONTRADO, LoteIn, id_uuid, responder_lote
+from app.services.plataformas import codigos_das_plataformas, plataformas_do_cadastro
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/companies", tags=["companies"])
@@ -117,6 +118,13 @@ async def companies_grid(
     by_company: dict[UUID, dict[str, Store]] = {}
     for s in stores_rows:
         by_company.setdefault(s.company_id, {})[s.marketplace.value] = s
+    # M-757 (Prévia 144, 12/12/2026): uma coluna por plataforma do cadastro Cadastros › Contas ›
+    # Plataforma, na ordem dele; conta de um código fora do cadastro ganha a coluna dela no fim
+    # (nada some).
+    codigos = codigos_das_plataformas(await plataformas_do_cadastro(session))
+    for s in stores_rows:
+        if s.marketplace.value not in codigos:
+            codigos.append(s.marketplace.value)
 
     # store_info acts as a fallback presence signal: if a row exists with
     # platform=mk and account_name matching company.apelido, mark the cell
@@ -169,7 +177,7 @@ async def companies_grid(
         cells: dict[str, GridStoreCell | None] = {}
         company_stores = by_company.get(c.id, {})
         apelido_lower = _norm_conta(c.apelido)
-        for mk in MARKETPLACES:
+        for mk in codigos:
             s = company_stores.get(mk)
             if s is not None:
                 cells[mk] = GridStoreCell(
@@ -197,7 +205,7 @@ async def companies_grid(
                 certificado=certificados.get(c.id),
             )
         )
-    return CompanyGridOut(marketplaces=list(MARKETPLACES), rows=rows)
+    return CompanyGridOut(marketplaces=list(codigos), rows=rows)
 
 
 @router.get("", response_model=list[CompanyResumo])
@@ -240,7 +248,11 @@ async def create_company(
 ) -> CompanyOut:
     ip = _ip_ou_422(body.ip)
     await _garante_ip_livre(session, ip, exceto=None)
-    c = Company(**{**body.model_dump(), "ip": ip})
+    # M-780 (Prévia 144, 12/12/2026): a empresa nova nasce com TODAS as plataformas do cadastro
+    # Cadastros › Contas › Plataforma daquele momento liberadas (as 11 de sempre e as incluídas
+    # depois). O padrão do modelo e do banco (as 11) fica para quem cria por outro caminho.
+    liberadas = codigos_das_plataformas(await plataformas_do_cadastro(session))
+    c = Company(**{**body.model_dump(), "ip": ip, "enabled_marketplaces": liberadas})
     session.add(c)
     try:
         await session.commit()

@@ -12,7 +12,7 @@ const assert = require('node:assert/strict')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
-const { registrarTopo, ler, transpile, pecaDaOrdem } = require('./topo-cadastros.cjs')
+const { registrarTopo, ler, transpile, pecaDaOrdem, plataformasDeVerdade } = require('./topo-cadastros.cjs')
 
 const REL = 'pages/store-info.vue'
 const { descriptor, errors } = parse(ler(REL), { filename: REL })
@@ -75,6 +75,8 @@ async function mount({ admin = true } = {}) {
     if (name.startsWith('~/lib/')) return lib(name)
     if (name === 'lucide-vue-next') return new Proxy({}, { get: (_, icone) => ({ render: () => Vue.h('i', { 'data-icone': icone }) }) })
     if (name === 'reka-ui') return new Proxy({}, { get: (_, nome) => (nome === 'PopoverPortal' ? { render: () => null } : { setup: (_p, { slots }) => () => slots.default?.() }) })
+    // M-757: o campo Plataforma lê o cadastro (composables/usePlataformas.ts, de verdade; sem navegador, as 11).
+    if (name === '~/composables/usePlataformas') return plataformasDeVerdade()
     return require(name)
   }
   const mod = { exports: {} }
@@ -267,6 +269,34 @@ const celulas = (h, id) => h.match(new RegExp(`<tr id="store-row-${id}"[\\s\\S]*
     for (const tema of ['amarelo', 'azul']) {
       assert.doesNotMatch(new RegExp(`\\[data-tema="${tema}"\\] \\{([^}]*)\\}`).exec(css)[1], /--muted/, `${tema}: o mesmo cinza`)
     }
+  }
+
+  // ─────────────── M-757 (12/12/2026): o campo Plataforma e os títulos seguem o cadastro Cadastros › Contas ›
+  // Plataforma (A–Z, com o Nome dele); conta com código fora do cadastro mostra o código
+  {
+    const plat = plataformasDeVerdade()
+    const q = await mount()
+    // Sem mudança no cadastro: as mesmas opções de hoje, letra por letra e na mesma ordem.
+    const HOJE = [['mercadolivre', 'ML'], ['shopee', 'Shopee'], ['amazon', 'Amazon'], ['aliexpress', 'AliExpress'], ['temu', 'Temu'], ['tiktok', 'TikTok'], ['magalu', 'Magalu'], ['shein', 'Shein'], ['site', 'Site'], ['carrefour', 'Carrefour'], ['netshoes', 'Netshoes']]
+      .map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'))
+    assert.deepEqual(q.s.PLATFORMS, HOJE)
+    assert.deepEqual(q.s.PLATFORMS.map((o) => o.label), ['AliExpress', 'Amazon', 'Carrefour', 'Magalu', 'ML', 'Netshoes', 'Shein', 'Shopee', 'Site', 'Temu', 'TikTok'])
+    assert.deepEqual(grupos(await q.html()), ['ALIEXPRESS', 'IFOOD', 'ML', 'PRESENCIAL'])
+    // O cadastro muda (a leitura chega com a tela aberta): o AliExpress renomeado e o Mercado Pago incluído.
+    const lista = plat.PLATAFORMAS_RESERVA.map((x) => ({ ...x, nome: x.codigo === 'aliexpress' ? 'AliExpress BR' : x.nome }))
+    plat.aplicarPlataformas([...lista, { codigo: 'mercadopago', nome: 'Mercado Pago', ordem: 12, simbolo: '' }])
+    assert.deepEqual(q.s.PLATFORMS.map((o) => [o.value, o.label]), [
+      ['aliexpress', 'AliExpress BR'], ['amazon', 'Amazon'], ['carrefour', 'Carrefour'], ['magalu', 'Magalu'], ['mercadopago', 'Mercado Pago'],
+      ['mercadolivre', 'ML'], ['netshoes', 'Netshoes'], ['shein', 'Shein'], ['shopee', 'Shopee'], ['site', 'Site'], ['temu', 'Temu'], ['tiktok', 'TikTok'],
+    ], 'A–Z, o ML gravando "mercadolivre" como hoje')
+    const hh = await q.html()
+    assert.deepEqual(grupos(hh), ['ALIEXPRESS BR', 'IFOOD', 'ML', 'PRESENCIAL'], 'o título com o Nome do cadastro')
+    // O campo Plataforma (Incluir e a edição na célula) é o v-for dessa lista.
+    assert.equal((descriptor.template.content.match(/<option v-for="p in PLATFORMS" :key="p\.value" :value="p\.value">\{\{ p\.label \}\}<\/option>/g) || []).length, 2)
+    // Os nomes de cada conta: ml e mercadolivre = ML; fora do cadastro, o código (M-445: a 1ª maiúscula).
+    assert.deepEqual(['ml', 'mercadolivre', 'MercadoLivre', 'aliexpress', 'mercadopago', 'iFood', 'presencial', ''].map(q.s.platformLabel),
+      ['ML', 'ML', 'ML', 'AliExpress BR', 'Mercado Pago', 'iFood', 'Presencial', '—'])
+    plat.aplicarPlataformas(plat.PLATAFORMAS_RESERVA)
   }
   console.log('store-info-padrao-m445: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

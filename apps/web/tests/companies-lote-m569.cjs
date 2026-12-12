@@ -593,5 +593,68 @@ function montar({ servidor = dubleServidor(), aberta = false, perms = { admin: t
     t.fechar()
   }
 
+  // ─────────────── M-757 (12/12/2026): uma coluna por plataforma do cadastro (Cadastros › Contas ›
+  // Plataforma), na ordem e com o Nome dele; plataforma incluída = coluna nova com o "+" em cada empresa
+  {
+    const plat = requerer('~/composables/usePlataformas')
+    const cabecalho = (t) => {
+      const ths = t.$$('.companies-table thead th').map(texto)
+      return ths.slice(ths.indexOf('IP') + 2, ths.indexOf('obs')) // depois do IP e do certificado digital
+    }
+    const t = montar({ aberta: true })
+    await esperar()
+    assert.deepEqual(cabecalho(t), ['ML', 'Shopee', 'Amazon', 'AliExpress', 'Temu', 'TikTok', 'Shein', 'Magalu', 'Carrefour', 'Netshoes', 'Site'], 'as 11 de hoje, na ordem e com os nomes de hoje')
+    t.fechar()
+
+    // O cadastro com o Mercado Pago no fim (e o TikTok renomeado): a coluna nova e o nome novo; a
+    // empresa com a plataforma liberada (o servidor libera na inclusão) mostra o "+".
+    const servidor = dubleServidor({ total: 2 })
+    for (const c of servidor.banco.empresas) c.enabled_marketplaces.push('mercadopago')
+    servidor.banco.empresas[1].enabled_marketplaces = [...MKS] // a 2ª bloqueou a nova (o "×")
+    const api0 = servidor.api
+    servidor.api = async (url, opts = {}) => {
+      if (url.startsWith('/api/cadastros/available?')) { servidor.calls.push({ url, method: 'GET' }); return [] }
+      const r = await api0(url, opts)
+      if (url === '/api/companies/grid') {
+        r.marketplaces.push('mercadopago')
+        for (const linha of r.rows) linha.stores.mercadopago = null
+      }
+      return r
+    }
+    const lista = plat.PLATAFORMAS_RESERVA.map((p) => ({ ...p, nome: p.codigo === 'tiktok' ? 'TikTok Shop' : p.nome }))
+    assert.equal(plat.aplicarPlataformas([...lista, { codigo: 'mercadopago', nome: 'Mercado Pago', ordem: 12, simbolo: '' }]), true)
+    const u = montar({ aberta: true, servidor })
+    await esperar()
+    assert.deepEqual(cabecalho(u), ['ML', 'Shopee', 'Amazon', 'AliExpress', 'Temu', 'TikTok Shop', 'Shein', 'Magalu', 'Carrefour', 'Netshoes', 'Site', 'Mercado Pago'])
+    const celulas = (apelido) => {
+      const tds = [...u.linhaDe(apelido).querySelectorAll('td')]
+      return tds.slice(tds.length - 13, tds.length - 1) // as 12 plataformas (antes da obs)
+    }
+    const nova = celulas('EMPRESA 0001').at(-1).querySelector('button')
+    assert.equal(texto(nova), '+')
+    assert.equal(nova.title, 'Criar conta em Mercado Pago')
+    const bloqueada = celulas('EMPRESA 0002').at(-1).querySelector('button')
+    assert.equal(texto(bloqueada), '×')
+    assert.equal(bloqueada.title, 'Mercado Pago bloqueado para esta empresa — clique para liberar')
+    // O "+" abre a conta nova da plataforma nova, como nas outras (os livres pelo código do cadastro).
+    await u.clicar(nova)
+    assert.match(texto(document.body), /EMPRESA 0001 · Mercado Pago/)
+    assert.deepEqual(servidor.calls.filter((c) => c.url.startsWith('/api/cadastros/available')).map((c) => c.url), [
+      '/api/cadastros/available?tipo=fone&marketplace=mercadopago',
+      '/api/cadastros/available?tipo=email&marketplace=mercadopago',
+      '/api/cadastros/available?tipo=servidor&marketplace=mercadopago',
+    ])
+    // O filtro de marketplace em A–Z com os nomes do cadastro.
+    const opcoes = [...u.$$('select option')].map((o) => [o.value, texto(o)]).filter(([v]) => [...lista.map((p) => p.codigo), 'mercadopago'].includes(v))
+    assert.deepEqual(opcoes.map(([, n]) => n), ['AliExpress', 'Amazon', 'Carrefour', 'Magalu', 'Mercado Pago', 'ML', 'Netshoes', 'Shein', 'Shopee', 'Site', 'Temu', 'TikTok Shop'])
+    // A leitura do cadastro chegando com a tela aberta: cabeçalho e filtro mudam sozinhos.
+    plat.aplicarPlataformas([...lista, { codigo: 'mercadopago', nome: 'Pago', ordem: 12, simbolo: '' }])
+    await esperar()
+    assert.equal(cabecalho(u).at(-1), 'Pago')
+    assert.ok(u.$$('select option').some((o) => o.value === 'mercadopago' && texto(o) === 'Pago'), 'o filtro com o nome novo')
+    u.fechar()
+    plat.aplicarPlataformas(plat.PLATAFORMAS_RESERVA)
+  }
+
   console.log('companies-lote-m569: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

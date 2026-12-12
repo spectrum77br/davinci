@@ -46,6 +46,7 @@ from app.ip_celular.comum import (
 from app.models import Company, User
 from app.models.pricing import StoreInfo
 from app.security.cipher import decrypt_bytes
+from app.services.plataformas import nome_da_plataforma, plataformas_do_cadastro
 
 logger = structlog.get_logger()
 
@@ -57,21 +58,6 @@ _ALFABETO = string.ascii_letters + string.digits
 # não são o mesmo comando.
 FOLGA_NAO_ABERTO_S = 30
 
-# Como a plataforma aparece no nome do proxy no Shadowrocket.
-_PLATAFORMAS = {
-    "ml": "ML",
-    "mercadolivre": "ML",
-    "shopee": "Shopee",
-    "amazon": "Amazon",
-    "tiktok": "TikTok",
-    "temu": "Temu",
-    "magalu": "Magalu",
-    "shein": "Shein",
-    "aliexpress": "AliExpress",
-    "carrefour": "Carrefour",
-    "netshoes": "Netshoes",
-    "site": "Site",
-}
 
 
 @dataclass
@@ -160,7 +146,12 @@ async def resolver_alvo(
     if len(empresas) > 1:
         # Duas empresas com o mesmo apelido: não dá para saber qual IP é.
         raise _erro(409, "empresa_ambigua")
-    plat = _PLATAFORMAS.get((si.platform or "").strip().lower(), (si.platform or "").strip())
+    # Como a plataforma aparece no nome do proxy no Shadowrocket. M-780 (12/12/2026): o Nome do
+    # cadastro Cadastros › Contas › Plataforma ("mercadolivre" vale ml); fora do cadastro, o texto
+    # gravado na conta, como antes.
+    plataformas = await plataformas_do_cadastro(session)
+    bruto = (si.platform or "").strip()
+    plat = nome_da_plataforma(bruto, plataformas, padrao=bruto)
     nome_conta = (si.account_name or "").strip()
     if nome_conta.islower():
         nome_conta = nome_conta[:1].upper() + nome_conta[1:]

@@ -6,7 +6,7 @@ const ts = require('typescript')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
-const { registrarTopo, pecaDaOrdem } = require('./topo-cadastros.cjs')
+const { registrarTopo, pecaDaOrdem, plataformasDeVerdade } = require('./topo-cadastros.cjs')
 const filename = path.resolve(__dirname, '../pages/store-info.vue')
 const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filename })
 assert.deepEqual(errors, [])
@@ -71,6 +71,8 @@ async function mount(admin = false, { clipboardError = null } = {}) {
     // M-568: a peça de seleção da M-550 (composables/useSelecaoLote.ts), a de verdade.
     if (name === '~/composables/useSelecaoLote') return pecaDaSelecao
     if (name === 'lucide-vue-next') return new Proxy({}, { get: () => ({ render: () => Vue.h('i') }) })
+    // M-757: o campo Plataforma lê o cadastro (composables/usePlataformas.ts, de verdade; sem navegador, as 11).
+    if (name === '~/composables/usePlataformas') return plataformasDeVerdade()
     return require(name)
   }
   const module = { exports: {} }

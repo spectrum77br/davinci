@@ -44,4 +44,15 @@ function pecaDaOrdem({ onMounted = () => {}, localStorage } = {}) {
   new Function('exports', 'require', 'localStorage', fonteDaOrdem)(peca, requerer, localStorage)
   return peca
 }
-module.exports = { registrarTopo, nav, ler, transpile, pecaDaOrdem }
+// M-757 (12/12/2026): o cadastro de Plataforma (composables/usePlataformas.ts) DE VERDADE, um por processo (o
+// estado é do app inteiro, como no navegador). Sem navegador ele não lê /api/plataformas: valem as 11 de reserva.
+// `plataformasDeVerdade().aplicarPlataformas(lista)` troca a lista (como a leitura do cadastro faz).
+let pecaPlataformas = null
+function plataformasDeVerdade() {
+  if (!pecaPlataformas) {
+    pecaPlataformas = {}
+    new Function('exports', 'require', transpile(ler('composables/usePlataformas.ts')))(pecaPlataformas, (n) => (n === 'vue' ? Vue : require(n)))
+  }
+  return pecaPlataformas
+}
+module.exports = { registrarTopo, nav, ler, transpile, pecaDaOrdem, plataformasDeVerdade }

@@ -15,9 +15,12 @@ import {
   type StoreStatus,
 } from '~/composables/useMarketplaces'
 
-const marketplaceOptions = [...MARKETPLACES].sort((a, b) =>
-  MARKETPLACE_SHORT[a].localeCompare(MARKETPLACE_SHORT[b], 'pt-BR'),
-)
+// M-757 (Prévia 144, 12/12/2026): MARKETPLACES e MARKETPLACE_SHORT vêm do cadastro Cadastros › Contas ›
+// Plataforma (useMarketplaces lê o usePlataformas): uma coluna por plataforma, na ordem do cadastro, com o Nome
+// do cadastro ("AliExpress", "TikTok"); plataforma nova = coluna nova. As opções do filtro seguem a lista (A–Z).
+const marketplaceOptions = computed(() => [...MARKETPLACES].sort((a, b) =>
+  (MARKETPLACE_SHORT[a] ?? a).localeCompare(MARKETPLACE_SHORT[b] ?? b, 'pt-BR'),
+))
 
 definePageMeta({ middleware: ['permission'], permission: { resource: 'empresa', action: 'view' } })
 

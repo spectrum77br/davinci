@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.deps.auth import require_permission
 from app.models import (
-    MARKETPLACES,
     Cadastro,
     CadastroStatus,
     CadastroStore,
@@ -20,6 +19,7 @@ from app.models import (
     StoreInfo,
     User,
 )
+from app.models.plataforma import como_plataforma
 from app.schemas.companies import (
     CadastroCreate,
     CadastroDetailOut,
@@ -34,6 +34,12 @@ from app.schemas.companies import (
 )
 from app.services.cadastro_availability import available_cadastros
 from app.services.excluir_varios import LoteIn, responder_lote
+from app.services.plataformas import (
+    codigos_das_plataformas,
+    nome_da_plataforma,
+    ordem_da_plataforma,
+    plataformas_do_cadastro,
+)
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/cadastros", tags=["cadastros"])
@@ -59,13 +65,23 @@ def _to_status(v: str) -> CadastroStatus:
 
 
 async def _celulas(
-    session: AsyncSession, cadastros: list[Cadastro], *, so_estes: bool = False
+    session: AsyncSession,
+    cadastros: list[Cadastro],
+    *,
+    so_estes: bool = False,
+    plataformas: list[dict] | None = None,
 ) -> dict[UUID, dict[str, list[CadastroGridStoreCell]]]:
-    """As células de plataforma de cada cadastro (o que a grade mostra nas 11 colunas): os
-    vínculos de `cadastros_stores` e, depois, as contas de `store_info` com o código no
-    phone/email/server da mesma plataforma. M-555 (06/12/2026): saiu de dentro da grade para a
-    janela do excluir vários mostrar os MESMOS vínculos de cada conta (`so_estes`: só lê os
-    vínculos dos cadastros pedidos; a grade lê todos, como antes)."""
+    """As células de plataforma de cada cadastro (o que a grade mostra nas colunas das
+    plataformas): os vínculos de `cadastros_stores` e, depois, as contas de `store_info` com o
+    código no phone/email/server da mesma plataforma. M-555 (06/12/2026): saiu de dentro da grade
+    para a janela do excluir vários mostrar os MESMOS vínculos de cada conta (`so_estes`: só lê os
+    vínculos dos cadastros pedidos; a grade lê todos, como antes). M-757 (12/12/2026): uma coluna
+    por plataforma do cadastro Cadastros › Contas › Plataforma (`plataformas`, a lista de
+    services/plataformas; sem ela, lida aqui); conta de um código fora do cadastro ganha a coluna
+    dela no fim (nada some)."""
+    if plataformas is None:
+        plataformas = await plataformas_do_cadastro(session)
+    codigos = codigos_das_plataformas(plataformas)
     links_q = select(CadastroStore)
     stores_q = select(Store)
     companies_q = select(Company)
@@ -110,11 +126,11 @@ async def _celulas(
 
     out: dict[UUID, dict[str, list[CadastroGridStoreCell]]] = {}
     for cad in cadastros:
-        cells: dict[str, list[CadastroGridStoreCell]] = {mk: [] for mk in MARKETPLACES}
+        cells: dict[str, list[CadastroGridStoreCell]] = {mk: [] for mk in codigos}
         # Marks marketplaces already accounted for by FK link, keyed by alias
         # (lower) so we can avoid duplicating a row from store_info when the
         # same name was already linked through cadastros_stores.
-        covered: dict[str, set[str]] = {mk: set() for mk in MARKETPLACES}
+        covered: dict[str, set[str]] = {mk: set() for mk in codigos}
         for link in by_cad.get(cad.id, []):
             s = stores.get(link.store_id)
             if not s:
@@ -126,7 +142,7 @@ async def _celulas(
             # como no grid de companies ("dream 2" == "dream2").
             canonical = _norm_conta(company.apelido if company else "")
             display = (company.apelido if company else "") or s.apelido_override or ""
-            cells[s.marketplace.value].append(
+            cells.setdefault(s.marketplace.value, []).append(
                 CadastroGridStoreCell(
                     store_id=s.id,
                     alias=link.alias,
@@ -135,12 +151,12 @@ async def _celulas(
                 )
             )
             if canonical:
-                covered[s.marketplace.value].add(canonical)
+                covered.setdefault(s.marketplace.value, set()).add(canonical)
         # Fold in store_info-only matches for this cadastro's tipo.
         idx = si_index.get(cad.tipo, {})
         if idx:
             cod = (cad.codigo or "").strip().lower()
-            for mk in MARKETPLACES:
+            for mk in codigos:
                 apelido = idx.get((mk, cod))
                 if apelido is None:
                     continue
@@ -165,12 +181,38 @@ async def cadastros_grid(
     _u: Annotated[User, Depends(require_permission("cadastro", "view"))],
 ) -> CadastroGridOut:
     cadastros = (await session.execute(select(Cadastro).order_by(Cadastro.tipo, Cadastro.codigo))).scalars().all()
-    celulas = await _celulas(session, list(cadastros))
+    # M-757: as colunas são as plataformas do cadastro, na ordem dele.
+    plataformas = await plataformas_do_cadastro(session)
+    celulas = await _celulas(session, list(cadastros), plataformas=plataformas)
     rows = [
         CadastroGridRow(cadastro=CadastroOut.model_validate(cad), cells=celulas[cad.id])
         for cad in cadastros
     ]
-    return CadastroGridOut(marketplaces=list(MARKETPLACES), rows=rows)
+    return CadastroGridOut(marketplaces=_colunas(plataformas, celulas.values()), rows=rows)
+
+
+def _colunas(plataformas: list[dict], celulas) -> list[str]:
+    """Os códigos das colunas: os do cadastro, na ordem dele, e no fim os que só aparecem nas
+    células (conta de um código fora do cadastro: nada some)."""
+    codigos = codigos_das_plataformas(plataformas)
+    for cells in celulas:
+        for mk in cells:
+            if mk not in codigos:
+                codigos.append(mk)
+    return codigos
+
+
+async def _marketplace_da_grade(session: AsyncSession, marketplace: str) -> Marketplace:
+    """O código da coluna (minúsculo, sem espaço nas pontas). M-757: além dos 11 de sempre, o de uma
+    plataforma incluída no cadastro (a coluna nova); fora dos dois, 400 como antes."""
+    valor = (marketplace or "").strip().lower()
+    try:
+        return Marketplace(valor)
+    except ValueError:
+        pass
+    if valor and valor in codigos_das_plataformas(await plataformas_do_cadastro(session)):
+        return como_plataforma(valor, Marketplace)
+    raise HTTPException(400, detail={"code": "marketplace_invalid", "value": marketplace})
 
 
 @router.get("/available", response_model=list[CadastroOut])
@@ -182,12 +224,7 @@ async def list_available_cadastros(
 ) -> list[CadastroOut]:
     """Recursos ativos sem vínculo explícito, em Lojas ou importado nesta plataforma."""
     cad_tipo = _to_tipo(tipo)
-    try:
-        mk = Marketplace(marketplace.strip().lower())
-    except ValueError as e:
-        raise HTTPException(
-            400, detail={"code": "marketplace_invalid", "value": marketplace}
-        ) from e
+    mk = await _marketplace_da_grade(session, marketplace)
     rows = await available_cadastros(session, cad_tipo, mk)
     return [CadastroOut.model_validate(c) for c in rows]
 
@@ -312,12 +349,6 @@ async def delete_cadastro(
 # devolve os vínculos de cada conta (o que a grade mostra nas colunas das plataformas, ex. "ML
 # jlas2"; "sem vínculo"). O DELETE de um por vez continua.
 
-# O nome das colunas das plataformas na tela (composables/useMarketplaces.ts, MARKETPLACE_SHORT).
-_ROTULO_PLATAFORMA = {
-    "ml": "ML", "shopee": "Shopee", "amazon": "Amazon", "aliexpress": "Aliexpress", "temu": "Temu",
-    "tiktok": "Tik tok", "shein": "Shein", "magalu": "Magalu", "carrefour": "Carrefour",
-    "netshoes": "Netshoes", "site": "Site",
-}
 # As sub-abas (Contas e-mail / celular / servidor) e o nome de cada tipo nas frases.
 _TIPOS_DO_LOTE = (CadastroTipo.EMAIL, CadastroTipo.FONE, CadastroTipo.SERVIDOR)
 _ROTULO_TIPO = {
@@ -381,13 +412,18 @@ async def _conta_do_tipo(session: AsyncSession, id_: str, tipo: CadastroTipo) ->
     return c
 
 
-def texto_vinculos(cells: dict[str, list[CadastroGridStoreCell]]) -> str:
+def texto_vinculos(
+    cells: dict[str, list[CadastroGridStoreCell]], plataformas: list[dict] | None = None
+) -> str:
     """Os vínculos de uma conta, como a grade mostra: "ML jlas2, Shopee kia" (na ordem das
     colunas; na mesma coluna, em ordem alfabética, para a janela e o Excluir lerem o mesmo texto);
-    nenhum: "sem vínculo"."""
+    nenhum: "sem vínculo". M-780 (12/12/2026): o nome é o Nome do cadastro de Plataforma
+    ("AliExpress jlas2", "TikTok x"), na ordem do cadastro (`plataformas`; sem ela, a última lida
+    neste processo); código fora do cadastro vai no fim, com o código, como hoje."""
+    ordem = sorted(cells, key=lambda mk: (ordem_da_plataforma(mk, plataformas), mk))
     partes = [
-        f"{_ROTULO_PLATAFORMA.get(mk, mk)} {nome}".strip()
-        for mk in MARKETPLACES
+        f"{nome_da_plataforma(mk, plataformas)} {nome}".strip()
+        for mk in ordem
         for nome in sorted(
             (cell.company_apelido or cell.alias or "" for cell in cells.get(mk, [])),
             key=str.lower,
@@ -397,7 +433,9 @@ def texto_vinculos(cells: dict[str, list[CadastroGridStoreCell]]) -> str:
 
 
 async def _vinculos(session: AsyncSession, c: Cadastro) -> str:
-    return texto_vinculos((await _celulas(session, [c], so_estes=True))[c.id])
+    plataformas = await plataformas_do_cadastro(session)
+    celulas = await _celulas(session, [c], so_estes=True, plataformas=plataformas)
+    return texto_vinculos(celulas[c.id], plataformas)
 
 
 async def _nomes_contas(session: AsyncSession, ids: list[str]) -> dict[str, str]:

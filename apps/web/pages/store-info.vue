@@ -4,6 +4,7 @@ import { vMenuCelula } from '~/lib/menuCelula'
 import { apiErrMsg } from '~/lib/apiError'
 import { EM_BRANCO, caixasLigado, nomeEscondido, opcoesDeNomes, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { usePlataformas } from '~/composables/usePlataformas'
 import { numeroLote, rotaDeLote, useSelecaoLote, type AcaoLote, type ResultadoLote } from '~/composables/useSelecaoLote'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { Plus, RefreshCw, Search, X, Check, Loader2, Eye, EyeOff, Copy, ExternalLink, AlertCircle, Unlink, Link2, Archive, ChevronDown } from 'lucide-vue-next'
@@ -128,19 +129,14 @@ function normPlatform(p: string | null | undefined): string {
   return PLATFORM_ALIASES[lower] ?? lower
 }
 
-const PLATFORMS = [
-  { value: 'mercadolivre', label: 'ML' },
-  { value: 'shopee', label: 'Shopee' },
-  { value: 'amazon', label: 'Amazon' },
-  { value: 'aliexpress', label: 'AliExpress' },
-  { value: 'temu', label: 'Temu' },
-  { value: 'tiktok', label: 'TikTok' },
-  { value: 'magalu', label: 'Magalu' },
-  { value: 'shein', label: 'Shein' },
-  { value: 'site', label: 'Site' },
-  { value: 'carrefour', label: 'Carrefour' },
-  { value: 'netshoes', label: 'Netshoes' },
-].sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'))
+// M-757 (Prévia 144, 12/12/2026): o campo Plataforma (Incluir e editar) lista as plataformas do cadastro
+// Cadastros › Contas › Plataforma (composables/usePlataformas.ts), em A–Z, com o Nome do cadastro; plataforma
+// incluída lá aparece aqui na hora. O valor gravado continua o de hoje: o Mercado Livre segue 'mercadolivre'
+// (a conta antiga com 'ml' é a mesma plataforma), as outras o código do cadastro.
+const plataformas = usePlataformas()
+const PLATFORMS = computed(() => plataformas.lista()
+  .map((p) => ({ value: p.codigo === 'ml' ? 'mercadolivre' : p.codigo, label: p.nome }))
+  .sort((a, b) => a.label.localeCompare(b.label, 'pt-BR')))
 
 // M-445 (04/12/2026): célula de texto vazia ou "-" mostra "—". Só na tela: o valor gravado não muda.
 function textoOuTraco(v: string | null | undefined): string {
@@ -150,7 +146,8 @@ function textoOuTraco(v: string | null | undefined): string {
 
 // M-445: nome todo em minúsculas ("presencial") ganha a primeira maiúscula; "ML" e "AliExpress" ficam.
 function platformLabel(p: string) {
-  const nome = textoOuTraco(PLATFORMS.find((x) => x.value === normPlatform(p))?.label ?? p)
+  // M-757: o Nome do cadastro ('mercadolivre' e 'ml' = ML); conta com código fora do cadastro mostra o código.
+  const nome = textoOuTraco(plataformas.nome(p, p ?? ''))
   return nome === nome.toLocaleLowerCase('pt-BR') ? nome.charAt(0).toLocaleUpperCase('pt-BR') + nome.slice(1) : nome
 }
 

@@ -149,10 +149,13 @@ const filteredRows = computed(() => {
 // a soma (rola para o lado) e, com mais espaço, as colunas crescem na mesma proporção.
 // M-555: saiu Ações (72px); entrou a caixinha de seleção na frente (32px).
 const LARGURAS = { selecao: 32, provedor: 96, codigo: 200, id: 120, plataforma: 110 }
-const larguraTabela = LARGURAS.selecao + LARGURAS.provedor + LARGURAS.codigo + LARGURAS.id
-  + MARKETPLACES.length * LARGURAS.plataforma
+// M-757 (Prévia 144, 12/12/2026): uma coluna por plataforma do cadastro Cadastros › Contas › Plataforma, na
+// ordem e com o Nome do cadastro (MARKETPLACES e MARKETPLACE_SHORT de useMarketplaces, que lê o usePlataformas):
+// plataforma nova = coluna nova. A largura e o número de colunas acompanham a lista quando ela chega.
+const larguraTabela = computed(() => LARGURAS.selecao + LARGURAS.provedor + LARGURAS.codigo + LARGURAS.id
+  + MARKETPLACES.length * LARGURAS.plataforma)
 // A caixinha, Provedor, Código, ID e as plataformas.
-const colunas = 4 + MARKETPLACES.length
+const colunas = computed(() => 4 + MARKETPLACES.length)
 
 // ── Excluir várias (M-555, a peça da M-550) ───────────────────────────
 // As linhas da peça são as da tela (sub-aba e busca de agora): "48 contas · 0 selecionadas". O nome
@@ -682,7 +685,7 @@ async function submitResolve() {
                   :checked="draft.store_ids.includes(s.id)"
                   @change="toggleStore(s.id)"
                 />
-                <span>{{ MARKETPLACE_SHORT[s.marketplace as Marketplace] }} — {{ s.apelido_override || apelido }}</span>
+                <span>{{ MARKETPLACE_SHORT[s.marketplace as Marketplace] ?? s.marketplace }} — {{ s.apelido_override || apelido }}</span>
               </label>
             </div>
             <div v-if="!stores.length" class="text-xs text-muted-foreground">nenhuma conta cadastrada</div>
@@ -743,7 +746,7 @@ async function submitResolve() {
                   :checked="editLinks[s.id]?.selected"
                   @change="toggleEditStore(s.id)"
                 />
-                <span class="flex-1">{{ MARKETPLACE_SHORT[s.marketplace as Marketplace] }} — {{ s.apelido_override || apelido }}</span>
+                <span class="flex-1">{{ MARKETPLACE_SHORT[s.marketplace as Marketplace] ?? s.marketplace }} — {{ s.apelido_override || apelido }}</span>
                 <Input
                   v-if="editLinks[s.id]?.selected"
                   v-model="editLinks[s.id].alias"
@@ -770,7 +773,7 @@ async function submitResolve() {
       <div class="bg-background border rounded-lg w-full max-w-md p-5 space-y-4">
         <div class="flex items-center">
           <h2 class="text-lg font-semibold">
-            Vincular {{ MARKETPLACE_SHORT[resolving.marketplace as Marketplace] }} → conta
+            Vincular {{ MARKETPLACE_SHORT[resolving.marketplace as Marketplace] ?? resolving.marketplace }} → conta
           </h2>
           <Button class="ml-auto" size="sm" variant="ghost" @click="resolving = null">
             <X class="size-4" />
