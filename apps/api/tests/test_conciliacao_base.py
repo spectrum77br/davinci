@@ -2513,8 +2513,38 @@ async def test_vigia_conciliacao_registra_o_onde_agir(db, make_user, monkeypatch
     }
     extrato = next(o for o in ocorrencias if o.chave == "jlas2:extrato:dia=2026-10-13")
     assert extrato.link == "/conciliacao?loja=jlas2&visao=extrato&dia=2026-10-13"
-    assert extrato.conta == "jlas2" and extrato.plataforma == "Mercado Livre"
+    # M-765 (11/12/2026): grava o CÓDIGO da loja, como os outros robôs (antes "Mercado Livre")
+    assert extrato.conta == "jlas2" and extrato.plataforma == "ml"
+    assert {o.plataforma for o in ocorrencias} == {"ml"}
     assert "pra agir" in r["resumo"]
+
+    # As abertas gravadas antes com o nome trocam para o código na próxima rodada: a mesma
+    # ocorrência (a chave não muda), sem nova, sem duplicada e sem aviso a mais.
+    for o in ocorrencias:
+        o.plataforma = "Mercado Livre"
+    await db.commit()
+    ids = {o.id for o in ocorrencias}
+    rc.montar_resumo = ontem_13
+    try:
+        r2 = await vigia_conciliacao_run(db, agora=quando + timedelta(hours=1))
+    finally:
+        rc.montar_resumo = original
+    assert r2["itens"] == 2 and r2["novas"] == 0 and r2["persistem"] == 2 and r2["sumiram"] == 0
+    assert r2["avisadas"] == 0
+    depois = (
+        (
+            await db.execute(
+                select(OuvidoriaOcorrencia).where(OuvidoriaOcorrencia.robo_chave == ROBO)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for o in depois:
+        await db.refresh(o)
+    assert {o.id for o in depois} == ids
+    assert {o.plataforma for o in depois} == {"ml"}
+    assert all(o.fechada_em is None for o in depois)
 
 
 def test_cancelado_no_bling_sem_dinheiro_e_cancelado():

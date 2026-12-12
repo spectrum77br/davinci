@@ -39,13 +39,6 @@ _ACAO = {
     # 19/11 (tarefa 14): rateio de despesa cuja linha sumiu e o recálculo não religou
     "rateios": "conferir o rateio de despesa com a linha sumida e desfazer (ou refazer)",
 }
-_PLATAFORMA = {
-    "ml": "Mercado Livre",
-    "shopee": "Shopee",
-    "amazon": "Amazon",
-    "tiktok": "TikTok",
-    "temu": "Temu",
-}
 # motivos do bloco "Dias" que são trabalho de pessoa no Extrato daquele dia (os outros —
 # extrato/fatura não lida, repasse da TikTok, pronto pra fechar — não são do dia)
 _MOTIVOS_DIA_ABERTO = ("sem dono", "saldo não bate")
@@ -126,7 +119,12 @@ async def vigia_conciliacao_run(session: AsyncSession, *, agora: datetime | None
                 chave=_chave(item),
                 titulo=item["titulo"][:200],
                 detalhe=item.get("detalhe"),
-                plataforma=_PLATAFORMA.get(plat, plat) or None,
+                # M-765 (11/12/2026): grava o CÓDIGO da loja (ml, shopee…), como os outros robôs —
+                # a Ouvidoria trata o campo como código (nome e cor vêm de lá); antes ia o nome
+                # ("Mercado Livre"), cinza e solto no filtro. A chave da ocorrência não muda
+                # (_chave: loja, ação e filtro): não nasce ocorrência nova; as abertas trocam
+                # para o código na próxima rodada.
+                plataforma=plat or None,
                 conta=item["loja"],
                 acao=_ACAO.get(item["acao"]),
                 link=_link(item),

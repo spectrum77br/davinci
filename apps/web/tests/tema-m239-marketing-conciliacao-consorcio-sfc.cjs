@@ -65,8 +65,10 @@ for (const [rel, n] of Object.entries(ABAS)) {
 {
   // Conciliação: as duas fileiras na mesma linha, 28px entre elas; título 22px/600
   const t = tplDe('pages/conciliacao.vue')
-  assert.match(t, /<h1 class="text-\[22px\] font-semibold">Conciliação<\/h1>\s*<div class="flex flex-wrap items-center gap-x-\[28px\] gap-y-2">\s*<div class="abas-padrao">/)
-  assert.match(t, /!semMarketplace && tab === m\.key && 'aba-ativa',\s*!m\.ativo && 'opacity-50 cursor-not-allowed',/, 'marketplace inativo segue apagado')
+  assert.match(t, /<h1 class="text-\[22px\] font-semibold">Conciliação<\/h1>\s*<div class="flex flex-wrap items-center gap-x-\[28px\] gap-y-2">\s*<div (?::key="montado \? 'plataformas' : 'plataformas-servidor'" )?class="abas-padrao">/) // M-764: a :key redesenha as abas depois de montar
+  // M-764 (11/12/2026): as abas de plataforma vêm do cadastro (só as com loja): sem o "ativo"
+  assert.match(t, /:class="!semMarketplace && tab === m\.key && 'aba-ativa'"/, 'a aba da plataforma marcada como antes')
+  assert.doesNotMatch(t, /m\.ativo/, 'sem o campo ativo nas abas de plataforma')
   assert.match(t, /:class="\[visao === v\.key && 'aba-ativa', !v\.ativo && 'opacity-50 cursor-not-allowed'\]"/)
   assert.ok(!t.includes('border-b-2 -mb-px'), 'sem o sublinhado das abas')
 }
@@ -156,7 +158,8 @@ assert.equal(conta(tplDe('components/ConciliacaoResumo.vue'), /<table class="tab
 {
   const t = tplDe('components/ConciliacaoResumo.vue')
   const din = t.slice(t.indexOf('>Dinheiro nas plataformas</div>'), t.indexOf('</table>', t.indexOf('>Dinheiro nas plataformas</div>')))
-  assert.match(din, /<tr v-if="faseSeguinte\.length"><td class="px-2 py-1">\{\{ faseSeguinte\.join/, 'fase seguinte sem negrito (não é total)')
+  // M-765 (11/12/2026): a sobra "fase seguinte" saiu do Resumo (nunca aparecia)
+  assert.doesNotMatch(din, /faseSeguinte|fase seguinte/, 'sem a linha "fase seguinte"')
   assert.equal(conta(din, /<tr class="font-bold">/g), 2, 'negrito só na soma por marketplace e na Empresa')
 }
 assert.equal(conta(tplDe('components/ConciliacaoFechamento.vue'), /<table class="tabela-padrao/g), 4)
@@ -231,7 +234,9 @@ assert.match(tplDe('components/ConciliacaoResumo.vue'), /:aria-selected="d\.dia 
     const nomes = [...new Set([...cb.code.matchAll(/_ctx\.(\w+)/g)].map((m) => m[1]))]
     const renderB = async (embutido) => {
       const estado = { embutido, isAdmin: true, canSeeFreteResultado: true, canEdit: true, editingSaldoEfetivo: null, editingObs: null, STATUS_OPTIONS: ['Pendente'],
-        items: [{ bling_order_item_id: 1, plataforma: 'shopee', pedido_bling: '1', status: 'Pendente' }] }
+        items: [{ bling_order_item_id: 1, plataforma: 'shopee', pedido_bling: '1', status: 'Pendente' }],
+        // M-765: a coluna Plataforma mostra o nome do cadastro de plataformas
+        plataformasDoCadastro: { nome: (c) => (c === 'shopee' ? 'Shopee' : c), ordem: () => 2 }, doCadastro: () => true }
       for (const n of nomes) if (!(n in estado)) estado[n] = /^(lucro|margem)FinalCls$/.test(n) ? () => 'text-emerald-600 dark:text-emerald-400' : () => ''
       const app = Vue.createSSRApp({ setup: () => estado, render: modB.render })
       app.config.warnHandler = () => {}

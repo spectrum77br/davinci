@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { AlertCircle, Banknote, BookOpen, Check, ChevronLeft, ChevronRight, Download, FileSpreadsheet, Loader2, Megaphone, Pencil, RefreshCw, Search, X } from 'lucide-vue-next'
+import { ORDEM_FORA, usePlataformas } from '~/composables/usePlataformas'
 
 // 16/10 (Vinicius): a mesma tela vive em /margem e como aba "Margem" da Conciliação
 // (depois do Extrato). `embutido` = dentro da Conciliação: sem o cabeçalho da página,
@@ -172,6 +173,16 @@ const manualOpen = ref(false)
 const items = ref<MarketplaceRow[]>([])
 const total = ref(0)
 const platforms = ref<string[]>([])
+// M-765 (11/12/2026, Prévia 144): o filtro e a coluna Plataforma mostram o nome do cadastro
+// Cadastros › Contas › Plataforma ('mercadolivre' vale ml). O valor da opção continua o gravado e o
+// filtro compara igual; opções do cadastro em A–Z pelo nome e as de fora no fim (A–Z), com o valor
+// cru como hoje (na coluna, em maiúsculas).
+const plataformasDoCadastro = usePlataformas()
+const doCadastro = (p: string | null | undefined) => !!p && plataformasDoCadastro.ordem(p) < ORDEM_FORA
+const opcoesPlataforma = computed(() =>
+  platforms.value
+    .map((valor) => ({ valor, nome: plataformasDoCadastro.nome(valor, valor), fora: !doCadastro(valor) }))
+    .sort((a, b) => Number(a.fora) - Number(b.fora) || a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' }) || a.valor.localeCompare(b.valor)))
 const contas = ref<string[]>([])
 const situacoes = ref<string[]>([])
 const loading = ref(false)
@@ -1227,7 +1238,7 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
         class="text-sm rounded-md border bg-background px-2 py-1.5"
       >
         <option value="all">todas plataformas</option>
-        <option v-for="p in platforms" :key="p" :value="p">{{ p }}</option>
+        <option v-for="p in opcoesPlataforma" :key="p.valor" :value="p.valor">{{ p.nome }}</option>
       </select>
       <select
         v-model="conta"
@@ -1476,7 +1487,7 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
             </td>
             <td class="px-2 py-1 tabular-nums whitespace-nowrap" :class="!embutido && 'font-medium'">{{ r.pedido_bling ?? '—' }}</td>
             <td class="px-2 py-1 tabular-nums whitespace-nowrap" :class="!embutido && 'text-muted-foreground'">{{ r.pedido_marketplace ?? '—' }}</td>
-            <td class="px-2 py-1 uppercase whitespace-nowrap" :class="!embutido && 'border-l-[3px] border-gray-400 dark:border-gray-600'">{{ r.plataforma || '—' }}</td>
+            <td class="px-2 py-1 whitespace-nowrap" :class="[!doCadastro(r.plataforma) && 'uppercase', !embutido && 'border-l-[3px] border-gray-400 dark:border-gray-600']">{{ r.plataforma ? plataformasDoCadastro.nome(r.plataforma, r.plataforma) : '—' }}</td>
             <td
               class="px-2 py-1 whitespace-nowrap cursor-help"
               :class="!r.pricing_account_name && !r.pricing_leaf_segment_name ? 'text-red-400' : ''"

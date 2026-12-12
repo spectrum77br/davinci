@@ -5,6 +5,7 @@
 // Threema. O rodapé é o mês até ontem, por marketplace e da empresa inteira.
 import { ChevronLeft, ChevronRight, Loader2, RefreshCw, Split } from 'lucide-vue-next'
 import { periodoDoMes } from '~/components/ConciliacaoRateio.vue'
+import { usePlataformas } from '~/composables/usePlataformas'
 import {
   URL_RATEIOS,
   erroDoRateio,
@@ -180,16 +181,12 @@ type Resumo = {
   cobrancas_meses?: CobrancasMes[]
 }
 
-const PLATAFORMAS: Array<{ key: string; label: string }> = [
-  { key: 'ml', label: 'Mercado Livre' },
-  { key: 'shopee', label: 'Shopee' },
-  { key: 'amazon', label: 'Amazon' },
-  { key: 'tiktok', label: 'TikTok' },
-  { key: 'magalu', label: 'Magalu' },
-  { key: 'shein', label: 'Shein' },
-  { key: 'temu', label: 'Temu' },
-]
-const FASE_SEGUINTE = ['Shopee', 'Amazon', 'TikTok']
+// M-765 (11/12/2026, Prévia 144): nome e ordem das plataformas vêm do cadastro Cadastros › Contas ›
+// Plataforma (antes, uma lista fixa de 7). Quais aparecem segue vindo dos dados (lojas e
+// por_plataforma): plataforma do cadastro sem loja não cria grupo nem coluna; a que está nos dados e
+// não no cadastro aparece com o código, no fim. A sobra "fase seguinte" saiu (comparava pelo nome e
+// nunca aparecia).
+const plataformas = usePlataformas()
 // Bloco "Resultado do mês": desligado em 15/10; refeito em 19/10 pela maquete aprovada, mas o
 // Vinicius pediu pra não liberar ainda ("esse painel do mês não vamos usar ainda") — true liga.
 const MOSTRAR_MES = false
@@ -333,23 +330,22 @@ const loading = ref(false)
 const erro = ref('')
 
 function nomePlataforma(key: string) {
-  return PLATAFORMAS.find((p) => p.key === key)?.label || key
+  return plataformas.nome(key)
+}
+// na ordem do cadastro; fora do cadastro, no fim e em A–Z
+function pelaOrdem(a: string, b: string) {
+  return plataformas.ordem(a) - plataformas.ordem(b) || a.localeCompare(b)
 }
 const grupos = computed(() => {
   const lojas = dados.value?.lojas || []
-  const ordem = PLATAFORMAS.map((p) => p.key)
-  const chaves = Array.from(new Set(lojas.map((l) => l.platform))).sort((a, b) => ordem.indexOf(a) - ordem.indexOf(b))
+  const chaves = Array.from(new Set(lojas.map((l) => l.platform))).sort(pelaOrdem)
   return chaves.map((key) => ({ key, label: nomePlataforma(key), lojas: lojas.filter((l) => l.platform === key) }))
-})
-const faseSeguinte = computed(() => {
-  const ativas = new Set((dados.value?.lojas || []).map((l) => nomePlataforma(l.platform)))
-  return FASE_SEGUINTE.filter((n) => !ativas.has(n))
 })
 const lojasComPendente = computed(() => (dados.value?.lojas || []).filter((l) => l.dia.pendentes > 0).length)
 const plataformasDoMes = computed(() => {
   const pp = dados.value?.por_plataforma || {}
   return Object.keys(pp)
-    .sort((a, b) => PLATAFORMAS.findIndex((p) => p.key === a) - PLATAFORMAS.findIndex((p) => p.key === b))
+    .sort(pelaOrdem)
     .map((key) => ({ key, label: nomePlataforma(key), mes: pp[key] }))
 })
 function nomeMes(mes: string) {
@@ -622,8 +618,6 @@ onMounted(() => {
                     </td>
                   </tr>
                 </template>
-                <tr v-if="faseSeguinte.length" class="bg-muted/60"><td colspan="10" class="border-b px-2 py-1 font-bold">{{ faseSeguinte.join(' · ') }}</td></tr>
-                <tr v-if="faseSeguinte.length" class="text-muted-foreground"><td class="px-2 py-1" colspan="10">fase seguinte — entra depois do Mercado Livre</td></tr>
                 <tr v-if="!dados.lojas.length"><td colspan="10" class="py-8 text-center text-muted-foreground">nenhuma conta ligada na conciliação</td></tr>
               </tbody>
             </table>
@@ -807,8 +801,6 @@ onMounted(() => {
                   <td class="whitespace-nowrap px-2 py-1 tabular-nums text-amber-700">{{ fmtMoney(l.dinheiro.a_liberar) }}</td>
                 </tr>
               </template>
-              <!-- 02/12/2026 (M-239): sem negrito (não é total; negrito só nas somas e na Empresa) -->
-              <tr v-if="faseSeguinte.length"><td class="px-2 py-1">{{ faseSeguinte.join(' · ') }}</td><td colspan="2" class="px-2 py-1 font-normal text-muted-foreground">fase seguinte</td></tr>
               <tr class="font-bold">
                 <td class="px-2 py-1">Empresa <span class="font-normal text-muted-foreground">({{ dados.lojas.length }} conta{{ dados.lojas.length === 1 ? '' : 's' }})</span></td>
                 <td class="whitespace-nowrap px-2 py-1 tabular-nums text-emerald-700">{{ fmtMoney(naContaDe(dados.lojas)) }}</td>
