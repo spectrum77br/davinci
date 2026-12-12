@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Faturamento — pedidos faturáveis por loja. Desde 13/11/2026 (Organização do
 // DaVinci, item 6) não é mais item do menu: é o botão "Faturamento" da Tabela
-// de Preços (/pricing/faturamento), depois de Celular · Eletro · Mala. O link
+// de Preços (/pricing/faturamento), entre os departamentos em A–Z (M-797, 11/12/2026: Gerente |
+// Celular | Eletro | Faturamento | Mala). O link
 // antigo /faturamento redireciona (pages/faturamento.vue); `embutido` só tira
 // o padding de página.
 //

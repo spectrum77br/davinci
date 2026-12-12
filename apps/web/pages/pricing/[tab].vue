@@ -30,8 +30,9 @@ definePageMeta({
       return navigateTo({ path: '/pricing/tabela', query: to.query, hash: to.hash }, { replace: true })
     },
     'permission',
-    // Faturamento (13/11/2026, item 6) é o botão ao lado de Celular · Eletro ·
-    // Mala (ordem da M-23), em /pricing/faturamento. Quem só tem a permissão
+    // Faturamento (13/11/2026, item 6) é um botão da linha de cima, em
+    // /pricing/faturamento (M-797, 11/12/2026: Gerente | Celular | Eletro |
+    // Faturamento | Mala — o Gerente primeiro, o resto em A–Z). Quem só tem a permissão
     // Faturamento entra direto nele (sem os departamentos); quem não tem Faturamento e
     // abre o link dele cai na Tabela de Preços.
     // 04/12/2026: a Conferência (antes Marketing › Conferência) é a sub-aba
@@ -300,8 +301,9 @@ type DeptKey = string
 // daqui — vale para a lista da API e para a lista fixa abaixo.
 const DEPTS_FORA_DA_BARRA = new Set(['catalogo'])
 
-// M-23 (23/11/2026): os botões em ordem alfabética — Celular, Eletro, Mala —
-// e o Faturamento depois deles (lib/categorias.ts, a lista de todas as telas).
+// M-23 (23/11/2026): os botões em ordem alfabética — Celular, Eletro, Mala (lib/categorias.ts, a
+// lista de todas as telas). M-797 (11/12/2026): o Faturamento entra no meio deles, em A–Z, e o
+// Gerente vem antes de todos (abasDeCimaAZ).
 const DEPARTMENTS_FALLBACK = [
   { value: 'celular', label: 'Celular' },
   { value: 'eletro', label: 'Eletro' },
@@ -312,6 +314,20 @@ const DEPARTMENTS_FALLBACK = [
 // etapa 1, a tabela dele abre sem linhas (o servidor recusa a linha; o "Adicionar Produto" saiu com
 // a sub-aba Produtos na M-529).
 const DEPARTMENTS = ref<{ value: string; label: string; semLinhas?: boolean }[]>([...DEPARTMENTS_FALLBACK])
+
+// M-797 (11/12/2026, regra do dono: "o Gerente é a 1ª aba e é ela que abre ao entrar; as demais em
+// ordem alfabética"): depois do Gerente, os departamentos (cada um com a sua permissão) e o
+// Faturamento (com a dele) numa lista só, em A–Z pelo nome — Celular | Eletro | Faturamento | Mala.
+// Departamento novo entra no lugar dele.
+type AbaDeCima = { chave: string; rotulo: string; faturamento: boolean; departamento: string }
+const abasDeCimaAZ = computed<AbaDeCima[]>(() => {
+  const abas: AbaDeCima[] = []
+  if (podePrecos.value || podeConferencia.value) {
+    for (const d of DEPARTMENTS.value) abas.push({ chave: `dept:${d.value}`, rotulo: d.label, faturamento: false, departamento: d.value })
+  }
+  if (podeFaturamento.value) abas.push({ chave: 'faturamento', rotulo: 'Faturamento', faturamento: true, departamento: '' })
+  return abas.sort((a, b) => a.rotulo.localeCompare(b.rotulo, 'pt-BR'))
+})
 
 // "Queima de estoque" saiu da Mala em 07/10/2026 (segmento desativado; era o
 // último tipo, os outros não mudam de posição).
@@ -6535,34 +6551,9 @@ watch(department, async () => {
          escolhida na cor do tema. Saíram as classes próprias (e o hover).
          M-395 (03/12/2026): só o nome — sem símbolo e sem o número de contas. -->
     <div class="abas-padrao">
-      <!-- 04/12/2026: quem só tem a Conferência (`marketing`) também escolhe o departamento dela. -->
-      <template v-if="podePrecos || podeConferencia">
-        <button
-          v-for="d in DEPARTMENTS"
-          :key="d.value"
-          type="button"
-          class="aba-padrao"
-          :class="!abaDeCima && department === d.value ? 'aba-ativa' : ''"
-          @click="department = d.value"
-        >
-          {{ d.label }}
-        </button>
-      </template>
-      <!-- Faturamento (13/11/2026): saiu do menu e virou este botão, depois das
-           categorias (desde a M-23, 23/11/2026: Celular, Eletro, Mala). Sem
-           número, como era o item do menu; sem símbolo desde a M-395. -->
-      <button
-        v-if="podeFaturamento"
-        type="button"
-        class="aba-padrao"
-        :class="tab === 'faturamento' ? 'aba-ativa' : ''"
-        data-botao-faturamento
-        @click="tab !== 'faturamento' && setTab('faturamento')"
-      >
-        Faturamento
-      </button>
       <!-- M-717 (10/12/2026, Prévia 132): o botão de cima se chama "Gerente"; as sub-abas
-           continuam Tarefas | Resumo, e o data-botao-tarefas, as rotas e as permissões ficam. -->
+           continuam Tarefas | Resumo, e o data-botao-tarefas, as rotas e as permissões ficam.
+           M-797 (11/12/2026): o Gerente é a 1ª aba e é nele que /pricing abre (pages/pricing/index.vue). -->
       <button
         v-if="verTarefas || verResumo"
         type="button"
@@ -6573,6 +6564,31 @@ watch(department, async () => {
       >
         Gerente
       </button>
+      <!-- M-797: depois do Gerente, os departamentos e o Faturamento juntos em A–Z (abasDeCimaAZ).
+           04/12/2026: quem só tem a Conferência (`marketing`) também escolhe o departamento dela.
+           Faturamento (13/11/2026): saiu do menu e virou este botão; sem número, como era o item do
+           menu; sem símbolo desde a M-395. -->
+      <template v-for="a in abasDeCimaAZ" :key="a.chave">
+        <button
+          v-if="a.faturamento"
+          type="button"
+          class="aba-padrao"
+          :class="tab === 'faturamento' ? 'aba-ativa' : ''"
+          data-botao-faturamento
+          @click="tab !== 'faturamento' && setTab('faturamento')"
+        >
+          Faturamento
+        </button>
+        <button
+          v-else
+          type="button"
+          class="aba-padrao"
+          :class="!abaDeCima && department === a.departamento ? 'aba-ativa' : ''"
+          @click="department = a.departamento"
+        >
+          {{ a.rotulo }}
+        </button>
+      </template>
     </div>
 
     <!-- ============================================ Sub-tabs -->

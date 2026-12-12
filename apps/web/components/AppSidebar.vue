@@ -242,7 +242,9 @@ const sections = computed<Section[]>(() => [
       // Tabela de Preços (/pricing/faturamento; /faturamento redireciona). O
       // item fica marcado em qualquer aba da Tabela, inclusive no Faturamento.
       // M-527 (06/12/2026): o nome virou "Vendas" (só o nome; rota /pricing e permissão tabela_precos ficam).
-      { to: '/pricing/tabela', label: 'Vendas', icon: DollarSign, resource: 'tabela_precos', match: ['/pricing', '/faturamento'] },
+      // M-797 (11/12/2026): aponta para /pricing, que abre no Gerente (a 1ª aba); /pricing/tabela continua
+      // sendo o link direto de Vendas.
+      { to: '/pricing', label: 'Vendas', icon: DollarSign, resource: 'tabela_precos', match: ['/pricing', '/faturamento'] },
       // 19/10 (Vinicius): a Margem saiu do menu — já é aba da Conciliação. Quem só tem
       // Margem continua chegando por aqui (a página aceita conciliacao OU margem).
       { to: '/conciliacao', label: 'Conciliação', icon: Scale, resource: 'conciliacao', tambemCom: ['margem'], soComPermissao: true },

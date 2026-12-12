@@ -1,6 +1,7 @@
 // node tests/pricing-gerente-m717.cjs — M-717 (10/12/2026, Prévia 132; pedido do dono: "troque o nome
 // tarefas por Gerente, as sub abas continuam com o nome tarefas e resumos"). Na Vendas, a 1ª fileira
-// fica Celular | Eletro | Mala | Faturamento | Gerente. Só o texto do botão de cima muda: o
+// fica Celular | Eletro | Mala | Faturamento | Gerente (desde a M-797, 11/12/2026: Gerente | Celular | Eletro |
+// Faturamento | Mala — pricing-abas-sem-simbolo-m395.cjs). Só o texto do botão de cima muda: o
 // data-botao-tarefas, o clique (Tarefas, ou Resumo para quem só vê o Resumo), a permissão, as rotas
 // /pricing/tarefas e /pricing/resumo e as sub-abas Tarefas | Resumo ficam como eram.
 const assert = require('node:assert/strict')

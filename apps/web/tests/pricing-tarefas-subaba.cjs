@@ -75,9 +75,12 @@ function abas(user, tabDaRota, query = {}, router) {
     pegar('SO_DA_CONFERENCIA'),
     pegar('queryPara'),
     pegar('setTab'),
-    'return { TABS, abasVisiveis, tab, podeTarefas, podePrecos, podeFaturamento, verTarefas, verResumo, podeConferencia, naAreaTarefas, abaDeCima, setTab }',
+    // M-797 (11/12/2026): a linha de cima — Gerente e, depois, departamentos e Faturamento em A–Z.
+    pegar('abasDeCimaAZ'),
+    'return { TABS, abasVisiveis, tab, podeTarefas, podePrecos, podeFaturamento, verTarefas, verResumo, podeConferencia, naAreaTarefas, abaDeCima, setTab, abasDeCimaAZ }',
   ].join('\n')
-  return new Function('useCan', 'computed', 'route', 'router', transpile(codigo))(useCan, Vue.computed, { params: { tab: tabDaRota }, query }, router)
+  const DEPARTMENTS = Vue.ref([{ value: 'celular', label: 'Celular' }, { value: 'eletro', label: 'Eletro' }, { value: 'mala', label: 'Mala' }])
+  return new Function('useCan', 'computed', 'route', 'router', 'DEPARTMENTS', transpile(codigo))(useCan, Vue.computed, { params: { tab: tabDaRota }, query }, router, DEPARTMENTS)
 }
 
 {
@@ -222,7 +225,7 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
       setup: () => ({
         podePrecos: a.podePrecos.value, podeFaturamento: a.podeFaturamento.value, podeConferencia: a.podeConferencia.value,
         verTarefas: a.verTarefas.value, verResumo: a.verResumo.value, naAreaTarefas: a.naAreaTarefas.value, abaDeCima: a.abaDeCima.value,
-        DEPARTMENTS: DEPTS, department, tab: a.tab.value, abasVisiveis: a.abasVisiveis.value,
+        DEPARTMENTS: DEPTS, department, tab: a.tab.value, abasVisiveis: a.abasVisiveis.value, abasDeCimaAZ: a.abasDeCimaAZ.value,
         setTab: a.setTab,
       }),
       render() {
@@ -256,7 +259,8 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
       for (const [user, comTarefas, comConferencia] of QUEM) {
         // Todos esses perfis veem o Resumo, acessível pela área de Tarefas.
         // M-717: o botão de cima se chama Gerente (as sub-abas continuam Tarefas | Resumo).
-        const cima = ['Celular', 'Eletro', 'Mala', 'Faturamento', 'Gerente']
+        // M-797 (11/12/2026): o Gerente é o 1º e o resto vem em A–Z, com o Faturamento no meio.
+        const cima = ['Gerente', 'Celular', 'Eletro', 'Faturamento', 'Mala']
         // 2ª fileira: Vendas | Contas | Conferência (a Conferência pela permissão dela; M-529: sem Produtos).
         const sub = ['Vendas', 'Contas', ...(comConferencia ? ['Conferência'] : [])]
         for (const aba of ['tabela', 'contas', 'conferencia']) {
@@ -287,7 +291,7 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
     // Sem Faturamento, o Resumo também abre sob o botão Gerente (M-717; antes Tarefas).
     {
       const { botoes } = await desenhar(COM, 'resumo', 'celular')
-      assert.deepEqual(textos(botoes), ['Celular', 'Eletro', 'Mala', 'Gerente', 'Tarefas', 'Resumo'])
+      assert.deepEqual(textos(botoes), ['Gerente', 'Celular', 'Eletro', 'Mala', 'Tarefas', 'Resumo'])
       assert.deepEqual(acesas(botoes), ['Gerente', 'Resumo'])
     }
     // Cliques reais do template, com o roteamento da página e o departamento preservado.

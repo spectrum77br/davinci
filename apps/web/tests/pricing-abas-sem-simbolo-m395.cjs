@@ -1,7 +1,8 @@
 // node tests/pricing-abas-sem-simbolo-m395.cjs — M-395 (03/12/2026, Prévia 86 aprovada pelo
 // dono, foto 3; regra dele: "nao colocar simbolos na planilha"): Tabela de Preços com as duas
 // fileiras de abas só com o nome.
-//  - 1ª fileira: Celular | Eletro | Mala | Faturamento | Gerente (M-717; antes Tarefas), sem símbolo ou contagem;
+//  - 1ª fileira: Gerente | Celular | Eletro | Faturamento | Mala (M-797, 11/12/2026: o Gerente primeiro e o resto
+//    em A–Z; M-717: antes Tarefas), sem símbolo ou contagem;
 //  - A segunda fileira mostra Vendas | Contas | Conferência nos departamentos
 //    e Tarefas | Resumo na área de Tarefas. A matriz de permissões fica em
 //    pricing-tarefas-subaba.cjs.
@@ -50,7 +51,7 @@ const botoes = (f) => [...f.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)].
 
 const b1 = botoes(fileira1)
 // M-717 (10/12/2026): o botão de cima virou "Gerente" (as sub-abas continuam Tarefas | Resumo).
-assert.deepEqual(b1.map((b) => b.corpo), ['{{ d.label }}', 'Faturamento', 'Gerente'], '1ª fileira: só o nome, nesta ordem')
+assert.deepEqual(b1.map((b) => b.corpo), ['Gerente', 'Faturamento', '{{ a.rotulo }}'], '1ª fileira: só o nome, nesta ordem')
 const b2 = botoes(fileira2)
 assert.deepEqual(b2.map((b) => b.corpo), ['{{ t.label }}'], '2ª fileira: só o nome')
 const iTarefas = tpl.indexOf('data-subabas-tarefas', fim2)
@@ -66,10 +67,12 @@ for (const b of [...b1, ...b2, ...internas]) {
 // Quem vê, a aba acesa e o clique: os mesmos de antes.
 // (04/12/2026: quem só tem a Conferência também escolhe o departamento dela; com o Faturamento,
 // as Tarefas ou o Resumo abertos nenhum departamento fica aceso.)
-assert.match(fileira1, /<template v-if="podePrecos \|\| podeConferencia">\s*<button\s+v-for="d in DEPARTMENTS"/)
-assert.match(b1[0].attrs, /:class="!abaDeCima && department === d\.value \? 'aba-ativa' : ''"\s*@click="department = d\.value"/)
-assert.match(b1[1].attrs, /v-if="podeFaturamento"[\s\S]*data-botao-faturamento\s*@click="tab !== 'faturamento' && setTab\('faturamento'\)"/)
-assert.match(b1[2].attrs, /data-botao-tarefas/)
+// M-797: o Gerente primeiro; depois um v-for só (abasDeCimaAZ) com os departamentos e o Faturamento em A–Z.
+assert.match(fileira1, /<template v-for="a in abasDeCimaAZ" :key="a\.chave">\s*<button\s+v-if="a\.faturamento"/)
+assert.match(setup, /if \(podePrecos\.value \|\| podeConferencia\.value\) \{\s*for \(const d of DEPARTMENTS\.value\)/)
+assert.match(b1[2].attrs, /v-else[\s\S]*:class="!abaDeCima && department === a\.departamento \? 'aba-ativa' : ''"\s*@click="department = a\.departamento"/)
+assert.match(b1[1].attrs, /v-if="a\.faturamento"[\s\S]*data-botao-faturamento\s*@click="tab !== 'faturamento' && setTab\('faturamento'\)"/)
+assert.match(b1[0].attrs, /v-if="verTarefas \|\| verResumo"[\s\S]*data-botao-tarefas/)
 assert.match(internas[0].attrs, /data-subaba-tarefas/)
 assert.match(internas[1].attrs, /data-botao-resumo/)
 // A 2ª fileira: os nomes saem do TABS, na ordem.

@@ -82,23 +82,41 @@ for (const tab of ['tarefas', 'resumo']) {
   assert.equal(ir(tab, fat), '/pricing/faturamento', `${tab}: only Faturamento stays out`)
 }
 
-// O botão: na linha dos departamentos, depois deles (Eletro), sem número.
+// O botão: na linha dos departamentos, sem número. M-797 (11/12/2026): depois do Gerente, junto
+// com os departamentos em A–Z (abasDeCimaAZ: Celular | Eletro | Faturamento | Mala).
 const tpl = descriptor.template.content
 const linha = tpl.slice(tpl.indexOf('<!-- ============================================ Department pills -->'),
   tpl.indexOf('<!-- ============================================ Sub-tabs -->'))
-const iDepts = linha.indexOf('v-for="d in DEPARTMENTS"')
+const iGerente = linha.indexOf('data-botao-tarefas')
+const iDepts = linha.indexOf('<template v-for="a in abasDeCimaAZ" :key="a.chave">')
 const iFat = linha.indexOf('data-botao-faturamento')
-assert.ok(iDepts > 0 && iFat > iDepts, 'Faturamento comes after the department buttons')
+assert.ok(iGerente > 0 && iDepts > iGerente && iFat > iDepts, 'Gerente first, then departments and Faturamento together')
 const botao = linha.slice(linha.lastIndexOf('<button', iFat), linha.indexOf('</button>', iFat))
-assert.match(botao, /v-if="podeFaturamento"/)
+assert.match(botao, /v-if="a\.faturamento"/)
+// A lista: o Faturamento só com a permissão dele, os departamentos com a deles, tudo em A–Z.
+{
+  const st = setup.slice(setup.indexOf('const abasDeCimaAZ'), setup.indexOf('\n})', setup.indexOf('const abasDeCimaAZ')) + 3)
+  const ts = require('typescript')
+  const js = ts.transpileModule(st, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const montar = (precos, conf, fatur, depts) => new Function('computed', 'podePrecos', 'podeConferencia', 'podeFaturamento', 'DEPARTMENTS',
+    `${js}\nreturn abasDeCimaAZ.value.map((a) => a.rotulo)`)((f) => ({ value: f() }), { value: precos }, { value: conf }, { value: fatur }, { value: depts })
+  const D = [{ value: 'celular', label: 'Celular' }, { value: 'eletro', label: 'Eletro' }, { value: 'mala', label: 'Mala' }]
+  assert.deepEqual(montar(true, false, true, D), ['Celular', 'Eletro', 'Faturamento', 'Mala'])
+  assert.deepEqual(montar(true, false, false, D), ['Celular', 'Eletro', 'Mala'], 'sem Faturamento, sem o botão')
+  assert.deepEqual(montar(false, false, true, D), ['Faturamento'], 'só Faturamento: só ele')
+  assert.deepEqual(montar(false, true, false, D), ['Celular', 'Eletro', 'Mala'], 'só a Conferência: os departamentos')
+  assert.deepEqual(montar(true, false, true, [...D, { value: 'brinquedos', label: 'Brinquedos' }, { value: 'games', label: 'Games' }]),
+    ['Brinquedos', 'Celular', 'Eletro', 'Faturamento', 'Games', 'Mala'], 'departamento novo entra no lugar dele em A–Z')
+}
 // M-395 (03/12/2026): só o nome — sem o símbolo (Coins) e sem número.
 assert.match(botao, />\s*Faturamento\s*$/, 'just the name, no count')
 assert.doesNotMatch(botao, /<Coins|<component|\d/, 'no icon, no number')
 // M-237 (02/12/2026): abas do tema (.aba-padrao; a escolhida, .aba-ativa).
 assert.match(botao, /class="aba-padrao"\s*:class="tab === 'faturamento' \? 'aba-ativa' : ''"/, 'same tab style as the departments')
 assert.match(setup, /const abaDeCima = computed\(\(\) => naAreaTarefas\.value \|\| tab\.value === 'faturamento'\)/)
-assert.match(linha, /:class="!abaDeCima && department === d\.value/, 'no department lit while Faturamento (or Tarefas/Resumo) is open')
-assert.match(linha, /<template v-if="podePrecos \|\| podeConferencia">/, 'departments are for whoever sees the Tabela de Preços (or only the Conferência)')
+assert.match(linha, /:class="!abaDeCima && department === a\.departamento/, 'no department lit while Faturamento (or Tarefas/Resumo) is open')
+assert.match(setup, /if \(podePrecos\.value \|\| podeConferencia\.value\) \{\s*for \(const d of DEPARTMENTS\.value\)/, 'departments are for whoever sees the Tabela de Preços (or only the Conferência)')
+assert.match(setup, /if \(podeFaturamento\.value\) abas\.push\(\{ chave: 'faturamento'/)
 // O Faturamento continua sem as sub-abas dos departamentos.
 assert.match(tpl, /<!-- ============================================ Sub-tabs -->[\s\S]*?<div v-if="!abaDeCima" class="abas-padrao">/)
 assert.match(tpl, /<\/section>\s*(<!--[\s\S]*?-->\s*)*<FaturamentoPainel v-else-if="tab === 'faturamento'" embutido \/>/,
@@ -113,16 +131,52 @@ assert.match(setup, /if \(abaDeCima\.value\) \{\s*const destino = abasVisiveis\.
 assert.doesNotMatch(setup, /loadProducts/)
 assert.match(setup, /if \(podePrecos\.value\) \{\s*await loadSegments\(\)\s*await loadAccounts\(\)\s*if \(!abaDeCima\.value && tab\.value !== 'conferencia'\) \{\s*await loadIntegrations\(\)\s*\}\s*\} else if \(tab\.value === 'conferencia'\) \{\s*(?:\/\/[^\n]*\s*)?await loadSegments\(\)\s*\}/)
 
-// /pricing (sem aba) deixa entrar quem /pricing/[tab] deixa: o redirecionamento
-// para /pricing/tabela leva quem só tem Faturamento ao Faturamento (acima).
+// /pricing (sem aba) deixa entrar quem /pricing/[tab] deixa. M-797 (11/12/2026): abre no Gerente —
+// Tarefas para quem as vê (admin, ou tabela_precos + tabela_precos_tarefas), senão Resumo; com query
+// (?dept=…) vai para /pricing/tabela levando a query. Quem só tem Faturamento (ou só a Conferência)
+// cai no Resumo e o middleware de [tab].vue o leva ao Faturamento (ou à Conferência) — acima.
 const indice = fs.readFileSync(path.resolve(__dirname, '../pages/pricing/index.vue'), 'utf8')
 assert.match(indice, /permissionAny: \[\s*\{ resource: 'tabela_precos', action: 'view' \},\s*\{ resource: 'faturamento', action: 'view' \},\s*\{ resource: 'marketing', action: 'view' \},\s*\]/)
 assert.doesNotMatch(indice, /permission: \{/, 'not only tabela_precos any more')
-assert.match(indice, /navigateTo\('\/pricing\/tabela'/)
+{
+  // O desvio é um middleware da página (não o setup) e troca a entrada (replace): o Voltar do
+  // navegador não cai de novo em /pricing (revisão da M-797; o modelo é pages/cadastros/index.vue).
+  const ts = require('typescript')
+  const sf = ts.createSourceFile('index.vue.ts', indice.slice(indice.indexOf('definePageMeta('), indice.indexOf('</script>')), ts.ScriptTarget.Latest, true)
+  let meio = null
+  const achar = (n) => {
+    if (!meio && ts.isPropertyAssignment(n) && n.name.getText(sf) === 'middleware' && ts.isArrayLiteralExpression(n.initializer)) {
+      assert.equal(n.initializer.elements[0].getText(sf), "'permission'", 'a cerca de acesso de sempre roda antes')
+      meio = n.initializer.elements[1].getText(sf)
+    }
+    ts.forEachChild(n, achar)
+  }
+  achar(sf)
+  assert.ok(meio, 'o desvio é o 2º middleware')
+  const js = ts.transpileModule(`return (${meio})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const entra = (user, query = {}) => new Function('useAuthStore', 'navigateTo', js)(
+    () => ({ user }), (para, opcoes) => (assert.deepEqual(opcoes, { replace: true }), para))({ query, hash: '' })
+  assert.doesNotMatch(indice, /^await navigateTo/m, 'nada de desvio no setup')
+  const P = (...rs) => ({ role: 'user', permissions: Object.fromEntries(rs.map((r) => [r, { view: true }])) })
+  assert.deepEqual(entra({ role: 'admin', permissions: {} }), { path: '/pricing/tarefas', query: {}, hash: '' }, 'admin abre nas Tarefas')
+  assert.equal(entra(P('tabela_precos', 'tabela_precos_tarefas')).path, '/pricing/tarefas')
+  assert.equal(entra(P('tabela_precos')).path, '/pricing/resumo', 'sem tabela_precos_tarefas: o Resumo')
+  assert.equal(entra(P('tabela_precos_tarefas')).path, '/pricing/resumo', 'tarefas sem tabela_precos não vê as Tarefas')
+  assert.equal(entra(P('faturamento')).path, '/pricing/resumo', 'só Faturamento: o middleware de [tab] desvia')
+  assert.equal(entra(P('marketing')).path, '/pricing/resumo')
+  assert.deepEqual(entra(P('tabela_precos', 'tabela_precos_tarefas'), { dept: 'mala' }),
+    { path: '/pricing/tabela', query: { dept: 'mala' }, hash: '' }, 'com ?dept=: o link de Vendas, com a query')
+  assert.equal(entra({ role: 'admin', permissions: {} }, { x: '1' }).path, '/pricing/tabela')
+  // O destino passa pelo middleware de [tab].vue: quem só tem Faturamento vai para ele.
+  assert.equal(ir('resumo', fat), '/pricing/faturamento')
+  assert.equal(ir('resumo', conf), '/pricing/conferencia')
+  assert.equal(ir('resumo', precos), undefined)
+}
 
-// Menu: Faturamento saiu; a Tabela de preços fica marcada no Faturamento.
+// Menu: Faturamento saiu; Vendas fica marcada no Faturamento. M-797: o item aponta para /pricing
+// (abre no Gerente).
 const menu = fs.readFileSync(path.resolve(__dirname, '../components/AppSidebar.vue'), 'utf8')
 assert.doesNotMatch(menu, /to: '\/faturamento'/)
-assert.match(menu, /to: '\/pricing\/tabela', label: 'Vendas'[^\n]*match: \['\/pricing', '\/faturamento'\]/)
+assert.match(menu, /to: '\/pricing', label: 'Vendas'[^\n]*match: \['\/pricing', '\/faturamento'\]/)
 
 console.log('pricing-faturamento: ok')

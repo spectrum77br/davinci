@@ -197,8 +197,12 @@ for (const [rel, ancora, esperado] of [
   assert.deepEqual(rows.map((r) => r.id).slice(0, 3), ['r-cel', 'r-mala', 'r-ele'], 'a resposta da API não é mexida')
   const pricing = fonte
   assert.match(pricing, /return DEPARTMENTS\.value\.some\(\(d\) => d\.value === v\) \? v : 'celular'/, 'continua abrindo em Celular')
-  const botoes = pricing.indexOf('v-for="d in DEPARTMENTS"')
-  assert.ok(botoes > 0 && pricing.indexOf('data-botao-faturamento') > botoes, 'Faturamento depois das categorias')
+  // M-797 (11/12/2026): o Gerente primeiro; os departamentos e o Faturamento juntos, em A–Z pelo nome
+  // (Celular | Eletro | Faturamento | Mala) — a conta em pricing-faturamento.cjs.
+  const botoes = pricing.indexOf('<template v-for="a in abasDeCimaAZ"')
+  assert.ok(botoes > 0 && pricing.indexOf('data-botao-faturamento') > botoes, 'Faturamento junto das categorias')
+  assert.ok(pricing.indexOf('data-botao-tarefas') < botoes, 'Gerente antes das categorias')
+  assert.match(pricing, /return abas\.sort\(\(a, b\) => a\.rotulo\.localeCompare\(b\.rotulo, 'pt-BR'\)\)/, 'em A–Z')
 
   // ---------------------------------------------------------------- varredura
   // Qualquer lista com Celular e outra categoria precisa estar na ordem. (Os

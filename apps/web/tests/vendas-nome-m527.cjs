@@ -31,11 +31,12 @@ function textosDoCodigo(codigo, arquivo) {
 // ------------------------------------------------------------------ menu
 {
   const menu = ler('components/AppSidebar.vue')
-  const item = menu.match(/\{ to: '\/pricing\/tabela', label: '([^']+)', icon: DollarSign, resource: 'tabela_precos', match: \['\/pricing', '\/faturamento'\] \}/)
-  assert.ok(item, 'o item continua com a rota /pricing/tabela e a permissão tabela_precos')
+  // M-797 (11/12/2026): o item aponta para /pricing, que abre no Gerente (a 1ª aba).
+  const item = menu.match(/\{ to: '\/pricing', label: '([^']+)', icon: DollarSign, resource: 'tabela_precos', match: \['\/pricing', '\/faturamento'\] \}/)
+  assert.ok(item, 'o item com a rota /pricing e a permissão tabela_precos')
   assert.equal(item[1], 'Vendas')
   const iMarketing = menu.indexOf("{ to: '/marketing', label: 'Marketing'")
-  const iVendas = menu.indexOf("{ to: '/pricing/tabela', label: 'Vendas'")
+  const iVendas = menu.indexOf("{ to: '/pricing', label: 'Vendas'")
   const iConciliacao = menu.indexOf("{ to: '/conciliacao', label: 'Conciliação'")
   assert.ok(iMarketing > 0 && iMarketing < iVendas && iVendas < iConciliacao, 'no mesmo lugar: entre Marketing e Conciliação')
 }
