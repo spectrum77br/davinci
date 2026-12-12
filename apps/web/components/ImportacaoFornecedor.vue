@@ -5,6 +5,10 @@
 // Financeiro). Botão com o nome (vazio: "Escolher fornecedor"); clicou, abre a caixa de busca e a
 // lista A–Z, lida na primeira vez que abre. Escolher manda `escolher` com {id, nome}; Esc ou clicar
 // fora fecha sem mudar nada.
+// A caixa fica presa à tela (position: fixed), alinhada pela direita do campo e com pelo menos
+// 220px: na janela Fechar lote ela não é cortada pela parte que rola e no painel do lote não passa
+// da borda direita. Sem espaço embaixo, abre para cima. Rolar a página ou mudar o tamanho da janela
+// fecha a caixa (ela não acompanharia o campo).
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
 import {
@@ -34,7 +38,14 @@ const lista = ref<Fornecedor[] | null>(null)
 const carregando = ref(false)
 const erro = ref('')
 const raiz = ref<HTMLElement | null>(null)
+const botao = ref<HTMLElement | null>(null)
+const caixa = ref<HTMLElement | null>(null)
 const campoBusca = ref<HTMLInputElement | null>(null)
+const posicao = ref<Record<string, string>>({})
+// A caixa: pelo menos 220px de largura, ~280px de altura (busca + 220px de lista), 8px de folga.
+const LARGURA = 220
+const ALTURA = 280
+const FOLGA = 8
 
 const visiveis = computed(() => filtrarFornecedores(lista.value ?? [], busca.value))
 const texto = computed(() => (props.valor ? props.nome || '—' : VAZIO_FORNECEDOR))
@@ -54,22 +65,45 @@ async function carregar() {
   }
 }
 
+function posicionar() {
+  const r = botao.value?.getBoundingClientRect()
+  if (!r) return
+  const largura = Math.max(r.width, LARGURA)
+  const esquerda = Math.max(FOLGA, Math.min(r.right - largura, window.innerWidth - largura - FOLGA))
+  const embaixo = window.innerHeight - r.bottom
+  const base = { left: `${Math.round(esquerda)}px`, width: `${Math.round(largura)}px` }
+  posicao.value = embaixo < ALTURA && r.top > embaixo
+    ? { ...base, bottom: `${Math.round(window.innerHeight - r.top + 4)}px` }
+    : { ...base, top: `${Math.round(r.bottom + 4)}px` }
+}
 function foraDaLista(ev: MouseEvent) {
   if (raiz.value && !raiz.value.contains(ev.target as Node)) fechar()
+}
+// Rolar a lista de dentro não fecha; rolar o resto (a janela, o painel, a página) fecha.
+function aoRolar(ev: Event) {
+  if (caixa.value && ev.target instanceof Node && caixa.value.contains(ev.target)) return
+  fechar()
+}
+function escutar(sim: boolean) {
+  const muda = sim ? 'addEventListener' : 'removeEventListener'
+  document[muda]('mousedown', foraDaLista as EventListener, true)
+  document[muda]('scroll', aoRolar, true)
+  window[muda]('resize', fechar)
 }
 function fechar() {
   aberto.value = false
   busca.value = ''
-  document.removeEventListener('mousedown', foraDaLista, true)
+  escutar(false)
 }
 async function abrir() {
   if (props.desligado) return
   if (aberto.value) return fechar()
+  posicionar()
   aberto.value = true
-  document.addEventListener('mousedown', foraDaLista, true)
+  escutar(true)
   if (lista.value === null) void carregar()
   await nextTick()
-  campoBusca.value?.focus()
+  campoBusca.value?.focus({ preventScroll: true })
 }
 function escolher(f: Fornecedor) {
   fechar()
@@ -86,12 +120,13 @@ function tecla(ev: KeyboardEvent) {
     if (primeiro) escolher(primeiro)
   }
 }
-onBeforeUnmount(() => document.removeEventListener('mousedown', foraDaLista, true))
+onBeforeUnmount(() => escutar(false))
 </script>
 
 <template>
   <div ref="raiz" class="forn-raiz" data-fornecedor-lista>
     <button
+      ref="botao"
       type="button"
       class="forn-botao rounded border"
       :class="[compacto ? 'forn-compacto' : 'h-8', valor ? '' : 'text-muted-foreground']"
@@ -104,7 +139,15 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', foraDaLista, tru
       <span class="forn-nome" data-fornecedor-nome>{{ texto }}</span>
       <ChevronDown class="size-3.5 shrink-0 opacity-60" />
     </button>
-    <div v-if="aberto" class="forn-caixa" role="listbox" data-fornecedor-caixa @keydown="tecla">
+    <div
+      v-if="aberto"
+      ref="caixa"
+      class="forn-caixa"
+      :style="posicao"
+      role="listbox"
+      data-fornecedor-caixa
+      @keydown="tecla"
+    >
       <input
         ref="campoBusca"
         v-model="busca"
@@ -177,13 +220,10 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', foraDaLista, tru
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Presa à tela: lugar e largura vêm de posicionar() (no :style). Acima da janela (z 80). */
 .forn-caixa {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
+  position: fixed;
   z-index: 90;
-  min-width: 220px;
   padding: 6px;
   border: 1px solid hsl(var(--border));
   border-radius: 6px;

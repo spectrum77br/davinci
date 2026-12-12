@@ -279,6 +279,33 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     document.body.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }))
     await tick()
     assert.equal(caixa(), null)
+    // A caixa fica presa à tela (não é cortada pela janela que rola): alinhada pela direita do
+    // campo, com pelo menos 220px, embaixo dele; sem espaço embaixo, em cima.
+    const lugar = (r) => { botao().getBoundingClientRect = () => ({ ...r, width: r.right - r.left, height: r.bottom - r.top, x: r.left, y: r.top }) }
+    lugar({ left: 500, right: 600, top: 100, bottom: 124 })
+    clicar(botao())
+    await tick()
+    assert.equal(caixa().style.left, '380px', 'presa pela direita: 600 − 220')
+    assert.equal(caixa().style.width, '220px')
+    assert.equal(caixa().style.top, '128px')
+    assert.equal(caixa().style.bottom, '')
+    assert.match(FORN.descriptor.styles.map((s) => s.content).join('\n'), /\.forn-caixa \{\s*position: fixed;/)
+    // Rolar a lista de dentro não fecha; rolar o resto da tela fecha.
+    raiz.querySelector('.forn-opcoes').dispatchEvent(new window.Event('scroll'))
+    await tick()
+    assert.ok(caixa(), 'rolar a lista não fecha')
+    document.dispatchEvent(new window.Event('scroll'))
+    await tick()
+    assert.equal(caixa(), null, 'rolar a janela fecha')
+    lugar({ left: 100, right: 500, top: window.innerHeight - 60, bottom: window.innerHeight - 36 })
+    clicar(botao())
+    await tick()
+    assert.equal(caixa().style.top, '', 'sem espaço embaixo: abre para cima')
+    assert.equal(caixa().style.bottom, '64px')
+    assert.equal(caixa().style.width, '400px', 'o campo é mais largo que 220px: a largura dele')
+    window.dispatchEvent(new window.Event('resize'))
+    await tick()
+    assert.equal(caixa(), null, 'mudar o tamanho da janela fecha')
     assert.deepEqual(avisos, [])
     app.unmount()
 
@@ -608,5 +635,5 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     assert.match(PAINEL.fonte, /data-acao="lancar-pagamento"/)
   }
 
-  console.log('importacao-m754: regras (AG299, EL06, o que falta, envio, prévia); a lista do Fornecedor (abrir, buscar, escolher, Esc, Enter, fora, erro, vazia); a janela (Planilha de frete, Contas à vista e 3x, sem fornecedor, sem Frete %, EL06 sem realizado, recusa, já lançadas); o painel (acima da DUIMP, grava, recusa, só ver); fontes ok')
+  console.log('importacao-m754: regras (AG299, EL06, o que falta, envio, prévia); a lista do Fornecedor (abrir, buscar, escolher, Esc, Enter, fora, presa à tela, rolar, para cima, erro, vazia); a janela (Planilha de frete, Contas à vista e 3x, sem fornecedor, sem Frete %, EL06 sem realizado, recusa, já lançadas); o painel (acima da DUIMP, grava, recusa, só ver); fontes ok')
 })().catch((e) => { console.error(e); process.exit(1) })
