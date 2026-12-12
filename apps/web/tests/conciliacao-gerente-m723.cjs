@@ -1,8 +1,9 @@
 // node tests/conciliacao-gerente-m723.cjs — M-723 (10/12/2026, Prévia 135): a aba "Gerente" da
 // Conciliação (Tarefas e Resumo, a mesma tela da Vendas › Gerente) com a lista PRÓPRIA
 // (area = 'conciliacao'). O que estas travas protegem:
-//  - a aba depois da Margem, só para quem tem o ver de `conciliacao` (quem só tem a Margem entra
-//    na tela, mas não vê o Gerente; o administrador vê);
+//  - M-799 (11/12/2026): a 1ª aba da fileira, aberta na entrada, e as demais em A–Z (Extrato do dia,
+//    Margem, Pedidos, Resumo); só para quem tem o ver de `conciliacao` (quem só tem a Margem entra
+//    na tela, não vê o Gerente e abre no Extrato do dia; o administrador vê);
 //  - com o Gerente aceso, nenhuma aba de marketplace acesa e nada da conta (conta X, Melhor Envio,
 //    Enviar transações, Sincronizar agora, Recarregar, Excel);
 //  - o endereço: ?visao=gerente&gerente=tarefas|resumo (o F5 volta para a sub-aba); o ?visao=resumo
@@ -132,20 +133,40 @@ const abasDaFaixa = (h) => {
     console.log('PASS lib/gerentes: Conciliação = o ver de conciliacao; frases')
   }
 
-  // ---------- a faixa: Gerente depois da Margem, só para quem vê a Conciliação
+  // ---------- a faixa (M-799): Gerente 1º e aceso na entrada, as demais em A–Z; só para quem vê
+  // a Conciliação. Quem não vê o Gerente abre na 1ª visão que pode ver (o Extrato do dia).
   {
     const m = await montar()
     let h = await m.html()
-    assert.deepEqual(abasDaFaixa(h)[1], ['Resumo*', 'Pedidos', 'Extrato do dia', 'Gerente'], 'sem Margem, sem ver a Margem')
+    assert.deepEqual(abasDaFaixa(h)[1], ['Gerente*', 'Extrato do dia', 'Pedidos', 'Resumo'], 'sem Margem, sem ver a Margem')
+    assert.equal(m.estado.visao.value, 'gerente', 'a tela abre no Gerente')
+    assert.match(h, /<div data-stub-gerente="conciliacao" data-aba="tarefas"><\/div>/)
     const adm = await montar({ user: QUEM.admin })
-    assert.deepEqual(abasDaFaixa(await adm.html())[1], ['Resumo*', 'Pedidos', 'Extrato do dia', 'Margem', 'Gerente'])
+    assert.deepEqual(abasDaFaixa(await adm.html())[1], ['Gerente*', 'Extrato do dia', 'Margem', 'Pedidos', 'Resumo'])
     const margem = await montar({ user: QUEM.soMargem })
-    assert.deepEqual(abasDaFaixa(await margem.html())[1], ['Resumo*', 'Pedidos', 'Extrato do dia', 'Margem'], 'só Margem: sem Gerente')
-    // ?visao=gerente de quem não vê: fica no Resumo.
+    assert.deepEqual(abasDaFaixa(await margem.html())[1], ['Extrato do dia*', 'Margem', 'Pedidos', 'Resumo'], 'só Margem: sem Gerente, abre na 1ª que vê')
+    assert.equal(margem.estado.visao.value, 'extrato')
+    assert.equal(margem.estado.loja.value, 'Loja A', 'o Extrato abre numa loja')
+    // ?visao=gerente de quem não vê: cai na 1ª que pode ver (o Extrato do dia).
     const fora = await montar({ user: QUEM.soMargem, query: { visao: 'gerente', gerente: 'resumo' } })
-    assert.equal(fora.estado.visao.value, 'resumo')
+    assert.equal(fora.estado.visao.value, 'extrato')
     assert.doesNotMatch(await fora.html(), /data-stub-gerente/)
-    console.log('PASS faixa: Gerente depois da Margem, só com o ver de conciliacao')
+    // ... e com "todas as contas" no endereço, o Extrato vai para a 1ª loja da aba
+    const todas = await montar({ user: QUEM.soMargem, query: { visao: 'gerente', loja: 'todas' } })
+    assert.equal(todas.estado.visao.value, 'extrato')
+    assert.equal(todas.estado.loja.value, 'Loja A')
+    const todasSemVisao = await montar({ user: QUEM.soMargem, query: { loja: 'todas' } })
+    assert.equal(todasSemVisao.estado.loja.value, 'Loja A', 'sem ?visao=, a entrada no Extrato também não fica em "todas"')
+    // Links diretos continuam abrindo a visão pedida.
+    for (const v of ['extrato', 'pedidos', 'resumo']) {
+      const d = await montar({ query: { visao: v } })
+      assert.equal(d.estado.visao.value, v, `?visao=${v}`)
+    }
+    const mg = await montar({ user: QUEM.admin, query: { visao: 'margem' } })
+    assert.equal(mg.estado.visao.value, 'margem')
+    const semMg = await montar({ query: { visao: 'margem' } })
+    assert.equal(semMg.estado.visao.value, 'gerente', '?visao=margem de quem não vê a Margem: a entrada (Gerente)')
+    console.log('PASS faixa: Gerente 1º e aberto, demais em A–Z; quem não vê o Gerente abre no Extrato')
   }
 
   // ---------- o Gerente aceso: nada de marketplace nem de conta; o endereço acompanha
@@ -158,7 +179,7 @@ const abasDaFaixa = (h) => {
     const h = await m.html()
     const [marketplaces, visoes] = abasDaFaixa(h)
     assert.ok(marketplaces.length >= 4 && marketplaces.every((x) => !x.endsWith('*')), 'nenhum marketplace aceso')
-    assert.deepEqual(visoes, ['Resumo', 'Pedidos', 'Extrato do dia', 'Margem', 'Gerente*'])
+    assert.deepEqual(visoes, ['Gerente*', 'Extrato do dia', 'Margem', 'Pedidos', 'Resumo'])
     assert.match(h, /<div data-stub-gerente="conciliacao" data-aba="tarefas"><\/div>/)
     for (const t of ['Recarregar', 'Excel', 'Sincronizar agora', 'Melhor Envio', 'Enviar transações', 'conta <b>', 'Todas as contas']) {
       assert.ok(!h.includes(t), `sem "${t}" com o Gerente aceso`)

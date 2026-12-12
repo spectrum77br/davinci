@@ -188,22 +188,24 @@ const MARKETPLACES = [
   { key: 'temu', label: 'Temu', ativo: true },
 ]
 type Visao = 'resumo' | 'pedidos' | 'extrato' | 'margem' | 'fechamento' | 'gerente'
+// M-799 (11/12/2026, regra do dono para toda tela com Gerente): o Gerente é a 1ª visão e é nela
+// que a tela abre; as demais, em ordem alfabética (Extrato do dia, Margem, Pedidos, Resumo).
 const VISOES: Array<{ key: Visao; label: string; ativo: boolean }> = [
-  { key: 'resumo', label: 'Resumo', ativo: true },
-  { key: 'pedidos', label: 'Pedidos', ativo: true },
-  { key: 'extrato', label: 'Extrato do dia', ativo: true },
-  // 16/10 (Vinicius): a Margem (antes de enviar) vira aba da Conciliação, depois do Extrato
-  { key: 'margem', label: 'Margem', ativo: true },
-  // M-723 (10/12/2026, Prévia 135): o Gerente (Tarefas e Resumo) da Conciliação, depois da Margem,
-  // com a lista PRÓPRIA (area = 'conciliacao'). A sub-aba "Resumo" dele não é a aba Resumo daqui:
-  // o endereço é ?visao=gerente&gerente=resumo (o ?visao=resumo continua sendo o Resumo da faixa).
+  // M-723 (10/12/2026, Prévia 135): o Gerente (Tarefas e Resumo) da Conciliação, com a lista
+  // PRÓPRIA (area = 'conciliacao'). A sub-aba "Resumo" dele não é a aba Resumo daqui: o endereço
+  // é ?visao=gerente&gerente=resumo (o ?visao=resumo continua sendo o Resumo da faixa).
   { key: 'gerente', label: 'Gerente', ativo: true },
+  { key: 'extrato', label: 'Extrato do dia', ativo: true },
+  // 16/10 (Vinicius): a Margem (antes de enviar) vira aba da Conciliação
+  { key: 'margem', label: 'Margem', ativo: true },
+  { key: 'pedidos', label: 'Pedidos', ativo: true },
+  { key: 'resumo', label: 'Resumo', ativo: true },
   // 15/10: Fechamento do mês escondido por enquanto (pedido do Vinicius); o componente fica.
 ]
 const tab = ref('ml')
-// A tela de entrada é o Resumo (passo 2d): de lá se vai pro extrato do dia de uma
-// loja ou pros pedidos dela já filtrados.
-const visao = ref<Visao>('resumo')
+// M-799: a tela abre no Gerente; quem não vê o Gerente abre na 1ª visão que pode ver (nesta
+// ordem). Do Resumo continua se indo pro extrato do dia de uma loja ou pros pedidos dela.
+const visao = ref<Visao>(visoesVisiveis.value[0]?.key || 'resumo')
 
 // 16/10 (Vinicius): no Resumo (todos os marketplaces) nenhuma aba de marketplace fica
 // marcada — "Mercado Livre em azul confunde"; clicar numa aba ali abre os Pedidos dela
@@ -913,7 +915,7 @@ watch(visao, (v) => {
   if ((v === 'extrato' || v === 'fechamento') && loja.value === TODAS) loja.value = lojasDaAba.value[0]?.conta || ''
 })
 // 16/10 à noite: a URL acompanha a visão/aba/loja — o F5 volta pro mesmo lugar (antes
-// caía sempre no Resumo)
+// caía sempre na visão de entrada; desde a M-799, o Gerente)
 const router = useRouter()
 watch([visao, tab, loja, extratoDia, gerenteAba], ([v, t, l, d, g]) => {
   const query: Record<string, string> = { visao: v }
@@ -963,7 +965,13 @@ if (q0.visao === 'extrato') {
 } else if (q0.visao === 'gerente' && podeGerente.value) {
   gerenteAba.value = q0.gerente === 'resumo' ? 'resumo' : 'tarefas'
   visao.value = 'gerente'
+} else if (q0.visao === 'resumo') {
+  // M-799: o Resumo deixou de ser a visão de entrada; o F5 e os links dele continuam nele
+  visao.value = 'resumo'
 }
+// M-799: a entrada que cai no Extrato do dia (quem não vê o Gerente) com "todas as contas"
+// vai pra 1ª loja da aba, como o watch(visao) faz ao trocar de visão
+if ((visao.value === 'extrato' || visao.value === 'fechamento') && loja.value === TODAS) loja.value = lojasDaAba.value[0]?.conta || ''
 await carregar()
 </script>
 
