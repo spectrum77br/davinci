@@ -23,6 +23,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { Check, Copy, Download, ExternalLink, Megaphone, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
 import { isoDateBrt, isoToday } from '~/lib/date'
 import { numeroLote, rotaDeLote, useSelecaoLote, type DetalhesLote } from '~/composables/useSelecaoLote'
+import { usePlataformas } from '~/composables/usePlataformas'
 
 definePageMeta({ middleware: ['permission'], permission: { resource: 'devolucoes', action: 'view' } })
 
@@ -168,15 +169,33 @@ const error = ref<string | null>(null)
 const lidoEm = ref<Date | null>(null)
 const mostrar = ref<'abertas' | 'resolvidas' | 'todas'>('abertas')
 
-const PLATAFORMAS = [
-  { key: 'todas', label: 'Todas' },
-  { key: 'ml', label: 'Mercado Livre' },
-  { key: 'shopee', label: 'Shopee' },
-  { key: 'tiktok', label: 'TikTok' },
-  { key: 'amazon', label: 'Amazon' },
-] as const
-type PlataformaKey = (typeof PLATAFORMAS)[number]['key'] | 'outras'
+// M-770 (11/12/2026): as abas seguem Cadastros › Plataforma — "Todas" e depois as plataformas do
+// cadastro, na ordem dele, com o Nome. O código (ml, shopee…) segue a chave de tudo (aba escolhida,
+// filtro guardado); só o que aparece vem do Nome. ML, Shopee, TikTok e Amazon ficam sempre à vista
+// (mesmo com 0); as outras só com devolução na lista ou quando são a aba escolhida (a regra da
+// "Outras" de antes). "Outras" = o que não se reconhece.
+const _plataformas = usePlataformas()
+const SEMPRE_A_VISTA = ['ml', 'shopee', 'tiktok', 'amazon']
+// Os nomes de antes: fora do cadastro (reserva) e o valor que o bloco Chamado recebe (não muda).
+const NOME_DE_ANTES: Record<string, string> = { ml: 'Mercado Livre', shopee: 'Shopee', tiktok: 'TikTok', amazon: 'Amazon' }
+type PlataformaKey = string // 'todas' | 'outras' | código do cadastro
 const plataformaTab = ref<PlataformaKey>('todas')
+// O servidor desenha com a lista de reserva e a do cadastro pode chegar antes da hidratação, que
+// acerta o texto mas não a classe (aba marcada no lugar errado depois de reordenar o cadastro).
+// Depois de montar, as abas de plataforma são redesenhadas: a :key muda (como na Conciliação, M-764).
+const montado = ref(false)
+onMounted(() => { montado.value = true })
+const PLATAFORMAS = computed<{ key: string; label: string }[]>(() => {
+  const cadastro = [..._plataformas.lista()].sort((a, b) => a.ordem - b.ordem)
+  const abas = cadastro
+    .filter((p) => SEMPRE_A_VISTA.includes(p.codigo) || plataformaTab.value === p.codigo || contagemDaAba(p.codigo) > 0)
+    .map((p) => ({ key: p.codigo, label: p.nome }))
+  // As 4 de sempre ficam mesmo se saírem do cadastro (com o nome de antes, no fim).
+  for (const k of SEMPRE_A_VISTA) {
+    if (!abas.some((a) => a.key === k)) abas.push({ key: k, label: _plataformas.nome(k, NOME_DE_ANTES[k]) })
+  }
+  return [{ key: 'todas', label: 'Todas' }, ...abas]
+})
 const contaFilter = ref('all')
 const etapaFilter = ref<'all' | Etapa>('all')
 const dataIni = ref('')
@@ -196,20 +215,52 @@ const recorte = ref<string>('')
 
 const FILTROS_KEY = 'devolucoes-novo:filtros'
 
+// Reconhece primeiro o código e o Nome do cadastro (texto exato, sem diferenciar maiúscula); depois
+// os apelidos de antes ('mercado', 'meli', 'mercadolivre' → ml; 'tik tok' → tiktok…), para nenhuma
+// devolução trocar de aba. O resto: "outras".
 function plataformaKey(p: string | null): PlataformaKey {
-  const s = (p || '').toLowerCase()
+  const s = (p || '').trim().toLowerCase()
+  if (!s) return 'outras'
+  const doCadastro = _plataformas.lista().find((x) => x.codigo.toLowerCase() === s || x.nome.trim().toLowerCase() === s)
+  if (doCadastro) return doCadastro.codigo
   if (s.includes('mercado') || s === 'ml' || s.includes('meli')) return 'ml'
   if (s.includes('shopee')) return 'shopee'
   if (s.includes('tiktok') || s.includes('tik tok')) return 'tiktok'
   if (s.includes('amazon')) return 'amazon'
   return 'outras'
 }
-const PLATAFORMA_NOME: Record<PlataformaKey, string> = {
-  todas: '', ml: 'Mercado Livre', shopee: 'Shopee', tiktok: 'TikTok', amazon: 'Amazon', outras: '',
+// O nome que aparece (Excel, embaixo do nº do pedido, topo da janela): o Nome do cadastro; não
+// reconhecida, o texto gravado (como antes).
+function nomePlataforma(p: string | null): string {
+  const k = plataformaKey(p)
+  return k === 'outras' ? p || '' : _plataformas.nome(k, NOME_DE_ANTES[k] || p || k)
 }
-// A coluna é só a conta: "ML Jlas 2" → "Jlas 2" (a plataforma já é a aba).
+// O valor que o bloco Chamado recebe NÃO muda (vai para a prévia da contestação e para o "pro/pra").
+function plataformaDoChamado(p: string | null): string {
+  return NOME_DE_ANTES[plataformaKey(p)] || p || ''
+}
+// A coluna é só a conta: "ML Jlas 2" → "Jlas 2" (a plataforma já é a aba). Sai o prefixo de antes
+// (o mesmo de hoje, em qualquer linha) e, para plataforma do cadastro, o código e o Nome DELA
+// ("Temu Loja X" → "Loja X" só na devolução da Temu: a conta de outra plataforma que começa com a
+// mesma palavra não perde nada).
+const PREFIXO_DE_ANTES = /^(mercado\s*livre|ml|meli|shopee|tiktok(\s*shop)?|amazon)\s+/i
+const escaparRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const prefixoDaPlataforma = computed(() => {
+  const porCodigo = new Map<string, RegExp>()
+  for (const p of _plataformas.lista()) {
+    const partes = [...new Set([p.codigo, p.nome].map((v) => (v || '').trim()).filter(Boolean))]
+      .map((v) => escaparRegex(v).replace(/\s+/g, '\\s+'))
+      .sort((a, b) => b.length - a.length)
+    if (partes.length) porCodigo.set(p.codigo, new RegExp(`^(${partes.join('|')})\\s+`, 'i'))
+  }
+  return porCodigo
+})
 function contaDe(i: Item): string {
-  return (i.loja || '—').replace(/^(mercado\s*livre|ml|meli|shopee|tiktok(\s*shop)?|amazon)\s+/i, '').trim() || '—'
+  const loja = i.loja || '—'
+  let conta = loja.replace(PREFIXO_DE_ANTES, '')
+  const daPlataforma = prefixoDaPlataforma.value.get(plataformaKey(i.plataforma))
+  if (daPlataforma && conta === loja) conta = conta.replace(daPlataforma, '')
+  return conta.trim() || '—'
 }
 
 let cargaAtual = 0
@@ -787,7 +838,7 @@ function exportar() {
     'Vídeo abertura', 'Foto', 'Condição', 'SKU lançado', 'Chamado', 'Status Bling', 'Observação',
   ]
   const linhas = filtrados.value.map((i) => [
-    ddmmaaaa(i.data), i.pedido_bling, i.pedido_marketplace, PLATAFORMA_NOME[plataformaKey(i.plataforma)] || i.plataforma,
+    ddmmaaaa(i.data), i.pedido_bling, i.pedido_marketplace, nomePlataforma(i.plataforma),
     contaDe(i), i.cliente, i.sku, i.produto, etapaRotulo(i), i.dias_em_devolucao ?? '', i.prazo_em ? ddmmaaaa(i.prazo_em) : '',
     i.prazo_tipo, i.reembolso == null ? '' : i.reembolso ? 'Sim' : 'Não',
     i.reembolso_valor != null ? i.reembolso_valor.toFixed(2).replace('.', ',') : '', i.localizacao, i.rastreio,
@@ -1288,7 +1339,14 @@ onMounted(() => {
   if (!atalho) {
     try {
       const salvo = JSON.parse(localStorage.getItem(FILTROS_KEY) || '{}')
-      if (salvo.p === 'outras' || PLATAFORMAS.some((p) => p.key === salvo.p)) plataformaTab.value = salvo.p
+      // 'todas', 'outras' ou qualquer código do cadastro (lido agora ou, se ainda não chegou, logo depois).
+      const valePlataforma = (k: unknown) => k === 'todas' || k === 'outras' || _plataformas.lista().some((p) => p.codigo === k)
+      if (valePlataforma(salvo.p)) plataformaTab.value = salvo.p
+      else if (typeof salvo.p === 'string' && salvo.p) {
+        void _plataformas.carregar(false).then(() => {
+          if (plataformaTab.value === 'todas' && valePlataforma(salvo.p)) plataformaTab.value = salvo.p
+        })
+      }
       if (['all', 'aguardando', 'chegou', 'manutencao', 'fraude'].includes(salvo.e)) etapaFilter.value = salvo.e
       if (typeof salvo.c === 'string') contaFilter.value = salvo.c
     } catch { /* filtro salvo inválido: começa limpo */ }
@@ -1323,7 +1381,7 @@ const lidoHa = computed(() => {
     <!-- Topo -->
     <div class="flex flex-wrap items-center gap-3 rounded-md border bg-card px-3 py-1.5">
       <h1 class="text-[15px] font-bold">Devoluções</h1>
-      <div class="flex flex-wrap gap-0.5 text-xs font-semibold">
+      <div :key="montado ? 'abas' : 'abas-servidor'" class="flex flex-wrap gap-0.5 text-xs font-semibold">
         <button
           v-for="t in PLATAFORMAS"
           :key="t.key"
@@ -1339,7 +1397,7 @@ const lidoHa = computed(() => {
           type="button"
           class="border-b-2 px-2.5 py-1"
           :class="plataformaTab === 'outras' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'"
-          title="Plataformas fora das quatro (Temu, AliExpress, Shein, Magalu…)"
+          title="Plataformas que não estão em Cadastros › Plataforma"
           @click="plataformaTab = 'outras'"
         >
           Outras <span class="font-medium text-muted-foreground">{{ contagemDaAba('outras') }}</span>
@@ -1563,7 +1621,7 @@ const lidoHa = computed(() => {
                   </td>
                   <td class="px-1.5 py-1.5 text-center leading-tight" :title="i.loja || ''">
                     <div class="line-clamp-2 break-words">{{ contaDe(i) }}</div>
-                    <div v-if="plataformaTab === 'todas'" class="whitespace-nowrap text-[10px] text-muted-foreground">{{ PLATAFORMA_NOME[plataformaKey(i.plataforma)] || i.plataforma }}</div>
+                    <div v-if="plataformaTab === 'todas'" class="whitespace-nowrap text-[10px] text-muted-foreground">{{ nomePlataforma(i.plataforma) }}</div>
                   </td>
                   <!-- 16/11/2026 (Vinicius): "depois da conta eu preciso do nome do cliente, isso é muito importante". -->
                   <td class="px-1.5 py-1.5 leading-tight" :title="[i.cliente, [i.cidade, i.uf].filter(Boolean).join('/')].filter(Boolean).join(' · ')" data-cliente>
@@ -1803,7 +1861,7 @@ const lidoHa = computed(() => {
         <div class="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-xs">
           <span v-if="foraDaLista" class="inline-block rounded bg-muted px-2 py-0.5 text-center text-[11px] font-semibold text-muted-foreground" title="Este pedido ainda não caiu em Aguardando Devolução no Bling">fora da lista</span>
           <span v-else class="inline-block w-[84px] rounded py-0.5 text-center text-[11px] font-semibold" :class="etapaCor(pedidoItem)">{{ etapaRotulo(pedidoItem) }}</span>
-          <span class="font-semibold">{{ contaDe(pedidoItem) }} · {{ PLATAFORMA_NOME[plataformaKey(pedidoItem.plataforma)] || pedidoItem.plataforma || '—' }}</span>
+          <span class="font-semibold">{{ contaDe(pedidoItem) }} · {{ nomePlataforma(pedidoItem.plataforma) || '—' }}</span>
           <span class="text-muted-foreground">pedido de {{ ddmmaaaa(pedidoItem.data) }}<template v-if="pedidoItem.dias_em_devolucao != null"> · em devolução há {{ pedidoItem.dias_em_devolucao }} dia(s)</template></span>
           <label v-if="canEdit && situacoesBling.length" class="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-[11px]" title="Muda a situação do pedido no Bling na hora (vale pro pedido inteiro). Não resolve a devolução: pra tirar da lista é o Resolver.">
             Bling:
@@ -2026,7 +2084,7 @@ const lidoHa = computed(() => {
                 ref="chamadoRef"
                 :key="pedidoItem.pedido_bling || ''"
                 :pedido="pedidoItem.pedido_bling || ''"
-                :plataforma="PLATAFORMA_NOME[plataformaKey(pedidoItem.plataforma)] || pedidoItem.plataforma || ''"
+                :plataforma="plataformaDoChamado(pedidoItem.plataforma)"
                 :can-edit="canEdit"
                 :linhas="linhasPrevia"
                 :link-envio="envioDaJanela"

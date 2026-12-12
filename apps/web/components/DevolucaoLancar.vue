@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import { erroLinkMega } from '~/lib/linkMega'
+import { usePlataformas } from '~/composables/usePlataformas'
 
 const props = defineProps<{
   // Nº do pedido no Bling — a janela é de UM pedido.
@@ -254,7 +255,19 @@ const MOTIVOS_DEVOLUCAO = [
 
 const TECNICOS = ['SmarPlay', 'Bogota', 'Shark', 'Cybercell', 'Factor', 'Ozarias'] as const
 
-const PLAT_NOME: Record<string, string> = { ml: 'ML', tiktok: 'TikTok', shopee: 'Shopee', amazon: 'Amazon' }
+// M-770 (11/12/2026): o nome vem de Cadastros › Plataforma pelo código (com os apelidos de antes:
+// 'mercado livre'/'meli' → ml, 'tik tok' → tiktok); fora do cadastro, o código em MAIÚSCULAS.
+const _plataformas = usePlataformas()
+function codigoDoChamado(p: string): string {
+  const s = p.trim().toLowerCase()
+  const doCadastro = _plataformas.lista().find((x) => x.codigo.toLowerCase() === s || x.nome.trim().toLowerCase() === s)
+  if (doCadastro) return doCadastro.codigo
+  if (s.includes('mercado') || s.includes('meli')) return 'ml'
+  if (s.includes('shopee')) return 'shopee'
+  if (s.includes('tiktok') || s.includes('tik tok')) return 'tiktok'
+  if (s.includes('amazon')) return 'amazon'
+  return s
+}
 
 // ── padrão visual da janela (pages/devolucoes-novo.vue) ──────────────────────
 // `truncate`: na grade de 4 colunas o rótulo não pode quebrar em duas linhas (desalinha os campos).
@@ -358,9 +371,12 @@ function numTexto(v: number | null | undefined): string {
 }
 
 // ── chamado / senha (texto curto do cartão) ──────────────────────────────────
+function platCodigo(row: DevolutionRow): string {
+  return codigoDoChamado(row.chamado_plataforma || 'ml')
+}
 function platNome(row: DevolutionRow): string {
-  const p = (row.chamado_plataforma || 'ml').toLowerCase()
-  return PLAT_NOME[p] || p.toUpperCase()
+  const p = platCodigo(row)
+  return _plataformas.nome(p, p.toUpperCase())
 }
 // Mensagem ao comprador pedindo a senha (Vinicius 22/09). Shopee pela API e,
 // desde 29/09, TikTok pelo robô do Mac dos robôs. No ML a devolução cancela o
@@ -449,7 +465,8 @@ function avisoFotosDepois(row: DevolutionRow): string[] {
   const plat = platNome(row)
   return [
     `A contestação na ${plat} já saiu${contestacaoSaiuEm(row)}, antes destas fotos — e ela só sai uma vez.`,
-    plat === 'Shopee'
+    // pelo CÓDIGO: o nome do cadastro pode mudar ("Shopee BR")
+    platCodigo(row) === 'shopee'
       ? 'As fotos ficam guardadas aqui. Se a Shopee pedir prova extra, elas vão junto.'
       : 'As fotos ficam guardadas aqui. Pra mandar, use a Réplica manual na aba Chamados.',
   ]
@@ -459,7 +476,7 @@ function avisoFotosDepois(row: DevolutionRow): string[] {
 // caso de 15/09 (motivo deixou de pedir chamado); os outros são a troca entre
 // dois motivos que abrem chamado — o que aconteceu depende de onde a contestação
 // antiga estava (services/chamados_devolucao.trocar_motivo_chamado).
-function showTrocaMotivoToast(desfecho: string | null | undefined, plat: string) {
+function showTrocaMotivoToast(desfecho: string | null | undefined, plat: string, codigo: string) {
   if (!desfecho) return
   if (desfecho === 'encerrado') {
     pushToast({
@@ -503,7 +520,8 @@ function showTrocaMotivoToast(desfecho: string | null | undefined, plat: string)
       title: 'Contestação anterior já está na plataforma',
       lines: [
         `O ${plat} não aceita uma segunda contestação pela API: o chamado é o mesmo, com o relato novo registrado no histórico.`,
-        plat === 'ML'
+        // pelo CÓDIGO: o nome do cadastro pode mudar ("Mercado Livre")
+        codigo === 'ml'
           ? 'Responda na mediação com o relato novo — pela réplica da aba Chamados ou no painel do ML.'
           : 'Responda você no caso aberto no Seller Center com o relato novo e as fotos.',
       ],
@@ -1810,7 +1828,7 @@ async function enviarPatch(c: Cartao, extra: PatchExtra, estoque: boolean) {
     c.erro = null
     // Troca de motivo com chamado aberto (21/09): o backend diz o que fez com o
     // chamado e a pessoa vê na hora — o detalhe fica no histórico do chamado.
-    showTrocaMotivoToast(updated.chamado_troca_motivo, platNome(updated))
+    showTrocaMotivoToast(updated.chamado_troca_motivo, platNome(updated), platCodigo(updated))
     if (updated.bling_stock_result) showStockToast(updated.bling_stock_result, salvo.id, updated)
     else pushToast({ kind: 'success', title: 'Lançamento salvo', lines: [`${updated.sku || '—'} · pedido ${updated.pedido_bling || '—'}`] }, 2500)
     agendarConferencia()

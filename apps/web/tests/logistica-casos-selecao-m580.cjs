@@ -53,8 +53,30 @@ const ler = (rel) => fs.readFileSync(path.resolve(__dirname, rel), 'utf8')
 
 const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) }) })
 const libs = new Map()
+// M-766/M-767 (11/12/2026): o cadastro de plataformas (Cadastros › Contas › Plataforma) de mentira,
+// com as 11 de reserva — nunca o arquivo real (~/composables/usePlataformas lê o servidor).
+const PLATAFORMAS_CADASTRO = Vue.ref([
+  ['ml', 'ML'], ['shopee', 'Shopee'], ['amazon', 'Amazon'], ['aliexpress', 'AliExpress'], ['temu', 'Temu'],
+  ['tiktok', 'TikTok'], ['shein', 'Shein'], ['magalu', 'Magalu'], ['carrefour', 'Carrefour'], ['netshoes', 'Netshoes'], ['site', 'Site'],
+].map(([codigo, nome], i) => ({ codigo, nome, ordem: i + 1, simbolo: '' })))
+const codigoDaPlataformaFalso = (v) => { const k = String(v ?? '').toLowerCase().replace(/\s+/g, ''); return k === 'mercadolivre' ? 'ml' : k }
+const PLATAFORMAS_FALSO = {
+  codigoDaPlataforma: codigoDaPlataformaFalso,
+  usePlataformas: () => {
+    const achar = (c) => PLATAFORMAS_CADASTRO.value.find((p) => p.codigo === codigoDaPlataformaFalso(c))
+    return {
+      lista: () => PLATAFORMAS_CADASTRO.value,
+      nome: (c, padrao) => achar(c)?.nome ?? (padrao ?? String(c ?? '')),
+      ordem: (c) => achar(c)?.ordem ?? 9999,
+      simbolo: (c) => achar(c)?.simbolo ?? '',
+      carregado: Vue.ref(true),
+      carregar: async () => {},
+    }
+  },
+}
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
+  if (nome === '~/composables/usePlataformas') return PLATAFORMAS_FALSO
   if (nome === 'vue') return Vue
   const m = /^~\/(lib|composables)\/(.+)$/.exec(nome)
   if (!m) return require(nome)
@@ -298,8 +320,9 @@ async function incluir(t, numero) {
   const campos = modal.querySelectorAll('input')
   await t.digitar(campos[0], '2026-12-05') // Data
   await t.digitar(campos[2], numero) // Pedido Marketplace
-  await t.digitar(campos[3], 'Mercado Livre') // Plataforma
-  await t.digitar(campos[4], 'teste') // Conta
+  // M-767: a Plataforma do caso é lista; a opção "ML" grava "Mercado Livre", como hoje.
+  await t.escolher(modal.querySelector('[data-campo="caso-plataforma"]'), 'Mercado Livre') // Plataforma
+  await t.digitar(campos[3], 'teste') // Conta
   await t.clicar([...modal.querySelectorAll('button')].find((b) => texto(b) === 'Salvar'))
   assert.equal(tituloModal(), null, 'o "Novo caso" fechou')
 }
@@ -520,7 +543,7 @@ async function incluirOsTres(t) {
     await marcar(t, 'TESTE-0003')
     await t.clicar(t.aba('Shopee'))
     assert.equal(t.contador(), '1 caso · 0 selecionados', 'trocar de aba limpa')
-    await t.clicar(t.aba('Mercado Livre'))
+    await t.clicar(t.aba('ML')  /* M-766: a aba tem o Nome do cadastro */)
     assert.equal(t.contador(), '9 casos · 0 selecionados')
     assert.deepEqual(t.marcados(), [], 'nada volta marcado')
     // (g) Selecionar todos (A acompanhar) e o × logo depois

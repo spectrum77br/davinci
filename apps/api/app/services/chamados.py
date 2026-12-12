@@ -32,6 +32,8 @@ não altera; Devolução ficou em branco (sem padrão).
 from __future__ import annotations
 
 import re
+import unicodedata
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
@@ -223,17 +225,42 @@ def apelidos_da_plataforma(plat: str) -> tuple[str, ...]:
     return PLATAFORMAS_SELLER_CENTER.get(plat, (plat,))
 
 
-def plataforma_canonica(plat: str | None) -> str:
-    """Um nome só por plataforma no filtro da aba Chamados. 28/09 (Vinicius): o
-    filtro mostrava "ml" e "mercado livre" como duas opções — a coluna guarda a
+def _chave_plataforma(texto: object) -> str:
+    """Minúsculo, sem acento e sem espaço sobrando — só para RECONHECER a plataforma."""
+    s = unicodedata.normalize("NFKD", str(texto or ""))
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    return " ".join(s.lower().split())
+
+
+def plataforma_canonica(
+    plat: str | None, plataformas: Iterable[tuple[str, str]] | None = None
+) -> str:
+    """Uma chave só por plataforma no filtro e nas abas de Chamados. 28/09 (Vinicius):
+    o filtro mostrava "ml" e "mercado livre" como duas opções — a coluna guarda a
     plataforma como cada caminho gravou (Logística/Devolução "ml", outros por
-    extenso) — e cada uma escondia metade dos chamados do Mercado Livre."""
+    extenso) — e cada uma escondia metade dos chamados do Mercado Livre.
+
+    M-771 (11/12/2026): a chave é o CÓDIGO do cadastro de plataformas (ml, shopee,
+    tiktok, amazon, temu...). Reconhece o código, os apelidos de hoje
+    (ml/meli/mercadolivre/mercado livre; tik tok/tiktok shop) e o Nome do cadastro
+    (`plataformas`: pares (código, nome), lidos uma vez por consulta). Não
+    reconhecido: como antes — minúsculas, sem os espaços das pontas e COM os do
+    meio ("melhor envio"). Nada gravado muda: só a chave."""
     p = (plat or "").strip().lower()
+    if not p:
+        return p
+    cadastro = [(str(c or "").strip().lower(), str(n or "")) for c, n in (plataformas or ())]
+    if p in {c for c, _ in cadastro if c}:
+        return p
     if p in PLATAFORMA_ML:
-        return "mercado livre"
-    for nome, aceitas in PLATAFORMAS_SELLER_CENTER.items():
+        return "ml"
+    for codigo, aceitas in PLATAFORMAS_SELLER_CENTER.items():
         if p in aceitas:
-            return nome
+            return codigo
+    chave = _chave_plataforma(p)
+    for codigo, nome in cadastro:
+        if codigo and (chave == _chave_plataforma(codigo) or chave == _chave_plataforma(nome)):
+            return codigo
     return p
 
 

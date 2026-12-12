@@ -44,8 +44,30 @@ function sfc(rel) {
 
 const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) }) })
 const libs = new Map()
+// M-766/M-767 (11/12/2026): o cadastro de plataformas (Cadastros › Contas › Plataforma) de mentira,
+// com as 11 de reserva — nunca o arquivo real (~/composables/usePlataformas lê o servidor).
+const PLATAFORMAS_CADASTRO = Vue.ref([
+  ['ml', 'ML'], ['shopee', 'Shopee'], ['amazon', 'Amazon'], ['aliexpress', 'AliExpress'], ['temu', 'Temu'],
+  ['tiktok', 'TikTok'], ['shein', 'Shein'], ['magalu', 'Magalu'], ['carrefour', 'Carrefour'], ['netshoes', 'Netshoes'], ['site', 'Site'],
+].map(([codigo, nome], i) => ({ codigo, nome, ordem: i + 1, simbolo: '' })))
+const codigoDaPlataformaFalso = (v) => { const k = String(v ?? '').toLowerCase().replace(/\s+/g, ''); return k === 'mercadolivre' ? 'ml' : k }
+const PLATAFORMAS_FALSO = {
+  codigoDaPlataforma: codigoDaPlataformaFalso,
+  usePlataformas: () => {
+    const achar = (c) => PLATAFORMAS_CADASTRO.value.find((p) => p.codigo === codigoDaPlataformaFalso(c))
+    return {
+      lista: () => PLATAFORMAS_CADASTRO.value,
+      nome: (c, padrao) => achar(c)?.nome ?? (padrao ?? String(c ?? '')),
+      ordem: (c) => achar(c)?.ordem ?? 9999,
+      simbolo: (c) => achar(c)?.simbolo ?? '',
+      carregado: Vue.ref(true),
+      carregar: async () => {},
+    }
+  },
+}
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
+  if (nome === '~/composables/usePlataformas') return PLATAFORMAS_FALSO
   if (nome === 'vue') return Vue
   const m = /^~\/lib\/(.+)$/.exec(nome)
   if (!m) return require(nome)

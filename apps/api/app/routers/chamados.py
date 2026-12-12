@@ -171,6 +171,7 @@ from app.services.excluir_varios import MOTIVO_FALHA as MOTIVO_FALHA_LOTE
 from app.services.excluir_varios import MOTIVO_LIMITE as MOTIVO_LIMITE_LOTE
 from app.services.excluir_varios import conferir_varios, id_uuid
 from app.services.excluir_varios import motivo_de as motivo_do_lote
+from app.services.plataformas import plataformas_do_cadastro
 from app.services.texto_html import limpar_html
 from app.worker_pool import get_arq_ui_pool
 
@@ -1039,12 +1040,29 @@ async def list_chamados(
         conds.append(Chamado.resolvido.is_(True))
     if origem and origem in ORIGENS:
         conds.append(Chamado.origem == origem)
+    # M-771 (11/12/2026): a chave de cada plataforma é o CÓDIGO do cadastro
+    # (Cadastros › Contas › Plataforma, lido uma vez aqui): opções do filtro,
+    # totais das abas e o próprio filtro.
+    cadastro = [(p["codigo"], p["nome"]) for p in await plataformas_do_cadastro(session)]
+
+    def canonica(p: str | None) -> str:
+        return svc.plataforma_canonica(p, cadastro)
+
     cond_plataforma = None
     if plataforma:
-        # "ml" e "mercado livre" são a mesma plataforma (28/09)
-        cond_plataforma = func.lower(func.trim(func.coalesce(Chamado.plataforma, ""))).in_(
-            svc.apelidos_da_plataforma(plataforma)
+        # "ml" e "mercado livre" são a mesma plataforma (28/09). Aceita o código e
+        # os valores antigos ("mercado livre", links e filtros guardados) e casa
+        # TODO texto gravado cuja canônica é a pedida — o mesmo número da aba.
+        pedida = canonica(plataforma)
+        texto_gravado = func.coalesce(Chamado.plataforma, "")
+        textos = sorted(
+            {
+                t
+                for t in (await session.execute(select(texto_gravado).distinct())).scalars()
+                if canonica(t) == pedida
+            }
         )
+        cond_plataforma = texto_gravado.in_(textos) if textos else false()
         conds.append(cond_plataforma)
     if conta and conta.strip():
         # Filtro por conta (Eduardo 15/09: "ex. ML Aguiar 2").
@@ -1081,11 +1099,7 @@ async def list_chamados(
     if equipe is not None:
         q_plataformas = q_plataformas.where(equipe)
     plataformas = sorted(
-        {
-            svc.plataforma_canonica(p)
-            for p in (await session.execute(q_plataformas)).scalars()
-            if (p or "").strip()
-        }
+        {canonica(p) for p in (await session.execute(q_plataformas)).scalars() if (p or "").strip()}
     )
     # Contas do dropdown: só as da plataforma filtrada (quando há uma), uma
     # por nome ignorando caixa, na grafia que aparece na linha.
@@ -1109,8 +1123,8 @@ async def list_chamados(
         .group_by(nome_plataforma)
     ):
         if p:
-            canonica = svc.plataforma_canonica(p)
-            plataforma_totais[canonica] = plataforma_totais.get(canonica, 0) + int(n)
+            chave = canonica(p)
+            plataforma_totais[chave] = plataforma_totais.get(chave, 0) + int(n)
     return ChamadoPage(
         items=await _to_out(session, rows),
         total=total,

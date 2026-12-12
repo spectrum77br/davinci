@@ -168,8 +168,8 @@ async def test_create_preenche_do_pedido_e_lista_status_atual(client, make_user,
     assert body["total"] == 2
     por_pedido = {i["pedido_bling"]: i for i in body["items"]}
     assert por_pedido["293000"]["status_bling_atual"] == "Problemas"
-    # "ml" e "mercado livre" viram uma opção só no filtro (28/09)
-    assert body["plataformas"] == ["mercado livre"]
+    # "ml" e "mercado livre" viram uma opção só no filtro (28/09); M-771: a chave é o código
+    assert body["plataformas"] == ["ml"]
     assert body["contas"] == ["aguiar"]
 
     # filtro por conta (Eduardo 15/09: "ex. ML Aguiar 2") — sem caixa
@@ -206,7 +206,7 @@ async def test_filtro_junta_ml_e_mercado_livre(client, make_user, auth_as, db):
                        pedido_bling=f"p-{conta}"))
     await db.commit()
     body = (await client.get("/api/chamados")).json()
-    assert body["plataformas"] == ["mercado livre", "tiktok"]
+    assert body["plataformas"] == ["ml", "tiktok"]  # M-771: o código
     for valor in ("mercado livre", "ml", "MERCADO LIVRE"):
         r = (await client.get("/api/chamados", params={"plataforma": valor})).json()
         assert r["total"] == 2, valor
