@@ -100,7 +100,12 @@ onBeforeUnmount(() => window.removeEventListener('message', aoMensagem))
 // quadro, que volta para a subaba de entrada (pedidos2.js). Na primeira visita o quadro ainda não existe: ele já nasce
 // nela. A entrada pelo "V número" (aoMensagem acima) não avisa: o quadro já recebeu o pedido e abre a subaba Pedidos.
 watch(atual, (caminho, antes) => {
-  if (caminho !== PEDIDOS || antes === PEDIDOS) return
+  // A troca do "V número" não chegou à Pedidos (outra tela no meio): a próxima entrada volta a avisar.
+  if (caminho !== PEDIDOS) {
+    entradaPeloPedido = false
+    return
+  }
+  if (antes === PEDIDOS) return
   if (entradaPeloPedido) {
     entradaPeloPedido = false
     return

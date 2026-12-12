@@ -185,6 +185,15 @@ async function principal() {
       rota.path = '/erp-pedidos'
       await Vue.nextTick()
       assert.deepEqual(r.enviados.map((e) => e[1].tipo), ['erp-abrir-pedido', 'erp-entrou-pedidos', 'erp-abrir-pedido', 'erp-entrou-pedidos'])
+      // A troca do "V número" parou em outra tela (outro clique no meio): a próxima entrada pelo menu avisa.
+      rota.path = '/erp-produtos'
+      await Vue.nextTick()
+      ouvir({ origin: ORIGEM, data: { tipo: 'erp-abrir-pedido', numero: '310856' } })
+      rota.path = '/dashboard'
+      await Vue.nextTick()
+      rota.path = '/erp-pedidos'
+      await Vue.nextTick()
+      assert.deepEqual(r.enviados.slice(-2).map((e) => e[1].tipo), ['erp-abrir-pedido', 'erp-entrou-pedidos'])
     }
   }
 

@@ -606,11 +606,11 @@ function pvVideoCell(s,qual){
 // A NF produto de cada pedido da página, a MESMA da Notas fiscais / Faturamento NF (o `nf_produto` do Pós Vendas do
 // DaVinci, casando pelo número do pedido no Bling e, sem ele, pelo número na plataforma: o "Pedido marketplace"). Uma
 // leitura para os pedidos da página à vista, só com a coluna ligada; de novo só quando a página muda ou no Atualizar
-// (a nota não muda a cada minuto) e, depois de uma falha, sozinha no minuto seguinte. Os da leitura anterior ficam na
+// (a nota não muda a cada minuto) e, depois de uma falha (não a da permissão), no 1º desenho do minuto seguinte. Os da leitura anterior ficam na
 // tela até a nova chegar. Sem a permissão ou fora do ar: "—" com o motivo na dica. Os botões baixam pelas rotas de
 // sempre (GET /api/notas-fiscais/pos-vendas/nota/<id>/xml e /pdf).
 const PV_NOTA_ROTA='/api/notas-fiscais/pos-vendas/notas-produto';
-const PV_NOTA_ERRO='Não foi possível ler a nota agora. Tenta de novo sozinho em 1 minuto (ou no Atualizar).';
+const PV_NOTA_ERRO='Não foi possível ler a nota agora. Clique em Atualizar para tentar de novo.';
 const PV_NOTA_SEM_PERMISSAO='Sem a permissão Notas fiscais "ver" no DaVinci.';
 const PV_NOTA_SEM_LEITURA='Envio longe dos outros pedidos desta página: a nota não foi lida. Filtre por período para ver.';
 const PV_NOTA_DE_NOVO=60000;
@@ -620,7 +620,7 @@ const pvNfObj=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{};
 function pvNfEnsure(){
  if(!storeSales)return;
  const numeros=pvNfNumeros(),key=`${pvNf.gen}|${numeros.join(',')}`;
- if(key===pvNf.key&&!(pvNf.state==='erro'&&Date.now()-pvNf.erroEm>=PV_NOTA_DE_NOVO))return;
+ if(key===pvNf.key&&!(pvNf.state==='erro'&&pvNf.erro!==PV_NOTA_SEM_PERMISSAO&&Date.now()-pvNf.erroEm>=PV_NOTA_DE_NOVO))return;
  const seq=++pvNf.seq;
  if(!numeros.length){pvNf={...pvNf,key,state:'ok',pedidos:{},porBling:{},semLeitura:new Set(),seq};return;}
  pvNf={...pvNf,key,state:pvNf.state==='ok'?'ok':'loading',seq};
@@ -634,12 +634,12 @@ function pvNfEnsure(){
  }).catch(e=>{if(seq===pvNf.seq)pvNf={...pvNf,state:'erro',erro:e?.message===PV_NOTA_SEM_PERMISSAO?PV_NOTA_SEM_PERMISSAO:PV_NOTA_ERRO,erroEm:Date.now(),pedidos:{},porBling:{},semLeitura:new Set()};})
  .finally(()=>{if(seq===pvNf.seq&&pvOnList())pvRender();});
 }
-// A nota do pedido do Bling da linha; sem ela, a do número na plataforma (o DaVinci só a manda quando esse número é de
-// um pedido só do Bling: num reenvio, cada linha fica com a sua).
+// A nota do pedido do Bling da linha (num reenvio, cada linha fica com a sua; o que ainda não saiu, sem nota). A linha
+// sem número do Bling fica com a do número na plataforma (o DaVinci só a manda quando ele é de um pedido só do Bling).
 const pvNfOf=s=>{
  if(pvPresencial(s))return null;
  const ok=n=>n&&typeof n==='object'&&n.nota_id?n:null;
- return ok(s?.bling_number?pvNf.porBling[String(s.bling_number).trim()]:null)||ok(pvNf.pedidos[String(s?.number??'').trim()]);
+ return s?.bling_number?ok(pvNf.porBling[String(s.bling_number).trim()]):ok(pvNf.pedidos[String(s?.number??'').trim()]);
 };
 const pvCnpj=v=>{const d=String(v??'').replace(/\D/g,'');return d.length===14?`${d.slice(0,2)}.${d.slice(2,5)}.${d.slice(5,8)}/${d.slice(8,12)}-${d.slice(12)}`:String(v??'');};
 // A dica: "NF produto 1355 · COMERCIAL NASCIMENTO · CNPJ 67.568.697/0001-72" (e, casada pelo CPF, como a Notas fiscais diz).

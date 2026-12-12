@@ -1084,10 +1084,17 @@ async def notas_produto_dos_pedidos(
         )
     if not numeros:
         return NotasProdutoOut(pedidos={})
-    # O Pós Vendas lista pelo dia de envio: só os dias desses pedidos.
-    envios = (
+    lojas_equipe = await _lojas_da_equipe(session, user)
+    if lojas_equipe is not None and not lojas_equipe:
+        return NotasProdutoOut(pedidos={})
+    cerca = [BlingOrder.loja.in_(lojas_equipe)] if lojas_equipe is not None else []
+    # O Pós Vendas lista pelo dia de envio: só os dias desses pedidos. As
+    # janelas saem dos dias de todos (como o Pós Vendas do período, que casa
+    # as notas com os pedidos de todas as equipes antes da cerca); a cerca vale
+    # na resposta (as linhas do Pós Vendas já vêm cercadas) e em `sem_leitura`.
+    envios_todos = (
         await session.execute(
-            select(BlingOrder.numeroloja, BlingOrder.em_andamento_data)
+            select(BlingOrder.numeroloja, BlingOrder.em_andamento_data, BlingOrder.loja)
             .where(
                 BlingOrder.numeroloja.in_(numeros),
                 BlingOrder.em_andamento_data.is_not(None),
@@ -1096,15 +1103,34 @@ async def notas_produto_dos_pedidos(
             .distinct()
         )
     ).all()
-    envios = [(mk, dia) for mk, dia in envios if dia is not None]
+    # Quantos pedidos do Bling cada número na plataforma tem, enviados ou não
+    # (o reenvio que ainda não saiu não herda a nota do original).
+    pedidos_do_mk = dict(
+        (
+            await session.execute(
+                select(BlingOrder.numeroloja, func.count(BlingOrder.numero.distinct()))
+                .where(
+                    BlingOrder.numeroloja.in_(numeros),
+                    BlingOrder.numero.is_not(None),
+                    *cerca,
+                )
+                .group_by(BlingOrder.numeroloja)
+            )
+        ).all()
+    )
+    envios = [(mk, dia) for mk, dia, _ in envios_todos if dia is not None]
+    envios_da_equipe = [
+        (mk, dia)
+        for mk, dia, loja in envios_todos
+        if dia is not None and (lojas_equipe is None or loja in lojas_equipe)
+    ]
     janelas = _janelas_de_envio([dia for _, dia in envios])
     # As mais recentes primeiro (o pedido que está na tela costuma ser recente).
     lidas = janelas[::-1][:_NOTAS_PRODUTO_MAX_JANELAS]
     com_leitura = {
-        mk for mk, dia in envios if any(de <= dia <= ate for de, ate in lidas)
+        mk for mk, dia in envios_da_equipe if any(de <= dia <= ate for de, ate in lidas)
     }
-    sem_leitura = sorted({mk for mk, _ in envios} - com_leitura)
-    lojas_equipe = await _lojas_da_equipe(session, user)
+    sem_leitura = sorted({mk for mk, _ in envios_da_equipe} - com_leitura)
     por_bling: dict[str, PosVendaNfOut] = {}
     nota_do_mk: dict[str, PosVendaNfOut] = {}
     blings_do_mk: dict[str, set[str]] = {}
@@ -1121,7 +1147,9 @@ async def notas_produto_dos_pedidos(
             por_bling.setdefault(linha.pedido_bling, linha.nf_produto)
             nota_do_mk.setdefault(mk, linha.nf_produto)
     pedidos = {
-        mk: nota for mk, nota in nota_do_mk.items() if len(blings_do_mk[mk]) == 1
+        mk: nota
+        for mk, nota in nota_do_mk.items()
+        if len(blings_do_mk[mk]) == 1 and pedidos_do_mk.get(mk, 0) <= 1
     }
     return NotasProdutoOut(pedidos=pedidos, por_bling=por_bling, sem_leitura=sem_leitura)
 

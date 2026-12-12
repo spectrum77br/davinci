@@ -34,13 +34,17 @@ const NOTAS={
  '261130KQCTTCRB':{nota_id:'7b0c4c1e-0000-4000-8000-000000009748',emitente:'KFA COMERCIO VAREJISTA DE CALCADOS LTDA',cnpj:'12345678000190',numero:'9748',valor:3095,data_emissao:'2026-11-29 10:00:00',via:'cpf',xml_guardado:false},
 };
 
+// O número do Bling das linhas da página (pedidos2_dubles.cjs).
+const BLING_DE={'2000016301250687':'310854','261130KQCTTCRB':'311299','2000019863142634':'311214'};
 async function setup(opts={}){
  const dom=new JSDOM(html,{url:`${ORIGEM}/erp?embed=1#orders/store`,runScripts:'outside-only'});doms.add(dom);
  const w=dom.window,d=w.document;
- const r={notas:plain(opts.notas||NOTAS),erro:false,arquivo:null,porBling:{},semLeitura:[]};
+ const r={notas:plain(opts.notas||NOTAS),erro:false,arquivo:null,porBling:{},semLeitura:[],semPorBling:new Set()};
+ // Como o DaVinci: a nota de cada pedido também pelo número do Bling dele (`por_bling`).
+ const porBling=numeros=>Object.fromEntries(numeros.filter(n=>r.notas[n]&&BLING_DE[n]&&!r.semPorBling.has(n)).map(n=>[BLING_DE[n],r.notas[n]]));
  const resposta=(status,data,blob='')=>({ok:status<400,status,headers:{get:()=>null},json:async()=>plain(data),blob:async()=>new w.Blob([blob])});
  const rotas=({u,method,body})=>{
-  if(u.pathname===ROTA&&method==='POST')return r.erro?resposta(r.erro===true?403:r.erro,{detail:{code:'forbidden'}}):resposta(200,{pedidos:Object.fromEntries((body.numeros||[]).filter(n=>r.notas[n]).map(n=>[n,r.notas[n]])),por_bling:r.porBling,sem_leitura:r.semLeitura});
+  if(u.pathname===ROTA&&method==='POST')return r.erro?resposta(r.erro===true?403:r.erro,{detail:{code:'forbidden'}}):resposta(200,{pedidos:Object.fromEntries((body.numeros||[]).filter(n=>r.notas[n]).map(n=>[n,r.notas[n]])),por_bling:{...porBling(body.numeros||[]),...r.porBling},sem_leitura:r.semLeitura});
   const arq=u.pathname.match(/^\/api\/notas-fiscais\/pos-vendas\/nota\/([^/]+)\/(xml|pdf)$/);
   if(arq)return r.arquivo?resposta(...r.arquivo):resposta(200,{},arq[2]==='pdf'?'%PDF':'<nfe/>');
   return null;
@@ -137,8 +141,13 @@ test('M-808: read again only when the page changes or on Atualizar (not on a red
  const x=await setup({guardado:{'erp.pedidos2.colunas':JSON.stringify({nota:true})}});
  x.r.erro=true;x.d.querySelector('[data-pv-refresh]').click();await settle(16);
  let c=x.cell('2000016301250687','Nota');assert.deepEqual([c.textContent,c.title],['—','Sem a permissão Notas fiscais "ver" no DaVinci.']);
+ {// Sem a permissão, não insiste sozinha (só no Atualizar).
+  const n=x.leituras().length,agora=x.w.Date.now;x.w.Date.now=()=>agora()+61000;
+  try{x.d.querySelector('[data-pv-menu="layout"]').click();await settle(12);x.d.querySelector('[data-pv-menu="layout"]').click();await settle(12);}finally{x.w.Date.now=agora;}
+  assert.equal(x.leituras().length,n);
+ }
  x.r.erro=502;x.d.querySelector('[data-pv-refresh]').click();await settle(16);
- c=x.cell('2000016301250687','Nota');assert.deepEqual([c.textContent,c.title],['—','Não foi possível ler a nota agora. Tenta de novo sozinho em 1 minuto (ou no Atualizar).']);
+ c=x.cell('2000016301250687','Nota');assert.deepEqual([c.textContent,c.title],['—','Não foi possível ler a nota agora. Clique em Atualizar para tentar de novo.']);
  // Depois da falha, um redesenho no mesmo minuto não lê; no minuto seguinte, lê de novo sozinho (sem o Atualizar).
  const antes=x.leituras().length;x.r.erro=false;
  x.d.querySelector('[data-pv-menu="layout"]').click();await settle(12);x.d.querySelector('[data-pv-menu="layout"]').click();await settle(12);
@@ -178,7 +187,11 @@ test('M-808 (revisão): the note of the Bling order of the row comes first (por_
  e.d.querySelector('[data-pv-refresh]').click();await settle(16);
  assert.match(e.cell('2000019863142634','Nota').title,/^NF produto 2020 · /,'com nota, o sem_leitura não conta');
  assert.match(e.cell('2000016301250687','Nota').title,/^NF produto 2021 · /);
- assert.match(e.cell('261130KQCTTCRB','Nota').title,/^NF produto 9748 · /,'sem por_bling, a do número na plataforma');
+ assert.match(e.cell('261130KQCTTCRB','Nota').title,/^NF produto 9748 · /);
+ // O reenvio que ainda não saiu: a linha tem o número do Bling e o DaVinci não mandou nota para ele; a do número na
+ // plataforma (de outro pedido do Bling) não vale para ela.
+ e.r.semPorBling=new Set(['261130KQCTTCRB']);e.d.querySelector('[data-pv-refresh]').click();await settle(16);
+ assert.deepEqual([e.cell('261130KQCTTCRB','Nota').textContent,e.cell('261130KQCTTCRB','Nota').querySelector('button')],['—',null]);
  const sem=e.cell('2611SEMNUMERO','Nota');
  assert.deepEqual([sem.textContent,sem.title],['—','Envio longe dos outros pedidos desta página: a nota não foi lida. Filtre por período para ver.']);
  assert.ok(e.leituras().at(-1).body.numeros.includes('2000016301250687'),'manda os números na plataforma');

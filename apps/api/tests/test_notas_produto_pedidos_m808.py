@@ -190,6 +190,29 @@ async def test_reenvio_cada_pedido_do_bling_com_a_sua_nota(
     assert corpo["por_bling"]["874031"]["numero"] == "6031"
     assert corpo["por_bling"]["874032"]["numero"] == "6032"
     assert "MKDUP31" not in corpo["pedidos"]
+    # O reenvio que ainda não saiu (sem dia de envio): o número na plataforma
+    # também não vai em `pedidos` (a linha dele não herda a nota do original).
+    original = _pedido("874035", LOJA_LONDRES, "111.222.333-44", 90)
+    novo = _pedido("874036", LOJA_LONDRES, "111.222.333-44", 90)
+    original.numeroloja = novo.numeroloja = "MKDUP35"
+    novo.em_andamento_data = None
+    db.add_all(
+        [
+            original,
+            novo,
+            _coletada(
+                "6035",
+                pedido="874035",
+                cpf=CPF_A,
+                valor=90,
+                emissao=datetime(2026, 6, 1, 15, tzinfo=UTC),
+            ),
+        ]
+    )
+    await db.commit()
+    r = await client.post(ROTA, json={"numeros": ["MKDUP35"]})
+    assert r.json()["por_bling"]["874035"]["numero"] == "6035"
+    assert r.json()["pedidos"] == {}
     # O pedido de um só pedido do Bling continua nos dois.
     assert corpo["pedidos"]["MK874001"]["numero"] == "6001"
     assert corpo["por_bling"]["874001"] == corpo["pedidos"]["MK874001"]
@@ -218,6 +241,14 @@ async def test_teto_de_leituras(
     assert r.status_code == 200, r.text
     assert r.json() == {"pedidos": {}, "por_bling": {}, "sem_leitura": sorted(TODOS_MK)}
     assert leituras == []
+    # A cerca de equipe vale também aqui: o pedido de outra equipe não aparece.
+    auth_as(cenario["londres"])
+    r = await client.post(ROTA, json={"numeros": TODOS_MK})
+    assert r.json()["sem_leitura"] == ["MK874001", "MK874004", "MK874005", "MK874011"]
+    auth_as(cenario["sem_loja"])
+    r = await client.post(ROTA, json={"numeros": TODOS_MK})
+    assert r.json() == {"pedidos": {}, "por_bling": {}, "sem_leitura": []}
+    auth_as(cenario["admin"])
     monkeypatch.setattr(nf_router, "_NOTAS_PRODUTO_MAX_JANELAS", 8)
     r = await client.post(ROTA, json={"numeros": TODOS_MK})
     assert r.json()["sem_leitura"] == [] and len(leituras) == 1
