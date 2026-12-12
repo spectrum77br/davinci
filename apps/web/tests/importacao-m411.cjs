@@ -158,7 +158,7 @@ async function abrir({ cat = 'celular', auth = { isAdmin: true, user: { role: 'a
   const raiz = document.createElement('main')
   document.body.appendChild(raiz)
   const app = Vue.createApp({ render: () => Vue.h(Vue.Suspense, null, { default: () => Vue.h(Pagina) }) })
-  for (const n of ['PageHeader', 'CertificacoesPainel', 'ImportacaoCaixas', 'ImportacaoLotePainel', 'ImportacaoLotes']) app.component(n, { render: () => null })
+  for (const n of ['PageHeader', 'CertificacoesPainel', 'ImportacaoCaixas', 'ImportacaoLotePainel', 'ImportacaoLotes', 'GerenteArea']) app.component(n, { render: () => null }) // M-803: + GerenteArea
   const avisos = []
   app.config.warnHandler = (m) => avisos.push(m)
   app.mount(raiz)

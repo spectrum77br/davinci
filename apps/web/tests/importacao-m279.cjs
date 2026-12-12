@@ -214,6 +214,8 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
   app.component('ImportacaoLotePainel', { render: () => null })
   // M-280: a aba Lote (testada em tests/importacao-m280.cjs).
   app.component('ImportacaoLotes', { render: () => null })
+  // M-803 (11/12/2026): o Gerente da Compras (a 1ª aba de cima); aqui só o dublê.
+  app.component('GerenteArea', { render: () => null })
   app.config.warnHandler = (msg) => avisos.push(msg)
   const html = await renderToString(app)
   assert.deepEqual(avisos, [], `${cat}: render sem aviso do Vue`)
@@ -225,6 +227,7 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
     app2.component('ImportacaoCaixas', { render: () => null })
     app2.component('ImportacaoLotePainel', { props: ['lote'], render() { return Vue.h('aside', { 'data-painel-lote': this.lote.id }) } })
     app2.component('ImportacaoLotes', { render: () => null })
+    app2.component('GerenteArea', { render: () => null })
     return new JSDOM(await renderToString(app2), { pretendToBeVisual: true }).window.document
   }
   return { doc: new JSDOM(html, { pretendToBeVisual: true }).window.document, estado: caixa.estado, chamadas, deNovo, servidor, montados: [...montados], desmontados: [...desmontados] }

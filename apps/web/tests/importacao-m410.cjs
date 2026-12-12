@@ -216,7 +216,8 @@ async function abrir({ guardado = {}, manter = false } = {}) {
     definePageMeta: () => {},
     useApi: () => ({ api, url: (u) => u }),
     useAuthStore: () => ({ isAdmin: true, user: { role: 'admin', permissions: {} } }),
-    useRoute: () => ({ query: {} }),
+    // M-803 (11/12/2026): sem ?cat= a tela abre no Gerente; aqui o assunto é o Celular (o link direto).
+    useRoute: () => ({ query: { cat: 'celular' } }),
     useRouter: () => ({ replace: async () => {} }),
     useToasts: () => ({ success() {}, error() {}, info() {}, warning() {} }),
     onBeforeUnmount: Vue.onBeforeUnmount,
@@ -236,6 +237,8 @@ async function abrir({ guardado = {}, manter = false } = {}) {
   app.component('PageHeader', { props: ['title'], render() { return Vue.h('h1', this.title) } })
   app.component('CertificacoesPainel', { render: () => null })
   app.component('ImportacaoLotes', { emits: ['total'], render: () => null })
+  // M-803: o Gerente da Compras (a aba de cima); aqui só o dublê.
+  app.component('GerenteArea', { props: ['area', 'aba'], emits: ['update:aba'], render: () => null })
   app.component('ImportacaoLotePainel', { props: ['lote', 'produtos', 'pecas'], render() { return Vue.h('aside', { 'data-painel': this.lote.id }, [`${this.produtos} produtos ${this.pecas} peças`, Vue.h('input', { 'data-lote': this.lote.id })]) } })
   const avisos = []
   app.config.warnHandler = (m) => avisos.push(m)

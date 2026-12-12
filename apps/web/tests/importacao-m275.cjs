@@ -1280,6 +1280,8 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
       app.component('ImportacaoCaixas', { render: () => null })
       // M-280: a aba Lote (testada em tests/importacao-m280.cjs).
       app.component('ImportacaoLotes', { render: () => null })
+      // M-803 (11/12/2026): o Gerente da Compras (a 1ª aba de cima); aqui só o dublê.
+      app.component('GerenteArea', { render: () => null })
       app.component('ImportacaoLotePainel', {
         props: ['lote', 'produtos', 'pecas', 'vigiando', 'api', 'onAtualizado', 'onFechamento', 'onExcluido', 'onErro', 'onRecarregar'],
         emits: ['fechar'],

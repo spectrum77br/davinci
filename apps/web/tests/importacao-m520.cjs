@@ -193,6 +193,8 @@ async function abrir(cat) {
   app.component('PageHeader', { props: ['title'], render() { return Vue.h('h1', this.title) } })
   app.component('CertificacoesPainel', { render: () => null })
   app.component('ImportacaoLotes', { emits: ['total'], render: () => null })
+  // M-803 (11/12/2026): o Gerente da Compras (a 1ª aba de cima); aqui só o dublê.
+  app.component('GerenteArea', { render: () => null })
   app.component('ImportacaoLotePainel', { props: ['lote'], render() { return Vue.h('aside', { 'data-painel': this.lote.id }) } })
   const avisos = []
   app.config.warnHandler = (m) => avisos.push(m)

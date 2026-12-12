@@ -203,6 +203,8 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
     app.component('ImportacaoLotePainel', { render: () => null })
     // M-280: a aba Lote (testada em tests/importacao-m280.cjs).
     app.component('ImportacaoLotes', { render: () => null })
+    // M-803 (11/12/2026): o Gerente da Compras (a 1ª aba de cima); aqui só o dublê.
+    app.component('GerenteArea', { render: () => null })
     app.config.warnHandler = (msg) => avisos.push(msg)
   }
   const app = Vue.createSSRApp({

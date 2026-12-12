@@ -157,7 +157,8 @@ const PRAZO = { celular: 30, eletro: 120, mala: 120 }
     definePageMeta: () => {},
     useApi: () => ({ api, url: (u) => u }),
     useAuthStore: () => ({ isAdmin: true, user: { role: 'admin', permissions: {} } }),
-    useRoute: () => ({ query: {} }),
+    // M-803 (11/12/2026): sem ?cat= a tela abre no Gerente; aqui o assunto é o Celular (o link direto).
+    useRoute: () => ({ query: { cat: 'celular' } }),
     useRouter: () => ({ replace: async () => {} }),
     useToasts: () => ({ success() {}, error() {}, info() {}, warning() {} }),
     onBeforeUnmount: Vue.onBeforeUnmount,
@@ -176,6 +177,8 @@ const PRAZO = { celular: 30, eletro: 120, mala: 120 }
   app.component('PageHeader', carregar(CABECALHO))
   for (const n of ['CertificacoesPainel', 'ImportacaoCaixas', 'ImportacaoLotePainel']) app.component(n, { render: () => null })
   app.component('ImportacaoLotes', { emits: ['total'], render: () => Vue.h('div', { 'data-aba-lote': '' }) })
+  // M-803: o Gerente da Compras (a aba de cima); aqui só o dublê.
+  app.component('GerenteArea', { props: ['area', 'aba'], emits: ['update:aba'], render: () => Vue.h('div', { 'data-gerente': '' }) })
   const avisos = []
   app.config.warnHandler = (m) => avisos.push(m)
   app.mount(raiz)
@@ -194,7 +197,8 @@ const PRAZO = { celular: 30, eletro: 120, mala: 120 }
   assert.ok(chamadas.includes('GET /api/importacao/categoria-counts'), 'a contagem (que cria as linhas novas) continua lida')
   // M-517 (05/12/2026): "Importação" virou "Compras" no título e na sub-aba (mesmo lugar, mesma ordem).
   assert.equal(raiz.firstElementChild.firstElementChild.querySelector('h1')?.textContent, 'Compras')
-  assert.deepEqual(fileira(0).map(texto), ['Celular', 'Eletro', 'Mala', 'Lote'])
+  // M-803: o Gerente na frente; os departamentos e o Lote em A–Z.
+  assert.deepEqual(fileira(0).map(texto), ['Gerente', 'Celular', 'Eletro', 'Lote', 'Mala'])
   assert.deepEqual(fileira(1).map(texto), ['Compras', 'Resumo', 'Cotação', 'Certificações', 'Frete'])
   assert.deepEqual(fileira(1).map((b) => b.classList.contains('aba-ativa')), [true, false, false, false, false], 'M-517: abre na sub-aba Compras')
   assert.equal(raiz.querySelectorAll('.abas-padrao :is(i, svg)').length, 0, 'sem símbolo')

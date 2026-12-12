@@ -1330,6 +1330,8 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
         app.component('CertificacoesPainel', { render: () => null })
         app.component('ImportacaoCaixas', { render: () => null })
         app.component('ImportacaoLotePainel', { render: () => null })
+        // M-803: o Gerente da Compras (a 1ª aba de cima); aqui só o dublê.
+        app.component('GerenteArea', { props: ['area', 'aba'], emits: ['update:aba'], render: () => Vue.h('div', { 'data-gerente': '' }) })
         app.component('ImportacaoLotes', {
           emits: ['total'],
           setup(_, { emit }) { aba.emitir = emit; aba.montagens++; return () => Vue.h('div', { 'data-aba-lote': '' }) },
@@ -1357,11 +1359,12 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
       assert.deepEqual(chamadasPagina, ['GET /api/importacao/categoria-counts'], 'só o contador dos departamentos')
       assert.ok(doc.querySelector('[data-aba-lote]'), 'a aba Lote')
       assert.equal(aba.montagens, 1)
-      // As abas: Celular, Eletro, Mala e Lote (à direita de Mala), iguais; só a Lote acesa.
+      // As abas: M-803 (11/12/2026) o Gerente na frente e Celular, Eletro, Lote e Mala em A–Z, iguais;
+      // só a Lote acesa.
       const bs = abas(doc)
-      assert.deepEqual(bs.map(texto), ['Celular', 'Eletro', 'Mala', 'Lote'], 'M-409: sem contagem')
+      assert.deepEqual(bs.map(texto), ['Gerente', 'Celular', 'Eletro', 'Lote', 'Mala'], 'M-409: sem contagem')
       assert.ok(bs.every((b) => b.classList.contains('aba-padrao')))
-      assert.deepEqual(bs.map((b) => b.classList.contains('aba-ativa')), [false, false, false, true])
+      assert.deepEqual(bs.map((b) => b.classList.contains('aba-ativa')), [false, false, false, true, false])
       assert.equal(bs[3].getAttribute('data-aba'), 'lote')
       assert.equal(doc.querySelectorAll('.abas-padrao i').length, 0, 'M-409: sem símbolo')
       // Sem sub-abas, sem "+ Criar lote" nem nada do departamento; o título é o da página (M-409).
@@ -1388,7 +1391,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
       assert.ok(chamadasPagina.slice(n).includes('GET /api/importacao/lotes/resumo'), 'o resumo dos lotes, com os contadores')
       assert.equal(estado.totalLotes, 14)
       d = await deNovo()
-      assert.deepEqual(abas(d).map((b) => b.classList.contains('aba-ativa')), [true, false, false, false])
+      assert.deepEqual(abas(d).map((b) => b.classList.contains('aba-ativa')), [false, true, false, false, false])
       assert.equal(texto(abas(d)[3]), 'Lote')
       assert.deepEqual([...d.querySelectorAll('h1')].map(texto), ['Compras'])
       assert.equal(d.querySelector('[data-aba-lote]'), null)
@@ -1428,14 +1431,16 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     {
       const blocoCat = SCRIPT.slice(SCRIPT.indexOf('const CATEGORIAS ='), SCRIPT.indexOf('], (c) => c.key)'))
       assert.doesNotMatch(blocoCat, /lote/i, 'Lote não é departamento')
+      // M-803: a fileira sai de ABAS_DE_CIMA (o Gerente na frente; os departamentos + Lote em A–Z).
       const fileira = TPL.slice(TPL.indexOf('<div class="abas-padrao">'), TPL.indexOf('<ImportacaoLotes'))
-      assert.ok(fileira.indexOf('v-for="cat in CATEGORIAS"') < fileira.indexOf('data-aba="lote"'), 'à direita de Mala')
-      assert.match(TPL, /<ImportacaoLotes v-if="abaLote" @total="\(n: number \| null\) => \(totalLotes = n\)" \/>\s*<template v-else>/)
+      assert.match(fileira, /v-for="a in ABAS_DE_CIMA"/)
+      assert.match(SCRIPT, /\{ key: 'lote', label: 'Lote', abrir: abrirAbaLote, ativa: \(\) => abaLote\.value \},\s*\]\.sort\(\(a, b\) => a\.label\.localeCompare\(b\.label, 'pt-BR'\)\)/)
+      assert.match(TPL, /<ImportacaoLotes v-if="abaLote" @total="\(n: number \| null\) => \(totalLotes = n\)" \/>\s*<GerenteArea v-else-if="abaGerente" v-model:aba="gerenteAba" area="compras" \/>\s*<template v-else>/)
       assert.match(SCRIPT, /function catQs\(\): string \{\s*return `categoria=\$\{categoria\.value\}`/)
       assert.match(SCRIPT, /\(\['celular', 'eletro', 'mala'\] as const\)\.includes\(route\.query\.cat as Categoria\)/, 'categoria só departamento')
       assert.match(SCRIPT, /const abaLote = ref\(route\.query\.cat === 'lote'\)/)
-      assert.match(SCRIPT, /watch\(categoria, \(c\) => \{\s*fecharPainelLote\(\)\s*zerarFiltros\(\)\s*void router\.replace\(\{ query: \{ \.\.\.route\.query, cat: c \} \}\)\s*void loadAll\(\)/)
-      assert.match(SCRIPT, /if \(abaLote\.value\) await loadContadores\(\)\s*else await loadAll\(\)/)
+      assert.match(SCRIPT, /watch\(categoria, \(c\) => \{\s*fecharPainelLote\(\)\s*zerarFiltros\(\)\s*void router\.replace\(\{ query: \{ \.\.\.semGerente\(route\.query\), cat: c \} \}\)\s*void loadAll\(\)/)
+      assert.match(SCRIPT, /if \(abaLote\.value \|\| abaGerente\.value\) await loadContadores\(\)\s*else await loadAll\(\)/)
     }
   }
 

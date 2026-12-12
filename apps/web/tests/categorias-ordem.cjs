@@ -144,13 +144,17 @@ for (const [rel, ancora, esperado] of [
   const imp = ler('pages/importacao.vue')
   assert.match(imp, /const CATEGORIAS = ordenarCategorias\(\[/, 'Importação pela lista única')
   // M-280 (02/12/2026): a aba "Lote" (resumo de todos os lotes) não é categoria: fica fora da
-  // lista, depois de Mala, na mesma fileira das abas.
+  // lista, na mesma fileira das abas. M-803 (11/12/2026): a fileira é ABAS_DE_CIMA — o Gerente na
+  // frente e os departamentos (CATEGORIAS) + Lote em A–Z (Celular, Eletro, Lote, Mala).
   {
     const tpl = imp.slice(imp.indexOf('<template>'))
-    const fileira = tpl.slice(tpl.indexOf('<div class="abas-padrao">'), tpl.indexOf('</div>', tpl.indexOf('data-aba="lote"')))
-    assert.ok(fileira.indexOf('v-for="cat in CATEGORIAS"') >= 0 && fileira.indexOf('v-for="cat in CATEGORIAS"') < fileira.indexOf('data-aba="lote"'),
-      'Importação: a aba Lote depois de Celular, Eletro e Mala')
-    assert.match(fileira, />\s*Lote\s*<\/button>\s*$/, 'M-409 (03/12/2026): só o nome, sem símbolo')
+    const fileira = tpl.slice(tpl.indexOf('<div class="abas-padrao">'), tpl.indexOf('</div>', tpl.indexOf('<div class="abas-padrao">')))
+    assert.match(fileira, /v-for="a in ABAS_DE_CIMA"/, 'Importação: a fileira de cima pela lista própria')
+    assert.match(fileira, />\s*\{\{ a\.label \}\}\s*<\/button>\s*$/, 'M-409 (03/12/2026): só o nome, sem símbolo')
+    const bloco = imp.slice(imp.indexOf('const ABAS_DE_CIMA'), imp.indexOf("'pt-BR')),", imp.indexOf('const ABAS_DE_CIMA')) + 11)
+    assert.ok(bloco.indexOf("key: 'gerente'") < bloco.indexOf('...CATEGORIAS.map('), 'o Gerente na frente')
+    assert.match(bloco, /\.\.\.CATEGORIAS\.map\([\s\S]*\{ key: 'lote', label: 'Lote'[\s\S]*\]\.sort\(\(a, b\) => a\.label\.localeCompare\(b\.label, 'pt-BR'\)\)/,
+      'Importação: os departamentos e o Lote em A–Z')
   }
 }
 

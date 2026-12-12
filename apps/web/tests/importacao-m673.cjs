@@ -119,7 +119,8 @@ const ADMIN = { isAdmin: true, user: { role: 'admin', permissions: {} } }
 function app(C, setup) {
   const a = Vue.createSSRApp({ ...C, ...(setup ? { setup } : {}) })
   a.component('PageHeader', { props: ['title'], render() { return Vue.h('h1', this.title) } })
-  for (const nome of ['CertificacoesPainel', 'ImportacaoCaixas', 'ImportacaoLotePainel', 'ImportacaoLotes']) {
+  // M-803 (11/12/2026): + o Gerente da Compras (a 1ª aba de cima), só o dublê.
+  for (const nome of ['CertificacoesPainel', 'ImportacaoCaixas', 'ImportacaoLotePainel', 'ImportacaoLotes', 'GerenteArea']) {
     a.component(nome, { render: () => null })
   }
   return a

@@ -134,11 +134,13 @@ assert.ok(!corposDe('.dark').some((c) => c.includes('box-shadow')), 'nenhuma som
   const codigoFonte = descriptor.scriptSetup.content
   // Abas (as duas fileiras): classes comuns, sem o fundo cinza em volta.
   assert.equal((tpl.match(/<div class="abas-padrao">/g) || []).length, 2, 'duas fileiras de abas no padrão')
-  // M-280 (02/12/2026): a 3ª é a aba Lote, à direita de Mala (o departamento
-  // não fica aceso com ela aberta).
-  assert.equal((tpl.match(/class="aba-padrao"/g) || []).length, 3)
-  assert.match(tpl, /:class="\{ 'aba-ativa': !abaLote && categoria === cat\.key \}"/)
-  assert.match(tpl, /:class="\{ 'aba-ativa': abaLote \}"/)
+  // M-280 (02/12/2026): a aba Lote, à direita de Mala (o departamento não fica aceso com ela
+  // aberta). M-803 (11/12/2026): a fileira de cima é uma lista só (ABAS_DE_CIMA: Gerente, e os
+  // departamentos + Lote em A–Z); cada aba sabe quando está acesa.
+  assert.equal((tpl.match(/class="aba-padrao"/g) || []).length, 2)
+  assert.match(tpl, /:class="\{ 'aba-ativa': a\.ativa\(\) \}"/)
+  assert.match(codigoFonte, /ativa: \(\) => !abaLote\.value && !abaGerente\.value && categoria\.value === cat\.key/)
+  assert.match(codigoFonte, /ativa: \(\) => abaLote\.value \}/)
   assert.match(tpl, /:class="\{ 'aba-ativa': tab === t \}"/)
   assert.doesNotMatch(tpl, /bg-muted\/40 p-1|bg-background shadow-sm font-medium|bg-card border hover:bg-muted/, 'sem as abas antigas')
   // M-409 (03/12/2026): o título é o PageHeader (o da Tabela de Preços), o 1º da página e um só; as
@@ -342,6 +344,8 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
   app.component('ImportacaoLotePainel', vazio)
   // M-280: a aba Lote (testada em tests/importacao-m280.cjs).
   app.component('ImportacaoLotes', vazio)
+  // M-803 (11/12/2026): o Gerente da Compras (a 1ª aba de cima); aqui só o dublê.
+  app.component('GerenteArea', vazio)
   app.config.warnHandler = (msg) => avisos.push(msg)
   const html = await renderToString(app)
   assert.deepEqual(avisos, [], `${cat}: render sem aviso do Vue`)
@@ -354,6 +358,7 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
     app2.component('ImportacaoCaixas', { render: () => null })
     app2.component('ImportacaoLotePainel', { render: () => null })
     app2.component('ImportacaoLotes', { render: () => Vue.h('div', { 'data-aba-lote': '' }) })
+    app2.component('GerenteArea', { render: () => null })
     return new JSDOM(await renderToString(app2)).window.document
   }
   return { doc: new JSDOM(html).window.document, estado: caixa.estado, chamadas, deNovo, servidor }
@@ -694,8 +699,16 @@ const VERMELHO = '!text-red-700'
   // alfabética — Celular, Eletro, Mala); Kit → Certificações
   {
     const botoes = (doc) => [...doc.querySelectorAll('button')].map(texto)
-    const { doc, estado, chamadas, deNovo } = await abrir({ cat: undefined, produtos: CELULAR, lotes: [] })
-    // Sem ?cat= abre no Celular, como a Tabela de Preços.
+    // M-803 (11/12/2026): sem ?cat= abre no Gerente (a 1ª aba; o departamento de entrada continua o
+    // Celular, sem nada dele lido); as sub-abas do departamento, pelo ?cat=celular.
+    {
+      const sem = await abrir({ cat: undefined, produtos: CELULAR, lotes: [] })
+      assert.equal(sem.estado.abaGerente, true)
+      assert.equal(sem.estado.categoria, 'celular')
+      assert.deepEqual(botoes(sem.doc).filter((b) => /^(Gerente|Celular|Mala|Eletro|Lote)$/.test(b)), ['Gerente', 'Celular', 'Eletro', 'Lote', 'Mala'])
+      assert.ok(!sem.chamadas.some((c) => c.url.startsWith('/api/importacao/products')), 'nada do departamento é lido')
+    }
+    const { doc, estado, chamadas, deNovo } = await abrir({ cat: 'celular', produtos: CELULAR, lotes: [] })
     assert.equal(estado.categoria, 'celular')
     const cats = botoes(doc).filter((b) => /^(Celular|Mala|Eletro)$/.test(b))
     assert.deepEqual(cats, ['Celular', 'Eletro', 'Mala'], 'M-23: ordem alfabética')
@@ -723,9 +736,10 @@ const VERMELHO = '!text-red-700'
     const { doc: d4 } = await abrir({ cat: 'mala', produtos: [], lotes: [], auth: comCert })
     assert.deepEqual(abas(d4), ['Compras', 'Resumo', 'Cotação', 'Certificações'])
     // M-280 (02/12/2026): a aba "Lote" à direita de Mala, igual às outras. M-409 (03/12/2026): sem
-    // contagem nenhuma; o resumo dos lotes continua lido (o rodapé do painel usa).
+    // contagem nenhuma; o resumo dos lotes continua lido (o rodapé do painel usa). M-803 (11/12/2026):
+    // o Gerente na frente e os departamentos + Lote em A–Z.
     const fileira = [...doc.querySelector('.abas-padrao').children]
-    assert.deepEqual(fileira.map(texto), ['Celular', 'Eletro', 'Mala', 'Lote'])
+    assert.deepEqual(fileira.map(texto), ['Gerente', 'Celular', 'Eletro', 'Lote', 'Mala'])
     assert.ok(fileira.every((b) => b.classList.contains('aba-padrao')))
     assert.ok(chamadas.some((c) => c.url === '/api/importacao/lotes/resumo'), 'lido com os contadores')
   }
@@ -738,7 +752,8 @@ const VERMELHO = '!text-red-700'
     assert.deepEqual(chamadas.map((c) => c.url), ['/api/importacao/categoria-counts'], 'nada do departamento é lido')
     assert.ok(!chamadas.some((c) => /categoria=lote/.test(c.url)), 'nenhuma rota recebe categoria=lote')
     const fileira = [...doc.querySelector('.abas-padrao').children]
-    assert.deepEqual(fileira.map((b) => b.classList.contains('aba-ativa')), [false, false, false, true], 'só a Lote acesa')
+    // M-803: Gerente, Celular, Eletro, Lote, Mala.
+    assert.deepEqual(fileira.map((b) => b.classList.contains('aba-ativa')), [false, false, false, true, false], 'só a Lote acesa')
     assert.equal(doc.querySelectorAll('.abas-padrao').length, 1, 'sem sub-abas')
     assert.equal(doc.querySelector('table.estoque-grid'), null)
   }

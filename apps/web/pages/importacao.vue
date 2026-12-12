@@ -46,6 +46,14 @@
 // ser departamento: nenhuma rota recebe categoria=lote (abaLote). O número da aba
 // é o totais.lotes de GET /lotes/resumo, lido com os outros contadores (sem
 // número se falhar); com a aba aberta, quem lê é o componente.
+// M-803 (11/12/2026; regra do dono: o Gerente é a 1ª aba e é ela que abre; as
+// demais em A–Z): a linha de cima é Gerente | Celular | Eletro | Lote | Mala
+// (ABAS_DE_CIMA: o Gerente na frente e os departamentos + Lote em A–Z). O Gerente
+// (?cat=gerente, abaGerente) é o GerenteArea com a lista PRÓPRIA da Compras (area =
+// 'compras', M-801), com a sub-aba no ?gerente=; como o Lote, não é departamento
+// (nenhuma rota recebe categoria=gerente), some com a linha de baixo e nada do
+// departamento é lido com ele aberto. Sem ?cat=, abre no Gerente para quem o vê
+// (o ver de importacao, quem abre a tela); senão, na 1ª visível (Celular).
 //
 // M-409 (03/12/2026): no enquadramento da Tabela de Preços — "Importação" em cima
 // de tudo (PageHeader), em todas as abas; as duas fileiras de abas sem símbolo nem
@@ -149,6 +157,8 @@ const tab = ref<Tab>('mala')
 // Mesma ordem e mesmo padrão da Tabela de Preços (Eduardo, 05/11/2026). Desde
 // a M-23 (23/11/2026) a ordem é a alfabética de todas as telas: Celular,
 // Eletro, Mala (lib/categorias.ts). Continua abrindo em Celular. M-409: sem ícone.
+// M-803 (11/12/2026): abre no Gerente para quem o vê (ABAS_DE_CIMA); o
+// departamento de entrada continua o Celular (a 1ª aba visível depois dele).
 type Categoria = 'mala' | 'eletro' | 'celular'
 const CATEGORIAS = ordenarCategorias([
   { key: 'celular' as const, label: 'Celular' },
@@ -179,6 +189,33 @@ const categoria = ref<Categoria>(
 // dos departamentos (countByCategoria) aparecem mais nas abas; as leituras ficam: a
 // categoria-counts também cria as linhas novas (M-270).
 const abaLote = ref(route.query.cat === 'lote')
+// M-803: o Gerente da Compras — quem vê: o administrador ou quem tem o ver de
+// importacao (lib/gerentes.ts, veACompras; escrito aqui por extenso). Sem ?cat=,
+// ele abre; com ?cat=gerente, também. A sub-aba (Tarefas | Resumo) no ?gerente=.
+const veGerente = computed(() => auth.isAdmin || auth.user?.permissions?.importacao?.view === true)
+const abaGerente = ref(
+  !abaLote.value
+    && (route.query.cat === 'gerente' || (typeof route.query.cat !== 'string' && veGerente.value)),
+)
+const gerenteAba = ref<'tarefas' | 'resumo'>(route.query.gerente === 'resumo' ? 'resumo' : 'tarefas')
+watch(gerenteAba, (g) => {
+  if (abaGerente.value && route.query.gerente !== g) {
+    void router.replace({ query: { ...route.query, cat: 'gerente', gerente: g } })
+  }
+})
+// O endereço muda com a página aberta (o link do sino para o Resumo do Gerente):
+// o Gerente abre na sub-aba pedida.
+watch(() => [route.query.cat, route.query.gerente], ([c, g]) => {
+  if (c !== 'gerente') return
+  if (g === 'resumo' || g === 'tarefas') gerenteAba.value = g
+  if (!abaGerente.value) abrirAbaGerente()
+})
+// Fora do Gerente o ?gerente= sai (o departamento e o Lote levam sem ele).
+function semGerente(query: Record<string, any>): Record<string, any> {
+  const q = { ...query }
+  delete q.gerente
+  return q
+}
 const totalLotes = ref<number | null>(null)
 // 02/12/2026: os produtos e a quantidade de cada lote (id), do mesmo resumo
 // (aplicarResumoLotes): o rodapé do painel de lote fechado (quantidadesDoPainel).
@@ -1406,7 +1443,7 @@ async function loadContadores() {
     countByCategoria.value = await api<Record<string, number>>('/api/importacao/categoria-counts')
   } catch { /* as abas ficam com 0 */ }
 }
-if (abaLote.value) await loadContadores()
+if (abaLote.value || abaGerente.value) await loadContadores()
 else await loadAll()
 
 // Troca de categoria: reseta a sub-tab se não existir na nova, atualiza
@@ -1414,15 +1451,17 @@ else await loadAll()
 // M-280 (02/12/2026): saindo da aba Lote, o departamento é sempre relido (o que
 // mudou no painel do lote lá vale aqui); para o mesmo departamento de antes, sem
 // zerar os filtros (não trocou de departamento).
+// M-803: saindo do Gerente, igual (o ?gerente= sai junto).
 function setCategoria(c: Categoria) {
-  if (abaLote.value) {
+  if (abaLote.value || abaGerente.value) {
     abaLote.value = false
+    abaGerente.value = false
     if (!SUBTABS_BY_CATEGORIA[c].includes(tab.value)) tab.value = 'mala'
     if (c !== categoria.value) {
       categoria.value = c // o watch(categoria) faz o resto
       return
     }
-    void router.replace({ query: { ...route.query, cat: c } })
+    void router.replace({ query: { ...semGerente(route.query), cat: c } })
     void loadAll()
     return
   }
@@ -1435,9 +1474,38 @@ function setCategoria(c: Categoria) {
 function abrirAbaLote() {
   if (abaLote.value) return
   fecharPainelLote()
+  // M-803: o Gerente fecha (uma aba de cima por vez).
+  abaGerente.value = false
   abaLote.value = true
-  void router.replace({ query: { ...route.query, cat: 'lote' } })
+  void router.replace({ query: { ...semGerente(route.query), cat: 'lote' } })
 }
+// M-803: o Gerente (?cat=gerente), como o Lote: fecha o painel do lote da grade e
+// guarda a sub-aba do departamento para a volta; nada do departamento é lido.
+function abrirAbaGerente() {
+  if (abaGerente.value) return
+  fecharPainelLote()
+  abaLote.value = false
+  abaGerente.value = true
+  void router.replace({ query: { ...route.query, cat: 'gerente', gerente: gerenteAba.value } })
+}
+// M-803: a linha de cima — o Gerente na frente (para quem o vê) e os departamentos
+// + Lote em A–Z (CATEGORIAS continua só com os departamentos). Cada item sabe o que
+// abre.
+type AbaDeCima = { key: string; label: string; abrir: () => void; ativa: () => boolean }
+const ABAS_DE_CIMA = computed<AbaDeCima[]>(() => [
+  ...(veGerente.value
+    ? [{ key: 'gerente', label: 'Gerente', abrir: abrirAbaGerente, ativa: () => abaGerente.value }]
+    : []),
+  ...[
+    ...CATEGORIAS.map((cat) => ({
+      key: cat.key as string,
+      label: cat.label,
+      abrir: () => setCategoria(cat.key),
+      ativa: () => !abaLote.value && !abaGerente.value && categoria.value === cat.key,
+    })),
+    { key: 'lote', label: 'Lote', abrir: abrirAbaLote, ativa: () => abaLote.value },
+  ].sort((a, b) => a.label.localeCompare(b.label, 'pt-BR')),
+])
 watch(categoria, (c) => {
   // M-279: o painel do lote fecha (o lote é do departamento que saiu).
   fecharPainelLote()
@@ -1445,7 +1513,8 @@ watch(categoria, (c) => {
   // as colunas do Layout ficam. M-668: a escolha dos lotes pelo nome zera junto; a
   // Situação (Aberto, Fechado) fica.
   zerarFiltros()
-  void router.replace({ query: { ...route.query, cat: c } })
+  // M-803: o ?gerente= sai (vindo do Gerente para outro departamento).
+  void router.replace({ query: { ...semGerente(route.query), cat: c } })
   void loadAll()
 })
 
@@ -1475,7 +1544,7 @@ async function relerLinhasDoLoteReaberto(loteId: string) {
   const antes = { digitacoes, gravacoes: gravacoesIniciadas, categoria: categoria.value }
   try {
     const lidos = await api<Product[]>(`/api/importacao/products?${catQs()}`)
-    if (!Array.isArray(lidos) || categoria.value !== antes.categoria || abaLote.value || loading.value) return
+    if (!Array.isArray(lidos) || categoria.value !== antes.categoria || abaLote.value || abaGerente.value || loading.value) return
     if (!gravacaoPendente() && digitacoes === antes.digitacoes && gravacoesIniciadas === antes.gravacoes) {
       products.value = lidos
       return
@@ -2082,7 +2151,7 @@ function cursorEmCampo(): boolean {
 }
 // Por que a vez é pulada (null = lê). O texto só serve ao teste.
 function motivoParaPular(): string | null {
-  if (!abaLote.value && tab.value === 'certificacoes') return 'certificacoes'
+  if (!abaLote.value && !abaGerente.value && tab.value === 'certificacoes') return 'certificacoes'
   if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return 'aba escondida'
   if (loading.value || relendo.value) return 'lendo'
   if (janelaOuMenuAberto()) return 'janela'
@@ -2095,10 +2164,11 @@ function motivoParaPular(): string | null {
 // da aba Lote (o resumo dos lotes), com os outros contadores. Com a aba Lote
 // aberta, só o contador dos departamentos: os lotes (e o número dela) o
 // componente da aba relê (ImportacaoLotes.vue), e nada do departamento é lido.
+// M-803: com o Gerente aberto, o mesmo (o GerenteArea lê as tarefas dele).
 function leiturasDaAba(): Record<string, string> {
   const qs = catQs()
   const urls: Record<string, string> = { counts: '/api/importacao/categoria-counts' }
-  if (abaLote.value) return urls
+  if (abaLote.value || abaGerente.value) return urls
   urls.lotesResumo = ROTA_RESUMO_LOTES
   if (tab.value === 'mala') {
     urls.config = `/api/importacao/config?${qs}`
@@ -2124,6 +2194,7 @@ async function releituraAutomatica(): Promise<string> {
   const urls = leiturasDaAba()
   const antes = {
     digitacoes, gravacoes: gravacoesIniciadas, categoria: categoria.value, tab: tab.value, abaLote: abaLote.value,
+    abaGerente: abaGerente.value,
   }
   relendo.value = true
   try {
@@ -2137,6 +2208,7 @@ async function releituraAutomatica(): Promise<string> {
     if (digitacoes !== antes.digitacoes || gravacoesIniciadas !== antes.gravacoes || gravacaoPendente()
       || cursorEmCampo() || loading.value || janelaOuMenuAberto()
       || categoria.value !== antes.categoria || tab.value !== antes.tab || abaLote.value !== antes.abaLote
+      || abaGerente.value !== antes.abaGerente
       || (urls.frete && freteUrl() !== urls.frete)) return 'descartada'
     const r: Record<string, any> = {}
     chaves.forEach((k, i) => {
@@ -2195,26 +2267,19 @@ watch(tab, () => fecharPainelLote())
     <!-- Selector top-level de categoria (Celular / Eletro / Mala — M-23) e a aba Lote
          (M-280: o resumo de todos os lotes, ?cat=lote, sem ser departamento). M-240
          (02/12/2026): abas no padrão do tema (.abas-padrao/.aba-padrao/.aba-ativa, do
-         globals.css). M-409: sem símbolo e sem contagem. -->
+         globals.css). M-409: sem símbolo e sem contagem. M-803 (11/12/2026): o Gerente
+         na frente e os departamentos + Lote em A–Z (ABAS_DE_CIMA). -->
     <div class="abas-padrao">
       <button
-        v-for="cat in CATEGORIAS"
-        :key="cat.key"
+        v-for="a in ABAS_DE_CIMA"
+        :key="a.key"
         type="button"
         class="aba-padrao"
-        :class="{ 'aba-ativa': !abaLote && categoria === cat.key }"
-        @click="setCategoria(cat.key)"
+        :class="{ 'aba-ativa': a.ativa() }"
+        :data-aba="a.key"
+        @click="a.abrir()"
       >
-        {{ cat.label }}
-      </button>
-      <button
-        type="button"
-        class="aba-padrao"
-        :class="{ 'aba-ativa': abaLote }"
-        data-aba="lote"
-        @click="abrirAbaLote"
-      >
-        Lote
+        {{ a.label }}
       </button>
     </div>
 
@@ -2222,6 +2287,8 @@ watch(tab, () => fecharPainelLote())
          components/ImportacaoLotes.vue): sem sub-abas, sem "+ Criar lote" e sem
          nada do departamento. Ela devolve quantos lotes há (`total`). -->
     <ImportacaoLotes v-if="abaLote" @total="(n: number | null) => (totalLotes = n)" />
+    <!-- M-803: o Gerente (Tarefas | Resumo, a lista da Compras), sem a linha de baixo. -->
+    <GerenteArea v-else-if="abaGerente" v-model:aba="gerenteAba" area="compras" />
 
     <template v-else>
     <!-- As sub-abas, no padrão do tema (M-240, 02/12/2026), numa fileira só delas
