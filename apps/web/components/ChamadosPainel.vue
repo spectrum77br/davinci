@@ -652,6 +652,15 @@ function linkConciliacao(row: ChamadoRow) {
 // Coluna Última ação (09/11/2026, era "Últ. resposta"): a última coisa FEITA no caso —
 // a plataforma ou nós falando, a instrução de uma pessoa ou a IA de Chamado agindo na
 // tela. Sem nada disso, a data do status (Encerrado/Concluído).
+// A coluna é estreita: "Mercado Livre" no texto (o autor gravado, ex. "Mercado Livre" ou "Bruna ·
+// atendente Mercado Livre") vira o Nome do ml no cadastro (hoje "ML", como antes), na caixa em que
+// veio. M-771: o Nome vem do cadastro, então renomear o ml muda a coluna junto com as abas.
+function abreviarMercadoLivre(t: string): string {
+  return t.replace(/mercado livre/i, (m) => {
+    const nome = cadastroPlataformas.nome('ml')
+    return m === m.toUpperCase() ? nome.toUpperCase() : nome
+  })
+}
 function ultimaTexto(row: ChamadoRow): string {
   const at = row.ultima_acao_at
   if (at) {
@@ -660,9 +669,9 @@ function ultimaTexto(row: ChamadoRow): string {
     if (row.ultima_acao_tipo === 'ia') return `${quando} · nós · IA`
     if (row.ultima_acao_tipo === 'instrucao') return `${quando} · instrução · ${(row.ultima_acao_autor || '').trim() || 'equipe'}`
     const direcao = row.ultima_acao_tipo === 'plataforma' ? 'recebida' : 'enviada'
-    return `${quando} · ${quemFalou(row, direcao, row.ultima_acao_autor).replace(/mercado livre/i, 'ML')}`
+    return `${quando} · ${abreviarMercadoLivre(quemFalou(row, direcao, row.ultima_acao_autor))}`
   }
-  if (row.ultima_resposta_at) return `${fmtCurto(row.ultima_resposta_at)} · ${quemRespondeu(row).replace(/mercado livre/i, 'ML')}`
+  if (row.ultima_resposta_at) return `${fmtCurto(row.ultima_resposta_at)} · ${abreviarMercadoLivre(quemRespondeu(row))}`
   return mostraDataStatus(row) ? fmtCurto(row.status_aba_at) : '—'
 }
 // O balão da coluna: o que foi feito (o começo do texto da IA ou da instrução).

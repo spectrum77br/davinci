@@ -98,7 +98,7 @@ function linha(id, o) {
 // A coluna guarda como cada caminho gravou ("mercado livre", "ml", "Tik Tok"...); o servidor da
 // M-771 junta pela chave canônica = o código do cadastro.
 const CANONICA = { 'mercado livre': 'ml', ml: 'ml', 'tik tok': 'tiktok', tiktok: 'tiktok', shopee: 'shopee', amazon: 'amazon', temu: 'temu', 'melhor envio': 'melhor envio', xpto: 'xpto' }
-function mundo() {
+function mundo({ servidorDeHoje = false } = {}) {
   const w = {
     user: { role: 'admin', permissions: {} },
     chamadas: [],
@@ -111,6 +111,9 @@ function mundo() {
       linha('c6', { plataforma: 'temu' }),
       linha('c7', { plataforma: 'melhor envio' }),
       linha('c8', { plataforma: 'xpto' }),
+      // o autor gravado como na produção (236 mensagens "Mercado Livre")
+      linha('c9', { plataforma: 'ml', ultima_resposta_at: '2026-12-10T12:00:00Z', ultima_resposta_direcao: 'recebida', ultima_resposta_autor: 'Mercado Livre' }),
+      linha('c10', { plataforma: 'ml', ultima_resposta_at: '2026-12-10T12:00:00Z', ultima_resposta_direcao: 'recebida', ultima_resposta_autor: 'Bruna · atendente Mercado Livre' }),
     ],
   }
   w.api = async (url, opts = {}) => {
@@ -118,8 +121,11 @@ function mundo() {
     await new Promise((r) => setTimeout(r, 0))
     if (url.startsWith('/api/chamados?')) {
       const pedida = new URLSearchParams(url.split('?')[1]).get('plataforma')
-      const chave = (c) => CANONICA[(c.plataforma || '').trim().toLowerCase()]
-      const items = w.chamados.filter((c) => !pedida || chave(c) === pedida)
+      // servidorDeHoje: o servidor ANTES da M-771 (chave 'mercado livre', o resto em minúsculas)
+      const chave = servidorDeHoje
+        ? (c) => ({ ml: 'mercado livre', 'tik tok': 'tiktok' })[(c.plataforma || '').trim().toLowerCase()] ?? (c.plataforma || '').trim().toLowerCase()
+        : (c) => CANONICA[(c.plataforma || '').trim().toLowerCase()]
+      const items = w.chamados.filter((c) => !pedida || chave(c) === pedida || (!servidorDeHoje && chave(c) === CANONICA[pedida]))
       const totais = {}
       for (const c of w.chamados) totais[chave(c)] = (totais[chave(c)] || 0) + 1
       return { items, total: items.length, limit: 100, offset: 0, plataformas: Object.keys(totais).sort(), plataforma_totais: totais, contas: [], pode_encerrar: true }
@@ -161,28 +167,56 @@ function funcoes() {
   const botaoTodas = [...el.querySelectorAll('button')].find((b) => /^Todas\b/.test(limpo(b.textContent)))
   assert.ok(botaoTodas, 'achou a aba Todas')
   const abas = () => [...botaoTodas.parentElement.querySelectorAll('button')].slice(1).map((b) => limpo(b.textContent))
-  assert.deepEqual(abas(), ['ML 2', 'Shopee 1', 'Amazon 1', 'Temu 1', 'TikTok 1', 'Melhor Envio 1', 'xpto 1'],
+  assert.deepEqual(abas(), ['ML 4', 'Shopee 1', 'Amazon 1', 'Temu 1', 'TikTok 1', 'Melhor Envio 1', 'xpto 1'],
     'Nome do cadastro; ordem do cadastro, depois Melhor Envio, depois o resto')
   // Última ação: o nome em maiúsculas vem do cadastro ("ML", não "MERCADO LIVRE" trocado por "ML")
   const ultima = (id) => limpo(el.querySelector(`#chamado-${id}`)?.textContent)
   assert.match(ultima('c1'), /plataforma · ML\b/)
   assert.match(ultima('c3'), /plataforma · SHOPEE\b/)
+  // o autor gravado "Mercado Livre" continua curto na coluna estreita (o Nome do ml no cadastro)
+  assert.match(ultima('c9'), /plataforma · ML\b/)
+  assert.match(ultima('c10'), /plataforma · Bruna · atendente ML\b/)
   // clicar na aba ML manda o código e traz os 2 ("mercado livre" e "ml" gravados)
   G.chamadas.length = 0
-  ;[...botaoTodas.parentElement.querySelectorAll('button')].find((b) => limpo(b.textContent) === 'ML 2').click()
+  ;[...botaoTodas.parentElement.querySelectorAll('button')].find((b) => limpo(b.textContent) === 'ML 4').click()
   await esperar()
   const pedido = G.chamadas.map(([, u]) => u).find((u) => u.startsWith('/api/chamados?'))
   assert.equal(new URLSearchParams(pedido.split('?')[1]).get('plataforma'), 'ml')
-  assert.deepEqual([...el.querySelectorAll('tbody tr[id^="chamado-"]')].map((tr) => tr.id), ['chamado-c1', 'chamado-c2'])
+  assert.deepEqual([...el.querySelectorAll('tbody tr[id^="chamado-"]')].map((tr) => tr.id), ['chamado-c1', 'chamado-c2', 'chamado-c9', 'chamado-c10'])
 
   // (e) renomear e reordenar no cadastro: as abas mudam na hora
   usarCadastro([['shopee', 'Shopee'], ['tiktok', 'TikTok'], ['ml', 'Mercado Livre'], ['amazon', 'Amazon'], ['temu', 'Temu']])
   await esperar()
-  assert.deepEqual(abas(), ['Shopee 1', 'TikTok 1', 'Mercado Livre 2', 'Amazon 1', 'Temu 1', 'Melhor Envio 1', 'xpto 1'])
+  assert.deepEqual(abas(), ['Shopee 1', 'TikTok 1', 'Mercado Livre 4', 'Amazon 1', 'Temu 1', 'Melhor Envio 1', 'xpto 1'])
+  // a Última ação acompanha o cadastro: maiúsculas pelo item 7; o autor gravado com o Nome do cadastro
+  assert.match(ultima('c1'), /plataforma · MERCADO LIVRE\b/)
+  assert.match(ultima('c9'), /plataforma · Mercado Livre\b/)
   usarCadastro(ONZE)
   await esperar()
   app.unmount()
   el.remove()
+
+  // (f) a tela nova com o servidor de HOJE (antes da M-771: chave 'mercado livre'): mesmas abas, ML em
+  // 1º; a aba ML manda o valor antigo, que o servidor de hoje entende.
+  G = mundo({ servidorDeHoje: true })
+  const el2 = document.createElement('div')
+  document.body.appendChild(el2)
+  const app2 = Vue.createApp({ render: () => Vue.h(Vue.Suspense, null, { default: () => Vue.h(Painel) }) })
+  app2.config.warnHandler = () => {}
+  for (const [n, c] of Object.entries(STUBS)) app2.component(n, c)
+  app2.mount(el2)
+  await esperar()
+  const todas2 = [...el2.querySelectorAll('button')].find((b) => /^Todas\b/.test(limpo(b.textContent)))
+  const abas2 = () => [...todas2.parentElement.querySelectorAll('button')].slice(1).map((b) => limpo(b.textContent))
+  assert.deepEqual(abas2(), ['ML 4', 'Shopee 1', 'Amazon 1', 'Temu 1', 'TikTok 1', 'Melhor Envio 1', 'xpto 1'],
+    'com o servidor de hoje: as abas são as mesmas (a chave "mercado livre" junta só o que ele junta hoje)')
+  G.chamadas.length = 0
+  ;[...todas2.parentElement.querySelectorAll('button')].find((b) => limpo(b.textContent) === 'ML 4').click()
+  await esperar()
+  const pedido2 = G.chamadas.map(([, u]) => u).find((u) => u.startsWith('/api/chamados?'))
+  assert.equal(new URLSearchParams(pedido2.split('?')[1]).get('plataforma'), 'mercado livre')
+  app2.unmount()
+  el2.remove()
 
   // (b)–(d) as funções do componente
   const f = funcoes()
