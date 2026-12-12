@@ -45,23 +45,36 @@ async function principal() {
   // Valuation e Compras.)
   for (const v of ['vendas', 'financeiro', 'COMPRAS', 'ESTOQUE', '', null, undefined, 'toString', '__proto__']) assert.equal(G.ehAreaGerente(v), false, String(v))
 
-  // Quem vê (decisão do Eduardo, 10/12/2026: "quem já vê a tela"): quem abre o Estoque — o ERP inteiro
-  // (`erp`), a Movimentação ou a Produtos (as chaves do /api/auth/me, middleware/erp.ts). As
-  // permissões da Vendas não abrem o Gerente do Estoque. O administrador sempre.
+  // Quem vê (decisão do Eduardo, 10/12/2026: "quem já vê a tela"): o ERP inteiro (`erp`) e, desde 12/12/2026
+  // (Eduardo: "Em estoque é pro pessoal ver só movimentação"), quem abre o Estoque (a Movimentação ou a Produtos,
+  // as chaves do /api/auth/me, middleware/erp.ts) E tem a caixinha "Estoque — aba Gerente" do grupo
+  // (permissions.estoque_gerente). As permissões da Vendas não abrem o Gerente do Estoque. O administrador sempre.
   const p = (extra = {}, role = 'user') => ({ role, permissions: {}, ...extra })
   const vendas = { tabela_precos: { view: true }, tabela_precos_tarefas: { view: true } }
+  const caixinha = { estoque_gerente: { view: true } }
   const casos = [
     [null, [false, false, false]],
     [p({}, 'admin'), [true, true, true]],
     [p({}), [false, false, false]],
     [p({ permissions: vendas }), [false, false, false]],
     [p({ erp: true }), [true, true, true]],
-    [p({ erp_movimentacao: true }), [true, true, true]],
-    [p({ erp_produtos: true }), [true, true, true]],
+    // Eduardo 12/12: abrir o Estoque sem a caixinha não basta (até 12/12, bastava).
+    [p({ erp_movimentacao: true }), [false, false, false]],
+    [p({ erp_produtos: true }), [false, false, false]],
+    [p({ erp_movimentacao: true, permissions: { controle_estoque: { view: true }, estoque_gerente: { view: false } } }), [false, false, false]],
+    [p({ erp_movimentacao: true, permissions: caixinha }), [true, true, true]],
+    [p({ erp_produtos: true, permissions: caixinha }), [true, true, true]],
+    // A caixinha sem abrir o Estoque (só o Pedidos de consulta, ou nada): não.
+    [p({ permissions: caixinha }), [false, false, false]],
+    [p({ erp_pedidos: true, permissions: caixinha }), [false, false, false]],
     [p({ erp_pedidos: true }), [false, false, false]],
     [p({ erp_movimentacao: 'sim', erp: 1 }), [false, false, false]],
+    // Formato torto (só por gravação direta no banco) não vale.
+    [p({ erp_movimentacao: true, permissions: { estoque_gerente: { view: 'true' } } }), [false, false, false]],
+    [p({ erp_movimentacao: true, permissions: { estoque_gerente: true } }), [false, false, false]],
     [p({ permissions: { controle_estoque: { view: true }, estoque_produtos: { view: true } } }), [false, false, false]],
   ]
+  assert.equal(G.GERENTE_DO_ESTOQUE, 'estoque_gerente')
   for (const [pessoa, [tarefas, resumo, gerente]] of casos) {
     const nome = JSON.stringify(pessoa)
     assert.equal(G.podeVerTarefas(pessoa, 'estoque'), tarefas, `tarefas ${nome}`)
@@ -156,10 +169,15 @@ async function principal() {
       departamentos: [{ slug: 'celular', nome: 'Celular', segmentId: 's1' }],
       vazio: 'Nenhuma linha. O resumo aparece quando as tarefas do Estoque forem feitas.',
     })
-    // Quem abre o Estoque (a Movimentação): as duas sub-abas.
-    r = await montar({ role: 'user', permissions: {}, erp_movimentacao: true }, { area: 'estoque', aba: 'resumo' })
+    // Quem abre o Estoque (a Movimentação) e tem a caixinha do grupo: as duas sub-abas.
+    r = await montar({ role: 'user', permissions: { estoque_gerente: { view: true } }, erp_movimentacao: true }, { area: 'estoque', aba: 'resumo' })
     assert.deepEqual(r.sub, [['Tarefas', false], ['Resumo', true]])
     assert.equal(r.stub, 'resumo')
+    // Eduardo 12/12: sem a caixinha, o aviso, sem lista (nem pelo endereço /gerente?area=estoque).
+    r = await montar({ role: 'user', permissions: { controle_estoque: { view: true } }, erp_movimentacao: true }, { area: 'estoque', aba: 'resumo' })
+    assert.deepEqual(r.sub, [])
+    assert.equal(r.stub, null)
+    assert.match(r.html, /data-gerente-sem-acesso[^>]*>Sem acesso ao Gerente\.</)
     // Quem vê só a Vendas: o aviso, sem lista (o Gerente do Estoque é de quem abre o Estoque).
     r = await montar({ role: 'user', permissions: { tabela_precos: { view: true }, tabela_precos_tarefas: { view: true } } }, { area: 'estoque' })
     assert.deepEqual(r.sub, [])
@@ -295,14 +313,20 @@ async function principal() {
       new Function('exports', 'require', ...nomes, transpile(web('middleware/auth.global.ts')))(exp, require, ...nomes.map((n) => params[n]))
       return exp.default({ path: rota, fullPath: rota })
     }
-    const operador = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { controle_estoque: { view: true } }, erp_movimentacao: true }
-    const soProdutos = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { estoque_produtos: { view: true } }, erp_produtos: true }
-    const semEstoque = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { controle_estoque: { view: true } } }
-    assert.equal(await global(operador, '/gerente'), undefined, 'a Movimentação: o quadro abre')
-    assert.equal(await global(soProdutos, '/gerente'), undefined, 'a Produtos: o quadro abre')
+    // Eduardo 12/12/2026: só com a caixinha "Estoque — aba Gerente" do grupo (permissions.estoque_gerente); ela é mais
+    // uma aba do Estoque (não tira a pessoa das telas dela, como a estoque_produtos).
+    const caixinha = { estoque_gerente: { view: true } }
+    const operador = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { controle_estoque: { view: true }, ...caixinha }, erp_movimentacao: true }
+    const soProdutos = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { estoque_produtos: { view: true }, ...caixinha }, erp_produtos: true }
+    const semEstoque = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { controle_estoque: { view: true }, ...caixinha } }
+    const semCaixinha = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { controle_estoque: { view: true } }, erp_movimentacao: true }
+    assert.equal(await global(operador, '/gerente'), undefined, 'a Movimentação com a caixinha: o quadro abre')
+    assert.equal(await global(soProdutos, '/gerente'), undefined, 'a Produtos com a caixinha: o quadro abre')
+    assert.deepEqual(await global(semCaixinha, '/gerente'), { para: '/controle-estoque' }, 'sem a caixinha: desviado para a tela dele')
+    assert.equal(await global(semCaixinha, '/erp-produtos'), undefined, 'sem a caixinha, o Estoque (a Movimentação) continua')
     assert.deepEqual(await global(semEstoque, '/gerente'), { para: '/controle-estoque' }, 'sem o Estoque: desviado como antes')
     assert.deepEqual(await global(operador, '/gerentes'), { para: '/controle-estoque' }, 'só a /gerente')
-    assert.deepEqual(await global(operador, '/tarefas'), { para: '/controle-estoque' }, 'o resto, como antes')
+    assert.deepEqual(await global(operador, '/tarefas'), { para: '/controle-estoque' }, 'o resto, como antes (a caixinha não tira das telas dele)')
   }
 
   console.log('ok: gerentes-m718')

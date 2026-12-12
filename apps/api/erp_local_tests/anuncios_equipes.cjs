@@ -24,9 +24,11 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const plain=v=>JSON.parse(JSON.stringify(v));
 
 const JOB='0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9',L1='11111111-2222-4333-8444-555555555555';
-// Quem vende: a Movimentação das tags dela (como hoje) e, pela permissão `produtos`, as duas abas de anúncios.
+// Quem vende: a Movimentação das tags dela (como hoje) e, pela permissão `produtos`, as duas abas de anúncios. Com a
+// caixinha "Estoque — aba Gerente" do grupo (Eduardo 12/12/2026: sem ela, o nível restrito não tem o Gerente; os testes
+// daqui são das abas de anúncios, então a pessoa a tem, e o primeiro confere também quem não a tem).
 const VENDEDOR={erp:false,erp_movimentacao:true,erp_produtos:false,erp_pedidos:false,erp_anuncios:true,stock_tags:['pi'],
- permissions:{produtos:{view:true,edit:true},controle_estoque:{view:true,edit:true}}};
+ permissions:{produtos:{view:true,edit:true},controle_estoque:{view:true,edit:true},estoque_gerente:{view:true,edit:false,delete:false}}};
 const CONTAS=[{integration_id:'i-sh-barbosa',conta:'barbosa',plataforma:'shopee',plataforma_nome:'Shopee',equipe:'2'}];
 // O catálogo que a API do DaVinci entrega: o número dg088 em dois armazéns (9 + 5), um kit e um inativo.
 const CATALOGO=[
@@ -103,6 +105,10 @@ test('quem vende: as abas Anúncios e Produto x Anúncio com as de hoje (M-795: 
  assert.deepEqual(e.abas(),['Gerente','Anúncios','Movimentação','Produto x Anúncio']);
  assert.equal(e.ativa(),'gerente','M-795 (11/12/2026): abre no Gerente, a 1ª aba (até 11/12, na Movimentação)');
  assert.ok(!e.caminhos().some(c=>c.startsWith('/api/estoque-anuncios/')),'nada dos anúncios antes de abrir a aba');
+ // Eduardo 12/12/2026: sem a caixinha do Gerente no grupo, a fileira fica sem ele e a tela abre na 1ª aba (A–Z, M-795).
+ const semGerente=await setup({...VENDEDOR,permissions:{produtos:{view:true,edit:true},controle_estoque:{view:true,edit:true}}});
+ assert.deepEqual(semGerente.abas(),['Anúncios','Movimentação','Produto x Anúncio']);assert.equal(semGerente.ativa(),'listings');
+ assert.equal(semGerente.t.barrados().length,0);
 
  await e.aba('listings');
  assert.equal(e.ativa(),'listings');
@@ -167,7 +173,7 @@ test('as rotas liberadas são só as das duas abas; sem a permissão `produtos` 
  for(const c of ['/api/erp-local/anuncios','/api/erp-local/state','/api/jobs','/api/jobs/sync-all','/api/jobs/auto-link','/api/products','/api/vinculos/desfazer-por-produtos',`/api/product-links/${L1}`,'/api/estoque-anuncios/lista/x'])assert.ok(!e.t.pode(c),c);
  assert.equal(await e.t.pedir('/api/erp-local/anuncios'),'barrado');
 
- const sem=await setup({...VENDEDOR,erp_anuncios:false,permissions:{controle_estoque:{view:true,edit:true}}});
+ const sem=await setup({...VENDEDOR,erp_anuncios:false,permissions:{controle_estoque:{view:true,edit:true},estoque_gerente:{view:true}}});
  assert.deepEqual(sem.abas(),['Gerente','Movimentação'],'como antes');
  assert.equal(await sem.t.pedir('/api/estoque-anuncios/lista'),'barrado');
  assert.equal(await sem.t.pedir('/api/vinculos/manual'),'barrado');

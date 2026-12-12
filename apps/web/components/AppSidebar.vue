@@ -379,7 +379,8 @@ const sections = computed<Section[]>(() => [
 
 // "Operador de estoque" = role !== 'admin' AND has at least one stock tag
 // AND has no view permission on any resource other than controle_estoque
-// (estoque_produtos, 05/12/2026, is one more tab of the stock screen).
+// (estoque_produtos, 05/12/2026, is one more tab of the stock screen; estoque_gerente, Eduardo 12/12/2026,
+// the Gerente tab of the stock screen, too).
 // Users who also hold other permissions (margem, devolucoes, etc.) see the
 // full sidebar even if they happen to have stock tags assigned.
 const isOperator = computed(() => {
@@ -387,7 +388,7 @@ const isOperator = computed(() => {
   if (!(auth.user?.stock_tags?.length ?? 0)) return false
   const perms = auth.user?.permissions ?? {}
   const hasOtherAccess = Object.entries(perms).some(
-    ([key, val]) => key !== 'controle_estoque' && key !== 'estoque_produtos' && key !== 'erp_pedidos' && (val as any)?.view === true,
+    ([key, val]) => key !== 'controle_estoque' && key !== 'estoque_produtos' && key !== 'erp_pedidos' && key !== 'estoque_gerente' && (val as any)?.view === true,
   )
   return !hasOtherAccess
 })

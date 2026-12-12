@@ -45,9 +45,11 @@ const ESTOQUE_PI_COM_GRUPO={...ESTOQUE_PI,id:'u-est2',name:'estoque pi + grupo',
  colunas:{pedidos:{ocultas:[],sem_layout:false,padrao:TRABALHO}}};
 // ... e, com a caixinha do grupo desmarcada, o travado de sempre (só ganha a Manutenção).
 const ESTOQUE_PI_COM_GRUPO_SEM_LAYOUT={...ESTOQUE_PI_COM_GRUPO,id:'u-est3',name:'estoque pi + grupo sem Layout',colunas:{pedidos:TRAVADA}};
-// O operador do Estoque (a Movimentação), que não vê a Pedidos.
+// O operador do Estoque (a Movimentação), que não vê a Pedidos. Eduardo 12/12/2026: o Gerente do Estoque, no nível
+// restrito, só com a caixinha "Estoque — aba Gerente" do grupo; OPERADOR_GERENTE é o mesmo, com ela marcada.
 const OPERADOR={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true}},stock_tags:['pi'],
  erp:false,erp_movimentacao:true,erp_pedidos:false};
+const OPERADOR_GERENTE={...OPERADOR,permissions:{...OPERADOR.permissions,estoque_gerente:{view:true,edit:false,delete:false}}};
 
 // portao: atrás do portão do DaVinci (o /me decide o nível); sem ele, o ERP local aberto sozinho (completo).
 // davinci: a janela em volta é a moldura do DaVinci (components/ErpTelas.vue), que manda as mensagens.
@@ -193,13 +195,18 @@ test('M-724 (sino): a mensagem erp-abrir-gerente com area=pedidos abre Pedidos �
 });
 
 test('M-724 (sino): quem não vê a Pedidos não abre pela mensagem; sem `area`, continua sendo o do Estoque',async()=>{
- const o=await setup({me:OPERADOR,hash:'products'});
+ const o=await setup({me:OPERADOR_GERENTE,hash:'products'});
  await o.mensagem({tipo:'erp-abrir-gerente',aba:'resumo',area:'pedidos'});
  assert.notEqual(o.g.pagina(),'orders');assert.equal(o.quadro('pedidos'),null);
  // A mensagem de antes (sem área) é a do Estoque.
  await o.mensagem({tipo:'erp-abrir-gerente',aba:'resumo'});
  assert.equal(o.g.vista(),'gerente');assert.equal(o.quadro('estoque').getAttribute('src'),'/gerente?area=estoque&aba=resumo');
  assert.equal(o.quadro('pedidos'),null);
+ // Eduardo 12/12/2026: sem a caixinha do Gerente do Estoque, nenhuma das duas mensagens abre quadro nenhum.
+ const sem=await setup({me:OPERADOR,hash:'products'});
+ await sem.mensagem({tipo:'erp-abrir-gerente',aba:'resumo',area:'pedidos'});
+ await sem.mensagem({tipo:'erp-abrir-gerente',aba:'resumo'});
+ assert.equal(sem.g.vista(),'movimentacao');assert.equal(sem.quadro('estoque'),null);assert.equal(sem.quadro('pedidos'),null);
 });
 
 test('M-724 (sino): a primeira carga do quadro da Pedidos com ?gerente=resumo abre o Resumo e o ?gerente= sai do endereço',async()=>{

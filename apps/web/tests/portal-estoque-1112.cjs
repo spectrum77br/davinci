@@ -144,10 +144,17 @@ function menu(user, host) {
       assert.equal(await navegar(u, '/erp-pedidos', host, PAGINA_ESTOQUE), undefined, `${quem}: o Pedidos continua`)
       assert.equal(moldura('/erp-pedidos', u, host).origem('/erp-pedidos'), '/erp?embed=1#orders/store')
       assert.equal(await navegar(u, '/', host), '/erp-pedidos', `${quem}: a casa continua o Pedidos`)
-      // A aba Gerente do Estoque (a página /gerente?area=estoque num quadro dentro da moldura) abre como no app.
-      assert.equal(await navegar(u, '/gerente?area=estoque&aba=tarefas', host), undefined, `${quem}: o Gerente do Estoque`)
-      assert.equal(await rodar(DOMINIO, u, '/gerente?area=pedidos&aba=tarefas', host), '/erp-pedidos', `${quem}: só o do Estoque`)
-      assert.equal(await rodar(DOMINIO, u, '/gerente', host), '/erp-pedidos')
+      // A aba Gerente do Estoque (a página /gerente?area=estoque num quadro dentro da moldura). Eduardo 12/12/2026 ("Em
+      // estoque é pro pessoal ver só movimentação"): sem a caixinha "Estoque — aba Gerente" do grupo, o endereço do quadro
+      // volta para a casa (o Pedidos); com ela, abre como no app, e o menu continua Pedidos + Estoque.
+      assert.equal(await navegar(u, '/gerente?area=estoque&aba=tarefas', host), '/erp-pedidos', `${quem}: sem a caixinha, sem o Gerente do Estoque`)
+      assert.equal(await rodar(DOMINIO, u, '/gerente?area=estoque&aba=tarefas', host), '/erp-pedidos', `${quem}: o portal também`)
+      const comCaixinha = { ...u, permissions: { ...u.permissions, estoque_gerente: { view: true } } }
+      assert.equal(await navegar(comCaixinha, '/gerente?area=estoque&aba=tarefas', host), undefined, `${quem}: com a caixinha, o Gerente do Estoque`)
+      assert.deepEqual(menu(comCaixinha, host).nomes, ['Pedidos', 'Estoque'], `${quem}: a caixinha não muda o menu`)
+      assert.equal(await navegar(comCaixinha, '/', host), '/erp-pedidos', `${quem}: nem a casa`)
+      assert.equal(await rodar(DOMINIO, comCaixinha, '/gerente?area=pedidos&aba=tarefas', host), '/erp-pedidos', `${quem}: só o do Estoque`)
+      assert.equal(await rodar(DOMINIO, comCaixinha, '/gerente', host), '/erp-pedidos')
       // Nada de moldura dentro de moldura, e a página do ERP que chegou ao site para no /403.
       assert.deepEqual(moldura('/erp-produtos', u, host, { dentroDeOutra: true }).abertas.value, [], `${quem}: dentro de outra moldura, nada`)
       for (const c of ['/erp', '/erp/assets/app.js']) assert.equal(await rodar(DOMINIO, u, c, host), '/403')

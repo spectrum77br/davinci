@@ -78,8 +78,12 @@ async function principal() {
   }
   // Quem só consulta a Pedidos não vê o Gerente do Estoque (e o operador do Estoque não vê o da Pedidos).
   assert.equal(G.podeVerGerente(p({ erp_pedidos: true }), 'estoque'), false)
-  // O pessoal do estoque vê o do Estoque (M-718: quem abre o Estoque), não o da Pedidos.
-  assert.equal(G.podeVerGerente(ESTOQUE_PI, 'estoque'), true)
+  // O pessoal do estoque não vê o da Pedidos. O do Estoque (M-718: quem abre o Estoque), desde 12/12/2026 (Eduardo: "Em
+  // estoque é pro pessoal ver só movimentação"), só com a caixinha "Estoque — aba Gerente" do grupo.
+  assert.equal(G.podeVerGerente(ESTOQUE_PI, 'estoque'), false)
+  const ESTOQUE_PI_GERENTE = { ...ESTOQUE_PI, permissions: { ...ESTOQUE_PI.permissions, estoque_gerente: { view: true } } }
+  assert.equal(G.podeVerGerente(ESTOQUE_PI_GERENTE, 'estoque'), true)
+  assert.equal(G.podeVerGerente(ESTOQUE_PI_GERENTE, 'pedidos'), false)
   // Item 5: as frases.
   assert.equal(G.fraseTarefasVazia('pedidos'), 'Nenhuma tarefa da Pedidos ainda. Use Incluir para criar a primeira.')
   assert.equal(G.fraseResumoVazio('pedidos'), 'Nenhuma linha. O resumo aparece quando as tarefas da Pedidos forem feitas.')
@@ -222,9 +226,13 @@ async function principal() {
     assert.deepEqual(await global(SO_PEDIDOS, '/gerentes'), { para: '/erp-pedidos' }, 'só a /gerente')
     assert.deepEqual(await global(SO_PEDIDOS, '/tarefas'), { para: '/erp-pedidos' }, 'o resto, como antes')
     assert.notEqual(await global(SO_PEDIDOS, '/gerente', 'https://gestaoestoque.com/'), undefined, 'no portal do estoque, como antes')
-    assert.equal(await global(OPERADOR, '/gerente'), undefined, 'o Estoque, como na M-718')
-    // O pessoal do estoque trabalha na Pedidos (o Controle de Estoque leva a ela); a /gerente abre (o do Estoque, M-718),
-    // e lá o Gerente da Pedidos diz "Sem acesso" (lib acima; o servidor, 403).
+    // O Estoque (M-718): desde 12/12/2026, só com a caixinha "Estoque — aba Gerente" do grupo; sem ela, a tela dele.
+    assert.deepEqual(await global(OPERADOR, '/gerente'), { para: '/controle-estoque' }, 'o Estoque sem a caixinha')
+    const OPERADOR_GERENTE = { ...OPERADOR, permissions: { ...OPERADOR.permissions, estoque_gerente: { view: true } } }
+    assert.equal(await global(OPERADOR_GERENTE, '/gerente'), undefined, 'o Estoque com a caixinha, como na M-718')
+    // O pessoal do estoque trabalha na Pedidos (o Controle de Estoque leva a ela); a /gerente abre (pelo Pedidos de
+    // consulta do /me), e lá o Gerente da Pedidos diz "Sem acesso" — e, desde 12/12/2026, o do Estoque também, sem a
+    // caixinha (lib acima; o servidor, 403).
     assert.deepEqual(await global(ESTOQUE_PI, '/controle-estoque'), { para: '/erp-pedidos' })
     assert.equal(await global(ESTOQUE_PI, '/erp-pedidos'), undefined)
     assert.equal(await global(ESTOQUE_PI, '/gerente'), undefined)

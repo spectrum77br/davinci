@@ -14,6 +14,13 @@ Resource = Literal[
     # administrador). Lida em services/erp_acesso.ve_produtos e produtos_edita e em
     # routers/estoque_consulta.py; mesmo nome no useCan.ts.
     "estoque_produtos",
+    # Estoque › aba Gerente (Eduardo 12/12/2026: "Em estoque é pro pessoal ver só movimentação"):
+    # a caixinha do cadastro de grupos que dá a aba Gerente (Tarefas e Resumo do Estoque) a quem
+    # não é administrador e já abre o Estoque (a Movimentação ou a Produtos, com tag). Desligada,
+    # a pessoa não vê a aba nem lê as rotas do Gerente do Estoque (403). Só o `view` vale: incluir,
+    # editar e excluir tarefa continuam só do administrador; o administrador liberado vê sempre.
+    # Lida em services/gerentes.ve_o_gerente_do_estoque; mesmo nome no useCan.ts.
+    "estoque_gerente",
     # Marketing — dashboards de Ads (ML/Shopee) e aba Criativos (briefing
     # + arquivos + aprovação → MEGA). Mesmos nomes usados no useCan e nos
     # require_permission dos routers marketing.py / marketing_creatives.py.

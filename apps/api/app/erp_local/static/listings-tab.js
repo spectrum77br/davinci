@@ -22,7 +22,7 @@ let productsView='products';
 // depois de Produtos).
 const productViews=[['listings','Anúncios'],['product_ads','Produto x Anúncio'],['products','Produtos'],['movimentacao','Movimentação'],['conferencia','Conferência']].sort((a,b)=>a[1].localeCompare(b[1],'pt-BR'));
 const productViewOn=id=>productsView===id;
-// M-718 (10/12/2026): e "Gerente", para quem tem a permissão das tarefas da Vendas (gerente.js: gerenteAbaVisivel).
+// M-718 (10/12/2026): e "Gerente", para quem o vê (gerente.js: gerenteAbaVisivel; no completo, o administrador liberado).
 // M-795: o Gerente na frente (até 11/12, por último).
 const productViewsDaPessoa=()=>typeof gerenteAbaVisivel==='function'&&gerenteAbaVisivel()?[[GERENTE_VIEW,'Gerente'],...productViews]:productViews;
 // M-795: a aba de entrada, uma vez por carga (1ª carga e F5), na 1ª vez que a pessoa entra no Estoque — abrindo nele

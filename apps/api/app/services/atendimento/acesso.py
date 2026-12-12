@@ -44,8 +44,10 @@ liberado = pode_mexer
 
 
 # Permissões que não tiram a pessoa do "operador puro". `estoque_produtos` (05/12/2026) é mais uma
-# aba do Estoque. As mesmas do web: middleware/auth.global.ts e components/AppSidebar.vue.
-SO_DE_ESTOQUE = frozenset({"controle_estoque", "estoque_produtos"})
+# aba do Estoque. `estoque_gerente` (Eduardo 12/12/2026) também: a caixinha que dá a aba Gerente do
+# Estoque a quem já é do estoque não abre o Atendimento. As mesmas do web: middleware/auth.global.ts
+# e components/AppSidebar.vue.
+SO_DE_ESTOQUE = frozenset({"controle_estoque", "estoque_produtos", "estoque_gerente"})
 
 
 def operador_de_estoque(user: User) -> bool:

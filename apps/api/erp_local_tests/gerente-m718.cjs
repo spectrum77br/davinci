@@ -62,6 +62,15 @@ const ADMIN={id:'u-adm',name:'adm',role:'admin',status:'active',permissions:{},s
 // O operador da tag .pi (só a Movimentação), sem nada da Vendas.
 const OPERADOR={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true}},stock_tags:['pi'],erp:false,erp_movimentacao:true};
 const comPermissoes=(extra)=>({...OPERADOR,permissions:{...OPERADOR.permissions,...extra}});
+// Eduardo 12/12/2026 ("Em estoque é pro pessoal ver só movimentação"): no nível restrito, o Gerente do Estoque só com a
+// caixinha "Estoque — aba Gerente" do cadastro de grupos (permissions.estoque_gerente "ver", a soma dos grupos).
+const CAIXINHA={estoque_gerente:{view:true,edit:false,delete:false}};
+const OPERADOR_GERENTE=comPermissoes(CAIXINHA);
+// O /me que a API monta hoje para o pessoal do estoque (o grupo do Controle de Estoque, ver e editar, e a tag; o nível
+// "movimentacao" e, desde 10/12, a tela Pedidos): todas as telas do grupo vêm na soma, a caixinha do Gerente desligada.
+const ESTOQUE_DE_HOJE={id:'u-est',name:'estoque pi',role:'user',status:'active',stock_tags:['pi'],
+ permissions:{controle_estoque:{view:true,edit:true,delete:false},estoque_produtos:{view:false,edit:false,delete:false},estoque_gerente:{view:false,edit:false,delete:false},erp_pedidos:{view:false,edit:false,delete:false},produtos:{view:false,edit:false,delete:false}},
+ erp:false,erp_movimentacao:true,erp_produtos:false,erp_produtos_editar:false,erp_pedidos:true,erp_pedidos_estoque:true,erp_anuncios:false,erp_pedido_produtos:false,colunas:{}};
 // Quem não abre o Estoque no nível restrito (só o Pedidos de consulta), mesmo vendo a Vendas.
 const SO_PEDIDOS={...OPERADOR,id:'u-ped',name:'so pedidos',erp_movimentacao:false,erp_pedidos:true,
  permissions:{erp_pedidos:{view:true},tabela_precos:{view:true},tabela_precos_tarefas:{view:true}}};
@@ -117,19 +126,26 @@ test('M-718 itens 1 e 2: a aba abre o quadro do Gerente do Estoque fora do #cont
  assert.equal(w.__g.barrados().length,0);
 });
 
-test('M-718: no nível restrito, a aba é de quem abre o Estoque ("quem já vê a tela"), sem outro /me',async()=>{
- // A Movimentação: Gerente logo depois dela (sem nenhuma permissão da Vendas). 11/12/2026: sem a Conferência, que é
- // só do administrador.
- let e=await setup({me:OPERADOR});
+test('M-718: no nível restrito, a aba é de quem abre o Estoque E tem a caixinha do grupo (Eduardo 12/12), sem outro /me',async()=>{
+ // A Movimentação com a caixinha: Gerente na frente (sem nenhuma permissão da Vendas). 11/12/2026: sem a Conferência,
+ // que é só do administrador.
+ let e=await setup({me:OPERADOR_GERENTE});
  assert.equal(e.g.nivel(),'movimentacao');assert.deepEqual(e.abas(),['Gerente','Movimentação']);
- // Só a Produtos de consulta: Produtos e Gerente.
- e=await setup({me:{...OPERADOR,erp_movimentacao:false,erp_produtos:true}});
+ // Eduardo 12/12: sem a caixinha, só a Movimentação.
+ e=await setup({me:OPERADOR});
+ assert.equal(e.g.nivel(),'movimentacao');assert.deepEqual(e.abas(),['Movimentação']);
+ // Só a Produtos de consulta: Produtos e Gerente com a caixinha; só Produtos sem ela.
+ e=await setup({me:{...OPERADOR_GERENTE,erp_movimentacao:false,erp_produtos:true}});
  assert.deepEqual(e.abas(),['Gerente','Produtos']);
- // Quem não abre o Estoque (só o Pedidos de consulta) não vê, mesmo com as permissões da Vendas.
+ e=await setup({me:{...OPERADOR,erp_movimentacao:false,erp_produtos:true}});
+ assert.deepEqual(e.abas(),['Produtos']);
+ // Quem não abre o Estoque (só o Pedidos de consulta) não vê, mesmo com as permissões da Vendas e a caixinha.
  e=await setup({me:SO_PEDIDOS});
  assert.ok(!e.abas().includes('Gerente'));
- // As duas abas do Estoque: Produtos, Movimentação e Gerente.
- e=await setup({me:{...OPERADOR,erp_produtos:true}});
+ e=await setup({me:{...SO_PEDIDOS,permissions:{...SO_PEDIDOS.permissions,...CAIXINHA}}});
+ assert.ok(!e.abas().includes('Gerente'));
+ // As duas abas do Estoque, com a caixinha: Produtos, Movimentação e Gerente.
+ e=await setup({me:{...OPERADOR_GERENTE,erp_produtos:true}});
  assert.deepEqual(e.abas(),['Gerente','Movimentação','Produtos']);
  // Entrar: o quadro, e nenhuma rota fora das da Movimentação (o /me só o do portão).
  const {d,f}=e;
@@ -183,7 +199,7 @@ test('M-718 (sino): quem não vê o Gerente não abre pela mensagem',async()=>{
 });
 
 test('M-718 (sino): a primeira carga com ?gerente=resumo abre o Resumo e o ?gerente= sai do endereço',async()=>{
- for(const me of [ADMIN,OPERADOR]){
+ for(const me of [ADMIN,OPERADOR_GERENTE]){
   const e=await setup({me,busca:'?embed=1&gerente=resumo'}),{d,w,g}=e;
   assert.equal(g.vista(),'gerente',me.role);
   assert.equal(d.querySelector('#products-view-tabs [aria-selected=true]').textContent,'Gerente');
@@ -193,6 +209,9 @@ test('M-718 (sino): a primeira carga com ?gerente=resumo abre o Resumo e o ?gere
  // Sem a permissão: o Estoque de sempre.
  const s=await setup({me:SO_PEDIDOS,busca:'?embed=1&gerente=resumo'});
  assert.notEqual(s.g.vista(),'gerente');assert.equal(s.quadroEstoque(),null);
+ // Eduardo 12/12: o pessoal do estoque sem a caixinha também (o sino antigo cai na Movimentação).
+ const o=await setup({me:OPERADOR,busca:'?embed=1&gerente=resumo'});
+ assert.equal(o.g.vista(),'movimentacao');assert.equal(o.quadroEstoque(),null);assert.deepEqual(o.abas(),['Movimentação']);
 });
 
 test('M-718 (sino, revisão): o Voltar do ERP continua valendo depois da mensagem (o passo não some)',async()=>{
@@ -250,12 +269,66 @@ test('M-795: Estoque — Gerente first and the screen opens on it (also on F5); 
  // O ERP local aberto sozinho (fora do DaVinci) não tem o Gerente: a regra não vale e fica como era (Produtos).
  const sozinho=await setup({portao:false,busca:''});
  assert.deepEqual(sozinho.abas(),['Anúncios','Conferência','Movimentação','Produto x Anúncio','Produtos']);assert.equal(sozinho.g.vista(),'products');
- // Restrito (por tag), com Produtos de consulta e Movimentação: abre no Gerente, e a lista da Produtos só é lida no clique.
- const tres=await setup({me:{...OPERADOR,erp_produtos:true,permissions:{...OPERADOR.permissions,estoque_produtos:{view:true}}}});
+ // Restrito (por tag), com Produtos de consulta, Movimentação e a caixinha do Gerente (Eduardo 12/12): abre no Gerente,
+ // e a lista da Produtos só é lida no clique.
+ const tres=await setup({me:{...OPERADOR_GERENTE,erp_produtos:true,permissions:{...OPERADOR_GERENTE.permissions,estoque_produtos:{view:true}}}});
  assert.equal(tres.g.nivel(),'movimentacao');
  assert.deepEqual(tres.abas(),['Gerente','Movimentação','Produtos']);assert.equal(tres.g.vista(),'gerente');
  const consultas=()=>tres.f.calls.filter(c=>c==='/api/estoque/consulta'||c?.path==='/api/estoque/consulta').length;
  assert.equal(consultas(),0,'nada da Produtos antes do clique');
  await tres.clicar('Produtos');assert.equal(tres.g.vista(),'consulta');assert.equal(consultas(),1,'uma leitura, no clique');
  await tres.clicar('Movimentação');assert.equal(tres.g.vista(),'movimentacao');
+});
+
+// Eduardo 12/12/2026 (pelo celular, com vídeo do pessoal do estoque em gestaoestoque.com/erp-produtos vendo as abas
+// Gerente e Movimentação): "Em estoque é pro pessoal ver só movimentação. Eles estão vendo outras coisas hoje ... É pra
+// aparecer só movimentação em estoque pra eles." O Gerente do Estoque, no nível restrito, passa a ser da caixinha
+// "Estoque — aba Gerente" do cadastro de grupos (desligada de fábrica); o administrador fica como antes.
+test('Eduardo 12/12: o pessoal do estoque sem a caixinha do Gerente vê só a Movimentação e a tela abre nela; nem o clique, nem o sino, nem o endereço abrem o Gerente',async()=>{
+ for(const hash of ['products','products/gerente','gerente']){
+  const e=await setup({me:ESTOQUE_DE_HOJE,hash}),{d,f,g}=e;
+  assert.equal(g.nivel(),'movimentacao',hash);
+  assert.deepEqual(e.abas(),['Movimentação'],hash);
+  assert.equal(g.vista(),'movimentacao',hash);assert.equal(g.pagina(),'products',hash);
+  assert.equal(d.querySelector('#products-view-tabs [aria-selected=true]').textContent,'Movimentação',hash);
+  assert.ok(d.querySelector('[data-mov-tela]'),'a Movimentação na tela: '+hash);
+  assert.equal(d.body.dataset.productsTab,'movimentacao',hash);
+  assert.equal(e.moldura(),null,'nenhum quadro do Gerente: '+hash);assert.equal(e.quadro(),null,hash);
+  assert.equal(d.querySelector('[data-gerente-sem-acesso]'),null,hash);
+  assert.equal(f.calls.filter(c=>c==='/api/auth/me').length,1,'o /me do portão, só ele');
+  assert.equal(e.g.barrados().length,0,hash);
+ }
+ // O sino (a mensagem da moldura) e um passo antigo que deixou productsView='gerente': nada abre.
+ const e=await setup({me:ESTOQUE_DE_HOJE}),{d,w,g}=e;
+ await e.mensagem({tipo:'erp-abrir-gerente',aba:'resumo'});
+ assert.equal(g.vista(),'movimentacao');assert.equal(e.quadro(),null);
+ w.eval("productsView='gerente';render();");await settle();
+ assert.equal(g.vista(),'movimentacao','o redesenho volta à Movimentação');assert.equal(e.quadro(),null);
+ assert.deepEqual(e.abas(),['Movimentação']);
+ // A aba Gerente que ficou de uma tela antiga (posta à mão) não abre nada: o clique cai na Movimentação.
+ d.getElementById('products-view-tabs').insertAdjacentHTML('afterbegin','<button type="button" role="tab" data-so-aba="gerente">Gerente</button>');
+ d.querySelector('[data-so-aba=gerente]').click();await settle();
+ assert.equal(g.vista(),'movimentacao');assert.equal(e.quadro(),null);assert.deepEqual(e.abas(),['Movimentação']);
+ // A regra, sobre o /me: o mesmo /me com a caixinha marcada abre o Gerente; o administrador, como antes.
+ assert.equal(w.eval('gerentePodeDe')(ESTOQUE_DE_HOJE),false);
+ const marcado={...ESTOQUE_DE_HOJE,permissions:{...ESTOQUE_DE_HOJE.permissions,...CAIXINHA}};
+ assert.equal(w.eval('gerentePodeDe')(marcado),true);
+ assert.equal(w.eval('gerentePodeDe')(ADMIN),true);
+ // Formato torto (só por gravação direta no banco) não abre.
+ for(const torto of [true,'sim',[],{view:'true'},{edit:true}])assert.equal(w.eval('gerentePodeDe')({...ESTOQUE_DE_HOJE,permissions:{estoque_gerente:torto}}),false,JSON.stringify(torto));
+ assert.equal(w.eval('gerentePodeDe')({...ESTOQUE_DE_HOJE,permissions:['estoque_gerente']}),false);
+});
+
+test('Eduardo 12/12: com a caixinha marcada no grupo, o mesmo pessoal do estoque vê o Gerente (1ª aba, a tela abre nele); o administrador como antes',async()=>{
+ const marcado={...ESTOQUE_DE_HOJE,permissions:{...ESTOQUE_DE_HOJE.permissions,...CAIXINHA}};
+ const e=await setup({me:marcado}),{d,g}=e;
+ assert.deepEqual(e.abas(),['Gerente','Movimentação']);
+ assert.equal(g.vista(),'gerente');assert.equal(d.querySelector('#products-view-tabs [aria-selected=true]').textContent,'Gerente');
+ assert.equal(e.quadro().getAttribute('src'),'/gerente?area=estoque&aba=tarefas');assert.equal(e.moldura().hidden,false);
+ await e.clicar('Movimentação');assert.equal(e.moldura().hidden,true);assert.ok(d.querySelector('[data-mov-tela]'));
+ assert.equal(e.g.barrados().length,0);
+ // O administrador (o ERP inteiro, dentro do DaVinci): igual a antes, sem caixinha nenhuma.
+ const a=await setup({me:ADMIN});
+ assert.deepEqual(a.abas(),['Gerente','Anúncios','Conferência','Movimentação','Produto x Anúncio','Produtos']);
+ assert.equal(a.g.vista(),'gerente');
 });

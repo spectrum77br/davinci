@@ -7,9 +7,11 @@ por vez (`?area=`, ausente = a Vendas, como antes). O disparo, a cobrança e o s
 
 Quem vê (decisão do Eduardo, 10/12/2026: "quem já vê a tela"; nenhuma permissão nova): a lista de
 tarefas e o Resumo de cada área seguem quem abre a tela dela. A Vendas fica como antes (a lista
-com o ver de `tabela_precos_tarefas`, o Resumo com o ver de `tabela_precos`). O Estoque: quem abre
-o Estoque (`erp_acesso`: o ERP inteiro, a Movimentação ou a Produtos). A Conciliação (M-723): quem
-tem o ver de `conciliacao` (quem só tem a Margem abre a tela, mas não o Gerente). A Marketing
+com o ver de `tabela_precos_tarefas`, o Resumo com o ver de `tabela_precos`). O Estoque: o ERP
+inteiro (o administrador liberado) e, desde 12/12/2026 (Eduardo: "Em estoque é pro pessoal ver só
+movimentação"), quem abre o Estoque (a Movimentação ou a Produtos) E tem a caixinha "Estoque — aba
+Gerente" do grupo (`estoque_gerente`; até 12/12 bastava abrir o Estoque). A Conciliação (M-723):
+quem tem o ver de `conciliacao` (quem só tem a Margem abre a tela, mas não o Gerente). A Marketing
 (M-722): quem abre os Criativos (`marketing_criativos`; quem só tem as Lives não vê o Gerente).
 A Pedidos (M-724): quem abre a tela Pedidos do ERP (o ERP inteiro ou o Pedidos de consulta).
 O Atendimento (M-730): quem vê o Atendimento (toda pessoa ativa, menos o operador de estoque).
@@ -69,16 +71,38 @@ def ninguem(_user: User) -> bool:
     return False
 
 
-def ve_o_estoque(user: User) -> bool:
-    """Quem abre a tela Estoque (/erp-produtos): o ERP inteiro (o administrador liberado) ou o
-    nível restrito com a Movimentação ou a Produtos (middleware/erp.ts do web, a mesma conta)."""
+# Eduardo 12/12/2026 (pelo celular, com vídeo do pessoal do estoque vendo a aba Gerente): "Em
+# estoque é pro pessoal ver só movimentação ... É pra aparecer só movimentação em estoque pra eles."
+# A caixinha do cadastro de grupos (Cadastros › Usuários grupos) que decide o Gerente do Estoque de
+# quem não é administrador (schemas/permissions.py; o rótulo no useCan.ts). Nasce desligada.
+GERENTE_DO_ESTOQUE = "estoque_gerente"
+
+
+def tem_a_caixinha_do_gerente(user: User) -> bool:
+    """A caixinha "Estoque — aba Gerente" com o Ver marcado (a soma dos grupos da pessoa, ou a
+    permissão antiga por pessoa de quem nunca entrou em grupo). Formato torto (lista, texto, true:
+    só por gravação direta no banco) não vale."""
+    permissoes = user.permissions if isinstance(user.permissions, Mapping) else {}
+    caixinha = permissoes.get(GERENTE_DO_ESTOQUE)
+    return isinstance(caixinha, Mapping) and caixinha.get("view") is True
+
+
+def ve_o_gerente_do_estoque(user: User) -> bool:
+    """Quem vê o Gerente do Estoque (Estoque › Gerente: as Tarefas e o Resumo da área "estoque").
+
+    O administrador liberado (o ERP inteiro, `erp_acesso.liberado`) vê sempre, como antes. Quem não
+    é administrador (Eduardo 12/12/2026: "é pra aparecer só movimentação em estoque pra eles")
+    precisa das DUAS coisas: abrir o Estoque (a Movimentação ou a Produtos, com tag:
+    `so_movimentacao` ou `ve_produtos`) E a caixinha do grupo (`tem_a_caixinha_do_gerente`). Sem a
+    caixinha, a aba some e estas rotas dão 403; marcada, a aba volta. Até 12/12 bastava abrir o
+    Estoque (M-718).
+    A mesma regra de lib/gerentes.ts (veOGerenteDoEstoque) e do gerente.js (gerentePodeDe)."""
     from app.services import erp_acesso
 
-    return (
-        erp_acesso.liberado(user)
-        or erp_acesso.so_movimentacao(user)
-        or erp_acesso.ve_produtos(user)
-    )
+    if erp_acesso.liberado(user):
+        return True
+    abre_o_estoque = erp_acesso.so_movimentacao(user) or erp_acesso.ve_produtos(user)
+    return abre_o_estoque and tem_a_caixinha_do_gerente(user)
 
 
 def ve_os_pedidos(user: User) -> bool:
@@ -128,7 +152,17 @@ REGRAS: Mapping[str, RegraDaArea] = {
         "tabela_precos_tarefas",
         "tabela_precos",
     ),
-    AREA_ESTOQUE: RegraDaArea("Estoque", ve_o_estoque, ve_o_estoque, "estoque", "estoque", True),
+    # Eduardo 12/12: o Estoque é da caixinha "Estoque — aba Gerente" do grupo
+    # (ve_o_gerente_do_estoque).
+    # O 403 nomeia a caixinha (como o `require_permission`); até 12/12 dizia "estoque".
+    AREA_ESTOQUE: RegraDaArea(
+        "Estoque",
+        ve_o_gerente_do_estoque,
+        ve_o_gerente_do_estoque,
+        GERENTE_DO_ESTOQUE,
+        GERENTE_DO_ESTOQUE,
+        True,
+    ),
     # M-724: como no Estoque, o aviso vai só a quem abre a tela (o administrador fora do ERP não
     # abre a Pedidos do ERP).
     AREA_PEDIDOS: RegraDaArea(

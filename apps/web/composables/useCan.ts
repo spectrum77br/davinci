@@ -4,6 +4,7 @@ export type Resource =
   | 'produtos'
   | 'anuncios'
   | 'estoque_produtos'
+  | 'estoque_gerente'
   | 'erp_pedidos'
   | 'marketing'
   | 'marketing_criativos'
@@ -80,6 +81,10 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
       // Estoque › aba Produtos só para consultar (05/12/2026): só o view vale, e só nas tags de
       // estoque da pessoa. Mesmo nome em apps/api/app/schemas/permissions.py.
       'estoque_produtos',
+      // Estoque › aba Gerente (Eduardo 12/12/2026: "Em estoque é pro pessoal ver só movimentação"): só o view vale,
+      // para quem não é administrador e já abre o Estoque (Movimentação ou Produtos). Nasce desligada. Mesmo nome em
+      // apps/api/app/schemas/permissions.py.
+      'estoque_gerente',
       // Operação › Pedidos só para consultar (09/12/2026, Marco): só o view vale, para quem não é
       // administrador e tem tag de estoque; a pessoa vê os pedidos das suas tags e das lojas da
       // sua equipe. Mesmo nome em apps/api/app/schemas/permissions.py.
@@ -208,6 +213,13 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   // nada a mais (excluir produto continua só do administrador).
   estoque_produtos:
     'Estoque — aba Produtos (Ver: a lista e a página do produto só para olhar, com o Custo · Editar: altera Descrição, Cor, Produto modelo, Garantia, EAN, medidas e peso · Excluir: nada a mais · só nas tags de estoque da pessoa)',
+  // Eduardo 12/12/2026 ("Em estoque é pro pessoal ver só movimentação ... É pra aparecer só movimentação em estoque
+  // pra eles"): o texto diz o que o servidor faz com cada caixinha (services/gerentes.ve_o_gerente_do_estoque). Ver dá
+  // a aba Gerente (Tarefas e Resumo do Estoque) a quem já abre o Estoque; sem ela, o Estoque abre direto na
+  // Movimentação (ou na 1ª aba que a pessoa tem). Editar e Excluir ninguém lê: incluir, editar e excluir tarefa é só
+  // do administrador, que vê o Gerente sempre.
+  estoque_gerente:
+    'Estoque — aba Gerente (Ver: a aba Gerente do Estoque, com Tarefas e Resumo, para quem já abre o Estoque pela Movimentação ou pela aba Produtos · Editar e Excluir: nada a mais · incluir, editar e excluir tarefa: só o administrador, que vê sempre)',
   // 11/12/2026 (dono: "acesso tem que valer no cadastro de grupos"; e, na alteração de produto do pedido, "a do
   // Marco"): o texto diz o que o servidor faz com cada caixinha. Ver abre a tela (services/erp_acesso.ve_pedidos);
   // Editar e Excluir ninguém lê; alterar, incluir e tirar produto do pedido é da EQUIPE, não da caixinha

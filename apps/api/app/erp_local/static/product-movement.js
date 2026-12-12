@@ -523,7 +523,8 @@ function movSoAbrir(){
   return;
  }
  // M-795 (11/12/2026): abre no Gerente para quem o vê; senão, na 1ª aba da fileira (movSoAbasLista, A–Z). Até 11/12:
- // Produtos, senão Movimentação, senão Anúncios.
+ // Produtos, senão Movimentação, senão Anúncios. Eduardo 12/12/2026: o pessoal do estoque sem a caixinha "Estoque —
+ // aba Gerente" do grupo fica só com a Movimentação e abre nela.
  page='products';productsView=movSoAbasLista()[0][0];editingProduct=null;
  try{history.replaceState(null,'',`${location.pathname}${location.search}#products`);}catch(_){}
  // M-795: a lista da Produtos de consulta só quando a tela abre nela (as outras abas não a usam; o clique nela lê).
@@ -533,7 +534,7 @@ function movSoAbrir(){
 function movSoRender(){
  // 09/12/2026: no Pedidos de consulta, o desenho é o dele (pedidos2.js).
  if(page==='orders'&&typeof pvConsulta==='function'&&pvConsulta()){pvConsultaDesenhar();if(typeof gerenteAfterRender==='function')gerenteAfterRender();return;}
- // M-718 (10/12/2026): a aba Gerente, para quem tem a permissão das tarefas da Vendas (gerente.js).
+ // M-718 (10/12/2026): a aba Gerente, para quem a vê (gerente.js; Eduardo 12/12: a caixinha "Estoque — aba Gerente").
  const gerente=productsView==='gerente'&&movSoGerente();
  // 05/12/2026: com a permissão estoque_produtos, também a aba Produtos de consulta (product-consulta.js).
  // 11/12/2026: as abas Anúncios e Produto x Anúncio (listings-tab.js, produto-anuncio.js), para quem tem a permissão
@@ -552,7 +553,8 @@ function movSoRender(){
  if(typeof gerenteAfterRender==='function')gerenteAfterRender();
 }
 const MOV_SO_ANUNCIOS=['listings','product_ads'];
-// M-718: a aba Gerente (gerente.js: gerenteAbaVisivel). M-795: na frente.
+// M-718: a aba Gerente (gerente.js: gerenteAbaVisivel; Eduardo 12/12: no nível restrito, a caixinha do grupo). M-795:
+// na frente.
 const movSoGerente=()=>typeof gerenteAbaVisivel==='function'&&gerenteAbaVisivel();
 // A fileira de abas. 11/12/2026: sem a Conferência (só do administrador, que vê as abas do ERP inteiro, listings-tab.js).
 // M-795 (11/12/2026, regra do dono para toda tela com Gerente): Gerente | Anúncios | Movimentação | Produto x Anúncio |

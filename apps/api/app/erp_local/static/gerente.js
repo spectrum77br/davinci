@@ -1,16 +1,19 @@
 'use strict';
-// M-718 (10/12/2026, Prévia 132): Estoque › Gerente (M-795, 11/12: a 1ª aba, e o Estoque abre nela), com as sub-abas Tarefas e
+// M-718 (10/12/2026, Prévia 132): Estoque › Gerente (M-795, 11/12: a 1ª aba, e o Estoque abre nela, para quem a vê), com as sub-abas Tarefas e
 // Resumo da Vendas › Gerente e a lista PRÓPRIA do Estoque (as tarefas guardam a área; as da Vendas não aparecem
 // aqui, nem as daqui lá). A tela é a mesma da Vendas, do DaVinci: a página /gerente?area=estoque (sem menu, Nuxt,
 // apps/web/pages/gerente.vue) num quadro da mesma origem. O ERP só põe a aba e o quadro; o que a lista lê e grava
 // são as rotas de sempre do DaVinci (/api/pricing/tarefas e /api/pricing/resumo com ?area=estoque), que conferem
 // o login e as permissões de novo.
 //
-// Quem vê a aba (decisão do Eduardo, 10/12/2026: "quem já vê a tela"): quem abre o Estoque. Sem ler nada a mais:
-// o ERP inteiro (nível completo) é só do administrador liberado (services/erp_acesso.liberado), que sempre vê, e
-// só dentro do DaVinci (atrás do portão: o ERP local aberto sozinho não tem a página /gerente); no nível
-// restrito, quem tem a Movimentação ou a Produtos, pelo /me que o ERP já leu (nivel.js, erpPessoaDe). Incluir,
-// editar e excluir continuam só do administrador (a tela da Vendas e as rotas).
+// Quem vê a aba (decisão do Eduardo, 10/12/2026: "quem já vê a tela"; Eduardo 12/12/2026: "Em estoque é pro pessoal
+// ver só movimentação ... É pra aparecer só movimentação em estoque pra eles"). Sem ler nada a mais: o ERP inteiro
+// (nível completo) é só do administrador liberado (services/erp_acesso.liberado), que sempre vê, e só dentro do
+// DaVinci (atrás do portão: o ERP local aberto sozinho não tem a página /gerente); no nível restrito, quem tem a
+// Movimentação ou a Produtos E a caixinha "Estoque — aba Gerente" do cadastro de grupos (a permissão
+// estoque_gerente, desligada de fábrica), pelo /me que o ERP já leu (nivel.js, erpPessoaDe). Sem a caixinha, a
+// fileira fica sem o Gerente e a tela abre na 1ª aba que a pessoa tem (a Movimentação, para o pessoal do estoque).
+// Incluir, editar e excluir continuam só do administrador (a tela da Vendas e as rotas).
 //
 // O quadro NÃO fica dentro do #content: o ERP redesenha o #content inteiro (a cada minuto, a cada clique) e um
 // quadro redesenhado recarrega a página. Ele mora em #gerente-moldura, logo depois do #content, e só aparece com
@@ -35,12 +38,16 @@ const gerenteAbas={estoque:'tarefas',pedidos:'tarefas'};
 let gerenteMoldura=null;
 const gerenteQuadros={};
 
-// A regra (decisão do Eduardo, 10/12/2026: "quem já vê a tela"), sobre a resposta do /api/auth/me: quem abre
-// o Estoque — o ERP inteiro, a Movimentação ou a Produtos. O espelho de lib/gerentes.ts (veOEstoque) e de
-// services/gerentes.ve_o_estoque. As permissões da Vendas não abrem o Gerente do Estoque.
+// A regra, sobre a resposta do /api/auth/me: o ERP inteiro (o administrador liberado, como antes) ou, Eduardo
+// 12/12/2026, quem abre o Estoque no nível restrito (a Movimentação ou a Produtos) E tem a caixinha "Estoque — aba
+// Gerente" do grupo (permissions.estoque_gerente "ver"). Até 12/12 bastava abrir o Estoque (M-718). A mesma regra
+// de lib/gerentes.ts (veOGerenteDoEstoque) e de services/gerentes.ve_o_gerente_do_estoque (403 lá). As permissões
+// da Vendas não abrem o Gerente do Estoque.
+const GERENTE_CAIXINHA='estoque_gerente';
 function gerentePodeDe(me){
  if(!me||typeof me!=='object')return false;
- return me.erp===true||me.erp_movimentacao===true||me.erp_produtos===true;
+ if(me.erp===true)return true;
+ return (me.erp_movimentacao===true||me.erp_produtos===true)&&me.permissions?.[GERENTE_CAIXINHA]?.view===true;
 }
 // M-724: e o da Pedidos (fora do completo): o Pedidos de consulta (`erp_pedidos` do /me) MENOS o pessoal do estoque
 // (`erp_pedidos_estoque`: Controle de Estoque "ver" + tag), que desde 10/12 lê os pedidos nesta tela e nem por isso
@@ -51,8 +58,9 @@ function gerentePedidosDe(me){
  if(!me||typeof me!=='object')return false;
  return me.erp_pedidos===true&&me.erp_pedidos_estoque!==true&&me.permissions?.erp_pedidos?.view===true;
 }
-// A aba (ou a subaba) aparece para esta pessoa? Estoque: quem abre o Estoque; Pedidos (M-724): quem vê a tela
-// Pedidos. No completo, só dentro do DaVinci (o ERP local aberto sozinho não tem a página /gerente).
+// A aba (ou a subaba) aparece para esta pessoa? Estoque: o ERP inteiro ou, no nível restrito, a caixinha do grupo
+// (gerentePodeDe, Eduardo 12/12); Pedidos (M-724): quem vê a tela Pedidos. No completo, só dentro do DaVinci (o ERP
+// local aberto sozinho não tem a página /gerente).
 function gerenteVisivel(area){
  // (a subaba da Pedidos mora no pedidos2.js)
  if(gerenteAreaDe(area)==='pedidos'&&typeof pvNaTela!=='function')return false;

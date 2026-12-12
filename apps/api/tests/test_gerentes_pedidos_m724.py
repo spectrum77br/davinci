@@ -89,7 +89,7 @@ def test_quem_ve_o_gerente_da_pedidos(monkeypatch):
         _pessoa("vendas", permissions={"tabela_precos": VER, "tabela_precos_tarefas": VER})
     )
     # E quem consulta a Pedidos não vê o Gerente do Estoque por isso.
-    assert not gerentes.ve_o_estoque(_consulta("consulta"))
+    assert not gerentes.ve_o_gerente_do_estoque(_consulta("consulta"))
 
 
 def test_o_pessoal_do_estoque_nao_ve_o_gerente_da_pedidos():
@@ -119,8 +119,12 @@ def test_o_pessoal_do_estoque_nao_ve_o_gerente_da_pedidos():
     assert not gerentes.pode_ver(com_grupo, AREA_PEDIDOS, "resumo")
     # O "só Pedidos" (erp_pedidos dos grupos, sem o Controle) continua vendo.
     assert gerentes.pode_ver(_consulta("so pedidos"), AREA_PEDIDOS, "tarefas")
-    # O do Estoque continua dele (M-718: quem abre o Estoque).
+    # O do Estoque: desde 12/12 (Eduardo: "Em estoque é pro pessoal ver só movimentação"), só com
+    # a caixinha "Estoque — aba Gerente" do grupo; até 12/12 bastava abrir o Estoque (M-718).
+    assert not gerentes.pode_ver(estoque, "estoque", "tarefas")
+    estoque.permissions = {**estoque.permissions, "estoque_gerente": VER}
     assert gerentes.pode_ver(estoque, "estoque", "tarefas")
+    assert not gerentes.pode_ver(estoque, AREA_PEDIDOS, "tarefas"), "a da Pedidos, não"
 
 
 @pytest.mark.asyncio

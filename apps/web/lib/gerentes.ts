@@ -2,8 +2,9 @@
 // outras telas, cada uma com a lista PRÓPRIA (a tarefa guarda a área, `pricing_tarefas.area`). Aqui,
 // sem tela: o nome de cada área, as frases da lista vazia e quem vê (o espelho de
 // apps/api/app/services/gerentes.py; o servidor confere de novo em cada rota). Quem vê (decisão do
-// Eduardo, 10/12/2026): "quem já vê a tela" — nenhuma permissão nova. Incluir, editar e excluir
-// continuam só do administrador (os componentes).
+// Eduardo, 10/12/2026): "quem já vê a tela" — nenhuma permissão nova; o Estoque, desde 12/12, também
+// com a caixinha do grupo (veOGerenteDoEstoque). Incluir, editar e excluir continuam só do
+// administrador (os componentes).
 //
 // tests/gerentes-m718.cjs roda estas funções soltas.
 
@@ -35,10 +36,18 @@ type RegraDaArea = {
   resumo: Regra
 }
 
-// Quem abre a tela Estoque (/erp-produtos): o ERP inteiro, a Movimentação ou a Produtos — a mesma
-// conta de middleware/erp.ts e de services/gerentes.ve_o_estoque.
-export const veOEstoque: Regra = (p) =>
-  p.erp === true || p.erp_movimentacao === true || p.erp_produtos === true
+// Eduardo 12/12/2026 ("Em estoque é pro pessoal ver só movimentação ... É pra aparecer só movimentação em
+// estoque pra eles"): a caixinha "Estoque — aba Gerente" do cadastro de grupos (a permissão `estoque_gerente`,
+// composables/useCan.ts), desligada de fábrica.
+export const GERENTE_DO_ESTOQUE = 'estoque_gerente'
+
+// Quem vê o Gerente do Estoque: o ERP inteiro (o administrador liberado, como antes) ou quem abre a tela
+// Estoque no nível restrito (a Movimentação ou a Produtos, a conta de middleware/erp.ts) E tem a caixinha do
+// grupo. Até 12/12 bastava abrir o Estoque (M-718). A mesma regra de services/gerentes.ve_o_gerente_do_estoque
+// e do gerente.js (gerentePodeDe).
+export const veOGerenteDoEstoque: Regra = (p) =>
+  p.erp === true
+  || ((p.erp_movimentacao === true || p.erp_produtos === true) && p.permissions?.[GERENTE_DO_ESTOQUE]?.view === true)
 
 // M-724: quem vê o Gerente da Pedidos do ERP: o ERP inteiro ou o Pedidos de consulta (`erp_pedidos`), MENOS o
 // pessoal do estoque (`erp_pedidos_estoque`, que desde 10/12 lê os pedidos na mesma tela e não vê o Gerente até o
@@ -61,7 +70,7 @@ export const veOAtendimento: Regra = (p) => p.atendimento === true
 export const veACompras: Regra = (p) => p.permissions?.importacao?.view === true
 
 export const REGRAS_GERENTE: Record<AreaGerente, RegraDaArea> = {
-  estoque: { doNome: 'do Estoque', tarefas: veOEstoque, resumo: veOEstoque },
+  estoque: { doNome: 'do Estoque', tarefas: veOGerenteDoEstoque, resumo: veOGerenteDoEstoque },
   pedidos: { doNome: 'da Pedidos', tarefas: veOsPedidos, resumo: veOsPedidos },
   conciliacao: { doNome: 'da Conciliação', tarefas: veAConciliacao, resumo: veAConciliacao },
   marketing: { doNome: 'da Marketing', tarefas: veAMarketing, resumo: veAMarketing },

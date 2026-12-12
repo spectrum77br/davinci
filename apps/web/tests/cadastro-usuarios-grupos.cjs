@@ -662,6 +662,58 @@ const celula = (linha, i) => linha[i]
     t.desmontar()
   }
 
+  // ═══════════════════════════════════════════════ (e0) a caixinha "Estoque — aba Gerente" (Eduardo 12/12/2026)
+  // "Em estoque é pro pessoal ver só movimentação ... É pra aparecer só movimentação em estoque pra eles." O Gerente do
+  // Estoque de quem não é administrador passa a ser da caixinha do grupo (a permissão estoque_gerente; o servidor:
+  // services/gerentes.ve_o_gerente_do_estoque). Ela aparece na janela do grupo, logo depois da aba Produtos do
+  // Estoque, desligada no grupo novo, com o texto do que cada caixinha decide; marcada, vai no POST como as outras.
+  // (Fica antes do bloco (e) de propósito: o (e) já para, no main, na contagem de colunas da tabela Pedidos.)
+  {
+    armazem.clear()
+    const banco = BANCO()
+    const t = await montar('pages/cadastro-usuarios-grupos.vue', banco)
+    await t.clicar('[data-acao="incluir"]')
+    const j = () => t.$('[data-grupo-editar]')
+    const rotulo = CAN.RESOURCE_LABELS.estoque_gerente
+    assert.match(rotulo, /^Estoque — aba Gerente \(Ver: a aba Gerente do Estoque, com Tarefas e Resumo, para quem já abre o Estoque pela Movimentação ou pela aba Produtos · Editar e Excluir: nada a mais · incluir, editar e excluir tarefa: só o administrador, que vê sempre\)$/)
+    assert.ok(TELAS.includes('estoque_gerente'), 'o servidor aceita a tela em grupo')
+    const linha = () => j().querySelector('tr[data-tela="estoque_gerente"]')
+    assert.ok(linha(), 'a linha da caixinha na janela do grupo')
+    assert.equal(t.texto(linha().querySelector('td')), rotulo, 'a linha mostra o que ela decide')
+    // Na seção Operação, logo depois da aba Produtos do Estoque (as vizinhas).
+    const ordem = [...j().querySelectorAll('tr[data-tela]')].map((tr) => tr.dataset.tela)
+    assert.equal(ordem.indexOf('estoque_gerente'), ordem.indexOf('estoque_produtos') + 1)
+    assert.ok(CAN.RESOURCE_GROUPS.find((g) => g.label === 'Operação').resources.includes('estoque_gerente'))
+    // Grupo novo: as três desligadas.
+    const marcas = () => [...linha().querySelectorAll('input')].map((i) => i.checked)
+    for (const acao of ['Ver', 'Editar', 'Excluir']) assert.ok(linha().querySelector(`input[aria-label="${acao}: ${rotulo}"]`), acao)
+    assert.deepEqual(marcas(), [false, false, false], 'nasce desligada')
+    // A busca da janela acha pela palavra Gerente.
+    await t.digitar(j().querySelector('[data-campo="busca-tela"]'), 'gerente')
+    assert.deepEqual([...j().querySelectorAll('tr[data-tela]')].map((tr) => tr.dataset.tela), ['estoque_gerente'])
+    await t.digitar(j().querySelector('[data-campo="busca-tela"]'), '')
+    // O grupo do estoque com a caixinha: Controle de Estoque e o Ver do Gerente.
+    await t.clicar(j().querySelector('tr[data-tela="controle_estoque"] input[aria-label="Ver: Controle de Estoque"]'))
+    await t.clicar(linha().querySelector(`input[aria-label="Ver: ${rotulo}"]`))
+    assert.deepEqual(marcas(), [true, false, false])
+    await t.digitar(j().querySelector('[data-campo="nome"]'), 'Estoque com Gerente')
+    j().querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true }))
+    await esperar()
+    const criou = t.calls.find(([m, u]) => m === 'POST' && u === '/api/acesso/grupos')
+    assert.deepEqual(criou[2].permissoes.estoque_gerente, P(true))
+    assert.deepEqual(criou[2].permissoes.controle_estoque, P(true))
+    assert.equal(j(), null)
+    // Editar de novo: a caixinha volta marcada; desmarcar e salvar tira (o cadastro manda nos dois sentidos).
+    await t.clicar('tbody [data-acao="editar"]')
+    assert.deepEqual(marcas(), [true, false, false], 'abre como foi gravado')
+    await t.clicar(linha().querySelector(`input[aria-label="Ver: ${rotulo}"]`))
+    j().querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true }))
+    await esperar()
+    assert.deepEqual(banco.grupos[0].permissoes.estoque_gerente, undefined, 'desmarcada: o grupo não a liga mais')
+    assert.deepEqual(banco.grupos[0].permissoes.controle_estoque, P(true))
+    t.desmontar()
+  }
+
   // ═══════════════════════════════════════════════ (e) Cadastros › Usuários grupos
   {
     armazem.clear()

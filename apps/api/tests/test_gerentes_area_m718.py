@@ -230,11 +230,22 @@ async def test_estoque_e_de_quem_abre_o_estoque(client: AsyncClient, auth_as, ce
     c = cenario
     auth_as(c["admin"])
     await client.post("/api/pricing/tarefas", json=_corpo(c, area="estoque"))
-    movimentacao = _estoquista("movimentacao", controle_estoque=True)
-    produtos = _estoquista("produtos", estoque_produtos=True)
-    sem_tag = _pessoa("sem tag", permissions={"controle_estoque": VER, "estoque_produtos": VER})
+    # Eduardo 12/12/2026 ("Em estoque é pro pessoal ver só movimentação"): abrir o Estoque não
+    # basta; o Gerente do Estoque é da caixinha "Estoque — aba Gerente" do grupo (estoque_gerente).
+    movimentacao = _estoquista("movimentacao", controle_estoque=True, estoque_gerente=True)
+    produtos = _estoquista("produtos", estoque_produtos=True, estoque_gerente=True)
+    so_movimentacao = _estoquista("so movimentacao", controle_estoque=True)
+    so_produtos = _estoquista("so produtos", estoque_produtos=True)
+    sem_tag = _pessoa(
+        "sem tag",
+        permissions={"controle_estoque": VER, "estoque_produtos": VER, "estoque_gerente": VER},
+    )
     ninguem = _pessoa("ninguem", permissions={"margem": VER})
-    db.add_all([movimentacao, produtos, sem_tag, ninguem])
+    # A caixinha sozinha (sem abrir o Estoque) também não abre o Gerente.
+    so_caixinha = _estoquista("so caixinha", estoque_gerente=True)
+    db.add_all(
+        [movimentacao, produtos, so_movimentacao, so_produtos, sem_tag, ninguem, so_caixinha]
+    )
     await db.commit()
 
     async def _le(area: str | None) -> tuple[int, int]:
@@ -243,18 +254,22 @@ async def test_estoque_e_de_quem_abre_o_estoque(client: AsyncClient, auth_as, ce
         resumo = await client.get("/api/pricing/resumo", params={**params, "dept": "celular"})
         return lista.status_code, resumo.status_code
 
-    proibido = {"code": "forbidden", "resource": "estoque", "action": "view"}
-    # Quem abre o Estoque (a Movimentação ou a Produtos, com tag): a lista e o Resumo do Estoque;
-    # não inclui (só o administrador). A Vendas continua com a permissão dela: 403.
+    # O 403 nomeia a caixinha (até 12/12: "estoque").
+    proibido = {"code": "forbidden", "resource": "estoque_gerente", "action": "view"}
+    # Quem abre o Estoque (a Movimentação ou a Produtos, com tag) e tem a caixinha: a lista e o
+    # Resumo do Estoque; não inclui (só o administrador). A Vendas continua com a permissão dela:
+    # 403.
     for quem in (movimentacao, produtos):
         auth_as(quem)
         assert await _le("estoque") == (200, 200)
         assert await _le(None) == (403, 403)
         r = await client.post("/api/pricing/tarefas", json=_corpo(c, area="estoque"))
         assert r.status_code == 403
-    # Quem vê a Vendas e não abre o Estoque (londres, so_tabela), quem tem a permissão do Estoque
-    # sem tag e quem não tem nada: 403 nas leituras do Estoque.
-    for quem in (c["londres"], c["so_tabela"], sem_tag, ninguem):
+    # Quem vê a Vendas e não abre o Estoque (londres, so_tabela), quem abre o Estoque SEM a
+    # caixinha (o pessoal do estoque de hoje), quem tem as permissões do Estoque sem tag, quem tem
+    # só a caixinha e quem não tem nada: 403 nas leituras do Estoque.
+    fora = (c["londres"], c["so_tabela"], so_movimentacao, so_produtos, sem_tag, so_caixinha)
+    for quem in (*fora, ninguem):
         auth_as(quem)
         for caminho in ("/api/pricing/tarefas", "/api/pricing/resumo"):
             r = await client.get(caminho, params={"area": "estoque", "dept": "celular"})
@@ -301,11 +316,16 @@ async def test_o_resumo_e_a_melhoria_de_cada_area(
     from app.config import get_settings
 
     c = cenario
-    # heisenberg abre o ERP (liberado); outro administrador, não. estoquista: equipe 2, abre o Estoque.
+    # heisenberg abre o ERP (liberado); outro administrador, não. estoquista: equipe 2, abre o
+    # Estoque e tem a caixinha do Gerente (Eduardo 12/12); sem_caixinha: equipe 2, abre o Estoque,
+    # sem ela.
     monkeypatch.setattr(get_settings(), "erp_usuarios", c["admin"].email)
     fora_do_erp = _pessoa("outro admin", role=c["admin"].role)
-    estoquista = _estoquista("estoquista", vendas=[102], controle_estoque=True)
-    db.add_all([fora_do_erp, estoquista])
+    estoquista = _estoquista(
+        "estoquista", vendas=[102], controle_estoque=True, estoque_gerente=True
+    )
+    sem_caixinha = _estoquista("sem caixinha", vendas=[102], controle_estoque=True)
+    db.add_all([fora_do_erp, estoquista, sem_caixinha])
     await db.commit()
     auth_as(c["admin"])
     ids = {}
@@ -346,9 +366,10 @@ async def test_o_resumo_e_a_melhoria_de_cada_area(
     assert links[str(linhas["t vendas"].id)] == "/pricing/resumo?dept=celular"
     assert links[str(linhas["t estoque"].id)] == "/erp-produtos?gerente=resumo"
     # Vendas como antes: o sino dos administradores + o pessoal de quem é da equipe da linha e lê
-    # o Resumo da Vendas (israel, equipe 2). Estoque: só quem abre o Estoque, um aviso pessoal para
-    # cada — o administrador liberado e o estoquista da equipe 2; nem o sino de todos os
-    # administradores, nem o outro administrador, nem o israel.
+    # o Resumo da Vendas (israel, equipe 2). Estoque: só quem vê o Gerente do Estoque, um aviso
+    # pessoal para cada — o administrador liberado e o estoquista da equipe 2 com a caixinha; nem o
+    # sino de todos os administradores, nem o outro administrador, nem o israel, nem quem abre o
+    # Estoque sem a caixinha (Eduardo 12/12).
     def _de(k: str) -> set:
         return {
             str(a.user_id) if a.user_id else a.escopo
@@ -365,6 +386,13 @@ async def test_o_resumo_e_a_melhoria_de_cada_area(
         else:
             assert not a.message.startswith("Estoque"), a.message
 
+    # Sem a caixinha, nem a linha do Estoque nem a da Vendas (não lê o Resumo de nenhuma área): 403.
+    auth_as(sem_caixinha)
+    for k in ("t estoque", "t vendas"):
+        r = await client.patch(
+            f"/api/pricing/resumo/{linhas[k].id}/melhoria", json={"melhoria": "conferir antes"}
+        )
+        assert r.status_code == 403, (k, r.text)
     # A melhoria: cada um grava na linha da área cujo Resumo abre; a outra fica fora da cerca (404).
     casos = ((c["israel"], "t vendas", "t estoque"), (estoquista, "t estoque", "t vendas"))
     for quem, sim, nao in casos:
@@ -383,8 +411,8 @@ async def test_o_resumo_e_a_melhoria_de_cada_area(
 def test_regras_das_areas():
     # M-723: + a Conciliação (tests/test_gerentes_conciliacao_m723.py).
     assert gerentes.AREAS_COM_TELA[:2] == ("vendas", "estoque")
-    assert gerentes.REGRAS["estoque"].tarefas is gerentes.ve_o_estoque
-    assert gerentes.REGRAS["estoque"].resumo is gerentes.ve_o_estoque
+    assert gerentes.REGRAS["estoque"].tarefas is gerentes.ve_o_gerente_do_estoque
+    assert gerentes.REGRAS["estoque"].resumo is gerentes.ve_o_gerente_do_estoque
     assert gerentes.aviso_so_quem_ve("estoque") and not gerentes.aviso_so_quem_ve("vendas")
     assert not gerentes.ve_o_resumo_da_linha("xyz")(None)
     assert disparo.link_do_resumo("eletro") == "/pricing/resumo?dept=eletro"

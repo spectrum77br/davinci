@@ -29,11 +29,16 @@ export default defineNuxtRouteMiddleware(async (to) => {
     ([key, val]) =>
       // estoque_produtos (05/12/2026) é só mais uma aba do Estoque: não vira supervisor.
       // erp_pedidos (09/12/2026), o Pedidos de consulta do pessoal de estoque, também não.
-      key !== 'controle_estoque' && key !== 'estoque_produtos' && key !== 'erp_pedidos'
+      // estoque_gerente (Eduardo 12/12/2026), a aba Gerente do Estoque, também não.
+      key !== 'controle_estoque' && key !== 'estoque_produtos' && key !== 'erp_pedidos' && key !== 'estoque_gerente'
       && Boolean(val?.view || val?.edit || val?.delete),
   )
   const temControle = perms.controle_estoque?.view === true
   const temEstoque = auth.user?.erp_movimentacao === true || auth.user?.erp_produtos === true
+  // Eduardo 12/12/2026 ("é pra aparecer só movimentação em estoque pra eles"): o quadro do Gerente do Estoque só
+  // para quem tem a caixinha "Estoque — aba Gerente" do grupo — a mesma regra de lib/gerentes.ts
+  // (veOGerenteDoEstoque) para quem não é administrador.
+  const temGerenteDoEstoque = temEstoque && perms.estoque_gerente?.view === true
   const temOperacao = auth.user?.status === 'active' && (auth.user.role === 'admin' || temControle)
   const host = typeof useRequestURL === 'function' ? useRequestURL().hostname : ''
   const portalEstoque = /^(?:www\.)?gestaoestoque\.com$/i.test(host)
@@ -64,8 +69,9 @@ export default defineNuxtRouteMiddleware(async (to) => {
     // M-258: quem tem a aba Movimentação (erp_movimentacao) ou a Produtos (erp_produtos) também abre o Estoque.
     && !(temEstoque && to.path === '/erp-produtos')
     // M-718: a aba Gerente do Estoque é a página /gerente num quadro dentro do Estoque; sem isto o
-    // quadro abriria a tela do operador (o Controle de Estoque dentro do Estoque).
-    && !((temEstoque || temPedidosConsulta) && /^\/gerente\/?$/.test(to.path))
+    // quadro abriria a tela do operador (o Controle de Estoque dentro do Estoque). Eduardo 12/12: só com a
+    // caixinha do Gerente (sem ela, o endereço /gerente leva à tela da pessoa, como qualquer outro).
+    && !((temGerenteDoEstoque || temPedidosConsulta) && /^\/gerente\/?$/.test(to.path))
     && !(temPedidos && to.path === '/erp-pedidos')
     && !(!temControle && to.path === '/403')
     && !to.path.startsWith('/login')
