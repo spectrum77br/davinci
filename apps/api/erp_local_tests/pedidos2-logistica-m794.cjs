@@ -304,3 +304,44 @@ test('M-794: who sees the Flex (whole Pedidos, GET /api/flex/acesso 200) also ha
  e.cell(4,'Plataforma').click();await settle();
  assert.deepEqual([...e.cell(4,'Plataforma').querySelectorAll('option')].map(o=>o.textContent),['Geral (todas)','Mercado Livre','Shopee','Amazon','TikTok','Temu','Shopee Flex','Mercado Livre Flex']);
 });
+
+test('M-794 (review): the open text cell is saved by the click that leaves it — on another subaba, on a box of the same row (both saved, one after the other) or after the button is released with no click; the click still works',async()=>{
+ const e=await setup();await e.entrar();
+ const {d,w}=e;
+ const abre=async(n,col,texto)=>{e.cell(n,col).click();await settle();const ed=d.querySelector('[data-pl-editor]');ed.value=texto;ed.dispatchEvent(new w.Event('input',{bubbles:true}));await settle();return ed;};
+ // Como o mouse: aperta (o foco sai do campo), solta e clica (o ponteiro com número, como o do navegador).
+ const pe=(tipo,botoes)=>{const ev=new w.Event(tipo,{bubbles:true});Object.defineProperty(ev,'pointerId',{value:1});Object.defineProperty(ev,'buttons',{value:botoes});return ev;};
+ const aperta=async el=>{el.dispatchEvent(pe('pointerdown',1));d.activeElement?.blur?.();await settle(2);};
+ const solta=el=>el.dispatchEvent(pe('pointerup',0));
+ const mouse=async el=>{await aperta(el);solta(el);el.click();await settle(20);};
+ // 1) Localização aberta e o clique na subaba Pedidos: grava e a subaba troca.
+ await abre(4,'Localização','extraviado');
+ await mouse(d.querySelector('[data-pv-subaba="pedidos"]'));
+ assert.deepEqual(e.calls(`${ROTA}/${id(4)}`,'PATCH').map(c=>c.body),[{localizacao_contem:'extraviado'}]);
+ assert.ok(d.querySelector('[data-pv-subaba="pedidos"]').classList.contains('active'));
+ await e.entrar();
+ // 2) Status plataforma aberta e o clique na caixinha Monitorar da MESMA regra: as duas gravações, uma depois da outra.
+ await abre(5,'Status plataforma','Entregue ao cliente');
+ const caixa=e.cell(5,'Monitorar').querySelector('input');
+ await aperta(caixa);solta(caixa);caixa.click();await settle(40);
+ assert.deepEqual(e.calls(`${ROTA}/${id(5)}`,'PATCH').map(c=>c.body),[{status_plataforma:'Entregue ao cliente'},{monitoramento:false}]);
+ assert.equal(d.querySelector('[data-pl-editor]'),null);
+ // 3) Sem clique (soltou fora): o soltar do botão grava.
+ await abre(1,'Localização','na agência');
+ await aperta(d.body);solta(d.body);await new Promise(r=>setTimeout(r,5));await settle(20);
+ assert.deepEqual(e.calls(`${ROTA}/${id(1)}`,'PATCH').map(c=>c.body),[{localizacao_contem:'na agência'}]);
+ // O teclado continua: Tab (o foco sai sem o mouse) grava.
+ const ed=await abre(3,'Localização','avariado');ed.focus();ed.blur();await new Promise(r=>setTimeout(r,5));await settle(20);
+ assert.deepEqual(e.calls(`${ROTA}/${id(3)}`,'PATCH').map(c=>c.body),[{localizacao_contem:'avariado'}]);
+});
+
+test('M-794 (review): in the Pedidos of consulta the Flex read of the subaba goes with its own mark; the general Flex read (flex-tab.js) stays out of the fence (the Envio panel and the Situação menu of the list do not turn on the Flex)',async()=>{
+ const LOG_EDITA_FLEX={id:'u-lef',name:'logistica edita',role:'user',status:'active',permissions:{erp_pedidos:{view:true},logistica:{view:true,edit:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
+ const e=await setup({me:LOG_EDITA_FLEX,flex:true});await e.entrar();await settle(20);
+ const lidas=e.calls('/api/flex/acesso');
+ assert.equal(lidas.length,1);assert.equal(lidas[0].headers['X-DaVinci-Logistica-Plataformas'],'1');
+ // Sem a marca, a cerca barra (é a leitura do flex-tab.js).
+ const geral=await e.w.fetch('/api/flex/acesso',{headers:{Accept:'application/json'}}).then(()=>'saiu',()=>'barrada');
+ assert.equal(geral,'barrada');
+ assert.equal(e.calls('/api/flex/acesso').length,1);
+});

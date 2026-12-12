@@ -50,10 +50,14 @@ const erpRotaDeReembolsos=c=>ERP_ROTAS_REEMBOLSOS.includes(c)||ERP_ROTAS_REEMBOL
 // agir; nada do Flex em si). Nada mais da Logística.
 const ERP_ROTAS_LOGISTICA=['/api/logistica/status','/api/logistica/opcoes'];
 const ERP_ROTA_LOGISTICA_UMA_RE=/^\/api\/logistica\/status\/[0-9a-f-]{36}$/i;
-const erpRotaDeLogistica=(c,metodo)=>{
+const erpMarcaDe=(url,options,nome)=>{const h=options?.headers||url?.headers;if(!h)return '';return String((typeof h.get==='function'?h.get(nome):h[nome])??'');};
+const erpRotaDeLogistica=(c,metodo,url,options)=>{
  if(erpPessoa?.pedidos!==true)return false;
  const m=String(metodo||'GET').toUpperCase();
- if(m==='GET')return erpPessoa?.logistica===true&&ERP_ROTAS_LOGISTICA.includes(c)||erpPessoa?.logisticaEdita===true&&c==='/api/flex/acesso';
+ // O /api/flex/acesso só para a leitura da lista de Plataforma desta subaba (a marca do pedidos2-logistica.js): a
+ // leitura geral do Flex (flex-tab.js) continua barrada na consulta (o painel Envio e a Situação da lista de Pedidos).
+ if(c==='/api/flex/acesso')return m==='GET'&&erpPessoa?.logisticaEdita===true&&erpMarcaDe(url,options,'X-DaVinci-Logistica-Plataformas')==='1';
+ if(m==='GET')return erpPessoa?.logistica===true&&ERP_ROTAS_LOGISTICA.includes(c);
  if(erpPessoa?.logisticaEdita!==true)return false;
  if(m==='POST')return c==='/api/logistica/status'||c==='/api/logistica/status/excluir-varios';
  return m==='PATCH'&&ERP_ROTA_LOGISTICA_UMA_RE.test(c);
@@ -94,14 +98,14 @@ const erpBarrados=[];
  const real=window.fetch.bind(window);
  const caminho=url=>{try{return new URL(String(url?.url??url),location.href).pathname;}catch(_){return '';}};
  const metodoDe=(url,options)=>options?.method||url?.method||'GET';
- const pode=(nivel,c,metodo)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c,metodo));
+ const pode=(nivel,c,metodo,url,options)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c,metodo,url,options));
  const barrar=c=>{erpBarrados.push(c);return Promise.reject(new TypeError('Fora do acesso desta tela.'));};
  window.fetch=function(url,options){
   const c=caminho(url);
   if(c==='/api/auth/me')return real(url,options);
   const metodo=metodoDe(url,options);
-  if(erpNivel===null)return erpNivelDecidido.then(n=>pode(n,c,metodo)?real(url,options):barrar(c));
-  return pode(erpNivel,c,metodo)?real(url,options):barrar(c);
+  if(erpNivel===null)return erpNivelDecidido.then(n=>pode(n,c,metodo,url,options)?real(url,options):barrar(c));
+  return pode(erpNivel,c,metodo,url,options)?real(url,options):barrar(c);
  };
  // Sem o nível, ou só com a Movimentação: menu, atalhos e cabeçalho do ERP não fazem nada.
  const MENUS='[data-page],[data-top-menu],[data-products-view],[data-open-order],[data-open-product],#back,#refresh,#quick-search button';

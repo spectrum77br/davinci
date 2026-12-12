@@ -36,6 +36,7 @@ const plEdita=()=>erpPessoa?erpPessoa.logisticaEdita===true:true;
 // 200). No Pedidos inteiro, o flexAcesso do flex-tab.js; na consulta (revisão da M-794), a mesma leitura feita aqui, só
 // para quem edita a Logística (só a lista de Plataforma da gravação usa).
 let plFlexConsulta=null;
+const PL_MARCA_FLEX='X-DaVinci-Logistica-Plataformas';
 const plNaConsulta=()=>typeof pvConsulta==='function'&&pvConsulta();
 const plVeFlex=()=>plNaConsulta()?plFlexConsulta===true:typeof flexAcesso!=='undefined'&&flexAcesso.ok===true;
 const plLista=v=>String(v||'').split(';').map(p=>p.trim()).filter(Boolean);
@@ -93,7 +94,9 @@ function plCarregar(forcar=false){
  if(!plNaConsulta()){if(typeof flexAcessoEnsure==='function')flexAcessoEnsure();}
  else if(plFlexConsulta===null&&plEdita()){
   plFlexConsulta=false;
-  fetch('/api/flex/acesso',{credentials:'same-origin',headers:{Accept:'application/json'}}).then(r=>{plFlexConsulta=r.ok;if(r.ok&&plNaTela())plDesenhar();}).catch(()=>{});
+  // A marca diz à cerca (nivel.js) que é a leitura desta lista: a leitura geral do Flex (flex-tab.js) continua barrada
+  // na consulta, para o painel Envio e a Situação não acharem que a pessoa tem o Flex da lista de Pedidos.
+  fetch('/api/flex/acesso',{credentials:'same-origin',headers:{Accept:'application/json',[PL_MARCA_FLEX]:'1'}}).then(r=>{plFlexConsulta=r.ok;if(r.ok&&plNaTela())plDesenhar();}).catch(()=>{});
  }
  plPedir('GET',PL_ROTA).then(d=>{
   if(seq!==plEstado.seq)return;
@@ -106,9 +109,13 @@ function plCarregar(forcar=false){
 // O que a resposta da gravação disse (os avisos da M-793: "Situação X acrescentada na regra existente…").
 const plAvisos=d=>(Array.isArray(d?.avisos)?d.avisos:[]).filter(Boolean).join(' ');
 // Grava um campo da regra (a célula ou a caixinha) e lê a lista de novo; o 409 e o erro aparecem em vermelho.
-async function plGravar(id,corpo){
- if(plOcupados.has(id))return;
- plOcupados.add(id);plDesenhar();
+// Com a regra ainda gravando, a próxima mudança dela espera e vai depois (revisão da M-794: a célula aberta e a caixinha
+// da mesma linha no mesmo clique). `adiar`: o desenho espera o clique terminar (o clique que fechou a célula).
+const plFila=new Map();
+const plDesenharDepois=adiar=>{if(adiar)setTimeout(()=>{if(plNaTela())plDesenhar();},0);else plDesenhar();};
+async function plGravar(id,corpo,adiar=false){
+ if(plOcupados.has(id)){plFila.set(id,{...(plFila.get(id)||{}),...corpo});return;}
+ plOcupados.add(id);plDesenharDepois(adiar);
  try{
   const d=await plPedir('PATCH',`${PL_ROTA}/${encodeURIComponent(id)}`,corpo);const a=plAvisos(d);if(a)message(a);
   // A regra gravada já aparece com o valor novo (revisão da M-794: sem isto, a célula voltava ao antigo até a
@@ -116,7 +123,12 @@ async function plGravar(id,corpo){
   if(d&&d.id===id&&!(Array.isArray(d.removidas)&&d.removidas.length)){const {avisos:_a,removidas:_r,...regra}=d;plEstado={...plEstado,itens:plEstado.itens.map(x=>x.id===id?{...x,...regra}:x)};}
  }
  catch(err){message(err?.message||'Não foi possível gravar agora.',true);}
- finally{plOcupados.delete(id);plCarregar(true);plDesenhar();}
+ finally{
+  plOcupados.delete(id);
+  const depois=plFila.get(id);plFila.delete(id);
+  if(depois){plGravar(id,depois);return;}
+  plCarregar(true);plDesenhar();
+ }
 }
 
 // ─── Busca, filtros e ordem ──────────────────────────────────────────────────────────────────────
@@ -282,21 +294,21 @@ function plEditar(id,coluna){
 }
 function plCancelar(){if(!plEditando)return;const {id,coluna}=plEditando;plEditando=null;plDesenhar(`[data-pl-editar="${coluna}"][data-pl-id="${pvSel(id)}"]`);}
 // Grava o que a célula aberta tem (nada mudou: só fecha). O valor vazio grava null (como a Logística › Status).
-function plConfirmar(){
+function plConfirmar(adiar=false){
  const e=plEditando;if(!e)return;
  const i=plEstado.itens.find(x=>x.id===e.id);plEditando=null;
- if(!i){plDesenhar();return;}
+ if(!i){plDesenharDepois(adiar);return;}
  const col=plColunas.find(c=>c.key===e.coluna);
  if(e.coluna==='situacao'){
   // Na ordem do catálogo do Bling (as fora dele, no fim), como a Logística › Status grava.
   const catalogo=plSituacoesBling(),nova=[...catalogo.filter(o=>e.marcadas.has(o)),...[...e.marcadas].filter(o=>!catalogo.includes(o))],antes=plSituacoes(i.status_atual);
-  if(nova.length===antes.length&&nova.every(v=>antes.includes(v))){plDesenhar();return;}
-  plGravar(i.id,{status_atual:nova});return;
+  if(nova.length===antes.length&&nova.every(v=>antes.includes(v))){plDesenharDepois(adiar);return;}
+  plGravar(i.id,{status_atual:nova},adiar);return;
  }
  const el=document.querySelector(`[data-pl-editor="${e.coluna}"]`);
  const v=String(el?.value??e.valor??'').trim(),antes=String((e.coluna==='plataforma'?plPlataforma(i.plataforma):i[col.campo])||'').trim();
- if(!el&&e.valor===undefined||v===antes){plDesenhar();return;}
- plGravar(i.id,{[col.campo]:v||null});
+ if(!el&&e.valor===undefined||v===antes){plDesenharDepois(adiar);return;}
+ plGravar(i.id,{[col.campo]:v||null},adiar);
 }
 
 // ─── Janelas (Incluir e Excluir) ─────────────────────────────────────────────────────────────────
@@ -382,9 +394,6 @@ document.addEventListener('click',e=>{
   else return;
  }
  if(plEditando&&t.closest('[data-pl-editor]'))return;
- // Revisão da M-794: o clique que tirou o foco da célula aberta grava ela ANTES e depois vale (antes, a gravação
- // redesenhava a tabela no meio do clique e ele se perdia). A caixinha fica para depois do clique (o pointerup).
- if(plEditando&&!t.matches?.('input[type=checkbox]'))plConfirmar();
  const fechou=!!plMenu&&!t.closest('[data-pl-menu-wrap]');
  if(fechou)plMenu='';
  const menu=t.closest('[data-pl-menu]');
@@ -419,12 +428,19 @@ document.addEventListener('change',e=>{
  if(t.matches?.('select[data-pl-editor]'))plConfirmar();
 });
 // O texto da célula grava ao sair dela (e no Enter); Esc fecha sem gravar. Saindo com o mouse (o botão apertado), quem
-// grava é o clique (acima) ou, sem clique, o soltar do botão — nunca no meio do clique.
+// grava é o clique — o primeiro a ouvir (captura), antes da fileira de subabas, do menu e das caixinhas, e com o desenho
+// adiado para o fim do clique, que vale inteiro (revisão da M-794) — ou, sem clique, o soltar do botão.
 let plApertado=false;
+const plCelulaAberta=()=>plNaTela()&&!!plEditando&&plEditando.coluna!=='situacao';
 document.addEventListener('pointerdown',()=>{plApertado=true;},true);
+document.addEventListener('pointercancel',()=>{plApertado=false;},true);
+document.addEventListener('click',e=>{
+ if(!plCelulaAberta()||e.target?.closest?.('[data-pl-editor],dialog'))return;
+ plConfirmar(true);
+},true);
 document.addEventListener('pointerup',()=>{setTimeout(()=>{
  plApertado=false;
- if(!plNaTela()||!plEditando||plEditando.coluna==='situacao')return;
+ if(!plCelulaAberta())return;
  const ed=document.querySelector('[data-pl-editor]');if(ed&&document.activeElement!==ed)plConfirmar();
 },0);},true);
 document.addEventListener('focusout',e=>{
