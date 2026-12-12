@@ -138,13 +138,7 @@ from app.services.liberacao_em_aberto import passos_previstos as passos_previsto
 from app.services.logistica_bling import build_observacoes_put_body, compose_observacoes
 from app.services.margem_audit import record_margem_audit
 from app.services.pedido_situacao_historico import ROBO_TROCA, quem_fez
-from app.services.prioridade_estoque import (
-    _ConsultaFalhouError,
-    _Estoque,
-    _tag_de,
-    aplicar_trocas_nos_itens,
-    estoque_de_venda,
-)
+from app.services.prioridade_estoque import _tag_de, aplicar_trocas_nos_itens
 from app.services.prioridade_estoque_movimentos import (
     _SITUACOES_MORTAS,
     _pedido_saiu,
@@ -934,104 +928,10 @@ async def _produto(cliente, sku: str) -> dict | None:
         raise _Indisponivel("bling_indisponivel") from e
 
 
-def _do_estoque(estoque: _Estoque, sku: str) -> dict | None:
-    """M-706: o produto pelo Estoque de venda (Disponível, o id do produto no Bling e o nome).
-    Não sei (leitura incompleta, código sem registro) = `bling_indisponivel`, como o Bling que
-    não respondeu."""
-    try:
-        return estoque.produto(sku)
-    except _ConsultaFalhouError as e:
-        raise _Indisponivel("bling_indisponivel") from e
-
-
-def _disponivel(estoque: _Estoque, sku: str) -> Decimal:
-    """M-706: o Disponível do código no Estoque. Não sei = `bling_indisponivel`."""
-    d = estoque.disponivel(sku) if estoque.completa else None
-    if d is None:
-        raise _Indisponivel("bling_indisponivel")
-    return Decimal(d)
-
-
-async def _estoque_ao_vivo(
-    estoque: _Estoque, p: _Pedido, sku_antigo: str, sku_novo: str, vivo: _Vivo
-) -> tuple[list[dict[str, Any]], bool]:
-    """M-706 item 8, com o Estoque de venda em Ligado: o produto novo e os outros itens pelo
-    Disponível do Estoque (a mesma régua do Bling: o produto novo cobre a quantidade; a peça
-    dividida com outro item também; os outros itens, que o pedido já reserva, não ficam
-    negativos). O id do produto novo é o do Bling (`products.bling_product_id`): o PUT precisa.
-    (travas, seguiu): `seguiu` False = parou numa trava."""
-    if not estoque.completa:
-        raise _Indisponivel("bling_indisponivel")
-    travas: list[dict[str, Any]] = []
-    item = p.item(sku_antigo) or {"quantidade": 1}
-    qtd = int(item["quantidade"] or 1)
-    prod = _do_estoque(estoque, sku_novo)
-    if prod is None:
-        travas.append(_trava("produto_novo_inativo", False))
-        return travas, False
-    vivo.produto_id = int(prod["id"])
-    vivo.nome_novo = prod.get("name") or None
-    vivo.saldo = _dec(prod.get("stock"))
-    travas.append(_trava("produto_novo_inativo", True, f"{sku_novo} ativo no Estoque e no Bling."))
-    if vivo.saldo is None or vivo.saldo < qtd:
-        travas.append(
-            _trava(
-                "saldo_insuficiente",
-                False,
-                f"Disponível de {sku_novo} no Estoque: "
-                f"{vivo.saldo if vivo.saldo is not None else '?'} (o pedido pede {qtd}).",
-            )
-        )
-        return travas, False
-    outros = [i for i in p.itens if i["sku"].lower() != sku_antigo.strip().lower()]
-    pecas_dos_outros = {x.strip().lower() for i in outros for x in i["sku"].split("+") if x.strip()}
-    _saem, entram = pecas_que_mudam(sku_antigo, sku_novo)
-    for peca, mult in sorted(entram.items()):
-        if peca not in pecas_dos_outros:
-            continue
-        if _disponivel(estoque, peca) < qtd * mult:
-            travas.append(
-                _trava(
-                    "saldo_insuficiente",
-                    False,
-                    f"A peça {peca} é dividida com outro item do pedido e o Disponível dela"
-                    " no Estoque não cobre.",
-                )
-            )
-            return travas, False
-    travas.append(
-        _trava("saldo_insuficiente", True, f"Disponível de {sku_novo} no Estoque: {vivo.saldo}.")
-    )
-    negativos = [it["sku"] for it in outros if _disponivel(estoque, it["sku"]) < 0]
-    travas.append(
-        _trava(
-            "outro_item_sem_estoque",
-            not negativos,
-            f"Sem Disponível no Estoque: {', '.join(negativos)}."
-            if negativos
-            else "Os outros itens têm Disponível no Estoque.",
-        )
-    )
-    return travas, not negativos
-
-
 async def _bling_ao_vivo(
-    cliente,
-    p: _Pedido,
-    sku_antigo: str,
-    sku_novo: str,
-    vivo: _Vivo,
-    estoque: _Estoque | None = None,
+    cliente, p: _Pedido, sku_antigo: str, sku_novo: str, vivo: _Vivo
 ) -> list[dict[str, Any]]:
-    """O produto novo, os outros itens e o pedido em dobro — antes do GET do pedido.
-
-    M-706: `estoque` (Estoque de venda em Ligado) = o produto novo e os outros itens pelo
-    Disponível do Estoque (`_estoque_ao_vivo`); o pedido em dobro segue no Bling."""
-    if estoque is not None:
-        travas, seguiu = await _estoque_ao_vivo(estoque, p, sku_antigo, sku_novo, vivo)
-        if seguiu:
-            travas += await _em_dobro(cliente, p)
-        return travas
+    """O produto novo, os outros itens e o pedido em dobro — antes do GET do pedido."""
     travas: list[dict[str, Any]] = []
     item = p.item(sku_antigo) or {"quantidade": 1}
     qtd = int(item["quantidade"] or 1)
@@ -1104,12 +1004,7 @@ async def _bling_ao_vivo(
     )
     if negativos:
         return travas
-    return travas + await _em_dobro(cliente, p)
-
-
-async def _em_dobro(cliente, p: _Pedido) -> list[dict[str, Any]]:
-    """O pedido em dobro, ao vivo e pela loja (o mesmo nº pode existir em outra)."""
-    travas: list[dict[str, Any]] = []
+    # O pedido em dobro, ao vivo e pela loja (o mesmo nº pode existir em outra).
     if p.numeroloja:
         try:
             achados = await cliente.list_pedidos_vendas(numeros_lojas=[p.numeroloja])
@@ -1192,20 +1087,9 @@ async def _ao_vivo(
     """
     vivo = _Vivo()
     travas: list[dict[str, Any]] = []
-    estoque: _Estoque | None = None
-
-    async def _bling() -> list[dict[str, Any]]:
-        nonlocal estoque
-        # M-706 item 8: com o Estoque de venda em Ligado, o saldo é o Disponível do Estoque
-        # (None: o Bling, como antes). Lido aqui, na vez desta etapa.
-        estoque = await estoque_de_venda(session, codigos=[sku_novo])
-        if estoque is not None:
-            estoque.atuais = {i["sku"].strip().lower() for i in p.itens}
-        return await _bling_ao_vivo(cliente, p, sku_antigo, sku_novo, vivo, estoque)
-
     etapas = (
         lambda: _shopee_ao_vivo(session, p),
-        _bling,
+        lambda: _bling_ao_vivo(cliente, p, sku_antigo, sku_novo, vivo),
         lambda: _pedido_ao_vivo(cliente, p, sku_antigo, vivo),
     )
     for etapa in etapas:

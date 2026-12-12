@@ -100,39 +100,13 @@ M-367 (03/12/2026): em "ativo", o pedido que entrou a partir de
 PRIORIDADE_REGRAS_DESDE e tem produto com 2º ou específica troca pela conta das
 regras (`prioridade_regras_robo.da_volta`) no lugar da `_decidir_pedido`; o Flex, a
 trava de vai e vem, o PUT e o que se grava depois dele são os mesmos. Nasce desligado.
-M-706 (10/12/2026, pedido do dono: "A Prioridade, o Flex, os anúncios e a trava da nota passam a
-usar o Estoque do DaVinci, todos juntos"), pela chave "Estoque de venda" (services/saldo_lojas_erp,
-M-705; a mesma do Flex do anúncio e da trava da NF, que viram no mesmo instante):
-  * Desligado: tudo como antes, letra por letra (nenhuma leitura do Estoque);
-  * Ligado: o ponto único de leitura (`_buscar`) lê o Disponível do Estoque (Físico − Reservado; kit
-    = a peça mais curta), UMA leitura por volta (`ler_saldos`), e não o Bling. O Reservado já
-    conta o próprio pedido (a régua de sempre: o código atual cobre com 0 ou mais; o destino com a
-    quantidade). A peça dada a um pedido fica descontada até o fim da volta e nada é relido depois
-    do PUT (o Estoque refaz a reserva em 60 s). Como o anúncio vende a soma dos armazéns, o item
-    sem peça procura os outros armazéns do número mesmo com "redirecionar" desligado (prioridade,
-    próprio, depois os outros, na ordem dos irmãos); .cd e .dv como antes. Destino = Disponível
-    que cobre, código ativo no Estoque E com produto ativo no Bling (`products.bling_product_id`,
-    situação A; o PUT precisa dele) — sem os GETs no Bling. O que não troca e por quê vai para
-    ALTERAÇÕES (`_avisar_no_pedido`): "o armazém .sp tem peça, mas ainda não recebe pedidos", "a
-    peça está só no .cd, que não recebe este pedido" e, com o PUT recusado por saldo (erro 67),
-    "recusado: saldo insuficiente em dg054.sp" (o pedido não é tentado de novo). O pedido Flex vai
-    inteiro para o armazém Flex da conta (coluna Flex de Cadastros › Contas, M-373) ou não vai.
-    Leitura incompleta (a trava do M-705) ou código do item sem registro no Estoque = "não sei":
-    não troca (o pedido fica adiado, como a consulta que falha) e não fura a trava de 60 min;
-  * Observar: tudo como em Desligado e, antes, a mesma volta pela regra nova só anota em
-    ALTERAÇÕES ("Observar · Prioridade .sp: trocaria dg054.ci → dg054.sp · nada foi trocado"): nada
-    vai ao Bling e nada mais se grava (`_observar_pelo_estoque`).
-As trocas aceitas da volta saem no resumo (`trocas_estoque`; `descontos_das_trocas` dá o que cada
-código ganha e perde) para a conferência de estoque da NF descontar antes de o Estoque refazer a
-reserva (M-708).
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections import Counter, defaultdict
-from collections.abc import Collection, Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from collections import Counter
+from collections.abc import Collection
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -169,8 +143,6 @@ from app.services import (
     flex_local,
     flex_pedido_tag,
     nf_emissao_gerar,
-    saldo_lojas_erp,
-    store_info_flex,
 )
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.alerts import emit_alert
@@ -222,12 +194,6 @@ _RODADA: ContextVar[list[tuple] | None] = ContextVar("prioridade_estoque_rodada"
 # Quanto a conta das regras pode levar depois das trocas gravadas.
 _OBSERVAR_S = 20
 
-# M-706: a leitura do Estoque de venda da volta (`_Estoque`). None = Desligado: tudo lê o Bling,
-# como antes. Fixada por `_lendo_do_estoque`.
-_ESTOQUE: ContextVar[_Estoque | None] = ContextVar("prioridade_estoque_estoque", default=None)
-# M-706, Observar: a volta pela regra nova que só anota em ALTERAÇÕES (sem PUT nem gravação).
-_SIMULANDO: ContextVar[bool] = ContextVar("prioridade_estoque_simulando", default=False)
-
 
 def _anotar(tipo: str, *dados: object) -> None:
     """Só guarda numa lista (o dict em cópia: o saldo do cache é descontado depois). Quem faz conta
@@ -245,30 +211,16 @@ def _chave(sku: str) -> str:
 
 async def _buscar(client, cache: dict, sku: str) -> dict | None:
     """Produto do Bling pelo SKU, com cache da rodada. None = não existe;
-    `_ConsultaFalhouError` = não deu para saber.
-
-    M-706: com o Estoque de venda em Ligado (ou na volta que só anota, em Observar), o produto sai
-    da leitura do Estoque da volta (`_Estoque.produto`), sem consulta ao Bling."""
+    `_ConsultaFalhouError` = não deu para saber."""
     chave = _chave(sku)
     if chave not in cache:
-        estoque = _ESTOQUE.get()
         try:
-            if estoque is not None:
-                cache[chave] = estoque.produto(sku)
-            else:
-                cache[chave] = await client.find_active_product_by_sku(sku, estrito=True)
+            cache[chave] = await client.find_active_product_by_sku(sku, estrito=True)
         except Exception as exc:  # noqa: BLE001 — 429/timeout/5xx
             cache[chave] = _FALHOU
-            if estoque is not None:
-                if estoque.completa:  # a leitura incompleta já foi para o log uma vez
-                    logger.info("prioridade_estoque_sem_registro_no_estoque", sku=sku)
-            else:
-                logger.info("prioridade_estoque_consulta_falhou", sku=sku, erro=str(exc)[:200])
+            logger.info("prioridade_estoque_consulta_falhou", sku=sku, erro=str(exc)[:200])
         else:
-            if estoque is not None:
-                _anotar("saldo", chave, estoque.para_o_registro(chave, cache[chave]))
-            else:
-                _anotar("saldo", chave, cache[chave])
+            _anotar("saldo", chave, cache[chave])
     prod = cache[chave]
     if prod is _FALHOU:
         raise _ConsultaFalhouError(sku)
@@ -280,14 +232,7 @@ def _esquecer(cache: dict, skus: list[str]) -> None:
     todo kit que usa alguma das mesmas peças. O Bling já moveu a reserva, então
     o próximo pedido da rodada consulta o saldo REAL — em vez de um número que
     não sabe que o pedido saiu de um lote (os outros pedidos daquele lote
-    fugiriam juntos) ou que a peça (o fone a001) foi usada por outro kit.
-
-    M-706: com o Estoque, nada é relido (o Estoque só refaz a reserva em 60 s): os mesmos
-    códigos são refeitos pelo que a volta já deu (`_Estoque.atualizar`)."""
-    estoque = _ESTOQUE.get()
-    if estoque is not None:
-        estoque.atualizar(cache, skus)
-        return
+    fugiriam juntos) ou que a peça (o fone a001) foi usada por outro kit."""
     chaves = {_chave(s) for s in skus}
     pecas = {p.strip() for c in chaves for p in c.split("+") if p.strip()}
     for chave in list(cache):
@@ -740,13 +685,7 @@ def aplicar_trocas_nos_itens(
 def _redireciona(cod: str) -> bool:
     """Com a soma por família ligada nesta linha, o robô também pode
     redirecionar a venda para um lote irmão — inclusive quando o item JÁ está
-    no lote da prioridade, mas esse lote não tem a peça.
-
-    M-706 item 2: com o Estoque de venda (o anúncio vende a soma dos armazéns), todo item num
-    lote de venda procura os outros armazéns do número, mesmo com "redirecionar" desligado."""
-    if _ESTOQUE.get() is not None:
-        info = analisa_codigo(cod)
-        return info is not None and info[1] in estoque_familia.LOTES_DE_VENDA
+    no lote da prioridade, mas esse lote não tem a peça."""
     return bool(get_settings().estoque_familia_redireciona) and estoque_familia.familia_ligada(cod)
 
 
@@ -1244,7 +1183,6 @@ async def _decidir_flex(
         return {"trocas": trocas, "consumo": plano["consumo"], "faltas": []}
 
     # Não cobre: diz o quê, item a item, para quem vai decidir.
-    estoque = _ESTOQUE.get()  # M-706: o porquê pelo Estoque
     demanda: Counter = Counter()
     for cod, _b, tag, qtd in itens:
         if tag != _lote_flex():
@@ -1253,9 +1191,7 @@ async def _decidir_flex(
         if tag == _lote_flex():
             prod = await _produto_exato(client, cache, cod)
             saldo = _saldo(prod)
-            if prod is None and estoque is not None:
-                faltas.append(f"{cod}: {estoque.motivo(cod)}")
-            elif prod is None:
+            if prod is None:
                 faltas.append(f"{cod}: não existe ativo no Bling")
             elif saldo is None or saldo < 0:
                 faltas.append(
@@ -1265,9 +1201,7 @@ async def _decidir_flex(
         alvo = sku_alvo(cod, tag, _lote_flex())
         prod = await _produto_exato(client, cache, alvo)
         saldo = _saldo(prod)
-        if prod is None and estoque is not None:
-            faltas.append(f"{cod}: {estoque.motivo(alvo)}")
-        elif prod is None:
+        if prod is None:
             faltas.append(f"{cod}: o {alvo} não existe ativo no Bling")
         elif saldo is None or saldo < demanda[alvo]:
             faltas.append(
@@ -1401,11 +1335,7 @@ async def _flex_registrar(
 ) -> None:
     """Estado do pedido Flex + trilha (`flex_log`) + aviso, quando o alerta é
     NOVO. Num SAVEPOINT: o registro nunca desfaz o que já foi feito no Bling
-    nem o espelho e a auditoria da mesma transação (commit é do caller).
-
-    M-706: a volta de Observar pela regra nova não grava nada aqui."""
-    if _SIMULANDO.get():
-        return
+    nem o espelho e a auditoria da mesma transação (commit é do caller)."""
     alerta_novo = alerta is not None and alerta != pf.alerta
     # 07/12/2026: a trilha `pedido_sem_sp` só ganha linha quando o TIPO do
     # aviso muda ("o .sp não cobre" × "na fila da NF") — o texto das faltas
@@ -1552,629 +1482,14 @@ async def _registrar_alteracao(
         )
 
 
-# ---- M-706: o Estoque de venda (M-705) no lugar do Bling ------------------------------------
-
-# A linha de ALTERAÇÕES do que a regra nova não trocou e por quê, e do que ela trocaria em Observar
-# (`tipo` novo, sem migration: o CHECK é só do formato). Sem `sku_antes`/`sku_depois`: não entra na
-# conta do Incluir e do Tirar do painel (pedido_alteracoes._ultima_do_codigo) nem refaz os itens
-# do resumo; a tela mostra o texto.
-TIPO_AVISO_DO_ESTOQUE = "prioridade_aviso"
-# `dados.aviso` de cada uma (o da recusa segura o pedido: não é tentado de novo).
-AVISO_OBSERVAR = "observar"
-AVISO_SO_NO_ESTOQUE = "so_no_estoque"
-AVISO_SO_NO_CD = "so_no_cd"
-AVISO_RECUSADO = "recusado_saldo"
-# Fora destes, o armazém não recebe o pedido de venda pela regra nova (item 4: .cd e .dv como
-# antes; o .dv só pela prioridade do número, M-463).
-_ARMAZENS_FORA = (".cd", ".dv")
-
-
-def _numero_do_codigo(chave: str) -> str:
-    """O número do produto (dg054.sp → dg054; dg054.sp+a001.sp → dg054+a001), como o do Estoque
-    para os códigos que a prioridade monta (as tags de venda, o .cd e o .dv)."""
-    return "+".join(_base_de(p) for p in chave.split("+") if p.strip())
-
-
-class _Estoque:
-    """A leitura do Estoque de venda de UMA volta (M-706): `ler_saldos` uma vez, e os códigos que
-    recebem pedidos (produto ativo no DaVinci com o id do Bling, que o PUT precisa — sem os GETs
-    no Bling, como o flex_motor). Guarda também o que a volta já deu (nada é relido depois do PUT)
-    e as linhas de ALTERAÇÕES já gravadas dos pedidos da volta."""
-
-    def __init__(
-        self, leitura: saldo_lojas_erp.Leitura, no_bling: Mapping[str, tuple[int, str | None]]
-    ) -> None:
-        self.leitura = leitura
-        self.no_bling = dict(no_bling)
-        # Os códigos dos itens dos pedidos da volta: sem registro no Estoque = "não sei".
-        self.atuais: set[str] = set()
-        self.numeros = {c.numero for c in leitura.codigos.values()}
-        # Peças dadas a pedidos nesta volta (PUT aceito, ou que pode ter valido).
-        self.tomado: Counter = Counter()
-        # Entram − saem das trocas aceitas, como o registro das regras (prioridade_regras_robo)
-        # conta: com ele, o registro volta aos saldos de antes das trocas.
-        self.trocado: Counter = Counter()
-        self.trocas: list[dict] = []
-        self.gravados: set[tuple[str, str]] = set()
-        self.recusados: set[str] = set()
-        self.anotados = 0
-
-    @property
-    def completa(self) -> bool:
-        return self.leitura.completa
-
-    @property
-    def nos_armazens(self) -> set[str]:
-        """Os códigos num armazém da lista de Cadastros › Tag de envio (o Estoque só dá o armazém
-        quando a tag do fim está lá): os outros armazéns do número que o item procura (item 2)."""
-        return {k for k, c in self.leitura.codigos.items() if c.armazem}
-
-    @property
-    def ligado(self) -> bool:
-        return self.leitura.estado == saldo_lojas_erp.LIGADO
-
-    def _codigo(self, sku: str | None) -> saldo_lojas_erp.CodigoVenda | None:
-        return self.leitura.codigos.get(_chave(sku or ""))
-
-    def disponivel(self, sku: str | None) -> int | None:
-        """O Disponível do código agora: o lido menos o que a volta já deu e mais o que ela tirou
-        dele (no kit, pela peça mais curta). None = sem registro no Estoque."""
-        c = self._codigo(sku)
-        if c is None:
-            return None
-        if not c.kit:
-            return c.disponivel - self.tomado[c.sku]
-        pecas = Counter(p.strip() for p in c.sku.split("+") if p.strip())
-        if not any(self.tomado[p] for p in pecas):
-            return c.disponivel  # o kit como o Estoque leu
-        lidas = {p: self.leitura.codigos.get(p) for p in pecas}
-        if all(pc is not None and not pc.kit for pc in lidas.values()):
-            return min((lidas[p].disponivel - self.tomado[p]) // n for p, n in pecas.items())
-        # Peça sem registro: só o que a volta deu dela desconta (o que voltou não soma).
-        return c.disponivel - max(-(-max(self.tomado[p], 0) // n) for p, n in pecas.items())
-
-    def recebe_pedidos(self, sku: str | None) -> bool:
-        """Ativo no Estoque e com produto ativo no Bling (o PUT precisa)."""
-        c = self._codigo(sku)
-        return c is not None and c.ativo and c.sku in self.no_bling
-
-    def tem_peca(self, sku: str | None, minimo: int) -> bool:
-        """Ativo no Estoque e com o Disponível >= `minimo` (recebendo pedidos ou não)."""
-        c = self._codigo(sku)
-        d = self.disponivel(sku)
-        return c is not None and c.ativo and d is not None and d >= minimo
-
-    def produto(self, sku: str) -> dict | None:
-        """O que `_buscar` devolve com o Estoque: o produto como o Bling o devolveria (o id do
-        produto no Bling, o código, o Disponível de agora e o nome). None = não recebe pedidos
-        neste armazém (o número não tem este código, inativo no Estoque ou sem produto ativo no
-        Bling). `_ConsultaFalhouError` = não sei: leitura incompleta, ou código de item do pedido
-        (ou número) sem registro no Estoque."""
-        if not self.completa:
-            raise _ConsultaFalhouError(sku)
-        chave = _chave(sku)
-        c = self.leitura.codigos.get(chave)
-        if c is None:
-            if chave in self.atuais or _numero_do_codigo(chave) not in self.numeros:
-                raise _ConsultaFalhouError(sku)
-            return None
-        bling = self.no_bling.get(chave)
-        if not c.ativo or bling is None:
-            return None
-        return {
-            "id": bling[0],
-            "sku": chave,
-            "stock": float(self.disponivel(chave) or 0),
-            "name": bling[1],
-        }
-
-    def motivo(self, sku: str) -> str:
-        """Por que o código não recebe o pedido (o texto do aviso do pedido Flex)."""
-        c = self._codigo(sku)
-        if c is None:
-            return f"o {sku} não existe no Estoque"
-        if not c.ativo:
-            return f"o {sku} está inativo no Estoque"
-        if self.tem_peca(sku, 1):
-            return f"o armazém {c.armazem or '?'} tem peça, mas ainda não recebe pedidos"
-        return f"o {sku} ainda não recebe pedidos"
-
-    def para_o_registro(self, chave: str, prod: dict | None) -> dict | None:
-        """O produto lido como o registro das regras (M-360) o quer: com o saldo de antes das trocas
-        aceitas da volta menos o que ele mesmo vai somar de volta (`_antes`)."""
-        c = self.leitura.codigos.get(chave)
-        if prod is None or c is None:
-            return prod
-        return {**prod, "stock": float(c.disponivel - self.trocado[chave])}
-
-    def saldo_do_registro(self, sku: str) -> float | None:
-        """Para o registro das regras: o código que a volta não leu (o `_consultar` do Bling)."""
-        chave = _chave(sku)
-        c = self.leitura.codigos.get(chave)
-        if c is None or not c.ativo:
-            return None
-        return float(c.disponivel - self.trocado[chave])
-
-    def tomar(self, trocas: Iterable[dict], *, devolver: bool = True) -> None:
-        """Até o fim da volta (o Estoque só refaz a reserva em 60 s): as peças que entram no
-        pedido trocado ficam dadas e as que saem voltam ao código antigo — senão, de um armazém a
-        −1 sairiam todos os pedidos, quando basta um. `devolver` False (o PUT que pode ou não ter
-        valido): só dá as que entram."""
-        for t in trocas:
-            saem, entram = pecas_que_mudam(t["antigo"], t["alvo"])
-            qtd = int(t["qtd"])
-            for peca, n in entram.items():
-                self.tomado[peca] += n * qtd
-            if devolver:
-                for peca, n in saem.items():
-                    self.tomado[peca] -= n * qtd
-
-    def registrar(self, numero: str, trocas: Iterable[dict]) -> None:
-        """A troca aceita (ou, em Observar, a que seria feita): para a conferência da NF e o
-        registro das regras."""
-        for t in trocas:
-            saem, entram = pecas_que_mudam(t["antigo"], t["alvo"])
-            qtd = int(t["qtd"])
-            self.trocado.update({p: n * qtd for p, n in entram.items()})
-            self.trocado.subtract({p: n * qtd for p, n in saem.items()})
-            self.trocas.append(
-                {"numero": str(numero), "antigo": t["antigo"], "alvo": t["alvo"], "qtd": qtd}
-            )
-
-    def atualizar(self, cache: dict, skus: Iterable[str]) -> None:
-        """No lugar de esquecer: refaz no cache da volta os códigos que dividem alguma peça com
-        `skus`, pelo lido menos o que a volta já deu (nunca relê)."""
-        chaves = {_chave(s) for s in skus}
-        pecas = {p.strip() for c in chaves for p in c.split("+") if p.strip()}
-        for chave, prod in cache.items():
-            if not isinstance(chave, str) or chave.startswith("prod:"):
-                continue
-            if not isinstance(prod, dict) or prod is _FALHOU or prod.get("stock") is None:
-                continue
-            if chave in chaves or pecas & {p.strip() for p in chave.split("+")}:
-                agora = self.disponivel(chave)
-                if agora is not None:
-                    prod["stock"] = float(agora)
-
-
-def descontos_das_trocas(trocas: Iterable[Mapping]) -> dict[str, int]:
-    """M-706 → M-708: o que somar ao Disponível lido de cada código depois das trocas aceitas da
-    volta (`trocas_estoque` do resumo), até o Estoque refazer a reserva (60 s): o código antigo
-    ganha a quantidade (o pedido saiu dele), o novo perde; no kit, o código do kit e cada peça
-    que muda. PURA."""
-    out: Counter = Counter()
-    for t in trocas:
-        antigo, alvo, qtd = _chave(t["antigo"]), _chave(t["alvo"]), int(t["qtd"])
-        out[antigo] += qtd
-        out[alvo] -= qtd
-        if "+" in antigo or "+" in alvo:
-            saem, entram = pecas_que_mudam(antigo, alvo)
-            for peca, n in saem.items():
-                if peca != antigo:
-                    out[peca] += n * qtd
-            for peca, n in entram.items():
-                if peca != alvo:
-                    out[peca] -= n * qtd
-    return {k: v for k, v in out.items() if v}
-
-
-@contextmanager
-def _lendo_do_estoque(estoque: _Estoque | None) -> Iterator[None]:
-    """Enquanto durar, `_buscar` lê o Estoque (None: o Bling, como antes)."""
-    token = _ESTOQUE.set(estoque)
-    try:
-        yield
-    finally:
-        _ESTOQUE.reset(token)
-
-
-async def _montar_estoque(
-    session: AsyncSession,
-    leitura: saldo_lojas_erp.Leitura,
-    codigos: Collection[str] | None = None,
-) -> _Estoque:
-    """A leitura com os códigos que recebem pedidos: produto ativo (A) no DaVinci com o id do
-    Bling, pelo código sem caixa (`codigos`: só estes). Num SAVEPOINT: se o banco recusar, a
-    leitura vale como incompleta (não troca) e a transação de quem chamou segue."""
-    no_bling: dict[str, tuple[int, str | None]] = {}
-    if leitura.completa and leitura.codigos:
-        chave = func.lower(func.btrim(Product.sku))
-        consulta = (
-            select(chave, func.max(Product.bling_product_id), func.max(Product.name))
-            .where(Product.situacao == "A", Product.bling_product_id.is_not(None))
-            .group_by(chave)
-        )
-        if codigos is not None:
-            consulta = consulta.where(chave.in_(sorted({_chave(c) for c in codigos if c})))
-        await session.flush()
-        try:
-            async with session.begin_nested():
-                linhas = (await session.execute(consulta)).all()
-        except DBAPIError as exc:
-            logger.error("prioridade_estoque_produtos_nao_lidos", erro=str(exc)[:300])
-            return _Estoque(
-                saldo_lojas_erp.Leitura(estado=leitura.estado, motivo="produtos não lidos"), {}
-            )
-        no_bling = {sku: (int(bid), nome) for sku, bid, nome in linhas if sku}
-    return _Estoque(leitura, no_bling)
-
-
-async def _estoque_da_volta(session: AsyncSession) -> tuple[_Estoque | None, _Estoque | None]:
-    """(a leitura de Ligado, a de Observar), uma por volta. Desligado (ou um motor parado): as
-    duas None, sem ler o Estoque — tudo como antes. Observar com a leitura incompleta: nada a
-    anotar."""
-    if await saldo_lojas_erp.estado_regras() == saldo_lojas_erp.DESLIGADO:
-        return None, None
-    try:
-        leitura = await saldo_lojas_erp.ler_saldos_regras()
-    except Exception as exc:  # noqa: BLE001 — sem a leitura, ninguém decide por ela
-        logger.warning("prioridade_estoque_leitura_falhou", erro=repr(exc)[:200])
-        leitura = saldo_lojas_erp.Leitura(estado=await saldo_lojas_erp.estado_regras(), motivo="erro")
-    if leitura.estado == saldo_lojas_erp.DESLIGADO:
-        return None, None
-    if not leitura.completa:
-        logger.warning(
-            "prioridade_estoque_leitura_incompleta",
-            estado=leitura.estado,
-            motivo=leitura.motivo,
-            produtos=leitura.produtos,
-            anterior=leitura.anterior,
-        )
-    if leitura.estado == saldo_lojas_erp.OBSERVAR:
-        return None, (await _montar_estoque(session, leitura) if leitura.completa else None)
-    return await _montar_estoque(session, leitura), None
-
-
-async def estoque_de_venda(
-    session: AsyncSession, codigos: Collection[str] | None = None
-) -> _Estoque | None:
-    """M-706 item 8, para quem lê o saldo fora da volta (o brinde e a Troca do Atendimento): a
-    leitura do Estoque com a chave em Ligado; None = Desligado ou Observar (o Bling, como antes).
-    Leitura incompleta: a leitura vem, e toda consulta a ela é "não sei". `codigos`: os que vão
-    ser lidos (os outros ficam sem produto no Bling)."""
-    if await saldo_lojas_erp.estado_regras() == saldo_lojas_erp.DESLIGADO:
-        return None
-    try:
-        leitura = await saldo_lojas_erp.ler_saldos_regras()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("prioridade_estoque_leitura_falhou", erro=repr(exc)[:200])
-        leitura = saldo_lojas_erp.Leitura(estado=await saldo_lojas_erp.estado_regras(), motivo="erro")
-    if leitura.estado != saldo_lojas_erp.LIGADO:
-        return None
-    return await _montar_estoque(session, leitura, codigos)
-
-
-async def _armazem_flex_das_contas(
-    session: AsyncSession, integracoes: Collection[UUID]
-) -> dict[UUID, str]:
-    """{integração: o armazém da coluna Flex de Cadastros › Contas, sem o ponto ("sp")}, das
-    contas que têm um (M-357/M-373; services/store_info_flex). Integração com duas contas de
-    armazéns diferentes fica de fora. Só lê."""
-    if not integracoes:
-        return {}
-    # Import tardio: flex_tag_conta importa o robô do Flex, que importa este módulo.
-    from app.services.flex_tag_conta import integracao_das_contas
-
-    lojas = (
-        await session.execute(
-            select(StoreInfo.id, StoreInfo.platform).where(StoreInfo.archived_at.is_(None))
-        )
-    ).all()
-    ids = [s.id for s in lojas if store_info_flex.plataforma_flex(s.platform)]
-    tags = await store_info_flex.tags_das_contas(session, ids) or {}
-    tags = {sid: t.strip().lower() for sid, t in tags.items() if t and t.strip().startswith(".")}
-    if not tags:
-        return {}
-    por_integracao: dict[UUID, set[str]] = defaultdict(set)
-    for loja, iid in (await integracao_das_contas(session, list(tags))).items():
-        if iid in integracoes:
-            por_integracao[iid].add(tags[loja].lstrip("."))
-    return {iid: ts.pop() for iid, ts in por_integracao.items() if len(ts) == 1}
-
-
-async def _flex_pelo_estoque(
-    session: AsyncSession,
-    flex: dict[str, _PedidoFlex],
-    tag_do_pedido: dict[str, flex_local.TagDaConta | None],
-    da_conta: Mapping[int, bool],
-    summary: dict,
-) -> tuple[dict[str, _PedidoFlex], dict[str, flex_local.TagDaConta | None]]:
-    """M-706 item 5: o pedido Flex vai inteiro para o armazém Flex da conta (coluna Flex de
-    Cadastros › Contas; o pedido gravado com a tag da conta, M-373, segue a gravada) ou não vai.
-    Conta sem armazém na coluna ("—"): a regra de sempre, como no M-373 (o local de saída do
-    Flex); o resumo diz quais (`flex_sem_armazem`)."""
-    if not flex:
-        return flex, tag_do_pedido
-    da_coluna = await _armazem_flex_das_contas(
-        session, {pf.integration_id for pf in flex.values() if pf.integration_id is not None}
-    )
-    lotes: dict[str, str] = {}
-    for numero, pf in flex.items():
-        gravado = pf.lote if da_conta.get(pf.bling_id) else None
-        lote = gravado or da_coluna.get(pf.integration_id)
-        if lote:
-            lotes[numero] = lote
-    fora = sorted(flex.keys() - lotes.keys())
-    if fora:
-        summary["flex_sem_armazem"] = fora
-        logger.info("prioridade_estoque_flex_sem_armazem", pedidos=fora)
-    tags = await flex_pedido_tag.tags(session, set(lotes.values()))
-    return flex, {n: tags.get(lote) for n, lote in lotes.items()}
-
-
-async def _avisos_gravados(session: AsyncSession, estoque: _Estoque, numeros: list[str]) -> None:
-    """As linhas de ALTERAÇÕES da regra nova que os pedidos da volta já têm (não se repetem) e
-    os pedidos com o PUT recusado por saldo (não são tentados de novo). Num SAVEPOINT."""
-    if not numeros:
-        return
-    a = PedidoAlteracao
-    try:
-        async with session.begin_nested():
-            linhas = (
-                await session.execute(
-                    select(a.numero, a.texto, a.dados["aviso"].astext).where(
-                        a.tipo == TIPO_AVISO_DO_ESTOQUE, a.numero.in_(numeros)
-                    )
-                )
-            ).all()
-    except DBAPIError as exc:
-        logger.warning("prioridade_estoque_avisos_nao_lidos", erro=str(exc)[:200])
-        return
-    for numero, texto, aviso in linhas:
-        estoque.gravados.add((str(numero), texto))
-        if aviso == AVISO_RECUSADO:
-            estoque.recusados.add(str(numero))
-
-
-async def _avisar_no_pedido(
-    session: AsyncSession,
-    estoque: _Estoque,
-    *,
-    numero: str,
-    bling_id: int,
-    texto: str,
-    aviso: str,
-    dados: Mapping | None = None,
-) -> None:
-    """Uma linha em ALTERAÇÕES do pedido (usuário "Sistema"), uma vez só por texto. Num
-    SAVEPOINT, como `_registrar_alteracao`: se falhar, vai para o log."""
-    if (str(numero), texto) in estoque.gravados:
-        return
-    estoque.gravados.add((str(numero), texto))
-    try:
-        async with session.begin_nested():
-            session.add(
-                PedidoAlteracao(
-                    numero=str(numero),
-                    bling_id=int(bling_id),
-                    quando=datetime.now(UTC),
-                    usuario_id=None,
-                    usuario_nome=USUARIO_NA_ALTERACAO,
-                    tipo=TIPO_AVISO_DO_ESTOQUE,
-                    texto=texto,
-                    sku_antes=None,
-                    nome_antes=None,
-                    sku_depois=None,
-                    nome_depois=None,
-                    dados={"origem": ORIGEM_NA_ALTERACAO, "aviso": aviso, **(dados or {})},
-                    idem_key=None,
-                )
-            )
-        estoque.anotados += 1
-    except Exception as exc:  # noqa: BLE001 — registro é best-effort
-        logger.warning("prioridade_estoque_aviso_falhou", pedido=numero, erro=str(exc)[:200])
-
-
-def _avisos_dos_itens(
-    estoque: _Estoque,
-    *,
-    qtd_por_codigo: Mapping[str, int],
-    trocas: list[dict],
-    mapa: Mapping[str, str],
-    flex: bool,
-) -> list[tuple[str, str, dict]]:
-    """(texto, aviso, dados) do que a regra nova não trocou e por quê (itens 3 e 4). PURA.
-
-    * O 1º armazém do número com peça, na ordem da troca (prioridade, próprio, os outros; no
-      Flex, o da conta), é um código só do Estoque e o item não foi para ele: "o armazém .sp tem
-      peça, mas ainda não recebe pedidos" (Prévia 127).
-    * Nenhum armazém de venda com peça e ela só no .cd ou no .dv: "a peça está só no .cd, que não
-      recebe este pedido"."""
-    ficou = {_chave(t["antigo"]): _chave(t["alvo"]) for t in trocas}
-    out: list[tuple[str, str, dict]] = []
-    for cod, qtd in qtd_por_codigo.items():
-        info = analisa_codigo(cod)
-        if info is None or info[1] not in estoque_familia.LOTES_DE_VENDA:
-            continue
-        base, tag = info
-        atual = _chave(cod)
-        lido = estoque.leitura.codigos.get(atual)
-        if lido is None:
-            continue  # sem registro no Estoque: não sei
-        final = ficou.get(atual, atual)
-        if flex:
-            ordem = [_chave(sku_alvo(cod, tag, _lote_flex()))]
-        else:
-            ordem = []
-            prio = mapa.get(base)
-            if prio and prio != tag:
-                ordem.append(_chave(sku_alvo(cod, tag, prio)))
-            ordem.append(atual)
-            ordem += [i for i in estoque_familia.irmaos(cod) if i not in ordem]
-        primeiro = next(
-            (x for x in ordem if estoque.tem_peca(x, 0 if x == atual else int(qtd))), None
-        )
-        dados = {"codigo": cod, "quantidade": int(qtd)}
-        if primeiro is not None:
-            if primeiro != final and not estoque.recebe_pedidos(primeiro):
-                armazem = (
-                    estoque.leitura.codigos[primeiro].armazem
-                    or f".{(onde_ficou(primeiro) or ('', '?'))[1]}"
-                )
-                out.append(
-                    (
-                        f"o armazém {armazem} tem peça, mas ainda não recebe pedidos",
-                        AVISO_SO_NO_ESTOQUE,
-                        {**dados, "armazem": armazem, "com_peca": primeiro},
-                    )
-                )
-            continue
-        if flex or final != atual:
-            continue
-        fora = sorted(
-            {
-                c.armazem
-                for c in estoque.leitura.do_numero(lido.numero)
-                if c.armazem in _ARMAZENS_FORA and estoque.tem_peca(c.sku, int(qtd))
-            }
-        )
-        if fora:
-            onde = " e no ".join(fora)
-            verbo = "recebe" if len(fora) == 1 else "recebem"
-            out.append(
-                (
-                    f"a peça está só no {onde}, que não {verbo} este pedido",
-                    AVISO_SO_NO_CD,
-                    {**dados, "armazens": fora},
-                )
-            )
-    return out
-
-
-def texto_do_observar(troca: dict, *, flex: bool) -> str:
-    """M-706 item 6: "Observar · Prioridade .sp: trocaria dg054.ci → dg054.sp · nada foi trocado"
-    (o pedido Flex: "Observar · Flex .sp: ..."). PURA."""
-    if flex:
-        tag = _lote_flex()
-    else:
-        tag = (onde_ficou(troca["alvo"]) or ("", "?"))[1]
-    regra = "Flex" if flex else "Prioridade"
-    troca_txt = f"{troca['antigo']} → {troca['alvo']}"
-    return f"Observar · {regra} .{tag}: trocaria {troca_txt} · nada foi trocado"
-
-
-def texto_da_recusa(trocas: Iterable[dict]) -> str:
-    """M-706 item 3: "recusado: saldo insuficiente em dg054.sp". PURA."""
-    alvos = ", ".join(dict.fromkeys(t["alvo"] for t in trocas))
-    return f"recusado: saldo insuficiente em {alvos}"
-
-
-def _recusa_por_saldo(exc: Exception) -> bool:
-    """O Bling recusou o PUT por saldo insuficiente (erro 67)? É como a recusa chega: o
-    `update_order` levanta `httpx.HTTPStatusError` (4xx) com o corpo do Bling,
-    {"error": {"type", "message", "fields": [{"code": 67, "msg": ...}]}}."""
-    if not isinstance(exc, httpx.HTTPStatusError) or _falha_passageira(exc):
-        return False
-    try:
-        corpo = exc.response.json()
-    except ValueError:
-        return False
-    erro = corpo.get("error") if isinstance(corpo, dict) else None
-    if not isinstance(erro, dict):
-        return False
-    codigos = [erro.get("code")] + [
-        f.get("code") for f in (erro.get("fields") or []) if isinstance(f, dict)
-    ]
-    return any(str(c).strip() == "67" for c in codigos if c is not None)
-
-
-async def _avisar_do_estoque(
-    session: AsyncSession,
-    estoque: _Estoque,
-    *,
-    numero: str,
-    bling_id: int,
-    qtd_por_codigo: Mapping[str, int],
-    trocas: list[dict],
-    mapa: Mapping[str, str],
-    flex: bool,
-) -> None:
-    """Os avisos dos itens 3 e 4 em ALTERAÇÕES (em Observar, com "Observar · " na frente)."""
-    prefixo = "" if estoque.ligado else "Observar · "
-    for texto, aviso, dados in _avisos_dos_itens(
-        estoque, qtd_por_codigo=qtd_por_codigo, trocas=trocas, mapa=mapa, flex=flex
-    ):
-        await _avisar_no_pedido(
-            session,
-            estoque,
-            numero=numero,
-            bling_id=bling_id,
-            texto=prefixo + texto,
-            aviso=aviso,
-            dados=dados,
-        )
-
-
-def _resumo_do_estoque(estoque: _Estoque) -> dict:
-    return {
-        "estoque_venda": "ligado" if estoque.completa else "incompleta",
-        "trocas_estoque": list(estoque.trocas),
-        "avisos_estoque": estoque.anotados,
-    }
-
-
-async def _observar_pelo_estoque(
-    session: AsyncSession,
-    numeros: list[str] | None,
-    sombra: _Estoque,
-    local: flex_local.LocalFlex,
-) -> dict:
-    """M-706 item 6 (Observar): antes da volta de sempre, a mesma volta pela regra nova, que só
-    anota em ALTERAÇÕES o que trocaria (e os avisos dos itens 3 e 4). Nada vai ao Bling e nada
-    mais se grava (`_SIMULANDO`); o registro das regras (M-360) não a vê. Num SAVEPOINT, e nunca
-    levanta: a volta de sempre já está feita."""
-    rodada = _RODADA.set(None)
-    simulando = _SIMULANDO.set(True)
-    try:
-        async with session.begin_nested():
-            # Cada linha de log desta volta sai marcada: ela não troca nada.
-            with (
-                structlog.contextvars.bound_contextvars(estoque_venda="observar"),
-                flex_local.fixar(local),
-                _lendo_do_estoque(sombra),
-            ):
-                resumo = await _aplicar_prioridade_estoque(session, numeros)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("prioridade_estoque_observar_falhou", erro=repr(exc)[:300])
-        return {"erro": type(exc).__name__}
-    finally:
-        _SIMULANDO.reset(simulando)
-        _RODADA.reset(rodada)
-    return {
-        "trocaria": resumo.get("trocaria", 0),
-        "anotados": sombra.anotados,
-        "adiados": resumo.get("adiados", []),
-        "trocas_estoque": list(sombra.trocas),
-    }
-
-
 async def aplicar_prioridade_estoque(
     session: AsyncSession, numeros: list[str] | None = None
 ) -> dict:
     """`_aplicar_prioridade_estoque` com o local de saída do Flex (o lote para
-    onde o pedido Flex vai) relido e FIXADO na rodada inteira.
-
-    M-706: e com a leitura do Estoque de venda da volta (`_estoque_da_volta`). Desligado: tudo
-    como antes, letra por letra. Ligado: a volta lê o Estoque (o resumo ganha `estoque_venda` e
-    `trocas_estoque`). Observar: a volta que só anota (`observar` no resumo) e a de sempre."""
+    onde o pedido Flex vai) relido e FIXADO na rodada inteira."""
     local = await flex_local.carregar(forcar=True)
     with flex_local.fixar(local):
-        estoque, sombra = await _estoque_da_volta(session)
-    observar = None
-    if sombra is not None:
-        # Antes da volta de sempre: a regra nova decide sobre os mesmos pedidos que o Estoque leu
-        # (depois, o pedido já trocado pela de sempre não bateria com a reserva lida).
-        observar = await _observar_pelo_estoque(session, numeros, sombra, local)
-    with flex_local.fixar(local):
-        if estoque is None:
-            summary = await _aplicar_prioridade_estoque(session, numeros)
-        else:
-            with _lendo_do_estoque(estoque):
-                summary = await _aplicar_prioridade_estoque(session, numeros)
-            summary.update(_resumo_do_estoque(estoque))
-    if observar is not None:
-        summary["observar"] = observar
-    return summary
+        return await _aplicar_prioridade_estoque(session, numeros)
 
 
 async def _aplicar_prioridade_estoque(
@@ -2199,16 +1514,12 @@ async def _aplicar_prioridade_estoque(
     }
     if numeros is not None and not numeros:
         return summary
-    # M-706: a leitura do Estoque de venda da volta (None = Desligado: tudo como antes) e a volta
-    # de Observar que só anota.
-    estoque = _ESTOQUE.get()
-    simulando = estoque is not None and _SIMULANDO.get()
     substituir_item = bool(get_settings().prioridade_substitui_item)
     estoque_unico = bool(getattr(get_settings(), "prioridade_pedido_estoque_unico", True))
     flex_ligado = flex_config.pedido_no_sp()
     regras_ativas = get_settings().prioridade_regras == "ativo"
     mapa = await _mapa_prioridades(session)
-    if not mapa and not estoque_unico and not flex_ligado and not regras_ativas and estoque is None:
+    if not mapa and not estoque_unico and not flex_ligado and not regras_ativas:
         return summary  # ninguém preencheu Prioridade — no-op barato
 
     q = select(
@@ -2237,10 +1548,6 @@ async def _aplicar_prioridade_estoque(
         por_pedido.setdefault(r.numero, []).append(r)
     if not por_pedido:
         return summary
-    if estoque is not None:
-        # M-706 item 7: o código de um item sem registro no Estoque é "não sei".
-        estoque.atuais = {_chave(r.item_codigo) for r in rows}
-        _anotar("estoque", estoque)
 
     # Pedido Flex: regra própria, obrigatória (ver `_decidir_flex`). Sem
     # prioridade cadastrada e sem o pedido num estoque só, só ele tem o que
@@ -2275,11 +1582,6 @@ async def _aplicar_prioridade_estoque(
         com_tag = {n: pf.lote for n, pf in flex.items() if da_conta.get(pf.bling_id)}
         tags = await flex_pedido_tag.tags(session, {*com_tag.values()})
         tag_do_pedido = {n: tags[lote] for n, lote in com_tag.items()}
-        if estoque is not None:
-            # M-706 item 5: o armazém Flex da conta (coluna Flex de Cadastros › Contas).
-            flex, tag_do_pedido = await _flex_pelo_estoque(
-                session, flex, tag_do_pedido, da_conta, summary
-            )
         # Pedido ML/Shopee recém-chegado sem o tipo de envio lido: pode ser
         # Flex — fica para a próxima rodada (o enfileirar também o segura).
         esperando = await _esperando_tipo_envio(
@@ -2299,7 +1601,7 @@ async def _aplicar_prioridade_estoque(
 
         normais = {n: itens for n, itens in por_pedido.items() if n not in flex}
         regras = await da_volta(session, normais, mapa)
-    if not mapa and not estoque_unico and estoque is None:
+    if not mapa and not estoque_unico:
         por_pedido = {
             n: itens
             for n, itens in por_pedido.items()
@@ -2329,20 +1631,14 @@ async def _aplicar_prioridade_estoque(
 
     # SKUs de produto ativo no DaVinci (1 consulta ao banco por rodada): lote
     # irmão que não existe aqui não é consultado no Bling.
-    if estoque is not None:
-        # M-706: os armazéns do número são os códigos do Estoque (o `_buscar` diz quais recebem
-        # pedidos); e as linhas de ALTERAÇÕES que os pedidos já têm.
-        existentes = estoque.nos_armazens
-        await _avisos_gravados(session, estoque, list(por_pedido))
-    else:
-        existentes = {
-            _chave(sku)
-            for (sku,) in (
-                await session.execute(
-                    select(Product.sku).where(Product.situacao == "A", Product.sku.is_not(None))
-                )
-            ).all()
-        }
+    existentes = {
+        _chave(sku)
+        for (sku,) in (
+            await session.execute(
+                select(Product.sku).where(Product.situacao == "A", Product.sku.is_not(None))
+            )
+        ).all()
+    }
 
     # Cache alvo → resultado do Bling; o saldo em cache é DECREMENTADO a cada
     # troca planejada pra dois pedidos do mesmo tick não contarem a mesma peça.
@@ -2360,11 +1656,6 @@ async def _aplicar_prioridade_estoque(
             qtd_por_codigo[cod] = qtd_por_codigo.get(cod, 0) + int(
                 it.item_quantidade or 1
             )
-        if estoque is not None and not simulando and numero in estoque.recusados:
-            # M-706 item 3: o Bling já recusou o PUT deste pedido por saldo — não tenta de novo;
-            # fica o código antigo (a conferência da NF decide).
-            summary["recusado_antes"] = summary.get("recusado_antes", 0) + 1
-            continue
 
         pf = flex.get(numero)
         descontos = _Descontos()
@@ -2431,18 +1722,6 @@ async def _aplicar_prioridade_estoque(
             logger.info("prioridade_estoque_pedido_adiado", pedido=numero, sku=str(exc))
             continue
         _anotar("pedido", numero, bling_id, qtd_por_codigo, trocas, pf is not None, reserva)
-        if estoque is not None:
-            # M-706 itens 3 e 4: o que a regra nova não trocou e por quê, em ALTERAÇÕES.
-            await _avisar_do_estoque(
-                session,
-                estoque,
-                numero=numero,
-                bling_id=int(bling_id),
-                qtd_por_codigo=qtd_por_codigo,
-                trocas=trocas,
-                mapa=mapa,
-                flex=pf is not None,
-            )
 
         if pf is not None and (faltas_flex or not trocas):
             # Nada a trocar no Bling: ou o .sp não cobre (aviso, e o pedido fica
@@ -2502,24 +1781,6 @@ async def _aplicar_prioridade_estoque(
             continue
         necessaria = any(t.get("necessaria") for t in trocas)
 
-        if simulando:
-            # M-706 item 6 (Observar): a regra nova só anota; a peça fica dada até o fim da volta.
-            for t in trocas:
-                await _avisar_no_pedido(
-                    session,
-                    estoque,
-                    numero=numero,
-                    bling_id=int(bling_id),
-                    texto=texto_do_observar(t, flex=pf is not None),
-                    aviso=AVISO_OBSERVAR,
-                    dados={"antes": t["antigo"], "depois": t["alvo"], "quantidade": t["qtd"]},
-                )
-            estoque.tomar(trocas)
-            estoque.registrar(numero, trocas)
-            _esquecer(alvo_cache, [t["antigo"] for t in trocas] + [t["alvo"] for t in trocas])
-            summary["trocaria"] = summary.get("trocaria", 0) + len(trocas)
-            continue
-
         try:
             order = await client.get_order(int(bling_id))
             body = build_observacoes_put_body(order, order.get("observacoes") or "")
@@ -2563,9 +1824,6 @@ async def _aplicar_prioridade_estoque(
             trocado_em = datetime.now(UTC)
         except Exception as exc:  # noqa: BLE001 — PUT revalida a venda inteira
             descontos.devolver()
-            if estoque is not None and _falha_passageira(exc):
-                # M-706: sem reler, a peça do PUT que pode ter valido fica dada nesta volta.
-                estoque.tomar(trocas, devolver=False)
             # Timeout/504 pode ter sido processado pelo Bling: o próximo pedido
             # da rodada relê o saldo em vez de confiar no desconto devolvido.
             _esquecer(alvo_cache, [t["antigo"] for t in trocas] + [t["alvo"] for t in trocas])
@@ -2577,25 +1835,6 @@ async def _aplicar_prioridade_estoque(
                 pedido=numero,
                 erro=str(exc),
             )
-            if estoque is not None and _recusa_por_saldo(exc):
-                # M-706 item 3: recusado por saldo (erro 67) — fica o código antigo, a linha em
-                # ALTERAÇÕES e o pedido não é tentado de novo.
-                estoque.recusados.add(numero)
-                summary["recusados_saldo"] = summary.get("recusados_saldo", 0) + 1
-                logger.warning(
-                    "prioridade_estoque_put_recusado_saldo",
-                    pedido=numero,
-                    bling=exc.response.text[:300],
-                )
-                await _avisar_no_pedido(
-                    session,
-                    estoque,
-                    numero=numero,
-                    bling_id=int(bling_id),
-                    texto=texto_da_recusa(trocas),
-                    aviso=AVISO_RECUSADO,
-                    dados={"trocas": [f"{t['antigo']} -> {t['alvo']}" for t in trocas]},
-                )
             if pf is not None:
                 # A trilha guarda a tentativa: o pedido Flex ainda está fora do
                 # .sp e a próxima rodada tenta de novo.
@@ -2612,10 +1851,6 @@ async def _aplicar_prioridade_estoque(
                 )
             continue
 
-        if estoque is not None:
-            # M-706: a peça fica dada até o fim da volta; a troca vai no resumo (M-708).
-            estoque.tomar(aplicadas)
-            estoque.registrar(numero, aplicadas)
         _esquecer(alvo_cache, [t["antigo"] for t in aplicadas] + [t["alvo"] for t in aplicadas])
         _anotar("trocas", aplicadas)
 
