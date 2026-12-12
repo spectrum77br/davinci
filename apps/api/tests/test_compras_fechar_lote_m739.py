@@ -42,6 +42,7 @@ from app.models import (
     ProdutoCadastroTipo,
     UserRole,
 )
+from app.models.financeiro_contas import FinanceiroAgente
 from app.models.produto_cadastro import CHAVE_TAG_ENVIO
 from app.services import importacao_estoque
 from app.services import importacao_fechar as svc
@@ -131,9 +132,14 @@ async def cena(db: AsyncSession, make_user, monkeypatch, tmp_path):
     db.add(tipo)
     await db.flush()
     db.add_all(ProdutoCadastro(tipo_id=tipo.id, nome=t) for t in TAGS)
+    # M-753: o Fechar pede o Fornecedor e o pagamento; aqui, a Planilha de frete (o lote tem
+    # Frete %), que não muda nada além do lote (o pagamento tem os testes dele, M-753).
+    fornecedor = FinanceiroAgente(papel="fornecedor", nome="king")
+    db.add(fornecedor)
     await db.commit()
 
     async def lote(nome, categoria, itens, **kw):
+        kw.setdefault("frete_pct", Decimal("0.18"))
         row = ImportLote(nome=nome, categoria=categoria, abertura=date(2026, 12, 1), **kw)
         db.add(row)
         await db.flush()
@@ -149,7 +155,7 @@ async def cena(db: AsyncSession, make_user, monkeypatch, tmp_path):
             await db.flush()
             ids[sku] = str(item.id)
         await db.commit()
-        return SimpleNamespace(id=str(row.id), itens=ids)
+        return SimpleNamespace(id=str(row.id), itens=ids, fornecedor=str(fornecedor.id))
 
     def entradas():
         """As Entradas do Estoque: (produto, depósito, quantidade, observação, quem)."""
@@ -185,7 +191,12 @@ def _parte(lote, sku, armazem, quantidade):
 
 async def _fechar(client, lote, divisao, fechamento=HOJE):
     return await client.post(
-        f"{API}/lotes/{lote.id}/fechar", json={"fechamento": fechamento, "divisao": divisao}
+        f"{API}/lotes/{lote.id}/fechar",
+        json={
+            "fechamento": fechamento,
+            "divisao": divisao,
+            "pagamento": {"fornecedor_id": lote.fornecedor, "destino": "frete"},
+        },
     )
 
 

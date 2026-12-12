@@ -238,6 +238,8 @@ class ImportLotePatch(BaseModel):
     adicional: Decimal | None = None
     # Nº da DI (migration 0214) — editável direto no header do lote.
     di_numero: str | None = None
+    # M-753 (migration 0623): o Fornecedor do lote (Cadastros › Financeiro › Fornecedor). null tira.
+    fornecedor_id: UUID | None = None
 
 
 class ImportLoteOut(BaseModel):
@@ -279,6 +281,11 @@ class ImportLoteOut(BaseModel):
     tem_simulacao_pdf: bool = False
     tem_di_pdf: bool = False
     di_pagamento: dict | None = None
+    # M-753 (migration 0623): o Fornecedor (id e nome) e para onde foi o pagamento ao fechar
+    # ('frete' | 'contas'; vazio nos lotes de antes).
+    fornecedor_id: UUID | None = None
+    fornecedor: str | None = None
+    pagamento_destino: str | None = None
 
 
 class ImportLoteFechadoOut(ImportLoteOut):

@@ -63,6 +63,7 @@ from app.models import (
     Segment,
     UserRole,
 )
+from app.models.financeiro_contas import FinanceiroAgente
 from app.models.produto_cadastro import CHAVE_CONDICAO, CHAVE_COR, CHAVE_TAG_ENVIO
 from app.security.jwt import issue_session_token
 from app.services import importacao_estoque as est
@@ -1143,14 +1144,18 @@ def test_saldo_do_lote_so_com_realizado():
 async def test_saldo_em_toda_resposta_de_lote_e_no_fechar(client, auth_as, cena):
     db = cena.db
     caro = ImportProduct(categoria="celular", sku="dg087.ci", custo_bling=Decimal("600"))
+    # M-753: o Fechar pede o Fornecedor e o pagamento; com Frete % (em Eletro só informa, não
+    # entra na conta do saldo), a Planilha de frete, que não muda nada além do lote.
     el04 = ImportLote(
         nome="EL04", categoria="eletro", abertura=date(2026, 10, 1),
-        previsto_manual=Decimal("1034000.00"), realizado=Decimal("0"),
+        previsto_manual=Decimal("1034000.00"), realizado=Decimal("0"), frete_pct=Decimal("0.1"),
     )
     el02 = ImportLote(
         nome="EL02", categoria="eletro", abertura=date(2026, 5, 1),
         previsto_manual=Decimal("392000.00"), realizado=Decimal("384286.53"),
+        frete_pct=Decimal("0.1"),
     )
+    fornecedor = FinanceiroAgente(papel="fornecedor", nome="Fornecedor M-753")
     el05 = ImportLote(
         nome="EL05", categoria="eletro", abertura=date(2026, 11, 1),
         previsto_manual=Decimal("400.00"), realizado=Decimal("500.00"),
@@ -1166,7 +1171,7 @@ async def test_saldo_em_toda_resposta_de_lote_e_no_fechar(client, auth_as, cena)
     antiga = ImportResumo(
         categoria="eletro", data=date(2026, 9, 1), lote_nome="EL01", saldo=Decimal("777.00")
     )
-    db.add_all([caro, el04, el02, el05, ag, ag_vazio, antiga])
+    db.add_all([caro, el04, el02, el05, ag, ag_vazio, antiga, fornecedor])
     await db.flush()
     db.add(
         ImportLoteItem(lote_id=ag.id, product_id=caro.id, quantidade=2, valor_usd=Decimal("100"))
@@ -1196,7 +1201,12 @@ async def test_saldo_em_toda_resposta_de_lote_e_no_fechar(client, auth_as, cena)
     for lote, esperado in ((el04, Decimal("0.00")), (el02, Decimal("7713.47"))):
         # M-739 (10/12/2026): fechar é pela janela Fechar lote (lote sem peças: divisão vazia).
         r = await client.post(
-            f"{API}/lotes/{lote.id}/fechar", json={"fechamento": "2026-12-02", "divisao": []}
+            f"{API}/lotes/{lote.id}/fechar",
+            json={
+                "fechamento": "2026-12-02",
+                "divisao": [],
+                "pagamento": {"fornecedor_id": str(fornecedor.id), "destino": "frete"},
+            },
         )
         assert r.status_code == 200, r.text
         assert Decimal(r.json()["saldo"]) == esperado

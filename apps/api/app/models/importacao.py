@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -147,6 +148,12 @@ class ImportCotacaoParams(Base, TimestampMixin):
 
 class ImportLote(Base, TimestampMixin):
     __tablename__ = "import_lotes"
+    __table_args__ = (
+        CheckConstraint(
+            "pagamento_destino IS NULL OR pagamento_destino IN ('frete', 'contas')",
+            name="pagamento_destino_valido",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True), primary_key=True, default=uuid4,
@@ -182,6 +189,17 @@ class ImportLote(Base, TimestampMixin):
     di_pdf: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     di_pdf_filename: Mapped[str | None] = mapped_column(Text, nullable=True)
     di_pagamento: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # M-753 (Prévia 143, 11/12/2026, migration 0623): o Fornecedor do lote (Cadastros › Financeiro ›
+    # Fornecedor, M-726) e para onde foi o pagamento ao fechar: 'frete' (fica na aba Frete, como
+    # sempre) ou 'contas' (lançado na Contas › Pagar; o lote sai da aba Frete). Vazio nos lotes de
+    # antes: continuam na aba Frete.
+    fornecedor_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("financeiro_agentes.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    pagamento_destino: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ImportLoteItem(Base, TimestampMixin):

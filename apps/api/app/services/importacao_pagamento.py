@@ -1,0 +1,333 @@
+"""Compras › Fechar lote: o Fornecedor e o pagamento (M-753, Prévia 143 aprovada pelo dono com
+fotos, 11/12/2026).
+
+O lote tem o Fornecedor (Cadastros › Financeiro › Fornecedor, M-726; a Transportadora é outra coisa
+e continua texto livre). Ao fechar, o pagamento vai para:
+
+- a Planilha de frete ('frete'): só no lote com Frete % (> 0); nada mais muda, o frete segue no
+  Saldo a pagar da aba Frete;
+- a Contas › Pagar ('contas'): obrigatório no lote sem Frete % (o fornecedor recebe ao finalizar a
+  entrega). Pede o Valor realizado > 0 e lança, NA MESMA gravação do fechamento, a conta do
+  Valor realizado: Fornecedor, centro de custo com o nome do departamento (Celular, Eletro, Mala),
+  observação "Lote AG299", emissão = a data do fechamento e origem 'importacao_lote:<id do lote>'.
+  À vista: uma conta (Parcela "—"); parcelado: a regra da Contas (services/financeiro_contas
+  .lancamentos, mensal, o Total dividido, os centavos na última). O lote sai da aba Frete
+  (`pagamento_destino` = 'contas': não é cobrado duas vezes).
+
+Não duplica: o lote que já tem conta (reaberto e fechado de novo) não lança outra e não muda o
+destino. Nada sai do DaVinci (o pagamento da DUIMP, di-pagamento, é outro e não muda).
+
+`conferir` é PURA: um problema = `RecusaError` 400 e nada é gravado (a rota chama antes de gravar).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Any
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import ImportLote, ImportLoteItem
+from app.models.centro_custo import CentroCusto
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.schemas.financeiro_contas import PARCELAS_MAX, Parcelamento, Repeticao
+from app.services import financeiro_contas as contas
+from app.services.importacao_fechar import RecusaError
+
+FRETE, CONTAS = "frete", "contas"
+ORIGEM = "importacao_lote:"
+CENTAVO = Decimal("0.01")
+ZERO = Decimal("0")
+
+MSG_SEM_REALIZADO = "Preencha o Valor realizado do lote antes de fechar."
+MSG_FORNECEDOR = "Escolha o fornecedor do lote."
+MSG_DESTINO = "O lote tem Frete %: escolha Planilha de frete ou Contas › Pagar."
+MSG_SO_CONTAS = "O lote não tem Frete %: o pagamento vai para Contas › Pagar."
+MSG_PARCELAS = f"Parcelas: de 1 a {PARCELAS_MAX}."
+MSG_VENCIMENTO = "Informe o vencimento."
+ROTULO_DEPARTAMENTO = {"celular": "Celular", "eletro": "Eletro", "mala": "Mala"}
+
+
+@dataclass(frozen=True)
+class Prazo:
+    parcelas: int
+    vencimento: date
+
+
+@dataclass(frozen=True)
+class Pagamento:
+    fornecedor_id: UUID
+    destino: str
+    prazo: Prazo | None = None
+
+
+def origem_do_lote(lote_id: UUID | str) -> str:
+    """'importacao_lote:<id>': marca as contas lançadas pelo lote (e impede a 2ª vez)."""
+    return f"{ORIGEM}{lote_id}"
+
+
+def tem_frete(frete_pct: Any) -> bool:
+    """O lote tem Frete % (> 0). Vazio ou 0: não tem."""
+    try:
+        return frete_pct is not None and Decimal(str(frete_pct)) > 0
+    except ArithmeticError:
+        return False
+
+
+def observacao_do_lote(lote: ImportLote) -> str:
+    """"Lote AG299" (o nome como está no lote, como a Entrada no Estoque)."""
+    return f"Lote {lote.nome}"
+
+
+def departamento(categoria: str | None) -> str:
+    """O centro de custo do lote: o nome do departamento (Celular, Eletro ou Mala)."""
+    texto = str(categoria or "").strip().lower()
+    return ROTULO_DEPARTAMENTO.get(texto, texto.capitalize())
+
+
+# --------------------------------------------------------------- conferir (pura)
+
+
+def _uuid(valor: Any) -> UUID | None:
+    try:
+        return UUID(str(valor).strip()) if valor not in (None, "") else None
+    except (ValueError, AttributeError):
+        return None
+
+
+def ler_prazo(bruto: Any) -> Prazo:
+    if not isinstance(bruto, dict):
+        raise RecusaError("prazo", "Escolha o prazo de pagamento.")
+    parcelas = bruto.get("parcelas")
+    if isinstance(parcelas, bool) or not isinstance(parcelas, int) or not (
+        1 <= parcelas <= PARCELAS_MAX
+    ):
+        raise RecusaError("parcelas", MSG_PARCELAS)
+    try:
+        vencimento = date.fromisoformat(str(bruto.get("vencimento") or ""))
+    except ValueError:
+        raise RecusaError("vencimento", MSG_VENCIMENTO) from None
+    return Prazo(parcelas, vencimento)
+
+
+def conferir(bruto: Any, frete_pct: Any, realizado: Decimal) -> Pagamento:
+    """O "pagamento" do POST /fechar, conferido: {fornecedor_id, destino, prazo: {parcelas,
+    vencimento}}. Com Frete %, o destino é 'frete' ou 'contas'; sem, só 'contas' (vazio = 'contas').
+    Em 'contas', o Valor realizado > 0 e o prazo (1 a 120 parcelas, o vencimento)."""
+    if not isinstance(bruto, dict):
+        raise RecusaError("fornecedor", MSG_FORNECEDOR)
+    fornecedor = _uuid(bruto.get("fornecedor_id"))
+    if fornecedor is None:
+        raise RecusaError("fornecedor", MSG_FORNECEDOR)
+    destino = str(bruto.get("destino") or "").strip().lower()
+    if tem_frete(frete_pct):
+        if destino not in (FRETE, CONTAS):
+            raise RecusaError("destino", MSG_DESTINO)
+    elif destino in ("", CONTAS):
+        destino = CONTAS
+    else:
+        raise RecusaError("destino", MSG_SO_CONTAS)
+    if destino == FRETE:
+        return Pagamento(fornecedor, FRETE)
+    if Decimal(realizado or 0) <= 0:
+        raise RecusaError("sem_realizado", MSG_SEM_REALIZADO)
+    return Pagamento(fornecedor, CONTAS, ler_prazo(bruto.get("prazo")))
+
+
+def lancamentos(realizado: Decimal, prazo: Prazo) -> list[contas.Lancamento]:
+    """As contas do prazo, pela regra da Contas: 1 parcela = uma conta só (Parcela "—"); 2 ou mais
+    = parcelamento mensal do Total (1/N…N/N, o mesmo dia mês a mês, os centavos na última)."""
+    repeticao = (
+        None
+        if prazo.parcelas == 1
+        else Repeticao(parcelamento=Parcelamento(parcelas=prazo.parcelas, valor_e="total"))
+    )
+    try:
+        return contas.lancamentos(prazo.vencimento, Decimal(realizado), repeticao)
+    except HTTPException as exc:
+        detalhe = exc.detail if isinstance(exc.detail, dict) else {}
+        raise RecusaError(
+            str(detalhe.get("code") or "prazo"),
+            str(detalhe.get("mensagem") or "Prazo de pagamento inválido."),
+        ) from None
+
+
+# --------------------------------------------------------------- leituras
+
+
+async def conferir_fornecedor(session: AsyncSession, fornecedor_id: UUID) -> None:
+    """O Fornecedor existe no cadastro Financeiro (papel fornecedor), travado até gravar (a regra
+    da Contas, conferir_agente). Senão, a recusa do Fechar (400, nada gravado)."""
+    try:
+        await contas.conferir_agente(session, "pagar", fornecedor_id)
+    except HTTPException as exc:
+        detalhe = exc.detail if isinstance(exc.detail, dict) else {}
+        raise RecusaError("fornecedor", str(detalhe.get("mensagem") or MSG_FORNECEDOR)) from None
+
+
+async def nome_do_fornecedor(session: AsyncSession, fornecedor_id: UUID | None) -> str | None:
+    if fornecedor_id is None:
+        return None
+    return (
+        await session.execute(
+            select(FinanceiroAgente.nome).where(FinanceiroAgente.id == fornecedor_id)
+        )
+    ).scalar_one_or_none()
+
+
+async def nomes_dos_fornecedores(session: AsyncSession, ids: set[UUID]) -> dict[UUID, str]:
+    """Os nomes de vários de uma vez (uma leitura): a lista e o resumo dos lotes."""
+    if not ids:
+        return {}
+    linhas = await session.execute(
+        select(FinanceiroAgente.id, FinanceiroAgente.nome).where(FinanceiroAgente.id.in_(ids))
+    )
+    return dict(linhas.all())
+
+
+async def fornecedores(session: AsyncSession) -> list[dict[str, str]]:
+    """Cadastros › Financeiro › Fornecedor, A–Z: só o id e o nome (a lista do lote). Os documentos e
+    os dados de pagamento ficam no Financeiro."""
+    linhas = await session.execute(
+        select(FinanceiroAgente.id, FinanceiroAgente.nome)
+        .where(FinanceiroAgente.papel == "fornecedor")
+        .order_by(func.lower(FinanceiroAgente.nome), FinanceiroAgente.id)
+    )
+    return [{"id": str(i), "nome": n} for i, n in linhas.all()]
+
+
+async def conta_lancada(session: AsyncSession, lote_id: UUID) -> bool:
+    """O lote já lançou as contas dele (fechado antes, reaberto)."""
+    return bool(
+        (
+            await session.execute(
+                select(func.count())
+                .select_from(FinanceiroConta)
+                .where(FinanceiroConta.origem == origem_do_lote(lote_id))
+            )
+        ).scalar_one()
+    )
+
+
+async def centro_do_lote(session: AsyncSession, categoria: str | None) -> CentroCusto | None:
+    """O centro de custo com o nome do departamento do lote (Celular, Eletro ou Mala)."""
+    nome = departamento(categoria)
+    return (
+        await session.execute(
+            select(CentroCusto).where(func.lower(CentroCusto.nome) == nome.lower()).limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def frete_do_lote(session: AsyncSession, lote: ImportLote) -> tuple[Decimal | None, Decimal]:
+    """(frete, total) em US$, a mesma conta da aba Frete: os itens sem custo digitado e com valor,
+    total = Σ valor_usd × quantidade e frete = Σ (valor_usd × quantidade × Frete %), cada linha ao
+    centavo. Sem Frete %: frete None."""
+    linhas = (
+        await session.execute(
+            select(ImportLoteItem.valor_usd, ImportLoteItem.quantidade).where(
+                ImportLoteItem.lote_id == lote.id,
+                ImportLoteItem.custo_manual.is_(None),
+                ImportLoteItem.valor_usd.is_not(None),
+            )
+        )
+    ).all()
+    total = ZERO
+    frete = ZERO
+    pct = Decimal(lote.frete_pct) if lote.frete_pct is not None else None
+    for valor, quantidade in linhas:
+        linha = Decimal(valor) * Decimal(quantidade or 0)
+        total += linha
+        if pct is not None:
+            frete += (linha * pct).quantize(CENTAVO)
+    return (frete.quantize(CENTAVO) if pct is not None else None), total.quantize(CENTAVO)
+
+
+async def previa(session: AsyncSession, lote: ImportLote, realizado: Decimal) -> dict[str, Any]:
+    """O que a seção Pagamento da janela Fechar lote mostra (GET /lotes/{id}/fechar)."""
+    frete, total = await frete_do_lote(session, lote)
+    centro = await centro_do_lote(session, lote.categoria)
+    return {
+        "fornecedor_id": str(lote.fornecedor_id) if lote.fornecedor_id else None,
+        "fornecedor": await nome_do_fornecedor(session, lote.fornecedor_id),
+        "frete_pct": str(lote.frete_pct) if lote.frete_pct is not None else None,
+        "tem_frete": tem_frete(lote.frete_pct),
+        "transportadora": lote.transportadora,
+        "realizado": str(Decimal(realizado or 0).quantize(CENTAVO)),
+        "frete_usd": str(frete) if frete is not None else None,
+        "total_usd": str(total),
+        "centro_custo": centro.nome if centro is not None else departamento(lote.categoria),
+        "observacao": observacao_do_lote(lote),
+        "conta_lancada": await conta_lancada(session, lote.id),
+        "pagamento_destino": lote.pagamento_destino,
+    }
+
+
+# --------------------------------------------------------------- gravar
+
+
+@dataclass(frozen=True)
+class Plano:
+    """O pagamento conferido, pronto para gravar: as contas a lançar ('contas') e o centro."""
+
+    pagamento: Pagamento
+    lista: tuple[contas.Lancamento, ...] = ()
+    centro_id: UUID | None = None
+
+
+async def preparar(
+    session: AsyncSession, lote: ImportLote, pagamento: Pagamento, realizado: Decimal
+) -> Plano:
+    """Confere no banco, ANTES de gravar qualquer coisa: o Fornecedor (do cadastro Financeiro,
+    travado até gravar), o centro de custo do departamento e as contas do prazo. Um problema =
+    RecusaError (nada gravado)."""
+    await conferir_fornecedor(session, pagamento.fornecedor_id)
+    if pagamento.destino != CONTAS:
+        return Plano(pagamento)
+    assert pagamento.prazo is not None
+    lista = lancamentos(realizado, pagamento.prazo)
+    centro = await centro_do_lote(session, lote.categoria)
+    if centro is None:
+        raise RecusaError(
+            "centro_custo",
+            f"Cadastre o centro de custo {departamento(lote.categoria)} em Cadastros › "
+            "Centro de custo.",
+        )
+    await contas.conferir_centro(session, centro.id)
+    return Plano(pagamento, tuple(lista), centro.id)
+
+
+def gravar(
+    session: AsyncSession, lote: ImportLote, plano: Plano, fechamento: date, user_id: UUID | None
+) -> list[FinanceiroConta]:
+    """O Fornecedor e o destino no lote e, em 'contas', as contas a pagar (sem commit: a rota grava
+    junto com o fechamento, numa transação só)."""
+    grupo = uuid4() if len(plano.lista) > 1 else None
+    novas = [
+        FinanceiroConta(
+            tipo="pagar",
+            centro_custo_id=plano.centro_id,
+            agente_id=plano.pagamento.fornecedor_id,
+            observacao=observacao_do_lote(lote),
+            emissao=fechamento,
+            vencimento=x.vencimento,
+            valor=x.valor,
+            parcela_tipo=x.parcela_tipo,
+            parcela_numero=x.numero,
+            parcela_total=x.total,
+            frequencia=x.frequencia,
+            grupo_id=grupo,
+            created_by=user_id,
+            origem=origem_do_lote(lote.id),
+        )
+        for x in plano.lista
+    ]
+    session.add_all(novas)
+    lote.fornecedor_id = plano.pagamento.fornecedor_id
+    lote.pagamento_destino = plano.pagamento.destino
+    return novas

@@ -139,6 +139,7 @@ from app.services import (
     importacao_fechar,
     importacao_lote_contas,
     importacao_lote_excel,
+    importacao_pagamento,
 )
 from app.services.importacao_naming import generate_product_name, parse_kit_variation
 from app.services.pricing.audit import build_match_indexes, match_one_sku_to_keys
@@ -1097,6 +1098,7 @@ async def _enrich_lote(
     lote: ImportLote,
     *,
     tem_pdfs: tuple[bool, bool] | None = None,
+    fornecedor: str | None = None,
 ) -> ImportLoteOut:
     """Enrichment do lote pra resposta da UI. Convenções por categoria:
 
@@ -1130,6 +1132,9 @@ async def _enrich_lote(
     na consulta do lote (_lotes_sem_conteudo_pdf), para quem lista não carregar
     o conteúdo dos PDFs (até 8 MB cada). Sem ele, o lote veio inteiro (rotas
     de um lote só, que gravam) e os PDFs são olhados nele.
+
+    M-753 (11/12/2026): `fornecedor` = o nome do Fornecedor do lote, se quem chama já leu (a
+    lista lê todos de uma vez); sem ele, lido aqui (só quando o lote tem Fornecedor).
     """
     itens = (await importacao_lote_contas.ler_itens_dos_lotes(session, [lote.id])).get(
         lote.id, []
@@ -1143,11 +1148,14 @@ async def _enrich_lote(
     contas = importacao_lote_contas.contas_do_lote(lote, itens, adicional_padrao, partes)
     if tem_pdfs is None:
         tem_pdfs = (lote.simulacao_pdf is not None, lote.di_pdf is not None)
+    if fornecedor is None:
+        fornecedor = await importacao_pagamento.nome_do_fornecedor(session, lote.fornecedor_id)
     return _lote_out(
         lote,
         contas,
         tem_simulacao_pdf=tem_pdfs[0],
         tem_di_pdf=tem_pdfs[1],
+        fornecedor=fornecedor,
     )
 
 
@@ -1173,6 +1181,7 @@ def _lote_out(
     *,
     tem_simulacao_pdf: bool,
     tem_di_pdf: bool,
+    fornecedor: str | None = None,
 ) -> ImportLoteOut:
     """A resposta do lote (GET /lotes e as outras rotas do lote; M-272: também
     cada item do GET /lotes/resumo, com os mesmos campos e formatos). Os PDFs
@@ -1196,6 +1205,9 @@ def _lote_out(
         tem_simulacao_pdf=tem_simulacao_pdf,
         tem_di_pdf=tem_di_pdf,
         di_pagamento=lote.di_pagamento,
+        fornecedor_id=lote.fornecedor_id,
+        fornecedor=fornecedor if lote.fornecedor_id else None,
+        pagamento_destino=lote.pagamento_destino,
     )
 
 
@@ -1249,10 +1261,30 @@ async def list_lotes(
             .order_by(ImportLote.nome)
         )
     ).all()
+    # M-753: os nomes dos Fornecedores numa leitura só.
+    nomes = await importacao_pagamento.nomes_dos_fornecedores(
+        session, {lt.fornecedor_id for lt, _s, _d in lotes if lt.fornecedor_id}
+    )
     return [
-        await _enrich_lote(session, lt, tem_pdfs=(bool(tem_sim), bool(tem_di)))
+        await _enrich_lote(
+            session,
+            lt,
+            tem_pdfs=(bool(tem_sim), bool(tem_di)),
+            fornecedor=nomes.get(lt.fornecedor_id) if lt.fornecedor_id else None,
+        )
         for lt, tem_sim, tem_di in lotes
     ]
+
+
+@router.get("/fornecedores")
+async def fornecedores_do_lote(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("importacao", "view"))],
+) -> list[dict[str, str]]:
+    """M-754: a lista do campo Fornecedor do lote (painel e janela Fechar lote) — Cadastros ›
+    Financeiro › Fornecedor, A–Z, só id e nome. O cadastro inteiro (documento, dados de pagamento)
+    continua só do administrador (/api/financeiro/agentes); quem fecha o lote tem importacao."""
+    return await importacao_pagamento.fornecedores(session)
 
 
 # M-272 (02/12/2026): declarada ANTES de qualquer rota /lotes/{lote_id}, para
@@ -1286,6 +1318,11 @@ async def resumo_dos_lotes(
     # Os PDFs (até 8 MB cada) nunca são lidos aqui: tocar neles dá erro
     # (M-271: a mesma consulta do GET /lotes, _lotes_sem_conteudo_pdf).
     lotes = (await session.execute(_lotes_sem_conteudo_pdf())).all()
+    # M-753: os nomes dos Fornecedores numa leitura só (nenhuma se nenhum lote tem): as consultas
+    # não crescem com o número de lotes.
+    fornecedores = await importacao_pagamento.nomes_dos_fornecedores(
+        session, {lt.fornecedor_id for lt, _s, _d in lotes if lt.fornecedor_id}
+    )
     itens = await importacao_lote_contas.ler_itens_dos_lotes(session)
     partes = await importacao_lote_contas.ler_partes_dos_lotes(session)
     adicional_padrao = await importacao_lote_contas.adicional_padrao_celular(session)
@@ -1319,6 +1356,7 @@ async def resumo_dos_lotes(
         base = _lote_out(
             lote, contas,
             tem_simulacao_pdf=bool(tem_simulacao_pdf), tem_di_pdf=bool(tem_di_pdf),
+            fornecedor=fornecedores.get(lote.fornecedor_id) if lote.fornecedor_id else None,
         )
         com_qtd = importacao_lote_contas.com_quantidade(do_lote)
         saida.append(ImportLoteResumoItemOut(
@@ -1782,6 +1820,12 @@ async def patch_lote(
                 "message": "Feche o lote pela janela Fechar lote.",
             },
         )
+    # M-753: o Fornecedor é do cadastro Financeiro (papel fornecedor); null tira.
+    if data.get("fornecedor_id") is not None:
+        try:
+            await importacao_pagamento.conferir_fornecedor(session, data["fornecedor_id"])
+        except importacao_fechar.RecusaError as exc:
+            raise _recusa_do_fechar(exc) from None
     for k, v in data.items():
         setattr(row, k, v)
     await session.commit()
@@ -1838,11 +1882,49 @@ async def previa_do_fechar_lote(
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(require_permission("importacao", "view"))],
 ) -> dict:
-    """O que a janela "Fechar lote AG001" mostra: itens com quantidade, armazéns e o já lançado."""
+    """O que a janela "Fechar lote AG001" mostra: itens com quantidade, armazéns e o já lançado.
+    M-753: e a seção Pagamento — o Fornecedor do lote, Frete %, Valor realizado, o frete e o
+    total em US$ (a conta da aba Frete), o centro de custo, a observação e se já há conta."""
     row = await session.get(ImportLote, lote_id)
     if row is None:
         raise HTTPException(404, detail={"code": "lote_not_found"})
-    return await importacao_fechar.previa(session, row)
+    saida = await importacao_fechar.previa(session, row)
+    realizado = (await _enrich_lote(session, row)).realizado
+    saida["pagamento"] = await importacao_pagamento.previa(session, row, realizado)
+    return saida
+
+
+@router.post("/lotes/{lote_id}/fechar/contas-previa")
+async def previa_das_contas_do_lote(
+    lote_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("importacao", "view"))],
+    body: Annotated[dict, Body()],
+) -> list[dict]:
+    """M-753: "Contas que serão lançadas" da janela Fechar lote — {parcelas: 1..120, vencimento:
+    "AAAA-MM-DD"} com o Valor realizado do lote, pela regra da Contas (1 = uma conta só, Parcela
+    "—"). Não grava. Sem Valor realizado: 400 sem_realizado."""
+    row = await session.get(ImportLote, lote_id)
+    if row is None:
+        raise HTTPException(404, detail={"code": "lote_not_found"})
+    realizado = (await _enrich_lote(session, row)).realizado
+    try:
+        if Decimal(realizado or 0) <= 0:
+            raise importacao_fechar.RecusaError(
+                "sem_realizado", importacao_pagamento.MSG_SEM_REALIZADO
+            )
+        prazo = importacao_pagamento.ler_prazo(body)
+        lista = importacao_pagamento.lancamentos(realizado, prazo)
+    except importacao_fechar.RecusaError as exc:
+        raise _recusa_do_fechar(exc) from None
+    return [
+        {
+            "parcela": x.rotulo("pagar"),
+            "vencimento": x.vencimento.isoformat(),
+            "valor": str(x.valor),
+        }
+        for x in lista
+    ]
 
 
 @router.post("/lotes/{lote_id}/fechar", response_model=ImportLoteFechadoOut)
@@ -1852,10 +1934,14 @@ async def fechar_lote(
     user: Annotated[User, Depends(require_permission("importacao", "edit"))],
     body: Annotated[dict, Body()],
 ) -> ImportLoteFechadoOut:
-    """{fechamento: "2026-12-10", divisao: [{item_id, armazem: ".sp", quantidade: 60}]}. Confere
-    tudo antes (um problema = 400 {code, message}, nada gravado); passou, grava a divisão e o
-    fechamento (com a linha do Resumo, como sempre) e lança cada parte > 0 no Estoque do DaVinci.
-    O lote fica fechado mesmo se uma parte falhar (`falhas` diz produto, armazém e motivo)."""
+    """{fechamento: "2026-12-10", divisao: [{item_id, armazem: ".sp", quantidade: 60}],
+    pagamento: {fornecedor_id, destino: "frete" | "contas", prazo: {parcelas, vencimento}}}.
+    Confere tudo antes (um problema = 400 {code, message}, nada gravado); passou, grava a divisão,
+    o fechamento (com a linha do Resumo, como sempre) e o pagamento (M-753: o Fornecedor e o
+    destino no lote e, em "contas", as contas a pagar, na mesma gravação) e lança cada parte > 0
+    no Estoque do DaVinci. O lote fica fechado mesmo se uma parte falhar (`falhas` diz produto,
+    armazém e motivo). O lote que já lançou as contas (reaberto) não lança de novo e não muda o
+    destino: o pagamento nem é pedido."""
     row = (
         await session.execute(
             select(ImportLote).where(ImportLote.id == lote_id).with_for_update()
@@ -1876,10 +1962,21 @@ async def fechar_lote(
         for d in await importacao_fechar.divisao_do_lote(session, row.id)
         if d.situacao == importacao_fechar.LANCADA
     ]
+    plano: importacao_pagamento.Plano | None = None
     try:
         partes = importacao_fechar.conferir(
             row.fechamento is not None, itens, tags, body.get("divisao"), lancadas
         )
+        # M-753: o pagamento (Fornecedor; Planilha de frete ou Contas › Pagar). Já lançado
+        # (lote reaberto): nada a pedir.
+        if not await importacao_pagamento.conta_lancada(session, row.id):
+            realizado = (await _enrich_lote(session, row)).realizado
+            plano = await importacao_pagamento.preparar(
+                session,
+                row,
+                importacao_pagamento.conferir(body.get("pagamento"), row.frete_pct, realizado),
+                realizado,
+            )
         # O Estoque diz se cada parte nova entra (produto que não existe, kit, inativo, mala e
         # eletro fora do .cd): recusou ou não respondeu, nada é gravado e o lote fica aberto.
         await importacao_fechar.conferir_no_estoque(user, itens, partes, lancadas)
@@ -1888,6 +1985,9 @@ async def fechar_lote(
 
     await importacao_fechar.gravar_divisao(session, row.id, partes)
     row.fechamento = fechamento
+    contas_novas = (
+        importacao_pagamento.gravar(session, row, plano, fechamento, user.id) if plano else []
+    )
     await session.flush()
     # A linha do Resumo com o saldo do lote na hora de fechar (como o PATCH fazia).
     enriched = await _enrich_lote(session, row)
@@ -1905,6 +2005,7 @@ async def fechar_lote(
     logger.info(
         "importacao_lote_fechado",
         lote_id=str(row.id), nome=row.nome, saldo=str(enriched.saldo), partes=len(partes),
+        pagamento=row.pagamento_destino, contas=len(contas_novas),
     )
     falhas = await importacao_fechar.lancar(session, row, user)
     await session.refresh(row)
@@ -2159,6 +2260,8 @@ async def list_frete(
         .where(ImportLote.categoria == categoria)
         .where(ImportLote.frete_pct.isnot(None))
         .where(ImportLoteItem.custo_manual.is_(None))
+        # M-753: o lote pago pela Contas › Pagar sai da aba Frete (não é cobrado duas vezes).
+        .where(ImportLote.pagamento_destino.is_distinct_from("contas"))
         .order_by(ImportLote.abertura.desc(), ImportLote.nome, ImportProduct.sku)
         # M-271 (02/12/2026): o lote vem uma vez por item; os PDFs dele (até
         # 8 MB cada, agora também a Simulação anexada na Importação) não são
