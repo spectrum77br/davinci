@@ -64,15 +64,17 @@ const servico = fs.readFileSync(path.resolve(__dirname, '../../api/app/services/
 assert.match(servico, /AREA_ATENDIMENTO: "\/atendimento\?tab=gerente&gerente=resumo"/)
 
 // ------------------------------------------------ a tela (pages/atendimento.vue)
-// A aba Gerente depois de Métricas e da Garantia (M-737), ligada; o quadro é o GerenteArea do Atendimento, com Tarefas | Resumo no
-// endereço (?gerente=). As abas visíveis e o ?tab=gerente estão em atendimento-email-lojas.cjs.
+// M-798 (11/12/2026): o Gerente é a 1ª aba e as demais em A–Z (Gerente | Caixa | E-mail | Garantia |
+// Métricas); o quadro é o GerenteArea do Atendimento, com Tarefas | Resumo no endereço (?gerente=). As abas
+// visíveis, a aba que abre e o ?tab=gerente estão em atendimento-email-lojas.cjs.
 {
   const pagina = web('pages/atendimento.vue')
   assert.match(pagina, /const ABA_GERENTE_NA_TELA = true/)
   const abas = [...pagina.matchAll(/\{ value: '([a-z]+)', label: '([^']+)' \}/g)].map((m) => `${m[1]}:${m[2]}`)
-  // M-737 (10/12/2026): a Garantia entra entre Métricas e Gerente; o Gerente segue a última.
-  assert.deepEqual(abas.slice(abas.indexOf('metricas:Métricas'), abas.indexOf('metricas:Métricas') + 3), ['metricas:Métricas', 'garantia:Garantia', 'gerente:Gerente'], 'Garantia e Gerente depois de Métricas')
-  assert.equal(abas.at(-1), 'gerente:Gerente', 'Gerente é a última aba')
+  // M-798: Gerente primeiro; as demais em ordem alfabética.
+  assert.deepEqual(abas, ['gerente:Gerente', 'caixa:Caixa', 'mail:E-mail', 'garantia:Garantia', 'metricas:Métricas'], 'Gerente | Caixa | E-mail | Garantia | Métricas')
+  const resto = abas.slice(1).map((a) => a.split(':')[1])
+  assert.deepEqual(resto, [...resto].sort((a, b) => a.localeCompare(b, 'pt-BR')), 'depois do Gerente, A–Z')
   // O quadro: só na aba Gerente, a área do Atendimento e a sub-aba ligada ao endereço.
   const quadros = pagina.match(/<GerenteArea[^>]*\/>/g) || []
   assert.equal(quadros.length, 1)
@@ -83,6 +85,28 @@ assert.match(servico, /AREA_ATENDIMENTO: "\/atendimento\?tab=gerente&gerente=res
   assert.match(pagina, /const gerenteAba = ref<'tarefas' \| 'resumo'>\(route\.query\.gerente === 'resumo' \? 'resumo' : 'tarefas'\)/)
   assert.match(pagina, /if \(aba\.value === 'gerente'\) query\.gerente = gerenteAba\.value\s*\n\s*else delete query\.gerente/)
   assert.match(pagina, /watch\(\[aba, selecionada, emailConversa, gerenteAba\], sincronizarUrl\)/)
+  // M-798 (11/12/2026): o endereço sem ?tab= é o Gerente; a Caixa grava ?tab=caixa; o ?gerente= vai junto
+  // no Gerente e sai fora dele. (O sincronizarUrl de verdade, com uma rota de mentira.)
+  const i = pagina.indexOf('function sincronizarUrl() {')
+  const f = pagina.indexOf('\nwatch([aba, selecionada, emailConversa, gerenteAba], sincronizarUrl)', i)
+  assert.ok(i > 0 && f > i)
+  const ts = require('typescript')
+  const codigo = ts.transpileModule(pagina.slice(i, f), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const url = (abaAtual, query, extra = {}) => {
+    let feita = null
+    const router = { replace: ({ query: q }) => { feita = q } }
+    new Function('route', 'router', 'aba', 'naCaixa', 'selecionada', 'emailConversa', 'gerenteAba', `${codigo}\nsincronizarUrl()`)(
+      { query }, router, { value: abaAtual }, { value: abaAtual === 'caixa' || abaAtual === 'humano' },
+      { value: extra.selecionada ?? null }, { value: extra.email ?? null }, { value: extra.gerente ?? 'tarefas' },
+    )
+    return feita
+  }
+  assert.deepEqual(url('gerente', { tab: 'caixa' }), { gerente: 'tarefas' }, 'Gerente: sem ?tab=, com ?gerente=')
+  assert.deepEqual(url('gerente', {}, { gerente: 'resumo' }), { gerente: 'resumo' })
+  assert.deepEqual(url('caixa', { gerente: 'resumo' }), { tab: 'caixa' }, 'Caixa: ?tab=caixa, sem ?gerente=')
+  assert.deepEqual(url('caixa', {}, { selecionada: 'c-1' }), { tab: 'caixa', conversa: 'c-1' }, 'Caixa com a conversa aberta')
+  assert.deepEqual(url('metricas', { conversa: 'c-1' }), { tab: 'metricas' })
+  assert.deepEqual(url('mail', {}, { email: 'e-1' }), { tab: 'mail', conversa: 'e-1' })
 }
 
 console.log('ok: atendimento-gerente-m730')

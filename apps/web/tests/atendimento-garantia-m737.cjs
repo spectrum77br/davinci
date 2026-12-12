@@ -1,7 +1,7 @@
 // node tests/atendimento-garantia-m737.cjs — a aba "Garantia" do Atendimento
 // (`components/AtendimentoAbaGarantia.vue`), M-737/M-738 (Prévia 140, 10/12/2026). O que a tela
 // tem de garantir:
-//  - a aba fica entre Métricas e Gerente (Caixa | E-mail | Métricas | Garantia | Gerente);
+//  - a aba fica depois do E-mail (M-798: Gerente | Caixa | E-mail | Garantia | Métricas);
 //  - as ROTAS existem no backend: GET /sac/formularios, PUT /sac/{id}/custo, as de hoje (confirmar,
 //    encerrar, reabrir, vincular, busca) e a do site (GET /site/nf/{numero});
 //  - as colunas na ordem do pedido; o Prazo (data do defeito + 30 dias: faltam / vence hoje /
@@ -72,7 +72,7 @@ const G = requerer('~/components/AtendimentoAbaGarantia.vue')
 {
   const pagina = fs.readFileSync(path.resolve(__dirname, '../pages/atendimento.vue'), 'utf8')
   const abas = [...(pagina.match(/const ABAS[\s\S]*?\n\]/) || [''])[0].matchAll(/value: '([a-z]+)', label: '([^']+)'/g)].map((m) => m[2])
-  assert.deepEqual(abas, ['Caixa', 'E-mail', 'Métricas', 'Garantia', 'Gerente'])
+  assert.deepEqual(abas, ['Gerente', 'Caixa', 'E-mail', 'Garantia', 'Métricas'])
   assert.match(pagina, /<LazyAtendimentoAbaGarantia v-if="aba === 'garantia'" \/>/)
   // O bloco de garantia da conversa (outro componente) continua.
   assert.ok(fs.existsSync(path.resolve(__dirname, '../components/AtendimentoGarantia.vue')))

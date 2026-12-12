@@ -339,11 +339,13 @@ const paginaTpl = paginaSfc.descriptor.template.content
   // vale se estiver na lista). O que pede a pessoa agir: o filtro "Precisa de ação".
   // M-729 (10/12/2026): as abas só com o nome, sem símbolo.
   const abas = [...(pagina.match(/const ABAS[\s\S]*?\n\]/) || [''])[0].matchAll(/value: '([a-z]+)', label: '([^']+)'/g)].map((m) => [m[1], m[2]])
-  assert.deepEqual(abas[0], ['caixa', 'Caixa'])
+  // M-798 (11/12/2026): o Gerente é a 1ª aba; a Caixa vem logo depois.
+  assert.deepEqual(abas[0], ['gerente', 'Gerente'])
+  assert.deepEqual(abas[1], ['caixa', 'Caixa'])
   assert.ok(!abas.some((a) => a[0] === 'humano'), 'sem a aba Caixa Humano')
   assert.doesNotMatch(pagina, /\bUserRound\b/)
   assert.doesNotMatch(paginaTpl, /data-marca-humano/)
-  assert.match(pagina, /const aba = ref<Aba>\(abasDe\(veAbaEmail\.value\)\.some\(\(a\) => a\.value === abaQuery\) \? \(abaQuery as Aba\) : 'caixa'\)/)
+  assert.match(pagina, /const aba = ref<Aba>\(abaInicial\(abasDe\(veAbaEmail\.value\), abaQuery, conversaQuery\)\)/)
   // As MESMAS colunas (lojas | lista | conversa) nas duas.
   assert.match(pagina, /const naCaixa = computed\(\(\) => aba\.value === 'caixa' \|\| aba\.value === 'humano'\)/)
   assert.match(paginaTpl, /<!-- Caixa: lojas \| fila \| conversa \+ pedido -->[\s\S]*?<div\s+v-show="naCaixa"\s+ref="caixaEl"/)

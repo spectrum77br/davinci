@@ -918,12 +918,13 @@ async function principal() {
     {
       const abas = trecho('type Aba = ', "const { api } = useApi()")
       const ini = trecho('function abasDe(veEmail: boolean)', '// `?tab=metricas` abre direto na aba')
-      const aba0 = trecho("const abaQuery = typeof route.query.tab", "const conversaQuery =")
+      // M-798: a aba que abre depende também do ?conversa= (`abaInicial`).
+      const aba0 = trecho("const abaQuery = typeof route.query.tab", "const selecionada = ref<string | null>(aba.value === 'mail'")
       // `veEmail`: quem vê a aba E-mail sem ser admin (a permissão da aba) — o padrão é o admin.
       // M-731: o `?tab=lojas` antigo vai para Cadastros › Atendimento › Contas (navigateTo).
       const idas = []
-      const montarAbas = (admin, tab, veEmail = admin) => new Function('computed', 'ref', 'veAbaEmail', 'ehAdmin', 'route', 'navigateTo', 'Inbox', 'UserRound', 'Store', 'BookOpen', 'MessageSquareText', 'Bot', 'BarChart3', 'Library', `${abas}\n${ini}\n${aba0}\nreturn { ABAS, abasVisiveis, aba }`)(
-        Vue.computed, Vue.ref, Vue.ref(veEmail), Vue.ref(admin), { query: { tab } }, (...a) => idas.push(a), 'i', 'u', 's', 'b', 'm', 'bot', 'bar', 'lib',
+      const montarAbas = (admin, tab, veEmail = admin, conversa) => new Function('computed', 'ref', 'veAbaEmail', 'ehAdmin', 'route', 'navigateTo', 'Inbox', 'UserRound', 'Store', 'BookOpen', 'MessageSquareText', 'Bot', 'BarChart3', 'Library', `${abas}\n${ini}\n${aba0}\nreturn { ABAS, abasVisiveis, aba }`)(
+        Vue.computed, Vue.ref, Vue.ref(veEmail), Vue.ref(admin), { query: { tab, conversa } }, (...a) => idas.push(a), 'i', 'u', 's', 'b', 'm', 'bot', 'bar', 'lib',
       )
       const admin = montarAbas(true, 'mail')
       assert.ok(admin.abasVisiveis.value.some((a) => a.value === 'mail'), 'admin: a aba E-mail como antes')
@@ -932,15 +933,28 @@ async function principal() {
       // Sem a Caixa Humano (13/11/2026): o `?tab=humano` antigo também cai na Caixa.
       // Sem as Respostas prontas (13/11/2026): a aba saiu.
       // M-729 (10/12/2026): sem o Manual do agente, as Automáticas e o Banco de respostas. M-731: sem
-      // "Contas e modo" (foi para Cadastros › Atendimento). M-730: com a Gerente, depois de Métricas, para
-      // quem abre a página (a chave `atendimento` do /me é a mesma do Gerente).
-      assert.deepEqual(leitor.abasVisiveis.value.map((a) => a.value), ['caixa', 'metricas', 'garantia', 'gerente'])
+      // "Contas e modo" (foi para Cadastros › Atendimento). M-730: com a Gerente para quem abre a página
+      // (a chave `atendimento` do /me é a mesma do Gerente). M-798: o Gerente primeiro, as demais em A–Z.
+      assert.deepEqual(leitor.abasVisiveis.value.map((a) => a.value), ['gerente', 'caixa', 'garantia', 'metricas'])
       assert.equal(montarAbas(true, 'humano').aba.value, 'caixa')
       assert.equal(leitor.aba.value, 'caixa', 'o ?tab=mail de quem não é admin cai na Caixa')
       assert.deepEqual(idas, [], 'só o ?tab=lojas sai da página')
       assert.equal(montarAbas(false, 'lojas').aba.value, 'caixa')
       assert.deepEqual(idas, [[{ path: '/cadastros/atendimento-contas' }, { replace: true }]], '?tab=lojas → Cadastros › Atendimento › Contas')
-      assert.deepEqual(admin.abasVisiveis.value.map((a) => a.value), ['caixa', 'mail', 'metricas', 'garantia', 'gerente'])
+      assert.deepEqual(admin.abasVisiveis.value.map((a) => a.value), ['gerente', 'caixa', 'mail', 'garantia', 'metricas'])
+      // M-798 (11/12/2026): sem ?tab= nem ?conversa=, abre no Gerente (a 1ª aba que a pessoa vê), admin ou não.
+      assert.equal(montarAbas(true, undefined).aba.value, 'gerente', 'admin entra no Gerente')
+      assert.equal(montarAbas(false, undefined).aba.value, 'gerente', 'quem não é admin entra no Gerente')
+      assert.equal(montarAbas(false, '').aba.value, 'gerente', '?tab= vazio = sem aba pedida')
+      // ?conversa=<id> sem ?tab= (sino de prazo, Garantia, Reembolso, Banco, Manual) continua na Caixa.
+      assert.equal(montarAbas(false, undefined, false, 'c-1').aba.value, 'caixa', '?conversa= sem ?tab= abre a Caixa')
+      assert.equal(montarAbas(true, undefined, true, 'c-1').aba.value, 'caixa')
+      // ?tab=caixa (o que a Caixa grava agora) e as outras abas pedidas abrem direto.
+      assert.equal(montarAbas(false, 'caixa').aba.value, 'caixa')
+      assert.equal(montarAbas(false, 'metricas').aba.value, 'metricas')
+      assert.equal(montarAbas(false, 'garantia').aba.value, 'garantia')
+      assert.equal(montarAbas(true, 'mail', true, 'c-9').aba.value, 'mail', '?tab=mail&conversa= de admin: a aba E-mail')
+      assert.equal(montarAbas(false, 'xyz').aba.value, 'caixa', '?tab= inválido cai na Caixa')
       // Os links antigos das abas que saíram (M-729) abrem a Caixa, até para o admin.
       for (const velha of ['banco', 'manual', 'automaticas']) {
         assert.equal(montarAbas(true, velha).aba.value, 'caixa', `?tab=${velha}`)

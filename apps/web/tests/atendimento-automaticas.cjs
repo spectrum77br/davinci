@@ -1420,12 +1420,14 @@ async function principal() {
   // abas é Caixa | E-mail | Métricas | Gerente, sem símbolo (M-731: "Contas e modo" foi para
   // Cadastros › Atendimento).
   const abas = [...(pagina.match(/const ABAS[\s\S]*?\n\]/) || [''])[0].matchAll(/value: '([a-z]+)', label: '([^']+)'/g)].map((m) => [m[1], m[2]])
-  // M-737 (Prévia 140): a aba Garantia entra entre Métricas e Gerente.
-  assert.deepEqual(abas.map((a) => a[0]), ['caixa', 'mail', 'metricas', 'garantia', 'gerente'], 'sem a aba Automáticas')
+  // M-737 (Prévia 140): a aba Garantia. M-798: o Gerente primeiro, as demais em A–Z.
+  assert.deepEqual(abas.map((a) => a[0]), ['gerente', 'caixa', 'mail', 'garantia', 'metricas'], 'sem a aba Automáticas')
   assert.doesNotMatch(pagina, /LazyAtendimentoAutomaticas/, 'a aba não monta mais o componente')
   assert.ok(fs.existsSync(path.resolve(__dirname, '../components/AtendimentoAutomaticas.vue')), 'o componente fica no código')
-  // `?tab=automaticas` (link antigo) abre a Caixa: a regra geral só aceita as abas à mostra.
-  assert.match(pagina, /const aba = ref<Aba>\(abasDe\(veAbaEmail\.value\)\.some\(\(a\) => a\.value === abaQuery\) \? \(abaQuery as Aba\) : 'caixa'\)/)
+  // `?tab=automaticas` (link antigo) abre a Caixa: a regra geral só aceita as abas à mostra
+  // (M-798: `abaInicial`; o caso está em atendimento-email-lojas.cjs).
+  assert.match(pagina, /const aba = ref<Aba>\(abaInicial\(abasDe\(veAbaEmail\.value\), abaQuery, conversaQuery\)\)/)
+  assert.match(pagina, /if \(abas\.some\(\(a\) => a\.value === tab\)\) return tab as Aba\n {2}if \(tab \|\| conversa\) return 'caixa'/)
   // A função que abre a conversa na Caixa fica: os Brindes ainda a usam.
   assert.match(pagina, /function abrirConversaNaCaixa\(id: string\) \{\n {2}aba\.value = 'caixa'\n {2}selecionar\(id\)\n\}/)
   assert.match(pagina, /<AtendimentoBrindesLista @abrir-conversa="abrirConversaNaCaixa" \/>/)
