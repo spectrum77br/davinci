@@ -872,13 +872,15 @@ await load()
         :title="canEdit ? 'O % do imposto de todas as cotas com lance. Enter ou sair do campo grava.' : 'O % do imposto de todas as cotas com lance'"
       >
         <span class="text-xs">Imposto</span>
+        <!-- min-h-0: abaixo de 1024px o tema põe 40px em todo campo (globals.css) e este vazaria
+             da caixa de 28px; a letra lá continua 16px (sem o zoom do Safari). -->
         <input
           v-model="textoImposto"
           type="text"
           inputmode="decimal"
           autocomplete="off"
           aria-label="% do imposto"
-          class="h-5 w-9 rounded border border-input bg-background px-0.5 text-center text-sm read-only:border-transparent"
+          class="h-5 min-h-0 w-9 rounded border border-input bg-background px-0.5 text-center text-sm read-only:border-transparent"
           :readonly="!canEdit || percentual == null"
           data-imposto-campo
           @focus="editandoImposto = canEdit && percentual != null"

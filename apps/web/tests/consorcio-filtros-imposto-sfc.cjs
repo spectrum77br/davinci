@@ -867,7 +867,7 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 96, 80, 80, 96, 64
   assert.ok(barra.indexOf('data-acao="incluir"') < barra.indexOf('data-imposto') && barra.indexOf('data-imposto') < barra.indexOf('data-selecao'))
   const quadro = entre(barra, '<label class="flex h-7', '</label>')
   assert.match(quadro, /^<label class="flex h-7 shrink-0 items-center gap-1 rounded-md border border-input bg-background px-2" data-imposto title="O % do imposto de todas as cotas com lance\. Enter ou sair do campo grava\.">/)
-  assert.match(quadro, /<span class="text-xs">Imposto<\/span><input type="text" inputmode="decimal" autocomplete="off" aria-label="% do imposto" class="h-5 w-9 rounded border border-input bg-background px-0\.5 text-center text-sm read-only:border-transparent" data-imposto-campo value="7"><span class="text-xs">%<\/span>$/)
+  assert.match(quadro, /<span class="text-xs">Imposto<\/span><input type="text" inputmode="decimal" autocomplete="off" aria-label="% do imposto" class="h-5 min-h-0 w-9 rounded border border-input bg-background px-0\.5 text-center text-sm read-only:border-transparent" data-imposto-campo value="7"><span class="text-xs">%<\/span>$/)
   assert.match(tpl, /@blur="gravarImposto"\s+@keydown\.enter\.prevent="soltarImposto\(\$event, false\)"\s+@keydown\.esc\.prevent="soltarImposto\(\$event, true\)"/)
   for (const fora of ['Recarregar', 'Limpar filtros', 'Todas<', 'Bling', '4 linhas<']) assert.ok(!h.includes(fora), fora)
   for (const fora of ['Nova linha', 'Excluir linha']) assert.ok(!h.replace(/<!--[\s\S]*?-->/g, '').includes(fora), fora) // M-576
