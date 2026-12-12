@@ -304,8 +304,13 @@ async def test_m639_descricao_igual_ao_cadastro_com_o_layout_que_for(
     """M-639: o exemplo de produção (11/12/2026). O kit b096.20+a075+bp003+a076 está gravado
     "Mala ME1 20 Acessorios" (Produto modelo ME1 Executivo, centro Mala) e a consulta mostrava
     "Mala 20 Acessorios"; o celular salvado z2839 mostrava sem a cor. Agora: o nome gravado."""
-    from app.models import CentroCusto, ProdutoCadastro, ProdutoCadastroTipo, ProdutoRegra
-    from app.models import ProdutoRegraCondicao
+    from app.models import (
+        CentroCusto,
+        ProdutoCadastro,
+        ProdutoCadastroTipo,
+        ProdutoRegra,
+        ProdutoRegraCondicao,
+    )
     from app.models.produto_cadastro import CHAVE_COR, CHAVE_MODELO
 
     mala = CentroCusto(nome="Mala")
