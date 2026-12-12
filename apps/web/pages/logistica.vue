@@ -84,7 +84,7 @@ async function verificarFlex(): Promise<boolean> {
   }
   return podeVerFlex.value
 }
-// A aba Flex mudou algo (acertou estoque no quadro dos pedidos sem peça):
+// A aba Flex mudou algo (aprovou, acertou estoque, trocou o local de saída):
 // relê o resumo e o local — os textos da Logística seguem o local novo.
 async function aoMudarFlex() {
   await Promise.all([carregarResumoFlex(), verificarFlex()])
@@ -115,12 +115,14 @@ function ehEnvioProprio(c: Logistica): boolean {
   return isAmazon(c) && c.amazon_canal === 'proprio'
 }
 
-// Aba Flex: a lista "Pedidos Flex" (mesmas colunas, filtros e ações), com o
-// quadro dos pedidos Flex sem peça embaixo (LogisticaFlexPedidosSemPeca,
-// 16/11/2026). M-710 (10/12/2026): a sub-aba "Anúncios Flex" (a tela do Flex
-// por anúncio, com Aprovar) saiu, com o botão dela e o número de esperando
-// aprovação: o Flex de cada anúncio está em Estoque › Anúncios (colunas
-// Estoque Flex e Flex). As rotas /api/flex/... continuam no servidor.
+// Aba Flex: duas sub-abas, no mesmo padrão da Amazon. "Pedidos Flex" é a
+// lista de sempre (mesmas colunas, filtros e ações); "Anúncios Flex" é a tela
+// do Flex por anúncio (components/LogisticaFlexAnuncios: modo, aprovação,
+// sincronizar, emergência). Os pedidos Flex sem peça ficam em Pedidos Flex
+// (LogisticaFlexPedidosSemPeca, 16/11/2026).
+type FlexSub = 'pedidos' | 'anuncios'
+const flexSub = ref<FlexSub>('pedidos')
+const flexAnuncios = computed(() => tab.value === 'flex' && flexSub.value === 'anuncios')
 
 type MeliStatus = Record<string, string>
 
@@ -965,13 +967,14 @@ const flexPedidosCount = computed(() =>
 
 // ---- Flex: avisos que vêm da tela de anúncios (02/10/2026) ----
 // Pedido Flex sem peça em SP (o robô de prioridade não trocou o lote): a
-// linha mostra o aviso embaixo do selo, em qualquer aba. Só leitura; se a API
-// do Flex falhar, a Logística segue normal sem os avisos. (M-710: o número de
-// anúncios esperando aprovação saiu com a sub-aba Anúncios Flex.)
+// linha mostra o aviso embaixo do selo, em qualquer aba. E quantos anúncios
+// esperam aprovação para ligar o Flex — vai no rótulo da sub-aba. Só leitura;
+// se a API do Flex falhar, a Logística segue normal sem os avisos.
 const flexAlertas = ref<Record<string, string>>({})
 // A lista inteira vai para o quadro "Pedidos Flex sem peça", embaixo da lista
 // de Pedidos Flex (16/11/2026: saiu da sub-aba Anúncios Flex).
 const flexPedidosSemPeca = ref<FlexPedidoSemPeca[]>([])
+const flexAguardando = ref(0)
 // Só depois de montar: o refresh() também roda no setup (SSR e de novo na
 // hidratação) e um aviso chegando no meio da hidratação deixaria o HTML do
 // servidor diferente do navegador. O onMounted liga e chama a primeira vez.
@@ -979,7 +982,12 @@ let flexMontado = false
 async function carregarResumoFlex() {
   if (!flexMontado || !podeVerFlex.value || !['ml', 'shopee', 'flex'].includes(tab.value)) return
   try {
-    const pedidos = await api<FlexPedidoSemPeca[]>('/api/flex/pedidos?so_alerta=true&abertos=true')
+    const [pedidos, anuncios] = await Promise.all([
+      api<FlexPedidoSemPeca[]>('/api/flex/pedidos?so_alerta=true&abertos=true'),
+      tab.value === 'flex'
+        ? api<{ resumo?: { aguardando: number } }>('/api/flex/anuncios?limit=1')
+        : Promise.resolve(null),
+    ])
     const mapa: Record<string, string> = {}
     for (const p of pedidos || []) {
       if (!p.numero) continue
@@ -991,6 +999,7 @@ async function carregarResumoFlex() {
     }
     flexAlertas.value = mapa
     flexPedidosSemPeca.value = pedidos || []
+    if (anuncios) flexAguardando.value = anuncios.resumo?.aguardando || 0
   } catch {
     // informativo — sem os avisos a tela continua funcionando
   }
@@ -1010,6 +1019,7 @@ function flexSeloTitulo(c: Logistica): string {
 // Clique num pedido do quadro "sem peça em SP": a lista de Pedidos Flex já
 // busca o pedido.
 function buscarPedidoFlex(numero: string) {
+  flexSub.value = 'pedidos'
   search.value = numero
   if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' })
 }
@@ -1255,8 +1265,10 @@ const queryInicial = useRoute().query
 // desconhecida.
 if (queryInicial.tab === 'notas' && podeNotas.value) tab.value = 'notas'
 const abrirNoFlex = podeLogistica.value && queryInicial.tab === 'flex' ? await verificarFlex() : false
-// M-710: `&sub=anuncios` (links antigos) abre a aba Flex, nos Pedidos Flex.
-if (abrirNoFlex) tab.value = 'flex'
+if (abrirNoFlex) {
+  tab.value = 'flex'
+  if (queryInicial.sub === 'anuncios' || queryInicial.sub === 'pedidos') flexSub.value = queryInicial.sub
+}
 if (podeLogistica.value) await Promise.all([refresh(), loadOpcoes()])
 
 // ---- Modal (create + edit compartilham o mesmo formulário) ----
@@ -2130,6 +2142,8 @@ onMounted(() => {
   // `&sub=proprio`: a ocorrência do "Vigia Robô Melhor Envio" é de Envio
   // próprio — abre a aba Amazon já com o filtro Envio = Envio próprio.
   if (query.sub === 'proprio' || query.sub === 'dba') amazonEnvioFilter.value = query.sub
+  // `?tab=flex&sub=anuncios`: abre direto a tela dos anúncios Flex.
+  if (query.sub === 'anuncios' || query.sub === 'pedidos') flexSub.value = query.sub
   if (!statusLoaded) refreshStatus()
   carregarStatusCorreios()
   flexMontado = true
@@ -2570,7 +2584,7 @@ const selecaoCasos = useSelecaoLote<Logistica>({
   genero: 'o', // "6 casos · 0 selecionados"
   total: () => filteredRows.value.length,
   limparAo: [
-    tab, cartaoFiltro, statusBlingFilter, contaFilter, search, dataInicioFilter, dataFimFilter,
+    tab, flexSub, cartaoFiltro, statusBlingFilter, contaFilter, search, dataInicioFilter, dataFimFilter,
     amazonEnvioFilter, flexPlataformaFilter, mostrarTudo, page,
   ],
   excluir: {
@@ -3179,7 +3193,7 @@ async function aplicarStatusBling(c: Logistica) {
               @click="tab = t.key"
             >
               {{ t.label }}
-              <span v-if="tab === t.key" class="font-medium text-muted-foreground">{{ baseRows.length }}</span>
+              <span v-if="tab === t.key && !flexAnuncios" class="font-medium text-muted-foreground">{{ baseRows.length }}</span>
             </button>
             <button
               type="button"
@@ -3204,22 +3218,35 @@ async function aplicarStatusBling(c: Logistica) {
             Notas fiscais
           </button>
         </div>
-        <!-- Flex: Pedidos Flex. M-710 (10/12/2026): o botão "Anúncios Flex" (com o
-             número de esperando aprovação) saiu com a sub-aba. -->
+        <!-- Flex: Pedidos × Anúncios -->
         <div v-if="tab === 'flex'" class="inline-flex rounded-md border p-px" role="tablist">
           <button
             type="button"
-            role="tab"
-            aria-selected="true"
-            class="rounded bg-primary px-2.5 py-1 text-primary-foreground"
+            class="rounded px-2.5 py-1"
+            :class="flexSub === 'pedidos' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
             title="Pedidos Flex do Mercado Livre e da Shopee (também aparecem nas abas de cada plataforma, com o selo Flex)"
+            @click="flexSub = 'pedidos'"
           >
             Pedidos Flex <span class="font-medium opacity-70">{{ flexPedidosCount }}</span>
+          </button>
+          <button
+            type="button"
+            class="rounded px-2.5 py-1"
+            :class="flexSub === 'anuncios' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
+            title="Em quais anúncios o Flex está ligado, o que o sistema quer e o porquê — aprovar, sincronizar e emergência"
+            @click="flexSub = 'anuncios'"
+          >
+            Anúncios Flex
+            <span
+              v-if="flexAguardando"
+              class="ml-1 rounded-full bg-amber-400 px-1.5 text-[11px] font-semibold text-amber-950"
+              :title="`${flexAguardando} anúncio(s) esperando sua aprovação para ligar o Flex`"
+            >{{ flexAguardando }}</span>
           </button>
         </div>
         <!-- Pedido Flex sem peça em SP: aviso fixo (o robô NÃO trocou o lote). -->
         <button
-          v-if="tab === 'flex' && Object.keys(flexAlertas).length"
+          v-if="tab === 'flex' && Object.keys(flexAlertas).length && flexSub === 'pedidos'"
           type="button"
           class="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2.5 py-1 text-rose-800 hover:bg-rose-100 dark:border-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
           :title="`Ver o quadro dos pedidos Flex sem peça em ${flexLocal.cidade} (embaixo da lista)`"
@@ -3229,7 +3256,11 @@ async function aplicarStatusBling(c: Logistica) {
         </button>
       </div>
       <div class="ml-auto flex flex-wrap items-center justify-end gap-1.5 text-xs font-semibold">
-        <template v-if="tab !== 'status' && tab !== 'notas'">
+        <!-- 12/11/2026: os botões da sub-aba Anúncios Flex (Atualizar, Sincronizar,
+             Ligar/Desligar selecionados) vêm para esta linha — o componente
+             LogisticaFlexAnuncios teleporta para cá (antes ocupavam uma linha só deles). -->
+        <div v-if="flexAnuncios" id="flex-acoes-topo" class="flex flex-wrap items-center justify-end gap-1.5" />
+        <template v-if="tab !== 'status' && tab !== 'notas' && !flexAnuncios">
           <button
             type="button"
             class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 hover:bg-muted disabled:opacity-50"
@@ -3343,8 +3374,14 @@ async function aplicarStatusBling(c: Logistica) {
       </div>
     </div>
 
+    <LogisticaFlexAnuncios
+      v-if="flexAnuncios"
+      :can-edit="canEdit"
+      @mudou="aoMudarFlex"
+    />
+
     <!-- ============ ABAS DE MARKETPLACE (ML/Shopee/Amazon/TikTok/Flex) ============ -->
-    <template v-if="tab !== 'status' && tab !== 'notas'">
+    <template v-if="tab !== 'status' && tab !== 'notas' && !flexAnuncios">
       <!-- Sem saldo no 17track a coluna Localização inteira congela. O aviso
            fica FIXO (não é toast) porque explica o estado atual do sistema e
            depende de uma ação fora do DaVinci: comprar créditos. -->
