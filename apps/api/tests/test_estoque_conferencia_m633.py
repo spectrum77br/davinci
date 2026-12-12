@@ -79,6 +79,29 @@ async def test_m633_pedidos_conferidos_por_dia_e_armazem(db, client, auth_as, er
 
 
 @pytest.mark.asyncio
+async def test_conferencia_tolerancia_de_05_a_13_12(db, client, auth_as, erp, cena, monkeypatch):
+    """Dono, 12/12/2026: na semana de 05/12 a 13/12 a marca feita depois conta na aba Conferência
+    (o .pi marcou o 07/12 só em 08/12); a partir de 14/12, só a do próprio dia."""
+    vender(erp, "a001.pi", "370107", brasilia("2026-12-07", 10))
+    vender(erp, "a001.ci", "370107", brasilia("2026-12-07", 10))
+    vender(erp, "a001.pi", "370114", brasilia("2026-12-14", 10))
+    marcar(db, cena.admin, "a001.pi", "2026-12-07", brasilia("2026-12-08", 11))
+    marcar(db, cena.admin, "a001.pi", "2026-12-14", brasilia("2026-12-15", 11))
+    await db.commit()
+    auth_as(cena.admin)
+
+    async def por_dia():
+        r = await _pegar(client, de="2026-12-07", ate="2026-12-14")
+        assert r.status_code == 200, r.text
+        return {d["data"]: d["pedidos"] for d in r.json()["dias"] if any(d["pedidos"].values())}
+
+    # Só a .pi foi marcada: a .ci do mesmo pedido continua fora; o 14/12 marcado em 15/12 não conta.
+    assert await por_dia() == {"2026-12-07": {**_vazio(), ".pi": ["370107"]}}
+    monkeypatch.setattr(svc, "TOLERANCIA_M381", None)
+    assert await por_dia() == {}
+
+
+@pytest.mark.asyncio
 async def test_m633_os_mesmos_pedidos_conferidos_da_movimentacao(db, client, auth_as, erp, cena):
     """Os pedidos de cada armazém, somados todos os dias, são os "pedidos_conferidos" dos códigos
     daquele armazém na Movimentação; o total da coluna (soma dos dias) não repete pedido."""

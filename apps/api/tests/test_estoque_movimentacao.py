@@ -1221,9 +1221,11 @@ async def _produto(db, cena, sku) -> None:
 
 
 @pytest.mark.asyncio
-async def test_m381_marca_pela_caixinha_de_verdade(db, client, auth_as, erp, cena):
+async def test_m381_marca_pela_caixinha_de_verdade(db, client, auth_as, erp, cena, monkeypatch):
     """Pelo POST /api/estoque/check de hoje: a marca de hoje vale para a saída de hoje, a marca
-    feita hoje para ontem não; desmarcar tira, marcar de novo devolve."""
+    feita hoje para ontem não; desmarcar tira, marcar de novo devolve. Sem a tolerância de 05/12 a
+    13/12/2026 (hoje e ontem são os dias de verdade e podem cair nela)."""
+    monkeypatch.setattr(svc, "TOLERANCIA_M381", None)
     agora = datetime.now(BRT)
     hoje, ontem = agora.date().isoformat(), (agora.date() - timedelta(days=1)).isoformat()
     vender(erp, "a001.ci", "340300", brasilia(hoje, 0, 1))
@@ -1248,6 +1250,51 @@ async def test_m381_marca_pela_caixinha_de_verdade(db, client, auth_as, erp, cen
         await conferir(hoje, marcado)
         esperado = {"a001.ci": ["340300"]} if marcado else {}
         assert await _conferidos_da_lista(client, ontem, hoje) == esperado
+
+
+@pytest.mark.asyncio
+async def test_m381_tolerancia_de_05_a_13_12(db, client, auth_as, erp, cena, monkeypatch):
+    """Dono, 12/12/2026: os dias de 05/12 a 13/12 valem com a marca feita depois; 04/12 e de 14/12
+    em diante, só a feita no próprio dia. A cerca das marcas e o "desmarcado" continuam valendo."""
+    assert svc.TOLERANCIA_M381 == (date(2026, 12, 5), date(2026, 12, 13))
+    monkeypatch.setattr(svc, "SO_ADMINISTRADOR", False)
+    paris = await _usuario(db, "paris", UserRole.USER, tags=["pi"])
+    joana = await _usuario(db, "joana", UserRole.USER, tags=["pi"])
+    # (dia da saída, pedido, quem marcou, dias depois do dia em que a marca foi feita, conferido?)
+    casos = [
+        ("2026-12-04", "360104", paris, 1, True),  # véspera da tolerância: não conta
+        ("2026-12-05", "360105", paris, 3, True),  # 1º dia: conta
+        ("2026-12-07", "360107", paris, 1, True),  # o caso do .pi (07/12 marcado em 08/12)
+        ("2026-12-09", "360109", paris, 0, True),  # no próprio dia: conta como sempre
+        ("2026-12-10", "360110", joana, 2, True),  # outra pessoa, 2 dias depois
+        ("2026-12-11", "360111", paris, 1, False),  # desmarcada: não conta
+        ("2026-12-13", "360113", paris, 1, True),  # último dia: conta
+        ("2026-12-14", "360114", paris, 1, True),  # segunda: a trava volta
+        ("2026-12-15", "360115", paris, 0, True),  # no próprio dia: conta
+    ]
+    for dia, pedido, quem, depois, conferido in casos:
+        vender(erp, "a001.pi", pedido, brasilia(dia, 10))
+        feita = (date.fromisoformat(dia) + timedelta(days=depois)).isoformat()
+        marcar(db, quem, "a001.pi", dia, brasilia(feita, 11), conferido=conferido)
+    await db.commit()
+    de, ate = "2026-12-04", "2026-12-15"
+    todos = ["360105", "360107", "360109", "360110", "360113", "360115"]
+    auth_as(cena.admin)
+    assert await _conferidos_da_lista(client, de, ate) == {"a001.pi": todos}
+    for dia, pedido, *_ in casos:
+        esperado = {"a001.pi": [pedido]} if pedido in todos else {}
+        assert await _conferidos_da_lista(client, dia, dia) == esperado, dia
+    # Quem vê só as próprias marcas: a da Joana não conta para a Paris, e vice-versa.
+    auth_as(paris)
+    assert await _conferidos_da_lista(client, de, ate) == {
+        "a001.pi": [p for p in todos if p != "360110"]
+    }
+    auth_as(joana)
+    assert await _conferidos_da_lista(client, de, ate) == {"a001.pi": ["360110"]}
+    # Sem a tolerância (como fica quando ela sair): só as marcas do próprio dia.
+    monkeypatch.setattr(svc, "TOLERANCIA_M381", None)
+    auth_as(cena.admin)
+    assert await _conferidos_da_lista(client, de, ate) == {"a001.pi": ["360109", "360115"]}
 
 
 @pytest.mark.asyncio

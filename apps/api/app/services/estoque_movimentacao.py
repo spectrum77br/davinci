@@ -27,7 +27,8 @@ De onde vem cada coisa:
     não entram. O dia de cada pedido (o do lançamento da saída, em Brasília) fica no servidor.
   * Pedidos conferidos (M-381): dos enviados, os que saíram num dia com a marca de Conferido do
     código feita no próprio dia (em Brasília); marca feita depois não conta. Servem para pagar o
-    estoque de terceiros.
+    estoque de terceiros. Exceção do dono (12/12/2026): nos dias de TOLERANCIA_M381 (05/12 a
+    13/12/2026) a marca vale feita em qualquer dia.
   * Aba Conferência (M-633): os mesmos pedidos conferidos, por dia e por armazém (a tag de envio
     do código), cada pedido uma vez por armazém, no primeiro dia em que valeu (`conferencia`).
   * O detalhe de um produto: cada venda é uma linha por pedido (hora em que saiu, quem vazio);
@@ -84,6 +85,14 @@ BRT = ZoneInfo("America/Sao_Paulo")
 # chave `erp_movimentacao` do /api/auth/me (menu e página) e estas leituras leem daqui
 # (services/erp_acesso.so_movimentacao). Ligar = trocar para False, junto com o Caddy.
 SO_ADMINISTRADOR = False
+
+# M-381 com tolerância (12/12/2026). O pessoal do armazém não tinha sido avisado de que a marca de
+# Conferido tem de ser feita no próprio dia, e o .pi marcou o dia 07/12 só em 08/12. O dono, no
+# sábado 12/12: "a semana passada ali, dos últimos 7 dias atrás, pode liberar para eles marcar e
+# aparecer os pedidos corretos ali. Mas a partir de segunda-feira pode deixar essa trava e a gente
+# tem que comunicar eles". Para os dias deste intervalo (inclusive), a marca vale feita em qualquer
+# dia; de segunda 14/12/2026 em diante, só a feita no próprio dia, como sempre foi a M-381.
+TOLERANCIA_M381: tuple[date, date] | None = (date(2026, 12, 5), date(2026, 12, 13))
 
 PERIODO_INVALIDO = "Período inválido."
 ERP_FORA = "Não foi possível ler a movimentação."
@@ -441,9 +450,20 @@ async def _conferidos(
         if r.reference_id not in out:  # a 1ª linha de cada código é a marca mais nova
             quem = (r.name or "").strip() or r.email or None
             out[r.reference_id] = (quem, r.updated_at, set())
-        if r.reference_date in (_dia_de_brasilia(r.created_at), _dia_de_brasilia(r.updated_at)):
+        if r.reference_date in (
+            _dia_de_brasilia(r.created_at),
+            _dia_de_brasilia(r.updated_at),
+        ) or _na_tolerancia(r.reference_date):
             out[r.reference_id][2].add(r.reference_date)
     return out
+
+
+def _na_tolerancia(dia: date) -> bool:
+    """O dia está no intervalo em que a marca vale feita depois (TOLERANCIA_M381)."""
+    if TOLERANCIA_M381 is None:
+        return False
+    de, ate = TOLERANCIA_M381
+    return de <= dia <= ate
 
 
 def _dia_do_erp(v: Any) -> date:
