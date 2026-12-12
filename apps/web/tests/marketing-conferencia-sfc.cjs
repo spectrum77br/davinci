@@ -124,12 +124,12 @@ for (const m of tpl.matchAll(/(?<!dark:)\btext-(?:emerald|red|amber)-\d00\b(?![^
 // ---------------------------------------------------------------- página: as abas
 // 08/10/2026: as abas Mercado Livre e Shopee (painéis de Ads) saíram. 03/11/2026: entrou a
 // aba Lives. 04/12/2026 (Marco): a Conferência saiu do Marketing e virou a sub-aba
-// "Conferência" da Tabela de Preços; aqui ficam Criativos | Roteiros | Desempenho | Lives e
+// "Conferência" da Tabela de Preços; aqui ficam Gerente | Criativos | Desempenho | Lives | Roteiros (M-796) e
 // os endereços antigos da Conferência levam para /pricing/conferencia.
 {
   const s = pagina.script
   const t = pagina.tpl
-  // M-722 (10/12/2026): + a aba Gerente (Tarefas e Resumo da Marketing), depois de Lives.
+  // M-722 (10/12/2026): + a aba Gerente (Tarefas e Resumo da Marketing). M-796 (11/12): ela primeiro.
   assert.match(s, /type Aba = 'criativos' \| 'roteiros' \| 'desempenho' \| 'lives' \| 'gerente'\n/, 'só as 5 abas')
   assert.match(s, /const canCriativos = useCan\('marketing_criativos', 'view'\)/, 'permissão de Criativos')
   assert.match(s, /if \(!canCriativos\.value && !canLives\.value\) await navigateTo\('\/403'\)/, 'guarda 403 (quem só tem Lives entra)')
@@ -152,9 +152,9 @@ for (const m of tpl.matchAll(/(?<!dark:)\btext-(?:emerald|red|amber)-\d00\b(?![^
     'Evolução', 'Executor local', 'rodar ciclo agora', 'recarregar', "platform = p",
     'Conferência', 'MarketingConferencia', 'PrecosConferencia',
   ]) assert.ok(!tela.includes(fora), `não aparece mais no Marketing: ${fora}`)
-  // Um botão por aba, cada um com a permissão de antes; Criativos primeiro.
+  // Um botão por aba, cada um com a permissão de antes; M-796: Gerente primeiro, as demais em A–Z.
   const botoes = [...t.matchAll(/<button v-if="(\w+)"[\s\S]*?@click="aba = '(\w+)'">/g)].map((m) => `${m[2]}:${m[1]}`)
-  assert.deepEqual(botoes, ['criativos:canCriativos', 'roteiros:canCriativos', 'desempenho:canCriativos', 'lives:canLives', 'gerente:canGerente'])
+  assert.deepEqual(botoes, ['gerente:canGerente', 'criativos:canCriativos', 'desempenho:canCriativos', 'lives:canLives', 'roteiros:canCriativos'])
   assert.match(t, /<MarketingCriativos\s+v-if="aba === 'criativos' && canCriativos"\s+@abrir-roteiro="abrirRoteiro"/)
   assert.match(t, /<MarketingRoteiros\s+v-else-if="aba === 'roteiros' && canCriativos"\s+ref="roteirosEl"\s+:foco="focoRoteiro"/)
   assert.match(t, /<MarketingDesempenho v-else-if="aba === 'desempenho' && canCriativos" \/>/)
@@ -178,13 +178,14 @@ for (const m of tpl.matchAll(/(?<!dark:)\btext-(?:emerald|red|amber)-\d00\b(?![^
   )
   assert.equal(aba({ aba: 'gerente' }, { criativos: true }), 'gerente', 'M-722: ?aba=gerente abre o Gerente')
   assert.equal(aba({ aba: 'gerente' }, { lives: true }), 'lives', 'M-722: quem só tem Lives não abre o Gerente')
-  assert.equal(aba({}, { criativos: true }), 'criativos', 'padrão: Criativos')
+  assert.equal(aba({}, { criativos: true }), 'gerente', 'M-796: padrão é o Gerente')
   assert.equal(aba({}, { lives: true }), 'lives', 'quem só tem Lives cai nela')
   assert.equal(aba({ aba: 'roteiros' }, { criativos: true }), 'roteiros')
   assert.equal(aba({ aba: 'roteiros' }, { lives: true }), 'lives', 'Roteiros sem permissão cai no padrão')
   assert.equal(aba({ aba: 'lives' }, { criativos: true }), 'lives')
   for (const velha of ['conferencia', 'ml', 'shopee', 'qualquer']) {
-    assert.equal(aba({ aba: velha }, { criativos: true }), 'criativos', `?aba=${velha} não é mais aba daqui`)
+    assert.equal(aba({ aba: velha }, { criativos: true }), 'gerente', `?aba=${velha} não é mais aba daqui: cai no Gerente`)
+    assert.equal(aba({ aba: velha }, { lives: true }), 'lives', `?aba=${velha} só com Lives: cai nelas`)
   }
 
   // O middleware da página: os endereços da Conferência levam para /pricing/conferencia

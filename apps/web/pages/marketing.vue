@@ -2,7 +2,8 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { podeVerGerente } from '~/lib/gerentes'
 
-// Abas: Criativos | Roteiros | Desempenho | Lives.
+// Abas (M-796, 11/12/2026, regra do dono para toda tela com Gerente): Gerente primeiro, e é nele
+// que a tela abre; as demais em A–Z: Gerente | Criativos | Desempenho | Lives | Roteiros.
 //
 // 08/10/2026: as abas Mercado Livre e Shopee (os painéis de Ads: tabelas de
 // 7/30 dias, gráfico Evolução, agenda automática, Oferta Relâmpago, alertas de
@@ -28,7 +29,7 @@ const canCriativos = useCan('marketing_criativos', 'view')
 // tem Criativos continua vendo a aba Lives como antes.
 const canLivesSo = useCan('marketing_lives', 'view')
 const canLives = computed(() => canCriativos.value || canLivesSo.value)
-// M-722 (10/12/2026, Prévia 134): a aba "Gerente" (Tarefas e Resumo) depois de Lives, com a lista
+// M-722 (10/12/2026, Prévia 134): a aba "Gerente" (Tarefas e Resumo; 1ª aba desde a M-796), com a lista
 // PRÓPRIA da Marketing (area = 'marketing'). Quem vê: quem abre os Criativos (`marketing_criativos`,
 // lib/gerentes.ts); quem só tem as Lives não vê. Incluir, editar e excluir, só o administrador.
 const auth = useAuthStore()
@@ -45,9 +46,12 @@ function abaDaUrl(): Aba | null {
   if (q === 'gerente' && canGerente.value) return 'gerente'
   return null
 }
-// Abre em Criativos; quem só tem a permissão de Lives cai direto nela.
+// M-796: abre no Gerente (quem abre os Criativos); senão na 1ª aba que a pessoa vê, na ordem da
+// fileira: quem só tem a permissão de Lives cai direto nela. ?aba= inválido ou antigo cai aqui.
 function abaPadrao(): Aba {
-  return canCriativos.value ? 'criativos' : canLives.value ? 'lives' : 'criativos'
+  if (canGerente.value) return 'gerente'
+  if (canCriativos.value) return 'criativos'
+  return 'lives'
 }
 const aba = ref<Aba>(abaDaUrl() ?? abaPadrao())
 // M-722: a sub-aba do Gerente no endereço (?aba=gerente&gerente=tarefas|resumo; o link do sino abre o
@@ -122,17 +126,20 @@ definePageMeta({
       <div class="abas-padrao">
         <!-- A Conferência (o relatório semanal Celular · Eletro · Mala) saiu daqui em
              04/12/2026: é a sub-aba "Conferência" da Tabela de Preços. -->
+        <!-- M-722: Gerente (Tarefas e Resumo); quem abre os Criativos. M-796: a 1ª aba, e as
+             demais em A–Z. -->
+        <button v-if="canGerente"
+          class="aba-padrao"
+          :class="aba === 'gerente' && 'aba-ativa'"
+          data-aba-gerente
+          @click="aba = 'gerente'">
+          Gerente
+        </button>
         <button v-if="canCriativos"
           class="aba-padrao"
           :class="aba === 'criativos' && 'aba-ativa'"
           @click="aba = 'criativos'">
           Criativos
-        </button>
-        <button v-if="canCriativos"
-          class="aba-padrao"
-          :class="aba === 'roteiros' && 'aba-ativa'"
-          @click="aba = 'roteiros'">
-          Roteiros
         </button>
         <!-- Desempenho: o que os vídeos JÁ PUBLICADOS renderam. Pendura na
              mesma permissão de Criativos — quem vê o que foi publicado vê o
@@ -151,13 +158,11 @@ definePageMeta({
           @click="aba = 'lives'">
           Lives
         </button>
-        <!-- M-722: Gerente (Tarefas e Resumo), depois de Lives; quem abre os Criativos. -->
-        <button v-if="canGerente"
+        <button v-if="canCriativos"
           class="aba-padrao"
-          :class="aba === 'gerente' && 'aba-ativa'"
-          data-aba-gerente
-          @click="aba = 'gerente'">
-          Gerente
+          :class="aba === 'roteiros' && 'aba-ativa'"
+          @click="aba = 'roteiros'">
+          Roteiros
         </button>
       </div>
     </div>

@@ -37,7 +37,7 @@ const conta = (txt, re) => (txt.match(re) || []).length
 const ABAS = {
   // 04/12/2026: a Conferência saiu do Marketing (4 abas) e virou sub-aba da Tabela de Preços;
   // a fileira Shopee | Mercado Livre | Amazon dela deu lugar ao filtro de caixinha "Plataforma ▾".
-  // M-722 (10/12/2026): + a aba Gerente, depois de Lives.
+  // M-722 (10/12/2026): + a aba Gerente (a 1ª desde a M-796).
   'pages/marketing.vue': 5,
   'components/MarketingRoteiros.vue': 3,
   'components/MarketingDesempenho.vue': 3, // Todas as marcas, v-for das marcas, v-for dos dias

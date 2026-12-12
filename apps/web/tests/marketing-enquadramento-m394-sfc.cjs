@@ -1,7 +1,8 @@
 // node tests/marketing-enquadramento-m394-sfc.cjs — M-394 (03/12/2026, Prévia 86 aprovada pelo
 // dono, fotos 2, 7 e 8): Marketing no enquadramento da Tabela de Preços.
 //  - título só "Marketing" pelo PageHeader (22px/600, linha 27,5px, −0,55px), sem símbolo;
-//  - as abas só com o nome (sem símbolo e sem contagem), na ordem de antes, cada uma com a
+//  - as abas só com o nome (sem símbolo e sem contagem), em A–Z depois do Gerente (M-796, 11/12/2026;
+//    o Gerente tem as travas dele em marketing-gerente-m722.cjs), cada uma com a
 //    permissão de antes e abrindo o mesmo conteúdo de antes. Desde 04/12/2026 são quatro: a
 //    Conferência virou sub-aba da Tabela de Preços (tests/pricing-conferencia-sfc.cjs);
 //  - a mesma raiz da Tabela de Preços (space-y-4): título em 80, abas em 127,5 e o conteúdo da
@@ -32,11 +33,12 @@ function renderDe(rel, source) {
   return mod.render
 }
 
+// M-796: depois do Gerente (que fica de fora daqui), em A–Z.
 const ABAS = [
   ['criativos', 'Criativos', 'canCriativos'],
-  ['roteiros', 'Roteiros', 'canCriativos'],
   ['desempenho', 'Desempenho', 'canCriativos'],
   ['lives', 'Lives', 'canLives'],
+  ['roteiros', 'Roteiros', 'canCriativos'],
 ]
 
 // ------------------------------------------------------------------ código da página
@@ -59,7 +61,7 @@ assert.match(tpl, /^\s*<div class="space-y-4">\s*<PageHeader title="Marketing" \
 const iAbas = tpl.indexOf('<div class="abas-padrao">')
 const fileira = tpl.slice(iAbas, tpl.indexOf('</div>', iAbas))
 const botoes = [...fileira.matchAll(/<button v-if="(\w+)"\s+class="aba-padrao"\s+:class="aba === '(\w+)' && 'aba-ativa'"\s+@click="aba = '(\w+)'">\s*([^<]*?)\s*<\/button>/g)]
-assert.deepEqual(botoes.map((m) => [m[2], m[4], m[1]]), ABAS.map(([a, nome, perm]) => [a, nome, perm]), 'as quatro abas, na ordem de antes, só com o nome e a permissão de antes')
+assert.deepEqual(botoes.map((m) => [m[2], m[4], m[1]]), ABAS.map(([a, nome, perm]) => [a, nome, perm]), 'as quatro abas (fora o Gerente), em A–Z, só com o nome e a permissão de antes')
 assert.ok(botoes.every((m) => m[2] === m[3]), 'cada botão abre a própria aba')
 assert.ok(!/<[A-Z]|\{\{/.test(fileira), 'nenhum símbolo nem contagem dentro das abas')
 assert.ok(!/canConferencia|MarketingConferencia|Confer[êe]ncia<|'conferencia'/.test(tpl) && !script.includes('canConferencia'),
@@ -154,7 +156,10 @@ assert.ok(!/canConferencia|MarketingConferencia|Confer[êe]ncia<|'conferencia'/.
   }
   // Quem vê cada aba segue igual.
   const so = async (aba, perms) => [...semComentario(await renderizar(aba, perms)).matchAll(/<button class="[^"]*">([^<]*)<\/button>/g)].map((m) => m[1].trim())
-  assert.deepEqual(await so('criativos', { canCriativos: true, canLives: true }), ['Criativos', 'Roteiros', 'Desempenho', 'Lives'])
+  assert.deepEqual(await so('criativos', { canCriativos: true, canLives: true }), ['Criativos', 'Desempenho', 'Lives', 'Roteiros'])
+  // Com o Gerente (botão com data-aba-gerente): ele primeiro.
+  const comGerente = semComentario(await renderizar('criativos', { canCriativos: true, canLives: true, canGerente: true }))
+  assert.deepEqual([...comGerente.matchAll(/<button class="[^"]*"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1].trim()), ['Gerente', 'Criativos', 'Desempenho', 'Lives', 'Roteiros'])
   assert.deepEqual(await so('lives', { canLives: true }), ['Lives'])
   console.log('marketing-enquadramento-m394: ok')
 })().catch((e) => { console.error(e); process.exit(1) })
