@@ -184,8 +184,9 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
     assert.equal(navs.length, fileiras, `${qual}: ${fileiras} fileira(s)`)
     assert.match(navs.at(-1), new RegExp(`href="${rota}" class="[^"]*aba-ativa`), `${qual}: a aba da vez`)
     if (fileiras === 3) {
-      assert.match(navs[1], /href="\/cadastros\/marcas" class="[^"]*aba-ativa[^"]*"[^>]*>Marketing/, `${qual}: o grupo Marketing marcado`)
-      assert.deepEqual([...navs[2].matchAll(/>([^<>]+)<\/a>/g)].map((m) => m[1].trim()), ['Marcas', 'Marcas x redes sociais', 'Redes sociais'], `${qual}: as abas de Marketing (M-720: + Redes sociais)`)
+      // M-789: para o administrador, o grupo abre em Insumos (a primeira em A–Z) e ganha Insumos e Tipos.
+      assert.match(navs[1], /href="\/cadastros\/marketing-insumos" class="[^"]*aba-ativa[^"]*"[^>]*>Marketing/, `${qual}: o grupo Marketing marcado`)
+      assert.deepEqual([...navs[2].matchAll(/>([^<>]+)<\/a>/g)].map((m) => m[1].trim()), ['Insumos', 'Marcas', 'Marcas x redes sociais', 'Redes sociais', 'Tipos'], `${qual}: as abas de Marketing (M-720: + Redes sociais; M-789: + Insumos e Tipos)`)
     }
     assert.doesNotMatch(topoDe(h), /<i |<svg|>[^<]*\d[^<]*</, `${qual}: sem símbolo e sem contagem`)
 

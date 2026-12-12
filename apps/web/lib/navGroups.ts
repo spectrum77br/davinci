@@ -28,8 +28,10 @@ export type RouteTab = {
    *  (destinoDoGrupo). No máximo uma por grupo. */
   entrada?: boolean
   /** Bolinha vermelha da aba (as pendências que o menu lateral já conta). M-727: 'contas' = as
-   *  contas a pagar vencidas ou vencendo (a aba Pagar de Financeiro › Contas). */
-  ponto?: 'tarefas' | 'contas'
+   *  contas a pagar vencidas ou vencendo (a aba Pagar de Financeiro › Contas). M-789: 'insumos' = os
+   *  insumos vencidos ou vencendo até amanhã (a subaba Insumos de Cadastros › Marketing; o menu
+   *  lateral não ganha bolinha). */
+  ponto?: 'tarefas' | 'contas' | 'insumos'
 }
 
 type UserLike = {
@@ -190,11 +192,16 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // redes sociais" — só o nome; caminho (/cadastros/redes-sociais), tela e permissão ficam.
   // M-720 (10/12/2026, Prévia 133): "Redes sociais" é o cadastro das redes (as colunas da Marcas x
   // redes sociais), em /cadastros/redes-sociais-cadastro, com a mesma permissão (`redes_sociais`).
-  // A–Z: Marcas | Marcas x redes sociais | Redes sociais.
+  // M-789 (11/12/2026, Prévia 145): Insumos (pages/cadastro-marketing-insumos.vue, com a bolinha de
+  // vencimento) e Tipos (pages/cadastro-marketing-tipos.vue), só administrador (a aba, a página e o
+  // servidor). A–Z: Insumos | Marcas | Marcas x redes sociais | Redes sociais | Tipos — o clique em
+  // Marketing leva o administrador a Insumos; quem não é administrador continua indo a Marcas.
   { to: '/cadastros/marcas', label: 'Marketing', abas: abasEmOrdemAZ([
+    { to: '/cadastros/marketing-insumos', label: 'Insumos', adminOnly: true, ponto: 'insumos' },
     { to: '/cadastros/marcas', label: 'Marcas', resource: 'marcas' },
     { to: '/cadastros/redes-sociais', label: 'Marcas x redes sociais', resource: 'redes_sociais' },
     { to: '/cadastros/redes-sociais-cadastro', label: 'Redes sociais', resource: 'redes_sociais' },
+    { to: '/cadastros/marketing-tipos', label: 'Tipos', adminOnly: true },
   ]) },
   // Pedidos transições (M-172, 29/11/2026): o quadro de transições de situação dos pedidos de venda
   // (origem → destino, as ações e o Status), em paralelo ao sistema de hoje — nada é executado por

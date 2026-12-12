@@ -50,9 +50,12 @@ const reka = { PopoverRoot: caixa, PopoverTrigger: caixa, PopoverPortal: caixa, 
 {
   const mkt = nav.TABS_CADASTROS_GRUPO.find((g) => g.label === 'Marketing')
   assert.deepEqual(mkt.abas.map((t) => [t.label, t.to, t.resource, !!t.adminOnly]), [
+    // M-789 (11/12/2026): Insumos e Tipos, só de administrador.
+    ['Insumos', '/cadastros/marketing-insumos', undefined, true],
     ['Marcas', '/cadastros/marcas', 'marcas', false],
     ['Marcas x redes sociais', '/cadastros/redes-sociais', 'redes_sociais', false],
     ['Redes sociais', '/cadastros/redes-sociais-cadastro', 'redes_sociais', false],
+    ['Tipos', '/cadastros/marketing-tipos', undefined, true],
   ], 'Marketing em A–Z, a aba nova com a permissão da Marcas x redes sociais')
   assert.equal(nav.grupoDaRota(nav.TABS_CADASTROS_GRUPO, '/cadastros/redes-sociais-cadastro').label, 'Marketing')
   const vistas = (permissions) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, { status: 'active', role: 'user', permissions })
@@ -163,7 +166,8 @@ const contagem = (h) => texto(/data-contador>([\s\S]*?)<\/span>/.exec(h)[1]).rep
     assert.equal(f.length, 3, 'três fileiras')
     // M-726 (base): o grupo Financeiro (Fornecedor e Cliente) entrou na fileira de Cadastros.
     assert.deepEqual(f[1], ['Conciliação', 'Contas', 'Estoque', 'Financeiro', '*Marketing', 'Pedidos', 'Venda'])
-    assert.deepEqual(f[2], ['Marcas', 'Marcas x redes sociais', '*Redes sociais'], 'só a aba da vez marcada')
+    // M-789: o administrador vê também Insumos e Tipos.
+    assert.deepEqual(f[2], ['Insumos', 'Marcas', 'Marcas x redes sociais', '*Redes sociais', 'Tipos'], 'só a aba da vez marcada')
     const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
     assert.deepEqual([...barra.matchAll(/data-acao="([^"]+)"/g)].map((m) => m[1]).filter((a) => !/^nome-/.test(a)),
       ['layout', 'excel', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'], 'Layout | Excel | Atualizar | + Incluir e, à direita, Selecionar todos | lixeira')

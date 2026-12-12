@@ -43,7 +43,8 @@ const NOVO = 'Marcas x redes sociais'
   assert.ok(!todas.some((t) => t.label === 'Redes Sociais'), 'sem o "Redes Sociais" de antes')
   // A–Z: Marcas | Marcas x redes sociais (e, com a M-720, Redes sociais depois).
   const rotulos = mkt.abas.map((t) => t.label)
-  assert.deepEqual(rotulos.slice(0, 2), ['Marcas', NOVO])
+  // M-789: Insumos (antes) e Tipos (depois) são só de administrador; entre as de todos, a mesma ordem.
+  assert.deepEqual(mkt.abas.filter((t) => !t.adminOnly).map((t) => t.label).slice(0, 2), ['Marcas', NOVO])
   assert.deepEqual([...rotulos].sort((a, b) => a.localeCompare(b, 'pt-BR')), rotulos, 'Marketing em A–Z')
   assert.ok(['Marcas', NOVO, 'Redes sociais'].sort((a, b) => a.localeCompare(b, 'pt-BR')).join('|') === `Marcas|${NOVO}|Redes sociais`,
     'a ordem pedida (Marcas | Marcas x redes sociais | Redes sociais) é a A–Z')

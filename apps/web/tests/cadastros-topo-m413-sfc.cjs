@@ -134,7 +134,8 @@ function fileiras(h) {
       ['/cadastros/centro-custo', 'Conciliação', ['*Centro de custo']],
       ['/cadastros/origem-fiscal', 'Estoque', ['Categoria', 'Composição', 'Condições', 'Cor', 'Modelo', '*Origem fiscal', 'Tag de envio']],
       ['/cadastros/pedidos-situacao', 'Pedidos', ['Reembolso', '*Situação', 'Transições']],
-      ['/cadastros/redes-sociais', 'Marketing', ['Marcas', '*Marcas x redes sociais', 'Redes sociais']],
+      // M-789: o administrador vê também Insumos e Tipos.
+      ['/cadastros/redes-sociais', 'Marketing', ['Insumos', 'Marcas', '*Marcas x redes sociais', 'Redes sociais', 'Tipos']],
       ['/cadastros/categoria-venda', 'Venda', ['*Categoria']],
     ]) {
       rota = r
@@ -241,9 +242,10 @@ function fileiras(h) {
     // M-692: as abas de dentro dos grupos; Pedidos › Situação tem página e teste próprios
     // (cadastro-pedidos-situacao-m692.cjs). M-731: as do Atendimento (Contas e Zap) também
     // (cadastro-atendimento-m731.cjs). M-726: Financeiro › Fornecedor e Cliente também
-    // (cadastro-financeiro-m726.cjs).
+    // (cadastro-financeiro-m726.cjs). M-789: Marketing › Insumos e Tipos também
+    // (cadastro-marketing-insumos-m789.cjs).
     const doPedido = nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas)
-      .filter((t) => !['Marcas', 'Marcas x redes sociais', 'Redes sociais', 'Origem fiscal', 'Situação', 'Reembolso', 'Fornecedor', 'Cliente'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-')).map((t) => t.to)
+      .filter((t) => !['Marcas', 'Marcas x redes sociais', 'Redes sociais', 'Origem fiscal', 'Situação', 'Reembolso', 'Fornecedor', 'Cliente', 'Insumos', 'Tipos'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-')).map((t) => t.to)
     assert.equal(subabas.length, 12, '12 sub-abas')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }

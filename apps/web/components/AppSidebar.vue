@@ -72,6 +72,10 @@ const pendingTarefasCount = useState<number>('davinci.pendentes.tarefas', () => 
 // M-727: o item Contas (e a aba Pagar) mostra ao administrador as contas a pagar vencidas ou
 // vencendo (antes, o item Contas a pagar, com as faturas).
 const pendingContasCount = useState<number>('davinci.pendentes.contas', () => 0)
+// M-789: a subaba Insumos de Cadastros › Marketing (e, por ela, Marketing e Cadastros na fileira
+// de cima) mostra ao administrador os insumos vencidos ou vencendo até amanhã. Só a fileira de
+// abas (RouteTabs) usa: o menu lateral não ganha bolinha (pontoDe não muda).
+const pendingInsumosCount = useState<number>('davinci.pendentes.insumos', () => 0)
 
 async function fetchPendingTarefas() {
   if (!auth.user) return
@@ -93,6 +97,16 @@ async function fetchPendingContas() {
   }
 }
 
+async function fetchPendingInsumos() {
+  if (!auth.user || !auth.isAdmin) return
+  try {
+    const r = await api<{ count: number }>('/api/marketing-insumos/vencendo-count')
+    pendingInsumosCount.value = r.count ?? 0
+  } catch {
+    // Silent.
+  }
+}
+
 let pendingPoll: ReturnType<typeof setInterval> | null = null
 watch(
   () => auth.user?.id ?? null,
@@ -103,12 +117,15 @@ watch(
     }
     pendingTarefasCount.value = 0
     pendingContasCount.value = 0
+    pendingInsumosCount.value = 0
     if (uid && import.meta.client) {
       void fetchPendingTarefas()
       void fetchPendingContas()
+      void fetchPendingInsumos()
       pendingPoll = setInterval(() => {
         void fetchPendingTarefas()
         void fetchPendingContas()
+        void fetchPendingInsumos()
       }, 15_000)
     }
   },

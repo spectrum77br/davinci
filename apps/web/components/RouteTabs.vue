@@ -27,6 +27,8 @@ const pendentes = {
   tarefas: useState<number>('davinci.pendentes.tarefas', () => 0),
   // M-727: as contas a pagar vencidas ou vencendo (a bolinha do item Contas).
   contas: useState<number>('davinci.pendentes.contas', () => 0),
+  // M-789: os insumos vencidos ou vencendo até amanhã (a subaba Insumos de Cadastros › Marketing).
+  insumos: useState<number>('davinci.pendentes.insumos', () => 0),
 }
 
 const visible = computed(() => allowedTabs(props.tabs, auth.user as any))
