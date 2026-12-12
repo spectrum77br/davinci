@@ -213,6 +213,10 @@ FIELDS = {
     "product_models": {"id", "sku", "model"},
     # Bling's order situations as DaVinci keeps them, with which ones are active.
     "situations": {"id", "name", "active"},
+    # M-756 (11/12/2026): Cadastros › Contas › Plataforma, the single list of platforms (code, name,
+    # order; `simbolo` = the address of the uploaded image or "", M-783). id = codigo. Read through
+    # erp_local/plataformas.py (with the 11 of before as the fallback).
+    "plataformas": {"id", "codigo", "nome", "ordem", "simbolo"},
 }
 ITEM_FIELDS = {"sku", "product_id", "name", "quantity", "unit_price"}
 ROOT_FIELDS = {"version", "source", "read_only", "captured_at", "coverage", *FIELDS}

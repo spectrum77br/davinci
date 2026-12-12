@@ -165,7 +165,8 @@ const contagem = (h) => texto(/data-contador>([\s\S]*?)<\/span>/.exec(h)[1]).rep
     const f = fileiras(h)
     assert.equal(f.length, 3, 'três fileiras')
     // M-726 (base): o grupo Financeiro (Fornecedor e Cliente) entrou na fileira de Cadastros.
-    assert.deepEqual(f[1], ['Conciliação', 'Contas', 'Estoque', 'Financeiro', '*Marketing', 'Pedidos', 'Venda'])
+    // M-755: sem o grupo Contas (subiu para a aba Contas); o Atendimento aparece pela aba E-mails.
+    assert.deepEqual(f[1], ['Conciliação', 'Estoque', 'Financeiro', '*Marketing', 'Pedidos', 'Venda', 'Atendimento'])
     // M-789: o administrador vê também Insumos e Tipos.
     assert.deepEqual(f[2], ['Insumos', 'Marcas', 'Marcas x redes sociais', '*Redes sociais', 'Tipos'], 'só a aba da vez marcada')
     const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))

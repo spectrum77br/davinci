@@ -459,7 +459,9 @@ async function submitResolve() {
     <!-- M-413 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue): o título
          "Cadastros", as duas fileiras e a barra. Saiu o título com o nome da sub-aba. -->
     <CadastrosTopo>
-      <CadastrosSubAbas />
+      <!-- M-755 (11/12/2026): Celular, E-mail e Servidor são abas de Cadastros › Contas (a fileira
+           Contas | Celular | E-mail | Plataforma | Servidor), não mais do grupo Cadastros. -->
+      <CadastrosContasAbas />
       <!-- M-148: busca código / ID, Atualizar e + Novo cadastro no tamanho da barra da Tabela de
            Preços (botões btn btn-sm h-7 py-0). M-413: da esquerda — busca de 384 × 28px com a
            lupa (em tela menor, a largura que couber) | Atualizar | + Novo cadastro (os dois cheios
@@ -515,7 +517,7 @@ async function submitResolve() {
          M-555: sem a coluna Ações; na frente, a caixinha de seleção (32px, cabeçalho vazio; o clique
          nela só marca). O Provedor continua à esquerda. Um clique no Código (na sub-aba servidor,
          também no ID) abre a janela do lápis; nas outras células, o duplo clique continua. -->
-    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))]">
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))]">
       <table class="tabela-padrao w-full table-fixed text-sm border-collapse" :style="{ minWidth: `${larguraTabela}px` }">
         <colgroup>
           <col :style="{ width: `${LARGURAS.selecao}px` }" data-coluna="selecao" />

@@ -56,9 +56,9 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   // M-496 (05/12/2026): a aba Segmentos saiu.
   // 08/12/2026: "Usuários" (as pessoas e os grupos de permissão), só de administrador, por último.
   assert.deepEqual(rotulos(nav.TABS_CADASTROS), [
-    'Banco', 'Cadastros', 'Contabilidade', 'Contas', 'E-mails', 'Empresas', 'Imobilizado',
+    'Banco', 'Cadastros', 'Contabilidade', 'Contas', 'Empresas', 'Imobilizado',
     'Integrações', 'Legendas', 'Threema', 'Usuários',
-  ], 'Cadastros em ordem alfabética')
+  ], 'Cadastros em ordem alfabética (M-755: E-mails virou Cadastros › Atendimento › E-mails)')
   const aba = (label) => nav.TABS_CADASTROS.find((t) => t.label === label)
   const [envios, integracoes, cadastrosAba] = ['Threema', 'Integrações', 'Cadastros'].map(aba)
   assert.equal(integracoes.abas, nav.TABS_INTEGRACOES)
@@ -71,11 +71,13 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   // Quem vê só parte das abas: as dele, em A–Z entre si.
   const parcial = P({ role: 'user', permissions: { segmentos: v, empresa: v, cadastro: v, email_padroes: v } })
   // M-496: a permissão `segmentos` continua, mas não abre aba nenhuma.
-  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, parcial)), ['Cadastros', 'E-mails', 'Empresas', 'Imobilizado'])
+  // M-755: E-mails virou Cadastros › Atendimento › E-mails; Celular/E-mail/Servidor (cadastro) subiram para a aba Contas.
+  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, parcial)), ['Cadastros', 'Contas', 'Empresas', 'Imobilizado'])
   // M-148: a aba Cadastros leva à primeira sub-aba que a pessoa vê (admin: Centro de custo).
   assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).slice(0, 3), ['/bancos', '/cadastros/centro-custo', '/emissao-servico'])
   assert.equal(nav.destinoDoGrupo(nav.TABS_CADASTROS, ADMIN), '/cadastros/centro-custo', 'admin: começa em Cadastros')
-  assert.equal(nav.allowedTabs(nav.TABS_CADASTROS, parcial)[0].to, '/cadastros/lojas-celular', 'só com `cadastro`: Lojas celular')
+  assert.equal(nav.allowedTabs(nav.TABS_CADASTROS, parcial)[0].to, '/email-padroes', 'M-755: com `email_padroes`, Cadastros leva a Atendimento › E-mails')
+  assert.equal(nav.allowedTabs(nav.TABS_CADASTROS, parcial)[1].to, '/cadastros/lojas-celular', 'M-755: só com `cadastro`, Contas leva a Celular')
   // As outras fileiras seguem na ordem escrita (não são deste pedido).
   assert.deepEqual(rotulos(nav.TABS_NF), ['Faturador', 'Faturamento NF'])
   assert.ok(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).includes('/envios-threema'))
@@ -90,9 +92,9 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   // 08/12/2026, Usuários depois de Threema).
   for (const u of [ADMIN, ADMIN_SEM_HISTORICO]) {
     assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, u)), [
-      'Banco', 'Cadastros', 'Contabilidade', 'Contas', 'E-mails', 'Empresas', 'Imobilizado',
+      'Banco', 'Cadastros', 'Contabilidade', 'Contas', 'Empresas', 'Imobilizado',
       'Integrações', 'Legendas', 'Threema', 'Usuários',
-    ], 'admin: Threema e Usuários no fim')
+    ], 'admin: Threema e Usuários no fim (M-755: sem E-mails)')
   }
   assert.deepEqual(rotulos(nav.TABS_CONFIGURACOES), ['Configurações'])
   const [cfg] = nav.TABS_CONFIGURACOES

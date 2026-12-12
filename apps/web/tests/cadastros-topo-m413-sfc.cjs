@@ -88,7 +88,8 @@ function fileiras(h) {
   // ─────────────── 1) o CadastrosTopo sozinho: título, 1ª fileira com as abas permitidas, sem barra
   {
     usuario = { role: 'admin', status: 'active' }
-    rota = '/cadastros/lojas-celular'
+    // M-755 (11/12/2026): Celular/E-mail/Servidor subiram para a aba Contas; aqui, uma tela do grupo.
+    rota = '/cadastros/centro-custo'
     const h = await html()
     assert.equal((h.match(/<h1\b/g) || []).length, 1, 'um título')
     assert.match(h, /^<div class="cadastros-topo flex flex-col gap-4" data-cadastros-topo[^>]*><div class="cadastros-topo-linha flex min-w-0 items-center gap-2 sm:mb-1"[^>]*><h1 class="cadastros-topo-titulo text-xl sm:text-\[22px\] font-semibold tracking-tight leading-tight"[^>]*>Cadastros<\/h1>/, 'o título "Cadastros" primeiro, sem símbolo nem contagem')
@@ -106,13 +107,17 @@ function fileiras(h) {
     const esperado = nav.allowedTabs(nav.TABS_CADASTROS, usuario)
     assert.deepEqual(p[0].abas.map((a) => a.nome), esperado.map((t) => t.label))
     assert.ok(esperado.length < nav.TABS_CADASTROS.length && !esperado.some((t) => t.label === 'Threema'))
-    assert.equal(p[0].abas.find((a) => a.nome === 'Cadastros').href, '/cadastros/lojas-celular', 'a aba Cadastros leva à 1ª sub-aba que a pessoa vê')
+    // M-755: só com `cadastro`, a pessoa não vê a aba Cadastros; a aba Contas leva a Celular.
+    assert.ok(!p[0].abas.some((a) => a.nome === 'Cadastros'))
+    assert.equal(p[0].abas.find((a) => a.nome === 'Contas').href, '/cadastros/lojas-celular', 'a aba Contas leva à 1ª sub-aba que a pessoa vê')
   }
   // ─────────────── 2) com as fileiras de Cadastros e a barra: título, 1ª, 2ª (grupos), 3ª (abas do
   // grupo) e barra, nessa ordem (M-692)
   {
-    usuario = { role: 'user', status: 'active', permissions: { cadastro: { view: true } } }
-    rota = '/cadastros/lojas-email'
+    // M-755: o exemplo era o grupo Contas (subiu para a aba Contas); agora, o Marketing de quem só
+    // vê as redes sociais.
+    usuario = { role: 'user', status: 'active', permissions: { redes_sociais: { view: true } } }
+    rota = '/cadastros/redes-sociais-cadastro'
     const h = await html({
       default: () => Vue.h(CadastrosSubAbas),
       barra: () => [Vue.h('button', { 'data-acao': 'atualizar' }, 'Atualizar'), Vue.h('span', { 'data-contador': '' }, '3 cadastros')],
@@ -120,15 +125,16 @@ function fileiras(h) {
     const f = fileiras(h)
     assert.equal(f.length, 3)
     assert.match(f[1].attrs, /aria-label="Sub-abas de Cadastros"/)
-    assert.deepEqual(f[1].abas.map((a) => [a.nome, a.href, a.ativa]), [['Contas', '/cadastros/lojas-celular', true]], 'o grupo que a pessoa vê, marcado (mesmo sozinho)')
-    assert.match(f[2].attrs, /aria-label="Abas de Contas"/)
-    assert.deepEqual(f[2].abas.map((a) => a.nome), ['Celular', 'E-mail', 'Servidor'], 'as abas do grupo aberto, A–Z')
-    assert.deepEqual(f[2].abas.filter((a) => a.ativa).map((a) => a.nome), ['E-mail'])
-    const i = ['>Cadastros</h1>', 'aria-label="Seções desta área"', 'aria-label="Sub-abas de Cadastros"', 'aria-label="Abas de Contas"', 'data-cadastros-barra'].map((t) => h.indexOf(t))
+    assert.deepEqual(f[1].abas.map((a) => [a.nome, a.href, a.ativa]), [['Marketing', '/cadastros/redes-sociais', true]], 'o grupo que a pessoa vê, marcado (mesmo sozinho)')
+    assert.match(f[2].attrs, /aria-label="Abas de Marketing"/)
+    assert.deepEqual(f[2].abas.map((a) => a.nome), ['Marcas x redes sociais', 'Redes sociais'], 'as abas do grupo aberto, A–Z')
+    assert.deepEqual(f[2].abas.filter((a) => a.ativa).map((a) => a.nome), ['Redes sociais'])
+    const i = ['>Cadastros</h1>', 'aria-label="Seções desta área"', 'aria-label="Sub-abas de Cadastros"', 'aria-label="Abas de Marketing"', 'data-cadastros-barra'].map((t) => h.indexOf(t))
     assert.ok(i.every((x, k) => x > 0 && (k === 0 || x > i[k - 1])), 'título | 1ª fileira | 2ª fileira | 3ª fileira | barra')
     // As três no mesmo desenho (o RouteTabs normal, com o padrão do tema).
     for (const x of f) assert.match(x.attrs, /class="abas-padrao max-w-full flex-nowrap overflow-x-auto sm:flex-wrap"/)
-    // O administrador: os 6 grupos e, no grupo aberto, as abas dele; uma aba só também aparece.
+    // O administrador: os grupos e, no grupo aberto, as abas dele; uma aba só também aparece. M-755:
+    // sem Contas; o Atendimento aparece pela aba E-mails (sem a chave `atendimento`, só ela).
     usuario = { role: 'admin', status: 'active' }
     for (const [r, grupo, abas] of [
       ['/cadastros/centro-custo', 'Conciliação', ['*Centro de custo']],
@@ -137,11 +143,12 @@ function fileiras(h) {
       // M-789: o administrador vê também Insumos e Tipos.
       ['/cadastros/redes-sociais', 'Marketing', ['Insumos', 'Marcas', '*Marcas x redes sociais', 'Redes sociais', 'Tipos']],
       ['/cadastros/categoria-venda', 'Venda', ['*Categoria']],
+      ['/email-padroes', 'Atendimento', ['*E-mails']],
     ]) {
       rota = r
       const g = fileiras(await html({ default: () => Vue.h(CadastrosSubAbas) }))
       assert.equal(g.length, 3, r)
-      assert.deepEqual(g[1].abas.map((a) => (a.ativa ? '*' : '') + a.nome), ['Conciliação', 'Contas', 'Estoque', 'Financeiro', 'Marketing', 'Pedidos', 'Venda'].map((n) => (n === grupo ? '*' : '') + n), r)
+      assert.deepEqual(g[1].abas.map((a) => (a.ativa ? '*' : '') + a.nome), ['Conciliação', 'Estoque', 'Financeiro', 'Marketing', 'Pedidos', 'Venda', 'Atendimento'].map((n) => (n === grupo ? '*' : '') + n), r)
       assert.deepEqual(g[2].abas.map((a) => (a.ativa ? '*' : '') + a.nome), abas, r)
       for (const a of [...g[1].abas, ...g[2].abas]) assert.match(a.nome, /^[A-Za-zÀ-ú -]+$/, `sem símbolo nem contagem: ${a.nome}`)
     }
@@ -150,8 +157,6 @@ function fileiras(h) {
     const fora = fileiras(await html({ default: () => Vue.h(CadastrosSubAbas) }))
     assert.equal(fora.length, 2)
     assert.ok(fora[1].abas.every((a) => !a.ativa))
-    usuario = { role: 'user', status: 'active', permissions: { cadastro: { view: true } } }
-    rota = '/cadastros/lojas-email'
     assert.match(h, /<div class="flex min-w-0 flex-wrap items-center gap-2" data-cadastros-barra[^>]*><button data-acao="atualizar">Atualizar<\/button><span data-contador(?:="")?>3 cadastros<\/span><\/div>/, 'a barra numa linha, da esquerda, 8px, quebra se não couber')
     assert.equal((h.match(/<h1\b/g) || []).length, 1, '"Cadastros" uma vez')
   }
@@ -223,8 +228,9 @@ function fileiras(h) {
     // Categoria de venda também ("+ Incluir" branco no lugar do + Novo cadastro, desligado para quem
     // não é administrador, e a peça dela à direita). Juntas: o + Novo cadastro saiu das sete.
     'pages/cadastro-produtos.vue': { novo: 'isAdmin', lote551: true, incluirVenda: true, barra: ['layout', 'excel', 'atualizar', 'incluir'], moldura: 'max-w-3xl' },
-    // M-555: + Incluir (branco) no lugar do + Novo cadastro e, à direita, a peça da M-550 (o contador é dela).
-    'pages/cadastros/lojas.vue': { novo: 'canEdit', lote555: true, barra: ['busca', 'atualizar', 'incluir', 'selecao'], moldura: null },
+    // M-755 (11/12/2026): pages/cadastros/lojas.vue (Celular, E-mail e Servidor) saiu daqui: subiu para a
+    // aba Contas (tests/cadastros-contas-plataforma-m755-m756.cjs; a barra da M-555 segue em
+    // tests/cadastros-lojas-lote-m555.cjs).
     // M-552: + Incluir (branco) no lugar do + Novo cadastro e a peça da M-550 à direita.
     'pages/cadastro-centro-custo.vue': { novo: 'isAdmin', lote552: true, barra: ['atualizar', 'incluir'], moldura: 'max-w-3xl' },
     // M-543: + Incluir (branco) no lugar do + Novo cadastro; a seleção à direita; moldura de 1152px.
@@ -245,8 +251,8 @@ function fileiras(h) {
     // (cadastro-financeiro-m726.cjs). M-789: Marketing › Insumos e Tipos também
     // (cadastro-marketing-insumos-m789.cjs).
     const doPedido = nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas)
-      .filter((t) => !['Marcas', 'Marcas x redes sociais', 'Redes sociais', 'Origem fiscal', 'Situação', 'Reembolso', 'Fornecedor', 'Cliente', 'Insumos', 'Tipos'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-')).map((t) => t.to)
-    assert.equal(subabas.length, 12, '12 sub-abas')
+      .filter((t) => !['Marcas', 'Marcas x redes sociais', 'Redes sociais', 'Origem fiscal', 'Situação', 'Reembolso', 'Fornecedor', 'Cliente', 'Insumos', 'Tipos'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-') && t.to !== '/email-padroes').map((t) => t.to)
+    assert.equal(subabas.length, 9, '9 sub-abas (M-755: Celular, E-mail e Servidor subiram para a aba Contas)')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }
   for (const [rel, { novo, incluir, lote551, lote552, lote555, incluirVenda, barra, moldura }] of Object.entries(PAGINAS)) {

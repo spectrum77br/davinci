@@ -93,7 +93,8 @@ function tabelas(t) {
     assert.doesNotMatch(await html(conc.abas, '/cadastros/centro-custo'), /<nav/, 'sem ela, como sempre')
     const hg = await html(nav.TABS_CADASTROS_GRUPO, '/cadastros/pedidos-situacao', false, false, true)
     assert.deepEqual([...hg.matchAll(/<a href="([^"]+)" class="([^"]+)"[^>]*>([^<]+)/g)].map((m) => [m[3].trim(), m[2].includes('aba-ativa')]),
-      [['Conciliação', false], ['Contas', false], ['Estoque', false], ['Financeiro', false], ['Marketing', false], ['Pedidos', true], ['Venda', false]])
+      // M-755: sem o grupo Contas; o Atendimento aparece pela aba E-mails.
+      [['Conciliação', false], ['Estoque', false], ['Financeiro', false], ['Marketing', false], ['Pedidos', true], ['Venda', false], ['Atendimento', false]])
     const hu = await html(nav.TABS_INTEGRACOES, '/historico', false, true)
     assert.match(hu, /<nav aria-label="Seções desta área" class="flex max-w-full flex-nowrap overflow-x-auto gap-1 rounded-md bg-muted\/40 p-1 sm:w-fit sm:flex-wrap">/)
     assert.match(hu, /class="inline-flex shrink-0 items-center gap-1\.5 text-sm whitespace-nowrap transition-colors rounded px-3 py-2\.5 sm:py-1\.5 bg-background shadow-sm" aria-current="page"/)

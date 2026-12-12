@@ -59,12 +59,14 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
   // ═════════════════════════════════════════ lib/navGroups: o grupo Atendimento
   {
     const grupos = nav.TABS_CADASTROS_GRUPO.map((g) => g.label)
-    assert.deepEqual(grupos, ['Conciliação', 'Contas', 'Estoque', 'Financeiro', 'Marketing', 'Pedidos', 'Venda', 'Atendimento'], 'no fim, depois de Venda (o texto do pedido; M-726: Financeiro na A–Z)')
+    assert.deepEqual(grupos, ['Conciliação', 'Estoque', 'Financeiro', 'Marketing', 'Pedidos', 'Venda', 'Atendimento'], 'no fim, depois de Venda (o texto do pedido; M-726: Financeiro na A–Z; M-755: o grupo Contas subiu para a aba Contas)')
     const atend = nav.TABS_CADASTROS_GRUPO.at(-1)
     assert.deepEqual(atend.abas.map((t) => [t.label, t.to, t.soComChave, !!t.adminOnly, t.resource]), [
       ['Contas', '/cadastros/atendimento-contas', 'atendimento', false, undefined],
       ['Zap', '/cadastros/atendimento-zap', 'atendimento', true, undefined],
-    ], 'SÓ 2 abas: Contas | Zap')
+      // M-755 (11/12/2026): a tela /email-padroes (era a aba E-mails da primeira fileira), a 3ª.
+      ['E-mails', '/email-padroes', undefined, false, 'email_padroes'],
+    ], 'Contas | Zap | E-mails (M-755)')
     const fonte = ler('lib/navGroups.ts')
     assert.match(fonte, /export const TABS_CADASTROS_GRUPO: RouteTab\[\] = \[\.\.\.abasEmOrdemAZ\(\[/, 'os 6 de antes seguem em A–Z')
     assert.match(fonte, /soComChave\?: 'historico' \| 'atendimento'/)
@@ -73,11 +75,16 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
     const abas = (u) => nav.allowedTabs(ve(u)?.abas || [], u).map((t) => t.label)
     const ADMIN = { role: 'admin', status: 'active', atendimento: true }
     const COMUM = { role: 'user', status: 'active', atendimento: true, permissions: {} }
-    assert.deepEqual(abas(ADMIN), ['Contas', 'Zap'])
+    assert.deepEqual(abas(ADMIN), ['Contas', 'Zap', 'E-mails'], 'M-755: + E-mails')
     assert.equal(ve(ADMIN).to, '/cadastros/atendimento-contas')
     assert.deepEqual(abas(COMUM), ['Contas'], 'quem não é admin: só Contas')
+    // M-755: E-mails segue a permissão de sempre (email_padroes), sem a chave `atendimento`.
+    assert.deepEqual(abas({ ...COMUM, permissions: { email_padroes: { view: true } } }), ['Contas', 'E-mails'])
+    assert.deepEqual(abas({ ...COMUM, atendimento: false, permissions: { email_padroes: { view: true } } }), ['E-mails'], 'só E-mails: o grupo aparece com ela')
+    assert.equal(ve({ ...COMUM, atendimento: false, permissions: { email_padroes: { view: true } } }).to, '/email-padroes')
     assert.equal(ve({ ...COMUM, atendimento: false }), undefined, 'sem o Atendimento (o operador de estoque), sem o grupo')
-    assert.equal(ve({ role: 'admin', status: 'active' }), undefined, 'a chave vale até para admin (o /me manda `atendimento`)')
+    // A chave vale até para admin (o /me manda `atendimento`); sem ela, o admin vê só E-mails (M-755).
+    assert.deepEqual(abas({ role: 'admin', status: 'active' }), ['E-mails'])
     // Quem só vê o Atendimento passa a ver Cadastros (só com este grupo); o clique leva às Contas.
     const cad = nav.allowedTabs(nav.TABS_CADASTROS, COMUM).find((t) => t.label === 'Cadastros')
     assert.equal(cad.to, '/cadastros/atendimento-contas')
@@ -86,6 +93,7 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
     // O grupo fica marcado nas duas abas dele.
     assert.equal(nav.grupoDaRota(nav.TABS_CADASTROS_GRUPO, '/cadastros/atendimento-zap').label, 'Atendimento')
     assert.equal(nav.grupoDaRota(nav.TABS_CADASTROS_GRUPO, '/cadastros/atendimento-contas').label, 'Atendimento')
+    assert.equal(nav.grupoDaRota(nav.TABS_CADASTROS_GRUPO, '/email-padroes').label, 'Atendimento', 'M-755')
     // O nome no Histórico.
     const nomes = ler('../api/app/historico/nomes.py')
     assert.ok(nomes.includes('    "/cadastros/atendimento-contas": "Cadastros › Atendimento › Contas",'))
@@ -280,8 +288,8 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
     assert.deepEqual(t.chamadas, [['GET', '/api/atendimento/canais']], 'só a leitura de sempre ao abrir')
     const f = fileiras(h)
     assert.equal(f.length, 3, 'três fileiras')
-    assert.deepEqual(f[1], ['Conciliação', 'Contas', 'Estoque', 'Financeiro', 'Marketing', 'Pedidos', 'Venda', '*Atendimento'], 'Atendimento no fim, marcado (administrador: com o Financeiro da M-726)')
-    assert.deepEqual(f[2], ['*Contas', 'Zap'], 'SÓ 2 abas')
+    assert.deepEqual(f[1], ['Conciliação', 'Estoque', 'Financeiro', 'Marketing', 'Pedidos', 'Venda', '*Atendimento'], 'Atendimento no fim, marcado (administrador: com o Financeiro da M-726; M-755: sem Contas)')
+    assert.deepEqual(f[2], ['*Contas', 'Zap', 'E-mails'], 'M-755: Contas | Zap | E-mails')
     assert.deepEqual(titulos(h), ['', 'Plataforma', 'Conta', 'Caixa', 'Última leitura', 'Erro', 'Agente'])
     assert.match(tabela(h), /<table class="tabela-padrao w-full min-w-\[760px\] table-fixed border-collapse">/, 'a mesma largura (table-fixed)')
     for (const th of [...tabela(h).matchAll(/<th\b[^>]*class="([^"]*)"[^>]*>[^<]+<\/th>/g)]) assert.match(th[1], /text-center/, 'cabeçalho centralizado')

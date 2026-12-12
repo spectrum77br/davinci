@@ -46,7 +46,8 @@ const transpile = (source, module = ts.ModuleKind.CommonJS) => ts.transpileModul
   const labels = exp.TABS_CADASTROS_GRUPO.map((t) => t.label)
   const i = labels.indexOf('Conciliação')
   assert.equal(i, 0, 'Conciliação é o primeiro grupo em A–Z')
-  assert.deepEqual(labels.slice(i, i + 2), ['Conciliação', 'Contas'], 'Conciliação no lugar da ordem alfabética')
+  // M-755 (11/12/2026): o grupo Contas saiu daqui (subiu para a aba Contas da primeira fileira).
+  assert.deepEqual(labels.slice(i, i + 2), ['Conciliação', 'Estoque'], 'Conciliação no lugar da ordem alfabética')
   const grupo = exp.TABS_CADASTROS_GRUPO[i]
   assert.deepEqual(grupo.abas.map((t) => t.label), ['Centro de custo'], 'Conciliação: só Centro de custo')
   const aba = grupo.abas[0]

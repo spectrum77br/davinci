@@ -123,6 +123,12 @@ SELECT json_build_object(
    JOIN davinci.produto_cadastro_tipos k ON k.id=c.tipo_id AND k.chave='modelo'
    WHERE btrim(coalesce(c.nome,''))<>'' ORDER BY r.sku_base) t),
  'situations',(SELECT coalesce(json_agg(t),'[]') FROM (
-   SELECT id::text,nome AS name,ativo AS active FROM davinci.situacao_bling ORDER BY id) t)
+   SELECT id::text,nome AS name,ativo AS active FROM davinci.situacao_bling ORDER BY id) t),
+ 'plataformas',(SELECT coalesce(json_agg(t),'[]') FROM (
+   SELECT codigo AS id,codigo,nome,ordem,
+   CASE WHEN simbolo_mime IS NULL THEN ''
+     ELSE '/api/plataformas/'||codigo||'/simbolo?v='||coalesce(floor(extract(epoch FROM simbolo_em))::bigint,0)::text
+   END AS simbolo
+   FROM davinci.plataformas ORDER BY ordem,codigo) t)
 );
 ROLLBACK;

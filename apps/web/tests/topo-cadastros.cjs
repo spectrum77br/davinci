@@ -1,5 +1,5 @@
 // Apoio dos testes das telas de Cadastros (M-414/M-415, 03/12/2026): o topo DE VERDADE
-// (CadastrosTopo, RouteTabs e CadastrosSubAbas) para montar a página por SSR. Sozinho não testa nada.
+// (CadastrosTopo, RouteTabs, CadastrosSubAbas e, desde a M-755, CadastrosContasAbas) para montar a página por SSR. Sozinho não testa nada.
 // Uso: const { registrarTopo } = require('./topo-cadastros.cjs'); registrarTopo(app, { user, rota })
 const fs = require('node:fs')
 const path = require('node:path')
@@ -22,7 +22,9 @@ function registrarTopo(app, { user, rota }) {
     if (n === '~/lib/navGroups') return nav
     throw new Error(`import inesperado no topo: ${n}`)
   }
-  for (const nome of ['CadastrosTopo', 'RouteTabs', 'CadastrosSubAbas']) {
+  // M-755 (11/12/2026): + CadastrosContasAbas, a fileira da aba Contas (Contas | Celular | E-mail |
+  // Plataforma | Servidor).
+  for (const nome of ['CadastrosTopo', 'RouteTabs', 'CadastrosSubAbas', 'CadastrosContasAbas']) {
     const { descriptor } = parse(ler(`components/${nome}.vue`), { filename: `${nome}.vue` })
     const mod = { exports: {} }
     new Function('require', 'module', 'exports', ...Object.keys(globais), transpile(compileScript(descriptor, { id: nome, inlineTemplate: true }).content))(requerer, mod, mod.exports, ...Object.values(globais))

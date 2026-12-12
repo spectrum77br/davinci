@@ -149,8 +149,10 @@ const PEDIDO = {
   redes: [['busca', 'todas-marcas', 'como-verificar', 'atualizar', 'nova-conta'], 1, 'redes_sociais', 3, /Como na planilha/],
   // M-444 (04/12/2026): saiu o menu de plataforma; entrou o Layout ▾; Arquivadas depois do Atualizar.
   // M-568 (06/12/2026): "+ Incluir" (branco) no lugar do "+ Nova conta"; a barra da seleção fica à direita.
-  contas: [['busca', 'layout', 'atualizar', 'arquivadas', 'incluir'], 1, 'lojas_info', 1, /Cadastros completos das contas|clique em qualquer célula/],
-  emails: [['atualizar'], 0, 'email_padroes', 1, /E-mails das marcas|Os endereços do Tuta/],
+  // M-755 (11/12/2026): a aba Contas ganhou a fileira dela (Contas | Celular | E-mail | Plataforma |
+  // Servidor): duas fileiras. E-mails virou Cadastros › Atendimento › E-mails: três.
+  contas: [['busca', 'layout', 'atualizar', 'arquivadas', 'incluir'], 1, 'lojas_info', 2, /Cadastros completos das contas|clique em qualquer célula/],
+  emails: [['atualizar'], 0, 'email_padroes', 3, /E-mails das marcas|Os endereços do Tuta/],
   imobilizado: [['busca', 'responsavel', 'status', 'atualizar', 'novo-item'], null, null, 1, /Bens da empresa|Meus itens|sob a sua responsabilidade/],
   // M-557: "+ Incluir ▾" (branco) no lugar do "+ Nova variação"; quem só vê o vê desligado.
   legendas: [['marca', 'atualizar', 'incluir'], 0, 'marketing_criativos', 1, /Biblioteca de legendas|variaç(ão|ões)\(/],
@@ -183,7 +185,13 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
     const navs = [...topoDe(h).matchAll(/<nav\b[\s\S]*?<\/nav>/g)].map((m) => m[0])
     assert.equal(navs.length, fileiras, `${qual}: ${fileiras} fileira(s)`)
     assert.match(navs.at(-1), new RegExp(`href="${rota}" class="[^"]*aba-ativa`), `${qual}: a aba da vez`)
-    if (fileiras === 3) {
+    if (qual === 'emails') {
+      // M-755: o grupo Atendimento marcado (o administrador sem a chave `atendimento` vê só E-mails).
+      assert.match(navs[1], /href="\/email-padroes" class="[^"]*aba-ativa[^"]*"[^>]*>Atendimento/, `${qual}: o grupo Atendimento marcado`)
+      assert.deepEqual([...navs[2].matchAll(/>([^<>]+)<\/a>/g)].map((m) => m[1].trim()), ['E-mails'], `${qual}: as abas do Atendimento que a pessoa vê`)
+    } else if (qual === 'contas') {
+      assert.deepEqual([...navs[1].matchAll(/>([^<>]+)<\/a>/g)].map((m) => m[1].trim()), ['Contas', 'Celular', 'E-mail', 'Plataforma', 'Servidor'], `${qual}: a fileira de Contas (M-755/M-756)`)
+    } else if (fileiras === 3) {
       // M-789: para o administrador, o grupo abre em Insumos (a primeira em A–Z) e ganha Insumos e Tipos.
       assert.match(navs[1], /href="\/cadastros\/marketing-insumos" class="[^"]*aba-ativa[^"]*"[^>]*>Marketing/, `${qual}: o grupo Marketing marcado`)
       assert.deepEqual([...navs[2].matchAll(/>([^<>]+)<\/a>/g)].map((m) => m[1].trim()), ['Insumos', 'Marcas', 'Marcas x redes sociais', 'Redes sociais', 'Tipos'], `${qual}: as abas de Marketing (M-720: + Redes sociais; M-789: + Insumos e Tipos)`)

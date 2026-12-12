@@ -107,6 +107,7 @@ from app.routers import produto_regras as produto_regras_router
 from app.routers import origens_fiscais as origens_fiscais_router  # M-532
 from app.routers import acesso_grupos as acesso_grupos_router  # Cadastros › Usuários grupos
 from app.routers import centros_custo as centros_custo_router
+from app.routers import plataformas as plataformas_router
 from app.routers import pedido_alteracoes as pedido_alteracoes_router
 from app.routers import pedido_frete as pedido_frete_router
 from app.routers import pedido_logistica as pedido_logistica_router
@@ -407,6 +408,7 @@ app.include_router(produto_midias_router.router)
 app.include_router(midias_dimensoes_router.router)
 # M-76: Cadastros › Centro de custo (a aba logo depois de Produtos).
 app.include_router(centros_custo_router.router)
+app.include_router(plataformas_router.router)
 # M-172…M-180 (29/11/2026, migration 0532): Cadastros › Pedidos transições e o que o Pedidos 2 lê e
 # faz no DaVinci pelo número do pedido (situações, frete, alterações). Um arquivo por frente.
 app.include_router(pedido_transicoes_router.router)

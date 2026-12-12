@@ -25,6 +25,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
 from app.models.enums import CellStatus, Department, PricingPlatform
+from app.models.plataforma import EnumDePlataforma
 
 
 def _enum(py_enum, name: str):
@@ -91,8 +92,9 @@ class PricingAccount(Base, TimestampMixin):
         nullable=False,
     )
     name: Mapped[str] = mapped_column(String(128), nullable=False)
+    # M-756: aceita também código novo do cadastro de Plataforma (models/plataforma.py).
     platform: Mapped[PricingPlatform] = mapped_column(
-        _enum(PricingPlatform, "pricing_platform"), nullable=False
+        EnumDePlataforma(PricingPlatform, "pricing_platform"), nullable=False
     )
     listing_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
     segment_id: Mapped[UUID] = mapped_column(

@@ -71,6 +71,7 @@ def capture():
         "certificate_skus": [],
         "product_models": [],
         "situations": [],
+        "plataformas": [],
         "coverage": {
             "products_total": 3,
             "orders_total": 0,

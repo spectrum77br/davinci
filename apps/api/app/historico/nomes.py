@@ -95,6 +95,8 @@ PAGINAS: dict[str, str] = {
     "/cadastros/lojas-celular": "Cadastros › Contas › Celular",
     "/cadastros/lojas-email": "Cadastros › Contas › E-mail",
     "/cadastros/lojas-servidor": "Cadastros › Contas › Servidor",
+    # M-756 (11/12/2026, migration 0617): o cadastro único das plataformas.
+    "/cadastros/plataforma": "Cadastros › Contas › Plataforma",
     "/cadastros/marcas": "Cadastros › Marcas",
     # M-533 (06/12/2026): as origens fiscais da M-532 (só administrador).
     "/cadastros/origem-fiscal": "Cadastros › Origem fiscal",
@@ -133,7 +135,7 @@ PAGINAS: dict[str, str] = {
     "/marcas": "Cadastros › Marcas",
     "/emissao-servico": "Cadastros › Contabilidade",
     "/redes-sociais": "Cadastros › Marketing › Marcas x redes sociais",
-    "/email-padroes": "Cadastros › E-mails",
+    "/email-padroes": "Cadastros › Atendimento › E-mails",
     "/legendas": "Cadastros › Legendas",
     # Cadastros › Envios Threema (tarefa 16): quem recebe cada aviso do Threema.
     # M-350 (03/12/2026): a aba virou "Threema" (só o nome; a rota fica). O nome da tela é
@@ -233,8 +235,8 @@ API: dict[str, str] = {
     # M-788 (11/12/2026): prefixos próprios (fora de "/api/marketing", que é "Marketing").
     "/api/marketing-insumos": "Cadastros › Marketing › Insumos",
     "/api/marketing-tipos": "Cadastros › Marketing › Tipos",
-    "/api/marca-emails": "Cadastros › E-mails",
-    "/api/email-padroes": "Cadastros › E-mails",
+    "/api/marca-emails": "Cadastros › Atendimento › E-mails",
+    "/api/email-padroes": "Cadastros › Atendimento › E-mails",
     "/api/marketing/legendas": "Cadastros › Legendas",
     "/api/threema": "Cadastros › Threema",
     "/api/marketing": "Marketing",
@@ -248,6 +250,7 @@ API: dict[str, str] = {
     "/api/imobilizado": "Cadastros › Imobilizado",
     "/api/produto-cadastros": "Cadastros › Produtos",
     "/api/centros-custo": "Cadastros › Centro de custo",
+    "/api/plataformas": "Cadastros › Contas › Plataforma",
     # M-532 (06/12/2026): Cadastros › Origem fiscal (as 9 origens da SEFAZ).
     "/api/origens-fiscais": "Cadastros › Origem fiscal",
     # M-172 (29/11/2026): o quadro de transições (Cadastros › Pedidos transições).
@@ -316,6 +319,9 @@ def tela_da_api(caminho: str) -> str | None:
 TELAS_RENOMEADAS: dict[str, str] = {
     "NF Faturador": "Faturador",
     "NF Faturador › Faturamento NF": "Faturador › Faturamento NF",
+    # M-755 (11/12/2026): a aba E-mails saiu da primeira fileira e virou Cadastros › Atendimento ›
+    # E-mails (a mesma tela).
+    "Cadastros › E-mails": "Cadastros › Atendimento › E-mails",
     # M-350 (03/12/2026): Cadastros › Envios Threema virou Cadastros › Threema.
     "Cadastros › Envios Threema": "Cadastros › Threema",
     # M-517 (05/12/2026): Importação virou Compras.
@@ -787,6 +793,8 @@ TABELAS: dict[str, str] = {
     "segments": "Segmento",
     # M-76 (25/11/2026, migration 0514): Cadastros › Centro de custo.
     "centros_custo": "Centro de custo",
+    # M-756 (11/12/2026, migration 0617): Cadastros › Contas › Plataforma.
+    "plataformas": "Plataforma (Cadastros › Contas)",
     # M-532 (06/12/2026, migration 0581): Cadastros › Origem fiscal.
     "origens_fiscais": "Origem fiscal (Cadastros)",
     "marcas": "Marca",

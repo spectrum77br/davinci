@@ -44,7 +44,9 @@ assert.doesNotMatch(descriptor.template.content + descriptor.scriptSetup.content
   assert.doesNotMatch(tpl.slice(tpl.indexOf('data-coluna="empresa"'), tpl.indexOf('data-coluna="site"')), /Chevron/, 'Empresa sem seta')
   // M-415 (03/12/2026): o topo de Cadastros no lugar do título e da frase; "recarregar" virou
   // Atualizar, na barra; ficam os textos de baixo.
-  assert.match(tpl, /<CadastrosTopo>\s*<template #barra>\s*<button type="button" class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="atualizar"[^>]*>[\s\S]*?Atualizar\s*<\/button>\s*<\/template>\s*<\/CadastrosTopo>/)
+  // M-755 (11/12/2026): a tela virou Cadastros › Cadastros › Atendimento › E-mails: as fileiras do grupo
+  // (CadastrosSubAbas) entre o topo e a barra.
+  assert.match(tpl, /<CadastrosTopo>\s*(<!--[\s\S]*?-->\s*)?<CadastrosSubAbas \/>\s*<template #barra>\s*<button type="button" class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="atualizar"[^>]*>[\s\S]*?Atualizar\s*<\/button>\s*<\/template>\s*<\/CadastrosTopo>/)
   assert.doesNotMatch(tpl.replace(/<!--[\s\S]*?-->/g, ''), /<PageHeader|<RouteTabs|recarregar|Os endereços do Tuta/)
   assert.match(tpl, /Os endereços são criados no Tuta/)
 }

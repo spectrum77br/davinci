@@ -26,9 +26,9 @@ assert.ok(!fs.existsSync(path.join(WEB, 'components/SegmentRow.vue')), 'a linha 
   const nav = {}
   new Function('exports', 'require', transpile(ler('lib/navGroups.ts')))(nav, require)
   assert.deepEqual(nav.TABS_CADASTROS.map((t) => t.label), [
-    'Banco', 'Cadastros', 'Contabilidade', 'Contas', 'E-mails', 'Empresas', 'Imobilizado',
+    'Banco', 'Cadastros', 'Contabilidade', 'Contas', 'Empresas', 'Imobilizado',
     'Integrações', 'Legendas', 'Threema', 'Usuários', // 08/12/2026: Usuários, só de administrador
-  ], 'Cadastros: as 11 abas, sem Segmentos')
+  ], 'Cadastros: as 10 abas, sem Segmentos (M-755: E-mails foi para o Atendimento)')
 }
 
 // ═══════════════════════════════════════════════ o endereço antigo

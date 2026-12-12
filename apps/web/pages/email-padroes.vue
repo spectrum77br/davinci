@@ -290,6 +290,9 @@ async function copiarAssinaturaHtml() {
          frase da tela; na barra, só o Atualizar (o antigo "recarregar"). As notas ficam 10px abaixo
          da tabela e a Assinatura, 20px abaixo delas. -->
     <CadastrosTopo>
+      <!-- M-755 (11/12/2026): a tela virou a aba E-mails de Cadastros › Cadastros › Atendimento: as
+           fileiras do grupo Cadastros (Atendimento aceso) e a do Atendimento (E-mails acesa). -->
+      <CadastrosSubAbas />
       <template #barra>
         <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
           <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar

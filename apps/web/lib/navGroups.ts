@@ -156,14 +156,8 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   { to: '/cadastros/centro-custo', label: 'Conciliação', abas: abasEmOrdemAZ([
     { to: '/cadastros/centro-custo', label: 'Centro de custo', resource: 'cadastro_produtos', entrada: true },
   ]) },
-  // A tela Cadastros de antes (cadastros de fone, e-mail e servidor das lojas), uma aba por tipo
-  // (pages/cadastros/lojas.vue). O tipo domínio não tem aba (fica guardado). Até a M-692: Contas
-  // celular, Contas e-mail e Contas servidor.
-  { to: '/cadastros/lojas-celular', label: 'Contas', abas: abasEmOrdemAZ([
-    { to: '/cadastros/lojas-email', label: 'E-mail', resource: 'cadastro' },
-    { to: '/cadastros/lojas-celular', label: 'Celular', resource: 'cadastro' },
-    { to: '/cadastros/lojas-servidor', label: 'Servidor', resource: 'cadastro' },
-  ]) },
+  // M-755 (Prévia 144, 11/12/2026): o grupo Contas (Celular, E-mail e Servidor) saiu daqui e subiu
+  // para a aba Contas da primeira fileira (TABS_CADASTROS_CONTAS, abaixo).
   // Cadastros › Produtos (M-29, 24/11/2026), uma aba por tipo (pages/cadastro-produtos.vue): a lista
   // oficial de categorias, condições, cores e tags de envio, lida pelo Produtos 2. M-208
   // (01/12/2026): as composições (Kit 1 = +a001 …) e os modelos (M1 Listrada …) de cada centro de
@@ -223,10 +217,30 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   ]) },
 ]),
   // M-731: no fim, depois de Venda (fora da A–Z, como o pedido manda). As abas, em A–Z: Contas | Zap.
-  { to: '/cadastros/atendimento-contas', label: 'Atendimento', abas: abasEmOrdemAZ([
+  // M-755 (Prévia 144, 11/12/2026): + E-mails (a tela /email-padroes, que era a aba "E-mails" da
+  // primeira fileira), a 3ª, nesta ordem: Contas | Zap | E-mails. Mesma tela, endereço e permissão.
+  { to: '/cadastros/atendimento-contas', label: 'Atendimento', abas: [
     { to: '/cadastros/atendimento-contas', label: 'Contas', soComChave: 'atendimento' },
     { to: '/cadastros/atendimento-zap', label: 'Zap', soComChave: 'atendimento', adminOnly: true },
-  ]) },
+    { to: '/email-padroes', label: 'E-mails', resource: 'email_padroes' },
+  ] },
+]
+
+// M-755 (Prévia 144, 11/12/2026): a aba Contas da primeira fileira de Cadastros ganhou a fileira
+// Contas | Celular | E-mail | Plataforma | Servidor (nesta ordem; components/CadastrosContasAbas.vue
+// nas quatro telas). Contas = a tabela de sempre (/store-info); Celular, E-mail e Servidor = as
+// telas de Cadastros › Cadastros › Contas, nos MESMOS endereços e com a mesma permissão
+// (`cadastro`). Em todas, a aba de cima acesa é "Contas". Cada pessoa vê só as que já via; com uma
+// só, a fileira some (RouteTabs).
+// M-756 (Prévia 144, 11/12/2026): Plataforma (pages/cadastro-plataforma.vue), o cadastro único das
+// plataformas, entre E-mail e Servidor. Vê quem vê a Contas (`lojas_info`); incluir, renomear,
+// mudar a ordem, excluir e (M-783) trocar o símbolo, só administrador.
+export const TABS_CADASTROS_CONTAS: RouteTab[] = [
+  { to: '/store-info', label: 'Contas', resource: 'lojas_info' },
+  { to: '/cadastros/lojas-celular', label: 'Celular', resource: 'cadastro' },
+  { to: '/cadastros/lojas-email', label: 'E-mail', resource: 'cadastro' },
+  { to: '/cadastros/plataforma', label: 'Plataforma', resource: 'lojas_info' },
+  { to: '/cadastros/lojas-servidor', label: 'Servidor', resource: 'cadastro' },
 ]
 
 /** M-692: o grupo de `tabs` em que a rota `path` está (o que fica marcado na fileira), ou undefined. */
@@ -263,11 +277,13 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   // M-148: o grupo Cadastros (desde a M-692, os 6 grupos de TABS_CADASTROS_GRUPO). O `to` é só o ponto de
   // partida: para cada pessoa a aba leva à primeira sub-aba que ela vê (allowedTabs).
   { to: '/cadastros', label: 'Cadastros', abas: TABS_CADASTROS_GRUPO },
-  { to: '/store-info', label: 'Contas', resource: 'lojas_info' },
+  // M-755: Contas virou um grupo com as abas dele (TABS_CADASTROS_CONTAS); leva à primeira que a
+  // pessoa vê (a tabela Contas para quem a vê).
+  { to: '/store-info', label: 'Contas', abas: TABS_CADASTROS_CONTAS },
   // M-496 (05/12/2026): a aba Segmentos saiu; o endereço antigo leva a Venda categoria
   // (/cadastros/categoria-venda; middleware/admin-segments.global.ts).
-  // Padrões de e-mail por marca e canal (logo, assinatura, prévia, teste).
-  { to: '/email-padroes', label: 'E-mails', resource: 'email_padroes' },
+  // Padrões de e-mail por marca e canal (logo, assinatura, prévia, teste). M-755 (11/12/2026): saiu da
+  // primeira fileira e virou a aba E-mails de Cadastros › Cadastros › Atendimento.
   // Biblioteca de legendas do robô de postagem (Eduardo, 16/09/2026): cadastro
   // DA MARCA, como os padrões de e-mail — por isso mora aqui e não na aba
   // Criativos. A permissão é a da tela dos criativos (`marketing_criativos`),

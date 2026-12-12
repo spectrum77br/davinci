@@ -649,6 +649,8 @@ _CLEANUP_TABLES = (
     "financeiro_agentes",
     # 0614 (M-746): os tipos de reembolso (Cadastros › Pedidos › Reembolso); o teste põe os dele.
     "reembolso_tipos",
+    # 0617 (M-756): o cadastro de Plataforma (cada teste põe o dele; vazio = a reserva).
+    "plataformas",
     # 0514 (M-76): o centro de custo aponta para a raiz (RESTRICT): sai antes dos segmentos.
     "centros_custo",
     "segments",

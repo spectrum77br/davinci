@@ -307,7 +307,8 @@ async function principal() {
   // Popovers: caixas e "Marcar todas · Limpar".
   const plat = menu(html, 'plataforma')
   assert.deepEqual(caixas(plat, 'plataforma'), [['ml', true], ['shopee', true], ['sem', true]], 'plataformas presentes (ML de "ml" e "mercadolivre" é uma só)')
-  assert.match(texto(plat), /^Marcar todas\s*·\s*Limpar Mercado Livre Shopee Sem plataforma$/)
+  // M-756 (11/12/2026): o nome vem do cadastro de Plataforma (ml = "ML").
+  assert.match(texto(plat), /^Marcar todas\s*·\s*Limpar ML Shopee Sem plataforma$/)
   const contas = menu(html, 'contas')
   assert.match(contas, /placeholder="Buscar conta…"/)
   assert.deepEqual(caixas(contas, 'conta').map(([v]) => v), ['forpaper', 'mega', 'sem cadastro (999)', 'vita'])
@@ -337,8 +338,9 @@ async function principal() {
   const [mega, forpaper, vita, orfa] = linhas(html)
   assert.deepEqual(mega, ['mega', 'Shopee', '2', 'Celular Eletro', '316', brl(340373.63), brl(1077.13), '5', brl(8430.57), '2,48%', '25,2%'],
     'o exemplo do pedido (Tipo em Celular, Eletro, Mala); % Investimento = investimento ÷ faturamento, 2 casas')
-  assert.deepEqual(forpaper, ['forpaper', 'Mercado Livre', '3', 'Mala', '10', brl(1000), brl(100), '2', `${brl(150)}*`, '15,00%', '-5,0%'])
-  assert.deepEqual(vita, ['vita', 'Mercado Livre', '1', '—', '0', brl(0), brl(0), '—', brl(0), '—', '—'],
+  // M-756: a coluna Plataforma com o nome do cadastro (ml = "ML").
+  assert.deepEqual(forpaper, ['forpaper', 'ML', '3', 'Mala', '10', brl(1000), brl(100), '2', `${brl(150)}*`, '15,00%', '-5,0%'])
+  assert.deepEqual(vita, ['vita', 'ML', '1', '—', '0', brl(0), brl(0), '—', brl(0), '—', '—'],
     'conta fora da grade: "—"; investimento zero é dado (R$ 0,00), mas % sem faturamento é "—"')
   assert.deepEqual(orfa, ['Sem cadastro (999)', '—', '—', '—', '1', brl(20), brl(20), '—', '—', '—', '50,0%'])
   // M-36: o balão de cada conta — "Afiliados R$ X + Ads R$ Y" e, embaixo,

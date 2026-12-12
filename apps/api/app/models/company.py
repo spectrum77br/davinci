@@ -28,6 +28,7 @@ from app.models.enums import (
     Marketplace,
     StoreStatus,
 )
+from app.models.plataforma import EnumDePlataforma
 
 
 def _enum(py_enum, name: str):
@@ -135,7 +136,11 @@ class Store(Base, TimestampMixin):
         ForeignKey("companies.id", ondelete="CASCADE"),
         nullable=False,
     )
-    marketplace: Mapped[Marketplace] = mapped_column(_enum(Marketplace, "marketplace"), nullable=False)
+    # M-756: código do cadastro de Plataforma (models/plataforma.py). Os 11 de sempre vêm como
+    # Marketplace; código novo do cadastro, como CodigoPlataforma (str com .value).
+    marketplace: Mapped[Marketplace] = mapped_column(
+        EnumDePlataforma(Marketplace, "marketplace"), nullable=False
+    )
     apelido_override: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[StoreStatus] = mapped_column(
         _enum(StoreStatus, "store_status"),

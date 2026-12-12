@@ -1381,6 +1381,9 @@ await load()
          conta" (a mesma linha nova) e, à direita, a barra da peça de seleção: Selecionar todos |
          Arquivar (nas Arquivadas, Desarquivar) | lixeira | "N contas · N selecionadas" ×. -->
     <CadastrosTopo>
+      <!-- M-755 (11/12/2026): a fileira de Cadastros › Contas (Contas | Celular | E-mail | Plataforma |
+           Servidor); some para quem só vê esta tabela. -->
+      <CadastrosContasAbas />
       <template #barra>
         <div class="relative flex-1 min-w-[200px] max-w-sm" data-campo-busca>
           <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -1604,7 +1607,7 @@ await load()
          contorno azul de edição, o verde ao gravar, os selos e a linha-título de cada grupo.
          M-415 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px, até
          calc(100vh − 240px) e nunca menos de 240px (no telefone, os 65dvh de antes). -->
-    <div class="rounded border-[0.75px] overflow-auto max-h-[65dvh] lg:max-h-[max(240px,calc(100vh-240px))]" :class="mobileTableView ? 'block' : 'hidden lg:block'" role="region" aria-label="Dados das contas" tabindex="0" @scroll.passive="bancoMenu = null">
+    <div class="rounded border-[0.75px] overflow-auto max-h-[65dvh] lg:max-h-[max(240px,calc(100vh-290px))]" :class="mobileTableView ? 'block' : 'hidden lg:block'" role="region" aria-label="Dados das contas" tabindex="0" @scroll.passive="bancoMenu = null">
       <table class="tabela-padrao w-full text-sm border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>
