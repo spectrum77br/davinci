@@ -278,7 +278,7 @@ test('M-162: tabs in A–Z open on Produtos; Produto x Anúncio has its own tab;
 
 test('M-162: Plataforma (only with an account), Contas (one name, with search) and Equipes filter on the server; menus A–Z with Marcar todas · Limpar',async()=>{
  const e=await setup(),d=e.d;await e.listings();
- assert.deepEqual(e.last(),{offset:'0',limit:'100'});
+ assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});
  d.querySelector('[data-lst-menu=plataforma]').click();
  const box=d.querySelector('[data-lst-menu-box=plataforma]');
  assert.equal(box.getAttribute('role'),'group');
@@ -456,7 +456,7 @@ test('M-162: Excel downloads the whole filtered list (todas=1) in the Layout col
  e.change(d.querySelector('[data-lst-column=plataforma]'),false);e.change(d.querySelector('[data-lst-column=equipe]'),true);
  d.querySelector('[data-lst-excel]').click();await settle(10);
  const call=e.lists().at(-1);
- assert.deepEqual(call.params,{plataforma:'magalu,ml,shopee',todas:'1'});
+ assert.deepEqual(call.params,{plataforma:'magalu,ml,shopee',estoque_de_venda:'1',todas:'1'});
  const sheet=w.__planilha;assert.match(sheet.name,/^anuncios-\d{4}-\d{2}-\d{2}\.xlsx$/);
  const xml=Buffer.from(sheet.bytes).toString('utf8'),data=xml.slice(xml.lastIndexOf('<sheetData>'),xml.lastIndexOf('</sheetData>'));
  const rows=[...data.matchAll(/<row r="\d+">(.*?)<\/row>/g)].map(m=>[...m[1].matchAll(/<t xml:space="preserve">(.*?)<\/t>|<v>(.*?)<\/v>/g)].map(x=>x[1]??Number(x[2])));
@@ -802,7 +802,7 @@ test('Situação 30/11: "Nada a vincular" stays out of the list with a discreet 
  const fora=()=>d.querySelector('[data-lst-fora]'),count=()=>d.querySelector('[data-lst-count]').textContent,busca=()=>d.querySelector('#anuncios-bar [name=query]');
  const so=()=>d.querySelector('[data-lst-so-fora]'),layout=()=>d.querySelector('[data-lst-menu=layout]');
  // Sem o filtro de Situação: os três fora da lista, contados numa linha sob a barra.
- assert.deepEqual(e.last(),{offset:'0',limit:'100'});
+ assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});
  assert.equal(count(),'8 anúncios');
  assert.ok(NADA_A_VINCULAR.every(([a])=>!e.anuncios().includes(a)));assert.ok(e.anuncios().includes('9001'),'o Avulso continua na lista');
  assert.equal(fora().textContent,'3 anúncios sem nada a vincular estão fora da lista · Mostrar');
@@ -841,7 +841,7 @@ test('Situação 30/11: "Nada a vincular" stays out of the list with a discreet 
  assert.equal(d.activeElement,voltar());
  await settle();
  assert.equal(e.lists().length,asked+1);
- assert.deepEqual(e.last(),{situacao:'nada_a_vincular',offset:'0',limit:'100'});
+ assert.deepEqual(e.last(),{situacao:'nada_a_vincular',estoque_de_venda:'1',offset:'0',limit:'100'});
  assert.equal(fora(),null,'com o filtro de Situação nada fica fora');
  assert.equal(count(),'3 anúncios');
  assert.deepEqual(e.anuncios().sort(),NADA_A_VINCULAR.map(([a])=>a).sort());
@@ -882,7 +882,7 @@ test('Situação 30/11: "Nada a vincular" stays out of the list with a discreet 
  assert.equal(so(),null,'some na hora');assert.equal(d.activeElement,layout(),'o "Mostrar" só volta com a resposta do ERP: o foco espera no Layout');
  await settle();
  assert.equal(e.lists().length,before+1);
- assert.deepEqual(e.last(),{offset:'0',limit:'100'});
+ assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});
  assert.equal(count(),'8 anúncios');
  assert.equal(fora().textContent,'3 anúncios sem nada a vincular estão fora da lista · Mostrar');
  assert.ok(!layout().classList.contains('is-filtered'));
@@ -946,7 +946,7 @@ test('Situação 30/11: the Excel follows the list and brings the Motivo beside 
  const colunas=['Plataforma','Conta','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação'];
  // Sem o filtro: a planilha é a lista (sem os "Nada a vincular"), com "Avulso" na Situação e sem a coluna Motivo.
  let rows=await planilha();
- assert.deepEqual(e.lists().at(-1).params,{todas:'1'});
+ assert.deepEqual(e.lists().at(-1).params,{estoque_de_venda:'1',todas:'1'});
  assert.deepEqual(rows[0],colunas);
  assert.equal(rows.length,1+8);
  assert.deepEqual(rows.find(r=>r.includes('9001')),['Shopee','barbosa','9001','1','xx1',5,'Avulso']);
@@ -955,7 +955,7 @@ test('Situação 30/11: the Excel follows the list and brings the Motivo beside 
  // Com os "Nada a vincular" na lista: a Situação e, ao lado, o Motivo.
  d.querySelector('[data-lst-fora-mostrar]').click();await settle();
  rows=await planilha();
- assert.deepEqual(e.lists().at(-1).params,{situacao:'nada_a_vincular',todas:'1'});
+ assert.deepEqual(e.lists().at(-1).params,{situacao:'nada_a_vincular',estoque_de_venda:'1',todas:'1'});
  assert.deepEqual(rows[0],[...colunas,'Motivo']);
  assert.deepEqual(rows.slice(1).map(r=>[r[2],...r.slice(-2)]),[['B0EXCLUIDO','Nada a vincular','Produto excluído no Bling'],['MLB8001','Nada a vincular','Anúncio encerrado na loja'],['9002','Nada a vincular','Nenhum produto ativo com esse código']]);
  assert.deepEqual(rows.find(r=>r.includes('B0EXCLUIDO')),['Amazon','kfa','B0EXCLUIDO','velho.sp',0,'Nada a vincular','Produto excluído no Bling'],'o produto excluído não vai como Código do produto');
@@ -980,7 +980,7 @@ test('Situação 30/11: the boxes say what the list shows — "Nada a vincular" 
  const fora=()=>d.querySelector('[data-lst-fora]'),count=()=>d.querySelector('[data-lst-count]').textContent,layout=()=>d.querySelector('[data-lst-menu=layout]');
  const boxes=()=>[...d.querySelectorAll('[data-lst-layout-box=situacao] input')].map(i=>i.checked);
  // Como abre: nada vai ao ERP, o Layout apagado, "Filtrar" (não "Filtro ligado") e a caixa "Nada a vincular" desmarcada.
- assert.deepEqual(e.last(),{offset:'0',limit:'100'});assert.equal(count(),'8 anúncios');
+ assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});assert.equal(count(),'8 anúncios');
  assert.ok(!layout().classList.contains('is-filtered'));
  layout().click();
  assert.equal(d.querySelector('[data-lst-layout-filter=situacao]').textContent,'Filtrar');
@@ -1009,14 +1009,14 @@ test('Situação 30/11: the boxes say what the list shows — "Nada a vincular" 
  // O Excel com as quatro: a lista inteira, com o Motivo.
  d.body.click();
  d.querySelector('[data-lst-excel]').click();await settle(10);
- assert.deepEqual(e.lists().at(-1).params,{situacao:'sem_vinculo,vinculado,avulso,nada_a_vincular',todas:'1'});
+ assert.deepEqual(e.lists().at(-1).params,{situacao:'sem_vinculo,vinculado,avulso,nada_a_vincular',estoque_de_venda:'1',todas:'1'});
  const xml=Buffer.from(w.__planilha.bytes).toString('utf8');
  assert.match(e.notice(),/Planilha com 11 anúncios baixada/);
  for(const texto of ['Motivo','Avulso','Nada a vincular','Vinculado','Sem vínculo','Produto excluído no Bling'])assert.ok(xml.includes(`>${texto}<`),texto);
  // Desmarcar "Nada a vincular" é a lista de sempre de novo: nada ao ERP, a linha discreta e o Layout apagado.
  layout().click();d.querySelector('[data-lst-layout-filter=situacao]').click();
  e.change(e.option('situacao','nada_a_vincular'),false);await settle();
- assert.deepEqual(e.last(),{offset:'0',limit:'100'});assert.equal(count(),'8 anúncios');
+ assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});assert.equal(count(),'8 anúncios');
  assert.equal(fora().textContent,'3 anúncios sem nada a vincular estão fora da lista · Mostrar');
  assert.ok(!layout().classList.contains('is-filtered'));
  // A aba Produto x Anúncio usa os mesmos filtros sem esse "sem filtro" próprio: nada muda lá.
@@ -1038,12 +1038,12 @@ test('Situação 30/11: Mostrar and Voltar à lista keep the keyboard focus when
  d.querySelector('[data-lst-page="1"]').click();await settle();
  assert.equal(e.last().offset,'100');assert.ok(mostrar(),'a linha em toda página');
  mostrar().click();await settle();
- assert.deepEqual(e.last(),{situacao:'nada_a_vincular',offset:'0',limit:'100'});
+ assert.deepEqual(e.last(),{situacao:'nada_a_vincular',estoque_de_venda:'1',offset:'0',limit:'100'});
  assert.equal(d.activeElement,voltar());
  e.w.__anuTeste.reler();await settle();
  assert.equal(d.activeElement,voltar());
  voltar().click();await settle();
- assert.deepEqual(e.last(),{offset:'0',limit:'100'});
+ assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});
  assert.equal(voltar(),null);assert.ok(mostrar());
  assert.equal(d.activeElement,d.querySelector('[data-lst-menu=layout]'));
 });
@@ -1135,7 +1135,7 @@ test('Situação 30/11 (2ª leva): the hidden group is "Nada a vincular" (new ke
  const fora=()=>d.querySelector('[data-lst-fora]'),so=()=>d.querySelector('[data-lst-so-fora]'),count=()=>d.querySelector('[data-lst-count]').textContent;
  const pop=()=>d.querySelector('[data-lst-pop=vincular]'),tela=()=>d.querySelector('.anuncios-list').textContent;
  // Como abre: nada ao ERP; os cinco "Nada a vincular" fora, contados com o nome novo.
- assert.deepEqual(e.last(),{offset:'0',limit:'100'});
+ assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});
  assert.equal(count(),'9 anúncios');
  assert.equal(fora().textContent,'5 anúncios sem nada a vincular estão fora da lista · Mostrar');
  assert.ok(['b043-12-20','MLB8002'].every(a=>!e.anuncios().includes(a)),'o não publicado na Magalu e o sem código ficam fora');
@@ -1158,7 +1158,7 @@ test('Situação 30/11 (2ª leva): the hidden group is "Nada a vincular" (new ke
  fora().querySelector('[data-lst-fora-mostrar]').click();
  assert.equal(so().textContent,'Mostrando só os anúncios sem nada a vincular · Voltar à lista');
  await settle();
- assert.deepEqual(e.last(),{situacao:'nada_a_vincular',offset:'0',limit:'100'});
+ assert.deepEqual(e.last(),{situacao:'nada_a_vincular',estoque_de_venda:'1',offset:'0',limit:'100'});
  assert.equal(count(),'5 anúncios');assert.equal(fora(),null);
  assert.deepEqual(e.anuncios().sort(),['9002','B0EXCLUIDO','MLB8001','MLB8002','b043-12-20']);
  // A Situação com o nome novo e, embaixo e na dica, o motivo; a linha continua com o Vincular.
@@ -1175,7 +1175,7 @@ test('Situação 30/11 (2ª leva): the hidden group is "Nada a vincular" (new ke
  assert.doesNotMatch(tela(),/sem produto/i);
  // O Excel leva a Situação e, ao lado, o Motivo (os dois novos também).
  d.querySelector('[data-lst-excel]').click();await settle(10);
- assert.deepEqual(e.lists().at(-1).params,{situacao:'nada_a_vincular',todas:'1'});
+ assert.deepEqual(e.lists().at(-1).params,{situacao:'nada_a_vincular',estoque_de_venda:'1',todas:'1'});
  const xml=Buffer.from(w.__planilha.bytes).toString('utf8'),data=xml.slice(xml.lastIndexOf('<sheetData>'),xml.lastIndexOf('</sheetData>'));
  const rows=[...data.matchAll(/<row r="\d+">(.*?)<\/row>/g)].map(m=>[...m[1].matchAll(/<t xml:space="preserve">(.*?)<\/t>|<v>(.*?)<\/v>/g)].map(x=>x[1]??Number(x[2])));
  assert.equal(rows[0].at(-1),'Motivo');
@@ -1190,7 +1190,7 @@ test('Situação 30/11 (2ª leva): the hidden group is "Nada a vincular" (new ke
  assert.doesNotMatch(e.notice(),/sem produto/i);
  // "Voltar à lista": a Situação como abre, sem nada ao ERP, e a linha de volta.
  so().querySelector('[data-lst-fora-voltar]').click();await settle();
- assert.deepEqual(e.last(),{offset:'0',limit:'100'});
+ assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});
  assert.equal(count(),'9 anúncios');assert.equal(so(),null);
  assert.equal(fora().textContent,'5 anúncios sem nada a vincular estão fora da lista · Mostrar');
  // Do começo ao fim, a chave de antes nunca foi ao ERP.
@@ -1550,7 +1550,7 @@ const listas=e=>e.f.calls.filter(c=>c.path==='/api/produto-cadastros/listas').le
 
 test('M-359: the list asks by number and shows it — dg054, the code in the tip, the sum of every tag and "SKU diferente" only when the number changes',async()=>{
  const e=await setup({...numeroDados(),tags:TAGS}),d=e.d;await settle();const lidas=listas(e);await e.listings();
- assert.deepEqual(e.last(),{...POR,offset:'0',limit:'100'});
+ assert.deepEqual(e.last(),{...POR,estoque_de_venda:'1',offset:'0',limit:'100'});
  assert.equal(e.lists().length,1,'um pedido só');assert.equal(listas(e),lidas,'com as tags na mão, nenhuma leitura a mais');
  assert.deepEqual(codigo(e,'B0GXCF869N'),['dg054','dg054.ci']);assert.equal(e.text('B0GXCF869N','Estoque produto'),'270');
  assert.equal(e.text('B0GXCF869N','Estoque anúncio'),'118');assert.equal(e.text('B0GXCF869N','Código do anúncio'),'dg054.sp');
@@ -1572,11 +1572,11 @@ test('M-359: without the tags, or with an ERP that does not answer produto_numer
  const antes=[['dg054.ci · SKU diferente','dg054.ci · SKU diferente'],'118'],ver=e=>[codigo(e,'B0GXCF869N'),e.text('B0GXCF869N','Estoque produto')];
  // Sem resposta do DaVinci: espera uma vez por state e pede sem o número.
  const e=await setup(numeroDados());await e.listings();
- assert.deepEqual(e.last(),{offset:'0',limit:'100'});assert.deepEqual(ver(e),antes);
+ assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});assert.deepEqual(ver(e),antes);
  const n=listas(e);e.w.__anuTeste.reler();await settle();assert.equal(listas(e),n,'a mesma espera serve para o state inteiro');
  // As tags respondem depois (outro state): a lista passa para o número, com um pedido só de linhas.
  e.f.tags=TAGS;await e.w.__anuTeste.estado();await settle(10);
- assert.deepEqual(e.last(),{...POR,offset:'0',limit:'100'});assert.deepEqual(ver(e),[['dg054','dg054.ci'],'270']);
+ assert.deepEqual(e.last(),{...POR,estoque_de_venda:'1',offset:'0',limit:'100'});assert.deepEqual(ver(e),[['dg054','dg054.ci'],'270']);
  // Resposta antiga: o pedido vai com o número, a linha vem sem produto_numero.
  const v=await setup({...numeroDados(),tags:TAGS,antigo:true});await v.listings();
  assert.equal(v.last().por_numero,'1');assert.deepEqual(ver(v),antes);
@@ -1584,7 +1584,7 @@ test('M-359: without the tags, or with an ERP that does not answer produto_numer
  // M-710: nem o do próprio código: o Estoque produto é o número do servidor, até a próxima leitura da lista.
  v.w.__anuTeste.aoVivo([{sku:'dg054.ci',balances:prod('x',90).balances}]);assert.equal(ver(v)[1],'118');
  // Nenhuma tag cadastrada: como antes, sem esperar.
- const z=await setup({...numeroDados(),tags:[]});await z.listings();assert.deepEqual(z.last(),{offset:'0',limit:'100'});
+ const z=await setup({...numeroDados(),tags:[]});await z.listings();assert.deepEqual(z.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});
 });
 
 test('M-359: opening the tab before the tags arrive waits for them (one request of rows), but never more than the limit',async()=>{
@@ -1592,14 +1592,14 @@ test('M-359: opening the tab before the tags arrive waits for them (one request 
  const s=await setupCom(f2);s.d.querySelector('[data-products-view=listings]').click();await settle(10);
  assert.equal(s.lists().length,0,'espera as tags');assert.match(s.d.querySelector('table.lst-grid tbody').textContent,/Carregando os anúncios/);
  hold.resolve();await settle(20);
- assert.deepEqual(s.lists().map(c=>c.params),[{...POR,offset:'0',limit:'100'}]);assert.equal(codigo(s,'B0GXCF869N')[0],'dg054');
+ assert.deepEqual(s.lists().map(c=>c.params),[{...POR,estoque_de_venda:'1',offset:'0',limit:'100'}]);assert.equal(codigo(s,'B0GXCF869N')[0],'dg054');
  // DaVinci mudo: passa o prazo (aqui encurtado) e a lista vem como antes; as tags que chegam depois a refazem.
  const f3=fake(dados),mudo=deferred();f3.holdTags=mudo.promise;
  const m=await setupCom(f3,{prazo:20});m.d.querySelector('[data-products-view=listings]').click();
  await until(()=>m.lists().length===1,'o prazo das tags');await settle(10);
- assert.deepEqual(m.last(),{offset:'0',limit:'100'});assert.equal(codigo(m,'B0GXCF869N')[0],'dg054.ci · SKU diferente');
+ assert.deepEqual(m.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});assert.equal(codigo(m,'B0GXCF869N')[0],'dg054.ci · SKU diferente');
  mudo.resolve();await settle(20);
- assert.deepEqual(m.last(),{...POR,offset:'0',limit:'100'});assert.equal(codigo(m,'B0GXCF869N')[0],'dg054');
+ assert.deepEqual(m.last(),{...POR,estoque_de_venda:'1',offset:'0',limit:'100'});assert.equal(codigo(m,'B0GXCF869N')[0],'dg054');
 });
 
 // M-710 (10/12/2026): a soma de depois de Vincular e Desfazer é a do servidor (GET /api/erp-local/anuncios/venda); o
@@ -1702,7 +1702,7 @@ test('M-359: the Excel is like the screen, and the Filtrar of Código do produto
  const e=await setup({...numeroDados(),tags:TAGS}),d=e.d,w=e.w;await e.listings();
  w.eval('xlsxDownload=(name,bytes)=>{window.__planilha={name,bytes};}');
  d.querySelector('[data-lst-excel]').click();await settle(10);
- assert.deepEqual(e.last(),{...POR,todas:'1'});
+ assert.deepEqual(e.last(),{...POR,estoque_de_venda:'1',todas:'1'});
  const xml=Buffer.from(w.__planilha.bytes).toString('utf8'),data=xml.slice(xml.lastIndexOf('<sheetData>'),xml.lastIndexOf('</sheetData>'));
  const rows=[...data.matchAll(/<row r="\d+">(.*?)<\/row>/g)].map(m=>[...m[1].matchAll(/<t xml:space="preserve">(.*?)<\/t>|<v>(.*?)<\/v>/g)].map(x=>x[1]??Number(x[2])));
  assert.deepEqual(rows.find(r=>r.includes('B0GXCF869N')).slice(-5),['dg054.sp','dg054',118,270,'Vinculado']);
@@ -2008,7 +2008,7 @@ test('M-710: Excel with Estoque Flex as a number and Flex as text, in the Layout
  await e.listings();
  assert.equal(e.headers()[0],'Flex');
  const {cabecalho,linhas}=await planilhaFlex(e);
- assert.deepEqual(e.last(),{todas:'1'});
+ assert.deepEqual(e.last(),{estoque_de_venda:'1',todas:'1'});
  assert.deepEqual(cabecalho,e.headers(),'as colunas e a ordem do Layout');
  assert.ok(cabecalho.indexOf('Estoque Flex')<cabecalho.indexOf('Estoque produto'));
  const de=a=>{const l=linhas.find(x=>x['Anúncio']===a);return [l['Estoque produto'],l['Estoque Flex'],l['Flex']];};

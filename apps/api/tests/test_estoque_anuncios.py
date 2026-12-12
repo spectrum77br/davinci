@@ -15,7 +15,14 @@ from app.services import erp_acesso
 from tests.test_estoque_movimentacao import erp  # noqa: F401 (fixture)
 
 VER = {"produtos": {"view": True, "edit": True}}
-LEITURAS = ("lista", "codigos?coluna=anuncio", "produtos?q=a001", "produto-anuncio", "copia")
+LEITURAS = (
+    "lista",
+    "codigos?coluna=anuncio",
+    "produtos?q=a001",
+    "produto-anuncio",
+    "copia",
+    "venda?produto_sku=a001",
+)
 
 
 async def _vendedor(db, make_user, permissions=VER):
@@ -70,6 +77,10 @@ async def test_as_leituras_das_duas_abas(db, client, auth_as, make_user, erp):  
     assert r.status_code == 200, r.text
     r = await client.get("/api/estoque-anuncios/produto-anuncio")
     assert r.status_code == 200 and isinstance(r.json()["rows"], list), r.text
+
+    # M-710: os números da linha que acabou de vincular (sem equipe de vendas: sem cerca).
+    r = await client.get("/api/estoque-anuncios/venda?produto_sku=a001&integration_id=x")
+    assert r.status_code == 200 and "estoque_produto" in r.json() and "flex" in r.json(), r.text
 
     # A hora da cópia: só ela, nada mais do que o ERP guarda da referência.
     r = await client.get("/api/estoque-anuncios/copia")
@@ -191,6 +202,19 @@ async def test_quem_tem_equipe_so_le_as_contas_dela(db, client, auth_as, make_us
     corpo = r.json()
     assert [a["integration_id"] for a in corpo["contas"]] == [MINHA]
     assert corpo["rows"][0]["contas"] == {MINHA: {"numero": 3}}
+
+    # M-710: os números da linha vinculada agora, só de uma conta dela; a de fora nem vai ao ERP.
+    antes = len(pedidos)
+    r = await client.get(f"/api/estoque-anuncios/venda?produto_sku=a001&integration_id={DELES}")
+    assert r.status_code == 403 and len(pedidos) == antes, r.text
+    r = await client.get("/api/estoque-anuncios/venda?produto_sku=a001")
+    assert r.status_code == 403 and len(pedidos) == antes, r.text
+    r = await client.get(f"/api/estoque-anuncios/venda?produto_sku=a001&integration_id={MINHA}")
+    assert r.status_code == 200, r.text
+    assert pedidos[-1] == (
+        "/api/erp-local/anuncios/venda",
+        {"produto_sku": "a001", "integration_id": MINHA},
+    )
 
 
 @pytest.mark.asyncio

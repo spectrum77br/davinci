@@ -49,7 +49,7 @@ function linha(o){
 function fake(){
  const f={calls:[],me:VENDEDOR,catalogo:200,captured:'2026-12-11T12:00:00Z',
   rows:[
-   linha({anuncio:'9001',nome_anuncio:'DG088 Celular',sku_anuncio:'dg088',produto_id:'p-dg088',produto_sku:'dg088.ci',produto_nome:'Nome velho da cópia',estoque_anuncio:14,estoque_produto:1,link_id:L1,produto_numero:'dg088'}),
+   linha({anuncio:'9001',nome_anuncio:'DG088 Celular',sku_anuncio:'dg088',produto_id:'p-dg088',produto_sku:'dg088.ci',produto_nome:'Nome velho da cópia',estoque_anuncio:14,estoque_produto:14,link_id:L1,produto_numero:'dg088'}),
    linha({anuncio:'9002',nome_anuncio:'Kit sem vínculo',sku_anuncio:'dg088+a001',estoque_anuncio:0,produto_numero:null}),
   ]};
  f.handle=async(url,options={})=>{
@@ -67,6 +67,7 @@ function fake(){
   if(p==='/api/estoque-anuncios/produto-anuncio')return reply(200,{rows:[{base:'dg088',nome:'Celular DG088 Preto',categoria:'Celular',lotes:['dg088.ci','dg088.pi'],estoque:14,contas:{'i-sh-barbosa':{numero:14,anuncios:1}}}],contas:CONTAS,copia:{captured_at:f.captured,aviso:null}});
   if(p==='/api/estoque-anuncios/releitura'&&method==='POST')return reply(202,{pedido_id:1,captured_at:f.captured});
   if(p==='/api/estoque-anuncios/copia')return reply(200,{snapshot:{captured_at:f.captured}});
+  if(p==='/api/estoque-anuncios/venda')return reply(200,{estoque_produto:3,sem_registro_estoque:false,armazem_flex:null,estoque_flex:null,flex:null});
   if(p==='/api/vinculos/manual'&&method==='POST')return reply(200,{acao:'criado',vinculo:{id:'22222222-2222-4333-8444-555555555555',product_id:body.product_id,integration_id:body.integration_id,external_id:body.external_id,variation_id:body.variation_id,stock:3,last_sync_status:'ok',last_sync_at:'2026-12-11T13:00:00Z',origem:'manual',produto_sku:'dg088.ci+a001.ci',produto_nome:'Kit DG088 + A001',produto_situacao:'A',situacao:'Vinculado',external_sku:'dg088+a001',estoque_virtual_ligado:false,estoque_virtual:null,updated_at:'2026-12-11T13:00:00Z'},situacao:'Vinculado',desfeito_a_mao:false,envio:{status:'ok',enviado:3},estoque_no_anuncio:3,aviso:null,avisos:[]});
   return reply(404,{});
  };
@@ -111,10 +112,12 @@ test('quem vende: as abas Anúncios e Produto x Anúncio na frente das de hoje; 
  // A lista pede por número, com as tags de Cadastros (como no completo).
  const lista=e.f.calls.find(c=>c.path==='/api/estoque-anuncios/lista').params;
  assert.equal(lista.por_numero,'1');assert.equal(lista.tags_envio,'.ci,.pi');
+ // M-710: o Estoque produto é o Estoque de venda do servidor (a soma de todos os armazéns), como no completo.
+ assert.equal(lista.estoque_de_venda,'1');
 
  assert.equal(e.text('9001','Situação'),'Vinculado');
  assert.equal(e.text('9002','Situação'),'Sem vínculo');
- // O Estoque produto é a soma do número no catálogo (9 + 5), não o número velho da cópia; o nome é o do catálogo.
+ // O Estoque produto é o que o servidor manda na lista (M-710: o Estoque de venda); o nome é o do catálogo.
  assert.equal(e.text('9001','Estoque produto'),'14');
  assert.equal(e.t.linhas()[0].estoque_produto,14);
  assert.equal(e.t.nome('dg088.ci'),'Celular DG088 Preto');
@@ -132,6 +135,9 @@ test('quem vende vincula pela aba: o menu lê os produtos pelo DaVinci e grava n
  assert.equal(post.length,1);
  assert.deepEqual(post[0].body,{integration_id:'i-sh-barbosa',external_id:'9002',variation_id:null,product_id:'p-kit'});
  assert.equal(e.text('9002','Situação'),'Vinculado');
+ // M-710: os números da linha que acabou de vincular vêm pelo DaVinci (a conta da equipe), nunca do ERP direto.
+ assert.ok(e.f.calls.some(c=>c.path==='/api/estoque-anuncios/venda'&&c.params.integration_id==='i-sh-barbosa'&&c.params.produto_sku==='dg088.ci+a001.ci'));
+ assert.equal(e.text('9002','Estoque produto'),'3');
  // Por número (as tags de Cadastros chegaram): a célula mostra o número do produto, como no completo.
  assert.equal(e.text('9002','Código do produto'),'dg088+a001 · manual');
  assert.equal(e.text('9002','Estoque anúncio'),'3');
@@ -176,9 +182,9 @@ test('só com a permissão `produtos` (sem Movimentação nem Produtos de consul
  assert.equal(e.text('9001','Estoque produto'),'14');
 });
 
-test('o Estoque não respondeu o catálogo: a lista abre mesmo assim, avisa, e o Estoque produto fica "—"',async()=>{
+test('o Estoque não respondeu o catálogo: a lista abre mesmo assim e avisa; o Estoque produto é o da lista (M-710)',async()=>{
  const e=await setup(null,f=>{f.catalogo=503;}),{d}=e;await e.aba('listings');
  assert.match(d.getElementById('notice').textContent,/O Estoque não respondeu/);
  assert.equal(e.text('9001','Situação'),'Vinculado');
- assert.equal(e.text('9001','Estoque produto'),'—');
+ assert.equal(e.text('9001','Estoque produto'),'14');
 });

@@ -47,6 +47,9 @@ LEITURAS = {
     "produtos": "/api/erp-local/anuncios/produtos",
     "produto-anuncio": "/api/erp-local/produto-anuncio",
     "copia": "/api/erp-local/reference",
+    # M-710: os números da linha que a pessoa acabou de vincular ou desfazer (Estoque produto,
+    # Estoque Flex, Flex), os mesmos da lista; a rota confere a conta na cerca.
+    "venda": "/api/erp-local/anuncios/venda",
 }
 RELEITURA = "/api/erp-local/anuncios/releitura"
 CATALOGO = "/api/erp-local/estoque-consulta"

@@ -123,7 +123,7 @@ const anuNothing=()=>lstNothing(anuTab);
 // DaVinci (/api/estoque-anuncios/*, a permissão `produtos`). Os produtos (nome, situação e saldo: o que as abas
 // usavam do state) vêm do catálogo de lá, relido a cada minuto com a aba na tela, como o state do completo.
 const anuLeve=()=>erpNivel==='movimentacao';
-const ANU_ROTAS_ERP={lista:'/api/erp-local/anuncios',codigos:'/api/erp-local/anuncios/codigos',produtos:'/api/erp-local/anuncios/produtos','produto-anuncio':'/api/erp-local/produto-anuncio',releitura:'/api/erp-local/anuncios/releitura',copia:'/api/erp-local/reference'};
+const ANU_ROTAS_ERP={lista:'/api/erp-local/anuncios',codigos:'/api/erp-local/anuncios/codigos',produtos:'/api/erp-local/anuncios/produtos','produto-anuncio':'/api/erp-local/produto-anuncio',releitura:'/api/erp-local/anuncios/releitura',copia:'/api/erp-local/reference',venda:'/api/erp-local/anuncios/venda'};
 const anuRota=nome=>anuLeve()?`/api/estoque-anuncios/${nome}`:ANU_ROTAS_ERP[nome];
 // A marca de "os produtos mudaram": o state do ERP no completo, o catálogo no outro nível.
 const anuEpoca=()=>anuLeve()?erpCatalogo?.lido||null:stateAt;
@@ -880,14 +880,15 @@ function anuLinkedFields(row,v){
   desfeito_a_mao:false,antes_sku:v.produto_situacao==='E'?sku:null,motivo:null};
 }
 // M-710: os números do servidor da linha vinculada ou desfeita agora (Estoque produto, Estoque Flex e Flex, os
-// mesmos da lista: GET /api/erp-local/anuncios/venda, só lê), na sobreposição (campos.venda). O Flex lido na loja é
+// mesmos da lista: GET /api/erp-local/anuncios/venda, ou /api/estoque-anuncios/venda fora do nível completo; só lê),
+// na sobreposição (campos.venda). O Flex lido na loja é
 // do anúncio e fica o da cópia. null = sem resposta do ERP: na gravação os três ficam "—"; na releitura, ficam os de antes.
 const ANU_VENDA_VAZIA={estoque_produto:null,sem_registro_estoque:false,estoque_flex:null,flex:null};
 async function anuVendaLer(row,campos){
  const sku=campos.situacao==='Vinculado'&&campos.produto_sku||'';
  try{
   const p=new URLSearchParams({produto_sku:String(sku),integration_id:String(row.chave?.integration_id??row.integration_id??'')});
-  const r=await fetch('/api/erp-local/anuncios/venda?'+p,{headers:{Accept:'application/json'}}),d=r.ok?await r.json().catch(()=>null):null;
+  const r=await fetch(anuRota('venda')+'?'+p,{headers:{Accept:'application/json'}}),d=r.ok?await r.json().catch(()=>null):null;
   if(!d||typeof d!=='object')return null;
   return {estoque_produto:anuNum(d.estoque_produto),sem_registro_estoque:d.sem_registro_estoque===true,armazem_flex:d.armazem_flex??null,estoque_flex:anuNum(d.estoque_flex),flex:d.flex??null};
  }catch(_){return null;}

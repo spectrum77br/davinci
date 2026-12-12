@@ -42,6 +42,17 @@ async def lista(request: Request, user: Ver, session: Sessao) -> JSONResponse:
     return await _ler("lista", request, await svc.cerca_da_pessoa(session, user))
 
 
+@router.get("/venda")
+async def venda(request: Request, user: Ver, session: Sessao) -> JSONResponse:
+    """M-710: Estoque produto, Estoque Flex e Flex da linha que a pessoa acabou de vincular ou
+    desfazer (a cópia traz o vínculo depois), como GET /api/erp-local/anuncios/venda. Só de uma
+    conta da equipe de quem pede: a de fora não vai ao ERP."""
+    cerca = await svc.cerca_da_pessoa(session, user)
+    if cerca is not None and request.query_params.get("integration_id", "") not in cerca.contas:
+        raise HTTPException(403, detail={"code": "fora_da_equipe"})
+    return await _ler("venda", request)
+
+
 @router.get("/codigos")
 async def codigos(request: Request, _user: Ver) -> JSONResponse:
     """Os códigos do Filtrar de Código do anúncio / Código do produto."""
