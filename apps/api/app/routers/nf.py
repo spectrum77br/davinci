@@ -808,7 +808,8 @@ def _sql_faturamento(data_expr: str, janela: str):
     """O SELECT do painel com a data da linha e o recorte de datas trocáveis (M-807). A janela de
     `dias` de sempre é `_FATURAMENTO_SQL`. `data_expr` e `janela` são sempre as constantes deste
     arquivo (nunca texto de quem chama); os valores vão por parâmetro. M-772: sai o VALUES fixo dos
-    nomes; a linha traz o código (`plataforma_codigo`) e o nome vem do cadastro (`_com_plataforma`)."""
+    nomes; a linha traz o código (`plataforma_codigo`) e o nome vem do cadastro
+    (`_com_plataforma`)."""
     return text(
         f"""
     SELECT * FROM (

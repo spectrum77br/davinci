@@ -52,6 +52,7 @@ from app.services import nf_falta_duimp_ncm as regra
 from app.services import nf_segurar_duimp_ncm as seg
 from app.services.nf_auto_enfileirar import run_auto_enfileirar_nf
 from app.services.nf_recuperar import run_recuperar_nf
+from app.services.plataformas import plataformas_do_cadastro
 from tests.conftest import _test_engine
 
 
@@ -501,9 +502,14 @@ async def test_desligadas_o_mesmo_numero_de_consultas_de_hoje(
     monkeypatch.setattr(seg, "separar", reais["separar"])
     chaves("desligado", "valor errado")
     assert await _volta() == hoje
+    # M-772 (Prévia 144): o Painel lê também o cadastro de Plataformas (o nome de cada linha); a
+    # leitura dele é medida à parte. Da M-302, desligada, nenhuma consulta a mais.
+    with _Contador() as c:
+        await plataformas_do_cadastro(db)
+    leitura_do_cadastro = c.n
     with _Contador() as c:
         r = await client.get(_PAINEL)
-    assert r.status_code == 200 and c.n == 1
+    assert r.status_code == 200 and c.n == 1 + leitura_do_cadastro
 
 
 # ── robô da NF ──────────────────────────────────────────────────────────────────

@@ -56,6 +56,9 @@ CHAVES_DE_ANTES = {
     "erro_etiqueta",
     "status_impressao",
     "erro_impressao",
+    # M-772 (Prévia 144): o código da plataforma da conta vai em toda linha (a chave do filtro da
+    # tela); `plataforma` é o Nome de Cadastros › Contas › Plataforma.
+    "plataforma_codigo",
 }
 CHAVES_NOVAS = {"sku", "produto", "valor", "data_envio"}
 
