@@ -313,7 +313,8 @@ async function load() {
     api<Row[]>(`/api/nf-cadastro/faturamento?por=${por}&de=${i.de}&ate=${i.ate}&limit=${LIMITE}`),
     veNotas.value ? lerNotas(por, i.de, i.ate) : Promise.resolve([] as NotaLinha[]),
     // M-772: o cadastro de Plataformas lido antes de juntar (o nome dos enviados só da Notas fiscais).
-    cadastroPlataformas.carregar(false),
+    // Espera no máximo 3 s: se /api/plataformas não responder, a tabela sai com a lista de agora.
+    Promise.race([cadastroPlataformas.carregar(false), new Promise<void>((ok) => setTimeout(ok, 3000))]),
   ])
   if (minha !== leitura) return // outra leitura (Data trocada) já começou
   if (fat.status === 'rejected') {

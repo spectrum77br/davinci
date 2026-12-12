@@ -208,3 +208,17 @@ def test_the_copy_is_refused_with_a_field_out_of_the_projection():
     bad = capture(contas_equipe=[{**conta("c1", "temu", "x", "3"), "user_id": "u"}])
     with pytest.raises(Exception, match="projeção"):
         erp_reference.validate_reference(bad)
+
+
+def test_m758_renomear_no_cadastro_nao_muda_a_equipe():
+    """M-758 (Prévia 144): o Nome do cadastro Plataforma só muda o que se VÊ. A busca da equipe
+    pelo nome da conta (e com ela a cerca de quem vê o pedido) segue os nomes fixos de antes."""
+    contas = [
+        {"platform": "ml", "name": "Mercado Livre Eron 2", "team": "3", "archived": False},
+        {"platform": "tiktok", "name": "TikTok Shop Kfa", "team": "5", "archived": False},
+    ]
+    achadas = store_sales_filtros._contas_equipe(contas)["nome"]
+    assert achadas[("ml", "eron2")] == "3"
+    assert achadas[("tiktok", "kfa")] == "5"
+    assert "meli" not in "".join(k for _p, k in achadas)
+    assert store_sales_filtros._conta_names("ml", "ML Eron 2") == ["mleron2", "eron2"]

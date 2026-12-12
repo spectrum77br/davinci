@@ -542,14 +542,30 @@ def _conta_platform(value):
     return CONTA_PLATFORMS.get(key, key)
 
 
-def _conta_names(platform, name, plataformas=None):
+# The names written in front of an account's name that the team lookup recognises. Fixed on
+# purpose (the rule from before the Plataforma register, M-756): the team, and with it the fence
+# of who sees the order, does not change when someone renames a platform in the register. The
+# code stays the key; only what is SHOWN follows the register.
+CONTA_ROTULOS = {
+    "aliexpress": "AliExpress",
+    "amazon": "Amazon",
+    "carrefour": "Carrefour",
+    "magalu": "Magalu",
+    "ml": "Mercado Livre",
+    "netshoes": "Netshoes",
+    "shein": "Shein",
+    "shopee": "Shopee",
+    "temu": "Temu",
+    "tiktok": "TikTok",
+}
+
+
+def _conta_names(platform, name):
     """The keys a name answers by: no case, no space; and without the platform written in front
-    ("ML Eron 2" = the Conta "eron2" of ml). The platform's name is the one of the Plataforma
-    register (M-756; `plataformas`, the ERP's copy)."""
+    ("ML Eron 2" = the Conta "eron2" of ml). The names in front are the fixed ones above."""
     whole = "".join(str(name or "").casefold().split())
     keys = [whole] if whole else []
-    nome = nome_da_plataforma(platform, plataformas, padrao="") if plataformas else ""
-    labels = {platform, _conta_key(nome)} - {""}
+    labels = {platform, _conta_key(CONTA_ROTULOS.get(platform, ""))} - {""}
     labels.update(written for written, key in CONTA_PLATFORMS.items() if key == platform)
     for label in sorted(labels, key=len, reverse=True):
         if whole.startswith(label):
@@ -559,7 +575,7 @@ def _conta_names(platform, name, plataformas=None):
     return keys
 
 
-def _contas_equipe(contas, plataformas=None):
+def _contas_equipe(contas):
     """The team by store code and by (platform, name). An active Conta comes before an archived
     one; two Contas of the same kind with the same key and different teams give no team (None:
     it is not guessed)."""
@@ -574,7 +590,7 @@ def _contas_equipe(contas, plataformas=None):
             if code:
                 codes.setdefault(code, set()).add(team)
             platform = _conta_platform(conta.get("platform"))
-            for key in _conta_names(platform, conta.get("name"), plataformas):
+            for key in _conta_names(platform, conta.get("name")):
                 names.setdefault((platform, key), set()).add(team)
         for found, seen in ((by_code, codes), (by_name, names)):
             for key, teams in seen.items():
@@ -593,7 +609,7 @@ def _equipe(src, channel, store, name):
     if team:
         return team
     platform = _conta_platform(channel)
-    for key in _conta_names(platform, name, src.get("plataformas")):
+    for key in _conta_names(platform, name):
         team = contas["nome"].get((platform, key))
         if team:
             return team
@@ -649,7 +665,7 @@ def _sources(db, before=None):
         "display": _parsed(display_raw, before.get("display_raw", {}), before.get("display", {})),
         "teams": teams,
         "by_code": by_code,
-        "contas": _contas_equipe(_reference(db, "contas_equipe"), plataformas),
+        "contas": _contas_equipe(_reference(db, "contas_equipe")),
         "plataformas": plataformas,
         "tracking_raw": tracking_raw,
         "tracking": _parsed(
