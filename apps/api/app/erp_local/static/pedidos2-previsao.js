@@ -129,7 +129,7 @@ function pvPrevIcone(s){
 function pvPrevBotoes(){
  if(pvPrevFechada())return '';
  pvPrevEnsure();pvPrevDesenhado=pvPrevRetrato();
- const envio=pvPrevComEnvio(),vale=pvPrevVale(),fora=vale&&pvPrev.semIcone>0?` Fora dos dois números: ${pvPrev.semIcone===1?'1 pedido Em aberto':`${qty(pvPrev.semIcone)} pedidos Em aberto`} sem ícone (sem prazo da plataforma, como Magalu e Temu; prazo vencido há mais de 2 dias; ou Mercado Livre ainda sem a leitura do prazo).`:'';
+ const envio=pvPrevComEnvio(),vale=pvPrevVale(),fora=vale&&pvPrev.semIcone>0?` Fora dos dois números: ${pvPrev.semIcone===1?'1 pedido Em aberto':`${qty(pvPrev.semIcone)} pedidos Em aberto`} sem ícone (sem prazo da plataforma, como Magalu e Temu; prazo vencido há mais de 2 dias; ou Mercado Livre com o prazo em dia futuro e sem a agenda do envio).`:'';
  return PV_PREV_GRUPOS.map(([chave,nome])=>{
   const g=pvPrev.state==='ok'?pvPrev.grupos.get(chave):null,ligado=pvPrevFiltro===chave&&!envio;
   if(!g&&!ligado)return '';

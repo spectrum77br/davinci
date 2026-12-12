@@ -134,7 +134,7 @@ test('the bar gains "Liberados (N)" and "Em previsão (N)" with the server count
  assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Envio','Liberados (3)','Em previsão (1)','Data','Layout','Excel','Atualizar']);
  assert.deepEqual(e.botoes(),[['Liberados (3)','false',false],['Em previsão (1)','false',false]]);
  assert.match(e.botao('liberado').title,/já liberou para enviar/);assert.match(e.botao('previsao').title,/Mercado Livre ainda segura/);
- assert.match(e.botao('liberado').title,/Fora dos dois números: 2 pedidos Em aberto sem ícone \(sem prazo da plataforma, como Magalu e Temu; prazo vencido há mais de 2 dias; ou Mercado Livre ainda sem a leitura do prazo\)\.$/,'o que ficou de fora é dito');
+ assert.match(e.botao('liberado').title,/Fora dos dois números: 2 pedidos Em aberto sem ícone \(sem prazo da plataforma, como Magalu e Temu; prazo vencido há mais de 2 dias; ou Mercado Livre com o prazo em dia futuro e sem a agenda do envio\)\.$/,'o que ficou de fora é dito');
  assert.ok(e.botao('liberado').querySelector('svg')&&e.botao('previsao').querySelector('svg'));
  const antes={situacoes:[6],offset:0,limit:50};
  assert.deepEqual(e.ultima(),antes);const lidas=e.listas().length;
