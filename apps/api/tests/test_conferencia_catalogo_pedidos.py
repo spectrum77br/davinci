@@ -197,7 +197,10 @@ async def test_fotografia_contagem_e_liberação_por_sku_autorizado(
     assert await conferencia() == [3, 0, 0]
     assert (await client.get("/api/estoque/envios")).status_code == 409
     assert (await tic("fora.ci")).status_code == 403
-    assert (await tic("antigo.pi")).status_code == 403
+    # 12/12/2026: o que só o espelho tem também está na lista da Movimentação da pessoa (a tag é
+    # dela): o ✓ vale (tests/test_conferir_movimentacao_1212.py), sem fotografia do catálogo e sem
+    # entrar na conta do dia, que é a do catálogo.
+    assert (await tic("antigo.pi")).status_code == 200
     for sku in ("peca.pi", "kit.pi", "nulo.pi"):
         r = await tic(sku)
         assert r.status_code == 200, r.text

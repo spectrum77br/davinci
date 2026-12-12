@@ -40,7 +40,11 @@ const MOV_DICA_DIAS='Escolha um dia para conferir',MOV_DICA_TAG='Clique na tag p
 const MOV_SEM_ACESSO='Você não tem acesso à Movimentação.',MOV_SEM_EDITAR='Sem permissão para conferir';
 const movSo=()=>typeof erpNivel!=='undefined'&&erpNivel==='movimentacao';
 const movSemAcessoStatus=s=>s===401||s===403;
-const MOV_SEM_ACESSO_CODIGOS=['not_active','no_stock_tag','tag_not_allowed'];
+// 12/12/2026 (Eduardo: "o pessoal dos armazéns não está conseguindo conferir"): um código recusado no Conferido
+// (403 tag_not_allowed) é só daquele código — a lista fica, a caixinha volta e a linha avisa (movAvisos). A lista
+// some só quando o acesso acabou de verdade: 401 (a sessão caiu), suspenso (not_active) ou sem tag (no_stock_tag).
+const MOV_SEM_ACESSO_CODIGOS=['not_active','no_stock_tag'];
+const MOV_AVISO='Não gravou',MOV_FORA_DA_TAG='Este código não é das suas tags: não foi conferido.';
 // A Data abre em "Hoje"; o atalho marcado refaz De e Até a cada leitura (o dia vira).
 let movAtalho='hoje',movDe='',movAte='',movInvalida=false;
 // A lista: as linhas lidas (null = ainda não), o período delas (movLido), a chave pedida, o erro.
@@ -64,6 +68,9 @@ let movQuadro=null,movQuadroSeq=0;
 const movConferindo=new Map();
 // M-385: as marcas feitas depois que a leitura da lista saiu (a resposta dela pode vir sem elas).
 let movMarcas=new Map();
+// 12/12/2026: o Conferido recusado ou sem resposta de cada código (sku → o motivo): a linha mostra "Não gravou" embaixo
+// da caixinha até o próximo clique nela, o Atualizar ou outra Data.
+const movAvisos=new Map();
 // M-383 (03/12/2026): as tags de envio da resposta (A–Z) e as linhas da página que está na tela. M-386: e as da
 // lista filtrada inteira (o contador).
 let movTags=[],movPagina=[],movLista=[];
@@ -240,7 +247,7 @@ function movEnsure(){
  movLerLista(movDe,movAte);
 }
 async function movLerLista(de,ate){
- movChave=`${de}|${ate}`;const seq=++movSeq,marcas=movMarcas=new Map(movConferindo);movCarregando=true;movErro='';
+ movChave=`${de}|${ate}`;const seq=++movSeq,marcas=movMarcas=new Map(movConferindo);movCarregando=true;movErro='';movAvisos.clear();
  let linhas=null,tags=[],semAcesso=false;
  try{
   const r=await movLer(`/api/estoque/movimentacao?${new URLSearchParams({de,ate})}`),d=await r.json().catch(()=>null);
@@ -336,20 +343,21 @@ async function movConferir(sku,marcar){
  const r=movLinhaDo(sku),lido=movLido;
  if(movSo()&&!erpPessoa?.editar){movRender();return;}
  if(!r||!lido||lido.de!==lido.ate||movConferindo.has(sku)||!movPagina.some(l=>movCodigo(l)===r)){movRender();return;}
- const antes=r.conferido,marca={dia:lido.de,marcar},marcaAntes=movMarcas.get(sku);r.conferido=marcar;movConferindo.set(sku,marca);movMarcas.set(sku,marca);movMarcaReler();movRender();
+ const antes=r.conferido,marca={dia:lido.de,marcar},marcaAntes=movMarcas.get(sku);r.conferido=marcar;movConferindo.set(sku,marca);movMarcas.set(sku,marca);movAvisos.delete(sku);movMarcaReler();movRender();
  let erro='';
  try{
   const p=new URLSearchParams({section:'estoque',reference_id:sku,reference_date:lido.de,conferido:String(marcar)});
   const resp=await fetch(`/api/estoque/check?${p}`,{method:'POST',credentials:'same-origin',headers:{Accept:'application/json'}});
-  if(!resp.ok){const d=await resp.json().catch(()=>null);erro=resp.status===403?'Sem permissão para conferir.':davinciErrorText(d,resp.status,false);
-   // M-258 item 9: no nível só Movimentação, o ✓ também mostra que o acesso acabou (401; 403 de suspenso, sem tag ou
-   // tag que não cobre mais o SKU). O 403 "forbidden" (sem "editar") continua só o aviso.
-   if(movSo()&&(resp.status===401||resp.status===403&&MOV_SEM_ACESSO_CODIGOS.includes(d?.detail?.code))){movConferindo.delete(sku);movSemAcesso();movRender();return;}}
+  if(!resp.ok){const d=await resp.json().catch(()=>null),codigo=d?.detail?.code;
+   erro=resp.status===403?(codigo==='tag_not_allowed'?MOV_FORA_DA_TAG:'Sem permissão para conferir.'):davinciErrorText(d,resp.status,false);
+   // M-258 item 9: no nível só Movimentação, o ✓ também mostra que o acesso acabou (401; 403 de suspenso ou sem tag).
+   // 12/12/2026: o 403 tag_not_allowed (este código) e o "forbidden" (sem "editar") ficam só no aviso, na linha.
+   if(movSo()&&(resp.status===401||resp.status===403&&MOV_SEM_ACESSO_CODIGOS.includes(codigo))){movConferindo.delete(sku);movSemAcesso();movRender();return;}}
  }catch(_){erro='Sem resposta do DaVinci. Tente de novo.';}
  movConferindo.delete(sku);
  const atual=movLinhaDo(sku),mesmoDia=movLido&&movLido.de===lido.de&&movLido.ate===lido.ate;
- // M-385: a recusada sai das marcas, e a de antes dela, que foi aceita, continua valendo.
- if(erro){if(marcaAntes)movMarcas.set(sku,marcaAntes);else movMarcas.delete(sku);if(atual&&mesmoDia)atual.conferido=antes;message(erro,true);}
+ // M-385: a recusada sai das marcas, e a de antes dela, que foi aceita, continua valendo. 12/12/2026: e a linha avisa.
+ if(erro){if(marcaAntes)movMarcas.set(sku,marcaAntes);else movMarcas.delete(sku);if(atual&&mesmoDia){atual.conferido=antes;movAvisos.set(sku,erro);}message(erro,true);}
  else if(atual&&mesmoDia)atual.conferido=marcar;
  movRender();movMarcaReler();
 }
@@ -377,7 +385,10 @@ function movConferidoCelula(l,cls){
  // vazia) e nunca grava. Sem disabled, para ficar na cor do tema; o clique nela não faz nada.
  const alvo=r?`data-mov-conferir="${esc(r.sku)}"`:`data-mov-travada="${esc(l.chave)}"${l.parcial?' data-mov-parcial':''}`;
  const trava=semEditar||!umDia||r&&movConferindo.has(r.sku)?'disabled':r?'':'aria-disabled="true"';
- return `<td class="${cls} mov-conferido"${dica}><input type="checkbox" ${alvo} aria-label="Conferido: ${esc(r?r.sku:movNumeroTexto(l))}" ${(r||l).conferido?'checked':''} ${trava}${dica}></td>`;
+ // 12/12/2026: o Conferido que não gravou (recusado ou sem resposta) avisa na própria linha; o motivo fica no title.
+ const recusa=(r?[r]:l.codigos).map(c=>movAvisos.get(c.sku)).find(Boolean);
+ const aviso=recusa?` <span class="mov-aviso" data-mov-aviso="${esc(r?r.sku:l.chave)}" title="${esc(recusa)}">${MOV_AVISO}</span>`:'';
+ return `<td class="${cls} mov-conferido"${dica}><input type="checkbox" ${alvo} aria-label="Conferido: ${esc(r?r.sku:movNumeroTexto(l))}" ${(r||l).conferido?'checked':''} ${trava}${dica}>${aviso}</td>`;
 }
 // M-383: o Disponível (Saldo − Reserva) do código de cada tag ("—" sem código) e a soma de todos os códigos
 // da linha, também os fora das tags. M-384: o clique na tag mostra só ela na linha; no Total, volta.

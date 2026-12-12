@@ -76,7 +76,8 @@ function fake(){
    r=f.listaStatus===200?reply(200,f.tags?{data:rows,periodo:{de:params.de,ate:params.ate},tags_envio:f.tags}:f.envelope?{produtos:rows}:rows):reply(f.listaStatus,{detail:{code:'erp_fora',message:'Não foi possível ler a movimentação.'}});
   }else if(u.pathname==='/api/estoque/movimentacao/entradas')r=f.quadroStatus===200?reply(200,ENTRADAS[params.sku]||[]):reply(f.quadroStatus,{});
   else if(u.pathname==='/api/estoque/movimentacao/saidas')r=f.quadroStatus===200?reply(200,SAIDAS[params.sku]||[]):reply(f.quadroStatus,{});
-  else if(u.pathname==='/api/estoque/check'&&method==='POST')r=f.checkStatus===200?reply(200,{ok:true}):reply(f.checkStatus,{detail:f.checkStatus===403?{code:f.checkCodigo||'forbidden'}:f.checkStatus===401?{code:'unauthenticated'}:'erro'});
+  // 12/12/2026: f.checkPor(params) → [status, code] de um código só (sem ele, ou null, valem checkStatus e checkCodigo).
+  else if(u.pathname==='/api/estoque/check'&&method==='POST'){const [st,cod]=f.checkPor?.(params)||[f.checkStatus,f.checkCodigo];r=st===200?reply(200,{ok:true}):reply(st,{detail:st===403?{code:cod||'forbidden'}:st===401?{code:'unauthenticated'}:'erro'});}
   // 05/12/2026: a aba Produtos só para consultar.
   else if(u.pathname==='/api/estoque/consulta')r=f.consultaStatus?reply(f.consultaStatus,{}):reply(200,{data:f.consulta||[],tags_envio:f.consultaTags||[]});
   // M-258: o /api/auth/me decide o nível atrás do portão (f.meStatus 0 = sem resposta).
@@ -1467,9 +1468,12 @@ test('M-258 + M-304 item 8: quem só tem a Movimentação não abre o cadastro (
  assert.match(w.location.hash,/^#products$/);
 });
 
-test('M-258 item 9: o ✓ também mostra que o acesso acabou (401; 403 de suspenso, sem tag, tag de fora); sem "editar" (forbidden) só avisa',async()=>{
- const marcar=async(e,sku)=>{const c=e.d.querySelector(`[data-mov-conferir="${sku}"]`);c.checked=true;c.dispatchEvent(new e.w.Event('change',{bubbles:true}));await settle();};
- for(const [status,codigo] of [[401,null],[403,'not_active'],[403,'no_stock_tag'],[403,'tag_not_allowed']]){
+const marcarPortao=async(e,sku,valor=true)=>{const c=e.d.querySelector(`[data-mov-conferir="${sku}"]`);c.checked=valor;c.dispatchEvent(new e.w.Event('change',{bubbles:true}));await settle();};
+// 12/12/2026 (Eduardo: "o pessoal dos armazéns não está conseguindo conferir"): o 403 tag_not_allowed é de UM código e não
+// tira mais a lista (o teste dele vem logo depois deste).
+test('M-258 item 9: o ✓ também mostra que o acesso acabou (401; 403 de suspenso, sem tag); sem "editar" (forbidden) só avisa',async()=>{
+ const marcar=marcarPortao;
+ for(const [status,codigo] of [[401,null],[403,'not_active'],[403,'no_stock_tag']]){
   const e=await setupPortao(EU);e.f.checkStatus=status;e.f.checkCodigo=codigo;
   e.cell('a001.pi','Entrada').querySelector('button').click();await settle();
   await marcar(e,'a001.pi');
@@ -1481,6 +1485,45 @@ test('M-258 item 9: o ✓ também mostra que o acesso acabou (401; 403 de suspen
  assert.equal(e.d.querySelector('[data-mov-sem-acesso]'),null);assert.ok(e.d.querySelector('table.mov-grid'));
  assert.equal(e.d.getElementById('notice').textContent,'Sem permissão para conferir.');
  assert.ok(!e.d.querySelector('[data-mov-conferir="a001.pi"]').checked,'volta como estava');
+});
+
+test('12/12: um código recusado no Conferido (403 tag_not_allowed) não some com a lista — a caixinha volta, a linha avisa e as outras seguem',async()=>{
+ const e=await setupPortao(EU),{d,f}=e,caixa=sku=>d.querySelector(`[data-mov-conferir="${sku}"]`),aviso=sku=>d.querySelector(`[data-mov-aviso="${sku}"]`);
+ e.skus=()=>[...d.querySelectorAll('table.mov-grid tbody tr[data-mov-row]')].map(tr=>tr.dataset.movRow);
+ e.notice=()=>d.getElementById('notice').textContent;
+ const linhasAntes=e.skus();assert.equal(linhasAntes.length,100,'a 1ª página inteira');assert.equal(e.count(),'125 produtos · 0 conferidos');
+ e.cell('a001.pi','Entrada').querySelector('button').click();await settle();
+ assert.ok(d.querySelector('[data-mov-quadro]'),'o quadro aberto');
+ // Só o a001.pi é recusado (como o a1002.pi do paris em 12/12); os outros gravam.
+ f.checkPor=p=>p.reference_id==='a001.pi'?[403,'tag_not_allowed']:null;
+ await marcarPortao(e,'a001.pi');
+ assert.equal(d.querySelector('[data-mov-sem-acesso]'),null,'nada de "Você não tem acesso à Movimentação."');
+ assert.ok(d.querySelector('table.mov-grid'),'a lista fica');assert.deepEqual(e.skus(),linhasAntes,'com todas as linhas');
+ assert.ok(d.querySelector('[data-mov-quadro]'),'e o quadro aberto também');
+ assert.equal(caixa('a001.pi').checked,false,'a caixinha volta como estava');assert.equal(caixa('a001.pi').disabled,false,'e pode ser clicada de novo');
+ assert.equal(aviso('a001.pi').textContent,'Não gravou');
+ assert.equal(aviso('a001.pi').title,'Este código não é das suas tags: não foi conferido.');
+ assert.ok(e.cell('a001.pi','Conferido').contains(aviso('a001.pi')),'o aviso fica na célula do Conferido da linha');
+ assert.equal(e.notice(),'Este código não é das suas tags: não foi conferido.');
+ assert.equal(e.count(),'125 produtos · 0 conferidos');
+ // O próximo código grava normalmente; o aviso do recusado fica.
+ await marcarPortao(e,'c900');
+ assert.equal(caixa('c900').checked,true);assert.equal(aviso('c900'),null);assert.equal(e.count(),'125 produtos · 1 conferido');
+ assert.ok(aviso('a001.pi'),'o aviso do recusado continua');
+ // Erro de outro tipo (500) também só avisa na linha.
+ f.checkPor=p=>p.reference_id==='c900'?[500,null]:null;
+ await marcarPortao(e,'c900',false);
+ assert.equal(caixa('c900').checked,true,'volta a marcado');assert.equal(aviso('c900').title,'erro');
+ assert.ok(d.querySelector('table.mov-grid'));assert.equal(d.querySelector('[data-mov-sem-acesso]'),null);
+ // Aceito no clique seguinte: o aviso sai.
+ f.checkPor=null;await marcarPortao(e,'a001.pi');
+ assert.equal(caixa('a001.pi').checked,true);assert.equal(aviso('a001.pi'),null);assert.equal(e.count(),'125 produtos · 2 conferidos');
+ // O Atualizar relê a lista e limpa os avisos.
+ d.querySelector('[data-mov-atualizar]').click();await settle();
+ assert.equal(d.querySelector('[data-mov-aviso]'),null);
+ // A sessão que caiu (401) e o sem tag continuam tirando a lista (o teste de cima).
+ f.checkPor=()=>[401,null];await marcarPortao(e,'b001.8');
+ assert.equal(d.querySelector('[data-mov-sem-acesso]')?.textContent,'Você não tem acesso à Movimentação.');
 });
 
 test('M-258: o link do endereço (#products/CÓDIGO) só parte depois do nível — o "Tentar de novo" tardio ainda abre o produto',async()=>{

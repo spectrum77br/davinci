@@ -65,7 +65,13 @@ from app.models.logistica import Logistica
 from app.models.nf import NfEtiquetaArquivo
 from app.models.stock_check import StockCheck
 from app.models.stock_movement import StockMovement
-from app.services import acesso_colunas, erp_acesso, pedido_armazem, pedidos_estoque_catalogo
+from app.services import (
+    acesso_colunas,
+    erp_acesso,
+    estoque_movimentacao,
+    pedido_armazem,
+    pedidos_estoque_catalogo,
+)
 from app.services.bling_situacoes import (
     SITUACOES_ENVIADO_ETIQUETA_STR as _SITUACOES_ENVIADO_ETIQUETA,
 )
@@ -2511,19 +2517,27 @@ async def conferir_estoque_lote(
         raise HTTPException(422, detail={"code": "conferencia_lote_somente_hoje"})
     skus = set(body.skus)
     fotos = {p["sku"]: p for p in await pedidos_estoque_catalogo.da_equipe(session, user)}
-    if not skus.issubset(fotos):
+    # 12/12/2026: e o que só a lista da Movimentação mostra (a mesma regra do ✓ de um código),
+    # com o saldo que ela mostra e sem fotografia do catálogo.
+    da_lista = await estoque_movimentacao.na_lista(session, user, skus - fotos.keys())
+    if not skus <= fotos.keys() | da_lista.keys():
         raise HTTPException(403, detail={"code": "tag_not_allowed"})
+
+    def _linha(sku: str) -> dict:
+        foto = fotos.get(sku)
+        if foto is not None:
+            saldo, reserva = _inteiro_legado(foto["disponivel"]), _inteiro_legado(foto["reserva"])
+        else:
+            saldo, reserva = da_lista[sku]
+        return {
+            "user_id": user.id, "section": "estoque", "reference_date": body.reference_date,
+            "reference_id": sku, "conferido": True, "estoque_catalogo": foto,
+            "saldo_virtual": saldo, "reserved": reserva,
+        }
+
     # Ordem estável para lotes concorrentes. Um commit único, inclusive acima do limite
     # de parâmetros por comando do Postgres. Repetir o lote preserva o primeiro ✓.
-    linhas = [
-        {
-            "user_id": user.id, "section": "estoque", "reference_date": body.reference_date,
-            "reference_id": sku, "conferido": True, "estoque_catalogo": fotos[sku],
-            "saldo_virtual": _inteiro_legado(fotos[sku]["disponivel"]),
-            "reserved": _inteiro_legado(fotos[sku]["reserva"]),
-        }
-        for sku in sorted(skus)
-    ]
+    linhas = [_linha(sku) for sku in sorted(skus)]
     for inicio in range(0, len(linhas), 1000):
         stmt = pg_insert(StockCheck).values(linhas[inicio:inicio + 1000])
         await session.execute(stmt.on_conflict_do_update(
@@ -2557,9 +2571,13 @@ async def toggle_estoque_check(
     migrado = pedidos_estoque_catalogo.usa_catalogo(user)
     if section == "estoque" and migrado and reference_date == datetime.now(_BRT).date():
         fotos = await pedidos_estoque_catalogo.da_equipe(session, user, sku=reference_id)
-        if not fotos:
+        if fotos:
+            fotografia = fotos[0]
+        elif reference_id not in await estoque_movimentacao.na_lista(session, user, [reference_id]):
             raise HTTPException(403, detail={"code": "tag_not_allowed"})
-        fotografia = fotos[0]
+        # 12/12/2026: o que só a lista da Movimentação mostra (excluído no ERP, sem armazém ou fora
+        # do ERP) também se confere, com o saldo que a lista mostra (o do Controle de Estoque, como
+        # antes do catálogo, logo abaixo) e sem fotografia do catálogo: nada de saldo inventado.
     elif section == "estoque" and (migrado or user.role != UserRole.ADMIN):
         tags = _resolve_tags(user, None)
         if migrado:

@@ -200,6 +200,31 @@ def _onde_produtos(tags: list[str] | None) -> list:
     return onde
 
 
+async def na_lista(session: AsyncSession, user: User, skus) -> dict[str, tuple[int, int]]:
+    """Os códigos de `skus` (o código exato, como a lista os manda) que a lista desta aba mostra
+    a `user` — a mesma cerca de `_produtos_e_pedidos` (`_onde_produtos` com as tags dele): {sku:
+    (saldo disponível, reserva)}, os do Controle de Estoque, que a lista mostra (Saldo = a soma
+    dos dois, Reserva = a reserva). Fora da lista, fica de fora (o chamador recusa).
+    12/12/2026 (Eduardo: "o pessoal dos armazéns não está conseguindo conferir o estoque em
+    Movimentação"): o Conferido de HOJE só aceitava o que o catálogo do ERP devolve; a lista mostra
+    também o que o ERP não tem ativo (excluído, sem armazém) ou nem tem. O serviço que a lista
+    esconde (só o ERP sabe o tipo) passa aqui, dentro das tags da pessoa: não é visto, não pesa."""
+    codigos = sorted({s for s in skus if isinstance(s, str) and s})
+    if not codigos:
+        return {}
+    tags = tags_do_usuario(user)  # sem tag: 403 no_stock_tag, como a lista
+    out: dict[str, tuple[int, int]] = {}
+    for inicio in range(0, len(codigos), 1000):  # o lote vai até 20 mil códigos
+        linhas = await session.execute(
+            select(Product.sku, Product.stock, Product.reserved_stock)
+            .where(and_(*_onde_produtos(tags)), Product.sku.in_(codigos[inicio : inicio + 1000]))
+            .order_by(Product.sku)
+        )
+        for p in linhas:
+            out.setdefault(p.sku, (int(p.stock or 0), int(p.reserved_stock or 0)))
+    return out
+
+
 def _no_erp(sku: str, erp: dict[str, dict], minusculos: dict[str, list[str]]) -> dict | None:
     """O produto como o ERP o guarda: o mesmo código, ou o único que só muda nas maiúsculas
     (a mesma regra de erp_local/movement_report.code)."""
