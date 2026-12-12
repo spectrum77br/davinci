@@ -1501,6 +1501,74 @@ async def test_m515_descricao_da_mala_na_lista(
 
 
 @pytest.mark.asyncio
+async def test_m639_kit_de_malas_descricao_gravada_e_titulo_limpo_de_kit(
+    db, client, auth_as, erp, cena, variantes
+):
+    """M-639: o kit de malas (kind "kit" no ERP) mostra o nome gravado; o título limpo, só para a
+    busca, continua o de kit ("Kit Malas tamanho …") e o da mala simples ("Mala tamanho …")."""
+    from sqlalchemy import select
+
+    mala = CentroCusto(nome="Mala")
+    db.add(mala)
+    await db.flush()
+    tipo = await db.scalar(
+        select(ProdutoCadastroTipo.id).where(ProdutoCadastroTipo.chave == CHAVE_MODELO)
+    )
+    listrada = ProdutoCadastro(tipo_id=tipo, nome="P1 Brilho Listrada", centro_custo_id=mala.id)
+    db.add(listrada)
+    await db.flush()
+    preto = await db.scalar(select(ProdutoCadastro.id).where(ProdutoCadastro.nome == "Preto"))
+    db.add_all(
+        ProdutoRegra(
+            sku_base=b, cor_id=preto, produto_modelo_id=listrada.id, centro_custo_id=mala.id
+        )
+        for b in ("b064.14", "b064.14.24")
+    )
+    nomes = {
+        "b064.14.pi": "Mala Brilho Listrada P1 tamanho 14 - Preto",
+        "b064.14.24.pi": "Mala Brilho Listrada P1 tamanho 14.24 - Preto",
+    }
+    erp.command(
+        "criar-b064.14.pi",
+        "product.create",
+        {"sku": "b064.14.pi", "name": nomes["b064.14.pi"], "kind": "simple"},
+    )
+    erp.command(
+        "criar-b064.14.24.pi",
+        "product.create",
+        {
+            "sku": "b064.14.24.pi",
+            "name": nomes["b064.14.24.pi"],
+            "kind": "kit",
+            "components": [{"sku": "b064.14.pi", "quantity": "1"}],
+        },
+    )
+    for sku, nome in nomes.items():
+        db.add(
+            Product(
+                user_id=cena.admin.id,
+                sku=sku,
+                name=nome,
+                stock=1,
+                reserved_stock=0,
+                min_stock=0,
+                situacao="A",
+                formato="S",
+            )
+        )
+    await db.commit()
+    auth_as(cena.admin)
+    r = await _pegar(client, "", de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    linhas = {x["sku"]: x for x in r.json()["data"]}
+    assert {s: linhas[s]["descricao"] for s in nomes} == nomes
+    assert {s: linhas[s]["titulo_limpo"] for s in nomes} == {
+        "b064.14.pi": "Mala tamanho 14",
+        "b064.14.24.pi": "Kit Malas tamanho 14.24",
+    }
+
+
+@pytest.mark.asyncio
 async def test_m643_cor_produto_modelo_e_fabricante_na_linha(db, client, auth_as, erp, cena):
     """M-643: cada linha traz a Cor, o Produto modelo e o Produto modelo fabricante do cadastro
     (os da lista Produtos), para a busca da tela; a Descrição não muda com eles."""
