@@ -1876,7 +1876,9 @@ function lixCompras(d){
  }));
 }
 function lixAnuncios(d){
- const nome=a=>ANU_PLATFORMS[lixChave(a.plataforma)]||lixMaiuscula(a.plataforma);
+ // M-775 (Prévia 144): o Nome do cadastro Plataforma (M-756), pelo mesmo mapa da Anúncios (chrome.js); código fora
+ // do cadastro continua com a primeira letra maiúscula.
+ const nome=a=>plataformaDoCadastro(lixChave(a.plataforma))||lixMaiuscula(a.plataforma);
  return (Array.isArray(d?.anuncios)?d.anuncios:[]).map(a=>({id:String(a.vinculo_id??''),plataforma:nome(a),conta:a.conta??'',anuncio:a.anuncio??'',variacao:a.variacao??'',produto:String(a.codigo_produto??''),situacao:LIX_SITUACOES[lixChave(a.situacao_loja)]||(a.situacao_loja??''),acao:String(a.acao??''),depois:a.acao==='revincular'&&a.vai_para?numeroEscrito(a.vai_para):'Vincular'}))
   .sort((a,b)=>lixOrdem(a.plataforma,b.plataforma)||lixOrdem(a.conta,b.conta)||lixOrdem(a.anuncio,b.anuncio)||lixOrdem(a.variacao,b.variacao));
 }

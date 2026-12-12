@@ -23,37 +23,41 @@
 // no Layout).
 
 const PXA_PAGE=100,PXA_NOME_WIDTH=260,PXA_COLUMNS_KEY='erp.produtos2.produto_anuncio.colunas';
-// As plataformas da tabela de Lojas, A–Z, sem Presencial (M-164 item 3; as mesmas 10 do ERP).
-const PXA_PLATFORMS=Object.entries(ANU_PLATFORMS).sort((a,b)=>a[1].localeCompare(b[1],'pt-BR'));
 // Colunas do Layout, na ordem de fábrica, com a largura em px (a mesma do .pxa-col-… do
 // bling-layout.css). "Descrição do produto" (260px) fica fora: é sempre a primeira e fica fixa ao rolar.
+// M-775 (Prévia 144, 11/12/2026): as colunas de plataforma (uma por plataforma do cadastro Plataforma, M-756, A–Z
+// pelo Nome, mesmo sem conta; e uma por código de conta fora do cadastro) são montadas por pxaPlataformasMontar a
+// partir de pxaData.plataformas (GET /api/erp-local/produto-anuncio) ou, antes de ela chegar, do mapa do cadastro
+// (chrome.js). Até 11/12 eram as 10 fixas de ANU_PLATFORMS, montadas quando o arquivo carregava.
 const pxaColumns=[
  ...[['cor','Cor',100],['sku','Código do anúncio',160],['categoria','Categoria',140],['categoria_venda','Categoria de venda',140],['condicao','Condição',100],['estoque','Estoque',90]].map(([key,label,width])=>({key,label,width})),
- ...PXA_PLATFORMS.map(([id,label])=>({key:`plat_${id}`,label,width:140,plataforma:id})),
 ];
 // Todas abrem marcadas; a escolha fica neste navegador ({chave: true/false}), como na aba Anúncios.
+// M-775: lê TUDO o que está guardado (também a coluna de uma plataforma que ainda não chegou) e, ao gravar, mantém
+// o guardado das colunas que não estão montadas agora: o que a pessoa desmarcou não volta nem é apagado do navegador,
+// chegue o cadastro antes ou depois.
 let pxaColumnChoice=null;
 function pxaColumnShown(key){
- if(!pxaColumnChoice){pxaColumnChoice={};try{const saved=JSON.parse(localStorage.getItem(PXA_COLUMNS_KEY)||'{}');if(saved&&typeof saved==='object')for(const c of pxaColumns)if(typeof saved[c.key]==='boolean')pxaColumnChoice[c.key]=saved[c.key];}catch(_){}}
+ if(!pxaColumnChoice){pxaColumnChoice={};try{const saved=JSON.parse(localStorage.getItem(PXA_COLUMNS_KEY)||'{}');if(saved&&typeof saved==='object'&&!Array.isArray(saved))for(const [k,v] of Object.entries(saved))if(typeof v==='boolean')pxaColumnChoice[k]=v;}catch(_){}}
  return pxaColumnChoice[key]??true;
 }
 function pxaColumnSet(keys,shown){
  pxaColumnShown('');for(const key of keys)pxaColumnChoice[key]=shown;
- try{localStorage.setItem(PXA_COLUMNS_KEY,JSON.stringify(Object.fromEntries(pxaColumns.map(c=>[c.key,pxaColumnShown(c.key)]))));}catch(_){}
+ try{localStorage.setItem(PXA_COLUMNS_KEY,JSON.stringify({...pxaColumnChoice,...Object.fromEntries(pxaColumns.map(c=>[c.key,pxaColumnShown(c.key)]))}));}catch(_){}
 }
 // M-467 (04/12/2026): a ordem da pessoa, como na aba Anúncios; o Descrição do produto fica parado no começo.
 // 11/12/2026: Cor, Categoria de venda e Condição vêm das regras do produto no DaVinci, que só o nível completo lê
 // (product-list.js, p2Rules): fora dele essas três colunas não existem (nem no Layout).
 const PXA_SO_COMPLETO=new Set(['cor','categoria_venda','condicao']);
-const pxaColunasDaPessoa=()=>anuLeve()?pxaColumns.filter(c=>!PXA_SO_COMPLETO.has(c.key)):pxaColumns;
+const pxaColunasDaPessoa=()=>{pxaPlataformasMontar();return anuLeve()?pxaColumns.filter(c=>!PXA_SO_COMPLETO.has(c.key)):pxaColumns;};
 const PXA_ORDEM={...ANU_ORDEM,colunas:['erp.produtos2.produto_anuncio.colunas_ordem',pxaColunasDaPessoa]};
 
 // Filtros: cada um guarda o que foi DESMARCADO (tudo marcado = sem filtro; nada marcado = nenhuma
 // linha). Plataforma, Contas e Equipes são os botões da barra; os outros, o "Filtrar" do Layout: Cor,
 // Categoria, Categoria de venda e Condição (os textos da lista inteira, A–Z, e "(em branco)"), Estoque
 // e, em cada plataforma com conta, Com / Sem anúncio vinculado. Não ficam guardados.
-const pxaFilterNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',cor:'Cor',categoria:'Categoria',categoria_venda:'Categoria de venda',condicao:'Condição',estoque:'Estoque',
- ...Object.fromEntries(PXA_PLATFORMS.map(([id,label])=>[`vinc_${id}`,label]))};
+// M-775: os vinc_<código> das plataformas entram por pxaPlataformasMontar (com o Nome do cadastro).
+const pxaFilterNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',cor:'Cor',categoria:'Categoria',categoria_venda:'Categoria de venda',condicao:'Condição',estoque:'Estoque'};
 const PXA_TEXT_FILTERS=['cor','categoria','categoria_venda','condicao'];
 const pxaOff=Object.fromEntries(Object.keys(pxaFilterNames).map(k=>[k,new Set()]));
 
@@ -62,7 +66,25 @@ const pxaOnTab=()=>page==='products'&&!editingProduct&&productsView==='product_a
 const pxaLow=v=>String(v??'').trim().toLowerCase();
 const pxaNorm=v=>String(v??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
 const pxaCmp=(a,b)=>a<b?-1:a>b?1:0;
-const pxaPlatformName=id=>ANU_PLATFORMS[id]||String(id||'');
+// O nome de uma plataforma: o do cadastro (chrome.js) e, sem ele, o que o ERP mandou com as colunas e o código.
+const pxaPlatformName=id=>anuPlataformaNome(id,(Array.isArray(pxaData?.plataformas)?pxaData.plataformas:[]).find(p=>String(p?.id)===String(id))?.nome);
+// [[código, Nome]] das colunas de plataforma, A–Z pelo Nome: as do ERP (pxaData.plataformas: o cadastro e o código de
+// conta fora dele) ou, antes de elas chegarem (ou se vierem vazias), as do cadastro.
+function pxaPlataformas(){
+ const doErp=Array.isArray(pxaData?.plataformas)?pxaData.plataformas.map(p=>String(p?.id??'')).filter(Boolean):null;
+ const ids=doErp?.length?doErp:plataformasDoCadastro().map(p=>p.codigo);
+ return [...new Set(ids)].map(id=>[id,pxaPlatformName(id)]).sort((a,b)=>a[1].localeCompare(b[1],'pt-BR')||pxaCmp(a[0],b[0]));
+}
+// Monta (só quando a lista muda) as colunas plat_<código>, depois das fixas, e os filtros vinc_<código> (pxaFilterNames,
+// pxaOff). O marcado e a ordem guardados continuam valendo (pxaColumnShown, ordemLista): a coluna nova entra marcada e,
+// para quem mexeu na ordem, logo depois da que vem antes dela.
+let pxaPlataformasChave=null;
+function pxaPlataformasMontar(){
+ const plats=pxaPlataformas(),chave=JSON.stringify(plats);if(chave===pxaPlataformasChave)return;pxaPlataformasChave=chave;
+ const fixas=pxaColumns.filter(c=>!c.plataforma);
+ pxaColumns.splice(0,pxaColumns.length,...fixas,...plats.map(([id,label])=>({key:`plat_${id}`,label,width:140,plataforma:id})));
+ for(const [id,label] of plats){pxaFilterNames[`vinc_${id}`]=label;if(!pxaOff[`vinc_${id}`])pxaOff[`vinc_${id}`]=new Set();}
+}
 
 // A lista: lida ao abrir a aba e de novo quando muda o state do ERP (o de cada minuto no modo
 // consulta, o Atualizar do alto) — o Estoque acompanha a lista de Produtos — e no fim do Atualizar.
@@ -76,7 +98,7 @@ async function pxaLoad(){
   if(!r.ok||!d||!Array.isArray(d.rows))throw new Error(d?.message||d?.detail?.message||(typeof d?.detail==='string'?d.detail:'')||'Não foi possível ler os produtos e anúncios.');
  }catch(e){error=e?.message||'Não foi possível ler os produtos e anúncios.';d=null;}
  if(seq!==pxaSeq)return;
- pxaLoading=false;pxaError=error;if(d)pxaData=d;
+ pxaLoading=false;pxaError=error;if(d){pxaData=d;erpPlataformasGuardar(d.plataformas_cadastro);}
  if(pxaOnTab())anuRender();
 }
 atualizarAoTerminar('produto_anuncio',()=>{pxaFrom=null;if(pxaOnTab())anuRender();});
@@ -145,7 +167,7 @@ function pxaTextOptions(key){
  return pxaValues[key]=[...[...seen].sort((a,b)=>a.localeCompare(b,'pt-BR')).map(v=>[v,v]),...(blank?[['','(em branco)']]:[])];
 }
 function pxaOptions(key){
- if(key==='plataforma')return PXA_PLATFORMS.map(([id,label])=>[id,label]);
+ if(key==='plataforma'){pxaPlataformasMontar();return pxaPlataformas();}
  if(key==='conta')return pxaNames().map(n=>[n,n]);
  if(key==='equipe')return (Array.isArray(pxaData?.equipes)?pxaData.equipes:['1','2','3']).map(e=>[String(e),String(e)]);
  if(key==='estoque')return ANU_STOCK;
@@ -262,7 +284,8 @@ const pxaTab={
  // O "Filtrar" do Layout: os textos, o Estoque e as plataformas com conta (sem conta: "—", sem filtro).
  get layoutFilters(){
   const out=Object.fromEntries([...PXA_TEXT_FILTERS,'estoque'].map(k=>[k,[k]]));
-  for(const id of pxaWithAccount())if(ANU_PLATFORMS[id])out[`plat_${id}`]=[`vinc_${id}`];
+  pxaPlataformasMontar();
+  for(const id of pxaWithAccount())if(pxaColumns.some(c=>c.plataforma===id))out[`plat_${id}`]=[`vinc_${id}`];
   return out;
  },
  options:pxaOptions,shown:pxaColumnShown,set:pxaColumnSet,

@@ -326,7 +326,7 @@ test('M-694: own Layout (own keys, the Pedidos ones untouched): hide a column, "
  // Barra: Plataforma (1) e Contas A–Z, a lista pelos filtros todos; Data pelo dia da venda.
  const r=await setup();await r.entrar();
  const plat=r.menu('plataforma');
- assert.deepEqual([...plat.querySelectorAll('[data-pm-opcao]')].map(c=>c.value),['Mercado Livre','Shopee','TikTok']);
+ assert.deepEqual([...plat.querySelectorAll('[data-pm-opcao]')].map(c=>c.value),['ML','Shopee','TikTok']);
  r.change(r.d.querySelector('[data-pm-opcao="plataforma"][value="Shopee"]'),true);await settle();
  assert.equal(r.d.querySelector('[data-pm-menu="plataforma"]').textContent.trim(),'Plataforma (1)');
  assert.ok(r.d.querySelector('[data-pm-menu="plataforma"]').classList.contains('is-filtered'));

@@ -40,7 +40,7 @@ from app.erp_local import (
 )
 from app.erp_local import numero as numero_do_codigo
 from app.erp_local.core import ERPError
-from app.erp_local.listings import PLATFORMS
+from app.erp_local.plataformas import nome_da_plataforma, plataformas_do_cadastro
 
 ZONE = ZoneInfo("America/Sao_Paulo")
 LIMIT_MAX = 100
@@ -542,12 +542,14 @@ def _conta_platform(value):
     return CONTA_PLATFORMS.get(key, key)
 
 
-def _conta_names(platform, name):
+def _conta_names(platform, name, plataformas=None):
     """The keys a name answers by: no case, no space; and without the platform written in front
-    ("ML Eron 2" = the Conta "eron2" of ml)."""
+    ("ML Eron 2" = the Conta "eron2" of ml). The platform's name is the one of the Plataforma
+    register (M-756; `plataformas`, the ERP's copy)."""
     whole = "".join(str(name or "").casefold().split())
     keys = [whole] if whole else []
-    labels = {platform, _conta_key(PLATFORMS.get(platform, ""))} - {""}
+    nome = nome_da_plataforma(platform, plataformas, padrao="") if plataformas else ""
+    labels = {platform, _conta_key(nome)} - {""}
     labels.update(written for written, key in CONTA_PLATFORMS.items() if key == platform)
     for label in sorted(labels, key=len, reverse=True):
         if whole.startswith(label):
@@ -557,7 +559,7 @@ def _conta_names(platform, name):
     return keys
 
 
-def _contas_equipe(contas):
+def _contas_equipe(contas, plataformas=None):
     """The team by store code and by (platform, name). An active Conta comes before an archived
     one; two Contas of the same kind with the same key and different teams give no team (None:
     it is not guessed)."""
@@ -572,7 +574,7 @@ def _contas_equipe(contas):
             if code:
                 codes.setdefault(code, set()).add(team)
             platform = _conta_platform(conta.get("platform"))
-            for key in _conta_names(platform, conta.get("name")):
+            for key in _conta_names(platform, conta.get("name"), plataformas):
                 names.setdefault((platform, key), set()).add(team)
         for found, seen in ((by_code, codes), (by_name, names)):
             for key, teams in seen.items():
@@ -591,7 +593,7 @@ def _equipe(src, channel, store, name):
     if team:
         return team
     platform = _conta_platform(channel)
-    for key in _conta_names(platform, name):
+    for key in _conta_names(platform, name, src.get("plataformas")):
         team = contas["nome"].get((platform, key))
         if team:
             return team
@@ -630,6 +632,10 @@ def _sources(db, before=None):
         (r["channel"], r["store"], r["number"]): r["data"]
         for r in _safe(db, "SELECT channel,store,number,data FROM store_tracking")
     }
+    # M-758 (Prévia 144, 11/12/2026): the Plataforma register (Cadastros › Contas › Plataforma,
+    # M-756) as the ERP's copy has it: the name each order shows and the Plataforma menu. The
+    # channel code stays the key of everything; a channel outside the register keeps its code.
+    plataformas = plataformas_do_cadastro(db)
     return {
         "products": products,
         "categories": categories,
@@ -643,7 +649,8 @@ def _sources(db, before=None):
         "display": _parsed(display_raw, before.get("display_raw", {}), before.get("display", {})),
         "teams": teams,
         "by_code": by_code,
-        "contas": _contas_equipe(_reference(db, "contas_equipe")),
+        "contas": _contas_equipe(_reference(db, "contas_equipe"), plataformas),
+        "plataformas": plataformas,
         "tracking_raw": tracking_raw,
         "tracking": _parsed(
             tracking_raw, before.get("tracking_raw", {}), before.get("tracking", {})
@@ -795,7 +802,7 @@ def _finish(row, src, lines, sale=None):
     track = src["tracking"].get(key) or {}
     objects = src["objects"].get(row["number"], [])
     code = str(track.get("tracking_number") or "").strip() or next((t for t, _ in objects if t), "")
-    row["plataforma"] = PLATFORMS.get(channel, channel)
+    row["plataforma"] = nome_da_plataforma(channel, src["plataformas"])
     if sale is None:
         row["status_nome"] = ""
     else:
@@ -914,6 +921,7 @@ def _direct_row(src, recipients, channel, store, sale, before):
         tuple(src["objects"].get(key, ())),
         _equipe(src, channel, store, src["names"].get((channel, store), store)),
         src["names"].get((channel, store), store),
+        nome_da_plataforma(channel, src["plataformas"]),
         src["catalog"],
         src["saidas"].get(str(bling.get("number") or "")),
     )
@@ -1081,6 +1089,7 @@ def _old_rows(db, src, have, before):
             (channel, store, number) in src["labels"],
             tuple(src["objects"].get(number, ())),
             _equipe(src, channel, store, name),
+            nome_da_plataforma(channel, src["plataformas"]),
             src["catalog"],
             src["saidas"].get(str(live.get("number") or order[0])),
         )
@@ -1123,11 +1132,15 @@ def _old_rows(db, src, have, before):
     return rows, kept
 
 
-def _options(rows, situations, tags_envio=()):
+def _options(rows, situations, tags_envio=(), plataformas=()):
     """As opções dos menus. As da Tag de envio são as de Cadastros › Tag de envio (`tags_envio`),
     todas, também a que nenhum pedido tem agora (11/12/2026, Marco: faltava a .dv e sobravam .sa e
     .us); sem a lista (não lida ainda, ou a pessoa tem cerca), as que os pedidos trazem — que já
-    são só as do cadastro (`_tag`)."""
+    são só as do cadastro (`_tag`).
+    M-758 (11/12/2026): as da Plataforma são as do cadastro Plataforma (`plataformas`, M-756), com o
+    Nome do cadastro, também a que nenhum pedido tem; e a que aparece nos pedidos sem estar no
+    cadastro (a Presencial, um canal novo), com o nome de hoje — nada some. A–Z; o valor é o
+    código."""
     accounts, platforms, teams, found, cats, tags = {}, {}, set(), set(), set(), set()
     for row in rows:
         platforms[row["channel"]] = row["plataforma"]
@@ -1147,9 +1160,12 @@ def _options(rows, situations, tags_envio=()):
             found.add(row["bling_situation"])
         cats.update(row["_cats"])
         tags.update(row["_tags"])
+    for p in plataformas:
+        platforms[p["codigo"]] = p["nome"]
     return {
         "plataformas": sorted(
-            ({"id": k, "nome": v} for k, v in platforms.items()), key=lambda p: fold(p["nome"])
+            ({"id": k, "nome": v} for k, v in platforms.items()),
+            key=lambda p: (fold(p["nome"]), p["id"]),
         ),
         "contas": sorted(
             accounts.values(), key=lambda a: (fold(a["plataforma"]), fold(a["nome"]), a["store_id"])
@@ -1211,8 +1227,9 @@ def _build(db, previous):
         "recipients": recipients,
         "recipients_sig": recipients_sig,
         "rows": rows,
-        "options": _options(rows, src["situations"], src.get("tags_envio", ())),
+        "options": _options(rows, src["situations"], src.get("tags_envio", ()), src["plataformas"]),
         "situations": src["situations"],
+        "plataformas": src["plataformas"],
     }
 
 
@@ -1608,7 +1625,11 @@ def lista(db, body=None):
     visible = scoped_rows(built["rows"], f["cerca"])
     chosen, outside = _chosen(visible, f)
     # Com cerca, as opções são só as do que a pessoa vê (as tags dos pedidos dela).
-    options = built["options"] if f["cerca"] is None else _options(visible, built["situations"])
+    options = (
+        built["options"]
+        if f["cerca"] is None
+        else _options(visible, built["situations"], plataformas=built["plataformas"])
+    )
     items = _page(db, chosen, offset, limit, outside)
     catalogo = stock_consult.dos_pedidos(db, items)
     for row in items:
@@ -1622,6 +1643,10 @@ def lista(db, body=None):
         "limit": limit,
         "situations": built["situations"],
         "opcoes": options,
+        # M-773 (11/12/2026): o cadastro Plataforma inteiro ({codigo, nome, ordem}), para a tela dar
+        # o Nome do cadastro também a quem abre só a Pedidos pela API do DaVinci (sem o state do
+        # ERP).
+        "plataformas_cadastro": built["plataformas"],
     }
 
 

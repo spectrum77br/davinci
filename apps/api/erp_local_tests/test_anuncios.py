@@ -502,7 +502,7 @@ def test_one_row_per_live_link_and_per_variation_without_one_never_twice(tab):
     assert merged["conta"] == "Atlas" and merged["equipe"] == "1"
     assert merged["plataforma_nome"] == "Shopee" and merged["produto_sku"] == "dg088.ci"
     assert rows[f"{ATLAS_M}|ml|MLB4|v1"]["conta"] == "atlas"  # trimmed
-    assert rows[f"{ATLAS_M}|ml|MLB4|v1"]["plataforma_nome"] == "Mercado Livre"
+    assert rows[f"{ATLAS_M}|ml|MLB4|v1"]["plataforma_nome"] == "ML"
 
 
 def test_amazon_magalu_excluded_products_and_the_link_marks(tab):
@@ -567,7 +567,8 @@ def test_filters_order_and_stable_pages(tab):
     # 17 rows, 4 of them "Nada a vincular": out of the list while the Situação filter is off.
     assert everything["total"] == len(rows) == 13 and everything["fora_da_lista"] == 4
     order = [
-        (r["plataforma_nome"], r["conta"].casefold(), r["nome_anuncio"].casefold()) for r in rows
+        (r["plataforma_nome"].casefold(), r["conta"].casefold(), r["nome_anuncio"].casefold())
+        for r in rows
     ]
     assert order == sorted(order)
     assert [r["plataforma_nome"] for r in rows][0] == "Amazon"
@@ -621,10 +622,11 @@ def test_filters_order_and_stable_pages(tab):
         "Amazon",
         "Carrefour",
         "Magalu",
-        "Mercado Livre",
+        "ML",
         "Netshoes",
         "Shein",
         "Shopee",
+        "Site",
         "Temu",
         "TikTok",
     ]
@@ -1248,7 +1250,7 @@ def test_nada_a_vincular_is_out_of_the_list_and_counted_until_the_situacao_filte
     assert [r["plataforma_nome"] for r in only["rows"]] == [
         "Amazon",
         "Magalu",
-        "Mercado Livre",
+        "ML",
         "Shopee",
     ]
     assert listings.anuncios(tab, situacao="nada_a_vincular", plataforma="ml")["total"] == 1
@@ -1436,8 +1438,13 @@ def test_produto_x_anuncio_rows_and_numbers_per_account(erp):
     }
     assert lines["dg088"]["contas"] == {VR: {"numero": 512, "anuncios": 1, "todos_virtual": True}}
     assert lines["dg116"]["contas"] == {}  # the excluded product's link is not "Vinculado"
-    assert [p["nome"] for p in reply["plataformas"]][4] == "Mercado Livre"
-    assert len(reply["plataformas"]) == 10
+    # M-775: uma coluna por plataforma do cadastro (as 11 de reserva: a Site ganha a sua).
+    assert [p["nome"] for p in reply["plataformas"]][4] == "ML"
+    assert len(reply["plataformas"]) == 11 and reply["plataformas"][8] == {
+        "id": "site",
+        "nome": "Site",
+    }
+    assert [p["codigo"] for p in reply["plataformas_cadastro"]][:2] == ["ml", "shopee"]
     assert {c["integration_id"] for c in reply["contas"]} == {
         ATLAS_S,
         ATLAS_M,
@@ -1618,7 +1625,7 @@ def test_the_routes_answer_from_an_empty_base(tmp_path):
         assert page.status_code == 200 and page.json()["rows"] == []
         assert page.json()["fora_da_lista"] == 0
         assert page.json()["copia"]["aviso"].startswith("Ainda não chegou a cópia")
-        assert len(page.json()["plataformas"]) == 10
+        assert len(page.json()["plataformas"]) == 11
         assert c.get("/api/erp-local/anuncios", params={"todas": 2}).status_code == 422
         pxa = c.get("/api/erp-local/produto-anuncio").json()
         assert [r["base"] for r in pxa["rows"]] == ["demo.aparelho", "demo.fone", "demo.kit"]
@@ -1674,3 +1681,134 @@ def test_the_search_takes_a_whole_listing_name_pasted_from_the_tab(tmp_path):
         assert c.get("/api/erp-local/anuncios", params={"q": "x" * 301}).status_code == 422
         menu = c.get("/api/erp-local/anuncios/produtos", params={"q": title})
         assert menu.status_code == 200 and menu.json()["itens"] == []
+
+
+# ---- M-774 / M-775 (Prévia 144): as plataformas do cadastro Plataforma (M-756) ----------------
+
+
+def cadastro_plataformas(erp, rows):
+    """O cadastro Plataforma na cópia de leitura do ERP (reference_rows kind='plataformas'), como a
+    cópia de verdade: substitui o anterior e muda a marca (digest) da cópia."""
+    with erp.connection() as db:
+        db.execute("DELETE FROM reference_rows WHERE kind='plataformas'")
+        for i, (c, n) in enumerate(rows):
+            db.execute(
+                "INSERT INTO reference_rows VALUES ('plataformas',?,?,'')",
+                (c, json.dumps({"id": c, "codigo": c, "nome": n, "ordem": i + 1, "simbolo": ""})),
+            )
+        meta = json.loads(db.execute("SELECT data FROM reference_meta WHERE id=1").fetchone()[0])
+        meta["digest"] = f"{meta['digest']}|{json.dumps(rows)}"
+        db.execute("UPDATE reference_meta SET data=? WHERE id=1", (json.dumps(meta),))
+
+
+SITE, NOVA = "i-site", "i-nova"
+
+
+@pytest.fixture
+def com_site_e_nova(erp):
+    add(erp, "dg088.ci", 10)
+    add(erp, "dg088.sp", 3)
+    add(erp, "a015", 9)
+    copia = scenario()
+    copia["integrations"] = [
+        *copia["integrations"],
+        integration(SITE, "site", "loja do site"),
+        integration(NOVA, "novaplat", "nova"),
+    ]
+    load(erp, **copia)
+    return erp
+
+
+def test_m774_toda_conta_entra_com_o_nome_do_cadastro_e_o_filtro_e_o_do_cadastro(com_site_e_nova):
+    erp = com_site_e_nova
+    reply = listings.anuncios(erp, todas=True, situacao=EVERY)
+    contas = {a["integration_id"]: a for a in reply["contas_visiveis"]}
+    # A Site (fora da lista fixa de antes) e a plataforma fora do cadastro entram; Bling e
+    # arquivada continuam fora.
+    assert contas[SITE]["plataforma_nome"] == "Site"
+    assert contas[NOVA]["plataforma_nome"] == "novaplat"
+    assert contas[ATLAS_M]["plataforma_nome"] == "ML"
+    assert BLING not in contas and BANIDA not in contas
+    # Filtro: as do cadastro (com o número de contas, 0 sem conta) e o código de conta fora dele.
+    assert [(p["id"], p["nome"], p["contas"]) for p in reply["plataformas"]] == [
+        ("aliexpress", "AliExpress", 0),
+        ("amazon", "Amazon", 1),
+        ("carrefour", "Carrefour", 0),
+        ("magalu", "Magalu", 1),
+        ("ml", "ML", 2),
+        ("netshoes", "Netshoes", 0),
+        ("novaplat", "novaplat", 1),
+        ("shein", "Shein", 0),
+        ("shopee", "Shopee", 2),
+        ("site", "Site", 1),
+        ("temu", "Temu", 0),
+        ("tiktok", "TikTok", 1),
+    ]
+    assert len(reply["plataformas_cadastro"]) == 11
+    # O filtro continua pelo código.
+    only_ml = listings.anuncios(erp, todas=True, situacao=EVERY, plataforma="ml")
+    assert {r["plataforma"] for r in only_ml["rows"]} == {"ml"}
+
+
+def test_m774_renomear_no_cadastro_muda_o_nome_e_nao_mexe_nas_linhas(com_site_e_nova):
+    erp = com_site_e_nova
+    antes = listings.anuncios(erp, todas=True, situacao=EVERY)
+    cadastro_plataformas(
+        erp, [("ml", "Mercado Livre"), ("shopee", "Shopee"), ("amazon", "Amazon"), ("x", "Zz")]
+    )
+    depois = listings.anuncios(erp, todas=True, situacao=EVERY)
+    assert {r["plataforma_nome"] for r in depois["rows"] if r["plataforma"] == "ml"} == {
+        "Mercado Livre"
+    }
+    # Fora do cadastro agora (magalu, tiktok, site, novaplat): o código cru; nada some.
+    assert {r["plataforma_nome"] for r in depois["rows"] if r["plataforma"] == "magalu"} == {
+        "magalu"
+    }
+    assert sorted(r["chave_id"] for r in depois["rows"]) == sorted(
+        r["chave_id"] for r in antes["rows"]
+    )
+    assert [p["id"] for p in depois["plataformas"]] == [
+        "amazon",
+        "magalu",
+        "ml",
+        "novaplat",
+        "shopee",
+        "site",
+        "tiktok",
+        "x",
+    ]
+    assert [p["nome"] for p in depois["plataformas_cadastro"]] == [
+        "Mercado Livre",
+        "Shopee",
+        "Amazon",
+        "Zz",
+    ]
+
+
+def test_m775_produto_x_anuncio_tem_uma_coluna_por_plataforma_do_cadastro(com_site_e_nova):
+    erp = com_site_e_nova
+    reply = listings.produto_anuncio(erp)
+    assert [p["id"] for p in reply["plataformas"]] == [
+        "aliexpress",
+        "amazon",
+        "carrefour",
+        "magalu",
+        "ml",
+        "netshoes",
+        "novaplat",
+        "shein",
+        "shopee",
+        "site",
+        "temu",
+        "tiktok",
+    ]
+    assert {c["integration_id"]: c["plataforma"] for c in reply["contas"]}[SITE] == "site"
+    cadastro_plataformas(erp, [("ml", "Mercado Livre"), ("teste", "Plataforma Teste")])
+    depois = listings.produto_anuncio(erp)
+    # A de teste (sem conta) vira coluna; as contas fora do cadastro seguem com coluna própria.
+    assert [(p["id"], p["nome"]) for p in depois["plataformas"]][:3] == [
+        ("amazon", "amazon"),
+        ("magalu", "magalu"),
+        ("ml", "Mercado Livre"),
+    ]
+    assert ("teste", "Plataforma Teste") in [(p["id"], p["nome"]) for p in depois["plataformas"]]

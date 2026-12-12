@@ -10955,7 +10955,7 @@ test('order rows show the store mark, store number, Flex and first sale like Bli
   d.querySelector('[data-menu-target="orders"]').click();
   const rows=[...d.querySelectorAll('tbody tr')];
   const cell=id=>rows.find(r=>r.textContent.includes(id));
-  assert.equal(cell('ML-1').querySelector('.store-mark').title,'Mercado Livre');
+  assert.equal(cell('ML-1').querySelector('.store-mark').title,'ML','M-773: o Nome do cadastro Plataforma (aqui, o da reserva)');
   assert.ok(cell('ML-1').querySelector('.flex-pin'));
   assert.ok(cell('ML-1').querySelector('.first-sale'));
   assert.equal(cell('SH-1').querySelector('.store-mark').title,'Shopee');
@@ -13340,7 +13340,7 @@ test('M-619: the trash opens "Excluir selecionados" in 4 steps (Vendas, Compras,
  await c.clica('[data-lix-sim]');assert.equal(c.passo(),'Passo 4 de 4: Anúncios');
  assert.match(j.textContent,/Estes anúncios perdem o vínculo, porque o produto não existe mais:/);
  assert.deepEqual(c.titulos(),['Plataforma','Conta','Anúncio','Anúncio variação','Código do produto hoje','Situação na loja','Depois']);
- assert.deepEqual(c.linhas(),[['Amazon','vr','B0X','—','dg054','—','a019'],['Mercado Livre','fiore','MLB9','—','dg054+a003+a004','Em revisão','Vincular'],['Shopee','atlas','700','1','dg054','Ativo','Vincular']]);
+ assert.deepEqual(c.linhas(),[['Amazon','vr','B0X','—','dg054','—','a019'],['ML','fiore','MLB9','—','dg054+a003+a004','Em revisão','Vincular'],['Shopee','atlas','700','1','dg054','Ativo','Vincular']]);
  assert.equal(j.querySelector('.p2-lix-nota').textContent,'3 anúncios. Antes de tirar o vínculo, o anúncio que tiver estoque recebe 0. Na aba Anúncios, o Código do produto deles passa a mostrar "Vincular", e o sistema não vincula de novo sozinho.');
  assert.equal(j.querySelector('[data-lix-codigos]').textContent,'3 códigos serão excluídos: dg054.sp, dg054.sp+a001.sp, dg054.sp+a003.sp+a004.sp.');
  assert.deepEqual(c.botoes(),['Cancelar','Voltar','Excluir']);
@@ -13562,4 +13562,107 @@ test('M-661: after saving a changed structure the real fields and footer reread 
  const reason=e.document.getElementById('p2-estrutura-motivo');reason.querySelector('[name=p2_estrutura_motivo]').value='Conferir medidas';reason.querySelector('[data-p2-motivo="sim"]').click();await saved;await ticks();
  assert.equal(e.campo('gross_weight_kg').value,'3,205');assert.equal(e.document.querySelector('[data-p2-estrutura-kit-peso]').textContent,'3,205');
  assert.equal(e.document.querySelector('[data-p2-estrutura-kit-medida]').textContent,'29 × 40 × 59');assert.equal(e.mudou(),false);
+});
+
+// Prévia 144 (M-773, M-775, M-781 — 11/12/2026): o Nome da plataforma nas telas do ERP vem do cadastro Plataforma
+// (Cadastros › Contas › Plataforma, M-756), que o ERP entrega no state (plataformas_cadastro). O código (ml, shopee…)
+// continua a chave de tudo; fora do cadastro, o código cru (nada some). Sem leitura nenhuma, as 11 de reserva.
+const PLAT_CADASTRO=[['ml','ML'],['shopee','Shopee'],['amazon','Amazon'],['aliexpress','AliExpress'],['temu','Temu'],['tiktok','TikTok'],['shein','Shein'],['magalu','Magalu'],['carrefour','Carrefour'],['netshoes','Netshoes'],['site','Site']].map(([codigo,nome],i)=>({codigo,nome,ordem:i+1,simbolo:''}));
+const platRenomeada=(codigo,nome)=>PLAT_CADASTRO.map(p=>p.codigo===codigo?{...p,nome}:p);
+const platHtml=(w,s)=>{const t=w.document.createElement('div');t.innerHTML=s;return t;};
+
+test('M-773: the store mark tip and aria-label are the Nome of the cadastro (as text); Site and a new code keep the cart with the Nome or the raw code; renaming in the cadastro changes them, the drawing does not',async()=>{
+  const base={status:'reserved',data:{items:[],total:'10',created_at:'2026-11-09T10:00:00'}};
+  const venda=(id,channel)=>({...base,id,data:{...base.data,external_id:id,channel,store:'c',customer_name:'Cliente '+id}});
+  const orders=[venda('ML-1','ml'),venda('TT-1','tiktok'),venda('SI-1','site'),venda('XY-1','xyz')];
+  const marca=(d,id)=>[...d.querySelectorAll('tbody tr')].find(r=>r.textContent.includes(id)).querySelector('.store-mark');
+  const {document:d}=await setup({orders,plataformas_cadastro:PLAT_CADASTRO});
+  d.querySelector('[data-menu-target="orders"]').click();
+  assert.equal(marca(d,'ML-1').title,'ML');assert.equal(marca(d,'ML-1').querySelector('svg').getAttribute('aria-label'),'ML');
+  assert.ok(marca(d,'ML-1').querySelector('image'),'o desenho de sempre');
+  assert.equal(marca(d,'TT-1').title,'TikTok');assert.ok(!marca(d,'TT-1').classList.contains('generic'));
+  assert.ok(marca(d,'SI-1').classList.contains('generic'));assert.equal(marca(d,'SI-1').title,'Site');
+  assert.ok(marca(d,'XY-1').classList.contains('generic'));assert.equal(marca(d,'XY-1').title,'xyz');
+  // Renomear no cadastro muda a dica sem código novo; um nome com marcação sai como texto.
+  const outro=await setup({orders,plataformas_cadastro:platRenomeada('ml','Mercado <b>Livre</b>')}),od=outro.document;
+  od.querySelector('[data-menu-target="orders"]').click();
+  const m=marca(od,'ML-1');
+  assert.equal(m.title,'Mercado <b>Livre</b>');assert.equal(m.querySelector('svg').getAttribute('aria-label'),'Mercado <b>Livre</b>');
+  assert.equal(m.querySelector('b'),null);assert.ok(m.querySelector('image'));
+});
+
+test('M-773: Pedido de venda (Origem canal venda, Serviço), Objetos de postagem and the check against Bling use the Nome of the cadastro; outside it the code, with Serviço empty as before',async()=>{
+  const bling_coverage={taken_at:'2026-11-11T15:00:00+00:00',from:'2026-11-04',to:'2026-11-11',totals:{bling:2,found:2,missing:0,different:0},stores:[
+    {bling_store:'1',channel:'ml',store:'s1',name:'fiore',reading:'complete',bling:1,found:1,missing:0,cancelled:0,equal:1,different:0,missing_list:[],different_list:[]},
+    {bling_store:'2',channel:null,store:null,name:'Temu',reading:null,bling:1,found:1,missing:0,cancelled:0,equal:1,different:0,missing_list:[],different_list:[]}]};
+  const {dom,document:d}=await setup({plataformas_cadastro:platRenomeada('ml','Meli'),bling_coverage}),w=dom.window;
+  const venda=channel=>({channel,store_id:'s1',number:'N1',store:'fiore',status:'paid',items:[],orders:['N1'],buyer:{},recipient:{},missing:[]});
+  const campos=html=>Object.fromEntries([...platHtml(w,html).querySelectorAll('.detail-field')].map(f=>[f.querySelector('span').textContent,f.querySelector('strong').textContent]));
+  let c=campos(w.storeSaleDetailPage(venda('ml')));
+  assert.equal(c['Origem canal venda'],'Meli');assert.equal(c['Serviço'],'Logística Meli');
+  c=campos(w.storeSaleDetailPage(venda('netshoes')));
+  assert.equal(c['Origem canal venda'],'Netshoes');assert.equal(c['Serviço'],'Logística Netshoes');
+  c=campos(w.storeSaleDetailPage(venda('xyz')));
+  assert.equal(c['Origem canal venda'],'xyz');assert.equal(c['Serviço'],'—');
+  // Objetos de postagem › Logística da conta: "Nome - conta"; o valor continua código|conta.
+  const pagina=w.__erp("(storeObjects={items:[],stores:[{channel:'ml',store:'s1',name:'fiore'},{channel:'xyz',store:'s2',name:'nova'}],total:0,offset:0},objectsPage())");
+  const opcoes=[...platHtml(w,pagina).querySelectorAll('#objects-store option')].map(o=>[o.value,o.textContent]);
+  assert.deepEqual(opcoes,[['','Todas as contas'],['ml|s1','Meli - fiore'],['xyz|s2','xyz - nova']]);
+  // Conferência com o Bling (Visão geral): "Nome · conta"; sem canal, "Bling" como antes.
+  d.querySelector('nav [data-page=overview]').click();
+  assert.match(d.body.textContent,/Meli · fiore/);assert.match(d.body.textContent,/Bling · Temu/);assert.doesNotMatch(d.body.textContent,/Mercado Livre/);
+});
+
+test('M-781: Integrações — the card name and avatar, the Configuração badge and the Recepção contínua panel show the Nome of the cadastro; a code outside it stays raw; the provider class keeps the code; renaming changes them',async()=>{
+  const policy=(channel,name)=>({channel,store:'s-'+channel,status:'shadow',data:{name,platform:channel,credentials_present:true,authorization_read:{state:'read_ok',current:true,checked_at:'2026-12-11T10:00:00+00:00'}}});
+  const policies=[policy('ml','fiore'),policy('tiktok','eron'),policy('netshoes','ns'),policy('site','loja'),policy('xyz','nova')];
+  const ingest={accounts:[{channel:'ml',store:'s-ml',enabled:false},{channel:'xyz',store:'s-xyz',enabled:false}],runs:[]};
+  const abre=async cadastro=>{
+    const t=await setup({plataformas_cadastro:cadastro,integration_registry:{policies,unbound_profiles:[],observed_profiles:5},ingest});
+    t.dom.window.HTMLElement.prototype.scrollIntoView=()=>{};t.document.querySelector('nav [data-page=integrations]').click();return t;
+  };
+  const cartoes=d=>Object.fromEntries([...d.querySelectorAll('.integration-card')].map(c=>{const a=c.querySelector('.provider-avatar');return [c.querySelector('h3').textContent,[a.className,a.textContent,c.querySelector('p').textContent]];}));
+  const recepcao=d=>[...d.querySelectorAll('.panel')].find(p=>/Recepção contínua de pedidos/.test(p.textContent));
+  const {document:d}=await abre(PLAT_CADASTRO);
+  assert.deepEqual(cartoes(d),{
+    fiore:['provider-avatar provider-ml','ML','ML'],eron:['provider-avatar provider-tiktok','Ti','TikTok'],
+    ns:['provider-avatar provider-netshoes','Ne','Netshoes'],loja:['provider-avatar provider-site','Si','Site'],nova:['provider-avatar provider-xyz','xy','xyz']});
+  assert.deepEqual([...recepcao(d).querySelectorAll('tbody tr td:first-child small')].map(s=>s.textContent),['ML · s-ml','xyz · s-xyz']);
+  // A Configuração: o selo da plataforma.
+  d.querySelector(`[data-policy-select='${JSON.stringify(['ml','s-ml'])}']`).click();
+  assert.equal(d.querySelector('#policy-form').closest('.panel').querySelector('.badge.dim').textContent,'ML');
+  // Renomeada no cadastro: o cartão, o avatar, o selo e o painel mudam; a classe segue o código.
+  const r=(await abre(platRenomeada('ml','Mercado Livre BR'))).document;
+  assert.deepEqual(cartoes(r).fiore,['provider-avatar provider-ml','Me','Mercado Livre BR']);
+  assert.equal(recepcao(r).querySelector('tbody tr td:first-child small').textContent,'Mercado Livre BR · s-ml');
+  r.querySelector(`[data-policy-select='${JSON.stringify(['ml','s-ml'])}']`).click();
+  assert.equal(r.querySelector('#policy-form').closest('.panel').querySelector('.badge.dim').textContent,'Mercado Livre BR');
+});
+
+test('M-781: consulta — the panel "Contas: igual ao Bling?" names the account platform by the cadastro; an account without channel keeps "Loja N no Bling"',async()=>{
+  const consulta={active:true,reason:'automático',message:'Modo consulta.',read_posts:[]};
+  const bling_coverage={taken_at:'2026-11-23T10:00:00+00:00',from:'2026-11-17',to:'2026-11-23',totals:{},stores:[
+    {bling_store:'1',channel:'ml',store:'s1',name:'fiore',reading:'complete',bling:1,cancelled:0,found:1,missing:0,equal:1,different:0,missing_list:[],different_list:[]},
+    {bling_store:'7',channel:null,store:null,name:'sem cadastro',reading:null,bling:3,cancelled:0,found:0,missing:3,equal:0,different:0,missing_list:[],different_list:[]}]};
+  const {document:d}=await setup({consulta,bling_coverage,plataformas_cadastro:platRenomeada('ml','Meli')});
+  d.querySelector('nav [data-page=integrations]').click();
+  const painel=[...d.querySelectorAll('.panel')].find(p=>/Contas: igual ao Bling\?/.test(p.textContent));
+  assert.deepEqual([...painel.querySelectorAll('tbody tr td:first-child small')].map(s=>s.textContent),['Meli','Loja 7 no Bling']);
+});
+
+test('M-775: the trash names each listing platform by the cadastro (the alias mercadolivre too); a code outside it keeps the capital letter of today',async()=>{
+  const {dom}=await setup({plataformas_cadastro:platRenomeada('ml','Meli')}),w=dom.window;
+  const anuncio=(plataforma,conta)=>({vinculo_id:conta,plataforma,conta,anuncio:'A-'+conta,variacao:'',codigo_produto:'dg054',situacao_loja:'',acao:'desvincular'});
+  const linhas=w.lixAnuncios({anuncios:[anuncio('ml','a'),anuncio('mercadolivre','b'),anuncio('netshoes','c'),anuncio('xyz','d')]});
+  assert.deepEqual(JSON.parse(JSON.stringify(linhas.map(l=>[l.plataforma,l.conta]))),[['Meli','a'],['Meli','b'],['Netshoes','c'],['Xyz','d']]);
+});
+
+test('Prévia 144: before any reading of the cadastro the ERP screens use the 11 of the reserve (M-756); a reading in the state wins over it',async()=>{
+  const {dom}=await setup({}),w=dom.window;
+  assert.equal(w.nomePlataforma('ml'),'ML');assert.equal(w.nomePlataforma('mercadolivre'),'ML');assert.equal(w.nomePlataforma('site'),'Site');
+  assert.equal(w.nomePlataforma('xyz'),'xyz');assert.equal(w.nomePlataforma('xyz','Texto de hoje'),'Texto de hoje');assert.equal(w.plataformaDoCadastro('xyz'),'');
+  assert.deepEqual(JSON.parse(JSON.stringify(w.plataformasDoCadastro())).map(p=>p.codigo),PLAT_CADASTRO.map(p=>p.codigo));
+  const com=await setup({plataformas_cadastro:[{codigo:'shopee',nome:'Shopee BR',ordem:1},{codigo:'novaplat',nome:'Nova',ordem:2}]}),cw=com.dom.window;
+  assert.equal(cw.nomePlataforma('shopee'),'Shopee BR');assert.equal(cw.nomePlataforma('novaplat'),'Nova');assert.equal(cw.nomePlataforma('ml'),'ml','fora do cadastro lido: o código cru');
+  assert.deepEqual(JSON.parse(JSON.stringify(cw.plataformasDoCadastro())),[{codigo:'shopee',nome:'Shopee BR'},{codigo:'novaplat',nome:'Nova'}]);
 });

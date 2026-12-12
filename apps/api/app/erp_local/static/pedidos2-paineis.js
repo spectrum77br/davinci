@@ -31,7 +31,8 @@ const pvDavinciGet=async url=>{
  const d=r.ok?await r.json().catch(()=>null):null;if(!d||typeof d!=='object')throw new Error(String(r.status));return d;
 };
 const pvNumeroDe=v=>String(v?.bling_number||'');
-const pvMarketplace=v=>v.plataforma||channelNames[v.channel]||v.channel||'';
+// M-773: o Nome do cadastro Plataforma: o do servidor (store_sales_resumo) e, sem ele, o da tela (chrome.js).
+const pvMarketplace=v=>v.plataforma||nomePlataforma(v.channel)||'';
 
 function pvPainelAbrir(tipo,chave){
  const venda=pvSaleOf(chave);if(!venda)return;
@@ -467,7 +468,7 @@ function pvResumoHtml(p){
   pvCampo('Total dos itens',carregando?'Carregando…':dinheiro(t.produtos)),pvCampo('Frete',p.detalheEstado==='carregando'?'Carregando…':dinheiro(f?.freight)),pvCampo('Frete da plataforma',fretePlataforma),
   pvCampo('Desconto',carregando?'Carregando…':dinheiro(t.desconto??f?.discount)),pvCampo('Total da venda',`<strong>${dinheiro(t.total??v.total)}</strong>`)]);
  const detalhes=grupo('Detalhes da venda',[pvCampo('Número do pedido',`<span class="pv-mono">${pvTexto(v.number)}</span>`),pvCampo('Data da venda',esc(pvDay(v))),pvCampo('Número loja virtual',`<span class="pv-mono">${daFicha((f?.orders||[]).join(', '))}</span>`),pvCampo('Origem canal venda',pvTexto(pvMarketplace(v))),pvCampo('Situação',pvTexto(situacao))]);
- const transporte=grupo('Transportador',[pvCampo('Logística',daFicha(f?saleLogistica(f.fulfilled_by):'')),pvCampo('Serviço',pvTexto(channelNames[v.channel]?`Logística ${channelNames[v.channel]}`:''))]);
+ const transporte=grupo('Transportador',[pvCampo('Logística',daFicha(f?saleLogistica(f.fulfilled_by):'')),pvCampo('Serviço',pvTexto(plataformaDoCadastro(v.channel)?`Logística ${plataformaDoCadastro(v.channel)}`:''))]);
  const endereco=grupo('Endereço de entrega',[['Nome',e.name],['CEP',e.postal_code],['UF',e.state],['Cidade',e.city],['Bairro',e.district],['Endereço',e.street],['Número',e.number],['Complemento',e.complement],['Telefone',e.phone]].map(([rotulo,valor])=>pvCampo(rotulo,daFicha(valor))));
  const corrigido=(f?.edits||[]).map(x=>`${x.actor}, ${when(x.at)}: ${(x.fields||[]).join(', ')}`).join(' · ');
  const adicionais=grupo('Dados adicionais',[pvCampo('Comprador guardado em',daFicha(f?.captured_at?when(f.captured_at):'')),pvCampo('O que falta na leitura',daFicha(f?(f.missing||[]).join(', ')||'Nada':'')),...(corrigido?[pvCampo('Corrigido à mão',esc(corrigido))]:[])]);

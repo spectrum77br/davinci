@@ -83,7 +83,12 @@ const ANU_FLEX=[['ativado','Ativado'],['desativado','Desativado'],['sem_flex','S
 const ANU_FLEX_FILTROS=['estoque_flex','flex'];
 // O "Filtrar" de cada coluna no Layout; no Estoque anúncio, à parte, Com/Sem virtual (item 8).
 const anuLayoutFilters={plataforma:['plataforma'],conta:['conta'],equipe:['equipe'],sku_anuncio:['codigo_anuncio'],sku_produto:['codigo_produto'],estoque_anuncio:['estoque_anuncio','virtual'],estoque_produto:['estoque_produto'],estoque_flex:['estoque_flex'],flex:['flex'],situacao:['situacao']};
-const ANU_PLATFORMS={aliexpress:'AliExpress',amazon:'Amazon',carrefour:'Carrefour',magalu:'Magalu',ml:'Mercado Livre',netshoes:'Netshoes',shein:'Shein',shopee:'Shopee',temu:'Temu',tiktok:'TikTok'};
+// M-774 (Prévia 144, 11/12/2026): o nome de cada plataforma é o do cadastro Plataforma (M-756), o mapa código → nome
+// da função única do chrome.js (o state do ERP ou, para quem abre pela API do DaVinci, o plataformas_cadastro da lista
+// e da Produto x Anúncio: uma leitura só, que vale para Anúncios, Produto x Anúncio e lixeira, abra a aba que abrir).
+// Enquanto o mapa não chega, ou com código fora dele: o plataforma_nome do ERP e, sem ele, o código. Até 11/12 era a
+// cópia fixa ANU_PLATFORMS (10 nomes, sem Site; ML "Mercado Livre").
+const anuPlataformaNome=(codigo,...doErp)=>plataformaDoCadastro(codigo)||doErp.find(n=>String(n??'').trim())||String(codigo??'');
 // Situação (30/11): quem decide é o ERP. "Avulso" = SKU genérico ("xx" e um número: xx1, xx2…), não é
 // para vincular; "Nada a vincular" = nada a fazer agora (encerrado na loja, não publicado na Magalu, sem
 // código na loja, produto excluído no Bling, nenhum produto ativo com o código; o ERP diz qual no motivo)
@@ -221,7 +226,7 @@ async function anuLoad(key){
  if(seq!==anuSeq)return;
  anuLoading=false;anuError=error;
  if(d){
-  anuData=d;
+  anuData=d;erpPlataformasGuardar(d.plataformas_cadastro);
   for(const r of d.rows)if(r&&typeof r==='object')anuDoServidor.set(r,anuVendaDe(r));
   anuLists={plataformas:Array.isArray(d.plataformas)?d.plataformas:anuLists.plataformas,contas:Array.isArray(d.contas)?d.contas:anuLists.contas,equipes:Array.isArray(d.equipes)?d.equipes.map(String):anuLists.equipes};
   anuOverlayPrune(d.copia?.captured_at);
@@ -343,7 +348,7 @@ function anuSkuCell(r){
 function anuCell(c,r){
  const linked=r.situacao==='Vinculado';
  switch(c.key){
-  case 'plataforma':return anuText(r.plataforma_nome||ANU_PLATFORMS[r.plataforma]||r.plataforma);
+  case 'plataforma':return anuText(anuPlataformaNome(r.plataforma,r.plataforma_nome));
   case 'conta':return anuText(r.conta);
   case 'equipe':return anuText(r.equipe);
   case 'anuncio':return anuText(r.anuncio,'lst-code');
@@ -553,7 +558,7 @@ function listingsPage(){
 // como número e Flex como texto; o Estoque produto do código sem registro no Estoque, "Sem registro no Estoque".
 function anuExcelValue(key,r){
  const linked=r.situacao==='Vinculado';
- if(key==='plataforma')return r.plataforma_nome||ANU_PLATFORMS[r.plataforma]||r.plataforma||'';
+ if(key==='plataforma')return anuPlataformaNome(r.plataforma,r.plataforma_nome);
  if(key==='nome_produto')return linked?r.produto_nome||'':'';
  if(key==='sku_produto')return linked?r.produto_numero||r.produto_sku||'':'';
  if(key==='estoque_produto'&&r.sem_registro_estoque===true)return 'Sem registro no Estoque';
@@ -609,7 +614,7 @@ function atualizarElegiveis(escopo){
  const pode=new Map((atualizarMenu?.contas?.contas||[]).map(c=>[String(c.integration_id),c])),out=new Map();
  for(const v of atualizarVisiveis[escopo]||[]){
   const id=String(v?.integration_id??''),c=pode.get(id);if(!c||out.has(id))continue;
-  out.set(id,{id,rotulo:`${String(v.conta??c.conta??'').trim()} · ${v.plataforma_nome||c.plataforma_nome||ANU_PLATFORMS[v.plataforma]||v.plataforma||''}`});
+  out.set(id,{id,rotulo:`${String(v.conta??c.conta??'').trim()} · ${anuPlataformaNome(v.plataforma??c.plataforma,v.plataforma_nome,c.plataforma_nome)}`});
  }
  return [...out.values()].sort((a,b)=>a.rotulo.localeCompare(b.rotulo,'pt-BR'));
 }
@@ -737,7 +742,7 @@ function atualizarFaixaTexto(s){
  const j=s.job,r=j?.result||{};
  if(!j)return '<span>Começando a atualização…</span>';
  const total=Number(j.total??r.contas??0),feitas=Number(j.processed??r.feitas??0);
- const lendo=(Array.isArray(r.em_leitura)?r.em_leitura:[]).map(c=>`${String(c.conta??'').trim()} · ${c.plataforma_nome||ANU_PLATFORMS[c.plataforma]||c.plataforma||''}`);
+ const lendo=(Array.isArray(r.em_leitura)?r.em_leitura:[]).map(c=>`${String(c.conta??'').trim()} · ${anuPlataformaNome(c.plataforma,c.plataforma_nome)}`);
  const partes=[`Atualizando ${qty(feitas)} de ${plural(total,'conta','contas')}`];
  if(r.fase==='esperando_flex')partes.push('esperando o robô do Flex');
  if(lendo.length)partes.push(`lendo ${lendo.join(', ')}`);

@@ -185,3 +185,16 @@ def test_team_operates_once_a_store_is_switched_but_fiscal_stays_by_profile(erp)
         assert access.check_command(db, "equipe@exemplo.com", "order.save", "user")
         with pytest.raises(ERPError, match="perfil"):
             access.require(db, "equipe@exemplo.com", "fiscal", role="user", write=True)
+
+
+def test_m773_o_cadastro_de_plataformas_vai_no_state_de_todos_e_nao_abre_nada(client):
+    # Prévia 144 (M-758/M-773/M-774/M-775/M-781): as telas do ERP dão o Nome do cadastro Plataforma
+    # (M-756) pela lista que vem no state. Só nomes: vai igual para quem tem um módulo só; o resto
+    # do state continua cortado como antes.
+    grant(client, DRIVER, "expedicao")
+    owner = client.get("/api/erp-local/state", headers={"x-erp-actor": OWNER}).json()
+    driver = client.get("/api/erp-local/state", headers={"x-erp-actor": DRIVER}).json()
+    assert owner["plataformas_cadastro"] == driver["plataformas_cadastro"]
+    assert [p["codigo"] for p in driver["plataformas_cadastro"]][:3] == ["ml", "shopee", "amazon"]
+    assert {"codigo", "nome", "ordem"} <= set(driver["plataformas_cadastro"][0])
+    assert all(not v for v in driver["finance"].values() if isinstance(v, list))

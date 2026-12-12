@@ -22,7 +22,10 @@ function saleEditStart(d){
   storeSaleEdit={de:saleEditKey(d),buyer:{},recipient:{}};
   for(const side of ['buyer','recipient'])for(const [key] of SALE_EDIT_FIELDS[side])storeSaleEdit[side][key]=String((d[side]||{})[key]??'');
 }
-const channelNames={ml:'Mercado Livre',shopee:'Shopee',tiktok:'TikTok Shop',amazon:'Amazon',magalu:'Magalu',carrefour:'Carrefour',temu:'Temu',shein:'Shein',aliexpress:'AliExpress'};
+// M-773 (Prévia 144, 11/12/2026): o nome de cada canal (código → Nome) vem do cadastro Plataforma (M-756), pela função
+// única do chrome.js: plataformaDoCadastro(código) ('' fora do cadastro) e nomePlataforma(código, padrão). Até 11/12 era
+// a lista fixa channelNames (sem Netshoes nem Site; ML "Mercado Livre", TikTok "TikTok Shop"). Canal fora do cadastro
+// continua com o código; o Serviço "Logística X" fica vazio para ele, como antes.
 // Own simple marks in each marketplace's color, so the store reads at a glance like in Bling.
 // The same marks DaVinci's Atendimento uses (AtendimentoIconePlataforma.vue), so the team sees
 // the stores the way it already knows them; Mercado Livre is DaVinci's own logo image.
@@ -31,8 +34,8 @@ const note='<path d="M12.6 3.6v11.9a3.3 3.3 0 1 1-3.3-3.3"/><path d="M12.6 3.6c.
 const square=(color,letter,size=14,y=17.2)=>`<rect x="2" y="2" width="20" height="20" rx="5" fill="${color}"/><text x="12" y="${y}" text-anchor="middle" font-size="${size}" font-weight="800" ${T} fill="#fff">${letter}</text>`;
 const storeMarks={
   shopee:[`<path d="M8.2 7.6V6.6a3.8 3.8 0 0 1 7.6 0v1" fill="none" stroke="#EE4D2D" stroke-width="1.9" stroke-linecap="round"/><path d="M3.9 7.4h16.2l-1.05 12.5a2 2 0 0 1-2 1.85H6.95a2 2 0 0 1-2-1.85z" fill="#EE4D2D"/><text x="12" y="18.4" text-anchor="middle" font-size="10.5" font-weight="700" ${T} fill="#fff">S</text>`,'Shopee'],
-  tiktok:[`<g fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><g stroke="#25F4EE" transform="translate(-0.9 -0.7)">${note}</g><g stroke="#FE2C55" transform="translate(0.9 0.7)">${note}</g><g stroke="#111">${note}</g></g>`,'TikTok Shop'],
-  ml:['<image href="'+erpAsset('logos/mercado-livre.png')+'" x="0" y="3.5" width="24" height="17" preserveAspectRatio="xMidYMid meet"/>','Mercado Livre'],
+  tiktok:[`<g fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><g stroke="#25F4EE" transform="translate(-0.9 -0.7)">${note}</g><g stroke="#FE2C55" transform="translate(0.9 0.7)">${note}</g><g stroke="#111">${note}</g></g>`,'TikTok'],
+  ml:['<image href="'+erpAsset('logos/mercado-livre.png')+'" x="0" y="3.5" width="24" height="17" preserveAspectRatio="xMidYMid meet"/>','ML'],
   amazon:[`<text x="12" y="13.6" text-anchor="middle" font-size="14" font-weight="700" ${T} fill="#111">a</text><path d="M4.2 16.3c4.7 3 10.6 3 14.9.2" fill="none" stroke="#FF9900" stroke-width="1.9" stroke-linecap="round"/><path d="M16.5 15.1l2.8.9-.6 2.7" fill="none" stroke="#FF9900" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`,'Amazon'],
   magalu:[square('#0086FF','M'),'Magalu'],
   carrefour:['<rect x="2" y="2" width="20" height="20" rx="5" fill="#fff" stroke="#E5E7EB" stroke-width="0.5"/><path d="M3.4 12 L10.6 4.6 H14.2 L8.6 12 L14.2 19.4 H10.6 Z" fill="#E30613"/><path d="M16 5.2 C12.7 7 11.1 9.3 11.1 12 C11.1 14.7 12.7 17 16 18.8 L21.2 12 Z" fill="#004E9F"/>','Carrefour'],
@@ -41,7 +44,14 @@ const storeMarks={
   shein:[square('#111','S'),'Shein'],
   aliexpress:[square('#E62E04','Ae',10.5,16.3),'AliExpress'],
 };
-function storeMark(channel){const m=storeMarks[String(channel||'').toLowerCase()];if(!m)return `<span class="store-mark generic" title="${esc(channel||'Conta')}">${icon('cart')}</span>`;return `<span class="store-mark" title="${m[1]}"><svg viewBox="0 0 24 24" role="img" aria-label="${m[1]}">${m[0]}</svg></span>`;}
+// M-773: a dica (title) e o aria-label são o Nome do cadastro pelo código (o 2º item de storeMarks, o nome da reserva
+// da M-756, só enquanto o cadastro não chegou); desenho e cor iguais. Site e plataforma nova: o carrinho, com o Nome.
+function storeMark(channel){
+  const m=storeMarks[String(channel||'').toLowerCase()];
+  if(!m)return `<span class="store-mark generic" title="${esc(nomePlataforma(channel,channel||'Conta'))}">${icon('cart')}</span>`;
+  const nome=esc(nomePlataforma(channel,m[1]));
+  return `<span class="store-mark" title="${nome}"><svg viewBox="0 0 24 24" role="img" aria-label="${nome}">${m[0]}</svg></span>`;
+}
 function firstSales(orders){const seen=new Map();for(const o of orders){const k=o.data.contact?.document||o.data.customer_name||'';if(k)seen.set(k,(seen.get(k)||0)+1);}return o=>{const k=o.data.contact?.document||o.data.customer_name||'';return k&&seen.get(k)===1;};}
 function saleStoreCell(o,isFirst){const flex=o.data.fulfillment_mode==='flex'?'<span class="flex-pin" title="Flex">⚑</span>':'';return `${storeMark(o.data.channel)}<span class="sales-store-name" title="${esc(o.data.store||'')}">${copyText(o.data.external_id||'','número no marketplace')}</span>${flex}${isFirst(o)?'<span class="first-sale">1ª venda</span>':''}`;}
 function salesTabs(){return `<div class="reference-tabs"><button type="button" class="${salesView==='own'?'active':''}" data-sales-view="own">Pedidos próprios</button><button type="button" class="${salesView==='store'?'active':''}" data-sales-view="store">Lidos das contas</button></div>`;}
@@ -129,8 +139,8 @@ function storeSaleDetailPage(d){
 <h3>Dados do cliente</h3>${grid(editing?[...SALE_EDIT_FIELDS.buyer.map(x=>fe('buyer',x)),f('Conta',d.store),f('Situação na conta',d.status)]:[f('Cliente',b.name,true),f('CPF/CNPJ',b.document),f('Conta',d.store),f('Situação na conta',d.status)])}
 <div class="reference-tabs"><button class="active">Itens do pedido de venda</button></div>${table(['Descrição','Código','Un','Quantidade','Preço un','Preço total'],items)}
 <h3>Totais</h3>${grid([f('Nº de itens',d.item_count),f('Soma das quantidades',d.quantity_sum),f('Total dos itens',money(d.items_total)),f('Frete',d.freight===null?'—':money(d.freight)),f('Desconto',d.discount===null?'—':money(d.discount)),f('Total da venda',money(d.order_total))])}
-<h3>Detalhes da venda</h3>${grid([fc('Número do pedido',d.number),f('Data da venda',d.created_at?d.created_at.slice(0,10).split('-').reverse().join('/'):''),fc('Número loja virtual',d.orders.join(', '),true),f('Origem canal venda',channelNames[d.channel]||d.channel)])}
-<h3>Transportador</h3>${grid([f('Logística',saleLogistica(d.fulfilled_by)),f('Serviço',channelNames[d.channel]?'Logística '+channelNames[d.channel]:'')])}<div class="form-footer"><button type="button" class="secondary" data-tracking='${pickJson}'>Rastreio</button><button type="button" data-detail-label='${pickJson}'>Imprimir etiqueta</button></div>
+<h3>Detalhes da venda</h3>${grid([fc('Número do pedido',d.number),f('Data da venda',d.created_at?d.created_at.slice(0,10).split('-').reverse().join('/'):''),fc('Número loja virtual',d.orders.join(', '),true),f('Origem canal venda',nomePlataforma(d.channel))])}
+<h3>Transportador</h3>${grid([f('Logística',saleLogistica(d.fulfilled_by)),f('Serviço',plataformaDoCadastro(d.channel)?'Logística '+plataformaDoCadastro(d.channel):'')])}<div class="form-footer"><button type="button" class="secondary" data-tracking='${pickJson}'>Rastreio</button><button type="button" data-detail-label='${pickJson}'>Imprimir etiqueta</button></div>
 <h3>Endereço de entrega</h3>${editing?grid(SALE_EDIT_FIELDS.recipient.map(x=>fe('recipient',x)))+'<div class="form-footer"><button type="button" class="secondary" id="store-sale-edit-cancel">Cancelar</button><button type="submit">Salvar</button></div>':grid([f('Nome',r.name,true),f('CEP',r.postal_code),f('UF',r.state),f('Cidade',r.city),f('Bairro',r.district),f('Endereço',r.street,true),f('Número',r.number),f('Complemento',r.complement),f('Telefone',r.phone)])}
 <h3>Dados adicionais</h3>${grid([f('Comprador guardado em',d.captured_at?when(d.captured_at):''),f('O que falta na leitura',(d.missing||[]).join(', ')||'Nada',true),...(edits?[f('Corrigido à mão',edits,true)]:[])])}
 <p class="source-line">${saleEditAllowed()?'O cliente e o endereço de entrega podem ser corrigidos aqui (Alterar cliente e endereço).':'O cliente e o endereço de entrega são corrigidos aqui por um administrador.'} A correção fica guardada só no DaVinci: a etiqueta e a nota que a loja ou o UpSeller emitem seguem com o dado da loja. Os itens e a situação mudam pelo painel do pedido, na lista. Valores, números e transporte vêm da loja.</p>${editing?'</form>':''}</section>`;
@@ -188,7 +198,7 @@ const objectTone={'Não postado':'warn','Postado':'progress','Entregue':'done','
 function objectsPage(){
   if(!storeObjects){loadObjects();return logisticsTabs()+panel('Objetos de postagem','Carregando os objetos…','');}
   const v=storeObjects,visible=v.items.map(o=>o.channel+'|'+o.store_id+'|'+o.number);
-  const select=`<label>Logística da conta<select id="objects-store"><option value="">Todas as contas</option>${v.stores.map(s=>`<option value="${esc(s.channel+'|'+s.store)}" ${objectsStore===s.channel+'|'+s.store?'selected':''}>${esc((channelNames[s.channel]||s.channel)+' - '+s.name)}</option>`).join('')}</select></label>`;
+  const select=`<label>Logística da conta<select id="objects-store"><option value="">Todas as contas</option>${v.stores.map(s=>`<option value="${esc(s.channel+'|'+s.store)}" ${objectsStore===s.channel+'|'+s.store?'selected':''}>${esc(nomePlataforma(s.channel)+' - '+s.name)}</option>`).join('')}</select></label>`;
   const search=`<form id="objects-search"><div class="forms">${select}<label>Pesquisar<input name="q" value="${esc(objectsQuery)}" placeholder="Número, cliente, conta ou etiqueta"></label><label>Lote de saída<select id="objects-lot"><option value="">Todos os lotes</option>${['ci','ra','sa','pi','sp','cd'].map(l=>`<option value="${l}" ${objectsLot===l?'selected':''}>.${l}${l==='sp'?' (São Bernardo)':l==='cd'?' (Centro de Distribuição)':''}</option>`).join('')}</select></label></div></form>`;
   const all=visible.length&&visible.every(k=>objectPicks.has(k));
   const rows=rowsHtml(v.items.map(o=>{const key=o.channel+'|'+o.store_id+'|'+o.number,pick=esc(JSON.stringify({channel:o.channel,store:o.store_id,number:o.number}));return [`<input type="checkbox" data-object-pick='${pick}' ${objectPicks.has(key)?'checked':''} aria-label="Selecionar ${esc(o.number)}">`,`${esc(o.number)} <span class="dim">(Venda)</span>`,'—',o.buyer?esc(o.buyer):'<span class="dim">Não guardado</span>',storeMark(o.channel)+esc(o.service)+(o.lots||[]).map(l=>`<span class="lot-pill">.${esc(l)}</span>`).join(''),o.tracking?esc(o.tracking):'<span class="dim">—</span>',`<span class="situation-badge"><span class="situation-dot tone-${objectTone[o.situation]||'other'}"></span>${esc(o.situation)}</span>`,`<span class="object-flags"><span class="${o.label_at?'flag-on':'flag-off'}" title="${o.label_at?'Etiqueta baixada em '+esc(when(o.label_at)):'Etiqueta não impressa'}">${icon('printer')}</span><button type="button" class="${o.tracking_at?'flag-on':'flag-off'}" data-tracking='${pick}' title="${o.tracking_at?'Rastreio lido da conta':'Código de rastreio não lido'}">${icon('truck')}</button></span>`];}));

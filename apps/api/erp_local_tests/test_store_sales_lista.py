@@ -693,12 +693,26 @@ def test_options_come_from_the_whole_list_a_to_z(base):
     reply = lista(base, {"situacoes": [6]})
     assert reply["total"] == 1
     options = reply["opcoes"]
+    # M-758: as plataformas do cadastro Plataforma (M-756; sem cópia lida, as 11 de reserva), A–Z
+    # pelo Nome, também as que nenhum pedido tem; o valor é o código.
     assert options["plataformas"] == [
-        {"id": "ml", "nome": "Mercado Livre"},
-        {"id": "shopee", "nome": "Shopee"},
+        {"id": c, "nome": n}
+        for c, n in [
+            ("aliexpress", "AliExpress"),
+            ("amazon", "Amazon"),
+            ("carrefour", "Carrefour"),
+            ("magalu", "Magalu"),
+            ("ml", "ML"),
+            ("netshoes", "Netshoes"),
+            ("shein", "Shein"),
+            ("shopee", "Shopee"),
+            ("site", "Site"),
+            ("temu", "Temu"),
+            ("tiktok", "TikTok"),
+        ]
     ]
     assert [(c["plataforma"], c["nome"], c["equipe"]) for c in options["contas"]] == [
-        ("Mercado Livre", "marquezini", "1"),
+        ("ML", "marquezini", "1"),
         ("Shopee", "kfa", None),
         ("Shopee", "vortan", "2"),
     ]
@@ -1301,3 +1315,112 @@ def test_a_rota_da_lista_aceita_o_corpo_com_os_enviados_de_um_periodo_longo(tmp_
         # O limite geral continua valendo para as outras rotas.
         outra = c.post("/api/erp-local/store-sales/tracking", json=corpo, headers=LOCAL)
         assert outra.status_code == 413 and outra.json()["code"] == "payload_too_large"
+
+
+# ---------------------------------------------------------------- M-758 / M-773 (Prévia 144)
+
+
+def plataformas(erp, rows):
+    """O cadastro Plataforma (M-756) na cópia de leitura do ERP: reference_rows kind='plataformas'.
+    Como a cópia de verdade (ReferenceStore.replace): substitui a anterior inteira e grava a marca
+    nova em reference_meta."""
+    reference(erp, "plataformas", [])
+    with erp.connection() as db:
+        db.execute("DELETE FROM reference_rows WHERE kind='plataformas'")
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS reference_meta"
+            " (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT)"
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO reference_meta VALUES (1, ?)",
+            (json.dumps({"digest": json.dumps(rows)}),),
+        )
+    reference(
+        erp,
+        "plataformas",
+        [
+            {"id": c, "codigo": c, "nome": n, "ordem": i + 1, "simbolo": ""}
+            for i, (c, n) in enumerate(rows)
+        ],
+    )
+
+
+def test_m758_o_nome_e_o_filtro_vem_do_cadastro_e_o_valor_continua_o_codigo(base):
+    plataformas(base, [("ml", "Mercado Livre Oficial"), ("shopee", "Shopee"), ("teste", "Zeta")])
+    reply = lista(base, {})
+    assert {(r["channel"], r["plataforma"]) for r in reply["items"]} == {
+        ("ml", "Mercado Livre Oficial"),
+        ("shopee", "Shopee"),
+    }
+    # As do cadastro (também a de teste, sem pedido), A–Z pelo Nome; o valor é o código.
+    assert reply["opcoes"]["plataformas"] == [
+        {"id": "ml", "nome": "Mercado Livre Oficial"},
+        {"id": "shopee", "nome": "Shopee"},
+        {"id": "teste", "nome": "Zeta"},
+    ]
+    assert [c["plataforma"] for c in reply["opcoes"]["contas"]] == [
+        "Mercado Livre Oficial",
+        "Shopee",
+        "Shopee",
+    ]
+    # O cadastro inteiro vai junto (a tela dá o Nome por ele, também no modo consulta).
+    assert [(p["codigo"], p["nome"]) for p in reply["plataformas_cadastro"]] == [
+        ("ml", "Mercado Livre Oficial"),
+        ("shopee", "Shopee"),
+        ("teste", "Zeta"),
+    ]
+    # O filtro continua pelo código: os mesmos pedidos de antes.
+    assert numbers(lista(base, {"plataformas": ["ml"]})) == ["2000016301250687"]
+    assert numbers(lista(base, {"plataformas": ["teste"]})) == []
+
+
+def test_m758_canal_fora_do_cadastro_continua_no_filtro_com_o_nome_de_hoje(base):
+    # O cadastro sem a Shopee: os pedidos dela aparecem com o código e ela fica no filtro (nada
+    # some).
+    plataformas(base, [("ml", "ML")])
+    reply = lista(base, {})
+    assert reply["opcoes"]["plataformas"] == [
+        {"id": "ml", "nome": "ML"},
+        {"id": "shopee", "nome": "shopee"},
+    ]
+    assert {r["plataforma"] for r in reply["items"] if r["channel"] == "shopee"} == {"shopee"}
+    assert len(numbers(lista(base, {"plataformas": ["shopee"]}))) == 3
+
+
+def test_m758_renomear_no_cadastro_muda_o_nome_sem_publicar(base):
+    plataformas(base, [("ml", "ML"), ("shopee", "Shopee")])
+    antes = lista(base, {})
+    assert {r["plataforma"] for r in antes["items"] if r["channel"] == "ml"} == {"ML"}
+    plataformas(base, [("ml", "Mercado Livre"), ("shopee", "Shopee")])
+    depois = lista(base, {})
+    # A linha guardada do build anterior é refeita: o nome é parte do que ela mostra.
+    assert {r["plataforma"] for r in depois["items"] if r["channel"] == "ml"} == {"Mercado Livre"}
+    assert {"id": "ml", "nome": "Mercado Livre"} in depois["opcoes"]["plataformas"]
+    assert numbers(depois) == numbers(antes) and depois["total"] == antes["total"]
+
+
+def test_m758_com_cerca_o_filtro_tambem_e_o_do_cadastro(base):
+    plataformas(base, [("ml", "ML"), ("shopee", "Shopee")])
+    reply = lista(base, {"cerca": {"equipes": ["2"]}})
+    assert numbers(reply) == ["261130KQCTTCRB"]
+    assert reply["opcoes"]["plataformas"] == [
+        {"id": "ml", "nome": "ML"},
+        {"id": "shopee", "nome": "Shopee"},
+    ]
+    # As contas continuam só as que a pessoa vê.
+    assert [c["nome"] for c in reply["opcoes"]["contas"]] == ["vortan"]
+
+
+def test_m773_o_painel_do_pedido_mostra_o_nome_do_cadastro(base):
+    from app.erp_local import store_sales_resumo
+
+    plataformas(base, [("ml", "Mercado Livre Oficial"), ("shopee", "Shopee")])
+    with base.connection() as db:
+        aberto = store_sales_resumo.resumo(db, "ml", MARQUEZINI, "2000016301250687")
+    assert (aberto["channel"], aberto["plataforma"]) == ("ml", "Mercado Livre Oficial")
+    plataformas(base, [("ml", "ML")])
+    with base.connection() as db:
+        fora = store_sales_resumo.resumo(db, "shopee", VORTAN, "261130KQCTTCRB")
+    # Fora do cadastro: o código, como antes.
+    assert (fora["channel"], fora["plataforma"]) == ("shopee", "shopee")
+

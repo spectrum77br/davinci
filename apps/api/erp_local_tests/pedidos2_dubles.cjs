@@ -9,9 +9,9 @@ const plain=v=>JSON.parse(JSON.stringify(v));
 const VORTAN='1f5e1292-d9d3-4085-8397-4e3c4bb29e1a',FORPAPER='d8d14659-e53e-4c62-beac-37c43455546f',MARQUEZINI='95500628-0b3b-4d6d-ae7a-3353a47f1d0e';
 const comp=(sku,nome,quantidade='1')=>({sku,nome,quantidade,por_kit:'1',categoria:'Mala',tag:''});
 const VENDAS=[
- {number:'2000019863142634',channel:'ml',store_id:FORPAPER,store:'forpaper',plataforma:'Mercado Livre',created_at:'2026-11-29T11:40:00+00:00',data:'29/11/2026',status:'ready_to_ship',status_nome:'Pronto para envio',total:'304.00',buyer:'Cliente Forpaper',skus:['b051.24'],bling_skus:['b051.24'],blocked:[],previsao_entrega:'03/12/2026',bling_number:'311214',bling_situation:6,equipe:'2',cep:'04567-000',
+ {number:'2000019863142634',channel:'ml',store_id:FORPAPER,store:'forpaper',plataforma:'ML',created_at:'2026-11-29T11:40:00+00:00',data:'29/11/2026',status:'ready_to_ship',status_nome:'Pronto para envio',total:'304.00',buyer:'Cliente Forpaper',skus:['b051.24'],bling_skus:['b051.24'],blocked:[],previsao_entrega:'03/12/2026',bling_number:'311214',bling_situation:6,equipe:'2',cep:'04567-000',
   itens:[{sku:'b051.24',nome:'Mala Bordo 24',quantidade:'1',categoria:'Mala',tag:'',kit:false,componentes:[]}],etiqueta:'disponivel',rastreio:null,copia:false},
- {number:'2000016301250687',channel:'ml',store_id:MARQUEZINI,store:'marquezini',plataforma:'Mercado Livre',created_at:'2026-11-27T13:00:00+00:00',data:'27/11/2026',status:'ready_to_ship',status_nome:'Pronto para envio',total:'1315.61',buyer:'Cliente Marquezini',skus:['b115.16.20.24','b112.16.20.24'],blocked:[],bling_number:'310854',bling_situation:6,equipe:'1',cep:'01310-100',
+ {number:'2000016301250687',channel:'ml',store_id:MARQUEZINI,store:'marquezini',plataforma:'ML',created_at:'2026-11-27T13:00:00+00:00',data:'27/11/2026',status:'ready_to_ship',status_nome:'Pronto para envio',total:'1315.61',buyer:'Cliente Marquezini',skus:['b115.16.20.24','b112.16.20.24'],blocked:[],bling_number:'310854',bling_situation:6,equipe:'1',cep:'01310-100',
   itens:[{sku:'b115.16.20.24',estoque:'0',nome:'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Preto',quantidade:'1',categoria:'Mala Kit',tag:'',kit:true,componentes:[comp('b115.16','Mala 16'),comp('b115.20','Mala 20'),comp('b115.24','Mala 24')]},
          {sku:'b112.16.20.24',estoque:'-2',nome:'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa',quantidade:'2',categoria:'Mala Kit',tag:'',kit:true,componentes:[comp('b112.16','Mala 16 Rosa','2'),comp('b112.20','Mala 20 Rosa','2'),comp('b112.24','Mala 24 Rosa','2')]}],etiqueta:'aguardando',rastreio:'AE117561356BR',copia:false},
  {number:'261130KQCTTCRB',channel:'shopee',store_id:VORTAN,store:'vortan',plataforma:'Shopee',created_at:'2026-11-29T19:00:00+00:00',data:'29/11/2026',status:'READY_TO_SHIP',status_nome:'Pronto para envio',total:'3095.00',buyer:'Alex Douglas Oliveira Pinto',skus:['dg090.pi+a001.pi'],blocked:[],previsao_entrega:'05/12/2026',bling_number:'311299',bling_situation:6,equipe:'1',cep:'',
@@ -26,10 +26,13 @@ const NOITE={number:'261129NOITE',channel:'shopee',store_id:VORTAN,store:'vortan
 // (produção: 83 da Temu, 37 do ML Fioree, e as do UpSeller). Em digitação: etiqueta "disponível".
 const COPIA_LIDA={number:'PO-211-123',channel:'temu',store_id:'205925390',store:'Barbosa',plataforma:'Temu',created_at:'2026-11-29T19:00:00+00:00',data:'29/11/2026',status:'Cópia do Bling',status_nome:'',total:'100.00',buyer:'Cliente Temu',skus:['dg090.pi'],bling_skus:[],blocked:[],bling_number:'311500',bling_situation:21,equipe:null,cep:'',
  itens:[{sku:'dg090.pi',nome:'Celular DG090',quantidade:'1',categoria:'Celular',tag:'.pi',kit:false,componentes:[]}],etiqueta:'disponivel',rastreio:null,copia:true};
-const OPCOES={plataformas:[{id:'ml',nome:'Mercado Livre'},{id:'shopee',nome:'Shopee'},{id:'temu',nome:'Temu'}],
- contas:[{channel:'ml',store_id:FORPAPER,nome:'forpaper',plataforma:'Mercado Livre',equipe:'2'},{channel:'ml',store_id:MARQUEZINI,nome:'marquezini',plataforma:'Mercado Livre',equipe:'1'},
+const OPCOES={plataformas:[{id:'ml',nome:'ML'},{id:'shopee',nome:'Shopee'},{id:'temu',nome:'Temu'}],
+ contas:[{channel:'ml',store_id:FORPAPER,nome:'forpaper',plataforma:'ML',equipe:'2'},{channel:'ml',store_id:MARQUEZINI,nome:'marquezini',plataforma:'ML',equipe:'1'},
   {channel:'shopee',store_id:'s-atlas',nome:'atlas',plataforma:'Shopee',equipe:'1'},{channel:'shopee',store_id:VORTAN,nome:'vortan',plataforma:'Shopee',equipe:'1'},{channel:'temu',store_id:'205925390',nome:'Temu 205925390',plataforma:'Temu',equipe:null}],
  equipes:['1','2','3'],situacoes:[{id:6,nome:'Em aberto'},{id:21,nome:'Em digitação'},{id:15,nome:'Em andamento'}],categorias:['Mala','Mala Kit','Celular','Celular Kit','Acessórios'],tags:['.ci','.pi','.sp']};
+// Prévia 144 (M-758/M-773, 11/12/2026): o cadastro Plataforma (M-756) como o ERP entrega: no state e na lista de
+// pedidos (plataformas_cadastro). Aqui, as 11 de hoje; `plataformas` (opção) troca o cadastro.
+const PLATAFORMAS=[['ml','ML'],['shopee','Shopee'],['amazon','Amazon'],['aliexpress','AliExpress'],['temu','Temu'],['tiktok','TikTok'],['shein','Shein'],['magalu','Magalu'],['carrefour','Carrefour'],['netshoes','Netshoes'],['site','Site']].map(([codigo,nome],i)=>({codigo,nome,ordem:i+1,simbolo:''}));
 const NOMES={6:'Em aberto',9:'Atendido',12:'Cancelado',15:'Em andamento',21:'Em digitação',83953:'Entregue',83955:'Aguardando Cancelamento'};
 // O cadastro do Produtos 2: os kits de malas (12 "Kit Malas …" ativos, 1 inativo) e as peças.
 // 30/11/2026: cada produto com 5 disponíveis no depósito (o "Trocar por" só oferece quem tem estoque).
@@ -90,7 +93,7 @@ const TROCAS={'311214':[
  {id:2,quando:'2026-11-29T09:13:40-03:00',data:'29/11/2026',hora:'09:13',de:{id:83955,nome:'Aguardando Cancelamento'},para:{id:9,nome:'Atendido'},usuario:'Robô da Margem',observacao:null,fora_da_tabela:false},
  {id:1,quando:'2026-11-29T08:45:02-03:00',data:'29/11/2026',hora:'08:45',de:{id:6,nome:'Em aberto'},para:{id:83955,nome:'Aguardando Cancelamento'},usuario:'Robô da Margem',observacao:null,fora_da_tabela:false}],
  '310854':[{id:7,quando:'2026-11-27T17:33:00-03:00',data:'27/11/2026',hora:'17:33',de:{id:6,nome:'Em aberto'},para:{id:6,nome:'Em aberto'},usuario:'PROFESSOR',observacao:'vamos fazer um teste',fora_da_tabela:true}]};
-const RESUMO={'2000016301250687':{number:'2000016301250687',channel:'ml',store_id:MARQUEZINI,store:'marquezini',plataforma:'Mercado Livre',bling_number:'310854',created_at:'2026-11-27T10:00:00-03:00',source:null,
+const RESUMO={'2000016301250687':{number:'2000016301250687',channel:'ml',store_id:MARQUEZINI,store:'marquezini',plataforma:'ML',bling_number:'310854',created_at:'2026-11-27T10:00:00-03:00',source:null,
  cliente:{nome:'Cliente Marquezini',endereco:'Rua X, 123 · apto 4 · Centro',cep:'01310-100',cidade:'São Paulo / SP'},
  produtos:[{sku:'b112.16.20.24',nome:'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa',quantidade:'1',valor_total:'639.73',kit:true,componentes:[{sku:'b112.16',nome:'Mala 16 Rosa',quantidade:'1',por_kit:'1'},{sku:'b112.20',nome:'Mala 20 Rosa',quantidade:'1',por_kit:'1'},{sku:'b112.24',nome:'Mala 24 Rosa',quantidade:'1',por_kit:'1'}]},
   {sku:'b115.16.20.24',nome:'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Preto',quantidade:'1',valor_total:'678.88',kit:true,componentes:[{sku:'b115.16',nome:'Mala 16',quantidade:'1',por_kit:'1'}]}],
@@ -114,11 +117,11 @@ const REMOVIDO={id:3,quando:'2026-11-30T10:10:00-03:00',data:'30/11/2026',hora:'
 // M-695 (10/12/2026): os campos novos da lista (contrato m695: finalizado_resumo, pode_finalizar, estoque_status);
 // m2 finalizado pela janela (com o resumo, o armazém à parte), m5 pela Devolução de antes (sem resumo).
 const MANUTENCAO=[
- {id:'m1',pedido_bling:'313500',pedido_marketplace:'2000018509205724',plataforma:'Mercado Livre',conta:'ML Marquezini',data:'2026-12-08',produto:'Uranyx F105 12.64 - Preto',quantidade:1,codigo:'dg010',custo:1720,custo_dica:'Custo do produto no Estoque',centro:'Celular',tecnico:'Ozarias',servico:null,valor:70,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
+ {id:'m1',pedido_bling:'313500',pedido_marketplace:'2000018509205724',plataforma:'ML',conta:'ML Marquezini',data:'2026-12-08',produto:'Uranyx F105 12.64 - Preto',quantidade:1,codigo:'dg010',custo:1720,custo_dica:'Custo do produto no Estoque',centro:'Celular',tecnico:'Ozarias',servico:null,valor:70,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
  {id:'m2',pedido_bling:'313501',pedido_marketplace:'261028QWSD5BTF',plataforma:'Shopee',conta:'Shopee ATV',data:'2026-12-07',produto:'Uranyx A17 Pro Max 12.128 - Vermelho',quantidade:2,codigo:'dg023',custo:940,custo_dica:'Custo do produto no Estoque · 2 unidades de 470,00',centro:'Celular',tecnico:'Bogota',servico:null,valor:null,finalizado:'2026-12-09',finalizado_resumo:'Resolvido em 09/12/2026. dg023 voltou Novo ao armazém sp',pode_finalizar:false,estoque_status:'ok'},
  {id:'m3',pedido_bling:null,pedido_marketplace:'261119P0T83BCG',plataforma:'Shopee',conta:'Shopee Inova',data:'2026-12-05',produto:'Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14)',quantidade:1,codigo:'b030.18',custo:100,custo_dica:'b030.18 está inativo no Estoque: custo gravado na Devolução',centro:'Mala',tecnico:null,servico:null,valor:null,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
  {id:'m4',pedido_bling:null,pedido_marketplace:'261026K38S60YH',plataforma:'TikTok',conta:'TikTok Vortan',data:null,produto:'Uranyx salvado',quantidade:1,codigo:'dg1017',custo:55.5,custo_dica:'dg1017 não tem cadastro no Estoque: custo gravado na Devolução',centro:'Celular',tecnico:null,servico:null,valor:null,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
- {id:'m5',pedido_bling:'313510',pedido_marketplace:'2000019000000001',plataforma:'Mercado Livre',conta:'ML Fiore',data:'2026-12-01',produto:'Liquidificador Turbo 700W',quantidade:1,codigo:'uaf012',custo:89.9,custo_dica:'Custo do produto no Estoque',centro:'Eletro',tecnico:'Ozarias',servico:null,valor:25,finalizado:'2026-12-03',finalizado_resumo:null,pode_finalizar:false,estoque_status:'ok'},
+ {id:'m5',pedido_bling:'313510',pedido_marketplace:'2000019000000001',plataforma:'ML',conta:'ML Fiore',data:'2026-12-01',produto:'Liquidificador Turbo 700W',quantidade:1,codigo:'uaf012',custo:89.9,custo_dica:'Custo do produto no Estoque',centro:'Eletro',tecnico:'Ozarias',servico:null,valor:25,finalizado:'2026-12-03',finalizado_resumo:null,pode_finalizar:false,estoque_status:'ok'},
 ];
 // M-695 (10/12/2026): o Finalizar (contrato m695). Mais 3 lançamentos para os casos da janela: m6 em vários armazéns
 // ativos (dg107: ci de origem, pi e sp), m7 já z com cadastro (z0399: volta ao próprio z) e m8 já z sem cadastro
@@ -129,8 +132,8 @@ const MANUTENCAO=[
 // `nome` = o que a tela mostra); o código com a tag em que a entrada é lançada nunca vem do DaVinci.
 const MANUTENCAO_M695=[...MANUTENCAO,
  {id:'m6',pedido_bling:'313520',pedido_marketplace:'587417757030843409',plataforma:'TikTok',conta:'TikTok Vortan',data:'2026-12-06',produto:'Uranyx Note 13 8.256 - Azul',quantidade:1,codigo:'dg107',custo:980,custo_dica:'Custo do produto no Estoque',centro:'Celular',tecnico:'Ozarias',servico:null,valor:150,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
- {id:'m7',pedido_bling:'313521',pedido_marketplace:'2000015342626300',plataforma:'Mercado Livre',conta:'ML Marquezini',data:'2026-12-04',produto:'Uranyx A17 SALVADO',quantidade:1,codigo:'z0399',custo:300,custo_dica:'Custo do produto no Estoque',centro:'Celular',tecnico:'Bogota',servico:null,valor:90,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
- {id:'m8',pedido_bling:'313522',pedido_marketplace:'2000015342626301',plataforma:'Mercado Livre',conta:'ML Fiore',data:'2026-12-02',produto:'Uranyx F105 salvado',quantidade:2,codigo:'z0391',custo:560,custo_dica:'z0391 não tem cadastro no Estoque: custo gravado na Devolução',centro:'Celular',tecnico:'Bogota',servico:null,valor:120,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
+ {id:'m7',pedido_bling:'313521',pedido_marketplace:'2000015342626300',plataforma:'ML',conta:'ML Marquezini',data:'2026-12-04',produto:'Uranyx A17 SALVADO',quantidade:1,codigo:'z0399',custo:300,custo_dica:'Custo do produto no Estoque',centro:'Celular',tecnico:'Bogota',servico:null,valor:90,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
+ {id:'m8',pedido_bling:'313522',pedido_marketplace:'2000015342626301',plataforma:'ML',conta:'ML Fiore',data:'2026-12-02',produto:'Uranyx F105 salvado',quantidade:2,codigo:'z0391',custo:560,custo_dica:'z0391 não tem cadastro no Estoque: custo gravado na Devolução',centro:'Celular',tecnico:'Bogota',servico:null,valor:120,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
 ];
 const SALVADO_Z2840={acao:'criar',codigo:'z2840',texto:'Cria o z2840 · Produto com a mesma Descrição, Condição Salvado, sem kits. Entrada de 1 unidade',faltam:[]};
 const OUTRAS_PECAS=[{codigo:'a001',condicao:'Novo'}];
@@ -219,7 +222,8 @@ function fake(opts={}){
  // 11/12/2026, Data > "Dia do envio": os números (do sistema) dos pedidos enviados no período que o DaVinci devolve ao
  // administrador (POST /api/pedidos-venda/enviados); `enviadosErro` = o DaVinci fora do ar; `enviadosResp` = outra resposta.
  f.enviados=plain(opts.enviados||[]);f.enviadosErro=opts.enviadosErro===true;f.enviadosResp=null;
- f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta};
+ f.plataformas=plain(opts.plataformas||PLATAFORMAS);f.opcoes=null;
+ f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta,plataformas_cadastro:f.plataformas};
  // Segura a resposta de um caminho até f.release(caminho) (para ver o "Carregando…").
  f.hold=p=>{let open;const gate=new Promise(r=>{open=r;});f.held[p]={gate,open};};
  f.release=p=>{const h=f.held[p];delete f.held[p];h?.open();};
@@ -282,7 +286,7 @@ function fake(opts={}){
    if(enviados)items=items.filter(v=>enviados.has(String(v.bling_number)));
    // `ordem` (08/12/2026, o clique no cabeçalho): o servidor ordena; aqui, qualquer ordem que não a de fábrica vem ao contrário.
    if(body.ordem&&body.ordem!=='data_desc')items=[...items].reverse();
-   return reply(200,{items,total:body.q==='nada'?0:so||fora||enviados?items.length:f.total,offset:body.offset,limit:body.limit,...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:OPCOES});
+   return reply(200,{items,total:body.q==='nada'?0:so||fora||enviados?items.length:f.total,offset:body.offset,limit:body.limit,...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:f.opcoes||OPCOES,plataformas_cadastro:f.plataformas});
   }
   if(u.pathname==='/api/erp-local/store-sales/excel')return f.excelResp?reply(...f.excelResp):reply(200,{}, {'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   if(u.pathname==='/api/erp-local/store-sales/labels')return f.labelResp?reply(...f.labelResp):reply(200,{},{'X-Labels-Missing':'0'});
@@ -353,4 +357,4 @@ function fake(opts={}){
  return f;
 }
 
-module.exports={MANUTENCAO,MANUTENCAO_M695,PREVIAS,VORTAN,FORPAPER,MARQUEZINI,VENDAS,NOITE,COPIA_LIDA,OPCOES,NOMES,PRODUTOS,REGRAS,CHAMADOS,LOGISTICA,CASOS,URGENTES,TROCAS,RESUMO,ALTERACAO,INCLUIDO,REMOVIDO,fake,plain};
+module.exports={PLATAFORMAS,MANUTENCAO,MANUTENCAO_M695,PREVIAS,VORTAN,FORPAPER,MARQUEZINI,VENDAS,NOITE,COPIA_LIDA,OPCOES,NOMES,PRODUTOS,REGRAS,CHAMADOS,LOGISTICA,CASOS,URGENTES,TROCAS,RESUMO,ALTERACAO,INCLUIDO,REMOVIDO,fake,plain};

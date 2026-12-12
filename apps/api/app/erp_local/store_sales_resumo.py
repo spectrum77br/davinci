@@ -20,10 +20,16 @@ from app.erp_local import (
     store_sales_docs,
 )
 from app.erp_local.core import ERPError
-from app.erp_local.listings import PLATFORMS
+from app.erp_local.plataformas import nome_da_plataforma, plataformas_do_cadastro
 from app.erp_local.store_sales_filtros import _cep, _decimal, _qty, _reference
 
 NOT_FOUND = ("store_sale_not_found", "Venda não encontrada.")
+
+
+def _plataforma(db, channel):
+    """M-773 (Prévia 144, 11/12/2026): o Nome do cadastro Plataforma (M-756, a cópia de leitura do
+    ERP) pelo código do canal; fora do cadastro, o código (como antes)."""
+    return nome_da_plataforma(channel, plataformas_do_cadastro(db))
 
 
 def _money(value):
@@ -136,7 +142,7 @@ def _copy(db, channel, store, number):
                 }
             )
         return {
-            **_head(sale, channel),
+            **_head(db, sale, channel),
             "source": "bling_copy",
             "cliente": {"nome": "", "endereco": "", "cep": "", "cidade": ""},
             "produtos": _products(
@@ -186,7 +192,7 @@ def _old(db, channel, store, number):
         "channel": channel,
         "store_id": store,
         "store": account[2],
-        "plataforma": PLATFORMS.get(channel, channel),
+        "plataforma": _plataforma(db, channel),
         "bling_number": bling_number,
         "created_at": bling_old_orders.moment(order[2]),
         "source": "bling_copy",
@@ -229,13 +235,13 @@ def _presencial(db, store, number):
     }
 
 
-def _head(sale, channel):
+def _head(db, sale, channel):
     return {
         "number": sale["number"],
         "channel": channel,
         "store_id": sale["store_id"],
         "store": sale["store"],
-        "plataforma": PLATFORMS.get(channel, channel),
+        "plataforma": _plataforma(db, channel),
         "bling_number": sale["bling_number"],
         "created_at": sale["created_at"],
     }
@@ -260,7 +266,7 @@ def resumo(db, channel, store, number):
     original = [{**i, "sku": i.get("sku") or i.get("seller_sku") or ""} for i in sale["items"]]
     discount = sale.get("discount")
     return {
-        **_head({**sale, "bling_number": bling_number}, channel),
+        **_head(db, {**sale, "bling_number": bling_number}, channel),
         "source": None,
         "cliente": _client(sale.get("buyer") or {}, sale.get("recipient") or {}),
         "produtos": _products(db, number, bling_number, original, historical),

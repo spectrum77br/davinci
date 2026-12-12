@@ -45,25 +45,17 @@ from zoneinfo import ZoneInfo
 
 from app.erp_local.core import ERPError, available_total
 from app.erp_local.numero import numero, tags_da_lista
+from app.erp_local.plataformas import RESERVA, nome_da_plataforma, plataformas_do_cadastro
 
 COMMANDS = {"product.listings.organize", "product.listings.show"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS listing_hidden (
  id TEXT PRIMARY KEY, reason TEXT NOT NULL, actor TEXT NOT NULL, created_at TEXT NOT NULL);
 """
-# The platforms of the Lojas table, with the names the owner asked for (M-161 item 4).
-PLATFORMS = {
-    "aliexpress": "AliExpress",
-    "amazon": "Amazon",
-    "carrefour": "Carrefour",
-    "magalu": "Magalu",
-    "ml": "Mercado Livre",
-    "netshoes": "Netshoes",
-    "shein": "Shein",
-    "shopee": "Shopee",
-    "temu": "Temu",
-    "tiktok": "TikTok",
-}
+# M-774 (Prévia 144, 11/12/2026): the platforms and their names come from the Plataforma register
+# (Cadastros › Contas › Plataforma, M-756), as the ERP's copy has it (erp_local.plataformas). The
+# code (ml, shopee…) stays the key of everything; the name only shows. Until 11/12 they were a fixed
+# list of 10 here (PLATFORMS, without Site, ML as "Mercado Livre").
 LINKED, UNLINKED, LOOSE, NOTHING = "Vinculado", "Sem vínculo", "Avulso", "Nada a vincular"
 SITUATIONS = {
     "vinculado": LINKED,
@@ -184,7 +176,11 @@ def _copy(db):
         data = {kind: _rows(db, kind) for kind in KINDS}
     except sqlite3.OperationalError:
         data = {kind: [] for kind in KINDS}
-    return {"meta": json.loads(meta[0]) if meta else None, **data}
+    return {
+        "meta": json.loads(meta[0]) if meta else None,
+        **data,
+        "plataformas": plataformas_do_cadastro(db),
+    }
 
 
 def _digest(db):
@@ -220,17 +216,19 @@ def erp_stock(erp, db):
     return out
 
 
-def _accounts(integrations, teams):
+def _accounts(integrations, teams, plataformas):
+    """Every account but Bling's and the archived ones (M-774: also one whose platform is not in
+    the register; its name is then its code). plataforma_nome = the register's Nome."""
     out = {}
     for i in integrations:
         platform = str(i.get("platform") or "")
-        if platform == "bling" or i.get("archived_at") or platform not in PLATFORMS:
+        if not platform or platform == "bling" or i.get("archived_at"):
             continue
         out[str(i["id"])] = {
             "integration_id": str(i["id"]),
             "conta": str(i.get("name") or "").strip(),
             "plataforma": platform,
-            "plataforma_nome": PLATFORMS[platform],
+            "plataforma_nome": nome_da_plataforma(platform, plataformas),
             "equipe": teams.get(str(i["id"])),
         }
     return out
@@ -353,7 +351,8 @@ def build(copy):
     products = {p["id"]: p for p in copy["products"]}
     active = _active_codes(copy["products"])
     teams = {str(t["id"]): t["team"] for t in copy["teams"]}
-    accounts = _accounts(copy["integrations"], teams)
+    plataformas = copy.get("plataformas") or RESERVA
+    accounts = _accounts(copy["integrations"], teams, plataformas)
     variations = {stored_key(v): v for v in copy["variacoes"]}
     unread = {
         stored_key(v)[:3]
@@ -546,7 +545,13 @@ def build(copy):
         for r in rows
     ]
     by_key = {r["chave_id"]: r for r in rows}
-    return {"rows": rows, "search": search, "accounts": accounts, "by_key": by_key}
+    return {
+        "rows": rows,
+        "search": search,
+        "accounts": accounts,
+        "by_key": by_key,
+        "plataformas": plataformas,
+    }
 
 
 def _copy_note(meta):
@@ -708,11 +713,16 @@ def _accounts_view(accounts, plataformas, contas, equipes):
     return sorted(visible, key=lambda a: (_az(a["plataforma_nome"]), _az(a["conta"])))
 
 
-def _platforms(accounts):
+def _platforms(accounts, plataformas):
+    """The Plataforma menu (M-774): every platform of the register, with its Nome, plus the code
+    of an account that is not in it (its name is the code); A–Z by name, with the number of
+    accounts."""
     per = Counter(a["plataforma"] for a in accounts.values())
+    names = {a["plataforma"]: a["plataforma_nome"] for a in accounts.values()}
+    names.update((p["codigo"], p["nome"]) for p in plataformas)
     return [
         {"id": pid, "nome": name, "contas": per.get(pid, 0)}
-        for pid, name in sorted(PLATFORMS.items(), key=lambda p: _az(p[1]))
+        for pid, name in sorted(names.items(), key=lambda p: (_az(p[1]), p[0]))
     ]
 
 
@@ -1178,11 +1188,14 @@ def anuncios(
         "fora_da_lista": left_out,
         "offset": 0 if todas else offset,
         "limit": len(matched) if todas else limit,
-        "plataformas": _platforms(built["accounts"]),
+        "plataformas": _platforms(built["accounts"], built["plataformas"]),
         "contas": _names(built["accounts"]),
         "equipes": list(TEAMS),
         "contas_visiveis": visible,
         "copia": _copy_note(cached["meta"]),
+        # M-774: the register itself ({codigo, nome, ordem}): the screen's code → name map (also for
+        # whoever opens Anúncios through DaVinci's API, without the ERP's state).
+        "plataformas_cadastro": built["plataformas"],
     }
 
 
@@ -1348,7 +1361,12 @@ def _produto_anuncio(cached):
         built["accounts"].values(), key=lambda a: (_az(a["plataforma_nome"]), _az(a["conta"]))
     )
     return {
-        "plataformas": [{"id": p["id"], "nome": p["nome"]} for p in _platforms({})],
+        # M-775: one column per platform of the register (and per code of an account outside it).
+        "plataformas": [
+            {"id": p["id"], "nome": p["nome"]}
+            for p in _platforms(built["accounts"], built["plataformas"])
+        ],
+        "plataformas_cadastro": built["plataformas"],
         "contas": [
             {k: a[k] for k in ("integration_id", "conta", "plataforma", "equipe")} for a in accounts
         ],

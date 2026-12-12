@@ -216,7 +216,7 @@ test('M-176: Data is the day of the sale in Brasília, as the server sends it (t
 test('M-176: the bar filters send the contract body (nothing or all checked = no filter), Contas has a search and groups by marketplace, Data has De/Até/Limpar, search waits 250 ms, pages of 50 keep the filters',async()=>{
  const e=await setup(),d=e.d;
  let box=e.menu('plataforma');
- assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['Mercado Livre','Shopee','Temu']);
+ assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['ML','Shopee','Temu']);
  assert.deepEqual([...box.querySelectorAll('.catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
  e.change(e.option('data-pv-option','plataforma','shopee'),true);await settle();
  assert.deepEqual(e.last(),{plataformas:['shopee'],situacoes:[6],offset:0,limit:50});
@@ -227,7 +227,7 @@ test('M-176: the bar filters send the contract body (nothing or all checked = no
  // Contas: busca e grupos por marketplace (A–Z), "Sem …" não existe aqui.
  box=e.menu('conta');
  assert.equal(d.activeElement,d.querySelector('[data-pv-contas-q]'));assert.equal(d.activeElement.placeholder,'Buscar conta...');
- assert.deepEqual([...box.querySelectorAll('.pv-menu-grupo')].map(g=>g.textContent),['Mercado Livre','Shopee','Temu']);
+ assert.deepEqual([...box.querySelectorAll('.pv-menu-grupo')].map(g=>g.textContent),['ML','Shopee','Temu']);
  assert.deepEqual([...box.querySelectorAll('label:not(.lst-menu-search)')].map(l=>l.textContent),['forpaper','marquezini','atlas','vortan','Temu 205925390']);
  e.type(d.querySelector('[data-pv-contas-q]'),'vor');
  assert.deepEqual([...d.querySelectorAll('[data-pv-menu-box="conta"] .pv-menu-grupo')].map(g=>g.textContent),['Shopee']);
@@ -926,7 +926,7 @@ test('M-177: "Filtrar" in the Layout sends each filter (categories, tags, label,
  e.change(e.option('data-pv-lvalue','etiqueta','aguardando'),false);await settle();assert.deepEqual(e.last().etiqueta,['disponivel']);
  assert.equal(d.querySelector('[data-pv-layout-filter="rastreamento"]'),null,'M-786: sem a Rastreamento e sem o filtro dela');assert.equal('rastreio' in e.last(),false);
  // M-785: o "Filtrar" da Plataforma tem as mesmas opções do filtro Plataforma da barra, e os dois valem juntos.
- box=e.filter('plataforma');assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['Mercado Livre','Shopee','Temu']);
+ box=e.filter('plataforma');assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['ML','Shopee','Temu']);
  e.change(e.option('data-pv-lvalue','plataforma','temu'),false);await settle();assert.deepEqual(e.last().plataformas,['ml','shopee']);
  assert.equal(d.querySelector('[data-pv-layout-filter="plataforma"]').textContent,'Filtro ligado');
  e.menu('plataforma');for(const v of ['shopee','temu'])e.change(e.option('data-pv-option','plataforma',v),true);await settle();assert.deepEqual(e.last().plataformas,['shopee'],'o da barra (Shopee e Temu) e o do Layout (sem a Temu): só a Shopee');
@@ -1057,7 +1057,7 @@ test('M-178: the Situação opens "Situações do pedido N" at the right (480px)
  e.cell('2000019863142634','Situação').querySelector('[data-pv-situacoes]').click();await settle(2);
  const p=e.panel();
  assert.equal(p.getAttribute('role'),'dialog');assert.equal(p.querySelector('h2').textContent,'Situações do pedido 2000019863142634');
- assert.equal(p.querySelector('.pv-painel-sub').textContent,'Mercado Livre · forpaper');
+ assert.equal(p.querySelector('.pv-painel-sub').textContent,'ML · forpaper');
  assert.equal(p.querySelector('[data-pv-painel-fechar]').textContent,'× Fechar');
  assert.equal(p.querySelector('.pv-painel-corpo').textContent,'Carregando…');
  e.f.release('/api/pedidos-venda/311214/situacoes');await settle();
@@ -1200,7 +1200,7 @@ test('M-179 (M-787): the Pedido marketplace opens "Pedido N" (N = the order at t
  const p=e.panel();
  assert.equal(p.querySelector('h2').textContent,'Pedido 2000016301250687','um painel por vez: o resumo troca o quadro de situações');
  assert.equal(p.querySelector('h2 .pv-copiar').dataset.copy,'2000016301250687');
- assert.equal(p.querySelector('.pv-painel-sub').textContent,'Mercado Livre · marquezini');
+ assert.equal(p.querySelector('.pv-painel-sub').textContent,'ML · marquezini');
  assert.ok(e.row('2000016301250687').classList.contains('is-open'));assert.equal(e.row('2000016301250687').dataset.pvOpen,'resumo');assert.ok(!e.row('2000019863142634').classList.contains('is-open'));
  const campo=r=>[...e.panel().querySelectorAll('.pv-campo')].find(c=>c.querySelector('.pv-rotulo').textContent===r)?.querySelector('.pv-valor').textContent;
  // As duas leituras a caminho: o nome da lista na hora; o resto da ficha e os totais, "Carregando…"; sem a ficha, sem o botão.
@@ -1216,8 +1216,8 @@ test('M-179 (M-787): the Pedido marketplace opens "Pedido N" (N = the order at t
  assert.deepEqual(pares().filter(c=>c[0]!=='Comprador guardado em'),[
   ['Cliente','Cliente Marquezini'],['CPF/CNPJ','52998224725'],['Conta','marquezini'],['Situação na conta','paid'],
   ['Nº de itens','2'],['Soma das quantidades','2'],['Total dos itens','1.318,61'],['Frete','12,00'],['Frete da plataforma','135,75'],['Desconto','3,00'],['Total da venda','1.315,61'],
-  ['Número do pedido','2000016301250687'],['Data da venda','27/11/2026'],['Número loja virtual','2000016301250687'],['Origem canal venda','Mercado Livre'],['Situação','Em aberto'],
-  ['Logística','Envio pelo vendedor'],['Serviço','Logística Mercado Livre'],
+  ['Número do pedido','2000016301250687'],['Data da venda','27/11/2026'],['Número loja virtual','2000016301250687'],['Origem canal venda','ML'],['Situação','Em aberto'],
+  ['Logística','Envio pelo vendedor'],['Serviço','Logística ML'],
   ['Nome','Maria Recebe'],['CEP','01310-100'],['UF','SP'],['Cidade','São Paulo'],['Bairro','Centro'],['Endereço','Rua X'],['Número','123'],['Complemento','apto 4'],['Telefone','11 4000-0000'],
   ['O que falta na leitura','Nada']]);
  assert.match(campo('Comprador guardado em'),/^27\/11\/2026,? 12:00$/);
@@ -1753,7 +1753,7 @@ test('01/12: Status shows what Logística keeps of each order on the page (the a
  b.click();await settle(2);
  const p=e.panel();
  assert.equal(p.dataset.tipo,'status');assert.equal(p.querySelector('h2').textContent,'Status do pedido 2000016301250687');
- assert.equal(p.querySelector('.pv-painel-sub').textContent,'Mercado Livre · marquezini');assert.equal(p.querySelector('.pv-painel-corpo').textContent,'Carregando…');
+ assert.equal(p.querySelector('.pv-painel-sub').textContent,'ML · marquezini');assert.equal(p.querySelector('.pv-painel-corpo').textContent,'Carregando…');
  e.f.release('/api/pedidos-venda/310854/logistica');await settle();
  assert.deepEqual(e.calls('/api/pedidos-venda/310854/logistica').map(c=>[c.method,c.credentials]),[['GET','same-origin']]);
  assert.equal(e.lists().length,lists,'a lista não é pedida de novo');
@@ -2608,7 +2608,7 @@ const CONSULTA_ROTA='/api/pedidos-consulta/lista',LOTE_ROTA='/api/estoque/pedido
 // 11/12/2026: o pedido para o painel das equipes de venda (sem o cliente e sem os totais, na cerca da pessoa).
 const RESUMO_ROTA='/api/pedidos-consulta/resumo';
 const EU_PEDIDOS={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true},erp_pedidos:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
-const CONSULTA_OPCOES={plataformas:[{id:'ml',nome:'Mercado Livre'},{id:'shopee',nome:'Shopee'}],contas:[{channel:'ml',store_id:FORPAPER,nome:'forpaper',plataforma:'Mercado Livre',equipe:'2'},{channel:'shopee',store_id:VORTAN,nome:'vortan',plataforma:'Shopee',equipe:'1'}],
+const CONSULTA_OPCOES={plataformas:[{id:'ml',nome:'ML'},{id:'shopee',nome:'Shopee'}],contas:[{channel:'ml',store_id:FORPAPER,nome:'forpaper',plataforma:'ML',equipe:'2'},{channel:'shopee',store_id:VORTAN,nome:'vortan',plataforma:'Shopee',equipe:'1'}],
  equipes:['1','2'],situacoes:[{id:6,nome:'Em aberto'},{id:21,nome:'Em digitação'}],categorias:['Mala','Celular'],tags:['.ci','.pi','.sp']};
 async function setupConsulta(me=EU_PEDIDOS,opts={}){
  const resposta=(status,data)=>({ok:status<400,status,headers:{get:()=>null},json:async()=>JSON.parse(JSON.stringify(data)),blob:async()=>new Blob(['%PDF'])});
@@ -2623,7 +2623,7 @@ async function setupConsulta(me=EU_PEDIDOS,opts={}){
   if(u.pathname!==CONSULTA_ROTA)return null;
   if(f.consultaResp)return resposta(...f.consultaResp);
   const vazia=body.q==='nada';
-  return resposta(200,{items:vazia?[]:f.vendas,total:vazia?0:f.total,offset:body.offset,limit:body.limit,situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:f.opcoes});
+  return resposta(200,{items:vazia?[]:f.vendas,total:vazia?0:f.total,offset:body.offset,limit:body.limit,situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:f.opcoes,plataformas_cadastro:f.plataformas});
  };
  const e=await setup({portao:true,rotas,address:'http://127.0.0.1:8765/erp?embed=1#orders/store',...opts,
   prepara:f=>{f.me=me;f.opcoes=CONSULTA_OPCOES;opts.prepara?.(f);},
@@ -2684,7 +2684,7 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  assert.equal(e.cell(ML,'Situação').textContent,'Em aberto');assert.equal(e.cell(ML,'Situação').querySelector('button'),null);
  assert.match(e.cell(ML,'Etiqueta').textContent,/^Disponível /);assert.equal(e.cell(ML,'Etiqueta').querySelector('button'),null);
  // M-785: quem só consulta vê a Plataforma (o símbolo, o nome na dica) e a Conta (só o nome) do mesmo jeito.
- assert.equal(e.cell(ML,'Plataforma').title,'Mercado Livre');assert.ok(e.cell(ML,'Plataforma').querySelector('.store-mark'));assert.equal(e.cell(ML,'Conta').querySelector('.store-mark'),null);
+ assert.equal(e.cell(ML,'Plataforma').title,'ML');assert.ok(e.cell(ML,'Plataforma').querySelector('.store-mark'));assert.equal(e.cell(ML,'Conta').querySelector('.store-mark'),null);
  assert.equal(d.querySelector(CLICAVEIS),null);
  // A etiqueta guardada no sistema: o botão de sempre, pela rota do Controle de Estoque.
  assert.equal(e.cell(ML,'Imprimir').querySelector('a.pv-imprimir').getAttribute('href'),'/api/estoque/pedidos/311214/etiqueta');
@@ -3136,4 +3136,59 @@ test('M-787: "Alterar cliente e endereço" at the top of the panel opens the ele
  // Quem só acompanha (state.me.read_only) lê a ficha e não tem o botão.
  e.f.state.me={actor:'equipe@x.com',profile:'acompanhamento',admin:false,read_only:true,areas:['vendas']};await e.w.eval('refresh()');await settle();
  abrir();await settle();assert.equal(e.panel().querySelector('h2').textContent,`Pedido ${KIT}`);assert.equal(botao(),null);assert.equal(campoDe(e,'Cliente'),'Cliente Corrigido');
+});
+
+// Prévia 144 (M-758/M-773, 11/12/2026): renomear a plataforma em Cadastros › Contas › Plataforma (M-756) muda o nome na
+// Pedidos sem código novo. O servidor manda o Nome em cada pedido e nas opções (store_sales_filtros); a tela lê o mesmo
+// cadastro (state.plataformas_cadastro, ou o que vem com a lista no modo consulta) para a dica do símbolo e o Serviço do
+// painel. O valor dos filtros continua o código.
+const {PLATAFORMAS:P144_BASE,OPCOES:P144_OPCOES}=require('./pedidos2_dubles.cjs');
+const P144=P144_BASE.map(p=>p.codigo==='ml'?{...p,nome:'Meli'}:p);
+const p144Prepara=f=>{
+ f.plataformas=P144;f.state.plataformas_cadastro=P144;
+ for(const v of f.vendas)if(v.channel==='ml')v.plataforma='Meli';
+ f.opcoes={...P144_OPCOES,plataformas:P144_OPCOES.plataformas.map(p=>p.id==='ml'?{...p,nome:'Meli'}:p),contas:P144_OPCOES.contas.map(c=>c.channel==='ml'?{...c,plataforma:'Meli'}:c)};
+};
+const p144Campo=(e,r)=>[...e.panel().querySelectorAll('.pv-campo')].find(c=>c.querySelector('.pv-rotulo').textContent===r)?.querySelector('.pv-valor').textContent;
+test('M-758/M-773: renamed in the cadastro, the Plataforma cell and its tip, the filter text, the account groups, the panel subtitle, Origem canal venda and Serviço follow it; the filter value stays the code',async()=>{
+ const e=await setup({prepara:p144Prepara}),d=e.d,ML='2000019863142634',KIT='2000016301250687';
+ const plat=e.cell(ML,'Plataforma');
+ assert.equal(plat.title,'Meli');assert.equal(plat.querySelector('.store-mark').title,'Meli');assert.equal(plat.querySelector('svg').getAttribute('aria-label'),'Meli');
+ assert.equal(plat.dataset.pvPlataforma,'ml','a chave continua o código');
+ let box=e.menu('plataforma');
+ assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['Meli','Shopee','Temu']);
+ e.change(e.option('data-pv-option','plataforma','ml'),true);await settle();
+ assert.deepEqual(e.last(),{plataformas:['ml'],situacoes:[6],offset:0,limit:50});
+ box=e.menu('conta');
+ assert.deepEqual([...box.querySelectorAll('.pv-menu-grupo')].map(g=>g.textContent),['Meli','Shopee','Temu']);
+ e.menu('plataforma');d.querySelector('[data-pv-none="plataforma"]').click();await settle();
+ e.f.resumoResp=[200,{...RESUMO[KIT],plataforma:'Meli'}];
+ e.cell(KIT,'Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();
+ assert.equal(e.panel().querySelector('.pv-painel-sub').textContent,'Meli · marquezini');
+ assert.equal(p144Campo(e,'Origem canal venda'),'Meli');assert.equal(p144Campo(e,'Serviço'),'Logística Meli');
+ assert.doesNotMatch(e.panel().textContent,/Mercado Livre/);
+});
+test('M-773: Site (in the cadastro) shows its Nome and "Logística Site"; a channel outside the cadastro shows the code and an empty Serviço, as before; Presencial stays fixed',async()=>{
+ const e=await setup({prepara(f){
+  const base=f.vendas.find(v=>v.number==='261130KQCTTCRB');
+  f.vendas=[{...base,number:'SITE-1',channel:'site',store_id:'loja-site',store:'loja site',plataforma:'Site',bling_number:'900001'},
+   {...base,number:'NOVA-1',channel:'xyz',store_id:'loja-xyz',store:'loja nova',plataforma:'xyz',bling_number:'900002'}];f.total=2;
+ }});
+ assert.equal(e.cell('SITE-1','Plataforma').title,'Site');assert.equal(e.cell('NOVA-1','Plataforma').title,'xyz');
+ for(const [n,origem,servico] of [['SITE-1','Site','Logística Site'],['NOVA-1','xyz','—']]){
+  e.f.resumoResp=[200,{number:n,channel:n==='SITE-1'?'site':'xyz',store:n==='SITE-1'?'loja site':'loja nova',plataforma:origem,cliente:{nome:'',endereco:'',cep:'',cidade:''},produtos:null,totais:null}];
+  e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();
+  assert.equal(p144Campo(e,'Origem canal venda'),origem,n);assert.equal(p144Campo(e,'Serviço'),servico,n);
+  e.d.querySelector('#pv-painel-fechar').click();
+ }
+});
+test('M-773 consulta: whoever opens only the Pedidos (no ERP state) gets the cadastro with the list — the symbol tip and the Marketplace follow the renamed Nome',async()=>{
+ const e=await setupConsulta(EU_PEDIDOS,{prepara(f){
+  f.plataformas=P144;for(const v of f.vendas)if(v.channel==='ml')v.plataforma='Meli';
+  f.opcoes={...CONSULTA_OPCOES,plataformas:CONSULTA_OPCOES.plataformas.map(p=>p.id==='ml'?{...p,nome:'Meli'}:p),contas:CONSULTA_OPCOES.contas.map(c=>c.channel==='ml'?{...c,plataforma:'Meli'}:c)};
+ }}),ML='2000019863142634';
+ assert.equal(e.n.nivel(),'movimentacao');
+ const plat=e.cell(ML,'Plataforma');
+ assert.equal(plat.title,'Meli');assert.equal(plat.querySelector('.store-mark').title,'Meli','o cadastro que veio com a lista, não a reserva');
+ assert.deepEqual([...e.menu('plataforma').querySelectorAll('label')].map(l=>l.textContent),['Meli','Shopee']);
 });

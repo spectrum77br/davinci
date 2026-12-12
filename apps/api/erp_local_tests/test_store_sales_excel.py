@@ -112,7 +112,7 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
         "—",
         3095.0,
         "Atendido",
-        "Mercado Livre",
+        "ML",
         "marquezini",
         "310854",
         "b115.16.20.24\nKit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa",

@@ -22,11 +22,15 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(cond,what,ms=3000){const t=Date.now();while(!cond()){if(Date.now()-t>ms)throw new Error('esperou demais: '+what);await wait(5);}}
 
 // As contas e as 10 plataformas (A–Z pelo nome); a kfa não vem em /contas (outra equipe).
-const PLATS=[['aliexpress','AliExpress'],['amazon','Amazon'],['carrefour','Carrefour'],['magalu','Magalu'],['ml','Mercado Livre'],['netshoes','Netshoes'],['shein','Shein'],['shopee','Shopee'],['temu','Temu'],['tiktok','TikTok']];
+// M-774/M-775 (Prévia 144): o cadastro Plataforma (M-756) como o ERP o entrega (state.plataformas_cadastro, na ordem
+// do cadastro) e as 11 plataformas A–Z pelo Nome (as colunas da Produto x Anúncio e o filtro da Anúncios): ML, não
+// "ML"; a Site entra.
+const CADASTRO=[['ml','ML'],['shopee','Shopee'],['amazon','Amazon'],['aliexpress','AliExpress'],['temu','Temu'],['tiktok','TikTok'],['shein','Shein'],['magalu','Magalu'],['carrefour','Carrefour'],['netshoes','Netshoes'],['site','Site']].map(([codigo,nome],i)=>({codigo,nome,ordem:i+1,simbolo:''}));
+const PLATS=CADASTRO.map(p=>[p.codigo,p.nome]).sort((a,b)=>a[1].localeCompare(b[1],'pt-BR'));
 const CONTAS=[
  {integration_id:'i-am-kfa',conta:'kfa',plataforma:'amazon',plataforma_nome:'Amazon',equipe:null},
  {integration_id:'i-mg-vr',conta:'VR',plataforma:'magalu',plataforma_nome:'Magalu',equipe:'3'},
- {integration_id:'i-ml-atlas',conta:'atlas',plataforma:'ml',plataforma_nome:'Mercado Livre',equipe:'1'},
+ {integration_id:'i-ml-atlas',conta:'atlas',plataforma:'ml',plataforma_nome:'ML',equipe:'1'},
  {integration_id:'i-sh-atlas',conta:'Atlas',plataforma:'shopee',plataforma_nome:'Shopee',equipe:'1'},
  {integration_id:'i-sh-barbosa',conta:'barbosa',plataforma:'shopee',plataforma_nome:'Shopee',equipe:'2'},
 ];
@@ -88,7 +92,7 @@ function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=nul
   {sku:'dg088.ci+a001.ci',name:'Kit DG088 + A001',kind:'simple',components:[],balances:[{depot:'geral',physical:'512',reserved:'0',available:'512'}]},
   {sku:'dg088.ci',name:'Celular DG088',kind:'simple',components:[],balances:[{depot:'geral',physical:'1182',reserved:'0',available:'1182'}]},
   {sku:'a015',name:'Fone A015',kind:'simple',components:[],balances:[{depot:'geral',physical:'9',reserved:'0',available:'9'}]},
- ],deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[]};
+ ],deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],plataformas_cadastro:CADASTRO};
  if(products)f.state.products=products;
  // M-359: as linhas como o ERP as devolve (listings._number_view): com por_numero e as tags, o número, a soma e a marca.
  f.porNumero=p=>{
@@ -283,7 +287,7 @@ test('M-162: Plataforma (only with an account), Contas (one name, with search) a
  const box=d.querySelector('[data-lst-menu-box=plataforma]');
  assert.equal(box.getAttribute('role'),'group');
  assert.deepEqual([...box.querySelectorAll('.catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
- assert.deepEqual(e.menuLabels(),['Amazon','Magalu','Mercado Livre','Shopee'],'só plataformas com conta, A–Z');
+ assert.deepEqual(e.menuLabels(),['Amazon','Magalu','ML','Shopee'],'só plataformas com conta, A–Z');
  e.change(e.option('plataforma','amazon'),false);await settle();
  assert.equal(e.last().plataforma,'magalu,ml,shopee');
  assert.equal(d.querySelector('[data-lst-menu=plataforma]').textContent,'Plataforma (3)');
@@ -495,7 +499,7 @@ test('M-162: Atualizar geral — the visible accounts the person can mark, follo
  await until(()=>/Atualizar terminou/.test(e.notice()),'o fim da atualização');
  assert.equal(e.notice(),'Atualizar terminou: 4 de 4 contas · 2 vínculos criados · 1 movido. A lista já mostra a leitura nova.');
  // A faixa mostrou a barra e as contas lendo agora, e depois "Lendo a cópia do DaVinci…".
- assert.ok(seen.some(([kind,hidden,text])=>kind==='job'&&!hidden&&text==='Atualizando 1 de 4 contas · lendo atlas · Mercado Livre · 10 anúncios lidos'),JSON.stringify(seen));
+ assert.ok(seen.some(([kind,hidden,text])=>kind==='job'&&!hidden&&text==='Atualizando 1 de 4 contas · lendo atlas · ML · 10 anúncios lidos'),JSON.stringify(seen));
  assert.ok(seen.some(([kind,hidden,text])=>kind==='reference'&&!hidden&&text==='Lendo a cópia do DaVinci…'),JSON.stringify(seen));
  assert.ok(e.f.calls.filter(c=>c.path==='/api/jobs/J1').length>=3);
  const releitura=e.posts('/api/erp-local/anuncios/releitura');
@@ -964,7 +968,7 @@ test('Situação 30/11: the Excel follows the list and brings the Motivo beside 
  e.change(d.querySelector('[data-lst-pop=vincular] [data-lst-vinc-item="p-dg088"]'),true);await settle(10);
  assert.equal(e.text('MLB8001','Situação'),'Vinculado');
  rows=await planilha();
- assert.deepEqual(rows.find(r=>r.includes('MLB8001')),['Mercado Livre','atlas','MLB8001','dg088.ci','dg088.ci',512,1182,'Vinculado']);
+ assert.deepEqual(rows.find(r=>r.includes('MLB8001')),['ML','atlas','MLB8001','dg088.ci','dg088.ci',512,1182,'Vinculado']);
  assert.deepEqual(rows[0],[...colunas,'Motivo'],'as outras duas ainda são "Nada a vincular"');
  // Sem a coluna Situação no Layout, o Motivo não vai sozinho.
  d.querySelector('[data-lst-menu=layout]').click();e.change(d.querySelector('[data-lst-column=situacao]'),false);

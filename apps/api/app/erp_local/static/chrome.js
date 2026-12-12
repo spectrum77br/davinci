@@ -23,6 +23,36 @@ const iconPaths={copy:'M9 9h11v11H9zM5 15H4V4h11v1',
   chevron:'M9 5l7 7-7 7',
   download:'M12 3v12m-5-5l5 5 5-5M4 16v5h16v-5',
 };
+// Prévia 144 (M-758, M-773, M-774, M-775, M-781 — 11/12/2026): o Nome de cada plataforma vem do cadastro Plataforma
+// (Cadastros › Contas › Plataforma, M-756). O ERP recebe o cadastro na cópia de leitura e o entrega junto com o que a
+// tela já lê: o state (state.plataformas_cadastro) e, para quem abre só a Pedidos ou os Anúncios pela API do DaVinci
+// (sem o state), as respostas delas (plataformas_cadastro, guardadas por erpPlataformasGuardar). Uma função só para as
+// telas do ERP: nomePlataforma(código). O código (ml, shopee…) continua a chave de tudo (filtros, data-*, classes,
+// endereços); o nome só aparece. Se a leitura do cadastro falhar, o servidor manda as 11 de reserva (M-756).
+// Reserva (a mesma do contrato M-756): as 11 de hoje, usadas só enquanto nenhuma leitura do cadastro chegou à tela.
+const ERP_PLATAFORMAS_RESERVA=[['ml','ML'],['shopee','Shopee'],['amazon','Amazon'],['aliexpress','AliExpress'],['temu','Temu'],['tiktok','TikTok'],['shein','Shein'],['magalu','Magalu'],['carrefour','Carrefour'],['netshoes','Netshoes'],['site','Site']].map(([codigo,nome],i)=>({codigo,nome,ordem:i+1,simbolo:''}));
+let erpPlataformasLidas=null;
+function erpPlataformasGuardar(lista){if(Array.isArray(lista)&&lista.length)erpPlataformasLidas=lista;}
+const erpPlataformasMapas=new WeakMap();
+function erpPlataformasMapa(){
+  const doState=typeof state!=='undefined'&&Array.isArray(state?.plataformas_cadastro)&&state.plataformas_cadastro.length?state.plataformas_cadastro:null;
+  const lista=doState||erpPlataformasLidas||ERP_PLATAFORMAS_RESERVA;
+  let mapa=erpPlataformasMapas.get(lista);
+  if(!mapa){
+    mapa=new Map();
+    for(const p of lista){const c=String(p?.codigo??'').trim().toLowerCase(),n=String(p?.nome??'').trim();if(c&&n&&!mapa.has(c))mapa.set(c,n);}
+    erpPlataformasMapas.set(lista,mapa);
+  }
+  return mapa;
+}
+// O apelido "mercadolivre" (e "Mercado Livre") vale ml, como no cadastro.
+const erpPlataformaCodigo=v=>{const c=String(v??'').trim().toLowerCase().replace(/\s+/g,'');return c==='mercadolivre'?'ml':c;};
+// O Nome do cadastro (antes de a leitura chegar, o da reserva); '' fora dele.
+function plataformaDoCadastro(codigo){const c=erpPlataformaCodigo(codigo);return c&&erpPlataformasMapa().get(c)||'';}
+// O Nome do cadastro; fora dele, o `padrao` (o texto de cada tela) e, sem ele, o código cru (nada some).
+function nomePlataforma(codigo,padrao){return plataformaDoCadastro(codigo)||String(padrao||codigo||'');}
+// As plataformas do cadastro, na ordem dele: [{codigo, nome}] (antes de a leitura chegar, as 11 da reserva).
+function plataformasDoCadastro(){return [...erpPlataformasMapa()].map(([codigo,nome])=>({codigo,nome}));}
 function copyText(value,label){return value?`<button type="button" class="copy-text" data-copy="${esc(String(value))}" title="Clique para copiar o ${esc(label)}">${esc(String(value))}</button>`:'<span class="dim">—</span>';}
 document.addEventListener('click',async e=>{
   const button=e.target.closest('[data-copy]');if(!button)return;

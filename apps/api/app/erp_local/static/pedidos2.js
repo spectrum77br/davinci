@@ -322,6 +322,8 @@ function pvPicksClear(){pvPicks.clear();pvPickPedido.clear();}
 // As opções que existem na lista inteira (a resposta do ERP); ficam até a próxima resposta boa.
 let pvOpcoes={plataformas:[],contas:[],equipes:['1','2','3'],situacoes:[],categorias:[],tags:[]};
 function pvTakeOpcoes(d){
+ // M-773: o cadastro Plataforma que vem com a lista (quem abre só a Pedidos não tem o state do ERP).
+ erpPlataformasGuardar(d?.plataformas_cadastro);
  const o=d?.opcoes;if(!o||typeof o!=='object')return;
  const list=(v,old)=>Array.isArray(v)?v:old;
  pvOpcoes={plataformas:list(o.plataformas,pvOpcoes.plataformas),contas:list(o.contas,pvOpcoes.contas),equipes:list(o.equipes,pvOpcoes.equipes).map(String),
@@ -336,7 +338,7 @@ function pvSituationList(){
 // [valor, texto] de cada filtro, em A–Z e "Sem …" por último. Contas: [valor, conta, plataforma].
 function pvOptions(key){
  if(key==='plataforma')return pvOpcoes.plataformas.map(p=>[String(p.id),String(p.nome||p.id)]).sort((a,b)=>pvAZ(a[1],b[1]));
- if(key==='conta')return pvOpcoes.contas.map(c=>[`${c.channel}|${c.store_id}`,String(c.nome||c.store_id),String(c.plataforma||channelNames[c.channel]||c.channel)]).sort((a,b)=>pvAZ(a[2],b[2])||pvAZ(a[1],b[1]));
+ if(key==='conta')return pvOpcoes.contas.map(c=>[`${c.channel}|${c.store_id}`,String(c.nome||c.store_id),String(c.plataforma||nomePlataforma(c.channel))]).sort((a,b)=>pvAZ(a[2],b[2])||pvAZ(a[1],b[1]));
  if(key==='equipe')return [...pvOpcoes.equipes.map(e=>[e,e]).sort((a,b)=>pvAZ(a[1],b[1])),['sem','Sem equipe']];
  if(key==='situacao'){
   // 11/12/2026: para o armazém o menu são as três que ele lê, sempre e na ordem do trabalho (Em aberto, Em digitação,
@@ -1175,7 +1177,8 @@ const pvProdutoText=i=>`${pvTimes(i)}${String(i.descricao||'').trim()||pvDescric
 // M-785: o símbolo da plataforma (o de sempre, storeMarks). Plataforma sem símbolo: a bolinha cinza com a inicial.
 // O cadastro Plataforma de Cadastros › Contas (M-756) e a imagem dele (M-783) ainda não existem: quando entrarem,
 // a imagem cadastrada passa na frente aqui.
-const pvPlataformaNome=s=>String(s?.plataforma||channelNames[s?.channel]||s?.channel||'').trim();
+// M-758/M-773: o nome é o do cadastro Plataforma (M-756): o que o servidor manda em cada pedido e, sem ele, o da tela.
+const pvPlataformaNome=s=>String(s?.plataforma||nomePlataforma(s?.channel)||'').trim();
 function pvPlataformaMarca(s){
  const nome=pvPlataformaNome(s);if(!nome)return '';
  if(storeMarks[String(s.channel||'').toLowerCase()])return storeMark(s.channel);

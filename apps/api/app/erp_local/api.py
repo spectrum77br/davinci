@@ -418,6 +418,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             native_ingest,
             order_imeis,
             payment_methods,
+            plataformas,
             price_lists,
             price_table,
             procurement,
@@ -468,6 +469,13 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 "multi_company": multi_company.snapshot(db),
                 "situations": bling_compat.situations_snapshot(db),
                 "statements": bank_statements.snapshot(db),
+                # Prévia 144 (M-758, M-773, M-774, M-775, M-781; 11/12/2026): o cadastro Plataforma
+                # (Cadastros › Contas › Plataforma, M-756) que o ERP recebe na cópia de leitura:
+                # [{codigo, nome, ordem, simbolo}] na ordem do cadastro (sem leitura, as 11 de
+                # reserva). As telas do ERP mostram o Nome por aqui (chrome.js, nomePlataforma); o
+                # código continua a chave de tudo. Fora de STATE_AREAS: todo mundo que abre o ERP
+                # recebe (só nomes).
+                "plataformas_cadastro": plataformas.plataformas_do_cadastro(db),
             }
         base = erp.snapshot()
         base["products"] = [light_product(p) for p in base["products"]]
