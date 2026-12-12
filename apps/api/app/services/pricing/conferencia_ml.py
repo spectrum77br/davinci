@@ -73,6 +73,7 @@ SUB_STATUS_SEM_ESTOQUE = "out_of_stock"
 HTTP_OK = 200
 # Recusa de acesso da conta inteira (o 401 já passou pela renovação do token).
 HTTP_ACESSO_RECUSADO = (401, 403)
+HTTP_PROIBIDO = 403
 
 MOTIVO_NAO_ENCONTRADO = "anúncio não encontrado"
 MOTIVO_ERRO_AO_LER = "erro ao ler"
@@ -183,7 +184,8 @@ async def _ler_lote(
         logger.warning("conferencia_ml_lote_falhou", erro=type(e).__name__, ids=len(ids))
         return None
     r = lote.resposta
-    if r.status_code in HTTP_ACESSO_RECUSADO and lote.um_a_um and conta_respondeu:
+    # Só o 403: o 401 que voltou depois da renovação do token é a conta (12/12/2026).
+    if r.status_code == HTTP_PROIBIDO and lote.um_a_um and conta_respondeu:
         logger.warning("conferencia_ml_lote_recusado_um_a_um", status=r.status_code, ids=len(ids))
         return {}, frozenset(ids)
     if r.status_code in HTTP_ACESSO_RECUSADO:
@@ -219,12 +221,17 @@ async def ler_precos_ml(cliente: Any, vinculos: list[ProductLink]) -> dict[UUID,
     ids = list(por_anuncio)
     # Algum anúncio desta conta já voltou 200 ou 404 nesta leitura: a conta tem acesso.
     conta_respondeu = False
+    # O lote anterior voltou inteiro sem ler (recusado no um a um). Dois seguidos
+    # recusados inteiros = a conta perdeu o acesso no meio da leitura (12/12/2026):
+    # levanta, em vez de seguir chamando o resto anúncio por anúncio.
+    perdido_antes = False
     for inicio in range(0, len(ids), LOTE):
         lote = ids[inicio : inicio + LOTE]
-        lido = await _ler_lote(cliente, lote, conta_respondeu=conta_respondeu)
+        lido = await _ler_lote(cliente, lote, conta_respondeu=conta_respondeu and not perdido_antes)
         achados, sem_ler = lido if lido is not None else ({}, frozenset())
         if lido is not None and any(i not in sem_ler for i in lote):
             conta_respondeu = True
+        perdido_antes = lido is not None and not achados and set(lote) <= sem_ler
         for item_id in lote:
             for lk in por_anuncio[item_id]:
                 if lido is None or item_id in sem_ler:

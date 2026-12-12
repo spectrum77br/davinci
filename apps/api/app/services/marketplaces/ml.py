@@ -433,7 +433,10 @@ class MercadoLivreClient:
         `UM_A_UM_PAUSA_S` depois de cada uma. Um 429 que o `_request` não
         venceu encerra o lote: o ML pediu para esperar, e os que faltam voltam
         sem ler em vez de insistir; o lote seguinte desta instância vai em
-        série até um lote passar sem 429 (`_um_a_um_freado`).
+        série até um lote passar sem 429 (`_um_a_um_freado`). Um 401 que
+        voltou mesmo depois de o `_request` renovar o token também encerra o
+        lote (12/12/2026): o token não serve para a conta, e seguir anúncio
+        por anúncio renovaria o token uma vez por anúncio.
 
         Nenhum anúncio respondeu (nem 200 nem 404) = o lote inteiro falhou,
         como um bloco que falha: TODOS recusados (401/403) volta a recusa (a
@@ -445,7 +448,9 @@ class MercadoLivreClient:
         sem_rede: httpx.TransportError | None = None
         fila = list(ids)
         limitado = False
-        while fila and not limitado:
+        # O 401 que sobreviveu à renovação do `_request`: o token não serve; para o lote.
+        sem_token: httpx.Response | None = None
+        while fila and not limitado and sem_token is None:
             largura = UM_A_UM_AO_MESMO_TEMPO if self._pode_em_paralelo() else 1
             rajada, fila = fila[:largura], fila[largura:]
             respostas = await asyncio.gather(
@@ -461,9 +466,13 @@ class MercadoLivreClient:
                     voltas[item_id] = r
                     self._anotar_token(r)
                     limitado = limitado or r.status_code == 429
+                    if r.status_code == 401 and sem_token is None:
+                        sem_token = r
             await asyncio.sleep(UM_A_UM_PAUSA_S)
         if limitado and not self._um_a_um_freado:
             logger.warning("ml_um_a_um_freado", ids=len(ids))
+        if sem_token is not None:
+            logger.warning("ml_um_a_um_parou_no_401", ids=len(ids), lidos=len(voltas))
         self._um_a_um_freado = limitado
 
         entradas: list[dict] = []
@@ -480,13 +489,15 @@ class MercadoLivreClient:
                 entradas.append({"code": 404, "body": corpo or {}})
             else:
                 sem_ler.add(item_id)
-                if item_id not in voltas:  # o lote parou no 429
-                    codigo = 429
+                if item_id not in voltas:  # o lote parou (no 401 ou no 429)
+                    codigo = 401 if sem_token is not None else 429
                 else:  # 0 = sem resposta que sirva (rede, corpo inválido)
                     codigo = r.status_code if r is not None and r.status_code != 200 else 0
                 entradas.append({"code": codigo, "body": corpo or {}})
 
         if ids and not algum_respondeu:
+            if sem_token is not None:
+                return LoteDeItens(sem_token, um_a_um=True)
             falhas = [r for r in voltas.values() if r is not None and r.status_code != 200]
             recusas = [r for r in falhas if r.status_code in HTTP_RECUSA]
             outras = [r for r in falhas if r.status_code not in HTTP_RECUSA]
@@ -1400,7 +1411,10 @@ class MercadoLivreClient:
                             logger.warning("ml_ao_ler_corpo_falhou", err=str(e)[:200])
                     for normalized in _iter_ml_variants(body):
                         yield normalized
-                if chunk_idx < n_chunks - 1:
+                # Entre os lotes do bloco, 1 s. O lote lido um a um já foi no
+                # ritmo dele (`_ler_um_a_um`): sem o 1 s a mais, a conta maior
+                # (4.160 anúncios) cabe nos 15 min do Vincular (12/12/2026).
+                if chunk_idx < n_chunks - 1 and not lido.um_a_um:
                     await asyncio.sleep(1.0)
             page_idx += 1
             await asyncio.sleep(0.3)

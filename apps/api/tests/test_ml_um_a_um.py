@@ -600,6 +600,8 @@ class MLComToken:
         self.renovacoes: list[tuple[str, int]] = []
         self.feitos: list[str] = []
         self.token_morre_depois_do_bloco = False
+        # A conta perdeu o acesso: nenhum token serve (nem o renovado).
+        self.conta_sem_acesso = False
 
         async def responder(request: httpx.Request) -> httpx.Response:
             caminho = request.url.path
@@ -635,7 +637,7 @@ class MLComToken:
                     self.vivo = "tok-de-outro-processo"
                 return httpx.Response(403, json=DESATIVADO)
             await _dormir_de_verdade(0)
-            if token != self.vivo:
+            if token != self.vivo or self.conta_sem_acesso:
                 return httpx.Response(401, json={"message": "invalid access token"})
             return httpx.Response(200, json=_anuncio(caminho.removeprefix("/items/")))
 
@@ -811,3 +813,45 @@ async def test_itens_levanta_com_a_conta_sem_acesso(bloco, pausas):
     with pytest.raises(httpx.HTTPStatusError) as erro:
         await ml.itens(ids)
     assert erro.value.response.status_code == 403
+
+
+# ───────────────── 12/12/2026: o 401 que volta depois de renovar ─────────────────
+
+
+async def test_401_que_sobrevive_a_renovacao_para_o_lote(monkeypatch, pausas):
+    """A conta perdeu o acesso (nenhum token serve): antes, cada anúncio do
+    lote renovava o token de novo (uma renovação por anúncio, girando o refresh
+    token e gravando no banco). Agora a 1ª rajada renova UMA vez, o 401 volta
+    de novo e o lote para: a recusa volta como a do bloco."""
+    ml = MLComToken(monkeypatch)
+    ml.conta_sem_acesso = True
+    ids = [f"MLB{i}" for i in range(20)]
+    lote = await ml.cliente.ler_lote_de_itens(ids, CAMPOS)
+    assert lote.resposta.status_code == 401 and lote.um_a_um is True
+    assert ml.renovacoes == [("ref", 200)]
+    # 1 bloco + 4 com o token velho + 1 renovação + as mesmas 4 com o novo; nada dos outros 16.
+    assert ml.feitos.count("/oauth/token") == 1
+    assert len([f for f in ml.feitos if f.startswith("/items/")]) == 8
+
+
+async def test_401_no_meio_do_lote_para_e_o_resto_fica_sem_ler(pausas):
+    ml = MLRoteiro(bloco_depois="desativado")
+    ids = ml.cadastrar(*[f"MLB{i}" for i in range(20)])
+    ml.status_do_anuncio.update({"MLB2": 401, "MLB3": 401})
+    lote = await ml.ler_lote_de_itens(ids, CAMPOS)
+    assert ml.do_um_a_um() == ["MLB0", "MLB1", "MLB2", "MLB3"]  # a 1ª rajada e para
+    assert lote.resposta.status_code == 200 and lote.um_a_um is True
+    assert [e["code"] for e in lote.resposta.json()] == [200, 200] + [401] * 18
+    assert lote.sem_ler == frozenset(ids[2:])
+
+
+async def test_caminhada_um_a_um_sem_o_segundo_entre_os_lotes(pausas):
+    """Com o bloco recusado, o lote lido um a um já foi no ritmo dele: sem o
+    1 s entre os lotes (a conta maior cabe nos 15 min do Vincular)."""
+    ml = MLRoteiro(bloco_depois="desativado")
+    ids = ml.cadastrar(*[f"MLB{i}" for i in range(25)])
+    ml.busca = [list(ids)]
+    saidos, corpos = await _caminhar(ml)
+    assert ml.listagem_completa is True and len(saidos) == len(corpos) == 25
+    assert 1.0 not in pausas
+    assert pausas.count(UM_A_UM_PAUSA_S) == 5 + 2  # 20 em 5 rajadas de 4, 5 em 2

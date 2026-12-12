@@ -574,3 +574,59 @@ async def test_lote_que_falhou_sem_resposta_nao_conta_como_a_conta_respondeu():
     ml.status_do_anuncio.update({"MLB20": 403, "MLB21": 403})
     with pytest.raises(conferencia_ml.AcessoRecusadoError, match="403"):
         await _ler(ml, vinculos)
+
+
+# ───────────── 12/12/2026: a conta que perde o acesso no meio da leitura ─────────────
+
+
+@pytest.mark.asyncio
+async def test_dois_lotes_seguidos_recusados_inteiros_e_a_conta():
+    """A conta respondeu no 1º lote e perdeu o acesso: o 2º lote recusado
+    inteiro ainda pode ser só daqueles anúncios, mas o 3º seguido é a conta —
+    levanta, em vez de chamar o resto anúncio por anúncio (eram 100 chamadas e
+    a conta "conferida" com "erro ao ler" em 80)."""
+    ml = MLFalso()
+    ml.bloco_desativado = True
+    vinculos = [_vinculo(f"MLB{i}") for i in range(100)]
+    for i, v in enumerate(vinculos):
+        ml.anuncios[v.external_id] = _item(v.external_id, price=10)
+        if i >= 20:
+            ml.status_do_anuncio[v.external_id] = 403
+    with pytest.raises(conferencia_ml.AcessoRecusadoError, match="403"):
+        await _ler(ml, vinculos)
+    assert len(ml.do_um_a_um()) == 60  # 3 lotes, e não os 100
+
+
+@pytest.mark.asyncio
+async def test_lote_recusado_entre_lotes_bons_continua_so_dele():
+    """Um lote recusado inteiro entre lotes que respondem não é a conta (só
+    dois SEGUIDOS são)."""
+    ml = MLFalso()
+    ml.bloco_desativado = True
+    vinculos = [_vinculo(f"MLB{i}") for i in range(61)]
+    for i, v in enumerate(vinculos):
+        ml.anuncios[v.external_id] = _item(v.external_id, price=10)
+        if 20 <= i < 40 or i == 60:
+            ml.status_do_anuncio[v.external_id] = 403
+    out = await _ler(ml, vinculos)  # não levanta
+    for i, v in enumerate(vinculos):
+        esperado = (
+            LeituraAnuncio(preco=None, motivo=conferencia_ml.MOTIVO_ERRO_AO_LER)
+            if 20 <= i < 40 or i == 60
+            else LeituraAnuncio(preco=Decimal("10.00"), ativo=True)
+        )
+        assert out[v.id] == esperado, i
+
+
+@pytest.mark.asyncio
+async def test_401_no_um_a_um_depois_que_a_conta_respondeu_e_a_conta():
+    """O 401 que voltou depois de o cliente renovar o token não é de um anúncio:
+    é a conta, mesmo que ela já tenha respondido (a folga é só do 403)."""
+    ml = MLFalso()
+    ml.bloco_desativado = True
+    vinculos = [_vinculo(f"MLB{i}") for i in range(21)]
+    for v in vinculos:
+        ml.anuncios[v.external_id] = _item(v.external_id, price=10)
+    ml.status_do_anuncio["MLB20"] = 401
+    with pytest.raises(conferencia_ml.AcessoRecusadoError, match="401"):
+        await _ler(ml, vinculos)
