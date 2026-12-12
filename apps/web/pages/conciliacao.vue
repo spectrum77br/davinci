@@ -47,6 +47,8 @@ definePageMeta({
 
 type Loja = {
   conta: string
+  // M-760: o nome de Cadastros › Contas (o servidor manda o de hoje quando não casa)
+  nome?: string
   integration_id: string
   platform: string
   inicio: string
@@ -476,7 +478,16 @@ const marketplacesVisiveis = computed(() => MARKETPLACES.filter((m) => m.key !==
 // "De" padrão com todas as lojas: o início mais antigo entre elas
 const inicioDaAba = computed(() => lojasDaAba.value.map((l) => l.inicio).filter(Boolean).sort()[0] || '')
 const inicioPadrao = computed(() => (loja.value === TODAS ? inicioDaAba.value : lojaAtual.value?.inicio || ''))
-const lojaRotulo = computed(() => (loja.value === TODAS ? `todas as contas (${lojasDaAba.value.length})` : loja.value))
+const lojaRotulo = computed(() => (loja.value === TODAS ? `todas as contas (${lojasDaAba.value.length})` : nomeDaConta(loja.value)))
+// M-760 (11/12/2026): o nome que APARECE (menu Conta, título, coluna Conta, "conta X" no topo,
+// Raio-X) é o de Cadastros › Contas, sem o "(plataforma)" — "Atlas (shopee)" vira "jlas". A
+// chave da loja continua `conta` (filtro, ?loja=, links do Vigia e rotas /lojas/{conta}).
+function nomeDaConta(conta: string): string {
+  return lojas.value.find((l) => l.conta === conta)?.nome || conta
+}
+function nomeDoPedido(p: Pedido): string {
+  return lojas.value.find((l) => l.integration_id === p.integration_id)?.nome || p.conta || ''
+}
 // A loja de uma linha da lista (com "todas as lojas" o filtro não diz qual é): a conta
 // gravada no pedido, senão a loja da integração, senão o filtro
 function contaDoPedido(p: Pedido): string {
@@ -1009,11 +1020,11 @@ await carregar()
         <label v-if="visao === 'extrato' && lojasDaAba.length" class="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-1">
           <span class="font-semibold text-muted-foreground">Conta</span>
           <select v-model="loja" class="bg-transparent outline-none">
-            <option v-for="l in lojasDaAba" :key="l.conta" :value="l.conta">{{ l.conta }}</option>
+            <option v-for="l in lojasDaAba" :key="l.conta" :value="l.conta">{{ l.nome || l.conta }}</option>
           </select>
         </label>
         <span v-else-if="!semMarketplace && loja === TODAS" class="text-muted-foreground"><b>{{ lojaRotulo }}</b></span>
-        <span v-else-if="!semMarketplace && lojaAtual" class="text-muted-foreground">conta <b>{{ loja }}</b></span>
+        <span v-else-if="!semMarketplace && lojaAtual" class="text-muted-foreground">conta <b>{{ nomeDaConta(loja) }}</b></span>
         <button v-if="canEdit && tab === 'amazon' && visao !== 'gerente'" type="button" class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-semibold hover:bg-muted" title="Token do Melhor Envio (frete pago nos envios próprios)" @click="abrirTokenMe()">
           <KeyRound class="size-3.5" /> Melhor Envio
         </button>
@@ -1051,7 +1062,7 @@ await carregar()
         <span class="font-semibold text-muted-foreground">Conta</span>
         <select v-model="loja" class="bg-transparent outline-none">
           <option :value="TODAS">Todas as contas</option>
-          <option v-for="l in lojasDaAba" :key="l.conta" :value="l.conta">{{ l.conta }}</option>
+          <option v-for="l in lojasDaAba" :key="l.conta" :value="l.conta">{{ l.nome || l.conta }}</option>
         </select>
       </label>
       <label class="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-1">
@@ -1180,7 +1191,7 @@ await carregar()
                 <td class="whitespace-nowrap px-1 py-1 text-center">{{ fmtDia(p.data_pedido) }}</td>
                 <td class="whitespace-nowrap px-1 py-1">{{ p.pedido_bling }}</td>
                 <td class="whitespace-nowrap px-1 py-1">{{ p.numeroloja }}<span v-if="p.pack_id" class="ml-1 text-muted-foreground">pack</span></td>
-                <td class="whitespace-nowrap px-1 py-1">{{ p.conta }}</td>
+                <td class="whitespace-nowrap px-1 py-1">{{ nomeDoPedido(p) }}</td>
                 <td class="whitespace-nowrap pl-[9px] pr-1 py-1 tabular-nums">{{ fmtMoney(p.venda_valor) }}</td>
                 <td class="whitespace-nowrap px-1 py-1 tabular-nums">{{ fmtMoney(p.venda_tarifa) }}</td>
                 <td class="whitespace-nowrap px-1 py-1 tabular-nums">
@@ -1244,7 +1255,7 @@ await carregar()
           <div class="grid grid-cols-2 gap-x-3 gap-y-1 rounded border bg-muted/40 px-2 py-1.5">
             <span>Pedido Bling <b>{{ raiox.pedido.pedido_bling }}</b></span>
             <span>{{ nomeVenda }} <b>{{ raiox.pedido.numeroloja }}</b><span v-if="raiox.pedido.pack_id"> · pack {{ raiox.pedido.pack_id }}</span></span>
-            <span>Conta <b>{{ raiox.pedido.conta }}</b> · vendido {{ fmtDia(raiox.pedido.data_pedido) }}</span>
+            <span>Conta <b>{{ nomeDoPedido(raiox.pedido) }}</b> · vendido {{ fmtDia(raiox.pedido.data_pedido) }}</span>
             <span>Liberado {{ fmtDia(raiox.pedido.liberado_em) }}<span v-if="raiox.pedido.previsao_liberacao && !raiox.pedido.liberado_em && raiox.pedido.situacao !== 'cancelado'"> (prev. {{ fmtDia(raiox.pedido.previsao_liberacao) }})</span></span>
             <span>Bling: {{ raiox.pedido.situacao_bling || '—' }}</span>
             <span><span class="rounded px-1.5 py-0.5 font-bold" :class="sitCls(raiox.pedido.situacao)">● {{ raiox.pedido.situacao_label }}</span> <span class="rounded px-1.5 py-0.5 font-bold" :class="etapaCls(raiox.pedido.etapa)">{{ raiox.pedido.etapa_label }}</span></span>
@@ -1434,7 +1445,7 @@ await carregar()
           </div>
           <div class="grid gap-2 sm:grid-cols-2">
             <label class="space-y-1"><span class="text-[11px] font-semibold">Conta</span>
-              <select v-model="upload.loja" class="w-full rounded border bg-background px-2 py-1.5"><option v-for="l in lojasUpload" :key="l.conta" :value="l.conta">{{ l.conta }}</option></select>
+              <select v-model="upload.loja" class="w-full rounded border bg-background px-2 py-1.5"><option v-for="l in lojasUpload" :key="l.conta" :value="l.conta">{{ l.nome || l.conta }}</option></select>
             </label>
             <label class="space-y-1"><span class="text-[11px] font-semibold">Arquivo CSV</span>
               <input type="file" accept=".csv,text/csv" class="w-full rounded border bg-background px-2 py-1 text-[11px]" @change="escolherArquivo" />

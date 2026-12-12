@@ -56,7 +56,7 @@ from starlette.datastructures import UploadFile as UploadFileBruto
 
 from app.db import get_session
 from app.deps.auth import require_permission_any
-from app.models import Integration, User
+from app.models import Integration, StoreInfo, User
 from app.services import logistica_meli as lm
 from app.services.atendimento.clientes import cliente_da_integracao
 from app.services.conciliacao_extrato import (
@@ -1006,15 +1006,103 @@ def _filtros(
     return conds
 
 
+# M-760 (11/12/2026): o nome da conta que a Conciliação MOSTRA (menu Conta, título, coluna Conta,
+# "conta X" no topo) vem de Cadastros › Contas (store_info.account_name), das ativas E das
+# arquivadas, sem o "(plataforma)" no fim — a aba já diz a plataforma. Regra do dono: "o certo é
+# mostrar a plataforma pela cadastro → conta"; a conta que chegou e não existe mais no DaVinci
+# está arquivada, e os dados ficam. A Conta é achada pela integração da loja (nome + plataforma da
+# integração = nome + plataforma da Conta, sem diferenciar maiúscula nem espaço; mercadolivre =
+# ml) ou, na loja sem integração de verdade (a âncora da Temu, sem nome pra casar), pelo código da
+# loja no Bling (bling_loja = bling_store_id), como na M-759. Conta ativa vale antes da arquivada;
+# loja que não casa, ou que casa com duas Contas de nomes diferentes, fica com o nome de hoje (não
+# se adivinha). Só muda o que se mostra: a chave (`conta`, integration_id, ?loja=, /lojas/{conta}),
+# os dados, os vínculos e o recálculo ficam como estão.
+_PLATAFORMA_DA_CONTA = {"mercadolivre": "ml"}
+
+
+def _chave_da_conta(valor: Any) -> str:
+    return "".join(str(valor or "").casefold().split())
+
+
+def _plataforma_da_conta(valor: Any) -> str:
+    chave = _chave_da_conta(getattr(valor, "value", valor))
+    return _PLATAFORMA_DA_CONTA.get(chave, chave)
+
+
+def _nome_unico(achadas: tuple[set[str], set[str]] | None) -> str | None:
+    """O nome da Conta achada: a ativa antes da arquivada; duas de nomes diferentes = nenhum."""
+    for nomes in achadas or ():
+        if nomes:
+            return next(iter(nomes)) if len(nomes) == 1 else None
+    return None
+
+
+async def nomes_das_contas(
+    session: AsyncSession, lojas: Sequence[ConciliacaoLoja]
+) -> dict[UUID, str]:
+    """integration_id da loja → o nome da Conta em Cadastros › Contas (só as que casam)."""
+    if not lojas:
+        return {}
+    integracoes = {
+        iid: (nome, plat)
+        for iid, nome, plat in (
+            await session.execute(
+                select(Integration.id, Integration.name, Integration.platform).where(
+                    Integration.id.in_([loja.integration_id for loja in lojas])
+                )
+            )
+        ).all()
+    }
+    por_nome: dict[tuple[str, str], tuple[set[str], set[str]]] = {}
+    por_codigo: dict[tuple[str, str], tuple[set[str], set[str]]] = {}
+    for nome, plat, codigo, arquivada_em in (
+        await session.execute(
+            select(
+                StoreInfo.account_name,
+                StoreInfo.platform,
+                StoreInfo.bling_store_id,
+                StoreInfo.archived_at,
+            )
+        )
+    ).all():
+        nome = (nome or "").strip()
+        if not nome:
+            continue
+        plataforma = _plataforma_da_conta(plat)
+        lado = 1 if arquivada_em is not None else 0
+        por_nome.setdefault((plataforma, _chave_da_conta(nome)), (set(), set()))[lado].add(nome)
+        if (codigo or "").strip():
+            por_codigo.setdefault((plataforma, codigo.strip()), (set(), set()))[lado].add(nome)
+    saida: dict[UUID, str] = {}
+    for loja in lojas:
+        nome_integ, plat_integ = integracoes.get(loja.integration_id, (None, None))
+        achado = None
+        if _chave_da_conta(nome_integ):
+            achado = _nome_unico(
+                por_nome.get((_plataforma_da_conta(plat_integ), _chave_da_conta(nome_integ)))
+            )
+        if achado is None and (loja.bling_loja or "").strip():
+            achado = _nome_unico(
+                por_codigo.get((_plataforma_da_conta(loja.platform), loja.bling_loja.strip()))
+            )
+        if achado:
+            saida[loja.integration_id] = achado
+    return saida
+
+
 @router.get("/lojas")
 async def listar_lojas(
     session: Annotated[AsyncSession, Depends(get_session)],
     _user: Annotated[User, Depends(_PERM_PAINEL)],
 ) -> dict[str, Any]:
+    lojas = await lojas_ativas(session)
+    nomes = await nomes_das_contas(session, lojas)
     return {
         "lojas": [
             {
                 "conta": loja.conta,
+                # M-760: o nome que a tela mostra (Cadastros › Contas); `conta` continua a chave
+                "nome": nomes.get(loja.integration_id, loja.conta),
                 "integration_id": str(loja.integration_id),
                 "platform": getattr(loja.platform, "value", loja.platform),
                 "inicio": loja.inicio.isoformat(),
@@ -1030,7 +1118,7 @@ async def listar_lojas(
                 "ultimo_erro": loja.ultimo_erro,
                 "modo_extrato": loja.modo_extrato,
             }
-            for loja in await lojas_ativas(session)
+            for loja in lojas
         ]
     }
 
