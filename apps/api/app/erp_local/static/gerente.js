@@ -1,5 +1,5 @@
 'use strict';
-// M-718 (10/12/2026, Prévia 132): Estoque › Gerente, a aba depois de "Conferência", com as sub-abas Tarefas e
+// M-718 (10/12/2026, Prévia 132): Estoque › Gerente (M-795, 11/12: a 1ª aba, e o Estoque abre nela), com as sub-abas Tarefas e
 // Resumo da Vendas › Gerente e a lista PRÓPRIA do Estoque (as tarefas guardam a área; as da Vendas não aparecem
 // aqui, nem as daqui lá). A tela é a mesma da Vendas, do DaVinci: a página /gerente?area=estoque (sem menu, Nuxt,
 // apps/web/pages/gerente.vue) num quadro da mesma origem. O ERP só põe a aba e o quadro; o que a lista lê e grava

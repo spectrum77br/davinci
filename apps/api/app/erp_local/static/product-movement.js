@@ -520,9 +520,12 @@ function movSoAbrir(){
   if(typeof pvConsultaAbrir==='function')pvConsultaAbrir();else document.addEventListener('DOMContentLoaded',()=>pvConsultaAbrir(),{once:true});
   return;
  }
- page='products';productsView=erpPessoa?.produtos?CONS_VIEW:erpPessoa?.movimentacao||!erpPessoa?.anuncios?'movimentacao':'listings';editingProduct=null;
+ // M-795 (11/12/2026): abre no Gerente para quem o vê; senão, na 1ª aba da fileira (movSoAbasLista, A–Z). Até 11/12:
+ // Produtos, senão Movimentação, senão Anúncios.
+ page='products';productsView=movSoAbasLista()[0][0];editingProduct=null;
  try{history.replaceState(null,'',`${location.pathname}${location.search}#products`);}catch(_){}
- if(erpPessoa?.produtos)consLer();
+ // M-795: a lista da Produtos de consulta só quando a tela abre nela (as outras abas não a usam; o clique nela lê).
+ if(productsView===CONS_VIEW)consLer();
  render();
 }
 function movSoRender(){
@@ -547,12 +550,18 @@ function movSoRender(){
  if(typeof gerenteAfterRender==='function')gerenteAfterRender();
 }
 const MOV_SO_ANUNCIOS=['listings','product_ads'];
-// M-718: o Gerente por último (gerente.js: gerenteAbaVisivel).
+// M-718: a aba Gerente (gerente.js: gerenteAbaVisivel). M-795: na frente.
 const movSoGerente=()=>typeof gerenteAbaVisivel==='function'&&gerenteAbaVisivel();
 // A fileira de abas. 11/12/2026: sem a Conferência (só do administrador, que vê as abas do ERP inteiro, listings-tab.js).
+// M-795 (11/12/2026, regra do dono para toda tela com Gerente): Gerente | Anúncios | Movimentação | Produto x Anúncio |
+// Produtos — o Gerente na frente e as demais em A–Z, cada uma com a permissão de antes. Até 11/12: Anúncios e Produto x
+// Anúncio na frente e o Gerente por último.
+function movSoAbasLista(){
+ const abas=[...(erpPessoa?.anuncios?[['listings','Anúncios'],['product_ads','Produto x Anúncio']]:[]),...(erpPessoa?.produtos?[[CONS_VIEW,'Produtos']]:[]),...(erpPessoa?.movimentacao||!erpPessoa?.produtos&&!erpPessoa?.anuncios?[['movimentacao','Movimentação']]:[])].sort((a,b)=>a[1].localeCompare(b[1],'pt-BR'));
+ return movSoGerente()?[['gerente','Gerente'],...abas]:abas;
+}
 function movSoAbas(){
- // 11/12/2026: Anúncios e Produto x Anúncio na frente, na ordem das abas do completo (listings-tab.js, productViews).
- const abas=[...(erpPessoa?.anuncios?[['listings','Anúncios'],['product_ads','Produto x Anúncio']]:[]),...(erpPessoa?.produtos?[[CONS_VIEW,'Produtos']]:[]),...(erpPessoa?.movimentacao||!erpPessoa?.produtos&&!erpPessoa?.anuncios?[['movimentacao','Movimentação']]:[]),...(movSoGerente()?[['gerente','Gerente']]:[])];
+ const abas=movSoAbasLista();
  const aba=([k,nome])=>`<button type="button" role="tab" aria-selected="${k===productsView}"${k===productsView?' class="active"':''} data-so-aba="${k}">${nome}</button>`;
  return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Estoque">${abas.map(aba).join('')}</div>`;
 }

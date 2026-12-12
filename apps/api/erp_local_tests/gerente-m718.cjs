@@ -66,19 +66,21 @@ const comPermissoes=(extra)=>({...OPERADOR,permissions:{...OPERADOR.permissions,
 const SO_PEDIDOS={...OPERADOR,id:'u-ped',name:'so pedidos',erp_movimentacao:false,erp_pedidos:true,
  permissions:{erp_pedidos:{view:true},tabela_precos:{view:true},tabela_precos_tarefas:{view:true}}};
 
-test('M-718 itens 1 e 5: o administrador (o ERP inteiro, dentro do DaVinci) vê "Gerente" depois de "Conferência", sem ler nada a mais',async()=>{
+test('M-718 itens 1 e 5 + M-795: o administrador (o ERP inteiro, dentro do DaVinci) vê "Gerente" como 1ª aba e o Estoque abre nele, sem ler nada a mais',async()=>{
  const e=await setup({me:ADMIN}),{d,f,g}=e;
  assert.equal(g.nivel(),'completo');
- assert.deepEqual([...d.querySelectorAll('#products-view-tabs [data-products-view]')].map(b=>b.textContent),['Anúncios','Produto x Anúncio','Produtos','Movimentação','Conferência','Gerente']);
+ assert.deepEqual([...d.querySelectorAll('#products-view-tabs [data-products-view]')].map(b=>b.textContent),['Gerente','Anúncios','Conferência','Movimentação','Produto x Anúncio','Produtos']);
  assert.equal(f.calls.filter(c=>c==='/api/auth/me').length,1,'o /me do portão, só ele');
- assert.equal(e.moldura(),null,'o quadro só nasce quando a pessoa entra na aba');
+ // M-795 (11/12/2026): o Estoque abre no Gerente (até 11/12, em Produtos, e o quadro só nascia no clique).
+ assert.equal(d.querySelector('#products-view-tabs .active').textContent,'Gerente');assert.equal(g.vista(),'gerente');
+ assert.ok(e.moldura()&&e.moldura().hidden===false,'o quadro nasce com a tela');
 });
 
 test('M-718: o ERP local aberto sozinho (sem o DaVinci em volta) não tem o Gerente',async()=>{
  const e=await setup({portao:false,busca:''}),{d,g}=e;
  assert.equal(g.nivel(),'completo');
  d.querySelector('nav [data-page=products]').click();await settle();
- assert.deepEqual([...d.querySelectorAll('#products-view-tabs [data-products-view]')].map(b=>b.textContent),['Anúncios','Produto x Anúncio','Produtos','Movimentação','Conferência']);
+ assert.deepEqual([...d.querySelectorAll('#products-view-tabs [data-products-view]')].map(b=>b.textContent),['Anúncios','Conferência','Movimentação','Produto x Anúncio','Produtos']);
 });
 
 test('M-718 itens 1 e 2: a aba abre o quadro do Gerente do Estoque fora do #content; trocar de aba e redesenhar não recarrega o quadro',async()=>{
@@ -119,16 +121,16 @@ test('M-718: no nível restrito, a aba é de quem abre o Estoque ("quem já vê 
  // A Movimentação: Gerente logo depois dela (sem nenhuma permissão da Vendas). 11/12/2026: sem a Conferência, que é
  // só do administrador.
  let e=await setup({me:OPERADOR});
- assert.equal(e.g.nivel(),'movimentacao');assert.deepEqual(e.abas(),['Movimentação','Gerente']);
+ assert.equal(e.g.nivel(),'movimentacao');assert.deepEqual(e.abas(),['Gerente','Movimentação']);
  // Só a Produtos de consulta: Produtos e Gerente.
  e=await setup({me:{...OPERADOR,erp_movimentacao:false,erp_produtos:true}});
- assert.deepEqual(e.abas(),['Produtos','Gerente']);
+ assert.deepEqual(e.abas(),['Gerente','Produtos']);
  // Quem não abre o Estoque (só o Pedidos de consulta) não vê, mesmo com as permissões da Vendas.
  e=await setup({me:SO_PEDIDOS});
  assert.ok(!e.abas().includes('Gerente'));
  // As duas abas do Estoque: Produtos, Movimentação e Gerente.
  e=await setup({me:{...OPERADOR,erp_produtos:true}});
- assert.deepEqual(e.abas(),['Produtos','Movimentação','Gerente']);
+ assert.deepEqual(e.abas(),['Gerente','Movimentação','Produtos']);
  // Entrar: o quadro, e nenhuma rota fora das da Movimentação (o /me só o do portão).
  const {d,f}=e;
  await e.clicar('Gerente');
@@ -148,10 +150,12 @@ test('M-718: no nível restrito, a aba é de quem abre o Estoque ("quem já vê 
 
 test('M-718 (sino): a mensagem erp-abrir-gerente abre Estoque › Gerente › Resumo; só do próprio site e da moldura',async()=>{
  const e=await setup({me:ADMIN}),{d,w,g}=e;
+ // M-795: o Estoque abre no Gerente; o teste parte da aba Produtos.
+ assert.equal(g.vista(),'gerente');await e.clicar('Produtos');
  assert.equal(g.vista(),'products');
  // De outro site, ou de quem não é a moldura: nada.
  await e.mensagem({tipo:'erp-abrir-gerente',aba:'resumo'},{origin:'https://outro.exemplo'});
- assert.equal(g.vista(),'products');assert.equal(e.moldura(),null);
+ assert.equal(g.vista(),'products');assert.equal(e.moldura().hidden,true);
  const estranho=new JSDOM('').window;
  await e.mensagem({tipo:'erp-abrir-gerente',aba:'resumo'},{source:estranho});
  assert.equal(g.vista(),'products');estranho.close();
@@ -220,4 +224,33 @@ test('M-718 (sino, revisão): com o cadastro do produto alterado, pergunta antes
  await e.mensagem({tipo:'erp-abrir-gerente',aba:'resumo'});await settle(20);
  d.querySelector('[data-p2-sair="nao"]').click();await settle(30);
  assert.equal(g.vista(),'gerente');assert.equal(g.editing(),null);
+});
+
+// M-795 (11/12/2026, regra do dono para toda tela com Gerente): o Gerente é a 1ª aba e é nele que o Estoque abre (1ª
+// carga e F5); as demais em A–Z; quem não vê o Gerente abre na 1ª que vê. O link direto (#products/CÓDIGO) continua
+// abrindo o cadastro. Dentro do Gerente, Tarefas | Resumo não muda (o quadro abre em Tarefas).
+test('M-795: Estoque — Gerente first and the screen opens on it (also on F5); the others A–Z; a product link still opens the product; restricted too',async()=>{
+ for(let vez=1;vez<=2;vez++){
+  const e=await setup({me:ADMIN}),{d,g}=e;
+  assert.deepEqual(e.abas(),['Gerente','Anúncios','Conferência','Movimentação','Produto x Anúncio','Produtos'],'vez '+vez);
+  assert.equal(g.vista(),'gerente','vez '+vez);assert.equal(d.querySelector('#products-view-tabs .active').textContent,'Gerente');
+  assert.equal(e.quadro().getAttribute('src'),'/gerente?area=estoque&aba=tarefas','Tarefas | Resumo como antes');
+ }
+ // O link direto: o produto do endereço, não o Gerente.
+ const link=await setup({me:ADMIN,hash:'products/a001'});await settle(14);
+ assert.equal(link.g.vista(),'products');assert.equal(link.g.pagina(),'products');
+ // Outra tela no endereço: a entrada não mexe nela.
+ const outra=await setup({me:ADMIN,hash:'orders'});
+ assert.equal(outra.g.pagina(),'orders');
+ // O ERP local aberto sozinho (sem o Gerente): a 1ª aba que a pessoa vê, a Anúncios.
+ const sozinho=await setup({portao:false,busca:''});
+ assert.deepEqual(sozinho.abas(),['Anúncios','Conferência','Movimentação','Produto x Anúncio','Produtos']);assert.equal(sozinho.g.vista(),'listings');
+ // Restrito (por tag), com Produtos de consulta e Movimentação: abre no Gerente, e a lista da Produtos só é lida no clique.
+ const tres=await setup({me:{...OPERADOR,erp_produtos:true,permissions:{...OPERADOR.permissions,estoque_produtos:{view:true}}}});
+ assert.equal(tres.g.nivel(),'movimentacao');
+ assert.deepEqual(tres.abas(),['Gerente','Movimentação','Produtos']);assert.equal(tres.g.vista(),'gerente');
+ const consultas=()=>tres.f.calls.filter(c=>c==='/api/estoque/consulta'||c?.path==='/api/estoque/consulta').length;
+ assert.equal(consultas(),0,'nada da Produtos antes do clique');
+ await tres.clicar('Produtos');assert.equal(tres.g.vista(),'consulta');assert.equal(consultas(),1,'uma leitura, no clique');
+ await tres.clicar('Movimentação');assert.equal(tres.g.vista(),'movimentacao');
 });

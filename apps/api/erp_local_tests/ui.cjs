@@ -11316,7 +11316,7 @@ test('M-382: the title is Estoque in the four tabs, the product form keeps the p
   const titulo=d=>d.getElementById('title').firstChild.textContent;
   for(const address of ['http://127.0.0.1:8765/erp?embed=1#products','http://127.0.0.1:8765/#products']){
     const {document:d}=await setup({},address,{before:w=>{w.HTMLElement.prototype.scrollIntoView=()=>{};}});
-    assert.deepEqual([...d.querySelectorAll('#products-view-tabs [data-products-view]')].map(b=>b.textContent),['Anúncios','Produto x Anúncio','Produtos','Movimentação','Conferência']);
+    assert.deepEqual([...d.querySelectorAll('#products-view-tabs [data-products-view]')].map(b=>b.textContent),['Anúncios','Conferência','Movimentação','Produto x Anúncio','Produtos']);
     for(const view of ['listings','product_ads','movimentacao','products']){
       d.querySelector(`[data-products-view=${view}]`).click();
       assert.equal(titulo(d),'Estoque',view);assert.equal(d.body.dataset.productEditor,'false');

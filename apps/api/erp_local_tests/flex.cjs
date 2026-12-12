@@ -66,7 +66,7 @@ async function setup(opts={}){
 test('M-710: no row of views and no Anúncios Flex view in the Anúncios tab, with or without access to the Flex; the access is still read once; nothing of the old view is read',async()=>{
  for(const acesso of [false,true]){
   const e=await setup({acesso}),d=e.d;
-  assert.deepEqual(e.abas(),['Anúncios','Produto x Anúncio','Produtos','Movimentação','Conferência'],'o Flex não tem aba na navegação de cima');
+  assert.deepEqual(e.abas(),['Anúncios','Conferência','Movimentação','Produto x Anúncio','Produtos'],'o Flex não tem aba na navegação de cima (M-795: em A–Z)');
   d.querySelector('[data-products-view="listings"]').click();await settle();
   assert.equal(d.body.dataset.productsTab,'listings');assert.ok(d.querySelector('[data-products-view="listings"]').classList.contains('active'));
   for(const resto of ['.fx-subtabs','[data-flex-sub]','.flex-list','#fx-bar','.fx-cartao','[data-fx-cartao]','[data-fx-row]','table.fx-grid','[data-fx-marcar-todos]','[data-fx-local]'])assert.equal(d.querySelector(resto),null,`${acesso}: ${resto}`);

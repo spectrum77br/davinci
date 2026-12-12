@@ -7,7 +7,9 @@
 // as mesmas classes (catalog-bar…, p2-grid, p2-layout…), com atributos próprios (data-lst-…,
 // data-atualizar-…) para os cliques de lá não agirem aqui nem os daqui lá.
 
-// Abas em A–Z (M-162 item 1); a lista abre em Produtos. A aba "Produto x Anúncio" (M-164) mora em
+// Abas em A–Z (M-162 item 1). M-795 (11/12/2026, regra do dono para toda tela com Gerente): o Gerente é a 1ª aba e é
+// nela que o Estoque abre; as demais seguem em A–Z; quem não vê o Gerente abre na 1ª que vê (productsEntrar, chamado
+// pelo app.js na 1ª leitura). Até 11/12 a lista abria em Produtos. A aba "Produto x Anúncio" (M-164) mora em
 // produto-anuncio.js (productAdsPage) e usa a mesma barra, o mesmo Layout, o mesmo Excel e o mesmo
 // Atualizar daqui (lstBar, lstLayoutMenu, os cliques data-lst-… e atualizarBotao/atualizarFaixa).
 let productsView='products';
@@ -15,13 +17,23 @@ let productsView='products';
 // do dono: "Exclua a subaba Anúncios Flex, pois todas as informações ficarão em Anúncios"): a tabela abre direto.
 // O Flex de cada anúncio está nas colunas Estoque Flex e Flex daqui, só para quem vê o Flex (GET /api/flex/acesso,
 // flex-tab.js). O acesso continua sendo lido aqui (productViewTabs), como antes.
-// M-256 (02/12/2026): "Movimentação" depois de "Produtos" (product-movement.js, com estado e cliques próprios).
-// 07/12/2026 (M-634): e "Conferência" logo depois dela (product-conferencia.js).
-const productViews=[['listings','Anúncios'],['product_ads','Produto x Anúncio'],['products','Produtos'],['movimentacao','Movimentação'],['conferencia','Conferência']];
+// M-256 (02/12/2026): a aba "Movimentação" (product-movement.js, com estado e cliques próprios). 07/12/2026 (M-634): e a
+// "Conferência" (product-conferencia.js). M-795: todas em A–Z pelo nome (até 11/12, Movimentação e Conferência vinham
+// depois de Produtos).
+const productViews=[['listings','Anúncios'],['product_ads','Produto x Anúncio'],['products','Produtos'],['movimentacao','Movimentação'],['conferencia','Conferência']].sort((a,b)=>a[1].localeCompare(b[1],'pt-BR'));
 const productViewOn=id=>productsView===id;
-// M-718 (10/12/2026): e "Gerente" depois de "Conferência", para quem tem a permissão das tarefas da Vendas
-// (gerente.js: gerenteAbaVisivel).
-const productViewsDaPessoa=()=>typeof gerenteAbaVisivel==='function'&&gerenteAbaVisivel()?[...productViews,[GERENTE_VIEW,'Gerente']]:productViews;
+// M-718 (10/12/2026): e "Gerente", para quem tem a permissão das tarefas da Vendas (gerente.js: gerenteAbaVisivel).
+// M-795: o Gerente na frente (até 11/12, por último).
+const productViewsDaPessoa=()=>typeof gerenteAbaVisivel==='function'&&gerenteAbaVisivel()?[[GERENTE_VIEW,'Gerente'],...productViews]:productViews;
+// M-795: a aba de entrada, uma vez, na 1ª leitura do state (1ª carga e F5; o nível da pessoa já é conhecido): só quando
+// a tela abre no Estoque (#products) sem um produto no endereço (#products/CÓDIGO continua abrindo o cadastro,
+// openProductBySku) e sem um produto aberto. O Gerente para quem o vê; senão, a 1ª aba da fileira.
+let productsEntrou=false;
+function productsEntrar(){
+ if(productsEntrou)return;productsEntrou=true;
+ if(page!=='products'||editingProduct||location.hash.slice(1).split('/')[1])return;
+ productsView=productViewsDaPessoa()[0][0];
+}
 function productViewTabs(){if(typeof flexAcessoEnsure==='function')flexAcessoEnsure();return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Produtos e anúncios">${productViewsDaPessoa().map(([id,label])=>`<button type="button" role="tab" data-products-view="${id}" aria-selected="${productViewOn(id)}" class="${productViewOn(id)?'active':''}">${label}</button>`).join('')}</div>`;}
 
 // Colunas na ordem de fábrica (M-162 item 5): chave, nome (no Layout e no cabeçalho) e largura em px

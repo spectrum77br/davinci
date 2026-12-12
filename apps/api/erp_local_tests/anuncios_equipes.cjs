@@ -96,11 +96,11 @@ async function setup(me,prepara){
  return e;
 }
 
-test('quem vende: as abas Anúncios e Produto x Anúncio na frente das de hoje; a tela abre onde abria; nada pede o ERP',async()=>{
+test('quem vende: as abas Anúncios e Produto x Anúncio com as de hoje (M-795: Gerente na frente e o resto em A–Z); a tela abre no Gerente; nada pede o ERP',async()=>{
  const e=await setup();
  assert.equal(e.t.nivel(),'movimentacao');
- assert.deepEqual(e.abas(),['Anúncios','Produto x Anúncio','Movimentação','Gerente']);
- assert.equal(e.ativa(),'movimentacao','abre na Movimentação, como antes');
+ assert.deepEqual(e.abas(),['Gerente','Anúncios','Movimentação','Produto x Anúncio']);
+ assert.equal(e.ativa(),'gerente','M-795 (11/12/2026): abre no Gerente, a 1ª aba (até 11/12, na Movimentação)');
  assert.ok(!e.caminhos().some(c=>c.startsWith('/api/estoque-anuncios/')),'nada dos anúncios antes de abrir a aba');
 
  await e.aba('listings');
@@ -167,7 +167,7 @@ test('as rotas liberadas são só as das duas abas; sem a permissão `produtos` 
  assert.equal(await e.t.pedir('/api/erp-local/anuncios'),'barrado');
 
  const sem=await setup({...VENDEDOR,erp_anuncios:false,permissions:{controle_estoque:{view:true,edit:true}}});
- assert.deepEqual(sem.abas(),['Movimentação','Gerente'],'como antes');
+ assert.deepEqual(sem.abas(),['Gerente','Movimentação'],'como antes');
  assert.equal(await sem.t.pedir('/api/estoque-anuncios/lista'),'barrado');
  assert.equal(await sem.t.pedir('/api/vinculos/manual'),'barrado');
  assert.ok(!sem.caminhos().some(c=>c.startsWith('/api/estoque-anuncios/')));
