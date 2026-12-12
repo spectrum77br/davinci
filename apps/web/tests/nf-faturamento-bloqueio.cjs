@@ -61,6 +61,7 @@ const CINZA = ['bg-gray-100', 'text-gray-600']
 
 // ---------------------------------------------------------------- a API de mentira
 let resposta = []
+let notasResp = []
 let enfileirarResp = null
 let planilhaResp = null
 let chamadas = []
@@ -83,7 +84,7 @@ function carregar(ligada) {
       api: async (url, opts = {}) => {
         chamadas.push({ url, method: opts.method || 'GET', body: opts.body })
         if (url.startsWith('/api/nf-cadastro/faturamento?')) return structuredClone(resposta)
-        if (url.startsWith('/api/notas-fiscais/pos-vendas?')) return { items: [], total: 0 }
+        if (url.startsWith('/api/notas-fiscais/pos-vendas?')) return { items: structuredClone(notasResp), total: notasResp.length }
         if (url === '/api/nf-cadastro/faturamento/enfileirar') {
           const r = enfileirarResp
           if (r.erro) throw r.erro
@@ -156,6 +157,27 @@ async function montar(ligada) {
   const planilha = async (numero, r) => { planilhaResp = r; await marcar(numero); await click(botao(el, /^Gerar planilha/)) }
   const fim = () => { assert.deepEqual(avisos, []); app.unmount(); el.remove() }
   return { el, router, linhaDe, celula, selo, texto, contador, faixa, faixaTexto, marcar, recarregar, enfileirar, planilha, fim }
+}
+
+// ── M-807 × M-303: o pedido pendente e bloqueado que já tem a NF embalagem emitida aparece "OK" (a nota
+// fecha a etapa), sem o texto do bloqueio e fora do contador; o sem nota continua "Bloqueado".
+async function bloqueioComANota() {
+  resposta = [linha(311870, { bloqueio: NCM }), linha(311871, { bloqueio: NCM }), linha(311872, { bloqueio: { modo: 'observar', texto: 'Falta a DUIMP: dg9.sp', skus: ['dg9.sp'] } })]
+  const nf = { nota_id: 'n1', emitente: 'FIORE EMBALAGENS LTDA', cnpj: '1', numero: '9748', valor: 3.18, data_emissao: '2026-12-02 10:00:00', via: 'pedido', xml_guardado: true }
+  notasResp = [311870, 311872].map((n) => ({
+    pedido_bling: String(n), pedido_marketplace: `MLB${n}`, data_envio: '2026-12-02', envio_com_hora: false, loja: 'fiore', plataforma: 'ml',
+    sku: 'x', produto: 'y', valor: 1, nf_embalagem: nf, nf_produto: null, pedido_cancelado: false,
+  }))
+  auth.user = { role: 'admin', erp: true }
+  const t = await montar(false)
+  assert.equal(t.selo('311870').textContent.trim(), 'OK', 'a NF embalagem fecha a etapa')
+  assert.equal(t.texto('311870'), null, 'sem o texto do bloqueio')
+  assert.equal(t.selo('311872').textContent.trim(), 'OK', 'o "observar" com nota também')
+  assert.equal(t.texto('311872'), null)
+  assert.equal(t.selo('311871').textContent.trim(), 'Bloqueado', 'sem nota: como antes')
+  assert.equal(t.contador(), '3 pedidos · 0 selecionados · 1 bloqueado', 'só o sem nota conta')
+  t.fim()
+  notasResp = []
 }
 
 const linha = (n, o = {}) => ({
@@ -561,6 +583,8 @@ async function run() {
   await faixa()
   await seloEstoqueDeVenda()
   await enfileirarEstoqueDeVenda()
+  await bloqueioComANota()
+  console.log('ok — nf-faturamento (M-303 × M-807): pendente + bloqueio + NF embalagem emitida → OK, sem texto, fora do contador')
   console.log('ok — nf-faturamento (M-303): selo "Bloqueado"/texto embaixo, "Abrir produto" (constante ligada), contador, faixa vermelha (fila e planilha, 422, Fechar)')
   console.log('ok — nf-faturamento (M-708): title do selo com o motivo do Estoque de venda (pendente, sem_estoque, erro), aviso amarelo dos pulados e aviso dos avisos (Observar)')
 }

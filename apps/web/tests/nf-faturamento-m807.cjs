@@ -35,10 +35,14 @@ const xlsx = {}
 new Function('exports', 'require', transpile(fs.readFileSync(path.resolve(__dirname, '../lib/planilhaXlsx.ts'), 'utf8')))(xlsx, require)
 let planilhas = []
 let baixados = []
+let hojeFalso = '2026-12-11'
 const pecas = {
   'reka-ui': { PopoverRoot: caixa, PopoverTrigger: caixa, PopoverPortal: caixa, PopoverContent: { inheritAttrs: false, setup: (_, { slots, attrs }) => () => Vue.h('div', attrs, slots.default?.()) } },
   '~/lib/planilhaXlsx': { ...xlsx, gerarXlsx: (linhas, aba) => { planilhas.push({ linhas, aba }); return xlsx.gerarXlsx(linhas, aba) } },
-  '~/lib/date': { isoToday: () => '2026-12-11' },
+  '~/lib/date': {
+    isoToday: () => hojeFalso,
+    isoDateBrt: (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d),
+  },
   '~/lib/navGroups': { TABS_NF: [] },
   'lucide-vue-next': icons,
 }
@@ -47,6 +51,7 @@ const pecas = {
 let fat = []
 let notas = []
 let notasErro = null
+let fatErro = null
 let chamadas = []
 let permissoes = { nf_faturamento: true, notas_fiscais: true }
 
@@ -62,7 +67,10 @@ function carregar() {
       url: (p) => p,
       api: async (url, opts = {}) => {
         chamadas.push({ url, method: opts.method || 'GET' })
-        if (url.startsWith('/api/nf-cadastro/faturamento?')) return structuredClone(fat)
+        if (url.startsWith('/api/nf-cadastro/faturamento?')) {
+          if (fatErro) throw fatErro
+          return structuredClone(fat)
+        }
         if (url.startsWith('/api/notas-fiscais/pos-vendas?')) {
           if (notasErro) throw notasErro
           return { items: structuredClone(notas), total: notas.length }
@@ -143,6 +151,8 @@ function cenario() {
     linhaNota(313999, { loja: 'sem-nf', plataforma: 'carrefour', data_envio: '2026-12-10', envio_com_hora: false, sku: 'z9', produto: 'Só na Notas', valor: 50 }),
   ]
   notasErro = null
+  fatErro = null
+  hojeFalso = '2026-12-11'
   permissoes = { nf_faturamento: true, notas_fiscais: true }
   window.localStorage.clear()
 }
@@ -426,11 +436,104 @@ async function layoutEExcel() {
   t.fim()
 }
 
+// ── 6) o que a revisão achou
+async function revisao() {
+  // a) Dia do envio: a linha que só a Notas fiscais tem não tem caixinha e o Marcar todos não a pega
+  cenario()
+  let t = await montar()
+  await marcarCaixa(t.menu('data').querySelector('input[data-por="envio"]'), true)
+  assert.ok(t.pedidos().includes('313999'))
+  assert.equal(t.linha('313999').querySelector('td input[type="checkbox"]'), null, 'só-Notas: sem caixinha')
+  assert.ok(t.linha('313988').querySelector('td input[type="checkbox"]'))
+  await marcarCaixa(t.el.querySelector('thead input[data-marcar-todos]'), true)
+  assert.equal(t.contador(), '5 pedidos · 4 selecionados', 'o Marcar todos não pega a só-Notas')
+  assert.equal(t.el.querySelector('thead input[data-marcar-todos]').checked, true, 'todas as marcáveis marcadas: caixa do título cheia')
+  assert.match(limpo([...t.el.querySelectorAll('button')].find((b) => /Enfileirar/.test(b.textContent)).textContent), /^Enfileirar \(4\)$/)
+  // só a só-Notas à vista: nada para marcar
+  await escrever(t.el.querySelector('input[data-busca]'), 'sem-nf')
+  assert.deepEqual(t.pedidos(), ['313999'])
+  assert.equal(t.el.querySelector('thead input[data-marcar-todos]').disabled, true)
+  t.fim()
+
+  // b) o Faturamento falhando no Dia do envio: as notas sozinhas não viram linhas
+  cenario()
+  t = await montar()
+  fatErro = Object.assign(new Error('[API] 500'), { data: { detail: 'Internal Server Error' } })
+  await marcarCaixa(t.menu('data').querySelector('input[data-por="envio"]'), true)
+  assert.deepEqual(t.pedidos(), [], 'sem o Faturamento: nenhuma linha (nem as só-Notas)')
+  assert.match(limpo(t.el.querySelector('[data-erro]').textContent), /Internal Server Error/)
+  t.fim()
+
+  // c) OK pela nota também com a etapa Pendente e Processando
+  cenario()
+  notas = [
+    linhaNota(313990, { nf_embalagem: { ...NF_EMB, nota_id: 'n9', numero: '9750' } }),
+    linhaNota(313992, { loja: 'kfa amz', plataforma: 'amazon', nf_embalagem: { ...NF_EMB, nota_id: 'n10', numero: '9751' } }),
+  ]
+  t = await montar()
+  const selo = (n) => t.cel(n, 'faturamento').querySelector('[data-selo-faturamento]')
+  assert.equal(selo('313990').textContent.trim(), 'OK', 'pendente + NF embalagem → OK')
+  assert.equal(selo('313990').getAttribute('title'), 'NF embalagem 9750 já emitida (a etapa estava "Pendente")')
+  assert.equal(selo('313992').textContent.trim(), 'OK', 'processando + NF embalagem → OK')
+  assert.equal(selo('313992').getAttribute('title'), 'NF embalagem 9751 já emitida (a etapa estava "Processando")')
+  t.fim()
+
+  // d) só-Notas com etiqueta às 23:30 de Brasília (02:30 do dia seguinte em UTC): o dia é o de Brasília
+  cenario()
+  notas = [linhaNota(313999, { loja: 'sem-nf', plataforma: 'carrefour', data_envio: '2026-12-11T02:30:00+00:00', envio_com_hora: true })]
+  t = await montar()
+  await marcarCaixa(t.menu('data').querySelector('input[data-por="envio"]'), true)
+  assert.equal(t.txt('313999', 'data'), '10/12/2026')
+  t.fim()
+
+  // e) clicar de novo na Data já marcada não a desmarca
+  cenario()
+  t = await montar()
+  const dias7 = t.menu('data').querySelector('input[data-data="dias7"]')
+  chamadas = []
+  await marcarCaixa(dias7, false)
+  assert.equal(dias7.checked, true, 'continua marcada')
+  assert.deepEqual(chamadas, [], 'o mesmo período: não relê')
+
+  // f) a tela aberta de um dia para o outro: o Atualizar traz o hoje de agora e regrava De/Até
+  hojeFalso = '2026-12-12'
+  chamadas = []
+  await click([...t.el.querySelectorAll('button')].find((b) => limpo(b.textContent) === 'Atualizar'))
+  assert.deepEqual(chamadas.map((c) => c.url), [
+    '/api/nf-cadastro/faturamento?por=compra&de=2026-12-06&ate=2026-12-12&limit=10000',
+    '/api/notas-fiscais/pos-vendas?date_from=2026-12-06&date_to=2026-12-12',
+  ], 'uma leitura só, já com o dia novo')
+  assert.equal(t.menu('data').querySelector('input[data-campo="de"]').value, '2026-12-06')
+  assert.equal(t.menu('data').querySelector('input[data-campo="ate"]').value, '2026-12-12')
+  // De/Até escolhidos à mão: o Atualizar relê o mesmo período, com as notas até o hoje novo
+  const de = t.menu('data').querySelector('input[data-campo="de"]')
+  de.value = '2026-12-01'; de.dispatchEvent(new window.Event('input', { bubbles: true })); de.dispatchEvent(new window.Event('change', { bubbles: true })); await tick()
+  hojeFalso = '2026-12-13'
+  chamadas = []
+  await click([...t.el.querySelectorAll('button')].find((b) => limpo(b.textContent) === 'Atualizar'))
+  assert.deepEqual(chamadas.map((c) => c.url), [
+    '/api/nf-cadastro/faturamento?por=compra&de=2026-12-01&ate=2026-12-12&limit=10000',
+    '/api/notas-fiscais/pos-vendas?date_from=2026-12-01&date_to=2026-12-13',
+  ])
+  t.fim()
+
+  // g) arrastar a coluna pelo cabeçalho da tabela, dentro do grupo dela
+  cenario()
+  t = await montar()
+  const th = t.el.querySelector('th[data-th="data"]')
+  assert.equal(th.dataset.ordemTh, 'data')
+  assert.equal(th.dataset.ordemDe, 'nf-faturamento.colunasOrdem.pedido')
+  assert.equal(t.el.querySelector('th[data-th="emb_numero"]').dataset.ordemDe, 'nf-faturamento.colunasOrdem.nf_embalagem')
+  t.fim()
+}
+
 ;(async () => {
   await colunasEExemplo()
   await cerca()
   await barra()
   await data()
   await layoutEExcel()
+  await revisao()
+  console.log('ok — nf-faturamento (M-807): só-Notas sem caixinha, Faturamento fora do ar, OK pela nota (pendente/processando), dia de Brasília, Data marcada, Atualizar no dia seguinte, arrasto pelo cabeçalho')
   console.log('ok — nf-faturamento (M-807): colunas da Notas fiscais, Faturamento OK pela nota, XML/PDF, cerca, barra da Pedidos (filtros, Data, Layout em grupos, Excel, contador)')
 })().catch((e) => { console.error(e); process.exit(1) })
