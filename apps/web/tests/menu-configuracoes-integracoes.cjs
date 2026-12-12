@@ -202,11 +202,31 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.deepEqual(ativo(ADMIN, '/envios-threema'), ['Cadastros'], 'Threema marca o item Cadastros do menu')
   assert.deepEqual(ativo(ADMIN, '/bancos'), ['Cadastros'], 'Banco também')
   assert.deepEqual(ativo(ADMIN, '/sincronizacoes'), ['Cadastros'])
-  // M-727: um item só, "Contas", no lugar de Contas a pagar e Contas a receber; marcado nas duas abas.
-  for (const caminho of ['/financeiro/contas/pagar', '/financeiro/contas/receber']) assert.deepEqual(ativo(ADMIN, caminho), ['Contas'], caminho)
-  assert.ok(itens(adm, 'Financeiro').includes('Contas'))
+  // M-727: um item só, "Contas", no lugar de Contas a pagar e Contas a receber; marcado nas abas.
+  // M-800: o item abre o Gerente. M-805: o item Consórcio saiu (é a aba Consórcio da Contas, que
+  // marca o item Contas); para o administrador, Financeiro fica Valuation e Contas.
+  for (const caminho of ['/financeiro/contas/gerente', '/financeiro/contas/consorcio', '/financeiro/contas/pagar', '/financeiro/contas/receber']) {
+    assert.deepEqual(ativo(ADMIN, caminho), ['Contas'], caminho)
+  }
+  assert.deepEqual(itens(adm, 'Financeiro'), ['Valuation', 'Contas'])
+  const contasAdm = secao(adm, 'Financeiro').items.find((i) => i.label === 'Contas')
+  assert.equal(contasAdm.to, '/financeiro/contas/gerente', 'M-800: abre no Gerente')
+  assert.deepEqual(contasAdm.match, ['/financeiro/contas'])
+  assert.ok(!rotas(adm).includes('/financeiro/consorcio'), 'M-805: sem o item Consórcio')
   assert.ok(!itens(adm, 'Financeiro').some((i) => /^Contas a /.test(i)), 'Contas a pagar e Contas a receber saíram')
-  assert.ok(!itens(montarMenu(GESTOR), 'Financeiro').includes('Contas'), 'só administrador')
+  assert.equal(adm.pontoDe(contasAdm), null)
+  assert.equal(montarMenu(ADMIN, { contas: 3 }).pontoDe(contasAdm), '3 contas vencendo', 'a bolinha do administrador')
+  assert.equal(secao(montarMenu(GESTOR), 'Financeiro'), undefined, 'sem o Consórcio: nada do Financeiro')
+  // M-805: quem não é administrador e tem o Consórcio "ver" vê o item Contas (sem bolinha), que abre
+  // a aba Consórcio; quem só tem "editar"/"excluir" sem "ver" não (a régua de sempre: view).
+  const consorcio = P({ role: 'user', permissions: { financeiro_consorcio: { view: true, edit: true, delete: true } } })
+  const mc = montarMenu(consorcio, { contas: 3 })
+  assert.deepEqual(itens(mc, 'Financeiro'), ['Contas'])
+  const contasConsorcio = secao(mc, 'Financeiro').items[0]
+  assert.equal(contasConsorcio.to, '/financeiro/contas/consorcio')
+  assert.equal(mc.pontoDe(contasConsorcio), null, 'sem bolinha (as contas vencendo são do administrador)')
+  assert.deepEqual(ativo(consorcio, '/financeiro/contas/consorcio'), ['Contas'])
+  assert.equal(secao(montarMenu(P({ role: 'user', permissions: { financeiro_consorcio: { edit: true } } })), 'Financeiro'), undefined)
   assert.deepEqual(ativo(ADMIN, '/usuarios'), ['Cadastros'], 'Usuários marca o item Cadastros')
   assert.deepEqual(ativo(ADMIN, '/usuarios-grupos'), ['Cadastros'])
   assert.deepEqual(ativo(ADMIN, '/tarefas'), ['Cadastros'], 'Tarefas (09/12/2026) marca o item Cadastros do administrador')
@@ -335,10 +355,13 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.match(pagina('faturas.vue'), /\/financeiro\/contas\/pagar/)
   assert.match(pagina('financeiro/contas-a-pagar.vue'), /\/financeiro\/contas\/pagar/)
   assert.match(pagina('financeiro/contas-a-receber.vue'), /\/financeiro\/contas\/receber/)
-  for (const p of ['financeiro/contas-a-pagar.vue', 'financeiro/contas-a-receber.vue', 'financeiro/contas.vue']) {
+  for (const p of ['financeiro/contas-a-pagar.vue', 'financeiro/contas-a-receber.vue']) {
     assert.match(pagina(p), /middleware:\s*\[\s*'admin',/, `${p}: só administrador (antes do redirecionamento)`)
     assert.doesNotMatch(pagina(p), /TABS_CONFIGURACOES/)
   }
+  // M-805: a Contas confere quem entra no middleware dela (administrador: tudo; com o Consórcio "ver":
+  // só a aba Consórcio; os outros: 403): tests/contas-consorcio-m805.cjs roda o middleware de verdade.
+  assert.doesNotMatch(pagina('financeiro/contas.vue'), /TABS_CONFIGURACOES/)
   for (const p of ['envios-threema.vue', 'bancos.vue']) assert.match(pagina(p), /definePageMeta\(\{ middleware: \['admin'\] \}\)/, p)
   assert.match(pagina('envios-threema.vue'), /<CadastrosTopo>/, 'M-416: a 1ª fileira vem do topo de Cadastros')
   assert.match(pagina('configuracoes.vue'), /permission: \{ resource: 'configuracoes', action: 'view' \}/)

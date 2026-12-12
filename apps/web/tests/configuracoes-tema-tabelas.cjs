@@ -134,6 +134,7 @@ assert.match(ler('tarefas.vue'), /<CadastrosTopo v-if="isAdmin"><RouteTabs :tabs
 // As telas de antes não existem mais (os endereços redirecionam: tests/cadastro-usuarios-grupos.cjs).
 for (const rel of ['users/index.vue', 'permissoes.vue']) assert.equal(fs.existsSync(path.resolve(__dirname, '../pages', rel)), false, rel)
 assert.doesNotMatch(ler('../components/ContasTabela.vue'), /RouteTabs|TABS_CONFIGURACOES/)
-assert.deepEqual(ler('financeiro/contas.vue').match(/<RouteTabs\b[^>]*>/g), ['<RouteTabs :tabs="TABS_CONTAS" />'], 'M-727: Pagar | Receber')
+// M-805: a fileira aparece mesmo com uma aba (quem só vê o Consórcio).
+assert.deepEqual(ler('financeiro/contas.vue').match(/<RouteTabs\b[^>]*>/g), ['<RouteTabs :tabs="TABS_CONTAS" mesmo-com-uma />'], 'M-727/M-805: Gerente | Consórcio | Pagar | Receber')
 
 console.log('configuracoes-tema-tabelas: ok')

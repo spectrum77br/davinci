@@ -110,23 +110,26 @@ const CONTAS = () => [
 }
 
 // ─────────────── o menu, as abas, a página e os endereços antigos
-// M-728 (10/12/2026): + a aba Gerente depois de Receber (a tela dela em contas-gerente-resumo-m728.cjs).
+// M-728 (10/12/2026): + a aba Gerente (a tela dela em contas-gerente-resumo-m728.cjs).
+// M-800 (11/12/2026): Gerente em 1º (e é ele que abre), as outras em A–Z.
+// M-805 (11/12/2026): + a aba Consórcio (tests/contas-consorcio-m805.cjs): Gerente | Consórcio | Pagar | Receber.
 {
-  assert.deepEqual(nav.TABS_CONTAS.map((t) => [t.label, t.to, !!t.adminOnly, t.ponto ?? null]), [
-    ['Pagar', '/financeiro/contas/pagar', true, 'contas'],
-    ['Receber', '/financeiro/contas/receber', true, null],
-    ['Gerente', '/financeiro/contas/gerente', true, null],
+  assert.deepEqual(nav.TABS_CONTAS.map((t) => [t.label, t.to, !!t.adminOnly, t.ponto ?? null, t.resource ?? null]), [
+    ['Gerente', '/financeiro/contas/gerente', true, null, null],
+    ['Consórcio', '/financeiro/contas/consorcio', false, null, 'financeiro_consorcio'],
+    ['Pagar', '/financeiro/contas/pagar', true, 'contas', null],
+    ['Receber', '/financeiro/contas/receber', true, null, null],
   ])
-  assert.equal(nav.allowedTabs(nav.TABS_CONTAS, { role: 'user', permissions: { faturas: { view: true } } }).length, 0, 'só administrador')
+  assert.equal(nav.allowedTabs(nav.TABS_CONTAS, { role: 'user', permissions: { faturas: { view: true } } }).length, 0, 'Pagar, Receber e Gerente: só administrador')
   const menu = ler('components/AppSidebar.vue')
-  assert.match(menu, /\{ to: '\/financeiro\/contas\/pagar', label: 'Contas', icon: ReceiptText, adminOnly: true, match: \['\/financeiro\/contas'\] \}/)
+  assert.match(menu, /to: auth\.isAdmin \? '\/financeiro\/contas\/gerente' : '\/financeiro\/contas\/consorcio',\s*label: 'Contas', icon: ReceiptText, resource: 'financeiro_consorcio', soComPermissao: true, match: \['\/financeiro\/contas'\],/)
   assert.doesNotMatch(menu, /label: 'Contas a (pagar|receber)'/)
   assert.match(menu, /'\/api\/financeiro\/contas\/vencendo-count'/)
   assert.match(menu, /useState<number>\('davinci\.pendentes\.contas'/)
   const pagina = ler('pages/financeiro/contas.vue')
-  assert.match(pagina, /path: '\/financeiro\/contas\/:aba\(pagar\|receber\|gerente\)\?'/)
-  assert.match(pagina, /'admin',/)
-  assert.match(pagina, /<RouteTabs :tabs="TABS_CONTAS" \/>/)
+  assert.match(pagina, /path: '\/financeiro\/contas\/:aba\(gerente\|consorcio\|pagar\|receber\)\?'/)
+  assert.match(pagina, /if \(u\?\.role === 'admin'\) return to\.params\.aba \? undefined : leva\('\/financeiro\/contas\/gerente'\)/)
+  assert.match(pagina, /<RouteTabs :tabs="TABS_CONTAS" mesmo-com-uma \/>/)
   assert.match(pagina, /<ContasTabela v-else :key="aba" :tipo="aba" \/>/)
   // Sem a senha extra das telas de antes (decisão do Eduardo, 10/12): nem a página nem a tabela.
   assert.doesNotMatch(pagina, /FinanceiroContasAcesso|useAcessoValuation/)

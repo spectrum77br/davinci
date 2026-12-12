@@ -470,7 +470,8 @@ function pontoDe(it: Item): string | null {
   const t = pendingTarefasCount.value
   const f = pendingContasCount.value
   if (rotas.includes('/tarefas') && t > 0) partes.push(`${t} tarefa${t === 1 ? '' : 's'} pendente${t === 1 ? '' : 's'}`)
-  if (rotas.includes('/financeiro/contas') && f > 0) partes.push(`${f} conta${f === 1 ? '' : 's'} vencendo`)
+  // M-805: o item Contas de quem não é administrador (só a aba Consórcio) fica sem bolinha.
+  if (auth.isAdmin && rotas.includes('/financeiro/contas') && f > 0) partes.push(`${f} conta${f === 1 ? '' : 's'} vencendo`)
   return partes.length ? partes.join(' · ') : null
 }
 

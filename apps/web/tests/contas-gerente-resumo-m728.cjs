@@ -4,8 +4,10 @@
 // da página e do Resumo (a lista de tarefas tem o teste dela). O que estas travas protegem:
 //  - lib/gerentes.ts: a Contas é área do Gerente; só o administrador vê (quem tem as permissões do
 //    Financeiro, da Vendas ou da Marketing não); as frases da lista vazia;
-//  - as abas: Pagar | Receber | Gerente (só administrador, sem bolinha);
-//  - a página: /financeiro/contas/gerente; ?gerente=resumo abre o Resumo (o F5 e o sino, também com a
+//  - as abas: Gerente | Consórcio | Pagar | Receber (M-800: o Gerente em 1º; M-805: o Consórcio); o
+//    Gerente só do administrador, sem bolinha;
+//  - a página: /financeiro/contas/gerente, e /financeiro/contas sem aba leva a ela (M-800, com a query:
+//    /financeiro/contas?gerente=resumo abre o Resumo); ?gerente=resumo abre o Resumo (o F5 e o sino, também com a
 //    página já aberta); escolher a sub-aba grava no endereço; fora do Gerente o ?gerente= sai; o
 //    GerenteArea com area="contas"; Pagar e Receber, a tabela de sempre;
 //  - o GerenteArea da Contas: as sub-abas para o administrador, "Sem acesso" para os outros, sem ler os
@@ -206,17 +208,18 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('contas')
     console.log('PASS lib/gerentes: Contas = só o administrador; frases')
   }
 
-  // ---------- as abas: Pagar | Receber | Gerente
+  // ---------- as abas: Gerente | Consórcio | Pagar | Receber (M-800: o Gerente em 1º; M-805: o Consórcio)
   {
     assert.deepEqual(NAV.TABS_CONTAS.map((t) => [t.label, t.to, !!t.adminOnly, t.ponto ?? null]), [
+      ['Gerente', '/financeiro/contas/gerente', true, null],
+      ['Consórcio', '/financeiro/contas/consorcio', false, null],
       ['Pagar', '/financeiro/contas/pagar', true, 'contas'],
       ['Receber', '/financeiro/contas/receber', true, null],
-      ['Gerente', '/financeiro/contas/gerente', true, null],
     ])
-    assert.deepEqual(NAV.allowedTabs(NAV.TABS_CONTAS, { role: 'admin', permissions: {} }).map((t) => t.label), ['Pagar', 'Receber', 'Gerente'])
+    assert.deepEqual(NAV.allowedTabs(NAV.TABS_CONTAS, { role: 'admin', permissions: {} }).map((t) => t.label), ['Gerente', 'Consórcio', 'Pagar', 'Receber'])
     const tudo = { view: true, edit: true }
-    assert.equal(NAV.allowedTabs(NAV.TABS_CONTAS, { role: 'user', permissions: { faturas: tudo, valuation: tudo, tabela_precos_tarefas: tudo } }).length, 0, 'só administrador')
-    console.log('PASS abas: Pagar | Receber | Gerente (só administrador, sem bolinha)')
+    assert.equal(NAV.allowedTabs(NAV.TABS_CONTAS, { role: 'user', permissions: { faturas: tudo, valuation: tudo, tabela_precos_tarefas: tudo } }).length, 0, 'Gerente, Pagar e Receber: só administrador')
+    console.log('PASS abas: Gerente | Consórcio | Pagar | Receber (Gerente só administrador, sem bolinha)')
   }
 
   // ---------- a página: /financeiro/contas/gerente; ?gerente=tarefas|resumo
@@ -232,6 +235,8 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('contas')
     const fonte = descriptor.scriptSetup.content.replace(/^import[\s\S]*?from\s+'[^']+'\s*$/gm, '')
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
     const metas = []
+    // Quem está logado (o middleware da página lê; M-805).
+    let quem = { role: 'admin', permissions: {} }
     // O roteador de mentira: o replace muda o endereço depois (como o de verdade).
     async function pagina(aba, query = {}) {
       const route = Vue.reactive({ path: aba ? `/financeiro/contas/${aba}` : '/financeiro/contas', params: aba ? { aba } : {}, query, hash: '' })
@@ -245,6 +250,7 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('contas')
         useRouter: () => ({ replace: async (r) => { enderecos.push(r.query); await Promise.resolve(); route.query = r.query } }),
         navigateTo: (...a) => ({ navigateTo: a }),
         definePageMeta: (m) => { metas.push(m) },
+        useAuthStore: () => ({ user: quem }),
       }
       const estado = await new AsyncFunction(...Object.keys(params), `${transpile(fonte, ts.ModuleKind.ESNext)}\nreturn { ${nomes.join(', ')} }`)(...Object.values(params))
       const html = async () => {
@@ -263,15 +269,21 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('contas')
     // O endereço da página e o redirecionamento sem aba (o ?gerente= vai junto, como o resto).
     await pagina('pagar')
     const meta = metas.at(-1)
-    assert.equal(meta.path, '/financeiro/contas/:aba(pagar|receber|gerente)?')
-    assert.equal(meta.middleware[0], 'admin', 'só administrador')
-    assert.deepEqual(meta.middleware[1]({ params: {}, query: { gerente: 'resumo' }, hash: '' }).navigateTo,
-      [{ path: '/financeiro/contas/pagar', query: { gerente: 'resumo' }, hash: '' }, { replace: true }])
-    assert.equal(meta.middleware[1]({ params: { aba: 'gerente' }, query: {}, hash: '' }), undefined)
+    assert.equal(meta.path, '/financeiro/contas/:aba(gerente|consorcio|pagar|receber)?')
+    // M-800: sem aba, o administrador vai ao Gerente, com a query e o hash (?gerente=resumo abre o Resumo).
+    // Quem não é administrador: tests/contas-consorcio-m805.cjs.
+    assert.equal(meta.middleware.length, 1)
+    const entrada = meta.middleware[0]
+    assert.deepEqual(entrada({ params: {}, query: { gerente: 'resumo' }, hash: '#x' }).navigateTo,
+      [{ path: '/financeiro/contas/gerente', query: { gerente: 'resumo' }, hash: '#x' }, { replace: true }])
+    for (const aba of ['gerente', 'consorcio', 'pagar', 'receber']) assert.equal(entrada({ params: { aba }, query: {}, hash: '' }), undefined, aba)
+    quem = { role: 'user', permissions: { faturas: { view: true, edit: true } } }
+    assert.deepEqual(entrada({ params: { aba: 'gerente' }, query: {}, hash: '' }).navigateTo, ['/403'], 'só administrador')
+    quem = { role: 'admin', permissions: {} }
 
     // O link do sino (e o F5): ?gerente=resumo abre o Resumo; a aba Gerente marcada; sem a tabela.
     const sino = await pagina('gerente', { gerente: 'resumo' })
-    assert.deepEqual(await sino.abas(), ['Pagar', 'Receber', 'Gerente*'])
+    assert.deepEqual(await sino.abas(), ['Gerente*', 'Consórcio', 'Pagar', 'Receber'])
     assert.equal(sino.estado.gerenteAba.value, 'resumo')
     assert.match(await sino.html(), /<div data-stub-gerente="contas" data-aba="resumo"><\/div>/)
     assert.doesNotMatch(await sino.html(), /data-stub-tabela/, 'só o Gerente embaixo')
@@ -286,7 +298,7 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('contas')
       assert.doesNotMatch(h, /data-stub-gerente/)
       assert.equal(p.estado.ehGerente.value, false)
     }
-    assert.deepEqual(await (await pagina('receber')).abas(), ['Pagar', 'Receber*', 'Gerente'])
+    assert.deepEqual(await (await pagina('receber')).abas(), ['Gerente', 'Consórcio', 'Pagar', 'Receber*'])
 
     // Escolher a sub-aba grava no endereço (o resto do endereço fica).
     const m = await pagina('gerente', { x: '1' })
