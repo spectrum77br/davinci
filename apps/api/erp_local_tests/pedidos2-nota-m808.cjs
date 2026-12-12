@@ -37,10 +37,10 @@ const NOTAS={
 async function setup(opts={}){
  const dom=new JSDOM(html,{url:`${ORIGEM}/erp?embed=1#orders/store`,runScripts:'outside-only'});doms.add(dom);
  const w=dom.window,d=w.document;
- const r={notas:plain(opts.notas||NOTAS),erro:false,arquivo:null};
+ const r={notas:plain(opts.notas||NOTAS),erro:false,arquivo:null,porBling:{},semLeitura:[]};
  const resposta=(status,data,blob='')=>({ok:status<400,status,headers:{get:()=>null},json:async()=>plain(data),blob:async()=>new w.Blob([blob])});
  const rotas=({u,method,body})=>{
-  if(u.pathname===ROTA&&method==='POST')return r.erro?resposta(403,{detail:{code:'forbidden'}}):resposta(200,{pedidos:Object.fromEntries((body.numeros||[]).filter(n=>r.notas[n]).map(n=>[n,r.notas[n]]))});
+  if(u.pathname===ROTA&&method==='POST')return r.erro?resposta(r.erro===true?403:r.erro,{detail:{code:'forbidden'}}):resposta(200,{pedidos:Object.fromEntries((body.numeros||[]).filter(n=>r.notas[n]).map(n=>[n,r.notas[n]])),por_bling:r.porBling,sem_leitura:r.semLeitura});
   const arq=u.pathname.match(/^\/api\/notas-fiscais\/pos-vendas\/nota\/([^/]+)\/(xml|pdf)$/);
   if(arq)return r.arquivo?resposta(...r.arquivo):resposta(200,{},arq[2]==='pdf'?'%PDF':'<nfe/>');
   return null;
@@ -124,7 +124,7 @@ test('M-808: the buttons download the same files of Notas fiscais (GET …/nota/
  assert.equal(e.downloads.length,2,'recusado, nada baixa');
 });
 
-test('M-808: read again only when the page changes or on Atualizar (not on a redraw); without the route or the permission, "—" with the reason in the tip',async()=>{
+test('M-808: read again only when the page changes or on Atualizar (not on a redraw); without the permission or out of the air, "—" with the real reason in the tip, and after a failure it tries again by itself a minute later',async()=>{
  const e=await setup({guardado:{'erp.pedidos2.colunas':JSON.stringify({nota:true})}}),d=e.d;
  assert.equal(e.leituras().length,1);
  d.querySelector('[data-pv-menu="layout"]').click();await settle();d.querySelector('[data-pv-menu="layout"]').click();await settle();
@@ -136,7 +136,17 @@ test('M-808: read again only when the page changes or on Atualizar (not on a red
  // Sem a permissão Notas fiscais "ver" no DaVinci (403) ou fora do ar: "—" e o motivo na dica.
  const x=await setup({guardado:{'erp.pedidos2.colunas':JSON.stringify({nota:true})}});
  x.r.erro=true;x.d.querySelector('[data-pv-refresh]').click();await settle(16);
- const c=x.cell('2000016301250687','Nota');assert.deepEqual([c.textContent,c.title],['—','Não foi possível ler a nota agora.']);
+ let c=x.cell('2000016301250687','Nota');assert.deepEqual([c.textContent,c.title],['—','Sem a permissão Notas fiscais "ver" no DaVinci.']);
+ x.r.erro=502;x.d.querySelector('[data-pv-refresh]').click();await settle(16);
+ c=x.cell('2000016301250687','Nota');assert.deepEqual([c.textContent,c.title],['—','Não foi possível ler a nota agora. Tenta de novo sozinho em 1 minuto (ou no Atualizar).']);
+ // Depois da falha, um redesenho no mesmo minuto não lê; no minuto seguinte, lê de novo sozinho (sem o Atualizar).
+ const antes=x.leituras().length;x.r.erro=false;
+ x.d.querySelector('[data-pv-menu="layout"]').click();await settle(12);x.d.querySelector('[data-pv-menu="layout"]').click();await settle(12);
+ assert.equal(x.leituras().length,antes);
+ const agora=x.w.Date.now;x.w.Date.now=()=>agora()+61000;
+ try{x.d.querySelector('[data-pv-menu="layout"]').click();await settle(16);}finally{x.w.Date.now=agora;}
+ assert.equal(x.leituras().length,antes+1);
+ assert.deepEqual([...x.cell('2000016301250687','Nota').querySelectorAll('button')].map(b=>b.textContent),['XML','PDF']);
  // Com a coluna desligada no Layout, nenhuma leitura a mais.
  const lidas=e.leituras().length;await e.ligar('nota',false);d.querySelector('[data-pv-refresh]').click();await settle(16);
  assert.equal(e.leituras().length,lidas);assert.ok(!e.headers().includes('Nota'));
@@ -153,4 +163,23 @@ test('M-808: the column is only of the whole Pedidos — not in the Excel (butto
  assert.match(/const PV_SO_NA_TELA=new Set\(\[([^\]]*)\]\)/.exec(src)[1],/'nota'/);
  // A rota não entra na cerca do Pedidos de consulta (nivel.js): nada a mais para quem só consulta.
  assert.doesNotMatch(fs.readFileSync(path.join(assets,'nivel.js'),'utf8'),/notas-fiscais/);
+});
+
+test('M-808 (revisão): the note of the Bling order of the row comes first (por_bling); a marketplace number of more than one Bling order (reenvio) is not in `pedidos`, so each row keeps its own; an order whose shipping was not read says so',async()=>{
+ const e=await setup({guardado:{'erp.pedidos2.colunas':JSON.stringify({nota:true})}});
+ assert.equal(e.leituras().length,1);
+ // O DaVinci mandou a nota do pedido do Bling 311214 (o 2000019863142634) só em por_bling.
+ e.r.porBling={'311214':{...NOTAS['2000016301250687'],nota_id:'7b0c4c1e-0000-4000-8000-000000002020',numero:'2020'}};
+ // E a do 310854 em por_bling é OUTRA que a do número na plataforma: vale a do pedido do Bling da linha.
+ e.r.porBling['310854']={...NOTAS['2000016301250687'],nota_id:'7b0c4c1e-0000-4000-8000-000000002021',numero:'2021'};
+ // O 2000019863142634 sem nota pelo número na plataforma e o 261130KQCTTCRB com: o 2611SEMNUMERO (sem número do
+ // Bling) fica no número na plataforma; o envio do Forpaper "não lido" não conta, porque tem nota.
+ e.r.semLeitura=['2000019863142634','2611SEMNUMERO'];
+ e.d.querySelector('[data-pv-refresh]').click();await settle(16);
+ assert.match(e.cell('2000019863142634','Nota').title,/^NF produto 2020 · /,'com nota, o sem_leitura não conta');
+ assert.match(e.cell('2000016301250687','Nota').title,/^NF produto 2021 · /);
+ assert.match(e.cell('261130KQCTTCRB','Nota').title,/^NF produto 9748 · /,'sem por_bling, a do número na plataforma');
+ const sem=e.cell('2611SEMNUMERO','Nota');
+ assert.deepEqual([sem.textContent,sem.title],['—','Envio longe dos outros pedidos desta página: a nota não foi lida. Filtre por período para ver.']);
+ assert.ok(e.leituras().at(-1).body.numeros.includes('2000016301250687'),'manda os números na plataforma');
 });

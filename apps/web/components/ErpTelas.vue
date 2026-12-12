@@ -76,14 +76,20 @@ function origem(caminho: string) {
   if (caminho === PRODUTOS && gerenteInicial.value) return `/erp?embed=1&gerente=${gerenteInicial.value}#products`
   return TELAS[caminho].src
 }
+// M-792: a próxima entrada na Pedidos é a do "V número" (o watch de `atual`, abaixo, não manda o erp-entrou-pedidos).
+let entradaPeloPedido = false
 function aoMensagem(evento: MessageEvent) {
   if (!completo.value) return // M-258: só a Movimentação não abre pedido
   if (evento.origin !== window.location.origin || evento.data?.tipo !== 'erp-abrir-pedido') return
   const numero = String(evento.data.numero || '')
   if (!/^\d{1,20}$/.test(numero)) return
   const pedidos = abertas.value.includes(PEDIDOS) ? quadros[PEDIDOS] : null
-  if (pedidos?.contentWindow) pedidos.contentWindow.postMessage({ tipo: 'erp-abrir-pedido', numero }, window.location.origin)
-  else pedidoInicial.value = numero
+  if (pedidos?.contentWindow) {
+    pedidos.contentWindow.postMessage({ tipo: 'erp-abrir-pedido', numero }, window.location.origin)
+    // M-792: esta entrada na Pedidos é a do pedido, não a do menu: o aviso abaixo levaria o quadro de volta à subaba
+    // de entrada, por cima do pedido que ele acabou de abrir.
+    if (atual.value !== PEDIDOS) entradaPeloPedido = true
+  } else pedidoInicial.value = numero
   navigateTo(PEDIDOS)
 }
 onMounted(() => window.addEventListener('message', aoMensagem))
@@ -92,9 +98,13 @@ onBeforeUnmount(() => window.removeEventListener('message', aoMensagem))
 // Reembolsos e "o menu Pedidos abre sempre na subaba de entrada" (o Gerente, ou a 1ª que a pessoa vê). O quadro fica
 // carregado enquanto a pessoa anda pelo DaVinci; quando ela entra de novo em Pedidos (pelo menu), a moldura avisa o
 // quadro, que volta para a subaba de entrada (pedidos2.js). Na primeira visita o quadro ainda não existe: ele já nasce
-// nela.
+// nela. A entrada pelo "V número" (aoMensagem acima) não avisa: o quadro já recebeu o pedido e abre a subaba Pedidos.
 watch(atual, (caminho, antes) => {
   if (caminho !== PEDIDOS || antes === PEDIDOS) return
+  if (entradaPeloPedido) {
+    entradaPeloPedido = false
+    return
+  }
   quadros[PEDIDOS]?.contentWindow?.postMessage({ tipo: 'erp-entrou-pedidos' }, window.location.origin)
 })
 

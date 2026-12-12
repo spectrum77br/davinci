@@ -14,15 +14,21 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import User, UserRole, UserStatus
+from app.routers import notas_fiscais as nf_router
 from app.routers.notas_fiscais import _janelas_de_envio
 from tests.test_notas_fiscais_equipes import (  # noqa: F401 — o cenário (fixture)
+    _DIA,
+    CPF_A,
+    LOJA_LONDRES,
+    _coletada,
+    _pedido,
     _pos_vendas,
     cenario,
 )
@@ -119,7 +125,7 @@ async def test_teto_de_pedidos(
     assert r.status_code == 422
     assert r.json()["detail"]["code"] == "pedidos_demais"
     r = await client.post(ROTA, json={"numeros": [f"X{i}" for i in range(200)]})
-    assert r.status_code == 200 and r.json() == {"pedidos": {}}
+    assert r.status_code == 200 and r.json() == {"pedidos": {}, "por_bling": {}, "sem_leitura": []}
 
 
 def test_janelas_de_envio():
@@ -128,10 +134,12 @@ def test_janelas_de_envio():
     assert _janelas_de_envio([d(2026, 6, 2), d(2026, 6, 3), d(2026, 6, 2)]) == [
         (d(2026, 6, 2), d(2026, 6, 3))
     ]
-    # Mais de 3 dias de distância: duas leituras.
-    assert _janelas_de_envio([d(2026, 6, 1), d(2026, 6, 10)]) == [
+    # Até 13 dias (as notas lidas de uma e da outra se tocam): uma leitura só.
+    assert _janelas_de_envio([d(2026, 6, 1), d(2026, 6, 14)]) == [(d(2026, 6, 1), d(2026, 6, 14))]
+    # Mais de 13 dias de distância: duas leituras.
+    assert _janelas_de_envio([d(2026, 6, 1), d(2026, 6, 15)]) == [
         (d(2026, 6, 1), d(2026, 6, 1)),
-        (d(2026, 6, 10), d(2026, 6, 10)),
+        (d(2026, 6, 15), d(2026, 6, 15)),
     ]
     # Dias seguidos por mais de 62 dias: corta no teto do Pós Vendas.
     seguidos = [d(2026, 1, 1).fromordinal(d(2026, 1, 1).toordinal() + i) for i in range(70)]
@@ -139,3 +147,77 @@ def test_janelas_de_envio():
     assert len(janelas) == 2
     assert all((ate - de).days <= 62 for de, ate in janelas)
     assert janelas[0][0] == d(2026, 1, 1) and janelas[-1][1] == seguidos[-1]
+
+
+async def test_reenvio_cada_pedido_do_bling_com_a_sua_nota(
+    client: AsyncClient,
+    auth_as: Callable[[User | None], None],
+    cenario: dict,
+    db: AsyncSession,
+):
+    """Revisão da M-808: o mesmo número na plataforma em dois pedidos do Bling
+    (reenvio, ou pedido dividido), cada um com a sua NF produto. `por_bling`
+    traz a de cada um; `pedidos` não escolhe uma ao acaso (fica sem o número)."""
+    primeiro = _pedido("874031", LOJA_LONDRES, "111.222.333-44", 90)
+    reenvio = _pedido("874032", LOJA_LONDRES, "111.222.333-44", 90, envio=_DIA + timedelta(days=20))
+    # Os dois no mesmo número na plataforma.
+    primeiro.numeroloja = reenvio.numeroloja = "MKDUP31"
+    db.add_all(
+        [
+            primeiro,
+            reenvio,
+            _coletada(
+                "6031",
+                pedido="874031",
+                cpf=CPF_A,
+                valor=90,
+                emissao=datetime(2026, 6, 1, 14, tzinfo=UTC),
+            ),
+            _coletada(
+                "6032",
+                pedido="874032",
+                cpf=CPF_A,
+                valor=90,
+                emissao=datetime(2026, 6, 21, 14, tzinfo=UTC),
+            ),
+        ]
+    )
+    await db.commit()
+    auth_as(cenario["admin"])
+    r = await client.post(ROTA, json={"numeros": ["MKDUP31", "MK874001"]})
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert corpo["por_bling"]["874031"]["numero"] == "6031"
+    assert corpo["por_bling"]["874032"]["numero"] == "6032"
+    assert "MKDUP31" not in corpo["pedidos"]
+    # O pedido de um só pedido do Bling continua nos dois.
+    assert corpo["pedidos"]["MK874001"]["numero"] == "6001"
+    assert corpo["por_bling"]["874001"] == corpo["pedidos"]["MK874001"]
+    assert corpo["sem_leitura"] == []
+
+
+async def test_teto_de_leituras(
+    client: AsyncClient,
+    auth_as: Callable[[User | None], None],
+    cenario: dict,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Envios espalhados demais: só as leituras mais recentes; os pedidos das
+    outras vêm em `sem_leitura` (nada de nota errada)."""
+    leituras: list[tuple[date, date]] = []
+    montar = nf_router.montar_pos_vendas
+
+    async def contando(session, de, ate, **kw):
+        leituras.append((de, ate))
+        return await montar(session, de, ate, **kw)
+
+    monkeypatch.setattr(nf_router, "montar_pos_vendas", contando)
+    monkeypatch.setattr(nf_router, "_NOTAS_PRODUTO_MAX_JANELAS", 0)
+    auth_as(cenario["admin"])
+    r = await client.post(ROTA, json={"numeros": TODOS_MK})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"pedidos": {}, "por_bling": {}, "sem_leitura": sorted(TODOS_MK)}
+    assert leituras == []
+    monkeypatch.setattr(nf_router, "_NOTAS_PRODUTO_MAX_JANELAS", 8)
+    r = await client.post(ROTA, json={"numeros": TODOS_MK})
+    assert r.json()["sem_leitura"] == [] and len(leituras) == 1

@@ -1017,9 +1017,16 @@ async def list_pos_vendas(
 
 # Uma página da Pedidos tem 50 pedidos; o teto deixa folga e segura o corpo.
 MAX_NOTAS_PRODUTO_PEDIDOS = 200
-# Dias de envio a mais de 3 dias um do outro viram leituras separadas (cada
-# uma com o Pós Vendas daqueles dias), cada leitura com até 62 dias.
-_NOTAS_PRODUTO_INTERVALO = 3
+# Dias de envio a mais de 13 dias um do outro viram leituras separadas (cada
+# uma com o Pós Vendas daqueles dias), cada leitura com até 62 dias. O Pós
+# Vendas de um período lê as notas de 10 dias antes a 3 dias depois: com até
+# 13 dias de distância as faixas de notas se tocam, e uma leitura só serve
+# (nenhuma nota é lida duas vezes).
+_NOTAS_PRODUTO_INTERVALO = 13
+# Teto de leituras por pedido da tela (revisão da M-808): uma página com envios
+# muito espalhados lê só as janelas mais recentes; os pedidos das outras vêm em
+# `sem_leitura` (a célula diz para filtrar por período).
+_NOTAS_PRODUTO_MAX_JANELAS = 8
 
 
 class NotasProdutoIn(BaseModel):
@@ -1029,8 +1036,16 @@ class NotasProdutoIn(BaseModel):
 
 class NotasProdutoOut(BaseModel):
     # nº do pedido na plataforma → a NF produto (a mesma linha do Pós Vendas).
-    # Pedido sem NF produto (ou ainda não enviado) fica de fora.
+    # Pedido sem NF produto (ou ainda não enviado) fica de fora. O número na
+    # plataforma de MAIS de um pedido do Bling (reenvio, pedido dividido) fica
+    # de fora daqui: a nota de cada um vem só em `por_bling`.
     pedidos: dict[str, PosVendaNfOut]
+    # nº do pedido no Bling → a NF produto daquele pedido (a tela procura aqui
+    # primeiro, pelo número do sistema da linha).
+    por_bling: dict[str, PosVendaNfOut] = {}
+    # Os números na plataforma cujo envio ficou fora das leituras (página com
+    # envios espalhados demais: `_NOTAS_PRODUTO_MAX_JANELAS`).
+    sem_leitura: list[str] = []
 
 
 def _janelas_de_envio(dias: list[date]) -> list[tuple[date, date]]:
@@ -1070,9 +1085,9 @@ async def notas_produto_dos_pedidos(
     if not numeros:
         return NotasProdutoOut(pedidos={})
     # O Pós Vendas lista pelo dia de envio: só os dias desses pedidos.
-    dias = (
-        await session.scalars(
-            select(BlingOrder.em_andamento_data)
+    envios = (
+        await session.execute(
+            select(BlingOrder.numeroloja, BlingOrder.em_andamento_data)
             .where(
                 BlingOrder.numeroloja.in_(numeros),
                 BlingOrder.em_andamento_data.is_not(None),
@@ -1081,16 +1096,34 @@ async def notas_produto_dos_pedidos(
             .distinct()
         )
     ).all()
+    envios = [(mk, dia) for mk, dia in envios if dia is not None]
+    janelas = _janelas_de_envio([dia for _, dia in envios])
+    # As mais recentes primeiro (o pedido que está na tela costuma ser recente).
+    lidas = janelas[::-1][:_NOTAS_PRODUTO_MAX_JANELAS]
+    com_leitura = {
+        mk for mk, dia in envios if any(de <= dia <= ate for de, ate in lidas)
+    }
+    sem_leitura = sorted({mk for mk, _ in envios} - com_leitura)
     lojas_equipe = await _lojas_da_equipe(session, user)
-    pedidos: dict[str, PosVendaNfOut] = {}
-    for de, ate in _janelas_de_envio([d for d in dias if d is not None]):
+    por_bling: dict[str, PosVendaNfOut] = {}
+    nota_do_mk: dict[str, PosVendaNfOut] = {}
+    blings_do_mk: dict[str, set[str]] = {}
+    for de, ate in lidas:
         for linha in await montar_pos_vendas(
             session, de, ate, lojas_equipe=lojas_equipe
         ):
             mk = linha.pedido_marketplace
-            if mk in numeros and linha.nf_produto is not None and mk not in pedidos:
-                pedidos[mk] = linha.nf_produto
-    return NotasProdutoOut(pedidos=pedidos)
+            if mk not in numeros:
+                continue
+            blings_do_mk.setdefault(mk, set()).add(linha.pedido_bling)
+            if linha.nf_produto is None:
+                continue
+            por_bling.setdefault(linha.pedido_bling, linha.nf_produto)
+            nota_do_mk.setdefault(mk, linha.nf_produto)
+    pedidos = {
+        mk: nota for mk, nota in nota_do_mk.items() if len(blings_do_mk[mk]) == 1
+    }
+    return NotasProdutoOut(pedidos=pedidos, por_bling=por_bling, sem_leitura=sem_leitura)
 
 
 async def montar_pos_vendas(

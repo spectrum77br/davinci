@@ -604,34 +604,49 @@ function pvVideoCell(s,qual){
 }
 // ─── Nota (M-808, DaVinci, POST /api/notas-fiscais/pos-vendas/notas-produto) ──────────────────────
 // A NF produto de cada pedido da página, a MESMA da Notas fiscais / Faturamento NF (o `nf_produto` do Pós Vendas do
-// DaVinci, casando pelo número do pedido na plataforma: o "Pedido marketplace"). Uma leitura para os pedidos da página
-// à vista, só com a coluna ligada; de novo só quando a página muda ou no Atualizar (a nota não muda a cada minuto). Os
-// da leitura anterior ficam na tela até a nova chegar. Sem a rota, sem a permissão ou fora do ar: "—" com o motivo na
-// dica. Os botões baixam pelas rotas de sempre (GET /api/notas-fiscais/pos-vendas/nota/<id>/xml e /pdf).
+// DaVinci, casando pelo número do pedido no Bling e, sem ele, pelo número na plataforma: o "Pedido marketplace"). Uma
+// leitura para os pedidos da página à vista, só com a coluna ligada; de novo só quando a página muda ou no Atualizar
+// (a nota não muda a cada minuto) e, depois de uma falha, sozinha no minuto seguinte. Os da leitura anterior ficam na
+// tela até a nova chegar. Sem a permissão ou fora do ar: "—" com o motivo na dica. Os botões baixam pelas rotas de
+// sempre (GET /api/notas-fiscais/pos-vendas/nota/<id>/xml e /pdf).
 const PV_NOTA_ROTA='/api/notas-fiscais/pos-vendas/notas-produto';
-const PV_NOTA_ERRO='Não foi possível ler a nota agora.';
-let pvNf={key:'',state:'',pedidos:{},seq:0,gen:0};
+const PV_NOTA_ERRO='Não foi possível ler a nota agora. Tenta de novo sozinho em 1 minuto (ou no Atualizar).';
+const PV_NOTA_SEM_PERMISSAO='Sem a permissão Notas fiscais "ver" no DaVinci.';
+const PV_NOTA_SEM_LEITURA='Envio longe dos outros pedidos desta página: a nota não foi lida. Filtre por período para ver.';
+const PV_NOTA_DE_NOVO=60000;
+let pvNf={key:'',state:'',erro:'',erroEm:0,pedidos:{},porBling:{},semLeitura:new Set(),seq:0,gen:0};
 const pvNfNumeros=()=>[...new Set((storeSales?.items||[]).filter(s=>!pvPresencial(s)).map(s=>String(s.number??'').trim()).filter(n=>n&&n.length<=60))].sort();
+const pvNfObj=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{};
 function pvNfEnsure(){
- if(typeof davinciPost!=='function'||!storeSales)return;
+ if(!storeSales)return;
  const numeros=pvNfNumeros(),key=`${pvNf.gen}|${numeros.join(',')}`;
- if(key===pvNf.key)return;
+ if(key===pvNf.key&&!(pvNf.state==='erro'&&Date.now()-pvNf.erroEm>=PV_NOTA_DE_NOVO))return;
  const seq=++pvNf.seq;
- if(!numeros.length){pvNf={...pvNf,key,state:'ok',pedidos:{},seq};return;}
+ if(!numeros.length){pvNf={...pvNf,key,state:'ok',pedidos:{},porBling:{},semLeitura:new Set(),seq};return;}
  pvNf={...pvNf,key,state:pvNf.state==='ok'?'ok':'loading',seq};
- davinciPost(PV_NOTA_ROTA,{numeros}).then(d=>{
+ fetch(PV_NOTA_ROTA,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({numeros})})
+ .then(async r=>{
+  if(!r.ok)throw new Error(r.status===403?PV_NOTA_SEM_PERMISSAO:PV_NOTA_ERRO);
+  const d=await r.json();
+  if(!d||typeof d.pedidos!=='object'||!d.pedidos)throw new Error(PV_NOTA_ERRO);
   if(seq!==pvNf.seq)return;
-  if(!d||typeof d.pedidos!=='object'||!d.pedidos)throw new Error('formato');
-  pvNf={...pvNf,state:'ok',pedidos:d.pedidos};
- }).catch(()=>{if(seq===pvNf.seq)pvNf={...pvNf,state:'erro',pedidos:{}};})
+  pvNf={...pvNf,state:'ok',erro:'',pedidos:d.pedidos,porBling:pvNfObj(d.por_bling),semLeitura:new Set(Array.isArray(d.sem_leitura)?d.sem_leitura.map(String):[])};
+ }).catch(e=>{if(seq===pvNf.seq)pvNf={...pvNf,state:'erro',erro:e?.message===PV_NOTA_SEM_PERMISSAO?PV_NOTA_SEM_PERMISSAO:PV_NOTA_ERRO,erroEm:Date.now(),pedidos:{},porBling:{},semLeitura:new Set()};})
  .finally(()=>{if(seq===pvNf.seq&&pvOnList())pvRender();});
 }
-const pvNfOf=s=>{if(pvPresencial(s))return null;const n=pvNf.pedidos[String(s?.number??'').trim()];return n&&typeof n==='object'&&n.nota_id?n:null;};
+// A nota do pedido do Bling da linha; sem ela, a do número na plataforma (o DaVinci só a manda quando esse número é de
+// um pedido só do Bling: num reenvio, cada linha fica com a sua).
+const pvNfOf=s=>{
+ if(pvPresencial(s))return null;
+ const ok=n=>n&&typeof n==='object'&&n.nota_id?n:null;
+ return ok(s?.bling_number?pvNf.porBling[String(s.bling_number).trim()]:null)||ok(pvNf.pedidos[String(s?.number??'').trim()]);
+};
 const pvCnpj=v=>{const d=String(v??'').replace(/\D/g,'');return d.length===14?`${d.slice(0,2)}.${d.slice(2,5)}.${d.slice(5,8)}/${d.slice(8,12)}-${d.slice(12)}`:String(v??'');};
 // A dica: "NF produto 1355 · COMERCIAL NASCIMENTO · CNPJ 67.568.697/0001-72" (e, casada pelo CPF, como a Notas fiscais diz).
 const pvNfDica=n=>['NF produto '+(n.numero||pvDash),n.emitente||'',n.cnpj?'CNPJ '+pvCnpj(n.cnpj):'',n.via==='cpf'?'≈ casada pelo CPF do destinatário':''].filter(Boolean).join(' · ');
 function pvNfCell(s){
- const n=pvNfOf(s);if(!n)return `<td${pvNf.state==='erro'?pvTip(PV_NOTA_ERRO):''}>${pvDash}</td>`;
+ const n=pvNfOf(s);
+ if(!n)return `<td${pvNf.state==='erro'?pvTip(pvNf.erro||PV_NOTA_ERRO):pvNf.semLeitura.has(String(s?.number??'').trim())?pvTip(PV_NOTA_SEM_LEITURA):''}>${pvDash}</td>`;
  // Os botões sem dica própria: a da célula (a nota) aparece em qualquer ponto dela.
  const botao=(arq,texto,rotulo)=>`<button type="button" class="pv-selo" data-pv-nota="${arq}" data-pv-nota-id="${esc(n.nota_id)}" data-pv-nota-numero="${esc(n.numero||'')}" aria-label="${esc(`${rotulo} da NF produto ${n.numero||''}`.trim())}">${texto}</button>`;
  return `<td title="${esc(pvNfDica(n))}" data-pv-nota-celula><span class="pv-nota">${botao('xml','XML','Baixar o XML')}${n.xml_guardado===true?botao('pdf','PDF','Baixar a DANFE (PDF)'):''}</span></td>`;

@@ -485,7 +485,7 @@ document.addEventListener('click',event=>{
   const flow=event.target.closest('[data-flow-action]');
   if(flow){flowAction(flow.dataset.flowAction);return;}
   const nav=event.target.closest('[data-page]');
-  // M-693: entrar no Pedidos pelo menu da esquerda abre sempre na subaba Pedidos.
+  // M-693 + M-792: entrar no Pedidos pelo menu da esquerda abre sempre na subaba de entrada (o Gerente, ou a 1ª que a pessoa vê).
   if(nav){page=nav.dataset.page;if(page==='orders'&&typeof pvSubabaDoMenu==='function')pvSubabaDoMenu();notice.hidden=true;render();if(page==='reference')loadReference().catch(e=>message(e.message,true));return;}
   const refKind=event.target.closest('[data-reference-kind]');
   if(refKind){referenceKind=refKind.dataset.referenceKind;referenceOffset=0;loadReference().catch(e=>message(e.message,true));return;}

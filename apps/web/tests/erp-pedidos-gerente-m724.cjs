@@ -90,14 +90,15 @@ async function principal() {
     const { descriptor, errors } = parse(web('components/ErpTelas.vue'), { filename })
     assert.deepEqual(errors, [])
     compileScript(descriptor, { id: 'erp-gerente-pedidos' })
-    function montar(rota, usuario, carregados = []) {
+    // `ouvintes`: guarda o ouvinte de mensagens da moldura (o onMounted roda), para mandar o "V número" do Estoque.
+    function montar(rota, usuario, carregados = [], ouvintes = null) {
       const enviados = []
       const navegacoes = []
-      const win = { location: { origin: 'https://app.exemplo.test' }, addEventListener() {}, removeEventListener() {} }
+      const win = { location: { origin: 'https://app.exemplo.test' }, addEventListener: (t, f) => ouvintes?.push([t, f]), removeEventListener() {} }
       const corpo = new Function('ref', 'computed', 'watch', 'onMounted', 'onBeforeUnmount', 'useRoute', 'useAuthStore',
         'navigateTo', 'useApi', 'useToasts', 'window', 'useTelaErpProdutos', 'telaDasMarcas', 'MutationObserver', 'useRequestURL',
         transpile(descriptor.scriptSetup.content.replace(/^import .*$/gm, '')) + '\nreturn { abertas, quadros, origem, gerenteInicial }')
-      const m = corpo(Vue.ref, Vue.computed, Vue.watch, () => {}, () => {}, () => rota, () => ({ user: usuario }),
+      const m = corpo(Vue.ref, Vue.computed, Vue.watch, ouvintes ? (f) => f() : () => {}, () => {}, () => rota, () => ({ user: usuario }),
         (...a) => navegacoes.push(a), () => ({ api: async () => ({}) }), () => ({ error() {} }), win,
         () => Vue.ref('lista'), () => 'lista', class {}, () => new URL('https://app.hadken.com/'))
       // O quadro já carregado existe ANTES da mudança de endereço.
@@ -154,6 +155,37 @@ async function principal() {
     rota.query = { gerente: 'resumo' }
     await Vue.nextTick()
     assert.deepEqual(r.enviados.at(-1), ['/erp-produtos', { tipo: 'erp-abrir-gerente', aba: 'resumo' }, ORIGEM])
+
+    // M-792 (revisão independente): o "V 310854" do Estoque com o quadro da Pedidos já carregado. A moldura passa o
+    // pedido ao quadro e troca de tela SEM o "entrou na Pedidos" (ele levaria o quadro de volta à subaba de entrada, o
+    // Gerente, por cima do pedido). Depois, a entrada pelo menu volta a avisar.
+    {
+      const ouvintes = []
+      const rota = Vue.reactive({ path: '/erp-pedidos', query: {}, hash: '' })
+      const r = montar(rota, ADMIN_ERP, ['/erp-pedidos'], ouvintes)
+      const [[tipo, ouvir]] = ouvintes
+      assert.equal(tipo, 'message')
+      rota.path = '/erp-produtos'
+      await Vue.nextTick()
+      ouvir({ origin: ORIGEM, data: { tipo: 'erp-abrir-pedido', numero: '310854' } })
+      assert.deepEqual(r.enviados, [['/erp-pedidos', { tipo: 'erp-abrir-pedido', numero: '310854' }, ORIGEM]])
+      assert.deepEqual(r.navegacoes.at(-1), ['/erp-pedidos'])
+      rota.path = '/erp-pedidos'
+      await Vue.nextTick()
+      assert.deepEqual(r.enviados.map((e) => e[1].tipo), ['erp-abrir-pedido'], 'sem o erp-entrou-pedidos')
+      rota.path = '/erp-produtos'
+      await Vue.nextTick()
+      rota.path = '/erp-pedidos'
+      await Vue.nextTick()
+      assert.deepEqual(r.enviados.map((e) => e[1].tipo), ['erp-abrir-pedido', 'erp-entrou-pedidos'], 'pelo menu, avisa')
+      // O pedido pedido de dentro da própria Pedidos (sem troca de tela) não segura o aviso da próxima entrada.
+      ouvir({ origin: ORIGEM, data: { tipo: 'erp-abrir-pedido', numero: '310855' } })
+      rota.path = '/erp-produtos'
+      await Vue.nextTick()
+      rota.path = '/erp-pedidos'
+      await Vue.nextTick()
+      assert.deepEqual(r.enviados.map((e) => e[1].tipo), ['erp-abrir-pedido', 'erp-entrou-pedidos', 'erp-abrir-pedido', 'erp-entrou-pedidos'])
+    }
   }
 
   // ------------------------------------------------ o link do sino (API) bate com a moldura
