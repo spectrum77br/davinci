@@ -1408,6 +1408,21 @@ class Settings(BaseSettings):
     # 0 de fábrica (05/10/2026), pelo mesmo motivo do `flex_pedido_no_sp`: a
     # espera vale para TODO pedido ML/Shopee; volta a 10 junto com ele.
     flex_espera_envio_min: int = 0
+    # M-706/M-707 (11/12/2026): a trava das regras novas da Prioridade e do Flex pelo Estoque de
+    # venda (services/saldo_lojas_erp.com_regras). O Estoque de venda foi LIGADO em 11/12 08:27,
+    # antes de a M-706 e a M-707 existirem: sem esta trava, publicar as duas ligaria na hora a troca
+    # do armazém do pedido no Bling e o liga/desliga do Flex nos anúncios pela regra nova. Valores:
+    #   desligado  o padrão (e qualquer valor errado): a Prioridade, o Flex, o brinde e a Troca do
+    #              Atendimento letra por letra como antes da M-706/M-707 (o Bling, a aprovação do
+    #              Flex, o desligado à mão), em qualquer posição do Estoque de venda;
+    #   observar   com o Estoque de venda em Observar ou Ligado, as duas regras novas só anotam o que
+    #              fariam (ALTERAÇÕES do pedido; o registro da tag por conta) — nada vai ao Bling nem
+    #              à loja pela regra nova;
+    #   ligado     vale a posição do Estoque de venda, como o texto das M-706/M-707 pede (e o Flex
+    #              sem aprovação, item 6).
+    # Só muda com o ok do dono: ESTOQUE_VENDA_PRIORIDADE_FLEX no .env (o mesmo da api e dos
+    # workers), recriando api, worker e worker_sync.
+    estoque_venda_prioridade_flex: str = "desligado"
 
     # Threema IDs (vírgula) avisados quando o sweep move um pedido pra
     # Aguardando Cancelamento por estoque negativo. Vazio = aviso desligado

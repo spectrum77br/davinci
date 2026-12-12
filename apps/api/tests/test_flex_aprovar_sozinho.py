@@ -1,13 +1,15 @@
-"""Flex: "Aprovar sozinho" (Vinicius, 13/11/2026) e a marca "desligado à mão" — e
-como ficou com a M-707 item 6 (10/12/2026): SEM aprovação, em qualquer posição
-da chave "Estoque de venda".
+"""Flex: "Aprovar sozinho" (Vinicius, 13/11/2026) e a marca "desligado à mão".
 
-  • piloto/ativo: o anúncio que a regra quer ligado liga sozinho, com ou sem
-    a chave "Aprovar sozinho" (ela segue gravada, o motor não a consulta);
-  • em observar nada é escrito e nada fica "esperando aprovação";
+"Quando ele vê um anúncio que pode ter Flex ele fica esperando aprovar —
+sempre que ele ver que está tudo certo, coisa que ele já faz, ele mesmo pode
+aprovar." Shopee e Mercado Livre.
+
+  • com a chave ligada, em piloto/ativo, o anúncio que pediria aprovação é
+    aprovado pelo sistema e liga na mesma rodada (as conferências de sempre);
+  • em observar nada é aprovado;
   • o anúncio que uma pessoa desligou (no painel da plataforma ou no
-    "Desligar selecionados") volta pela regra — não há mais "desligado à mão";
-  • a chave continua trocada na tela (Chaves do Flex) até a tela sair (M-709).
+    "Desligar selecionados") não volta sozinho — espera alguém aprovar;
+  • a chave é trocada na tela (Chaves do Flex).
 
 Nenhuma chamada externa: os clientes falsos de tests/test_flex_motor.
 """
@@ -46,101 +48,106 @@ def _ligar_sozinho(mundo, monkeypatch, modo: str = "piloto") -> None:
     monkeypatch.setattr(mundo["cfg"], "flex_aprovar_sozinho", True, raising=False)
 
 
-async def _aprovacoes(db: AsyncSession) -> list:
-    db.expire_all()
-    return (await db.execute(select(FlexLog).where(FlexLog.acao == "aprovar"))).scalars().all()
-
-
 @pytest.mark.asyncio
-async def test_sem_a_chave_liga_sem_aprovacao(db, mundo, monkeypatch):
-    """M-707 item 6: a chave "Aprovar sozinho" desligada não faz mais esperar."""
+async def test_sem_a_chave_continua_esperando_aprovacao(db, mundo, monkeypatch):
     monkeypatch.setattr(mundo["cfg"], "flex_modo", "piloto")
     assert flex_config.aprovar_sozinho() is False
     ml = mundo["ml"]
     await flex_motor.rodar_motor()
-    assert ("ligar", "MLB1") in ml.escritas and ("ligar", "MLB2") in ml.escritas
+    assert ("ligar", "MLB1") not in ml.escritas
     est = await _estados(db)
-    assert (est["MLB1"].observado, est["MLB1"].aguardando_aprovacao) == ("ligado", False)
-    assert est["MLB1"].aprovado_em is None
-    assert await _aprovacoes(db) == []
+    assert (est["MLB1"].aguardando_aprovacao, est["MLB1"].aprovado_em) == (True, None)
 
 
 @pytest.mark.asyncio
-async def test_liga_sem_aprovar_com_a_conta_relida(db, mundo, monkeypatch):
-    """1ª rodada: a conta é lida agora (sem cache) e liga na mesma rodada, sem
-    passo de aprovação na trilha."""
+async def test_aprova_sozinho_e_liga_com_a_conta_relida(db, mundo, monkeypatch):
+    """1ª rodada: a conta é lida agora (sem cache) — aprova e liga na mesma
+    rodada. Com a conta em cache, liga na seguinte (ver o teste da peça)."""
     _ligar_sozinho(mundo, monkeypatch)
     ml = mundo["ml"]
     resumo = await flex_motor.rodar_motor()
     assert ("ligar", "MLB1") in ml.escritas and ("ligar", "MLB2") in ml.escritas
-    assert "aprovado_sozinho" not in resumo
+    assert resumo["aprovado_sozinho"] == 2
     est = await _estados(db)
     for ext in ("MLB1", "MLB2"):
         assert est[ext].observado == "ligado"
-        assert (est[ext].aguardando_aprovacao, est[ext].aprovado_em) == (False, None)
+        assert est[ext].aguardando_aprovacao is False
+        # A aprovação foi usada na ligação (como a de uma pessoa).
+        assert est[ext].aprovado_em is None
     trilha = await _trilha(db, "MLB1")
-    assert ("ligar", "ok") in trilha
-    assert not [t for t in trilha if t[0] in ("aprovar", "pedir_aprovacao")]
-    assert await _aprovacoes(db) == []
+    assert ("aprovar", "ok") in trilha and ("ligar", "ok") in trilha
+    assert ("pedir_aprovacao", "pendente") not in trilha
+    log = (
+        await db.execute(
+            select(FlexLog).where(FlexLog.acao == "aprovar", FlexLog.external_id == "MLB1")
+        )
+    ).scalar_one()
+    assert log.por is None
+    assert log.motivo.startswith(flex_motor.MOTIVO_APROVADO_SOZINHO)
 
 
 @pytest.mark.asyncio
-async def test_em_observar_nao_escreve_e_nada_espera(db, mundo, monkeypatch):
+async def test_em_observar_nao_aprova(db, mundo, monkeypatch):
     _ligar_sozinho(mundo, monkeypatch, modo="observar")
     ml = mundo["ml"]
     await flex_motor.rodar_motor()
     assert ml.escritas == []
     est = await _estados(db)
-    assert (est["MLB1"].aguardando_aprovacao, est["MLB1"].aprovado_em) == (False, None)
-    assert not any(e.aguardando_aprovacao for e in est.values())
+    assert (est["MLB1"].aguardando_aprovacao, est["MLB1"].aprovado_em) == (True, None)
 
 
 @pytest.mark.asyncio
-async def test_desligado_no_painel_volta_pela_regra(db, mundo, monkeypatch):
-    """Ligou; alguém desliga no painel do ML. Sem a marca "desligado à mão":
-    a regra (tem peça) religa — na rodada que relê a conta."""
+async def test_desligado_no_painel_nao_volta_sozinho(db, mundo, monkeypatch):
+    """Ligou sozinho; alguém desliga no painel do ML. O sistema não religa: a
+    marca "desligado à mão" fica e o anúncio espera aprovação. A pessoa
+    aprova: liga e a marca some."""
     _ligar_sozinho(mundo, monkeypatch)
     ml = mundo["ml"]
     await flex_motor.rodar_motor()
     assert ml.estado["MLB1"] is True
 
     ml.estado["MLB1"] = False
-    for _ in range(2):
-        await flex_motor.rodar_motor()
-    assert ml.estado["MLB1"] is True
+    ml.chamadas.clear()
+    await flex_motor.rodar_motor()
+    assert ("ligar", "MLB1") not in ml.chamadas
     est = (await _estados(db))["MLB1"]
-    assert (est.observado, est.aguardando_aprovacao) == ("ligado", False)
+    assert (est.observado, est.aguardando_aprovacao) == ("desligado", True)
+    assert est.desligado_mao_em is not None and est.desligado_mao_por is None
+
+    # Outra rodada: continua sem religar.
+    ml.chamadas.clear()
+    await flex_motor.rodar_motor()
+    assert ("ligar", "MLB1") not in ml.chamadas
+
+    res = await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
+    assert res["aplicado"] is True
+    est = (await _estados(db))["MLB1"]
+    assert est.observado == "ligado"
     assert (est.desligado_mao_em, est.desligado_mao_por) == (None, None)
-    assert await _aprovacoes(db) == []
 
 
 @pytest.mark.asyncio
-async def test_desligar_selecionado_volta_pela_regra(db, mundo, monkeypatch):
+async def test_desligar_selecionado_nao_volta_sozinho(db, mundo, monkeypatch):
     _ligar_sozinho(mundo, monkeypatch)
     ml = mundo["ml"]
     await flex_motor.rodar_motor()
     res = await flex_motor.desligar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
     assert res["resultado"] == "ok"
     est = (await _estados(db))["MLB1"]
-    assert est.observado == "desligado"
-    assert (est.desligado_mao_em, est.desligado_mao_por) == (None, None)
+    assert est.desligado_mao_por == mundo["dono_id"] and est.desligado_mao_em is not None
 
-    # A rodada seguinte quer ligar de novo (tem peça); a conta está no cache de
-    # 1 h, então liga na outra, que relê a conta.
     ml.chamadas.clear()
-    resumo = await flex_motor.rodar_motor()
-    assert resumo["ligar_esperando_releitura"] == 1
     await flex_motor.rodar_motor()
-    assert ("ligar", "MLB1") in ml.chamadas
+    assert ("ligar", "MLB1") not in ml.chamadas
     est = await _estados(db)
-    assert (est["MLB1"].observado, est["MLB1"].aguardando_aprovacao) == ("ligado", False)
+    assert (est["MLB1"].observado, est["MLB1"].aguardando_aprovacao) == ("desligado", True)
     assert est["MLB2"].observado == "ligado"  # o outro segue ligado
 
 
 @pytest.mark.asyncio
 async def test_sistema_desliga_por_falta_de_peca_e_religa_quando_volta(db, mundo, monkeypatch):
-    """Quem desligou foi o SISTEMA (a peça acabou): quando a peça volta, liga
-    sozinho de novo — na rodada que relê a conta (cache de 1 h)."""
+    """Quem desligou foi o SISTEMA (a peça acabou): não é "à mão" — quando a
+    peça volta, ele aprova e liga sozinho de novo."""
     _ligar_sozinho(mundo, monkeypatch)
     ml = mundo["ml"]
     await flex_motor.rodar_motor()
@@ -155,9 +162,9 @@ async def test_sistema_desliga_por_falta_de_peca_e_religa_quando_volta(db, mundo
     await _estoque_sp(db, 5)
     ml.chamadas.clear()
     resumo = await flex_motor.rodar_motor()
-    # A conta não foi relida agora (cache de 1 h): LIGAR espera a próxima —
-    # que relê a conta por ter anúncio que a regra quer ligar.
-    assert "aprovado_sozinho" not in resumo
+    # Aprovado nesta rodada; a conta não foi relida agora (cache de 1 h),
+    # então LIGAR espera a próxima — que relê a conta por ter aprovação.
+    assert resumo["aprovado_sozinho"] == 2
     assert resumo["ligar_esperando_releitura"] == 2
     assert ("ligar", "MLB1") not in ml.chamadas
     await flex_motor.rodar_motor()

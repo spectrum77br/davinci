@@ -284,14 +284,10 @@ async def test_conta_saindo_de_piracicaba_o_motor_nao_mexe(db, mundo, monkeypatc
     # …mas o "Sincronizar agora" relê a assinatura na hora.
     resumo = await flex_motor.rodar_motor(origem="manual", reler_contas=True)
     assert resumo["contas_fora_da_origem"] == 0
-    # M-707 item 6: ligar também é sozinho (sem aprovação).
-    assert sorted(ml.escritas) == [
-        ("desligar", "MLB77"), ("desligar", "MLB9"), ("ligar", "MLB1"), ("ligar", "MLB2")
-    ]
+    assert sorted(ml.escritas) == [("desligar", "MLB77"), ("desligar", "MLB9")]
     conta = await _conta(db, mundo["conta_id"])
     assert (conta.origem_cep, conta.origem_cidade) == (ORIGEM_SB, "São Bernardo do Campo")
-    est = (await _estados(db))["MLB1"]
-    assert (est.observado, est.aguardando_aprovacao) == ("ligado", False)
+    assert (await _estados(db))["MLB1"].aguardando_aprovacao is True
 
     # E se voltar para Piracicaba, para de mexer de novo.
     ml.assinatura = PIRACICABA
@@ -453,19 +449,10 @@ async def test_troca_do_local_no_meio_da_rodada_nao_mistura_lote(db, mundo, monk
 async def test_aprovacao_no_meio_da_rodada_espera_a_releitura(db, mundo, monkeypatch):
     """A aprovação cai depois da conferência das contas, no meio da rodada do
     cron: a rodada NÃO liga (a conta não foi relida agora); a aprovação
-    continua valendo para a próxima.
-
-    M-707 item 6: sem aprovação, a 1ª rodada já ligaria o MLB1 — ela roda sem
-    peça (a regra não quer ligar) e a peça volta antes da 2ª, com o "tentar de
-    novo" chegando no meio dela."""
+    continua valendo para a próxima."""
     monkeypatch.setattr(mundo["cfg"], "flex_modo", "piloto")
     ml = mundo["ml"]
-    await db.execute(text("UPDATE products SET stock = 0 WHERE sku = 'dg053.sp'"))
-    await db.commit()
     await flex_motor.rodar_motor()
-    assert not [e for e in ml.escritas if e[0] == "ligar"]
-    await db.execute(text("UPDATE products SET stock = 5 WHERE sku = 'dg053.sp'"))
-    await db.commit()
     ler = ml.ler_flex
     marcou = []
 
@@ -490,7 +477,7 @@ async def test_aprovacao_no_meio_da_rodada_espera_a_releitura(db, mundo, monkeyp
     # dela espera.
     assert ml.assinaturas_lidas == lidas
     assert ("ligar", "MLB1") not in ml.escritas
-    assert resumo["ligar_esperando_releitura"] == 2  # MLB1 e MLB2 (M-707 item 6)
+    assert resumo["ligar_esperando_releitura"] == 1
     monkeypatch.setattr(ml, "ler_flex", ler)
     ml.chamadas.clear()
     await flex_motor.rodar_motor()  # a próxima relê a conta (tem aprovação) e liga
@@ -826,15 +813,12 @@ async def test_pedido_aberto_acompanha_o_local_e_o_que_saiu_nao(db, mundo):
 @pytest.mark.asyncio
 async def test_in_sem_origin_nao_libera_o_ligar(db, mundo, monkeypatch):
     """A releitura antes de ligar responde "in" sem `origin`: a origem não foi
-    confirmada — a aprovação espera. M-707 item 6: e a própria rodada também
-    não liga (a 1ª rodada, em observar, só leu a conta)."""
+    confirmada — a aprovação espera."""
+    monkeypatch.setattr(mundo["cfg"], "flex_modo", "piloto")
     ml = mundo["ml"]
     await flex_motor.rodar_motor()
-    monkeypatch.setattr(mundo["cfg"], "flex_modo", "piloto")
     ml.assinatura = AssinaturaFlex(True, "in", "assinatura do Flex ativa", origem_ausente=True)
     ml.chamadas.clear()
-    await flex_motor.rodar_motor()
-    assert not [e for e in ml.escritas if e[0] == "ligar"]
     res = await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
     assert res["aplicado"] is False
     assert ("ligar", "MLB1") not in ml.escritas

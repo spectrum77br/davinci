@@ -1557,7 +1557,7 @@ async def _ler_estoque() -> tuple[EstoqueFlex | None, str | None]:
     from app.services import saldo_lojas_erp
 
     try:
-        leitura = await saldo_lojas_erp.ler_saldos()
+        leitura = await saldo_lojas_erp.ler_saldos_regras()
     except Exception as exc:  # noqa: BLE001 — sem leitura, a rodada não mexe em nada
         logger.warning("flex_estoque_nao_leu", erro=str(exc)[:200])
         return None, "a leitura do Estoque falhou"
@@ -2943,6 +2943,16 @@ async def _gravar(
     if not lista:
         return []
     acoes: list[_Acao] = []
+    # M-707 item 6 só com a chave das regras novas em "ligado" (flex_config.sem_aprovacao);
+    # sem ela, a aprovação de sempre, letra por letra.
+    sem_aprovacao = flex_config.sem_aprovacao()
+    # "Aprovar sozinho" (13/11/2026): só onde a aprovação liga de verdade —
+    # modo que escreve, rodada que pode ligar e, na Shopee, com a escrita
+    # ligada (senão a aprovação ficaria pendurada e dispararia depois).
+    aprova_sozinho = (
+        flex_config.aprovar_sozinho() and flex_config.pode_escrever(modo) and not so_desligar
+    )
+    shopee_escreve = flex_config.shopee_escrita()
     async with session_scope() as s:
         ids = {a.integration_id for a in lista}
         rows = await s.execute(
@@ -3047,17 +3057,92 @@ async def _gravar(
                 est.aprovado_em = None
                 est.aprovado_por = None
                 mudou_algo = True
-            # M-707 item 6 (10/12/2026): sem aprovação em nenhuma posição da
-            # chave — nem "Esperando aprovação", nem "Desligado à mão só volta
-            # com Aprovar". A marca que ficou de antes some na rodada; o
-            # desligado por uma pessoa (no painel ou aqui) volta pela regra.
-            if est.desligado_mao_em is not None or est.desligado_mao_por is not None:
-                est.desligado_mao_em = None
-                est.desligado_mao_por = None
-                mudou_algo = True
-            if est.aguardando_aprovacao:
-                est.aguardando_aprovacao = False
-                mudou_algo = True
+            pediu_agora = False
+            if sem_aprovacao:
+                # M-707 item 6 (10/12/2026): sem aprovação em nenhuma posição da
+                # chave — nem "Esperando aprovação", nem "Desligado à mão só volta
+                # com Aprovar". A marca que ficou de antes some na rodada; o
+                # desligado por uma pessoa (no painel ou aqui) volta pela regra.
+                if est.desligado_mao_em is not None or est.desligado_mao_por is not None:
+                    est.desligado_mao_em = None
+                    est.desligado_mao_por = None
+                    mudou_algo = True
+                if est.aguardando_aprovacao:
+                    est.aguardando_aprovacao = False
+                    mudou_algo = True
+            else:
+                # Desligado à mão (13/11/2026): lido ligado, a marca some (alguém
+                # religou, ou a ligação aprovada valeu). Lido DESLIGADO quando
+                # estava ligado e a regra quer ligado = alguém desligou no painel
+                # da plataforma — o sistema não religa sozinho.
+                if est.observado == LIGADO and est.desligado_mao_em is not None:
+                    est.desligado_mao_em = None
+                    est.desligado_mao_por = None
+                    mudou_algo = True
+                elif (
+                    mudou_obs
+                    and observado_antes == LIGADO
+                    and est.observado == DESLIGADO
+                    and d.desejado == LIGADO
+                    and est.desligado_mao_em is None
+                    and not a.nao_mexe
+                ):
+                    est.desligado_mao_em = agora
+                    est.desligado_mao_por = None
+                    mudou_algo = True
+                # Aprovar sozinho: o anúncio que pediria aprovação — a regra quer
+                # ligado (peça no local, anúncio ativo, conta pronta) e ele foi
+                # LIDO desligado — é aprovado pelo sistema, menos o que uma pessoa
+                # desligou. A ligação segue as mesmas conferências de sempre
+                # (leitura fresca, conta relida — por ter aprovação, a rodada
+                # seguinte relê —, saldo no Bling na hora de escrever).
+                if (
+                    aprova_sozinho
+                    and not a.bloqueio
+                    and not a.nao_mexe
+                    and (a.plataforma != flex_envio.PLATAFORMA_SHOPEE or shopee_escreve)
+                    and d.desejado == LIGADO
+                    and est.observado == DESLIGADO
+                    and est.aprovado_em is None
+                    and est.desligado_mao_em is None
+                ):
+                    est.aprovado_em = agora
+                    est.aprovado_por = None
+                    mudou_algo = True
+                    resumo["aprovado_sozinho"] = resumo.get("aprovado_sozinho", 0) + 1
+                    s.add(
+                        _log(
+                            acao="aprovar",
+                            modo=modo,
+                            resultado="ok",
+                            integration_id=a.integration_id,
+                            external_id=a.external_id,
+                            plataforma=a.plataforma,
+                            estado_antes=est.observado,
+                            estado_depois=LIGADO,
+                            saldo_sp=d.saldo,
+                            sku=",".join(d.skus_sp) or None,
+                            motivo=(
+                                f"{MOTIVO_APROVADO_SOZINHO}: {d.motivo}"
+                                if d.motivo
+                                else MOTIVO_APROVADO_SOZINHO
+                            ),
+                            por=None,
+                        )
+                    )
+                # Pede aprovação só de quem foi LIDO desligado: sem leitura não se
+                # sabe (nas contas "in" o Flex já está ligado na maioria) — pedir
+                # ali era um aviso falso, e aprovar deixava a aprovação pendurada.
+                precisa = (
+                    d.desejado == LIGADO
+                    and est.observado == DESLIGADO
+                    and est.aprovado_em is None
+                    and not a.nao_mexe
+                )
+                pediu_agora = precisa and not est.aguardando_aprovacao
+                if est.aguardando_aprovacao != precisa:
+                    est.aguardando_aprovacao = precisa
+                    mudou_algo = True
             if mudou_algo:
                 est.atualizado_em = agora
 
@@ -3100,6 +3185,24 @@ async def _gravar(
                         por=por,
                     )
                 )
+            if pediu_agora:
+                resumo["pedir_aprovacao"] = resumo.get("pedir_aprovacao", 0) + 1
+                s.add(
+                    _log(
+                        acao="pedir_aprovacao",
+                        modo=modo,
+                        resultado="pendente",
+                        integration_id=a.integration_id,
+                        external_id=a.external_id,
+                        plataforma=a.plataforma,
+                        estado_antes=est.observado,
+                        estado_depois=LIGADO,
+                        saldo_sp=d.saldo,
+                        sku=sku_txt,
+                        motivo=d.motivo,
+                        por=por,
+                    )
+                )
 
             # Escrita possível nesta rodada? Conta que não pode ter Flex: nada
             # por anúncio (nem desligar — não há Flex na conta para tirar).
@@ -3133,7 +3236,13 @@ async def _gravar(
                         saldo=d.saldo,
                     )
                 )
-            elif not so_desligar and d.desejado == LIGADO and est.observado == DESLIGADO and fresco:
+            elif (
+                not so_desligar
+                and d.desejado == LIGADO
+                and est.observado == DESLIGADO
+                and fresco
+                and (sem_aprovacao or est.aprovado_em is not None)
+            ):
                 acoes.append(
                     _Acao(
                         a.integration_id,
@@ -3641,9 +3750,15 @@ async def _escrever(
             est.aguardando_aprovacao = False
             est.aprovado_em = None
             est.aprovado_por = None
-            # M-707 item 6: não marca mais "desligado à mão" — a rodada
-            # seguinte religa pela regra da posição (a parada de verdade é o
-            # Modo do Flex em desligado).
+            # M-707 item 6 (só com a chave das regras novas em "ligado"): não
+            # marca mais "desligado à mão" — a rodada seguinte religa pela
+            # regra da posição (a parada de verdade é o Modo do Flex em
+            # desligado). Sem ela, como sempre: uma pessoa desligou, com
+            # "Aprovar sozinho" o sistema não religa este anúncio — espera
+            # alguém aprovar (13/11/2026).
+            if not flex_config.sem_aprovacao():
+                est.desligado_mao_em = agora
+                est.desligado_mao_por = por
             if est.observado == DESLIGADO:
                 # Relido DENTRO da trava: a plataforma está desligada (a
                 # rodada que segurava a trava não chegou a ligar). Nada a
@@ -3652,7 +3767,11 @@ async def _escrever(
                 return "ja_desligado"
         elif est is None:
             return "mudou"
-        elif acao == "ligar" and not (est.desejado == LIGADO and est.observado == DESLIGADO):
+        elif acao == "ligar" and not (
+            est.desejado == LIGADO
+            and (flex_config.sem_aprovacao() or est.aprovado_em is not None)
+            and est.observado == DESLIGADO
+        ):
             return "mudou"
         elif acao == "desligar" and not (est.desejado != LIGADO and est.observado == LIGADO):
             return "mudou"
@@ -4219,7 +4338,8 @@ async def _rodada(
             if alvo:
                 forcar |= {iid for iid, _ext in alvo}
             forcar |= await _contas_para_ligar(
-                integracoes.keys(), regra=flex_config.pode_escrever(modo)
+                integracoes.keys(),
+                regra=flex_config.pode_escrever(modo) and flex_config.sem_aprovacao(),
             )
     relidas: set[UUID] = set()
     contas_flex = await _conferir_contas(

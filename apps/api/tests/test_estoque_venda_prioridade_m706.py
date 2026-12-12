@@ -49,6 +49,13 @@ LIGADO, OBSERVAR, DESLIGADO = (
 )
 
 
+@pytest.fixture(autouse=True)
+def _regras_novas_ligadas(monkeypatch):
+    """11/12/2026: as regras novas da M-706 só valem com a chave ESTOQUE_VENDA_PRIORIDADE_FLEX em
+    "ligado" (nasce desligada); aqui ela está ligada. Desligada = os testes de sempre da Prioridade."""
+    monkeypatch.setattr(get_settings(), "estoque_venda_prioridade_flex", "ligado")
+
+
 def _id(sku: str) -> int:
     return abs(hash(sku.lower())) % 10**6
 

@@ -196,9 +196,9 @@ async def test_xx1_apagada_na_shopee_o_anuncio_volta_a_poder_ter_flex(db, loja):
     await db.commit()
     await flex_motor.rodar_motor()
     est = (await _estados(db))["888"]
-    # M-707 item 6: sem aprovação. LIGAR só na rodada que relê a conta (a de
+    assert est.desejado == "ligado" and est.aprovado_em is not None
+    # Aprovado sozinho nesta rodada; LIGAR só na rodada que relê a conta (a de
     # sempre — `ligar_esperando_releitura`).
-    assert est.desejado == "ligado" and est.aprovado_em is None
     await flex_motor.rodar_motor()
     est = (await _estados(db))["888"]
     assert (est.desejado, est.observado) == ("ligado", "ligado")

@@ -71,7 +71,7 @@ volta, com a mesma trava de leitura incompleta.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -760,6 +760,51 @@ def montar_leitura(corpo: dict | None, anterior: int | None, guardado: str = DES
     return leitura
 
 
+# M-706/M-707 (11/12/2026): a trava das regras novas da Prioridade e do Flex (config
+# `estoque_venda_prioridade_flex`). O Estoque de venda já estava Ligado quando as duas foram
+# publicadas: elas só valem com esta chave também ligada.
+REGRAS_DESLIGADO, REGRAS_OBSERVAR, REGRAS_LIGADO = "desligado", "observar", "ligado"
+
+
+def chave_regras() -> str:
+    """A chave das regras novas (M-706/M-707): "desligado" (o padrão e qualquer valor errado),
+    "observar" ou "ligado"."""
+    valor = (getattr(get_settings(), "estoque_venda_prioridade_flex", "") or "").strip().lower()
+    return valor if valor in (REGRAS_OBSERVAR, REGRAS_LIGADO) else REGRAS_DESLIGADO
+
+
+def com_regras(posicao: str) -> str:
+    """A posição do Estoque de venda que vale para a Prioridade e o Flex (M-706/M-707): a do ERP
+    limitada pela chave das regras novas. Desligada: Desligado (tudo como antes). Observar: no
+    máximo Observar (só anotam). Ligada: a do ERP."""
+    chave = chave_regras()
+    if chave == REGRAS_DESLIGADO or posicao not in (OBSERVAR, LIGADO):
+        return DESLIGADO
+    if chave == REGRAS_OBSERVAR:
+        return OBSERVAR
+    return posicao
+
+
+async def estado_regras() -> str:
+    """`estado()` para a Prioridade e o Flex (M-706/M-707): limitada pela chave das regras."""
+    return com_regras(await estado())
+
+
+def leitura_com_regras(leitura: Leitura) -> Leitura:
+    """A leitura com a posição limitada pela chave das regras (para a Prioridade e o Flex; a
+    trava da NF, M-708, segue com a leitura como veio)."""
+    posicao = com_regras(leitura.estado)
+    return leitura if posicao == leitura.estado else replace(leitura, estado=posicao)
+
+
+async def ler_saldos_regras() -> Leitura:
+    """`ler_saldos()` para a Prioridade e o Flex (M-706/M-707). Com a chave das regras
+    desligada, nem lê o ERP: uma leitura vazia em Desligado."""
+    if chave_regras() == REGRAS_DESLIGADO:
+        return Leitura(estado=DESLIGADO, motivo="regras novas desligadas")
+    return leitura_com_regras(await ler_saldos())
+
+
 async def ler_saldos() -> Leitura:
     """A leitura do Estoque de venda (M-705) para quem decide pelo Estoque (Prioridade, Flex,
     trava da NF): uma por volta, fresca do ERP, com a trava de leitura incompleta. Não grava
@@ -1172,9 +1217,10 @@ async def rodada(session: AsyncSession) -> dict[str, Any]:
         await _avisar_incompleta(leitura)
         return {"estado": leitura.estado, "incompleta": leitura.motivo}
     await redis.set(CONTAGEM, leitura.produtos)
-    from app.services import flex_motor  # M-707 item 5: o Flex na hora, por esta mesma leitura
+    if com_regras(leitura.estado) != DESLIGADO:
+        from app.services import flex_motor  # M-707 item 5: o Flex na hora, por esta mesma leitura
 
-    await flex_motor.estoque_no_minuto(leitura)
+        await flex_motor.estoque_no_minuto(leitura_com_regras(leitura))
     if leitura.estado == OBSERVAR:
         await _guardar(VAZIO)
         await _mudou_de_posicao(session, antes, OBSERVAR)

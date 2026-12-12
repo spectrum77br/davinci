@@ -1803,13 +1803,13 @@ async def _estoque_da_volta(session: AsyncSession) -> tuple[_Estoque | None, _Es
     """(a leitura de Ligado, a de Observar), uma por volta. Desligado (ou um motor parado): as
     duas None, sem ler o Estoque — tudo como antes. Observar com a leitura incompleta: nada a
     anotar."""
-    if await saldo_lojas_erp.estado() == saldo_lojas_erp.DESLIGADO:
+    if await saldo_lojas_erp.estado_regras() == saldo_lojas_erp.DESLIGADO:
         return None, None
     try:
-        leitura = await saldo_lojas_erp.ler_saldos()
+        leitura = await saldo_lojas_erp.ler_saldos_regras()
     except Exception as exc:  # noqa: BLE001 — sem a leitura, ninguém decide por ela
         logger.warning("prioridade_estoque_leitura_falhou", erro=repr(exc)[:200])
-        leitura = saldo_lojas_erp.Leitura(estado=await saldo_lojas_erp.estado(), motivo="erro")
+        leitura = saldo_lojas_erp.Leitura(estado=await saldo_lojas_erp.estado_regras(), motivo="erro")
     if leitura.estado == saldo_lojas_erp.DESLIGADO:
         return None, None
     if not leitura.completa:
@@ -1832,13 +1832,13 @@ async def estoque_de_venda(
     leitura do Estoque com a chave em Ligado; None = Desligado ou Observar (o Bling, como antes).
     Leitura incompleta: a leitura vem, e toda consulta a ela é "não sei". `codigos`: os que vão
     ser lidos (os outros ficam sem produto no Bling)."""
-    if await saldo_lojas_erp.estado() == saldo_lojas_erp.DESLIGADO:
+    if await saldo_lojas_erp.estado_regras() == saldo_lojas_erp.DESLIGADO:
         return None
     try:
-        leitura = await saldo_lojas_erp.ler_saldos()
+        leitura = await saldo_lojas_erp.ler_saldos_regras()
     except Exception as exc:  # noqa: BLE001
         logger.warning("prioridade_estoque_leitura_falhou", erro=repr(exc)[:200])
-        leitura = saldo_lojas_erp.Leitura(estado=await saldo_lojas_erp.estado(), motivo="erro")
+        leitura = saldo_lojas_erp.Leitura(estado=await saldo_lojas_erp.estado_regras(), motivo="erro")
     if leitura.estado != saldo_lojas_erp.LIGADO:
         return None
     return await _montar_estoque(session, leitura, codigos)

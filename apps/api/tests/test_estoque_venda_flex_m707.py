@@ -42,6 +42,13 @@ LIGADA, OBSERVAR, DESLIGADA = "ligada", "observar", "desligada"
 SP = TagDaConta(cidade=SBC, lote="sp")
 
 
+@pytest.fixture(autouse=True)
+def _regras_novas_ligadas(monkeypatch):
+    """11/12/2026: as regras novas da M-707 só valem com a chave ESTOQUE_VENDA_PRIORIDADE_FLEX em
+    "ligado" (nasce desligada); aqui ela está ligada. Desligada = os testes de sempre do Flex."""
+    monkeypatch.setattr(get_settings(), "estoque_venda_prioridade_flex", "ligado")
+
+
 def _codigo(sku: str, disponivel: int, *, ativo: bool = True) -> CodigoVenda:
     pecas = sku.split("+")
     numero = "+".join(p.rsplit(".", 1)[0] if p.count(".") else p for p in pecas)

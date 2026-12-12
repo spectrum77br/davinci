@@ -125,10 +125,21 @@ async def carregar_estoque_venda() -> str:
     try:
         from app.services import saldo_lojas_erp
 
-        return usar_estoque_venda(await saldo_lojas_erp.estado())
+        # 11/12: limitada pela chave das regras novas (ESTOQUE_VENDA_PRIORIDADE_FLEX, nasce
+        # desligada): o Estoque de venda já estava Ligado quando a M-707 foi publicada.
+        return usar_estoque_venda(await saldo_lojas_erp.estado_regras())
     except Exception as exc:  # noqa: BLE001 — sem a posição, vale a de fábrica
         logger.warning("flex_estoque_venda_nao_leu", erro=str(exc)[:200])
         return usar_estoque_venda(ESTOQUE_DESLIGADO)
+
+
+def sem_aprovacao() -> bool:
+    """M-707 item 6: o LIGAR sem aprovação e sem "desligado à mão", em qualquer posição do Estoque
+    de venda — só com a chave das regras novas em "ligado" (ESTOQUE_VENDA_PRIORIDADE_FLEX). Com ela
+    desligada ou em observar, a aprovação de sempre (13/11/2026), letra por letra."""
+    from app.services import saldo_lojas_erp
+
+    return saldo_lojas_erp.chave_regras() == saldo_lojas_erp.REGRAS_LIGADO
 
 
 def usar(a: Ajustes) -> Ajustes:
@@ -318,9 +329,9 @@ def aprovar_sozinho() -> bool:
     conferências? (a tela; sem ela, `flex_aprovar_sozinho` do .env). Vale para
     Shopee e ML (Vinicius, 13/11/2026).
 
-    M-707 item 6 (10/12/2026): o robô não espera mais aprovação para LIGAR, em
-    nenhuma posição do Estoque de venda — a chave só aparece na tela e no
-    registro; o motor não a consulta."""
+    M-707 item 6 (10/12/2026): com a chave das regras novas em "ligado"
+    (`sem_aprovacao`), o robô não espera mais aprovação para LIGAR, em nenhuma
+    posição do Estoque de venda; sem ela, como sempre."""
     da_tela = ajustes().aprovar_sozinho
     if da_tela is None:
         return bool(getattr(get_settings(), "flex_aprovar_sozinho", False))
