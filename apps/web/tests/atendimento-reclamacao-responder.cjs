@@ -6,6 +6,7 @@
 // comprador) e vai no envio (`para`) do texto e do anexo; o balão da loja diz a
 // quem foi. Aqui: o contrato com a API, a regra pura do destino, o estado da
 // conversa (os watchers de verdade) e o que a tela liga.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

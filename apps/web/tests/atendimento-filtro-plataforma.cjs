@@ -24,6 +24,7 @@
 //    barra recolhida também; a linha antiga do Direct só com o Instagram no
 //    corte; o filtro salvo ANTES do corte (sem `plataforma_topo`) corta pela
 //    plataforma que o botão mostrava.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -56,6 +57,8 @@ const web = (rel) => fs.readFileSync(path.resolve(__dirname, '..', rel), 'utf8')
 
 const chipsSfc = sfc('../components/AtendimentoFiltroPlataforma.vue')
 const F = exportsDe(chipsSfc.descriptor)
+// O cadastro de Plataforma (M-756) que a tela lê: o MESMO estado que o AtendimentoPlataforma.vue usa.
+const UP = require('~/composables/usePlataformas')
 const listaSfc = sfc('../components/AtendimentoLista.vue')
 const lojasSfc = sfc('../components/AtendimentoLojas.vue')
 const P = exportsDe(sfc('../components/AtendimentoPlataforma.vue').descriptor)
@@ -99,12 +102,17 @@ function filtros(o = {}) {
 
 // ------------------------------------------------ funções puras
 {
-  // A ordem do Eduardo, e "Redes" = Instagram + Facebook; o WhatsApp (o Zap,
-  // 19/10/2026) no fim; a Netshoes (30/10/2026, só e-mail) depois do Carrefour.
-  assert.deepEqual(F.GRUPOS_CAIXA.map((g) => g.nome), ['Mercado Livre', 'Shopee', 'TikTok', 'Amazon', 'Magalu', 'Carrefour', 'Netshoes', 'Temu', 'AliExpress', 'Sites', 'Redes', 'WhatsApp'])
-  assert.deepEqual(F.GRUPOS_CAIXA.find((g) => g.nome === 'WhatsApp').plataformas, ['whatsapp'])
-  assert.deepEqual(F.GRUPOS_CAIXA.find((g) => g.nome === 'Redes').plataformas, ['instagram', 'facebook'])
-  assert.equal(F.GRUPOS_CAIXA.find((g) => g.nome === 'Redes').valor, 'instagram,facebook')
+  // M-761 (11/12/2026): o menu SEGUE O CADASTRO DE PLATAFORMA (na ordem e com o Nome dele; o valor
+  // é o código), o site continua "Sites"; no fim, fixos, "Redes" = Instagram + Facebook e o WhatsApp.
+  // Sem o cadastro lido, as 11 de reserva (as de antes do cadastro).
+  assert.equal(F.GRUPOS_CAIXA, undefined, 'sem a lista fixa')
+  const cadastro = UP.usePlataformas().lista()
+  assert.deepEqual(F.gruposCaixa().map((g) => g.nome), [...cadastro.map((p) => (p.codigo === 'site' ? 'Sites' : p.nome)), 'Redes', 'WhatsApp'])
+  assert.deepEqual(F.gruposCaixa().map((g) => g.nome), ['ML', 'Shopee', 'Amazon', 'AliExpress', 'Temu', 'TikTok', 'Shein', 'Magalu', 'Carrefour', 'Netshoes', 'Sites', 'Redes', 'WhatsApp'])
+  assert.deepEqual(F.gruposCaixa().slice(0, -2).map((g) => g.valor), cadastro.map((p) => p.codigo), 'o valor é o código')
+  assert.deepEqual(F.gruposCaixa().find((g) => g.nome === 'WhatsApp').plataformas, ['whatsapp'])
+  assert.deepEqual(F.gruposCaixa().find((g) => g.nome === 'Redes').plataformas, ['instagram', 'facebook'])
+  assert.equal(F.gruposCaixa().find((g) => g.nome === 'Redes').valor, 'instagram,facebook')
 
   assert.deepEqual(F.plataformasDoValor(''), [])
   assert.deepEqual(F.plataformasDoValor(' ML , ml ,shopee'), ['ml', 'shopee'])
@@ -114,7 +122,7 @@ function filtros(o = {}) {
   // esperando), com o "falta responder" de cada uma; Redes soma as duas.
   const chips = F.chipsDoResumo(RESUMO, '')
   assert.deepEqual(chips.map((c) => [c.nome, c.aguardando]), [
-    ['Mercado Livre', 3], ['Shopee', 5], ['Amazon', 1], ['Sites', 0], ['Redes', 3],
+    ['ML', 3], ['Shopee', 5], ['Amazon', 1], ['Sites', 0], ['Redes', 3],
   ])
   // TikTok sem loja da pessoa e sem conversa esperando: não aparece — mas,
   // escolhido (lembrado no navegador), aparece para ela ver o que filtra.
@@ -127,8 +135,8 @@ function filtros(o = {}) {
   assert.equal(F.contadorChip(150), '99+')
 
   // Aceso: a plataforma inteira OU uma loja dela escolhida na barra.
-  const ml = F.GRUPOS_CAIXA[0]
-  const redes = F.GRUPOS_CAIXA.find((g) => g.nome === 'Redes')
+  const ml = F.gruposCaixa()[0]
+  const redes = F.gruposCaixa().find((g) => g.nome === 'Redes')
   assert.equal(F.chipAtivo(null, filtros()), true)
   assert.equal(F.chipAtivo(ml, filtros()), false)
   assert.equal(F.chipAtivo(ml, filtros({ plataforma: 'ml' })), true)
@@ -176,7 +184,7 @@ async function principal() {
   const chips = [...html.matchAll(/data-chip="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g)].map((m) => [m[1], m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()])
   assert.deepEqual(chips, [
     ['todas', 'Todas 12'],
-    ['ml', 'Mercado Livre 3'],
+    ['ml', 'ML 3'],
     ['shopee', 'Shopee 5'],
     ['amazon', 'Amazon 1'],
     ['site', 'Sites'],
@@ -187,13 +195,13 @@ async function principal() {
   assert.match(html, /role="menuitemradio"[^>]*aria-checked="true"[^>]*data-chip="todas"/)
   // Escolhido o ML (cortando a barra): o botão mostra a logo, o nome e o número dele; a opção marcada.
   html = await renderizar(chipsSfc.descriptor, { resumo: RESUMO, filtros: filtros({ plataforma: 'ml', plataforma_topo: 'ml' }) }, { AtendimentoIconePlataforma: ICONE })
-  assert.match(html, /data-plataforma-botao[^>]*>[\s\S]*?data-icone="ml"[\s\S]*?Mercado Livre[\s\S]*?>3<[\s\S]*?<\/button>/)
+  assert.match(html, /data-plataforma-botao[^>]*>[\s\S]*?data-icone="ml"[\s\S]*?>ML<[\s\S]*?>3<[\s\S]*?<\/button>/)
   assert.match(html, /aria-checked="true"[^>]*data-chip="ml"/)
   assert.match(html, /aria-checked="false"[^>]*data-chip="todas"/)
   // Com uma loja do ML escolhida dentro do corte: continua marcado, e o título explica.
   html = await renderizar(chipsSfc.descriptor, { resumo: RESUMO, filtros: filtros({ plataforma: 'ml', integration_id: 'i-ml', plataforma_topo: 'ml' }) }, { AtendimentoIconePlataforma: ICONE })
   assert.match(html, /aria-checked="true"[^>]*data-chip="ml"/)
-  assert.match(html, /title="Só Mercado Livre: 3 conversa\(s\) falta responder\nUma conta escolhida na barra — clique para ver todas as contas Mercado Livre"/)
+  assert.match(html, /title="Só ML: 3 conversa\(s\) falta responder\nUma conta escolhida na barra — clique para ver todas as contas ML"/)
   // A loja do ML clicada na barra INTEIRA (sem corte): o botão continua
   // "Todas" com o total (antes dizia "Mercado Livre" com as outras plataformas
   // na barra — o print do Eduardo); a opção do ML ainda explica o clique.
@@ -202,7 +210,7 @@ async function principal() {
   assert.doesNotMatch((html.match(/data-plataforma-botao[\s\S]*?<\/button>/) || [''])[0], /data-icone=/)
   assert.match(html, /aria-checked="true"[^>]*data-chip="todas"/)
   assert.match(html, /aria-checked="false"[^>]*data-chip="ml"/)
-  assert.match(html, /title="Só Mercado Livre: 3 conversa\(s\) falta responder\nUma conta escolhida na barra — clique para ver todas as contas Mercado Livre"/)
+  assert.match(html, /title="Só ML: 3 conversa\(s\) falta responder\nUma conta escolhida na barra — clique para ver todas as contas ML"/)
   // A plataforma inteira sem corte (a loja do robô sem integração filtra assim): idem, "Todas".
   html = await renderizar(chipsSfc.descriptor, { resumo: RESUMO, filtros: filtros({ plataforma: 'ml' }) }, { AtendimentoIconePlataforma: ICONE })
   assert.match(html, /aria-checked="true"[^>]*data-chip="todas"/)
@@ -271,8 +279,8 @@ async function principal() {
 
 // ------------------------------------------------ o corte da barra (09/10/2026): funções puras
 {
-  const shopee = F.GRUPOS_CAIXA.find((g) => g.valor === 'shopee')
-  const redes = F.GRUPOS_CAIXA.find((g) => g.nome === 'Redes')
+  const shopee = F.gruposCaixa().find((g) => g.valor === 'shopee')
+  const redes = F.gruposCaixa().find((g) => g.nome === 'Redes')
   // Escolher no MENU: filtra E corta (plataforma_topo); a loja da barra sai.
   assert.deepEqual(F.filtrosDoMenu(filtros(), shopee), filtros({ plataforma: 'shopee', plataforma_topo: 'shopee' }))
   assert.deepEqual(
@@ -322,8 +330,9 @@ async function principal() {
   assert.deepEqual([zap.plataforma, zap.plataforma_topo], ['whatsapp', 'whatsapp'])
   assert.deepEqual(LJ.corteDaBarra(zap), ['whatsapp'])
   assert.equal(F.topoDoValor('whatsapp'), 'whatsapp')
-  // Plataforma fora do menu: filtra, não corta.
-  assert.equal(LJ.filtrosDoGrupo(filtros(), 'xyz').plataforma_topo, '')
+  // Plataforma fora do cadastro (M-761, 11/12/2026: nada some — com loja, ela entra no menu, antes de
+  // Redes): é o grupo dela mesma, filtra e corta.
+  assert.equal(LJ.filtrosDoGrupo(filtros(), 'xyz').plataforma_topo, 'xyz')
   // O grupo do menu de um valor ('' = nenhum).
   assert.equal(F.topoDoValor(''), '')
   assert.equal(F.topoDoValor('shopee'), 'shopee')
@@ -331,7 +340,8 @@ async function principal() {
   assert.equal(F.topoDoValor('instagram'), 'instagram,facebook')
   assert.equal(F.topoDoValor('facebook,instagram'), 'instagram,facebook')
   assert.equal(F.topoDoValor('shopee,ml'), '')
-  assert.equal(F.topoDoValor('xyz'), '')
+  assert.equal(F.topoDoValor('xyz'), 'xyz', 'M-761: fora do cadastro, o grupo dela mesma')
+  assert.equal(F.topoDoValor('xyz,abc'), '', 'duas fora do cadastro: nenhum grupo')
   // O botão e o menu: o CORTE (null = "Todas", a barra inteira).
   assert.equal(F.chipDoTopo(null, filtros()), true)
   assert.equal(F.chipDoTopo(null, filtros({ plataforma: 'shopee', integration_id: 'i-sh' })), true, 'loja clicada na barra inteira: "Todas"')
@@ -347,7 +357,7 @@ async function principal() {
     filtros({ plataforma: 'shopee', plataforma_topo: 'shopee' }), filtros({ plataforma: 'tiktok', plataforma_topo: 'shopee' }),
     filtros({ plataforma: 'instagram', rede_social_id: 'r1', plataforma_topo: 'instagram,facebook' }), ig,
   ]) {
-    const chip = F.GRUPOS_CAIXA.find((g) => F.chipDoTopo(g, f)) || null
+    const chip = F.gruposCaixa().find((g) => F.chipDoTopo(g, f)) || null
     assert.deepEqual(chip ? chip.plataformas : [], LJ.corteDaBarra(f), JSON.stringify(f))
     assert.equal(F.chipDoTopo(null, f), !chip)
   }
@@ -357,7 +367,7 @@ async function principal() {
   assert.equal(LJ.numeroDoCorte({ plataformas: [{ plataforma: 'shopee', aguardando: 5, humano: 2 }] }, ['shopee'], 'humano'), 2)
   assert.equal(LJ.numeroDoCorte(null, ['shopee']), 0)
   assert.equal(LJ.nomeDoCorte(['shopee']), 'Shopee')
-  assert.equal(LJ.nomeDoCorte(['ml']), 'Mercado Livre')
+  assert.equal(LJ.nomeDoCorte(['ml']), 'ML')
   assert.equal(LJ.nomeDoCorte(['instagram', 'facebook']), 'Redes')
   // "Todas · Shopee": acesa com a Shopee inteira; o clique tira a loja e
   // guarda a caixa (Pergunta/Pós-venda do ML). (O tipo do chamado do Site
@@ -401,7 +411,8 @@ async function barraRenderizada() {
   // Sem corte: todas as plataformas, com os cabeçalhos.
   let html = await renderizarBarra({ resumo: RESUMO_BARRA, filtros: filtros() })
   assert.match(html, /data-lojas-todas[^>]*>[\s\S]*?Todas<\/span>/)
-  assert.deepEqual([...html.matchAll(/data-grupo="([^"]+)"/g)].map((m) => m[1]), ['shopee', 'tiktok', 'ml', 'amazon', 'site', 'instagram', 'facebook'])
+  // M-761: os grupos na ordem do cadastro de Plataforma (a mesma do menu); redes no fim.
+  assert.deepEqual([...html.matchAll(/data-grupo="([^"]+)"/g)].map((m) => m[1]), ['ml', 'shopee', 'amazon', 'tiktok', 'site', 'instagram', 'facebook'])
   // Uma loja Shopee clicada NA BARRA (sem o menu): a barra continua inteira.
   html = await renderizarBarra({ resumo: RESUMO_BARRA, filtros: filtros({ plataforma: 'shopee', integration_id: 'i-sh' }) })
   assert.ok(html.includes('data-grupo="tiktok"'), 'clicar numa loja não corta')
@@ -456,7 +467,7 @@ async function barraRenderizada() {
 {
   const pagina = web('pages/atendimento.vue')
   assert.match(pagina, /if \(typeof salvo\.plataforma_topo === 'string'\) f\.plataforma_topo = salvo\.plataforma_topo/)
-  assert.match(pagina, /import \{ GRUPOS_CAIXA, plataformasDoValor, topoDoValor \} from '~\/components\/AtendimentoFiltroPlataforma\.vue'/)
+  assert.match(pagina, /import \{ gruposCaixa, plataformasDoValor, topoDoValor \} from '~\/components\/AtendimentoFiltroPlataforma\.vue'/)
   // O restaurar DE VERDADE (o trecho do onMounted), com o localStorage falso.
   const ini = pagina.indexOf("const raw = localStorage.getItem(FILTROS_KEY)")
   const fim = pagina.indexOf('} catch {', ini)
@@ -473,7 +484,7 @@ async function barraRenderizada() {
   assert.equal(f.plataforma_topo, 'shopee')
   assert.equal(f.filtro, 'todas', 'a aba não volta')
   assert.deepEqual(LJ.corteDaBarra(f), ['shopee'])
-  assert.equal(F.chipDoTopo(F.GRUPOS_CAIXA.find((g) => g.valor === 'shopee'), f), true)
+  assert.equal(F.chipDoTopo(F.gruposCaixa().find((g) => g.valor === 'shopee'), f), true)
   // Com uma loja (o botão também mostrava a plataforma): corta, e a loja fica.
   f = abrir({ plataforma: 'shopee', integration_id: 'i-sh' })
   assert.deepEqual([f.plataforma_topo, f.integration_id], ['shopee', 'i-sh'])
@@ -500,11 +511,55 @@ async function barraRenderizada() {
   // O escopo da equipe continua antes do filtro.
   const listar = (rota.match(/async def _listar_marketplace\([\s\S]*?\n    if len\(plataforma\) == 1:/) || [])[0] || ''
   assert.match(listar, /cond = _clausula_escopo\(scope, AtendimentoConversa\.integration_id\)/)
-  // Toda plataforma dos chips é uma que a API aceita.
+  // Toda plataforma dos chips é uma que a API aceita: as de sempre (constantes.py) e, desde a M-761
+  // (11/12/2026), qualquer código do cadastro de Plataforma, lido na hora pelo filtro.
   const constantes = api('services/atendimento/constantes.py')
-  for (const g of F.GRUPOS_CAIXA) {
-    for (const p of g.plataformas) assert.match(constantes, new RegExp(`"${p}"`), `${p} existe na API`)
+  assert.match(rota, /lidas = await cadastro_plataformas\.plataformas_do_cadastro\(session\)\n\s+do_cadastro = \{p\["codigo"\] for p in lidas\}\n\s+if any\(p not in PLATAFORMAS_LISTA and p not in do_cadastro for p in plataformas\):\n\s+raise HTTPException\(422, detail=\{"code": "plataforma_invalida"\}\)/)
+  const doCadastro = UP.usePlataformas().lista().map((p) => p.codigo)
+  for (const g of F.gruposCaixa()) {
+    for (const p of g.plataformas) assert.ok(new RegExp(`"${p}"`).test(constantes) || doCadastro.includes(p), `${p} a API aceita`)
   }
+}
+
+// ------------------------------------------------ M-761: o menu e a barra com o cadastro MUDADO
+// (renomear, trocar a ordem, incluir e tirar uma plataforma no Cadastros › Contas › Plataforma).
+{
+  const antes = UP.usePlataformas().lista().map((p) => ({ ...p }))
+  try {
+    assert.equal(UP.aplicarPlataformas([
+      { codigo: 'shopee', nome: 'Shopee', ordem: 1, simbolo: '' },
+      { codigo: 'ml', nome: 'Mercado Livre', ordem: 2, simbolo: '' },
+      { codigo: 'kwai', nome: 'Kwai', ordem: 3, simbolo: '' },
+      { codigo: 'site', nome: 'Site', ordem: 4, simbolo: '' },
+    ]), true)
+    // O menu: a ordem e o Nome do cadastro (valor = código); o site continua "Sites"; Redes e WhatsApp fixos.
+    assert.deepEqual(F.gruposCaixa().map((g) => [g.valor, g.nome]), [
+      ['shopee', 'Shopee'], ['ml', 'Mercado Livre'], ['kwai', 'Kwai'], ['site', 'Sites'], ['instagram,facebook', 'Redes'], ['whatsapp', 'WhatsApp'],
+    ])
+    // Só com loja ou conversa: a Kwai (sem loja) não aparece; a Amazon e o Carrefour (com loja, fora
+    // do cadastro agora) continuam, depois das do cadastro e antes de Redes, A–Z.
+    const r = {
+      ...RESUMO,
+      lojas: [...RESUMO.lojas, { integration_id: 'i-cf', plataforma: 'carrefour', conta: 'cf', aguardando: 1, vencidas: 0 }],
+    }
+    assert.deepEqual(F.chipsDoResumo(r, '').map((c) => [c.valor, c.nome]), [
+      ['shopee', 'Shopee'], ['ml', 'Mercado Livre'], ['site', 'Sites'], ['amazon', 'Amazon'], ['carrefour', 'Carrefour'], ['instagram,facebook', 'Redes'],
+    ])
+    // Com loja, a Kwai aparece com o Nome do cadastro.
+    const comKwai = { ...r, lojas: [...r.lojas, { integration_id: 'i-kw', plataforma: 'kwai', conta: 'k', aguardando: 0, vencidas: 0 }] }
+    assert.deepEqual(F.chipsDoResumo(comKwai, '').map((c) => c.nome).slice(0, 3), ['Shopee', 'Mercado Livre', 'Kwai'])
+    // A barra de lojas na MESMA ordem do menu.
+    assert.deepEqual(F.ordemDasPlataformas(['whatsapp', 'carrefour', 'ml', 'shopee', 'instagram', 'amazon', 'kwai', 'facebook']),
+      ['shopee', 'ml', 'kwai', 'amazon', 'carrefour', 'instagram', 'facebook', 'whatsapp'])
+    assert.deepEqual(F.ordemDasPlataformas(['ml', 'ml', ' ML ', '']), ['ml'], 'sem repetir e sem vazio')
+    // O nome do corte e o grupo do topo seguem o cadastro.
+    assert.equal(LJ.nomeDoCorte(['ml']), 'Mercado Livre')
+    assert.equal(F.topoDoValor('kwai'), 'kwai')
+    assert.equal(F.topoDoValor('carrefour'), 'carrefour')
+  } finally {
+    UP.aplicarPlataformas(antes)
+  }
+  assert.deepEqual(F.gruposCaixa().map((g) => g.nome).slice(0, 2), ['ML', 'Shopee'], 'de volta à reserva')
 }
 
 principal().then(barraRenderizada).then(

@@ -16,6 +16,7 @@
 //    (os códigos aceitos pela API: FILTROS do router);
 //  - a troca à mão: POST /conversas/{id}/etiqueta com o motivo, e a resposta
 //    volta para quem usa o selo.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

@@ -15,6 +15,7 @@
 // sugestão" (com o motivo) seguem lá; a caixa de resposta não faz parte.
 // Aqui: as funções puras, o setup de verdade (Vue SSR, API falsa) do cartão da
 // reclamação e os trechos do template/setup da conversa rodando com dublês.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

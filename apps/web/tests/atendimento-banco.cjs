@@ -12,6 +12,7 @@
 //    vê; o "mudar" reabre; o dia anterior pede o dia; o Banco abre na primeira vez, com os
 //    filtros (assunto, loja, texto com espera) e o "mostrar mais";
 //  - a página: a aba (Library) só para admin, montada com quem revisa = admin que mexe.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

@@ -2,6 +2,7 @@
 // Lida e respondida por API, com três caixas por loja (Pergunta, Chat, SAC),
 // o limite de cada uma, o aviso de que a resposta passa pela moderação da
 // Magalu e o botão "Abrir no portal" com a tela da caixa certa.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -138,10 +139,16 @@ const obs = fs.readFileSync(path.resolve(__dirname, '../components/AtendimentoOb
 assert.match(obs, /if \(portal\.value\) return `o \$\{portal\.value\.nome\}`/)
 assert.match(obs, /v-else-if="portal"[\s\S]{0,120}:href="portal\.url"/)
 
-// Barra de lojas: a Magalu vem depois da Amazon, antes das lojas do robô (e o
-// WhatsApp, 19/10/2026, no fim).
+// Barra de lojas: desde a M-761 (11/12/2026) a ordem dos grupos é a do cadastro de Plataforma (a
+// mesma do menu do topo); a Magalu está no cadastro (a reserva: depois da Shein, antes do Carrefour) e
+// o WhatsApp (19/10/2026) continua no fim.
 const lojas = fs.readFileSync(path.resolve(__dirname, '../components/AtendimentoLojas.vue'), 'utf8')
-assert.match(lojas, /const ORDEM = \['shopee', 'tiktok', 'ml', 'amazon', 'magalu', 'carrefour', 'temu', 'aliexpress', 'site', 'instagram', 'facebook', 'whatsapp'\]/)
+assert.doesNotMatch(lojas, /const ORDEM = \[/, 'sem a ordem fixa')
+assert.match(lojas, /const ordem = ordemDasPlataformas\(porPlat\.keys\(\)\)/)
+{
+  const reserva = fs.readFileSync(path.resolve(__dirname, '../composables/usePlataformas.ts'), 'utf8')
+  assert.match(reserva, /\['shein', 'Shein'\], \['magalu', 'Magalu'\],\s*\['carrefour', 'Carrefour'\]/)
+}
 
 // Lista: canal na linha (variasCaixas) e a Magalu no filtro só com o /resumo
 // (08/10/2026: o filtro de plataforma virou os chips do topo da lista — só a
@@ -149,7 +156,8 @@ assert.match(lojas, /const ORDEM = \['shopee', 'tiktok', 'ml', 'amazon', 'magalu
 const lista = fs.readFileSync(path.resolve(__dirname, '../components/AtendimentoLista.vue'), 'utf8')
 assert.match(lista, /return variasCaixas\(c\.plataforma\) \?/)
 const chips = fs.readFileSync(path.resolve(__dirname, '../components/AtendimentoFiltroPlataforma.vue'), 'utf8')
-assert.match(chips, /\{ valor: 'magalu', plataformas: \['magalu'\], nome: 'Magalu' \}/)
+// M-761: o menu sai do cadastro de Plataforma (a Magalu está nele), não de uma lista fixa.
+assert.match(chips, /\.\.\.plataformasDoCadastro\(\)\.map\(\(p\) => \(\{ valor: p\.codigo, plataformas: \[p\.codigo\], nome: nomeDoGrupo\(p\.codigo\) \}\)\)/)
 assert.match(chips, /\.filter\(\(g\) => g\.plataformas\.some\(\(p\) => comLoja\.has\(p\)\) \|\| g\.aguardando > 0/)
 
 // Painel do pedido: sem retrato pela API (enriquecer só tem Shopee e ML), e

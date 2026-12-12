@@ -2,6 +2,7 @@
 // As duas são lidas pelo robô do Mac mini e NUNCA respondidas pelo DaVinci:
 // a tela manda para o Seller Center, esconde a caixa de envio e mostra a
 // loja apagada ("leitura parada") quando o robô para de mandar sinal.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

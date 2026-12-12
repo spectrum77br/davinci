@@ -1,6 +1,7 @@
 // node tests/atendimento-simulador.cjs — o aviso do simulador com a exceção (SEG-03, 28/09/2026).
 // Com o simulador ligado e a Amazon na exceção, a resposta na Amazon CHEGA ao
 // comprador: a faixa do topo e o aviso depois do envio não podem dizer o contrário.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -36,7 +37,7 @@ assert.match(amazon.texto, /na Amazon a resposta sai de verdade e CHEGA ao compr
 assert.doesNotMatch(amazon.curto, /NÃO chega/)
 // Duas plataformas na exceção (e caixa/espaço como vierem).
 const duas = avisoSimulador({ simulador: true, simulador_exceto: [' Amazon ', 'ml'] })
-assert.equal(duas.curto, 'Simulador ligado, EXCETO Amazon e Mercado Livre: resposta em Amazon e Mercado Livre CHEGA ao comprador')
+assert.equal(duas.curto, 'Simulador ligado, EXCETO Amazon e ML: resposta em Amazon e ML CHEGA ao comprador')
 
 // Depois do envio: sem o campo da mensagem, a plataforma contra as flags...
 const flags = { simulador: true, simulador_exceto: ['amazon'] }

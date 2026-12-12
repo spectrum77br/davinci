@@ -7,6 +7,7 @@
 //  - o componente de verdade (setup + Vue SSR, API falsa): carregar ao abrir,
 //    marcar, salvar, o erro da API, o aviso de admin.
 // O harness (montar/sfc/requerer) é o mesmo de atendimento-mail-leitores.cjs.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

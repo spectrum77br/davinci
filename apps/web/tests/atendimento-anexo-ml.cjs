@@ -11,6 +11,7 @@
 //    plataforma virar link;
 //  - o anexo com URL http(s) (as outras plataformas) continua como antes;
 //  - a foto que não carrega (a rota respondeu erro) volta a ser o nome.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

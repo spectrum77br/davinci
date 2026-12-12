@@ -6,6 +6,7 @@
 // a devolução por ali tbm" (tudo, inclusive o pacote): os botões e a janela.
 // Os dados são os do caso medido em 18/11 (valores, datas, rastreio), com o texto
 // e os links do comprador trocados por falsos.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 process.env.TZ = 'America/Sao_Paulo'
 const assert = require('node:assert/strict')
 const fs = require('node:fs')

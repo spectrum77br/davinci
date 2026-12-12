@@ -16,6 +16,7 @@
 //    atalho que rola até o bloco e o pedido que muda com o diálogo aberto;
 //  - a conversa (AtendimentoConversa): o atalho na faixa da Caixa Humano.
 // Aqui: Vue SSR com a API falsa (o molde de atendimento-troca e atendimento-devolucao-pedido).
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

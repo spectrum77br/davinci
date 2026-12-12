@@ -1695,14 +1695,17 @@ async def estrelas_pendentes_em_lote(
 async def resumo_para_contexto(
     session: AsyncSession, conversa: AtendimentoConversa
 ) -> list[dict[str, Any]]:
-    """As avaliações da conversa para o contexto (painel e IA): nota e estado, SEM texto."""
+    """As avaliações da conversa para o contexto (painel e IA): nota e estado, SEM texto.
+
+    "plataforma" é o NOME que vai para a IA (não muda); "plataforma_codigo" (M-763,
+    11/12/2026) é o código: a tela decide por ele, não pelo nome.
+    """
     saida = []
     for a, do_pedido in await avaliacoes_da_conversa(session, conversa, limite=5):
         saida.append(
             {
                 "id": str(a.id),
                 "plataforma": NOME_PLATAFORMA.get(a.plataforma, a.plataforma),
-                # O código (M-763): a tela decide por ele, não pelo nome.
                 "plataforma_codigo": a.plataforma,
                 "estrelas": int(a.estrelas),
                 "pedido": a.pedido,

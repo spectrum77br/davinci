@@ -26,6 +26,7 @@
 //    respondeu" (chip e faixa laranja, a espera igual à do servidor), a ordem
 //    pelo turno (a hora da linha é a da última mensagem do cliente) e o selo
 //    "precisa de pessoa" só na sugestão do turno atual.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -571,7 +572,7 @@ async function lista() {
   // não "Nada esperando uma pessoa" (o revisor, 14/10/2026: ML, TikTok,
   // Magalu e Amazon em Observar).
   html = await renderizarLista({ itens: [], resumo: resumoAuto, caixa: 'humano', filtros: filtros({ filtro: 'aguardando', plataforma: 'ml', plataforma_topo: 'ml' }) })
-  assert.match(html, /Nenhuma conta do Mercado Livre está no Automático — a Caixa Humano só mostra as contas no Automático\./)
+  assert.match(html, /Nenhuma conta do ML está no Automático — a Caixa Humano só mostra as contas no Automático\./)
   assert.doesNotMatch(html, /Nada esperando uma pessoa/)
   assert.match(html, /<button[^>]*data-abrir-lojas[^>]*>ver em Cadastros › Atendimento › Contas<\/button>/)
   // … sem loja nenhuma dela (TikTok) e no grupo Redes também.
@@ -619,12 +620,13 @@ async function numeros() {
   const bolinhas = (html) => [...html.matchAll(/<span class="min-w-0 flex-1 truncate">([^<]+)<\/span>(?:<!--[^>]*-->)*\s*<span[^>]*>(\d+)<\/span>/g)].map((m) => [m[1], m[2]])
   let html = await renderizar(lojasSfc, { resumo: RESUMO_LISTA, filtros: filtros(), numero: 'humano' })
   assert.match(html, /data-lojas-todas>[\s\S]*?Todas<\/span><span[^>]*>5<\/span>/)
-  assert.deepEqual(bolinhas(html).filter(([n]) => n !== 'Todas'), [['atv', '4'], ['poofy', '1']])
+  // M-761: os grupos na ordem do cadastro (ML, depois Shopee).
+  assert.deepEqual(bolinhas(html).filter(([n]) => n !== 'Todas'), [['poofy', '1'], ['atv', '4']])
   assert.match(html, /title="Todas as contas — 5 esperando uma pessoa \(a IA não pode responder\)"/)
   assert.match(html, /4 na Caixa Humano \(a IA não pode responder\)/)
   // Na Caixa: o "falta responder".
   html = await renderizar(lojasSfc, { resumo: RESUMO_LISTA, filtros: filtros() })
-  assert.deepEqual(bolinhas(html).filter(([n]) => n !== 'Todas'), [['atv', '9'], ['poofy', '2']])
+  assert.deepEqual(bolinhas(html).filter(([n]) => n !== 'Todas'), [['poofy', '2'], ['atv', '9']])
   // Cortada na Shopee, na Caixa Humano: "Todas · Shopee" com o 4.
   html = await renderizar(lojasSfc, { resumo: RESUMO_LISTA, filtros: filtros({ plataforma: 'shopee', plataforma_topo: 'shopee' }), numero: 'humano' })
   assert.match(html, /Todas · Shopee<\/span><span[^>]*>4<\/span>/)
@@ -657,7 +659,7 @@ async function numeros() {
   // O menu do topo: o total e cada plataforma com o número da Caixa Humano.
   html = await renderizar(filtroSfc, { resumo: RESUMO_LISTA, filtros: filtros(), numero: 'humano' })
   const itens = [...html.matchAll(/data-chip="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g)].map((m) => [m[1], m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()])
-  assert.deepEqual(itens, [['todas', 'Todas 5'], ['ml', 'Mercado Livre 1'], ['shopee', 'Shopee 4']])
+  assert.deepEqual(itens, [['todas', 'Todas 5'], ['ml', 'ML 1'], ['shopee', 'Shopee 4']])
   assert.match(html, /title="Todas as plataformas: 5 conversa\(s\) esperando uma pessoa \(a IA não pode responder\)"/)
   html = await renderizar(filtroSfc, { resumo: RESUMO_LISTA, filtros: filtros() })
   assert.match(html, /data-chip="todas"[^>]*>[\s\S]*?>11<\/span>/, 'na Caixa, o falta responder')

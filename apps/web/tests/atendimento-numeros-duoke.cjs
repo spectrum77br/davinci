@@ -29,6 +29,7 @@
 // sem número na linha): na Caixa, o `numero_duoke` da conversa (a mesma
 // régua), com ou sem o negrito; fora do chat (null), na Caixa Humano e com a
 // API antiga, a bolinha de antes.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

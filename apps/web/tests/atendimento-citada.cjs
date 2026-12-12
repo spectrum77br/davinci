@@ -13,6 +13,7 @@
 //    só na mensagem que cita — a que não cita sai igual;
 //  - o setup de verdade (`irParaCitada`): rola até a citada; noutra aba, a aba dela antes; fora
 //    da tela, o aviso.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

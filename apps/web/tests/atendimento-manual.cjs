@@ -264,7 +264,7 @@ async function principal() {
     assert.match(ras, /data-caixa-selecao/)
     const rasMl = /<li[^>]*data-regra="ras-ml"[\s\S]*?<\/li>/.exec(rastreio)[0]
     assert.match(rasMl, /class="[^"]*opacity-60/)
-    assert.match(rasMl, />Mercado Livre · Pergunta</)
+    assert.match(rasMl, />ML · Pergunta</)
     assert.match(rasMl, />desativada</)
     assert.match(rasMl, />ativar</)
     assert.match(rasMl, /data-quem-editou>editada em 10\/11</)

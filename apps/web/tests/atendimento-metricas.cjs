@@ -247,7 +247,7 @@ async function principal() {
     assert.match(tabela, /class="tabela-padrao/)
     const cabecalho = [...trecho(tabela, /<thead[\s\S]*?<\/thead>/).matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1])
     assert.deepEqual(cabecalho, ['Plataforma', 'Conta', 'Equipe', 'IA resposta', 'Tempo de resposta', 'Resposta no prazo', 'IA aprovação'])
-    // Plataforma e depois Conta: Amazon, Mercado Livre, Shopee.
+    // Plataforma e depois Conta: Amazon, ML, Shopee (M-762: o nome do cadastro).
     const linhas = linhasDe(html)
     assert.deepEqual(linhas.map((l) => l[0]), ['i-amz', 'i-mega', 'i-kia'])
     assert.deepEqual(linhas[2][1], ['Shopee', 'Kia', 'Londres', '70%', '3 h 57 min', '66%', '75%'])
@@ -266,7 +266,7 @@ async function principal() {
     assert.deepEqual([...trecho(barra, /data-filtro="data"[\s\S]*?<\/select>/).matchAll(/<option[^>]*>([^<]+)<\/option>/g)].map((m) => m[1]), ['7 dias', '15 dias', '30 dias', 'Datas específicas'])
     assert.equal(t.estado.escolhaData, '30', 'o padrão é 30 dias')
     assert.match(barra, /data-contador>3 contas</)
-    assert.deepEqual([...trecho(barra, /data-filtro="plataforma"[\s\S]*?<\/select>/).matchAll(/<option[^>]*>([^<]+)<\/option>/g)].map((m) => m[1]), ['Plataforma', 'Amazon', 'Mercado Livre', 'Shopee'])
+    assert.deepEqual([...trecho(barra, /data-filtro="plataforma"[\s\S]*?<\/select>/).matchAll(/<option[^>]*>([^<]+)<\/option>/g)].map((m) => m[1]), ['Plataforma', 'Amazon', 'ML', 'Shopee'])
     assert.doesNotMatch(barra, /data-campo="de"|Aplicar/, 'De/Até só com "Datas específicas"')
 
     // Plataforma: só as dela; o total e o contador seguem a tela.
@@ -287,7 +287,8 @@ async function principal() {
     // A busca (sem acento): conta, plataforma ou equipe.
     t.estado.busca = 'israel'
     assert.deepEqual(t.estado.naTela.map((l) => l.integration_id), ['i-mega'])
-    t.estado.busca = 'mercado'
+    // M-762: a busca acha a plataforma pelo nome do cadastro ("ML").
+    t.estado.busca = 'ml'
     assert.deepEqual(t.estado.naTela.map((l) => l.integration_id), ['i-mega'])
     t.estado.busca = ''
     // O "Filtrar" do Layout em todas as colunas: desmarca a Equipe "(em branco)".

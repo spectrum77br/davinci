@@ -18,6 +18,7 @@
 //    abertos, o custo só quando vem (quem não vê a Margem não recebe);
 //  - o diálogo só fala com as rotas da troca (prévia, troca, retomar, a lista
 //    das trocas) — nunca com a de responder a conversa.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

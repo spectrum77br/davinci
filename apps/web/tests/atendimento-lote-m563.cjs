@@ -527,12 +527,12 @@ const deletes = (w, base) => w.chamadas.filter(([m, u]) => m === 'DELETE' && u.s
     await t.clicar(t.todos())
     assert.equal(t.contador(), '4 respostas · 4 selecionadas')
     await t.clicar(t.lixeira())
-    assert.deepEqual([...janela().querySelectorAll('[data-linha-cinza]')].map(texto)[1], 'Mercado Livre · Pergunta · Israel', 'sem assunto, a linha cinza não o mostra')
+    assert.deepEqual([...janela().querySelectorAll('[data-linha-cinza]')].map(texto)[1], 'ML · Pergunta · Israel', 'sem assunto, a linha cinza não o mostra')
     await t.clicar(naJanela('[data-acao="confirmar-selecao"]'))
     assert.deepEqual(deletes(w, '/api/atendimento/modelos/'), ['t1', 't2', 't3', 't4'], 'uma por uma, todas as marcadas')
     assert.equal(t.resultado(), '2 excluídas; 2 recusadas:')
     assert.deepEqual(t.recusados(), [
-      'TESTE padrão 2 — Mercado Livre · Pergunta · Israel: Esta resposta pronta é para todos: só o admin muda ou apaga.',
+      'TESTE padrão 2 — ML · Pergunta · Israel: Esta resposta pronta é para todos: só o admin muda ou apaga.',
       'TESTE padrão 4 — todas as contas · Rastreio e atraso · para todos: Não consegui apagar a resposta pronta — sem conexão com o servidor — confira a internet e tente de novo',
     ])
     assert.deepEqual(L.marcadas(), ['t2', 't4'], 'as recusadas seguem marcadas depois da releitura')
@@ -725,7 +725,7 @@ const deletes = (w, base) => w.chamadas.filter(([m, u]) => m === 'DELETE' && u.s
     await t.clicar(t.lixeira())
     assert.equal(texto(naJanela('[data-texto="frase"]')), 'Excluir a regra marcada?')
     const item = texto(janela().querySelector('[data-lista-selecao] li'))
-    assert.equal(item, `${`Quando muito comprido ${'x'.repeat(100)}`.slice(0, 80)}… — Mercado Livre`, 'o "quando" em 80 letras e onde vale')
+    assert.equal(item, `${`Quando muito comprido ${'x'.repeat(100)}`.slice(0, 80)}… — ML`, 'o "quando" em 80 letras e onde vale')
     assert.equal(texto(naJanela('[data-texto="ativas"]')), '1 regra ativa, que hoje entra nas respostas que o agente manda sozinho.')
     assert.equal(texto(naJanela('[data-aviso="desativar"]')), 'Se for só por um tempo, use "desativar" — ela fica guardada.')
     await t.clicar(naJanela('[data-acao="cancelar-selecao"]'))
@@ -792,7 +792,7 @@ const deletes = (w, base) => w.chamadas.filter(([m, u]) => m === 'DELETE' && u.s
     assert.equal(t.resultado(), '2 excluídas; 2 recusadas:')
     assert.deepEqual(t.recusados().sort(), [
       'TESTE padrão r6 — Shopee: Esta regra vale para uma loja no envio automático: só admin muda.',
-      'TESTE padrão r9 — Mercado Livre: Não consegui apagar a regra — sem conexão com o servidor — confira a internet e tente de novo',
+      'TESTE padrão r9 — ML: Não consegui apagar a regra — sem conexão com o servidor — confira a internet e tente de novo',
     ])
     assert.deepEqual(L.marcadas().sort(), ['r6', 'r9'], 'as recusadas seguem marcadas depois da releitura')
     assert.equal(t.contador(), '2 regras · 2 selecionadas')

@@ -12,6 +12,7 @@
 //    (o mesmo regex): nada de `..`, barra, maiúscula ou outra extensão;
 //  - o anexo antigo (só o nome, sem cópia) continua o nome, como antes;
 //  - o ML e o Zap continuam como estavam.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

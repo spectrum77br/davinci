@@ -15,6 +15,7 @@
 //    ao painel, relê quando o pedido do chat muda e abre o painel até o bloco.
 // Aqui: o setup de verdade (Vue SSR, API falsa), como em
 // atendimento-recolher-caixas, e os trechos da conversa com dublês.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

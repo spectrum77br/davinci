@@ -11,6 +11,7 @@
 //  - a conversa (cartão abaixo do da reclamação, faixa e aviso de resposta
 //    pública na conversa `avaliacao`), a lista (filtro com contagem e estrelas
 //    no selo) e o painel do pedido (seção Avaliação, com o contexto de rede).
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -107,7 +108,7 @@ const schemas = api('schemas/atendimento.py')
   const chavesCtx = [...ctx.matchAll(/"([a-z_]+)":/g)].map((m) => m[1])
   const tipoCtx = (fs.readFileSync(path.resolve(__dirname, '../components/AtendimentoPlataforma.vue'), 'utf8').match(/export type AvaliacaoContexto = \{\n([\s\S]*?)\n\}/) || [])[1]
   assert.ok(tipoCtx, 'AvaliacaoContexto')
-  assert.deepEqual([...tipoCtx.matchAll(/^ {2}([a-z_]+): /gm)].map((m) => m[1]).sort(), chavesCtx.sort(), 'contexto.avaliacoes = resumo_para_contexto')
+  assert.deepEqual([...tipoCtx.matchAll(/^ {2}([a-z_]+)\??: /gm)].map((m) => m[1]).sort(), chavesCtx.sort(), 'contexto.avaliacoes = resumo_para_contexto')
 }
 
 // ------------------------------------------------ estrelas, cor e destaque

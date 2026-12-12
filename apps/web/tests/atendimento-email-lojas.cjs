@@ -24,6 +24,7 @@
 //  - a página: a aba E-mail só para admin (ou a permissão), as caixas e as lojas abertas
 //    lembradas POR PESSOA (localStorage com try), a barra, a lista e a conversa
 //    ligadas; o chat guardado.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -288,7 +289,8 @@ async function principal() {
     assert.match(luno, /title="Shopee · luno\nSem chat no DaVinci \(a conta não tem integração ligada\): o clique mostra as pastas de e-mail dela\."/)
     assert.match(luno, />luno<\/span>[\s\S]*data-icone="ChevronRight"/)
     assert.doesNotMatch(luno, /aria-pressed|bg-red-500|text-muted-foreground|data-icone="Mail"/)
-    const shopee = html.slice(html.indexOf('data-grupo="shopee"'), html.indexOf('data-grupo="ml"'))
+    // M-761: a ordem dos grupos é a do cadastro (ML antes da Shopee): o grupo vai até o seguinte.
+    const shopee = html.slice(html.indexOf('data-grupo="shopee"'), html.indexOf('data-grupo="', html.indexOf('data-grupo="shopee"') + 1))
     assert.match(shopee, /Shopee · Aguiar[\s\S]*Shopee · ATV[\s\S]*Shopee · luno/)
     // Aberta: as quatro caixas, na ordem da API, com o número; a bolinha só onde há e-mail esperando.
     html = await renderizarBarra(com({ emailsAbertos: ['i-sh'] }))
@@ -303,7 +305,7 @@ async function principal() {
     // Uma caixa aberta: só ela monta a lista curta (com o total e o porquê), lembrada pela chave loja|pasta.
     html = await renderizarBarra(com({ emailsAbertos: ['i-sh', 'i-ml'], gruposAbertos: ['i-sh|devolucao', 'i-ml|envios'] }))
     assert.match(html, /aria-expanded="true" aria-controls="emails-loja-i-sh-devolucao"[^>]*data-email-grupo="devolucao"/)
-    assert.deepEqual([...html.matchAll(/data-stub-caixa="([^"]+)" data-total="([^"]+)"/g)].map((m) => [m[1], m[2]]), [['devolucao', '4'], ['envios', '0']])
+    assert.deepEqual([...html.matchAll(/data-stub-caixa="([^"]+)" data-total="([^"]+)"/g)].map((m) => [m[1], m[2]]), [['envios', '0'], ['devolucao', '4']], 'M-761: o ML vem antes da Shopee')
     assert.match(html, /id="emails-loja-i-ml-envios"[^>]*>A pasta “envio” ainda não está configurada[^<]*\| Nenhum e-mail ligado a esta conta — o endereço\/alias da conta não está na ponte/)
     // A escolha do dono é da API: com duas pastas, só elas.
     html = await renderizarBarra(com({ emailsAbertos: ['i-sh'], gruposEmail: GRUPOS.slice(0, 2) }))

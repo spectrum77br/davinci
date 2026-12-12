@@ -20,6 +20,7 @@
 //    aberta pelo botão do cabeçalho da lista de conversas, com "Abrir
 //    conversa" só quando o pedido tem conversa, a troca aberta com o
 //    Retomar e o diálogo da troca por cima.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -177,14 +178,22 @@ const igual = (a, b, msg) => assert.deepEqual(a.slice().sort(), b.slice().sort()
   assert.deepEqual(L.plataformasDaLista(null), [])
   assert.deepEqual(
     L.plataformasDaLista([{ plataforma: 'shopee' }, { plataforma: 'ML' }, { plataforma: null }, { plataforma: 'shopee' }, { plataforma: 'nova' }]).map((c) => [c.valor, c.nome, c.n]),
-    [['ml', 'Mercado Livre', 1], ['shopee', 'Shopee', 2], ['nova', 'nova', 1]],
+    [['ml', 'ML', 1], ['shopee', 'Shopee', 2], ['nova', 'nova', 1]],
   )
   assert.deepEqual(L.contarPorCodigo([{ motivo: { codigo: 'a' } }, { motivo: { codigo: 'a' } }, { motivo: { codigo: 'b' } }]), { a: 2, b: 1 })
   assert.deepEqual(L.contarPorCodigo(null), {})
   {
+    // M-761 (11/12/2026): a lista da Ag. cancelamento SAI DA MESMA FONTE que o menu da Caixa
+    // (`gruposCaixa`, do cadastro de Plataforma) — não há mais cópia: os grupos de UMA plataforma
+    // (Redes, que são duas, não entra), com o WhatsApp fixo no fim.
     const FP = exportsDe(sfc('../components/AtendimentoFiltroPlataforma.vue').descriptor)
-    const caixa = FP.GRUPOS_CAIXA.filter((g) => g.plataformas.length === 1).map((g) => [g.valor, g.nome])
-    assert.deepEqual(L.PLATAFORMAS_AG.map((x) => [x.valor, x.nome]), caixa, 'a mesma ordem e os mesmos nomes dos chips da Caixa')
+    const caixa = FP.gruposCaixa().filter((g) => g.plataformas.length === 1).map((g) => [g.valor, g.nome])
+    assert.deepEqual(L.plataformasDoAg().map((x) => [x.valor, x.nome]), caixa, 'a mesma ordem e os mesmos nomes do menu da Caixa')
+    assert.equal(L.PLATAFORMAS_AG, undefined, 'sem a cópia fixa')
+    assert.match(fs.readFileSync(path.resolve(__dirname, '../components/AtendimentoAgCancelamentoLista.vue'), 'utf8'), /return gruposCaixa\(\)\.filter\(\(g\) => g\.plataformas\.length === 1\)/)
+    assert.deepEqual(caixa[0], ['ml', 'ML'])
+    assert.deepEqual(caixa.at(-1), ['whatsapp', 'WhatsApp'])
+    assert.deepEqual(caixa.at(-2), ['site', 'Sites'])
   }
   const agora = Date.parse('2026-10-05T12:00:00Z')
   assert.equal(L.prazoDeEnvio(null, agora), null)
@@ -937,7 +946,7 @@ async function testarLista() {
   assert.match(comFiltro, /data-plataforma-botao[^>]*>[\s\S]*?Todas[\s\S]*?>2<[\s\S]*?<\/button>/)
   assert.match(comFiltro, /role="menu" aria-label="escolher a plataforma"[^>]*style="display:none;"/, 'o menu começa fechado')
   const opcoes = [...comFiltro.matchAll(/data-filtro-plataforma="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g)].map((m) => [m[1], m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()])
-  assert.deepEqual(opcoes, [['todas', 'Todas 2'], ['ml', 'Mercado Livre 1'], ['shopee', 'Shopee 1']], 'Mercado Livre antes da Shopee')
+  assert.deepEqual(opcoes, [['todas', 'Todas 2'], ['ml', 'ML 1'], ['shopee', 'Shopee 1']], 'ML antes da Shopee')
   assert.match(comFiltro, /data-filtro-plataforma="ml"[^>]*>[\s\S]*?data-icone-plataforma="ml"/, 'cada opção com a logo')
   // Escolher a Shopee pelo menu: fecha, só os pedidos dela, e os motivos contam só ela.
   estado.menuPlataforma.value = true

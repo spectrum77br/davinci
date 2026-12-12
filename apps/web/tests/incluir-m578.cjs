@@ -20,6 +20,7 @@
 //  (g) grade sem marca: "+ Incluir" desligado;
 //  (h) nenhuma das 3 mostra caixinha, Selecionar todos, lixeira na barra ou contador;
 //  (i) sem permissão de criar, o "+ Incluir" some (como o botão de hoje), em cada tela.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

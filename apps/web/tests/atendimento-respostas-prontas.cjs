@@ -15,6 +15,7 @@
 //  - a padrão desativada só para a equipe (05/11/2026): some do "/" e do menu
 //    dela, e fica na aba para reativar;
 //  - o contrato com a API (ModeloOut, /modelos/equipes).
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

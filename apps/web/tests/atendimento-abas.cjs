@@ -12,6 +12,7 @@
 //  - a conversa: a linha do tempo de cada aba (sem o que mora em outra aba,
 //    com as mensagens das outras conversas e o divisor "De: …"), as ações
 //    só nas mensagens desta conversa, e a caixa da aba no lugar certo.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

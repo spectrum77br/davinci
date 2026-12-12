@@ -8,6 +8,7 @@
 //    na hora certa entre as mensagens;
 //  - o canal novo `reclamacao` com rótulo;
 //  - a costura da lista na ORDEM DA ABA ("Falta responder" pelo prazo).
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

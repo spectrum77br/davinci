@@ -22,6 +22,7 @@
 //    de `filtros.q` por prop; o pedido da conversa pesquisado tem o destaque no bloco de
 //    cima; com compras na lista, sem o "Conversa sem pedido ligado".
 // Aqui: o setup de verdade (Vue SSR, API falsa), como em atendimento-devolucao-pedido.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

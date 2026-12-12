@@ -19,6 +19,7 @@
 // O contrato com o servidor: a parte do Python (schemas/rotas/ações do log) é conferida por inteiro,
 // mas as diferenças só são contadas no FIM (as outras conferências rodam antes): enquanto o backend
 // não tiver o contrato novo, o teste termina dizendo exatamente o que falta lá.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -405,7 +406,7 @@ const mesmoPy = (a, b, msg) => {
   assert.equal(L.departamentoDaUrl('acessorios'), 'celular', 'o que não é departamento vira o Celular')
   assert.equal(L.departamentoDaUrl(undefined), 'celular')
   // A coluna Loja: plataforma · conta.
-  assert.equal(L.lojaDaGarantia({ plataforma: 'ml', conta: 'Loja X' }), 'Mercado Livre · Loja X')
+  assert.equal(L.lojaDaGarantia({ plataforma: 'ml', conta: 'Loja X' }), 'ML · Loja X')
   assert.equal(L.lojaDaGarantia({ plataforma: 'shopee', conta: null }), 'Shopee')
   assert.equal(L.lojaDaGarantia({ plataforma: null, conta: null }), '—')
   // O selo da aba Atendimento: o motivo e há quanto tempo (o dia em São Paulo).
@@ -418,7 +419,7 @@ const mesmoPy = (a, b, msg) => {
   assert.equal(L.seloDoAtendimento({ motivo: 'plataforma_decidindo', rotulo: 'Plataforma decidindo', desde: null, vencido: false }, '2026-11-04'), 'Plataforma decidindo')
   // O pedido que a busca achou sem garantia (nunca CPF nem nome).
   assert.equal(L.textoPedidoSemGarantia(PEDIDO_SEM_GARANTIA),
-    'Pedido 288113 · Mercado Livre Loja X · nº na plataforma 2000017677253868 · compra 30/07/2026 · Entregue — ainda sem garantia: o pedido é de antes de 19/08/2026, quando o robô começou a criar a garantia pela NF.')
+    'Pedido 288113 · ML Loja X · nº na plataforma 2000017677253868 · compra 30/07/2026 · Entregue — ainda sem garantia: o pedido é de antes de 19/08/2026, quando o robô começou a criar a garantia pela NF.')
   assert.equal(L.textoPedidoSemGarantia({ ...PEDIDO_SEM_GARANTIA, pedido_marketplace: null, plataforma: null, conta: null, data: null, situacao: null, motivo: 'outro', motivo_texto: 'não achei o motivo.' }),
     'Pedido 288113 — ainda sem garantia: não achei o motivo.')
   assert.ok(L.ERROS.so_admin, 'o 403 do Resumo tem frase')
@@ -1598,7 +1599,7 @@ async function testarSac() {
     const h = await html(appCom(cx.mesmo, props, g))
     assert.match(h, /<h2[^>]*data-nome-caso[^>]*>Ana Maria de Albuquerque Cavalcanti Lima<\/h2>/)
     assert.ok(!/truncate/.test(h.match(/<h2[^>]*data-nome-caso[^>]*>/)[0]), 'o nome não corta')
-    assert.match(texto(h), /pedido 55001 \(2000012345\) · Mercado Livre · Loja X · Atendido/)
+    assert.match(texto(h), /pedido 55001 \(2000012345\) · ML · Loja X · Atendido/)
     assert.match(texto((h.match(/<p[^>]*data-caso-sac[^>]*>([\s\S]*?)<\/p>/) || [])[1] || ''), /^Aberto há 12 dias · SAC US-26-0032 · enviado em 23\/10\/2026 · confirmado .* por Ana$/)
     assert.match(h, /data-encerrar-atendimento/)
     assert.match(texto(h), /Fim da garantia 07\/10\/27 \(12 meses\)/)

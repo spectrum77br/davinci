@@ -9,6 +9,7 @@
 //  - a página manda e lembra os filtros novos; o cartão do carrinho/da
 //    publicação vai no TOPO da conversa (o painel do pedido não abre nesses
 //    canais), com faixa, selo e caixa coerentes; os ícones novos existem.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -74,15 +75,15 @@ assert.deepEqual(modosApi, P.MODOS_EXTERNOS, 'a aba Lojas aceita o mesmo modo qu
 
 // ------------------------------------------------ a barra de lojas
 const setup = lojasSfc.scriptSetup.content
-const inicio = setup.indexOf('const ORDEM')
+const inicio = setup.indexOf('// A ORDEM DOS GRUPOS')
 const fim = setup.indexOf('function contador(')
 assert.ok(inicio > 0 && fim > inicio)
 const fns = setup.slice(setup.indexOf('function escolherTodas'))
 function barra(resumo, filtrosIniciais = {}) {
   const filtros = Vue.ref({ plataforma: '', integration_id: '', canal: '', filtro: 'todas', q: '', externo_ref: '', rede_social_id: '', ...filtrosIniciais })
   const corpo = transpile(setup.slice(inicio, fim) + '\n' + fns) + '\nreturn { lojas, grupos, mostrarInstagram, escolherLoja, ativaLoja, escolherPlataforma, ativaPlataforma }'
-  const r = new Function('computed', 'props', 'filtros', 'viaRobo', 'statusCanalCodigo', 'semLeitura', 'leituraParada', 'nomeDoGrupo', 'plataformaInfo', 'sellerCenterDe', 'statusCanalInfo', ...CORTE, corpo)(
-    Vue.computed, { resumo }, filtros, P.viaRobo, P.statusCanalCodigo, P.semLeitura, P.leituraParada, P.nomeDoGrupo, P.plataformaInfo, P.sellerCenterDe, P.statusCanalInfo, ...CORTE.map((n) => LJ[n]),
+  const r = new Function('computed', 'props', 'filtros', 'viaRobo', 'statusCanalCodigo', 'semLeitura', 'leituraParada', 'nomeDoGrupo', 'plataformaInfo', 'sellerCenterDe', 'statusCanalInfo', 'ordemDasPlataformas', ...CORTE, corpo)(
+    Vue.computed, { resumo }, filtros, P.viaRobo, P.statusCanalCodigo, P.semLeitura, P.leituraParada, P.nomeDoGrupo, P.plataformaInfo, P.sellerCenterDe, P.statusCanalInfo, require('~/components/AtendimentoFiltroPlataforma.vue').ordemDasPlataformas, ...CORTE.map((n) => LJ[n]),
   )
   return { ...r, filtros }
 }

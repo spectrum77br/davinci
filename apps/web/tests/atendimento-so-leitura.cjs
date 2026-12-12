@@ -14,6 +14,7 @@
 //    fica o selo "por outra pessoa" — e o 409 da corrida vira aviso, não erro.
 // A API tem a mesma trava (SO_ADMIN em apps/api/app/routers/atendimento.py, testada em
 // apps/api/tests/test_atendimento_so_leitura.py). Substitui o atendimento-so-admin.cjs (30/09).
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

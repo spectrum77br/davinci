@@ -14,6 +14,7 @@
 //    intocada que sai da caixa.
 // O contrato com o servidor (o PATCH aceita `ate` e responde 409 `chegou_mensagem`) é do backend
 // (apps/api); a tela só manda e trata.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

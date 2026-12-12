@@ -239,7 +239,7 @@ async function principal() {
 
   // ------------------------------------------------ o título de cada e-mail
   const linhaDe = (id) => html.slice(html.indexOf(`data-mail-item="${id}"`), html.indexOf('</button>', html.indexOf(`data-mail-item="${id}"`)))
-  assert.match(linhaDe('e1'), /data-mail-item-titulo>[^]*?aria-label="Mercado Livre"[^]*?<span class="truncate">JLAS2<\/span><\/span>/, '[ML] JLAS2')
+  assert.match(linhaDe('e1'), /data-mail-item-titulo>[^]*?aria-label="ML"[^]*?<span class="truncate">JLAS2<\/span><\/span>/, '[ML] JLAS2')
   assert.match(linhaDe('e1'), /Pergunta &lt;b&gt;importante&lt;\/b&gt;[^]*data-mail-item-folder[^]*Entrada/, 'embaixo: o assunto e a pasta')
   assert.doesNotMatch(linhaDe('e1'), /Ana Cliente|JLAS2 · ML/)
   assert.match(linhaDe('e3'), /aria-label="Shopee"[^]*?<span class="truncate">KFA<\/span>/, '[Shopee] KFA')
@@ -251,7 +251,7 @@ async function principal() {
   m.estado.abrirMenu('plataforma')
   html = await m.html()
   const menuP = html.slice(html.indexOf('data-mail-plataforma-menu'), html.indexOf('data-mail-filtro-conta'))
-  assert.match(menuP, /data-mail-plataforma="ml"[^]*?Mercado Livre[^]*?>3<\/span>/, 'ML: 2 + 1')
+  assert.match(menuP, /data-mail-plataforma="ml"[^]*?>ML<[^]*?>3<\/span>/, 'ML: 2 + 1')
   assert.match(menuP, /data-mail-plataforma="shopee"[^]*?>4<\/span>/)
   assert.doesNotMatch(menuP, /segurança|sem loja/, 'sem loja e segurança não são plataforma')
   m.estado.alternarPlataforma('ml'); await assentar()
@@ -269,7 +269,7 @@ async function principal() {
   menuC = menuC.slice(0, menuC.indexOf('</ul>'))
   assert.match(menuC, /placeholder="Buscar conta…"/)
   assert.match(menuC, /data-mail-conta-todas>Marcar todas<\/button>[^]*?·[^]*?data-mail-conta-limpar>Limpar<\/button>/)
-  assert.match(menuC, /data-mail-conta="[^"]+"[^]*?aria-label="Mercado Livre"[^]*?>JLAS2<\/span>[^]*?>2<\/span>/, 'símbolo + nome + quantidade')
+  assert.match(menuC, /data-mail-conta="[^"]+"[^]*?aria-label="ML"[^]*?>JLAS2<\/span>[^]*?>2<\/span>/, 'símbolo + nome + quantidade')
   assert.doesNotMatch(menuC, /Uranyx/, 'com plataformas escolhidas, só as contas delas')
   m.estado.buscaConta = 'jla'
   assert.deepEqual(m.estado.contasNoMenu.map((c) => c.chave), [JLAS2])

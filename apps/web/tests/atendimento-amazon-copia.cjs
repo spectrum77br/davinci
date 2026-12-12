@@ -12,6 +12,7 @@
 //  - o clique: POST com o Message-ID, some na hora, a conversa é relida;
 //    404 (outra pessoa resolveu) também some;
 //  - a conversa: uma linha de inclusão, o aviso antigo saiu.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

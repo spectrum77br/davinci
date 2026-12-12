@@ -12,6 +12,7 @@
 //    sites) e liga o filtro certo; com a caixa de comentários do Instagram
 //    lida, a linha diz "@charlots_br · Direct" e aparece o seletor de caixa
 //    (Direct × Comentários).
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -87,10 +88,10 @@ const resumo = {
 const setup = lojasSfc.scriptSetup.content
 function barra(r, filtrosIniciais = {}) {
   const filtros = Vue.ref({ ...vazio, ...filtrosIniciais })
-  const corpo = transpile(trecho(setup, 'const ORDEM', 'function escolherTodas') + '\n' + setup.slice(setup.indexOf('function escolherTodas')))
+  const corpo = transpile(trecho(setup, '// A ORDEM DOS GRUPOS', 'function escolherTodas') + '\n' + setup.slice(setup.indexOf('function escolherTodas')))
     + '\nreturn { lojas, grupos, total, mostrarInstagram, motivo, escolherLoja, ativaLoja }'
-  const out = new Function('computed', 'props', 'filtros', 'viaRobo', 'statusCanalCodigo', 'semLeitura', 'leituraParada', 'nomeDoGrupo', 'plataformaInfo', 'sellerCenterDe', 'statusCanalInfo', ...CORTE, corpo)(
-    Vue.computed, { resumo: r }, filtros, P.viaRobo, P.statusCanalCodigo, P.semLeitura, P.leituraParada, P.nomeDoGrupo, P.plataformaInfo, P.sellerCenterDe, P.statusCanalInfo, ...CORTE.map((n) => LJ[n]),
+  const out = new Function('computed', 'props', 'filtros', 'viaRobo', 'statusCanalCodigo', 'semLeitura', 'leituraParada', 'nomeDoGrupo', 'plataformaInfo', 'sellerCenterDe', 'statusCanalInfo', 'ordemDasPlataformas', ...CORTE, corpo)(
+    Vue.computed, { resumo: r }, filtros, P.viaRobo, P.statusCanalCodigo, P.semLeitura, P.leituraParada, P.nomeDoGrupo, P.plataformaInfo, P.sellerCenterDe, P.statusCanalInfo, require('~/components/AtendimentoFiltroPlataforma.vue').ordemDasPlataformas, ...CORTE.map((n) => LJ[n]),
   )
   return { ...out, filtros }
 }

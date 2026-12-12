@@ -22,6 +22,7 @@
 //    TAGS de estoque (CI, PI, …, Mala, Eletro, Insumos) não têm Celular e não
 //    são as categorias: ficam de fora.
 // Só dados FALSOS aqui; nenhuma rede.
+require('./requerer-til.cjs') // M-762: o ~/composables/usePlataformas da lib da Garantia
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -34,7 +35,8 @@ const transpile = (src) => ts.transpileModule(src, {
 }).outputText
 function lib(rel) {
   const exp = {}
-  new Function('exports', 'require', transpile(ler(rel)))(exp, () => { throw new Error(`${rel} não pode importar nada`) })
+  // M-762: a lib da Garantia lê o nome do cadastro (usePlataformas, com a reserva); o resto não importa nada.
+  new Function('exports', 'require', transpile(ler(rel)))(exp, (n) => { if (n === '~/composables/usePlataformas') return require(n); throw new Error(`${rel} não pode importar nada`) })
   return exp
 }
 

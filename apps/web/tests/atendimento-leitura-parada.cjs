@@ -10,6 +10,7 @@
 //  - a página: a faixa no topo da Caixa (M-731: a aba "Contas e modo" saiu do /atendimento), e o
 //    resumo relido na Caixa;
 //  - a Ouvidoria ficou como estava (sem o robô, sem as plataformas novas).
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -85,7 +86,7 @@ const lp = (o = {}) => ({
   assert.equal(P.linhaLeituraParada(lp(), AGORA), 'Atv (Temu) sem ler há 4 dias: sessão caiu no AdsPower')
   assert.equal(
     P.linhaLeituraParada(lp({ plataforma: 'ml', loja: 'Poofy', motivo: 'sem permissão', nunca_leu: true }), AGORA),
-    'Poofy (Mercado Livre) nunca leu: sem permissão',
+    'Poofy (ML) nunca leu: sem permissão',
   )
   assert.equal(
     P.linhaLeituraParada(lp({ plataforma: 'shopee', loja: 'atv', motivo: 'erro na leitura', desde: ha(45), minutos: 45 }), AGORA),
@@ -165,8 +166,8 @@ async function principal() {
   const naLinha = [...html.matchAll(/data-leitura-parada-item[^>]*>([^<]*)</g)].map((x) => x[1])
   assert.deepEqual(naLinha, [
     'Atv (Temu) sem ler há 4 dias: sessão caiu no AdsPower',
-    'Poofy (Mercado Livre) nunca leu: sem permissão',
-    'lucas mei (Mercado Livre) nunca leu: token não renova',
+    'Poofy (ML) nunca leu: sem permissão',
+    'lucas mei (ML) nunca leu: token não renova',
   ])
   assert.match(html, /title="Caixas: Perguntas, Pós-venda — HTTP 403 — O que fazer: Reautorizar o app"/)
   assert.match(html, /aria-expanded="false"[^>]*>e mais 2</)
@@ -177,7 +178,7 @@ async function principal() {
   html = await renderFaixa(m)
   const todas = [...html.matchAll(/<li[^>]*data-leitura-parada-item[^>]*>([\s\S]*?)<\/li>/g)].map((x) => x[1].replace(/<[^>]+>/g, '').trim())
   assert.equal(todas.length, 5)
-  assert.equal(todas[1], 'Poofy (Mercado Livre) nunca leu: sem permissão — Reautorizar o app')
+  assert.equal(todas[1], 'Poofy (ML) nunca leu: sem permissão — Reautorizar o app')
   assert.match(html, /aria-expanded="true"[^>]*>esconder</)
 
   // Até três: o botão vira "o que fazer?". Na aba Lojas, sem o link.

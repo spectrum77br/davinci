@@ -26,6 +26,7 @@
 //    sai e o POST em voo termina sem balão nem toast para quem entrou.
 // Aqui: as regras puras, os trechos de verdade do setup da conversa com dublês e o
 // balão renderizado.
+require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
