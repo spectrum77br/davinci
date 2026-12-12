@@ -51,8 +51,30 @@ const ler = (rel) => fs.readFileSync(path.resolve(__dirname, rel), 'utf8')
 
 const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) }) })
 const libs = new Map()
+// M-766/M-767 (11/12/2026): o cadastro de plataformas (Cadastros › Contas › Plataforma) de mentira,
+// com as 11 de reserva — nunca o arquivo real (~/composables/usePlataformas lê o servidor).
+const PLATAFORMAS_CADASTRO = Vue.ref([
+  ['ml', 'ML'], ['shopee', 'Shopee'], ['amazon', 'Amazon'], ['aliexpress', 'AliExpress'], ['temu', 'Temu'],
+  ['tiktok', 'TikTok'], ['shein', 'Shein'], ['magalu', 'Magalu'], ['carrefour', 'Carrefour'], ['netshoes', 'Netshoes'], ['site', 'Site'],
+].map(([codigo, nome], i) => ({ codigo, nome, ordem: i + 1, simbolo: '' })))
+const codigoDaPlataformaFalso = (v) => { const k = String(v ?? '').toLowerCase().replace(/\s+/g, ''); return k === 'mercadolivre' ? 'ml' : k }
+const PLATAFORMAS_FALSO = {
+  codigoDaPlataforma: codigoDaPlataformaFalso,
+  usePlataformas: () => {
+    const achar = (c) => PLATAFORMAS_CADASTRO.value.find((p) => p.codigo === codigoDaPlataformaFalso(c))
+    return {
+      lista: () => PLATAFORMAS_CADASTRO.value,
+      nome: (c, padrao) => achar(c)?.nome ?? (padrao ?? String(c ?? '')),
+      ordem: (c) => achar(c)?.ordem ?? 9999,
+      simbolo: (c) => achar(c)?.simbolo ?? '',
+      carregado: Vue.ref(true),
+      carregar: async () => {},
+    }
+  },
+}
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
+  if (nome === '~/composables/usePlataformas') return PLATAFORMAS_FALSO
   if (nome === 'vue') return Vue
   const m = /^~\/(lib|composables)\/(.+)$/.exec(nome)
   if (!m) return require(nome)
@@ -416,7 +438,7 @@ async function incluir(t, plataforma, status) {
     assert.equal(w.chamadas.filter(([m, u]) => m === 'GET' && u === '/api/logistica/status').length, leituras + 1, 'releu')
     assert.equal(t.contador(), '9 regras · 0 selecionadas', 'o Atualizar limpa')
     await marcar(t, 'TESTE-XYZ-1')
-    await t.clicar(t.$$('button').find((b) => texto(b).startsWith('Mercado Livre')))
+    await t.clicar(t.$$('button').find((b) => /^ML\b/.test(texto(b)) && b.classList.contains('border-b-2'))) // M-766: a aba tem o Nome do cadastro
     await t.clicar(t.$$('button').find((b) => texto(b) === 'Status'))
     assert.equal(t.contador(), '9 regras · 0 selecionadas', 'trocar de aba limpa')
     // Selecionar todos: as visíveis (com o chip Shopee, só as 5) e o × logo depois

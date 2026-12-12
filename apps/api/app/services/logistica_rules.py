@@ -10,6 +10,8 @@ operador, nunca decide sozinho.
 from __future__ import annotations
 
 import re
+import unicodedata
+from collections.abc import Iterable
 
 import structlog
 
@@ -295,6 +297,61 @@ _SHOPEE_PLATAFORMAS = {"shopee"}
 _TIKTOK_PLATAFORMAS = {"tiktok", "tik tok", "tiktok shop"}
 _AMAZON_PLATAFORMAS = {"amazon"}
 _TEMU_PLATAFORMAS = {"temu"}
+
+# M-766 (11/12/2026): as 5 plataformas que a Logística lê (cada uma tem aba) e os
+# apelidos com que cada uma aparece gravada em `logistica.plataforma`. O texto
+# gravado NÃO muda ("Mercado Livre", "Shopee"...): o código é só a chave.
+APELIDOS_POR_CODIGO: dict[str, frozenset[str]] = {
+    "ml": frozenset(_ML_PLATAFORMAS),
+    "shopee": frozenset(_SHOPEE_PLATAFORMAS),
+    "amazon": frozenset(_AMAZON_PLATAFORMAS),
+    "tiktok": frozenset(_TIKTOK_PLATAFORMAS),
+    "temu": frozenset(_TEMU_PLATAFORMAS),
+}
+
+
+def _texto_plataforma(texto: object) -> str:
+    """Minúsculo, sem acento e sem espaço sobrando ("  Mercado  Livre " → "mercado livre")."""
+    s = unicodedata.normalize("NFKD", str(texto or ""))
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    return " ".join(s.lower().split())
+
+
+def codigo_da_plataforma(
+    texto: object, plataformas: Iterable[tuple[str, str]] = ()
+) -> str | None:
+    """O código (ml, shopee, amazon, tiktok, temu ou outro do cadastro) do texto de
+    plataforma gravado; None quando não reconhece. Reconhece o código, os apelidos
+    de hoje (APELIDOS_POR_CODIGO, inclusive "mercadolivre") e o Nome do cadastro,
+    sem diferenciar maiúscula, acento ou espaço sobrando. `plataformas` são os
+    pares (código, nome) do cadastro (Cadastros › Contas › Plataforma), lidos
+    UMA vez por quem chama."""
+    t = _texto_plataforma(texto)
+    if not t:
+        return None
+    cadastro = [(str(c or "").strip().lower(), str(n or "")) for c, n in plataformas]
+    codigos = {c for c, _ in cadastro if c} | set(APELIDOS_POR_CODIGO)
+    if t in codigos:
+        return t
+    for codigo, apelidos in APELIDOS_POR_CODIGO.items():
+        if t in apelidos:
+            return codigo
+    for codigo, nome in cadastro:
+        if codigo and _texto_plataforma(nome) == t:
+            return codigo
+    return None
+
+
+def textos_da_plataforma(codigo: str, plataformas: Iterable[tuple[str, str]] = ()) -> set[str]:
+    """Os textos (minúsculos) com que a plataforma pode estar gravada em
+    `logistica.plataforma`: o código, os apelidos e o Nome do cadastro. É o que o
+    filtro da aba compara com lower(trim(plataforma))."""
+    codigo = (codigo or "").strip().lower()
+    textos = {codigo, *APELIDOS_POR_CODIGO.get(codigo, ())}
+    for c, nome in plataformas:
+        if str(c or "").strip().lower() == codigo and str(nome or "").strip():
+            textos.add(str(nome).strip().lower())
+    return {t for t in textos if t}
 
 
 # --- Temu -----------------------------------------------------------------

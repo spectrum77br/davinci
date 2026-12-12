@@ -226,7 +226,7 @@ async def test_lista_so_os_chamados_da_equipe(
     body = await _lista(client)
     assert _letras(cenario, body["items"]) == DE_LONDRES
     assert body["total"] == len(DE_LONDRES)
-    assert body["plataformas"] == ["mercado livre", "shopee"]
+    assert body["plataformas"] == ["ml", "shopee"]  # M-771: o código
     assert body["contas"] == ["aguiar", "inova"]
 
     auth_as(cenario["israel"])
@@ -247,7 +247,7 @@ async def test_lista_so_os_chamados_da_equipe(
         body = await _lista(client)
         assert _letras(cenario, body["items"]) == TODOS, quem
         assert body["total"] == len(TODOS), quem
-        assert body["plataformas"] == ["amazon", "mercado livre", "shopee"], quem
+        assert body["plataformas"] == ["amazon", "ml", "shopee"], quem  # M-771: o código
         assert "zeta" in body["contas"], quem
 
     # Equipe sem loja: lista, total e dropdowns vazios.

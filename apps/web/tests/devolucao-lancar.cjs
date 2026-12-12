@@ -29,8 +29,29 @@ const { descriptor, errors } = parse(fs.readFileSync(file, 'utf8'), { filename: 
 assert.deepEqual(errors, [])
 const script = compileScript(descriptor, { id: 'lancar', inlineTemplate: true })
 const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) }) })
+// M-770: o cadastro de plataformas de mentira (a base M-756 lê /api/plataformas): as 11 de hoje.
+const PLATAFORMAS_CADASTRO = Vue.ref([
+  ['ml', 'ML'], ['shopee', 'Shopee'], ['amazon', 'Amazon'], ['aliexpress', 'AliExpress'], ['temu', 'Temu'],
+  ['tiktok', 'TikTok'], ['shein', 'Shein'], ['magalu', 'Magalu'], ['carrefour', 'Carrefour'], ['netshoes', 'Netshoes'], ['site', 'Site'],
+].map(([codigo, nome], i) => ({ codigo, nome, ordem: i + 1, simbolo: '' })))
+const codigoDaPlataformaFalso = (v) => { const k = String(v ?? '').toLowerCase().replace(/\s+/g, ''); return k === 'mercadolivre' ? 'ml' : k }
+const PLATAFORMAS_FALSO = {
+  codigoDaPlataforma: codigoDaPlataformaFalso,
+  usePlataformas: () => {
+    const achar = (c) => PLATAFORMAS_CADASTRO.value.find((p) => p.codigo === codigoDaPlataformaFalso(c))
+    return {
+      lista: () => PLATAFORMAS_CADASTRO.value,
+      nome: (c, padrao) => achar(c)?.nome ?? (padrao ?? String(c ?? '')),
+      ordem: (c) => achar(c)?.ordem ?? 9999,
+      simbolo: (c) => achar(c)?.simbolo ?? '',
+      carregado: Vue.ref(true),
+      carregar: async () => {},
+    }
+  },
+}
 function requerer(nome) {
   if (nome === 'vue') return Vue
+  if (nome === '~/composables/usePlataformas') return PLATAFORMAS_FALSO
   if (nome === 'lucide-vue-next') return icones
   if (nome === '~/lib/linkMega') {
     const m = { exports: {} }
@@ -925,6 +946,53 @@ const titulos = () => avisos.map((a) => a.title)
     const verdes = avisos.filter((a) => a.kind === 'success' && (a.lines || []).includes(mensagem))
     assert.deepEqual(verdes.map((a) => a.ttl === 0), [fixo], mensagem)
     t.fim()
+  }
+
+  // M-770: o nome da plataforma vem de Cadastros › Plataforma pelo código, com os apelidos de antes
+  // ('mercado livre' → ml); fora do cadastro, em MAIÚSCULAS como antes; vazio = ml, como antes.
+  {
+    for (const [plat, nome] of [['mercado livre', 'ML'], ['ml', 'ML'], ['tiktok', 'TikTok'], ['temu', 'Temu'], ['melhor envio', 'MELHOR ENVIO'], [null, 'ML']]) {
+      const m = await montar({ linhas: [linha({ senha_status: 'sem_canal', chamado_plataforma: plat })] })
+      assert.match(m.cartoes()[0].textContent, new RegExp(`Senha: ${nome} não deixa falar com o comprador`), String(plat))
+      m.fim()
+    }
+    // Renomear no cadastro muda o nome sem publicar código.
+    const antes = PLATAFORMAS_CADASTRO.value
+    PLATAFORMAS_CADASTRO.value = antes.map((x) => (x.codigo === 'ml' ? { ...x, nome: 'Meli Renomeado' } : x))
+    const m = await montar({ linhas: [linha({ senha_status: 'sem_canal', chamado_plataforma: 'ml' })] })
+    assert.match(m.cartoes()[0].textContent, /Senha: Meli Renomeado não deixa falar com o comprador/)
+    m.fim()
+    PLATAFORMAS_CADASTRO.value = antes
+  }
+
+  // Revisão da M-770: os avisos decidem pelo CÓDIGO da plataforma, não pelo nome que aparece. Com o
+  // cadastro renomeado ("Mercado Livre", "Shopee BR"), a instrução continua a da plataforma certa.
+  {
+    const antes = PLATAFORMAS_CADASTRO.value
+    PLATAFORMAS_CADASTRO.value = antes.map((x) => (x.codigo === 'ml' ? { ...x, nome: 'Mercado Livre' } : x.codigo === 'shopee' ? { ...x, nome: 'Shopee BR' } : x))
+    // troca de motivo com a contestação já enviada: ML responde na mediação; os outros, no Seller Center
+    for (const [plat, esperado] of [['ml', /Responda na mediação/], ['mercado livre', /Responda na mediação/], ['shopee', /Seller Center/]]) {
+      const t = await montar({ linhas: [linha({ condicao_produto: 'Não devolvido', chamado_plataforma: plat })] })
+      await t.digitar(t.campo(t.cartoes()[0], 'Custo manutenção'), '45')
+      rotas.push({ metodo: 'PATCH', url: '/api/devolutions/L1', resposta: ({ body }) => linha({ ...body, chamado_plataforma: plat, chamado_troca_motivo: 'ja_enviada' }) })
+      await t.clicar(t.botao(t.cartoes()[0], 'salvar'))
+      const aviso = avisos.find((a) => a.title === 'Contestação anterior já está na plataforma')
+      assert.ok(aviso, `aviso da troca: ${plat}`)
+      assert.match(aviso.lines.join(' '), esperado, plat)
+      t.fim()
+    }
+    // fotos depois da contestação: a Shopee (mesmo renomeada) guarda para a prova extra; o ML usa a Réplica
+    for (const [plat, esperado] of [['shopee', /Se a Shopee pedir prova extra/], ['ml', /use a Réplica manual/]]) {
+      const t = await montar({ linhas: [linha({ condicao_produto: 'Novo', chamado_plataforma: plat })] })
+      rotas.push({ metodo: 'POST', url: '/api/devolutions/L1/anexos', resposta: () => linha({ condicao_produto: 'Novo', chamado_ml_status: 'enviada', chamado_plataforma: plat, chamado_enviada_at: '2026-11-10T10:00:00Z', anexos: [{ id: 'A1', filename: 'foto1.jpg', content_type: 'image/jpeg', size_bytes: 1, ml_file_name: null, created_at: '2026-11-16T11:00:01Z' }] }) })
+      await t.alvo.value.anexarFotos([new window.File(['x'], 'foto1.jpg', { type: 'image/jpeg' })])
+      await new Promise((r) => setImmediate(r))
+      const aviso = avisos.find((a) => /fotos não foram pra contestação/.test(a.title))
+      assert.ok(aviso, `aviso das fotos: ${plat}`)
+      assert.match(aviso.lines.join(' '), esperado, plat)
+      t.fim()
+    }
+    PLATAFORMAS_CADASTRO.value = antes
   }
 
   console.log('ok — DevolucaoLancar')

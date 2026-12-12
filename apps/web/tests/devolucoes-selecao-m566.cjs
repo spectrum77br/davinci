@@ -35,8 +35,29 @@ const transpile = (source) => ts.transpileModule(source, {
 const ler = (rel) => fs.readFileSync(path.resolve(__dirname, rel), 'utf8')
 
 const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) }) })
+// M-770: o cadastro de plataformas de mentira (a base M-756 lê /api/plataformas): as 11 de hoje.
+const PLATAFORMAS_CADASTRO = Vue.ref([
+  ['ml', 'ML'], ['shopee', 'Shopee'], ['amazon', 'Amazon'], ['aliexpress', 'AliExpress'], ['temu', 'Temu'],
+  ['tiktok', 'TikTok'], ['shein', 'Shein'], ['magalu', 'Magalu'], ['carrefour', 'Carrefour'], ['netshoes', 'Netshoes'], ['site', 'Site'],
+].map(([codigo, nome], i) => ({ codigo, nome, ordem: i + 1, simbolo: '' })))
+const codigoDaPlataformaFalso = (v) => { const k = String(v ?? '').toLowerCase().replace(/\s+/g, ''); return k === 'mercadolivre' ? 'ml' : k }
+const PLATAFORMAS_FALSO = {
+  codigoDaPlataforma: codigoDaPlataformaFalso,
+  usePlataformas: () => {
+    const achar = (c) => PLATAFORMAS_CADASTRO.value.find((p) => p.codigo === codigoDaPlataformaFalso(c))
+    return {
+      lista: () => PLATAFORMAS_CADASTRO.value,
+      nome: (c, padrao) => achar(c)?.nome ?? (padrao ?? String(c ?? '')),
+      ordem: (c) => achar(c)?.ordem ?? 9999,
+      simbolo: (c) => achar(c)?.simbolo ?? '',
+      carregado: Vue.ref(true),
+      carregar: async () => {},
+    }
+  },
+}
 const libs = new Map()
 function requerer(nome) {
+  if (nome === '~/composables/usePlataformas') return PLATAFORMAS_FALSO
   if (nome === 'lucide-vue-next') return icones
   if (nome === 'vue') return Vue
   const m = /^~\/(lib|composables)\/(.+)$/.exec(nome)
@@ -91,11 +112,13 @@ const { comp: Barra } = componente('../components/SelecaoLoteBarra.vue')
 const { comp: Caixa } = componente('../components/SelecaoLoteCaixa.vue')
 const { comp: Resultado } = componente('../components/SelecaoLoteResultado.vue')
 // O bloco do lançamento e o do chamado da janela grande: dublês (só a janela abrir importa aqui).
+const ATTRS_DOS_DUBLES = {}
 const duble = (nome, expor = {}) => Vue.defineComponent({
   name: nome,
   inheritAttrs: false,
-  setup(_p, { expose }) {
+  setup(_p, { expose, attrs }) {
     expose(expor)
+    ATTRS_DOS_DUBLES[nome] = attrs // M-770: o que a página manda ao bloco
     return () => Vue.h('div', { [`data-duble-${nome}`]: '' })
   },
 })
@@ -198,13 +221,14 @@ const esperar = async () => {
 const texto = (no) => (no?.textContent || '').replace(/\s+/g, ' ').trim()
 const janelaSel = () => document.querySelector('[data-janela="selecao-lote"]')
 
-async function montar({ permissoes = { edit: true, delete: true }, lista = painel } = {}) {
+async function montar({ permissoes = { edit: true, delete: true }, lista = painel, filtroSalvo = null } = {}) {
   perms = permissoes
   chamadas = []
   avisos = []
   perguntas = []
   respostaPrompt = null
   localStorage.clear()
+  if (filtroSalvo) localStorage.setItem('devolucoes-novo:filtros', JSON.stringify(filtroSalvo))
   servidor = novoServidor(lista)
   const el = document.createElement('div')
   document.body.appendChild(el)
@@ -332,7 +356,7 @@ const AIRFRYER = 'MK700003 · e010 · Airfryer'
     const t = await montar()
     const aba = (nome) => [...t.el.querySelectorAll('button')].find((b) => texto(b).startsWith(nome))
     await t.clicar(t.caixa(MALA18))
-    await t.clicar(aba('Mercado Livre'))
+    await t.clicar(aba('ML')) // M-770: o Nome do cadastro
     assert.equal(t.contador(), '1 produto · 0 selecionados', 'a aba: só o do Mercado Livre, seleção limpa')
     await t.clicar(aba('Todas'))
     assert.equal(t.contador(), '4 produtos · 0 selecionados')
@@ -520,6 +544,87 @@ const AIRFRYER = 'MK700003 · e010 · Airfryer'
 
   // A janela da lixeira não fica aberta por cima de uma lista que mudou: o relógio espera.
   assert.match(fonte, /if \(!janela\.value && !selecao\.janelaAcao && !selecao\.rodando && !loading\.value/)
+
+  // ---------------------------------------------------------------- M-770: segue o cadastro de plataformas
+  {
+    const M770 = () => ({
+      ...painel(false),
+      items: [
+        item({ pedido_bling: '1', pedido_marketplace: 'A1', plataforma: 'Mercado Livre', loja: 'ML Jlas 2', sku: 's1', produto: 'P1' }),
+        item({ pedido_bling: '2', pedido_marketplace: 'A2', plataforma: 'mercadolivre', loja: 'Mercado Livre Fiore', sku: 's2', produto: 'P2' }),
+        item({ pedido_bling: '3', pedido_marketplace: 'A3', plataforma: 'Temu', loja: 'Temu Loja X', sku: 's3', produto: 'P3' }),
+        item({ pedido_bling: '4', pedido_marketplace: 'A4', plataforma: 'Shopee', loja: 'Shopee Teste', sku: 's4', produto: 'P4' }),
+        item({ pedido_bling: '5', pedido_marketplace: 'A5', plataforma: 'Melhor Envio', loja: 'ME Conta', sku: 's5', produto: 'P5' }),
+        item({ pedido_bling: '6', pedido_marketplace: 'A6', plataforma: 'TikTok Shop', loja: 'TikTok Shop Loja', sku: 's6', produto: 'P6' }),
+        item({ pedido_bling: '7', pedido_marketplace: 'A7', plataforma: 'Shopee', loja: 'Temu Revenda', sku: 's7', produto: 'P7' }),
+      ],
+      total_pedidos: 7,
+    })
+    const t = await montar({ lista: M770 })
+    const abas = () => [...t.el.querySelector('h1').nextElementSibling.querySelectorAll('button')].map(texto)
+    // Todas e depois as do cadastro, na ordem dele, com o Nome; ML/Shopee/Amazon/TikTok sempre à vista;
+    // Temu porque tem devolução; AliExpress (0) não; "Outras" só o não reconhecido (Melhor Envio).
+    assert.deepEqual(abas(), ['Todas 7', 'ML 2', 'Shopee 2', 'Amazon 0', 'Temu 1', 'TikTok 1', 'Outras 1'])
+    const celula = (n) => t.linha(n).querySelector('.line-clamp-2')
+    // A coluna Conta sem o prefixo (os apelidos de antes + código e Nome do cadastro) e, em "Todas", o Nome embaixo.
+    assert.equal(texto(celula('A1 · s1 · P1')), 'Jlas 2')
+    assert.equal(texto(celula('A1 · s1 · P1').nextElementSibling), 'ML')
+    assert.equal(texto(celula('A2 · s2 · P2')), 'Fiore')
+    assert.equal(texto(celula('A3 · s3 · P3')), 'Loja X', 'plataforma nova também perde o prefixo')
+    assert.equal(texto(celula('A3 · s3 · P3').nextElementSibling), 'Temu')
+    assert.equal(texto(celula('A5 · s5 · P5')), 'ME Conta')
+    assert.equal(texto(celula('A5 · s5 · P5').nextElementSibling), 'Melhor Envio', 'não reconhecida: o texto gravado')
+    assert.equal(texto(celula('A6 · s6 · P6')), 'Loja', '"TikTok Shop" sai inteiro, como antes')
+    assert.equal(texto(celula('A7 · s7 · P7')), 'Temu Revenda', 'conta da Shopee que começa com "Temu" não perde a palavra')
+    // A aba Temu filtra pelo código.
+    const aba = (nome) => [...t.el.querySelector('h1').nextElementSibling.querySelectorAll('button')].find((b) => texto(b).replace(/ \d+$/, '') === nome)
+    await t.clicar(aba('Temu'))
+    assert.equal(t.contador(), '1 produto · 0 selecionados')
+    await t.clicar(aba('ML'))
+    assert.equal(t.contador(), '2 produtos · 0 selecionados', '"Mercado Livre" e "mercadolivre" na aba ML')
+    assert.equal(JSON.parse(localStorage.getItem('devolucoes-novo:filtros')).p, 'ml', 'guarda o código')
+    await t.clicar(aba('Outras'))
+    assert.equal(t.contador(), '1 produto · 0 selecionados')
+    await t.clicar(aba('Todas'))
+    // O Excel: o Nome do cadastro; não reconhecida, o texto gravado.
+    let blob = null
+    const criar = URL.createObjectURL
+    URL.createObjectURL = (b) => { blob = b; return 'blob:teste' }
+    window.HTMLAnchorElement.prototype.click = function () {}
+    await t.clicar([...t.el.querySelectorAll('button')].find((b) => (b.title || '').startsWith('Baixa as')))
+    URL.createObjectURL = criar
+    const csv = await blob.text()
+    const linhaCsv = (pedido) => csv.split('\r\n').find((l) => l.includes(`"${pedido}"`)).split(';')
+    assert.equal(linhaCsv('A1')[3], '"ML"')
+    assert.equal(linhaCsv('A1')[4], '"Jlas 2"')
+    assert.equal(linhaCsv('A3')[3], '"Temu"')
+    assert.equal(linhaCsv('A5')[3], '"Melhor Envio"')
+    // A janela: Nome no topo; o bloco Chamado recebe o MESMO valor de antes ("Mercado Livre").
+    await t.clicar(t.linha('A1 · s1 · P1'))
+    assert.ok(texto(t.el).includes('Jlas 2 · ML'), 'topo da janela com o Nome do cadastro')
+    assert.equal(ATTRS_DOS_DUBLES.DevolucaoChamado?.plataforma, 'Mercado Livre', 'o bloco Chamado não muda')
+    // Renomear no cadastro muda a aba sem publicar código.
+    const antes = PLATAFORMAS_CADASTRO.value
+    PLATAFORMAS_CADASTRO.value = antes.map((x) => (x.codigo === 'ml' ? { ...x, nome: 'Meli Renomeado' } : x))
+    await esperar()
+    assert.ok(abas().includes('Meli Renomeado 2'))
+    PLATAFORMAS_CADASTRO.value = antes
+    await esperar()
+    t.fim()
+  }
+  // O filtro guardado aceita qualquer código do cadastro ('temu'), 'outras' e 'todas'; o resto não.
+  for (const [p, esperado] of [['temu', 'Temu'], ['outras', 'Outras'], ['todas', 'Todas'], ['xyz', 'Todas']]) {
+    const t = await montar({ filtroSalvo: { p, c: 'all', e: 'all' } })
+    const ativa = [...t.el.querySelector('h1').nextElementSibling.querySelectorAll('button')].find((b) => b.className.includes('border-primary'))
+    assert.equal(texto(ativa).replace(/ \d+$/, ''), esperado, p)
+    t.fim()
+  }
+
+  // O servidor desenha com a reserva; depois de montar, as abas são redesenhadas (a :key muda), para a aba
+  // marcada não ficar no lugar errado depois de reordenar o cadastro (a hidratação não acerta a classe).
+  const fonteDev = ler('../pages/devolucoes.vue')
+  assert.match(fonteDev, /<div :key="montado \? 'abas' : 'abas-servidor'" class="flex flex-wrap gap-0\.5 text-xs font-semibold">\s*<button\s+v-for="t in PLATAFORMAS"/)
+  assert.match(fonteDev, /onMounted\(\(\) => \{ montado\.value = true \}\)/)
 
   console.log('ok — Devoluções: seleção da M-566')
 })().catch((e) => {

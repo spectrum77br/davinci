@@ -146,6 +146,7 @@ from app.services import (
     tracken,
 )
 from app.services.excluir_varios import LoteIn, responder_lote
+from app.services.plataformas import plataformas_do_cadastro
 from app.services.threema_catalogo import K
 from app.worker_pool import get_arq_marketplace_pool
 
@@ -166,16 +167,15 @@ router = APIRouter(
     prefix="/api/logistica", tags=["logistica"], dependencies=[Depends(_marca_quem_ve_flex)]
 )
 
-# Chave canônica -> rótulo gravado em `logistica.plataforma` (o filtro da aba por
-# marketplace manda a chave; futuras abas Shopee/Amazon só trocam o valor).
-_PLATAFORMA_LABELS = {
-    "ml": "Mercado Livre",
-    "shopee": "Shopee",
-    "amazon": "Amazon",
-    "tiktok": "TikTok",
-    "magalu": "Magalu",
-    "temu": "Temu",
-}
+# M-766 (11/12/2026): o filtro da aba recebe o CÓDIGO da plataforma (ml,
+# shopee...) e casa os textos gravados em `logistica.plataforma` pelo cadastro
+# (Cadastros › Contas › Plataforma) — ver `_filtro_plataforma`. Saiu o
+# dicionário fixo código → rótulo.
+
+
+async def _plataformas_cadastro(session: AsyncSession) -> list[tuple[str, str]]:
+    """Os pares (código, nome) do cadastro de plataformas (M-756), lidos uma vez."""
+    return [(p["codigo"], p["nome"]) for p in await plataformas_do_cadastro(session)]
 
 
 def _status_detalhe(c: Logistica) -> list[StatusDetalheOut]:
@@ -1212,6 +1212,21 @@ _DA_EQUIPE = [Depends(_exigir_linha_da_equipe)]
 _PLATAFORMAS_FLEX = tuple(
     sorted(logistica_rules._ML_PLATAFORMAS | logistica_rules._SHOPEE_PLATAFORMAS)
 )
+_CODIGOS_FLEX = ("ml", "shopee")
+
+
+def _filtro_plataforma(plataforma: str, cadastro: list[tuple[str, str]]):
+    """O filtro da aba (`?plataforma=`). Código do cadastro (ou uma das 5 da
+    Logística): as linhas em que lower(trim(plataforma)) é o código, um apelido
+    dele ("mercado livre", "mercadolivre"...) ou o Nome do cadastro em minúsculas
+    — o caso gravado "ML" ou "mercado livre" entra na aba ML. Valor que não é
+    código: o texto exato, como antes."""
+    codigo = plataforma.strip().lower()
+    codigos = {c.strip().lower() for c, _ in cadastro} | set(logistica_rules.APELIDOS_POR_CODIGO)
+    if codigo in codigos:
+        textos = logistica_rules.textos_da_plataforma(codigo, cadastro)
+        return func.lower(func.trim(Logistica.plataforma)).in_(sorted(textos))
+    return Logistica.plataforma == plataforma
 
 
 @router.get("", response_model=list[LogisticaOut])
@@ -1230,16 +1245,17 @@ async def list_logistica(
         desc(Logistica.data.is_(None)), desc(Logistica.data), desc(Logistica.created_at)
     )
     if plataforma:
-        label = _PLATAFORMA_LABELS.get(plataforma.strip().lower(), plataforma)
-        stmt = stmt.where(Logistica.plataforma == label)
+        cadastro = await _plataformas_cadastro(session)
+        stmt = stmt.where(_filtro_plataforma(plataforma, cadastro))
         # 13/11/2026 (Vinicius: "o flex está aparecendo na sub aba shopee e também
         # na flex — deixa apenas na flex"): quem vê a aba Flex não vê o pedido
         # Flex nas abas ML/Shopee. Quem NÃO vê o Flex continua vendo ali — não
-        # tem a aba Flex e o pedido sumiria para ele.
+        # tem a aba Flex e o pedido sumiria para ele. M-766: vale pelo código
+        # (ml ou shopee), não pelo rótulo — mesmo resultado.
         if (
             envio != "flex"
             and flex_config.pode_ver(user)
-            and label.strip().lower() in _PLATAFORMAS_FLEX
+            and logistica_rules.codigo_da_plataforma(plataforma, cadastro) in _CODIGOS_FLEX
         ):
             stmt = stmt.where(Logistica.envio_flex.is_not(True))
     if envio == "flex":

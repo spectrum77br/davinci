@@ -6,6 +6,7 @@ import { avisoCepDivergente, consultarUmTracken as consultarTrackenDe, tituloCep
 import { AVISO_CONFIGURACAO_ANTIGA_DA_REGRA, CHAVE_MENSAGEM_REGRA, linkDaRegra, quemRecebeDaRegra, textoVaiPara, type QuemRecebeRegras } from '~/lib/enviosThreema'
 import type { FlexPedidoSemPeca } from '~/components/LogisticaFlexPedidosSemPeca.vue'
 import { numeroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
+import { usePlataformas } from '~/composables/usePlataformas'
 
 definePageMeta({
   middleware: ['permission'],
@@ -55,16 +56,58 @@ const canInformarAmazon = computed(() => {
 // "Flex" (02/10/2026) não é um marketplace: é uma VISÃO A MAIS que junta os
 // pedidos Flex do ML (Envios Flex) e da Shopee (Entrega Direta) — eles
 // continuam nas abas ML/Shopee com o selo "Flex" (backend: ?envio=flex).
-const PLATAFORMA_TABS = [
-  { key: 'ml', label: 'Mercado Livre' },
-  { key: 'shopee', label: 'Shopee' },
-  { key: 'amazon', label: 'Amazon' },
-  { key: 'tiktok', label: 'TikTok' },
-  // 26/11/2026: só a Temu Barbosa (a única com a Open API ligada) entra.
-  { key: 'temu', label: 'Temu' },
+// M-766 (11/12/2026): só as 5 plataformas que a Logística lê ganham aba (Magalu,
+// Shein, Site ou uma nova do cadastro, não), com o Nome e a ordem do cadastro
+// (Cadastros › Contas › Plataforma). A chave da aba e o ?plataforma= continuam o
+// código. 26/11/2026: da Temu, só a Barbosa (a única com a Open API ligada) entra.
+const LOGISTICA_PLATAFORMAS = ['ml', 'shopee', 'amazon', 'tiktok', 'temu'] as const
+type PlataformaLogistica = (typeof LOGISTICA_PLATAFORMAS)[number]
+type PlataformaTab = PlataformaLogistica | 'flex'
+// O texto que a Logística GRAVA em `logistica.plataforma` (caso e regra) — não muda
+// (M-766/M-767): o Nome do cadastro é só o que aparece.
+const ROTULO_GRAVADO: Record<PlataformaLogistica, string> = {
+  ml: 'Mercado Livre', shopee: 'Shopee', amazon: 'Amazon', tiktok: 'TikTok', temu: 'Temu',
+}
+const ROTULO_GRAVADO_FLEX: Partial<Record<PlataformaLogistica, string>> = {
+  ml: 'Mercado Livre Flex', shopee: 'Shopee Flex',
+}
+const _plataformas = usePlataformas()
+const PLATAFORMA_TABS = computed<Array<{ key: PlataformaTab; label: string }>>(() => [
+  ...LOGISTICA_PLATAFORMAS.map((key, i) => ({ key, label: _plataformas.nome(key, ROTULO_GRAVADO[key]), i }))
+    .sort((a, b) => _plataformas.ordem(a.key) - _plataformas.ordem(b.key) || a.i - b.i)
+    .map(({ key, label }) => ({ key, label })),
   { key: 'flex', label: 'Flex' },
-] as const
-type PlataformaTab = (typeof PLATAFORMA_TABS)[number]['key']
+])
+// Os apelidos com que cada uma aparece gravada (os mesmos de isMl/isShopee/
+// isTiktok/isAmazon/isTemu e de logistica_rules.APELIDOS_POR_CODIGO). Não mudam.
+const APELIDOS_LOGISTICA: Record<PlataformaLogistica, string[]> = {
+  ml: ['mercado livre', 'mercadolivre', 'ml'],
+  shopee: ['shopee'],
+  amazon: ['amazon'],
+  tiktok: ['tiktok', 'tik tok', 'tiktok shop'],
+  temu: ['temu'],
+}
+function textoPlataforma(v: string | null | undefined): string {
+  return (v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/\s+/).filter(Boolean).join(' ')
+}
+// O código (ml, shopee, amazon, tiktok, temu, outro do cadastro) do texto gravado,
+// ou null. Reconhece o código, os apelidos e o Nome do cadastro, sem diferenciar
+// maiúscula, acento ou espaço sobrando (espelho de logistica_rules.codigo_da_plataforma).
+function codigoDaPlataforma(texto: string | null | undefined): string | null {
+  const t = textoPlataforma(texto)
+  if (!t) return null
+  const cadastro = _plataformas.lista()
+  // hasOwnProperty, não `in` (que acha 'constructor' no protótipo) nem Object.hasOwn (Safari < 15.4)
+  if (Object.prototype.hasOwnProperty.call(APELIDOS_LOGISTICA, t) || cadastro.some((p) => p.codigo === t)) return t
+  for (const k of LOGISTICA_PLATAFORMAS) if (APELIDOS_LOGISTICA[k].includes(t)) return k
+  return cadastro.find((p) => textoPlataforma(p.nome) === t)?.codigo ?? null
+}
+// O que aparece no lugar do texto gravado (Excel e cartão do caso): o Nome do
+// cadastro quando o texto é reconhecido; senão, o texto como está.
+function plataformaExibida(texto: string | null | undefined): string {
+  const codigo = codigoDaPlataforma(texto)
+  return codigo ? _plataformas.nome(codigo, texto || '') : texto || ''
+}
 // Quem vê o Flex: admin + cairo SA e churchill (05/11 e 11/11/2026; antes a lista `flex_usuarios` do .env).
 // /api/flex/acesso responde 200 só para eles; para os outros a aba Flex não
 // aparece e o selo/aviso "Flex" some dos pedidos (a API da Logística também já
@@ -73,7 +116,12 @@ const podeVerFlex = ref(false)
 // De onde o motoboy do Flex sai (aba Flex › Local de saída — editável por
 // admin; São Bernardo do Campo / .sp de fábrica): os textos seguem o local.
 const flexLocal = ref<{ cidade: string; lote: string }>({ cidade: 'São Bernardo do Campo', lote: 'sp' })
-const ABAS_VISIVEIS = computed(() => PLATAFORMA_TABS.filter((t) => t.key !== 'flex' || podeVerFlex.value))
+const ABAS_VISIVEIS = computed(() => PLATAFORMA_TABS.value.filter((t) => t.key !== 'flex' || podeVerFlex.value))
+// O servidor desenha com a lista de reserva e a do cadastro pode chegar antes da hidratação, que
+// acerta o texto mas não a classe (aba marcada no lugar errado depois de reordenar o cadastro).
+// Depois de montar, as abas de plataforma são redesenhadas: a :key muda (como na Conciliação, M-764).
+const montado = ref(false)
+onMounted(() => { montado.value = true })
 async function verificarFlex(): Promise<boolean> {
   try {
     const acesso = await api<{ cidade?: string; lote?: string }>('/api/flex/acesso')
@@ -930,7 +978,7 @@ function agir(a: AgirItem) {
   else if (a.cartao) filtrarCartao(a.cartao)
 }
 const tituloTabela = computed(() => {
-  const nome = tab.value === 'flex' ? 'Pedidos Flex' : PLATAFORMA_TABS.find((t) => t.key === tab.value)?.label || ''
+  const nome = tab.value === 'flex' ? 'Pedidos Flex' : PLATAFORMA_TABS.value.find((t) => t.key === tab.value)?.label || ''
   const sub = tab.value === 'amazon' && amazonEnvioFilter.value ? ` · ${AMAZON_ENVIO_LABEL[amazonEnvioFilter.value]}` : ''
   return `${nome}${sub} — ${mostrarTudo.value ? 'todos os pedidos' : 'casos a acompanhar'}`
 })
@@ -1109,7 +1157,7 @@ function excelColunas(): ExcelColuna[] {
     ...(amazon ? [{ titulo: 'Envio', valor: (c: Logistica) => AMAZON_ENVIO_LABEL[amazonSubDe(c)] }] : []),
     { titulo: 'Pedido Bling', valor: (c) => c.pedido_bling },
     { titulo: 'Pedido Marketplace', valor: (c) => c.pedido_marketplace },
-    { titulo: 'Plataforma', valor: (c) => `${c.plataforma || ''}${c.envio_flex && podeVerFlex.value ? ' · Flex' : ''}` },
+    { titulo: 'Plataforma', valor: (c) => `${plataformaExibida(c.plataforma)}${c.envio_flex && podeVerFlex.value ? ' · Flex' : ''}` },
     {
       titulo: 'Produto',
       valor: (c) =>
@@ -1171,8 +1219,12 @@ function excelColunas(): ExcelColuna[] {
   return cols
 }
 function excelAbaNome(): string {
-  if (tab.value === 'amazon') return amazonEnvioFilter.value === 'proprio' ? 'Amazon Envio próprio' : amazonEnvioFilter.value === 'dba' ? 'Amazon DBA' : 'Amazon'
-  return PLATAFORMA_TABS.find((t) => t.key === tab.value)?.label || 'Logística'
+  const nome = PLATAFORMA_TABS.value.find((t) => t.key === tab.value)?.label
+  if (tab.value === 'amazon') {
+    const amazon = nome || ROTULO_GRAVADO.amazon
+    return amazonEnvioFilter.value === 'proprio' ? `${amazon} Envio próprio` : amazonEnvioFilter.value === 'dba' ? `${amazon} DBA` : amazon
+  }
+  return nome || 'Logística'
 }
 async function exportarExcel() {
   const linhas = filteredRows.value
@@ -1971,26 +2023,81 @@ async function refreshStatus() {
 // Livre Flex" (13/11/2026): o pedido Flex casa SÓ a regra Flex — sem ela fica
 // vermelho (backend `logistica_match.plataforma_da_regra`). A aba "Flex" em si
 // é uma visão (ML + Shopee), não uma plataforma de regra.
-const STATUS_PLATAFORMA_BASE: string[] = PLATAFORMA_TABS.filter((t) => t.key !== 'flex').map(
-  (t) => t.label,
-)
+// M-767 (11/12/2026): o TEXTO da opção vem do cadastro ("ML", "ML Flex", "Shopee
+// Flex"), na ordem do cadastro; o VALOR gravado continua o rótulo de hoje (as 7:
+// "Mercado Livre", "Shopee", "Amazon", "TikTok", "Temu", "Mercado Livre Flex",
+// "Shopee Flex") — o casador (logistica_match) e os robôs veem as mesmas regras.
+const STATUS_PLATAFORMA_BASE: string[] = LOGISTICA_PLATAFORMAS.map((k) => ROTULO_GRAVADO[k])
 const STATUS_PLATAFORMA_FLEX: string[] = ['Shopee Flex', 'Mercado Livre Flex']
-const STATUS_PLATAFORMA_OPCOES = computed<string[]>(() =>
-  podeVerFlex.value ? [...STATUS_PLATAFORMA_BASE, ...STATUS_PLATAFORMA_FLEX] : STATUS_PLATAFORMA_BASE,
-)
+type OpcaoPlataforma = { value: string; label: string }
+// Rótulo gravado (uma das 7) → o que aparece.
+const NOME_DA_REGRA = computed(() => {
+  const m = new Map<string, string>()
+  for (const t of PLATAFORMA_TABS.value) {
+    if (t.key === 'flex') continue
+    m.set(ROTULO_GRAVADO[t.key], t.label)
+    const flex = ROTULO_GRAVADO_FLEX[t.key]
+    if (flex) m.set(flex, `${t.label} Flex`)
+  }
+  return m
+})
+const STATUS_PLATAFORMA_OPCOES = computed<OpcaoPlataforma[]>(() => {
+  const abas = PLATAFORMA_TABS.value.filter((t): t is { key: PlataformaLogistica; label: string } => t.key !== 'flex')
+  const base = abas.map((t) => ({ value: ROTULO_GRAVADO[t.key], label: t.label }))
+  if (!podeVerFlex.value) return base
+  const flex = abas.flatMap((t) => {
+    const v = ROTULO_GRAVADO_FLEX[t.key]
+    return v ? [{ value: v, label: `${t.label} Flex` }] : []
+  })
+  return [...base, ...flex]
+})
+// Só acerta maiúscula/minúscula das 7; NÃO converte apelido nem código (a regra
+// antiga não é regravada com outro texto).
 function plataformaCanonica(v: string | null | undefined): string {
   const p = (v || '').trim()
   return (
     [...STATUS_PLATAFORMA_BASE, ...STATUS_PLATAFORMA_FLEX].find((o) => o.toLowerCase() === p.toLowerCase()) || p
   )
 }
-// Valor antigo digitado à mão que não é nenhuma das opções continua na lista
-// (não some da regra sem ninguém ver).
-function plataformaOpcoesPara(v: string | null | undefined): string[] {
+// O nome que aparece para a Plataforma gravada numa regra (cartões, filtro, tabela,
+// Juntar): o do cadastro só quando o texto é uma das 7 ("Mercado Livre" → "ML",
+// "Mercado Livre Flex" → "ML Flex"); outro texto fica como está, com "(texto
+// antigo)" se colidir com um nome do cadastro (não fica igual a outro cartão).
+function plataformaRegraNome(v: string | null | undefined): string {
   const p = plataformaCanonica(v)
-  const opcoes = STATUS_PLATAFORMA_OPCOES.value
-  return p && !opcoes.includes(p) ? [...opcoes, p] : opcoes
+  if (!p) return ''
+  const nome = NOME_DA_REGRA.value.get(p)
+  if (nome) return nome
+  const k = p.toLowerCase()
+  const colide =
+    [...NOME_DA_REGRA.value.values()].some((n) => n.toLowerCase() === k) ||
+    _plataformas.lista().some((x) => (x.nome || '').trim().toLowerCase() === k)
+  return colide ? `${p} (texto antigo)` : p
 }
+// Valor antigo digitado à mão que não é nenhuma das opções continua na lista com o
+// próprio texto (não some da regra sem ninguém ver); "(texto antigo)" se o texto for
+// igual ao nome de uma opção (ex.: regra antiga "ML" com o ml chamado "ML").
+function opcoesComValorAntigo(opcoes: OpcaoPlataforma[], p: string): OpcaoPlataforma[] {
+  if (!p || opcoes.some((o) => o.value === p)) return opcoes
+  const nome = NOME_DA_REGRA.value.get(p)
+  const colide = opcoes.some((o) => o.label.toLowerCase() === p.toLowerCase())
+  return [...opcoes, { value: p, label: nome || (colide ? `${p} (texto antigo)` : p) }]
+}
+function plataformaOpcoesPara(v: string | null | undefined): OpcaoPlataforma[] {
+  return opcoesComValorAntigo(STATUS_PLATAFORMA_OPCOES.value, plataformaCanonica(v))
+}
+// Novo caso / Editar caso (M-767): a Plataforma vira lista — as 5 das abas (Nome e
+// ordem do cadastro), gravando o rótulo de hoje para o caso cair na aba certa. Sem
+// as variantes Flex e sem plataforma sem aba (o caso sumiria da tela). O valor antigo
+// fora da lista aparece com o próprio texto e só muda se a pessoa escolher.
+const casoPlataformaOpcoes = computed<OpcaoPlataforma[]>(() =>
+  opcoesComValorAntigo(
+    PLATAFORMA_TABS.value
+      .filter((t): t is { key: PlataformaLogistica; label: string } => t.key !== 'flex')
+      .map((t) => ({ value: ROTULO_GRAVADO[t.key], label: t.label })),
+    form.plataforma,
+  ),
+)
 // A Plataforma da regra que vale para o pedido (espelho do backend): o Flex
 // usa "Shopee Flex" / "Mercado Livre Flex". Só quem vê o Flex recebe `envio_flex`.
 function plataformaRegraDe(c: Logistica): string {
@@ -2043,7 +2150,7 @@ const statusCartoes = computed(() => {
   }
   const out = [{ k: '', label: 'Todas as regras', n: statusRows.value.length }]
   for (const nome of statusPlataformas.value.nomes) {
-    out.push({ k: nome.toLowerCase(), label: plataformaCanonica(nome) || nome, n: cont.get(nome.toLowerCase()) || 0 })
+    out.push({ k: nome.toLowerCase(), label: plataformaRegraNome(nome) || nome, n: cont.get(nome.toLowerCase()) || 0 })
   }
   if (geral) out.push({ k: '__geral__', label: 'Geral (sem plataforma)', n: geral })
   return out
@@ -2135,7 +2242,7 @@ onMounted(() => {
   const tabQuery = typeof query.tab === 'string' ? query.tab : ''
   const buscaQuery = typeof query.q === 'string' ? query.q : ''
   // A aba Flex só abre pelo link depois de saber se a pessoa vê o Flex.
-  if (tabQuery === 'status' || PLATAFORMA_TABS.some((t) => t.key === tabQuery && t.key !== 'flex')) {
+  if (tabQuery === 'status' || PLATAFORMA_TABS.value.some((t) => t.key === tabQuery && t.key !== 'flex')) {
     tab.value = tabQuery as PlataformaTab | 'status'
   }
   if (buscaQuery) search.value = buscaQuery
@@ -2358,7 +2465,7 @@ async function saveStatusForm() {
 const DICA_SEM_EDITAR = 'Sem permissão para editar a Logística'
 // "Shopee · TESTE-XYZ-1" — como a tabela mostra a Plataforma e o Status Plataforma.
 function nomeDaRegra(s: LogisticaStatus): string {
-  return `${plataformaCanonica(s.plataforma) || 'Geral'} · ${s.status_plataforma || '—'}`
+  return `${plataformaRegraNome(s.plataforma) || 'Geral'} · ${s.status_plataforma || '—'}`
 }
 const rotaRegras = rotaDeLote<LogisticaStatus>({ api, url: '/api/logistica/status/excluir-varios', idDe: (s) => s.id })
 const selecaoStatus = useSelecaoLote<LogisticaStatus>({
@@ -3182,7 +3289,7 @@ async function aplicarStatusBling(c: Logistica) {
     <div class="flex flex-wrap items-center gap-3 rounded-md border bg-card px-3 py-1.5">
       <h1 class="text-[15px] font-bold">Logística</h1>
       <div class="flex flex-wrap items-center gap-3.5 text-xs font-semibold">
-        <div class="flex flex-wrap gap-0.5">
+        <div :key="montado ? 'abas' : 'abas-servidor'" class="flex flex-wrap gap-0.5">
           <template v-if="podeLogistica">
             <button
               v-for="t in ABAS_VISIVEIS"
@@ -3839,7 +3946,7 @@ async function aplicarStatusBling(c: Logistica) {
               <div>
                 <div class="flex flex-wrap items-center gap-1.5">
                   <b class="text-[13px]">{{ raioRow.conta || '—' }}</b>
-                  <span class="text-muted-foreground">· {{ raioRow.plataforma || '—' }} · {{ fmtDate(raioRow.data) }}</span>
+                  <span class="text-muted-foreground">· {{ plataformaExibida(raioRow.plataforma) || '—' }} · {{ fmtDate(raioRow.data) }}</span>
                   <span
                     v-if="raioRow.envio_flex && podeVerFlex"
                     class="rounded border border-violet-300 bg-violet-50 px-1 text-[10px] font-semibold text-violet-800 dark:border-violet-700 dark:bg-violet-950/40 dark:text-violet-300"
@@ -4181,7 +4288,7 @@ async function aplicarStatusBling(c: Logistica) {
             <div class="flex-1 min-w-0">
               <div class="font-medium truncate">{{ c.pedido_bling || '—' }}</div>
               <div class="text-xs text-muted-foreground truncate">
-                {{ c.plataforma || '—' }}
+                {{ plataformaExibida(c.plataforma) || '—' }}
                 <span
                   v-if="c.envio_flex && podeVerFlex && tab !== 'flex'"
                   class="text-[10px] px-1 py-px rounded border border-violet-300 bg-violet-50 font-semibold text-violet-800 dark:border-violet-700 dark:bg-violet-950/40 dark:text-violet-300"
@@ -4400,7 +4507,7 @@ async function aplicarStatusBling(c: Logistica) {
           <span class="font-semibold text-muted-foreground">Plataforma</span>
           <select v-model="statusFiltroPlataforma" class="bg-transparent outline-none">
             <option value="">Todas</option>
-            <option v-for="p in statusPlataformas.nomes" :key="p" :value="p.toLowerCase()">{{ plataformaCanonica(p) || p }}</option>
+            <option v-for="p in statusPlataformas.nomes" :key="p" :value="p.toLowerCase()">{{ plataformaRegraNome(p) || p }}</option>
             <option v-if="statusPlataformas.temGeral" value="__geral__">Geral (sem plataforma)</option>
           </select>
         </label>
@@ -4489,9 +4596,9 @@ async function aplicarStatusBling(c: Logistica) {
                   @keydown.esc="cancelEdit"
                 >
                   <option value="">Geral (todas)</option>
-                  <option v-for="p in plataformaOpcoesPara(s.plataforma)" :key="p" :value="p">{{ p }}</option>
+                  <option v-for="p in plataformaOpcoesPara(s.plataforma)" :key="p.value" :value="p.value">{{ p.label }}</option>
                 </select>
-                <span v-else :class="[canEdit ? 'cursor-pointer' : '', s.plataforma ? '' : 'text-muted-foreground']">{{ plataformaCanonica(s.plataforma) || 'Geral' }}</span>
+                <span v-else :class="[canEdit ? 'cursor-pointer' : '', s.plataforma ? '' : 'text-muted-foreground']">{{ plataformaRegraNome(s.plataforma) || 'Geral' }}</span>
               </td>
               <!-- Status Plataforma -->
               <td class="px-2 py-1 align-top" @click="startEdit(s, 'status_plataforma')">
@@ -4696,7 +4803,7 @@ async function aplicarStatusBling(c: Logistica) {
               @change="patchStatusField(s.id, { plataforma: ($event.target as HTMLSelectElement).value || null })"
             >
               <option value="">Geral (todas)</option>
-              <option v-for="p in plataformaOpcoesPara(s.plataforma)" :key="p" :value="p">{{ p }}</option>
+              <option v-for="p in plataformaOpcoesPara(s.plataforma)" :key="p.value" :value="p.value">{{ p.label }}</option>
             </select>
           </div>
           <div>
@@ -4848,7 +4955,7 @@ async function aplicarStatusBling(c: Logistica) {
             class="w-full rounded-md border bg-background px-2 py-1.5 text-sm"
           >
             <option value="">Geral (todas as plataformas)</option>
-            <option v-for="p in STATUS_PLATAFORMA_OPCOES" :key="p" :value="p">{{ p }}</option>
+            <option v-for="p in STATUS_PLATAFORMA_OPCOES" :key="p.value" :value="p.value">{{ p.label }}</option>
           </select>
         </div>
         <div>
@@ -5161,7 +5268,15 @@ async function aplicarStatusBling(c: Logistica) {
           </div>
           <div>
             <Label>Plataforma</Label>
-            <Input v-model="form.plataforma" placeholder="ex: Mercado Livre" :disabled="!canEdit" />
+            <select
+              v-model="form.plataforma"
+              :disabled="!canEdit"
+              data-campo="caso-plataforma"
+              class="flex h-9 w-full rounded-md border bg-background px-2 py-1 text-sm disabled:opacity-50"
+            >
+              <option value="">—</option>
+              <option v-for="p in casoPlataformaOpcoes" :key="p.value" :value="p.value">{{ p.label }}</option>
+            </select>
           </div>
           <div>
             <Label>Conta</Label>
