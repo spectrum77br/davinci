@@ -362,6 +362,16 @@ test('M-794 (review 3): another cell of a rule that is still saving opens when t
  assert.deepEqual(e.calls(`${ROTA}/${id(2)}`,'PATCH').map(c=>c.body),[{localizacao_contem:'correio'}]);
  assert.equal(d.querySelector('[data-pl-editor]')?.dataset.plEditor,'status_plataforma');
  d.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await settle();
+ // 1b) Mas se a pessoa faz outra coisa antes de a gravação terminar (abre o Layout), a célula não abre por cima.
+ f.hold(`${ROTA}/${id(2)}`);
+ await abre(2,'Localização','correio 2');
+ await clica(e.cell(2,'Status plataforma'));
+ await clica(d.querySelector('[data-pl-menu="layout"]'));
+ assert.ok(d.querySelector('[data-pl-menu-box="layout"]'),'o Layout abriu');
+ f.release(`${ROTA}/${id(2)}`);await espera();await settle(40);
+ assert.equal(d.querySelector('[data-pl-editor]'),null,'a célula pedida antes não abre');
+ assert.ok(d.querySelector('[data-pl-menu-box="layout"]'),'o Layout continua aberto');
+ await clica(d.querySelector('[data-pl-menu="layout"]'));
  // 2) A junção (M-793) tira a regra 2: a caixinha que esperava vai para a regra que ficou (a 1).
  e.r.patch=(pid,body)=>pid===id(2)?[200,{...e.r.regras.find(x=>x.id===id(1)),id:id(1),removidas:[id(2)],avisos:['Situação acrescentada na regra existente.']}]:[200,{...e.r.regras.find(x=>x.id===pid),...body,avisos:[],removidas:[]}];
  f.hold(`${ROTA}/${id(2)}`);
@@ -369,7 +379,7 @@ test('M-794 (review 3): another cell of a rule that is still saving opens when t
  const caixa=e.cell(2,'Chamado').querySelector('input');await clica(caixa);
  f.release(`${ROTA}/${id(2)}`);await espera();await settle(40);
  assert.deepEqual(e.calls(`${ROTA}/${id(2)}`,'PATCH').map(c=>c.body).slice(-1),[{localizacao_contem:'agência'}]);
- assert.equal(e.calls(`${ROTA}/${id(2)}`,'PATCH').length,2,'a caixinha não vai para a regra que saiu');
+ assert.deepEqual(e.calls(`${ROTA}/${id(2)}`,'PATCH').map(c=>c.body.localizacao_contem),['correio','correio 2','agência'],'a caixinha não vai para a regra que saiu');
  assert.deepEqual(e.calls(`${ROTA}/${id(1)}`,'PATCH').map(c=>Object.keys(c.body)),[['abrir_chamado']]);
  e.r.patch=null;
  // 3) Marcar o texto arrastando e soltar fora do campo: a célula continua aberta e nada grava.

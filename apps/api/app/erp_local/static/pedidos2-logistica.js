@@ -442,7 +442,10 @@ let plApertado=false;
 const plCelulaAberta=()=>plNaTela()&&!!plEditando&&plEditando.coluna!=='situacao';
 // O botão apertado DENTRO do campo (marcar o texto arrastando e soltar fora): o clique que vem disso não fecha a célula.
 let plApertadoNoCampo=false;
-document.addEventListener('pointerdown',e=>{plApertado=true;plApertadoNoCampo=!!e.target?.closest?.('[data-pl-editor]');},true);
+// O "abrir depois" (plAbrirDepois) vale só até a próxima ação da pessoa: outro clique ou tecla cancela (não rouba o menu,
+// a busca nem a janela que ela abriu enquanto a regra gravava).
+document.addEventListener('pointerdown',e=>{plApertado=true;plAbrirDepois=null;plApertadoNoCampo=!!e.target?.closest?.('[data-pl-editor]');},true);
+document.addEventListener('keydown',()=>{plAbrirDepois=null;},true);
 document.addEventListener('pointercancel',()=>{plApertado=false;plApertadoNoCampo=false;},true);
 document.addEventListener('click',e=>{
  if(!plCelulaAberta()||e.target?.closest?.('[data-pl-editor],dialog')||plApertadoNoCampo)return;
