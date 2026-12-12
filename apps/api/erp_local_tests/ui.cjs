@@ -9661,7 +9661,7 @@ test('M-300 item 1: Transferir com os dois lados lançados — a origem diminui,
  assert.deepEqual([c.cell('a900.cd'),c.cell('a900.sp')],['20','15']);assert.equal(c.lines().filter(l=>l[4]).length,0);assert.deepEqual(c.saved(),{entries:{},groups:{}});
 });
 
-test('M-300 item 4: a rota leve — a marca antes do /state; troca no lugar só os números que vieram (a lista, o painel relido e o Estoque produto dos Anúncios), sem redesenhar nem ler o /state: foco, menu, janela e a linha ficam',async()=>{
+test('M-300 item 4: a rota leve — a marca antes do /state; troca no lugar só os números que vieram (a lista e o painel relido; M-710: o Estoque produto dos Anúncios é o do servidor e fica), sem redesenhar nem ler o /state: foco, menu, janela e a linha ficam',async()=>{
  const c=await m300Page({marca:false,anuncios:[m300Anuncio('mala.sucata',54)]});
  const d=c.document,from=c.calls.length;
  await c.run('refresh()');
@@ -9683,13 +9683,14 @@ test('M-300 item 4: a rota leve — a marca antes do /state; troca no lugar só 
  assert.deepEqual(c.facts(),['54','3','51','0','51'],'o painel relido');
  assert.equal(c.called('/api/erp-local/state').length,states,'sem ler o /state');assert.equal(c.called('/api/erp-local/stock-movements').length,moves+1);
  assert.equal(c.cell('dg019.ra'),'95','o resto não muda');
- // A aba Anúncios: o Estoque produto do anúncio vinculado troca no lugar.
+ // A aba Anúncios: M-710 (10/12/2026) — o Estoque produto é a soma do servidor; o lançamento ao vivo não o muda (o
+ // número novo vem na leitura seguinte da lista), e a linha fica no lugar, sem reler a lista.
  d.getElementById('p2-include-dialog').remove();
  d.querySelector('[data-products-view=listings]').click();await tick(20);
  const anuCellOf=()=>{const t=d.querySelector('table.lst-grid'),i=[...t.querySelectorAll('thead th')].findIndex(th=>th.dataset.column==='estoque_produto');return t.querySelector('tbody tr').children[i];};
  assert.equal(anuCellOf().textContent,'54');const tr=anuCellOf().closest('tr');
  c.w.launch('mala.sucata',-4);await c.tickAt(5000);
- assert.equal(anuCellOf().textContent,'47');assert.equal(anuCellOf().closest('tr'),tr);
+ assert.equal(anuCellOf().textContent,'54');assert.equal(anuCellOf().closest('tr'),tr);
  assert.equal(c.called('/api/erp-local/anuncios').length,1,'sem reler a lista de anúncios');
 });
 

@@ -956,6 +956,17 @@ header .header-actions #product-edit-aviso.is-solto{position:fixed;z-index:95;to
 .lst-grid .lst-col-sku_anuncio,.lst-grid .lst-col-sku_produto{width:200px}
 .lst-grid .lst-col-estoque_anuncio,.lst-grid .lst-col-estoque_produto{width:110px}
 .lst-grid .lst-col-situacao{width:120px}
+/* M-710 (10/12/2026): Estoque Flex e Flex com 110px, centradas como as outras; Estoque produto e Estoque Flex
+   negativos em vermelho. O "Filtrar" da barra com os títulos dos grupos (ESTOQUE FLEX, FLEX) na letra pequena
+   cinza dos grupos do Pedidos 2 (.pv-menu-grupo), em maiúsculas, e o traço antes do segundo. Dentro do DaVinci
+   (o padrão das tabelas), a 1ª coluna à esquerda, como o "Pedido marketplace" do Pedidos 2; a linha vazia
+   ("Nenhum anúncio…") continua no centro. O Produto x Anúncio (.pxa-grid) fica como está. */
+.lst-grid .lst-col-estoque_flex,.lst-grid .lst-col-flex{width:110px}
+.lst-grid>tbody>tr>td.lst-neg{color:rgb(185,28,28)}
+.lst-menu-grupo{padding:6px 4px 2px;font-size:11px;font-weight:600;line-height:16px;letter-spacing:.02em;text-transform:uppercase;color:rgb(107,114,128)}
+.lst-menu-grupo:first-child{padding-top:2px}
+.catalog-bar .lst-menu .lst-menu-grupo~.lst-menu-grupo{margin-top:4px;padding-top:6px;border-top:.75px solid rgb(229,231,235)}
+@media screen{:root[data-tema] .lst-grid:not(.pxa-grid)>thead>tr>th:first-child,:root[data-tema] .lst-grid:not(.pxa-grid)>tbody>tr>td:first-child:not(.empty){text-align:left}}
 .lst-grid .lst-in{display:inline-flex;align-items:baseline;justify-content:center;max-width:100%;min-width:0;vertical-align:middle}
 .lst-grid .lst-open{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;padding:0;border:0;border-radius:0;background:none;font:inherit;color:inherit;cursor:pointer;box-shadow:none}
 .lst-grid .lst-open:hover{color:var(--tema-texto);text-decoration:underline;filter:none}

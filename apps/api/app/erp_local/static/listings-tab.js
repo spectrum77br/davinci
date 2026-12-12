@@ -11,14 +11,14 @@
 // produto-anuncio.js (productAdsPage) e usa a mesma barra, o mesmo Layout, o mesmo Excel e o mesmo
 // Atualizar daqui (lstBar, lstLayoutMenu, os cliques data-lst-… e atualizarBotao/atualizarFaixa).
 let productsView='products';
-// 02/12/2026: o Flex (flex-tab.js) mora DENTRO da aba Anúncios, numa linha de vistas logo abaixo
-// (Todos os anúncios · Anúncios Flex · Pedidos Flex — flexSubTabs), só para quem vê o Flex no DaVinci
-// (GET /api/flex/acesso). Por dentro as duas vistas do Flex continuam sendo productsView 'flex'; na
-// navegação de cima quem fica marcada é "Anúncios".
+// M-710 (10/12/2026): a linha de vistas "Todos os anúncios | Anúncios Flex" e a vista Anúncios Flex saíram (pedido
+// do dono: "Exclua a subaba Anúncios Flex, pois todas as informações ficarão em Anúncios"): a tabela abre direto.
+// O Flex de cada anúncio está nas colunas Estoque Flex e Flex daqui, só para quem vê o Flex (GET /api/flex/acesso,
+// flex-tab.js). O acesso continua sendo lido aqui (productViewTabs), como antes.
 // M-256 (02/12/2026): "Movimentação" depois de "Produtos" (product-movement.js, com estado e cliques próprios).
 // 07/12/2026 (M-634): e "Conferência" logo depois dela (product-conferencia.js).
 const productViews=[['listings','Anúncios'],['product_ads','Produto x Anúncio'],['products','Produtos'],['movimentacao','Movimentação'],['conferencia','Conferência']];
-const productViewOn=id=>productsView===id||(id==='listings'&&productsView==='flex');
+const productViewOn=id=>productsView===id;
 // M-718 (10/12/2026): e "Gerente" depois de "Conferência", para quem tem a permissão das tarefas da Vendas
 // (gerente.js: gerenteAbaVisivel).
 const productViewsDaPessoa=()=>typeof gerenteAbaVisivel==='function'&&gerenteAbaVisivel()?[...productViews,[GERENTE_VIEW,'Gerente']]:productViews;
@@ -28,11 +28,16 @@ function productViewTabs(){if(typeof flexAcessoEnsure==='function')flexAcessoEns
 // (a mesma do .lst-col-<chave> do bling-layout.css). Abre com 9: sem Equipe e sem os dois nomes. A
 // Situação tem 120 (eram 100) desde 30/11: "Nada a vincular" não cabia inteiro. M-274 (03/12/2026): "Código do
 // anúncio" e "Código do produto" no lugar de "SKU do…" (cabeçalho, Layout e Excel); as chaves não mudam.
+// M-710 (10/12/2026): Estoque Flex e Flex entre Estoque produto e Situação (14 colunas), 110px, marcadas de
+// fábrica, só para quem vê o Flex (anuFlexVe): para os outros a tabela, o Layout e o Excel seguem com as 12.
 const anuColumns=[
  ['plataforma','Plataforma',110],['conta','Conta',110],['equipe','Equipe',72],['anuncio','Anúncio',140],['variacao','Anúncio variação',140],
  ['nome_anuncio','Nome do anúncio',240],['nome_produto','Descrição do produto',240],['sku_anuncio','Código do anúncio',200],['sku_produto','Código do produto',200],
- ['estoque_anuncio','Estoque anúncio',110],['estoque_produto','Estoque produto',110],['situacao','Situação',120],
+ ['estoque_anuncio','Estoque anúncio',110],['estoque_produto','Estoque produto',110],['estoque_flex','Estoque Flex',110],['flex','Flex',110],['situacao','Situação',120],
 ].map(([key,label,width])=>({key,label,width}));
+const ANU_FLEX_COLUNAS=new Set(['estoque_flex','flex']);
+const anuFlexVe=()=>typeof flexAcesso!=='undefined'&&flexAcesso.ok===true;
+const anuColunasDeFabrica=()=>anuFlexVe()?anuColumns:anuColumns.filter(c=>!ANU_FLEX_COLUNAS.has(c.key));
 const ANU_COLUMNS_KEY='erp.produtos2.anuncios.colunas',anuHiddenByDefault=new Set(['equipe','nome_anuncio','nome_produto']);
 // A escolha de colunas fica neste navegador ({chave: true/false}); sem navegador que guarde, o padrão.
 let anuColumnChoice=null;
@@ -45,17 +50,22 @@ function anuColumnSet(keys,shown){
  try{localStorage.setItem(ANU_COLUMNS_KEY,JSON.stringify(Object.fromEntries(anuColumns.map(c=>[c.key,anuColumnShown(c.key)]))));}catch(_){}
 }
 // M-467 (04/12/2026): a ordem das colunas é a da pessoa, pelo menu Layout (app.js, ordemLista): tabela, Layout e Excel.
-const ANU_ORDEM={attr:'data-lst-ordem',colunas:['erp.produtos2.anuncios.colunas_ordem',()=>anuColumns],desenhar:foco=>{anuRender();anuRefocus(foco);}};
+const ANU_ORDEM={attr:'data-lst-ordem',colunas:['erp.produtos2.anuncios.colunas_ordem',anuColunasDeFabrica],desenhar:foco=>{anuRender();anuRefocus(foco);}};
 const anuVisibleColumns=()=>ordemLista(ANU_ORDEM).filter(c=>anuColumnShown(c.key));
 
 // Filtros: cada um guarda o que foi DESMARCADO (tudo marcado = sem filtro; nada marcado = nenhuma
 // linha, sem perguntar ao ERP). Plataforma, Contas e Equipes são os botões da barra e também o
 // "Filtrar" dessas colunas no Layout (o mesmo estado). Não ficam guardados: zeram ao recarregar.
 // Só a Situação tem outro "sem filtro" (ANU_NEUTRO): "Nada a vincular" desmarcado, como a lista abre.
-const anuFilterNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação',estoque_anuncio:'Estoque anúncio',virtual:'Estoque virtual',estoque_produto:'Estoque produto'};
+const anuFilterNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação',estoque_anuncio:'Estoque anúncio',virtual:'Estoque virtual',estoque_produto:'Estoque produto',estoque_flex:'Estoque Flex',flex:'Flex'};
 const ANU_STOCK=[['negativo','Negativo'],['positivo','Positivo'],['zerado','Zerado']];
+// M-710: as opções do Estoque Flex e do Flex (as chaves do ERP, M-709), em A–Z. São o botão "Filtrar" da barra
+// e também o "Filtrar" dessas duas colunas no Layout (o mesmo estado).
+const ANU_FLEX_ESTOQUE=[['com_estoque','Com estoque'],['sem_flex','Sem Flex'],['zerado','Zerado']];
+const ANU_FLEX=[['ativado','Ativado'],['desativado','Desativado'],['sem_flex','Sem Flex']];
+const ANU_FLEX_FILTROS=['estoque_flex','flex'];
 // O "Filtrar" de cada coluna no Layout; no Estoque anúncio, à parte, Com/Sem virtual (item 8).
-const anuLayoutFilters={plataforma:['plataforma'],conta:['conta'],equipe:['equipe'],sku_anuncio:['codigo_anuncio'],sku_produto:['codigo_produto'],estoque_anuncio:['estoque_anuncio','virtual'],estoque_produto:['estoque_produto'],situacao:['situacao']};
+const anuLayoutFilters={plataforma:['plataforma'],conta:['conta'],equipe:['equipe'],sku_anuncio:['codigo_anuncio'],sku_produto:['codigo_produto'],estoque_anuncio:['estoque_anuncio','virtual'],estoque_produto:['estoque_produto'],estoque_flex:['estoque_flex'],flex:['flex'],situacao:['situacao']};
 const ANU_PLATFORMS={aliexpress:'AliExpress',amazon:'Amazon',carrefour:'Carrefour',magalu:'Magalu',ml:'Mercado Livre',netshoes:'Netshoes',shein:'Shein',shopee:'Shopee',temu:'Temu',tiktok:'TikTok'};
 // Situação (30/11): quem decide é o ERP. "Avulso" = SKU genérico ("xx" e um número: xx1, xx2…), não é
 // para vincular; "Nada a vincular" = nada a fazer agora (encerrado na loja, não publicado na Magalu, sem
@@ -89,6 +99,8 @@ function anuOptions(key){
  if(key==='equipe')return anuLists.equipes.map(e=>[String(e),String(e)]);
  if(key==='situacao')return ANU_SITUACOES;
  if(key==='virtual')return [['com','Com virtual'],['sem','Sem virtual']];
+ if(key==='estoque_flex')return ANU_FLEX_ESTOQUE;
+ if(key==='flex')return ANU_FLEX;
  return ANU_STOCK;
 }
 // As contas das duas abas: lstChecked/lstFilterOn/lstNothing valem para qualquer aba (t = o objeto
@@ -103,8 +115,9 @@ const anuNothing=()=>lstNothing(anuTab);
 // M-359 (03/12/2026): Código do produto e Estoque produto pelo NÚMERO (o código sem a tag de envio de cada peça).
 // O ERP não tem a lista Tag de envio: a tela manda as tags que Cadastros respondeu (numeroTags, product-number.js)
 // nos pedidos da lista, do Excel e do Filtrar, e cada linha volta com produto_numero e o "SKU diferente" já pelo
-// número; a soma de todas as tags que aparece é sempre a da função única (anuWithOverlay). Sem as tags, ou sem
-// produto_numero na resposta, tudo como antes (pelo código).
+// número. Sem as tags, ou sem produto_numero na resposta, o Código do produto como antes (pelo código).
+// M-710 (10/12/2026): o Estoque produto não é mais somado aqui: é o número do servidor (M-709, a soma do Estoque de
+// venda de todos os armazéns, com ou sem as tags), como veio na linha.
 // 11/12/2026 (Marco: as 3 equipes de venda veem os anúncios aqui para vincular): fora do nível completo (nivel.js),
 // as duas abas são as mesmas e só muda de onde vem a leitura: o navegador não fala com o ERP, quem lê é a API do
 // DaVinci (/api/estoque-anuncios/*, a permissão `produtos`). Os produtos (nome, situação e saldo: o que as abas
@@ -144,11 +157,6 @@ function anuTagsEsperar(){
  }
  return anuTagsVindo;
 }
-// A soma do Disponível de todos os códigos do número deste código (código que a lista ainda não tem: pelo número).
-function anuNumberStock(sku){
- const {porCodigo,grupos}=produtosPorNumero(),numero=numeroDoCodigo(sku),g=porCodigo.get(anuNorm(sku))||grupos.find(x=>x.numero===numero);
- return g?numeroSaldos(g).total.disponivel:null;
-}
 // O que já estava marcado no Filtrar do Código do produto quando as tags chegaram (ou mudaram) passa para o número.
 let anuCodTags='';
 function anuCodTagsSync(){
@@ -161,7 +169,11 @@ function anuCodTagsSync(){
 function anuParams(){
  anuCodTagsSync();
  const p=anuPorNumero(new URLSearchParams()),q=anuQuery.trim().slice(0,LST_QUERY_MAX);if(q)p.set('q',q);
- for(const key of Object.keys(anuOff))if(anuFilterOn(key))p.set(key,anuChecked(key).join(','));
+ // M-710: o Estoque produto da coluna, do Filtrar e do Excel é o Estoque de venda do servidor (M-709, a soma de
+ // todos os armazéns): sem este parâmetro o servidor dá a conta de antes (M-359), para a tela antiga.
+ p.set('estoque_de_venda','1');
+ // M-710: os filtros do Flex só valem para quem vê o Flex.
+ for(const key of Object.keys(anuOff))if(anuFilterOn(key)&&(anuFlexVe()||!ANU_FLEX_FILTROS.includes(key)))p.set(key,anuChecked(key).join(','));
  // M-274: o modo e os códigos (um por linha), só com o filtro ligado.
  for(const [key,c] of Object.entries(anuCodigos))if(anuCodOn(c)){p.set(`${key}_modo`,c.modo);p.set(key,anuCodTexto(c.lista));}
  return p;
@@ -193,8 +205,10 @@ async function anuLoad(key){
  anuLoading=false;anuError=error;
  if(d){
   anuData=d;
+  for(const r of d.rows)if(r&&typeof r==='object')anuDoServidor.set(r,anuVendaDe(r));
   anuLists={plataformas:Array.isArray(d.plataformas)?d.plataformas:anuLists.plataformas,contas:Array.isArray(d.contas)?d.contas:anuLists.contas,equipes:Array.isArray(d.equipes)?d.equipes.map(String):anuLists.equipes};
   anuOverlayPrune(d.copia?.captured_at);
+  anuVendaReler();
   // A lista encolheu (outra cópia) e a página passou do fim: a última que existe.
   const total=Number(d.total||0);if(total>0&&anuOffset>=total){anuOffset=Math.floor((total-1)/ANU_PAGE)*ANU_PAGE;anuKey=null;}
  }
@@ -213,14 +227,22 @@ function anuOverlayPrune(captured){
  const t=Date.parse(captured||'');if(!t)return;
  for(const [key,o] of anuOverlay)if(captured!==o.copia&&t>o.at)anuOverlay.delete(key);
 }
+// M-710 (10/12/2026): os números do servidor de cada linha (M-709): Estoque produto (a soma do Estoque de venda de
+// todos os armazéns), sem registro no Estoque, o armazém e o Estoque Flex da conta, o Flex e o Flex lido na loja.
+// Valem como vieram na leitura da lista: o que a aba Produtos troca ao vivo na linha (anuStockPaint, product-stock.js,
+// que põe o Disponível do código) não vale aqui. Mudam com a próxima leitura da lista (o state novo, o Atualizar, outra
+// página ou filtro) e, na linha vinculada ou desfeita agora, com a resposta de GET /api/erp-local/anuncios/venda,
+// guardada na sobreposição (campos.venda).
+const ANU_VENDA=['estoque_produto','sem_registro_estoque','armazem_flex','estoque_flex','flex','flex_loja'];
+const anuVendaDe=r=>Object.fromEntries(ANU_VENDA.map(k=>[k,k==='sem_registro_estoque'?r[k]===true:r[k]??null]));
+const anuDoServidor=new WeakMap();
 function anuWithOverlay(r){
- const o=anuOverlay.get(r.chave_id),l=o?{...r,...o.campos}:r;
- // M-359: na lista por número, toda linha (a lida e a do vínculo feito ou desfeito agora) tem o número, a soma e a
- // marca da função única: um número, uma soma só, a mesma de Estoque › Produtos e a que muda ao vivo. Fora do
- // "Vinculado" (sem vínculo, ou ainda preso a um produto excluído), sem número e sem soma.
+ const o=anuOverlay.get(r.chave_id),l={...r,...anuDoServidor.get(r),...(o?{...o.campos,...o.campos.venda}:{})};
+ // M-359: na lista por número, toda linha (a lida e a do vínculo feito ou desfeito agora) tem o número e a marca da
+ // função única. Fora do "Vinculado" (sem vínculo, ou ainda preso a um produto excluído), sem número.
  if(r.produto_numero===undefined)return l;
  const sku=l.situacao==='Vinculado'&&l.produto_sku||'',numero=numeroDoCodigo(sku);
- return {...l,produto_numero:numero,estoque_produto:sku?anuNumberStock(sku):null,sku_diferente:l.sku_diferente&&numeroDoCodigo(l.sku_anuncio)!==numero};
+ return {...l,produto_numero:numero,sku_diferente:l.sku_diferente&&numeroDoCodigo(l.sku_anuncio)!==numero};
 }
 const anuRows=()=>(anuData?.rows||[]).map(anuWithOverlay);
 // A linha como o ERP deu (a cópia), sem o que mudou agora na tela.
@@ -229,8 +251,6 @@ const anuRowOf=chave=>{const r=anuCopyRow(chave);return r&&anuWithOverlay(r);};
 const anuNum=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
 const anuSel=v=>String(v).replace(/["\\]/g,'\\$&');
 const anuAnchor=(chave,tipo)=>`[data-lst-anchor="${anuSel(`${chave}|${tipo}`)}"]`;
-// O Estoque produto de um SKU = o número da coluna Estoque da lista de Produtos (productAvailable); por número, anuNumberStock.
-function anuProductStock(sku){const p=erpProdutos().find(x=>x.sku===sku);return !p||p.kind==='service'?null:productAvailable(p);}
 
 // Células: centradas com a linha à esquerda (os nomes à esquerda), códigos e SKUs em letra de máquina,
 // texto longo com "…" e a dica, vazio "—".
@@ -316,7 +336,10 @@ function anuCell(c,r){
   case 'sku_anuncio':return anuText(r.sku_anuncio,'lst-code');
   case 'sku_produto':return anuSkuCell(r);
   case 'estoque_anuncio':return anuStockCell(r);
-  case 'estoque_produto':{const n=anuNum(r.estoque_produto);return anuText(n===null?'':qty(n));}
+  // M-710: Estoque produto e Estoque Flex, os números do servidor; negativo em vermelho, sem número "—" (no Estoque
+  // Flex, a conta sem Flex). Flex: "Ativado" ou "Desativado", texto simples; a dica, o Flex lido na loja.
+  case 'estoque_produto':case 'estoque_flex':{const n=anuNum(r[c.key]);return anuText(n===null?'':qty(n),n!==null&&n<0?'lst-neg':'');}
+  case 'flex':{const t=r.flex===null||r.flex===undefined?'':String(r.flex),loja=r.flex_loja?`Hoje na loja: ${r.flex_loja}`:'';return `<td${anuTip(loja)}>${t?esc(t):ANU_DASH}</td>`;}
   // No "Nada a vincular", o motivo que o ERP deu vai escrito embaixo, em letra discreta (e na dica).
   case 'situacao':return r.situacao===ANU_NADA&&r.motivo?`<td class="lst-motivo"${anuTip(`${r.motivo}.`)}>${esc(r.situacao)}<span class="lst-mark" data-lst-motivo>${esc(r.motivo)}</span></td>`:anuText(r.situacao);
  }
@@ -344,7 +367,8 @@ function anuPager(){return lstPager(anuOffset,Number(anuData?.total||0),ANU_PAGE
 //   [[valor,texto]], layoutFilters ({coluna: [chaves do "Filtrar"]}) e, se a aba tiver, neutral
 //   ({chave: [o desmarcado que vale como "sem filtro"]}); query() e search(texto);
 //   changed() (um filtro mudou: volta à 1ª página); page(passo); excel(), excelBusy() e excelTitle;
-//   retry(); minWidth() (a largura mínima da tabela, em px).
+//   retry(); minWidth() (a largura mínima da tabela, em px); filtrar() (M-710, só a aba Anúncios: o botão
+//   "Filtrar" da barra, anuFiltrarMenu).
 const lstT=()=>productsView==='product_ads'&&typeof pxaTab!=='undefined'?pxaTab:anuTab;
 // Os desenhos e cliques daqui valem só nas duas abas de anúncios (M-256: não na Produtos, no Flex nem na
 // Movimentação, que têm os seus).
@@ -448,18 +472,29 @@ function lstLayoutMenu(t){
  const menu=open?`<div class="catalog-bar-menu p2-layout-menu lst-menu" data-lst-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-lst-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-layout-none>Limpar</button>${ordemOriginal(t.ordem)}</div><div class="p2-layout-options">${t.columns.map(row).join('')}</div></div>`:'';
  return `<div class="catalog-bar-filter" data-lst-menu-wrap><button type="button" class="catalog-bar-button${lstLayoutFiltered(t)?' is-filtered':''}" data-lst-menu="layout" aria-haspopup="true" aria-expanded="${open}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
 }
-// A barra: Buscar | Plataforma | Contas | Equipes | Layout | Excel | Atualizar | contador. `atualizar` é
-// o atualizarBotao(escopo, contas visíveis da aba). A busca vai até 300 letras, o mesmo que o ERP
-// aceita (o nome do anúncio inteiro, colado da coluna, cabe: o maior do DaVinci tem 189).
+// M-710 item 6 (10/12/2026): o "Filtrar" da aba Anúncios — os grupos ESTOQUE FLEX (Com estoque, Sem Flex, Zerado) e
+// FLEX (Ativado, Desativado, Sem Flex), em A–Z, com caixinhas e um "Marcar todas · Limpar" para os dois. É o mesmo
+// estado do "Filtrar" das colunas Estoque Flex e Flex no Layout (anuOff); ligado, o botão fica cheio da cor do tema
+// (.is-filtered). Só para quem vê o Flex: sem os grupos, sem o botão.
+function anuFiltrarMenu(){
+ if(!anuFlexVe())return '';
+ const open=anuMenu==='filtrar',on=ANU_FLEX_FILTROS.some(anuFilterOn);
+ const grupo=key=>`<div class="lst-menu-grupo" data-lst-filtrar-grupo="${key}">${esc(anuFilterNames[key])}</div>${lstOptionBoxes(anuTab,key,anuOptions(key))}`;
+ const menu=open?`<div class="catalog-bar-menu lst-menu lst-filtrar" data-lst-menu-box="filtrar" role="group" aria-label="Filtrar"><div class="catalog-bar-menu-head"><button type="button" data-lst-filtrar-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-filtrar-none>Limpar</button></div><div class="catalog-bar-options">${ANU_FLEX_FILTROS.map(grupo).join('')}</div></div>`:'';
+ return `<div class="catalog-bar-filter" data-lst-menu-wrap><button type="button" class="catalog-bar-button${on?' is-filtered':''}" data-lst-menu="filtrar" aria-haspopup="true" aria-expanded="${open}">Filtrar${catalogBarIcons.down}</button>${menu}</div>`;
+}
+// A barra: Buscar | Plataforma | Contas | Equipes | Filtrar (M-710, só a aba Anúncios: t.filtrar) | Layout | Excel |
+// Atualizar | contador. `atualizar` é o atualizarBotao(escopo, contas visíveis da aba). A busca vai até 300 letras, o
+// mesmo que o ERP aceita (o nome do anúncio inteiro, colado da coluna, cabe: o maior do DaVinci tem 189).
 const LST_QUERY_MAX=300;
 function lstBar(t,count,atualizar){
- return `<form id="${t.barId}" class="catalog-bar" role="search" data-lst-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-lst-focus="q" value="${esc(t.query())}" maxlength="${LST_QUERY_MAX}" placeholder="Buscar por SKU ou descrição..." aria-label="Buscar por SKU ou descrição" autocomplete="off"></label>${['plataforma','conta','equipe'].map(k=>lstFilterMenu(t,k)).join('')}${lstLayoutMenu(t)}<button type="button" class="catalog-bar-button" data-lst-excel ${t.excelBusy()?'disabled':''} title="${esc(t.excelTitle)}">${catalogBarIcons.download}Excel</button>${atualizar}<div class="catalog-bar-end"><span class="catalog-bar-count" data-lst-count>${count}</span></div></form>`;
+ return `<form id="${t.barId}" class="catalog-bar" role="search" data-lst-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-lst-focus="q" value="${esc(t.query())}" maxlength="${LST_QUERY_MAX}" placeholder="Buscar por SKU ou descrição..." aria-label="Buscar por SKU ou descrição" autocomplete="off"></label>${['plataforma','conta','equipe'].map(k=>lstFilterMenu(t,k)).join('')}${t.filtrar?.()||''}${lstLayoutMenu(t)}<button type="button" class="catalog-bar-button" data-lst-excel ${t.excelBusy()?'disabled':''} title="${esc(t.excelTitle)}">${catalogBarIcons.download}Excel</button>${atualizar}<div class="catalog-bar-end"><span class="catalog-bar-count" data-lst-count>${count}</span></div></form>`;
 }
 function lstFilterChanged(t,focus){t.changed();anuRender();anuRefocus(focus);}
 // A aba Anúncios no formato de lstT().
 const anuTab={
  escopo:'anuncios',barId:'anuncios-bar',ordem:ANU_ORDEM,get columns(){return ordemLista(ANU_ORDEM);},filterNames:anuFilterNames,layoutFilters:anuLayoutFilters,off:anuOff,neutral:ANU_NEUTRO,codes:anuCodigos,
- options:anuOptions,shown:anuColumnShown,set:anuColumnSet,
+ options:anuOptions,shown:anuColumnShown,set:anuColumnSet,filtrar:anuFiltrarMenu,
  query:()=>anuQuery,search(value){anuQuery=value;anuOffset=0;if(anuOnTab())anuRender();},
  changed(){anuOffset=0;},page(step){anuOffset=Math.max(0,anuOffset+ANU_PAGE*step);},
  excel:()=>anuExcel(),excelBusy:()=>anuExcelBusy,excelTitle:'Baixar a lista inteira como está (Layout, filtros e busca)',
@@ -493,17 +528,19 @@ function listingsPage(){
  const d=anuData,cols=anuVisibleColumns();
  const aviso=d?.copia?.aviso?`<p class="lst-aviso" role="note">${esc(d.copia.aviso)}</p>`:'';
  const erro=anuError?`<p class="lst-erro" role="alert">${esc(anuError)} <button type="button" class="lst-link" data-lst-retry>Tentar de novo</button></p>`:'';
- return `<section class="native-list anuncios-list">${typeof flexSubTabs==='function'?flexSubTabs():''}${anuBar()}${atualizarFaixa('anuncios')}${anuFora()}${aviso}${erro}${anuTable(anuRows(),cols)}${anuPager()}${anuPopHtml()}</section>`;
+ return `<section class="native-list anuncios-list">${anuBar()}${atualizarFaixa('anuncios')}${anuFora()}${aviso}${erro}${anuTable(anuRows(),cols)}${anuPager()}${anuPopHtml()}</section>`;
 }
 
 // M-162 item 10: o Excel leva a lista inteira como está (todas=1 com a busca e os filtros), nas colunas
-// do Layout, com as mudanças feitas agora na tela (a sobreposição); estoques como número.
+// do Layout, com as mudanças feitas agora na tela (a sobreposição); estoques como número. M-710: Estoque Flex
+// como número e Flex como texto; o Estoque produto do código sem registro no Estoque, "Sem registro no Estoque".
 function anuExcelValue(key,r){
  const linked=r.situacao==='Vinculado';
  if(key==='plataforma')return r.plataforma_nome||ANU_PLATFORMS[r.plataforma]||r.plataforma||'';
  if(key==='nome_produto')return linked?r.produto_nome||'':'';
  if(key==='sku_produto')return linked?r.produto_numero||r.produto_sku||'':'';
- if(key==='estoque_anuncio'||key==='estoque_produto')return anuNum(r[key]);
+ if(key==='estoque_produto'&&r.sem_registro_estoque===true)return 'Sem registro no Estoque';
+ if(key==='estoque_anuncio'||key==='estoque_produto'||key==='estoque_flex')return anuNum(r[key]);
  return r[key]===null||r[key]===undefined?'':String(r[key]);
 }
 async function anuExcel(){
@@ -840,7 +877,32 @@ function anuLinkedFields(row,v){
   link_id:v.id??null,origem:v.origem??null,estoque_anuncio:v.stock??row.estoque_anuncio,estoque_fonte:'enviado',last_sync_status:v.last_sync_status??null,last_sync_at:v.last_sync_at??null,
   virtual_ligado:v.estoque_virtual_ligado===undefined?!!row.virtual_ligado:!!v.estoque_virtual_ligado,virtual:v.estoque_virtual===undefined?row.virtual:v.estoque_virtual,
   sku_diferente:!manual&&!!v.external_sku&&!!sku&&String(v.external_sku).trim().toLowerCase()!==String(sku).trim().toLowerCase(),
-  desfeito_a_mao:false,antes_sku:v.produto_situacao==='E'?sku:null,estoque_produto:sku?anuProductStock(sku):null,motivo:null};
+  desfeito_a_mao:false,antes_sku:v.produto_situacao==='E'?sku:null,motivo:null};
+}
+// M-710: os números do servidor da linha vinculada ou desfeita agora (Estoque produto, Estoque Flex e Flex, os
+// mesmos da lista: GET /api/erp-local/anuncios/venda, só lê), na sobreposição (campos.venda). O Flex lido na loja é
+// do anúncio e fica o da cópia. null = sem resposta do ERP: na gravação os três ficam "—"; na releitura, ficam os de antes.
+const ANU_VENDA_VAZIA={estoque_produto:null,sem_registro_estoque:false,estoque_flex:null,flex:null};
+async function anuVendaLer(row,campos){
+ const sku=campos.situacao==='Vinculado'&&campos.produto_sku||'';
+ try{
+  const p=new URLSearchParams({produto_sku:String(sku),integration_id:String(row.chave?.integration_id??row.integration_id??'')});
+  const r=await fetch('/api/erp-local/anuncios/venda?'+p,{headers:{Accept:'application/json'}}),d=r.ok?await r.json().catch(()=>null):null;
+  if(!d||typeof d!=='object')return null;
+  return {estoque_produto:anuNum(d.estoque_produto),sem_registro_estoque:d.sem_registro_estoque===true,armazem_flex:d.armazem_flex??null,estoque_flex:anuNum(d.estoque_flex),flex:d.flex??null};
+ }catch(_){return null;}
+}
+// A cada leitura da lista (o state novo, o Atualizar, outra página), as linhas da página vinculadas ou desfeitas agora
+// releem os números delas: os da lista e os delas são da mesma hora. Uma volta de cada vez; um desenho no fim.
+let anuVendaSeq=0;
+async function anuVendaReler(){
+ const seq=++anuVendaSeq,vez=(anuData?.rows||[]).map(r=>[r,anuOverlay.get(r.chave_id)]).filter(([,o])=>o?.campos?.venda);
+ if(!vez.length)return;
+ const lidas=await Promise.all(vez.map(([r,o])=>anuVendaLer(r,{...r,...o.campos})));
+ if(seq!==anuVendaSeq)return;
+ let mudou=false;
+ vez.forEach(([r,o],i)=>{if(lidas[i]&&anuOverlay.get(r.chave_id)===o){o.campos.venda=lidas[i];mudou=true;}});
+ if(mudou&&anuOnTab())anuRender();
 }
 const anuNotes=r=>[...new Set([r?.aviso,...(Array.isArray(r?.avisos)?r.avisos:[])].filter(Boolean).map(String))];
 // Cada gravação envia o estoque na hora (EnvioOut da rota): fora o "ok", a mensagem diz que o número não
@@ -867,6 +929,7 @@ async function anuLink(row,item,{focus=false}={}){
   const v=r.vinculo||{},campos=anuLinkedFields(row,v);
   // Quem decide a lista é o ERP, pela cópia: até a próxima, este anúncio ainda é "Nada a vincular" para ele.
   const fora=campos.situacao==='Vinculado'&&copia.situacao===ANU_NADA;
+  campos.venda=await anuVendaLer(row,campos)??ANU_VENDA_VAZIA;
   anuOverlaySet(row,campos,v.updated_at||v.origem_em);
   const envio=anuEnvioNote(r.envio);
   message([`Vinculado a ${v.produto_sku||item.sku}${v.origem==='manual'?' (manual)':''}.`,...anuNotes(r),...(envio?[envio.texto]:[]),...(fora?[ANU_FORA_VINCULADO]:[])].join(' '),!!envio?.erro);
@@ -880,7 +943,7 @@ async function anuUnlink(row,{focus=false}={}){
  try{
   const k=row.chave,r=await davinciPost('/api/vinculos/manual/desfazer',{integration_id:k.integration_id,external_id:k.external_id,variation_id:anuVariation(k.variation_id)});
   const v=r.vinculo;
-  const campos=v?anuLinkedFields(row,v):{situacao:'Sem vínculo',motivo:null,produto_id:null,produto_sku:null,produto_nome:null,produto_situacao:null,link_id:null,origem:null,sku_diferente:false,virtual_ligado:false,virtual:null,antes_sku:null,estoque_produto:null,
+  const campos=v?anuLinkedFields(row,v):{situacao:'Sem vínculo',motivo:null,produto_id:null,produto_sku:null,produto_nome:null,produto_situacao:null,link_id:null,origem:null,sku_diferente:false,virtual_ligado:false,virtual:null,antes_sku:null,
    estoque_anuncio:r.estoque_no_anuncio??row.estoque_anuncio};
   campos.situacao=r.situacao||campos.situacao;campos.desfeito_a_mao=!!r.desfeito_a_mao;
   // A rota do DaVinci só conhece "Sem vínculo": sem produto vivo de volta, vale a Situação (e o motivo)
@@ -888,6 +951,7 @@ async function anuUnlink(row,{focus=false}={}){
   // Menos o desfeito à mão que a cópia dava como "Nada a vincular": pela regra do ERP ele fica "Sem
   // vínculo" (é o que a rota respondeu), à vista, para a pessoa marcar o produto de novo.
   if(campos.situacao!=='Vinculado'&&copia&&copia.situacao&&copia.situacao!=='Vinculado'&&!(campos.desfeito_a_mao&&copia.situacao===ANU_NADA)){campos.situacao=copia.situacao;campos.motivo=copia.motivo??null;}
+  campos.venda=await anuVendaLer(row,campos)??ANU_VENDA_VAZIA;
   anuOverlaySet(row,campos,v?.updated_at);
   const head=r.acao==='ja_sem_vinculo'?'Este anúncio já estava sem vínculo.':r.acao==='voltou_ao_excluido'?`Vínculo desfeito: o anúncio voltou a ${v?.produto_sku||'o produto excluído'} (produto excluído) e recebe 0.`:'Vínculo desfeito.';
   const envio=anuEnvioNote(r.envio);
@@ -985,7 +1049,7 @@ async function anuVirtualSave(pop,{enter=false,focus=enter}={}){
 // ─── Desenho, foco e eventos ─────────────────────────────────────────────────────────────────────
 // Redesenha mantendo o foco (e o cursor) onde a pessoa estava: um campo (data-lst-focus), uma caixa
 // de um menu ou um botão da aba. A resposta do ERP chega depois e redesenha de novo: o foco fica.
-const ANU_FOCUS_ATTRS=['data-lst-focus','data-lst-option','data-lst-cod','data-lst-column','data-lst-layout-filter','data-lst-all','data-lst-none','data-lst-layout-all','data-lst-layout-none','data-lst-ordem-original','data-lst-menu','data-lst-anchor','data-lst-page','data-lst-excel','data-lst-fora-mostrar','data-lst-fora-voltar','data-lst-vinc-item','data-atualizar-modo','data-atualizar-conta','data-atualizar-menu','data-atualizar-go'];
+const ANU_FOCUS_ATTRS=['data-lst-focus','data-lst-option','data-lst-cod','data-lst-column','data-lst-layout-filter','data-lst-all','data-lst-none','data-lst-filtrar-all','data-lst-filtrar-none','data-lst-layout-all','data-lst-layout-none','data-lst-ordem-original','data-lst-menu','data-lst-anchor','data-lst-page','data-lst-excel','data-lst-fora-mostrar','data-lst-fora-voltar','data-lst-vinc-item','data-atualizar-modo','data-atualizar-conta','data-atualizar-menu','data-atualizar-go'];
 function anuFocusOf(el){
  if(!el||el===document.body||!el.getAttribute)return '';
  const attr=ANU_FOCUS_ATTRS.find(a=>el.hasAttribute(a));if(!attr)return '';
@@ -1048,6 +1112,13 @@ document.addEventListener('click',e=>{
   if(anuMenu===key)anuMenu='';
   else{atualizarFechar();anuPopClose();anuMenu=key;if(key==='layout')anuLayoutOpen=new Set();if(key==='conta')anuContaBusca='';}
   anuRender();if(anuMenu==='conta')anuRefocus('[data-lst-contas-q]');return;
+ }
+ // M-710: o "Marcar todas · Limpar" do Filtrar vale para os dois grupos (Estoque Flex e Flex).
+ const filtrar=e.target.closest('[data-lst-filtrar-all],[data-lst-filtrar-none]');
+ if(filtrar){
+  const on=filtrar.matches('[data-lst-filtrar-all]');
+  for(const key of ANU_FLEX_FILTROS)anuOff[key]=on?new Set():new Set(anuOptions(key).map(([v])=>v));
+  lstFilterChanged(anuTab,on?'[data-lst-filtrar-all]':'[data-lst-filtrar-none]');return;
  }
  const all=e.target.closest('[data-lst-all],[data-lst-none]');
  if(all){

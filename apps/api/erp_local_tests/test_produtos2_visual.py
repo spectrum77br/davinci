@@ -1283,10 +1283,11 @@ def test_m267_flex_no_cabecalho_e_na_linha_com_o_mouse_das_listas():
         ".fp-grid>tbody>tr.is-atencao>td:first-child{box-shadow:inset 3px 0 0 rgb(225,29,72)}",
     ):
         assert antes in fora_do_bloco, antes
-    # As três tabelas do Flex são .fx-grid; a linha de "nenhum resultado"/"Carregando…" é tr.fx-vazio.
+    # As tabelas do Flex são .fx-grid; a linha de "nenhum resultado"/"Carregando…" é tr.fx-vazio. M-710 (10/12/2026):
+    # a do Anúncios Flex (flex-tab.js) saiu com a vista; ficam as duas do Pedidos Flex.
     tab = (STATIC / "flex-tab.js").read_text(encoding="utf-8")
     ped = (STATIC / "flex-pedidos.js").read_text(encoding="utf-8")
-    assert '<table class="p2-grid fx-grid">' in tab and '<tr class="fx-vazio">' in tab
+    assert '<table class="p2-grid fx-grid">' not in tab and '<tr class="fx-vazio">' not in tab
     assert '<table class="p2-grid fx-grid fp-grid">' in ped and '<table class="p2-grid fx-grid fp-sem-peca-grid">' in ped
     assert '<tr class="fx-vazio">' in ped
     # Dentro do DaVinci as duas regras passam por cima de toda regra do Flex que pinta o cabeçalho ou a célula

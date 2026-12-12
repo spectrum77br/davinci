@@ -1,6 +1,8 @@
-// Produtos 2 › Flex, dentro da aba Anúncios (02/12/2026): as telas de verdade do ERP (os arquivos na ordem do index.html) num
-// navegador de mentira (jsdom), com as rotas /api/flex/… do DaVinci em dublês (flex_dubles.cjs). Nada
-// sai daqui: nenhuma plataforma, nenhum servidor.
+// O Flex do ERP (02/12/2026): as telas de verdade do ERP (os arquivos na ordem do index.html) num navegador de mentira
+// (jsdom), com as rotas /api/flex/… do DaVinci em dublês (flex_dubles.cjs). Nada sai daqui: nenhuma plataforma,
+// nenhum servidor. M-710 (10/12/2026): a vista Anúncios Flex (e a linha "Todos os anúncios | Anúncios Flex" da aba
+// Anúncios) saiu inteira, com os testes dela; o Flex de cada anúncio está nas colunas Estoque Flex e Flex da aba
+// Anúncios (anuncios.cjs). Ficam aqui a vista Pedidos Flex do Pedidos e o Raio-X.
 const {test,afterEach}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -20,8 +22,8 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const {fake}=require('./pedidos2_dubles.cjs');
 const {flexFake}=require('./flex_dubles.cjs');
 
-// Abre o ERP dentro do DaVinci. `aba:'anuncios'`: Produtos › Anúncios › Anúncios Flex. `aba:'pedidos'`: Pedidos 2 ›
-// Pedidos Flex (02/12/2026: a vista saiu de Anúncios). `tela:'pedidos'`: abre o Pedidos 2 e não clica em nada.
+// Abre o ERP dentro do DaVinci. `aba:'anuncios'`: Produtos › Anúncios (M-710: sem a vista Anúncios Flex). `aba:'pedidos'`:
+// Pedidos 2 › Pedidos Flex (02/12/2026: a vista saiu de Anúncios). `tela:'pedidos'`: abre o Pedidos 2 e não clica em nada.
 async function setup(opts={}){
  const nosPedidos=opts.aba==='pedidos'||opts.tela==='pedidos';
  const dom=new JSDOM(html,{url:`http://127.0.0.1:8765/erp?embed=1#${nosPedidos?'orders/store':'products'}`,runScripts:'outside-only'});doms.add(dom);
@@ -40,54 +42,37 @@ async function setup(opts={}){
  const e={dom,w,d,f,fx};
  e.pai=pai?pai.window.document.documentElement:null;e.tema=()=>d.documentElement.getAttribute('data-tema');e.cor=nome=>w.getComputedStyle(d.documentElement).getPropertyValue(nome).trim();
  e.calls=(p,method)=>f.calls.filter(c=>c.path===p&&(!method||c.method===method));
- // As leituras da lista de anúncios (sem a de "limit=1", que é só o resumo pedido pela vista Pedidos Flex).
- e.lista=()=>e.calls('/api/flex/anuncios').map(c=>c.search.slice(1)).filter(q=>q!=='limit=1');
- e.ultima=()=>Object.fromEntries(new URLSearchParams(e.lista().at(-1)));
  e.abas=()=>[...d.querySelectorAll('#products-view-tabs button')].map(b=>b.textContent);
  e.notice=()=>d.getElementById('notice').textContent;
  e.css=el=>w.getComputedStyle(el);
- e.row=id=>[...d.querySelectorAll('tr[data-fx-row]')].find(tr=>tr.dataset.fxRow.endsWith('/'+id));
- e.cells=id=>[...e.row(id).children].slice(0,-1);
  e.change=(el,checked)=>{if(checked!==undefined)el.checked=checked;el.dispatchEvent(new w.Event('change',{bubbles:true}));};
  e.type=(el,value)=>{el.focus();el.value=value;el.dispatchEvent(new w.Event('input',{bubbles:true}));};
- e.menu=key=>{if(!d.querySelector(`[data-fx-menu-box="${key}"]`))d.querySelector(`[data-fx-menu="${key}"]`).click();return d.querySelector(`[data-fx-menu-box="${key}"]`);};
- e.escolher=async(key,valor)=>{const box=e.menu(key),r=[...box.querySelectorAll('input')].find(i=>i.value===valor);r.checked=true;e.change(r);await settle();};
  e.dialogo=()=>d.getElementById('fx-confirma');
  e.confirmar=async(sim=true)=>{const dl=e.dialogo();assert.ok(dl,'a janela de confirmação abriu');dl.querySelector(sim?'[data-fx-sim]':'[data-fx-nao]').click();await settle();};
  // 03/12/2026: a aba "Pedidos Flex" saiu da tela; a vista segue no código e os testes a abrem por dentro.
  e.pedidosFlex=async(n)=>{w.__vista('flex');await settle(n);};e.todosPedidos=async()=>{w.__vista('todos');await settle();};
  if(opts.aba==='pedidos')await e.pedidosFlex();
- else if(opts.aba){d.querySelector('[data-products-view="listings"]').click();await settle();d.querySelector('[data-flex-sub="anuncios"]').click();await settle();}
+ else if(opts.aba){d.querySelector('[data-products-view="listings"]').click();await settle();}
  return e;
 }
 
-test('Flex has no tab of its own up top: who sees Flex in DaVinci gets, in the Anúncios tab, a row of two views (Todos os anúncios · Anúncios Flex); "Pedidos Flex" is not there any more (02/12: it went to Pedidos 2)',async()=>{
- const sem=await setup({acesso:false});
- assert.deepEqual(sem.abas(),['Anúncios','Produto x Anúncio','Produtos','Movimentação','Conferência']);
- sem.d.querySelector('[data-products-view="listings"]').click();await settle();
- assert.equal(sem.d.querySelector('.fx-subtabs'),null,'sem acesso ao Flex a aba Anúncios fica como era');assert.ok(sem.d.querySelector('.anuncios-list'));
- assert.equal(sem.calls('/api/flex/acesso').length,1,'uma pergunta só, e sem acesso não pergunta mais nada');assert.equal(sem.calls('/api/flex/config').length,0);
- const e=await setup(),d=e.d;
- assert.deepEqual(e.abas(),['Anúncios','Produto x Anúncio','Produtos','Movimentação','Conferência'],'o Flex não tem aba na navegação de cima');
- assert.equal(d.querySelector('.fx-subtabs'),null,'na aba Produtos não há a linha de vistas');
- assert.deepEqual(e.calls('/api/flex/acesso').map(c=>[c.method,c.credentials]),[['GET','same-origin']]);
- const vistas=()=>[...d.querySelectorAll('.fx-subtabs button')].map(b=>[b.textContent.replace(/\s+/g,' ').trim().replace(/ \d+$/,''),b.getAttribute('aria-selected')]);
- d.querySelector('[data-products-view="listings"]').click();await settle();
- assert.deepEqual(vistas(),[['Todos os anúncios','true'],['Anúncios Flex','false']]);assert.equal(d.querySelector('[data-flex-sub="pedidos"]'),null);
- assert.equal(d.body.dataset.productsTab,'listings');assert.ok(d.querySelector('.anuncios-list'),'a aba abre na lista de anúncios de sempre');
- assert.equal(d.querySelector('.anuncios-list').firstElementChild,d.querySelector('.fx-subtabs'),'a linha de vistas fica no topo da lista, acima da barra');
- assert.equal(e.calls('/api/flex/anuncios').length,0,'nada do Flex é lido antes de abrir a vista dele');
- d.querySelector('[data-flex-sub="anuncios"]').click();await settle();
- assert.equal(d.body.dataset.productsTab,'flex');assert.ok(d.querySelector('[data-products-view="listings"]').classList.contains('active'),'em cima quem fica marcada é Anúncios');
- assert.deepEqual(vistas(),[['Todos os anúncios','false'],['Anúncios Flex','true']]);
- assert.equal(d.querySelector('.flex-list').dataset.flexSubAtual,'anuncios');assert.ok(d.getElementById('fx-bar'));assert.equal(d.querySelector('.anuncios-list'),null);
- assert.equal(e.calls('/api/logistica').length,0,'os pedidos Flex não são lidos em Anúncios');assert.equal(d.querySelector('[data-fp-frame]'),null);
- // "Todos os anúncios" volta à lista; clicar em Anúncios lá em cima também; e a aba Produtos segue funcionando.
- d.querySelector('[data-flex-sub="todos"]').click();await settle();
- assert.equal(d.body.dataset.productsTab,'listings');assert.equal(d.getElementById('fx-bar'),null);assert.ok(d.querySelector('.anuncios-list'));
- d.querySelector('[data-flex-sub="anuncios"]').click();await settle();assert.ok(d.getElementById('fx-bar'));
- d.querySelector('[data-products-view="products"]').click();await settle();assert.equal(d.getElementById('fx-bar'),null);assert.equal(d.querySelector('.fx-subtabs'),null);
- d.querySelector('[data-products-view="listings"]').click();await settle();assert.equal(d.body.dataset.productsTab,'listings');assert.equal(d.getElementById('fx-bar'),null);
+// M-710 (10/12/2026): a aba Anúncios abre direto na tabela, com ou sem acesso ao Flex: sem a linha "Todos os anúncios |
+// Anúncios Flex", sem a vista Anúncios Flex e sem ler nada dela (a lista, o resumo, a config, a releitura de 60 s).
+test('M-710: no row of views and no Anúncios Flex view in the Anúncios tab, with or without access to the Flex; the access is still read once; nothing of the old view is read',async()=>{
+ for(const acesso of [false,true]){
+  const e=await setup({acesso}),d=e.d;
+  assert.deepEqual(e.abas(),['Anúncios','Produto x Anúncio','Produtos','Movimentação','Conferência'],'o Flex não tem aba na navegação de cima');
+  d.querySelector('[data-products-view="listings"]').click();await settle();
+  assert.equal(d.body.dataset.productsTab,'listings');assert.ok(d.querySelector('[data-products-view="listings"]').classList.contains('active'));
+  for(const resto of ['.fx-subtabs','[data-flex-sub]','.flex-list','#fx-bar','.fx-cartao','[data-fx-cartao]','[data-fx-row]','table.fx-grid','[data-fx-marcar-todos]','[data-fx-local]'])assert.equal(d.querySelector(resto),null,`${acesso}: ${resto}`);
+  assert.equal(d.querySelector('.anuncios-list').firstElementChild,d.getElementById('anuncios-bar'),'a tabela abre direto: a barra no topo');
+  assert.doesNotMatch(d.getElementById('content').textContent,/Todos os anúncios|Anúncios Flex|Sistema quer|Aprovar|Sincronizar Flex|Onde agir hoje|Chaves do Flex/);
+  assert.deepEqual(e.calls('/api/flex/acesso').map(c=>[c.method,c.credentials]),[['GET','same-origin']],'uma pergunta só');
+  for(const rota of ['/api/flex/anuncios','/api/flex/config','/api/flex/regras','/api/logistica'])assert.equal(e.calls(rota).length,0,`${acesso}: ${rota}`);
+  await wait(50);assert.equal(e.calls('/api/flex/anuncios').length,0,'nada relê sozinho');
+ }
+ // As funções da vista saíram do código (flex-tab.js e listings-tab.js).
+ assert.doesNotMatch(code,/function (flexSubTabs|flexPage|flexAnunciosPage|fxAprovar|fxSincronizar|fxLigarSelecionados|fxDesligarSelecionados|fxCartoes)\b|data-fx-(aprovar|cartao|row|sincronizar|ligar|desligar|marcar-todos|local|regras|onde-agir)\b|data-flex-sub="/);
 });
 
 test('03/12: a aba "Pedidos Flex" saiu do Pedidos: ninguém vê a linha de vistas, com ou sem acesso ao Flex, e o acesso continua lido; a vista segue guardada no código (sem entrada na tela) e, aberta por dentro, deixa a lista parada e volta como estava',async()=>{
@@ -117,261 +102,10 @@ test('03/12: a aba "Pedidos Flex" saiu do Pedidos: ninguém vê a linha de vista
  assert.equal(e.calls('/api/logistica').length,1);
 });
 
-test('Anúncios Flex draws every point of the Logística screen in the Produtos 2 pattern: bar, cards, list (what the system wants × what the platform shows, action and why), Onde agir hoje, Contas and Como o sistema decide',async()=>{
- const e=await setup({aba:'anuncios'}),d=e.d;
- // Leituras: a configuração, a lista (de fábrica só com peça no local, 100 por página) e a emergência em andamento.
- assert.equal(e.calls('/api/flex/config').length,1);assert.deepEqual(e.lista(),['limit=100&offset=0&pecas=com']);assert.equal(e.calls('/api/flex/emergencia/ultima').length,1);
- // Barra no padrão da tela: busca, os cinco menus, Sincronizar Flex, Atualizar (azul) e, à direita, os dois botões de lote e a contagem.
- const bar=d.getElementById('fx-bar');
- assert.equal(bar.querySelector('[data-fx-busca]').placeholder,'Buscar anúncio, título ou família...');
- assert.deepEqual([...bar.querySelectorAll('[data-fx-menu]')].map(b=>b.textContent.trim()),['Plataforma','Conta','Mostrar: com peça','Sistema quer','Ação']);
- assert.equal(bar.querySelector('[data-fx-limpar]'),null,'sem filtro trocado não há "limpar"');
- assert.equal(bar.querySelector('[data-fx-sincronizar]').textContent.trim(),'Sincronizar Flex');assert.ok(bar.querySelector('[data-fx-atualizar]').classList.contains('catalog-bar-primary'));
- assert.equal(bar.querySelector('[data-fx-ligar]').textContent,'Ligar selecionados (0)');assert.equal(bar.querySelector('[data-fx-ligar]').disabled,true);
- assert.equal(bar.querySelector('[data-fx-desligar]').textContent,'Desligar selecionados (0)');assert.equal(bar.querySelector('[data-fx-desligar]').disabled,true);
- assert.equal(bar.querySelector('[data-fx-count]').textContent,'9 de 24.327 anúncios');
- // Cartões: os cinco, com os números do resumo; "Com peça" marcado (é o filtro de fábrica).
- assert.deepEqual([...d.querySelectorAll('[data-fx-cartao]:not([data-fx-forcar])')].map(c=>[c.querySelector('.fx-cartao-nome').textContent,c.querySelector('.fx-cartao-n').textContent,c.classList.contains('is-on')]),
-  [['Com peça em São Bernardo do Campo','339',true],['Dá para ter Flex (3+ peças)','145',false],['Esperando aprovação','2',false],['Ligados sem peça','1',false],['Conta não pronta','32',false]]);
- // Lista: as nove colunas e uma linha por anúncio com peça (o da Vita, com 1 peça, e o sem peça ficam: 1 ≥ 1; o de saldo 0 sai).
- assert.deepEqual([...d.querySelectorAll('table.fx-grid thead th:not(.pv-resto)')].map(th=>th.textContent.trim()),['','Conta','Anúncio','Família','Peças','Na plataforma','Sistema quer','Ação','Por quê']);
- assert.equal(d.querySelectorAll('tr[data-fx-row]').length,9);assert.equal(e.row('MLB8082121846'),undefined);
- assert.match(d.querySelector('.fx-subtitulo').textContent,/Anúncios Flex — só os que têm peça em São Bernardo do Campo/);
- const texto=id=>e.cells(id).map(td=>td.textContent.replace(/\s+/g,' ').trim());
- // 1. Ligado e certo: etiqueta "Ativado"; dá para marcar para desligar; link da Shopee com o id da loja.
- let c=texto('58223390289');
- assert.deepEqual([c[1],c[3],c[4],c[6],c[7]],['ATVShopee','a001','202','Pode ter Flex','Ativado']);assert.match(c[5],/^Flex ligadohá \d+ min$/);
- assert.equal(e.row('58223390289').querySelector('.fx-abrir').href,'https://shopee.com.br/product/1111/58223390289');assert.equal(e.row('58223390289').querySelector('.fx-abrir').target,'_blank');
- assert.equal(e.row('58223390289').querySelector('[data-fx-marcar]').disabled,false);
- // 2. Esperando aprovação: fundo âmbar, botão Aprovar (verde), link do Mercado Livre.
- assert.ok(e.row('MLB5577868417').classList.contains('is-aguardando'));
- const aprovar=e.row('MLB5577868417').querySelector('[data-fx-aprovar]');assert.equal(aprovar.textContent,'Aprovar');assert.equal(aprovar.classList.contains('is-tentar'),false);
- assert.equal(e.row('MLB5577868417').querySelector('.fx-abrir').href,'https://produto.mercadolivre.com.br/MLB-5577868417');
- // 3. Recusado por promoção: continua "Pode ter Flex", botão "Tentar novamente" (âmbar), sem repetir a recusa nem o erro cru.
- c=texto('58273765472');assert.equal(c[6],'Pode ter Flex');
- const tentar=e.row('58273765472').querySelector('[data-fx-aprovar]');assert.equal(tentar.textContent,'Tentar novamente');assert.ok(tentar.classList.contains('is-tentar'));
- assert.equal(e.row('58273765472').querySelectorAll('.fx-extra').length,0);
- // 4. Conta que sai de outra cidade: linha cinza, "Pode ter Flex" apagado, o motivo da conta na Ação, sem caixinha.
- assert.ok(e.row('MLB111222333').classList.contains('is-nao-pronta'));assert.ok(e.row('MLB111222333').querySelector('.fx-chip').classList.contains('is-apagado'));
- assert.equal(texto('MLB111222333')[7],'conta sai de Piracicaba');assert.equal(e.row('MLB111222333').querySelector('[data-fx-marcar]').disabled,true);
- // 5. Anúncio pausado: selo do status, "Não pode ter Flex", "Desativado".
- assert.equal(e.row('MLB222333444').querySelector('.fx-selo').textContent,'pausado');c=texto('MLB222333444');assert.deepEqual([c[6],c[7]],['Não pode ter Flex','Desativado']);
- // 6. A Shopee aceitou e ainda não mostra: sem botão, com a explicação (não é erro).
- c=texto('58299000111');assert.equal(c[7],'Shopee confirmando');assert.match(c[8],/A Shopee aceitou — esperando ela mostrar a mudança/);assert.equal(e.row('58299000111').querySelector('.fx-vermelho-texto'),null);
- // 7. Desligado à mão: espera aprovação e diz que só volta com Aprovar.
- assert.match(e.row('58300000222').querySelector('[data-fx-desligado-mao]').textContent,/^Desligado à mão há 1 dia — só volta com Aprovar$/);
- // 8. Falta o código de barras: o porquê em português, com o que o sistema não achou; nada de erro cru.
- c=texto('58311000333');assert.match(c[8],/A Shopee pede o código de barras \(GTIN\/EAN\).*O sistema não achou o código do modelo C68 Plus\.$/);assert.doesNotMatch(c[8],/Último erro/);
- assert.equal(e.row('58311000333').querySelector('[data-fx-aprovar]').textContent,'Tentar novamente');
- // 9. Conta da Shopee sem Entrega Direta: cinza, "Flex desligado" apagado e o que falta na conta.
- c=texto('58322000444');assert.deepEqual([c[5],c[6],c[7]],['Ainda não conferido','Flex desligado','conta sem Entrega Direta']);
- assert.match(d.querySelector('.fx-legenda').textContent,/^Cinza = conta que ainda não está pronta.*Desligar selecionados\.$/);assert.equal(d.querySelector('[data-fx-pagina]'),null,'uma página só: sem paginação');
- // À direita, as três caixas.
- assert.deepEqual([...d.querySelectorAll('.fx-lado .fx-caixa-titulo')].map(h=>h.textContent),['Onde agir hoje','Contas — 2 de 5 prontas','Como o sistema decide']);
- assert.deepEqual([...d.querySelectorAll('[data-fx-agir]')].map(a=>[a.dataset.fxAgir,a.querySelector('strong').textContent,!!a.querySelector('.fx-ver')]),
-  [['aguardando','Esperando sua aprovação · 2',true],['desligar','Ligados sem peça · 1',true],['fora','1 conta(s) do ML saem de outra cidade',true],['shopee','1 conta(s) Shopee sem Entrega Direta',true],['sem_controle','6.756 anúncios com Flex saindo de Piracicaba',false]]);
- assert.match(d.querySelector('[data-fx-local]').textContent,/^Saída do Flex: São Bernardo do Campo · estoque \.sp alterar$/);
- assert.deepEqual([...d.querySelectorAll('[data-fx-grupo]')].map(g=>[g.dataset.fxGrupo,g.querySelector('.fx-grupo-nome').textContent,g.querySelector('strong').textContent]),
-  [['prontas','Prontas','2'],['fora','Saída do Flex em outra cidade','1'],['sem_flex','Sem Flex no Mercado Livre','1'],['shopee','Contas da Shopee sem Entrega Direta','1']]);
- // Um grupo abre com o que fazer e as contas dele.
- d.querySelector('[data-fx-grupo-abrir="prontas"]').click();await settle();
- assert.deepEqual([...d.querySelectorAll('[data-fx-grupo="prontas"] .fx-grupo-conta')].map(x=>x.textContent),['ATVShopee · Entrega Direta ligada','atlasMercado Livre · saída em São Bernardo do Campo']);
- assert.match(d.querySelector('[data-fx-grupo="prontas"] .fx-grupo-conta:last-child').title,/120 anúncio\(s\) na conta, 2 fora do DaVinci/);
- // Chaves do Flex e as regras em tópicos.
- const chaves=[...d.querySelectorAll('[data-fx-ajustes] .fx-chave')].map(x=>x.textContent.replace(/\s+/g,' ').trim());
- assert.deepEqual(chaves,['Modo: Piloto','DaVinci liga/desliga na Shopee: SIM','Pedido Flex vai para o .sp: SIM','Kits entram: SIM','Aprovar sozinho: NÃO','Contas no Flex: 3 do ML (atlas, fiore, kfa) · 2 da Shopee']);
- assert.match(d.querySelector('[data-fx-ajustes]').textContent,/trocado por Eduardo Felipe há 1 dia/);assert.ok(d.querySelector('[data-fx-ajustes-alterar]'));
- const regras=[...d.querySelectorAll('[data-fx-regras] li')].map(li=>li.textContent);
- assert.equal(regras.length,8);assert.equal(regras[0],'Liga com 3 peças ou mais livres em São Bernardo do Campo (estoque .sp) — depois que você aprova.');
- assert.equal(regras[1],'Desliga sozinho quando fica com menos de 1 peça (acabou a peça).');assert.equal(regras[2],'Com 1 ou 2 peças: fica como está (não liga nem desliga).');
- assert.equal(regras[7],'Confere sozinho a cada 15 min (ou no Sincronizar Flex), até 40 anúncios por vez.');
- assert.match(d.querySelector('[data-fx-regra]').textContent,/A lista de contas é a escolhida nas Chaves do Flex\. 1 conta\(s\) da lista não existem mais no DaVinci\./);
- assert.doesNotMatch(d.querySelector('.flex-list').textContent,/undefined|NaN|\[object/);
-});
 
-test('Anúncios Flex filters as in Logística: single-choice menus go to the server, Conta lists only the chosen platform, "O sistema desliga" frees the pieces filter, cards are shortcuts of the menus, the search waits for the typing to stop, limpar and pages',async()=>{
- const e=await setup({aba:'anuncios'}),d=e.d,botoes=()=>[...d.querySelectorAll('#fx-bar [data-fx-menu]')].map(b=>b.textContent.trim());
- // Plataforma: o botão mostra a escolha; o menu Conta passa a ter só as contas dela.
- assert.deepEqual([...e.menu('plataforma').querySelectorAll('label')].map(l=>l.textContent),['Mercado Livre e Shopee','Mercado Livre','Shopee']);
- await e.escolher('plataforma','shopee');
- assert.deepEqual(e.ultima(),{limit:'100',offset:'0',plataforma:'shopee',pecas:'com'});assert.equal(botoes()[0],'Plataforma: Shopee');assert.equal(d.querySelector('[data-fx-menu-box]'),null,'escolher fecha o menu');
- assert.deepEqual([...e.menu('conta').querySelectorAll('label')].map(l=>l.textContent),['Todas','ATV · Shopee','Vita · Shopee']);
- await e.escolher('conta','c-atv');assert.equal(e.ultima().integration_id,'c-atv');assert.equal(botoes()[1],'Conta: ATV');
- // Trocar a plataforma solta a conta que é de outra.
- await e.escolher('plataforma','ml');assert.equal('integration_id' in e.ultima(),false);assert.equal(botoes()[1],'Conta');
- assert.ok(d.querySelector('[data-fx-limpar]'));d.querySelector('[data-fx-limpar]').click();await settle();
- assert.deepEqual(e.ultima(),{limit:'100',offset:'0',pecas:'com'});assert.deepEqual(botoes(),['Plataforma','Conta','Mostrar: com peça','Sistema quer','Ação']);
- // Mostrar, Sistema quer e Ação: as opções são os textos das colunas.
- assert.deepEqual([...e.menu('pecas').querySelectorAll('label')].map(l=>l.textContent),['Com peça em São Bernardo do Campo','Com peça para ter Flex','Todos os anúncios']);
- await e.escolher('pecas','');assert.equal('pecas' in e.ultima(),false);assert.equal(botoes()[2],'Mostrar: todos');assert.equal(d.querySelectorAll('tr[data-fx-row]').length,10);
- assert.match(d.querySelector('.fx-subtitulo').textContent,/todos os anúncios/);
- assert.deepEqual([...e.menu('quer').querySelectorAll('label')].map(l=>l.textContent),['Todos','Pode ter Flex','Flex desligado','Não pode ter Flex']);
- await e.escolher('quer','nao_pode');assert.equal(e.ultima().quer,'nao_pode');assert.equal(botoes()[3],'Sistema quer: Não pode ter Flex');
- assert.equal(d.querySelector('.fx-cartao.is-on'),null,'com "Sistema quer" nenhum cartão fica marcado');
- d.querySelector('[data-fx-limpar]').click();await settle();
- assert.deepEqual([...e.menu('acao').querySelectorAll('label')].map(l=>l.textContent),['Todas','Aprovar','Tentar novamente','Ativado','Desativado','O sistema desliga','Shopee confirmando','Conta não pronta','Ainda não conferido']);
- // "O sistema desliga" é o anúncio SEM peça: solta o filtro de peças (senão a lista viria sempre vazia).
- await e.escolher('acao','desliga');assert.deepEqual(e.ultima(),{limit:'100',offset:'0',acao:'desliga'});
- assert.deepEqual([...d.querySelectorAll('tr[data-fx-row]')].map(tr=>tr.dataset.fxRow),['c-atlas/MLB8082121846']);
- assert.equal(e.cells('MLB8082121846')[7].textContent,'o sistema desliga');assert.ok(e.cells('MLB8082121846')[5].querySelector('.fx-ambar-texto'),'na plataforma diferente do que a regra quer: em âmbar');
- assert.equal(d.querySelector('[data-fx-cartao="desligar"]').classList.contains('is-on'),true,'o cartão acompanha o menu');
- // Cartões: atalhos dos menus; clicar de novo volta ao de fábrica.
- d.querySelector('.fx-cartoes [data-fx-cartao="aguardando"]').click();await settle();
- assert.deepEqual(e.ultima(),{limit:'100',offset:'0',pecas:'com',acao:'aprovar'});assert.equal(botoes()[4],'Ação: Aprovar');assert.equal(d.querySelectorAll('tr[data-fx-row]').length,2);
- d.querySelector('.fx-cartoes [data-fx-cartao="aguardando"]').click();await settle();assert.deepEqual(e.ultima(),{limit:'100',offset:'0',pecas:'com'});
- d.querySelector('.fx-cartoes [data-fx-cartao="flex"]').click();await settle();assert.equal(e.ultima().pecas,'flex');assert.equal(botoes()[2],'Mostrar: peça para Flex');
- d.querySelector('.fx-cartoes [data-fx-cartao="nao_pronta"]').click();await settle();assert.deepEqual(e.ultima(),{limit:'100',offset:'0',pecas:'com',acao:'conta_nao_pronta'});
- d.querySelector('.fx-cartoes [data-fx-cartao="com"]').click();await settle();assert.deepEqual(e.ultima(),{limit:'100',offset:'0',pecas:'com'});
- // O "Ver" de Onde agir hoje liga o filtro (e não desliga se já estiver ligado); o das contas abre o grupo.
- d.querySelector('[data-fx-agir="desligar"] .fx-ver').click();await settle();assert.equal(e.ultima().acao,'desliga');
- const antes=e.lista().length;d.querySelector('[data-fx-agir="desligar"] .fx-ver').click();await settle();assert.equal(e.lista().length,antes);
- d.querySelector('[data-fx-agir="fora"] .fx-ver').click();await settle();
- assert.ok(d.querySelector('[data-fx-grupo="fora"]').classList.contains('is-destaque'));assert.deepEqual([...d.querySelectorAll('[data-fx-grupo="fora"] .fx-grupo-conta')].map(x=>x.textContent),['fioresai de Piracicaba']);
- d.querySelector('[data-fx-limpar]').click();await settle();
- // Busca: espera a pessoa parar de digitar; o foco e o texto ficam na caixa depois do redesenho.
- const n=e.lista().length;e.type(d.querySelector('[data-fx-busca]'),'hot');e.type(d.querySelector('[data-fx-busca]'),'uff001');
- await settle();assert.equal(e.lista().length,n,'ainda digitando: nada é pedido');
- await wait(420);await settle();
- assert.equal(e.lista().length,n+1);assert.equal(e.ultima().busca,'uff001');assert.equal(d.activeElement,d.querySelector('[data-fx-busca]'));assert.equal(d.querySelector('[data-fx-busca]').value,'uff001');
- // Lista vazia diz por quê, e oferece ver todos quando o que esconde é o filtro de peças.
- e.fx.resumo.com_peca=0;e.fx.anuncios=[];d.querySelector('[data-fx-limpar]').click();await settle();
- assert.match(d.querySelector('tr.fx-vazio').textContent,/Nenhum anúncio com peça em São Bernardo do Campo ainda — o sistema calcula as peças na próxima conferência \(até 15 min\)\. ver todos os anúncios/);
- d.querySelector('[data-fx-ver-todos]').click();await settle();assert.equal('pecas' in e.ultima(),false);
- // Mais de uma página: Anterior / Próxima pedem o trecho seguinte.
- e.fx.total=250;d.querySelector('[data-fx-atualizar]').click();await settle();
- assert.match(d.querySelector('.fx-pager').textContent,/página 1 de 3/);assert.equal(d.querySelector('[data-fx-pagina="-1"]').disabled,true);
- d.querySelector('[data-fx-pagina="1"]').click();await settle();assert.equal(e.ultima().offset,'100');assert.match(d.querySelector('.fx-pager').textContent,/página 2 de 3/);
-});
 
-test('Anúncios Flex acts through the same DaVinci routes, always after a confirmation window: Aprovar, Tentar novamente, Ligar and Desligar selecionados (one by one, with the summary), Sincronizar Flex',async()=>{
- const e=await setup({aba:'anuncios'}),d=e.d,posts=()=>e.f.calls.filter(c=>c.method==='POST'&&c.path.startsWith('/api/flex/')).map(c=>c.path);
- // Aprovar: a janela diz o anúncio, as peças e o que o sistema fará; Cancelar não chama nada.
- e.row('MLB5577868417').querySelector('[data-fx-aprovar]').click();await settle();
- const dl=e.dialogo();assert.equal(dl.querySelector('h2').textContent,'Ligar o Flex neste anúncio?');
- assert.deepEqual([...dl.querySelectorAll('p')].map(p=>p.textContent),['Anúncio MLB5577868417 (atlas).','Peças livres em São Bernardo do Campo (.sp): 202.','O sistema confere o anúncio e o saldo no Bling e liga em seguida. Se ele estiver no meio de uma conferência, a ligação entra na fila e sai em 1–2 minutos.']);
- assert.deepEqual([...dl.querySelectorAll('button')].map(b=>b.textContent),['Cancelar','Ligar o Flex']);
- await e.confirmar(false);assert.deepEqual(posts(),[]);assert.equal(e.dialogo(),null);
- e.row('MLB5577868417').querySelector('[data-fx-aprovar]').click();await settle();await e.confirmar();
- assert.deepEqual(posts(),['/api/flex/anuncios/c-atlas/MLB5577868417/aprovar']);assert.equal(e.f.calls.find(c=>c.method==='POST'&&c.path.endsWith('/aprovar')).credentials,'same-origin');
- assert.equal(e.notice(),'Flex ligado · Anúncio MLB5577868417.');assert.equal(e.cells('MLB5577868417')[7].textContent,'Ativado','a linha passa a mostrar o Flex ligado');
- // Tentar novamente: lembra o que a plataforma recusou; aprovado que não ligou avisa por quê.
- e.fx.aprovarResp=a=>[200,{aprovado:true,modo:'piloto',aplicado:false,na_fila:false,estado:{...a,aprovado_em:new Date().toISOString(),ultimo_erro:'ligar: o anúncio está em promoção (Oferta Relâmpago)'}}];
- e.row('58273765472').querySelector('[data-fx-aprovar]').click();await settle();
- assert.equal(e.dialogo().querySelector('h2').textContent,'Tentar ligar o Flex de novo?');assert.match(e.dialogo().textContent,/A plataforma recusou antes: o anúncio está em promoção \(Oferta Relâmpago\)/);
- await e.confirmar();assert.match(e.notice(),/^Aprovado, mas ainda não ligou · ligar: o anúncio está em promoção/);
- // Na fila (o motor estava no meio de uma conferência) e erro da rota em português.
- e.fx.aprovarResp=a=>[200,{aprovado:true,modo:'piloto',aplicado:false,na_fila:true,estado:a}];
- e.row('58300000222').querySelector('[data-fx-aprovar]').click();await settle();await e.confirmar();assert.match(e.notice(),/^Aprovado — na fila para ligar/);
- e.fx.aprovarResp=[409,{detail:{code:'conta_fora_da_origem',detalhe:'a conta sai de Piracicaba'}}];
- e.row('58300000222').querySelector('[data-fx-aprovar]').click();await settle();await e.confirmar();
- assert.match(e.notice(),/^Não foi possível aprovar · A saída do Flex desta conta não é na cidade do local de saída.*· a conta sai de Piracicaba$/);assert.ok(d.getElementById('notice').classList.contains('error'));
- e.fx.aprovarResp=null;
- // Marcar: a caixinha do topo marca só quem dá para ligar ou desligar; cada botão conta os seus.
- const topo=d.querySelector('[data-fx-marcar-todos]');e.change(topo,true);await settle();
- const marcados=[...d.querySelectorAll('[data-fx-marcar]:checked')].map(c=>c.dataset.fxMarcar.split('/')[1]);
- assert.deepEqual(marcados,['58223390289','MLB5577868417','58273765472','58300000222','58311000333']);
- assert.equal(d.querySelector('[data-fx-ligar]').textContent,'Ligar selecionados (3)');assert.equal(d.querySelector('[data-fx-desligar]').textContent,'Desligar selecionados (2)');
- assert.ok(e.row('58273765472').classList.contains('is-ligar'));assert.ok(e.row('58223390289').classList.contains('is-desligar'));
- // Ligar selecionados: um pedido por anúncio, em ordem; no fim o resumo e as caixinhas soltas.
- const antes=posts().length;d.querySelector('[data-fx-ligar]').click();await settle();
- assert.equal(e.dialogo().querySelector('h2').textContent,'Ligar o Flex em 3 anúncio(s)?');await e.confirmar();await settle(30);
- assert.deepEqual(posts().slice(antes),['/api/flex/anuncios/c-atv/58273765472/aprovar','/api/flex/anuncios/c-atv/58300000222/aprovar','/api/flex/anuncios/c-atv/58311000333/aprovar']);
- assert.equal(e.notice(),'Ligar selecionados: 3 · 3 ligado(s)');assert.equal(d.querySelector('[data-fx-ligar]').textContent,'Ligar selecionados (0)');
- // Os dois que estavam marcados para desligar continuam marcados; agora há mais Flex ligado para marcar.
- assert.equal(d.querySelector('[data-fx-desligar]').textContent,'Desligar selecionados (2)');
- d.querySelector('[data-fx-desligar]').click();await settle();
- assert.equal(e.dialogo().querySelector('h2').textContent,'Desligar o Flex em 2 anúncio(s)?');assert.match(e.dialogo().textContent,/Eles NÃO voltam a ligar sozinhos/);
- e.fx.desligarResp=a=>a.external_id==='MLB5577868417'?[409,{detail:{code:'conta_nao_pronta'}}]:[200,{modo:'piloto',resultado:'ocupado',desligado:false,estado:a}];
- await e.confirmar();await settle(30);
- assert.deepEqual(posts().slice(-2),['/api/flex/anuncios/c-atv/58223390289/desligar','/api/flex/anuncios/c-atlas/MLB5577868417/desligar']);
- assert.equal(e.notice(),'Desligar selecionados: 2 · 1 o sistema estava mexendo agora — tente de novo em 1 minuto · 1 não deu para desligar: A conta não está pronta (o sistema não mexe nela): desligue pelo painel da plataforma.');
- // Sincronizar Flex: pede a conferência; o servidor pode dizer que nada foi pedido.
- d.querySelector('[data-fx-sincronizar]').click();await settle();
- assert.equal(posts().at(-1),'/api/flex/sincronizar');assert.match(e.notice(),/^Conferência pedida · O sistema vai conferir os anúncios agora e aplicar o que a regra pede/);
- e.fx.sincronizarResp=[200,{enfileirado:false,modo:'piloto',motivo:'já há uma rodada pedida neste minuto'}];
- d.querySelector('[data-fx-sincronizar]').click();await settle();assert.equal(e.notice(),'Nada foi pedido · Já foi pedida uma conferência neste minuto — aguarde.');
-});
 
-test('Anúncios Flex: the exit place and the Chaves do Flex change on the screen with a confirmation that lists what changes; a change made by someone else meanwhile is refused and the screen reads again',async()=>{
- const e=await setup({aba:'anuncios'}),d=e.d;
- // Local de saída: o formulário nasce com o de agora, sugere as cidades vistas e os lotes.
- d.querySelector('[data-fx-local-alterar]').click();await settle();
- const form=d.querySelector('[data-fx-local-form]');assert.equal(form.querySelector('[data-fx-local-cidade]').value,'São Bernardo do Campo');
- assert.deepEqual([...form.querySelectorAll('datalist option')].map(o=>o.value),['São Bernardo do Campo','Piracicaba']);assert.deepEqual([...form.querySelectorAll('select option')].map(o=>o.textContent),['.sp','.pi','.ci']);
- // Sem mudar nada, Salvar só fecha.
- form.querySelector('[data-fx-local-salvar]').click();await settle();assert.equal(d.querySelector('[data-fx-local-form]'),null);assert.equal(e.calls('/api/flex/local').length,0);
- d.querySelector('[data-fx-local-alterar]').click();await settle();
- e.type(d.querySelector('[data-fx-local-cidade]'),'Piracicaba');const lote=d.querySelector('[data-fx-local-lote]');lote.value='pi';e.change(lote);
- e.fx.ligadosFora=12;d.querySelector('[data-fx-local-salvar]').click();await settle();
- assert.deepEqual([...e.dialogo().querySelectorAll('p')].map(p=>p.textContent).slice(0,2),['De: São Bernardo do Campo (estoque .sp)','Para: Piracicaba (estoque .pi)']);assert.match(e.dialogo().textContent,/1 conta\(s\) do Mercado Livre já saem dessa cidade\./);
- await e.confirmar();
- assert.deepEqual(e.calls('/api/flex/local').map(c=>[c.method,c.body]),[['PUT',{cidade:'Piracicaba',lote:'pi',cidade_antes:'São Bernardo do Campo',lote_antes:'sp'}]]);
- assert.match(e.notice(),/^Local de saída trocado · Piracicaba · estoque \.pi · 12 anúncio\(s\) continuam com Flex ligado/);
- assert.match(d.querySelector('[data-fx-local]').textContent,/^Saída do Flex: Piracicaba · estoque \.pi alterartrocado por harry potter agora há pouco$/);assert.equal(d.querySelector('[data-fx-local-form]'),null);
- assert.match(d.querySelector('.fx-cartao-nome').textContent,/Com peça em Piracicaba/);
- // Outra pessoa trocou nesse meio-tempo: recusa, fecha o formulário e relê.
- d.querySelector('[data-fx-local-alterar]').click();await settle();e.type(d.querySelector('[data-fx-local-cidade]'),'Campinas');
- e.fx.localResp=[409,{detail:{code:'local_mudou',detalhe:'o local foi trocado'}}];const cfg=e.calls('/api/flex/config').length;
- d.querySelector('[data-fx-local-salvar]').click();await settle();assert.match(e.dialogo().textContent,/nenhuma conta do Mercado Livre sai de "Campinas" hoje/);await e.confirmar();
- assert.match(e.notice(),/^Local de saída · Outra pessoa trocou o local agora há pouco/);assert.equal(d.querySelector('[data-fx-local-form]'),null);assert.equal(e.calls('/api/flex/config').length,cfg+1);
- // Chaves do Flex: o formulário com o modo, as quatro chaves e as contas por plataforma.
- d.querySelector('[data-fx-ajustes-alterar]').click();await settle();
- const af=d.querySelector('[data-fx-ajustes-form]');
- assert.deepEqual([...af.querySelectorAll('[data-fx-ajuste-modo] option')].map(o=>[o.value,o.selected]),[['desligado',false],['observar',false],['piloto',true],['ativo',false]]);
- assert.deepEqual([...af.querySelectorAll('[data-fx-ajuste]')].map(i=>[i.dataset.fxAjuste,i.checked]),[['shopee_escrita',true],['pedido_no_sp',true],['kits',true],['aprovar_sozinho',false]]);
- assert.deepEqual([...af.querySelectorAll('[data-fx-ajuste-conta]')].map(i=>[i.dataset.fxAjusteConta,i.checked]),[['c-atlas',true],['c-fiore',true],['c-kfa',true],['c-poofy',false],['c-atv',true],['c-vita',true]]);
- // Sem mudança, Salvar só fecha; com mudança, a janela lista cada uma e os avisos.
- af.querySelector('[data-fx-ajustes-salvar]').click();await settle();assert.equal(d.querySelector('[data-fx-ajustes-form]'),null);assert.equal(e.calls('/api/flex/ajustes').length,0);
- d.querySelector('[data-fx-ajustes-alterar]').click();await settle();
- e.change(d.querySelector('[data-fx-ajuste="aprovar_sozinho"]'),true);e.change(d.querySelector('[data-fx-ajuste-conta="c-poofy"]'),true);e.change(d.querySelector('[data-fx-ajuste-conta="c-kfa"]'),false);
- d.querySelector('[data-fx-ajustes-salvar]').click();await settle();
- const linhas=[...e.dialogo().querySelectorAll('p')].map(p=>p.textContent);
- assert.deepEqual(linhas.slice(0,3),['• Aprovar sozinho: NÃO → SIM','• Conta(s) que entram no Flex: Poofy (ML)','• Conta(s) que saem do Flex: kfa (ML)']);
- assert.ok(linhas.some(l=>/Tirar uma conta NÃO desliga o Flex/.test(l)));assert.ok(linhas.some(l=>/^Aprovar sozinho: o sistema passa a LIGAR o Flex/.test(l)));assert.equal(linhas.at(-1),'Vale na próxima conferência (até 15 min) ou ao clicar em Sincronizar Flex.');
- await e.confirmar();
- assert.deepEqual(e.calls('/api/flex/ajustes').map(c=>[c.method,c.body]),[['PUT',{modo:'piloto',shopee_escrita:true,pedido_no_sp:true,kits:true,aprovar_sozinho:true,modo_antes:'piloto',shopee_escrita_antes:true,pedido_no_sp_antes:true,kits_antes:true,aprovar_sozinho_antes:false,
-  contas:['c-atlas','c-fiore','c-poofy','c-atv','c-vita'],contas_antes:['c-atlas','c-fiore','c-kfa','c-atv','c-vita']}]]);
- assert.match(e.notice(),/^Chaves do Flex trocadas · Aprovar sozinho: NÃO → SIM/);assert.match(d.querySelector('[data-fx-aprovar-sozinho]').textContent,/Aprovar sozinho: SIM/);
- // Recusa por troca de outra pessoa.
- d.querySelector('[data-fx-ajustes-alterar]').click();await settle();const modo=d.querySelector('[data-fx-ajuste-modo]');modo.value='observar';e.change(modo);
- e.fx.ajustesResp=[409,{detail:{code:'ajuste_mudou'}}];d.querySelector('[data-fx-ajustes-salvar]').click();await settle();
- assert.equal(e.dialogo().querySelector('p').textContent,'• Modo: Piloto → Só observando');await e.confirmar();
- assert.match(e.notice(),/^Chaves do Flex · Alguém trocou essas chaves agora há pouco/);assert.equal(d.querySelector('[data-fx-ajustes-form]'),null);
-});
 
-test('Anúncios Flex for who only sees, in "só observando" and during an emergency: nothing that changes is offered, the list still explains',async()=>{
- // Quem não edita a Logística: sem Sincronizar, sem botões de lote, sem Aprovar, sem "alterar"; caixinhas apagadas.
- const ve=await setup({aba:'anuncios',podeAgir:false}),d=ve.d;
- assert.equal(d.querySelector('[data-fx-sincronizar]'),null);assert.equal(d.querySelector('[data-fx-ligar]'),null);assert.equal(d.querySelector('[data-fx-desligar]'),null);assert.ok(d.querySelector('[data-fx-atualizar]'));
- assert.equal(d.querySelector('[data-fx-aprovar]'),null);assert.equal(d.querySelector('[data-fx-local-alterar]'),null);assert.equal(d.querySelector('[data-fx-ajustes-alterar]'),null);
- assert.ok([...d.querySelectorAll('[data-fx-marcar],[data-fx-marcar-todos]')].every(c=>c.disabled));
- assert.equal(ve.cells('MLB5577868417')[7].textContent,'esperando aprovação');
- // Só observando: aprovar registra sem mexer; desligar não é oferecido; o que deveria desligar diz isso.
- const e=await setup(),dd=e.d;
- Object.assign(e.fx.config,{modo:'observar',pode_escrever:false});
- dd.querySelector('[data-products-view="listings"]').click();await settle();dd.querySelector('[data-flex-sub="anuncios"]').click();await settle();
- assert.match(dd.querySelector('[data-fx-ajustes]').textContent,/Modo: Só observando/);assert.equal(dd.querySelector('[data-fx-desligar]').disabled,true);
- assert.match(dd.querySelector('[data-fx-desligar]').title,/só observando/);assert.equal(e.row('58223390289').querySelector('[data-fx-marcar]').disabled,true,'Flex ligado não é marcável sem escrita');
- assert.equal(dd.querySelector('[data-fx-regras] li:nth-child(2)').textContent,'Desliga sozinho quando fica com menos de 1 peça (acabou a peça) — no Piloto ou Ativo.');
- e.fx.aprovarResp=a=>[200,{aprovado:true,modo:'observar',aplicado:false,na_fila:false,estado:{...a,aguardando_aprovacao:false,aprovado_em:new Date().toISOString()}}];
- e.row('MLB5577868417').querySelector('[data-fx-aprovar]').click();await settle();
- assert.match(e.dialogo().textContent,/Modo "só observando": a aprovação fica registrada, mas nada muda na plataforma\./);await e.confirmar();
- assert.equal(e.notice(),'Aprovação registrada · Só observando: nada mudou na plataforma.');
- // Flex desligado no servidor: Sincronizar apagado e nada para aprovar.
- Object.assign(e.fx.config,{modo:'desligado'});dd.querySelector('[data-fx-atualizar]').click();await settle();
- assert.equal(dd.querySelector('[data-fx-sincronizar]').disabled,true);assert.match(dd.querySelector('[data-fx-sincronizar]').title,/está desligado/);assert.equal(dd.querySelector('[data-fx-aprovar]'),null);
- // Emergência pedida pela API em andamento: a faixa mostra o progresso (o botão "Desligar tudo" não existe na tela).
- const em=await setup();
- em.fx.emergencia={id:7,status:'rodando',modo:'piloto',escreve:true,erro:null,ja_em_andamento:false,resumo:{alvos:300,processados:120,desligados:118,falhas:2}};
- em.d.querySelector('[data-products-view="listings"]').click();await settle();em.d.querySelector('[data-flex-sub="anuncios"]').click();await settle();
- assert.equal(em.d.querySelector('.fx-emergencia').textContent,'Emergência em andamento. Desligando: 120 de 300 anúncio(s) · 118 desligados · 2 falhas');
- assert.doesNotMatch(em.d.querySelector('.flex-list').textContent,/Desligar tudo/);
- // A lista fora do ar: avisa com "Tentar de novo" e não derruba a tela.
- const fora=await setup();fora.fx.anunciosResp=[503,{}];
- fora.d.querySelector('[data-products-view="listings"]').click();await settle();fora.d.querySelector('[data-flex-sub="anuncios"]').click();await settle();
- assert.match(fora.d.querySelector('.lst-erro').textContent,/erro 503 Tentar de novo/);fora.fx.anunciosResp=null;
- fora.d.querySelector('.lst-erro [data-fx-atualizar]').click();await settle();assert.equal(fora.d.querySelector('.lst-erro'),null);assert.equal(fora.d.querySelectorAll('tr[data-fx-row]').length,9);
-});
 
 test('Pedidos Flex reads Logística\'s Flex cases and draws them in the Produtos 2 pattern: bar, the "sem peça" warning, cards, situation labels, the twelve columns, Onde agir hoje, the Raio-X of the clicked order and the "sem peça" board',async()=>{
  const e=await setup({aba:'pedidos'}),d=e.d,linha=id=>d.querySelector(`tr[data-fp-row="${id}"]`),cel=id=>[...linha(id).children].slice(0,-1).map(td=>td.textContent.replace(/\s+/g,' ').trim());
@@ -661,10 +395,9 @@ test('Pedidos Flex · the carrier (TRACKen) is asked by the browser, one order a
  assert.equal(v.calls('/api/logistica/tracken/resultado','POST').length,1);assert.equal(v.notice(),'','a leitura sozinha não avisa');
  await v.todosPedidos();await v.pedidosFlex(30);
  assert.equal(v.calls('/api/logistica/tracken/alvos').length,1,'voltar à vista antes dos 30 min não lê de novo');
- // Como na Logística, a leitura sozinha vale para a aba Flex inteira: também com a vista Anúncios Flex aberta.
- const an=await setup({aba:'anuncios'});an.fx.alvos=[A2];assert.equal(an.calls('/api/logistica/tracken/alvos').length,0);
- Object.defineProperty(an.d,'visibilityState',{value:'visible',configurable:true});an.d.querySelector('[data-fx-cartao]').click();await settle(60);
- assert.equal(an.d.querySelector('[data-flex-sub-atual]').dataset.flexSubAtual,'anuncios');assert.equal(an.calls('/api/logistica/tracken/alvos').length,1);assert.equal(an.calls('/api/logistica/tracken/resultado','POST').length,1);
+ // M-710: a vista Anúncios Flex saiu; na aba Anúncios a leitura sozinha não roda.
+ const an=await setup({aba:'anuncios'});an.fx.alvos=[A2];Object.defineProperty(an.d,'visibilityState',{value:'visible',configurable:true});await settle(60);
+ assert.equal(an.calls('/api/logistica/tracken/alvos').length,0);
  const f=await setup({visivel:true,tela:'pedidos'});f.fx.alvosResp=[500,{}];await f.pedidosFlex(40);
  await f.todosPedidos();await f.pedidosFlex(30);
  assert.equal(f.calls('/api/logistica/tracken/alvos').length,1,'a rota fora do ar não é pedida de novo a cada desenho');
@@ -811,37 +544,6 @@ async function m267Cabecalho(e,seletor){
  }
 }
 
-test('M-267: inside DaVinci the Anúncios Flex header (the checkbox column too) and the whole hovered row (also the ones marked to turn on/off) take the theme header colour in the 6 colours; the empty row, the cell letters and the 3px bar stay; the /erp alone stays the same',async()=>{
- assert.ok(realCss.includes(M267_CABECALHO));assert.ok(realCss.includes(M267_MOUSE));
- const fora=await setup({aba:'anuncios'}),e=await setup({aba:'anuncios',tema:'amarelo'}),d=e.d;
- assert.equal(fora.tema(),null);assert.equal(e.tema(),'amarelo');
- // Fora do DaVinci: o cinza-claro 600 de antes no cabeçalho e nada muda com o mouse.
- const thFora=fora.d.querySelectorAll('table.fx-grid thead th');assert.equal(thFora.length,10);
- for(const th of thFora)assert.deepEqual([fora.css(th).backgroundColor,fora.css(th).fontWeight],['rgb(243, 244, 246)','600'],th.textContent);
- assert.ok([...fora.d.querySelectorAll('table.fx-grid tbody td')].every(td=>!td.matches(m267Mouse)),'sem o tema a linha não muda com o mouse');
- // Cabeçalho: "", Conta, Anúncio, Família… (a caixinha e a sobra da direita junto) na cor do cabeçalho, nas 6 cores.
- assert.deepEqual([...d.querySelectorAll('table.fx-grid thead th')].map(th=>th.classList.contains('fx-pick')?'fx-pick':th.classList.contains('pv-resto')?'pv-resto':th.textContent.trim()),['fx-pick','Conta','Anúncio','Família','Peças','Na plataforma','Sistema quer','Ação','Por quê','pv-resto']);
- await m267Cabecalho(e,'table.fx-grid thead th');
- e.pai.setAttribute('data-tema','amarelo');await settle();
- // A linha com o mouse: inteira, da caixinha à última coluna, em toda linha (a da conta não pronta e a
- // aguardando também); sem o mouse, branca.
- const ids=['58223390289','MLB5577868417','58273765472','MLB111222333','MLB222333444'];
- for(const id of ids){const tds=[...e.row(id).children];assert.equal(tds.length,10);assert.ok(tds.every(td=>td.matches(m267Mouse)),id);assert.ok(tds.every(td=>e.css(td).backgroundColor==='rgb(255, 255, 255)'),id);}
- // A letra das células, o alinhamento, a barra laranja da aguardando e os traços: iguais aos de fora.
- for(const id of ids)assert.deepEqual([...e.row(id).children].map(td=>m267Celula(e,td)),[...fora.row(id).children].map(td=>m267Celula(fora,td)),id);
- assert.match(e.css(e.row('MLB5577868417').children[0]).boxShadow,/^inset 3px 0 0 rgb\(245, ?158, ?11\)$/);
- assert.equal(e.css(e.row('MLB111222333').children[1]).color,'rgb(107, 114, 128)','o cinza da conta não pronta');
- // As marcadas para ligar/desligar: sem o mouse rgb(249,250,251), como hoje; com o mouse, a linha inteira na cor.
- e.change(d.querySelector('[data-fx-marcar-todos]'),true);await settle();
- for(const [id,cls] of [['58273765472','is-ligar'],['58223390289','is-desligar']]){
-  const tds=[...e.row(id).children];assert.ok(e.row(id).classList.contains(cls));
-  assert.ok(tds.every(td=>td.matches(m267Mouse)),id);assert.ok(tds.every(td=>e.css(td).backgroundColor==='rgb(249, 250, 251)'),id);
- }
- // A linha vazia ("nenhum resultado"/"Carregando…") fica como está, com e sem o mouse.
- e.fx.resumo.com_peca=0;e.fx.anuncios=[];d.querySelector('[data-fx-atualizar]').click();await settle();
- const vazia=d.querySelector('table.fx-grid tbody tr');assert.ok(vazia.classList.contains('fx-vazio'));
- assert.equal(vazia.querySelector('td').matches(m267Mouse),false);assert.deepEqual([e.css(vazia.querySelector('td')).height,e.css(vazia.querySelector('td')).textAlign],['68px','center']);
-});
 
 test('M-267: inside DaVinci the Pedidos Flex header and the whole hovered row take the theme header colour in the 6 colours, and the "sem peça" warning table too; the row open in the Raio-X and the empty row stay; the /erp alone keeps its own grey hover',async()=>{
  assert.ok(realCss.includes('.fp-grid>tbody>tr[data-fp-row]:hover>td{background:rgb(249,250,251)}'),'a regra do Flex fica para o /erp sozinho');
@@ -885,29 +587,11 @@ test('M-267: inside DaVinci the Pedidos Flex header and the whole hovered row ta
  assert.equal(vazia.querySelector('td').matches(m267Mouse),false);
 });
 
-// M-382 (03/12/2026): dentro do DaVinci os cartões e os grupos de contas encostam na borda do quadro, que cortaria o
-// contorno de foco por fora: ele fica por dentro. No /erp aberto sozinho, por fora, como antes. (O jsdom não simula o
-// :focus-visible: a regra é conferida pelo seletor, sem ele.)
-test('M-382: Anúncios Flex dentro do DaVinci — o contorno de foco dos cartões e dos grupos de contas fica por dentro',async()=>{
- const regra=realCss.match(/\n (\S[^{\n]*):focus-visible\{outline-offset:-3px\}/)[1];
- for(const [tema,dentro] of [['azul',true],['amarelo',true],['',false]]){
-  const e=await setup({aba:'anuncios',tema}),botoes=[...e.d.querySelectorAll('.fx-cartao,.fx-grupo-topo')];
-  assert.ok(botoes.some(b=>b.matches('.fx-cartao'))&&botoes.some(b=>b.matches('.fx-grupo-topo')));
-  for(const b of botoes)assert.equal(b.matches(regra),dentro,`${tema||'sozinho'}: ${b.textContent}`);
- }
-});
-
-test('M-373: com a tag por conta valendo, os textos do Flex dizem a cidade e a tag da conta (ou do pedido); sem ela, os de sempre',async()=>{
+// M-710: a parte da vista Anúncios Flex (cartões, grupos de contas, o "alterar" do local de saída) saiu com ela.
+test('M-373: com a tag por conta valendo, os textos do Flex dizem a cidade e a tag do pedido; sem ela, os de sempre',async()=>{
  const tags={'c-atlas':['cd','Araçariguama'],'c-fiore':['sp','São Bernardo do Campo'],'c-atv':['cd','Araçariguama']};
  const antes=st=>{Object.assign(st.config,{cidade:'Araçariguama e São Bernardo do Campo',lote:'cd e .sp'});for(const c of st.config.contas)if(tags[c.id])[c.tag,c.cidade]=tags[c.id];
   st.config.contas.find(c=>c.id==='c-atlas').flex_origem_cidade='Piracicaba';st.config.contas.find(c=>c.id==='c-atlas').flex_origem_ok=false;st.pedidosSemPeca[0].cidade='Araçariguama';};
- const e=await setup({aba:'anuncios',antes}),d=e.d;
- assert.match(d.querySelector('.fx-cartao-nome').textContent,/^Com peça em Araçariguama e São Bernardo do Campo/);
- d.querySelector('[data-fx-grupo="fora"] button')?.click();await settle();
- assert.match(d.body.textContent,/Troque o endereço do Flex para Araçariguama e São Bernardo do Campo no painel/);
- // O "alterar" continua no local de saída.
- assert.match(d.querySelector('[data-fx-local]').textContent,/^Saída do Flex: São Bernardo do Campo · estoque \.sp alterar$/);
- d.querySelector('[data-fx-local-alterar]').click();await settle();assert.equal(d.querySelector('[data-fx-local-cidade]').value,'São Bernardo do Campo');
  const p=await setup({aba:'pedidos',antes});
  assert.match(p.d.querySelector('tr[data-fp-row="l-1"]').textContent,/sem peça em Araçariguama/);
  const base=await setup({aba:'pedidos'});assert.match(base.d.querySelector('tr[data-fp-row="l-1"]').textContent,/sem peça em São Bernardo do Campo/);

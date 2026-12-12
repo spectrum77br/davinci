@@ -39,7 +39,9 @@ function linha(id,o){
   produto_id:o.produto_id??null,produto_sku:o.produto_sku??null,produto_nome:o.produto_nome??null,produto_situacao:o.produto_situacao??(o.produto_sku?'A':null),
   estoque_anuncio:o.estoque_anuncio??null,estoque_fonte:o.estoque_fonte||(o.link_id?'enviado':'lido'),last_sync_status:o.last_sync_status??null,last_sync_at:o.last_sync_at??null,
   estoque_produto:o.estoque_produto??null,situacao:o.situacao||(linked?'Vinculado':'Sem vínculo'),link_id:o.link_id??null,origem:o.origem??(o.link_id?'automatico':null),antes_sku:o.antes_sku??null,
-  sku_diferente:!!o.sku_diferente,virtual_ligado:!!o.virtual_ligado,virtual:o.virtual??null,desfeito_a_mao:!!o.desfeito_a_mao,variacoes_nao_lidas:!!o.variacoes_nao_lidas,status_loja:'active',motivo:o.motivo??null};
+  sku_diferente:!!o.sku_diferente,virtual_ligado:!!o.virtual_ligado,virtual:o.virtual??null,desfeito_a_mao:!!o.desfeito_a_mao,variacoes_nao_lidas:!!o.variacoes_nao_lidas,status_loja:'active',motivo:o.motivo??null,
+  // M-709: os campos novos do servidor (a conta sem Flex: null nos quatro).
+  sem_registro_estoque:!!o.sem_registro_estoque,armazem_flex:o.armazem_flex??null,estoque_flex:o.estoque_flex??null,flex:o.flex??null,flex_loja:o.flex_loja??null};
 }
 // Os exemplos do pedido (Magalu VR, Shopee barbosa, ML atlas, Amazon kfa) e um de cada marca.
 // Situação de 30/11: um "Avulso" (SKU genérico: "xx" e um número) e três "Nada a vincular", um de cada motivo.
@@ -74,10 +76,11 @@ const numeroDe=(sku,tags)=>String(sku||'').toLowerCase().split('+').map(x=>{cons
 const CATALOGO=[{id:'p-kit',sku:'dg088.ci+a001.ci',nome:'Kit DG088 + A001'},{id:'p-dg088',sku:'dg088.ci',nome:'Celular DG088'},
  ...Array.from({length:120},(_,i)=>({id:`p-${i}`,sku:`dg${String(200+i)}.ci`,nome:`Celular ${200+i}`}))];
 const plain=v=>JSON.parse(JSON.stringify(v));
+const TAGS_DO_SERVIDOR=['.sp','.cd','.ra','.ci','.pi','.dv'];
 // tags (M-359): o que Cadastros › Tag de envio responde (null = sem resposta); antigo: o ERP que ainda não conhece por_numero;
 // excluidosNaCopia: códigos excluídos só na cópia do DaVinci (inativos no ERP), que o servidor deixa fora da soma dele.
-function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=null,products=null,excluidosNaCopia=[]}={}){
- const f={calls:[],tags,antigo,holdTags:null,rows:rows||[...baseRows(filler),...(situacoes?situacaoRows():[]),...longRows(longos)],holdCodigos:null,holdExato:null,codigosFalha:null,motivos:{},captured:'2026-11-29T10:00:00Z',aviso:null,jobs:[],refs:[],virt:{},onPoll:null,
+function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=null,products=null,excluidosNaCopia=[],flexAcesso=false}={}){
+ const f={calls:[],tags,antigo,flexAcesso,holdTags:null,rows:rows||[...baseRows(filler),...(situacoes?situacaoRows():[]),...longRows(longos)],holdCodigos:null,holdExato:null,codigosFalha:null,motivos:{},captured:'2026-11-29T10:00:00Z',aviso:null,jobs:[],refs:[],virt:{},onPoll:null,
   contasResp:{contas:CONTAS.filter(c=>c.integration_id!=='i-am-kfa').map(c=>({...c,rotulo:`${c.conta} · ${c.plataforma_nome}`,leitor:'vincular',tem_leitor:true})),total:4,com_leitor:4,pode_atualizar:true,em_andamento:null},
   atualizarResp:null,vincularResp:null,desfazerResp:null};
  f.key=anuncio=>f.rows.find(r=>r.anuncio===anuncio).chave_id;
@@ -90,8 +93,19 @@ function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=nul
  // M-359: as linhas como o ERP as devolve (listings._number_view): com por_numero e as tags, o número, a soma e a marca.
  f.porNumero=p=>{
   const tags=String(p.get('tags_envio')||'').split(',').filter(Boolean);if(f.antigo||p.get('por_numero')!=='1'||!tags.length)return f.rows.slice();
-  const soma={};for(const x of f.state.products){if(x.details?.status==='deleted'||excluidosNaCopia.includes(x.sku))continue;const n=numeroDe(x.sku,tags),v=x.balances[0].available;soma[n]=v===null||soma[n]===null?null:(soma[n]||0)+Number(v);}
-  return f.rows.map(r=>{const n=r.produto_sku?numeroDe(r.produto_sku,tags):'';return {...r,produto_numero:n,estoque_produto:n?soma[n]??null:null,sku_diferente:r.sku_diferente&&numeroDe(r.sku_anuncio,tags)!==n};});
+  const soma=f.soma(tags);
+  return f.rows.map(r=>{const n=r.produto_sku?numeroDe(r.produto_sku,tags):'';return {...r,produto_numero:n,estoque_produto:n&&r.situacao==='Vinculado'?soma[n]??null:null,sku_diferente:r.sku_diferente&&numeroDe(r.sku_anuncio,tags)!==n};});
+ };
+ // A soma do servidor no dublê: a do número (com as tags) ou a do código (sem elas), fora os excluídos.
+ f.soma=tags=>{const soma={};for(const x of f.state.products){if(x.details?.status==='deleted'||excluidosNaCopia.includes(x.sku))continue;const n=numeroDe(x.sku,tags),v=x.balances[0].available;soma[n]=v===null||soma[n]===null?null:(soma[n]||0)+Number(v);}return soma;};
+ // M-710: GET /api/erp-local/anuncios/venda — os números da linha vinculada (ou desfeita) agora na tela, pelo mesmo
+ // modelo da soma, com as tags que o servidor conhece (ele lê Cadastros sozinho: TAGS_DO_SERVIDOR) e, na conta com
+ // Flex (f.flex: integration_id → armazém), o Disponível do código do número nesse armazém (sem vínculo: 0).
+ f.flex={};
+ f.venda=p=>{
+  const sku=String(p.get('produto_sku')||'').trim().toLowerCase(),where=f.flex[p.get('integration_id')]??null,tags=TAGS_DO_SERVIDOR,n=sku?numeroDe(sku,tags):'';
+  const no=sku&&where?f.state.products.find(x=>x.sku.toLowerCase()===`${n}${where}`):null,flex=where?(no?Number(no.balances[0].available):0):null;
+  return {estoque_produto:sku?f.soma(tags)[n]??null:null,sem_registro_estoque:!!sku&&!f.state.products.some(x=>x.sku.toLowerCase()===sku),armazem_flex:where,estoque_flex:flex,flex:flex===null?null:flex>=1?'Ativado':'Desativado'};
  };
  f.list=p=>{
   const lista=k=>p.has(k)?p.get(k).split(','):null,low=v=>String(v??'').toLowerCase(),faixa=n=>n===null||n===undefined?'zerado':n<0?'negativo':n>0?'positivo':'zerado';
@@ -105,6 +119,10 @@ function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=nul
   if(ea)rows=rows.filter(r=>ea.includes(faixa(r.estoque_anuncio)));
   if(vi)rows=rows.filter(r=>vi.includes(r.virtual_ligado?'com':'sem'));
   if(ep)rows=rows.filter(r=>ep.includes(faixa(r.estoque_produto)));
+  // M-709: Flex e Estoque Flex (a conta sem Flex = sem_flex).
+  const fl=lista('flex'),ef=lista('estoque_flex');
+  if(fl)rows=rows.filter(r=>fl.includes(r.armazem_flex===null?'sem_flex':r.flex==='Ativado'?'ativado':'desativado'));
+  if(ef)rows=rows.filter(r=>ef.includes(r.armazem_flex===null?'sem_flex':(r.estoque_flex??0)>=1?'com_estoque':'zerado'));
   // M-269/M-274: Código do anúncio / Código do produto, antes do fora_da_lista.
   for(const col of ['anuncio','produto']){
    const modo=p.get(`codigo_${col}_modo`);if(!modo)continue;
@@ -154,6 +172,9 @@ function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=nul
   if(u.pathname==='/api/produto-cadastros/listas'){const tags=f.tags,hold=f.holdTags;if(hold)await hold;return tags?reply(200,{categorias:['Celular'],tags_envio:tags}):reply(503,{});}
   if(/^\/api\/(produto-regras|produto-cadastros|produto-midias)\//.test(u.pathname))return reply(503,{});
   if(u.pathname==='/api/erp-local/anuncios')return reply(200,f.list(u.searchParams));
+  if(u.pathname==='/api/erp-local/anuncios/venda')return f.vendaFalha?reply(503,{}):reply(200,f.venda(u.searchParams));
+  // M-710: quem vê o Flex (f.flexAcesso); sem ele, 404 (como hoje nos outros testes: sem as duas colunas).
+  if(u.pathname==='/api/flex/acesso')return f.flexAcesso?reply(200,{ok:true,cidade:'São Bernardo do Campo',lote:'sp',pode_agir:true}):reply(404,{});
   if(u.pathname==='/api/erp-local/anuncios/codigos'){
    const hold=f.holdCodigos;f.holdCodigos=null;const resp=f.codigosFalha?[500,{message:f.codigosFalha}]:[200,f.codigos(u.searchParams)];
    if(hold)await hold;return reply(...resp);
@@ -1560,7 +1581,8 @@ test('M-359: without the tags, or with an ERP that does not answer produto_numer
  const v=await setup({...numeroDados(),tags:TAGS,antigo:true});await v.listings();
  assert.equal(v.last().por_numero,'1');assert.deepEqual(ver(v),antes);
  v.w.__anuTeste.aoVivo([{sku:'DG054.SP',balances:prod('x',1).balances}]);assert.deepEqual(ver(v),antes,'ao vivo, só o código vinculado');
- v.w.__anuTeste.aoVivo([{sku:'dg054.ci',balances:prod('x',90).balances}]);assert.equal(ver(v)[1],'90');
+ // M-710: nem o do próprio código: o Estoque produto é o número do servidor, até a próxima leitura da lista.
+ v.w.__anuTeste.aoVivo([{sku:'dg054.ci',balances:prod('x',90).balances}]);assert.equal(ver(v)[1],'118');
  // Nenhuma tag cadastrada: como antes, sem esperar.
  const z=await setup({...numeroDados(),tags:[]});await z.listings();assert.deepEqual(z.last(),{offset:'0',limit:'100'});
 });
@@ -1580,12 +1602,15 @@ test('M-359: opening the tab before the tags arrive waits for them (one request 
  assert.deepEqual(m.last(),{...POR,offset:'0',limit:'100'});assert.equal(codigo(m,'B0GXCF869N')[0],'dg054');
 });
 
-test('M-359: after Vincular and undoing, the row has the number, the sum and the mark of the single function (product-number.js)',async()=>{
+// M-710 (10/12/2026): a soma de depois de Vincular e Desfazer é a do servidor (GET /api/erp-local/anuncios/venda); o
+// número e a marca continuam os da função única.
+test('M-359: after Vincular and undoing, the row has the number and the mark of the single function (product-number.js) and the server sum (M-710)',async()=>{
  const e=await setup({...numeroDados(),tags:TAGS}),d=e.d;await e.listings();
  const vinculo=o=>[200,{acao:'criado',vinculo:{id:'L9',product_id:'p-dg088',stock:7,last_sync_status:'ok',origem:'automatico',produto_sku:'dg088.ci',produto_nome:'DG088',produto_situacao:'A',situacao:'Vinculado',external_sku:'dg088.sp',updated_at:'2026-12-03T13:00:00Z',...o},envio:{status:'ok'},avisos:[]}];
  const vincular=async(a,q,id)=>{e.cell(a,'Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);e.type(d.querySelector('[data-lst-vinc-q]'),q);await wait(300);await settle(10);e.change(d.querySelector(`[data-lst-vinc-item="${id}"]`),true);await settle(10);};
  e.f.vincularResp=vinculo();await vincular('9100','dg088.ci','p-dg088');
  assert.deepEqual([codigo(e,'9100'),e.text('9100','Estoque produto')],[['dg088','dg088.ci'],'1.200'],'dg088.sp × dg088.ci: só a tag muda');
+ assert.deepEqual(e.f.calls.filter(c=>c.path==='/api/erp-local/anuncios/venda').at(-1).params,{produto_sku:'dg088.ci',integration_id:'i-sh-barbosa'},'o número do servidor');
  assert.match(e.notice(),/^Vinculado a dg088\.ci\./,'a mensagem diz o código inteiro');
  assert.equal(e.text('B0GXCF869N','Estoque produto'),'270','as outras linhas não mudam');
  // O número é outro: a marca continua.
@@ -1605,41 +1630,50 @@ test('M-359: after Vincular and undoing, the row has the number, the sum and the
  assert.deepEqual([codigo(e,'MLB3'),e.text('MLB3','Estoque produto')],[['dg054 · SKU diferente','dg054.ci'],'270']);
 });
 
-test('M-359: the live stock changes the sum of every row of the number, in place, whatever the tag that moved',async()=>{
- const e=await setup({...numeroDados(),tags:TAGS}),d=e.d;await e.listings();
+// M-710 (10/12/2026, item 4: "Estoque produto: a soma (servidor)"): o estoque ao vivo da aba Produtos (M-300) não
+// soma mais nada aqui. O número fica o do servidor até a próxima leitura da lista (o state seguinte), que traz o novo.
+test('M-710: the live stock no longer changes Estoque produto — the server number stays until the list is read again, and then it is the new server one',async()=>{
+ const e=await setup({...numeroDados(),tags:TAGS}),d=e.d,w=e.w;await e.listings();
  const ver=()=>['B0GXCF869N','MLB7991021066','MLB5','MLB3'].map(a=>e.text(a,'Estoque produto')),pedidos=e.lists().length,tr=e.row('B0GXCF869N');
- const muda=(...itens)=>e.w.__anuTeste.aoVivo(itens.map(([sku,n])=>({sku,balances:prod(sku,n).balances})));
+ const muda=(...itens)=>w.__anuTeste.aoVivo(itens.map(([sku,n])=>({sku,balances:prod(sku,n).balances})));
  assert.deepEqual(ver(),['270','270','—','9']);
- muda(['DG054.SP',90]);assert.deepEqual(ver(),['260','270','—','9'],'a .sp muda a linha vinculada à .ci; o kit, não');
- muda(['dg054.ra',0],['dg054.ci+a001.ra',100]);assert.deepEqual(ver(),['208','250','—','9']);
- muda(['dg054.ra',null]);assert.equal(ver()[0],'—','saldo desconhecido');
- muda(['dg054.ra',2]);assert.equal(ver()[0],'210');
- muda(['x100.ci',5]);assert.equal(ver()[2],'8');
- // A linha vinculada agora na tela também acompanha.
+ muda(['DG054.SP',90],['dg054.ci+a001.ra',100],['x100.ci',5],['dg054.ra',null]);
+ assert.deepEqual(ver(),['270','270','—','9'],'o número do servidor fica');assert.equal(e.row('B0GXCF869N'),tr,'a mesma linha');
+ assert.equal(e.lists().length,pedidos,'sem ler a lista de novo');
+ // A linha vinculada agora: o número que o servidor deu, que o ao vivo também não muda.
  e.cell('9100','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  e.type(d.querySelector('[data-lst-vinc-q]'),'dg088.ci');await wait(300);await settle(10);e.change(d.querySelector('[data-lst-vinc-item="p-dg088"]'),true);await settle(10);
  assert.equal(e.text('9100','Estoque produto'),'1.200');
- muda(['dg088.sp',20]);assert.equal(e.text('9100','Estoque produto'),'1.202');
- assert.equal(e.lists().length,pedidos,'sem ler a lista de novo');assert.ok(tr);
+ muda(['dg088.sp',20]);assert.equal(e.text('9100','Estoque produto'),'1.200');
+ // O state seguinte: a lista relida traz o número novo do servidor, e a linha vinculada agora relê o dela.
+ const no=sku=>e.f.state.products.find(p=>p.sku===sku);
+ no('DG054.SP').balances=prod('x',90).balances;no('dg088.sp').balances=prod('x',20).balances;
+ await w.__anuTeste.estado();await settle(20);
+ assert.deepEqual(ver(),['260','270','—','9']);assert.equal(e.text('9100','Estoque produto'),'1.202');
+ assert.equal(e.lists().length,pedidos+1);
 });
 
-test('M-359: every row of a number has the same Estoque produto — the one of the single function, also with a code excluded only in the origin catalog',async()=>{
+// M-710: o mesmo número em toda linha do número é o do servidor, também com um código que só ele deixa de fora (aqui,
+// excluído só na cópia; inativo no ERP, que a lista de Produtos ainda somaria): a tela não soma.
+test('M-710: every row of a number has the same Estoque produto — the server one, also with a code only the server leaves out',async()=>{
  const dados=numeroDados();dados.products.push(prod('dg054.dv',500,{details:{status:'inactive'}}));
  const e=await setup({...dados,tags:TAGS,excluidosNaCopia:['dg054.dv']}),d=e.d,w=e.w;await e.listings();
  const ver=()=>['B0GXCF869N','9100'].map(a=>e.text(a,'Estoque produto'));
- assert.deepEqual(ver(),['770','—'],'270 e os 500 do código inativo no ERP, como o Total');
+ assert.deepEqual(ver(),['270','—'],'sem os 500 do código que o servidor deixa fora');
  e.f.vincularResp=[200,{acao:'criado',vinculo:{id:'L9',product_id:'p-dg054',stock:7,last_sync_status:'ok',origem:'automatico',produto_sku:'dg054.ci',produto_nome:'DG054',produto_situacao:'A',situacao:'Vinculado',external_sku:'dg054.sp',updated_at:'2026-12-03T13:00:00Z'},envio:{status:'ok'},avisos:[]}];
  e.cell('9100','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  e.type(d.querySelector('[data-lst-vinc-q]'),'dg088.ci');await wait(300);await settle(10);e.change(d.querySelector('[data-lst-vinc-item="p-dg088"]'),true);await settle(10);
- assert.deepEqual(ver(),['770','770'],'a linha vinculada agora e as outras do número');
- // Ao vivo, no state seguinte, com o saldo desconhecido e no Excel: sempre o mesmo número nas duas.
- const muda=(sku,n)=>e.w.__anuTeste.aoVivo([{sku,balances:prod(sku,n).balances}]);
- muda('dg054.ci',117);assert.deepEqual(ver(),['769','769']);
- e.f.state.products.find(p=>p.sku==='dg054.ci').balances=prod('x',117).balances;await w.__anuTeste.estado();await settle(10);
- assert.deepEqual(ver(),['769','769'],'o state seguinte não volta ao número do servidor');
+ assert.deepEqual(ver(),['270','270'],'a linha vinculada agora e as outras do número');
+ // Ao vivo: nada muda; no state seguinte, as duas com o número novo do servidor; no Excel, o mesmo.
+ const muda=(sku,n)=>w.__anuTeste.aoVivo([{sku,balances:prod(sku,n).balances}]);
+ muda('dg054.ci',117);assert.deepEqual(ver(),['270','270']);
+ e.f.state.products.find(p=>p.sku==='dg054.ci').balances=prod('x',117).balances;await w.__anuTeste.estado();await settle(20);
+ assert.deepEqual(ver(),['269','269'],'o state seguinte traz o número novo do servidor, nas duas');
  w.eval('xlsxDownload=(name,bytes)=>{window.__planilha={name,bytes};}');d.querySelector('[data-lst-excel]').click();await settle(10);
- assert.equal((Buffer.from(w.__planilha.bytes).toString('utf8').match(/<v>769<\/v>/g)||[]).length,2,'Excel');
- muda('dg054.dv',null);assert.deepEqual(ver(),['—','—']);
+ assert.equal((Buffer.from(w.__planilha.bytes).toString('utf8').match(/<v>269<\/v>/g)||[]).length,2,'Excel');
+ // Sem resposta do ERP na releitura: a linha vinculada agora fica com o número de antes.
+ e.f.vendaFalha=true;e.f.state.products.find(p=>p.sku==='dg054.ci').balances=prod('x',100).balances;await w.__anuTeste.estado();await settle(20);
+ assert.deepEqual(ver(),['252','269']);
 });
 
 test('M-359: only a "Vinculado" row has number and sum — a listing left on an excluded product shows none, nor after undoing back to it',async()=>{
@@ -1772,10 +1806,11 @@ test('08/12: Anúncios — a column is dragged by its own header in the table; t
  assert.equal(e.f.calls.length,leituras);assert.equal(d.querySelectorAll('.ordem-levantada,.ordem-traco').length,0);
 });
 
-test('M-467: the live stock finds the cell in the new place; "Ordem original" clears only the order; Marcar todas and Limpar do not touch it',async()=>{
+test('M-467: the new stock finds the cell in the new place; "Ordem original" clears only the order; Marcar todas and Limpar do not touch it',async()=>{
  const e=await ordemPagina({...numeroDados(),tags:TAGS}),{d,w}=e;
  await e.leva('estoque_produto','plataforma');assert.equal(e.headers()[0],'Estoque produto');
- w.__anuTeste.aoVivo([{sku:'DG054.SP',balances:prod('x',90).balances}]);
+ // M-710: o número novo vem do servidor, no state seguinte (o ao vivo não muda mais o Estoque produto).
+ e.f.state.products.find(p=>p.sku==='DG054.SP').balances=prod('x',90).balances;await w.__anuTeste.estado();await settle(20);
  assert.deepEqual([...e.row('B0GXCF869N').children].slice(0,2).map(td=>td.textContent),['260','Amazon']);
  const ordem=w.localStorage.getItem(ORDEM);assert.ok(ordem);
  for(const b of ['none','all']){d.querySelector(`[data-lst-layout-${b}]`).click();assert.deepEqual([w.localStorage.getItem(ORDEM),e.menu()[0]],[ordem,'estoque_produto']);}
@@ -1845,3 +1880,185 @@ test('M-658: exact SKU selects the current ERP description, missing ERP products
  assert.equal(evaluate('anuProdutoNome',{...row,produto_sku:'ausente'}),'');
  assert.equal(e.w.__anuTeste.excelValue('nome_produto',row),'Nome da cópia');
 });
+
+// ─── M-710 (10/12/2026): Estoque › Anúncios com as colunas Estoque Flex e Flex ─────────────────────────────────────
+// Os números vêm do servidor (M-709: erp_local_tests/test_anuncios_m709.py); aqui, a tela: sem a linha de vistas, as 14
+// colunas, as células, o Filtrar (o mesmo estado do Filtrar das duas colunas no Layout), o Excel e quem não vê o Flex.
+// Sem as tags (o dublê devolve as linhas como estão): os números são os de cada linha, como o servidor os deu.
+const FLEX_COLUNAS=['plataforma','conta','equipe','anuncio','variacao','nome_anuncio','nome_produto','sku_anuncio','sku_produto','estoque_anuncio','estoque_produto','estoque_flex','flex','situacao'];
+const FLEX_ROTULOS=['Plataforma','Conta','Equipe','Anúncio','Anúncio variação','Nome do anúncio','Descrição do produto','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Estoque Flex','Flex','Situação'];
+function flexDados(){
+ return {
+  products:[prod('dg054.ci',118),prod('dg054.sp',132),prod('dg056.ci',-1),prod('b061.20',48),prod('dg088.ci',1182),prod('dg088.sp',18)],
+  rows:[
+   // Os exemplos do pedido (M-709): ML atlas dg054.ci 248 · 132 (.sp) · Ativado; dg056.ci −1 · Desativado; Amazon kfa sem Flex.
+   linha('i-ml-atlas',{anuncio:'MLB8082121846',nome_anuncio:'DG054',sku_anuncio:'dg054.ci',produto_id:'p-54',produto_sku:'dg054.ci',estoque_anuncio:5,estoque_produto:248,link_id:'F1',armazem_flex:'.sp',estoque_flex:132,flex:'Ativado',flex_loja:'Desativado'}),
+   linha('i-ml-atlas',{anuncio:'MLB5637295469',nome_anuncio:'DG056',sku_anuncio:'dg056.ci',produto_id:'p-56',produto_sku:'dg056.ci',estoque_anuncio:0,estoque_produto:-1,link_id:'F2',armazem_flex:'.sp',estoque_flex:-2,flex:'Desativado'}),
+   linha('i-am-kfa',{anuncio:'B0KFA',external_id:'dg054.ci',chave_var:'B0KFA',nome_anuncio:'DG054 Amazon',sku_anuncio:'dg054.ci',produto_id:'p-54',produto_sku:'dg054.ci',estoque_anuncio:3,estoque_produto:248,link_id:'F4'}),
+   linha('i-ml-atlas',{anuncio:'MLB9',nome_anuncio:'Sem registro',sku_anuncio:'zz.ci',produto_id:'p-zz',produto_sku:'zz.ci',estoque_anuncio:0,sem_registro_estoque:true,link_id:'F5',armazem_flex:'.sp',estoque_flex:0,flex:'Desativado'}),
+   linha('i-ml-atlas',{anuncio:'MLB10',nome_anuncio:'Solto ML',sku_anuncio:'dg088.ci',estoque_anuncio:2,armazem_flex:'.sp',estoque_flex:0,flex:'Desativado',flex_loja:'Ativado'}),
+   linha('i-sh-barbosa',{anuncio:'9100',variacao:'1',nome_anuncio:'Solto',sku_anuncio:'dg088.sp',estoque_anuncio:7}),
+  ]};
+}
+const barraBotoes=d=>[...d.querySelectorAll('#anuncios-bar > .catalog-bar-filter > button, #anuncios-bar > button')].map(b=>b.textContent.trim());
+// A planilha baixada: uma linha por anúncio, {cabeçalho: valor} (célula vazia = ausente).
+async function planilhaFlex(e){
+ e.w.eval('xlsxDownload=(name,bytes)=>{window.__planilha={name,bytes};}');
+ e.d.querySelector('[data-lst-excel]').click();await settle(10);
+ const xml=Buffer.from(e.w.__planilha.bytes).toString('utf8'),data=xml.slice(xml.lastIndexOf('<sheetData>'),xml.lastIndexOf('</sheetData>'));
+ const linhas=[...data.matchAll(/<row r="\d+">(.*?)<\/row>/g)].map(m=>Object.fromEntries([...m[1].matchAll(/<c r="([A-Z]+)\d+"[^>]*>(?:<v>(.*?)<\/v>|<is><t xml:space="preserve">(.*?)<\/t><\/is>)<\/c>/g)].map(x=>[x[1],x[3]??Number(x[2])])));
+ const cab=linhas[0],nomes=Object.values(cab);
+ return {cabecalho:nomes,linhas:linhas.slice(1).map(l=>Object.fromEntries(Object.entries(l).map(([c,v])=>[cab[c],v])))};
+}
+
+test('M-710: who sees the Flex — no row of views; 14 columns in order, Estoque Flex and Flex checked in the factory Layout, draggable, 110px and centred; the cells are the server numbers, negative in red, "—", and Flex is plain text with the store tip',async()=>{
+ const e=await setup({...flexDados(),flexAcesso:true}),d=e.d;await e.listings();
+ assert.equal(e.f.calls.filter(c=>c.path==='/api/flex/acesso').length,1);
+ // Itens 1 e 2: a tabela abre direto, sem a linha "Todos os anúncios | Anúncios Flex" nem nada da vista.
+ for(const resto of ['.fx-subtabs','[data-flex-sub]','.flex-list','#fx-bar','[data-fx-cartao]','[data-fx-row]'])assert.equal(d.querySelector(resto),null,resto);
+ assert.equal(d.querySelector('.anuncios-list').firstElementChild,d.getElementById('anuncios-bar'));
+ assert.doesNotMatch(d.getElementById('content').textContent,/Todos os anúncios|Anúncios Flex|Sistema quer|Aprovar/);
+ assert.equal(d.body.dataset.productsTab,'listings');
+ // Item 3: as 14 na ordem; de fábrica as duas novas marcadas (Equipe e os dois nomes, como antes, não).
+ assert.deepEqual(e.headers(),['Plataforma','Conta','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Estoque Flex','Flex','Situação']);
+ d.querySelector('[data-lst-menu=layout]').click();
+ const linhas=[...d.querySelectorAll('[data-lst-layout-row]')];
+ assert.deepEqual(linhas.map(l=>l.dataset.lstLayoutRow),FLEX_COLUNAS);
+ assert.deepEqual(linhas.map(l=>l.querySelector('label').textContent),FLEX_ROTULOS);
+ assert.deepEqual(linhas.filter(l=>l.querySelector('input').checked).map(l=>l.dataset.lstLayoutRow),FLEX_COLUNAS.filter(k=>!['equipe','nome_anuncio','nome_produto'].includes(k)));
+ // Item 7: arrastáveis, com "Marcar todas · Limpar · Ordem original"; o "Filtrar" nas duas novas.
+ assert.ok(linhas.every(l=>l.querySelector('.ordem-alca[data-lst-ordem]')));
+ assert.deepEqual([...d.querySelectorAll('[data-lst-menu-box=layout] .catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar','Ordem original']);
+ for(const k of ['estoque_flex','flex'])assert.equal(d.querySelector(`[data-lst-layout-filter=${k}]`).textContent,'Filtrar');
+ d.querySelector('[data-lst-layout-all]').click();
+ assert.deepEqual(e.headers(),FLEX_ROTULOS);
+ // 110px, centradas (sem a classe dos nomes, que vão à esquerda).
+ const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
+ assert.ok(css.includes('.lst-grid .lst-col-estoque_flex,.lst-grid .lst-col-flex{width:110px}'));
+ assert.ok(css.includes('.lst-grid>tbody>tr>td.lst-neg{color:rgb(185,28,28)}'));
+ for(const k of ['estoque_flex','flex']){assert.ok(d.querySelector(`table.lst-grid col.lst-col-${k}`));assert.equal(d.querySelector(`table.lst-grid th[data-column=${k}]`).className,'');}
+ // Itens 4 e 5: os números do servidor; negativo em vermelho; "—" sem número (no Estoque Flex e no Flex, a conta sem Flex).
+ const ver=a=>['Estoque produto','Estoque Flex','Flex'].map(c=>e.text(a,c));
+ assert.deepEqual(ver('MLB8082121846'),['248','132','Ativado']);
+ assert.deepEqual(ver('MLB5637295469'),['-1','-2','Desativado']);
+ assert.deepEqual(['Estoque produto','Estoque Flex'].map(c=>e.cell('MLB5637295469',c).className),['lst-neg','lst-neg']);
+ assert.deepEqual(['Estoque produto','Estoque Flex'].map(c=>e.cell('MLB8082121846',c).className),['','']);
+ assert.deepEqual(ver('B0KFA'),['248','—','—'],'Amazon kfa: a conta sem Flex');
+ assert.deepEqual(ver('MLB9'),['—','0','Desativado'],'o código sem registro no Estoque: vazio na tela');
+ assert.deepEqual(ver('MLB10'),['—','0','Desativado'],'ML sem vínculo: 0 e Desativado');
+ assert.deepEqual(ver('9100'),['—','—','—']);
+ // Flex: texto simples (sem cor, pílula nem símbolo); a dica é o Flex lido na loja; sem leitura, sem dica.
+ const flex=a=>e.cell(a,'Flex');
+ assert.deepEqual([flex('MLB8082121846').children.length,flex('MLB8082121846').className,flex('MLB8082121846').title],[0,'','Hoje na loja: Desativado']);
+ assert.equal(flex('MLB10').title,'Hoje na loja: Ativado');
+ for(const a of ['MLB5637295469','B0KFA','9100'])assert.equal(flex(a).hasAttribute('title'),false,a);
+});
+
+test('M-710: Filtrar — ESTOQUE FLEX and FLEX in A–Z with checkboxes and one "Marcar todas · Limpar"; the server gets the checked; on = the filled button; the same state as the Layout Filtrar of the two columns',async()=>{
+ const e=await setup({...flexDados(),flexAcesso:true}),d=e.d;await e.listings();
+ // Item 6: Busca | Plataforma | Contas | Equipes | Filtrar | Layout | Excel | Atualizar | "N anúncios".
+ assert.deepEqual(barraBotoes(d),['Plataforma','Contas','Equipes','Filtrar','Layout','Excel','Atualizar']);
+ assert.equal(d.querySelector('[data-lst-count]').textContent,'6 anúncios');
+ const filtrar=()=>d.querySelector('[data-lst-menu=filtrar]'),box=()=>d.querySelector('[data-lst-menu-box=filtrar]');
+ const caixas=()=>[...box().querySelectorAll('label')].map(l=>[l.querySelector('input').dataset.lstOption,l.textContent,l.querySelector('input').checked]);
+ assert.equal(filtrar().classList.contains('is-filtered'),false);assert.equal(filtrar().getAttribute('aria-haspopup'),'true');
+ filtrar().click();
+ assert.equal(box().getAttribute('role'),'group');assert.equal(filtrar().getAttribute('aria-expanded'),'true');
+ assert.deepEqual([...box().querySelectorAll('.catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
+ assert.deepEqual([...box().querySelectorAll('.lst-menu-grupo')].map(g=>g.textContent),['Estoque Flex','Flex']);
+ const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
+ assert.match(css,/\n\.lst-menu-grupo\{[^}]*text-transform:uppercase/,'os títulos em maiúsculas (ESTOQUE FLEX, FLEX)');
+ assert.deepEqual(caixas(),[['estoque_flex','Com estoque',true],['estoque_flex','Sem Flex',true],['estoque_flex','Zerado',true],['flex','Ativado',true],['flex','Desativado',true],['flex','Sem Flex',true]]);
+ // Desmarcar "Desativado": vai ao ERP o que ficou marcado; o botão fica cheio (.is-filtered); o menu e o foco ficam.
+ e.change(e.option('flex','desativado'),false);await settle();
+ assert.deepEqual([e.last().flex,e.last().estoque_flex],['ativado,sem_flex',undefined]);
+ assert.deepEqual(e.anuncios(),['B0KFA','MLB8082121846','9100']);
+ assert.equal(filtrar().textContent.trim(),'Filtrar');assert.ok(filtrar().classList.contains('is-filtered'));
+ assert.ok(css.includes(':root[data-tema] .catalog-bar .catalog-bar-button.is-filtered,:root[data-tema] .catalog-bar .catalog-bar-button.is-filtered:hover{background-color:var(--tema)'),'cheio da cor do tema');
+ assert.ok(box());assert.equal(d.activeElement,e.option('flex','desativado'));
+ // O mesmo estado no "Filtrar" da coluna Flex no Layout; marcar lá desliga o da barra.
+ d.querySelector('[data-lst-menu=layout]').click();assert.equal(box(),null,'um menu por vez');
+ assert.ok(d.querySelector('[data-lst-menu=layout]').classList.contains('is-filtered'));
+ assert.equal(d.querySelector('[data-lst-layout-filter=flex]').textContent,'Filtro ligado');assert.equal(d.querySelector('[data-lst-layout-filter=estoque_flex]').textContent,'Filtrar');
+ d.querySelector('[data-lst-layout-filter=flex]').click();
+ assert.deepEqual([...d.querySelectorAll('[data-lst-layout-box=flex] label')].map(l=>[l.textContent,l.querySelector('input').checked]),[['Ativado',true],['Desativado',false],['Sem Flex',true]]);
+ e.change(e.option('flex','desativado'),true);await settle();
+ assert.equal(e.last().flex,undefined);assert.equal(filtrar().classList.contains('is-filtered'),false);
+ // E o contrário: o Estoque Flex desmarcado no Layout aparece no Filtrar da barra.
+ d.querySelector('[data-lst-layout-filter=estoque_flex]').click();
+ e.change(e.option('estoque_flex','zerado'),false);await settle();
+ assert.equal(e.last().estoque_flex,'com_estoque,sem_flex');assert.deepEqual(e.anuncios(),['B0KFA','MLB8082121846','9100']);
+ filtrar().click();
+ assert.deepEqual(caixas().map(c=>c[2]),[true,true,false,true,true,true]);assert.ok(filtrar().classList.contains('is-filtered'));
+ // Limpar: nada marcado = nenhum anúncio, sem perguntar ao ERP; Marcar todas volta (os dois grupos).
+ const pedidos=e.lists().length;
+ d.querySelector('[data-lst-filtrar-none]').click();await settle();
+ assert.equal(e.lists().length,pedidos);assert.equal(d.querySelector('[data-lst-count]').textContent,'0 anúncios');
+ assert.ok(caixas().every(c=>!c[2]));assert.equal(d.activeElement,d.querySelector('[data-lst-filtrar-none]'));
+ d.querySelector('[data-lst-filtrar-all]').click();await settle();
+ assert.deepEqual([e.last().flex,e.last().estoque_flex],[undefined,undefined]);assert.ok(caixas().every(c=>c[2]));
+ assert.equal(filtrar().classList.contains('is-filtered'),false);assert.equal(d.querySelector('[data-lst-count]').textContent,'6 anúncios');
+ // Esc fecha e o foco volta ao botão.
+ e.key(d.activeElement,'Escape');assert.equal(box(),null);assert.equal(d.activeElement,filtrar());
+});
+
+test('M-710: Excel with Estoque Flex as a number and Flex as text, in the Layout order; the code with no stock record says "Sem registro no Estoque"',async()=>{
+ const e=await setup({...flexDados(),flexAcesso:true}),{d,w}=e;
+ w.localStorage.setItem('erp.produtos2.anuncios.colunas_ordem',JSON.stringify(['flex','plataforma','conta','anuncio','estoque_flex','estoque_produto','situacao']));
+ await e.listings();
+ assert.equal(e.headers()[0],'Flex');
+ const {cabecalho,linhas}=await planilhaFlex(e);
+ assert.deepEqual(e.last(),{todas:'1'});
+ assert.deepEqual(cabecalho,e.headers(),'as colunas e a ordem do Layout');
+ assert.ok(cabecalho.indexOf('Estoque Flex')<cabecalho.indexOf('Estoque produto'));
+ const de=a=>{const l=linhas.find(x=>x['Anúncio']===a);return [l['Estoque produto'],l['Estoque Flex'],l['Flex']];};
+ assert.deepEqual(de('MLB8082121846'),[248,132,'Ativado']);
+ assert.deepEqual(de('MLB5637295469'),[-1,-2,'Desativado']);
+ assert.deepEqual(de('B0KFA'),[248,undefined,undefined],'a conta sem Flex: vazias');
+ assert.deepEqual(de('MLB9'),['Sem registro no Estoque',0,'Desativado']);
+ assert.deepEqual(de('MLB10'),[undefined,0,'Desativado']);
+ // Sem as duas no Layout, a planilha também fica sem elas.
+ d.querySelector('[data-lst-menu=layout]').click();
+ e.change(d.querySelector('[data-lst-column=flex]'),false);e.change(d.querySelector('[data-lst-column=estoque_flex]'),false);
+ const sem=await planilhaFlex(e);
+ assert.deepEqual(sem.cabecalho,e.headers());assert.ok(!sem.cabecalho.includes('Flex')&&!sem.cabecalho.includes('Estoque Flex'));
+});
+
+test('M-710: who does not see the Flex — no Estoque Flex nor Flex in the table, the Layout or the Excel, no Filtrar; Estoque produto is the server one',async()=>{
+ const e=await setup(flexDados()),d=e.d;await e.listings();
+ assert.equal(e.f.calls.filter(c=>c.path==='/api/flex/acesso').length,1);
+ assert.deepEqual(e.headers(),['Plataforma','Conta','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação']);
+ assert.deepEqual(barraBotoes(d),['Plataforma','Contas','Equipes','Layout','Excel','Atualizar']);
+ assert.equal(d.querySelector('[data-lst-menu=filtrar]'),null,'sem o grupo no Filtrar (e sem o botão)');
+ d.querySelector('[data-lst-menu=layout]').click();
+ assert.deepEqual([...d.querySelectorAll('[data-lst-layout-row]')].map(l=>l.dataset.lstLayoutRow),FABRICA);
+ d.querySelector('[data-lst-layout-all]').click();assert.equal(e.headers().length,12);
+ const {cabecalho}=await planilhaFlex(e);
+ assert.deepEqual(cabecalho,e.headers());
+ for(const c of e.lists())assert.ok(!('flex' in c.params)&&!('estoque_flex' in c.params));
+ assert.deepEqual([e.text('MLB5637295469','Estoque produto'),e.cell('MLB5637295469','Estoque produto').className],['-1','lst-neg']);
+ assert.equal(e.text('MLB8082121846','Estoque produto'),'248');
+});
+
+test('M-710: Vincular and Desfazer — the row gets the server numbers of the product (GET /api/erp-local/anuncios/venda): Estoque produto, Estoque Flex and Flex; the store tip stays; with no answer, "—"',async()=>{
+ const e=await setup({...flexDados(),flexAcesso:true}),d=e.d;e.f.flex={'i-ml-atlas':'.sp'};await e.listings();
+ const ver=a=>['Estoque produto','Estoque Flex','Flex'].map(c=>e.text(a,c)),venda=()=>e.f.calls.filter(c=>c.path==='/api/erp-local/anuncios/venda');
+ const vincular=async(a,q,id)=>{e.cell(a,'Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);e.type(d.querySelector('[data-lst-vinc-q]'),q);await wait(300);await settle(10);e.change(d.querySelector(`[data-lst-vinc-item="${id}"]`),true);await settle(10);};
+ e.f.vincularResp=[200,{acao:'criado',vinculo:{id:'L9',product_id:'p-dg088',stock:7,last_sync_status:'ok',origem:'manual',produto_sku:'dg088.ci',produto_nome:'DG088',produto_situacao:'A',situacao:'Vinculado',external_sku:'dg088.ci',updated_at:'2026-12-10T13:00:00Z'},envio:{status:'ok'},avisos:[]}];
+ // ML atlas (Flex no .sp): a soma do número dg088 (1.182 + 18) e o Disponível do dg088.sp.
+ await vincular('MLB10','dg088.ci','p-dg088');
+ assert.deepEqual(ver('MLB10'),['1.200','18','Ativado']);assert.equal(e.cell('MLB10','Flex').title,'Hoje na loja: Ativado','a dica é do anúncio: fica');
+ assert.deepEqual(venda().at(-1).params,{produto_sku:'dg088.ci',integration_id:'i-ml-atlas'});assert.equal(venda().at(-1).method,'GET');
+ // Desfazer: sem vínculo = "—", 0 e Desativado.
+ e.cell('MLB10','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ e.change(d.querySelector('[data-lst-vinc-item="p-dg088"]'),false);await settle(10);
+ assert.deepEqual(ver('MLB10'),['—','0','Desativado']);assert.deepEqual(venda().at(-1).params,{produto_sku:'',integration_id:'i-ml-atlas'});
+ // Conta sem Flex (Shopee barbosa): Estoque Flex e Flex "—".
+ await vincular('9100','dg088.ci','p-dg088');assert.deepEqual(ver('9100'),['1.200','—','—']);
+ // Sem resposta do ERP: os três "—" (a mensagem é a do vínculo gravado, sem erro).
+ e.f.vendaFalha=true;await vincular('MLB10','dg088.ci','p-dg088');
+ assert.deepEqual(ver('MLB10'),['—','—','—']);assert.match(e.notice(),/^Vinculado a dg088\.ci \(manual\)\./);assert.ok(!d.getElementById('notice').classList.contains('error'));
+ // Nada disso grava no ERP: só leituras.
+ assert.ok(venda().every(c=>c.method==='GET'));
+});
+
