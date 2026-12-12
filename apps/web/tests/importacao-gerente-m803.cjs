@@ -193,6 +193,10 @@ const acesas = (doc) => abas(doc).filter((b) => b.classList.contains('aba-ativa'
     assert.equal(e.estado.abaGerente, false)
     assert.deepEqual(acesas(e.doc), ['Eletro'])
     assert.equal(fileiras(e.doc).length, 2, 'a linha de baixo do departamento')
+    // O ?gerente= só vale com o Gerente aberto: num departamento é ignorado (a revisão achou).
+    const c = await abrirPagina({ query: { cat: 'celular', gerente: 'resumo' } })
+    assert.equal(c.estado.abaGerente, false)
+    assert.equal(c.estado.gerenteAba, 'tarefas')
     const l = await abrirPagina({ query: { cat: 'lote' } })
     assert.equal(l.estado.abaGerente, false)
     assert.deepEqual(acesas(l.doc), ['Lote'])

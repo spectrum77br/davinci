@@ -197,7 +197,8 @@ const abaGerente = ref(
   !abaLote.value
     && (route.query.cat === 'gerente' || (typeof route.query.cat !== 'string' && veGerente.value)),
 )
-const gerenteAba = ref<'tarefas' | 'resumo'>(route.query.gerente === 'resumo' ? 'resumo' : 'tarefas')
+// O ?gerente= só vale com o Gerente aberto (num departamento ou no Lote ele é ignorado).
+const gerenteAba = ref<'tarefas' | 'resumo'>(abaGerente.value && route.query.gerente === 'resumo' ? 'resumo' : 'tarefas')
 watch(gerenteAba, (g) => {
   if (abaGerente.value && route.query.gerente !== g) {
     void router.replace({ query: { ...route.query, cat: 'gerente', gerente: g } })
