@@ -1736,6 +1736,52 @@ test('M-644/M-658: Movimentação search keeps model, maker and colour after sho
  }
 });
 
+// ─── M-639 (dono, 08/12/2026: "tem que ser igual"): a Descrição da Movimentação e da Consulta é a do cadastro ───
+// O servidor manda em "descricao" o nome como está gravado (o mesmo da lista Produtos, M-647) e, só na
+// Movimentação, o título limpo de antes em "titulo_limpo", para a busca achar tudo o que achava (item 4).
+// Exemplos de produção de 11/12/2026: b096.20 gravado "Mala ME1 20" aparecia "Mala 20"; o z2839 aparecia sem a cor.
+const M639=[
+ {sku:'b096.20',nome:'Mala ME1 20',titulo_limpo:'Mala 20',produto_modelo:'ME1 Executivo',cor:'Champanhe',categoria:'Mala'},
+ {sku:'b001.20',nome:'Mala Lisa M2 tamanho 20 - Branca (DT - DTLG014 - DT16)',titulo_limpo:'Mala tamanho 20',produto_modelo:'M2 Lisa',produto_modelo_fabricante:'DT - DTLG014 - DT16',cor:'Branco',categoria:'Mala'},
+ {sku:'z2839',nome:'Uranyx F105 12.64 - Preto + cartão 64GB SALVADO',titulo_limpo:'Uranyx F105 12.64 + cartão 64GB SALVADO',cor:'Preto'},
+];
+const m639Linhas=(antigo=false)=>M639.map(r=>({...linha(r.sku,{...r,descricao:antigo?r.titulo_limpo:r.nome}),produto_modelo_fabricante:r.produto_modelo_fabricante??'',...(antigo?{}:{titulo_limpo:r.titulo_limpo})}));
+test('M-639: Movimentação — a Descrição é a do cadastro (sem dica), a busca acha também pelo título de antes e o Excel leva a do cadastro',async()=>{
+ const e=await setup(),{d,w,t}=e;e.f.mudar=()=>m639Linhas();await e.entrar();
+ for(const r of M639){assert.equal(e.text(r.sku,'Descrição'),r.nome);assert.equal(e.cell(r.sku,'Descrição').getAttribute('title'),null,'igual ao nome: sem dica');}
+ const buscar=async v=>{const q=d.querySelector('[data-mov-q]');q.value=v;q.form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await settle();return e.skus().sort();};
+ // Pelo título de antes (o texto que a tela mostrava): continua achando, mesmo sem estar no nome gravado.
+ assert.deepEqual(await buscar('mala 20'),['b096.20']);
+ assert.deepEqual(await buscar('mala tamanho 20'),['b001.20']);
+ assert.deepEqual(await buscar('12.64 + cartão'),['z2839']);
+ // Pelo nome gravado, pelo Produto modelo, pelo fabricante e pela Cor: como antes.
+ assert.deepEqual(await buscar('mala me1 20'),['b096.20']);
+ assert.deepEqual(await buscar('12.64 - preto + cartão'),['z2839']);
+ assert.deepEqual(await buscar('dtlg014'),['b001.20']);
+ assert.deepEqual(await buscar('champanhe'),['b096.20']);
+ assert.deepEqual(await buscar('salvado'),['z2839']);
+ // O Excel: a coluna Descrição com o texto do cadastro.
+ await buscar('');d.querySelector('[data-mov-excel]').click();await settle();
+ const [,cab,lin]=plain(t.planilhas.at(-1));assert.equal(cab[0],'Descrição');
+ assert.deepEqual(lin.map(l=>l[0]).sort(),M639.map(r=>r.nome).sort());
+});
+test('M-639: Movimentação — a resposta de antes (sem titulo_limpo, Descrição limpa) continua mostrando e achando como antes',async()=>{
+ const e=await setup(),{d,w}=e;e.f.mudar=()=>m639Linhas(true);await e.entrar();
+ assert.equal(e.text('b096.20','Descrição'),'Mala 20');assert.equal(e.cell('b096.20','Descrição').getAttribute('title'),'Mala ME1 20');
+ const buscar=async v=>{const q=d.querySelector('[data-mov-q]');q.value=v;q.form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await settle();return e.skus().sort();};
+ assert.deepEqual(await buscar('mala 20'),['b096.20']);assert.deepEqual(await buscar('mala me1 20'),['b096.20']);assert.deepEqual(await buscar('mala tamanho 20'),['b001.20']);
+});
+test('M-639: Consulta — a Descrição é a do cadastro (o kit b096.20+a075+bp003+a076 diz "Mala ME1 20 Acessorios"); a busca por palavras acha como antes',async()=>{
+ const kit={sku:'b096.20.pi+a075.pi+bp003.pi+a076.pi',kit:true,numero:'b096.20+a075+bp003+a076',tag_envio:'.pi',nome:'Mala ME1 20 Acessorios',descricao:'Mala ME1 20 Acessorios',produto_modelo:'ME1 Executivo',cor:'Champanhe',condicao:'Novo',categoria:'Mala',disponivel:3,fotos:0,videos:0,linha:null};
+ const cel={sku:'z2839.pi',kit:false,numero:'z2839',tag_envio:'.pi',nome:'Uranyx F105 12.64 - Preto + cartão 64GB SALVADO',descricao:'Uranyx F105 12.64 - Preto + cartão 64GB SALVADO',produto_modelo:null,cor:'Preto',condicao:'Salvado',categoria:'Celular',disponivel:1,fotos:0,videos:0,linha:null};
+ const e=await comConsulta({},{prepara:f=>{f.consulta=[...CONSULTA,kit,cel];f.consultaTags=['.ci','.pi'];}}),{d,w}=e;
+ const td=sku=>d.querySelector(`[data-cons-row="${sku}"]`)?.children[0];
+ assert.equal(td(kit.sku).textContent,'Mala ME1 20 Acessorios');assert.equal(td(kit.sku).getAttribute('title'),'Mala ME1 20 Acessorios');
+ assert.equal(td(cel.sku).textContent,'Uranyx F105 12.64 - Preto + cartão 64GB SALVADO');
+ const buscar=v=>{const q=d.querySelector('[data-cons-q]');q.value=v;q.dispatchEvent(new w.Event('input',{bubbles:true}));return [...d.querySelectorAll('[data-cons-row]')].map(tr=>tr.dataset.consRow).sort();};
+ assert.deepEqual(buscar('mala 20 acessorios'),[kit.sku]);assert.deepEqual(buscar('me1'),[kit.sku]);assert.deepEqual(buscar('f105 cartão'),[cel.sku]);
+});
+
 // ─── 09/12/2026 (Marco): as colunas das tabelas por grupo (Cadastros › Usuários grupos) ───────────────────────────
 // O /me traz em `colunas` o que os grupos da pessoa fecham em cada tabela (apps/api/app/services/acesso_colunas.py).
 function tabelasDoServidor(){
