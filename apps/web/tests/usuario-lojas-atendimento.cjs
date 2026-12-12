@@ -188,8 +188,10 @@ async function principal() {
     assert.deepEqual(g.map((x) => x.plataforma), ['shopee', 'temu'])
     assert.deepEqual(U.porPlataforma(LOJAS, 'jlas').map((x) => x.lojas.map((l) => l.nome)), [['atlas']], 'acha pelo nome do chat')
     assert.deepEqual(U.porPlataforma(LOJAS, 'temu').map((x) => x.plataforma), ['temu'], 'acha pela plataforma')
-    assert.equal(U.nomeDaPlataforma('ml'), 'Mercado Livre')
+    // M-762 (11/12/2026): o Nome do cadastro de Plataforma ("ML"); fora dele, o código com a 1ª maiúscula.
+    assert.equal(U.nomeDaPlataforma('ml'), 'ML')
     assert.equal(U.nomeDaPlataforma('kwai'), 'Kwai')
+    assert.equal(U.nomeDaPlataforma(''), '—')
 
     const marcadas = U.alternarLoja(new Set([VELHA]), LOJAS[2], true)
     assert.deepEqual(
