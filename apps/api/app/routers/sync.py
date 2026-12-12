@@ -15,7 +15,7 @@ from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import and_, func, select, text
+from sqlalchemy import and_, false, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
@@ -734,7 +734,14 @@ async def list_sync_logs(
     if not scope.unrestricted:
         where.append(SyncLog.integration_id.in_(scope.integration_ids))
     if platform:
-        where.append(SyncLog.platform == platform)
+        # M-778 (11/12/2026): o filtro da tela oferece todas as plataformas do cadastro, e a coluna
+        # só aceita os tipos de integração (enum integration_platform). Código que não é tipo de
+        # integração (aliexpress, netshoes, site, plataforma nova) não tem log: lista vazia, em
+        # vez do erro do banco.
+        if platform in {p.value for p in IntegrationPlatform}:
+            where.append(SyncLog.platform == platform)
+        else:
+            where.append(false())
     if status_:
         where.append(SyncLog.status == status_)
     if product_id:
