@@ -23,7 +23,10 @@ Travas a mais (não estão no texto; servem para não perder dado — hoje nenhu
 simulação mostra se cair): fica na Pagar a conta parcelada ou de frequência (o insumo não tem a
 Parcela), a que um reembolso aponta, a de Observação com mais de 2.000 caracteres (o limite da Obs)
 e a cujo id já é de um insumo. Centro de custo e Emissão não passam (o insumo não tem): a conta com
-um deles preenchido passa com um AVISO na simulação.
+um deles preenchido aparece com um AVISO na simulação, e o roteiro conta o aviso como diferença
+(com aviso, o --gravar não grava). A gravação trava as contas e confere, antes de criar os insumos,
+que nenhuma mudou desde a simulação (alguém editando a conta na tela): se mudou, para com erro e
+nada fica gravado.
 """
 
 from __future__ import annotations
@@ -128,6 +131,29 @@ def motivo_de_ficar(fornecedor: str | None, origem: str | None, parcela_tipo: st
     return None
 
 
+def _avisos(c: FinanceiroConta) -> list[str]:
+    avisos = []
+    if c.centro_custo_id is not None:
+        avisos.append("o Centro de custo não passa (o insumo não tem)")
+    if c.emissao is not None:
+        avisos.append("a Emissão não passa (o insumo não tem)")
+    return avisos
+
+
+def _como_esta(c: FinanceiroConta, fornecedor: str | None) -> tuple:
+    """O que o insumo copia da conta (e as travas): para conferir que nada mudou desde o plano."""
+    return (
+        (fornecedor or "").strip().lower(),
+        c.vencimento,
+        c.valor,
+        c.observacao,
+        c.origem,
+        c.parcela_tipo,
+        c.tipo,
+        tuple(_avisos(c)),
+    )
+
+
 async def planejar(session: AsyncSession) -> Plano:
     """Lê a Pagar, os Tipos e as travas; não grava nada."""
     tipos = {
@@ -188,10 +214,7 @@ async def planejar(session: AsyncSession) -> Plano:
                 x.motivo = MOTIVO_OBS_LONGA
             else:
                 x.tipo_id, x.tipo = achado
-                if c.centro_custo_id is not None:
-                    x.avisos.append("o Centro de custo não passa (o insumo não tem)")
-                if c.emissao is not None:
-                    x.avisos.append("a Emissão não passa (o insumo não tem)")
+                x.avisos = _avisos(c)
         linhas.append(x)
     return Plano(
         linhas=linhas,
@@ -201,10 +224,55 @@ async def planejar(session: AsyncSession) -> Plano:
     )
 
 
+class ContaMudouError(RuntimeError):
+    """Uma conta do plano mudou (ou sumiu) entre a simulação e a gravação: nada é gravado."""
+
+
 async def gravar(session: AsyncSession, plano: Plano) -> int:
-    """Cria os insumos (o mesmo id da conta) e, só depois de gravados, apaga as contas da Pagar.
-    Sem commit: quem chama marca o Histórico antes e faz tudo numa transação só."""
+    """Trava as contas que passam (FOR UPDATE) e confere que nenhuma mudou desde o plano; só então
+    cria os insumos (o mesmo id da conta) e, depois de gravados, apaga as contas da Pagar.
+    Sem commit: quem chama marca o Histórico antes e faz tudo numa transação só (com
+    ContaMudouError, quem chama desfaz tudo)."""
     passam = plano.passam
+    contas: list[FinanceiroConta] = []
+    for x in passam:
+        conta = await session.get(
+            FinanceiroConta, x.conta_id, with_for_update=True, populate_existing=True
+        )
+        if conta is None:
+            raise ContaMudouError(f"a conta {x.conta_id} sumiu da Pagar depois da simulação")
+        fornecedor = (
+            await session.scalar(
+                select(FinanceiroAgente.nome).where(FinanceiroAgente.id == conta.agente_id)
+            )
+            if conta.agente_id is not None
+            else None
+        )
+        antes = (
+            (x.fornecedor or "").strip().lower(),
+            x.vencimento,
+            x.valor,
+            x.observacao,
+            x.origem,
+            x.parcela_tipo,
+            "pagar",
+            tuple(x.avisos),
+        )
+        if _como_esta(conta, fornecedor) != antes:
+            raise ContaMudouError(
+                f"a conta {x.conta_id} ({x.fornecedor}) mudou depois da simulação; rode de novo"
+            )
+        contas.append(conta)
+    if passam:
+        apontada = await session.scalar(
+            select(Reembolso.conta_id)
+            .where(Reembolso.conta_id.in_([x.conta_id for x in passam]))
+            .limit(1)
+        )
+        if apontada is not None:
+            raise ContaMudouError(
+                f"um reembolso passou a apontar para a conta {apontada}; rode de novo"
+            )
     for x in passam:
         session.add(
             MarketingInsumo(
@@ -217,10 +285,7 @@ async def gravar(session: AsyncSession, plano: Plano) -> int:
             )
         )
     await session.flush()
-    for x in passam:
-        conta = await session.get(FinanceiroConta, x.conta_id, with_for_update=True)
-        if conta is None or conta.tipo != "pagar":
-            raise RuntimeError(f"a conta {x.conta_id} sumiu da Pagar durante a gravação")
+    for conta in contas:
         await session.delete(conta)
     await session.flush()
     return len(passam)

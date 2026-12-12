@@ -34,6 +34,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 import pytest_asyncio
@@ -46,6 +47,8 @@ from app.historico import nomes
 from app.historico import sql as historico_sql
 from app.models import (
     Alert,
+    AlertSeverity,
+    AlertType,
     Base,
     HistoricoAlteracao,
     HistoricoEvento,
@@ -218,6 +221,20 @@ async def test_0620_cria_igual_ao_model_com_gatilho_e_desce(db: AsyncSession):
                     await db.execute(text(sql))
         vazia = f'SELECT count(*) FROM "{rascunho}".marketing_insumos'
         assert (await db.execute(text(vazia))).scalar_one() == 0
+        await db.commit()
+
+        # Com insumo cadastrado, o downgrade recusa e nada muda (não apaga dado).
+        await db.execute(
+            text(
+                f'INSERT INTO "{rascunho}".marketing_insumos (tipo_id, nome) '
+                f"SELECT id, 'hostinguer' FROM \"{rascunho}\".marketing_tipos LIMIT 1"
+            )
+        )
+        await db.commit()
+        with pytest.raises(RuntimeError, match="apagaria dado"):
+            await (await db.connection()).run_sync(_rodar, "downgrade")
+        assert (await db.execute(text(vazia))).scalar_one() == 1
+        await db.execute(text(f'DELETE FROM "{rascunho}".marketing_insumos'))
         await db.commit()
 
         await (await db.connection()).run_sync(_rodar, "downgrade")
@@ -426,7 +443,8 @@ async def test_insumos_incluir_listar_editar_excluir(client, db, make_user, auth
 
 async def test_vencendo_count(client, db, make_user, auth_as):
     ids = await _tres_tipos(db)
-    hoje = date.today()
+    # O "hoje" do Brasil (o servidor roda em UTC; das 21h à meia-noite o UTC já é amanhã).
+    hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
     for nome, venc in (
         ("vencido", hoje - timedelta(days=30)),
         ("hoje", hoje),
@@ -550,6 +568,69 @@ async def test_robo_da_pagar_continua_igual(db):
     assert (
         await db.scalars(select(Alert).where(Alert.dedupe_key.like("insumo_venc:%")))
     ).all() == []
+    await db.execute(delete(FinanceiroConta))
+    await db.execute(delete(FinanceiroAgente))
+    await db.commit()
+
+
+async def test_robo_nao_repete_o_aviso_da_conta_que_virou_insumo(db):
+    """M-790: o insumo tem o MESMO id da conta; avisado como conta para o mesmo vencimento, não é
+    avisado de novo como insumo. Outro vencimento (ou outro insumo) avisa normalmente."""
+    from app.worker import faturas_vencimento_scan
+
+    await db.execute(delete(FinanceiroConta))
+    await db.execute(delete(Alert).where(Alert.dedupe_key.like("fatura_venc:%")))
+    await db.commit()
+    ids = await _tres_tipos(db)
+    hoje = datetime.now(UTC).date()
+    virou = MarketingInsumo(tipo_id=ids["Domínio"], nome="hostinguer", vencimento=hoje)
+    outro = MarketingInsumo(tipo_id=ids["IA"], nome="canva", vencimento=hoje)
+    db.add_all([virou, outro])
+    await db.flush()
+    db.add(
+        Alert(
+            type=AlertType.GENERIC,
+            severity=AlertSeverity.WARNING,
+            title=alertas_cerca.TITULO_VENCIMENTO,
+            message=alertas_cerca.MENSAGEM_VENCIMENTO,
+            payload={},
+            dedupe_key=f"fatura_venc:{virou.id}:{hoje.isoformat()}",
+            escopo="adm",
+        )
+    )
+    await db.commit()
+    await faturas_vencimento_scan({})
+    chaves = set(
+        (
+            await db.scalars(select(Alert.dedupe_key).where(Alert.dedupe_key.like("insumo_venc:%")))
+        ).all()
+    )
+    assert chaves == {f"insumo_venc:{outro.id}:{hoje.isoformat()}"}
+    await db.execute(delete(Alert).where(Alert.dedupe_key.like("fatura_venc:%")))
+    await db.commit()
+
+
+async def test_robo_falha_dos_insumos_nao_derruba_a_pagar(db, monkeypatch):
+    """Os insumos vão numa transação própria: se a parte deles falhar (ex.: a tabela ainda não
+    existe), os avisos da Pagar já ficaram gravados."""
+    import app.worker as worker
+
+    await db.execute(delete(FinanceiroConta))
+    await db.execute(delete(Alert).where(Alert.dedupe_key.like("fatura_venc:%")))
+    forn = FinanceiroAgente(papel="fornecedor", nome="company hero")
+    db.add(forn)
+    await db.flush()
+    hoje = datetime.now(UTC).date()
+    conta = FinanceiroConta(tipo="pagar", agente_id=forn.id, vencimento=hoje)
+    db.add(conta)
+    await db.commit()
+    monkeypatch.setattr(worker, "MarketingInsumo", None)  # a consulta dos insumos quebra
+    await worker.faturas_vencimento_scan({})
+    chaves = (
+        await db.scalars(select(Alert.dedupe_key).where(Alert.dedupe_key.like("fatura_venc:%")))
+    ).all()
+    assert chaves == [f"fatura_venc:{conta.id}:{hoje.isoformat()}"]
+    await db.execute(delete(Alert).where(Alert.dedupe_key.like("fatura_venc:%")))
     await db.execute(delete(FinanceiroConta))
     await db.execute(delete(FinanceiroAgente))
     await db.commit()
@@ -792,4 +873,139 @@ async def test_m790_roteiro_simula_e_grava(db, capsys):
     await db.execute(delete(FinanceiroConta))
     await db.execute(delete(FinanceiroAgente))
     await db.execute(delete(HistoricoEvento))
+    await db.commit()
+
+
+async def test_m790_travas_a_mais_e_insumo_ja_cadastrado(db):
+    """As travas que não estão no texto (para não perder dado): cada uma deixa a conta na Pagar
+    com o motivo, e a simulação deixa de bater (com --gravar, nada grava). Insumo já cadastrado
+    (lançado à mão antes da passagem) também faz não bater: viraria repetido."""
+    from scripts import insumos_da_pagar as script
+
+    b = await _pagar_de_teste(db)
+    c = b["contas"]
+    esperado = {
+        "total": 5,
+        "passam": Counter(
+            {("hostinguer", "Domínio"): 2, ("ip", "Servidor"): 1, ("canva", "IA"): 1}
+        ),
+        "ficam": Counter({("company hero", date(2027, 4, 28)): 1}),
+    }
+    await db.execute(
+        delete(FinanceiroConta).where(FinanceiroConta.id.in_([c["reemb"], c["novo"], c["parc"]]))
+    )
+    await db.commit()
+    assert script.diferencas(await m790.planejar(db), **esperado) == [], "a base bate"
+
+    # Um insumo lançado à mão (outro id): bate em tudo, menos nos Insumos de antes.
+    db.add(MarketingInsumo(tipo_id=b["tipos"]["Domínio"], nome="hostinguer"))
+    await db.commit()
+    dif = script.diferencas(await m790.planejar(db), **esperado)
+    assert dif == [
+        "já há 1 insumo(s) no cadastro (esperado 0: a passagem tem de ser a primeira coisa nele,"
+        " senão pode repetir insumo)"
+    ]
+    assert await script._rodar(gravar=True, **esperado) == 3, "PARADO: nada grava"
+    assert (await db.execute(select(func.count()).select_from(MarketingInsumo))).scalar_one() == 1
+    await db.execute(delete(MarketingInsumo))
+    await db.commit()
+
+    # O id de uma conta já é de um insumo; um reembolso aponta para outra; Obs longa; Emissão.
+    db.add(MarketingInsumo(id=c["h2"], tipo_id=b["tipos"]["Domínio"], nome="hostinguer"))
+    db.add(Reembolso(conta_id=c["ip"]))
+    await db.execute(
+        text("UPDATE financeiro_contas SET observacao = :o WHERE id = :i"),
+        {"o": "x" * 2001, "i": c["canva"]},
+    )
+    await db.execute(
+        text("UPDATE financeiro_contas SET emissao = '2026-12-01' WHERE id = :i"), {"i": c["h1"]}
+    )
+    await db.commit()
+    db.expire_all()
+    plano = await m790.planejar(db)
+    assert {x.conta_id: x.motivo for x in plano.ficam} == {
+        c["hero"]: m790.MOTIVO_COMPANY_HERO,
+        c["h2"]: m790.MOTIVO_JA_E_INSUMO,
+        c["ip"]: m790.MOTIVO_REEMBOLSO_APONTA,
+        c["canva"]: m790.MOTIVO_OBS_LONGA,
+    }
+    (h1,) = plano.passam
+    assert h1.conta_id == c["h1"] and h1.avisos == ["a Emissão não passa (o insumo não tem)"]
+    dif = script.diferencas(plano, **esperado)
+    assert any(d.startswith("aviso: hostinguer 18/12/2026: a Emissão") for d in dif), dif
+    assert sum(d.startswith("fica por outro motivo:") for d in dif) == 3, dif
+    await db.execute(delete(Reembolso))
+    await db.execute(delete(FinanceiroConta))
+    await db.execute(delete(FinanceiroAgente))
+    await db.commit()
+
+
+async def test_m790_conta_mudou_depois_da_simulacao_nada_grava(db):
+    """O gravar trava as contas e confere que nenhuma mudou desde o plano (alguém editando a conta
+    na tela): mudou → ContaMudouError antes de criar qualquer insumo; quem chama desfaz."""
+    b = await _pagar_de_teste(db)
+    c = b["contas"]
+    plano = await m790.planejar(db)
+    await db.execute(text("UPDATE financeiro_contas SET valor = 999 WHERE id = :i"), {"i": c["h2"]})
+    with pytest.raises(m790.ContaMudouError, match="mudou depois da simulação"):
+        await m790.gravar(db, plano)
+    await db.rollback()
+    assert (await db.execute(select(func.count()).select_from(MarketingInsumo))).scalar_one() == 0
+    n = (
+        await db.execute(
+            select(func.count()).select_from(FinanceiroConta).where(FinanceiroConta.tipo == "pagar")
+        )
+    ).scalar_one()
+    assert n == 8
+    # Um reembolso que passou a apontar depois do plano também para.
+    plano = await m790.planejar(db)
+    db.add(Reembolso(conta_id=c["canva"]))
+    await db.flush()
+    with pytest.raises(m790.ContaMudouError, match="reembolso"):
+        await m790.gravar(db, plano)
+    await db.rollback()
+    await db.execute(delete(Reembolso))
+    await db.execute(delete(FinanceiroConta))
+    await db.execute(delete(FinanceiroAgente))
+    await db.commit()
+
+
+async def test_m790_falha_no_meio_nao_grava_nada(db, monkeypatch):
+    """Uma transação só: se algo falha depois de criar os insumos e apagar as contas (aqui, o
+    registro do Histórico), tudo volta — nenhum insumo, nenhuma conta a menos, nenhum evento."""
+    from app.historico import sistema as historico_sistema
+    from scripts import insumos_da_pagar as script
+
+    b = await _pagar_de_teste(db)
+    c = b["contas"]
+    await db.execute(
+        delete(FinanceiroConta).where(FinanceiroConta.id.in_([c["reemb"], c["novo"], c["parc"]]))
+    )
+    await db.execute(delete(HistoricoEvento))
+    await db.commit()
+
+    async def quebra(*_a, **_k):
+        raise RuntimeError("falha de teste no meio da gravação")
+
+    monkeypatch.setattr(historico_sistema, "registrar", quebra)
+    with pytest.raises(RuntimeError, match="falha de teste"):
+        await script._rodar(
+            gravar=True,
+            total=5,
+            passam=Counter(
+                {("hostinguer", "Domínio"): 2, ("ip", "Servidor"): 1, ("canva", "IA"): 1}
+            ),
+            ficam=Counter({("company hero", date(2027, 4, 28)): 1}),
+        )
+    db.expire_all()
+    assert (await db.execute(select(func.count()).select_from(MarketingInsumo))).scalar_one() == 0
+    pagar = (
+        await db.execute(
+            select(func.count()).select_from(FinanceiroConta).where(FinanceiroConta.tipo == "pagar")
+        )
+    ).scalar_one()
+    assert pagar == 5
+    assert (await db.execute(select(func.count()).select_from(HistoricoEvento))).scalar_one() == 0
+    await db.execute(delete(FinanceiroConta))
+    await db.execute(delete(FinanceiroAgente))
     await db.commit()

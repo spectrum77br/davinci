@@ -347,7 +347,10 @@ async function montar(arq, { admin = true, servidor, estado = {}, rota }) {
   // ═══════════════════════════════════════════════ 4) Insumos
   const servidorInsumos = (dados) => (method, url, body) => {
     if (method === 'GET' && url === '/api/marketing-insumos') return structuredClone(dados.insumos)
-    if (method === 'GET' && url === '/api/marketing-tipos') return structuredClone(dados.tipos)
+    if (method === 'GET' && url === '/api/marketing-tipos') {
+      if (dados.tiposFalham) throw recusa(500, 'Internal Server Error')
+      return structuredClone(dados.tipos)
+    }
     if (method === 'GET' && url === '/api/marketing-insumos/vencendo-count') return { count: dados.vencendo }
     if (dados.recusar) throw dados.recusar
     if (method === 'POST' && url === '/api/marketing-insumos') {
@@ -458,6 +461,13 @@ async function montar(arq, { admin = true, servidor, estado = {}, rota }) {
     h = await t.html()
     assert.match(h, /data-janela="insumo"[\s\S]*data-aviso="erro"[^>]*>[\s\S]*Escolha um Tipo do cadastro\./)
     dados.recusar = null
+    t.p.fechar()
+    // A lista de Tipos não carregou: o motivo na janela (e não só o "Escolha o Tipo." no Salvar).
+    dados.tiposFalham = true
+    t.p.abrir(null)
+    await assentar()
+    assert.match(await t.html(), /data-janela="insumo"[\s\S]*data-aviso="erro"[^>]*>[\s\S]*Não carregou os Tipos: Internal Server Error/)
+    dados.tiposFalham = false
     t.p.fechar()
 
     // A lixeira: exclui de vez os marcados e pede a bolinha de novo.

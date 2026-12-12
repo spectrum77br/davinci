@@ -17,9 +17,10 @@ Excluir APAGA de vez (como a Contas), não desliga. Quem vê e mexe: só adminis
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import datetime, timedelta
 from typing import Annotated
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -258,12 +259,16 @@ async def _conferir_tipo(session: AsyncSession, tipo_id: UUID) -> None:
         raise recusa("tipo_nao_encontrado", "Escolha um Tipo do cadastro.", 422)
 
 
+_BRASIL = ZoneInfo("America/Sao_Paulo")
+
+
 @router_insumos.get("/vencendo-count")
 async def vencendo_count(session: Sessao, _admin: Admin) -> dict[str, int]:
     """Insumos vencidos ou vencendo (vencimento até amanhã): a bolinha da subaba Insumos (e, por
     ela, de Marketing e de Cadastros). Sem vencimento não conta. A mesma regra da Pagar
-    (routers/financeiro_contas.vencendo_count)."""
-    limite = date.today() + timedelta(days=1)
+    (routers/financeiro_contas.vencendo_count), com o "hoje" do Brasil (o container roda em UTC:
+    das 21h à meia-noite o date.today() já seria amanhã)."""
+    limite = datetime.now(_BRASIL).date() + timedelta(days=1)
     n = (
         await session.execute(
             select(func.count())

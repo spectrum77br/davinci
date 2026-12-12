@@ -5798,9 +5798,13 @@ async def faturas_vencimento_scan(ctx: dict) -> None:
     Insumos) que vence hoje ou amanhã, com a chave própria "insumo_venc:<id>:<vencimento>" (nunca
     a "fatura_venc:", que a lista troca pelo texto da Pagar), o título "Insumo vencendo: <Nome> ·
     <Tipo> · dd/mm/aaaa" e o Tipo "Insumo" no sino. Sem conta a pagar no período, os insumos
-    continuam sendo avisados (e vice-versa)."""
+    continuam sendo avisados (e vice-versa). Os insumos vão numa transação própria, depois das
+    contas: se a parte deles falhar, os avisos da Pagar já ficaram gravados. A conta que virou
+    insumo (M-790, o mesmo id) e já foi avisada como conta para o mesmo vencimento não é avisada de
+    novo como insumo."""
     today = datetime.now(UTC).date()
     tomorrow = today + timedelta(days=1)
+    emitted = 0
     async with session_scope() as s:
         contas = (
             await s.execute(
@@ -5811,25 +5815,6 @@ async def faturas_vencimento_scan(ctx: dict) -> None:
                 )
             )
         ).all()
-        insumos = (
-            await s.execute(
-                select(
-                    MarketingInsumo.id,
-                    MarketingInsumo.nome,
-                    MarketingInsumo.vencimento,
-                    MarketingTipo.nome,
-                )
-                .join(MarketingTipo, MarketingTipo.id == MarketingInsumo.tipo_id)
-                .where(
-                    MarketingInsumo.vencimento >= today,
-                    MarketingInsumo.vencimento <= tomorrow,
-                )
-            )
-        ).all()
-        if not contas and not insumos:
-            logger.debug("faturas_vencimento_scan_noop")
-            return
-        emitted = 0
         for conta_id, venc in contas:
             a = await emit_alert(
                 s,
@@ -5843,27 +5828,66 @@ async def faturas_vencimento_scan(ctx: dict) -> None:
             )
             if a is not None:
                 emitted += 1
-        emitidos_insumos = 0
-        for insumo_id, nome, venc, tipo in insumos:
-            a = await emit_alert(
-                s,
-                type=AlertType.GENERIC,
-                severity=AlertSeverity.WARNING,
-                title=titulo_insumo(nome, tipo, venc),
-                message=MENSAGEM_INSUMO,
-                payload={},
-                dedupe_key=f"{PREFIXO_INSUMO}{insumo_id}:{venc.isoformat()}",
-                escopo=ESCOPO_ADM,
+    insumos: list = []
+    emitidos_insumos = 0
+    try:
+        async with session_scope() as s:
+            insumos = (
+                await s.execute(
+                    select(
+                        MarketingInsumo.id,
+                        MarketingInsumo.nome,
+                        MarketingInsumo.vencimento,
+                        MarketingTipo.nome,
+                    )
+                    .join(MarketingTipo, MarketingTipo.id == MarketingInsumo.tipo_id)
+                    .where(
+                        MarketingInsumo.vencimento >= today,
+                        MarketingInsumo.vencimento <= tomorrow,
+                    )
+                )
+            ).all()
+            chave_conta = {i: f"{PREFIXO_VENCIMENTO}{i}:{v.isoformat()}" for i, _, v, _ in insumos}
+            ja_avisados = (
+                set(
+                    (
+                        await s.scalars(
+                            select(Alert.dedupe_key).where(
+                                Alert.dedupe_key.in_(list(chave_conta.values()))
+                            )
+                        )
+                    ).all()
+                )
+                if insumos
+                else set()
             )
-            if a is not None:
-                emitidos_insumos += 1
-        logger.info(
-            "faturas_vencimento_scan_done",
-            contas=len(contas),
-            emitted=emitted,
-            insumos=len(insumos),
-            emitidos_insumos=emitidos_insumos,
-        )
+            for insumo_id, nome, venc, tipo in insumos:
+                if chave_conta[insumo_id] in ja_avisados:
+                    continue
+                a = await emit_alert(
+                    s,
+                    type=AlertType.GENERIC,
+                    severity=AlertSeverity.WARNING,
+                    title=titulo_insumo(nome, tipo, venc),
+                    message=MENSAGEM_INSUMO,
+                    payload={},
+                    dedupe_key=f"{PREFIXO_INSUMO}{insumo_id}:{venc.isoformat()}",
+                    escopo=ESCOPO_ADM,
+                )
+                if a is not None:
+                    emitidos_insumos += 1
+    except Exception:  # noqa: BLE001 — os avisos da Pagar já foram gravados acima
+        logger.exception("faturas_vencimento_scan_insumos_falhou")
+    if not contas and not insumos:
+        logger.debug("faturas_vencimento_scan_noop")
+        return
+    logger.info(
+        "faturas_vencimento_scan_done",
+        contas=len(contas),
+        emitted=emitted,
+        insumos=len(insumos),
+        emitidos_insumos=emitidos_insumos,
+    )
 
 
 async def reserva_pedidos_alerta_tick(ctx: dict) -> None:

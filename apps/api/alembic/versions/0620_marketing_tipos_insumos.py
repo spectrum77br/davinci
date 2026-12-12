@@ -129,5 +129,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Não apaga dado: com insumo cadastrado (ex.: depois da M-790, que tirou as contas da Pagar),
+    # o downgrade recusa e nada muda.
+    n = op.get_bind().execute(sa.text(f"SELECT count(*) FROM {SCHEMA}.{INSUMOS}")).scalar()  # noqa: S608 — nomes fixos
+    if n:
+        raise RuntimeError(
+            f"{SCHEMA}.{INSUMOS} tem {n} insumo(s): o downgrade apagaria dado. Nada feito."
+        )
     op.drop_table(INSUMOS, schema=SCHEMA)
     op.drop_table(TIPOS, schema=SCHEMA)

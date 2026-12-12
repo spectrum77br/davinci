@@ -88,8 +88,9 @@ async function carregarTipos() {
   try {
     const r = await api<Tipo[]>('/api/marketing-tipos')
     tipos.value = ordenarTipos(Array.isArray(r) ? r : [])
-  } catch {
-    // O menu do Tipo fica vazio; o Salvar avisa "Escolha o Tipo.".
+  } catch (e) {
+    // Sem a lista, o menu do Tipo fica vazio: o motivo na janela (e não só o "Escolha o Tipo.").
+    if (janela.value) erroJanela.value = `Não carregou os Tipos: ${msgErro(e)}`
   }
 }
 

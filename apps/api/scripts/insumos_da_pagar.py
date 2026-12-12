@@ -43,6 +43,9 @@ from app.services import insumos_da_pagar as m790
 # 24 contas na Pagar; passam 18 (fornecedor em minúsculas, Tipo); ficam as 6 da company hero
 # (pelos vencimentos).
 ESPERADO_TOTAL = 24
+# O cadastro de Insumos ainda vazio: a passagem é a primeira coisa nele (um insumo lançado à mão
+# antes viraria repetido).
+ESPERADO_INSUMOS_ANTES = 0
 ESPERADO_PASSAM: Counter[tuple[str, str]] = Counter(
     {
         ("hostinguer", "Domínio"): 10,
@@ -87,6 +90,11 @@ def diferencas(
     dif: list[str] = []
     if len(plano.linhas) != total:
         dif.append(f"a Pagar tem {len(plano.linhas)} contas (esperado {total})")
+    if plano.insumos_antes != ESPERADO_INSUMOS_ANTES:
+        dif.append(
+            f"já há {plano.insumos_antes} insumo(s) no cadastro (esperado {ESPERADO_INSUMOS_ANTES}:"
+            " a passagem tem de ser a primeira coisa nele, senão pode repetir insumo)"
+        )
     if plano.tipos_faltando:
         dif.append(f"Tipos que faltam no cadastro: {', '.join(plano.tipos_faltando)}")
     tem_passam = Counter(((x.fornecedor or "").strip().lower(), x.tipo) for x in plano.passam)
