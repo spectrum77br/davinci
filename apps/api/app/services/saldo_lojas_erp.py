@@ -430,6 +430,17 @@ def _urgencia(mudanca: tuple) -> tuple[int, int]:
     return (0 if novo == 0 else 1 if novo < anterior else 2, novo)
 
 
+@dataclass
+class _Envio:
+    """Um envio às lojas gravado na sessão (BackgroundJob) que só entra na fila do arq depois do
+    commit (`_enfileirar`)."""
+
+    job: BackgroundJob
+    produto: str
+    user_id: str
+    link_ids: list[str]
+
+
 async def _mandar_as_lojas(
     session: AsyncSession,
     linha: Any,
@@ -438,12 +449,16 @@ async def _mandar_as_lojas(
     gatilho: str = "saldo_erp",
     *,
     so: set[Any] | None = None,
+    envios: list[_Envio],
 ) -> bool:
     """O mesmo envio do aviso do Bling: um job SYNC_PRODUCT na fila de sync. Produto sem anúncio
     vivo fora do Bling não tem o que mandar. `so` = só estes anúncios (ids de vínculo) e o
-    vínculo do Bling do produto, como o envio do vínculo manual."""
-    from app.worker_pool import get_arq_sync_pool
+    vínculo do Bling do produto, como o envio do vínculo manual.
 
+    11/12/2026 (perda de envios): aqui o job só é GRAVADO na sessão e vai para `envios`; quem chama
+    faz o commit e depois `_enfileirar`. Antes o job ia para a fila do arq antes do commit e o
+    worker_sync às vezes o pegava antes de ele existir no banco (`sync_product_run_missing`): o
+    envio se perdia e o produto ficava marcado como enviado (115 de 1435 em 11/12)."""
     vinculos = (
         await session.execute(
             select(ProductLink.id, ProductLink.platform).where(
@@ -473,13 +488,58 @@ async def _mandar_as_lojas(
     )
     session.add(job)
     await session.flush()
-    pool = await get_arq_sync_pool()
-    arq = await pool.enqueue_job(
-        "sync_product_run", str(job.id), str(linha.user_id), str(linha.id), link_ids
-    )
-    if arq is not None:
-        job.arq_job_id = arq.job_id
+    envios.append(_Envio(job, str(linha.id), str(linha.user_id), link_ids))
     return True
+
+
+ERRO_FILA = "não entrou na fila de envio às lojas (vai de novo na próxima rodada)"
+
+
+async def _enfileirar(session: AsyncSession, envios: list[_Envio]) -> set[str]:
+    """Depois do commit que gravou os jobs: põe cada um na fila do arq (o worker_sync já acha o
+    job no banco). Devolve os ids dos produtos cujo envio NÃO entrou na fila: o job fica FAILED,
+    o produto não é marcado como enviado (vai de novo na rodada seguinte) e o sino avisa."""
+    if not envios:
+        return set()
+    from app.worker_pool import get_arq_sync_pool
+
+    perdidos: set[str] = set()
+    try:
+        pool = await get_arq_sync_pool()
+    except Exception as exc:  # noqa: BLE001 — sem a fila, nenhum envio entrou
+        logger.warning("estoque_venda_fila_fora", erro=str(exc)[:200], envios=len(envios))
+        pool = None
+    for envio in envios:
+        arq = None
+        if pool is not None:
+            try:
+                arq = await pool.enqueue_job(
+                    "sync_product_run",
+                    str(envio.job.id),
+                    envio.user_id,
+                    envio.produto,
+                    envio.link_ids,
+                )
+            except Exception as exc:  # noqa: BLE001 — um envio que falhou não para os outros
+                logger.warning(
+                    "estoque_venda_envio_fora_da_fila", produto=envio.produto, erro=str(exc)[:200]
+                )
+        if arq is None:
+            perdidos.add(envio.produto)
+            envio.job.status = BackgroundJobStatus.FAILED
+            envio.job.error = ERRO_FILA
+            envio.job.finished_at = datetime.now(UTC)
+        else:
+            envio.job.arq_job_id = arq.job_id
+    await session.commit()
+    if perdidos:
+        logger.warning("estoque_venda_envios_perdidos", perdidos=len(perdidos), total=len(envios))
+        texto = (
+            f"Estoque de venda: {len(perdidos)} de {len(envios)} envios às lojas não entraram "
+            "na fila. Eles vão de novo na próxima rodada."
+        )
+        await _avisar(texto, texto, "estoque_venda_envios_perdidos")
+    return perdidos
 
 
 # --------------------------------------------------------------------------- Estoque de venda
@@ -793,7 +853,7 @@ async def _mudou_de_posicao(session: AsyncSession, antes: str, agora: str) -> No
 
 async def _reenviar(session: AsyncSession) -> int:
     """Saindo de Ligado: manda o número de hoje a até 200 produtos da fila (os que estavam com 0
-    primeiro). Tira da fila depois de enfileirar."""
+    primeiro). Tira da fila depois que o envio entrou na fila do arq (o que não entrou fica)."""
     from app.redis_client import redis
 
     ids = await redis.zrange(REENVIO, 0, REENVIO_POR_RODADA - 1)
@@ -809,13 +869,20 @@ async def _reenviar(session: AsyncSession) -> int:
         )
     ).all()
     enviados = 0
+    envios: list[_Envio] = []
     for linha in linhas:
         atual = int(linha.stock or 0)
-        if await _mandar_as_lojas(session, linha, None, atual, "estoque_venda_desligado"):
+        if await _mandar_as_lojas(
+            session, linha, None, atual, "estoque_venda_desligado", envios=envios
+        ):
             enviados += 1
     await session.commit()
-    await redis.zrem(REENVIO, *ids)
-    return enviados
+    perdidos = await _enfileirar(session, envios)
+    # O envio que não entrou na fila fica no REENVIO: vai de novo na rodada seguinte.
+    tirar = [i for i in ids if i not in perdidos]
+    if tirar:
+        await redis.zrem(REENVIO, *tirar)
+    return enviados - len(perdidos)
 
 
 async def _observar(session: AsyncSession, saldos: Saldos) -> dict[str, int]:
@@ -898,12 +965,17 @@ async def _ja_na_loja(session: AsyncSession, alvos: dict[Any, int]) -> set[Any]:
 
 
 async def _primeiro_envio(
-    session: AsyncSession, saldos: Saldos, linhas: list[Any], fora: set[Any]
-) -> tuple[int, list[str]]:
+    session: AsyncSession,
+    saldos: Saldos,
+    linhas: list[Any],
+    fora: set[Any],
+    envios: list[_Envio],
+) -> tuple[int, dict[str, list[str]]]:
     """O vínculo novo recebe o número do produto sem esperar o número mudar (ver o alto do
     arquivo). `linhas` = os produtos da rodada; `fora` = os que esta rodada já tratou (o envio
-    deles leva todos os anúncios). Devolve (produtos enfileirados, ids de vínculo a marcar depois
-    do commit): cada vínculo é pedido uma vez; se o envio falhar, ele segue a regra de todos."""
+    deles leva todos os anúncios). Devolve (produtos enfileirados, {id do produto: ids de vínculo a
+    marcar depois do commit}): cada vínculo é pedido uma vez; se o envio falhar, ele segue a regra
+    de todos; se não entrar na fila do arq, não é marcado (vai de novo na rodada seguinte)."""
     from app.redis_client import redis
     from app.services import estoque_virtual
 
@@ -927,17 +999,18 @@ async def _primeiro_envio(
     ).all()
     await redis.zremrangebyscore(NOVO, 0, agora.timestamp() - NOVO_JANELA_S)
     if not novos:
-        return 0, []
+        return 0, {}
     pedidos = set(await redis.zrange(NOVO, 0, -1))
     produtos = {linha.id: linha for linha in linhas}
     por_produto: dict[Any, tuple[int, set[Any]]] = {}
-    marcar: list[str] = []
+    marcar: dict[str, list[str]] = {}
     for v in novos:
         linha = produtos.get(v.product_id)
         if linha is None or str(v.id) in pedidos:
             continue
         if v.product_id in fora:
-            marcar.append(str(v.id))  # o envio do produto já leva este anúncio
+            # o envio do produto já leva este anúncio
+            marcar.setdefault(str(v.product_id), []).append(str(v.id))
             continue
         alvo = saldos.alvo(linha.sku, linha.bling_product_id)
         if alvo is None:
@@ -949,9 +1022,11 @@ async def _primeiro_envio(
     for pid, (alvo, ids) in por_produto.items():
         if enviados >= NOVO_POR_RODADA:
             break  # o resto fica para a rodada seguinte (sem marca)
-        if await _mandar_as_lojas(session, produtos[pid], None, alvo, "vinculo_novo", so=ids):
+        if await _mandar_as_lojas(
+            session, produtos[pid], None, alvo, "vinculo_novo", so=ids, envios=envios
+        ):
             enviados += 1
-        marcar.extend(str(i) for i in ids)
+        marcar.setdefault(str(pid), []).extend(str(i) for i in ids)
     return enviados, marcar
 
 
@@ -1019,6 +1094,7 @@ async def _ligado(session: AsyncSession, saldos: Saldos) -> dict[str, Any]:
     mudancas = len(fila)
     fila.sort(key=_urgencia_venda)
     enviados = sem_anuncio = ficou = 0
+    envios: list[_Envio] = []
     for linha, anterior, alvo in fila:
         if not vivos.get(linha.id):
             sem_anuncio += 1
@@ -1027,14 +1103,23 @@ async def _ligado(session: AsyncSession, saldos: Saldos) -> dict[str, Any]:
         if enviados >= MAX_POR_RODADA:
             ficou += 1  # fica para a rodada seguinte (a marca não muda)
             continue
-        if await _mandar_as_lojas(session, linha, anterior, alvo, "estoque_venda"):
+        if await _mandar_as_lojas(session, linha, anterior, alvo, "estoque_venda", envios=envios):
             enviados += 1
         else:
             sem_anuncio += 1
         marcar[str(linha.id)] = str(alvo)
     # O vínculo novo de quem não mudou nesta rodada (quem mudou já leva todos os anúncios).
-    novos, novos_ids = await _primeiro_envio(session, saldos, linhas, {m[0].id for m in fila})
+    novos, novos_por_produto = await _primeiro_envio(
+        session, saldos, linhas, {m[0].id for m in fila}, envios
+    )
     await session.commit()
+    # Só depois do commit o job entra na fila; o que não entrou não é marcado (vai de novo).
+    perdidos = await _enfileirar(session, envios)
+    for pid in perdidos:
+        marcar.pop(pid, None)
+    novos_ids = [
+        i for pid, ids in novos_por_produto.items() if pid not in perdidos for i in ids
+    ]
     if marcar:
         await redis.hset(ENVIADO, mapping=marcar)
     if novos_ids:
@@ -1050,6 +1135,7 @@ async def _ligado(session: AsyncSession, saldos: Saldos) -> dict[str, Any]:
         "sem_anuncio": sem_anuncio,
         "para_a_proxima": ficou,
         "novos": novos,
+        "fora_da_fila": len(perdidos),
     }
 
 

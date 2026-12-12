@@ -1419,3 +1419,142 @@ async def test_ligado_vinculo_novo_sem_registro_no_estoque_ou_fatal_nao_envia(
     assert (await svc.rodada(db))["novos"] == 1
     assert (await svc.rodada(db))["novos"] == 0
     assert fila.enqueue_job.await_count == 2
+
+
+# --------------------------------------------------------------------------- perda de envios (11/12)
+
+
+def _fila_que_confere_o_banco(fila, *, falhar: set[str] = frozenset()):
+    """A fila falsa confere, numa sessão À PARTE (como o worker_sync), que o job já está no banco
+    na hora em que entra na fila. `falhar` = produtos cujo envio não entra na fila (exceção)."""
+    from app.db import session_scope
+
+    vistos: list[tuple[str, bool]] = []
+
+    async def entrar(nome, job_id, user_id, product_id, link_ids):
+        async with session_scope() as outra:
+            existe = await outra.get(BackgroundJob, uuid.UUID(job_id)) is not None
+        vistos.append((product_id, existe))
+        if product_id in falhar:
+            raise ConnectionError("redis fora")
+        return type("J", (), {"job_id": f"arq-{product_id[:4]}"})
+
+    fila.enqueue_job = AsyncMock(side_effect=entrar)
+    return vistos
+
+
+@pytest.mark.asyncio
+async def test_o_envio_so_entra_na_fila_depois_de_gravado(db, user, erp, fila):
+    """11/12: o job ia para a fila do arq antes do commit e o worker_sync às vezes o pegava antes
+    de ele existir (sync_product_run_missing): 115 de 1435 envios perdidos. Agora o worker sempre
+    acha o job no banco."""
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    _ligar(erp)
+    fone = await _produto(db, user, "demo.fone", stock=2, loja=ml)  # loja 2, Estoque 5
+    aparelho = await _produto(db, user, "demo.aparelho", stock=1, loja=ml)  # loja 1, Estoque 8
+    vistos = _fila_que_confere_o_banco(fila)
+
+    resumo = await svc.rodada(db)
+
+    assert resumo["enviados"] == 2 and resumo["fora_da_fila"] == 0
+    assert sorted(vistos) == sorted([(str(fone.id), True), (str(aparelho.id), True)])
+    (job,) = await _jobs(db, fone)
+    assert job.arq_job_id == f"arq-{str(fone.id)[:4]}" and job.status.value == "pending"
+    enviado = await redis.hgetall(svc.ENVIADO)
+    assert enviado == {str(fone.id): "5", str(aparelho.id): "8"}
+
+
+@pytest.mark.asyncio
+async def test_envio_que_nao_entrou_na_fila_nao_e_marcado_e_vai_de_novo(db, user, erp, fila, sino):
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    _ligar(erp)
+    fone = await _produto(db, user, "demo.fone", stock=2, loja=ml)
+    aparelho = await _produto(db, user, "demo.aparelho", stock=1, loja=ml)
+    vistos = _fila_que_confere_o_banco(fila, falhar={str(fone.id)})
+
+    resumo = await svc.rodada(db)
+
+    assert resumo["fora_da_fila"] == 1
+    assert all(existe for _p, existe in vistos)
+    # O que entrou é marcado; o que não entrou não (vai de novo).
+    assert await redis.hgetall(svc.ENVIADO) == {str(aparelho.id): "8"}
+    (perdido,) = await _jobs(db, fone)
+    assert perdido.status.value == "failed" and perdido.error == svc.ERRO_FILA
+    assert perdido.arq_job_id is None
+    (aviso,) = sino.await_args_list
+    assert aviso.args[0] == (
+        "Estoque de venda: 1 de 2 envios às lojas não entraram na fila. "
+        "Eles vão de novo na próxima rodada."
+    )
+    assert aviso.kwargs["dedupe_key"].startswith("estoque_venda_envios_perdidos:")
+
+    # A fila voltou: a rodada seguinte manda o que se perdeu, e só ele.
+    vistos = _fila_que_confere_o_banco(fila)
+    segunda = await svc.rodada(db)
+    assert (segunda["enviados"], segunda["fora_da_fila"]) == (1, 0)
+    assert vistos == [(str(fone.id), True)]
+    assert (await redis.hgetall(svc.ENVIADO))[str(fone.id)] == "5"
+    jobs = await _jobs(db, fone)
+    assert sorted(j.status.value for j in jobs) == ["failed", "pending"]
+
+
+@pytest.mark.asyncio
+async def test_sem_a_fila_nenhum_envio_e_marcado(db, user, erp, fila, sino, monkeypatch):
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    _ligar(erp)
+    fone = await _produto(db, user, "demo.fone", stock=2, loja=ml)
+    monkeypatch.setattr(
+        "app.worker_pool.get_arq_sync_pool", AsyncMock(side_effect=ConnectionError("fora"))
+    )
+    resumo = await svc.rodada(db)
+    assert resumo["fora_da_fila"] == 1
+    assert await redis.hgetall(svc.ENVIADO) == {}
+    (job,) = await _jobs(db, fone)
+    assert job.status.value == "failed"
+    assert sino.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_reenvio_ao_sair_de_ligado_so_sai_da_fila_quando_entrou(
+    db, user, erp, fila, sino
+):
+    """O mesmo padrão no `_reenviar` (saindo de Ligado): o job entra depois do commit e o produto
+    cujo envio não entrou fica no REENVIO para a rodada seguinte."""
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    _ligar(erp)
+    fone = await _produto(db, user, "demo.fone", stock=2, loja=ml)
+    aparelho = await _produto(db, user, "demo.aparelho", stock=1, loja=ml)
+    await svc.rodada(db)
+
+    saldo_lojas.desligar(erp, "teste")
+    vistos = _fila_que_confere_o_banco(fila, falhar={str(fone.id)})
+    primeira = await svc.rodada(db)
+    assert primeira["reenviados"] == 1
+    assert all(existe for _p, existe in vistos) and len(vistos) == 2
+    assert await redis.zrange(svc.REENVIO, 0, -1) == [str(fone.id)]
+
+    vistos = _fila_que_confere_o_banco(fila)
+    segunda = await svc.rodada(db)
+    assert segunda["reenviados"] == 1 and vistos == [(str(fone.id), True)]
+    assert await redis.zrange(svc.REENVIO, 0, -1) == []
+    gatilhos = sorted(j.payload["trigger"] for j in await _jobs(db, aparelho))
+    assert gatilhos == ["estoque_venda", "estoque_venda_desligado"]
+
+
+@pytest.mark.asyncio
+async def test_vinculo_novo_que_nao_entrou_na_fila_e_pedido_de_novo(db, user, erp, fila, sino):
+    ml = await _conta(db, user, IntegrationPlatform.ML)
+    shopee = await _conta(db, user, IntegrationPlatform.SHOPEE)
+    _ligar(erp)
+    produto = await _produto(db, user, "demo.aparelho", stock=8, loja=ml)
+    await svc.rodada(db)  # loja 8, Estoque 8: só marca
+    novo = await _vinculo(db, user, produto, shopee, stock=3)
+
+    _fila_que_confere_o_banco(fila, falhar={str(produto.id)})
+    assert (await svc.rodada(db))["fora_da_fila"] == 1
+    assert str(novo.id) not in set(await redis.zrange(svc.NOVO, 0, -1))
+
+    vistos = _fila_que_confere_o_banco(fila)
+    segunda = await svc.rodada(db)
+    assert segunda["novos"] == 1 and vistos == [(str(produto.id), True)]
+    assert str(novo.id) in set(await redis.zrange(svc.NOVO, 0, -1))
