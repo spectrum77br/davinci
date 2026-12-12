@@ -15,6 +15,7 @@ import { TABS_INTEGRACOES } from '~/lib/navGroups'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { Plus, RefreshCw, Zap, Search, KeyRound } from 'lucide-vue-next'
 import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
+import { usePlataformas } from '~/composables/usePlataformas'
 
 definePageMeta({ middleware: ['permission'], permission: { resource: 'integracoes', action: 'view' } })
 
@@ -47,6 +48,10 @@ type Store = {
   apelido_override: string | null; integration_id: string | null
 }
 
+// M-778 (11/12/2026): o nome que aparece (título do grupo, cartão, Excluir e busca) é o Nome do
+// cadastro de Plataforma (Cadastros › Contas): "Mercado Livre" virou "ML", "TikTok Shop" virou
+// "TikTok". Estes textos ficam só para o Bling (ERP, não é marketplace: fixo) e para o código que não
+// está no cadastro (o texto de hoje). O código continua a chave de tudo.
 const PLATFORM_LABELS: Record<string, string> = {
   bling: 'Bling (ERP)',
   ml: 'Mercado Livre',
@@ -59,6 +64,7 @@ const PLATFORM_LABELS: Record<string, string> = {
 }
 
 const { api } = useApi()
+const plataformas = usePlataformas()
 const items = ref<Integration[]>([])
 const carrefourChecks = ref<Record<string, { checkedAt: string; cached: boolean }>>({})
 type CarrefourWrites = { linked: number; pending: number; review: number; confirmed: number; blocked: boolean; last_error: string | null }
@@ -125,6 +131,12 @@ async function refresh() {
 }
 await refresh()
 
+// M-778: o nome da plataforma como aparece na tela.
+function nomePlataforma(codigo: string): string {
+  if (codigo === 'bling') return PLATFORM_LABELS.bling!
+  return plataformas.nome(codigo, PLATFORM_LABELS[codigo] || codigo)
+}
+
 const companyById = computed(() => Object.fromEntries(companies.value.map(c => [c.id, c])))
 const storeById = computed(() => Object.fromEntries(stores.value.map(s => [s.id, s])))
 
@@ -137,7 +149,7 @@ const filtered = computed(() => {
     const hay = [
       i.name,
       i.platform,
-      PLATFORM_LABELS[i.platform],
+      nomePlataforma(i.platform), // M-778: o Nome do cadastro (e o código, acima)
       i.status,
       store?.marketplace,
       store?.apelido_override,
@@ -148,11 +160,18 @@ const filtered = computed(() => {
   })
 })
 
-// Display order for the platform headers — alphabetical by long name with
-// the most-used marketplaces first; everything else falls through alphabetically.
-const PLATFORM_ORDER: string[] = [
-  'ml', 'shopee', 'amazon', 'tiktok', 'temu', 'aliexpress', 'shein', 'magalu', 'carrefour', 'site', 'bling',
-]
+// M-778 (11/12/2026): a ordem dos grupos é a do cadastro de Plataforma (Temu antes de TikTok); depois
+// o Bling (ERP); por último os códigos fora do cadastro, em A–Z pelo texto de hoje. Só aparecem os
+// grupos com integração.
+function ordenarGrupos(codigos: string[]): string[] {
+  const cadastro = plataformas.lista().map((p) => p.codigo)
+  const faixa = (c: string) => (c === 'bling' ? 1 : cadastro.includes(c) ? 0 : 2)
+  return [...codigos].sort((a, b) =>
+    faixa(a) - faixa(b)
+    || (faixa(a) === 0 ? cadastro.indexOf(a) - cadastro.indexOf(b) : 0)
+    || nomePlataforma(a).localeCompare(nomePlataforma(b), 'pt-BR', { sensitivity: 'base' })
+    || a.localeCompare(b))
+}
 
 const grouped = computed(() => {
   const map: Record<string, Integration[]> = {}
@@ -168,17 +187,8 @@ const grouped = computed(() => {
     )
   }
   // Return as ordered array of {platform, items} so the template can render
-  // headers in PLATFORM_ORDER instead of the JS object key order.
-  const keys = Object.keys(map)
-  keys.sort((a, b) => {
-    const ai = PLATFORM_ORDER.indexOf(a)
-    const bi = PLATFORM_ORDER.indexOf(b)
-    if (ai === -1 && bi === -1) return a.localeCompare(b)
-    if (ai === -1) return 1
-    if (bi === -1) return -1
-    return ai - bi
-  })
-  return keys.map(k => ({ platform: k, items: map[k] }))
+  // headers in the cadastro order (M-778) instead of the JS object key order.
+  return ordenarGrupos(Object.keys(map)).map(k => ({ platform: k, items: map[k]! }))
 })
 
 async function testIntegration(i: Integration) {
@@ -391,8 +401,8 @@ const tab = ref<'integracoes' | 'automacoes'>(
 // Os cartões à vista, na ordem da tela (seções por plataforma e, dentro, A–Z): o contador conta
 // eles (com o filtro), o Selecionar todos marca eles e a janela lista nessa ordem.
 const visiveis = computed(() => grouped.value.flatMap((g) => g.items))
-// Cada marcada como no cartão: "Shopee · Barbosa".
-const nomeIntegracao = (i: Integration) => `${PLATFORM_LABELS[i.platform] || i.platform} · ${i.name}`
+// Cada marcada como no cartão: "Shopee · Barbosa" (M-778: o Nome do cadastro, "ML · Barbosa").
+const nomeIntegracao = (i: Integration) => `${nomePlataforma(i.platform)} · ${i.name}`
 const rotaLote = rotaDeLote<Integration>({ api, url: '/api/integrations/excluir-varios', idDe: (i) => i.id })
 const selecao = useSelecaoLote<Integration>({
   itens: visiveis,
@@ -490,7 +500,7 @@ function atualizar() {
 
     <div v-for="group in grouped" :key="group.platform" class="space-y-2">
       <h2 class="font-bold text-xs uppercase tracking-wide text-foreground/80 border-b border-border pb-1">
-        {{ (PLATFORM_LABELS[group.platform] || group.platform).toUpperCase() }}
+        {{ nomePlataforma(group.platform).toUpperCase() }}
         <span class="font-normal text-muted-foreground normal-case">
           {{ group.items.length }} conta{{ group.items.length > 1 ? 's' : '' }}
         </span>
@@ -509,7 +519,7 @@ function atualizar() {
             <!-- No canto de cima à esquerda do cartão (ele é o `relative`). Fica dentro da 1ª linha
                  para o espaço entre as linhas do cartão (space-y-2) não mudar. -->
             <SelecaoLoteCaixa :selecao="selecao" :item="i" canto />
-            <span class="text-xs uppercase font-mono">{{ PLATFORM_LABELS[i.platform] }}</span>
+            <span class="text-xs uppercase font-mono">{{ nomePlataforma(i.platform) }}</span>
             <span
               v-if="i.vacation_mode"
               class="text-xs px-2 py-0.5 rounded border border-amber-500 text-amber-400 bg-amber-500/10"

@@ -15,6 +15,11 @@ Cada integração passa pela MESMA exclusão da lixeira de hoje (DELETE /api/int
 Hoje nada no banco segura a exclusão de uma integração (todas as ligações apagam junto ou ficam
 vazias), então não há "em uso": a recusa por item é a que não existe ou a que deu erro.
 Só integrações criadas pelo próprio teste (TESTE-PADRAO-1, -2, -3), no banco de teste.
+
+M-778 (11/12/2026): o nome da plataforma na recusa é o Nome do cadastro de Plataforma (Cadastros ›
+Contas, `app.services.plataformas`): "ML · TESTE-PADRAO-1"; o Bling (ERP) fica fixo e o código fora
+do cadastro aparece cru. O cadastro aqui é de mentira (monkeypatch de `plataformas_do_cadastro`
+onde a rota o importa): as 11 de hoje, ou o que o teste pedir.
 """
 
 from __future__ import annotations
@@ -49,6 +54,42 @@ SUMIU = "Integração não encontrada."
 
 def _perms(*, edit: bool = False, delete: bool = False) -> dict:
     return {"integracoes": {"view": True, "edit": edit, "delete": delete}}
+
+
+# M-778: as 11 de hoje, na ordem do cadastro (o formato de `plataformas_do_cadastro`).
+ONZE = [
+    ("ml", "ML"),
+    ("shopee", "Shopee"),
+    ("amazon", "Amazon"),
+    ("aliexpress", "AliExpress"),
+    ("temu", "Temu"),
+    ("tiktok", "TikTok"),
+    ("shein", "Shein"),
+    ("magalu", "Magalu"),
+    ("carrefour", "Carrefour"),
+    ("netshoes", "Netshoes"),
+    ("site", "Site"),
+]
+
+
+def _cadastro(pares) -> list[dict]:
+    return [
+        {"codigo": c, "nome": n, "ordem": k, "simbolo": ""} for k, (c, n) in enumerate(pares, 1)
+    ]
+
+
+@pytest.fixture(autouse=True)
+def _cadastro_de_plataformas(monkeypatch):
+    """O cadastro de Plataforma de mentira (as 11 de hoje): o banco de teste nasce do create_all,
+    sem as linhas do cadastro. Devolve as leituras feitas (uma por chamada da rota)."""
+    leituras: list = []
+
+    async def ler(session=None):
+        leituras.append(session)
+        return _cadastro(ONZE)
+
+    monkeypatch.setattr(rota_integracoes, "plataformas_do_cadastro", ler)
+    return leituras
 
 
 async def _admin(make_user, auth_as):
@@ -173,7 +214,7 @@ async def test_recusada_no_meio_volta_inteira_e_as_outras_seguem(
 ):
     """A que cai no meio da exclusão (a loja já desligada e a integração já apagada, antes do
     commit) volta recusada e inteira — ela e a ligação com a loja; a seguinte sai. O nome da
-    recusada vem como no cartão: "Mercado Livre · TESTE-PADRAO-1"."""
+    recusada vem como no cartão: "ML · TESTE-PADRAO-1" (M-778: o Nome do cadastro)."""
     eu = await _admin(make_user, auth_as)
     m = await _integracoes(db, eu)
     t1, t2 = str(m["t1"].id), str(m["t2"].id)
@@ -193,11 +234,65 @@ async def test_recusada_no_meio_volta_inteira_e_as_outras_seguem(
     r = await _lote(client, [t1, t2])
     assert r == {
         "excluidos": [t2],
-        "recusados": [{"id": t1, "nome": "Mercado Livre · TESTE-PADRAO-1", "motivo": MOTIVO_FALHA}],
+        "recusados": [{"id": t1, "nome": "ML · TESTE-PADRAO-1", "motivo": MOTIVO_FALHA}],
         "notas": [],
     }
     assert await _nomes(db) == ["TESTE-PADRAO-1", "TESTE-PADRAO-3"], "a recusada ficou"
     assert await _loja_ligada(db, m["loja"].id) == m["t1"].id, "e a loja segue ligada a ela"
+
+
+async def test_m778_recusa_com_o_nome_do_cadastro_bling_fixo_e_codigo_fora_cru(
+    db, client, make_user, auth_as, monkeypatch
+):
+    """M-778: a recusa diz "<Nome do cadastro> · <integração>". Com o ml renomeado para "Mercado
+    Livre" e a Shopee fora do cadastro: "Mercado Livre · …", "shopee · …" (o código cru) e o Bling
+    (ERP), que não é marketplace, fixo. O cadastro é lido uma vez por chamada; nada sai."""
+    eu = await _admin(make_user, auth_as)
+    m = await _integracoes(db, eu)
+    erp = Integration(
+        user_id=eu.id,
+        platform=IntegrationPlatform.BLING,
+        name="TESTE-PADRAO-BLING",
+        credentials=encrypt_json({"access_token": "falso"}),
+    )
+    db.add(erp)
+    await db.commit()
+    t1, t2, tb = str(m["t1"].id), str(m["t2"].id), str(erp.id)
+
+    leituras: list = []
+
+    async def cadastro_renomeado(session=None):
+        leituras.append(session)
+        return _cadastro([("ml", "Mercado Livre"), ("amazon", "Amazon"), ("magalu", "Magalu")])
+
+    async def cai_sempre(session, integration_id):
+        raise RuntimeError("caiu")
+
+    monkeypatch.setattr(rota_integracoes, "plataformas_do_cadastro", cadastro_renomeado)
+    monkeypatch.setattr(rota_integracoes, "_excluir_integracao", cai_sempre)
+    r = await _lote(client, [t1, t2, tb])
+    assert r == {
+        "excluidos": [],
+        "recusados": [
+            {"id": t1, "nome": "Mercado Livre · TESTE-PADRAO-1", "motivo": MOTIVO_FALHA},
+            {"id": t2, "nome": "shopee · TESTE-PADRAO-2", "motivo": MOTIVO_FALHA},
+            {"id": tb, "nome": "Bling (ERP) · TESTE-PADRAO-BLING", "motivo": MOTIVO_FALHA},
+        ],
+        "notas": [],
+    }
+    assert len(leituras) == 1, "o cadastro é lido uma vez por chamada"
+    assert len(await _nomes(db)) == 4, "nada saiu"
+    assert not hasattr(rota_integracoes, "ROTULO_PLATAFORMA"), "saiu o dicionário fixo"
+
+
+async def test_m778_sem_id_valido_nem_le_o_cadastro(
+    db, client, make_user, auth_as, _cadastro_de_plataformas
+):
+    """Só ids que nem são id: a recusa mostra o próprio id e o cadastro nem é lido."""
+    await _admin(make_user, auth_as)
+    r = await _lote(client, ["nao-e-id"])
+    assert r["recusados"] == [{"id": "nao-e-id", "nome": "nao-e-id", "motivo": "Não encontrado."}]
+    assert _cadastro_de_plataformas == []
 
 
 # ─────────────────────────────────────────── (g) permissão

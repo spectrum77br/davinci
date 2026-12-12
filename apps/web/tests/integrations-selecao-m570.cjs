@@ -14,7 +14,7 @@
 //  (c) clicar no cartão (ou no nome) abre a edição; fechar sem salvar não grava nada;
 //  (d) filtro "TESTE-PADRAO": "2 integrações"; Selecionar todos marca as 2; limpar o filtro:
 //      "48 integrações · 0 selecionadas";
-//  (e) marcar as 2; lixeira: a janela só com elas ("Mercado Livre · TESTE-PADRAO-1") e o aviso das
+//  (e) marcar as 2; lixeira: a janela só com elas ("ML · TESTE-PADRAO-1") e o aviso das
 //      credenciais, Excluir ligado; Cancelar não apaga;
 //  (f) no TESTE-PADRAO-1, testar, Autorizar e Modo férias não marcam nem editam; o Autorizar abre
 //      o endereço da plataforma; o Modo férias pede a confirmação (Cancelar: nada grava);
@@ -26,6 +26,11 @@
 //  (j) Automações igual (a aba troca e limpa a seleção).
 // E mais: a recusada segue marcada com o motivo; o Atualizar limpa; 1.001 marcadas: a janela avisa
 // e não liga.
+// M-778 (11/12/2026): o nome da plataforma (grupo, cartão, Excluir, busca) e a ordem dos grupos vêm
+// do cadastro de Plataforma (composables/usePlataformas.ts, a base M-756: aqui um dublê reativo com
+// as 11 de hoje): "MERCADO LIVRE" virou "ML", "TIKTOK SHOP" virou "TIKTOK", Temu antes de TikTok,
+// o Bling (ERP) depois das do cadastro e, por último, os códigos fora do cadastro em A–Z com o texto
+// de hoje. Renomear no cadastro muda na hora; plataforma nova entra no lugar dela.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -49,10 +54,25 @@ const ler = (rel) => fs.readFileSync(path.resolve(__dirname, rel), 'utf8')
 
 // ---------------------------------------------------------------- os módulos e componentes
 const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) }) })
+// M-778: o dublê do cadastro de Plataforma (o contrato da M-756: lista/nome/ordem; fora do cadastro,
+// nome() devolve o 2º argumento ou o código cru e ordem() 9999).
+const ONZE = [['ml', 'ML'], ['shopee', 'Shopee'], ['amazon', 'Amazon'], ['aliexpress', 'AliExpress'], ['temu', 'Temu'],
+  ['tiktok', 'TikTok'], ['shein', 'Shein'], ['magalu', 'Magalu'], ['carrefour', 'Carrefour'], ['netshoes', 'Netshoes'], ['site', 'Site']]
+const cadastro = Vue.ref([])
+const usarCadastro = (pares) => { cadastro.value = pares.map(([codigo, nome], k) => ({ codigo, nome, ordem: k + 1, simbolo: '' })) }
+usarCadastro(ONZE)
+const dubleDoCadastro = {
+  usePlataformas: () => ({
+    lista: () => cadastro.value,
+    nome: (c, padrao) => cadastro.value.find((p) => p.codigo === c)?.nome ?? (padrao ?? c),
+    ordem: (c) => cadastro.value.find((p) => p.codigo === c)?.ordem ?? 9999,
+  }),
+}
 const libs = new Map()
 function requerer(nome) {
   if (nome === 'vue') return Vue
   if (nome === 'lucide-vue-next') return icones
+  if (nome === '~/composables/usePlataformas') return dubleDoCadastro
   const m = /^~\/(lib|composables)\/(.+)$/.exec(nome)
   if (!m) throw new Error(`import inesperado: ${nome}`)
   if (!libs.has(nome)) {
@@ -148,7 +168,8 @@ function conta(id, platform, name) {
 
 function servidor({ extras = 0, apagar = true } = {}) {
   const estado = { lista: contas(extras), calls: [], podeApagar: apagar, falhar: new Set(), novo: 0 }
-  const rotulo = { ml: 'Mercado Livre', shopee: 'Shopee' }
+  // M-778: o servidor diz o Nome do cadastro (o Bling, fixo).
+  const rotulo = (c) => (c === 'bling' ? 'Bling (ERP)' : dubleDoCadastro.usePlataformas().nome(c))
   function excluirVarios(body) {
     const ids = body.ids.map(String)
     if (ids.length > 1000) {
@@ -162,7 +183,7 @@ function servidor({ extras = 0, apagar = true } = {}) {
       const i = estado.lista.find((x) => x.id === id)
       if (!i) recusados.push({ id, nome: id, motivo: 'Integração não encontrada.' })
       else if (body.so_conferir) detalhes[id] = ''
-      else if (estado.falhar.has(id)) recusados.push({ id, nome: `${rotulo[i.platform] || i.platform} · ${i.name}`, motivo: MOTIVO_FALHA })
+      else if (estado.falhar.has(id)) recusados.push({ id, nome: `${rotulo(i.platform)} · ${i.name}`, motivo: MOTIVO_FALHA })
       else excluidos.push(id)
     }
     if (body.so_conferir) return { detalhes, recusados }
@@ -256,8 +277,9 @@ async function montar({ perms = { edit: true, delete: true }, admin = false, ...
     await esperar()
   }
   const idPor = (nome) => srv.estado.lista.find((i) => i.name === nome)?.id
+  const grupos = () => [...el.querySelectorAll('h2')].map((h) => texto(h).replace(/ \d+ contas?$/, ''))
   return {
-    el, $, clicar, cartoes, cartao, caixa, marcadas, contador, janela, naJanela, listaJanela, edicao, resultado, recusadas, lotes, leituras, gravacoes, filtrar, idPor, srv,
+    grupos, el, $, clicar, cartoes, cartao, caixa, marcadas, contador, janela, naJanela, listaJanela, edicao, resultado, recusadas, lotes, leituras, gravacoes, filtrar, idPor, srv,
     fechar: () => { app.unmount(); el.remove(); document.body.innerHTML = '' },
   }
 }
@@ -301,13 +323,13 @@ async function criar(t, platform, name) {
       assert.ok(!input.disabled && !input.checked)
       assert.equal(c.querySelector('[aria-label^="Editar integração"], [aria-label^="Excluir integração"], [data-icone="SquarePen"], [data-icone="Trash2"]'), null, 'sem lápis nem lixeira')
     }
-    assert.equal(t.caixa('Conta Falsa 01').getAttribute('aria-label'), 'Selecionar Mercado Livre · Conta Falsa 01')
+    assert.equal(t.caixa('Conta Falsa 01').getAttribute('aria-label'), 'Selecionar ML · Conta Falsa 01')
     assert.equal(t.contador(), '46 integrações · 0 selecionadas')
     assert.equal(t.$('[data-acao="limpar-selecao"]'), null)
     assert.ok(t.$('[data-acao="excluir-selecionados"]').disabled, 'lixeira desligada')
     assert.equal(t.$('[data-selecao] [data-acao^="extra-"]'), null, 'sem extras')
-    // As seções e a ordem dos cartões não mudaram (ML, Shopee, Amazon, TikTok, Temu, Magalu, Carrefour, Bling).
-    assert.deepEqual([...t.el.querySelectorAll('h2')].map((h) => texto(h).replace(/ \d+ contas?$/, '')), ['MERCADO LIVRE', 'SHOPEE', 'AMAZON', 'TIKTOK SHOP', 'TEMU', 'MAGALU', 'CARREFOUR', 'BLING (ERP)'])
+    // M-778: as seções na ordem do cadastro (Temu antes de TikTok), com o Nome do cadastro; o Bling no fim.
+    assert.deepEqual(t.grupos(), ['ML', 'SHOPEE', 'AMAZON', 'TEMU', 'TIKTOK', 'MAGALU', 'CARREFOUR', 'BLING (ERP)'])
     // A barra: filtro | Atualizar | + Incluir e, à direita, Selecionar todos | lixeira | contador.
     const barra = t.$('[data-cadastros-barra]')
     const nos = [...barra.querySelectorAll('input[aria-label="Filtrar integrações"], [data-acao], [data-contador]')]
@@ -381,7 +403,7 @@ async function criar(t, platform, name) {
     await t.clicar('[data-acao="excluir-selecionados"]')
     assert.equal(texto(t.naJanela('[data-texto="titulo"]')), 'Excluir selecionadas')
     assert.equal(texto(t.naJanela('[data-texto="frase"]')), 'Excluir as 2 integrações marcadas?')
-    assert.deepEqual(t.listaJanela(), ['Mercado Livre · TESTE-PADRAO-1', 'Shopee · TESTE-PADRAO-2'])
+    assert.deepEqual(t.listaJanela(), ['ML · TESTE-PADRAO-1', 'Shopee · TESTE-PADRAO-2'])
     assert.equal(texto(t.naJanela('[data-aviso="credenciais"]')), AVISO, 'o aviso em destaque')
     assert.ok(t.naJanela('[data-aviso="credenciais"]').className.includes('text-destructive'))
     const excluir = t.naJanela('[data-acao="confirmar-selecao"]')
@@ -397,14 +419,14 @@ async function criar(t, platform, name) {
     const antes = t.leituras()
     await t.clicar(t.naJanela('[data-acao="confirmar-selecao"]'))
     assert.equal(texto(t.resultado().querySelector('[data-texto="resultado"]')), '1 excluída; 1 recusada:')
-    assert.deepEqual(t.recusadas(), [`Mercado Livre · TESTE-PADRAO-1: ${MOTIVO_FALHA}`])
+    assert.deepEqual(t.recusadas(), [`ML · TESTE-PADRAO-1: ${MOTIVO_FALHA}`])
     assert.equal(t.leituras(), antes + 1, 'relê depois')
     assert.deepEqual([t.marcadas(), t.contador()], [['TESTE-PADRAO-1'], '47 integrações · 1 selecionada'], 'a recusada segue marcada')
 
     // (h) Excluir: "1 excluída" (com a 2 que já saiu, as 2 de teste), contador 46.
     t.srv.estado.falhar.clear()
     await t.clicar('[data-acao="excluir-selecionados"]')
-    assert.deepEqual(t.listaJanela(), ['Mercado Livre · TESTE-PADRAO-1'])
+    assert.deepEqual(t.listaJanela(), ['ML · TESTE-PADRAO-1'])
     await t.clicar(t.naJanela('[data-acao="confirmar-selecao"]'))
     assert.equal(texto(t.resultado().querySelector('[data-texto="resultado"]')), '1 excluída.')
     assert.deepEqual(t.lotes().map((c) => c.body), [
@@ -470,7 +492,7 @@ async function criar(t, platform, name) {
     await t.clicar('[data-acao="excluir-selecionados"]')
     await t.clicar(t.naJanela('[data-acao="confirmar-selecao"]'))
     assert.equal(texto(t.resultado().querySelector('[data-texto="resultado"]')), '0 excluídas; 2 recusadas:')
-    assert.deepEqual(t.recusadas(), ['Mercado Livre · Conta Falsa 01: Sem permissão.', 'Mercado Livre · Conta Falsa 02: Sem permissão.'])
+    assert.deepEqual(t.recusadas(), ['ML · Conta Falsa 01: Sem permissão.', 'ML · Conta Falsa 02: Sem permissão.'])
     assert.deepEqual([t.marcadas(), t.cartoes().length], [['Conta Falsa 01', 'Conta Falsa 02'], 46])
     assert.equal(t.$('.text-red-500'), null, 'nada vai para o aviso de erro da tela')
     t.fechar()
@@ -491,6 +513,62 @@ async function criar(t, platform, name) {
     assert.deepEqual(rotulos, ['testar'])
     await t.clicar(t.caixa('Conta Falsa 01'))
     assert.deepEqual([t.marcadas(), t.contador()], [['Conta Falsa 01'], '46 integrações · 1 selecionada'], 'marcar só precisa de excluir')
+    t.fechar()
+  }
+
+  // ---------------------------------------------------------------- M-778: o cadastro de Plataforma
+  {
+    assert.doesNotMatch(fontePagina, /PLATFORM_ORDER/, 'saiu a ordem fixa')
+    assert.match(fontePagina, /import \{ usePlataformas \} from '~\/composables\/usePlataformas'/)
+    const t = await montar()
+    const plataformaDoCartao = (nome) => texto(t.cartao(nome).querySelector('.font-mono'))
+    // O nome no cartão é o do cadastro (a caixa alta é só do CSS); o Bling, o de hoje.
+    assert.deepEqual(
+      ['Conta Falsa 01', 'Conta Falsa 10'].map((n) => t.cartoes().filter((c) => texto(c.querySelector('.font-medium')) === n).map((c) => texto(c.querySelector('.font-mono')))),
+      [['ML', 'Shopee', 'Amazon', 'Temu', 'TikTok', 'Magalu', 'Carrefour', 'Bling (ERP)'], ['ML', 'Shopee']],
+    )
+    // Só os grupos com integração: AliExpress, Shein, Netshoes e Site não aparecem.
+    assert.equal(t.grupos().length, 8)
+    // A busca procura o Nome do cadastro e o código: "ML" acha as do Mercado Livre (10).
+    await t.filtrar('ML')
+    assert.deepEqual([t.grupos(), t.cartoes().length], [['ML'], 10])
+    await t.filtrar('tiktok')
+    assert.deepEqual([t.grupos(), t.cartoes().length], [['TIKTOK'], 5])
+    await t.filtrar('erp')
+    assert.deepEqual(t.grupos(), ['BLING (ERP)'], 'o Bling pelo nome de hoje')
+    await t.filtrar('TikTok Shop')
+    assert.deepEqual(t.grupos(), [], 'o nome antigo saiu da tela e da busca')
+    await t.filtrar('')
+
+    // Renomear o ml para "Mercado Livre" no cadastro: grupo, cartão e Excluir mudam na hora.
+    usarCadastro(ONZE.map(([c, n]) => [c, c === 'ml' ? 'Mercado Livre' : n]))
+    await esperar()
+    assert.deepEqual(t.grupos().slice(0, 2), ['MERCADO LIVRE', 'SHOPEE'])
+    assert.equal(plataformaDoCartao('Conta Falsa 01'), 'Mercado Livre')
+    assert.equal(t.caixa('Conta Falsa 01').getAttribute('aria-label'), 'Selecionar Mercado Livre · Conta Falsa 01')
+    await t.filtrar('mercado')
+    assert.equal(t.cartoes().length, 10, 'a busca acha pelo nome novo')
+    await t.filtrar('')
+    usarCadastro(ONZE)
+    await esperar()
+    assert.equal(t.grupos()[0], 'ML')
+
+    // Plataforma nova no cadastro (com integração): o Nome do cadastro, no lugar dela (antes do Bling).
+    // Código fora do cadastro: depois do Bling, em A–Z, com o texto de hoje (o TikTok tirado do
+    // cadastro volta a "TIKTOK SHOP"; um código sem texto aparece cru).
+    t.srv.estado.lista.push(conta('k1', 'kabum', 'Loja KaBuM'), conta('z1', 'zzz', 'Loja Z'))
+    usarCadastro([...ONZE.filter(([c]) => c !== 'tiktok'), ['kabum', 'KaBuM']])
+    await t.clicar('[data-acao="atualizar"]')
+    assert.deepEqual(t.grupos(), ['ML', 'SHOPEE', 'AMAZON', 'TEMU', 'MAGALU', 'CARREFOUR', 'KABUM', 'BLING (ERP)', 'TIKTOK SHOP', 'ZZZ'])
+    assert.deepEqual(['Loja KaBuM', 'Loja Z'].map(plataformaDoCartao), ['KaBuM', 'zzz'])
+    assert.equal(t.contador(), '48 integrações · 0 selecionadas')
+    await t.clicar(t.caixa('Loja KaBuM'))
+    await t.clicar(t.caixa('Loja Z'))
+    await t.clicar('[data-acao="excluir-selecionados"]')
+    assert.deepEqual(t.listaJanela(), ['KaBuM · Loja KaBuM', 'zzz · Loja Z'], 'a janela na ordem da tela')
+    await t.clicar(t.naJanela('[data-acao="cancelar-selecao"]'))
+    assert.deepEqual(t.lotes(), [], 'nada foi excluído')
+    usarCadastro(ONZE)
     t.fechar()
   }
 

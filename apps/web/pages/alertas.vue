@@ -7,10 +7,13 @@
 import { Bell, Check, ChevronDown, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import type { AlertItem, FiltrosAlertas, LeituraAlertas, OpcoesAlertas } from '~/composables/useAlerts'
+import { usePlataformas } from '~/composables/usePlataformas'
 
 definePageMeta({ middleware: ['permission'], permission: { resource: 'alertas', action: 'view' } })
 
 const { items, total, naoLidos, encontrados, loading, refresh, opcoes, markRead, markAllRead } = useAlerts()
+// M-778 (11/12/2026): o nome de cada plataforma vem do cadastro de Plataforma (Cadastros › Contas).
+const plataformas = usePlataformas()
 
 const POR_PAGINA = 100
 
@@ -35,22 +38,23 @@ function rotuloEquipeFiltro(valor: string): string {
   return valor
 }
 
-const PLATAFORMAS: Record<string, string> = {
-  ml: 'ML',
-  shopee: 'Shopee',
-  tiktok: 'TikTok',
-  amazon: 'Amazon',
-  magalu: 'Magalu',
-  temu: 'Temu',
-  shein: 'Shein',
-  carrefour: 'Carrefour',
-  aliexpress: 'AliExpress',
-  bling: 'Bling',
-}
-
+// M-778 (11/12/2026): saiu o dicionário fixo (não tinha Netshoes nem Site). O nome que aparece no
+// filtro, na coluna e na lista de Contas é o Nome do cadastro; o código continua a chave do filtro.
+// O Bling (ERP) não é marketplace e fica com o nome de hoje; código fora do cadastro aparece cru.
 function rotuloPlataforma(p: string | null | undefined): string {
   if (!p) return '—'
-  return PLATAFORMAS[p] ?? p
+  if (p === 'bling') return 'Bling'
+  return plataformas.nome(p)
+}
+
+// M-778: o filtro Plataforma mostra só as que têm alerta (as opções do servidor, sem opção vazia),
+// em A–Z pelo nome que aparece; a ordem é feita aqui (a rota de opções continua igual).
+function plataformasEmOrdem(codigos: string[]): string[] {
+  return codigos
+    .filter((c) => !!c)
+    .map((c) => ({ c, nome: rotuloPlataforma(c) }))
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' }) || a.c.localeCompare(b.c))
+    .map((x) => x.c)
 }
 
 // A coluna Equipe da tabela: ADM, Pessoal ou o número da equipe da loja.
@@ -125,6 +129,7 @@ function rotuloFiltro(nome: string, todas: string[], desmarcadas: string[]): str
 
 const rotuloEquipeBotao = computed(() => rotuloFiltro('Equipe', op.value.equipes, equipesDesmarcadas.value))
 const rotuloPlataformaBotao = computed(() => rotuloFiltro('Plataforma', op.value.plataformas, plataformasDesmarcadas.value))
+const plataformasDoFiltro = computed(() => plataformasEmOrdem(op.value.plataformas))
 const rotuloContasBotao = computed(() =>
   rotuloFiltro('Contas', op.value.contas.map((c) => c.id), contasDesmarcadas.value),
 )
@@ -273,7 +278,7 @@ await carregar()
           </PopoverPortal>
         </PopoverRoot>
 
-        <!-- Plataforma ▾ -->
+        <!-- Plataforma ▾ (M-778: nomes do cadastro de Plataforma, em A–Z pelo nome; grava o código) -->
         <PopoverRoot>
           <PopoverTrigger as-child>
             <button type="button" class="btn btn-sm h-7 py-0" data-filtro="plataforma" title="Escolher as plataformas que a lista mostra">
@@ -289,7 +294,7 @@ await carregar()
                 <button type="button" class="text-primary hover:underline" @click="marcarPlataformas(false)">Limpar</button>
               </div>
               <div class="max-h-72 overflow-y-auto border-t pt-1">
-                <label v-for="p in op.plataformas" :key="p" class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
+                <label v-for="p in plataformasDoFiltro" :key="p" class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
                   <input
                     type="checkbox"
                     class="size-4 accent-primary"
@@ -299,7 +304,7 @@ await carregar()
                   />
                   {{ rotuloPlataforma(p) }}
                 </label>
-                <p v-if="!op.plataformas.length" class="px-1 py-1 text-[11px] text-muted-foreground">Nenhum alerta de anúncio.</p>
+                <p v-if="!plataformasDoFiltro.length" class="px-1 py-1 text-[11px] text-muted-foreground">Nenhum alerta de anúncio.</p>
               </div>
             </PopoverContent>
           </PopoverPortal>

@@ -56,6 +56,7 @@ from app.services.marketplaces.temu import (
     ULTIMO_TESTE as TEMU_ULTIMO_TESTE,
 )
 from app.services.marketplaces.tiktok import TikTokClient
+from app.services.plataformas import nome_da_plataforma, plataformas_do_cadastro
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/integrations", tags=["integrations"])
@@ -591,16 +592,10 @@ async def delete_integration(
 # uma ainda existe e nunca apaga.
 
 # O nome de cada integração na recusa, como no cartão: "Shopee · Barbosa".
-ROTULO_PLATAFORMA = {
-    "bling": "Bling (ERP)",
-    "ml": "Mercado Livre",
-    "shopee": "Shopee",
-    "amazon": "Amazon",
-    "tiktok": "TikTok Shop",
-    "temu": "Temu",
-    "magalu": "Magalu",
-    "carrefour": "Carrefour",
-}
+# M-778 (11/12/2026): o nome da plataforma é o Nome do cadastro de Plataforma (Cadastros › Contas):
+# "ML · Barbosa"; saiu o dicionário fixo. O Bling (ERP) não é marketplace e fica fixo; código fora
+# do cadastro aparece cru.
+NOME_BLING = "Bling (ERP)"
 MOTIVO_INTEGRACAO_SUMIU = "Integração não encontrada."
 
 
@@ -619,6 +614,7 @@ async def _nomes_integracoes(session: AsyncSession, ids: list[str]) -> dict[str,
             continue
     if not validos:
         return {}
+    cadastro = await plataformas_do_cadastro(session)  # M-778: lido uma vez por chamada
     linhas = await session.execute(
         select(Integration.id, Integration.platform, Integration.name).where(
             Integration.id.in_(list(validos))
@@ -627,7 +623,8 @@ async def _nomes_integracoes(session: AsyncSession, ids: list[str]) -> dict[str,
     nomes: dict[str, str] = {}
     for iid, plataforma, nome in linhas.tuples():
         chave = getattr(plataforma, "value", plataforma)
-        nomes[validos[iid]] = f"{ROTULO_PLATAFORMA.get(chave, chave)} · {nome}"
+        rotulo = NOME_BLING if chave == "bling" else nome_da_plataforma(chave, cadastro)
+        nomes[validos[iid]] = f"{rotulo} · {nome}"
     return nomes
 
 

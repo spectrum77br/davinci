@@ -33,15 +33,31 @@ const constante = (nome) => {
   return js(st.getText(source))
 }
 
+// M-778 (11/12/2026): o nome da plataforma vem do cadastro de Plataforma (composables/usePlataformas.ts,
+// a base M-756). Aqui, um dublê com as 11 de hoje (reativo, como o de verdade), que o teste renomeia.
+const { ref } = require('vue')
+const ONZE = [['ml', 'ML'], ['shopee', 'Shopee'], ['amazon', 'Amazon'], ['aliexpress', 'AliExpress'], ['temu', 'Temu'],
+  ['tiktok', 'TikTok'], ['shein', 'Shein'], ['magalu', 'Magalu'], ['carrefour', 'Carrefour'], ['netshoes', 'Netshoes'], ['site', 'Site']]
+const cadastro = ref([])
+const usarCadastro = (pares) => { cadastro.value = pares.map(([codigo, nome], k) => ({ codigo, nome, ordem: k + 1, simbolo: '' })) }
+usarCadastro(ONZE)
+const usePlataformas = () => ({
+  lista: () => cadastro.value,
+  nome: (c, padrao) => cadastro.value.find((p) => p.codigo === c)?.nome ?? (padrao ?? c),
+  ordem: (c) => cadastro.value.find((p) => p.codigo === c)?.ordem ?? 9999,
+})
+assert.match(setup, /import \{ usePlataformas \} from '~\/composables\/usePlataformas'/)
+assert.doesNotMatch(setup, /const PLATAFORMAS\b/, 'saiu o dicionário fixo')
+
 const nomes = [
-  'rotuloEquipeFiltro', 'rotuloPlataforma', 'rotuloEquipe', 'plataformaDaLinha', 'contaDaLinha',
+  'rotuloEquipeFiltro', 'rotuloPlataforma', 'plataformasEmOrdem', 'rotuloEquipe', 'plataformaDaLinha', 'contaDaLinha',
   'quando', 'corGravidade', 'marcadas', 'leituraAtual', 'alternar', 'rotuloFiltro',
 ]
-const f = new Function([
-  constante('PLATAFORMAS'),
+const f = new Function('usePlataformas', [
+  constante('plataformas'),
   ...nomes.map(funcao),
   `return { ${nomes.join(', ')} }`,
-].join('\n'))()
+].join('\n'))(usePlataformas)
 
 // ---------- 1) colunas Equipe / Plataforma / Conta
 assert.equal(f.rotuloEquipe({ escopo: 'adm', equipe: null }), 'ADM')
@@ -51,6 +67,12 @@ assert.equal(f.rotuloEquipe({ escopo: 'equipe', equipe: null }), '—')
 assert.equal(f.plataformaDaLinha({ escopo: 'equipe', plataforma: 'ml' }), 'ML')
 assert.equal(f.plataformaDaLinha({ escopo: 'equipe', plataforma: 'tiktok' }), 'TikTok')
 assert.equal(f.plataformaDaLinha({ escopo: 'equipe', plataforma: 'nova' }), 'nova')
+// M-778: Netshoes e Site ganham nome; o Bling (ERP) fica com o nome de hoje; fora do cadastro, cru.
+assert.equal(f.plataformaDaLinha({ escopo: 'equipe', plataforma: 'netshoes' }), 'Netshoes')
+assert.equal(f.plataformaDaLinha({ escopo: 'equipe', plataforma: 'site' }), 'Site')
+assert.equal(f.rotuloPlataforma('bling'), 'Bling')
+assert.equal(f.rotuloPlataforma('aliexpress'), 'AliExpress')
+assert.equal(f.rotuloPlataforma(null), '—')
 // ADM e Pessoal mostram "—" em Plataforma e Conta.
 assert.equal(f.plataformaDaLinha({ escopo: 'adm', plataforma: 'ml' }), '—')
 assert.equal(f.contaDaLinha({ escopo: 'pessoal', conta: 'atlas' }), '—')
@@ -59,6 +81,28 @@ assert.equal(f.contaDaLinha({ escopo: 'equipe', conta: null }), '—')
 assert.equal(f.rotuloEquipeFiltro('adm'), 'ADM')
 assert.equal(f.rotuloEquipeFiltro('pessoal'), 'Pessoal')
 assert.equal(f.rotuloEquipeFiltro('102'), '102')
+
+// ---------- 1b) M-778: o filtro Plataforma — só as do servidor (as que têm alerta), sem opção vazia,
+// em A–Z pelo nome que aparece; grava o código. A rota de opções devolve em A–Z pelo código.
+{
+  const doServidor = ['aliexpress', 'amazon', 'bling', 'carrefour', 'magalu', 'ml', 'netshoes', 'shein', 'shopee', 'site', 'temu', 'tiktok', 'xyz']
+  const nomesNoFiltro = () => f.plataformasEmOrdem(doServidor).map(f.rotuloPlataforma)
+  assert.deepEqual(nomesNoFiltro(), ['AliExpress', 'Amazon', 'Bling', 'Carrefour', 'Magalu', 'ML', 'Netshoes', 'Shein', 'Shopee', 'Site', 'Temu', 'TikTok', 'xyz'])
+  // Os mesmos itens (os códigos), só em outra ordem; nada novo, nada some, nenhuma opção vazia.
+  assert.deepEqual([...f.plataformasEmOrdem(doServidor)].sort(), [...doServidor].sort())
+  assert.deepEqual(f.plataformasEmOrdem(['ml', '', 'shopee']), ['ml', 'shopee'], 'sem opção vazia')
+  assert.deepEqual(f.plataformasEmOrdem([]), [])
+  // Renomear o ml para "Mercado Livre" no cadastro: o nome e a posição mudam na hora; o código não.
+  usarCadastro(ONZE.map(([c, n]) => [c, c === 'ml' ? 'Mercado Livre' : n]))
+  assert.equal(f.plataformaDaLinha({ escopo: 'equipe', plataforma: 'ml' }), 'Mercado Livre')
+  assert.deepEqual(f.plataformasEmOrdem(['magalu', 'ml', 'netshoes']).map(f.rotuloPlataforma), ['Magalu', 'Mercado Livre', 'Netshoes'])
+  assert.deepEqual(f.plataformasEmOrdem(['shopee', 'ml', 'amazon']), ['amazon', 'ml', 'shopee'])
+  // Plataforma nova no cadastro (com alerta): o Nome do cadastro, no lugar dela em A–Z.
+  usarCadastro([...ONZE, ['kabum', 'KaBuM']])
+  assert.equal(f.rotuloPlataforma('kabum'), 'KaBuM')
+  assert.deepEqual(f.plataformasEmOrdem(['magalu', 'kabum', 'carrefour']).map(f.rotuloPlataforma), ['Carrefour', 'KaBuM', 'Magalu'])
+  usarCadastro(ONZE)
+}
 
 // ---------- 2) Quando (dd/mm hh:mm em Brasília) e a bolinha da gravidade
 assert.equal(f.quando('2026-11-23T12:05:00Z'), '23/11 09:05')
@@ -104,6 +148,13 @@ const limpo = tpl.replace(/\s+/g, ' ')
 assert.match(limpo, /<IntegracoesTopo titulo="Alertas" [^>]*>(?:(?!<\/IntegracoesTopo>).)*<template #barra> <div class="relative flex-1 min-w-\[200px\] max-w-sm">/, 'a barra no topo, com a busca primeiro')
 assert.ok(limpo.includes('placeholder="Buscar por SKU, conta ou aviso…"'))
 assert.ok(limpo.includes('placeholder="Buscar conta…"'))
+// M-778: o filtro Plataforma vem da lista em A–Z pelo nome; cada caixa grava o código.
+assert.ok(limpo.includes('<label v-for="p in plataformasDoFiltro" :key="p"'))
+assert.ok(limpo.includes(':data-plataforma="p" @change="plataformasDesmarcadas = alternar(plataformasDesmarcadas, p,'))
+assert.ok(limpo.includes('{{ rotuloPlataforma(p) }}'))
+assert.ok(limpo.includes('<p v-if="!plataformasDoFiltro.length"'))
+assert.ok(limpo.includes('{{ rotuloPlataforma(c.plataforma) }}'), 'a lista de Contas também com o nome do cadastro')
+assert.match(setup, /const plataformasDoFiltro = computed\(\(\) => plataformasEmOrdem\(op\.value\.plataformas\)\)/)
 for (const filtro of ['equipe', 'plataforma', 'contas']) {
   assert.ok(limpo.includes(`class="btn btn-sm h-7 py-0" data-filtro="${filtro}"`), filtro)
 }

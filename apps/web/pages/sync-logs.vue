@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-vue-next'
+import { usePlataformas } from '~/composables/usePlataformas'
 
 definePageMeta({
   middleware: ['permission'],
@@ -59,6 +60,22 @@ type Job = {
 
 const { api } = useApi()
 const canEdit = useCan('sincronizacoes', 'edit')
+const plataformas = usePlataformas()
+
+// M-778 (11/12/2026): o filtro Plataforma tem o Bling (ERP, com o nome de hoje) e todas as plataformas
+// do cadastro (Cadastros › Contas), na ordem dele, com o Nome. O valor continua o código
+// (?platform=ml). A lista não vem dos logs: escolher uma sem log dá a tabela vazia.
+const opcoesPlataforma = computed(() => [
+  { valor: 'bling', nome: 'bling' },
+  ...plataformas.lista().filter((p) => p.codigo !== 'bling').map((p) => ({ valor: p.codigo, nome: p.nome })),
+])
+
+// M-778: a coluna e o detalhe mostram o Nome do cadastro; o Bling e o código fora do cadastro, crus.
+function nomePlataforma(codigo: string | null): string {
+  if (!codigo) return '—'
+  if (codigo === 'bling') return codigo
+  return plataformas.nome(codigo)
+}
 
 const items = ref<SyncLog[]>([])
 const total = ref(0)
@@ -258,10 +275,7 @@ onUnmounted(() => {
     <div class="flex flex-wrap gap-2 items-center">
       <select v-model="filtroPlatform" class="h-9 rounded-md border bg-background px-2 text-sm" @change="refreshAll">
         <option value="">todas plataformas</option>
-        <option value="bling">bling</option>
-        <option value="ml">ml</option>
-        <option value="shopee">shopee</option>
-        <option value="amazon">amazon</option>
+        <option v-for="o in opcoesPlataforma" :key="o.valor" :value="o.valor">{{ o.nome }}</option>
       </select>
       <select v-model="filtroStatus" class="h-9 rounded-md border bg-background px-2 text-sm" @change="refreshAll">
         <option value="">todos status</option>
@@ -300,7 +314,7 @@ onUnmounted(() => {
           </tr>
           <tr v-for="row in items" :key="row.id" class="hover:bg-muted/40 cursor-pointer" @click="drawerLog = row">
             <td class="text-xs text-muted-foreground tabular-nums">{{ fmtDate(row.created_at) }}</td>
-            <td><span class="pill pill-muted">{{ row.platform || '—' }}</span></td>
+            <td><span class="pill pill-muted">{{ nomePlataforma(row.platform) }}</span></td>
             <td class="text-xs">{{ row.action }}</td>
             <td><span :class="statusPill(row.status)">{{ row.status }}</span></td>
             <td class="text-right tabular-nums">{{ row.qty_before ?? '—' }}</td>
@@ -350,7 +364,7 @@ onUnmounted(() => {
         <dl class="text-sm space-y-2">
           <div class="flex justify-between"><dt class="text-muted-foreground">id</dt><dd class="font-mono text-xs">{{ drawerLog.id }}</dd></div>
           <div class="flex justify-between"><dt class="text-muted-foreground">quando</dt><dd>{{ fmtDate(drawerLog.created_at) }}</dd></div>
-          <div class="flex justify-between"><dt class="text-muted-foreground">plataforma</dt><dd>{{ drawerLog.platform || '—' }}</dd></div>
+          <div class="flex justify-between"><dt class="text-muted-foreground">plataforma</dt><dd>{{ nomePlataforma(drawerLog.platform) }}</dd></div>
           <div class="flex justify-between"><dt class="text-muted-foreground">ação</dt><dd>{{ drawerLog.action }}</dd></div>
           <div class="flex justify-between"><dt class="text-muted-foreground">status</dt><dd><span :class="statusPill(drawerLog.status)">{{ drawerLog.status }}</span></dd></div>
           <div class="flex justify-between"><dt class="text-muted-foreground">qty antes</dt><dd class="tabular-nums">{{ drawerLog.qty_before ?? '—' }}</dd></div>
