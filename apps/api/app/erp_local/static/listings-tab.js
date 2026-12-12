@@ -8,8 +8,8 @@
 // data-atualizar-…) para os cliques de lá não agirem aqui nem os daqui lá.
 
 // Abas em A–Z (M-162 item 1). M-795 (11/12/2026, regra do dono para toda tela com Gerente): o Gerente é a 1ª aba e é
-// nela que o Estoque abre; as demais seguem em A–Z; quem não vê o Gerente abre na 1ª que vê (productsEntrar, chamado
-// pelo app.js). Até 11/12 a lista abria em Produtos (e continua abrindo nela no ERP aberto sozinho, sem o Gerente). A aba "Produto x Anúncio" (M-164) mora em
+// nela que o Estoque abre (productsEntrar, chamado pelo app.js); as demais seguem em A–Z. Até 11/12 a lista abria em
+// Produtos, e continua abrindo nela no ERP aberto sozinho (fora do DaVinci, sem o Gerente). A aba "Produto x Anúncio" (M-164) mora em
 // produto-anuncio.js (productAdsPage) e usa a mesma barra, o mesmo Layout, o mesmo Excel e o mesmo
 // Atualizar daqui (lstBar, lstLayoutMenu, os cliques data-lst-… e atualizarBotao/atualizarFaixa).
 let productsView='products';
