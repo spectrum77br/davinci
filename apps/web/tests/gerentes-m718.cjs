@@ -311,22 +311,37 @@ async function principal() {
       const exp = {}
       const nomes = Object.keys(params)
       new Function('exports', 'require', ...nomes, transpile(web('middleware/auth.global.ts')))(exp, require, ...nomes.map((n) => params[n]))
-      return exp.default({ path: rota, fullPath: rota })
+      // Como o Nuxt entrega a rota: o caminho e o ?area= separados (o quadro do ERP é /gerente?area=estoque&aba=…).
+      const url = new URL(rota, 'https://local.test')
+      return exp.default({ path: url.pathname, query: Object.fromEntries(url.searchParams), fullPath: rota })
     }
     // Eduardo 12/12/2026: só com a caixinha "Estoque — aba Gerente" do grupo (permissions.estoque_gerente); ela é mais
     // uma aba do Estoque (não tira a pessoa das telas dela, como a estoque_produtos).
+    const QUADRO = '/gerente?area=estoque&aba=tarefas'
     const caixinha = { estoque_gerente: { view: true } }
     const operador = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { controle_estoque: { view: true }, ...caixinha }, erp_movimentacao: true }
     const soProdutos = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { estoque_produtos: { view: true }, ...caixinha }, erp_produtos: true }
     const semEstoque = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { controle_estoque: { view: true }, ...caixinha } }
     const semCaixinha = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { controle_estoque: { view: true } }, erp_movimentacao: true }
-    assert.equal(await global(operador, '/gerente'), undefined, 'a Movimentação com a caixinha: o quadro abre')
-    assert.equal(await global(soProdutos, '/gerente'), undefined, 'a Produtos com a caixinha: o quadro abre')
-    assert.deepEqual(await global(semCaixinha, '/gerente'), { para: '/controle-estoque' }, 'sem a caixinha: desviado para a tela dele')
+    assert.equal(await global(operador, QUADRO), undefined, 'a Movimentação com a caixinha: o quadro abre')
+    assert.equal(await global(operador, '/gerente?area=estoque&aba=resumo'), undefined, 'e o Resumo')
+    assert.equal(await global(soProdutos, QUADRO), undefined, 'a Produtos com a caixinha: o quadro abre')
+    assert.deepEqual(await global(semCaixinha, QUADRO), { para: '/controle-estoque' }, 'sem a caixinha: desviado para a tela dele')
     assert.equal(await global(semCaixinha, '/erp-produtos'), undefined, 'sem a caixinha, o Estoque (a Movimentação) continua')
-    assert.deepEqual(await global(semEstoque, '/gerente'), { para: '/controle-estoque' }, 'sem o Estoque: desviado como antes')
+    assert.deepEqual(await global(semEstoque, QUADRO), { para: '/controle-estoque' }, 'sem o Estoque: desviado como antes')
     assert.deepEqual(await global(operador, '/gerentes'), { para: '/controle-estoque' }, 'só a /gerente')
     assert.deepEqual(await global(operador, '/tarefas'), { para: '/controle-estoque' }, 'o resto, como antes (a caixinha não tira das telas dele)')
+    // A caixinha libera só o quadro do Estoque (o operador não tem o Pedidos de consulta; a /gerente sem área também volta).
+    assert.deepEqual(await global(operador, '/gerente?area=pedidos&aba=tarefas'), { para: '/controle-estoque' }, 'nem o da Pedidos')
+    assert.deepEqual(await global(operador, '/gerente'), { para: '/controle-estoque' }, 'nem a /gerente sem área')
+    // O pessoal do estoque de hoje (o /me da produção: Controle de Estoque "ver" + tag, com o Pedidos de consulta do
+    // estoque, erp_pedidos e erp_pedidos_estoque) no domínio do app: sem a caixinha, o endereço do quadro do Estoque
+    // volta para a tela dele (antes abria pelo Pedidos de consulta e mostrava "Sem acesso ao Gerente."); com ela, abre.
+    const armazem = { ...semCaixinha, erp_pedidos: true, erp_pedidos_estoque: true }
+    assert.deepEqual(await global(armazem, QUADRO), { para: '/erp-pedidos' }, 'o armazém sem a caixinha: a tela dele')
+    assert.deepEqual(await global(armazem, '/gerente?area=estoque&aba=resumo'), { para: '/erp-pedidos' })
+    const armazemComCaixinha = { ...armazem, permissions: { ...armazem.permissions, ...caixinha } }
+    assert.equal(await global(armazemComCaixinha, QUADRO), undefined, 'o armazém com a caixinha: o quadro abre')
   }
 
   console.log('ok: gerentes-m718')

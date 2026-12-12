@@ -71,7 +71,12 @@ export default defineNuxtRouteMiddleware(async (to) => {
     // M-718: a aba Gerente do Estoque é a página /gerente num quadro dentro do Estoque; sem isto o
     // quadro abriria a tela do operador (o Controle de Estoque dentro do Estoque). Eduardo 12/12: só com a
     // caixinha do Gerente (sem ela, o endereço /gerente leva à tela da pessoa, como qualquer outro).
-    && !((temGerenteDoEstoque || temPedidosConsulta) && /^\/gerente\/?$/.test(to.path))
+    // M-724: e o quadro do Gerente da Pedidos para quem consulta a Pedidos. Eduardo 12/12: cada um libera só o
+    // quadro da SUA área. Antes, o Pedidos de consulta (que todo o pessoal do estoque tem no /me) abria também o
+    // /gerente?area=estoque sem a caixinha: a página dizia "Sem acesso", mas não voltava à tela da pessoa.
+    && !(/^\/gerente\/?$/.test(to.path) && (
+      (temGerenteDoEstoque && to.query?.area === 'estoque')
+      || (temPedidosConsulta && to.query?.area === 'pedidos')))
     && !(temPedidos && to.path === '/erp-pedidos')
     && !(!temControle && to.path === '/403')
     && !to.path.startsWith('/login')

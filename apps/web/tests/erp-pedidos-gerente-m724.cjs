@@ -219,23 +219,34 @@ async function principal() {
       const exp = {}
       const nomes = Object.keys(params)
       new Function('exports', 'require', ...nomes, transpile(web('middleware/auth.global.ts')))(exp, require, ...nomes.map((n) => params[n]))
-      return exp.default({ path: rota, fullPath: rota })
+      // Como o Nuxt entrega a rota: o caminho e o ?area= separados.
+      const url = new URL(rota, 'https://local.test')
+      return exp.default({ path: url.pathname, query: Object.fromEntries(url.searchParams), fullPath: rota })
     }
-    assert.equal(await global(SO_PEDIDOS, '/gerente'), undefined, 'a consulta da Pedidos: o quadro abre')
+    const QUADRO_PEDIDOS = '/gerente?area=pedidos&aba=tarefas', QUADRO_ESTOQUE = '/gerente?area=estoque&aba=tarefas'
+    assert.equal(await global(SO_PEDIDOS, QUADRO_PEDIDOS), undefined, 'a consulta da Pedidos: o quadro abre')
     assert.equal(await global(SO_PEDIDOS, '/erp-pedidos'), undefined)
     assert.deepEqual(await global(SO_PEDIDOS, '/gerentes'), { para: '/erp-pedidos' }, 'só a /gerente')
     assert.deepEqual(await global(SO_PEDIDOS, '/tarefas'), { para: '/erp-pedidos' }, 'o resto, como antes')
-    assert.notEqual(await global(SO_PEDIDOS, '/gerente', 'https://gestaoestoque.com/'), undefined, 'no portal do estoque, como antes')
+    assert.notEqual(await global(SO_PEDIDOS, QUADRO_PEDIDOS, 'https://gestaoestoque.com/'), undefined, 'no portal do estoque, como antes')
+    // Eduardo 12/12/2026: o Pedidos de consulta libera só o quadro da Pedidos (nem o do Estoque, nem a /gerente sem área).
+    assert.deepEqual(await global(SO_PEDIDOS, QUADRO_ESTOQUE), { para: '/erp-pedidos' }, 'a consulta da Pedidos: o quadro do Estoque não')
+    assert.deepEqual(await global(SO_PEDIDOS, '/gerente'), { para: '/erp-pedidos' }, 'a /gerente sem área')
     // O Estoque (M-718): desde 12/12/2026, só com a caixinha "Estoque — aba Gerente" do grupo; sem ela, a tela dele.
-    assert.deepEqual(await global(OPERADOR, '/gerente'), { para: '/controle-estoque' }, 'o Estoque sem a caixinha')
+    assert.deepEqual(await global(OPERADOR, QUADRO_ESTOQUE), { para: '/controle-estoque' }, 'o Estoque sem a caixinha')
     const OPERADOR_GERENTE = { ...OPERADOR, permissions: { ...OPERADOR.permissions, estoque_gerente: { view: true } } }
-    assert.equal(await global(OPERADOR_GERENTE, '/gerente'), undefined, 'o Estoque com a caixinha, como na M-718')
-    // O pessoal do estoque trabalha na Pedidos (o Controle de Estoque leva a ela); a /gerente abre (pelo Pedidos de
-    // consulta do /me), e lá o Gerente da Pedidos diz "Sem acesso" — e, desde 12/12/2026, o do Estoque também, sem a
-    // caixinha (lib acima; o servidor, 403).
+    assert.equal(await global(OPERADOR_GERENTE, QUADRO_ESTOQUE), undefined, 'o Estoque com a caixinha, como na M-718')
+    assert.deepEqual(await global(OPERADOR_GERENTE, QUADRO_PEDIDOS), { para: '/controle-estoque' }, 'a caixinha do Estoque não abre o quadro da Pedidos')
+    // O pessoal do estoque trabalha na Pedidos (o Controle de Estoque leva a ela); o quadro da Pedidos abre (pelo Pedidos
+    // de consulta do /me), e lá o Gerente da Pedidos diz "Sem acesso" (lib acima; o servidor, 403). Eduardo 12/12/2026
+    // ("é pra aparecer só movimentação em estoque pra eles"): o endereço do Gerente do Estoque sem a caixinha volta para a
+    // tela dele (antes abria pelo Pedidos de consulta e mostrava "Sem acesso"); com a caixinha, abre.
     assert.deepEqual(await global(ESTOQUE_PI, '/controle-estoque'), { para: '/erp-pedidos' })
     assert.equal(await global(ESTOQUE_PI, '/erp-pedidos'), undefined)
-    assert.equal(await global(ESTOQUE_PI, '/gerente'), undefined)
+    assert.equal(await global(ESTOQUE_PI, QUADRO_PEDIDOS), undefined)
+    assert.deepEqual(await global(ESTOQUE_PI, QUADRO_ESTOQUE), { para: '/erp-pedidos' }, 'o estoque sem a caixinha: a tela dele')
+    assert.deepEqual(await global(ESTOQUE_PI, '/gerente?area=estoque&aba=resumo'), { para: '/erp-pedidos' })
+    assert.equal(await global(ESTOQUE_PI_GERENTE, QUADRO_ESTOQUE), undefined, 'o estoque com a caixinha: o quadro abre')
   }
 
   console.log('ok: erp-pedidos-gerente-m724')
