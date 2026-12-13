@@ -48,15 +48,20 @@ function linha(id,o){
   sem_registro_estoque:!!o.sem_registro_estoque,armazem_flex:o.armazem_flex??null,estoque_flex:o.estoque_flex??null,flex:o.flex??null,flex_loja:o.flex_loja??null};
 }
 // Os exemplos do pedido (Magalu VR, Shopee barbosa, ML atlas, Amazon kfa) e um de cada marca.
-// Situação de 30/11: um "Avulso" (SKU genérico: "xx" e um número) e três "Nada a vincular", um de cada motivo.
+// Situação de 30/11, como ficou na M-812 (12/12): um "Anúncio desativado" (código genérico, "xx" e um número, era
+// "Avulso"; pausado na loja), dois "Produto não encontrado" (o produto excluído e o código de nenhum produto ativo:
+// eram "Nada a vincular" com motivo) e um "Nada a vincular" (encerrado na loja, com o motivo).
 function situacaoRows(){
  return [
-  linha('i-sh-barbosa',{anuncio:'9001',variacao:'1',nome_anuncio:'Avulso capa',sku_anuncio:'xx1',situacao:'Avulso',estoque_anuncio:5}),
+  linha('i-sh-barbosa',{anuncio:'9001',variacao:'1',nome_anuncio:'Capa código genérico',sku_anuncio:'xx1',situacao:'Anúncio desativado',estoque_anuncio:5}),
   linha('i-ml-atlas',{anuncio:'MLB8001',nome_anuncio:'Encerrado no ML',sku_anuncio:'dg088.ci',situacao:'Nada a vincular',motivo:'Anúncio encerrado na loja',estoque_anuncio:0}),
-  linha('i-am-kfa',{anuncio:'B0EXCLUIDO',external_id:'velho.sp',chave_var:'B0EXCLUIDO',nome_anuncio:'Produto excluído',sku_anuncio:'velho.sp',antes_sku:'velho.sp',produto_id:'p-velho',produto_sku:'velho.sp',produto_nome:'Velho',produto_situacao:'E',situacao:'Nada a vincular',motivo:'Produto excluído no Bling',estoque_anuncio:0,last_sync_status:'ok',last_sync_at:'2026-11-29T09:00:00Z',link_id:'L8'}),
-  linha('i-sh-atlas',{anuncio:'9002',variacao:'7',nome_anuncio:'Sem código no catálogo',sku_anuncio:'nada.ci',situacao:'Nada a vincular',motivo:'Nenhum produto ativo com esse código',estoque_anuncio:3}),
+  linha('i-am-kfa',{anuncio:'B0EXCLUIDO',external_id:'velho.sp',chave_var:'B0EXCLUIDO',nome_anuncio:'Produto excluído',sku_anuncio:'velho.sp',antes_sku:'velho.sp',produto_id:'p-velho',produto_sku:'velho.sp',produto_nome:'Velho',produto_situacao:'E',situacao:'Produto não encontrado',estoque_anuncio:0,last_sync_status:'ok',last_sync_at:'2026-11-29T09:00:00Z',link_id:'L8'}),
+  linha('i-sh-atlas',{anuncio:'9002',variacao:'7',nome_anuncio:'Sem código no catálogo',sku_anuncio:'nada.ci',situacao:'Produto não encontrado',estoque_anuncio:3}),
  ];
 }
+// M-812: as chaves do filtro de Situação, e as que ficam fora da lista sem ele.
+const SITUACAO_CHAVE={Vinculado:'vinculado','Sem vínculo':'sem_vinculo','Anúncio desativado':'anuncio_desativado','Produto não encontrado':'produto_nao_encontrado','Nada a vincular':'nada_a_vincular'};
+const FORA_CHAVE={'Produto não encontrado':'produto_nao_encontrado','Nada a vincular':'nada_a_vincular'};
 function baseRows(filler=0){
  const rows=[
   linha('i-ml-atlas',{anuncio:'MLB5556040565',nome_anuncio:'Kit DG088 com A001',sku_anuncio:'dg088.ci+a001.ci',produto_id:'p-kit',produto_sku:'dg088.ci+a001.ci',produto_nome:'Kit DG088 + A001',estoque_anuncio:1216,last_sync_status:'skipped',last_sync_at:'2026-11-29T10:30:00Z',estoque_produto:472,link_id:'L1'}),
@@ -119,7 +124,7 @@ function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=nul
   if(pl)rows=rows.filter(r=>pl.includes(r.plataforma));
   if(co)rows=rows.filter(r=>co.includes(low(r.conta)));
   if(eq)rows=rows.filter(r=>eq.includes(r.equipe));
-  if(si)rows=rows.filter(r=>si.includes({Vinculado:'vinculado','Sem vínculo':'sem_vinculo',Avulso:'avulso','Nada a vincular':'nada_a_vincular'}[r.situacao]));
+  if(si)rows=rows.filter(r=>si.includes(SITUACAO_CHAVE[r.situacao]));
   if(ea)rows=rows.filter(r=>ea.includes(faixa(r.estoque_anuncio)));
   if(vi)rows=rows.filter(r=>vi.includes(r.virtual_ligado?'com':'sem'));
   if(ep)rows=rows.filter(r=>ep.includes(faixa(r.estoque_produto)));
@@ -134,16 +139,19 @@ function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=nul
    const set=new Set(String(p.get(`codigo_${col}`)||'').split('\n').map(x=>x.trim().toLowerCase()).filter(Boolean).map(x=>x==='__branco__'?'':x));
    rows=rows.filter(r=>set.has(codeOf(r,col))===(modo==='so'));
   }
-  // Sem o filtro de Situação, os "Nada a vincular" ficam fora e são contados (com os outros filtros). A
-  // chave de antes (sem_produto) não está aqui de propósito: a tela só manda a nova.
-  const fora=si?0:rows.filter(r=>r.situacao==='Nada a vincular').length;
-  if(!si)rows=rows.filter(r=>r.situacao!=='Nada a vincular');
+  // Sem o filtro de Situação, os "Produto não encontrado" e os "Nada a vincular" ficam fora e são contados (com os
+  // outros filtros), cada um na sua chave. As chaves de antes (sem_produto, avulso) não estão aqui de propósito: a
+  // tela só manda as novas.
+  const foraPor={produto_nao_encontrado:0,nada_a_vincular:0};
+  if(!si)for(const row of rows)if(row.situacao in FORA_CHAVE)foraPor[FORA_CHAVE[row.situacao]]++;
+  const fora=foraPor.produto_nao_encontrado+foraPor.nada_a_vincular;
+  if(!si)rows=rows.filter(r=>!(r.situacao in FORA_CHAVE));
   const cmp=(a,b)=>String(a).localeCompare(String(b),'pt-BR');
   rows.sort((a,b)=>cmp(a.plataforma_nome,b.plataforma_nome)||cmp(a.conta,b.conta)||cmp(a.nome_anuncio,b.nome_anuncio)||cmp(a.anuncio,b.anuncio)||cmp(a.variacao,b.variacao)||cmp(a.chave_id,b.chave_id));
   const todas=p.get('todas')==='1',offset=Number(p.get('offset')||0),limit=Number(p.get('limit')||100);
   const vis=CONTAS.filter(c=>(!pl||pl.includes(c.plataforma))&&(!co||co.includes(low(c.conta)))&&(!eq||eq.includes(c.equipe)));
   const nomes=[...new Map([...CONTAS].reverse().map(c=>[low(c.conta),c.conta])).values()].sort(cmp);
-  return plain({rows:todas?rows:rows.slice(offset,offset+limit),total:rows.length,fora_da_lista:fora,offset:todas?0:offset,limit,
+  return plain({rows:todas?rows:rows.slice(offset,offset+limit),total:rows.length,fora_da_lista:fora,fora_por_situacao:foraPor,offset:todas?0:offset,limit,
    plataformas:PLATS.map(([id,nome])=>({id,nome,contas:CONTAS.filter(c=>c.plataforma===id).length})),
    contas:nomes.map(nome=>({nome,integration_ids:CONTAS.filter(c=>low(c.conta)===low(nome)).map(c=>c.integration_id),plataformas:CONTAS.filter(c=>low(c.conta)===low(nome)).map(c=>c.plataforma)})),
    equipes:['1','2','3'],contas_visiveis:vis,copia:{captured_at:f.captured,links_total:7,links_copiados:7,variacoes_total:0,variacoes_copiadas:0,aviso:f.aviso}});
@@ -367,9 +375,9 @@ test('M-162: Layout with the 12 columns (9 open), remembered in this browser, an
  assert.equal(e.last().estoque_produto,'negativo');
  d.querySelector('[data-lst-all=estoque_produto]').click();await settle();
  d.querySelector('[data-lst-layout-filter=situacao]').click();
- assert.deepEqual([...d.querySelectorAll('[data-lst-layout-box=situacao] label')].map(l=>l.textContent),['Sem vínculo','Vinculado','Avulso','Nada a vincular']);
+ assert.deepEqual([...d.querySelectorAll('[data-lst-layout-box=situacao] label')].map(l=>l.textContent),['Sem vínculo','Vinculado','Anúncio desativado','Produto não encontrado','Nada a vincular']);
  e.change(e.option('situacao','vinculado'),false);await settle();
- assert.equal(e.last().situacao,'sem_vinculo,avulso');
+ assert.equal(e.last().situacao,'sem_vinculo,anuncio_desativado');
  assert.ok(e.anuncios().every(a=>['dg088-ci-a001-ci','333','MLB777'].includes(a)));
  // Plataforma no Layout = o botão da barra (o mesmo filtro).
  d.querySelector('[data-lst-layout-filter=plataforma]').click();
@@ -818,29 +826,32 @@ test('M-163: Vincular and Desfazer say when the stock was not sent to the store 
  assert.equal(e.text('22499563693','Situação'),'Sem vínculo');
 });
 
-// 30/11/2026 — Situação com quatro valores, decididos pelo ERP: "Avulso" (SKU genérico, "xx" e um número) e "Nada a
-// vincular" (nada a fazer agora, com o motivo). Sem o filtro de Situação os "Nada a vincular" ficam fora
-// da lista: o ERP diz quantos (fora_da_lista) e a tela mostra uma linha discreta com "Mostrar". A caixa
-// "Nada a vincular" da Situação abre desmarcada (é o "sem filtro" dela): a caixa diz o que a lista mostra.
-const NADA_A_VINCULAR=[['MLB8001','Anúncio encerrado na loja'],['B0EXCLUIDO','Produto excluído no Bling'],['9002','Nenhum produto ativo com esse código']];
-test('Situação 30/11: "Nada a vincular" stays out of the list with a discreet line; Mostrar sets the Situação filter to it (Voltar à lista undoes) and the cell says the motivo',async()=>{
+// 30/11/2026 — Situação decidida pelo ERP. Sem o filtro de Situação, o que não há o que vincular fica fora da
+// lista: o ERP diz quantos (fora_da_lista) e a tela mostra uma linha discreta com "Mostrar". As caixas desses
+// abrem desmarcadas (é o "sem filtro" da Situação): a caixa diz o que a lista mostra.
+// M-812 (12/12/2026): cinco valores — "Sem vínculo", "Vinculado", "Anúncio desativado" (marcadas de fábrica),
+// "Produto não encontrado" (era "Nada a vincular · Produto excluído no Bling" ou "· Nenhum produto ativo com esse
+// código"; a tela não cita o Bling) e "Nada a vincular" (encerrado na loja, não publicado na Magalu, sem código na
+// loja, com o motivo). Os dois últimos ficam fora da lista, contados cada um (fora_por_situacao). "Avulso" saiu.
+const FORA_DA_LISTA=[['MLB8001','Anúncio encerrado na loja'],['B0EXCLUIDO',null],['9002',null]];
+test('Situação (M-812): "Produto não encontrado" and "Nada a vincular" stay out of the list with a discreet line that counts each; Mostrar sets the Situação filter to both (Voltar à lista undoes); only "Nada a vincular" has a motivo',async()=>{
  const e=await setup({situacoes:true}),d=e.d;await e.listings();
  const fora=()=>d.querySelector('[data-lst-fora]'),count=()=>d.querySelector('[data-lst-count]').textContent,busca=()=>d.querySelector('#anuncios-bar [name=query]');
  const so=()=>d.querySelector('[data-lst-so-fora]'),layout=()=>d.querySelector('[data-lst-menu=layout]');
- // Sem o filtro de Situação: os três fora da lista, contados numa linha sob a barra.
+ // Sem o filtro de Situação: os três fora da lista, contados numa linha sob a barra, cada grupo com o seu nome.
  assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});
  assert.equal(count(),'8 anúncios');
- assert.ok(NADA_A_VINCULAR.every(([a])=>!e.anuncios().includes(a)));assert.ok(e.anuncios().includes('9001'),'o Avulso continua na lista');
- assert.equal(fora().textContent,'3 anúncios sem nada a vincular estão fora da lista · Mostrar');
+ assert.ok(FORA_DA_LISTA.every(([a])=>!e.anuncios().includes(a)));assert.ok(e.anuncios().includes('9001'),'o desativado continua na lista');
+ assert.equal(fora().textContent,'2 anúncios com produto não encontrado e 1 anúncio sem nada a vincular estão fora da lista · Mostrar');
  assert.equal(fora().getAttribute('role'),'note');assert.ok(fora().classList.contains('lst-fora'));
  assert.ok(fora().previousElementSibling.matches('[data-atualizar-faixa]'),'logo abaixo da barra');
  assert.ok(d.querySelector('.anuncios-list').contains(fora())&&!d.querySelector('[data-lst-frame]').contains(fora()));
  const mostrar=()=>fora().querySelector('[data-lst-fora-mostrar]');
  assert.equal(mostrar().textContent,'Mostrar');assert.equal(mostrar().type,'button');assert.ok(mostrar().classList.contains('lst-link'));
- // A conta acompanha os outros filtros e a busca.
+ // A conta acompanha os outros filtros e a busca; o grupo que zera sai da frase.
  d.querySelector('[data-lst-menu=plataforma]').click();
  e.change(e.option('plataforma','amazon'),false);await settle();
- assert.equal(fora().textContent,'2 anúncios sem nada a vincular estão fora da lista · Mostrar');
+ assert.equal(fora().textContent,'1 anúncio com produto não encontrado e 1 anúncio sem nada a vincular estão fora da lista · Mostrar');
  e.change(e.option('plataforma','shopee'),false);await settle();
  assert.equal(fora().textContent,'1 anúncio sem nada a vincular está fora da lista · Mostrar');
  // Nada marcado = nenhuma linha, sem perguntar ao ERP: nada fora da lista.
@@ -850,16 +861,23 @@ test('Situação 30/11: "Nada a vincular" stays out of the list with a discreet 
  d.body.click();
  e.type(busca(),'nada.ci');await wait(300);await settle();
  assert.equal(count(),'0 anúncios');
- assert.equal(fora().textContent,'1 anúncio sem nada a vincular está fora da lista · Mostrar');
+ assert.equal(fora().textContent,'1 anúncio com produto não encontrado está fora da lista · Mostrar');
  e.type(busca(),'');await wait(300);await settle();
- assert.equal(fora().textContent,'3 anúncios sem nada a vincular estão fora da lista · Mostrar');
- // "Mostrar": a Situação fica só com "Nada a vincular" (o filtro da própria aba), na primeira página.
+ assert.equal(fora().textContent,'2 anúncios com produto não encontrado e 1 anúncio sem nada a vincular estão fora da lista · Mostrar');
+ // Sem o detalhe por grupo (ERP de antes da M-812), a linha diz só o total.
+ const resposta=e.f.list;
+ e.f.list=p=>{const r=resposta(p);delete r.fora_por_situacao;return r;};
+ e.w.__anuTeste.reler();await settle();
+ assert.equal(fora().textContent,'3 anúncios estão fora da lista (produto não encontrado ou nada a vincular) · Mostrar');
+ e.f.list=resposta;e.w.__anuTeste.reler();await settle();
+ // "Mostrar": a Situação fica só com "Produto não encontrado" e "Nada a vincular" (o filtro da própria aba), na
+ // primeira página.
  assert.equal(so(),null);assert.ok(!layout().classList.contains('is-filtered'),'a lista de sempre não acende o Layout');
  const asked=e.lists().length;
  mostrar().click();
  assert.equal(fora(),null,'a linha some na hora, antes da resposta do ERP');
  // No lugar dela, o que a lista mostra agora e o caminho de volta (o foco vai para ele).
- assert.equal(so().textContent,'Mostrando só os anúncios sem nada a vincular · Voltar à lista');
+ assert.equal(so().textContent,'Mostrando só os anúncios com produto não encontrado ou sem nada a vincular · Voltar à lista');
  assert.equal(so().getAttribute('role'),'note');assert.ok(so().classList.contains('lst-fora'));
  assert.ok(so().previousElementSibling.matches('[data-atualizar-faixa]'),'no mesmo lugar');
  const voltar=()=>so().querySelector('[data-lst-fora-voltar]');
@@ -867,41 +885,52 @@ test('Situação 30/11: "Nada a vincular" stays out of the list with a discreet 
  assert.equal(d.activeElement,voltar());
  await settle();
  assert.equal(e.lists().length,asked+1);
- assert.deepEqual(e.last(),{situacao:'nada_a_vincular',estoque_de_venda:'1',offset:'0',limit:'100'});
+ assert.deepEqual(e.last(),{situacao:'produto_nao_encontrado,nada_a_vincular',estoque_de_venda:'1',offset:'0',limit:'100'});
  assert.equal(fora(),null,'com o filtro de Situação nada fica fora');
  assert.equal(count(),'3 anúncios');
- assert.deepEqual(e.anuncios().sort(),NADA_A_VINCULAR.map(([a])=>a).sort());
+ assert.deepEqual(e.anuncios().sort(),FORA_DA_LISTA.map(([a])=>a).sort());
  assert.ok(layout().classList.contains('is-filtered'),'o Layout acende: o filtro também se desfaz lá');
  assert.equal(d.activeElement,voltar(),'o foco fica no "Voltar à lista" quando a resposta do ERP redesenha');
- // A Situação mostra o valor e, no "Nada a vincular", o motivo escrito embaixo em letra discreta (não só
- // na dica, que pede o mouse); a linha continua com o Vincular.
- for(const [anuncio,motivo] of NADA_A_VINCULAR){
-  assert.deepEqual(e.situacao(anuncio),['Nada a vincular',motivo]);
-  const td=e.cell(anuncio,'Situação'),marca=td.querySelector('[data-lst-motivo]');
-  assert.equal(td.title,`${motivo}.`);assert.ok(td.classList.contains('lst-motivo'));
-  assert.ok(marca.classList.contains('lst-mark'));assert.equal(td.lastChild,marca);assert.equal(td.childNodes.length,2);
+ // A Situação mostra o valor; no "Nada a vincular", o motivo escrito embaixo em letra discreta (não só na dica,
+ // que pede o mouse). "Produto não encontrado" vai sem motivo e sem citar o Bling. As linhas têm o Vincular.
+ for(const [anuncio,motivo] of FORA_DA_LISTA){
+  const td=e.cell(anuncio,'Situação');
+  if(motivo){
+   assert.deepEqual(e.situacao(anuncio),['Nada a vincular',motivo]);
+   const marca=td.querySelector('[data-lst-motivo]');
+   assert.equal(td.title,`${motivo}.`);assert.ok(td.classList.contains('lst-motivo'));
+   assert.ok(marca.classList.contains('lst-mark'));assert.equal(td.lastChild,marca);assert.equal(td.childNodes.length,2);
+  }else{
+   assert.deepEqual(e.situacao(anuncio),['Produto não encontrado',null]);
+   assert.equal(td.title,'Produto não encontrado');assert.ok(!td.classList.contains('lst-motivo'));
+  }
   assert.equal(e.text(anuncio,'Código do produto'),'Vincular');
  }
+ assert.doesNotMatch(d.querySelector('table.lst-grid').textContent,/Bling/);
  // O motivo cabe na coluna de 120: a célula quebra a linha em vez de cortar com "…".
  const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
  for(const rule of ['.lst-grid>tbody>tr>td.lst-motivo{white-space:normal}','.lst-grid .lst-motivo>.lst-mark{display:block;white-space:normal}'])assert.ok(css.includes(rule),rule);
  assert.equal(d.querySelectorAll('table.lst-grid .badge').length,0,'Situação sem cor');
- // No Layout, o "Filtrar" da Situação: as quatro opções, só "Nada a vincular" marcada.
+ // No Layout, o "Filtrar" da Situação: as cinco opções, só "Produto não encontrado" e "Nada a vincular" marcadas.
  d.querySelector('[data-lst-menu=layout]').click();
  assert.equal(d.querySelector('[data-lst-layout-filter=situacao]').textContent,'Filtro ligado');
  d.querySelector('[data-lst-layout-filter=situacao]').click();
  const boxes=()=>[...d.querySelectorAll('[data-lst-layout-box=situacao] label')].map(l=>[l.textContent,l.querySelector('input').value,l.querySelector('input').checked]);
- assert.deepEqual(boxes(),[['Sem vínculo','sem_vinculo',false],['Vinculado','vinculado',false],['Avulso','avulso',false],['Nada a vincular','nada_a_vincular',true]]);
- // Só os avulsos.
- e.change(e.option('situacao','avulso'),true);e.change(e.option('situacao','nada_a_vincular'),false);await settle();
- assert.equal(e.last().situacao,'avulso');assert.deepEqual(e.anuncios(),['9001']);assert.equal(fora(),null);assert.equal(so(),null);
- // Um filtro de Situação que deixa o "Nada a vincular" de fora não conta nada fora da lista.
+ assert.deepEqual(boxes(),[['Sem vínculo','sem_vinculo',false],['Vinculado','vinculado',false],['Anúncio desativado','anuncio_desativado',false],['Produto não encontrado','produto_nao_encontrado',true],['Nada a vincular','nada_a_vincular',true]]);
+ // Só os desativados.
+ e.change(e.option('situacao','anuncio_desativado'),true);e.change(e.option('situacao','produto_nao_encontrado'),false);e.change(e.option('situacao','nada_a_vincular'),false);await settle();
+ assert.equal(e.last().situacao,'anuncio_desativado');assert.deepEqual(e.anuncios(),['9001']);assert.equal(fora(),null);assert.equal(so(),null);
+ assert.equal(e.text('9001','Situação'),'Anúncio desativado');
+ // Um filtro de Situação que deixa os dois de fora não conta nada fora da lista.
  e.change(e.option('situacao','vinculado'),true);await settle();
- assert.equal(e.last().situacao,'vinculado,avulso');assert.equal(fora(),null);assert.equal(so(),null);
- // Só "Nada a vincular" marcado no Layout é o mesmo que o "Mostrar"; "Voltar à lista" leva à lista de
- // sempre: a Situação como abre, sem nada ao ERP.
- e.change(e.option('situacao','vinculado'),false);e.change(e.option('situacao','avulso'),false);e.change(e.option('situacao','nada_a_vincular'),true);await settle();
- assert.equal(e.last().situacao,'nada_a_vincular');assert.ok(so());
+ assert.equal(e.last().situacao,'vinculado,anuncio_desativado');assert.equal(fora(),null);assert.equal(so(),null);
+ // Só um dos dois marcado é um filtro como outro qualquer: a lista traz só ele, sem a linha do "Mostrando só".
+ e.change(e.option('situacao','vinculado'),false);e.change(e.option('situacao','anuncio_desativado'),false);e.change(e.option('situacao','produto_nao_encontrado'),true);await settle();
+ assert.equal(e.last().situacao,'produto_nao_encontrado');assert.deepEqual(e.anuncios().sort(),['9002','B0EXCLUIDO']);assert.equal(so(),null);assert.equal(fora(),null);
+ // Os dois marcados no Layout é o mesmo que o "Mostrar"; "Voltar à lista" leva à lista de sempre: a Situação como
+ // abre, sem nada ao ERP.
+ e.change(e.option('situacao','nada_a_vincular'),true);await settle();
+ assert.equal(e.last().situacao,'produto_nao_encontrado,nada_a_vincular');assert.ok(so());
  d.body.click();
  const before=e.lists().length;
  voltar().click();
@@ -910,19 +939,20 @@ test('Situação 30/11: "Nada a vincular" stays out of the list with a discreet 
  assert.equal(e.lists().length,before+1);
  assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});
  assert.equal(count(),'8 anúncios');
- assert.equal(fora().textContent,'3 anúncios sem nada a vincular estão fora da lista · Mostrar');
+ assert.equal(fora().textContent,'2 anúncios com produto não encontrado e 1 anúncio sem nada a vincular estão fora da lista · Mostrar');
  assert.ok(!layout().classList.contains('is-filtered'));
  layout().click();
  assert.equal(d.querySelector('[data-lst-layout-filter=situacao]').textContent,'Filtrar');
  d.querySelector('[data-lst-layout-filter=situacao]').click();
- assert.deepEqual(boxes().map(([,,checked])=>checked),[true,true,true,false]);
+ assert.deepEqual(boxes().map(([,,checked])=>checked),[true,true,true,false,false]);
 });
 
-test('Situação 30/11: the Avulso and Nada a vincular rows keep the Vincular of a row with no link',async()=>{
+test('Situação 30/11 (M-812): the Anúncio desativado, Produto não encontrado and Nada a vincular rows keep the Vincular of a row with no link',async()=>{
  const e=await setup({situacoes:true}),d=e.d;await e.listings();
  const pop=()=>d.querySelector('[data-lst-pop=vincular]'),pedidos=()=>e.f.calls.filter(c=>c.path==='/api/erp-local/anuncios/produtos');
- // Avulso: na lista, Situação em texto, "Vincular" no Código do produto e o estoque lido da conta (sem o menu do virtual).
- assert.equal(e.text('9001','Situação'),'Avulso');assert.equal(e.cell('9001','Situação').title,'Avulso');
+ // Anúncio desativado (o código genérico que era "Avulso"): na lista, Situação em texto, "Vincular" no Código do
+ // produto e o estoque lido da conta (sem o menu do virtual).
+ assert.equal(e.text('9001','Situação'),'Anúncio desativado');assert.equal(e.cell('9001','Situação').title,'Anúncio desativado');
  assert.equal(e.text('9001','Código do anúncio'),'xx1');assert.equal(e.text('9001','Anúncio variação'),'1');
  const vincular=e.cell('9001','Código do produto').querySelector('[data-lst-vincular]');
  assert.equal(vincular.textContent,'Vincular');assert.ok(vincular.classList.contains('lst-link'));
@@ -937,8 +967,8 @@ test('Situação 30/11: the Avulso and Nada a vincular rows keep the Vincular of
  e.change(pop().querySelector('[data-lst-vinc-item="p-dg088"]'),true);await settle(10);
  assert.deepEqual(e.posts('/api/vinculos/manual')[0].body,{integration_id:'i-sh-barbosa',external_id:'9001',variation_id:'1',product_id:'p-dg088'});
  assert.equal(e.text('9001','Situação'),'Vinculado');assert.equal(e.text('9001','Código do produto'),'dg088.ci · manual');
- assert.match(e.notice(),/^Vinculado a dg088\.ci \(manual\)\./);assert.doesNotMatch(e.notice(),/próxima leitura/,'o Avulso já está na lista');
- // Nada a vincular (trazidos pelo "Mostrar"): o mesmo menu, com o "Antes:" do produto excluído.
+ assert.match(e.notice(),/^Vinculado a dg088\.ci \(manual\)\./);assert.doesNotMatch(e.notice(),/próxima leitura/,'o desativado já está na lista');
+ // Produto não encontrado (trazidos pelo "Mostrar"): o mesmo menu, com o "Antes:" do produto excluído.
  d.querySelector('[data-lst-fora-mostrar]').click();await settle();
  assert.equal(e.cell('B0EXCLUIDO','Estoque anúncio').querySelector('button'),null,'fora do Vinculado, sem o menu do virtual');
  d.querySelector('[data-lst-menu=layout]').click();e.change(d.querySelector('[data-lst-column=nome_produto]'),true);d.body.click();
@@ -952,13 +982,13 @@ test('Situação 30/11: the Avulso and Nada a vincular rows keep the Vincular of
  assert.deepEqual(e.posts('/api/vinculos/manual')[1].body,{integration_id:'i-am-kfa',external_id:'velho.sp',variation_id:'B0EXCLUIDO',product_id:'p-kit'});
  // A linha muda na hora com a resposta da rota; o motivo de antes não fica na dica.
  assert.equal(e.text('B0EXCLUIDO','Situação'),'Vinculado');assert.equal(e.cell('B0EXCLUIDO','Situação').title,'Vinculado');
- // Para o ERP (a cópia) ele ainda é "Nada a vincular": a mensagem diz quando entra na lista de sempre.
- assert.match(e.notice(),/^Vinculado a dg088\.ci\+a001\.ci \(manual\)\. .*O anúncio só entra na lista na próxima leitura da cópia do DaVinci \(em até 1 hora\); até lá continua contado como sem nada a vincular\.$/);
+ // Para o ERP (a cópia) ele ainda é "Produto não encontrado": a mensagem diz quando entra na lista de sempre.
+ assert.match(e.notice(),/^Vinculado a dg088\.ci\+a001\.ci \(manual\)\. .*O anúncio só entra na lista na próxima leitura da cópia do DaVinci \(em até 1 hora\); até lá continua contado fora da lista\.$/);
  assert.ok(!d.getElementById('notice').classList.contains('error'));
  assert.equal(e.text('B0EXCLUIDO','Código do produto'),'dg088.ci+a001.ci · manual');
  assert.equal(e.text('B0EXCLUIDO','Descrição do produto'),'Kit DG088 + A001');
- // As outras duas continuam "Nada a vincular", com o Vincular.
- for(const anuncio of ['MLB8001','9002']){assert.equal(e.situacao(anuncio)[0],'Nada a vincular');assert.equal(e.cell(anuncio,'Código do produto').querySelector('[data-lst-vincular]').textContent,'Vincular');}
+ // As outras duas continuam como estavam, com o Vincular.
+ for(const [anuncio,situacao] of [['MLB8001','Nada a vincular'],['9002','Produto não encontrado']]){assert.equal(e.situacao(anuncio)[0],situacao);assert.equal(e.cell(anuncio,'Código do produto').querySelector('[data-lst-vincular]').textContent,'Vincular');}
 });
 
 test('Situação 30/11: the Excel follows the list and brings the Motivo beside the Situação when it has a "Nada a vincular"',async()=>{
@@ -970,28 +1000,34 @@ test('Situação 30/11: the Excel follows the list and brings the Motivo beside 
   return [...data.matchAll(/<row r="\d+">(.*?)<\/row>/g)].map(m=>[...m[1].matchAll(/<t xml:space="preserve">(.*?)<\/t>|<v>(.*?)<\/v>/g)].map(x=>x[1]??Number(x[2])));
  };
  const colunas=['Plataforma','Conta','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação'];
- // Sem o filtro: a planilha é a lista (sem os "Nada a vincular"), com "Avulso" na Situação e sem a coluna Motivo.
+ // Sem o filtro: a planilha é a lista (sem os "Produto não encontrado" e "Nada a vincular"), com "Anúncio
+ // desativado" na Situação e sem a coluna Motivo.
  let rows=await planilha();
  assert.deepEqual(e.lists().at(-1).params,{estoque_de_venda:'1',todas:'1'});
  assert.deepEqual(rows[0],colunas);
  assert.equal(rows.length,1+8);
- assert.deepEqual(rows.find(r=>r.includes('9001')),['Shopee','barbosa','9001','1','xx1',5,'Avulso']);
- assert.ok(!rows.some(r=>r.includes('Nada a vincular')));
+ assert.deepEqual(rows.find(r=>r.includes('9001')),['Shopee','barbosa','9001','1','xx1',5,'Anúncio desativado']);
+ assert.ok(!rows.some(r=>r.includes('Nada a vincular')||r.includes('Produto não encontrado')));
  assert.match(e.notice(),/Planilha com 8 anúncios baixada/);
- // Com os "Nada a vincular" na lista: a Situação e, ao lado, o Motivo.
+ // Com os dois na lista: a Situação e, ao lado, o Motivo (só o "Nada a vincular" tem; o Excel sai com os textos da
+ // tela, sem citar o Bling).
  d.querySelector('[data-lst-fora-mostrar]').click();await settle();
  rows=await planilha();
- assert.deepEqual(e.lists().at(-1).params,{situacao:'nada_a_vincular',estoque_de_venda:'1',todas:'1'});
+ assert.deepEqual(e.lists().at(-1).params,{situacao:'produto_nao_encontrado,nada_a_vincular',estoque_de_venda:'1',todas:'1'});
  assert.deepEqual(rows[0],[...colunas,'Motivo']);
- assert.deepEqual(rows.slice(1).map(r=>[r[2],...r.slice(-2)]),[['B0EXCLUIDO','Nada a vincular','Produto excluído no Bling'],['MLB8001','Nada a vincular','Anúncio encerrado na loja'],['9002','Nada a vincular','Nenhum produto ativo com esse código']]);
- assert.deepEqual(rows.find(r=>r.includes('B0EXCLUIDO')),['Amazon','kfa','B0EXCLUIDO','velho.sp',0,'Nada a vincular','Produto excluído no Bling'],'o produto excluído não vai como Código do produto');
- // Vinculado agora na tela (a cópia ainda diz "Nada a vincular"): a planilha leva a linha como a tela mostra, sem o motivo de antes.
- e.cell('MLB8001','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ // As células vazias não vão ao arquivo: a Situação (e o Motivo, quando tem) são o fim da linha.
+ const situ=r=>[r[2],...r.slice(r.findIndex(v=>['Produto não encontrado','Nada a vincular','Vinculado'].includes(v)))];
+ assert.deepEqual(rows.slice(1).map(situ),[['B0EXCLUIDO','Produto não encontrado'],['MLB8001','Nada a vincular','Anúncio encerrado na loja'],['9002','Produto não encontrado']]);
+ assert.deepEqual(rows.find(r=>r.includes('B0EXCLUIDO')),['Amazon','kfa','B0EXCLUIDO','velho.sp',0,'Produto não encontrado'],'o produto excluído não vai como Código do produto');
+ assert.ok(!rows.flat().some(v=>String(v).includes('Bling')));
+ // Vinculado agora na tela (a cópia ainda diz "Produto não encontrado"): a planilha leva a linha como a tela mostra.
+ e.cell('9002','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ e.type(d.querySelector('[data-lst-pop=vincular] [data-lst-vinc-q]'),'dg088.ci');await wait(300);await settle();
  e.change(d.querySelector('[data-lst-pop=vincular] [data-lst-vinc-item="p-dg088"]'),true);await settle(10);
- assert.equal(e.text('MLB8001','Situação'),'Vinculado');
+ assert.equal(e.text('9002','Situação'),'Vinculado');
  rows=await planilha();
- assert.deepEqual(rows.find(r=>r.includes('MLB8001')),['ML','atlas','MLB8001','dg088.ci','dg088.ci',512,1182,'Vinculado']);
- assert.deepEqual(rows[0],[...colunas,'Motivo'],'as outras duas ainda são "Nada a vincular"');
+ assert.deepEqual(situ(rows.find(r=>r.includes('9002'))),['9002','Vinculado']);
+ assert.deepEqual(rows[0],[...colunas,'Motivo'],'o "Nada a vincular" continua com o motivo');
  // Sem a coluna Situação no Layout, o Motivo não vai sozinho.
  d.querySelector('[data-lst-menu=layout]').click();e.change(d.querySelector('[data-lst-column=situacao]'),false);
  rows=await planilha();
@@ -999,51 +1035,56 @@ test('Situação 30/11: the Excel follows the list and brings the Motivo beside 
  assert.ok(!rows.some(r=>r.includes('Nada a vincular')||r.includes('Motivo')));
 });
 
-// Achados da revisão de 30/11 (cada um reproduzido antes da correção).
-test('Situação 30/11: the boxes say what the list shows — "Nada a vincular" opens unchecked, and the four checked list (and export) everything',async()=>{
+// Achados da revisão de 30/11 (cada um reproduzido antes da correção); M-812 (12/12): cinco caixas.
+test('Situação 30/11 (M-812): the boxes say what the list shows — "Produto não encontrado" and "Nada a vincular" open unchecked, and the five checked list (and export) everything',async()=>{
  const e=await setup({situacoes:true}),d=e.d,w=e.w;await e.listings();
  w.eval('xlsxDownload=(name,bytes)=>{window.__planilha={name,bytes};}');
  const fora=()=>d.querySelector('[data-lst-fora]'),count=()=>d.querySelector('[data-lst-count]').textContent,layout=()=>d.querySelector('[data-lst-menu=layout]');
  const boxes=()=>[...d.querySelectorAll('[data-lst-layout-box=situacao] input')].map(i=>i.checked);
- // Como abre: nada vai ao ERP, o Layout apagado, "Filtrar" (não "Filtro ligado") e a caixa "Nada a vincular" desmarcada.
+ const TODAS='sem_vinculo,vinculado,anuncio_desativado,produto_nao_encontrado,nada_a_vincular';
+ // Como abre: nada vai ao ERP, o Layout apagado, "Filtrar" (não "Filtro ligado") e as duas caixas de fora desmarcadas.
  assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});assert.equal(count(),'8 anúncios');
  assert.ok(!layout().classList.contains('is-filtered'));
  layout().click();
  assert.equal(d.querySelector('[data-lst-layout-filter=situacao]').textContent,'Filtrar');
  d.querySelector('[data-lst-layout-filter=situacao]').click();
- assert.deepEqual(boxes(),[true,true,true,false]);
- // Marcar a que faltava nunca encolhe a lista: as quatro vão ao ERP e os "Nada a vincular" entram.
+ assert.deepEqual(boxes(),[true,true,true,false,false]);
+ // Marcar as que faltavam nunca encolhe a lista: cada uma vai ao ERP e as linhas dela entram.
  e.change(e.option('situacao','nada_a_vincular'),true);await settle();
- assert.equal(e.last().situacao,'sem_vinculo,vinculado,avulso,nada_a_vincular');
+ assert.equal(e.last().situacao,'sem_vinculo,vinculado,anuncio_desativado,nada_a_vincular');
+ assert.equal(count(),'9 anúncios');assert.equal(fora(),null,'um filtro ligado não conta nada fora');
+ e.change(e.option('situacao','produto_nao_encontrado'),true);await settle();
+ assert.equal(e.last().situacao,TODAS);
  assert.equal(count(),'11 anúncios');assert.equal(e.anuncios().length,11);
- assert.ok(NADA_A_VINCULAR.every(([a])=>e.anuncios().includes(a)));
+ assert.ok(FORA_DA_LISTA.every(([a])=>e.anuncios().includes(a)));
  assert.equal(fora(),null,'nada fora da lista');assert.equal(d.querySelector('[data-lst-so-fora]'),null);
- assert.deepEqual(boxes(),[true,true,true,true]);
+ assert.deepEqual(boxes(),[true,true,true,true,true]);
  assert.ok(layout().classList.contains('is-filtered'),'não é a lista de sempre: o Layout acende');
  assert.equal(d.querySelector('[data-lst-layout-filter=situacao]').textContent,'Filtro ligado');
- // Tirar uma das outras com "Nada a vincular" marcado: 10 linhas; marcar de volta: 11 (antes caía para 8).
- e.change(e.option('situacao','avulso'),false);await settle();
- assert.equal(e.last().situacao,'sem_vinculo,vinculado,nada_a_vincular');assert.equal(count(),'10 anúncios');
- e.change(e.option('situacao','avulso'),true);await settle();
+ // Tirar uma das outras com as cinco marcadas: 10 linhas; marcar de volta: 11.
+ e.change(e.option('situacao','anuncio_desativado'),false);await settle();
+ assert.equal(e.last().situacao,'sem_vinculo,vinculado,produto_nao_encontrado,nada_a_vincular');assert.equal(count(),'10 anúncios');
+ e.change(e.option('situacao','anuncio_desativado'),true);await settle();
  assert.equal(count(),'11 anúncios');
  // "Limpar" = nenhuma linha, sem perguntar ao ERP; "Marcar todas" = tudo.
  const asked=e.lists().length;
  d.querySelector('[data-lst-none=situacao]').click();await settle();
  assert.equal(count(),'0 anúncios');assert.equal(e.lists().length,asked);assert.equal(fora(),null);
  d.querySelector('[data-lst-all=situacao]').click();await settle();
- assert.equal(e.last().situacao,'sem_vinculo,vinculado,avulso,nada_a_vincular');assert.equal(count(),'11 anúncios');
- // O Excel com as quatro: a lista inteira, com o Motivo.
+ assert.equal(e.last().situacao,TODAS);assert.equal(count(),'11 anúncios');
+ // O Excel com as cinco: a lista inteira, com o Motivo, nos textos da tela (sem o Bling, sem "Avulso").
  d.body.click();
  d.querySelector('[data-lst-excel]').click();await settle(10);
- assert.deepEqual(e.lists().at(-1).params,{situacao:'sem_vinculo,vinculado,avulso,nada_a_vincular',estoque_de_venda:'1',todas:'1'});
+ assert.deepEqual(e.lists().at(-1).params,{situacao:TODAS,estoque_de_venda:'1',todas:'1'});
  const xml=Buffer.from(w.__planilha.bytes).toString('utf8');
  assert.match(e.notice(),/Planilha com 11 anúncios baixada/);
- for(const texto of ['Motivo','Avulso','Nada a vincular','Vinculado','Sem vínculo','Produto excluído no Bling'])assert.ok(xml.includes(`>${texto}<`),texto);
- // Desmarcar "Nada a vincular" é a lista de sempre de novo: nada ao ERP, a linha discreta e o Layout apagado.
+ for(const texto of ['Motivo','Anúncio desativado','Produto não encontrado','Nada a vincular','Vinculado','Sem vínculo','Anúncio encerrado na loja'])assert.ok(xml.includes(`>${texto}<`),texto);
+ assert.doesNotMatch(xml,/Bling|Avulso/);
+ // Desmarcar as duas é a lista de sempre de novo: nada ao ERP, a linha discreta e o Layout apagado.
  layout().click();d.querySelector('[data-lst-layout-filter=situacao]').click();
- e.change(e.option('situacao','nada_a_vincular'),false);await settle();
+ e.change(e.option('situacao','nada_a_vincular'),false);e.change(e.option('situacao','produto_nao_encontrado'),false);await settle();
  assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});assert.equal(count(),'8 anúncios');
- assert.equal(fora().textContent,'3 anúncios sem nada a vincular estão fora da lista · Mostrar');
+ assert.equal(fora().textContent,'2 anúncios com produto não encontrado e 1 anúncio sem nada a vincular estão fora da lista · Mostrar');
  assert.ok(!layout().classList.contains('is-filtered'));
  // A aba Produto x Anúncio usa os mesmos filtros sem esse "sem filtro" próprio: nada muda lá.
  d.body.click();
@@ -1064,7 +1105,7 @@ test('Situação 30/11: Mostrar and Voltar à lista keep the keyboard focus when
  d.querySelector('[data-lst-page="1"]').click();await settle();
  assert.equal(e.last().offset,'100');assert.ok(mostrar(),'a linha em toda página');
  mostrar().click();await settle();
- assert.deepEqual(e.last(),{situacao:'nada_a_vincular',estoque_de_venda:'1',offset:'0',limit:'100'});
+ assert.deepEqual(e.last(),{situacao:'produto_nao_encontrado,nada_a_vincular',estoque_de_venda:'1',offset:'0',limit:'100'});
  assert.equal(d.activeElement,voltar());
  e.w.__anuTeste.reler();await settle();
  assert.equal(d.activeElement,voltar());
@@ -1074,7 +1115,7 @@ test('Situação 30/11: Mostrar and Voltar à lista keep the keyboard focus when
  assert.equal(d.activeElement,d.querySelector('[data-lst-menu=layout]'));
 });
 
-test('Situação 30/11: undoing a link shows again the Situação the ERP gave (Avulso, Nada a vincular and its motivo), not the "Sem vínculo" of the route — unless it was undone by hand',async()=>{
+test('Situação 30/11 (M-812): undoing a link shows again the Situação the ERP gave (Anúncio desativado, Produto não encontrado, Nada a vincular and its motivo), not the "Sem vínculo" of the route — unless it was undone by hand',async()=>{
  const e=await setup({situacoes:true}),d=e.d;await e.listings();
  const pop=()=>d.querySelector('[data-lst-pop=vincular]');
  const vincular=async(anuncio,busca,item)=>{
@@ -1088,35 +1129,36 @@ test('Situação 30/11: undoing a link shows again the Situação the ERP gave (
   const box=pop().querySelector(`[data-lst-vinc-item="${item}"]`);assert.ok(box.checked);
   e.change(box,false);await settle(10);
  };
- // Avulso: vinculado à mão e desfeito volta a "Avulso" (a rota do DaVinci responde "Sem vínculo").
+ // Anúncio desativado: vinculado à mão e desfeito volta a "Anúncio desativado" (a rota do DaVinci responde "Sem
+ // vínculo").
  await vincular('9001','dg088.ci','p-dg088');
  await desfazer('9001','p-dg088');
  assert.equal(e.posts('/api/vinculos/manual/desfazer').length,1);
- assert.equal(e.text('9001','Situação'),'Avulso');assert.equal(e.cell('9001','Situação').title,'Avulso');
+ assert.equal(e.text('9001','Situação'),'Anúncio desativado');assert.equal(e.cell('9001','Situação').title,'Anúncio desativado');
  assert.equal(e.text('9001','Código do produto'),'Vincular');
  assert.match(e.notice(),/^Vínculo desfeito\. Para voltar, marque o produto de novo\./);
- // Relendo a mesma cópia continua "Avulso"; e o filtro só "Avulso" mostra a linha como "Avulso".
+ // Relendo a mesma cópia continua "Anúncio desativado"; e o filtro só "Anúncio desativado" mostra a linha assim.
  e.w.__anuTeste.reler();await settle();
- assert.equal(e.text('9001','Situação'),'Avulso');
+ assert.equal(e.text('9001','Situação'),'Anúncio desativado');
  d.querySelector('[data-lst-menu=layout]').click();d.querySelector('[data-lst-layout-filter=situacao]').click();
- d.querySelector('[data-lst-none=situacao]').click();e.change(e.option('situacao','avulso'),true);await settle();
- assert.deepEqual(e.anuncios(),['9001']);assert.equal(e.text('9001','Situação'),'Avulso');
+ d.querySelector('[data-lst-none=situacao]').click();e.change(e.option('situacao','anuncio_desativado'),true);await settle();
+ assert.deepEqual(e.anuncios(),['9001']);assert.equal(e.text('9001','Situação'),'Anúncio desativado');
  // O menu continua dizendo como voltar.
  d.body.click();
  e.cell('9001','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  assert.match(pop().textContent,/Para voltar, marque o produto de novo\./);
  d.body.click();
- // Nada a vincular que a cópia dava sem vínculo: o vínculo feito agora é só apagado (a rota não marca
- // "desfeito à mão") e a linha volta a "Nada a vincular", com o motivo da cópia na dica.
+ // Produto não encontrado que a cópia dava sem vínculo: o vínculo feito agora é só apagado (a rota não marca
+ // "desfeito à mão") e a linha volta a "Produto não encontrado" (sem motivo).
  d.querySelector('[data-lst-menu=layout]').click();d.querySelector('[data-lst-layout-filter=situacao]').click();
- e.change(e.option('situacao','avulso'),false);e.change(e.option('situacao','nada_a_vincular'),true);await settle();
+ e.change(e.option('situacao','anuncio_desativado'),false);e.change(e.option('situacao','produto_nao_encontrado'),true);e.change(e.option('situacao','nada_a_vincular'),true);await settle();
  d.body.click();
  e.f.desfazerResp={acao:'apagado',vinculo:null,situacao:'Sem vínculo',desfeito_a_mao:false,envio:null,estoque_no_anuncio:512,aviso:null,avisos:['O anúncio fica com o último estoque enviado (512).']};
  await vincular('9002','dg088.ci','p-dg088');
  assert.equal(e.cell('9002','Situação').title,'Vinculado');
  await desfazer('9002','p-dg088');
- assert.deepEqual(e.situacao('9002'),['Nada a vincular','Nenhum produto ativo com esse código']);
- assert.equal(e.cell('9002','Situação').title,'Nenhum produto ativo com esse código.');
+ assert.deepEqual(e.situacao('9002'),['Produto não encontrado',null]);
+ assert.equal(e.cell('9002','Situação').title,'Produto não encontrado');
  assert.equal(e.text('9002','Código do produto'),'Vincular');
  assert.equal(e.notice(),'Vínculo desfeito. O anúncio fica com o último estoque enviado (512).');
  // Desfeito à mão (a rota marca e diz "Para voltar, marque o produto de novo"): pela regra do ERP a linha
@@ -1132,14 +1174,14 @@ test('Situação 30/11: undoing a link shows again the Situação the ERP gave (
  d.body.click();
  e.w.__anuTeste.reler();await settle();
  assert.equal(e.text('MLB8001','Situação'),'Sem vínculo','a mesma cópia relida não desfaz');
- assert.deepEqual(e.situacao('9002'),['Nada a vincular','Nenhum produto ativo com esse código']);
+ assert.deepEqual(e.situacao('9002'),['Produto não encontrado',null]);
  // Quem a cópia dava como "Vinculado" fica com o "Sem vínculo" da rota até a cópia nova (M-163).
  d.querySelector('[data-lst-fora-voltar]').click();await settle();
  await desfazer('22499563693','p-dg088');
  assert.equal(e.text('22499563693','Situação'),'Sem vínculo');assert.equal(e.cell('22499563693','Situação').title,'Sem vínculo');
  // Cópia mais nova: vale de novo só o que o ERP diz.
  e.f.captured='2027-01-01T00:00:00Z';e.w.__anuTeste.reler();await settle();
- assert.equal(e.text('9001','Situação'),'Avulso');assert.equal(e.text('22499563693','Situação'),'Vinculado');
+ assert.equal(e.text('9001','Situação'),'Anúncio desativado');assert.equal(e.text('22499563693','Situação'),'Vinculado');
 });
 
 // 30/11/2026, 2ª leva — o grupo fora da lista passou a se chamar "Nada a vincular" (chave nada_a_vincular: a
@@ -1160,10 +1202,10 @@ test('Situação 30/11 (2ª leva): the hidden group is "Nada a vincular" (new ke
  w.eval('xlsxDownload=(name,bytes)=>{window.__planilha={name,bytes};}');
  const fora=()=>d.querySelector('[data-lst-fora]'),so=()=>d.querySelector('[data-lst-so-fora]'),count=()=>d.querySelector('[data-lst-count]').textContent;
  const pop=()=>d.querySelector('[data-lst-pop=vincular]'),tela=()=>d.querySelector('.anuncios-list').textContent;
- // Como abre: nada ao ERP; os cinco "Nada a vincular" fora, contados com o nome novo.
+ // Como abre: nada ao ERP; os três "Nada a vincular" e os dois "Produto não encontrado" (M-812) fora, contados.
  assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});
  assert.equal(count(),'9 anúncios');
- assert.equal(fora().textContent,'5 anúncios sem nada a vincular estão fora da lista · Mostrar');
+ assert.equal(fora().textContent,'2 anúncios com produto não encontrado e 3 anúncios sem nada a vincular estão fora da lista · Mostrar');
  assert.ok(['b043-12-20','MLB8002'].every(a=>!e.anuncios().includes(a)),'o não publicado na Magalu e o sem código ficam fora');
  // O desfeito à mão está na lista, "Sem vínculo" mesmo sem código, e o menu diz como voltar.
  assert.ok(e.anuncios().includes('9003'));
@@ -1180,47 +1222,50 @@ test('Situação 30/11 (2ª leva): the hidden group is "Nada a vincular" (new ke
  d.querySelector('[data-lst-all=plataforma]').click();await settle();
  d.body.click();
  assert.doesNotMatch(tela(),/sem produto/i);
- // "Mostrar": só "Nada a vincular", pela chave nova.
+ // "Mostrar": só os dois de fora, pelas chaves novas.
  fora().querySelector('[data-lst-fora-mostrar]').click();
- assert.equal(so().textContent,'Mostrando só os anúncios sem nada a vincular · Voltar à lista');
+ assert.equal(so().textContent,'Mostrando só os anúncios com produto não encontrado ou sem nada a vincular · Voltar à lista');
  await settle();
- assert.deepEqual(e.last(),{situacao:'nada_a_vincular',estoque_de_venda:'1',offset:'0',limit:'100'});
+ assert.deepEqual(e.last(),{situacao:'produto_nao_encontrado,nada_a_vincular',estoque_de_venda:'1',offset:'0',limit:'100'});
  assert.equal(count(),'5 anúncios');assert.equal(fora(),null);
  assert.deepEqual(e.anuncios().sort(),['9002','B0EXCLUIDO','MLB8001','MLB8002','b043-12-20']);
  // A Situação com o nome novo e, embaixo e na dica, o motivo; a linha continua com o Vincular.
- for(const [anuncio,motivo] of [['b043-12-20','Anúncio não publicado na Magalu'],['MLB8002','Anúncio sem código na loja'],['9002','Nenhum produto ativo com esse código']]){
+ for(const [anuncio,motivo] of [['b043-12-20','Anúncio não publicado na Magalu'],['MLB8002','Anúncio sem código na loja']]){
   assert.deepEqual(e.situacao(anuncio),['Nada a vincular',motivo]);
   assert.equal(e.cell(anuncio,'Situação').title,`${motivo}.`);
   assert.equal(e.text(anuncio,'Código do produto'),'Vincular');
  }
- // No Layout, a quarta caixa da Situação é "Nada a vincular", a única marcada.
+ assert.deepEqual(e.situacao('9002'),['Produto não encontrado',null]);assert.equal(e.text('9002','Código do produto'),'Vincular');
+ // No Layout, as duas últimas caixas da Situação ("Produto não encontrado" e "Nada a vincular") são as marcadas.
  d.querySelector('[data-lst-menu=layout]').click();d.querySelector('[data-lst-layout-filter=situacao]').click();
  assert.deepEqual([...d.querySelectorAll('[data-lst-layout-box=situacao] label')].map(l=>[l.textContent,l.querySelector('input').value,l.querySelector('input').checked]),
-  [['Sem vínculo','sem_vinculo',false],['Vinculado','vinculado',false],['Avulso','avulso',false],['Nada a vincular','nada_a_vincular',true]]);
+  [['Sem vínculo','sem_vinculo',false],['Vinculado','vinculado',false],['Anúncio desativado','anuncio_desativado',false],['Produto não encontrado','produto_nao_encontrado',true],['Nada a vincular','nada_a_vincular',true]]);
  d.body.click();
  assert.doesNotMatch(tela(),/sem produto/i);
  // O Excel leva a Situação e, ao lado, o Motivo (os dois novos também).
  d.querySelector('[data-lst-excel]').click();await settle(10);
- assert.deepEqual(e.lists().at(-1).params,{situacao:'nada_a_vincular',estoque_de_venda:'1',todas:'1'});
+ assert.deepEqual(e.lists().at(-1).params,{situacao:'produto_nao_encontrado,nada_a_vincular',estoque_de_venda:'1',todas:'1'});
  const xml=Buffer.from(w.__planilha.bytes).toString('utf8'),data=xml.slice(xml.lastIndexOf('<sheetData>'),xml.lastIndexOf('</sheetData>'));
  const rows=[...data.matchAll(/<row r="\d+">(.*?)<\/row>/g)].map(m=>[...m[1].matchAll(/<t xml:space="preserve">(.*?)<\/t>|<v>(.*?)<\/v>/g)].map(x=>x[1]??Number(x[2])));
  assert.equal(rows[0].at(-1),'Motivo');
- assert.deepEqual(rows.slice(1).map(r=>[r[2],...r.slice(-2)]),[['B0EXCLUIDO','Nada a vincular','Produto excluído no Bling'],['b043-12-20','Nada a vincular','Anúncio não publicado na Magalu'],
-  ['MLB8002','Nada a vincular','Anúncio sem código na loja'],['MLB8001','Nada a vincular','Anúncio encerrado na loja'],['9002','Nada a vincular','Nenhum produto ativo com esse código']]);
+ // As células vazias não vão ao arquivo: a Situação (e o Motivo, quando tem) são o fim da linha.
+ const situ=r=>[r[2],...r.slice(r.findIndex(v=>['Produto não encontrado','Nada a vincular'].includes(v)))];
+ assert.deepEqual(rows.slice(1).map(situ),[['B0EXCLUIDO','Produto não encontrado'],['b043-12-20','Nada a vincular','Anúncio não publicado na Magalu'],
+  ['MLB8002','Nada a vincular','Anúncio sem código na loja'],['MLB8001','Nada a vincular','Anúncio encerrado na loja'],['9002','Produto não encontrado']]);
  // Vincular à mão o da Magalu: a linha muda na hora e a mensagem diz, com o nome novo, quando entra na lista.
  e.cell('b043-12-20','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  e.type(pop().querySelector('[data-lst-vinc-q]'),'dg088.ci');await wait(300);await settle();
  e.change(pop().querySelector('[data-lst-vinc-item="p-dg088"]'),true);await settle(10);
  assert.deepEqual(e.situacao('b043-12-20'),['Vinculado',null]);assert.equal(e.cell('b043-12-20','Situação').title,'Vinculado');
- assert.match(e.notice(),/^Vinculado a dg088\.ci \(manual\)\. .*O anúncio só entra na lista na próxima leitura da cópia do DaVinci \(em até 1 hora\); até lá continua contado como sem nada a vincular\.$/);
+ assert.match(e.notice(),/^Vinculado a dg088\.ci \(manual\)\. .*O anúncio só entra na lista na próxima leitura da cópia do DaVinci \(em até 1 hora\); até lá continua contado fora da lista\.$/);
  assert.doesNotMatch(e.notice(),/sem produto/i);
  // "Voltar à lista": a Situação como abre, sem nada ao ERP, e a linha de volta.
  so().querySelector('[data-lst-fora-voltar]').click();await settle();
  assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});
  assert.equal(count(),'9 anúncios');assert.equal(so(),null);
- assert.equal(fora().textContent,'5 anúncios sem nada a vincular estão fora da lista · Mostrar');
- // Do começo ao fim, a chave de antes nunca foi ao ERP.
- assert.ok(e.lists().every(c=>!String(c.params.situacao??'').includes('sem_produto')));
+ assert.equal(fora().textContent,'2 anúncios com produto não encontrado e 3 anúncios sem nada a vincular estão fora da lista · Mostrar');
+ // Do começo ao fim, as chaves de antes nunca foram ao ERP.
+ assert.ok(e.lists().every(c=>!/sem_produto|avulso/.test(String(c.params.situacao??''))));
 });
 
 // Revisão de 30/11 (3ª leva) — o motivo vai escrito na célula como texto: o que vier do ERP nunca vira HTML.
@@ -1240,10 +1285,11 @@ test('Situação 30/11: the motivo written in the cell is plain text, whatever t
 
 // Revisão de 30/11 (3ª leva) — a Situação da cópia é lida antes de a rota responder: a busca só enxerga a
 // página que está na tela, e a pessoa pode trocar de página enquanto o desfazer está a caminho. Sem isso a
-// linha ficava com o "Sem vínculo" da rota até a cópia nova, em vez do "Avulso" que o ERP dá.
+// linha ficava com o "Sem vínculo" da rota até a cópia nova, em vez do "Avulso" que o ERP dava (desde a M-812,
+// "Anúncio desativado").
 test('Situação 30/11: an undo answered while another page is on screen still gives the row the Situação of the copy',async()=>{
  const e=await setup({filler:150}),d=e.d;
- e.f.rows.push(linha('i-ml-atlas',{anuncio:'MLBAV',nome_anuncio:'A avulso',sku_anuncio:'xx7',situacao:'Avulso',estoque_anuncio:5}));
+ e.f.rows.push(linha('i-ml-atlas',{anuncio:'MLBAV',nome_anuncio:'A avulso',sku_anuncio:'xx7',situacao:'Anúncio desativado',estoque_anuncio:5}));
  await e.listings();
  const pop=()=>d.querySelector('[data-lst-pop=vincular]');
  e.cell('MLBAV','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
@@ -1262,7 +1308,7 @@ test('Situação 30/11: an undo answered while another page is on screen still g
  soltar();await settle(10);
  assert.equal(e.notice(),'Vínculo desfeito.');
  d.querySelector('[data-lst-page="-1"]').click();await settle();
- assert.equal(e.text('MLBAV','Situação'),'Avulso');assert.equal(e.text('MLBAV','Código do produto'),'Vincular');
+ assert.equal(e.text('MLBAV','Situação'),'Anúncio desativado');assert.equal(e.text('MLBAV','Código do produto'),'Vincular');
 });
 
 // M-238 (02/12/2026, Prévia 68): dentro do DaVinci (o navigation.js põe o <html data-tema> da pessoa; aqui,
@@ -1278,7 +1324,7 @@ test('M-238: inside DaVinci the Anúncios list reaches the frame, has no vertica
  const css=el=>w.getComputedStyle(el),table=()=>d.querySelector('table.lst-grid'),ths=()=>[...d.querySelectorAll('table.lst-grid thead th')];
  const regra=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8').match(/\n(:root\[data-tema\] :is\([^)]*\)>tbody>tr[^{]*:hover[^{]*)\{background-color:var\(--tema-cabecalho\)\}/)[1];
  const mouse=regra.replace(':hover','');
- const [anuncio,motivo]=NADA_A_VINCULAR[0],linha=()=>e.row(anuncio);
+ const [anuncio,motivo]=FORA_DA_LISTA[0],linha=()=>e.row(anuncio);
  const px=table().style.minWidth;assert.match(px,/^\d+px$/);assert.equal(table().style.width,px);
  // Fora do DaVinci: a largura exata, a linha vertical, o cabeçalho cinza-claro 600, a letra de máquina, o motivo 11px.
  assert.equal(css(table()).minWidth,px);

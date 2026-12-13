@@ -29,11 +29,10 @@ ATLAS_S, ATLAS_M, FIORE, KFA, VR, MINI, MEGA = (
     "i-mega",
 )
 BANIDA, BLING = "i-banida", "i-bling"
-# Every Situação: the list without the filter leaves "Nada a vincular" out.
+# Every Situação: the list without the filter leaves "Produto não encontrado" and "Nada a
+# vincular" out.
 EVERY = ",".join(listings.SITUATIONS)
-EXCLUDED, NO_MATCH, ENDED, UNPUBLISHED, NO_CODE = (
-    "Produto excluído no Bling",
-    "Nenhum produto ativo com esse código",
+ENDED, UNPUBLISHED, NO_CODE = (
     "Anúncio encerrado na loja",
     "Anúncio não publicado na Magalu",
     "Anúncio sem código na loja",
@@ -468,7 +467,7 @@ def test_one_row_per_live_link_and_per_variation_without_one_never_twice(tab):
         f"{ATLAS_S}|shopee|111|1": ("Vinculado", "l1"),
         f"{ATLAS_S}|shopee|222|5": ("Vinculado", "l2"),
         f"{ATLAS_S}|shopee|333|0": ("Vinculado", "l3"),
-        f"{ATLAS_M}|ml|MLB1|": ("Nada a vincular", "l4"),
+        f"{ATLAS_M}|ml|MLB1|": ("Produto não encontrado", "l4"),
         f"{KFA}|amazon|a015|B0FW5VDY42": ("Vinculado", "l8"),
         f"{ATLAS_M}|ml|MLB4|v1": ("Vinculado", "l9"),
         f"{ATLAS_M}|ml|MLB5|": ("Vinculado", "l10"),
@@ -478,10 +477,10 @@ def test_one_row_per_live_link_and_per_variation_without_one_never_twice(tab):
         f"{ATLAS_S}|shopee|111|2": ("Sem vínculo", None),
         # The item whose models were not read has no code yet: unknown, not absent (30/11).
         f"{ATLAS_S}|shopee|666|": ("Sem vínculo", None),
-        f"{KFA}|amazon|a016|B0X": ("Nada a vincular", None),
+        f"{KFA}|amazon|a016|B0X": ("Produto não encontrado", None),
         f"{ATLAS_S}|shopee|999|4": ("Sem vínculo", None),
-        f"{VR}|magalu|dg088-ci-a001-ci|": ("Nada a vincular", None),
-        f"{MEGA}|shopee|131313|": ("Nada a vincular", None),
+        f"{VR}|magalu|dg088-ci-a001-ci|": ("Produto não encontrado", None),
+        f"{MEGA}|shopee|131313|": ("Produto não encontrado", None),
         f"{FIORE}|ml|MLB10|": ("Sem vínculo", None),
     }
     assert {k: (r["situacao"], r["link_id"]) for k, r in rows.items()} == expected
@@ -525,8 +524,9 @@ def test_amazon_magalu_excluded_products_and_the_link_marks(tab):
     assert magalu["estoque_anuncio"] is None and magalu["estoque_fonte"] == "lido"
     assert magalu["sku_anuncio"] == "dg088.ci.a001.ci" and magalu["produto_sku"] is None
     excluded = rows[f"{ATLAS_M}|ml|MLB1|"]
-    assert excluded["situacao"] == "Nada a vincular" and excluded["produto_situacao"] == "E"
-    assert excluded["motivo"] == EXCLUDED
+    # M-812: "Produto excluído no Bling" is "Produto não encontrado" (the screen does not name Bling).
+    assert excluded["situacao"] == "Produto não encontrado" and excluded["produto_situacao"] == "E"
+    assert excluded["motivo"] is None
     assert excluded["produto_sku"] == "velho.sp" and excluded["antes_sku"] == "velho.sp"
     assert excluded["sku_diferente"] is False
     assert rows[f"{ATLAS_M}|ml|MLB4|v1"]["sku_diferente"] is True
@@ -690,10 +690,10 @@ def test_rule_1_the_generic_skus_are_avulso_unless_linked_to_a_live_product():
         ],
         variacoes=[
             variation("v1", ATLAS_S, "shopee", "1", "1", sku_loja="xx1"),
-            # Avulso even with an active product on the code: it is not meant to be linked.
+            # A generic code is "Sem vínculo" even with an active product on it: not meant to be linked.
             variation("v2", ATLAS_S, "shopee", "1", "2", sku_loja="xx1"),
             variation("v5", ATLAS_S, "shopee", "4", "2", sku_loja="xx2"),
-            # Ended at the store and avulso: avulso comes first.
+            # Ended at the store with a generic code: the generic code comes first.
             variation("v3", ATLAS_S, "shopee", "2", "1", sku_loja=" XX-1 ", status="closed"),
             # "xx" and a number, whichever (owner, 30/11: "xx2 a xx13 também são avulso").
             variation("v4", ATLAS_S, "shopee", "3", "1", sku_loja="xx10"),
@@ -708,16 +708,16 @@ def test_rule_1_the_generic_skus_are_avulso_unless_linked_to_a_live_product():
     assert rows == {
         f"{ATLAS_S}|shopee|1|1": ("Vinculado", None),
         f"{ATLAS_S}|shopee|4|1": ("Vinculado", None),
-        f"{ATLAS_M}|ml|MLB1|": ("Avulso", None),
-        f"{ATLAS_M}|ml|MLB2|": ("Avulso", None),
-        f"{ATLAS_S}|shopee|1|2": ("Avulso", None),
-        f"{ATLAS_S}|shopee|4|2": ("Avulso", None),
-        f"{ATLAS_S}|shopee|2|1": ("Avulso", None),
-        f"{ATLAS_S}|shopee|3|1": ("Avulso", None),
-        f"{ATLAS_S}|shopee|3|2": ("Avulso", None),
-        f"{ATLAS_S}|shopee|3|3": ("Avulso", None),
-        f"{MEGA}|shopee|9|": ("Avulso", None),
-        f"{MEGA}|shopee|10|": ("Avulso", None),
+        f"{ATLAS_M}|ml|MLB1|": ("Sem vínculo", None),
+        f"{ATLAS_M}|ml|MLB2|": ("Sem vínculo", None),
+        f"{ATLAS_S}|shopee|1|2": ("Sem vínculo", None),
+        f"{ATLAS_S}|shopee|4|2": ("Sem vínculo", None),
+        f"{ATLAS_S}|shopee|2|1": ("Sem vínculo", None),
+        f"{ATLAS_S}|shopee|3|1": ("Sem vínculo", None),
+        f"{ATLAS_S}|shopee|3|2": ("Sem vínculo", None),
+        f"{ATLAS_S}|shopee|3|3": ("Sem vínculo", None),
+        f"{MEGA}|shopee|9|": ("Sem vínculo", None),
+        f"{MEGA}|shopee|10|": ("Sem vínculo", None),
     }
 
 
@@ -733,7 +733,7 @@ def test_rule_1_only_xx_and_a_number_is_avulso():
         ],
     )
     assert rows == {
-        f"{ATLAS_S}|shopee|1|{n}": ("Nada a vincular", NO_MATCH) for n in range(len(others))
+        f"{ATLAS_S}|shopee|1|{n}": ("Produto não encontrado", None) for n in range(len(others))
     }
     # With an active product they are a row like any other: xx1.ci is xx1 in another sale lot.
     rows = situations(
@@ -747,7 +747,7 @@ def test_rule_1_only_xx_and_a_number_is_avulso():
     assert rows == {
         f"{ATLAS_S}|shopee|1|1": ("Sem vínculo", None),
         f"{ATLAS_S}|shopee|1|2": ("Sem vínculo", None),
-        f"{ATLAS_S}|shopee|1|3": ("Nada a vincular", NO_MATCH),
+        f"{ATLAS_S}|shopee|1|3": ("Produto não encontrado", None),
     }
 
 
@@ -772,7 +772,7 @@ def test_rule_2_a_link_undone_by_hand_stays_sem_vinculo_whatever_else(erp):
             # Not published at Magalu, read by variation.
             variation("m1", poofy, "magalu", "nada-1", None, status="paused"),
             variation("m2", poofy, "magalu", "nada-2", None, status="paused"),
-            # The generic SKU comes first: undone or not, it is "Avulso".
+            # The generic SKU comes first: undone or not, it is "Sem vínculo" ("Avulso" until 12/12).
             variation("v7", ATLAS_S, "shopee", "3", "1", sku_loja="xx1"),
         ],
         # Stage (a): blocked by Magalu, and ML with no code (Shopee's is not read yet: rule 6).
@@ -798,14 +798,14 @@ def test_rule_2_a_link_undone_by_hand_stays_sem_vinculo_whatever_else(erp):
         f"{ATLAS_S}|shopee|1|1": ("Sem vínculo", None, True),
         f"{ATLAS_S}|shopee|1|2": ("Nada a vincular", NO_CODE, False),
         f"{ATLAS_S}|shopee|2|1": ("Sem vínculo", None, True),
-        f"{ATLAS_S}|shopee|2|2": ("Nada a vincular", NO_MATCH, False),
+        f"{ATLAS_S}|shopee|2|2": ("Produto não encontrado", None, False),
         f"{ATLAS_M}|ml|MLB1|": ("Sem vínculo", None, True),
         f"{ATLAS_M}|ml|MLB2|": ("Nada a vincular", ENDED, False),
         f"{MINI}|tiktok|1|1": ("Sem vínculo", None, True),
         f"{MINI}|tiktok|1|2": ("Nada a vincular", ENDED, False),
         f"{poofy}|magalu|nada-1|": ("Sem vínculo", None, True),
         f"{poofy}|magalu|nada-2|": ("Nada a vincular", UNPUBLISHED, False),
-        f"{ATLAS_S}|shopee|3|1": ("Avulso", None, True),
+        f"{ATLAS_S}|shopee|3|1": ("Sem vínculo", None, True),
         f"{VR}|magalu|dg088-ci|": ("Sem vínculo", None, True),
         f"{VR}|magalu|dg088-ci-2|": ("Nada a vincular", UNPUBLISHED, False),
         f"{FIORE}|ml|MLB9|": ("Sem vínculo", None, True),
@@ -816,7 +816,8 @@ def test_rule_2_a_link_undone_by_hand_stays_sem_vinculo_whatever_else(erp):
     assert {r["chave_id"] for r in listed["rows"]} == {k for k, row in got.items() if row[2]}
     assert listed["total"] == 8 and listed["fora_da_lista"] == 7
     unlinked = listings.anuncios(erp, situacao="sem_vinculo")
-    assert unlinked["total"] == 7 and all(r["desfeito_a_mao"] for r in unlinked["rows"])
+    # M-812: the xx1 one too ("Avulso" until 12/12).
+    assert unlinked["total"] == 8 and all(r["desfeito_a_mao"] for r in unlinked["rows"])
 
 
 def test_rule_2_shopee_keeps_the_mark_of_an_ad_with_no_model_on_model_0():
@@ -851,11 +852,11 @@ def test_rule_2_shopee_keeps_the_mark_of_an_ad_with_no_model_on_model_0():
     got = {k: (r["situacao"], r["motivo"], r["desfeito_a_mao"]) for k, r in rows.items()}
     assert got == {
         f"{ATLAS_S}|shopee|1|": ("Sem vínculo", None, True),
-        f"{ATLAS_S}|shopee|2|": ("Nada a vincular", NO_MATCH, False),
-        f"{ATLAS_S}|shopee|3|": ("Nada a vincular", NO_MATCH, False),
+        f"{ATLAS_S}|shopee|2|": ("Produto não encontrado", None, False),
+        f"{ATLAS_S}|shopee|3|": ("Produto não encontrado", None, False),
         f"{MEGA}|shopee|9|": ("Sem vínculo", None, True),
-        f"{MEGA}|shopee|10|": ("Nada a vincular", NO_MATCH, False),
-        f"{FIORE}|ml|MLB9|": ("Nada a vincular", NO_MATCH, False),
+        f"{MEGA}|shopee|10|": ("Produto não encontrado", None, False),
+        f"{FIORE}|ml|MLB9|": ("Produto não encontrado", None, False),
     }
     # The automatic link it had before the person undid it comes with the mark.
     assert rows[f"{ATLAS_S}|shopee|1|"]["antes_sku"] == "velho.sp"
@@ -889,9 +890,9 @@ def test_rule_2_a_mark_left_on_a_link_with_no_live_product_counts_too():
     got = {r["chave_id"]: (r["situacao"], r["motivo"], r["desfeito_a_mao"]) for r in rows}
     assert got == {
         f"{ATLAS_S}|shopee|1|1": ("Sem vínculo", None, True),
-        f"{ATLAS_S}|shopee|1|2": ("Nada a vincular", EXCLUDED, False),
+        f"{ATLAS_S}|shopee|1|2": ("Produto não encontrado", None, False),
         f"{ATLAS_S}|shopee|1|3": ("Vinculado", None, False),
-        f"{ATLAS_S}|shopee|1|4": ("Avulso", None, True),
+        f"{ATLAS_S}|shopee|1|4": ("Sem vínculo", None, True),
         f"{ATLAS_S}|shopee|2|0": ("Sem vínculo", None, True),
     }
 
@@ -948,7 +949,9 @@ def test_rule_3_an_ad_the_store_gave_as_ended_is_nada_a_vincular():
             listing("s2", MEGA, "shopee", "10", sku="dg088.ci", status="paused"),
         ],
     )
-    # v4, v5 and t4 have the code of an active product: without an ended status, "Sem vínculo".
+    # v4, v5 and t4 have the code of an active product: without an ended status, "Sem vínculo" — or,
+    # M-812, "Anúncio desativado" when the store has it deactivated (TikTok's SELLER_DEACTIVATED, the
+    # stage (a) Shopee listing paused, which is UNLIST at the store).
     assert rows == {
         f"{ATLAS_M}|ml|MLB1|": ("Vinculado", None),
         f"{ATLAS_M}|ml|MLB2|": ("Nada a vincular", ENDED),
@@ -959,9 +962,9 @@ def test_rule_3_an_ad_the_store_gave_as_ended_is_nada_a_vincular():
         f"{MINI}|tiktok|1|1": ("Nada a vincular", ENDED),
         f"{MINI}|tiktok|1|2": ("Nada a vincular", ENDED),
         f"{MINI}|tiktok|1|3": ("Nada a vincular", ENDED),
-        f"{MINI}|tiktok|1|4": ("Sem vínculo", None),
+        f"{MINI}|tiktok|1|4": ("Anúncio desativado", None),
         f"{MEGA}|shopee|9|": ("Nada a vincular", ENDED),
-        f"{MEGA}|shopee|10|": ("Sem vínculo", None),
+        f"{MEGA}|shopee|10|": ("Anúncio desativado", None),
     }
 
 
@@ -1019,7 +1022,7 @@ def test_rule_4_a_magalu_ad_that_is_not_published_is_nada_a_vincular():
     assert rows == {
         f"{poofy}|magalu|dg088-ci|": ("Vinculado", None),
         f"{VR}|magalu|dg088-ci|": ("Sem vínculo", None),
-        f"{VR}|magalu|velho-sp|": ("Nada a vincular", EXCLUDED),
+        f"{VR}|magalu|velho-sp|": ("Produto não encontrado", None),
         f"{poofy}|magalu|dg088-ci-3|": ("Nada a vincular", UNPUBLISHED),
         f"{poofy}|magalu|a5|": ("Nada a vincular", UNPUBLISHED),
         f"{poofy}|magalu|a6|": ("Sem vínculo", None),
@@ -1033,9 +1036,9 @@ def test_rule_4_a_magalu_ad_that_is_not_published_is_nada_a_vincular():
         f"{VR}|magalu|a5|": ("Nada a vincular", UNPUBLISHED),
         f"{VR}|magalu|a6|": ("Sem vínculo", None),
         f"{VR}|magalu|a7|": ("Sem vínculo", None),
-        f"{VR}|magalu|nada-pi|": ("Nada a vincular", NO_MATCH),
+        f"{VR}|magalu|nada-pi|": ("Produto não encontrado", None),
         f"{VR}|magalu|a9|": ("Nada a vincular", ENDED),
-        f"{VR}|magalu|a10|": ("Avulso", None),
+        f"{VR}|magalu|a10|": ("Sem vínculo", None),
     }
 
 
@@ -1081,15 +1084,15 @@ def test_rule_5_an_active_product_with_the_code_keeps_the_ad_sem_vinculo():
         f"{ATLAS_S}|shopee|1|1": ("Sem vínculo", None),
         f"{ATLAS_S}|shopee|1|2": ("Sem vínculo", None),
         f"{ATLAS_S}|shopee|1|3": ("Sem vínculo", None),
-        f"{ATLAS_S}|shopee|1|4": ("Nada a vincular", NO_MATCH),
-        f"{ATLAS_S}|shopee|1|5": ("Nada a vincular", NO_MATCH),
-        f"{ATLAS_S}|shopee|1|6": ("Nada a vincular", NO_MATCH),
-        f"{ATLAS_S}|shopee|1|7": ("Nada a vincular", NO_MATCH),
+        f"{ATLAS_S}|shopee|1|4": ("Produto não encontrado", None),
+        f"{ATLAS_S}|shopee|1|5": ("Produto não encontrado", None),
+        f"{ATLAS_S}|shopee|1|6": ("Produto não encontrado", None),
+        f"{ATLAS_S}|shopee|1|7": ("Produto não encontrado", None),
         f"{VR}|magalu|b043-12-20|": ("Sem vínculo", None),
         f"{VR}|magalu|B043-12-20-X|": ("Sem vínculo", None),
         f"{VR}|magalu|dg088-ci|": ("Sem vínculo", None),
-        f"{VR}|magalu|nada-ci|": ("Nada a vincular", NO_MATCH),
-        f"{MEGA}|shopee|dg088ci|": ("Nada a vincular", NO_MATCH),
+        f"{VR}|magalu|nada-ci|": ("Produto não encontrado", None),
+        f"{MEGA}|shopee|dg088ci|": ("Produto não encontrado", None),
     }
 
 
@@ -1118,7 +1121,7 @@ def test_rule_6_an_ad_with_no_code_at_all_is_nada_a_vincular():
         f"{ATLAS_S}|shopee|1|2": ("Nada a vincular", NO_CODE),
         f"{ATLAS_M}|ml|MLB2|": ("Nada a vincular", NO_CODE),
         f"{FIORE}|ml|MLB9|": ("Nada a vincular", NO_CODE),
-        f"{VR}|magalu|nada-ci|": ("Nada a vincular", NO_MATCH),
+        f"{VR}|magalu|nada-ci|": ("Produto não encontrado", None),
         f"{VR}|magalu|--|": ("Nada a vincular", NO_CODE),
     }
 
@@ -1171,7 +1174,7 @@ def test_rule_6_an_ad_whose_variations_were_not_read_yet_stays_sem_vinculo(erp):
         f"{ATLAS_S}|shopee|4|1": ("Nada a vincular", NO_CODE, False),
         f"{ATLAS_S}|shopee|5|": ("Nada a vincular", NO_CODE, False),
         f"{ATLAS_S}|shopee|6|": ("Nada a vincular", ENDED, True),
-        f"{ATLAS_S}|shopee|7|": ("Nada a vincular", NO_MATCH, True),
+        f"{ATLAS_S}|shopee|7|": ("Produto não encontrado", None, True),
         f"{ATLAS_S}|shopee|8|": ("Sem vínculo", None, True),
         f"{MEGA}|shopee|9|": ("Sem vínculo", None, True),
         f"{MEGA}|shopee|10|": ("Nada a vincular", ENDED, True),
@@ -1206,26 +1209,30 @@ def test_rule_7_nothing_to_link_it_to_is_nada_a_vincular_with_the_reason():
         sem_vinculo_lista=[listing("s1", MEGA, "shopee", "9", sku="x1.ci-2")],
     )
     assert rows == {
-        f"{ATLAS_M}|ml|MLB1|": ("Nada a vincular", EXCLUDED),
-        f"{ATLAS_M}|ml|MLB2|": ("Nada a vincular", NO_MATCH),
-        f"{ATLAS_S}|shopee|1|1": ("Nada a vincular", NO_MATCH),
-        f"{KFA}|amazon|a016|B0X": ("Nada a vincular", NO_MATCH),
-        f"{MEGA}|shopee|9|": ("Nada a vincular", NO_MATCH),
+        f"{ATLAS_M}|ml|MLB1|": ("Produto não encontrado", None),
+        f"{ATLAS_M}|ml|MLB2|": ("Produto não encontrado", None),
+        f"{ATLAS_S}|shopee|1|1": ("Produto não encontrado", None),
+        f"{KFA}|amazon|a016|B0X": ("Produto não encontrado", None),
+        f"{MEGA}|shopee|9|": ("Produto não encontrado", None),
     }
 
 
-def test_nada_a_vincular_is_out_of_the_list_and_counted_until_the_situacao_filter_asks(tab):
-    """The scenario has 4 "Nada a vincular": MLB1 (atlas ML, team 2, stock 0), a016 (kfa Amazon, 7),
-    the Magalu kit (VR, team 3, "—") and 131313 (mega Shopee, 2). None has a product in the ERP.
-    666, the item with no code (Atlas Shopee, team 1), is in the list: its models were not read."""
+def test_produto_nao_encontrado_and_nada_a_vincular_are_out_of_the_list_until_the_filter_asks(tab):
+    """The scenario has 4 "Produto não encontrado" (M-812; "Nada a vincular" with the reason "Produto
+    excluído no Bling" or "Nenhum produto ativo com esse código" until 12/12): MLB1 (atlas ML, team
+    2, stock 0), a016 (kfa Amazon, 7), the Magalu kit (VR, team 3, "—") and 131313 (mega Shopee, 2).
+    None has a product in the ERP. 666, the item with no code (Atlas Shopee, team 1), is in the list:
+    its models were not read."""
     default = listings.anuncios(tab)
     assert default["total"] == len(default["rows"]) == 13 and default["fora_da_lista"] == 4
+    assert default["fora_por_situacao"] == {"produto_nao_encontrado": 4, "nada_a_vincular": 0}
     assert f"{ATLAS_S}|shopee|666|" in {r["chave_id"] for r in default["rows"]}
     assert {r["situacao"] for r in default["rows"]} == {"Vinculado", "Sem vínculo"}
 
     def out(**params):
         reply = listings.anuncios(tab, **params)
-        assert all(r["situacao"] != "Nada a vincular" for r in reply["rows"])
+        assert all(r["situacao"] not in listings.OUT_OF_LIST for r in reply["rows"])
+        assert reply["fora_da_lista"] == sum(reply["fora_por_situacao"].values())
         return reply["fora_da_lista"]
 
     # Counted under every other filter of the request.
@@ -1238,14 +1245,15 @@ def test_nada_a_vincular_is_out_of_the_list_and_counted_until_the_situacao_filte
     assert out(estoque_produto="zerado") == 4 and out(estoque_produto="positivo") == 0
     assert out(plataforma="ml", estoque_anuncio="positivo") == 0
     assert out(offset=8, limit=4) == 4  # the page does not change the count
-    # The filter in use: nothing is left out, and they are listed as any other row.
-    only = listings.anuncios(tab, situacao="nada_a_vincular")
+    # The filter in use: nothing is left out, and they are listed as any other row, with no reason
+    # (the screen does not name Bling).
+    only = listings.anuncios(tab, situacao="produto_nao_encontrado")
     assert only["total"] == 4 and only["fora_da_lista"] == 0
-    assert {r["chave_id"]: r["motivo"] for r in only["rows"]} == {
-        f"{ATLAS_M}|ml|MLB1|": EXCLUDED,
-        f"{KFA}|amazon|a016|B0X": NO_MATCH,
-        f"{VR}|magalu|dg088-ci-a001-ci|": NO_MATCH,
-        f"{MEGA}|shopee|131313|": NO_MATCH,
+    assert {r["chave_id"]: (r["situacao"], r["motivo"]) for r in only["rows"]} == {
+        f"{ATLAS_M}|ml|MLB1|": ("Produto não encontrado", None),
+        f"{KFA}|amazon|a016|B0X": ("Produto não encontrado", None),
+        f"{VR}|magalu|dg088-ci-a001-ci|": ("Produto não encontrado", None),
+        f"{MEGA}|shopee|131313|": ("Produto não encontrado", None),
     }
     assert [r["plataforma_nome"] for r in only["rows"]] == [
         "Amazon",
@@ -1253,82 +1261,120 @@ def test_nada_a_vincular_is_out_of_the_list_and_counted_until_the_situacao_filte
         "ML",
         "Shopee",
     ]
-    assert listings.anuncios(tab, situacao="nada_a_vincular", plataforma="ml")["total"] == 1
-    mixed = listings.anuncios(tab, situacao="sem_vinculo,nada_a_vincular")
+    assert listings.anuncios(tab, situacao="produto_nao_encontrado", plataforma="ml")["total"] == 1
+    assert listings.anuncios(tab, situacao="nada_a_vincular")["total"] == 0
+    mixed = listings.anuncios(tab, situacao="sem_vinculo,produto_nao_encontrado")
     assert mixed["total"] == 8 and mixed["fora_da_lista"] == 0
-    for chosen, total in [("vinculado", 9), ("sem_vinculo", 4), ("avulso", 0), (EVERY, 17)]:
+    for chosen, total in [
+        ("vinculado", 9),
+        ("sem_vinculo", 4),
+        ("anuncio_desativado", 0),
+        ("nada_a_vincular", 0),
+        # The old key: its rows are "Sem vínculo" now.
+        ("avulso", 4),
+        (EVERY, 17),
+    ]:
         reply = listings.anuncios(tab, situacao=chosen)
         assert (reply["total"], reply["fora_da_lista"]) == (total, 0), chosen
     # The Excel (todas) follows the same rule.
     sheet = listings.anuncios(tab, todas=True)
     assert sheet["total"] == sheet["limit"] == len(sheet["rows"]) == 13
     assert sheet["fora_da_lista"] == 4
-    assert all(r["situacao"] != "Nada a vincular" and r["motivo"] is None for r in sheet["rows"])
-    asked = listings.anuncios(tab, todas=True, situacao="nada_a_vincular", estoque_anuncio="zerado")
+    assert all(r["situacao"] not in listings.OUT_OF_LIST for r in sheet["rows"])
+    assert all(r["motivo"] is None for r in sheet["rows"])
+    asked = listings.anuncios(
+        tab, todas=True, situacao="produto_nao_encontrado", estoque_anuncio="zerado"
+    )
     assert [(r["anuncio"], r["situacao"], r["motivo"]) for r in asked["rows"]] == [
-        ("dg088-ci-a001-ci", "Nada a vincular", NO_MATCH),
-        ("MLB1", "Nada a vincular", EXCLUDED),
+        ("dg088-ci-a001-ci", "Produto não encontrado", None),
+        ("MLB1", "Produto não encontrado", None),
     ]
-    # The route: the same answer, and the four values fit its filter.
+    # The route: the same answer, and the five values fit its filter.
     with TestClient(create_app(tab.database), base_url="http://127.0.0.1:8765") as c:
         page = c.get("/api/erp-local/anuncios").json()
         assert (page["total"], page["fora_da_lista"]) == (13, 4)
-        page = c.get("/api/erp-local/anuncios", params={"situacao": "nada_a_vincular"}).json()
-        assert (page["total"], page["fora_da_lista"]) == (4, 0)
-        assert page["rows"][0]["motivo"] == NO_MATCH
+        assert page["fora_por_situacao"] == {"produto_nao_encontrado": 4, "nada_a_vincular": 0}
+        page = c.get("/api/erp-local/anuncios", params={"situacao": "produto_nao_encontrado"})
+        assert (page.json()["total"], page.json()["fora_da_lista"]) == (4, 0)
+        assert page.json()["rows"][0]["motivo"] is None
         every = c.get("/api/erp-local/anuncios", params={"situacao": EVERY})
         assert every.status_code == 200 and every.json()["total"] == 17
-        # With room to spare: the screen sends the four when every box of Situação is checked,
-        # and a space after each comma (47 letters) is still the same filter, not a 422.
-        assert len(EVERY) == 44
+        # With room to spare: the screen sends the five when every box of Situação is checked,
+        # and a space after each comma is still the same filter, not a 422.
+        assert len(EVERY) == 79
         spaced = c.get("/api/erp-local/anuncios", params={"situacao": EVERY.replace(",", ", ")})
         assert spaced.status_code == 200
         assert (spaced.json()["total"], spaced.json()["fora_da_lista"]) == (17, 0)
-        too_long = c.get("/api/erp-local/anuncios", params={"situacao": "x" * 81})
+        too_long = c.get("/api/erp-local/anuncios", params={"situacao": "x" * 201})
         assert too_long.status_code == 422
 
 
-def test_the_old_key_sem_produto_still_filters_nada_a_vincular(tab):
-    """The group was "Sem produto" (key `sem_produto`) for a few hours of 30/11: a screen still
-    open with the old script, or a saved address, keeps working. It is not a fifth value."""
-    assert listings.OLD_SITUATIONS == {"sem_produto": "Nada a vincular"}
-    assert "sem_produto" not in listings.SITUATIONS and "sem_produto" not in EVERY
+def test_the_old_keys_sem_produto_and_avulso_still_filter(tab):
+    """The group was "Sem produto" (key `sem_produto`) for a few hours of 30/11, and "Avulso"
+    (`avulso`) had its own box until 12/12 (M-812): a screen still open with the old script, or a
+    saved address, keeps working and never empties the list. They are not values of their own:
+    `sem_produto` is what "Nada a vincular" held then (now also "Produto não encontrado"), and
+    `avulso` is "Sem vínculo"."""
+    assert listings.OLD_SITUATIONS == {
+        "sem_produto": {"Nada a vincular", "Produto não encontrado"},
+        "avulso": {"Sem vínculo"},
+    }
+    for old in listings.OLD_SITUATIONS:
+        assert old not in listings.SITUATIONS and old not in EVERY
 
     def keys(situacao, **params):
         reply = listings.anuncios(tab, todas=True, situacao=situacao, **params)
         assert reply["fora_da_lista"] == 0
         return [r["chave_id"] for r in reply["rows"]]
 
-    new = keys("nada_a_vincular")
-    assert len(new) == 4 and keys("sem_produto") == new == keys("Sem_Produto, nada_a_vincular")
-    assert keys("sem_vinculo,sem_produto") == keys("sem_vinculo,nada_a_vincular")
+    gone = keys("produto_nao_encontrado,nada_a_vincular")
+    assert len(gone) == 4 and keys("sem_produto") == gone == keys("Sem_Produto, nada_a_vincular")
+    assert keys("sem_vinculo,sem_produto") == keys(
+        "sem_vinculo,produto_nao_encontrado,nada_a_vincular"
+    )
     assert keys("sem_produto", plataforma="ml") == [f"{ATLAS_M}|ml|MLB1|"]
+    assert keys("avulso") == keys("sem_vinculo") and len(keys("avulso")) == 4
+    assert keys("vinculado,avulso") == keys("vinculado,sem_vinculo")
     with TestClient(create_app(tab.database), base_url="http://127.0.0.1:8765") as c:
         old = c.get("/api/erp-local/anuncios", params={"situacao": "sem_produto"})
         assert old.status_code == 200
         assert (old.json()["total"], old.json()["fora_da_lista"]) == (4, 0)
-        assert {r["situacao"] for r in old.json()["rows"]} == {"Nada a vincular"}
-        assert [r["chave_id"] for r in old.json()["rows"]] == new
-        both = c.get("/api/erp-local/anuncios", params={"situacao": EVERY + ",sem_produto"})
+        assert {r["situacao"] for r in old.json()["rows"]} == {"Produto não encontrado"}
+        assert [r["chave_id"] for r in old.json()["rows"]] == gone
+        both = c.get("/api/erp-local/anuncios", params={"situacao": EVERY + ",sem_produto,avulso"})
         assert both.status_code == 200 and both.json()["total"] == 17
+        # The old screen sends its four boxes: never an empty list.
+        before = "sem_vinculo,vinculado,avulso,nada_a_vincular"
+        page = c.get("/api/erp-local/anuncios", params={"situacao": before})
+        assert page.status_code == 200 and page.json()["total"] == 13
+        alone = c.get("/api/erp-local/anuncios", params={"situacao": "avulso"})
+        assert alone.status_code == 200 and alone.json()["total"] == 4
 
 
-def test_avulso_stays_in_the_list_and_has_its_own_filter(tab):
+def test_the_avulso_codes_are_sem_vinculo_or_anuncio_desativado(tab):
+    """M-812 item 2: the generic codes (xx1, xx2…) are "Sem vínculo", in its filter; item 3: the one
+    the store has deactivated is "Anúncio desativado"."""
     data = scenario()
-    data["variacoes"].append(variation("v30", ATLAS_S, "shopee", "70", "1", sku_loja="xx1"))
+    data["variacoes"] += [
+        variation("v30", ATLAS_S, "shopee", "70", "1", sku_loja="xx1"),
+        variation("v31", ATLAS_S, "shopee", "71", "1", sku_loja="xx2", status_loja="UNLIST"),
+    ]
     load(tab, **data)
     default = listings.anuncios(tab)
-    assert default["total"] == 14 and default["fora_da_lista"] == 4
-    (loose,) = listings.anuncios(tab, situacao="avulso")["rows"]
-    assert (loose["chave_id"], loose["situacao"]) == (f"{ATLAS_S}|shopee|70|1", "Avulso")
-    assert loose["motivo"] is None and loose["link_id"] is None
-    assert loose["chave_id"] in {r["chave_id"] for r in default["rows"]}
-    assert listings.anuncios(tab, situacao="sem_vinculo")["total"] == 4
+    assert default["total"] == 15 and default["fora_da_lista"] == 4
+    rows = {r["chave_id"]: r for r in default["rows"]}
+    loose, off = rows[f"{ATLAS_S}|shopee|70|1"], rows[f"{ATLAS_S}|shopee|71|1"]
+    assert (loose["situacao"], loose["motivo"], loose["link_id"]) == ("Sem vínculo", None, None)
+    assert (off["situacao"], off["motivo"]) == ("Anúncio desativado", None)
+    assert listings.anuncios(tab, situacao="sem_vinculo")["total"] == 5
+    (only,) = listings.anuncios(tab, situacao="anuncio_desativado")["rows"]
+    assert only["chave_id"] == f"{ATLAS_S}|shopee|71|1"
     assert listings.SITUATIONS == {
-        "vinculado": "Vinculado",
-        "sem_vinculo": "Sem vínculo",
-        "avulso": "Avulso",
-        "nada_a_vincular": "Nada a vincular",
+        "vinculado": {"Vinculado"},
+        "sem_vinculo": {"Sem vínculo"},
+        "anuncio_desativado": {"Anúncio desativado"},
+        "produto_nao_encontrado": {"Produto não encontrado"},
+        "nada_a_vincular": {"Nada a vincular"},
     }
 
 
@@ -1459,7 +1505,7 @@ def test_produto_x_anuncio_rows_and_numbers_per_account(erp):
     )
 
 
-def test_produto_x_anuncio_counts_only_vinculado_among_the_four_situations(erp):
+def test_produto_x_anuncio_counts_only_vinculado_among_the_five_situations(erp):
     add(erp, "dg088.ci", 10)
     add(erp, "xx1", 4)
     load(
@@ -1474,7 +1520,8 @@ def test_produto_x_anuncio_counts_only_vinculado_among_the_four_situations(erp):
             link("a1", "p1", ATLAS_M, "ml", "MLB1", None, external_sku="dg088.ci"),
             # The generic SKU linked to a live product is "Vinculado": it counts.
             link("a2", "px", ATLAS_S, "shopee", "1", "1", external_sku="xx1"),
-            # Avulso, Sem vínculo (dg088.ci is the same product in another lot), Nada a vincular.
+            # Sem vínculo (generic code, and dg088.ci is the same product in another lot) and
+            # Produto não encontrado (no active product has the code "nada").
             link("a3", "e1", ATLAS_S, "shopee", "1", "2", external_sku="xx1"),
             link("a4", "e1", ATLAS_S, "shopee", "1", "3", external_sku="dg088.sp"),
             link("a5", "e1", ATLAS_S, "shopee", "1", "4", external_sku="nada"),
@@ -1484,10 +1531,10 @@ def test_produto_x_anuncio_counts_only_vinculado_among_the_four_situations(erp):
     assert {r["link_id"] or r["anuncio"]: r["situacao"] for r in by_key(erp).values()} == {
         "a1": "Vinculado",
         "a2": "Vinculado",
-        "a3": "Avulso",
+        "a3": "Sem vínculo",
         "a4": "Sem vínculo",
-        "a5": "Nada a vincular",
-        "MLB2": "Avulso",
+        "a5": "Produto não encontrado",
+        "MLB2": "Sem vínculo",
     }
     lines = {r["base"]: r for r in listings.produto_anuncio(erp)["rows"]}
     assert lines["dg088"]["contas"] == {
@@ -1574,9 +1621,9 @@ def test_the_vincular_menu_suggests_on_every_row_that_is_not_vinculado(tab):
     load(tab, **data)
     loose, ended = f"{ATLAS_S}|shopee|70|1", f"{ATLAS_M}|ml|MLB70|"
     rows = by_key(tab)
-    assert (rows[loose]["situacao"], rows[loose]["motivo"]) == ("Avulso", None)
+    assert (rows[loose]["situacao"], rows[loose]["motivo"]) == ("Sem vínculo", None)
     assert (rows[ended]["situacao"], rows[ended]["motivo"]) == ("Nada a vincular", ENDED)
-    # Avulso and Nada a vincular keep the Vincular of a row with no link: one product whose SKU
+    # Sem vínculo and Nada a vincular keep the Vincular of a row with no link: one product whose SKU
     # only differs by the punctuation is suggested, and the search starts from it.
     menu = listings.produtos_para_vincular(tab, chave_id=loose)
     assert menu["sugestao"] == {"id": "px", "sku": "xx.1", "nome": "ERP xx.1"}
@@ -1585,7 +1632,7 @@ def test_the_vincular_menu_suggests_on_every_row_that_is_not_vinculado(tab):
     assert menu["sugestao"]["sku"] == "dg088.ci" and menu["busca_inicial"] == "dg088.ci"
     # No product with the code: no suggestion, the search starts from the first piece of the SKU.
     menu = listings.produtos_para_vincular(tab, chave_id=f"{KFA}|amazon|a016|B0X")
-    assert rows[f"{KFA}|amazon|a016|B0X"]["situacao"] == "Nada a vincular"
+    assert rows[f"{KFA}|amazon|a016|B0X"]["situacao"] == "Produto não encontrado"
     assert menu["sugestao"] is None and menu["busca_inicial"] == "a016" and menu["itens"] == []
     excluded = listings.produtos_para_vincular(tab, chave_id=f"{ATLAS_M}|ml|MLB1|")
     assert excluded["sugestao"] is None and excluded["busca_inicial"] == "velho"

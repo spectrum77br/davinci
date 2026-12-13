@@ -73,7 +73,8 @@ const anuVisibleColumns=()=>ordemLista(ANU_ORDEM).filter(c=>anuColumnShown(c.key
 // Filtros: cada um guarda o que foi DESMARCADO (tudo marcado = sem filtro; nada marcado = nenhuma
 // linha, sem perguntar ao ERP). Plataforma, Contas e Equipes são os botões da barra e também o
 // "Filtrar" dessas colunas no Layout (o mesmo estado). Não ficam guardados: zeram ao recarregar.
-// Só a Situação tem outro "sem filtro" (ANU_NEUTRO): "Nada a vincular" desmarcado, como a lista abre.
+// Só a Situação tem outro "sem filtro" (ANU_NEUTRO): "Produto não encontrado" e "Nada a vincular" desmarcados, como a
+// lista abre (M-812; até 12/12, só o "Nada a vincular").
 const anuFilterNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação',estoque_anuncio:'Estoque anúncio',virtual:'Estoque virtual',estoque_produto:'Estoque produto',estoque_flex:'Estoque Flex',flex:'Flex'};
 const ANU_STOCK=[['negativo','Negativo'],['positivo','Positivo'],['zerado','Zerado']];
 // M-710: as opções do Estoque Flex e do Flex (as chaves do ERP, M-709), em A–Z. São o botão "Filtrar" da barra
@@ -89,15 +90,21 @@ const anuLayoutFilters={plataforma:['plataforma'],conta:['conta'],equipe:['equip
 // Enquanto o mapa não chega, ou com código fora dele: o plataforma_nome do ERP e, sem ele, o código. Até 11/12 era a
 // cópia fixa ANU_PLATFORMS (10 nomes, sem Site; ML "Mercado Livre").
 const anuPlataformaNome=(codigo,...doErp)=>plataformaDoCadastro(codigo)||doErp.find(n=>String(n??'').trim())||String(codigo??'');
-// Situação (30/11): quem decide é o ERP. "Avulso" = SKU genérico ("xx" e um número: xx1, xx2…), não é
-// para vincular; "Nada a vincular" = nada a fazer agora (encerrado na loja, não publicado na Magalu, sem
-// código na loja, produto excluído no Bling, nenhum produto ativo com o código; o ERP diz qual no motivo)
-// e, sem o filtro de Situação, fica fora da lista: o ERP só diz quantos (fora_da_lista). Por isso a caixa
-// "Nada a vincular" abre desmarcada: é esse o "sem filtro" da Situação (nada vai ao ERP e o Layout não
-// acende); com as quatro marcadas, as quatro vão ao ERP e a lista (e o Excel) traz tudo.
-const ANU_NADA='Nada a vincular',ANU_NADA_CHAVE='nada_a_vincular';
-const ANU_SITUACOES=[['sem_vinculo','Sem vínculo'],['vinculado','Vinculado'],['avulso','Avulso'],[ANU_NADA_CHAVE,ANU_NADA]];
-const ANU_NEUTRO={situacao:[ANU_NADA_CHAVE]};
+// Situação (30/11): quem decide é o ERP. "Nada a vincular" = nada a fazer agora (encerrado na loja, não publicado
+// na Magalu, sem código na loja; o ERP diz qual no motivo) e, sem o filtro de Situação, fica fora da lista: o ERP
+// só diz quantos (fora_da_lista). Por isso a caixa "Nada a vincular" abre desmarcada: é esse o "sem filtro" da
+// Situação (nada vai ao ERP e o Layout não acende); com todas marcadas, todas vão ao ERP e a lista (e o Excel)
+// traz tudo.
+// M-812 (12/12/2026): o "Avulso" (xx1, xx2…) saiu — esses anúncios são "Sem vínculo" (ou "Anúncio desativado"). O
+// "Produto excluído no Bling" e o "Nenhum produto ativo com esse código" viraram um texto só, "Produto não
+// encontrado" (a tela não cita o Bling), com opção própria no filtro, que também abre desmarcada e fica fora da
+// lista como o "Nada a vincular". "Anúncio desativado" = sem vínculo e desativado na loja (o ERP decide pelo
+// status da loja), marcado de fábrica.
+const ANU_NADA='Nada a vincular',ANU_NADA_CHAVE='nada_a_vincular',ANU_NAO_ENCONTRADO_CHAVE='produto_nao_encontrado';
+const ANU_SITUACOES=[['sem_vinculo','Sem vínculo'],['vinculado','Vinculado'],['anuncio_desativado','Anúncio desativado'],[ANU_NAO_ENCONTRADO_CHAVE,'Produto não encontrado'],[ANU_NADA_CHAVE,ANU_NADA]];
+const ANU_NEUTRO={situacao:[ANU_NAO_ENCONTRADO_CHAVE,ANU_NADA_CHAVE]};
+// As Situações que ficam fora da lista sem o filtro (os textos que o ERP manda).
+const ANU_FORA_SITUACOES=new Set(['Produto não encontrado',ANU_NADA]);
 let anuOff=Object.fromEntries(Object.keys(anuFilterNames).map(k=>[k,new Set(ANU_NEUTRO[k]||[])]));
 // M-274 (03/12/2026): o "Filtrar" do Código do anúncio e do Código do produto (só no Layout desta aba). A
 // lista de códigos vem do ERP (GET /api/erp-local/anuncios/codigos, até 50 por vez, com a busca da caixa) e o
@@ -211,7 +218,7 @@ function anuEnsure(){
  if(anuLeveEsperando())return;
  const key=anuAsk();
  if(key===anuKey&&anuFrom===anuEpoca())return;
- if(anuNothing()){anuKey=key;anuFrom=anuEpoca();anuSeq++;anuLoading=false;anuError='';anuData={...(anuData||{}),rows:[],total:0,fora_da_lista:0,offset:0,contas_visiveis:[]};return;}
+ if(anuNothing()){anuKey=key;anuFrom=anuEpoca();anuSeq++;anuLoading=false;anuError='';anuData={...(anuData||{}),rows:[],total:0,fora_da_lista:0,fora_por_situacao:null,offset:0,contas_visiveis:[]};return;}
  anuLoad(key);
 }
 async function anuLoad(key){
@@ -332,7 +339,7 @@ function anuStockCell(r){
   :`<span>${esc(text)}</span>`;
  return `<td class="lst-stock${open?' is-open':''}"${anuTip(tip)}><span class="lst-in">${number}${anuMark(marks)}</span></td>`;
 }
-// Código do produto (M-163 itens 1, 4 e 5; até a M-274, "SKU do produto"): fora do "Vinculado" ("Sem vínculo", "Avulso", "Nada a vincular") =
+// Código do produto (M-163 itens 1, 4 e 5; até a M-274, "SKU do produto"): fora do "Vinculado" ("Sem vínculo", "Anúncio desativado", "Produto não encontrado", "Nada a vincular") =
 // "Vincular" (ou "variações não lidas"); "Vinculado" = o SKU, que abre o mesmo menu, com " · manual" ou
 // " · SKU diferente". M-359: por número, o texto é o número (dg054) e a dica, o código vinculado (dg054.ci).
 function anuSkuCell(r){
@@ -530,17 +537,25 @@ function anuBar(){
  const count=anuData||anuError?plural(Number(anuData?.total||0),'anúncio','anúncios'):'Carregando…';
  return lstBar(anuTab,count,atualizarBotao('anuncios',anuData?.contas_visiveis));
 }
-// Os "Nada a vincular" que a busca e os outros filtros trariam, fora da lista enquanto a Situação não
-// filtra. "Mostrar" deixa só "Nada a vincular" marcado na Situação; aí a mesma linha diz o que a lista
-// mostra e "Voltar à lista" devolve a Situação ao de sempre (o "Filtrar" dela no Layout também muda).
-const anuSoFora=()=>anuChecked('situacao').join()===ANU_NADA_CHAVE;
+// Os "Produto não encontrado" e "Nada a vincular" que a busca e os outros filtros trariam, fora da lista enquanto a
+// Situação não filtra (M-812: até 12/12, só o "Nada a vincular"). "Mostrar" deixa só esses dois marcados na
+// Situação; aí a mesma linha diz o que a lista mostra e "Voltar à lista" devolve a Situação ao de sempre (o
+// "Filtrar" dela no Layout também muda). O ERP diz quantos de cada (fora_por_situacao); sem isso, só o total.
+const anuSoFora=()=>[...anuChecked('situacao')].sort().join()===[...ANU_NEUTRO.situacao].sort().join();
+function anuForaPartes(d){
+ const por=d?.fora_por_situacao,n=Number(d?.fora_da_lista||0);
+ if(!por||typeof por!=='object')return `${plural(n,'anúncio','anúncios')} ${n===1?'está':'estão'} fora da lista (produto não encontrado ou nada a vincular)`;
+ const a=Number(por[ANU_NAO_ENCONTRADO_CHAVE]||0),b=Number(por[ANU_NADA_CHAVE]||0);
+ const partes=[a?`${plural(a,'anúncio','anúncios')} com produto não encontrado`:'',b?`${plural(b,'anúncio','anúncios')} sem nada a vincular`:''].filter(Boolean);
+ return `${partes.join(' e ')} ${a+b===1?'está':'estão'} fora da lista`;
+}
 function anuFora(){
- if(anuSoFora())return '<p class="lst-fora" role="note" data-lst-so-fora>Mostrando só os anúncios sem nada a vincular · <button type="button" class="lst-link" data-lst-fora-voltar>Voltar à lista</button></p>';
+ if(anuSoFora())return '<p class="lst-fora" role="note" data-lst-so-fora>Mostrando só os anúncios com produto não encontrado ou sem nada a vincular · <button type="button" class="lst-link" data-lst-fora-voltar>Voltar à lista</button></p>';
  const n=anuFilterOn('situacao')?0:Number(anuData?.fora_da_lista||0);
- return n>0?`<p class="lst-fora" role="note" data-lst-fora>${plural(n,'anúncio','anúncios')} sem nada a vincular ${n===1?'está':'estão'} fora da lista · <button type="button" class="lst-link" data-lst-fora-mostrar>Mostrar</button></p>`:'';
+ return n>0?`<p class="lst-fora" role="note" data-lst-fora>${esc(anuForaPartes(anuData))} · <button type="button" class="lst-link" data-lst-fora-mostrar>Mostrar</button></p>`:'';
 }
 function anuForaMostrar(){
- anuOff.situacao=new Set(ANU_SITUACOES.map(([v])=>v).filter(v=>v!==ANU_NADA_CHAVE));
+ anuOff.situacao=new Set(ANU_SITUACOES.map(([v])=>v).filter(v=>!ANU_NEUTRO.situacao.includes(v)));
  lstFilterChanged(anuTab,'[data-lst-fora-voltar]');
 }
 // A linha do "Mostrar" só volta com a resposta do ERP: até lá o foco fica no Layout.
@@ -1073,9 +1088,9 @@ function anuEnvioNote(envio){
  const porque=ANU_ENVIO[status]||`o envio voltou com "${status}"`,extra=detalhe&&status!=='nao_enviado'?` (${detalhe})`:'';
  return {texto:`O estoque não foi enviado à conta agora: ${porque}${extra}.`,erro:status==='retryable'||status==='fatal'};
 }
-// Vincular num "Nada a vincular": a linha muda na hora, mas a lista de sempre (sem o filtro de Situação)
-// só passa a trazer o anúncio com a cópia nova. A mensagem avisa.
-const ANU_FORA_VINCULADO='O anúncio só entra na lista na próxima leitura da cópia do DaVinci (em até 1 hora); até lá continua contado como sem nada a vincular.';
+// Vincular num "Nada a vincular" ou "Produto não encontrado" (M-812): a linha muda na hora, mas a lista de sempre
+// (sem o filtro de Situação) só passa a trazer o anúncio com a cópia nova. A mensagem avisa.
+const ANU_FORA_VINCULADO='O anúncio só entra na lista na próxima leitura da cópia do DaVinci (em até 1 hora); até lá continua contado fora da lista.';
 async function anuLink(row,item,{focus=false}={}){
  // A linha da cópia é lida antes de a rota responder: até lá a pessoa pode ter trocado de página.
  const copia=anuCopyRow(row.chave_id)||row;
@@ -1083,8 +1098,8 @@ async function anuLink(row,item,{focus=false}={}){
  try{
   const k=row.chave,r=await davinciPost('/api/vinculos/manual',{integration_id:k.integration_id,external_id:k.external_id,variation_id:anuVariation(k.variation_id),product_id:item.id});
   const v=r.vinculo||{},campos=anuLinkedFields(row,v);
-  // Quem decide a lista é o ERP, pela cópia: até a próxima, este anúncio ainda é "Nada a vincular" para ele.
-  const fora=campos.situacao==='Vinculado'&&copia.situacao===ANU_NADA;
+  // Quem decide a lista é o ERP, pela cópia: até a próxima, este anúncio ainda está fora da lista para ele.
+  const fora=campos.situacao==='Vinculado'&&ANU_FORA_SITUACOES.has(copia.situacao);
   campos.venda=await anuVendaLer(row,campos)??ANU_VENDA_VAZIA;
   anuOverlaySet(row,campos,v.updated_at||v.origem_em);
   const envio=anuEnvioNote(r.envio);
@@ -1103,10 +1118,11 @@ async function anuUnlink(row,{focus=false}={}){
    estoque_anuncio:r.estoque_no_anuncio??row.estoque_anuncio};
   campos.situacao=r.situacao||campos.situacao;campos.desfeito_a_mao=!!r.desfeito_a_mao;
   // A rota do DaVinci só conhece "Sem vínculo": sem produto vivo de volta, vale a Situação (e o motivo)
-  // que o ERP deu a este anúncio na cópia ("Avulso", "Nada a vincular"), quando ela não era "Vinculado".
-  // Menos o desfeito à mão que a cópia dava como "Nada a vincular": pela regra do ERP ele fica "Sem
-  // vínculo" (é o que a rota respondeu), à vista, para a pessoa marcar o produto de novo.
-  if(campos.situacao!=='Vinculado'&&copia&&copia.situacao&&copia.situacao!=='Vinculado'&&!(campos.desfeito_a_mao&&copia.situacao===ANU_NADA)){campos.situacao=copia.situacao;campos.motivo=copia.motivo??null;}
+  // que o ERP deu a este anúncio na cópia ("Anúncio desativado", "Produto não encontrado", "Nada a vincular"),
+  // quando ela não era "Vinculado". Menos o desfeito à mão que a cópia deixava fora da lista ("Produto não
+  // encontrado", "Nada a vincular"): pela regra do ERP ele fica "Sem vínculo" (é o que a rota respondeu), à
+  // vista, para a pessoa marcar o produto de novo.
+  if(campos.situacao!=='Vinculado'&&copia&&copia.situacao&&copia.situacao!=='Vinculado'&&!(campos.desfeito_a_mao&&ANU_FORA_SITUACOES.has(copia.situacao))){campos.situacao=copia.situacao;campos.motivo=copia.motivo??null;}
   campos.venda=await anuVendaLer(row,campos)??ANU_VENDA_VAZIA;
   anuOverlaySet(row,campos,v?.updated_at);
   const head=r.acao==='ja_sem_vinculo'?'Este anúncio já estava sem vínculo.':r.acao==='voltou_ao_excluido'?`Vínculo desfeito: o anúncio voltou a ${v?.produto_sku||'o produto excluído'} (produto excluído) e recebe 0.`:'Vínculo desfeito.';

@@ -102,10 +102,11 @@ def _link(identifier, product, store="i1", sku=""):
     }
 
 
-def test_listings_leave_nada_a_vincular_out_and_organize_is_gone(erp):
+def test_listings_leave_produto_nao_encontrado_out_and_organize_is_gone(erp):
     """M-161 (29/11/2026): the Organizar button left the tab; the archived store and Bling are
     out of the list instead of hidden. Since 30/11 the link to an excluded product with no active
-    one on its code is "Nada a vincular": out of the list too, until the Situação filter asks."""
+    one on its code is out of the list too, until the Situação filter asks: "Nada a vincular ·
+    Produto excluído no Bling" until 12/12, "Produto não encontrado" since the M-812."""
     _reference(
         erp,
         products=[
@@ -137,9 +138,10 @@ def test_listings_leave_nada_a_vincular_out_and_organize_is_gone(erp):
         "7": "Vinculado",
     }
     assert listed["fora_da_lista"] == 1
-    (excluded,) = listings.anuncios(erp, todas=True, situacao="nada_a_vincular")["rows"]
-    assert (excluded["link_id"], excluded["situacao"]) == ("5", "Nada a vincular")
-    assert excluded["motivo"] == "Produto excluído no Bling"
+    assert listings.anuncios(erp, todas=True, situacao="nada_a_vincular")["rows"] == []
+    (excluded,) = listings.anuncios(erp, todas=True, situacao="produto_nao_encontrado")["rows"]
+    assert (excluded["link_id"], excluded["situacao"]) == ("5", "Produto não encontrado")
+    assert excluded["motivo"] is None
     assert rows["2"]["sku_diferente"] and not rows["1"]["sku_diferente"]
     with pytest.raises(ERPError, match="Organizar saiu"):
         run(erp, "product.listings.organize", {"states": ["not_in_erp", "archived"]})

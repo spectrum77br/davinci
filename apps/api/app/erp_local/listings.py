@@ -7,16 +7,20 @@ days with no live link (`sem_vinculo_lista`, stage (a) of M-161). Never the same
 archived accounts, Bling, dead links and their variations, variations gone from the store
 (`sumiu_em`) with their links, TikTok drafts and failures.
 
-Situação has four values. "Vinculado" is a live link to a product that was not excluded (inactive,
-outside the ERP and SKU-different ones get stock). The rest has no live link, or its product was
-excluded (the listing gets 0), and `_not_linked` says what is left to do with it: "Avulso" (a
-generic SKU of the loose-item listings, "xx" and a number: not meant to be linked), "Sem vínculo"
-(somebody has to look: a person undid its link by hand, an active product has its code, or its
-code is not known yet because its variations were not read) and "Nada a vincular" (nothing to do
-with it now; `motivo` says why: ended at the store, not published at Magalu, no code at the
-store, product excluded in Bling, no active product with that code). "Nada a vincular" stays out
-of the list unless the Situação filter asks for it (`nada_a_vincular`; `sem_produto`, its key
-until 30/11, is still accepted), and `fora_da_lista` counts the ones left out.
+Situação has five values (M-812, 12/12/2026: "Avulso" is gone; "Produto não encontrado" and
+"Anúncio desativado" are new). "Vinculado" is a live link to a product that was not excluded
+(inactive, outside the ERP and SKU-different ones get stock). The rest has no live link, or its
+product was excluded (the listing gets 0), and `_not_linked` says what is left to do with it: "Sem
+vínculo" (somebody has to look: a person undid its link by hand, an active product has its code,
+its code is not known yet because its variations were not read, or it is a generic SKU of the
+loose-item listings, "xx" and a number — "Avulso" until 12/12), "Anúncio desativado" (one of those,
+but the store has it deactivated: `_deactivated`), "Produto não encontrado" (product excluded in
+Bling, or no active product with that code: the screen does not name Bling) and "Nada a vincular"
+(nothing to do with it now; `motivo` says why: ended at the store, not published at Magalu, no code
+at the store). "Produto não encontrado" and "Nada a vincular" stay out of the list unless the
+Situação filter asks for them (`produto_nao_encontrado`, `nada_a_vincular`; the old keys are still
+accepted: `sem_produto`, the key of both until 30/11, and `avulso`, now "Sem vínculo"), and
+`fora_da_lista` counts the ones left out (`fora_por_situacao`, each one).
 "Organizar" is gone: `listing_hidden` stays as it is, but hides nothing any more.
 
 Nothing here writes: links and the stock cap are DaVinci's, through its own routes. M-709
@@ -56,19 +60,52 @@ CREATE TABLE IF NOT EXISTS listing_hidden (
 # (Cadastros › Contas › Plataforma, M-756), as the ERP's copy has it (erp_local.plataformas). The
 # code (ml, shopee…) stays the key of everything; the name only shows. Until 11/12 they were a fixed
 # list of 10 here (PLATFORMS, without Site, ML as "Mercado Livre").
-LINKED, UNLINKED, LOOSE, NOTHING = "Vinculado", "Sem vínculo", "Avulso", "Nada a vincular"
+LINKED, UNLINKED, NOTHING = "Vinculado", "Sem vínculo", "Nada a vincular"
+DEACTIVATED, NOT_FOUND = "Anúncio desativado", "Produto não encontrado"
 SITUATIONS = {
-    "vinculado": LINKED,
-    "sem_vinculo": UNLINKED,
-    "avulso": LOOSE,
-    "nada_a_vincular": NOTHING,
+    "vinculado": {LINKED},
+    "sem_vinculo": {UNLINKED},
+    "anuncio_desativado": {DEACTIVATED},
+    "produto_nao_encontrado": {NOT_FOUND},
+    "nada_a_vincular": {NOTHING},
 }
-# The filter key of "Nada a vincular" while it was called "Sem produto" (until 30/11): still
-# accepted, the screen no longer sends it.
-OLD_SITUATIONS = {"sem_produto": NOTHING}
+# Old filter keys, still accepted (the screen no longer sends them; a saved address or an old
+# screen may): "sem_produto", the key of "Nada a vincular" until 30/11, when it also held the two
+# reasons that are "Produto não encontrado" now; "avulso" (until 12/12), whose rows are "Sem
+# vínculo" now (M-812 item 2).
+OLD_SITUATIONS = {"sem_produto": {NOTHING, NOT_FOUND}, "avulso": {UNLINKED}}
+# Left out of the list while the Situação filter is off ("sem filtro" of the screen, ANU_NEUTRO).
+OUT_OF_LIST = (NOT_FOUND, NOTHING)
+OUT_KEYS = {NOT_FOUND: "produto_nao_encontrado", NOTHING: "nada_a_vincular"}
 # The generic SKUs of the loose-item listings, on the SKU without punctuation: "xx" and a number
-# (owner, 30/11: "xx1 são avulso", then "xx2 a xx13 também são avulso"). Never linked.
+# (owner, 30/11: "xx1 são avulso", then "xx2 a xx13 também são avulso"). Never linked: "Sem
+# vínculo" (or "Anúncio desativado") whatever else, as "Avulso" was until 12/12.
 AVULSO_SKU = re.compile(r"xx[0-9]+")
+# M-812 item 3: what the store gives as deactivated. Its own status (`status_loja`, ML, Shopee and
+# Amazon, read by variation) when DaVinci has it, else the normalized one (`status`: the stage (a)
+# listing, a link with no variation read; Shopee UNLIST is "paused" there, TikTok's
+# SELLER_DEACTIVATED too, Temu's InActive too, Carrefour's offer off is "inactive"). Magalu is not
+# here: one that is not "active" is "Anúncio não publicado na Magalu" first (rule 4, item 4 of
+# M-812: that one does not change).
+DEACTIVATED_AT_STORE = {
+    "amazon": {"inactive"},
+    "ml": {"paused", "inactive"},
+    "shopee": {"unlist"},
+    # Not read by variation today (anuncios_variacoes.PLATAFORMAS_COLETA), but the collector keeps
+    # their own status the day they are: TikTok's "desativado pelo vendedor", Temu's InActive and
+    # the Carrefour offer off.
+    "tiktok": {"seller_deactivated"},
+    "temu": {"inactive"},
+    "carrefour": {"inactive"},
+}
+DEACTIVATED_NORMALIZED = {
+    "amazon": {"inactive"},
+    "ml": {"paused", "inactive"},
+    "shopee": {"paused"},
+    "tiktok": {"paused"},
+    "temu": {"paused"},
+    "carrefour": {"inactive"},
+}
 # What the store itself gives as ended, as auto_link._MORTO_POR_STATUS (the normalized status;
 # TikTok's raw one): such a listing never gets a new link.
 ENDED, TIKTOK_ENDED = "closed", {"DELETED", "FREEZE", "PLATFORM_DEACTIVATED"}
@@ -77,8 +114,6 @@ PUBLISHED = "active"
 ENDED_REASON = "Anúncio encerrado na loja"
 UNPUBLISHED_REASON = "Anúncio não publicado na Magalu"
 NO_CODE_REASON = "Anúncio sem código na loja"
-EXCLUDED_REASON = "Produto excluído no Bling"
-NO_MATCH_REASON = "Nenhum produto ativo com esse código"
 TEAMS = ["1", "2", "3"]
 DRAFTS = {"DRAFT", "FAILED"}
 PAGE, PAGE_MAX = 100, 500
@@ -306,31 +341,48 @@ def _active_codes(products):
     return {_plain(s) for s in skus} - {""}, {sku_base(s) for s in skus} - {""}
 
 
-def _not_linked(active, account, key, sku, read=None, excluded=False, undone=False, unread=False):
+def _deactivated(platform, read):
+    """M-812 item 3: is the listing deactivated at the store? Its own status when DaVinci read it
+    (`status_loja`), else the normalized one (DEACTIVATED_AT_STORE, DEACTIVATED_NORMALIZED)."""
+    own = str(read.get("status_loja") or "").strip().casefold()
+    if own and platform in DEACTIVATED_AT_STORE:
+        return own in DEACTIVATED_AT_STORE[platform]
+    normalized = str(read.get("status") or "").strip().casefold()
+    return normalized in DEACTIVATED_NORMALIZED.get(platform, ())
+
+
+def _not_linked(active, account, key, sku, read=None, undone=False, unread=False):
     """(situacao, motivo) of a row with no live product: the first rule that fits, in this order.
     `read` is what DaVinci read at the store (the variation, or the stage (a) listing, whose only
-    status is the normalized one); `excluded`, a live link whose product was excluded in Bling;
+    status is the normalized one; a live link whose product was excluded in Bling comes here too);
     `undone`, a link a person undid by hand (the row is `desfeito_a_mao`); `unread`, a row whose
     variations were not read yet (the row is `variacoes_nao_lidas`).
-    1 A generic SKU is "Avulso": "xx" and only digits once the punctuation is out (xx1, XX-2,
-    xx13; not xx, xx1.ci nor axx1). 2 Undone by hand stays "Sem vínculo" whatever its code: the
-    screen says how to bring it back. 3 Ended at the store: TikTok's three ended statuses count in
-    either status field, in any case. 4 Magalu has not published it (a status that is not
-    "active": "inactive" is blocked, "paused" unpublished): DaVinci links it by itself the day
-    Magalu publishes it; with no status known (a live link with no reading) the next rules decide.
-    5 An active product has its code, or is the same product in another sale lot (`sku_base`: the
-    lot comes after a dot, dg116.sp for dg116.ci; "dg116-sp" is not read as a lot): "Sem
-    vínculo", somebody has to look. 6 No code at all: a SKU with nothing left once the punctuation
-    is out (" - " as ""); Magalu's listing number is a code too. Except while its variations were
-    not read: the code is not known yet, not absent, so the row stays "Sem vínculo" (the screen
-    says "variações não lidas" on it). 7 Nothing to link it to."""
+    1 A generic SKU is "Sem vínculo" ("Avulso" until 12/12, M-812 item 2): "xx" and only digits once
+    the punctuation is out (xx1, XX-2, xx13; not xx, xx1.ci nor axx1). 2 Undone by hand stays "Sem
+    vínculo" whatever its code: the screen says how to bring it back. 3 Ended at the store:
+    TikTok's three ended statuses count in either status field, in any case. 4 Magalu has not
+    published it (a status that is not "active": "inactive" is blocked, "paused" unpublished):
+    DaVinci links it by itself the day Magalu publishes it; with no status known (a live link with
+    no reading) the next rules decide. 5 An active product has its code, or is the same product in
+    another sale lot (`sku_base`: the lot comes after a dot, dg116.sp for dg116.ci; "dg116-sp" is
+    not read as a lot): "Sem vínculo", somebody has to look. 6 No code at all: a SKU with nothing
+    left once the punctuation is out (" - " as ""); Magalu's listing number is a code too. Except
+    while its variations were not read: the code is not known yet, not absent, so the row stays
+    "Sem vínculo" (the screen says "variações não lidas" on it). 7 Nothing to link it to: "Produto
+    não encontrado" (product excluded in Bling, or no active product with that code; "Nada a
+    vincular" until 12/12, with the reason).
+    M-812 item 3: every "Sem vínculo" above (1, 2, 5 and 6) is "Anúncio desativado" when the store
+    has it deactivated (_deactivated); "Produto não encontrado" and "Nada a vincular" stay as they
+    are (item 4), and so does "Vinculado" (build)."""
     plain, bases = active
     platform, read = account["plataforma"], read or {}
+
+    def unlinked():
+        return (DEACTIVATED if _deactivated(platform, read) else UNLINKED), None
+
     code = _plain(sku)
-    if AVULSO_SKU.fullmatch(code):
-        return LOOSE, None
-    if undone:
-        return UNLINKED, None
+    if AVULSO_SKU.fullmatch(code) or undone:
+        return unlinked()
     statuses = [str(read.get(k) or "").strip() for k in ("status", "status_loja")]
     if statuses[0].casefold() == ENDED or (
         platform == "tiktok" and any(s.upper() in TIKTOK_ENDED for s in statuses)
@@ -341,10 +393,10 @@ def _not_linked(active, account, key, sku, read=None, excluded=False, undone=Fal
     # Magalu: the listing number is the SKU with "-" (b043-12-20 = b043.12.20).
     codes = {code, _plain(key[2]) if platform == "magalu" else ""} - {""}
     if codes & plain or sku_base(sku) in bases:
-        return UNLINKED, None
+        return unlinked()
     if not codes:
-        return (UNLINKED, None) if unread else (NOTHING, NO_CODE_REASON)
-    return NOTHING, EXCLUDED_REASON if excluded else NO_MATCH_REASON
+        return unlinked() if unread else (NOTHING, NO_CODE_REASON)
+    return NOT_FOUND, None
 
 
 def build(copy):
@@ -393,7 +445,7 @@ def build(copy):
             (LINKED, None)
             if linked
             else _not_linked(
-                active, account, key, listing_sku, variation, bool(product), by_hand, not_read
+                active, account, key, listing_sku, variation, by_hand, not_read
             )
         )
         before = _excluded_sku(product)
@@ -1100,8 +1152,9 @@ def anuncios(
     estoque_de_venda=False,
 ):
     """GET /api/erp-local/anuncios: one page of the tab (or every filtered row, for the Excel).
-    Without the Situação filter the "Nada a vincular" rows are left out and counted in
-    `fora_da_lista` (the ones the other filters of the request would bring).
+    Without the Situação filter the "Produto não encontrado" and "Nada a vincular" rows are left
+    out and counted in `fora_da_lista` (the ones the other filters of the request would bring;
+    `fora_por_situacao`, each one; M-812).
     Código do anúncio / Código do produto (M-269): "so" keeps only the codes of the list (an
     empty list, no row), "menos" every row but those (an empty list, every row).
     M-359: `por_numero` with the tags of Cadastros › Tag de envio (`tags_envio`, the screen reads
@@ -1128,7 +1181,7 @@ def anuncios(
     numbers = by_number["linhas"] if by_number is not None else None
     plataformas, contas, equipes = _choices(plataforma), _choices(conta), _choices(equipe)
     known = {**SITUATIONS, **OLD_SITUATIONS}
-    situations = {known[s] for s in _choices(situacao) if s in known}
+    situations = {name for s in _choices(situacao) if s in known for name in known[s]}
     listing_signs, product_signs = _choices(estoque_anuncio), _choices(estoque_produto)
     virtuals = _choices(virtual)
     flexes, flex_stocks = _choices(flex), _choices(estoque_flex)
@@ -1156,7 +1209,7 @@ def anuncios(
             out["sku_diferente"] = different
         return out
 
-    matched, left_out = [], 0
+    matched, left_out = [], Counter()
     for row, text in zip(built["rows"], built["search"], strict=True):
         if row["integration_id"] not in allowed or (needle and needle not in text):
             continue
@@ -1176,8 +1229,8 @@ def anuncios(
                 continue
         if any((_row_code(row, c, numbers) in codes) != keep for c, keep, codes in code_filters):
             continue
-        if not situacao and row["situacao"] == NOTHING:
-            left_out += 1
+        if not situacao and row["situacao"] in OUT_OF_LIST:
+            left_out[row["situacao"]] += 1
             continue
         matched.append(row)
     if ordem in ORDERS:
@@ -1188,7 +1241,9 @@ def anuncios(
     return {
         "rows": [shown(row) for row in page],
         "total": len(matched),
-        "fora_da_lista": left_out,
+        "fora_da_lista": sum(left_out.values()),
+        # M-812: the ones left out, by Situação (filter key → how many).
+        "fora_por_situacao": {key: left_out[name] for name, key in OUT_KEYS.items()},
         "offset": 0 if todas else offset,
         "limit": len(matched) if todas else limit,
         "plataformas": _platforms(built["accounts"], built["plataformas"]),
