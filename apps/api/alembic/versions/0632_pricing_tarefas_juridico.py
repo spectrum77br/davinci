@@ -20,7 +20,7 @@ CHECKs com as listas de antes (as da 0625).
 ENCADEAMENTO: linear, depois da ponta do main na hora de publicar. Uma ponta só.
 
 Revision ID: 0632_pricing_tarefas_juridico
-Revises: 0631_atendimento_reclamacoes_chamado
+Revises: 0630_anuncios_lixeira
 Create Date: 2026-12-13
 """
 
@@ -32,7 +32,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0632_pricing_tarefas_juridico"
-down_revision: str | None = "0631_atendimento_reclamacoes_chamado"
+down_revision: str | None = "0630_anuncios_lixeira"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

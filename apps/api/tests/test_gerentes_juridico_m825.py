@@ -55,7 +55,7 @@ _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0632_pricing_tarefas_juridico.py"
 REVISAO = "0632_pricing_tarefas_juridico"
 # A ponta do main na hora de publicar (a 0632 vai sempre por cima dela: uma ponta só).
-DOWN = "0631_atendimento_reclamacoes_chamado"
+DOWN = "0630_anuncios_lixeira"
 ADMIN_ONLY = {"code": "admin_only"}
 TUDO = {"view": True, "edit": True, "delete": True}
 LINK_JURIDICO = "/ouvidoria/juridico?aba=gerente&gerente=resumo"
