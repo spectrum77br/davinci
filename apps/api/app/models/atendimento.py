@@ -560,6 +560,12 @@ class AtendimentoReclamacao(Base, TimestampMixin):
     dados: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
+    # M-822 (migration 0631): quando a linha virou chamado na tela Chamados
+    # (services/chamados_atendimento.py, chave CHAMADOS_ATENDIMENTO_ATIVA). Uma vez
+    # só: chamado excluído não volta.
+    chamado_aberto_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class AtendimentoMensagem(Base, TimestampMixin):

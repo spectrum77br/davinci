@@ -44,6 +44,7 @@ from sqlalchemy import Text, and_, cast, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.config import get_settings
 from app.models import (
     BlingOrder,
     Chamado,
@@ -407,11 +408,45 @@ def _robo_atende(ch: Chamado) -> bool:
     de atendida. A regra de 19/09 é deliberada (ver test_chamados_status_aba) e não
     foi mexida aqui, e a decisão de mudar a rota é do Vinicius."""
     # 13/11: o atendimento do Melhor Envio a IA de Chamado responde sozinha.
+    # M-822 (13/12/2026): a reclamação que o robô de reclamações do Atendimento
+    # abriu também — só com a chave CHAMADOS_ATENDIMENTO_ATIVA ligada.
     return (
         ch.canal == "robo"
         or (ch.canal == "manual" and _eh_ml(ch))
         or ch.origem == "melhor_envio"
+        or ia_atende_reclamacao(ch)
     )
+
+
+# M-822 (13/12/2026): a reclamação, mediação, disputa ou devolução do cliente que o
+# Atendimento já lê vira chamado (services/chamados_atendimento.py). O chamado que o
+# ROBÔ abriu se reconhece pelo `origem_ref` "atendimento:<id da linha>"; o de origem
+# Atendimento aberto à mão não tem esse ref e segue as regras de sempre.
+ORIGEM_ATENDIMENTO = "atendimento"
+REF_ATENDIMENTO = "atendimento:"
+
+
+def do_robo_de_reclamacoes(ch: Chamado) -> bool:
+    """Chamado aberto pelo robô de reclamações do Atendimento (M-822)?"""
+    return ch.origem == ORIGEM_ATENDIMENTO and (ch.origem_ref or "").startswith(REF_ATENDIMENTO)
+
+
+def do_robo_de_reclamacoes_sql():
+    """O mesmo, em SQL (o `coalesce` deixa o ref vazio dar FALSE, nunca NULL)."""
+    return (Chamado.origem == ORIGEM_ATENDIMENTO) & func.coalesce(Chamado.origem_ref, "").like(
+        f"{REF_ATENDIMENTO}%"
+    )
+
+
+def atendimento_ativa() -> bool:
+    """A chave CHAMADOS_ATENDIMENTO_ATIVA (M-822). Desligada: nenhum chamado nasce
+    e a IA não responde os que o robô abriu."""
+    return bool(get_settings().chamados_atendimento_ativa)
+
+
+def ia_atende_reclamacao(ch: Chamado) -> bool:
+    """A IA de Chamado atende sozinha este chamado do robô de reclamações (M-822)?"""
+    return do_robo_de_reclamacoes(ch) and atendimento_ativa()
 
 
 class ChamadoError(Exception):

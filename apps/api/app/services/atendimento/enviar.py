@@ -943,6 +943,13 @@ async def _destino_reclamacao(
     """
     if origem != ORIGEM_HUMANO:
         raise EnvioRecusado(RECUSA_AUTO_DESLIGADO, MOTIVO_RECLAMACAO_SO_PESSOA)
+    # M-822 (13/12/2026): a reclamação que virou chamado aberto pelo robô de
+    # reclamações é respondida pela tela Chamados — os dois não respondem o mesmo
+    # caso. Só com a chave CHAMADOS_ATENDIMENTO_ATIVA.
+    from app.services import chamados_atendimento  # lazy: importa os Chamados
+
+    if await chamados_atendimento.conversa_respondida_nos_chamados(session, conversa.id):
+        raise EnvioRecusado(RECUSA_CONVERSA_BLOQUEADA, chamados_atendimento.RECUSA_NO_ATENDIMENTO)
     if conversa.plataforma != "ml":
         raise EnvioRecusado(
             RECUSA_SOMENTE_LEITURA,

@@ -145,6 +145,7 @@ from app.services import chamados as svc
 from app.services import (
     chamado_frete_ml,
     chamados_adspower,
+    chamados_atendimento,
     chamados_atualizar,
     chamados_devolucao,
     chamados_devolucao_sync,
@@ -963,7 +964,13 @@ async def fechar_encerrados_parados(
         }
         for relogio, r in rodada
     ]
-    resumo = {"ativo": bool(ativo), "total": len(candidatos), "rodada": len(rodada), "fechados": 0, "falhas": 0}
+    resumo = {
+        "ativo": bool(ativo),
+        "total": len(candidatos),
+        "rodada": len(rodada),
+        "fechados": 0,
+        "falhas": 0,
+    }
     if not ativo:
         logger.info("chamados_fechar_encerrado_previa", total=len(candidatos), lista=lista)
         return resumo
@@ -4193,8 +4200,17 @@ def _trabalho_do_cerebro(plataforma: str | None, canais: list[str]):
     # 25/09 (296550): Encerrado não cega a IA quando a plataforma fala DEPOIS do
     # encerramento — o `resolver` dela é só sugestão e o caso pode seguir vivo.
     falou_depois = rec.c.ult > Chamado.status_plataforma_at
+    # M-822 (13/12/2026): o chamado que o robô de reclamações do Atendimento abriu
+    # entra também no canal `api` (o claim do ML) — só com a chave ligada. Desligada,
+    # a IA não pega a resposta nova de nenhum deles; o de origem Atendimento aberto à
+    # mão segue a regra de sempre.
+    robo_reclamacoes = svc.do_robo_de_reclamacoes_sql()
+    if svc.atendimento_ativa():
+        canal_da_ia = or_(Chamado.canal.in_(canais), robo_reclamacoes & (Chamado.canal == "api"))
+    else:
+        canal_da_ia = Chamado.canal.in_(canais) & ~robo_reclamacoes
     ramo_resposta = (
-        Chamado.canal.in_(canais)
+        canal_da_ia
         & or_(~encerrado, falou_depois)
         & nao_fechado_por_gente
         & resposta_nova
@@ -4437,6 +4453,23 @@ async def agent_analise(
     # antes de gravar a análise (que consome a instrução)
     com_instrucao = _instrucao_pendente(await _mensagens_do_caso(session, ch)) is not None
     assumido: ChamadoMensagem | None = None
+    # M-822 (13/12/2026): no chamado do robô de reclamações do Atendimento a IA não
+    # responde com a chave desligada nem em loja em `observar` (quem responde é o
+    # Duoke/Seller Center — o Atendimento já recusa até pessoa ali). A decisão vira
+    # `humano`: a análise fica gravada (a IA não acorda de novo pela mesma fala) e
+    # uma pessoa vê o porquê no histórico.
+    if body.acao == "responder" and svc.do_robo_de_reclamacoes(ch):
+        motivo = await chamados_atendimento.motivo_ia_nao_responde(session, ch)
+        if motivo:
+            session.add(
+                svc.registrar_sistema(ch, f"A IA de Chamado não respondeu: {motivo}")
+            )
+            logger.info(
+                "chamado_atendimento_ia_recusada", chamado_id=str(ch.id), motivo=motivo
+            )
+            body = body.model_copy(
+                update={"acao": "humano", "texto_replica": None, "reanexar_abertura": False}
+            )
     # 25/09 (Vinicius, 296550: "a IA consegue responder pela própria API?"): no
     # canal `api` do Mercado Livre, com instrução de PESSOA, a IA responde direto
     # na reclamação (mesmo envio da Réplica manual). Sem instrução, segue só
@@ -4452,6 +4485,9 @@ async def agent_analise(
         # Envio a IA responde SEM esperar instrução — sai pelo mesmo envio da
         # Réplica da aba (POST do atendimento no ME).
         or ch.origem == "melhor_envio"
+        # M-822 (13/12/2026): na reclamação do ML que o robô de reclamações abriu, a
+        # IA responde SEM esperar instrução, pela mediação — só com a chave ligada.
+        or (svc.ia_atende_reclamacao(ch) and ch.canal == "api" and svc._eh_ml(ch))
     )
     if body.acao == "responder" and ch.canal != "robo" and not via_api:
         # Réplica de robô só sai pelo robô de browser (Tuta no ML; Seller Center

@@ -115,6 +115,12 @@ class Settings(BaseSettings):
     # log `chamados_fechar_encerrado_previa` (o dono quer ver o total antes).
     # Ligar: CHAMADOS_FECHAR_ENCERRADO_ATIVO=true no .env.
     chamados_fechar_encerrado_ativo: bool = False
+    # M-822 (13/12/2026): a reclamação, mediação, disputa ou devolução do cliente
+    # que o Atendimento já lê (ML, Shopee, TikTok) vira chamado em Robô na tela
+    # Chamados, e a IA de Chamado responde (services/chamados_atendimento.py). Nasce
+    # DESLIGADA: desligada, nenhum chamado nasce e a IA não responde os que nasceram.
+    # Ligar: CHAMADOS_ATENDIMENTO_ATIVA=true no .env.
+    chamados_atendimento_ativa: bool = False
 
     # Amazon envio próprio: transportadora "MelhorEnvio" → "Correios"
     # (16/11/2026, Eduardo; services/amazon_transportadora). A integração do

@@ -1448,6 +1448,17 @@ async def atendimento_reclamacoes(
         except Exception as exc:  # noqa: BLE001 — o ML já foi gravado
             logger.error("atendimento_devolucoes_falhou", err=type(exc).__name__)
             resumo["devolucoes"] = {"erro": type(exc).__name__}
+        # M-822 (13/12/2026): a reclamação lida vira chamado na tela Chamados — só
+        # banco, só com a chave CHAMADOS_ATENDIMENTO_ATIVA (nasce desligada).
+        if s.chamados_atendimento_ativa:
+            from app.services import chamados_atendimento  # lazy: importa os Chamados
+
+            try:
+                async with _db.SessionLocal() as session:
+                    resumo["chamados"] = await chamados_atendimento.rodada(session, agora=agora)
+            except Exception as exc:  # noqa: BLE001 — as reclamações já foram gravadas
+                logger.error("chamados_atendimento_falhou", err=type(exc).__name__)
+                resumo["chamados"] = {"erro": type(exc).__name__}
     except Exception as exc:  # noqa: BLE001
         logger.error("atendimento_reclamacoes_falhou", err=type(exc).__name__)
         return None
