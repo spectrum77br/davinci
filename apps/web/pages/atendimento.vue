@@ -104,7 +104,9 @@ const CONTAS_DO_ATENDIMENTO = '/cadastros/atendimento-contas'
 // Vendas › Gerente, com a lista PRÓPRIA do Atendimento (area = 'atendimento'). Quem vê: quem vê o
 // Atendimento — a chave `atendimento` do /me, a mesma que abre esta página (middleware/atendimento.ts)
 // e a do Gerente (lib/gerentes.ts; o servidor confere de novo). Incluir, editar e excluir, só o
-// administrador. O endereço é ?tab=gerente&gerente=tarefas|resumo (o link do sino abre o Resumo).
+// administrador. O endereço é ?tab=gerente&gerente=tarefas|resumo|chamados (o link do sino abre o Resumo).
+// M-823 (Eduardo 12/12/2026): o Gerente inteiro (Tarefas, Resumo e Chamados) é SÓ do administrador; quem não é
+// não vê a aba e a tela abre na 1ª que ele vê (a Caixa).
 const ABA_GERENTE_NA_TELA = true
 const ABAS: { value: Aba; label: string }[] = [
   { value: 'gerente', label: 'Gerente' },
@@ -144,10 +146,12 @@ const agora = useRelogio()
 // tipo administrador" — administrador = perfil Administrador no cadastro de usuários. As permissões
 // `atendimento_email_*` não abrem mais a aba; a Caixa do Atendimento não muda.
 const veAbaEmail = computed(() => ehAdmin.value)
-function abasDe(veEmail: boolean) {
-  return ABAS.filter((a) => (a.value !== 'mail' || veEmail) && (a.value !== 'gerente' || ABA_GERENTE_NA_TELA))
+// M-823: a aba Gerente, só o administrador.
+const veAbaGerente = computed(() => ABA_GERENTE_NA_TELA && ehAdmin.value)
+function abasDe(veEmail: boolean, veGerente: boolean) {
+  return ABAS.filter((a) => (a.value !== 'mail' || veEmail) && (a.value !== 'gerente' || veGerente))
 }
-const abasVisiveis = computed(() => abasDe(veAbaEmail.value))
+const abasVisiveis = computed(() => abasDe(veAbaEmail.value, veAbaGerente.value))
 // A aba que abre ao entrar (M-798, 11/12/2026): a pedida no ?tab= (se a pessoa a vê); um ?tab=
 // antigo ou inválido, ou um ?conversa= sem ?tab=, abre a Caixa (como antes); sem nenhum dos
 // dois, a 1ª aba que a pessoa vê — o Gerente.
@@ -165,9 +169,11 @@ function abaInicial(abas: { value: Aba }[], tab: string, conversa: string | null
 // inválido (humano, banco, manual, automaticas; mail para quem não é admin) cai na Caixa.
 const abaQuery = typeof route.query.tab === 'string' ? route.query.tab : ''
 const conversaQuery = typeof route.query.conversa === 'string' && route.query.conversa ? route.query.conversa : null
-const aba = ref<Aba>(abaInicial(abasDe(veAbaEmail.value), abaQuery, conversaQuery))
-// M-730: a sub-aba do Gerente (Tarefas | Resumo) no endereço; fora do Gerente o ?gerente= sai.
-const gerenteAba = ref<'tarefas' | 'resumo'>(route.query.gerente === 'resumo' ? 'resumo' : 'tarefas')
+const aba = ref<Aba>(abaInicial(abasDe(veAbaEmail.value, veAbaGerente.value), abaQuery, conversaQuery))
+// M-730: a sub-aba do Gerente (Tarefas | Resumo | Chamados, M-823) no endereço; fora do Gerente o ?gerente= sai.
+const gerenteAba = ref<'tarefas' | 'resumo' | 'chamados'>(
+  route.query.gerente === 'resumo' || route.query.gerente === 'chamados' ? route.query.gerente : 'tarefas',
+)
 // M-731: a aba "Contas e modo" virou Cadastros › Atendimento › Contas.
 if (abaQuery === 'lojas') void navigateTo({ path: CONTAS_DO_ATENDIMENTO }, { replace: true })
 const selecionada = ref<string | null>(aba.value === 'mail' ? null : conversaQuery)
@@ -1031,6 +1037,10 @@ watch(barraDeLojasNaTela, (v) => {
 watch(veAbaEmail, (v) => {
   if (!v && aba.value === 'mail') aba.value = 'caixa'
 })
+// M-823: o mesmo com a aba Gerente (só o administrador).
+watch(veAbaGerente, (v) => {
+  if (!v && aba.value === 'gerente') aba.value = 'caixa'
+})
 watch(emailNaCaixa, (id) => {
   if (iniciou && id) void carregarModelos()
 })
@@ -1402,7 +1412,7 @@ watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
     <LazyAtendimentoMetricas v-if="aba === 'metricas'" />
     <LazyAtendimentoAbaGarantia v-if="aba === 'garantia'" />
     <!-- M-730: Atendimento › Gerente (Tarefas e Resumo, a lista própria do Atendimento) -->
-    <GerenteArea v-if="aba === 'gerente'" v-model:aba="gerenteAba" area="atendimento" />
+    <GerenteArea v-if="aba === 'gerente' && veAbaGerente" v-model:aba="gerenteAba" area="atendimento" />
     </div>
   </div>
 </template>

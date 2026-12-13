@@ -35,14 +35,10 @@ export default defineNuxtRouteMiddleware(async (to) => {
   )
   const temControle = perms.controle_estoque?.view === true
   const temEstoque = auth.user?.erp_movimentacao === true || auth.user?.erp_produtos === true
-  // Eduardo 12/12/2026 ("é pra aparecer só movimentação em estoque pra eles"): o quadro do Gerente do Estoque só
-  // para quem tem a caixinha "Estoque — aba Gerente" do grupo — a mesma regra de lib/gerentes.ts
-  // (veOGerenteDoEstoque) para quem não é administrador.
-  const temGerenteDoEstoque = temEstoque && perms.estoque_gerente?.view === true
   const temOperacao = auth.user?.status === 'active' && (auth.user.role === 'admin' || temControle)
   const host = typeof useRequestURL === 'function' ? useRequestURL().hostname : ''
   const portalEstoque = /^(?:www\.)?gestaoestoque\.com$/i.test(host)
-  // M-724: o Pedidos de consulta (erp_pedidos) abre também o Gerente da Pedidos (o quadro /gerente).
+  // M-724: o Pedidos de consulta (erp_pedidos) abre a tela Pedidos (o Gerente dela é só do administrador desde a M-823).
   const temPedidosConsulta = !portalEstoque && auth.user?.erp_pedidos === true
   const temPedidos = temOperacao || temPedidosConsulta
   // 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"; "para amanha ja trabalharem no
@@ -68,15 +64,9 @@ export default defineNuxtRouteMiddleware(async (to) => {
     // liberada no grupo (nf_faturador), e essa pessoa já não cai neste desvio (hasOtherGrant).
     // M-258: quem tem a aba Movimentação (erp_movimentacao) ou a Produtos (erp_produtos) também abre o Estoque.
     && !(temEstoque && to.path === '/erp-produtos')
-    // M-718: a aba Gerente do Estoque é a página /gerente num quadro dentro do Estoque; sem isto o
-    // quadro abriria a tela do operador (o Controle de Estoque dentro do Estoque). Eduardo 12/12: só com a
-    // caixinha do Gerente (sem ela, o endereço /gerente leva à tela da pessoa, como qualquer outro).
-    // M-724: e o quadro do Gerente da Pedidos para quem consulta a Pedidos. Eduardo 12/12: cada um libera só o
-    // quadro da SUA área. Antes, o Pedidos de consulta (que todo o pessoal do estoque tem no /me) abria também o
-    // /gerente?area=estoque sem a caixinha: a página dizia "Sem acesso", mas não voltava à tela da pessoa.
-    && !(/^\/gerente\/?$/.test(to.path) && (
-      (temGerenteDoEstoque && to.query?.area === 'estoque')
-      || (temPedidosConsulta && to.query?.area === 'pedidos')))
+    // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador. Saiu daqui a exceção do /gerente (o quadro do
+    // Gerente do Estoque com a caixinha e o da Pedidos do Pedidos de consulta, M-718/M-724): quem não é
+    // administrador e abre /gerente vai para a tela dele, como qualquer outro endereço.
     && !(temPedidos && to.path === '/erp-pedidos')
     && !(!temControle && to.path === '/403')
     && !to.path.startsWith('/login')

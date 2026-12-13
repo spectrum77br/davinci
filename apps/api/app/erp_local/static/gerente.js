@@ -14,6 +14,10 @@
 // estoque_gerente, desligada de fábrica), pelo /me que o ERP já leu (nivel.js, erpPessoaDe). Sem a caixinha, a
 // fileira fica sem o Gerente e a tela abre na 1ª aba que a pessoa tem (a Movimentação, para o pessoal do estoque).
 // Incluir, editar e excluir continuam só do administrador (a tela da Vendas e as rotas).
+// M-823 (Eduardo 12/12/2026): o Gerente INTEIRO (Tarefas, Resumo e Chamados) é SÓ do administrador, em todas as telas.
+// No ERP, só o nível completo (o administrador liberado) vê o Gerente do Estoque e o da Pedidos; o nível restrito
+// (Movimentação, Produtos e o Pedidos de consulta) não vê mais, com ou sem a caixinha (que saiu do cadastro de grupos).
+// A sub-aba Chamados mora na página /gerente (components/GerenteArea.vue): ?aba=chamados.
 //
 // O quadro NÃO fica dentro do #content: o ERP redesenha o #content inteiro (a cada minuto, a cada clique) e um
 // quadro redesenhado recarrega a página. Ele mora em #gerente-moldura, logo depois do #content, e só aparece com
@@ -65,7 +69,7 @@ function gerenteVisivel(area){
  // (a subaba da Pedidos mora no pedidos2.js)
  if(gerenteAreaDe(area)==='pedidos'&&typeof pvNaTela!=='function')return false;
  if(erpNivel==='completo')return erpAtrasDoPortao();
- if(erpNivel==='movimentacao')return gerenteAreaDe(area)==='pedidos'?erpPessoa?.gerentePedidos===true:erpPessoa?.gerente===true;
+ // M-823: o nível restrito (quem não é administrador) não vê o Gerente (o servidor dá 403 admin_only).
  return false;
 }
 // A do Estoque (listings-tab.js, product-movement.js e as de antes da M-724).
@@ -126,7 +130,8 @@ window.addEventListener('resize',()=>gerenteAltura());
 // Abre o Gerente da área (Estoque › Gerente ou, M-724, Pedidos › Gerente) na sub-aba pedida (o sino). Com o
 // nível ainda lendo, espera por ele.
 async function gerenteAbrir(aba,area=GERENTE_AREA){
- aba=aba==='resumo'?'resumo':'tarefas';area=gerenteAreaDe(area);
+ // M-823: + a sub-aba Chamados.
+ aba=aba==='resumo'||aba==='chamados'?aba:'tarefas';area=gerenteAreaDe(area);
  if(erpNivel===null){erpNivelDecidido.then(n=>{if(n!=='nenhum')gerenteAbrir(aba,area);});return;}
  if(!gerenteVisivel(area))return;
  // Um cadastro de produto aberto com alteração: a mesma pergunta do "abrir produto" (product-details.js,
@@ -162,5 +167,5 @@ window.addEventListener('message',e=>{
 // (#orders…), o Gerente da Pedidos.
 document.addEventListener('DOMContentLoaded',()=>{
  const aba=new URLSearchParams(location.search).get('gerente');
- if(aba==='resumo'||aba==='tarefas')gerenteAbrir(aba,location.hash.startsWith('#orders')?'pedidos':GERENTE_AREA);
+ if(aba==='resumo'||aba==='tarefas'||aba==='chamados')gerenteAbrir(aba,location.hash.startsWith('#orders')?'pedidos':GERENTE_AREA);
 },{once:true});

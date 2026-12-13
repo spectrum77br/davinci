@@ -81,10 +81,11 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
       // Estoque › aba Produtos só para consultar (05/12/2026): só o view vale, e só nas tags de
       // estoque da pessoa. Mesmo nome em apps/api/app/schemas/permissions.py.
       'estoque_produtos',
-      // Estoque › aba Gerente (Eduardo 12/12/2026: "Em estoque é pro pessoal ver só movimentação"): só o view vale,
-      // para quem não é administrador e já abre o Estoque (Movimentação ou Produtos). Nasce desligada. Mesmo nome em
-      // apps/api/app/schemas/permissions.py.
-      'estoque_gerente',
+      // M-823 (Eduardo 12/12/2026: o Gerente é só do administrador): saíram daqui as caixinhas que só abriam o
+      // Gerente — 'estoque_gerente' ("Estoque — aba Gerente", de 12/12) e 'tabela_precos_tarefas' ("Vendas —
+      // Tarefas") —, porque não abrem mais nada ("caixinha que a tela mostra e o código ignora é defeito"). O tipo e o
+      // rótulo ficam, e o que está gravado nos grupos e nas pessoas também (o cadastro de grupos devolve as telas do
+      // servidor como vieram: nada se perde ao gravar). Como a 'atendimento', fora desta lista.
       // Operação › Pedidos só para consultar (09/12/2026, Marco): só o view vale, para quem não é
       // administrador e tem tag de estoque; a pessoa vê os pedidos das suas tags e das lojas da
       // sua equipe. Mesmo nome em apps/api/app/schemas/permissions.py.
@@ -98,9 +99,6 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
       'tabela_precos',
       'tabela_precos_contas',
       'tabela_precos_produtos',
-      // Tarefas (M-218, 01/12/2026): só o view vale; criar, editar e excluir são
-      // só de administrador. Mesmo nome em apps/api/app/schemas/permissions.py.
-      'tabela_precos_tarefas',
       'tabela_precos_concorrencia',
       'tabela_precos_todas_contas',
       'margem',
@@ -218,8 +216,9 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   // a aba Gerente (Tarefas e Resumo do Estoque) a quem já abre o Estoque; sem ela, o Estoque abre direto na
   // Movimentação (ou na 1ª aba que a pessoa tem). Editar e Excluir ninguém lê: incluir, editar e excluir tarefa é só
   // do administrador, que vê o Gerente sempre.
-  estoque_gerente:
-    'Estoque — aba Gerente (Ver: a aba Gerente do Estoque, com Tarefas e Resumo, para quem já abre o Estoque pela Movimentação ou pela aba Produtos · Editar e Excluir: nada a mais · incluir, editar e excluir tarefa: só o administrador, que vê sempre)',
+  // M-823 (12/12/2026): a caixinha saiu do cadastro de grupos (o Gerente é só do administrador); o rótulo fica para o
+  // "deixa de ter" de quem ainda a tem gravada.
+  estoque_gerente: 'Estoque — aba Gerente (saiu em 13/12/2026: o Gerente é só do administrador; não abre mais nada)',
   // 11/12/2026 (dono: "acesso tem que valer no cadastro de grupos"; e, na alteração de produto do pedido, "a do
   // Marco"): o texto diz o que o servidor faz com cada caixinha. Ver abre a tela (services/erp_acesso.ve_pedidos);
   // Editar e Excluir ninguém lê; alterar, incluir e tirar produto do pedido é da EQUIPE, não da caixinha
@@ -238,7 +237,8 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   // M-529 (06/12/2026): a sub-aba Produtos saiu; a permissão continua (a leitura do cadastro, as fotos e o MEGA do
   // Estoque › Produtos dependem dela), como a da Concorrência diz o que sobrou.
   tabela_precos_produtos: 'Vendas — Produtos (a sub-aba saiu em 06/12/2026: vale para o cadastro, as fotos e o MEGA do Estoque › Produtos)',
-  tabela_precos_tarefas: 'Vendas — Tarefas',
+  // M-823: saiu do cadastro de grupos (o Gerente da Vendas é só do administrador).
+  tabela_precos_tarefas: 'Vendas — Tarefas (saiu em 13/12/2026: o Gerente é só do administrador; não abre mais nada)',
   tabela_precos_concorrencia: 'Vendas — Concorrência (a aba saiu em 13/11/2026: esta permissão não abre mais nada)',
   margem: 'Margem',
   conciliacao: 'Conciliação — pedido × financeiro das contas (view) e marcar/finalizar (edit)',

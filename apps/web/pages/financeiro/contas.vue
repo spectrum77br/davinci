@@ -47,8 +47,9 @@ const ehConsorcio = computed(() => route.params.aba === 'consorcio')
 const aba = computed<TipoConta>(() => (route.params.aba === 'receber' ? 'receber' : 'pagar'))
 // M-728: a sub-aba do Gerente é a do endereço (o F5, o sino e o sino com a página já aberta);
 // escolher outra grava no endereço.
-const gerenteAba = computed<'tarefas' | 'resumo'>({
-  get: () => (route.query.gerente === 'resumo' ? 'resumo' : 'tarefas'),
+// M-823: + a sub-aba Chamados (os chamados de origem Contas).
+const gerenteAba = computed<'tarefas' | 'resumo' | 'chamados'>({
+  get: () => (route.query.gerente === 'resumo' || route.query.gerente === 'chamados' ? route.query.gerente : 'tarefas'),
   set: (g) => {
     if (route.query.gerente !== g) void router.replace({ query: { ...route.query, gerente: g } })
   },
@@ -72,7 +73,7 @@ onMounted(() => tirarOGerente(ehGerente.value))
     <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Contas</h1>
     <!-- M-805: a fileira aparece mesmo com uma aba só (quem só vê o Consórcio sabe onde está). -->
     <RouteTabs :tabs="TABS_CONTAS" mesmo-com-uma />
-    <!-- M-728: o Gerente (Tarefas | Resumo, a lista da Contas); M-805: o Consórcio; Pagar e Receber,
+    <!-- M-728: o Gerente (Tarefas | Resumo | Chamados, a lista da Contas); M-805: o Consórcio; Pagar e Receber,
          a tabela. -->
     <GerenteArea v-if="ehGerente" v-model:aba="gerenteAba" area="contas" />
     <ContasConsorcio v-else-if="ehConsorcio" />

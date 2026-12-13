@@ -1,41 +1,55 @@
 <script setup lang="ts">
 // Gerentes (M-718, 10/12/2026, Prévia 132): a aba "Gerente" fora da Vendas, com as sub-abas
 // Tarefas | Resumo da Vendas (a mesma tela: PrecosTarefas e PrecosResumo) e a lista PRÓPRIA da área
-// (`area` nas rotas). Quem vê: lib/gerentes.ts (a permissão de cada pedido; o servidor confere de
+// (`area` nas rotas). Quem vê: lib/gerentes.ts (M-823: só o administrador; o servidor confere de
 // novo). Incluir, editar e excluir: só o administrador, como na Vendas (os componentes).
+// M-823 (Eduardo 12/12/2026): + a sub-aba "Chamados" depois de Tarefas | Resumo, nas áreas do mapa
+// (lib/gerentes.ts, ORIGENS_DO_GERENTE): a tabela da tela Chamados (ChamadosPainel, modo 'gerente')
+// só com as origens da área, e o "+ Abrir chamado" com a origem da área já marcada.
 import { computed, ref, watch } from 'vue'
 import {
   fraseResumoVazio,
   fraseTarefasVazia,
+  origensDoGerente,
+  origensParaAbrir,
   podeVerResumo,
   podeVerTarefas,
+  temChamados,
   type AreaGerente,
 } from '~/lib/gerentes'
 
+type SubAba = 'tarefas' | 'resumo' | 'chamados'
+
 const props = defineProps<{
   area: AreaGerente
-  // A sub-aba pedida ('tarefas' ou 'resumo'; o link do sino abre o Resumo).
+  // A sub-aba pedida ('tarefas', 'resumo' ou 'chamados'; o link do sino abre o Resumo).
   aba?: string
 }>()
 
 const auth = useAuthStore()
 const verTarefas = computed(() => podeVerTarefas(auth.user, props.area))
 const verResumo = computed(() => podeVerResumo(auth.user, props.area))
+// A sub-aba Chamados: quem vê o Gerente (o administrador) e só nas áreas do mapa.
+const verChamados = computed(() => (verTarefas.value || verResumo.value) && temChamados(props.area))
+const origens = computed(() => origensDoGerente(props.area))
+const origensAbrir = computed(() => origensParaAbrir(props.area))
 
 // M-723: a sub-aba escolhida volta para quem usa (v-model:aba), para o endereço acompanhar (o F5
 // da Conciliação volta ao Resumo do Gerente). Quem não liga o v-model não muda nada.
-const emit = defineEmits<{ (e: 'update:aba', v: 'tarefas' | 'resumo'): void }>()
+const emit = defineEmits<{ (e: 'update:aba', v: SubAba): void }>()
 
-const escolhida = ref<'tarefas' | 'resumo'>(props.aba === 'resumo' ? 'resumo' : 'tarefas')
+const ehSubAba = (v: unknown): v is SubAba => v === 'tarefas' || v === 'resumo' || v === 'chamados'
+const escolhida = ref<SubAba>(ehSubAba(props.aba) ? props.aba : 'tarefas')
 watch(() => props.aba, (v) => {
-  if (v === 'resumo' || v === 'tarefas') escolhida.value = v
+  if (ehSubAba(v)) escolhida.value = v
 })
 watch(escolhida, (v) => {
   if (v !== props.aba) emit('update:aba', v)
 })
-// A sub-aba da tela: a escolhida, se a pessoa a vê; senão, a outra.
-const aba = computed<'tarefas' | 'resumo' | ''>(() => {
+// A sub-aba da tela: a escolhida, se a pessoa a vê; senão, a primeira que ela vê.
+const aba = computed<SubAba | ''>(() => {
   if (escolhida.value === 'resumo' && verResumo.value) return 'resumo'
+  if (escolhida.value === 'chamados' && verChamados.value) return 'chamados'
   if (verTarefas.value) return 'tarefas'
   if (verResumo.value) return 'resumo'
   return ''
@@ -73,6 +87,16 @@ const centros = useCentrosDasTarefas(
       >
         Resumo
       </button>
+      <button
+        v-if="verChamados"
+        type="button"
+        class="aba-padrao"
+        :class="aba === 'chamados' ? 'aba-ativa' : ''"
+        data-subaba-chamados
+        @click="escolhida = 'chamados'"
+      >
+        Chamados
+      </button>
     </div>
     <p v-else class="text-sm text-muted-foreground" data-gerente-sem-acesso>Sem acesso ao Gerente.</p>
 
@@ -89,6 +113,14 @@ const centros = useCentrosDasTarefas(
       :area="area"
       :departamentos="centros"
       :vazio="fraseResumoVazio(area)"
+    />
+    <ChamadosPainel
+      v-else-if="aba === 'chamados'"
+      :key="`chamados-${area}`"
+      :origens="origens"
+      modo="gerente"
+      :origens-abrir="origensAbrir"
+      data-gerente-chamados
     />
   </div>
 </template>

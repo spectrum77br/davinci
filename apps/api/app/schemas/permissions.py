@@ -20,6 +20,9 @@ Resource = Literal[
     # a pessoa não vê a aba nem lê as rotas do Gerente do Estoque (403). Só o `view` vale: incluir,
     # editar e excluir tarefa continuam só do administrador; o administrador liberado vê sempre.
     # Lida em services/gerentes.ve_o_gerente_do_estoque; mesmo nome no useCan.ts.
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador; a caixinha não abre mais nada e
+    # saiu do cadastro de grupos (useCan.ts, RESOURCE_GROUPS). A chave fica aceita e o que está
+    # gravado fica.
     "estoque_gerente",
     # Marketing — dashboards de Ads (ML/Shopee) e aba Criativos (briefing
     # + arquivos + aprovação → MEGA). Mesmos nomes usados no useCan e nos
@@ -39,7 +42,9 @@ Resource = Literal[
     # tarefas do departamento, sem a cerca de equipe da Contas. Criar, editar e
     # excluir são só de administrador, conferido na rota
     # (routers/pricing_tarefas.py). A migration 0542 deu o view a quem já via a
-    # Tabela de Preços. Mesmo nome no useCan.ts.
+    # Tabela de Preços. Mesmo nome no useCan.ts. M-823 (12/12/2026): o Gerente da Vendas é só do
+    # administrador; a caixinha não abre mais nada e saiu do cadastro de grupos (a chave e o que está
+    # gravado ficam).
     "tabela_precos_tarefas",
     "tabela_precos_concorrencia",
     # Solta a cerca de EQUIPE só dentro da Tabela de Preços (Eduardo, 10/09:

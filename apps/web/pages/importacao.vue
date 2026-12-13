@@ -189,13 +189,15 @@ const categoria = ref<Categoria>(
 // dos departamentos (countByCategoria) aparecem mais nas abas; as leituras ficam: a
 // categoria-counts também cria as linhas novas (M-270).
 const abaLote = ref(route.query.cat === 'lote')
-// M-803: o Gerente da Compras — quem vê: o administrador ou quem tem o ver de
-// importacao (lib/gerentes.ts, veACompras; escrito aqui por extenso). Sem ?cat=,
-// ele abre; com ?cat=gerente, também. A sub-aba (Tarefas | Resumo) no ?gerente=.
-const veGerente = computed(() => auth.isAdmin || auth.user?.permissions?.importacao?.view === true)
+// M-803: o Gerente da Compras. M-823 (Eduardo 12/12/2026): só o administrador vê (lib/gerentes.ts;
+// escrito aqui por extenso). Sem ?cat=, ele abre; com ?cat=gerente, também. Quem não é administrador
+// abre o departamento, mesmo com ?cat=gerente. A sub-aba (Tarefas | Resumo) no ?gerente= (a Compras
+// não tem a sub-aba Chamados).
+const veGerente = computed(() => auth.isAdmin)
 const abaGerente = ref(
   !abaLote.value
-    && (route.query.cat === 'gerente' || (typeof route.query.cat !== 'string' && veGerente.value)),
+    && veGerente.value
+    && (route.query.cat === 'gerente' || typeof route.query.cat !== 'string'),
 )
 // O ?gerente= só vale com o Gerente aberto (num departamento ou no Lote ele é ignorado).
 const gerenteAba = ref<'tarefas' | 'resumo'>(abaGerente.value && route.query.gerente === 'resumo' ? 'resumo' : 'tarefas')
@@ -207,7 +209,7 @@ watch(gerenteAba, (g) => {
 // O endereço muda com a página aberta (o link do sino para o Resumo do Gerente):
 // o Gerente abre na sub-aba pedida.
 watch(() => [route.query.cat, route.query.gerente], ([c, g]) => {
-  if (c !== 'gerente') return
+  if (c !== 'gerente' || !veGerente.value) return
   if (g === 'resumo' || g === 'tarefas') gerenteAba.value = g
   if (!abaGerente.value) abrirAbaGerente()
 })
@@ -1483,7 +1485,7 @@ function abrirAbaLote() {
 // M-803: o Gerente (?cat=gerente), como o Lote: fecha o painel do lote da grade e
 // guarda a sub-aba do departamento para a volta; nada do departamento é lido.
 function abrirAbaGerente() {
-  if (abaGerente.value) return
+  if (abaGerente.value || !veGerente.value) return
   fecharPainelLote()
   abaLote.value = false
   abaGerente.value = true

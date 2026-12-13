@@ -19,9 +19,8 @@ export default defineNuxtRouteMiddleware((to) => {
   // num quadro dentro da moldura, M-718), como no app.
   const temEstoque = temControle && user?.role !== 'admin' && (user?.erp_movimentacao === true || user?.erp_produtos === true)
   if (temEstoque && to.path === '/erp-produtos') return
-  // Eduardo 12/12/2026 ("é pra aparecer só movimentação em estoque pra eles"): o quadro do Gerente só com a caixinha
-  // "Estoque — aba Gerente" do grupo (a mesma regra de lib/gerentes.ts, veOGerenteDoEstoque); sem ela, a casa dela.
-  if (temEstoque && user?.permissions?.estoque_gerente?.view === true && /^\/gerente\/?$/.test(to.path) && to.query?.area === 'estoque') return
+  // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador; saiu daqui a exceção do quadro /gerente?area=estoque
+  // (era de quem tinha a caixinha "Estoque — aba Gerente"). Quem abre /gerente vai para a casa dela.
 
   // A página do ERP (/erp e /erp/assets/*) é do Caddy (o @erp_tela do bloco do portal): se ela chegou ao site, a
   // rota do Caddy não está no ar. Para no /403 em vez de abrir o site dentro da moldura dele mesmo.

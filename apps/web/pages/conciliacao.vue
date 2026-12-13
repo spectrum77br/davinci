@@ -172,8 +172,8 @@ const { api } = useApi()
 const canEdit = useCan('conciliacao', 'edit')
 // aba Margem só pra quem vê a Margem (a API dela exige margem:view)
 const podeMargem = useCan('margem', 'view')
-// M-723 (10/12/2026): a aba Gerente para quem vê a Conciliação (`conciliacao` ver; quem só tem a
-// Margem não vê). Incluir, editar e excluir, só o administrador (a tela da Vendas e as rotas).
+// M-723 (10/12/2026): a aba Gerente da Conciliação. M-823 (Eduardo 12/12/2026): só o administrador
+// (lib/gerentes.ts); quem não é abre na 1ª visão que vê. Incluir, editar e excluir, só o administrador.
 const auth = useAuthStore()
 const podeGerente = computed(() => podeVerGerente(auth.user, 'conciliacao'))
 const visoesVisiveis = computed(() => VISOES.filter((v) =>
@@ -218,8 +218,8 @@ function escolherMarketplace(key: string) {
 // Resumo (todos os marketplaces) e Margem (filtro próprio de plataforma): nenhuma aba de
 // marketplace fica marcada em cima. M-723: o Gerente também (nem a conta, nem o Sincronizar).
 const semMarketplace = computed(() => visao.value === 'resumo' || visao.value === 'margem' || visao.value === 'gerente')
-// M-723: a sub-aba do Gerente (Tarefas ou Resumo), no endereço para o F5 voltar a ela.
-const gerenteAba = ref<'tarefas' | 'resumo'>('tarefas')
+// M-723: a sub-aba do Gerente (Tarefas, Resumo ou Chamados, M-823), no endereço para o F5 voltar a ela.
+const gerenteAba = ref<'tarefas' | 'resumo' | 'chamados'>('tarefas')
 const extratoDia = ref('')
 const lojas = ref<Loja[]>([])
 const loja = ref('')
@@ -984,7 +984,7 @@ if (q0.visao === 'extrato') {
 } else if (q0.visao === 'margem' && podeMargem.value) {
   visao.value = 'margem'
 } else if (q0.visao === 'gerente' && podeGerente.value) {
-  gerenteAba.value = q0.gerente === 'resumo' ? 'resumo' : 'tarefas'
+  gerenteAba.value = q0.gerente === 'resumo' || q0.gerente === 'chamados' ? q0.gerente : 'tarefas'
   visao.value = 'gerente'
 } else if (q0.visao === 'resumo') {
   // M-799: o Resumo deixou de ser a visão de entrada; o F5 e os links dele continuam nele

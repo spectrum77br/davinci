@@ -30,8 +30,8 @@ const canCriativos = useCan('marketing_criativos', 'view')
 const canLivesSo = useCan('marketing_lives', 'view')
 const canLives = computed(() => canCriativos.value || canLivesSo.value)
 // M-722 (10/12/2026, Prévia 134): a aba "Gerente" (Tarefas e Resumo; 1ª aba desde a M-796), com a lista
-// PRÓPRIA da Marketing (area = 'marketing'). Quem vê: quem abre os Criativos (`marketing_criativos`,
-// lib/gerentes.ts); quem só tem as Lives não vê. Incluir, editar e excluir, só o administrador.
+// PRÓPRIA da Marketing (area = 'marketing'). M-823 (Eduardo 12/12/2026): só o administrador vê (lib/gerentes.ts);
+// quem não é abre na 1ª aba que vê (os Criativos ou as Lives). Incluir, editar e excluir, só o administrador.
 const auth = useAuthStore()
 const canGerente = computed(() => podeVerGerente(auth.user, 'marketing'))
 const route = useRoute()
@@ -54,9 +54,11 @@ function abaPadrao(): Aba {
   return 'lives'
 }
 const aba = ref<Aba>(abaDaUrl() ?? abaPadrao())
-// M-722: a sub-aba do Gerente no endereço (?aba=gerente&gerente=tarefas|resumo; o link do sino abre o
-// Resumo). Fora do Gerente o ?gerente= sai.
-const gerenteAba = ref<'tarefas' | 'resumo'>(route.query.gerente === 'resumo' ? 'resumo' : 'tarefas')
+// M-722: a sub-aba do Gerente no endereço (?aba=gerente&gerente=tarefas|resumo|chamados; o link do sino abre o
+// Resumo). Fora do Gerente o ?gerente= sai. M-823: + Chamados.
+const gerenteAba = ref<'tarefas' | 'resumo' | 'chamados'>(
+  route.query.gerente === 'resumo' || route.query.gerente === 'chamados' ? route.query.gerente : 'tarefas',
+)
 
 const focoRoteiro = ref<string | null>(null)
 const roteirosEl = ref<{ abrir: (id: string) => void } | null>(null)

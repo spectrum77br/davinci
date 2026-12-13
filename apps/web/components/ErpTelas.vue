@@ -216,7 +216,8 @@ function abaDoGerente(): string {
   if (route.path !== PRODUTOS && route.path !== PEDIDOS) return ''
   const g = route.query?.gerente
   const aba = String((Array.isArray(g) ? g[0] : g) ?? '')
-  return aba === 'resumo' || aba === 'tarefas' ? `${route.path}|${aba}` : ''
+  // M-823: + a sub-aba Chamados.
+  return aba === 'resumo' || aba === 'tarefas' || aba === 'chamados' ? `${route.path}|${aba}` : ''
 }
 watch(
   abaDoGerente,

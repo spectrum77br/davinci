@@ -20,6 +20,7 @@ import {
 import {
   calcularReposicao, explicarReposicao, prazoDias, reposicaoPorPeca, textoFormulaReposicao,
 } from '~/utils/reposicao'
+import { origensDoGerente, origensParaAbrir, podeVerResumo, podeVerTarefas, temChamados } from '~/lib/gerentes'
 
 definePageMeta({
   middleware: [
@@ -76,7 +77,8 @@ definePageMeta({
 // M-529 (06/12/2026): a sub-aba "Produtos" saiu nas três abas (as linhas nascem do cadastro do
 // produto desde a M-526; o Catálogo virou coluna da grade de Vendas, o MEGA e as fotos foram para o
 // Produtos 2, a Validade fica na Certificações): ficam Vendas | Contas | Conferência.
-type Tab = 'tabela' | 'contas' | 'conferencia' | 'tarefas' | 'resumo' | 'faturamento'
+// M-823 (Eduardo 12/12/2026): + a sub-aba Chamados do Gerente (/pricing/chamados).
+type Tab = 'tabela' | 'contas' | 'conferencia' | 'tarefas' | 'resumo' | 'chamados' | 'faturamento'
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'tabela', label: 'Vendas' },
@@ -87,11 +89,14 @@ const TABS: { key: Tab; label: string }[] = [
 // Contas) são da Tabela de Preços; o botão Faturamento, da permissão Faturamento.
 const podePrecos = useCan('tabela_precos', 'view')
 const podeFaturamento = useCan('faturamento', 'view')
-// A lista exige tabela_precos_tarefas. O Resumo é de quem vê Vendas,
-// inclusive quando é a única sub-aba disponível na área de Tarefas.
-const podeTarefas = useCan('tabela_precos_tarefas', 'view')
-const verTarefas = computed(() => podePrecos.value && podeTarefas.value)
-const verResumo = computed(() => podePrecos.value)
+// M-823 (Eduardo 12/12/2026): o Gerente inteiro (Tarefas, Resumo e Chamados) é SÓ do administrador, em todas
+// as telas (lib/gerentes.ts; o servidor dá 403 admin_only a quem não é). Até 12/12 a lista exigia a caixinha
+// "Vendas — Tarefas" (tabela_precos_tarefas, que saiu do cadastro de grupos) e o Resumo era de quem vê a Vendas.
+const auth = useAuthStore()
+const verTarefas = computed(() => podePrecos.value && podeVerTarefas(auth.user, 'vendas'))
+const verResumo = computed(() => podePrecos.value && podeVerResumo(auth.user, 'vendas'))
+// A sub-aba Chamados: os chamados de origem Margem e Vendas (lib/gerentes.ts, ORIGENS_DO_GERENTE).
+const verChamados = computed(() => (verTarefas.value || verResumo.value) && temChamados('vendas'))
 // A Conferência continua na permissão dela (`marketing`, a mesma da API): quem
 // via em Marketing › Conferência vê aqui, e quem vê a Tabela de Preços sem ela
 // não ganha a aba.
@@ -108,10 +113,11 @@ const tab = computed<Tab>(() => {
   // /pricing/tarefas sem a permissão cai na Tabela, como uma aba que não existe.
   if (t === 'tarefas' && verTarefas.value) return 'tarefas'
   if (t === 'resumo' && verResumo.value) return 'resumo'
+  if (t === 'chamados' && verChamados.value) return 'chamados'
   // Aba que não existe (ou que a pessoa não vê): a 1ª que ela vê.
   return (abasVisiveis.value.find((x) => x.key === t)?.key ?? abasVisiveis.value[0]?.key ?? 'tabela') as Tab
 })
-const naAreaTarefas = computed(() => tab.value === 'tarefas' || tab.value === 'resumo')
+const naAreaTarefas = computed(() => tab.value === 'tarefas' || tab.value === 'resumo' || tab.value === 'chamados')
 const abaDeCima = computed(() => naAreaTarefas.value || tab.value === 'faturamento')
 
 // O que só vale dentro da Conferência (o marketplace, o relatório aberto e a
@@ -563,8 +569,8 @@ const departamentosDasTarefas = computed(() => DEPARTMENTS.value.map((d) => ({
 })))
 
 // M-395 (03/12/2026): saiu o "Tarefas (N)" — a leitura da lista de tarefas ao
-// abrir a página só servia a esse número. A aba aparece pela permissão
-// tabela_precos_tarefas (podeTarefas) e a lista é lida pelo PrecosTarefas.
+// abrir a página só servia a esse número. A aba aparece para o administrador
+// (verTarefas, M-823) e a lista é lida pelo PrecosTarefas.
 
 // Composição de cada kit do Celular (anotação do Eduardo, 2026-08-21).
 // Só informativo: aparece no hover das colunas "kit N" da grade (M-529: a
@@ -6632,6 +6638,17 @@ watch(department, async () => {
       >
         Resumo
       </button>
+      <!-- M-823: os chamados da Vendas (origem Margem e Vendas), só o administrador. -->
+      <button
+        v-if="verChamados"
+        type="button"
+        class="aba-padrao"
+        :class="tab === 'chamados' ? 'aba-ativa' : ''"
+        data-subaba-chamados
+        @click="setTab('chamados')"
+      >
+        Chamados
+      </button>
     </div>
 
     <!-- ============================================ CONTAS -->
@@ -9320,6 +9337,10 @@ watch(department, async () => {
     </section>
     <section v-else-if="tab === 'resumo'">
       <PrecosResumo :departamentos="departamentosDasTarefas" />
+    </section>
+    <!-- M-823: a tabela da tela Chamados só com as origens da Vendas; o "+ Abrir chamado" escolhe entre elas. -->
+    <section v-else-if="tab === 'chamados'" data-gerente-chamados>
+      <ChamadosPainel :origens="origensDoGerente('vendas')" modo="gerente" :origens-abrir="origensParaAbrir('vendas')" />
     </section>
 
     <!-- ============================================ FATURAMENTO -->

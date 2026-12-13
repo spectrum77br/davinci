@@ -3,20 +3,19 @@ definePageMeta({
   middleware: [
     'permission',
     // M-797 (11/12/2026, regra do dono: "o Gerente é a 1ª aba e é ela que abre ao entrar"): /pricing
-    // abre no Gerente — nas Tarefas para quem as vê (administrador, ou tabela_precos +
-    // tabela_precos_tarefas, o verTarefas de [tab].vue) e, senão, no Resumo. Quem não tem
+    // abre no Gerente. M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — ele abre nas
+    // Tarefas; quem não é abre na 1ª aba que vê, a Tabela (/pricing/tabela). Quem não tem
     // tabela_precos continua desviado pelo middleware de [tab].vue (Faturamento, senão Conferência).
     // Com ?dept= (ou outra query) é o link de Vendas de antes: vai para /pricing/tabela levando a
     // query. O desvio TROCA a entrada (replace), como pages/cadastros/index.vue: o menu Vendas
     // aponta para /pricing, e o Voltar do navegador não pode cair de novo aqui.
     (to) => {
       const u = useAuthStore().user
-      const pode = (r: 'tabela_precos' | 'tabela_precos_tarefas') => u?.permissions?.[r]?.view === true
       const path = Object.keys(to.query).length
         ? '/pricing/tabela'
-        : u?.role === 'admin' || (pode('tabela_precos') && pode('tabela_precos_tarefas'))
+        : u?.role === 'admin'
           ? '/pricing/tarefas'
-          : '/pricing/resumo'
+          : '/pricing/tabela'
       return navigateTo({ path, query: to.query, hash: to.hash }, { replace: true })
     },
   ],
