@@ -1745,7 +1745,7 @@ function fecharAtraso() {
   atraso.open = false
 }
 function chamadoAtrasoLabel(info: ChamadoAtrasoInfo): string {
-  if (info.resolvido) return 'resolvido'
+  if (info.resolvido) return 'encerrado'
   if (info.chamado) return `nº ${info.chamado}`
   if (info.canal === 'robo') {
     if (info.status === 'pendente') return 'robô: na fila'

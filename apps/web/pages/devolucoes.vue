@@ -844,7 +844,7 @@ function exportar() {
     i.reembolso_valor != null ? i.reembolso_valor.toFixed(2).replace('.', ',') : '', i.localizacao, i.rastreio,
     i.video_link ? 'Sim' : i.video_status === 'pendente' ? 'pedido' : '', temAbertura(i) ? 'Sim' : '',
     temFoto(i) ? 'Sim' : '', i.lancamentos.map(rotuloLanc).join(' / '), i.lancamentos.map((l) => l.sku_lancado || l.sku || '').join(' / '),
-    i.chamado ? (i.tem_chamado_aberto ? 'Aberto' : 'Concluído') : '', i.situacao_bling_nome, obsDaLinha(i),
+    i.chamado ? (i.tem_chamado_aberto ? 'Aberto' : 'Encerrado') : '', i.situacao_bling_nome, obsDaLinha(i),
   ])
   const csv = [cab, ...linhas]
     .map((l) => l.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';'))
@@ -1686,7 +1686,7 @@ const lidoHa = computed(() => {
                   <td class="px-1.5 py-1.5 text-center">
                     <span v-if="i.chamado" class="inline-flex items-center gap-1">
                       <span v-if="i.chamado.abertura_status === 'segurada'" class="inline-block rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300" title="A IA segurou a contestação: o motivo não bate com o que foi lançado. Decidir na janela.">Segurado</span>
-                      <span v-else class="inline-block rounded px-2 py-0.5 text-[11px] font-semibold" :class="i.tem_chamado_aberto ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/50 dark:text-blue-300' : 'bg-muted text-muted-foreground'">{{ i.tem_chamado_aberto ? 'Aberto' : 'Concluído' }}</span>
+                      <span v-else class="inline-block rounded px-2 py-0.5 text-[11px] font-semibold" :class="i.tem_chamado_aberto ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/50 dark:text-blue-300' : 'bg-muted text-muted-foreground'">{{ i.tem_chamado_aberto ? 'Aberto' : 'Encerrado' }}</span>
                       <a :href="`/chamados?search=${encodeURIComponent(i.pedido_bling || '')}`" target="_blank" rel="noopener" class="inline-flex size-5 items-center justify-center rounded border bg-background text-muted-foreground hover:text-foreground" title="Abrir o chamado na aba Chamados" @click.stop><ExternalLink class="size-3" /></a>
                     </span>
                     <span v-else class="text-muted-foreground">—</span>
@@ -1775,7 +1775,7 @@ const lidoHa = computed(() => {
                   <th class="border-b px-2.5 py-1 text-right font-semibold">Perdimento</th>
                   <th class="border-b px-2.5 py-1 text-right font-semibold" title="Foram pro técnico">Manutenção</th>
                   <template v-if="resumo.ve_custo">
-                    <th class="border-b border-l border-l-slate-300 px-2.5 py-1 text-right font-semibold dark:border-l-slate-600" title="O que os chamados concluídos ganharam">Recebido</th>
+                    <th class="border-b border-l border-l-slate-300 px-2.5 py-1 text-right font-semibold dark:border-l-slate-600" title="O que os chamados encerrados ganharam">Recebido</th>
                     <th class="border-b px-2.5 py-1 text-right font-semibold" title="Produto perdido + conserto">Custos</th>
                     <th class="border-b px-2.5 py-1 text-right font-semibold" title="Recebido menos custos">Resultado</th>
                   </template>
@@ -2103,14 +2103,14 @@ const lidoHa = computed(() => {
               <div class="mb-1.5 flex items-center text-[10px] font-semibold uppercase tracking-wide text-muted-foreground"><span class="mr-1.5 inline-flex size-[18px] items-center justify-center rounded-full bg-[#1f3a5f] text-[10.5px] font-bold text-white">3</span>Reembolso <span class="ml-1 font-normal normal-case tracking-normal">· a conta deste pedido, preenchida sozinha</span></div>
               <table v-if="contaDaJanela" class="w-full border-collapse text-xs tabular-nums">
                 <tbody>
-                  <tr><td class="w-[112px] whitespace-nowrap py-1 text-right font-semibold" :class="contaDaJanela.recebido ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'">+ {{ brl(contaDaJanela.recebido) }}</td><td class="py-1 pl-3">recebido pelo chamado <span class="text-muted-foreground">{{ pedidoItem.chamado ? (pedidoItem.tem_chamado_aberto ? '· ainda aberto' : '· concluído') : '· sem chamado' }}</span></td></tr>
+                  <tr><td class="w-[112px] whitespace-nowrap py-1 text-right font-semibold" :class="contaDaJanela.recebido ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'">+ {{ brl(contaDaJanela.recebido) }}</td><td class="py-1 pl-3">recebido pelo chamado <span class="text-muted-foreground">{{ pedidoItem.chamado ? (pedidoItem.tem_chamado_aberto ? '· ainda aberto' : '· encerrado') : '· sem chamado' }}</span></td></tr>
                   <tr v-if="contaDaJanela.custo_produto"><td class="whitespace-nowrap py-1 text-right font-semibold text-red-700 dark:text-red-400">− {{ brl(contaDaJanela.custo_produto) }}</td><td class="py-1 pl-3">custo do produto <span class="text-muted-foreground">· perdimento ou extraviado</span></td></tr>
                   <tr v-if="contaDaJanela.custo_manutencao"><td class="whitespace-nowrap py-1 text-right font-semibold text-red-700 dark:text-red-400">− {{ brl(contaDaJanela.custo_manutencao) }}</td><td class="py-1 pl-3">custo de manutenção</td></tr>
                   <tr class="border-t"><td class="whitespace-nowrap py-1.5 text-right text-[13px] font-bold" :class="contaDaJanela.resultado < 0 ? 'text-red-700 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400'">{{ sinal(contaDaJanela.resultado) }}</td><td class="py-1.5 pl-3 font-bold">resultado</td></tr>
                 </tbody>
               </table>
-              <div v-else class="text-xs text-muted-foreground">nada a contar ainda: sem custo lançado e sem chamado concluído com valor.</div>
-              <div class="mt-1 text-[11px] text-muted-foreground">Recebido = o valor informado ao concluir o chamado, quando é lucro. Chamado concluído com prejuízo conta R$ 0,00 aqui, pra não descontar o mesmo produto duas vezes.</div>
+              <div v-else class="text-xs text-muted-foreground">nada a contar ainda: sem custo lançado e sem chamado encerrado com valor.</div>
+              <div class="mt-1 text-[11px] text-muted-foreground">Recebido = o valor gravado ao encerrar o chamado, quando é lucro. Chamado encerrado com prejuízo conta R$ 0,00 aqui, pra não descontar o mesmo produto duas vezes.</div>
             </div>
 
             <div class="rounded-md border border-blue-300 bg-blue-50/60 p-3 dark:border-blue-800 dark:bg-blue-950/20">

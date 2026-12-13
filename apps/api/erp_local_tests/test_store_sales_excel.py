@@ -60,7 +60,7 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
             "centro_custo": {"b112.16.20.24": "Mala"},
             "condicoes": {"DG090.pi+a001.pi": "Novo"},
         },
-        "chamados": {"310854": "Resolvido"},
+        "chamados": {"310854": "Encerrado"},
     }
     with base.connection() as db:
         content, count = store_sales_excel.workbook(db, body)
@@ -124,7 +124,7 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
         "—",
         "—",
         "MEL123BR",
-        "Resolvido",
+        "Encerrado",
     ]
 
 

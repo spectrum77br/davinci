@@ -282,7 +282,7 @@ function pvStatusHtml(p){
  const regra=!r.casou&&!r.resolvido&&c.status?'<strong class="pv-alerta">nenhuma</strong> — combinação nova; decidir na aba Status da Logística.':resumo.length?esc(resumo.join(' · ')):pvDash;
  const situacao=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Situação</h3>${pvCampo('Situação',pvTexto(situacaoNome||c.situacao))}${c.divergencia?pvCampo('Divergência',`<span class="pv-alerta">${esc(c.divergencia)}</span>`):''}${pvCampo('Regra da aba Status',`${regra}${r.monitorar?' <span class="pv-etiqueta-azul">monitorar</span>':''}`)}</section>`;
  const ch=c.chamado&&typeof c.chamado==='object'?c.chamado:null;
- const chamado=ch?`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Chamado</h3>${pvCampo('Protocolo',ch.protocolo?`<span class="pv-mono">${esc(ch.protocolo)}</span>${pvCopiarBotao(ch.protocolo,'o protocolo')}`:pvDash)}${ch.resolvido===null||ch.resolvido===undefined?'':pvCampo('Estado',ch.resolvido?'Resolvido':'Aberto')}${ch.origem?pvCampo('Origem',esc(ch.origem)):''}</section>`:'';
+ const chamado=ch?`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Chamado</h3>${pvCampo('Protocolo',ch.protocolo?`<span class="pv-mono">${esc(ch.protocolo)}</span>${pvCopiarBotao(ch.protocolo,'o protocolo')}`:pvDash)}${ch.resolvido===null||ch.resolvido===undefined?'':pvCampo('Estado',ch.resolvido?'Encerrado':'Aberto')}${ch.origem?pvCampo('Origem',esc(ch.origem)):''}</section>`:'';
  return status+envio+situacao+chamado;
 }
 

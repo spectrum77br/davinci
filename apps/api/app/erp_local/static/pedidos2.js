@@ -362,7 +362,7 @@ function pvOptions(key){
  if(key==='centro_custo')return [...pvRuleValues('centro').map(v=>[v,v]),['sem','Sem centro de custo']];
  if(key==='produtos_condicoes')return [...pvRuleValues('condicoes').map(v=>[v,v]),['sem','Sem condição']];
  if(key==='etiqueta')return [['aguardando','Aguardando'],['disponivel','Disponível']];
- if(key==='chamado')return [['aberto','Aberto'],['resolvido','Resolvido'],['sem','Sem chamado']];
+ if(key==='chamado')return [['aberto','Aberto'],['resolvido','Encerrado'],['sem','Sem chamado']];
  // Logística: na ordem em que o DaVinci manda (o mais grave primeiro), com quantos pedidos há em cada.
  if(key==='logistica')return pvUrg.grupos.map(g=>[g.chave,`${g.nome} (${qty(g.pedidos)})`,g.dica]);
  // Envio: por enquanto só o Flex (os pedidos Flex que o DaVinci conhece, com quantos são).
@@ -510,7 +510,7 @@ function pvChamadoFiltro(){
 }
 function pvChamadosPorNumero(){
  const out={};
- for(const [k,v] of Object.entries(pvChamados.pedidos)){if(!v||typeof v!=='object')continue;const n=String(v.pedido_bling||k),estado=v.estado==='aberto'?'Aberto':'Resolvido';if(out[n]!=='Aberto')out[n]=estado;}
+ for(const [k,v] of Object.entries(pvChamados.pedidos)){if(!v||typeof v!=='object')continue;const n=String(v.pedido_bling||k),estado=v.estado==='aberto'?'Aberto':'Encerrado';if(out[n]!=='Aberto')out[n]=estado;}
  return out;
 }
 // ─── Status na plataforma (DaVinci, POST /api/pedidos-venda/logistica) ───────────────────────────
@@ -1314,7 +1314,7 @@ function pvCell(c,s,key){
   case 'chamado':{
    const ch=s.bling_number||s.number?pvChamadoOf(s):null;
    if(!ch)return `<td>${pvDash}</td>`;
-   const word=ch.estado==='aberto'?'Aberto':'Resolvido';
+   const word=ch.estado==='aberto'?'Aberto':'Encerrado';
    return `<td title="${esc(`Chamado ${ch.chamado||'sem número'}${ch.origem_nome?` · ${ch.origem_nome}`:''}`)}">${word}</td>`;
   }
  }

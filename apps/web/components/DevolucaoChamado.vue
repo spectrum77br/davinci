@@ -129,7 +129,7 @@ const MSG: Record<string, string> = {
   chamado_ja_saiu: 'A contestação já saiu na plataforma — não dá pra desfazer daqui.',
   nada_segurado: 'Não há contestação segurada neste pedido (alguém já decidiu?).',
   motivo_nao_abre_chamado: 'Esse motivo não abre chamado.',
-  chamado_concluido: 'O chamado já foi concluído: reabra na aba Chamados pra instruir a IA.',
+  chamado_concluido: 'O chamado já foi encerrado de vez: reabra na aba Chamados pra instruir a IA.',
   chamado_encerrado: 'O chamado já está encerrado: não há o que mandar.',
   chamado_sendo_enviado: 'A contestação está sendo enviada agora — espere alguns segundos e veja de novo.',
   link_envio_obrigatorio: 'Com esse motivo, mala e eletro precisam do vídeo do envio: cole o link em Provas (Vídeo do envio) e tente de novo.',
@@ -180,7 +180,7 @@ const ABA_CHAMADOS: Record<string, string> = {
   analise_robo: 'Análise Robô',
   aguard_plataforma: 'Aguard. Plataforma',
   encerrado: 'Encerrado',
-  concluido: 'Concluído',
+  concluido: 'Encerrado',
 }
 const semPonto = (t: string) => t.trim().replace(/[.\s]+$/, '')
 // " Na aba Chamados está em Análise Robô — instrução pendente pro robô: pode continuar."
@@ -199,7 +199,7 @@ const estado = computed<{ texto: string; cor: string; dica: string } | null>(() 
   if (!j) return null
   const prazoTxt = props.prazoContestacao ? `Prazo pra contestar: ${quando(props.prazoContestacao)} (${faltam(props.prazoContestacao)}).` : ''
   if (segurada.value) return { texto: 'Segurado — decidir', cor: VERMELHO, dica: `A IA segurou: o motivo não bate com o que foi escrito. ${prazoTxt}`.trim() }
-  if (j.resolvido) return { texto: 'Concluído', cor: CINZA, dica: 'Chamado concluído na aba Chamados' }
+  if (j.resolvido) return { texto: 'Encerrado', cor: CINZA, dica: 'Chamado encerrado na aba Chamados' }
   if (cancelada.value || j.status_plataforma === 'encerrado') {
     // 19/11/2026 (306637, 305108): Encerrado não é sempre "nada foi pra
     // plataforma". O porquê do encerramento vem da aba Chamados (quem tirou o

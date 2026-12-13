@@ -37,7 +37,7 @@ const fpEhShopee=c=>fpNorm(c.plataforma).includes('shopee');
 const fpChave=c=>String(c.status_plataforma||'');
 // Sem ticket na aba Chamados, vale o protocolo anotado na linha.
 const fpChamadoAberto=c=>c.chamado_aba?!c.chamado_aba.resolvido:!!String(c.chamado||'').trim();
-const fpSituacaoChamado=c=>fpChamadoAberto(c)?'Aberto':c.chamado_aba?.resolvido?'Concluído':null;
+const fpSituacaoChamado=c=>fpChamadoAberto(c)?'Aberto':c.chamado_aba?.resolvido?'Encerrado':null;
 // "Problemas" e nenhum chamado aberto: ninguém está olhando.
 const fpProblemaSemChamado=c=>fpNorm(c.status_bling)==='problemas'&&!fpChamadoAberto(c);
 // Vermelho: tem status na plataforma, mas nenhuma regra da aba Status casa e não chegou ao fim.

@@ -534,17 +534,18 @@ function problemaSemChamado(c: Logistica): boolean {
 }
 // Vinicius 12/11/2026 (303624 dizia "pendente: abrir chamado" com o chamado já
 // aberto e até pago): a coluna Chamado só repete o painel de Chamados — "Aberto"
-// (tem chamado aberto lá, alguém está cuidando), "Concluído" (fechado lá) ou nada.
+// (tem chamado aberto lá, alguém está cuidando), "Encerrado" (fechado de vez lá; M-824, 12/12/2026:
+// era "Concluído") ou nada.
 // Se já foi aberto na plataforma e com qual número é com quem olha o painel de
 // Chamados; o número fica no Raio-X.
-function situacaoChamado(c: Logistica): 'Aberto' | 'Concluído' | null {
+function situacaoChamado(c: Logistica): 'Aberto' | 'Encerrado' | null {
   if (temChamadoAberto(c)) return 'Aberto'
-  if (c.chamado_aba?.resolvido) return 'Concluído'
+  if (c.chamado_aba?.resolvido) return 'Encerrado'
   return null
 }
-const COR_SITUACAO_CHAMADO: Record<'Aberto' | 'Concluído', string> = {
+const COR_SITUACAO_CHAMADO: Record<'Aberto' | 'Encerrado', string> = {
   Aberto: 'bg-blue-100 text-blue-800 dark:bg-blue-950/50 dark:text-blue-300',
-  Concluído: 'bg-muted text-muted-foreground',
+  Encerrado: 'bg-muted text-muted-foreground',
 }
 // "A acompanhar" esconde o que chegou ao fim da cadeia (resolvido) sem pedir
 // monitoramento — MENOS o Problemas sem chamado aberto: em 11/11 eram 4 do ML
@@ -2776,7 +2777,7 @@ const CHAMADO_ERROS: Record<string, string> = {
     'Encaminhado ao robô (aba Chamados, canal robô): no Mercado Livre pelo formulário de ajuda, na TikTok e na Shopee pelo Seller Center. O protocolo volta pra cá quando abrir.',
   chamado_manual_na_aba:
     'Já existe chamado deste pedido registrado à mão na aba Chamados, ainda sem protocolo — preencha o nº lá e ele aparece aqui.',
-  chamado_resolvido_na_aba: 'O chamado deste pedido foi resolvido na aba Chamados sem protocolo — nada a abrir.',
+  chamado_resolvido_na_aba: 'O chamado deste pedido foi encerrado na aba Chamados sem protocolo — nada a abrir.',
   chamado_de_outra_origem:
     'Já existe chamado aberto deste pedido em outra aba (Devoluções/Vendas/Margem) — o robô não abre um segundo.',
   robo_sem_protocolo:
@@ -3032,7 +3033,7 @@ const abrirMe = reactive({
   anexos: [] as File[],
 })
 // O botão: Amazon Envio próprio com rastreio dos Correios e sem chamado nenhum
-// (com chamado a coluna já mostra Aberto/Concluído, como nas outras abas).
+// (com chamado a coluna já mostra Aberto/Encerrado, como nas outras abas).
 function podeAbrirChamadoMe(c: Logistica): boolean {
   return canEdit.value && ehEnvioProprio(c) && ehCorreios(c.rastreio) && !situacaoChamado(c)
 }

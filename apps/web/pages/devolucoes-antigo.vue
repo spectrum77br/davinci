@@ -395,7 +395,7 @@ function showTrocaMotivoToast(desfecho: string | null | undefined, plat: string)
       kind: 'warning',
       title: 'Chamado encerrado',
       lines: [
-        'O motivo não pede mais chamado, então o chamado da devolução ficou Encerrado — conclua pela aba Chamados.',
+        'O motivo não pede mais chamado, então o chamado da devolução ficou Encerrado na aba Chamados.',
         'Se a contestação já tinha sido enviada na plataforma, desista dela no painel da plataforma.',
       ],
     }, 9000)
@@ -422,7 +422,7 @@ function showTrocaMotivoToast(desfecho: string | null | undefined, plat: string)
       kind: 'warning',
       title: 'Chamado anterior encerrado, outro aberto',
       lines: [
-        'O chamado antigo ficou Encerrado (conclua pela aba Chamados) e um novo foi aberto com o motivo novo.',
+        'O chamado antigo ficou Encerrado na aba Chamados e um novo foi aberto com o motivo novo.',
         `Se o robô já tinha aberto a solicitação no ${plat}, desista dela lá — a plataforma não deixa cancelar pela API.`,
       ],
     }, 12000)

@@ -959,7 +959,7 @@ test('M-177: "Filtrar" in the Layout sends each filter (categories, tags, label,
  assert.deepEqual(e.last().listas_skus.condicoes,['dg090.pi+a001.pi']);
  // Chamado: com "Sem chamado", tira os dos estados desmarcados; sem ele, só os marcados.
  box=e.filter('chamado');await settle();
- assert.deepEqual([...d.querySelectorAll('[data-pv-layout-box="chamado"] label')].map(l=>l.textContent),['Aberto','Resolvido','Sem chamado']);
+ assert.deepEqual([...d.querySelectorAll('[data-pv-layout-box="chamado"] label')].map(l=>l.textContent),['Aberto','Encerrado','Sem chamado']);
  e.change(e.option('data-pv-lvalue','chamado','aberto'),false);await settle();
  assert.deepEqual(e.last().chamado,{incluir:null,excluir:['311214','2000019863142634']});
  e.change(e.option('data-pv-lvalue','chamado','sem'),false);e.change(e.option('data-pv-lvalue','chamado','aberto'),true);await settle();
@@ -1004,7 +1004,7 @@ test('M-176: Excel takes the marked (or the filtered) with the Layout columns in
  assert.deepEqual(x.colunas,['pedido_marketplace','data','cliente','cep','plataforma','conta','situacao','total','estoque','categoria_venda','produtos_condicoes','centro_custo','previsao_entrega','reembolso','chamado']);
  assert.equal(x.por_sku.categoria_venda['b112.16.20.24'],'Viagem');
  assert.equal(x.por_sku.centro_custo['b112.16.20.24'],'Mala');assert.equal(x.por_sku.condicoes['b112.16.20.24'],'Novo, Avulso');assert.equal(x.por_sku.condicoes['a001.pi'],undefined);
- assert.deepEqual(x.chamados,{'311214':'Aberto','306472':'Resolvido'});
+ assert.deepEqual(x.chamados,{'311214':'Aberto','306472':'Encerrado'});
  assert.equal(e.notice(),'Planilha com 2 pedidos marcados baixada.');
  // Recusa do ERP: o motivo.
  e.f.excelResp=[422,{code:'colunas',message:'Coluna desconhecida: x.'}];

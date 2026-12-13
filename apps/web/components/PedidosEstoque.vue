@@ -138,7 +138,7 @@ function linkVideo(video?: Video | null) {
 }
 function chamado(info?: Chamado | null) {
   if (!info) return '—'
-  if (info.resolvido) return 'Resolvido'
+  if (info.resolvido) return 'Encerrado'
   if (info.chamado) return `Nº ${info.chamado}`
   if (info.canal !== 'robo') return 'Abrir manualmente'
   if (info.status === 'pendente') return 'Robô na fila'
