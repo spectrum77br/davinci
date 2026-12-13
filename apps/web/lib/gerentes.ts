@@ -11,9 +11,10 @@
 
 // M-723: + a Conciliação. M-722: + a Marketing. M-724: + a Pedidos. M-730: + o Atendimento.
 // M-728: + a Contas (Financeiro › Contas › Gerente). M-801: + a Valuation (Financeiro › Valuation › Gerente)
-// e a Compras (Compras › Gerente).
+// e a Compras (Compras › Gerente). M-825: + o Jurídico (Ouvidoria › Jurídico › Gerente).
 export type AreaGerente =
   | 'estoque' | 'pedidos' | 'conciliacao' | 'marketing' | 'atendimento' | 'contas' | 'valuation' | 'compras'
+  | 'juridico'
 export type Permissoes = Record<string, { view?: boolean } | undefined> | null | undefined
 // O que /api/auth/me devolve e a regra usa (M-823: só o papel).
 export type Pessoa = {
@@ -35,16 +36,19 @@ export const REGRAS_GERENTE: Record<AreaGerente, RegraDaArea> = {
   contas: { doNome: 'da Contas' },
   valuation: { doNome: 'da Valuation' },
   compras: { doNome: 'da Compras' },
+  juridico: { doNome: 'do Jurídico' },
 }
 
 // M-722 / M-728: as áreas sem o centro da Vendas (os segments): a lista e o Resumo delas não leem
 // /api/segments (a Contas tem o Centro de custo do cadastro de centros, que vem nas opções da lista).
 // O espelho de AREAS_SEM_CENTRO de apps/api/app/models/pricing_tarefa.py. M-801: + a Valuation e a Compras.
-export const AREAS_SEM_CENTRO_WEB: readonly AreaGerente[] = ['marketing', 'contas', 'valuation', 'compras']
+// M-825: + o Jurídico.
+export const AREAS_SEM_CENTRO_WEB: readonly AreaGerente[] = ['marketing', 'contas', 'valuation', 'compras', 'juridico']
 
 // M-801: as áreas que têm só Tarefa, Frequência e Observação (como a Contas, sem o Centro de custo do
 // cadastro e sem o Agente; a Cobrança Nenhuma ou um usuário). O espelho de AREAS_COMO_CONTAS menos a Contas.
-export const AREAS_SO_TAREFA_WEB: readonly AreaGerente[] = ['valuation', 'compras']
+// M-825: + o Jurídico.
+export const AREAS_SO_TAREFA_WEB: readonly AreaGerente[] = ['valuation', 'compras', 'juridico']
 
 export function ehAreaGerente(v: unknown): v is AreaGerente {
   return typeof v === 'string' && Object.prototype.hasOwnProperty.call(REGRAS_GERENTE, v)
@@ -76,6 +80,8 @@ export const ORIGENS_DO_GERENTE: Partial<Record<AreaComChamados, readonly string
   estoque: ['estoque'],
   marketing: ['marketing'],
   vendas: ['margem', 'vendas'],
+  // M-825: o Jurídico, os chamados de origem Jurídico (o "+ Abrir chamado" grava 'juridico').
+  juridico: ['juridico'],
 }
 
 // O "+ Abrir chamado" da sub-aba: as origens que a pessoa pode escolher (uma = já marcada). O Melhor Envio não é

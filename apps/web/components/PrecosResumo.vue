@@ -104,7 +104,7 @@ const ehMkt = areaDaTela === 'marketing'
 const ehContas = areaDaTela === 'contas'
 // M-801: a Valuation e a Compras também não têm o centro da Vendas (nem marcas, redes, centro do
 // cadastro ou Agente): a lista sem centro (AREAS_SEM_CENTRO_WEB de lib/gerentes.ts, por extenso).
-const ehSoTarefa = areaDaTela === 'valuation' || areaDaTela === 'compras'
+const ehSoTarefa = areaDaTela === 'valuation' || areaDaTela === 'compras' || areaDaTela === 'juridico'
 const semCentro = ehMkt || ehContas || ehSoTarefa
 
 // Os departamentos da tela: a lista de `departamentos` ou, sem ela, o único de

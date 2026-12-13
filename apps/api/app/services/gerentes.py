@@ -40,6 +40,7 @@ from app.models.pricing_tarefa import (
     AREA_CONCILIACAO,
     AREA_CONTAS,
     AREA_ESTOQUE,
+    AREA_JURIDICO,
     AREA_MARKETING,
     AREA_PEDIDOS,
     AREA_VALUATION,
@@ -224,6 +225,17 @@ REGRAS: Mapping[str, RegraDaArea] = {
         "importacao",
         "importacao",
     ),
+    # M-825 (13/12/2026): o Jurídico (Ouvidoria › Jurídico › Gerente), só do administrador, como a
+    # Valuation (a página continua com a permissão `denuncia`, mas o Gerente não segue ela); o aviso
+    # vai ao sino de todos os administradores. A tarefa de lá não tem centro (como a Valuation).
+    AREA_JURIDICO: RegraDaArea(
+        "Jurídico",
+        ninguem,
+        ninguem,
+        "denuncia",
+        "denuncia",
+        so_administrador=True,
+    ),
 }
 AREAS_COM_TELA: tuple[str, ...] = tuple(REGRAS)
 
@@ -274,6 +286,8 @@ LINKS_DO_RESUMO: Mapping[str, str] = {
     # M-801: a aba Gerente da Valuation (?tab=gerente) e a da Compras (?cat=gerente), no Resumo.
     AREA_VALUATION: "/financeiro/valuation?tab=gerente&gerente=resumo",
     AREA_COMPRAS: "/importacao?cat=gerente&gerente=resumo",
+    # M-825: a aba Gerente do Jurídico (?aba=gerente) no Resumo.
+    AREA_JURIDICO: "/ouvidoria/juridico?aba=gerente&gerente=resumo",
 }
 
 

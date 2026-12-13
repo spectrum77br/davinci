@@ -96,6 +96,10 @@ AREA_ATENDIMENTO = "atendimento"
 # M-801 (11/12/2026, migration 0625): o Gerente da Financeiro › Valuation e o da Compras.
 AREA_VALUATION = "valuation"
 AREA_COMPRAS = "compras"
+# M-825 (13/12/2026, migration 0632): o Gerente da Ouvidoria › Jurídico (só do administrador), como
+# a Valuation e a Compras: Tarefa, Frequência e Observação, cobrança Nenhuma ou um usuário, nada no
+# Resumo.
+AREA_JURIDICO = "juridico"
 AREAS: tuple[str, ...] = (
     AREA_VENDAS,
     AREA_ESTOQUE,
@@ -106,17 +110,26 @@ AREAS: tuple[str, ...] = (
     AREA_ATENDIMENTO,
     AREA_VALUATION,
     AREA_COMPRAS,
+    AREA_JURIDICO,
 )
 # M-722 (migration 0609): as áreas cuja tarefa não tem centro de custo (nem plataforma, nem conta).
 # A Marketing tem as marcas e as redes sociais; a Contas (M-728, Financeiro) vem depois.
 # M-728 (10/12/2026, migration 0612): "sem centro" = sem o centro da Vendas (`segments`). A Contas
 # tem o centro do CADASTRO de centros (`centro_custo_ids`, opcional) e o Agente.
 # M-801 (migration 0625): a Valuation e a Compras também, sem centro nenhum (nem o do cadastro).
-AREAS_SEM_CENTRO: tuple[str, ...] = (AREA_MARKETING, AREA_CONTAS, AREA_VALUATION, AREA_COMPRAS)
+# M-825 (migration 0632): e o Jurídico.
+AREAS_SEM_CENTRO: tuple[str, ...] = (
+    AREA_MARKETING,
+    AREA_CONTAS,
+    AREA_VALUATION,
+    AREA_COMPRAS,
+    AREA_JURIDICO,
+)
 # M-801: as áreas sem centro que funcionam como a Contas: cobrança Nenhuma ou um usuário,
 # Informativo Nenhum ou um usuário, a mensagem sem contas e nada no Resumo. Sem marcas e redes (da
 # Marketing); o centro do cadastro e o Agente seguem só da Contas (o CHECK `so_na_contas`).
-AREAS_COMO_CONTAS: tuple[str, ...] = (AREA_CONTAS, AREA_VALUATION, AREA_COMPRAS)
+# M-825: e o Jurídico.
+AREAS_COMO_CONTAS: tuple[str, ...] = (AREA_CONTAS, AREA_VALUATION, AREA_COMPRAS, AREA_JURIDICO)
 
 # M-728 (10/12/2026, migration 0612): o Agente da tarefa da Contas — o tipo ("Todos (fornecedores
 # e clientes)", "Só fornecedores", "Só clientes") e, se marcados, só alguns nomes de Cadastros ›

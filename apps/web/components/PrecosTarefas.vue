@@ -124,7 +124,7 @@ const ehContas = areaDaTela === 'contas'
 // M-801: a Valuation e a Compras — só Tarefa, Frequência e Observação (sem centro nenhum e sem Agente).
 // São as AREAS_SO_TAREFA_WEB de lib/gerentes.ts, escritas aqui por extenso (sem nome novo no import, que os
 // testes das telas dublam; tests/gerentes-valuation-compras-m801.cjs confere).
-const ehSoTarefa = areaDaTela === 'valuation' || areaDaTela === 'compras'
+const ehSoTarefa = areaDaTela === 'valuation' || areaDaTela === 'compras' || areaDaTela === 'juridico'
 // A Cobrança da Contas (Nenhuma ou um usuário, sem Plataforma e sem Equipes): a Contas e as do M-801.
 const comoContas = ehContas || ehSoTarefa
 // As áreas sem o centro da Vendas (os segments): a Marketing, a Contas, a Valuation e a Compras (uma
