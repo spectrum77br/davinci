@@ -79,6 +79,7 @@ MOTIVO_SEM_TABELA = "A lixeira ainda não existe no banco: nada foi excluído."
 MOTIVO_NAO_ENCONTRADO = "Não encontrado."
 MOTIVO_NAO_ESTA = "não está mais na lixeira"
 MOTIVO_MUDOU = "mudou depois da conferência — confira de novo"
+MOTIVO_NAO_VOLTOU = "não voltou: o que ele usava não existe mais no DaVinci (segue na lixeira)"
 NOTA_JA_NA_LIXEIRA = "já estava na lixeira"
 NOTA_SAIU_DE_NOVO = "já estava na lixeira; o que a loja trouxe de volta saiu de novo"
 NOTA_JA_RESTAURADO = "já tinha sido restaurado"
@@ -526,6 +527,13 @@ async def excluir_um(
             .values(anuncio_inteiro=True)
         )
     if ja is not None:
+        # A cópia de antes vale; mas a linha da LISTA que sai só agora (nada mais sobrou do
+        # anúncio) entra nela, senão não teria de onde voltar.
+        copia = [d for d in dados if d["tabela"] == "listings"]
+        if copia:
+            x = await session.get(AnuncioLixeira, ja)
+            if x is not None and not any(d.get("tabela") == "listings" for d in x.dados or []):
+                x.dados = [*(x.dados or []), *copia]
         await session.flush()
         logger.info(
             "anuncio_saiu_de_novo",
@@ -643,16 +651,19 @@ async def _existe(session: AsyncSession, tabela: str, id_: Any) -> bool:
     )
 
 
+VOLTOU, JA_EXISTIA, FALHOU = 1, 0, -1
+
+
 async def _devolver(
     session: AsyncSession, item: dict[str, Any], colunas: dict[str, set[str]]
-) -> bool:
+) -> int:
     """Devolve UMA linha copiada. Só as colunas que a cópia tem e a tabela ainda tem (a coluna
     nova pega o valor padrão dela); a leitura apagada (90 dias) fica sem leitura; o vínculo cujo
-    produto foi apagado de vez não volta, e a lista dele volta sem o produto. Devolve se voltou
-    (False: já existia, ou o produto não existe mais)."""
+    produto foi apagado de vez não volta, e a lista dele volta sem o produto. Devolve VOLTOU,
+    JA_EXISTIA (a mesma chave já está no DaVinci) ou FALHOU (o que ela usava não existe mais)."""
     tabela, linha = item.get("tabela"), item.get("linha")
     if tabela not in _TABELAS or not isinstance(linha, dict):
-        return False
+        return FALHOU
     linha = dict(linha)
     if tabela not in colunas:
         colunas[tabela] = await _colunas(session, tabela)
@@ -663,11 +674,11 @@ async def _devolver(
         session, "products", linha["product_id"]
     ):
         if tabela == "product_links":
-            return False
+            return FALHOU
         linha["product_id"] = None
     nomes = [c for c in linha if c in colunas[tabela]]
     if not nomes:
-        return False
+        return FALHOU
     lista = ", ".join(f'"{c}"' for c in nomes)
     schema = get_settings().database_schema
     try:
@@ -683,8 +694,8 @@ async def _devolver(
     except IntegrityError as e:
         # Outra chave estrangeira que sumiu nesse meio-tempo: esta linha não volta, as outras sim.
         logger.warning("anuncio_restaurar_linha_falhou", tabela=tabela, err=str(e)[:200])
-        return False
-    return bool(r.rowcount)
+        return FALHOU
+    return VOLTOU if r.rowcount else JA_EXISTIA
 
 
 def _json(v: Any) -> str:
@@ -733,9 +744,14 @@ async def restaurar_um(session: AsyncSession, user: User, id_: str) -> str | Non
                 break
     ordem = {"listings": 0, "listing_variations": 1, "product_links": 2}
     colunas: dict[str, set[str]] = {}
-    voltaram = 0
-    for item in sorted(dados, key=lambda i: ordem.get(i.get("tabela"), 9)):
-        voltaram += await _devolver(session, item, colunas)
+    deu = [
+        await _devolver(session, item, colunas)
+        for item in sorted(dados, key=lambda i: ordem.get(i.get("tabela"), 9))
+    ]
+    voltaram = deu.count(VOLTOU)
+    if voltaram == 0 and FALHOU in deu:
+        # Nada voltou e algo não tinha como voltar: segue na lixeira (a rota desfaz este item).
+        raise _recusa(409, MOTIVO_NAO_VOLTOU, "nao_voltou")
     x.restaurado_em = func.now()
     x.restaurado_por = user.id
     if x.anuncio_inteiro:

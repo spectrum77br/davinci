@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib.util
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
@@ -898,3 +899,45 @@ async def test_um_anuncio_e_so_vincular_da_m815_nao_trazem(
     assert await _chaves(db, ProductLink, integ) == {("MLB77777", "V2")}
     assert await av.gravar_linhas_avulsas(integ.id, P.ML, [{**linhas[0], "sku_loja": "u-1"}]) == 0
     assert await _chaves(db, ListingVariation, integ) == {("MLB77777", "V2")}
+
+
+async def test_excluir_de_novo_guarda_a_lista_e_restaurar_sem_nada_que_volte_recusa(
+    db: AsyncSession, user: User
+):
+    integ = await _integ(db, user, P.ML)
+    await _lista(db, integ, "MLB4")
+    await _variacao(db, integ, "MLB4", "41")
+    await _variacao(db, integ, "MLB4", "42")
+    assert await _excluir(db, user, _chave(integ, "MLB4", "41")) is None
+    await _variacao(db, integ, "MLB4", "41")  # uma leitura gravou no instante da exclusão
+    assert await _excluir(db, user, _chave(integ, "MLB4", "42")) is None
+    assert await _listas(db, integ) == {"MLB4"}, "a 41 voltou: a lista fica"
+    # Sai de novo a 41, agora sem sobrar nada: a lista sai e a cópia dela fica na entrada de antes.
+    assert await _excluir(db, user, _chave(integ, "MLB4", "41")) == lx.NOTA_SAIU_DE_NOVO
+    assert await _listas(db, integ) == set()
+    lixo = await _lixeira(db, integ)
+    assert any(d["tabela"] == "listings" for d in lixo[("MLB4", "41")].dados)
+    await _restaurar(db, user, lixo[("MLB4", "41")])
+    assert await _listas(db, integ) == {"MLB4"}
+    assert await _chaves(db, ListingVariation, integ) == {("MLB4", "41")}
+
+    # Nada tem como voltar (o produto do vínculo foi apagado de vez): recusa e segue na lixeira.
+    x = lixo[("MLB4", "42")]
+    x.dados = [
+        {
+            "tabela": "product_links",
+            "linha": {
+                "id": str(uuid4()),
+                "integration_id": str(integ.id),
+                "external_id": "MLB4",
+                "variation_id": "42",
+                "product_id": str(uuid4()),
+            },
+        }
+    ]
+    await db.commit()
+    with pytest.raises(HTTPException) as e:
+        async with db.begin_nested():
+            await lx.restaurar_um(db, user, str(x.id))
+    assert (e.value.status_code, e.value.detail["message"]) == (409, lx.MOTIVO_NAO_VOLTOU)
+    assert (await _lixeira(db, integ))[("MLB4", "42")].restaurado_em is None
