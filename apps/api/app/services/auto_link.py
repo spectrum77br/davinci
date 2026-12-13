@@ -38,7 +38,7 @@ from app.models import (
 from app.security.cipher import decrypt_json, encrypt_json
 from app.services import vinculo_saude
 from app.services.anuncios_inativos import chaves_excluidas
-from app.services.anuncios_lixeira import lixeira_da_conta
+from app.services.anuncios_lixeira import lixeira_da_conta, sem_os_da_lixeira
 from app.services.anuncios_variacoes import (
     ColetorVariacoes,
     coletor_de_leitura,
@@ -586,6 +586,8 @@ async def _link_tiktok_integration(
                     # M-158: desfeito à mão — só volta se alguém escolher o produto.
                     desfeito_a_mao += 1
                     continue
+                # M-813: lida de novo (no máximo a cada 5 s) — quem excluiu no meio da leitura.
+                await lixeira.recarregar(session)
                 if lixeira.tem(IntegrationPlatform.TIKTOK, product_id, sku_id):
                     # M-813: na lixeira — conta com os não criados, como o apagado da M-465.
                     mortos_nao_criados += 1
@@ -668,16 +670,21 @@ async def _safe_flush_batch(
     """
     if not pending:
         return 0, 0
+    # M-813: confere a lixeira do Estoque › Anúncios de novo na hora de gravar — quem excluiu no
+    # meio desta leitura não vê o vínculo voltar (conta como recusado).
+    pending, na_lixeira = await sem_os_da_lixeira(session, pending)
+    if not pending:
+        return 0, na_lixeira
     sp = await session.begin_nested()
     try:
         session.add_all(pending)
         await session.flush()
         await sp.commit()
-        return len(pending), 0
+        return len(pending), na_lixeira
     except IntegrityError:
         await sp.rollback()
     committed = 0
-    skipped = 0
+    skipped = na_lixeira
     for link in pending:
         sp2 = await session.begin_nested()
         try:

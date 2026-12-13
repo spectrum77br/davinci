@@ -177,6 +177,12 @@ async def _upsert_listing(
     if existing is None:
         if not criar_encerrado and status == ListingStatus.CLOSED:
             return "skipped"
+        if lixeira is not None:
+            # M-813: a linha NOVA (a que voltaria um anúncio excluído) confere a lixeira de novo
+            # — quem excluiu no meio desta leitura não vê a linha voltar. No máximo a cada 5 s.
+            await lixeira.recarregar(session)
+            if lixeira.fora_da_lista(integ.platform, external_id, norm.get("variation_id")):
+                return "skipped"
         extra: dict[str, Any] = {}
         if tipo_fixo and sku:
             mais_velha = (
@@ -442,7 +448,6 @@ async def _create_product_links_for_matched(
             variacao="""CASE WHEN l.platform = 'shopee' AND l.external_id ~ '^[0-9]+_[0-9]+$'
                      THEN split_part(l.external_id, '_', 2)
                      WHEN l.platform = 'shopee' THEN '0' END""",
-            cru="l.external_id",
         )
     sql = sa_text(
         f"""

@@ -311,7 +311,7 @@ async def test_linha_so_da_lista_e_a_antiga_item_modelo_da_shopee(db: AsyncSessi
     assert await _listas(db, integ) == {"600"}
     lixo = await _lixeira(db, integ)
     assert {k: x.anuncio_inteiro for k, x in lixo.items()} == {
-        ("500", ""): True,
+        ("500", "0"): True,  # a chave como o vínculo grava (Shopee sem modelo = "0")
         ("600", "7"): False,
     }
     trava = await lx.lixeira_da_conta(db, integ.id)
@@ -414,16 +414,27 @@ async def test_vincular_automatico_nao_cria_o_vinculo(
     integ = await _integ(db, user, plataforma)
     await _produto(db, user, "z-1")
     await _produto(db, user, "z-2")
+    await _produto(db, user, "z-3")
     await _variacao(db, integ, "9", "91", sku="z-1")
+    await _variacao(db, integ, "9", "92", sku="z-2")  # a outra variação fica: só a 91 sai
     assert await _excluir(db, user, _chave(integ, "9", "91")) is None
+    # O anúncio 8 sai inteiro (a única variação que o DaVinci conhecia): a variação nova dele
+    # (ou o ASIN novo da Amazon) também não volta.
+    await _variacao(db, integ, "8", "81", sku="z-3")
+    assert await _excluir(db, user, _chave(integ, "8", "81")) is None
 
     async def _ler_tudo(self, **kw):
         yield _item("9", "91", sku="z-1")
         yield _item("9", "92", sku="z-2")
+        yield _item("8", "82", sku="z-3")
 
     async def _busca(self, **kw):
         skus = [{"id": "91", "seller_sku": "z-1", "stock": 1}, {"id": "92", "seller_sku": "z-2"}]
-        return [{"product_id": "9", "title": "t", "status": "ACTIVATE", "skus": skus}], None
+        outro = [{"id": "82", "seller_sku": "z-3", "stock": 1}]
+        return [
+            {"product_id": "9", "title": "t", "status": "ACTIVATE", "skus": skus},
+            {"product_id": "8", "title": "u", "status": "ACTIVATE", "skus": outro},
+        ], None
 
     monkeypatch.setattr(AmazonClient, "list_listings", _ler_tudo)
     monkeypatch.setattr(MercadoLivreClient, "list_listings", _ler_tudo)
@@ -431,7 +442,8 @@ async def test_vincular_automatico_nao_cria_o_vinculo(
     job = await _job(db, user)
     await al.run_auto_link(db, job_id=job.id, integration_ids=[integ.id])
     assert await _chaves(db, ProductLink, integ) == {("9", "92")}
-    assert ("9", "91") not in await _chaves(db, ListingVariation, integ)
+    lidas = await _chaves(db, ListingVariation, integ)
+    assert ("9", "91") not in lidas and ("8", "82") not in lidas
 
 
 async def test_sincronizar_anuncio_e_vinculo_manual_nao_trazem(
@@ -445,6 +457,7 @@ async def test_sincronizar_anuncio_e_vinculo_manual_nao_trazem(
     p1 = await _produto(db, user, "sku-ok")
     await _produto(db, user, "sku-2")
     await _variacao(db, integ, "555002", "1", sku="sku-ok")
+    await _variacao(db, integ, "555002", "2", sku="sku-2")  # fica: só o modelo 1 sai
     assert await _excluir(db, user, _chave(integ, "555002", "1")) is None
 
     async def _base(self, item_ids, status_filter):
@@ -519,7 +532,18 @@ async def test_rotas_so_para_quem_pode_excluir_produto(
     assert motivos == {ids[1]: lx.MOTIVO_VINCULADO, ids[2]: lx.MOTIVO_NAO_ENCONTRADO}
     assert await _chaves(db, ListingVariation, integ) == {("MLB1", "11"), ("MLB1", "12")}
 
+    # Sem a confirmação da janela (o detalhe que ela mostrou), nada sai (contrato da M-550).
     r = await client.post("/api/anuncios-lixeira/excluir-varios", json={"ids": ids})
+    assert r.status_code == 200, r.text
+    assert r.json()["excluidos"] == []
+    assert {x["id"]: x["motivo"] for x in r.json()["recusados"]}[ids[0]] == lx.MOTIVO_MUDOU
+    visto = {"ids": ids, "confirmados": ids, "vistos": {ids[0]: lx.DETALHE_VINCULADO}}
+    r = await client.post("/api/anuncios-lixeira/excluir-varios", json=visto)
+    assert {x["id"]: x["motivo"] for x in r.json()["recusados"]}[ids[0]] == lx.MOTIVO_MUDOU
+    assert await _chaves(db, ListingVariation, integ) == {("MLB1", "11"), ("MLB1", "12")}
+
+    visto = {"ids": ids, "confirmados": ids, "vistos": {ids[0]: lx.DETALHE_SEM_VINCULO}}
+    r = await client.post("/api/anuncios-lixeira/excluir-varios", json=visto)
     assert r.status_code == 200, r.text
     assert r.json()["excluidos"] == [ids[0]]
     nomes = {x["id"]: (x["nome"], x["motivo"]) for x in r.json()["recusados"]}
@@ -633,3 +657,244 @@ async def test_migration_0630_igual_ao_modelo(db: AsyncSession, user: User):
     await _passo("upgrade")
     assert await _estrutura() == do_modelo
     await db.commit()
+
+
+# --------------------------------------------------------------------------- revisão independente
+# (13/12/2026): a exclusão no meio de uma leitura, a linha que voltou mesmo assim, a chave exata da
+# linha sem variação, a linha antiga "item_modelo", o Bling, e restaurar com o que mudou no banco.
+
+
+def _no_meio(user: User, chave: str):
+    """A pessoa exclui pela tela (outra sessão) depois que a leitura da loja começou."""
+    feito: list[bool] = []
+
+    async def _excluir_agora() -> None:
+        if feito:
+            return
+        feito.append(True)
+        from app.db import session_scope
+
+        async with session_scope() as outra:
+            await lx.excluir_um(outra, user, chave)
+
+    return _excluir_agora
+
+
+@pytest.mark.parametrize("plataforma", [P.AMAZON, P.TIKTOK, P.ML])
+async def test_quem_exclui_no_meio_da_leitura_nao_ve_voltar(
+    db: AsyncSession, user: User, monkeypatch, plataforma: IntegrationPlatform
+):
+    from app.services.marketplaces.amazon import AmazonClient
+    from app.services.marketplaces.ml import MercadoLivreClient
+    from app.services.marketplaces.tiktok import TikTokClient
+
+    monkeypatch.setattr(lx, "RELER_A_CADA_S", 0.0)
+    integ = await _integ(db, user, plataforma)
+    await _produto(db, user, "m-1")
+    await _produto(db, user, "m-2")
+    await _variacao(db, integ, "5", "51", sku="m-1")
+    await _variacao(db, integ, "5", "52", sku="m-2")
+    excluir = _no_meio(user, _chave(integ, "5", "51"))
+
+    async def _ler_tudo(self, **kw):
+        await excluir()  # a lixeira que a leitura leu no começo estava vazia
+        yield _item("5", "51", sku="m-1")
+        yield _item("5", "52", sku="m-2")
+
+    async def _busca(self, **kw):
+        await excluir()
+        skus = [{"id": "51", "seller_sku": "m-1", "stock": 1}, {"id": "52", "seller_sku": "m-2"}]
+        return [{"product_id": "5", "title": "t", "status": "ACTIVATE", "skus": skus}], None
+
+    monkeypatch.setattr(AmazonClient, "list_listings", _ler_tudo)
+    monkeypatch.setattr(MercadoLivreClient, "list_listings", _ler_tudo)
+    monkeypatch.setattr(TikTokClient, "search_products", _busca)
+    job = await _job(db, user)
+    await al.run_auto_link(db, job_id=job.id, integration_ids=[integ.id])
+    assert ("5", "51") in await _lixeira(db, integ)
+    assert await _chaves(db, ProductLink, integ) == {("5", "52")}
+    assert ("5", "51") not in await _chaves(db, ListingVariation, integ)
+
+
+async def test_quem_exclui_no_meio_do_atualizar_nao_ve_a_lista_voltar(
+    db: AsyncSession, user: User, monkeypatch
+):
+    from app.services.marketplaces.ml import MercadoLivreClient
+
+    monkeypatch.setattr(lx, "RELER_A_CADA_S", 0.0)
+    integ = await _integ(db, user, P.ML)
+    await _lista(db, integ, "MLB7")
+    await _variacao(db, integ, "MLB7", "71")
+    excluir = _no_meio(user, _chave(integ, "MLB7", "71"))
+
+    async def _ler_tudo(self, **kw):
+        await excluir()
+        yield _item("MLB7", "71")
+
+    monkeypatch.setattr(MercadoLivreClient, "list_listings", _ler_tudo)
+    job = await _job(db, user)
+    await li.run_import_listings(db, job_id=job.id, user_id=user.id, integration_id=integ.id)
+    assert (await _lixeira(db, integ))[("MLB7", "71")].anuncio_inteiro
+    assert await _listas(db, integ) == set()
+    assert await _chaves(db, ListingVariation, integ) == set()
+
+
+async def test_a_linha_que_voltou_mesmo_assim_sai_de_novo(db: AsyncSession, user: User):
+    integ = await _integ(db, user, P.ML)
+    await _variacao(db, integ, "MLB8", "81", sku="velho")
+    await _variacao(db, integ, "MLB8", "82")
+    chave = _chave(integ, "MLB8", "81")
+    assert await _excluir(db, user, chave) is None
+    await _variacao(db, integ, "MLB8", "81", sku="novo")  # gravou no instante da exclusão
+    assert await _excluir(db, user, chave) == lx.NOTA_SAIU_DE_NOVO
+    assert await _chaves(db, ListingVariation, integ) == {("MLB8", "82")}
+    lixo = await _lixeira(db, integ)
+    assert list(lixo) == [("MLB8", "81")]
+    await _restaurar(db, user, lixo[("MLB8", "81")])
+    sku = (
+        await db.execute(
+            select(ListingVariation.sku_loja).where(
+                ListingVariation.integration_id == integ.id,
+                ListingVariation.variation_id == "81",
+            )
+        )
+    ).scalar_one()
+    assert sku == "velho", "volta a cópia de antes"
+
+
+async def test_a_linha_sem_variacao_leva_so_ela_e_o_bling_nunca_sai(db: AsyncSession, user: User):
+    integ = await _integ(db, user, P.ML)
+    await _lista(db, integ, "MLB2")
+    await _variacao(db, integ, "MLB2", None)
+    await _variacao(db, integ, "MLB2", "21")
+    await _variacao(db, integ, "MLB2", "22")
+    assert await _excluir(db, user, _chave(integ, "MLB2")) is None
+    assert await _chaves(db, ListingVariation, integ) == {("MLB2", "21"), ("MLB2", "22")}
+    assert await _listas(db, integ) == {"MLB2"}
+    x = (await _lixeira(db, integ))[("MLB2", "")]
+    assert x.anuncio_inteiro is False and len(x.dados) == 1
+    trava = await lx.lixeira_da_conta(db, integ.id)
+    assert trava.tem(P.ML, "MLB2", None) and not trava.tem(P.ML, "MLB2", "21")
+
+    # Shopee: a linha antiga "item_modelo" de OUTRO modelo fica (e o anúncio não sai inteiro).
+    sh = await _integ(db, user, P.SHOPEE)
+    await _lista(db, sh, "700_1")
+    await _lista(db, sh, "700_2")
+    assert await _excluir(db, user, _chave(sh, "700_1")) is None
+    assert await _listas(db, sh) == {"700_2"}
+    assert not (await _lixeira(db, sh))[("700", "1")].anuncio_inteiro
+    assert not (await lx.lixeira_da_conta(db, sh.id)).tem(P.SHOPEE, "700", "2")
+
+    # O vínculo do Bling (do produto, não de anúncio) não sai por aqui, nem montado à mão.
+    bling = await _integ(db, user, P.BLING)
+    produto = await _produto(db, user, "b-1", situacao="E")
+    await _vinculo(db, bling, produto, "123", None)
+    assert await _recusa(db, user, _chave(bling, "123")) == (404, lx.MOTIVO_NAO_ENCONTRADO)
+    assert await _chaves(db, ProductLink, bling) == {("123", "")}
+
+
+async def test_restaurar_com_leitura_apagada_produto_apagado_e_coluna_nova(
+    db: AsyncSession, user: User
+):
+    integ = await _integ(db, user, P.ML)
+    p = await _produto(db, user, "r-1")
+    leitura = (
+        await db.execute(
+            text(
+                "INSERT INTO listing_leituras (integration_id, platform, origem)"
+                " VALUES (:i, 'ml', 'teste') RETURNING id"
+            ),
+            {"i": integ.id},
+        )
+    ).scalar_one()
+    v31 = await _variacao(db, integ, "MLB3", "31")
+    v31.leitura_id = leitura
+    await db.commit()
+    await _vinculo(db, integ, p, "MLB3", "31", morto_desde=AGORA)
+    await _variacao(db, integ, "MLB3", "32")
+    await _variacao(db, integ, "MLB3", "33")  # fica: o anúncio não sai inteiro
+    assert await _excluir(db, user, _chave(integ, "MLB3", "31")) is None
+    assert await _excluir(db, user, _chave(integ, "MLB3", "32")) is None
+    # Depois: a leitura passou dos 90 dias e saiu; o produto foi apagado de vez.
+    await db.execute(text("DELETE FROM listing_leituras WHERE id = :l"), {"l": leitura})
+    await db.execute(text("DELETE FROM products WHERE id = :p"), {"p": p.id})
+    await db.commit()
+
+    lixo = await _lixeira(db, integ)
+    assert await lx.restaurar_um(db, user, str(lixo[("MLB3", "31")].id)) == lx.NOTA_VOLTOU_EM_PARTE
+    await db.commit()
+    volta = (
+        await db.execute(
+            text(
+                "SELECT leitura_id FROM listing_variations"
+                " WHERE integration_id = :i AND variation_id = '31'"
+            ),
+            {"i": integ.id},
+        )
+    ).one()
+    assert volta.leitura_id is None, "a variação volta, sem a leitura que não existe mais"
+    assert await _chaves(db, ProductLink, integ) == set(), "o vínculo do produto apagado não volta"
+
+    # Uma migration nova criou coluna obrigatória com valor padrão: a cópia velha volta com ele.
+    # (DDL dentro do savepoint: some ao desfazer.)
+    sp = await db.begin_nested()
+    await db.execute(
+        text("ALTER TABLE listing_variations ADD COLUMN extra_m813 integer NOT NULL DEFAULT 7")
+    )
+    assert await lx.restaurar_um(db, user, str(lixo[("MLB3", "32")].id)) is None
+    extra = (
+        await db.execute(
+            text(
+                "SELECT extra_m813 FROM listing_variations"
+                " WHERE integration_id = :i AND variation_id = '32'"
+            ),
+            {"i": integ.id},
+        )
+    ).scalar_one()
+    assert extra == 7
+    await sp.rollback()
+
+
+async def test_um_anuncio_e_so_vincular_da_m815_nao_trazem(
+    db: AsyncSession, user: User, monkeypatch
+):
+    """Os caminhos novos do Atualizar (M-815, publicados junto): "Um anúncio" lê na loja, grava a
+    linha da aba (lista avulsa) e vincula; "Só vincular" vincula o que já foi lido."""
+    from app.services import anuncios_variacoes as av
+    from app.services import atualizar_um as au
+    from app.services import produtos_botoes
+    from app.services import vincular_lidos as vl
+
+    integ = await _integ(db, user, P.ML)
+    await _produto(db, user, "u-1")
+    await _produto(db, user, "u-2")
+    await _variacao(db, integ, "MLB77777", "V1", sku="u-1")
+    await _variacao(db, integ, "MLB77777", "V2", sku="u-2")
+    assert await _excluir(db, user, _chave(integ, "MLB77777", "V1")) is None
+    linhas = [
+        {"external_id": "MLB77777", "variation_id": v, "sku": s, "title": "F", "stock": 2,
+         "status": "active"}
+        for v, s in (("V1", "u-1"), ("V2", "u-2"))
+    ]
+
+    async def _contas(session, quem, plataformas):
+        return [integ]
+
+    async def _busca(session, conta, numero):
+        return [dict(x) for x in linhas] if numero == "MLB77777" else []
+
+    monkeypatch.setattr(produtos_botoes, "contas_do_botao", _contas)
+    monkeypatch.setattr(au, "_busca_no_marketplace", _busca)
+    out = await au.atualizar_um(db, user, "MLB77777")
+    assert out["encontrado"] is True and out["vinculados"] == 1
+    assert await _chaves(db, ProductLink, integ) == {("MLB77777", "V2")}
+    assert await _chaves(db, ListingVariation, integ) == {("MLB77777", "V2")}
+
+    # "Só vincular" (as variações guardadas) e o miolo dele com a linha da loja na mão.
+    regra = await vl.montar_regra(db)
+    await vl.vincular_conta(db, integ, regra)
+    r = await vl.vincular_linhas(db, integ, regra, [dict(linhas[0])])
+    assert (r["vistos"], r["created"]) == (0, 0)
+    assert await _chaves(db, ProductLink, integ) == {("MLB77777", "V2")}
+    assert await av.gravar_linhas_avulsas(integ.id, P.ML, [{**linhas[0], "sku_loja": "u-1"}]) == 0
+    assert await _chaves(db, ListingVariation, integ) == {("MLB77777", "V2")}

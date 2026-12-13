@@ -19,9 +19,11 @@ A REGRA é a que estiver valendo, a MESMA dos leitores do auto_link:
     ATIVO na loja.
 Só cria vínculo em chave SEM vínculo nenhum (não move, não apaga, não mexe no vínculo manual), e
 pula como a leitura pula: desfeito à mão (M-158), apagado da base e ainda inativo (M-465, aqui sem
-gravar nada) e encerrado na loja. Não grava a lista (`listings`) nem as variações, não envia
-estoque nem preço: o vínculo novo recebe o Estoque de venda na rodada do DaVinci (como qualquer
-vínculo criado pela leitura). Quem chama roda dentro da trava de massa (um job).
+gravar nada), encerrado na loja e o que está na lixeira do Estoque › Anúncios (M-813: nem
+conta como visto; só volta se alguém restaurar). Não grava a lista (`listings`) nem as
+variações, não envia estoque nem preço: o vínculo novo recebe o Estoque de venda na rodada do
+DaVinci (como qualquer vínculo criado pela leitura). Quem chama roda dentro da trava de massa
+(um job).
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models import Integration, IntegrationPlatform, LinkSyncStatus, Product, ProductLink
 from app.services.anuncios_inativos import VIVOS, chaves_excluidas
+from app.services.anuncios_lixeira import lixeira_da_conta
 from app.services.anuncios_variacoes import PLATAFORMAS_COLETA
 from app.services.vinculo_manual import (
     chaves_desfeitas,
@@ -167,6 +170,7 @@ async def vincular_linhas(
     existentes = await _chaves_existentes(session, integ)
     desfeitos = await chaves_desfeitas(session, integ.id)
     excluidos = await chaves_excluidas(session, integ.id)
+    lixeira = await lixeira_da_conta(session, integ.id)
 
     pendentes: list[ProductLink] = []
     agora = datetime.now(UTC)
@@ -178,6 +182,8 @@ async def vincular_linhas(
         chave = (ext, var)
         if not ext:
             continue
+        if lixeira.tem(integ.platform, ext, var):
+            continue  # M-813: excluído do DaVinci (lixeira): fora até alguém restaurar
         out["vistos"] += 1
         if chave in existentes:
             out["already_present"] += 1

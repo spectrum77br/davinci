@@ -48,7 +48,13 @@ async def excluir_varios(
         return await svc.conferir(session, chave_id)
 
     async def fazer_um(chave_id: str) -> str | None:
-        return await svc.excluir_um(session, user, chave_id)
+        # Contrato da M-550: só sai como a janela mostrou (o detalhe de agora = o que ela viu).
+        return await svc.excluir_um(
+            session,
+            user,
+            chave_id,
+            confirmado=lambda detalhe: body.confirmado(chave_id, detalhe=detalhe),
+        )
 
     return await responder_lote(
         body,

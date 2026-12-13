@@ -557,11 +557,6 @@ class ColetorVariacoes:
         lote = [self._buffer[k] for k in sorted(self._buffer)]
         self._buffer = {}
         s = _schema()
-        params: dict[str, Any] = {
-            nome: [linha.get(nome) for linha in lote] for nome, _t in _COLUNAS
-        }
-        params["variacoes_nao_lidas"] = [bool(x) for x in params["variacoes_nao_lidas"]]
-        params.update(i=self.integration_id, p=self.platform.value, leitura=self.leitura_id)
         colunas = ", ".join(nome for nome, _t in _COLUNAS)
         arrays = ", ".join(f"CAST(:{nome} AS {tipo}[])" for nome, tipo in _COLUNAS)
         atualiza = ", ".join(
@@ -571,6 +566,19 @@ class ColetorVariacoes:
         try:
             async with session_scope() as db:
                 await db.execute(text("SET LOCAL lock_timeout = '5s'"))
+                # M-813: a lixeira lida de novo na hora de gravar — quem excluiu no meio da
+                # leitura não vê a linha voltar.
+                self._lixeira = await lixeira_da_conta(db, self.integration_id)
+                lote = [
+                    x
+                    for x in lote
+                    if not self._lixeira.tem(self.platform, x["external_id"], x.get("variation_id"))
+                ]
+                params: dict[str, Any] = {
+                    nome: [linha.get(nome) for linha in lote] for nome, _t in _COLUNAS
+                }
+                params["variacoes_nao_lidas"] = [bool(x) for x in params["variacoes_nao_lidas"]]
+                params.update(i=self.integration_id, p=self.platform.value, leitura=self.leitura_id)
                 voltaram = await db.execute(
                     text(
                         f'UPDATE "{s}".listing_variations lv SET sumiu_em = NULL'
@@ -1004,9 +1012,6 @@ async def gravar_linhas_avulsas(
     if not lote:
         return 0
     s = _schema()
-    params: dict[str, Any] = {nome: [linha.get(nome) for linha in lote] for nome, _t in _COLUNAS}
-    params["variacoes_nao_lidas"] = [bool(x) for x in params["variacoes_nao_lidas"]]
-    params.update(i=integration_id, p=platform.value)
     colunas = ", ".join(nome for nome, _t in _COLUNAS)
     arrays = ", ".join(f"CAST(:{nome} AS {tipo}[])" for nome, tipo in _COLUNAS)
     # O que a leitura de um anúncio só não traz (nome da variação e detalhe do status do ML, o
@@ -1024,6 +1029,20 @@ async def gravar_linhas_avulsas(
     try:
         async with session_scope() as db:
             await db.execute(text("SET LOCAL lock_timeout = '5s'"))
+            # M-813: o que está na lixeira do Estoque › Anúncios não volta para a lista por aqui.
+            lixeira = await lixeira_da_conta(db, integration_id)
+            lote = [
+                x
+                for x in lote
+                if not lixeira.tem(platform, x["external_id"], x.get("variation_id"))
+            ]
+            if not lote:
+                return 0
+            params: dict[str, Any] = {
+                nome: [linha.get(nome) for linha in lote] for nome, _t in _COLUNAS
+            }
+            params["variacoes_nao_lidas"] = [bool(x) for x in params["variacoes_nao_lidas"]]
+            params.update(i=integration_id, p=platform.value)
             await db.execute(
                 text(
                     f'INSERT INTO "{s}".listing_variations'

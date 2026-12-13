@@ -35,6 +35,8 @@ Sem a migration 0630 a lixeira está vazia: as leituras seguem iguais e a exclus
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -43,6 +45,7 @@ import structlog
 from fastapi import HTTPException
 from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -75,12 +78,21 @@ MOTIVO_EM_USO = "em uso agora por outra rotina — tente de novo"
 MOTIVO_SEM_TABELA = "A lixeira ainda não existe no banco: nada foi excluído."
 MOTIVO_NAO_ENCONTRADO = "Não encontrado."
 MOTIVO_NAO_ESTA = "não está mais na lixeira"
+MOTIVO_MUDOU = "mudou depois da conferência — confira de novo"
 NOTA_JA_NA_LIXEIRA = "já estava na lixeira"
+NOTA_SAIU_DE_NOVO = "já estava na lixeira; o que a loja trouxe de volta saiu de novo"
 NOTA_JA_RESTAURADO = "já tinha sido restaurado"
+NOTA_VOLTOU_EM_PARTE = (
+    "voltou em parte: o resto já estava no DaVinci (lido de novo da loja) ou o produto foi apagado"
+)
 
 # O detalhe de cada item na janela (so_conferir).
 DETALHE_VINCULADO = "vinculado"
 DETALHE_SEM_VINCULO = "sem vínculo"
+
+# A leitura da loja que grava uma linha por vez relê a lixeira no máximo a cada tantos segundos
+# (quem exclui no meio da leitura não vê a linha voltar).
+RELER_A_CADA_S = 5.0
 
 
 def _recusa(status: int, mensagem: str, code: str = "recusado") -> HTTPException:
@@ -118,36 +130,44 @@ def _chave(platform: Any, external_id: Any, variation_id: Any) -> tuple[str, str
 
 @dataclass
 class Lixeira:
-    """Os anúncios na lixeira de UMA conta, lidos uma vez por leitura (como `chaves_desfeitas`)."""
+    """Os anúncios na lixeira de UMA conta, lidos no começo da leitura (como `chaves_desfeitas`) e
+    de novo na hora de gravar (`recarregar`): quem exclui no meio de uma leitura não vê a linha
+    voltar."""
 
     integration_id: UUID | None = None
     chaves: set[tuple[str, str]] = field(default_factory=set)
-    # Os anúncios cuja linha da `listings` saiu junto (não sobrou nada deles).
+    # Os anúncios que saíram inteiros (a linha da `listings` saiu junto: não sobrou nada deles).
     inteiros: set[str] = field(default_factory=set)
+    lida_em: float = 0.0
 
     def __bool__(self) -> bool:
         return bool(self.chaves)
 
     def tem(self, platform: Any, external_id: Any, variation_id: Any = None) -> bool:
-        """A chave está na lixeira? (ela, ou o anúncio inteiro: variação '')."""
+        """A chave está na lixeira? Ela mesma, ou qualquer variação do anúncio que saiu inteiro (a
+        variação nova, ou o ASIN novo da Amazon, de um anúncio excluído também fica fora)."""
         if not self.chaves:
             return False
         ext, var = _chave(platform, external_id, variation_id)
         if not ext:
             return False
-        return (ext, var) in self.chaves or (ext, "") in self.chaves
+        return ext in self.inteiros or (ext, var) in self.chaves
 
     def fora_da_lista(self, platform: Any, external_id: Any, variation_id: Any = None) -> bool:
         """A leitura da LISTA não grava esta linha da `listings`: o anúncio saiu inteiro, ou esta
         variação está na lixeira (as outras do mesmo anúncio gravam a linha normalmente)."""
-        if not self.chaves:
-            return False
-        ext, _ = _chave(platform, external_id, variation_id)
-        return ext in self.inteiros or self.tem(platform, external_id, variation_id)
+        return self.tem(platform, external_id, variation_id)
+
+    async def recarregar(self, session: AsyncSession) -> None:
+        """Lê de novo, se a leitura tem mais de RELER_A_CADA_S segundos."""
+        if self.integration_id is None or time.monotonic() - self.lida_em < RELER_A_CADA_S:
+            return
+        nova = await lixeira_da_conta(session, self.integration_id)
+        self.chaves, self.inteiros, self.lida_em = nova.chaves, nova.inteiros, nova.lida_em
 
 
 async def lixeira_da_conta(session: AsyncSession, integration_id: UUID) -> Lixeira:
-    lixeira = Lixeira(integration_id=integration_id)
+    lixeira = Lixeira(integration_id=integration_id, lida_em=time.monotonic())
     if not await _tem_tabela(session):
         return lixeira
     rows = await session.execute(
@@ -177,17 +197,33 @@ async def tem_na_lixeira(session: AsyncSession) -> bool:
     )
 
 
-def sql_fora_da_lixeira(schema: str, *, conta: str, anuncio: str, variacao: str, cru: str) -> str:
+async def sem_os_da_lixeira(session: AsyncSession, links: list[ProductLink]) -> tuple[list, int]:
+    """Os vínculos novos de uma leitura sem os que estão na lixeira AGORA (lida na hora de
+    gravar: a pessoa pode ter excluído no meio da leitura). Devolve (os que ficam, quantos
+    saíram)."""
+    if not links or not await tem_na_lixeira(session):
+        return links, 0
+    por_conta: dict[UUID, Lixeira] = {}
+    ficam: list[ProductLink] = []
+    for link in links:
+        if link.integration_id not in por_conta:
+            por_conta[link.integration_id] = await lixeira_da_conta(session, link.integration_id)
+        if por_conta[link.integration_id].tem(link.platform, link.external_id, link.variation_id):
+            continue
+        ficam.append(link)
+    return ficam, len(links) - len(ficam)
+
+
+def sql_fora_da_lixeira(schema: str, *, conta: str, anuncio: str, variacao: str) -> str:
     """O `AND NOT EXISTS` da promoção da lista para vínculo: a chave do vínculo que seria criado
-    (`anuncio`, `variacao`), o anúncio inteiro, ou a linha crua da lista (`cru`, o "item_model"
-    antigo da Shopee) que esteja na lixeira não ganha vínculo."""
+    (`anuncio`, `variacao`, já como a lixeira guarda) ou o anúncio que saiu inteiro."""
     return f"""AND NOT EXISTS (
                   SELECT 1 FROM "{schema}".anuncios_lixeira lx
                   WHERE lx.integration_id = {conta}
                     AND lx.restaurado_em IS NULL
-                    AND ((lx.external_id = {anuncio}
-                          AND lx.variation_id IN ('', COALESCE({variacao}, '')))
-                         OR (lx.external_id = {cru} AND lx.variation_id = '')))"""  # noqa: S608
+                    AND lx.external_id = {anuncio}
+                    AND (lx.anuncio_inteiro
+                         OR lx.variation_id = COALESCE({variacao}, '')))"""  # noqa: S608
 
 
 # --------------------------------------------------------------------------- a chave da tela
@@ -214,12 +250,12 @@ def ler_chave_id(chave_id: str) -> tuple[UUID, str, str, str]:
 class _Achado:
     integ: Integration
     ext: str
-    var: str  # '' = o anúncio inteiro
+    var: str  # como a lixeira guarda (normalizar_chave; '' = sem variação)
     variacoes: list[ListingVariation]
     vinculos: list[ProductLink]
     produtos: dict[UUID, Product]
-    listas: list[Listing]  # as linhas da `listings` da chave (só na chave '' de etapa (a))
-    lista_inteira: bool = False  # a linha da lista é o anúncio inteiro (não a "item_modelo")
+    listas: list[Listing]  # as linhas da `listings` da chave (só na linha da tela sem variação)
+    lista_inteira: bool = False  # a linha da lista é o anúncio (não a "item_modelo" da Shopee)
 
     @property
     def vazio(self) -> bool:
@@ -287,26 +323,27 @@ async def _linhas(session: AsyncSession, modelo, onde: list, travar: bool) -> li
 async def _achar(session: AsyncSession, chave_id: str, *, travar: bool) -> _Achado:
     conta, plataforma, ext_tela, var_tela = ler_chave_id(chave_id)
     integ = await session.get(Integration, conta)
-    if integ is None or getattr(integ.platform, "value", integ.platform) != plataforma:
+    if (
+        integ is None
+        or getattr(integ.platform, "value", integ.platform) != plataforma
+        # O vínculo do Bling (o do produto, não de anúncio) não aparece na aba: nunca sai daqui.
+        or integ.platform == IntegrationPlatform.BLING
+    ):
         raise _recusa(404, MOTIVO_NAO_ENCONTRADO, "not_found")
     p = integ.platform
-    # Variação '' na tela = a linha que só a lista conhece (etapa (a)): o anúncio inteiro. Na
-    # Shopee, a linha antiga "item_modelo" da lista é UM modelo: vale a chave (item, modelo).
+    # Sempre a chave EXATA da linha da tela (as outras variações do anúncio ficam). Variação '' na
+    # tela: a linha sem variação, e com ela a linha da lista do anúncio (etapa (a), que só a lista
+    # conhece). Na Shopee, a linha antiga "item_modelo" da lista é UM modelo: (item, modelo).
     com_lista = var_tela == ""
     ext, v = normalizar_chave(p, ext_tela, var_tela or None)
-    inteiro = com_lista and (ext, v) == normalizar_chave(p, ext, None) and ext == ext_tela
-    if inteiro:
-        ext, var = ext_tela, ""
-    else:
-        var = v or ""
+    lista_inteira = com_lista and ext == ext_tela
+    var = v or ""
 
     def _onde(modelo):
         base = [modelo.integration_id == integ.id]
         if modelo is not ListingVariation:
             base.append(modelo.platform == p)
-        if inteiro:
-            return [*base, _do_anuncio(modelo, p, ext)]
-        return [*base, _condicao_chave(modelo, p, ext, var or None)]
+        return [*base, _condicao_chave(modelo, p, ext, v)]
 
     variacoes = await _linhas(session, ListingVariation, _onde(ListingVariation), travar)
     vinculos = await _linhas(session, ProductLink, _onde(ProductLink), travar)
@@ -323,22 +360,37 @@ async def _achar(session: AsyncSession, chave_id: str, *, travar: bool) -> _Acha
         if ids
         else {}
     )
-    return _Achado(integ, ext, var, variacoes, vinculos, produtos, listas, inteiro)
+    return _Achado(integ, ext, var, variacoes, vinculos, produtos, listas, lista_inteira)
 
 
 async def _na_lixeira(session: AsyncSession, integ: Integration, ext: str, var: str) -> bool:
+    """A chave está na lixeira (ela mesma, ou o anúncio que saiu inteiro)?"""
     return bool(
         (
             await session.execute(
                 select(AnuncioLixeira.id).where(
                     AnuncioLixeira.integration_id == integ.id,
                     AnuncioLixeira.external_id == ext,
-                    AnuncioLixeira.variation_id.in_({var, ""}),
+                    or_(AnuncioLixeira.variation_id == var, AnuncioLixeira.anuncio_inteiro),
                     AnuncioLixeira.restaurado_em.is_(None),
                 )
             )
         ).first()
     )
+
+
+async def _entrada(session: AsyncSession, integ: Integration, ext: str, var: str) -> UUID | None:
+    """A entrada da lixeira desta chave exata (a que o índice único segura)."""
+    return (
+        await session.execute(
+            select(AnuncioLixeira.id).where(
+                AnuncioLixeira.integration_id == integ.id,
+                AnuncioLixeira.external_id == ext,
+                AnuncioLixeira.variation_id == var,
+                AnuncioLixeira.restaurado_em.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
 
 
 def _conferir_achado(a: _Achado) -> str:
@@ -380,20 +432,39 @@ async def _copias(session: AsyncSession, modelo, ids: set[UUID]) -> list[dict[st
     return [{"tabela": modelo.__tablename__, "linha": linha} for (linha,) in rows.all()]
 
 
-async def _sobrou_do_anuncio(session: AsyncSession, integ: Integration, ext: str) -> bool:
-    """Ainda há variação ou vínculo (vivo ou morto) deste anúncio na conta?"""
+async def _sobrou_do_anuncio(
+    session: AsyncSession, integ: Integration, ext: str, saem: set[UUID]
+) -> bool:
+    """Ainda há variação ou vínculo (vivo ou morto) deste anúncio na conta, ou (Shopee) outra
+    linha antiga "item_modelo" da lista dele (fora as `saem`)?"""
     for modelo in (ListingVariation, ProductLink):
         onde = [modelo.integration_id == integ.id, _do_anuncio(modelo, integ.platform, ext)]
         if modelo is ProductLink:
             onde.append(modelo.platform == integ.platform)
         if (await session.execute(select(modelo.id).where(*onde).limit(1))).first():
             return True
+    if integ.platform == IntegrationPlatform.SHOPEE:
+        onde = [
+            Listing.integration_id == integ.id,
+            Listing.external_id.like(f"{ext}\\_%", escape="\\"),
+        ]
+        if saem:
+            onde.append(Listing.id.notin_(saem))
+        if (await session.execute(select(Listing.id).where(*onde).limit(1))).first():
+            return True
     return False
 
 
-async def excluir_um(session: AsyncSession, user: User, chave_id: str) -> str | None:
+async def excluir_um(
+    session: AsyncSession,
+    user: User,
+    chave_id: str,
+    *,
+    confirmado: Callable[[str], bool] | None = None,
+) -> str | None:
     """Exclui UMA linha da aba (a transação é da rota: `responder_lote` faz o commit). Devolve uma
-    nota quando não havia nada a fazer ("já estava na lixeira")."""
+    nota quando não havia nada a fazer ("já estava na lixeira"). `confirmado(detalhe)`: o detalhe
+    de agora é o que a janela mostrou? (senão, recusa: mudou entre a conferência e o Excluir)."""
     if not await _tem_tabela(session):
         raise _recusa(409, MOTIVO_SEM_TABELA, "sem_lixeira")
     await session.execute(text("SET LOCAL lock_timeout = '5s'"))
@@ -402,7 +473,12 @@ async def excluir_um(session: AsyncSession, user: User, chave_id: str) -> str | 
         if await _na_lixeira(session, a.integ, a.ext, a.var):
             return NOTA_JA_NA_LIXEIRA
         raise _recusa(404, MOTIVO_NAO_ENCONTRADO, "not_found")
-    _conferir_achado(a)
+    detalhe = _conferir_achado(a)
+    if confirmado is not None and not confirmado(detalhe):
+        raise _recusa(409, MOTIVO_MUDOU, "mudou")
+    # Já na lixeira e a linha voltou mesmo assim (uma leitura da loja que gravou no instante da
+    # exclusão): sai de novo, e a cópia de antes (a que vale para restaurar) fica como estava.
+    ja = await _entrada(session, a.integ, a.ext, a.var)
 
     dados = [
         *await _copias(session, ProductLink, {v.id for v in a.vinculos}),
@@ -419,14 +495,18 @@ async def excluir_um(session: AsyncSession, user: User, chave_id: str) -> str | 
                 .where(modelo.id.in_(ids))
                 .execution_options(synchronize_session=False)
             )
-    # A linha da LISTA sai quando não sobra nada do anúncio (o robô do Flex desligaria o Flex de
-    # um anúncio importado sem vínculo vivo). Na chave '' de etapa (a), a linha é o próprio anúncio.
-    listas = {x.id for x in a.listas}
-    inteiro = a.lista_inteira and bool(listas)
-    if not await _sobrou_do_anuncio(session, a.integ, a.ext):
-        onde = [Listing.integration_id == a.integ.id, _do_anuncio(Listing, a.integ.platform, a.ext)]
+    # A linha da LISTA do anúncio sai quando não sobra nada dele (o robô do Flex desligaria o
+    # Flex de um anúncio importado sem vínculo vivo). A linha antiga "item_modelo" da Shopee é
+    # desta chave: sai com ela.
+    listas = set() if a.lista_inteira else {x.id for x in a.listas}
+    inteiro = False
+    if not await _sobrou_do_anuncio(session, a.integ, a.ext, listas):
+        onde = [Listing.integration_id == a.integ.id, Listing.external_id == a.ext]
         listas |= {x.id for x in await _linhas(session, Listing, onde, True)}
         inteiro = True
+    if not (a.variacoes or a.vinculos or listas):
+        # A linha da tela só existia pela lista, e a lista fica (sobrou outra variação dela).
+        raise _recusa(404, MOTIVO_NAO_ENCONTRADO, "not_found")
     if listas:
         dados += await _copias(session, Listing, listas)
         await session.execute(
@@ -445,6 +525,16 @@ async def excluir_um(session: AsyncSession, user: User, chave_id: str) -> str | 
             )
             .values(anuncio_inteiro=True)
         )
+    if ja is not None:
+        await session.flush()
+        logger.info(
+            "anuncio_saiu_de_novo",
+            integration_id=str(a.integ.id),
+            external_id=a.ext,
+            variation_id=a.var,
+            linhas=len(dados),
+        )
+        return NOTA_SAIU_DE_NOVO
     session.add(
         AnuncioLixeira(
             integration_id=a.integ.id,
@@ -526,20 +616,75 @@ async def listar(session: AsyncSession, *, limite: int = 500) -> dict[str, Any]:
     return {"itens": itens, "total": total}
 
 
-async def _devolver(session: AsyncSession, item: dict[str, Any]) -> None:
-    tabela, linha = item.get("tabela"), item.get("linha")
-    if tabela not in {"listings", "listing_variations", "product_links"} or not isinstance(
-        linha, dict
-    ):
-        return
-    schema = get_settings().database_schema
-    await session.execute(
+_TABELAS = {"listings", "listing_variations", "product_links"}
+
+
+async def _colunas(session: AsyncSession, tabela: str) -> set[str]:
+    """As colunas que a tabela tem HOJE (a cópia pode ser de antes de uma migration)."""
+    rows = await session.execute(
         text(
-            f'INSERT INTO "{schema}".{tabela} SELECT * FROM jsonb_populate_record('  # noqa: S608
-            f'NULL::"{schema}".{tabela}, CAST(:linha AS jsonb)) ON CONFLICT DO NOTHING'
+            "SELECT column_name FROM information_schema.columns"
+            " WHERE table_schema = :s AND table_name = :t"
         ),
-        {"linha": _json(linha)},
+        {"s": get_settings().database_schema, "t": tabela},
     )
+    return {c for (c,) in rows.all()}
+
+
+async def _existe(session: AsyncSession, tabela: str, id_: Any) -> bool:
+    schema = get_settings().database_schema
+    return bool(
+        (
+            await session.execute(
+                text(f'SELECT 1 FROM "{schema}".{tabela} WHERE id = CAST(:i AS uuid)'),  # noqa: S608
+                {"i": str(id_)},
+            )
+        ).first()
+    )
+
+
+async def _devolver(
+    session: AsyncSession, item: dict[str, Any], colunas: dict[str, set[str]]
+) -> bool:
+    """Devolve UMA linha copiada. Só as colunas que a cópia tem e a tabela ainda tem (a coluna
+    nova pega o valor padrão dela); a leitura apagada (90 dias) fica sem leitura; o vínculo cujo
+    produto foi apagado de vez não volta, e a lista dele volta sem o produto. Devolve se voltou
+    (False: já existia, ou o produto não existe mais)."""
+    tabela, linha = item.get("tabela"), item.get("linha")
+    if tabela not in _TABELAS or not isinstance(linha, dict):
+        return False
+    linha = dict(linha)
+    if tabela not in colunas:
+        colunas[tabela] = await _colunas(session, tabela)
+    if tabela == "listing_variations" and linha.get("leitura_id") is not None:
+        if not await _existe(session, "listing_leituras", linha["leitura_id"]):
+            linha["leitura_id"] = None
+    if linha.get("product_id") is not None and not await _existe(
+        session, "products", linha["product_id"]
+    ):
+        if tabela == "product_links":
+            return False
+        linha["product_id"] = None
+    nomes = [c for c in linha if c in colunas[tabela]]
+    if not nomes:
+        return False
+    lista = ", ".join(f'"{c}"' for c in nomes)
+    schema = get_settings().database_schema
+    try:
+        async with session.begin_nested():
+            r = await session.execute(
+                text(
+                    f'INSERT INTO "{schema}".{tabela} ({lista}) SELECT {lista}'  # noqa: S608
+                    f' FROM jsonb_populate_record(NULL::"{schema}".{tabela},'
+                    " CAST(:linha AS jsonb)) ON CONFLICT DO NOTHING"
+                ),
+                {"linha": _json(linha)},
+            )
+    except IntegrityError as e:
+        # Outra chave estrangeira que sumiu nesse meio-tempo: esta linha não volta, as outras sim.
+        logger.warning("anuncio_restaurar_linha_falhou", tabela=tabela, err=str(e)[:200])
+        return False
+    return bool(r.rowcount)
 
 
 def _json(v: Any) -> str:
@@ -568,20 +713,29 @@ async def restaurar_um(session: AsyncSession, user: User, id_: str) -> str | Non
         return NOTA_JA_RESTAURADO
     dados = list(x.dados or [])
     # A linha da lista volta primeiro (a variação e o vínculo a esperam); se ela saiu com outra
-    # variação deste anúncio que segue na lixeira, volta de lá (antes desta saída ela existia).
+    # variação deste anúncio que segue na lixeira, volta de lá (antes desta saída ela existia): a
+    # cópia da exclusão mais nova que ainda está na lixeira.
     if x.anuncio_inteiro and not any(d.get("tabela") == "listings" for d in dados):
         outras = await session.execute(
-            select(AnuncioLixeira.dados).where(
+            select(AnuncioLixeira.dados)
+            .where(
                 AnuncioLixeira.integration_id == x.integration_id,
                 AnuncioLixeira.external_id == x.external_id,
                 AnuncioLixeira.id != x.id,
+                AnuncioLixeira.restaurado_em.is_(None),
             )
+            .order_by(AnuncioLixeira.excluido_em.desc(), AnuncioLixeira.id)
         )
         for (d,) in outras.all():
-            dados += [i for i in (d or []) if i.get("tabela") == "listings"]
+            lista = [i for i in (d or []) if i.get("tabela") == "listings"]
+            if lista:
+                dados += lista
+                break
     ordem = {"listings": 0, "listing_variations": 1, "product_links": 2}
+    colunas: dict[str, set[str]] = {}
+    voltaram = 0
     for item in sorted(dados, key=lambda i: ordem.get(i.get("tabela"), 9)):
-        await _devolver(session, item)
+        voltaram += await _devolver(session, item, colunas)
     x.restaurado_em = func.now()
     x.restaurado_por = user.id
     if x.anuncio_inteiro:
@@ -597,8 +751,10 @@ async def restaurar_um(session: AsyncSession, user: User, id_: str) -> str | Non
             .values(anuncio_inteiro=False)
         )
     await session.flush()
-    logger.info("anuncio_restaurado", id=str(x.id), external_id=x.external_id)
-    return None
+    logger.info(
+        "anuncio_restaurado", id=str(x.id), external_id=x.external_id, linhas=voltaram
+    )
+    return NOTA_VOLTOU_EM_PARTE if voltaram < len(dados) else None
 
 
 async def nomes_da_lixeira(session: AsyncSession, ids: list[str]) -> dict[str, str]:
