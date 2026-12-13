@@ -45,6 +45,8 @@ _MIGRATION_CONTAS = _RAIZ / "alembic" / "versions" / "0612_pricing_tarefas_conta
 _MIGRATION_VAL_COMPRAS = (
     _RAIZ / "alembic" / "versions" / "0625_pricing_tarefas_valuation_compras.py"
 )
+# M-825 (13/12/2026): a área 'juridico' nas regras das Tarefas e do Resumo.
+_MIGRATION_JURIDICO = _RAIZ / "alembic" / "versions" / "0632_pricing_tarefas_juridico.py"
 TABELAS = ("pricing_tarefas", "pricing_tarefas_resumo")
 # Os valores do alert_type antes da 0542 (produção, 01/12/2026).
 ALERTAS_ANTES = (
@@ -190,6 +192,7 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
     mkt = _carregar(_MIGRATION_MKT)
     contas = _carregar(_MIGRATION_CONTAS)
     val_compras = _carregar(_MIGRATION_VAL_COMPRAS)
+    juridico = _carregar(_MIGRATION_JURIDICO)
 
     def _rodar(conn, passo: str, modulos=(mod,)) -> None:
         ctx = MigrationContext.configure(conn)
@@ -204,10 +207,11 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
     mkt.SCHEMA = rascunho
     contas.SCHEMA = rascunho
     val_compras.SCHEMA = rascunho
+    juridico.SCHEMA = rascunho
     try:
         conn = await db.connection()
         await conn.run_sync(
-            _rodar, "upgrade", (mod, semanal, informativo, area, mkt, contas, val_compras)
+            _rodar, "upgrade", (mod, semanal, informativo, area, mkt, contas, val_compras, juridico)
         )
         await db.commit()
 
@@ -252,7 +256,7 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
 
         conn = await db.connection()
         await conn.run_sync(
-            _rodar, "downgrade", (val_compras, contas, mkt, area, informativo, semanal, mod)
+            _rodar, "downgrade", (juridico, val_compras, contas, mkt, area, informativo, semanal, mod)
         )
         await db.commit()
         assert (await _catalogo(db, rascunho))["colunas"] == []
@@ -264,7 +268,7 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
 
         conn = await db.connection()
         await conn.run_sync(
-            _rodar, "upgrade", (mod, semanal, informativo, area, mkt, contas, val_compras)
+            _rodar, "upgrade", (mod, semanal, informativo, area, mkt, contas, val_compras, juridico)
         )
         await db.commit()
         assert await _catalogo(db, rascunho) == await _catalogo(db, modelo)
