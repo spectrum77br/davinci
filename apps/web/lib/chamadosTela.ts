@@ -267,3 +267,19 @@ export function linhasExcel(linhas: ReadonlyArray<LinhaTabela>, colunas: Readonl
 export function nomeArquivoExcel(hojeIso: string): string {
   return `chamados-${hojeIso}.xlsx`
 }
+
+// Valor do Encerrar digitado do jeito brasileiro (campo de texto: o campo numérico do navegador
+// jogava fora a vírgula e "1.234,56" virava R$ 1,23 sem aviso). Aceita "149,90", "149.90",
+// "1.234,56", "1234" (e "R$" na frente); vazio → null; qualquer outra coisa (negativo, 3 casas,
+// letras) → NaN, e a janela avisa.
+export function lerValorDigitado(txt: unknown): number | null {
+  const s = String(txt ?? '').replace(/\s/g, '').replace(/^R\$/i, '')
+  if (!s) return null
+  if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(s)) return Number(s.replace(/\./g, '').replace(',', '.'))
+  if (/^\d+([.,]\d{1,2})?$/.test(s)) return Number(s.replace(',', '.'))
+  return NaN
+}
+// O valor que já está no chamado, como entra no campo: 79.9 → "79,90".
+export function valorParaCampo(n: number): string {
+  return n.toFixed(2).replace('.', ',')
+}

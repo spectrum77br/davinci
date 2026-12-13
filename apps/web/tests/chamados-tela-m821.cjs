@@ -398,7 +398,7 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     await t.clicar('[data-status="encerrado"]')
     await t.clicar(t.celula('c4', 'cliente'))
     await t.clicar(t.$('[data-conversa] [data-acao="encerrar"]'))
-    assert.equal(t.$('[data-campo="valor-encerrar"]').value, '120')
+    assert.equal(t.$('[data-campo="valor-encerrar"]').value, '120,00', 'o valor sugerido entra do jeito brasileiro')
     await t.trocar('[data-campo="situacao-encerrar"]', 'Resolvido')
     await t.clicar('[data-acao="confirmar-encerrar"]')
     const r2 = w.chamadas.filter(([m, u]) => m === 'POST' && u.endsWith('/resolver')).at(-1)
@@ -419,15 +419,15 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     // antes do /resolver, que só grava valor quando vem um.
     await t.clicar(t.$('[data-conversa] [data-acao="encerrar"]'))
     const campoValor = t.$('[data-campo="valor-encerrar"]')
-    assert.equal(campoValor.value, '120')
-    await t.trocar(campoValor, '', 'input')
-    // texto que o navegador não entende ("1.234,56") chega vazio: avisa em vez de encerrar sem valor
-    Object.defineProperty(campoValor, 'validity', { value: { badInput: true }, configurable: true })
+    assert.equal(campoValor.value, '120,00')
+    assert.equal(campoValor.type, 'text', 'campo de texto: o numérico do navegador jogava a vírgula fora')
+    // valor que não dá para ler (3 casas, duas vírgulas): avisa em vez de encerrar sem valor
+    await t.trocar(campoValor, '1.23456', 'input')
     let n0 = w.chamadas.length
     await t.clicar('[data-acao="confirmar-encerrar"]')
     assert.deepEqual(w.chamadas.slice(n0).filter(([m]) => m !== 'GET'), [], 'nada foi mandado')
     assert.match(texto(t.$('[data-janela-encerrar]')), /o valor precisa ser um número/)
-    delete campoValor.validity
+    await t.trocar(campoValor, '', 'input')
     n0 = w.chamadas.length
     await t.clicar('[data-acao="confirmar-encerrar"]')
     assert.deepEqual(w.chamadas.slice(n0).filter(([m]) => m !== 'GET').map(([m, u, b]) => [m, u, b]), [
@@ -513,6 +513,21 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
   }
 
   // ---------------------------------------------------------------- as regras puras (lib/chamadosTela.ts)
+  // Valor do Encerrar do jeito brasileiro
+  {
+    const ler = tela.lerValorDigitado
+    assert.equal(ler(''), null)
+    assert.equal(ler('  '), null)
+    assert.equal(ler('149,90'), 149.9)
+    assert.equal(ler('149.90'), 149.9)
+    assert.equal(ler('1.234,56'), 1234.56)
+    assert.equal(ler('1.234'), 1234)
+    assert.equal(ler('R$ 1.234.567,8'), 1234567.8)
+    assert.equal(ler('1234'), 1234)
+    for (const ruim of ['1.23456', '12,5,3', '-5', 'abc', '1,234.56', '12,345']) assert.ok(Number.isNaN(ler(ruim)), ruim)
+    assert.equal(tela.valorParaCampo(79.9), '79,90')
+    assert.equal(tela.valorParaCampo(120), '120,00')
+  }
   {
     assert.equal(tela.mostrarDoStatus(['humano', 'robo', 'plataforma']), 'abertos')
     assert.equal(tela.mostrarDoStatus(['encerrado']), 'todos')

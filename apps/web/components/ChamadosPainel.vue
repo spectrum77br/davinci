@@ -43,6 +43,8 @@ import {
   statusFiltraNaPagina,
   textoAtualizacao,
   textoDaColuna,
+  lerValorDigitado,
+  valorParaCampo,
   type ChaveColuna,
   type EscolhaData,
   type Rotulos,
@@ -1634,17 +1636,12 @@ const resolver = reactive({
 
 // Valor assinado que vai pra API (negativo = prejuízo); null = vazio (encerra sem valor).
 const resolverValor = computed<number | null>(() => {
-  const raw = String(resolver.valor ?? '').trim().replace(',', '.')
-  if (!raw) return null
-  const n = Number(raw)
-  if (Number.isNaN(n) || n < 0) return null
+  const n = lerValorDigitado(resolver.valor)
+  if (n === null || Number.isNaN(n)) return null
   return resolver.tipo === 'prejuizo' ? -n : n
 })
 // Valor digitado que não é número (ou negativo): a janela avisa em vez de mandar sem valor.
 const resolverValorInvalido = computed(() => String(resolver.valor ?? '').trim() !== '' && resolverValor.value === null)
-// O campo é numérico: texto que o navegador não entende ("1.234,56") chega vazio no v-model;
-// o `badInput` do campo diz que tinha algo escrito.
-const valorEncerrarEl = ref<HTMLInputElement | null>(null)
 // Com número do pedido dá para trocar a situação dele junto (opcional: "não alterar"); sem
 // número, o select nem aparece.
 const resolverTemPedido = computed(() => !!resolver.row?.pedido_bling)
@@ -1671,7 +1668,7 @@ function openResolver(row: ChamadoRow) {
     if (!Number.isNaN(sug)) { atual = sug; resolver.sugerido = true }
   }
   resolver.tipo = !Number.isNaN(atual) && atual < 0 ? 'prejuizo' : 'lucro'
-  resolver.valor = Number.isNaN(atual) ? '' : String(Math.abs(atual))
+  resolver.valor = Number.isNaN(atual) ? '' : valorParaCampo(Math.abs(atual))
   resolver.ia = null
   resolver.iaAval = ''
   resolver.iaCorrecao = ''
@@ -1786,7 +1783,7 @@ async function confirmarResolver() {
   const row = resolver.row
   if (!row || !canEdit.value) return
   const valor = resolverValor.value
-  if (resolverValorInvalido.value || valorEncerrarEl.value?.validity?.badInput) {
+  if (resolverValorInvalido.value) {
     resolver.erro = 'o valor precisa ser um número (ou deixe em branco para encerrar sem valor)'
     return
   }
@@ -3216,12 +3213,10 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
                 <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">R$</span>
                 <input
                   id="resolver-valor"
-                  ref="valorEncerrarEl"
                   v-model="resolver.valor"
-                  type="number"
-                  min="0"
-                  step="0.01"
+                  type="text"
                   inputmode="decimal"
+                  autocomplete="off"
                   placeholder="0,00"
                   class="h-9 w-full rounded-md border bg-background pl-8 pr-2 text-right text-sm tabular-nums"
                   data-campo="valor-encerrar"
