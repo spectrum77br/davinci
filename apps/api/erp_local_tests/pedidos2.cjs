@@ -3216,6 +3216,7 @@ test('M-818: the client name opens the same summary as the number; a 2nd click c
  // A aparência de sempre (pv-link pv-cliente) e a dica nova.
  assert.equal(cliente(SHOPEE).className,'pv-link pv-cliente');assert.equal(cliente(SHOPEE).textContent,'Alex Douglas Oliveira Pinto');
  assert.equal(cliente(ML).title,'Cliente Forpaper — clique para ver o resumo do pedido');
+ assert.equal(e.cell('PO-029-1','Cliente').querySelector('button').title,'Clique para ver o resumo do pedido','sem o nome do cliente');
  // 1º clique abre o resumo do pedido; a linha fica marcada como aberta; o 2º fecha e o foco fica no nome.
  cliente(SHOPEE).focus();cliente(SHOPEE).click();await settle();
  assert.equal(titulo(),`Pedido ${SHOPEE}`);assert.ok(e.row(SHOPEE).classList.contains('is-open'));assert.equal(d.querySelectorAll('tr.is-open').length,1);

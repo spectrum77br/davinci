@@ -1213,7 +1213,7 @@ function pvCell(c,s,key){
    // trocava a tela pela ficha "Pedido de venda" de tela cheia (store-sales.js), que deixou de abrir por aqui.
    const buyer=s.buyer?esc(s.buyer):pvDash;
    if(pvConsulta()&&!pvConsultaAltera(s))return `<td${pvTip(s.buyer)}>${buyer}</td>`;
-   return `<td><button type="button" class="pv-link pv-cliente" data-pv-resumo="${esc(key)}" title="${esc(`${s.buyer||'Cliente'} — clique para ver ${pvConsulta()?'os produtos':'o resumo'} do pedido`)}">${buyer}</button></td>`;
+   return `<td><button type="button" class="pv-link pv-cliente" data-pv-resumo="${esc(key)}" title="${esc(`${s.buyer?`${s.buyer} — clique`:'Clique'} para ver ${pvConsulta()?'os produtos':'o resumo'} do pedido`)}">${buyer}</button></td>`;
   }
   case 'total':return `<td class="pv-right">${pvMoney(s.total)}</td>`;
   // M-696: o Valor do conserto (1.234,56), com a classe e o alinhamento do Total; sem valor, "—".
