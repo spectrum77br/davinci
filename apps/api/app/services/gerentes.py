@@ -5,21 +5,19 @@ outras telas, cada uma com a lista PRÓPRIA: a tarefa guarda a área (`pricing_t
 migration 0608) e as rotas de /api/pricing/tarefas e /api/pricing/resumo leem e gravam uma área
 por vez (`?area=`, ausente = a Vendas, como antes). O disparo, a cobrança e o sino são os mesmos.
 
-Quem vê (decisão do Eduardo, 10/12/2026: "quem já vê a tela"; nenhuma permissão nova): a lista de
-tarefas e o Resumo de cada área seguem quem abre a tela dela. A Vendas fica como antes (a lista
-com o ver de `tabela_precos_tarefas`, o Resumo com o ver de `tabela_precos`). O Estoque: o ERP
-inteiro (o administrador liberado) e, desde 12/12/2026 (Eduardo: "Em estoque é pro pessoal ver só
-movimentação"), quem abre o Estoque (a Movimentação ou a Produtos) E tem a caixinha "Estoque — aba
-Gerente" do grupo (`estoque_gerente`; até 12/12 bastava abrir o Estoque). A Conciliação (M-723):
-quem tem o ver de `conciliacao` (quem só tem a Margem abre a tela, mas não o Gerente). A Marketing
-(M-722): quem abre os Criativos (`marketing_criativos`; quem só tem as Lives não vê o Gerente).
-A Pedidos (M-724): quem abre a tela Pedidos do ERP (o ERP inteiro ou o Pedidos de consulta).
-O Atendimento (M-730): quem vê o Atendimento (toda pessoa ativa, menos o operador de estoque).
-A Contas (M-728, Financeiro › Contas › Gerente): só o administrador, como a própria Contas (ver e
-mexer); quem não é leva o 403 {"code": "admin_only"} da Contas (`RegraDaArea.so_administrador`).
-A Valuation (M-801, Financeiro › Valuation › Gerente): só o administrador, como a Contas (a tela é
-só dele; os dados do Gerente não pedem a senha extra da Valuation). A Compras (M-801): quem tem o
-ver de `importacao` (quem abre a Compras).
+Quem vê (M-823, decisão do Eduardo de 12/12/2026: "o Gerente INTEIRO (Tarefas, Resumo e Chamados) é SÓ
+do administrador, em todas as telas. Os demais veem os chamados pela tela Chamados"): em TODAS as
+áreas só o administrador lê a lista de tarefas e o Resumo (`pode_ver`); quem não é leva o 403
+{"code": "admin_only"} (`exigir`), o mesmo da Contas. As caixinhas que só abriam o Gerente
+("Estoque — aba Gerente" e "Vendas — Tarefas") saíram do cadastro de grupos (os dados gravados
+ficam). As regras de cada área (`RegraDaArea.tarefas/resumo`) continuam aqui só para escolher QUAIS
+administradores recebem o aviso "Escreva a melhoria" de uma área de tela restrita
+(`precos_tarefas.administradores_que_veem`: no Estoque e na Pedidos, os do ERP), como antes:
+- Vendas: o ver de `tabela_precos`; Estoque: o ERP inteiro (`ve_o_gerente_do_estoque`); Pedidos: o
+  ERP inteiro (`ve_os_pedidos`); Marketing: `marketing_criativos`; Atendimento: quem vê o
+  Atendimento; Conciliação: `conciliacao`; Contas e Valuation: só o administrador; Compras:
+  `importacao`; Jurídico (M-825): só o administrador.
+Até 12/12 cada área seguia quem abria a tela dela (M-718, M-722, M-723, M-724, M-728, M-730, M-801).
 Incluir, editar e excluir continuam só do administrador, em todas. A regra é uma função (`Regra`),
 não uma lista de permissões: cabe "só administrador" e telas sem permissão própria (o ERP).
 
@@ -128,12 +126,12 @@ def ve_o_atendimento(user: User) -> bool:
 
 @dataclass(frozen=True)
 class RegraDaArea:
-    """Quem lê a lista de tarefas e o Resumo da área (`tarefas`, `resumo`), além do administrador,
-    que lê sempre pela API. `recurso_*`: o "resource" do 403 (como o `require_permission` de antes).
-    `aviso_so_quem_ve`: o aviso "Escreva a melhoria" vai só a quem abre a tela (também entre os
-    administradores: o de fora do ERP leva 403 no link do Estoque), e não ao sino de todos eles.
-    `so_administrador` (M-728): a área é só do administrador (a Contas): quem não é leva o 403
-    {"code": "admin_only"} do `require_admin`, o mesmo da tela."""
+    """A área do Gerente. M-823 (12/12/2026): só o administrador lê (`pode_ver`); `tarefas` e
+    `resumo` (quem abre a tela da área) só escolhem QUAIS administradores recebem o aviso "Escreva a
+    melhoria" quando `aviso_so_quem_ve` (o Estoque e a Pedidos: os administradores do ERP; o de fora
+    do ERP levaria 403 no link), em vez do sino de todos eles. `recurso_*`: o nome da tela da área
+    (o 403 de antes; desde a M-823 o 403 é sempre {"code": "admin_only"}). `so_administrador`
+    (M-728): a área já era só do administrador antes da M-823 (a Contas, a Valuation, o Jurídico)."""
 
     nome: str
     tarefas: Regra
@@ -239,28 +237,20 @@ def validar_area(area: str | None) -> str:
 
 
 def pode_ver(user: User, area: str, oque: Oque) -> bool:
-    """`user` lê a lista de tarefas (`oque="tarefas"`) ou o Resumo da `area`?"""
-    regra = REGRAS.get(area)
-    if regra is None:
+    """`user` lê a lista de tarefas (`oque="tarefas"`) ou o Resumo da `area`? M-823 (Eduardo
+    12/12/2026): só o administrador, em todas as áreas (a regra da área não abre mais nada)."""
+    del oque  # as duas sub-abas seguem a mesma regra
+    if area not in REGRAS:
         return False
-    if user.role == UserRole.ADMIN:
-        return True
-    return bool((regra.tarefas if oque == "tarefas" else regra.resumo)(user))
+    return user.role == UserRole.ADMIN
 
 
 def exigir(user: User, area: str, oque: Oque) -> None:
-    """403 de quem não lê, no formato do `require_permission` de antes (na Vendas, o MESMO). M-728:
-    a área só do administrador (a Contas), o 403 do `require_admin` ({"code": "admin_only"})."""
+    """403 de quem não lê. M-823: em todas as áreas, o 403 do `require_admin`
+    ({"code": "admin_only"}), o mesmo da Contas (M-728)."""
     if pode_ver(user, area, oque):
         return
-    regra = REGRAS[area]
-    if regra.so_administrador:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "admin_only"})
-    recurso = regra.recurso_tarefas if oque == "tarefas" else regra.recurso_resumo
-    raise HTTPException(
-        status.HTTP_403_FORBIDDEN,
-        detail={"code": "forbidden", "resource": recurso, "action": "view"},
-    )
+    raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "admin_only"})
 
 
 def areas_do_resumo(user: User) -> list[str]:
@@ -292,8 +282,9 @@ def link_do_resumo(area: str) -> str:
 
 
 def ve_o_resumo_da_linha(area: str) -> Regra:
-    """Quem, sem contar o administrador, recebe o aviso "Escreva a melhoria" de uma linha da área
-    (só quem abre a linha). Área sem regra: ninguém (fica o sino dos administradores)."""
+    """Quem abre a tela da área da linha. M-823: só escolhe QUAIS administradores recebem o aviso
+    "Escreva a melhoria" da área de tela restrita (`aviso_so_quem_ve`); quem não é administrador
+    não recebe mais esse aviso. Área sem regra: ninguém (fica o sino dos administradores)."""
     regra = REGRAS.get(area)
     return regra.resumo if regra else (lambda _u: False)
 

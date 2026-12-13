@@ -52,10 +52,11 @@ a <usuário>", erro "Não". Erro "Sim" se alguém não recebeu, se o envio quebr
 "Não cobrada: <motivo>".
 
 Aviso (M-221 item 4): uma vez por linha com erro (`chave_aviso_melhoria`), só para quem vê a
-linha: um aviso dos administradores e um pessoal para cada um da equipe GRAVADA na linha que
-vê a Tabela de Preços (`da_equipe_que_veem`; também em conta sem integração); sem equipe, só
-o dos administradores. "Escreva a melhoria", com plataforma, conta e tarefa (numa linha só,
-`tarefa_numa_linha`), e o link do
+linha. Desde a M-823 (Eduardo 12/12/2026: o Gerente é só do administrador), só administradores:
+o aviso dos administradores (o sino de todos eles) ou, na área de tela restrita (o Estoque e a
+Pedidos), um pessoal para cada administrador do ERP. Até 12/12 ia também, pessoal, a cada um da
+equipe GRAVADA na linha que via a Tabela de Preços (`da_equipe_que_veem`). "Escreva a melhoria",
+com plataforma, conta e tarefa (numa linha só, `tarefa_numa_linha`), e o link do
 Resumo no centro da linha — desde a M-501, o centro da CONTA. Sai do sino quando a melhoria é
 escrita (rota do Resumo).
 
@@ -142,7 +143,6 @@ from app.services.precos_tarefas import (
     chave_aviso_melhoria,
     contas_da_tarefa,
     contas_dos_centros,
-    da_equipe_que_veem,
     linha_do_resumo,
     linhas_da_contas,
     marcas_por_id,
@@ -1151,18 +1151,17 @@ async def avisar_melhoria(
     session: AsyncSession, linha: PricingTarefaResumo, *, departamento: str | None
 ) -> int:
     """O aviso "Escreva a melhoria" de uma linha com erro (M-221 item 4), na sessão de quem
-    chama, só para quem vê a linha: um aviso dos administradores (ADM) e um pessoal para
-    cada um da equipe GRAVADA na linha que vê a Tabela de Preços (`da_equipe_que_veem`;
-    também em conta sem integração). Sem equipe, só o dos administradores. Não é aviso de
-    equipe: esse todo usuário sem equipe veria, mesmo sem acesso à Tabela de Preços. Uma
-    vez por erro: a mesma chave (`chave_aviso_melhoria`) em todos — o administrador vê um
-    só, e quem é de duas equipes da linha, também. Cada aviso num savepoint: nunca levanta
-    nem desfaz a linha. Devolve quantos avisos novos entraram."""
+    chama. M-823 (Eduardo 12/12/2026: o Gerente inteiro é só do administrador): só
+    administradores — o aviso dos administradores (ADM) ou, na área de tela restrita (o Estoque
+    e a Pedidos, `gerentes.aviso_so_quem_ve`), um pessoal para cada administrador que abre a
+    tela (os do ERP). Até 12/12 ia também a cada um da equipe GRAVADA na linha que via o Resumo
+    (`da_equipe_que_veem`), que agora não abre mais o Resumo. Uma vez por erro: a mesma chave
+    (`chave_aviso_melhoria`) em todos. Cada aviso num savepoint: nunca levanta nem desfaz a
+    linha. Devolve quantos avisos novos entraram."""
     chave = chave_aviso_melhoria(linha.id)
-    # M-718: a Vendas como antes (o sino dos administradores + a equipe que vê a Tabela de Preços).
-    # Área de tela restrita (o Estoque, do ERP): só quem abre a tela, administradores incluídos,
-    # um aviso pessoal para cada (`gerentes.aviso_so_quem_ve`). Se a leitura falhar, o sino de
-    # todos os administradores, como antes.
+    # M-718: área de tela restrita (o Estoque e a Pedidos, do ERP): só os administradores que
+    # abrem a tela, um aviso pessoal para cada. As outras: o sino de todos os administradores.
+    # Se a leitura falhar, o sino de todos os administradores, como antes.
     area = linha.area or AREA_VENDAS
     ve = None if area == AREA_VENDAS else gerentes.ve_o_resumo_da_linha(area)
     so_quem_ve = ve is not None and gerentes.aviso_so_quem_ve(area)
@@ -1170,9 +1169,7 @@ async def avisar_melhoria(
     try:
         async with session.begin_nested():
             admins = await administradores_que_veem(session, ve) if so_quem_ve and ve else []
-            pessoas = await da_equipe_que_veem(session, linha.equipes or (), ve=ve)
         alvos = [(ESCOPO_PESSOAL, u.id) for u in admins] if so_quem_ve else [(ESCOPO_ADM, None)]
-        alvos += [(ESCOPO_PESSOAL, u.id) for u in pessoas]
     except Exception as exc:  # noqa: BLE001 — sem a equipe, fica o dos administradores
         alvos = [(ESCOPO_ADM, None)]
         logger.warning(
