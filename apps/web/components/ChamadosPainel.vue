@@ -921,6 +921,8 @@ async function load() {
     plataformaTotais.value = res.plataforma_totais || {}
     contas.value = res.contas || []
     podeEncerrar.value = !!res.pode_encerrar
+    // A conversa aberta acompanha a lista (Atualizar, troca de página): relê as falas.
+    if (conversaId.value && res.items.some((r) => r.id === conversaId.value)) void carregarConversa(conversaId.value)
   } catch (e: any) {
     error.value = apiError(e)
   } finally {
@@ -1044,7 +1046,9 @@ function setRowText(row: ChamadoRow, field: 'chamado' | 'observacao', value: str
   row[field] = value || null
 }
 
-async function saveRow(row: ChamadoRow, extra: Record<string, unknown> = {}): Promise<void> {
+// `soEstes`: manda só `extra` (o servidor grava só o que veio) — o painel da conversa não mostra
+// Observação/Valor/situação, então não regrava o que outra pessoa mudou nesses campos.
+async function saveRow(row: ChamadoRow, extra: Record<string, unknown> = {}, soEstes = false): Promise<void> {
   if (!canEdit.value) return
   const id = row.id
   const prev = rowSaveQueue.get(id) ?? Promise.resolve()
@@ -1054,7 +1058,7 @@ async function saveRow(row: ChamadoRow, extra: Record<string, unknown> = {}): Pr
       try {
         const updated = await api<ChamadoRow>(`/api/chamados/${encodeURIComponent(id)}`, {
           method: 'PATCH',
-          body: {
+          body: soEstes ? extra : {
             chamado: row.chamado || null,
             canal: row.canal,
             alterar_status_bling: row.alterar_status_bling || null,
@@ -1079,7 +1083,7 @@ async function saveRow(row: ChamadoRow, extra: Record<string, unknown> = {}): Pr
 // O Protocolo e o Canal do painel da conversa (o lugar onde se corrige depois de criado).
 function salvarConversa(row: ChamadoRow, campos: Record<string, unknown>) {
   Object.assign(row, campos)
-  saveRow(row)
+  saveRow(row, campos, true)
 }
 
 // Instrução pelo painel da conversa (M-821): só registra a instrução — a marca "Revisar" saiu
@@ -1638,6 +1642,9 @@ const resolverValor = computed<number | null>(() => {
 })
 // Valor digitado que não é número (ou negativo): a janela avisa em vez de mandar sem valor.
 const resolverValorInvalido = computed(() => String(resolver.valor ?? '').trim() !== '' && resolverValor.value === null)
+// O campo é numérico: texto que o navegador não entende ("1.234,56") chega vazio no v-model;
+// o `badInput` do campo diz que tinha algo escrito.
+const valorEncerrarEl = ref<HTMLInputElement | null>(null)
 // Com número do pedido dá para trocar a situação dele junto (opcional: "não alterar"); sem
 // número, o select nem aparece.
 const resolverTemPedido = computed(() => !!resolver.row?.pedido_bling)
@@ -1779,7 +1786,7 @@ async function confirmarResolver() {
   const row = resolver.row
   if (!row || !canEdit.value) return
   const valor = resolverValor.value
-  if (resolverValorInvalido.value) {
+  if (resolverValorInvalido.value || valorEncerrarEl.value?.validity?.badInput) {
     resolver.erro = 'o valor precisa ser um número (ou deixe em branco para encerrar sem valor)'
     return
   }
@@ -1793,6 +1800,13 @@ async function confirmarResolver() {
   const iaAval = resolver.iaAval
   const iaCorrecao = resolver.iaCorrecao.trim()
   try {
+    // O /resolver só grava o valor quando vem um: campo apagado num chamado que já tinha valor
+    // (reaberto) apaga o de antes, só esse campo, antes de encerrar — senão o aviso diria "sem
+    // valor" e o Recebido da Devoluções seguiria contando o valor velho.
+    const tinhaValor = row.valor_recuperado !== null && row.valor_recuperado !== undefined && String(row.valor_recuperado) !== ''
+    if (valor === null && tinhaValor) {
+      await api<ChamadoRow>(`/api/chamados/${row.id}`, { method: 'PATCH', body: { valor_recuperado: null } })
+    }
     const updated = await api<ChamadoRow>(`/api/chamados/${row.id}/resolver`, {
       method: 'POST',
       body: {
@@ -2184,7 +2198,7 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
             <p class="px-1 pb-1 text-[11px] text-muted-foreground">Escolha uma.</p>
             <div class="max-h-72 overflow-y-auto border-t pt-1">
               <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
-                <input type="checkbox" class="size-4 accent-primary" :checked="plataformaFilter === 'all'" data-plataforma="all" @change="plataformaFilter = 'all'" />
+                <input type="checkbox" class="size-4 accent-primary" :checked="plataformaFilter === 'all'" data-plataforma="all" @change="($event.target as HTMLInputElement).checked = true; plataformaFilter = 'all'" />
                 <span class="flex-1">Todas</span>
                 <span class="text-xs text-muted-foreground">{{ plataformaTotal }}</span>
               </label>
@@ -2218,7 +2232,7 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
             <input v-model="contaBusca" placeholder="Procurar conta…" class="mb-1 h-7 w-full rounded border bg-background px-2 text-sm" data-campo="busca-conta" />
             <div class="max-h-72 overflow-y-auto border-t pt-1">
               <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
-                <input type="checkbox" class="size-4 accent-primary" :checked="contaFilter === 'all'" data-conta="all" @change="contaFilter = 'all'" />
+                <input type="checkbox" class="size-4 accent-primary" :checked="contaFilter === 'all'" data-conta="all" @change="($event.target as HTMLInputElement).checked = true; contaFilter = 'all'" />
                 Todas
               </label>
               <label v-for="c in contasDoMenu" :key="c" class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
@@ -3202,6 +3216,7 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
                 <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">R$</span>
                 <input
                   id="resolver-valor"
+                  ref="valorEncerrarEl"
                   v-model="resolver.valor"
                   type="number"
                   min="0"

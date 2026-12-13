@@ -148,7 +148,7 @@ function mundo({ user, total = null, query = null, podeEncerrar = null } = {}) {
     let m = /^\/api\/chamados\/([^/?]+)$/.exec(url)
     if (m && metodo === 'PATCH') {
       const c = w.chamados.find((x) => x.id === decodeURIComponent(m[1]))
-      Object.assign(c, { chamado: opts.body.chamado, canal: opts.body.canal })
+      Object.assign(c, opts.body)
       return { ...c }
     }
     m = /^\/api\/chamados\/([^/]+)\/instrucao$/.exec(url)
@@ -296,6 +296,18 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     await t.clicar('[data-origem="vendas"]')
     const origens = t.pedidosLista().at(-1).get('origens').split(',')
     assert.ok(!origens.includes('vendas') && origens.includes('devolucao') && origens.includes('juridico') && origens.includes('melhor_envio'))
+    // "Todas" (Plataforma ▾ e Contas ▾) já marcada: clicar de novo não desmarca (sempre há uma escolha)
+    for (const sel of ['[data-plataforma="all"]', '[data-conta="all"]']) {
+      const lidas = t.pedidosLista().length
+      await t.clicar(sel)
+      assert.equal(t.$(sel).checked, true, `${sel} continua marcada`)
+      assert.ok(!t.pedidosLista().slice(lidas).some((p) => p.has('plataforma') || p.has('conta')), 'e o filtro segue "todas"')
+    }
+    await t.clicar('[data-plataforma="ml"]')
+    assert.equal(t.pedidosLista().at(-1).get('plataforma'), 'ml')
+    await t.clicar('[data-plataforma="all"]')
+    assert.equal(t.$('[data-plataforma="all"]').checked, true)
+    assert.equal(t.pedidosLista().at(-1).get('plataforma'), null, 'Todas volta a todas')
     t.fechar()
     // ?search= (link da Devoluções): abre com os 4 Status
     const w2 = mundo({ user: ADMIN, query: { search: '900005' } })
@@ -345,11 +357,17 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     await t.trocar(conversa.querySelector('[data-campo="protocolo"]'), 'P1-NOVO')
     let patch = w.chamadas.filter(([m]) => m === 'PATCH').at(-1)
     assert.equal(patch[1], '/api/chamados/c1')
-    assert.equal(patch[2].chamado, 'P1-NOVO')
+    assert.deepEqual(patch[2], { chamado: 'P1-NOVO' }, 'só o protocolo vai (não regrava Observação/Valor de outra pessoa)')
     assert.equal(texto(t.celula('c1', 'protocolo')), 'P1-NOVO')
     await t.trocar(t.$('[data-conversa] [data-campo="canal"]'), 'robo')
     patch = w.chamadas.filter(([m]) => m === 'PATCH').at(-1)
-    assert.equal(patch[2].canal, 'robo')
+    assert.deepEqual(patch[2], { canal: 'robo' })
+    // O Atualizar relê a conversa aberta junto com a lista
+    const falasLidas = () => w.chamadas.filter(([m, u]) => m === 'GET' && u === '/api/chamados/c1/mensagens').length
+    const lidasAntes = falasLidas()
+    await t.clicar('[data-acao="atualizar"]')
+    assert.ok(t.$('[data-conversa]'), 'a conversa segue aberta')
+    assert.equal(falasLidas(), lidasAntes + 1, 'e as falas são lidas de novo')
     // (e) Instrução pro robô: só POST /instrucao (nada de /revisao)
     const antes = w.chamadas.length
     await t.trocar(t.$('[data-conversa] [data-campo="instrucao"]'), 'peça as fotos de novo', 'input')
@@ -397,6 +415,27 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     const r3 = w.chamadas.filter(([m, u]) => m === 'POST' && u.endsWith('/resolver')).at(-1)
     assert.deepEqual(r3[2], { resolvido: false })
     assert.ok(t.$('[data-conversa] [data-acao="encerrar"]'), 'reaberto, o Encerrar volta')
+    // Reaberto com valor (120): o campo vem com ele; apagado, o valor velho é apagado (PATCH só dele)
+    // antes do /resolver, que só grava valor quando vem um.
+    await t.clicar(t.$('[data-conversa] [data-acao="encerrar"]'))
+    const campoValor = t.$('[data-campo="valor-encerrar"]')
+    assert.equal(campoValor.value, '120')
+    await t.trocar(campoValor, '', 'input')
+    // texto que o navegador não entende ("1.234,56") chega vazio: avisa em vez de encerrar sem valor
+    Object.defineProperty(campoValor, 'validity', { value: { badInput: true }, configurable: true })
+    let n0 = w.chamadas.length
+    await t.clicar('[data-acao="confirmar-encerrar"]')
+    assert.deepEqual(w.chamadas.slice(n0).filter(([m]) => m !== 'GET'), [], 'nada foi mandado')
+    assert.match(texto(t.$('[data-janela-encerrar]')), /o valor precisa ser um número/)
+    delete campoValor.validity
+    n0 = w.chamadas.length
+    await t.clicar('[data-acao="confirmar-encerrar"]')
+    assert.deepEqual(w.chamadas.slice(n0).filter(([m]) => m !== 'GET').map(([m, u, b]) => [m, u, b]), [
+      ['PATCH', '/api/chamados/c4', { valor_recuperado: null }],
+      ['POST', '/api/chamados/c4/resolver', { resolvido: true, situacao: null, valor_recuperado: null, observacao: null }],
+    ])
+    assert.equal(w.chamados.find((c) => c.id === 'c4').valor_recuperado, null, 'o valor velho saiu')
+    assert.equal(w.toasts.at(-1).lines, 'sem valor')
     t.fechar()
   }
   // Quem tem equipe (pode_encerrar falso): a conversa sem Encerrar (nada no lugar)
