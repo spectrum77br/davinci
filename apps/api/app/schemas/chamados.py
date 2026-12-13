@@ -432,8 +432,8 @@ class ResolverIn(BaseModel):
     # Opcional: situação Bling a aplicar junto (ex. Resolvido / Perdimento).
     situacao: str | None = None
     # Resultado do chamado em R$ (positivo = lucro, negativo = prejuízo).
-    # OBRIGATÓRIO ao resolver (Eduardo 15/09) — o router devolve 422
-    # `chamado_valor_obrigatorio` sem ele; ignorado ao reabrir.
+    # Opcional ao encerrar (M-820, 12/12/2026; antes obrigatório): sem ele, nada
+    # é gravado no valor. Ignorado ao reabrir.
     valor_recuperado: Decimal | None = None
     # 23/09 (Vinicius, pedido 294554: "fizemos duas disputas e a Shopee recusou"):
     # a MESMA observação da coluna — a janela vem com ela preenchida e grava de

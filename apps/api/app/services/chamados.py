@@ -1191,9 +1191,11 @@ def marcar_resolvido(
     observacao: str | None = None,
 ) -> ChamadoMensagem:
     """Fecha (ou reabre) o chamado e devolve o evento do histórico. `valor` é
-    o resultado do chamado (lucro/prejuízo em R$) — Eduardo 15/09: obrigatório
-    ao resolver pela aba. 19/09 (Vinicius): fechar é só de PESSOA — o único
-    caminho que chama com `resolvido=True` é o endpoint `/resolver`; o cérebro
+    o resultado do chamado (lucro/prejuízo em R$; opcional desde a M-820). 19/09
+    (Vinicius): fechar era só de PESSOA. M-820 (12/12/2026, dono: "Encerrado é o
+    fim"): chamam com `resolvido=True` o endpoint `/resolver` (pessoa) e o job
+    `fechar_encerrados_parados` (autor `sistema`, Encerrado parado há 30 dias, com o
+    valor sugerido; chave nasce desligada); o cérebro
     só reabre (`resolvido=False`) o que o monitor antigo fechou cedo demais.
     `observacao` (23/09) vai no evento: o porquê do fechamento fica no histórico
     mesmo se a coluna Observação for editada depois."""

@@ -839,6 +839,162 @@ async def fotografar_revisao(session: AsyncSession) -> dict:
     return resumo
 
 
+# ------------------------------------------------------------- fechar o Encerrado parado
+# M-820 (12/12/2026, dono: "Encerrado é o fim"): o chamado em Encerrado — a MESMA conta
+# da tela (`_abertos_com_estado`; fica de fora a instrução pendente e o Encerrado que
+# seguiu) — sem fala nossa na fila e sem novidade há 30 dias fecha de vez, pelo
+# sistema, com o valor sugerido. Chave `chamados_fechar_encerrado_ativo` (nasce
+# DESLIGADA): desligada só conta e escreve no log. O fechado pelo `sistema` não volta
+# para a IA sozinho (não está em `_FECHOU_REABRIVEL`).
+FECHAR_ENCERRADO_DIAS = 30
+FECHAR_ENCERRADO_LIMITE = 200
+FECHAR_ENCERRADO_OBS = "Encerrado sem novidade há 30 dias"
+
+
+async def fechar_encerrados_parados(
+    session: AsyncSession,
+    *,
+    ativo: bool | None = None,
+    agora: datetime | None = None,
+    limite: int = FECHAR_ENCERRADO_LIMITE,
+) -> dict:
+    """Relógio de cada um = o mais novo entre: a criação do chamado; o status da
+    plataforma; fala recebida (não escondida); instrução ou fala nossa de PESSOA
+    (`autor_id`); o evento "Chamado reaberto". Lembrete automático e réplica da IA não
+    contam. A conversa é do CASO (linhas irmãs do mesmo protocolo na conta). O parado
+    há mais tempo primeiro, até `limite` por rodada."""
+    agora = agora or datetime.now(UTC)
+    if ativo is None:
+        ativo = get_settings().chamados_fechar_encerrado_ativo
+    corte = agora - timedelta(days=FECHAR_ENCERRADO_DIAS)
+    encerrados = [
+        o.id for o in await _abertos_com_estado(session, []) if o.status_aba == svc.ABA_ENCERRADO
+    ]
+    candidatos: list[tuple[datetime, Chamado]] = []
+    if encerrados:
+        rows = list(
+            (await session.execute(select(Chamado).where(Chamado.id.in_(encerrados)))).scalars()
+        )
+        chave_por_id = {r.id: _chave_caso(r) for r in rows}
+        irmas: dict[tuple[str, str], set[UUID]] = {}
+        protocolos = {c[0] for c in chave_por_id.values() if c}
+        if protocolos:
+            for cid, protocolo, conta in (
+                await session.execute(
+                    select(Chamado.id, Chamado.chamado, Chamado.conta).where(
+                        Chamado.chamado.in_(protocolos)
+                    )
+                )
+            ).all():
+                chave = ((protocolo or "").strip(), (conta or "").strip().lower())
+                irmas.setdefault(chave, set()).add(cid)
+        ids_caso = {r.id for r in rows} | {cid for grupo in irmas.values() for cid in grupo}
+        novidade: dict[UUID, datetime] = {}
+        na_fila: set[UUID] = set()
+        for cid, direcao, tipo, status_, autor_id, excluida, criada in (
+            await session.execute(
+                select(
+                    ChamadoMensagem.chamado_id,
+                    ChamadoMensagem.direcao,
+                    ChamadoMensagem.tipo,
+                    ChamadoMensagem.status,
+                    ChamadoMensagem.autor_id,
+                    ChamadoMensagem.excluida_at,
+                    ChamadoMensagem.created_at,
+                ).where(
+                    ChamadoMensagem.chamado_id.in_(ids_caso),
+                    or_(
+                        and_(
+                            ChamadoMensagem.direcao == "recebida",
+                            ChamadoMensagem.excluida_at.is_(None),
+                        ),
+                        and_(
+                            or_(
+                                ChamadoMensagem.tipo == "instrucao",
+                                ChamadoMensagem.direcao == "enviada",
+                            ),
+                            ChamadoMensagem.autor_id.is_not(None),
+                        ),
+                        and_(
+                            ChamadoMensagem.tipo == "sistema",
+                            ChamadoMensagem.texto.like("Chamado reaberto%"),
+                        ),
+                        and_(
+                            ChamadoMensagem.direcao == "enviada",
+                            ChamadoMensagem.status.in_(("pendente", "enviando")),
+                        ),
+                    ),
+                )
+            )
+        ).all():
+            if direcao == "enviada" and status_ in ("pendente", "enviando"):
+                na_fila.add(cid)
+            # A fala da IA na fila veio só pelo `na_fila`: não é novidade. Contam a
+            # recebida não escondida, a fala/instrução de pessoa e o "Chamado reaberto".
+            conta_no_relogio = (
+                (direcao == "recebida" and excluida is None)
+                or (autor_id is not None and (direcao == "enviada" or tipo == "instrucao"))
+                or tipo == "sistema"
+            )
+            if conta_no_relogio and criada is not None:
+                novidade[cid] = max(novidade.get(cid, criada), criada)
+        for r in rows:
+            if r.id in na_fila:
+                continue
+            chave = chave_por_id.get(r.id)
+            grupo = (irmas.get(chave, set()) if chave else set()) | {r.id}
+            relogio = max(
+                [r.created_at]
+                + ([r.status_plataforma_at] if r.status_plataforma_at else [])
+                + [novidade[c] for c in grupo if c in novidade]
+            )
+            if relogio <= corte:
+                candidatos.append((relogio, r))
+    candidatos.sort(key=lambda x: (x[0], str(x[1].id)))
+    rodada = candidatos[:limite]
+    lista = [
+        {
+            "id": str(r.id),
+            "pedido": r.pedido_bling or r.pedido_marketplace,
+            "origem": r.origem,
+            "plataforma": r.plataforma,
+            "dias_parado": (agora - relogio).days,
+            "valor_sugerido": float(r.valor_sugerido) if r.valor_sugerido is not None else None,
+        }
+        for relogio, r in rodada
+    ]
+    resumo = {"ativo": bool(ativo), "total": len(candidatos), "rodada": len(rodada), "fechados": 0, "falhas": 0}
+    if not ativo:
+        logger.info("chamados_fechar_encerrado_previa", total=len(candidatos), lista=lista)
+        return resumo
+    # Ids em mão ANTES do laço: depois de um rollback, ler `ch.id` de objeto expirado
+    # quebra (MissingGreenlet, services/chamados_devolucao_sync.py:1717-1722).
+    for cid in [r.id for _relogio, r in rodada]:
+        try:
+            ch = await session.get(Chamado, cid, populate_existing=True)
+            if ch is None or ch.resolvido:
+                continue
+            session.add(
+                svc.marcar_resolvido(
+                    ch,
+                    True,
+                    autor_nome=svc.AUTOR_SISTEMA,
+                    valor=ch.valor_sugerido,
+                    observacao=FECHAR_ENCERRADO_OBS,
+                )
+            )
+            await session.commit()
+            resumo["fechados"] += 1
+        except Exception as e:  # noqa: BLE001 — um que falha não para os outros
+            await session.rollback()
+            resumo["falhas"] += 1
+            logger.warning(
+                "chamados_fechar_encerrado_falhou", chamado_id=str(cid), err=str(e)[:200]
+            )
+    logger.info("chamados_fechar_encerrado_done", lista=lista, **resumo)
+    return resumo
+
+
 @router.get("/dias", response_model=RevisaoDiasOut)
 async def dias_da_revisao(
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -1759,31 +1915,28 @@ async def resolver(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_permission("chamados", "edit"))],
 ) -> ChamadoOut:
-    """Marca resolvido (ou reabre). Ao resolver, `valor_recuperado` (lucro/prejuízo
-    em R$) é OBRIGATÓRIO — Eduardo 15/09: "deixar como campo obrigatório antes de
-    aceitar o resolver". `situacao` (nova situação do pedido no Bling, ex.
-    Resolvido / Perdimento) é OBRIGATÓRIA quando o chamado tem `pedido_bling` —
-    Vinicius 19/09: a janela mostra "status atual do Bling e o que vai trocar,
-    obrigatório" (422 `chamado_situacao_obrigatoria`); chamado sem pedido no
-    Bling não tem o que trocar, continua opcional. Reabrir não exige nada.
+    """Encerra (ou reabre). Ao encerrar, `valor_recuperado` (lucro/prejuízo em R$) e
+    `situacao` (nova situação do pedido, ex. Resolvido / Perdimento) são OPCIONAIS
+    (M-820, dono 12/12/2026: "Encerrado é o fim"; até então eram obrigatórios —
+    Eduardo 15/09 e Vinicius 19/09). Com a situação, ela é aplicada no pedido como
+    antes; sem valor, nada é gravado no valor. Reabrir não exige nada.
+
+    Efeito na Devoluções de encerrar SEM valor e SEM situação: o chamado conta R$ 0
+    recebido e não manda a devolução para "A finalizar"; o pedido segue na situação
+    de hoje (ex. Aguardando Devolução) até alguém lançar ou trocar a situação.
 
     11/11/2026 (Vinicius): "somente eu consigo encerrar". Quem tem equipe (Londres,
-    Israel, Marrocos) não conclui: marca Encerrar na Revisão e quem vê todas as
-    lojas confere e conclui (403 `chamado_encerrar_so_sem_equipe`). Reabrir segue
-    livre."""
+    Israel, Marrocos) não encerra; quem vê todas as lojas confere e encerra (403
+    `chamado_encerrar_so_sem_equipe`). Reabrir segue livre."""
     ch = await _get_da_equipe(session, user, chamado_id)
     if body.resolvido and await _clausula_do_usuario(session, user) is not None:
         raise HTTPException(
             403,
             detail={
                 "code": "chamado_encerrar_so_sem_equipe",
-                "message": "Quem tem equipe não encerra: marque Encerrar na coluna Revisão.",
+                "message": "Quem tem equipe não encerra.",
             },
         )
-    if body.resolvido and body.valor_recuperado is None:
-        raise HTTPException(422, detail={"code": "chamado_valor_obrigatorio"})
-    if body.resolvido and (ch.pedido_bling or "").strip() and not body.situacao:
-        raise HTTPException(422, detail={"code": "chamado_situacao_obrigatoria"})
     if body.situacao:
         try:
             await svc.aplicar_status_bling(session, ch, body.situacao, actor_id=user.id)

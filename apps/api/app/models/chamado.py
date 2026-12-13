@@ -137,8 +137,10 @@ class Chamado(Base, TimestampMixin):
     valor_recuperado: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     # 19/09 (Vinicius, migration 0297): SUGESTÃO de resultado — do robô (ação
     # `resolver` do cérebro) ou da plataforma (compensação paga lida pelo sync).
-    # Nada fecha sozinho: a pessoa confirma (ou corrige) ao concluir, e aí vira
-    # `valor_recuperado`. Mesmo sinal: positivo = lucro, negativo = prejuízo.
+    # A pessoa confirma (ou corrige) ao encerrar, e aí vira `valor_recuperado`.
+    # M-820 (12/12/2026): o Encerrado parado há 30 dias fecha pelo sistema com ela
+    # (chave CHAMADOS_FECHAR_ENCERRADO_ATIVO, nasce desligada).
+    # Mesmo sinal: positivo = lucro, negativo = prejuízo.
     valor_sugerido: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     created_by: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),

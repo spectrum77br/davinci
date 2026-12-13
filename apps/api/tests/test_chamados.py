@@ -322,22 +322,30 @@ async def test_alterar_status_bling_e_resolver(client, make_user, auth_as, db, m
     assert desconhecida.status_code == 422
     assert desconhecida.json()["detail"]["code"] == "chamado_status_bling_desconhecido"
 
-    # resolver SEM o valor (lucro/prejuízo) é recusado antes de tocar no Bling
-    # — Eduardo 15/09: "deixar como campo obrigatório antes de aceitar o resolver"
+    # M-820 (12/12/2026, "Encerrado é o fim"): valor e situação são OPCIONAIS ao
+    # encerrar. Sem valor, com Perdimento: encerra, aplica a situação e não grava valor.
     sem_valor = await client.post(
         f"/api/chamados/{cid}/resolver", json={"resolvido": True, "situacao": "Perdimento"}
     )
-    assert sem_valor.status_code == 422
-    assert sem_valor.json()["detail"]["code"] == "chamado_valor_obrigatorio"
-    assert fake.situacao_set == [(123456, 83960)]
-    # 19/09 (Vinicius): com pedido no Bling, a NOVA situação é obrigatória ("status
-    # atual do Bling e o que vai trocar, obrigatório")
+    assert sem_valor.status_code == 200, sem_valor.text
+    assert sem_valor.json()["resolvido"] is True
+    assert sem_valor.json()["valor_recuperado"] is None
+    assert fake.situacao_set == [(123456, 83960), (123456, 83956)]
+    # reabre, volta o pedido para Problemas e refaz: sem situação, o pedido não é tocado
+    re0 = await client.post(f"/api/chamados/{cid}/resolver", json={"resolvido": False})
+    assert re0.status_code == 200 and re0.json()["resolvido"] is False
+    st = await client.post(
+        f"/api/chamados/{cid}/alterar-status-bling", json={"situacao": "Problemas"}
+    )
+    assert st.status_code == 200, st.text
     sem_situacao = await client.post(
         f"/api/chamados/{cid}/resolver", json={"resolvido": True, "valor_recuperado": -150.5}
     )
-    assert sem_situacao.status_code == 422
-    assert sem_situacao.json()["detail"]["code"] == "chamado_situacao_obrigatoria"
-    assert fake.situacao_set == [(123456, 83960)]
+    assert sem_situacao.status_code == 200, sem_situacao.text
+    assert float(sem_situacao.json()["valor_recuperado"]) == -150.5
+    assert fake.situacao_set[-1] == (123456, 83960)  # o último continua o "Problemas" de antes
+    re1 = await client.post(f"/api/chamados/{cid}/resolver", json={"resolvido": False})
+    assert re1.status_code == 200 and re1.json()["resolvido"] is False
     # a listagem traz a situação ATUAL do pedido (lookup vivo) pra janela mostrar
     assert (await client.get("/api/chamados")).json()["items"][0]["status_bling_atual"] == (
         "Problemas"

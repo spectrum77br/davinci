@@ -3306,6 +3306,22 @@ async def chamados_revisao_foto_dia(ctx: dict) -> None:
     logger.info("chamados_revisao_foto_done", falta=resumo["falta"], prazos=resumo["prazos"])
 
 
+async def chamados_fechar_encerrados(ctx: dict) -> None:
+    """De hora em hora (:55), M-820 (12/12/2026): fecha de vez (resolvido, pelo
+    sistema, com o valor sugerido) o chamado em Encerrado parado há 30 dias, até 200
+    por rodada. Chave `chamados_fechar_encerrado_ativo` (nasce DESLIGADA): desligada
+    só conta e escreve `chamados_fechar_encerrado_previa` no log, sem gravar nada.
+    Cron próprio: não entra no `chamados_replica_automatica`."""
+    # Import aqui: o status da aba é montado no router, que o worker não carrega.
+    from app.routers.chamados import fechar_encerrados_parados
+
+    try:
+        async with session_scope() as s:
+            await fechar_encerrados_parados(s)
+    except Exception as e:  # noqa: BLE001 — cron não derruba o worker
+        logger.warning("chamados_fechar_encerrado_rodada_falhou", err=f"{type(e).__name__}: {str(e)[:200]}")
+
+
 async def chamados_replica_automatica(ctx: dict) -> None:
     """De hora em hora (:25): réplica automática dos Chamados (reenvia a
     mensagem cadastrada a cada N dias enquanto ligada) + monitoramento (fecha
@@ -6823,6 +6839,9 @@ class WorkerSettings:
         cron(chamados_replica_automatica, minute=25, run_at_startup=False),
         # Toda hora (:50): foto da revisão do dia (painel Dias dos Chamados).
         cron(chamados_revisao_foto_dia, minute=50, run_at_startup=False, timeout=120),
+        # Toda hora (:55), M-820: fecha o Encerrado parado há 30 dias (chave
+        # CHAMADOS_FECHAR_ENCERRADO_ATIVO, nasce desligada: só conta no log).
+        cron(chamados_fechar_encerrados, minute=55, run_at_startup=False, timeout=300),
         # A cada 30 min (:10/:40): só reembolso da TikTok → chamado com prazo + Threema.
         cron(chamados_tiktok_reembolso_vigia, minute={10, 40}, run_at_startup=False, timeout=600),
         # 1x/dia (05:50 BRT) e no startup: catálogo de situações = Bling (2 GETs).

@@ -1711,8 +1711,12 @@ async def test_shopee_ja_contestada_a_mao_nao_e_prazo_vencido(client, make_user,
         return {"bling_order_id": 0, "situacao": nome, "situacao_id": 0}
 
     monkeypatch.setattr(chamados_svc, "aplicar_status_bling", _aplicar)
+    # M-820 (12/12/2026): sem situação também encerra (200); reabre e encerra de novo com ela
     sem = await client.post(f"/api/chamados/{ch.id}/resolver", json={"resolvido": True, "valor_recuperado": "728.22"})
-    assert sem.status_code == 422 and sem.json()["detail"]["code"] == "chamado_situacao_obrigatoria"
+    assert sem.status_code == 200, sem.text
+    assert sem.json()["resolvido"] is True
+    reab = await client.post(f"/api/chamados/{ch.id}/resolver", json={"resolvido": False})
+    assert reab.status_code == 200 and reab.json()["resolvido"] is False
     ok = await client.post(
         f"/api/chamados/{ch.id}/resolver",
         json={"resolvido": True, "valor_recuperado": "728.22", "situacao": "Resolvido"},

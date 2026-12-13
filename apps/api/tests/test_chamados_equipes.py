@@ -411,6 +411,10 @@ async def test_equipe_nao_encerra_marca_encerrar_e_quem_ve_tudo_conclui(
     r = await client.post(f"/api/chamados/{i}/resolver", json=concluir)
     assert r.status_code == 403, r.text
     assert r.json()["detail"]["code"] == "chamado_encerrar_so_sem_equipe"
+    assert r.json()["detail"]["message"] == "Quem tem equipe não encerra."  # M-820
+    # M-820: sem valor também 403 (a trava da equipe vem antes)
+    r = await client.post(f"/api/chamados/{i}/resolver", json={"resolvido": True})
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "chamado_encerrar_so_sem_equipe"
     ch = await db.get(Chamado, i, populate_existing=True)
     assert ch is not None and ch.resolvido is False and ch.valor_recuperado is None
 

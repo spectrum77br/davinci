@@ -109,6 +109,13 @@ class Settings(BaseSettings):
     # Amazon descarta o e-mail). Ver services/logistica_cliente_mensagens.
     amazon_mensagens_cliente: bool = False
 
+    # Chamados (M-820, 12/12/2026; dono: "Encerrado é o fim"): o cron de hora em
+    # hora (:55) que FECHA de vez (resolvido) o chamado em Encerrado parado há 30
+    # dias, com o valor sugerido. Nasce DESLIGADO: desligado só conta e escreve no
+    # log `chamados_fechar_encerrado_previa` (o dono quer ver o total antes).
+    # Ligar: CHAMADOS_FECHAR_ENCERRADO_ATIVO=true no .env.
+    chamados_fechar_encerrado_ativo: bool = False
+
     # Amazon envio próprio: transportadora "MelhorEnvio" → "Correios"
     # (16/11/2026, Eduardo; services/amazon_transportadora). A integração do
     # Bling confirma o envio com "MelhorEnvio", que a Amazon não reconhece (a
