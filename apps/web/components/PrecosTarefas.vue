@@ -2,8 +2,8 @@
 // Tabela de Preços › Tarefas (M-219, 01/12/2026; aprovada na Prévia 66). Sub-aba
 // por departamento, chamada de pages/pricing/[tab].vue: uma linha por tarefa
 // (Plataforma | Conta | Tarefa | Frequência | Cobrança), lida de
-// GET /api/pricing/tarefas (M-218). Quem tem o ver de tabela_precos_tarefas lê;
-// só o administrador adiciona, muda e exclui (o servidor confere de novo). Os
+// GET /api/pricing/tarefas (M-218). Desde a M-823 (12/12/2026) só o
+// administrador vê, adiciona, muda e exclui (o servidor confere de novo). Os
 // menus da edição e o total do "Todas (N)" das células vêm de
 // GET /api/pricing/tarefas/opcoes (usuários e equipes da Cobrança, só para o
 // administrador). As duas leem pelo slug do ?dept= (departamento): quem vê a
