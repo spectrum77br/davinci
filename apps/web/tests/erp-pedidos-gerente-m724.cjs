@@ -8,6 +8,9 @@
 //    aviso de "entrou na Pedidos" (M-693);
 //  · middleware/auth.global.ts: quem só consulta a Pedidos abre a /gerente (o quadro), não é desviado;
 //  · o link do sino da API (services/gerentes.py) bate com a moldura.
+// M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — nem o ERP inteiro de quem não é administrador, nem o
+// Pedidos de consulta, nem a caixinha do Estoque abrem mais o Gerente; o middleware não abre mais a /gerente (o quadro)
+// para quem não é administrador. O gerente.js (nível restrito = sem o Gerente) está em tests/gerentes-so-admin-m823.cjs.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -53,13 +56,16 @@ async function principal() {
   // Quem vê (item 6: "a permissão é a mesma de quem vê a Pedidos"): o ERP inteiro (`erp`) ou o Pedidos de
   // consulta (`erp_pedidos`, que o servidor só dá a quem não é do Controle de Estoque). O administrador sempre
   // (pela API; a tela é que só abre para quem entra no ERP).
+  // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — o ERP inteiro e o Pedidos de consulta de quem não é
+  // administrador não abrem mais (até aqui, abriam).
   const p = (extra = {}, role = 'user') => ({ role, permissions: {}, ...extra })
   const casos = [
     [null, false],
     [p({}, 'admin'), true],
     [p({}), false],
-    [p({ erp: true }), true],
-    [p({ erp_pedidos: true }), true],
+    [p({ erp: true }), false],
+    [p({ erp_pedidos: true }), false],
+    [p({ erp: true, erp_pedidos: true, permissions: { erp_pedidos: { view: true } } }), false],
     [p({ erp_movimentacao: true }), false],
     [p({ erp_produtos: true }), false],
     [p({ permissions: { controle_estoque: { view: true } } }), false],
@@ -70,7 +76,8 @@ async function principal() {
     [p({ erp_pedidos: true, erp_pedidos_estoque: true }), false],
     [ESTOQUE_PI, false],
     [{ ...ESTOQUE_PI, permissions: { controle_estoque: { view: true }, erp_pedidos: { view: true } } }, false],
-    [p({ erp: true, erp_pedidos_estoque: true }), true],
+    [p({ erp: true, erp_pedidos_estoque: true }), false],
+    [ADMIN_ERP, true],
   ]
   for (const [pessoa, ve] of casos) {
     const tudo = [G.podeVerTarefas(pessoa, 'pedidos'), G.podeVerResumo(pessoa, 'pedidos'), G.podeVerGerente(pessoa, 'pedidos')]
@@ -81,9 +88,13 @@ async function principal() {
   // O pessoal do estoque não vê o da Pedidos. O do Estoque (M-718: quem abre o Estoque), desde 12/12/2026 (Eduardo: "Em
   // estoque é pro pessoal ver só movimentação"), só com a caixinha "Estoque — aba Gerente" do grupo.
   assert.equal(G.podeVerGerente(ESTOQUE_PI, 'estoque'), false)
+  // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — com a caixinha também não (até aqui, via o do Estoque).
   const ESTOQUE_PI_GERENTE = { ...ESTOQUE_PI, permissions: { ...ESTOQUE_PI.permissions, estoque_gerente: { view: true } } }
-  assert.equal(G.podeVerGerente(ESTOQUE_PI_GERENTE, 'estoque'), true)
+  assert.equal(G.podeVerGerente(ESTOQUE_PI_GERENTE, 'estoque'), false)
   assert.equal(G.podeVerGerente(ESTOQUE_PI_GERENTE, 'pedidos'), false)
+  // M-823: a sub-aba Chamados da Pedidos: Logística, Melhor Envio e Devolução; o "+ Abrir chamado" sem o Melhor Envio.
+  assert.deepEqual(G.origensDoGerente('pedidos'), ['logistica', 'melhor_envio', 'devolucao'])
+  assert.deepEqual(G.origensParaAbrir('pedidos'), ['logistica', 'devolucao'])
   // Item 5: as frases.
   assert.equal(G.fraseTarefasVazia('pedidos'), 'Nenhuma tarefa da Pedidos ainda. Use Incluir para criar a primeira.')
   assert.equal(G.fraseResumoVazio('pedidos'), 'Nenhuma linha. O resumo aparece quando as tarefas da Pedidos forem feitas.')
@@ -135,6 +146,11 @@ async function principal() {
       rota.query = { gerente: 'x' }
       await Vue.nextTick()
       assert.equal(r.enviados.length, 1)
+      // M-823: + a sub-aba Chamados (?gerente=chamados).
+      rota.query = { gerente: 'chamados' }
+      await Vue.nextTick()
+      assert.deepEqual(r.enviados.at(-1), ['/erp-pedidos', { tipo: 'erp-abrir-gerente', aba: 'chamados', area: 'pedidos' }, ORIGEM])
+      assert.equal(r.enviados.length, 2)
     }
 
     // Vindo de outra tela, o sino da Pedidos: primeiro o "entrou na Pedidos" (M-693: volta à subaba Pedidos),
@@ -206,8 +222,9 @@ async function principal() {
   assert.match(servico, /AREA_PEDIDOS: "\/erp-pedidos\?gerente=resumo"/)
 
   // ------------------------------------------------ middleware/auth.global.ts
-  // Quem só consulta a Pedidos (tag, sem outra permissão) fica preso à tela dele; a /gerente é o quadro do Gerente
-  // DENTRO da Pedidos: passa (senão o quadro abriria a própria Pedidos dentro dele). No portal do estoque, como antes.
+  // Quem só consulta a Pedidos (tag, sem outra permissão) fica preso à tela dele. Até 12/12 a /gerente (o quadro do
+  // Gerente DENTRO da Pedidos) passava. M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — a exceção saiu:
+  // quem não é administrador e abre a /gerente vai para a tela dele. No portal do estoque, como antes.
   {
     const global = (u, rota, host = 'https://app.hadken.com/') => {
       const params = {
@@ -224,7 +241,9 @@ async function principal() {
       return exp.default({ path: url.pathname, query: Object.fromEntries(url.searchParams), fullPath: rota })
     }
     const QUADRO_PEDIDOS = '/gerente?area=pedidos&aba=tarefas', QUADRO_ESTOQUE = '/gerente?area=estoque&aba=tarefas'
-    assert.equal(await global(SO_PEDIDOS, QUADRO_PEDIDOS), undefined, 'a consulta da Pedidos: o quadro abre')
+    // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até aqui, o quadro abria).
+    assert.deepEqual(await global(SO_PEDIDOS, QUADRO_PEDIDOS), { para: '/erp-pedidos' }, 'a consulta da Pedidos: a tela dele')
+    assert.deepEqual(await global(SO_PEDIDOS, '/gerente?area=pedidos&aba=chamados'), { para: '/erp-pedidos' }, 'nem os Chamados')
     assert.equal(await global(SO_PEDIDOS, '/erp-pedidos'), undefined)
     assert.deepEqual(await global(SO_PEDIDOS, '/gerentes'), { para: '/erp-pedidos' }, 'só a /gerente')
     assert.deepEqual(await global(SO_PEDIDOS, '/tarefas'), { para: '/erp-pedidos' }, 'o resto, como antes')
@@ -233,20 +252,23 @@ async function principal() {
     assert.deepEqual(await global(SO_PEDIDOS, QUADRO_ESTOQUE), { para: '/erp-pedidos' }, 'a consulta da Pedidos: o quadro do Estoque não')
     assert.deepEqual(await global(SO_PEDIDOS, '/gerente'), { para: '/erp-pedidos' }, 'a /gerente sem área')
     // O Estoque (M-718): desde 12/12/2026, só com a caixinha "Estoque — aba Gerente" do grupo; sem ela, a tela dele.
+    // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — com a caixinha também a tela dele.
     assert.deepEqual(await global(OPERADOR, QUADRO_ESTOQUE), { para: '/controle-estoque' }, 'o Estoque sem a caixinha')
     const OPERADOR_GERENTE = { ...OPERADOR, permissions: { ...OPERADOR.permissions, estoque_gerente: { view: true } } }
-    assert.equal(await global(OPERADOR_GERENTE, QUADRO_ESTOQUE), undefined, 'o Estoque com a caixinha, como na M-718')
+    assert.deepEqual(await global(OPERADOR_GERENTE, QUADRO_ESTOQUE), { para: '/controle-estoque' }, 'o Estoque com a caixinha: a tela dele')
     assert.deepEqual(await global(OPERADOR_GERENTE, QUADRO_PEDIDOS), { para: '/controle-estoque' }, 'a caixinha do Estoque não abre o quadro da Pedidos')
-    // O pessoal do estoque trabalha na Pedidos (o Controle de Estoque leva a ela); o quadro da Pedidos abre (pelo Pedidos
-    // de consulta do /me), e lá o Gerente da Pedidos diz "Sem acesso" (lib acima; o servidor, 403). Eduardo 12/12/2026
-    // ("é pra aparecer só movimentação em estoque pra eles"): o endereço do Gerente do Estoque sem a caixinha volta para a
-    // tela dele (antes abria pelo Pedidos de consulta e mostrava "Sem acesso"); com a caixinha, abre.
+    // O pessoal do estoque trabalha na Pedidos (o Controle de Estoque leva a ela). Eduardo 12/12/2026 ("é pra aparecer
+    // só movimentação em estoque pra eles"): o endereço do Gerente do Estoque sem a caixinha volta para a tela dele.
+    // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — o quadro da Pedidos também volta (até aqui, abria
+    // pelo Pedidos de consulta e mostrava "Sem acesso"), e com a caixinha também.
     assert.deepEqual(await global(ESTOQUE_PI, '/controle-estoque'), { para: '/erp-pedidos' })
     assert.equal(await global(ESTOQUE_PI, '/erp-pedidos'), undefined)
-    assert.equal(await global(ESTOQUE_PI, QUADRO_PEDIDOS), undefined)
+    assert.deepEqual(await global(ESTOQUE_PI, QUADRO_PEDIDOS), { para: '/erp-pedidos' })
     assert.deepEqual(await global(ESTOQUE_PI, QUADRO_ESTOQUE), { para: '/erp-pedidos' }, 'o estoque sem a caixinha: a tela dele')
     assert.deepEqual(await global(ESTOQUE_PI, '/gerente?area=estoque&aba=resumo'), { para: '/erp-pedidos' })
-    assert.equal(await global(ESTOQUE_PI_GERENTE, QUADRO_ESTOQUE), undefined, 'o estoque com a caixinha: o quadro abre')
+    assert.deepEqual(await global(ESTOQUE_PI_GERENTE, QUADRO_ESTOQUE), { para: '/erp-pedidos' }, 'o estoque com a caixinha: a tela dele')
+    // O administrador abre os dois quadros.
+    for (const q of [QUADRO_PEDIDOS, QUADRO_ESTOQUE]) assert.equal(await global({ ...ADMIN_ERP, stock_tags: ['pi'] }, q), undefined, q)
   }
 
   console.log('ok: erp-pedidos-gerente-m724')

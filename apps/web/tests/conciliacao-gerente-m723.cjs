@@ -10,6 +10,8 @@
 //    continua sendo o Resumo da faixa;
 //  - o GerenteArea com area="conciliacao", e a sub-aba escolhida volta pelo v-model:aba;
 //  - lib/gerentes.ts: as frases da lista vazia da Conciliação.
+// M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — quem tem o ver de `conciliacao` não vê mais o Gerente
+// e abre na 1ª visão que vê (o Extrato do dia); o ?visao=gerente&gerente=chamados abre a sub-aba Chamados.
 // Vue SSR com a API falsa (o molde de conciliacao-rateio-sfc.cjs). Só dados FALSOS.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -124,7 +126,9 @@ const abasDaFaixa = (h) => {
   // ---------- lib/gerentes.ts: quem vê e as frases
   {
     assert.equal(GERENTES.ehAreaGerente('conciliacao'), true)
-    assert.equal(GERENTES.podeVerGerente(QUEM.conciliacao, 'conciliacao'), true)
+    // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até aqui, o ver de conciliacao via).
+    assert.equal(GERENTES.podeVerGerente(QUEM.conciliacao, 'conciliacao'), false, 'o ver de conciliacao não abre mais')
+    assert.equal(GERENTES.podeVerGerente({ role: 'user', permissions: { conciliacao: { view: true, edit: true, delete: true }, margem: { view: true } } }, 'conciliacao'), false)
     assert.equal(GERENTES.podeVerGerente(QUEM.soMargem, 'conciliacao'), false, 'quem só tem a Margem não vê')
     assert.equal(GERENTES.podeVerGerente({ role: 'user', permissions: { conciliacao: { view: false, edit: true } } }, 'conciliacao'), false)
     assert.equal(GERENTES.podeVerGerente(QUEM.admin, 'conciliacao'), true)
@@ -134,19 +138,28 @@ const abasDaFaixa = (h) => {
     assert.equal(GERENTES.fraseResumoVazio('conciliacao'), 'Nenhuma linha. O resumo aparece quando as tarefas da Conciliação forem feitas.')
     // O Estoque continua como estava.
     assert.equal(GERENTES.fraseTarefasVazia('estoque'), 'Nenhuma tarefa do Estoque ainda. Use Incluir para criar a primeira.')
-    console.log('PASS lib/gerentes: Conciliação = o ver de conciliacao; frases')
+    // M-823: a sub-aba Chamados da Conciliação: os chamados de origem Conciliação.
+    assert.deepEqual(GERENTES.origensDoGerente('conciliacao'), ['conciliacao'])
+    console.log('PASS lib/gerentes: Conciliação = só o administrador (M-823); frases')
   }
 
-  // ---------- a faixa (M-799): Gerente 1º e aceso na entrada, as demais em A–Z; só para quem vê
-  // a Conciliação. Quem não vê o Gerente abre na 1ª visão que pode ver (o Extrato do dia).
+  // ---------- a faixa (M-799): Gerente 1º e aceso na entrada, as demais em A–Z. M-823 (Eduardo 12/12/2026): o
+  // Gerente é só do administrador. Quem não vê o Gerente abre na 1ª visão que pode ver (o Extrato do dia).
   {
-    const m = await montar()
-    let h = await m.html()
-    assert.deepEqual(abasDaFaixa(h)[1], ['Gerente*', 'Extrato do dia', 'Pedidos', 'Resumo'], 'sem Margem, sem ver a Margem')
-    assert.equal(m.estado.visao.value, 'gerente', 'a tela abre no Gerente')
-    assert.match(h, /<div data-stub-gerente="conciliacao" data-aba="tarefas"><\/div>/)
     const adm = await montar({ user: QUEM.admin })
-    assert.deepEqual(abasDaFaixa(await adm.html())[1], ['Gerente*', 'Extrato do dia', 'Margem', 'Pedidos', 'Resumo'])
+    let h = await adm.html()
+    assert.deepEqual(abasDaFaixa(h)[1], ['Gerente*', 'Extrato do dia', 'Margem', 'Pedidos', 'Resumo'])
+    assert.equal(adm.estado.visao.value, 'gerente', 'a tela abre no Gerente')
+    assert.match(h, /<div data-stub-gerente="conciliacao" data-aba="tarefas"><\/div>/)
+    // M-823: quem tem o ver de conciliacao (sem a Margem): sem o Gerente, abre no Extrato do dia (até aqui, no Gerente).
+    const m = await montar()
+    h = await m.html()
+    assert.deepEqual(abasDaFaixa(h)[1], ['Extrato do dia*', 'Pedidos', 'Resumo'], 'sem Gerente e sem Margem')
+    assert.equal(m.estado.visao.value, 'extrato')
+    assert.doesNotMatch(h, /data-stub-gerente/)
+    const naoAdm = await montar({ query: { visao: 'gerente', gerente: 'chamados' } })
+    assert.equal(naoAdm.estado.visao.value, 'extrato', 'M-823: ?visao=gerente de quem não é administrador cai no Extrato')
+    assert.doesNotMatch(await naoAdm.html(), /data-stub-gerente/)
     const margem = await montar({ user: QUEM.soMargem })
     assert.deepEqual(abasDaFaixa(await margem.html())[1], ['Extrato do dia*', 'Margem', 'Pedidos', 'Resumo'], 'só Margem: sem Gerente, abre na 1ª que vê')
     assert.equal(margem.estado.visao.value, 'extrato')
@@ -169,8 +182,9 @@ const abasDaFaixa = (h) => {
     const mg = await montar({ user: QUEM.admin, query: { visao: 'margem' } })
     assert.equal(mg.estado.visao.value, 'margem')
     const semMg = await montar({ query: { visao: 'margem' } })
-    assert.equal(semMg.estado.visao.value, 'gerente', '?visao=margem de quem não vê a Margem: a entrada (Gerente)')
-    console.log('PASS faixa: Gerente 1º e aberto, demais em A–Z; quem não vê o Gerente abre no Extrato')
+    // M-823: a entrada de quem não é administrador é o Extrato do dia (até aqui, o Gerente).
+    assert.equal(semMg.estado.visao.value, 'extrato', '?visao=margem de quem não vê a Margem: a entrada (Extrato do dia)')
+    console.log('PASS faixa: Gerente 1º e aberto (só o administrador), demais em A–Z; quem não vê o Gerente abre no Extrato')
   }
 
   // ---------- o Gerente aceso: nada de marketplace nem de conta; o endereço acompanha
@@ -206,12 +220,17 @@ const abasDaFaixa = (h) => {
   }
 
   // ---------- o F5: ?visao=gerente&gerente=resumo volta para lá; ?visao=resumo é o de sempre
+  // (M-823: o Gerente, só o administrador.)
   {
-    const r = await montar({ query: { visao: 'gerente', gerente: 'resumo' } })
+    const r = await montar({ user: QUEM.admin, query: { visao: 'gerente', gerente: 'resumo' } })
     assert.equal(r.estado.visao.value, 'gerente')
     assert.equal(r.estado.gerenteAba.value, 'resumo')
     assert.match(await r.html(), /data-stub-gerente="conciliacao" data-aba="resumo"/)
-    const t = await montar({ query: { visao: 'gerente', gerente: 'xyz' } })
+    // M-823: + a sub-aba Chamados (?gerente=chamados).
+    const ch = await montar({ user: QUEM.admin, query: { visao: 'gerente', gerente: 'chamados' } })
+    assert.equal(ch.estado.gerenteAba.value, 'chamados')
+    assert.match(await ch.html(), /data-stub-gerente="conciliacao" data-aba="chamados"/)
+    const t = await montar({ user: QUEM.admin, query: { visao: 'gerente', gerente: 'xyz' } })
     assert.equal(t.estado.gerenteAba.value, 'tarefas', 'sub-aba desconhecida: Tarefas')
     const resumo = await montar({ query: { visao: 'resumo' } })
     assert.equal(resumo.estado.visao.value, 'resumo')
@@ -226,7 +245,9 @@ const abasDaFaixa = (h) => {
     const tpl = paginaSfc.descriptor.template.content
     assert.match(tpl, /<GerenteArea v-if="visao === 'gerente'" v-model:aba="gerenteAba" area="conciliacao" \/>/)
     const g = sfc('../components/GerenteArea.vue').descriptor.scriptSetup.content
-    assert.match(g, /defineEmits<\{ \(e: 'update:aba', v: 'tarefas' \| 'resumo'\): void \}>\(\)/)
+    // M-823: a sub-aba é Tarefas | Resumo | Chamados (o tipo SubAba).
+    assert.match(g, /type SubAba = 'tarefas' \| 'resumo' \| 'chamados'/)
+    assert.match(g, /defineEmits<\{ \(e: 'update:aba', v: SubAba\): void \}>\(\)/)
     assert.match(g, /watch\(escolhida, \(v\) => \{\s*if \(v !== props\.aba\) emit\('update:aba', v\)\s*\}\)/)
     console.log('PASS template: GerenteArea area="conciliacao" v-model:aba')
   }
@@ -236,15 +257,18 @@ const abasDaFaixa = (h) => {
     const g = sfc('../components/GerenteArea.vue')
     const emitidos = []
     const props = Vue.reactive({ area: 'conciliacao', aba: 'tarefas' })
+    // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até aqui, quem tinha o ver de conciliacao).
+    const LIB_G = {
+      fraseResumoVazio: GERENTES.fraseResumoVazio, fraseTarefasVazia: GERENTES.fraseTarefasVazia,
+      podeVerResumo: GERENTES.podeVerResumo, podeVerTarefas: GERENTES.podeVerTarefas,
+      origensDoGerente: GERENTES.origensDoGerente, origensParaAbrir: GERENTES.origensParaAbrir, temChamados: GERENTES.temChamados,
+    }
     const s = await setupDe(g, {
       computed: Vue.computed, ref: Vue.ref, watch: Vue.watch,
       defineProps: () => props,
       defineEmits: () => (ev, v) => emitidos.push([ev, v]),
-      fraseResumoVazio: GERENTES.fraseResumoVazio,
-      fraseTarefasVazia: GERENTES.fraseTarefasVazia,
-      podeVerResumo: GERENTES.podeVerResumo,
-      podeVerTarefas: GERENTES.podeVerTarefas,
-      useAuthStore: () => ({ user: QUEM.conciliacao }),
+      ...LIB_G,
+      useAuthStore: () => ({ user: QUEM.admin }),
       useCentrosDasTarefas: () => Vue.ref([]),
     })
     assert.equal(s.aba.value, 'tarefas')
@@ -256,15 +280,23 @@ const abasDaFaixa = (h) => {
     props.aba = 'resumo'
     await Vue.nextTick()
     assert.deepEqual(emitidos, [['update:aba', 'resumo']])
-    // Quem só tem a Margem: "Sem acesso ao Gerente." (a página nem mostra a aba).
-    const sem = await setupDe(g, {
-      computed: Vue.computed, ref: Vue.ref, watch: Vue.watch,
-      defineProps: () => ({ area: 'conciliacao' }), defineEmits: () => () => {},
-      fraseResumoVazio: GERENTES.fraseResumoVazio, fraseTarefasVazia: GERENTES.fraseTarefasVazia,
-      podeVerResumo: GERENTES.podeVerResumo, podeVerTarefas: GERENTES.podeVerTarefas,
-      useAuthStore: () => ({ user: QUEM.soMargem }), useCentrosDasTarefas: () => Vue.ref([]),
-    })
-    assert.equal(sem.aba.value, '')
+    // M-823: a sub-aba Chamados também volta pelo update:aba (as origens da Conciliação).
+    s.escolhida.value = 'chamados'
+    await Vue.nextTick()
+    assert.deepEqual(emitidos.at(-1), ['update:aba', 'chamados'])
+    assert.equal(s.aba.value, 'chamados')
+    assert.deepEqual(s.origens.value, ['conciliacao'])
+    assert.deepEqual(s.origensAbrir.value, ['conciliacao'])
+    // Quem só tem a Margem e (M-823) quem tem o ver de conciliacao: "Sem acesso ao Gerente." (a página nem mostra a aba).
+    for (const user of [QUEM.soMargem, QUEM.conciliacao]) {
+      const sem = await setupDe(g, {
+        computed: Vue.computed, ref: Vue.ref, watch: Vue.watch,
+        defineProps: () => ({ area: 'conciliacao', aba: 'chamados' }), defineEmits: () => () => {},
+        ...LIB_G,
+        useAuthStore: () => ({ user }), useCentrosDasTarefas: () => Vue.ref([]),
+      })
+      assert.equal(sem.aba.value, '', JSON.stringify(user))
+    }
     console.log('PASS GerenteArea: a sub-aba volta pelo update:aba')
   }
   console.log('conciliacao-gerente-m723: ok')

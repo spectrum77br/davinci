@@ -11,7 +11,7 @@
 //    página já aberta); escolher a sub-aba grava no endereço; fora do Gerente o ?gerente= sai; o
 //    GerenteArea com area="contas"; Pagar e Receber, a tabela de sempre;
 //  - o GerenteArea da Contas: as sub-abas para o administrador, "Sem acesso" para os outros, sem ler os
-//    centros da Vendas;
+//    centros da Vendas; M-823 (Eduardo 12/12/2026): + a sub-aba Chamados (os chamados de origem Contas);
 //  - Resumo (o PrecosResumo DE VERDADE num DOM do jsdom, servidor dublê): uma leitura só, ?area=contas,
 //    sem centro da Vendas; a barra Centro de custo ▾ | Agente ▾ | Equipes ▾ | Data ▾ | Layout ▾ | Excel
 //    | Atualizar … "N linha(s)"; as colunas Centro de custo | Agente | Equipe | Tarefa | Data e hora |
@@ -287,6 +287,10 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('contas')
     assert.equal(sino.estado.gerenteAba.value, 'resumo')
     assert.match(await sino.html(), /<div data-stub-gerente="contas" data-aba="resumo"><\/div>/)
     assert.doesNotMatch(await sino.html(), /data-stub-tabela/, 'só o Gerente embaixo')
+    // M-823: ?gerente=chamados abre a sub-aba Chamados.
+    const ch = await pagina('gerente', { gerente: 'chamados' })
+    assert.equal(ch.estado.gerenteAba.value, 'chamados')
+    assert.match(await ch.html(), /<div data-stub-gerente="contas" data-aba="chamados"><\/div>/)
     // Sem ?gerente (ou com um estranho): Tarefas.
     assert.equal((await pagina('gerente')).estado.gerenteAba.value, 'tarefas')
     assert.equal((await pagina('gerente', { gerente: 'xyz' })).estado.gerenteAba.value, 'tarefas')
@@ -384,22 +388,31 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('contas')
       const app = Vue.createSSRApp({ render: () => Vue.h(Componente, props) })
       app.component('PrecosTarefas', stub('tarefas'))
       app.component('PrecosResumo', stub('resumo'))
+      // M-823: o ChamadosPainel dublê (as props que recebeu).
+      app.component('ChamadosPainel', {
+        props: ['origens', 'modo', 'origensAbrir'],
+        setup: (p) => () => Vue.h('div', { 'data-stub': 'chamados', 'data-origens': p.origens.join(','), 'data-modo': p.modo, 'data-abrir': p.origensAbrir.join(',') }),
+      })
       const html = semComentarios(await renderToString(app))
       const sub = [...html.matchAll(/<button[^>]*class="aba-padrao( aba-ativa)?"[^>]*>\s*([^<]*?)\s*<\/button>/g)].map((x) => `${x[2]}${x[1] ? '*' : ''}`)
       return { html, sub }
     }
     let r = await montarArea({ role: 'admin', permissions: {} }, { area: 'contas' })
-    assert.deepEqual(r.sub, ['Tarefas*', 'Resumo'])
+    // M-823 (Eduardo 12/12/2026): + a sub-aba Chamados depois do Resumo.
+    assert.deepEqual(r.sub, ['Tarefas*', 'Resumo', 'Chamados'])
     assert.match(r.html, new RegExp(`<div data-stub="tarefas" data-area="contas" data-vazio="${VAZIO_TAREFAS}"></div>`))
     r = await montarArea({ role: 'admin', permissions: {} }, { area: 'contas', aba: 'resumo' })
-    assert.deepEqual(r.sub, ['Tarefas', 'Resumo*'])
+    assert.deepEqual(r.sub, ['Tarefas', 'Resumo*', 'Chamados'])
     assert.match(r.html, new RegExp(`<div data-stub="resumo" data-area="contas" data-vazio="${VAZIO_RESUMO}"></div>`))
+    r = await montarArea({ role: 'admin', permissions: {} }, { area: 'contas', aba: 'chamados' })
+    assert.deepEqual(r.sub, ['Tarefas', 'Resumo', 'Chamados*'])
+    assert.match(r.html, /<div data-stub="chamados" data-origens="contas" data-modo="gerente" data-abrir="contas" data-gerente-chamados><\/div>/)
     r = await montarArea({ role: 'user', permissions: { faturas: { view: true, edit: true }, valuation: { view: true } } }, { area: 'contas', aba: 'resumo' })
     assert.deepEqual(r.sub, [])
     assert.doesNotMatch(r.html, /data-stub=/)
     assert.match(r.html, /data-gerente-sem-acesso[^>]*>Sem acesso ao Gerente\.</)
-    assert.deepEqual(lerCentros, [false, false, false], 'a Contas não lê os centros da Vendas (/api/segments)')
-    console.log('PASS GerenteArea: Contas = Tarefas | Resumo para o administrador; "Sem acesso" para os outros')
+    assert.deepEqual(lerCentros, [false, false, false, false], 'a Contas não lê os centros da Vendas (/api/segments)')
+    console.log('PASS GerenteArea: Contas = Tarefas | Resumo | Chamados para o administrador; "Sem acesso" para os outros')
   }
 
   // ---------- Resumo: ?area=contas sem centro; barra, colunas, filtros, Layout, Excel, melhoria

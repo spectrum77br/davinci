@@ -11,6 +11,8 @@
 //  - a releitura de 60 s com o Gerente aberto: só o contador (como no Lote); trocar de aba no meio
 //    descarta a leitura;
 //  - CATEGORIAS continua só com os departamentos (nenhuma rota com categoria=gerente).
+// M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — quem tem o ver de importacao não vê mais o Gerente e
+// abre no departamento (o Celular), mesmo com ?cat=gerente.
 // Só dados FALSOS.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -152,8 +154,9 @@ const abas = (doc) => [...fileiras(doc)[0].children]
 const acesas = (doc) => abas(doc).filter((b) => b.classList.contains('aba-ativa')).map(texto)
 
 ;(async () => {
-  // ---------- sem ?cat=: o Gerente, para o administrador e para quem tem o ver de importacao
-  for (const [quem, auth] of [['administrador', ADMIN], ['comprador', COMPRADOR]]) {
+  // ---------- sem ?cat=: o Gerente, para o administrador. M-823 (Eduardo 12/12/2026): o Gerente é só do
+  // administrador (até aqui, também para quem tinha o ver de importacao — o comprador, logo abaixo).
+  for (const [quem, auth] of [['administrador', ADMIN]]) {
     const { doc, estado, chamadasPagina, trocas } = await abrirPagina({ auth })
     assert.equal(estado.abaGerente, true, quem)
     assert.equal(estado.abaLote, false)
@@ -171,18 +174,30 @@ const acesas = (doc) => abas(doc).filter((b) => b.classList.contains('aba-ativa'
     assert.deepEqual(chamadasPagina, ['GET /api/importacao/categoria-counts'], 'nada do departamento é lido')
     assert.deepEqual(trocas, [], 'abrir não reescreve o endereço')
   }
-  console.log('PASS Compras: sem ?cat= abre no Gerente (administrador e quem vê importacao); nada do departamento é lido')
+  console.log('PASS Compras: sem ?cat= abre no Gerente (o administrador); nada do departamento é lido')
 
-  // ---------- quem não vê o Gerente: sem a aba, abre no Celular (a 1ª que pode ver)
-  {
-    const { doc, estado, chamadasPagina } = await abrirPagina({ auth: { isAdmin: false, user: { role: 'user', permissions: {} } } })
-    assert.equal(estado.abaGerente, false)
-    assert.deepEqual(abas(doc).map(texto), ['Celular', 'Eletro', 'Lote', 'Mala'])
-    assert.deepEqual(acesas(doc), ['Celular'])
-    assert.ok(chamadasPagina.includes('GET /api/importacao/products?categoria=celular'))
-    assert.equal(doc.querySelector('[data-gerente]'), null)
-    console.log('PASS Compras: quem não vê o Gerente abre no Celular, sem a aba')
+  // ---------- quem não vê o Gerente: sem a aba, abre no Celular (a 1ª que pode ver). M-823 (Eduardo 12/12/2026): o
+  // Gerente é só do administrador — o comprador (o ver de importacao) também, e o ?cat=gerente dele abre o departamento.
+  for (const [quem, auth, query] of [
+    ['sem permissão', { isAdmin: false, user: { role: 'user', permissions: {} } }, {}],
+    ['comprador', COMPRADOR, {}],
+    ['comprador com ?cat=gerente', COMPRADOR, { cat: 'gerente', gerente: 'resumo' }],
+  ]) {
+    const { doc, estado, chamadasPagina, trocas } = await abrirPagina({ auth, query })
+    assert.equal(estado.abaGerente, false, quem)
+    assert.deepEqual(abas(doc).map(texto), ['Celular', 'Eletro', 'Lote', 'Mala'], quem)
+    assert.deepEqual(acesas(doc), ['Celular'], quem)
+    assert.equal(estado.gerenteAba, 'tarefas', quem)
+    assert.ok(chamadasPagina.includes('GET /api/importacao/products?categoria=celular'), quem)
+    assert.equal(doc.querySelector('[data-gerente]'), null, quem)
+    assert.equal(fileiras(doc).length, 2, `${quem}: a linha de baixo do departamento`)
+    // O Gerente não abre nem pela função da aba (o link do sino com a página aberta).
+    estado.abrirAbaGerente()
+    await tick()
+    assert.equal(estado.abaGerente, false, quem)
+    assert.ok(!trocas.some((q) => q.cat === 'gerente'), `${quem}: o endereço não vai ao Gerente`)
   }
+  console.log('PASS Compras: quem não vê o Gerente (M-823: todo não-administrador) abre no Celular, sem a aba, mesmo com ?cat=gerente')
 
   // ---------- links diretos: ?cat=gerente&gerente=resumo (o sino) e ?cat=eletro
   {
@@ -274,8 +289,10 @@ const acesas = (doc) => abas(doc).filter((b) => b.classList.contains('aba-ativa'
     assert.match(SCRIPT, /watch\(categoria, \(c\) => \{\s*fecharPainelLote\(\)\s*zerarFiltros\(\)\s*void router\.replace\(\{ query: \{ \.\.\.semGerente\(route\.query\), cat: c \} \}\)\s*void loadAll\(\)/)
     assert.match(SCRIPT, /watch\(gerenteAba, \(g\) => \{\s*if \(abaGerente\.value && route\.query\.gerente !== g\) \{\s*void router\.replace\(\{ query: \{ \.\.\.route\.query, cat: 'gerente', gerente: g \} \}\)/)
     assert.match(SCRIPT, /function semGerente\(query: Record<string, any>\): Record<string, any> \{\s*const q = \{ \.\.\.query \}\s*delete q\.gerente\s*return q\s*\}/)
-    assert.match(SCRIPT, /const veGerente = computed\(\(\) => auth\.isAdmin \|\| auth\.user\?\.permissions\?\.importacao\?\.view === true\)/)
-    console.log('PASS Compras: CATEGORIAS só com os departamentos; quem vê o Gerente = o ver de importacao')
+    // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até aqui, também o ver de importacao).
+    assert.match(SCRIPT, /const veGerente = computed\(\(\) => auth\.isAdmin\)/)
+    assert.doesNotMatch(SCRIPT, /permissions\?\.importacao\?\.view/)
+    console.log('PASS Compras: CATEGORIAS só com os departamentos; quem vê o Gerente = só o administrador')
   }
   console.log('OK importacao-gerente-m803')
 })().catch((e) => { console.error(e); process.exit(1) })

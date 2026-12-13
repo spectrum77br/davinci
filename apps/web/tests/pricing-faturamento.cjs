@@ -135,6 +135,8 @@ assert.match(setup, /if \(podePrecos\.value\) \{\s*await loadSegments\(\)\s*awai
 // Tarefas para quem as vê (admin, ou tabela_precos + tabela_precos_tarefas), senão Resumo; com query
 // (?dept=…) vai para /pricing/tabela levando a query. Quem só tem Faturamento (ou só a Conferência)
 // cai no Resumo e o middleware de [tab].vue o leva ao Faturamento (ou à Conferência) — acima.
+// M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — o admin abre nas Tarefas; os demais, na
+// Tabela (/pricing/tabela), e dali o middleware de [tab].vue leva ao Faturamento ou à Conferência.
 const indice = fs.readFileSync(path.resolve(__dirname, '../pages/pricing/index.vue'), 'utf8')
 assert.match(indice, /permissionAny: \[\s*\{ resource: 'tabela_precos', action: 'view' \},\s*\{ resource: 'faturamento', action: 'view' \},\s*\{ resource: 'marketing', action: 'view' \},\s*\]/)
 assert.doesNotMatch(indice, /permission: \{/, 'not only tabela_precos any more')
@@ -159,18 +161,24 @@ assert.doesNotMatch(indice, /permission: \{/, 'not only tabela_precos any more')
   assert.doesNotMatch(indice, /^await navigateTo/m, 'nada de desvio no setup')
   const P = (...rs) => ({ role: 'user', permissions: Object.fromEntries(rs.map((r) => [r, { view: true }])) })
   assert.deepEqual(entra({ role: 'admin', permissions: {} }), { path: '/pricing/tarefas', query: {}, hash: '' }, 'admin abre nas Tarefas')
-  assert.equal(entra(P('tabela_precos', 'tabela_precos_tarefas')).path, '/pricing/tarefas')
-  assert.equal(entra(P('tabela_precos')).path, '/pricing/resumo', 'sem tabela_precos_tarefas: o Resumo')
-  assert.equal(entra(P('tabela_precos_tarefas')).path, '/pricing/resumo', 'tarefas sem tabela_precos não vê as Tarefas')
-  assert.equal(entra(P('faturamento')).path, '/pricing/resumo', 'só Faturamento: o middleware de [tab] desvia')
-  assert.equal(entra(P('marketing')).path, '/pricing/resumo')
+  // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — quem não é abre na 1ª aba que vê, a Tabela
+  // (/pricing/tabela; até aqui, as Tarefas com a caixinha tabela_precos_tarefas e o Resumo sem ela).
+  assert.equal(entra(P('tabela_precos', 'tabela_precos_tarefas')).path, '/pricing/tabela', 'M-823: a caixinha não abre mais as Tarefas')
+  assert.equal(entra(P('tabela_precos')).path, '/pricing/tabela')
+  assert.equal(entra(P('tabela_precos_tarefas')).path, '/pricing/tabela', 'tarefas sem tabela_precos não vê as Tarefas')
+  assert.equal(entra(P('faturamento')).path, '/pricing/tabela', 'só Faturamento: o middleware de [tab] desvia')
+  assert.equal(entra(P('marketing')).path, '/pricing/tabela')
+  assert.equal(entra(null).path, '/pricing/tabela')
   assert.deepEqual(entra(P('tabela_precos', 'tabela_precos_tarefas'), { dept: 'mala' }),
     { path: '/pricing/tabela', query: { dept: 'mala' }, hash: '' }, 'com ?dept=: o link de Vendas, com a query')
   assert.equal(entra({ role: 'admin', permissions: {} }, { x: '1' }).path, '/pricing/tabela')
-  // O destino passa pelo middleware de [tab].vue: quem só tem Faturamento vai para ele.
+  // O destino passa pelo middleware de [tab].vue: quem só tem Faturamento vai para ele. (M-823: o destino de quem
+  // não é administrador é a Tabela; até aqui, o Resumo.)
+  assert.equal(ir('tabela', fat), '/pricing/faturamento')
+  assert.equal(ir('tabela', conf), '/pricing/conferencia')
+  assert.equal(ir('tabela', precos), undefined)
   assert.equal(ir('resumo', fat), '/pricing/faturamento')
   assert.equal(ir('resumo', conf), '/pricing/conferencia')
-  assert.equal(ir('resumo', precos), undefined)
 }
 
 // Menu: Faturamento saiu; Vendas fica marcada no Faturamento. M-797: o item aponta para /pricing

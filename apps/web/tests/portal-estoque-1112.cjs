@@ -146,11 +146,15 @@ function menu(user, host) {
       assert.equal(await navegar(u, '/', host), '/erp-pedidos', `${quem}: a casa continua o Pedidos`)
       // A aba Gerente do Estoque (a página /gerente?area=estoque num quadro dentro da moldura). Eduardo 12/12/2026 ("Em
       // estoque é pro pessoal ver só movimentação"): sem a caixinha "Estoque — aba Gerente" do grupo, o endereço do quadro
-      // volta para a casa (o Pedidos); com ela, abre como no app, e o menu continua Pedidos + Estoque.
+      // volta para a casa (o Pedidos); com ela, abria como no app, e o menu continua Pedidos + Estoque.
       assert.equal(await navegar(u, '/gerente?area=estoque&aba=tarefas', host), '/erp-pedidos', `${quem}: sem a caixinha, sem o Gerente do Estoque`)
       assert.equal(await rodar(DOMINIO, u, '/gerente?area=estoque&aba=tarefas', host), '/erp-pedidos', `${quem}: o portal também`)
       const comCaixinha = { ...u, permissions: { ...u.permissions, estoque_gerente: { view: true } } }
-      assert.equal(await navegar(comCaixinha, '/gerente?area=estoque&aba=tarefas', host), undefined, `${quem}: com a caixinha, o Gerente do Estoque`)
+      // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — com a caixinha também volta para a casa (até aqui,
+      // o quadro abria), nos dois globais (auth.global e o do portal).
+      assert.equal(await navegar(comCaixinha, '/gerente?area=estoque&aba=tarefas', host), '/erp-pedidos', `${quem}: com a caixinha, sem o Gerente do Estoque`)
+      assert.equal(await rodar(DOMINIO, comCaixinha, '/gerente?area=estoque&aba=tarefas', host), '/erp-pedidos', `${quem}: o portal também, com a caixinha`)
+      assert.equal(await rodar(DOMINIO, comCaixinha, '/gerente?area=estoque&aba=chamados', host), '/erp-pedidos', `${quem}: nem os Chamados`)
       assert.deepEqual(menu(comCaixinha, host).nomes, ['Pedidos', 'Estoque'], `${quem}: a caixinha não muda o menu`)
       assert.equal(await navegar(comCaixinha, '/', host), '/erp-pedidos', `${quem}: nem a casa`)
       assert.equal(await rodar(DOMINIO, comCaixinha, '/gerente?area=pedidos&aba=tarefas', host), '/erp-pedidos', `${quem}: só o do Estoque`)

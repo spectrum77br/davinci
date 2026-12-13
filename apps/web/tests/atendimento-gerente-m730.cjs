@@ -5,6 +5,9 @@
 //  · components/GerenteArea.vue lê os centros (o Atendimento tem Centro de custo, Plataforma e Conta como a Vendas);
 //  · o link do sino da API (services/gerentes.py) abre a aba Gerente › Resumo do Atendimento.
 // A aba na página (pages/atendimento.vue) entra sobre a versão da M-729 (o patch fica na nota da M-730).
+// M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — quem vê o Atendimento (a chave `atendimento`) não vê mais
+// o Gerente dele; a aba Gerente some para quem não é administrador e a tela abre na Caixa (a montagem das abas está em
+// atendimento-email-lojas.cjs; aqui, a conta da página).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -31,11 +34,13 @@ const G = modulo('lib/gerentes.ts')
 assert.equal(G.ehAreaGerente('atendimento'), true)
 assert.equal(G.ehAreaGerente('ATENDIMENTO'), false)
 // Quem vê (item 5: "a mesma de quem vê o Atendimento"): a chave `atendimento` do /me. O administrador sempre.
+// M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — a chave `atendimento` não abre mais o Gerente.
 const p = (extra = {}, role = 'user') => ({ role, permissions: {}, ...extra })
 const casos = [
   [null, false],
   [p({}, 'admin'), true],
-  [p({ atendimento: true }), true],
+  [p({ atendimento: true }), false],
+  [p({ atendimento: true, permissions: { atendimento: { view: true, edit: true, delete: true } } }), false],
   [p({ atendimento: false }), false],
   [p({}), false],
   // As permissões das outras telas não abrem o Gerente do Atendimento.
@@ -45,10 +50,14 @@ for (const [pessoa, ve] of casos) {
   const tudo = [G.podeVerTarefas(pessoa, 'atendimento'), G.podeVerResumo(pessoa, 'atendimento'), G.podeVerGerente(pessoa, 'atendimento')]
   assert.deepEqual(tudo, [ve, ve, ve], JSON.stringify(pessoa))
 }
-// E quem vê o Atendimento não vê o Gerente das outras áreas por isso.
+// E quem vê o Atendimento não vê o Gerente das outras áreas por isso; o administrador vê todas.
 for (const area of ['estoque', 'pedidos', 'conciliacao', 'marketing']) {
   assert.equal(G.podeVerGerente(p({ atendimento: true }), area), false, area)
+  assert.equal(G.podeVerGerente(p({}, 'admin'), area), true, area)
 }
+// M-823: a sub-aba Chamados do Atendimento: os chamados de origem Atendimento.
+assert.deepEqual(G.origensDoGerente('atendimento'), ['atendimento'])
+assert.deepEqual(G.origensParaAbrir('atendimento'), ['atendimento'])
 // A mesma chave do middleware da página.
 assert.match(web('middleware/atendimento.ts'), /if \(u\.atendimento !== true\) return navigateTo\('\/403'\)/)
 // Itens 2 e 3: as frases.
@@ -57,7 +66,8 @@ assert.equal(G.fraseResumoVazio('atendimento'), 'Nenhuma linha. O resumo aparece
 
 // ------------------------------------------------ GerenteArea: o Atendimento lê os centros (só a Marketing não)
 // M-728: a Contas também não lê os segments (o Centro de custo dela é o do cadastro de centros).
-assert.match(web('components/GerenteArea.vue'), /const centros = useCentrosDasTarefas\(\s*props\.area !== 'marketing' && props\.area !== 'contas'(?: && props\.area !== 'valuation' && props\.area !== 'compras')?,?\s*\)/)
+// M-801: + a Valuation e a Compras; M-825: + o Jurídico (na linha de baixo).
+assert.match(web('components/GerenteArea.vue'), /const centros = useCentrosDasTarefas\(\s*props\.area !== 'marketing' && props\.area !== 'contas'(?: && props\.area !== 'valuation' && props\.area !== 'compras')?(?:\s*&& props\.area !== 'juridico')?,?\s*\)/)
 
 // ------------------------------------------------ o link do sino (API)
 const servico = fs.readFileSync(path.resolve(__dirname, '../../api/app/services/gerentes.py'), 'utf8')
@@ -78,11 +88,23 @@ assert.match(servico, /AREA_ATENDIMENTO: "\/atendimento\?tab=gerente&gerente=res
   // O quadro: só na aba Gerente, a área do Atendimento e a sub-aba ligada ao endereço.
   const quadros = pagina.match(/<GerenteArea[^>]*\/>/g) || []
   assert.equal(quadros.length, 1)
-  assert.match(quadros[0], /v-if="aba === 'gerente'"/)
+  // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — o quadro só com a aba Gerente na tela.
+  assert.match(quadros[0], /v-if="aba === 'gerente' && veAbaGerente"/)
   assert.match(quadros[0], /area="atendimento"/)
   assert.match(quadros[0], /v-model:aba="gerenteAba"/)
-  // ?gerente=resumo (o link do sino) abre o Resumo; o resto, Tarefas; fora do Gerente o ?gerente= sai.
-  assert.match(pagina, /const gerenteAba = ref<'tarefas' \| 'resumo'>\(route\.query\.gerente === 'resumo' \? 'resumo' : 'tarefas'\)/)
+  // ?gerente=resumo (o link do sino) abre o Resumo; o resto, Tarefas; fora do Gerente o ?gerente= sai. M-823: + o
+  // ?gerente=chamados (a sub-aba Chamados).
+  const i0 = pagina.indexOf('const gerenteAba = ref<')
+  assert.ok(i0 > 0)
+  const gerenteAbaDe = (query) => new Function('ref', 'route', `${transpile(pagina.slice(i0, pagina.indexOf('\n)\n', i0) + 3))}\nreturn gerenteAba.value`)((v) => ({ value: v }), { query })
+  assert.equal(gerenteAbaDe({ gerente: 'resumo' }), 'resumo')
+  assert.equal(gerenteAbaDe({ gerente: 'chamados' }), 'chamados')
+  assert.equal(gerenteAbaDe({ gerente: 'xyz' }), 'tarefas')
+  assert.equal(gerenteAbaDe({}), 'tarefas')
+  // A conta da aba Gerente: só o administrador (o watch fecha a aba de quem deixa de ser).
+  assert.match(pagina, /const veAbaGerente = computed\(\(\) => ABA_GERENTE_NA_TELA && ehAdmin\.value\)/)
+  assert.match(pagina, /function abasDe\(veEmail: boolean, veGerente: boolean\) \{\s*return ABAS\.filter\(\(a\) => \(a\.value !== 'mail' \|\| veEmail\) && \(a\.value !== 'gerente' \|\| veGerente\)\)/)
+  assert.match(pagina, /watch\(veAbaGerente, \(v\) => \{\s*if \(!v && aba\.value === 'gerente'\) aba\.value = 'caixa'\s*\}\)/)
   assert.match(pagina, /if \(aba\.value === 'gerente'\) query\.gerente = gerenteAba\.value\s*\n\s*else delete query\.gerente/)
   assert.match(pagina, /watch\(\[aba, selecionada, emailConversa, gerenteAba\], sincronizarUrl\)/)
   // M-798 (11/12/2026): o endereço sem ?tab= é o Gerente; a Caixa grava ?tab=caixa; o ?gerente= vai junto

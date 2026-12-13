@@ -4,7 +4,7 @@
 //  - 1ª fileira: Gerente | Celular | Eletro | Faturamento | Mala (M-797, 11/12/2026: o Gerente primeiro e o resto
 //    em A–Z; M-717: antes Tarefas), sem símbolo ou contagem;
 //  - A segunda fileira mostra Vendas | Contas | Conferência nos departamentos
-//    e Tarefas | Resumo na área de Tarefas. A matriz de permissões fica em
+//    e Tarefas | Resumo na área de Tarefas (M-823, 12/12/2026: + Chamados). A matriz de permissões fica em
 //    pricing-tarefas-subaba.cjs.
 //  - o enquadramento não muda (esta tela é o modelo das outras): título em 80, abas em 127,5 e
 //    177,5, barra em 227,5 — nos temas Amarelo e Azul (o tema só troca cor).
@@ -58,7 +58,8 @@ const iTarefas = tpl.indexOf('data-subabas-tarefas', fim2)
 assert.ok(iTarefas > fim2, 'sub-abas da área de Tarefas')
 const fimTarefas = tpl.indexOf('</div>', iTarefas) + '</div>'.length
 const internas = botoes(tpl.slice(iTarefas, fimTarefas))
-assert.deepEqual(internas.map((b) => b.corpo), ['Tarefas', 'Resumo'])
+// M-823 (Eduardo 12/12/2026): + a sub-aba Chamados do Gerente (só o administrador).
+assert.deepEqual(internas.map((b) => b.corpo), ['Tarefas', 'Resumo', 'Chamados'])
 for (const b of [...b1, ...b2, ...internas]) {
   assert.match(b.attrs, /class="aba-padrao"/, 'abas no padrão do tema')
   assert.doesNotMatch(b.attrs, /\btitle=|:title=|aria-label|aria-description/, 'sem dica nem texto de leitor de tela')
@@ -75,6 +76,7 @@ assert.match(b1[1].attrs, /v-if="a\.faturamento"[\s\S]*data-botao-faturamento\s*
 assert.match(b1[0].attrs, /v-if="verTarefas \|\| verResumo"[\s\S]*data-botao-tarefas/)
 assert.match(internas[0].attrs, /data-subaba-tarefas/)
 assert.match(internas[1].attrs, /data-botao-resumo/)
+assert.match(internas[2].attrs, /v-if="verChamados"[\s\S]*data-subaba-chamados/)
 // A 2ª fileira: os nomes saem do TABS, na ordem.
 {
   const corpo = setup.slice(setup.indexOf('const TABS:'), setup.indexOf('\n]', setup.indexOf('const TABS:')))

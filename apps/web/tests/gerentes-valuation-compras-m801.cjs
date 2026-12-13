@@ -12,6 +12,8 @@
 //  - o Excel só com Tarefa, Frequência, Cobrança e Informativo;
 //  - lib/gerentes.ts: as áreas novas, quem vê (Valuation só o administrador; Compras, o ver de importacao)
 //    e as listas sem centro / só tarefa.
+// M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — a Compras também (o ver de importacao não abre mais);
+// a Compras e a Valuation não têm a sub-aba Chamados. M-825: o Jurídico entra nas listas (tests/juridico-gerente-m825.cjs).
 // Só dados FALSOS.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -351,9 +353,10 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
   // ---------- lib/gerentes.ts: as áreas novas e quem vê
   {
     const L = requerer('~/lib/gerentes')
-    assert.deepEqual(Object.keys(L.REGRAS_GERENTE), ['estoque', 'pedidos', 'conciliacao', 'marketing', 'atendimento', 'contas', 'valuation', 'compras'])
-    assert.deepEqual([...L.AREAS_SEM_CENTRO_WEB], ['marketing', 'contas', 'valuation', 'compras'])
-    assert.deepEqual([...L.AREAS_SO_TAREFA_WEB], ['valuation', 'compras'])
+    // M-825: + o Jurídico (sem centro e só tarefa, como a Valuation e a Compras).
+    assert.deepEqual(Object.keys(L.REGRAS_GERENTE), ['estoque', 'pedidos', 'conciliacao', 'marketing', 'atendimento', 'contas', 'valuation', 'compras', 'juridico'])
+    assert.deepEqual([...L.AREAS_SEM_CENTRO_WEB], ['marketing', 'contas', 'valuation', 'compras', 'juridico'])
+    assert.deepEqual([...L.AREAS_SO_TAREFA_WEB], ['valuation', 'compras', 'juridico'])
     const admin = { role: 'admin', permissions: {} }
     const comprador = { role: 'user', permissions: { importacao: { view: true } } }
     const financeiro = { role: 'user', permissions: { financeiro_valuation: { view: true }, valuation: { view: true } } }
@@ -362,9 +365,15 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
       assert.equal(f(financeiro, 'valuation'), false, 'a Valuation é só do administrador')
       assert.equal(f(comprador, 'valuation'), false)
       assert.equal(f(admin, 'compras'), true)
-      assert.equal(f(comprador, 'compras'), true, 'a Compras: quem tem o ver de importacao')
+      // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até aqui, o ver de importacao abria a Compras).
+      assert.equal(f(comprador, 'compras'), false, 'a Compras: o ver de importacao não abre mais')
       assert.equal(f(financeiro, 'compras'), false)
       assert.equal(f(null, 'compras'), false)
+    }
+    // M-823: a Compras e a Valuation sem a sub-aba Chamados (fora do mapa das origens).
+    for (const area of ['valuation', 'compras']) {
+      assert.equal(L.temChamados(area), false, area)
+      assert.deepEqual(L.origensDoGerente(area), [], area)
     }
     assert.equal(L.ehAreaGerente('valuation'), true)
     assert.equal(L.ehAreaGerente('compras'), true)
@@ -372,10 +381,11 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
     assert.equal(L.fraseTarefasVazia('valuation'), 'Nenhuma tarefa da Valuation ainda. Use Incluir para criar a primeira.')
     // Os componentes escrevem as listas por extenso (os testes das telas dublam a lib): têm de bater.
     const fonte = (rel) => ler(rel).replace(/\/\/[^\n]*\n/g, '\n')
-    assert.match(fonte('../components/PrecosTarefas.vue'), /const ehSoTarefa = areaDaTela === 'valuation' \|\| areaDaTela === 'compras'\n/)
-    assert.match(fonte('../components/PrecosResumo.vue'), /const ehSoTarefa = areaDaTela === 'valuation' \|\| areaDaTela === 'compras'\nconst semCentro = ehMkt \|\| ehContas \|\| ehSoTarefa\n/)
-    assert.match(fonte('../components/GerenteArea.vue'), /props\.area !== 'marketing' && props\.area !== 'contas' && props\.area !== 'valuation' && props\.area !== 'compras',/)
-    console.log('PASS lib/gerentes: Valuation (só administrador) e Compras (importacao) sem centro e só tarefa')
+    // M-825: + o Jurídico nas três.
+    assert.match(fonte('../components/PrecosTarefas.vue'), /const ehSoTarefa = areaDaTela === 'valuation' \|\| areaDaTela === 'compras' \|\| areaDaTela === 'juridico'\n/)
+    assert.match(fonte('../components/PrecosResumo.vue'), /const ehSoTarefa = areaDaTela === 'valuation' \|\| areaDaTela === 'compras' \|\| areaDaTela === 'juridico'\nconst semCentro = ehMkt \|\| ehContas \|\| ehSoTarefa\n/)
+    assert.match(fonte('../components/GerenteArea.vue'), /props\.area !== 'marketing' && props\.area !== 'contas' && props\.area !== 'valuation' && props\.area !== 'compras'\n\s*&& props\.area !== 'juridico',/)
+    console.log('PASS lib/gerentes: Valuation e Compras (M-823: só o administrador) sem centro e só tarefa, sem Chamados')
   }
   console.log('OK gerentes-valuation-compras-m801')
 })().catch((e) => { console.error(e); process.exit(1) })

@@ -3,7 +3,8 @@
 // mesma tela da Vendas › Gerente) com a lista PRÓPRIA (area = 'marketing'), SEM centro de custo.
 // O que estas travas protegem:
 //  - lib/gerentes.ts: quem vê é quem abre os Criativos (`marketing_criativos`); quem só tem as Lives
-//    não vê; as frases da lista vazia;
+//    não vê; as frases da lista vazia; M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — quem abre
+//    os Criativos não vê mais e a tela abre na 1ª aba que ele vê (os Criativos ou as Lives);
 //  - a página: a aba Gerente primeiro e é nela que a tela abre (M-796; as demais em A–Z);
 //    ?aba=gerente&gerente=tarefas|resumo (o F5 e o link do
 //    sino); fora do Gerente o ?gerente= sai;
@@ -234,7 +235,9 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('marketing')
   {
     const p = (permissions, role = 'user') => ({ role, permissions })
     assert.equal(GERENTES.ehAreaGerente('marketing'), true)
-    assert.equal(GERENTES.podeVerGerente(p({ marketing_criativos: { view: true } }), 'marketing'), true)
+    // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até aqui, quem abria os Criativos via).
+    assert.equal(GERENTES.podeVerGerente(p({ marketing_criativos: { view: true } }), 'marketing'), false)
+    assert.equal(GERENTES.podeVerGerente(p({ marketing_criativos: { view: true, edit: true, delete: true }, marketing_lives: { view: true }, marketing: { view: true } }), 'marketing'), false)
     assert.equal(GERENTES.podeVerGerente(p({ marketing_lives: { view: true } }), 'marketing'), false, 'só as Lives: não vê')
     assert.equal(GERENTES.podeVerGerente(p({ marketing: { view: true } }), 'marketing'), false, 'a Conferência não abre')
     assert.equal(GERENTES.podeVerGerente(p({ tabela_precos_tarefas: { view: true }, tabela_precos: { view: true } }), 'marketing'), false)
@@ -243,7 +246,9 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('marketing')
     assert.equal(GERENTES.podeVerGerente(null, 'marketing'), false)
     assert.equal(VAZIO_TAREFAS, 'Nenhuma tarefa da Marketing ainda. Use Incluir para criar a primeira.')
     assert.equal(VAZIO_RESUMO, 'Nenhuma linha. O resumo aparece quando as tarefas da Marketing forem feitas.')
-    console.log('PASS lib/gerentes: Marketing = quem abre os Criativos; frases')
+    // M-823: a sub-aba Chamados da Marketing: os chamados de origem Marketing.
+    assert.deepEqual(GERENTES.origensDoGerente('marketing'), ['marketing'])
+    console.log('PASS lib/gerentes: Marketing = só o administrador (M-823); frases')
   }
 
   // ---------- a página: a aba Gerente primeiro (M-796: abre nela; as demais em A–Z); o endereço
@@ -285,27 +290,42 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('marketing')
     }
     const criativos = { role: 'user', permissions: { marketing_criativos: { view: true } } }
     const soLives = { role: 'user', permissions: { marketing_lives: { view: true } } }
-    assert.deepEqual(await (await pagina(criativos)).abas(), ['Gerente*', 'Criativos', 'Desempenho', 'Lives', 'Roteiros'])
-    assert.deepEqual(await (await pagina({ role: 'admin', permissions: {} })).abas(), ['Gerente*', 'Criativos', 'Desempenho', 'Lives', 'Roteiros'])
+    // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — quem abre os Criativos fica sem a aba e abre nos
+    // Criativos (até aqui, abria no Gerente). O que era dele (o Gerente) passa a ser conferido com o administrador.
+    const admin = { role: 'admin', permissions: {} }
+    assert.deepEqual(await (await pagina(criativos)).abas(), ['Criativos*', 'Desempenho', 'Lives', 'Roteiros'])
+    assert.doesNotMatch(await (await pagina(criativos)).html(), /data-stub-gerente/)
+    assert.deepEqual(await (await pagina(admin)).abas(), ['Gerente*', 'Criativos', 'Desempenho', 'Lives', 'Roteiros'])
     // M-796: abre no Gerente (Tarefas); ?aba= válido continua abrindo direto; inválido ou antigo cai no Gerente.
-    assert.match(await (await pagina(criativos)).html(), /<div data-stub-gerente="marketing" data-aba="tarefas"><\/div>/)
-    assert.deepEqual(await (await pagina(criativos, { aba: 'roteiros' })).abas(), ['Gerente', 'Criativos', 'Desempenho', 'Lives', 'Roteiros*'])
-    assert.deepEqual(await (await pagina(criativos, { aba: 'criativos' })).abas(), ['Gerente', 'Criativos*', 'Desempenho', 'Lives', 'Roteiros'])
+    assert.match(await (await pagina(admin)).html(), /<div data-stub-gerente="marketing" data-aba="tarefas"><\/div>/)
+    assert.deepEqual(await (await pagina(admin, { aba: 'roteiros' })).abas(), ['Gerente', 'Criativos', 'Desempenho', 'Lives', 'Roteiros*'])
+    assert.deepEqual(await (await pagina(admin, { aba: 'criativos' })).abas(), ['Gerente', 'Criativos*', 'Desempenho', 'Lives', 'Roteiros'])
+    assert.deepEqual(await (await pagina(criativos, { aba: 'roteiros' })).abas(), ['Criativos', 'Desempenho', 'Lives', 'Roteiros*'])
     for (const q of ['xyz', 'conferencia', 'ml', 'shopee']) {
-      assert.equal((await pagina(criativos, { aba: q })).estado.aba.value, 'gerente', `?aba=${q} cai no Gerente`)
+      assert.equal((await pagina(admin, { aba: q })).estado.aba.value, 'gerente', `?aba=${q} cai no Gerente`)
+      // M-823: quem não é administrador cai na 1ª aba que vê (os Criativos).
+      assert.equal((await pagina(criativos, { aba: q })).estado.aba.value, 'criativos', `?aba=${q} cai nos Criativos`)
     }
     assert.deepEqual(await (await pagina(soLives)).abas(), ['Lives*'], 'só as Lives: abre nelas')
     const lives = await pagina(soLives, { aba: 'gerente', gerente: 'resumo' })
     assert.deepEqual(await lives.abas(), ['Lives*'], 'só as Lives: sem Gerente, nem pelo endereço')
     assert.doesNotMatch(await lives.html(), /data-stub-gerente/)
     // O link do sino (?aba=gerente&gerente=resumo) e o F5.
-    const sino = await pagina(criativos, { aba: 'gerente', gerente: 'resumo' })
+    const sino = await pagina(admin, { aba: 'gerente', gerente: 'resumo' })
     assert.deepEqual(await sino.abas(), ['Gerente*', 'Criativos', 'Desempenho', 'Lives', 'Roteiros'])
     assert.match(await sino.html(), /<div data-stub-gerente="marketing" data-aba="resumo"><\/div>/)
     assert.doesNotMatch(await sino.html(), /data-comp="Marketing/, 'só o Gerente embaixo')
-    assert.equal((await pagina(criativos, { aba: 'gerente', gerente: 'xyz' })).estado.gerenteAba.value, 'tarefas')
+    assert.equal((await pagina(admin, { aba: 'gerente', gerente: 'xyz' })).estado.gerenteAba.value, 'tarefas')
+    // M-823: + a sub-aba Chamados (?gerente=chamados).
+    const ch = await pagina(admin, { aba: 'gerente', gerente: 'chamados' })
+    assert.equal(ch.estado.gerenteAba.value, 'chamados')
+    assert.match(await ch.html(), /<div data-stub-gerente="marketing" data-aba="chamados"><\/div>/)
+    // M-823: o link do sino de quem não é administrador abre os Criativos, sem o Gerente.
+    const sinoCriativos = await pagina(criativos, { aba: 'gerente', gerente: 'resumo' })
+    assert.deepEqual(await sinoCriativos.abas(), ['Criativos*', 'Desempenho', 'Lives', 'Roteiros'])
+    assert.doesNotMatch(await sinoCriativos.html(), /data-stub-gerente/)
     // A sub-aba e a aba vão ao endereço; fora do Gerente, o ?gerente= sai.
-    const m = await pagina(criativos, { aba: 'criativos' })
+    const m = await pagina(admin, { aba: 'criativos' })
     m.estado.aba.value = 'gerente'
     await esperar()
     assert.deepEqual(m.enderecos.at(-1), { aba: 'gerente', gerente: 'tarefas' })
@@ -316,7 +336,7 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('marketing')
     await esperar()
     assert.deepEqual(m.enderecos.at(-1), { aba: 'lives' })
     assert.match(descriptor.template.content, /<GerenteArea v-else-if="aba === 'gerente' && canGerente" v-model:aba="gerenteAba" area="marketing" \/>/)
-    console.log('PASS página: Gerente primeiro e abre nele (quem abre os Criativos), as demais em A–Z; ?aba=gerente&gerente=…')
+    console.log('PASS página: Gerente primeiro e abre nele (M-823: só o administrador), as demais em A–Z; ?aba=gerente&gerente=…')
   }
 
   // ---------- Tarefas: só ?area=marketing; barra, colunas e células

@@ -202,7 +202,11 @@ const CONTAS = TABELAS.find((t) => t.chave === 'contas')
 const ACOES = ['view', 'edit', 'delete']
 const FORA = ['atendimento_email_leitura', 'atendimento_email_operacao']
 // As telas de grupo do servidor: as do menu e mais uma que a matriz da tela não mostra.
-const TELAS = [...CAN.RESOURCES.filter((r) => !FORA.includes(r)), 'atendimento'].filter((v, i, a) => a.indexOf(v) === i)
+// M-823 (Eduardo 12/12/2026): e as duas caixinhas que saíram do cadastro de grupos (o Gerente é só do administrador):
+// o servidor continua aceitando as chaves (services/acesso_grupos.TELAS = os Resource de schemas/permissions.py), e o
+// que está gravado fica; a janela do grupo não as mostra (composables/useCan.ts, RESOURCE_GROUPS).
+const SAIRAM_DOS_GRUPOS = ['estoque_gerente', 'tabela_precos_tarefas']
+const TELAS = [...CAN.RESOURCES.filter((r) => !FORA.includes(r)), 'atendimento', ...SAIRAM_DOS_GRUPOS].filter((v, i, a) => a.indexOf(v) === i)
 const P = (v = false, e = false, d = false) => ({ view: v, edit: e, delete: d })
 const erro = (status, detail) => Object.assign(new Error(String(status)), { statusCode: status, data: { detail } })
 const clone = (x) => JSON.parse(JSON.stringify(x))
@@ -664,53 +668,64 @@ const celula = (linha, i) => linha[i]
 
   // ═══════════════════════════════════════════════ (e0) a caixinha "Estoque — aba Gerente" (Eduardo 12/12/2026)
   // "Em estoque é pro pessoal ver só movimentação ... É pra aparecer só movimentação em estoque pra eles." O Gerente do
-  // Estoque de quem não é administrador passa a ser da caixinha do grupo (a permissão estoque_gerente; o servidor:
-  // services/gerentes.ve_o_gerente_do_estoque). Ela aparece na janela do grupo, logo depois da aba Produtos do
-  // Estoque, desligada no grupo novo, com o texto do que cada caixinha decide; marcada, vai no POST como as outras.
+  // Estoque de quem não é administrador passava a ser da caixinha do grupo (a permissão estoque_gerente), logo depois da
+  // aba Produtos do Estoque. M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — a caixinha "Estoque — aba
+  // Gerente" e a "Vendas — Tarefas" (tabela_precos_tarefas) SAÍRAM do cadastro de grupos (não abrem mais nada: "caixinha
+  // que a tela mostra e o código ignora é defeito"). O servidor ainda aceita as chaves e o grupo que já as tem gravadas
+  // as leva de volta ao salvar (nada se perde); o rótulo fica, dizendo que saiu (o "deixa de ter" de quem as tem).
   // (Fica antes do bloco (e) de propósito: o (e) já para, no main, na contagem de colunas da tabela Pedidos.)
   {
     armazem.clear()
     const banco = BANCO()
+    // Um grupo de antes da M-823, com as duas caixinhas gravadas (e o Controle de Estoque).
+    banco.grupos.push({ id: banco.proximo++, nome: 'Estoque com Gerente', descricao: '', permissoes: { controle_estoque: P(true), estoque_gerente: P(true), tabela_precos_tarefas: P(true) }, colunas: {}, membros: [] })
     const t = await montar('pages/cadastro-usuarios-grupos.vue', banco)
     await t.clicar('[data-acao="incluir"]')
     const j = () => t.$('[data-grupo-editar]')
-    const rotulo = CAN.RESOURCE_LABELS.estoque_gerente
-    assert.match(rotulo, /^Estoque — aba Gerente \(Ver: a aba Gerente do Estoque, com Tarefas e Resumo, para quem já abre o Estoque pela Movimentação ou pela aba Produtos · Editar e Excluir: nada a mais · incluir, editar e excluir tarefa: só o administrador, que vê sempre\)$/)
-    assert.ok(TELAS.includes('estoque_gerente'), 'o servidor aceita a tela em grupo')
-    const linha = () => j().querySelector('tr[data-tela="estoque_gerente"]')
-    assert.ok(linha(), 'a linha da caixinha na janela do grupo')
-    assert.equal(t.texto(linha().querySelector('td')), rotulo, 'a linha mostra o que ela decide')
-    // Na seção Operação, logo depois da aba Produtos do Estoque (as vizinhas).
+    const ROTULOS = {
+      estoque_gerente: 'Estoque — aba Gerente (saiu em 13/12/2026: o Gerente é só do administrador; não abre mais nada)',
+      tabela_precos_tarefas: 'Vendas — Tarefas (saiu em 13/12/2026: o Gerente é só do administrador; não abre mais nada)',
+    }
+    for (const tela of SAIRAM_DOS_GRUPOS) {
+      assert.equal(CAN.RESOURCE_LABELS[tela], ROTULOS[tela], `${tela}: o rótulo diz que saiu`)
+      assert.ok(!CAN.RESOURCE_GROUPS.some((g) => g.resources.includes(tela)), `${tela}: fora do cadastro de grupos`)
+      assert.ok(!CAN.RESOURCES.includes(tela), `${tela}: fora da lista de telas da janela`)
+      assert.equal(j().querySelector(`tr[data-tela="${tela}"]`), null, `${tela}: sem a linha na janela do grupo novo`)
+    }
+    // As vizinhas continuam: a aba Produtos do Estoque e as da Vendas.
     const ordem = [...j().querySelectorAll('tr[data-tela]')].map((tr) => tr.dataset.tela)
-    assert.equal(ordem.indexOf('estoque_gerente'), ordem.indexOf('estoque_produtos') + 1)
-    assert.ok(CAN.RESOURCE_GROUPS.find((g) => g.label === 'Operação').resources.includes('estoque_gerente'))
-    // Grupo novo: as três desligadas.
-    const marcas = () => [...linha().querySelectorAll('input')].map((i) => i.checked)
-    for (const acao of ['Ver', 'Editar', 'Excluir']) assert.ok(linha().querySelector(`input[aria-label="${acao}: ${rotulo}"]`), acao)
-    assert.deepEqual(marcas(), [false, false, false], 'nasce desligada')
-    // A busca da janela acha pela palavra Gerente.
+    for (const fica of ['estoque_produtos', 'tabela_precos', 'tabela_precos_contas']) assert.ok(ordem.includes(fica), fica)
+    assert.ok(CAN.RESOURCE_GROUPS.find((g) => g.label === 'Operação').resources.includes('estoque_produtos'))
+    // A busca da janela pela palavra Gerente não acha caixinha nenhuma (até aqui, achava a do Estoque).
     await t.digitar(j().querySelector('[data-campo="busca-tela"]'), 'gerente')
-    assert.deepEqual([...j().querySelectorAll('tr[data-tela]')].map((tr) => tr.dataset.tela), ['estoque_gerente'])
+    assert.deepEqual([...j().querySelectorAll('tr[data-tela]')].map((tr) => tr.dataset.tela), [])
     await t.digitar(j().querySelector('[data-campo="busca-tela"]'), '')
-    // O grupo do estoque com a caixinha: Controle de Estoque e o Ver do Gerente.
+    // O grupo novo não manda as duas (nascem desligadas e não aparecem).
     await t.clicar(j().querySelector('tr[data-tela="controle_estoque"] input[aria-label="Ver: Controle de Estoque"]'))
-    await t.clicar(linha().querySelector(`input[aria-label="Ver: ${rotulo}"]`))
-    assert.deepEqual(marcas(), [true, false, false])
-    await t.digitar(j().querySelector('[data-campo="nome"]'), 'Estoque com Gerente')
+    await t.digitar(j().querySelector('[data-campo="nome"]'), 'Estoque novo')
     j().querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true }))
     await esperar()
     const criou = t.calls.find(([m, u]) => m === 'POST' && u === '/api/acesso/grupos')
-    assert.deepEqual(criou[2].permissoes.estoque_gerente, P(true))
     assert.deepEqual(criou[2].permissoes.controle_estoque, P(true))
+    for (const tela of SAIRAM_DOS_GRUPOS) assert.equal(criou[2].permissoes[tela]?.view ?? false, false, `${tela}: o grupo novo não liga`)
     assert.equal(j(), null)
-    // Editar de novo: a caixinha volta marcada; desmarcar e salvar tira (o cadastro manda nos dois sentidos).
-    await t.clicar('tbody [data-acao="editar"]')
-    assert.deepEqual(marcas(), [true, false, false], 'abre como foi gravado')
-    await t.clicar(linha().querySelector(`input[aria-label="Ver: ${rotulo}"]`))
+    // O grupo de antes: a janela não mostra as duas; mexer em outra tela e salvar leva as gravadas de volta como vieram.
+    const linhaDoAntigo = [...t.$$('tbody tr')].find((tr) => t.texto(tr).includes('Estoque com Gerente'))
+    assert.ok(linhaDoAntigo, 'o grupo de antes na lista')
+    await t.clicar(linhaDoAntigo.querySelector('[data-acao="editar"]'))
+    for (const tela of SAIRAM_DOS_GRUPOS) assert.equal(j().querySelector(`tr[data-tela="${tela}"]`), null, `${tela}: sem a linha no grupo de antes`)
+    await t.clicar(j().querySelector('tr[data-tela="controle_estoque"] input[aria-label="Editar: Controle de Estoque"]'))
     j().querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true }))
     await esperar()
-    assert.deepEqual(banco.grupos[0].permissoes.estoque_gerente, undefined, 'desmarcada: o grupo não a liga mais')
-    assert.deepEqual(banco.grupos[0].permissoes.controle_estoque, P(true))
+    const gravou = t.calls.filter(([m, u, , modo]) => m === 'PATCH' && /^\/api\/acesso\/grupos\/\d+$/.test(u) && modo !== 'so_conferir').at(-1)
+    assert.ok(gravou, 'o PATCH do grupo de antes')
+    assert.deepEqual(gravou[2].permissoes.controle_estoque, P(true, true))
+    const antigo = banco.grupos.find((g) => g.nome === 'Estoque com Gerente')
+    for (const tela of SAIRAM_DOS_GRUPOS) {
+      assert.deepEqual(gravou[2].permissoes[tela], P(true), `${tela}: vai de volta como veio`)
+      assert.deepEqual(antigo.permissoes[tela], P(true), `${tela}: o gravado fica`)
+    }
+    assert.equal(j(), null)
     t.desmontar()
   }
 

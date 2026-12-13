@@ -881,9 +881,14 @@ async function principal() {
       const auth = Vue.reactive({ user: null })
       const can = {}
       new Function('exports', 'require', 'useAuthStore', transpile(web('composables/useCan.ts')))(can, require, () => auth)
-      const acesso = new Function('computed', 'useCan', 'ehAdmin', `${corpo}\nreturn veAbaEmail`)(Vue.computed, can.useCan, Vue.computed(() => auth.user?.role === 'admin'))
+      // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — o mesmo trecho traz a conta da aba Gerente
+      // (veAbaGerente), conferida junto.
+      const contas = new Function('computed', 'useCan', 'ehAdmin', 'ABA_GERENTE_NA_TELA', `${corpo}\nreturn { veAbaEmail, veAbaGerente }`)(Vue.computed, can.useCan, Vue.computed(() => auth.user?.role === 'admin'), true)
+      const acesso = contas.veAbaEmail
+      const acessoGerente = contas.veAbaGerente
       const ve = (u) => {
         auth.user = u
+        assert.equal(acessoGerente.value, acesso.value, `a aba Gerente segue a do E-mail (só o administrador): ${JSON.stringify(u)}`)
         return acesso.value
       }
       assert.equal(ve({ role: 'admin', permissions: {} }), true, 'admin')
@@ -900,12 +905,24 @@ async function principal() {
       assert.equal(ve({ role: 'admin', permissions: {} }), true)
       const abaLeitor = Vue.ref('mail')
       const scope = Vue.effectScope()
-      scope.run(() => new Function('watch', 'veAbaEmail', 'aba', trecho('watch(veAbaEmail, (v) => {', 'watch(emailNaCaixa,'))(Vue.watch, acesso, abaLeitor))
+      // M-823: o trecho tem também o watch(veAbaGerente) (o mesmo, para a aba Gerente).
+      scope.run(() => new Function('watch', 'veAbaEmail', 'veAbaGerente', 'aba', trecho('watch(veAbaEmail, (v) => {', 'watch(emailNaCaixa,'))(Vue.watch, acesso, acessoGerente, abaLeitor))
       auth.user.role = 'user'
       await Vue.nextTick()
       assert.equal(acesso.value, false)
       assert.equal(abaLeitor.value, 'caixa', 'deixar de ser admin fecha a aba E-mail já aberta')
       scope.stop()
+      // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — deixar de ser admin fecha a aba Gerente já aberta.
+      auth.user = { role: 'admin', permissions: {} }
+      const abaGerente = Vue.ref('gerente')
+      const scope2 = Vue.effectScope()
+      scope2.run(() => new Function('watch', 'veAbaEmail', 'veAbaGerente', 'aba', trecho('watch(veAbaEmail, (v) => {', 'watch(emailNaCaixa,'))(Vue.watch, acesso, acessoGerente, abaGerente))
+      assert.equal(acessoGerente.value, true)
+      auth.user.role = 'user'
+      await Vue.nextTick()
+      assert.equal(acessoGerente.value, false)
+      assert.equal(abaGerente.value, 'caixa', 'deixar de ser admin fecha a aba Gerente já aberta')
+      scope2.stop()
       // A tela de Permissões: o recurso no grupo Pós-venda, com o rótulo do "ver".
       const posVenda = can.RESOURCE_GROUPS.find((g) => g.label === 'Pós-venda')
       assert.ok(posVenda.resources.includes('atendimento_email_leitura'))
@@ -919,7 +936,8 @@ async function principal() {
     }
     {
       const abas = trecho('type Aba = ', "const { api } = useApi()")
-      const ini = trecho('function abasDe(veEmail: boolean)', '// `?tab=metricas` abre direto na aba')
+      // M-823: desde a conta da aba Gerente (veAbaGerente: só o administrador), que o abasDe recebe.
+      const ini = trecho('const veAbaGerente = ', '// `?tab=metricas` abre direto na aba')
       // M-798: a aba que abre depende também do ?conversa= (`abaInicial`).
       const aba0 = trecho("const abaQuery = typeof route.query.tab", "const selecionada = ref<string | null>(aba.value === 'mail'")
       // `veEmail`: quem vê a aba E-mail sem ser admin (a permissão da aba) — o padrão é o admin.
@@ -937,17 +955,20 @@ async function principal() {
       // M-729 (10/12/2026): sem o Manual do agente, as Automáticas e o Banco de respostas. M-731: sem
       // "Contas e modo" (foi para Cadastros › Atendimento). M-730: com a Gerente para quem abre a página
       // (a chave `atendimento` do /me é a mesma do Gerente). M-798: o Gerente primeiro, as demais em A–Z.
-      assert.deepEqual(leitor.abasVisiveis.value.map((a) => a.value), ['gerente', 'caixa', 'garantia', 'metricas'])
+      // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — quem não é não vê a aba.
+      assert.deepEqual(leitor.abasVisiveis.value.map((a) => a.value), ['caixa', 'garantia', 'metricas'])
       assert.equal(montarAbas(true, 'humano').aba.value, 'caixa')
       assert.equal(leitor.aba.value, 'caixa', 'o ?tab=mail de quem não é admin cai na Caixa')
       assert.deepEqual(idas, [], 'só o ?tab=lojas sai da página')
       assert.equal(montarAbas(false, 'lojas').aba.value, 'caixa')
       assert.deepEqual(idas, [[{ path: '/cadastros/atendimento-contas' }, { replace: true }]], '?tab=lojas → Cadastros › Atendimento › Contas')
       assert.deepEqual(admin.abasVisiveis.value.map((a) => a.value), ['gerente', 'caixa', 'mail', 'garantia', 'metricas'])
-      // M-798 (11/12/2026): sem ?tab= nem ?conversa=, abre no Gerente (a 1ª aba que a pessoa vê), admin ou não.
+      // M-798 (11/12/2026): sem ?tab= nem ?conversa=, abre na 1ª aba que a pessoa vê. M-823 (Eduardo 12/12/2026): o
+      // Gerente é só do administrador — o admin entra no Gerente; quem não é, na Caixa (até aqui, também no Gerente).
       assert.equal(montarAbas(true, undefined).aba.value, 'gerente', 'admin entra no Gerente')
-      assert.equal(montarAbas(false, undefined).aba.value, 'gerente', 'quem não é admin entra no Gerente')
-      assert.equal(montarAbas(false, '').aba.value, 'gerente', '?tab= vazio = sem aba pedida')
+      assert.equal(montarAbas(false, undefined).aba.value, 'caixa', 'quem não é admin entra na Caixa')
+      assert.equal(montarAbas(false, '').aba.value, 'caixa', '?tab= vazio = sem aba pedida')
+      assert.equal(montarAbas(true, '').aba.value, 'gerente')
       // ?conversa=<id> sem ?tab= (sino de prazo, Garantia, Reembolso, Banco, Manual) continua na Caixa.
       assert.equal(montarAbas(false, undefined, false, 'c-1').aba.value, 'caixa', '?conversa= sem ?tab= abre a Caixa')
       assert.equal(montarAbas(true, undefined, true, 'c-1').aba.value, 'caixa')
@@ -961,8 +982,9 @@ async function principal() {
       for (const velha of ['banco', 'manual', 'automaticas']) {
         assert.equal(montarAbas(true, velha).aba.value, 'caixa', `?tab=${velha}`)
       }
-      // M-730: o ?tab=gerente (o link do sino: ?tab=gerente&gerente=resumo) abre o Gerente.
-      assert.equal(montarAbas(false, 'gerente').aba.value, 'gerente')
+      // M-730: o ?tab=gerente (o link do sino: ?tab=gerente&gerente=resumo) abre o Gerente. M-823 (Eduardo
+      // 12/12/2026): o Gerente é só do administrador — o ?tab=gerente de quem não é cai na Caixa.
+      assert.equal(montarAbas(false, 'gerente').aba.value, 'caixa')
       assert.equal(montarAbas(true, 'gerente').aba.value, 'gerente')
       assert.equal(montarAbas(false, 'banco').aba.value, 'caixa', 'o ?tab=banco de quem não é admin cai na Caixa')
       const soEmail = montarAbas(false, 'banco', true)
@@ -1045,11 +1067,12 @@ async function principal() {
         setItem: (k, v) => { if (quebrado) throw new Error('bloqueado'); guardado.set(k, v) },
       }
       const emailSitesNaBarra = Vue.ref(sites)
-      const nomes = ['ref', 'computed', 'watch', 'nextTick', 'onMounted', 'aba', 'filtros', 'selecionada', 'emailPorLoja', 'larguraJanela', 'lojasRecolhidas', 'canSugerir', 'veAbaEmail', 'iniciou', 'auth', 'localStorage', 'carregarContagensEmail', 'carregarModelos', 'selecionar', 'emailSitesNaBarra', 'sitesSemANaoLida', 'emailsDoSite', 'gruposDoSite']
+      // M-823: o bloco tem também o watch(veAbaGerente) (a aba Gerente, só o administrador).
+      const nomes = ['ref', 'computed', 'watch', 'nextTick', 'onMounted', 'aba', 'filtros', 'selecionada', 'emailPorLoja', 'larguraJanela', 'lojasRecolhidas', 'canSugerir', 'veAbaEmail', 'veAbaGerente', 'iniciou', 'auth', 'localStorage', 'carregarContagensEmail', 'carregarModelos', 'selecionar', 'emailSitesNaBarra', 'sitesSemANaoLida', 'emailsDoSite', 'gruposDoSite']
       const corpo = `${transpileTs(pagina.slice(ini, fim))}\nreturn { emailsDaLoja, emailDaCaixaAberto, emailDaCaixaLinha, abrirEmailDaLoja, fecharEmailDaLoja, emailNaCaixa, emailNaCaixaLinha, emailNaCaixaVersao, emailNaCaixaSinal, emailNaCaixaOrigem, emailsNoCelular, querPorLoja, contagemDaLoja, emailNaTela, abertaNaCaixa, abrirEmailsDaLoja, trocarGrupoDaLoja, abrirEmailDaBarra, fecharEmailsDaLoja, fecharEmailNaCaixa, selecionarEmailNaCaixa, abrirEmailAvulsoNaCaixa, voltarAoChatDaCaixa, aoMudarEmailNaCaixa, aoVincularEmailNaCaixa, lojasEmailsAbertos, gruposEmailsAbertos, chaveDosEmailsAbertos, chaveDosGruposAbertos }`
       const veAbaEmail = Vue.ref(admin)
       const out = new Function(...nomes, corpo)(
-        Vue.ref, Vue.computed, Vue.watch, Vue.nextTick, (fn) => montados.push(fn), aba, filtros, selecionada, emailPorLoja, larguraJanela, lojasRecolhidas, Vue.ref(true), veAbaEmail, true, { user: usuario ? { id: usuario } : null }, localStorage,
+        Vue.ref, Vue.computed, Vue.watch, Vue.nextTick, (fn) => montados.push(fn), aba, filtros, selecionada, emailPorLoja, larguraJanela, lojasRecolhidas, Vue.ref(true), veAbaEmail, Vue.ref(admin), true, { user: usuario ? { id: usuario } : null }, localStorage,
         () => { lidas.contagens++ }, () => { lidas.modelos++ }, (id) => { lidas.selecionadas.push(id); selecionada.value = id },
         emailSitesNaBarra, LJ.sitesSemANaoLida, LJ.emailsDoSite, LJ.gruposDoSite,
       )

@@ -346,7 +346,8 @@ const paginaTpl = paginaSfc.descriptor.template.content
   assert.ok(!abas.some((a) => a[0] === 'humano'), 'sem a aba Caixa Humano')
   assert.doesNotMatch(pagina, /\bUserRound\b/)
   assert.doesNotMatch(paginaTpl, /data-marca-humano/)
-  assert.match(pagina, /const aba = ref<Aba>\(abaInicial\(abasDe\(veAbaEmail\.value\), abaQuery, conversaQuery\)\)/)
+  // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — o abasDe recebe também a conta da aba Gerente.
+  assert.match(pagina, /const aba = ref<Aba>\(abaInicial\(abasDe\(veAbaEmail\.value, veAbaGerente\.value\), abaQuery, conversaQuery\)\)/)
   // As MESMAS colunas (lojas | lista | conversa) nas duas.
   assert.match(pagina, /const naCaixa = computed\(\(\) => aba\.value === 'caixa' \|\| aba\.value === 'humano'\)/)
   assert.match(paginaTpl, /<!-- Caixa: lojas \| fila \| conversa \+ pedido -->[\s\S]*?<div\s+v-show="naCaixa"\s+ref="caixaEl"/)

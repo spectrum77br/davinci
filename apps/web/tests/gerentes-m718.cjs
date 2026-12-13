@@ -7,6 +7,9 @@
 //    PrecosResumo da Vendas com area="estoque" e as frases;
 //  · pages/gerente.vue sem o layout, app.vue sem o aviso de tarefa dentro do quadro;
 //  · components/ErpTelas.vue: o link do sino (/erp-produtos?gerente=resumo) chega ao quadro do Estoque.
+// M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — em todas as áreas, sem caixinha nenhuma (a
+// "Estoque — aba Gerente" saiu do cadastro de grupos); o GerenteArea ganhou a sub-aba Chamados (as origens da área,
+// tests/gerentes-so-admin-m823.cjs). M-825: + a área 'juridico'.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -42,13 +45,13 @@ async function principal() {
   const G = modulo('lib/gerentes.ts')
   assert.equal(G.ehAreaGerente('estoque'), true)
   // (M-722, M-724, M-730 e M-728: Marketing, Pedidos, Atendimento e Contas ganharam o Gerente; M-801:
-  // Valuation e Compras.)
+  // Valuation e Compras; M-825: o Jurídico.)
+  assert.equal(G.ehAreaGerente('juridico'), true)
   for (const v of ['vendas', 'financeiro', 'COMPRAS', 'ESTOQUE', '', null, undefined, 'toString', '__proto__']) assert.equal(G.ehAreaGerente(v), false, String(v))
 
-  // Quem vê (decisão do Eduardo, 10/12/2026: "quem já vê a tela"): o ERP inteiro (`erp`) e, desde 12/12/2026
-  // (Eduardo: "Em estoque é pro pessoal ver só movimentação"), quem abre o Estoque (a Movimentação ou a Produtos,
-  // as chaves do /api/auth/me, middleware/erp.ts) E tem a caixinha "Estoque — aba Gerente" do grupo
-  // (permissions.estoque_gerente). As permissões da Vendas não abrem o Gerente do Estoque. O administrador sempre.
+  // Quem vê (decisão do Eduardo, 10/12/2026: "quem já vê a tela"; 12/12/2026: só com a caixinha "Estoque — aba
+  // Gerente"). M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — nem o ERP inteiro (`erp`), nem quem abre o
+  // Estoque com a caixinha (que saiu do cadastro de grupos) veem mais. Os casos de antes ficam, todos sem o Gerente.
   const p = (extra = {}, role = 'user') => ({ role, permissions: {}, ...extra })
   const vendas = { tabela_precos: { view: true }, tabela_precos_tarefas: { view: true } }
   const caixinha = { estoque_gerente: { view: true } }
@@ -57,13 +60,16 @@ async function principal() {
     [p({}, 'admin'), [true, true, true]],
     [p({}), [false, false, false]],
     [p({ permissions: vendas }), [false, false, false]],
-    [p({ erp: true }), [true, true, true]],
+    // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até aqui, o ERP inteiro via).
+    [p({ erp: true }), [false, false, false]],
     // Eduardo 12/12: abrir o Estoque sem a caixinha não basta (até 12/12, bastava).
     [p({ erp_movimentacao: true }), [false, false, false]],
     [p({ erp_produtos: true }), [false, false, false]],
     [p({ erp_movimentacao: true, permissions: { controle_estoque: { view: true }, estoque_gerente: { view: false } } }), [false, false, false]],
-    [p({ erp_movimentacao: true, permissions: caixinha }), [true, true, true]],
-    [p({ erp_produtos: true, permissions: caixinha }), [true, true, true]],
+    // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — com a caixinha também não (até aqui, via).
+    [p({ erp_movimentacao: true, permissions: caixinha }), [false, false, false]],
+    [p({ erp_produtos: true, permissions: caixinha }), [false, false, false]],
+    [p({ erp: true, erp_movimentacao: true, permissions: { ...caixinha, ...vendas } }), [false, false, false]],
     // A caixinha sem abrir o Estoque (só o Pedidos de consulta, ou nada): não.
     [p({ permissions: caixinha }), [false, false, false]],
     [p({ erp_pedidos: true, permissions: caixinha }), [false, false, false]],
@@ -74,7 +80,10 @@ async function principal() {
     [p({ erp_movimentacao: true, permissions: { estoque_gerente: true } }), [false, false, false]],
     [p({ permissions: { controle_estoque: { view: true }, estoque_produtos: { view: true } } }), [false, false, false]],
   ]
-  assert.equal(G.GERENTE_DO_ESTOQUE, 'estoque_gerente')
+  // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador; as regras por área saíram da lib.
+  for (const fora of ['GERENTE_DO_ESTOQUE', 'veOGerenteDoEstoque', 'veOsPedidos', 'veAConciliacao', 'veAMarketing', 'veOAtendimento', 'veACompras']) {
+    assert.equal(G[fora], undefined, `${fora} saiu`)
+  }
   for (const [pessoa, [tarefas, resumo, gerente]] of casos) {
     const nome = JSON.stringify(pessoa)
     assert.equal(G.podeVerTarefas(pessoa, 'estoque'), tarefas, `tarefas ${nome}`)
@@ -137,11 +146,17 @@ async function principal() {
       props: ['area', 'departamentos', 'vazio'],
       setup: (props) => () => Vue.h('div', { 'data-stub': qual, 'data-props': JSON.stringify(props) }),
     })
+    // M-823: a sub-aba Chamados monta o ChamadosPainel (dublê: as props que recebeu).
+    const chamados = Vue.defineComponent({
+      props: ['origens', 'modo', 'origensAbrir'],
+      setup: (props) => () => Vue.h('div', { 'data-stub': 'chamados', 'data-props': JSON.stringify(props) }),
+    })
     async function montar(pessoa, props) {
       usuario = pessoa
       const app = Vue.createSSRApp({ render: () => Vue.h(Componente, props) })
       app.component('PrecosTarefas', stub('tarefas'))
       app.component('PrecosResumo', stub('resumo'))
+      app.component('ChamadosPainel', chamados)
       const html = semComentarios(await renderToString(app))
       const sub = [...html.matchAll(/<button[^>]*class="aba-padrao( aba-ativa)?"[^>]*>\s*([^<]*?)\s*<\/button>/g)].map((m) => [m[2], !!m[1]])
       const st = /<div data-stub="(\w+)" data-props="([^"]*)"/.exec(html)
@@ -154,7 +169,8 @@ async function principal() {
     let r = await montar(admin, { area: 'estoque' })
     assert.deepEqual(lerCentros, [false, true])
     assert.match(r.html, /data-gerente data-area="estoque"/)
-    assert.deepEqual(r.sub, [['Tarefas', true], ['Resumo', false]], 'Tarefas | Resumo, como na Vendas; abre em Tarefas')
+    // M-823: + a sub-aba Chamados depois do Resumo (o Estoque está no mapa das origens).
+    assert.deepEqual(r.sub, [['Tarefas', true], ['Resumo', false], ['Chamados', false]], 'Tarefas | Resumo | Chamados; abre em Tarefas')
     assert.equal(r.stub, 'tarefas')
     assert.deepEqual(r.props, {
       area: 'estoque',
@@ -162,17 +178,28 @@ async function principal() {
       vazio: 'Nenhuma tarefa do Estoque ainda. Use Incluir para criar a primeira.',
     })
     r = await montar(admin, { area: 'estoque', aba: 'resumo' })
-    assert.deepEqual(r.sub, [['Tarefas', false], ['Resumo', true]], 'o sino abre no Resumo')
+    assert.deepEqual(r.sub, [['Tarefas', false], ['Resumo', true], ['Chamados', false]], 'o sino abre no Resumo')
     assert.equal(r.stub, 'resumo')
     assert.deepEqual(r.props, {
       area: 'estoque',
       departamentos: [{ slug: 'celular', nome: 'Celular', segmentId: 's1' }],
       vazio: 'Nenhuma linha. O resumo aparece quando as tarefas do Estoque forem feitas.',
     })
-    // Quem abre o Estoque (a Movimentação) e tem a caixinha do grupo: as duas sub-abas.
+    // M-823: a sub-aba Chamados (?aba=chamados): o ChamadosPainel com as origens do Estoque.
+    r = await montar(admin, { area: 'estoque', aba: 'chamados' })
+    assert.deepEqual(r.sub, [['Tarefas', false], ['Resumo', false], ['Chamados', true]])
+    assert.equal(r.stub, 'chamados')
+    assert.deepEqual(r.props, { origens: ['estoque'], modo: 'gerente', origensAbrir: ['estoque'] })
+    // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — quem abre o Estoque (a Movimentação) e tem a
+    // caixinha do grupo não vê mais (até aqui, via as duas sub-abas): o aviso, sem lista.
     r = await montar({ role: 'user', permissions: { estoque_gerente: { view: true } }, erp_movimentacao: true }, { area: 'estoque', aba: 'resumo' })
-    assert.deepEqual(r.sub, [['Tarefas', false], ['Resumo', true]])
-    assert.equal(r.stub, 'resumo')
+    assert.deepEqual(r.sub, [])
+    assert.equal(r.stub, null)
+    assert.match(r.html, /data-gerente-sem-acesso[^>]*>Sem acesso ao Gerente\.</)
+    // Nem o ERP inteiro de quem não é administrador, nem pelo endereço da sub-aba Chamados.
+    r = await montar({ role: 'user', permissions: {}, erp: true }, { area: 'estoque', aba: 'chamados' })
+    assert.deepEqual(r.sub, [])
+    assert.equal(r.stub, null)
     // Eduardo 12/12: sem a caixinha, o aviso, sem lista (nem pelo endereço /gerente?area=estoque).
     r = await montar({ role: 'user', permissions: { controle_estoque: { view: true } }, erp_movimentacao: true }, { area: 'estoque', aba: 'resumo' })
     assert.deepEqual(r.sub, [])
@@ -192,19 +219,25 @@ async function principal() {
 
     // M-728: a Contas também não lê os centros (o Centro de custo dela é o do cadastro de centros).
     // O GerenteArea escreve as áreas por extenso: têm de bater com AREAS_SEM_CENTRO_WEB da lib.
-    // M-801: + a Valuation e a Compras.
-    assert.deepEqual([...G.AREAS_SEM_CENTRO_WEB], ['marketing', 'contas', 'valuation', 'compras'])
+    // M-801: + a Valuation e a Compras. M-825: + o Jurídico.
+    assert.deepEqual([...G.AREAS_SEM_CENTRO_WEB], ['marketing', 'contas', 'valuation', 'compras', 'juridico'])
     for (const area of Object.keys(G.REGRAS_GERENTE)) {
       lerCentros.length = 0
       await montar(admin, { area })
       assert.deepEqual(lerCentros, [!G.AREAS_SEM_CENTRO_WEB.includes(area)], `lerCentros ${area}`)
     }
-    assert.deepEqual(Object.keys(G.REGRAS_GERENTE), ['estoque', 'pedidos', 'conciliacao', 'marketing', 'atendimento', 'contas', 'valuation', 'compras'])
+    assert.deepEqual(Object.keys(G.REGRAS_GERENTE), ['estoque', 'pedidos', 'conciliacao', 'marketing', 'atendimento', 'contas', 'valuation', 'compras', 'juridico'])
+    // M-823: a sub-aba Chamados em cada área — só nas do mapa (a Compras e a Valuation não têm).
+    for (const area of Object.keys(G.REGRAS_GERENTE)) {
+      const sub = (await montar(admin, { area })).sub.map(([n]) => n)
+      assert.deepEqual(sub, G.temChamados(area) ? ['Tarefas', 'Resumo', 'Chamados'] : ['Tarefas', 'Resumo'], `sub-abas ${area}`)
+    }
 
     // As sub-abas mudam só a tela (sem rota) e usam os mesmos botões da Vendas.
     const fonte = semComentarios(descriptor.template.content)
     assert.match(fonte, /data-subaba-tarefas\n\s*@click="escolhida = 'tarefas'"/)
     assert.match(fonte, /data-subaba-resumo\n\s*@click="escolhida = 'resumo'"/)
+    assert.match(fonte, /data-subaba-chamados\n\s*@click="escolhida = 'chamados'"/)
   }
 
   // ------------------------------------------------ PrecosTarefas / PrecosResumo: a área nas rotas
@@ -297,9 +330,9 @@ async function principal() {
   assert.match(servico, /AREA_ESTOQUE: "\/erp-produtos\?gerente=resumo"/)
 
   // ------------------------------------------------ middleware/auth.global.ts
-  // O operador de estoque (tag, sem outra permissão) fica preso às telas dele; a /gerente é o quadro
-  // do Gerente DENTRO do Estoque: quem abre o Estoque passa (senão o quadro abriria o Controle de
-  // Estoque). Quem não abre o Estoque continua desviado, como antes.
+  // O operador de estoque (tag, sem outra permissão) fica preso às telas dele. Até 12/12 a /gerente (o quadro do
+  // Gerente DENTRO do Estoque) passava para quem abria o Estoque com a caixinha. M-823 (Eduardo 12/12/2026): o Gerente
+  // é só do administrador — a exceção saiu: a /gerente leva quem não é administrador à tela dele, com ou sem a caixinha.
   {
     const global = (u, rota) => {
       const params = {
@@ -315,17 +348,20 @@ async function principal() {
       const url = new URL(rota, 'https://local.test')
       return exp.default({ path: url.pathname, query: Object.fromEntries(url.searchParams), fullPath: rota })
     }
-    // Eduardo 12/12/2026: só com a caixinha "Estoque — aba Gerente" do grupo (permissions.estoque_gerente); ela é mais
-    // uma aba do Estoque (não tira a pessoa das telas dela, como a estoque_produtos).
+    // A caixinha "Estoque — aba Gerente" (permissions.estoque_gerente) gravada de antes continua não tirando a pessoa
+    // das telas dela (como a estoque_produtos), mas não abre mais o quadro.
     const QUADRO = '/gerente?area=estoque&aba=tarefas'
     const caixinha = { estoque_gerente: { view: true } }
     const operador = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { controle_estoque: { view: true }, ...caixinha }, erp_movimentacao: true }
     const soProdutos = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { estoque_produtos: { view: true }, ...caixinha }, erp_produtos: true }
     const semEstoque = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { controle_estoque: { view: true }, ...caixinha } }
     const semCaixinha = { status: 'active', role: 'user', stock_tags: ['pi'], permissions: { controle_estoque: { view: true } }, erp_movimentacao: true }
-    assert.equal(await global(operador, QUADRO), undefined, 'a Movimentação com a caixinha: o quadro abre')
-    assert.equal(await global(operador, '/gerente?area=estoque&aba=resumo'), undefined, 'e o Resumo')
-    assert.equal(await global(soProdutos, QUADRO), undefined, 'a Produtos com a caixinha: o quadro abre')
+    // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até aqui, com a caixinha, o quadro abria).
+    assert.deepEqual(await global(operador, QUADRO), { para: '/controle-estoque' }, 'a Movimentação com a caixinha: a tela dele')
+    assert.deepEqual(await global(operador, '/gerente?area=estoque&aba=resumo'), { para: '/controle-estoque' }, 'nem o Resumo')
+    assert.deepEqual(await global(operador, '/gerente?area=estoque&aba=chamados'), { para: '/controle-estoque' }, 'nem os Chamados')
+    assert.deepEqual(await global(soProdutos, QUADRO), { para: '/erp-produtos' }, 'a Produtos com a caixinha: a tela dele')
+    assert.equal(await global(soProdutos, '/erp-produtos'), undefined, 'a Produtos continua')
     assert.deepEqual(await global(semCaixinha, QUADRO), { para: '/controle-estoque' }, 'sem a caixinha: desviado para a tela dele')
     assert.equal(await global(semCaixinha, '/erp-produtos'), undefined, 'sem a caixinha, o Estoque (a Movimentação) continua')
     assert.deepEqual(await global(semEstoque, QUADRO), { para: '/controle-estoque' }, 'sem o Estoque: desviado como antes')
@@ -341,7 +377,10 @@ async function principal() {
     assert.deepEqual(await global(armazem, QUADRO), { para: '/erp-pedidos' }, 'o armazém sem a caixinha: a tela dele')
     assert.deepEqual(await global(armazem, '/gerente?area=estoque&aba=resumo'), { para: '/erp-pedidos' })
     const armazemComCaixinha = { ...armazem, permissions: { ...armazem.permissions, ...caixinha } }
-    assert.equal(await global(armazemComCaixinha, QUADRO), undefined, 'o armazém com a caixinha: o quadro abre')
+    // M-823: com a caixinha, também a tela dele (até aqui, o quadro abria).
+    assert.deepEqual(await global(armazemComCaixinha, QUADRO), { para: '/erp-pedidos' }, 'o armazém com a caixinha: a tela dele')
+    // O administrador abre a /gerente (não cai no desvio do operador).
+    assert.equal(await global({ status: 'active', role: 'admin', stock_tags: ['pi'], permissions: {}, erp: true }, QUADRO), undefined, 'o administrador')
   }
 
   console.log('ok: gerentes-m718')
