@@ -3209,7 +3209,7 @@ test('M-773 consulta: whoever opens only the Pedidos (no ERP state) gets the cad
 // ─── M-818 (12/12/2026, Eduardo): "quando clique no cliente, ele abra o mesmo resumo. E ao clicar novamente, ele tira o
 // resumo." O nome do cliente abre o MESMO painel do número (data-pv-resumo); a ficha de tela cheia não abre mais daqui.
 test('M-818: the client name opens the same summary as the number; a 2nd click closes it; another client switches; the number closes what the client opened and the other way round; focus stays on the clicked button; nothing opens the full-screen sale',async()=>{
- const e=await setup(),d=e.d,SHOPEE='261130KQCTTCRB',ML='2000019863142634',KIT='2000016301250687';
+ const e=await setup({cauda:';window.__painel=()=>pvPainel;'}),d=e.d,SHOPEE='261130KQCTTCRB',ML='2000019863142634',KIT='2000016301250687';
  const cliente=n=>e.cell(n,'Cliente').querySelector('button.pv-cliente[data-pv-resumo]');
  const numero=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]');
  const titulo=()=>e.panel()?.querySelector('h2').textContent.trim()||null;
@@ -3234,6 +3234,10 @@ test('M-818: the client name opens the same summary as the number; a 2nd click c
  // Esc fecha e devolve o foco a quem abriu (o nome).
  cliente(KIT).click();await settle();e.key(d.body,'Escape');await settle();
  assert.equal(e.panel(),null);assert.equal(d.activeElement,cliente(KIT));
+ // Enviando (aqui, o Trocar por): o 2º clique não fecha, como o Esc; terminado, fecha.
+ cliente(KIT).click();await settle();assert.equal(titulo(),`Pedido ${KIT}`);
+ e.w.__painel().trocar={enviando:true};cliente(KIT).click();await settle();assert.equal(titulo(),`Pedido ${KIT}`,'enviando, não fecha');
+ e.w.__painel().trocar=null;cliente(KIT).click();await settle();assert.equal(e.panel(),null);
  // Nenhum clique da subaba Pedidos abre a ficha de tela cheia.
  assert.equal(d.querySelector('.sale-detail,[data-store-sale]'),null);
  assert.ok(d.querySelector('#pv-bar'),'a lista continua na tela');

@@ -38,7 +38,11 @@ const pvMarketplace=v=>v.plataforma||nomePlataforma(v.channel)||'';
 // fica nele; fechando pelo Esc ou pelo X, volta para o botão que abriu.
 function pvPainelAbrir(tipo,chave,origem=null){
  const venda=pvSaleOf(chave);if(!venda)return;
- if(pvPainel&&pvPainel.tipo===tipo&&pvPainel.chave===chave){pvPainelFechar({focus:origem||true});return;}
+ if(pvPainel&&pvPainel.tipo===tipo&&pvPainel.chave===chave){
+  // Enviando (Trocar, Incluir, Tirar, Mudar situação, Editar), o 2º clique não fecha, como o Esc (pvPainelEsc).
+  if(pvEnviando(pvPainel)||pvPainel.mudar?.enviando||pvPainel.editar?.enviando)return;
+  pvPainelFechar({focus:origem||true});return;
+ }
  if(tipo==='situacoes'&&!pvNumeroDe(venda))return;
  if(tipo==='envio'&&!pvEnvioOf(venda))return;
  pvMenuClose();

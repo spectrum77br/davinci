@@ -1564,7 +1564,7 @@ async function pvExcel(){
   // M-817: com o Corte ligado, a planilha da lista filtrada também só sai com a leitura dele em dia.
   if(!pvPicks.size&&typeof pvCorteLigado==='function'&&pvCorteLigado()&&!pvPorEnvio()){
    if(pvCorte.state==='erro')throw new Error(PV_CORTE_ERRO);
-   if(pvCorte.lendo||!pvCorteVale())throw new Error('Lendo o Corte; tente de novo em instantes.');
+   if(!pvCorteVale()){if(!pvCorte.lendo)pvCorteEnsure({force:true});throw new Error('Lendo o Corte; tente de novo em instantes.');}
   }
   // 11/12/2026: com a Data no dia do envio a planilha sai com os mesmos pedidos da lista (os enviados no período,
   // lidos agora); com pedidos marcados os filtros não contam e nada é lido.

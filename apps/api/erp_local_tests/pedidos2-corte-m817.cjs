@@ -72,7 +72,7 @@ async function setup(opts={}){
  for(const p of opts.hold||[])f.hold(p);
  // O relógio deste navegador de mentira: `adiantar(ms)` soma ao Date.now() das telas.
  const real=w.Date.now.bind(w.Date);let adiantado=0;w.Date.now=()=>real()+adiantado;
- w.eval(codeNaPedidos+';window.__corte={estado:()=>pvCorte.state,lendo:()=>pvCorte.lendo,conferir:()=>pvCorteConferir(),barrados:()=>erpBarrados.slice(),nivel:()=>erpNivel,carga:()=>pvLoad.error};');
+ w.eval(codeNaPedidos+';window.__corte={espera:()=>pvLoad.waiting,estado:()=>pvCorte.state,lendo:()=>pvCorte.lendo,conferir:()=>pvCorteConferir(),barrados:()=>erpBarrados.slice(),nivel:()=>erpNivel,carga:()=>pvLoad.error};');
  await settle(14);
  const e={dom,w,d,f,downloads};
  e.adiantar=ms=>{adiantado+=ms;};
@@ -194,15 +194,16 @@ test('M-817: with Data on "Dia do envio" (orders that already left) the Corte go
  assert.equal(e.botao().disabled,false);assert.equal(e.botao().textContent.trim(),'Corte');
 });
 
-test('M-817: a reading that fails with the filter on warns "Não foi possível ler o Corte agora." with "Tentar de novo" (the list is not asked without it); Atualizar reads it again; with the menu open, a failure says so inside it',async()=>{
+test('M-817: a reading that fails with the filter on warns "Não foi possível ler o Corte agora." with "Tentar de novo" (the list is not asked again without it); Atualizar reads it again; with the menu open, a failure says so inside it',async()=>{
  const e=await setup(),d=e.d;
  await e.abrir('corte');await e.marcar(HOJE);
- const antes=e.listas().length;
  e.f.cortesResp=[503,{}];
  d.querySelector('[data-pv-refresh]').click();await settle();await settle();
  assert.equal(e.cortes().length,2,'o Atualizar lê o Corte de novo');
  assert.match(e.erro(),/^Não foi possível ler o Corte agora\. Tentar de novo$/);
- assert.equal(e.listas().length,antes,'a lista não é pedida sem o Corte');
+ const antes=e.listas().length;
+ await e.voltar();e.adiantar(30000);await e.voltar();
+ assert.equal(e.listas().length,antes,'sem o Corte, a lista não é pedida de novo');
  // O menu aberto diz o mesmo (sem pedir de novo dentro do minuto).
  const box=await e.abrir('corte');assert.equal(box.querySelector('.catalog-bar-note').textContent,'Não foi possível ler agora.');assert.equal(e.cortes().length,2);
  e.f.cortesResp=null;
@@ -307,4 +308,45 @@ test('M-817: the API without the route yet (404) — the menu says it could not 
  assert.equal(e.caixas().length,0);
  d.querySelector('[data-pv-corte-todas]').click();await settle();
  assert.equal(e.botao().textContent.trim(),'Corte');assert.equal('numeros' in e.ultima(),false);assert.equal(e.erro(),'');
+});
+
+// Revisão de 13/12: a releitura de fundo não esmaece a lista; o dia marcado que some continua à vista; a leitura presa
+// não prende a lista (o Atualizar pede outra); o Excel com a leitura velha pede a nova.
+test('M-817 (review): the background re-read with a reading still valid does not hold nor dim the list; a marked day that left the reading stays in the menu as (0); Atualizar unsticks a stuck reading; Excel with an old reading asks a new one',async()=>{
+ const e=await setup(),d=e.d;
+ await e.abrir('corte');await e.marcar(dia(1));
+ d.querySelector('[data-pv-menu="corte"]').click();await settle();
+ // 1) Mais de um minuto depois, um desenho qualquer (o Layout) pede a leitura de fundo; a lista não espera por ela.
+ e.adiantar(65000);e.f.hold(CORTE_ROTA);
+ d.querySelector('[data-pv-menu="layout"]').click();await settle();
+ d.querySelector('[data-pv-menu="layout"]').click();await settle();
+ assert.equal(e.w.__corte.espera(),false);assert.equal(d.querySelector('section.pv-list.is-loading'),null);
+ // 2) A leitura nova chega sem o dia marcado (os pedidos dele saíram): o dia continua no menu, marcado, com (0).
+ e.f.cortes.dias=e.f.cortes.dias.filter(x=>x.dia!==dia(1));
+ e.f.release(CORTE_ROTA);await settle();await settle();
+ assert.equal(e.w.__corte.espera(),false);assert.equal(d.querySelector('section.pv-list.is-loading'),null,'a lista não fica esmaecida');
+ assert.deepEqual(e.ultima().numeros,[],'nada daquele dia: lista vazia, nunca a lista inteira');
+ await e.abrir('corte');
+ assert.deepEqual(e.caixas().find(c=>c[0]===dia(1)),[dia(1),`${rotulo(dia(1))} (0)`,true]);
+ assert.equal(e.botao().textContent.trim(),'Corte (1)');
+ await e.marcar(dia(1),false);
+ assert.equal(e.caixas().find(c=>c[0]===dia(1)),undefined,'desmarcado, sai do menu');assert.equal(e.botao().textContent.trim(),'Corte');
+ // 3) Leitura presa com a lista esperando (a leitura venceu): o Atualizar pede outra.
+ await e.marcar(HOJE);d.querySelector('[data-pv-menu="corte"]').click();await settle();
+ e.adiantar(200000);e.f.hold(CORTE_ROTA);
+ const n=e.cortes().length;
+ await e.voltar();
+ assert.equal(e.cortes().length,n+1);assert.equal(e.w.__corte.espera(),true,'a leitura venceu: a lista espera a nova');
+ d.querySelector('[data-pv-refresh]').click();await settle();
+ assert.equal(e.cortes().length,n+2,'o Atualizar pede outra leitura');
+ e.f.release(CORTE_ROTA);await settle();await settle();
+ assert.equal(e.w.__corte.espera(),false);assert.deepEqual(e.ultima().numeros,['311214']);
+ // 4) O Excel com a leitura velha avisa e pede a nova.
+ e.adiantar(200000);
+ const m=e.cortes().length;
+ d.querySelector('[data-pv-excel]').click();await settle();
+ assert.equal(d.getElementById('notice').textContent,'Lendo o Corte; tente de novo em instantes.');
+ assert.equal(e.cortes().length,m+1);
+ d.querySelector('[data-pv-excel]').click();await settle();
+ assert.deepEqual(e.calls('/api/erp-local/store-sales/excel').at(-1).body.numeros,['311214']);
 });

@@ -26,6 +26,8 @@
 // `typeof … === 'function'`: sem este arquivo a barra fica sem o Corte e o resto segue igual.
 const PV_CORTE_ROTA='/api/pedidos-venda/cortes';
 const PV_CORTE_RELER_MS=60000,PV_CORTE_VELHA_MS=180000;
+// A leitura que não volta em 20 s conta como falha (aviso com "Tentar de novo"), nunca uma lista esperando para sempre.
+const PV_CORTE_LIMITE_MS=20000;
 // As situações dos pedidos a enviar (a regra da rota): com o Corte ligado, a lista só traz estas.
 const PV_CORTE_SITUACOES=[6,21,83965];
 const PV_CORTE_ERRO='Não foi possível ler o Corte agora.';
@@ -75,27 +77,34 @@ function pvCorteEnsure({force=false}={}){
  if(!force&&(pvCorte.lendo||pvCorte.pedidaEm&&agora>=pvCorte.pedidaEm&&agora-pvCorte.pedidaEm<PV_CORTE_RELER_MS))return;
  const seq=++pvCorte.seq;
  pvCorte.pedidaEm=agora;pvCorte.lendo=true;
- fetch(PV_CORTE_ROTA,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}})
+ const parar=typeof AbortController==='function'?new AbortController():null,limite=parar?setTimeout(()=>parar.abort(),PV_CORTE_LIMITE_MS):0;
+ fetch(PV_CORTE_ROTA,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'},...(parar?{signal:parar.signal}:{})})
   .then(r=>r.ok?r.json():Promise.reject(new Error(String(r.status))))
   .then(d=>{if(seq===pvCorte.seq){pvCorte={...pvCorte,...pvCorteLer(d),state:'ok',recebidaEm:Date.now(),lendo:false};pvCorteArrumar();}})
   .catch(()=>{if(seq===pvCorte.seq)pvCorte={...pvCorte,state:'erro',hoje:'',dias:[],semCorte:[],lendo:false};})
-  .finally(()=>{if(seq===pvCorte.seq)pvCorteChegou(pvCorteRetrato()!==pvCorteDesenhado);});
+  .finally(()=>{clearTimeout(limite);if(seq===pvCorte.seq)pvCorteChegou(pvCorteRetrato()!==pvCorteDesenhado);});
 }
 // A leitura chegou: a lista que esperava por ela (o filtro ligado) sai, e a tela mostra o que mudou.
 function pvCorteChegou(mudou){
  if(!pvOnList())return;
+ // A lista que esperava por esta leitura (esmaecida) é redesenhada também quando a leitura veio igual.
+ const esperava=pvLoad.waiting;
  if(pvCorteLigado())loadStoreSales();
- if(mudou&&(pvCorteLigado()||pvMenu==='corte'))pvRender();
+ if((mudou||esperava)&&(pvCorteLigado()||pvMenu==='corte'))pvRender();
 }
-// O Atualizar (e a releitura de cada minuto de quem consulta): a próxima leitura é nova.
-function pvCorteReler(){pvCorte.pedidaEm=0;}
+// O Atualizar (e a releitura de cada minuto de quem consulta): a próxima leitura é nova, também com uma presa a caminho
+// (a resposta dela, se ainda vier, é ignorada pelo `seq`).
+function pvCorteReler(){pvCorte.pedidaEm=0;pvCorte.lendo=false;}
 // ─── O menu da barra ─────────────────────────────────────────────────────────────────────────────
 // [chave, texto] de cada caixinha, ou null sem a leitura boa.
+// Um dia marcado que sumiu da leitura (os pedidos dele saíram) continua à vista, com (0), para a pessoa ver e desmarcar.
 function pvCorteOpcoes(){
  if(!pvCorteVale())return null;
  const hoje=pvCorte.hoje,atrasados=pvCorte.dias.filter(x=>x.dia<hoje).reduce((n,x)=>n+x.numeros.length,0);
+ const porDia=new Map(pvCorte.dias.filter(x=>x.dia>=hoje).map(x=>[x.dia,x.numeros.length]));
+ if(!pvCorteAte)for(const k of pvCorteMarcados)if(PV_CORTE_DIA_RE.test(k)&&k>=hoje&&!porDia.has(k))porDia.set(k,0);
  return [['atrasados',`Atrasados (${qty(atrasados)})`],
-  ...pvCorte.dias.filter(x=>x.dia>=hoje).map(x=>[x.dia,`${x.dia===hoje?'Hoje':pvCorteSemana(x.dia)} ${pvCorteDdMm(x.dia)} (${qty(x.numeros.length)})`]),
+  ...[...porDia].sort((a,b)=>a[0]<b[0]?-1:1).map(([dia,n])=>[dia,`${dia===hoje?'Hoje':pvCorteSemana(dia)} ${pvCorteDdMm(dia)} (${qty(n)})`]),
   ['sem',`Sem corte (${qty(pvCorte.semCorte.length)})`]];
 }
 // Marcada? Com a data: os atrasados e os dias até ela; sem a data, as caixinhas.
@@ -132,9 +141,11 @@ function pvCorteEspera(){
  if(!pvCorteLigado())return '';
  if(!pvCorteAberta()||pvCorteComEnvio()){pvCorteSoltar();return '';}
  if(pvCorte.state==='ok'&&pvCorteVelha()&&!pvCorte.lendo)pvCorteEnsure({force:true});else pvCorteEnsure();
+ // A leitura em dia vale enquanto a de fundo (a de cada minuto, a do Atualizar) não chega: a lista não espera por ela;
+ // se a nova mudar os números, pvCorteChegou pede a lista de novo.
+ if(pvCorteVale())return '';
  if(pvCorte.lendo)return 'espera';
- if(pvCorte.state==='erro')return 'erro';
- return pvCorteVale()?'':'espera';
+ return pvCorte.state==='erro'?'erro':'espera';
 }
 // No corpo da lista: só os pedidos dos dias marcados (cruzados com os números que a Logística, o Envio ou o Flex já
 // puseram) e só os a enviar, junto com a Situação marcada. Leitura ruim ou nada em comum = lista vazia, nunca a lista
