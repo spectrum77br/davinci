@@ -126,42 +126,38 @@ test('M-718 itens 1 e 2: a aba abre o quadro do Gerente do Estoque fora do #cont
  assert.equal(w.__g.barrados().length,0);
 });
 
-test('M-718: no nível restrito, a aba é de quem abre o Estoque E tem a caixinha do grupo (Eduardo 12/12), sem outro /me',async()=>{
- // A Movimentação com a caixinha: Gerente na frente (sem nenhuma permissão da Vendas). 11/12/2026: sem a Conferência,
- // que é só do administrador.
- let e=await setup({me:OPERADOR_GERENTE});
- assert.equal(e.g.nivel(),'movimentacao');assert.deepEqual(e.abas(),['Gerente','Movimentação']);
- // Eduardo 12/12: sem a caixinha, só a Movimentação.
- e=await setup({me:OPERADOR});
- assert.equal(e.g.nivel(),'movimentacao');assert.deepEqual(e.abas(),['Movimentação']);
- // Só a Produtos de consulta: Produtos e Gerente com a caixinha; só Produtos sem ela.
- e=await setup({me:{...OPERADOR_GERENTE,erp_movimentacao:false,erp_produtos:true}});
- assert.deepEqual(e.abas(),['Gerente','Produtos']);
- e=await setup({me:{...OPERADOR,erp_movimentacao:false,erp_produtos:true}});
- assert.deepEqual(e.abas(),['Produtos']);
- // Quem não abre o Estoque (só o Pedidos de consulta) não vê, mesmo com as permissões da Vendas e a caixinha.
- e=await setup({me:SO_PEDIDOS});
+test('M-718 + M-823: no nível restrito ninguém vê o Gerente do Estoque — nem com a caixinha do grupo (Eduardo 12/12/2026), sem outro /me',async()=>{
+ // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até 12/12, a Movimentação ou a Produtos com a caixinha "Estoque — aba
+ // Gerente" do grupo via o Gerente). Agora o nível restrito fica sem ele, com ou sem a caixinha, e abre na 1ª aba que tem.
+ for(const [me,abas] of [
+  [OPERADOR_GERENTE,['Movimentação']],[OPERADOR,['Movimentação']],
+  [{...OPERADOR_GERENTE,erp_movimentacao:false,erp_produtos:true},['Produtos']],[{...OPERADOR,erp_movimentacao:false,erp_produtos:true},['Produtos']],
+  [{...OPERADOR_GERENTE,erp_produtos:true},['Movimentação','Produtos']],
+ ]){
+  const e=await setup({me}),{d,f}=e;
+  assert.equal(e.g.nivel(),'movimentacao');assert.deepEqual(e.abas(),abas,JSON.stringify(me.permissions));
+  assert.notEqual(e.g.vista(),'gerente');assert.equal(e.moldura(),null);assert.equal(e.quadro(),null);
+  assert.equal(d.querySelector('[data-gerente-sem-acesso]'),null);
+  assert.equal(f.calls.filter(c=>c==='/api/auth/me').length,1);assert.equal(e.g.barrados().length,0);
+ }
+ // Quem não abre o Estoque (só o Pedidos de consulta) também não vê, mesmo com as permissões da Vendas e a caixinha.
+ let e=await setup({me:SO_PEDIDOS});
  assert.ok(!e.abas().includes('Gerente'));
  e=await setup({me:{...SO_PEDIDOS,permissions:{...SO_PEDIDOS.permissions,...CAIXINHA}}});
  assert.ok(!e.abas().includes('Gerente'));
- // As duas abas do Estoque, com a caixinha: Produtos, Movimentação e Gerente.
- e=await setup({me:{...OPERADOR_GERENTE,erp_produtos:true}});
- assert.deepEqual(e.abas(),['Gerente','Movimentação','Produtos']);
- // Entrar: o quadro, e nenhuma rota fora das da Movimentação (o /me só o do portão).
+ // O administrador (o ERP inteiro): o quadro, sem rota fora (o /me só o do portão); trocar de aba não recarrega.
+ e=await setup({me:ADMIN});
  const {d,f}=e;
  await e.clicar('Gerente');
  assert.equal(d.querySelector('#products-view-tabs [aria-selected=true]').textContent,'Gerente');
  assert.equal(d.body.dataset.productsTab,'gerente');
  assert.equal(e.quadro().getAttribute('src'),'/gerente?area=estoque&aba=tarefas');assert.equal(e.moldura().hidden,false);
  assert.equal(f.calls.filter(c=>c==='/api/auth/me').length,1);
- assert.equal(e.g.barrados().length,0);
  const quadro=e.quadro();
  await e.clicar('Movimentação');
- assert.equal(e.moldura().hidden,true);assert.ok(d.querySelector('[data-mov-tela]'));
+ assert.equal(e.moldura().hidden,true);
  await e.clicar('Gerente');
  assert.equal(e.quadro(),quadro);assert.equal(e.moldura().hidden,false);
- // 11/12/2026: o Gerente não depende da rota da Conferência (que agora é só do administrador): nunca a pediu.
- assert.ok(!f.calls.includes('/api/estoque/conferencia'),JSON.stringify(f.calls));assert.equal(e.g.barrados().length,0);
 });
 
 test('M-718 (sino): a mensagem erp-abrir-gerente abre Estoque › Gerente › Resumo; só do próprio site e da moldura',async()=>{
@@ -199,7 +195,8 @@ test('M-718 (sino): quem não vê o Gerente não abre pela mensagem',async()=>{
 });
 
 test('M-718 (sino): a primeira carga com ?gerente=resumo abre o Resumo e o ?gerente= sai do endereço',async()=>{
- for(const me of [ADMIN,OPERADOR_GERENTE]){
+ // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador: só o administrador (até 12/12, também o estoque com a caixinha).
+ for(const me of [ADMIN]){
   const e=await setup({me,busca:'?embed=1&gerente=resumo'}),{d,w,g}=e;
   assert.equal(g.vista(),'gerente',me.role);
   assert.equal(d.querySelector('#products-view-tabs [aria-selected=true]').textContent,'Gerente');
@@ -209,9 +206,11 @@ test('M-718 (sino): a primeira carga com ?gerente=resumo abre o Resumo e o ?gere
  // Sem a permissão: o Estoque de sempre.
  const s=await setup({me:SO_PEDIDOS,busca:'?embed=1&gerente=resumo'});
  assert.notEqual(s.g.vista(),'gerente');assert.equal(s.quadroEstoque(),null);
- // Eduardo 12/12: o pessoal do estoque sem a caixinha também (o sino antigo cai na Movimentação).
- const o=await setup({me:OPERADOR,busca:'?embed=1&gerente=resumo'});
- assert.equal(o.g.vista(),'movimentacao');assert.equal(o.quadroEstoque(),null);assert.deepEqual(o.abas(),['Movimentação']);
+ // Eduardo 12/12: o pessoal do estoque sem a caixinha também (o sino antigo cai na Movimentação); M-823: e com ela.
+ for(const me of [OPERADOR,OPERADOR_GERENTE]){
+  const o=await setup({me,busca:'?embed=1&gerente=resumo'});
+  assert.equal(o.g.vista(),'movimentacao');assert.equal(o.quadroEstoque(),null);assert.deepEqual(o.abas(),['Movimentação']);
+ }
 });
 
 test('M-718 (sino, revisão): o Voltar do ERP continua valendo depois da mensagem (o passo não some)',async()=>{
@@ -269,11 +268,11 @@ test('M-795: Estoque — Gerente first and the screen opens on it (also on F5); 
  // O ERP local aberto sozinho (fora do DaVinci) não tem o Gerente: a regra não vale e fica como era (Produtos).
  const sozinho=await setup({portao:false,busca:''});
  assert.deepEqual(sozinho.abas(),['Anúncios','Conferência','Movimentação','Produto x Anúncio','Produtos']);assert.equal(sozinho.g.vista(),'products');
- // Restrito (por tag), com Produtos de consulta, Movimentação e a caixinha do Gerente (Eduardo 12/12): abre no Gerente,
- // e a lista da Produtos só é lida no clique.
+ // Restrito (por tag), com Produtos de consulta, Movimentação e a caixinha do Gerente: M-823 (Eduardo 12/12/2026): o Gerente é só do administrador
+ // (até 12/12 abria no Gerente), então abre na Movimentação, e a lista da Produtos só é lida no clique.
  const tres=await setup({me:{...OPERADOR_GERENTE,erp_produtos:true,permissions:{...OPERADOR_GERENTE.permissions,estoque_produtos:{view:true}}}});
  assert.equal(tres.g.nivel(),'movimentacao');
- assert.deepEqual(tres.abas(),['Gerente','Movimentação','Produtos']);assert.equal(tres.g.vista(),'gerente');
+ assert.deepEqual(tres.abas(),['Movimentação','Produtos']);assert.equal(tres.g.vista(),'movimentacao');
  const consultas=()=>tres.f.calls.filter(c=>c==='/api/estoque/consulta'||c?.path==='/api/estoque/consulta').length;
  assert.equal(consultas(),0,'nada da Produtos antes do clique');
  await tres.clicar('Produtos');assert.equal(tres.g.vista(),'consulta');assert.equal(consultas(),1,'uma leitura, no clique');
@@ -309,23 +308,24 @@ test('Eduardo 12/12: o pessoal do estoque sem a caixinha do Gerente vê só a Mo
  d.getElementById('products-view-tabs').insertAdjacentHTML('afterbegin','<button type="button" role="tab" data-so-aba="gerente">Gerente</button>');
  d.querySelector('[data-so-aba=gerente]').click();await settle();
  assert.equal(g.vista(),'movimentacao');assert.equal(e.quadro(),null);assert.deepEqual(e.abas(),['Movimentação']);
- // A regra, sobre o /me: o mesmo /me com a caixinha marcada abre o Gerente; o administrador, como antes.
+ // A regra, sobre o /me: M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até 12/12, o mesmo /me com a
+ // caixinha marcada abria o Gerente); o administrador, como antes.
  assert.equal(w.eval('gerentePodeDe')(ESTOQUE_DE_HOJE),false);
  const marcado={...ESTOQUE_DE_HOJE,permissions:{...ESTOQUE_DE_HOJE.permissions,...CAIXINHA}};
- assert.equal(w.eval('gerentePodeDe')(marcado),true);
+ assert.equal(w.eval('gerentePodeDe')(marcado),false);
  assert.equal(w.eval('gerentePodeDe')(ADMIN),true);
  // Formato torto (só por gravação direta no banco) não abre.
  for(const torto of [true,'sim',[],{view:'true'},{edit:true}])assert.equal(w.eval('gerentePodeDe')({...ESTOQUE_DE_HOJE,permissions:{estoque_gerente:torto}}),false,JSON.stringify(torto));
  assert.equal(w.eval('gerentePodeDe')({...ESTOQUE_DE_HOJE,permissions:['estoque_gerente']}),false);
 });
 
-test('Eduardo 12/12: com a caixinha marcada no grupo, o mesmo pessoal do estoque vê o Gerente (1ª aba, a tela abre nele); o administrador como antes',async()=>{
+test('M-823: com a caixinha marcada no grupo, o pessoal do estoque continua só com a Movimentação (até 12/12 via o Gerente); o administrador como antes',async()=>{
+ // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador.
  const marcado={...ESTOQUE_DE_HOJE,permissions:{...ESTOQUE_DE_HOJE.permissions,...CAIXINHA}};
  const e=await setup({me:marcado}),{d,g}=e;
- assert.deepEqual(e.abas(),['Gerente','Movimentação']);
- assert.equal(g.vista(),'gerente');assert.equal(d.querySelector('#products-view-tabs [aria-selected=true]').textContent,'Gerente');
- assert.equal(e.quadro().getAttribute('src'),'/gerente?area=estoque&aba=tarefas');assert.equal(e.moldura().hidden,false);
- await e.clicar('Movimentação');assert.equal(e.moldura().hidden,true);assert.ok(d.querySelector('[data-mov-tela]'));
+ assert.deepEqual(e.abas(),['Movimentação']);
+ assert.equal(g.vista(),'movimentacao');assert.equal(d.querySelector('#products-view-tabs [aria-selected=true]').textContent,'Movimentação');
+ assert.equal(e.quadro(),null);assert.equal(e.moldura(),null);assert.ok(d.querySelector('[data-mov-tela]'));
  assert.equal(e.g.barrados().length,0);
  // O administrador (o ERP inteiro, dentro do DaVinci): igual a antes, sem caixinha nenhuma.
  const a=await setup({me:ADMIN});

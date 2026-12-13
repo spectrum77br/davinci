@@ -143,9 +143,11 @@ test('M-748 item 1 + M-792: Reembolsos is the last subtab (Gerente | Manutençã
  assert.equal(e.contagem(),'6 reembolsos · 0 selecionados');
  // Voltar e entrar de novo lê de novo (como a Manutenção); o Pedidos de consulta não tem a subaba.
  await e.click('[data-pv-subaba="pedidos"]');await e.entrar();assert.equal(e.calls(ROTA).length,2);
+ // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador: o Pedidos de consulta sem o Gerente (até 12/12, Gerente* na frente);
+ // abre na Manutenção, a 1ª subaba dele.
  const c=await setup({me:SO_PEDIDOS});
- assert.deepEqual(c.subabas(),['Gerente*','Manutenção','Pedidos']);
- c.w.__pr.trocar('reembolsos');await settle();assert.equal(c.w.__pr.subaba(),'gerente','a que a pessoa não tem não faz nada');assert.equal(c.calls(ROTA).length,0);
+ assert.deepEqual(c.subabas(),['Manutenção*','Pedidos']);
+ c.w.__pr.trocar('reembolsos');await settle();assert.equal(c.w.__pr.subaba(),'manutencao','a que a pessoa não tem não faz nada');assert.equal(c.calls(ROTA).length,0);
 });
 
 test('M-748 itens 2 e 3: the columns Centro de custo | Pedido | Tipo do reembolso | Valor | Contas | Observações, in the DaVinci order; the signed Valor red or green; the Pedido tip says account and date; the internal order explains itself; Chamado goes into Observações',async()=>{
@@ -421,9 +423,11 @@ test('M-750 itens 4 e 5, in the window of the order: a positive value opens the 
 // venda (israel, londres, marrocos) lançavam pela tela antiga; passam a ter a subaba no Pedidos de consulta.
 test('11/12: the sales teams (Pedidos de consulta + Reembolso) get the Reembolsos subtab — the list of their stores, + Incluir and the window of the order by the number; without the account (Contas is only text, no step after Incluir) and without the trash',async()=>{
  const e=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},novoId:NOVO_ID}),d=e.d;
- assert.deepEqual(e.subabas(),['Gerente*','Manutenção','Pedidos','Reembolsos'],'M-792: abre no Gerente');
+ // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até 12/12 a equipe de venda abria no Gerente, M-792):
+ // abre na Manutenção, a 1ª subaba que ela tem.
+ assert.deepEqual(e.subabas(),['Manutenção*','Pedidos','Reembolsos']);
  await e.entrar();
- assert.deepEqual(e.subabas(),['Gerente','Manutenção','Pedidos','Reembolsos*']);
+ assert.deepEqual(e.subabas(),['Manutenção','Pedidos','Reembolsos*']);
  assert.ok(d.querySelector('[data-pv-reembolsos]').classList.contains('pv-consulta'));assert.equal(d.querySelector('.sales-tabs'),null,'sem as abas do ERP');
  assert.equal(e.ids().length,6);
  // A barra: + Incluir sim; a lixeira, não.
@@ -587,8 +591,9 @@ test('M-752 + M-792: the old address of DaVinci opens Pedidos already on Reembol
  assert.equal(c.w.__pr.subaba(),'pedidos');assert.equal(c.calls(ROTA).length,0);
  // 11/12/2026: a equipe de venda (Pedidos de consulta + Reembolso) tem a subaba — pelo ?subaba= e pela mensagem.
  const q=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},busca:'?embed=1&subaba=reembolsos'});
- assert.deepEqual(q.subabas(),['Gerente','Manutenção','Pedidos','Reembolsos*']);assert.equal(q.calls(ROTA,'GET').length,1);assert.equal(q.ids().length,6);
+ // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até 12/12 a equipe de venda tinha o Gerente na frente).
+ assert.deepEqual(q.subabas(),['Manutenção','Pedidos','Reembolsos*']);assert.equal(q.calls(ROTA,'GET').length,1);assert.equal(q.ids().length,6);
  const m=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},davinci:true});
  await m.mensagem({tipo:'erp-abrir-subaba',subaba:'reembolsos'});
- assert.deepEqual(m.subabas(),['Gerente','Manutenção','Pedidos','Reembolsos*']);assert.equal(m.ids().length,6);
+ assert.deepEqual(m.subabas(),['Manutenção','Pedidos','Reembolsos*']);assert.equal(m.ids().length,6);
 });

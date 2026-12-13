@@ -252,11 +252,12 @@ test('M-794: + Incluir sends the form of Logística › Status (POST /api/logist
 
 test('M-794: the Pedidos of consulta — Logística only for who has the Logística "ver" in the groups; without "editar" only reading (no + Incluir, no Excluir, the cells do not open, the boxes locked); the access fence lets out only the Logística routes of the rules, by METHOD (review: "ver" does not send the Incluir)',async()=>{
  // Sem a Logística nos grupos: a subaba não aparece e nada da Logística sai.
+ // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador: o Pedidos de consulta sem a subaba Gerente (até 12/12 tinha).
  const sem=await setup({me:SO_PEDIDOS});
- assert.deepEqual(sem.subabas().map(s=>s.replace('*','')),['Gerente','Manutenção','Pedidos']);assert.equal(sem.w.__pl.pessoa().logistica,false);
+ assert.deepEqual(sem.subabas().map(s=>s.replace('*','')),['Manutenção','Pedidos']);assert.equal(sem.w.__pl.pessoa().logistica,false);
  // Só "ver": lê, não grava.
  const v=await setup({me:LOG_VER});
- assert.deepEqual(v.subabas().map(s=>s.replace('*','')),['Gerente','Logística','Manutenção','Pedidos']);
+ assert.deepEqual(v.subabas().map(s=>s.replace('*','')),['Logística','Manutenção','Pedidos']);
  await v.entrar();
  assert.equal(v.calls(ROTA,'GET').length,1);assert.deepEqual([...v.w.__pl.barrados()],[]);
  assert.deepEqual(v.barra(),['Buscar','Plataforma','Status plataforma','Layout','[5 regras · 0 selecionadas]']);

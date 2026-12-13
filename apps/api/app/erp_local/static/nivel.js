@@ -147,10 +147,9 @@ function erpPessoaDe(me){
   // subaba não aparece; no Pedidos inteiro ela aparece sempre e, sem "editar", só lê.
   logistica:me?.role==='admin'||me?.permissions?.logistica?.view===true,
   logisticaEdita:me?.role==='admin'||me?.permissions?.logistica?.view===true&&me?.permissions?.logistica?.edit===true,
-  // M-718 (10/12/2026): a aba Estoque › Gerente (a regra é a do gerente.js, gerentePodeDe). Eduardo 12/12/2026: no
-  // nível restrito, só com a caixinha "Estoque — aba Gerente" do grupo (permissions.estoque_gerente "ver").
-  // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador; no nível restrito ele não abre mais, com ou sem estas
-  // duas (gerente.js, gerenteVisivel). Ficam só como informação do /me.
+  // M-718 (10/12/2026): a aba Estoque › Gerente (a regra é a do gerente.js, gerentePodeDe). M-823 (Eduardo
+  // 12/12/2026): o Gerente é só do administrador (o ERP inteiro); no nível restrito ele não abre (gerente.js,
+  // gerenteVisivel). Estas duas ficam só como informação do /me.
   gerente:typeof gerentePodeDe==='function'&&gerentePodeDe(me),
   // M-724: o Gerente da Pedidos (gerente.js, gerentePedidosDe), separado de `pedidos` (quem abre a tela).
   gerentePedidos:typeof gerentePedidosDe==='function'&&gerentePedidosDe(me),

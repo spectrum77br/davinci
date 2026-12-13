@@ -102,10 +102,14 @@ async function setup(me,prepara){
 test('quem vende: as abas Anúncios e Produto x Anúncio com as de hoje (M-795: Gerente na frente e o resto em A–Z); a tela abre no Gerente; nada pede o ERP',async()=>{
  const e=await setup();
  assert.equal(e.t.nivel(),'movimentacao');
- assert.deepEqual(e.abas(),['Gerente','Anúncios','Movimentação','Produto x Anúncio']);
- assert.equal(e.ativa(),'gerente','M-795 (11/12/2026): abre no Gerente, a 1ª aba (até 11/12, na Movimentação)');
- assert.ok(!e.caminhos().some(c=>c.startsWith('/api/estoque-anuncios/')),'nada dos anúncios antes de abrir a aba');
- // Eduardo 12/12/2026: sem a caixinha do Gerente no grupo, a fileira fica sem ele e a tela abre na 1ª aba (A–Z, M-795).
+ // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até 12/12, com a caixinha do grupo, Gerente na frente e a
+ // tela abria nele): no nível restrito, nunca o Gerente; abre na 1ª aba (A–Z, M-795).
+ assert.deepEqual(e.abas(),['Anúncios','Movimentação','Produto x Anúncio']);
+ assert.equal(e.ativa(),'listings');
+ // (até 12/12 a tela abria no Gerente e nada dos anúncios era lido antes do clique; agora abre nos Anúncios: o
+ // catálogo e a lista, uma vez cada)
+ assert.deepEqual(e.caminhos().filter(c=>c.startsWith('/api/estoque-anuncios/')),['/api/estoque-anuncios/catalogo','/api/estoque-anuncios/lista']);
+ // Sem a caixinha do Gerente no grupo, igual: a fileira sem ele e a tela na 1ª aba (A–Z, M-795).
  const semGerente=await setup({...VENDEDOR,permissions:{produtos:{view:true,edit:true},controle_estoque:{view:true,edit:true}}});
  assert.deepEqual(semGerente.abas(),['Anúncios','Movimentação','Produto x Anúncio']);assert.equal(semGerente.ativa(),'listings');
  assert.equal(semGerente.t.barrados().length,0);
@@ -152,9 +156,12 @@ test('quem vende vincula pela aba: o menu lê os produtos pelo DaVinci e grava n
 });
 
 test('Produto x Anúncio: lê pelo DaVinci e fica sem Cor, Categoria de venda e Condição (as regras do produto são do completo)',async()=>{
- const e=await setup(),{d}=e;await e.aba('product_ads');
+ const e=await setup(),{d}=e;const antes=e.caminhos().length;await e.aba('product_ads');
  assert.equal(e.ativa(),'product_ads');
- assert.deepEqual(e.caminhos().filter(c=>c.startsWith('/api/estoque-anuncios/')),['/api/estoque-anuncios/catalogo','/api/estoque-anuncios/produto-anuncio'],'o catálogo e depois a lista, uma vez cada');
+ // M-823: a tela abre nos Anúncios (o catálogo já lido lá); o clique lê só a lista da Produto x Anúncio, uma vez. Até
+ // 12/12 (abria no Gerente), o clique lia o catálogo e depois a lista.
+ assert.deepEqual(e.caminhos().slice(antes).filter(c=>c.startsWith('/api/estoque-anuncios/')),['/api/estoque-anuncios/produto-anuncio']);
+ assert.equal(e.caminhos().filter(c=>c==='/api/estoque-anuncios/catalogo').length,1,'o catálogo uma vez só');
  assert.ok(!e.caminhos().some(c=>c.startsWith('/api/erp-local/')||c.startsWith('/api/produto-regras/')));
  assert.equal(e.t.barrados().length,0);
  const colunas=[...e.t.colunasPxa()];
@@ -175,7 +182,8 @@ test('as rotas liberadas são só as das duas abas; sem a permissão `produtos` 
  assert.equal(await e.t.pedir('/api/erp-local/anuncios'),'barrado');
 
  const sem=await setup({...VENDEDOR,erp_anuncios:false,permissions:{controle_estoque:{view:true,edit:true},estoque_gerente:{view:true}}});
- assert.deepEqual(sem.abas(),['Gerente','Movimentação'],'como antes');
+ // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até 12/12, com a caixinha, Gerente · Movimentação).
+ assert.deepEqual(sem.abas(),['Movimentação']);
  assert.equal(await sem.t.pedir('/api/estoque-anuncios/lista'),'barrado');
  assert.equal(await sem.t.pedir('/api/vinculos/manual'),'barrado');
  assert.ok(!sem.caminhos().some(c=>c.startsWith('/api/estoque-anuncios/')));

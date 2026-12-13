@@ -495,9 +495,10 @@ test('11/12 (dono): quem entra por tag não vê a Conferência — só a Movimen
  // Com duas tags, igual.
  const duas=await setupPortao({...EU,stock_tags:['pi','ci']},{prepara:f=>{f.tags=['.pi','.ci'];}});
  assert.deepEqual(duas.abas(),['Movimentação']);assert.equal(duas.leituras().length,0);
- // Com a caixinha do Gerente no grupo: Gerente e Movimentação; a Conferência continua fora.
+ // Com a caixinha do Gerente no grupo: M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até 12/12, Gerente e
+ // Movimentação); só a Movimentação. A Conferência continua fora.
  const comGerente=await setupPortao(EU_GERENTE,{prepara:f=>{f.tags=['.pi'];}});
- assert.deepEqual(comGerente.abas(),['Gerente','Movimentação']);assert.equal(comGerente.leituras().length,0);
+ assert.deepEqual(comGerente.abas(),['Movimentação']);assert.equal(comGerente.leituras().length,0);
 });
 
 test('11/12 (dono): por tag, toda tentativa de abrir a Conferência (clique, productsView guardado, relógio de 1 minuto, endereço, tecla) cai na Movimentação e a tela nunca chama /api/estoque/conferencia',async()=>{
@@ -547,14 +548,12 @@ test('11/12 (dono): por tag, o endereço da Conferência (F5 em #products/confer
   assert.deepEqual(sem.abas(),['Movimentação'],hash);assert.equal(sem.marcada(),'Movimentação',hash);assert.equal(sem.n.vista(),'movimentacao',hash);
   assert.ok(sem.d.querySelector('[data-mov-tela]'),hash);assert.equal(sem.d.querySelector('[data-conf-tela]'),null,hash);assert.equal(sem.d.getElementById('gerente-moldura'),null,hash);
   assert.equal(sem.w.location.hash,'#products',hash);assert.equal(sem.leituras().length,0,hash);assert.equal(JSON.stringify(sem.n.barrados()),'[]',hash);
-  // M-795: com a caixinha, o endereço abre a entrada (o Gerente, a 1ª aba); a Conferência, nunca.
+  // M-795: com a caixinha, o endereço abria a entrada (o Gerente, a 1ª aba). M-823 (Eduardo 12/12/2026): o Gerente é só do administrador:
+  // com a caixinha, igual a sem ela — a Movimentação; a Conferência, nunca.
   const e=await setupPortao(EU_GERENTE,{hash,aba:null}),{d,w}=e;
-  assert.deepEqual(e.abas(),['Gerente','Movimentação'],hash);assert.equal(e.marcada(),'Gerente',hash);assert.equal(e.n.vista(),'gerente',hash);
-  assert.equal(d.querySelector('[data-conf-tela]'),null,hash);
+  assert.deepEqual(e.abas(),['Movimentação'],hash);assert.equal(e.marcada(),'Movimentação',hash);assert.equal(e.n.vista(),'movimentacao',hash);
+  assert.equal(d.querySelector('[data-conf-tela]'),null,hash);assert.equal(d.getElementById('gerente-moldura'),null,hash);
   assert.equal(w.location.hash,'#products',hash);assert.equal(e.leituras().length,0,hash);assert.equal(JSON.stringify(e.n.barrados()),'[]',hash);
-  // O Gerente abre o quadro dele (a página /gerente do DaVinci) e volta; nada pede a Conferência.
-  await e.aba('gerente');assert.equal(e.marcada(),'Gerente',hash);assert.equal(d.body.dataset.productsTab,'gerente',hash);
-  assert.equal(d.querySelector('#gerente-moldura iframe[data-gerente-quadro]').getAttribute('src'),'/gerente?area=estoque&aba=tarefas',hash);
   await e.aba('movimentacao');assert.ok(d.querySelector('[data-mov-tela]'),hash);
   assert.equal(e.leituras().length,0,hash);assert.equal(JSON.stringify(e.n.barrados()),'[]',hash);
  }
@@ -564,7 +563,8 @@ test('11/12 (dono): com Produtos e Movimentação, Produtos · Movimentação (e
  const tres=await setupPortao({...EU,erp_produtos:true,permissions:{...EU.permissions,estoque_produtos:{view:true}}});
  assert.deepEqual(tres.abas(),['Movimentação','Produtos']);assert.equal(tres.marcada(),'Produtos');
  const tresG=await setupPortao({...EU_GERENTE,erp_produtos:true,permissions:{...EU_GERENTE.permissions,estoque_produtos:{view:true}}});
- assert.deepEqual(tresG.abas(),['Gerente','Movimentação','Produtos']);assert.equal(tresG.marcada(),'Produtos');
+ // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até 12/12, Gerente · Movimentação · Produtos).
+ assert.deepEqual(tresG.abas(),['Movimentação','Produtos']);assert.equal(tresG.marcada(),'Produtos');
  tres.n.ir('conferencia');await settle();
  assert.equal(tres.n.vista(),'movimentacao');assert.equal(tres.marcada(),'Movimentação');assert.ok(tres.d.querySelector('[data-mov-tela]'));assert.equal(tres.d.querySelector('[data-conf-tela]'),null);
  await tres.aba('consulta');assert.equal(tres.marcada(),'Produtos');assert.ok(tres.d.querySelector('[data-cons-tela]'));

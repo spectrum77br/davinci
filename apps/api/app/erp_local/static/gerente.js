@@ -6,14 +6,11 @@
 // são as rotas de sempre do DaVinci (/api/pricing/tarefas e /api/pricing/resumo com ?area=estoque), que conferem
 // o login e as permissões de novo.
 //
-// Quem vê a aba (decisão do Eduardo, 10/12/2026: "quem já vê a tela"; Eduardo 12/12/2026: "Em estoque é pro pessoal
-// ver só movimentação ... É pra aparecer só movimentação em estoque pra eles"). Sem ler nada a mais: o ERP inteiro
-// (nível completo) é só do administrador liberado (services/erp_acesso.liberado), que sempre vê, e só dentro do
-// DaVinci (atrás do portão: o ERP local aberto sozinho não tem a página /gerente); no nível restrito, quem tem a
-// Movimentação ou a Produtos E a caixinha "Estoque — aba Gerente" do cadastro de grupos (a permissão
-// estoque_gerente, desligada de fábrica), pelo /me que o ERP já leu (nivel.js, erpPessoaDe). Sem a caixinha, a
-// fileira fica sem o Gerente e a tela abre na 1ª aba que a pessoa tem (a Movimentação, para o pessoal do estoque).
-// Incluir, editar e excluir continuam só do administrador (a tela da Vendas e as rotas).
+// Quem vê a aba: até 12/12/2026, quem já via a tela (e, de 12/12, no nível restrito só com a caixinha "Estoque — aba
+// Gerente" do grupo). Desde a M-823 (abaixo), só o ERP inteiro (nível completo: o administrador liberado,
+// services/erp_acesso.liberado) e só dentro do DaVinci (atrás do portão: o ERP local aberto sozinho não tem a página
+// /gerente). Sem o Gerente, a fileira fica sem ele e a tela abre na 1ª aba que a pessoa tem (a Movimentação, para o
+// pessoal do estoque).
 // M-823 (Eduardo 12/12/2026): o Gerente INTEIRO (Tarefas, Resumo e Chamados) é SÓ do administrador, em todas as telas.
 // No ERP, só o nível completo (o administrador liberado) vê o Gerente do Estoque e o da Pedidos; o nível restrito
 // (Movimentação, Produtos e o Pedidos de consulta) não vê mais, com ou sem a caixinha (que saiu do cadastro de grupos).
@@ -29,9 +26,8 @@
 // carregado, ou o ?gerente=resumo no endereço do ERP na primeira carga.
 //
 // M-724 (10/12/2026, Prévia 136): e Pedidos › Gerente (pedidos2.js; M-792, 11/12/2026: a 1ª subaba, e a tela abre nela),
-// com a lista PRÓPRIA da Pedidos (/gerente?area=pedidos). Quem vê: quem vê a tela Pedidos — o ERP inteiro (o
-// administrador liberado, dentro do DaVinci) ou, no nível restrito, o Pedidos de consulta (erpPessoa.pedidos, a
-// permissão erp_pedidos). Um quadro por área, na mesma moldura (só o da tela aparece). O sino da Pedidos
+// com a lista PRÓPRIA da Pedidos (/gerente?area=pedidos). Quem vê: desde a M-823, só o ERP inteiro (o administrador
+// liberado, dentro do DaVinci); até 12/12 também o Pedidos de consulta do nível restrito. Um quadro por área, na mesma moldura (só o da tela aparece). O sino da Pedidos
 // (/erp-pedidos?gerente=resumo) manda {tipo:'erp-abrir-gerente', aba, area:'pedidos'} ou o ?gerente=resumo no
 // endereço do quadro da Pedidos (#orders/store).
 const GERENTE_VIEW='gerente',GERENTE_AREA='estoque';
@@ -42,29 +38,19 @@ const gerenteAbas={estoque:'tarefas',pedidos:'tarefas'};
 let gerenteMoldura=null;
 const gerenteQuadros={};
 
-// A regra, sobre a resposta do /api/auth/me: o ERP inteiro (o administrador liberado, como antes) ou, Eduardo
-// 12/12/2026, quem abre o Estoque no nível restrito (a Movimentação ou a Produtos) E tem a caixinha "Estoque — aba
-// Gerente" do grupo (permissions.estoque_gerente "ver"). Até 12/12 bastava abrir o Estoque (M-718). A mesma regra
-// de lib/gerentes.ts (veOGerenteDoEstoque) e de services/gerentes.ve_o_gerente_do_estoque (403 lá). As permissões
-// da Vendas não abrem o Gerente do Estoque.
-const GERENTE_CAIXINHA='estoque_gerente';
+// A regra, sobre a resposta do /api/auth/me (nivel.js guarda em erpPessoa.gerente e .gerentePedidos, só como
+// informação). M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — o do Estoque e o da Pedidos, só o ERP
+// inteiro (`erp`, o administrador liberado). Até 12/12 o nível restrito via o do Estoque com a caixinha "Estoque — aba
+// Gerente" do grupo e o da Pedidos com o Pedidos de consulta; a caixinha saiu do cadastro de grupos e não abre mais.
+// O servidor (services/gerentes.exigir) dá 403 admin_only a quem não é administrador.
 function gerentePodeDe(me){
- if(!me||typeof me!=='object')return false;
- if(me.erp===true)return true;
- return (me.erp_movimentacao===true||me.erp_produtos===true)&&me.permissions?.[GERENTE_CAIXINHA]?.view===true;
+ return !!me&&typeof me==='object'&&me.erp===true;
 }
-// M-724: e o da Pedidos (fora do completo): o Pedidos de consulta (`erp_pedidos` do /me) MENOS o pessoal do estoque
-// (`erp_pedidos_estoque`: Controle de Estoque "ver" + tag), que desde 10/12 lê os pedidos nesta tela e nem por isso
-// vê o Gerente (decisão do Eduardo; até lá, não vê). A mesma conta de services/gerentes.ve_os_pedidos (403 lá).
-// Regra PRÓPRIA, separada de "abre a tela Pedidos" (erpPessoa.pedidos). Também o erp_pedidos "ver" dos grupos, que o
-// servidor exige de quem não é do estoque (erp_acesso.ve_pedidos): sem o erp_pedidos_estoque no /me, fica fechado.
 function gerentePedidosDe(me){
- if(!me||typeof me!=='object')return false;
- return me.erp_pedidos===true&&me.erp_pedidos_estoque!==true&&me.permissions?.erp_pedidos?.view===true;
+ return gerentePodeDe(me);
 }
-// A aba (ou a subaba) aparece para esta pessoa? Estoque: o ERP inteiro ou, no nível restrito, a caixinha do grupo
-// (gerentePodeDe, Eduardo 12/12); Pedidos (M-724): quem vê a tela Pedidos. No completo, só dentro do DaVinci (o ERP
-// local aberto sozinho não tem a página /gerente).
+// A aba (ou a subaba) aparece para esta pessoa? Só no nível completo (o administrador liberado) e só dentro do
+// DaVinci (o ERP local aberto sozinho não tem a página /gerente).
 function gerenteVisivel(area){
  // (a subaba da Pedidos mora no pedidos2.js)
  if(gerenteAreaDe(area)==='pedidos'&&typeof pvNaTela!=='function')return false;

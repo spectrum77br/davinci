@@ -143,22 +143,19 @@ test('M-724 itens 1 e 2: a subaba Gerente esconde a barra e a lista e abre o qua
  assert.equal(g.barrados().length,0);
 });
 
-test('M-724 item 6: no nível restrito, quem vê a Pedidos (a permissão erp_pedidos) vê o Gerente, sem outra rota',async()=>{
+test('M-724 item 6 + M-823: no nível restrito, quem vê a Pedidos (a permissão erp_pedidos) NÃO vê o Gerente e abre na 1ª subaba que tem, sem outra rota',async()=>{
+ // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até 12/12, o Pedidos de consulta via o Gerente da Pedidos e a tela abria nele).
  const e=await setup({me:SO_PEDIDOS}),{d,f,g}=e;
  assert.equal(g.nivel(),'movimentacao');
- // M-792: a tela abre no Gerente, também no nível restrito.
- assert.deepEqual(e.subabas(),['Gerente*','Manutenção','Pedidos']);
- assert.equal(e.lists().length,0,'a lista da Pedidos só ao entrar nela');
- assert.ok(d.querySelector('[data-pv-gerente].pv-consulta'));
- assert.equal(d.getElementById('pv-bar'),null);assert.equal(d.querySelector('.pv-split'),null);
- assert.equal(e.quadro().getAttribute('src'),'/gerente?area=pedidos&aba=tarefas');assert.equal(e.moldura().hidden,false);
+ assert.deepEqual(e.subabas(),['Manutenção*','Pedidos']);
+ assert.equal(g.subaba(),'manutencao');
+ assert.equal(d.querySelector('[data-pv-gerente]'),null);
+ assert.equal(e.quadro('pedidos'),null,'sem o Gerente, nenhum quadro');
  assert.equal(f.calls.filter(c=>c.path==='/api/auth/me').length,1);
  assert.equal(g.barrados().length,0,'nenhuma rota fora das da consulta');
- const quadro=e.quadro();
- await e.aba('pedidos');
- assert.equal(e.moldura().hidden,true);assert.ok(d.getElementById('pv-bar'));
- await e.aba('gerente');
- assert.equal(e.quadro(),quadro);assert.equal(e.moldura().hidden,false);
+ // Um passo antigo com o Gerente (que ele não tem mais): a de entrada dele.
+ await e.aba('pedidos');g.passo('gerente');g.render();await settle();
+ assert.equal(g.subaba(),'manutencao');assert.equal(e.quadro('pedidos'),null);
 });
 
 test('M-724 (sino): a mensagem erp-abrir-gerente com area=pedidos abre Pedidos › Gerente › Resumo; só do próprio site e da moldura',async()=>{
@@ -195,13 +192,18 @@ test('M-724 (sino): a mensagem erp-abrir-gerente com area=pedidos abre Pedidos �
 });
 
 test('M-724 (sino): quem não vê a Pedidos não abre pela mensagem; sem `area`, continua sendo o do Estoque',async()=>{
+ // A mensagem de antes (sem área) é a do Estoque: o administrador.
+ const a=await setup({me:ADMIN,hash:'products'});
+ await a.mensagem({tipo:'erp-abrir-gerente',aba:'resumo'});
+ assert.equal(a.g.vista(),'gerente');assert.equal(a.quadro('estoque').getAttribute('src'),'/gerente?area=estoque&aba=resumo');
+ assert.equal(a.quadro('pedidos'),null);
+ // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador: o estoque com a caixinha (até 12/12 abria o do Estoque pela mensagem
+ // sem área) não abre nenhum dos dois.
  const o=await setup({me:OPERADOR_GERENTE,hash:'products'});
  await o.mensagem({tipo:'erp-abrir-gerente',aba:'resumo',area:'pedidos'});
  assert.notEqual(o.g.pagina(),'orders');assert.equal(o.quadro('pedidos'),null);
- // A mensagem de antes (sem área) é a do Estoque.
  await o.mensagem({tipo:'erp-abrir-gerente',aba:'resumo'});
- assert.equal(o.g.vista(),'gerente');assert.equal(o.quadro('estoque').getAttribute('src'),'/gerente?area=estoque&aba=resumo');
- assert.equal(o.quadro('pedidos'),null);
+ assert.equal(o.g.vista(),'movimentacao');assert.equal(o.quadro('estoque'),null);assert.equal(o.quadro('pedidos'),null);
  // Eduardo 12/12/2026: sem a caixinha do Gerente do Estoque, nenhuma das duas mensagens abre quadro nenhum.
  const sem=await setup({me:OPERADOR,hash:'products'});
  await sem.mensagem({tipo:'erp-abrir-gerente',aba:'resumo',area:'pedidos'});
@@ -210,7 +212,10 @@ test('M-724 (sino): quem não vê a Pedidos não abre pela mensagem; sem `area`,
 });
 
 test('M-724 (sino): a primeira carga do quadro da Pedidos com ?gerente=resumo abre o Resumo e o ?gerente= sai do endereço',async()=>{
- for(const me of [ADMIN,SO_PEDIDOS]){
+ // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador: só o administrador (até 12/12, também o Pedidos de consulta).
+ const s=await setup({me:SO_PEDIDOS,busca:'?embed=1&gerente=resumo'});
+ assert.equal(s.g.subaba(),'manutencao');assert.deepEqual(s.subabas(),['Manutenção*','Pedidos']);assert.equal(s.quadro('pedidos'),null);
+ for(const me of [ADMIN]){
   const e=await setup({me,busca:'?embed=1&gerente=resumo'}),{w,g}=e;
   assert.equal(g.subaba(),'gerente',me.name);
   // M-748: a Reembolsos só no Pedidos inteiro (o Pedidos de consulta não tem).
@@ -300,8 +305,10 @@ test('M-724 × migração do estoque: sem o erp_pedidos_estoque no /me, a regra 
  const e=await setup({me:semMarca}),{g}=e;
  assert.equal(g.pessoa().gerentePedidos,false);assert.equal(g.gerenteVisivel('pedidos'),false);
  assert.deepEqual(e.subabas(),[]);
- // Com o grupo e sem a marca, só quem não é do estoque teria o "ver": aí o Gerente aparece (o SO_PEDIDOS).
- const s=await setup({me:SO_PEDIDOS});assert.equal(s.g.pessoa().gerentePedidos,true);
+ // Com o grupo e sem a marca, só quem não é do estoque tem o "ver" (o SO_PEDIDOS): até 12/12 o Gerente aparecia
+ // para ele. M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — nem ele vê; o administrador, sim.
+ const s=await setup({me:SO_PEDIDOS});assert.equal(s.g.pessoa().gerentePedidos,false);assert.equal(s.g.gerenteVisivel('pedidos'),false);
+ const a=await setup({me:ADMIN});assert.equal(a.g.gerenteVisivel('pedidos'),true);
 });
 
 test('M-724 × migração do estoque: um passo antigo do Voltar (subaba Gerente ou Manutenção) que a pessoa não tem volta à Pedidos',async()=>{
