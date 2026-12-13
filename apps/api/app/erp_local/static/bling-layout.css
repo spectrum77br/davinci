@@ -1029,14 +1029,25 @@ header .header-actions #product-edit-aviso.is-solto{position:fixed;z-index:95;to
 .pxa-grid .pxa-col-cor,.pxa-grid .pxa-col-condicao{width:100px}
 .pxa-grid .pxa-col-sku{width:160px}
 .pxa-grid .pxa-col-categoria,.pxa-grid .pxa-col-categoria_venda{width:140px}
-.pxa-grid .pxa-col-estoque{width:90px}
-.pxa-grid .pxa-col-plat{width:140px}
+.pxa-grid .pxa-col-estoque{width:80px}
 .pxa-grid>thead>tr>th.pxa-nome,.pxa-grid>tbody>tr>td.pxa-nome{position:sticky;left:0;z-index:1;box-shadow:inset -1px 0 0 rgb(229,231,235)}
 .pxa-grid>thead>tr>th.pxa-nome+th,.pxa-grid>tbody>tr>td.pxa-nome+td{border-left:0}
-.pxa-grid>tbody>tr>td.pxa-plat{white-space:normal;text-align:left}
-.pxa-conta{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0;line-height:16px}
-.pxa-conta-nome{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pxa-conta-n{flex:none;font-variant-numeric:tabular-nums}
+/* M-810 (Prévia 149, 12/12/2026): uma linha por produto e uma coluna por conta à vista, embaixo do nome da
+   plataforma (produto-anuncio.js pxaTable). Cada conta 72px; antes de cada plataforma, 16px de espaço no lugar da
+   linha (a 1ª coluna dela tem 88px e o recuo .pxa-ini), sem linha vertical nas plataformas. Cabeçalho 11px negrito,
+   centrado (a Descrição à esquerda); números 12px centrados. As duas linhas do cabeçalho grudam no alto: a moldura
+   rola por dentro (a altura vem do JS, pxaAltura) e a 2ª linha gruda logo abaixo da 1ª (--pxa-cab1). A Descrição
+   continua presa à esquerda (o canto fica por cima de tudo). */
+.pxa-grid .pxa-col-conta{width:72px}
+.pxa-grid .pxa-col-conta.pxa-col-ini{width:88px}
+.pxa-frame{overflow:auto}
+.pxa-grid>thead>tr>th{position:sticky;top:0;z-index:2;font-weight:700}
+.pxa-grid>thead>tr.pxa-contas>th{top:var(--pxa-cab1,24px)}
+.pxa-grid>thead>tr>th.pxa-nome{top:0;z-index:3}
+.pxa-grid>thead>tr>th.pxa-grupo,.pxa-grid>thead>tr>th.pxa-conta-th,.pxa-grid>tbody>tr>td.pxa-n{border-left:0;padding-left:4px;padding-right:4px;text-align:center}
+.pxa-grid>thead>tr>th.pxa-grupo,.pxa-grid>thead>tr>th.pxa-ini,.pxa-grid>tbody>tr>td.pxa-ini{padding-left:20px}
+.pxa-grid>thead>tr>th.pxa-conta-th{white-space:normal}
+.pxa-grid>tbody>tr>td.pxa-n{font-size:12px;font-variant-numeric:tabular-nums}
 /* M-176…M-180 (29/11/2026): Pedidos 2 (a lista das contas, pedidos2.js e pedidos2-paineis.js), no padrão
    do Produtos 2 — a mesma barra (.catalog-bar…), a mesma grade (.p2-grid) e o mesmo Layout (.p2-layout…).
    Só na vista das contas (body[data-orders-view=store]): título "Pedidos" (M-693; era "Pedidos de venda") 22px/600 (linha
@@ -1699,7 +1710,9 @@ a.fx-botao{display:inline-flex;align-items:center;text-decoration:none}
 /* M-661: as medidas reais do composto vêm da estrutura salva. */
 #product-edit-form [data-p2-medida-real] input[readonly]{background:rgb(246,247,249);color:rgb(74,85,104)}
 /* Em janela estreita, a descrição inteira acompanha a rolagem para liberar as demais colunas. */
-.pxa-grid.pxa-description-scrolls>thead>tr>th.pxa-nome,.pxa-grid.pxa-description-scrolls>tbody>tr>td.pxa-nome{position:static}
+.pxa-grid.pxa-description-scrolls>tbody>tr>td.pxa-nome{position:static}
+/* M-810: o título "Descrição" continua grudado no alto (as duas linhas do cabeçalho); só deixa de prender à esquerda. */
+.pxa-grid.pxa-description-scrolls>thead>tr>th.pxa-nome{left:auto}
 /* M-718 (10/12/2026): Estoque › Gerente. O #content fica só com as abas (sem a altura mínima) e o quadro do
    Gerente (gerente.js, #gerente-moldura, logo depois do #content) ocupa o resto; os recuos são os do #content
    (copiados no desenho) e a altura, a que sobra da janela. */

@@ -9773,8 +9773,9 @@ test('M-300 item 4: a aba Produto x Anúncio — o Estoque e o número de cada c
  c=await m300Page({routes:{'/api/erp-local/produto-anuncio':()=>({body:pxaBody()})}});
  const d=c.document;
  d.querySelector('[data-products-view=product_ads]').click();await tick(20);
- const cellOf=(base,key)=>{const t=d.querySelector('table.pxa-grid'),i=[...t.querySelectorAll('thead th')].findIndex(th=>th.dataset.column===key);return t.querySelector(`tr[data-pxa-row="${base}"]`).children[i];};
- const contaN=base=>cellOf(base,'plat_ml').querySelector('.pxa-conta-n').textContent;
+ // M-810: uma linha por produto e uma coluna por conta: o Estoque pelo data-column, a conta pelo data-pxa-conta.
+ const cellOf=(base,key)=>d.querySelector(`table.pxa-grid tr[data-pxa-row="${base}"]>td[data-column="${key}"]`);
+ const contaN=base=>d.querySelector(`table.pxa-grid tr[data-pxa-row="${base}"]>td[data-pxa-conta="i1"]`).textContent;
  assert.equal(cellOf('mala.sucata','estoque').textContent,'54');assert.equal(contaN('mala.sucata'),'54');
  const tr=cellOf('mala.sucata','estoque').closest('tr');
  const busca=d.querySelector('#produto-anuncio-bar [name=query]');busca.value='ma';busca.focus();

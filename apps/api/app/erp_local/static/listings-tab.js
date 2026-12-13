@@ -509,8 +509,11 @@ function anuFiltrarMenu(){
 // Atualizar | contador. `atualizar` é o atualizarBotao(escopo, contas visíveis da aba). A busca vai até 300 letras, o
 // mesmo que o ERP aceita (o nome do anúncio inteiro, colado da coluna, cabe: o maior do DaVinci tem 189).
 const LST_QUERY_MAX=300;
+// Os filtros-botão da barra: Plataforma, Contas e Equipes na aba Anúncios; a aba pode dizer os seus (barFilters:
+// a Produto x Anúncio não tem o Equipes, M-810).
+const LST_BAR_FILTERS=['plataforma','conta','equipe'];
 function lstBar(t,count,atualizar){
- return `<form id="${t.barId}" class="catalog-bar" role="search" data-lst-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-lst-focus="q" value="${esc(t.query())}" maxlength="${LST_QUERY_MAX}" placeholder="Buscar por SKU ou descrição..." aria-label="Buscar por SKU ou descrição" autocomplete="off"></label>${['plataforma','conta','equipe'].map(k=>lstFilterMenu(t,k)).join('')}${t.filtrar?.()||''}${lstLayoutMenu(t)}<button type="button" class="catalog-bar-button" data-lst-excel ${t.excelBusy()?'disabled':''} title="${esc(t.excelTitle)}">${catalogBarIcons.download}Excel</button>${atualizar}<div class="catalog-bar-end"><span class="catalog-bar-count" data-lst-count>${count}</span></div></form>`;
+ return `<form id="${t.barId}" class="catalog-bar" role="search" data-lst-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-lst-focus="q" value="${esc(t.query())}" maxlength="${LST_QUERY_MAX}" placeholder="Buscar por SKU ou descrição..." aria-label="Buscar por SKU ou descrição" autocomplete="off"></label>${(t.barFilters||LST_BAR_FILTERS).map(k=>lstFilterMenu(t,k)).join('')}${t.filtrar?.()||''}${lstLayoutMenu(t)}<button type="button" class="catalog-bar-button" data-lst-excel ${t.excelBusy()?'disabled':''} title="${esc(t.excelTitle)}">${catalogBarIcons.download}Excel</button>${atualizar}<div class="catalog-bar-end"><span class="catalog-bar-count" data-lst-count>${count}</span></div></form>`;
 }
 function lstFilterChanged(t,focus){t.changed();anuRender();anuRefocus(focus);}
 // A aba Anúncios no formato de lstT().

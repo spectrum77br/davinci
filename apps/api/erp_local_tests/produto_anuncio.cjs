@@ -114,13 +114,22 @@ async function setup(opts={}){
  const e={dom,w,d,f};
  e.open=async()=>{d.querySelector('[data-products-view=product_ads]').click();await settle();};
  e.bar=()=>d.getElementById('produto-anuncio-bar');
- e.headers=()=>[...d.querySelectorAll('table.pxa-grid thead th')].map(th=>th.textContent);
+ // M-810: o cabeçalho tem duas linhas. headers() = os títulos da 1ª (Descrição, as colunas fixas e as plataformas);
+ // contas(plataforma) = os nomes da 2ª linha embaixo dela; cell/text acham a coluna do corpo somando os colspan.
+ const top=()=>[...d.querySelectorAll('table.pxa-grid thead tr:first-child th')],span=th=>Number(th.getAttribute('colspan'))||1;
+ e.headers=()=>top().map(th=>th.textContent);
  e.row=base=>d.querySelector(`table.pxa-grid tr[data-pxa-row="${base}"]`);
  e.bases=()=>[...d.querySelectorAll('table.pxa-grid tbody tr[data-pxa-row]')].map(tr=>tr.dataset.pxaRow);
- e.cell=(base,label)=>{const i=e.headers().indexOf(label);assert.ok(i>=0,'coluna à vista: '+label);return e.row(base).children[i];};
+ e.place=label=>{const ths=top(),i=ths.findIndex(th=>th.textContent===label);assert.ok(i>=0,'coluna à vista: '+label);return [ths.slice(0,i).reduce((n,th)=>n+span(th),0),span(ths[i])];};
+ e.cell=(base,label)=>e.row(base).children[e.place(label)[0]];
  e.text=(base,label)=>e.cell(base,label).textContent;
- // As linhas de uma célula de plataforma: [conta, número].
- e.lines=(base,label)=>[...e.cell(base,label).querySelectorAll('.pxa-conta')].map(l=>[l.querySelector('.pxa-conta-nome').textContent,l.querySelector('.pxa-conta-n').textContent]);
+ e.contas=label=>{
+  const groups=top().filter(th=>th.classList.contains('pxa-grupo')),i=groups.findIndex(th=>th.textContent===label);assert.ok(i>=0,'plataforma à vista: '+label);
+  const from=groups.slice(0,i).reduce((n,th)=>n+span(th),0);
+  return [...d.querySelectorAll('table.pxa-grid thead tr.pxa-contas th')].slice(from,from+span(groups[i])).map(th=>th.textContent);
+ };
+ // Cada conta à vista de uma plataforma (a ordem da 2ª linha) e o que a linha mostra embaixo dela: [conta, número].
+ e.lines=(base,label)=>{const [from]=e.place(label);return e.contas(label).map((nome,k)=>[nome,e.row(base).children[from+k].textContent]);};
  e.count=()=>e.bar().querySelector('[data-lst-count]').textContent;
  e.reads=()=>e.f.calls.filter(c=>c.path==='/api/erp-local/produto-anuncio');
  e.change=(el,checked)=>{if(checked!==undefined)el.checked=checked;el.dispatchEvent(new w.Event('change',{bubbles:true}));};
@@ -151,7 +160,8 @@ test('M-164: the tab sits between Anúncios and Produtos, reads every row once a
  const bar=e.bar();
  assert.ok(bar.classList.contains('catalog-bar'));
  assert.equal(bar.querySelector('[name=query]').getAttribute('placeholder'),'Buscar por SKU ou descrição...');
- assert.deepEqual([...bar.querySelectorAll(':scope > .catalog-bar-filter > button, :scope > button')].map(b=>b.textContent.trim()),['Plataforma','Contas','Equipes','Layout','Excel','Atualizar']);
+ assert.deepEqual([...bar.querySelectorAll(':scope > .catalog-bar-filter > button, :scope > button')].map(b=>b.textContent.trim()),['Plataforma','Contas','Layout','Excel','Atualizar'],'M-810: sem o Equipes');
+ assert.equal(bar.querySelector('[data-lst-menu=equipe]'),null);
  assert.ok(bar.querySelector('[data-atualizar-menu="produto_anuncio"]').classList.contains('catalog-bar-primary'),'o mesmo Atualizar azul');
  assert.equal(bar.querySelectorAll('[data-atualizar-menu] svg').length,2,'Atualizar com a seta');
  assert.equal(e.count(),'4 produtos');
@@ -166,26 +176,45 @@ test('M-164: the tab sits between Anúncios and Produtos, reads every row once a
  assert.doesNotMatch(section.textContent+[...section.querySelectorAll('[title]')].map(el=>el.title).join(' '),/bling/i);
 });
 
-test('M-164: columns and widths, Descrição do produto fixed and outside the Layout, the 10 platforms A–Z even without account',async()=>{
+// M-810: as contas à vista de cada plataforma (A–Z, como o pxaByPlatform) e as larguras da tela: Descrição 260 (o
+// mínimo), as fixas, Estoque 80, cada conta 72 e 16px antes de cada plataforma (a do "—" também).
+const CONTAS_DE={amazon:['kia','nexus','VR'],magalu:['VR'],ml:['atlas','fiore'],shopee:['Atlas','ATV','barbosa','mega','vortan'],tiktok:['Mini']};
+const SPANS=PLATS.map(([id])=>Math.max(1,(CONTAS_DE[id]||[]).length));
+const FIXAS_PX=100+160+140+140+100+80,PLATS_PX=SPANS.reduce((n,k)=>n+16+72*k,0);
+test('M-810: columns and widths — Descrição fixed and outside the Layout, the platforms A–Z each over one column per account, Estoque 80, account 72, 16px before each platform',async()=>{
  const e=await setup(),d=e.d;await e.open();
- assert.deepEqual(e.headers(),['Descrição do produto','Cor','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES]);
+ assert.deepEqual(e.headers(),['Descrição','Cor','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES]);
+ // 1ª linha: a Descrição e as fixas ocupam as duas linhas; cada plataforma cobre as contas dela.
+ const ths=[...d.querySelectorAll('table.pxa-grid thead tr:first-child th')];
+ assert.deepEqual(ths.slice(0,7).map(th=>th.getAttribute('rowspan')),Array(7).fill('2'));
+ assert.deepEqual(ths.slice(7).map(th=>[th.textContent,Number(th.getAttribute('colspan')),th.getAttribute('rowspan')]),PLAT_NAMES.map((n,i)=>[n,SPANS[i],null]));
+ // 2ª linha: o nome de cada conta (A–Z sem diferenciar maiúscula); plataforma sem conta, "—".
+ assert.deepEqual(e.contas('Amazon'),['kia','nexus','VR']);
+ assert.deepEqual(e.contas('Shopee'),['Atlas','ATV','barbosa','mega','vortan']);
+ assert.deepEqual(e.contas('ML'),['atlas','fiore']);
+ for(const p of ['AliExpress','Carrefour','Netshoes','Shein','Site','Temu'])assert.deepEqual(e.contas(p),['—'],p);
+ assert.equal(d.querySelectorAll('table.pxa-grid thead tr').length,2);
+ assert.equal(d.querySelectorAll('table.pxa-grid thead tr.pxa-contas th').length,SPANS.reduce((n,k)=>n+k,0));
+ assert.equal(d.querySelector('table.pxa-grid thead tr.pxa-contas th[data-pxa-conta="am-kia"]').title,'kia · Amazon');
  const cols=[...d.querySelectorAll('table.pxa-grid colgroup col')].map(c=>c.className);
- assert.deepEqual(cols,['pxa-col-nome','pxa-col-cor','pxa-col-sku','pxa-col-categoria','pxa-col-categoria_venda','pxa-col-condicao','pxa-col-estoque',...Array(11).fill('pxa-col-plat')]);
+ assert.deepEqual(cols,['pxa-col-nome','pxa-col-cor','pxa-col-sku','pxa-col-categoria','pxa-col-categoria_venda','pxa-col-condicao','pxa-col-estoque',
+  ...SPANS.flatMap(k=>['pxa-col-conta pxa-col-ini',...Array(k-1).fill('pxa-col-conta')])]);
  const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
  for(const rule of ['.pxa-grid .pxa-col-nome{width:260px}','.pxa-grid .pxa-col-cor,.pxa-grid .pxa-col-condicao{width:100px}','.pxa-grid .pxa-col-sku{width:160px}',
-  '.pxa-grid .pxa-col-categoria,.pxa-grid .pxa-col-categoria_venda{width:140px}','.pxa-grid .pxa-col-estoque{width:90px}','.pxa-grid .pxa-col-plat{width:140px}',
+  '.pxa-grid .pxa-col-categoria,.pxa-grid .pxa-col-categoria_venda{width:140px}','.pxa-grid .pxa-col-estoque{width:80px}','.pxa-grid .pxa-col-conta{width:72px}','.pxa-grid .pxa-col-conta.pxa-col-ini{width:88px}',
   '.pxa-grid>thead>tr>th.pxa-nome,.pxa-grid>tbody>tr>td.pxa-nome{position:sticky;left:0;'])assert.ok(css.includes(rule),rule);
- // A largura mínima da tabela = Nome (260) + as colunas à vista (a moldura rola para o lado).
- assert.equal(d.querySelector('table.pxa-grid').style.minWidth,`${260+100+160+140+140+100+90+11*140}px`);
+ assert.equal(css.includes('pxa-col-plat'),false,'a coluna de 140px por plataforma saiu');
+ // A largura mínima da tabela = Descrição (260) + as fixas + 16 + 72 por conta em cada plataforma.
+ assert.equal(d.querySelector('table.pxa-grid').style.minWidth,`${260+FIXAS_PX+PLATS_PX}px`);
  assert.ok(d.querySelector('table.pxa-grid').classList.contains('lst-grid'),'a grade da aba Anúncios (células 12px; o cabeçalho cinza-claro, e dentro do DaVinci na cor do tema: M-238)');
- const nome=e.cell('dg088','Descrição do produto');
+ const nome=e.cell('dg088','Descrição');
  assert.ok(nome.classList.contains('pxa-nome')&&nome.classList.contains('lst-name'));
  assert.equal(nome.textContent,'Celular DG088');assert.equal(nome.title,'Celular DG088');
- // A–Z por Descrição do produto (como o ERP manda).
+ // A–Z pela Descrição (como o ERP manda).
  assert.deepEqual(e.bases(),['dg088','dg088+a001','a015','x1']);
  d.querySelector('[data-lst-menu=layout]').click();
  const layout=[...d.querySelectorAll('[data-lst-menu-box=layout] [data-lst-column]')];
- assert.deepEqual(layout.map(i=>i.parentElement.textContent),['Cor','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES],'Descrição do produto fica fora do Layout');
+ assert.deepEqual(layout.map(i=>i.parentElement.textContent),['Cor','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES],'a Descrição fica fora do Layout');
  assert.ok(layout.every(i=>i.checked),'todas marcadas');
 });
 
@@ -207,26 +236,34 @@ test('M-164: cells — base SKU in mono with the lots tip, Cor/Categoria de vend
  assert.equal(e.text('x1','Cor'),'—');assert.equal(e.text('x1','Categoria'),'—');assert.equal(e.text('x1','Estoque'),'—');
 });
 
-test('M-164: platform cells — one line per account A–Z with the number on the right, never a sum; the virtual cap; "—" without account',async()=>{
+test('M-810: one row per product — under each account its number (never a sum; the virtual cap), "—" without a linked listing, the tip of today',async()=>{
  const e=await setup(),d=e.d;await e.open();
  assert.deepEqual(e.lines('dg088+a001','Amazon'),[['kia','512'],['nexus','512'],['VR','512']]);
  assert.deepEqual(e.lines('dg088+a001','ML'),[['atlas','512'],['fiore','512']],'2 anúncios na atlas: o Estoque da linha, não a soma');
- assert.deepEqual(e.lines('dg088+a001','Shopee'),[['ATV','512'],['mega','512'],['vortan','512']]);
- for(const p of ['AliExpress','Carrefour','Magalu','Netshoes','Shein','Site','Temu','TikTok'])assert.equal(e.text('dg088+a001',p),'—',p);
- const ml=e.cell('dg088+a001','ML');
- assert.ok(ml.classList.contains('pxa-plat'));
- assert.equal(ml.querySelector('.pxa-conta').title,'atlas · ML: 2 anúncios vinculados.');
+ assert.deepEqual(e.lines('dg088+a001','Shopee'),[['Atlas','—'],['ATV','512'],['barbosa','—'],['mega','512'],['vortan','512']]);
+ assert.deepEqual(e.lines('dg088+a001','TikTok'),[['Mini','—']]);
+ for(const p of ['AliExpress','Carrefour','Netshoes','Shein','Site','Temu'])assert.equal(e.text('dg088+a001',p),'—',p);
+ const [ml]=e.place('ML'),atlas=e.row('dg088+a001').children[ml];
+ assert.equal(atlas.title,'atlas · ML: 2 anúncios vinculados.');
+ assert.equal(atlas.dataset.pxaConta,'ml-atlas');assert.ok(atlas.classList.contains('pxa-n')&&atlas.classList.contains('pxa-ini'),'a 1ª conta da plataforma tem o recuo');
+ assert.equal(e.row('dg088+a001').children[ml+1].classList.contains('pxa-ini'),false);
  // Todos os anúncios da conta com virtual: o número do ERP (o maior virtual, até o Estoque), com a dica.
  assert.deepEqual(e.lines('dg088','TikTok'),[['Mini','1']]);
- assert.equal(e.cell('dg088','TikTok').querySelector('.pxa-conta').title,'Mini · TikTok: 1 anúncio vinculado; com estoque virtual (vale o número dele, até o Estoque).');
- assert.deepEqual(e.lines('dg088','Shopee'),[['barbosa','1.221']]);
- // Estoque desconhecido: a conta aparece, com "—" no número.
- assert.deepEqual(e.lines('x1','Magalu'),[['VR','—']]);
- assert.equal(e.row('a015').querySelectorAll('.pxa-conta').length,0);
- // Um bloco por conta: a linha da tabela cresce com as contas.
+ assert.equal(e.cell('dg088','TikTok').title,'Mini · TikTok: 1 anúncio vinculado; com estoque virtual (vale o número dele, até o Estoque).');
+ assert.deepEqual(e.lines('dg088','Shopee'),[['Atlas','—'],['ATV','—'],['barbosa','1.221'],['mega','—'],['vortan','—']]);
+ const [sh]=e.place('Shopee');
+ assert.equal(e.row('dg088').children[sh].title,'','sem anúncio vinculado: "—" sem dica');
+ // Estoque desconhecido: a conta com anúncio vinculado mostra "—", com a dica.
+ assert.deepEqual(e.lines('x1','Magalu'),[['VR','—']]);assert.equal(e.cell('x1','Magalu').title,'VR · Magalu: 1 anúncio vinculado.');
+ assert.ok([...e.row('a015').querySelectorAll('td.pxa-n')].every(td=>td.textContent==='—'&&!td.title));
+ // Uma linha por produto: nada de bloco por conta dentro da célula; todas as linhas com as mesmas células.
+ assert.equal(d.querySelectorAll('table.pxa-grid .pxa-conta,table.pxa-grid .pxa-plat').length,0);
+ const cells=1+6+SPANS.reduce((n,k)=>n+k,0);
+ assert.deepEqual(['dg088','dg088+a001','a015','x1'].map(b=>e.row(b).children.length),Array(4).fill(cells));
  const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
- assert.ok(css.includes('.pxa-grid>tbody>tr>td.pxa-plat{white-space:normal;text-align:left}'));
- assert.ok(css.includes('.pxa-conta{display:flex;align-items:baseline;justify-content:space-between;'));
+ assert.ok(css.includes('.p2-grid>tbody>tr{height:34px}'),'a altura padrão das tabelas');
+ assert.ok(css.includes('.pxa-grid>tbody>tr>td.pxa-n{font-size:12px;font-variant-numeric:tabular-nums}'));
+ assert.equal(css.includes('.pxa-conta{'),false,'o bloco por conta saiu');
 });
 
 test('M-164: Plataforma (the 10) hides the column and narrows rows and cells; only platforms without account just hide the column',async()=>{
@@ -258,7 +295,7 @@ test('M-164: Plataforma (the 10) hides the column and narrows rows and cells; on
  assert.equal(e.reads().length,1,'os filtros não pedem de novo ao ERP');
 });
 
-test('M-164: Contas (one name, A–Z, with search) and Equipes narrow rows and cells; the account without team leaves with Equipes on',async()=>{
+test('M-164/M-810: Contas (one name, A–Z, with search) leaves only the columns of the marked accounts and "—" in the other platforms; no Equipes',async()=>{
  const e=await setup(),d=e.d;await e.open();
  e.menu('conta');
  assert.deepEqual(e.menuLabels(),['Atlas','ATV','barbosa','fiore','kia','mega','Mini','nexus','vortan','VR'],'um nome por conta (atlas do ML e Atlas da Shopee juntas)');
@@ -268,23 +305,25 @@ test('M-164: Contas (one name, A–Z, with search) and Equipes narrow rows and c
  e.type(d.querySelector('[data-lst-contas-q]'),'');await settle();
  await e.only('conta',['vortan','VR']);
  assert.deepEqual(e.bases(),['dg088+a001','x1']);
- assert.deepEqual(e.lines('dg088+a001','Shopee'),[['vortan','512']],'a célula só com as contas marcadas');
+ assert.deepEqual(e.lines('dg088+a001','Shopee'),[['vortan','512']],'só a coluna das contas marcadas');
  assert.deepEqual(e.lines('dg088+a001','Amazon'),[['VR','512']]);
- assert.equal(e.text('dg088+a001','ML'),'—');
+ assert.deepEqual(e.contas('ML'),['—']);assert.equal(e.text('dg088+a001','ML'),'—');
  assert.deepEqual(e.lines('x1','Magalu'),[['VR','—']]);
  assert.equal(d.querySelector('[data-lst-menu=conta]').textContent.trim(),'Contas (2)');
- // "Atlas" pega a atlas das duas plataformas.
+ // O teste do pedido (com a "kfa" de lá; aqui a Atlas, que está no ML e na Shopee): ficam só as colunas Atlas e
+ // uma coluna "—" em cada uma das outras plataformas; cada produto numa linha só.
  await e.only('conta',['Atlas']);
  assert.deepEqual(e.bases(),['dg088+a001']);
  assert.deepEqual(e.lines('dg088+a001','ML'),[['atlas','512']]);
+ assert.deepEqual(e.lines('dg088+a001','Shopee'),[['Atlas','—']]);
+ for(const p of PLAT_NAMES.filter(n=>!['ML','Shopee'].includes(n)))assert.deepEqual(e.contas(p),['—'],p);
+ assert.equal(d.querySelectorAll('table.pxa-grid thead tr.pxa-contas th').length,PLAT_NAMES.length);
+ assert.equal(d.querySelector('table.pxa-grid').style.minWidth,`${260+FIXAS_PX+PLAT_NAMES.length*(16+72)}px`);
  d.querySelector('[data-lst-all=conta][data-lst-scope=bar]').click();await settle();
- // Equipes: só a 3 (Amazon VR, Magalu VR, vortan); a mega (sem equipe) sai.
- e.menu('equipe');assert.deepEqual(e.menuLabels(),['1','2','3']);
- await e.only('equipe',['3']);
- assert.deepEqual(e.bases(),['dg088+a001','x1']);
- assert.deepEqual(e.lines('dg088+a001','Shopee'),[['vortan','512']]);
- assert.equal(e.row('dg088'),null,'barbosa e Mini são da equipe 2');
- assert.equal(d.querySelector('[data-lst-menu=equipe]').textContent.trim(),'Equipes (1)');
+ // M-810: sem o filtro Equipes nesta aba (botão e menu); a conta sem equipe (mega) é uma conta como as outras.
+ assert.equal(d.querySelector('[data-lst-menu=equipe]'),null);
+ assert.deepEqual(e.contas('Shopee'),['Atlas','ATV','barbosa','mega','vortan']);
+ assert.equal(e.count(),'4 produtos');
 });
 
 test('M-164: Layout — columns remembered in this browser, Filtrar on Cor, Categoria, Categoria de venda, Condição, Estoque and on platforms with account',async()=>{
@@ -294,11 +333,13 @@ test('M-164: Layout — columns remembered in this browser, Filtrar on Cor, Cate
  assert.deepEqual(filtrar,['cor','categoria','categoria_venda','condicao','estoque','plat_amazon','plat_magalu','plat_ml','plat_shopee','plat_tiktok'],'sem "Filtrar" em AliExpress, Carrefour, Netshoes, Shein e Temu');
  // Coluna desmarcada some e fica guardada; o Nome continua.
  e.change(d.querySelector('[data-lst-column=cor]'),false);await settle();
- assert.equal(e.headers().includes('Cor'),false);assert.equal(e.headers()[0],'Descrição do produto');
+ assert.equal(e.headers().includes('Cor'),false);assert.equal(e.headers()[0],'Descrição');
  assert.equal(JSON.parse(w.localStorage.getItem('erp.produtos2.produto_anuncio.colunas')).cor,false);
  assert.equal(w.localStorage.getItem('erp.produtos2.anuncios.colunas'),null,'a escolha da aba Anúncios é outra');
  d.querySelector('[data-lst-layout-none]').click();await settle();
- assert.deepEqual(e.headers(),['Descrição do produto']);
+ assert.deepEqual(e.headers(),['Descrição']);
+ assert.equal(d.querySelectorAll('table.pxa-grid thead tr').length,1,'sem plataforma à vista, o cabeçalho tem uma linha só');
+ assert.equal(d.querySelector('table.pxa-grid thead th').getAttribute('rowspan'),null);
  assert.equal(d.querySelector('table.pxa-grid').style.minWidth,'260px');
  d.querySelector('[data-lst-layout-all]').click();await settle();
  assert.equal(e.headers().length,18);
@@ -353,9 +394,9 @@ test('M-164: search by SKU (base or lot) or name, accents ignored; 100 per page 
  assert.equal(pager().querySelector('span').textContent,'101–154 de 154');
  assert.equal(e.bases()[0],'z096');assert.ok(pager().querySelectorAll('[data-lst-page]')[1].disabled);
  // Um filtro volta à 1ª página.
- e.menu('equipe');e.change(e.option('equipe','1'),false);await settle();
+ e.menu('conta');e.change(e.option('conta','kia'),false);await settle();
  assert.equal(pager().querySelector('span').textContent,'1–3 de 3');
- e.change(e.option('equipe','1'),true);await settle();
+ e.change(e.option('conta','kia'),true);await settle();
  // A busca: o lote, a base e o nome (sem acento); o foco fica na busca.
  const search=e.bar().querySelector('[name=query]');
  e.type(search,'dg088.sp');await wait(300);await settle();
@@ -380,7 +421,7 @@ test('M-164: Excel — one row per product (the whole filtered list) and one col
  let s=sheet();
  assert.match(s.name,/^produto-x-anuncio-\d{4}-\d{2}-\d{2}\.xlsx$/);
  let header=Object.values(s.rows[0]);
- assert.deepEqual(header,['Descrição do produto','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',
+ assert.deepEqual(header,['Descrição','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',
   'kia · Amazon','nexus · Amazon','VR · Amazon','VR · Magalu','atlas · ML','fiore · ML','Atlas · Shopee','ATV · Shopee','barbosa · Shopee','mega · Shopee','vortan · Shopee']);
  assert.equal(s.rows.length,1+154);
  const col=label=>String.fromCharCode(65+header.indexOf(label));
@@ -393,14 +434,14 @@ test('M-164: Excel — one row per product (the whole filtered list) and one col
  assert.equal(byName['Fone A015'][col('Estoque')],-3);assert.equal(byName['Película X1'][col('VR · Magalu')],undefined,'estoque desconhecido: vazio');
  assert.deepEqual(s.rows.slice(1,5).map(r=>r.A),['Celular DG088','Celular DG088 + Fone A001','Fone A015','Película X1'],'A–Z por Nome');
  assert.match(e.notice(),/Planilha com 154 produtos baixada\./);
- // Com Equipes só a 2: só os produtos com anúncio vinculado nas contas da equipe 2, e só as colunas delas.
- e.menu('equipe');await e.only('equipe',['2']);
+ // Com Contas só fiore, ATV, barbosa e Mini: só os produtos com anúncio vinculado nelas, e só as colunas delas.
+ e.menu('conta');await e.only('conta',['fiore','ATV','barbosa','Mini']);
  d.querySelector('[data-lst-excel]').click();await settle();
  s=sheet();header=Object.values(s.rows[0]);
  assert.deepEqual(header.slice(6),['fiore · ML','ATV · Shopee','barbosa · Shopee']);
  assert.deepEqual(s.rows.slice(1).map(r=>r.A),['Celular DG088','Celular DG088 + Fone A001']);
  // Filtro que deixa a lista vazia: avisa e não baixa.
- w.__planilha=null;e.menu('equipe');d.querySelector('[data-lst-none=equipe][data-lst-scope=bar]').click();await settle();
+ w.__planilha=null;e.menu('conta');d.querySelector('[data-lst-none=conta][data-lst-scope=bar]').click();await settle();
  d.querySelector('[data-lst-excel]').click();await settle();
  assert.equal(w.__planilha,null);assert.match(e.notice(),/Nenhum produto nesta seleção\./);
 });
@@ -408,7 +449,7 @@ test('M-164: Excel — one row per product (the whole filtered list) and one col
 test('M-164: Atualizar — the same menu with this tab\'s visible accounts; at the end the tab reads the list again',async()=>{
  const e=await setup(),d=e.d,w=e.w;await e.open();
  Object.assign(w.__pxaTeste.tempos,{tarefa:10,copia:10});
- e.menu('equipe');await e.only('equipe',['3']);
+ e.menu('conta');await e.only('conta',['vortan','VR']);
  d.querySelector('[data-atualizar-menu="produto_anuncio"]').click();await settle();
  const menu=()=>d.querySelector('[data-atualizar-box="produto_anuncio"]');
  assert.match(menu().textContent,/O que atualizar/);
@@ -505,12 +546,12 @@ test('M-164: typing in the bar search never loses letters when the list or the D
 test('M-164: the table is exactly as wide as Nome plus the visible columns, so the px of the request hold on a wide screen',async()=>{
  const e=await setup(),d=e.d;await e.open();
  const table=()=>d.querySelector('table.pxa-grid');
- assert.equal(table().style.width,`${260+100+160+140+140+100+90+11*140}px`);
+ assert.equal(table().style.width,`${260+FIXAS_PX+PLATS_PX}px`);
  d.querySelector('[data-lst-menu=layout]').click();
  d.querySelector('[data-lst-layout-none]').click();await settle();
  e.change(d.querySelector('[data-lst-column=estoque]'),true);await settle();
- assert.deepEqual(e.headers(),['Descrição do produto','Estoque']);
- assert.equal(table().style.width,'350px','Nome 260 + Estoque 90, sem espalhar a sobra da moldura');
+ assert.deepEqual(e.headers(),['Descrição','Estoque']);
+ assert.equal(table().style.width,'340px','Descrição 260 + Estoque 80, sem espalhar a sobra da moldura');
 });
 
 // Título limpo (30/11/2026): o Descrição do produto sem a cor e sem SALVADO quando a Cor e a Condição
@@ -586,7 +627,7 @@ test('M-647: Produto x Anúncio never rewrites saved descriptions when Cor and C
  assert.equal(nome('dg088'),inteiro);assert.equal(e.row('dg088').children[0].title,inteiro);
  // "Limpar" do Layout (nenhuma coluna): o nome inteiro, só sem o AVULSO; "Marcar todas": limpo de novo.
  d.querySelector('[data-lst-layout-none]').click();await settle();
- assert.deepEqual(e.headers(),['Descrição do produto']);
+ assert.deepEqual(e.headers(),['Descrição']);
  assert.equal(nome('dg088'),semAvulso);assert.equal(nome('a015'),foneLimpo);assert.equal(e.row('dg088').children[0].title,inteiro);
  d.querySelector('[data-lst-layout-all]').click();await settle();
  assert.equal(nome('dg088'),inteiro);assert.equal(nome('a015'),fone);
@@ -597,21 +638,67 @@ test('M-647: Produto x Anúncio never rewrites saved descriptions when Cor and C
 // vertical e sem a sombra do "Descrição do produto" fixo (que fica com fundo opaco: branco no corpo, a cor do
 // cabeçalho em cima); larguras e alinhamento de antes (esta não estica até a moldura: só o Anúncios). O /erp
 // aberto sozinho fica como antes.
-test('M-238: inside DaVinci the Produto x Anúncio grid has the theme header, no vertical line and no shadow on the fixed Descrição do produto (opaque); widths and alignment stay',async()=>{
+test('M-238/M-810: inside DaVinci the grid has the theme header 11px bold (centred, Descrição on the left), no vertical line, the fixed Descrição opaque; the platforms have 16px before them instead of a line',async()=>{
  const e=await setup(),d=e.d,w=e.w;await e.open();
  const st=d.createElement('style');st.textContent=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');d.head.append(st);
  const css=el=>w.getComputedStyle(el),table=d.querySelector('table.pxa-grid'),px=table.style.minWidth;
- const nome=e.cell('dg088','Descrição do produto'),cor=e.cell('dg088','Cor'),thNome=d.querySelector('table.pxa-grid thead th.pxa-nome');
- // Fora do DaVinci: a sombra da coluna fixa e a linha vertical de antes.
+ const nome=e.cell('dg088','Descrição'),cor=e.cell('dg088','Cor'),thNome=d.querySelector('table.pxa-grid thead th.pxa-nome');
+ const [sh]=e.place('Shopee'),primeira=e.row('dg088').children[sh],segunda=e.row('dg088').children[sh+1];
+ // Fora do DaVinci: a sombra da coluna fixa e a linha vertical de antes nas colunas fixas; nas contas, nenhuma.
  assert.notEqual(css(nome).boxShadow||'none','none');assert.equal(css(e.cell('dg088','Código do anúncio')).borderLeftWidth,'1px');
+ for(const td of e.row('dg088').querySelectorAll('td.pxa-n'))assert.equal(css(td).borderLeftWidth,'0px');
+ for(const th of d.querySelectorAll('table.pxa-grid thead .pxa-grupo,table.pxa-grid thead .pxa-conta-th'))assert.equal(css(th).borderLeftWidth,'0px',th.textContent);
+ // 16px antes de cada plataforma (o recuo de 20 = 16 + os 4 de cada conta); as outras contas, 4.
+ assert.deepEqual([css(primeira).paddingLeft,css(segunda).paddingLeft,css(segunda).paddingRight],['20px','4px','4px']);
+ assert.equal(css(d.querySelector('table.pxa-grid thead th.pxa-grupo')).paddingLeft,'20px');
  d.documentElement.setAttribute('data-tema','roxo');
  assert.equal(css(d.documentElement).getPropertyValue('--tema-cabecalho').trim(),'rgb(228,220,252)');
- for(const el of [nome,thNome]){const c=css(el);assert.deepEqual([c.position,c.left,c.boxShadow||'none'],['sticky','0px','none']);}
+ assert.deepEqual([css(nome).position,css(nome).left,css(nome).boxShadow||'none'],['sticky','0px','none']);
+ assert.deepEqual([css(thNome).position,css(thNome).left,css(thNome).top,css(thNome).boxShadow||'none'],['sticky','0px','0px','none']);
  assert.equal(css(nome).backgroundColor,'rgb(255, 255, 255)');assert.equal(css(thNome).backgroundColor,'var(--tema-cabecalho)');
  for(const td of e.row('dg088').children)assert.equal(css(td).borderLeftWidth,'0px');
  for(const th of d.querySelectorAll('table.pxa-grid thead th')){const c=css(th);assert.deepEqual([c.backgroundColor,c.fontSize,c.fontWeight,c.borderLeftWidth],['var(--tema-cabecalho)','11px','700','0px'],th.textContent);}
+ // Centrado, a Descrição à esquerda; os números 12px centrados (no formato 1.221).
+ assert.equal(css(thNome).textAlign,'left');
+ for(const th of d.querySelectorAll('table.pxa-grid thead th:not(.pxa-nome)'))assert.equal(css(th).textAlign,'center',th.textContent);
+ assert.deepEqual([css(primeira).textAlign,css(primeira).fontSize],['center','12px']);
+ const barbosa=[...e.row('dg088').querySelectorAll('td.pxa-n')].find(td=>td.dataset.pxaConta==='sh-barbosa');
+ assert.equal(barbosa.textContent,'1.221');
  // Larguras e alinhamento de antes: a soma das colunas (não estica até a moldura), o nome à esquerda.
  assert.equal(css(table).minWidth,px);assert.equal(css(nome).textAlign,'left');assert.equal(css(cor).textAlign,'center');
+});
+
+// M-810: as duas linhas do cabeçalho grudam no alto ao rolar (a moldura rola por dentro, com a altura que sobra da
+// janela) e a Descrição continua presa à esquerda; cada desenho volta a moldura para onde ela estava; outra página
+// volta ao alto.
+test('M-810: the two header rows stick to the top while the frame scrolls inside; the frame keeps its scroll across redraws and a new page goes back to the top',async()=>{
+ const e=await setup({filler:150}),d=e.d,w=e.w;await e.open();
+ const st=d.createElement('style');st.textContent=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');d.head.append(st);
+ const css=el=>w.getComputedStyle(el),frame=()=>d.querySelector('.produto-anuncio-list [data-lst-frame]');
+ for(const th of d.querySelectorAll('table.pxa-grid thead tr:first-child th'))assert.deepEqual([css(th).position,css(th).top],['sticky','0px'],th.textContent);
+ for(const th of d.querySelectorAll('table.pxa-grid thead tr.pxa-contas th'))assert.deepEqual([css(th).position,css(th).top],['sticky','var(--pxa-cab1,24px)'],th.textContent);
+ assert.equal(d.querySelector('table.pxa-grid').style.getPropertyValue('--pxa-cab1'),'24px','a altura medida da 1ª linha (sem tela: 24)');
+ assert.deepEqual([css(d.querySelector('table.pxa-grid thead th.pxa-nome')).zIndex,css(d.querySelector('table.pxa-grid thead th.pxa-grupo')).zIndex,css(e.row('dg088').children[0]).zIndex],['3','2','1'],'o canto por cima de tudo');
+ // A moldura rola por dentro (para o lado e para baixo), com a altura que sobra da janela menos o que fica embaixo
+ // dela, medido: a margem de 10px da paginação (sem tela, a altura dela mede 0) e os 24px do fim da tela (o main).
+ // A página não rola junto.
+ w.dispatchEvent(new w.Event('resize'));
+ assert.equal(css(frame()).overflow,'auto');assert.equal(frame().style.maxHeight,`${w.innerHeight-34}px`,'a paginação e o fim da tela');
+ d.querySelector('main').style.paddingBottom='40px';w.dispatchEvent(new w.Event('resize'));
+ assert.equal(frame().style.maxHeight,`${w.innerHeight-50}px`,'medido, não um número fixo');
+ w.innerHeight=200;w.anunciosAfterRender();assert.equal(frame().style.maxHeight,'320px','nunca menos de 320px');
+ w.innerHeight=900;w.dispatchEvent(new w.Event('resize'));assert.equal(frame().style.maxHeight,'850px','acompanha a janela');
+ // Rolou para baixo: o desenho de cada minuto (o Layout aqui) volta a moldura para o mesmo lugar; e para o lado também.
+ frame().scrollTop=500;frame().scrollLeft=300;frame().dispatchEvent(new w.Event('scroll'));
+ d.querySelector('[data-lst-menu=layout]').click();e.change(d.querySelector('[data-lst-column=cor]'),false);await settle();
+ assert.deepEqual([frame().scrollTop,frame().scrollLeft],[500,300]);
+ // Outra página: volta ao alto.
+ d.querySelector('.produto-anuncio-list .lst-pager [data-lst-page="1"]').click();await settle();
+ assert.equal(frame().scrollTop,0);assert.equal(e.bases()[0],'z096');
+ frame().scrollTop=250;frame().dispatchEvent(new w.Event('scroll'));
+ // Outra busca também volta ao alto.
+ e.type(e.bar().querySelector('[name=query]'),'z1');await wait(300);await settle();
+ assert.equal(frame().scrollTop,0);
 });
 
 // M-467 (04/12/2026): a ordem das colunas pelo Layout (a função comum do app.js; o arrasto está testado no ui.cjs e no
@@ -666,8 +753,10 @@ test('M-467: Shopee after Cor, Descrição do produto always first; off and on i
  const e=await ordemPagina(),{d,w}=e;
  assert.equal(d.querySelectorAll('[data-lst-layout-row]>.ordem-alca:first-child+label').length,17,'o Descrição do produto fica fora');
  const leituras=e.f.calls.length;await e.leva('plat_shopee','sku');
- const titulos=['Descrição do produto','Cor','Shopee','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES.filter(n=>n!=='Shopee')];
- assert.deepEqual(e.headers(),titulos);assert.deepEqual(e.lines('dg088','Shopee'),[['barbosa','1.221']]);assert.equal(e.f.calls.length,leituras);
+ const titulos=['Descrição','Cor','Shopee','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES.filter(n=>n!=='Shopee')];
+ assert.deepEqual(e.headers(),titulos);assert.equal(e.f.calls.length,leituras);
+ const shopee=[['Atlas','—'],['ATV','—'],['barbosa','1.221'],['mega','—'],['vortan','—']];
+ assert.deepEqual(e.lines('dg088','Shopee'),shopee,'as contas da Shopee vão junto, embaixo dela');
  assert.deepEqual(JSON.parse(w.localStorage.getItem(ORDEM)),['cor','plat_shopee',...FABRICA.filter(k=>!['cor','plat_shopee'].includes(k))]);
  assert.equal(w.localStorage.getItem('erp.produtos2.anuncios.colunas_ordem'),null);assert.ok(d.querySelector('[data-lst-column=cor]').checked);
  assert.ok(!d.querySelector('[data-lst-menu=layout]').classList.contains('is-filtered'),'a ordem não acende o Layout');
@@ -677,23 +766,24 @@ test('M-467: Shopee after Cor, Descrição do produto always first; off and on i
  // O Excel: as contas da Shopee (A–Z) depois da Cor.
  w.eval('xlsxWorkbook=(...a)=>a;xlsxDownload=(nome,a)=>{window.__planilha=a;}');d.querySelector('[data-lst-excel]').click();
  const [,cabeca,linhas,{widths}]=w.__planilha;
- assert.deepEqual([...cabeca],['Descrição do produto','Cor','Atlas · Shopee','ATV · Shopee','barbosa · Shopee','mega · Shopee','vortan · Shopee','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque','kia · Amazon','nexus · Amazon','VR · Amazon','VR · Magalu','atlas · ML','fiore · ML','Mini · TikTok']);
+ assert.deepEqual([...cabeca],['Descrição','Cor','Atlas · Shopee','ATV · Shopee','barbosa · Shopee','mega · Shopee','vortan · Shopee','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque','kia · Amazon','nexus · Amazon','VR · Amazon','VR · Magalu','atlas · ML','fiore · ML','Mini · TikTok']);
  assert.deepEqual([...linhas[0]],['Celular DG088','Azul',null,null,1221,null,null,'dg088','Celular','Celular','Salvado, Avulso',1221,null,null,null,null,null,null,1]);
- assert.deepEqual([...widths],[37,14,20,20,20,20,20,23,20,20,14,13,20,20,20,20,20,20,20]);
- // O saldo ao vivo troca a célula certa.
+ assert.deepEqual([...widths],[37,14,20,20,20,20,20,23,20,20,14,11,20,20,20,20,20,20,20],'o Estoque com os 80px da tela');
+ // O saldo ao vivo troca a célula certa (pela conta, não pela posição do cabeçalho).
  Object.assign(e.f.rows[0],{estoque:1200,contas:{...e.f.rows[0].contas,'sh-barbosa':conta(1200)}});w.pxaSaldoMudou(['dg088.sp']);await wait(20);
- assert.deepEqual([e.text('dg088','Estoque'),e.lines('dg088','Shopee')],['1.200',[['barbosa','1.200']]]);
+ assert.deepEqual([e.text('dg088','Estoque'),e.lines('dg088','Shopee')],['1.200',shopee.map(([n,v])=>[n,n==='barbosa'?'1.200':v])]);
+ assert.deepEqual(e.lines('dg088','TikTok'),[['Mini','1']]);
 });
 
 // M-775 (Prévia 144): a plataforma que o cadastro trouxe (a Site, que não estava na ordem guardada antes de 11/12) entra
 // logo depois da que vem antes dela em A–Z (a Shopee, que a pessoa levou para o começo).
 test('M-467: a platform missing from the saved order comes after the one before it; "Ordem original" goes back to the factory order and clears only the key of this tab',async()=>{
  const e=await ordemPagina(JSON.stringify(['plat_shopee','cor','xx',...FABRICA.filter(k=>!['cor','plat_shopee','plat_site'].includes(k))])),{d,w}=e;
- assert.deepEqual(e.ordem().slice(0,3),['plat_shopee','plat_site','cor']);assert.deepEqual(e.headers().slice(0,4),['Descrição do produto','Shopee','Site','Cor']);
+ assert.deepEqual(e.ordem().slice(0,3),['plat_shopee','plat_site','cor']);assert.deepEqual(e.headers().slice(0,4),['Descrição','Shopee','Site','Cor']);
  w.localStorage.setItem('erp.produtos2.anuncios.colunas_ordem','["situacao"]');e.change(d.querySelector('[data-lst-column=sku]'),false);
  d.querySelector('[data-lst-ordem-original]').click();
  assert.deepEqual([e.ordem(),w.localStorage.getItem(ORDEM),w.localStorage.getItem('erp.produtos2.anuncios.colunas_ordem')],[FABRICA,null,'["situacao"]']);
- assert.deepEqual(e.headers(),['Descrição do produto','Cor','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES]);
+ assert.deepEqual(e.headers(),['Descrição','Cor','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES]);
 });
 
 // M-658 (08/12/2026): o Nome do produto inteiro, numa linha só e sem "…": a célula ganha .desc-inteira e a
@@ -756,4 +846,67 @@ test('M-775: a platform column follows the cadastro — the hidden choice saved 
  assert.ok(n.headers().includes('Nova Plat'));assert.equal(JSON.parse(n.w.localStorage.getItem(KEY)).plat_novaplat,true);
  n.menu('plataforma');
  assert.deepEqual([...n.menuLabels()].filter(t=>/Meli|Nova Plat|^ML$/.test(t)),['Meli','Nova Plat']);
+});
+
+// M-810: o cabeçalho em grupo. Só o grupo da plataforma (1ª linha) arrasta, e as contas dela vão junto (cabeçalho e
+// corpo); os nomes das contas (2ª linha) não levantam nada; a ordem guardada é a mesma de antes (plat_<código>).
+test('M-810: only the platform group drags by its header and its accounts go with it; the account names of the 2nd row move nothing',async()=>{
+ const e=await ordemPagina(),{d,w}=e,leva=arrastaTh(w,d);
+ const grupo=label=>[...d.querySelectorAll('table.pxa-grid thead tr:first-child th')].find(th=>th.textContent===label);
+ const contaTh=id=>d.querySelector(`table.pxa-grid thead tr.pxa-contas th[data-pxa-conta="${id}"]`);
+ assert.ok(grupo('Shopee').hasAttribute('data-ordem-th'));assert.equal(grupo('Shopee').getAttribute('data-lst-ordem-th'),'plat_shopee');
+ assert.equal(d.querySelectorAll('table.pxa-grid thead tr.pxa-contas th[data-ordem-th]').length,0,'as contas não têm alça');
+ await leva(contaTh('sh-atv'),grupo('Cor'));
+ assert.equal(w.localStorage.getItem(ORDEM),null,'a conta arrastada não muda nada');
+ assert.deepEqual(e.headers().slice(0,2),['Descrição','Cor']);
+ await leva(grupo('Shopee'),grupo('Cor'));
+ assert.deepEqual(e.headers().slice(0,3),['Descrição','Shopee','Cor']);
+ assert.deepEqual(JSON.parse(w.localStorage.getItem(ORDEM)).slice(0,2),['plat_shopee','cor']);
+ assert.deepEqual(e.contas('Shopee'),['Atlas','ATV','barbosa','mega','vortan']);
+ assert.deepEqual(e.lines('dg088+a001','Shopee'),[['Atlas','—'],['ATV','512'],['barbosa','—'],['mega','512'],['vortan','512']]);
+ assert.equal(e.text('dg088+a001','Cor'),'Preto');assert.equal(e.text('dg088+a001','Estoque'),'512');
+ const cols=[...d.querySelectorAll('table.pxa-grid colgroup col')].map(c=>c.className);
+ assert.deepEqual(cols.slice(0,7),['pxa-col-nome','pxa-col-conta pxa-col-ini','pxa-col-conta','pxa-col-conta','pxa-col-conta','pxa-col-conta','pxa-col-cor']);
+ // O grupo levado para o fim (depois da TikTok).
+ await leva(grupo('Amazon'),grupo('TikTok'));
+ assert.deepEqual(e.headers().slice(-2),['Amazon','TikTok']);
+ assert.deepEqual(e.lines('dg088+a001','Amazon'),[['kia','512'],['nexus','512'],['VR','512']]);
+});
+
+// M-300 item 4 refeito na M-810: o número ao vivo acha a célula pela conta (data-pxa-conta) e o Estoque pelo
+// data-column, não pela posição do cabeçalho; com Contas estreitado e as plataformas em outra ordem; o resto fica.
+test('M-810/M-300: the live stock finds each account cell by itself, with Contas narrowed and the platforms in another order; nothing else is redrawn',async()=>{
+ const e=await setup({guardado:{[ORDEM]:JSON.stringify(['plat_tiktok','cor','plat_shopee',...FABRICA.filter(k=>!['plat_tiktok','cor','plat_shopee'].includes(k))])}}),{d,w}=e;await e.open();
+ e.menu('conta');await e.only('conta',['barbosa','fiore','Mini','kia']);
+ assert.deepEqual(e.headers().slice(0,4),['Descrição','TikTok','Cor','Shopee']);
+ assert.deepEqual([e.lines('dg088','Shopee'),e.lines('dg088','TikTok')],[[['barbosa','1.221']],[['Mini','1']]]);
+ const desc=e.row('dg088').children[0],cor=e.cell('dg088','Cor'),cab=d.querySelector('table.pxa-grid thead').outerHTML;desc.__marca=1;cor.__marca=1;
+ const k=e.f.rows.find(r=>r.base==='dg088+a001'),g=e.f.rows.find(r=>r.base==='dg088');
+ Object.assign(g,{estoque:1200,contas:{...g.contas,'sh-barbosa':conta(1200),'tt-mini':conta(0,1,true)}});
+ Object.assign(k,{estoque:500,contas:{...k.contas,'am-kia':conta(500),'ml-fiore':conta(500),'am-nexus':conta(500)}});
+ w.pxaSaldoMudou(['dg088.sp','dg088.ci+a001.ci']);await wait(20);
+ assert.deepEqual([e.text('dg088','Estoque'),e.lines('dg088','Shopee'),e.lines('dg088','TikTok')],['1.200',[['barbosa','1.200']],[['Mini','0']]]);
+ assert.deepEqual([e.text('dg088+a001','Estoque'),e.lines('dg088+a001','Amazon'),e.lines('dg088+a001','ML')],['500',[['kia','500']],[['fiore','500']]]);
+ assert.ok(e.cell('dg088','Shopee').classList.contains('pxa-ini'),'a célula nova mantém o recuo da 1ª conta');
+ assert.equal(e.cell('dg088','TikTok').title,'Mini · TikTok: 1 anúncio vinculado; com estoque virtual (vale o número dele, até o Estoque).');
+ assert.equal(e.row('dg088').children[0].__marca,1,'a Descrição não foi redesenhada');assert.equal(e.cell('dg088','Cor').__marca,1);
+ assert.equal(e.reads().length,2,'uma releitura só');
+ assert.equal(d.querySelector('table.pxa-grid thead').outerHTML,cab,'o cabeçalho não muda');
+});
+
+// M-809 na tela: os nomes das contas são os que o ERP manda (os do Cadastros › Contas): embaixo da plataforma, na dica,
+// no filtro Contas e no Excel. Aqui a Carrefour com "poofy" e "VR" (antes "Carrefour Poofy"/"Carrefour VR").
+test('M-809: the account names are the ones the ERP sends — under the platform, in the tip, in Contas and in the Excel',async()=>{
+ const e=await setup({prepara(f){
+  const antes=f.pxa;f.pxa=()=>{const r=antes();r.contas.push({integration_id:'cf-poofy',conta:'poofy',plataforma:'carrefour',equipe:'1'},{integration_id:'cf-vr',conta:'VR',plataforma:'carrefour',equipe:'3'});r.rows[1].contas['cf-poofy']=conta(512);return r;};
+ }}),{d,w}=e;await e.open();
+ assert.deepEqual(e.contas('Carrefour'),['poofy','VR']);
+ assert.deepEqual(e.lines('dg088+a001','Carrefour'),[['poofy','512'],['VR','—']]);
+ assert.equal(e.cell('dg088+a001','Carrefour').title,'poofy · Carrefour: 1 anúncio vinculado.');
+ e.menu('conta');
+ assert.deepEqual(e.menuLabels(),['Atlas','ATV','barbosa','fiore','kia','mega','Mini','nexus','poofy','vortan','VR']);
+ await e.only('conta',['poofy']);
+ assert.deepEqual(e.bases(),['dg088+a001']);
+ w.eval('xlsxWorkbook=(...a)=>a;xlsxDownload=(nome,a)=>{window.__planilha=a;}');d.querySelector('[data-lst-excel]').click();
+ assert.deepEqual([...w.__planilha[1]].slice(-1),['poofy · Carrefour']);
 });

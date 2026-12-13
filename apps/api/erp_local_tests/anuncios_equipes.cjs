@@ -161,7 +161,8 @@ test('Produto x Anúncio: lê pelo DaVinci e fica sem Cor, Categoria de venda e 
  for(const k of ['cor','categoria_venda','condicao'])assert.ok(!colunas.includes(k),'sem a coluna '+k);
  assert.ok(colunas.includes('sku')&&colunas.includes('categoria')&&colunas.includes('estoque')&&colunas.includes('plat_shopee'));
  const cab=[...d.querySelectorAll('table.pxa-grid thead th')].map(th=>th.textContent);
- assert.equal(cab[0],'Descrição do produto');assert.ok(cab.includes('Shopee')&&!cab.includes('Cor'));
+ assert.equal(cab[0],'Descrição','M-810');assert.ok(cab.includes('Shopee')&&!cab.includes('Cor'));
+ assert.equal(d.querySelector('#produto-anuncio-bar [data-lst-menu=equipe]'),null,'M-810: sem o filtro Equipes nesta aba');
  assert.match(d.querySelector('table.pxa-grid tbody tr').textContent,/Celular DG088 Preto/);
  // A aba de cima continua de quem a tem: voltar à Movimentação fecha as de anúncios.
  await e.aba('movimentacao');assert.equal(e.ativa(),'movimentacao');assert.equal(d.querySelector('table.pxa-grid'),null);

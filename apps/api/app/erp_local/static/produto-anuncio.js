@@ -2,10 +2,15 @@
 // M-164 (Produtos 2, 29/11/2026): a aba "Produto x Anúncio", entre Anúncios e Produtos. Uma linha por
 // produto: o SKU sem o lote de venda de cada peça (dg116.ci + dg116.sp → dg116; dg088.ci+a001.ci +
 // dg088.sp+a001.sp → dg088+a001; kit em linha própria), só os que têm algum lote ativo. Em cada uma das
-// 10 plataformas (A–Z, mesmo sem conta), uma linha por conta com anúncio "Vinculado" de algum lote:
-// a conta à esquerda e, à direita, o Estoque da linha (cada lote uma vez, o número da lista de
-// Produtos; se todos os anúncios da conta nesse produto têm estoque virtual, o maior virtual, até o
-// Estoque). Nunca soma de anúncios.
+// plataformas (A–Z, mesmo sem conta), o Estoque da linha em cada conta com anúncio "Vinculado" de algum
+// lote (cada lote uma vez, o número da lista de Produtos; se todos os anúncios da conta nesse produto têm
+// estoque virtual, o maior virtual, até o Estoque). Nunca soma de anúncios.
+// M-810 (Prévia 149, 12/12/2026): uma linha por produto. O cabeçalho tem duas linhas: na 1ª, cada
+// plataforma à vista cobre uma coluna por conta à vista dela; na 2ª, o nome de cada conta (A–Z; o do
+// Cadastros › Contas, M-809, que vem do ERP). Conta sem anúncio vinculado do produto: "—"; plataforma sem
+// conta à vista: uma coluna só, com "—". As duas linhas grudam no alto ao rolar (a moldura rola por
+// dentro) e a Descrição fica presa à esquerda. Sem o filtro Equipes (só nesta aba: a Anúncios continua
+// com ele).
 // As linhas vêm prontas do ERP, todas de uma vez (GET /api/erp-local/produto-anuncio, a cópia do
 // DaVinci com o catálogo do ERP; contrato da leva §4): a tela filtra, ordena (A–Z por Nome, como vêm) e
 // pagina. Cor, Categoria de venda e Condição vêm da MESMA fonte da lista de Produtos (POST
@@ -15,7 +20,7 @@
 // lstLayoutMenu, lstPager, os cliques data-lst-… e atualizarBotao/atualizarFaixa/atualizarAoTerminar),
 // com o estado desta aba em pxaTab. A aba só lê; o único pedido que muda alguma coisa é o do Atualizar
 // (o mesmo da aba Anúncios).
-// Título limpo (30/11/2026; product-title.js): o "Descrição do produto" da linha aparece sem a cor e sem
+// Título limpo (30/11/2026; product-title.js): a "Descrição" da linha aparece sem a cor e sem
 // AVULSO/SALVADO quando a Cor e a Condição que a própria linha MOSTRA já guardam isso — a cor só sai
 // com a coluna Cor à vista no Layout e AVULSO/SALVADO só com a coluna Condição à vista (aqui não há
 // selo); o nome inteiro (o do Bling) fica na dica da célula. A busca e a ordem continuam pelo nome
@@ -24,13 +29,14 @@
 
 const PXA_PAGE=100,PXA_NOME_WIDTH=260,PXA_COLUMNS_KEY='erp.produtos2.produto_anuncio.colunas';
 // Colunas do Layout, na ordem de fábrica, com a largura em px (a mesma do .pxa-col-… do
-// bling-layout.css). "Descrição do produto" (260px) fica fora: é sempre a primeira e fica fixa ao rolar.
+// bling-layout.css). "Descrição" (260px no mínimo; cresce até caber o nome, M-658) fica fora: é sempre a
+// primeira e fica fixa ao rolar. M-810: Estoque 80px (era 90).
 // M-775 (Prévia 144, 11/12/2026): as colunas de plataforma (uma por plataforma do cadastro Plataforma, M-756, A–Z
 // pelo Nome, mesmo sem conta; e uma por código de conta fora do cadastro) são montadas por pxaPlataformasMontar a
 // partir de pxaData.plataformas (GET /api/erp-local/produto-anuncio) ou, antes de ela chegar, do mapa do cadastro
 // (chrome.js). Até 11/12 eram as 10 fixas de ANU_PLATFORMS, montadas quando o arquivo carregava.
 const pxaColumns=[
- ...[['cor','Cor',100],['sku','Código do anúncio',160],['categoria','Categoria',140],['categoria_venda','Categoria de venda',140],['condicao','Condição',100],['estoque','Estoque',90]].map(([key,label,width])=>({key,label,width})),
+ ...[['cor','Cor',100],['sku','Código do anúncio',160],['categoria','Categoria',140],['categoria_venda','Categoria de venda',140],['condicao','Condição',100],['estoque','Estoque',80]].map(([key,label,width])=>({key,label,width})),
 ];
 // Todas abrem marcadas; a escolha fica neste navegador ({chave: true/false}), como na aba Anúncios.
 // M-775: lê TUDO o que está guardado (também a coluna de uma plataforma que ainda não chegou) e, ao gravar, mantém
@@ -45,7 +51,7 @@ function pxaColumnSet(keys,shown){
  pxaColumnShown('');for(const key of keys)pxaColumnChoice[key]=shown;
  try{localStorage.setItem(PXA_COLUMNS_KEY,JSON.stringify({...pxaColumnChoice,...Object.fromEntries(pxaColumns.map(c=>[c.key,pxaColumnShown(c.key)]))}));}catch(_){}
 }
-// M-467 (04/12/2026): a ordem da pessoa, como na aba Anúncios; o Descrição do produto fica parado no começo.
+// M-467 (04/12/2026): a ordem da pessoa, como na aba Anúncios; a Descrição fica parada no começo.
 // 11/12/2026: Cor, Categoria de venda e Condição vêm das regras do produto no DaVinci, que só o nível completo lê
 // (product-list.js, p2Rules): fora dele essas três colunas não existem (nem no Layout).
 const PXA_SO_COMPLETO=new Set(['cor','categoria_venda','condicao']);
@@ -53,11 +59,11 @@ const pxaColunasDaPessoa=()=>{pxaPlataformasMontar();return anuLeve()?pxaColumns
 const PXA_ORDEM={...ANU_ORDEM,colunas:['erp.produtos2.produto_anuncio.colunas_ordem',pxaColunasDaPessoa]};
 
 // Filtros: cada um guarda o que foi DESMARCADO (tudo marcado = sem filtro; nada marcado = nenhuma
-// linha). Plataforma, Contas e Equipes são os botões da barra; os outros, o "Filtrar" do Layout: Cor,
+// linha). Plataforma e Contas são os botões da barra (M-810: sem Equipes); os outros, o "Filtrar" do Layout: Cor,
 // Categoria, Categoria de venda e Condição (os textos da lista inteira, A–Z, e "(em branco)"), Estoque
 // e, em cada plataforma com conta, Com / Sem anúncio vinculado. Não ficam guardados.
 // M-775: os vinc_<código> das plataformas entram por pxaPlataformasMontar (com o Nome do cadastro).
-const pxaFilterNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',cor:'Cor',categoria:'Categoria',categoria_venda:'Categoria de venda',condicao:'Condição',estoque:'Estoque'};
+const pxaFilterNames={plataforma:'Plataforma',conta:'Contas',cor:'Cor',categoria:'Categoria',categoria_venda:'Categoria de venda',condicao:'Condição',estoque:'Estoque'};
 const PXA_TEXT_FILTERS=['cor','categoria','categoria_venda','condicao'];
 const pxaOff=Object.fromEntries(Object.keys(pxaFilterNames).map(k=>[k,new Set()]));
 
@@ -169,19 +175,18 @@ function pxaTextOptions(key){
 function pxaOptions(key){
  if(key==='plataforma'){pxaPlataformasMontar();return pxaPlataformas();}
  if(key==='conta')return pxaNames().map(n=>[n,n]);
- if(key==='equipe')return (Array.isArray(pxaData?.equipes)?pxaData.equipes:['1','2','3']).map(e=>[String(e),String(e)]);
  if(key==='estoque')return ANU_STOCK;
  if(key.startsWith('vinc_'))return pxaWithAccount().has(key.slice(5))?[['com','Com anúncio vinculado'],['sem','Sem anúncio vinculado']]:[];
  return pxaTextOptions(key);
 }
 
-// As contas à vista: as que passam em Plataforma, Contas e Equipes (com Equipes ligado, a conta sem
-// equipe sai, como na aba Anúncios). São as das células, as do Atualizar e as colunas do Excel.
+// As contas à vista: as que passam em Plataforma e Contas (M-810: o Equipes saiu desta aba; a cerca da
+// equipe da pessoa continua no servidor). São as colunas das contas, as do Atualizar e as do Excel.
 function pxaVisible(){
- const t=pxaTab,on=k=>lstFilterOn(t,k),plats=new Set(lstChecked(t,'plataforma')),names=new Set(lstChecked(t,'conta').map(pxaLow)),teams=new Set(lstChecked(t,'equipe'));
- return pxaAccounts().filter(a=>(!on('plataforma')||plats.has(String(a.plataforma)))&&(!on('conta')||names.has(pxaLow(a.conta)))&&(!on('equipe')||teams.has(String(a.equipe??''))));
+ const t=pxaTab,on=k=>lstFilterOn(t,k),plats=new Set(lstChecked(t,'plataforma')),names=new Set(lstChecked(t,'conta').map(pxaLow));
+ return pxaAccounts().filter(a=>(!on('plataforma')||plats.has(String(a.plataforma)))&&(!on('conta')||names.has(pxaLow(a.conta))));
 }
-// Por plataforma, as contas à vista em A–Z (a ordem das linhas na célula e das colunas do Excel).
+// Por plataforma, as contas à vista em A–Z (a ordem das colunas de conta na tela e no Excel).
 function pxaByPlatform(visible){
  const out=new Map();
  for(const a of [...visible].sort((x,y)=>String(x.conta).localeCompare(String(y.conta),'pt-BR')||pxaCmp(String(x.integration_id),String(y.integration_id)))){const id=String(a.plataforma);if(!out.has(id))out.set(id,[]);out.get(id).push(a);}
@@ -193,13 +198,13 @@ function pxaShownColumns(){
  const platOn=lstFilterOn(pxaTab,'plataforma'),plats=new Set(lstChecked(pxaTab,'plataforma'));
  return ordemLista(PXA_ORDEM).filter(c=>pxaColumnShown(c.key)&&(!c.plataforma||!platOn||plats.has(c.plataforma)));
 }
-// A lista filtrada, na ordem do ERP (A–Z por Descrição do produto). Plataforma, Contas e Equipes deixam só
+// A lista filtrada, na ordem do ERP (A–Z pela Descrição). Plataforma e Contas deixam só
 // os produtos com anúncio vinculado numa conta à vista — quando eles tiram alguma conta: desmarcar só
 // plataformas sem conta esconde a coluna e não muda as linhas.
 function pxaMatches(visible=pxaVisible(),byPlatform=pxaByPlatform(visible)){
  const t=pxaTab,rows=pxaRows(),narrowed=visible.length<pxaAccounts().length,ids=new Set(visible.map(a=>String(a.integration_id)));
  const needle=pxaNorm(pxaQuery.trim());
- const checks=Object.keys(t.off).filter(k=>!['plataforma','conta','equipe'].includes(k)&&lstFilterOn(t,k)).map(k=>[k,t.off[k]]);
+ const checks=Object.keys(t.off).filter(k=>!['plataforma','conta'].includes(k)&&lstFilterOn(t,k)).map(k=>[k,t.off[k]]);
  return rows.filter(r=>{
   if(needle&&!r.busca.includes(needle))return false;
   if(narrowed&&!Object.keys(r.contas).some(id=>ids.has(id)))return false;
@@ -211,39 +216,65 @@ function pxaMatches(visible=pxaVisible(),byPlatform=pxaByPlatform(visible)){
  });
 }
 
-// Células: a grade da aba Anúncios (.lst-grid: centradas, linha à esquerda, códigos em letra de
-// máquina, "…" com a dica, vazio "—"); o Descrição do produto à esquerda e fixo ao rolar para o lado.
+// Células: a grade da aba Anúncios (.lst-grid: centradas, códigos em letra de máquina, "…" com a dica,
+// vazio "—"); a Descrição à esquerda e fixa ao rolar para o lado.
 function pxaAccountTip(a,c){
  const n=Number(c.anuncios||0),parts=[`${String(a.conta).trim()} · ${pxaPlatformName(a.plataforma)}: ${plural(n,'anúncio vinculado','anúncios vinculados')}`];
  if(c.todos_virtual)parts.push(n===1?'com estoque virtual (vale o número dele, até o Estoque)':'todos com estoque virtual (vale o maior, até o Estoque)');
  return parts.join('; ')+'.';
 }
-function pxaCell(col,r,byPlatform){
+// As colunas fixas. O Estoque leva data-column (o pxaPintar acha a célula por ele).
+function pxaCell(col,r){
  switch(col.key){
   case 'sku':return `<td class="lst-code"${anuTip(r.lotes.length?`Lotes: ${r.lotes.join(', ')}`:'')}>${r.base?esc(r.base):ANU_DASH}</td>`;
-  case 'estoque':{const n=anuNum(r.estoque);return anuText(n===null?'':qty(n));}
-  case 'cor':case 'categoria':case 'categoria_venda':case 'condicao':return anuText(r[col.key]);
+  case 'estoque':{const n=anuNum(r.estoque),t=n===null?'':qty(n);return `<td data-column="estoque"${anuTip(t)}>${t?esc(t):ANU_DASH}</td>`;}
  }
- const lines=pxaLines(r,col.plataforma,byPlatform);
- if(!lines.length)return `<td>${ANU_DASH}</td>`;
- return `<td class="pxa-plat">${lines.map(({a,c})=>{const n=anuNum(c.numero);return `<div class="pxa-conta" data-pxa-conta="${esc(a.integration_id)}" title="${esc(pxaAccountTip(a,c))}"><span class="pxa-conta-nome">${esc(String(a.conta).trim())}</span><span class="pxa-conta-n">${n===null?ANU_DASH:qty(n)}</span></div>`;}).join('')}</td>`;
+ return anuText(r[col.key]);
 }
+// M-810: cada conta à vista é uma coluna de 72px; antes de cada plataforma, 16px de espaço no lugar da linha
+// (a 1ª coluna dela tem 88px e o recuo .pxa-ini). Plataforma sem conta à vista: uma coluna só, com "—".
+const PXA_CONTA_WIDTH=72,PXA_GRUPO_GAP=16;
+const pxaGroup=(c,byPlatform)=>byPlatform.get(c.plataforma)||[];
+const pxaSpan=(c,byPlatform)=>c.plataforma?Math.max(1,pxaGroup(c,byPlatform).length):1;
+const pxaLargura=(c,byPlatform)=>c.plataforma?PXA_GRUPO_GAP+PXA_CONTA_WIDTH*pxaSpan(c,byPlatform):c.width;
+// O número da conta (o do ERP: o Estoque da linha ou o maior virtual), com a dica; sem anúncio vinculado, "—".
+function pxaContaCell(a,r,ini){
+ const c=r.contas[a.integration_id],attrs=` class="pxa-n${ini?' pxa-ini':''}" data-pxa-conta="${esc(a.integration_id)}"`;
+ if(!c)return `<td${attrs}>${ANU_DASH}</td>`;
+ const n=anuNum(c.numero);
+ return `<td${attrs} title="${esc(pxaAccountTip(a,c))}">${n===null?ANU_DASH:qty(n)}</td>`;
+}
+function pxaGroupCells(col,r,byPlatform){
+ const contas=pxaGroup(col,byPlatform);
+ return contas.length?contas.map((a,i)=>pxaContaCell(a,r,i===0)).join(''):`<td class="pxa-n pxa-ini pxa-sem-conta">${ANU_DASH}</td>`;
+}
+const pxaContaNome=a=>String(a.conta).trim();
 // M-647: o mesmo texto salvo que Produtos, independente do Layout.
 const pxaDescriptionText=r=>String(r.nome??'')||'—';
-function pxaNameCell(r,comCor,comCondicao){
+function pxaNameCell(r){
  const nome=String(r.nome??''),titulo=pxaDescriptionText(r);
  return `<td class="lst-name pxa-nome desc-inteira"${anuTip(nome)}>${esc(titulo)}</td>`;
 }
-// M-658: mantém o helper publicado e mede todos os produtos antes de filtrar/paginar.
+// M-658: mantém o helper publicado e mede todos os produtos antes de filtrar/paginar. M-810: 260px é o mínimo.
 function pxaNomeLargura(){
  return descLargura('pxa',pxaRows().map(pxaDescriptionText),PXA_NOME_WIDTH);
 }
 function pxaTable(rows,cols,byPlatform){
- const comCor=cols.some(c=>c.key==='cor'),comCondicao=cols.some(c=>c.key==='condicao');
- const head=`<th class="lst-name pxa-nome" data-column="nome">Descrição do produto</th>${cols.map(c=>`<th data-column="${c.key}"${ordemTh(PXA_ORDEM,c.key)}>${esc(c.label)}</th>`).join('')}`;
- const body=rows.map(r=>`<tr data-pxa-row="${esc(r.base)}">${pxaNameCell(r,comCor,comCondicao)}${cols.map(c=>pxaCell(c,r,byPlatform)).join('')}</tr>`).join('')
-  ||empty(cols.length+1,pxaLoading||!pxaData&&!pxaError?'Carregando os produtos…':'Nenhum produto nesta seleção.');
- return `<div class="p2-frame p2-list-frame lst-frame" data-lst-frame><table class="p2-grid lst-grid pxa-grid"><colgroup><col class="pxa-col-nome">${cols.map(c=>`<col class="pxa-col-${c.plataforma?'plat':c.key}">`).join('')}</colgroup><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+ // Sem nenhuma plataforma à vista, o cabeçalho tem uma linha só.
+ const dois=cols.some(c=>c.plataforma),rs=dois?' rowspan="2"':'';
+ const top=`<th class="lst-name pxa-nome" data-column="nome"${rs}>Descrição</th>${cols.map(c=>c.plataforma
+  ?`<th class="pxa-grupo" data-column="${c.key}" colspan="${pxaSpan(c,byPlatform)}"${ordemTh(PXA_ORDEM,c.key)}>${esc(c.label)}</th>`
+  :`<th data-column="${c.key}"${rs}${ordemTh(PXA_ORDEM,c.key)}>${esc(c.label)}</th>`).join('')}`;
+ const contas=cols.filter(c=>c.plataforma).map(c=>{
+  const g=pxaGroup(c,byPlatform);
+  return g.length?g.map((a,i)=>`<th class="pxa-conta-th${i?'':' pxa-ini'}" data-pxa-conta="${esc(a.integration_id)}" title="${esc(`${pxaContaNome(a)} · ${pxaPlatformName(a.plataforma)}`)}">${esc(pxaContaNome(a))}</th>`).join('')
+   :`<th class="pxa-conta-th pxa-ini pxa-sem-conta">${ANU_DASH}</th>`;
+ }).join('');
+ const width=1+cols.reduce((n,c)=>n+pxaSpan(c,byPlatform),0);
+ const body=rows.map(r=>`<tr data-pxa-row="${esc(r.base)}">${pxaNameCell(r)}${cols.map(c=>c.plataforma?pxaGroupCells(c,r,byPlatform):pxaCell(c,r)).join('')}</tr>`).join('')
+  ||empty(width,pxaLoading||!pxaData&&!pxaError?'Carregando os produtos…':'Nenhum produto nesta seleção.');
+ const colgroup=`<col class="pxa-col-nome">${cols.map(c=>c.plataforma?Array.from({length:pxaSpan(c,byPlatform)},(_,i)=>`<col class="pxa-col-conta${i?'':' pxa-col-ini'}">`).join(''):`<col class="pxa-col-${c.key}">`).join('')}`;
+ return `<div class="p2-frame p2-list-frame lst-frame pxa-frame" data-lst-frame><table class="p2-grid lst-grid pxa-grid"><colgroup>${colgroup}</colgroup><thead><tr>${top}</tr>${dois?`<tr class="pxa-contas">${contas}</tr>`:''}</thead><tbody>${body}</tbody></table></div>`;
 }
 // As contas à vista no formato do atualizarBotao (o contas_visiveis da aba Anúncios).
 const pxaForAtualizar=visible=>visible.map(a=>({integration_id:a.integration_id,conta:a.conta,plataforma:a.plataforma,plataforma_nome:pxaPlatformName(a.plataforma),equipe:a.equipe??null}));
@@ -271,16 +302,43 @@ function pxaExcel(){
  const visible=pxaVisible(),byPlatform=pxaByPlatform(visible),matches=pxaMatches(visible,byPlatform);
  if(!matches.length){message('Nenhum produto nesta seleção.',true);return;}
  const cols=pxaShownColumns().flatMap(c=>c.plataforma?(byPlatform.get(c.plataforma)||[]).map(a=>({...c,conta:a.integration_id,label:`${String(a.conta).trim()} · ${pxaPlatformName(a.plataforma)}`})):c);
- const header=['Descrição do produto',...cols.map(c=>c.label)];
+ const header=['Descrição',...cols.map(c=>c.label)];
  const rows=matches.map(r=>[r.nome||'',...cols.map(c=>c.conta?anuNum(r.contas[c.conta]?.numero):pxaExcelValue(c.key,r))]);
  const widths=[PXA_NOME_WIDTH,...cols.map(c=>c.width)].map(px=>Math.max(8,Math.round(px/7)));
  xlsxDownload(`produto-x-anuncio-${localDay()}.xlsx`,xlsxWorkbook('Produto x Anúncio',header,rows,{widths}));
  message(`Planilha com ${plural(matches.length,'produto','produtos')} baixada.`);
 }
 
+// M-810: a moldura rola por dentro (as duas linhas do cabeçalho grudam no alto): a altura é a que sobra da janela
+// abaixo dela (menos a paginação), nunca menos de 320px. Cada desenho troca a tabela inteira: a rolagem para baixo
+// volta para onde estava (como a para o lado, listings-tab.js lstFrameLeft); outra página, outra busca ou outro
+// filtro voltam ao alto. A 2ª linha do cabeçalho gruda logo abaixo da 1ª (--pxa-cab1, a altura medida da 1ª).
+const PXA_ALTURA_MIN=320;
+let pxaFrameTop=0;
+// O que fica embaixo do quadro até o fim da página, medido (a paginação com as margens dela, o espaço do fim da tela e,
+// no ERP fora do DaVinci, o rodapé): o quadro cabe na janela sem a página rolar junto. De cada nível, só o que está
+// desenhado embaixo dele (o que fica ao lado, solto ou escondido não conta).
+function pxaAbaixo(frame){
+ const px=v=>parseFloat(v)||0;let soma=0;
+ for(let e=frame;e&&e.parentElement&&e.parentElement!==document.documentElement;e=e.parentElement){
+  const fim=e.getBoundingClientRect().bottom;
+  for(let s=e.nextElementSibling;s;s=s.nextElementSibling){const cs=getComputedStyle(s);if(cs.display!=='none'&&cs.position!=='absolute'&&cs.position!=='fixed'&&s.getBoundingClientRect().top>=fim-1)soma+=s.offsetHeight+px(cs.marginTop)+px(cs.marginBottom);}
+  const p=e.parentElement,cs=getComputedStyle(p);soma+=px(cs.paddingBottom)+px(cs.borderBottomWidth)+(p===document.body?0:px(cs.marginBottom));
+ }
+ return soma;
+}
+function pxaAltura(table){
+ const frame=table.closest('[data-lst-frame]');if(!frame)return;
+ const first=table.tHead?.rows[0];if(first)table.style.setProperty('--pxa-cab1',`${Math.round(first.getBoundingClientRect().height)||24}px`);
+ const top=frame.getBoundingClientRect().top+(window.scrollY||0);
+ frame.style.maxHeight=`${Math.max(PXA_ALTURA_MIN,Math.floor(window.innerHeight-top-pxaAbaixo(frame)))}px`;
+ if(pxaFrameTop)frame.scrollTop=pxaFrameTop;
+}
+document.addEventListener('scroll',e=>{const t=e.target;if(t&&t.nodeType===1&&t.matches('.pxa-frame[data-lst-frame]'))pxaFrameTop=t.scrollTop;},true);
+addEventListener('resize',()=>{const t=pxaOnTab()&&document.querySelector('table.pxa-grid');if(t)pxaAltura(t);});
 // A aba no formato de lstT() (listings-tab.js): a barra, o Layout e os cliques são os da aba Anúncios.
 const pxaTab={
- escopo:'produto_anuncio',barId:'produto-anuncio-bar',ordem:PXA_ORDEM,get columns(){return ordemLista(PXA_ORDEM);},filterNames:pxaFilterNames,off:pxaOff,
+ escopo:'produto_anuncio',barId:'produto-anuncio-bar',ordem:PXA_ORDEM,barFilters:['plataforma','conta'],get columns(){return ordemLista(PXA_ORDEM);},filterNames:pxaFilterNames,off:pxaOff,
  // O "Filtrar" do Layout: os textos, o Estoque e as plataformas com conta (sem conta: "—", sem filtro).
  get layoutFilters(){
   const out=Object.fromEntries([...PXA_TEXT_FILTERS,'estoque'].map(k=>[k,[k]]));
@@ -289,11 +347,12 @@ const pxaTab={
   return out;
  },
  options:pxaOptions,shown:pxaColumnShown,set:pxaColumnSet,
- query:()=>pxaQuery,search(value){pxaQuery=value;pxaOffset=0;if(pxaOnTab())anuRender();},
- changed(){pxaOffset=0;},page(step){pxaOffset=Math.max(0,pxaOffset+PXA_PAGE*step);},
+ query:()=>pxaQuery,search(value){pxaQuery=value;pxaOffset=0;pxaFrameTop=0;if(pxaOnTab())anuRender();},
+ changed(){pxaOffset=0;pxaFrameTop=0;},page(step){pxaOffset=Math.max(0,pxaOffset+PXA_PAGE*step);pxaFrameTop=0;},
  excel:()=>pxaExcel(),excelBusy:()=>false,excelTitle:'Baixar a lista como está (Layout, filtros e busca): uma linha por produto e uma coluna por conta, com a quantidade',
- retry(){pxaFrom=null;pxaError='';},minWidth:()=>pxaNomeLargura()+pxaShownColumns().reduce((n,c)=>n+c.width,0),
- ajustar(table){const col=table.querySelector('col.pxa-col-nome');if(col)col.style.width=`${pxaNomeLargura()}px`;},
+ retry(){pxaFrom=null;pxaError='';},
+ minWidth(){const byPlatform=pxaByPlatform(pxaVisible());return pxaNomeLargura()+pxaShownColumns().reduce((n,c)=>n+pxaLargura(c,byPlatform),0);},
+ ajustar(table){const col=table.querySelector('col.pxa-col-nome');if(col)col.style.width=`${pxaNomeLargura()}px`;pxaAltura(table);},
 };
 
 // ─── M-300 item 4 (02/12/2026): o Estoque acompanha a rota leve do saldo ─────────────────────────────
@@ -346,17 +405,19 @@ async function pxaReler(){
  pxaDerivedFrom=[];// as linhas com os textos do DaVinci (filtros, Excel) refazem na próxima vez
  if(pxaOnTab())pxaPintar(mudou);
 }
-// As células Estoque e das plataformas destas linhas, refeitas no lugar (só as que mudaram).
+// As células Estoque e das contas destas linhas, refeitas no lugar (só as que mudaram). M-810: cada uma é achada
+// pelo que ela é (data-column="estoque", data-pxa-conta="<integration_id>"), não pela posição do cabeçalho (que
+// tem duas linhas e várias colunas por plataforma).
 function pxaPintar(rows){
  const table=document.querySelector('table.pxa-grid');if(!table)return;
- const heads=[...table.querySelectorAll('thead th')].map(th=>th.dataset.column),byPlatform=pxaByPlatform(pxaVisible());
+ const contas=new Map(pxaVisible().map(a=>[String(a.integration_id),a])),estoque=pxaColumns.find(c=>c.key==='estoque');
+ const troca=(td,html)=>{const t=document.createElement('table');t.innerHTML=`<tbody><tr>${html}</tr></tbody>`;const novo=t.querySelector('td');if(novo&&novo.outerHTML!==td.outerHTML)td.replaceWith(novo);};
  for(const r of rows){
   const tr=table.querySelector(`tr[data-pxa-row="${anuSel(r.base)}"]`);if(!tr)continue;
   const linha={estoque:r.estoque,contas:r.contas&&typeof r.contas==='object'?r.contas:{}};
-  heads.forEach((key,i)=>{
-   const col=key==='estoque'||String(key).startsWith('plat_')?pxaColumns.find(c=>c.key===key):null,td=col?tr.children[i]:null;if(!td)return;
-   const t=document.createElement('table');t.innerHTML=`<tbody><tr>${pxaCell(col,linha,byPlatform)}</tr></tbody>`;
-   const novo=t.querySelector('td');if(novo&&novo.outerHTML!==td.outerHTML)td.replaceWith(novo);
-  });
+  const td=tr.querySelector(':scope>td[data-column="estoque"]');if(td&&estoque)troca(td,pxaCell(estoque,linha));
+  for(const cell of tr.querySelectorAll(':scope>td[data-pxa-conta]')){
+   const a=contas.get(cell.dataset.pxaConta);if(a)troca(cell,pxaContaCell(a,linha,cell.classList.contains('pxa-ini')));
+  }
  }
 }
