@@ -285,7 +285,7 @@ async def _vinculos(db: AsyncSession, integ: Integration) -> dict[str, str]:
             .where(ProductLink.integration_id == integ.id)
         )
     ).all()
-    return {ext: sku for ext, sku in rows}
+    return {str(ext): str(sku) for ext, sku in rows}
 
 
 async def _leituras(db: AsyncSession, integ_id) -> list[dict]:
@@ -523,10 +523,14 @@ async def test_tiktok_e_amazon(db: AsyncSession, lojas, chave, tags_contadas, li
         assert await _vinculos(db, amz) == {"dg1010.pi": "dg1010"}
     else:
         tt_links = (
-            await db.execute(
-                select(ProductLink.variation_id).where(ProductLink.integration_id == tt.id)
+            (
+                await db.execute(
+                    select(ProductLink.variation_id).where(ProductLink.integration_id == tt.id)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert tt_links == ["S1"]
         assert await _vinculos(db, amz) == {}
         assert tags_contadas["n"] == 0
@@ -540,9 +544,7 @@ async def test_tiktok_e_amazon(db: AsyncSession, lojas, chave, tags_contadas, li
 
 
 @pytest.mark.asyncio
-async def test_so_vincular_usa_o_que_ja_foi_lido_sem_chamar_a_loja(
-    db: AsyncSession, lojas, chave
-):
+async def test_so_vincular_usa_o_que_ja_foi_lido_sem_chamar_a_loja(db: AsyncSession, lojas, chave):
     """Lê a conta com a chave desligada (fica só o exato); depois, com a chave ligada, o "Só
     vincular" vincula o resto pelo que já foi lido — sem nova chamada à loja."""
     dono = await _dono(db)
@@ -766,7 +768,11 @@ async def test_vincular_ao_abrir_respeita_a_trava_de_massa(
 
 @pytest.mark.asyncio
 async def test_um_anuncio(
-    client: AsyncClient, db: AsyncSession, auth_as: Callable, make_user: Callable, chave,
+    client: AsyncClient,
+    db: AsyncSession,
+    auth_as: Callable,
+    make_user: Callable,
+    chave,
     monkeypatch,
 ):
     from app.services import atualizar_um as au
@@ -852,3 +858,42 @@ async def test_um_anuncio(
     out = r.json()
     assert out["encontrado"] is False
     assert out["message"] == "Anúncio não encontrado em nenhuma conta."
+
+
+# ───────────────────────────── o roteiro das marcas (só mostra) ─────────────────
+
+
+@pytest.mark.asyncio
+async def test_roteiro_dos_desfeitos_so_mostra(db: AsyncSession, capsys):
+    """M-814 item 4: o roteiro mostra as marcas "desfeito à mão" de chave sem vínculo e NÃO apaga
+    nenhuma (não tem opção para apagar)."""
+    from scripts import m814_desfeitos_mostrar as roteiro
+
+    dono = await _dono(db)
+    integ = await _conta(db, dono, P.ML, "atlas")
+    p = Product(user_id=dono.id, sku="dg1", name="x", stock=1, situacao="A")
+    db.add(p)
+    await db.flush()
+    db.add_all(
+        [
+            VinculoDesfeito(integration_id=integ.id, platform=P.ML, external_id="MLB1"),
+            VinculoDesfeito(integration_id=integ.id, platform=P.ML, external_id="MLB2"),
+            ProductLink(
+                user_id=dono.id,
+                product_id=p.id,
+                integration_id=integ.id,
+                platform=P.ML,
+                external_id="MLB2",
+            ),
+        ]
+    )
+    await db.commit()
+
+    linhas = await roteiro.mostrar(None, None, True, True)
+
+    assert [r["external_id"] for r in linhas] == ["MLB1"]  # o MLB2 já tem vínculo
+    saida = capsys.readouterr().out
+    assert "SEM vínculo hoje: 1" in saida and "nada foi apagado" in saida
+    assert (await db.execute(select(func.count(VinculoDesfeito.id)))).scalar() == 2
+    assert "--commit" not in (roteiro.__doc__ or "")
+    assert not any(a in roteiro.main.__code__.co_consts for a in ("--commit", "--apagar"))
