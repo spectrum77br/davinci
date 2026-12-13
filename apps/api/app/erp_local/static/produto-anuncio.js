@@ -328,7 +328,9 @@ function pxaAbaixo(frame){
  return soma;
 }
 function pxaAltura(table){
- const frame=table.closest('[data-lst-frame]');if(!frame)return;
+ pxaVigiar();
+ // A moldura escondida dentro do DaVinci (outra tela do menu à vista) mede 0: fica a altura de antes.
+ const frame=table.closest('[data-lst-frame]');if(!frame||!window.innerHeight)return;
  const first=table.tHead?.rows[0];if(first)table.style.setProperty('--pxa-cab1',`${Math.round(first.getBoundingClientRect().height)||24}px`);
  const top=frame.getBoundingClientRect().top+(window.scrollY||0);
  frame.style.maxHeight=`${Math.max(PXA_ALTURA_MIN,Math.floor(window.innerHeight-top-pxaAbaixo(frame)))}px`;
@@ -336,6 +338,20 @@ function pxaAltura(table){
 }
 document.addEventListener('scroll',e=>{const t=e.target;if(t&&t.nodeType===1&&t.matches('.pxa-frame[data-lst-frame]'))pxaFrameTop=t.scrollTop;},true);
 addEventListener('resize',()=>{const t=pxaOnTab()&&document.querySelector('table.pxa-grid');if(t)pxaAltura(t);});
+// A página mudou sem a aba ser redesenhada (o aviso do Excel aparece ou some acima do quadro, a faixa do Atualizar
+// aparece ou some na barra, a moldura escondida volta a aparecer): a altura é medida de novo no quadro seguinte. Com a
+// medida certa, a segunda volta não muda nada e para. O vigia começa no primeiro desenho da aba.
+let pxaAlturaPedida=0,pxaVigia=null;
+function pxaAlturaDeNovo(){
+ if(pxaAlturaPedida)return;
+ const medir=()=>{pxaAlturaPedida=0;const t=pxaOnTab()&&document.querySelector('table.pxa-grid');if(t)pxaAltura(t);};
+ pxaAlturaPedida=typeof requestAnimationFrame==='function'?requestAnimationFrame(medir):setTimeout(medir,0);
+}
+function pxaVigiar(){
+ if(pxaVigia||typeof ResizeObserver!=='function')return;
+ pxaVigia=new ResizeObserver(pxaAlturaDeNovo);
+ for(const id of ['notice','content']){const el=document.getElementById(id);if(el)pxaVigia.observe(el);}
+}
 // A aba no formato de lstT() (listings-tab.js): a barra, o Layout e os cliques são os da aba Anúncios.
 const pxaTab={
  escopo:'produto_anuncio',barId:'produto-anuncio-bar',ordem:PXA_ORDEM,barFilters:['plataforma','conta'],get columns(){return ordemLista(PXA_ORDEM);},filterNames:pxaFilterNames,off:pxaOff,

@@ -105,7 +105,7 @@ async function setup(opts={}){
  w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};
  w.fetch=(url,options)=>f.handle(url,options);
  // `prepara`: o dublê antes de a tela abrir; `guardado`: o que o navegador da pessoa já tinha.
- opts.prepara?.(f);for(const [k,v] of Object.entries(opts.guardado||{}))w.localStorage.setItem(k,v);
+ opts.prepara?.(f);opts.janela?.(w);for(const [k,v] of Object.entries(opts.guardado||{}))w.localStorage.setItem(k,v);
  // Um eval só (o const/let do alto dos arquivos não é visto de um segundo eval). A ponte (só do teste)
  // encurta os prazos do Atualizar.
  w.eval(code+'\n;window.__pxaTeste={tempos:atualizarTempos};');
@@ -699,6 +699,24 @@ test('M-810: the two header rows stick to the top while the frame scrolls inside
  // Outra busca também volta ao alto.
  e.type(e.bar().querySelector('[name=query]'),'z1');await wait(300);await settle();
  assert.equal(frame().scrollTop,0);
+});
+
+// M-810 (revisão de 13/12): a página muda de tamanho sem a aba ser redesenhada (o aviso do Excel ou a faixa do Atualizar
+// aparece acima do quadro): a altura é medida de novo. A moldura escondida dentro do DaVinci mede 0: fica a de antes.
+test('M-810: the frame height is measured again when the page changes size without a redraw, and kept while the frame is hidden',async()=>{
+ const vistos=[];
+ const e=await setup({filler:150,janela:w=>{w.ResizeObserver=class{constructor(cb){this.cb=cb;this.els=[];vistos.push(this);}observe(el){this.els.push(el);}};w.requestAnimationFrame=cb=>setTimeout(cb,0);}});
+ const {d,w}=e;await e.open();
+ const frame=()=>d.querySelector('.produto-anuncio-list [data-lst-frame]');
+ assert.equal(vistos.length,1,'um vigia só, criado no primeiro desenho');assert.deepEqual(vistos[0].els.map(el=>el.id),['notice','content'],'olha o aviso e o conteúdo');
+ await e.open();assert.equal(vistos.length,1,'redesenhar não cria outro');
+ assert.equal(frame().style.maxHeight,`${w.innerHeight}px`);
+ d.querySelector('main').style.paddingBottom='40px';vistos[0].cb([]);vistos[0].cb([]);await wait(10);
+ assert.equal(frame().style.maxHeight,`${w.innerHeight-40}px`,'medido de novo');
+ w.innerHeight=0;w.dispatchEvent(new w.Event('resize'));vistos[0].cb([]);await wait(10);
+ assert.equal(frame().style.maxHeight,'728px','escondida: fica a altura de antes, não os 320 do mínimo');
+ w.innerHeight=900;vistos[0].cb([]);await wait(10);
+ assert.equal(frame().style.maxHeight,'860px','apareceu de novo: mede');
 });
 
 // M-467 (04/12/2026): a ordem das colunas pelo Layout (a função comum do app.js; o arrasto está testado no ui.cjs e no

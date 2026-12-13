@@ -1041,6 +1041,8 @@ header .header-actions #product-edit-aviso.is-solto{position:fixed;z-index:95;to
 .pxa-grid .pxa-col-conta{width:72px}
 .pxa-grid .pxa-col-conta.pxa-col-ini{width:88px}
 .pxa-frame{overflow:auto}
+/* No papel (Ctrl+P) sai a lista inteira da página, sem o corte da altura da janela. */
+@media print{.pxa-frame{max-height:none!important;overflow:visible!important}}
 .pxa-grid>thead>tr>th{position:sticky;top:0;z-index:2;font-weight:700}
 .pxa-grid>thead>tr.pxa-contas>th{top:var(--pxa-cab1,24px)}
 .pxa-grid>thead>tr>th.pxa-nome{top:0;z-index:3}
