@@ -6,14 +6,16 @@
 // no topo (vale para todos, sem padrão; a linha troca), uma linha por pedido com os chamados, a
 // situação atual e os lançamentos de devolução com caixinha; o chamado sem pedido numa linha só
 // dele — e o Excluir chama a rota nova UMA LINHA POR VEZ ("Excluindo 1 de 4…").
+// M-821 (12/12/2026): o Raio-X virou a conversa (ChamadoConversa.vue), a Revisão saiu, as abas de
+// plataforma viraram o Plataforma ▾ e o "Bling" da janela virou "pedido".
 //
-// Monta o ChamadosPainel.vue DE VERDADE num DOM do jsdom (com a peça de verdade e o Raio-X de
+// Monta o ChamadosPainel.vue DE VERDADE num DOM do jsdom (com a peça de verdade e a conversa de
 // verdade), com um servidor dublê (nenhum dado real, nada de rede). Os testes do pedido que dão
 // para cobrir sem produção:
-//  (a) sem lixeira no Raio-X e na conversa; caixinha por linha; a linha abre o Raio-X, a caixinha e
-//      o "Selecionar" da Revisão não;
+//  (a) sem lixeira na conversa e no histórico; caixinha por linha; a linha abre a conversa, a
+//      caixinha, o copiar e o Msgs não;
 //  (b) + Incluir abre a janela de hoje (a busca pelo pedido);
-//  (c) marcar 2: a lixeira liga; × limpa; marcar 1 e trocar o chip (aba, cartão, etiqueta): limpa;
+//  (c) marcar 2: a lixeira liga; × limpa; marcar 1 e trocar um filtro (Plataforma, Origem, Status): limpa;
 //  (d) marcar 5 (2 do mesmo pedido, 1 de outro, 2 sem pedido): 4 linhas, uma com "2 chamados deste
 //      pedido", 2 sem situação; Excluir só liga com a situação; Cancelar não muda nada;
 //  (e) Excluir: "Excluindo 1 de 4…"; os 5 saem; uma chamada por linha (a situação uma vez por
@@ -49,6 +51,7 @@ function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
   if (nome === 'reka-ui') return new Proxy({}, { get: () => casca })
   if (nome === 'vue') return Vue
+  if (nome.endsWith('.css')) return {}
   const m = /^~\/(lib|composables)\/(.+)$/.exec(nome)
   if (!m) return require(nome)
   if (!libs.has(nome)) {
@@ -85,7 +88,7 @@ function componente(rel) {
   return { comp: mod.exports.default, fonte }
 }
 const { comp: Painel, fonte: fontePainel } = componente('../components/ChamadosPainel.vue')
-const { comp: RaioX, fonte: fonteRaioX } = componente('../components/ChamadoRaioX.vue')
+const { comp: Conversa, fonte: fonteConversa } = componente('../components/ChamadoConversa.vue')
 const { comp: Barra } = componente('../components/SelecaoLoteBarra.vue')
 const { comp: Caixa } = componente('../components/SelecaoLoteCaixa.vue')
 const { comp: Resultado } = componente('../components/SelecaoLoteResultado.vue')
@@ -95,10 +98,8 @@ const nada = { render: () => null }
 const STUBS = {
   Button: { props: ['disabled', 'size', 'variant', 'type'], setup: (p, { slots, attrs }) => () => Vue.h('button', { ...attrs, type: 'button', disabled: p.disabled }, slots.default?.()) },
   NuxtLink: { props: ['to'], setup: (_p, { slots, attrs }) => () => Vue.h('a', attrs, slots.default?.()) },
-  // A Revisão de hoje: o botão "Selecionar" (marcar Conferido/Revisar/Fixo).
-  ChamadoRevisaoSeletor: { props: ['revisao', 'disabled', 'largo'], setup: () => () => Vue.h('button', { type: 'button', 'data-revisao': '' }, 'Selecionar') },
-  ChamadosDias: nada, ChamadoServidor: nada, ChamadosIa: nada, InformarThreemaModal: nada, ObservacaoPopover: nada, ThreemaQuemRecebe: nada,
-  ChamadoRaioX: RaioX, SelecaoLoteBarra: Barra, SelecaoLoteCaixa: Caixa, SelecaoLoteResultado: Resultado,
+  ChamadoServidor: nada, ChamadosIa: nada, InformarThreemaModal: nada, ObservacaoPopover: nada, AtendimentoIconePlataforma: nada,
+  LayoutColunasMenu: nada, ChamadoConversa: Conversa, SelecaoLoteBarra: Barra, SelecaoLoteCaixa: Caixa, SelecaoLoteResultado: Resultado,
 }
 
 // ---------------------------------------------------------------- o servidor dublê
@@ -263,7 +264,9 @@ async function montar(w) {
   }
   return {
     el, $, $$, clicar, linha, caixa, marcados, contador, escolher,
-    raioAberto: () => [...el.querySelectorAll('span')].map(texto).find((t) => t.startsWith('Raio-X ·')) || null,
+    conversaAberta: () => [...el.querySelectorAll('[data-conversa] span')].map(texto).find((t) => t.startsWith('Conversa ·')) || null,
+    // os filtros da barra (o reka-ui é uma casca: as caixinhas dos menus ficam na página)
+    filtro: (s) => el.querySelector(s),
     fechar: () => { app.unmount(); el.remove() },
   }
 }
@@ -281,12 +284,12 @@ const SEM_EXCLUIR = {
 
 ;(async () => {
   // ---------------------------------------------------------------- o que saiu do código
-  assert.doesNotMatch(fonteRaioX, /Trash2|'excluir'|canDelete/, 'o Raio-X não tem mais a lixeira')
+  assert.doesNotMatch(fonteConversa, /Trash2|'excluir'|canDelete/, 'a conversa não tem a lixeira')
   assert.doesNotMatch(fontePainel, /openExcluir|confirmarExcluir|novo chamado<\/|\/excluir`/, 'a janela de um chamado e o "novo chamado" saíram')
   assert.match(fontePainel, /<SelecaoLoteCaixa :selecao="selecao" :item="row" \/>/)
 
-  // (a) caixinha por linha; a linha abre o Raio-X; a caixinha e o "Selecionar" da Revisão não;
-  //     sem lixeira no Raio-X e na conversa.
+  // (a) caixinha por linha; a linha abre a conversa; a caixinha, o copiar e o Msgs não;
+  //     sem lixeira na conversa e no histórico.
   {
     const w = mundo({ user: ADMIN })
     const t = await montar(w)
@@ -294,20 +297,22 @@ const SEM_EXCLUIR = {
     for (const c of w.chamados) assert.ok(t.caixa(c.id), `caixinha na frente de ${c.id}`)
     assert.equal(t.$('thead tr:last-child th').getAttribute('aria-label'), 'Seleção', 'a 1ª coluna é a da caixinha')
     assert.equal(t.contador(), '6 chamados · 0 selecionados')
-    await t.clicar(t.linha('c1').querySelector('td:nth-child(4)'))
-    assert.equal(t.raioAberto(), 'Raio-X · 900001', 'a linha abre o Raio-X')
-    assert.equal(document.querySelector('[title="excluir chamado e lançamentos"]'), null, 'sem lixeira no Raio-X')
+    await t.clicar(t.linha('c1').querySelector('td[data-coluna="conta"]'))
+    assert.equal(t.conversaAberta(), 'Conversa · MKT1', 'a linha abre a conversa')
+    assert.equal(document.querySelector('[title="excluir chamado e lançamentos"]'), null, 'sem lixeira na conversa')
     assert.ok(!t.$$('[data-icone="Trash2"]').some((i) => !i.closest('[data-selecao]')), 'nenhuma lixeira fora da barra')
     await t.clicar(t.caixa('c3'))
     assert.deepEqual(t.marcados(), ['c3'])
-    assert.equal(t.raioAberto(), 'Raio-X · 900001', 'a caixinha só marca: o Raio-X não trocou')
-    await t.clicar(t.linha('c3').querySelector('[data-revisao]'))
-    assert.equal(t.raioAberto(), 'Raio-X · 900001', 'o "Selecionar" da Revisão não abre o Raio-X')
+    assert.equal(t.conversaAberta(), 'Conversa · MKT1', 'a caixinha só marca: a conversa não trocou')
+    globalThis.navigator.clipboard = { writeText: async () => {} }
+    await t.clicar(t.linha('c3').querySelector('[data-acao="copiar-pedido"]'))
+    assert.equal(t.conversaAberta(), 'Conversa · MKT1', 'o copiar não abre a conversa')
     assert.deepEqual(t.marcados(), ['c3'], 'nem mexe na seleção')
-    // a conversa (o histórico): sem a lixeira do chamado
-    await t.clicar(t.linha('c1').querySelector('[title="histórico do chamado e resposta à plataforma"]'))
-    assert.ok(document.body.textContent.includes('Registrar'), 'a conversa abriu')
-    assert.equal(document.querySelector('[title="excluir chamado e lançamentos"]'), null, 'sem lixeira na conversa')
+    // o histórico (pelo Msgs): sem a lixeira do chamado, e a conversa da direita fica
+    await t.clicar(t.linha('c1').querySelector('[data-acao="msgs"]'))
+    assert.ok(document.body.textContent.includes('Registrar'), 'o histórico abriu')
+    assert.equal(t.conversaAberta(), 'Conversa · MKT1')
+    assert.equal(document.querySelector('[title="excluir chamado e lançamentos"]'), null, 'sem lixeira no histórico')
     t.fechar()
   }
 
@@ -320,14 +325,14 @@ const SEM_EXCLUIR = {
     assert.equal(texto(incluir), 'Incluir')
     assert.ok(incluir.querySelector('[data-icone="Plus"]'), '"+ Incluir"')
     assert.equal(texto(incluir.previousElementSibling), 'Atualizar', 'logo depois do Atualizar')
-    assert.equal(t.$('input[placeholder="nº Bling ou marketplace"]'), null)
+    assert.equal(t.$('input[placeholder="nº do pedido ou do marketplace"]'), null)
     await t.clicar(incluir)
-    assert.ok(t.$('input[placeholder="nº Bling ou marketplace"]'), 'abre a busca pelo pedido de hoje')
+    assert.ok(t.$('input[placeholder="nº do pedido ou do marketplace"]'), 'abre a busca pelo pedido de hoje')
     t.fechar()
   }
 
-  // (c) marcar 2: lixeira liga; × limpa; marcar 1 e trocar o chip (aba, cartão do resumo, etiqueta
-  //     da Revisão): limpa; o Atualizar também limpa.
+  // (c) marcar 2: lixeira liga; × limpa; marcar 1 e trocar um filtro (Plataforma ▾, Origem ▾,
+  //     Status ▾): limpa; o Atualizar também limpa.
   {
     const w = mundo({ user: ADMIN })
     const t = await montar(w)
@@ -340,19 +345,19 @@ const SEM_EXCLUIR = {
     await t.clicar('[data-acao="limpar-selecao"]')
     assert.deepEqual(t.marcados(), [], 'o × limpa')
     for (const chip of [
-      () => [...t.$$('button')].find((b) => texto(b).startsWith('Shopee')), // a aba da plataforma
-      () => [...t.$$('button')].find((b) => texto(b).startsWith('Análise Humano')), // o cartão do resumo
-      () => [...t.$$('button')].find((b) => /falta revisar$/.test(texto(b))), // a etiqueta da Revisão
+      () => t.filtro('[data-plataforma="shopee"]'), // Plataforma ▾ (o c1 é da Shopee: segue à vista)
+      () => t.filtro('[data-origem="vendas"]'), // Origem ▾ (desmarcar Vendas)
+      () => t.filtro('[data-status="encerrado"]'), // Status ▾ (marcar Encerrado)
     ]) {
       await t.clicar(t.caixa('c1'))
       assert.deepEqual(t.marcados(), ['c1'])
       await t.clicar(chip())
-      assert.deepEqual(t.marcados(), [], 'trocar o chip limpa')
+      assert.deepEqual(t.marcados(), [], 'trocar o filtro limpa')
       assert.equal(t.contador().endsWith('· 0 selecionados'), true)
     }
-    await t.clicar([...t.$$('button')].find((b) => texto(b).startsWith('Todas')))
+    await t.clicar(t.filtro('[data-plataforma="all"]'))
     await t.clicar(t.caixa('c2'))
-    await t.clicar([...t.$$('button')].find((b) => texto(b) === 'Atualizar'))
+    await t.clicar('[data-acao="atualizar"]')
     assert.deepEqual(t.marcados(), [], 'o Atualizar limpa')
     t.fechar()
   }
@@ -374,9 +379,10 @@ const SEM_EXCLUIR = {
     assert.equal(linhas.filter((l) => l.querySelector('[data-aviso="mesmo-pedido"]')).length, 1)
     assert.match(texto(linhas[0]), /Pedido 900001/)
     assert.match(texto(linhas[0]), /Chamados: P1, P2/)
-    assert.match(texto(linhas[0]), /Situação no Bling:\s*Problemas\s*→/)
+    assert.match(texto(linhas[0]), /Situação do pedido:\s*Problemas\s*→/)
     assert.equal(linhas.filter((l) => l.querySelector('[data-sem-situacao]')).length, 2, '2 sem situação')
-    assert.match(texto(linhas[2]), /Sem pedido no Bling · marketplace MKT4/)
+    assert.match(texto(linhas[2]), /Sem número do pedido · marketplace MKT4/)
+    assert.doesNotMatch(texto(janela()), /Bling/, 'a janela fala "pedido", não "Bling" (M-821)')
     assert.equal(linhas[2].querySelector('[data-lancamento]'), null, 'sem pedido: sem lançamentos')
     assert.equal(linhas[3].querySelector('select'), null, 'sem pedido: sem situação')
     // os lançamentos, com caixinha e o padrão de hoje (o que abre chamado vem marcado)
@@ -471,7 +477,7 @@ const SEM_EXCLUIR = {
   {
     const w = mundo({ user: ADMIN })
     const t = await montar(w)
-    await t.clicar([...t.$$('button')].find((b) => texto(b).startsWith('Shopee')))
+    await t.clicar(t.filtro('[data-plataforma="shopee"]'))
     assert.equal(t.$$('tbody tr[id^="chamado-"]').length, 5)
     assert.equal(t.contador(), '5 chamados · 0 selecionados')
     await t.clicar('[data-acao="selecionar-todos"]')
@@ -480,8 +486,8 @@ const SEM_EXCLUIR = {
     assert.equal(t.contador(), '5 chamados · 0 selecionados')
     assert.deepEqual(w.linhas, [])
     assert.equal(w.conferidos.length, 0)
-    // com um filtro da página (Status), o total é o das linhas à vista
-    await t.clicar([...t.$$('button')].find((b) => texto(b).startsWith('Encerrado')))
+    // com um filtro da página (Status sem Humano), o total é o das linhas à vista
+    await t.clicar(t.filtro('[data-status="humano"]'))
     assert.equal(t.contador(), '0 chamados · 0 selecionados')
     t.fechar()
   }

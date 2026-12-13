@@ -4,17 +4,17 @@ import {
   Bot,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Download,
   ExternalLink,
-  History,
   ImagePlus,
   Loader2,
   Mail,
   Paperclip,
   Plus,
   RotateCcw,
-  Scale,
   Search,
   Send,
   ThumbsDown,
@@ -24,46 +24,83 @@ import {
   X,
 } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
-import { REVISAO_DOT, REVISAO_FILTROS, REVISAO_ORDEM, REVISAO_PRECISA_VER, diaMes, passaNoFiltroRevisao, rotuloRevisao } from '~/lib/chamadosRevisao'
-import type { RevisaoCampos, RevisaoDia, RevisaoDias, RevisaoEstado, RevisaoMarca } from '~/lib/chamadosRevisao'
+import type { RevisaoCampos } from '~/lib/chamadosRevisao'
+import {
+  COLUNAS,
+  OPCOES_DATA,
+  STATUS_AO_ABRIR,
+  STATUS_TELA,
+  STATUS_TODOS,
+  intervaloDaData,
+  linhasExcel,
+  mostrarDoStatus,
+  nomeArquivoExcel,
+  opcoesDaColuna,
+  passaData,
+  passaFiltro,
+  rotuloStatus,
+  statusDaLinha,
+  statusFiltraNaPagina,
+  textoAtualizacao,
+  textoDaColuna,
+  type ChaveColuna,
+  type EscolhaData,
+  type Rotulos,
+  type StatusTela,
+} from '~/lib/chamadosTela'
 import { hojeISO } from '~/lib/conciliacao'
+import { caixasLigado, type OpcaoFiltro } from '~/lib/importacaoFiltros'
+import { gerarXlsx, TIPO_XLSX } from '~/lib/planilhaXlsx'
+import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { usePlataformas } from '~/composables/usePlataformas'
 import { detalheTextoLote, erroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import type { ContextoLote, DetalhesLote, RecusaLote, RespostaLote } from '~/composables/useSelecaoLote'
 import type { ComputedRef } from 'vue'
 
-// 30/09/2026: a tela virou componente pra aba Jurídico morar também em
-// Ouvidoria › Denúncia (Vinicius: "tira o jurídico do chamado e coloca nesse
-// painel"). A página /chamados só embrulha isto; `modo="juridico"` (usado em
-// /denuncia) mostra só a lista do jurídico, sem cabeçalho nem abas.
-const props = defineProps<{ modo?: 'juridico' }>()
+// 30/09/2026: a tela virou componente; a página /chamados só embrulha isto.
+// M-821 (12/12/2026, dono pelo Harry): a tela NOVA. Saíram as abas de plataforma, os cartões, a
+// Revisão inteira (barra, coluna, filtro, no histórico), o "Mostrar" com Concluídos, o "Onde agir
+// hoje"/Fixos, os Meses e o modo/janela do Jurídico (ninguém montava). Ficaram a aba IA de Chamado
+// com o "quem recebe o aviso", o histórico (pelo Msgs) e a lixeira em lote. A barra é a da
+// Financeiro › Contas: Busca | Plataforma ▾ | Contas ▾ | Origem ▾ | Status ▾ | Data ▾ | Layout ▾ |
+// Excel | Atualizar | + Incluir e, à direita, Selecionar todos | lixeira. 11 colunas sem cores; o
+// clique na linha abre a conversa inteira (ChamadoConversa.vue) no lugar do Raio-X.
+// Para o Gerente (M-823): `origens` = lista fixa (manda origens=a,b; sem o Origem ▾; com uma só, a
+// coluna Origem sai); `modo="gerente"` = sem o cabeçalho e sem a aba IA; `origensAbrir` = as
+// origens do "+ Incluir" (uma = fixa; várias = só elas).
+const props = defineProps<{
+  origens?: string[]
+  modo?: 'gerente'
+  origensAbrir?: string[]
+}>()
+const ehGerente = computed(() => props.modo === 'gerente')
 
-// Aba "Chamados" (Pós-venda): centraliza os chamados abertos nas plataformas,
-// no formato da planilha — Data | pedido bling | pedido marketplace |
-// plataforma | produto | sku | conta | status bling | origem | chamado |
-// status (+ quem falou por último) | observação | alterar status bling | valor.
+// Aba "Chamados" (Pós-venda): centraliza os chamados abertos nas plataformas.
 // O sim/não "monitoramento" saiu em 15/09 (Eduardo): o robô acompanha TODO
 // chamado de API do ML e fecha sozinho quando o claim encerra — nada a marcar.
-// 17/09 (Vinicius): o grupo "Réplica" (botão responder + réplica automática)
-// saiu da tabela — a réplica automática nunca foi ligada e a resposta manual
-// continua dentro do histórico. No lugar: Status (o que a plataforma diz do
-// chamado, e desde quando) e Última ação (quando e quem fez a última coisa no caso).
-// 19/09 (Vinicius, Chamados v2): os 13 status da coluna viraram 5, por QUEM
-// está com a bola — Análise Humano, Análise Robô, Aguard. Plataforma,
-// Encerrado (a plataforma fechou, falta uma pessoa dar lucro/prejuízo) e
-// Concluído (fechado por pessoa). Nada mais fecha sozinho: "Encerrado" é
-// estado, não fechamento. O porquê do status saiu da célula ("painel bem
-// limpo") e ficou só no tooltip do chip. No histórico entrou a "instrução pro
-// robô": recado que não vai pra plataforma — o robô lê na próxima passada.
+// 19/09 (Vinicius, Chamados v2): o Status diz QUEM está com a bola. M-821: Humano, Robô,
+// Plataforma e Encerrado (lib/chamadosTela.ts); "Concluído" não aparece mais — o fechado de vez
+// também é "Encerrado". No histórico ficou a "instrução pro robô": recado que não vai pra
+// plataforma — o robô lê na próxima passada.
 
-type Origem = 'margem' | 'logistica' | 'devolucao' | 'vendas' | 'melhor_envio'
+type Origem =
+  | 'margem' | 'logistica' | 'devolucao' | 'vendas' | 'melhor_envio'
+  | 'atendimento' | 'estoque' | 'conciliacao' | 'contas' | 'marketing' | 'juridico'
 type Canal = 'api' | 'robo' | 'manual'
 
+// As origens que uma PESSOA escolhe ao abrir o chamado (models.chamado.ORIGENS_MANUAIS).
+// M-819 (12/12/2026): + Atendimento, Estoque, Conciliação, Contas, Marketing e Jurídico.
 const ORIGENS: { value: Origem; label: string }[] = [
   { value: 'margem', label: 'Margem' },
   { value: 'logistica', label: 'Logística' },
   { value: 'devolucao', label: 'Devolução' },
   { value: 'vendas', label: 'Vendas' },
+  { value: 'atendimento', label: 'Atendimento' },
+  { value: 'estoque', label: 'Estoque' },
+  { value: 'conciliacao', label: 'Conciliação' },
+  { value: 'contas', label: 'Contas' },
+  { value: 'marketing', label: 'Marketing' },
+  { value: 'juridico', label: 'Jurídico' },
 ]
 // 13/11: atendimento do Melhor Envio entra sozinho (leitura pela API) — aparece no
 // filtro e no rótulo, mas não é origem de chamado criado à mão.
@@ -74,34 +111,13 @@ const CANAIS: { value: Canal; label: string; hint: string }[] = [
   { value: 'api', label: 'API', hint: 'mediação/disputa pela API da plataforma (ML, Shopee, TikTok)' },
   { value: 'robo', label: 'robô', hint: 'formulário/protocolo — fila do robô' },
 ]
-// Ao fechar: Logística → Resolvido ou Perdimento (célula M2 da planilha).
+// Ao encerrar: Logística → Resolvido ou Perdimento (célula M2 da planilha) aparecem primeiro.
 const FECHAMENTO: Partial<Record<Origem, string[]>> = { logistica: ['Resolvido', 'Perdimento'] }
-// Coluna Status (19/09): os 5 códigos que a API manda em `status_aba` → rótulo e
-// cor. A ordem é a do filtro. Regra do Vinicius: primeiro o robô; gente só quando
-// o robô desiste. O motivo (o porquê exato) vem em `status_aba_motivo` e só
-// aparece no tooltip do chip.
-const STATUS_ABA: { value: string; label: string; cls: string; hint: string }[] = [
-  { value: 'analise_humano', label: 'Análise Humano', cls: 'bg-red-500/15 text-red-700 dark:text-red-300', hint: 'o robô não conseguiu — precisa de gente' },
-  { value: 'analise_robo', label: 'Análise Robô', cls: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300', hint: 'a IA de Chamado ou o robô têm trabalho aqui: decidir, responder, reenviar, achar outro caminho, ou uma instrução sua' },
-  { value: 'aguard_plataforma', label: 'Aguard. Plataforma', cls: 'bg-sky-500/15 text-sky-700 dark:text-sky-300', hint: 'a bola está com a plataforma' },
-  { value: 'encerrado', label: 'Encerrado', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300', hint: 'a plataforma encerrou o caso (ou tiraram o motivo na Devoluções) — falta fechar com lucro/prejuízo' },
-  { value: 'concluido', label: 'Concluído', cls: 'bg-muted text-muted-foreground', hint: 'fechado por uma pessoa' },
-]
-const STATUS_POR_CODIGO = Object.fromEntries(STATUS_ABA.map((s) => [s.value, s]))
-// A data ao lado do chip só vale quando é uma decisão: a plataforma encerrou ou uma
-// pessoa concluiu (19/09). Nos outros três, a hora do robô desistir ou da fala não
-// ajuda (Vinicius 17/09) — a 2ª linha já diz quando foi a última resposta.
-const STATUS_COM_DATA = new Set(['encerrado', 'concluido'])
-function mostraDataStatus(row: ChamadoRow): boolean {
-  return !!row.status_aba_at && STATUS_COM_DATA.has(row.status_aba || '') && row.status_aba_at !== row.ultima_resposta_at
-}
-function statusInfo(row: ChamadoRow) {
-  return STATUS_POR_CODIGO[row.status_aba || ''] || { value: row.status_aba || '', label: row.status_aba || '—', cls: 'bg-muted text-muted-foreground', hint: '' }
-}
-// Tooltip do chip (19/09: o motivo saiu da célula — "painel bem limpo"): rótulo + porquê.
+// O porquê do status (`status_aba_motivo`) fica só na dica da célula.
 function statusTitle(row: ChamadoRow): string {
-  const info = statusInfo(row)
-  return row.status_aba_motivo ? `${info.label} — ${row.status_aba_motivo}` : `${info.label} — ${info.hint}`
+  const s = STATUS_TELA.find((x) => x.valor === statusDaLinha(row))
+  const rotulo = rotuloStatus(row)
+  return row.status_aba_motivo ? `${rotulo} — ${row.status_aba_motivo}` : s ? `${rotulo} — ${s.dica}` : rotulo
 }
 // 28/09 (Vinicius): "ml" e "mercado livre" são a mesma plataforma — a coluna
 // guarda como cada caminho gravou; a tela mostra um nome só (o filtro também).
@@ -164,6 +180,10 @@ type Mensagem = {
   // 24/09: decisão da IA de Chamado — recebe ✓/✗ no próprio histórico
   da_ia?: boolean
   avaliacao_ia?: AvaliacaoIa | null
+  // M-821 item 6 (servidor, M-819): quem falou (plataforma | robo | humano) e se é fala da
+  // conversa (a mesma regra da coluna Msgs) — o painel da conversa mostra só essas.
+  quem?: 'plataforma' | 'robo' | 'humano' | null
+  na_conversa?: boolean
 }
 type AvaliacaoIa = { certo: boolean; correcao: string | null; autor: string | null; quando: string }
 type ChamadoRow = {
@@ -201,13 +221,8 @@ type ChamadoRow = {
   resolvido: boolean
   resolvido_at: string | null
   observacao: string | null
-  // 09/11: equipes de vendas que veem o chamado (Londres / Israel / Marrocos) — coluna Equipe.
+  // 09/11: equipes de vendas que veem o chamado (Londres / Israel / Marrocos).
   equipes?: string[]
-  juridico_enviado_at?: string | null
-  juridico_enviado_por_nome?: string | null
-  juridico_obs?: string | null
-  juridico_link?: string | null
-  juridico_enviados?: string[]
   created_at: string
   updated_at: string
   mensagens_total: number
@@ -235,6 +250,13 @@ type ChamadoRow = {
   ultima_acao_tipo?: 'plataforma' | 'nos' | 'ia' | 'instrucao' | null
   ultima_acao_autor?: string | null
   ultima_acao_resumo?: string | null
+  // M-819 (servidor, 12/12/2026): o cliente do pedido, as falas da conversa (coluna Msgs), quem
+  // fez a última ação (coluna Atualização) e a conta como está em Cadastros › Contas.
+  cliente?: string | null
+  mensagens_conversa?: number
+  ultima_acao_quem?: 'plataforma' | 'robo' | 'humano' | null
+  conta_nome?: string | null
+  conta_arquivada?: boolean
   anexos_auto: Anexo[]
 } & RevisaoCampos
 type Page = { items: ChamadoRow[]; total: number; limit: number; offset: number; plataformas: string[]; contas: string[]; plataforma_totais?: Record<string, number>; pode_encerrar?: boolean }
@@ -282,12 +304,12 @@ type ExclusaoPreview = {
   lancamentos: ExclusaoLancamento[]
 }
 
-const PAGE_SIZE = 100
+// M-821: 500 por página (o máximo da rota). Status, Data, a caixinha dos marcados e o Filtrar do
+// Layout valem na página carregada; com mais páginas, a tela avisa.
+const PAGE_SIZE = 500
 
 const { api } = useApi()
 const toasts = useToasts()
-// 19/09: `isAdmin` era usado no template sem existir no script — o botão
-// "destinatários" do jurídico nunca aparecia (nem pro admin) e o typecheck acusava.
 const auth = useAuthStore()
 const isAdmin = computed(() => auth.user?.role === 'admin')
 const canEdit = useCan('chamados', 'edit')
@@ -304,13 +326,14 @@ const podeAvisoIa = computed(() => {
 const avisoIaCfgOpen = ref(false)
 const canDelete = useCan('chamados', 'delete')
 // 11/11/2026 (Vinicius): "somente eu consigo encerrar". Vem da lista (`pode_encerrar`:
-// edita e vê todas as lojas); a equipe marca Encerrar na Revisão e não vê o resolver.
+// edita e vê todas as lojas). M-821: sem ele, o painel não mostra o Encerrar.
 const podeEncerrar = ref(false)
 const canConciliacao = useCan('conciliacao', 'view')
 
 const items = ref<ChamadoRow[]>([])
 const total = ref(0)
 const plataformas = ref<string[]>([])
+const plataformaTotais = ref<Record<string, number>>({})
 const contas = ref<string[]>([])
 const situacoes = ref<string[]>([])
 const page = ref(1)
@@ -318,35 +341,45 @@ const loading = ref(false)
 const error = ref<string | null>(null)
 
 const search = ref('')
-const origemFilter = ref<'all' | Origem>('all')
+// Origem ▾ (vai ao servidor em `origens=a,b`): as DESMARCADAS (nada desmarcado = todas). Com a
+// lista fixa do Gerente (`origens`), o botão não aparece e vale a lista dele.
+const origensDesmarcadas = ref<Origem[]>([])
 const plataformaFilter = ref<'all' | string>('all')
 // Filtro por conta (Eduardo 15/09: "ex. ML Aguiar 2") — a lista segue a plataforma.
 const contaFilter = ref<'all' | string>('all')
-const mostrar = ref<'abertos' | 'resolvidos' | 'todos'>('abertos')
-// Filtro pela coluna Status — na página carregada (o status é calculado na listagem).
-const statusFilter = ref<'all' | string>('all')
-// 05/11/2026: coluna Revisão. Filtro também na página carregada; `ordemRevisao` é a
-// posição de cada linha calculada no carregamento — marcar não faz a linha pular.
-const revisaoFilter = ref<'all' | string>('all')
-const ordemRevisao = ref(new Map<string, number>())
-const plataformaTotais = ref<Record<string, number>>({})
-// Raio-X: o chamado aberto no painel da direita (por id, sobrevive ao replaceRow).
-const raioId = ref<string | null>(null)
-// Painel Dias: os números e o dia clicado, que filtra a tabela nos que faltaram.
-const diasRevisao = ref<RevisaoDias | null>(null)
-const diaEscolhido = ref<RevisaoDia | null>(null)
-// Aba Jurídico (Eduardo 04/09): tudo que foi encaminhado ao jurídico, aberto ou resolvido.
-// 24/09 (Vinicius): aba IA de Chamado — o cérebro ganha nome e lugar (liga/desliga,
-// manual "quando acontecer isso, faça isso", o que ela decidiu). `?tab=ia` abre nela.
-const tab = ref<'chamados' | 'juridico' | 'ia'>(props.modo === 'juridico' ? 'juridico' : useRoute().query.tab === 'ia' ? 'ia' : 'chamados')
+// Status ▾: os marcados. Abre com Humano, Robô e Plataforma; com Encerrado, a lista pede também os
+// fechados de vez (mostrar=todos).
+const statusMarcados = ref<StatusTela[]>([...STATUS_AO_ABRIR])
+const mostrar = computed(() => mostrarDoStatus(statusMarcados.value))
+// Data ▾ (uma escolha) — na página carregada, pela coluna Data.
+const escolhaData = ref<EscolhaData>('todas')
+const periodoDe = ref<string>(`${hojeISO().slice(0, 7)}-01`)
+const periodoAte = ref<string>(hojeISO())
+const periodoInvalido = computed(() => escolhaData.value === 'periodo' && (!periodoDe.value || !periodoAte.value || periodoDe.value > periodoAte.value))
+const intervaloData = computed(() => intervaloDaData(escolhaData.value, hojeISO(), periodoDe.value, periodoAte.value))
+function escolherData(e: EscolhaData, ev?: Event) {
+  // A caixa marcada não desmarca sozinha: sempre há uma escolha.
+  if (ev?.target) (ev.target as HTMLInputElement).checked = true
+  escolhaData.value = e
+}
+// Só administrador: os chamados que a equipe marcou "Encerrar" na Revisão antiga (revisao_tipo
+// 'encerrar'). Só lê — ninguém marca de novo; a caixinha some quando não sobra nenhum.
+const soMarcadosEncerrar = ref(false)
+const marcadosEncerrar = computed(() => items.value.filter((r) => !r.resolvido && r.revisao_tipo === 'encerrar'))
+watch(() => marcadosEncerrar.value.length, (n) => { if (!n) soMarcadosEncerrar.value = false })
+// A conversa aberta no painel da direita (por id, sobrevive ao replaceRow).
+const conversaId = ref<string | null>(null)
+// Aba IA de Chamado (24/09, Vinicius): `?tab=ia` abre nela. No Gerente não há a aba.
+const rota = useRoute()
+const tab = ref<'chamados' | 'ia'>(!ehGerente.value && rota.query.tab === 'ia' ? 'ia' : 'chamados')
 
 // Chegando com ?search=... (link da coluna Chamado em Devoluções): abre já
-// filtrado pelo pedido e mostrando abertos E resolvidos — sem isso um chamado
-// resolvido ficaria escondido pelo filtro padrão "abertos".
-const _searchQuery = useRoute().query.search
+// filtrado pelo pedido e com os 4 Status — sem isso um chamado encerrado
+// ficaria escondido.
+const _searchQuery = ehGerente.value ? undefined : rota.query.search
 if (typeof _searchQuery === 'string' && _searchQuery.trim()) {
   search.value = _searchQuery.trim()
-  mostrar.value = 'todos'
+  statusMarcados.value = [...STATUS_TODOS]
 }
 
 const addOpen = ref(false)
@@ -360,60 +393,33 @@ const busy = ref<Set<string>>(new Set())
 const rowSaveQueue = new Map<string, Promise<void>>()
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
-// Resumo no topo (Vinicius 18/09: "quantidade de chamados igual tem nos outros
-// painéis, a soma deles"). O total vem do servidor (todos os filtros, todas as
-// páginas); os grupos juntam os status da coluna Status por quem está com a
-// bola e são contados na página carregada — como o filtro de status, porque o
-// status é calculado na listagem. Clicar num card filtra por ele.
-type ResumoGrupo = { key: string; label: string; cor: string; hint: string }
-// 19/09: um card por status (a chave É o código de `status_aba`). "Concluído" só
-// aparece quando o select "mostrar" traz os concluídos — em "abertos" seria sempre 0.
-// 05/11: o número leva a cor do chip do Status.
-const RESUMO_GRUPOS: ResumoGrupo[] = [
-  { key: 'analise_humano', label: 'Análise Humano', cor: 'text-red-600 dark:text-red-400', hint: 'o robô não conseguiu — precisa de gente' },
-  { key: 'analise_robo', label: 'Análise Robô', cor: 'text-indigo-700 dark:text-indigo-300', hint: 'a IA de Chamado ou o robô têm trabalho aqui' },
-  { key: 'aguard_plataforma', label: 'Aguard. Plataforma', cor: 'text-sky-700 dark:text-sky-300', hint: 'a bola está com a plataforma' },
-  { key: 'encerrado', label: 'Encerrado', cor: 'text-amber-700 dark:text-amber-300', hint: 'a plataforma encerrou — falta fechar com lucro/prejuízo' },
-]
-const RESUMO_CONCLUIDO: ResumoGrupo = { key: 'concluido', label: 'Concluído', cor: '', hint: 'fechado por uma pessoa' }
-// Mais de uma página: os grupos e a divisão por origem só enxergam a página carregada.
-const resumoParcial = computed(() => items.value.length < total.value)
-const resumoTotalLabel = computed(() => mostrar.value === 'abertos' ? 'Chamados abertos' : mostrar.value === 'resolvidos' ? 'Chamados concluídos' : 'Chamados')
-const resumoPorOrigem = computed(() => {
-  const partes = ORIGENS_TODAS.map((o) => ({ label: o.label, n: items.value.filter((r) => r.origem === o.value).length })).filter((x) => x.n > 0)
-  if (!partes.length) return ''
-  const texto = partes.map((x) => `${x.label} ${x.n}`).join(' · ')
-  return resumoParcial.value ? `nesta página: ${texto}` : texto
-})
-const resumoGrupos = computed(() => {
-  const grupos = mostrar.value === 'abertos' ? RESUMO_GRUPOS : [...RESUMO_GRUPOS, RESUMO_CONCLUIDO]
-  return grupos.map((g) => ({
-    ...g,
-    n: items.value.filter((r) => r.status_aba === g.key).length,
-    hint: resumoParcial.value ? `${g.hint} (nesta página)` : g.hint,
-  }))
-})
-function filtrarGrupo(key: string) {
-  statusFilter.value = statusFilter.value === key ? 'all' : key
-}
-// Filtro da coluna Status (um código; o card do resumo usa o mesmo filtro).
-const visiveis = computed(() => {
-  const f = statusFilter.value
-  const faltaram = diaEscolhido.value ? new Set(diaEscolhido.value.faltaram) : null
-  const linhas = items.value.filter((r) => (f === 'all' || r.status_aba === f) && passaNoFiltroRevisao(r.revisao_estado, revisaoFilter.value) && (!faltaram || faltaram.has(r.id)))
-  if (mostrar.value !== 'abertos') return linhas
-  const ordem = ordemRevisao.value
-  return [...linhas].sort((a, b) => (ordem.get(a.id) ?? 1) - (ordem.get(b.id) ?? 1))
-})
 
-// ----------------------------------------------------------------- abas de plataforma
-// Temu (26/11/2026): sem API de reclamação — o chamado é registrado à mão (Novo
-// chamado, pelo nº do pedido) e a equipe acompanha a "Resgates em andamento" no
-// Seller Center. A aba aparece sozinha quando houver o primeiro chamado Temu.
-// M-771 (11/12/2026): a chave da aba é o código (o servidor manda as opções e os totais por código);
-// o rótulo é o Nome do cadastro. Ordem: a do cadastro, depois o Melhor Envio, depois o que está fora
-// (na ordem do servidor, A–Z), como antes. Só aparece aba com chamado ou a escolhida.
-const plataformaAbas = computed(() => {
+// ----------------------------------------------------------------- origens (Origem ▾ e Incluir)
+const MANUAIS = new Set<string>(ORIGENS.map((o) => o.value))
+const TODAS_ORIGENS = new Set<string>(ORIGENS_TODAS.map((o) => o.value))
+// As origens que vão ao servidor: a lista fixa do Gerente (nunca "todas" quando nenhuma vale) ou as
+// marcadas no Origem ▾; null = sem filtro.
+const origensDaLista = computed<string | null>(() => {
+  if (props.origens) return props.origens.filter((o) => TODAS_ORIGENS.has(o)).join(',')
+  if (!origensDesmarcadas.value.length) return null
+  return ORIGENS_TODAS.filter((o) => !origensDesmarcadas.value.includes(o.value)).map((o) => o.value).join(',')
+})
+function marcarOrigem(o: Origem, sim: boolean) {
+  const resto = origensDesmarcadas.value.filter((x) => x !== o)
+  origensDesmarcadas.value = sim ? resto : [...resto, o]
+}
+// "+ Incluir": as origens que a pessoa escolhe aqui (Gerente: só as da área; uma = fixa).
+const origensDoIncluir = computed(() => {
+  if (!props.origensAbrir) return ORIGENS
+  return ORIGENS.filter((o) => props.origensAbrir!.includes(o.value))
+})
+const origemFixaDoIncluir = computed<Origem | ''>(() => (origensDoIncluir.value.length === 1 ? origensDoIncluir.value[0].value : ''))
+const podeIncluir = computed(() => canEdit.value && origensDoIncluir.value.length > 0)
+
+// ----------------------------------------------------------------- Plataforma ▾ e Contas ▾
+// M-771 (11/12/2026): a chave é o código (o servidor manda as opções e os totais por código); o
+// rótulo é o Nome do cadastro. Ordem: a do cadastro, depois o Melhor Envio, depois o que está fora.
+const plataformaOpcoes = computed(() => {
   const totais = plataformaTotais.value
   const posicao = (p: string): [number, number] => {
     const k = nomePlataforma(p)
@@ -426,122 +432,139 @@ const plataformaAbas = computed(() => {
     .sort((a, b) => { const [fa, oa] = posicao(a.value); const [fb, ob] = posicao(b.value); return fa - fb || oa - ob })
 })
 const plataformaTotal = computed(() => Object.values(plataformaTotais.value).reduce((s, n) => s + n, 0))
-
-// ----------------------------------------------------------------- revisão do dia
-const hojeRotulo = computed(() => diaMes(hojeISO()))
-const revisaoResumo = computed(() => {
-  const n = (estados: RevisaoEstado[]) => items.value.filter((r) => estados.includes(r.revisao_estado)).length
-  const revisar = n(['revisar'])
-  const conferido = n(['conferido'])
-  const fixo = n(['fixo'])
-  const encerrar = n(['encerrar'])
-  return { prazos: n(REVISAO_PRECISA_VER), falta: n(['falta']), revisar, conferido, fixo, encerrar, feitos: revisar + conferido + fixo + encerrar, total: items.value.length }
+// Contas ▾: as contas que o servidor mandou, com o "procurar" do menu.
+const contaBusca = ref('')
+const contasDoMenu = computed(() => {
+  const q = contaBusca.value.trim().toLowerCase()
+  return q ? contas.value.filter((c) => c.toLowerCase().includes(q)) : contas.value
 })
-const revisaoPct = computed(() => (revisaoResumo.value.total ? (revisaoResumo.value.feitos / revisaoResumo.value.total) * 100 : 0))
-const revisaoPills = computed(() => {
-  const r = revisaoResumo.value
-  return [
-    { key: 'prazos', n: r.prazos, label: r.prazos === 1 ? 'prazo pra ver' : 'prazos pra ver', dot: REVISAO_DOT.prazo_vencido },
-    { key: 'falta', n: r.falta, label: 'falta revisar', dot: REVISAO_DOT.falta },
-    { key: 'revisar', n: r.revisar, label: 'revisar', dot: REVISAO_DOT.revisar },
-    { key: 'encerrar', n: r.encerrar, label: 'pra encerrar', dot: REVISAO_DOT.encerrar },
-    { key: 'conferido', n: r.conferido, label: 'conferido', dot: REVISAO_DOT.conferido },
-    { key: 'fixo', n: r.fixo, label: 'fixo com data', dot: REVISAO_DOT.fixo },
-  ]
-})
-function filtrarRevisao(key: string) {
-  revisaoFilter.value = revisaoFilter.value === key ? 'all' : key
-}
+// O botão do menu fica azul quando o filtro dele está ligado (o molde da Financeiro › Contas).
+const CLS_FILTRO_LIGADO = 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground'
 
-// Painel "Onde agir hoje": os prazos um a um (Abrir), o resto em grupos (Ver).
-type AgirItem = { chave: string; titulo: string; detalhe: string; dot: string; acao: string; row?: ChamadoRow; status?: string; revisao?: string }
-const TITULO_PRAZO: Partial<Record<RevisaoEstado, string>> = { prazo_hoje: 'Prazo chegou hoje', respondeu: 'Plataforma respondeu' }
-const agirItens = computed<AgirItem[]>(() => {
-  const prazos = items.value
-    .filter((r) => REVISAO_PRECISA_VER.includes(r.revisao_estado))
-    .sort((a, b) => REVISAO_PRECISA_VER.indexOf(a.revisao_estado) - REVISAO_PRECISA_VER.indexOf(b.revisao_estado) || (b.revisao_ate || '').localeCompare(a.revisao_ate || ''))
-    .map((r) => ({
-      chave: r.id,
-      titulo: `${TITULO_PRAZO[r.revisao_estado] || `Prazo venceu ${diaMes(r.revisao_ate)}`} · ${r.pedido_bling || r.pedido_marketplace || 'chamado'}`,
-      detalhe: [r.conta, r.revisao_motivo].filter(Boolean).join(' · '),
-      dot: REVISAO_DOT.prazo_vencido,
-      acao: 'Abrir',
-      row: r,
-    }))
-  const faltam = (status: string) => items.value.filter((r) => r.revisao_estado === 'falta' && r.status_aba === status).length
-  const grupos: AgirItem[] = [
-    { chave: 'analise_humano', titulo: `Análise Humano · ${faltam('analise_humano')} sem revisão hoje`, detalhe: 'o robô não conseguiu — precisa de gente', dot: 'bg-red-600', acao: 'Ver', status: 'analise_humano', revisao: 'falta' },
-    { chave: 'encerrado', titulo: `Encerrado · ${faltam('encerrado')} sem revisão hoje`, detalhe: 'falta fechar com lucro/prejuízo', dot: 'bg-amber-600', acao: 'Ver', status: 'encerrado', revisao: 'falta' },
-    { chave: 'revisar', titulo: `Revisar · ${revisaoResumo.value.revisar} esperando o robô`, detalhe: 'olhar de novo antes de fechar o dia', dot: 'bg-amber-600', acao: 'Ver', status: 'all', revisao: 'revisar' },
-    { chave: 'aguard_plataforma', titulo: `Aguard. Plataforma · ${faltam('aguard_plataforma')} sem revisão hoje`, detalhe: 'ver se a plataforma respondeu', dot: 'bg-sky-600', acao: 'Ver', status: 'aguard_plataforma', revisao: 'falta' },
-    { chave: 'analise_robo', titulo: `Análise Robô · ${faltam('analise_robo')} sem revisão hoje`, detalhe: 'ver se o robô agiu', dot: 'bg-indigo-600', acao: 'Ver', status: 'analise_robo', revisao: 'falta' },
-  ]
-  // 11/11: o que a equipe deu por resolvido vem logo depois dos prazos pra quem conclui.
-  if (podeEncerrar.value) {
-    grupos.unshift({ chave: 'encerrar', titulo: `Encerrar · ${revisaoResumo.value.encerrar} ${revisaoResumo.value.encerrar === 1 ? 'marcado' : 'marcados'} pela equipe`, detalhe: 'conferir e encerrar com lucro/prejuízo', dot: REVISAO_DOT.encerrar, acao: 'Ver', status: 'all', revisao: 'encerrar' })
-  }
-  const contagem: Record<string, number> = { revisar: revisaoResumo.value.revisar, encerrar: revisaoResumo.value.encerrar }
-  return [...prazos, ...grupos.filter((g) => (g.chave in contagem ? contagem[g.chave] : faltam(g.chave)) > 0)]
-})
-const fixosItens = computed(() =>
-  items.value
-    .filter((r) => r.revisao_estado === 'fixo')
-    .sort((a, b) => (a.revisao_ate || '').localeCompare(b.revisao_ate || '')),
-)
-function agir(item: AgirItem) {
-  if (item.row) {
-    abrirRaio(item.row)
-    nextTick(() => document.getElementById(`chamado-${item.row!.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }))
-    return
-  }
-  statusFilter.value = item.status || 'all'
-  revisaoFilter.value = item.revisao || 'all'
+// ----------------------------------------------------------------- Status ▾
+function marcarStatus(s: StatusTela, sim: boolean) {
+  const resto = statusMarcados.value.filter((x) => x !== s)
+  statusMarcados.value = sim ? STATUS_TODOS.filter((x) => resto.includes(x) || x === s) : resto
 }
+const statusLigado = computed(() => statusFiltraNaPagina(statusMarcados.value))
+// Os 3 de quando a tela abre (Humano, Robô, Plataforma): o botão não acende.
+const statusNoPadrao = computed(() => statusMarcados.value.length === STATUS_AO_ABRIR.length && STATUS_AO_ABRIR.every((s) => statusMarcados.value.includes(s)))
 
-// ----------------------------------------------------------------- Raio-X
-const raioRow = computed(() => items.value.find((r) => r.id === raioId.value) || null)
-function abrirRaio(row: ChamadoRow) {
-  raioId.value = raioId.value === row.id ? null : row.id
+// ----------------------------------------------------------------- Layout ▾ (colunas, ordem, Filtrar)
+function origemLabel(o: string | null | undefined): string {
+  return ORIGENS_TODAS.find((x) => x.value === o)?.label || o || ''
 }
+const ROTULOS: Rotulos = { plataforma: (p) => rotuloPlataforma(p), origem: (o) => origemLabel(o) }
+// No Gerente com uma origem só, a coluna Origem sai (todas as linhas teriam a mesma).
+const colunasDaTela = computed(() => (props.origens && props.origens.length === 1 ? COLUNAS.filter((c) => c.chave !== 'origem') : COLUNAS))
+const ordem = useOrdemColunas(colunasDaTela, { chave: ehGerente.value ? null : 'chamados.colunasOrdem' })
+const colunasOrdenadas = ordem.lista
+const colunasOcultas = ref<string[]>([])
+const CHAVE_OCULTAS = 'chamados.colunasOcultas'
+onMounted(() => {
+  if (ehGerente.value) return
+  try {
+    const guardadas = (localStorage.getItem(CHAVE_OCULTAS) ?? '').split(',')
+    colunasOcultas.value = guardadas.filter((chave) => COLUNAS.some((c) => c.chave === chave))
+  } catch { /* sem armazenamento: tudo à vista */ }
+  watch(colunasOcultas, (v) => {
+    try { localStorage.setItem(CHAVE_OCULTAS, v.join(',')) } catch { /* só nesta visita */ }
+  })
+})
+const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => !colunasOcultas.value.includes(c.chave)))
+// O Filtrar guarda as caixas DESMARCADAS de cada coluna (tudo marcado = sem filtro).
+const filtros = reactive<Record<string, string[]>>({})
+const opcoesLayout = computed(() => Object.fromEntries(
+  colunasDaTela.value.map((c) => [c.chave, opcoesDaColuna(items.value, c.chave, ROTULOS)]),
+) as Record<string, OpcaoFiltro[]>)
+function filtrar(coluna: string, desmarcados: string[]) {
+  filtros[coluna] = desmarcados
+}
+const filtroLayoutLigado = computed(() => colunasDaTela.value.some((c) => caixasLigado(filtros[c.chave], opcoesLayout.value[c.chave] ?? [])))
+
+// As linhas à vista: Status (ou a caixinha dos marcados para encerrar, que mostra todos eles),
+// Data e o Filtrar de cada coluna — tudo na página carregada.
+const visiveis = computed(() => {
+  const i = intervaloData.value
+  return items.value.filter((r) => {
+    if (soMarcadosEncerrar.value) {
+      if (r.resolvido || r.revisao_tipo !== 'encerrar') return false
+    } else {
+      const s = statusDaLinha(r)
+      if (!s || !statusMarcados.value.includes(s)) return false
+    }
+    if (!passaData(r.data, i)) return false
+    return colunasDaTela.value.every((c) => passaFiltro(r, c.chave, filtros[c.chave], ROTULOS))
+  })
+})
+// Os filtros que valem só na página carregada (o total do servidor não sabe deles).
+const filtroNaPagina = computed(() => statusLigado.value || soMarcadosEncerrar.value || escolhaData.value !== 'todas' || filtroLayoutLigado.value)
 function limparFiltros() {
-  diaEscolhido.value = null
   search.value = ''
-  origemFilter.value = 'all'
+  origensDesmarcadas.value = []
   plataformaFilter.value = 'all'
   contaFilter.value = 'all'
-  statusFilter.value = 'all'
-  revisaoFilter.value = 'all'
+  statusMarcados.value = [...STATUS_AO_ABRIR]
+  escolhaData.value = 'todas'
+  soMarcadosEncerrar.value = false
+  for (const k of Object.keys(filtros)) delete filtros[k]
 }
-function escolherDia(dia: RevisaoDia) {
-  diaEscolhido.value = diaEscolhido.value?.dia === dia.dia ? null : dia
-  statusFilter.value = 'all'
-  revisaoFilter.value = 'all'
+
+// ----------------------------------------------------------------- Excel
+function exportarExcel() {
+  if (!visiveis.value.length) return
+  const bytes = gerarXlsx(linhasExcel(visiveis.value, colunasVisiveis.value, ROTULOS), 'Chamados')
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: TIPO_XLSX }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = nomeArquivoExcel(hojeISO())
+  a.click()
+  URL.revokeObjectURL(url)
 }
-const diaResumo = computed(() => {
-  const d = diaEscolhido.value
-  if (!d) return null
-  const abertos = new Set(items.value.map((r) => r.id))
-  const naLista = d.faltaram.filter((id) => abertos.has(id)).length
-  return { titulo: `Faltaram em ${diaMes(d.dia)}: ${d.faltaram.length} ${d.faltaram.length === 1 ? 'chamado' : 'chamados'}`, concluidos: d.faltaram.length - naLista }
-})
-function statusLabelDe(codigo: string): string {
-  return STATUS_POR_CODIGO[codigo]?.label || codigo
-}
-async function carregarDias() {
+
+// ----------------------------------------------------------------- copiar o pedido marketplace
+// Cairo 06/11: usam esse número pra procurar. O ícone é o "copiar" do ERP (chrome.js).
+const ICONE_COPIAR = 'M9 9h11v11H9zM5 15H4V4h11v1'
+async function copiarPedido(row: ChamadoRow) {
+  const numero = (row.pedido_marketplace || '').trim()
+  if (!numero) return
   try {
-    diasRevisao.value = await api<RevisaoDias>('/api/chamados/dias')
+    await navigator.clipboard.writeText(numero)
+    toasts.success('Pedido copiado', numero)
   } catch {
-    diasRevisao.value = null
+    window.prompt('Pedido marketplace', numero)
   }
 }
-async function fecharDia(dia: RevisaoDia, method: 'POST' | 'DELETE') {
+
+// ----------------------------------------------------------------- a conversa (painel da direita)
+const conversaRow = computed(() => items.value.find((r) => r.id === conversaId.value) || null)
+const conversa = reactive({ id: null as string | null, mensagens: [] as Mensagem[], carregando: false, erro: null as string | null })
+async function carregarConversa(id: string) {
+  conversa.id = id
+  conversa.carregando = true
+  conversa.erro = null
   try {
-    await api(`/api/chamados/dias/${dia.dia}/fechar`, { method })
-    await carregarDias()
+    const msgs = await api<Mensagem[]>(`/api/chamados/${id}/mensagens`)
+    if (conversa.id === id) conversa.mensagens = msgs
   } catch (e: any) {
-    toasts.error(method === 'POST' ? 'Não foi possível fechar o dia' : 'Não foi possível reabrir o dia', apiError(e))
+    if (conversa.id === id) { conversa.mensagens = []; conversa.erro = apiError(e) }
+  } finally {
+    if (conversa.id === id) conversa.carregando = false
   }
 }
+function abrirConversa(row: ChamadoRow) {
+  if (conversaId.value === row.id) {
+    conversaId.value = null
+    return
+  }
+  conversaId.value = row.id
+  conversa.mensagens = []
+  void carregarConversa(row.id)
+}
+function resumoDaConversa(row: ChamadoRow): string {
+  return [rotuloPlataforma(row.plataforma), row.conta_nome || row.conta, origemLabel(row.origem), rotuloStatus(row)].filter(Boolean).join(' · ')
+}
+
 // ----------------------------------------------------------------- botão Atualizar
 // 09/11/2026 (Vinicius): o Recarregar "não fazia nada" (só relia a lista, sem aviso)
 // e virou Atualizar: pede às plataformas, pela API, a leitura de todos os chamados (a
@@ -564,7 +587,7 @@ function qtd(n: number, um: string, varios: string): string {
   return `${n} ${n === 1 ? um : varios}`
 }
 async function recarregarLista() {
-  await Promise.all([load(), carregarDias()])
+  await load()
 }
 async function esperarLeitura(jobId: string): Promise<AtualizarAndamento> {
   const limite = Date.now() + 20 * 60_000
@@ -630,13 +653,6 @@ async function atualizarTudo() {
   }
 }
 
-// Marcar várias linhas seguidas: o painel relê uma vez só, quando a pessoa para.
-let diasTimer: ReturnType<typeof setTimeout> | null = null
-function atualizarDias() {
-  if (diasTimer) clearTimeout(diasTimer)
-  diasTimer = setTimeout(carregarDias, 800)
-}
-
 // Botão Conciliação do histórico (05/11): a Conciliação acha o pedido em todas as lojas
 // da aba e vai pra loja dele — o nome da loja no chamado não é o mesmo de lá.
 // M-771: a chave é o código e a aba da Conciliação é o próprio código; continuam só as 5 que têm
@@ -649,9 +665,9 @@ function linkConciliacao(row: ChamadoRow) {
   return { path: '/conciliacao', query: { visao: 'pedidos', tab: aba, loja: 'todas', q: row.pedido_bling } }
 }
 
-// Coluna Última ação (09/11/2026, era "Últ. resposta"): a última coisa FEITA no caso —
-// a plataforma ou nós falando, a instrução de uma pessoa ou a IA de Chamado agindo na
-// tela. Sem nada disso, a data do status (Encerrado/Concluído).
+// 09/11/2026 (era a coluna "Última ação"; M-821: a coluna Atualização mostra "dd/mm hh:mm |
+// Robô/Humano/Plataforma" e isto vai na dica dela): a última coisa FEITA no caso — a plataforma
+// ou nós falando, a instrução de uma pessoa ou a IA de Chamado agindo na tela.
 // A coluna é estreita: "Mercado Livre" no texto (o autor gravado, ex. "Mercado Livre" ou "Bruna ·
 // atendente Mercado Livre") vira o Nome do ml no cadastro (hoje "ML", como antes), na caixa em que
 // veio. M-771: o Nome vem do cadastro, então renomear o ml muda a coluna junto com as abas.
@@ -672,27 +688,22 @@ function ultimaTexto(row: ChamadoRow): string {
     return `${quando} · ${abreviarMercadoLivre(quemFalou(row, direcao, row.ultima_acao_autor))}`
   }
   if (row.ultima_resposta_at) return `${fmtCurto(row.ultima_resposta_at)} · ${abreviarMercadoLivre(quemRespondeu(row))}`
-  return mostraDataStatus(row) ? fmtCurto(row.status_aba_at) : '—'
+  return textoAtualizacao(row) || '—'
 }
-// O balão da coluna: o que foi feito (o começo do texto da IA ou da instrução).
+// A dica da coluna Atualização: quem e o que foi feito (o começo do texto da IA ou da instrução).
 function ultimaTitulo(row: ChamadoRow): string {
   const base = ultimaTexto(row)
   const resumo = (row.ultima_acao_resumo || '').trim()
   return resumo ? `${base}\n${resumo}` : base
 }
-const rangeStart = computed(() => (total.value === 0 ? 0 : (page.value - 1) * PAGE_SIZE + 1))
-const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
 
 const sheetInputClass = 'h-7 w-full rounded-none border-0 bg-transparent px-1 text-xs focus:bg-background focus:outline-none focus:ring-1 focus:ring-primary disabled:cursor-default disabled:opacity-70'
 const sheetSelectClass = `${sheetInputClass} cursor-pointer`
 
 const ERROS: Record<string, string> = {
-  estoque_conferindo: 'a entrada no estoque do Bling de um desses lançamentos ainda está sendo conferida — espere até 10 min',
-  estoque_estorno_sem_confirmacao: 'o estorno de um desses lançamentos pode ter saído no Bling — confira o extrato e use "Estorno já saiu" em Devoluções antes de excluir',
+  estoque_conferindo: 'a entrada no estoque de um desses lançamentos ainda está sendo conferida — espere até 10 min',
+  estoque_estorno_sem_confirmacao: 'o estorno de um desses lançamentos pode já ter saído do estoque — confira o extrato e use "Estorno já saiu" em Devoluções antes de excluir',
   chamado_not_found: 'chamado não encontrado',
-  revisao_data_invalida: 'escolha uma data depois de hoje',
-  revisao_motivo_vazio: 'escreva o motivo',
-  revisao_chamado_concluido: 'chamado concluído não entra na revisão do dia',
   chamado_pedido_nao_encontrado: 'pedido não encontrado no DaVinci',
   chamado_mensagem_vazia: 'digite a mensagem',
   chamado_anexo_tipo_invalido: 'anexo precisa ser imagem (png/jpg/webp/gif)',
@@ -702,30 +713,24 @@ const ERROS: Record<string, string> = {
   chamado_sem_integracao_ml: 'conta sem integração ML no DaVinci',
   chamado_encerrado: 'o chamado já está encerrado no Mercado Livre',
   chamado_sem_acao: 'o ML não permite mensagem nesse chamado agora',
-  chamado_sem_pedido_bling: 'linha sem pedido Bling',
-  chamado_pedido_bling_nao_achado: 'pedido Bling não encontrado no DaVinci',
-  chamado_status_bling_desconhecido: 'situação desconhecida no Bling',
-  chamado_sem_integracao_bling: 'sem integração Bling',
-  chamado_status_bling_erro: 'o Bling recusou a mudança de situação',
-  chamado_valor_obrigatorio: 'informe o valor do chamado (lucro ou prejuízo) antes de resolver',
-  // 19/09 (Vinicius): com pedido Bling, a nova situação é obrigatória ao resolver.
-  chamado_situacao_obrigatoria: 'escolha a nova situação no Bling',
-  // 11/11 (Vinicius): a equipe não conclui; marca Encerrar e quem vê todas as lojas conclui.
-  chamado_encerrar_so_sem_equipe: 'quem tem equipe não encerra: marque Encerrar na coluna Revisão',
-  // 19/09: instrução não entra em chamado Concluído — a pessoa reabre pela aba antes.
-  chamado_concluido: 'chamado concluído — reabra pela aba pra instruir o robô',
+  chamado_sem_pedido_bling: 'linha sem número do pedido',
+  chamado_pedido_bling_nao_achado: 'pedido não encontrado no DaVinci',
+  chamado_status_bling_desconhecido: 'situação do pedido desconhecida',
+  chamado_sem_integracao_bling: 'sem integração para mudar a situação do pedido',
+  chamado_status_bling_erro: 'a mudança da situação do pedido foi recusada',
+  // M-820: valor e situação são opcionais ao encerrar; os códigos ficam para o servidor de antes.
+  chamado_valor_obrigatorio: 'informe o valor do chamado (lucro ou prejuízo)',
+  chamado_situacao_obrigatoria: 'escolha a nova situação do pedido',
+  // 11/11 (Vinicius): quem tem equipe não encerra; quem vê todas as lojas encerra.
+  chamado_encerrar_so_sem_equipe: 'Só quem não tem equipe encerra o chamado',
+  // 19/09: instrução não entra em chamado encerrado de vez — a pessoa reabre antes.
+  chamado_concluido: 'chamado encerrado — reabra para instruir o robô',
   chamado_mensagem_abertura: 'a abertura do chamado não pode sair do histórico — sem ela o sistema para de acompanhar',
   chamado_mensagem_na_fila: 'o robô está enviando essa mensagem agora — espere terminar',
   chamado_mensagem_not_found: 'essa mensagem já tinha sido excluída',
   // 21/09 (Vinicius): janela "Excluir chamado" (chamado + lançamentos de devolução).
   devolucoes_delete_forbidden: 'sem permissão pra excluir lançamentos de devolução',
   devolucao_fora_do_pedido: 'lançamento escolhido não é deste pedido — feche e abra a janela de novo',
-  // Tarefa 16 (F2/C9d): quem recebe o jurídico se escolhe em Cadastros › Envios Threema (só admin).
-  sem_destinatarios: 'ninguém recebe o aviso do jurídico: o admin escolhe em Cadastros › Threema',
-  envio_desligado: 'o aviso do jurídico está desligado em Cadastros › Threema',
-  threema_nao_configurado: 'Threema não configurado no servidor',
-  threema_juridico_desativado: 'Os avisos do Jurídico pelo Threema estão desativados.',
-  threema_envio_falhou: 'o Threema não entregou pra nenhum destinatário',
   // abertura automática de devolução no ML (services/chamados_devolucao)
   devolucao_sem_foto: 'aguardando foto na tela Devoluções',
   return_review_indisponivel: 'ML ainda não liberou a revisão da devolução (tenta a cada hora)',
@@ -880,10 +885,6 @@ function fmtCurto(v: string | null) {
   return `${dd}/${mm} ${hh}:${mi}`
 }
 
-function origemLabel(o: Origem) {
-  return ORIGENS_TODAS.find((x) => x.value === o)?.label || o
-}
-
 function anexoUrl(id: string) {
   // Relativo → o cookie de sessão vai junto no <img src>.
   return `/api/chamados/anexos/${id}`
@@ -908,15 +909,13 @@ async function load() {
     const params = new URLSearchParams()
     params.set('limit', String(PAGE_SIZE))
     params.set('offset', String((page.value - 1) * PAGE_SIZE))
-    if (tab.value === 'juridico') { params.set('juridico', 'true'); params.set('mostrar', 'todos') }
-    else params.set('mostrar', mostrar.value)
+    params.set('mostrar', mostrar.value)
     if (search.value.trim()) params.set('search', search.value.trim())
-    if (origemFilter.value !== 'all') params.set('origem', origemFilter.value)
+    if (origensDaLista.value !== null) params.set('origens', origensDaLista.value)
     if (plataformaFilter.value !== 'all') params.set('plataforma', plataformaFilter.value)
     if (contaFilter.value !== 'all') params.set('conta', contaFilter.value)
     const res = await api<Page>(`/api/chamados?${params.toString()}`)
     items.value = res.items
-    ordemRevisao.value = new Map(res.items.map((r) => [r.id, REVISAO_ORDEM[r.revisao_estado] ?? 1]))
     total.value = res.total
     plataformas.value = res.plataformas
     plataformaTotais.value = res.plataforma_totais || {}
@@ -938,7 +937,7 @@ async function loadSituacoes() {
   }
 }
 
-await Promise.all([load(), loadSituacoes(), carregarDias()])
+await Promise.all([load(), loadSituacoes()])
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 watch(search, () => {
@@ -951,56 +950,13 @@ watch(search, () => {
 // Trocou a plataforma → a lista de contas muda; volta pra "todas contas".
 // Registrado ANTES do watch geral pra rodar primeiro no mesmo flush (um load só).
 watch(plataformaFilter, () => { contaFilter.value = 'all' })
-watch([origemFilter, plataformaFilter, contaFilter, mostrar], () => {
+watch([origensDaLista, plataformaFilter, contaFilter, mostrar], () => {
   page.value = 1
   load()
 })
 watch(page, () => load())
 
 watch(tab, (t) => { if (t === 'ia') return; page.value = 1; load() })
-
-// ----------------------------------------------------------------- jurídico
-const juridico = reactive({ open: false, row: null as ChamadoRow | null, obs: '', saving: false, erro: null as string | null })
-const juridicoCfgOpen = ref(false)
-// Quem recebe: o envio "Encaminhar ao jurídico" de Cadastros › Envios Threema
-// (tarefa 16, F2/C9d) — o modal mostra os nomes (ThreemaQuemRecebe, só admin;
-// a lista antiga do Informar ficou congelada e não é mais lida aqui).
-function openJuridico(row: ChamadoRow) {
-  juridico.open = true
-  juridico.row = row
-  juridico.obs = ''
-  juridico.erro = null
-}
-function closeJuridico() {
-  juridico.open = false
-  juridico.row = null
-}
-async function enviarJuridico() {
-  const row = juridico.row
-  if (!row || !canEdit.value) return
-  juridico.saving = true
-  juridico.erro = null
-  try {
-    const r = await api<{ chamado: ChamadoRow; sent: string[]; failed: string[]; link: string }>(`/api/chamados/${row.id}/juridico`, {
-      method: 'POST',
-      body: { observacao: juridico.obs || null },
-    })
-    const idx = items.value.findIndex((i) => i.id === row.id)
-    if (idx >= 0) items.value[idx] = r.chamado
-    if (hist.row?.id === row.id) hist.row = r.chamado
-    toasts.success('Encaminhado ao jurídico', `${r.sent.length} destinatário(s) no Threema${r.failed.length ? ` · ${r.failed.length} falhou` : ''}`)
-    closeJuridico()
-    // Histórico aberto atrás do modal: recarrega pra mostrar o evento do envio.
-    if (hist.open && hist.row) hist.mensagens = await api<Mensagem[]>(`/api/chamados/${hist.row.id}/mensagens`)
-  } catch (e: any) {
-    juridico.erro = apiError(e)
-  } finally {
-    juridico.saving = false
-  }
-}
-async function copiarLink(link: string) {
-  try { await navigator.clipboard.writeText(link); toasts.success('Link do dossiê copiado') } catch { window.prompt('Link do dossiê', link) }
-}
 
 // ----------------------------------------------------------------- novo chamado
 
@@ -1026,13 +982,13 @@ async function lookupOrder() {
   draft.value = null
   try {
     const res = await api<Lookup>(`/api/chamados/pedido-lookup?${new URLSearchParams({ pedido })}`)
-    draft.value = { ...res, origem: '', canal: 'manual', chamado: '', chamado_url: '', observacao: '' }
+    draft.value = { ...res, origem: origemFixaDoIncluir.value, canal: 'manual', chamado: '', chamado_url: '', observacao: '' }
   } catch (e: any) {
     if (e?.status === 404 || e?.statusCode === 404) {
       // Não está no espelho: deixa criar na mão com o número digitado.
       draft.value = {
         data: null, pedido_bling: pedido, pedido_marketplace: null, plataforma: null, conta: null,
-        produto: null, sku: null, status_bling: null, origem: '', canal: 'manual', chamado: '', chamado_url: '', observacao: '',
+        produto: null, sku: null, status_bling: null, origem: origemFixaDoIncluir.value, canal: 'manual', chamado: '', chamado_url: '', observacao: '',
       }
       lookupError.value = 'pedido não encontrado no DaVinci — preencha os dados à mão'
     } else {
@@ -1045,9 +1001,9 @@ async function lookupOrder() {
 
 async function createChamado() {
   const d = draft.value
-  if (!d || !canEdit.value) return
-  if (!d.origem) {
-    lookupError.value = 'Selecione a origem (Margem / Logística / Devolução / Vendas).'
+  if (!d || !podeIncluir.value) return
+  if (!d.origem || !origensDoIncluir.value.some((o) => o.value === d.origem)) {
+    lookupError.value = 'Selecione a origem.'
     return
   }
   creating.value = true
@@ -1071,7 +1027,7 @@ async function createChamado() {
         observacao: d.observacao || null,
       },
     })
-    if (page.value === 1 && mostrar.value !== 'resolvidos') items.value = [created, ...items.value].slice(0, PAGE_SIZE)
+    if (page.value === 1) items.value = [created, ...items.value].slice(0, PAGE_SIZE)
     total.value += 1
     closeAdd()
     toasts.success('Chamado registrado', `Pedido ${created.pedido_bling || created.pedido_marketplace}`)
@@ -1120,61 +1076,23 @@ async function saveRow(row: ChamadoRow, extra: Record<string, unknown> = {}): Pr
   await next
 }
 
-// 05/11/2026: a marca vale pro caso — a API devolve todas as linhas que mudaram.
-async function marcarRevisao(row: ChamadoRow, marca: RevisaoMarca) {
-  try {
-    const r = await api<{ itens: ChamadoRow[] }>(`/api/chamados/${row.id}/revisao`, {
-      method: 'POST',
-      body: { tipo: marca.tipo, ate: marca.ate ?? null, motivo: marca.motivo ?? null },
-    })
-    r.itens.forEach((linha) => {
-      replaceRow(linha)
-      if (hist.row?.id === linha.id) hist.row = linha
-    })
-    atualizarDias()
-  } catch (e: any) {
-    toasts.error('Não foi possível marcar', apiError(e))
-  }
-}
-
-function salvarRaio(row: ChamadoRow, campos: Record<string, unknown>) {
+// O Protocolo e o Canal do painel da conversa (o lugar onde se corrige depois de criado).
+function salvarConversa(row: ChamadoRow, campos: Record<string, unknown>) {
   Object.assign(row, campos)
   saveRow(row)
 }
 
-// Instrução pelo Raio-X: registra e já marca Revisar (é o "escrevi pro robô, volto
-// pra ver"). Devolve o erro pro campo do painel.
-async function instruirERevisar(row: ChamadoRow, texto: string): Promise<string | null> {
+// Instrução pelo painel da conversa (M-821): só registra a instrução — a marca "Revisar" saiu
+// com a Revisão (marcar apagaria a "encerrar" e religaria o lembrete). Devolve o erro pro campo.
+async function instruir(row: ChamadoRow, texto: string): Promise<string | null> {
   try {
     const updated = await api<ChamadoRow>(`/api/chamados/${row.id}/instrucao`, { method: 'POST', body: { texto } })
     replaceRow(updated)
-    await marcarRevisao(updated, { tipo: 'revisar' })
-    toasts.success('Instrução registrada', 'O robô lê na próxima passada. Chamado marcado como Revisar.')
+    toasts.success('Instrução registrada', 'O robô lê na próxima passada.')
+    if (conversaId.value === row.id) void carregarConversa(row.id)
     return null
   } catch (e: any) {
     return apiError(e)
-  }
-}
-
-async function aplicarStatusBling(row: ChamadoRow) {
-  const alvo = (row.alterar_status_bling || '').trim()
-  if (!alvo) {
-    toasts.info('Escolha a situação', 'Selecione a situação do Bling antes de aplicar.')
-    return
-  }
-  const atual = row.status_bling_atual || row.status_bling || '(desconhecida)'
-  if (!confirm(`Mudar a situação do pedido ${row.pedido_bling} no Bling?\n\n${atual} → ${alvo}`)) return
-  setBusy(row.id, true)
-  try {
-    await api(`/api/chamados/${row.id}/alterar-status-bling`, { method: 'POST', body: { situacao: alvo } })
-    row.status_bling = alvo
-    row.status_bling_atual = alvo
-    row.mensagens_total += 1
-    toasts.success('Bling atualizado', `Pedido ${row.pedido_bling} → ${alvo}`)
-  } catch (e: any) {
-    toasts.error('Não foi possível alterar no Bling', apiError(e))
-  } finally {
-    setBusy(row.id, false)
   }
 }
 
@@ -1684,13 +1602,16 @@ function statusMensagemClass(s: Mensagem['status']) {
   }[s]
 }
 
-// ----------------------------------------------------------------- resolver
+// ----------------------------------------------------------------- encerrar (janela)
+// M-821 (12/12/2026): a janela do antigo "Resolver/Concluir" virou "Encerrar chamado". O valor
+// vem do sugerido (robô/plataforma) e, como a situação do pedido, é OPCIONAL (M-820: o servidor
+// aceita sem os dois; sem valor, nada é gravado no valor).
 
 const resolver = reactive({
   open: false,
   row: null as ChamadoRow | null,
   situacao: '' as string,
-  // Valor OBRIGATÓRIO ao resolver (Eduardo 15/09): lucro ou prejuízo + quanto.
+  // Lucro ou prejuízo + quanto (opcional desde a M-820).
   tipo: 'lucro' as 'lucro' | 'prejuizo',
   valor: '' as string,
   // 23/09 (Vinicius): a MESMA observação da coluna — vem preenchida e grava de volta;
@@ -1707,7 +1628,7 @@ const resolver = reactive({
   iaCorrecao: '',
 })
 
-// Valor assinado que vai pra API (negativo = prejuízo); null = inválido/vazio.
+// Valor assinado que vai pra API (negativo = prejuízo); null = vazio (encerra sem valor).
 const resolverValor = computed<number | null>(() => {
   const raw = String(resolver.valor ?? '').trim().replace(',', '.')
   if (!raw) return null
@@ -1715,13 +1636,12 @@ const resolverValor = computed<number | null>(() => {
   if (Number.isNaN(n) || n < 0) return null
   return resolver.tipo === 'prejuizo' ? -n : n
 })
-const resolverValorOk = computed(() => resolverValor.value !== null)
-// 19/09 (Vinicius: "status atual do Bling e o que vai trocar, obrigatório"): com
-// pedido Bling a nova situação é obrigatória — sem "não alterar". Sem pedido Bling
-// não há o que trocar e o select nem aparece.
-const resolverExigeSituacao = computed(() => !!resolver.row?.pedido_bling)
-const resolverSituacaoOk = computed(() => !resolverExigeSituacao.value || !!resolver.situacao)
-// Situação atual no Bling pra pessoa ver de onde está saindo: a viva (lookup) ou a
+// Valor digitado que não é número (ou negativo): a janela avisa em vez de mandar sem valor.
+const resolverValorInvalido = computed(() => String(resolver.valor ?? '').trim() !== '' && resolverValor.value === null)
+// Com número do pedido dá para trocar a situação dele junto (opcional: "não alterar"); sem
+// número, o select nem aparece.
+const resolverTemPedido = computed(() => !!resolver.row?.pedido_bling)
+// A situação atual do pedido pra pessoa ver de onde está saindo: a viva (lookup) ou a
 // gravada no chamado.
 const resolverSituacaoAtual = computed(() => resolver.row?.status_bling_atual || resolver.row?.status_bling || '—')
 
@@ -1859,12 +1779,8 @@ async function confirmarResolver() {
   const row = resolver.row
   if (!row || !canEdit.value) return
   const valor = resolverValor.value
-  if (valor === null) {
-    resolver.erro = ERROS.chamado_valor_obrigatorio
-    return
-  }
-  if (!resolverSituacaoOk.value) {
-    resolver.erro = ERROS.chamado_situacao_obrigatoria
+  if (resolverValorInvalido.value) {
+    resolver.erro = 'o valor precisa ser um número (ou deixe em branco para encerrar sem valor)'
     return
   }
   if (resolver.iaAval === 'errado' && !resolver.iaCorrecao.trim()) {
@@ -1889,12 +1805,14 @@ async function confirmarResolver() {
     if (mostrar.value === 'abertos') {
       items.value = items.value.filter((r) => r.id !== row.id)
       total.value = Math.max(0, total.value - 1)
+      if (conversaId.value === row.id) conversaId.value = null
     } else {
       replaceRow(updated)
+      if (conversaId.value === row.id) void carregarConversa(row.id)
     }
     toasts.success(
-      'Chamado resolvido',
-      [resultadoTexto(valor), resolver.situacao ? `Bling → ${resolver.situacao}` : ''].filter(Boolean).join(' · '),
+      'Chamado encerrado',
+      [valor === null ? 'sem valor' : resultadoTexto(valor), resolver.situacao ? `situação do pedido → ${resolver.situacao}` : ''].filter(Boolean).join(' · '),
     )
     // 24/09: avaliação da IA dada ao fechar — só aprendizado (o chamado acabou de fechar)
     const jaIgual = ia?.avaliacao_ia
@@ -1902,11 +1820,10 @@ async function confirmarResolver() {
       && (iaAval === 'certo' || (ia.avaliacao_ia.correcao || '') === iaCorrecao)
     if (ia && iaAval && !jaIgual) {
       avaliarIa(ia.id, iaAval === 'certo', iaCorrecao, false)
-        .catch(() => toasts.error('Avaliação da IA não foi salva', 'O chamado foi resolvido; marque acertou/errou pela aba IA de Chamado.'))
+        .catch(() => toasts.error('Avaliação da IA não foi salva', 'O chamado foi encerrado; marque acertou/errou pela aba IA de Chamado.'))
     }
     closeResolver()
-    // 19/09: resolvido de dentro do histórico → o histórico fecha junto (a linha já
-    // saiu da lista de abertos; não faz sentido continuar olhando um chamado concluído).
+    // 19/09: encerrado de dentro do histórico → o histórico fecha junto.
     if (hist.open && hist.row?.id === row.id) closeHistorico()
   } catch (e: any) {
     resolver.erro = apiError(e)
@@ -1920,12 +1837,9 @@ async function reabrir(row: ChamadoRow) {
   setBusy(row.id, true)
   try {
     const updated = await api<ChamadoRow>(`/api/chamados/${row.id}/resolver`, { method: 'POST', body: { resolvido: false } })
-    if (mostrar.value === 'resolvidos') {
-      items.value = items.value.filter((r) => r.id !== row.id)
-      total.value = Math.max(0, total.value - 1)
-    } else {
-      replaceRow(updated)
-    }
+    replaceRow(updated)
+    if (hist.row?.id === row.id) hist.row = updated
+    if (conversaId.value === row.id) void carregarConversa(row.id)
   } catch (e: any) {
     toasts.error('Erro ao reabrir', apiError(e))
   } finally {
@@ -2099,9 +2013,8 @@ async function excluirLinhas(itens: ChamadoRow[], ctx: ContextoLote): Promise<Re
   return { excluidos, recusados, notas }
 }
 
-// Os totais com os filtros: Status, Revisão e o dia do painel filtram a página carregada (as
-// linhas à vista); os outros filtros já vêm no total do servidor.
-const filtroNaPagina = computed(() => statusFilter.value !== 'all' || revisaoFilter.value !== 'all' || !!diaEscolhido.value)
+// Os totais com os filtros: Status, Data, a caixinha dos marcados e o Filtrar do Layout filtram
+// a página carregada (as linhas à vista); os outros já vêm no total do servidor.
 const rotaExclusao = rotaDeLote<ChamadoRow>({ api, url: URL_EXCLUIR_VARIOS, idDe: (r) => r.id })
 const selecao = useSelecaoLote<ChamadoRow>({
   itens: visiveis,
@@ -2111,8 +2024,8 @@ const selecao = useSelecaoLote<ChamadoRow>({
   plural: 'chamados',
   genero: 'o', // "73 chamados · 0 selecionados"
   total: () => (filtroNaPagina.value ? visiveis.value.length : total.value),
-  // Plataforma (as abas), filtros, cartões do resumo, etiquetas da Revisão, dia, página e aba.
-  limparAo: [search, origemFilter, plataformaFilter, contaFilter, mostrar, statusFilter, revisaoFilter, diaEscolhido, page, tab],
+  // Os filtros da barra, o Filtrar do Layout, a página e a aba.
+  limparAo: [search, origensDaLista, plataformaFilter, contaFilter, () => statusMarcados.value.join(','), escolhaData, soMarcadosEncerrar, () => JSON.stringify(filtros), page, tab],
   excluir: {
     // A de hoje: excluir chamado (chamados.delete), não "Só administrador".
     pode: canDelete,
@@ -2137,7 +2050,7 @@ const selecao = useSelecaoLote<ChamadoRow>({
     executar: excluirLinhas,
   },
   aoTerminar: async (r) => {
-    if (raioId.value && r.feitos.includes(raioId.value)) raioId.value = null
+    if (conversaId.value && r.feitos.includes(conversaId.value)) conversaId.value = null
     await recarregarLista()
   },
 })
@@ -2156,7 +2069,7 @@ const algumaExigeSituacao = computed(() => linhasJanela.value.some((l) => l.exig
 function tituloLinha(l: LinhaExclusao): string {
   const c = l.chamados[0]
   if (l.pedido) return `Pedido ${l.pedido}`
-  return (c.pedido_marketplace || '').trim() ? `Sem pedido no Bling · marketplace ${c.pedido_marketplace!.trim()}` : 'Sem pedido'
+  return (c.pedido_marketplace || '').trim() ? `Sem número do pedido · marketplace ${c.pedido_marketplace!.trim()}` : 'Sem pedido'
 }
 function subtituloLinha(l: LinhaExclusao): string {
   const c = l.chamados[0]
@@ -2188,32 +2101,32 @@ const CONDICOES_COM_PREJUIZO = ['Extraviado', 'Sucata', 'Manutenção']
 function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean } {
   if (!l.data_devolvido_estoque) return { texto: 'estoque não devolvido', alerta: false }
   const quando = fmtDateTime(l.data_devolvido_estoque)
-  // A data é do pedido; o resultado da entrada no Bling vem em estoque_status (15/10).
+  // A data é do pedido; o resultado da entrada no estoque (Bling) vem em estoque_status (15/10).
   // Estorno anterior que pode ter saído: não dá para excluir daqui ainda.
   if (l.estoque_status === 'sem_confirmacao' && l.estoque_estornavel) {
-    return { texto: 'o estorno anterior pode ter saído no Bling — confira o extrato e use "Estorno já saiu" em Devoluções; não dá para excluir daqui ainda', alerta: true }
+    return { texto: 'o estorno anterior pode ter saído no estoque — confira o extrato e use "Estorno já saiu" em Devoluções; não dá para excluir daqui ainda', alerta: true }
   }
   // Entrada anterior ainda não estornada vale primeiro (o estorno sai ao excluir).
   if (l.estoque_status && l.estoque_status !== 'ok' && l.estoque_estornavel) {
     return {
-      texto: `há uma entrada anterior de ${l.estoque_mov_qty ?? '?'} un. de ${l.estoque_mov_sku || l.sku || '?'} — ao excluir, o Bling recebe a saída automaticamente`,
+      texto: `há uma entrada anterior de ${l.estoque_mov_qty ?? '?'} un. de ${l.estoque_mov_sku || l.sku || '?'} — ao excluir, o estoque recebe a saída automaticamente`,
       alerta: true,
     }
   }
-  if (l.estoque_status === 'falhou') return { texto: `a entrada no Bling falhou (pedida em ${quando}) — nada a estornar`, alerta: false }
-  if (l.estoque_status === 'conferindo') return { texto: 'a entrada no Bling ainda está sendo conferida — espere até 10 min para excluir', alerta: true }
-  if (l.estoque_status === 'sem_confirmacao') return { texto: `a entrada no Bling não foi confirmada (pedida em ${quando}) — confira o extrato; se entrou, ajuste direto no Bling`, alerta: true }
+  if (l.estoque_status === 'falhou') return { texto: `a entrada no estoque falhou (pedida em ${quando}) — nada a estornar`, alerta: false }
+  if (l.estoque_status === 'conferindo') return { texto: 'a entrada no estoque ainda está sendo conferida — espere até 10 min para excluir', alerta: true }
+  if (l.estoque_status === 'sem_confirmacao') return { texto: `a entrada no estoque não foi confirmada (pedida em ${quando}) — confira o extrato; se entrou, ajuste direto no estoque`, alerta: true }
   if (l.estoque_estornavel) {
     const qty = l.estoque_mov_qty ?? '?'
     const sku = l.estoque_mov_sku || l.sku || '?'
     return {
-      texto: `estoque devolvido em ${quando} — ao excluir, o Bling recebe a saída de ${qty} un. de ${sku} automaticamente`,
+      texto: `estoque devolvido em ${quando} — ao excluir, o estoque recebe a saída de ${qty} un. de ${sku} automaticamente`,
       alerta: true,
     }
   }
   if (l.estoque_mov_sku) {
     // Movimento registrado e já estornado (a pessoa desligou "devolver estoque" antes).
-    return { texto: `estoque devolvido em ${quando} e já estornado no Bling — nada a fazer`, alerta: false }
+    return { texto: `estoque devolvido em ${quando} e já estornado no estoque — nada a fazer`, alerta: false }
   }
   return { texto: `estoque devolvido em ${quando}, sem registro do movimento — não dá pra estornar daqui`, alerta: true }
 }
@@ -2221,52 +2134,13 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
 
 <template>
   <div class="chamados-panel min-w-0 space-y-2.5">
-    <!-- 05/11/2026: padrão da Conciliação. A aba Jurídico saiu em 30/09 e a coluna em
-         05/11 (Vinicius: "não usamos"); os dados e o modal continuam no código. -->
-    <div v-if="modo !== 'juridico'" class="flex flex-wrap items-center gap-3 rounded-md border bg-card px-3 py-1.5">
+    <!-- M-821 (12/12/2026): só o título e as abas Chamados | IA de Chamado (no Gerente, nada:
+         a tela de lá tem o seu). As abas de plataforma viraram o Plataforma ▾ da barra. -->
+    <div v-if="!ehGerente" class="flex flex-wrap items-center gap-3 rounded-md border bg-card px-3 py-1.5" data-cabecalho-chamados>
       <h1 class="text-[15px] font-bold">Chamados</h1>
-      <div class="flex flex-wrap items-center gap-3.5 text-xs font-semibold">
-        <div v-if="tab === 'chamados'" class="flex flex-wrap gap-0.5">
-          <button type="button" class="border-b-2 px-2.5 py-1" :class="plataformaFilter === 'all' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'" @click="plataformaFilter = 'all'">
-            Todas <span class="font-medium text-muted-foreground">{{ plataformaTotal }}</span>
-          </button>
-          <button v-for="p in plataformaAbas" :key="p.value" type="button" class="border-b-2 px-2.5 py-1" :class="plataformaFilter === p.value ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'" @click="plataformaFilter = p.value">
-            {{ p.label }} <span class="font-medium text-muted-foreground">{{ p.n }}</span>
-          </button>
-        </div>
-        <div class="inline-flex rounded-md border p-px">
-          <button type="button" class="rounded px-2.5 py-1" :class="tab === 'chamados' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'" @click="tab = 'chamados'">Chamados</button>
-          <button type="button" class="rounded px-2.5 py-1" :class="tab === 'ia' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'" @click="tab = 'ia'">IA de Chamado</button>
-        </div>
-      </div>
-      <div class="ml-auto flex items-center justify-end gap-1.5 text-xs font-semibold">
-        <span v-if="atualizadoTexto" class="max-w-[560px] truncate text-[11px] font-normal text-muted-foreground" :title="atualizadoTexto">{{ atualizadoTexto }}</span>
-        <button
-          type="button"
-          class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 hover:bg-muted disabled:opacity-50"
-          :disabled="loading || atualizando"
-          :title="canEdit
-            ? 'Lê agora, pela API, os chamados da Shopee, TikTok e Mercado Livre (o robô faz isso sozinho de hora em hora, no :25) e recarrega a lista. Os casos lidos pela tela (abertos no Seller Center, Amazon, consulta do Portal) seguem com o robô de leitura: pra um deles, use o Atualizar do histórico.'
-            : 'Recarrega a lista'"
-          @click="atualizarTudo"
-        >
-          <RotateCcw class="size-3.5" :class="{ 'animate-spin': loading || atualizando }" /> Atualizar
-        </button>
-        <!-- M-564: "+ Incluir" (branco, depois do Atualizar) no lugar do "novo chamado": abre a
-             mesma busca pelo pedido de hoje, com a mesma permissão (editar chamados). -->
-        <button type="button" class="btn btn-sm h-7 py-0" :disabled="!canEdit" data-acao="incluir" @click="openAdd">
-          <Plus class="size-4 mr-1" /> Incluir
-        </button>
-      </div>
-    </div>
-    <div v-else class="flex flex-wrap items-center gap-2">
-      <span class="text-xs text-muted-foreground">Tudo que foi encaminhado ao jurídico pela tela de Chamados (abertos e resolvidos).</span>
-      <div class="ml-auto flex items-center gap-2">
-        <Button v-if="isAdmin" size="sm" variant="outline" @click="juridicoCfgOpen = true">destinatários</Button>
-        <Button size="sm" variant="outline" :disabled="loading" @click="load">
-          <RotateCcw class="size-4 mr-1.5" :class="{ 'animate-spin': loading }" />
-          atualizar
-        </Button>
+      <div class="inline-flex rounded-md border p-px text-xs font-semibold">
+        <button type="button" class="rounded px-2.5 py-1" :class="tab === 'chamados' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'" @click="tab = 'chamados'">Chamados</button>
+        <button type="button" class="rounded px-2.5 py-1" :class="tab === 'ia' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'" @click="tab = 'ia'">IA de Chamado</button>
       </div>
     </div>
 
@@ -2280,146 +2154,226 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
       {{ error }}
     </div>
 
-    <!-- novo chamado -->
-    <div v-if="addOpen" class="rounded-md border bg-background">
-      <div class="flex flex-wrap items-end gap-3 border-b px-3 py-3">
-        <label class="min-w-0 w-full sm:w-auto space-y-1">
-          <span class="text-[11px] font-medium text-muted-foreground">Pedido</span>
-          <div class="relative">
-            <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-            <input
-              v-model="lookupPedido"
-              class="h-9 w-full sm:w-72 rounded-md border bg-background pl-8 pr-3 text-sm"
-              placeholder="nº Bling ou marketplace"
-              @keydown.enter.prevent="lookupOrder"
-            />
-          </div>
-        </label>
-        <Button size="sm" :disabled="lookupLoading || !lookupPedido.trim()" @click="lookupOrder">
-          <Loader2 v-if="lookupLoading" class="size-4 mr-1.5 animate-spin" />
-          <Search v-else class="size-4 mr-1.5" />
-          buscar
-        </Button>
-        <Button size="sm" variant="ghost" @click="closeAdd">
-          <X class="size-4 mr-1.5" />
-          fechar
-        </Button>
-        <span v-if="lookupError" class="text-sm text-amber-600 dark:text-amber-400">{{ lookupError }}</span>
-      </div>
-
-      <div v-if="draft" class="overflow-auto">
-        <table class="min-w-[1500px] w-full text-xs border-collapse">
-          <thead class="bg-background">
-            <tr>
-              <th class="px-2 py-1 text-left text-[11px] font-semibold border-b" colspan="8">Identificação (do DaVinci)</th>
-              <th class="px-2 py-1 text-center text-[11px] font-semibold border-b border-l-[3px] border-gray-400 dark:border-gray-600 bg-amber-50 dark:bg-amber-900/20" colspan="4">Chamado</th>
-              <th class="px-2 py-1 text-right text-[11px] font-semibold border-b border-l-[3px] border-gray-400 dark:border-gray-600" colspan="1">Ação</th>
-            </tr>
-            <tr>
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Data</th>
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Pedido Bling</th>
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Pedido Marketplace</th>
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Plataforma</th>
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[220px]">Produto</th>
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">SKU</th>
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Conta</th>
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Status Bling</th>
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[130px] bg-amber-50 dark:bg-amber-900/20 border-l-[3px] border-gray-400 dark:border-gray-600">Origem</th>
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[130px] bg-amber-50 dark:bg-amber-900/20">Canal</th>
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[140px] bg-amber-50 dark:bg-amber-900/20">Nº chamado</th>
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[200px] bg-amber-50 dark:bg-amber-900/20">Observação</th>
-              <th class="px-2 py-1 text-right font-semibold text-[11px] text-muted-foreground whitespace-nowrap border-l-[3px] border-gray-400 dark:border-gray-600"></th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr class="border-t">
-              <td class="px-2 py-1 whitespace-nowrap text-muted-foreground">{{ fmtDate(draft.data) }}</td>
-              <td class="px-2 py-1 font-mono">{{ draft.pedido_bling || '—' }}</td>
-              <td class="px-2 py-1 font-mono text-muted-foreground">{{ draft.pedido_marketplace || '—' }}</td>
-              <td class="px-2 py-1 uppercase">{{ rotuloPlataforma(draft.plataforma) || '—' }}</td>
-              <td class="px-2 py-1 max-w-[320px] truncate" :title="draft.produto || ''">{{ draft.produto || '—' }}</td>
-              <td class="px-2 py-1 font-mono">{{ draft.sku || '—' }}</td>
-              <td class="px-2 py-1">{{ draft.conta || '—' }}</td>
-              <td class="px-2 py-1 text-muted-foreground">{{ draft.status_bling || '—' }}</td>
-              <td class="px-1 py-0.5 bg-amber-50/40 dark:bg-amber-900/10 border-l-[3px] border-gray-400 dark:border-gray-600">
-                <select v-model="draft.origem" :class="[sheetSelectClass, !draft.origem ? 'ring-1 ring-red-500/60' : '']">
-                  <option value="">— obrigatório</option>
-                  <option v-for="o in ORIGENS" :key="o.value" :value="o.value">{{ o.label }}</option>
-                </select>
-              </td>
-              <td class="px-1 py-0.5 bg-amber-50/40 dark:bg-amber-900/10">
-                <select v-model="draft.canal" :class="sheetSelectClass">
-                  <option v-for="c in CANAIS" :key="c.value" :value="c.value" :title="c.hint">{{ c.label }}</option>
-                </select>
-              </td>
-              <td class="px-1 py-0.5 bg-amber-50/40 dark:bg-amber-900/10">
-                <input v-model="draft.chamado" :class="sheetInputClass" placeholder="protocolo / claim" />
-              </td>
-              <td class="px-1 py-0.5 bg-amber-50/40 dark:bg-amber-900/10">
-                <input v-model="draft.observacao" :class="sheetInputClass" />
-              </td>
-              <td class="px-2 py-1 text-right border-l-[3px] border-gray-400 dark:border-gray-600">
-                <Button size="sm" :disabled="creating || !canEdit || !draft.origem" @click="createChamado">
-                  <Loader2 v-if="creating" class="size-4 mr-1.5 animate-spin" />
-                  <Plus v-else class="size-4 mr-1.5" />
-                  adicionar
-                </Button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
     <ChamadosIa v-if="tab === 'ia'" :can-edit="canEdit" />
 
     <template v-if="tab !== 'ia'">
-    <!-- filtros (mesmo formato da Conciliação); a plataforma virou aba lá em cima -->
-    <div class="flex flex-wrap items-center gap-1.5 text-xs">
-      <label class="inline-flex h-7 items-center gap-1 rounded-md border bg-card px-2">
-        <span class="font-semibold text-muted-foreground">Origem</span>
-        <select v-model="origemFilter" class="bg-transparent outline-none">
-          <option value="all">Todas</option>
-          <option v-for="o in ORIGENS_TODAS" :key="o.value" :value="o.value">{{ o.label }}</option>
-        </select>
+    <!-- M-821: a barra no molde da Financeiro › Contas (ContasTabela.vue): Busca | Plataforma ▾ |
+         Contas ▾ | Origem ▾ | Status ▾ | Data ▾ | Layout ▾ | Excel | Atualizar | + Incluir e, à
+         direita, a peça comum da seleção (Selecionar todos | lixeira | "N chamados · 0 selecionados"). -->
+    <div class="flex flex-wrap items-center gap-2" data-barra-chamados>
+      <div class="relative min-w-[200px] max-w-sm flex-1">
+        <Search class="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+        <input
+          v-model="search"
+          placeholder="Buscar pedido, cliente, conta, produto, protocolo…"
+          class="h-7 w-full rounded border bg-background py-0 pl-7 pr-2 text-sm"
+          data-campo="busca-chamados"
+        />
+      </div>
+
+      <!-- Plataforma ▾: uma escolha (o servidor filtra por uma); o número é o total dela. -->
+      <PopoverRoot>
+        <PopoverTrigger as-child>
+          <button type="button" class="btn btn-sm h-7 py-0" :class="{ [CLS_FILTRO_LIGADO]: plataformaFilter !== 'all' }" data-filtro-plataforma>
+            {{ plataformaFilter === 'all' ? 'Plataforma' : rotuloPlataforma(plataformaFilter) }}
+            <ChevronDown class="ml-1 h-3 w-3" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-plataforma class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg">
+            <p class="px-1 pb-1 text-[11px] text-muted-foreground">Escolha uma.</p>
+            <div class="max-h-72 overflow-y-auto border-t pt-1">
+              <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
+                <input type="checkbox" class="size-4 accent-primary" :checked="plataformaFilter === 'all'" data-plataforma="all" @change="plataformaFilter = 'all'" />
+                <span class="flex-1">Todas</span>
+                <span class="text-xs text-muted-foreground">{{ plataformaTotal }}</span>
+              </label>
+              <label v-for="p in plataformaOpcoes" :key="p.value" class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
+                <input
+                  type="checkbox"
+                  class="size-4 accent-primary"
+                  :checked="plataformaFilter === p.value"
+                  :data-plataforma="p.value"
+                  @change="plataformaFilter = ($event.target as HTMLInputElement).checked ? p.value : 'all'"
+                />
+                <AtendimentoIconePlataforma :plataforma="nomePlataforma(p.value)" :tamanho="14" decorativo />
+                <span class="flex-1 truncate">{{ p.label }}</span>
+                <span class="text-xs text-muted-foreground">{{ p.n }}</span>
+              </label>
+            </div>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
+
+      <!-- Contas ▾: uma escolha; as contas que o servidor achou (da plataforma escolhida). -->
+      <PopoverRoot>
+        <PopoverTrigger as-child>
+          <button type="button" class="btn btn-sm h-7 py-0" :class="{ [CLS_FILTRO_LIGADO]: contaFilter !== 'all' }" data-filtro-conta>
+            <span class="max-w-[160px] truncate">{{ contaFilter === 'all' ? 'Contas' : contaFilter }}</span>
+            <ChevronDown class="ml-1 h-3 w-3" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-conta class="z-[70] w-72 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg">
+            <input v-model="contaBusca" placeholder="Procurar conta…" class="mb-1 h-7 w-full rounded border bg-background px-2 text-sm" data-campo="busca-conta" />
+            <div class="max-h-72 overflow-y-auto border-t pt-1">
+              <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
+                <input type="checkbox" class="size-4 accent-primary" :checked="contaFilter === 'all'" data-conta="all" @change="contaFilter = 'all'" />
+                Todas
+              </label>
+              <label v-for="c in contasDoMenu" :key="c" class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
+                <input
+                  type="checkbox"
+                  class="size-4 accent-primary"
+                  :checked="contaFilter === c"
+                  :data-conta="c"
+                  @change="contaFilter = ($event.target as HTMLInputElement).checked ? c : 'all'"
+                />
+                <span class="truncate">{{ c }}</span>
+              </label>
+              <p v-if="!contasDoMenu.length" class="px-1 py-1 text-xs text-muted-foreground">Nenhuma conta.</p>
+            </div>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
+
+      <!-- Origem ▾: caixinhas (tudo marcado = sem filtro); vai ao servidor como origens=. No
+           Gerente a lista é fixa e o menu não aparece. -->
+      <PopoverRoot v-if="!origens">
+        <PopoverTrigger as-child>
+          <button type="button" class="btn btn-sm h-7 py-0" :class="{ [CLS_FILTRO_LIGADO]: origensDesmarcadas.length }" data-filtro-origem>
+            Origem
+            <ChevronDown class="ml-1 h-3 w-3" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-origem class="z-[70] w-60 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg">
+            <div class="flex items-center gap-2 px-1 pb-1 text-xs">
+              <button type="button" class="text-primary hover:underline" @click="origensDesmarcadas = []">Marcar todos</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-primary hover:underline" @click="origensDesmarcadas = ORIGENS_TODAS.map((o) => o.value)">Limpar</button>
+            </div>
+            <div class="max-h-72 overflow-y-auto border-t pt-1">
+              <label v-for="o in ORIGENS_TODAS" :key="o.value" class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
+                <input
+                  type="checkbox"
+                  class="size-4 accent-primary"
+                  :checked="!origensDesmarcadas.includes(o.value)"
+                  :data-origem="o.value"
+                  @change="marcarOrigem(o.value, ($event.target as HTMLInputElement).checked)"
+                />
+                {{ o.label }}
+              </label>
+            </div>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
+
+      <!-- Status ▾: Humano, Robô, Plataforma e Encerrado. Abre com os 3 primeiros; marcar Encerrado
+           traz também os fechados do servidor (mostrar=todos). -->
+      <PopoverRoot>
+        <PopoverTrigger as-child>
+          <button type="button" class="btn btn-sm h-7 py-0" :class="{ [CLS_FILTRO_LIGADO]: !statusNoPadrao }" data-filtro-status>
+            Status
+            <ChevronDown class="ml-1 h-3 w-3" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-status class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg">
+            <div class="flex items-center gap-2 px-1 pb-1 text-xs">
+              <button type="button" class="text-primary hover:underline" @click="statusMarcados = [...STATUS_TODOS]">Marcar todos</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-primary hover:underline" @click="statusMarcados = [...STATUS_AO_ABRIR]">Só os abertos</button>
+            </div>
+            <div class="border-t pt-1">
+              <label v-for="s in STATUS_TELA" :key="s.valor" class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50" :title="s.dica">
+                <input
+                  type="checkbox"
+                  class="size-4 accent-primary"
+                  :checked="statusMarcados.includes(s.valor)"
+                  :data-status="s.valor"
+                  @change="marcarStatus(s.valor, ($event.target as HTMLInputElement).checked)"
+                />
+                {{ s.rotulo }}
+              </label>
+            </div>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
+
+      <!-- Data ▾ (data do pedido): uma escolha, no molde da Precificação › Resumo. -->
+      <PopoverRoot>
+        <PopoverTrigger as-child>
+          <button type="button" class="btn btn-sm h-7 py-0" :class="{ [CLS_FILTRO_LIGADO]: escolhaData !== 'todas' }" data-filtro-data>
+            Data
+            <ChevronDown class="ml-1 h-3 w-3" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-data class="z-[70] w-72 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg">
+            <p class="px-1 pb-1 text-[11px] text-muted-foreground">Data do pedido. Escolha uma.</p>
+            <div class="border-t pt-1">
+              <template v-for="o in OPCOES_DATA" :key="o.valor">
+                <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
+                  <input type="checkbox" class="size-4 accent-primary" :checked="escolhaData === o.valor" :data-data="o.valor" @change="escolherData(o.valor, $event)" />
+                  {{ o.rotulo }}
+                </label>
+                <div v-if="o.valor === 'periodo'" class="flex flex-wrap items-center gap-1 pl-7 text-xs" :class="{ 'opacity-50': escolhaData !== 'periodo' }">
+                  <span class="text-muted-foreground">de</span>
+                  <input v-model="periodoDe" type="date" aria-label="Data inicial" class="h-7 rounded border bg-background px-1 text-xs" data-campo="periodo-de" @change="escolhaData = 'periodo'" />
+                  <span class="text-muted-foreground">até</span>
+                  <input v-model="periodoAte" type="date" aria-label="Data final" class="h-7 rounded border bg-background px-1 text-xs" data-campo="periodo-ate" @change="escolhaData = 'periodo'" />
+                </div>
+              </template>
+            </div>
+            <p v-if="periodoInvalido" class="px-1 pt-1 text-[11px] text-destructive">A data inicial precisa ser antes da final.</p>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
+
+      <LayoutColunasMenu
+        v-model:ocultas="colunasOcultas"
+        :colunas="colunasOrdenadas"
+        :filtros="filtros"
+        :opcoes="opcoesLayout"
+        :ordem="ordem"
+        @filtrar="filtrar"
+      />
+      <button type="button" class="btn btn-sm h-7 py-0" :disabled="!visiveis.length" data-acao="excel" @click="exportarExcel">
+        <Download class="mr-1 h-4 w-4" /> Excel
+      </button>
+      <button
+        type="button"
+        class="btn btn-sm btn-primary h-7 py-0"
+        :disabled="loading || atualizando"
+        :title="canEdit
+          ? 'Lê agora, pela API, os chamados da Shopee, TikTok e Mercado Livre (o robô faz isso sozinho de hora em hora, no :25) e recarrega a lista. Os casos lidos pela tela (abertos no Seller Center, Amazon, consulta do Portal) seguem com o robô de leitura: pra um deles, use o Atualizar do histórico.'
+          : 'Recarrega a lista'"
+        data-acao="atualizar"
+        @click="atualizarTudo"
+      >
+        <RotateCcw class="mr-1 size-4" :class="{ 'animate-spin': loading || atualizando }" /> Atualizar
+      </button>
+      <!-- M-564: "+ Incluir" (branco, depois do Atualizar): a busca pelo pedido, com a permissão de
+           editar chamados. M-821: no Gerente, só com as origens da área. -->
+      <button type="button" class="btn btn-sm h-7 py-0" :disabled="!podeIncluir" data-acao="incluir" @click="openAdd">
+        <Plus class="mr-1 size-4" /> Incluir
+      </button>
+      <!-- Só admin: os que a Revisão antiga marcou "encerrar" (ninguém marca de novo); some no 0. -->
+      <label
+        v-if="isAdmin && marcadosEncerrar.length"
+        class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded border px-2 text-xs"
+        title="Os chamados que a Revisão antiga marcou para encerrar. Marcada, a lista mostra só eles (de qualquer status)."
+        data-caixinha-encerrar
+      >
+        <input v-model="soMarcadosEncerrar" type="checkbox" class="size-4 accent-primary" />
+        Marcados para encerrar ({{ marcadosEncerrar.length }})
       </label>
-      <label class="inline-flex h-7 items-center gap-1 rounded-md border bg-card px-2" title="filtrar por conta (ex. ML Aguiar 2)">
-        <span class="font-semibold text-muted-foreground">Conta</span>
-        <select v-model="contaFilter" class="max-w-[150px] bg-transparent outline-none">
-          <option value="all">Todas</option>
-          <option v-for="c in contas" :key="c" :value="c">{{ c }}</option>
-        </select>
-      </label>
-      <label class="inline-flex h-7 items-center gap-1 rounded-md border bg-card px-2">
-        <span class="font-semibold text-muted-foreground">Mostrar</span>
-        <select v-model="mostrar" class="bg-transparent outline-none">
-          <option value="abertos">Abertos</option>
-          <option value="resolvidos">Concluídos</option>
-          <option value="todos">Todos</option>
-        </select>
-      </label>
-      <label class="inline-flex h-7 items-center gap-1 rounded-md border bg-card px-2" title="filtrar pela coluna Status">
-        <span class="font-semibold text-muted-foreground">Status</span>
-        <select v-model="statusFilter" class="bg-transparent outline-none">
-          <option value="all">Todos</option>
-          <option v-for="s in STATUS_ABA" :key="s.value" :value="s.value">{{ s.label }}</option>
-        </select>
-      </label>
-      <label class="inline-flex h-7 items-center gap-1 rounded-md border bg-card px-2" title="filtrar pela coluna Revisão">
-        <span class="font-semibold text-muted-foreground">Revisão</span>
-        <select v-model="revisaoFilter" class="bg-transparent outline-none">
-          <option value="all">Todas</option>
-          <option v-for="f in REVISAO_FILTROS" :key="f.value" :value="f.value">{{ f.label }}</option>
-        </select>
-      </label>
-      <label class="inline-flex h-7 min-w-0 items-center gap-1 rounded-md border bg-card px-2">
-        <Search class="size-3.5 text-muted-foreground" />
-        <input v-model="search" class="w-64 bg-transparent outline-none" placeholder="buscar pedido, conta, produto, chamado" />
-      </label>
-      <button type="button" class="text-muted-foreground underline" @click="limparFiltros">limpar</button>
+      <button type="button" class="text-xs text-muted-foreground underline" data-acao="limpar-filtros" @click="limparFiltros">limpar</button>
+      <span v-if="atualizadoTexto" class="max-w-[420px] truncate text-[11px] text-muted-foreground" :title="atualizadoTexto">{{ atualizadoTexto }}</span>
       <!-- M-564: à direita, a peça comum (M-550): Selecionar todos | lixeira | "73 chamados · 0
            selecionados" ×. A janela da lixeira: a nova situação no topo e uma linha por pedido. -->
-      <SelecaoLoteBarra :selecao="selecao">
+      <SelecaoLoteBarra :selecao="selecao" class="ml-auto">
         <template #janela>
           <div v-if="selecao.detalhes" class="max-h-[55vh] space-y-2 overflow-y-auto text-xs" data-janela-chamados>
             <label v-if="algumaExigeSituacao" class="block space-y-1">
@@ -2445,7 +2399,7 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
                 A disputa/revisão já foi aberta {{ plataformaNa(l.plataforma) }} — excluir aqui não cancela lá; feche na plataforma também.
               </div>
               <div v-if="l.exigeSituacao" class="flex flex-wrap items-center gap-1.5">
-                <span class="text-muted-foreground">Situação no Bling:</span>
+                <span class="text-muted-foreground">Situação do pedido:</span>
                 <b>{{ l.situacaoAtual }}</b>
                 <span class="text-muted-foreground">→</span>
                 <select
@@ -2464,7 +2418,7 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
                   <option v-for="s in situacoes.filter((x) => !l.fechamento.includes(x))" :key="s" :value="s">{{ s }}</option>
                 </select>
               </div>
-              <div v-else class="text-[11px] text-muted-foreground" data-sem-situacao>{{ l.pedido ? 'Nada a trocar no Bling.' : 'Sem pedido no Bling: sem situação nem lançamentos.' }}</div>
+              <div v-else class="text-[11px] text-muted-foreground" data-sem-situacao>{{ l.pedido ? 'Nada a trocar no pedido.' : 'Sem número do pedido: sem situação nem lançamentos.' }}</div>
               <template v-if="l.pedido">
                 <div class="font-medium">
                   Lançamentos de devolução deste pedido
@@ -2506,213 +2460,210 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
     <!-- M-564: o fim da exclusão — "5 excluídos" ou os recusados com o motivo (seguem marcados). -->
     <SelecaoLoteResultado :selecao="selecao" />
 
-    <!-- resumo (18/09): total do servidor + grupos da coluna Status na página carregada; clicar filtra -->
-    <div v-if="tab === 'chamados'" class="grid grid-cols-2 gap-2" :class="resumoGrupos.length > 4 ? 'lg:grid-cols-6' : 'lg:grid-cols-5'">
-      <button type="button" class="rounded-md border bg-card px-3 py-1.5 text-center hover:bg-muted/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary" :title="resumoPorOrigem || 'mostrar todos os status'" @click="statusFilter = 'all'">
-        <span class="block text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{{ resumoTotalLabel }}</span>
-        <span class="block text-xl font-bold leading-tight">{{ total }}</span>
-      </button>
-      <button
-        v-for="g in resumoGrupos"
-        :key="g.key"
-        type="button"
-        class="rounded-md border bg-card px-3 py-1.5 text-center hover:bg-muted/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-        :class="statusFilter === g.key ? 'ring-2 ring-primary' : ''"
-        :title="statusFilter === g.key ? 'tirar o filtro' : `filtrar: ${g.label} — ${g.hint}`"
-        @click="filtrarGrupo(g.key)"
-      >
-        <span class="block text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{{ g.label }}</span>
-        <span class="block text-xl font-bold leading-tight" :class="g.cor">{{ g.n }}</span>
-      </button>
+    <!-- novo chamado (o "+ Incluir"): a busca pelo pedido de hoje -->
+    <div v-if="addOpen" class="rounded-md border bg-background" data-incluir>
+      <div class="flex flex-wrap items-end gap-3 border-b px-3 py-3">
+        <label class="min-w-0 w-full sm:w-auto space-y-1">
+          <span class="text-[11px] font-medium text-muted-foreground">Pedido</span>
+          <div class="relative">
+            <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+            <input
+              v-model="lookupPedido"
+              class="h-9 w-full sm:w-72 rounded-md border bg-background pl-8 pr-3 text-sm"
+              placeholder="nº do pedido ou do marketplace"
+              @keydown.enter.prevent="lookupOrder"
+            />
+          </div>
+        </label>
+        <Button size="sm" :disabled="lookupLoading || !lookupPedido.trim()" @click="lookupOrder">
+          <Loader2 v-if="lookupLoading" class="size-4 mr-1.5 animate-spin" />
+          <Search v-else class="size-4 mr-1.5" />
+          buscar
+        </Button>
+        <Button size="sm" variant="ghost" @click="closeAdd">
+          <X class="size-4 mr-1.5" />
+          fechar
+        </Button>
+        <span v-if="lookupError" class="text-sm text-amber-600 dark:text-amber-400">{{ lookupError }}</span>
+      </div>
+
+      <div v-if="draft" class="overflow-auto">
+        <table class="min-w-[1500px] w-full text-xs border-collapse">
+          <thead class="bg-background">
+            <tr>
+              <th class="px-2 py-1 text-left text-[11px] font-semibold border-b" colspan="8">Identificação (do DaVinci)</th>
+              <th class="px-2 py-1 text-center text-[11px] font-semibold border-b border-l-[3px] border-gray-400 dark:border-gray-600 bg-amber-50 dark:bg-amber-900/20" colspan="4">Chamado</th>
+              <th class="px-2 py-1 text-right text-[11px] font-semibold border-b border-l-[3px] border-gray-400 dark:border-gray-600" colspan="1">Ação</th>
+            </tr>
+            <tr>
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Data</th>
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Pedido</th>
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Pedido Marketplace</th>
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Plataforma</th>
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[220px]">Produto</th>
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">SKU</th>
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Conta</th>
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Situação do pedido</th>
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[130px] bg-amber-50 dark:bg-amber-900/20 border-l-[3px] border-gray-400 dark:border-gray-600">Origem</th>
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[130px] bg-amber-50 dark:bg-amber-900/20">Canal</th>
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[140px] bg-amber-50 dark:bg-amber-900/20">Nº chamado</th>
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[200px] bg-amber-50 dark:bg-amber-900/20">Observação</th>
+              <th class="px-2 py-1 text-right font-semibold text-[11px] text-muted-foreground whitespace-nowrap border-l-[3px] border-gray-400 dark:border-gray-600"></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="border-t">
+              <td class="px-2 py-1 whitespace-nowrap text-muted-foreground">{{ fmtDate(draft.data) }}</td>
+              <td class="px-2 py-1 font-mono">{{ draft.pedido_bling || '—' }}</td>
+              <td class="px-2 py-1 font-mono text-muted-foreground">{{ draft.pedido_marketplace || '—' }}</td>
+              <td class="px-2 py-1 uppercase">{{ rotuloPlataforma(draft.plataforma) || '—' }}</td>
+              <td class="px-2 py-1 max-w-[320px] truncate" :title="draft.produto || ''">{{ draft.produto || '—' }}</td>
+              <td class="px-2 py-1 font-mono">{{ draft.sku || '—' }}</td>
+              <td class="px-2 py-1">{{ draft.conta || '—' }}</td>
+              <td class="px-2 py-1 text-muted-foreground">{{ draft.status_bling || '—' }}</td>
+              <td class="px-1 py-0.5 bg-amber-50/40 dark:bg-amber-900/10 border-l-[3px] border-gray-400 dark:border-gray-600">
+                <!-- M-821: no Gerente, só as origens da área (uma só = já marcada e fixa). -->
+                <select v-model="draft.origem" :disabled="!!origemFixaDoIncluir" :class="[sheetSelectClass, !draft.origem ? 'ring-1 ring-red-500/60' : '']" data-campo="origem-incluir">
+                  <option value="">— obrigatório</option>
+                  <option v-for="o in origensDoIncluir" :key="o.value" :value="o.value">{{ o.label }}</option>
+                </select>
+              </td>
+              <td class="px-1 py-0.5 bg-amber-50/40 dark:bg-amber-900/10">
+                <select v-model="draft.canal" :class="sheetSelectClass">
+                  <option v-for="c in CANAIS" :key="c.value" :value="c.value" :title="c.hint">{{ c.label }}</option>
+                </select>
+              </td>
+              <td class="px-1 py-0.5 bg-amber-50/40 dark:bg-amber-900/10">
+                <input v-model="draft.chamado" :class="sheetInputClass" placeholder="protocolo / claim" />
+              </td>
+              <td class="px-1 py-0.5 bg-amber-50/40 dark:bg-amber-900/10">
+                <input v-model="draft.observacao" :class="sheetInputClass" />
+              </td>
+              <td class="px-2 py-1 text-right border-l-[3px] border-gray-400 dark:border-gray-600">
+                <Button size="sm" :disabled="creating || !podeIncluir || !draft.origem" @click="createChamado">
+                  <Loader2 v-if="creating" class="size-4 mr-1.5 animate-spin" />
+                  <Plus v-else class="size-4 mr-1.5" />
+                  adicionar
+                </Button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
-    <!-- revisão do dia: clicar numa etiqueta filtra a lista -->
-    <div v-if="tab === 'chamados' && mostrar === 'abertos'" class="flex flex-wrap items-center gap-3 rounded-md border bg-card px-3 py-1.5 text-xs">
-      <span class="text-[13px] font-bold">Revisão de {{ hojeRotulo }}</span>
-      <span class="inline-block h-2.5 w-60 overflow-hidden rounded-full bg-muted"><span class="block h-full bg-[#1f3a5f] dark:bg-slate-300" :style="{ width: `${revisaoPct}%` }" /></span>
-      <span><b>{{ revisaoResumo.feitos }} de {{ revisaoResumo.total }}</b> revisados</span>
-      <button
-        v-for="p in revisaoPills"
-        :key="p.key"
-        type="button"
-        class="inline-flex items-center gap-1.5 rounded bg-muted px-2 py-0.5 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-        :class="revisaoFilter === p.key ? 'ring-2 ring-primary' : ''"
-        :title="revisaoFilter === p.key ? 'tirar o filtro' : `filtrar: ${p.label}`"
-        @click="filtrarRevisao(p.key)"
-      >
-        <span class="size-[7px] rounded-full" :class="p.dot" />
-        {{ p.n }} {{ p.label }}
-      </button>
+    <!-- A lista vem em páginas de 500: Status, Data, a caixinha e o Filtrar valem só na página. -->
+    <div v-if="total > PAGE_SIZE" class="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300" data-aviso-paginas>
+      São {{ total }} chamados nesta busca e a lista vem em páginas de {{ PAGE_SIZE }}: Status, Data, a caixinha e o Filtrar do Layout valem só para a página {{ page }} de {{ totalPages }} (as setas ficam embaixo da tabela).
     </div>
 
-    <div class="grid items-stretch gap-3 xl:grid-cols-[minmax(0,1fr)_360px]">
-      <div class="flex min-w-0 flex-col gap-3">
+    <div class="grid items-start gap-3" :class="conversaRow ? 'xl:grid-cols-[minmax(0,1fr)_400px]' : ''">
       <div class="flex min-w-0 flex-col rounded-md border bg-card">
-        <div class="relative flex items-center justify-center rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-xs font-semibold text-white">
-          <span>Chamados — uma linha por caso</span>
-          <span class="absolute right-3 hidden text-[11px] font-normal text-slate-300 2xl:block">quem está com a bola × o que já foi revisado hoje</span>
-        </div>
-        <div v-if="diaResumo" class="flex flex-wrap items-center gap-2.5 border-b border-blue-200 bg-blue-50 px-3 py-1.5 text-xs dark:border-blue-900 dark:bg-blue-950/30">
-          <b>{{ diaResumo.titulo }}</b>
-          <span class="text-muted-foreground">a Revisão mostra como estão hoje<template v-if="diaResumo.concluidos"> · {{ diaResumo.concluidos }} já {{ diaResumo.concluidos === 1 ? 'concluído' : 'concluídos' }}</template></span>
-          <button type="button" class="ml-auto text-primary underline" @click="diaEscolhido = null">voltar pra lista de hoje</button>
-        </div>
-        <!-- 10 linhas de 40px + o cabeçalho: o painel de meses fica à vista; o resto rola aqui dentro. -->
-        <div class="max-h-[448px] overflow-auto focus:outline-none" tabindex="0">
-          <!-- 09/11 (Vinicius): Equipe logo depois da Data; a Observação saiu da tabela (ficava
-               esmagada) e mora só no Raio-X. min-w = colunas fixas ÷ (1 − soma das %).
-               M-564: a caixinha de seleção na frente (32px); a linha abre o Raio-X, a caixinha não. -->
-          <table class="w-full min-w-[1439px] table-fixed border-collapse text-[11.5px]">
-            <colgroup>
-              <col class="w-8" data-coluna="selecao"><col class="w-[48px]"><col class="w-[68px]"><col class="w-[60px]"><col class="w-[146px]"><col class="w-[96px]"><col class="w-[17.5%]">
-              <col class="w-[70px]"><col class="w-[104px]"><col class="w-[46px]"><col class="w-[130px]"><col class="w-[12%]">
-              <col class="w-[214px]">
-            </colgroup>
-            <thead class="sticky top-0 z-10 bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
+        <div class="max-h-[calc(100vh-220px)] min-h-[200px] overflow-auto focus:outline-none" tabindex="0">
+          <!-- M-821: 11 colunas, nesta ordem e sem cores (o Layout ▾ esconde, reordena e filtra). A
+               caixinha de seleção na frente (M-564); a linha abre a conversa, a caixinha não. -->
+          <table class="w-full border-collapse text-[11.5px]" data-tabela-chamados>
+            <thead class="sticky top-0 z-10 bg-muted text-[11px] text-muted-foreground">
               <tr>
-                <th class="border-b px-1.5 py-1 text-center font-semibold" colspan="7">Identificação</th>
-                <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600" colspan="5">Chamado</th>
-                <th class="sticky right-0 border-b border-l border-l-slate-300 bg-muted px-1.5 py-1 text-center font-semibold dark:border-l-slate-600">Hoje</th>
-              </tr>
-              <tr>
-                <th class="border-b px-1.5 py-1" aria-label="Seleção" data-coluna="selecao"></th>
-                <th class="border-b px-1.5 py-1 text-center font-semibold">Data</th>
-                <th class="border-b px-1.5 py-1 text-center font-semibold" title="Equipe de vendas da conta do pedido (Contas › Equipe)">Equipe</th>
-                <th class="border-b px-1.5 py-1 text-center font-semibold">Pedido</th>
-                <th class="border-b px-1.5 py-1 text-center font-semibold">Pedido marketplace</th>
-                <th class="border-b px-1.5 py-1 text-center font-semibold">Conta</th>
-                <th class="border-b px-1.5 py-1 text-left font-semibold">Produto</th>
-                <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600">Origem</th>
-                <th class="border-b px-1.5 py-1 text-center font-semibold">Protocolo</th>
-                <th class="border-b px-1.5 py-1 text-center font-semibold">Msgs</th>
-                <th class="border-b px-1.5 py-1 text-center font-semibold" title="Quem está com a bola (o porquê fica no tooltip do chip)">Status</th>
-                <th class="border-b px-1.5 py-1 text-center font-semibold" title="A última coisa feita no caso: a plataforma ou nós falando, a instrução de uma pessoa ou a IA de Chamado agindo na tela (a conferência sem novidade não conta)">Última ação</th>
-                <th class="sticky right-0 border-b border-l border-l-slate-300 bg-muted px-1.5 py-1 text-center font-semibold dark:border-l-slate-600">Revisão</th>
+                <th class="w-8 border-b px-1.5 py-1.5" aria-label="Seleção" data-coluna="selecao"></th>
+                <th
+                  v-for="c in colunasVisiveis"
+                  :key="c.chave"
+                  class="whitespace-nowrap border-b px-2 py-1.5 text-left font-semibold"
+                  :data-coluna="c.chave"
+                  v-bind="ordem.cabecalho(c.chave)"
+                >{{ c.rotulo }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="loading && !items.length">
-                <td colspan="13" class="py-8 text-center text-muted-foreground">
+                <td :colspan="colunasVisiveis.length + 1" class="py-8 text-center text-muted-foreground">
                   <Loader2 class="size-4 inline animate-spin mr-1.5" />
                   carregando…
                 </td>
               </tr>
               <tr v-else-if="!visiveis.length">
-                <td colspan="13" class="py-8 text-center text-muted-foreground">{{ items.length ? 'nenhum chamado com esse filtro nesta página' : 'sem chamados' }}</td>
+                <td :colspan="colunasVisiveis.length + 1" class="py-8 text-center text-muted-foreground" data-vazio>{{ items.length ? 'nenhum chamado com esse filtro nesta página' : 'sem chamados' }}</td>
               </tr>
               <tr
                 v-for="row in visiveis"
                 :id="`chamado-${row.id}`"
                 :key="row.id"
-                class="h-10 cursor-pointer border-b hover:bg-muted/40"
-                :class="[row.id === raioId ? 'bg-blue-50 shadow-[inset_3px_0_0_hsl(var(--primary))] dark:bg-blue-950/30' : '', row.resolvido ? 'opacity-60' : '']"
-                @click="abrirRaio(row)"
+                class="h-9 cursor-pointer border-b hover:bg-muted/40"
+                :class="row.id === conversaId ? 'bg-muted/60 shadow-[inset_3px_0_0_hsl(var(--primary))]' : ''"
+                :data-chamado="row.id"
+                @click="abrirConversa(row)"
               >
                 <td class="px-1.5 text-center" data-coluna="selecao" @click.stop>
                   <SelecaoLoteCaixa :selecao="selecao" :item="row" />
                 </td>
-                <td class="px-1.5 text-center text-muted-foreground" :title="fmtDate(row.data)">{{ fmtDate(row.data).slice(0, 5) }}</td>
-                <td class="truncate px-1.5 text-center" :title="row.equipes?.length ? row.equipes.join(' · ') : 'sem equipe: a conta do pedido não tem equipe em Contas'">{{ row.equipes?.length ? row.equipes.join(' · ') : '—' }}</td>
-                <td class="px-1.5 text-center font-mono font-bold">{{ row.pedido_bling || '—' }}</td>
-                <!-- Cairo 06/11: usam esse número pra procurar; um clique seleciona pra copiar, sem abrir o Raio-X. -->
-                <td class="px-1.5 text-center font-mono"><span class="cursor-text select-all" @click.stop>{{ row.pedido_marketplace || '—' }}</span></td>
-                <td class="truncate px-1.5 text-center" :title="row.conta || ''">{{ row.conta || '—' }}</td>
-                <td class="truncate px-1.5" :title="row.produto || ''">{{ row.produto || '—' }}</td>
-                <td class="border-l border-l-slate-300 px-1.5 text-center dark:border-l-slate-600">{{ origemLabel(row.origem) }}</td>
-                <td class="truncate px-1.5 text-center" :title="row.chamado || ''">
-                  <a v-if="row.chamado && row.chamado_url" :href="row.chamado_url" target="_blank" rel="noopener" class="hover:underline" title="abrir na plataforma" @click.stop>{{ row.chamado }}</a>
-                  <template v-else>{{ row.chamado || '—' }}</template>
-                </td>
-                <td class="px-1.5 text-center">
-                  <button type="button" class="inline-flex w-9 items-center justify-center gap-0.5 rounded border py-px text-[10.5px] text-muted-foreground hover:bg-muted" title="histórico do chamado e resposta à plataforma" @click.stop="openHistorico(row)">
-                    <History class="size-2.5" />
-                    {{ row.mensagens_total }}
-                  </button>
-                </td>
-                <td class="px-1.5 text-center">
-                  <span class="inline-block w-[124px] rounded py-0.5 text-center text-[11px] font-semibold" :class="statusInfo(row).cls" :title="statusTitle(row)">{{ statusInfo(row).label }}</span>
-                </td>
-                <td class="truncate px-1.5 text-center text-[11px] text-muted-foreground" :title="ultimaTitulo(row)">{{ ultimaTexto(row) }}</td>
-                <!-- fica presa à direita: em tela menor a tabela rola, mas a Revisão continua à vista -->
-                <td class="sticky right-0 border-l border-l-slate-300 px-1.5 text-center dark:border-l-slate-600" :class="row.id === raioId ? 'bg-blue-50 dark:bg-blue-950' : 'bg-card'" @click.stop>
-                  <ChamadoRevisaoSeletor v-if="!row.resolvido" :revisao="row" :disabled="!canEdit" @marcar="(m) => marcarRevisao(row, m)" />
-                  <span v-else-if="row.resolvido_at" class="text-[11px] tabular-nums text-muted-foreground" :title="`fechado em ${fmtDateTime(row.resolvido_at)}`">fechado {{ fmtCurto(row.resolvido_at) }}</span>
+                <td v-for="c in colunasVisiveis" :key="c.chave" class="px-2 py-1" :data-coluna="c.chave">
+                  <!-- Cairo 06/11: usam esse número pra procurar — largura fixa e o copiar ao lado. -->
+                  <span v-if="c.chave === 'pedido_marketplace'" class="flex w-[175px] items-center gap-1">
+                    <span class="min-w-0 flex-1 cursor-text select-all truncate font-mono" :title="row.pedido_marketplace || ''" @click.stop>{{ row.pedido_marketplace || '—' }}</span>
+                    <button
+                      v-if="row.pedido_marketplace"
+                      type="button"
+                      class="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      title="copiar o pedido marketplace"
+                      data-acao="copiar-pedido"
+                      @click.stop="copiarPedido(row)"
+                    >
+                      <svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="ICONE_COPIAR" /></svg>
+                    </button>
+                  </span>
+                  <span v-else-if="c.chave === 'plataforma'" class="inline-flex items-center" :title="rotuloPlataforma(row.plataforma)">
+                    <AtendimentoIconePlataforma :plataforma="nomePlataforma(row.plataforma)" :tamanho="16" />
+                  </span>
+                  <span v-else-if="c.chave === 'conta'" class="block max-w-[200px] truncate" :title="textoDaColuna(row, 'conta', ROTULOS)">
+                    {{ textoDaColuna(row, 'conta', ROTULOS) || '—' }}<span v-if="row.conta_arquivada" class="ml-1 text-muted-foreground" data-arquivada>arquivada</span>
+                  </span>
+                  <button
+                    v-else-if="c.chave === 'msgs'"
+                    type="button"
+                    class="inline-flex min-w-8 items-center justify-center rounded border px-1.5 py-px text-[10.5px] text-muted-foreground hover:bg-muted"
+                    title="histórico completo do chamado e resposta à plataforma"
+                    data-acao="msgs"
+                    @click.stop="openHistorico(row)"
+                  >{{ row.mensagens_conversa ?? 0 }}</button>
+                  <span v-else-if="c.chave === 'protocolo'" class="block max-w-[160px] truncate" :title="row.chamado || ''">
+                    <a v-if="row.chamado && row.chamado_url" :href="row.chamado_url" target="_blank" rel="noopener" class="hover:underline" title="abrir na plataforma" @click.stop>{{ row.chamado }}</a>
+                    <template v-else>{{ row.chamado || '—' }}</template>
+                  </span>
+                  <span v-else-if="c.chave === 'status'" class="whitespace-nowrap" :title="statusTitle(row)">{{ rotuloStatus(row) }}</span>
+                  <span v-else-if="c.chave === 'atualizacao'" class="whitespace-nowrap text-muted-foreground" :title="ultimaTitulo(row)">{{ textoAtualizacao(row) || '—' }}</span>
+                  <span v-else class="block max-w-[220px] truncate" :class="{ 'whitespace-nowrap': c.chave === 'data' }" :title="textoDaColuna(row, c.chave, ROTULOS)">{{ textoDaColuna(row, c.chave, ROTULOS) || '—' }}</span>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
-        <div class="mt-auto border-t px-3 py-1.5 text-center text-[11px] text-muted-foreground">Clique na linha abre o Raio-X do chamado à direita. Conferido e Revisar valem só no dia; Fixo vale até a data. Cada dia a lista recomeça.</div>
-      </div>
-      <ChamadosDias v-if="tab === 'chamados' && diasRevisao" :dados="diasRevisao" :escolhido="diaEscolhido?.dia || null" :status-label="statusLabelDe" @escolher="escolherDia" @fechar="(d) => fecharDia(d, 'POST')" @reabrir="(d) => fecharDia(d, 'DELETE')" />
+        <div class="mt-auto border-t px-3 py-1.5 text-center text-[11px] text-muted-foreground">Clique na linha para ver a conversa à direita. O número em Msgs abre o histórico completo.</div>
       </div>
 
-      <div class="flex min-w-0 flex-col gap-3">
-        <ChamadoRaioX
-          v-if="raioRow"
-          :row="raioRow"
-          :can-edit="canEdit"
-          :pode-encerrar="podeEncerrar"
-          :busy="busy.has(raioRow.id)"
-          :origem="origemLabel(raioRow.origem)"
-          :status-label="statusInfo(raioRow).label"
-          :status-cls="statusInfo(raioRow).cls"
-          :status-titulo="statusTitle(raioRow)"
-          :ultima-resposta="ultimaTexto(raioRow)"
-          :ultima-resposta-titulo="ultimaTitulo(raioRow)"
-          :canais="CANAIS"
-          :situacoes="situacoes"
-          :instruir="(texto: string) => instruirERevisar(raioRow!, texto)"
-          class="flex-1"
-          @fechar="raioId = null"
-          @marcar="(m) => marcarRevisao(raioRow!, m)"
-          @historico="openHistorico(raioRow)"
-          @salvar="(c) => salvarRaio(raioRow!, c)"
-          @aplicar-bling="aplicarStatusBling(raioRow)"
-          @resolver="openResolver(raioRow)"
-          @reabrir="reabrir(raioRow)"
-        />
-        <template v-else-if="mostrar === 'abertos'">
-          <div class="flex min-w-0 flex-col rounded-md border bg-card">
-            <div class="rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-center text-xs font-semibold text-white">Onde agir hoje</div>
-            <div class="space-y-1.5 p-2">
-              <div v-for="a in agirItens" :key="a.chave" class="grid grid-cols-[12px_minmax(0,1fr)_58px] items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs">
-                <span class="size-[7px] rounded-full" :class="a.dot" />
-                <div class="min-w-0">
-                  <div class="truncate font-bold" :title="a.titulo">{{ a.titulo }}</div>
-                  <div class="truncate text-[11px] text-muted-foreground" :title="a.detalhe">{{ a.detalhe }}</div>
-                </div>
-                <button type="button" class="h-6 rounded-md border text-[11px] font-semibold hover:bg-muted" @click="agir(a)">{{ a.acao }}</button>
-              </div>
-              <div v-if="!agirItens.length" class="rounded-md border px-2.5 py-3 text-center text-xs text-muted-foreground">nada pra agir: todos revisados hoje</div>
-            </div>
-          </div>
-          <div class="flex min-w-0 flex-1 flex-col rounded-md border bg-card">
-            <div class="rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-center text-xs font-semibold text-white">Fixos com data</div>
-            <button
-              v-for="f in fixosItens"
-              :key="f.id"
-              type="button"
-              class="grid w-full grid-cols-[48px_minmax(0,1fr)] items-center gap-2 border-b px-3 py-1.5 text-left text-xs last:border-b-0 hover:bg-muted/40"
-              @click="abrirRaio(f)"
-            >
-              <b class="text-center">{{ diaMes(f.revisao_ate) }}</b>
-              <span class="min-w-0">
-                <span class="block truncate">{{ f.pedido_bling || f.pedido_marketplace || 'chamado' }} · {{ f.conta }}</span>
-                <span class="block truncate text-[11px] text-muted-foreground">{{ f.revisao_motivo }}</span>
-              </span>
-            </button>
-            <div v-if="!fixosItens.length" class="px-3 py-3 text-center text-[11px] text-muted-foreground">nenhum chamado fixado com data</div>
-          </div>
-        </template>
-        <div v-else class="flex min-w-0 flex-1 flex-col rounded-md border bg-card">
-          <div class="rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-center text-xs font-semibold text-white">Raio-X</div>
-          <div class="px-3 py-6 text-center text-xs text-muted-foreground">clique num chamado pra ver o Raio-X</div>
-        </div>
-      </div>
+      <!-- M-821: a conversa INTEIRA no lugar do Raio-X (só as falas, a mais nova em cima). -->
+      <ChamadoConversa
+        v-if="conversaRow"
+        :row="conversaRow"
+        :can-edit="canEdit"
+        :pode-encerrar="podeEncerrar"
+        :busy="busy.has(conversaRow.id)"
+        :resumo="resumoDaConversa(conversaRow)"
+        :canais="CANAIS"
+        :mensagens="conversa.id === conversaRow.id ? conversa.mensagens : []"
+        :carregando="conversa.carregando"
+        :erro="conversa.erro"
+        :instruir="(texto: string) => instruir(conversaRow!, texto)"
+        class="xl:sticky xl:top-2 xl:max-h-[calc(100vh-120px)]"
+        @fechar="conversaId = null"
+        @historico="openHistorico(conversaRow)"
+        @salvar="(c: Record<string, unknown>) => salvarConversa(conversaRow!, c)"
+        @encerrar="openResolver(conversaRow)"
+        @reabrir="reabrir(conversaRow)"
+      />
     </div>
 
-    <div v-if="total > PAGE_SIZE" class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
+    <div v-if="total > PAGE_SIZE" class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2" data-paginas>
       <span class="text-xs text-muted-foreground">página {{ page }} de {{ totalPages }} · {{ PAGE_SIZE }}/página</span>
       <div class="flex items-center gap-1">
         <Button size="sm" variant="outline" :disabled="page <= 1 || loading" @click="page = 1">«</Button>
@@ -2725,50 +2676,9 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
 
     </template>
 
-    <!-- modal: encaminhar ao jurídico -->
-    <div v-if="juridico.open && juridico.row" class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" @click.self="closeJuridico">
-      <div class="chamado-dialog w-full max-w-lg rounded-lg border bg-background p-5 shadow-xl space-y-4">
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <div class="text-sm font-semibold inline-flex items-center gap-1.5"><Scale class="size-4 text-violet-600" /> Encaminhar ao jurídico</div>
-            <div class="text-xs text-muted-foreground">
-              Chamado {{ juridico.row.chamado || '(sem nº)' }} · pedido {{ juridico.row.pedido_bling || juridico.row.pedido_marketplace }} · {{ rotuloPlataforma(juridico.row.plataforma).toUpperCase() }} {{ juridico.row.conta || '' }}
-            </div>
-          </div>
-          <button type="button" class="rounded p-1 hover:bg-muted" @click="closeJuridico"><X class="size-4" /></button>
-        </div>
-        <p class="text-sm text-muted-foreground">
-          Vai pelo Threema (o "Informar") um aviso com os dados do chamado e o <b>link do dossiê</b>: histórico completo e todas as fotos, aberto sem login por link secreto.
-        </p>
-        <!-- Quem recebe: Cadastros › Envios Threema (tarefa 16, F2/C9d) — só
-             admin vê os nomes e o link de editar; os demais, a frase. -->
-        <ThreemaQuemRecebe v-if="isAdmin" chave="chamados.encaminhar_juridico" titulo="Destinatários" />
-        <div v-else class="text-xs">
-          <span class="text-muted-foreground">Destinatários:</span>
-          escolhidos pelo admin em Cadastros › Threema (você não vê a lista).
-        </div>
-        <div v-if="juridico.row.juridico_enviado_at" class="rounded border border-violet-500/30 bg-violet-500/5 px-2 py-1 text-xs">
-          Já encaminhado em {{ fmtDateTime(juridico.row.juridico_enviado_at) }} por {{ juridico.row.juridico_enviado_por_nome || '—' }}. Enviar de novo manda o mesmo link atualizado.
-        </div>
-        <div>
-          <label class="text-xs text-muted-foreground">Observação pro jurídico (opcional)</label>
-          <textarea v-model="juridico.obs" rows="3" class="mt-1 w-full rounded-md border bg-background px-2 py-1.5 text-sm" placeholder="ex.: cliente ameaça processar; já enviamos as provas pela plataforma"></textarea>
-        </div>
-        <p v-if="juridico.erro" class="text-sm text-red-500">{{ juridico.erro }}</p>
-        <div class="flex justify-end gap-2">
-          <Button variant="ghost" @click="closeJuridico">Cancelar</Button>
-          <Button :disabled="juridico.saving || !canEdit" @click="enviarJuridico">
-            <Loader2 v-if="juridico.saving" class="size-4 mr-1 animate-spin" />
-            <Scale v-else class="size-4 mr-1" />
-            {{ juridico.saving ? 'Enviando…' : 'Enviar ao jurídico' }}
-          </Button>
-        </div>
-      </div>
-    </div>
-    <!-- Atalhos de Cadastros › Envios Threema (tarefa 16, F2/C9d): quem recebe
-         se escolhe lá, só admin; aqui só os nomes. -->
+    <!-- Atalho de Cadastros › Envios Threema (tarefa 16, F2/C9d): quem recebe se escolhe lá, só
+         admin; aqui só os nomes. -->
     <InformarThreemaModal :open="avisoIaCfgOpen" contexto="chamados_ia" chave="chamados.ia_parada" somente-cadastro descricao="Avisa no Threema quando a IA de Chamado para na tela da conta num 'não sou robô' (captcha/quebra-cabeça) ou num login: qual pedido, onde parou e o link do chamado. A conta fica aberta nessa tela no Mac mini da Makisa — resolva lá e mande a instrução 'continua' no chamado." @close="avisoIaCfgOpen = false" />
-    <InformarThreemaModal :open="juridicoCfgOpen" contexto="juridico" chave="chamados.encaminhar_juridico" somente-cadastro descricao="O botão 'encaminhar ao jurídico' avisa no Threema com os dados do chamado + o link do dossiê (histórico e fotos)." @close="juridicoCfgOpen = false" />
 
     <!-- modal: histórico + réplica -->
     <div v-if="hist.open && hist.row" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @click.self="closeHistorico">
@@ -3041,9 +2951,9 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
              próxima passada, mesmo em Encerrado, e responde aqui). Cada coluna tem um
              campo de uma linha que mostra o começo do rascunho; clicar abre o balão com
              a textarea grande — o rascunho é o mesmo hist.texto / hist.instrucao, fechar
-             o balão não apaga. Os dois botões de enviar são iguais (azul). Em Concluído
-             (fechado por pessoa) a API devolve 422 chamado_concluido — a réplica some e
-             fica só o aviso pra reabrir. -->
+             o balão não apaga. Os dois botões de enviar são iguais (azul). Encerrado de vez
+             (resolvido; a API devolve 422 chamado_concluido) — a réplica some e fica só o
+             aviso pra reabrir. -->
         <div v-if="hist.row.resolvido" class="shrink-0 grid gap-4 border-t px-4 py-3 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
           <div class="min-w-0">
             <!-- 23/09 (Vinicius): a Observação da coluna, aqui também. -->
@@ -3063,7 +2973,7 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
           </div>
           <div class="text-xs text-muted-foreground inline-flex items-center gap-1.5">
             <Bot class="size-3.5 text-indigo-600 dark:text-indigo-400" />
-            Chamado concluído — reabra o chamado pra instruir o robô.
+            Chamado encerrado — reabra pra instruir.
           </div>
         </div>
         <div v-else class="shrink-0 grid gap-4 border-t px-4 py-3 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
@@ -3127,12 +3037,12 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
                 <button type="button" class="shrink-0 hover:text-red-500" @click="removeReplicaFile(i)"><X class="size-3" /></button>
               </span>
               <span v-if="hist.erro" class="text-xs text-red-500">{{ hist.erro }}</span>
-              <!-- 19/09 (Vinicius): resolver sem sair do histórico — abre a MESMA janela de
-                   resolver por cima; ao confirmar, a linha sai dos abertos e este modal fecha. -->
+              <!-- 19/09 (Vinicius): encerrar sem sair do histórico — abre a MESMA janela por
+                   cima; ao confirmar, a linha sai dos abertos e este modal fecha. -->
               <span v-if="!podeEncerrar" class="ml-auto" />
-              <Button v-else size="sm" variant="outline" class="ml-auto" :disabled="!canEdit || busy.has(hist.row.id)" title="marcar como resolvido (lucro/prejuízo + situação no Bling)" @click="openResolver(hist.row)">
+              <Button v-else size="sm" variant="outline" class="ml-auto" :disabled="!canEdit || busy.has(hist.row.id)" title="encerrar o chamado (valor e situação do pedido, se quiser)" data-acao="encerrar-historico" @click="openResolver(hist.row)">
                 <CheckCircle2 class="size-4 mr-1.5" />
-                Resolver
+                Encerrar
               </Button>
               <!-- M-564 (06/12/2026): a lixeira do chamado saiu daqui (e do Raio-X) — excluir é
                    pela caixinha da linha e a lixeira da barra, com a mesma janela. -->
@@ -3219,22 +3129,18 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
                 Enviar instrução
               </Button>
             </div>
-            <!-- 05/11/2026 (Vinicius): "abro o histórico, analiso e marco aqui dentro". -->
-            <div v-if="!hist.row.resolvido" class="flex items-center justify-end gap-2 min-w-0">
-              <span class="shrink-0 text-xs font-medium">Revisão</span>
-              <ChamadoRevisaoSeletor :revisao="hist.row" :disabled="!canEdit" @marcar="(m) => { if (hist.row) marcarRevisao(hist.row, m) }" />
-            </div>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- modal: resolver (z-[60]: 19/09 também abre por cima do histórico, que é z-50) -->
-    <div v-if="resolver.open && resolver.row" class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" @click.self="closeResolver">
+    <!-- modal: encerrar (z-[60]: 19/09 também abre por cima do histórico, que é z-50). M-821:
+         era o "Resolver"; valor e situação do pedido viraram opcionais (M-820). -->
+    <div v-if="resolver.open && resolver.row" class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" data-janela-encerrar @click.self="closeResolver">
       <div class="chamado-dialog w-full max-w-md rounded-lg border bg-background shadow-xl">
         <div class="flex items-start justify-between gap-3 border-b px-4 py-3">
           <div>
-            <div class="text-sm font-semibold">Resolver chamado · pedido {{ resolver.row.pedido_bling || resolver.row.pedido_marketplace }}</div>
+            <div class="text-sm font-semibold">Encerrar chamado · pedido {{ resolver.row.pedido_bling || resolver.row.pedido_marketplace }}</div>
             <!-- 19/09: a plataforma já encerrou (ganhamos/perdemos/sem decisão) — a pessoa só confirma o resultado.
                  07/10: ou alguém tirou o motivo na Devoluções — aí o motivo diz quem. -->
             <div v-if="resolver.row.status_aba === 'encerrado'" class="text-xs text-amber-700 dark:text-amber-300">
@@ -3249,18 +3155,18 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
           <button type="button" class="rounded p-1 hover:bg-muted" @click="closeResolver"><X class="size-4" /></button>
         </div>
         <div class="space-y-3 px-4 py-3 text-sm">
-          <p class="text-muted-foreground">O chamado sai da lista de abertos.</p>
-          <!-- 19/09 (Vinicius: "status atual do Bling e o que vai trocar, obrigatório"):
-               de onde está saindo e pra onde vai. Sem pedido Bling não há o que trocar. -->
-          <template v-if="resolverExigeSituacao">
+          <p class="text-muted-foreground">O chamado fica encerrado de vez. Valor e situação do pedido são opcionais.</p>
+          <!-- 19/09 (Vinicius): de onde está saindo e pra onde vai. M-821: opcional ("não
+               alterar"); sem número do pedido não há o que trocar. -->
+          <template v-if="resolverTemPedido">
             <div class="text-xs">
-              <span class="text-muted-foreground">Situação atual no Bling:</span>
+              <span class="text-muted-foreground">Situação atual do pedido:</span>
               <b class="ml-1">{{ resolverSituacaoAtual }}</b>
             </div>
             <label class="block space-y-1">
-              <span class="text-xs font-medium">Nova situação no Bling <span class="text-red-500">*</span></span>
-              <select v-model="resolver.situacao" class="h-9 w-full rounded-md border bg-background px-2 text-sm" :class="resolverSituacaoOk ? '' : 'ring-1 ring-red-500/60'">
-                <option value="" disabled>escolha…</option>
+              <span class="text-xs font-medium">Nova situação do pedido</span>
+              <select v-model="resolver.situacao" class="h-9 w-full rounded-md border bg-background px-2 text-sm" data-campo="situacao-encerrar">
+                <option value="">— não alterar</option>
                 <template v-if="opcoesFechamento(resolver.row).length">
                   <option v-for="s in opcoesFechamento(resolver.row)" :key="s" :value="s">{{ s }}</option>
                   <option disabled>──────</option>
@@ -3269,12 +3175,13 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
               </select>
             </label>
           </template>
-          <div v-else class="text-[11px] text-muted-foreground">Sem pedido Bling — nada a trocar no Bling.</div>
-          <!-- Valor obrigatório (Eduardo 15/09): "encerrou com prejuízo ou com lucro? ex. 100 reais ganhamos" -->
+          <div v-else class="text-[11px] text-muted-foreground">Sem número do pedido — nada a trocar no pedido.</div>
+          <!-- Eduardo 15/09: "encerrou com prejuízo ou com lucro? ex. 100 reais ganhamos".
+               M-821/M-820: opcional — em branco, encerra sem valor. -->
           <div class="space-y-1">
             <span class="block text-xs font-medium">
-              Valor <span class="text-red-500">*</span>
-              <span class="font-normal text-muted-foreground">— o chamado encerrou com lucro ou prejuízo?</span>
+              Valor
+              <span class="font-normal text-muted-foreground">— o chamado encerrou com lucro ou prejuízo? (opcional)</span>
             </span>
             <div class="flex items-center gap-2">
               <div class="inline-flex shrink-0 overflow-hidden rounded-md border">
@@ -3302,13 +3209,11 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
                   inputmode="decimal"
                   placeholder="0,00"
                   class="h-9 w-full rounded-md border bg-background pl-8 pr-2 text-right text-sm tabular-nums"
-                  :class="resolverValorOk ? '' : 'ring-1 ring-red-500/60'"
+                  data-campo="valor-encerrar"
                   @keydown.enter.prevent="confirmarResolver"
                 />
               </div>
             </div>
-            <!-- 21/09 (Vinicius): sem os textos de ajuda — obrigatório continua
-                 obrigatório (asterisco + borda vermelha + botão travado), só sem a frase. -->
             <!-- 19/09: custo do produto (Bling), só pra ver — ajuda a decidir o tamanho do prejuízo. -->
             <div v-if="resolver.row.custo_produto !== null && resolver.row.custo_produto !== undefined" class="text-[11px] text-muted-foreground" :title="resolver.row.custo_detalhe || ''">
               Custo do produto: <b class="text-foreground">{{ fmtBRL(resolver.row.custo_produto) }}</b><template v-if="resolver.row.custo_detalhe"> · {{ resolver.row.custo_detalhe }}</template>
@@ -3347,10 +3252,10 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
         </div>
         <div class="flex items-center justify-end gap-2 border-t px-4 py-3">
           <Button size="sm" variant="ghost" @click="closeResolver">Cancelar</Button>
-          <Button size="sm" :disabled="!canEdit || resolver.saving || !resolverValorOk || !resolverSituacaoOk" @click="confirmarResolver">
+          <Button size="sm" :disabled="!canEdit || resolver.saving" data-acao="confirmar-encerrar" @click="confirmarResolver">
             <Loader2 v-if="resolver.saving" class="size-4 mr-1.5 animate-spin" />
             <CheckCircle2 v-else class="size-4 mr-1.5" />
-            Resolver
+            Encerrar
           </Button>
         </div>
       </div>

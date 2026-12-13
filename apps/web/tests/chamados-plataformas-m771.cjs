@@ -2,14 +2,15 @@
 // M-771 (11/12/2026), a TELA (itens 6–9 e 13): Pós-venda › Chamados segue o cadastro de Plataforma
 // (Cadastros › Contas). O servidor (services/chamados.py, plataforma_canonica) devolve as opções e os
 // totais das abas pelo CÓDIGO (ml, shopee...); a tela:
-//  (a) abas: rótulo = Nome do cadastro ("ML", não "Mercado Livre"); ordem do cadastro, depois o
-//      Melhor Envio, depois o que está fora; clicar manda ?plataforma=<código>;
-//  (b) o nome em MAIÚSCULAS (Última ação "plataforma · ML", subtítulo da exclusão, Jurídico, histórico)
-//      vem do cadastro; texto fora do cadastro continua como vinha;
+//  (a) o Plataforma ▾ (M-821: eram as abas): rótulo = Nome do cadastro ("ML", não "Mercado Livre");
+//      ordem do cadastro, depois o Melhor Envio, depois o que está fora; marcar manda
+//      ?plataforma=<código>;
+//  (b) o nome em MAIÚSCULAS (a dica da Atualização "plataforma · ML", subtítulo da exclusão,
+//      histórico) vem do cadastro; texto fora do cadastro continua como vinha;
 //  (c) o aviso da exclusão com o artigo de hoje ("no ML", "na Shopee", "no Melhor Envio", "na
 //      plataforma"); plataforma nova do cadastro: "na <Nome>";
 //  (d) o botão Conciliação vai pela aba do código, só as 5 que têm aba lá;
-//  (e) renomear e reordenar no cadastro muda as abas na hora, sem publicar código.
+//  (e) renomear e reordenar no cadastro muda o menu na hora, sem publicar código.
 // Monta o ChamadosPainel.vue DE VERDADE (jsdom, servidor dublê, nada de rede) com o composable de
 // verdade (composables/usePlataformas, a base M-756); as funções do item (b)–(d) rodam tiradas do
 // próprio componente.
@@ -36,6 +37,7 @@ function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
   if (nome === 'reka-ui') return new Proxy({}, { get: () => casca })
   if (nome === 'vue') return Vue
+  if (nome.endsWith('.css')) return {}
   const m = /^~\/(lib|composables)\/(.+)$/.exec(nome)
   if (!m) return require(nome)
   if (!libs.has(nome)) {
@@ -76,8 +78,8 @@ const nada = { render: () => null }
 const STUBS = {
   Button: { props: ['disabled', 'size', 'variant', 'type'], setup: (p, { slots, attrs }) => () => Vue.h('button', { ...attrs, type: 'button', disabled: p.disabled }, slots.default?.()) },
   NuxtLink: { props: ['to'], setup: (_p, { slots, attrs }) => () => Vue.h('a', attrs, slots.default?.()) },
-  ChamadoRevisaoSeletor: nada, ChamadosDias: nada, ChamadoServidor: nada, ChamadosIa: nada, InformarThreemaModal: nada,
-  ObservacaoPopover: nada, ThreemaQuemRecebe: nada, ChamadoRaioX: nada, SelecaoLoteBarra: nada, SelecaoLoteCaixa: nada, SelecaoLoteResultado: nada,
+  ChamadoServidor: nada, ChamadosIa: nada, InformarThreemaModal: nada, ObservacaoPopover: nada, ChamadoConversa: nada,
+  AtendimentoIconePlataforma: nada, LayoutColunasMenu: nada, SelecaoLoteBarra: nada, SelecaoLoteCaixa: nada, SelecaoLoteResultado: nada,
 }
 
 // ---------------------------------------------------------------- servidor dublê (como o da M-771)
@@ -155,7 +157,7 @@ function funcoes() {
 }
 
 ;(async () => {
-  // (a) as abas montadas
+  // (a) o Plataforma ▾ montado (o reka-ui é uma casca: o menu fica na página)
   G = mundo()
   const el = document.createElement('div')
   document.body.appendChild(el)
@@ -164,31 +166,40 @@ function funcoes() {
   for (const [n, c] of Object.entries(STUBS)) app.component(n, c)
   app.mount(el)
   await esperar()
-  const botaoTodas = [...el.querySelectorAll('button')].find((b) => /^Todas\b/.test(limpo(b.textContent)))
-  assert.ok(botaoTodas, 'achou a aba Todas')
-  const abas = () => [...botaoTodas.parentElement.querySelectorAll('button')].slice(1).map((b) => limpo(b.textContent))
+  const menu = el.querySelector('[data-menu-plataforma]')
+  assert.ok(menu, 'achou o Plataforma ▾')
+  const rotulo = (label) => [...label.querySelectorAll('span')].map((x) => limpo(x.textContent)).join(' ')
+  assert.equal(rotulo(menu.querySelector('label')), 'Todas 10')
+  const abas = () => [...menu.querySelectorAll('label')].slice(1).map(rotulo)
   assert.deepEqual(abas(), ['ML 4', 'Shopee 1', 'Amazon 1', 'Temu 1', 'TikTok 1', 'Melhor Envio 1', 'xpto 1'],
     'Nome do cadastro; ordem do cadastro, depois Melhor Envio, depois o resto')
-  // Última ação: o nome em maiúsculas vem do cadastro ("ML", não "MERCADO LIVRE" trocado por "ML")
-  const ultima = (id) => limpo(el.querySelector(`#chamado-${id}`)?.textContent)
+  // A dica da Atualização: o nome em maiúsculas vem do cadastro ("ML", não "MERCADO LIVRE")
+  const ultima = (id) => el.querySelector(`#chamado-${id} [data-coluna="atualizacao"] span`)?.getAttribute('title') || ''
   assert.match(ultima('c1'), /plataforma · ML\b/)
   assert.match(ultima('c3'), /plataforma · SHOPEE\b/)
   // o autor gravado "Mercado Livre" continua curto na coluna estreita (o Nome do ml no cadastro)
   assert.match(ultima('c9'), /plataforma · ML\b/)
   assert.match(ultima('c10'), /plataforma · Bruna · atendente ML\b/)
-  // clicar na aba ML manda o código e traz os 2 ("mercado livre" e "ml" gravados)
+  // marcar ML no menu manda o código e traz os 4 ("mercado livre" e "ml" gravados)
   G.chamadas.length = 0
-  ;[...botaoTodas.parentElement.querySelectorAll('button')].find((b) => limpo(b.textContent) === 'ML 4').click()
+  menu.querySelector('[data-plataforma="ml"]').click()
   await esperar()
   const pedido = G.chamadas.map(([, u]) => u).find((u) => u.startsWith('/api/chamados?'))
   assert.equal(new URLSearchParams(pedido.split('?')[1]).get('plataforma'), 'ml')
   assert.deepEqual([...el.querySelectorAll('tbody tr[id^="chamado-"]')].map((tr) => tr.id), ['chamado-c1', 'chamado-c2', 'chamado-c9', 'chamado-c10'])
 
-  // (e) renomear e reordenar no cadastro: as abas mudam na hora
+  // o botão do menu mostra a escolhida; desmarcar volta a Todas
+  assert.equal(limpo(el.querySelector('[data-filtro-plataforma]').textContent), 'ML')
+  menu.querySelector('[data-plataforma="ml"]').click()
+  await esperar()
+  assert.equal(limpo(el.querySelector('[data-filtro-plataforma]').textContent), 'Plataforma')
+  assert.equal(el.querySelectorAll('tbody tr[id^="chamado-"]').length, 10)
+
+  // (e) renomear e reordenar no cadastro: o menu muda na hora
   usarCadastro([['shopee', 'Shopee'], ['tiktok', 'TikTok'], ['ml', 'Mercado Livre'], ['amazon', 'Amazon'], ['temu', 'Temu']])
   await esperar()
   assert.deepEqual(abas(), ['Shopee 1', 'TikTok 1', 'Mercado Livre 4', 'Amazon 1', 'Temu 1', 'Melhor Envio 1', 'xpto 1'])
-  // a Última ação acompanha o cadastro: maiúsculas pelo item 7; o autor gravado com o Nome do cadastro
+  // a dica da Atualização acompanha o cadastro: maiúsculas pelo item 7; o autor gravado com o Nome do cadastro
   assert.match(ultima('c1'), /plataforma · MERCADO LIVRE\b/)
   assert.match(ultima('c9'), /plataforma · Mercado Livre\b/)
   usarCadastro(ONZE)
@@ -196,8 +207,8 @@ function funcoes() {
   app.unmount()
   el.remove()
 
-  // (f) a tela nova com o servidor de HOJE (antes da M-771: chave 'mercado livre'): mesmas abas, ML em
-  // 1º; a aba ML manda o valor antigo, que o servidor de hoje entende.
+  // (f) a tela com o servidor de antes da M-771 (chave 'mercado livre'): mesmo menu, ML em 1º;
+  // marcar ML manda o valor antigo, que aquele servidor entende.
   G = mundo({ servidorDeHoje: true })
   const el2 = document.createElement('div')
   document.body.appendChild(el2)
@@ -206,12 +217,12 @@ function funcoes() {
   for (const [n, c] of Object.entries(STUBS)) app2.component(n, c)
   app2.mount(el2)
   await esperar()
-  const todas2 = [...el2.querySelectorAll('button')].find((b) => /^Todas\b/.test(limpo(b.textContent)))
-  const abas2 = () => [...todas2.parentElement.querySelectorAll('button')].slice(1).map((b) => limpo(b.textContent))
+  const menu2 = el2.querySelector('[data-menu-plataforma]')
+  const abas2 = () => [...menu2.querySelectorAll('label')].slice(1).map(rotulo)
   assert.deepEqual(abas2(), ['ML 4', 'Shopee 1', 'Amazon 1', 'Temu 1', 'TikTok 1', 'Melhor Envio 1', 'xpto 1'],
-    'com o servidor de hoje: as abas são as mesmas (a chave "mercado livre" junta só o que ele junta hoje)')
+    'com o servidor de antes: o menu é o mesmo (a chave "mercado livre" junta só o que ele juntava)')
   G.chamadas.length = 0
-  ;[...todas2.parentElement.querySelectorAll('button')].find((b) => limpo(b.textContent) === 'ML 4').click()
+  menu2.querySelector('[data-plataforma="mercado livre"]').click()
   await esperar()
   const pedido2 = G.chamadas.map(([, u]) => u).find((u) => u.startsWith('/api/chamados?'))
   assert.equal(new URLSearchParams(pedido2.split('?')[1]).get('plataforma'), 'mercado livre')
@@ -250,7 +261,7 @@ function funcoes() {
     ['ml', 'ml', 'shopee', 'tiktok', 'amazon', 'temu', null, null, null])
   assert.equal(f.linkConciliacao({ plataforma: 'ml', pedido_bling: null }), null)
 
-  // os textos fixos saíram (as abas e o aviso vêm do cadastro)
+  // os textos fixos saíram (o menu e o aviso vêm do cadastro)
   assert.doesNotMatch(fontePainel, /const NOME_ABA\b|const ORDEM_ABA\b|const PLATAFORMA_NA\b/)
-  console.log('ok — chamados (M-771, tela): abas pelo código com o Nome e a ordem do cadastro, maiúsculas do cadastro, aviso com artigo, Conciliação pelo código, cadastro novo na hora')
+  console.log('ok — chamados (M-771, tela): Plataforma ▾ pelo código com o Nome e a ordem do cadastro, maiúsculas do cadastro, aviso com artigo, Conciliação pelo código, cadastro novo na hora')
 })().catch((e) => { console.error(e); process.exit(1) })

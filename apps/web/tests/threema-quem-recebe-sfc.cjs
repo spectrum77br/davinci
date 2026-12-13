@@ -428,17 +428,15 @@ const leve = (extra = {}) => ({
       assert.ok(!/escolher quem recebe/.test(fonte), `${rel}: o botão não promete escolher quem recebe`)
       return achados[0]
     })
-    // Chamados (C9d): IA de Chamado parada (15) e Encaminhar ao jurídico (16)
+    // Chamados (C9d): IA de Chamado parada (15). M-821 (12/12/2026): o modo e a janela "Encaminhar
+    // ao jurídico" (16) saíram da tela (ninguém montava o modo juridico); fica só o aviso da IA.
     const chamados = fs.readFileSync(path.resolve(__dirname, '../components/ChamadosPainel.vue'), 'utf8')
     const modaisChamados = chamados.match(/<InformarThreemaModal[\s\S]*?\/>/g)
-    assert.equal(modaisChamados.length, 2)
+    assert.equal(modaisChamados.length, 1)
     assert.match(modaisChamados[0], /contexto="chamados_ia"\s+chave="chamados\.ia_parada"\s+somente-cadastro/)
-    assert.match(modaisChamados[1], /contexto="juridico"\s+chave="chamados\.encaminhar_juridico"\s+somente-cadastro/)
-    // o modal de encaminhar mostra quem recebe pelo Cadastro (admin), não pela lista antiga
     assert.ok(!chamados.includes("'/api/informar/juridico'"), 'não lê a lista antiga do jurídico')
-    assert.match(chamados, /<ThreemaQuemRecebe v-if="isAdmin" chave="chamados\.encaminhar_juridico"/)
+    assert.ok(!/encaminhar_juridico|ThreemaQuemRecebe/.test(chamados), 'a janela do jurídico saiu')
     assert.ok(!/editar destinatários/.test(chamados))
-    assert.match(chamados, /envio_desligado: '/, 'o 422 de desligado tem texto')
     // Denúncia (C9d): o robô precisa de alguém (44) e o relatório do dia (43)
     const denuncia = fs.readFileSync(path.resolve(__dirname, '../components/DenunciaRobo.vue'), 'utf8')
     const modaisDenuncia = denuncia.match(/<InformarThreemaModal[\s\S]*?\/>/g)

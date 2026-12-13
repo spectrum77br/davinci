@@ -45,6 +45,7 @@ function requerer(nome) {
   if (nome === 'vue') return VueSemInstancia
   if (nome === 'lucide-vue-next') return new Proxy({}, { get: () => icone })
   if (nome === 'reka-ui') return new Proxy({}, { get: () => casca })
+  if (nome.endsWith('.css')) return {}
   const m = /^~\/(lib|composables)\/(.+)$/.exec(nome)
   if (m) {
     const mod = { exports: {} }
@@ -53,11 +54,11 @@ function requerer(nome) {
   }
   return require(nome)
 }
-const AUTO = ['ref', 'computed', 'reactive', 'watch', 'nextTick', 'onBeforeUnmount', 'useApi', 'useToasts', 'useAuthStore', 'useCan', 'useRoute']
+const AUTO = ['ref', 'computed', 'reactive', 'watch', 'nextTick', 'onBeforeUnmount', 'onMounted', 'useApi', 'useToasts', 'useAuthStore', 'useCan', 'useRoute']
 async function montar(g) {
   const mod = { exports: {} }
   const valores = {
-    ref: Vue.ref, computed: Vue.computed, reactive: Vue.reactive, watch: Vue.watch, nextTick: Vue.nextTick,
+    ref: Vue.ref, computed: Vue.computed, reactive: Vue.reactive, watch: Vue.watch, nextTick: Vue.nextTick, onMounted: () => {},
     onBeforeUnmount: () => {}, // fora de um componente (o setup roda solto aqui)
     useApi: () => ({ api: g.api }),
     useToasts: () => ({ success() {}, error() {}, info() {}, warning() {} }),
