@@ -85,6 +85,10 @@ SELECT json_build_object(
    SELECT i.id::text,i.platform::text AS platform,i.account_name AS name,
    i.bling_store_id::text,i.commercial_team::text AS team,(i.archived_at IS NOT NULL) AS archived
    FROM davinci.store_info i WHERE i.commercial_team IS NOT NULL ORDER BY i.id) t),
+ 'contas_cadastro',(SELECT coalesce(json_agg(t),'[]') FROM (
+   SELECT i.id::text,i.platform::text AS platform,i.account_name AS name,
+   i.integration_id::text,(i.archived_at IS NOT NULL) AS archived
+   FROM davinci.store_info i ORDER BY i.id) t),
  'priorities',(SELECT coalesce(json_agg(t),'[]') FROM (
    SELECT sku_base AS id,sku_base AS sku,prioridade_estoque::text AS priority
    FROM davinci.produto_regras

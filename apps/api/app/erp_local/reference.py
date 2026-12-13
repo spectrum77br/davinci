@@ -150,6 +150,10 @@ FIELDS = {
     # integration in DaVinci): by the store code (bling_store_id) or, without it, by platform +
     # account name (store_sales_filtros._equipe).
     "contas_equipe": {"id", "platform", "name", "bling_store_id", "team", "archived"},
+    # M-809 (13/12/2026): EVERY account of Cadastros › Contas (store_info), active and archived,
+    # with its Integração column (integration_id, null when not linked). Estoque › Produto x Anúncio
+    # shows the account's name from here (listings._nomes_do_cadastro), not the integration's.
+    "contas_cadastro": {"id", "platform", "name", "integration_id", "archived"},
     # The stock lot DaVinci's robot moves each product to. M-293 (02/12/2026): the product's own
     # Prioridade, chosen in DaVinci's Estoque (produto_regras.prioridade_estoque), one row per
     # number without the lot: id = sku = sku_base ("dg053"), priority = "sp"; only the filled ones,

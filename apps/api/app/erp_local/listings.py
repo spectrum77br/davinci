@@ -104,6 +104,8 @@ KINDS = (
     "variacoes",
     "desfeitos",
     "sem_vinculo_lista",
+    # M-809: Cadastros › Contas (only the Produto x Anúncio reads it: _nomes_do_cadastro).
+    "contas_cadastro",
 )
 
 _cache, _lock = {}, threading.Lock()
@@ -615,6 +617,7 @@ def view(erp):
                 copy = _copy(db)
             cached = {"digest": digest, "built": build(copy), "meta": copy["meta"]}
             cached["copy_products"] = copy["products"]
+            cached["contas_cadastro"] = copy["contas_cadastro"]
             # The codes of the filter's list (M-269) come from the rows only: a new copy, new ones.
             cached["codigos"] = _code_index(cached["built"]["rows"])
             _cache[key] = cached
@@ -1300,6 +1303,43 @@ def produtos_para_vincular(erp, *, q=None, chave_id="", limit=50, exato=False):
     }
 
 
+def _plataforma_da_conta(value):
+    """A platform as one key, the register's and the integration's alike (mercadolivre = ml,
+    tiktokshop = tiktok): the same translation Pedidos uses (store_sales_filtros, M-759)."""
+    from app.erp_local.store_sales_filtros import _conta_platform
+
+    return _conta_platform(value)
+
+
+def _nomes_do_cadastro(accounts, contas):
+    """M-809 (12/12/2026): {integration_id: the name the Produto x Anúncio shows}. The
+    account_name of Cadastros › Contas (no spaces at the ends, written as it is there), of the
+    same platform:
+    (a) the account whose Integração column is this integration (archived ones too);
+    (b) without one, the not archived account with the same name, case not counting;
+    (c) without either, the integration's name, as before.
+    Two different names in (a) or in (b) (no way to tell which): the integration's name, as
+    before."""
+    by_integration, by_name = defaultdict(set), defaultdict(set)
+    for c in contas:
+        name = str(c.get("name") or "").strip()
+        if not name:
+            continue
+        platform = _plataforma_da_conta(c.get("platform"))
+        if c.get("integration_id"):
+            by_integration[(str(c["integration_id"]), platform)].add(name)
+        if not c.get("archived"):
+            by_name[(platform, name.casefold())].add(name)
+    out = {}
+    for integration_id, account in accounts.items():
+        today, platform = account["conta"], _plataforma_da_conta(account["plataforma"])
+        found = by_integration.get((integration_id, platform))
+        if found is None:
+            found = by_name.get((platform, today.casefold()), set())
+        out[integration_id] = next(iter(found)) if len(found) == 1 else today
+    return out
+
+
 def produto_anuncio(erp):
     """GET /api/erp-local/produto-anuncio (M-164): one row per product without its sale lot."""
     cached = view(erp)
@@ -1357,8 +1397,16 @@ def _produto_anuncio(cached):
             "anuncios": len(rows),
             "todos_virtual": every,
         }
+    # M-809: the account's name from Cadastros › Contas, only in this answer (the Anúncios tab keeps
+    # the integration's name); A–Z again after the change.
+    names = _nomes_do_cadastro(built["accounts"], cached.get("contas_cadastro") or [])
+    renamed = (
+        {**a, "conta": names.get(a["integration_id"], a["conta"])}
+        for a in built["accounts"].values()
+    )
     accounts = sorted(
-        built["accounts"].values(), key=lambda a: (_az(a["plataforma_nome"]), _az(a["conta"]))
+        renamed,
+        key=lambda a: (_az(a["plataforma_nome"]), _az(a["conta"])),
     )
     return {
         # M-775: one column per platform of the register (and per code of an account outside it).
