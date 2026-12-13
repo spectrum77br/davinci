@@ -10,6 +10,20 @@ from app.schemas.atendimento_painel import AdsPowerOut
 from app.services.excluir_varios import LoteIn
 
 Origem = Literal["margem", "logistica", "devolucao", "vendas"]
+# M-819 (12/12/2026): o que a PESSOA escolhe ao abrir/editar o chamado na aba
+# (models.chamado.ORIGENS_MANUAIS). O robô (`AgentRegistrarIn`) segue com `Origem`.
+OrigemManual = Literal[
+    "margem",
+    "logistica",
+    "devolucao",
+    "vendas",
+    "atendimento",
+    "estoque",
+    "conciliacao",
+    "contas",
+    "marketing",
+    "juridico",
+]
 Canal = Literal["api", "robo", "manual"]
 
 
@@ -56,6 +70,11 @@ class ChamadoMensagemOut(BaseModel):
     # 24/09: análise da IA de Chamado — pode receber ✓/✗ no próprio histórico.
     da_ia: bool = False
     avaliacao_ia: IaAvaliacaoOut | None = None
+    # M-821 item 6 (12/12/2026): quem falou (plataforma | robo | humano; None em
+    # evento do sistema) e se a mensagem é FALA da conversa — a MESMA regra da
+    # coluna Msgs da lista (`services/chamados_lista.na_conversa`/`quem_da_mensagem`).
+    quem: str | None = None
+    na_conversa: bool = False
 
 
 class ChamadoOut(BaseModel):
@@ -137,6 +156,16 @@ class ChamadoOut(BaseModel):
     ultima_acao_tipo: str | None = None
     ultima_acao_autor: str | None = None
     ultima_acao_resumo: str | None = None
+    # M-819 (12/12/2026), lista nova e Gerentes (services/chamados_lista.py):
+    # cliente = destinatário do pedido no espelho (None sem pedido); Msgs = falas da
+    # conversa (a mesma regra do painel); quem fez a última ação (plataforma | robo |
+    # humano); a conta como está em Cadastros › Contas — `conta_arquivada` quando só
+    # existe arquivada ou não existe mais no cadastro.
+    cliente: str | None = None
+    mensagens_conversa: int = 0
+    ultima_acao_quem: str | None = None
+    conta_nome: str | None = None
+    conta_arquivada: bool = False
     anexos_auto: list[ChamadoAnexoOut] = []
     # Jurídico (migration 0248)
     juridico_enviado_at: datetime | None = None
@@ -216,7 +245,7 @@ class JuridicoOut(BaseModel):
 
 
 class ChamadoCreate(BaseModel):
-    origem: Origem
+    origem: OrigemManual
     data: date | None = None
     pedido_bling: str | None = None
     pedido_marketplace: str | None = None
@@ -280,7 +309,7 @@ class ChamadoPatch(BaseModel):
     conta: str | None = None
     produto: str | None = None
     sku: str | None = None
-    origem: Origem | None = None
+    origem: OrigemManual | None = None
     origem_ref: str | None = None
     chamado: str | None = None
     chamado_url: str | None = None

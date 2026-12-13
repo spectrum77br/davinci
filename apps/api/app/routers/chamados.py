@@ -68,7 +68,7 @@ from app.models import (
     User,
     UserRole,
 )
-from app.models.chamado import CANAIS, ORIGENS
+from app.models.chamado import CANAIS, ORIGENS, ORIGENS_MANUAIS
 from app.redis_client import redis
 from app.schemas.chamados import (
     AgentAbrirMlIn,
@@ -151,6 +151,7 @@ from app.services import (
     chamados_ia_aviso,
     chamados_juridico,
     chamados_leitura,
+    chamados_lista,
     chamados_revisao,
     devolucao_exclusao,
 )
@@ -220,6 +221,8 @@ def _mensagem_out(m: ChamadoMensagem) -> ChamadoMensagemOut:
         enviada_at=m.enviada_at,
         created_at=m.created_at,
         anexos=[_anexo_out(a) for a in (m.anexos or [])],
+        quem=chamados_lista.quem_da_mensagem(m),
+        na_conversa=chamados_lista.na_conversa(m),
     )
 
 
@@ -322,6 +325,40 @@ async def _to_out(session: AsyncSession, rows: list[Chamado]) -> list[ChamadoOut
         juntas = [m for cid in grupo for m in por_chamado.get(cid, [])]
         juntas.sort(key=_ordem_mensagem)
         return _sem_repetidas(juntas)
+
+    # M-819 (12/12/2026): a coluna Msgs conta as falas da conversa com a MESMA regra
+    # do painel (`/mensagens` → `_mensagens_do_caso` sem as escondidas + `na_conversa`),
+    # inclusive as falas `historico` (as da loja copiadas do Atendimento, M-822), que a
+    # consulta de cima deixa de fora. Só as falas: o `historico` de sistema (página
+    # inteira do caso) continua sem ser lido aqui.
+    falas_historico: dict[UUID, list[ChamadoMensagem]] = {}
+    for m in (
+        await session.execute(
+            select(ChamadoMensagem).where(
+                ChamadoMensagem.chamado_id.in_(ids_caso),
+                ChamadoMensagem.tipo == TIPO_HISTORICO,
+                ChamadoMensagem.direcao.in_(("enviada", "recebida")),
+                ChamadoMensagem.excluida_at.is_(None),
+            )
+        )
+    ).scalars():
+        falas_historico.setdefault(m.chamado_id, []).append(m)
+
+    def falas_do_caso(r: Chamado) -> list[ChamadoMensagem]:
+        chave = chave_por_linha[r.id]
+        grupo = (set(irmas.get(chave, [])) if chave else set()) | {r.id}
+        candidatas = [
+            m
+            for cid in grupo
+            for m in por_chamado.get(cid, []) + falas_historico.get(cid, [])
+            if m.excluida_at is None and m.direcao in ("enviada", "recebida")
+        ]
+        candidatas.sort(key=_ordem_mensagem)
+        if len(grupo) > 1:
+            candidatas = _sem_repetidas(candidatas)
+        return chamados_lista.falas_da_conversa(candidatas)
+
+    lista = await chamados_lista.dados_da_lista(session, [r.pedido_bling for r in rows])
     anexos_auto: dict[UUID, list[ChamadoAnexoOut]] = {}
     for a in (
         await session.execute(
@@ -363,9 +400,22 @@ async def _to_out(session: AsyncSession, rows: list[Chamado]) -> list[ChamadoOut
             o.ultima_resposta_autor = u.autor_nome
         # 09/11/2026: coluna Última ação (o que a IA fez na tela conta; ver
         # `svc.ultima_acao`). Os campos de cima seguem: a Revisão usa a fala.
-        acao = svc.ultima_acao(msgs)
+        acao, acao_msg = svc._ultima_acao_e_mensagem(msgs)
         if acao is not None:
             o.ultima_acao_at, o.ultima_acao_tipo, o.ultima_acao_autor, o.ultima_acao_resumo = acao
+            o.ultima_acao_quem = chamados_lista.quem_da_acao(acao[1], acao_msg)
+        # M-819: cliente, falas da conversa e a conta do cadastro.
+        pedido = (r.pedido_bling or "").strip()
+        o.cliente = lista.clientes.get(pedido) if pedido else None
+        o.mensagens_conversa = len(falas_do_caso(r))
+        o.conta_nome, o.conta_arquivada = chamados_lista.conta_do_cadastro(
+            lista.cadastro,
+            plataforma=r.plataforma,
+            conta=r.conta,
+            origem=r.origem,
+            loja=lista.lojas.get(pedido) if pedido else None,
+            cadastro_plataformas=lista.cadastro_plataformas,
+        )
         analises = [m for m in msgs if m.tipo == "analise"]
         ultima_analise = analises[-1] if analises else None
         instrucao = _instrucao_pendente(msgs)
@@ -629,6 +679,13 @@ ORIGEM_NOMES = {
     "devolucao": "Devolução",
     "vendas": "Vendas",
     "melhor_envio": "Melhor Envio",
+    # M-819 (12/12/2026): as áreas novas.
+    "atendimento": "Atendimento",
+    "estoque": "Estoque",
+    "conciliacao": "Conciliação",
+    "contas": "Contas",
+    "marketing": "Marketing",
+    "juridico": "Jurídico",
 }
 POR_PEDIDOS_MAX = 20000
 
@@ -1020,6 +1077,9 @@ async def list_chamados(
     user: Annotated[User, Depends(require_permission("chamados", "view"))],
     search: str | None = Query(None),
     origem: str | None = Query(None),
+    # M-819 (12/12/2026, subaba Chamados dos Gerentes): várias origens, "a,b". Valor
+    # fora de ORIGENS é ignorado; mandado sem nenhum válido = lista vazia.
+    origens: str | None = Query(None),
     plataforma: str | None = Query(None),
     conta: str | None = Query(None),
     mostrar: str = Query("abertos", pattern="^(abertos|resolvidos|todos)$"),
@@ -1040,6 +1100,9 @@ async def list_chamados(
         conds.append(Chamado.resolvido.is_(True))
     if origem and origem in ORIGENS:
         conds.append(Chamado.origem == origem)
+    if origens is not None:
+        validas = sorted({o.strip() for o in origens.split(",") if o.strip() in ORIGENS})
+        conds.append(Chamado.origem.in_(validas) if validas else false())
     # M-771 (11/12/2026): a chave de cada plataforma é o CÓDIGO do cadastro
     # (Cadastros › Contas › Plataforma, lido uma vez aqui): opções do filtro,
     # totais das abas e o próprio filtro.
@@ -1078,6 +1141,15 @@ async def list_chamados(
                 Chamado.sku.ilike(q),
                 Chamado.chamado.ilike(q),
                 Chamado.observacao.ilike(q),
+                # M-819: também pelo cliente (destinatário do pedido no espelho).
+                # correlate(Chamado) como na cerca da equipe (`_clausula_equipe`).
+                select(BlingOrder.id)
+                .where(
+                    BlingOrder.numero == func.trim(Chamado.pedido_bling),
+                    BlingOrder.nome_destinatario.ilike(q),
+                )
+                .correlate(Chamado)
+                .exists(),
             )
         )
     base = select(Chamado).where(*conds)
@@ -1198,7 +1270,7 @@ async def patch_chamado(
     data = body.model_dump(exclude_unset=True)
     if "canal" in data and data["canal"] not in CANAIS:
         raise HTTPException(422, detail={"code": "chamado_canal_invalido"})
-    if "origem" in data and data["origem"] not in ORIGENS:
+    if "origem" in data and data["origem"] not in ORIGENS_MANUAIS:
         raise HTTPException(422, detail={"code": "chamado_origem_invalida"})
     ligando_auto = bool(data.get("auto_ligada")) and not ch.auto_ligada
     if data.get("consulta_portal") == "":

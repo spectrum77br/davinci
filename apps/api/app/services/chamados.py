@@ -1540,7 +1540,18 @@ def ultima_acao(msgs: list[ChamadoMensagem]) -> tuple[datetime, str, str | None,
     `instrucao` (instrução de pessoa pro robô; o lembrete automático não). A fala nossa que não saiu
     (pendente/falhou/cancelada) e o registro com erro (a tarefa "abrir à mão"
     da plataforma sem API) não são ação."""
+    acao, _m = _ultima_acao_e_mensagem(msgs)
+    return acao
+
+
+def _ultima_acao_e_mensagem(
+    msgs: list[ChamadoMensagem],
+) -> tuple[tuple[datetime, str, str | None, str | None] | None, ChamadoMensagem | None]:
+    """M-819 (12/12/2026): o laço do `ultima_acao`, devolvendo também a MENSAGEM da
+    ação — a coluna Atualização diz quem agiu (`chamados_lista.quem_da_acao`: a fala
+    nossa é de pessoa quando tem `autor_id`). `ultima_acao` devolve o mesmo de antes."""
     melhor: tuple[datetime, str, str | None, str | None] | None = None
+    melhor_m: ChamadoMensagem | None = None
     for m in msgs:
         quando = None
         if m.direcao in ("enviada", "recebida"):
@@ -1570,7 +1581,8 @@ def ultima_acao(msgs: list[ChamadoMensagem]) -> tuple[datetime, str, str | None,
             continue
         if quando is not None and (melhor is None or quando >= melhor[0]):
             melhor = item
-    return melhor
+            melhor_m = m
+    return melhor, melhor_m
 
 
 def ml_beneficiado(claim: dict) -> str:

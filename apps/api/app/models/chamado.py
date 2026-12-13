@@ -24,6 +24,21 @@ from app.models.base import Base, TimestampMixin
 # `vendas` (Eduardo 04/09: "em origens coloque o status vendas") — chamado aberto
 # a partir de uma venda, sem passar pela Margem/Logística/Devolução.
 ORIGENS = ("margem", "logistica", "devolucao", "vendas")
+# M-819 (12/12/2026): + `melhor_envio` (só a sincronização do atendimento do Melhor
+# Envio grava, services/chamados_melhor_envio) e as áreas que passam a abrir
+# chamado: atendimento (inclusive o robô de reclamações da M-822), estoque,
+# conciliacao, contas, marketing, juridico. Origem não tem CHECK no banco.
+ORIGENS = ORIGENS + (
+    "melhor_envio",
+    "atendimento",
+    "estoque",
+    "conciliacao",
+    "contas",
+    "marketing",
+    "juridico",
+)
+# As que uma PESSOA escolhe (POST/PATCH da aba): todas menos `melhor_envio`.
+ORIGENS_MANUAIS = tuple(o for o in ORIGENS if o != "melhor_envio")
 # Como a réplica sai: `api` = mediação do Mercado Livre via API (claim já
 # aberto pelo comprador); `robo` = formulário web/protocolo — fica na fila do
 # robô de browser; `manual` = só registra no histórico (operador respondeu

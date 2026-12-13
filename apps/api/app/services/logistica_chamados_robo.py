@@ -79,7 +79,10 @@ async def _chamado_de_outra_origem(session: AsyncSession, row: Logistica) -> Cha
                 Chamado.pedido_bling == numero,
                 # 13/11: atendimento do Melhor Envio é com a transportadora, não
                 # com a plataforma — não conta como "alguém já cuida do caso".
-                Chamado.origem.not_in(("logistica", "melhor_envio")),
+                # M-819 (12/12/2026): só as origens que cuidam do caso com a
+                # plataforma barram (hoje dá o mesmo); as áreas novas (atendimento,
+                # estoque, conciliação, contas, marketing, jurídico) não barram.
+                Chamado.origem.in_(("margem", "devolucao", "vendas")),
                 Chamado.resolvido.is_(False),
             )
             .order_by(Chamado.created_at.desc())
