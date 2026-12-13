@@ -492,8 +492,10 @@ test('M-164: the Anúncios and Produtos tabs keep their own filters, bar and req
  d.querySelector('[data-products-view=listings]').click();await settle();
  assert.equal(d.getElementById('produto-anuncio-bar'),null);
  assert.equal(d.querySelector('#anuncios-bar [data-lst-menu=plataforma]').textContent.trim(),'Plataforma');
- assert.deepEqual(e.f.calls.filter(c=>c.path==='/api/erp-local/anuncios').at(-1).params,{offset:'0',limit:'100'});
- assert.deepEqual([...d.querySelectorAll('table.lst-grid thead th')].map(th=>th.textContent),['Plataforma','Conta','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação']);
+ // M-710 (11/12/2026): a aba Anúncios pede sempre o Estoque de venda (estoque_de_venda=1).
+ assert.deepEqual(e.f.calls.filter(c=>c.path==='/api/erp-local/anuncios').at(-1).params,{offset:'0',limit:'100',estoque_de_venda:'1'});
+ // M-813 (13/12/2026): a 1ª coluna da aba Anúncios é a das caixinhas (th.lst-check, sem título), como no anuncios.cjs.
+ assert.deepEqual([...d.querySelectorAll('table.lst-grid thead th:not(.lst-check)')].map(th=>th.textContent),['Plataforma','Conta','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação']);
  // Produtos: a barra de sempre.
  d.querySelector('[data-products-view=products]').click();await settle();
  const productBar=[...d.querySelectorAll('#catalog-search > .catalog-bar-filter > button, #catalog-search > button, #catalog-search > .catalog-bar-end > *')].map(b=>b.getAttribute('aria-label')||b.textContent.trim());
