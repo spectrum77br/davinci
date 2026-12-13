@@ -717,6 +717,8 @@ function atualizarFechar(){
 }
 async function atualizarIr(escopo){
  const m=atualizarMenu;if(!m||m.enviando)return;
+ // Sem a permissão de editar Produtos, nada sai daqui (nem pelo Enter no número): o botão já vem apagado.
+ if(!m.contas?.pode_atualizar||m.carregando)return;
  if(atualizarNovo(escopo)&&m.modo==='um'){atualizarUm(escopo);return;}
  if(atualizarEstado.fase)return;
  const ids=(atualizarNovo(escopo)?atualizarContasDoModo(escopo,m.modo):m.modo==='geral'?atualizarElegiveis(escopo):atualizarElegiveis(escopo).filter(c=>m.marcadas.has(c.id))).map(c=>c.id);

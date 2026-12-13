@@ -560,6 +560,12 @@ test('M-162: Atualizar por conta — only the marked accounts; 409 shows the DaV
  e.f.contasResp={...e.f.contasResp,em_andamento:null,pode_atualizar:false};
  d.querySelector('[data-atualizar-menu]').click();await settle();
  assert.ok(menu().querySelector('[data-atualizar-go]').disabled);assert.match(menu().textContent,/falta a permissão de editar Produtos/);
+ // Quem só vê: o Enter no número também não manda nada (prévia na tela de 13/12).
+ e.type(menu().querySelector('[data-atualizar-numero]'),'MLB8094781938');
+ const antes=e.f.calls.filter(c=>c.path==='/api/anuncios/atualizar-um').length;
+ e.key(menu().querySelector('[data-atualizar-numero]'),'Enter');await settle(10);
+ assert.equal(e.f.calls.filter(c=>c.path==='/api/anuncios/atualizar-um').length,antes,'sem permissão, o Enter não envia');
+ assert.ok(menu(),'o menu continua aberto');
 });
 
 test('M-163: Vincular with the suggestion — the menu texts, the search already filled, and the row turns "Vinculado · manual" until a newer copy',async()=>{
