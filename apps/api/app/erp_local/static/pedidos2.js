@@ -49,8 +49,9 @@ const pvOwnTab=()=>!state?.consulta?.active&&!document.body.classList.contains('
 // Controle de Estoque.
 const PV_CONSULTA_ROTA='/api/pedidos-consulta/lista';
 const PV_CONSULTA=new Set(['data','cliente','total','situacao','status','envio','previsao_entrega','plataforma','conta','corte','produtos','sku','qtd','produtos_categoria','tag_envio','cep','imprimir','etiqueta','impressao','chamado','video_envio','video_devolucao']);
-// O "Filtrar" do Layout que não depende do cadastro do ERP (Produtos e Código buscam nele).
-const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos_categoria','tag_envio','etiqueta']);
+// O "Filtrar" do Layout que não depende do cadastro do ERP (Produtos e Código buscam nele). M-817 (12/12/2026): a Etiqueta
+// saiu do Layout e virou o filtro Etiqueta da barra.
+const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos_categoria','tag_envio']);
 const pvConsulta=()=>erpNivel==='movimentacao'&&erpPessoa?.pedidos===true;
 // 11/12/2026 (Marco: "só admin e as equipes podem alterar, fazer essas coisas que botamos tudo em Produtos ... as 3
 // de vendas"): quem só consulta e é de uma das três equipes de venda (o /me: erp_pedido_produtos) abre o painel do
@@ -225,8 +226,9 @@ const pvColumns=[
  // adicionaremos as colunas de etiqueta, impressão, o horário de corte da plataforma que está ali em conta, e
  // também coluna de vídeo envio e vídeo devolução"): o que o Controle de Estoque e a Devolução guardam do
  // pedido, lido do DaVinci para os pedidos da página (pvExpEnsure). Começam desmarcadas e são só da tela.
- // Horário de corte: o "envio dd/mm hh:mm" que lá fica embaixo da Conta (o "despachar até" da plataforma).
- ['corte','Horário de corte',96,'Corte','envio'],
+ // Corte: o "envio dd/mm hh:mm" que lá fica embaixo da Conta (o "despachar até" da plataforma). M-817 (12/12/2026): o
+ // nome é "Corte" também no Layout e no cadastro de grupos (era "Horário de corte"); é também o filtro Corte da barra.
+ ['corte','Corte',96,'','envio'],
  // Imprimir etiqueta: o botão que abre a etiqueta guardada no sistema, como no Controle de Estoque.
  // Etiqueta: a palavra de sempre (Aguardando, Disponível) e, ao lado, a hora em que ela ficou pronta.
  // Impressão: a hora da 1ª impressão. Vídeo envio: o da embalagem. Vídeo devolução: o da abertura do pacote.
@@ -300,10 +302,14 @@ let pvDataAtalho='';
 // compra. Sem De nem Até a escolha não filtra nada (nem vai no corpo).
 let pvDataPor='compra';
 const pvPorEnvio=()=>pvDataPor==='envio'&&!!(pvDataDe||pvDataAte);
-const pvBarNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação',envio:'Envio'};
+// M-817 (12/12/2026, aprovado pelo dono com fotos): o filtro Etiqueta (Aguardando / Disponível) saiu do "Filtrar" do Layout
+// e veio para a barra, com a regra da barra (guarda o que foi MARCADO; nada ou tudo marcado = sem filtro). No Layout a
+// coluna Etiqueta ficou só com a caixinha de mostrar.
+let pvEtiquetas=new Set();
+const pvBarNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação',envio:'Envio',etiqueta:'Etiqueta'};
 const PV_RULE_COLUMNS=['centro_custo','produtos_condicoes','categoria_venda'];
 // M-785: e a Plataforma (as mesmas opções do filtro Plataforma da barra; os dois valem juntos, pvPlataformasDoFiltro).
-const PV_LAYOUT_CHECKS=['plataforma','produtos_categoria','categoria_venda','produtos_condicoes','centro_custo','tag_envio','etiqueta','chamado'];
+const PV_LAYOUT_CHECKS=['plataforma','produtos_categoria','categoria_venda','produtos_condicoes','centro_custo','tag_envio','chamado'];
 const PV_LAYOUT_SKUS=['produtos','sku'];
 // 03/12/2026: e a Logística, que guarda o que está MARCADO (como fazia na barra: nada marcado = sem filtro).
 const PV_FILTERABLE=new Set([...PV_LAYOUT_CHECKS,...PV_LAYOUT_SKUS,'logistica']);
@@ -369,6 +375,7 @@ function pvBarChecked(key){
  if(key==='equipe')return pvEquipes;
  if(key==='envio')return pvEnvio;
  if(key==='flex_grupo')return pvFlexGrupos;
+ if(key==='etiqueta')return pvEtiquetas;
  const s=storeSituation===null||storeSituation===undefined?[]:Array.isArray(storeSituation)?storeSituation:[storeSituation];
  return new Set(s.map(String));
 }
@@ -378,6 +385,7 @@ function pvBarSet(key,checked){
  else if(key==='equipe')pvEquipes=checked;
  else if(key==='envio')pvEnvio=checked;
  else if(key==='flex_grupo')pvFlexGrupos=checked;
+ else if(key==='etiqueta')pvEtiquetas=checked;
  else storeSituation=checked.size?[...checked].map(v=>v==='sem'?'sem':Number(v)):null;
 }
 // Ligado = alguma marcada, mas não todas as que existem.
@@ -905,7 +913,8 @@ function pvBody(){
  if(pvPorEnvio())b.data_por='envio';
  if(pvLayoutOn('produtos_categoria'))b.categorias=pvLayoutChecked('produtos_categoria');
  if(pvLayoutOn('tag_envio'))b.tags=pvLayoutChecked('tag_envio');
- if(pvLayoutOn('etiqueta'))b.etiqueta=pvLayoutChecked('etiqueta');
+ // M-817: a Etiqueta da barra (só para quem tem a coluna aberta: o botão só aparece para ela).
+ if(pvColunaAberta('etiqueta')&&pvBarOn('etiqueta'))b.etiqueta=[...pvEtiquetas];
  const listas={};
  if(pvSkuPick.produtos.size)listas.produtos=[...pvSkuPick.produtos];
  if(pvSkuPick.sku.size)listas.sku=[...pvSkuPick.sku];
@@ -915,7 +924,7 @@ function pvBody(){
  if(Object.keys(listas).length)b.listas_skus=listas;
  if(pvLayoutOn('chamado'))b.chamado=pvChamadoFiltro();
  if(pvOrdem!==PV_ORDEM_PADRAO)b.ordem=pvOrdem;
- if(typeof pvPrevNoCorpo==='function')pvPrevNoCorpo(b); // 11/12/2026: "Liberados" / "Em previsão" ligado (pedidos2-previsao.js)
+ if(typeof pvCorteNoCorpo==='function')pvCorteNoCorpo(b); // M-817: o filtro Corte ligado (pedidos2-corte.js)
  return b;
 }
 // 11/12/2026, Data > "Dia do envio": o dia do envio mora no DaVinci, não no ERP. Quem só consulta manda `data_por` e
@@ -974,8 +983,8 @@ async function loadStoreSales(){
    if(!fpLido){pvLoad.waiting=true;return;}
   }
  }
- // 11/12/2026: com "Liberados" ou "Em previsão" ligado, a lista espera a leitura da previsão (pedidos2-previsao.js).
- if(typeof pvPrevEspera==='function'){const p=pvPrevEspera();if(p==='erro'){pvLoad={...pvLoad,waiting:false,error:PV_PREV_ERRO,key:'previsao'};return;}if(p){pvLoad.waiting=true;return;}}
+ // M-817: com o filtro Corte ligado, a lista espera a leitura do Corte (pedidos2-corte.js).
+ if(typeof pvCorteEspera==='function'){const p=pvCorteEspera();if(p==='erro'){pvLoad={...pvLoad,waiting:false,error:PV_CORTE_ERRO,key:'corte'};return;}if(p){pvLoad.waiting=true;return;}}
  pvLoad.waiting=false;
  let body={...pvBody(),offset:storeSalesOffset,limit:PV_PAGE},key=pvKeyOf({...body,limit:undefined});
  // 01/12/2026: a lista pedida ANTES do primeiro estado (junto com ele, para a tela abrir mais cedo) vale
@@ -1014,12 +1023,12 @@ function pvConsultaErro(r,d){
 }
 // Lê de novo a lista e o que o DaVinci guarda dos pedidos da página (o Atualizar e a releitura de cada minuto).
 // 10/12/2026 (revisão): o Atualizar também lê de novo o Status/Envio e o Chamado da página.
-function pvConsultaReler(desenhar=false){pvLoad={...pvLoad,key:null,error:''};pvExp={...pvExp,key:''};pvStatus={...pvStatus,key:''};pvChamados={...pvChamados,from:''};if(typeof pvPrevReler==='function')pvPrevReler();loadStoreSales();if(desenhar)pvRender();}
+function pvConsultaReler(desenhar=false){pvLoad={...pvLoad,key:null,error:''};pvExp={...pvExp,key:''};pvStatus={...pvStatus,key:''};pvChamados={...pvChamados,from:''};if(typeof pvCorteReler==='function')pvCorteReler();loadStoreSales();if(desenhar)pvRender();}
 function pvRetry(){
  if(pvLoad.key==='regras')pvRulesEnsure({force:true});
  if(pvLoad.key==='chamados')pvChamadosEnsure({force:true});
  if(pvLoad.key==='urgentes')pvUrgEnsure({force:true});
- if(pvLoad.key==='previsao'&&typeof pvPrevEnsure==='function')pvPrevEnsure({force:true});
+ if(pvLoad.key==='corte'&&typeof pvCorteEnsure==='function')pvCorteEnsure({force:true});
  pvLoad={...pvLoad,key:null,error:''};loadStoreSales();pvRender();
 }
 // Filtro, busca ou página mudou: a 1ª página (menos na página), sem perder os marcados.
@@ -1135,8 +1144,10 @@ function pvCount(){
 }
 function pvBar(){
  // Quem só consulta: sem o Envio (vem da Logística), sem o Excel e, com uma equipe só, sem o filtro Equipes.
+ // M-817 (12/12/2026): depois de Situação/Envio e antes de Data, os filtros rápidos Corte (pedidos2-corte.js) e Etiqueta,
+ // cada um só para quem tem a coluna aberta (no lugar dos botões "Liberados"/"Em previsão" de 11/12, que saíram).
  const consulta=pvConsulta();
- return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto" autocomplete="off"></label>${(consulta?['plataforma','conta',...pvOpcoes.equipes.length>1?['equipe']:[],'situacao']:['plataforma','conta','equipe','situacao','envio']).map(pvFilterMenu).join('')}${typeof pvPrevBotoes==='function'?pvPrevBotoes():''}${pvDataMenu()}${pvLayoutMenu()}${consulta?'':`<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`}${pvImprime()?pvEtiquetasBotoes():''}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
+ return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto" autocomplete="off"></label>${(consulta?['plataforma','conta',...pvOpcoes.equipes.length>1?['equipe']:[],'situacao']:['plataforma','conta','equipe','situacao','envio']).map(pvFilterMenu).join('')}${typeof pvCorteMenu==='function'?pvCorteMenu():''}${pvColunaAberta('etiqueta')?pvFilterMenu('etiqueta'):''}${pvDataMenu()}${pvLayoutMenu()}${consulta?'':`<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`}${pvImprime()?pvEtiquetasBotoes():''}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
 }
 
 // ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────
@@ -1315,14 +1326,10 @@ function pvRow(s){
  // Ao lado, o botão que copia o número (30/11/2026: o clique no número abre o resumo); a cópia é a do
  // [data-copy] de todas as telas (chrome.js), que não deixa o clique chegar ao número.
  const copy=s.number?`<button type="button" class="pv-copiar" data-copy="${esc(s.number)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(s.number)}">${icon('copy')}</button>`:'';
- // 11/12/2026: a ampulheta (em previsão) ou o caminhão (liberado) do pedido Em aberto, logo depois do copiar
- // (pedidos2-previsao.js): o copiar continua colado no número e um embaixo do outro (M-785, pvAlinharCopiar), e os
- // ícones também ficam um embaixo do outro.
- const prev=typeof pvPrevIcone==='function'?pvPrevIcone(s):'';
  // Quem só consulta não abre o resumo: o número é só texto (com o botão de copiar). 11/12/2026: menos as três
  // equipes de venda (pvConsultaAltera), que abrem o painel reduzido do pedido para alterar os produtos.
  const textoResumo=pvPresencial(s)?'Ver resumo':s.number||pvDash;
- const number=consulta&&!pvConsultaAltera(s)?`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(s.status_nome?`${s.number} · ${s.status_nome}`:'')}>${esc(s.number||pvDash)}</span>${copy}${prev}</span></td>`:`<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(textoResumo)}</button>${copy}${prev}</span></td>`;
+ const number=consulta&&!pvConsultaAltera(s)?`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(s.status_nome?`${s.number} · ${s.status_nome}`:'')}>${esc(s.number||pvDash)}</span>${copy}</span></td>`:`<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(textoResumo)}</button>${copy}</span></td>`;
  return `<tr data-pv-row="${esc(key)}"${open?` class="is-open" data-pv-open="${open}"`:''}>${pick}${number}${pvVisible().map(c=>pvCell(c,s,key)).join('')}${PV_RESTO_TD}</tr>`;
 }
 // 30/11/2026: a coluna do resto. As colunas à vista ficam com as larguras pedidas e esta, vazia e sem
@@ -1550,6 +1557,11 @@ async function pvExcel(){
    if(pvUrg.state==='erro')throw new Error('Não foi possível ler os pedidos da Logística agora.');
    if(pvUrg.lendo||pvUrg.state!=='ok')throw new Error('Lendo os pedidos da Logística; tente de novo em instantes.');
   }
+  // M-817: com o Corte ligado, a planilha da lista filtrada também só sai com a leitura dele em dia.
+  if(!pvPicks.size&&typeof pvCorteLigado==='function'&&pvCorteLigado()&&!pvPorEnvio()){
+   if(pvCorte.state==='erro')throw new Error(PV_CORTE_ERRO);
+   if(pvCorte.lendo||!pvCorteVale())throw new Error('Lendo o Corte; tente de novo em instantes.');
+  }
   // 11/12/2026: com a Data no dia do envio a planilha sai com os mesmos pedidos da lista (os enviados no período,
   // lidos agora); com pedidos marcados os filtros não contam e nada é lido.
   const body=await pvEnvioResolver({...pvBody(),colunas:cols},{semLer:pvPicks.size>0});
@@ -1733,7 +1745,7 @@ document.addEventListener('click',e=>{
  const step=e.target.closest('[data-pv-page]');
  if(step){if(step.disabled)return;storeSalesOffset=Math.max(0,storeSalesOffset+PV_PAGE*Number(step.dataset.pvPage));pvChanged({keepPage:true});return;}
  if(e.target.closest('[data-pv-excel]')){pvExcel();return;}
- if(e.target.closest('[data-pv-refresh]')){pvNf={...pvNf,gen:pvNf.gen+1};if(pvConsulta())pvConsultaReler(true);else document.getElementById('refresh')?.click();return;}
+ if(e.target.closest('[data-pv-refresh]')){pvNf={...pvNf,gen:pvNf.gen+1};if(typeof pvCorteReler==='function')pvCorteReler();if(pvConsulta())pvConsultaReler(true);else document.getElementById('refresh')?.click();return;}
  if(e.target.closest('[data-pv-picks-clear]')){pvPicksClear();pvRender();return;}
  if(e.target.closest('[data-pv-retry]')){pvRetry();return;}
  const label=e.target.closest('[data-pv-label]');if(label){pvEtiqueta(label.dataset.pvLabel);return;}

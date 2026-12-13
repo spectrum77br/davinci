@@ -32,9 +32,9 @@ const ERP_ROTAS_PRODUTO=['/api/estoque/consulta/produto'];
 // Técnico, Serviço ou Valor (/api/pedidos-venda/manutencao/<lançamento>) não sai daqui: a consulta é só leitura.
 // 10/12/2026 (o pessoal do Controle de Estoque passa a trabalhar aqui): e as colunas Status na plataforma e Envio
 // (POST /api/pedidos-venda/logistica) e Chamado (POST /api/pedidos-venda/chamados), as duas na cerca da pessoa.
-// 11/12/2026 (Eduardo): e a ampulheta/o caminhão ao lado do número, com os botões "Liberados" e "Em previsão"
-// (GET /api/pedidos-venda/previsao, só leitura, na cerca da pessoa; pedidos2-previsao.js).
-const ERP_ROTAS_PEDIDOS=['/api/pedidos-consulta/lista','/api/pedidos-venda/expedicao','/api/estoque/pedidos/etiquetas','/api/pedidos-venda/manutencao','/api/pedidos-venda/logistica','/api/pedidos-venda/chamados','/api/pedidos-venda/previsao'];
+// M-817 (12/12/2026): e o filtro Corte da barra (GET /api/pedidos-venda/cortes, só leitura, na cerca da pessoa;
+// pedidos2-corte.js), no lugar da previsão de 11/12, que saiu.
+const ERP_ROTAS_PEDIDOS=['/api/pedidos-consulta/lista','/api/pedidos-venda/expedicao','/api/estoque/pedidos/etiquetas','/api/pedidos-venda/manutencao','/api/pedidos-venda/logistica','/api/pedidos-venda/chamados','/api/pedidos-venda/cortes'];
 // 11/12/2026 (Marco, depois da virada dos reembolsos: "ativa pedidos pra eles ver o reembolso", "quem usa hoje"): a
 // subaba Reembolsos do Pedidos de consulta para as equipes de venda (o Pedidos dos grupos com a permissão `reembolso`,
 // pedidos2-reembolsos.js): a lista, a janela do pedido, o Incluir e o Estornar do novo sem conta (DELETE …/<id>). A

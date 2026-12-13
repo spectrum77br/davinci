@@ -110,7 +110,7 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  assert.equal(search.placeholder,'Buscar por número ou nome...');
  assert.equal(search.title,'Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto');
  // 03/12/2026: a Logística saiu da barra (foi para o Layout, coluna e "Filtrar").
- assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Layout','Excel','Atualizar']);
+ assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Layout','Excel','Atualizar']);
  assert.ok(d.querySelector('[data-pv-menu="situacao"]').classList.contains('is-filtered'));
  assert.ok(d.querySelector('[data-pv-refresh]').classList.contains('catalog-bar-primary'));
  assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos · 0 selecionados');
@@ -693,10 +693,11 @@ test('M-177: Layout has the 30 columns in table order (M-469; the 10 of M-177, L
   ['Data',true],['Cliente',true],['CEP',false],['Plataforma',true],['Conta',true],['Situação',true],['Total (R$)',true],
   ['Descrição',false],['Código',false],['Quantidade',false],['Estoque',false],['Produtos categoria',false],['Categoria de venda',false],['Produtos condições',false],['Centro de custo',false],
   ['Status na plataforma',true],['Localização',false],['Previsão de entrega',true],['Monitorar',false],
-  ['Envio',true],['Horário de corte',false],['Imprimir etiqueta',true],['Etiqueta',false],['Tag de envio',false],['Vídeo envio',false],['Impressão',false],['Nota',false],
+  ['Envio',true],['Corte',false],['Imprimir etiqueta',true],['Etiqueta',false],['Tag de envio',false],['Vídeo envio',false],['Impressão',false],['Nota',false],
   ['Reembolso',true],['Chamado',false],['Vídeo devolução',false]]);
  // "Filtrar" nas novas menos CEP, na Logística (03/12/2026: o filtro dela saiu da barra) e na Plataforma (M-785); as de antes filtram pela barra.
- assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['categoria_venda','centro_custo','chamado','etiqueta','logistica','plataforma','produtos','produtos_categoria','produtos_condicoes','sku','tag_envio']);
+ // M-817 (12/12/2026): a Etiqueta não tem mais "Filtrar": o filtro dela foi para a barra (Etiqueta ▾).
+ assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['categoria_venda','centro_custo','chamado','logistica','plataforma','produtos','produtos_categoria','produtos_condicoes','sku','tag_envio']);
  d.querySelector('[data-pv-layout-all]').click();await settle();await settle();
  assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','CEP','Plataforma','Conta','Situação','Total (R$)','Descrição','Código','Qtd','Estoque','Produtos categoria','Categoria de venda','Produtos condições','Centro de custo','Status','Localização','Prev. entrega','Monitorar','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Vídeo envio','Impressão','Nota','Reembolso','Chamado','Vídeo devolução']);
  // M-658 (08/12/2026): a coluna Produtos tem os 300px ou a largura do maior item da página (sem tela, 6,5px por letra + 18).
@@ -922,8 +923,11 @@ test('M-177: "Filtrar" in the Layout sends each filter (categories, tags, label,
  box=e.filter('tag_envio');assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['.ci','.pi','.sp']);
  assert.equal(e.option('data-pv-lvalue','tag_envio','sem'),null);
  e.change(e.option('data-pv-lvalue','tag_envio','.ci'),false);await settle();assert.deepEqual(e.last().tags,['.pi','.sp']);
- box=e.filter('etiqueta');assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['Aguardando','Disponível']);
- e.change(e.option('data-pv-lvalue','etiqueta','aguardando'),false);await settle();assert.deepEqual(e.last().etiqueta,['disponivel']);
+ // M-817: o filtro da Etiqueta saiu daqui para a barra, com a regra da barra (vale o que está MARCADO).
+ assert.equal(d.querySelector('[data-pv-layout-filter="etiqueta"]'),null);
+ box=e.menu('etiqueta');assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['Aguardando','Disponível']);
+ e.change(e.option('data-pv-option','etiqueta','disponivel'),true);await settle();assert.deepEqual(e.last().etiqueta,['disponivel']);
+ d.querySelector('[data-pv-menu="etiqueta"]').click();
  assert.equal(d.querySelector('[data-pv-layout-filter="rastreamento"]'),null,'M-786: sem a Rastreamento e sem o filtro dela');assert.equal('rastreio' in e.last(),false);
  // M-785: o "Filtrar" da Plataforma tem as mesmas opções do filtro Plataforma da barra, e os dois valem juntos.
  box=e.filter('plataforma');assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['ML','Shopee','Temu']);
@@ -1871,7 +1875,7 @@ test('03/12: the Logística filter left the bar for the Layout ("Filtrar" of the
  const abre=k=>{if(!d.querySelector(`[data-pv-menu-box="${k}"]`))botao(k).click();return d.querySelector(`[data-pv-menu-box="${k}"]`);};
  assert.deepEqual(lidas().map(c=>[c.method,c.credentials]),[['GET','same-origin']]);
  // A barra sem a Logística; nada de fileira acima da lista.
- assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Layout','Excel','Atualizar']);
+ assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Layout','Excel','Atualizar']);
  assert.equal(botao('logistica'),null);
  assert.equal(d.querySelector('[data-pv-urgentes]'),null);assert.equal(d.getElementById('pv-bar').nextElementSibling.classList.contains('pv-split'),true);
  // No Layout: a linha Monitorar (M-786: era "Logística"), desmarcada, com a explicação na dica e o "Filtrar".
@@ -2029,7 +2033,7 @@ test('03/12 (M-786): the Monitorar column (the old Logística; off by default, l
 test('01/12 (03/12): with an API that does not have the Logística route yet the Layout "Filtrar" of Logística says it could not read (Marcar todas turns nothing on), the column shows "—" and the list works as before; while the read is on its way it says Carregando…',async()=>{
  const e=await setup({urgentes:false}),d=e.d;
  assert.equal(e.calls('/api/pedidos-venda/logistica/urgentes').length,1);
- assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Layout','Excel','Atualizar']);
+ assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Layout','Excel','Atualizar']);
  assert.equal(d.querySelector('[data-pv-menu="logistica"]'),null);assert.equal(d.querySelector('.lst-erro'),null);assert.equal(e.notice(),'');
  assert.deepEqual(e.last().situacoes,[6]);assert.equal(d.querySelectorAll('tr[data-pv-row]').length,5);
  const box=e.filter('logistica');
@@ -2179,7 +2183,7 @@ test('02/12: the "Envio" filter lists every mode the groups read brings (Flex ·
  const naTela=()=>[...d.querySelectorAll('tr[data-pv-row]')].map(tr=>tr.dataset.pvRow.split('|').pop()).sort();
  const abre=k=>{if(!d.querySelector(`[data-pv-menu-box="${k}"]`))botao(k).click();return d.querySelector(`[data-pv-menu-box="${k}"]`);};
  const marca=async(v,on)=>{abre('envio');e.change(caixa('envio',v),on);await settle();};
- assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Envio','Data','Layout','Excel','Atualizar']);
+ assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Envio','Corte','Etiqueta','Data','Layout','Excel','Atualizar']);
  assert.match(botao('envio').title,/Flex, Agência, Envio próprio ou Correios/);
  assert.equal(e.calls('/api/pedidos-venda/logistica/urgentes').length,1,'a mesma leitura do filtro Logística');
  const box=abre('envio');
@@ -2360,8 +2364,8 @@ test('08/12: Etiqueta gains the hour the label got ready beside its word (its cl
  assert.equal(e.cell(ML,'Impressão').textContent,EXP_HOJE);assert.match(e.cell(ML,'Impressão').title,/^Etiqueta impressa em \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/);
  assert.equal(e.cell(KIT,'Impressão').textContent,'30/11 07:41');assert.equal(e.cell(KIT,'Impressão').title,'Etiqueta impressa em 30/11/2026 07:41');
  assert.equal(e.cell(COPIA,'Impressão').textContent,'—');assert.equal(e.cell(COPIA,'Impressão').title,'');assert.equal(e.cell(SHOPEE,'Impressão').textContent,'—');
- // Horário de corte: "Corte" no cabeçalho, o nome inteiro na dica e no Layout; sempre dia e hora.
- assert.equal(d.querySelector('th[data-column="corte"]').title,'Horário de corte');
+ // Corte (M-817: o mesmo nome no cabeçalho e no Layout, era "Horário de corte"); sempre dia e hora.
+ assert.equal(d.querySelector('th[data-column="corte"]').textContent.trim(),'Corte');
  const corte=e.cell(ML,'Corte');assert.equal(corte.textContent,'29/11 23:59');assert.ok(corte.hasAttribute('data-pv-corte-atrasado'));assert.ok(corte.querySelector('.pv-linha.pv-log-grave'));
  assert.equal(corte.title,'Despachar até 29/11/2026 23:59 (prazo da plataforma) · o horário passou e o pedido ainda não saiu');assert.equal(e.css(corte.querySelector('.pv-log-grave')).color,'rgb(190, 18, 60)');
  assert.equal(e.cell(KIT,'Corte').textContent,'01/01 13:00');assert.equal(e.cell(KIT,'Corte').title,'Agenda da conta no Mercado Livre: envie até 13:00 o que foi vendido até 08:00');assert.equal(e.cell(KIT,'Corte').querySelector('.pv-log-grave'),null);
@@ -2381,11 +2385,12 @@ test('08/12: Etiqueta gains the hour the label got ready beside its word (its cl
  // O Excel leva a Etiqueta de sempre; as quatro novas e o botão são só da tela.
  d.querySelector('[data-pv-excel]').click();await settle();
  const colunas=e.calls('/api/erp-local/store-sales/excel').at(-1).body.colunas;assert.ok(colunas.includes('etiqueta'));assert.deepEqual(colunas.filter(k=>['imprimir',...EXP_NOVAS].includes(k)),[]);
- // O Atualizar lê de novo (a impressão de agora aparece); o filtro da Etiqueta segue o de sempre.
+ // O Atualizar lê de novo (a impressão de agora aparece); o filtro da Etiqueta (M-817: agora na barra) segue com as duas opções.
  e.f.expedicao['311299']={etiqueta_em:null,impressa_em:'2026-11-30T11:00:00+00:00',corte:null,corte_agenda:null,a_enviar:true,video_envio:null,video_devolucao:null};
  d.querySelector('[data-pv-refresh]').click();await settle();await settle();
  assert.equal(e.calls(EXP_ROTA).length,2);assert.equal(e.cell(SHOPEE,'Impressão').textContent,'30/11 08:00');
- assert.deepEqual([...e.filter('etiqueta').querySelectorAll('[data-pv-lvalue]')].map(i=>i.value),['aguardando','disponivel']);
+ d.querySelector('[data-pv-menu-box="layout"]')&&d.querySelector('[data-pv-menu="layout"]').click();
+ assert.deepEqual([...e.menu('etiqueta').querySelectorAll('[data-pv-option]')].map(i=>i.value),['aguardando','disponivel']);
 });
 test('08/12: with an API that does not have the route yet (or with it down) the new columns show "—" and say why, Etiqueta keeps its word, the list works; with the six columns off nothing is read',async()=>{
  const ligadas=JSON.stringify(Object.fromEntries(['etiqueta',...EXP_NOVAS].map(k=>[k,true])));
@@ -2643,10 +2648,10 @@ function pedidosDoServidor(){
  const bloco=fonte.split(/^_PEDIDOS = Tabela\(/m)[1].split(/^TABELAS/m)[0];
  return {tela:/^    tela="([^"]+)",$/m.exec(bloco)[1],colunas:[...bloco.matchAll(/^        Coluna\("([^"]+)", "([^"]+)"/gm)].map(m=>[m[1],m[2]])};
 }
-// 11/12/2026: a ampulheta e o caminhão ao lado do número (pedidos2-previsao.js; o teste dela é pedidos2-previsao.cjs).
-// Aqui o dublê responde 404 (a API de antes): a tela pede a leitura e fica como sempre foi.
-const PREV_ROTA='/api/pedidos-venda/previsao';
-const SO_PEDIDOS=[CONSULTA_ROTA,EXP_ROTA,LOTE_ROTA,PREV_ROTA,'/api/auth/me'];
+// M-817 (12/12/2026): o filtro Corte da barra (pedidos2-corte.js) lê GET /api/pedidos-venda/cortes só quando a pessoa
+// abre o menu ou com o filtro ligado (a ampulheta e o caminhão de 11/12, que liam sempre, saíram).
+const CORTE_ROTA='/api/pedidos-venda/cortes';
+const SO_PEDIDOS=[CONSULTA_ROTA,EXP_ROTA,LOTE_ROTA,CORTE_ROTA,'/api/auth/me'];
 const CLICAVEIS='[data-store-sale],[data-pv-resumo],[data-pv-situacoes],[data-pv-status],[data-pv-envio],[data-pv-label],[data-pv-rastreio],[data-pv-excel],[data-pv-dica]';
 
 test('09/12 consulta: with erp_pedidos the screen opens only the list, read from DaVinci inside the person\'s fence — no ERP route, no panel, no Excel, no label read at the account; the columns are the ones of the server registry; filters, Atualizar and the kept label (button and marked ones) work',async()=>{
@@ -2658,12 +2663,12 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  assert.ok(d.querySelector('section.pv-consulta[data-pv-consulta]'));
  // Só o /me, a lista do DaVinci e o que ele guarda dos pedidos da página (10/12: com o Controle de Estoque
  // "ver", também o Status/Envio da Logística, deps.erp.require_pedidos_do_estoque).
- assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA,PREV_ROTA,EXP_ROTA,'/api/pedidos-venda/logistica']);
+ assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA,EXP_ROTA,'/api/pedidos-venda/logistica']);
  assert.deepEqual(e.consultas().map(c=>[c.method,c.body,c.credentials]),[['POST',{situacoes:[6],offset:0,limit:50},'same-origin']]);
  assert.equal(e.consultas()[0].headers['X-ERP-Local'],undefined);
  assert.deepEqual(e.calls(EXP_ROTA).map(c=>c.body),[{numeros:['303455','310854','311214','311299']}]);
  // A barra: sem Envio e sem Excel; a contagem de sempre.
- assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Layout','Atualizar']);
+ assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Layout','Atualizar']);
  assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos · 0 selecionados');
  assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir']);
  // O Layout: as colunas do registro do servidor, na ordem, com o mesmo nome; "Filtrar" só nas quatro que não pedem o cadastro do ERP.
@@ -2673,8 +2678,8 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  d.querySelector('[data-pv-menu="layout"]').click();
  assert.deepEqual(e.linhas(),registro.colunas.map(c=>c[0]));
  assert.deepEqual([...d.querySelectorAll('[data-pv-layout-row] label')].map(l=>l.textContent),registro.colunas.map(c=>c[1]));
- assert.deepEqual([...d.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),['plataforma','produtos_categoria','etiqueta','tag_envio']);
- assert.deepEqual(e.n.filtra().sort(),['etiqueta','plataforma','produtos_categoria','tag_envio']);
+ assert.deepEqual([...d.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),['plataforma','produtos_categoria','tag_envio']);
+ assert.deepEqual(e.n.filtra().sort(),['plataforma','produtos_categoria','tag_envio']);
  e.columns(['etiqueta']);await settle();
  // Número, cliente e situação são só texto; a etiqueta da conta não baixa; nada de "Ler na conta".
  const numero=e.row(ML).querySelector('.pv-numero .pv-num');
@@ -2730,7 +2735,7 @@ test('09/12 consulta: the columns the person\'s groups close leave the table and
  // Sem Layout: todas as abertas, na ordem de fábrica; o que estava guardado neste navegador não muda nada.
  const s=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['cliente','total','cep'],sem_layout:true}}},{guardado});
  assert.deepEqual(s.headers(),['','Pedido marketplace','Data','Plataforma','Conta','Situação','Descrição','Código','Qtd','Produtos categoria','Status','Prev. entrega','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Vídeo envio','Impressão','Chamado','Vídeo devolução']);
- assert.deepEqual(s.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Atualizar']);
+ assert.deepEqual(s.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Atualizar']);
  assert.equal(s.d.querySelector('[data-pv-menu="layout"]'),null);
  assert.equal(s.d.querySelector('th[data-ordem-th]'),null);
  assert.equal(s.w.localStorage.getItem('erp.pedidos2.colunas'),guardado['erp.pedidos2.colunas'],'a escolha guardada fica como estava');
@@ -2747,8 +2752,8 @@ test('09/12 consulta: without Controle de Estoque "ver" there is nothing to prin
  assert.ok(d.querySelector('section.pv-consulta.pv-sem-pick'));
  assert.equal(d.querySelector('[data-pv-pick],[data-pv-pick-all],col.pv-col-pick,[data-pv-imprimir],[data-pv-etiquetas]'),null);
  assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos');
- assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA,PREV_ROTA],'sem coluna que peça a leitura da etiqueta (a previsão é do número, que é fixo)');
- assert.deepEqual(e.bar(),['Plataforma','Contas','Situação (1)','Data','Layout','Atualizar']);
+ assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA],'sem coluna que peça a leitura da etiqueta (o Corte só é lido com o menu aberto)');
+ assert.deepEqual(e.bar(),['Plataforma','Contas','Situação (1)','Corte','Etiqueta','Data','Layout','Atualizar']);
  d.querySelector('[data-pv-menu="layout"]').click();
  assert.ok(!e.linhas().includes('imprimir'));assert.equal(e.linhas().length,18);
  // O número encosta na borda (não há a caixinha de 34px antes dele).
@@ -3001,7 +3006,7 @@ test('09/12 consulta: which screen opens — Pedidos for who came by it (#orders
  // Com o Estoque e o Pedidos, vindo pelo Pedidos: a lista (e nada da Movimentação é pedido).
  const dois=await setupConsulta({...EU_PEDIDOS,erp_movimentacao:true});
  assert.equal(dois.d.getElementById('title').textContent,'Pedidos');
- assert.deepEqual(dois.caminhos(),['/api/auth/me',CONSULTA_ROTA,PREV_ROTA,EXP_ROTA,'/api/pedidos-venda/logistica']);
+ assert.deepEqual(dois.caminhos(),['/api/auth/me',CONSULTA_ROTA,EXP_ROTA,'/api/pedidos-venda/logistica']);
  // Só com o Pedidos, vindo por outro endereço: a lista, e o endereço passa a ser o dela.
  const so=await setupConsulta(EU_PEDIDOS,{address:'http://127.0.0.1:8765/erp?embed=1#products'});
  assert.equal(so.d.getElementById('title').textContent,'Pedidos');assert.equal(so.w.location.hash,'#orders/store');

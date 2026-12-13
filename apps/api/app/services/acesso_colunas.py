@@ -158,7 +158,8 @@ _PEDIDOS = Tabela(
         Coluna("status", "Status na plataforma"),
         Coluna("previsao_entrega", "Previsão de entrega"),
         Coluna("envio", "Envio"),
-        Coluna("corte", "Horário de corte"),
+        # M-817 (12/12/2026): "Corte", o mesmo nome da tela (era "Horário de corte").
+        Coluna("corte", "Corte"),
         Coluna("imprimir", "Imprimir etiqueta"),
         Coluna("etiqueta", "Etiqueta"),
         Coluna("tag_envio", "Tag de envio"),
@@ -273,7 +274,7 @@ def resultado(grupos: Iterable[tuple[Any, Any]]) -> dict[str, dict[str, Any]] | 
 # 11/12/2026: travado, a não ser que `erp_acesso.layout_liberado` (a caixinha "A pessoa usa o
 # Layout nesta tabela" do grupo que lhe abre Pedidos; sem Pedidos, a chave por pessoa): aí as
 # colunas de trabalho são só o começo (`padrao`) e o Layout é dele.
-# O Pedido marketplace é fixo na tela. Revisão de 10/12: o Horário de corte (o prazo de envio que
+# O Pedido marketplace é fixo na tela. Revisão de 10/12: o Corte (o prazo de envio que
 # o Controle de Estoque mostra) entra; Chamado e Vídeo envio saem (o Eduardo: "eles nem usam
 # isso"). M-785 e M-786 (11/12/2026): entra a Plataforma (o símbolo saiu da Conta) e saem o
 # Número e o Rastreamento, que a tela Pedidos não tem mais.

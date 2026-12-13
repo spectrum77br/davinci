@@ -1086,6 +1086,9 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .catalog-bar .pv-data-por{border-top:0;border-bottom:1px solid rgb(229,231,235);padding:0 0 4px;margin-bottom:4px}
 .catalog-bar .pv-data-linha{display:flex;align-items:center;gap:8px;margin:0;padding:4px;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,42)}
 .catalog-bar .pv-data-linha span{flex:none;width:28px}
+/* M-817 (12/12/2026): o menu Corte da barra: o campo "Até" (o mesmo jeito do De/Até da Data) e as caixinhas por dia. */
+.catalog-bar .pv-menu-corte .pv-corte-ate{padding:2px 4px 6px}
+.catalog-bar .pv-menu-corte .pv-log-nota{max-width:260px}
 .catalog-bar .pv-data-linha input{flex:1 1 auto;width:auto;min-width:0;height:28px;min-height:28px;margin:0;padding:0 6px;border:.75px solid rgb(229,231,235);border-radius:4px;background:#fff;color:rgb(15,23,42);font:inherit;font-size:12px;line-height:16px;box-shadow:none}
 .catalog-bar .p2-layout-menu label.pv-sku-busca{display:block;margin:0 0 6px;padding:0;cursor:default}
 .catalog-bar .p2-layout-menu label.pv-sku-busca svg{left:8px}
@@ -1142,14 +1145,6 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 /* M-784 e M-785: os botões de copiar um embaixo do outro: o número com a largura do maior da página (pvAlinharCopiar). */
 .pv-pedido>.pv-num{flex:0 1 var(--pv-num-l,auto);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pv-medindo .pv-pedido>.pv-num{font-weight:600}
-/* 11/12/2026 (Eduardo): a ampulheta âmbar (em previsão: o Mercado Livre ainda segura a etiqueta) e o caminhão verde
-   (liberado para enviar) ao lado do número do pedido, logo depois do copiar (o copiar segue colado no número, M-785),
-   e nos dois botões da barra (pedidos2-previsao.js). No botão ligado o desenho segue a cor do texto. */
-.pv-prev{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px}
-.pv-prev svg{flex:none}
-.pv-prev-previsao{color:rgb(217,119,6)}
-.pv-prev-liberado{color:rgb(22,163,74)}
-.catalog-bar .pv-prev-botao.is-filtered .pv-prev{color:inherit}
 /* 09/12/2026: o Pedidos de consulta sem a caixinha de marcar (quem não imprime): o número encosta na borda. */
 .pv-sem-pick .pv-grid>thead>tr>.pv-numero,.pv-sem-pick .pv-grid>tbody>tr>.pv-numero{left:0}
 .pv-consulta .pv-pedido>.pv-num{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -222,6 +222,9 @@ function fake(opts={}){
  // 11/12/2026, Data > "Dia do envio": os números (do sistema) dos pedidos enviados no período que o DaVinci devolve ao
  // administrador (POST /api/pedidos-venda/enviados); `enviadosErro` = o DaVinci fora do ar; `enviadosResp` = outra resposta.
  f.enviados=plain(opts.enviados||[]);f.enviadosErro=opts.enviadosErro===true;f.enviadosResp=null;
+ // M-817 (12/12/2026): o filtro Corte da barra (GET /api/pedidos-venda/cortes): `cortes` = a leitura ({lido_em, hoje, dias,
+ // sem_corte}); sem ela, a rota não existe (404, a API de antes); `cortesResp` = outra resposta.
+ f.cortes=opts.cortes?plain(opts.cortes):null;f.cortesResp=null;
  f.plataformas=plain(opts.plataformas||PLATAFORMAS);f.opcoes=null;
  f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta,plataformas_cadastro:f.plataformas};
  // Segura a resposta de um caminho até f.release(caminho) (para ver o "Carregando…").
@@ -273,6 +276,7 @@ function fake(opts={}){
    const so=Array.isArray(body?.numeros)?new Set(body.numeros):null;
    return reply(200,{pedidos:Object.fromEntries(Object.entries(f.reembolso).filter(([k,v])=>!so||[k,v.pedido_bling,v.pedido_marketplace].some(n=>so.has(n))))});
   }
+  if(u.pathname==='/api/pedidos-venda/cortes')return f.cortesResp?reply(...f.cortesResp):f.cortes?reply(200,f.cortes):reply(404,{});
   if(u.pathname==='/api/pedidos-venda/enviados')return f.enviadosErro?reply(503,{}):f.enviadosResp?reply(...f.enviadosResp):reply(200,{de:body.de,ate:body.ate,numeros:f.enviados});
   if(u.pathname==='/api/estoque/pedidos/etiquetas')return f.etiquetasResp?reply(...f.etiquetasResp):reply(200,{},{'X-Etiquetas-Total':String(body.pedidos.length)});
   if(u.pathname==='/api/erp-local/store-sales/lista'){
