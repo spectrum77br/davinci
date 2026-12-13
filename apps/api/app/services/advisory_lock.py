@@ -102,6 +102,8 @@ def _rotulo_massa(tipo: str, gatilho: str | None) -> str:
         return "o Atualizar"
     if gatilho == "atualizar_por_conta":
         return "o Atualizar por conta"
+    if gatilho == "vincular_ao_abrir":
+        return "o vínculo automático da aba Anúncios"
     if tipo == "auto_link":
         return "o Vincular"
     if tipo == "sync_all":

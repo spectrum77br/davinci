@@ -409,6 +409,11 @@ ACOES: dict[tuple[str, str], str] = {
         "POST",
         "/api/anuncios/atualizar-contas",
     ): "disparou o Atualizar por conta da tela Estoque (lê os anúncios e vincula pelo SKU)",
+    ("POST", "/api/anuncios/atualizar-um"): "leu um anúncio nas lojas e vinculou pelo código",
+    (
+        "POST",
+        "/api/anuncios/vincular-ao-abrir",
+    ): "abriu a aba Anúncios (vínculo automático dos anúncios já lidos)",
     ("POST", "/api/jobs/auto-import-link"): "disparou a importação automática de vínculos",
     ("POST", "/api/jobs/sync-all"): "disparou a sincronização geral de estoque",
     ("POST", "/api/jobs/backfill-ml-stock"): "disparou o reparo de estoque do Mercado Livre",

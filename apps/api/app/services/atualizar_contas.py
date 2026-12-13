@@ -41,6 +41,19 @@ da tarefa 80 min (o arq mata em 90). Conta que não pode mais começar (menos de
 2 min de teto) fica "não lida"; a que começa perto do teto leva o que sobra e,
 cortada, fica "incompleta". Cortada ou com erro não marca "sumiu da loja".
 
+MODOS (M-815, 13/12/2026; `payload.modo` do job):
+- "geral" / "por_conta" (ou sem modo): como acima, a leitura inteira de cada conta.
+- "novos": "Anúncios novos" — lê só o que foi criado ou mudou na loja desde a última leitura de
+  cada conta (o início dela, com 10 min de folga), onde a loja deixa (Shopee e TikTok); nas
+  outras, e na conta nunca lida, a leitura inteira. A leitura parcial fecha SEMPRE "incompleta"
+  (não marca "sumiu da loja" no que não veio).
+- "so_vincular": "Só vincular" — não lê a loja e não pega a trava do Flex: o vínculo pela regra
+  que vale (services/vincular_lidos) nas variações já guardadas (ML, Shopee e Amazon); as outras
+  plataformas ficam "puladas". A conta sai "vinculada".
+O `result` final traz também `modo`, `novos` (soma das leituras), `sem_vinculo` (variações
+guardadas das contas que continuam sem vínculo) e `contas_com_problema` (conta, plataforma,
+resultado e motivo de cada conta com erro, pulada ou não lida).
+
 ANDAMENTO (GET /api/jobs/{id}): `total` = contas, `processed` = contas
 terminadas, `result` reescrito a cada conta e a cada 15 s (`_Rodada.resultado`);
 /api/jobs/{id}/details: um detalhe 'conta' por conta (`_Rodada._terminar`).
@@ -99,7 +112,14 @@ TETO_TAREFA_S = 4800.0
 MINIMO_PARA_COMECAR_S = 120.0
 ANDAMENTO_INTERVALO_S = 15.0
 
-RESULTADOS = ("lida_inteira", "incompleta", "erro", "pulada", "nao_lida")
+RESULTADOS = ("lida_inteira", "incompleta", "erro", "pulada", "nao_lida", "vinculada")
+MODOS = ("geral", "por_conta", "novos", "so_vincular")
+# "Anúncios novos": lê desde o início da última leitura da conta, com esta folga.
+FOLGA_NOVOS_S = 600.0
+MSG_SO_VINCULAR_SEM_LISTA = (
+    "esta plataforma não guarda os anúncios lidos; o Só vincular não tem o que vincular"
+    " (use Por conta)"
+)
 
 MSG_SEM_LEITOR = "esta plataforma ainda não tem leitor de anúncios no DaVinci"
 MSG_ARQUIVADA = "a conta foi arquivada depois do clique"
@@ -126,6 +146,7 @@ _ROTULOS_RESULTADO = {
     "pulada": ("pulada", "puladas"),
     "nao_lida": ("não lida", "não lidas"),
 }
+_PROBLEMAS = ("erro", "pulada", "nao_lida")
 
 
 def _now() -> datetime:
@@ -216,7 +237,13 @@ class _Rodada:
 
     job_id: UUID
     ids: list[UUID]
+    modo: str | None = None
     contas: list[_Conta] = field(default_factory=list)
+    # M-815 "Anúncios novos": {conta: desde quando ler}; e a regra do "Só vincular" (uma vez).
+    desde: dict[UUID, datetime] = field(default_factory=dict)
+    regra: Any = None
+    novos: int = 0
+    sem_vinculo: int | None = None
     fase: str = "preparando"
     flex: dict[str, Any] = field(default_factory=lambda: {"esperou_s": 0, "conseguiu": None})
     em_leitura: dict[UUID, dict[str, Any]] = field(default_factory=dict)
@@ -265,16 +292,34 @@ class _Rodada:
             "teto_min": round(TETO_TAREFA_S / 60),
             "vincular": vincular,
         }
+        out["modo"] = self.modo or "geral"
+        out["novos"] = self.novos
         if final:
             out["terminou_em"] = _now().isoformat()
             aviso = _contagem(self.por_resultado)
             out["aviso"] = f"Contas {aviso}." if aviso else None
+            out["sem_vinculo"] = self.sem_vinculo
+            out["contas_com_problema"] = [
+                {
+                    "conta": c.detalhe.get("conta"),
+                    "plataforma": c.detalhe.get("plataforma"),
+                    "plataforma_nome": c.detalhe.get("plataforma_nome"),
+                    "resultado": c.detalhe.get("resultado"),
+                    "motivo": c.detalhe.get("motivo"),
+                }
+                for c in self.contas
+                if c.detalhe is not None and c.detalhe.get("resultado") in _PROBLEMAS
+            ]
         return out
 
     def status_final(self) -> tuple[BackgroundJobStatus, str | None]:
         """FAILED só quando NENHUMA conta foi lida (nem inteira, nem em parte).
         O parcial fica SUCCEEDED, com o que faltou em `error` (como o Vincular)."""
-        lidas = self.por_resultado["lida_inteira"] + self.por_resultado["incompleta"]
+        lidas = (
+            self.por_resultado["lida_inteira"]
+            + self.por_resultado["incompleta"]
+            + self.por_resultado["vinculada"]
+        )
         resto = _contagem(self.por_resultado)
         if self.contas and lidas == 0:
             return BackgroundJobStatus.FAILED, (
@@ -375,6 +420,7 @@ class _Rodada:
                 self.feitas += 1
                 self.por_resultado[c.detalhe["resultado"]] += 1
                 self.lidas_feitas += c.detalhe["lidas"]
+                self.novos += c.detalhe["novas"]
                 self.criados += c.detalhe["criados"]
                 self.movidos += c.detalhe["movidos"]
             try:
@@ -502,9 +548,42 @@ class _Rodada:
             )
             if r.archived_at is not None:
                 c.pular = {"motivo": MSG_ARQUIVADA}
+            elif self.modo == "so_vincular":
+                # M-815: sem ler a loja — só onde as variações lidas ficam guardadas.
+                if r.platform in av.PLATAFORMAS_COLETA:
+                    c.leitor = "so_vincular"
+                else:
+                    c.pular = {"motivo": MSG_SO_VINCULAR_SEM_LISTA}
             elif c.leitor is None:
                 c.pular = {"motivo": MSG_SEM_LEITOR}
             self.contas.append(c)
+        if self.modo == "novos":
+            await self._carregar_desde()
+
+    async def _carregar_desde(self) -> None:
+        """M-815 "Anúncios novos": o início da última leitura (inteira ou não) de cada conta."""
+        ids = [c.id for c in self.contas if c.pular is None]
+        if not ids:
+            return
+        sc = _schema()
+        async with session_scope() as s:
+            rows = (
+                await s.execute(
+                    text(
+                        "SELECT DISTINCT ON (integration_id) integration_id, iniciou_em"
+                        f' FROM "{sc}".listing_leituras'
+                        " WHERE integration_id = ANY(CAST(:ids AS uuid[]))"
+                        " AND resultado IN ('lida_inteira', 'incompleta')"
+                        " ORDER BY integration_id, iniciou_em DESC"
+                    ),
+                    {"ids": [str(i) for i in ids]},
+                )
+            ).all()
+        for integration_id, iniciou_em in rows:
+            if iniciou_em is not None:
+                self.desde[integration_id] = datetime.fromtimestamp(
+                    iniciou_em.timestamp() - FOLGA_NOVOS_S, UTC
+                )
 
     def _ordem(self) -> list[_Conta]:
         """ML/Shopee primeiro (seguram a trava do Flex: quanto antes terminarem,
@@ -539,7 +618,13 @@ class _Rodada:
 
     async def rodar(self) -> None:
         await self.carregar()
-        flex = [c for c in self.contas if c.pular is None and c.flex]
+        if self.modo == "so_vincular":
+            from app.services.vincular_lidos import montar_regra
+
+            async with session_scope() as s:
+                self.regra = await montar_regra(s)
+        # "Só vincular" não lê a loja: sem as travas do Flex e da rodada da Shopee.
+        flex = [c for c in self.contas if c.pular is None and c.flex and c.leitor != "so_vincular"]
         tarefas: list[asyncio.Task] = []
         ticker: asyncio.Task | None = None
         try:
@@ -617,7 +702,10 @@ class _Rodada:
             }
             await self.andamento()
             try:
-                ler = self._ler_vincular if c.leitor == "vincular" else self._ler_lista
+                ler = {
+                    "vincular": self._ler_vincular,
+                    "so_vincular": self._so_vincular,
+                }.get(c.leitor or "", self._ler_lista)
                 det = await asyncio.wait_for(ler(c), timeout=prazo)
             except TimeoutError as e:
                 passou = time.monotonic() - t_inicio
@@ -668,7 +756,7 @@ class _Rodada:
                     "motivo": MSG_APAGADA if integ is None else MSG_ARQUIVADA,
                 }
             stats, pendente, leitura = await ler_e_vincular_conta(
-                cs, self.job_id, integ, origem_leitura=ORIGEM
+                cs, self.job_id, integ, origem_leitura=ORIGEM, desde=self.desde.get(c.id)
             )
         somar_no_resumo(self.resumo_v, stats)
         if pendente:
@@ -706,6 +794,46 @@ class _Rodada:
             "sku_vazio": stats.get("sku_vazio", 0),
             "mudancas": stats.get("mudancas") or [],
             "skus_sem_produto": stats.get("skus_sem_produto") or [],
+        }
+
+    async def _so_vincular(self, c: _Conta) -> dict[str, Any]:
+        """M-815 "Só vincular": sem ler a loja, o vínculo pela regra que vale nas variações já
+        guardadas desta conta (services/vincular_lidos)."""
+        from app.services.vincular_lidos import vincular_conta
+
+        async with session_scope() as cs:
+            integ = await cs.get(Integration, c.id)
+            if integ is None or integ.archived_at is not None:
+                return {
+                    "resultado": "pulada",
+                    "motivo": MSG_APAGADA if integ is None else MSG_ARQUIVADA,
+                }
+            r = await vincular_conta(cs, integ, self.regra)
+        self.resumo_v["created"] += r["created"]
+        self.resumo_v["already_present"] += r["already_present"]
+        self.resumo_v["not_found"] += r["not_found"]
+        self.resumo_v["sku_vazio"] += r["sku_vazio"]
+        self.resumo_v["sku_ambiguo"] += r["sku_ambiguo"]
+        self.resumo_v["desfeito_a_mao"] += r["desfeito_a_mao"]
+        self.resumo_v["mortos_nao_criados"] += r["mortos_nao_criados"]
+        self.resumo_v["skipped"] += r["skipped"]
+        self.resumo_v["mudancas"].extend(r["mudancas"])
+        if self.regra is not None and self.regra.sem_tag is not None:
+            self.resumo_v["criados_sem_tag"] = (
+                self.resumo_v.get("criados_sem_tag", 0) + r["criados_sem_tag"]
+            )
+        self.resumo_v["ok_integrations"] += 1
+        return {
+            "resultado": "vinculada",
+            "motivo": None,
+            "lidas": 0,
+            "novas": 0,
+            "criados": r["created"],
+            "movidos": 0,
+            "desfeito_a_mao": r["desfeito_a_mao"],
+            "sem_produto": r["not_found"],
+            "sku_vazio": r["sku_vazio"],
+            "mudancas": r["mudancas"],
         }
 
     async def _ler_lista(self, c: _Conta) -> dict[str, Any]:
@@ -799,6 +927,8 @@ async def run_atualizar_contas(job_id: UUID, integration_ids: list[UUID]) -> Non
             return
         # M-776: os nomes do cadastro de Plataforma, lidos uma vez por job.
         await plataformas_do_cadastro(s)
+        modo = (job.payload or {}).get("modo")
+        modo = modo if modo in MODOS else None
         job.status = BackgroundJobStatus.RUNNING
         job.started_at = _now()
         job.last_heartbeat_at = _now()
@@ -813,7 +943,7 @@ async def run_atualizar_contas(job_id: UUID, integration_ids: list[UUID]) -> Non
             {"jid": str(job_id)},
         )
 
-    rodada = _Rodada(job_id, list(integration_ids))
+    rodada = _Rodada(job_id, list(integration_ids), modo=modo)
     status_final: BackgroundJobStatus | None = None
     erro: str | None = None
     try:
@@ -836,4 +966,14 @@ async def run_atualizar_contas(job_id: UUID, integration_ids: list[UUID]) -> Non
             await rodada.fechar_faltantes()
         except BaseException:  # noqa: BLE001 — o fim do job vem antes de tudo
             logger.exception("atualizar_contas_faltantes_falhou", job_id=str(job_id))
+        try:
+            # M-815: quantas variações guardadas dessas contas continuam sem vínculo.
+            from app.services.vincular_lidos import sem_vinculo_nas_contas
+
+            async with session_scope() as s:
+                rodada.sem_vinculo = await sem_vinculo_nas_contas(
+                    s, [c.id for c in rodada.contas if c.plataforma is not None]
+                )
+        except BaseException:  # noqa: BLE001 — é só o número do aviso final
+            logger.exception("atualizar_contas_sem_vinculo_falhou", job_id=str(job_id))
         await _gravar_fim(job_id, status_final, erro, rodada.resultado(final=True), rodada.feitas)

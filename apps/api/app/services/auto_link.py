@@ -56,6 +56,7 @@ from app.services.vinculo_manual import (
     eh_manual,
     sem_os_excluidos,
 )
+from app.services.vinculo_sem_tag import anuncio_ativo, indice_sem_tag
 
 logger = structlog.get_logger()
 
@@ -105,6 +106,12 @@ _ADAPTED_PLATFORMS = {
 ORIGEM_LEITURA: ContextVar[str] = ContextVar("origem_leitura", default="vincular")
 # Chave interna dos stats com o resumo da leitura (`ColetorVariacoes.resumo`).
 CHAVE_LEITURA = "_leitura"
+# M-815 (13/12/2026), "Anúncios novos" do Atualizar: ler só o que foi criado ou mudou na loja
+# desde esta hora (a última leitura da conta). Só a Shopee (update_time_from) e o TikTok
+# (update_time_ge) deixam; nas outras lojas a leitura é a da conta inteira. A leitura parcial
+# fecha SEMPRE como incompleta (não marca "sumiu da loja"). None = leitura de sempre.
+LER_DESDE: ContextVar[datetime | None] = ContextVar("ler_desde", default=None)
+PLATAFORMAS_LEITURA_PARCIAL = frozenset({IntegrationPlatform.SHOPEE, IntegrationPlatform.TIKTOK})
 
 
 def _now() -> datetime:
@@ -238,19 +245,22 @@ class _Amostras:
         sku_anuncio: str | None,
         de: str | None,
         para: str | None,
+        regra: str | None = None,
     ) -> None:
         if len(self.mudancas) < _MAX_MUDANCAS:
-            self.mudancas.append(
-                {
-                    "acao": acao,
-                    "conta": self.conta,
-                    "anuncio": anuncio,
-                    "variacao": variacao,
-                    "sku_anuncio": sku_anuncio,
-                    "de": de,
-                    "para": para,
-                }
-            )
+            item = {
+                "acao": acao,
+                "conta": self.conta,
+                "anuncio": anuncio,
+                "variacao": variacao,
+                "sku_anuncio": sku_anuncio,
+                "de": de,
+                "para": para,
+            }
+            if regra:
+                # M-814: o vínculo criado pela regra nova (código sem a tag).
+                item["regra"] = regra
+            self.mudancas.append(item)
 
     def sem_produto(self, sku: str | None) -> None:
         sku = (sku or "").strip()
@@ -371,8 +381,11 @@ async def _link_tiktok_integration(
     integ: Integration,
     *,
     coletor: ColetorVariacoes | None = None,
+    desde: datetime | None = None,
 ) -> dict[str, Any]:
     """Returns o dict de stats consumido por `_run_one`.
+
+    M-815: `desde` lê só os produtos criados ou alterados desde então (update_time_ge).
 
     Iterates `client.search_products` in pages of 100, matching each TikTok
     SKU's `seller_sku` against the user's `products.sku` (case-insensitive).
@@ -383,8 +396,12 @@ async def _link_tiktok_integration(
     products = (await session.execute(select(Product))).scalars().all()
     # M-616: o automático não liga anúncio a produto "deleted" no cadastro do ERP (os
     # vínculos que já existem ficam como estão: quem os desfaz é a exclusão).
-    ligaveis = sem_os_excluidos(products, await codigos_fora_do_automatico())
+    fora = await codigos_fora_do_automatico()
+    ligaveis = sem_os_excluidos(products, fora)
     sku_index = _SkuIndex(ligaveis)
+    # M-814: a regra nova (código sem a tag) — None com a chave desligada (nada muda).
+    indice_novo = await indice_sem_tag(session, products, fora)
+    criados_sem_tag = 0
     products_by_id = {product.id: product for product in products}
     amostras = _Amostras(integ.name)
 
@@ -462,8 +479,11 @@ async def _link_tiktok_integration(
             break
         page_idx += 1
         try:
+            busca: dict[str, Any] = {"page_size": 100, "page_token": page_token}
+            if desde is not None:
+                busca["update_time_ge"] = int(desde.timestamp())
             tk_products, page_token = await asyncio.wait_for(
-                client.search_products(page_size=100, page_token=page_token),
+                client.search_products(**busca),
                 timeout=TIKTOK_PAGE_TIMEOUT_SECONDS,
             )
         except TimeoutError:  # asyncio.wait_for raises TimeoutError on timeout
@@ -510,12 +530,22 @@ async def _link_tiktok_integration(
                     sku_vazio += 1
                     continue
                 local, motivo = sku_index.resolve(seller_sku)
+                key = (product_id, sku_id)
+                pelo_sem_tag = False
+                if (
+                    local is None
+                    and indice_novo is not None
+                    and key not in existing_by_key
+                    and anuncio_ativo(_tiktok_status_to_listing(tp.get("status")))
+                ):
+                    # M-814: sem vínculo, ativo e sem produto pelo código exato.
+                    local, _motivo_novo = indice_novo.resolve(seller_sku)
+                    pelo_sem_tag = local is not None
                 if local is None:
                     if motivo == "not_found":
                         not_found += 1
                         amostras.sem_produto(seller_sku)
                     continue
-                key = (product_id, sku_id)
                 existing_link = existing_by_key.get(key)
                 if existing_link is not None:
                     if existing_link.product_id == local.id:
@@ -573,9 +603,11 @@ async def _link_tiktok_integration(
                 session.add(new_link)
                 existing_by_key[key] = new_link
                 created += 1
+                criados_sem_tag += pelo_sem_tag
                 amostras.mudanca(
                     "criado", anuncio=product_id, variacao=sku_id,
                     sku_anuncio=seller_sku, de=None, para=local.sku,
+                    regra="sem_tag" if pelo_sem_tag else None,
                 )
                 if created % 25 == 0:
                     await _heartbeat(session, job_id)
@@ -610,6 +642,7 @@ async def _link_tiktok_integration(
         ),
         "mortos": mortos,
         "revividos": revividos,
+        **({"criados_sem_tag": criados_sem_tag} if indice_novo is not None else {}),
     }
 
 
@@ -759,6 +792,7 @@ async def _link_via_listings(
     *,
     repoint: bool = False,
     coletor: ColetorVariacoes | None = None,
+    lista_kwargs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Generic adapter: walk `client.list_listings()` (which already yields
     normalized {external_id, sku, title, listing_type, …} dicts for ML and
@@ -779,11 +813,19 @@ async def _link_via_listings(
     products = (await session.execute(select(Product))).scalars().all()
     # M-616: o automático não liga anúncio a produto "deleted" no cadastro do ERP (os
     # vínculos que já existem ficam como estão: quem os desfaz é a exclusão).
-    ligaveis = sem_os_excluidos(products, await codigos_fora_do_automatico())
+    fora = await codigos_fora_do_automatico()
+    ligaveis = sem_os_excluidos(products, fora)
     sku_index = _SkuIndex(
         ligaveis,
         normalize=_magalu_sku_key if platform == IntegrationPlatform.MAGALU else _norm_sku,
     )
+    # M-814: a regra nova (código sem a tag) — None com a chave desligada (nada muda). A Magalu
+    # fica de fora: o código dela vem com "-" no lugar do "." e do "+" (não dá para tirar a tag).
+    indice_novo = (
+        None if platform == IntegrationPlatform.MAGALU
+        else await indice_sem_tag(session, products, fora)
+    )
+    criados_sem_tag = 0
     products_by_id = {product.id: product for product in products}
 
     # Dedup key matches the DB unique constraint (uq_product_links_identity):
@@ -850,7 +892,8 @@ async def _link_via_listings(
         await _heartbeat(session, job_id)
 
     try:
-        async for listing in client.list_listings():
+        # M-815: `lista_kwargs` = {"update_time_from": …} no "Anúncios novos" da Shopee.
+        async for listing in client.list_listings(**(lista_kwargs or {})):
             sku = (listing.get("sku") or "").strip()
             external_id = (listing.get("external_id") or "").strip()
             variation_id = (listing.get("variation_id") or "").strip() or None
@@ -899,6 +942,17 @@ async def _link_via_listings(
                 sku_vazio += 1
                 continue
             local, motivo = sku_index.resolve(match_sku)
+            pelo_sem_tag = False
+            if (
+                local is None
+                and indice_novo is not None
+                and existing_link is None
+                and key not in existing_keys
+                and anuncio_ativo(listing.get("status"))
+            ):
+                # M-814: sem vínculo, ativo e sem produto pelo código exato.
+                local, _motivo_novo = indice_novo.resolve(match_sku)
+                pelo_sem_tag = local is not None
             if local is None:
                 if motivo == "not_found":
                     not_found += 1
@@ -976,9 +1030,11 @@ async def _link_via_listings(
                 _marca_catalogo_ml(novo, listing)
             pending.append(novo)
             existing_keys.add(key)
+            criados_sem_tag += pelo_sem_tag
             amostras.mudanca(
                 "criado", anuncio=external_id, variacao=variation_id,
                 sku_anuncio=sku, de=None, para=local.sku,
+                regra="sem_tag" if pelo_sem_tag else None,
             )
             if len(pending) >= 100:
                 await _flush()
@@ -1012,6 +1068,7 @@ async def _link_via_listings(
         "mortos": mortos,
         "revividos": revividos,
         "not_published": not_published,
+        **({"criados_sem_tag": criados_sem_tag} if indice_novo is not None else {}),
     }
 
 
@@ -1098,8 +1155,12 @@ async def _link_amazon_integration(
     products = (await session.execute(select(Product))).scalars().all()
     # M-616: o automático não liga anúncio a produto "deleted" no cadastro do ERP (os
     # vínculos que já existem ficam como estão: quem os desfaz é a exclusão).
-    ligaveis = sem_os_excluidos(products, await codigos_fora_do_automatico())
+    fora = await codigos_fora_do_automatico()
+    ligaveis = sem_os_excluidos(products, fora)
     sku_index = _SkuIndex(ligaveis)
+    # M-814: a regra nova (código sem a tag) — None com a chave desligada (nada muda).
+    indice_novo = await indice_sem_tag(session, products, fora)
+    criados_sem_tag = 0
     products_by_id = {product.id: product for product in products}
     amostras = _Amostras(integ.name)
 
@@ -1155,12 +1216,23 @@ async def _link_amazon_integration(
                 sku_vazio += 1
                 continue
             local, motivo = sku_index.resolve(sku)
+            key = (external_id, variation_id or "")
+            pelo_sem_tag = False
+            if (
+                local is None
+                and indice_novo is not None
+                and key not in existing_by_key
+                and anuncio_ativo(listing.get("status"))
+            ):
+                # M-814: sem vínculo, ativo e sem produto pelo código exato. Amazon "Inactive"
+                # fica de fora (pergunta ao Eduardo: muitas vezes é só falta de estoque).
+                local, _motivo_novo = indice_novo.resolve(sku)
+                pelo_sem_tag = local is not None
             if local is None:
                 if motivo == "not_found":
                     not_found += 1
                     amostras.sem_produto(sku)
                 continue
-            key = (external_id, variation_id or "")
             existing_link = existing_by_key.get(key)
             if existing_link is not None:
                 if existing_link.product_id == local.id:
@@ -1219,9 +1291,11 @@ async def _link_amazon_integration(
             )
             pending.append(new_link)
             existing_by_key[key] = new_link
+            criados_sem_tag += pelo_sem_tag
             amostras.mudanca(
                 "criado", anuncio=external_id, variacao=variation_id,
                 sku_anuncio=sku, de=None, para=local.sku,
+                regra="sem_tag" if pelo_sem_tag else None,
             )
             if len(pending) >= 100:
                 await _flush()
@@ -1244,12 +1318,15 @@ async def _link_amazon_integration(
             platform="amazon",
             skipped=skipped,
         )
-    return _stats(
+    stats = _stats(
         created=created, already=already, not_found=not_found,
         sku_vazio=sku_vazio, repointed=repointed, sku_index=sku_index, error=error,
         mortos_nao_criados=mortos_nao_criados, amostras=amostras,
         manual_mantido=manual_mantido, desfeito_a_mao=desfeito_a_mao,
     )
+    if indice_novo is not None:
+        stats["criados_sem_tag"] = criados_sem_tag
+    return stats
 
 
 async def _link_dispatch(
@@ -1265,10 +1342,13 @@ async def _link_dispatch(
     platform = integ.platform
     if platform == IntegrationPlatform.BLING:
         return await _link_bling_integration(session, job_id, integ)
+    desde = LER_DESDE.get() if platform in PLATAFORMAS_LEITURA_PARCIAL else None
     async with coletor_de_leitura(
         integ.id, platform, origem=ORIGEM_LEITURA.get(), job_id=job_id
     ) as coletor:
-        stats = await _link_dispatch_marketplace(session, job_id, integ, coletor)
+        # M-815: a leitura só dos novos fecha sempre como incompleta.
+        coletor.parcial = desde is not None
+        stats = await _link_dispatch_marketplace(session, job_id, integ, coletor, desde=desde)
     if isinstance(stats, dict):
         # Como a leitura terminou (lida inteira, incompleta, erro; lidas,
         # sumiram…): só o `por_conta` do `vincular_contas` e o Atualizar por
@@ -1281,11 +1361,18 @@ async def _link_dispatch(
 
 
 async def _link_dispatch_marketplace(
-    session: AsyncSession, job_id: UUID, integ: Integration, coletor: ColetorVariacoes
+    session: AsyncSession,
+    job_id: UUID,
+    integ: Integration,
+    coletor: ColetorVariacoes,
+    *,
+    desde: datetime | None = None,
 ) -> dict[str, Any]:
     platform = integ.platform
     if platform == IntegrationPlatform.TIKTOK:
-        return await _link_tiktok_integration(session, job_id, integ, coletor=coletor)
+        return await _link_tiktok_integration(
+            session, job_id, integ, coletor=coletor, desde=desde
+        )
     if platform == IntegrationPlatform.ML:
         return await _link_via_listings(
             session, job_id, integ, _ml_client_for(integ, session),
@@ -1295,6 +1382,9 @@ async def _link_dispatch_marketplace(
         return await _link_via_listings(
             session, job_id, integ, _shopee_client_for(integ, session),
             IntegrationPlatform.SHOPEE, repoint=True, coletor=coletor,
+            lista_kwargs=(
+                {"update_time_from": int(desde.timestamp())} if desde is not None else None
+            ),
         )
     if platform == IntegrationPlatform.MAGALU:
         # Compare o external_id cru ao catálogo codificado para Magalu; o
@@ -1409,6 +1499,11 @@ def somar_no_resumo(summary: dict[str, Any], stats: dict[str, Any]) -> None:
     )
     summary["mudancas"].extend(stats.get("mudancas") or [])
     summary["skus_sem_produto"].extend(stats.get("skus_sem_produto") or [])
+    if "criados_sem_tag" in stats:
+        # M-814 (só com a chave ligada): quantos dos criados vieram da regra sem a tag.
+        summary["criados_sem_tag"] = summary.get("criados_sem_tag", 0) + int(
+            stats.get("criados_sem_tag") or 0
+        )
 
 
 async def ler_e_vincular_conta(
@@ -1417,6 +1512,7 @@ async def ler_e_vincular_conta(
     integ: Integration,
     *,
     origem_leitura: str,
+    desde: datetime | None = None,
 ) -> tuple[dict[str, Any], bool, dict[str, Any] | None]:
     """Atualizar por conta (M-160): o Vincular de UMA conta — a mesma leitura
     ao vivo, as mesmas tentativas do `_link_with_retry` e o coletor das
@@ -1426,9 +1522,12 @@ async def ler_e_vincular_conta(
     if integ.platform not in _ADAPTED_PLATFORMS or integ.platform == IntegrationPlatform.BLING:
         raise ValueError(f"sem leitor de vínculo: {integ.platform.value}")
     marca = ORIGEM_LEITURA.set(origem_leitura)
+    # M-815: "Anúncios novos" (só Shopee e TikTok leem em parte; as outras, a conta inteira).
+    marca_desde = LER_DESDE.set(desde)
     try:
         stats, pending = await _link_with_retry(session, job_id, integ)
     finally:
+        LER_DESDE.reset(marca_desde)
         ORIGEM_LEITURA.reset(marca)
     leitura = stats.pop(CHAVE_LEITURA, None)
     return stats, pending, leitura

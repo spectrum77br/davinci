@@ -1238,6 +1238,14 @@ class Settings(BaseSettings):
     # Set via ANUNCIOS_INATIVOS_APAGAR no .env.
     anuncios_inativos_apagar: bool = False
 
+    # M-814 (13/12/2026): o vínculo automático também casa o código do anúncio SEM a tag
+    # (dg1010.pi → o produto dg1010, ativo e sem tag; kit dg110.pi+a001.pi → o kit dg110+a001
+    # que já existe), só em anúncio ATIVO na loja e ainda sem vínculo (services/vinculo_sem_tag).
+    # Nasce DESLIGADA: desligada, o vínculo é só pelo código exato, como antes. Só ligar com o OK
+    # do Eduardo: todo vínculo novo recebe o Estoque de venda do DaVinci em ~1 min.
+    # Set via ANUNCIOS_VINCULO_SEM_TAG no .env.
+    anuncios_vinculo_sem_tag: bool = False
+
     # M-549 (06/12/2026): a regra da queima de estoque (services/vendas_queima, a cada 5 min no
     # worker, logo antes do acerto das linhas da tela Vendas): o número de categoria de venda que
     # não obedece à margem mínima com o Disponível do ERP ≤ 0 tem o Vendas desligado pelo sistema,

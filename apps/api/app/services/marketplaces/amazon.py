@@ -679,6 +679,59 @@ class AmazonClient:
 
         return _classify_price_response(r, sku, price)
 
+    async def get_listing_item(self, sku: str) -> dict | None:
+        """M-815 "Um anúncio" (13/12/2026): UMA oferta pelo seller-SKU, só leitura (Listings
+        Items 2021-08-01, includedData=summaries,fulfillmentAvailability), no formato de uma linha
+        do relatório (`list_listings`). "BUYABLE" no status do resumo = "Active" do relatório; o
+        resto = "Inactive". None = a oferta não é desta conta (404). Outro erro levanta."""
+        sku = (sku or "").strip()
+        if not sku or not self.seller_id or not self.marketplace_id:
+            return None
+        r = await self._request(
+            "GET",
+            f"/listings/2021-08-01/items/{self.seller_id}/{quote(sku, safe='')}",
+            params={
+                "marketplaceIds": self.marketplace_id,
+                "includedData": "summaries,fulfillmentAvailability",
+            },
+        )
+        if r.status_code == 404:
+            return None
+        if r.status_code != 200:
+            raise RuntimeError(
+                f"amazon_listing_item status={r.status_code} body={_safe_text(r, 200)}"
+            )
+        body = r.json() or {}
+        resumos = [x for x in body.get("summaries") or [] if isinstance(x, dict)]
+        resumo = next(
+            (x for x in resumos if x.get("marketplaceId") == self.marketplace_id),
+            resumos[0] if resumos else {},
+        )
+        situacoes = {str(x).upper() for x in resumo.get("status") or []}
+        ativo = "BUYABLE" in situacoes
+        qty: int | None = None
+        for fa in body.get("fulfillmentAvailability") or []:
+            if isinstance(fa, dict) and fa.get("quantity") is not None:
+                try:
+                    qty = (qty or 0) + int(fa.get("quantity"))
+                except (TypeError, ValueError):
+                    continue
+        asin = str(resumo.get("asin") or "").strip() or None
+        return {
+            "external_id": sku,
+            "variation_id": asin,
+            "external_sku": sku,
+            "sku": sku,
+            "title": str(resumo.get("itemName") or ""),
+            "asin": asin,
+            "stock": qty if qty is not None else 0,
+            "price": None,
+            "status": "active" if ativo else "inactive",
+            "listing_type": None,
+            "status_loja": "Active" if ativo else "Inactive",
+            "asin_pai": None,
+        }
+
     async def get_listing_price(self, link: "ProductLink") -> float | None:
         """Read the current price from /listings/2021-08-01/items/{seller}/{sku}.
         Amazon stores it under attributes.purchasable_offer[0].our_price[0]

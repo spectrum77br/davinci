@@ -74,6 +74,15 @@ ORIGENS = frozenset(
     {"atualizar_por_conta", "atualizar", "vincular", "varredura_10h", "shopee_1h30", "importar"}
 )
 
+# M-815 (13/12/2026): a "hora da última leitura" de cada conta vale para TODAS as plataformas. As
+# que não guardam as variações (TikTok, Temu, Magalu, Carrefour…) passam a abrir e fechar a linha
+# da `listing_leituras` (início, fim, resultado), sem gravar nenhuma variação e sem marcar nada
+# como "sumiu da loja". Os números da leitura delas ficam em 0 (o "lidos" do Atualizar continua
+# vindo do Vincular).
+# A leitura PARCIAL (o "Anúncios novos" do Atualizar, que só lê o que mudou desde a última
+# leitura) fecha SEMPRE como "incompleta": não marca "sumiu" no que não veio.
+MOTIVO_PARCIAL = "leitura só dos anúncios novos ou alterados desde a última leitura"
+
 LOTE = 500
 # Válvula do "sumiu": mais que isto de uma vez (ou leitura "inteira" que não
 # trouxe NENHUM anúncio) não é marcado NESTA leitura — fica com `faltou_em` e
@@ -344,6 +353,11 @@ class ColetorVariacoes:
         self.origem = origem if origem in ORIGENS else "vincular"
         self.job_id = job_id
         self.ativo = platform in PLATAFORMAS_COLETA
+        # M-815: só a linha da leitura (hora e resultado), sem as variações.
+        self.so_registro = not self.ativo
+        self.registro_id: UUID | None = None
+        # M-815: leitura só dos novos (fecha sempre como incompleta).
+        self.parcial = False
         self.leitura_id: UUID | None = None
         self.iniciou_em = None
         self.lidas = 0
@@ -475,6 +489,9 @@ class ColetorVariacoes:
     # ---- banco (sessão própria)
 
     async def _abrir(self) -> None:
+        if self.so_registro:
+            await self._abrir_registro()
+            return
         if not self.ativo:
             return
         from app.db import session_scope
@@ -584,8 +601,82 @@ class ColetorVariacoes:
         except Exception as e:  # noqa: BLE001 — o coletor nunca muda a leitura
             self._quebrar("gravar", e)
 
+    async def _abrir_registro(self) -> None:
+        """M-815: só a linha da leitura (a hora), para a plataforma que não guarda as variações.
+        Erro só vai ao log: a leitura segue igual."""
+        from app.db import session_scope
+
+        s = _schema()
+        try:
+            async with session_scope() as db:
+                await db.execute(text("SET LOCAL lock_timeout = '5s'"))
+                await db.execute(
+                    text(
+                        f'UPDATE "{s}".listing_leituras SET resultado = \'erro\','
+                        " motivo = 'interrompida (o processo parou antes do fim)',"
+                        " terminou_em = now()"
+                        " WHERE integration_id = :i AND resultado = 'em_andamento'"
+                        f" AND iniciou_em < now() - interval '{LEITURA_ORFA_HORAS} hours'"
+                    ),
+                    {"i": self.integration_id},
+                )
+                row = (
+                    await db.execute(
+                        text(
+                            f'INSERT INTO "{s}".listing_leituras'
+                            " (integration_id, platform, origem, job_id)"
+                            f' VALUES (:i, CAST(:p AS "{s}".integration_platform), :o, :j)'
+                            " RETURNING id"
+                        ),
+                        {
+                            "i": self.integration_id,
+                            "p": self.platform.value,
+                            "o": self.origem,
+                            "j": self.job_id,
+                        },
+                    )
+                ).one()
+            self.registro_id = row[0]
+        except Exception as e:  # noqa: BLE001 — a hora da leitura é extra
+            logger.warning(
+                "anuncios_leitura_registro_falhou",
+                integration_id=str(self.integration_id),
+                platform=self.platform.value,
+                err=str(e)[:300],
+            )
+
+    async def _fechar_registro(self) -> None:
+        if self.registro_id is None:
+            return
+        from app.db import session_scope
+
+        s = _schema()
+        try:
+            async with session_scope() as db:
+                await db.execute(text("SET LOCAL lock_timeout = '5s'"))
+                await db.execute(
+                    text(
+                        f'UPDATE "{s}".listing_leituras SET terminou_em = now(),'
+                        " resultado = :r, motivo = :m WHERE id = :id"
+                    ),
+                    {"r": self.resultado, "m": self.motivo, "id": self.registro_id},
+                )
+        except Exception as e:  # noqa: BLE001
+            logger.warning(
+                "anuncios_leitura_registro_fechar_falhou",
+                integration_id=str(self.integration_id),
+                err=str(e)[:300],
+            )
+
     def _decidir(self, exc: BaseException | None) -> tuple[str, str | None]:
         """Como a leitura terminou (antes da válvula do "sumiu")."""
+        decidido = self._decidir_sem_parcial(exc)
+        if self.parcial and decidido[0] == "lida_inteira":
+            # M-815: a leitura só dos novos nunca é "inteira" (nada vira "sumiu da loja").
+            return "incompleta", MOTIVO_PARCIAL
+        return decidido
+
+    def _decidir_sem_parcial(self, exc: BaseException | None) -> tuple[str, str | None]:
         if exc is not None:
             if isinstance(exc, (asyncio.CancelledError, TimeoutError)):
                 return "incompleta", "cortada no limite de tempo"
@@ -607,6 +698,22 @@ class ColetorVariacoes:
             # a leitura terminou (M-160: os detalhes por conta do Atualizar
             # por conta). Nenhuma marca de "sumiu".
             self.resultado, self.motivo = self._decidir(exc)
+            if self.registro_id is not None:
+                # M-815: a hora da leitura da plataforma que não guarda as variações.
+                cancelada = isinstance(exc, (asyncio.CancelledError, TimeoutError))
+                try:
+                    if cancelada:
+                        await asyncio.wait_for(self._fechar_registro(), FECHAR_CANCELADA_TIMEOUT_S)
+                    else:
+                        await self._fechar_registro()
+                except BaseException as e:  # noqa: BLE001
+                    logger.warning(
+                        "anuncios_leitura_registro_fechar_falhou",
+                        integration_id=str(self.integration_id),
+                        err=f"{type(e).__name__}: {e}"[:300],
+                    )
+                    if isinstance(e, asyncio.CancelledError) and not cancelada:
+                        raise
             return
         cancelada = isinstance(exc, (asyncio.CancelledError, TimeoutError))
         try:
@@ -844,8 +951,8 @@ class ClienteEspelhado:
         col = self._coletor
         plat = col.platform
         if plat == P.SHOPEE:
-            if "item_status" in kwargs:
-                # Quem lê escolheu os status: não leu a conta inteira.
+            if "item_status" in kwargs or kwargs.get("update_time_from") is not None:
+                # Quem lê escolheu os status, ou só os novos (M-815): não leu a conta inteira.
                 self._extra_ok = False
             elif col.ativo and _aceita(self._cliente.list_listings, "ao_ler_em_revisao"):
                 # "Em revisão" (REVIEWING) não vem na lista de hoje: o leitor
@@ -869,6 +976,64 @@ class ClienteEspelhado:
         if plat == P.SHOPEE:
             for it in getattr(self._cliente, "itens_sem_modelos", None) or []:
                 await col.sem_modelos_shopee(it)
+
+
+async def gravar_linhas_avulsas(
+    integration_id: UUID, platform: IntegrationPlatform, linhas: list[dict]
+) -> int:
+    """M-815 "Um anúncio": grava as variações de UM anúncio lido agora, fora de uma leitura da
+    conta (sem linha na `listing_leituras`: a hora da última leitura da conta não muda, e nada
+    é marcado como "sumiu"). Só nas plataformas que guardam as variações. A linha que já existe
+    fica com a leitura de antes (`leitura_id`). Erro só vai ao log. Devolve quantas gravou."""
+    if platform not in PLATAFORMAS_COLETA or not linhas:
+        return 0
+    from app.db import session_scope
+
+    vistas: dict[tuple[str, str], dict] = {}
+    for linha in linhas:
+        if linha and linha.get("external_id"):
+            vistas[(linha["external_id"], linha.get("variation_id") or "")] = linha
+    lote = [vistas[k] for k in sorted(vistas)]
+    if not lote:
+        return 0
+    s = _schema()
+    params: dict[str, Any] = {nome: [linha.get(nome) for linha in lote] for nome, _t in _COLUNAS}
+    params["variacoes_nao_lidas"] = [bool(x) for x in params["variacoes_nao_lidas"]]
+    params.update(i=integration_id, p=platform.value)
+    colunas = ", ".join(nome for nome, _t in _COLUNAS)
+    arrays = ", ".join(f"CAST(:{nome} AS {tipo}[])" for nome, tipo in _COLUNAS)
+    atualiza = ", ".join(
+        f"{nome} = EXCLUDED.{nome}" for nome, _t in _COLUNAS
+        if nome not in ("external_id", "variation_id")
+    )
+    try:
+        async with session_scope() as db:
+            await db.execute(text("SET LOCAL lock_timeout = '5s'"))
+            await db.execute(
+                text(
+                    f'INSERT INTO "{s}".listing_variations'
+                    f" (integration_id, platform, {colunas}, leitura_id,"
+                    " primeira_vez_em, visto_em, updated_at)"
+                    f' SELECT :i, CAST(:p AS "{s}".integration_platform), d.*, NULL,'
+                    " now(), now(), now()"
+                    f" FROM unnest({arrays}) AS d({colunas})"
+                    " ON CONFLICT (integration_id, platform, external_id,"
+                    " (COALESCE(variation_id, '')))"
+                    f" DO UPDATE SET {atualiza},"
+                    " visto_em = now(), sumiu_em = NULL, faltou_em = NULL,"
+                    " updated_at = now()"
+                ),
+                params,
+            )
+        return len(lote)
+    except Exception as e:  # noqa: BLE001 — a lista da aba é extra; o vínculo segue
+        logger.warning(
+            "anuncios_variacoes_avulsas_falhou",
+            integration_id=str(integration_id),
+            platform=platform.value,
+            err=str(e)[:300],
+        )
+        return 0
 
 
 def _aceita(fn: Any, nome: str) -> bool:

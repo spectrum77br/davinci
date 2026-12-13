@@ -2062,9 +2062,14 @@ class ShopeeClient:
         page_size: int = 50,
         max_pages: int | None = None,
         ao_ler_em_revisao: Callable[[dict], Awaitable[None]] | None = None,
+        update_time_from: int | None = None,
     ) -> AsyncIterator[dict]:
         """Yields one normalized listing dict per Shopee model (or per item
         when has_model=False, with variation_id="0").
+
+        M-815 (13/12/2026), "Anúncios novos" do Atualizar: com `update_time_from` (epoch UTC),
+        o `get_item_list` traz só os anúncios criados ou alterados desde então (até agora), e a
+        leitura nunca é inteira (`leitura_inteira` False). Sem ele, tudo como antes.
 
         Three-step flow mirroring SSH:
           1. GET /api/v2/product/get_item_list   → item_ids
@@ -2104,6 +2109,9 @@ class ShopeeClient:
                     "page_size": page_size,
                     "item_status": status_filter,
                 }
+                if update_time_from is not None:
+                    params["update_time_from"] = int(update_time_from)
+                    params["update_time_to"] = int(time.time())
                 r = await self._request(
                     "GET", "/api/v2/product/get_item_list", params=params
                 )
@@ -2128,7 +2136,9 @@ class ShopeeClient:
                 offset = int(resp.get("next_offset") or (offset + len(items)))
                 page_idx += 1
                 await asyncio.sleep(1.0)
-        self.leitura_inteira = not cortada and not self._leitura_buraco
+        self.leitura_inteira = (
+            not cortada and not self._leitura_buraco and update_time_from is None
+        )
 
     async def _ler_em_revisao(
         self, ao_ler: Callable[[dict], Awaitable[None]], *, page_size: int

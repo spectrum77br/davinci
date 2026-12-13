@@ -44,6 +44,7 @@ from app.services.auto_link import (
     _tiktok_client_for,
 )
 from app.services.marketplaces.ml import _iter_ml_variants
+from app.services.marketplaces.tiktok import _tiktok_status_to_listing
 from app.services.vinculo_manual import (
     chaves_desfeitas,
     codigos_fora_do_automatico,
@@ -163,6 +164,8 @@ async def _linhas_tiktok(integ: Integration, session: AsyncSession, item_id: str
                 "title": f"{titulo} - {attrs}" if attrs else titulo,
                 "listing_type": None,
                 "stock": stock,
+                # M-815: o status do produto (a régua do Vincular), para o "Um anúncio".
+                "status": _tiktok_status_to_listing(data.get("status")),
             }
         )
     return linhas

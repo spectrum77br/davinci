@@ -14,8 +14,10 @@ class AtualizarContasIn(BaseModel):
     # Lista vazia é recusada (400 sem_contas). O servidor só estreita: conta
     # arquivada, do Bling ou fora da equipe de quem pede é ignorada.
     integration_ids: list[UUID] = Field(max_length=500)
-    # Só para o registro do job (o servidor trata as duas iguais).
-    modo: Literal["geral", "por_conta"] | None = None
+    # "geral" e "por_conta": a leitura inteira (o servidor trata as duas iguais). M-815:
+    # "novos" lê só o que mudou desde a última leitura (Shopee e TikTok; as outras, inteira) e
+    # "so_vincular" não lê a loja (vincula os anúncios já lidos).
+    modo: Literal["geral", "por_conta", "novos", "so_vincular"] | None = None
 
 
 class AtualizarContasOut(BaseModel):
@@ -44,6 +46,8 @@ class ContaParaAtualizarOut(BaseModel):
     tem_leitor: bool
     guarda_variacoes: bool  # a leitura grava a listing_variations (liberação por etapa)
     ultima_leitura: UltimaLeituraOut | None = None
+    # M-815: a última leitura que leu a conta (inteira ou só os novos) — o "lida hoje 10:25".
+    ultima_lida: UltimaLeituraOut | None = None
 
 
 class MassaEmAndamentoOut(BaseModel):
@@ -62,3 +66,46 @@ class ContasParaAtualizarOut(BaseModel):
     com_leitor: int
     pode_atualizar: bool  # Produtos › editar
     em_andamento: MassaEmAndamentoOut | None = None  # outra rodada de massa (o POST daria 409)
+    # M-814: a chave ANUNCIOS_VINCULO_SEM_TAG (o vínculo também pelo código sem a tag).
+    vinculo_sem_tag: bool = False
+
+
+class AtualizarUmIn(BaseModel):
+    """M-815 "Um anúncio": o número digitado (MLB, ASIN ou ID)."""
+
+    numero: str = Field(min_length=1, max_length=80)
+
+
+class AtualizarUmContaOut(BaseModel):
+    integration_id: UUID
+    conta: str | None = None
+    plataforma: str
+    variacoes: int
+    guardadas: int
+    vinculados: int
+    ja_vinculados: int
+    sem_vinculo: int
+
+
+class AtualizarUmOut(BaseModel):
+    numero: str
+    plataforma: str
+    contas_procuradas: int
+    encontrado: bool
+    lidos: int
+    vinculados: int
+    criados_sem_tag: int = 0
+    ja_vinculados: int
+    sem_vinculo: int
+    contas: list[AtualizarUmContaOut]
+    erros: list[dict] = Field(default_factory=list)
+    message: str | None = None
+
+
+class VincularAoAbrirOut(BaseModel):
+    """M-814 "ao abrir a aba": se o vínculo dos já lidos começou no servidor e, se não, por quê
+    (desligado | sem_permissao | recente | ocupado | sem_contas)."""
+
+    iniciado: bool
+    motivo: str | None = None
+    job_id: UUID | None = None

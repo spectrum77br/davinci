@@ -1938,15 +1938,23 @@ class TikTokClient:
     # ---------------------------------------------------------------- product search
 
     async def search_products(
-        self, page_size: int = 20, page_token: str | None = None
+        self,
+        page_size: int = 20,
+        page_token: str | None = None,
+        update_time_ge: int | None = None,
     ) -> tuple[list[dict], str | None]:
-        """Search products. Returns (products, next_page_token)."""
+        """Search products. Returns (products, next_page_token).
+
+        M-815 (13/12/2026), "Anúncios novos" do Atualizar: `update_time_ge` (epoch UTC) traz só
+        os produtos criados ou alterados desde então. Sem ele, tudo como antes."""
         path = "/product/202309/products/search"
         extra_params: dict[str, str] = {"page_size": str(page_size)}
         if page_token:
             extra_params["page_token"] = page_token
 
         body: dict[str, Any] = {}
+        if update_time_ge is not None:
+            body["update_time_ge"] = int(update_time_ge)
         resp = await self._post(path, body, extra_params)
 
         if resp.get("code") != 0:

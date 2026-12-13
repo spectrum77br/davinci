@@ -68,7 +68,7 @@ const erpRotaDeLogistica=(c,metodo,url,options)=>{
 // (GET /api/estoque-anuncios/*: a lista, os códigos do Filtrar, os produtos do menu Vincular, a Produto x Anúncio, a
 // hora da cópia e o catálogo; POST …/releitura); vincular, desfazer, o estoque virtual e o Atualizar por conta são as
 // rotas de sempre do DaVinci, com a permissão delas. Só para quem as tem.
-const ERP_ROTAS_ANUNCIOS=['/api/vinculos/manual','/api/vinculos/manual/desfazer','/api/anuncios/atualizar-contas','/api/anuncios/atualizar-contas/contas','/api/produto-cadastros/listas'];
+const ERP_ROTAS_ANUNCIOS=['/api/vinculos/manual','/api/vinculos/manual/desfazer','/api/anuncios/atualizar-contas','/api/anuncios/atualizar-contas/contas','/api/anuncios/atualizar-um','/api/anuncios/vincular-ao-abrir','/api/produto-cadastros/listas'];
 const ERP_ROTAS_ANUNCIOS_RE=/^\/api\/(estoque-anuncios\/[a-z-]+|jobs\/[0-9a-f-]{36}|product-links\/[0-9a-f-]{36}\/estoque-virtual)$/i;
 const erpRotaDeAnuncios=c=>ERP_ROTAS_ANUNCIOS.includes(c)||ERP_ROTAS_ANUNCIOS_RE.test(c);
 // 11/12/2026 (Marco: "só admin e as equipes podem alterar ... as 3 de vendas"): o painel do pedido das três equipes de
