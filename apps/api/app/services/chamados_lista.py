@@ -207,13 +207,18 @@ def conta_do_cadastro(
     """(conta_nome, conta_arquivada) da linha.
 
     Conta vazia ou origem melhor_envio: a gravada, não arquivada. Achou pela loja
-    do pedido ou pelo nome: o nome do cadastro (arquivada = só achou arquivada).
-    Duas contas de nomes diferentes: a gravada, não arquivada (não se adivinha).
-    Não achou: a gravada, arquivada (a conta não existe mais no cadastro)."""
+    do pedido ou pelo nome: o nome do cadastro (arquivada = só achou arquivada; a
+    ativa vence a arquivada mesmo achada por outra chave do nome — "ML Hero"
+    arquivada e "Hero" ativa: vale a "Hero"). Duas contas de nomes diferentes: a
+    gravada, não arquivada (não se adivinha). Chamado sem plataforma: não dá para
+    procurar — a gravada, não arquivada. Não achou: a gravada, arquivada (a conta não
+    existe mais no cadastro)."""
     gravada = (conta or "").strip() or None
     if gravada is None or (origem or "") == "melhor_envio":
         return gravada, False
     p = _plataforma(plataforma, cadastro_plataformas)
+    if not p:
+        return gravada, False
     ambigua = False
     codigo = str(loja or "").strip()
     if codigo:
@@ -222,13 +227,17 @@ def conta_do_cadastro(
             ambigua = True
         elif achada is not None:
             return achada
-    for chave in chaves_do_nome(p, gravada):
-        achada = _unica(cadastro.por_nome.get((p, chave)))
-        if achada is _AMBIGUA:
-            ambigua = True
-            continue
-        if achada is not None:
-            return achada
+    chaves = chaves_do_nome(p, gravada)
+    for arquivada in (False, True):
+        for chave in chaves:
+            achadas = cadastro.por_nome.get((p, chave))
+            nomes = (achadas.arquivadas if arquivada else achadas.ativas) if achadas else set()
+            if len(nomes) > 1:
+                ambigua = True
+            elif nomes:
+                return next(iter(nomes)), arquivada
+        if ambigua:
+            break
     return gravada, not ambigua
 
 

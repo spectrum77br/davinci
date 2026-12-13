@@ -878,17 +878,21 @@ async def fechar_encerrados_parados(
         )
         chave_por_id = {r.id: _chave_caso(r) for r in rows}
         irmas: dict[tuple[str, str], set[UUID]] = {}
+        # irmã fechada não segura pela fila: o lease só entrega de chamado aberto
+        irmas_abertas: set[UUID] = {r.id for r in rows}
         protocolos = {c[0] for c in chave_por_id.values() if c}
         if protocolos:
-            for cid, protocolo, conta in (
+            for cid, protocolo, conta, resolvido in (
                 await session.execute(
-                    select(Chamado.id, Chamado.chamado, Chamado.conta).where(
+                    select(Chamado.id, Chamado.chamado, Chamado.conta, Chamado.resolvido).where(
                         Chamado.chamado.in_(protocolos)
                     )
                 )
             ).all():
                 chave = ((protocolo or "").strip(), (conta or "").strip().lower())
                 irmas.setdefault(chave, set()).add(cid)
+                if not resolvido:
+                    irmas_abertas.add(cid)
         ids_caso = {r.id for r in rows} | {cid for grupo in irmas.values() for cid in grupo}
         novidade: dict[UUID, datetime] = {}
         na_fila: set[UUID] = set()
@@ -928,7 +932,8 @@ async def fechar_encerrados_parados(
                 )
             )
         ).all():
-            if direcao == "enviada" and status_ in ("pendente", "enviando"):
+            pendente = direcao == "enviada" and status_ in ("pendente", "enviando")
+            if pendente and cid in irmas_abertas:
                 na_fila.add(cid)
             # A fala da IA na fila veio só pelo `na_fila`: não é novidade. Contam a
             # recebida não escondida, a fala/instrução de pessoa e o "Chamado reaberto".
@@ -940,10 +945,11 @@ async def fechar_encerrados_parados(
             if conta_no_relogio and criada is not None:
                 novidade[cid] = max(novidade.get(cid, criada), criada)
         for r in rows:
-            if r.id in na_fila:
-                continue
             chave = chave_por_id.get(r.id)
             grupo = (irmas.get(chave, set()) if chave else set()) | {r.id}
+            # réplica na fila do robô, nesta linha ou numa irmã aberta do mesmo caso
+            if grupo & na_fila:
+                continue
             relogio = max(
                 [r.created_at]
                 + ([r.status_plataforma_at] if r.status_plataforma_at else [])
@@ -2908,7 +2914,13 @@ async def agent_historico(
     m = (
         await session.execute(
             select(ChamadoMensagem)
-            .where(ChamadoMensagem.chamado_id == ch.id, ChamadoMensagem.tipo == TIPO_HISTORICO)
+            .where(
+                ChamadoMensagem.chamado_id == ch.id,
+                ChamadoMensagem.tipo == TIPO_HISTORICO,
+                # M-822: as falas da loja copiadas do Atendimento também são `historico`
+                # (enviadas); a página inteira do caso é só a de sistema.
+                ChamadoMensagem.direcao == "sistema",
+            )
             .order_by(ChamadoMensagem.created_at)
             .limit(1)
         )

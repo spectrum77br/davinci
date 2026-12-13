@@ -22,7 +22,8 @@ A rodada:
 2. CRIA no máximo `LIMITE_RODADA` chamados, prazo mais curto primeiro, só de linha
    ABERTA de ML/Shopee/TikTok que ainda não virou chamado (`chamado_aberto_em`,
    gravada ao criar: chamado excluído não volta). Pedido que já tem chamado aberto
-   na mesma plataforma fica para outra rodada.
+   na mesma plataforma fica para outra rodada; nº da plataforma que já é o nº de um
+   chamado (aberto ou fechado) não ganha outro.
 
 As regras da IA para estes chamados (`_robo_atende`, a lista de trabalho, a
 resposta pela mediação do ML e a recusa no Atendimento) moram em
@@ -151,7 +152,8 @@ async def _pedidos_com_chamado_aberto(
         for numero, numeroloja in (
             await session.execute(
                 select(BlingOrder.numero, BlingOrder.numeroloja)
-                .where(func.trim(BlingOrder.numeroloja).in_(sorted(pedidos)))
+                # sem trim: usa o índice de `numeroloja` (a rodada é de 10 em 10 min)
+                .where(BlingOrder.numeroloja.in_(sorted(pedidos)))
                 .distinct()
             )
         ).all()
@@ -198,6 +200,23 @@ async def _pedidos_com_chamado_aberto(
         if pb in loja_do_numero:
             ocupados.add((loja_do_numero[pb], chave_plat))
     return ocupados
+
+
+async def _numeros_com_chamado(session: AsyncSession, numeros: set[str]) -> set[str]:
+    """Os nºs da plataforma (claim, return_sn, return_id) que já são o nº de algum
+    chamado, ABERTO OU FECHADO: o caso já foi tratado por alguém (ex.: o chamado da
+    Devolução que uma pessoa concluiu) e não ganha um segundo chamado em que a IA
+    responderia de novo."""
+    if not numeros:
+        return set()
+    return {
+        (n or "").strip()
+        for n in (
+            await session.execute(
+                select(Chamado.chamado).where(func.trim(Chamado.chamado).in_(sorted(numeros)))
+            )
+        ).scalars()
+    }
 
 
 def _ocupado(ocupados: set[tuple[str, str]], pedido: str, plataforma: str) -> bool:
@@ -334,11 +353,17 @@ async def criar(
     )
     pedidos = {(r.pedido_marketplace or "").strip() for r in candidatas} - {""}
     ocupados = await _pedidos_com_chamado_aberto(session, pedidos)
+    tratados = await _numeros_com_chamado(
+        session, {n for r in candidatas if (n := _numero(r))}
+    )
     criados: list[Chamado] = []
-    esperando = 0
+    esperando = ja_tratados = 0
     for rec in candidatas:
         if len(criados) >= limite:
             break
+        if _numero(rec) in tratados:
+            ja_tratados += 1
+            continue
         pedido = (rec.pedido_marketplace or "").strip()
         if pedido and _ocupado(ocupados, pedido, rec.plataforma):
             esperando += 1
@@ -349,7 +374,8 @@ async def criar(
     return {
         "criados": len(criados),
         "esperando": esperando,
-        "na_fila": max(len(candidatas) - len(criados) - esperando, 0),
+        "ja_tratados": ja_tratados,
+        "na_fila": max(len(candidatas) - len(criados) - esperando - ja_tratados, 0),
         "ids": [str(c.id) for c in criados],
     }
 

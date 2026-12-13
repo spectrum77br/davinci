@@ -30,7 +30,7 @@ from app.routers import chamados as rt
 from app.security.cipher import encrypt_json
 from app.services import chamados as svc
 from app.services import chamados_atendimento as ca
-from app.services import chamados_devolucao, chamados_devolucao_sync
+from app.services import chamados_devolucao, chamados_devolucao_sync, chamados_leitura
 from app.services.atendimento import (
     enviar,
     gravar,
@@ -307,6 +307,24 @@ async def test_pedido_que_ja_tem_chamado_aberto_espera(db, make_user, chave):
         assert rec.chamado_aberto_em is None
 
 
+async def test_numero_ja_tratado_em_chamado_fechado_nao_ganha_outro(db, make_user, chave):
+    """Revisão 13/12: o claim que já é o nº de um chamado (aberto ou FECHADO — ex.: o
+    da Devolução que uma pessoa concluiu) não vira um segundo chamado."""
+    chave(True)
+    integ = await _loja(db, make_user)
+    rec = _linha(integ, externo="5601757830", pedido="2000000000000660")
+    db.add(rec)
+    db.add(
+        Chamado(origem="devolucao", plataforma="ml", chamado=" 5601757830 ", resolvido=True,
+                pedido_marketplace="2000000000000661")
+    )
+    await db.commit()
+    r = await _rodar(db)
+    assert (r["criados"], r["ja_tratados"]) == (0, 1)
+    await db.refresh(rec)
+    assert rec.chamado_aberto_em is None
+
+
 async def test_amazon_nao_cria_e_linha_encerrada_tambem_nao(db, make_user, chave):
     chave(True)
     az = await _loja(db, make_user, "amazon", nome="loja az")
@@ -392,7 +410,7 @@ async def _conversa_ml(db, integ, rec):
 
 
 async def test_ml_copia_so_as_falas_da_loja_e_a_varredura_nao_duplica(
-    db, make_user, chave, monkeypatch
+    db, make_user, chave, monkeypatch, client
 ):
     chave(True)
     integ = await _loja(db, make_user)
@@ -452,6 +470,25 @@ async def test_ml_copia_so_as_falas_da_loja_e_a_varredura_nao_duplica(
     assert sum("Lamentamos!" in m.texto for m in todas) == 1
     assert [m.texto for m in todas if m.direcao == "recebida"] == [
         "Comprador 12/12 10:00: O produto veio quebrado."
+    ]
+
+    # Revisão 13/12: a página inteira do caso (historico de sistema) não sobrescreve a
+    # fala copiada, que também é `historico` — nem pelo leitor nem pelo /agent/historico.
+    assert await chamados_leitura.gravar_historico(db, ch, "Página inteira do caso v1")
+    await db.commit()
+    assert await chamados_leitura.gravar_historico(db, ch, "Página inteira do caso v2")
+    await db.commit()
+    monkeypatch.setattr(get_settings(), "nf_agent_token", _TOKEN)
+    r = await client.post(
+        "/api/chamados/agent/historico",
+        headers=HDR,
+        json={"chamado_id": str(ch.id), "texto": "Página inteira do caso v3"},
+    )
+    assert r.status_code == 200, r.text
+    historico = [m for m in await _msgs(db, ch) if m.tipo == "historico"]
+    assert sorted((m.direcao, m.texto) for m in historico) == [
+        ("enviada", "Lamentamos! Pode mandar uma foto?"),
+        ("sistema", "Página inteira do caso v3"),
     ]
 
 
@@ -618,7 +655,9 @@ async def test_robo_no_ml_e_na_shopee_so_com_a_chave(db, make_user, chave):
     ch_sp = next(c for c in await _do_robo(db) if c.plataforma == "shopee")
     assert svc._robo_atende(ch_ml) and svc._robo_atende(ch_sp)
     chave(False)
+    # desligada depois de ligada: vai para gente, mesmo no canal robô (a IA não pega)
     assert not svc._robo_atende(ch_ml)
+    assert ch_sp.canal == "robo" and not svc._robo_atende(ch_sp)
 
 
 async def test_aberto_a_mao_com_origem_atendimento_segue_como_hoje(db, make_user, chave):

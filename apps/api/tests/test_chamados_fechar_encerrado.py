@@ -142,6 +142,22 @@ async def test_fala_nossa_na_fila_segura(db):
     assert await _resolvido(db, falhou)
 
 
+async def test_fala_na_fila_da_irma_aberta_segura_a_da_fechada_nao(db):
+    """Revisão 13/12: o caso é o grupo (mesmo protocolo e conta). Réplica na fila numa
+    irmã ABERTA segura; numa irmã já fechada não (o lease não a entrega)."""
+    a = await _encerrado(db, chamado="555000111", conta="mega")
+    irma_aberta = await _encerrado(db, chamado="555000111", conta="mega", status_dias=1)
+    irma_aberta.status_plataforma = None
+    db.add(_msg(irma_aberta, 40, status="pendente"))
+    b = await _encerrado(db, chamado="555000222", conta="mega")
+    irma_fechada = await _encerrado(db, chamado="555000222", conta="mega", resolvido=True)
+    db.add(_msg(irma_fechada, 40, status="pendente"))
+    await db.commit()
+    await _rodar(db, ativo=True)
+    assert not await _resolvido(db, a)
+    assert await _resolvido(db, b)
+
+
 async def test_encerrado_que_seguiu_e_instrucao_pendente_nao_fecham(db):
     # Encerrado SEM decisão em que nós falamos depois: o caso seguiu (não é Encerrado)
     seguiu = await _encerrado(db, status=svc.STATUS_ENCERRADO)

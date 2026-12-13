@@ -841,6 +841,9 @@ async def gravar_historico(session: AsyncSession, ch: Chamado, texto: str) -> bo
             .where(
                 ChamadoMensagem.chamado_id == ch.id,
                 ChamadoMensagem.tipo == TIPO_HISTORICO,
+                # M-822: as falas da loja copiadas do Atendimento também são `historico`
+                # (enviadas); a página inteira do caso é só a de sistema.
+                ChamadoMensagem.direcao == "sistema",
             )
             .order_by(ChamadoMensagem.created_at)
             .limit(1)

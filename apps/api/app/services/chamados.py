@@ -409,7 +409,11 @@ def _robo_atende(ch: Chamado) -> bool:
     foi mexida aqui, e a decisão de mudar a rota é do Vinicius."""
     # 13/11: o atendimento do Melhor Envio a IA de Chamado responde sozinha.
     # M-822 (13/12/2026): a reclamação que o robô de reclamações do Atendimento
-    # abriu também — só com a chave CHAMADOS_ATENDIMENTO_ATIVA ligada.
+    # abriu também — só com a chave CHAMADOS_ATENDIMENTO_ATIVA ligada. Desligada
+    # depois de ligada, o chamado dele vai para gente (a IA não pega mais a resposta
+    # nova dele), mesmo no canal robô.
+    if do_robo_de_reclamacoes(ch) and not atendimento_ativa():
+        return False
     return (
         ch.canal == "robo"
         or (ch.canal == "manual" and _eh_ml(ch))

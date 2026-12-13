@@ -82,7 +82,10 @@ async def _chamado_de_outra_origem(session: AsyncSession, row: Logistica) -> Cha
                 # M-819 (12/12/2026): só as origens que cuidam do caso com a
                 # plataforma barram (hoje dá o mesmo); as áreas novas (atendimento,
                 # estoque, conciliação, contas, marketing, jurídico) não barram.
-                Chamado.origem.in_(("margem", "devolucao", "vendas")),
+                # M-822: o chamado que o robô de reclamações do Atendimento abriu fala
+                # com a plataforma (a IA responde nele): barra também.
+                Chamado.origem.in_(("margem", "devolucao", "vendas"))
+                | chamados_svc.do_robo_de_reclamacoes_sql(),
                 Chamado.resolvido.is_(False),
             )
             .order_by(Chamado.created_at.desc())

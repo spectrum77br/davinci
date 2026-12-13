@@ -362,6 +362,9 @@ async def test_conta_do_cadastro(client, make_user, auth_as, db):
             # duas de nomes diferentes respondendo pela mesma chave
             StoreInfo(user_id=user.id, platform="amazon", account_name="Amazon Kia"),
             StoreInfo(user_id=user.id, platform="amazon", account_name="kia"),
+            # ativa vence arquivada achada por outra chave do nome (revisão 13/12)
+            StoreInfo(user_id=user.id, platform="ml", account_name="ML Hero", archived_at=agora),
+            StoreInfo(user_id=user.id, platform="ml", account_name="Hero"),
         ]
     )
     db.add_all(_pedido("800001", loja="55"))
@@ -375,6 +378,9 @@ async def test_conta_do_cadastro(client, make_user, auth_as, db):
             _ch(conta="Conta Sumiu", pedido_marketplace="inexistente"),
             _ch(conta=None, pedido_marketplace="vazia"),
             _ch(origem="melhor_envio", plataforma="melhor envio", conta="ME", pedido_marketplace="me"),
+            _ch(conta="ML Hero", pedido_marketplace="renomeada"),
+            # sem plataforma não dá para procurar: a gravada, sem "arquivada"
+            _ch(plataforma=None, conta="aguiar", pedido_marketplace="sem_plataforma"),
         ]
     )
     await db.commit()
@@ -392,6 +398,8 @@ async def test_conta_do_cadastro(client, make_user, auth_as, db):
     assert conta("inexistente") == ("Conta Sumiu", True)
     assert conta("vazia") == (None, False)
     assert conta("me") == ("ME", False)
+    assert conta("renomeada") == ("Hero", False)
+    assert conta("sem_plataforma") == ("aguiar", False)
     # a conta gravada não muda
     assert itens["loja"]["conta"] == "aguiar"
 
@@ -409,6 +417,20 @@ async def test_logistica_nao_barrada_pelas_origens_novas(db):
     await db.commit()
     achado = await robo._chamado_de_outra_origem(db, row)
     assert achado is not None and achado.origem == "devolucao"
+
+
+async def test_logistica_barrada_pelo_chamado_do_robo_de_reclamacoes(db):
+    """M-822 (revisão 13/12): o chamado que o robô de reclamações abriu fala com a
+    plataforma — a Logística não abre um segundo no Seller Center. O de origem
+    Atendimento aberto à mão continua não barrando."""
+    db.add(_ch(origem="atendimento", pedido_bling="900002"))
+    await db.commit()
+    row = SimpleNamespace(pedido_bling="900002")
+    assert await robo._chamado_de_outra_origem(db, row) is None
+    db.add(_ch(origem="atendimento", origem_ref=f"atendimento:{uuid4()}", pedido_bling="900002"))
+    await db.commit()
+    achado = await robo._chamado_de_outra_origem(db, row)
+    assert achado is not None and achado.origem_ref.startswith("atendimento:")
 
 
 # ------------------------------------------------------------------ 7) lote
