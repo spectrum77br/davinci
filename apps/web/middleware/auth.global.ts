@@ -30,7 +30,10 @@ export default defineNuxtRouteMiddleware(async (to) => {
       // estoque_produtos (05/12/2026) é só mais uma aba do Estoque: não vira supervisor.
       // erp_pedidos (09/12/2026), o Pedidos de consulta do pessoal de estoque, também não.
       // estoque_gerente (Eduardo 12/12/2026), a aba Gerente do Estoque, também não.
+      // tabela_precos_tarefas (M-823, 13/12/2026): saiu do cadastro de grupos e não abre mais nada
+      // (o Gerente é só do administrador); gravada e escondida, não pode tirar ninguém do operador.
       key !== 'controle_estoque' && key !== 'estoque_produtos' && key !== 'erp_pedidos' && key !== 'estoque_gerente'
+      && key !== 'tabela_precos_tarefas'
       && Boolean(val?.view || val?.edit || val?.delete),
   )
   const temControle = perms.controle_estoque?.view === true
