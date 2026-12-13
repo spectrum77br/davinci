@@ -1207,9 +1207,13 @@ function pvCell(c,s,key){
  switch(c.key){
   case 'data':return `<td>${esc(pvDay(s))}</td>`;
   case 'cliente':{
+   // M-818 (12/12/2026, Eduardo: "quando clique no cliente, ele abra o mesmo resumo. E ao clicar novamente, ele tira o
+   // resumo"): o nome abre o MESMO painel do número (data-pv-resumo, a chave da linha; pedidos2-paineis.js), com a
+   // mesma regra do número para ser clicável (quem só consulta e não é das equipes de venda: só texto). Antes ele
+   // trocava a tela pela ficha "Pedido de venda" de tela cheia (store-sales.js), que deixou de abrir por aqui.
    const buyer=s.buyer?esc(s.buyer):pvDash;
-   if(s.source||pvConsulta())return `<td${pvTip(s.buyer)}>${buyer}</td>`; // quem só consulta não abre a venda
-   return `<td><button type="button" class="pv-link pv-cliente" data-store-sale='${esc(JSON.stringify({channel:s.channel,store:s.store_id,number:s.number}))}' title="Abrir a venda">${buyer}</button></td>`;
+   if(pvConsulta()&&!pvConsultaAltera(s))return `<td${pvTip(s.buyer)}>${buyer}</td>`;
+   return `<td><button type="button" class="pv-link pv-cliente" data-pv-resumo="${esc(key)}" title="${esc(`${s.buyer||'Cliente'} — clique para ver ${pvConsulta()?'os produtos':'o resumo'} do pedido`)}">${buyer}</button></td>`;
   }
   case 'total':return `<td class="pv-right">${pvMoney(s.total)}</td>`;
   // M-696: o Valor do conserto (1.234,56), com a classe e o alinhamento do Total; sem valor, "—".

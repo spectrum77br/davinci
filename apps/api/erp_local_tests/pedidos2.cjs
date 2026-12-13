@@ -65,6 +65,10 @@ async function setup(opts={}){
  e.notice=()=>d.getElementById('notice').textContent;
  e.css=el=>w.getComputedStyle(el);
  e.panel=()=>d.getElementById('pv-painel');
+ // M-818 (12/12/2026): o nome do cliente abre o resumo (o mesmo painel do número); a ficha "Pedido de venda" de tela cheia
+ // (store-sales.js) deixou de abrir pela Pedidos, mas continua no código: os testes dela a abrem como o store-sales.js
+ // espera, por um [data-store-sale] clicado (a venda da linha `n`; sem ela, a da 1ª linha).
+ e.abrirFicha=n=>{const tr=n?e.row(n):d.querySelector('tr[data-pv-row]'),v=f.vendas.find(x=>tr.dataset.pvRow===`${x.channel}|${x.store_id}|${x.number}`);assert.ok(v,'a venda da linha');const b=d.createElement('button');b.type='button';b.dataset.storeSale=JSON.stringify({channel:v.channel,store:v.store_id,number:v.number});d.body.append(b);b.click();b.remove();};
  e.panelRows=()=>[...e.panel().querySelectorAll('tbody tr')].map(tr=>[...tr.children].map(td=>td.textContent.trim()));
  return e;
 }
@@ -173,7 +177,10 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  assert.equal(copiar.dataset.copy,'261130KQCTTCRB');assert.equal(copiar.title,'Copiar o número do pedido');assert.ok(copiar.querySelector('svg'));
  copiar.click();await settle();assert.equal(e.notice(),'Copiado: 261130KQCTTCRB');assert.equal(e.panel(),null);
  assert.equal(e.cell('261130KQCTTCRB','Pedido marketplace').textContent,'261130KQCTTCRB');
- assert.ok(e.cell('261130KQCTTCRB','Cliente').querySelector('[data-store-sale]'),'Cliente abre a venda, como hoje');
+ // M-818: o Cliente abre o mesmo resumo do número (não mais a ficha de tela cheia).
+ const cliente=e.cell('261130KQCTTCRB','Cliente').querySelector('button.pv-link.pv-cliente');
+ assert.equal(cliente.dataset.pvResumo,e.row('261130KQCTTCRB').dataset.pvRow);assert.equal(cliente.title,'Alex Douglas Oliveira Pinto — clique para ver o resumo do pedido');
+ assert.equal(d.querySelector('[data-store-sale]'),null,'nada abre a ficha de tela cheia');
  assert.ok(e.cell('261130KQCTTCRB','Total (R$)').classList.contains('pv-right'));
  const sit=e.cell('261130KQCTTCRB','Situação');
  assert.equal(sit.querySelector('[data-pv-situacoes]').title,'Clique para ver as situações do pedido');
@@ -183,8 +190,8 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  assert.equal(e.cell('261130KQCTTCRB','Conta').querySelector('.store-mark'),null);assert.equal(e.cell('261130KQCTTCRB','Conta').textContent,'vortan');
  assert.ok(e.cell('261130KQCTTCRB','Plataforma').querySelector('.store-mark[title="Shopee"]'));assert.equal(e.cell('261130KQCTTCRB','Plataforma').title,'Shopee');
  assert.ok(e.cell('261130KQCTTCRB','Pedido marketplace').querySelector('[data-pv-resumo]').classList.contains('pv-mono'));
- // Cópia: o Cliente não abre a venda; sem número do sistema: o pedido abre o resumo do mesmo jeito e a Situação é "—" sem clique.
- assert.equal(e.cell('PO-029-1','Cliente').querySelector('button'),null);
+ // Cópia (M-818): o Cliente abre o resumo, como o número dela; sem número do sistema: o pedido abre o resumo do mesmo jeito e a Situação é "—" sem clique.
+ assert.equal(e.cell('PO-029-1','Cliente').querySelector('button[data-pv-resumo]').dataset.pvResumo,e.cell('PO-029-1','Pedido marketplace').querySelector('[data-pv-resumo]').dataset.pvResumo);
  assert.equal(e.cell('2611SEMNUMERO','Pedido marketplace').textContent,'2611SEMNUMERO');assert.ok(e.cell('2611SEMNUMERO','Pedido marketplace').querySelector('[data-pv-resumo]'));
  assert.equal(e.cell('2611SEMNUMERO','Situação').textContent,'—');assert.equal(e.cell('2611SEMNUMERO','Situação').querySelector('button'),null);
  assert.equal(d.querySelector('.pv-pager span').textContent,'1–50 de 197');assert.ok(d.querySelector('[data-pv-page="-1"]').disabled);
@@ -1040,7 +1047,7 @@ test('M-177/M-180: a sale kept from a copy (Bling\'s or UpSeller\'s, no source) 
  assert.equal(COPIA_LIDA.source,undefined);assert.equal(COPIA_LIDA.copia,true);
  const etiqueta=e.cell('PO-211-123','Etiqueta');
  assert.equal(etiqueta.textContent,'Disponível');assert.equal(etiqueta.querySelector('[data-pv-label]'),null,'nada a imprimir daqui');
- assert.ok(e.cell('PO-211-123','Cliente').querySelector('[data-store-sale]'),'o Cliente abre a venda, como hoje');
+ assert.equal(e.cell('PO-211-123','Cliente').querySelector('[data-pv-resumo]').dataset.pvResumo,e.row('PO-211-123').dataset.pvRow,'M-818: o Cliente abre o resumo, como o número');
  // A venda lida direto, ao lado, continua com a etiqueta.
  assert.ok(e.cell('2000019863142634','Etiqueta').querySelector('[data-pv-label]'));
  // O resumo: a rota diz que pode, mas é cópia — sem "Alterar".
@@ -1098,7 +1105,7 @@ test('M-178: the Situação opens "Situações do pedido N" at the right (480px)
  sitOf('261130KQCTTCRB').click();await settle();assert.equal(e.panel().querySelector('.pv-painel-corpo').textContent,'Nenhuma troca de situação registrada.');
  e.f.situacoesResp=[503,{}];sitOf('2000019863142634').click();await settle();assert.equal(e.panel().querySelector('.pv-painel-corpo').textContent,'Não foi possível ler agora.');
  // Sair da tela fecha o painel.
- d.querySelector('[data-store-sale]').click();await settle();assert.ok(d.querySelector('.sale-detail'),'a janela da venda, como hoje');assert.equal(e.panel(),null);
+ e.abrirFicha();await settle();assert.ok(d.querySelector('.sale-detail'),'a janela da venda');assert.equal(e.panel(),null);
  d.getElementById('store-sale-back').click();assert.ok(d.querySelector('#pv-bar'));assert.equal(d.querySelector('[data-pv-menu="plataforma"]').textContent.trim(),'Plataforma (1)','a volta mantém os filtros');
 });
 
@@ -1107,7 +1114,7 @@ test('08/12: the sale window corrects the client and the delivery address by han
  const e=await setup(),d=e.d;e.f.comprador=COMPRADOR;
  const campos=()=>Object.fromEntries([...d.querySelectorAll('.sale-detail .detail-field')].map(c=>[c.querySelector('span').textContent,c.querySelector('input')?'['+c.querySelector('input').value+']':c.querySelector('strong').textContent]));
  const caixa=nome=>d.querySelector(`#store-sale-buyer-form input[name="${nome}"]`);
- d.querySelector('[data-store-sale]').click();await settle();
+ e.abrirFicha();await settle();
  // Só leitura como sempre, com o botão novo ao lado do título e o aviso de onde a correção fica.
  assert.equal(d.querySelector('#store-sale-buyer-form'),null);assert.equal(d.querySelectorAll('.sale-detail input').length,0);
  assert.equal(campos().Cidade,'Monte Verde');assert.equal(campos()['O que falta na leitura'],'município sem código oficial');assert.ok(!('Corrigido à mão' in campos()));
@@ -1155,9 +1162,9 @@ test('08/12: the sale window corrects the client and the delivery address by han
  d.getElementById('store-sale-back').click();await settle();
  assert.ok(d.querySelector('#pv-bar'));assert.equal(e.lists().length,antes+1);
  // Outra venda aberta depois não herda o que se digitava.
- d.querySelector('[data-store-sale]').click();await settle();d.getElementById('store-sale-edit').click();await settle();
+ e.abrirFicha();await settle();d.getElementById('store-sale-edit').click();await settle();
  e.type(caixa('recipient.district'),'Rascunho');d.getElementById('store-sale-back').click();await settle();
- d.querySelector('[data-store-sale]').click();await settle();assert.equal(d.querySelector('#store-sale-buyer-form'),null);assert.equal(campos().Bairro,'Monte Verde');
+ e.abrirFicha();await settle();assert.equal(d.querySelector('#store-sale-buyer-form'),null);assert.equal(campos().Bairro,'Monte Verde');
  // Quem só acompanha (state.me.read_only, a equipe enquanto o Bling cuida das contas) lê e não corrige:
  // sem o botão, e a linha de baixo diz quem corrige. O administrador e quem tem Expedição veem o botão.
  e.f.state.me={actor:'equipe@x.com',profile:'acompanhamento',admin:false,read_only:true,areas:['cadastros','vendas','estoque','expedicao','integracoes']};await e.w.eval('refresh()');await settle();
@@ -2946,7 +2953,8 @@ test('11/12 consulta: the three sales teams open the order panel from the number
  const KIT='2000016301250687',ML='2000019863142634';
  const e=await setupConsulta(EU_VENDAS,{prepara:f=>{f.altExtra['310854']=PODE_TUDO;}}),d=e.d;semEspera(e);
  assert.equal(e.n.nivel(),'movimentacao');
- // O número do pedido que já está no sistema vira o botão do painel; a situação e o cliente continuam texto.
+ // O número do pedido que já está no sistema vira o botão do painel; a situação continua texto (M-818: o cliente segue o
+ // número, o teste dele fica no fim do arquivo).
  const numero=e.row(KIT).querySelector('.pv-numero [data-pv-resumo]');
  assert.equal(numero.tagName,'BUTTON');assert.equal(numero.textContent,KIT);assert.match(numero.title,/ — clique para ver os produtos do pedido$/);
  assert.equal(e.row(KIT).querySelector('[data-copy]').dataset.copy,KIT);
@@ -3196,4 +3204,55 @@ test('M-773 consulta: whoever opens only the Pedidos (no ERP state) gets the cad
  const plat=e.cell(ML,'Plataforma');
  assert.equal(plat.title,'Meli');assert.equal(plat.querySelector('.store-mark').title,'Meli','o cadastro que veio com a lista, não a reserva');
  assert.deepEqual([...e.menu('plataforma').querySelectorAll('label')].map(l=>l.textContent),['Meli','Shopee']);
+});
+
+// ─── M-818 (12/12/2026, Eduardo): "quando clique no cliente, ele abra o mesmo resumo. E ao clicar novamente, ele tira o
+// resumo." O nome do cliente abre o MESMO painel do número (data-pv-resumo); a ficha de tela cheia não abre mais daqui.
+test('M-818: the client name opens the same summary as the number; a 2nd click closes it; another client switches; the number closes what the client opened and the other way round; focus stays on the clicked button; nothing opens the full-screen sale',async()=>{
+ const e=await setup(),d=e.d,SHOPEE='261130KQCTTCRB',ML='2000019863142634',KIT='2000016301250687';
+ const cliente=n=>e.cell(n,'Cliente').querySelector('button.pv-cliente[data-pv-resumo]');
+ const numero=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]');
+ const titulo=()=>e.panel()?.querySelector('h2').textContent.trim()||null;
+ // A aparência de sempre (pv-link pv-cliente) e a dica nova.
+ assert.equal(cliente(SHOPEE).className,'pv-link pv-cliente');assert.equal(cliente(SHOPEE).textContent,'Alex Douglas Oliveira Pinto');
+ assert.equal(cliente(ML).title,'Cliente Forpaper — clique para ver o resumo do pedido');
+ // 1º clique abre o resumo do pedido; a linha fica marcada como aberta; o 2º fecha e o foco fica no nome.
+ cliente(SHOPEE).focus();cliente(SHOPEE).click();await settle();
+ assert.equal(titulo(),`Pedido ${SHOPEE}`);assert.ok(e.row(SHOPEE).classList.contains('is-open'));assert.equal(d.querySelectorAll('tr.is-open').length,1);
+ cliente(SHOPEE).click();await settle();
+ assert.equal(e.panel(),null);assert.equal(e.row(SHOPEE).classList.contains('is-open'),false);assert.equal(d.activeElement,cliente(SHOPEE));
+ // Aberto por um cliente, outro cliente troca o resumo; o número dele fecha (o foco fica no número).
+ cliente(SHOPEE).click();await settle();cliente(ML).click();await settle();
+ assert.equal(titulo(),`Pedido ${ML}`);assert.ok(e.row(ML).classList.contains('is-open'));assert.equal(e.row(SHOPEE).classList.contains('is-open'),false);
+ numero(ML).click();await settle();
+ assert.equal(e.panel(),null);assert.equal(d.activeElement,numero(ML));
+ // Aberto pelo número, o cliente do mesmo pedido fecha (o foco fica no cliente).
+ numero(KIT).click();await settle();assert.equal(titulo(),`Pedido ${KIT}`);
+ cliente(KIT).click();await settle();
+ assert.equal(e.panel(),null);assert.equal(d.activeElement,cliente(KIT));
+ // Esc fecha e devolve o foco a quem abriu (o nome).
+ cliente(KIT).click();await settle();e.key(d.body,'Escape');await settle();
+ assert.equal(e.panel(),null);assert.equal(d.activeElement,cliente(KIT));
+ // Nenhum clique da subaba Pedidos abre a ficha de tela cheia.
+ assert.equal(d.querySelector('.sale-detail,[data-store-sale]'),null);
+ assert.ok(d.querySelector('#pv-bar'),'a lista continua na tela');
+});
+
+test('M-818 consulta: the client name follows the number — text for who only reads, the products panel for the three sales teams (copies stay text)',async()=>{
+ const a=await setupConsulta(EU_PEDIDOS);
+ for(const tr of a.d.querySelectorAll('tr[data-pv-row]')){
+  const i=a.headers().indexOf('Cliente');assert.ok(i>=0);
+  assert.equal(tr.children[i].querySelector('button'),null,'quem só consulta: o nome é só texto, como o número');
+ }
+ const KIT='2000016301250687';
+ const v=await setupConsulta(EU_VENDAS,{prepara:f=>{f.altExtra['310854']=PODE_TUDO;}});semEspera(v);
+ const i=v.headers().indexOf('Cliente');
+ if(i>=0){
+  const nome=v.row(KIT).children[i].querySelector('button.pv-cliente[data-pv-resumo]');
+  assert.ok(nome,'a equipe de venda abre pelo nome também');assert.match(nome.title,/ — clique para ver os produtos do pedido$/);
+  nome.click();await settle();assert.equal(v.panel().querySelector('h2').textContent.trim(),`Pedido ${KIT}`);
+  nome.click();await settle();assert.equal(v.panel(),null);assert.equal(v.d.activeElement,nome);
+  // A cópia (sem pedido para alterar): número e nome só texto.
+  for(const tr of v.d.querySelectorAll('tr[data-pv-row]'))if(!tr.querySelector('.pv-numero [data-pv-resumo]'))assert.equal(tr.children[i].querySelector('button'),null);
+ }else assert.fail('a coluna Cliente devia estar à vista para a equipe de venda');
 });

@@ -34,13 +34,15 @@ const pvNumeroDe=v=>String(v?.bling_number||'');
 // M-773: o Nome do cadastro Plataforma: o do servidor (store_sales_resumo) e, sem ele, o da tela (chrome.js).
 const pvMarketplace=v=>v.plataforma||nomePlataforma(v.channel)||'';
 
-function pvPainelAbrir(tipo,chave){
+// `origem` (M-818): o botão clicado (o número ou o nome do cliente abrem o mesmo resumo). Fechando pelo clique, o foco
+// fica nele; fechando pelo Esc ou pelo X, volta para o botão que abriu.
+function pvPainelAbrir(tipo,chave,origem=null){
  const venda=pvSaleOf(chave);if(!venda)return;
- if(pvPainel&&pvPainel.tipo===tipo&&pvPainel.chave===chave){pvPainelFechar({focus:true});return;}
+ if(pvPainel&&pvPainel.tipo===tipo&&pvPainel.chave===chave){pvPainelFechar({focus:origem||true});return;}
  if(tipo==='situacoes'&&!pvNumeroDe(venda))return;
  if(tipo==='envio'&&!pvEnvioOf(venda))return;
  pvMenuClose();
- const p={tipo,chave,venda,seq:++pvPainelSeq};
+ const p={tipo,chave,venda,seq:++pvPainelSeq,doCliente:!!origem?.classList?.contains('pv-cliente'),origem};
  // O envio é guardado como estava no clique: a lista pode ser relida com o painel aberto.
  if(tipo==='envio'){p.envio=pvEnvioOf(venda);p.flex=p.envio.modo==='flex';}
  if(tipo==='situacoes'||tipo==='status'||tipo==='envio')p.estado='carregando';
@@ -56,7 +58,10 @@ function pvPainelFechar({focus=false}={}){
  document.getElementById('pv-painel')?.remove();
  delete document.body.dataset.painelLateral;
  pvMarcarLinha();
- if(focus)document.querySelector(`[data-pv-row="${pvSel(p.chave)}"] ${p.tipo==='situacoes'?'[data-pv-situacoes]':p.tipo==='status'?'[data-pv-status]':p.tipo==='envio'?'[data-pv-envio]':'[data-pv-resumo]'}`)?.focus();
+ if(!focus)return;
+ // O botão clicado (ou o que abriu), se continua na tela; senão o da linha (a lista pode ter sido redesenhada).
+ const alvo=[focus,p.origem].find(el=>el&&el.nodeType===1&&el.isConnected);
+ (alvo||document.querySelector(`[data-pv-row="${pvSel(p.chave)}"] ${p.tipo==='situacoes'?'[data-pv-situacoes]':p.tipo==='status'?'[data-pv-status]':p.tipo==='envio'?'[data-pv-envio]':p.doCliente?'[data-pv-resumo].pv-cliente':'[data-pv-resumo]:not(.pv-cliente)'}`))?.focus();
 }
 // Esc (pedidos2.js, depois do menu da barra): a caixa aberta (Trocar por, Incluir ou a pergunta da
 // lixeira) primeiro, depois a pergunta do Mudar situação, depois o painel. Enviando, nada fecha.
@@ -666,7 +671,7 @@ async function pvTirarSalvar(){
 // ─── Eventos ─────────────────────────────────────────────────────────────────────────────────────
 document.addEventListener('click',e=>{
  const resumo=e.target.closest('[data-pv-resumo]');
- if(resumo&&pvOnList()){pvPainelAbrir('resumo',resumo.dataset.pvResumo);return;}
+ if(resumo&&pvOnList()){pvPainelAbrir('resumo',resumo.dataset.pvResumo,resumo);return;}
  const situacoes=e.target.closest('[data-pv-situacoes]');
  if(situacoes&&pvOnList()){pvPainelAbrir('situacoes',situacoes.dataset.pvSituacoes);return;}
  const status=e.target.closest('[data-pv-status]');
