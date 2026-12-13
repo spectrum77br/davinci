@@ -132,4 +132,8 @@ async def indice_sem_tag(session: Any, produtos: Iterable[Any], fora: Iterable[s
         return None
     from app.services.sku_tag_envio import tags_de_envio
 
-    return IndiceSemTag(produtos, fora, await tags_de_envio(session))
+    tags = [t for t in (await tags_de_envio(session) or []) if str(t or "").strip()]
+    if not tags:
+        # Sem a lista "Tag de envio" não dá para saber o que é produto sem tag: regra de hoje.
+        return None
+    return IndiceSemTag(produtos, fora, tags)

@@ -1002,8 +1002,16 @@ async def gravar_linhas_avulsas(
     params.update(i=integration_id, p=platform.value)
     colunas = ", ".join(nome for nome, _t in _COLUNAS)
     arrays = ", ".join(f"CAST(:{nome} AS {tipo}[])" for nome, tipo in _COLUNAS)
+    # O que a leitura de um anúncio só não traz (nome da variação e detalhe do status do ML, o
+    # ASIN pai da Amazon) fica como a leitura inteira guardou: vazio não apaga.
+    guarda = ("variacao_nome", "status_detalhe", "asin_pai")
     atualiza = ", ".join(
-        f"{nome} = EXCLUDED.{nome}" for nome, _t in _COLUNAS
+        (
+            f"{nome} = COALESCE(EXCLUDED.{nome}, listing_variations.{nome})"
+            if nome in guarda
+            else f"{nome} = EXCLUDED.{nome}"
+        )
+        for nome, _t in _COLUNAS
         if nome not in ("external_id", "variation_id")
     )
     try:

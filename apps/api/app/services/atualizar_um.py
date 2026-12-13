@@ -29,7 +29,6 @@ entra na trava de massa (roda com outra leitura em andamento: uma chamada por co
 
 from __future__ import annotations
 
-import asyncio
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -46,7 +45,6 @@ from app.services.anuncio_lookup import _busca_no_marketplace, _normaliza_id, pl
 logger = structlog.get_logger()
 
 P = IntegrationPlatform
-CONCORRENCIA = 6
 _ASIN_RE = re.compile(r"^(?=.*[A-Z])[A-Z0-9]{10}$")
 MSG_NAO_ACHOU = "Anúncio não encontrado em nenhuma conta."
 MSG_NUMERO = "Digite o número do anúncio (MLB, ASIN ou ID)."
@@ -105,6 +103,14 @@ async def _linhas_amazon(
     return linhas
 
 
+def _nao_achou(erros: list[dict[str, Any]]) -> str:
+    """O aviso de "não achou": a conta que deu erro aparece (erro não é não ter o anúncio)."""
+    if not erros:
+        return MSG_NAO_ACHOU
+    contas = "; ".join(f"{e['conta']} ({e['motivo']})" for e in erros[:5])
+    return f"{MSG_NAO_ACHOU} Não deu para ler {len(erros)} conta(s): {contas}"[:400]
+
+
 def _linha_da_aba(platform: IntegrationPlatform, norm: dict) -> dict | None:
     """A linha da `listing_variations` de um item lido (a régua do coletor)."""
     return av.linha_do_item(platform, norm)
@@ -127,26 +133,27 @@ async def atualizar_um(session: AsyncSession, user: User, numero: str) -> dict[s
     procuradas = len(contas)
     skus_amazon: dict[Any, list[str]] = {}
     if plataforma == P.AMAZON:
-        # Os SKUs do ASIN vêm do banco ANTES das chamadas em paralelo (a sessão não aceita duas
-        # consultas ao mesmo tempo); conta sem SKU conhecido nem é chamada.
+        # Conta sem SKU conhecido para o ASIN nem é chamada.
         for c in contas:
             skus_amazon[c.id] = await _skus_do_asin(session, c, alvo)
         contas = [c for c in contas if skus_amazon[c.id]]
 
-    sem = asyncio.Semaphore(CONCORRENCIA)
     erros: list[dict[str, Any]] = []
-
-    async def _uma(integ: Integration) -> tuple[Integration, list[dict]]:
-        async with sem:
-            try:
-                if plataforma == P.AMAZON:
-                    return integ, await _linhas_amazon(session, integ, alvo, skus_amazon[integ.id])
-                return integ, await _busca_no_marketplace(session, integ, alvo)
-            except Exception as e:  # noqa: BLE001 — uma conta não derruba as outras
-                erros.append({"conta": integ.name, "motivo": f"{type(e).__name__}: {e}"[:200]})
-                return integ, []
-
-    achadas = [r for r in await asyncio.gather(*[_uma(c) for c in contas]) if r[1]]
+    achadas: list[tuple[Integration, list[dict]]] = []
+    # Uma conta por vez: o cliente de cada loja usa ESTA sessão (e, ao renovar o token, grava e
+    # faz commit nela) — duas contas ao mesmo tempo na mesma sessão quebram a sessão.
+    for integ in contas:
+        try:
+            if plataforma == P.AMAZON:
+                linhas = await _linhas_amazon(session, integ, alvo, skus_amazon[integ.id])
+            else:
+                linhas = await _busca_no_marketplace(session, integ, alvo)
+        except Exception as e:  # noqa: BLE001 — uma conta não derruba as outras
+            await session.rollback()
+            erros.append({"conta": integ.name, "motivo": f"{type(e).__name__}: {e}"[:200]})
+            continue
+        if linhas:
+            achadas.append((integ, linhas))
     resumo: dict[str, Any] = {
         "numero": alvo,
         "plataforma": plataforma.value,
@@ -159,7 +166,7 @@ async def atualizar_um(session: AsyncSession, user: User, numero: str) -> dict[s
         "sem_vinculo": 0,
         "contas": [],
         "erros": erros,
-        "message": None if achadas else MSG_NAO_ACHOU,
+        "message": None if achadas else _nao_achou(erros),
         "lido_em": None,
     }
     if not achadas:

@@ -35,7 +35,7 @@ from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -95,12 +95,17 @@ def _pode_editar(user: User) -> bool:
 async def _ultimas_leituras(
     session: AsyncSession, ids: list[UUID], *, so_lidas: bool = False
 ) -> dict[UUID, dict]:
-    """A última leitura de cada conta. `so_lidas` (M-815): só a que LEU a conta (inteira ou só
-    os novos) — o "lida hoje 10:25" do Por conta."""
+    """A última leitura de cada conta. `so_lidas` (M-815): só a que LEU a conta até o fim (a
+    inteira ou a "só os novos" que terminou; a cortada no meio não conta) — o "lida hoje 10:25"
+    do Por conta."""
     if not ids:
         return {}
     sc = get_settings().database_schema
-    filtro = " AND resultado IN ('lida_inteira', 'incompleta')" if so_lidas else ""
+    filtro = (
+        " AND (resultado = 'lida_inteira' OR (resultado = 'incompleta' AND motivo = :parcial))"
+        if so_lidas
+        else ""
+    )
     rows = (
         (
             await session.execute(
@@ -111,7 +116,10 @@ async def _ultimas_leituras(
                     f"{filtro}"
                     " ORDER BY integration_id, iniciou_em DESC"
                 ),
-                {"ids": [str(i) for i in ids]},
+                {
+                    "ids": [str(i) for i in ids],
+                    **({"parcial": av.MOTIVO_PARCIAL} if so_lidas else {}),
+                },
             )
         )
         .mappings()
@@ -293,9 +301,9 @@ async def vincular_ao_abrir(
     """M-814 item 2: "ao abrir a aba Estoque › Anúncios, em segundo plano e sem travar a tela, em
     todos os sem vínculo". Com a chave ANUNCIOS_VINCULO_SEM_TAG DESLIGADA não faz nada (como
     hoje). Ligada: só quem EDITA Produtos dispara (quem só vê não grava nada), no máximo uma vez a
-    cada 10 min, e só com a trava de massa livre; o servidor roda o "Só vincular" (job do
-    Atualizar por conta, modo so_vincular) em todas as contas não arquivadas que guardam os
-    anúncios lidos (ML, Shopee e Amazon)."""
+    cada 10 min por pessoa, e só com a trava de massa livre; o servidor roda o "Só vincular" (job
+    do Atualizar por conta, modo so_vincular) nas contas não arquivadas que guardam os anúncios
+    lidos (ML, Shopee e Amazon) e que a pessoa vê (equipe: só as da equipe; como o botão)."""
     if not vinculo_sem_tag.ligado():
         return {"iniciado": False, "motivo": "desligado"}
     if not _pode_editar(user):
@@ -305,28 +313,18 @@ async def vincular_ao_abrir(
         await session.execute(
             text(
                 f"SELECT 1 FROM \"{sc}\".background_jobs WHERE payload->>'trigger' = :t"
-                " AND created_at >= :desde LIMIT 1"
+                " AND created_by = :u AND created_at >= :desde LIMIT 1"
             ),
-            {"t": TRIGGER_AO_ABRIR, "desde": datetime.now(UTC) - INTERVALO_AO_ABRIR},
+            {"t": TRIGGER_AO_ABRIR, "u": user.id, "desde": datetime.now(UTC) - INTERVALO_AO_ABRIR},
         )
     ).first()
     if recente is not None:
         return {"iniciado": False, "motivo": "recente"}
     if await massa_ocupada_para_robo(session) is not None:
         return {"iniciado": False, "motivo": "ocupado"}
-    ids = [
-        str(i)
-        for i in (
-            await session.execute(
-                select(Integration.id).where(
-                    Integration.archived_at.is_(None),
-                    Integration.platform.in_(tuple(av.PLATAFORMAS_COLETA)),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    ]
+    from app.services.produtos_botoes import contas_do_botao
+
+    ids = [str(c.id) for c in await contas_do_botao(session, user, list(av.PLATAFORMAS_COLETA))]
     if not ids:
         return {"iniciado": False, "motivo": "sem_contas"}
     job = BackgroundJob(

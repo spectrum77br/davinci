@@ -7,9 +7,10 @@ nos anúncios já lidos. Leva segundos." E (M-814 item 2) "ao abrir a aba Estoqu
 segundo plano e sem travar a tela, em todos os sem vínculo".
 
 O QUE LÊ: as variações que as leituras guardaram (`listing_variations`: ML, Shopee e Amazon —
-`anuncios_variacoes.PLATAFORMAS_COLETA`), sem as que sumiram da loja e sem as "variações não
-lidas" (sem código conhecido). As outras plataformas não guardam o que foi lido: ficam para a
-leitura (Atualizar).
+`anuncios_variacoes.PLATAFORMAS_COLETA`), sem as que sumiram da loja, sem as que faltaram na
+última leitura (`faltou_em`, ainda sem confirmar) e sem as "variações não lidas" (sem código
+conhecido). Anúncio encerrado/excluído/congelado ou em revisão na loja não ganha vínculo. As
+outras plataformas não guardam o que foi lido: ficam para a leitura (Atualizar).
 
 A REGRA é a que estiver valendo, a MESMA dos leitores do auto_link:
   * chave ANUNCIOS_VINCULO_SEM_TAG desligada (a de fábrica): só o código EXATO (`_SkuIndex`, com
@@ -72,7 +73,8 @@ class Regra:
         produto, motivo = self.exato.resolve(sku)
         if produto is not None:
             return produto, "match"
-        if self.sem_tag is not None and livre and anuncio_ativo(status):
+        # Só quando o exato NÃO ACHOU: código de dois produtos (ambíguo) continua sem vínculo.
+        if self.sem_tag is not None and motivo == "not_found" and livre and anuncio_ativo(status):
             novo, _m = self.sem_tag.resolve(sku)
             if novo is not None:
                 return novo, "sem_tag"
@@ -99,6 +101,19 @@ def _excluido_inativo(excluidos: Any, external_id: str, status: str | None) -> b
     if external_id not in chaves:
         return False
     return (status or "").strip().lower() not in VIVOS and not chaves[external_id]
+
+
+# Os status que a régua das leituras (list_listings / coletor) dá ao anúncio morto ou parado em
+# revisão. O "closed" normalizado vale para TODAS as lojas: o TikTok chega aqui já normalizado
+# (FREEZE, PLATFORM_DEACTIVATED e DELETED viram "closed"), e a tabela do auto_link é a do cru.
+_FECHADO = "closed"
+_EM_REVISAO = frozenset({"under_review", "reviewing"})
+
+
+def _morto(platform: IntegrationPlatform, status: str | None) -> bool:
+    from app.services.auto_link import _morto_pelo_status
+
+    return _morto_pelo_status(platform, status) or (status or "").strip().lower() == _FECHADO
 
 
 def novo_resumo() -> dict[str, Any]:
@@ -146,7 +161,7 @@ async def vincular_linhas(
 ) -> dict[str, Any]:
     """O miolo: cada linha ({external_id, variation_id, sku, title, stock, status,
     listing_type}) sem vínculo nenhum → vínculo pela regra que vale. Grava e faz commit."""
-    from app.services.auto_link import _MAX_MUDANCAS, _morto_pelo_status, _safe_flush_batch
+    from app.services.auto_link import _MAX_MUDANCAS, _marca_catalogo_ml, _safe_flush_batch
 
     out = novo_resumo()
     existentes = await _chaves_existentes(session, integ)
@@ -181,27 +196,34 @@ async def vincular_linhas(
         if _excluido_inativo(excluidos, ext, status):
             out["mortos_nao_criados"] += 1
             continue
-        if _morto_pelo_status(integ.platform, status):
+        if _morto(integ.platform, status):
+            out["mortos_nao_criados"] += 1
+            continue
+        if (status or "").strip().lower() in _EM_REVISAO:
+            # Em revisão na loja: a leitura do Vincular nem traz (só a passada extra do coletor
+            # guarda para a aba) — fica sem vínculo, como hoje.
             out["mortos_nao_criados"] += 1
             continue
         sku = str(ln.get("sku") or "").strip()
-        pendentes.append(
-            ProductLink(
-                user_id=integ.user_id,
-                product_id=produto.id,
-                integration_id=integ.id,
-                store_id=integ.store_id,
-                platform=integ.platform,
-                external_id=ext,
-                variation_id=var or None,
-                external_sku=sku,
-                listing_title=ln.get("title"),
-                listing_type=ln.get("listing_type"),
-                stock=ln.get("stock"),
-                last_sync_status=LinkSyncStatus.OK,
-                last_sync_at=agora,
-            )
+        novo = ProductLink(
+            user_id=integ.user_id,
+            product_id=produto.id,
+            integration_id=integ.id,
+            store_id=integ.store_id,
+            platform=integ.platform,
+            external_id=ext,
+            variation_id=var or None,
+            external_sku=sku,
+            listing_title=ln.get("title"),
+            listing_type=ln.get("listing_type"),
+            stock=ln.get("stock"),
+            last_sync_status=LinkSyncStatus.OK,
+            last_sync_at=agora,
         )
+        if integ.platform == P.ML:
+            # Como o leitor do ML: a marca de catálogo (do item cru, quando veio) e o status.
+            _marca_catalogo_ml(novo, ln)
+        pendentes.append(novo)
         existentes.add(chave)
         if motivo == "sem_tag":
             out["criados_sem_tag"] += 1
@@ -253,7 +275,8 @@ async def vincular_conta(session: AsyncSession, integ: Integration, regra: Regra
             text(
                 "SELECT external_id, variation_id, sku_loja, titulo, estoque_loja, status,"
                 f' listing_type FROM "{sc}".listing_variations'
-                " WHERE integration_id = :i AND sumiu_em IS NULL AND NOT variacoes_nao_lidas"
+                " WHERE integration_id = :i AND sumiu_em IS NULL AND faltou_em IS NULL"
+                " AND NOT variacoes_nao_lidas"
                 " ORDER BY external_id, variation_id"
             ),
             {"i": integ.id},

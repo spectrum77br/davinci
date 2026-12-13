@@ -754,6 +754,7 @@ async function atualizarUm(escopo){
   const r=await davinciPost('/api/anuncios/atualizar-um',{numero});
   if(!r.encontrado){
    if(atualizarMenu===m){m.enviando=false;m.erro=r.message||'Anúncio não encontrado em nenhuma conta.';anuRender();anuRefocus(`[data-atualizar-numero="${anuSel(escopo)}"]`);}
+   else message(`Anúncio ${numero}: ${r.message||'Anúncio não encontrado em nenhuma conta.'}`,true); // o menu já foi fechado
    return;
   }
   if(atualizarMenu===m)atualizarFechar();
@@ -848,7 +849,7 @@ function atualizarResumoNovo(r){
  if(r.sem_vinculo!==null&&r.sem_vinculo!==undefined){const n=Number(r.sem_vinculo);partes.push(`${qty(n)} ${n===1?'continua':'continuam'} sem vínculo`);}
  let t=`Atualizar terminou: ${partes.join(' · ')}.`;
  const prob=Array.isArray(r.contas_com_problema)?r.contas_com_problema:[];
- if(prob.length)t+=` ${prob.length===1?'Conta com erro':'Contas com erro'}: ${prob.map(c=>`${String(c.conta??'').trim()} · ${anuPlataformaNome(c.plataforma,c.plataforma_nome)} (${String(c.motivo||(c.resultado==='pulada'?'pulada':c.resultado==='nao_lida'?'não lida':'erro')).replace(/\.$/,'')})`).join('; ')}.`;
+ if(prob.length)t+=` ${prob.length===1?'Conta com erro':'Contas com erro'}: ${prob.map(c=>`${String(c.conta??'').trim()} · ${anuPlataformaNome(c.plataforma,c.plataforma_nome)} (${c.resultado==='incompleta'?'incompleta: ':''}${String(c.motivo||(c.resultado==='pulada'?'pulada':c.resultado==='nao_lida'?'não lida':'erro')).replace(/\.$/,'')})`).join('; ')}.`;
  return t;
 }
 function atualizarResumo(job){

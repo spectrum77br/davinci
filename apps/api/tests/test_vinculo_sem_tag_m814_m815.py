@@ -597,7 +597,8 @@ async def test_novos_le_so_o_que_mudou_e_fecha_incompleta(db: AsyncSession, loja
     lojas["dados"]["shopee"] = {"sh": [_item("1", "sku-ok", var="1"), _item("2", "zz", var="2")]}
     lojas["dados"]["ml"] = {"ml": [_item("M1", "sku-ok")]}
 
-    # Sem marco (nunca lida): "novos" lê a conta inteira.
+    # Sem marco (nunca lida): "novos" lê a conta inteira — e mesmo assim fecha "incompleta" com o
+    # motivo da leitura parcial (o "Anúncios novos" nunca é leitura inteira; serve de marco).
     job = await _job(db, dono, [sh, tt, ml], modo="novos")
     await ac.run_atualizar_contas(job.id, [sh.id, tt.id, ml.id])
     await db.refresh(job)
@@ -606,7 +607,12 @@ async def test_novos_le_so_o_que_mudou_e_fecha_incompleta(db: AsyncSession, loja
     assert sh_kw[-1].get("update_time_from") is None
     tt_kw = [kw for p, _m, kw in lojas["chamadas"] if p == "tiktok"]
     assert tt_kw[-1]["update_time_ge"] is None
-    assert (await _leituras(db, sh.id))[-1]["resultado"] == "lida_inteira"
+    for conta in (sh, tt, ml):
+        primeira = (await _leituras(db, conta.id))[-1]
+        assert primeira["resultado"] == "incompleta", conta.name
+        assert primeira["motivo"] == av.MOTIVO_PARCIAL, conta.name
+    # A leitura parcial de propósito não é "conta com problema" no aviso do fim.
+    assert job.result["contas_com_problema"] == []
 
     # Com marco: Shopee e TikTok leem só os mudados; fecha incompleta; nada vira "sumiu".
     lojas["dados"]["shopee"] = {"sh": [_item("1", "sku-ok", var="1")]}
@@ -631,12 +637,23 @@ async def test_novos_le_so_o_que_mudou_e_fecha_incompleta(db: AsyncSession, loja
         )
     ).scalar()
     assert sumiu == 0
-    # O ML não tem leitura só dos novos: lê inteira, como o Por conta.
+    # O ML não tem leitura só dos novos: lê a conta inteira, mas fecha incompleta (nada de
+    # "sumiu" nem de leitura inteira vinda do "Anúncios novos").
     ml_kw = [kw for p, _m, kw in lojas["chamadas"] if p == "ml"][-1]
     assert not {"update_time_from", "update_time_ge", "desde"} & set(ml_kw)
-    assert (await _leituras(db, ml.id))[-1]["resultado"] == "lida_inteira"
+    ml_ultima = (await _leituras(db, ml.id))[-1]
+    assert ml_ultima["resultado"] == "incompleta" and ml_ultima["motivo"] == av.MOTIVO_PARCIAL
     assert job2.result["modo"] == "novos"
     assert lojas["enviou"] == []
+
+    # Marco de mais de 14 dias: a conta é lida inteira (sem janela de datas).
+    await db.execute(text("UPDATE listing_leituras SET iniciou_em = now() - interval '20 days'"))
+    await db.commit()
+    job3 = await _job(db, dono, [sh], modo="novos")
+    await ac.run_atualizar_contas(job3.id, [sh.id])
+    assert [kw for p, _m, kw in lojas["chamadas"] if p == "shopee"][-1].get(
+        "update_time_from"
+    ) is None
 
 
 @pytest.mark.asyncio
@@ -897,3 +914,105 @@ async def test_roteiro_dos_desfeitos_so_mostra(db: AsyncSession, capsys):
     assert (await db.execute(select(func.count(VinculoDesfeito.id)))).scalar() == 2
     assert "--commit" not in (roteiro.__doc__ or "")
     assert not any(a in roteiro.main.__code__.co_consts for a in ("--commit", "--apagar"))
+
+
+# ───────────────────────────── achados da revisão (13/12) ───────────────────
+
+
+@pytest.mark.asyncio
+async def test_vincular_linhas_pula_morto_em_revisao_e_faltou(db: AsyncSession, chave):
+    """Chave DESLIGADA (só o exato): o TikTok chega já normalizado ("closed" = congelado,
+    desativado ou excluído) e não ganha vínculo; em revisão na loja também não; a linha que faltou
+    na última leitura (`faltou_em`) fica fora do "Só vincular"; o vínculo do ML leva o status."""
+    from app.services import vincular_lidos as vl
+
+    dono = await _dono(db)
+    await _produtos(db, dono)
+    tt = await _conta(db, dono, P.TIKTOK, "tt")
+    sh = await _conta(db, dono, P.SHOPEE, "sh")
+    ml = await _conta(db, dono, P.ML, "ml")
+    regra = await vl.montar_regra(db)
+    assert regra.sem_tag is None
+
+    r = await vl.vincular_linhas(
+        db,
+        tt,
+        regra,
+        [{"external_id": "172999", "variation_id": "1", "sku": "sku-ok", "status": "closed"}],
+    )
+    assert r["created"] == 0 and r["mortos_nao_criados"] == 1
+    r = await vl.vincular_linhas(
+        db,
+        sh,
+        regra,
+        [{"external_id": "55", "variation_id": "5", "sku": "sku-ok", "status": "under_review"}],
+    )
+    assert r["created"] == 0 and r["mortos_nao_criados"] == 1
+
+    linha = {
+        "external_id": "MLB1",
+        "variation_id": None,
+        "sku_loja": "sku-ok",
+        "titulo": "t",
+        "variacao_nome": "Azul",
+        "estoque_loja": 3,
+        "status": "active",
+        "status_loja": "active",
+        "status_detalhe": "x",
+        "listing_type": "gold_special",
+        "asin": None,
+        "asin_pai": None,
+        "variacoes_nao_lidas": False,
+    }
+    falta = dict(linha, external_id="MLB2")
+    assert await av.gravar_linhas_avulsas(ml.id, P.ML, [linha, falta]) == 2
+    # A leitura de um anúncio só não apaga o nome da variação já guardado.
+    assert await av.gravar_linhas_avulsas(ml.id, P.ML, [dict(linha, variacao_nome=None)]) == 1
+    nome = (
+        await db.execute(
+            text("SELECT variacao_nome FROM listing_variations WHERE external_id = 'MLB1'")
+        )
+    ).scalar()
+    assert nome == "Azul"
+    await db.execute(
+        text("UPDATE listing_variations SET faltou_em = now() WHERE external_id = 'MLB2'")
+    )
+    await db.commit()
+    r = await vl.vincular_conta(db, ml, regra)
+    assert r["created"] == 1 and r["vistos"] == 1
+    link = (
+        await db.execute(select(ProductLink).where(ProductLink.integration_id == ml.id))
+    ).scalar_one()
+    assert link.external_id == "MLB1" and link.anuncio_status == "active"
+
+
+@pytest.mark.asyncio
+async def test_regra_sem_tag_nao_desempata_e_sem_lista_de_tags_desliga(db: AsyncSession, chave):
+    from app.services import vincular_lidos as vl
+
+    class _Idx:
+        def __init__(self, produto, motivo):
+            self.r = (produto, motivo)
+
+        def resolve(self, _sku):
+            return self.r
+
+    prod = object()
+    # Código de dois produtos (ambíguo pelo exato): a regra nova NÃO escolhe um.
+    regra = vl.Regra(exato=_Idx(None, "ambiguo"), sem_tag=_Idx(prod, "match"))
+    assert regra.decidir("dg1010.pi", "active", livre=True) == (None, "ambiguo")
+    regra = vl.Regra(exato=_Idx(None, "not_found"), sem_tag=_Idx(prod, "match"))
+    assert regra.decidir("dg1010.pi", "active", livre=True) == (prod, "sem_tag")
+    # Ligada, mas sem a lista "Tag de envio": não dá para saber o que é sem tag → regra de hoje.
+    chave(True)
+    assert await vst.indice_sem_tag(db, [], []) is None
+
+
+def test_ao_abrir_nao_vai_para_o_historico_e_nao_achou_mostra_erro():
+    from app.historico import nomes
+    from app.services import atualizar_um as au
+
+    assert ("POST", "/api/anuncios/vincular-ao-abrir") in nomes.ROTAS_DE_ROBO
+    assert au._nao_achou([]) == au.MSG_NAO_ACHOU
+    texto = au._nao_achou([{"conta": "kia", "motivo": "HTTPError: 401"}])
+    assert texto.startswith(au.MSG_NAO_ACHOU) and "kia (HTTPError: 401)" in texto

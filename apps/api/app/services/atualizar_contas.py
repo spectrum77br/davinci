@@ -44,9 +44,10 @@ cortada, fica "incompleta". Cortada ou com erro não marca "sumiu da loja".
 MODOS (M-815, 13/12/2026; `payload.modo` do job):
 - "geral" / "por_conta" (ou sem modo): como acima, a leitura inteira de cada conta.
 - "novos": "Anúncios novos" — lê só o que foi criado ou mudou na loja desde a última leitura de
-  cada conta (o início dela, com 10 min de folga), onde a loja deixa (Shopee e TikTok); nas
-  outras, e na conta nunca lida, a leitura inteira. A leitura parcial fecha SEMPRE "incompleta"
-  (não marca "sumiu da loja" no que não veio).
+  cada conta (o início dela, com 10 min de folga; marco de até 14 dias), onde a loja deixa
+  (Shopee e TikTok); nas outras, e na conta sem marco, a leitura inteira. A leitura do "Anúncios
+  novos" fecha SEMPRE "incompleta" com o motivo próprio, em toda loja (não marca "sumiu da loja";
+  só ela e a leitura inteira servem de marco).
 - "so_vincular": "Só vincular" — não lê a loja e não pega a trava do Flex: o vínculo pela regra
   que vale (services/vincular_lidos) nas variações já guardadas (ML, Shopee e Amazon); as outras
   plataformas ficam "puladas". A conta sai "vinculada".
@@ -116,6 +117,8 @@ RESULTADOS = ("lida_inteira", "incompleta", "erro", "pulada", "nao_lida", "vincu
 MODOS = ("geral", "por_conta", "novos", "so_vincular")
 # "Anúncios novos": lê desde o início da última leitura da conta, com esta folga.
 FOLGA_NOVOS_S = 600.0
+# … e só com marco de até 14 dias (a Shopee limita a janela de datas em outras rotas a 15 dias).
+MARCO_MAXIMO_S = 14 * 24 * 3600
 MSG_SO_VINCULAR_SEM_LISTA = (
     "esta plataforma não guarda os anúncios lidos; o Só vincular não tem o que vincular"
     " (use Por conta)"
@@ -147,6 +150,15 @@ _ROTULOS_RESULTADO = {
     "nao_lida": ("não lida", "não lidas"),
 }
 _PROBLEMAS = ("erro", "pulada", "nao_lida")
+
+
+def _com_problema(det: dict[str, Any]) -> bool:
+    """Vai para o aviso do fim: erro, pulada, não lida e a leitura CORTADA (incompleta por outro
+    motivo que não o da leitura só dos novos, que é incompleta de propósito)."""
+    resultado = det.get("resultado")
+    if resultado in _PROBLEMAS:
+        return True
+    return resultado == "incompleta" and det.get("motivo") != av.MOTIVO_PARCIAL
 
 
 def _now() -> datetime:
@@ -308,7 +320,7 @@ class _Rodada:
                     "motivo": c.detalhe.get("motivo"),
                 }
                 for c in self.contas
-                if c.detalhe is not None and c.detalhe.get("resultado") in _PROBLEMAS
+                if c.detalhe is not None and _com_problema(c.detalhe)
             ]
         return out
 
@@ -582,8 +594,10 @@ class _Rodada:
                     {"ids": [str(i) for i in ids], "parcial": av.MOTIVO_PARCIAL},
                 )
             ).all()
+        limite = datetime.now(UTC).timestamp() - MARCO_MAXIMO_S
         for integration_id, iniciou_em in rows:
-            if iniciou_em is not None:
+            # Marco velho demais: a conta é lida inteira (a loja pode recusar janela comprida).
+            if iniciou_em is not None and iniciou_em.timestamp() >= limite:
                 self.desde[integration_id] = datetime.fromtimestamp(
                     iniciou_em.timestamp() - FOLGA_NOVOS_S, UTC
                 )
@@ -759,7 +773,12 @@ class _Rodada:
                     "motivo": MSG_APAGADA if integ is None else MSG_ARQUIVADA,
                 }
             stats, pendente, leitura = await ler_e_vincular_conta(
-                cs, self.job_id, integ, origem_leitura=ORIGEM, desde=self.desde.get(c.id)
+                cs,
+                self.job_id,
+                integ,
+                origem_leitura=ORIGEM,
+                desde=self.desde.get(c.id),
+                so_novos=self.modo == "novos",
             )
         somar_no_resumo(self.resumo_v, stats)
         if pendente:

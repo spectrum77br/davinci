@@ -409,7 +409,10 @@ ACOES: dict[tuple[str, str], str] = {
         "POST",
         "/api/anuncios/atualizar-contas",
     ): "disparou o Atualizar por conta da tela Estoque (lê os anúncios e vincula pelo SKU)",
-    ("POST", "/api/anuncios/atualizar-um"): "leu um anúncio nas lojas e vinculou pelo código",
+    (
+        "POST",
+        "/api/anuncios/atualizar-um",
+    ): "pediu o Atualizar › Um anúncio (lê o anúncio nas lojas e vincula pelo código, se achar)",
     (
         "POST",
         "/api/anuncios/vincular-ao-abrir",
@@ -731,6 +734,9 @@ ROTAS_DE_ROBO: set[tuple[str, str]] = {
     ("POST", "/api/nfse/previa"),
     # Conciliação (19/11/2026): a prévia do rateio só calcula as partes, não grava nada.
     ("POST", "/api/conciliacao/rateios/previa"),
+    # M-814 (13/12/2026): a tela chama sozinha ao abrir a aba Anúncios (e quase sempre o servidor
+    # recusa: chave desligada, sem permissão, recente ou ocupado) — não é ação da pessoa.
+    ("POST", "/api/anuncios/vincular-ao-abrir"),
 }
 
 # GET que muda coisa e é de pessoa: marca a etiqueta como impressa, o

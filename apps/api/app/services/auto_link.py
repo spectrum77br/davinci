@@ -111,6 +111,9 @@ CHAVE_LEITURA = "_leitura"
 # (update_time_ge) deixam; nas outras lojas a leitura é a da conta inteira. A leitura parcial
 # fecha SEMPRE como incompleta (não marca "sumiu da loja"). None = leitura de sempre.
 LER_DESDE: ContextVar[datetime | None] = ContextVar("ler_desde", default=None)
+# "Anúncios novos" em QUALQUER loja (mesmo quando lê a conta inteira: ML, Amazon, as outras e a
+# conta sem marco): a leitura fecha sempre "incompleta" com o motivo da leitura parcial.
+LEITURA_SO_NOVOS: ContextVar[bool] = ContextVar("leitura_so_novos", default=False)
 PLATAFORMAS_LEITURA_PARCIAL = frozenset({IntegrationPlatform.SHOPEE, IntegrationPlatform.TIKTOK})
 
 
@@ -534,6 +537,7 @@ async def _link_tiktok_integration(
                 pelo_sem_tag = False
                 if (
                     local is None
+                    and motivo == "not_found"
                     and indice_novo is not None
                     and key not in existing_by_key
                     and anuncio_ativo(_tiktok_status_to_listing(tp.get("status")))
@@ -945,6 +949,7 @@ async def _link_via_listings(
             pelo_sem_tag = False
             if (
                 local is None
+                and motivo == "not_found"
                 and indice_novo is not None
                 and existing_link is None
                 and key not in existing_keys
@@ -1225,6 +1230,7 @@ async def _link_amazon_integration(
             pelo_sem_tag = False
             if (
                 local is None
+                and motivo == "not_found"
                 and indice_novo is not None
                 and key not in existing_by_key
                 and anuncio_ativo(listing.get("status"))
@@ -1351,8 +1357,8 @@ async def _link_dispatch(
     async with coletor_de_leitura(
         integ.id, platform, origem=ORIGEM_LEITURA.get(), job_id=job_id
     ) as coletor:
-        # M-815: a leitura só dos novos fecha sempre como incompleta.
-        coletor.parcial = desde is not None
+        # M-815: a leitura do "Anúncios novos" fecha sempre como incompleta.
+        coletor.parcial = desde is not None or LEITURA_SO_NOVOS.get()
         stats = await _link_dispatch_marketplace(session, job_id, integ, coletor, desde=desde)
     if isinstance(stats, dict):
         # Como a leitura terminou (lida inteira, incompleta, erro; lidas,
@@ -1518,6 +1524,7 @@ async def ler_e_vincular_conta(
     *,
     origem_leitura: str,
     desde: datetime | None = None,
+    so_novos: bool = False,
 ) -> tuple[dict[str, Any], bool, dict[str, Any] | None]:
     """Atualizar por conta (M-160): o Vincular de UMA conta — a mesma leitura
     ao vivo, as mesmas tentativas do `_link_with_retry` e o coletor das
@@ -1529,9 +1536,11 @@ async def ler_e_vincular_conta(
     marca = ORIGEM_LEITURA.set(origem_leitura)
     # M-815: "Anúncios novos" (só Shopee e TikTok leem em parte; as outras, a conta inteira).
     marca_desde = LER_DESDE.set(desde)
+    marca_novos = LEITURA_SO_NOVOS.set(so_novos)
     try:
         stats, pending = await _link_with_retry(session, job_id, integ)
     finally:
+        LEITURA_SO_NOVOS.reset(marca_novos)
         LER_DESDE.reset(marca_desde)
         ORIGEM_LEITURA.reset(marca)
     leitura = stats.pop(CHAVE_LEITURA, None)
