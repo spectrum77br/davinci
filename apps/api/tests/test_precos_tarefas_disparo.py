@@ -4,9 +4,10 @@ equipe (M-220) e a gravação do Resumo com o aviso "Escreva a melhoria" (M-221 
 O cenário é o da M-218 (`tests/test_precos_tarefas.cenario`): Celular com as 5 contas Amazon
 atlas, kia, nexus, vortan e VR (kia e vortan na equipe 1; atlas, nexus e VR na equipe 2);
 heisenberg (admin) e londres na equipe 1, israel na 2, marrocos na 3, todos com Threema;
-paris (equipe 2) sem Threema; antigo (equipe 1) suspenso. O aviso "Escreva a melhoria" vai aos
-administradores e a quem vê a Tabela de Preços com a equipe da linha em `sales_teams`: londres
-e "so tabela" (equipe 1), israel (equipe 2), marrocos (equipe 3).
+paris (equipe 2) sem Threema; antigo (equipe 1) suspenso. O aviso "Escreva a melhoria" vai só
+aos administradores (o sino deles, escopo "adm"). M-823 (Eduardo 12/12/2026): o Gerente é só do
+administrador; até 12/12 ia também, pessoal, a quem via a Tabela de Preços com a equipe da linha
+em `sales_teams`: londres e "so tabela" (equipe 1), israel (equipe 2), marrocos (equipe 3).
 
 Nenhum teste manda mensagem de verdade: o `ThreemaClient` é trocado por um falso que só
 anota (e nunca pode receber a lista vazia).
@@ -454,17 +455,17 @@ async def test_equipe_sem_threema_nao_chama_o_envio(db: AsyncSession, c):
     assert sino.message.startswith("Não cobrada: ninguém da equipe 2 tem Threema\nTarefa: ")
     assert "Equipe 2 · Amazon: atlas, nexus, VR" in sino.message
     avisos = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
-    # Por linha: o dos administradores e o pessoal do israel (equipe 2 com o ver da Tabela).
+    # Por linha: só o dos administradores.
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador
+    # (até 12/12 ia também o pessoal do israel, equipe 2 com o ver da Tabela).
     assert sorted((a.conta, a.escopo, str(a.user_id)) for a in avisos) == sorted(
-        (conta, escopo, str(quem))
-        for conta in ("atlas", "nexus", "VR")
-        for escopo, quem in (("adm", None), ("pessoal", c["israel"].id))
+        (conta, "adm", "None") for conta in ("atlas", "nexus", "VR")
     )
     # O sino "ninguém recebe" é um por tarefa, equipe e dia: o disparo das 21:00 não repete
-    # (o aviso "Escreva a melhoria" é por linha: mais 3 linhas, 6 avisos).
+    # (o aviso "Escreva a melhoria" é por linha: mais 3 linhas, 3 avisos).
     await disparo.disparar(sp(1, 21, 1))
     assert len(await _alertas(db, AlertType.GENERIC)) == 1
-    assert len(await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)) == 12
+    assert len(await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)) == 6
 
 
 @pytest.mark.asyncio
@@ -514,9 +515,15 @@ async def test_desligado_no_cadastro_nao_manda_e_o_resumo_mostra_o_erro(db: Asyn
             True,
             t.id,
         )
-    # O pedido da melhoria vai (kia: ADM, londres e "so tabela"; atlas: ADM e israel); o
-    # "ninguém recebe" não (não falta Threema a ninguém).
-    assert len(await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)) == 5
+    # O pedido da melhoria vai (kia: ADM; atlas: ADM); o "ninguém recebe" não (não falta Threema
+    # a ninguém).
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador
+    # (até 12/12 iam também londres e "so tabela" na kia e israel na atlas: 5).
+    avisos = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
+    assert sorted((a.conta, a.escopo, str(a.user_id)) for a in avisos) == [
+        ("atlas", "adm", "None"),
+        ("kia", "adm", "None"),
+    ]
     assert await _alertas(db, AlertType.GENERIC) == []
     for x in (t, plataforma):
         assert await _ultimo(db, x) == sp(1, 9)
@@ -539,17 +546,15 @@ async def test_envio_ao_israel_falha_o_exemplo_do_resumo(db: AsyncSession, c):
         assert (x.resumo, x.erro) == ("Não cobrada: o envio pelo Threema falhou", True)
         assert x.erro_detalhe == "não recebeu: israel"
 
-    # O aviso: uma vez por linha com erro, só para quem vê a linha: os administradores (um
-    # aviso ADM) e a equipe GRAVADA (2) — o israel, num aviso pessoal. Mesma chave nos dois.
+    # O aviso: uma vez por linha com erro, só para os administradores (um aviso ADM).
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador
+    # (até 12/12 ia também à equipe GRAVADA (2) — o israel, num aviso pessoal, com a mesma chave).
     avisos = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
     assert sorted(a.dedupe_key for a in avisos) == sorted(
-        svc.chave_aviso_melhoria(linhas[n].id) for n in ("atlas", "nexus", "VR") for _ in "12"
+        svc.chave_aviso_melhoria(linhas[n].id) for n in ("atlas", "nexus", "VR")
     )
     atlas = [a for a in avisos if a.conta == "atlas"]
-    assert sorted((a.escopo, str(a.user_id)) for a in atlas) == [
-        ("adm", "None"),
-        ("pessoal", str(c["israel"].id)),
-    ]
+    assert sorted((a.escopo, str(a.user_id)) for a in atlas) == [("adm", "None")]
     for a in atlas:
         assert a.title == "Escreva a melhoria"
         assert a.message == f"Amazon · atlas · {TAREFA}"
@@ -567,8 +572,10 @@ async def test_envio_ao_israel_falha_o_exemplo_do_resumo(db: AsyncSession, c):
         )
         return sorted(rows.scalars())
 
-    assert await ve(c["admin"]) == ["VR", "atlas", "nexus"]  # um de cada, não dois
-    assert await ve(c["israel"]) == ["VR", "atlas", "nexus"]
+    assert await ve(c["admin"]) == ["VR", "atlas", "nexus"]  # um de cada
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador:
+    # o israel, da equipe da linha, não vê mais o aviso (até 12/12 via).
+    assert await ve(c["israel"]) == []
     assert await ve(c["londres"]) == []
     # Sem equipe e sem acesso à Tabela de Preços: o aviso de equipe ele veria; este, não.
     tag = uuid.uuid4().hex[:6]
@@ -582,7 +589,7 @@ async def test_envio_ao_israel_falha_o_exemplo_do_resumo(db: AsyncSession, c):
     # Uma vez por erro: gravar o aviso de novo não duplica.
     assert await disparo.avisar_melhoria(db, linhas["atlas"], departamento="celular") == 0
     await db.commit()
-    assert len(await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)) == 6
+    assert len(await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)) == 3
 
 
 @pytest.mark.asyncio
@@ -593,8 +600,18 @@ async def test_melhoria_escrita_tira_o_aviso_do_sino(
     await _tarefa(db, c, contas=("atlas",))
     await disparo.disparar(sp(1, 9, 1))
     linha = (await _linhas(db))["atlas"]
-    assert len(await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)) == 2  # ADM e israel
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador:
+    # só o ADM (até 12/12, ADM e israel).
+    assert len(await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)) == 1
+    # O israel, da equipe da linha, não escreve mais a melhoria (até 12/12 escrevia): 403, e o
+    # aviso fica.
     auth_as(c["israel"])
+    r = await client.patch(
+        f"/api/pricing/resumo/{linha.id}/melhoria", json={"melhoria": "Conferir o Threema"}
+    )
+    assert (r.status_code, r.json()["detail"]) == (403, {"code": "admin_only"})
+    assert len(await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)) == 1
+    auth_as(c["admin"])
     r = await client.patch(
         f"/api/pricing/resumo/{linha.id}/melhoria", json={"melhoria": "Conferir o Threema"}
     )
@@ -610,15 +627,14 @@ async def test_alguem_da_equipe_nao_recebeu_e_erro(db: AsyncSession, c):
     kia = (await _linhas(db))["kia"]
     assert kia.resumo == "Cobrança enviada à equipe 1 (londres)"
     assert (kia.erro, kia.erro_detalhe) == (True, "não recebeu: heisenberg")
-    # A equipe 1 que vê a Tabela de Preços: londres e "so tabela" (com ou sem Threema).
+    # Só o dos administradores.
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador
+    # (até 12/12 iam também, pessoais, a equipe 1 que via a Tabela de Preços: londres e
+    # "so tabela", com ou sem Threema).
     avisos = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
-    assert sorted((a.conta, a.escopo, str(a.user_id)) for a in avisos) == sorted(
-        [
-            ("kia", "adm", "None"),
-            ("kia", "pessoal", str(c["londres"].id)),
-            ("kia", "pessoal", str(c["so_tabela"].id)),
-        ]
-    )
+    assert sorted((a.conta, a.escopo, str(a.user_id)) for a in avisos) == [
+        ("kia", "adm", "None")
+    ]
 
 
 @pytest.mark.asyncio
@@ -630,8 +646,11 @@ async def test_envio_quebrado_configuracao_ou_rede(db: AsyncSession, c):
     for x in linhas.values():
         assert (x.resumo, x.erro) == ("Não cobrada: o envio pelo Threema falhou", True)
         assert "threema_gateway_id_missing" in x.erro_detalhe
-    # kia: ADM, londres e "so tabela"; atlas: ADM e israel.
-    assert len(await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)) == 5
+    # kia: ADM; atlas: ADM.
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador
+    # (até 12/12 iam também londres e "so tabela" na kia e israel na atlas: 5).
+    avisos = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
+    assert sorted((a.conta, a.escopo) for a in avisos) == [("atlas", "adm"), ("kia", "adm")]
 
 
 @pytest.mark.asyncio
@@ -671,13 +690,13 @@ async def test_conta_de_duas_equipes_vai_nas_duas_e_avisa_uma_vez_cada(db: Async
     assert kia.equipes == [1, 2]
     assert kia.resumo == "Cobrança enviada à equipe 1 (heisenberg, londres)"
     assert (kia.erro, kia.erro_detalhe) == (True, "não recebeu: israel")
-    # Uma vez por erro: o dos administradores (o admin vê um só) e um para cada pessoa das
-    # duas equipes que vê a linha.
+    # Uma vez por erro: o dos administradores (o admin vê um só).
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador
+    # (até 12/12 ia também um para cada pessoa das duas equipes que via a linha: londres,
+    # "so tabela" e israel).
     avisos = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
     assert {a.dedupe_key for a in avisos} == {svc.chave_aviso_melhoria(kia.id)}
-    assert sorted((a.escopo, str(a.user_id)) for a in avisos) == sorted(
-        [("adm", "None")] + [("pessoal", str(c[n].id)) for n in ("londres", "so_tabela", "israel")]
-    )
+    assert sorted((a.escopo, str(a.user_id)) for a in avisos) == [("adm", "None")]
     admin = await db.get(User, c["admin"].id)
     assert await alertas_cerca.contar_nao_lidos(db, admin) == 1
 
@@ -708,10 +727,11 @@ async def test_gravar_resultados_uma_conta_nao_desfaz_as_outras(db: AsyncSession
         False,
     )
     assert (linhas["atlas"].erro, linhas["atlas"].erro_detalhe) == (True, "http 500")
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador
+    # (até 12/12 ia também o pessoal do israel, equipe 2).
     avisos = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
     assert sorted((a.conta, a.escopo, str(a.user_id)) for a in avisos) == [
         ("atlas", "adm", "None"),
-        ("atlas", "pessoal", str(c["israel"].id)),
     ]
 
 
@@ -861,7 +881,9 @@ async def test_tarefa_com_quebra_resumo_igual_e_sino_numa_linha(db: AsyncSession
     linha = (await _linhas(db))["atlas"]
     assert linha.tarefa == texto  # a cópia do Resumo, com as quebras
     avisos = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
-    assert len(avisos) == 2
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador
+    # (até 12/12: ADM e israel).
+    assert len(avisos) == 1
     for a in avisos:
         assert a.message == "Amazon · atlas · ads 1. ativar 2.excluir"
         assert a.dedupe_key == svc.chave_aviso_melhoria(linha.id)

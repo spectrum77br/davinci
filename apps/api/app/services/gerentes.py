@@ -5,10 +5,10 @@ outras telas, cada uma com a lista PRÓPRIA: a tarefa guarda a área (`pricing_t
 migration 0608) e as rotas de /api/pricing/tarefas e /api/pricing/resumo leem e gravam uma área
 por vez (`?area=`, ausente = a Vendas, como antes). O disparo, a cobrança e o sino são os mesmos.
 
-Quem vê (M-823, decisão do Eduardo de 12/12/2026: "o Gerente INTEIRO (Tarefas, Resumo e Chamados) é SÓ
-do administrador, em todas as telas. Os demais veem os chamados pela tela Chamados"): em TODAS as
-áreas só o administrador lê a lista de tarefas e o Resumo (`pode_ver`); quem não é leva o 403
-{"code": "admin_only"} (`exigir`), o mesmo da Contas. As caixinhas que só abriam o Gerente
+Quem vê (M-823, decisão do Eduardo de 12/12/2026: "o Gerente INTEIRO (Tarefas, Resumo e Chamados)
+é SÓ do administrador, em todas as telas. Os demais veem os chamados pela tela Chamados"): em
+TODAS as áreas só o administrador lê a lista de tarefas e o Resumo (`pode_ver`); quem não é leva
+o 403 {"code": "admin_only"} (`exigir`), o mesmo da Contas. As caixinhas que só abriam o Gerente
 ("Estoque — aba Gerente" e "Vendas — Tarefas") saíram do cadastro de grupos (os dados gravados
 ficam). As regras de cada área (`RegraDaArea.tarefas/resumo`) continuam aqui só para escolher QUAIS
 administradores recebem o aviso "Escreva a melhoria" de uma área de tela restrita
@@ -132,7 +132,8 @@ class RegraDaArea:
     melhoria" quando `aviso_so_quem_ve` (o Estoque e a Pedidos: os administradores do ERP; o de fora
     do ERP levaria 403 no link), em vez do sino de todos eles. `recurso_*`: o nome da tela da área
     (o 403 de antes; desde a M-823 o 403 é sempre {"code": "admin_only"}). `so_administrador`
-    (M-728): a área já era só do administrador antes da M-823 (a Contas, a Valuation, o Jurídico)."""
+    (M-728): a área já era só do administrador antes da M-823 (a Contas, a Valuation; e o
+    Jurídico)."""
 
     nome: str
     tarefas: Regra
@@ -153,7 +154,8 @@ REGRAS: Mapping[str, RegraDaArea] = {
     ),
     # Eduardo 12/12: o Estoque é da caixinha "Estoque — aba Gerente" do grupo
     # (ve_o_gerente_do_estoque).
-    # O 403 nomeia a caixinha (como o `require_permission`); até 12/12 dizia "estoque".
+    # Os recursos abaixo só valem como nome (M-823: o 403 de quem não é administrador é sempre
+    # {"code": "admin_only"}); até 12/12 o 403 nomeava a caixinha.
     AREA_ESTOQUE: RegraDaArea(
         "Estoque",
         ve_o_gerente_do_estoque,

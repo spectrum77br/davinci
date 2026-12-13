@@ -91,12 +91,16 @@ def test_0632_uma_ponta_so_com_as_listas_do_model():
     assert mod.down_revision == DOWN
     assert mod.AREAS_ANTES == ANTES
     assert mod.AREAS == AREAS == (*ANTES, "juridico")
-    assert mod.SEM_CENTRO == AREAS_SEM_CENTRO == (
-        "marketing",
-        "contas",
-        "valuation",
-        "compras",
-        "juridico",
+    assert (
+        mod.SEM_CENTRO
+        == AREAS_SEM_CENTRO
+        == (
+            "marketing",
+            "contas",
+            "valuation",
+            "compras",
+            "juridico",
+        )
     )
     assert mod.SEM_CENTRO_ANTES == AREAS_SEM_CENTRO[:4]
     # O centro do cadastro e o Agente seguem só da Contas; a área nova é "como a Contas".
@@ -114,7 +118,8 @@ def test_0632_uma_ponta_so_com_as_listas_do_model():
     assert checks["ck_pricing_tarefas_resumo_area"] == checks["ck_pricing_tarefas_area"]
     # Os de antes são os da 0625 (a última que mexeu neles).
     spec = importlib.util.spec_from_file_location(
-        "migration_0625", _RAIZ / "alembic" / "versions" / "0625_pricing_tarefas_valuation_compras.py"
+        "migration_0625",
+        _RAIZ / "alembic" / "versions" / "0625_pricing_tarefas_valuation_compras.py",
     )
     m0625 = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m0625)
@@ -372,7 +377,15 @@ async def test_incluir_e_editar_no_juridico(client: AsyncClient, auth_as, cenari
     r = await client.get("/api/pricing/tarefas/opcoes", params={"area": "juridico"})
     assert r.status_code == 200
     o = r.json()
-    for campo in ("plataformas", "contas", "equipes", "marcas", "redes", "centros_custo", "agentes"):
+    for campo in (
+        "plataformas",
+        "contas",
+        "equipes",
+        "marcas",
+        "redes",
+        "centros_custo",
+        "agentes",
+    ):
         assert o[campo] == [], campo
     assert o["usuarios"]
     # O Resumo nasce vazio.
@@ -390,9 +403,7 @@ async def test_so_o_administrador_le_e_grava_o_gerente_do_juridico(
     tarefa = (await client.post("/api/pricing/tarefas", json=_do_juridico())).json()
     # Quem abre o Jurídico (a Denúncia) e quem tem tudo da Vendas: 403 admin_only.
     advogado = _pessoa("advogado", permissions={"denuncia": TUDO})
-    vendas = _pessoa(
-        "vendas", permissions={"tabela_precos": TUDO, "tabela_precos_tarefas": TUDO}
-    )
+    vendas = _pessoa("vendas", permissions={"tabela_precos": TUDO, "tabela_precos_tarefas": TUDO})
     nada = _pessoa("nada")
     db.add_all([advogado, vendas, nada])
     await db.commit()

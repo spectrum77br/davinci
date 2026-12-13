@@ -11,12 +11,17 @@ apps/web/tests/gerentes-m718.cjs e cadastro-usuarios-grupos.cjs):
 - a caixinha existe no catálogo dos grupos (`estoque_gerente`) e nasce desligada;
 - o pessoal do estoque (Controle de Estoque "ver" + tag, o nível "movimentacao" do ERP) sem a
   caixinha: o /me abre só a Movimentação (sem o ERP inteiro e sem a caixinha) e as rotas do
-  Gerente do Estoque dão 403 {"resource": "estoque_gerente"};
-- marcar a caixinha no grupo dele libera (200); desmarcar tira de novo (403) — pelas rotas que a
-  tela dos grupos chama (POST e PATCH /api/acesso/grupos, PUT /api/users/{id}/grupos);
-- a caixinha sozinha (sem abrir o Estoque) não abre nada; o formato torto não vale;
+  Gerente do Estoque dão 403;
+- marcar e desmarcar a caixinha no grupo dele grava e tira o dado (o /me mostra) — pelas rotas que
+  a tela dos grupos chama (POST e PATCH /api/acesso/grupos, PUT /api/users/{id}/grupos);
+- a caixinha sozinha (sem abrir o Estoque) não vale na regra; o formato torto não vale;
 - o administrador continua lendo como antes; a caixinha não tira ninguém do "operador puro" (o
   Atendimento continua fechado para ele).
+M-823 (Eduardo 12/12/2026): o Gerente é só do administrador. A caixinha não abre mais o Gerente do
+Estoque: com ou sem ela, quem não é administrador leva o 403 {"code": "admin_only"} (de 12/12 até a
+M-823, marcada liberava, 200; sem ela, o 403 {"resource": "estoque_gerente"}). Ela sai da tela do
+cadastro de grupos; o servidor ainda aceita e guarda a chave (os dados gravados ficam), e a regra
+(`ve_o_gerente_do_estoque`) só escolhe os administradores que recebem o aviso "Escreva a melhoria".
 Só pessoas e grupos criados pelo próprio teste.
 """
 
@@ -27,6 +32,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from fastapi import HTTPException
 from httpx import AsyncClient
 from sqlalchemy import select
 
@@ -41,7 +47,9 @@ from tests.test_precos_tarefas import VER, _corpo, cenario  # noqa: F401
 
 URL = "/api/acesso/grupos"
 NADA = {"view": False, "edit": False, "delete": False}
-PROIBIDO = {"code": "forbidden", "resource": "estoque_gerente", "action": "view"}
+# M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até 12/12, com o recurso
+# `estoque_gerente`).
+PROIBIDO = {"code": "admin_only"}
 
 
 def test_a_caixinha_esta_no_catalogo_dos_grupos():
@@ -77,9 +85,13 @@ def test_a_regra_do_servidor(monkeypatch):
     assert not gerentes.pode_ver(estoque, "estoque", "resumo")
     com = _user(controle_estoque=VER, estoque_gerente=VER)
     assert gerentes.ve_o_gerente_do_estoque(com)
-    assert gerentes.pode_ver(com, "estoque", "tarefas") and gerentes.pode_ver(
-        com, "estoque", "resumo"
-    )
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador. A regra ainda reconhece a
+    # caixinha, mas ela não abre mais o Gerente (até 12/12 abria).
+    for oque in ("tarefas", "resumo"):
+        assert not gerentes.pode_ver(com, "estoque", oque)
+        with pytest.raises(HTTPException) as e:
+            gerentes.exigir(com, "estoque", oque)
+        assert (e.value.status_code, e.value.detail) == (403, PROIBIDO)
     # Pela aba Produtos de consulta também.
     assert gerentes.ve_o_gerente_do_estoque(_user(estoque_produtos=VER, estoque_gerente=VER))
     assert not gerentes.ve_o_gerente_do_estoque(_user(estoque_produtos=VER))
@@ -103,12 +115,17 @@ def test_a_regra_do_servidor(monkeypatch):
     outro = _user(role=UserRole.ADMIN, tags=())
     assert not gerentes.ve_o_gerente_do_estoque(outro)
     assert gerentes.pode_ver(outro, "estoque", "tarefas")
+    assert gerentes.pode_ver(admin, "estoque", "resumo")
     # A caixinha é mais uma do estoque: não abre o Atendimento a quem é só do estoque.
     assert atendimento_acesso.operador_de_estoque(com)
     assert not atendimento_acesso.pode_ver(com)
-    # O aviso "Escreva a melhoria" de uma linha do Estoque segue a mesma regra.
+    # O aviso "Escreva a melhoria" de uma linha do Estoque usa a mesma regra, mas M-823 só entre
+    # os administradores (precos_tarefas.administradores_que_veem): o liberado recebe, o de fora
+    # do ERP não; quem não é administrador não recebe mais, com ou sem a caixinha (até 12/12 o
+    # `com` recebia).
     ve = gerentes.ve_o_resumo_da_linha("estoque")
-    assert ve(com) and not ve(estoque)
+    assert ve(admin) and not ve(outro)
+    assert gerentes.aviso_so_quem_ve("estoque")
 
 
 class Cadastro:
@@ -202,37 +219,44 @@ async def test_marcar_e_desmarcar_a_caixinha_no_grupo(client, db, auth_as, cenar
     assert me["permissions"]["estoque_gerente"] == NADA
     assert _fechado(lido), lido["rotas"]
 
-    # Marcar a caixinha no grupo: libera (as rotas leem; incluir continua só do administrador).
+    # Marcar a caixinha no grupo: o servidor aceita e guarda (o /me mostra o Ver marcado). M-823
+    # (Eduardo 12/12/2026): o Gerente é só do administrador — as rotas continuam fechadas, com o
+    # mesmo 403 (até 12/12 marcar liberava: 200). Incluir continua só do administrador.
     await cad.telas(
         grupo, {"controle_estoque": {"view": True, "edit": True}, "estoque_gerente": VER}
     )
+    relido = (await client.get(URL)).json()
+    gravado = next(g for g in relido["grupos"] if g["id"] == grupo["id"])
+    assert gravado["permissoes"]["estoque_gerente"]["view"] is True
     lido = await cad.como(pessoa)
     assert lido["me"]["permissions"]["estoque_gerente"]["view"] is True
-    assert _aberto(lido), lido["rotas"]
+    assert (lido["me"]["erp"], lido["me"]["erp_movimentacao"]) == (False, True)
+    assert _fechado(lido), lido["rotas"]
     auth_as(await cad.relida(pessoa))
     r = await client.post("/api/pricing/tarefas", json=_corpo(c, area="estoque"))
     assert r.status_code == 403
     cad.administrador()
 
-    # Desmarcar: fecha de novo (o cadastro manda nos dois sentidos).
+    # Desmarcar: o dado sai do grupo e do /me (o cadastro manda nos dois sentidos); as rotas
+    # continuam fechadas.
     await cad.telas(grupo, {"controle_estoque": {"view": True, "edit": True}})
     lido = await cad.como(pessoa)
     assert lido["me"]["permissions"]["estoque_gerente"] == NADA
     assert _fechado(lido), lido["rotas"]
 
-    # Dois grupos: vale a soma (basta um marcar).
+    # Dois grupos: vale a soma (basta um marcar) no dado gravado; o Gerente, M-823, continua
+    # fechado (até 12/12 abria).
     outro = await cad.grupo({"controle_estoque": VER, "estoque_gerente": VER})
     r = await client.put(
         f"/api/users/{pessoa.id}/grupos", json={"grupo_ids": [grupo["id"], outro["id"]]}
     )
     assert r.status_code == 200, r.text
-    assert _aberto(await cad.como(pessoa))
+    lido = await cad.como(pessoa)
+    assert lido["me"]["permissions"]["estoque_gerente"]["view"] is True
+    assert _fechado(lido), lido["rotas"]
 
-    # O administrador lê como antes, sem caixinha nenhuma.
-    auth_as(c["admin"])
-    for caminho in ("/api/pricing/tarefas", "/api/pricing/resumo"):
-        r = await client.get(caminho, params={"area": "estoque", "dept": "celular"})
-        assert r.status_code == 200, (caminho, r.text)
+    # O administrador lê como antes, sem caixinha nenhuma (as três rotas: 200).
+    assert _aberto(await cad.como(c["admin"]))
 
 
 @pytest.mark.asyncio

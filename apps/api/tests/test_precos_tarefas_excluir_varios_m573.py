@@ -222,7 +222,10 @@ async def test_quem_nao_e_administrador_e_recusado(
     a = await _criar_teste(client, c, "TESTE lote A")
     auth_as(c["londres"])
     assert require_admin not in app.dependency_overrides
-    assert (await client.get("/api/pricing/tarefas")).status_code == 200, "londres vê a lista"
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador; o londres (com o view das
+    # Tarefas) não lê mais a lista (até 12/12 lia).
+    r = await client.get("/api/pricing/tarefas")
+    assert (r.status_code, r.json()["detail"]) == (403, {"code": "admin_only"})
 
     r = await client.post(URL, json={"ids": [a]})
     assert r.status_code == 403, r.text

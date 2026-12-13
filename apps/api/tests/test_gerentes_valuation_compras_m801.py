@@ -6,8 +6,10 @@ funcionam como as da Contas, sem centro de custo: sem o centro da Vendas, plataf
 marcas e redes (da Marketing) e sem o centro do cadastro e o Agente (que seguem só da Contas: o
 CHECK `so_na_contas` não muda); a cobrança é Nenhuma ou um usuário, o Informativo Nenhum ou um
 usuário, e nada grava no Resumo. Quem vê: a Valuation é só do administrador (403
-{"code": "admin_only"}, como a Contas); a Compras, quem tem o ver de `importacao`. Incluir, editar
-e excluir: só o administrador.
+{"code": "admin_only"}, como a Contas); a Compras, até 12/12, quem tinha o ver de `importacao`.
+M-823 (Eduardo 12/12/2026): o Gerente é só do administrador, também na Compras (403
+{"code": "admin_only"} para quem tem o ver de `importacao`). Incluir, editar e excluir: só o
+administrador.
 
 Aqui: a 0625 (uma ponta só, depois da 0620; os 3 CHECKs aceitam as áreas novas; desce e sobe); a
 regra e o link de cada área; o Incluir e a edição (o que as áreas recusam); a lista e o Resumo
@@ -83,19 +85,19 @@ def test_0625_uma_ponta_so_depois_da_0620_com_as_listas_do_model():
     mod = _carregar()
     assert mod.revision == REVISAO
     assert mod.down_revision == "0620_marketing_tipos_insumos"
-    assert mod.AREAS == AREAS
-    assert mod.SEM_CENTRO == AREAS_SEM_CENTRO == ("marketing", "contas", "valuation", "compras")
-    assert AREAS_COMO_CONTAS == ("contas", "valuation", "compras")
-    # O texto dos CHECKs é o do model (o que o SQLAlchemy grava no banco de teste).
-    tabela = PricingTarefa.__table__
-    no_model = {
-        ck.name: str(ck.sqltext)
-        for ck in tabela.constraints
-        if getattr(ck, "name", None) in ("ck_pricing_tarefas_area", "ck_pricing_tarefas_centro")
-    }
+    # M-825 (0632): o Jurídico vem depois; a 0625 tem as listas dela (fixas) e o model, as da 0632.
+    assert mod.AREAS == AREAS[:9] and AREAS[9:] == ("juridico",)
+    assert mod.SEM_CENTRO == AREAS_SEM_CENTRO[:4] == ("marketing", "contas", "valuation", "compras")
+    assert AREAS_COMO_CONTAS[:3] == ("contas", "valuation", "compras")
+    # O texto dos CHECKs da 0625 é o de antes da 0632 (o model, que hoje é o da 0632, é conferido em
+    # test_gerentes_juridico_m825).
+    spec = importlib.util.spec_from_file_location(
+        "migration_0632", _RAIZ / "alembic" / "versions" / "0632_pricing_tarefas_juridico.py"
+    )
+    m0632 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m0632)
     checks = {nome: expr for _t, nome, expr in mod.CHECKS}
-    assert checks["ck_pricing_tarefas_area"] == no_model["ck_pricing_tarefas_area"]
-    assert checks["ck_pricing_tarefas_centro"] == no_model["ck_pricing_tarefas_centro"]
+    assert checks == {nome: expr for _t, nome, expr in m0632.CHECKS_ANTES}
     assert checks["ck_pricing_tarefas_resumo_area"] == checks["ck_pricing_tarefas_area"]
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
@@ -295,14 +297,20 @@ def test_as_regras_e_os_links_das_areas_novas():
                 gerentes.exigir(quem, "valuation", oque)
             assert (e.value.status_code, e.value.detail) == (403, ADMIN_ONLY)
         assert "valuation" not in gerentes.areas_do_resumo(quem)
-    # A Compras: quem tem o ver de `importacao`.
+    # A Compras: a regra da tela é quem tem o ver de `importacao`. M-823 (Eduardo 12/12/2026): o
+    # Gerente é só do administrador — quem tem o ver de `importacao` não lê mais (até 12/12 lia), e
+    # o 403 é o da Contas (até 12/12, com o recurso `importacao`).
     for quem in (financeiro, so_compras):
+        assert compras.tarefas(quem) and compras.resumo(quem)
         for oque in ("tarefas", "resumo"):
-            assert gerentes.pode_ver(quem, "compras", oque)
-        assert "compras" in gerentes.areas_do_resumo(quem)
+            assert not gerentes.pode_ver(quem, "compras", oque)
+            with pytest.raises(HTTPException) as e:
+                gerentes.exigir(quem, "compras", oque)
+            assert (e.value.status_code, e.value.detail) == (403, ADMIN_ONLY)
+        assert gerentes.areas_do_resumo(quem) == []
     with pytest.raises(HTTPException) as e:
         gerentes.exigir(nada, "compras", "tarefas")
-    assert e.value.detail == {"code": "forbidden", "resource": "importacao", "action": "view"}
+    assert (e.value.status_code, e.value.detail) == (403, ADMIN_ONLY)
     for area in ("valuation", "compras"):
         assert gerentes.pode_ver(admin, area, "tarefas") and gerentes.pode_ver(
             admin, area, "resumo"
@@ -456,20 +464,15 @@ async def test_quem_le_e_quem_leva_403(client: AsyncClient, auth_as, cenario, db
         for caminho, params in _leituras("valuation"):
             r = await client.get(caminho, params=params)
             assert (r.status_code, r.json()["detail"]) == (403, ADMIN_ONLY), (quem.name, caminho)
-    # A Compras: quem tem o ver de `importacao` lê; quem não tem leva o 403 de `importacao`.
-    auth_as(comprador)
-    for caminho, params in _leituras("compras"):
-        r = await client.get(caminho, params=params)
-        assert r.status_code == 200, (caminho, r.text)
-    r = await client.get("/api/pricing/tarefas", params={"area": "compras"})
-    assert [t["id"] for t in r.json()] == [compras["id"]]
-    for quem in (financeiro, nada):
+    # A Compras: M-823 (Eduardo 12/12/2026), o Gerente é só do administrador. Quem tem o ver de
+    # `importacao` (até 12/12 lia) e quem não tem (até 12/12, o 403 com o recurso `importacao`):
+    # 403 {"code": "admin_only"}.
+    for quem in (comprador, financeiro, nada, c["londres"]):
         auth_as(quem)
         for caminho, params in _leituras("compras"):
             r = await client.get(caminho, params=params)
-            assert r.status_code == 403, (quem.name, caminho)
-            assert r.json()["detail"]["resource"] == "importacao"
-    # Incluir, editar e excluir: só o administrador (também para quem lê a Compras).
+            assert (r.status_code, r.json()["detail"]) == (403, ADMIN_ONLY), (quem.name, caminho)
+    # Incluir, editar e excluir: só o administrador (também para quem tem o ver de `importacao`).
     for quem in (comprador, financeiro):
         auth_as(quem)
         for area, tarefa in (("compras", compras), ("valuation", valuation)):
@@ -484,6 +487,10 @@ async def test_quem_le_e_quem_leva_403(client: AsyncClient, auth_as, cenario, db
     for area in ("valuation", "compras"):
         for caminho, params in _leituras(area):
             assert (await client.get(caminho, params=params)).status_code == 200
+    r = await client.get("/api/pricing/tarefas", params={"area": "compras"})
+    assert [t["id"] for t in r.json()] == [compras["id"]]
+    r = await client.get("/api/pricing/tarefas", params={"area": "valuation"})
+    assert [t["id"] for t in r.json()] == [valuation["id"]]
 
 
 # ------------------------------------------------------------------ o disparo

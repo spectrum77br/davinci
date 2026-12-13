@@ -9,9 +9,12 @@ administrador.
 
 Aqui: a 0608 (uma ponta só; as tarefas e o Resumo de antes ficam 'vendas'; o CHECK; desce e sobe),
 as rotas com `?area=` (a Vendas sem o parâmetro fica igual; a lista, o Resumo e a melhoria de cada
-área não se misturam; área sem tela = 422; o Estoque é de quem abre o Estoque, com 403 para os
-outros) e o disparo (a linha do Resumo leva a área da tarefa; o sino do Estoque leva ao Gerente do
-Estoque e vai só a quem abre o Estoque, administradores incluídos).
+área não se misturam; área sem tela = 422) e o disparo (a linha do Resumo leva a área da tarefa; o
+sino do Estoque leva ao Gerente do Estoque e vai só aos administradores que abrem o Estoque).
+
+M-823 (Eduardo 12/12/2026): o Gerente é só do administrador, em todas as áreas: quem abre o
+Estoque (com ou sem a caixinha "Estoque — aba Gerente") e quem vê a Vendas levam o 403
+{"code": "admin_only"}; o aviso "Escreva a melhoria" não vai mais a quem não é administrador.
 """
 
 # ruff: noqa: S608
@@ -64,13 +67,14 @@ def test_0604_numa_ponta_so_depois_da_0603_com_as_areas_do_model():
     pontas = roteiro.get_heads()
     assert len(pontas) == 1, pontas
     assert REVISAO in {r.revision for r in roteiro.walk_revisions("base", pontas[0])}
-    # A 0608 tem a lista dela (fixa); M-801 (0625): a Valuation e a Compras vêm depois.
+    # A 0608 tem a lista dela (fixa); M-801 (0625): a Valuation e a Compras vêm depois; M-825
+    # (0632): o Jurídico.
     assert (
         mod.AREAS
         == AREAS[:7]
         == ("vendas", "estoque", "marketing", "conciliacao", "pedidos", "contas", "atendimento")
     )
-    assert AREAS[7:] == ("valuation", "compras")
+    assert AREAS[7:] == ("valuation", "compras", "juridico")
 
 
 @pytest.mark.asyncio
@@ -231,7 +235,8 @@ async def test_estoque_e_de_quem_abre_o_estoque(client: AsyncClient, auth_as, ce
     auth_as(c["admin"])
     await client.post("/api/pricing/tarefas", json=_corpo(c, area="estoque"))
     # Eduardo 12/12/2026 ("Em estoque é pro pessoal ver só movimentação"): abrir o Estoque não
-    # basta; o Gerente do Estoque é da caixinha "Estoque — aba Gerente" do grupo (estoque_gerente).
+    # basta; até a M-823 o Gerente do Estoque era da caixinha "Estoque — aba Gerente" do grupo
+    # (estoque_gerente).
     movimentacao = _estoquista("movimentacao", controle_estoque=True, estoque_gerente=True)
     produtos = _estoquista("produtos", estoque_produtos=True, estoque_gerente=True)
     so_movimentacao = _estoquista("so movimentacao", controle_estoque=True)
@@ -254,51 +259,54 @@ async def test_estoque_e_de_quem_abre_o_estoque(client: AsyncClient, auth_as, ce
         resumo = await client.get("/api/pricing/resumo", params={**params, "dept": "celular"})
         return lista.status_code, resumo.status_code
 
-    # O 403 nomeia a caixinha (até 12/12: "estoque").
-    proibido = {"code": "forbidden", "resource": "estoque_gerente", "action": "view"}
-    # Quem abre o Estoque (a Movimentação ou a Produtos, com tag) e tem a caixinha: a lista e o
-    # Resumo do Estoque; não inclui (só o administrador). A Vendas continua com a permissão dela:
-    # 403.
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador. Até 12/12 quem abria o Estoque
+    # e tinha a caixinha lia o Gerente do Estoque, e o 403 dos outros nomeava a caixinha; agora
+    # ninguém que não é administrador lê (nem com a caixinha), e o 403 é o da Contas.
+    proibido = {"code": "admin_only"}
+    # Quem abre o Estoque (a Movimentação ou a Produtos, com tag) e tem a caixinha: 403 nas
+    # leituras do Estoque e da Vendas; não inclui (só o administrador).
     for quem in (movimentacao, produtos):
         auth_as(quem)
-        assert await _le("estoque") == (200, 200)
+        assert await _le("estoque") == (403, 403)
         assert await _le(None) == (403, 403)
         r = await client.post("/api/pricing/tarefas", json=_corpo(c, area="estoque"))
         assert r.status_code == 403
     # Quem vê a Vendas e não abre o Estoque (londres, so_tabela), quem abre o Estoque SEM a
     # caixinha (o pessoal do estoque de hoje), quem tem as permissões do Estoque sem tag, quem tem
-    # só a caixinha e quem não tem nada: 403 nas leituras do Estoque.
+    # só a caixinha e quem não tem nada: o mesmo 403 nas leituras do Estoque.
     fora = (c["londres"], c["so_tabela"], so_movimentacao, so_produtos, sem_tag, so_caixinha)
-    for quem in (*fora, ninguem):
+    for quem in (movimentacao, produtos, *fora, ninguem):
         auth_as(quem)
-        for caminho in ("/api/pricing/tarefas", "/api/pricing/resumo"):
+        for caminho in (
+            "/api/pricing/tarefas",
+            "/api/pricing/resumo",
+            "/api/pricing/tarefas/opcoes",
+        ):
             r = await client.get(caminho, params={"area": "estoque", "dept": "celular"})
             assert r.status_code == 403, (quem.name, caminho)
-            assert r.json()["detail"] == proibido
-        r = await client.get(
-            "/api/pricing/tarefas/opcoes", params={"area": "estoque", "dept": "celular"}
-        )
-        assert r.status_code == 403
-    # A Vendas fica como antes: londres lê as duas, so_tabela só o Resumo (o 403 de antes).
-    auth_as(c["londres"])
-    assert await _le(None) == (200, 200)
-    auth_as(c["so_tabela"])
-    r = await client.get("/api/pricing/tarefas")
-    assert r.json()["detail"] == {
-        "code": "forbidden",
-        "resource": "tabela_precos_tarefas",
-        "action": "view",
-    }
-    assert (await client.get("/api/pricing/resumo", params={"dept": "celular"})).status_code == 200
+            assert r.json()["detail"] == proibido, (quem.name, caminho)
+    # M-823: a Vendas também (até 12/12 o londres lia as duas e o so_tabela só o Resumo).
+    for quem in (c["londres"], c["so_tabela"]):
+        auth_as(quem)
+        assert await _le(None) == (403, 403)
+        r = await client.get("/api/pricing/tarefas")
+        assert r.json()["detail"] == proibido
+        r = await client.get("/api/pricing/resumo", params={"dept": "celular"})
+        assert r.json()["detail"] == proibido
     # O administrador lê sempre pela API (liberado ou não no ERP).
     auth_as(c["admin"])
     assert await _le("estoque") == (200, 200)
-    # M-730: quem só tem a Margem vê o Atendimento (toda pessoa ativa, menos o operador de
-    # estoque) e lê o Resumo dele: a linha que não é dele dá 404, como nas outras áreas.
-    auth_as(ninguem)
+    assert await _le(None) == (200, 200)
+    # A linha que não existe: 404 para o administrador (que lê o Resumo de todas as áreas).
     r = await client.patch(f"/api/pricing/resumo/{uuid.uuid4()}/melhoria", json={"melhoria": "x"})
     assert r.status_code == 404
-    # Sem Resumo de nenhuma área (o operador de estoque sem permissão nenhuma): o 403 de antes.
+    # M-823: quem só tem a Margem (vê o Atendimento) não lê mais o Resumo de nenhuma área: o 403
+    # vem antes de procurar a linha (até 12/12: 404, como nas outras áreas).
+    auth_as(ninguem)
+    r = await client.patch(f"/api/pricing/resumo/{uuid.uuid4()}/melhoria", json={"melhoria": "x"})
+    assert (r.status_code, r.json()["detail"]) == (403, proibido)
+    # Sem Resumo de nenhuma área (o operador de estoque sem permissão nenhuma): o mesmo 403 (até
+    # 12/12: o 403 da Vendas, com o recurso `tabela_precos`).
     sem_resumo = _pessoa("sem resumo")
     sem_resumo.stock_tags = ["mala"]
     db.add(sem_resumo)
@@ -306,7 +314,7 @@ async def test_estoque_e_de_quem_abre_o_estoque(client: AsyncClient, auth_as, ce
     auth_as(sem_resumo)
     r = await client.patch(f"/api/pricing/resumo/{uuid.uuid4()}/melhoria", json={"melhoria": "x"})
     assert r.status_code == 403
-    assert r.json()["detail"] == {"code": "forbidden", "resource": "tabela_precos", "action": "view"}
+    assert r.json()["detail"] == proibido
 
 
 @pytest.mark.asyncio
@@ -318,7 +326,7 @@ async def test_o_resumo_e_a_melhoria_de_cada_area(
     c = cenario
     # heisenberg abre o ERP (liberado); outro administrador, não. estoquista: equipe 2, abre o
     # Estoque e tem a caixinha do Gerente (Eduardo 12/12); sem_caixinha: equipe 2, abre o Estoque,
-    # sem ela.
+    # sem ela. M-823: nenhum dos dois lê o Gerente.
     monkeypatch.setattr(get_settings(), "erp_usuarios", c["admin"].email)
     fora_do_erp = _pessoa("outro admin", role=c["admin"].role)
     estoquista = _estoquista(
@@ -365,11 +373,12 @@ async def test_o_resumo_e_a_melhoria_de_cada_area(
     links = {(a.payload or {}).get("resumo_id"): (a.payload or {}).get("link") for a in avisos}
     assert links[str(linhas["t vendas"].id)] == "/pricing/resumo?dept=celular"
     assert links[str(linhas["t estoque"].id)] == "/erp-produtos?gerente=resumo"
-    # Vendas como antes: o sino dos administradores + o pessoal de quem é da equipe da linha e lê
-    # o Resumo da Vendas (israel, equipe 2). Estoque: só quem vê o Gerente do Estoque, um aviso
-    # pessoal para cada — o administrador liberado e o estoquista da equipe 2 com a caixinha; nem o
-    # sino de todos os administradores, nem o outro administrador, nem o israel, nem quem abre o
-    # Estoque sem a caixinha (Eduardo 12/12).
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador. Vendas: só o sino dos
+    # administradores (até 12/12 ia também, pessoal, a quem era da equipe da linha e lia o Resumo
+    # da Vendas: o israel, equipe 2). Estoque: um aviso pessoal para cada administrador que abre o
+    # Estoque — o liberado; nem o sino de todos os administradores, nem o outro administrador, nem
+    # o estoquista da equipe 2 com a caixinha (até 12/12 ele recebia), nem quem abre o Estoque sem
+    # a caixinha.
     def _de(k: str) -> set:
         return {
             str(a.user_id) if a.user_id else a.escopo
@@ -377,8 +386,8 @@ async def test_o_resumo_e_a_melhoria_de_cada_area(
             if (a.payload or {}).get("resumo_id") == str(linhas[k].id)
         }
 
-    assert _de("t vendas") == {"adm", str(c["israel"].id)}
-    assert _de("t estoque") == {str(c["admin"].id), str(estoquista.id)}
+    assert _de("t vendas") == {"adm"}
+    assert _de("t estoque") == {str(c["admin"].id)}
     # A mensagem diz onde procurar fora da Vendas; a da Vendas fica como antes.
     for a in avisos:
         if (a.payload or {}).get("resumo_id") == str(linhas["t estoque"].id):
@@ -386,26 +395,29 @@ async def test_o_resumo_e_a_melhoria_de_cada_area(
         else:
             assert not a.message.startswith("Estoque"), a.message
 
-    # Sem a caixinha, nem a linha do Estoque nem a da Vendas (não lê o Resumo de nenhuma área): 403.
-    auth_as(sem_caixinha)
-    for k in ("t estoque", "t vendas"):
+    # M-823: quem não é administrador não grava a melhoria em linha nenhuma (até 12/12 o israel
+    # gravava na da Vendas e o estoquista com a caixinha na do Estoque; quem não tinha a caixinha já
+    # levava 403): o 403 da Contas.
+    for quem in (sem_caixinha, estoquista, c["israel"]):
+        auth_as(quem)
+        for k in ("t estoque", "t vendas"):
+            r = await client.patch(
+                f"/api/pricing/resumo/{linhas[k].id}/melhoria", json={"melhoria": "conferir antes"}
+            )
+            assert (r.status_code, r.json()["detail"]) == (403, {"code": "admin_only"}), (
+                quem.name,
+                k,
+            )
+    # A melhoria: o administrador (o de fora do ERP também: lê pela API) grava na linha de cada
+    # área, e ela fica com a área da linha.
+    for quem, k in ((c["admin"], "t vendas"), (fora_do_erp, "t estoque")):
+        auth_as(quem)
         r = await client.patch(
             f"/api/pricing/resumo/{linhas[k].id}/melhoria", json={"melhoria": "conferir antes"}
         )
-        assert r.status_code == 403, (k, r.text)
-    # A melhoria: cada um grava na linha da área cujo Resumo abre; a outra fica fora da cerca (404).
-    casos = ((c["israel"], "t vendas", "t estoque"), (estoquista, "t estoque", "t vendas"))
-    for quem, sim, nao in casos:
-        auth_as(quem)
-        r = await client.patch(
-            f"/api/pricing/resumo/{linhas[sim].id}/melhoria", json={"melhoria": "conferir antes"}
-        )
         assert r.status_code == 200, r.text
-        assert r.json()["area"] == linhas[sim].area
-        r = await client.patch(
-            f"/api/pricing/resumo/{linhas[nao].id}/melhoria", json={"melhoria": "conferir antes"}
-        )
-        assert r.status_code == 404
+        assert r.json()["area"] == linhas[k].area
+        assert r.json()["melhoria_por_nome"] == quem.name
 
 
 def test_regras_das_areas():

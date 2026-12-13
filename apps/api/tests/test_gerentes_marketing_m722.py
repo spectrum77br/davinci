@@ -369,29 +369,22 @@ async def test_quem_ve_o_gerente_da_marketing(client: AsyncClient, auth_as, cena
     db.add_all([criativos, lives])
     await db.commit()
 
-    # Quem abre os Criativos: lê a lista, as opções (sem os usuários) e o Resumo; não grava.
-    auth_as(criativos)
+    # O administrador lê a lista, as opções (com as 3 marcas e os usuários do menu) e o Resumo.
     r = await client.get("/api/pricing/tarefas", params={"area": "marketing"})
     assert [t["tarefa"] for t in r.json()] == [mkt["tarefa"]]
     r = await client.get("/api/pricing/tarefas/opcoes", params={"area": "marketing"})
     assert r.status_code == 200
-    assert r.json()["usuarios"] == []
+    assert r.json()["usuarios"] != []
     assert len(r.json()["marcas"]) == 3
     assert (
         await client.get("/api/pricing/resumo", params={"area": "marketing"})
     ).status_code == 200
-    assert (await client.post("/api/pricing/tarefas", json=_mkt(m))).status_code == 403
-    assert (
-        await client.patch(f"/api/pricing/tarefas/{mkt['id']}", json={"tarefa": "x"})
-    ).status_code == 403
-    assert (await client.delete(f"/api/pricing/tarefas/{mkt['id']}")).status_code == 403
-    # E não lê as outras áreas.
-    assert (await client.get("/api/pricing/tarefas")).status_code == 403
-    assert (await client.get("/api/pricing/tarefas", params={"area": "estoque"})).status_code == 403
 
-    # Quem só abre as Lives, quem vê a Vendas: 403 com o recurso `marketing_criativos`.
-    proibido = {"code": "forbidden", "resource": "marketing_criativos", "action": "view"}
-    for quem in (lives, c["londres"], c["so_tabela"]):
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador. Quem abre os Criativos (até
+    # 12/12 lia a lista, as opções sem os usuários e o Resumo), quem só abre as Lives e quem vê a
+    # Vendas: 403 {"code": "admin_only"} (até 12/12, com o recurso `marketing_criativos`).
+    proibido = {"code": "admin_only"}
+    for quem in (criativos, lives, c["londres"], c["so_tabela"]):
         auth_as(quem)
         for caminho in (
             "/api/pricing/tarefas",
@@ -400,6 +393,15 @@ async def test_quem_ve_o_gerente_da_marketing(client: AsyncClient, auth_as, cena
         ):
             r = await client.get(caminho, params={"area": "marketing"})
             assert (r.status_code, r.json()["detail"]) == (403, proibido), (quem.name, caminho)
+    # Quem abre os Criativos não grava (só o administrador) e não lê as outras áreas.
+    auth_as(criativos)
+    assert (await client.post("/api/pricing/tarefas", json=_mkt(m))).status_code == 403
+    assert (
+        await client.patch(f"/api/pricing/tarefas/{mkt['id']}", json={"tarefa": "x"})
+    ).status_code == 403
+    assert (await client.delete(f"/api/pricing/tarefas/{mkt['id']}")).status_code == 403
+    assert (await client.get("/api/pricing/tarefas")).status_code == 403
+    assert (await client.get("/api/pricing/tarefas", params={"area": "estoque"})).status_code == 403
 
 
 # ------------------------------------------------------------------ o disparo

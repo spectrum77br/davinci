@@ -328,28 +328,31 @@ async def test_nao_admin_ve_tudo_mas_nao_cria_edita_nem_exclui(
     auth_as(c["admin"])
     criada = await _criar(client, c)
 
-    # londres é da equipe 1 e vê a tarefa inteira (sem a cerca de equipe da Contas).
-    auth_as(c["londres"])
+    # O administrador vê a tarefa inteira (sem a cerca de equipe da Contas).
     r = await client.get("/api/pricing/tarefas", params={"segment_id": str(c["celular"].id)})
     assert r.status_code == 200
     assert [x["nome"] for x in r.json()[0]["contas"]] == ["atlas", "kia", "nexus", "vortan", "VR"]
-    assert (await client.post("/api/pricing/tarefas", json=_corpo(c))).status_code == 403
-    r = await client.patch(f"/api/pricing/tarefas/{criada['id']}", json={"tarefa": "outra"})
-    assert r.status_code == 403
-    assert (await client.delete(f"/api/pricing/tarefas/{criada['id']}")).status_code == 403
-    # As opções: plataformas e contas (o "Todas (N)" das células), sem usuários nem equipes.
+    # As opções: plataformas e contas (o "Todas (N)" das células), com os usuários e as equipes
+    # da Cobrança (o menu é só dele).
     r = await client.get("/api/pricing/tarefas/opcoes", params={"segment_id": str(c["celular"].id)})
     assert r.status_code == 200, r.text
     assert [p["valor"] for p in r.json()["plataformas"]] == ["amazon", "mercadolivre", "shopee"]
     assert len(r.json()["contas"]) == 7
-    assert (r.json()["usuarios"], r.json()["equipes"]) == ([], [])
+    assert r.json()["usuarios"] != [] and r.json()["equipes"] != []
 
-    # Quem vê a Tabela mas não tem o view das Tarefas: 403 na lista e nas opções.
-    auth_as(c["so_tabela"])
-    r = await client.get("/api/pricing/tarefas", params={"segment_id": str(c["celular"].id)})
-    assert r.status_code == 403
-    r = await client.get("/api/pricing/tarefas/opcoes", params={"segment_id": str(c["celular"].id)})
-    assert r.status_code == 403
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador. londres (equipe 1, com o view
+    # da Tabela e das Tarefas; até 12/12 lia a lista e as opções sem usuários nem equipes) e quem
+    # vê a Tabela sem o view das Tarefas: 403 {"code": "admin_only"} na lista e nas opções; e
+    # nenhum dos dois cria, edita ou exclui.
+    for quem in (c["londres"], c["so_tabela"]):
+        auth_as(quem)
+        for caminho in ("/api/pricing/tarefas", "/api/pricing/tarefas/opcoes"):
+            r = await client.get(caminho, params={"segment_id": str(c["celular"].id)})
+            assert (r.status_code, r.json()["detail"]) == (403, {"code": "admin_only"})
+        assert (await client.post("/api/pricing/tarefas", json=_corpo(c))).status_code == 403
+        r = await client.patch(f"/api/pricing/tarefas/{criada['id']}", json={"tarefa": "outra"})
+        assert r.status_code == 403
+        assert (await client.delete(f"/api/pricing/tarefas/{criada['id']}")).status_code == 403
 
 
 @pytest.mark.asyncio
@@ -359,7 +362,13 @@ async def test_departamento_pelo_slug_do_dept(client: AsyncClient, auth_as, cena
     c = cenario
     auth_as(c["admin"])
     criada = await _criar(client, c)
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador. O londres (sem `segmentos`)
+    # não lê mais, nem pelo `?dept=` (até 12/12 lia); o administrador lê pelo slug.
     auth_as(c["londres"])
+    for url in ("/api/pricing/tarefas", "/api/pricing/tarefas/opcoes", "/api/pricing/resumo"):
+        r = await client.get(url, params={"dept": "celular"})
+        assert (r.status_code, r.json()["detail"]) == (403, {"code": "admin_only"}), url
+    auth_as(c["admin"])
     r = await client.get("/api/pricing/tarefas", params={"dept": "celular"})
     assert r.status_code == 200, r.text
     assert [t["id"] for t in r.json()] == [criada["id"]]
@@ -367,7 +376,13 @@ async def test_departamento_pelo_slug_do_dept(client: AsyncClient, auth_as, cena
     r = await client.get("/api/pricing/tarefas/opcoes", params={"dept": "celular"})
     assert r.status_code == 200 and len(r.json()["contas"]) == 7
     r = await client.get("/api/pricing/resumo", params={"dept": "celular"})
-    assert [x["conta"] for x in r.json()["linhas"]] == ["vortan", "mega", "kia"]
+    assert [x["conta"] for x in r.json()["linhas"]] == [
+        "atlas",
+        "sem equipe",
+        "vortan",
+        "mega",
+        "kia",
+    ]
     # O segment_id vale antes do slug; slug que não é raiz: 400; nenhum dos dois: 422.
     r = await client.get(
         "/api/pricing/tarefas", params={"segment_id": str(c["eletro"].id), "dept": "celular"}
@@ -655,31 +670,53 @@ async def test_resumo_admin_ve_tudo_em_ordem(client: AsyncClient, auth_as, cenar
     assert vortan["executada_em"].startswith("2026-12-01T16:24:00")
 
 
+async def _cerca(db: AsyncSession, c: dict, quem: User, *filtros) -> list[str]:
+    """As contas das linhas do Celular que passam na cerca de equipe do Resumo de `quem`
+    (`svc.equipes_que_ve` + `svc.clausula_resumo_visivel`, o mesmo WHERE da rota), na ordem do
+    Resumo. M-823: só o administrador lê o Resumo pela rota (e vê tudo); a cerca continua no
+    serviço."""
+    equipes = await svc.equipes_que_ve(db, quem)
+    rows = await db.execute(
+        select(PricingTarefaResumo.conta)
+        .where(
+            PricingTarefaResumo.segment_id == c["celular"].id,
+            svc.clausula_resumo_visivel(equipes),
+            *filtros,
+        )
+        .order_by(*svc.ordem_do_resumo())
+    )
+    return list(rows.scalars())
+
+
 @pytest.mark.asyncio
 async def test_resumo_cerca_pela_equipe_gravada(
     client: AsyncClient, auth_as, cenario, resumo, db: AsyncSession
 ):
     c = cenario
-    auth_as(c["londres"])  # equipe 101 = 1
-    assert [x["conta"] for x in (await _resumo(client, c))["linhas"]] == ["vortan", "mega", "kia"]
-    auth_as(c["israel"])  # equipe 102 = 2
-    assert [x["conta"] for x in (await _resumo(client, c))["linhas"]] == ["atlas", "mega"]
-    # Sem equipe (paris) vê tudo, como na Contas.
-    auth_as(c["sem_threema"])
-    assert len((await _resumo(client, c))["linhas"]) == 5
-    # "Ver todas as contas" da Tabela de Preços solta a cerca também aqui.
-    israel = await db.get(User, c["israel"].id)
-    israel.permissions = {**israel.permissions, "tabela_precos_todas_contas": VER}
-    await db.commit()
-    auth_as(israel)
-    assert len((await _resumo(client, c))["linhas"]) == 5
-    # Sem o view da Tabela de Preços: 403.
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador. Quem não é leva o 403 na rota
+    # (até 12/12 cada um lia as linhas da sua equipe); o administrador lê as 5 linhas do Celular.
     sem_tabela = _pessoa("sem tabela", vendas=[101], permissions={"tabela_precos_tarefas": VER})
     db.add(sem_tabela)
     await db.commit()
-    auth_as(sem_tabela)
-    r = await client.get("/api/pricing/resumo", params={"segment_id": str(c["celular"].id)})
-    assert r.status_code == 403
+    for quem in (c["londres"], c["israel"], c["sem_threema"], c["so_tabela"], sem_tabela):
+        auth_as(quem)
+        r = await client.get("/api/pricing/resumo", params={"segment_id": str(c["celular"].id)})
+        assert (r.status_code, r.json()["detail"]) == (403, {"code": "admin_only"}), quem.name
+    auth_as(c["admin"])
+    assert len((await _resumo(client, c))["linhas"]) == 5
+
+    # A cerca pela equipe GRAVADA continua no serviço (a régua da Contas).
+    londres = await db.get(User, c["londres"].id)  # equipe 101 = 1
+    assert await _cerca(db, c, londres) == ["vortan", "mega", "kia"]
+    israel = await db.get(User, c["israel"].id)  # equipe 102 = 2
+    assert await _cerca(db, c, israel) == ["atlas", "mega"]
+    # Sem equipe (paris) vê tudo, como na Contas; o administrador também.
+    assert len(await _cerca(db, c, await db.get(User, c["sem_threema"].id))) == 5
+    assert await svc.equipes_que_ve(db, await db.get(User, c["admin"].id)) is None
+    # "Ver todas as contas" da Tabela de Preços solta a cerca também aqui.
+    israel.permissions = {**israel.permissions, "tabela_precos_todas_contas": VER}
+    await db.commit()
+    assert len(await _cerca(db, c, await db.get(User, c["israel"].id))) == 5
 
 
 @pytest.mark.asyncio
@@ -714,7 +751,7 @@ async def test_resumo_cortado_no_teto(client: AsyncClient, auth_as, cenario, res
 
 @pytest.mark.asyncio
 async def test_resumo_filtro_de_erro_antes_do_teto(
-    client: AsyncClient, auth_as, cenario, resumo, monkeypatch
+    client: AsyncClient, auth_as, cenario, resumo, monkeypatch, db: AsyncSession
 ):
     """A tela abre com Erro = Sim: o filtro vai ao servidor, antes do teto, para a linha com
     erro mais antiga não sumir atrás das linhas sem erro mais novas."""
@@ -729,9 +766,15 @@ async def test_resumo_filtro_de_erro_antes_do_teto(
     monkeypatch.setattr(svc, "TETO_RESUMO", 2)
     corpo = await _resumo(client, c, erro="true")
     assert ([x["conta"] for x in corpo["linhas"]], corpo["cortado"]) == (["atlas", "vortan"], False)
-    # Junto com a cerca: o londres (equipe 1) vê só a vortan.
-    auth_as(c["londres"])
-    assert [x["conta"] for x in (await _resumo(client, c, erro="true"))["linhas"]] == ["vortan"]
+    # Junto com a cerca (no serviço): o londres (equipe 1) vê só a vortan. M-823 (Eduardo
+    # 12/12/2026): o Gerente é só do administrador — pela rota ele leva o 403 (até 12/12 lia).
+    londres = await db.get(User, c["londres"].id)
+    assert await _cerca(db, c, londres, PricingTarefaResumo.erro.is_(True)) == ["vortan"]
+    auth_as(londres)
+    r = await client.get(
+        "/api/pricing/resumo", params={"segment_id": str(c["celular"].id), "erro": "true"}
+    )
+    assert (r.status_code, r.json()["detail"]) == (403, {"code": "admin_only"})
 
 
 @pytest.mark.asyncio
@@ -748,7 +791,8 @@ async def test_melhoria_so_em_linha_com_erro_e_tira_o_aviso_do_sino(
             escopo="adm",
             dedupe_key=svc.chave_aviso_melhoria(linha.id),
         )
-    # O pessoal do londres (equipe 1) da vortan sai junto com o dos administradores.
+    # O pessoal do londres (equipe 1) da vortan — de antes da M-823 — sai junto com o dos
+    # administradores.
     await emit_alert(
         db,
         type=AlertType.TABELA_PRECOS_MELHORIA,
@@ -759,30 +803,41 @@ async def test_melhoria_so_em_linha_com_erro_e_tira_o_aviso_do_sino(
     )
     await db.commit()
 
-    auth_as(c["londres"])
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador. O londres, da equipe da linha,
+    # não grava mais a melhoria (até 12/12 gravava): 403, e nada sai do sino.
     url = f"/api/pricing/resumo/{vortan.id}/melhoria"
+    antes = sorted((await db.execute(select(Alert.dedupe_key))).scalars().all())
+    auth_as(c["londres"])
+    r = await client.patch(url, json={"melhoria": "x"})
+    assert (r.status_code, r.json()["detail"]) == (403, {"code": "admin_only"})
+    assert sorted((await db.execute(select(Alert.dedupe_key))).scalars().all()) == antes
+    assert svc.chave_aviso_melhoria(vortan.id) in antes
+
+    auth_as(c["admin"])
     r = await client.patch(url, json={"melhoria": "  Conferir o estoque antes  "})
     assert r.status_code == 200, r.text
     corpo = r.json()
     assert corpo["melhoria"] == "Conferir o estoque antes"
-    assert corpo["melhoria_por_nome"] == "londres"
+    assert corpo["melhoria_por_nome"] == "heisenberg"
     assert corpo["melhoria_em"] is not None
     chaves = (await db.execute(select(Alert.dedupe_key))).scalars().all()
     assert chaves == [svc.chave_aviso_melhoria(atlas.id)]  # só o da linha saiu
 
-    # Edita a melhoria já escrita (quem vê a linha).
-    auth_as(c["admin"])
+    # Edita a melhoria já escrita.
     r = await client.patch(url, json={"melhoria": "Outra"})
     assert (r.json()["melhoria"], r.json()["melhoria_por_nome"]) == ("Outra", "heisenberg")
 
-    # Texto vazio, linha sem erro e linha fora da cerca.
+    # Texto vazio e linha sem erro.
     assert (await client.patch(url, json={"melhoria": "   "})).status_code == 422
     r = await client.patch(
         f"/api/pricing/resumo/{resumo['mega'].id}/melhoria", json={"melhoria": "x"}
     )
     assert r.status_code == 422
+    # A linha de outra equipe: M-823, o israel leva o 403 antes da cerca (até 12/12: 404, fora
+    # da cerca).
     auth_as(c["israel"])
-    assert (await client.patch(url, json={"melhoria": "x"})).status_code == 404
+    r = await client.patch(url, json={"melhoria": "x"})
+    assert (r.status_code, r.json()["detail"]) == (403, {"code": "admin_only"})
     vortan_id, admin_id = vortan.id, c["admin"].id
     db.expire_all()
     guardada = await db.get(PricingTarefaResumo, vortan_id)
@@ -1070,9 +1125,11 @@ async def test_m501_lista_sem_centro_uma_vez_so_e_com_centro_as_que_o_tem(
     assert await lista(dept="eletro") == {dupla["id"], so_ele["id"], str(antiga.id)}
     assert await lista(segment_id=str(c["eletro"].id)) == await lista(dept="eletro")
     assert await lista(dept="mala") == set()
-    # Quem só vê (sem a cerca de equipe) lê igual.
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador. Quem só via (sem a cerca de
+    # equipe) lia igual até 12/12; agora leva o 403.
     auth_as(c["londres"])
-    assert await lista() == set(ids)
+    r = await client.get("/api/pricing/tarefas")
+    assert (r.status_code, r.json()["detail"]) == (403, {"code": "admin_only"})
 
 
 @pytest_asyncio.fixture
@@ -1189,14 +1246,19 @@ async def test_m501_ads_com_celular_e_eletro_oferece_60_contas_30_de_cada(
     }
     assert len(corpo["contas"]) == 62
     assert mala not in {x["segment_id"] for x in corpo["contas"]}
-    # Quem só vê lê as mesmas opções pelos slugs (`dept` repetido), sem usuários.
-    auth_as(t["so_ve"])
+    # As mesmas opções pelos slugs (`dept` repetido).
     r = await client.get(
         "/api/pricing/tarefas/opcoes", params=[("dept", "celular"), ("dept", "eletro")]
     )
     assert r.status_code == 200, r.text
     assert [x["id"] for x in r.json()["contas"]] == [x["id"] for x in corpo["contas"]]
-    assert r.json()["usuarios"] == []
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador. Quem só vê (até 12/12 lia as
+    # mesmas opções pelos slugs, sem usuários) leva o 403.
+    auth_as(t["so_ve"])
+    r = await client.get(
+        "/api/pricing/tarefas/opcoes", params=[("dept", "celular"), ("dept", "eletro")]
+    )
+    assert (r.status_code, r.json()["detail"]) == (403, {"code": "admin_only"})
 
     # A tarefa "ads" com "Todas (60)": a lista devolve as 60 (30 de cada centro).
     auth_as(t["admin"])

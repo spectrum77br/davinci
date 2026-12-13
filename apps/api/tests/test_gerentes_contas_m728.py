@@ -273,8 +273,8 @@ async def test_0612_colunas_vazias_checks_desce_e_sobe(db: AsyncSession, capsys)
 
 def test_a_contas_tem_tela_e_regra_so_administrador():
     assert AREA_CONTAS == "contas"
-    # M-801: a Valuation e a Compras também são sem centro.
-    assert AREAS_SEM_CENTRO == ("marketing", "contas", "valuation", "compras")
+    # M-801: a Valuation e a Compras também são sem centro; M-825: o Jurídico também.
+    assert AREAS_SEM_CENTRO == ("marketing", "contas", "valuation", "compras", "juridico")
     assert "contas" in gerentes.AREAS_COM_TELA
     assert gerentes.validar_area("contas") == "contas"
     regra = gerentes.REGRAS["contas"]
@@ -318,14 +318,11 @@ def test_a_contas_tem_tela_e_regra_so_administrador():
         admin, "contas", "resumo"
     )
     gerentes.exigir(admin, "contas", "tarefas")
-    # As outras áreas, o 403 de antes letra por letra.
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador. As outras áreas levam o mesmo
+    # 403 da Contas (até 12/12, o 403 de antes, com o recurso da tela: `marketing_criativos`).
     with pytest.raises(HTTPException) as e:
         gerentes.exigir(nada, "marketing", "tarefas")
-    assert e.value.detail == {
-        "code": "forbidden",
-        "resource": "marketing_criativos",
-        "action": "view",
-    }
+    assert (e.value.status_code, e.value.detail) == (403, ADMIN_ONLY)
 
 
 def test_historico_e_o_texto_do_agente():
@@ -786,12 +783,13 @@ async def test_so_o_administrador_ve_o_gerente_da_contas(
         assert (r.status_code, r.json()["detail"]) == (403, ADMIN_ONLY)
         r = await client.patch(f"/api/pricing/tarefas/{contas['id']}", json={"tarefa": "x"})
         assert r.status_code == 403
-    # Quem tem tudo continua lendo as outras áreas (a regra é da Contas).
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador. Quem tem tudo também leva o 403
+    # nas outras áreas (até 12/12 lia a Marketing e a Vendas: a regra era só da Contas).
     auth_as(tudo)
-    assert (
-        await client.get("/api/pricing/tarefas", params={"area": "marketing"})
-    ).status_code == 200
-    assert (await client.get("/api/pricing/tarefas")).status_code == 200
+    r = await client.get("/api/pricing/tarefas", params={"area": "marketing"})
+    assert (r.status_code, r.json()["detail"]) == (403, ADMIN_ONLY)
+    r = await client.get("/api/pricing/tarefas")
+    assert (r.status_code, r.json()["detail"]) == (403, ADMIN_ONLY)
     # O administrador lê tudo.
     auth_as(c["admin"])
     for caminho, params in leituras:

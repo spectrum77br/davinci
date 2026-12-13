@@ -7,10 +7,13 @@ a tela Pedidos do ERP — o ERP inteiro (o administrador liberado) ou o Pedidos 
 Gerente do ERP (apps/api/erp_local_tests/gerente-m724.cjs); a página /gerente?area=pedidos, a do
 DaVinci (apps/web/tests/erp-pedidos-gerente-m724.cjs).
 
-Aqui: a área entra nas que têm tela; a lista e o Resumo não se misturam; quem consulta a Pedidos
-lê e não grava (403); os outros levam 403 com o recurso `erp_pedidos`; o link do sino abre o
-Gerente da Pedidos (/erp-pedidos?gerente=resumo) e o aviso "Escreva a melhoria" vai só a quem abre
-a tela (como no Estoque), começando com "Pedidos › Gerente · ".
+Aqui: a área entra nas que têm tela; a lista e o Resumo não se misturam; o link do sino abre o
+Gerente da Pedidos (/erp-pedidos?gerente=resumo) e o aviso "Escreva a melhoria" vai só aos
+administradores que abrem a tela (como no Estoque), começando com "Pedidos › Gerente · ".
+M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — quem consulta a Pedidos e os outros
+levam o 403 {"code": "admin_only"} (até 12/12 quem consultava a Pedidos lia, e os outros levavam o
+403 com o recurso `erp_pedidos`); a regra da tela (`ve_os_pedidos`) só escolhe os administradores
+que recebem o aviso.
 """
 
 # ruff: noqa: F811
@@ -106,25 +109,34 @@ def test_o_pessoal_do_estoque_nao_ve_o_gerente_da_pedidos():
     assert erp_acesso.ve_pedidos(estoque), "o erp_pedidos do /me: trabalha na tela Pedidos"
     for oque in ("tarefas", "resumo"):
         assert not gerentes.pode_ver(estoque, AREA_PEDIDOS, oque)
+    assert not gerentes.ve_os_pedidos(estoque)
     with pytest.raises(HTTPException) as erro:
         gerentes.exigir(estoque, AREA_PEDIDOS, "tarefas")
-    assert erro.value.status_code == 403
-    assert erro.value.detail["resource"] == "erp_pedidos"
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador; o 403 é o da Contas (até 12/12,
+    # com o recurso `erp_pedidos`).
+    assert (erro.value.status_code, erro.value.detail) == (403, {"code": "admin_only"})
     # Nem se um grupo lhe der também o ver de `erp_pedidos` (ele ganha a Manutenção, não o Gerente).
     com_grupo = _pessoa(
         "estoque pi + grupo", permissions={"controle_estoque": VER, "erp_pedidos": VER}
     )
     com_grupo.stock_tags = ["pi"]
     assert erp_acesso.ve_pedidos(com_grupo)
+    assert not gerentes.ve_os_pedidos(com_grupo)
     assert not gerentes.pode_ver(com_grupo, AREA_PEDIDOS, "resumo")
-    # O "só Pedidos" (erp_pedidos dos grupos, sem o Controle) continua vendo.
-    assert gerentes.pode_ver(_consulta("so pedidos"), AREA_PEDIDOS, "tarefas")
-    # O do Estoque: desde 12/12 (Eduardo: "Em estoque é pro pessoal ver só movimentação"), só com
-    # a caixinha "Estoque — aba Gerente" do grupo; até 12/12 bastava abrir o Estoque (M-718).
+    # O "só Pedidos" (erp_pedidos dos grupos, sem o Controle) continua abrindo a tela
+    # (`ve_os_pedidos`), mas M-823: não lê mais o Gerente (até 12/12 lia).
+    so_pedidos = _consulta("so pedidos")
+    assert gerentes.ve_os_pedidos(so_pedidos)
+    assert not gerentes.pode_ver(so_pedidos, AREA_PEDIDOS, "tarefas")
+    # O do Estoque: desde 12/12 (Eduardo: "Em estoque é pro pessoal ver só movimentação"), a regra
+    # da tela pede a caixinha "Estoque — aba Gerente" do grupo; até 12/12 bastava abrir o Estoque
+    # (M-718). M-823: nem com a caixinha ele lê o Gerente do Estoque (até 12/12 lia).
+    assert not gerentes.ve_o_gerente_do_estoque(estoque)
     assert not gerentes.pode_ver(estoque, "estoque", "tarefas")
     estoque.permissions = {**estoque.permissions, "estoque_gerente": VER}
-    assert gerentes.pode_ver(estoque, "estoque", "tarefas")
-    assert not gerentes.pode_ver(estoque, AREA_PEDIDOS, "tarefas"), "a da Pedidos, não"
+    assert gerentes.ve_o_gerente_do_estoque(estoque)
+    assert not gerentes.pode_ver(estoque, "estoque", "tarefas")
+    assert not gerentes.pode_ver(estoque, AREA_PEDIDOS, "tarefas"), "a da Pedidos, também não"
 
 
 @pytest.mark.asyncio
@@ -165,30 +177,19 @@ async def test_a_lista_da_pedidos_e_propria_e_so_o_admin_grava(
     assert r.status_code == 200
     assert r.json()["linhas"] == []
 
-    # Quem consulta a Pedidos: lê a lista, o Resumo e as opções; não grava.
-    auth_as(consulta)
-    assert await _lista("pedidos") == ["Conferir os pedidos"]
-    r = await client.get("/api/pricing/resumo", params={"area": "pedidos", "dept": "celular"})
-    assert r.status_code == 200
+    # O administrador lê as opções, com os usuários do Informativo (só dele).
     r = await client.get(
         "/api/pricing/tarefas/opcoes", params={"area": "pedidos", "dept": "celular"}
     )
-    assert r.status_code == 200
-    assert r.json()["usuarios"] == [], "os usuários do Informativo são só do administrador"
-    r = await client.post("/api/pricing/tarefas", json=_corpo(c, area="pedidos"))
-    assert r.status_code == 403
-    r = await client.patch(f"/api/pricing/tarefas/{da_pedidos}", json={"tarefa": "Outra"})
-    assert r.status_code == 403
-    r = await client.delete(f"/api/pricing/tarefas/{da_pedidos}")
-    assert r.status_code == 403
-    # Não vê a Vendas nem o Estoque por isso.
-    assert (await client.get("/api/pricing/tarefas")).status_code == 403
-    assert (await client.get("/api/pricing/tarefas", params={"area": "estoque"})).status_code == 403
+    assert r.status_code == 200, r.text
+    assert r.json()["usuarios"] != [], "os usuários do Informativo são só do administrador"
 
-    # O operador do Controle de Estoque e quem só vê a Vendas (londres): 403 com o recurso
-    # `erp_pedidos`, na lista, no Resumo e nas opções.
-    proibido = {"code": "forbidden", "resource": "erp_pedidos", "action": "view"}
-    for quem in (operador, c["londres"]):
+    # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador. Quem consulta a Pedidos (até
+    # 12/12 lia a lista, o Resumo e as opções), o operador do Controle de Estoque e quem só vê a
+    # Vendas (londres): 403 {"code": "admin_only"} (até 12/12, com o recurso `erp_pedidos`), na
+    # lista, no Resumo e nas opções.
+    proibido = {"code": "admin_only"}
+    for quem in (consulta, operador, c["londres"]):
         auth_as(quem)
         for caminho in (
             "/api/pricing/tarefas",
@@ -197,7 +198,17 @@ async def test_a_lista_da_pedidos_e_propria_e_so_o_admin_grava(
         ):
             r = await client.get(caminho, params={"area": "pedidos", "dept": "celular"})
             assert r.status_code == 403, (quem.name, caminho)
-            assert r.json()["detail"] == proibido
+            assert r.json()["detail"] == proibido, (quem.name, caminho)
+    # Quem consulta a Pedidos não grava e não vê a Vendas nem o Estoque.
+    auth_as(consulta)
+    r = await client.post("/api/pricing/tarefas", json=_corpo(c, area="pedidos"))
+    assert r.status_code == 403
+    r = await client.patch(f"/api/pricing/tarefas/{da_pedidos}", json={"tarefa": "Outra"})
+    assert r.status_code == 403
+    r = await client.delete(f"/api/pricing/tarefas/{da_pedidos}")
+    assert r.status_code == 403
+    assert (await client.get("/api/pricing/tarefas")).status_code == 403
+    assert (await client.get("/api/pricing/tarefas", params={"area": "estoque"})).status_code == 403
 
     # A tarefa da Pedidos continua lá, igual (nada gravou).
     auth_as(c["admin"])
@@ -247,8 +258,10 @@ async def test_o_sino_e_a_melhoria_da_pedidos(
         r = await client.get("/api/pricing/resumo", params=params)
         assert [x["tarefa"] for x in r.json()["linhas"]] == esperado, area
 
-    # O sino: o Gerente da Pedidos; só para quem abre a tela (o administrador liberado e quem
-    # consulta, da equipe da linha) — nem o sino de todos os administradores, nem o de fora do ERP.
+    # O sino: o Gerente da Pedidos; só para os administradores que abrem a tela (o liberado) —
+    # nem o sino de todos os administradores, nem o de fora do ERP. M-823 (Eduardo 12/12/2026): o
+    # Gerente é só do administrador; quem consulta a Pedidos, da equipe da linha, não recebe mais
+    # (até 12/12 recebia).
     avisos = [
         a
         for a in (
@@ -263,14 +276,17 @@ async def test_o_sino_e_a_melhoria_da_pedidos(
         if (a.payload or {}).get("resumo_id") == str(linha.id)
     ]
     assert {(a.payload or {}).get("link") for a in avisos} == {"/erp-pedidos?gerente=resumo"}
-    assert {str(a.user_id) if a.user_id else a.escopo for a in avisos} == {
-        str(c["admin"].id),
-        str(consulta.id),
-    }
+    assert {str(a.user_id) if a.user_id else a.escopo for a in avisos} == {str(c["admin"].id)}
     assert all(a.message.startswith("Pedidos › Gerente · ") for a in avisos)
 
-    # A melhoria: quem consulta a Pedidos grava na linha dela.
+    # A melhoria: M-823, quem consulta a Pedidos não grava mais na linha (até 12/12 gravava); o
+    # administrador grava.
     auth_as(consulta)
+    r = await client.patch(
+        f"/api/pricing/resumo/{linha.id}/melhoria", json={"melhoria": "conferir antes"}
+    )
+    assert (r.status_code, r.json()["detail"]) == (403, {"code": "admin_only"})
+    auth_as(c["admin"])
     r = await client.patch(
         f"/api/pricing/resumo/{linha.id}/melhoria", json={"melhoria": "conferir antes"}
     )

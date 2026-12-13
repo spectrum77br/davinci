@@ -1170,7 +1170,7 @@ async def avisar_melhoria(
         async with session.begin_nested():
             admins = await administradores_que_veem(session, ve) if so_quem_ve and ve else []
         alvos = [(ESCOPO_PESSOAL, u.id) for u in admins] if so_quem_ve else [(ESCOPO_ADM, None)]
-    except Exception as exc:  # noqa: BLE001 — sem a equipe, fica o dos administradores
+    except Exception as exc:  # noqa: BLE001 — sem a lista do ERP, fica o de todos os administradores
         alvos = [(ESCOPO_ADM, None)]
         logger.warning(
             "precos_resumo_aviso_equipe_falhou", resumo=str(linha.id), erro=type(exc).__name__

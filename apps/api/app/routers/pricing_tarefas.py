@@ -5,8 +5,10 @@ tela, a mesma régua do `/accounts`): quem vê a Tabela de Preços sem a permiss
 não lê /api/segments e não tem o id da raiz.
 
 Tarefas (tabela `pricing_tarefas`; os centros em `pricing_tarefa_centros`, M-501):
-- GET    /api/pricing/tarefas?segment_id=   — permissão `tabela_precos_tarefas` (view; admin
-  sempre). TODAS as tarefas do departamento, sem a cerca de equipe da Contas. M-501
+- GET    /api/pricing/tarefas?segment_id=   — M-823 (Eduardo 12/12/2026): só o administrador
+  (o Gerente inteiro é só dele; quem não é leva 403 {"code": "admin_only"}; até 12/12 era a
+  permissão `tabela_precos_tarefas`). TODAS as tarefas do departamento, sem a cerca de equipe
+  da Contas. M-501
   (05/12/2026): com o centro (`segment_id` ou `dept`), as que têm aquele centro entre os
   seus; sem nenhum dos dois, todas as tarefas, cada uma uma vez só.
 - GET    /api/pricing/tarefas/opcoes?segment_id= — o mesmo view: o que os menus oferecem e o
@@ -46,14 +48,15 @@ corpo aceita a cobrança "nenhuma" e o Informativo (`informativo_tipo`, `informa
 sem o campo, a tarefa nova fica "nenhum" e a edição não mexe), com os usuários do mesmo menu.
 
 Resumo (tabela `pricing_tarefas_resumo`, gravada pelo disparo do worker):
-- GET   /api/pricing/resumo?segment_id=&de=&ate=&erro= — permissão `tabela_precos` (view).
+- GET   /api/pricing/resumo?segment_id=&de=&ate=&erro= — M-823: só o administrador (até 12/12,
+  a permissão `tabela_precos`).
   O centro é o GRAVADO na linha: desde a M-501, o da conta (a tarefa pode ter vários).
   Só as linhas cuja equipe GRAVADA é de quem vê (`users.sales_teams`, como a aba Contas;
   administrador e quem tem `tabela_precos_todas_contas` veem tudo). `erro` (true/false) filtra
   ANTES do teto: a tela abre com Erro = Sim e a pendência antiga não pode sumir atrás das
   linhas sem erro. Mais novas primeiro, no máximo `TETO_RESUMO` linhas (`cortado` diz se
   havia mais).
-- PATCH /api/pricing/resumo/{id}/melhoria    — quem vê a linha escreve e edita a melhoria
+- PATCH /api/pricing/resumo/{id}/melhoria    — o administrador (M-823) escreve e edita a melhoria
   (só linha com erro); o aviso "Escreva a melhoria" da linha sai do sino.
 """
 
@@ -96,9 +99,9 @@ def _recusa(e: svc.TarefaInvalidaError) -> HTTPException:
 
 def _ver_area(oque: gerentes.Oque):
     """M-718: quem lê a lista de tarefas (`oque="tarefas"`) ou o Resumo da área do `?area=`
-    (ausente = a Vendas). Área sem tela: 422 "Área inválida."; quem não vê a tela da área: o 403 no
-    formato do `require_permission` de antes (na Vendas, o mesmo: `tabela_precos_tarefas` na lista
-    e nas opções, `tabela_precos` no Resumo; no Estoque, "estoque")."""
+    (ausente = a Vendas). Área sem tela: 422 "Área inválida."; quem não é administrador: 403
+    {"code": "admin_only"} (M-823, Eduardo 12/12/2026: o Gerente é só do administrador; até 12/12,
+    o 403 no formato do `require_permission`)."""
 
     async def dep(
         user: Annotated[User, Depends(require_active_user)],
@@ -437,8 +440,8 @@ async def listar_resumo(
 
 
 async def _le_algum_resumo(user: Annotated[User, Depends(require_active_user)]) -> User:
-    """M-718: quem não lê o Resumo de nenhuma área recebe o 403 de antes (o da Vendas), numa
-    dependência como o `require_permission` de antes: o 403 vem antes do 422 do corpo."""
+    """M-718: quem não lê o Resumo de nenhuma área (M-823: quem não é administrador) recebe o
+    403 {"code": "admin_only"}, numa dependência: o 403 vem antes do 422 do corpo."""
     if not gerentes.areas_do_resumo(user):
         gerentes.exigir(user, AREA_VENDAS, "resumo")
     return user
