@@ -38,6 +38,7 @@ from app.models import (
 from app.security.cipher import decrypt_json, encrypt_json
 from app.services import vinculo_saude
 from app.services.anuncios_inativos import chaves_excluidas
+from app.services.anuncios_lixeira import lixeira_da_conta
 from app.services.anuncios_variacoes import (
     ColetorVariacoes,
     coletor_de_leitura,
@@ -428,6 +429,8 @@ async def _link_tiktok_integration(
     # M-158: chaves desfeitas à mão nesta conta (o automático não as refaz).
     desfeitos = await chaves_desfeitas(session, integ.id)
     excluidos = await chaves_excluidas(session, integ.id)
+    # M-813: na lixeira do Estoque › Anúncios — só volta se alguém restaurar.
+    lixeira = await lixeira_da_conta(session, integ.id)
 
     creds = decrypt_json(integ.credentials) if integ.credentials else {}
 
@@ -582,6 +585,10 @@ async def _link_tiktok_integration(
                 if key in desfeitos:
                     # M-158: desfeito à mão — só volta se alguém escolher o produto.
                     desfeito_a_mao += 1
+                    continue
+                if lixeira.tem(IntegrationPlatform.TIKTOK, product_id, sku_id):
+                    # M-813: na lixeira — conta com os não criados, como o apagado da M-465.
+                    mortos_nao_criados += 1
                     continue
                 if await excluidos.pular(product_id, _tiktok_status_to_listing(tp.get("status"))):
                     # M-465: inativo apagado da base — só volta vivo na loja.
@@ -867,6 +874,8 @@ async def _link_via_listings(
     # M-158: chaves desfeitas à mão nesta conta (o automático não as refaz).
     desfeitos = await chaves_desfeitas(session, integ.id)
     excluidos = await chaves_excluidas(session, integ.id)
+    # M-813: na lixeira do Estoque › Anúncios — só volta se alguém restaurar.
+    lixeira = await lixeira_da_conta(session, integ.id)
 
     pending: list[ProductLink] = []
     created = 0
@@ -1007,6 +1016,10 @@ async def _link_via_listings(
             if key in desfeitos:
                 # M-158: desfeito à mão — só volta se alguém escolher o produto.
                 desfeito_a_mao += 1
+                continue
+            if lixeira.tem(platform, external_id, variation_id):
+                # M-813: na lixeira — conta com os não criados, como o apagado da M-465.
+                mortos_nao_criados += 1
                 continue
             if await excluidos.pular(external_id, listing.get("status")):
                 # M-465: inativo apagado da base — só volta vivo na loja.
@@ -1192,6 +1205,8 @@ async def _link_amazon_integration(
     # M-158: chaves desfeitas à mão nesta conta (o automático não as refaz).
     desfeitos = await chaves_desfeitas(session, integ.id)
     excluidos = await chaves_excluidas(session, integ.id)
+    # M-813: na lixeira do Estoque › Anúncios — só volta se alguém restaurar.
+    lixeira = await lixeira_da_conta(session, integ.id)
 
     pending: list[ProductLink] = []
     created = 0
@@ -1275,6 +1290,10 @@ async def _link_amazon_integration(
             if key in desfeitos:
                 # M-158: desfeito à mão — só volta se alguém escolher o produto.
                 desfeito_a_mao += 1
+                continue
+            if lixeira.tem(IntegrationPlatform.AMAZON, external_id, variation_id):
+                # M-813: na lixeira — conta com os não criados, como o apagado da M-465.
+                mortos_nao_criados += 1
                 continue
             if await excluidos.pular(external_id, listing.get("status")):
                 # M-465: inativo apagado da base — só volta vivo na loja.

@@ -520,6 +520,16 @@ async def vincular(
     if not ext:
         raise VinculoError(422, "anuncio_vazio", "Informe o anúncio.")
     product = await _produto_ativo(session, product_id)
+    # M-813: o anúncio na lixeira do Estoque › Anúncios só volta restaurado (o vínculo o traria de
+    # volta à aba com a lixeira ainda dizendo que ele saiu).
+    from app.services.anuncios_lixeira import lixeira_da_conta
+
+    if (await lixeira_da_conta(session, integ.id)).tem(integ.platform, ext, var):
+        raise VinculoError(
+            409,
+            "na_lixeira",
+            "Este anúncio está na lixeira do Estoque › Anúncios: restaure-o antes de vincular.",
+        )
     link = await _vinculo_na_chave(session, integ, ext, var)
     loja = await _o_que_a_loja_mostra(
         session, integ, ext, var, link=link, pediu_sem_variacao=not (variation_id or "").strip()

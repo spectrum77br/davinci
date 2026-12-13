@@ -38,6 +38,12 @@ from app.models import (
 )
 from app.security.cipher import decrypt_json, encrypt_json
 from app.services.anuncios_inativos import ChavesExcluidas, chaves_excluidas, tem_excluidos
+from app.services.anuncios_lixeira import (
+    Lixeira,
+    lixeira_da_conta,
+    sql_fora_da_lixeira,
+    tem_na_lixeira,
+)
 from app.services.anuncios_variacoes import coletor_de_leitura, leitura_inteira
 from app.services.auto_link import _magalu_sku_key, _SkuIndex
 from app.services.marketplaces.carrefour import CarrefourClient
@@ -118,6 +124,7 @@ async def _upsert_listing(
     criar_encerrado: bool = True,
     manter_tipo_ml: bool = False,
     excluidos: ChavesExcluidas | None = None,
+    lixeira: Lixeira | None = None,
 ) -> str:
     """Returns 'created' | 'updated' | 'skipped'.
 
@@ -138,9 +145,15 @@ async def _upsert_listing(
     mudando.
 
     `excluidos` (M-465): o anúncio apagado da base fica de fora ('skipped')
-    enquanto a loja disser que está inativo ou encerrado."""
+    enquanto a loja disser que está inativo ou encerrado.
+
+    `lixeira` (M-813): o anúncio na lixeira do Estoque › Anúncios fica de fora
+    ('skipped') até alguém restaurar — a variação que está lá, ou o anúncio
+    inteiro quando a linha da lista saiu com ele."""
     external_id = (norm.get("external_id") or "").strip()
     if not external_id:
+        return "skipped"
+    if lixeira and lixeira.fora_da_lista(integ.platform, external_id, norm.get("variation_id")):
         return "skipped"
     if excluidos and await excluidos.pular(external_id, norm.get("status")):
         return "skipped"
@@ -418,6 +431,19 @@ async def _create_product_links_for_matched(
                   WHERE ae.integration_id = l.integration_id
                     AND ae.external_id = l.external_id
                     AND ae.voltou_em IS NULL))"""
+    fora_da_lixeira = ""
+    if await tem_na_lixeira(session):
+        # M-813: anúncio na lixeira do Estoque › Anúncios não ganha vínculo até ser restaurado.
+        fora_da_lixeira = sql_fora_da_lixeira(
+            schema,
+            conta="l.integration_id",
+            anuncio="""CASE WHEN l.platform = 'shopee' AND l.external_id ~ '^[0-9]+_[0-9]+$'
+                     THEN split_part(l.external_id, '_', 1) ELSE l.external_id END""",
+            variacao="""CASE WHEN l.platform = 'shopee' AND l.external_id ~ '^[0-9]+_[0-9]+$'
+                     THEN split_part(l.external_id, '_', 2)
+                     WHEN l.platform = 'shopee' THEN '0' END""",
+            cru="l.external_id",
+        )
     sql = sa_text(
         f"""
         WITH src AS (
@@ -471,6 +497,7 @@ async def _create_product_links_for_matched(
               AND l.imported_at >= NOW() - INTERVAL '2 days'
               {so_contas}
               {sem_excluidos}
+              {fora_da_lixeira}
         )
         INSERT INTO "{schema}".product_links (
             id, user_id, product_id, integration_id, store_id, platform,
@@ -675,9 +702,15 @@ async def run_import_listings(
         ) as coletor:
             lendo = coletor.espelhar(client)
             excluidos = await chaves_excluidas(session, integ.id)
+            lixeira = await lixeira_da_conta(session, integ.id)
             async for norm in lendo.list_listings(**kwargs):
                 outcome = await _upsert_listing(
-                    session, user_id=user_id, integ=integ, norm=norm, excluidos=excluidos
+                    session,
+                    user_id=user_id,
+                    integ=integ,
+                    norm=norm,
+                    excluidos=excluidos,
+                    lixeira=lixeira,
                 )
                 summary[outcome] += 1
                 job.processed = (job.processed or 0) + 1
@@ -776,6 +809,7 @@ async def importar_anuncios_conta(
     ) as coletor:
         lendo = coletor.espelhar(client)
         excluidos = await chaves_excluidas(session, integ.id)
+        lixeira = await lixeira_da_conta(session, integ.id)
         async for norm in lendo.list_listings():
             resultado = await _upsert_listing(
                 session,
@@ -785,6 +819,7 @@ async def importar_anuncios_conta(
                 criar_encerrado=False,
                 manter_tipo_ml=True,
                 excluidos=excluidos,
+                lixeira=lixeira,
             )
             ext = (norm.get("external_id") or "").strip()
             if not ext or ext not in vistos:

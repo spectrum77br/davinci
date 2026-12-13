@@ -34,6 +34,7 @@ from app.models import (
     ProductLink,
     User,
 )
+from app.services.anuncios_lixeira import lixeira_da_conta
 from app.services.auto_link import (
     _marca_catalogo_ml,
     _ml_client_for,
@@ -610,10 +611,14 @@ async def vincular_anuncio(
     # M-158: chave desfeita à mão não é recriada; vínculo manual não é movido
     # nem apagado como zumbi (só a pessoa desfaz).
     desfeitos = await chaves_desfeitas(session, integ.id)
+    # M-813: anúncio na lixeira do Estoque › Anúncios não é recriado (só volta restaurado).
+    lixeira = await lixeira_da_conta(session, integ.id)
     for v in dados["variacoes"]:
         if v["estado"] != "pronto" or not v.get("product_id"):
             continue
         if (ext, v.get("variation_id") or "") in desfeitos:
+            continue
+        if lixeira.tem(integ.platform, ext, v.get("variation_id")):
             continue
         novo = ProductLink(
             user_id=integ.user_id,

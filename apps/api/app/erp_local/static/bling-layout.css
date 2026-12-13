@@ -552,9 +552,9 @@ html[data-tema] .p2-side .p2-moves:not(.p2-parts) .p2-col-qty{width:52px}
 /* M-619 + M-625 (08/12/2026): a janela "Excluir selecionados" em passos. Fechar no canto de cima, as tabelas com
    as linhas e as letras da lista (rolam dentro da janela), a nota em cinza e a faixa de aviso cinza do "Não" do
    passo Kits. Nenhuma cor nova. */
-#product-delete-dialog{width:min(980px,calc(100vw - 48px));max-height:calc(100vh - 48px);overflow:auto}
-#product-delete-dialog h2{margin-right:96px}
-#product-delete-dialog .p2-lix-fechar{position:absolute;top:20px;right:24px;margin:0}
+#product-delete-dialog,#anuncio-delete-dialog,#anuncio-lixeira-dialog{width:min(980px,calc(100vw - 48px));max-height:calc(100vh - 48px);overflow:auto}
+#product-delete-dialog h2,#anuncio-delete-dialog h2,#anuncio-lixeira-dialog h2{margin-right:96px}
+#product-delete-dialog .p2-lix-fechar,#anuncio-delete-dialog .p2-lix-fechar,#anuncio-lixeira-dialog .p2-lix-fechar{position:absolute;top:20px;right:24px;margin:0}
 .p2-lix{font-size:12px;line-height:16px;color:rgb(15,23,41)}
 .p2-lix p{margin:8px 0}
 .p2-lix .p2-lix-passo{margin:-12px 0 12px;color:rgb(107,114,128)}
@@ -955,7 +955,7 @@ header .header-actions #product-edit-aviso.is-solto{position:fixed;z-index:95;to
 .lst-grid .lst-col-nome_anuncio,.lst-grid .lst-col-nome_produto{width:240px}
 .lst-grid .lst-col-sku_anuncio,.lst-grid .lst-col-sku_produto{width:200px}
 .lst-grid .lst-col-estoque_anuncio,.lst-grid .lst-col-estoque_produto{width:110px}
-.lst-grid .lst-col-situacao{width:120px}
+.lst-grid .lst-col-situacao{width:160px}
 /* M-710 (10/12/2026): Estoque Flex e Flex com 110px, centradas como as outras; Estoque produto e Estoque Flex
    negativos em vermelho. O "Filtrar" da barra com os títulos dos grupos (ESTOQUE FLEX, FLEX) na letra pequena
    cinza dos grupos do Pedidos 2 (.pv-menu-grupo), em maiúsculas, e o traço antes do segundo. Dentro do DaVinci
@@ -967,6 +967,14 @@ header .header-actions #product-edit-aviso.is-solto{position:fixed;z-index:95;to
 .lst-menu-grupo:first-child{padding-top:2px}
 .catalog-bar .lst-menu .lst-menu-grupo~.lst-menu-grupo{margin-top:4px;padding-top:6px;border-top:.75px solid rgb(229,231,235)}
 @media screen{:root[data-tema] .lst-grid:not(.pxa-grid)>thead>tr>th:first-child,:root[data-tema] .lst-grid:not(.pxa-grid)>tbody>tr>td:first-child:not(.empty){text-align:left}}
+/* M-813 (13/12/2026): a 1ª coluna, 32px, com a caixinha de cada linha (a da aba Produtos, .p2-check) e o
+   cabeçalho vazio; dentro do DaVinci a coluna "à esquerda" passa a ser a 2ª. A caixinha apagada (o nível de
+   consulta) fica cinza. O motivo de um anúncio não ter saído vai embaixo da Situação, como o do "Nada a vincular". */
+.lst-grid .lst-col-marca{width:32px}
+.lst-grid>thead>tr>th.lst-check,.lst-grid>tbody>tr>td.lst-check{width:32px;min-width:32px;max-width:32px;padding:0;text-align:center}
+@media screen{:root[data-tema] .lst-grid:not(.pxa-grid)>thead>tr>th.lst-check+th,:root[data-tema] .lst-grid:not(.pxa-grid)>tbody>tr>td.lst-check+td{text-align:left}:root[data-tema] .lst-grid:not(.pxa-grid)>thead>tr>th.lst-check,:root[data-tema] .lst-grid:not(.pxa-grid)>tbody>tr>td.lst-check{text-align:center}}
+.lst-grid .lst-check input:disabled{opacity:.45;cursor:not-allowed}
+.lst-grid>tbody>tr.lst-nao-saiu .lst-mark[data-lst-nao-saiu]{color:rgb(185,28,28)}
 .lst-grid .lst-in{display:inline-flex;align-items:baseline;justify-content:center;max-width:100%;min-width:0;vertical-align:middle}
 .lst-grid .lst-open{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;padding:0;border:0;border-radius:0;background:none;font:inherit;color:inherit;cursor:pointer;box-shadow:none}
 .lst-grid .lst-open:hover{color:var(--tema-texto);text-decoration:underline;filter:none}

@@ -50,7 +50,7 @@ function productViewTabs(){if(typeof flexAcessoEnsure==='function')flexAcessoEns
 const anuColumns=[
  ['plataforma','Plataforma',110],['conta','Conta',110],['equipe','Equipe',72],['anuncio','Anúncio',140],['variacao','Anúncio variação',140],
  ['nome_anuncio','Nome do anúncio',240],['nome_produto','Descrição do produto',240],['sku_anuncio','Código do anúncio',200],['sku_produto','Código do produto',200],
- ['estoque_anuncio','Estoque anúncio',110],['estoque_produto','Estoque produto',110],['estoque_flex','Estoque Flex',110],['flex','Flex',110],['situacao','Situação',120],
+ ['estoque_anuncio','Estoque anúncio',110],['estoque_produto','Estoque produto',110],['estoque_flex','Estoque Flex',110],['flex','Flex',110],['situacao','Situação',160],
 ].map(([key,label,width])=>({key,label,width}));
 const ANU_FLEX_COLUNAS=new Set(['estoque_flex','flex']);
 const anuFlexVe=()=>typeof flexAcesso!=='undefined'&&flexAcesso.ok===true;
@@ -236,7 +236,7 @@ async function anuLoad(key){
   anuData=d;erpPlataformasGuardar(d.plataformas_cadastro);
   for(const r of d.rows)if(r&&typeof r==='object')anuDoServidor.set(r,anuVendaDe(r));
   anuLists={plataformas:Array.isArray(d.plataformas)?d.plataformas:anuLists.plataformas,contas:Array.isArray(d.contas)?d.contas:anuLists.contas,equipes:Array.isArray(d.equipes)?d.equipes.map(String):anuLists.equipes};
-  anuOverlayPrune(d.copia?.captured_at);
+  anuOverlayPrune(d.copia?.captured_at);anuSairamPrune(d.copia?.captured_at);
   anuVendaReler();
   // A lista encolheu (outra cópia) e a página passou do fim: a última que existe.
   const total=Number(d.total||0);if(total>0&&anuOffset>=total){anuOffset=Math.floor((total-1)/ANU_PAGE)*ANU_PAGE;anuKey=null;}
@@ -273,7 +273,7 @@ function anuWithOverlay(r){
  const sku=l.situacao==='Vinculado'&&l.produto_sku||'',numero=numeroDoCodigo(sku);
  return {...l,produto_numero:numero,sku_diferente:l.sku_diferente&&numeroDoCodigo(l.sku_anuncio)!==numero};
 }
-const anuRows=()=>(anuData?.rows||[]).map(anuWithOverlay);
+const anuRows=()=>(anuData?.rows||[]).filter(r=>!anuSairam.has(r.chave_id)).map(anuWithOverlay);
 // A linha como o ERP deu (a cópia), sem o que mudou agora na tela.
 const anuCopyRow=chave=>(anuData?.rows||[]).find(r=>r.chave_id===chave)||null;
 const anuRowOf=chave=>{const r=anuCopyRow(chave);return r&&anuWithOverlay(r);};
@@ -370,14 +370,15 @@ function anuCell(c,r){
   case 'estoque_produto':case 'estoque_flex':{const n=anuNum(r[c.key]);return anuText(n===null?'':qty(n),n!==null&&n<0?'lst-neg':'');}
   case 'flex':{const t=r.flex===null||r.flex===undefined?'':String(r.flex),loja=r.flex_loja?`Hoje na loja: ${r.flex_loja}`:'';return `<td${anuTip(loja)}>${t?esc(t):ANU_DASH}</td>`;}
   // No "Nada a vincular", o motivo que o ERP deu vai escrito embaixo, em letra discreta (e na dica).
-  case 'situacao':return r.situacao===ANU_NADA&&r.motivo?`<td class="lst-motivo"${anuTip(`${r.motivo}.`)}>${esc(r.situacao)}<span class="lst-mark" data-lst-motivo>${esc(r.motivo)}</span></td>`:anuText(r.situacao);
+  case 'situacao':if(anuNaoSaiu.has(r.chave_id)){const m=`Não saiu: ${anuNaoSaiu.get(r.chave_id)}`;return `<td class="lst-motivo"${anuTip(m)}>${esc(r.situacao||'')}<span class="lst-mark" data-lst-nao-saiu>${esc(m)}</span></td>`;}
+   return r.situacao===ANU_NADA&&r.motivo?`<td class="lst-motivo"${anuTip(`${r.motivo}.`)}>${esc(r.situacao)}<span class="lst-mark" data-lst-motivo>${esc(r.motivo)}</span></td>`:anuText(r.situacao);
  }
  return '<td></td>';
 }
 function anuTable(rows,cols){
  const head=cols.map(c=>`<th${c.key.startsWith('nome_')?' class="lst-name"':''} data-column="${c.key}"${ordemTh(ANU_ORDEM,c.key)}>${esc(c.label)}</th>`).join('');
- const body=!cols.length?empty(1,'Marque ao menos uma coluna no Layout.'):rows.map(r=>`<tr data-lst-row="${esc(r.chave_id)}">${cols.map(c=>anuCell(c,r)).join('')}</tr>`).join('')||empty(cols.length,anuLoading||!anuData&&!anuError?'Carregando os anúncios…':'Nenhum anúncio nesta seleção.');
- return `<div class="p2-frame p2-list-frame lst-frame" data-lst-frame><table class="p2-grid lst-grid"><colgroup>${cols.map(c=>`<col class="lst-col-${c.key}">`).join('')}</colgroup><thead><tr>${head||'<th></th>'}</tr></thead><tbody>${body}</tbody></table></div>`;
+ const body=!cols.length?empty(2,'Marque ao menos uma coluna no Layout.'):rows.map(r=>`<tr data-lst-row="${esc(r.chave_id)}"${anuNaoSaiu.has(r.chave_id)?' class="lst-nao-saiu"':''}>${anuMarcaCell(r)}${cols.map(c=>anuCell(c,r)).join('')}</tr>`).join('')||empty(cols.length+1,anuLoading||!anuData&&!anuError?'Carregando os anúncios…':'Nenhum anúncio nesta seleção.');
+ return `<div class="p2-frame p2-list-frame lst-frame" data-lst-frame><table class="p2-grid lst-grid"><colgroup><col class="lst-col-marca">${cols.map(c=>`<col class="lst-col-${c.key}">`).join('')}</colgroup><thead><tr><th class="p2-check lst-check"></th>${head||'<th></th>'}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 // "Anterior" / "Próxima" (100 por página) das duas abas.
 function lstPager(offset,total,size){
@@ -520,21 +521,21 @@ const LST_QUERY_MAX=300;
 // a Produto x Anúncio não tem o Equipes, M-810).
 const LST_BAR_FILTERS=['plataforma','conta','equipe'];
 function lstBar(t,count,atualizar){
- return `<form id="${t.barId}" class="catalog-bar" role="search" data-lst-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-lst-focus="q" value="${esc(t.query())}" maxlength="${LST_QUERY_MAX}" placeholder="Buscar por SKU ou descrição..." aria-label="Buscar por SKU ou descrição" autocomplete="off"></label>${(t.barFilters||LST_BAR_FILTERS).map(k=>lstFilterMenu(t,k)).join('')}${t.filtrar?.()||''}${lstLayoutMenu(t)}<button type="button" class="catalog-bar-button" data-lst-excel ${t.excelBusy()?'disabled':''} title="${esc(t.excelTitle)}">${catalogBarIcons.download}Excel</button>${atualizar}<div class="catalog-bar-end"><span class="catalog-bar-count" data-lst-count>${count}</span></div></form>`;
+ return `<form id="${t.barId}" class="catalog-bar" role="search" data-lst-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-lst-focus="q" value="${esc(t.query())}" maxlength="${LST_QUERY_MAX}" placeholder="Buscar por SKU ou descrição..." aria-label="Buscar por SKU ou descrição" autocomplete="off"></label>${(t.barFilters||LST_BAR_FILTERS).map(k=>lstFilterMenu(t,k)).join('')}${t.filtrar?.()||''}${lstLayoutMenu(t)}<button type="button" class="catalog-bar-button" data-lst-excel ${t.excelBusy()?'disabled':''} title="${esc(t.excelTitle)}">${catalogBarIcons.download}Excel</button>${atualizar}${t.fim?t.fim(count):`<div class="catalog-bar-end"><span class="catalog-bar-count" data-lst-count>${count}</span></div>`}</form>`;
 }
 function lstFilterChanged(t,focus){t.changed();anuRender();anuRefocus(focus);}
 // A aba Anúncios no formato de lstT().
 const anuTab={
  escopo:'anuncios',barId:'anuncios-bar',ordem:ANU_ORDEM,get columns(){return ordemLista(ANU_ORDEM);},filterNames:anuFilterNames,layoutFilters:anuLayoutFilters,off:anuOff,neutral:ANU_NEUTRO,codes:anuCodigos,
- options:anuOptions,shown:anuColumnShown,set:anuColumnSet,filtrar:anuFiltrarMenu,
- query:()=>anuQuery,search(value){anuQuery=value;anuOffset=0;if(anuOnTab())anuRender();},
- changed(){anuOffset=0;},page(step){anuOffset=Math.max(0,anuOffset+ANU_PAGE*step);},
+ options:anuOptions,shown:anuColumnShown,set:anuColumnSet,filtrar:anuFiltrarMenu,fim:count=>anuMarcaFim(count),
+ query:()=>anuQuery,search(value){anuQuery=value;anuOffset=0;anuMarcaLimpar();if(anuOnTab())anuRender();},
+ changed(){anuOffset=0;anuMarcaLimpar();},page(step){anuOffset=Math.max(0,anuOffset+ANU_PAGE*step);},
  excel:()=>anuExcel(),excelBusy:()=>anuExcelBusy,excelTitle:'Baixar a lista inteira como está (Layout, filtros e busca)',
- retry(){anuKey=null;anuError='';},minWidth:()=>anuVisibleColumns().reduce((n,c)=>n+(c.key==='nome_produto'?anuNomeProdutoLargura():c.width),0),
+ retry(){anuKey=null;anuError='';},minWidth:()=>{const cols=anuVisibleColumns();return cols.length?ANU_MARCA_PX+cols.reduce((n,c)=>n+(c.key==='nome_produto'?anuNomeProdutoLargura():c.width),0):0;},
  ajustar(table){const col=table.querySelector('col.lst-col-nome_produto');if(col)col.style.width=`${anuNomeProdutoLargura()}px`;},
 };
 function anuBar(){
- const count=anuData||anuError?plural(Number(anuData?.total||0),'anúncio','anúncios'):'Carregando…';
+ const count=anuData||anuError?plural(Math.max(0,Number(anuData?.total||0)-anuSairamNaPagina()),'anúncio','anúncios'):'Carregando…';
  return lstBar(anuTab,count,atualizarBotao('anuncios',anuData?.contas_visiveis));
 }
 // Os "Produto não encontrado" e "Nada a vincular" que a busca e os outros filtros trariam, fora da lista enquanto a
@@ -570,6 +571,159 @@ function listingsPage(){
  const erro=anuError?`<p class="lst-erro" role="alert">${esc(anuError)} <button type="button" class="lst-link" data-lst-retry>Tentar de novo</button></p>`:'';
  return `<section class="native-list anuncios-list">${anuBar()}${atualizarFaixa('anuncios')}${anuFora()}${aviso}${erro}${anuTable(anuRows(),cols)}${anuPager()}${anuPopHtml()}</section>`;
 }
+
+// ─── M-813 (13/12/2026): marcar e excluir anúncios, só do DaVinci, com lixeira ──────────────────────
+// A 1ª coluna (32px, cabeçalho vazio) tem a caixinha de cada linha; o fim da barra, como na aba Produtos:
+// "Selecionar todos" (marca as linhas que a página mostra, o contrato da M-550), a lixeira "Excluir
+// selecionados" (apagada sem nada marcado) e "N anúncios · N selecionados" com o × que limpa. A marcação
+// vale entre as páginas e sai com a busca, um filtro ou o Atualizar. Excluir tira o anúncio SÓ do DaVinci
+// (a loja não muda) e o leva à lixeira do DaVinci, de onde a janela "Lixeira" o restaura. Até 1.000 por
+// vez; não é tudo ou nada: o recusado continua marcado, com o motivo embaixo da Situação. Quem pode: quem
+// exclui produto na aba Produtos (o nível completo do ERP); no nível de consulta as caixinhas ficam
+// apagadas. A linha que saiu some na hora e a cópia do DaVinci é relida; até a cópia nova chegar, ela
+// continua escondida (anuSairam, como a sobreposição do anuOverlay).
+const ANU_LIX_ROTAS={excluir:'/api/anuncios-lixeira/excluir-varios',lixeira:'/api/anuncios-lixeira',restaurar:'/api/anuncios-lixeira/restaurar-varios'};
+const ANU_MARCA_PX=32,ANU_LIX_MAX=1000,ANU_LIX_SO_ADMIN='Só quem pode excluir produto na aba Produtos (administrador) exclui anúncios.';
+const anuMarcados=new Map(),anuNaoSaiu=new Map(),anuSairam=new Map();
+const anuPodeExcluir=()=>!anuLeve();
+function anuMarcar(chaves,on){
+ for(const chave of chaves){
+  if(on){const r=anuRowOf(chave);anuMarcados.set(chave,r?{chave_id:chave,anuncio:r.anuncio,variacao:r.variacao,conta:r.conta,plataforma:anuPlataformaNome(r.plataforma,r.plataforma_nome),situacao:r.situacao}:anuMarcados.get(chave)||{chave_id:chave});}
+  else{anuMarcados.delete(chave);anuNaoSaiu.delete(chave);}
+ }
+}
+function anuMarcaLimpar(){anuMarcados.clear();anuNaoSaiu.clear();}
+function anuSairamPrune(captured){
+ const t=Date.parse(captured||'');if(!t)return;
+ for(const [chave,o] of anuSairam)if(captured!==o.copia&&t>o.at)anuSairam.delete(chave);
+}
+const anuSairamNaPagina=()=>(anuData?.rows||[]).filter(r=>anuSairam.has(r.chave_id)).length;
+function anuMarcaCell(r){
+ const pode=anuPodeExcluir(),nome=[r.anuncio,r.variacao].filter(v=>v!==null&&v!==undefined&&String(v).trim()).join(' · ');
+ return `<td class="p2-check lst-check"><input type="checkbox" data-lst-marca="${esc(r.chave_id)}" ${anuMarcados.has(r.chave_id)?'checked':''} ${pode?'':'disabled'} aria-label="Marcar ${esc(nome||'o anúncio')}"${pode?'':` title="${esc(ANU_LIX_SO_ADMIN)}"`}></td>`;
+}
+function anuMarcaFim(count){
+ const pode=anuPodeExcluir(),rows=anuRows(),n=anuMarcados.size,all=pode&&rows.length>0&&rows.every(r=>anuMarcados.has(r.chave_id));
+ const dica=pode?'':` title="${esc(ANU_LIX_SO_ADMIN)}"`;
+ const lixeira=pode?'<button type="button" class="catalog-bar-button" data-lst-lixeira title="Os anúncios excluídos: restaurar">Lixeira</button>':'';
+ return `<div class="catalog-bar-end"><label class="catalog-bar-check"${dica}><input type="checkbox" data-lst-marca-todos ${all?'checked':''} ${pode&&rows.length?'':'disabled'}>Selecionar todos</label><button type="button" class="catalog-bar-button catalog-bar-icon" data-lst-excluir ${pode&&n?'':'disabled'} aria-label="Excluir selecionados" title="${esc(pode?'Excluir selecionados':ANU_LIX_SO_ADMIN)}">${catalogBarIcons.trash}</button>${lixeira}<span class="catalog-bar-count" data-lst-count>${count} · ${plural(n,'selecionado','selecionados')}${n?'<button type="button" data-lst-marca-limpar aria-label="Limpar seleção" title="Limpar seleção">×</button>':''}</span></div>`;
+}
+// A janela: confere (so_conferir: o que é vinculado e o que não pode sair), pergunta e exclui só os que podem.
+let anuLix=null;
+const ANU_LIX_CANCELAR='<button type="button" class="secondary" data-dialog-close>Cancelar</button>';
+const anuLixNome=x=>{const m=anuMarcados.get(x.id)||{},v=m.variacao!==null&&m.variacao!==undefined&&String(m.variacao).trim()?` · ${m.variacao}`:'';return m.anuncio?`${m.anuncio}${v}`:String(x.nome||x.id||'');};
+function anuLixRecusas(lista,titulo){
+ if(!lista.length)return '';
+ return `<p>${titulo}</p>${lixTabela([['Anúncio'],['Conta'],['Motivo']],lista.map(x=>[esc(anuLixNome(x)),lixVazio(anuMarcados.get(x.id)?.conta),lixVazio(x.motivo)]))}`;
+}
+function anuLixMostra(html,busy=false){
+ const dialog=anuLix?.dialog;if(!dialog?.isConnected)return false;
+ dialog.dataset.busy=busy?'1':'0';dialog.querySelector('[data-lst-lix-corpo]').innerHTML=html;return true;
+}
+function anuLixPergunta(){
+ const {pode,vinculados,recusados}=anuLix,n=pode.length;
+ if(!n)return `${anuLixRecusas(recusados,'Nenhum dos marcados pode ser excluído:')}${lixBotoes('<button type="button" data-dialog-close>Fechar</button>')}`;
+ const vinc=vinculados?`<p data-lst-lix-vinculados>${vinculados===1?'1 deles está vinculado: o DaVinci para de mandar estoque para ele.':`${qty(vinculados)} deles estão vinculados: o DaVinci para de mandar estoque para eles.`}</p>`:'';
+ const fora=recusados.length?anuLixRecusas(recusados,`${recusados.length===1?'Este não pode ser excluído e continua marcado':'Estes não podem ser excluídos e continuam marcados'}:`):'';
+ return `<p data-lst-lix-pergunta>Excluir ${plural(n,'anúncio','anúncios')}? Saem só do DaVinci; o anúncio na loja não muda.</p>${vinc}${fora}<p class="p2-lix-nota">Eles vão para a lixeira e podem ser restaurados. Enquanto estiverem lá, nenhuma leitura da loja os traz de volta.</p><p class="p2-dialog-error" role="alert" hidden></p>${lixBotoes(ANU_LIX_CANCELAR,'<button type="button" data-lst-lix-excluir>Excluir</button>')}`;
+}
+async function anuExcluirAbrir(){
+ if(!anuPodeExcluir()||!anuMarcados.size)return;
+ const ids=[...anuMarcados.keys()];
+ if(ids.length>ANU_LIX_MAX){message(`Marque até ${qty(ANU_LIX_MAX)} anúncios por vez (${qty(ids.length)} marcados). Nada foi excluído.`,true);return;}
+ const dialog=openProductDialog('anuncio-delete-dialog','Excluir selecionados','<button type="button" class="secondary p2-lix-fechar" data-dialog-close>Fechar</button><div class="p2-lix" data-lst-lix-corpo></div>');
+ const atual=anuLix={dialog,ids,pode:[],vinculados:0,recusados:[],detalhes:{}};
+ anuLixMostra('<p class="p2-lix-nota" role="status">Conferindo…</p>',true);
+ let d;
+ try{d=await davinciPost(ANU_LIX_ROTAS.excluir,{ids,so_conferir:true});}
+ catch(e){if(anuLix===atual)anuLixMostra(`<p class="p2-lix-nota" role="status">${esc(e?.message||'O DaVinci não respondeu agora.')}</p>${lixBotoes('<button type="button" data-lst-lix-de-novo>Tentar de novo</button>')}`);return;}
+ if(anuLix!==atual)return;
+ const detalhes=d?.detalhes&&typeof d.detalhes==='object'?d.detalhes:{};
+ Object.assign(atual,{detalhes,pode:ids.filter(id=>id in detalhes),vinculados:ids.filter(id=>detalhes[id]==='vinculado').length,recusados:Array.isArray(d?.recusados)?d.recusados:[]});
+ anuLixMostra(anuLixPergunta());
+}
+async function anuLixExcluir(){
+ const atual=anuLix;if(!atual?.pode.length||atual.dialog.dataset.busy==='1')return;
+ const dialog=atual.dialog;dialog.dataset.busy='1';dialog.querySelectorAll('.form-footer button').forEach(b=>{b.disabled=true;});
+ let d;
+ try{d=await davinciPost(ANU_LIX_ROTAS.excluir,{ids:atual.pode,confirmados:atual.pode,vistos:atual.detalhes});}
+ catch(e){
+  if(anuLix!==atual||!dialog.isConnected)return;
+  dialog.dataset.busy='0';dialog.querySelectorAll('.form-footer button').forEach(b=>{b.disabled=false;});
+  const p=dialog.querySelector('.p2-dialog-error');if(p){p.textContent=e?.message||'Sem resposta agora. Abra a lista de novo para conferir o que saiu.';p.hidden=false;}
+  return;
+ }
+ const saiu=Array.isArray(d?.excluidos)?d.excluidos.map(String):[],recusados=[...atual.recusados,...(Array.isArray(d?.recusados)?d.recusados:[])];
+ const at=Date.now(),copia=anuData?.copia?.captured_at||null;
+ for(const id of saiu){anuSairam.set(id,{at,copia});anuMarcados.delete(id);anuNaoSaiu.delete(id);}
+ for(const x of recusados)if(anuMarcados.has(String(x.id)))anuNaoSaiu.set(String(x.id),String(x.motivo||'não saiu'));
+ const linhas=[saiu.length?`${plural(saiu.length,'anúncio saiu','anúncios saíram')} do DaVinci e ${saiu.length===1?'foi':'foram'} para a lixeira. A loja não mudou.`:'Nenhum anúncio saiu.'];
+ const html=`<p class="p2-lix-resultado" role="status" data-lst-lix-resultado>${esc(linhas[0])}</p>${anuLixRecusas(recusados,`${recusados.length===1?'Este não saiu e continua marcado':'Estes não saíram e continuam marcados'}:`)}${lixBotoes('<button type="button" data-dialog-close>Fechar</button>')}`;
+ if(anuLix===atual&&!anuLixMostra(html))message(linhas[0]);
+ if(anuOnTab())anuRender();
+ if(saiu.length)anuLixReler();
+}
+// A cópia do DaVinci relida agora (só lê o DaVinci): com ela, a lista volta a vir do ERP já sem os que saíram.
+async function anuLixReler(){
+ try{await fetch(anuRota('releitura'),{method:'POST',headers:{'Content-Type':'application/json','X-ERP-Local':'1'},body:'{}'});}catch(_){}
+ anuKey=null;if(anuOnTab())anuRender();
+}
+// A lixeira: os excluídos (do mais novo), com a caixinha de cada um e "Restaurar" (volta como estava).
+async function anuLixeiraAbrir(){
+ if(!anuPodeExcluir())return;
+ const dialog=openProductDialog('anuncio-lixeira-dialog','Lixeira dos anúncios','<button type="button" class="secondary p2-lix-fechar" data-dialog-close>Fechar</button><div class="p2-lix" data-lst-lix-corpo></div>');
+ const atual=anuLix={dialog,lixeira:true,itens:[],marcados:new Set()};
+ anuLixMostra('<p class="p2-lix-nota" role="status">Lendo a lixeira…</p>',true);
+ let d=null,erro='';
+ try{const r=await fetch(ANU_LIX_ROTAS.lixeira,{credentials:'same-origin',headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);if(!r.ok)erro=davinciErrorText(d,r.status,false);}
+ catch(_){erro='O DaVinci não respondeu agora.';}
+ if(anuLix!==atual)return;
+ if(erro||!Array.isArray(d?.itens)){anuLixMostra(`<p class="p2-lix-nota" role="status">${esc(erro||'Não deu para ler a lixeira agora.')}</p>${lixBotoes('<button type="button" data-lst-lixeira-de-novo>Tentar de novo</button>')}`);return;}
+ atual.itens=d.itens;atual.total=Number(d.total||d.itens.length);anuLixeiraPinta();
+}
+function anuLixeiraPinta(){
+ const atual=anuLix;if(!atual?.lixeira)return;
+ if(!atual.itens.length){anuLixMostra(`<p data-lst-lixeira-vazia>A lixeira está vazia.</p>${lixBotoes('<button type="button" data-dialog-close>Fechar</button>')}`);return;}
+ const quando=v=>{const t=Date.parse(v||'');return t?new Date(t).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):'—';};
+ const linhas=atual.itens.map(x=>[`<input type="checkbox" data-lst-lixeira-item="${esc(x.id)}" ${atual.marcados.has(x.id)?'checked':''} aria-label="Marcar ${esc(x.anuncio)}">`,lixVazio(anuPlataformaNome(x.plataforma)),lixVazio(x.conta),lixVazio(x.anuncio),lixVazio(x.variacao),lixVazio(x.sku),esc(quando(x.excluido_em)),lixVazio(x.excluido_por)]);
+ const mais=atual.total>atual.itens.length?`<p class="p2-lix-nota">Mostrando os ${qty(atual.itens.length)} mais novos de ${qty(atual.total)}.</p>`:'';
+ const n=atual.marcados.size;
+ anuLixMostra(`<p>${plural(atual.total,'anúncio na lixeira','anúncios na lixeira')}. Restaurar devolve o anúncio ao DaVinci como estava.</p>${lixTabela([[''],['Plataforma'],['Conta'],['Anúncio'],['Variação'],['SKU'],['Excluído em'],['Por']],linhas)}${mais}<p class="p2-dialog-error" role="alert" hidden></p>${lixBotoes('<button type="button" class="secondary" data-dialog-close>Fechar</button>',`<button type="button" data-lst-lixeira-restaurar ${n?'':'disabled'}>Restaurar${n?` (${qty(n)})`:''}</button>`)}`);
+}
+async function anuLixeiraRestaurar(){
+ const atual=anuLix;if(!atual?.lixeira||!atual.marcados.size||atual.dialog.dataset.busy==='1')return;
+ const dialog=atual.dialog,ids=[...atual.marcados];dialog.dataset.busy='1';dialog.querySelectorAll('.form-footer button').forEach(b=>{b.disabled=true;});
+ let d;
+ try{d=await davinciPost(ANU_LIX_ROTAS.restaurar,{ids});}
+ catch(e){
+  if(anuLix!==atual||!dialog.isConnected)return;
+  dialog.dataset.busy='0';dialog.querySelectorAll('.form-footer button').forEach(b=>{b.disabled=false;});
+  const p=dialog.querySelector('.p2-dialog-error');if(p){p.textContent=e?.message||'Sem resposta agora. Abra a lixeira de novo para conferir.';p.hidden=false;}
+  return;
+ }
+ const voltou=new Set((Array.isArray(d?.restaurados)?d.restaurados:[]).map(String)),recusados=Array.isArray(d?.recusados)?d.recusados:[];
+ for(const x of atual.itens)if(voltou.has(String(x.id))&&x.chave_id)anuSairam.delete(x.chave_id);
+ atual.itens=atual.itens.filter(x=>!voltou.has(String(x.id)));atual.total=Math.max(0,atual.total-voltou.size);atual.marcados=new Set([...atual.marcados].filter(id=>!voltou.has(id)));
+ const texto=`${voltou.size?`${plural(voltou.size,'anúncio voltou','anúncios voltaram')} ao DaVinci.`:'Nenhum anúncio voltou.'}${recusados.length?` ${plural(recusados.length,'não voltou','não voltaram')}: ${recusados.map(x=>`${x.nome||x.id} (${x.motivo})`).join('; ')}.`:''}`;
+ if(anuLix===atual){anuLixeiraPinta();const p=dialog.querySelector('[data-lst-lix-corpo]');p?.insertAdjacentHTML('afterbegin',`<p class="p2-lix-resultado" role="status" data-lst-lixeira-resultado>${esc(texto)}</p>`);}
+ else message(texto);
+ if(voltou.size)anuLixReler();
+}
+// Os botões das duas janelas (o Cancelar e o Fechar são o [data-dialog-close] de sempre, em product-list.js).
+document.addEventListener('click',e=>{
+ if(!anuLix?.dialog?.isConnected||!e.target.closest?.('#anuncio-delete-dialog,#anuncio-lixeira-dialog'))return;
+ if(e.target.closest('[data-lst-lix-de-novo]')){anuExcluirAbrir();return;}
+ if(e.target.closest('[data-lst-lixeira-de-novo]')){anuLixeiraAbrir();return;}
+ if(e.target.closest('[data-lst-lix-excluir]')){anuLixExcluir();return;}
+ const restaurar=e.target.closest('[data-lst-lixeira-restaurar]');if(restaurar){if(!restaurar.disabled)anuLixeiraRestaurar();return;}
+});
+document.addEventListener('change',e=>{
+ const item=e.target.closest?.('[data-lst-lixeira-item]');
+ if(!item||!anuLix?.lixeira||!e.target.closest('#anuncio-lixeira-dialog'))return;
+ if(item.checked)anuLix.marcados.add(item.dataset.lstLixeiraItem);else anuLix.marcados.delete(item.dataset.lstLixeiraItem);
+ const b=anuLix.dialog.querySelector('[data-lst-lixeira-restaurar]'),n=anuLix.marcados.size;
+ if(b){b.disabled=!n;b.textContent=n?`Restaurar (${qty(n)})`:'Restaurar';}
+});
 
 // M-162 item 10: o Excel leva a lista inteira como está (todas=1 com a busca e os filtros), nas colunas
 // do Layout, com as mudanças feitas agora na tela (a sobreposição); estoques como número. M-710: Estoque Flex
@@ -907,7 +1061,7 @@ function atualizarDesenhar(){
  document.querySelectorAll('[data-atualizar-faixa]').forEach(el=>{el.hidden=!on;el.innerHTML=on?atualizarFaixaTexto(atualizarEstado):'';});
  document.querySelectorAll('[data-atualizar-rotulo]').forEach(el=>{el.textContent=atualizarRotulo();});
 }
-atualizarAoTerminar('anuncios',()=>{anuKey=null;if(anuOnTab())anuRender();});
+atualizarAoTerminar('anuncios',()=>{anuKey=null;anuMarcaLimpar();if(anuOnTab())anuRender();});
 
 // ─── Menus da linha (M-163): Vincular e Estoque virtual ─────────────────────────────────────────
 // Um menu de 256px por vez, preso embaixo da célula e fora da moldura (position:fixed, posto por
@@ -1221,7 +1375,7 @@ async function anuVirtualSave(pop,{enter=false,focus=enter}={}){
 // ─── Desenho, foco e eventos ─────────────────────────────────────────────────────────────────────
 // Redesenha mantendo o foco (e o cursor) onde a pessoa estava: um campo (data-lst-focus), uma caixa
 // de um menu ou um botão da aba. A resposta do ERP chega depois e redesenha de novo: o foco fica.
-const ANU_FOCUS_ATTRS=['data-lst-focus','data-lst-option','data-lst-cod','data-lst-column','data-lst-layout-filter','data-lst-all','data-lst-none','data-lst-filtrar-all','data-lst-filtrar-none','data-lst-layout-all','data-lst-layout-none','data-lst-ordem-original','data-lst-menu','data-lst-anchor','data-lst-page','data-lst-excel','data-lst-fora-mostrar','data-lst-fora-voltar','data-lst-vinc-item','data-atualizar-modo','data-atualizar-conta','data-atualizar-menu','data-atualizar-go','data-atualizar-numero'];
+const ANU_FOCUS_ATTRS=['data-lst-focus','data-lst-option','data-lst-cod','data-lst-column','data-lst-layout-filter','data-lst-all','data-lst-none','data-lst-filtrar-all','data-lst-filtrar-none','data-lst-layout-all','data-lst-layout-none','data-lst-ordem-original','data-lst-menu','data-lst-anchor','data-lst-page','data-lst-excel','data-lst-fora-mostrar','data-lst-fora-voltar','data-lst-vinc-item','data-atualizar-modo','data-atualizar-conta','data-atualizar-menu','data-atualizar-go','data-atualizar-numero','data-lst-marca','data-lst-marca-todos','data-lst-excluir','data-lst-lixeira'];
 function anuFocusOf(el){
  if(!el||el===document.body||!el.getAttribute)return '';
  const attr=ANU_FOCUS_ATTRS.find(a=>el.hasAttribute(a));if(!attr)return '';
@@ -1316,6 +1470,9 @@ document.addEventListener('click',e=>{
  if(e.target.closest('[data-lst-excel]')){lstT().excel();return;}
  if(e.target.closest('[data-lst-retry]')){lstT().retry();anuRender();return;}
  if(e.target.closest('[data-lst-fora-mostrar]')){anuForaMostrar();return;}
+ if(e.target.closest('[data-lst-marca-limpar]')){anuMarcaLimpar();anuRender();anuRefocus('[data-lst-marca-todos]');return;}
+ const excluir=e.target.closest('[data-lst-excluir]');if(excluir){if(!excluir.disabled)anuExcluirAbrir();return;}
+ if(e.target.closest('[data-lst-lixeira]')){anuLixeiraAbrir();return;}
  if(e.target.closest('[data-lst-fora-voltar]')){anuForaVoltar();return;}
  const link=e.target.closest('[data-lst-vincular]');
  if(link){const chave=link.dataset.lstVincular;if(anuPop?.tipo==='vincular'&&anuPop.chave_id===chave){anuPopClose();return;}anuVincularOpen(chave);return;}
@@ -1324,6 +1481,9 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
  if(page!=='products'||editingProduct||!lstNaAba())return;
+ const marca=e.target.closest('[data-lst-marca]');
+ if(marca){anuMarcar([marca.dataset.lstMarca],marca.checked);anuRender();return;}
+ if(e.target.matches('[data-lst-marca-todos]')){anuMarcar(anuRows().map(r=>r.chave_id),e.target.checked);anuRender();return;}
  const cod=e.target.closest('[data-lst-cod]');
  if(cod&&anuCodigos[cod.dataset.lstCod]){if(!anuCodMarcar(cod.dataset.lstCod,cod.value,cod.checked))cod.checked=!cod.checked;return;}
  const option=e.target.closest('[data-lst-option]');

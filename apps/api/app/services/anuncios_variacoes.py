@@ -54,6 +54,7 @@ from sqlalchemy import text
 from app.config import get_settings
 from app.models import IntegrationPlatform
 from app.services.anuncios_inativos import ChavesExcluidas, chaves_excluidas
+from app.services.anuncios_lixeira import Lixeira, lixeira_da_conta
 
 logger = structlog.get_logger()
 
@@ -382,6 +383,8 @@ class ColetorVariacoes:
         # M-465: os anúncios apagados da base nesta conta e as linhas inativas deles que vieram.
         self._excluidos: ChavesExcluidas | None = None
         self._puladas: dict[str, list[dict]] = {}
+        # M-813: os anúncios na lixeira do Estoque › Anúncios (só voltam se alguém restaurar).
+        self._lixeira: Lixeira | None = None
 
     # ---- quem lê diz como terminou
 
@@ -475,6 +478,9 @@ class ColetorVariacoes:
         if chave in self._vistos:
             return
         ext = linha["external_id"]
+        if self._lixeira and self._lixeira.tem(self.platform, ext, linha.get("variation_id")):
+            # Fora também do "sumiu da loja": a linha não existe mais na tabela.
+            return
         if self._excluidos and await self._excluidos.pular(ext, linha.get("status")):
             self._puladas.setdefault(ext, []).append(linha)
             return
@@ -501,6 +507,7 @@ class ColetorVariacoes:
             async with session_scope() as db:
                 await db.execute(text("SET LOCAL lock_timeout = '5s'"))
                 self._excluidos = await chaves_excluidas(db, self.integration_id)
+                self._lixeira = await lixeira_da_conta(db, self.integration_id)
                 # Leitura que nunca fechou (processo morto): fecha como erro.
                 await db.execute(
                     text(

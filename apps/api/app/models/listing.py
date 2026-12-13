@@ -272,3 +272,58 @@ class AnuncioExcluido(Base):
     voltou_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # As linhas apagadas: [{"tabela": "product_links", "linha": {…}}, …].
     dados: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+
+
+class AnuncioLixeira(Base):
+    """M-813 (migration 0630): anúncio excluído pela pessoa na aba Estoque › Anúncios do ERP. Sai SÓ
+    do DaVinci (a loja não muda) e fica aqui até ser restaurado: enquanto estiver na lixeira,
+    nenhuma leitura nem robô o traz de volta (services/anuncios_lixeira)."""
+
+    __tablename__ = "anuncios_lixeira"
+    __table_args__ = (
+        # Uma linha viva por chave: a restaurada fica (com a data), outra exclusão abre outra.
+        Index(
+            "uq_anuncios_lixeira_chave",
+            "integration_id",
+            "external_id",
+            "variation_id",
+            unique=True,
+            postgresql_where=text("restaurado_em IS NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    integration_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("integrations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    platform: Mapped[IntegrationPlatform] = mapped_column(
+        _enum(IntegrationPlatform, "integration_platform"),
+        nullable=False,
+    )
+    # A chave da linha da aba (a do vínculo e da `listing_variations`; na Shopee sem modelo, "0").
+    # '' = o anúncio sem variação, ou o anúncio inteiro lido só pela lista.
+    external_id: Mapped[str] = mapped_column(Text, nullable=False)
+    variation_id: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
+    sku: Mapped[str | None] = mapped_column(Text, nullable=True)
+    titulo: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # A linha da `listings` saiu junto (não sobrou variação nem vínculo do anúncio): a leitura da
+    # lista também não a recria.
+    anuncio_inteiro: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    excluido_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    excluido_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    restaurado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    restaurado_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    # As linhas apagadas, como em `anuncios_excluidos`: [{"tabela", "linha"}, …].
+    dados: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))

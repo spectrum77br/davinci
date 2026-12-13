@@ -204,6 +204,7 @@ from app.models.juridico import (
 )
 from app.models.listing import (
     AnuncioExcluido,
+    AnuncioLixeira,
     Listing,
     ListingLeitura,
     ListingRequest,
@@ -432,6 +433,7 @@ __all__ = [
     "Alert",
     "AlertaLeitura",
     "AnuncioExcluido",
+    "AnuncioLixeira",
     "AtendimentoAgenteReplay",
     "AtendimentoAutomacaoRegistro",
     "AtendimentoAutomacaoRegra",

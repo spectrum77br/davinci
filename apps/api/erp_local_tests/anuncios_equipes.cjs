@@ -196,3 +196,22 @@ test('o Estoque não respondeu o catálogo: a lista abre mesmo assim e avisa; o 
  assert.equal(e.text('9001','Situação'),'Vinculado');
  assert.equal(e.text('9001','Estoque produto'),'14');
 });
+
+// M-813 (13/12/2026): excluir anúncio é de quem exclui produto na aba Produtos (o nível completo, administrador).
+// Quem vende vê a coluna da caixinha e o fim da barra como todos, mas apagados, com a dica; sem o botão Lixeira; e
+// a rota da lixeira não é das que o portão deixa passar.
+test('M-813: quem vende vê as caixinhas e a lixeira apagadas, sem o botão Lixeira; a rota da lixeira fica barrada',async()=>{
+ const e=await setup(),{d}=e;await e.aba('listings');
+ assert.equal(e.t.nivel(),'movimentacao');
+ const caixas=[...d.querySelectorAll('table.lst-grid tbody [data-lst-marca]')];
+ assert.ok(caixas.length>0&&caixas.every(c=>c.disabled&&/administrador/.test(c.title)),'toda caixinha apagada, com a dica');
+ const fim=d.querySelector('#anuncios-bar .catalog-bar-end');
+ assert.equal(fim.querySelector('[data-lst-marca-todos]').disabled,true);
+ assert.equal(fim.querySelector('[data-lst-excluir]').disabled,true);
+ assert.match(fim.querySelector('[data-lst-excluir]').title,/administrador/);
+ assert.equal(fim.querySelector('[data-lst-lixeira]'),null);
+ assert.match(fim.querySelector('[data-lst-count]').textContent,/^\d+ anúncios? · 0 selecionados$/);
+ for(const c of ['/api/anuncios-lixeira/excluir-varios','/api/anuncios-lixeira','/api/anuncios-lixeira/restaurar-varios'])assert.ok(!e.t.pode(c),c);
+ assert.equal(await e.t.pedir('/api/anuncios-lixeira/excluir-varios'),'barrado');
+ assert.ok(!e.caminhos().some(c=>c.startsWith('/api/anuncios-lixeira')),'nada da lixeira saiu');
+});

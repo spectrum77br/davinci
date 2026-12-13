@@ -91,7 +91,10 @@ const TAGS_DO_SERVIDOR=['.sp','.cd','.ra','.ci','.pi','.dv'];
 function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=null,products=null,excluidosNaCopia=[],flexAcesso=false}={}){
  const f={calls:[],tags,antigo,flexAcesso,holdTags:null,rows:rows||[...baseRows(filler),...(situacoes?situacaoRows():[]),...longRows(longos)],holdCodigos:null,holdExato:null,codigosFalha:null,motivos:{},captured:'2026-11-29T10:00:00Z',aviso:null,jobs:[],refs:[],virt:{},onPoll:null,
   contasResp:{contas:CONTAS.filter(c=>c.integration_id!=='i-am-kfa').map(c=>({...c,rotulo:`${c.conta} · ${c.plataforma_nome}`,leitor:'vincular',tem_leitor:true})),total:4,com_leitor:4,pode_atualizar:true,em_andamento:null},
-  atualizarResp:null,vincularResp:null,desfazerResp:null,umResp:null,aoAbrirResp:null,jobsAoAbrir:[]};
+  atualizarResp:null,vincularResp:null,desfazerResp:null,umResp:null,aoAbrirResp:null,jobsAoAbrir:[],
+  // M-813: a lixeira dos anúncios — f.lixRecusa (chave → motivo), f.lixDetalhe (chave → "vinculado"), o que está lá e o que
+  // a próxima releitura da cópia tira ou devolve.
+  lixRecusa:{},lixDetalhe:{},lixeira:[],lixPendente:[],lixVolta:[],lixFalha:null};
  f.key=anuncio=>f.rows.find(r=>r.anuncio===anuncio).chave_id;
  f.state={products:[
   {sku:'dg088.ci+a001.ci',name:'Kit DG088 + A001',kind:'simple',components:[],balances:[{depot:'geral',physical:'512',reserved:'0',available:'512'}]},
@@ -196,7 +199,10 @@ function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=nul
    const resp=exato&&f.exatoFalha?[503,{message:f.exatoFalha}]:[200,f.produtos(u.searchParams)];
    if(hold)await hold;return reply(...resp);
   }
-  if(u.pathname==='/api/erp-local/anuncios/releitura'&&method==='POST')return reply(202,{pedido_id:1,pedido_em:'2026-11-29T13:00:30Z',captured_at:f.captured});
+  if(u.pathname==='/api/erp-local/anuncios/releitura'&&method==='POST'){
+   if(f.lixPendente.length||f.lixVolta.length){f.rows=f.rows.filter(r=>!f.lixPendente.includes(r.chave_id)).concat(f.lixVolta);f.lixPendente=[];f.lixVolta=[];}
+   return reply(202,{pedido_id:1,pedido_em:'2026-11-29T13:00:30Z',captured_at:f.captured});
+  }
   if(u.pathname==='/api/erp-local/reference'){f.onPoll?.('reference');return reply(200,{configured:true,snapshot:{captured_at:f.refs.length>1?f.refs.shift():f.refs[0]||f.captured}});}
   if(u.pathname==='/api/anuncios/atualizar-contas/contas')return reply(200,f.contasResp);
   if(u.pathname==='/api/anuncios/atualizar-contas'&&method==='POST')return f.atualizarResp?reply(...f.atualizarResp):reply(201,{job_id:'J1',contas:body.integration_ids.length,com_leitor:body.integration_ids.length,ignoradas:0});
@@ -211,6 +217,22 @@ function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=nul
    return reply(200,{acao:'criado',vinculo:{id:'L9',product_id:item.id,integration_id:body.integration_id,external_id:body.external_id,variation_id:body.variation_id,stock:512,last_sync_status:'ok',last_sync_at:'2026-11-29T13:00:00Z',origem:'manual',produto_sku:item.sku,produto_nome:item.nome,produto_situacao:'A',situacao:'Vinculado',external_sku:item.sku,estoque_virtual_ligado:false,estoque_virtual:null,updated_at:'2026-11-29T13:00:00Z'},envio:{status:'ok',enviado:512},aviso:'A Magalu ainda não publicou este anúncio (BLOCKED): o estoque vai assim mesmo.',avisos:[]});
   }
   if(u.pathname==='/api/vinculos/manual/desfazer'&&method==='POST')return reply(200,f.desfazerResp||{acao:'desfeito_a_mao',vinculo:null,situacao:'Sem vínculo',desfeito_a_mao:true,envio:null,estoque_no_anuncio:1222,aviso:null,avisos:['O Flex para de mandar esta variação.']});
+  // M-813: o contrato da M-550 (so_conferir dá o detalhe ou a recusa de cada um; depois, excluidos/recusados/notas).
+  if(u.pathname==='/api/anuncios-lixeira/excluir-varios'&&method==='POST'){
+   if(f.lixFalha)return reply(503,{detail:{message:f.lixFalha}});
+   const ids=body.ids.map(String),nome=id=>{const x=f.rows.find(y=>y.chave_id===id);return x?[x.anuncio,x.variacao].filter(Boolean).join(' · '):id;};
+   const recusados=ids.filter(id=>id in f.lixRecusa).map(id=>({id,nome:nome(id),motivo:f.lixRecusa[id]})),ok=ids.filter(id=>!(id in f.lixRecusa));
+   if(body.so_conferir)return reply(200,{detalhes:Object.fromEntries(ok.map(id=>[id,f.lixDetalhe[id]||'sem vínculo'])),recusados});
+   for(const id of ok){const x=f.rows.find(y=>y.chave_id===id);if(x)f.lixeira.unshift({id:`LX-${x.anuncio}`,chave_id:id,integration_id:x.integration_id,plataforma:x.plataforma,conta:x.conta,anuncio:x.anuncio,variacao:x.variacao||'',sku:x.sku_anuncio,titulo:x.nome_anuncio,excluido_em:'2026-12-13T05:00:00Z',excluido_por:'Eduardo',linha:x});}
+   f.lixPendente.push(...ok);
+   return reply(200,{excluidos:ok,recusados,notas:[]});
+  }
+  if(u.pathname==='/api/anuncios-lixeira'&&method==='GET')return reply(200,{itens:f.lixeira.map(({linha,...x})=>x),total:f.lixeira.length});
+  if(u.pathname==='/api/anuncios-lixeira/restaurar-varios'&&method==='POST'){
+   const ids=body.ids.map(String),volta=f.lixeira.filter(x=>ids.includes(x.id));
+   f.lixeira=f.lixeira.filter(x=>!ids.includes(x.id));f.lixVolta.push(...volta.map(x=>x.linha));
+   return reply(200,{restaurados:volta.map(x=>x.id),recusados:[],notas:[]});
+  }
   const virtual=u.pathname.match(/^\/api\/product-links\/([^/]+)\/estoque-virtual$/);
   if(virtual){
    const id=virtual[1],v=f.virt[id]||{ligado:false,numero:null};
@@ -234,14 +256,15 @@ async function setupCom(f,{prazo=0}={}){
  w.fetch=(url,options)=>f.handle(url,options);
  // Um eval só: o const/let do alto dos arquivos não é visto de um segundo eval. A ponte (só do teste)
  // encurta os prazos do Atualizar e manda reler a lista.
- w.eval(code+'\n;window.__anuTeste={description:anuProdutoNome,excelValue:anuExcelValue,tempos:atualizarTempos,reler(){anuKey=null;anuRender();},aoVivo:itens=>stockChangesApply(itens),estado:()=>refresh()};');
+ w.eval(code+'\n;window.__anuTeste={description:anuProdutoNome,excelValue:anuExcelValue,tempos:atualizarTempos,reler(){anuKey=null;anuRender();},aoVivo:itens=>stockChangesApply(itens),estado:()=>refresh(),marcar:ids=>{anuMarcar(ids,true);anuRender();}};');
  await settle();
  d.querySelector('nav [data-page=products]').click();
  const e={dom,w,d,f};
  e.listings=async()=>{d.querySelector('[data-products-view=listings]').click();await settle();};
- e.headers=()=>[...d.querySelectorAll('table.lst-grid thead th')].map(th=>th.textContent);
+ // M-813: a 1ª coluna (32px, cabeçalho vazio) é a da caixinha: fora dos cabeçalhos, mas conta na posição da célula.
+ e.headers=()=>[...d.querySelectorAll('table.lst-grid thead th:not(.lst-check)')].map(th=>th.textContent);
  e.row=anuncio=>d.querySelector(`tr[data-lst-row="${f.key(anuncio)}"]`);
- e.cell=(anuncio,label)=>{const i=e.headers().indexOf(label);assert.ok(i>=0,'coluna à vista: '+label);return e.row(anuncio).children[i];};
+ e.cell=(anuncio,label)=>{const i=e.headers().indexOf(label);assert.ok(i>=0,'coluna à vista: '+label);return e.row(anuncio).children[i+1];};
  e.text=(anuncio,label)=>e.cell(anuncio,label).textContent;
  // A Situação de uma linha: o valor e, no "Nada a vincular", o motivo escrito embaixo (null sem ele).
  e.situacao=anuncio=>{const td=e.cell(anuncio,'Situação');return [td.firstChild.textContent,td.querySelector('[data-lst-motivo]')?.textContent??null];};
@@ -284,7 +307,7 @@ test('M-162: tabs in A–Z open on Produtos; Produto x Anúncio has its own tab;
  assert.deepEqual([...bar.querySelectorAll(':scope > .catalog-bar-filter > button, :scope > button')].map(b=>b.textContent.trim()),['Plataforma','Contas','Equipes','Layout','Excel','Atualizar']);
  assert.ok(bar.querySelector('[data-atualizar-menu]').classList.contains('catalog-bar-primary'),'Atualizar azul');
  assert.equal(bar.querySelectorAll('[data-atualizar-menu] svg').length,2,'Atualizar com a seta');
- assert.equal(bar.querySelector('[data-lst-count]').textContent,'7 anúncios');
+ assert.equal(bar.querySelector('[data-lst-count]').textContent,'7 anúncios · 0 selecionados');
  // Saíram título e frase, Situação, Pesquisar, Ver ocultos, Vincular, Sincronizar e Organizar.
  for(const gone of ['#listings-filter','[data-listings-refresh]','[data-listings-link]','[data-listings-organize]','[data-homolog-sync]','#content .panel h2'])assert.equal(d.querySelector(gone),null,gone);
  // De volta a Produtos: a mesma barra de antes.
@@ -308,7 +331,7 @@ test('M-162: Plataforma (only with an account), Contas (one name, with search) a
  // Nada marcado = nenhum anúncio, sem perguntar ao ERP.
  const asked=e.lists().length;
  d.querySelector('[data-lst-none=plataforma]').click();await settle();
- assert.equal(e.lists().length,asked);assert.equal(d.querySelector('[data-lst-count]').textContent,'0 anúncios');
+ assert.equal(e.lists().length,asked);assert.equal(d.querySelector('[data-lst-count]').textContent,'0 anúncios · 0 selecionados');
  assert.match(d.querySelector('table.lst-grid tbody').textContent,/Nenhum anúncio nesta seleção/);
  d.querySelector('[data-lst-all=plataforma]').click();await settle();
  assert.equal(e.last().plataforma,undefined);
@@ -345,7 +368,7 @@ test('M-162: Plataforma (only with an account), Contas (one name, with search) a
 test('M-162: Layout with the 12 columns (9 open), remembered in this browser, and Filtrar on eight of them (M-274: the two codes)',async()=>{
  const e=await setup(),d=e.d,w=e.w;await e.listings();
  assert.deepEqual(e.headers(),['Plataforma','Conta','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação']);
- assert.equal(d.querySelector('table.lst-grid').style.minWidth,'1240px');
+ assert.equal(d.querySelector('table.lst-grid').style.minWidth,'1312px');
  d.querySelector('[data-lst-menu=layout]').click();
  const rows=[...d.querySelectorAll('[data-lst-layout-row]')];
  assert.deepEqual(rows.map(r=>r.querySelector('label').textContent),['Plataforma','Conta','Equipe','Anúncio','Anúncio variação','Nome do anúncio','Descrição do produto','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação']);
@@ -354,7 +377,7 @@ test('M-162: Layout with the 12 columns (9 open), remembered in this browser, an
  assert.deepEqual([...d.querySelectorAll('[data-lst-menu-box=layout] > .catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar','Ordem original']);
  e.change(d.querySelector('[data-lst-column=equipe]'),true);
  assert.deepEqual(e.headers().slice(0,3),['Plataforma','Conta','Equipe']);
- assert.equal(d.querySelector('table.lst-grid').style.minWidth,'1312px');
+ assert.equal(d.querySelector('table.lst-grid').style.minWidth,'1384px');
  assert.equal(JSON.parse(w.localStorage.getItem('erp.produtos2.anuncios.colunas')).equipe,true);
  assert.ok(d.querySelector('[data-lst-menu-box=layout]'),'o menu continua aberto');
  // Estoque anúncio: Negativo / Positivo / Zerado e, à parte, Com / Sem virtual.
@@ -390,7 +413,7 @@ test('M-162: Layout with the 12 columns (9 open), remembered in this browser, an
  assert.equal(e.headers().length,12);
  // As larguras do pedido no CSS.
  const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
- for(const rule of ['.lst-grid .lst-col-plataforma,.lst-grid .lst-col-conta{width:110px}','.lst-grid .lst-col-equipe{width:72px}','.lst-grid .lst-col-anuncio,.lst-grid .lst-col-variacao{width:140px}','.lst-grid .lst-col-nome_anuncio,.lst-grid .lst-col-nome_produto{width:240px}','.lst-grid .lst-col-sku_anuncio,.lst-grid .lst-col-sku_produto{width:200px}','.lst-grid .lst-col-estoque_anuncio,.lst-grid .lst-col-estoque_produto{width:110px}','.lst-grid .lst-col-situacao{width:120px}','.lst-grid>thead>tr>th{background:rgb(243,244,246);text-align:center}'])assert.ok(css.includes(rule),rule);
+ for(const rule of ['.lst-grid .lst-col-plataforma,.lst-grid .lst-col-conta{width:110px}','.lst-grid .lst-col-equipe{width:72px}','.lst-grid .lst-col-anuncio,.lst-grid .lst-col-variacao{width:140px}','.lst-grid .lst-col-nome_anuncio,.lst-grid .lst-col-nome_produto{width:240px}','.lst-grid .lst-col-sku_anuncio,.lst-grid .lst-col-sku_produto{width:200px}','.lst-grid .lst-col-estoque_anuncio,.lst-grid .lst-col-estoque_produto{width:110px}','.lst-grid .lst-col-situacao{width:160px}','.lst-grid>thead>tr>th{background:rgb(243,244,246);text-align:center}'])assert.ok(css.includes(rule),rule);
  // Lembrado neste navegador: outra tela com o mesmo armazenamento abre com a Equipe.
  const saved=w.localStorage.getItem('erp.produtos2.anuncios.colunas');
  const again=await setup();again.w.localStorage.setItem('erp.produtos2.anuncios.colunas',saved);
@@ -450,7 +473,7 @@ test('M-162: order from the server and 100 per page with Anterior / Próxima',as
  assert.deepEqual(e.anuncios().slice(0,4),['B0FW5VDY42','dg088-ci-a001-ci','MLB777','MLB5556040565'],'Plataforma, Conta, Nome do anúncio');
  assert.equal(d.querySelector('.lst-pager span').textContent,'1–100 de 157');
  assert.ok(d.querySelector('[data-lst-page="-1"]').disabled);
- assert.equal(d.querySelector('[data-lst-count]').textContent,'157 anúncios');
+ assert.equal(d.querySelector('[data-lst-count]').textContent,'157 anúncios · 0 selecionados');
  d.querySelector('[data-lst-page="1"]').click();await settle();
  assert.equal(e.last().offset,'100');
  assert.equal(d.querySelector('.lst-pager span').textContent,'101–157 de 157');
@@ -772,14 +795,15 @@ test('M-162: typing in the bar search never loses letters when the list answer r
 test('M-162: the table is exactly as wide as the visible columns, so the px of the request hold on a wide screen',async()=>{
  const e=await setup(),d=e.d;await e.listings();
  const table=()=>d.querySelector('table.lst-grid');
- // A Situação tem 120 (eram 100) desde 30/11: "Nada a vincular" não cabia inteiro em 100.
- assert.equal(table().style.width,'1240px','as 9 que abrem: 110+110+140+140+200+200+110+110+120');
- assert.equal(table().style.minWidth,'1240px');
+ // A Situação tem 160 desde 13/12 (M-812/M-813: "Produto não encontrado" não cabia inteiro em 120; 120 era desde 30/11, quando
+ // "Nada a vincular" não cabia em 100).
+ assert.equal(table().style.width,'1312px','a caixinha (32) e as 9 que abrem: 110+110+140+140+200+200+110+110+160');
+ assert.equal(table().style.minWidth,'1312px');
  d.querySelector('[data-lst-menu=layout]').click();
  e.change(d.querySelector('[data-lst-column=equipe]'),true);
- assert.equal(table().style.width,'1312px','mais a Equipe (72)');
+ assert.equal(table().style.width,'1384px','mais a Equipe (72)');
  e.change(d.querySelector('[data-lst-column=nome_anuncio]'),true);e.change(d.querySelector('[data-lst-column=nome_produto]'),true);
- assert.equal(table().style.width,'1792px','as 12 colunas');
+ assert.equal(table().style.width,'1864px','as 12 colunas e a caixinha');
  // Nenhuma coluna: a tabela da frase "Marque ao menos uma coluna no Layout." ocupa a moldura.
  d.querySelector('[data-lst-layout-none]').click();await settle();
  assert.equal(table().style.width,'');
@@ -836,7 +860,7 @@ test('M-163: Vincular and Desfazer say when the stock was not sent to the store 
 const FORA_DA_LISTA=[['MLB8001','Anúncio encerrado na loja'],['B0EXCLUIDO',null],['9002',null]];
 test('Situação (M-812): "Produto não encontrado" and "Nada a vincular" stay out of the list with a discreet line that counts each; Mostrar sets the Situação filter to both (Voltar à lista undoes); only "Nada a vincular" has a motivo',async()=>{
  const e=await setup({situacoes:true}),d=e.d;await e.listings();
- const fora=()=>d.querySelector('[data-lst-fora]'),count=()=>d.querySelector('[data-lst-count]').textContent,busca=()=>d.querySelector('#anuncios-bar [name=query]');
+ const fora=()=>d.querySelector('[data-lst-fora]'),count=()=>d.querySelector('[data-lst-count]').textContent.split(' · ')[0],busca=()=>d.querySelector('#anuncios-bar [name=query]');
  const so=()=>d.querySelector('[data-lst-so-fora]'),layout=()=>d.querySelector('[data-lst-menu=layout]');
  // Sem o filtro de Situação: os três fora da lista, contados numa linha sob a barra, cada grupo com o seu nome.
  assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});
@@ -907,7 +931,7 @@ test('Situação (M-812): "Produto não encontrado" and "Nada a vincular" stay o
   assert.equal(e.text(anuncio,'Código do produto'),'Vincular');
  }
  assert.doesNotMatch(d.querySelector('table.lst-grid').textContent,/Bling/);
- // O motivo cabe na coluna de 120: a célula quebra a linha em vez de cortar com "…".
+ // O motivo cabe na coluna de 160: a célula quebra a linha em vez de cortar com "…".
  const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
  for(const rule of ['.lst-grid>tbody>tr>td.lst-motivo{white-space:normal}','.lst-grid .lst-motivo>.lst-mark{display:block;white-space:normal}'])assert.ok(css.includes(rule),rule);
  assert.equal(d.querySelectorAll('table.lst-grid .badge').length,0,'Situação sem cor');
@@ -1039,7 +1063,7 @@ test('Situação 30/11: the Excel follows the list and brings the Motivo beside 
 test('Situação 30/11 (M-812): the boxes say what the list shows — "Produto não encontrado" and "Nada a vincular" open unchecked, and the five checked list (and export) everything',async()=>{
  const e=await setup({situacoes:true}),d=e.d,w=e.w;await e.listings();
  w.eval('xlsxDownload=(name,bytes)=>{window.__planilha={name,bytes};}');
- const fora=()=>d.querySelector('[data-lst-fora]'),count=()=>d.querySelector('[data-lst-count]').textContent,layout=()=>d.querySelector('[data-lst-menu=layout]');
+ const fora=()=>d.querySelector('[data-lst-fora]'),count=()=>d.querySelector('[data-lst-count]').textContent.split(' · ')[0],layout=()=>d.querySelector('[data-lst-menu=layout]');
  const boxes=()=>[...d.querySelectorAll('[data-lst-layout-box=situacao] input')].map(i=>i.checked);
  const TODAS='sem_vinculo,vinculado,anuncio_desativado,produto_nao_encontrado,nada_a_vincular';
  // Como abre: nada vai ao ERP, o Layout apagado, "Filtrar" (não "Filtro ligado") e as duas caixas de fora desmarcadas.
@@ -1200,7 +1224,7 @@ test('Situação 30/11 (2ª leva): the hidden group is "Nada a vincular" (new ke
  e.f.rows.push(...segundaLevaRows());
  await e.listings();
  w.eval('xlsxDownload=(name,bytes)=>{window.__planilha={name,bytes};}');
- const fora=()=>d.querySelector('[data-lst-fora]'),so=()=>d.querySelector('[data-lst-so-fora]'),count=()=>d.querySelector('[data-lst-count]').textContent;
+ const fora=()=>d.querySelector('[data-lst-fora]'),so=()=>d.querySelector('[data-lst-so-fora]'),count=()=>d.querySelector('[data-lst-count]').textContent.split(' · ')[0];
  const pop=()=>d.querySelector('[data-lst-pop=vincular]'),tela=()=>d.querySelector('.anuncios-list').textContent;
  // Como abre: nada ao ERP; os três "Nada a vincular" e os dois "Produto não encontrado" (M-812) fora, contados.
  assert.deepEqual(e.last(),{estoque_de_venda:'1',offset:'0',limit:'100'});
@@ -1372,7 +1396,7 @@ const comCss=e=>{const st=e.d.createElement('style');st.textContent=['style.css'
 test('M-274 item 1: "Código do anúncio" e "Código do produto" no cabeçalho, no Layout, no Excel e no Vincular; as chaves e a busca da barra não mudam',async()=>{
  const e=await setup(),d=e.d;await e.listings();
  assert.deepEqual(e.headers(),['Plataforma','Conta','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação']);
- assert.deepEqual([...d.querySelectorAll('table.lst-grid thead th')].slice(4,6).map(th=>th.dataset.column),['sku_anuncio','sku_produto']);
+ assert.deepEqual([...d.querySelectorAll('table.lst-grid thead th[data-column]')].slice(4,6).map(th=>th.dataset.column),['sku_anuncio','sku_produto']);
  assert.equal(d.querySelector('#anuncios-bar [name=query]').placeholder,'Buscar por SKU ou descrição...');
  assert.equal(e.text('111','Código do produto'),'x1.ci · SKU diferente');
  e.cell('dg088-ci-a001-ci','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
@@ -1839,7 +1863,7 @@ test('M-467: Situação between Conta and Equipe on the 2nd page — table, widt
  assert.match(pagina,/^101/);
  await e.leva('situacao','equipe');
  assert.deepEqual(e.headers(),['Plataforma','Conta','Situação','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto']);
- assert.equal(e.row(linha).children[2].textContent,situacao);assert.equal(d.querySelectorAll('table.lst-grid col')[2].className,'lst-col-situacao');
+ assert.equal(e.row(linha).children[3].textContent,situacao);assert.equal(d.querySelectorAll('table.lst-grid col')[3].className,'lst-col-situacao');
  assert.deepEqual([d.querySelector('.lst-pager span').textContent,e.anuncios(),e.f.calls.length,d.querySelector('table.lst-grid').style.width],[pagina,linhas,leituras,largura]);
  assert.deepEqual(e.menu(),SITUACAO_DEPOIS_DA_CONTA);assert.equal(w.localStorage.getItem(ORDEM),JSON.stringify(SITUACAO_DEPOIS_DA_CONTA));
  assert.deepEqual([w.localStorage.getItem('erp.produtos2.produto_anuncio.colunas_ordem'),w.localStorage.getItem('erp.produtos2.anuncios.colunas')],[null,null]);
@@ -1871,7 +1895,7 @@ test('08/12: Anúncios — a column is dragged by its own header in the table; t
  const e=await ordemPagina(),{d,w}=e,leva=arrastaTh(w,d);
  const ths=()=>[...d.querySelectorAll('table.lst-grid thead th[data-lst-ordem-th]')],cols=()=>ths().map(t=>t.getAttribute('data-lst-ordem-th'));
  const antes=cols(),menu=e.menu(),leituras=e.f.calls.length;
- assert.ok(antes.length>2);assert.deepEqual(antes,[...d.querySelectorAll('table.lst-grid thead th')].map(t=>t.dataset.column),'todas as colunas se movem');
+ assert.ok(antes.length>2);assert.deepEqual(antes,[...d.querySelectorAll('table.lst-grid thead th[data-column]')].map(t=>t.dataset.column),'todas as colunas se movem');
  await leva(ths()[2],ths()[0]);
  assert.deepEqual(cols(),[antes[2],antes[0],antes[1],...antes.slice(3)]);
  assert.deepEqual(JSON.parse(w.localStorage.getItem(ORDEM)),antesDe(menu,antes[2],antes[0]));assert.deepEqual(e.menu(),antesDe(menu,antes[2],antes[0]));
@@ -1883,7 +1907,7 @@ test('M-467: the new stock finds the cell in the new place; "Ordem original" cle
  await e.leva('estoque_produto','plataforma');assert.equal(e.headers()[0],'Estoque produto');
  // M-710: o número novo vem do servidor, no state seguinte (o ao vivo não muda mais o Estoque produto).
  e.f.state.products.find(p=>p.sku==='DG054.SP').balances=prod('x',90).balances;await w.__anuTeste.estado();await settle(20);
- assert.deepEqual([...e.row('B0GXCF869N').children].slice(0,2).map(td=>td.textContent),['260','Amazon']);
+ assert.deepEqual([...e.row('B0GXCF869N').children].slice(1,3).map(td=>td.textContent),['260','Amazon']);
  const ordem=w.localStorage.getItem(ORDEM);assert.ok(ordem);
  for(const b of ['none','all']){d.querySelector(`[data-lst-layout-${b}]`).click();assert.deepEqual([w.localStorage.getItem(ORDEM),e.menu()[0]],[ordem,'estoque_produto']);}
  e.change(e.caixa('equipe'),false);const colunas=w.localStorage.getItem('erp.produtos2.anuncios.colunas'),leituras=e.f.calls.length;
@@ -1936,7 +1960,7 @@ test('M-658: Anúncios — the Descrição do produto is the current name of the
  // A largura: o maior nome do cadastro (mesmo sem anúncio na página) no lugar dos 240px; as outras como estavam.
  assert.ok(desc>240);
  assert.equal(table().querySelector('col.lst-col-nome_produto').style.width,`${desc}px`);
- assert.equal(table().style.width,`${1792-72-240+desc}px`,'as 11 colunas à vista (sem a Equipe), com o Descrição do produto maior');
+ assert.equal(table().style.width,`${32+40+1792-72-240+desc}px`,'as 11 colunas à vista (sem a Equipe), com o Descrição do produto maior');
  assert.equal(table().style.minWidth,table().style.width);
  assert.equal(css(d.querySelector('[data-lst-frame]')).overflowX,'auto');
 });
@@ -2030,7 +2054,7 @@ test('M-710: Filtrar — ESTOQUE FLEX and FLEX in A–Z with checkboxes and one 
  const e=await setup({...flexDados(),flexAcesso:true}),d=e.d;await e.listings();
  // Item 6: Busca | Plataforma | Contas | Equipes | Filtrar | Layout | Excel | Atualizar | "N anúncios".
  assert.deepEqual(barraBotoes(d),['Plataforma','Contas','Equipes','Filtrar','Layout','Excel','Atualizar']);
- assert.equal(d.querySelector('[data-lst-count]').textContent,'6 anúncios');
+ assert.equal(d.querySelector('[data-lst-count]').textContent,'6 anúncios · 0 selecionados');
  const filtrar=()=>d.querySelector('[data-lst-menu=filtrar]'),box=()=>d.querySelector('[data-lst-menu-box=filtrar]');
  const caixas=()=>[...box().querySelectorAll('label')].map(l=>[l.querySelector('input').dataset.lstOption,l.textContent,l.querySelector('input').checked]);
  assert.equal(filtrar().classList.contains('is-filtered'),false);assert.equal(filtrar().getAttribute('aria-haspopup'),'true');
@@ -2065,11 +2089,11 @@ test('M-710: Filtrar — ESTOQUE FLEX and FLEX in A–Z with checkboxes and one 
  // Limpar: nada marcado = nenhum anúncio, sem perguntar ao ERP; Marcar todas volta (os dois grupos).
  const pedidos=e.lists().length;
  d.querySelector('[data-lst-filtrar-none]').click();await settle();
- assert.equal(e.lists().length,pedidos);assert.equal(d.querySelector('[data-lst-count]').textContent,'0 anúncios');
+ assert.equal(e.lists().length,pedidos);assert.equal(d.querySelector('[data-lst-count]').textContent,'0 anúncios · 0 selecionados');
  assert.ok(caixas().every(c=>!c[2]));assert.equal(d.activeElement,d.querySelector('[data-lst-filtrar-none]'));
  d.querySelector('[data-lst-filtrar-all]').click();await settle();
  assert.deepEqual([e.last().flex,e.last().estoque_flex],[undefined,undefined]);assert.ok(caixas().every(c=>c[2]));
- assert.equal(filtrar().classList.contains('is-filtered'),false);assert.equal(d.querySelector('[data-lst-count]').textContent,'6 anúncios');
+ assert.equal(filtrar().classList.contains('is-filtered'),false);assert.equal(d.querySelector('[data-lst-count]').textContent,'6 anúncios · 0 selecionados');
  // Esc fecha e o foco volta ao botão.
  e.key(d.activeElement,'Escape');assert.equal(box(),null);assert.equal(d.activeElement,filtrar());
 });
@@ -2256,4 +2280,137 @@ test('M-814: ao abrir a aba, o vínculo dos já lidos é pedido ao servidor UMA 
  assert.equal(e2.posts('/api/erp-local/anuncios/releitura').length,1);
  assert.ok(e2.d.querySelector('[data-atualizar-faixa]').hidden,'sem faixa');
  assert.equal(e2.notice(),'','sem aviso');
+});
+
+// ─── M-813 (13/12/2026): marcar e excluir anúncios, só do DaVinci, com lixeira ─────────────────────
+const marca=(d,chave)=>d.querySelector(`[data-lst-marca="${chave}"]`);
+const fimDaBarra=d=>{
+ const fim=d.querySelector('#anuncios-bar .catalog-bar-end');
+ return {fim,todos:fim.querySelector('[data-lst-marca-todos]'),lixo:fim.querySelector('[data-lst-excluir]'),lixeira:fim.querySelector('[data-lst-lixeira]'),conta:fim.querySelector('[data-lst-count]').firstChild.textContent,limpar:fim.querySelector('[data-lst-marca-limpar]')};
+};
+test('M-813: a 1ª coluna (32px, cabeçalho vazio) com a caixinha; o fim da barra — Selecionar todos (a página), a lixeira apagada sem nada marcado e "N anúncios · N selecionados"; a marcação vale entre páginas e sai com ×, busca e filtro',async()=>{
+ const e=await setup({filler:120}),{d,w}=e;await e.listings();
+ const th=d.querySelector('table.lst-grid thead th');
+ assert.ok(th.classList.contains('lst-check'));assert.equal(th.textContent,'');
+ assert.equal(d.querySelector('table.lst-grid col').className,'lst-col-marca');
+ const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
+ assert.match(css,/\.lst-grid \.lst-col-marca\{width:32px\}/);
+ const linhas=()=>[...d.querySelectorAll('table.lst-grid tbody tr[data-lst-row]')];
+ assert.ok(linhas().every(tr=>tr.children[0].querySelector('input[type=checkbox][data-lst-marca]')),'a caixinha em toda linha');
+ let b=fimDaBarra(d);
+ assert.equal(b.fim.querySelector('label.catalog-bar-check').textContent,'Selecionar todos');
+ assert.equal(b.todos.checked,false);assert.equal(b.lixo.disabled,true);assert.equal(b.lixo.getAttribute('aria-label'),'Excluir selecionados');
+ assert.equal(b.conta,'127 anúncios · 0 selecionados');assert.equal(b.limpar,null);assert.ok(b.lixeira,'o botão Lixeira (quem pode excluir)');
+ // A ordem do fim, como na aba Produtos: Selecionar todos, a lixeira, (Lixeira) e a contagem.
+ assert.deepEqual([...b.fim.children].map(x=>x.matches('label')?'todos':x.dataset.lstExcluir!==undefined?'lixo':x.dataset.lstLixeira!==undefined?'lixeira':'conta'),['todos','lixo','lixeira','conta']);
+ const [a,c]=linhas().map(tr=>tr.dataset.lstRow);
+ e.change(marca(d,a),true);await settle();e.change(marca(d,c),true);await settle();
+ b=fimDaBarra(d);assert.equal(b.conta,'127 anúncios · 2 selecionados');assert.equal(b.lixo.disabled,false);assert.ok(b.limpar);assert.equal(b.todos.checked,false);
+ assert.equal(marca(d,a).checked,true,'redesenhou marcada');
+ // Selecionar todos: as 100 linhas que a página mostra; de novo, desmarca as da página.
+ e.change(fimDaBarra(d).todos,true);await settle();
+ assert.equal(fimDaBarra(d).conta,'127 anúncios · 100 selecionados');assert.equal(fimDaBarra(d).todos.checked,true);
+ assert.ok(linhas().every(tr=>tr.children[0].firstChild.checked));
+ d.querySelector('[data-lst-page="1"]').click();await settle();
+ assert.equal(fimDaBarra(d).conta,'127 anúncios · 100 selecionados','a marcação vale entre páginas');assert.equal(fimDaBarra(d).todos.checked,false);
+ e.change(linhas()[0].children[0].firstChild,true);await settle();
+ assert.equal(fimDaBarra(d).conta,'127 anúncios · 101 selecionados');
+ d.querySelector('[data-lst-page="-1"]').click();await settle();
+ e.change(fimDaBarra(d).todos,false);await settle();
+ assert.equal(fimDaBarra(d).conta,'127 anúncios · 1 selecionado');
+ fimDaBarra(d).limpar.click();await settle();
+ assert.equal(fimDaBarra(d).conta,'127 anúncios · 0 selecionados');assert.equal(fimDaBarra(d).lixo.disabled,true);
+ // A busca e um filtro limpam a marcação (a lista é outra).
+ e.change(linhas()[0].children[0].firstChild,true);await settle();
+ const busca=d.querySelector('#anuncios-bar [name=query]');e.type(busca,'Z filler 00');await wait(300);await settle();
+ assert.match(fimDaBarra(d).conta,/ · 0 selecionados$/);
+ e.change(linhas()[0].children[0].firstChild,true);await settle();assert.match(fimDaBarra(d).conta,/ · 1 selecionado$/);
+ d.querySelector('[data-lst-menu=plataforma]').click();e.change(e.option('plataforma','amazon'),false);await settle();
+ assert.match(fimDaBarra(d).conta,/ · 0 selecionados$/);
+ assert.equal(e.posts('/api/anuncios-lixeira/excluir-varios').length,0,'marcar não pede nada');
+});
+test('M-813: Excluir — confere, pergunta "Excluir N anúncios? Saem só do DaVinci; o anúncio na loja não muda.", exclui só os que podem; o recusado fica marcado com o motivo embaixo da Situação; as linhas somem e a cópia é relida',async()=>{
+ const e=await setup(),{d,f}=e;await e.listings();
+ const [k1,k2,k3]=['MLB5556040565','dg088-ci-a001-ci','333'].map(f.key);
+ f.lixRecusa[k1]='vinculado — desvincule antes';
+ for(const k of [k1,k2,k3]){e.change(marca(d,k),true);await settle();}
+ assert.equal(fimDaBarra(d).conta,'7 anúncios · 3 selecionados');
+ fimDaBarra(d).lixo.click();await settle();
+ const dlg=()=>d.getElementById('anuncio-delete-dialog');
+ assert.ok(dlg());assert.equal(dlg().querySelector('h2').textContent,'Excluir selecionados');
+ const [conf]=e.posts('/api/anuncios-lixeira/excluir-varios');
+ assert.deepEqual(conf.body,{ids:[k1,k2,k3],so_conferir:true});
+ assert.equal(dlg().querySelector('[data-lst-lix-pergunta]').textContent,'Excluir 2 anúncios? Saem só do DaVinci; o anúncio na loja não muda.');
+ assert.equal(dlg().querySelector('[data-lst-lix-vinculados]'),null,'nenhum vinculado entre os que saem');
+ const tabela=[...dlg().querySelectorAll('.p2-lix-tabela tbody tr')].map(tr=>[...tr.children].map(td=>td.textContent));
+ assert.deepEqual(tabela,[['MLB5556040565','atlas','vinculado — desvincule antes']]);
+ assert.match(dlg().textContent,/Este não pode ser excluído e continua marcado/);
+ dlg().querySelector('[data-lst-lix-excluir]').click();await settle(12);
+ const real=e.posts('/api/anuncios-lixeira/excluir-varios')[1];
+ assert.deepEqual(real.body.ids,[k2,k3],'só os que podem');assert.deepEqual(real.body.confirmados,[k2,k3]);
+ assert.equal(dlg().querySelector('[data-lst-lix-resultado]').textContent,'2 anúncios saíram do DaVinci e foram para a lixeira. A loja não mudou.');
+ assert.ok(e.posts('/api/erp-local/anuncios/releitura').length>=1,'a cópia é relida');
+ await settle(12);
+ assert.deepEqual(e.anuncios().includes('dg088-ci-a001-ci')||e.anuncios().includes('333'),false,'as que saíram somem');
+ assert.ok(e.anuncios().includes('MLB5556040565'));
+ assert.equal(marca(d,k1).checked,true,'a recusada continua marcada');
+ assert.equal(e.cell('MLB5556040565','Situação').querySelector('[data-lst-nao-saiu]').textContent,'Não saiu: vinculado — desvincule antes');
+ assert.equal(fimDaBarra(d).conta,'5 anúncios · 1 selecionado');
+ // Desmarcar tira o motivo.
+ e.change(marca(d,k1),false);await settle();
+ assert.equal(e.cell('MLB5556040565','Situação').querySelector('[data-lst-nao-saiu]'),null);
+ // O Atualizar seguinte (a cópia relida de novo) não as traz de volta.
+ e.w.__anuTeste.reler();await settle(12);
+ assert.equal(e.anuncios().includes('333'),false);
+});
+test('M-813: a frase dos vinculados, nenhum que possa sair, o teto de 1.000 e o DaVinci fora',async()=>{
+ const e=await setup({filler:5}),{d,f}=e;await e.listings();
+ const [k1,k2]=['MLB5556040565','22499563693'].map(f.key);
+ f.lixDetalhe[k1]='vinculado';
+ e.change(marca(d,k1),true);await settle();fimDaBarra(d).lixo.click();await settle();
+ const dlg=()=>d.getElementById('anuncio-delete-dialog');
+ assert.equal(dlg().querySelector('[data-lst-lix-vinculados]').textContent,'1 deles está vinculado: o DaVinci para de mandar estoque para ele.');
+ dlg().querySelector('[data-dialog-close]').click();await settle();
+ f.lixDetalhe[k2]='vinculado';e.change(marca(d,k2),true);await settle();fimDaBarra(d).lixo.click();await settle();
+ assert.equal(dlg().querySelector('[data-lst-lix-pergunta]').textContent,'Excluir 2 anúncios? Saem só do DaVinci; o anúncio na loja não muda.');
+ assert.equal(dlg().querySelector('[data-lst-lix-vinculados]').textContent,'2 deles estão vinculados: o DaVinci para de mandar estoque para eles.');
+ dlg().querySelector('[data-dialog-close]').click();await settle();
+ // Nenhum pode: a lista das recusas e só Fechar.
+ f.lixRecusa[k1]=f.lixRecusa[k2]='vinculado — desvincule antes';
+ fimDaBarra(d).lixo.click();await settle();
+ assert.match(dlg().textContent,/Nenhum dos marcados pode ser excluído:/);assert.equal(dlg().querySelector('[data-lst-lix-excluir]'),null);
+ dlg().querySelector('.form-footer [data-dialog-close]').click();await settle();
+ // O DaVinci fora: a janela diz e oferece tentar de novo; nada saiu.
+ f.lixFalha='O DaVinci não respondeu agora.';fimDaBarra(d).lixo.click();await settle();
+ assert.match(dlg().textContent,/O DaVinci não respondeu agora\./);assert.ok(dlg().querySelector('[data-lst-lix-de-novo]'));
+ dlg().querySelector('.p2-lix-fechar').click();await settle();
+ // Mais de 1.000 marcados: o aviso e nenhum pedido.
+ const antes=e.posts('/api/anuncios-lixeira/excluir-varios').length;
+ e.w.__anuTeste.marcar(Array.from({length:1001},(_,i)=>`x|ml|${i}|`));await settle();
+ assert.equal(fimDaBarra(d).conta,'12 anúncios · 1.003 selecionados');
+ fimDaBarra(d).lixo.click();await settle();
+ assert.equal(e.posts('/api/anuncios-lixeira/excluir-varios').length,antes);assert.equal(dlg(),null);
+ assert.match(e.notice(),/Marque até 1\.000 anúncios por vez \(1\.003 marcados\)\. Nada foi excluído\./);
+});
+test('M-813: a Lixeira mostra os excluídos e Restaurar devolve o anúncio à lista',async()=>{
+ const e=await setup(),{d,f}=e;await e.listings();
+ const k=f.key('333');
+ e.change(marca(d,k),true);await settle();fimDaBarra(d).lixo.click();await settle();
+ d.querySelector('#anuncio-delete-dialog [data-lst-lix-excluir]').click();await settle(12);
+ d.querySelector('#anuncio-delete-dialog .p2-lix-fechar').click();await settle(12);
+ assert.equal(e.anuncios().includes('333'),false);
+ fimDaBarra(d).lixeira.click();await settle(8);
+ const dlg=()=>d.getElementById('anuncio-lixeira-dialog');
+ assert.equal(dlg().querySelector('h2').textContent,'Lixeira dos anúncios');
+ const linhas=[...dlg().querySelectorAll('.p2-lix-tabela tbody tr')].map(tr=>[...tr.children].slice(1).map(td=>td.textContent));
+ assert.deepEqual(linhas,[['Shopee','Atlas','333','—','pel.sp','13/12/2026, 02:00','Eduardo']]);
+ const rest=dlg().querySelector('[data-lst-lixeira-restaurar]');assert.equal(rest.disabled,true);
+ e.change(dlg().querySelector('[data-lst-lixeira-item]'),true);await settle();
+ assert.equal(rest.textContent,'Restaurar (1)');assert.equal(rest.disabled,false);
+ rest.click();await settle(12);
+ assert.deepEqual(e.posts('/api/anuncios-lixeira/restaurar-varios').map(c=>c.body),[{ids:['LX-333']}]);
+ assert.equal(dlg().querySelector('[data-lst-lixeira-resultado]').textContent,'1 anúncio voltou ao DaVinci.');
+ assert.ok(dlg().querySelector('[data-lst-lixeira-vazia]'),'a lixeira ficou vazia');
+ await settle(12);
+ assert.ok(e.anuncios().includes('333'),'a linha voltou à lista');
 });
