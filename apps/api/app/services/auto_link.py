@@ -1050,7 +1050,12 @@ async def _link_via_listings(
 
     await session.commit()
     if coletor is not None:
-        coletor.terminar(completa=error is None and leitura_inteira(client), erro=error)
+        completa = leitura_inteira(client)
+        if coletor.parcial and not completa:
+            # M-815 "Anúncios novos": leu todas as páginas pedidas (só os mudados). O coletor
+            # fecha como incompleta com o motivo da leitura parcial (nada vira "sumiu").
+            completa = getattr(client, "paginas_ate_o_fim", False) is True
+        coletor.terminar(completa=error is None and completa, erro=error)
     if skipped:
         logger.info(
             "auto_link_skipped_rows",

@@ -589,15 +589,23 @@ async def test_ml_grava_mas_nao_marca_sumiu_ate_a_conferencia(db: AsyncSession, 
 
 @pytest.mark.asyncio
 async def test_plataforma_fora_da_etapa_nao_grava_nem_embrulha(db: AsyncSession, user: User):
-    """Item 6 (por etapas): fora de PLATAFORMAS_COLETA o coletor não abre
-    leitura e o cliente sai do `espelhar` como entrou."""
+    """Item 6 (por etapas): fora de PLATAFORMAS_COLETA o coletor não grava
+    variação e o cliente sai do `espelhar` como entrou. M-815 (13/12/2026): a
+    leitura dela ganha só a linha da `listing_leituras` (a hora e o resultado),
+    com os números em 0."""
     assert P.TIKTOK not in av.PLATAFORMAS_COLETA
     integ = await _integ(db, user, P.TIKTOK)
     leitor = _Leitor([_item("P1", "S1")])
     async with coletor_de_leitura(integ.id, integ.platform, origem="vincular") as col:
         assert col.espelhar(leitor) is leitor
+        col.terminar(completa=True)
+    assert col.resumo()["leitura_id"] is None
     assert await _variacoes(db, integ.id) == {}
-    assert await _leituras(db, integ.id) == []
+    leituras = await _leituras(db, integ.id)
+    assert len(leituras) == 1
+    assert leituras[0]["origem"] == "vincular"
+    assert leituras[0]["resultado"] == "lida_inteira"
+    assert leituras[0]["lidas"] == 0
 
 
 @pytest.mark.asyncio

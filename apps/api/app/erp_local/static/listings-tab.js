@@ -549,7 +549,7 @@ function anuForaVoltar(){
  lstFilterChanged(anuTab,anuOpt('data-lst-menu','layout'));
 }
 function listingsPage(){
- anuLeveGarantir();anuEnsure();
+ anuLeveGarantir();anuEnsure();anuVincularAoAbrir();
  const d=anuData,cols=anuVisibleColumns();
  const aviso=d?.copia?.aviso?`<p class="lst-aviso" role="note">${esc(d.copia.aviso)}</p>`:'';
  const erro=anuError?`<p class="lst-erro" role="alert">${esc(anuError)} <button type="button" class="lst-link" data-lst-retry>Tentar de novo</button></p>`:'';
@@ -608,6 +608,16 @@ async function anuExcel(){
 // result.em_leitura); POST /api/erp-local/anuncios/releitura; GET /api/erp-local/reference até o
 // snapshot.captured_at passar do finished_at do job ("Lendo a cópia do DaVinci…"); então fn().
 // Os cliques (data-atualizar-…) são tratados aqui; anunciosAfterRender ajusta o menu na janela.
+// M-815 (Harry 12/12/2026), SÓ na aba Anúncios (ATUALIZAR_NOVO; a Produto x Anúncio fica com o menu de
+// antes até o Eduardo decidir): o menu tem 330px e as opções, nesta ordem, "Um anúncio" (marcada; o
+// campo do número → POST /api/anuncios/atualizar-um, na hora, mesmo com outra leitura em andamento),
+// "Anúncios novos · todas as contas" (modo novos), "Por conta" (cada conta com a hora da última leitura:
+// "lida hoje 10:25", "lida 11/12 10:04" ou "nunca lida"), "Geral" e "Só vincular · sem ler a loja" (modo
+// so_vincular, só nas contas que guardam os anúncios lidos), com a dica de cada uma embaixo. O aviso do
+// fim: "N lidos · N novos · N vinculados · N continuam sem vínculo" e as contas com erro e o motivo.
+// M-814 item 2: ao abrir a aba, POST /api/anuncios/vincular-ao-abrir em silêncio (o servidor decide:
+// chave desligada, quem só vê, há menos de 10 min ou outra rodada = nada); começou e criou vínculo = a
+// lista relê sozinha quando a cópia nova chegar.
 const atualizarTempos={tarefa:2000,copia:3000,copiaMax:5*60*1000};
 const ATUALIZAR_KEY='erp.produtos2.atualizar',atualizarVisiveis={},atualizarOuvintes={};
 let atualizarAberto='',atualizarMenu=null,atualizarSeq=0,atualizarRetomado=false;
@@ -617,7 +627,7 @@ function atualizarElegiveis(escopo){
  const pode=new Map((atualizarMenu?.contas?.contas||[]).map(c=>[String(c.integration_id),c])),out=new Map();
  for(const v of atualizarVisiveis[escopo]||[]){
   const id=String(v?.integration_id??''),c=pode.get(id);if(!c||out.has(id))continue;
-  out.set(id,{id,rotulo:`${String(v.conta??c.conta??'').trim()} · ${anuPlataformaNome(v.plataforma??c.plataforma,v.plataforma_nome,c.plataforma_nome)}`});
+  out.set(id,{id,rotulo:`${String(v.conta??c.conta??'').trim()} · ${anuPlataformaNome(v.plataforma??c.plataforma,v.plataforma_nome,c.plataforma_nome)}`,lida:c.ultima_lida||null});
  }
  return [...out.values()].sort((a,b)=>a.rotulo.localeCompare(b.rotulo,'pt-BR'));
 }
@@ -628,7 +638,49 @@ function atualizarBotao(escopo,visiveis){
  const open=atualizarAberto===escopo;
  return `<div class="catalog-bar-filter" data-atualizar-wrap="${esc(escopo)}"><button type="button" class="catalog-bar-button catalog-bar-primary" data-atualizar-menu="${esc(escopo)}" aria-haspopup="true" aria-expanded="${open}" title="Ler os anúncios das contas e vincular pelo SKU">${catalogBarIcons.refresh}<span data-atualizar-rotulo>${atualizarRotulo()}</span>${catalogBarIcons.down}</button>${open?atualizarMenuHtml(escopo):''}</div>`;
 }
+const ATUALIZAR_NOVO=new Set(['anuncios']);
+const atualizarNovo=escopo=>ATUALIZAR_NOVO.has(escopo);
+const ATUALIZAR_DICAS={um:'Lê só esse anúncio e já vincula, em segundos. Roda mesmo com outra leitura em andamento.',novos:'Lê só o que foi criado ou mudou na loja desde a última leitura de cada conta, e já vincula.',por_conta:'Lê tudo das contas marcadas e já vincula. Pode levar alguns minutos por conta.',geral:'Lê tudo de todas as contas e já vincula.',so_vincular:'Vincula pelo código os anúncios já lidos que estão sem vínculo. Não lê a loja; leva segundos.'};
+const ATUALIZAR_NUMERO='Número do anúncio (MLB, ASIN ou ID)';
+// "lida hoje 10:25" / "lida 11/12 10:04" / "nunca lida" (hora deste computador).
+function atualizarLidaTexto(lida){
+ const t=Date.parse(lida?.terminou_em||lida?.iniciou_em||'');
+ if(!Number.isFinite(t))return {texto:'nunca lida',nunca:true};
+ const d=new Date(t),hoje=new Date(),dd=n=>String(n).padStart(2,'0'),hora=`${dd(d.getHours())}:${dd(d.getMinutes())}`;
+ const mesmoDia=d.getFullYear()===hoje.getFullYear()&&d.getMonth()===hoje.getMonth()&&d.getDate()===hoje.getDate();
+ return {texto:mesmoDia?`lida hoje ${hora}`:`lida ${dd(d.getDate())}/${dd(d.getMonth()+1)} ${hora}`,nunca:false};
+}
+// As contas de cada opção que lê ou vincula em todas: "Anúncios novos" = todas as que a pessoa pode
+// atualizar e têm leitor; "Só vincular" = as que guardam os anúncios lidos (ML, Shopee, Amazon).
+function atualizarContasDoModo(escopo,modo){
+ const todas=(atualizarMenu?.contas?.contas||[]).map(c=>({...c,id:String(c.integration_id)}));
+ if(modo==='novos')return todas.filter(c=>c.tem_leitor);
+ if(modo==='so_vincular')return todas.filter(c=>c.guarda_variacoes);
+ const eleg=atualizarElegiveis(escopo);
+ return modo==='por_conta'?eleg.filter(c=>atualizarMenu?.marcadas?.has(c.id)):eleg;
+}
+function atualizarMenuNovoHtml(escopo){
+ const m=atualizarMenu||{},d=m.contas,eleg=atualizarElegiveis(escopo),marcadas=eleg.filter(c=>m.marcadas?.has(c.id)),name=`atualizar-modo-${esc(escopo)}`;
+ const n=m.carregando?'…':qty(eleg.length);
+ const radio=(v,t)=>`<label class="catalog-bar-line"><input type="radio" name="${name}" value="${v}" data-atualizar-modo="${esc(escopo)}" ${m.modo===v?'checked':''}>${t}</label>`;
+ const numero=m.modo==='um'?`<label class="lst-menu-search lst-atualizar-numero"><input type="text" data-atualizar-numero="${esc(escopo)}" data-lst-focus="atualizar-numero" value="${esc(m.numero||'')}" maxlength="80" placeholder="${ATUALIZAR_NUMERO}" aria-label="${ATUALIZAR_NUMERO}" autocomplete="off" spellcheck="false"></label>`:'';
+ const lista=m.modo==='por_conta'?`<div class="catalog-bar-options lst-atualizar-contas">${eleg.map(c=>{const l=atualizarLidaTexto(c.lida);return `<label><input type="checkbox" data-atualizar-conta="${esc(c.id)}" ${m.marcadas.has(c.id)?'checked':''}><span class="lst-atualizar-conta">${esc(c.rotulo)}</span><span class="lst-atualizar-lida${l.nunca?' is-nunca':''}" data-atualizar-lida="${esc(c.id)}">${esc(l.texto)}</span></label>`;}).join('')||'<p class="catalog-bar-note">Nenhuma conta visível para atualizar.</p>'}</div>`:'';
+ const notas=[];
+ if(m.carregando)notas.push(['nota','Carregando as contas…']);
+ if(m.erro)notas.push(['erro',m.erro]);
+ if(d&&!d.pode_atualizar)notas.push(['erro','Você pode ver, mas não atualizar: falta a permissão de editar Produtos.']);
+ // "Um anúncio" roda mesmo com outra leitura em andamento; as outras esperam a rodada acabar.
+ if(m.modo!=='um'){
+  if(atualizarEstado.fase)notas.push(['nota','Já tem uma atualização sua em andamento (a faixa acima mostra).']);
+  else if(d?.em_andamento)notas.push(['erro',d.em_andamento.message||'Já tem outra rodada em andamento. Tente quando terminar.']);
+ }
+ const alvo=m.modo==='um'?String(m.numero||'').trim():atualizarContasDoModo(escopo,m.modo).length;
+ const livre=m.modo==='um'||(!atualizarEstado.fase&&!d?.em_andamento);
+ const pode=!m.carregando&&!m.enviando&&!!d&&!!d.pode_atualizar&&livre&&!!alvo;
+ return `<div class="catalog-bar-menu lst-menu lst-menu-right lst-atualizar lst-atualizar-novo" data-atualizar-box="${esc(escopo)}" role="group" aria-label="O que atualizar"><div class="catalog-bar-menu-title">O que atualizar</div><p class="catalog-bar-note">Lê os anúncios na loja. No fim de toda leitura, vincula sozinho pelo código.</p><div role="radiogroup" aria-label="O que atualizar">${radio('um','Um anúncio')}${numero}${radio('novos','Anúncios novos · todas as contas')}${radio('por_conta',`Por conta · ${qty(marcadas.length)} ${marcadas.length===1?'marcada':'marcadas'}`)}${lista}${radio('geral',`Geral · todas as visíveis (${n} ${eleg.length===1?'conta':'contas'})`)}${radio('so_vincular','Só vincular · sem ler a loja')}</div><p class="catalog-bar-note" data-atualizar-dica>${esc(ATUALIZAR_DICAS[m.modo]||'')}</p>${notas.map(([k,t])=>`<p class="${k==='erro'?'lst-erro':'catalog-bar-note'}"${k==='erro'?' role="alert"':''}>${esc(t)}</p>`).join('')}<div class="catalog-bar-menu-foot"><span></span><button type="button" class="catalog-bar-button catalog-bar-primary" data-atualizar-go="${esc(escopo)}" ${pode?'':'disabled'}>${m.enviando?(m.modo==='um'?'Lendo…':'Enviando…'):'Atualizar'}</button></div></div>`;
+}
 function atualizarMenuHtml(escopo){
+ if(atualizarNovo(escopo))return atualizarMenuNovoHtml(escopo);
  const m=atualizarMenu||{},d=m.contas,eleg=atualizarElegiveis(escopo),marcadas=eleg.filter(c=>m.marcadas?.has(c.id)),name=`atualizar-modo-${esc(escopo)}`;
  const n=m.carregando?'…':qty(eleg.length);
  const radio=(v,t)=>`<label class="catalog-bar-line"><input type="radio" name="${name}" value="${v}" data-atualizar-modo="${esc(escopo)}" ${m.modo===v?'checked':''}>${t}</label>`;
@@ -644,7 +696,7 @@ function atualizarMenuHtml(escopo){
 }
 async function atualizarAbrir(escopo){
  const seq=++atualizarSeq;
- atualizarAberto=escopo;atualizarMenu={seq,modo:'geral',marcadas:new Set(),contas:null,carregando:true,erro:'',enviando:false};
+ atualizarAberto=escopo;atualizarMenu={seq,modo:atualizarNovo(escopo)?'um':'geral',numero:'',marcadas:new Set(),contas:null,carregando:true,erro:'',enviando:false};
  anuRender();
  let d=null,erro='';
  try{
@@ -654,7 +706,7 @@ async function atualizarAbrir(escopo){
  }catch(_){erro='Sem resposta do DaVinci. Tente de novo.';}
  if(atualizarMenu?.seq!==seq)return;
  Object.assign(atualizarMenu,{contas:d,erro,carregando:false});
- if(atualizarAberto===escopo)anuRender();
+ if(atualizarAberto===escopo){anuRender();if(atualizarMenu.modo==='um'&&!document.activeElement?.matches?.('input,textarea'))anuRefocus(`[data-atualizar-numero="${anuSel(escopo)}"]`);}
 }
 // Fecha sem redesenhar: o mesmo clique ainda segue para o que foi clicado fora do menu.
 function atualizarFechar(){
@@ -664,8 +716,10 @@ function atualizarFechar(){
  document.querySelectorAll('[data-atualizar-menu]').forEach(b=>b.setAttribute('aria-expanded','false'));
 }
 async function atualizarIr(escopo){
- const m=atualizarMenu;if(!m||m.enviando||atualizarEstado.fase)return;
- const eleg=atualizarElegiveis(escopo),ids=(m.modo==='geral'?eleg:eleg.filter(c=>m.marcadas.has(c.id))).map(c=>c.id);
+ const m=atualizarMenu;if(!m||m.enviando)return;
+ if(atualizarNovo(escopo)&&m.modo==='um'){atualizarUm(escopo);return;}
+ if(atualizarEstado.fase)return;
+ const ids=(atualizarNovo(escopo)?atualizarContasDoModo(escopo,m.modo):m.modo==='geral'?atualizarElegiveis(escopo):atualizarElegiveis(escopo).filter(c=>m.marcadas.has(c.id))).map(c=>c.id);
  if(!ids.length){m.erro='Marque ao menos uma conta para atualizar.';anuRender();return;}
  m.enviando=true;m.erro='';anuRender();
  try{
@@ -676,6 +730,67 @@ async function atualizarIr(escopo){
   atualizarSeguir(String(r.job_id),escopo);
  }catch(e){if(atualizarMenu===m){m.enviando=false;m.erro=e?.message||'O DaVinci não aceitou agora. Tente de novo.';}}
  anuRender();
+}
+// "Um anúncio": a resposta vem na hora (o vínculo já foi gravado). Não achou = o aviso fica no menu
+// (dá para corrigir o número); achou = o menu fecha, o aviso diz o que mudou e a lista relê sozinha
+// quando a cópia do DaVinci passar da hora da leitura.
+function atualizarUmTexto(r){
+ const contas=(Array.isArray(r.contas)?r.contas:[]).map(c=>`${String(c.conta??'').trim()} · ${anuPlataformaNome(c.plataforma)}`);
+ const partes=[plural(Number(r.lidos||0),'lido','lidos'),plural(Number(r.vinculados||0),'vinculado','vinculados')];
+ if(Number(r.ja_vinculados))partes.push(`${qty(Number(r.ja_vinculados))} já ${Number(r.ja_vinculados)===1?'vinculado':'vinculados'}`);
+ const sem=Number(r.sem_vinculo||0);partes.push(`${qty(sem)} ${sem===1?'continua':'continuam'} sem vínculo`);
+ let t=`Anúncio ${r.numero}${contas.length?` (${contas.join(', ')})`:''}: ${partes.join(' · ')}.`;
+ const erros=Array.isArray(r.erros)?r.erros:[];
+ if(erros.length)t+=` ${erros.length===1?'Conta com erro':'Contas com erro'}: ${erros.map(e=>`${String(e.conta??'').trim()} (${String(e.motivo??'erro').replace(/\.$/,'')})`).join('; ')}.`;
+ return t;
+}
+async function atualizarUm(escopo){
+ const m=atualizarMenu,numero=String(m?.numero||'').trim();if(!m||m.enviando)return;
+ if(!numero){m.erro='Digite o número do anúncio (MLB, ASIN ou ID).';anuRender();anuRefocus(`[data-atualizar-numero="${anuSel(escopo)}"]`);return;}
+ m.enviando=true;m.erro='';anuRender();
+ try{
+  const r=await davinciPost('/api/anuncios/atualizar-um',{numero});
+  if(!r.encontrado){
+   if(atualizarMenu===m){m.enviando=false;m.erro=r.message||'Anúncio não encontrado em nenhuma conta.';anuRender();anuRefocus(`[data-atualizar-numero="${anuSel(escopo)}"]`);}
+   return;
+  }
+  if(atualizarMenu===m)atualizarFechar();
+  message(`${atualizarUmTexto(r)} A lista relê sozinha em instantes.`,!!(r.erros||[]).length);
+  if(Number(r.lidos))atualizarRelerCopia(Date.parse(r.lido_em||'')||Date.now());
+ }catch(e){if(atualizarMenu===m){m.enviando=false;m.erro=e?.message||'O DaVinci não aceitou agora. Tente de novo.';}}
+ anuRender();
+}
+// Relê a lista quando a cópia do DaVinci passar de `fim` (ms): o "Um anúncio" e o vínculo de quando a
+// aba abre. Só lê (releitura do ERP e a hora da cópia), sem faixa nem aviso; uma espera por vez.
+let atualizarRelerSeq=0;
+async function atualizarRelerCopia(fim){
+ const seq=++atualizarRelerSeq,desde=Date.now();
+ const pronto=captured=>captured&&Date.parse(captured)>fim;
+ const terminar=()=>{if(seq===atualizarRelerSeq)for(const fn of Object.values(atualizarOuvintes))try{fn();}catch(_){}};
+ let captured=null;
+ try{const r=await fetch(anuRota('releitura'),{method:'POST',headers:{'Content-Type':'application/json','X-ERP-Local':'1'},body:'{}'});const d=await r.json().catch(()=>null);if(r.ok&&d)captured=d.captured_at||null;}catch(_){}
+ while(seq===atualizarRelerSeq&&!pronto(captured)&&Date.now()-desde<atualizarTempos.copiaMax){
+  await new Promise(ok=>setTimeout(ok,atualizarTempos.copia));
+  if(seq!==atualizarRelerSeq)return;
+  try{const r=await fetch(anuRota('copia'),{headers:{Accept:'application/json'}});const info=r.ok?await r.json().catch(()=>null):null;captured=info?.snapshot?.captured_at||captured;if(info&&state&&typeof info==='object'){state.reference=info;if(typeof updateReferenceAge==='function')updateReferenceAge();}}catch(_){}
+ }
+ terminar();
+}
+// M-814 item 2: uma vez por abertura da tela. Quem decide é o servidor; aqui só segue a tarefa em
+// silêncio e relê a lista se ela criou vínculo.
+let anuAoAbrirFeito=false;
+async function anuVincularAoAbrir(){
+ if(anuAoAbrirFeito)return;anuAoAbrirFeito=true;
+ let r=null;try{r=await davinciPost('/api/anuncios/vincular-ao-abrir',{});}catch(_){return;}
+ if(!r?.iniciado||!r.job_id)return;
+ const id=String(r.job_id),desde=Date.now();
+ while(Date.now()-desde<atualizarTempos.copiaMax){
+  await new Promise(ok=>setTimeout(ok,atualizarTempos.tarefa));
+  let job=null;try{const x=await fetch(`/api/jobs/${encodeURIComponent(id)}`,{credentials:'same-origin',headers:{Accept:'application/json'}});job=x.ok?await x.json().catch(()=>null):null;}catch(_){}
+  if(!job||!ATUALIZAR_FIM.includes(String(job.status)))continue;
+  if(Number(job.result?.vinculos_criados))atualizarRelerCopia(Date.parse(job.finished_at||'')||Date.now());
+  return;
+ }
 }
 // A tarefa continua no DaVinci se a tela recarregar: o id fica nesta aba do navegador para seguir.
 function atualizarRetomar(){
@@ -723,10 +838,22 @@ async function atualizarCopiaPasso(s){
  if(Date.now()-s.desde>=atualizarTempos.copiaMax){atualizarFim(s,{atrasada:true,captured});return;}
  setTimeout(()=>atualizarCopiaPasso(s),atualizarTempos.copia);
 }
+// M-815 item 5: "N lidos · N novos · N vinculados · N continuam sem vínculo" e as contas com erro
+// e o motivo de cada uma (o resultado das rodadas de depois da M-815 traz sem_vinculo).
+function atualizarResumoNovo(r){
+ const partes=[plural(Number(r.anuncios_lidos||0),'lido','lidos'),plural(Number(r.novos||0),'novo','novos'),plural(Number(r.vinculos_criados||0),'vinculado','vinculados')];
+ if(Number(r.vinculos_movidos))partes.push(plural(Number(r.vinculos_movidos),'movido','movidos'));
+ if(r.sem_vinculo!==null&&r.sem_vinculo!==undefined){const n=Number(r.sem_vinculo);partes.push(`${qty(n)} ${n===1?'continua':'continuam'} sem vínculo`);}
+ let t=`Atualizar terminou: ${partes.join(' · ')}.`;
+ const prob=Array.isArray(r.contas_com_problema)?r.contas_com_problema:[];
+ if(prob.length)t+=` ${prob.length===1?'Conta com erro':'Contas com erro'}: ${prob.map(c=>`${String(c.conta??'').trim()} · ${anuPlataformaNome(c.plataforma,c.plataforma_nome)} (${String(c.motivo||(c.resultado==='pulada'?'pulada':c.resultado==='nao_lida'?'não lida':'erro')).replace(/\.$/,'')})`).join('; ')}.`;
+ return t;
+}
 function atualizarResumo(job){
  const r=job?.result||{},contas=Number(r.contas??job?.total??0),feitas=Number(r.feitas??job?.processed??0);
  if(job?.status==='cancelled')return 'A atualização foi cancelada.';
  if(job?.status==='failed')return `A atualização não terminou: ${String(job.error||'erro no DaVinci').replace(/\.$/,'')}.`;
+ if('sem_vinculo' in r)return atualizarResumoNovo(r);
  const t=`Atualizar terminou: ${qty(feitas)} de ${plural(contas,'conta','contas')} · ${plural(Number(r.vinculos_criados||0),'vínculo criado','vínculos criados')} · ${plural(Number(r.vinculos_movidos||0),'movido','movidos')}.`;
  return r.aviso?`${t} ${r.aviso}`:job?.error?`${t} ${job.error}`:t;
 }
@@ -1075,7 +1202,7 @@ async function anuVirtualSave(pop,{enter=false,focus=enter}={}){
 // ─── Desenho, foco e eventos ─────────────────────────────────────────────────────────────────────
 // Redesenha mantendo o foco (e o cursor) onde a pessoa estava: um campo (data-lst-focus), uma caixa
 // de um menu ou um botão da aba. A resposta do ERP chega depois e redesenha de novo: o foco fica.
-const ANU_FOCUS_ATTRS=['data-lst-focus','data-lst-option','data-lst-cod','data-lst-column','data-lst-layout-filter','data-lst-all','data-lst-none','data-lst-filtrar-all','data-lst-filtrar-none','data-lst-layout-all','data-lst-layout-none','data-lst-ordem-original','data-lst-menu','data-lst-anchor','data-lst-page','data-lst-excel','data-lst-fora-mostrar','data-lst-fora-voltar','data-lst-vinc-item','data-atualizar-modo','data-atualizar-conta','data-atualizar-menu','data-atualizar-go'];
+const ANU_FOCUS_ATTRS=['data-lst-focus','data-lst-option','data-lst-cod','data-lst-column','data-lst-layout-filter','data-lst-all','data-lst-none','data-lst-filtrar-all','data-lst-filtrar-none','data-lst-layout-all','data-lst-layout-none','data-lst-ordem-original','data-lst-menu','data-lst-anchor','data-lst-page','data-lst-excel','data-lst-fora-mostrar','data-lst-fora-voltar','data-lst-vinc-item','data-atualizar-modo','data-atualizar-conta','data-atualizar-menu','data-atualizar-go','data-atualizar-numero'];
 function anuFocusOf(el){
  if(!el||el===document.body||!el.getAttribute)return '';
  const attr=ANU_FOCUS_ATTRS.find(a=>el.hasAttribute(a));if(!attr)return '';
@@ -1206,6 +1333,14 @@ document.addEventListener('input',e=>{
   anuTyping=setTimeout(()=>{if(tab.query()!==value)tab.search(value);},250);return;
  }
  if(t.matches('[data-lst-contas-q]')){anuContaBusca=t.value;anuRender();return;}
+ // O número do "Um anúncio": só o botão muda (sem redesenhar o menu a cada letra).
+ if(t.matches('[data-atualizar-numero]')&&atualizarMenu){
+  atualizarMenu.numero=t.value;const errou=!!atualizarMenu.erro;atualizarMenu.erro='';
+  if(errou){anuRender();return;}
+  const go=document.querySelector(`[data-atualizar-go="${anuSel(t.dataset.atualizarNumero)}"]`),d=atualizarMenu.contas;
+  if(go)go.disabled=!(t.value.trim()&&!atualizarMenu.carregando&&!atualizarMenu.enviando&&d?.pode_atualizar);
+  return;
+ }
  if(t.matches('[data-lst-cod-q]')&&anuCodigos[t.dataset.lstCodQ]){
   const key=t.dataset.lstCodQ,c=anuCodigos[key];c.busca=t.value;
   if(c.teto){c.teto=false;anuCodPaint(key);}
@@ -1235,6 +1370,7 @@ document.addEventListener('keydown',e=>{
  if(e.key!=='Enter')return;
  if(e.target.closest?.('[data-lst-pop="virtual"]')&&anuPop?.tipo==='virtual'){e.preventDefault();anuVirtualSave(anuPop,{enter:true});return;}
  if(e.target.matches?.('[data-lst-vinc-q]')&&anuPop?.tipo==='vincular'){e.preventDefault();if(!e.isComposing&&e.keyCode!==229)anuVincularEnter(anuPop,e.target.value);return;}
+ if(e.target.matches?.('[data-atualizar-numero]')){e.preventDefault();if(!e.isComposing&&e.keyCode!==229)atualizarIr(e.target.dataset.atualizarNumero);return;}
  if(e.target.matches?.('[data-lst-vinc-q],[data-lst-contas-q],[data-lst-cod-q]'))e.preventDefault();
 });
 // Rolar a lista (ou a página) fecha o menu da linha; rolar dentro do próprio menu, não. Logo depois de

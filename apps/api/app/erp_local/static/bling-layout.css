@@ -994,6 +994,16 @@ header .header-actions #product-edit-aviso.is-solto{position:fixed;z-index:95;to
 .catalog-bar .lst-menu-right{left:auto;right:0}
 .catalog-bar .lst-menu .lst-erro{margin:0;padding:2px 4px 6px}
 .catalog-bar .lst-atualizar-contas{max-height:216px}
+/* M-815: o menu novo do Atualizar da aba Anúncios (330px), o campo do "Um anúncio" e a hora da última
+   leitura à direita de cada conta do "Por conta" (11px, cinza; "nunca lida" em vermelho). */
+.catalog-bar .lst-atualizar-novo{width:330px}
+.catalog-bar .lst-atualizar-novo .lst-atualizar-numero{margin:2px 0 6px;padding:0 4px 0 28px}
+.catalog-bar .lst-atualizar-novo .lst-atualizar-numero input{padding:0 8px}
+.catalog-bar .lst-atualizar-novo .lst-atualizar-contas{margin:0 0 4px 24px}
+.catalog-bar .lst-atualizar-novo .lst-atualizar-contas label{display:flex;align-items:center;gap:8px}
+.catalog-bar .lst-atualizar-conta{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.catalog-bar .lst-atualizar-lida{flex:none;font-size:11px;line-height:14px;color:rgb(107,114,128)}
+.catalog-bar .lst-atualizar-lida.is-nunca{color:rgb(185,28,28)}
 .catalog-bar .lst-menu-search{position:relative;display:block;margin:0 0 6px;padding:0 4px}
 .catalog-bar .lst-menu-search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:rgb(107,114,128);pointer-events:none}
 .catalog-bar .lst-menu-search input,.lst-pop-search input{width:100%;max-width:none;min-width:0;height:28px;min-height:28px;margin:0;padding:0 8px 0 28px;border:1px solid rgb(229,231,235);border-radius:4px;background:#fff;color:rgb(15,23,42);font:inherit;font-size:12px;line-height:16px;box-shadow:none}

@@ -2091,6 +2091,8 @@ class ShopeeClient:
         (fica `revisao_lida=False`).
         """
         self.leitura_inteira = False
+        # M-815: leu todas as páginas PEDIDAS (no "só os novos" não é a conta inteira).
+        self.paginas_ate_o_fim = False
         self.revisao_lida = False
         self.itens_sem_modelos: list[dict] = []
         self._leitura_buraco = False
@@ -2136,9 +2138,8 @@ class ShopeeClient:
                 offset = int(resp.get("next_offset") or (offset + len(items)))
                 page_idx += 1
                 await asyncio.sleep(1.0)
-        self.leitura_inteira = (
-            not cortada and not self._leitura_buraco and update_time_from is None
-        )
+        self.paginas_ate_o_fim = not cortada and not self._leitura_buraco
+        self.leitura_inteira = self.paginas_ate_o_fim and update_time_from is None
 
     async def _ler_em_revisao(
         self, ao_ler: Callable[[dict], Awaitable[None]], *, page_size: int

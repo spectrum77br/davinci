@@ -561,7 +561,9 @@ class _Rodada:
             await self._carregar_desde()
 
     async def _carregar_desde(self) -> None:
-        """M-815 "Anúncios novos": o início da última leitura (inteira ou não) de cada conta."""
+        """M-815 "Anúncios novos": o início da última leitura que foi ATÉ O FIM de cada conta (a
+        inteira, ou a "só os novos" que terminou). Leitura cortada no meio não serve de marco (o
+        que ela não alcançou ficaria de fora); sem marco, a conta é lida inteira."""
         ids = [c.id for c in self.contas if c.pular is None]
         if not ids:
             return
@@ -573,10 +575,11 @@ class _Rodada:
                         "SELECT DISTINCT ON (integration_id) integration_id, iniciou_em"
                         f' FROM "{sc}".listing_leituras'
                         " WHERE integration_id = ANY(CAST(:ids AS uuid[]))"
-                        " AND resultado IN ('lida_inteira', 'incompleta')"
+                        " AND (resultado = 'lida_inteira'"
+                        " OR (resultado = 'incompleta' AND motivo = :parcial))"
                         " ORDER BY integration_id, iniciou_em DESC"
                     ),
-                    {"ids": [str(i) for i in ids]},
+                    {"ids": [str(i) for i in ids], "parcial": av.MOTIVO_PARCIAL},
                 )
             ).all()
         for integration_id, iniciou_em in rows:

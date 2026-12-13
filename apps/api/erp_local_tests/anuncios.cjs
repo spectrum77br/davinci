@@ -86,7 +86,7 @@ const TAGS_DO_SERVIDOR=['.sp','.cd','.ra','.ci','.pi','.dv'];
 function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=null,products=null,excluidosNaCopia=[],flexAcesso=false}={}){
  const f={calls:[],tags,antigo,flexAcesso,holdTags:null,rows:rows||[...baseRows(filler),...(situacoes?situacaoRows():[]),...longRows(longos)],holdCodigos:null,holdExato:null,codigosFalha:null,motivos:{},captured:'2026-11-29T10:00:00Z',aviso:null,jobs:[],refs:[],virt:{},onPoll:null,
   contasResp:{contas:CONTAS.filter(c=>c.integration_id!=='i-am-kfa').map(c=>({...c,rotulo:`${c.conta} · ${c.plataforma_nome}`,leitor:'vincular',tem_leitor:true})),total:4,com_leitor:4,pode_atualizar:true,em_andamento:null},
-  atualizarResp:null,vincularResp:null,desfazerResp:null};
+  atualizarResp:null,vincularResp:null,desfazerResp:null,umResp:null,aoAbrirResp:null,jobsAoAbrir:[]};
  f.key=anuncio=>f.rows.find(r=>r.anuncio===anuncio).chave_id;
  f.state={products:[
   {sku:'dg088.ci+a001.ci',name:'Kit DG088 + A001',kind:'simple',components:[],balances:[{depot:'geral',physical:'512',reserved:'0',available:'512'}]},
@@ -193,6 +193,10 @@ function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=nul
   if(u.pathname==='/api/anuncios/atualizar-contas/contas')return reply(200,f.contasResp);
   if(u.pathname==='/api/anuncios/atualizar-contas'&&method==='POST')return f.atualizarResp?reply(...f.atualizarResp):reply(201,{job_id:'J1',contas:body.integration_ids.length,com_leitor:body.integration_ids.length,ignoradas:0});
   if(u.pathname==='/api/jobs/J1'){f.onPoll?.('job');return reply(200,f.jobs.length>1?f.jobs.shift():f.jobs[0]);}
+  // M-815 "Um anúncio" e M-814 "ao abrir a aba" (sem resposta marcada: a chave desligada).
+  if(u.pathname==='/api/anuncios/atualizar-um'&&method==='POST')return f.umResp?reply(...(typeof f.umResp==='function'?f.umResp(body):f.umResp)):reply(200,{numero:body.numero,plataforma:'ml',contas_procuradas:2,encontrado:false,lidos:0,vinculados:0,criados_sem_tag:0,ja_vinculados:0,sem_vinculo:0,contas:[],erros:[],message:'Anúncio não encontrado em nenhuma conta.',lido_em:null});
+  if(u.pathname==='/api/anuncios/vincular-ao-abrir'&&method==='POST')return reply(...(f.aoAbrirResp||[200,{iniciado:false,motivo:'desligado',job_id:null}]));
+  if(u.pathname==='/api/jobs/J-ABRIR'){f.onPoll?.('job-abrir');return reply(200,f.jobsAoAbrir.length>1?f.jobsAoAbrir.shift():f.jobsAoAbrir[0]);}
   if(u.pathname==='/api/vinculos/manual'&&method==='POST'){
    if(f.vincularResp)return reply(...f.vincularResp);
    const item=CATALOGO.find(i=>i.id===body.product_id);
@@ -483,10 +487,14 @@ test('M-162: Atualizar geral — the visible accounts the person can mark, follo
  assert.match(menu().textContent,/O que atualizar/);assert.match(menu().textContent,/Carregando as contas…/);
  await settle();
  const contas=e.f.calls.find(c=>c.path==='/api/anuncios/atualizar-contas/contas');assert.equal(contas.credentials,'same-origin');
- assert.deepEqual([...menu().querySelectorAll('.catalog-bar-note')].map(p=>p.textContent),['Ler os anúncios das contas e vincular pelo SKU.','Pode levar alguns minutos por conta; roda uma leitura por vez.']);
+ // M-815: o texto de cima, as cinco opções (Um anúncio já marcada) e a dica da opção marcada.
+ assert.deepEqual([...menu().querySelectorAll('.catalog-bar-note')].map(p=>p.textContent),['Lê os anúncios na loja. No fim de toda leitura, vincula sozinho pelo código.','Lê só esse anúncio e já vincula, em segundos. Roda mesmo com outra leitura em andamento.']);
  const modes=[...menu().querySelectorAll('[data-atualizar-modo]')];
- assert.deepEqual(modes.map(r=>r.parentElement.textContent),['Geral · todas as visíveis (4 contas)','Por conta · 0 marcadas'],'a kfa é visível, mas não vem em /contas');
- assert.ok(modes[0].checked,'Geral já marcada');
+ assert.deepEqual(modes.map(r=>r.parentElement.textContent),['Um anúncio','Anúncios novos · todas as contas','Por conta · 0 marcadas','Geral · todas as visíveis (4 contas)','Só vincular · sem ler a loja'],'a kfa é visível, mas não vem em /contas');
+ assert.ok(modes[0].checked,'Um anúncio já marcada');
+ assert.ok(menu().querySelector('[data-atualizar-go]').disabled,'sem número, o botão espera');
+ e.change(menu().querySelector('[data-atualizar-modo][value=geral]'),true);
+ assert.equal(menu().querySelector('[data-atualizar-dica]').textContent,'Lê tudo de todas as contas e já vincula.');
  const go=menu().querySelector('[data-atualizar-go]');assert.equal(go.disabled,false);
  go.click();await settle();
  const post=e.posts('/api/anuncios/atualizar-contas');
@@ -523,7 +531,8 @@ test('M-162: Atualizar por conta — only the marked accounts; 409 shows the DaV
  assert.equal(d.querySelector('[data-lst-menu-box]'),null,'um menu aberto por vez');
  assert.match(menu().textContent,/Geral · todas as visíveis \(2 contas\)/);
  e.change(menu().querySelector('[data-atualizar-modo][value=por_conta]'),true);
- assert.deepEqual([...menu().querySelectorAll('[data-atualizar-conta]')].map(i=>[i.parentElement.textContent,i.checked]),[['Atlas · Shopee',false],['barbosa · Shopee',false]],'conta · plataforma, A–Z, nenhuma marcada');
+ assert.equal(menu().querySelector('[data-atualizar-dica]').textContent,'Lê tudo das contas marcadas e já vincula. Pode levar alguns minutos por conta.');
+ assert.deepEqual([...menu().querySelectorAll('[data-atualizar-conta]')].map(i=>[i.parentElement.querySelector('.lst-atualizar-conta').textContent,i.checked]),[['Atlas · Shopee',false],['barbosa · Shopee',false]],'conta · plataforma, A–Z, nenhuma marcada');
  assert.ok(menu().querySelector('[data-atualizar-go]').disabled);
  e.change(menu().querySelector('[data-atualizar-conta="i-sh-barbosa"]'),true);
  assert.match(menu().textContent,/Por conta · 1 marcada/);
@@ -539,7 +548,14 @@ test('M-162: Atualizar por conta — only the marked accounts; 409 shows the DaV
  // Outra rodada em andamento ou sem a permissão de editar: o botão fica cinza, com o motivo.
  e.f.contasResp={...e.f.contasResp,em_andamento:{job_id:'X',message:'Já tem o Atualizar por conta rodando, de ana, desde 13:10. Tente quando terminar.'}};
  d.querySelector('[data-atualizar-menu]').click();await settle();
- assert.ok(menu().querySelector('[data-atualizar-go]').disabled);assert.match(menu().textContent,/de ana, desde 13:10/);
+ // M-815: o "Um anúncio" roda mesmo assim; as opções que leem ou vinculam em massa esperam.
+ assert.doesNotMatch(menu().textContent,/de ana, desde 13:10/);
+ e.type(menu().querySelector('[data-atualizar-numero]'),'MLB8094781938');
+ assert.equal(menu().querySelector('[data-atualizar-go]').disabled,false);
+ for(const modo of ['novos','geral','so_vincular']){
+  e.change(menu().querySelector(`[data-atualizar-modo][value=${modo}]`),true);
+  assert.ok(menu().querySelector('[data-atualizar-go]').disabled,modo);assert.match(menu().textContent,/de ana, desde 13:10/);
+ }
  d.body.click();assert.equal(menu(),null,'clique fora fecha');
  e.f.contasResp={...e.f.contasResp,em_andamento:null,pode_atualizar:false};
  d.querySelector('[data-atualizar-menu]').click();await settle();
@@ -2077,4 +2093,115 @@ test('Prévia 144: renamed in the cadastro, the newest reading wins on Anúncios
  d.querySelector('[data-lst-menu=plataforma]').click();
  assert.deepEqual(e.menuLabels(),['Amazon','Magalu','Meli','Shopee'],'o filtro com o mesmo nome das células, A–Z');
  assert.ok(e.option('plataforma','ml'),'a opção continua pelo código');
+});
+
+// ─── M-815 (Harry 12/12/2026): o menu novo do Atualizar ──────────────────────────────────────────
+const UM_ACHOU={numero:'MLB8094781938',plataforma:'ml',contas_procuradas:2,encontrado:true,lidos:2,vinculados:1,criados_sem_tag:0,ja_vinculados:0,sem_vinculo:1,contas:[{integration_id:'i-ml-atlas',conta:'atlas',plataforma:'ml',variacoes:2,guardadas:2,vinculados:1,ja_vinculados:0,sem_vinculo:1,mudancas:[]}],erros:[],message:null,lido_em:'2026-11-29T13:00:00Z'};
+
+test('M-815: Um anúncio — vem marcado com o campo do número; Enter lê na hora (mesmo com outra rodada), o aviso diz o que mudou e a lista relê quando a cópia chega; não achou fica no menu',async()=>{
+ const e=await setup(),d=e.d,w=e.w;await e.listings();
+ Object.assign(w.__anuTeste.tempos,{tarefa:10,copia:10});
+ e.f.contasResp={...e.f.contasResp,em_andamento:{job_id:'X',message:'Já tem o Geral rodando, de ana, desde 13:10. Tente quando terminar.'}};
+ d.querySelector('[data-atualizar-menu]').click();await settle();
+ const menu=()=>d.querySelector('[data-atualizar-box]'),campo=()=>menu().querySelector('[data-atualizar-numero]');
+ assert.ok(menu().querySelector('[data-atualizar-modo][value=um]').checked);
+ assert.equal(campo().getAttribute('placeholder'),'Número do anúncio (MLB, ASIN ou ID)');
+ assert.equal(campo().getAttribute('aria-label'),'Número do anúncio (MLB, ASIN ou ID)');
+ assert.equal(d.activeElement,campo(),'o foco vai para o número');
+ assert.ok(menu().classList.contains('lst-atualizar-novo'),'o menu de 330px');
+ // Não achou: o aviso fica no menu, com o número para corrigir.
+ e.type(campo(),' mlb999 ');
+ e.key(campo(),'Enter');await settle();
+ assert.deepEqual(e.posts('/api/anuncios/atualizar-um').map(p=>p.body),[{numero:'mlb999'}]);
+ assert.equal(e.posts('/api/anuncios/atualizar-um')[0].credentials,'same-origin');
+ assert.ok(menu(),'o menu continua aberto');
+ assert.equal(menu().querySelector('.lst-erro').textContent,'Anúncio não encontrado em nenhuma conta.');
+ assert.equal(campo().value,' mlb999 ');
+ // Achou: o menu fecha, o aviso diz o que mudou e a lista relê depois da cópia nova.
+ e.f.umResp=[200,UM_ACHOU];
+ e.f.refs=['2026-11-29T12:00:00Z','2026-11-29T13:00:30Z'];
+ const listasAntes=e.lists().length;
+ e.type(campo(),'MLB8094781938');
+ assert.equal(menu().querySelector('.lst-erro'),null,'digitar apaga o aviso');
+ menu().querySelector('[data-atualizar-go]').click();await settle();
+ assert.equal(menu(),null,'o menu fecha');
+ assert.equal(e.notice(),'Anúncio MLB8094781938 (atlas · ML): 2 lidos · 1 vinculado · 1 continua sem vínculo. A lista relê sozinha em instantes.');
+ await until(()=>e.lists().length>listasAntes,'a lista relida');
+ assert.equal(e.posts('/api/erp-local/anuncios/releitura').length,1);
+ // Não abriu tarefa nem a faixa: o Um anúncio não entra na trava de massa.
+ assert.equal(e.posts('/api/anuncios/atualizar-contas').length,0);
+ assert.ok(d.querySelector('[data-atualizar-faixa]').hidden);
+ assert.equal(e.f.calls.filter(c=>c.path==='/api/jobs/J1').length,0);
+ // Conta com erro: diz qual e o motivo.
+ e.f.umResp=[200,{...UM_ACHOU,erros:[{conta:'dream',motivo:'RuntimeError: 401 token.'}]}];
+ d.querySelector('[data-atualizar-menu]').click();await settle();
+ e.type(campo(),'MLB8094781938');menu().querySelector('[data-atualizar-go]').click();await settle();
+ assert.match(e.notice(),/Conta com erro: dream \(RuntimeError: 401 token\)\./);
+ // Número que o DaVinci não reconhece: a mensagem dele.
+ e.f.umResp=[400,{detail:{code:'numero_invalido',message:'Não reconheci esse número. Use o MLB do Mercado Livre, o ASIN da Amazon ou o ID.'}}];
+ d.querySelector('[data-atualizar-menu]').click();await settle();
+ e.type(campo(),'??');menu().querySelector('[data-atualizar-go]').click();await settle();
+ assert.match(menu().querySelector('.lst-erro').textContent,/Não reconheci esse número/);
+});
+
+test('M-815: Por conta com a hora da última leitura; Anúncios novos e Só vincular mandam as contas certas, cada opção com a sua dica',async()=>{
+ const e=await setup(),d=e.d;await e.listings();
+ const agora=new Date(),hoje=new Date(agora.getFullYear(),agora.getMonth(),agora.getDate(),10,25),antes=new Date(2026,11,11,10,4);
+ const pela=id=>e.f.contasResp.contas.find(c=>c.integration_id===id);
+ e.f.contasResp={...e.f.contasResp,contas:e.f.contasResp.contas.map(c=>({...c,guarda_variacoes:c.plataforma!=='magalu',ultima_lida:c.integration_id==='i-ml-atlas'?{resultado:'lida_inteira',iniciou_em:hoje.toISOString(),terminou_em:hoje.toISOString()}:c.integration_id==='i-sh-atlas'?{resultado:'incompleta',iniciou_em:antes.toISOString(),terminou_em:antes.toISOString()}:null}))};
+ assert.ok(pela('i-mg-vr'),'a Magalu vem em /contas');
+ d.querySelector('[data-atualizar-menu]').click();await settle();
+ const menu=()=>d.querySelector('[data-atualizar-box]');
+ e.change(menu().querySelector('[data-atualizar-modo][value=por_conta]'),true);
+ const lida=id=>menu().querySelector(`[data-atualizar-lida="${id}"]`);
+ assert.equal(lida('i-ml-atlas').textContent,'lida hoje 10:25');
+ assert.equal(lida('i-sh-atlas').textContent,'lida 11/12 10:04');
+ assert.equal(lida('i-sh-barbosa').textContent,'nunca lida');
+ assert.ok(lida('i-sh-barbosa').classList.contains('is-nunca'),'nunca lida em vermelho');
+ assert.ok(!lida('i-ml-atlas').classList.contains('is-nunca'));
+ const dicas={um:'Lê só esse anúncio e já vincula, em segundos. Roda mesmo com outra leitura em andamento.',novos:'Lê só o que foi criado ou mudou na loja desde a última leitura de cada conta, e já vincula.',por_conta:'Lê tudo das contas marcadas e já vincula. Pode levar alguns minutos por conta.',geral:'Lê tudo de todas as contas e já vincula.',so_vincular:'Vincula pelo código os anúncios já lidos que estão sem vínculo. Não lê a loja; leva segundos.'};
+ for(const [modo,dica] of Object.entries(dicas)){e.change(menu().querySelector(`[data-atualizar-modo][value=${modo}]`),true);assert.equal(menu().querySelector('[data-atualizar-dica]').textContent,dica,modo);}
+ // Só vincular: as contas que guardam os anúncios lidos (a Magalu não).
+ menu().querySelector('[data-atualizar-go]').click();await settle();
+ assert.deepEqual(e.posts('/api/anuncios/atualizar-contas').at(-1).body,{integration_ids:['i-ml-atlas','i-sh-atlas','i-sh-barbosa'],modo:'so_vincular'});
+});
+
+test('M-815: Anúncios novos lê todas as contas da pessoa (não só as filtradas) e o aviso do fim diz N lidos · N novos · N vinculados · N continuam sem vínculo e as contas com erro',async()=>{
+ const e=await setup(),d=e.d,w=e.w;await e.listings();
+ Object.assign(w.__anuTeste.tempos,{tarefa:10,copia:10});
+ d.querySelector('[data-lst-menu=plataforma]').click();
+ for(const p of ['amazon','magalu','ml'])e.change(e.option('plataforma',p),false);
+ await settle();
+ e.f.jobs=[{id:'J1',status:'succeeded',total:4,processed:4,finished_at:'2026-11-29T13:00:00Z',result:{modo:'novos',contas:4,feitas:4,anuncios_lidos:1234,novos:12,vinculos_criados:8,vinculos_movidos:0,sem_vinculo:1,aviso:'Contas 1 com erro.',contas_com_problema:[{conta:'VR',plataforma:'magalu',plataforma_nome:'Magalu',resultado:'erro',motivo:'magalu_list_failed status=401.'}]}}];
+ e.f.refs=['2026-11-29T13:01:00Z'];
+ d.querySelector('[data-atualizar-menu]').click();await settle();
+ const menu=()=>d.querySelector('[data-atualizar-box]');
+ e.change(menu().querySelector('[data-atualizar-modo][value=novos]'),true);
+ menu().querySelector('[data-atualizar-go]').click();await settle();
+ assert.deepEqual(e.posts('/api/anuncios/atualizar-contas').at(-1).body,{integration_ids:['i-mg-vr','i-ml-atlas','i-sh-atlas','i-sh-barbosa'],modo:'novos'},'todas as da pessoa, na ordem do DaVinci');
+ await until(()=>/Atualizar terminou/.test(e.notice()),'o fim');
+ assert.equal(e.notice(),'Atualizar terminou: 1.234 lidos · 12 novos · 8 vinculados · 1 continua sem vínculo. Conta com erro: VR · Magalu (magalu_list_failed status=401). A lista já mostra a leitura nova.');
+});
+
+test('M-814: ao abrir a aba, o vínculo dos já lidos é pedido ao servidor UMA vez, em silêncio; começou e criou vínculo = a lista relê quando a cópia chega',async()=>{
+ // A chave desligada (a de fábrica): a resposta diz "desligado" e nada mais acontece.
+ const e=await setup(),d=e.d;await e.listings();
+ assert.equal(e.posts('/api/anuncios/vincular-ao-abrir').length,1);
+ d.querySelector('[data-products-view=listings]').click();await settle();
+ assert.equal(e.posts('/api/anuncios/vincular-ao-abrir').length,1,'uma vez por abertura da tela');
+ assert.equal(e.f.calls.filter(c=>c.path.startsWith('/api/jobs/')).length,0);
+ assert.equal(e.notice(),'','sem aviso');
+ // Ligada no servidor: segue a tarefa e relê a lista.
+ const f=fake();
+ f.aoAbrirResp=[200,{iniciado:true,motivo:null,job_id:'J-ABRIR'}];
+ f.jobsAoAbrir=[{id:'J-ABRIR',status:'running',result:{}},{id:'J-ABRIR',status:'succeeded',finished_at:'2026-11-29T13:00:00Z',result:{vinculos_criados:3}}];
+ f.refs=['2026-11-29T13:00:30Z'];
+ const e2=await setupCom(f);e2.w.__anuTeste.tempos.tarefa=10;e2.w.__anuTeste.tempos.copia=10;
+ await e2.listings();
+ const antes=e2.lists().length;
+ await until(()=>e2.lists().length>antes,'a lista relida');
+ assert.ok(f.calls.filter(c=>c.path==='/api/jobs/J-ABRIR').length>=2);
+ assert.equal(e2.posts('/api/erp-local/anuncios/releitura').length,1);
+ assert.ok(e2.d.querySelector('[data-atualizar-faixa]').hidden,'sem faixa');
+ assert.equal(e2.notice(),'','sem aviso');
 });

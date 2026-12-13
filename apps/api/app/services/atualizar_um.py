@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -84,10 +85,11 @@ async def _skus_do_asin(session: AsyncSession, integ: Integration, asin: str) ->
     return sorted({(r[0] or "").strip() for r in rows.all() if (r[0] or "").strip()})
 
 
-async def _linhas_amazon(session: AsyncSession, integ: Integration, asin: str) -> list[dict]:
+async def _linhas_amazon(
+    session: AsyncSession, integ: Integration, asin: str, skus: list[str]
+) -> list[dict]:
     from app.services.auto_link import _amazon_client_for
 
-    skus = await _skus_do_asin(session, integ, asin)
     if not skus:
         return []
     client = _amazon_client_for(integ, session)
@@ -122,6 +124,14 @@ async def atualizar_um(session: AsyncSession, user: User, numero: str) -> dict[s
         raise NumeroInvalido(MSG_FORMATO)
     alvo = texto.upper() if plataforma == P.AMAZON else _normaliza_id(texto)
     contas = await contas_do_botao(session, user, [plataforma])
+    procuradas = len(contas)
+    skus_amazon: dict[Any, list[str]] = {}
+    if plataforma == P.AMAZON:
+        # Os SKUs do ASIN vêm do banco ANTES das chamadas em paralelo (a sessão não aceita duas
+        # consultas ao mesmo tempo); conta sem SKU conhecido nem é chamada.
+        for c in contas:
+            skus_amazon[c.id] = await _skus_do_asin(session, c, alvo)
+        contas = [c for c in contas if skus_amazon[c.id]]
 
     sem = asyncio.Semaphore(CONCORRENCIA)
     erros: list[dict[str, Any]] = []
@@ -130,7 +140,7 @@ async def atualizar_um(session: AsyncSession, user: User, numero: str) -> dict[s
         async with sem:
             try:
                 if plataforma == P.AMAZON:
-                    return integ, await _linhas_amazon(session, integ, alvo)
+                    return integ, await _linhas_amazon(session, integ, alvo, skus_amazon[integ.id])
                 return integ, await _busca_no_marketplace(session, integ, alvo)
             except Exception as e:  # noqa: BLE001 — uma conta não derruba as outras
                 erros.append({"conta": integ.name, "motivo": f"{type(e).__name__}: {e}"[:200]})
@@ -140,7 +150,7 @@ async def atualizar_um(session: AsyncSession, user: User, numero: str) -> dict[s
     resumo: dict[str, Any] = {
         "numero": alvo,
         "plataforma": plataforma.value,
-        "contas_procuradas": len(contas),
+        "contas_procuradas": procuradas,
         "encontrado": bool(achadas),
         "lidos": 0,
         "vinculados": 0,
@@ -150,9 +160,10 @@ async def atualizar_um(session: AsyncSession, user: User, numero: str) -> dict[s
         "contas": [],
         "erros": erros,
         "message": None if achadas else MSG_NAO_ACHOU,
+        "lido_em": None,
     }
     if not achadas:
-        logger.info("atualizar_um_nao_achou", numero=alvo, contas=len(contas))
+        logger.info("atualizar_um_nao_achou", numero=alvo, contas=procuradas)
         return resumo
 
     regra = await montar_regra(session)
@@ -184,6 +195,7 @@ async def atualizar_um(session: AsyncSession, user: User, numero: str) -> dict[s
                 "mudancas": r["mudancas"],
             }
         )
+    resumo["lido_em"] = datetime.now(UTC)
     logger.info(
         "atualizar_um",
         numero=alvo,

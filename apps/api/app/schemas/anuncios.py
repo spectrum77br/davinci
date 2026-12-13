@@ -100,6 +100,8 @@ class AtualizarUmOut(BaseModel):
     contas: list[AtualizarUmContaOut]
     erros: list[dict] = Field(default_factory=list)
     message: str | None = None
+    # A hora do DaVinci no fim da leitura: a tela espera a cópia passar dela para reler a lista.
+    lido_em: datetime | None = None
 
 
 class VincularAoAbrirOut(BaseModel):
