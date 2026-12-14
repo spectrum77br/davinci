@@ -60,16 +60,19 @@ def upgrade() -> None:
     _trocar_check(ORIGENS_DEPOIS)
 
 
-def _trocar_check(origens: tuple[str, ...]) -> None:
+def _trocar_check(origens: tuple[str, ...], *, validar: bool = True) -> None:
     # O nome inteiro, como a 0615 criou e o model gera (ck_<tabela>_<nome>).
     op.execute(f'ALTER TABLE "{SCHEMA}".reembolsos DROP CONSTRAINT {CHECK_ORIGEM}')
+    fim = "" if validar else " NOT VALID"
     op.execute(
-        f'ALTER TABLE "{SCHEMA}".reembolsos ADD CONSTRAINT {CHECK_ORIGEM} CHECK ({_check(origens)})'
+        f'ALTER TABLE "{SCHEMA}".reembolsos ADD CONSTRAINT {CHECK_ORIGEM} '
+        f"CHECK ({_check(origens)}){fim}"
     )
 
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")  # ver o upgrade
-    _trocar_check(ORIGENS_ANTES)
+    # As linhas "chamado" já criadas ficam (nada apagado): o CHECK antigo volta só para as novas.
+    _trocar_check(ORIGENS_ANTES, validar=False)
     op.drop_column("chamados", "cobranca", schema=SCHEMA)
     op.drop_column("chamados", "valor_cobrado", schema=SCHEMA)

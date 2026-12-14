@@ -503,9 +503,7 @@ async def chamados_dos_pedidos(
     if "chamado" in acesso_colunas.ocultas(user, "pedidos"):
         # A trava do estoque fecha o Chamado (o Eduardo: não é usado); o grupo também pode fechar.
         return {"pedidos": {}}
-    pedidos = sorted(
-        {n for p in body.pedidos if _NUMERO.fullmatch(n := (p.numero or "").strip())}
-    )
+    pedidos = sorted({n for p in body.pedidos if _NUMERO.fullmatch(n := (p.numero or "").strip())})
     so_marketplace = sorted(
         {
             m
@@ -521,18 +519,18 @@ async def chamados_dos_pedidos(
     lojas = await session.execute(
         select(BlingOrder.numero, BlingOrder.numeroloja).where(BlingOrder.numero.in_(dentro))
     )
-    numeros = sorted(
-        {*dentro, *((loja or "").strip() for _, loja in lojas), *aceitos} - {""}
-    )
+    numeros = sorted({*dentro, *((loja or "").strip() for _, loja in lojas), *aceitos} - {""})
     saida = await chamados_por_pedidos(ChamadosPorPedidosIn(numeros=numeros), session, user)
     # O número da plataforma pode ser o de OUTRO pedido (pedido em dobro, outra loja): só fica o
     # chamado sem pedido do sistema ou de um pedido da cerca.
+    # `livre` (administrador / sem cerca) vale só para os pedidos só com o nº do marketplace.
     dentro_set = set(dentro) | do_sistema
+    livres = set(aceitos) if livre else set()
     saida["pedidos"] = {
         k: v
         for k, v in (saida.get("pedidos") or {}).items()
         if isinstance(v, dict)
-        and (livre or not v.get("pedido_bling") or str(v["pedido_bling"]) in dentro_set)
+        and (k in livres or not v.get("pedido_bling") or str(v["pedido_bling"]) in dentro_set)
     }
     return saida
 

@@ -122,6 +122,9 @@ class ChamadoOut(BaseModel):
     # 19/09: sugestão do robô/plataforma (nada fecha sozinho — a pessoa confirma
     # ao concluir). A janela Resolver pré-preenche com ela.
     valor_sugerido: Decimal | None = None
+    # M-835 (13/12/2026): o "Valor cobrado" da plataforma pela devolução por peça (o total
+    # das peças que não foram de fábrica); None = chamado sem cobrança por peça.
+    valor_cobrado: Decimal | None = None
     # 19/09 (só mostrar): custo dos itens do pedido no espelho bling_orders —
     # SUM(preco_custo × quantidade) — e o detalhe "sku × qtd; …" pra pessoa
     # decidir o lucro/prejuízo ao concluir.

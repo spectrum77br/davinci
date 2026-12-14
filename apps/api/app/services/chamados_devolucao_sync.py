@@ -313,7 +313,12 @@ async def _encerrado_na_plataforma(
         # Pedidos › Reembolsos (internas; sem valor lido, esperam a pessoa gravar o Valor).
         from app.services import chamados_cobranca
 
-        await chamados_cobranca.reembolsar(session, ch, valor, quem="plataforma")
+        try:
+            # Um erro nas linhas não derruba a leitura dos outros chamados (fica no log).
+            async with session.begin_nested():
+                await chamados_cobranca.reembolsar(session, ch, valor, quem="plataforma")
+        except Exception:
+            logger.exception("chamado_cobranca_reembolsos_falhou", chamado_id=str(ch.id))
     await registrar_evento(
         session, ch, f"Plataforma encerrou o caso ({motivo}) — aguardando fechamento"
     )

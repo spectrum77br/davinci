@@ -659,13 +659,12 @@ async def test_migration_0636_sobe_igual_ao_modelo_e_desce(db):
         assert "'chamado'" in await _check(db, r)
         await db.execute(text(f"INSERT INTO \"{r}\".reembolsos VALUES (2, 'chamado')"))  # noqa: S608 - schema do teste
         await db.commit()
-        await db.execute(text(f'DELETE FROM "{r}".reembolsos WHERE id = 2'))  # noqa: S608 - schema do teste
-        await db.commit()
+        # Desce COM a linha "chamado" no banco: nada apagado, nada quebra.
         await _passo(db, mod, "downgrade")
         assert await _colunas(db, r) == []
         assert "'chamado'" not in await _check(db, r)
         total = (await db.execute(text(f'SELECT count(*) FROM "{r}".reembolsos'))).scalar()  # noqa: S608 - schema do teste
-        assert total == 1  # nada apagado
+        assert total == 2  # nada apagado (a linha "chamado" ficou)
     finally:
         await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))
         await db.commit()
@@ -766,3 +765,149 @@ async def test_peca_com_linha_da_manutencao_nao_ganha_outra(db, make_user, chave
     assert await cc.reembolsar(db, ch, Decimal("110.00")) == 1
     await db.commit()
     assert [x.valor for x in await _linhas(db, ch)] == [Decimal("45.00"), Decimal("65.00")]
+
+
+# ---------------------------------------------------------------- achados da revisão (13/12)
+
+
+async def test_chamado_concluido_nao_ganha_um_segundo(db, make_user, chave, auth_as, client):
+    """O chamado concluído (Resolver) continua sendo O chamado do pedido: a peça que muda depois
+    (a F finaliza a Manutenção, a E troca a situação) não abre outro nem duplica Reembolsos."""
+    chave(True)
+    await _loja(db, make_user, "shopee", "atlas")
+    pecas = _kit_shopee()
+    ch = (await _salvar(db, pecas)).chamado
+    auth_as(await make_user(role=UserRole.ADMIN))
+    r = await client.post(
+        f"/api/chamados/{ch.id}/resolver", json={"resolvido": True, "valor_recuperado": 110}
+    )
+    assert r.status_code == 200, r.text
+    await db.refresh(ch)  # o /resolver gravou por outra sessão
+    pecas[0].peca_servicos = [LIMPEZA]
+    r = await _salvar(db, pecas)
+    assert (r.acao, r.chamado.id, r.valor) == ("decidido", ch.id, Decimal("110.00"))
+    assert await db.scalar(select(func.count()).select_from(Chamado)) == 1
+    assert len(await _linhas(db, ch)) == 2
+
+
+async def test_encerrado_pela_cobranca_volta_quando_ha_o_que_cobrar(db, make_user, chave):
+    """O Encerrado que a própria C pôs (nada sobrou, sem decisão) não trava: marcou fábrica por
+    engano e corrigiu → sai do Encerrado e cobra de novo."""
+    chave(False)
+    await _loja(db, make_user, "shopee", "atlas")
+    a004 = _peca(SHOPEE, "a004", "Relógio", situacao=cc.SIT_PERDIMENTO, custo="65")
+    ch = (await _salvar(db, [a004])).chamado
+    a004.peca_fabrica = True
+    assert (await _salvar(db, [a004])).acao == "encerrado"
+    await db.refresh(ch)
+    assert ch.status_plataforma == svc.STATUS_ENCERRADO
+    a004.peca_fabrica = False
+    r = await _salvar(db, [a004])
+    assert (r.acao, r.chamado.id, r.valor) == ("refeito", ch.id, Decimal("65.00"))
+    await db.refresh(ch)
+    assert (ch.status_plataforma, ch.valor_cobrado) == (None, Decimal("65.00"))
+    assert any("Chamado saiu de Encerrado" in m.texto for m in await _msgs(db, ch))
+    # O Encerrado da plataforma (com cobrança gravada) segue decidido.
+    svc.set_status_plataforma(ch, svc.STATUS_ENCERRADO)
+    await db.commit()
+    a004.peca_custo = Decimal("70")
+    assert (await _salvar(db, [a004])).acao == "decidido"
+
+
+def test_dividir_centavos_nunca_negativo():
+    partes = cc.dividir(Decimal("0.02"), [Decimal("10")] * 4)
+    assert sum(partes) == Decimal("0.02") and all(p >= 0 for p in partes)
+    assert cc.dividir(Decimal("100.00"), [Decimal("1")] * 3) == [
+        Decimal("33.34"),
+        Decimal("33.33"),
+        Decimal("33.33"),
+    ]
+
+
+async def test_pagou_centavos_nao_cria_linha_zerada(db, make_user, chave):
+    chave(False)
+    await _loja(db, make_user, "shopee", "atlas")
+    ch = (await _salvar(db, _kit_shopee())).chamado
+    assert await cc.reembolsar(db, ch, Decimal("0.01")) == 1
+    await db.commit()
+    assert [x.valor for x in await _linhas(db, ch)] == [Decimal("0.01")]
+
+
+async def test_ligada_abertura_que_falhou_nao_volta_para_a_fila(db, make_user, chave):
+    chave(True)
+    await _loja(db, make_user, "shopee", "atlas")
+    pecas = _kit_shopee()
+    ch = (await _salvar(db, pecas)).chamado
+    [abertura] = [m for m in await _msgs(db, ch) if m.tipo == cd.TIPO_ABERTURA]
+    abertura.status = "falhou"
+    await db.commit()
+    pecas[0].peca_servicos = [LIMPEZA]
+    r = await _salvar(db, pecas)
+    assert (r.acao, r.enviado) == ("refeito", False)
+    await db.refresh(abertura)
+    assert abertura.status == "falhou"
+    assert any("está como falhou e fica como está" in m.texto for m in await _msgs(db, ch))
+
+
+async def test_valor_cobrado_na_saida_e_observacao_refeita(db, make_user, chave, auth_as, client):
+    chave(False)
+    await _loja(db, make_user, "shopee", "atlas")
+    pecas = _kit_shopee()
+    ch = (await _salvar(db, pecas)).chamado
+    assert ch.observacao == "Aberto pela devolução por peça — cobra R$ 110,00 da plataforma"
+    pecas[0].peca_servicos = [LIMPEZA]
+    await _salvar(db, pecas)
+    await db.refresh(ch)
+    assert ch.observacao == "Aberto pela devolução por peça — cobra R$ 95,00 da plataforma"
+    auth_as(await make_user(role=UserRole.ADMIN))
+    r = await client.patch(f"/api/chamados/{ch.id}", json={"observacao": ch.observacao})
+    assert r.status_code == 200, r.text
+    assert Decimal(str(r.json()["valor_cobrado"])) == Decimal("95.00")
+
+
+# ---------------------------------------------------------------- com as colunas da B (M-834)
+
+_COM_A_B = pytest.mark.skipif(
+    not hasattr(Devolution, "peca_situacao_id"), reason="as colunas peca_* chegam com a B (M-834)"
+)
+
+
+@_COM_A_B
+async def test_com_a_b_uma_peca_so_le_as_outras_do_pedido(db, make_user, chave):
+    """A E e a F mandam só a peça mexida: a C lê as outras do pedido no banco."""
+    chave(False)
+    await _loja(db, make_user, "shopee", "atlas")
+    pecas = _kit_shopee()
+    for d in pecas:
+        d.pedido_bling = " 313800 "
+        db.add(d)
+    await db.commit()
+    r = await cc.depois_de_gravar(db, "313800", pecas=[pecas[2]], motivo="peca")
+    await db.commit()
+    assert (r["valor"], r["texto"]) == (110.0, TEXTO_SHOPEE)
+    # A F finaliza a Manutenção (Resolvido, mantém serviços e valor): o chamado não muda.
+    pecas[0].peca_situacao_id = cc.SIT_RESOLVIDO
+    pecas[0].peca_valor_cobrar = Decimal("45.00")
+    r = await cc.depois_de_gravar(db, "313800", pecas=[pecas[0]], motivo="manutencao")
+    assert (r["acao"], r["valor"]) == ("igual", 110.0)
+
+
+@_COM_A_B
+async def test_com_a_b_pedido_em_dobro_conta_as_pecas_dos_dois(db, make_user, chave):
+    """O mesmo nº do marketplace em dois pedidos do sistema: salvar o 2º (sem nada a cobrar)
+    não encerra o chamado que cobra o 1º."""
+    chave(False)
+    await _loja(db, make_user, "shopee", "atlas")
+    a = _peca(SHOPEE, "a004", "Relógio", situacao=cc.SIT_PERDIMENTO, custo="65", bling="313601")
+    b = _peca(SHOPEE, "a003", "Pulseira", situacao=cc.SIT_RESOLVIDO, bling="313602")
+    db.add_all([a, b])
+    await db.commit()
+    r1 = await cc.depois_de_gravar(db, "313601", pecas=[a], motivo="salvar")
+    r2 = await cc.depois_de_gravar(db, "313602", pecas=[b], motivo="salvar")
+    await db.commit()
+    assert (r1["acao"], r2["acao"], r2["chamado_id"], r2["valor"]) == (
+        "aberto",
+        "igual",
+        r1["chamado_id"],
+        65.0,
+    )

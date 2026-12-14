@@ -789,6 +789,32 @@ async def test_chamado_pelo_numero_do_marketplace_m835(client, db, harry, make_u
     r = await client.post("/api/pedidos-venda/chamados", json=corpo)
     assert r.status_code == 200, r.text
     assert set(r.json()["pedidos"]) == {"2612041AAA"}
+    # O pedido em dobro (o nº da loja do 313601 num chamado de OUTRO pedido do sistema) segue
+    # fora mesmo para o administrador com um pedido só do marketplace na página.
+    db.add(
+        Chamado(
+            pedido_marketplace="2612041CCC",
+            pedido_bling="999001",
+            plataforma="shopee",
+            origem="devolucao",
+            canal="manual",
+        )
+    )
+    db.add(
+        BlingOrder(
+            bling_id=23, numero="313603", numeroloja="2612041CCC", item_codigo="dg092.pi",
+            item_index=0, situacao="21",
+        )
+    )
+    await db.commit()
+    auth_as(harry)
+    r = await client.post(
+        "/api/pedidos-venda/chamados",
+        json={"pedidos": [{"numero": "313603", "marketplace": "2612041CCC"}, *corpo["pedidos"]]},
+    )
+    assert r.status_code == 200, r.text
+    assert set(r.json()["pedidos"]) == {"2612041AAA", "2612041BBB", "2612041ZZZ"}
+    auth_as(paris)
     # Lixo no número do marketplace não passa.
     r = await client.post(
         "/api/pedidos-venda/chamados", json={"pedidos": [{"marketplace": "'; drop"}]}

@@ -39,12 +39,14 @@ from uuid import UUID
 
 import structlog
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models import Chamado, Devolution
 from app.models.reembolso import ORIGEM_CHAMADO, Reembolso
 from app.services import chamados as chamados_svc
+from app.services import reembolsos as reembolsos_svc
 
 logger = structlog.get_logger()
 
@@ -307,9 +309,10 @@ def _registro(cobradas: list[Cobrada]) -> list[dict[str, Any]]:
 async def chamado_do_pedido(
     session: AsyncSession, pedido_marketplace: str, pedidos_bling: set[str]
 ) -> Chamado | None:
-    """O chamado de devolução do pedido que ainda não foi concluído: pelo nº do marketplace
-    (o da parte C) ou pelo do sistema (o que a tela antiga abriu pelo motivo) — UM por pedido.
-    O que já cobra vence; depois o mais recente."""
+    """O chamado de devolução do pedido: pelo nº do marketplace (o da parte C) ou pelo do
+    sistema (o que a tela antiga abriu pelo motivo) — UM por pedido. O não concluído vence;
+    depois o que já cobra; depois o mais recente. O concluído também vale (fica "decidido":
+    nunca nasce um 2º chamado do mesmo pedido)."""
     conds = []
     if pedido_marketplace:
         conds.append(Chamado.pedido_marketplace == pedido_marketplace)
@@ -321,14 +324,17 @@ async def chamado_do_pedido(
         (
             await session.execute(
                 select(Chamado)
-                .where(Chamado.origem == "devolucao", Chamado.resolvido.is_(False), or_(*conds))
+                .where(Chamado.origem == "devolucao", or_(*conds))
                 .order_by(Chamado.created_at.desc())
             )
         )
         .scalars()
         .all()
     )
-    return next((c for c in rows if c.cobranca is not None), rows[0] if rows else None)
+    if not rows:
+        return None
+    # min() fica com o 1º empatado: o mais recente.
+    return min(rows, key=lambda c: (bool(c.resolvido), c.cobranca is None))
 
 
 def _mesmo(antes: list | None, agora: list[dict[str, Any]]) -> bool:
@@ -340,6 +346,16 @@ def _mesmo(antes: list | None, agora: list[dict[str, Any]]) -> bool:
         return str(r.get("peca")) if isinstance(r, dict) else ""
 
     return sorted(antes, key=chave) == sorted(agora, key=chave)
+
+
+def _encerrado_pela_cobranca(ch: Chamado) -> bool:
+    """Encerrado pela própria C (nada sobrou a cobrar: `cobranca` = []), sem decisão."""
+    return (
+        ch.status_plataforma == chamados_svc.STATUS_ENCERRADO
+        and not ch.resolvido
+        and isinstance(ch.cobranca, list)
+        and not ch.cobranca
+    )
 
 
 def _decidido(ch: Chamado) -> bool:
@@ -386,6 +402,12 @@ async def cobrar_devolucao(
     total = sum((c.valor for c in cobradas), Decimal("0"))
     texto = texto_da_conta(cobradas)
     registro = _registro(cobradas)
+    if ch is not None and _encerrado_pela_cobranca(ch):
+        evento = chamados_svc.sair_de_encerrado(
+            ch, f"{quem} mudou as peças da devolução e voltou a ter o que cobrar ({texto})."
+        )
+        if evento is not None:
+            session.add(evento)
     if ch is not None and _decidido(ch):
         # Depois da decisão o valor não muda: fica o que foi pedido.
         if not _mesmo(ch.cobranca, registro):
@@ -424,6 +446,8 @@ async def cobrar_devolucao(
                 f"{reais(total)} — {texto}."
             )
         session.add(chamados_svc.registrar_sistema(ch, evento))
+        if (ch.observacao or "").startswith(OBS_ABERTURA):
+            ch.observacao = f"{OBS_ABERTURA}{reais(total)} da plataforma"
         acao = "refeito"
     ch.valor_cobrado = total
     ch.cobranca = registro
@@ -458,12 +482,13 @@ async def depois_de_gravar(
     refaz ou encerra o chamado e devolve o pedaço `chamado` da resposta. NÃO commita.
 
     Erro aqui não desfaz as peças: o que a C fez volta (SAVEPOINT) e a resposta avisa."""
-    todas = await pecas_do_pedido(session, numero, pecas)
-    if not todas:
-        return None
-    autor = await _quem_gravou(session, todas)
+    todas: list[Devolution] = list(pecas)
     try:
         async with session.begin_nested():
+            todas = await pecas_do_pedido(session, numero, pecas)
+            if not todas:
+                return None
+            autor = await _quem_gravou(session, todas)
             r = await cobrar_devolucao(session, todas, autor_nome=autor)
     except Exception:
         logger.exception("chamado_cobranca_falhou", numero=numero, motivo=motivo)
@@ -493,14 +518,30 @@ async def pecas_do_pedido(
     coluna = getattr(Devolution, "peca_situacao_id", None)
     if coluna is None or not (numero or "").strip():
         return out
+    ordem = (Devolution.created_at, Devolution.sku, Devolution.id)
     resto = (
         await session.execute(
             select(Devolution)
             .where(func.btrim(Devolution.pedido_bling) == numero.strip(), coluna.is_not(None))
-            .order_by(Devolution.created_at, Devolution.sku, Devolution.id)
+            .order_by(*ordem)
         )
     ).scalars()
-    out.extend(d for d in resto if d.id not in vistas)
+    for d in resto:
+        if d.id not in vistas:
+            vistas.add(d.id)
+            out.append(d)
+    # O chamado é pelo nº do marketplace: as peças do mesmo nº em outro pedido do sistema
+    # (pedido em dobro) também entram — senão um encerraria o chamado do outro.
+    mkts = sorted({m for d in out if (m := _txt(d.pedido_marketplace))})
+    if mkts:
+        outras = (
+            await session.execute(
+                select(Devolution)
+                .where(func.btrim(Devolution.pedido_marketplace).in_(mkts), coluna.is_not(None))
+                .order_by(*ordem)
+            )
+        ).scalars()
+        out.extend(d for d in outras if d.id not in vistas)
     return out
 
 
@@ -591,6 +632,19 @@ async def _pedido_a_plataforma(
         return False
     if pede is None:
         return False
+    if abertura is not None and not (
+        abertura.status == "pendente"
+        or (abertura.status == "registrada" and abertura.erro == cd.ERRO_CONTESTACAO_CANCELADA)
+    ):
+        # Segurada, falhou (já acompanhada) ou do robô: fica como está; o valor fica aqui.
+        session.add(
+            chamados_svc.registrar_sistema(
+                ch,
+                f"A abertura deste chamado está como {abertura.status} e fica como está: o "
+                f"valor novo fica registrado aqui ({pedido})",
+            )
+        )
+        return False
     ch.canal = "api"
     if abertura is None:
         abertura = chamados_svc.nova_mensagem(
@@ -676,15 +730,18 @@ def ref_da_linha(ch: Chamado, peca_id: str) -> str:
 
 
 def dividir(pago: Decimal, valores: list[Decimal]) -> list[Decimal]:
-    """O pago dividido na proporção do cobrado; os centavos que sobram vão na última peça (a
-    soma bate exato)."""
+    """O pago dividido na proporção do cobrado, em centavos (os que sobram vão para os maiores
+    restos): a soma bate exato e nenhuma parte fica negativa."""
     total = sum(valores, Decimal("0"))
-    if total <= 0:
+    if total <= 0 or pago <= 0:
         return [Decimal("0") for _ in valores]
-    partes = [(pago * v / total).quantize(_CENTAVO, rounding=ROUND_HALF_UP) for v in valores]
-    if partes:
-        partes[-1] += pago - sum(partes, Decimal("0"))
-    return partes
+    centavos = int((pago / _CENTAVO).to_integral_value(rounding=ROUND_HALF_UP))
+    brutos = [Decimal(centavos) * v / total for v in valores]
+    inteiros = [int(b) for b in brutos]  # para baixo (todos ≥ 0)
+    sobra = centavos - sum(inteiros)
+    for i in sorted(range(len(brutos)), key=lambda i: (-(brutos[i] - inteiros[i]), i))[:sobra]:
+        inteiros[i] += 1
+    return [Decimal(n) * _CENTAVO for n in inteiros]
 
 
 async def _pecas_com_linha_da_manutencao(
@@ -752,12 +809,14 @@ async def reembolsar(
                 linha.valor = valor
                 mudou += 1
             continue
+        if valor <= 0:
+            continue
         peca = " ".join(x for x in (_txt(item.get("codigo")), _txt(item.get("nome"))) if x)
         dados: dict[str, Any] = {
             "pedido": _txt(ch.pedido_marketplace) or None,
             "pedido_interno": _txt(ch.pedido_bling) or None,
             "conta": _txt(ch.conta) or None,
-            "plataforma": _txt(ch.plataforma) or None,
+            "plataforma": reembolsos_svc.plataforma_de(ch.plataforma, plataforma, ch.conta),
             "valor": valor,
             "observacoes": f"Chamado reembolsado pela {plataforma} · {peca}".strip(" ·"),
             "chamado": _txt(ch.chamado) or None,
@@ -767,7 +826,15 @@ async def reembolsar(
         }
         if hasattr(Reembolso, "situacao_id"):  # parte G (M-833)
             dados["situacao_id"] = item.get("situacao_id")
-        session.add(Reembolso(**dados))
+        try:
+            # Duas gravações ao mesmo tempo (o Valor e a leitura da plataforma): a 2ª acha a
+            # linha pela origem_ref única e não cria outra (nem derruba quem chamou).
+            async with session.begin_nested():
+                session.add(Reembolso(**dados))
+                await session.flush()
+        except IntegrityError:
+            logger.info("chamado_cobranca_linha_ja_existe", origem_ref=ref)
+            continue
         mudou += 1
     if mudou:
         session.add(
