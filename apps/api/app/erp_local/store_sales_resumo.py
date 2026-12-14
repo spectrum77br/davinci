@@ -160,7 +160,7 @@ def _copy(db, channel, store, number):
 
 
 def _old(db, channel, store, number):
-    """An order of the last 3 months the ERP did not read, as Bling has it (bling_old_orders)."""
+    """An order of the last 180 days the ERP did not read, as Bling has it (bling_old_orders)."""
     order = bling_old_orders.one(db, number)
     account = (
         bling_old_orders.accounts(db, store_sales._names(db), _reference(db, "stores")).get(
@@ -259,7 +259,7 @@ def resumo(db, channel, store, number):
         if error.status != 404:
             raise
         return _copy(db, channel, store, number)
-    # Older than the live mirror's 30 days: the number comes from the 3 months' reading.
+    # Older than the live mirror's 30 days: the number comes from the 180 days' reading.
     historical = bling_old_orders.one(db, number)
     bling = store_sales._bling_orders(db).get(number) or {}
     bling_number = str(bling.get("number") or (historical[0] if historical else ""))

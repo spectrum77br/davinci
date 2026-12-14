@@ -475,7 +475,7 @@ test('M-257: the answer of the last click is the one that stays (a slower answer
 // /api/pedidos-venda/enviados) e manda `enviados` no lugar das datas; quem só consulta manda `data_por: "envio"` para a
 // rota dele, que faz a troca no servidor.
 const ENVIADOS_ROTA='/api/pedidos-venda/enviados',LISTA_ROTA='/api/erp-local/store-sales/lista',EXCEL_ROTA='/api/erp-local/store-sales/excel';
-const ENVIADOS_ERRO='Não foi possível ler os pedidos enviados no período agora.',PERIODO_GRANDE='Dia do envio: escolha um período de até 92 dias.';
+const ENVIADOS_ERRO='Não foi possível ler os pedidos enviados no período agora.',PERIODO_GRANDE='Dia do envio: escolha um período de até 180 dias.';
 function envioTela(e){
  const d=e.d;
  return {

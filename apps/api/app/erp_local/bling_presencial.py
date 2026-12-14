@@ -10,6 +10,7 @@ from app.services.equipes import numero_da_equipe
 STORE = "205975478"
 CHANNEL = "presencial"
 NAME = "Venda Presencial"
+# The same 180 days as the old orders' copy (bling_old_orders.DAYS, M-831 on 14/12/2026).
 # This store has a DaVinci account record but no marketplace integration. Other
 # physical channels (returns/counts and distribution) must stay out of sales.
 SQL = f"""
@@ -22,7 +23,7 @@ WITH cadastro AS (
 ), versoes AS (
     SELECT numero, max(bling_id) AS bling_id
     FROM davinci.bling_orders
-    WHERE loja = '{STORE}' AND data >= current_date - 92
+    WHERE loja = '{STORE}' AND data >= current_date - 180
       AND numero ~ '^[0-9]+$'
     GROUP BY numero
 )

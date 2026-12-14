@@ -939,7 +939,7 @@ async function pvEnvioResolver(body,{semLer=false}={}){
  if(semLer)return resto;
  let r,d=null;
  try{r=await pvConsultaPost({de:data_de||null,ate:data_ate||null},PV_ENVIADOS_ROTA);d=await r.json().catch(()=>null);}catch(_){throw new Error(PV_ENVIADOS_ERRO);}
- // A recusa do período (mais de 92 dias, data ruim) diz o que fazer: vale a frase do servidor.
+ // A recusa do período (mais de 180 dias, data ruim) diz o que fazer: vale a frase do servidor.
  if(r.status===422&&typeof d?.detail?.message==='string'&&d.detail.message)throw new Error(d.detail.message);
  if(!r.ok||!d||!Array.isArray(d.numeros))throw new Error(PV_ENVIADOS_ERRO);
  return {...resto,enviados:d.numeros.map(String)};

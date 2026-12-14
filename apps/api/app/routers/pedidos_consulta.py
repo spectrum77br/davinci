@@ -7,7 +7,7 @@
        11/12/2026: o corpo aceita também `data_por`: "compra" (ou ausente: como sempre,
        `data_de`/`data_ate` são o dia da compra) ou "envio" (`data_de`/`data_ate` passam a ser o
        DIA DO ENVIO, o do Controle de Estoque › Pedidos: sem `data_ate` = sem teto; sem `data_de`
-       = os 92 dias até o `data_ate`). A troca pelos pedidos enviados no período é feita aqui no
+       = os 180 dias até o `data_ate`). A troca pelos pedidos enviados no período é feita aqui no
        servidor; `enviados` e `cerca` vindos do navegador são jogados fora.
 
   GET  /api/pedidos-consulta/resumo?channel=&store=&number=   (11/12/2026)
@@ -23,7 +23,7 @@ cerca, para conferir).
 
 Recusas: 403 erp_sem_acesso; 403 no_stock_tag (sem tag de estoque); 422 filtro_invalido (a
 mensagem do ERP; ou, do dia do envio, "Filtro inválido: data_por.", "Filtro inválido: data_de." /
-"data_ate." e "Dia do envio: escolha um período de até 92 dias."); 503 pedidos_indisponiveis
+"data_ate." e "Dia do envio: escolha um período de até 180 dias."); 503 pedidos_indisponiveis
 "Não foi possível ler os pedidos agora." (ERP fora: nunca uma lista vazia no lugar).
 """
 

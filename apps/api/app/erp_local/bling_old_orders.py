@@ -1,24 +1,28 @@
-"""Bling's orders of the last 3 months, for the sales the ERP did not read itself (30/11/2026).
+"""Bling's orders of the last 180 days, for the sales the ERP did not read itself (30/11/2026).
 
 The ERP reads every account straight since 09/11/2026 (100% of Bling's orders week by week; 98%
 from 02/11, half in mid October, almost nothing before September). A problem with an older order
 (a return, a warranty, a complaint) still needs it in Pedidos 2, and the live mirror
 (bling_mirror) only knows the number and the situation of the last 30 days. DaVinci keeps Bling's
 orders since 10/03/2024 (davinci.bling_orders, kept current by Bling's own notices). Once an hour
-the worker reads the last 3 months of them, read only, and keeps here the order's number at the
+the worker reads the last 180 days of them, read only, and keeps here the order's number at the
 marketplace, Bling's number and situation, the day, Bling's store, the total and the items. With
 it the Pedidos 2 list:
 
 - gives Bling's number and situation to the sales the ERP read more than 30 days ago;
-- shows, as a copy, every order of these 3 months the ERP did not read. From now on nothing
+- shows, as a copy, every order of these 180 days the ERP did not read. From now on nothing
   changes: each new sale is read from its account.
 
-3 months since 07/12/2026 (Marco: "hoje tem os pedidos dos últimos 12 meses ou 6; deixe só dos
-últimos 3 meses, excluindo os antigos dos pedidos do DaVinci"): on that day the 6 months were 33
-thousand orders in this copy and 42 thousand sales in the list; 14.6 thousand of them, older than
-3 months and never read by the ERP, leave the list at the next hourly reading. Only this copy
-shrinks: DaVinci's own davinci.bling_orders keeps everything since 10/03/2024 (warranty, notes
-and reports read it there), and going back is changing DAYS and the SQL again. Before that, 6
+180 days since 14/12/2026 (M-831, the owner on 13/12: "abra uma tarefa para o sistema aparecer os
+pedidos dos últimos 180 dias"): returns are going to be done inside Pedidos, and an order older than
+92 days left the list (a 90-day warranty, a long repair, a slow dispute). On 13/12 the 92 days were
+17,361 orders in this copy and the 180 days 32,470 (6.6 MB -> 12 MB read, about 130 MB more in the
+list's memory). Before that, 92 days (3 months) since 07/12/2026 (Marco: "hoje tem os pedidos dos
+últimos 12 meses ou 6; deixe só dos últimos 3 meses, excluindo os antigos dos pedidos do DaVinci"):
+on that day the 6 months were 33 thousand orders in this copy and 42 thousand sales in the list.
+Only this copy changes: DaVinci's own davinci.bling_orders keeps everything since 10/03/2024
+(warranty, notes and reports read it there), and changing it again is changing DAYS and the SQL
+(and services/pedidos_consulta.ENVIO_JANELA_DIAS, the Dia do envio's period). Before that, 6
 months by the owner's choice (30/11/2026): 12 months were 67 thousand orders, 58 thousand of them
 copies, and about 290 MB more in the list's memory.
 
@@ -47,7 +51,7 @@ CREATE TABLE IF NOT EXISTS bling_old_orders_meta (
  id INTEGER PRIMARY KEY CHECK (id = 1), read_at TEXT NOT NULL, digest TEXT NOT NULL,
  orders INTEGER NOT NULL);
 """
-DAYS = 92  # the same 92 of SQL (a constant text: nothing is ever put into it)
+DAYS = 180  # the same 180 of SQL (a constant text: nothing is ever put into it)
 EVERY = timedelta(minutes=60)
 SQL = (
     "SELECT coalesce(json_agg(t),'[]') FROM (SELECT DISTINCT ON (numeroloja)"  # noqa: S608 - static SQL
@@ -57,7 +61,7 @@ SQL = (
     " i->>'quantidade', 'price', i->>'valor')), '[]') FROM jsonb_array_elements(CASE WHEN"
     " jsonb_typeof(itens)='array' THEN itens ELSE '[]'::jsonb END) i) AS items"
     f", {bling_mirror.DISPLAY_ITEMS_SQL} AS display_items"
-    " FROM davinci.bling_orders p WHERE data >= current_date - 92 AND numeroloja IS NOT NULL"
+    " FROM davinci.bling_orders p WHERE data >= current_date - 180 AND numeroloja IS NOT NULL"
     " AND numeroloja <> '' AND numero IS NOT NULL AND situacao ~ '^[0-9]+$'"
     " ORDER BY numeroloja, numero DESC) t"
 )

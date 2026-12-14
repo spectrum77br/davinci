@@ -83,10 +83,10 @@ _BRT = ZoneInfo("America/Sao_Paulo")
 DATAS_POR = ("compra", "envio")
 # O período do dia do envio: a cópia de pedidos que a lista do ERP guarda
 # (erp_local/bling_old_orders.DAYS); mais para trás não há linha para mostrar.
-ENVIO_JANELA_DIAS = 92
+ENVIO_JANELA_DIAS = 180
 # Igual a erp_local/store_sales_filtros.MAX_ENVIADOS (o teto que o ERP aceita no filtro).
 ENVIADOS_MAX = 100_000
-ENVIO_PERIODO_GRANDE = "Dia do envio: escolha um período de até 92 dias."
+ENVIO_PERIODO_GRANDE = "Dia do envio: escolha um período de até 180 dias."
 
 
 class ErpForaError(Exception):

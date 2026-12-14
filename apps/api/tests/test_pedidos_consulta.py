@@ -525,7 +525,7 @@ async def test_recusas_do_dia_do_envio(
     client, erp, db, pessoa_de, auth_as, no_dia_11, para_o_erp, monkeypatch
 ):
     assert svc.ENVIADOS_MAX == store_sales_filtros.MAX_ENVIADOS
-    assert svc.ENVIO_JANELA_DIAS == bling_old_orders.DAYS == 92
+    assert svc.ENVIO_JANELA_DIAS == bling_old_orders.DAYS == 180  # M-831 (eram 92)
     auth_as(await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"]))
 
     async def recusa(corpo):
@@ -544,13 +544,14 @@ async def test_recusas_do_dia_do_envio(
     assert await recusa(_envio("10/12/2026")) == "Filtro inválido: data_de."
     assert await recusa(_envio("2026-12-10", "2026-13-01")) == "Filtro inválido: data_ate."
     assert await recusa(_envio("2026-02-30", "ontem")) == "Filtro inválido: data_de."
-    # O período: até 92 dias, contando os dois (com De só, conta até hoje; com Até só, é a janela).
-    assert await recusa(_envio("2026-09-10", "2026-12-11")) == svc.ENVIO_PERIODO_GRANDE
-    assert await recusa(_envio("2026-09-10")) == svc.ENVIO_PERIODO_GRANDE
-    assert svc.ENVIO_PERIODO_GRANDE == "Dia do envio: escolha um período de até 92 dias."
+    # O período: até 180 dias, contando os dois (com De só, conta até hoje; com Até só, é a janela).
+    assert await recusa(_envio("2026-06-14", "2026-12-11")) == svc.ENVIO_PERIODO_GRANDE
+    assert await recusa(_envio("2026-06-14")) == svc.ENVIO_PERIODO_GRANDE
+    assert svc.ENVIO_PERIODO_GRANDE == "Dia do envio: escolha um período de até 180 dias."
     for corpo in (
-        _envio("2026-09-11", "2026-12-11"),
-        _envio("2026-09-11"),
+        _envio("2026-06-15", "2026-12-11"),
+        _envio("2026-06-15"),
+        _envio("2026-09-10", "2026-12-11"),  # M-831: os 92 dias de antes (e um a mais) passam
         _envio(None, "2026-12-11"),
         _envio(None, "2020-01-01"),
         _envio("2026-12-11", "2026-12-01"),  # De depois de Até: nenhum pedido, como na compra
@@ -578,17 +579,18 @@ async def test_periodo_do_envio_sem_ate_nao_tem_teto_e_sem_de_vale_a_janela(db):
     # Sem Até = sem teto (a etiqueta de domingo é carimbada na segunda).
     assert svc.periodo_do_envio(date(2026, 12, 11), None, HOJE) == (date(2026, 12, 11), None)
     assert svc.periodo_do_envio(date(2026, 12, 9), HOJE, HOJE) == (date(2026, 12, 9), HOJE)
-    # Sem De = a janela de 92 dias até o Até (o próprio dia conta).
-    assert svc.periodo_do_envio(None, HOJE, HOJE) == (date(2026, 9, 11), HOJE)
-    assert (HOJE - date(2026, 9, 11)).days == svc.ENVIO_JANELA_DIAS - 1
+    # Sem De = a janela de 180 dias até o Até (o próprio dia conta; M-831, eram 92).
+    assert svc.periodo_do_envio(None, HOJE, HOJE) == (date(2026, 6, 15), HOJE)
+    assert (HOJE - date(2026, 6, 15)).days == svc.ENVIO_JANELA_DIAS - 1
     antigo = date(2020, 3, 1)
-    assert svc.periodo_do_envio(None, antigo, HOJE) == (antigo - timedelta(days=91), antigo)
+    assert svc.periodo_do_envio(None, antigo, HOJE) == (antigo - timedelta(days=179), antigo)
     # Sem nenhum dos dois (ninguém chama assim pela tela): a janela até hoje, sem teto.
-    assert svc.periodo_do_envio(None, None, HOJE) == (date(2026, 9, 11), None)
+    assert svc.periodo_do_envio(None, None, HOJE) == (date(2026, 6, 15), None)
     # O teto de dias conta até hoje quando não há Até.
-    svc.periodo_do_envio(date(2026, 9, 11), None, HOJE)
-    for de, ate in ((date(2026, 9, 10), None), (date(2026, 9, 10), HOJE), (date(2026, 1, 1), HOJE)):
-        with pytest.raises(svc.FiltroInvalidoError, match="até 92 dias"):
+    svc.periodo_do_envio(date(2026, 6, 15), None, HOJE)
+    svc.periodo_do_envio(date(2026, 9, 10), HOJE, HOJE)  # mais de 92 dias: passa desde a M-831
+    for de, ate in ((date(2026, 6, 14), None), (date(2026, 6, 14), HOJE), (date(2026, 1, 1), HOJE)):
+        with pytest.raises(svc.FiltroInvalidoError, match="até 180 dias"):
             svc.periodo_do_envio(de, ate, HOJE)
 
     amanha = HOJE + timedelta(days=1)
@@ -626,11 +628,14 @@ async def test_a_rota_dos_enviados_e_so_do_administrador(
     r = await client.post(ENVIADOS, json={"de": "2026-12-09", "ate": None})
     assert r.json() == {"de": "2026-12-09", "ate": None, "numeros": ["310854", "311299", "999999"]}
     r = await client.post(ENVIADOS, json={"de": None, "ate": "2026-12-09"})
-    assert r.json() == {"de": "2026-09-09", "ate": "2026-12-09", "numeros": ["310854"]}
-    assert (await client.post(ENVIADOS, json={})).json()["de"] == "2026-09-11"
+    # M-831: sem De, os 180 dias até o Até (eram 92: 09/09 e 11/09).
+    assert r.json() == {"de": "2026-06-13", "ate": "2026-12-09", "numeros": ["310854"]}
+    assert (await client.post(ENVIADOS, json={})).json()["de"] == "2026-06-15"
+    r = await client.post(ENVIADOS, json={"de": "2026-09-10", "ate": "2026-12-11"})
+    assert r.status_code == 200, "mais de 92 dias passa desde a M-831"
     assert (await client.post(ENVIADOS, json={"de": "2026-12-11"})).json()["numeros"] == []
     # O período grande: a recusa com a frase que a tela mostra.
-    for corpo in ({"de": "2026-09-10", "ate": "2026-12-11"}, {"de": "2026-01-01"}):
+    for corpo in ({"de": "2026-06-14", "ate": "2026-12-11"}, {"de": "2026-01-01"}):
         r = await client.post(ENVIADOS, json=corpo)
         assert r.status_code == 422, corpo
         assert r.json()["detail"] == {

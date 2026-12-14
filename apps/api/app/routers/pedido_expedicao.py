@@ -58,8 +58,8 @@ logo antes de cada leitura da lista e do Excel, e os manda no filtro `enviados`:
 
   POST /api/pedidos-venda/enviados   {"de": "AAAA-MM-DD" | null, "ate": "AAAA-MM-DD" | null}
        → 200 {"de": "AAAA-MM-DD", "ate": "AAAA-MM-DD" | null, "numeros": ["313138", …]}
-       um número por pedido, em ordem. Sem `ate` = sem teto; sem `de` = os 92 dias até o `ate`.
-       422 filtro_invalido "Dia do envio: escolha um período de até 92 dias."
+       um número por pedido, em ordem. Sem `ate` = sem teto; sem `de` = os 180 dias até o `ate`.
+       422 filtro_invalido "Dia do envio: escolha um período de até 180 dias."
 
 SÓ para o Pedidos inteiro (`deps.erp.require_erp_pedidos`, o administrador liberado; 403
 erp_sem_acesso para os outros): a resposta NÃO passa pela cerca de ninguém. Quem só consulta nunca

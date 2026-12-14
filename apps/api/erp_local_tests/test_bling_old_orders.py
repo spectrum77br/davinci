@@ -100,8 +100,9 @@ def test_reading_keeps_what_reads_well_and_only_once_an_hour(erp):
         "unreadable": 7,
         "changed": True,
     }
-    assert "current_date - 92" in asked[0] and "bling_orders" in asked[0]
-    assert bling_old_orders.DAYS == 92  # 3 months since 07/12/2026 (6 months before)
+    assert "current_date - 180" in asked[0] and "bling_orders" in asked[0]
+    assert "current_date - 92" not in asked[0]
+    assert bling_old_orders.DAYS == 180  # M-831, 14/12/2026 (92 days since 07/12, 6 months before)
     assert asked[0].lstrip().upper().startswith("SELECT")
     with erp.connection() as db:
         assert bling_old_orders.one(db, "A1") == (

@@ -3,7 +3,7 @@
 A lista dos lançamentos da Devolução com condição Manutenção (`devolutions`), uma linha por
 lançamento, com o técnico ou já de volta: a peça com o técnico
 (`devolucao_painel.manutencao_pendente`) ou já finalizada (o destino escolhido, Novo / Usado /
-Sucata). Sem o corte de 92 dias da subaba Pedidos. Técnico, Serviço e Valor são gravados no MESMO
+Sucata). Sem o corte de 180 dias da subaba Pedidos. Técnico, Serviço e Valor são gravados no MESMO
 lançamento (`tecnico`, `servico`, `custo_manutencao`): os mesmos campos da Devolução e do
 Reembolso. Mudou de condição na Devolução, sai da lista.
 

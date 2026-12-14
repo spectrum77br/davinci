@@ -1,6 +1,6 @@
 """O ERP relê as descrições de exibição e conserva os itens usados pelas reservas."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import text
@@ -10,7 +10,7 @@ from app.models import BlingOrder
 
 
 @pytest.mark.parametrize(
-    "consulta", [bling_mirror.ORDERS_SQL, bling_old_orders.SQL], ids=["30d", "92d"]
+    "consulta", [bling_mirror.ORDERS_SQL, bling_old_orders.SQL], ids=["30d", "180d"]
 )
 async def test_espelho_le_linhas_da_versao_viva_ordenadas_por_item_index(db, consulta):
     raw = [
@@ -116,3 +116,60 @@ async def test_venda_presencial_sem_marketplace_mantem_linhas_e_somente_a_loja_d
         ("repetido", "Linha 0", "1"),
         ("repetido", "Linha 1", "1"),
     ]
+
+
+async def test_m831_a_copia_e_a_venda_presencial_alcancam_180_dias_e_nao_mais(db):
+    """M-831 (14/12/2026): a cópia dos pedidos antigos e a Venda Presencial vão até 180 dias (eram 92).
+    Um pedido de ~4 meses (como o de 01/08/2026 visto em 13/12) passa a vir; um de mais de 180, não."""
+    from app.erp_local import bling_presencial
+
+    await db.execute(
+        text(
+            "CREATE TEMP TABLE loja_presencial_m831 "
+            "(account_name text, sales_team int, platform text, bling_store_id text)"
+        )
+    )
+    await db.execute(
+        text("INSERT INTO loja_presencial_m831 VALUES ('Presencial',103,'presencial',:loja)"),
+        {"loja": bling_presencial.STORE},
+    )
+    agora = datetime.now(UTC)
+    idades = {"M831-30": 30, "M831-100": 100, "M831-134": 134, "M831-179": 179, "M831-182": 182}
+    for n, (loja_numero, dias) in enumerate(idades.items()):
+        for loja, numeroloja, numero in (
+            ("100", loja_numero, str(831000 + n)),
+            (bling_presencial.STORE, None, str(832000 + n)),
+        ):
+            db.add(
+                BlingOrder(
+                    bling_id=8310 + n if loja == "100" else 8320 + n,
+                    numero=numero,
+                    numeroloja=numeroloja,
+                    situacao="9",
+                    data=agora - timedelta(days=dias),
+                    loja=loja,
+                    total=10,
+                    item_index=0,
+                    item_codigo="dg113",
+                    item_descricao="Linha",
+                    item_quantidade=1,
+                    itemvalor=10,
+                    itens=[{"codigo": "dg113", "quantidade": "1", "valor": "10"}],
+                )
+            )
+    await db.flush()
+    copia = (
+        await db.execute(text(bling_old_orders.SQL.replace("davinci.bling_orders", "bling_orders")))
+    ).scalar_one()
+    assert sorted(v["store_number"] for v in copia if v["store_number"].startswith("M831-")) == [
+        "M831-100",
+        "M831-134",
+        "M831-179",
+        "M831-30",
+    ]
+    sql = bling_presencial.SQL.replace("davinci.bling_orders", "bling_orders").replace(
+        "davinci.store_info", "loja_presencial_m831"
+    )
+    presencial = (await db.execute(text(sql))).scalar_one()
+    assert sorted(r["number"] for r in presencial) == ["832000", "832001", "832002", "832003"]
+    assert bling_old_orders.DAYS == 180 and "current_date - 180" in bling_presencial.SQL

@@ -2,7 +2,7 @@
 // ─── Pedidos › subaba Manutenção (M-694 + M-703, 10/12/2026) ─────────────────────────────────────
 // Prévia 130, Parte B, aprovada pelo dono em 09/12/2026, com a correção M-703 do mesmo dia ("Na manutenção
 // você coloca um produto por linha"). Uma linha por lançamento da Devolução com condição Manutenção, com o
-// técnico ou já de volta, sem o corte de 92 dias da subaba Pedidos. A lista vem inteira do DaVinci
+// técnico ou já de volta, sem o corte de 180 dias da subaba Pedidos. A lista vem inteira do DaVinci
 // (GET /api/pedidos-venda/manutencao, routers/pedido_manutencao.py: ~60 lançamentos em 09/12): aqui ficam os
 // filtros, a ordem (data da venda ↓), as páginas de 50 e o Excel (xlsx.js, montado no navegador).
 // Técnico, Serviço e Valor gravam no MESMO lançamento da Devolução (PATCH, só no Pedidos inteiro): os mesmos
