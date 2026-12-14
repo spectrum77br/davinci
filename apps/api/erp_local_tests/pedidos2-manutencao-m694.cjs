@@ -288,6 +288,28 @@ test('M-838 (audit 13/12): the piece already finalized (servicos_travados from D
  assert.ok(d.querySelector(`[data-pm-abrir="serv"][data-pm-id="${e.linhas()[1]}"]`),'a outra linha segue editável');
 });
 
+test('Conferência no ar 14/12: Gravar the services with the chamado (parte C) in error — the services stay saved in the cell and the C phrase shows in red; without an error nothing extra',async()=>{
+ const CAD=[{nome:'Limpeza',valor_maximo:40}];
+ const FALHOU='O chamado da devolução não foi aberto/refeito agora (erro no sistema). As peças foram gravadas; abra o chamado pela aba Chamados.';
+ const e=await setup({servicos:CAD,prepara:f=>{f.chamado={chamado_id:null,texto:FALHOU,valor:30,acao:'erro',enviado:false};}}),d=e.d;await e.entrar();
+ e.abrir('m1','serv');
+ e.change(d.querySelector('[data-pm-serv-marca="Limpeza"]'),true);await settle(2);
+ e.type(d.querySelector('[data-pm-serv-valor="Limpeza"]'),'30');
+ d.querySelector('[data-pm-serv-gravar]').click();await settle();
+ assert.deepEqual(e.gravacoes(),[['m1',{servicos:[{nome:'Limpeza',valor:30}]}]]);
+ assert.equal(e.texto('m1','Serviço'),'Limpeza');assert.equal(e.texto('m1','Valor'),'30,00');
+ assert.equal(e.notice(),FALHOU);
+ assert.ok(d.getElementById('notice').classList.contains('error'));
+ // O chamado que abriu (sem erro): nenhum aviso a mais.
+ const c=await setup({servicos:CAD,prepara:f=>{f.chamado={chamado_id:'7',texto:'Limpeza R$ 30,00 (dg010)',valor:30,acao:'aberto',enviado:false};}}),cd=c.d;await c.entrar();
+ c.abrir('m1','serv');
+ c.change(cd.querySelector('[data-pm-serv-marca="Limpeza"]'),true);await settle(2);
+ c.type(cd.querySelector('[data-pm-serv-valor="Limpeza"]'),'30');
+ cd.querySelector('[data-pm-serv-gravar]').click();await settle();
+ assert.equal(c.texto('m1','Valor'),'30,00');
+ assert.ok(!c.notice().includes('chamado'));
+});
+
 test('M-703: Produto shows one product per row on one line (no wrap, no "…"), as wide as the longest name; Técnico/Serviço 104/112 below (648 + longest)/0,77 and 11%/12% from there (redone when the window crosses it); when it does not fit the table scrolls sideways',async()=>{
  const e=await setup(),d=e.d;e.tela.lista=1390;await e.entrar();
  const linha=e.cell('m3','Descrição');

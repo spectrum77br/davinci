@@ -380,8 +380,11 @@ function pmValorLido(texto){
  const v=Math.round(Number(s)*100)/100;
  return Number.isFinite(v)&&v<=PM_VALOR_MAX?{valor:v}:{erro:true};
 }
-// O que o DaVinci devolve do PATCH vale na linha (o Serviço por vírgula, a lista e a soma).
+// O que o DaVinci devolve do PATCH vale na linha (o Serviço por vírgula, a lista e a soma). Conferência no ar 14/12: o
+// chamado da parte C deu erro no sistema (os serviços ficaram gravados) → a frase dela, em vermelho, como na janela.
+const pmChamadoComErro=d=>d?.chamado?.acao==='erro'&&typeof d.chamado.texto==='string'&&d.chamado.texto.trim()!=='';
 function pmGravouNaLinha(id,d){
+ if(pmChamadoComErro(d))message(d.chamado.texto.trim(),true);
  const agora=pm.itens.find(x=>x.id===id);if(!agora)return;
  if('tecnico' in d)agora.tecnico=d.tecnico;
  if('servicos' in d)agora.servicos=Array.isArray(d.servicos)?d.servicos:[];
@@ -711,7 +714,8 @@ async function pmFinEnviar(c){
   }
   if(d.isConnected){actionKeysDrop(d.dataset.idemScope);d.remove();}
   if(pmFin===c)pmFin=null;
-  message(r.mensagem||PM_FIN_MSG,r.tentar_de_novo===true);
+  // A frase do chamado com erro (parte C) já vem na mensagem: em vermelho.
+  message(r.mensagem||PM_FIN_MSG,r.tentar_de_novo===true||pmChamadoComErro(r));
  }catch(err){
   c.busy=false;
   // Faltou campo para o z: o que o DaVinci pediu entra na janela, com as respostas de antes.

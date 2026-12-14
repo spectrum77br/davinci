@@ -280,7 +280,8 @@ function fake(opts={}){
     }
     item.servicos=lista;item.servico=lista.map(s=>s.nome).join(', ')||null;item.valor=lista.length?Math.round(lista.reduce((n,s)=>n+s.valor,0)*100)/100:null;
    }
-   return reply(200,{id:item.id,tecnico:item.tecnico,servicos:item.servicos||[],servico:item.servico,valor:item.valor});
+   // `chamado` do fake = o pedaço da parte C na resposta (conferência no ar 14/12).
+   return reply(200,{id:item.id,tecnico:item.tecnico,servicos:item.servicos||[],servico:item.servico,valor:item.valor,...(f.chamado?{chamado:f.chamado}:{})});
   }
   if(u.pathname==='/api/pedidos-venda/reembolso'){
    if(f.reembolsoErro)return reply(404,{});

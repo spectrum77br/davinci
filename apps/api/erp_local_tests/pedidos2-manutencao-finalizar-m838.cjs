@@ -81,7 +81,7 @@ function finalizarM838(f,id,body){
  item.fin={finalizado:FIN_DIA,condicao:'Salvado',codigo:z,armazem:arm.nome,resumo};
  Object.assign(p,{tentar_de_novo:false,erro_entrada:null});
  Object.assign(item,{finalizado:FIN_DIA,finalizado_resumo:resumo,pode_finalizar:false,tentar_de_novo:false,estoque_status:'ok'});
- return [200,{id,finalizado:FIN_DIA,condicao:'Salvado',codigo:z,armazem:arm.nome,estoque_status:'ok',tentar_de_novo:false,resumo,situacao:'Perdimento',mensagem:f.mensagem||MSG_OK}];
+ return [200,{id,finalizado:FIN_DIA,condicao:'Salvado',codigo:z,armazem:arm.nome,estoque_status:'ok',tentar_de_novo:false,resumo,situacao:'Perdimento',mensagem:f.mensagem||MSG_OK,...(f.chamado?{chamado:f.chamado}:{})}];
 }
 const DICA='Criar o z novo (Salvado) e dar entrada no armazém escolhido';
 const DICA_TENTAR='A criação do z ou a entrada no estoque não terminou: abra o Finalizar e use Tentar de novo';
@@ -204,6 +204,17 @@ test('M-838: Finalizar sends only the armazém and the fields (no condition), cl
  e.ir().click();await settle();
  assert.deepEqual(e.posts('m7')[0].body,{armazem:'.pi',campos:{}});
  assert.equal(e.notice(),'Finalizado: z2845 criado. O pedido passa para Resolvido.');
+});
+
+test('Conferência no ar 14/12: the chamado (parte C) in error on Finalizar — the window closes (the z and the piece are saved) and the message with the C phrase shows in red',async()=>{
+ const FALHOU='O chamado da devolução não foi aberto/refeito agora (erro no sistema). As peças foram gravadas; abra o chamado pela aba Chamados.';
+ const e=await setup({prepara:f=>{f.chamado={chamado_id:null,texto:FALHOU,valor:30,acao:'erro',enviado:false};f.mensagem=`${MSG_OK} ${FALHOU}`;}});await e.entrar();
+ await e.abrir('m1');await e.change(e.arm('.sp'),true);
+ e.ir().click();await settle();
+ assert.equal(e.janela(),null);
+ assert.equal(e.notice(),`${MSG_OK} ${FALHOU}`);
+ assert.ok(e.d.getElementById('notice').classList.contains('error'));
+ assert.equal(e.texto('m1','Finalizado'),'10/12/2026');
 });
 
 test('M-838: the z asks the missing fields (list as single-choice caixinhas, text as field) under "Para criar o z2845, falta preencher:"; Finalizar only with the armazém and all answered; 422 faltam_campos shows the message and the new field, keeping the answers',async()=>{
