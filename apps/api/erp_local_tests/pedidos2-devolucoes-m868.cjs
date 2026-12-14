@@ -321,6 +321,16 @@ test('M-868 item 8, com a janela de verdade: mudar e salvar o Valor por pedido r
  assert.equal(q('[data-fin-lancar-regra="valor_pedido"]').value,'13,50');assert.match(q('[data-fin-lancar-total]').textContent,/27,00$/);assert.equal(q('[data-fin-lancar-ir]').disabled,false);
 });
 
+test('M-868 item 8, com a janela de verdade: o envio sem resposta (pode ter sido gravado) avisa na janela e, ao fechar, a lista é relida e mostra o pedido já lançado',async()=>{
+ const e=await setup({janela:'verdade'});await e.entrar();e.fin('d802').click();e.botao().click();await settle();
+ const q=s=>e.d.querySelector('dialog.fin-lancar-dialog')?.querySelector(s),agente=q('[data-fin-lancar-agente]');agente.value='22222222-2222-4222-8222-222222222222';e.change(agente);
+ // O DaVinci gravou, mas a resposta não chegou.
+ const rede=e.w.fetch;e.w.fetch=async(url,o)=>{const r=await rede(url,o);if(String(url).endsWith('/devolucoes/financeiro'))throw new TypeError('Failed to fetch');return r;};
+ q('[data-fin-lancar-ir]').click();await settle();assert.match(q('.p2-dialog-error').textContent,/Pode ter sido gravad/);assert.ok(e.fin('d802'),'a lista ainda não sabe');
+ const antes=e.calls(ROTA).length;q('[data-fin-lancar-cancelar]').click();await settle();
+ assert.equal(e.calls(ROTA).length,antes+1);assert.equal(e.fin('d802'),null);assert.equal(e.texto('d802','Financeiro'),'14/12');assert.equal(e.botao().textContent,'Financeiro');
+});
+
 test('M-868: o Atualizar tira a marca do pedido que saiu da lista ou voltou a esperar',async()=>{
  const e=await setup();await e.entrar();
  e.change(e.fin('d802'),true);e.change(e.fin('d8031'),true);e.change(e.fin('d902'),true);assert.equal(e.botao().textContent,'Financeiro (3)');
