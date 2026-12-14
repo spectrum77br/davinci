@@ -742,6 +742,15 @@ class MelhorEnvioEtiquetas:
                 return max(dele, key=lambda e: str(e.get("created_at") or ""))
         return None
 
+    async def saldo(self) -> Decimal:
+        """O saldo da carteira do Melhor Envio (GET /api/v2/me/balance, só leitura):
+        {"balance": 408.78, "reserved": 0, "debts": 0} (visto em produção, 14/12/2026)."""
+        corpo = await self._pedir("GET", "/api/v2/me/balance")
+        valor = dec(corpo.get("balance")) if isinstance(corpo, dict) else None
+        if valor is None:
+            raise EtapaError("melhor_envio_erro", "O Melhor Envio não devolveu o saldo.", 502)
+        return reais(valor)
+
     async def rastrear(self, me_id: str) -> Any:
         return await self._pedir("POST", "/api/v2/me/shipment/tracking", {"orders": [me_id]})
 

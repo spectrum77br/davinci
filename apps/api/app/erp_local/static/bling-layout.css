@@ -1841,6 +1841,8 @@ body[data-gerente=pedidos] #content{min-height:0;padding-bottom:0}
 .pme-etapas.is-cancelado .pme-etapa{opacity:.5}
 .pme-resumo{margin:0;font-size:12px;line-height:16px;color:rgb(75,85,99);overflow-wrap:anywhere}
 .pme-resumo strong{font-weight:600;color:rgb(15,23,41)}
+.pme-saldo:empty{display:none}
+.pme-falta{font-weight:600;color:rgb(185,28,28)}
 .pme-nao-salvo{margin-left:4px;color:rgb(180,83,9);font-weight:600}
 .pme-botoes{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .pv-painel .pme-botoes .pv-botao{height:32px;min-height:32px}

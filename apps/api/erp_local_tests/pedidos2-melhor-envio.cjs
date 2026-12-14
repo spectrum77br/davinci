@@ -75,6 +75,8 @@ async function setup(opts={}){
  // 14/12/2026: o Imprimir guarda a etiqueta (guardar), traz o rastreio (rastreioNoImprimir) e avisa a Amazon (amazon:
  // 'avisada' | a frase de por que não foi); danfe = a DANFE simplificada já chegou.
  const r={envios:plain(opts.gravados||{}),falha:{},guardar:opts.guardar!==false,danfe:opts.danfe===true,rastreioNoImprimir:opts.rastreioNoImprimir!==false,amazon:opts.amazon||'Envio de teste (sandbox): a Amazon não é avisada.',ambiente:opts.ambiente||'sandbox',token:opts.token!==false,projetado:opts.projetado===undefined?'35.00':opts.projetado,frete:opts.frete||'32.50',remetente:opts.semRemetente?{dados:{},faltas:['Remetente: Nome','Remetente: CEP'],atualizado_por:null,atualizado_em:null}:{dados:plain(REM),faltas:[],atualizado_por:'adm',atualizado_em:'2026-12-12T20:00:00-03:00'}};
+ // O saldo da conta do Melhor Envio (GET …/saldo) e o que o Imprimir fez com a situação do pedido (`pessoal`).
+ r.saldo=opts.saldo===undefined?'408.78':opts.saldo;r.pessoal=opts.pessoal===undefined?null:opts.pessoal;
  const cab=()=>({ambiente:r.ambiente,token:r.token,etapas:ETAPAS,pode:podeDe(me)});
  const envioOut=e=>e?{...plain(e),status_nome:NOMES[e.status],acoes:acoesDe(e),valor_a_pagar:e.me_preco||e.frete_cotado||null}:null;
  const detalhe=n=>{const p=PEDIDOS.find(x=>x.numero===n)||{numero:n,pedido_marketplace:'MK-'+n,conta:'kia',plataforma:'Amazon',situacao:'Em aberto'};
@@ -93,6 +95,7 @@ async function setup(opts={}){
   if(!p.startsWith(ROTA))return null;
   if(p===ROTA)return resposta(500,{detail:'a tela não usa mais a lista'});
   if(r.fora)return resposta(r.fora,{detail:{code:'melhor_envio_sem_acesso',message:'Sem a permissão Envios Melhor Envio no DaVinci.'}});
+  if(p===`${ROTA}/saldo`){if(!podeDe(me).comprar)return resposta(403,{detail:{code:'melhor_envio_sem_acesso',message:'Sem a permissão Comprar.'}});return r.saldo===null?recusa(502,'melhor_envio_erro','O Melhor Envio não respondeu a tempo.'):resposta(200,{saldo:r.saldo,ambiente:r.ambiente});}
   if(p===`${ROTA}/remetente/bling`){
    if(!podeDe(me).editar)return resposta(403,{detail:{code:'melhor_envio_sem_acesso',message:'Sem a permissão Editar de Envios Melhor Envio.'}});
    if(r.falhaBling){const [s,c,t]=r.falhaBling;r.falhaBling=null;return recusa(s,c,t);}
@@ -136,6 +139,7 @@ async function setup(opts={}){
    Object.assign(e,{status:e.rastreio?'postado':'impressa',etiqueta_url:'https://sandbox.melhorenvio.com.br/imprimir/abc.pdf',impresso_em:'2026-12-13T23:13:00-03:00'});
    if(r.guardar)e.etiqueta_guardada_em='2026-12-13T23:13:01-03:00';
    if(r.rastreioNoImprimir&&!e.rastreio){Object.assign(e,{status:'postado',rastreio:'AA123456789BR'});avisarAmazon(e);}
+   e.erro=null;const x=detalhe(n);if(r.pessoal?.mudou)x.pedido.situacao='Em digitação';return resposta(200,{...x,pessoal:plain(r.pessoal)});
   }
   else if(acao==='rastreio'){if(!e.rastreio){Object.assign(e,{status:'postado',rastreio:'AA123456789BR'});}if(!e.amazon_avisado_em)avisarAmazon(e);}
   else if(acao==='cancelar'){Object.assign(e,{status:'cancelado',cancelado_em:'2026-12-13T23:14:00-03:00',cancelado_por:me.name});const d2=detalhe(n);delete r.envios[n];return resposta(200,{...d2,envio:null,acoes:acoesDe(null)});}
@@ -157,7 +161,7 @@ async function setup(opts={}){
  await settle(20);
  const e={dom,w,d,f,r,abertas};
  e.calls=(p,m)=>f.calls.filter(c=>c.path===p&&(!m||c.method===m));
- e.meCalls=()=>f.calls.filter(c=>c.path.startsWith(ROTA)).map(c=>`${c.method} ${c.path.slice(ROTA.length)||'/'}`);
+ e.meCalls=()=>f.calls.filter(c=>c.path.startsWith(ROTA)&&c.path!==`${ROTA}/saldo`).map(c=>`${c.method} ${c.path.slice(ROTA.length)||'/'}`);
  e.subabas=()=>[...d.querySelectorAll('#pv-subabas [data-pv-subaba]')].map(b=>`${b.textContent}${b.classList.contains('active')?'*':''}`);
  e.entrar=async()=>{d.querySelector('[data-pv-subaba="pedidos"]')?.click();await settle(30);};
  e.painel=()=>d.getElementById('pv-painel');
@@ -174,6 +178,7 @@ async function setup(opts={}){
  e.atual=()=>d.querySelector('.pme-etapa.is-atual')?.dataset.pmeEtapa||null;
  e.cartao=k=>(d.querySelector(`#pv-painel [data-pme-cartao="${k}"]`)?.textContent||'').replace(/\u00a0/g,' ');
  e.resumo=()=>(d.querySelector('[data-pme-lugar="resumo"]')?.textContent||'').replace(/\u00a0/g,' ');
+ e.saldo=()=>(d.querySelector('[data-pme-lugar="saldo"]')?.textContent||'').replace(/\u00a0/g,' ');
  e.avisos=()=>[...d.querySelectorAll('#pv-painel .pv-painel-corpo .pme-aviso')].map(p=>p.textContent);
  e.janela=()=>d.querySelector('dialog.pme-dialog');
  e.naJanela=async sel=>{const b=e.janela().querySelector(sel);assert.ok(b,sel);b.click();await settle(30);};
@@ -760,4 +765,56 @@ test('Melhor Envio in the Envio panel after the label (owner, 14/12/2026: "1, 3 
  c.janela().querySelector('[data-pme-ir]').click();await settle(30);
  assert.deepEqual(c.botoes(),['Salvar','Cotar frete']);assert.equal(c.d.querySelector('[data-pme-pdf]'),null);
  for(const e of [a,b,c])assert.deepEqual([...e.w.__pme.barrados()],[]);
+});
+
+// 14/12/2026 (Eduardo): "quando eu clicar em imprimir e sair a etiqueta, ja colocar em digitação ... para o pessoal
+// imprimir a etiqueta, e coloque valor do melhor envio tbm" (o saldo da conta).
+const ateImprimir=async(opts,depois)=>{const e=await setup(opts);await e.entrar();await e.abrir('312500');await e.clicar('Cotar frete');await e.clicar('Autorizar');await e.clicar('Comprar etiqueta');e.janela().querySelector('[data-pme-ir]').click();await settle(30);if(depois)depois(e);await e.clicar('Imprimir etiqueta');return e;};
+const situacaoNaLista=e=>e.linha('312500').querySelector('[data-pv-situacoes]').textContent;
+
+test('Melhor Envio in the Envio panel: printing sends the pedido to Em digitação — the panel and the list say it without a reload, and the message tells the staff can print; when the DaVinci did not change it, the reason appears and the situation stays; a pedido already there says nothing',async()=>{
+ const a=await ateImprimir({ambiente:'producao',pessoal:{mudou:true,aviso:null}});
+ assert.equal(situacaoNaLista(a),'Em digitação');
+ assert.match(a.notice(),/passou para Em digitação: a etiqueta já aparece para o pessoal imprimir/);
+ assert.match(a.painel().textContent,/Em digitação/);
+ assert.deepEqual(a.abertas,[`${ROTA}/312500/etiqueta`]);
+ // Só o Imprimir muda: nada de outro pedido de mudança de situação saindo da tela.
+ assert.equal(a.calls('/api/pedidos-venda/312500/situacao','POST').length,0);
+ // Sem a DANFE simplificada: a frase, e o pedido continua como estava.
+ const b=await ateImprimir({ambiente:'producao',pessoal:{mudou:false,aviso:'A DANFE simplificada ainda não chegou ao DaVinci: o pedido continua em Em aberto.'}});
+ assert.match(b.notice(),/A DANFE simplificada ainda não chegou/);assert.notEqual(situacaoNaLista(b),'Em digitação');
+ assert.deepEqual(b.abertas,[`${ROTA}/312500/etiqueta`],'a etiqueta abre do mesmo jeito');
+ // O envio de teste não mexe no pedido.
+ const c=await ateImprimir({pessoal:null});
+ assert.notEqual(situacaoNaLista(c),'Em digitação');assert.doesNotMatch(c.notice(),/pessoal/);
+ for(const e of [a,b,c])assert.deepEqual([...e.w.__pme.barrados()],[]);
+});
+
+test('Melhor Envio in the Envio panel: the balance of the Melhor Envio account shows next to the buttons and in the Comprar window, is read again after buying, turns red when it does not pay the label, and its failure stops nothing; who cannot buy neither sees nor asks for it',async()=>{
+ const e=await setup({ambiente:'producao'}),lidas=()=>e.calls(`${ROTA}/saldo`).length;
+ e.f.hold(`${ROTA}/saldo`);await e.entrar();await e.abrir('312500');
+ assert.equal(e.saldo(),'Saldo no Melhor Envio: lendo…');assert.ok(e.campo('peso'),'o painel não espera pelo saldo');
+ const peso=e.campo('peso');peso.focus();e.f.release(`${ROTA}/saldo`);await settle(30);
+ assert.equal(e.saldo(),'Saldo no Melhor Envio: R$ 408,78');assert.equal(e.campo('peso'),peso,'o saldo entra sem redesenhar o painel');
+ await e.clicar('Cotar frete');await e.clicar('Autorizar');
+ assert.equal(lidas(),1);assert.equal(e.saldo(),'Saldo no Melhor Envio: R$ 408,78');
+ await e.clicar('Comprar etiqueta');
+ assert.equal(e.janela().querySelector('[data-pme-saldo-compra]').textContent.replace(/ /g,' '),'Saldo agora: R$ 408,78. Depois da compra: R$ 376,28.');
+ e.r.saldo='376.28';e.janela().querySelector('[data-pme-ir]').click();await settle(30);
+ assert.equal(lidas(),2);assert.equal(e.saldo(),'Saldo no Melhor Envio: R$ 376,28');
+ // Saldo menor que a etiqueta: em vermelho, com quanto falta.
+ const p=await setup({ambiente:'producao',saldo:'10.00'});await p.entrar();await p.abrir('312500');await p.clicar('Cotar frete');await p.clicar('Autorizar');
+ assert.equal(p.saldo(),'Saldo no Melhor Envio: R$ 10,00 faltam R$ 22,50 para esta etiqueta');assert.ok(p.d.querySelector('.pme-falta'));
+ await p.clicar('Comprar etiqueta');assert.match(p.janela().querySelector('[data-pme-sem-saldo]').textContent.replace(/ /g,' '),/O saldo é R\$ 10,00: faltam R\$ 22,50/);
+ // O Melhor Envio não disse o saldo: a linha avisa e a compra segue possível.
+ const f=await setup({ambiente:'producao',saldo:null});await f.entrar();await f.abrir('312500');
+ assert.match(f.saldo(),/não foi possível ler agora\. Tentar de novo$/);assert.equal(f.erro(),'');
+ f.r.saldo='50.00';f.d.querySelector('[data-pme-saldo-reler]').click();await settle(30);assert.equal(f.saldo(),'Saldo no Melhor Envio: R$ 50,00');
+ f.r.saldo=null;f.d.querySelector('[data-pme-reler]')?.click();await f.abrir('312400');await f.abrir('312500');assert.match(f.saldo(),/não foi possível ler agora/);
+ await f.clicar('Cotar frete');await f.clicar('Autorizar');await f.clicar('Comprar etiqueta');
+ assert.equal(f.janela().querySelector('[data-pme-saldo-compra],[data-pme-sem-saldo]'),null);assert.ok(!f.janela().querySelector('[data-pme-ir]').disabled);
+ // Quem edita mas não compra.
+ const o=await setup({me:ME_EDITA});await o.entrar();await o.abrir('312500');
+ assert.equal(o.saldo(),'');assert.equal(o.calls(`${ROTA}/saldo`).length,0);
+ for(const x of [e,p,f,o])assert.deepEqual([...x.w.__pme.barrados()],[]);
 });

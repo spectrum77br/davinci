@@ -15,11 +15,17 @@ as etapas estão em `services/melhor_envio_fluxo.py`.
   PUT    /api/pedidos-venda/melhor-envio/remetente          grava o remetente padrão (Editar)
   GET    /api/pedidos-venda/melhor-envio/remetente/bling    o remetente que o Bling usa, lido do
          último envio que ele criou no Melhor Envio (Editar): só preenche a janela, não grava
+  GET    /api/pedidos-venda/melhor-envio/saldo              o saldo da conta do Melhor Envio
+         (só quem pode comprar)
   GET    /api/pedidos-venda/melhor-envio/{numero}           o formulário (já preenchido)
   PUT    /api/pedidos-venda/melhor-envio/{numero}           grava o formulário (Editar)
   POST   …/{numero}/cotar | autorizar | carrinho | gerar | imprimir | rastreio   (Editar)
   POST   …/{numero}/comprar   {"valor": "23.45"}   (a caixinha "comprar"; GASTA o saldo)
   POST   …/{numero}/cancelar  {"motivo": "…"}      (Excluir)
+
+O Imprimir (14/12/2026, Eduardo: "quando eu clicar em imprimir e sair a etiqueta, já colocar em
+digitação ... para o pessoal imprimir a etiqueta") guarda a etiqueta no DaVinci e passa o pedido de
+Em aberto para Em digitação: `_mandar_para_o_pessoal`.
 
 Quem pode (cadastro de grupos, Cadastros › Usuários grupos): o administrador que abre o Pedidos
 inteiro (`erp_acesso.liberado`), sempre; quem lê os pedidos de consulta (`erp_acesso.ve_pedidos`)
@@ -32,7 +38,7 @@ acima do frete projetado (ou sem projetado) é só do administrador.
 from __future__ import annotations
 
 import hashlib
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from typing import Annotated, Any
 
@@ -71,6 +77,7 @@ Numero = Annotated[str, Path(pattern=r"^[0-9]{1,20}$")]
 RECURSO = "melhor_envio"
 RECURSO_COMPRAR = "melhor_envio_comprar"
 MAX_LISTA = 500
+_EM_ABERTO = "6"  # bling_orders.situacao
 FALTA_LIGAR = (
     "Falta o token do Melhor Envio no DaVinci (Conciliação › Amazon › Melhor Envio ou o .env)."
 )
@@ -422,6 +429,28 @@ async def remetente_do_bling(session: Sessao, user: Quem) -> dict[str, Any]:
     }
 
 
+# ─── O saldo da conta ────────────────────────────────────────────────────────────────────────────
+@router.get("/saldo")
+async def saldo(session: Sessao, user: Quem) -> dict[str, Any]:
+    """Quanto ainda tem na conta do Melhor Envio (Eduardo, 14/12/2026). Só para quem compra. Numa
+    rota à parte: o painel abre sem esperar o Melhor Envio responder."""
+    _exigir(user, "comprar")
+    try:
+        cli = await fx.cliente(session)
+        valor = await cli.saldo()
+    except me.MelhorEnvioConfigError as exc:
+        raise HTTPException(
+            400, detail={"code": "melhor_envio_token_missing", "message": FALTA_LIGAR}
+        ) from exc
+    except me.MelhorEnvioApiError as exc:
+        raise HTTPException(
+            502, detail={"code": "melhor_envio_erro", "message": fx.texto_da_falha(exc)}
+        ) from exc
+    except fx.EtapaError as exc:
+        raise _erro_etapa(exc) from exc
+    return {"saldo": _num(valor), "ambiente": cli.ambiente}
+
+
 # ─── O formulário ────────────────────────────────────────────────────────────────────────────────
 async def _sugestao(
     session: AsyncSession, pedido: fx.Pedido, preso: dict[str, str] | None
@@ -547,6 +576,7 @@ async def _etiqueta_davinci(session: AsyncSession, numero: str) -> dict[str, Any
     return {
         "guardada": bool(linha and linha[0]),
         "danfe": bool(linha and linha[1]),
+        # A 1ª impressão de quem despacha (Controle de Estoque e a coluna Imprimir do Pedidos).
         "impressa_em": _quando(linha[2]) if linha else None,
     }
 
@@ -990,7 +1020,8 @@ async def imprimir(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any
 
     * o PDF guardado no DaVinci (`nf_etiqueta_arquivo`, como as outras etiquetas): o "Imprimir"
       junta a DANFE simplificada do Bling 104 quando ela já chegou;
-    * o rastreio, se ainda não veio, e com ele o aviso à Amazon.
+    * o rastreio, se ainda não veio, e com ele o aviso à Amazon;
+    * o pedido em Em digitação, para o pessoal imprimir (`pessoal` na resposta).
 
     Cada um é tentativa: falhando, fica escrito no envio e os botões continuam."""
     envio = await _envio_para(session, user, numero, "imprimir")
@@ -1013,11 +1044,80 @@ async def imprimir(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any
     envio = await _travar(session, numero)
     if envio is None:
         return await _detalhe(session, user, numero)
-    await _guardar_etiqueta(session, envio, cli, quem, numero)
+    guardada = await _guardar_etiqueta(session, envio, cli, quem, numero)
     if not envio.rastreio:
         await _buscar_rastreio(session, envio, cli, quem, numero)
+    ambiente = envio.ambiente
     await session.commit()
-    return await _detalhe(session, user, numero)
+    pessoal = await _mandar_para_o_pessoal(session, numero, ambiente, quem) if guardada else None
+    return {**(await _detalhe(session, user, numero)), "pessoal": pessoal}
+
+
+async def _situacao_de_agora(session: AsyncSession, numero: str) -> tuple[str, str]:
+    """(o id, o nome) da situação do pedido no espelho do Bling."""
+    linha = (
+        await session.execute(
+            select(BlingOrder.situacao, SituacaoBling.nome)
+            .outerjoin(SituacaoBling, cast(SituacaoBling.id, Text) == BlingOrder.situacao)
+            .where(BlingOrder.numero == numero, BlingOrder.situacao.is_distinct_from("excluido"))
+            .order_by(BlingOrder.item_index)
+            .limit(1)
+        )
+    ).first()
+    sid = str(linha[0] or "").strip() if linha else ""
+    return sid, (linha[1] if linha else None) or sid or "—"
+
+
+async def _mandar_para_o_pessoal(
+    session: AsyncSession, numero: str, ambiente: str, quem: str
+) -> dict[str, Any] | None:
+    """Com a etiqueta guardada, o pedido vai de Em aberto para Em digitação: é a situação que o põe
+    no Controle de Estoque e no Pedidos para o pessoal imprimir (o mesmo fim das outras etiquetas,
+    `nf._marcar_enviado_etiqueta`). Devolve {"mudou", "aviso"}; None no envio de teste (sandbox),
+    que nunca mexe no pedido.
+
+    Não vai: sem a DANFE simplificada (o pessoal imprimiria só a etiqueta, e o pacote sairia sem a
+    nota) e com o pedido fora de Em aberto (quem o pôs lá sabe por quê). Uma falha aqui não desfaz
+    nada: a etiqueta está guardada, e o "Imprimir de novo" tenta outra vez. Nenhuma linha do banco
+    fica presa enquanto o Bling responde (o aviso dele relê o mesmo pedido)."""
+    from app.routers import nf
+
+    if ambiente != "producao":
+        return None
+    await nf._marcar_etiqueta(session, [numero], status_txt="ok", erro=None)
+    await nf._resolver_comandos_etiqueta(session, [numero])
+    await session.commit()
+    situacao, nome = await _situacao_de_agora(session, numero)
+    mudou, aviso = False, None
+    if situacao in nf._SITUACOES_ENVIADO_ETIQUETA_STR:
+        pass
+    elif situacao != _EM_ABERTO:
+        aviso = (
+            f"O pedido está em “{nome}”, não em Em aberto: a situação não foi mudada. Para o "
+            "pessoal imprimir, mude para Em digitação na coluna Situação."
+        )
+    elif not (await _etiqueta_davinci(session, numero))["danfe"]:
+        aviso = (
+            "A DANFE simplificada ainda não chegou ao DaVinci: o pedido continua em Em aberto, "
+            "para o pacote não sair sem a nota. Quando ela chegar, clique em Imprimir de novo."
+        )
+    else:
+        await nf._marcar_enviado_etiqueta(session, [numero])
+        situacao, _nome_novo = await _situacao_de_agora(session, numero)
+        mudou = situacao in nf._SITUACOES_ENVIADO_ETIQUETA_STR
+        if not mudou:
+            aviso = (
+                "A etiqueta está guardada, mas o Bling não aceitou mudar o pedido para Em "
+                "digitação agora. Clique em Imprimir de novo daqui a pouco."
+            )
+    await session.commit()
+    if (mudou or aviso) and (envio := await _travar(session, numero)) is not None:
+        if mudou:
+            fx.registrar(envio, "em digitação", quem, "o pessoal já pode imprimir a etiqueta")
+        else:
+            fx.registrar(envio, "situação não mudada", quem, aviso)
+        await session.commit()
+    return {"mudou": mudou, "aviso": aviso}
 
 
 async def _guardar_etiqueta(
@@ -1212,8 +1312,9 @@ async def avisar_amazon(numero: Numero, session: Sessao, user: Quem) -> dict[str
 @router.get("/{numero}/etiqueta")
 async def etiqueta(numero: Numero, request: Request, session: Sessao, user: Quem) -> Response:
     """A etiqueta guardada + a DANFE simplificada, juntas como no Controle de Estoque (a mesma
-    montagem, `estoque._pdf_para_impressao`). Quem pode Editar carimba a primeira impressão
-    (a coluna "Impressa" do Controle de Estoque); quem só vê, consulta. Pedido em Aguardando
+    montagem, `estoque._pdf_para_impressao`). Abrir por aqui NÃO carimba a 1ª impressão: quem
+    imprime é o pessoal, no Controle de Estoque ou no Pedidos (Eduardo, 14/12/2026), e o pedido
+    marcado como "impresso" sumiria do filtro "não impressa" deles. Pedido em Aguardando
     cancelamento ou Cancelado não imprime."""
     from app.routers import estoque
     from app.services.nf_etiqueta_itens import itens_para_declaracao, plataformas_dos_pedidos
@@ -1241,9 +1342,6 @@ async def etiqueta(numero: Numero, request: Request, session: Sessao, user: Quem
     itens = (await itens_para_declaracao(session, [numero], origem="impressao")).get(numero)
     plataforma = (await plataformas_dos_pedidos(session, [numero], origem="impressao")).get(numero)
     conteudo = estoque._pdf_para_impressao(row, itens, plataforma=plataforma)
-    if row.impressa_em is None and pode(user)["editar"]:
-        row.impressa_em = datetime.now(UTC)
-        await session.commit()
     return Response(
         content=conteudo,
         media_type="application/pdf",

@@ -15,6 +15,9 @@
 // Quem vê: o Pedidos inteiro, sempre; o de consulta, quem tem a linha "Pedidos — Envios Melhor Envio" dos grupos
 // (nivel.js, erpPessoa.melhorEnvio). Comprar a etiqueta é a linha de baixo (melhor_envio_comprar); autorizar acima do
 // frete projetado, só o administrador. Quem não tem vê o painel do Envio como sempre foi. Os atributos daqui: data-pme-*.
+// 14/12/2026, depois da 1ª compra: "quando eu clicar em imprimir e sair a etiqueta, ja colocar em digitação ... para o
+// pessoal imprimir a etiqueta, e coloque valor do melhor envio tbm" (o saldo da conta). O Imprimir do DaVinci passa o
+// pedido para Em digitação (`pessoal` na resposta) e o pé do painel mostra o saldo a quem compra (GET …/saldo).
 const PME_ROTA='/api/pedidos-venda/melhor-envio';
 // Os campos do endereço, na ordem da tela (as chaves são as do Melhor Envio; services/melhor_envio_fluxo.limpar_endereco).
 const PME_ENDERECO=[['name','Nome'],['document','CPF'],['company_document','CNPJ'],['phone','Telefone'],['email','E-mail'],['postal_code','CEP'],['address','Endereço'],['number','Número'],['complement','Complemento'],['district','Bairro'],['city','Cidade'],['state_abbr','UF']];
@@ -34,8 +37,9 @@ const pmeServe=(venda,envio)=>envio?.modo==='proprio'&&/^\d{1,20}$/.test(pvNumer
 // O envio mora no painel aberto (p.me), um por abertura: a resposta que chega depois escreve no dela, e a tela só
 // desenha o do painel de agora. Assim a de um pedido nunca aparece (nem compra) no painel de outro.
 // `form` = o que está na tela (digitar não se perde num redesenho); `base` = o formulário como o DaVinci o tem;
-// `ocupado` = a ação em curso (os campos e os botões esperam); `padrao` = "Guardar como remetente padrão".
-const pmeNovo=numero=>({numero:String(numero),estado:'',dados:null,erro:'',form:null,base:'',ocupado:'',padrao:false,pdf:'',voltou:false});
+// `ocupado` = a ação em curso (os campos e os botões esperam); `padrao` = "Guardar como remetente padrão"; `saldo` = o da
+// conta do Melhor Envio ({estado: 'lendo'|'ok'|'erro', valor}), lido à parte: o painel não espera por ele.
+const pmeNovo=numero=>({numero:String(numero),estado:'',dados:null,erro:'',form:null,base:'',ocupado:'',padrao:false,pdf:'',voltou:false,saldo:null});
 const pmeAtual=()=>pvPainel?.tipo==='envio'?pvPainel.me||null:null;
 const pmeNaTela=m=>!!m&&pmeAtual()===m;
 const pmeDesenhar=m=>{if(pmeNaTela(m))pvPainelDesenhar();};
@@ -96,6 +100,16 @@ async function pmeLer(m){
  try{pmePor(m,await pmePedir('GET',pmeUrl(m)));pmeVoltar(m);m.estado='ok';}
  catch(err){m.estado=err?.status===403?'sem':'erro';m.erro=err?.message||'Não foi possível abrir o envio agora.';}
  pmeDesenhar(m);
+ if(m.estado==='ok')pmeLerSaldo(m);
+}
+// O saldo da conta do Melhor Envio, para quem compra: ao abrir o painel e depois de comprar ou cancelar (o dinheiro
+// mudou). Sem resposta, a linha diz; nada do painel para por causa dele.
+async function pmeLerSaldo(m){
+ if(!pmePode(m).comprar||m.dados?.token===false)return;
+ const s=m.saldo={estado:'lendo',valor:null};pmeMudou(m);
+ try{const d=await pmePedir('GET',`${PME_ROTA}/saldo`);if(d?.saldo==null)throw new Error('formato');Object.assign(s,{estado:'ok',valor:d.saldo});}
+ catch(_){Object.assign(s,{estado:'erro',valor:null});}
+ if(m.saldo===s)pmeMudou(m);
 }
 // Uma ação do envio: o POST (antes, quando o formulário pode mudar, grava o que está na tela). A resposta é o
 // formulário inteiro de novo; o erro aparece em vermelho no pé do painel e fica gravado no envio (o DaVinci guarda).
@@ -115,6 +129,7 @@ async function pmeFazer(m,acao,corpo,{salvar=false}={}){
   if(acao!=='salvar')pmePor(m,await pmePedir('POST',pmeUrl(m,acao),corpo||{}));
   // Cancelado: o link do PDF era da etiqueta que não vale mais.
   if(acao==='cancelar')m.pdf='';
+  if(acao==='comprar'||acao==='cancelar')pmeLerSaldo(m);
  }catch(err){
   falha=err||new Error('Não foi possível agora.');
   // A falha também fica no envio: a releitura traz o erro gravado e a etapa em que parou. O que foi digitado e não
@@ -207,6 +222,7 @@ const PME_LUGARES={
  padrao:m=>{const n=k=>Number(pmeNumero(m.form[k],k==='valor_declarado')),p=k=>Number(pmeNumero(PME_PADRAO[k],k==='valor_declarado'));return !pmeTravado(m)&&Object.keys(PME_PADRAO).some(k=>n(k)!==p(k))?pmeLink('data-pme-padrao','Voltar ao padrão (SEDEX, 15×15×15, 0,500 kg, R$ 1.000)'):'';},
  remetente:m=>{const r=m.dados?.sugestao?.remetente;return !pmeTravado(m)&&!pmeEndVazio(r)&&JSON.stringify(pmeRemDe(r))!==JSON.stringify(m.form.remetente)?pmeLink('data-pme-usar-padrao','Preencher com o remetente padrão'):'';},
  resumo:m=>pmeResumo(m),
+ saldo:m=>pmeSaldo(m),
 };
 const pmeLugar=(m,nome,tag='p',classe='pme-nota')=>`<${tag} class="${classe}" data-pme-lugar="${nome}">${PME_LUGARES[nome](m)}</${tag}>`;
 function pmeMudou(m){
@@ -302,6 +318,14 @@ function pmeResumo(m){
  const partes=[`<strong>${esc(e?e.status_nome||'':'Ainda não salvo')}</strong>`,preco?`frete ${esc(pmeReais(preco))}${pmePrazo(e)?` (${esc(pmePrazo(e))})`:''}`:'',e?.rastreio?esc(e.rastreio):''].filter(Boolean).join(' · ');
  return partes+(pmeMexido(m)?' <span class="pme-nao-salvo">mudanças não salvas</span>':'');
 }
+// O saldo da conta, ao lado dos botões; em vermelho quando não paga a etiqueta que está por comprar.
+const pmeFalta=m=>{const e=m.dados?.envio,v=m.saldo?.valor,p=e?.valor_a_pagar;return v!=null&&p&&!e.comprado_em&&Number(v)<Number(p)?Number(p)-Number(v):0;};
+function pmeSaldo(m){
+ const s=m.saldo;if(!s)return '';
+ if(s.valor==null)return s.estado==='erro'?`Saldo no Melhor Envio: não foi possível ler agora. ${pmeLink('data-pme-saldo-reler','Tentar de novo')}`:'Saldo no Melhor Envio: lendo…';
+ const falta=pmeFalta(m);
+ return `Saldo no Melhor Envio: <strong>${esc(pmeReais(s.valor))}</strong>${falta?` <span class="pme-falta">faltam ${esc(pmeReais(falta))} para esta etiqueta</span>`:''}`;
+}
 // Os botões: só os da etapa (`acoes` da resposta) que a pessoa pode (`pode`).
 function pmeBotoes(m){
  const a=new Set(pmeAcoes(m)),p=pmePode(m),e=m.dados?.envio,off=m.ocupado?' disabled':'';
@@ -327,7 +351,7 @@ function pmeBotoes(m){
 function pmePe(m){
  if(m.estado==='sem'||!m.dados||!m.form)return '';
  const falha=m.erro||m.dados.envio?.erro||'';
- return `<div class="pv-painel-pe" data-pme-pe>${falha?pmeAviso(esc(falha),'is-erro','role="alert" data-pme-erro'):''}${pmeLugar(m,'resumo','p','pme-resumo')}${pmeBotoes(m)}</div>`;
+ return `<div class="pv-painel-pe" data-pme-pe>${falha?pmeAviso(esc(falha),'is-erro','role="alert" data-pme-erro'):''}${pmeLugar(m,'resumo','p','pme-resumo')}${pmeLugar(m,'saldo','p','pme-resumo pme-saldo')}${pmeBotoes(m)}</div>`;
 }
 
 // ─── Janelas (Comprar, Autorizar acima, Cancelar, Sair sem salvar, Remetente padrão) ─────────────
@@ -360,9 +384,12 @@ function pmeComprarAbrir(m){
  const p=m.dados?.pedido||{},outra=p.rastreio_logistica?`a Logística já tem o rastreio ${p.rastreio_logistica}`:m.dados?.etiqueta_davinci?.guardada&&!e.etiqueta_guardada_em?'já existe uma etiqueta guardada no DaVinci':'';
  const fora=p.envio_modo&&p.envio_modo!=='proprio'?p.envio_nome||p.envio_modo:'';
  const dobro=outra||fora?pmeAviso(outra?`Atenção: ${esc(outra)} para este pedido. Comprar agora paga uma SEGUNDA etiqueta.`:`Atenção: este pedido não é de envio próprio (${esc(fora)}).`,'is-erro','role="alert" data-pme-dobro'):'';
+ // O saldo lido ao abrir o painel (o Melhor Envio confere o de verdade ao pagar).
+ const tem=m.saldo?.valor,falta=pmeFalta(m);
+ const saldo=tem==null?'':falta?pmeAviso(`O saldo é ${esc(pmeReais(tem))}: faltam ${esc(pmeReais(falta))}. Ponha saldo na conta do Melhor Envio antes de comprar.`,'is-erro','role="alert" data-pme-sem-saldo'):`<p class="pme-nota" data-pme-saldo-compra>Saldo agora: ${esc(pmeReais(tem))}. Depois da compra: ${esc(pmeReais(Number(tem)-Number(valor)))}.</p>`;
  // O DaVinci confere de novo na hora de pagar: sem o aviso acima, ele recusa e diz o porquê; o clique seguinte é de quem leu.
  let avisado=!!dobro;
- const corpo=`<p class="pr-pergunta">Comprar a etiqueta ${esc(e.servico_nome||'SEDEX')} do pedido ${esc(pmePedido(m))} por <strong>${esc(pmeReais(valor))}</strong>?</p>${dobro}<p class="pme-nota">${teste?'Ambiente de TESTE (sandbox): o saldo é de mentira, nada é cobrado.':'Isto GASTA o saldo do Melhor Envio. Cancelar depois só devolve o dinheiro se for feito em até 12 horas e antes da postagem.'}</p><p class="pme-nota">Para: ${esc(e.destinatario?.name||'')} · ${esc([e.destinatario?.city,e.destinatario?.state_abbr].filter(Boolean).join(' / '))}</p>`;
+ const corpo=`<p class="pr-pergunta">Comprar a etiqueta ${esc(e.servico_nome||'SEDEX')} do pedido ${esc(pmePedido(m))} por <strong>${esc(pmeReais(valor))}</strong>?</p>${dobro}<p class="pme-nota">${teste?'Ambiente de TESTE (sandbox): o saldo é de mentira, nada é cobrado.':'Isto GASTA o saldo do Melhor Envio. Cancelar depois só devolve o dinheiro se for feito em até 12 horas e antes da postagem.'}</p>${saldo}<p class="pme-nota">Para: ${esc(e.destinatario?.name||'')} · ${esc([e.destinatario?.city,e.destinatario?.state_abbr].filter(Boolean).join(' / '))}</p>`;
  pmeJanela('pme-comprar','Comprar etiqueta',corpo,`Comprar por ${pmeReais(valor)}`,'',async()=>{
   try{await pmeFazerJanela(m,'comprar',avisado?{valor,mesmo_assim:true}:{valor});}
   catch(err){if(err?.code==='ja_tem_etiqueta')avisado=true;throw err;}
@@ -426,6 +453,16 @@ async function pmeRemetenteAbrir(m){
  });
 }
 
+// Depois do Imprimir: o DaVinci guardou a etiqueta e passou o pedido para Em digitação, e ele já aparece para o pessoal
+// imprimir (Controle de Estoque e a coluna Imprimir daqui). Não passou: a frase diz por quê.
+function pmePessoal(m){
+ const x=m.dados?.pessoal;if(!x)return;
+ if(x.aviso){message(x.aviso,true);return;}
+ if(pmeNaTela(m)){pvSituacaoDeAgora(pvPainel,{id:21,nome:'Em digitação'});pmeDesenhar(m);}
+ if(typeof pvExpReler==='function')pvExpReler(0);
+ if(x.mudou)message(`Pedido ${pmePedido(m)} passou para Em digitação: a etiqueta já aparece para o pessoal imprimir.`);
+}
+
 // ─── Cliques e campos ────────────────────────────────────────────────────────────────────────────
 async function pmeAcao(m,acao){
  if(acao==='salvar'){if(!await pmeFazer(m,'salvar',null,{salvar:true}))message('Envio salvo.');return;}
@@ -440,7 +477,9 @@ async function pmeAcao(m,acao){
  if(acao==='comprar'){pmeComprarAbrir(m);return;}
  if(acao==='cancelar'){pmeCancelarAbrir(m);return;}
  if(acao==='imprimir'){
-  if(await pmeFazer(m,'imprimir',{})||!pmeNaTela(m))return;
+  if(await pmeFazer(m,'imprimir',{}))return;
+  pmePessoal(m);
+  if(!pmeNaTela(m))return;
   const url=pmeEtiquetaDaVinci(m)||m.dados?.envio?.etiqueta_url;
   if(url&&(/^https:\/\//.test(url)||url.startsWith(PME_ROTA))){m.pdf=url;pmeDesenhar(m);try{window.open(url,'_blank','noopener');}catch(_){}}
   return;
@@ -449,6 +488,7 @@ async function pmeAcao(m,acao){
 }
 document.addEventListener('click',e=>{
  const m=pmeAtual(),t=e.target;if(!m||!t.closest?.('#pv-painel'))return;
+ if(t.closest('[data-pme-saldo-reler]')){pmeLerSaldo(m);return;}
  if(t.closest('[data-pme-reler]')){pmeLer(m);pmeDesenhar(m);return;}
  if(t.closest('[data-pme-remetente]')){pmeRemetenteAbrir(m);return;}
  if(!m.form||m.ocupado)return;

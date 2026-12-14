@@ -37,6 +37,7 @@ from app.models import (
     MelhorEnvioEnvio,
     MelhorEnvioRemetente,
     NfEtiquetaArquivo,
+    NfFaturamento,
     SituacaoBling,
     StoreInfo,
     UserRole,
@@ -47,6 +48,7 @@ from app.services import (
     chamados_melhor_envio,
     conciliacao_melhor_envio,
     erp_acesso,
+    nf_emissao_gerar,
     pedidos_consulta,
 )
 from app.services import melhor_envio as me
@@ -784,12 +786,160 @@ async def test_imprimir_guarda_a_etiqueta_e_sai_com_a_danfe(client, db, pedidos,
             .execution_options(populate_existing=True)
         )
     ).scalar_one()
-    # A DANFE ficou; a etiqueta entrou como veio do Melhor Envio; a impressão foi carimbada
-    # (a coluna "Impressa" do Controle de Estoque).
+    # A DANFE ficou; a etiqueta entrou como veio do Melhor Envio. Abrir pelo painel não carimba a
+    # impressão: quem imprime é o pessoal (o filtro "não impressa" do Controle de Estoque).
     assert arquivo.nf_pdf == DANFE_PDF and arquivo.blob == ETIQUETA_PDF
-    assert arquivo.impressa_em is not None
+    assert arquivo.impressa_em is None
     d = (await client.get(f"{ROTA}/{NUM}")).json()
-    assert d["etiqueta_davinci"]["impressa_em"]
+    assert d["etiqueta_davinci"]["impressa_em"] is None
+
+
+# ─── Imprimir → Em digitação, para o pessoal imprimir (Eduardo, 14/12/2026) ─────────────────────
+class BlingFalso:
+    def __init__(self) -> None:
+        self.trocas: list[tuple[int, int]] = []
+        self.falha: Exception | None = None
+
+    async def update_order_situacao(self, bling_id: int, situacao: int) -> None:
+        self.trocas.append((bling_id, situacao))
+        if self.falha:
+            raise self.falha
+
+
+@pytest.fixture
+async def bling(db: AsyncSession, monkeypatch) -> BlingFalso:
+    falso = BlingFalso()
+
+    async def _cliente(_session):
+        return falso
+
+    monkeypatch.setattr(nf_emissao_gerar, "_bling_client_opt", _cliente)
+    if await db.get(SituacaoBling, 21) is None:
+        db.add(SituacaoBling(id=21, nome="Em digitação"))
+        await db.commit()
+    return falso
+
+
+async def _situacao(db: AsyncSession) -> str:
+    return (
+        await db.execute(select(BlingOrder.situacao).where(BlingOrder.numero == NUM))
+    ).scalar_one()
+
+
+async def test_imprimir_passa_o_pedido_para_em_digitacao(
+    client, db, pedidos, me_falso, amazon, bling
+):
+    _danfe_ja_subiu(db)
+    await db.commit()
+    await _ate(client, "comprar")
+    await _producao(db)
+    assert bling.trocas == []  # comprar não muda a situação
+    d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()
+    assert d["pessoal"] == {"mudou": True, "aviso": None}
+    assert bling.trocas == [(1, 21)] and await _situacao(db) == "21"
+    assert d["pedido"]["situacao"] == "Em digitação"
+    assert "em digitação" in [h["etapa"] for h in d["envio"]["historico"]]
+    fat = (
+        await db.execute(select(NfFaturamento).where(NfFaturamento.pedido_bling == NUM))
+    ).scalar_one()
+    assert fat.status_etiqueta == "ok"
+    # O pessoal vê a etiqueta pronta e ainda não impressa, mesmo depois de abrir pelo painel.
+    assert (await client.get(f"{ROTA}/{NUM}/etiqueta")).status_code == 200
+    x = (await client.post("/api/pedidos-venda/expedicao", json={"numeros": [NUM]})).json()
+    x = x["pedidos"][NUM]
+    assert x["etiqueta_em"] and x["impressa_em"] is None and x["nao_imprime"] is None
+    # Imprimir de novo não mexe outra vez.
+    d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()
+    assert d["pessoal"] == {"mudou": False, "aviso": None} and len(bling.trocas) == 1
+
+
+async def test_sem_a_danfe_o_pedido_espera_em_aberto(client, db, pedidos, me_falso, amazon, bling):
+    await _ate(client, "comprar")
+    await _producao(db)
+    d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()
+    assert d["etiqueta_davinci"]["guardada"] is True and d["pessoal"]["mudou"] is False
+    assert "DANFE simplificada ainda não chegou" in d["pessoal"]["aviso"]
+    assert bling.trocas == [] and await _situacao(db) == "6"
+    # A DANFE chegou: Imprimir de novo leva.
+    arquivo = (
+        await db.execute(select(NfEtiquetaArquivo).where(NfEtiquetaArquivo.pedido_bling == NUM))
+    ).scalar_one()
+    arquivo.nf_pdf, arquivo.nf_size_bytes = DANFE_PDF, len(DANFE_PDF)
+    await db.commit()
+    d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()
+    assert d["pessoal"] == {"mudou": True, "aviso": None} and await _situacao(db) == "21"
+
+
+async def test_pedido_fora_de_em_aberto_nao_muda(client, db, pedidos, me_falso, amazon, bling):
+    _danfe_ja_subiu(db)
+    await db.commit()
+    await _ate(client, "comprar")
+    await _producao(db)
+    pedido = (await db.execute(select(BlingOrder).where(BlingOrder.numero == NUM))).scalar_one()
+    pedido.situacao = "9"
+    if await db.get(SituacaoBling, 9) is None:
+        db.add(SituacaoBling(id=9, nome="Atendido"))
+    await db.commit()
+    d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()
+    assert d["pessoal"]["mudou"] is False and "“Atendido”" in d["pessoal"]["aviso"]
+    assert bling.trocas == [] and await _situacao(db) == "9"
+
+
+async def test_o_bling_recusa_e_a_etiqueta_fica_guardada(
+    client, db, pedidos, me_falso, amazon, bling
+):
+    _danfe_ja_subiu(db)
+    await db.commit()
+    await _ate(client, "comprar")
+    await _producao(db)
+    bling.falha = httpx.ReadTimeout("sem resposta")
+    r = await client.post(f"{ROTA}/{NUM}/imprimir")
+    d = r.json()
+    assert r.status_code == 200 and d["etiqueta_davinci"]["guardada"] is True
+    assert d["pessoal"]["mudou"] is False and "não aceitou" in d["pessoal"]["aviso"]
+    assert await _situacao(db) == "6"
+    bling.falha = None
+    d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()
+    assert d["pessoal"] == {"mudou": True, "aviso": None} and await _situacao(db) == "21"
+
+
+async def test_envio_de_teste_e_etiqueta_nao_guardada_nao_mudam_o_pedido(
+    client, db, pedidos, me_falso, amazon, bling
+):
+    _danfe_ja_subiu(db)
+    await db.commit()
+    await _ate(client, "comprar")
+    d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()  # sandbox
+    assert d["etiqueta_davinci"]["guardada"] is True and d["pessoal"] is None
+    await _producao(db)
+    me_falso.respostas[f"/api/v2/me/imprimir/pdf/{ME_ID}"] = (200, [])
+    d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()
+    assert d["pessoal"] is None
+    assert bling.trocas == [] and await _situacao(db) == "6"
+
+
+# ─── O saldo da conta (Eduardo, 14/12/2026) ─────────────────────────────────────────────────────
+async def test_saldo_da_conta(client, pedidos, pessoa, me_falso):
+    me_falso.respostas["/api/v2/me/balance"] = (
+        200,
+        {"balance": 408.78, "reserved": 0, "debts": 0},
+    )
+    r = await client.get(f"{ROTA}/saldo")
+    assert r.status_code == 200 and r.json() == {"saldo": "408.78", "ambiente": "sandbox"}
+    assert [c[:2] for c in me_falso.chamadas] == [("GET", "/api/v2/me/balance")]
+    me_falso.respostas["/api/v2/me/balance"] = (200, {"balance": 0})
+    assert (await client.get(f"{ROTA}/saldo")).json()["saldo"] == "0.00"
+    me_falso.respostas["/api/v2/me/balance"] = (200, [])
+    r = await client.get(f"{ROTA}/saldo")
+    assert r.status_code == 502 and "saldo" in r.json()["detail"]["message"]
+    me_falso.respostas["/api/v2/me/balance"] = (200, httpx.ReadTimeout("nada"))
+    assert (await client.get(f"{ROTA}/saldo")).status_code == 502
+    # Só quem compra vê o saldo.
+    await pessoa(melhor_envio=("view", "edit"))
+    assert (await client.get(f"{ROTA}/saldo")).status_code == 403
+    await pessoa(melhor_envio=("view", "edit"), melhor_envio_comprar=("edit",))
+    me_falso.respostas["/api/v2/me/balance"] = (200, {"balance": 5})
+    assert (await client.get(f"{ROTA}/saldo")).json()["saldo"] == "5.00"
 
 
 async def test_pdf_direto_tambem_serve(client, db, pedidos, me_falso):
