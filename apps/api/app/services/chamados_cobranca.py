@@ -31,6 +31,7 @@ linhas são internas: valem com a chave desligada. Perdemos: nenhuma linha.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -47,6 +48,8 @@ from app.models import Chamado, Devolution
 from app.models.reembolso import ORIGEM_CHAMADO, Reembolso
 from app.services import chamados as chamados_svc
 from app.services import reembolsos as reembolsos_svc
+from app.services import sku_tag_envio
+from app.services.importacao_estoque import codigo_sem_tag
 
 logger = structlog.get_logger()
 
@@ -194,11 +197,13 @@ def _servicos(v: object) -> tuple[tuple[str, Decimal], ...]:
     return tuple(out)
 
 
-def ler_peca(d: Devolution) -> Peca:
-    """A peça pelas colunas `peca_*` da parte B (M-834; contrato_devolucao_1412.md §1)."""
+def ler_peca(d: Devolution, tags: Sequence[str] = ()) -> Peca:
+    """A peça pelas colunas `peca_*` da parte B (M-834; contrato_devolucao_1412.md §1). O código
+    sem a tag de envio (dg060.pi → dg060), como a janela e a B mostram (`tags` = a lista "Tag de
+    envio", sku_tag_envio.tags_de_envio)."""
     return Peca(
         id=str(d.id),
-        codigo=_txt(d.sku),
+        codigo=codigo_sem_tag(_txt(d.sku), tags),
         nome=_txt(d.produtos),
         situacao_id=_situacao_id(getattr(d, "peca_situacao_id", None)),
         chegou=getattr(d, "peca_chegou", None),
@@ -367,7 +372,8 @@ async def cobrar_devolucao(
 ) -> Resultado:
     """O gancho que o Salvar da parte B chama DEPOIS de gravar as peças, com TODAS as peças do
     pedido, na mesma transação. Abre, refaz ou encerra o chamado do pedido. NÃO commita."""
-    lidas = [ler_peca(d) for d in pecas]
+    tags = await sku_tag_envio.tags_de_envio(session)
+    lidas = [ler_peca(d, tags) for d in pecas]
     # Na ordem das peças do pedido (a do texto: "dg060 … + a004 …").
     cobradas = [c for p in lidas if (c := o_que_cobrar(p)) is not None]
     mkt = next((p.pedido_marketplace for p in lidas if p.pedido_marketplace), "")

@@ -38,6 +38,16 @@ TEXTO_SHOPEE = (
 )
 
 
+@pytest.fixture(autouse=True)
+def tags_de_envio(monkeypatch):
+    """A lista "Tag de envio" de Cadastros (a B grava o código VENDIDO, com a tag)."""
+
+    async def _tags(session):
+        return [".pi", ".ci", ".sp"]
+
+    monkeypatch.setattr(cc.sku_tag_envio, "tags_de_envio", _tags)
+
+
 @pytest.fixture
 def chave(monkeypatch):
     """Liga/desliga a chave nova; começa como está na config (desligada)."""
@@ -88,10 +98,14 @@ def _peca(
 def _kit_shopee() -> list[Devolution]:
     return [
         _peca(
-            SHOPEE, "dg060", "Smartwatch", situacao=cc.SIT_MANUTENCAO, servicos=[LIMPEZA, PELICULA]
+            SHOPEE,
+            "dg060.pi",
+            "Smartwatch",
+            situacao=cc.SIT_MANUTENCAO,
+            servicos=[LIMPEZA, PELICULA],
         ),
-        _peca(SHOPEE, "a003", "Pulseira", situacao=cc.SIT_RESOLVIDO),
-        _peca(SHOPEE, "a004", "Relógio", situacao=cc.SIT_PERDIMENTO, custo="65.00"),
+        _peca(SHOPEE, "a003.pi", "Pulseira", situacao=cc.SIT_RESOLVIDO),
+        _peca(SHOPEE, "a004.pi", "Relógio", situacao=cc.SIT_PERDIMENTO, custo="65.00"),
     ]
 
 
@@ -475,7 +489,8 @@ async def test_ligada_o_disparo_leva_o_motivo_da_situacao_e_o_valor(
     msg = await cd._disparar(db, ch, dev)
     await db.commit()
     assert msg.status == "enviada" and ch.chamado == "RET-1"
-    assert visto["motivo"] == "danificado (outros)" and visto["sku"] == "dg060"
+    # A linha real vai para o disparo (o código vendido, com a tag, como hoje).
+    assert visto["motivo"] == "danificado (outros)" and visto["sku"] == "dg060.pi"
     assert "Valor do prejuízo a ressarcir: R$ 110,00." in visto["texto"]
     assert visto["texto"].endswith("Solicitamos a análise do caso.")
     # A linha real não ganhou motivo nenhum (a tela antiga não vê nada novo).
