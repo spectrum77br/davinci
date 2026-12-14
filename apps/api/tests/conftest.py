@@ -441,6 +441,8 @@ async def db() -> AsyncIterator[AsyncSession]:
 
 
 _CLEANUP_TABLES = (
+    # 0650 (M-867): o Financeiro por pedido da Devolução (FK → financeiro_contas, users).
+    "devolucao_pedido_financeiro",
     # 0645 (13/12/2026): Pedidos › Envios Melhor Envio (FK SET NULL → users) e os remetentes.
     "melhor_envio_envios",
     "melhor_envio_remetentes",

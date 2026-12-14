@@ -667,6 +667,12 @@ ACOES: dict[tuple[str, str], str] = {
         "/api/pedidos-venda/manutencao/financeiro",
     ): "lançou uma conta a pagar das manutenções (Pedidos › Manutenção)",
     ("PUT", "/api/financeiro/regras/{tabela}"): "mudou a regra do Financeiro de uma tabela",
+    # M-867 (14/12/2026): o botão Financeiro da subaba Devolução. A conta e os pedidos dela vêm do
+    # gatilho, nas linhas de `financeiro_contas` e de `devolucao_pedido_financeiro`.
+    (
+        "POST",
+        "/api/pedidos-venda/devolucoes/financeiro",
+    ): "lançou uma conta a pagar com pedidos da Devolução (Pedidos)",
     # M-748 a M-751 (11/12/2026): a subaba Pedidos › Reembolsos e a janela "Reembolsos do pedido".
     # O antes e o depois vêm do gatilho, nas linhas de `reembolsos` e de `financeiro_contas`.
     ("POST", "/api/pedidos-venda/reembolsos"): "incluiu um reembolso (Pedidos › Reembolsos)",
@@ -770,6 +776,8 @@ ROTAS_DE_ROBO: set[tuple[str, str]] = {
     ("POST", "/api/conciliacao/rateios/previa"),
     # M-865 (14/12/2026): a prévia da janela Financeiro só faz a conta das peças marcadas.
     ("POST", "/api/pedidos-venda/manutencao/financeiro/previa"),
+    # M-867 (14/12/2026): a janela Financeiro da Devolução só soma os pedidos, não grava nada.
+    ("POST", "/api/pedidos-venda/devolucoes/financeiro/previa"),
     # M-814 (13/12/2026): a tela chama sozinha ao abrir a aba Anúncios (e quase sempre o servidor
     # recusa: chave desligada, sem permissão, recente ou ocupado) — não é ação da pessoa.
     ("POST", "/api/anuncios/vincular-ao-abrir"),
@@ -945,6 +953,8 @@ TABELAS: dict[str, str] = {
     # M-748: os reembolsos da tabela nova (Pedidos › Reembolsos) e a marca da virada.
     "reembolsos": "Reembolso (Pedidos › Reembolsos)",
     "reembolso_virada": "Virada dos reembolsos (migração da tela antiga)",
+    # M-867 (14/12/2026, migration 0650): o pedido da Devolução pago por uma conta a pagar.
+    "devolucao_pedido_financeiro": "Pedido da Devolução no Financeiro",
     "integrations": "Integração",
     "claude_conectores": "Conector do Claude",
     "nf_faturador": "Faturador de NF",
@@ -1241,6 +1251,15 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     ("pedido_servicos", "valor_maximo"): "Valor máximo",
     # M-833 (13/12/2026, migration 0634): a Situação de Pedidos › Reembolsos (no lugar do Tipo).
     ("reembolsos", "situacao_id"): "Situação",
+    # M-867 (14/12/2026, migration 0650).
+    ("devolucao_pedido_financeiro", "pedido_bling"): "Pedido",
+    ("devolucao_pedido_financeiro", "bling_id"): "Código do pedido",
+    ("devolucao_pedido_financeiro", "financeiro_conta_id"): "Conta a pagar",
+    ("devolucao_pedido_financeiro", "lancado_em"): "Lançado em",
+    ("devolucao_pedido_financeiro", "lancado_por"): "Lançado por",
+    ("devolucao_pedido_financeiro", "pecas"): "Peças",
+    ("devolucao_pedido_financeiro", "finalizado_sem_conta_em"): "Finalizado sem conta em",
+    ("devolucao_pedido_financeiro", "finalizado_motivo"): "Motivo do finalizado",
 }
 
 

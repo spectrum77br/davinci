@@ -123,6 +123,7 @@ from app.routers import pedido_manutencao as pedido_manutencao_router
 from app.routers import pedidos_consulta as pedidos_consulta_router
 from app.routers import pedido_situacoes as pedido_situacoes_router
 from app.routers import pedido_devolucao as pedido_devolucao_router
+from app.routers import pedido_devolucoes as pedido_devolucoes_router
 from app.routers import pedido_transicoes as pedido_transicoes_router
 from app.routers import reembolso_tipos as reembolso_tipos_router
 from app.routers import pedido_servicos as pedido_servicos_router
@@ -444,6 +445,8 @@ app.include_router(pedido_reembolsos_router.router)
 app.include_router(pedido_manutencao_router.router)
 # M-865 (14/12/2026): o botão Financeiro da Manutenção (uma conta a pagar com as peças marcadas).
 app.include_router(manutencao_financeiro_router.router)
+# M-867 (14/12/2026): a subaba Devolução do Pedidos (a lista das peças e o Financeiro por pedido).
+app.include_router(pedido_devolucoes_router.router)
 app.include_router(pedidos_consulta_router.router)
 app.include_router(pedido_frete_router.router)
 app.include_router(garantias_router.router)
