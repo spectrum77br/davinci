@@ -35,6 +35,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
+from uuid import UUID
 
 import structlog
 from sqlalchemy import or_, select
@@ -686,6 +687,29 @@ def dividir(pago: Decimal, valores: list[Decimal]) -> list[Decimal]:
     return partes
 
 
+async def _pecas_com_linha_da_manutencao(
+    session: AsyncSession, itens: list[dict[str, Any]]
+) -> set[str]:
+    """As peças (devolutions.id) que já têm a linha de origem "manutencao" em Reembolsos
+    (`lancamento_id` = a peça; M-749), não excluída."""
+    ids: list[UUID] = []
+    for item in itens:
+        try:
+            ids.append(UUID(str(item.get("peca"))))
+        except ValueError:
+            continue
+    if not ids:
+        return set()
+    linhas = await session.execute(
+        select(Reembolso.lancamento_id).where(
+            Reembolso.origem == "manutencao",
+            Reembolso.lancamento_id.in_(ids),
+            Reembolso.excluido_em.is_(None),
+        )
+    )
+    return {str(x) for x in linhas.scalars()}
+
+
 async def reembolsar(
     session: AsyncSession, ch: Chamado, pago: Decimal | None, *, quem: str | None = None
 ) -> int:
@@ -707,12 +731,17 @@ async def reembolsar(
             await session.execute(select(Reembolso).where(Reembolso.origem_ref.in_(refs)))
         ).scalars()
     }
+    da_manutencao = await _pecas_com_linha_da_manutencao(session, itens)
     from app.services import chamados_devolucao as cd
 
     plataforma = cd._nome_plataforma(ch)
     mudou = 0
     for item, valor, ref in zip(itens, partes, refs, strict=True):
         linha = ja.get(ref)
+        if linha is None and str(item.get("peca")) in da_manutencao:
+            # A peça já tem a linha da Manutenção (M-749, pelo Valor; fica como está): a C não
+            # cria outra para a mesma peça (M-838, item B).
+            continue
         if linha is not None:
             parada = (
                 linha.conta_id is not None
@@ -745,7 +774,7 @@ async def reembolsar(
             chamados_svc.registrar_sistema(
                 ch,
                 f"Chamado reembolsado ({reais(pago)}"
-                f"{', ' + quem if quem else ''}): {len(itens)} linha(s) em Pedidos › Reembolsos.",
+                f"{', ' + quem if quem else ''}): {mudou} linha(s) em Pedidos › Reembolsos.",
             )
         )
         await session.flush()

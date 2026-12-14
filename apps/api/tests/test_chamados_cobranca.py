@@ -7,6 +7,7 @@ Os exemplos são os reais do texto."""
 from __future__ import annotations
 
 import importlib.util
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
@@ -733,3 +734,35 @@ async def test_ligada_enviado_so_quando_vai_para_a_fila_da_api(db, make_user, ch
     ]
     r = await _salvar(db, amazon)
     assert r.para_a_resposta()["enviado"] is False  # Amazon: abrir na mão
+
+
+async def test_peca_com_linha_da_manutencao_nao_ganha_outra(db, make_user, chave):
+    """M-838 (F), item B: a peça que já tem a linha de origem "manutencao" (M-749, pelo Valor;
+    `lancamento_id` = a peça) fica com ela; a C cria só a das outras (na proporção de sempre)."""
+    chave(False)
+    await _loja(db, make_user, "shopee", "atlas")
+    pecas = _kit_shopee()
+    ch = (await _salvar(db, pecas)).chamado
+    db.add(
+        Reembolso(
+            pedido=SHOPEE,
+            valor=Decimal("45.00"),
+            origem="manutencao",
+            origem_ref=f"devolucao:{pecas[0].id}",
+            lancamento_id=pecas[0].id,
+            data=datetime.now(UTC),
+        )
+    )
+    await db.commit()
+    assert await cc.reembolsar(db, ch, Decimal("110.00")) == 1
+    await db.commit()
+    assert [(x.valor, x.observacoes) for x in await _linhas(db, ch)] == [
+        (Decimal("65.00"), "Chamado reembolsado pela Shopee · a004 Relógio")
+    ]
+    # A linha da Manutenção excluída na tela não segura: a C cria a dela.
+    m = (await db.execute(select(Reembolso).where(Reembolso.origem == "manutencao"))).scalar_one()
+    m.excluido_em = datetime.now(UTC)
+    await db.commit()
+    assert await cc.reembolsar(db, ch, Decimal("110.00")) == 1
+    await db.commit()
+    assert [x.valor for x in await _linhas(db, ch)] == [Decimal("45.00"), Decimal("65.00")]
