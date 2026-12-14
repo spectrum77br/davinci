@@ -161,10 +161,14 @@ def rotulo_do_item(texto: str) -> str:
 def devida(tarefa: Any, hoje: date, rodada: int, feitas: int) -> bool:
     """A tarefa roda agora? 1x por semana (`dia_da_semana`, 0 = segunda): só no dia dela, uma vez.
     N vezes ao dia: até N vezes (no máximo uma por rodada; o cron roda 2x). `feitas` = quantas
-    vezes já rodou hoje nesta loja (o robô guarda)."""
+    vezes já rodou hoje nesta loja (o robô guarda). A diária sem a caixinha "Fim de semana" não
+    roda no sábado nem no domingo, como o disparo das tarefas (precos_tarefas_disparo,
+    horario_a_disparar; na semanal a caixinha não vale)."""
     dia = getattr(tarefa, "dia_da_semana", None)
     if dia is not None:
         return hoje.weekday() == dia and feitas == 0
+    if hoje.weekday() >= 5 and not getattr(tarefa, "fim_de_semana", False):
+        return False
     vezes = max(1, int(getattr(tarefa, "vezes_por_dia", 1) or 1))
     return feitas < min(vezes, max(1, rodada))
 
@@ -406,7 +410,9 @@ def _do_frete(
     dep = sem_acento(departamento)
     if loja.pendencias.get(dep, {}).get(PENDENCIA_FRETE):
         return Item(n, texto, ERRO, (loja.frete.get(dep) or "pendência de frete")[:TETO_LINHA])
-    com_erro = [x for x in linhas if x.secao in (AVISAR, FAZER)]
+    # O tarefas.md só vale se for de hoje (o de ontem não vira erro de hoje); sem ele, valem as
+    # pendências (de hoje, conferido acima).
+    com_erro = [x for x in linhas if x.secao in (AVISAR, FAZER)] if loja.conferido_hoje else []
     if com_erro:
         return Item(n, texto, ERRO, _juntar(com_erro))
     return Item(n, texto, OK)
@@ -546,7 +552,7 @@ async def rodar(
         (
             await session.execute(
                 select(PricingTarefa)
-                .where(PricingTarefa.area == AREA_VENDAS)
+                .where(PricingTarefa.area == AREA_VENDAS, PricingTarefa.ativo.is_(True))
                 .order_by(PricingTarefa.tarefa)
             )
         )

@@ -180,6 +180,13 @@ def test_frete_pela_pendencia_do_centro():
         "1) shopee express habilitar: Ative o Shopee Xpress na central do vendedor"
     )
     assert _erro(FRETE, "Celular") is None  # tudo certo: nenhuma linha
+    # Revisão: uma linha de frete no tarefas.md só vale se ele for de hoje (o de ontem não vira
+    # erro de hoje); a pendência do dia continua valendo.
+    com_linha = TAREFAS_MD.replace("## AVISAR", "## AVISAR\n- Frete: frete grátis desligado")
+    assert "frete grátis desligado" in (_erro(FRETE, "Celular", tarefas_md=com_linha) or "")
+    velho = com_linha.replace("Conferido em 13/12/2026", "Conferido em 12/12/2026")
+    assert _erro(FRETE, "Celular", tarefas_md=velho) is None
+    assert _erro(FRETE, "Eletro", tarefas_md=velho).startswith("1) shopee express habilitar")
 
 
 def test_ads_cada_item_e_a_linha_do_centro():
@@ -244,8 +251,9 @@ def test_tarefas_md_velho_e_tarefa_desconhecida():
 
 
 def test_cada_tarefa_na_frequencia_dela():
-    diaria = PricingTarefa(vezes_por_dia=1, dia_da_semana=None)
-    duas = PricingTarefa(vezes_por_dia=2, dia_da_semana=None)
+    # DIA é domingo: as diárias daqui têm a caixinha "Fim de semana" (sem ela, o teste de baixo).
+    diaria = PricingTarefa(vezes_por_dia=1, dia_da_semana=None, fim_de_semana=True)
+    duas = PricingTarefa(vezes_por_dia=2, dia_da_semana=None, fim_de_semana=True)
     domingo = PricingTarefa(vezes_por_dia=1, dia_da_semana=6)
     sabado = PricingTarefa(vezes_por_dia=1, dia_da_semana=5)
     assert robo.devida(diaria, DIA, 1, 0)
@@ -256,6 +264,15 @@ def test_cada_tarefa_na_frequencia_dela():
     assert robo.devida(duas, DIA, 2, 1) and not robo.devida(duas, DIA, 2, 2)
     assert robo.devida(domingo, DIA, 1, 0) and not robo.devida(domingo, DIA, 2, 1)
     assert not robo.devida(sabado, DIA, 1, 0)
+    # Sem a caixinha "Fim de semana": a diária não roda no sábado nem no domingo (como o disparo);
+    # a semanal roda no dia dela mesmo sem a caixinha.
+    util = PricingTarefa(vezes_por_dia=1, dia_da_semana=None, fim_de_semana=False)
+    assert not robo.devida(util, DIA, 1, 0)
+    assert not robo.devida(util, date(2026, 12, 12), 1, 0)
+    assert robo.devida(util, date(2026, 12, 14), 1, 0)
+    assert robo.devida(util, date(2026, 12, 11), 2, 0)
+    domingo.fim_de_semana = False
+    assert robo.devida(domingo, DIA, 1, 0)
     assert robo.rodada_da_hora(datetime(2026, 12, 13, 10, 30)) == 1
     assert robo.rodada_da_hora(datetime(2026, 12, 13, 21, 30)) == 2
 
@@ -270,6 +287,8 @@ async def _tarefa(db: AsyncSession, c: dict, texto: str, contas: list, **kw: Any
         conta_ids=[x.id for x in contas],
         tarefa=texto,
         vezes_por_dia=kw.pop("vezes", 1),
+        # DIA é domingo: a diária só roda com a caixinha "Fim de semana" (o teste da frequência)
+        fim_de_semana=kw.pop("fim_de_semana", True),
         cobranca_tipo="nenhuma",
         **kw,
     )
@@ -314,6 +333,8 @@ async def test_rodada_grava_uma_linha_por_conta_sem_melhoria(
     # Outra plataforma e a semanal de sábado: não rodam nesta loja hoje.
     await _tarefa(db, c, DESCONTO, [c["contas"]["atlas"]], plataformas=["amazon"])
     sabado = await _tarefa(db, c, AFILIADOS, [mega], dia_da_semana=5)
+    # Revisão: a tarefa desligada (ativo=False) não roda, como no disparo.
+    await _tarefa(db, c, AVALIACAO, [mega, mega_eletro], ativo=False)
     tarefas_antes = (await db.execute(select(func.count()).select_from(PricingTarefa))).scalar()
 
     res = await robo.rodar(db, [_pacote()], agora=AGORA, rodada=1)
