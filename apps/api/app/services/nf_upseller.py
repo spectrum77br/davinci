@@ -87,6 +87,9 @@ _LOJA_UPSELLER = {
     # Eduardo 18/11: a loja da Shopee Lucas Mei no Upseller chama "sl lucas"
     # (o avulso do 309584 saiu "lucas mei" e não bateu com a lista).
     "lucas mei": "sl lucas",
+    # 14/12: a Shopee VR chama "VR fisica" no Upseller (lista de lojas da tela);
+    # o avulso do 314261 saiu "VR" e a importação foi recusada.
+    "vr": "VR fisica",
 }
 
 # Texto de observação da linha 1 do modelo (verbatim do "Baixar o Modelo").

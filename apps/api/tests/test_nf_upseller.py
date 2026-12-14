@@ -245,6 +245,9 @@ def test_loja_upseller_renomeia_victor_mei():
     # Lucas Mei: no Upseller a loja chama "sl lucas" (Eduardo 18/11).
     assert nf_upseller.loja_upseller("lucas mei") == "sl lucas"
     assert nf_upseller.loja_upseller(" Lucas Mei ") == "sl lucas"
+    # Shopee VR: no Upseller a loja chama "VR fisica" (314261, 14/12).
+    assert nf_upseller.loja_upseller("VR") == "VR fisica"
+    assert nf_upseller.loja_upseller(" vr ") == "VR fisica"
     assert nf_upseller.loja_upseller("poofy") == "poofy"
     assert nf_upseller.loja_upseller(None) == ""
 
