@@ -827,3 +827,23 @@ async def test_0639_cria_a_tabela_igual_ao_model(db):
         await db.rollback()
         await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
         await db.commit()
+
+
+async def test_nome_novo_vai_na_hora_para_a_barra(client, db, admin, zap_aberto):
+    from app.models import AtendimentoCanal
+    from app.services.atendimento import canais_externos
+
+    db.add(Cadastro(tipo=CadastroTipo.FONE, codigo="11930005555"))
+    db.add(
+        StoreInfo(user_id=admin.id, platform="shopee", account_name="teste5", phone="11930005555")
+    )
+    await db.commit()
+    _, _, numero = await cadastrar(
+        db, pnid="930000000005555", display="+55 11 93000-5555", nome_na_barra=None
+    )
+    assert numero.canal_id is not None
+    linhas = {x["final"]: x for x in (await client.get(f"{ZAP}/numeros")).json()["linhas"]}
+    r = await client.patch(f"{ZAP}/numeros/{linhas['5555']['id']}/nome", json={"nome": "teste5"})
+    assert r.status_code == 200, r.text
+    canal = await db.get(AtendimentoCanal, numero.canal_id, populate_existing=True)
+    assert canais_externos.dados_externo(canal).get("nome") == "teste5"
