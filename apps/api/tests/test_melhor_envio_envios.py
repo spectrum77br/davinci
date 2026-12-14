@@ -800,6 +800,18 @@ async def test_pdf_direto_tambem_serve(client, db, pedidos, me_falso):
     assert "/etiqueta.pdf" not in me_falso.caminhos()
 
 
+async def test_o_link_do_pdf_dentro_de_uma_lista(client, db, pedidos, me_falso):
+    """Como a produção responde (314361, 14/12/2026): ["https://…pdf"], e não o link solto. A
+    etiqueta fica guardada e o "Imprimir" abre a do DaVinci, não a página do Melhor Envio."""
+    me_falso.respostas[f"/api/v2/me/imprimir/pdf/{ME_ID}"] = (200, [f"{ARQUIVO}/etiqueta.pdf"])
+    await _ate(client, "comprar")
+    d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()
+    assert d["etiqueta_davinci"]["guardada"] is True and d["envio"]["etiqueta_guardada_em"]
+    assert "/etiqueta.pdf" in me_falso.caminhos()
+    r = await client.get(f"{ROTA}/{NUM}/etiqueta")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+
+
 @pytest.mark.parametrize(
     ("resposta", "mensagem"),
     [
@@ -1087,6 +1099,10 @@ async def test_avisar_confere_antes_e_espera_o_429():
 def test_link_do_arquivo_e_codigo_correios():
     assert fx.link_do_arquivo("https://s3/x.pdf") == "https://s3/x.pdf"
     assert fx.link_do_arquivo({"url": "https://s3/y.pdf"}) == "https://s3/y.pdf"
+    assert fx.link_do_arquivo(["https://s3/z.pdf"]) == "https://s3/z.pdf"
+    assert fx.link_do_arquivo([{"url": "https://s3/w.pdf"}]) == "https://s3/w.pdf"
+    assert fx.link_do_arquivo(["https://s3/a.pdf", "https://s3/b.pdf"]) is None
+    assert fx.link_do_arquivo(["http://s3/x.pdf"]) is None and fx.link_do_arquivo([]) is None
     assert fx.link_do_arquivo("http://s3/x.pdf") is None
     assert fx.link_do_arquivo({}) is None
     assert fx.codigo_correios({"tracking": "ad123456789br"}) == "AD123456789BR"

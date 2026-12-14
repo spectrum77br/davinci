@@ -805,8 +805,12 @@ def _json_ou_texto(r: httpx.Response) -> Any:
 
 
 def link_do_arquivo(dados: Any) -> str | None:
-    """O link do arquivo na resposta do "imprimir em arquivo": texto puro ou {"url": …}. Só
-    https."""
+    """O link do arquivo na resposta do "imprimir em arquivo": em produção vem numa LISTA com um
+    link por envio (["https://…pdf"], visto em 14/12/2026 na 1ª etiqueta de verdade, 314361);
+    também texto puro ou {"url": …}. Pedimos um envio por vez: lista com outro tamanho não serve.
+    Só https."""
+    if isinstance(dados, list):
+        dados = dados[0] if len(dados) == 1 else None
     if isinstance(dados, dict):
         dados = dados.get("url") or dados.get("link")
     link = str(dados or "").strip().strip('"')
