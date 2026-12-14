@@ -149,7 +149,8 @@ test('M-693 + M-792: the ERP opened alone keeps its tabs, and its left menu open
 test('M-696 (M-786: Reembolso opens the Devolução group, after the Envio columns): Reembolso (96px, right-aligned like Total, on by default) with the repair value read from DaVinci for the orders of the page — 70,00 by the system number, 1.234,56 by the marketplace one, "—" without; the tip says where it comes from; Atualizar brings the new value; without the route, "—" and why',async()=>{
  const e=await setup({reembolso:REEMBOLSO}),d=e.d;
  // M-786: o Layout em grupos — o Reembolso abre o grupo Devolução, o último; o Total fica no grupo Pedido.
- const h=e.headers();assert.equal(h.at(-1),'Reembolso');assert.ok(h.indexOf('Total (R$)')<h.indexOf('Status'));
+ // M-836: a coluna Devolução (o Iniciar) fecha o grupo, depois do Reembolso (Chamado e Vídeo vêm desligados).
+ const h=e.headers();assert.deepEqual(h.slice(-2),['Reembolso','Devolução']);assert.ok(h.indexOf('Total (R$)')<h.indexOf('Status'));
  const th=d.querySelector('table.pv-grid th[data-column="reembolso"]');
  assert.ok(th.classList.contains('pv-right'));assert.equal(th.title,DICA);
  assert.equal(e.css(d.querySelector('table.pv-grid col.pv-col-reembolso')).width,'96px');
@@ -200,13 +201,13 @@ test('M-696: Layout has Reembolso (M-786: the first of the Devolução group), o
  const e=await setup({reembolso:REEMBOLSO}),d=e.d;
  const linhas=[...e.layout().querySelectorAll('[data-pv-layout-row]')].map(r=>[r.dataset.pvLayoutRow,r.querySelector('input').checked]);
  const grupo=[...d.querySelectorAll('[data-pv-layout-grupo="devolucao"] [data-pv-layout-row]')].map(r=>r.dataset.pvLayoutRow);
- assert.deepEqual(grupo,['reembolso','chamado','video_devolucao']);assert.deepEqual(linhas.find(([k])=>k==='reembolso'),['reembolso',true]);
+ assert.deepEqual(grupo,['reembolso','chamado','video_devolucao','devolucao']);assert.deepEqual(linhas.find(([k])=>k==='reembolso'),['reembolso',true]);
  const linha=d.querySelector('[data-pv-layout-row="reembolso"]');
  assert.equal(linha.querySelector('label').textContent,'Reembolso');assert.equal(linha.querySelector('label').title,DICA);
  assert.ok(linha.querySelector('[data-pv-ordem="reembolso"]'),'arrasta como as outras');assert.equal(linha.querySelector('[data-pv-layout-filter]'),null,'sem Filtrar');
  const caixa=linha.querySelector('[data-pv-column="reembolso"]');caixa.checked=false;caixa.dispatchEvent(new e.w.Event('change',{bubbles:true}));await settle();
  assert.equal(e.headers().includes('Reembolso'),false);assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).reembolso,false);
- assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),`${34+214+88+210+84+170+196+96+96+104+104}px`,'sem ela, as outras sem os 96px');
+ assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),`${34+214+88+210+84+170+196+96+96+104+104+104}px`,'sem ela, as outras sem os 96px (M-836: +104 da Devolução)');
  const lidas=e.reembolsos().length;
  const outra=d.querySelector('[data-pv-column="reembolso"]');outra.checked=true;outra.dispatchEvent(new e.w.Event('change',{bubbles:true}));await settle();
  assert.equal(e.cell('2000016301250687','Reembolso').textContent,'70,00');assert.equal(e.reembolsos().length,lidas,'a mesma leitura da página');
