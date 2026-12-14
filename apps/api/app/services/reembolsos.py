@@ -55,6 +55,7 @@ from app.deps.team_scope import TeamScope, clausula_conta
 from app.models import BlingOrder, Devolution, Refund, Store
 from app.models.centro_custo import CentroCusto
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.pedido_situacao import SITUACOES_DA_CARGA
 from app.models.reembolso import ORIGEM_MIGRADO, Reembolso, ReembolsoTipo, ReembolsoVirada
 from app.services import financeiro_agentes as cadastro
 from app.services import pedido_manutencao as pm
@@ -68,6 +69,17 @@ VALOR_INVALIDO = "Valor inválido. Use o formato 1.500,00 ou -50,00."
 TIPO_MANUTENCAO = "Manutenção"
 CONDICAO_MANUTENCAO = "Manutenção"
 OBS_MANUTENCAO = "Manutenção"
+# M-833 (13/12/2026, "Não existe mais tipo de reembolso. A situação gera um reembolso."): a Situação
+# do reembolso, de Cadastros › Pedidos › Situação, em A–Z. Fora dela o servidor recusa; vazia = "—"
+# (frete, acerto com o cliente, as linhas antigas e as automáticas da regra antiga).
+SITUACOES_DO_REEMBOLSO: dict[int, str] = {
+    i: SITUACOES_DA_CARGA[i] for i in (83953, 84677, 83956, 83960, 545902)
+}
+SEM_SITUACAO = "—"
+SITUACAO_INVALIDA = (
+    "Situação inválida: escolha Entregue, Manutenção, Perdimento, Problemas, Resolvido ou"
+    " — (sem situação)."
+)
 ROTULO_PREJUIZO = "Prejuízo"
 ROTULO_REEMBOLSO = "Reembolso da plataforma"
 TEM_CONTA = "Este reembolso tem conta em Financeiro › Contas: estorne a conta antes."
@@ -264,9 +276,42 @@ def dica_do_estado(
     return f"{agente or '—'} · vencimento {quando} · clique para estornar"
 
 
-def observacao_da_conta(tipo: str | None, pedido: str | None, chamado: str | None) -> str:
-    texto = f"Reembolso {tipo or 'Sem tipo'} · pedido {pedido or 'interno'}"
+def observacao_da_conta(situacao: str | None, pedido: str | None, chamado: str | None) -> str:
+    """M-833: "Reembolso <Situação> · pedido N · Chamado X"; sem situação,
+    "Reembolso — · pedido N"."""
+    texto = f"Reembolso {situacao or SEM_SITUACAO} · pedido {pedido or 'interno'}"
     return f"{texto} · Chamado {chamado}" if chamado else texto
+
+
+def nome_da_situacao(situacao_id: int | None) -> str | None:
+    """O nome da Situação do reembolso; None (a "—") sem situação."""
+    return SITUACOES_DO_REEMBOLSO.get(situacao_id) if situacao_id is not None else None
+
+
+def situacao_do_reembolso(situacao_id: Any) -> int | None:
+    """A Situação que a tela (ou o código) mandou, conferida: None passa (a "—"); fora da lista,
+    recusa 422 `situacao_invalida`."""
+    if situacao_id is None:
+        return None
+    if isinstance(situacao_id, bool):
+        raise recusa("situacao_invalida", SITUACAO_INVALIDA)
+    try:
+        i = int(str(situacao_id).strip()) if isinstance(situacao_id, str) else int(situacao_id)
+    except (TypeError, ValueError, OverflowError):  # OverflowError: o Infinity do JSON
+        raise recusa("situacao_invalida", SITUACAO_INVALIDA) from None
+    if i not in SITUACOES_DO_REEMBOLSO or (isinstance(situacao_id, float) and situacao_id != i):
+        raise recusa("situacao_invalida", SITUACAO_INVALIDA)
+    return i
+
+
+def observacao_com_tipo(tipo: str | None, obs: str | None) -> str | None:
+    """M-833, item 5 e 6: o nome do tipo antigo no COMEÇO da Observação — "<tipo>" se ela está
+    vazia, senão "<tipo> · <texto>"; a que já começa pelo tipo fica como está; sem tipo, igual.
+    (A migration 0634 faz o mesmo nas linhas que já existiam.)"""
+    t, o = _txt(tipo), _txt(obs)
+    if not t or o.startswith(t):
+        return o or None
+    return f"{t} · {o}" if o else t
 
 
 def hoje() -> date:
@@ -412,7 +457,6 @@ async def _mapas(session: AsyncSession, linhas: Sequence[Reembolso]) -> dict[str
         if ids_agente
         else {}
     )
-    nomes_tipo = dict((await session.execute(select(ReembolsoTipo.id, ReembolsoTipo.nome))).all())
     ids_centro = {r.centro_custo_id for r in linhas if r.centro_custo_id}
     centros = (
         dict(
@@ -425,7 +469,7 @@ async def _mapas(session: AsyncSession, linhas: Sequence[Reembolso]) -> dict[str
         if ids_centro
         else {}
     )
-    return {"contas": contas, "agentes": agentes, "tipos": nomes_tipo, "centros": centros}
+    return {"contas": contas, "agentes": agentes, "centros": centros}
 
 
 def _dia(v: datetime | None) -> str | None:
@@ -446,8 +490,8 @@ def saida(r: Reembolso, m: dict[str, dict]) -> dict[str, Any]:
         "pedido_interno": _txt(r.pedido_interno) or None,
         "conta": _txt(r.conta) or None,
         "plataforma": _txt(r.plataforma) or None,
-        "tipo_id": str(r.tipo_id) if r.tipo_id else None,
-        "tipo": m["tipos"].get(r.tipo_id),
+        "situacao_id": r.situacao_id,
+        "situacao": nome_da_situacao(r.situacao_id),
         "valor": float(r.valor) if r.valor is not None else None,
         "observacoes": _txt(r.observacoes) or None,
         "chamado": _txt(r.chamado) or None,
@@ -587,7 +631,7 @@ async def incluir(
     session: AsyncSession,
     *,
     numero: str,
-    tipo_id: UUID | None,
+    situacao_id: Any,
     valor: Any,
     observacoes: str | None,
     centro_custo_id: UUID | None,
@@ -596,9 +640,7 @@ async def incluir(
     pedido = await achar_pedido(session, numero)
     if pedido is None:
         raise recusa("pedido_nao_encontrado", "Pedido não encontrado: confira o número.", 404)
-    tipo = await session.get(ReembolsoTipo, tipo_id) if tipo_id else None
-    if tipo is None:
-        raise recusa("tipo_obrigatorio", "Escolha o Tipo do reembolso.")
+    situacao = situacao_do_reembolso(situacao_id)
     v = valor_da_tela(valor)
     centros = await centros_do_pedido(session, pedido)
     if centro_custo_id is not None:
@@ -622,7 +664,7 @@ async def incluir(
         pedido_interno=pedido.numero,
         conta=_txt(pedido.apelido) or None,
         plataforma=plataforma_de(pedido.marketplace, None, pedido.apelido),
-        tipo_id=tipo.id,
+        situacao_id=situacao,
         centro_custo_id=centro,
         valor=v,
         observacoes=_txt(observacoes) or None,
@@ -761,12 +803,11 @@ async def gerar_conta(
                 "O pedido não tem plataforma (Amazon, Mercado Livre, Shopee ou TikTok Shop) em"
                 " Cadastros › Financeiro › Cliente: não gera conta a receber.",
             )
-    tipo = await session.get(ReembolsoTipo, r.tipo_id) if r.tipo_id else None
     conta = FinanceiroConta(
         tipo=tipo_conta,
         centro_custo_id=r.centro_custo_id,
         agente_id=agente.id,
-        observacao=observacao_da_conta(tipo.nome if tipo else None, r.pedido, r.chamado),
+        observacao=observacao_da_conta(nome_da_situacao(r.situacao_id), r.pedido, r.chamado),
         emissao=hoje(),
         vencimento=vencimento,
         valor=abs(r.valor),
@@ -826,19 +867,20 @@ def _linha_do_antigo(
     *,
     origem: str,
     pedido: Pedido | None,
-    tipo_id: UUID | None,
+    tipo: str | None,
     centro: CentroCusto | None,
 ) -> Reembolso:
+    """M-833: sem Situação ("—") e sem `tipo_id`; o nome do tipo antigo vai para o começo da
+    Observação (até a parte H trocar a regra destas linhas)."""
     do_marketplace = _txt(r.pedido_marketplace) or (pedido.do_marketplace if pedido else None)
     return Reembolso(
         pedido=do_marketplace or None,
         pedido_interno=_txt(r.pedido_bling) or None,
         conta=_txt(r.conta) or None,
         plataforma=plataforma_de(pedido.marketplace if pedido else None, r.plataforma, r.conta),
-        tipo_id=tipo_id,
         centro_custo_id=centro.id if centro else None,
         valor=parte.valor,
-        observacoes=observacoes_do_antigo(r, parte),
+        observacoes=observacao_com_tipo(tipo, observacoes_do_antigo(r, parte)),
         chamado=chamado_da_url(r.chamado_url),
         data=r.data or r.created_at or datetime.now(UTC),
         origem=origem,
@@ -865,7 +907,7 @@ async def espelhar_antigos(
         ja.update({x.origem_ref: x for x in (await session.execute(q)).scalars()})
     pedidos = await pedidos_por_numero(session, (_txt(r.pedido_bling) for r in antigos))
     centros = await centros_por_sku(session, (p.skus[0] for p in pedidos.values() if p.skus))
-    ids_tipo = await _ids_dos_tipos(session)
+    nomes_tipo = {chave(t.nome): t.nome for t in await tipos(session)}
     for r in antigos:
         gemeo = not migracao and gemeo_da_manutencao(r)
         partes = [] if gemeo else partes_do_antigo(r.prejuizo, r.reembolso)
@@ -887,7 +929,7 @@ async def espelhar_antigos(
                         parte,
                         origem=origem,
                         pedido=pedido,
-                        tipo_id=ids_tipo.get(chave(r.tipo)),
+                        tipo=nomes_tipo.get(chave(r.tipo)),
                         centro=centros.get(pedido.skus[0]) if pedido and pedido.skus else None,
                     )
                 )
@@ -954,10 +996,10 @@ async def _linha_do_lancamento(
         pedido_interno=_txt(d.pedido_bling) or None,
         conta=conta or None,
         plataforma=plataforma_de(pedido.marketplace if pedido else None, None, conta),
-        tipo_id=(await _ids_dos_tipos(session)).get(chave(TIPO_MANUTENCAO)),
         centro_custo_id=centro.id if centro else None,
         valor=-custo,
-        observacoes=OBS_MANUTENCAO,
+        # M-833: sem Situação e sem tipo_id; a Observação "Manutenção" já começa pelo tipo antigo.
+        observacoes=observacao_com_tipo(TIPO_MANUTENCAO, OBS_MANUTENCAO),
         data=quando or datetime.now(UTC),
         origem=origem,
         origem_ref=ref_do_lancamento(d.id),
@@ -973,16 +1015,24 @@ async def _gemea_migrada(session: AsyncSession, d: Devolution, custo: Decimal) -
         conds.append(Reembolso.pedido_interno == _txt(d.pedido_bling))
     if _txt(d.pedido_marketplace):
         conds.append(Reembolso.pedido == _txt(d.pedido_marketplace))
-    tipo_id = (await _ids_dos_tipos(session)).get(chave(TIPO_MANUTENCAO))
-    if not conds or tipo_id is None:
+    if not conds:
         return None
+    # A de Manutenção: pelo tipo antigo (as migradas até 13/12) ou, desde a M-833 (que não grava
+    # mais o tipo), pelo começo da Observação.
+    manutencao = [
+        Reembolso.observacoes == TIPO_MANUTENCAO,
+        Reembolso.observacoes.startswith(f"{TIPO_MANUTENCAO} · ", autoescape=True),
+    ]
+    tipo_id = (await _ids_dos_tipos(session)).get(chave(TIPO_MANUTENCAO))
+    if tipo_id is not None:
+        manutencao.append(Reembolso.tipo_id == tipo_id)
     return (
         await session.execute(
             select(Reembolso)
             .where(
                 or_(*conds),
                 Reembolso.origem == ORIGEM_MIGRADO,
-                Reembolso.tipo_id == tipo_id,
+                or_(*manutencao),
                 Reembolso.valor == -custo,
                 Reembolso.lancamento_id.is_(None),
             )

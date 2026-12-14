@@ -10,8 +10,13 @@ COM SINAL (negativo = sai dinheiro: gera conta a pagar; positivo = entra: conta 
   número antigo do sistema (a dica do interno; não aparece na coluna nem na busca).
 - `conta`: a conta da loja no marketplace ("ML Marquezini"; a coluna Conta do Layout — não é a
   coluna Contas). `plataforma`: a do pedido (o Cliente da conta a receber, M-750).
-- `tipo_id`: Cadastros › Pedidos › Reembolso; vazio = "Sem tipo". `centro_custo_id`: o do produto do
-  pedido; vazio = "—".
+- `situacao_id` (M-833): a Situação do reembolso, um id de Cadastros › Pedidos › Situação (83953
+  Entregue, 84677 Manutenção, 83956 Perdimento, 83960 Problemas, 545902 Resolvido); vazio = "—"
+  (frete, acerto com o cliente, as linhas antigas e as automáticas da regra antiga). Sem chave
+  estrangeira: quem confere a lista é services/reembolsos.situacao_do_reembolso.
+- `tipo_id`: o tipo ANTIGO (Cadastros › Pedidos › Reembolso, que saiu da tela na M-832). Fica no
+  banco, sem uso na tela, e as linhas novas não gravam mais (M-833: o nome do tipo foi para o começo
+  da Observação). `centro_custo_id`: o do produto do pedido; vazio = "—".
 - `observacoes`: o texto; `chamado`: o número do chamado (a tela mostra "Chamado <nº> · texto").
 - `data`: o dia do lançamento (na migração, a data de identificação da tela antiga).
 - `origem`: 'tela' (o + Incluir), 'migrado' (as linhas da tela antiga: ANTIGAS, nunca geram conta),
@@ -38,6 +43,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -108,6 +114,8 @@ class Reembolso(Base, TimestampMixin):
     tipo_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("reembolso_tipos.id", ondelete="RESTRICT")
     )
+    # M-833 (migration 0634): a Situação; NULL = "—". Sem FK (o servidor confere a lista).
+    situacao_id: Mapped[int | None] = mapped_column(BigInteger)
     centro_custo_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("centros_custo.id", ondelete="RESTRICT")
     )

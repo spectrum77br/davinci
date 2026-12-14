@@ -1217,6 +1217,8 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     ("marketing_insumos", "obs"): "Obs",
     # M-832 (13/12/2026): a coluna da tela Cadastros › Pedidos › Serviços.
     ("pedido_servicos", "valor_maximo"): "Valor máximo",
+    # M-833 (13/12/2026, migration 0634): a Situação de Pedidos › Reembolsos (no lugar do Tipo).
+    ("reembolsos", "situacao_id"): "Situação",
 }
 
 

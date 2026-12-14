@@ -135,13 +135,21 @@ FKS_SEM_MODELO: dict[str, dict[str, str]] = {
 }
 
 
+# Coluna sem FK no banco que guarda o id de uma tabela com nome: coluna -> tabela, para o Histórico
+# mostrar o nome. M-833 (13/12/2026): a Situação de Pedidos › Reembolsos (id do situacao_bling).
+FKS_SEM_CHAVE: dict[str, dict[str, str]] = {
+    "reembolsos": {"situacao_id": "situacao_bling"},
+}
+
+
 def fks(tabela: str) -> dict[str, Any]:
     """coluna -> Table de destino, para toda FK cujo destino tem nome."""
     t = _tabela_meta(tabela)
     if t is None:
         destinos = FKS_SEM_MODELO.get(tabela, {}).items()
         return {c: d for c, n in destinos if (d := _tabela_meta(n)) is not None}
-    saida = {}
+    extras = FKS_SEM_CHAVE.get(tabela, {}).items()
+    saida = {c: d for c, n in extras if (d := _tabela_meta(n)) is not None}
     for fk in t.foreign_keys:
         destino = fk.column.table
         if any(c in destino.c for c in ROTULOS):

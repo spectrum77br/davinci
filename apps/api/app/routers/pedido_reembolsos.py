@@ -48,6 +48,11 @@ logger = structlog.get_logger()
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
+SITUACAO_OBRIGATORIA = (
+    "Escolha a Situação do reembolso. "
+    "Se a janela ainda pede o Tipo, aperte F5 para atualizar a tela."
+)
+
 
 def _permissao(user: User, nivel: str) -> bool:
     return ((user.permissions or {}).get("reembolso") or {}).get(nivel) is True
@@ -98,7 +103,9 @@ def _outra_equipe() -> HTTPException:
 
 class IncluirIn(BaseModel):
     pedido: str = Field(max_length=60)
-    tipo_id: UUID | None = None
+    # M-833: a Situação (Cadastros › Pedidos › Situação); `null` = "—" (sem situação). Tem de vir
+    # no corpo: a aba antiga, sem F5, manda só o `tipo_id` (ignorado) e recebe a recusa.
+    situacao_id: Any = None
     # Como a pessoa digitou ("1.500,00", "-50,00"): quem confere o formato é o servidor.
     valor: str | None = Field(default=None, max_length=30)
     observacoes: str | None = Field(default=None, max_length=1000)
@@ -122,6 +129,11 @@ class ContaIn(BaseModel):
     pagamento: PagamentoIn | None = None
 
 
+def _situacoes() -> list[dict[str, Any]]:
+    """M-833: as opções do campo Situação (A–Z); a tela acrescenta "— (sem situação)"."""
+    return [{"id": i, "nome": n} for i, n in regras.SITUACOES_DO_REEMBOLSO.items()]
+
+
 async def _um(session: AsyncSession, r: Reembolso) -> dict[str, Any]:
     await session.refresh(r)
     return regras.saida(r, await regras._mapas(session, [r]))
@@ -133,7 +145,7 @@ async def listar(session: Sessao, user: QuemLe) -> dict[str, Any]:
     cerca = regras.clausula_da_equipe(await _escopo(session, user), user.id)
     return {
         "itens": await regras.lista(session, cerca),
-        "tipos": [{"id": str(t.id), "nome": t.nome} for t in await regras.tipos(session)],
+        "situacoes": _situacoes(),
         **_pode(user),
     }
 
@@ -163,7 +175,7 @@ async def do_pedido(
             "data": regras._dia(pedido.data),
         },
         "centros": [{"id": str(c.id), "nome": c.nome} for c in centros],
-        "tipos": [{"id": str(t.id), "nome": t.nome} for t in await regras.tipos(session)],
+        "situacoes": _situacoes(),
         "itens": itens,
         "soma": round(sum(i["valor"] or 0 for i in itens), 2),
         **_pode(user),
@@ -204,10 +216,14 @@ async def incluir(body: IncluirIn, session: Sessao, user: QuemInclui) -> dict[st
         pedido = await regras.achar_pedido(session, body.pedido)
         if pedido is not None and not await regras.pedido_da_equipe(session, escopo, pedido):
             raise _outra_equipe()
+    if "situacao_id" not in body.model_fields_set:
+        # Sem o campo: a tela nova sempre manda (até a "—", null); quem não manda é a aba aberta
+        # antes da M-833 (com o "Tipo"), que precisa do F5.
+        raise regras.recusa("situacao_obrigatoria", SITUACAO_OBRIGATORIA)
     r = await regras.incluir(
         session,
         numero=body.pedido,
-        tipo_id=body.tipo_id,
+        situacao_id=body.situacao_id,
         valor=body.valor,
         observacoes=body.observacoes,
         centro_custo_id=body.centro_custo_id,

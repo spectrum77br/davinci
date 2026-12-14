@@ -80,8 +80,14 @@ async def base(db):
     return {"tipos": tipos, "centros": centros}
 
 
-def _corpo(base, pedido="261024E8WWBNPK", valor="-50,00", tipo="Cliente", **mais):
-    return {"pedido": pedido, "tipo_id": str(base["tipos"][tipo].id), "valor": valor, **mais}
+def _corpo(base, pedido="261024E8WWBNPK", valor="-50,00", situacao=84677, **mais):
+    # M-833: o corpo leva a Situação (84677 = Manutenção; None = "—"), não o tipo.
+    return {"pedido": pedido, "situacao_id": situacao, "valor": valor, **mais}
+
+
+def _tipo(item):
+    """M-833: o tipo antigo das linhas automáticas e migradas está no começo da Observação."""
+    return item["observacoes"].split(" · ")[0] if item["observacoes"] else None
 
 
 # ------------------------------------------------------------------ o que é puro
@@ -127,11 +133,12 @@ def test_o_chamado_a_plataforma_e_a_chave():
     assert regras.plataforma_de(None, None, "ML Marquezini") == "Mercado Livre"
     assert regras.plataforma_de(None, None, "Temu 1") == "Temu"
     assert regras.plataforma_de(None, None, "Loja 205660518") is None
+    # M-833: a conta leva a Situação; sem situação, "—".
     assert (
-        regras.observacao_da_conta("Cliente", "261024E8WWBNPK", "412")
-        == "Reembolso Cliente · pedido 261024E8WWBNPK · Chamado 412"
+        regras.observacao_da_conta("Manutenção", "261024E8WWBNPK", "412")
+        == "Reembolso Manutenção · pedido 261024E8WWBNPK · Chamado 412"
     )
-    assert regras.observacao_da_conta("Sucata", "X1", None) == "Reembolso Sucata · pedido X1"
+    assert regras.observacao_da_conta(None, "X1", None) == "Reembolso — · pedido X1"
 
 
 # ------------------------------------------------------------------ a migration 0615
@@ -150,8 +157,11 @@ def test_0615_na_corrente_com_uma_ponta_so():
     assert mod.down_revision == "0614_reembolso_tipos_pagamento_fornecedor"
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
-    pontas = ScriptDirectory.from_config(cfg).get_heads()
-    assert pontas == ["0615_reembolsos"], pontas
+    scripts = ScriptDirectory.from_config(cfg)
+    pontas = scripts.get_heads()
+    # Uma ponta só, e a 0615 na corrente dela (as migrations seguintes vêm por cima).
+    assert len(pontas) == 1, pontas
+    assert "0615_reembolsos" in {r.revision for r in scripts.walk_revisions("base", pontas[0])}
 
 
 async def test_0615_desce_e_sobe(db):
@@ -195,6 +205,9 @@ async def test_0615_desce_e_sobe(db):
     await _passo(mod.upgrade)
     assert await tabelas() == {"reembolsos", "reembolso_virada"}
     assert await tem_coluna()
+    # A coluna que a 0634 (M-833) acrescenta depois na corrente: sem ela o modelo não grava.
+    await db.execute(text(f'ALTER TABLE "{schema}".reembolsos ADD COLUMN situacao_id bigint'))
+    await db.commit()
     indices = {
         i
         for (i,) in await db.execute(
@@ -229,7 +242,8 @@ async def test_incluir_e_a_lista(client, db, harry, base):
     item = r.json()
     assert item["pedido"] == "261024E8WWBNPK"
     assert item["pedido_interno"] == "313500"
-    assert item["tipo"] == "Cliente"
+    assert (item["situacao_id"], item["situacao"]) == (84677, "Manutenção")
+    assert "tipo" not in item and "tipo_id" not in item
     assert item["valor"] == -50.0
     assert item["centro"] == "Celular"  # o do produto do pedido (dg…)
     assert item["observacoes"] == "combinado no chat"
@@ -245,14 +259,17 @@ async def test_incluir_e_a_lista(client, db, harry, base):
 
     lista = (await client.get(ROTA)).json()
     assert [i["valor"] for i in lista["itens"]] == [1281.35, -50.0]  # a mais nova em cima
-    assert [t["nome"] for t in lista["tipos"]] == [
-        "Cliente",
-        "Extraviado",
-        "Logística",
-        "Manutenção",
-        "Sucata",
+    assert "tipos" not in lista
+    assert lista["situacoes"] == [
+        {"id": 83953, "nome": "Entregue"},
+        {"id": 84677, "nome": "Manutenção"},
+        {"id": 83956, "nome": "Perdimento"},
+        {"id": 83960, "nome": "Problemas"},
+        {"id": 545902, "nome": "Resolvido"},
     ]
     assert lista["pode_editar"] is True
+    # A linha nova não grava mais o tipo antigo.
+    assert (await db.scalar(select(func.count()).where(Reembolso.tipo_id.is_not(None)))) == 0
 
 
 async def test_incluir_recusa_o_que_esta_errado(client, db, harry, base):
@@ -262,9 +279,38 @@ async def test_incluir_recusa_o_que_esta_errado(client, db, harry, base):
         assert r.json()["detail"]["mensagem"] == regras.VALOR_INVALIDO
     r = await client.post(ROTA, json=_corpo(base, pedido="NAOEXISTE"))
     assert (r.status_code, r.json()["detail"]["code"]) == (404, "pedido_nao_encontrado")
-    r = await client.post(ROTA, json={"pedido": "313500", "valor": "-5,00"})
-    assert (r.status_code, r.json()["detail"]["code"]) == (422, "tipo_obrigatorio")
+    # M-833: sem a Situação no corpo (a aba antiga sem F5 manda só o tipo_id), recusa.
+    for corpo in (
+        {"pedido": "313500", "valor": "-5,00"},
+        {"pedido": "313500", "valor": "-5,00", "tipo_id": str(base["tipos"]["Cliente"].id)},
+    ):
+        r = await client.post(ROTA, json=corpo)
+        assert (r.status_code, r.json()["detail"]["code"]) == (422, "situacao_obrigatoria")
+        # A aba aberta antes da M-833 (com o "Tipo") é quem não manda o campo: o F5 resolve.
+        assert r.json()["detail"]["mensagem"] == (
+            "Escolha a Situação do reembolso. "
+            "Se a janela ainda pede o Tipo, aperte F5 para atualizar a tela."
+        )
+    # Fora das 5 (Em aberto, Cancelado, Aguardando Devolução, texto, sim/não), recusa.
+    for ruim in (6, 12, 83957, "abc", True, 84677.5, "", [84677]):
+        r = await client.post(ROTA, json=_corpo(base, situacao=ruim))
+        assert (r.status_code, r.json()["detail"]["code"]) == (422, "situacao_invalida"), ruim
+        assert r.json()["detail"]["mensagem"] == regras.SITUACAO_INVALIDA
     assert (await db.scalar(select(func.count()).select_from(Reembolso))) == 0
+
+
+async def test_a_situacao_do_incluir(client, db, harry, base):
+    """M-833: as 5 situações e a "—" (null) entram; a conta gerada leva o nome dela."""
+    for sid, nome in [*regras.SITUACOES_DO_REEMBOLSO.items(), (None, None)]:
+        r = await client.post(ROTA, json=_corpo(base, situacao=sid))
+        assert r.status_code == 201, r.text
+        assert (r.json()["situacao_id"], r.json()["situacao"]) == (sid, nome)
+    # O id como texto ("84677") também vale.
+    r = await client.post(ROTA, json=_corpo(base, situacao="84677"))
+    assert (r.status_code, r.json()["situacao_id"]) == (201, 84677)
+    gravadas = (await db.execute(select(Reembolso.situacao_id, Reembolso.tipo_id))).all()
+    assert sorted((s or 0) for s, _ in gravadas) == [0, 83953, 83956, 83960, 84677, 84677, 545902]
+    assert all(t is None for _, t in gravadas)
 
 
 async def test_o_centro_de_custo_do_pedido(client, db, harry, base):
@@ -288,6 +334,16 @@ async def test_o_centro_de_custo_do_pedido(client, db, harry, base):
     assert j["pedido"]["numero"] == "313501"
     assert [c["nome"] for c in j["centros"]] == ["Celular", "Mala"]
     assert (len(j["itens"]), j["soma"]) == (1, -50.0)
+    # M-833: a janela também manda as Situações (e não os tipos); o item leva a dele.
+    assert "tipos" not in j
+    assert [x["nome"] for x in j["situacoes"]] == [
+        "Entregue",
+        "Manutenção",
+        "Perdimento",
+        "Problemas",
+        "Resolvido",
+    ]
+    assert j["itens"][0]["situacao"] == "Manutenção"
     assert (await client.get(ROTA + "/pedido", params={"numero": "X"})).status_code == 404
 
 
@@ -375,7 +431,7 @@ async def test_a_equipe_de_venda_ve_e_inclui_so_o_que_e_das_lojas_dela(
     lista = (await client.get(ROTA)).json()
     assert [i["id"] for i in lista["itens"]] == [da_101["id"]], "só o da loja da equipe"
     assert (lista["pode_editar"], lista["pode_conta"]) == (True, False)
-    assert [t["nome"] for t in lista["tipos"]][0] == "Cliente"
+    assert lista["situacoes"][0] == {"id": 83953, "nome": "Entregue"}
 
     # A janela do pedido: o da equipe abre; o de outra equipe e o sem loja, não.
     janela = await client.get(ROTA + "/pedido", params={"numero": "261024E8WWBNPK"})
@@ -487,7 +543,7 @@ async def test_gerar_conta_a_pagar_e_estornar(client, db, harry, base):
     assert str(conta.reembolso_id) == id_
     assert conta.emissao == regras.hoje()
     assert conta.centro_custo_id == base["centros"]["Celular"].id
-    assert conta.observacao == "Reembolso Cliente · pedido 261024E8WWBNPK"
+    assert conta.observacao == "Reembolso Manutenção · pedido 261024E8WWBNPK"
     await db.refresh(sem)
     assert (sem.documento, sem.forma_pagamento, sem.com_dados_de_pagamento) == (
         "11222333000181",
@@ -613,7 +669,10 @@ async def test_a_migracao_das_linhas_antigas(client, db, harry, base):
     itens = (await client.get(ROTA)).json()["itens"]
     assert len(itens) == 6
     assert all(i["antigo"] for i in itens)
-    por = {(i["tipo"], i["valor"]): i for i in itens}
+    # M-833: sem Situação ("—") e sem tipo_id; o tipo vai para o começo da Observação.
+    assert all(i["situacao_id"] is None and i["situacao"] is None for i in itens)
+    assert (await db.scalar(select(func.count()).where(Reembolso.tipo_id.is_not(None)))) == 0
+    por = {(_tipo(i), i["valor"]): i for i in itens}
     logistica = por[("Logística", -100.0)]  # "Logistica" vira "Logística"
     assert (logistica["contas"], logistica["estado"]) == ("Finalizado", "finalizado")
     assert (logistica["chamado"], logistica["pedido"]) == ("412345678", "261024E8WWBNPK")
@@ -621,10 +680,11 @@ async def test_a_migracao_das_linhas_antigas(client, db, harry, base):
     assert logistica["plataforma"] == "Shopee"
     manut = por[("Manutenção", -30.0)]
     assert (manut["contas"], manut["contas_dica"]) == ("—", "Reembolso antigo: não gera conta")
-    assert manut["observacoes"] == "troca de tela"
+    assert manut["observacoes"] == "Manutenção · troca de tela"
+    assert logistica["observacoes"] == "Logística"
     # A linha com os dois valores vira duas, com o rótulo de cada uma.
-    assert por[("Extraviado", -1180.0)]["observacoes"] == "Prejuízo"
-    assert por[("Extraviado", 1281.35)]["observacoes"] == "Reembolso da plataforma"
+    assert por[("Extraviado", -1180.0)]["observacoes"] == "Extraviado · Prejuízo"
+    assert por[("Extraviado", 1281.35)]["observacoes"] == "Extraviado · Reembolso da plataforma"
     assert por[("Extraviado", 1281.35)]["contas"] == "Finalizado"
     vazio = por[(None, None)]
     assert (vazio["pedido"], vazio["pedido_interno"]) == (None, "287000")
@@ -682,7 +742,7 @@ async def test_depois_da_virada_o_automatico_entra_como_novo(client, db, harry, 
     await db.commit()
 
     itens = (await client.get(ROTA)).json()["itens"]  # a leitura traz o que nasceu
-    por = {(i["tipo"], i["valor"]): i for i in itens}
+    por = {(_tipo(i), i["valor"]): i for i in itens}
     assert set(por) == {
         ("Logística", -20.0),
         ("Logística", 20.0),
@@ -695,7 +755,9 @@ async def test_depois_da_virada_o_automatico_entra_como_novo(client, db, harry, 
         "Gerar conta",
     )
     assert por[("Extraviado", -300.0)]["contas"] == "Gerar conta"
-    assert por[("Manutenção", -45.0)]["observacoes"] == "Garantia US-26-0006"
+    assert por[("Manutenção", -45.0)]["observacoes"] == "Manutenção · Garantia US-26-0006"
+    assert por[("Extraviado", -300.0)]["observacoes"] == "Extraviado"
+    assert all(i["situacao_id"] is None for i in itens)
 
     # O valor que muda na antiga muda aqui; com conta aberta, fica como está.
     novo.prejuizo = 310.0
@@ -753,7 +815,8 @@ async def test_o_custo_da_manutencao_e_a_linha_do_lancamento(client, db, harry, 
     soma = (await client.post(SOMA, json={"numeros": ["313500"]})).json()["pedidos"]
     assert (soma["313500"]["valor"], soma["313500"]["n"]) == (-100.0, 1)
 
-    # Lançamento novo depois da virada: linha NOVA, Tipo Manutenção, Valor = −custo.
+    # Lançamento novo depois da virada: linha NOVA, sem Situação (M-833) e Observação
+    # "Manutenção", Valor = −custo.
     outro = Devolution(
         pedido_bling="313501",
         conta="ML Marquezini",
@@ -767,7 +830,7 @@ async def test_o_custo_da_manutencao_e_a_linha_do_lancamento(client, db, harry, 
     await db.commit()
     itens = {i["pedido_interno"]: i for i in (await client.get(ROTA)).json()["itens"]}
     nova = itens["313501"]
-    assert (nova["tipo"], nova["valor"], nova["contas"]) == ("Manutenção", -30.0, "Gerar conta")
+    assert (nova["situacao"], nova["valor"], nova["contas"]) == (None, -30.0, "Gerar conta")
     assert (nova["observacoes"], nova["centro"], nova["pedido"]) == (
         "Manutenção",
         "Mala",
