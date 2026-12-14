@@ -497,10 +497,14 @@ function pmeComprarAbrir(){
  const teste=e.ambiente==='sandbox';
  // Já tem rastreio na Logística ou uma etiqueta guardada que não é deste envio: comprar seria pagar a segunda.
  const p=pmeFicha.dados?.pedido||{},outra=p.rastreio_logistica?`a Logística já tem o rastreio ${p.rastreio_logistica}`:pmeFicha.dados?.etiqueta_davinci?.guardada&&!e.etiqueta_guardada_em?'já existe uma etiqueta guardada no DaVinci':'';
- const dobro=outra?`<p class="pme-aviso is-erro" role="alert" data-pme-dobro>Atenção: ${esc(outra)} para este pedido. Comprar agora paga uma SEGUNDA etiqueta.</p>`:'';
+ const fora=p.envio_modo&&p.envio_modo!=='proprio'?p.envio_nome||p.envio_modo:'';
+ const dobro=outra?`<p class="pme-aviso is-erro" role="alert" data-pme-dobro>Atenção: ${esc(outra)} para este pedido. Comprar agora paga uma SEGUNDA etiqueta.</p>`:fora?`<p class="pme-aviso is-erro" role="alert" data-pme-dobro>Atenção: este pedido não é de envio próprio (${esc(fora)}).</p>`:'';
+ // O DaVinci confere de novo na hora de pagar: sem o aviso acima, ele recusa e diz o porquê; o clique seguinte é de quem leu.
+ let avisado=!!dobro;
  const corpo=`<p class="pr-pergunta">Comprar a etiqueta ${esc(e.servico_nome||'SEDEX')} do pedido ${esc(pmeAberto)} por <strong>${esc(pmeReais(valor))}</strong>?</p>${dobro}<p class="pme-nota">${teste?'Ambiente de TESTE (sandbox): o saldo é de mentira, nada é cobrado.':'Isto GASTA o saldo do Melhor Envio. Cancelar depois só devolve o dinheiro se for feito em até 12 horas e antes da postagem.'}</p><p class="pme-nota">Para: ${esc(e.destinatario?.name||'')} · ${esc([e.destinatario?.city,e.destinatario?.state_abbr].filter(Boolean).join(' / '))}</p>`;
  pmeJanela('pme-comprar','Comprar etiqueta',corpo,`Comprar por ${pmeReais(valor)}`,'',async()=>{
-  await pmeFazerJanela('comprar',{valor});
+  try{await pmeFazerJanela('comprar',avisado?{valor,mesmo_assim:true}:{valor});}
+  catch(err){if(err?.code==='ja_tem_etiqueta')avisado=true;throw err;}
  });
 }
 // A ação feita de dentro da janela: o erro volta para a janela (ela fica aberta).

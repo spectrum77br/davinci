@@ -579,6 +579,24 @@ async def _barrar_pedido_preso(session: AsyncSession, numero: str) -> None:
         raise HTTPException(409, detail=preso)
 
 
+async def _ja_tem_etiqueta(session: AsyncSession, envio: MelhorEnvioEnvio) -> str | None:
+    """Por que comprar agora pode ser pagar à toa: o pedido já tem rastreio ou etiqueta que não é
+    deste envio (comprada no Bling, por exemplo), ou quem dá a etiqueta é a plataforma. None = nada
+    disso. Conferido na hora de pagar: a ficha aberta na tela pode ser de antes."""
+    numero = envio.pedido_bling
+    casos = await pedido_logistica._casos(session, [numero])
+    rastreio = (casos[numero].rastreio or "").strip() if numero in casos else ""
+    if rastreio and rastreio != envio.rastreio:
+        return f"A Logística já tem o rastreio {rastreio} para este pedido."
+    guardada = (await _etiqueta_davinci(session, numero))["guardada"]
+    if guardada and envio.etiqueta_guardada_em is None:
+        return "Já existe uma etiqueta guardada no DaVinci para este pedido."
+    modo = (await pedido_logistica._envios(session, [numero], casos, ver_flex=False)).get(numero)
+    if modo and modo.get("modo") and modo["modo"] != envio_modo.PROPRIO:
+        return f"Este pedido não é de envio próprio ({modo.get('nome') or modo['modo']})."
+    return None
+
+
 def _erro_etapa(e: fx.EtapaError) -> HTTPException:
     return HTTPException(e.status, detail={"code": e.code, "message": e.message})
 
@@ -820,6 +838,8 @@ async def carrinho(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any
 class ComprarIn(BaseModel):
     # O valor que a pessoa viu na confirmação; tem que ser o do carrinho (senão, 409).
     valor: Decimal
+    # A pessoa leu que o pedido já tem etiqueta (ou não é de envio próprio) e vai pagar assim.
+    mesmo_assim: bool = False
 
 
 @router.post("/{numero}/comprar")
@@ -852,6 +872,15 @@ async def comprar(numero: Numero, body: ComprarIn, session: Sessao, user: Quem) 
                 "code": "acima_do_autorizado",
                 "message": f"A etiqueta ficou em {fx.em_reais(a_pagar)}, acima do frete autorizado "
                 f"({fx.em_reais(autorizado)}): só o administrador compra.",
+            },
+        )
+    if not body.mesmo_assim and (motivo := await _ja_tem_etiqueta(session, envio)):
+        raise HTTPException(
+            409,
+            detail={
+                "code": "ja_tem_etiqueta",
+                "message": f"{motivo} Nada foi comprado. "
+                "Clique de novo em Comprar só se quiser pagar esta etiqueta mesmo assim.",
             },
         )
     cli = await fx.cliente(session)

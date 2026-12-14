@@ -72,7 +72,7 @@ async function setup(opts={}){
  const cab=()=>({ambiente:r.ambiente,token:r.token,etapas:ETAPAS,pode:podeDe(me)});
  const envioOut=e=>e?{...plain(e),status_nome:NOMES[e.status],acoes:acoesDe(e),valor_a_pagar:e.me_preco||e.frete_cotado||null}:null;
  const detalhe=n=>{const p=PEDIDOS.find(x=>x.numero===n)||{numero:n,pedido_marketplace:'MK-'+n,conta:'kia',plataforma:'Amazon',situacao:'Em aberto'};
-  return {...cab(),pedido:{numero:n,pedido_marketplace:p.pedido_marketplace,data:p.data,situacao:p.situacao,conta:p.conta,plataforma:p.plataforma,total:p.total,envio_modo:'proprio',envio_nome:'Envio próprio',rastreio_logistica:opts.rastreioLogistica||null},
+  return {...cab(),pedido:{numero:n,pedido_marketplace:p.pedido_marketplace,data:p.data,situacao:p.situacao,conta:p.conta,plataforma:p.plataforma,total:p.total,envio_modo:(opts.envioModo||['proprio'])[0],envio_nome:(opts.envioModo||['','Envio próprio'])[1],rastreio_logistica:opts.rastreioLogistica||null},
    sugestao:{servico_id:2,servico_nome:'SEDEX',altura:15,largura:15,comprimento:15,peso:'0.500',valor_declarado:'1000.00',destinatario:plain(DEST),remetente:plain(REM),produtos:[{name:'Mala de bordo',quantity:1,unitary_value:'199.90'}],
     nf_chave:CHAVE,nf_numero:'12345',nf_emitente:'LOJA KIA LTDA',frete_projetado:r.projetado,avisos:opts.avisos||[]},
    envio:envioOut(r.envios[n]),acoes:acoesDe(r.envios[n]),
@@ -419,6 +419,17 @@ test('Envios Melhor Envio: the Comprar window warns, in red, when the pedido alr
  assert.ok(a.janela().querySelector('[data-pme-dobro]').classList.contains('is-erro'));
  assert.equal(a.calls(`${ROTA}/312500/comprar`).length,0);
  assert.match(aviso(await ateComprar({etiquetaDeAntes:true})),/já existe uma etiqueta guardada no DaVinci/);
+ assert.match(aviso(await ateComprar({envioModo:['dba','DBA']})),/não é de envio próprio \(DBA\)/);
+ // Quem leu o aviso e clica: o DaVinci recebe que é mesmo assim.
+ a.janela().querySelector('[data-pme-ir]').click();await settle(30);
+ assert.deepEqual(a.calls(`${ROTA}/312500/comprar`)[0].body,{valor:'32.50',mesmo_assim:true});
+ // Comprada no Bling com a ficha já aberta aqui: o DaVinci recusa e diz; só o clique seguinte vai "mesmo assim".
+ const b=await ateComprar({});assert.equal(aviso(b),'');
+ b.r.falha.comprar=[409,'ja_tem_etiqueta','A Logística já tem o rastreio AE1BR para este pedido. Nada foi comprado.'];
+ b.janela().querySelector('[data-pme-ir]').click();await settle(30);
+ assert.match(b.janela().querySelector('.p2-dialog-error').textContent,/já tem o rastreio AE1BR/);
+ delete b.r.falha.comprar;b.janela().querySelector('[data-pme-ir]').click();await settle(30);
+ assert.deepEqual(b.calls(`${ROTA}/312500/comprar`).map(c=>c.body.mesmo_assim),[undefined,true]);
  // A compra que não deu para confirmar: a frase fica na janela, que continua aberta, e na ficha do pedido.
  const e=await ateComprar({});
  e.r.falha.comprar=[502,'compra_incerta','O Melhor Envio não respondeu a tempo. Não deu para saber se a compra entrou.'];

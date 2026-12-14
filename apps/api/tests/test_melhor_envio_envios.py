@@ -1583,7 +1583,9 @@ async def test_cancelar_nao_mexe_no_rastreio_de_outra_etiqueta(client, db, pedid
         text("UPDATE logistica SET rastreio = 'AE999999999BR' WHERE pedido_bling = :n"), {"n": NUM}
     )
     await db.commit()
-    await _ate(client, "comprar")
+    await _ate(client, "carrinho")
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90", "mesmo_assim": True})
+    assert r.status_code == 200, r.text
     await client.post(f"{ROTA}/{NUM}/imprimir")
     assert (await client.post(f"{ROTA}/{NUM}/cancelar", json={})).status_code == 200
     visto = await db.execute(select(Logistica.rastreio).where(Logistica.pedido_bling == NUM))
@@ -1684,6 +1686,49 @@ async def test_o_acesso_vem_do_grupo_do_cadastro(
     # Fora dos grupos, a subaba fecha.
     await entrar_em()
     assert (await client.get(ROTA)).status_code == 403
+
+
+@pytest.mark.parametrize("o_que", ["rastreio", "etiqueta", "plataforma"])
+async def test_comprar_confere_na_hora_se_ja_tem_etiqueta(
+    client, db, pedidos, me_falso, monkeypatch, o_que
+):
+    """Com a ficha aberta aqui, alguém compra pelo Bling: o DaVinci não paga a segunda sem a pessoa
+    ler o aviso (só então o clique vale)."""
+    await _ate(client, "carrinho")
+    if o_que == "rastreio":
+        caso = (
+            await db.execute(select(Logistica).where(Logistica.pedido_bling == NUM))
+        ).scalar_one()
+        caso.rastreio = "AE123456789BR"
+        frase = "A Logística já tem o rastreio AE123456789BR"
+    elif o_que == "etiqueta":
+        pdf = _pdf("do Bling")
+        db.add(
+            NfEtiquetaArquivo(
+                pedido_bling=NUM,
+                filename=f"{NUM}.pdf",
+                content_type="application/pdf",
+                size_bytes=len(pdf),
+                blob=pdf,
+            )
+        )
+        frase = "Já existe uma etiqueta guardada no DaVinci"
+    else:
+
+        async def pela_plataforma(*a, **k):
+            return {NUM: {"modo": "dba", "nome": "DBA"}}
+
+        monkeypatch.setattr(rota.pedido_logistica, "_envios", pela_plataforma)
+        frase = "não é de envio próprio (DBA)"
+    await db.commit()
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90"})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "ja_tem_etiqueta"
+    assert frase in r.json()["detail"]["message"]
+    assert "Nada foi comprado" in r.json()["detail"]["message"]
+    assert CHECKOUT not in me_falso.caminhos()
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90", "mesmo_assim": True})
+    assert r.status_code == 200, r.text
+    assert me_falso.caminhos().count(CHECKOUT) == 1
 
 
 def test_caixinhas_no_cadastro_de_grupos():
