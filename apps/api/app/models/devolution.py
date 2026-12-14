@@ -100,8 +100,8 @@ class Devolution(Base, TimestampMixin):
     # já limpas; a nova tentativa (worker ou Tentar de novo) usa as mesmas. Ver alembic 0590.
     estoque_novo_campos: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     # "Novo"/"Usado"/"Sucata" escolhido no modal quando condição == Manutenção.
-    # M-695: também o "Finalizar" da subaba Manutenção do Pedidos ("Novo" ou "Usado"; a tela
-    # chama o Usado de "Salvado").
+    # M-695/M-863: também o "Finalizar" da subaba Manutenção do Pedidos ("Novo", "Usado", que a
+    # tela chama de "Salvado", ou "Sucata").
     manutencao_destino: Mapped[str | None] = mapped_column(Text, nullable=True)
     # M-862 (14/12/2026, migration 0648): quando a peça ENTROU em Manutenção (a coluna Data da
     # subaba Manutenção do Pedidos). Gravado uma vez só, pelo evento no fim deste arquivo (vale

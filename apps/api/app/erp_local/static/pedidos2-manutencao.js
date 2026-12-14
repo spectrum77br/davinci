@@ -22,9 +22,9 @@ const pmForaDoCadastro=(nome,de)=>`"${nome}" está escrito na peça e ainda não
 // M-838: o teto do serviço, a mesma frase do DaVinci ("Limpeza: máximo R$ 40,00").
 const pmMaximoTexto=(nome,max)=>`${nome}: máximo R$ ${pvMoney(max)}`;
 // M-838: os textos do Finalizar (a seção no fim do arquivo).
-const PM_FIN_DICA='Criar o z novo (Salvado) e dar entrada no armazém escolhido';
+const PM_FIN_DICA='Escolher a condição (Novo, Salvado ou Sucata) e dar entrada no armazém escolhido';
 const PM_FIN_TENTAR_DICA='A criação do z ou a entrada no estoque não terminou: abra o Finalizar e use Tentar de novo';
-const PM_FIN_TITULO='Finalizar manutenção',PM_FIN_ARMAZEM='Escolha o armazém.';
+const PM_FIN_TITULO='Finalizar manutenção',PM_FIN_ARMAZEM='Escolha o armazém.',PM_FIN_CONDICAO='Escolha a condição.';
 const PM_FIN_MSG='Finalizado.';
 // A prévia sem a leitura do Estoque (estoque_lido=false): erro temporário; nada grava (o DaVinci recusa com 503
 // estoque_fora), a janela oferece o Tentar de novo.
@@ -521,19 +521,20 @@ document.addEventListener('keydown',e=>{
  if(e.key==='Enter'&&e.target.matches?.('[data-pm-menu-box] input'))e.preventDefault();
 });
 
-// ─── Finalizar (M-695; M-838, 13/12/2026) ─────────────────────────────────────────────────────────
+// ─── Finalizar (M-695; M-838, 13/12/2026; M-863, 14/12/2026) ──────────────────────────────────────
 // O botão da coluna Finalizado abre a janela "Finalizar manutenção" no molde das janelas do ERP (openProductDialog):
-// × no canto, "Pedido N", UMA linha (a peça: Descrição · Código sem tag · Quantidade · Armazém*), o z que vai ser
-// criado e as outras peças do pedido com a situação de cada uma. M-838: sem a escolha Novo/Salvado: o Finalizar
-// SEMPRE cria um z NOVO (o próximo da sequência), Salvado, com a Descrição da peça, e dá entrada da quantidade no
-// armazém escolhido, tudo só no DaVinci. Armazém: obrigatório, caixinhas de escolha única com os armazéns ativos
-// (celular nunca cd nem dv; o DaVinci manda a lista e o sugerido). Faltou campo para o z (cor, centro, categoria…):
-// a janela pergunta, como antes. A janela não decide código, armazém nem número de z: tudo vem da prévia do DaVinci
-// (GET …/manutencao/{id}/finalizar).
+// × no canto, "Pedido N", UMA linha (a peça: Descrição · Código sem tag · Quantidade · Armazém* · Condição*), o texto
+// do que vai acontecer e as outras peças do pedido com a situação de cada uma. M-863: a Condição é obrigatória, uma só,
+// e nada vem marcado: Novo (a peça volta ao próprio código, sem z), Salvado (um z novo, o próximo da sequência) ou
+// Sucata (um z novo com "SUCATA" no fim do nome, sem exigência de preço na Vendas); a entrada da quantidade é no armazém
+// escolhido, tudo só no DaVinci. Cada condição traz da prévia o texto, os armazéns dela (celular nunca cd nem dv), o
+// sugerido, os campos que faltam para o z e, quando não serve para a peça, o porquê (a caixinha fica desligada). A janela
+// não decide código, armazém nem número de z: tudo vem da prévia do DaVinci (GET …/manutencao/{id}/finalizar).
 // Finalizar (POST com Idempotency-Key): "Finalizando…", um envio só, Esc, ×, Cancelar e o fundo travados enquanto
 // envia; a recusa fica na janela. Deu certo: fecha, o aviso do DaVinci na faixa ("Finalizado: z2845 criado. O pedido
 // segue em Perdimento (a004).") e a data na célula. A criação do z ou a entrada não terminou: a janela fica aberta,
-// relida, com o motivo e o botão "Tentar de novo" (o MESMO z, nada duplica); a coluna também abre a janela assim.
+// relida, com o motivo e o botão "Tentar de novo" (a MESMA condição e o MESMO z, nada duplica); a coluna também abre a
+// janela assim.
 let pmFin=null;
 const pmFeitos=new Map();
 // Só a linha que a lista ainda traz como de antes do Finalizar (com o técnico, com o botão) recebe o que a janela
@@ -546,32 +547,66 @@ function pmFinFeito(id,r){
  pmFeitos.set(id,f);const i=pm.itens.find(x=>x.id===id);if(i)Object.assign(i,f);
 }
 const pmFinPonto=t=>{const s=String(t??'').trim();return !s||/[.!?]$/.test(s)?s:`${s}.`;};
-const pmFinArmazens=p=>(Array.isArray(p?.armazens)?p.armazens:[]).filter(a=>a&&typeof a.armazem==='string'&&a.armazem);
-const pmFinFaltam=c=>Array.isArray(c.previa?.z?.faltam)?c.previa.z.faltam.filter(f=>f&&f.campo):[];
+const pmFinCondicoes=c=>(Array.isArray(c.previa?.condicoes)?c.previa.condicoes:[]).filter(x=>x&&x.condicao);
+// A condição marcada (no Tentar de novo, a gravada); null = nenhuma ainda.
+const pmFinCond=c=>pmFinCondicoes(c).find(x=>x.condicao===c.condicao)||null;
+// Os armazéns da condição marcada; sem ela, os de todas (a pessoa pode marcar o armazém antes).
+function pmFinArmazens(c){
+ const cond=pmFinCond(c),vistos=new Map();
+ for(const x of cond?[cond]:pmFinCondicoes(c))for(const a of Array.isArray(x.armazens)?x.armazens:[])if(a&&typeof a.armazem==='string'&&a.armazem&&!vistos.has(a.armazem))vistos.set(a.armazem,a);
+ return [...vistos.values()].sort((a,b)=>a.armazem.localeCompare(b.armazem));
+}
+// O armazém já marcado: o da pessoa, enquanto a condição o aceita; senão o sugerido da condição (sem condição, o que
+// todas sugerem).
+function pmFinSugerir(c){
+ const arms=pmFinArmazens(c),tem=v=>arms.some(a=>a.armazem===v);
+ if(c.armTocado&&(c.armazem===null||tem(c.armazem)))return;
+ const cond=pmFinCond(c),sug=cond?[cond.armazem]:[...new Set(pmFinCondicoes(c).filter(x=>!x.erro).map(x=>x.armazem))];
+ c.armTocado=false;c.armazem=sug.length===1&&tem(sug[0])?sug[0]:null;
+}
+const pmFinFaltam=c=>{const f=pmFinCond(c)?.faltam;return Array.isArray(f)?f.filter(x=>x&&x.campo):[];};
 const pmFinPreenchido=v=>v!==null&&v!==undefined&&String(v).trim()!=='';
 // Uma opção de campo de lista: {id, nome} (ou valor/rótulo) ou o texto.
 const pmFinOpcao=o=>o&&typeof o==='object'?{v:o.id??o.valor??o.value??o.nome??'',t:String(o.nome??o.rotulo??o.label??o.id??'')}:{v:o,t:String(o??'')};
-// O Finalizar liga com um armazém da lista, o z da prévia e os campos que faltam preenchidos; o Tentar de novo, sempre
-// (o MESMO z e o MESMO armazém, gravados na peça).
+// O Finalizar liga com a condição (que sirva para a peça), um armazém dela e os campos que faltam preenchidos; o Tentar
+// de novo, sempre (a MESMA condição, o MESMO z e o MESMO armazém, gravados na peça).
 function pmFinPronto(c){
  const p=c.previa;if(!p||c.busy||p.finalizado)return false;
- // O Tentar de novo não precisa da leitura do Estoque inteiro (o DaVinci repete o MESMO z): fica ligado mesmo sem ela.
+ // O Tentar de novo não precisa da leitura do Estoque inteiro (o DaVinci repete o que gravou): fica ligado mesmo sem ela.
  if(p.tentar_de_novo===true)return true;
  if(p.estoque_lido===false)return false;
- if(p.pode_finalizar!==true||!p.z?.codigo||p.z?.erro)return false;
- if(c.armazem===null||!pmFinArmazens(p).some(a=>a.armazem===c.armazem))return false;
+ const cond=pmFinCond(c);
+ if(p.pode_finalizar!==true||!cond||cond.erro)return false;
+ if(c.armazem===null||!pmFinArmazens(c).some(a=>a.armazem===c.armazem))return false;
  return pmFinFaltam(c).every(f=>pmFinPreenchido(c.campos[f.campo]));
 }
 // Armazém: as caixinhas (o nome, "pi"); no Tentar de novo, o gravado, sem escolha.
 function pmFinArmazem(c){
  const p=c.previa;
  if(p.finalizado)return `<span data-pm-fin-texto>${esc(p.finalizado.armazem||pvDash)}</span>`;
- const arms=pmFinArmazens(p);
- if(p.tentar_de_novo===true){const a=arms.find(x=>x.armazem===p.armazem);return `<span data-pm-fin-texto>${esc(a?.nome||String(p.armazem||'').replace(/^\./,'')||pvDash)}</span>`;}
+ const arms=pmFinArmazens(c);
+ if(p.tentar_de_novo===true)return `<span data-pm-fin-texto>${esc(arms[0]?.nome||pvDash)}</span>`;
  if(!arms.length)return `<span class="pm-fin-escolha" data-pm-fin-texto>Nenhum armazém ativo.</span>`;
  const trava=c.busy||p.pode_finalizar!==true;
  const caixas=arms.map(a=>`<label class="pm-fin-caixa"><input type="checkbox" data-pm-fin-arm value="${esc(a.armazem)}" ${c.armazem===a.armazem?'checked':''} ${trava?'disabled':''}>${esc(a.nome||a.armazem)}</label>`).join('');
  return `<div class="pm-fin-caixas" role="group" aria-label="Armazém">${caixas}</div>${c.armazem===null?`<span class="pm-fin-escolha" data-pm-fin-texto>${esc(PM_FIN_ARMAZEM)}</span>`:''}`;
+}
+// Condição (M-863): as 3 caixinhas, uma só marcada; a que não serve para a peça fica desligada (o porquê, embaixo). No
+// Tentar de novo e na peça já finalizada, a gravada, sem escolha.
+function pmFinCondicao(c){
+ const p=c.previa;
+ if(p.finalizado||p.tentar_de_novo===true)return `<span data-pm-fin-cond-texto>${esc((p.finalizado||p).condicao||pvDash)}</span>`;
+ const conds=pmFinCondicoes(c);if(!conds.length)return `<span data-pm-fin-cond-texto>${esc(pvDash)}</span>`;
+ const trava=c.busy||p.pode_finalizar!==true;
+ const caixas=conds.map(x=>`<label class="pm-fin-caixa${x.erro?' is-off':''}"${x.erro?pvTip(x.erro):''}><input type="checkbox" data-pm-fin-cond value="${esc(x.condicao)}" ${c.condicao===x.condicao?'checked':''} ${trava||x.erro?'disabled':''}>${esc(x.condicao)}</label>`).join('');
+ return `<div class="pm-fin-caixas" role="group" aria-label="Condição">${caixas}</div>${c.condicao===null&&conds.some(x=>!x.erro)?`<span class="pm-fin-escolha">${esc(PM_FIN_CONDICAO)}</span>`:''}`;
+}
+// Por que uma condição não serve para a peça: "Novo: O dg011 não tem cadastro no Estoque…"; o mesmo motivo em duas, uma
+// linha só.
+function pmFinPorques(c){
+ const motivos=new Map();
+ for(const x of pmFinCondicoes(c))if(x.erro)motivos.set(x.erro,[...(motivos.get(x.erro)||[]),x.condicao]);
+ return [...motivos].map(([erro,quais])=>`${quais.join(' e ')}: ${pmFinPonto(erro)}`);
 }
 // Um campo que falta para o z (M-596): lista = caixinhas de escolha única; o resto, um campo de texto.
 function pmFinCampo(c,f){
@@ -586,27 +621,28 @@ function pmFinCorpo(c){
  const p=c.previa;
  if(!p)return c.estado==='erro'?'<p class="pm-fin-nota">Não foi possível ler a peça. <button type="button" class="lst-link" data-pm-fin-tentar>Tentar de novo</button></p>':'<p class="pm-fin-nota">Carregando…</p>';
  const feito=p.finalizado||null,repetir=p.tentar_de_novo===true;
- const linha=`<table class="pm-fin-tabela"><thead><tr><th>Descrição</th><th>Código</th><th class="pv-right">Quantidade</th><th>Armazém*</th></tr></thead><tbody><tr><td class="pm-fin-produto">${esc(p.produto||pvDash)}</td><td class="pv-mono">${esc(p.codigo||pvDash)}</td><td class="pv-right">${esc(qty(Number(p.quantidade)||1))}</td><td class="pm-fin-volta" data-pm-fin-armazem>${pmFinArmazem(c)}</td></tr></tbody></table>`;
- const notas=[];
+ const linha=`<table class="pm-fin-tabela"><thead><tr><th>Descrição</th><th>Código</th><th class="pv-right">Quantidade</th><th>Armazém*</th><th>Condição*</th></tr></thead><tbody><tr><td class="pm-fin-produto">${esc(p.produto||pvDash)}</td><td class="pv-mono">${esc(p.codigo||pvDash)}</td><td class="pv-right">${esc(qty(Number(p.quantidade)||1))}</td><td class="pm-fin-volta" data-pm-fin-armazem>${pmFinArmazem(c)}</td><td class="pm-fin-condicao" data-pm-fin-condicao>${pmFinCondicao(c)}</td></tr></tbody></table>`;
+ const notas=[],cond=pmFinCond(c);
  if(feito)notas.push(`<p class="pm-fin-feito" data-pm-fin-feito>${esc(`Já finalizado em ${pmDia(feito.em)}${feito.resumo?`: ${pmFinPonto(feito.resumo)}`:'.'}`)}</p>`);
  else if(p.estoque_lido===false&&p.tentar_de_novo!==true)notas.push(`<p class="pm-fin-aviso" data-pm-fin-estoque-fora>${esc(PM_FIN_ESTOQUE_FORA)} <button type="button" class="lst-link" data-pm-fin-tentar>Tentar de novo</button></p>`);
- // O z: "Cria o z2845 · Uranyx C68 Plus 16.128 · Salvado, Ativo, Vendas Sim, sem kits · Entrada de 1 unidade no armazém
- // escolhido" (o texto do DaVinci); no Tentar de novo, o motivo de não ter terminado.
- if(!feito&&p.z?.texto)notas.push(`<p class="pm-fin-nota" data-pm-fin-z>${esc(pmFinPonto(p.z.texto))}</p>`);
- if(!feito&&repetir)notas.push(`<p class="pm-fin-aviso" data-pm-fin-repetir>${esc(`${pmFinPonto(p.erro_entrada||'A entrada no estoque não terminou.')} Use Tentar de novo: o mesmo ${p.z?.codigo||'z'}, nada é criado duas vezes.`)}</p>`);
- if(!feito&&!repetir&&p.z?.erro)notas.push(`<p class="pm-fin-aviso" data-pm-fin-z-erro>${esc(p.z.erro)}</p>`);
+ // O texto da condição marcada (do DaVinci): "Volta para o dg009 · …", "Cria o z2845 · …"; no Tentar de novo, o motivo
+ // de não ter terminado.
+ if(!feito&&cond?.texto)notas.push(`<p class="pm-fin-nota" data-pm-fin-z>${esc(pmFinPonto(cond.texto))}</p>`);
+ if(!feito&&!repetir&&cond?.aviso)notas.push(`<p class="pm-fin-aviso" data-pm-fin-cond-aviso>${esc(cond.aviso)}</p>`);
+ if(!feito&&repetir)notas.push(`<p class="pm-fin-aviso" data-pm-fin-repetir>${esc(`${pmFinPonto(p.erro_entrada||'A entrada no estoque não terminou.')} Use Tentar de novo: ${cond?.condicao==='Novo'?`a mesma entrada no ${cond.codigo}, nada entra duas vezes.`:`o mesmo ${cond?.codigo||'z'}, nada é criado duas vezes.`}`)}</p>`);
+ if(!feito&&!repetir&&p.estoque_lido!==false)for(const t of pmFinPorques(c))notas.push(`<p class="pm-fin-nota" data-pm-fin-cond-erro>${esc(t)}</p>`);
  if(!feito&&!repetir&&p.celular===true)notas.push(`<p class="pm-fin-nota" data-pm-fin-celular>Celular não vai para os armazéns cd e dv.</p>`);
  // As outras peças do pedido com a situação de cada uma ("a003 Resolvido, a004 Perdimento").
  const outras=(Array.isArray(p.outras_pecas)?p.outras_pecas:[]).filter(o=>o&&o.codigo).map(o=>`${o.codigo} ${o.condicao||o.situacao||''}`.replace(/\s+/g,' ').trim());
  if(outras.length)notas.push(`<p class="pm-fin-nota" data-pm-fin-outras>${esc(`Outras peças do pedido: ${outras.join(', ')}.`)}</p>`);
  const faltam=!feito&&!repetir?pmFinFaltam(c):[];
- const campos=faltam.length?`<div class="pm-fin-faltam" data-pm-fin-faltam><p class="pm-fin-nota">${esc(`Para criar o ${p.z?.codigo||'z'}, falta preencher:`)}</p><div class="pm-fin-campos">${faltam.map(f=>pmFinCampo(c,f)).join('')}</div></div>`:'';
+ const campos=faltam.length?`<div class="pm-fin-faltam" data-pm-fin-faltam><p class="pm-fin-nota">${esc(`Para criar o ${cond?.codigo||'z'}, falta preencher:`)}</p><div class="pm-fin-campos">${faltam.map(f=>pmFinCampo(c,f)).join('')}</div></div>`:'';
  return linha+notas.join('')+campos;
 }
 function pmFinErro(c,texto){const box=c.dialog.querySelector('.p2-dialog-error');if(!box)return;box.textContent=texto||'';box.hidden=!texto;}
 // O foco que o redesenho devolve: a caixinha ou o campo em que a pessoa estava.
 function pmFinFocoDe(el){
- for(const attr of ['data-pm-fin-arm','data-pm-fin-opcao'])if(el.hasAttribute?.(attr))return `[${attr}="${pvSel(el.getAttribute(attr))}"][value="${pvSel(el.value)}"]`;
+ for(const attr of ['data-pm-fin-arm','data-pm-fin-cond','data-pm-fin-opcao'])if(el.hasAttribute?.(attr))return `[${attr}="${pvSel(el.getAttribute(attr))}"][value="${pvSel(el.value)}"]`;
  return el.hasAttribute?.('data-pm-fin-campo')?`[data-pm-fin-campo="${pvSel(el.dataset.pmFinCampo)}"]`:'';
 }
 function pmFinDesenhar(c,foco=''){
@@ -628,7 +664,7 @@ function pmFinAbrir(id){
  const numero=i.pedido_marketplace||i.pedido_bling||'';
  const d=openProductDialog('pm-fin',PM_FIN_TITULO,`<button type="button" class="pm-fin-x" data-pm-fin-fechar aria-label="Fechar" title="Fechar">×</button><p class="pm-fin-pedido">Pedido ${esc(numero)}</p><div class="pm-fin-corpo" data-pm-fin-corpo></div><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-pm-fin-cancelar>Cancelar</button><button type="button" data-pm-fin-ir disabled>Finalizar</button></div>`);
  d.classList.add('pm-fin-dialog');d.tabIndex=-1;
- const c=pmFin={id,dialog:d,previa:null,estado:'lendo',armazem:null,campos:{},busy:false,seq:0};
+ const c=pmFin={id,dialog:d,previa:null,estado:'lendo',condicao:null,armazem:null,armTocado:false,campos:{},busy:false,seq:0};
  // O fundo: o aperto e o clique fora da caixa da janela (o clique no recuo dela, não).
  let fora=false;
  const noFundo=e=>{if(e.target!==d)return false;const r=d.getBoundingClientRect();return !(r.width>0&&e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom);};
@@ -658,8 +694,10 @@ async function pmFinLer(c,aviso=''){
  if(seq!==c.seq||!c.dialog.isConnected)return;
  if(erro){c.estado='erro';pmFinErro(c,erro);pmFinDesenhar(c);return;}
  c.previa=p;c.estado='ok';
- // O armazém sugerido pelo DaVinci (o da peça, se ativo e permitido); a pessoa troca.
- if(c.armazem===null&&p.tentar_de_novo!==true&&pmFinArmazens(p).some(a=>a.armazem===p.armazem))c.armazem=p.armazem;
+ // A condição: a gravada no Tentar de novo; senão a que a pessoa já tinha marcado, se ainda serve. E o armazém sugerido.
+ if(p.tentar_de_novo===true)c.condicao=p.condicao||null;
+ else if(pmFinCond(c)===null||pmFinCond(c).erro)c.condicao=null;
+ pmFinSugerir(c);
  // Já finalizado (outra aba, outro computador): a lista é lida de novo (a data, ou o Tentar de novo).
  if(p.finalizado)pmCarregar(true);
  // No Tentar de novo, o aviso amarelo já diz o motivo (erro_entrada): a mensagem não repete em vermelho.
@@ -668,8 +706,9 @@ async function pmFinLer(c,aviso=''){
 }
 function pmFinMudou(c,t){
  if(c.busy||!c.previa||c.previa.finalizado||c.previa.tentar_de_novo===true)return;
- const arm=t.closest?.('[data-pm-fin-arm]'),opcao=t.closest?.('[data-pm-fin-opcao]');
- if(arm)c.armazem=t.checked?arm.value:null;
+ const arm=t.closest?.('[data-pm-fin-arm]'),cond=t.closest?.('[data-pm-fin-cond]'),opcao=t.closest?.('[data-pm-fin-opcao]');
+ if(arm){c.armazem=t.checked?arm.value:null;c.armTocado=true;}
+ else if(cond){c.condicao=t.checked?cond.value:null;pmFinErro(c,'');pmFinSugerir(c);}
  else if(opcao){
   const campo=opcao.dataset.pmFinOpcao,f=pmFinFaltam(c).find(x=>x.campo===campo),o=(Array.isArray(f?.opcoes)?f.opcoes:[]).map(pmFinOpcao).find(x=>String(x.v)===opcao.value);
   c.campos[campo]=t.checked&&o?o.v:'';
@@ -702,8 +741,7 @@ async function pmFinPost(id,body,scope){
 async function pmFinEnviar(c){
  if(c.busy||!pmFinPronto(c))return;
  const d=c.dialog,repetir=c.previa?.tentar_de_novo===true;
- // M-838: sem condição (a aba de antes, que manda "Novo"/"Salvado", o DaVinci recusa com "atualize a página").
- const body=repetir?{armazem:null,campos:{}}:{armazem:c.armazem,campos:Object.fromEntries(pmFinFaltam(c).map(f=>{const v=c.campos[f.campo];return [f.campo,typeof v==='string'?v.trim():v];}))};
+ const body=repetir?{condicao:c.condicao,armazem:null,campos:{}}:{condicao:c.condicao,armazem:c.armazem,campos:Object.fromEntries(pmFinFaltam(c).map(f=>{const v=c.campos[f.campo];return [f.campo,typeof v==='string'?v.trim():v];}))};
  c.busy=true;pmFinErro(c,'');pmFinDesenhar(c);
  try{
   const r=await pmFinPost(c.id,body,d.dataset.idemScope);
@@ -723,7 +761,7 @@ async function pmFinEnviar(c){
  }catch(err){
   c.busy=false;
   // Faltou campo para o z: o que o DaVinci pediu entra na janela, com as respostas de antes.
-  if(err.code==='faltam_campos'&&Array.isArray(err.faltam)&&c.previa?.z){const tem=new Set(pmFinFaltam(c).map(f=>f.campo));c.previa.z={...c.previa.z,faltam:[...pmFinFaltam(c),...err.faltam.filter(f=>f&&f.campo&&!tem.has(f.campo))]};}
+  if(err.code==='faltam_campos'&&Array.isArray(err.faltam)&&pmFinCond(c)){const tem=new Set(pmFinFaltam(c).map(f=>f.campo));pmFinCond(c).faltam=[...pmFinFaltam(c),...err.faltam.filter(f=>f&&f.campo&&!tem.has(f.campo))];}
   // Já finalizado ou fora da Manutenção (outra aba): a lista é lida de novo.
   if(['ja_finalizado','fora_da_manutencao'].includes(err.code))pmCarregar(true);
   if(!d.isConnected){d.dataset.busy='';message(err.message,true);return;}

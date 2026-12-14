@@ -251,6 +251,7 @@ async def _devolucoes(session: AsyncSession, pedidos: set[str]) -> dict[str, lis
                 Devolution.condicao_produto,
                 Devolution.manutencao,
                 Devolution.manutencao_destino,
+                Devolution.estoque_conferir_action,
                 Devolution.custo_produto,
                 Devolution.custo_manutencao,
                 Devolution.prazo,
@@ -351,6 +352,17 @@ def gasto_dos_reembolsos(
     return round(conserto, 2), round(perda, 2), round(cliente, 2), usados
 
 
+def sucata_no_estoque(d: Any) -> bool:
+    """M-863. PURA. A Sucata que o Finalizar da Manutenção (Pedidos) pôs no estoque num z novo (a
+    marca dele na linha), e não a Sucata antiga, sem código e sem entrada."""
+    from app.services.manutencao_finalizar import MARCA_DAVINCI
+
+    return (
+        d.manutencao_destino == "Sucata"
+        and (getattr(d, "estoque_conferir_action", None) or "").strip() == MARCA_DAVINCI
+    )
+
+
 def desfecho(
     devolucoes: list[Any],
     chave: str,
@@ -368,7 +380,11 @@ def desfecho(
     São Paulo (`dia`), como na tela Devoluções: no dia do prazo é "vence hoje".
     `fora` = o pedido foi adiante fora da tela Devoluções (`reembolso` ou
     `a_caminho` — `_seguiram_fora_da_devolucao`), desde `fora_desde`. O gasto
-    sai dos `reembolsos` (a tela Reembolso). PURA."""
+    sai dos `reembolsos` (a tela Reembolso). PURA.
+
+    M-863: a Sucata do Finalizar da Manutenção (Pedidos) não é perda: a peça virou um z novo, com
+    entrada no Estoque, e conta como a Salvado dali (consertado). A Sucata de antes, sem a marca do
+    Finalizar, continua perdido."""
     meus = [
         d for d in devolucoes if not (d.sku or "").strip() or _linha_do_sku(d.sku, tabela) == chave
     ]
@@ -376,7 +392,11 @@ def desfecho(
         d
         for d in meus
         if d.condicao_produto in _PERDIDO
-        or (d.condicao_produto == "Manutenção" and d.manutencao_destino == "Sucata")
+        or (
+            d.condicao_produto == "Manutenção"
+            and d.manutencao_destino == "Sucata"
+            and not sucata_no_estoque(d)
+        )
     ]
     no_tecnico = [
         d for d in meus if d.condicao_produto == "Manutenção" and not d.manutencao_destino
@@ -394,7 +414,10 @@ def desfecho(
         d
         for d in meus
         if (d.condicao_produto in _DE_VOLTA and (d.manutencao or de_verdade(d)))
-        or (d.condicao_produto == "Manutenção" and d.manutencao_destino in ("Novo", "Usado"))
+        or (
+            d.condicao_produto == "Manutenção"
+            and (d.manutencao_destino in ("Novo", "Usado") or sucata_no_estoque(d))
+        )
     ]
 
     conserto, perda, cliente, usados = gasto_dos_reembolsos(

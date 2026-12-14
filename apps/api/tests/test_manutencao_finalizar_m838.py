@@ -1,12 +1,13 @@
 """M-838 (13/12/2026, parte F de 8; troca o teste da M-695) — Pedidos › Manutenção › "Finalizar
 manutenção": a prévia da janela (GET /api/pedidos-venda/manutencao/{id}/finalizar) e a finalização
-(POST, com Idempotency-Key). Sem Novo/Salvado: SEMPRE um z NOVO (o próximo da sequência, também
+(POST, com Idempotency-Key). Aqui, a condição SALVADO (M-863: a janela voltou a pedir a condição; o
+Novo e a Sucata estão em test_manutencao_condicao_m863): um z NOVO (o próximo da sequência, também
 quando a peça já é z), Salvado, com a Descrição da origem sem " SALVADO", Vendas Sim, a Tag de envio
 = o armazém escolhido (obrigatório; celular nunca .cd nem .dv); o z e a entrada só no Estoque do
 DaVinci (REGRA SEM TAG: nunca z.pi), com chaves de operação (repetir não duplica); a peça vira
 Resolvido e o pedido recalcula pela pior peça (parte B, M-834); a mensagem com a situação real; o
-Tentar de novo na janela quando o z ou a entrada não terminou; a aba de antes (condição) recebe 409;
-o robô antigo e o Tentar de novo da tela antiga não pegam a linha; a migration 0605 (M-695).
+Tentar de novo na janela quando o z ou a entrada não terminou; a aba de antes (sem condição) recebe
+422; o robô antigo e o Tentar de novo da tela antiga não pegam a linha; a migration 0605 (M-695).
 
 O ERP é o de verdade (SQLite temporário, atrás do portão como na produção). O Bling é de mentira e
 NADA pode chegar nele (a prova de "só no DaVinci"). Só dados FALSOS.
@@ -420,8 +421,15 @@ def _logar(client, user) -> None:
     client.cookies.set(get_settings().cookie_name, token)
 
 
-async def _finalizar(client, row, chave=CHAVE, **corpo):
+async def _finalizar(client, row, chave=CHAVE, condicao="Salvado", **corpo):
+    if condicao is not None:
+        corpo["condicao"] = condicao
     return await client.post(f"{ROTA}/{row.id}/finalizar", json=corpo, headers=chave)
+
+
+def _da_previa(p: dict, condicao: str = "Salvado") -> dict:
+    """Uma das condições da janela (GET)."""
+    return next(c for c in p["condicoes"] if c["condicao"] == condicao)
 
 
 # ================================================================ M-838: a prévia
@@ -464,7 +472,7 @@ class _EntradaFalha(httpx.AsyncBaseTransport):
         return await self.base.handle_async_request(request)
 
 
-async def test_previa_sem_novo_salvado_o_proximo_z_e_os_armazens(client, db, cena, erp, auth_as):
+async def test_previa_do_salvado_o_proximo_z_e_os_armazens(client, db, cena, erp, auth_as):
     await _pedido(db)
     row = await _lanc(db, "dg010.pi")
     antes = _produtos_erp(erp)
@@ -474,7 +482,6 @@ async def test_previa_sem_novo_salvado_o_proximo_z_e_os_armazens(client, db, cen
 
     assert r.status_code == 200, r.text
     p = r.json()
-    assert "novo" not in p and "salvado" not in p
     assert (p["codigo"], p["quantidade"], p["tentar_de_novo"], p["pode_finalizar"]) == (
         "dg010",
         1,
@@ -482,20 +489,24 @@ async def test_previa_sem_novo_salvado_o_proximo_z_e_os_armazens(client, db, cen
         True,
     )
     # O próximo z (z0399 é o maior), com a Descrição da origem SEM " SALVADO".
-    assert p["z"]["codigo"] == "z0400"
-    assert p["z"]["nome"] == "Uranyx F105 12.64 - Preto"
-    assert p["z"]["texto"].startswith("Cria o z0400 · Uranyx F105 12.64 - Preto · Salvado, Ativo")
-    assert p["z"]["faltam"] == [] and p["z"]["erro"] is None
+    z = _da_previa(p)
+    assert z["codigo"] == "z0400"
+    assert z["nome"] == "Uranyx F105 12.64 - Preto"
+    assert z["texto"] == (
+        "Cria o z0400 · Uranyx F105 12.64 - Preto · Salvado, Ativo, Vendas Sim, sem kits · "
+        "Entrada de 1 unidade no armazém escolhido"
+    )
+    assert z["faltam"] == [] and z["erro"] is None
     # Celular: os armazéns ativos sem .cd e .dv; o sugerido é o do código vendido.
     assert p["celular"] is True
-    assert [a["armazem"] for a in p["armazens"]] == [".ci", ".pi", ".ra", ".sp"]
-    assert p["armazem"] == ".pi"
+    assert [a["armazem"] for a in z["armazens"]] == [".ci", ".pi", ".ra", ".sp"]
+    assert z["armazem"] == ".pi"
     # Só leitura: nada reservado nem criado; nenhum texto cita o Bling ou a Devolução.
     assert await _regra(db, "z0400") is None
     assert _produtos_erp(erp) == antes
     textos = {k: v for k, v in p.items() if k != "pedido_bling"}
     assert "bling" not in json.dumps(textos, ensure_ascii=False).lower()
-    assert "devolu" not in json.dumps(p["z"], ensure_ascii=False).lower()
+    assert "devolu" not in json.dumps(p["condicoes"], ensure_ascii=False).lower()
     _sem_bling(cena)
 
 
@@ -575,8 +586,9 @@ async def test_peca_que_ja_e_z_cria_outro_z(client, db, cena, erp, auth_as):
     auth_as(cena.harry)
 
     p = (await client.get(f"{ROTA}/{row.id}/finalizar")).json()
-    assert p["z"]["codigo"] == "z0400"
-    assert p["z"]["nome"] == "Uranyx salvado", "sem o SALVADO do nome da origem"
+    z = _da_previa(p)
+    assert z["codigo"] == "z0400"
+    assert z["nome"] == "Uranyx salvado", "sem o SALVADO do nome da origem"
 
     r = await _finalizar(client, row, armazem=".pi")
 
@@ -599,8 +611,7 @@ async def test_armazem_obrigatorio_celular_sem_cd_dv_e_a_aba_de_antes(
         ({"armazem": ".xx"}, 422, "armazem_invalido"),
         ({"armazem": ".cd"}, 422, "armazem_celular"),
         ({"armazem": ".dv"}, 422, "armazem_celular"),
-        ({"condicao": "Novo", "armazem": ".pi"}, 409, "tela_velha"),
-        ({"condicao": "Salvado"}, 409, "tela_velha"),
+        ({"condicao": None, "armazem": ".pi"}, 422, "condicao_invalida"),
     ):
         r = await _finalizar(client, row, **corpo)
         assert (r.status_code, r.json()["detail"]["code"]) == (status, code), (corpo, r.text)
@@ -623,7 +634,7 @@ async def test_faltou_campo_do_z_pergunta_e_nao_grava_nada(client, db, cena, erp
     auth_as(cena.harry)
 
     p = (await client.get(f"{ROTA}/{row.id}/finalizar")).json()
-    assert "cor" in [f["campo"] for f in p["z"]["faltam"]]
+    assert "cor" in [f["campo"] for f in _da_previa(p)["faltam"]]
     r = await _finalizar(client, row, armazem=".pi")
     assert r.status_code == 422 and r.json()["detail"]["code"] == "faltam_campos"
     assert "cor" in [f["campo"] for f in r.json()["detail"]["faltam"]]
@@ -837,7 +848,9 @@ async def test_entrada_que_falhou_fica_com_o_tentar_de_novo_e_refaz_sem_duplicar
         None,
     )
     p = (await client.get(f"{ROTA}/{row.id}/finalizar")).json()
-    assert (p["tentar_de_novo"], p["z"]["codigo"], p["armazem"]) == (True, "z0400", ".sp")
+    assert (p["tentar_de_novo"], p["condicao"], len(p["condicoes"])) == (True, "Salvado", 1)
+    z = _da_previa(p)
+    assert (z["codigo"], z["armazem"]) == ("z0400", ".sp")
     assert p["erro_entrada"]
     # Nem o Tentar de novo da tela antiga, nem o robô antigo pegam a linha.
     r = await client.post(f"/api/devolutions/{row.id}/estoque/tentar-de-novo", json={})

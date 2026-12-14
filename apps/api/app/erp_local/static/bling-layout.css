@@ -1301,7 +1301,8 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pm-fin-dialog .pm-fin-tabela .pv-right{text-align:right;font-variant-numeric:tabular-nums}
 .pm-fin-dialog .pm-fin-tabela .pv-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;white-space:nowrap}
 .pm-fin-dialog .pm-fin-produto{min-width:180px;overflow-wrap:anywhere}
-.pm-fin-dialog .pm-fin-volta{min-width:220px}
+.pm-fin-dialog .pm-fin-volta{min-width:200px}
+.pm-fin-dialog .pm-fin-condicao .pm-fin-caixas{margin-bottom:4px}
 .pm-fin-dialog .pm-fin-caixas{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
 .pm-fin-dialog .pm-fin-caixas[aria-label="Condição"]{flex-wrap:nowrap}
 .pm-fin-dialog .pm-fin-volta .pm-fin-caixas{margin-bottom:4px}

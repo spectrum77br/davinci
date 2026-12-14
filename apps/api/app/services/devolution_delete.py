@@ -49,12 +49,20 @@ _MANUTENCAO_Z = "manutencao_z_davinci"
 
 
 def finalizada_na_manutencao(row: Devolution) -> str | None:
-    """O z da peça finalizada na Manutenção (M-838), ou None."""
+    """O código em que entrou a peça finalizada na Manutenção, ou None: o z (M-838) ou, no Novo, o
+    próprio código dela (M-863)."""
     if (row.estoque_conferir_action or "").strip() == _MANUTENCAO_DAVINCI or (
         row.estoque_mov_action or ""
     ).strip() == _MANUTENCAO_Z:
         return (row.estoque_mov_sku or row.estoque_destino_sku or "").strip() or "z"
     return None
+
+
+def como_finalizou(row: Devolution, codigo: str) -> str:
+    """ "virou o z2845" ou, no Novo (M-863), "voltou ao dg009"."""
+    if (row.manutencao_destino or "").strip() == "Novo":
+        return f"voltou ao {codigo}"
+    return f"virou o {codigo}"
 
 
 class EstornoFalhouError(Exception):
@@ -90,9 +98,9 @@ async def excluir_lancamento(
     z = finalizada_na_manutencao(row)
     if z:
         raise FinalizadaNaManutencaoError(
-            f"Esta peça foi finalizada na Manutenção e virou o {z}, com entrada no Estoque do "
-            f"DaVinci. O lançamento NÃO foi excluído: para desfazer, dê antes a saída do {z} no "
-            "Estoque."
+            f"Esta peça foi finalizada na Manutenção e {como_finalizou(row, z)}, com entrada no "
+            "Estoque do DaVinci. O lançamento NÃO foi excluído: para desfazer, dê antes a saída do "
+            f"{z} no Estoque."
         )
     if row.estoque_status == dsr.ESTOQUE_CONFERINDO:
         raise EstoqueConferindoError

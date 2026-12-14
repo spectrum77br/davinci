@@ -72,6 +72,7 @@ from app.services.devolution_delete import (
     EstornoFalhouError,
     EstornoSemConfirmacaoError,
     FinalizadaNaManutencaoError,
+    como_finalizou,
     excluir_lancamento,
     finalizada_na_manutencao,
 )
@@ -4228,10 +4229,11 @@ def _trava_do_remover(row: Devolution) -> str | None:
     lidas: a janela já mostra que a linha vai ser recusada e por quê."""
     z = finalizada_na_manutencao(row)
     if z:
-        # M-838: a peça virou um z novo com entrada no Estoque do DaVinci (a lixeira recusa).
+        # M-838/M-863: a peça entrou no Estoque do DaVinci, num z ou no próprio código (a lixeira
+        # recusa).
         return (
-            f"Esta peça foi finalizada na Manutenção e virou o {z}, com entrada no Estoque do "
-            f"DaVinci: para desfazer, dê antes a saída do {z} no Estoque."
+            f"Esta peça foi finalizada na Manutenção e {como_finalizou(row, z)}, com entrada no "
+            f"Estoque do DaVinci: para desfazer, dê antes a saída do {z} no Estoque."
         )
     if row.estoque_status == ESTOQUE_CONFERINDO:
         return _MSG_CONFERINDO
