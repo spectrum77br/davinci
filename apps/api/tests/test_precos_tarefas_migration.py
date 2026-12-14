@@ -47,6 +47,10 @@ _MIGRATION_VAL_COMPRAS = (
 )
 # M-825 (13/12/2026): a área 'juridico' nas regras das Tarefas e do Resumo.
 _MIGRATION_JURIDICO = _RAIZ / "alembic" / "versions" / "0632_pricing_tarefas_juridico.py"
+# M-828/M-830 (13/12/2026): a Melhoria da equipe no Resumo e a área 'chamados'.
+_MIGRATION_MELHORIA_EQUIPE = (
+    _RAIZ / "alembic" / "versions" / "0638_pricing_resumo_melhoria_equipe.py"
+)
 TABELAS = ("pricing_tarefas", "pricing_tarefas_resumo")
 # Os valores do alert_type antes da 0542 (produção, 01/12/2026).
 ALERTAS_ANTES = (
@@ -193,6 +197,7 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
     contas = _carregar(_MIGRATION_CONTAS)
     val_compras = _carregar(_MIGRATION_VAL_COMPRAS)
     juridico = _carregar(_MIGRATION_JURIDICO)
+    melhoria_equipe = _carregar(_MIGRATION_MELHORIA_EQUIPE)
 
     def _rodar(conn, passo: str, modulos=(mod,)) -> None:
         ctx = MigrationContext.configure(conn)
@@ -208,10 +213,23 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
     contas.SCHEMA = rascunho
     val_compras.SCHEMA = rascunho
     juridico.SCHEMA = rascunho
+    melhoria_equipe.SCHEMA = rascunho
     try:
         conn = await db.connection()
         await conn.run_sync(
-            _rodar, "upgrade", (mod, semanal, informativo, area, mkt, contas, val_compras, juridico)
+            _rodar,
+            "upgrade",
+            (
+                mod,
+                semanal,
+                informativo,
+                area,
+                mkt,
+                contas,
+                val_compras,
+                juridico,
+                melhoria_equipe,
+            ),
         )
         await db.commit()
 
@@ -256,7 +274,19 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
 
         conn = await db.connection()
         await conn.run_sync(
-            _rodar, "downgrade", (juridico, val_compras, contas, mkt, area, informativo, semanal, mod)
+            _rodar,
+            "downgrade",
+            (
+                melhoria_equipe,
+                juridico,
+                val_compras,
+                contas,
+                mkt,
+                area,
+                informativo,
+                semanal,
+                mod,
+            ),
         )
         await db.commit()
         assert (await _catalogo(db, rascunho))["colunas"] == []
@@ -268,7 +298,19 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
 
         conn = await db.connection()
         await conn.run_sync(
-            _rodar, "upgrade", (mod, semanal, informativo, area, mkt, contas, val_compras, juridico)
+            _rodar,
+            "upgrade",
+            (
+                mod,
+                semanal,
+                informativo,
+                area,
+                mkt,
+                contas,
+                val_compras,
+                juridico,
+                melhoria_equipe,
+            ),
         )
         await db.commit()
         assert await _catalogo(db, rascunho) == await _catalogo(db, modelo)

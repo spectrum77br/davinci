@@ -85,8 +85,9 @@ def test_0625_uma_ponta_so_depois_da_0620_com_as_listas_do_model():
     mod = _carregar()
     assert mod.revision == REVISAO
     assert mod.down_revision == "0620_marketing_tipos_insumos"
-    # M-825 (0632): o Jurídico vem depois; a 0625 tem as listas dela (fixas) e o model, as da 0632.
-    assert mod.AREAS == AREAS[:9] and AREAS[9:] == ("juridico",)
+    # M-825 (0632): o Jurídico vem depois; a 0625 tem as listas dela (fixas) e o model, as da 0632
+    # e (M-830, 0638) a Chamados.
+    assert mod.AREAS == AREAS[:9] and AREAS[9:] == ("juridico", "chamados")
     assert mod.SEM_CENTRO == AREAS_SEM_CENTRO[:4] == ("marketing", "contas", "valuation", "compras")
     assert AREAS_COMO_CONTAS[:3] == ("contas", "valuation", "compras")
     # O texto dos CHECKs da 0625 é o de antes da 0632 (o model, que hoje é o da 0632, é conferido em

@@ -90,7 +90,9 @@ def test_0632_uma_ponta_so_com_as_listas_do_model():
     assert mod.revision == REVISAO
     assert mod.down_revision == DOWN
     assert mod.AREAS_ANTES == ANTES
-    assert mod.AREAS == AREAS == (*ANTES, "juridico")
+    # M-830 (0638): a Chamados vem depois; a 0632 tem a lista dela (fixa).
+    assert mod.AREAS == AREAS[:10] == (*ANTES, "juridico")
+    assert AREAS[10:] == ("chamados",)
     assert (
         mod.SEM_CENTRO
         == AREAS_SEM_CENTRO
@@ -113,7 +115,19 @@ def test_0632_uma_ponta_so_com_as_listas_do_model():
         if getattr(ck, "name", None) in ("ck_pricing_tarefas_area", "ck_pricing_tarefas_centro")
     }
     checks = {nome: expr for _t, nome, expr in mod.CHECKS}
-    assert checks["ck_pricing_tarefas_area"] == no_model["ck_pricing_tarefas_area"]
+    # M-830 (0638): a área ganhou a Chamados depois; o CHECK de área da 0632 é o "antes" da 0638 (o
+    # model, que hoje é o da 0638, é conferido em test_gerentes_m828). O do centro a 0638 não muda.
+    spec = importlib.util.spec_from_file_location(
+        "migration_0638",
+        _RAIZ / "alembic" / "versions" / "0638_pricing_resumo_melhoria_equipe.py",
+    )
+    m0638 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m0638)
+    antes_da_0638 = {n: e for _t, n, e in m0638.CHECKS_ANTES}
+    assert checks["ck_pricing_tarefas_area"] == antes_da_0638["ck_pricing_tarefas_area"]
+    assert (
+        checks["ck_pricing_tarefas_resumo_area"] == antes_da_0638["ck_pricing_tarefas_resumo_area"]
+    )
     assert checks["ck_pricing_tarefas_centro"] == no_model["ck_pricing_tarefas_centro"]
     assert checks["ck_pricing_tarefas_resumo_area"] == checks["ck_pricing_tarefas_area"]
     # Os de antes são os da 0625 (a última que mexeu neles).

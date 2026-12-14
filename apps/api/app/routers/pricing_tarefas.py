@@ -528,8 +528,9 @@ async def gravar_melhoria_equipe(
     """M-828 (13/12/2026): a Melhoria da equipe — a orientação ao gerente, digitada na linha (com
     ou sem erro). Texto vazio (ou só espaços) limpa. Grava só os campos novos (`melhoria_equipe*`);
     o `melhoria` antigo (o texto do robô) fica como está. Só o administrador (M-823): quem não é
-    leva 403 {"code": "admin_only"} (a dependência, antes do corpo). O robô (M-829) lê a mais
-    recente da mesma tarefa, plataforma e conta."""
+    leva 403 {"code": "admin_only"} (a dependência, antes do corpo). Escrita, tira do sino o aviso
+    "Escreva a melhoria" da linha (a coluna Melhoria da tela agora é esta). O robô (M-829) lê a
+    mais recente da mesma tarefa, plataforma e conta."""
     linha = await _linha_do_resumo(session, user, resumo_id, travar=True)
     texto = (body.melhoria_equipe or "").strip()
     if len(texto) > LIMITE_MELHORIA_EQUIPE:
@@ -542,6 +543,7 @@ async def gravar_melhoria_equipe(
         linha.melhoria_equipe_por = user.id
         linha.melhoria_equipe_por_nome = svc.nome_do_usuario(user)
         linha.melhoria_equipe_em = datetime.now(UTC)
+        await svc.tirar_aviso_da_melhoria(session, linha.id)
     else:
         linha.melhoria_equipe = None
         linha.melhoria_equipe_por = None
@@ -597,7 +599,13 @@ async def excluir_varias_linhas_do_resumo(
     não existe aqui (é recusado sem ler nem apagar nada)."""
 
     async def fazer_um(id_: str) -> None:
-        linha = await _linha_do_resumo(session, user, id_uuid(id_), travar=True)
+        try:
+            resumo_id = UUID(str(id_))
+        except ValueError as e:
+            raise HTTPException(
+                404, detail={"code": "resumo_not_found", "mensagem": MOTIVO_RESUMO_SUMIU}
+            ) from e
+        linha = await _linha_do_resumo(session, user, resumo_id, travar=True)
         await svc.tirar_aviso_da_melhoria(session, linha.id)
         await session.delete(linha)
         await session.flush()

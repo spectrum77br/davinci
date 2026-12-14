@@ -68,13 +68,13 @@ def test_0604_numa_ponta_so_depois_da_0603_com_as_areas_do_model():
     assert len(pontas) == 1, pontas
     assert REVISAO in {r.revision for r in roteiro.walk_revisions("base", pontas[0])}
     # A 0608 tem a lista dela (fixa); M-801 (0625): a Valuation e a Compras vêm depois; M-825
-    # (0632): o Jurídico.
+    # (0632): o Jurídico; M-830 (0638): a Chamados.
     assert (
         mod.AREAS
         == AREAS[:7]
         == ("vendas", "estoque", "marketing", "conciliacao", "pedidos", "contas", "atendimento")
     )
-    assert AREAS[7:] == ("valuation", "compras", "juridico")
+    assert AREAS[7:] == ("valuation", "compras", "juridico", "chamados")
 
 
 @pytest.mark.asyncio
@@ -100,7 +100,9 @@ async def test_0604_sobe_com_vendas_nas_de_hoje_recusa_area_estranha_desce_e_sob
             {"i": tid, "t": f"tarefa {i}"},
         )
         await db.execute(
-            text(f'INSERT INTO "{rascunho}".pricing_tarefas_resumo (id, tarefa_id) VALUES (:i, :t)'),
+            text(
+                f'INSERT INTO "{rascunho}".pricing_tarefas_resumo (id, tarefa_id) VALUES (:i, :t)'
+            ),
             {"i": uuid.uuid4(), "t": tid},
         )
     await db.commit()
@@ -137,7 +139,9 @@ async def test_0604_sobe_com_vendas_nas_de_hoje_recusa_area_estranha_desce_e_sob
         # apareceriam na Vendas); as da Vendas ficam.
         estoque = uuid.uuid4()
         await db.execute(
-            text(f"INSERT INTO \"{rascunho}\".pricing_tarefas (id, tarefa, area) VALUES (:i, 'x', 'estoque')"),
+            text(
+                f"INSERT INTO \"{rascunho}\".pricing_tarefas (id, tarefa, area) VALUES (:i, 'x', 'estoque')"
+            ),
             {"i": estoque},
         )
         await db.execute(
@@ -149,7 +153,9 @@ async def test_0604_sobe_com_vendas_nas_de_hoje_recusa_area_estranha_desce_e_sob
         )
         await db.commit()
         await _passo("downgrade")
-        total = (await db.execute(text(f'SELECT count(*) FROM "{rascunho}".pricing_tarefas'))).scalar_one()
+        total = (
+            await db.execute(text(f'SELECT count(*) FROM "{rascunho}".pricing_tarefas'))
+        ).scalar_one()
         assert total == 9
         colunas = (
             await db.execute(
@@ -192,11 +198,11 @@ async def test_a_lista_de_cada_area_e_propria(client: AsyncClient, auth_as, cena
     assert [t["tarefa"] for t in r.json()] == [TAREFA]
     r = await client.get("/api/pricing/tarefas", params={"area": "estoque"})
     assert [(t["tarefa"], t["area"]) for t in r.json()] == [("Conferir o estoque", "estoque")]
-    r = await client.get(
-        "/api/pricing/tarefas", params={"area": "estoque", "dept": "celular"}
-    )
+    r = await client.get("/api/pricing/tarefas", params={"area": "estoque", "dept": "celular"})
     assert [t["tarefa"] for t in r.json()] == ["Conferir o estoque"]
-    r = await client.get("/api/pricing/tarefas/opcoes", params={"area": "estoque", "dept": "celular"})
+    r = await client.get(
+        "/api/pricing/tarefas/opcoes", params={"area": "estoque", "dept": "celular"}
+    )
     assert r.status_code == 200
     assert {o["valor"] for o in r.json()["plataformas"]} >= {"amazon"}
 
@@ -365,14 +371,20 @@ async def test_o_resumo_e_a_melhoria_de_cada_area(
 
     # O sino: o da Vendas leva ao Resumo do centro (como antes); o do Estoque, ao Gerente do Estoque.
     avisos = (
-        await db.execute(
-            select(Alert).where(Alert.type == AlertType.TABELA_PRECOS_MELHORIA)
-            .execution_options(populate_existing=True)
+        (
+            await db.execute(
+                select(Alert)
+                .where(Alert.type == AlertType.TABELA_PRECOS_MELHORIA)
+                .execution_options(populate_existing=True)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     links = {(a.payload or {}).get("resumo_id"): (a.payload or {}).get("link") for a in avisos}
     assert links[str(linhas["t vendas"].id)] == "/pricing/resumo?dept=celular"
     assert links[str(linhas["t estoque"].id)] == "/erp-produtos?gerente=resumo"
+
     # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador. Vendas: só o sino dos
     # administradores (até 12/12 ia também, pessoal, a quem era da equipe da linha e lia o Resumo
     # da Vendas: o israel, equipe 2). Estoque: um aviso pessoal para cada administrador que abre o
