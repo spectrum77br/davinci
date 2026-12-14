@@ -590,7 +590,9 @@ function excel({ ordem = null, ocultas = [], ocultasGrupos = [], dept = 'celular
       || (ts.isVariableStatement(x) && x.declarationList.declarations.some((d) => d.name.getText(s) === nome)))?.getText(s)
     // M-529 (06/12/2026): o commitEditProduct mudou de propósito (a Validade saiu com a sub-aba Produtos;
     // o teste dele está em pricing-sem-subaba-produtos-m529.cjs).
-    const iguais = ['computePrice', 'cellLabel', 'cellOf', 'liveCellLabel', 'executarAtualizar', 'enviarPrecoDasContas', 'conferirAnuncios',
+    // M-864 (14/12/2026): o liveCellLabel mudou de propósito (a linha SUCATA em "—" com o custo sendo
+    // digitado; o teste dele está em pricing-sucata-m864.cjs).
+    const iguais = ['computePrice', 'cellLabel', 'cellOf', 'executarAtualizar', 'enviarPrecoDasContas', 'conferirAnuncios',
       'separarBloqueadas', 'temPendencia', 'pushItemsBatch', 'conferirCelula', 'divergenciaDe']
     for (const nome of iguais) {
       const a = de(antes, fonteAntes, nome)

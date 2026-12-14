@@ -44,6 +44,7 @@ from app.models import (
 )
 from app.services.audit.parser import AuditParseError, iter_rows, to_decimal
 from app.services.pricing.calc import calculate
+from app.services.pricing.linha_sucata import linhas_sucata
 
 logger = structlog.get_logger()
 
@@ -114,6 +115,7 @@ async def run_audit(
         await session.execute(select(PricingProduct))
     ).scalars().all()
     by_sku = {p.sku: p for p in products}
+    sucatas = await linhas_sucata(session, products)
 
     accounts = (
         await session.execute(select(PricingAccount))
@@ -194,7 +196,8 @@ async def run_audit(
                 actual = (
                     to_decimal(raw_row[col_i]) if col_i < len(raw_row) else None
                 )
-                if actual is None:
+                # M-864: a linha SUCATA não tem preço esperado — não é divergência.
+                if actual is None or (product is not None and product.id in sucatas):
                     summary["skipped_empty"] += 1
                     continue
                 summary["total_cells"] += 1

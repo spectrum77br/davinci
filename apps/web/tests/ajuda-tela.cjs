@@ -282,10 +282,11 @@ async function principal() {
     // M-529 (06/12/2026): a sub-aba Produtos saiu — "kit 1 a kit 8 e custo" (só leitura, do cadastro) e o
     // "Catálogo" (digitado na grade) entram antes do "Valor em cinza".
     // M-547 (06/12/2026): a Cor logo depois da Condição, com o filtro "Sem cor".
-    assert.deepEqual(termos('Como ler uma célula'), ['Número', '"—"', 'Cartão vermelho', '"(!) 3863 +2"', '"(1) 1175"', 'Condição', 'Cor',
+    // M-864 (14/12/2026): a linha SUCATA (sem preço em conta nenhuma) logo depois do "—".
+    assert.deepEqual(termos('Como ler uma célula'), ['Número', '"—"', 'Linha SUCATA', 'Cartão vermelho', '"(!) 3863 +2"', '"(1) 1175"', 'Condição', 'Cor',
       'Produto modelo', 'Categoria de venda', 'Condição de venda (ADM)', 'Código', 'Dimensões', 'Certificado',
       'Centro de custo e Categoria', 'kit 1 a kit 8 e custo', 'Catálogo', 'Valor em cinza', 'Cor de fundo'])
-    assert.equal(secao('Como ler uma célula').itens.length, 18)
+    assert.equal(secao('Como ler uma célula').itens.length, 19)
     assert.match(secao('Como ler uma célula').itens.find((i) => i.termo === 'Cor').texto, /Produtos 2[\s\S]*"Sem cor"/)
     assert.match(secao('Como ler uma célula').itens.find((i) => i.termo === 'Catálogo').texto, /clique para digitar/)
     assert.match(secao('Como ler uma célula').itens.find((i) => i.termo === 'kit 1 a kit 8 e custo').texto, /cadastro do produto/)

@@ -87,6 +87,7 @@ from app.models.produto_cadastro import CHAVE_COMPOSICAO
 from app.services.pricing.anuncios import CANAL_KIT, LinhasDoDepartamento
 from app.services.pricing.calc import _kit_value, calculate
 from app.services.pricing.estoque_linha import DEPARTAMENTO_CELULAR
+from app.services.pricing.linha_sucata import linhas_sucata
 from app.services.pricing.posicoes import CAMPOS_MARGEM_FRETE
 from app.services.pricing.sku_match import sku_casa_no_departamento, variants_of
 from app.services.produto_composicao import normalizar_estrutura
@@ -616,11 +617,19 @@ async def acrescimos_da_conferencia(
     try:
         async with session.begin_nested():
             alvos, lido = await _ler(session, celulas)
-        if lido is None:
-            return nada
+            if lido is None:
+                return nada
+            # M-864: a linha SUCATA não tem preço projetado (o item gravado é de antes de ela
+            # virar SUCATA e sai na próxima conferência).
+            das_celulas = {celulas[a.indice][1] for a in alvos}
+            sucatas = await linhas_sucata(
+                session, [p for i, p in lido.linhas.items() if i in das_celulas]
+            )
         saida = list(nada)
         for alvo in alvos:
-            saida[alvo.indice] = _acrescimo(alvo, celulas[alvo.indice][1], lido, admin=admin)
+            linha_id = celulas[alvo.indice][1]
+            if linha_id not in sucatas:
+                saida[alvo.indice] = _acrescimo(alvo, linha_id, lido, admin=admin)
         return saida
     except SemTagsDeEnvio:
         # O `_ler` já registrou "preco_variacao_sem_tags".

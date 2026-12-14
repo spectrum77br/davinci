@@ -136,6 +136,7 @@ from app.services.pricing.anuncios import (
 from app.services.pricing.calc import calculate
 from app.services.pricing.conferencia_leitores import Leitor, LeituraAnuncio
 from app.services.pricing.estoque_linha import produto_ativo
+from app.services.pricing.linha_sucata import eh_linha_sucata, linhas_sucata
 from app.services.pricing.push import (
     _resolve_product_type,
     bases_com_catalogo_ligado,
@@ -745,13 +746,18 @@ async def montar_celulas(
     # coluna de catálogo → {linha: resolução}: duas linhas no mesmo anúncio
     # de catálogo = disputa (como no /grid e no `push._separar_disputados`).
     disputa: dict[UUID, dict[UUID, Resolucao]] = defaultdict(dict)
+    # M-864 (14/12/2026): a linha SUCATA não tem preço — fica fora da conferência, como toda
+    # célula sem preço.
+    sucatas = await linhas_sucata(session, produtos)
     for prod in produtos:
         par = leaves_by_id.get(prod.segment_id)
         tipo = par[1] if par else None
         for conta in contas:
             ovr = overrides.get((prod.id, conta.id))
             base = por_id.get(conta.conta_base_id) if conta.canal == CANAL_CATALOGO else None
-            outcome = calculate(conta, prod, ovr, tipo, conta_base=base)
+            outcome = calculate(
+                conta, prod, ovr, tipo, conta_base=base, sucata=prod.id in sucatas
+            )
             if not celula_manda_preco(outcome, ovr) or outcome.price is None:
                 continue
             dona = _dona(conta)
@@ -1351,6 +1357,8 @@ async def _tabela_agora(s: AsyncSession, ovr: PricingOverride) -> _TabelaAgora |
         base = await s.get(PricingAccount, conta.conta_base_id)
         if base is None:
             return None
+    if await eh_linha_sucata(s, prod):
+        return None  # M-864: linha SUCATA não tem preço
     tipo = await _resolve_product_type(s, prod)
     preco = calculate(conta, prod, ovr, tipo, conta_base=base).price
     if preco is None:

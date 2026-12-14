@@ -152,6 +152,8 @@ const AJUDA_TABELA = {
       itens: [
         { termo: 'Número', texto: 'é o preço da Tabela; clique nele para enviar ao anúncio (pede confirmação).' },
         { termo: '"—"', texto: 'não dá para calcular: falta o custo do produto ou a comissão/margem da conta.' },
+        // M-864 (14/12/2026): as três condições juntas (a regra é do servidor).
+        { termo: 'Linha SUCATA', texto: 'Condição Salvado, Categoria de venda Avulso e nome terminando em SUCATA: fica em "—" em todas as contas, porque não tem preço, e nada é enviado ao anúncio.' },
         { termo: 'Cartão vermelho', texto: 'passe o mouse para ver o motivo; clique para conferir só aquela célula. Motivos: conta sem integração, sem anúncio vinculado, anúncio pausado/encerrado, último envio com erro ou preço do anúncio fora da margem.' },
         // M-335 (03/12/2026): o "(!)" sem a palavra "anúncio"; embaixo, o verde do preço projetado.
         { termo: '"(!) 3863 +2"', texto: 'o preço desse anúncio e de mais 2 anúncios está fora da margem.' },
@@ -4381,6 +4383,8 @@ function liveCellLabel(prod: any, acc: Account): string {
     if (c.cell_status === 'NA') return 'NA'
     if (c.cell_status === 'SV') return 'SV'
     if (c.source === 'disabled') return '∅'
+    // M-864 (14/12/2026): a linha SUCATA não tem preço, nem com o custo sendo digitado.
+    if (c.source === 'sucata') return '—'
     if (c.source === 'override') return c.price != null ? Number(c.price).toFixed(0) : '—'
   }
   if (
@@ -6045,7 +6049,7 @@ function recomputeCellsForProduct(prodId: string) {
     if (!c) continue
     if (c.cell_status === 'manual' || c.cell_status === 'locked'
         || c.cell_status === 'NA' || c.cell_status === 'SV'
-        || c.source === 'disabled' || c.source === 'override') continue
+        || c.source === 'disabled' || c.source === 'override' || c.source === 'sucata') continue // M-864
     const newPrice = computePrice(acc, prod)
     c.price = newPrice == null ? null : (newPrice.toFixed(2) as any)
     c.source = newPrice == null ? 'missing_inputs' : 'computed'

@@ -62,13 +62,14 @@ from app.services.pricing.anuncios import (
     separar_anuncios_disputados,
     texto_bloqueio_envio,
 )
-from app.services.pricing.calc import CalcOutcome, calculate
+from app.services.pricing.calc import FONTE_SUCATA, CalcOutcome, calculate
 from app.services.pricing.conferencia_shopee import (
     INTERVALO_MODELOS_S,
     _com_novas_tentativas,
     _Folga,
     _modelos_por_id,
 )
+from app.services.pricing.linha_sucata import TEXTO_SUCATA, eh_linha_sucata, linhas_sucata
 from app.services.pricing.sku_match import (  # noqa: F401 — reexporta p/ os testes
     ml_listing_type_for_account,
     sku_casa_no_departamento,
@@ -241,6 +242,12 @@ async def _resolve_product_type(
     return int(leaf.sort_order or 0) + 1
 
 
+def preco_zerado(preco: Decimal | float | None) -> bool:
+    """M-864 (14/12/2026): vazio, zero, negativo ou que vira zero no arredondamento (ML, Shopee e
+    Amazon recebem real inteiro: R$ 0,50 iria como 0). Nunca vai para uma loja."""
+    return preco is None or round(float(preco)) <= 0
+
+
 async def enviar_preco_para_links(
     client: Any,
     platform: Any,
@@ -263,7 +270,8 @@ async def enviar_preco_para_links(
     e volta pulado com o motivo (`motivos_por_link`; sem ele, "Preço não
     calculado"): "{motivo}: não enviado". `por_sku`: os vínculos cujo preço tem
     de ir só na variação (TikTok: promoção VARIATION; Shopee: a recusa dentro
-    do 200 conta). Sem o mapa, igual a antes.
+    do 200 conta). Sem o mapa, igual a antes — e, desde a M-864 (14/12/2026),
+    o `preco` vazio ou zerado (`preco_zerado`) também não vai.
 
     Antes era uma passada só: um envio de 136 variações voltava "96/136 ok;
     last error: http_429" e as 40 restantes ficavam com o preço velho, caladas.
@@ -298,20 +306,18 @@ async def enviar_preco_para_links(
             await asyncio.sleep(espera)
         ainda: list[ProductLink] = []
         for link in pendentes:
-            preco_do_link = preco
-            if precos_por_link is not None:
-                alvo = precos_por_link.get(link.id)
-                if alvo is None or alvo <= 0:
-                    motivo = (motivos_por_link or {}).get(link.id) or (
-                        preco_variacao.MOTIVO_NAO_CALCULADO
-                    )
-                    resultados[link.id] = SyncResult(
-                        status=SyncStatus.SKIPPED,
-                        error_code=motivo,
-                        error_detail=f"{motivo}: não enviado",
-                    )
-                    continue
-                preco_do_link = float(alvo)
+            alvo = preco if precos_por_link is None else precos_por_link.get(link.id)
+            if preco_zerado(alvo):
+                motivo = (motivos_por_link or {}).get(link.id) or (
+                    preco_variacao.MOTIVO_NAO_CALCULADO
+                )
+                resultados[link.id] = SyncResult(
+                    status=SyncStatus.SKIPPED,
+                    error_code=motivo,
+                    error_detail=f"{motivo}: não enviado",
+                )
+                continue
+            preco_do_link = preco if precos_por_link is None else float(alvo)
             if intervalo:
                 await asyncio.sleep(intervalo)
             kw = {**canal_kw, "por_variacao": True} if link.id in por_sku else canal_kw
@@ -552,6 +558,8 @@ async def _separar_disputados(
     meus = {lk.external_id for lk in resolucao.links}
     disputa: dict[UUID, Resolucao] = {pricing_product.id: resolucao}
     linhas: dict[UUID, str] = {pricing_product.id: pricing_product.sku or "?"}
+    # M-864: a linha SUCATA não tem preço — não disputa o anúncio de ninguém.
+    sucatas = await linhas_sucata(session, outras)
     for outra in outras:
         res = resolver_anuncios(
             all_links,
@@ -577,7 +585,9 @@ async def _separar_disputados(
         ).scalar_one_or_none()
         folha = folhas.get(outra.segment_id)
         tipo = int(folha.sort_order or 0) + 1 if folha is not None else None
-        outcome = calculate(account, outra, ovr, tipo, conta_base=conta_base)
+        outcome = calculate(
+            account, outra, ovr, tipo, conta_base=conta_base, sucata=outra.id in sucatas
+        )
         if celula_manda_preco(outcome, ovr):
             disputa[outra.id] = res
             linhas[outra.id] = outra.sku or "?"
@@ -746,6 +756,17 @@ async def push_one(
     if product is None:
         return PushOutcome(ok=False, code="product_not_found")
 
+    # M-864 (14/12/2026): a linha SUCATA não tem preço em conta nenhuma. Recusa antes de tudo
+    # (preço gravado à mão, resposta guardada, anúncio) e não mexe no status da célula: é o
+    # estado normal dela, não erro. Vale para todo envio — a tela, o lote e a Auditoria.
+    if await eh_linha_sucata(session, product):
+        return PushOutcome(
+            ok=False,
+            code="bloqueado",
+            detail=TEXTO_SUCATA,
+            payload={"bloqueio": FONTE_SUCATA},
+        )
+
     # Coluna de catálogo: os números e a integração são os da conta base.
     canal = account.canal or CANAL_KIT
     conta_base: PricingAccount | None = None
@@ -813,6 +834,15 @@ async def push_one(
             ok=False,
             code="missing_inputs",
             detail=outcome.detail,
+            payload={"inputs": outcome.inputs or {}},
+        )
+    if preco_zerado(outcome.price):
+        # M-864: preço zero ou negativo nunca vai para uma loja, de linha nenhuma.
+        return PushOutcome(
+            ok=False,
+            code="missing_inputs",
+            detail="preço zerado: nada enviado",
+            price=outcome.price,
             payload={"inputs": outcome.inputs or {}},
         )
 

@@ -585,7 +585,9 @@ class PricingGridCell(BaseModel):
     pricing_account_id: UUID
     pricing_product_id: UUID
     price: Decimal | None = None
-    source: str  # computed | override | locked | disabled | missing_inputs
+    # computed | override | locked | disabled | missing_inputs | sucata (M-864, 14/12/2026: linha
+    # SUCATA — price null e cell_status "auto" em toda conta; a tela mostra "—" e não envia).
+    source: str
     cell_status: str = "auto"
     has_override: bool = False
     cell_color: str | None = None

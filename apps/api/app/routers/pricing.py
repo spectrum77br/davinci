@@ -117,6 +117,7 @@ from app.services.mega_midias import RAIZ_POR_DEPARTAMENTO
 from app.services.pricing import linhas_do_cadastro_acerto as linhas_acerto
 from app.services.pricing import linhas_do_cadastro_leitura as linhas_leitura
 from app.services.pricing.anuncios import (
+    BLOQUEIO_SO_CATALOGO,
     CANAL_CATALOGO,
     CANAL_KIT,
     LinhasDoDepartamento,
@@ -134,7 +135,7 @@ from app.services.pricing.cadastro_linha import (
     carregar_cadastro,
     categoria_da_linha,
 )
-from app.services.pricing.calc import CalcOutcome, calculate
+from app.services.pricing.calc import FONTE_SUCATA, CalcOutcome, calculate
 from app.services.pricing.colunas_cadastro import LeitorColunas, carregar_colunas
 from app.services.pricing.competitor import search_competitors
 from app.services.pricing.condicao_linha import (
@@ -154,6 +155,7 @@ from app.services.pricing.custo_total import (
     soma_do_custo_total,
     valores_finais,
 )
+from app.services.pricing.linha_sucata import TEXTO_SUCATA, linhas_sucata
 from app.services.pricing.posicoes import (
     CAMPOS_MARGEM,
     CAMPOS_MARGEM_FRETE,
@@ -2316,13 +2318,17 @@ async def get_grid(
     # coluna de catálogo → {linha: resolução} das linhas que mandam preço
     # (do departamento da coluna): duas delas no mesmo anúncio = disputa.
     disputa: dict[UUID, dict[UUID, Resolucao]] = defaultdict(dict)
+    # M-864 (14/12/2026): a linha SUCATA não tem preço em conta nenhuma.
+    sucatas = await linhas_sucata(session, products)
     for prod in products:
         pair = leaves_by_id.get(prod.segment_id)
         prod_type = pair[1] if pair else None
         for acc in accounts:
             ovr = by_pair.get((prod.id, acc.id))
             base = contas_por_id.get(acc.conta_base_id) if acc.canal == CANAL_CATALOGO else None
-            outcome = calculate(acc, prod, ovr, prod_type, conta_base=base)
+            outcome = calculate(
+                acc, prod, ovr, prod_type, conta_base=base, sucata=prod.id in sucatas
+            )
             outcomes[(prod.id, acc.id)] = outcome
             if acc.canal != CANAL_CATALOGO:
                 continue
@@ -2372,13 +2378,25 @@ async def get_grid(
                     estoques=estoques_pausados,
                     sku_por_produto=sku_dos_links,
                 )
+            if outcome.source == FONTE_SUCATA and catalogo is not None:
+                # M-864: a linha SUCATA nunca envia; a dica não pode dizer "Envia para …" nem "o
+                # preço vai pela coluna Catálogo". O bloqueio e os anúncios (o cartão) não mudam.
+                if catalogo["bloqueio"] in (None, BLOQUEIO_SO_CATALOGO):
+                    catalogo = {**catalogo, "texto": TEXTO_SUCATA}
             cells.append(
                 PricingGridCell(
                     pricing_account_id=acc.id,
                     pricing_product_id=prod.id,
                     price=outcome.price,
                     source=outcome.source,
-                    cell_status=(ovr.cell_status.value if ovr else "auto"),
+                    # M-864: a linha SUCATA não cobra preço — o NA, o erro de envio e o "sem
+                    # anúncio" gravados de antes não saem (a tela mostra "—" e o cartão segue os
+                    # blocos `salvado` e `catalogo`).
+                    cell_status=(
+                        ovr.cell_status.value
+                        if ovr and outcome.source != FONTE_SUCATA
+                        else "auto"
+                    ),
                     has_override=ovr is not None,
                     cell_color=(ovr.cell_color if ovr else None),
                     catalogo=catalogo,

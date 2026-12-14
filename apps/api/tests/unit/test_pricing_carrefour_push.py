@@ -44,7 +44,8 @@ def _setup(monkeypatch, results, *, platform=IntegrationPlatform.CARREFOUR):
     account = SimpleNamespace(
         id=uuid4(), canal="kit", integration_id=integration.id, listing_type=None,
     )
-    product = SimpleNamespace(id=uuid4(), sku="POOFY-001")
+    # `name`: o envio olha a Descrição da linha (M-864, a linha SUCATA não envia).
+    product = SimpleNamespace(id=uuid4(), sku="POOFY-001", name="Poofy 001")
     user = SimpleNamespace(id=uuid4())
     override = SimpleNamespace(cell_status=CellStatus.AUTO)
     links = [_link() for _ in results]

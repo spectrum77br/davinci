@@ -8,6 +8,7 @@ Given:
 - override: optional pricing_override
 
 Resolution order (highest precedence first):
+0. `sucata` (a linha SUCATA, M-864)                  → no price, whatever the override.
 1. `override.cell_status == 'locked' or 'disabled'`  → no price (skip).
 2. `override.price_override` set                     → use it as-is.
 3. Compute from cost + commission + margin + shipping.
@@ -46,6 +47,10 @@ Margem própria do catálogo (07/10/2026): a margem do tipo T é a
 `margin{T}` da própria filha quando preenchida; NULL = a da base. Comissão
 e frete continuam sempre os da base.
 
+Linha SUCATA (M-864, 14/12/2026): Salvado + Avulso + nome terminando em SUCATA não
+tem preço em nenhuma conta — nem o calculado, nem o gravado à mão. Quem chama diz com
+`sucata=True` (`linha_sucata.linhas_sucata`); a célula volta sem preço, fonte "sucata".
+
 The result is a `Decimal` quantized to 2 decimals (cents-precision in BRL),
 ROUND_HALF_UP — closer to seller intuition than banker's rounding.
 """
@@ -62,6 +67,9 @@ if TYPE_CHECKING:
     from app.models import PricingAccount, PricingOverride, PricingProduct
 
 
+# M-864: a célula de linha SUCATA (services/pricing/linha_sucata).
+FONTE_SUCATA = "sucata"
+
 _TWO = Decimal("0.01")
 _ONE = Decimal("1")
 
@@ -69,7 +77,8 @@ _ONE = Decimal("1")
 @dataclass(slots=True)
 class CalcOutcome:
     price: Decimal | None
-    source: str  # "override" | "computed" | "locked" | "disabled" | "missing_inputs"
+    # "override" | "computed" | "locked" | "disabled" | "missing_inputs" | "sucata"
+    source: str
     detail: str | None = None
     inputs: dict | None = None
 
@@ -112,7 +121,10 @@ def calculate(
     product_type: int | None = None,
     *,
     conta_base: PricingAccount | None = None,
+    sucata: bool = False,
 ) -> CalcOutcome:
+    if sucata:
+        return CalcOutcome(price=None, source=FONTE_SUCATA, detail="sucata_sem_preco")
     if override is not None:
         raw = override.cell_status
         cs = raw.value if hasattr(raw, "value") else raw
