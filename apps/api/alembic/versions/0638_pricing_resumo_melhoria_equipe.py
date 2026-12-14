@@ -25,7 +25,7 @@ perde; o número de linhas com orientação é impresso antes).
 ENCADEAMENTO: linear, depois da ponta do main na hora de publicar. Uma ponta só.
 
 Revision ID: 0638_pricing_resumo_melhoria_equipe
-Revises: 0633_pedido_servicos (a ponta do main em 14/12; antes, a 0632)
+Revises: 0634_reembolsos_situacao (a ponta do main em 14/12; antes, a 0632)
 Create Date: 2026-12-13
 """
 
@@ -37,7 +37,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0638_pricing_resumo_melhoria_equipe"
-down_revision: str | None = "0633_pedido_servicos"
+down_revision: str | None = "0634_reembolsos_situacao"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

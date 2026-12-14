@@ -46,8 +46,8 @@ _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0638_pricing_resumo_melhoria_equipe.py"
 REVISAO = "0638_pricing_resumo_melhoria_equipe"
 # A ponta do main na hora de publicar (a 0638 vai sempre por cima dela: uma ponta só).
-# A ponta do main na hora de publicar (14/12, depois da M-855 e da M-832).
-DOWN = "0633_pedido_servicos"
+# A ponta do main na hora de publicar (14/12, depois da M-855, da M-832 e da M-833).
+DOWN = "0634_reembolsos_situacao"
 ADMIN_ONLY = {"code": "admin_only"}
 TUDO = {"view": True, "edit": True, "delete": True}
 LINK_CHAMADOS = "/chamados?tab=gerente&gerente=resumo"
