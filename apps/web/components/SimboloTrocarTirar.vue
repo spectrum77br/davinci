@@ -45,6 +45,8 @@ const props = withDefaults(defineProps<{
   // Altura da imagem (px) e até onde a largura pode ir. Sem `larguraMax`, a imagem fica quadrada.
   tamanho?: number
   larguraMax?: number
+  // Cor de fundo atrás da imagem (o logo branco da 7buyers vem com `logo_fundo` "#EE1C25", M-855). Sem cor: nada.
+  fundo?: string | null
   // De quem é a imagem, para quem usa leitor de tela: "o símbolo do Instagram".
   rotulo: string
   dicaTrocar?: string
@@ -67,6 +69,7 @@ const props = withDefaults(defineProps<{
   formatos: 'PNG, JPG ou SVG',
   tamanho: 22,
   larguraMax: undefined,
+  fundo: null,
   dicaTrocar: undefined,
   dicaTirar: undefined,
   erros: () => ({}),
@@ -91,9 +94,12 @@ const temImagem = computed(() => !!props.src && !quebrou.value)
 const mostraTrocar = computed(() => props.podeEditar && !!props.rota)
 const mostraTirar = computed(() => props.podeEditar && props.podeTirar && props.proprio && !!(props.rotaTirar || props.rota))
 const largo = computed(() => !!props.larguraMax && props.larguraMax > props.tamanho)
-const estiloImagem = computed(() => (largo.value
-  ? { height: `${props.tamanho}px`, width: 'auto', maxWidth: `${props.larguraMax}px` }
-  : { width: `${props.tamanho}px`, height: `${props.tamanho}px` }))
+const estiloImagem = computed(() => ({
+  ...(largo.value
+    ? { height: `${props.tamanho}px`, width: 'auto', maxWidth: `${props.larguraMax}px` }
+    : { width: `${props.tamanho}px`, height: `${props.tamanho}px` }),
+  ...(props.fundo ? { backgroundColor: props.fundo, borderRadius: '3px', padding: '1px 2px' } : {}),
+}))
 const aceita = computed(() => [...props.tipos, ...props.extensoes.map((e) => `.${e}`)].join(','))
 const limiteTexto = computed(() => (props.maxBytes >= 1024 * 1024
   ? `${Math.round(props.maxBytes / (1024 * 1024))} MB`
