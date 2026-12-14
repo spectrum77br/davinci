@@ -1270,12 +1270,12 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 /* M-868 (14/12/2026): a lista da subaba Devolução (pedidos2-devolucoes.js), no desenho da Manutenção (.pv-grid: 34px por
    linha, Custo na .pv-col-total de 96px): Código 120, Data 128 ("12/12/2026 19:16") e Financeiro 96, a última,
    centralizada. A Descrição leva o resto (pdoLarguras), inteira numa linha só. A caixinha do Financeiro é a de 16px na
-   cor do tema; apagada enquanto o pedido espera a manutenção ou o chamado. */
+   cor do tema; desligada (o cinza do navegador) enquanto o pedido espera a manutenção ou o chamado. */
 .pdo-grid .pdo-col-descricao{width:130px}.pdo-grid .pdo-col-codigo{width:120px}.pdo-grid .pdo-col-data{width:128px}.pdo-grid .pdo-col-financeiro{width:96px}
 .pv-grid.pdo-grid>thead>tr>.pdo-financeiro,.pv-grid.pdo-grid>tbody>tr>.pdo-financeiro{text-align:center;font-variant-numeric:tabular-nums}
 .pdo-grid .pdo-data{font-variant-numeric:tabular-nums}
 .pdo-grid .pdo-financeiro input{width:16px;height:16px;min-height:16px;margin:0;vertical-align:middle;accent-color:var(--tema-caixa)}
-.pdo-grid .pdo-financeiro input:disabled{opacity:.45;cursor:not-allowed}
+.pdo-grid .pdo-financeiro input:disabled{cursor:not-allowed}
 /* M-748, M-750 e M-751 (11/12/2026): Pedidos › Reembolsos. O Valor com sinal (negativo vermelho, positivo verde), a
    coluna Contas como texto que age no clique e as janelas (o visual da "Finalizar manutenção"). */
 .pr-valor{font-variant-numeric:tabular-nums}
