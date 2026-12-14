@@ -184,6 +184,8 @@ function pvBloqueioHtml(destino){
 const pvPecasDe=d=>(Array.isArray(d?.pecas)?d.pecas:[]).filter(x=>x&&typeof x.codigo==='string'&&x.codigo);
 const PV_PEDE_JANELA=new Set([84677,83956,545902]);
 const pvDestinosDaPeca=pc=>(Array.isArray(pc?.destinos)?pc.destinos:[]).filter(x=>x&&x.id!==undefined&&Number(x.id)!==83953);
+// A peça no POST: o id da linha gravada (a parte B aceita também a chave); o código só por último.
+const pvPecaRef=pc=>String(pc?.id??pc?.chave??pc?.codigo??'');
 function pvPecasHtml(p){
  const pecas=p.pecas||[];if(!pecas.length)return '';
  const rows=pecas.map(x=>`<tr data-pv-peca="${esc(x.codigo)}"><td class="pv-uma"${pvTip(x.nome)}>${esc(x.nome||pvDash)}</td><td class="pv-mono">${esc(x.codigo)}</td><td class="pv-uma"${pvTip(x.situacao?.nome)}>${esc(x.situacao?.nome||pvDash)}</td><td class="pv-obs"${pvTip(x.detalhe)}>${x.detalhe?esc(x.detalhe):pvDash}</td></tr>`).join('');
@@ -208,15 +210,16 @@ function pvMudarHtml(p){
  const seletor=pecas.length?`<select class="pv-trocar-busca" data-pv-mudar-peca data-pv-focus="mudar-peca" aria-label="Peça" ${off}><option value="">Peça: todas</option>${pecas.map((x,i)=>`<option value="${i}" ${String(i)===m.peca?'selected':''}>${esc(`${x.codigo} · ${x.nome||''}`.replace(/ · $/,''))}</option>`).join('')}</select>`:'';
  const pe=m.confirmando&&destino?`<p class="pv-trocar-nota" data-pv-mudar-pergunta>Mudar ${alvo.peca?`a peça ${esc(alvo.peca.codigo)} `:''}de ${esc(alvo.situacao?.nome||pvDash)} para ${esc(destino.nome||destino.id)}?</p><div class="pv-trocar-pe"><button type="button" class="pv-botao" data-pv-mudar-cancelar ${m.enviando?'disabled':''}>Cancelar</button><button type="button" class="pv-botao is-primario" data-pv-mudar-confirmar ${m.enviando?'disabled':''}>${m.enviando?'Mudando…':'Confirmar'}</button></div>`
   :`<div class="pv-trocar-pe"><button type="button" class="pv-botao is-primario" data-pv-mudar-salvar ${destino&&!preso?'':'disabled'}>Mudar situação</button></div>`;
- return `<section class="pv-grupo pv-mudar"><h3 class="pv-grupo-titulo">Mudar situação</h3>${atual}<div class="pv-trocar-caixa"><select class="pv-trocar-busca" data-pv-mudar-para data-pv-focus="mudar-para" aria-label="Nova situação" ${off}><option value="">Escolha a nova situação…</option>${opcoes}</select>${seletor}<input class="pv-trocar-busca" data-pv-mudar-obs data-pv-focus="mudar-obs" value="${esc(m.obs)}" maxlength="${PV_MUDAR_OBS_MAX}" placeholder="Observação (opcional)" aria-label="Observação" autocomplete="off" ${off}>${pe}</div>${!alvo.destinos.length?`<p class="pv-painel-nota" data-pv-peca-sem-destino>${esc(alvo.peca?'Esta peça não tem para onde ir agora.':'Sem destino a partir desta situação.')}</p>`:''}${preso?pvBloqueioHtml(destino):''}</section>`;
+ return `<section class="pv-grupo pv-mudar"><h3 class="pv-grupo-titulo">Mudar situação</h3>${atual}<div class="pv-trocar-caixa"><select class="pv-trocar-busca" data-pv-mudar-para data-pv-focus="mudar-para" aria-label="Nova situação" ${off}><option value="">Escolha a nova situação…</option>${opcoes}</select>${seletor}<input class="pv-trocar-busca" data-pv-mudar-obs data-pv-focus="mudar-obs" value="${esc(m.obs)}" maxlength="${PV_MUDAR_OBS_MAX}" placeholder="Observação (opcional)" aria-label="Observação" autocomplete="off" ${off}>${pe}</div>${!alvo.destinos.length?`<p class="pv-painel-nota" data-pv-peca-sem-destino>${esc(alvo.peca?(alvo.peca.motivo||'Esta peça não tem para onde ir agora.'):'Sem destino a partir desta situação.')}</p>`:''}${preso?pvBloqueioHtml(destino):''}</section>`;
 }
 // O destino escolhido, se dá para mudar para ele agora (escolhido e não preso).
 const pvMudarDestinoLivre=p=>{const m=p?.mudar;if(!p?.sit||!m)return null;const destino=pvMudarAlvo(p).destinos.find(x=>String(x.id)===m.para);return destino&&!pvPreso(destino)?destino:null;};
 // O que a troca escolhida pede: a janela da devolução (com a peça, as peças ou o pedido inteiro) ou o POST direto.
 function pvMudarJanela(p,destino){
  const para=Number(destino.id),pecas=p.pecas||[],pc=pvPecaEscolhida(p),sit=Number(p.sit?.situacao?.id);
- if(pc)return PV_PEDE_JANELA.has(para)?{modo:'peca',pecas:[pc.codigo],para,de:Number(pc.situacao?.id),outras:pecas.filter(x=>x!==pc).map(x=>Number(x.situacao?.id))}:null;
- if(pecas.length&&PDV_SAIDAS.has(para)){const livres=pecas.filter(x=>Number(x.situacao?.id)!==84677);return {modo:'peca',pecas:livres.map(x=>x.codigo),para,de:sit,outras:pecas.filter(x=>Number(x.situacao?.id)===84677).map(()=>84677)};}
+ if(pc)return PV_PEDE_JANELA.has(para)?{modo:'peca',uma:true,pecas:[pvPecaRef(pc)],para,de:Number(pc.situacao?.id),outras:pecas.filter(x=>x!==pc).map(x=>Number(x.situacao?.id))}:null;
+ // "Peça: todas": as peças fora de Manutenção (só saem pelo Finalizar) que ainda não estão no destino.
+ if(pecas.length&&PDV_SAIDAS.has(para)){const livre=x=>![84677,para].includes(Number(x.situacao?.id)),livres=pecas.filter(livre);return {modo:'peca',pecas:livres.map(pvPecaRef),para,de:sit,outras:pecas.filter(x=>!livre(x)).map(x=>Number(x.situacao?.id))};}
  if(!pecas.length&&sit===83957&&PDV_SAIDAS.has(para))return {modo:'devolucao',preset:para};
  return null;
 }
@@ -234,7 +237,7 @@ function pvMudarPedir(p){
  const m=p.mudar,destino=pvMudarDestinoLivre(p);if(!m||!destino||m.enviando)return;
  const j=typeof pdvAbrir==='function'?pvMudarJanela(p,destino):null;
  if(!j){m.confirmando=true;pvPainelDesenhar();document.querySelector('#pv-painel [data-pv-mudar-cancelar]')?.focus();return;}
- if(j.modo==='peca'&&!j.pecas.length){message('Todas as peças estão em Manutenção: finalize cada uma em Pedidos › Manutenção.',true);return;}
+ if(j.modo==='peca'&&!j.pecas.length){message(`Nenhuma peça para mudar: as peças estão em Manutenção (finalize em Pedidos › Manutenção) ou já em ${destino.nome||destino.id}.`,true);return;}
  pdvAbrir(p.venda,{...j,observacao:m.obs,origem:document.querySelector('#pv-painel [data-pv-mudar-salvar]'),depois:j.modo==='peca'?r=>{if(pvPainel===p)pvMudarAplicar(p,r,destino);}:null});
 }
 async function pvMudarConfirmar(){
@@ -243,9 +246,9 @@ async function pvMudarConfirmar(){
  const n=pvNumeroDe(p.venda);
  m.enviando=true;pvPainelDesenhar();
  try{
-  // M-837: com uma peça escolhida, `de` é a situação dela e o POST leva `peca` (o código).
+  // M-837: com uma peça escolhida, `de` é a situação dela e o POST leva `peca` (o id da peça gravada).
   const alvo=pvMudarAlvo(p),corpo={de:Number((alvo.situacao||s.situacao).id),para:Number(destino.id),observacao:m.obs.trim()||null};
-  if(alvo.peca)corpo.peca=alvo.peca.codigo;
+  if(alvo.peca)corpo.peca=pvPecaRef(alvo.peca);
   const r=await davinciPost(`/api/pedidos-venda/${encodeURIComponent(n)}/situacao`,corpo);
   // A lista acompanha sem ser relida: a venda aberta e a célula da Situação dela.
   const nova=pvMudarAplicar(p,r,destino);

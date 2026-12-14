@@ -17,6 +17,8 @@
 // devolução. O código "sai na sequência" (o servidor escolhe; nasce sem tag) e o armazém vai à parte.
 // M-837 (parte E): o painel "Situações do pedido N" abre esta janela no modo `peca` (só as peças escolhidas, o "O que
 // fazer" já escolhido), que manda os dados no POST /api/pedidos-venda/{numero}/situacao (`peca`/`pecas`).
+// Contrato da parte B (contrato_devolucao_1412.md v3): a peça é a `chave` (código vendido + nº da unidade; gravada, também
+// o `id`), o serviço vai pelo NOME, o armazém pelo código (".pi"), o vídeo gravado vem como texto.
 const PDV_AGUARDANDO=83957,PDV_ENTREGUE=83953,PDV_MANUTENCAO=84677,PDV_PERDIMENTO=83956,PDV_PROBLEMAS=83960,PDV_RESOLVIDO=545902;
 const PDV_NOMES={[PDV_ENTREGUE]:'Entregue',[PDV_MANUTENCAO]:'Manutenção',[PDV_PERDIMENTO]:'Perdimento',[PDV_PROBLEMAS]:'Problemas',[PDV_RESOLVIDO]:'Resolvido',[PDV_AGUARDANDO]:'Aguardando Devolução'};
 // A pior das peças manda no pedido: Problemas › Perdimento › Manutenção › Aguardando › Resolvido.
@@ -51,6 +53,23 @@ const pdvArmTexto=a=>{const n=Number(a.disponivel);return Number.isFinite(n)?`${
 const pdvValor=t=>{const n=typeof p2NovoNumero==='function'?p2NovoNumero(t):Number(String(t||'').replace(',','.'));return Number.isFinite(n)?Math.round(n*100)/100:NaN;};
 const pdvServOk=(t,max)=>{const n=pdvValor(t);return n>0&&n<=Number(max);};
 const pdvDinheiro=v=>Number.isFinite(Number(v))&&v!==null&&v!==''?brl(v):pvDash;
+// O vídeo já gravado (texto; aceita também {link}).
+const pdvVideoGravado=p=>{const v=typeof p?.video==='string'?p.video:p?.video?.link;return pvLinkOk(v)?v:'';};
+// Quem é a peça no envio: o id (gravada) ou a chave da parte B; o código só por último.
+const pdvPecaRef=pc=>String(pc?.id??pc?.chave??pc?.codigo??'');
+const pdvPecaEh=(pc,refs)=>[pc?.id,pc?.chave].some(v=>v!==undefined&&v!==null&&refs.includes(String(v)));
+// O pacote chegou, para esta peça: na devolução, o do topo; numa peça já gravada, Manutenção e Resolvido = sim, Problemas =
+// não, Perdimento = como estava (a regra da parte B).
+function pdvChegou(c,x){
+ if(c.modo==='devolucao')return c.chegou;
+ if(x.oque===PDV_MANUTENCAO||x.oque===PDV_RESOLVIDO)return true;
+ if(x.oque===PDV_PROBLEMAS)return false;
+ return x.info.chegou===true;
+}
+const pdvPedeFabrica=(c,x)=>x.oque===PDV_MANUTENCAO||x.oque===PDV_PERDIMENTO&&pdvChegou(c,x)===true;
+const pdvPodeOutro=(c,x)=>x.oque===PDV_PERDIMENTO&&pdvChegou(c,x)===true;
+// "2026-12-03T10:00:00+00:00" → "03/12/2026" (o dia em Brasília, como a lista).
+const pdvData=v=>{const q=v?pvQuando(v):null;return q?`${q.dia}/${q.ano}`:String(v||'');};
 
 // ─── A coluna ────────────────────────────────────────────────────────────────────────────────────
 function pvDevolucaoCell(s){
@@ -81,7 +100,7 @@ function pdvAbrir(venda,opts={}){
  d.classList.add('pm-fin-dialog','pdv-dialog');d.tabIndex=-1;
  const c=pdv={numero,venda,dialog:d,modo:opts.modo==='peca'?'peca':'devolucao',so:Array.isArray(opts.pecas)?opts.pecas.map(String):null,
   para:opts.para??null,de:opts.de??null,observacao:opts.observacao||'',preset:opts.preset??null,outras:Array.isArray(opts.outras)?opts.outras:[],
-  depois:typeof opts.depois==='function'?opts.depois:null,origem:opts.origem||null,
+  depois:typeof opts.depois==='function'?opts.depois:null,origem:opts.origem||null,uma:opts.uma===true,
   previa:null,estado:'lendo',resp:'',chegou:null,video:'',aconteceu:null,pecas:[],busy:false,seq:0};
  let fora=false;
  const noFundo=e=>{if(e.target!==d)return false;const r=d.getBoundingClientRect();return !(r.width>0&&e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom);};
@@ -114,7 +133,7 @@ async function pdvLer(c){
  c.previa=p;c.estado='ok';
  const eu=p.eu??p.responsavel_atual??'';
  c.resp=(Array.isArray(p.responsaveis)?p.responsaveis:[]).some(u=>String(u.id)===String(eu))?String(eu):'';
- const pecas=(Array.isArray(p.pecas)?p.pecas:[]).filter(pc=>pc&&pc.codigo&&(!c.so||c.so.includes(String(pc.codigo))));
+ const pecas=(Array.isArray(p.pecas)?p.pecas:[]).filter(pc=>pc&&pc.codigo&&(!c.so||pdvPecaEh(pc,c.so)));
  c.pecas=pecas.map(info=>({info,oque:c.modo==='peca'?Number(c.para):null,fabrica:null,serv:{},armazem:null,outro:false,produto:null}));
  // Do painel (pedido em Aguardando Devolução ainda sem peças): a saída escolhida já vem marcada.
  const pre=Number(c.preset);
@@ -128,7 +147,7 @@ function pdvErro(c,texto){const box=c.dialog.querySelector('.p2-dialog-error');i
 const pdvPlataforma=c=>String(c.previa?.plataforma||pvMarketplace(c.venda)||'plataforma');
 function pdvSub(c){
  const v=c.venda,p=c.previa||{},desc=p.descricao||(v.itens||[]).map(i=>i.nome).filter(Boolean).join(' + '),total=p.total??v.total;
- return [p.conta||v.store,pdvCliente(p.cliente??v.buyer),p.compra||v.data,desc,total!==null&&total!==undefined&&total!==''&&Number.isFinite(Number(total))?brl(total):''].filter(Boolean).join(' · ');
+ return [p.conta||v.store,pdvCliente(p.cliente??v.buyer),pdvData(p.compra||v.data),desc,total!==null&&total!==undefined&&total!==''&&Number.isFinite(Number(total))?brl(total):''].filter(Boolean).join(' · ');
 }
 
 // ─── O desenho ───────────────────────────────────────────────────────────────────────────────────
@@ -137,7 +156,7 @@ function pdvTopo(c){
  const resp=`<label class="pm-fin-campo pdv-campo"><span>Responsável pela devolução *</span><select data-pdv-resp ${t}><option value="">Escolha…</option>${(Array.isArray(p.responsaveis)?p.responsaveis:[]).map(u=>`<option value="${esc(u.id)}" ${String(u.id)===c.resp?'selected':''}>${esc(u.nome||u.id)}</option>`).join('')}</select></label>`;
  const caixa=(v,rotulo,on)=>`<label class="pm-fin-caixa"><input type="checkbox" data-pdv-chegou value="${v}" ${on?'checked':''} ${t}>${rotulo}</label>`;
  const chegou=`<div class="pm-fin-campo pdv-campo" role="group" aria-label="O pacote chegou?"><span>O pacote chegou? *</span><div class="pm-fin-caixas">${caixa('sim','Sim',c.chegou===true)}${caixa('nao','Não',c.chegou===false)}</div></div>`;
- const link=pvLinkOk(p.video?.link)?p.video.link:'';
+ const link=pdvVideoGravado(p);
  const video=link?`<div class="pm-fin-campo pdv-campo"><span>Vídeo da devolução</span><a class="lst-link pdv-video-link" data-pdv-video-link href="${esc(link)}" target="_blank" rel="noopener noreferrer">ver vídeo</a></div>`
   :`<label class="pm-fin-campo pdv-campo"><span data-pdv-video-rotulo>Vídeo da devolução${c.chegou===true?' *':''}</span><input data-pdv-video value="${esc(c.video)}" maxlength="2000" placeholder="Cole o link do vídeo" autocomplete="off" ${t}></label>`;
  return `<div class="pdv-topo">${resp}${chegou}${video}</div>`;
@@ -151,16 +170,18 @@ function pdvFabrica(c,x,i){
  const t=c.busy?'disabled':'',caixa=(v,rotulo,on)=>`<label class="pm-fin-caixa"><input type="checkbox" data-pdv-fabrica="${i}" value="${v}" ${on?'checked':''} ${t}>${rotulo}</label>`;
  return `<div class="pdv-linha" role="group" aria-label="Foi defeito de fábrica?"><span>Foi defeito de fábrica? *</span>${caixa('sim','Sim',x.fabrica===true)}${caixa('nao','Não',x.fabrica===false)}${x.fabrica===null?'<span class="pdv-falta-item">Falta</span>':''}</div>`;
 }
-const pdvServicosDoCadastro=c=>(Array.isArray(c.previa?.servicos)?c.previa.servicos:[]).filter(s=>s&&s.id!==undefined&&s.id!==null);
+// O cadastro da parte A (Cadastros › Pedidos › Serviços): o serviço é o NOME (o cadastro não manda id).
+const pdvServicosDoCadastro=c=>(Array.isArray(c.previa?.servicos)?c.previa.servicos:[]).filter(s=>s&&typeof s.nome==='string'&&s.nome.trim());
+const pdvServDe=(c,nome)=>pdvServicosDoCadastro(c).find(s=>s.nome===nome);
 function pdvServicosOk(c,x){
- const lista=pdvServicosDoCadastro(c),ids=Object.keys(x.serv);
- return ids.length>0&&ids.every(id=>{const sv=lista.find(s=>String(s.id)===id);return sv&&pdvServOk(x.serv[id],sv.valor_maximo);});
+ const nomes=Object.keys(x.serv);
+ return nomes.length>0&&nomes.every(nome=>{const sv=pdvServDe(c,nome);return sv&&pdvServOk(x.serv[nome],sv.valor_maximo);});
 }
 function pdvServicos(c,x,i){
  const lista=pdvServicosDoCadastro(c),t=c.busy?'disabled':'';
  if(!lista.length)return `<div class="pdv-linha" data-pdv-servicos-vazio><span>Serviços *</span><span>${esc(PDV_SERV_VAZIO)}</span><span class="pdv-falta-item">Falta</span></div>`;
  const itens=lista.map(sv=>{
-  const id=String(sv.id),marcado=Object.prototype.hasOwnProperty.call(x.serv,id);
+  const id=String(sv.nome),marcado=Object.prototype.hasOwnProperty.call(x.serv,id);
   const valor=marcado?`<span class="pdv-serv-valor">R$ <input data-pdv-serv-valor="${i}" data-pdv-serv="${esc(id)}" value="${esc(x.serv[id])}" inputmode="decimal" maxlength="14" aria-label="${esc(`Valor de ${sv.nome}`)}" ${t}> · máx. ${esc(p2Cost(sv.valor_maximo))} <span class="pdv-falta-item" data-pdv-serv-falta="${i}:${esc(id)}"${pdvServOk(x.serv[id],sv.valor_maximo)?' hidden':''}>Falta</span></span>`:'';
   return `<div class="pdv-serv"><label class="pm-fin-caixa"><input type="checkbox" data-pdv-servico="${i}" value="${esc(id)}" ${marcado?'checked':''} ${t}>${esc(sv.nome)}</label>${valor}</div>`;
  }).join('');
@@ -175,8 +196,9 @@ function pdvOutro(c,x,i){
 function pdvArmazens(c,x,i){
  const pc=x.info,lista=pdvArmazensDe(pc.armazens,pc.celular===true),t=c.busy?'disabled':'';
  const caixas=lista.map(a=>`<label class="pm-fin-caixa"><input type="checkbox" data-pdv-arm="${i}" value="${esc(a.armazem)}" ${x.armazem===a.armazem?'checked':''} ${t}>${esc(pdvArmTexto(a))}</label>`).join('');
- const estado=String(pc.estado||'').toLowerCase();
- const volta=['inativo','excluido','excluído'].includes(estado)?`<p class="pm-fin-aviso" data-pdv-volta="${i}">${esc(`${pc.codigo} está ${estado==='inativo'?'inativo':'excluído'}. Ao salvar ele volta ativo, com Vendas = Sim, no mesmo código.`)}</p>`:'';
+ const estado=String(pc.estoque??pc.estado??'').toLowerCase();
+ const frase=pc.aviso?String(pc.aviso).replace(/([^.!?])$/,'$1.'):['inativo','excluido','excluído'].includes(estado)?`${pc.codigo} está ${estado==='inativo'?'inativo':'excluído'}. Ao salvar ele volta ativo, com Vendas = Sim, no mesmo código.`:'';
+ const volta=frase?`<p class="pm-fin-aviso" data-pdv-volta="${i}">${esc(frase)}</p>`:'';
  return `<div class="pdv-linha" role="group" aria-label="Armazém"><span>Armazém *</span>${caixas||'<span>Nenhum armazém ativo.</span>'}${x.armazem===null?'<span class="pdv-falta-item">Falta</span>':''}</div>${volta}`;
 }
 // O que a peça cobra no chamado (só prévia): Manutenção = a soma dos serviços; Perdimento e Problemas = o custo.
@@ -185,13 +207,16 @@ function pdvCobra(c,x){
  if(x.oque===PDV_PERDIMENTO||x.oque===PDV_PROBLEMAS){const n=Number(x.info.custo);return Number.isFinite(n)&&n>0?n:0;}
  return 0;
 }
-const pdvCobraPeca=(c,x)=>(x.oque===PDV_MANUTENCAO||x.oque===PDV_PERDIMENTO)?x.fabrica===false:x.oque===PDV_PROBLEMAS;
+// A regra da parte B (valor_a_cobrar): Manutenção e Perdimento com o pacote aqui cobram se não foi de fábrica; Perdimento
+// sem o pacote e Problemas cobram o custo; Resolvido e Entregue, nada.
+const pdvCobraPeca=(c,x)=>pdvPedeFabrica(c,x)?x.fabrica===false:x.oque===PDV_PERDIMENTO||x.oque===PDV_PROBLEMAS;
 function pdvEfeito(c,x){
  const pc=x.info,plat=pdvPlataforma(c);
  if(x.oque===PDV_RESOLVIDO){
   const a=pdvArmazensDe(pc.armazens,pc.celular===true).find(a=>a.armazem===x.armazem);
   return a?`Entrada de 1 no ${pc.codigo}, no armazém ${pdvArmNome(a)}. Sem chamado.`:'Volta ao mesmo código, no armazém escolhido. Sem chamado.';
  }
+ if(x.oque===PDV_PERDIMENTO&&!pdvPedeFabrica(c,x)){const v=pdvCobra(c,x);return `Abre chamado na ${plat} cobrando ${v>0?brl(v):'o custo'} (custo).`;}
  if(x.oque===PDV_MANUTENCAO||x.oque===PDV_PERDIMENTO){
   if(x.fabrica===true)return 'Defeito de fábrica: sem chamado.';
   if(x.fabrica===false){const v=pdvCobra(c,x),de=x.oque===PDV_MANUTENCAO?'serviços':'custo';return v>0?`Abre chamado na ${plat} cobrando ${brl(v)} (${de}).`:`Abre chamado na ${plat} cobrando ${x.oque===PDV_MANUTENCAO?'os serviços':'o custo'}.`;}
@@ -204,9 +229,9 @@ function pdvEfeito(c,x){
 function pdvDetalhe(c,x,i){
  if(!x.oque)return '<span class="pm-fin-escolha">Escolha o que fazer</span>';
  const partes=[];
- if(x.oque===PDV_MANUTENCAO||x.oque===PDV_PERDIMENTO)partes.push(pdvFabrica(c,x,i));
+ if(pdvPedeFabrica(c,x))partes.push(pdvFabrica(c,x,i));
  if(x.oque===PDV_MANUTENCAO)partes.push(pdvServicos(c,x,i));
- if(x.oque===PDV_PERDIMENTO)partes.push(pdvOutro(c,x,i));
+ if(pdvPodeOutro(c,x))partes.push(pdvOutro(c,x,i));
  if(x.oque===PDV_RESOLVIDO)partes.push(pdvArmazens(c,x,i));
  partes.push(`<p class="pdv-efeito" data-pdv-efeito="${i}">${esc(pdvEfeito(c,x))}</p>`);
  return partes.join('');
@@ -235,11 +260,11 @@ function pdvResumo(c){
  r.pior=true;
  r.situacao=pdvPior([...c.pecas.map(x=>x.oque||PDV_AGUARDANDO),...c.outras]);
  for(const x of c.pecas){
-  if((x.oque===PDV_MANUTENCAO||x.oque===PDV_PERDIMENTO)&&x.fabrica===true)r.fabrica=true;
+  if(pdvPedeFabrica(c,x)&&x.fabrica===true)r.fabrica=true;
   if(!pdvCobraPeca(c,x))continue;
   const v=pdvCobra(c,x);if(!(v>0))continue;
   if(x.oque===PDV_MANUTENCAO){
-   const lista=pdvServicosDoCadastro(c),servs=Object.entries(x.serv).map(([id,t])=>{const n=pdvValor(t),sv=lista.find(s=>String(s.id)===id);return n>0&&sv?`${sv.nome} ${brl(n)}`:'';}).filter(Boolean);
+   const servs=Object.entries(x.serv).map(([nome,t])=>{const n=pdvValor(t),sv=pdvServDe(c,nome);return n>0&&sv?`${sv.nome} ${brl(n)}`:'';}).filter(Boolean);
    r.partes.push(`${servs.join(' + ')} (${x.info.codigo})`);
   }else r.partes.push(`${pdvNome(x.oque)} ${x.info.nome||''} ${brl(v)} (${x.info.codigo}, custo)`.replace(/\s+/g,' '));
   r.total+=v;
@@ -261,7 +286,7 @@ function pdvFalta(c){
  if(c.modo==='devolucao'){
   if(!c.resp)f.push('Responsável');
   if(c.chegou===null)f.push('O pacote chegou?');
-  if(c.chegou===true&&!pvLinkOk(p.video?.link)&&!pvLinkOk(c.video.trim()))f.push('Vídeo da devolução');
+  if(c.chegou===true&&!pdvVideoGravado(p)&&!pvLinkOk(c.video.trim()))f.push('Vídeo da devolução');
   if(c.chegou===false&&!c.aconteceu)f.push('O que aconteceu?');
  }
  if(c.modo==='peca'||c.chegou===true){
@@ -269,20 +294,24 @@ function pdvFalta(c){
   for(const x of c.pecas){
    const cod=x.info.codigo;
    if(!x.oque){f.push(`O que fazer (${cod})`);continue;}
-   if((x.oque===PDV_MANUTENCAO||x.oque===PDV_PERDIMENTO)&&x.fabrica===null)f.push(`Foi defeito de fábrica? (${cod})`);
+   if(pdvPedeFabrica(c,x)&&x.fabrica===null)f.push(`Foi defeito de fábrica? (${cod})`);
    if(x.oque===PDV_MANUTENCAO&&!pdvServicosOk(c,x))f.push(`Serviços (${cod})`);
-   if(x.oque===PDV_PERDIMENTO&&x.outro&&!x.produto)f.push(`Cadastrar o produto (${cod})`);
+   if(pdvPodeOutro(c,x)&&x.outro&&!x.produto)f.push(`Cadastrar o produto (${cod})`);
    if(x.oque===PDV_RESOLVIDO&&x.armazem===null)f.push(`Armazém (${cod})`);
   }
  }
  return f;
 }
-const pdvPronto=c=>!!c.previa&&!c.busy&&c.previa.pode_salvar!==false&&!pdvFalta(c).length;
+// O "pode_salvar" da prévia é da rota Salvar (a devolução inteira); no modo peça quem decide é o POST da situação.
+const pdvBarrado=c=>!!c.previa&&(c.previa.estoque_ok===false||c.modo==='devolucao'&&c.previa.pode_salvar===false);
+const pdvPronto=c=>!!c.previa&&!c.busy&&!pdvBarrado(c)&&!pdvFalta(c).length;
+const PDV_ESTOQUE_FORA='Não foi possível ler o Estoque agora (custo e armazéns ficam vazios): nada pode ser salvo. Feche e abra de novo em instantes.';
 function pdvCorpo(c){
  const p=c.previa;
  if(!p)return c.estado==='erro'?`<p class="pm-fin-nota" data-pdv-erro-ler>${esc(PDV_ERRO_LER)} <button type="button" class="lst-link" data-pdv-tentar>Tentar de novo</button></p>`:'<p class="pm-fin-nota">Carregando…</p>';
  const partes=[];
- if(p.pode_salvar===false)partes.push(`<p class="pm-fin-aviso" data-pdv-nao-salva>${esc(p.motivo||'Esta devolução não pode ser salva agora.')}</p>`);
+ if(c.modo==='devolucao'&&p.pode_salvar===false)partes.push(`<p class="pm-fin-aviso" data-pdv-nao-salva>${esc(p.motivo||'Esta devolução não pode ser salva agora.')}</p>`);
+ if(p.estoque_ok===false)partes.push(`<p class="pm-fin-aviso" data-pdv-estoque-fora>${esc(PDV_ESTOQUE_FORA)}</p>`);
  if(c.modo==='devolucao')partes.push(pdvTopo(c));
  if(c.modo==='peca'||c.chegou===true)partes.push(pdvTabela(c));
  if(c.modo==='devolucao'&&c.chegou===false)partes.push(pdvNao(c));
@@ -293,7 +322,7 @@ function pdvCorpo(c){
 function pdvAtualizar(c){
  const d=c.dialog;if(!d.isConnected)return;
  c.pecas.forEach((x,i)=>{
-  for(const [id,t] of Object.entries(x.serv)){const sv=pdvServicosDoCadastro(c).find(s=>String(s.id)===id),el=d.querySelector(`[data-pdv-serv-falta="${i}:${pvSel(id)}"]`);if(el)el.hidden=!!sv&&pdvServOk(t,sv.valor_maximo);}
+  for(const [nome,t] of Object.entries(x.serv)){const sv=pdvServDe(c,nome),el=d.querySelector(`[data-pdv-serv-falta="${pvSel(`${i}:${nome}`)}"]`);if(el)el.hidden=!!sv&&pdvServOk(t,sv.valor_maximo);}
   const ef=d.querySelector(`[data-pdv-efeito="${i}"]`);if(ef)ef.textContent=pdvEfeito(c,x);
  });
  const ao=d.querySelector('[data-pdv-ao-salvar]');if(ao)ao.outerHTML=pdvAoSalvar(c);
@@ -356,20 +385,22 @@ function pdvFechar(c){
 }
 
 // ─── O envio ─────────────────────────────────────────────────────────────────────────────────────
-function pdvPecasEnvio(c){
- return c.pecas.map(x=>{
-  const pc=x.info,lista=pdvServicosDoCadastro(c);
-  return {...(pc.id!==undefined&&pc.id!==null?{id:pc.id}:{}),codigo:pc.codigo,...(pc.unidade!==undefined&&pc.unidade!==null?{unidade:pc.unidade}:{}),situacao:x.oque,
-   fabrica:x.oque===PDV_MANUTENCAO||x.oque===PDV_PERDIMENTO?x.fabrica:null,
-   servicos:x.oque===PDV_MANUTENCAO?Object.entries(x.serv).map(([id,t])=>({id:lista.find(s=>String(s.id)===id)?.id??id,valor:pdvValor(t).toFixed(2)})):[],
-   armazem:x.oque===PDV_RESOLVIDO?x.armazem:null,
-   outro_produto:x.oque===PDV_PERDIMENTO&&x.outro&&x.produto?{...x.produto.corpo,armazem:x.produto.armazem}:null};
- });
+// O que cada peça leva (os nomes do contrato da parte B): o "O que fazer" e só os dados que ele pede.
+function pdvDadosDaPeca(c,x){
+ return {
+  fabrica:pdvPedeFabrica(c,x)?x.fabrica:null,
+  servicos:x.oque===PDV_MANUTENCAO?Object.entries(x.serv).map(([nome,t])=>({nome,valor:pdvValor(t)})):[],
+  armazem:x.oque===PDV_RESOLVIDO?x.armazem:null,
+  produto_veio:pdvPodeOutro(c,x)&&x.outro&&x.produto?{...x.produto.corpo,armazem:x.produto.armazem}:null};
 }
 function pdvCorpoEnvio(c){
- if(c.modo==='peca')return {de:Number(c.de),para:Number(c.para),observacao:c.observacao.trim()||null,peca:c.so&&c.so.length===1?c.so[0]:null,pecas:pdvPecasEnvio(c)};
- const comVideo=c.chegou===true&&!pvLinkOk(c.previa.video?.link)&&pvLinkOk(c.video.trim());
- return {responsavel_id:c.resp,chegou:c.chegou,video:comVideo?c.video.trim():null,o_que_aconteceu:c.chegou===false?c.aconteceu:null,pecas:c.chegou===true?pdvPecasEnvio(c):[]};
+ if(c.modo==='peca'){
+  const pecas=c.pecas.map(x=>({peca:pdvPecaRef(x.info),...pdvDadosDaPeca(c,x)}));
+  return {de:Number(c.de),para:Number(c.para),observacao:c.observacao.trim()||null,...(c.uma?{peca:pdvPecaRef(c.pecas[0].info)}:{}),pecas};
+ }
+ const video=c.chegou===true?(pdvVideoGravado(c.previa)||(pvLinkOk(c.video.trim())?c.video.trim():null)):null;
+ return {responsavel_id:c.resp,chegou:c.chegou,video,o_que_aconteceu:c.chegou===false?c.aconteceu:null,
+  pecas:c.chegou===true?c.pecas.map(x=>({chave:x.info.chave,situacao_id:x.oque,...pdvDadosDaPeca(c,x)})):[]};
 }
 // O POST com a Idempotency-Key da janela (a mesma no reenvio do MESMO envio; só o 2xx a descarta), como o Finalizar.
 async function pdvPost(url,body,scope){
@@ -408,8 +439,11 @@ async function pdvSalvar(c){
   document.getElementById('pdv-produto')?.remove();
   if(pdv===c)pdv=null;
   pdvNaLinha(c,r);
-  const nome=r?.situacao?.nome||pdvNome(r?.situacao?.id);
-  message(r?.mensagem||(nome?PDV_MSG(pvNumeroDaVenda(c.venda)||c.numero,nome):`Devolução do pedido ${pvNumeroDaVenda(c.venda)||c.numero} salva.`));
+  const nome=r?.situacao?.nome||pdvNome(r?.situacao?.id),n=pvNumeroDaVenda(c.venda)||c.numero;
+  if(c.modo==='peca'){const cods=c.pecas.map(x=>x.info.codigo).join(', ');message(`Pedido ${n}: ${cods} em ${pdvNome(c.para)}.${nome?` Situação do pedido: ${nome}.`:''}`);}
+  else message(r?.mensagem||(nome?PDV_MSG(n,nome):`Devolução do pedido ${n} salva.`));
+  // O chamado da parte C: deu erro no sistema → a frase dela (as peças ficaram gravadas).
+  if(r?.chamado?.acao==='erro'&&r.chamado.texto)message(String(r.chamado.texto),true);
   if(c.depois)c.depois(r);
   else if(typeof pvPainel!=='undefined'&&pvPainel?.tipo==='situacoes'&&pvNumeroDe(pvPainel.venda)===c.numero&&typeof pvLerSituacoes==='function')pvLerSituacoes(pvPainel);
  }catch(err){
@@ -450,7 +484,7 @@ function pdvProdutoAbrir(c,i){
  const x=c.pecas[i];if(!x||c.busy||typeof p2NovoHtml!=='function')return;
  const d=openProductDialog('pdv-produto',esc(PDV_PROD_TITULO),p2NovoHtml());
  d.classList.add('p2-novo-dialog','pdv-produto-dialog');
- const sku=d.querySelector('[name=sku]');sku.value='';sku.placeholder='sai na sequência';sku.disabled=true;sku.title='O código sai na sequência ao salvar a devolução, sem tag.';
+ const sku=d.querySelector('[name=sku]');sku.value='';sku.placeholder='sai na sequência';sku.disabled=true;sku.title=`O código sai na sequência ao salvar a devolução, sem tag${x.info.codigo_sugerido?` (provável: ${x.info.codigo_sugerido})`:''}.`;
  const rot=d.querySelector('[data-novo-rotulo=sku]');if(rot)rot.textContent='Código (SKU)';
  const arm=document.createElement('section');arm.className='p2-novo-grupo';arm.dataset.novoGrupo='armazem';
  arm.innerHTML='<h3>ARMAZÉM *</h3><div class="p2-novo-campos pm-fin-caixas" role="group" aria-label="Armazém" data-pdv-prod-arm></div>';
