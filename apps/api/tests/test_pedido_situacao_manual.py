@@ -615,3 +615,191 @@ async def test_m304_falha_ao_ler_a_regra_ninguem_preso_e_o_mudar_avisa(
     (a,) = (await db.execute(select(Alert))).scalars().all()
     assert a.title == nf_falta_duimp_ncm.TITULO_FALHOU
     assert a.message == nf_falta_duimp_ncm.MENSAGEM_FALHOU
+
+
+# ─────── 14/12/2026 — de Aguardando Cancelamento para Em aberto: o caminho de sempre ───────
+#
+# O 313791 (o Marco tentou e a tela só devolveu a recusa do sistema de pedidos). O padrão medido no
+# histórico: quem sai do cancelamento passa por Atendido e vai logo para Em aberto. A tela usa a
+# função única da liberação (services/liberacao_em_aberto, M-174).
+
+RECUSA_DIRETA = (
+    '{"error":{"type":"VALIDATION_ERROR","message":"Erro","fields":[{"code":51,"msg":'
+    '"Pedido 310854: Aguardando Cancelamento - Em aberto: Não há transições definidas para '
+    'esta entidade"}]}}'
+)
+
+
+class BlingNoCancelamento(Bling):
+    """O sistema de pedidos com o pedido em Aguardando Cancelamento: `recusa_direta` recusa
+    83955 → 6 (como quase sempre); `falha_no[(de, para)]` = o que aquela troca faz ("4xx",
+    "timeout" ou "timeout_aplica")."""
+
+    recusa_direta = True
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.falha_no: dict[tuple[int, int], str] = {}
+
+    async def update_order_situacao(self, bling_id, situacao_id, *, robo=None, observacao=None):
+        atual = int(self.order["situacao"]["id"])
+        if self.recusa_direta and (atual, int(situacao_id)) == (83955, 6):
+            self.chamadas.append(("PATCH", situacao_id))
+            raise _http(400, RECUSA_DIRETA)
+        self.falha_patch = self.falha_no.get((atual, int(situacao_id)))
+        return await super().update_order_situacao(
+            bling_id, situacao_id, robo=robo, observacao=observacao
+        )
+
+
+async def _no_cancelamento(db, monkeypatch, dono, *, recusa_direta=True) -> BlingNoCancelamento:
+    await _pedido(db, situacao="83955")
+    await _produtos(db, dono)
+    bling = BlingNoCancelamento(situacao=83955)
+    bling.recusa_direta = recusa_direta
+    return _ligar(monkeypatch, bling)
+
+
+def _patches(bling) -> list[int]:
+    return [c[1] for c in bling.chamadas if c[0] == "PATCH"]
+
+
+async def _historico(db) -> list[tuple]:
+    linhas = (
+        (await db.execute(select(PedidoSituacaoHistorico).order_by(PedidoSituacaoHistorico.id)))
+        .scalars()
+        .all()
+    )
+    return [(h.de_id, h.para_id, h.usuario_nome, h.observacao, h.origem) for h in linhas]
+
+
+async def test_do_cancelamento_o_get_oferece_em_aberto(client, db, harry, monkeypatch, quadro):
+    bling = await _no_cancelamento(db, monkeypatch, harry)
+    g = (await client.get(f"{URL}/situacoes")).json()
+    assert g["situacao"] == {"id": 83955, "nome": "Aguardando Cancelamento"}
+    assert {d["id"] for d in g["destinos"]} == {6, 9, 12}
+    assert bling.chamadas == []
+
+
+async def test_do_cancelamento_para_em_aberto_recusada_a_direta_vai_por_atendido(
+    client, db, harry, monkeypatch, quadro
+):
+    """O caso do 313791: a direta é recusada e o pedido segue Atendido e logo Em aberto, com as
+    duas trocas no histórico no nome de quem clicou e com a observação dele."""
+    bling = await _no_cancelamento(db, monkeypatch, harry)
+
+    r = await _mudar(client, de=83955, para=6, observacao="ATT")
+
+    assert r.status_code == 200, r.text
+    assert _patches(bling) == [6, 9, 6]  # a direta (recusada), Atendido, Em aberto
+    assert r.json()["situacao"] == {"id": 6, "nome": "Em aberto"}
+    assert await _historico(db) == [
+        (83955, 9, "harry potter", "ATT", "davinci"),
+        (9, 6, "harry potter", "ATT", "davinci"),
+    ]
+    assert {x[1] for x in await _espelho(db)} == {"6"}
+    _sem_bling_no_texto(r)
+
+
+async def test_do_cancelamento_a_direta_que_passa_e_uma_troca_so(
+    client, db, harry, monkeypatch, quadro
+):
+    bling = await _no_cancelamento(db, monkeypatch, harry, recusa_direta=False)
+    r = await _mudar(client, de=83955, para=6)
+    assert r.status_code == 200, r.text
+    assert _patches(bling) == [6]
+    assert [(h[0], h[1]) for h in await _historico(db)] == [(83955, 6)]
+    assert {x[1] for x in await _espelho(db)} == {"6"}
+
+
+async def test_do_cancelamento_recusado_tambem_o_atendido_nada_muda(
+    client, db, harry, monkeypatch, quadro
+):
+    """A direta e o Atendido recusados: o pedido segue no cancelamento e a frase diz o motivo."""
+    bling = await _no_cancelamento(db, monkeypatch, harry)
+    bling.falha_no[(83955, 9)] = "4xx"
+
+    r = await _mudar(client, de=83955, para=6)
+
+    assert r.status_code == 409
+    d = r.json()["detail"]
+    assert d["code"] == "recusada" and "Estoque insuficiente para lançar" in d["message"]
+    assert d["message"].endswith("Nada mudou no pedido.")
+    assert _patches(bling) == [6, 9]
+    assert await _historico(db) == []
+    assert {x[1] for x in await _espelho(db)} == {"83955"}
+    _sem_bling_no_texto(r)
+
+
+async def test_do_cancelamento_parou_em_atendido_o_espelho_acompanha_e_a_pessoa_termina(
+    client, db, harry, monkeypatch, quadro
+):
+    """O Atendido passou e a volta para Em aberto não: a tela diz onde parou, o espelho fica em
+    Atendido e o clique seguinte (Atendido → Em aberto, uma troca comum) termina."""
+    bling = await _no_cancelamento(db, monkeypatch, harry)
+    bling.falha_no[(9, 6)] = "timeout"
+
+    r = await _mudar(client, de=83955, para=6)
+
+    assert r.status_code == 409
+    assert r.json()["detail"] == {
+        "code": "parou_em_atendido",
+        "message": manual.TEXTOS["parou_em_atendido"],
+    }
+    assert _patches(bling) == [6, 9, 6]
+    assert [(h[0], h[1]) for h in await _historico(db)] == [(83955, 9)]
+    assert {x[1] for x in await _espelho(db)} == {"9"}
+    _sem_bling_no_texto(r)
+
+    bling.falha_no.clear()
+    g = (await client.get(f"{URL}/situacoes")).json()
+    assert g["situacao"]["id"] == 9 and 6 in {d["id"] for d in g["destinos"]}
+    r = await _mudar(client, de=9, para=6)
+    assert r.status_code == 200, r.text
+    assert _patches(bling) == [6, 9, 6, 6]
+    assert [(h[0], h[1]) for h in await _historico(db)] == [(83955, 9), (9, 6)]
+    assert {x[1] for x in await _espelho(db)} == {"6"}
+
+
+async def test_do_cancelamento_a_volta_sem_resposta_que_aplicou_conta_como_feita(
+    client, db, harry, monkeypatch, quadro
+):
+    bling = await _no_cancelamento(db, monkeypatch, harry)
+    bling.falha_no[(9, 6)] = "timeout_aplica"
+    r = await _mudar(client, de=83955, para=6)
+    assert r.status_code == 200, r.text
+    assert _patches(bling) == [6, 9, 6]
+    assert {x[1] for x in await _espelho(db)} == {"6"}
+
+
+async def test_do_cancelamento_sem_leitura_depois_do_erro_e_incerto(
+    client, db, harry, monkeypatch, quadro
+):
+    """O Atendido sem resposta e o GET de conferência também: nada é gravado e a tela avisa."""
+    bling = await _no_cancelamento(db, monkeypatch, harry)
+    bling.falha_no[(83955, 9)] = "timeout"
+    antes_do_get = bling.get_order
+    leituras = {"n": 0}
+
+    async def _get(bling_id):
+        leituras["n"] += 1
+        if leituras["n"] > 2:  # o GET do clique e a releitura da direta passam; a conferência não
+            raise httpx.ReadTimeout("sem resposta")
+        return await antes_do_get(bling_id)
+
+    monkeypatch.setattr(bling, "get_order", _get)
+    r = await _mudar(client, de=83955, para=6)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "incerto"
+    assert await _historico(db) == []
+    assert {x[1] for x in await _espelho(db)} == {"83955"}
+
+
+async def test_do_cancelamento_os_outros_destinos_seguem_com_uma_troca_so(
+    client, db, harry, monkeypatch, quadro
+):
+    """Cancelado e Atendido a partir do cancelamento: como sempre, UM PATCH."""
+    bling = await _no_cancelamento(db, monkeypatch, harry)
+    r = await _mudar(client, de=83955, para=12)
+    assert r.status_code == 200, r.text
+    assert _patches(bling) == [12]
+    assert [(h[0], h[1]) for h in await _historico(db)] == [(83955, 12)]
