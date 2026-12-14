@@ -199,6 +199,30 @@ async function principal() {
     const total = sep.semConta.length + [...sep.porConta.values(), ...sep.porRede.values(), ...sep.porExterno.values()].reduce((s, x) => s + x.length, 0)
     assert.equal(total, lojas.length, 'cada loja vai para um lugar só')
 
+    // Achados da revisão (13/12): a Amazon só de e-mail ("amazon:vr": o servidor não liga a loja externa) vai para a
+    // conta VR pelo nome; o site sem caixa não engole a loja; a conta com 2 lojas clica na de mais não lidas; o Direct lido acende.
+    const amz = { chave: 'ext:amazon:vr', integration_id: '', externo_ref: 'amazon:vr', rede_social_id: '', store_info_id: '', plataforma: 'amazon', conta: 'VR', nao_lidas: 2, aguardando: 0, status: 'ok', motivo: null, apagada: false, parcial: false, direct: 0 }
+    const sepAmz = C.separarLojas([amz], RESUMO, SITES_EMAIL)
+    assert.deepEqual([...sepAmz.porConta.keys()], ['c-vr'], 'a Amazon só de e-mail fica debaixo da conta VR')
+    assert.equal(sepAmz.semConta.length, 0)
+    const porNome = C.contasPeloNome([{ id: 'a', account_name: 'X Y', plataforma: 'ml', arquivada: true }, { id: 'b', account_name: 'xy', plataforma: 'ml', arquivada: false }])
+    assert.equal(porNome('ml', 'X  y'), 'b', 'a ativa ganha da arquivada; sem espaços e sem maiúsculas (a régua do servidor)')
+    assert.equal(porNome('shopee', 'xy'), null)
+    assert.equal(porNome('ml', ''), null)
+    const lojaSite = { ...amz, chave: 'ext:site:x', externo_ref: 'site:x', plataforma: 'site', conta: 'x' }
+    const sepSite = C.separarLojas([lojaSite], { ...RESUMO, sites: [] }, [{ site: 'x', externo_ref: 'site:x', nome: 'x', pastas: [], status: 'liga', caixas: [], grupos: {} }])
+    assert.equal(sepSite.semConta.length, 1, 'o site sem caixa e sem linha: a loja vai para Sem conta (não some)')
+    const soEmail = C.integracoesSoDeEmail([{ integration_id: 'i-ns', store_info_id: null, plataforma: 'shopee', loja: 'JLAS', grupos: { envio: conta(3) } }, POR_LOJA[0]], CONTAS, new Set(['i-mq']))
+    assert.deepEqual([...soEmail.entries()].map(([k, v]) => [k, [...v]]), [['c-sh', ['i-ns']]], 'a integração sem chat com e-mail: a conta pelo nome')
+    const velha = { ...amz, chave: 'i-old', integration_id: 'i-old', externo_ref: '', plataforma: 'ml', nao_lidas: 1 }
+    const nova = { ...velha, chave: 'i-new', integration_id: 'i-new', nao_lidas: 3 }
+    assert.equal(C.alvoDasLojas([velha, nova]).integration_id, 'i-new', 'o clique vai à loja de mais mensagens não lidas')
+    assert.equal(C.alvoDasLojas([{ ...velha, nao_lidas: 3, apagada: true }, nova]).integration_id, 'i-new', 'empate: a que está sendo lida')
+    assert.equal(C.alvoDasLojas([velha]).integration_id, 'i-old')
+    const ig = C.lojasDoResumo({ ...RESUMO, canais: [], lojas: [{ integration_id: null, rede_social_id: 'r-ig-ch', plataforma: 'instagram', conta: 'charlots', aguardando: 0, vencidas: 0, nao_lidas_duoke: 0, status_canal: 'sem_escopo', direct_aguardando: 0, direct_total: 5 }] })
+    assert.equal(ig[0].apagada, false, 'Direct lido (nenhum esperando): a linha fica acesa, como na barra de hoje')
+    assert.equal(ig[0].parcial, true)
+
     // Os e-mails da conta: a integração e a ficha somam; a pasta abre pela entrada com mais e-mails.
     const ent = C.entradasDeEmail(POR_LOJA, 'c-mq', new Set(['i-mq']))
     assert.equal(ent.length, 2)
@@ -258,6 +282,14 @@ async function principal() {
     assert.match(sem, /Loja sem cadastro/)
     assert.match(sem, /locagil/, 'o Instagram da marca sem a flag não some: vai para Sem conta')
     assert.match(sem, /Órfã/)
+    // A integração sem chat com e-mail vai para a conta dela (pelo nome), não para "Sem conta".
+    html = await renderizar('../components/AtendimentoCaixaOrigens.vue', base({ emailsAbertos: ['conta:c-sh'], emails: [...POR_LOJA, { integration_id: 'i-ns', store_info_id: null, plataforma: 'shopee', loja: 'JLAS', alias: 'na_ponte', emails_30d: 3, grupos: { envio: conta(3) } }] }))
+    const linhaSh = html.slice(html.indexOf('data-linha="conta:c-sh"'), html.indexOf('data-linha="conta:c-sh"') + 1500)
+    assert.match(linhaSh, /data-icone="ChevronRight"/, 'a conta jlas da Shopee (sem chat) abre os e-mails da integração dela')
+    const pastasSh = html.slice(html.indexOf('data-emails-loja="conta:c-sh"'))
+    assert.ok(html.includes('data-emails-loja="conta:c-sh"'))
+    assert.deepEqual([...pastasSh.matchAll(/data-email-numero[^>]*>([^<]*)</g)].map((m) => m[1]).slice(0, 4), ['0', '0', '3', '0'])
+    assert.doesNotMatch(html, /email:i:i-ns/, 'e não aparece de novo em "Sem conta"')
 
     // As pastas MARCADAS debaixo da conta (aberta): o nome exato, na ordem da API, 0 quando não tem.
     html = await renderizar('../components/AtendimentoCaixaOrigens.vue', base({ emailsAbertos: ['conta:c-mq'] }))

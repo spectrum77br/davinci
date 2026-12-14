@@ -201,6 +201,7 @@ export type LojaDaCaixa = {
   apagada: boolean
   parcial: boolean
   direct: number
+  direct_total?: number
 }
 export function lojasDoResumo(r: ResumoPorOrigem | null | undefined): LojaDaCaixa[] {
   if (!r) return []
@@ -232,6 +233,7 @@ export function lojasDoResumo(r: ResumoPorOrigem | null | undefined): LojaDaCaix
       apagada: false,
       parcial: false,
       direct: Number(l.direct_aguardando) || 0,
+      direct_total: Number(l.direct_total) || 0,
     })
   }
   for (const c of r.canais || []) {
@@ -247,7 +249,8 @@ export function lojasDoResumo(r: ResumoPorOrigem | null | undefined): LojaDaCaix
     l.status = statusCanalCodigo(l.status)
     l.apagada = leituraParada(l.status) || (sts.length ? sts.every((s) => semLeitura(s)) : semLeitura(l.status))
     l.parcial = !l.apagada && (semLeitura(l.status) || sts.some((s) => semLeitura(s)))
-    if (l.apagada && l.rede_social_id && l.direct > 0) {
+    // A mesma regra da barra de hoje (AtendimentoLojas): com Direct, esperando OU lido, a linha fica acesa.
+    if (l.apagada && l.rede_social_id && (l.direct > 0 || (l.direct_total || 0) > 0)) {
       l.apagada = false
       l.parcial = true
     }
@@ -258,21 +261,53 @@ export function lojasDoResumo(r: ResumoPorOrigem | null | undefined): LojaDaCaix
 // Para onde vai cada loja: a conta (store_info_id), uma rede, um site ou um número do Zap; o resto é
 // "Sem conta". Nenhuma loja se perde (cada uma vai para um lugar só).
 export type LojasSeparadas = { porConta: Map<string, LojaDaCaixa[]>; porRede: Map<string, LojaDaCaixa[]>; porExterno: Map<string, LojaDaCaixa[]>; semConta: LojaDaCaixa[] }
+
+// A conta pelo nome (a régua do servidor, `resumo_origens.ligar_lojas`): plataforma + nome sem espaços
+// e minúsculo; a ativa ganha da arquivada quando o nome repete. Para o que o servidor não liga: a
+// Amazon só de e-mail ("amazon:<tag>") e o e-mail de integração sem chat no DaVinci.
+const nomeDaConta = (s: string | null | undefined) => (s || '').split(/\s+/).join('').toLowerCase()
+export function contasPeloNome(contas: readonly ContaDoResumo[] | null | undefined): (plataforma: string | null | undefined, nome: string | null | undefined) => string | null {
+  const m = new Map<string, string>()
+  for (const c of [...(contas || [])].sort((a, b) => Number(!a.arquivada) - Number(!b.arquivada))) {
+    const nome = nomeDaConta(c.account_name)
+    if (nome) m.set(`${(c.plataforma || '').trim().toLowerCase()}|${nome}`, c.id)
+  }
+  return (plataforma, nome) => (nomeDaConta(nome) ? m.get(`${(plataforma || '').trim().toLowerCase()}|${nomeDaConta(nome)}`) || null : null)
+}
+
 export function separarLojas(lojas: readonly LojaDaCaixa[], r: ResumoPorOrigem | null | undefined, sitesEmail: readonly SiteDaBarra[] = []): LojasSeparadas {
   const contas = new Set((r?.contas || []).map((c) => c.id))
+  const contaPeloNome = contasPeloNome(r?.contas)
   const redes = new Set((r?.redes || []).flatMap((x) => [x.rede_social_id, ...(x.rede_social_ids || [])]).filter((x): x is string => !!x))
+  // Só o site que vira linha (o de `sites_na_barra` sem caixa não vira linha: a loja dele vai para "Sem conta").
   const externos = new Set([
     ...(r?.sites || []).map((s) => s.externo_ref),
     ...(r?.whatsapp || []).map((z) => z.externo_ref),
-    ...sitesEmail.map((s) => s.externo_ref),
+    ...sitesEmail.filter((s) => Array.isArray(s?.caixas) && s.caixas.length > 0).map((s) => s.externo_ref),
   ].filter((x): x is string => !!x))
   const saida: LojasSeparadas = { porConta: new Map(), porRede: new Map(), porExterno: new Map(), semConta: [] }
   const por = (m: Map<string, LojaDaCaixa[]>, k: string, l: LojaDaCaixa) => m.set(k, [...(m.get(k) || []), l])
   for (const l of lojas) {
-    if (l.store_info_id && contas.has(l.store_info_id) && !l.externo_ref && !l.rede_social_id) por(saida.porConta, l.store_info_id, l)
-    else if (l.rede_social_id && redes.has(l.rede_social_id)) por(saida.porRede, l.rede_social_id, l)
+    if (l.rede_social_id && redes.has(l.rede_social_id)) por(saida.porRede, l.rede_social_id, l)
     else if (l.externo_ref && externos.has(l.externo_ref)) por(saida.porExterno, l.externo_ref, l)
-    else saida.semConta.push(l)
+    else if (l.store_info_id && contas.has(l.store_info_id) && !l.rede_social_id) por(saida.porConta, l.store_info_id, l)
+    else {
+      const id = l.externo_ref && !l.rede_social_id && !l.store_info_id ? contaPeloNome(l.plataforma, l.conta) : null
+      if (id) por(saida.porConta, id, l)
+      else saida.semConta.push(l)
+    }
+  }
+  return saida
+}
+
+// 2) As integrações SEM loja no /resumo (sem chat no DaVinci) que têm e-mail: a conta pelo nome.
+export function integracoesSoDeEmail(porLoja: readonly EmailsDaLoja[] | null | undefined, contas: readonly ContaDoResumo[] | null | undefined, comLinha: ReadonlySet<string>): Map<string, Set<string>> {
+  const contaPeloNome = contasPeloNome(contas)
+  const saida = new Map<string, Set<string>>()
+  for (const e of porLoja || []) {
+    if (!e.integration_id || comLinha.has(e.integration_id)) continue
+    const id = contaPeloNome(e.plataforma, e.loja)
+    if (id) saida.set(id, new Set([...(saida.get(id) || []), e.integration_id]))
   }
   return saida
 }
@@ -350,7 +385,12 @@ export function alvoAceso(f: FiltrosLista, alvo: Alvo): boolean {
 // A loja da linha (a da conta, da rede, do site ou do Zap) → o alvo do clique: a integração; o
 // site/rede/Zap pela origem; a loja do robô sem integração, a plataforma (como hoje).
 export function alvoDasLojas(lojas: readonly LojaDaCaixa[]): Alvo {
-  const l = lojas.find((x) => x.integration_id) || lojas[0]
+  // Conta com mais de uma loja: a de mais mensagens não lidas (empate: a que está sendo lida, depois a
+  // primeira) — o clique leva para onde está o número.
+  const comId = lojas.filter((x) => x.integration_id)
+  const l = (comId.length > 1
+    ? [...comId].sort((a, b) => (b.nao_lidas || 0) - (a.nao_lidas || 0) || Number(a.apagada) - Number(b.apagada))[0]
+    : comId[0]) || lojas[0]
   if (!l) return null
   if (l.integration_id) return { integration_id: l.integration_id, plataforma: l.plataforma }
   if (l.rede_social_id) return { rede_social_id: l.rede_social_id, plataforma: l.plataforma }
@@ -396,6 +436,8 @@ const pastas = computed(() => gruposDaBarra(props.gruposEmail))
 const dias = computed(() => Number(props.diasEmail) || 30)
 const lojas = computed(() => lojasDoResumo(r.value))
 const separadas = computed(() => separarLojas(lojas.value, r.value, props.sitesEmail || []))
+// As integrações sem chat no DaVinci que têm e-mail, ligadas à conta pelo nome (conta id → integrações).
+const soEmail = computed(() => integracoesSoDeEmail(props.emails, r.value?.contas, new Set(lojas.value.map((l) => l.integration_id).filter(Boolean))))
 
 // Uma LINHA da coluna (conta, rede, site, número do Zap ou loja sem conta): um desenho só.
 type Linha = {
@@ -446,7 +488,7 @@ function tituloDeLojas(base: string, ls: readonly LojaDaCaixa[], extra: string[]
       const info = statusCanalInfo(st.status)
       partes.push(info ? `${info.label}: ${info.hint}` : st.status)
     } else if (st.parcial) partes.push(st.motivo ? `Atenção — ${st.motivo}` : 'Atenção: um dos canais desta conta não está sendo lido')
-    if (ls.filter((l) => l.integration_id).length > 1) partes.push(`Junta ${ls.length} lojas do Atendimento; o clique mostra a primeira`)
+    if (ls.filter((l) => l.integration_id).length > 1) partes.push(`Junta ${ls.length} lojas do Atendimento; o clique mostra a de mais mensagens não lidas`)
   }
   return partes.join('\n')
 }
@@ -463,7 +505,7 @@ const blocosMontados = computed<Bloco[]>(() => {
       for (const c of contas) {
         const ls = sep.porConta.get(c.id) || []
         const st = statusDe(ls)
-        const integracoes = new Set(ls.map((l) => l.integration_id).filter(Boolean))
+        const integracoes = new Set([...ls.map((l) => l.integration_id).filter(Boolean), ...(soEmail.value.get(c.id) || [])])
         const entradas = entradasDeEmail(props.emails, c.id, integracoes)
         const plataforma = (c.plataforma || '').trim().toLowerCase()
         const nome = (c.account_name || '').trim() || 'conta sem nome'
@@ -504,7 +546,7 @@ const blocosMontados = computed<Bloco[]>(() => {
         }
       })
       const usadas = new Set([...(res.contas || []).map((c) => c.id)])
-      const integracoesComLinha = new Set(lojas.value.map((l) => l.integration_id).filter(Boolean))
+      const integracoesComLinha = new Set([...lojas.value.map((l) => l.integration_id).filter(Boolean), ...[...soEmail.value.values()].flatMap((x) => [...x])])
       for (const e of props.emails || []) {
         const daConta = e.integration_id ? integracoesComLinha.has(e.integration_id) : !!e.store_info_id && usadas.has(e.store_info_id)
         if (daConta || !temEmailNasPastas(e, pastas.value)) continue
