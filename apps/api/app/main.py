@@ -68,6 +68,7 @@ from app.routers import faturamento as faturamento_router
 from app.routers import conciliacao as conciliacao_router
 from app.routers import financeiro_agentes as financeiro_agentes_router
 from app.routers import financeiro_contas as financeiro_contas_router
+from app.routers import financeiro_regras as financeiro_regras_router
 from app.routers import historico as historico_router
 from app.routers import financeiro as financeiro_router
 from app.routers import flex as flex_router
@@ -117,6 +118,7 @@ from app.routers import pedido_expedicao as pedido_expedicao_router
 from app.routers import pedido_cortes as pedido_cortes_router
 from app.routers import pedido_reembolso as pedido_reembolso_router
 from app.routers import pedido_reembolsos as pedido_reembolsos_router
+from app.routers import manutencao_financeiro as manutencao_financeiro_router
 from app.routers import pedido_manutencao as pedido_manutencao_router
 from app.routers import pedidos_consulta as pedidos_consulta_router
 from app.routers import pedido_situacoes as pedido_situacoes_router
@@ -440,6 +442,8 @@ app.include_router(pedido_reembolsos_router.router)
 # M-694 (10/12/2026): a subaba Manutenção do Pedidos (a lista e o Técnico, Serviço e Valor
 # do lançamento).
 app.include_router(pedido_manutencao_router.router)
+# M-865 (14/12/2026): o botão Financeiro da Manutenção (uma conta a pagar com as peças marcadas).
+app.include_router(manutencao_financeiro_router.router)
 app.include_router(pedidos_consulta_router.router)
 app.include_router(pedido_frete_router.router)
 app.include_router(garantias_router.router)
@@ -447,6 +451,7 @@ app.include_router(garantias_router.router)
 garantias_router.mascarar_query_no_access_log()
 app.include_router(financeiro_agentes_router.router)
 app.include_router(financeiro_contas_router.router)
+app.include_router(financeiro_regras_router.router)
 app.include_router(automacoes_router.router)
 app.include_router(logistica_router.router)
 # M-368: a conferência da tag por conta do Flex; antes das rotas de /api/flex.

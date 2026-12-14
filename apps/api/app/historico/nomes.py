@@ -212,6 +212,7 @@ API: dict[str, str] = {
     "/api/financeiro/contas": "Financeiro › Contas",
     "/api/financeiro/contas/pagar": "Financeiro › Contas › Pagar",
     "/api/financeiro/contas/receber": "Financeiro › Contas › Receber",
+    "/api/financeiro/regras": "Financeiro › Regras",
     "/api/financeiro/valuation": "Valuation",
     "/api/financeiro/consorcio": "Consórcio",
     "/api/financeiro/suprimentos": "Certificações",
@@ -659,6 +660,13 @@ ACOES: dict[tuple[str, str], str] = {
         "POST",
         "/api/pedidos-venda/manutencao/{lancamento_id}/finalizar",
     ): "finalizou a manutenção (Pedidos)",
+    # M-865 (14/12/2026): o botão Financeiro da Manutenção. A conta e as peças vêm do gatilho, nas
+    # linhas de `financeiro_contas` e da `devolutions`; a regra, na de `configuracoes_seguras`.
+    (
+        "POST",
+        "/api/pedidos-venda/manutencao/financeiro",
+    ): "lançou uma conta a pagar das manutenções (Pedidos › Manutenção)",
+    ("PUT", "/api/financeiro/regras/{tabela}"): "mudou a regra do Financeiro de uma tabela",
     # M-748 a M-751 (11/12/2026): a subaba Pedidos › Reembolsos e a janela "Reembolsos do pedido".
     # O antes e o depois vêm do gatilho, nas linhas de `reembolsos` e de `financeiro_contas`.
     ("POST", "/api/pedidos-venda/reembolsos"): "incluiu um reembolso (Pedidos › Reembolsos)",
@@ -760,6 +768,8 @@ ROTAS_DE_ROBO: set[tuple[str, str]] = {
     ("POST", "/api/nfse/previa"),
     # Conciliação (19/11/2026): a prévia do rateio só calcula as partes, não grava nada.
     ("POST", "/api/conciliacao/rateios/previa"),
+    # M-865 (14/12/2026): a prévia da janela Financeiro só faz a conta das peças marcadas.
+    ("POST", "/api/pedidos-venda/manutencao/financeiro/previa"),
     # M-814 (13/12/2026): a tela chama sozinha ao abrir a aba Anúncios (e quase sempre o servidor
     # recusa: chave desligada, sem permissão, recente ou ocupado) — não é ação da pessoa.
     ("POST", "/api/anuncios/vincular-ao-abrir"),
