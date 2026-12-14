@@ -1086,6 +1086,11 @@ async def _dar_entrada(
     await _trava_do_pedido(session, row.pedido_bling)
     await session.flush()
     await session.refresh(row, with_for_update=True)
+    if dsr.status_estoque(row) == dsr.ESTOQUE_OK:
+        # Outro clique (outra aba) terminou a entrada e a peça enquanto este esperava a trava:
+        # vale o dele, nada é escrito por cima (as chaves do Estoque são as mesmas: nada dobrou).
+        await session.commit()
+        return await _estado(session, row, ctx)
     agora = datetime.now(UTC)
     row.estoque_tentativa_at = agora
     if erro is not None:
