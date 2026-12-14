@@ -485,6 +485,41 @@ async def test_numero_repetido_de_outro_ano_nao_pega_as_pecas(
     assert chamadas == [(dp.PERDIMENTO, dp.PROBLEMAS)]
 
 
+async def test_resolver_do_painel_de_devolucoes_recusa_pedido_com_pecas(
+    cena, quadro, client, db, monkeypatch
+):
+    """Conferência no ar da B (coordenadora, 14/12): a trava está em `mudar_situacao_manual`, mas
+    nenhum teste passava pela rota. POST /api/devolucoes-painel/{pedido}/resolver com outra
+    situação num pedido salvo pela B: 409 lancada_em_pedidos, o Bling não é chamado e nada muda."""
+    from app.models import DevolucaoRastreio
+    from app.routers import devolutions as antigo
+
+    numero = await _shopee_salvo(cena, client)
+    chamadas = []
+
+    async def _bling(*a, **k):
+        chamadas.append(("cliente", a, k))
+        raise AssertionError("o Bling não pode ser chamado")
+
+    async def _desvio(*a, **k):
+        chamadas.append(("desvio", a, k))
+        raise AssertionError("o Bling não pode ser chamado")
+
+    monkeypatch.setattr(antigo, "_get_bling_client", _bling)
+    monkeypatch.setattr(antigo, "mudar_situacao_com_desvio", _desvio)
+    _login(client, cena.harry)
+    r = await client.post(
+        f"/api/devolucoes-painel/{numero}/resolver",
+        json={"como_terminou": "Resolvido na mão", "situacao_id": dp.RESOLVIDO},
+    )
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "lancada_em_pedidos"
+    assert chamadas == []
+    assert await _situacao(db, numero) == str(dp.PERDIMENTO)
+    rastreio = await db.get(DevolucaoRastreio, numero)
+    assert rastreio is None or rastreio.resolvido_at is None  # não ficou resolvido
+
+
 async def test_todas_confere_a_transicao_de_cada_peca_e_os_motivos(
     cena, quadro, client, db, monkeypatch
 ):
