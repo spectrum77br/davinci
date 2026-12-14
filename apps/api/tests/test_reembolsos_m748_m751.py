@@ -207,6 +207,18 @@ async def test_0615_desce_e_sobe(db):
     assert await tem_coluna()
     # A coluna que a 0634 (M-833) acrescenta depois na corrente: sem ela o modelo não grava.
     await db.execute(text(f'ALTER TABLE "{schema}".reembolsos ADD COLUMN situacao_id bigint'))
+    # E o CHECK da origem como a 0636 (M-835) deixa: com "chamado" (as linhas que o chamado
+    # reembolsado cria); sem ele, os testes da cobrança que rodam depois deste não gravam.
+    await db.execute(
+        text(f'ALTER TABLE "{schema}".reembolsos DROP CONSTRAINT ck_reembolsos_origem_valida')
+    )
+    await db.execute(
+        text(
+            f'ALTER TABLE "{schema}".reembolsos ADD CONSTRAINT ck_reembolsos_origem_valida'
+            " CHECK (origem IN ('tela', 'migrado', 'manutencao', 'garantia', 'automatico',"
+            " 'chamado'))"
+        )
+    )
     await db.commit()
     indices = {
         i

@@ -18,7 +18,7 @@ As linhas que existem ficam como estão (NULL; nenhuma origem muda).
 DOWNGRADE: tira as duas colunas e volta o CHECK (só se não houver linha com origem 'chamado').
 
 Revision ID: 0636_chamados_valor_cobrado
-Revises: 0632_pricing_tarefas_juridico
+Revises: 0635_devolucao_pecas
 Create Date: 2026-12-13
 """
 
@@ -30,7 +30,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "0636_chamados_valor_cobrado"
-down_revision: str | None = "0632_pricing_tarefas_juridico"
+down_revision: str | None = "0635_devolucao_pecas"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

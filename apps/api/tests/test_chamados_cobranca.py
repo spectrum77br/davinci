@@ -979,3 +979,20 @@ async def test_com_a_b_pedido_em_dobro_conta_as_pecas_dos_dois(db, make_user, ch
         r1["chamado_id"],
         65.0,
     )
+
+
+@_COM_A_B
+async def test_com_a_b_numero_repetido_de_outro_ano_nao_entra(db, make_user, chave):
+    """O nº do pedido se repete entre anos: as peças de OUTRO pedido do Bling com o mesmo número
+    não entram na cobrança deste (`peca_bling_id`, como a B)."""
+    chave(False)
+    await _loja(db, make_user, "shopee", "atlas")
+    velha = _peca("2512010VELHO", "a004.pi", "Relógio", situacao=cc.SIT_PERDIMENTO, custo="65")
+    nova = _peca(SHOPEE, "dg060.pi", "Smartwatch", situacao=cc.SIT_MANUTENCAO, servicos=[LIMPEZA])
+    velha.pedido_bling, velha.peca_bling_id = "313900", 111
+    nova.pedido_bling, nova.peca_bling_id = "313900", 222
+    db.add_all([velha, nova])
+    await db.commit()
+    r = await cc.depois_de_gravar(db, "313900", pecas=[nova], motivo="salvar")
+    await db.commit()
+    assert (r["valor"], r["texto"]) == (30.0, "Limpeza R$ 30,00 (dg060) = R$ 30,00")

@@ -521,14 +521,26 @@ async def pecas_do_pedido(
     (`peca_situacao_id` não nulo; a linha antiga segue a regra antiga)."""
     vistas = {d.id for d in pecas}
     out = list(pecas)
-    coluna = getattr(Devolution, "peca_situacao_id", None)
-    if coluna is None or not (numero or "").strip():
+    if not (numero or "").strip():
         return out
+    coluna = Devolution.peca_situacao_id
+    # O número se repete entre anos: só as peças DESTE pedido do Bling (como a B,
+    # devolucao_pecas.situacao_pelas_pecas; a linha antiga adotada pela F, sem ele, vale pelo nº).
+    bling_id = next((int(d.peca_bling_id) for d in pecas if d.peca_bling_id is not None), None)
+    do_pedido = (
+        or_(Devolution.peca_bling_id.is_(None), Devolution.peca_bling_id == bling_id)
+        if bling_id is not None
+        else coluna.is_not(None)
+    )
     ordem = (Devolution.created_at, Devolution.sku, Devolution.id)
     resto = (
         await session.execute(
             select(Devolution)
-            .where(func.btrim(Devolution.pedido_bling) == numero.strip(), coluna.is_not(None))
+            .where(
+                func.btrim(Devolution.pedido_bling) == numero.strip(),
+                coluna.is_not(None),
+                do_pedido,
+            )
             .order_by(*ordem)
         )
     ).scalars()
@@ -804,7 +816,6 @@ async def reembolsar(
         session, _txt(ch.pedido_marketplace) or _txt(ch.pedido_bling)
     )
     centros = await reembolsos_svc.centros_do_pedido(session, pedido) if pedido else []
-    situacoes = getattr(reembolsos_svc, "SITUACOES_DO_REEMBOLSO", None)
     mudou = 0
     for item, valor, ref in zip(itens, partes, refs, strict=True):
         linha = ja.get(ref)
@@ -838,9 +849,8 @@ async def reembolsar(
             "origem": ORIGEM_CHAMADO,
             "origem_ref": ref,
         }
-        if hasattr(Reembolso, "situacao_id"):  # parte G (M-833): só as 5 da lista dela
-            sit = item.get("situacao_id")
-            dados["situacao_id"] = sit if situacoes is None or sit in situacoes else None
+        sit = item.get("situacao_id")  # a Situação da G (M-833): só as 5 da lista dela
+        dados["situacao_id"] = sit if sit in reembolsos_svc.SITUACOES_DO_REEMBOLSO else None
         try:
             # Duas gravações ao mesmo tempo (o Valor e a leitura da plataforma): a 2ª acha a
             # linha pela origem_ref única e não cria outra (nem derruba quem chamou).

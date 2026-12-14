@@ -260,9 +260,13 @@ async def depois_de_gravar(
 ) -> Any:
     """GANCHO da parte C (M-835): abrir, refazer ou encerrar o chamado do pedido pelo
     `peca_valor_cobrar` das peças. Chamado DEPOIS de gravar as peças e a situação, na MESMA
-    transação, antes do commit. Exceção aqui = rollback (nada gravado). Hoje não faz nada."""
-    del session, numero, pecas, motivo
-    return None
+    transação, antes do commit. Exceção aqui = rollback (nada gravado). M-835: a C
+    (chamados_cobranca) não deixa escapar exceção dela (SAVEPOINT; a resposta avisa)."""
+    from app.services import chamados_cobranca
+
+    return await chamados_cobranca.depois_de_gravar(
+        session, numero, pecas=list(pecas), motivo=motivo
+    )
 
 
 # ------------------------------------------------------------------ o pedido e as peças
