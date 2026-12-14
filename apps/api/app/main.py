@@ -112,6 +112,7 @@ from app.routers import plataformas as plataformas_router
 from app.routers import pedido_alteracoes as pedido_alteracoes_router
 from app.routers import pedido_frete as pedido_frete_router
 from app.routers import pedido_logistica as pedido_logistica_router
+from app.routers import melhor_envio_envios as melhor_envio_envios_router
 from app.routers import pedido_expedicao as pedido_expedicao_router
 from app.routers import pedido_cortes as pedido_cortes_router
 from app.routers import pedido_reembolso as pedido_reembolso_router
@@ -426,6 +427,8 @@ app.include_router(pedido_devolucao_router.router)
 app.include_router(pedido_alteracoes_router.router)
 # 01/12/2026: o status na plataforma, o envio e a localização no Pedidos 2 (lê a Logística).
 app.include_router(pedido_logistica_router.router)
+# 13/12/2026: Pedidos › Envios Melhor Envio (a etiqueta do envio próprio pela API do Melhor Envio).
+app.include_router(melhor_envio_envios_router.router)
 # 08/12/2026: etiqueta, impressão, horário de corte e vídeos no Pedidos 2 (lê o Controle de Estoque
 # e a Devolução).
 app.include_router(pedido_expedicao_router.router)

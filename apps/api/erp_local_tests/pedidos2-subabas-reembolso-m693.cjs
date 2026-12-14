@@ -78,10 +78,10 @@ test('M-693 + M-792: the title is "Pedidos" (menu too), the phrase under it is g
  assert.equal(d.querySelector('[data-menu-target="orders"]').textContent,'Pedidos','Vendas › Gestão › Pedidos');
  assert.doesNotMatch(d.body.textContent,/Pedidos de venda/);
  assert.equal(d.querySelector('[data-pv-dica],.pv-dica'),null);assert.doesNotMatch(d.getElementById('content').textContent,/Clique no pedido/);
- // As subabas: só os nomes, na ordem fixa (M-792: Gerente | Logística | Manutenção | Pedidos | Reembolsos; o ERP sem o
+ // As subabas: só os nomes, na ordem fixa (M-792: Gerente | Envios Melhor Envio | Logística | Manutenção | Pedidos | Reembolsos; o ERP sem o
  // portão não tem o Gerente; a Logística, M-794, aparece no Pedidos inteiro), a Pedidos ligada; logo antes da barra, no
  // topo da lista.
- assert.deepEqual(e.subabas(),[['Logística',false,'false'],['Manutenção',false,'false'],['Pedidos',true,'true'],['Reembolsos',false,'false']]);
+ assert.deepEqual(e.subabas(),[['Envios Melhor Envio',false,'false'],['Logística',false,'false'],['Manutenção',false,'false'],['Pedidos',true,'true'],['Reembolsos',false,'false']]);
  const fila=d.getElementById('pv-subabas');
  assert.equal(fila.getAttribute('role'),'tablist');assert.equal(d.querySelector('.pv-list').firstElementChild,fila);assert.equal(fila.nextElementSibling,d.getElementById('pv-bar'));
  assert.ok(d.querySelector('table.pv-grid'),'a Pedidos é a lista de sempre');
@@ -100,7 +100,7 @@ test('M-693 + M-792: the title is "Pedidos" (menu too), the phrase under it is g
 test('M-693 + M-792: Manutenção shows its own list (M-694: its bar and its one DaVinci reading; the Pedidos list, bar and readings stay with Pedidos); back by the subtab; the browser back returns to the subtab before; the menu entries open on the entry subtab (Vendas › Gestão, the DaVinci frame on re-entry) and the "V 310306" of stock goes straight to Pedidos',async()=>{
  const e=await setup({davinci:true}),d=e.d,listas=e.lists().length,leituras=e.f.calls.length;
  e.aba('manutencao');await settle();
- assert.deepEqual(e.subabas(),[['Logística',false,'false'],['Manutenção',true,'true'],['Pedidos',false,'false'],['Reembolsos',false,'false']]);
+ assert.deepEqual(e.subabas(),[['Envios Melhor Envio',false,'false'],['Logística',false,'false'],['Manutenção',true,'true'],['Pedidos',false,'false'],['Reembolsos',false,'false']]);
  // M-694 (10/12/2026): no lugar do aviso, a lista da Manutenção, com a barra dela logo depois das subabas; nada
  // da lista da Pedidos (nem a barra, nem as linhas).
  assert.equal(d.querySelector('[data-pv-manutencao-espera]'),null);assert.ok(d.querySelector('table[data-pm-grid]'));
@@ -118,7 +118,7 @@ test('M-693 + M-792: Manutenção shows its own list (M-694: its bar and its one
  const volta=new Promise(r=>e.w.addEventListener('popstate',()=>setTimeout(r,0),{once:true}));e.w.history.back();await volta;await settle();
  assert.equal(e.ligada(),'Manutenção','o passo de antes');
  // M-792: Vendas › Gestão › Pedidos: a subaba de ENTRADA (o Gerente; sem ele, a 1ª que a pessoa vê: aqui, sem o
- // portão do DaVinci, a Logística, M-794). Da Pedidos, volta para ela.
+ // portão do DaVinci, a Logística, M-794; a Envios Melhor Envio, 13/12/2026, nunca é a de entrada). Da Pedidos, volta para ela.
  d.querySelector('[data-menu-target="orders"]').click();await settle();
  assert.equal(e.ligada(),'Logística');assert.ok(d.querySelector('table[data-pl-grid]'));
  // O DaVinci guarda o quadro carregado; ao entrar de novo em Pedidos pelo menu dele, a moldura avisa: a de entrada.

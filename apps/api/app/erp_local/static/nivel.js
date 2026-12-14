@@ -76,6 +76,25 @@ const erpRotaDeAnuncios=c=>ERP_ROTAS_ANUNCIOS.includes(c)||ERP_ROTAS_ANUNCIOS_RE
 // Tirar produto (routers/pedido_alteracoes). Nada do ERP.
 const ERP_ROTAS_PEDIDO_PRODUTOS_RE=/^\/api\/pedidos-venda\/[0-9]{1,20}\/(?:alteracoes|produtos-com-estoque|trocar-produto|incluir-produto|tirar-produto)$/;
 const erpRotaDePedidoProdutos=c=>c==='/api/pedidos-consulta/resumo'||ERP_ROTAS_PEDIDO_PRODUTOS_RE.test(c);
+// 13/12/2026 (dono: a subaba Envios Melhor Envio da tela Pedidos, pedidos2-melhor-envio.js): só para quem abre a
+// Pedidos e tem a linha "Pedidos — Envios Melhor Envio" dos grupos. LER (GET) com "ver": a lista, o formulário de um
+// pedido e o remetente padrão. GRAVAR com "editar": o formulário (PUT …/<pedido>), o remetente padrão (PUT …/remetente)
+// e as etapas cotar, autorizar, carrinho, gerar, imprimir e rastreio; comprar, com a linha "comprar" (gasta o saldo);
+// cancelar, com "excluir". O DaVinci confere tudo de novo (routers/melhor_envio_envios.py).
+const ERP_ROTA_ME='/api/pedidos-venda/melhor-envio';
+const ERP_ROTA_ME_RE=/^\/api\/pedidos-venda\/melhor-envio\/(?:remetente|[0-9]{1,20})(?:\/(cotar|autorizar|carrinho|comprar|gerar|imprimir|rastreio|cancelar))?$/;
+const erpRotaDeMelhorEnvio=(c,metodo)=>{
+ if(erpPessoa?.pedidos!==true||erpPessoa?.melhorEnvio!==true)return false;
+ const m=String(metodo||'GET').toUpperCase();
+ if(c===ERP_ROTA_ME)return m==='GET';
+ const r=ERP_ROTA_ME_RE.exec(c);if(!r)return false;
+ if(m==='GET')return !r[1];
+ if(m==='PUT')return !r[1]&&erpPessoa?.melhorEnvioEdita===true;
+ if(m!=='POST'||!r[1]||c.includes('/remetente/'))return false;
+ if(r[1]==='comprar')return erpPessoa?.melhorEnvioCompra===true;
+ if(r[1]==='cancelar')return erpPessoa?.melhorEnvioExclui===true;
+ return erpPessoa?.melhorEnvioEdita===true;
+};
 const erpAtrasDoPortao=()=>document.body?.dataset?.erpPortao==='1';
 // null = ainda lendo o /me; 'completo' | 'movimentacao' | 'nenhum'.
 let erpNivel=erpAtrasDoPortao()?null:'completo';
@@ -98,7 +117,7 @@ const erpBarrados=[];
  const real=window.fetch.bind(window);
  const caminho=url=>{try{return new URL(String(url?.url??url),location.href).pathname;}catch(_){return '';}};
  const metodoDe=(url,options)=>options?.method||url?.method||'GET';
- const pode=(nivel,c,metodo,url,options)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c,metodo,url,options));
+ const pode=(nivel,c,metodo,url,options)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c,metodo,url,options)||erpRotaDeMelhorEnvio(c,metodo));
  const barrar=c=>{erpBarrados.push(c);return Promise.reject(new TypeError('Fora do acesso desta tela.'));};
  window.fetch=function(url,options){
   const c=caminho(url);
@@ -123,6 +142,11 @@ const erpBarrados=[];
 // ("fake."), as outras pelo nome ("mala").
 const ERP_TAGS_SUFIXO=['ci','pi','ra','sa','sp','us','cd'],ERP_TAGS_PREFIXO=['fake'],ERP_TAGS_NOME=['mala','eletro','insumos'];
 const erpTagTexto=t=>ERP_TAGS_SUFIXO.includes(t)?`.${t}`:ERP_TAGS_PREFIXO.includes(t)?`${t}.`:t;
+function erpMelhorEnvioDe(me){
+ const adm=me?.role==='admin',c=me?.permissions?.melhor_envio||{},k=me?.permissions?.melhor_envio_comprar||{};
+ const ver=adm||c.view===true||c.edit===true||c.delete===true,exclui=adm||c.delete===true,edita=exclui||c.edit===true;
+ return {melhorEnvio:ver,melhorEnvioEdita:ver&&edita,melhorEnvioExclui:ver&&exclui,melhorEnvioCompra:ver&&(adm||k.edit===true||k.delete===true)};
+}
 function erpPessoaDe(me){
  const validas=[...ERP_TAGS_SUFIXO,...ERP_TAGS_PREFIXO,...ERP_TAGS_NOME];
  const tags=[...new Set((Array.isArray(me?.stock_tags)?me.stock_tags:[]).filter(t=>typeof t==='string').map(t=>t.trim().toLowerCase()).filter(t=>validas.includes(t)))];
@@ -147,6 +171,10 @@ function erpPessoaDe(me){
   // subaba não aparece; no Pedidos inteiro ela aparece sempre e, sem "editar", só lê.
   logistica:me?.role==='admin'||me?.permissions?.logistica?.view===true,
   logisticaEdita:me?.role==='admin'||me?.permissions?.logistica?.view===true&&me?.permissions?.logistica?.edit===true,
+  // 13/12/2026: a subaba Envios Melhor Envio da Pedidos (as linhas "Pedidos — Envios Melhor Envio" e "… comprar a
+  // etiqueta" do cadastro de grupos; o administrador sempre). "editar" e "excluir" valem com qualquer caixinha da
+  // linha marcada (como routers/melhor_envio_envios.pode); comprar precisa também da linha de cima.
+  ...erpMelhorEnvioDe(me),
   // M-718 (10/12/2026): a aba Estoque › Gerente (a regra é a do gerente.js, gerentePodeDe). M-823 (Eduardo
   // 12/12/2026): o Gerente é só do administrador (o ERP inteiro); no nível restrito ele não abre (gerente.js,
   // gerenteVisivel). Estas duas ficam só como informação do /me.

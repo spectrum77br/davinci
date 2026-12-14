@@ -300,6 +300,7 @@ from app.models.nf import (
     NfNota,
 )
 from app.models.configuracao_segura import ConfiguracaoSegura
+from app.models.melhor_envio import MelhorEnvioEnvio, MelhorEnvioRemetente
 from app.models.conciliacao import (
     ConciliacaoDia,
     ConciliacaoFretePago,
@@ -651,6 +652,8 @@ __all__ = [
     "ConciliacaoRateioParte",
     "ConciliacaoSync",
     "ConfiguracaoSegura",
+    "MelhorEnvioEnvio",
+    "MelhorEnvioRemetente",
     "OrganizarOculto",
     "OrganizarPrevia",
     "AcessoGrupo",

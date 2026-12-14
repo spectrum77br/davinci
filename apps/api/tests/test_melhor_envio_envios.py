@@ -1,0 +1,977 @@
+"""Pedidos › Envios Melhor Envio (13/12/2026): a etiqueta do envio próprio pela API do Melhor Envio
+(`routers/melhor_envio_envios.py`, `services/melhor_envio_fluxo.py`, migração 0645).
+
+NADA sai daqui: o Melhor Envio é um MockTransport do httpx (`fx.TRANSPORTE_DE_TESTE`) que anota cada
+chamada e responde como a documentação oficial (docs.melhorenvio.com.br) mostra. O ambiente é o
+sandbox com um token de mentira; o frete projetado da Tabela de Preços é trocado por um valor fixo
+(o cálculo dele tem os testes do confere-frete da NF).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import httpx
+import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.models import (
+    Base,
+    BlingNota,
+    BlingNotaEmitida,
+    BlingOrder,
+    Logistica,
+    MelhorEnvioEnvio,
+    MelhorEnvioRemetente,
+    SituacaoBling,
+    StoreInfo,
+    UserRole,
+)
+from app.services import acesso_grupos, erp_acesso, pedidos_consulta
+from app.services import melhor_envio as me
+from app.services import melhor_envio_fluxo as fx
+
+ROTA = "/api/pedidos-venda/melhor-envio"
+NUM = "312500"  # Amazon kia, envio próprio
+NUM_DBA = "312501"  # Amazon kia, DBA (Agência): não entra
+MK = "701-0952121-6741844"
+MK_DBA = "702-1752389-4434656"
+CHAVE = "35261267568697000172550010000026171000026170"
+ME_ID = "9a7c4c1e-1111-4222-8333-444455556666"
+SANDBOX = "https://sandbox.melhorenvio.com.br"
+_MIGRATION = Path(__file__).resolve().parents[1] / "alembic/versions/0645_melhor_envio_envios.py"
+
+REMETENTE = {
+    "name": "COMERCIAL TESTE LTDA",
+    "company_document": "67568697000172",
+    "state_register": "123456789110",
+    "phone": "11999990000",
+    "email": "envios@teste.com",
+    "postal_code": "01310100",
+    "address": "Av Paulista",
+    "number": "1000",
+    "complement": "",
+    "district": "Bela Vista",
+    "city": "São Paulo",
+    "state_abbr": "SP",
+}
+
+
+# ─── O Melhor Envio de mentira ───────────────────────────────────────────────────────────────────
+class MelhorEnvioFalso:
+    """Anota cada chamada e responde como a doc; `respostas[caminho] = (status, corpo)` troca."""
+
+    def __init__(self) -> None:
+        self.chamadas: list[tuple[str, str, dict, dict]] = []
+        self.respostas: dict[str, tuple[int, object]] = {}
+
+    def caminhos(self) -> list[str]:
+        return [c[1] for c in self.chamadas]
+
+    def corpo(self, caminho: str) -> dict:
+        return next(c[2] for c in self.chamadas if c[1] == caminho)
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        caminho = request.url.path
+        corpo = json.loads(request.content) if request.content else {}
+        self.chamadas.append((request.method, caminho, corpo, dict(request.headers)))
+        assert str(request.url).startswith(SANDBOX), "só o sandbox nos testes"
+        if caminho in self.respostas:
+            status, dados = self.respostas[caminho]
+            return httpx.Response(status, json=dados)
+        if caminho == "/api/v2/me/shipment/calculate":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": 2,
+                        "name": "SEDEX",
+                        "price": "29.90",
+                        "custom_price": "28.90",
+                        "delivery_time": 2,
+                        "custom_delivery_time": 3,
+                        "company": {"id": 1, "name": "Correios"},
+                    }
+                ],
+            )
+        if caminho == "/api/v2/me/cart":
+            return httpx.Response(
+                201,
+                json={
+                    "id": ME_ID,
+                    "protocol": "ORD-202612000001",
+                    "price": 28.9,
+                    "status": "pending",
+                },
+            )
+        if caminho == "/api/v2/me/shipment/checkout":
+            return httpx.Response(
+                200,
+                json={
+                    "purchase": {
+                        "id": "pur-1",
+                        "protocol": "PUR-1",
+                        "status": "paid",
+                        "orders": [{"id": ME_ID, "status": "released"}],
+                    }
+                },
+            )
+        if caminho == "/api/v2/me/shipment/generate":
+            return httpx.Response(
+                200, json={ME_ID: {"status": True, "message": "Envio gerado com sucesso"}}
+            )
+        if caminho == "/api/v2/me/shipment/print":
+            return httpx.Response(200, json={"url": f"{SANDBOX}/imprimir/abc123"})
+        if caminho == "/api/v2/me/shipment/tracking":
+            return httpx.Response(
+                200, json={ME_ID: {"id": ME_ID, "status": "posted", "tracking": "AD123456789BR"}}
+            )
+        if caminho == "/api/v2/me/shipment/cancel":
+            return httpx.Response(200, json={ME_ID: {"canceled": True}})
+        if caminho == f"/api/v2/me/cart/{ME_ID}" and request.method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(404, json={"message": "rota de mentira não conhecida"})
+
+
+@pytest.fixture(autouse=True)
+def sandbox(monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "melhor_envio_sandbox", True)
+    monkeypatch.setattr(s, "melhor_envio_token", "tok-sandbox-de-mentira")
+
+
+@pytest.fixture
+def me_falso(monkeypatch) -> MelhorEnvioFalso:
+    falso = MelhorEnvioFalso()
+    monkeypatch.setattr(fx, "TRANSPORTE_DE_TESTE", httpx.MockTransport(falso))
+    return falso
+
+
+@pytest.fixture(autouse=True)
+def projetado(monkeypatch):
+    """O frete projetado da Tabela de Preços (35,00 por padrão; o teste troca)."""
+    valor = {"v": Decimal("35.00")}
+
+    async def _f(session, pedido):
+        return valor["v"], None if valor["v"] is not None else "sem projetado"
+
+    monkeypatch.setattr(fx, "frete_projetado", _f)
+    return valor
+
+
+@pytest.fixture
+async def harry(make_user, auth_as, monkeypatch):
+    """Administrador que abre o Pedidos inteiro."""
+    u = await make_user(role=UserRole.ADMIN, email="harry-me@davinci-test.com")
+    u.name = "harry potter"
+    monkeypatch.setattr(erp_acesso, "usuarios_liberados", lambda: frozenset({u.email}))
+    auth_as(u)
+    return u
+
+
+def _perms(**caixas) -> dict:
+    """O Pedidos de consulta (todas as tags) + as caixinhas pedidas, como os grupos gravam."""
+    p = {
+        "erp_pedidos": {"view": True, "edit": False, "delete": False},
+        "controle_estoque_pedidos_todas_tags": True,
+    }
+    for recurso, acoes in caixas.items():
+        p[recurso] = {a: a in acoes for a in ("view", "edit", "delete")}
+    return p
+
+
+@pytest.fixture
+def pessoa(make_user, auth_as):
+    async def _f(**caixas):
+        u = await make_user(role=UserRole.USER, permissions=_perms(**caixas))
+        u.name = "operador"
+        auth_as(u)
+        return u
+
+    return _f
+
+
+@pytest.fixture
+async def pedidos(db: AsyncSession, harry):
+    agora = datetime.now(UTC)
+    if await db.get(SituacaoBling, 6) is None:
+        db.add(SituacaoBling(id=6, nome="Em aberto"))
+    db.add(
+        StoreInfo(user_id=harry.id, platform="amazon", account_name="kia", bling_store_id="9301")
+    )
+    comum = dict(  # noqa: C408 (os campos do BlingOrder, como palavras)
+        loja="9301",
+        situacao="6",
+        data=agora - timedelta(days=1),
+        nome_destinatario="JONATHAN BURGOS BARRETO",
+        documento_destinatario="12345678909",
+        cep_destino="20040-020",
+        endereco_destino="Rua da Assembleia",
+        numero_destino="10",
+        complemento_destino="sala 2",
+        bairro_destino="Centro",
+        cidade_destino="Rio de Janeiro",
+        uf_destino="rj",
+        total=1741.49,
+    )
+    db.add_all(
+        [
+            BlingOrder(
+                bling_id=1,
+                numero=NUM,
+                numeroloja=MK,
+                item_index=0,
+                item_codigo="dg1021.pi",
+                item_descricao="Celular X 256GB",
+                item_quantidade=1,
+                itemvalor=1741.49,
+                **comum,
+            ),
+            BlingOrder(
+                bling_id=2,
+                numero=NUM_DBA,
+                numeroloja=MK_DBA,
+                item_index=0,
+                item_codigo="dg1021.pi",
+                item_descricao="Celular X 256GB",
+                item_quantidade=1,
+                itemvalor=1741.49,
+                **comum,
+            ),
+            Logistica(
+                pedido_bling=NUM,
+                pedido_marketplace=MK,
+                plataforma="Amazon",
+                conta="kia",
+                amazon_canal="proprio",
+                servico_envio="Std Dom 9",
+            ),
+            Logistica(
+                pedido_bling=NUM_DBA,
+                pedido_marketplace=MK_DBA,
+                plataforma="Amazon",
+                conta="kia",
+                amazon_canal="dba",
+            ),
+        ]
+    )
+    conta = BlingNota(
+        nome=f"emissao-me-{uuid4().hex[:8]}",
+        client_id="c",
+        basic_auth_b64="b",
+        cnpj="67.568.697/0001-72",
+        emitente="COMERCIAL TESTE",
+    )
+    db.add(conta)
+    await db.flush()
+    db.add(
+        BlingNotaEmitida(
+            conta_id=conta.id,
+            bling_id=555,
+            numero="2617",
+            situacao=6,
+            complemento=MK,
+            chave_acesso=CHAVE,
+            cpf_dest="12345678909",
+            data_emissao=datetime.now().replace(microsecond=0),
+        )
+    )
+    db.add(MelhorEnvioRemetente(chave="padrao", dados=dict(REMETENTE), atualizado_por="teste"))
+    await db.commit()
+    conta_id = conta.id
+    yield
+    # As contas de emissão não estão na limpeza do conftest (as notas saem junto, CASCADE).
+    await db.rollback()
+    await db.execute(text("DELETE FROM bling_notas WHERE id = :i"), {"i": conta_id})
+    await db.commit()
+
+
+async def _envio(db: AsyncSession) -> MelhorEnvioEnvio:
+    """O envio como está no banco (a sessão é a mesma da rota: sem expirar o resto)."""
+    return (
+        await db.execute(
+            select(MelhorEnvioEnvio)
+            .where(MelhorEnvioEnvio.pedido_bling == NUM)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+
+
+async def _salvar(client, **mudar):
+    d = (await client.get(f"{ROTA}/{NUM}")).json()["sugestao"]
+    corpo = {
+        k: d[k]
+        for k in (
+            "servico_id",
+            "altura",
+            "largura",
+            "comprimento",
+            "peso",
+            "valor_declarado",
+            "destinatario",
+            "remetente",
+            "produtos",
+            "nf_chave",
+        )
+    }
+    corpo.update(mudar)
+    return await client.put(f"{ROTA}/{NUM}", json=corpo)
+
+
+async def _ate(client, etapa: str):
+    """Leva o envio do pedido até a etapa pedida (pelas rotas, como a tela)."""
+    assert (await _salvar(client)).status_code == 200
+    passos = ["cotar", "autorizar", "carrinho", "comprar"]
+    for passo in passos[: passos.index(etapa) + 1] if etapa in passos else []:
+        corpo = {"valor": "28.90"} if passo == "comprar" else {}
+        r = await client.post(f"{ROTA}/{NUM}/{passo}", json=corpo)
+        assert r.status_code == 200, r.text
+    return r
+
+
+# ─── A lista e o formulário ──────────────────────────────────────────────────────────────────────
+async def test_lista_so_tem_o_envio_proprio(client, pedidos, me_falso):
+    r = await client.get(ROTA)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert [p["numero"] for p in d["pedidos"]] == [NUM]
+    p = d["pedidos"][0]
+    assert p["pedido_marketplace"] == MK and p["conta"] == "kia" and p["situacao"] == "Em aberto"
+    assert p["envio"] is None and p["rastreio_logistica"] is None
+    assert d["ambiente"] == "sandbox" and d["token"] is True
+    assert [e["chave"] for e in d["etapas"]][:4] == [
+        "rascunho",
+        "cotado",
+        "autorizado",
+        "no_carrinho",
+    ]
+    assert d["pode"] == {
+        "ver": True,
+        "editar": True,
+        "excluir": True,
+        "comprar": True,
+        "autorizar_acima": True,
+    }
+    assert me_falso.chamadas == []  # a lista não chama o Melhor Envio
+
+
+async def test_a_fazer_esconde_quem_ja_tem_rastreio(client, db, pedidos):
+    caso = (await db.execute(select(Logistica).where(Logistica.pedido_bling == NUM))).scalar_one()
+    caso.rastreio = "AD000000001BR"
+    await db.commit()
+    assert (await client.get(ROTA)).json()["pedidos"] == []
+    todos = (await client.get(ROTA, params={"filtro": "todos"})).json()["pedidos"]
+    assert [(p["numero"], p["rastreio_logistica"]) for p in todos] == [(NUM, "AD000000001BR")]
+
+
+async def test_formulario_nasce_com_o_padrao_de_sempre(client, pedidos):
+    r = await client.get(f"{ROTA}/{NUM}")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    s = d["sugestao"]
+    assert (s["servico_id"], s["servico_nome"]) == (2, "SEDEX - Correios")
+    assert (s["altura"], s["largura"], s["comprimento"]) == (15, 15, 15)
+    assert (s["peso"], s["valor_declarado"]) == ("0.500", "1000.00")
+    assert s["destinatario"]["name"] == "JONATHAN BURGOS BARRETO"
+    assert s["destinatario"]["postal_code"] == "20040020"
+    assert s["destinatario"]["state_abbr"] == "RJ"
+    assert s["destinatario"]["document"] == "12345678909"
+    assert s["remetente"]["company_document"] == "67568697000172"
+    assert s["nf_chave"] == CHAVE and s["nf_numero"] == "2617"
+    assert s["frete_projetado"] == "35.00"
+    assert s["produtos"] == [{"name": "Celular X 256GB", "quantity": 1, "unitary_value": "1741.49"}]
+    assert s["avisos"] == []
+    assert d["pedido"]["envio_modo"] == "proprio" and d["pedido"]["envio_nome"] == "Envio próprio"
+    assert d["envio"] is None and d["acoes"] == ["salvar", "cotar"]
+
+
+async def test_nota_de_outro_cnpj_e_sem_nota_viram_aviso(client, db, pedidos):
+    row = await db.get(MelhorEnvioRemetente, "padrao")
+    row.dados = {**REMETENTE, "company_document": "11222333000181"}
+    await db.commit()
+    avisos = (await client.get(f"{ROTA}/{NUM}")).json()["sugestao"]["avisos"]
+    assert any("outro CNPJ" in a for a in avisos)
+    await db.execute(text("DELETE FROM bling_notas_emitidas"))
+    await db.commit()
+    s = (await client.get(f"{ROTA}/{NUM}")).json()["sugestao"]
+    assert s["nf_chave"] == "" and any(
+        "Nota fiscal do pedido não encontrada" in a for a in s["avisos"]
+    )
+
+
+# ─── O caminho inteiro (sandbox de mentira) ──────────────────────────────────────────────────────
+async def test_caminho_inteiro_ate_o_rastreio_no_pedido(client, db, pedidos, me_falso):
+    r = await _salvar(client)
+    assert r.status_code == 200, r.text
+    assert r.json()["envio"]["status"] == "rascunho"
+    assert r.json()["envio"]["acoes"] == ["salvar", "cotar", "cancelar"]
+
+    r = await client.post(f"{ROTA}/{NUM}/cotar")
+    assert r.status_code == 200, r.text
+    e = r.json()["envio"]
+    assert (e["status"], e["frete_cotado"], e["prazo_dias"], e["frete_projetado"]) == (
+        "cotado",
+        "28.90",
+        3,
+        "35.00",
+    )
+    cot = me_falso.corpo("/api/v2/me/shipment/calculate")
+    assert cot["services"] == "2"
+    assert cot["from"] == {"postal_code": "01310100"} and cot["to"] == {"postal_code": "20040020"}
+    assert cot["products"] == [
+        {
+            "id": "caixa",
+            "width": 15,
+            "height": 15,
+            "length": 15,
+            "weight": 0.5,
+            "insurance_value": 1000.0,
+            "quantity": 1,
+        }
+    ]
+
+    r = await client.post(f"{ROTA}/{NUM}/autorizar", json={})
+    assert r.status_code == 200, r.text
+    e = r.json()["envio"]
+    assert (e["status"], e["autorizacao_motivo"], e["autorizado_por"]) == (
+        "autorizado",
+        "dentro_do_projetado",
+        "harry potter",
+    )
+
+    r = await client.post(f"{ROTA}/{NUM}/carrinho")
+    assert r.status_code == 200, r.text
+    e = r.json()["envio"]
+    assert (e["status"], e["me_id"], e["me_protocolo"], e["me_preco"]) == (
+        "no_carrinho",
+        ME_ID,
+        "ORD-202612000001",
+        "28.90",
+    )
+    assert e["valor_a_pagar"] == "28.90" and e["acoes"] == ["comprar", "cancelar"]
+    cart = me_falso.corpo("/api/v2/me/cart")
+    assert cart["service"] == 2
+    assert cart["volumes"] == [{"height": 15, "width": 15, "length": 15, "weight": 0.5}]
+    assert cart["options"]["insurance_value"] == 1000.0
+    assert cart["options"]["non_commercial"] is False
+    assert cart["options"]["invoice"] == {"key": CHAVE}
+    assert cart["options"]["tags"] == [{"tag": MK, "url": None}]
+    assert cart["from"]["company_document"] == "67568697000172" and cart["from"]["state_register"]
+    assert cart["to"]["document"] == "12345678909" and cart["to"]["state_abbr"] == "RJ"
+    assert cart["to"]["country_id"] == "BR"
+    assert cart["products"] == [
+        {"name": "Celular X 256GB", "quantity": "1", "unitary_value": "1741.49"}
+    ]
+
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90"})
+    assert r.status_code == 200, r.text
+    e = r.json()["envio"]
+    # A compra já gera a etiqueta logo em seguida.
+    assert (e["status"], e["comprado_por"]) == ("etiqueta_gerada", "harry potter")
+    assert me_falso.corpo("/api/v2/me/shipment/checkout") == {"orders": [ME_ID]}
+    assert me_falso.corpo("/api/v2/me/shipment/generate") == {"orders": [ME_ID]}
+
+    r = await client.post(f"{ROTA}/{NUM}/imprimir")
+    assert r.status_code == 200, r.text
+    assert r.json()["envio"]["etiqueta_url"] == f"{SANDBOX}/imprimir/abc123"
+    assert me_falso.corpo("/api/v2/me/shipment/print") == {"mode": "public", "orders": [ME_ID]}
+
+    r = await client.post(f"{ROTA}/{NUM}/rastreio")
+    assert r.status_code == 200, r.text
+    e = r.json()["envio"]
+    assert (e["status"], e["rastreio"]) == ("postado", "AD123456789BR")
+    caso = (await db.execute(select(Logistica).where(Logistica.pedido_bling == NUM))).scalar_one()
+    await db.refresh(caso)
+    assert caso.rastreio == "AD123456789BR"
+
+    etapas = [h["etapa"] for h in e["historico"]]
+    assert etapas == [
+        "criado",
+        "cotado",
+        "autorizado",
+        "no carrinho",
+        "comprado",
+        "etiqueta gerada",
+        "impressa",
+        "rastreio",
+        "rastreio no pedido",
+    ]
+    # Toda chamada foi ao sandbox, com o token do .env e o User-Agent com contato.
+    for _m, _c, _corpo, headers in me_falso.chamadas:
+        assert headers["authorization"] == "Bearer tok-sandbox-de-mentira"
+        assert "contato" in headers["user-agent"]
+    assert me_falso.caminhos().count("/api/v2/me/shipment/checkout") == 1
+
+
+async def test_rastreio_nao_troca_o_que_a_logistica_ja_tem(client, db, pedidos, me_falso):
+    await _ate(client, "comprar")
+    caso = (await db.execute(select(Logistica).where(Logistica.pedido_bling == NUM))).scalar_one()
+    caso.rastreio = "AE999999999BR"
+    await db.commit()
+    e = (await client.post(f"{ROTA}/{NUM}/rastreio")).json()["envio"]
+    assert e["rastreio"] == "AD123456789BR"
+    assert "não trocado" in e["historico"][-1]["detalhe"]
+    await db.refresh(caso)
+    assert caso.rastreio == "AE999999999BR"
+
+
+async def test_rastreio_que_ainda_nao_saiu(client, pedidos, me_falso):
+    await _ate(client, "comprar")
+    me_falso.respostas["/api/v2/me/shipment/tracking"] = (
+        200,
+        {ME_ID: {"id": ME_ID, "tracking": None}},
+    )
+    e = (await client.post(f"{ROTA}/{NUM}/rastreio")).json()["envio"]
+    assert e["status"] == "etiqueta_gerada" and e["rastreio"] is None
+    assert e["erro"] == "O Melhor Envio ainda não tem o rastreio deste envio."
+
+
+# ─── Autorizar: a regra do frete projetado ───────────────────────────────────────────────────────
+async def test_acima_do_projetado_so_o_administrador(
+    client, db, pedidos, me_falso, projetado, pessoa
+):
+    projetado["v"] = Decimal("20.00")
+    await _salvar(client)
+    await client.post(f"{ROTA}/{NUM}/cotar")
+    r = await client.post(f"{ROTA}/{NUM}/autorizar", json={})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "acima_do_projetado"
+    assert (
+        "R$ 28.90" in r.json()["detail"]["message"] and "R$ 20.00" in r.json()["detail"]["message"]
+    )
+    # Quem edita mas não é administrador não força.
+    await pessoa(melhor_envio="view edit delete")
+    r = await client.post(f"{ROTA}/{NUM}/autorizar", json={"forcar": True})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "acima_do_projetado"
+
+
+async def test_administrador_autoriza_acima_e_fica_escrito(client, pedidos, me_falso, projetado):
+    projetado["v"] = Decimal("20.00")
+    await _salvar(client)
+    await client.post(f"{ROTA}/{NUM}/cotar")
+    r = await client.post(f"{ROTA}/{NUM}/autorizar", json={"forcar": True})
+    assert r.status_code == 200, r.text
+    e = r.json()["envio"]
+    assert e["autorizacao_motivo"] == "acima_do_projetado_pelo_administrador"
+    assert e["autorizacao_texto"] == "O frete passou do projetado; o administrador autorizou."
+
+
+async def test_sem_projetado_so_o_administrador(client, pedidos, me_falso, projetado):
+    projetado["v"] = None
+    await _salvar(client)
+    await client.post(f"{ROTA}/{NUM}/cotar")
+    r = await client.post(f"{ROTA}/{NUM}/autorizar", json={})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "sem_projetado"
+    r = await client.post(f"{ROTA}/{NUM}/autorizar", json={"forcar": True})
+    assert r.json()["envio"]["autorizacao_motivo"] == "sem_projetado_pelo_administrador"
+
+
+# ─── Comprar: só com a caixinha, com o valor certo e uma vez só ──────────────────────────────────
+async def test_comprar_confere_o_valor_e_nao_chama_o_melhor_envio(client, pedidos, me_falso):
+    await _ate(client, "carrinho")
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "27.00"})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "valor_mudou"
+    assert "R$ 28.90" in r.json()["detail"]["message"]
+    assert "/api/v2/me/shipment/checkout" not in me_falso.caminhos()
+
+
+async def test_comprar_de_novo_nao_compra_duas_vezes(client, pedidos, me_falso):
+    await _ate(client, "comprar")
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90"})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "etapa_fora_de_ordem"
+    assert me_falso.caminhos().count("/api/v2/me/shipment/checkout") == 1
+
+
+async def test_etapa_fora_de_ordem(client, pedidos, me_falso):
+    await _salvar(client)
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90"})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "etapa_fora_de_ordem"
+    r = await client.post(f"{ROTA}/{NUM}/carrinho")
+    assert r.status_code == 409
+    r = await client.post(f"{ROTA}/{NUM}/autorizar", json={})
+    assert r.status_code == 409
+    assert me_falso.chamadas == []
+
+
+async def test_compra_que_o_melhor_envio_recusa_fica_no_carrinho(client, db, pedidos, me_falso):
+    await _ate(client, "carrinho")
+    me_falso.respostas["/api/v2/me/shipment/checkout"] = (422, {"message": "Saldo insuficiente"})
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90"})
+    assert r.status_code == 502 and "Saldo insuficiente" in r.json()["detail"]["message"]
+    e = await _envio(db)
+    assert (e.status, e.erro_etapa) == ("no_carrinho", "comprar") and "Saldo insuficiente" in e.erro
+    assert e.comprado_em is None
+
+
+async def test_geracao_que_falha_deixa_o_botao_gerar(client, db, pedidos, me_falso):
+    me_falso.respostas["/api/v2/me/shipment/generate"] = (
+        200,
+        {ME_ID: {"status": False, "message": "aguarde"}},
+    )
+    r = await _ate(client, "comprar")
+    e = r.json()["envio"]
+    assert (
+        e["status"] == "comprado"
+        and e["acoes"] == ["gerar", "cancelar"]
+        and e["erro_etapa"] == "gerar"
+    )
+    del me_falso.respostas["/api/v2/me/shipment/generate"]
+    e = (await client.post(f"{ROTA}/{NUM}/gerar")).json()["envio"]
+    assert e["status"] == "etiqueta_gerada" and e["erro"] is None
+
+
+# ─── Erros do Melhor Envio e do formulário ───────────────────────────────────────────────────────
+async def test_carrinho_recusado_guarda_a_mensagem(client, db, pedidos, me_falso):
+    await _ate(client, "autorizar")
+    me_falso.respostas["/api/v2/me/cart"] = (
+        422,
+        {"message": "The given data was invalid.", "errors": {"to.document": ["CPF inválido"]}},
+    )
+    r = await client.post(f"{ROTA}/{NUM}/carrinho")
+    assert r.status_code == 502
+    e = await _envio(db)
+    assert e.status == "autorizado" and e.erro_etapa == "carrinho"
+    assert "The given data was invalid." in e.erro
+
+
+async def test_carrinho_sem_nota_nem_remetente_nao_chama(client, db, pedidos, me_falso, harry):
+    await _ate(client, "autorizar")
+    e = await _envio(db)
+    e.nf_chave = None
+    e.remetente = {**REMETENTE, "state_register": ""}
+    await db.commit()
+    await db.refresh(harry)  # a sessão do teste é a da rota: o commit expirou quem está logado
+    r = await client.post(f"{ROTA}/{NUM}/carrinho")
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "formulario_incompleto"
+    msg = r.json()["detail"]["message"]
+    assert "Chave da nota fiscal" in msg and "Inscrição estadual" in msg
+    assert "/api/v2/me/cart" not in me_falso.caminhos()
+
+
+async def test_sem_token(client, pedidos, me_falso, monkeypatch):
+    monkeypatch.setattr(get_settings(), "melhor_envio_token", "")
+    await _salvar(client)
+    r = await client.post(f"{ROTA}/{NUM}/cotar")
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "melhor_envio_token_missing"
+    assert (await client.get(ROTA)).json()["token"] is False
+    assert me_falso.chamadas == []
+
+
+async def test_cotacao_que_nao_atende(client, db, pedidos, me_falso):
+    me_falso.respostas["/api/v2/me/shipment/calculate"] = (
+        200,
+        [{"id": 2, "name": "SEDEX", "error": "Serviço indisponível para o trecho."}],
+    )
+    await _salvar(client)
+    r = await client.post(f"{ROTA}/{NUM}/cotar")
+    assert r.status_code == 422 and "indisponível" in r.json()["detail"]["message"]
+    assert (await _envio(db)).status == "rascunho"
+
+
+async def test_caixa_invalida_e_servico_invalido(client, pedidos):
+    r = await _salvar(client, altura=0, peso="40")
+    assert (
+        r.status_code == 422
+        and "Altura" in r.json()["detail"]["message"]
+        and "Peso" in r.json()["detail"]["message"]
+    )
+    r = await _salvar(client, servico_id=99)
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "servico_invalido"
+
+
+async def test_mudar_a_caixa_depois_de_cotar_pede_cotar_de_novo(client, pedidos, me_falso):
+    await _ate(client, "autorizar")
+    r = await _salvar(client, peso="0.800")
+    e = r.json()["envio"]
+    assert (e["status"], e["frete_cotado"], e["autorizado_em"]) == ("rascunho", None, None)
+    assert e["peso"] == "0.800"
+
+
+async def test_mudar_so_o_telefone_nao_perde_a_cotacao(client, pedidos, me_falso):
+    await _ate(client, "cotar")
+    d = (await client.get(f"{ROTA}/{NUM}")).json()["sugestao"]
+    r = await _salvar(client, destinatario={**d["destinatario"], "phone": "21988887777"})
+    assert r.json()["envio"]["status"] == "cotado"
+
+
+async def test_remetente_padrao_gravado_pelo_formulario(client, db, pedidos):
+    novo = {**REMETENTE, "number": "2000"}
+    r = await _salvar(client, remetente=novo, remetente_padrao=True)
+    assert r.status_code == 200
+    row = await db.get(MelhorEnvioRemetente, "padrao")
+    await db.refresh(row)
+    assert row.dados["number"] == "2000"
+    r = await client.get(f"{ROTA}/remetente")
+    assert r.json()["dados"]["number"] == "2000" and r.json()["faltas"] == []
+
+
+async def test_put_remetente(client, pedidos):
+    r = await client.put(f"{ROTA}/remetente", json={"dados": {"name": "X", "postal_code": "123"}})
+    assert r.status_code == 200
+    faltas = r.json()["faltas"]
+    assert "Remetente: CEP com 8 números" in faltas and "Remetente: Endereço" in faltas
+
+
+# ─── Cancelar ────────────────────────────────────────────────────────────────────────────────────
+async def test_cancelar_no_carrinho_tira_do_carrinho_e_deixa_fazer_outro(
+    client, db, pedidos, me_falso
+):
+    await _ate(client, "carrinho")
+    r = await client.post(f"{ROTA}/{NUM}/cancelar", json={"motivo": "endereço errado"})
+    assert r.status_code == 200, r.text
+    assert ("DELETE", f"/api/v2/me/cart/{ME_ID}") in [(c[0], c[1]) for c in me_falso.chamadas]
+    assert r.json()["envio"] is None  # não há envio vivo
+    r = await _salvar(client)
+    assert r.status_code == 200 and r.json()["envio"]["status"] == "rascunho"
+    linhas = (
+        (await db.execute(select(MelhorEnvioEnvio.status).order_by(MelhorEnvioEnvio.created_at)))
+        .scalars()
+        .all()
+    )
+    assert linhas == ["cancelado", "rascunho"]
+
+
+async def test_cancelar_depois_de_comprar_pede_o_estorno(client, db, pedidos, me_falso):
+    await _ate(client, "comprar")
+    r = await client.post(f"{ROTA}/{NUM}/cancelar", json={})
+    assert r.status_code == 200, r.text
+    corpo = me_falso.corpo("/api/v2/me/shipment/cancel")
+    assert corpo == {
+        "order": {"id": ME_ID, "reason_id": "2", "description": "Cancelado no DaVinci"}
+    }
+    e = (await db.execute(select(MelhorEnvioEnvio))).scalar_one()
+    assert e.status == "cancelado" and "12 h" in e.historico[-1]["detalhe"]
+
+
+async def test_cancelar_depois_do_rastreio_nao_pode(client, pedidos, me_falso):
+    await _ate(client, "comprar")
+    await client.post(f"{ROTA}/{NUM}/rastreio")
+    r = await client.post(f"{ROTA}/{NUM}/cancelar", json={})
+    assert r.status_code == 409
+
+
+# ─── Quem pode (o cadastro de grupos) ────────────────────────────────────────────────────────────
+async def test_sem_a_caixinha_nao_ve(client, pedidos, pessoa):
+    await pessoa()
+    assert (await client.get(ROTA)).status_code == 403
+    assert (await client.get(f"{ROTA}/{NUM}")).status_code == 403
+
+
+async def test_ver_ve_mas_nao_mexe(client, pedidos, pessoa, me_falso):
+    await pessoa(melhor_envio="view")
+    r = await client.get(ROTA)
+    assert r.status_code == 200
+    assert r.json()["pode"] == {
+        "ver": True,
+        "editar": False,
+        "excluir": False,
+        "comprar": False,
+        "autorizar_acima": False,
+    }
+    assert (await _salvar(client)).status_code == 403
+    assert (await client.put(f"{ROTA}/remetente", json={"dados": {}})).status_code == 403
+
+
+async def test_editar_faz_as_etapas_mas_comprar_e_outra_caixinha(client, pedidos, pessoa, me_falso):
+    await pessoa(melhor_envio="view edit")
+    await _ate(client, "carrinho")
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90"})
+    assert r.status_code == 403 and "comprar" in r.json()["detail"]["message"]
+    assert (await client.post(f"{ROTA}/{NUM}/cancelar", json={})).status_code == 403
+    assert "/api/v2/me/shipment/checkout" not in me_falso.caminhos()
+
+
+async def test_com_a_caixinha_de_comprar_compra(client, pedidos, pessoa, me_falso):
+    u = await pessoa(melhor_envio="view edit", melhor_envio_comprar="view edit")
+    await _ate(client, "comprar")
+    assert me_falso.caminhos().count("/api/v2/me/shipment/checkout") == 1
+    assert u.name == "operador"
+
+
+async def test_fora_da_cerca_nao_abre(client, pedidos, pessoa, monkeypatch):
+    await pessoa(melhor_envio="view edit")
+
+    async def _nenhum(session, user, numeros):
+        return []
+
+    monkeypatch.setattr(pedidos_consulta, "numeros_na_cerca", _nenhum)
+    assert (await client.get(f"{ROTA}/{NUM}")).status_code == 404
+    assert (await client.get(ROTA)).json()["pedidos"] == []
+    assert (await client.put(f"{ROTA}/{NUM}", json={})).status_code == 404
+
+
+async def test_admin_de_fora_do_erp_nao_ve(client, pedidos, make_user, auth_as):
+    u = await make_user(role=UserRole.ADMIN, email="outro-admin@davinci-test.com")
+    auth_as(u)
+    assert (await client.get(ROTA)).status_code == 403
+
+
+def test_caixinhas_no_cadastro_de_grupos():
+    """As duas linhas novas estão no cadastro de grupos e no front (useCan.ts), mesmo nome."""
+    assert {"melhor_envio", "melhor_envio_comprar"} <= set(acesso_grupos.TELAS)
+    ts = (Path(__file__).resolve().parents[2] / "web/composables/useCan.ts").read_text()
+    for nome in ("melhor_envio", "melhor_envio_comprar"):
+        assert f"| '{nome}'" in ts and f"'{nome}'," in ts and f"  {nome}:" in ts
+
+
+# ─── Peças puras ─────────────────────────────────────────────────────────────────────────────────
+def test_decidir_autorizacao():
+    d = fx.decidir_autorizacao
+    assert d(Decimal("10"), Decimal("10"), administrador=False, forcar=False).motivo == fx.DENTRO
+    assert not d(Decimal("10.01"), Decimal("10"), administrador=True, forcar=False).libera
+    assert (
+        d(Decimal("10.01"), Decimal("10"), administrador=True, forcar=True).motivo == fx.ACIMA_ADMIN
+    )
+    assert d(Decimal("5"), None, administrador=True, forcar=True).motivo == fx.SEM_PROJETADO_ADMIN
+    assert d(None, Decimal("10"), administrador=True, forcar=True).motivo == "sem_cotacao"
+
+
+def test_acoes_por_etapa():
+    def a(status):
+        return fx.acoes(SimpleNamespace(status=status))
+
+    assert fx.acoes(None) == ["salvar", "cotar"]
+    assert a("cotado") == ["salvar", "cotar", "autorizar", "cancelar"]
+    assert a("no_carrinho") == ["comprar", "cancelar"]
+    assert a("etiqueta_gerada") == ["imprimir", "rastreio", "cancelar"]
+    assert a("postado") == ["imprimir", "rastreio"]
+    assert a("cancelado") == []
+
+
+def test_cotacao_do_servico():
+    assert fx.cotacao_do_servico(
+        [
+            {"id": 1, "price": "10"},
+            {
+                "id": 2,
+                "price": "20.5",
+                "delivery_time": {"max": 4},
+                "company": {"name": "Correios"},
+                "name": "SEDEX",
+            },
+        ],
+        2,
+    ) == fx.CotacaoServico(preco=Decimal("20.50"), prazo_dias=4, nome="SEDEX - Correios")
+    with pytest.raises(fx.EtapaError, match="não devolveu este serviço"):
+        fx.cotacao_do_servico([{"id": 1, "price": "10"}], 2)
+    with pytest.raises(fx.EtapaError, match="não devolveu o preço"):
+        fx.cotacao_do_servico([{"id": 2, "price": None}], 2)
+
+
+def test_ler_compra_confere_o_envio():
+    with pytest.raises(fx.EtapaError, match="não trouxe este envio"):
+        fx.ler_compra({"purchase": {"id": "p", "orders": [{"id": "outro"}]}}, ME_ID)
+    with pytest.raises(fx.EtapaError, match="não confirmou"):
+        fx.ler_compra({"message": "?"}, ME_ID)
+
+
+def test_mensagem_do_me():
+    assert (
+        fx.mensagem_do_me({"errors": {"to.document": ["CPF inválido"]}})
+        == "to.document: CPF inválido"
+    )
+    assert fx.mensagem_do_me("texto") == "texto"
+    assert fx.mensagem_do_me(None) == "sem mensagem"
+
+
+def test_endereco_cnpj_vai_para_company_document():
+    e = fx._endereco({"document": "67.568.697/0001-72", "name": "X"})
+    assert (
+        e["company_document"] == "67568697000172" and "document" not in e and e["number"] == "S/N"
+    )
+
+
+async def test_cliente_de_producao_usa_o_token_do_painel(db, monkeypatch):
+    monkeypatch.setattr(get_settings(), "melhor_envio_sandbox", False)
+    await me.guardar_token_do_painel(db, "tok-do-painel", por="teste")
+    await db.commit()
+    cli = await fx.cliente(db)
+    assert (cli.ambiente, cli.token, cli.base_url) == ("producao", "tok-do-painel", me.ME_BASE_PROD)
+    monkeypatch.setattr(get_settings(), "melhor_envio_sandbox", True)
+    cli = await fx.cliente(db)
+    assert (cli.ambiente, cli.token) == ("sandbox", "tok-sandbox-de-mentira")
+    await db.execute(text("DELETE FROM configuracoes_seguras"))
+    await db.commit()
+
+
+# ─── Migração ────────────────────────────────────────────────────────────────────────────────────
+async def test_migracao_0645_igual_ao_modelo(db: AsyncSession, harry):
+    spec = importlib.util.spec_from_file_location("m0645", _MIGRATION)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.SCHEMA = modelo = Base.metadata.schema
+
+    async def _passo(nome: str) -> None:
+        def _rodar(conn) -> None:
+            with Operations.context(MigrationContext.configure(conn)):
+                getattr(mod, nome)()
+
+        await (await db.connection()).run_sync(_rodar)
+
+    async def _estrutura() -> tuple:
+        saida = []
+        for tabela in ("melhor_envio_envios", "melhor_envio_remetentes"):
+            colunas = await db.execute(
+                text(
+                    "SELECT column_name, udt_name, is_nullable, column_default"
+                    " FROM information_schema.columns WHERE table_schema = :s"
+                    " AND table_name = :t ORDER BY 1"
+                ),
+                {"s": modelo, "t": tabela},
+            )
+            travas = await db.execute(
+                text(
+                    "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint"
+                    " WHERE contype <> 'n'"
+                    " AND conrelid = CAST(:t AS regclass) ORDER BY 1"
+                ),
+                {"t": tabela},
+            )
+            indices = await db.execute(
+                text(
+                    "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = :s"
+                    " AND tablename = :t ORDER BY 1"
+                ),
+                {"s": modelo, "t": tabela},
+            )
+            saida.append((colunas.all(), travas.all(), indices.all()))
+        return tuple(saida)
+
+    do_modelo = await _estrutura()
+    db.add(MelhorEnvioEnvio(pedido_bling="1", historico=[]))
+    await db.flush()
+    with pytest.raises(RuntimeError, match="1 envio"):
+        await _passo("downgrade")
+    await db.rollback()
+    await _passo("downgrade")
+    await _passo("upgrade")
+    depois = await _estrutura()
+    for (c1, t1, i1), (c2, t2, i2) in zip(depois, do_modelo, strict=True):
+        assert set(c1) ^ set(c2) == set()
+        assert set(t1) ^ set(t2) == set()
+        assert set(i1) ^ set(i2) == set()
+    await db.commit()
+
+
+async def test_um_envio_vivo_por_pedido(db: AsyncSession):
+    db.add(MelhorEnvioEnvio(pedido_bling="77", historico=[]))
+    await db.commit()
+    db.add(MelhorEnvioEnvio(pedido_bling="77", historico=[]))
+    with pytest.raises(Exception, match="uq_melhor_envio_envios_pedido_vivo"):
+        await db.commit()
+    await db.rollback()
+    db.add(
+        MelhorEnvioEnvio(
+            pedido_bling="77", historico=[], cancelado_em=datetime.now(UTC), status="cancelado"
+        )
+    )
+    await db.commit()

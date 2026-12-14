@@ -366,7 +366,12 @@ function pvLerEnvio(p){
 }
 function pvEnvioHtml(p){
  const e=p.envio,origem=e.fonte==='cadastro'?'Pelo cadastro da conta: a plataforma não informa o envio deste pedido.':e.detalhe?`A plataforma informa "${e.detalhe}".`:'Informado pela plataforma.';
- const tipo=`<section class="pv-grupo" data-pv-envio-tipo><h3 class="pv-grupo-titulo">Tipo de envio</h3>${pvCampo('Envio',`<strong>${esc(e.nome)}</strong>`)}<p class="pv-status-rodape">${esc(origem)}</p></section>`;
+ // 13/12/2026 (dono: "quando aparecer envio proprio no pedido, abre a aba para preencher as informações de envio
+ // proprio para pegar a etiqueta"): no envio próprio, o botão abre o formulário do pedido na subaba Envios Melhor Envio
+ // (pedidos2-melhor-envio.js), para quem a tem.
+ const numero=pvNumeroDe(p.venda),me=e.modo==='proprio'&&/^\d{1,20}$/.test(numero)&&typeof pvTemSubaba==='function'&&pvTemSubaba('melhorenvio');
+ const botao=me?`<p class="pv-envio-me"><button type="button" class="pv-botao" data-pme-painel="${esc(numero)}" title="Abre o envio deste pedido na subaba Envios Melhor Envio">Fazer a etiqueta no Melhor Envio</button></p>`:'';
+ const tipo=`<section class="pv-grupo" data-pv-envio-tipo><h3 class="pv-grupo-titulo">Tipo de envio</h3>${pvCampo('Envio',`<strong>${esc(e.nome)}</strong>`)}<p class="pv-status-rodape">${esc(origem)}</p>${botao}</section>`;
  if(pvFlexNoPainel()){
   const c=pvFlexCaso(p);
   if(c)return `${tipo}<div class="fx-lado pv-raio" data-pv-raio="${esc(c.id)}">${fpRaioCorpo(c)}</div>`;

@@ -441,6 +441,9 @@ async def db() -> AsyncIterator[AsyncSession]:
 
 
 _CLEANUP_TABLES = (
+    # 0645 (13/12/2026): Pedidos › Envios Melhor Envio (FK SET NULL → users) e os remetentes.
+    "melhor_envio_envios",
+    "melhor_envio_remetentes",
     # 0532 (M-172/M-173/M-180): o quadro de transições (FK RESTRICT → situacao_bling e SET NULL →
     # users), o histórico de situação e as alterações do pedido (SET NULL → users): antes das duas.
     # Teste que precisa das 38 da carga as põe ele mesmo (pedido_situacao.TRANSICOES_INICIAIS).

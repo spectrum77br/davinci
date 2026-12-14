@@ -62,6 +62,14 @@ Resource = Literal[
     # equipe dela) e as colunas que o grupo deixa. Só o `view` vale. Lida em
     # services/erp_acesso.ve_pedidos e routers/pedidos_consulta.py; mesmo nome no useCan.ts.
     "erp_pedidos",
+    # Pedidos › Envios Melhor Envio (13/12/2026, Eduardo): a etiqueta do envio próprio pela API do
+    # Melhor Envio. `melhor_envio` view = vê a subaba e os envios; edit = preenche, cota, autoriza
+    # (dentro do frete projetado), põe no carrinho, gera, imprime e busca o rastreio; delete =
+    # cancela o envio. `melhor_envio_comprar` edit = compra a etiqueta (GASTA o saldo do Melhor
+    # Envio). Administrador sempre pode; autorizar fora do projetado é só dele. Lidas em
+    # routers/melhor_envio_envios.py e no static/nivel.js do ERP; mesmos nomes no useCan.ts.
+    "melhor_envio",
+    "melhor_envio_comprar",
     "devolucoes",
     # Devoluções › mover o pedido entre os painéis Devoluções e Fraude
     # (Cairo, 10/11/2026: a equipe ficava passando pedido de um painel pro
