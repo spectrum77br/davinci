@@ -184,6 +184,11 @@ async def test_pedido_sem_pecas_fica_como_hoje(cena, quadro, client):
 async def test_uma_peca_grava_pela_parte_b_e_o_pedido_vai_pela_pior(cena, quadro, client, db):
     numero = await _shopee_salvo(cena, client)
     a004 = _peca(await _painel(client, cena.harry, numero), "a004")
+    # A janela da peça lê o GET da B do pedido JÁ salvo (v6): os armazéns da a004 vêm de lá.
+    salva = next(
+        x for x in (await _get(client, cena.harry, numero)).json()["pecas"] if x["codigo"] == "a004"
+    )
+    assert ".pi" in [a["armazem"] for a in salva["armazens"]], salva["armazens"]
     # O Relógio apareceu: a004 Perdimento → Resolvido no .pi (a janela manda o armazém).
     r = await _mudar(
         client,
@@ -329,10 +334,9 @@ async def test_pecas_todas_pula_a_que_ja_esta_no_destino_e_recusa_manutencao(
     assert r.status_code == 409 and r.json()["detail"]["code"] == "situacao_mudou"
 
 
-async def test_pecas_todas_recusa_no_meio_deixa_as_anteriores_inteiras(cena, quadro, client, db):
-    """Contrato v5: cada peça grava com o commit dentro do serviço da B. Se a 2ª peça é recusada
-    (o Estoque recusa a entrada dela), a 1ª fica gravada inteira (linha + Entrada) e a frase diz
-    qual; a 2ª e a 3ª ficam como estavam, sem Entrada."""
+async def test_pecas_todas_e_tudo_ou_nada(cena, quadro, client, db):
+    """Contrato v6: "todas" grava numa gravação só (gravar_pecas). O Estoque recusa a entrada da
+    2ª peça: a 1ª Entrada é desfeita (Saída), nenhuma peça muda e o pedido fica como estava."""
     numero = ML_NAO_CHEGOU[0]
     previa = {x["codigo"]: x for x in (await _get(client, cena.harry, numero)).json()["pecas"]}
     r = await _salvar(
@@ -373,15 +377,24 @@ async def test_pecas_todas_recusa_no_meio_deixa_as_anteriores_inteiras(cena, qua
     )
     cena.erp.recusar_sku = None
     assert r.status_code == 409, r.text
-    msg = r.json()["detail"]["message"]
-    assert msg.startswith("b113.20: ") and "Já ficou gravado: b113.16 em Resolvido." in msg, msg
-    assert [e[0] for e in cena.erp.entradas] == ["b113.16"], cena.erp.entradas
+    # O que entrou foi desfeito: nada sobra no Estoque.
+    entrou = [e[0] for e in cena.erp.entradas]
+    saiu = [e[0] for e in cena.erp.saidas]
+    assert entrou == saiu, (cena.erp.entradas, cena.erp.saidas)
     depois = await _painel(client, cena.harry, numero)
-    assert [(x["codigo"], x["situacao"]["id"]) for x in depois["pecas"]] == [
-        ("b113.16", dp.RESOLVIDO),
-        ("b113.20", dp.PROBLEMAS),
-        ("b113.24", dp.PROBLEMAS),
-    ]
+    assert {x["situacao"]["id"] for x in depois["pecas"]} == {dp.PROBLEMAS}
+    assert await _situacao(db, numero) == str(dp.PROBLEMAS)
+    # Sem a recusa: as 3 de uma vez, UMA linha no histórico.
+    antes = len(await _historico(db, numero))
+    r = await _mudar(
+        client,
+        cena.harry,
+        numero,
+        {"de": dp.PROBLEMAS, "para": dp.RESOLVIDO, "pecas": pecas},
+    )
+    assert r.status_code == 200, r.text
+    assert {x["situacao"]["id"] for x in r.json()["pecas"]} == {dp.RESOLVIDO}
+    assert len(await _historico(db, numero)) == antes + 1
 
 
 async def test_saida_de_aguardando_devolucao_so_pela_janela(cena, quadro, client, db):

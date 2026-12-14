@@ -208,9 +208,9 @@ async def _mudar_pecas(
 ) -> None:
     """M-837: grava a peça escolhida (ou as peças da janela) pelo serviço da parte B.
 
-    Cada peça com `confirmar=True` (contrato v5): o commit fica dentro do serviço, e um commit que
-    falhe desfaz a Entrada no Estoque daquela peça. Com várias peças ("todas"), uma recusa no meio
-    deixa as anteriores gravadas (cada uma inteira) e a frase diz quais."""
+    Com `confirmar=True` (contrato v5/v6): o commit fica dentro do serviço, e um erro depois de
+    mexer no Estoque desfaz as Entradas. Uma peça: `gravar_peca`; "todas": `gravar_pecas`, tudo ou
+    nada (as recusas vêm antes do Estoque), um recálculo, uma linha no histórico, um gancho."""
     obs = (body.observacao or "").strip() or None
     if obs and len(obs) > manual.TAM_OBSERVACAO:
         raise _recusa(422, "observacao_longa", manual.TEXTOS["observacao_longa"])
@@ -280,36 +280,37 @@ async def _mudar_pecas(
                     "está ativa em Cadastros › Pedidos › Transições. Nada mudou.",
                 )
     usuario_id, usuario_nome = user.id, pedido_alteracoes.nome_de_quem(user)
-    gravadas: list[str] = []
-    for pc in alvos:
+
+    def _item(pc: dict) -> dict[str, Any]:
         x = dados.get(pc["id"])
-        try:
-            await dp.gravar_peca(
-                session,
-                numero,
-                pc["id"],
-                situacao_id=para,
-                fabrica=x.fabrica if x else None,
-                servicos=x.servicos if x else None,
-                armazem=x.armazem if x else None,
-                produto_veio=x.produto_veio if x else None,
-                observacao=obs,
-                usuario_id=usuario_id,
-                usuario_nome=usuario_nome,
-                user=user,
-                confirmar=True,
-            )
-        except dp.PecaRecusada as e:
-            if not gravadas:
-                raise
-            nome = dp.NOMES.get(para, str(para))
-            raise dp.PecaRecusada(
-                e.status,
-                e.code,
-                f"{pc.get('codigo') or 'Peça'}: {e.message} Já ficou gravado: "
-                f"{', '.join(gravadas)} em {nome}. Abra o pedido de novo.",
-            ) from e
-        gravadas.append(str(pc.get("codigo") or pc["id"]))
+        return {
+            "situacao_id": para,
+            "fabrica": x.fabrica if x else None,
+            "servicos": x.servicos if x else None,
+            "armazem": x.armazem if x else None,
+            "produto_veio": x.produto_veio if x else None,
+        }
+
+    quem = {"usuario_id": usuario_id, "usuario_nome": usuario_nome, "user": user}
+    if body.peca:
+        await dp.gravar_peca(
+            session,
+            numero,
+            alvos[0]["id"],
+            **_item(alvos[0]),
+            observacao=obs,
+            **quem,
+            confirmar=True,
+        )
+    else:
+        await dp.gravar_pecas(
+            session,
+            numero,
+            [{"peca_id": pc["id"], **_item(pc)} for pc in alvos],
+            observacao=obs,
+            **quem,
+            confirmar=True,
+        )
 
 
 @router.post("/{numero}/situacao")
