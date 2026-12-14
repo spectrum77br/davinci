@@ -825,8 +825,12 @@ async def test_lixeira_nao_exclui_a_peca_finalizada_na_manutencao(client, db, ce
     r = await client.delete(f"/api/devolutions/{row_id}")
 
     assert r.status_code == 409, r.text
-    assert r.json()["detail"]["code"] == "finalizada_na_manutencao"
-    assert "z0400" in r.json()["detail"]["message"]
+    # Com a parte B (M-834) no ar, a rota recusa antes, pela peça adotada ("Lançada em Pedidos ›
+    # Pedidos", 409 lancada_em_pedidos); sem ela, pela recusa daqui. As duas deixam a linha.
+    codigo = r.json()["detail"]["code"]
+    assert codigo in {"finalizada_na_manutencao", "lancada_em_pedidos"}, r.text
+    if codigo == "finalizada_na_manutencao":
+        assert "z0400" in r.json()["detail"]["message"]
     with pytest.raises(FinalizadaNaManutencaoError):
         await excluir_lancamento(db, await _linha(db, row))
     await db.rollback()
