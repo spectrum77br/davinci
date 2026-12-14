@@ -191,7 +191,7 @@ async function principal() {
     // Para onde vai cada loja: nenhuma some (a do Instagram sem a flag e a da Shopee sem conta vão para "Sem conta").
     const lojas = C.lojasDoResumo(RESUMO)
     assert.equal(lojas.length, RESUMO.lojas.length)
-    const sep = C.separarLojas(lojas, RESUMO, SITES_EMAIL)
+    const sep = C.separarLojas(lojas, RESUMO)
     assert.deepEqual([...sep.porConta.keys()].sort(), ['c-er', 'c-mq'])
     assert.deepEqual([...sep.porRede.keys()], ['r-ig-ch'])
     assert.deepEqual([...sep.porExterno.keys()].sort(), ['site:charlots', 'zap:pn3440'])
@@ -200,9 +200,9 @@ async function principal() {
     assert.equal(total, lojas.length, 'cada loja vai para um lugar só')
 
     // Achados da revisão (13/12): a Amazon só de e-mail ("amazon:vr": o servidor não liga a loja externa) vai para a
-    // conta VR pelo nome; o site sem caixa não engole a loja; a conta com 2 lojas clica na de mais não lidas; o Direct lido acende.
+    // conta VR pelo nome; o site sem linha não engole a loja; a conta com 2 lojas clica na de mais não lidas; o Direct lido acende.
     const amz = { chave: 'ext:amazon:vr', integration_id: '', externo_ref: 'amazon:vr', rede_social_id: '', store_info_id: '', plataforma: 'amazon', conta: 'VR', nao_lidas: 2, aguardando: 0, status: 'ok', motivo: null, apagada: false, parcial: false, direct: 0 }
-    const sepAmz = C.separarLojas([amz], RESUMO, SITES_EMAIL)
+    const sepAmz = C.separarLojas([amz], RESUMO)
     assert.deepEqual([...sepAmz.porConta.keys()], ['c-vr'], 'a Amazon só de e-mail fica debaixo da conta VR')
     assert.equal(sepAmz.semConta.length, 0)
     const porNome = C.contasPeloNome([{ id: 'a', account_name: 'X Y', plataforma: 'ml', arquivada: true }, { id: 'b', account_name: 'xy', plataforma: 'ml', arquivada: false }])
@@ -210,8 +210,8 @@ async function principal() {
     assert.equal(porNome('shopee', 'xy'), null)
     assert.equal(porNome('ml', ''), null)
     const lojaSite = { ...amz, chave: 'ext:site:x', externo_ref: 'site:x', plataforma: 'site', conta: 'x' }
-    const sepSite = C.separarLojas([lojaSite], { ...RESUMO, sites: [] }, [{ site: 'x', externo_ref: 'site:x', nome: 'x', pastas: [], status: 'liga', caixas: [], grupos: {} }])
-    assert.equal(sepSite.semConta.length, 1, 'o site sem caixa e sem linha: a loja vai para Sem conta (não some)')
+    const sepSite = C.separarLojas([lojaSite], { ...RESUMO, sites: [] })
+    assert.equal(sepSite.semConta.length, 1, 'o site sem linha (marca desmarcada): a conversa vai para Sem conta (não some)')
     const soEmail = C.integracoesSoDeEmail([{ integration_id: 'i-ns', store_info_id: null, plataforma: 'shopee', loja: 'JLAS', grupos: { envio: conta(3) } }, POR_LOJA[0]], CONTAS, new Set(['i-mq']))
     assert.deepEqual([...soEmail.entries()].map(([k, v]) => [k, [...v]]), [['c-sh', ['i-ns']]], 'a integração sem chat com e-mail: a conta pelo nome')
     const velha = { ...amz, chave: 'i-old', integration_id: 'i-old', externo_ref: '', plataforma: 'ml', nao_lidas: 1 }
@@ -234,10 +234,10 @@ async function principal() {
     assert.equal(C.temEmailNasPastas(POR_LOJA[2], PASTAS), false, 'sem e-mail nas pastas marcadas: sem seta')
     assert.equal(C.temEmailNasPastas(soma, []), false, 'nenhuma pasta marcada: nenhuma seta')
 
-    // As caixas do site vão na linha sac@ dele; o site só de e-mail sem linha vira linha no fim.
+    // As caixas do site vão na linha sac@ dele; o site sem marca marcada (aqui, a 7buyers) fica de fora
+    // (M-873; os casos dela com a marca marcada estão em atendimento-caixa-sites-m873.cjs).
     const cx = C.caixasDosSites(RESUMO.sites, SITES_EMAIL)
-    assert.equal(RESUMO.sites[[...cx.naLinha.keys()][0]].email, 'sac@charlots.com.br')
-    assert.deepEqual(cx.semLinha.map((s) => s.site), ['7buyers'])
+    assert.deepEqual([...cx].map(([i, s]) => [RESUMO.sites[i].email, s.site]), [['sac@charlots.com.br', 'charlots']])
 
     // O clique filtra como hoje (e nunca corta a coluna); a linha acesa.
     const f = C.filtrosDoAlvo(filtros({ plataforma_topo: 'ml' }), { integration_id: 'i-mq', plataforma: 'ml' })
@@ -310,9 +310,12 @@ async function principal() {
     assert.match(redes.slice(redes.indexOf('rede:m-ch:youtube')), /^[^]*?data-cinza/)
     assert.doesNotMatch(redes, /locagil/)
     assert.match(redes, /src="\/api\/publico\/rede\/ig\/simbolo\?v=1"/, 'o símbolo do cadastro de redes')
-    // SITES: um e-mail por linha A–Z; a sac@ da charlots com a seta das caixas do site; o 7buyers só de e-mail no fim.
+    // SITES (M-873): uma linha por marca marcada, A–Z; abertas, os e-mails dela embaixo. A 7buyers, sem a
+    // marca marcada, não aparece. A sac@ da charlots com a seta das caixas do site.
+    html = await renderizar('../components/AtendimentoCaixaOrigens.vue', base({ emailsAbertos: ['site-marca:m-ch', 'site-marca:m-ur'] }))
     const sites = html.slice(html.indexOf('data-bloco="sites"'), html.indexOf('data-bloco="whatsapp"'))
-    assert.ok(crescente(ordemDe(sites, ['admin@uranyx.com.br', 'sac@charlots.com.br', 'sac@poofy.com.br', 'sac@uranyx.com.br', '>7buyers<'])))
+    assert.ok(crescente(ordemDe(sites, ['>charlots<', '>sac@charlots.com.br<', '>sac@poofy.com.br<', '>uranyx<', '>admin@uranyx.com.br<', '>sac@uranyx.com.br<'])))
+    assert.doesNotMatch(sites, /7buyers/)
     assert.match(sites, /data-ampliar-emails="site:sac@charlots.com.br"/)
     assert.match(sites, /data-linha="site:sac@poofy.com.br"[^>]*>[^]*?data-cinza/)
     assert.doesNotMatch(sites, /assessoriaempresa/)

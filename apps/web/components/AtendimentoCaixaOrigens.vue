@@ -15,10 +15,14 @@
 //     não chegou a uma conta nem às listas abaixo — nenhuma conversa some.
 //   - REDES SOCIAIS (`resumo.redes`): uma linha por rede de cada marca com a flag Atendimento da
 //     Marcas x redes sociais — o símbolo da rede e a marca; sem canal ligado, cinza.
-//   - SITES (`resumo.sites`): um e-mail por linha (a coluna E-mail das marcas com a flag da Marcas x
-//     sites; o Login nunca entra); caixa que o Atendimento não lê, cinza. As caixas de e-mail do site
-//     de hoje (SAC · Admin · Laudo) ficam na seta da linha sac@ dele; o site só de e-mail sem linha
-//     (7buyers e makisa, sem a flag) continua numa linha própria no fim — nada some.
+//   - SITES (`resumo.sites`; M-873, 14/12/2026): uma linha por SITE (a marca com a flag Atendimento da
+//     Marcas x sites), A–Z, com a setinha: "Coloque o site e os e-mails todos embaixo dele, com uma
+//     setinha para expandir e recolher." Fechada no começo; aberta, os e-mails da coluna E-mail da marca
+//     (o Login nunca entra), A–Z, cada um com o clique e o cinza (caixa que o Atendimento não lê) de
+//     antes. O número do site = a soma dos números dos e-mails dele; todos cinza, o site cinza. As caixas
+//     de e-mail do site (SAC · Admin · Laudo) ficam na seta do e-mail da caixa SAC dele. "deve aparecer
+//     somente os que estão com flag atendimento ticado": o site só de e-mail sem marca marcada (Makisa)
+//     não tem linha.
 //   - WHATSAPP (`resumo.whatsapp`): os 36 do Zap, A–Z pelo nome (sem nome: "—" no fim, dica com o
 //     final), o símbolo do Zap (o logo da marca no número de marca); sem Meta, cinza.
 // Redes, Sites, WhatsApp e "Sem conta" não somem por Arquivadas, Plataforma, Conta ou Equipe — só
@@ -259,7 +263,8 @@ export function lojasDoResumo(r: ResumoPorOrigem | null | undefined): LojaDaCaix
 }
 
 // Para onde vai cada loja: a conta (store_info_id), uma rede, um site ou um número do Zap; o resto é
-// "Sem conta". Nenhuma loja se perde (cada uma vai para um lugar só).
+// "Sem conta". Nenhuma loja se perde (cada uma vai para um lugar só): a conversa do site de marca
+// desmarcada (M-873: o site não tem linha) fica em "Sem conta", como a da rede desmarcada.
 export type LojasSeparadas = { porConta: Map<string, LojaDaCaixa[]>; porRede: Map<string, LojaDaCaixa[]>; porExterno: Map<string, LojaDaCaixa[]>; semConta: LojaDaCaixa[] }
 
 // A conta pelo nome (a régua do servidor, `resumo_origens.ligar_lojas`): plataforma + nome sem espaços
@@ -275,15 +280,13 @@ export function contasPeloNome(contas: readonly ContaDoResumo[] | null | undefin
   return (plataforma, nome) => (nomeDaConta(nome) ? m.get(`${(plataforma || '').trim().toLowerCase()}|${nomeDaConta(nome)}`) || null : null)
 }
 
-export function separarLojas(lojas: readonly LojaDaCaixa[], r: ResumoPorOrigem | null | undefined, sitesEmail: readonly SiteDaBarra[] = []): LojasSeparadas {
+export function separarLojas(lojas: readonly LojaDaCaixa[], r: ResumoPorOrigem | null | undefined): LojasSeparadas {
   const contas = new Set((r?.contas || []).map((c) => c.id))
   const contaPeloNome = contasPeloNome(r?.contas)
   const redes = new Set((r?.redes || []).flatMap((x) => [x.rede_social_id, ...(x.rede_social_ids || [])]).filter((x): x is string => !!x))
-  // Só o site que vira linha (o de `sites_na_barra` sem caixa não vira linha: a loja dele vai para "Sem conta").
   const externos = new Set([
     ...(r?.sites || []).map((s) => s.externo_ref),
     ...(r?.whatsapp || []).map((z) => z.externo_ref),
-    ...sitesEmail.filter((s) => Array.isArray(s?.caixas) && s.caixas.length > 0).map((s) => s.externo_ref),
   ].filter((x): x is string => !!x))
   const saida: LojasSeparadas = { porConta: new Map(), porRede: new Map(), porExterno: new Map(), semConta: [] }
   const por = (m: Map<string, LojaDaCaixa[]>, k: string, l: LojaDaCaixa) => m.set(k, [...(m.get(k) || []), l])
@@ -346,20 +349,38 @@ export function temEmailNasPastas(e: EmailsDaLoja | null | undefined, grupos: re
   return !!e && grupos.some((g) => numeroDoGrupo(e, g.chave) > 0)
 }
 
-// ── As caixas de e-mail dos SITES nas linhas de Sites ──
-// A linha sac@ de cada site (a do número do site) leva as caixas dele; sem ela, a primeira linha
-// daquele site. O site de `sites_na_barra` sem linha nenhuma vira linha só de e-mail no fim.
-export function caixasDosSites(sites: readonly SiteDoResumo[], sitesEmail: readonly SiteDaBarra[]): { naLinha: Map<number, SiteDaBarra>; semLinha: SiteDaBarra[] } {
+// ── Os SITES (M-873): uma linha por marca, com os e-mails dela embaixo ──
+// `i` = a posição do e-mail em `resumo.sites` (a chave das caixas, em `caixasDosSites`).
+export type SiteDaCaixa = { marca_id: string; marca: string; emails: { i: number; site: SiteDoResumo }[] }
+export function sitesPorMarca(sites: readonly SiteDoResumo[]): SiteDaCaixa[] {
+  const m = new Map<string, SiteDaCaixa>()
+  sites.forEach((site, i) => {
+    const grupo = m.get(site.marca_id) || { marca_id: site.marca_id, marca: site.marca, emails: [] }
+    grupo.emails.push({ i, site })
+    m.set(site.marca_id, grupo)
+  })
+  for (const g of m.values()) g.emails.sort((a, b) => aZ(a.site.email, b.site.email))
+  return [...m.values()].sort((a, b) => aZ(a.marca, b.marca))
+}
+// As caixas de e-mail de cada site (SAC · Admin · Laudo, `sites_na_barra`) vão na linha do e-mail da
+// caixa SAC dele; sem ela, na do primeiro e-mail. O site cujo domínio o Atendimento não lê (7buyers)
+// não tem origem no /resumo: liga pelo nome da marca (só letras e números). Sem marca marcada, o site
+// não tem linha (M-873).
+const soLetras = (v: string | null | undefined) => nomeComparavel(v).replace(/[^a-z0-9]/g, '')
+export function caixasDosSites(sites: readonly SiteDoResumo[], sitesEmail: readonly SiteDaBarra[]): Map<number, SiteDaBarra> {
   const naLinha = new Map<number, SiteDaBarra>()
-  const semLinha: SiteDaBarra[] = []
   for (const s of sitesEmail) {
     if (!s || !s.externo_ref || !Array.isArray(s.caixas) || !s.caixas.length) continue
-    let i = sites.findIndex((x) => x.externo_ref === s.externo_ref && x.caixa === 'sac')
-    if (i < 0) i = sites.findIndex((x) => x.externo_ref === s.externo_ref)
-    if (i >= 0 && !naLinha.has(i)) naLinha.set(i, s)
-    else if (i < 0) semLinha.push(s)
+    const nomes = new Set([s.nome, s.site].map(soLetras).filter(Boolean))
+    const i = [
+      sites.findIndex((x) => x.externo_ref === s.externo_ref && x.caixa === 'sac'),
+      sites.findIndex((x) => x.externo_ref === s.externo_ref),
+      sites.findIndex((x) => nomes.has(soLetras(x.marca)) && x.caixa === 'sac'),
+      sites.findIndex((x) => nomes.has(soLetras(x.marca))),
+    ].find((x) => x >= 0)
+    if (i !== undefined && !naLinha.has(i)) naLinha.set(i, s)
   }
-  return { naLinha, semLinha }
+  return naLinha
 }
 
 // ── O que o clique filtra e quando a linha está acesa ──
@@ -435,13 +456,14 @@ const r = computed(() => props.resumo as ResumoPorOrigem | null)
 const pastas = computed(() => gruposDaBarra(props.gruposEmail))
 const dias = computed(() => Number(props.diasEmail) || 30)
 const lojas = computed(() => lojasDoResumo(r.value))
-const separadas = computed(() => separarLojas(lojas.value, r.value, props.sitesEmail || []))
+const separadas = computed(() => separarLojas(lojas.value, r.value))
 // As integrações sem chat no DaVinci que têm e-mail, ligadas à conta pelo nome (conta id → integrações).
 const soEmail = computed(() => integracoesSoDeEmail(props.emails, r.value?.contas, new Set(lojas.value.map((l) => l.integration_id).filter(Boolean))))
 
 // Uma LINHA da coluna (conta, rede, site, número do Zap ou loja sem conta): um desenho só.
 type Linha = {
   chave: string
+  // 'site' = a marca (a linha que abre e fecha); 'site_email' = cada e-mail dela, recuado.
   tipo: 'conta' | 'sem_conta' | 'rede' | 'site' | 'zap' | 'site_email'
   texto: string
   titulo: string
@@ -462,6 +484,8 @@ type Linha = {
   site: SiteDaBarra | null
   // Quantas lojas a conta junta (title).
   lojas: LojaDaCaixa[]
+  // Só na linha do SITE (M-873): os e-mails dele, que a setinha abre.
+  filhos?: Linha[]
 }
 type GrupoDaColuna = { plataforma: string; nome: string; linhas: Linha[] }
 type Bloco = { chave: BlocoCaixa; titulo: string; grupos: GrupoDaColuna[]; linhas: Linha[]; semConta: Linha[] }
@@ -578,32 +602,37 @@ const blocosMontados = computed<Bloco[]>(() => {
     } else if (chave === 'sites') {
       const todos = res.sites || []
       const caixas = caixasDosSites(todos, props.sitesEmail || [])
-      const linhas: Linha[] = []
-      todos.forEach((x, i) => {
-        if (!sitePassa(x, props.layout)) return
-        const ls = x.externo_ref ? sep.porExterno.get(x.externo_ref) || [] : []
-        const st = statusDe(ls)
-        const site = caixas.naLinha.get(i) || null
-        linhas.push({
-          chave: `site:${x.email}`, tipo: 'site', texto: x.email,
-          titulo: `${x.email} · ${x.marca}${x.caixa ? ` · caixa ${x.caixa === 'sac' ? 'SAC' : 'Admin'}` : ''}${x.ligado ? '' : '\nCaixa que o Atendimento não lê'}\n${Number(x.nao_lidas_duoke) || 0} mensagem(ns) não lida(s) do cliente`,
-          plataforma: 'site', imagem: null, fundo: null, numero: Number(x.nao_lidas_duoke) || 0, cinza: !x.ligado,
-          apagada: x.ligado && st.apagada, parcial: x.ligado && st.parcial, status: st.status,
-          alvo: x.ligado && x.externo_ref ? { externo_ref: x.externo_ref, plataforma: 'site' } : null,
-          emails: site ? emailsDoSite(site) : null, entradas: [], grupos: site ? gruposDoSite(site) : [], site, lojas: ls,
+      const usadas = new Set<string>()
+      const linhas: Linha[] = sitesPorMarca(todos).filter((m) => sitePassa(m, props.layout)).map((m) => {
+        const filhos = m.emails.map(({ i, site: x }): Linha => {
+          const ls = x.externo_ref ? sep.porExterno.get(x.externo_ref) || [] : []
+          const st = statusDe(ls)
+          const site = caixas.get(i) || null
+          // O mesmo e-mail em duas marcas: cada linha com a chave dela.
+          const chaveDoEmail = usadas.has(x.email) ? `site:${x.email}|${x.marca_id}` : `site:${x.email}`
+          usadas.add(x.email)
+          return {
+            chave: chaveDoEmail, tipo: 'site_email', texto: x.email,
+            titulo: `${x.email} · ${x.marca}${x.caixa ? ` · caixa ${x.caixa === 'sac' ? 'SAC' : 'Admin'}` : ''}${x.ligado ? '' : '\nCaixa que o Atendimento não lê'}\n${Number(x.nao_lidas_duoke) || 0} mensagem(ns) não lida(s) do cliente`,
+            plataforma: 'site', imagem: null, fundo: null, numero: Number(x.nao_lidas_duoke) || 0, cinza: !x.ligado,
+            apagada: x.ligado && st.apagada, parcial: x.ligado && st.parcial, status: st.status,
+            alvo: x.ligado && x.externo_ref ? { externo_ref: x.externo_ref, plataforma: 'site' } : null,
+            emails: site ? emailsDoSite(site) : null, entradas: [], grupos: site ? gruposDoSite(site) : [], site, lojas: ls,
+          }
         })
+        // A soma dos números vermelhos dos e-mails: o do chat e o das caixas de e-mail do site.
+        const numero = filhos.reduce((n, f) => n + (f.apagada ? 0 : f.numero) + naoLidasDoSite(f.site), 0)
+        const parado = filhos.some((f) => f.apagada || f.parcial)
+        return {
+          chave: `site-marca:${m.marca_id}`, tipo: 'site', texto: m.marca,
+          titulo: `${m.marca} · ${filhos.length} e-mail(s)\n${numero} não lida(s) nos e-mails do site${parado ? '\nAtenção: um dos e-mails deste site não está sendo lido' : ''}`,
+          plataforma: 'site', imagem: null, fundo: null, numero, cinza: filhos.every((f) => f.cinza),
+          apagada: false, parcial: parado, status: 'ok',
+          // O clique abre e fecha; só na coluna recolhida (sem lugar para os e-mails) ele filtra o site.
+          alvo: recolhida.value ? filhos.find((f) => f.alvo)?.alvo || null : null,
+          emails: null, entradas: [], grupos: [], site: null, lojas: [], filhos,
+        }
       })
-      linhas.sort((a, b) => aZ(a.texto, b.texto))
-      // O site só de e-mail sem linha (7buyers, makisa): como hoje, no fim.
-      for (const s of caixas.semLinha) {
-        const ls = sep.porExterno.get(s.externo_ref) || []
-        linhas.push({
-          chave: `ext:${s.externo_ref}`, tipo: 'site_email', texto: s.nome || s.site,
-          titulo: `Site ${s.nome || s.site}: só os e-mails (sem a flag Atendimento na Marcas x sites)`,
-          plataforma: 'site', imagem: null, fundo: null, numero: statusDe(ls).numero, cinza: false, apagada: false, parcial: false, status: 'ok',
-          alvo: ls.length ? alvoDasLojas(ls) : null, emails: emailsDoSite(s), entradas: [], grupos: gruposDoSite(s), site: s, lojas: ls,
-        })
-      }
       saida.push({ chave, titulo: 'Sites', grupos: [], linhas, semConta: [] })
     } else if (chave === 'whatsapp') {
       const linhas: Linha[] = (res.whatsapp || []).filter((z) => zapPassa(z, props.layout)).map((z): Linha => {
@@ -625,15 +654,18 @@ const blocosMontados = computed<Bloco[]>(() => {
   return saida
 })
 // As partes de um bloco: os grupos por plataforma (Contas), as linhas (os outros) e o "Sem conta".
+// O site aberto (M-873) traz os e-mails dele logo abaixo.
 type Parte = { chave: string; g: GrupoDaColuna | null; sem: boolean; linhas: Linha[] }
+const comOsFilhos = (linhas: Linha[]) => linhas.flatMap((l) => (l.filhos && temSeta(l) && emailsAbertosDe(l) ? [l, ...l.filhos] : [l]))
 function partesDe(b: Bloco): Parte[] {
   return [
     ...b.grupos.map((g) => ({ chave: `${b.chave}:${g.plataforma}`, g, sem: false, linhas: g.linhas })),
-    ...(b.linhas.length ? [{ chave: `${b.chave}:linhas`, g: null, sem: false, linhas: b.linhas }] : []),
+    ...(b.linhas.length ? [{ chave: `${b.chave}:linhas`, g: null, sem: false, linhas: comOsFilhos(b.linhas) }] : []),
     ...(b.semConta.length ? [{ chave: `${b.chave}:sem_conta`, g: { plataforma: '', nome: 'Sem conta', linhas: b.semConta }, sem: true, linhas: b.semConta }] : []),
   ]
 }
-const todasAsLinhas = computed(() => blocosMontados.value.flatMap((b) => [...b.grupos.flatMap((g) => g.linhas), ...b.linhas, ...b.semConta]))
+// As linhas que contam no "Todas": do site, os e-mails dele (a linha do site é só a soma).
+const todasAsLinhas = computed(() => blocosMontados.value.flatMap((b) => [...b.grupos.flatMap((g) => g.linhas), ...b.linhas.flatMap((l) => l.filhos || [l]), ...b.semConta]))
 // "Todas": a soma do que está à mostra.
 const total = computed(() => todasAsLinhas.value.reduce((s, l) => s + (l.apagada ? 0 : l.numero), 0))
 const ativaTodas = computed(() => !props.emailAberto && !filtros.value.plataforma && !filtros.value.integration_id && !filtros.value.externo_ref && !filtros.value.rede_social_id)
@@ -652,7 +684,7 @@ function ativaLinha(l: Linha): boolean {
 }
 function temSeta(l: Linha): boolean {
   if (recolhida.value) return false
-  if (l.site) return true
+  if (l.site || l.filhos) return true
   return temEmailNasPastas(l.emails, l.grupos)
 }
 function clicar(l: Linha) {
@@ -702,7 +734,7 @@ function abrirEmail(l: Linha, g: string, email: EmailDaCaixa) {
   if (escolha) emit('abrirEmail', escolha, email)
 }
 function emailAbertoNaLinha(l: Linha): boolean {
-  return !!props.emailAberto && props.emailAberto.chave === l.chave
+  return !!props.emailAberto && [l, ...(l.filhos || [])].some((x) => x.chave === props.emailAberto!.chave)
 }
 function bolinhaDoSite(l: Linha): number {
   return l.site ? naoLidasDoSite(l.site) : 0
@@ -787,7 +819,8 @@ function tituloDaSeta(l: Linha): string {
             </button>
           </template>
 
-          <template v-for="l in parte.linhas" :key="l.chave">
+          <!-- o e-mail do site (M-873) fica recuado, como as pastas debaixo da conta -->
+          <div v-for="l in parte.linhas" :key="l.chave" :class="l.tipo === 'site_email' ? 'ml-5 border-l border-border/70' : ''">
             <div class="relative" :data-linha="l.chave" :data-tipo="l.tipo">
               <button
                 type="button"
@@ -853,7 +886,7 @@ function tituloDaSeta(l: Linha): string {
               </button>
             </div>
             <div
-              v-if="temSeta(l) && emailsAbertosDe(l)"
+              v-if="!l.filhos && temSeta(l) && emailsAbertosDe(l)"
               :id="idDosEmails(l)"
               role="group"
               :aria-label="`E-mails ${l.site ? 'do site' : 'da conta'} ${l.texto}`"
@@ -892,7 +925,7 @@ function tituloDaSeta(l: Linha): string {
                 />
               </template>
             </div>
-          </template>
+          </div>
         </template>
       </section>
     </div>
