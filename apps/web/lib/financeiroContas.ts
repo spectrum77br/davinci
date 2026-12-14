@@ -34,6 +34,20 @@ export type Conta = {
 
 export type PreviaItem = { parcela: string; vencimento: string; valor: string | number | null }
 
+// A conta que nasceu de outra tela (M-865, M-867 e M-870): excluída, o que entrou nela fica livre para
+// uma conta nova. A Contas não tem a marca de "paga": a janela de excluir avisa, para não pagar duas vezes.
+const LIBERADOS: Record<string, string> = {
+  manutencao: 'as peças da Manutenção',
+  devolucao: 'os pedidos da Devolução',
+  conferencia: 'os envios da Conferência',
+}
+export function avisoLibera(contas: Pick<Conta, 'origem'>[]): string {
+  const partes = Object.keys(LIBERADOS).filter((o) => contas.some((c) => c.origem === o)).map((o) => LIBERADOS[o])
+  if (!partes.length) return ''
+  const lista = partes.length === 1 ? partes[0] : `${partes.slice(0, -1).join(', ')} e ${partes.at(-1)}`
+  return `Ao excluir, ${lista} ficam livres para entrar em outra conta. Se esta já foi paga, não exclua: daria para pagar de novo.`
+}
+
 export const VAZIO = '—'
 
 // O que muda de uma aba para a outra.
