@@ -92,7 +92,9 @@ def test_0641_uma_ponta_so():
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
     roteiro = ScriptDirectory.from_config(cfg)
     pontas = roteiro.get_heads()
-    assert pontas == [REVISAO], pontas
+    # Uma ponta só; a 0641 está na fila (outra pode vir por cima dela, como a 0635 da M-834).
+    assert len(pontas) == 1, pontas
+    assert REVISAO in {r.revision for r in roteiro.iterate_revisions(pontas[0], "base")}
 
 
 def test_carga_pura_a_principal_e_o_nome_exato():
