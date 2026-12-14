@@ -77,14 +77,16 @@ const pvColunaAberta=key=>!pvConsulta()||PV_CONSULTA.has(key)&&!pvDoGrupo().ocul
 let pvVista='todos';
 const pvNaTela=()=>page==='orders'&&salesView==='store'&&!storeSaleDetail;
 function pvNoFlex(){return pvNaTela()&&pvVista==='flex'&&typeof flexAcesso!=='undefined'&&flexAcesso.ok&&typeof flexPedidosPage==='function';}
-// ─── Subabas Gerente | Logística | Manutenção | Pedidos | Reembolsos (M-693, 10/12/2026; M-792, 11/12/2026) ──────
+// ─── Subabas Gerente | Devolução | Logística | Manutenção | Pedidos | Reembolsos (M-693, 10/12/2026; M-792, 11/12/2026) ──
 // A fileira fica no lugar da frase de baixo do título, antes da barra, em todas as subabas e também no modo
 // consulta. Sem símbolo e sem contagem. A escolhida vai no passo da navegação (navigation.js, como salesView): o
 // Voltar do navegador volta à subaba de antes.
 // M-792 (11/12/2026, regra do dono: "em toda tela com Gerente, o Gerente é a 1ª aba e é ela que abre ao entrar; as
 // demais em ordem alfabética; quem não vê o Gerente abre na 1ª aba que pode ver"): a ordem é FIXA, Gerente |
 // Logística | Manutenção | Pedidos | Reembolsos, cada aba só para quem tem a permissão dela (pvSubabasDaPessoa). A
-// Logística é a M-794 (pedidos2-logistica.js): sem o arquivo, ela não aparece. Entrar pela porta da tela abre na
+// Logística é a M-794 (pedidos2-logistica.js): sem o arquivo, ela não aparece. M-868 (14/12/2026): a Devolução
+// (pedidos2-devolucoes.js) entra logo depois do Gerente, só no Pedidos inteiro, e NUNCA é a de entrada (quem não vê o
+// Gerente continua abrindo na Logística ou na Manutenção, como antes dela). Entrar pela porta da tela abre na
 // subaba de ENTRADA (pvSubabaDeEntrada: o Gerente, se a pessoa o vê; senão, a 1ª que ela vê): a 1ª abertura e o F5
 // (pvSubaba nasce null = ainda não decidida; decide no 1º desenho, com a pessoa já conhecida), o menu Vendas › Gestão
 // e o da esquerda do ERP (pvSubabaDoMenu: chrome.js, app.js) e o menu do DaVinci, que guarda a tela carregada e avisa
@@ -93,7 +95,7 @@ function pvNoFlex(){return pvNaTela()&&pvVista==='flex'&&typeof flexAcesso!=='un
 // (pvAbrirSubaba). O sino do Gerente (gerente.js) e o ?subaba=reembolsos continuam abrindo as deles.
 // pvOnList (a lista à vista) vale só na Pedidos: o que chega da lista ou do DaVinci com outra subaba aberta não
 // redesenha a tela, e os cliques da lista não agem lá.
-const PV_SUBABAS=[['gerente','Gerente'],['logistica','Logística'],['manutencao','Manutenção'],['pedidos','Pedidos'],['reembolsos','Reembolsos']];
+const PV_SUBABAS=[['gerente','Gerente'],['devolucao','Devolução'],['logistica','Logística'],['manutencao','Manutenção'],['pedidos','Pedidos'],['reembolsos','Reembolsos']];
 let pvSubaba=null;
 // 10/12/2026: na consulta, a Manutenção (custo e valor) só para quem tem o Pedidos dos grupos (nivel.js erpPessoaDe).
 const pvComManutencao=()=>!pvConsulta()||erpPessoa?.manutencao===true;
@@ -105,6 +107,8 @@ const pvComReembolsos=()=>(!pvConsulta()||erpPessoa?.reembolsos===true)&&typeof 
 // M-794: a Logística (as regras de status, pedidos2-logistica.js): no Pedidos inteiro, sempre; na consulta, quem tem
 // a Logística "ver" (nivel.js erpPessoaDe: `logistica`). Sem o arquivo, nunca.
 const pvComLogistica=()=>(!pvConsulta()||erpPessoa?.logistica===true)&&typeof plPagina==='function';
+// M-868: a Devolução (as peças devolvidas e o Financeiro por pedido, pedidos2-devolucoes.js): só no Pedidos inteiro.
+const pvComDevolucao=()=>!pvConsulta()&&typeof pdoPagina==='function';
 const pvOnList=()=>pvNaTela()&&!pvNoFlex()&&pvSubaba==='pedidos';
 // M-724 (10/12/2026, Prévia 136): "Gerente", para quem vê a tela Pedidos (gerente.js: gerenteVisivel). Embaixo, só as
 // Tarefas e o Resumo da Pedidos (a página /gerente?area=pedidos do DaVinci num quadro, gerente.js): sem a barra e
@@ -112,14 +116,15 @@ const pvOnList=()=>pvNaTela()&&!pvNoFlex()&&pvSubaba==='pedidos';
 const pvGerenteVisivel=()=>typeof gerenteVisivel==='function'&&gerenteVisivel('pedidos');
 // A fileira é montada ABA POR ABA, cada uma com a sua regra (coordenadora, 10/12, com a migração do estoque para a
 // tela Pedidos): a Gerente, pvGerenteVisivel (o pessoal do estoque não vê até o Eduardo decidir; o servidor diz o
-// mesmo, services/gerentes.ve_os_pedidos); a Logística, pvComLogistica; a Manutenção, pvComManutencao (na consulta,
+// mesmo, services/gerentes.ve_os_pedidos); a Devolução, pvComDevolucao; a Logística, pvComLogistica; a Manutenção, pvComManutencao (na consulta,
 // só quem tem erp_pedidos "ver"); a Pedidos, sempre; a Reembolsos, pvComReembolsos. Com uma aba só (o pessoal do
 // estoque: só a Pedidos), nem a fileira.
-const PV_SUBABA_DA_PESSOA={gerente:()=>pvGerenteVisivel(),logistica:()=>pvComLogistica(),manutencao:()=>pvComManutencao(),pedidos:()=>true,reembolsos:()=>pvComReembolsos()};
+const PV_SUBABA_DA_PESSOA={gerente:()=>pvGerenteVisivel(),devolucao:()=>pvComDevolucao(),logistica:()=>pvComLogistica(),manutencao:()=>pvComManutencao(),pedidos:()=>true,reembolsos:()=>pvComReembolsos()};
 const pvSubabasDaPessoa=()=>PV_SUBABAS.filter(([id])=>PV_SUBABA_DA_PESSOA[id]());
 const pvTemSubaba=id=>pvSubabasDaPessoa().some(([s])=>s===id);
-// M-792: a subaba de entrada: o Gerente, se a pessoa o vê; senão, a 1ª que ela vê, na ordem da fileira.
-const pvSubabaDeEntrada=()=>pvSubabasDaPessoa()[0]?.[0]||'pedidos';
+// M-792: a subaba de entrada: o Gerente, se a pessoa o vê; senão, a 1ª que ela vê, na ordem da fileira, pulando a
+// Devolução (M-868: a entrada não mudou com ela).
+const pvSubabaDeEntrada=()=>pvSubabasDaPessoa().find(([id])=>id!=='devolucao')?.[0]||'pedidos';
 function pvSubabas(){
  const abas=pvSubabasDaPessoa();
  if(abas.length<2)return '';
@@ -145,6 +150,7 @@ function pvIrParaSubaba(nova){
  if(nova==='manutencao'&&typeof pmEntrar==='function')pmEntrar(); // M-694: a lista é lida de novo ao entrar
  if(nova==='reembolsos'&&typeof prEntrar==='function')prEntrar(); // M-748: idem
  if(nova==='logistica'&&typeof plEntrar==='function')plEntrar(); // M-794: idem
+ if(nova==='devolucao'&&typeof pdoEntrar==='function')pdoEntrar(); // M-868: idem
 }
 // Troca de subaba (o clique na fileira): uma que a pessoa não tem não faz nada.
 function pvTrocarSubaba(nova){
@@ -1396,6 +1402,8 @@ function storeSalesPage(){
  if(pvSubaba==='reembolsos'&&!storeSaleDetail)return prPagina();
  // M-794: a subaba Logística (as regras de status da Logística › Status do DaVinci; pedidos2-logistica.js).
  if(pvSubaba==='logistica'&&!storeSaleDetail)return plPagina();
+ // M-868: a subaba Devolução (as peças devolvidas e o Financeiro por pedido; pedidos2-devolucoes.js).
+ if(pvSubaba==='devolucao'&&!storeSaleDetail)return pdoPagina();
  if(pvConsulta()){
   // Quem só consulta: a lista e o que o DaVinci guarda dos pedidos da página; nada da Logística, do Flex ou do ERP.
   loadStoreSales();
@@ -1529,6 +1537,8 @@ function pvAfterRender(){
  if(pvSubaba==='reembolsos'){if(typeof pvPainelFechar==='function')pvPainelFechar();if(typeof prDepois==='function')prDepois();return;}
  // M-794: a Logística também (pedidos2-logistica.js).
  if(pvSubaba==='logistica'){if(typeof pvPainelFechar==='function')pvPainelFechar();if(typeof plDepois==='function')plDepois();return;}
+ // M-868: a Devolução também (pedidos2-devolucoes.js).
+ if(pvSubaba==='devolucao'){if(typeof pvPainelFechar==='function')pvPainelFechar();if(typeof pdoDepois==='function')pdoDepois();return;}
  const table=document.querySelector('table.pv-grid');
  // 03/12/2026: --pv-outras = as colunas à vista fora o Status. O Status (bling-layout.css) usa só a sobra
  // delas: ligar uma coluna no Layout (a Logística, por exemplo) encolhe o Status em vez de fazer a lista rolar.
