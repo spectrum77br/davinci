@@ -611,9 +611,7 @@ async def test_recusa_antes_da_entrada_guarda_o_retomar(cena, quadro, client, db
     assert r.status_code == 503, r.text
     det = r.json()["detail"]
     assert det["retomar"] == retomar
-    assert (
-        "A entrada em dúvida de a004.pi continua guardada: NÃO feche esta janela" in det["message"]
-    )
+    assert "A entrada de a004.pi fica guardada no Estoque: NÃO feche esta janela" in det["message"]
     monkeypatch.setattr(pm, "ler_estoque", ler)
     # 3ª: a própria rota recusa (observação longa) → o MESMO retomar volta também.
     r = await _mudar(
@@ -720,6 +718,148 @@ async def test_outra_peca_recusada_antes_guarda_o_retomar(cena, quadro, client, 
     assert r.status_code == 200, r.text
     saldo = _saldo(erp)
     assert len(saldo) == 3 and set(saldo.values()) == {1}, (erp.entradas, erp.saidas)
+
+
+async def _ml_em_problemas(cena, client, db):
+    """ML com 3 malas em Problemas, com a transição para Resolvido; devolve (numero, corpo)."""
+    numero = ML_NAO_CHEGOU[0]
+    previa = {x["codigo"]: x for x in (await _get(client, cena.harry, numero)).json()["pecas"]}
+    corpo_d = {
+        "responsavel_id": str(cena.ana_id),
+        "chegou": False,
+        "o_que_aconteceu": dp.PROBLEMAS,
+        "pecas": [],
+    }
+    assert (await _salvar(client, cena.harry, numero, corpo_d)).status_code == 200
+    db.add(
+        PedidoTransicao(
+            origem_situacao_id=dp.PROBLEMAS,
+            destino_situacao_id=dp.RESOLVIDO,
+            estornar_contas=False,
+            estornar_estoque=False,
+            lancar_estoque=False,
+            ativa=True,
+        )
+    )
+    await db.commit()
+    p = await _painel(client, cena.harry, numero)
+    pecas = [
+        {"peca": x["id"], "armazem": previa[x["codigo"]]["armazens"][0]["armazem"]}
+        for x in p["pecas"]
+    ]
+    return numero, {"de": dp.PROBLEMAS, "para": dp.RESOLVIDO, "pecas": pecas}
+
+
+def _sem_resposta(erp, prefixos: dict[str, int]):
+    """O Estoque faz a Entrada, mas a resposta não volta: `prefixos` = quantas vezes por código."""
+    import httpx
+
+    falta = dict(prefixos)
+
+    def _estoque(request):
+        resposta = erp(request)
+        if request.url.path.endswith("/estoque/entradas"):
+            sku = json.loads(request.content)["sku"]
+            for pre, n in falta.items():
+                if sku.startswith(pre) and n > 0:
+                    falta[pre] = n - 1
+                    raise httpx.ReadTimeout("sem resposta", request=request)
+        return resposta
+
+    return httpx.MockTransport(_estoque)
+
+
+async def test_retomada_passa_e_outra_recusada_a_retomada_nao_e_desfeita(
+    cena, quadro, client, db, monkeypatch
+):
+    """Revisão da B (rodada 3): dúvida na .20 → o reenvio retoma a .20 (passa) e o Estoque recusa a
+    .24 de vez → a .20 NÃO tem Saída e a recusa traz o MESMO retomar; a resposta se perde e a janela
+    reenvia o mesmo → igual; depois salva → +1 em cada (nunca "replayed" num saldo 0)."""
+    from app.services import devolucao_erp
+
+    numero, corpo = await _ml_em_problemas(cena, client, db)
+    erp = cena.erp
+    monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", _sem_resposta(erp, {"b113.20": 2}))
+    r = await _mudar(client, cena.harry, numero, corpo)
+    assert r.status_code == 503, r.text
+    retomar = r.json()["detail"]["retomar"]
+    s20 = retomar["sku"]
+    erp.recusar_sku = s20.replace("b113.20", "b113.24")  # o mesmo armazém da prévia
+    for _ in range(2):  # a 2ª = a resposta da 1ª se perdeu e a janela reenviou o mesmo
+        r = await _mudar(client, cena.harry, numero, {**corpo, "retomar": retomar})
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["retomar"] == retomar
+        assert _saldo(erp).get(s20) == 1
+        assert not [x for x in erp.saidas if x[0] == s20], "a chave retomada nunca tem Saída"
+    erp.recusar_sku = None
+    r = await _mudar(client, cena.harry, numero, {**corpo, "retomar": retomar})
+    assert r.status_code == 200, r.text
+    saldo = _saldo(erp)
+    assert len(saldo) == 3 and set(saldo.values()) == {1}, (erp.entradas, erp.saidas)
+
+
+async def test_a_chave_retomada_recusada_de_vez_morre(cena, quadro, client, db, monkeypatch):
+    """O Estoque recusa de vez (4xx) a própria chave retomada: ela nunca entrou → a recusa vem
+    SEM retomar (a janela limpa) e o próximo Salvar lança com chave nova, uma vez."""
+    import httpx
+
+    from app.services import devolucao_erp
+
+    numero = await _shopee_salvo(cena, client)
+    a004 = _peca(await _painel(client, cena.harry, numero), "a004")
+    erp, falta = cena.erp, {"n": 2}
+
+    def _estoque(request):
+        if request.url.path.endswith("/estoque/entradas") and falta["n"] > 0:
+            falta["n"] -= 1  # o Estoque não responde e NÃO lançou
+            raise httpx.ReadTimeout("sem resposta", request=request)
+        return erp(request)
+
+    monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", httpx.MockTransport(_estoque))
+    corpo = {
+        "de": dp.PERDIMENTO,
+        "para": dp.RESOLVIDO,
+        "peca": a004["id"],
+        "pecas": [{"peca": a004["id"], "armazem": ".pi"}],
+    }
+    antes = _saldo(erp).get("a004.pi", 0)
+    r = await _mudar(client, cena.harry, numero, corpo)
+    assert r.status_code == 503, r.text
+    retomar = r.json()["detail"]["retomar"]
+    erp.recusar_sku = "a004.pi"
+    r = await _mudar(client, cena.harry, numero, {**corpo, "retomar": retomar})
+    erp.recusar_sku = None
+    assert r.status_code == 409, r.text
+    assert "retomar" not in r.json()["detail"]
+    r = await _mudar(client, cena.harry, numero, corpo)
+    assert r.status_code == 200, r.text
+    assert _saldo(erp).get("a004.pi") == antes + 1
+
+
+async def test_duas_duvidas_em_pecas_diferentes_a_retomada_e_desfeita(
+    cena, quadro, client, db, monkeypatch
+):
+    """Dúvida na .20; no reenvio a .20 passa (retomada) e a .24 fica em dúvida: a recusa só leva UM
+    retomar (o da .24), então a .20 é desfeita como as outras. Reenvio com o da .24: +1 em cada."""
+    from app.services import devolucao_erp
+
+    numero, corpo = await _ml_em_problemas(cena, client, db)
+    erp = cena.erp
+    monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", _sem_resposta(erp, {"b113.20": 2}))
+    r = await _mudar(client, cena.harry, numero, corpo)
+    assert r.status_code == 503, r.text
+    r20 = r.json()["detail"]["retomar"]
+    monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", _sem_resposta(erp, {"b113.24": 2}))
+    r = await _mudar(client, cena.harry, numero, {**corpo, "retomar": r20})
+    assert r.status_code == 503, r.text
+    r24 = r.json()["detail"]["retomar"]
+    assert r24["sku"].startswith("b113.24") and r24 != r20
+    assert _saldo(erp).get(r20["sku"], 0) == 0, "a .20 foi desfeita: a recusa leva o da .24"
+    monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", _sem_resposta(erp, {}))
+    r = await _mudar(client, cena.harry, numero, {**corpo, "retomar": r24})
+    assert r.status_code == 200, r.text
+    com_saldo = {k: v for k, v in _saldo(erp).items() if v}
+    assert len(com_saldo) == 3 and set(com_saldo.values()) == {1}, (erp.entradas, erp.saidas)
 
 
 async def test_caso_misto_uma_entrou_outra_em_duvida_termina_certo(

@@ -302,7 +302,7 @@ test('M-837: the panel shows "Situação das peças" on top (the order is the wo
  assert.equal(e.cell('2612050SALVO01','Situação').textContent.trim(),'Manutenção','a lista acompanha sem reler');
 });
 
-test('M-837 (conferência no ar 14/12): Estoque in doubt — the 503 brings `retomar` and the next Salvar of the same window sends it back (no +1 twice); a response that never arrived (network, proxy 502) keeps it; a later refusal without it clears it; the panel shows the C sentence when the claim fails',async()=>{
+test('M-837 (conferência no ar 14/12): Estoque in doubt — the 503 brings `retomar` and the next Salvar of the same window sends it back (no +1 twice); a response that never arrived or is not a server refusal (network, proxy 502, 500) keeps it; a later refusal without it clears it; the panel shows the C sentence when the claim fails',async()=>{
  const e=await setup(),d=e.d;
  await e.painel('2612050SALVO01');
  const sel=()=>d.querySelector('#pv-painel [data-pv-mudar-peca]'),para=()=>d.querySelector('#pv-painel [data-pv-mudar-para]');
@@ -312,10 +312,10 @@ test('M-837 (conferência no ar 14/12): Estoque in doubt — the 503 brings `ret
  await e.change(e.linha('a004').querySelector('[data-pdv-arm][value=".pi"]'),true);
  const retomar={chave:'devolucao-peca:910005:a004#1:0123456789ab',sku:'a004.pi'};
  const duvida='O Estoque não respondeu e pode ter entrado 1 em a004.pi. NÃO feche esta janela e NÃO tire nada à mão: salve de novo aqui (o que já entrou não entra de novo).';
- const guardada='Não foi possível falar com o Estoque agora: tente de novo em instantes. A entrada em dúvida de a004.pi continua guardada: NÃO feche esta janela e NÃO tire nada à mão; salve de novo aqui (o que já entrou não entra de novo).';
- // 1º dúvida; 2º a rede cai (a resposta não chega); 3º o proxy dá 502 sem resposta do servidor; 4º o servidor
- // recusa antes da Entrada e devolve o MESMO retomar; 5º recusa sem ele (a Entrada foi desfeita); 6º salva.
- const respostas=[[503,{detail:{code:'estoque_fora',message:duvida,retomar}}],'rede',[502,{}],[503,{detail:{code:'estoque_fora',message:guardada,retomar}}],[409,{detail:{code:'estoque_recusou',message:'O Estoque recusou a entrada de a004.pi: inativo. Nada foi gravado.'}}],[200,{numero:'910005',trocas:[],...SITUACOES['910005']}]];
+ const guardada='Não foi possível falar com o Estoque agora: tente de novo em instantes. A entrada de a004.pi fica guardada no Estoque: NÃO feche esta janela e NÃO tire nada à mão; salve de novo aqui (o que já entrou não entra de novo). Se não for salvar, avise quem cuida do Estoque: pode ter ficado +1 em a004.pi.';
+ // 1º dúvida; 2º a rede cai (a resposta não chega); 3º o proxy dá 502 sem resposta do servidor; 4º erro 500 sem
+ // recusa; 5º o servidor recusa e devolve o MESMO retomar; 6º recusa sem ele (o Estoque recusou a chave); 7º salva.
+ const respostas=[[503,{detail:{code:'estoque_fora',message:duvida,retomar}}],'rede',[502,{}],[500,{detail:'Internal Server Error'}],[503,{detail:{code:'estoque_fora',message:guardada,retomar}}],[409,{detail:{code:'estoque_recusou',message:'O Estoque recusou a entrada de a004.pi: inativo. Nada foi gravado.'}}],[200,{numero:'910005',trocas:[],...SITUACOES['910005']}]];
  e.x.situacaoResp=()=>{const r=respostas.shift();if(r==='rede')throw new TypeError('Failed to fetch');return r;};
  e.salvar().click();await settle(10);
  assert.ok(e.janela(),'a janela fica aberta');assert.equal(e.erro(),duvida);
@@ -324,15 +324,17 @@ test('M-837 (conferência no ar 14/12): Estoque in doubt — the 503 brings `ret
  e.salvar().click();await settle(10);
  assert.ok(e.janela());
  e.salvar().click();await settle(10);
+ assert.ok(e.janela());
+ e.salvar().click();await settle(10);
  assert.ok(e.janela());assert.equal(e.erro(),guardada);
  e.salvar().click();await settle(10);
  assert.ok(e.janela());assert.match(e.erro(),/recusou a entrada de a004\.pi/);
  e.salvar().click();await settle(10);
- const posts=e.calls('/api/pedidos-venda/910005/situacao','POST');assert.equal(posts.length,6);
+ const posts=e.calls('/api/pedidos-venda/910005/situacao','POST');assert.equal(posts.length,7);
  assert.ok(posts.every(p=>p.headers['Idempotency-Key']===posts[0].headers['Idempotency-Key']),'a mesma chave');
  assert.equal(posts[0].body.retomar,undefined,'o 1º envio vai sem');
- for(const i of [1,2,3,4])assert.deepEqual(posts[i].body.retomar,retomar,`envio ${i+1}: o retomar continua (rede, 502, recusa que o devolve)`);
- assert.equal(posts[5].body.retomar,undefined,'a recusa sem `retomar` limpa: a Entrada foi desfeita');
+ for(const i of [1,2,3,4,5])assert.deepEqual(posts[i].body.retomar,retomar,`envio ${i+1}: o retomar continua (rede, 502, 500, recusa que o devolve)`);
+ assert.equal(posts[6].body.retomar,undefined,'a recusa do servidor sem `retomar` limpa: o Estoque recusou a chave de vez');
  assert.equal(e.janela(),null);
  // O caminho da pergunta (Problemas): a C caiu → a frase dela no aviso (a peça ficou gravada).
  const falhou='O chamado da devolução não foi aberto por um erro no sistema: as peças ficaram gravadas. Avise o administrador.';

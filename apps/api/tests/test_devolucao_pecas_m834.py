@@ -1125,14 +1125,20 @@ async def test_gravar_pecas_misto_duvida_e_recusa_depois_de_retomar(cena, client
         await dp.gravar_pecas(db, numero, itens, **kw)
     assert e.value.duvida == "b113.20" and saldos() == (0, 1, 0)
     retomar = {"chave": e.value.duvida_chave, "sku": e.value.duvida}
-    # 2) Com o retomar: .20 devolve o que já fez; .24 recusada de vez → .16 e .20 desfeitas, e a
-    # recusa não traz retomar (a janela salva com chave nova).
+    # 2) Com o retomar: .20 devolve o que já fez; .24 recusada de vez → .16 desfeita; a .20 (a chave
+    # retomada) NÃO é desfeita e a recusa traz o MESMO retomar (rodada 3, 14/12).
     erp.recusar_sku = "b113.24"
     with pytest.raises(dp.PecaRecusada) as e2:
         await dp.gravar_pecas(db, numero, itens, retomar=retomar, **kw)
-    assert e2.value.duvida_chave is None and saldos() == (0, 0, 0)
-    # 3) Sem retomar: cada uma entra 1 vez.
+    assert e2.value.duvida_chave == retomar["chave"] and saldos() == (0, 1, 0)
+    assert not [x for x in erp.saidas if x[0] == "b113.20"], "a chave retomada nunca tem Saída"
+    assert "NÃO feche esta janela" in e2.value.message and "+1 em b113.20" in e2.value.message
+    # 2b) A resposta se perdeu: a janela reenvia o MESMO retomar e o Estoque recusa de novo → igual.
+    with pytest.raises(dp.PecaRecusada) as e3:
+        await dp.gravar_pecas(db, numero, itens, retomar=retomar, **kw)
+    assert e3.value.duvida_chave == retomar["chave"] and saldos() == (0, 1, 0)
+    # 3) Com o retomar e sem recusa: cada uma termina com 1 (a .20 devolve o que já fez).
     erp.recusar_sku = None
-    await dp.gravar_pecas(db, numero, itens, **kw)
+    await dp.gravar_pecas(db, numero, itens, retomar=retomar, **kw)
     assert saldos() == (1, 1, 1)
     assert {x.peca_situacao_id for x in await _linhas(db, numero)} == {dp.RESOLVIDO}

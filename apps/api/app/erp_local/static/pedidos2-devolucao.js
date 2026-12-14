@@ -420,8 +420,9 @@ async function pdvPost(url,body,scope){
  else if(r.status===403)texto=d?.detail?.message||'Você não tem acesso a esta ação.';
  else texto=davinciErrorText(d,r.status,true);
  const erro=actionError(texto,texto===actionUncertain);erro.code=d?.detail?.code||'';erro.retomar=d?.detail?.retomar||null;
- // 502/504 sem a resposta do servidor (o proxy): não se sabe o que houve, como a falha de rede.
- erro.semResposta=!d?.detail?.code&&(r.status===502||r.status===504);throw erro;
+ // Sem a recusa do servidor (proxy 502/504, erro 500, sessão): não se sabe o que houve, como a falha de rede.
+ // Guardar o `retomar` é sempre seguro: a parte B nunca desfaz a Entrada da chave retomada.
+ erro.semResposta=!d?.detail?.code;throw erro;
 }
 // A linha acompanha sem reler: a Situação (e o nome dela) e a data na coluna Devolução.
 function pdvNaLinha(c,r){
@@ -455,7 +456,7 @@ async function pdvSalvar(c){
  }catch(err){
   c.busy=false;
   // Só a última recusa vale: sem `retomar` nela, a Entrada do próximo Salvar vai com chave nova (foi desfeita).
-  // A resposta que não chegou (rede, proxy) não diz nada: o `retomar` fica.
+  // A resposta que não chegou ou não é uma recusa do servidor (rede, proxy, 500) não diz nada: o `retomar` fica.
   if(!err.semResposta)c.retomar=err.retomar||null;
   if(!d.isConnected){d.dataset.busy='';message(err.message,true);return;}
   pdvErro(c,err.message);pdvDesenhar(c,'[data-pdv-salvar]');

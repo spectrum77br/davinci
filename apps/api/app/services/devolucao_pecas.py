@@ -845,9 +845,6 @@ async def _movimento(rota: str, sku: str, observacao: str, chave: str) -> httpx.
 
 async def _entrada(sku: str, observacao: str, chave: str) -> None:
     """Entrada de 1 no Estoque (o ERP abre o armazém se preciso). Recusa → 409; fora → 503."""
-    enviadas = _ENVIADAS.get()
-    if enviadas is not None:
-        enviadas.append(chave)  # esta chave foi ao Estoque nesta tentativa (ver _guarda_retomar)
     try:
         r = await _movimento("/api/erp-local/estoque/entradas", sku, observacao, chave)
     except httpx.HTTPError as e:
@@ -869,6 +866,11 @@ async def _entrada(sku: str, observacao: str, chave: str) -> None:
         except ValueError:
             corpo = {}
         msg = str((corpo or {}).get("message") or (corpo or {}).get("detail") or r.text)[:300]
+        tentativa = _TENTATIVA.get()
+        if tentativa is not None:
+            tentativa["recusadas"].append(
+                chave
+            )  # recusada de vez: nunca entrou (ver _guarda_retomar)
         raise PecaRecusada(
             409,
             "estoque_recusou",
@@ -886,9 +888,17 @@ async def _desfazer(
 ) -> PecaRecusada:
     """A gravação falhou depois de entrar no Estoque: desfaz cada Entrada desta tentativa com uma
     Saída de 1 no mesmo registro (chave própria; a Entrada usou uma chave só desta tentativa, então
-    salvar de novo lança de novo, uma vez). Devolve a recusa a mostrar, dizendo o que ficou."""
+    salvar de novo lança de novo, uma vez). Devolve a recusa a mostrar, dizendo o que ficou.
+
+    A Entrada feita com a chave do `retomar` NÃO é desfeita (a recusa devolve o mesmo `retomar`, ver
+    _guarda_retomar): a chave retomada nunca tem Saída, então o reenvio com ela — mesmo depois de
+    uma resposta perdida — encontra a Entrada de pé. Só quando esta tentativa deixou OUTRA Entrada
+    em dúvida (a recusa leva aquela chave, não esta) a retomada é desfeita como as outras."""
+    tentativa = _TENTATIVA.get() or {}
+    guardada = None if getattr(erro, "duvida_chave", None) else tentativa.get("retomar")
+    ficam = [(sku, chave) for sku, chave in feitas if chave == guardada]
     presas: list[str] = []
-    for sku, chave in reversed(list(feitas)):
+    for sku, chave in reversed([f for f in feitas if f[1] != guardada]):
         try:
             r = await _movimento(
                 "/api/erp-local/estoque/saidas",
@@ -916,12 +926,19 @@ async def _desfazer(
         )
     for c in reabilitados:
         partes.append(f"O {c} voltou ativo no Estoque (estava inativo ou excluído).")
-    if not presas and not criados and not reabilitados and not getattr(erro, "duvida", None):
+    if (
+        not presas
+        and not criados
+        and not reabilitados
+        and not ficam
+        and not getattr(erro, "duvida", None)
+    ):
         partes.append("Nada foi gravado.")
     logger.warning(
         "devolucao_pecas.desfeito",
         numero=numero,
-        desfeitas=[x for x, _ in feitas if x not in presas],
+        desfeitas=[x for x, c in feitas if x not in presas and c != guardada],
+        retomada_fica=[x for x, _ in ficam],
         presas=presas,
         criados=list(criados),
         reabilitados=list(reabilitados),
@@ -933,37 +950,38 @@ async def _desfazer(
     return out
 
 
-# As chaves das Entradas que foram ao Estoque nesta tentativa (salvar / gravar_pecas).
-_ENVIADAS: ContextVar[list[str] | None] = ContextVar("devolucao_pecas_enviadas", default=None)
+# A tentativa de salvar / gravar_pecas: a chave do `retomar` que veio e as chaves que o Estoque
+# recusou de vez (4xx).
+_TENTATIVA: ContextVar[dict[str, Any] | None] = ContextVar(
+    "devolucao_pecas_tentativa", default=None
+)
 
 
 def _guarda_retomar(fn: Any) -> Any:
-    """O `retomar` que veio e cuja chave NÃO foi ao Estoque nesta tentativa (recusa antes das
-    Entradas: Estoque fora, outra peça recusada antes, a conferência) volta na recusa — o mesmo
-    {chave, sku} —, para a janela não perder a Entrada em dúvida da tentativa anterior. A chave que
-    foi ao Estoque e foi desfeita NÃO volta (o reenvio precisa de chave nova)."""
+    """O `retomar` que veio volta em TODA recusa desta tentativa — o mesmo {chave, sku} —, para a
+    janela não perder a Entrada em dúvida: a chave retomada nunca é desfeita (_desfazer), então
+    reenviá-la é sempre seguro. Exceções: o Estoque recusou essa chave de vez (4xx: ela nunca
+    entrou) e esta tentativa deixou OUTRA Entrada em dúvida (a recusa leva a chave dela)."""
 
     @functools.wraps(fn)
     async def envolta(*a: Any, **k: Any) -> Any:
-        enviadas: list[str] = []
-        token = _ENVIADAS.set(enviadas)
+        numero = str(a[1] if len(a) > 1 else k.get("numero") or "").strip()
+        r = retomar_valido(k.get("retomar"), numero)
+        tentativa: dict[str, Any] = {"retomar": r["chave"] if r else None, "recusadas": []}
+        token = _TENTATIVA.set(tentativa)
         try:
             return await fn(*a, **k)
         except PecaRecusada as e:
-            numero = str(a[1] if len(a) > 1 else k.get("numero") or "").strip()
-            _manter_retomar(e, k.get("retomar"), numero, enviadas)
+            _manter_retomar(e, r, tentativa["recusadas"])
             raise
         finally:
-            _ENVIADAS.reset(token)
+            _TENTATIVA.reset(token)
 
     return envolta
 
 
-def _manter_retomar(
-    e: PecaRecusada, retomar: Mapping[str, Any] | None, numero: str, enviadas: Sequence[str]
-) -> None:
-    r = retomar_valido(retomar, numero)
-    if r is None or getattr(e, "duvida_chave", None) or r["chave"] in enviadas:
+def _manter_retomar(e: PecaRecusada, r: Mapping[str, str] | None, recusadas: Sequence[str]) -> None:
+    if r is None or getattr(e, "duvida_chave", None) or r["chave"] in recusadas:
         return
     e.duvida, e.duvida_chave = r["sku"], r["chave"]
     e.message = f"{e.message.rstrip()} {aviso_retomar(r['sku'])}"
@@ -985,8 +1003,9 @@ def retomar_valido(retomar: Mapping[str, Any] | None, numero: str) -> dict[str, 
 def aviso_retomar(sku: str) -> str:
     """A frase da recusa que guarda a Entrada em dúvida de antes (a janela é modal)."""
     return (
-        f"A entrada em dúvida de {sku} continua guardada: NÃO feche esta janela e NÃO tire nada "
-        "à mão; salve de novo aqui (o que já entrou não entra de novo)."
+        f"A entrada de {sku} fica guardada no Estoque: NÃO feche esta janela e NÃO tire nada à "
+        "mão; salve de novo aqui (o que já entrou não entra de novo). Se não for salvar, avise "
+        f"quem cuida do Estoque: pode ter ficado +1 em {sku}."
     )
 
 
