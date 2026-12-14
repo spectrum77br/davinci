@@ -764,7 +764,8 @@ async def test_peca_ja_finalizada_nao_muda_os_servicos(
     """Auditoria 13/12: a peça da parte B já finalizada (Resolvido) segue na lista, mas os
     serviços dela não mudam (o valor refeito fora da Manutenção zeraria a cobrança do chamado):
     409 ja_finalizada, nada gravado, o gancho não é chamado; a lista manda servicos_travados e o
-    Técnico segue editável. A linha antiga já finalizada (sem situação por peça) segue como antes."""
+    Técnico segue editável. A linha antiga já finalizada (sem situação por peça) segue como
+    antes."""
     from datetime import UTC, datetime
 
     from app.services import devolucao_pecas as dp
