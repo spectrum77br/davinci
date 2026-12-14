@@ -525,8 +525,10 @@ function pmeAcimaAbrir(texto){
 function pmeCarrinhoDepois(){if(pmeAcoes().includes('carrinho'))pmeFazer('carrinho');}
 function pmeCancelarAbrir(){
  const e=pmeFicha.dados?.envio;if(!e)return;
- const pago=['comprado','etiqueta_gerada','impressa'].includes(e.status);
- const corpo=`<p class="pr-pergunta">Cancelar o envio do pedido ${esc(pmeAberto)}?</p><p class="pme-nota">${pago?'A etiqueta já foi comprada: o Melhor Envio só devolve o valor se o cancelamento for em até 12 horas e antes da postagem.':e.status==='no_carrinho'?(e.erro_etapa==='comprar'?'A última tentativa de comprar deu erro: o DaVinci pergunta antes ao Melhor Envio se ela foi paga e só cancela se não foi.':'O envio sai do carrinho do Melhor Envio (nada foi pago).'):'Nada foi enviado ao Melhor Envio ainda.'}</p><label class="pr-campo"><span>Motivo</span><input data-pme-motivo maxlength="200" autocomplete="off" placeholder="ex.: cliente cancelou"></label>`;
+ const pago=['comprado','etiqueta_gerada','impressa','postado'].includes(e.status);
+ // A Amazon já soube deste rastreio: a etiqueta nova não troca sozinha o que ela mostra ao cliente.
+ const amazon=pmeFicha.dados?.amazon?.avisado_em?'<p class="pme-aviso">A Amazon já foi avisada com este rastreio: se fizer outra etiqueta, troque o rastreio na Seller Central.</p>':'';
+ const corpo=`<p class="pr-pergunta">Cancelar o envio do pedido ${esc(pmeAberto)}?</p><p class="pme-nota">${pago?'A etiqueta já foi comprada: o Melhor Envio só devolve o valor se o cancelamento for em até 12 horas e antes da postagem.':e.status==='no_carrinho'?(e.erro_etapa==='comprar'?'A última tentativa de comprar deu erro: o DaVinci pergunta antes ao Melhor Envio se ela foi paga e só cancela se não foi.':'O envio sai do carrinho do Melhor Envio (nada foi pago).'):'Nada foi enviado ao Melhor Envio ainda.'}</p>${amazon}<label class="pr-campo"><span>Motivo</span><input data-pme-motivo maxlength="200" autocomplete="off" placeholder="ex.: cliente cancelou"></label>`;
  pmeJanela('pme-cancelar','Cancelar envio',corpo,'Cancelar o envio','danger',async d=>{
   await pmeFazerJanela('cancelar',{motivo:String(d.querySelector('[data-pme-motivo]')?.value||'').trim()});
  });

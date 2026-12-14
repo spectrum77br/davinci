@@ -386,7 +386,13 @@ async def _sugestao(session: AsyncSession, pedido: fx.Pedido) -> dict[str, Any]:
     projetado, aviso = await fx.frete_projetado(session, pedido)
     remetente = fx.limpar_endereco(await fx.remetente_para(session, pedido.store_info_id))
     proibido = fx.correios_rs(fx.SERVICO_SEDEX, pedido.destinatario)
-    avisos = [a for a in (proibido, aviso) if a]
+    preso = await _pedido_preso(session, pedido.numero)
+    avisos = [a for a in (preso and preso["message"], proibido, aviso) if a]
+    if nota is not None and nota.pelo_documento:
+        avisos.append(
+            f"A nota {nota.numero or ''} foi achada pelo CPF/CNPJ do cliente: confira se é mesmo "
+            "deste pedido."
+        )
     if nota is None:
         avisos.append("Nota fiscal do pedido não encontrada: cole a chave (44 números) da NF.")
     elif (
@@ -545,14 +551,31 @@ async def _travar(session: AsyncSession, numero: str) -> MelhorEnvioEnvio | None
     ).scalar_one_or_none()
 
 
-COMPRA_INCERTA = "compra incerta"
-
-
 def _barrar_rs(envio: MelhorEnvioEnvio) -> None:
     """Nada pelos Correios para o RS: nem cota, nem vai ao carrinho, nem compra."""
     frase = fx.correios_rs(envio.servico_id, envio.destinatario)
     if frase:
         raise HTTPException(422, detail={"code": "correios_rs", "message": frase})
+
+
+async def _pedido_preso(session: AsyncSession, numero: str) -> dict[str, str] | None:
+    """O pedido está Cancelado ou em Aguardando cancelamento (a mesma lista que não deixa imprimir
+    a etiqueta, routers/estoque.pedidos_que_nao_imprimem): {"code", "message"}."""
+    from app.routers import estoque
+
+    preso = (await estoque.pedidos_que_nao_imprimem(session, [numero])).get(numero)
+    if preso is None:
+        return None
+    return {
+        "code": preso["code"],
+        "message": f"O pedido {numero} está em “{preso['nome']}”: não dá para comprar a etiqueta.",
+    }
+
+
+async def _barrar_pedido_preso(session: AsyncSession, numero: str) -> None:
+    preso = await _pedido_preso(session, numero)
+    if preso:
+        raise HTTPException(409, detail=preso)
 
 
 def _erro_etapa(e: fx.EtapaError) -> HTTPException:
@@ -683,9 +706,7 @@ async def _chamar(session: AsyncSession, envio: MelhorEnvioEnvio, etapa: str, qu
         await _guardar_falha(session, envio, etapa, msg, quem)
         raise HTTPException(502, detail={"code": "melhor_envio_erro", "message": msg}) from exc
     except fx.EtapaError as exc:
-        # "compra incerta" fica marcada: o Cancelar não passa por cima dela.
-        onde = COMPRA_INCERTA if exc.code == "compra_incerta" else etapa
-        await _guardar_falha(session, envio, onde, exc.message, quem)
+        await _guardar_falha(session, envio, etapa, exc.message, quem)
         raise _erro_etapa(exc) from exc
 
 
@@ -759,6 +780,7 @@ async def autorizar(
 async def carrinho(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any]:
     envio = await _envio_para(session, user, numero, "carrinho")
     _barrar_rs(envio)
+    await _barrar_pedido_preso(session, numero)
     quem = _nome(user)
     faltas = fx.faltas_envio(envio)
     if faltas:
@@ -803,6 +825,7 @@ class ComprarIn(BaseModel):
 async def comprar(numero: Numero, body: ComprarIn, session: Sessao, user: Quem) -> dict[str, Any]:
     envio = await _envio_para(session, user, numero, "comprar", chave="comprar")
     _barrar_rs(envio)
+    await _barrar_pedido_preso(session, numero)
     quem = _nome(user)
     a_pagar = fx.dec(envio.me_preco if envio.me_preco is not None else envio.frete_cotado)
     if a_pagar is None or fx.reais(body.valor) != fx.reais(a_pagar):
@@ -919,6 +942,10 @@ async def imprimir(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any
     return await _detalhe(session, user, numero)
 
 
+def _nome_do_pdf(numero: str) -> str:
+    return f"etiqueta_{numero}.pdf"
+
+
 async def _guardar_etiqueta(
     session: AsyncSession,
     envio: MelhorEnvioEnvio,
@@ -946,7 +973,7 @@ async def _guardar_etiqueta(
     if row is None:
         row = NfEtiquetaArquivo(pedido_bling=numero)
         session.add(row)
-    row.filename = f"etiqueta_{numero}.pdf"
+    row.filename = _nome_do_pdf(numero)
     row.content_type = "application/pdf"
     row.size_bytes = len(pdf)
     row.blob = pdf
@@ -1169,17 +1196,19 @@ async def _tirar_do_carrinho(
                 "“Comprado”. Para desistir, clique em Cancelar de novo (pede o estorno).",
             },
         )
-    if visto.paga is None and visto.existe is None and envio.erro_etapa == COMPRA_INCERTA:
+    if visto.cancelada:
+        return
+    if visto.paga is None and visto.existe is not False:
+        # Sem saber se está paga, nunca: a marca da compra sem resposta pode nem ter sido gravada
+        # (o servidor reiniciou no meio da compra).
         raise HTTPException(
             409,
             detail={
                 "code": "compra_incerta",
-                "message": "Ainda não deu para saber se a compra desta etiqueta entrou: tente "
+                "message": "O Melhor Envio não disse se esta etiqueta já foi paga: tente cancelar "
                 "daqui a pouco.",
             },
         )
-    if visto.cancelada:
-        return
     try:
         await cli.tirar_do_carrinho(envio.me_id)
     except me.MelhorEnvioApiError as exc:
@@ -1191,6 +1220,32 @@ async def _tirar_do_carrinho(
 
 async def _levantar(exc: Exception) -> None:
     raise exc
+
+
+async def _recolher_a_etiqueta(
+    session: AsyncSession, envio: MelhorEnvioEnvio, numero: str, quem: str
+) -> None:
+    """Depois de cancelada no Melhor Envio: a etiqueta que este envio guardou sai do DaVinci (a
+    DANFE fica) e o rastreio dela sai da Logística, para ninguém imprimir nem seguir a que não vale
+    mais."""
+    if envio.etiqueta_guardada_em is not None:
+        row = (
+            await session.execute(
+                select(NfEtiquetaArquivo).where(NfEtiquetaArquivo.pedido_bling == numero)
+            )
+        ).scalar_one_or_none()
+        if row is not None and row.filename == _nome_do_pdf(numero) and row.blob:
+            if row.nf_pdf or row.nf_caixa_pdf:
+                # Como fica a linha que só tem a DANFE (routers/nf.py, subir_etiqueta_nf).
+                row.blob, row.size_bytes, row.impressa_em = b"", 0, None
+            else:
+                await session.delete(row)
+            fx.registrar(envio, "etiqueta retirada", quem, "a etiqueta cancelada não imprime mais")
+    if envio.rastreio:
+        caso = (await pedido_logistica._casos(session, [numero])).get(numero)
+        if caso is not None and (caso.rastreio or "").strip() == envio.rastreio:
+            caso.rastreio = None
+            fx.registrar(envio, "rastreio retirado", quem, f"{envio.rastreio} saiu da Logística")
 
 
 @router.post("/{numero}/cancelar")
@@ -1211,6 +1266,7 @@ async def cancelar(numero: Numero, body: CancelarIn, session: Sessao, user: Quem
             cli.cancelar_conferindo(envio.me_id, body.motivo or "Cancelado no DaVinci"),
         )
         detalhe = "cancelado no Melhor Envio (o valor volta para a carteira em até 12 h)"
+        await _recolher_a_etiqueta(session, envio, numero, quem)
     else:
         detalhe = "cancelado no DaVinci (nada no Melhor Envio)"
     envio.status = fx.CANCELADO

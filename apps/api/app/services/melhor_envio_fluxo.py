@@ -276,7 +276,9 @@ def _endereco(d: Mapping[str, Any]) -> dict[str, Any]:
 
 def corpo_carrinho(envio: Any) -> dict[str, Any]:
     """POST /api/v2/me/cart: um volume (o Correios não aceita vários num pedido), o seguro = valor
-    declarado, envio comercial com a chave da nota, a etiqueta com o nº do pedido nas tags."""
+    declarado, envio comercial com a chave da nota. As tags dizem de qual pedido é a etiqueta, no
+    mesmo formato que o Bling grava: é por elas que a Conciliação acha o frete pago
+    (conciliacao_melhor_envio.etiquetas) e os Chamados do Melhor Envio acham o pedido."""
     produtos = [
         {
             "name": str(p.get("name") or "Produto")[:100],
@@ -285,7 +287,9 @@ def corpo_carrinho(envio: Any) -> dict[str, Any]:
         }
         for p in (envio.produtos or [])
     ]
-    tags = [{"tag": str(envio.pedido_marketplace or envio.pedido_bling), "url": None}]
+    tags = [{"tag": str(envio.pedido_bling), "url": "mi:reference_code"}]
+    if envio.pedido_marketplace:
+        tags.append({"tag": str(envio.pedido_marketplace), "url": "mi:marketplace_code"})
     return {
         "service": int(envio.servico_id),
         "from": _endereco(envio.remetente or {}),
@@ -509,8 +513,9 @@ def acoes(envio: Any | None) -> list[str]:
         out.append("gerar")
     if s in (ETIQUETA_GERADA, IMPRESSA, POSTADO):
         out += ["imprimir", "rastreio"]
-    if s in (RASCUNHO, COTADO, AUTORIZADO, NO_CARRINHO, COMPRADO, ETIQUETA_GERADA, IMPRESSA):
-        out.append("cancelar")
+    # Com o rastreio (que já vem no Imprimir) também: quem sabe se a etiqueta foi postada é o
+    # Melhor Envio, e ele recusa.
+    out.append("cancelar")
     return out
 
 
@@ -662,13 +667,16 @@ class MelhorEnvioEtiquetas:
                 raise
 
     async def cancelar_conferindo(self, me_id: str, descricao: str) -> None:
-        """Cancela a etiqueta comprada; se a resposta for ruim, vale o que o ME mostra dela."""
+        """Cancela a etiqueta comprada. Só vale com a confirmação: `canceled: true` na resposta ou
+        a etiqueta cancelada no Melhor Envio. Dar por cancelada a que continua valendo deixaria
+        comprar outra."""
         try:
             r = ler_por_envio(await self.cancelar(me_id, descricao), me_id)
-            if r and r.get("canceled") is False:
+            if not r or r.get("canceled") is not True:
                 raise EtapaError(
                     "melhor_envio_erro",
-                    "O Melhor Envio não cancelou (a etiqueta pode já ter sido postada).",
+                    "O Melhor Envio não confirmou o cancelamento (a etiqueta pode já ter sido "
+                    "postada): ela continua valendo.",
                     502,
                 )
         except (me.MelhorEnvioApiError, EtapaError):
@@ -867,6 +875,8 @@ class NotaDoPedido:
     numero: str | None
     emitente: str | None
     cnpj: str | None
+    # Achada só pelo CPF/CNPJ do cliente: pode ser a nota de outra compra dele.
+    pelo_documento: bool = False
 
 
 async def nota_do_pedido(session: AsyncSession, pedido: Pedido) -> NotaDoPedido | None:
@@ -903,6 +913,7 @@ async def nota_do_pedido(session: AsyncSession, pedido: Pedido) -> NotaDoPedido 
         da_danfe = await nota_da_danfe(session, pedido.numero)
         if da_danfe is not None:
             return da_danfe
+    pelo_documento = linha is None
     if linha is None and pedido.documento:
         desde = (pedido.data or agora()) - timedelta(days=1)
         linha = (
@@ -916,7 +927,11 @@ async def nota_do_pedido(session: AsyncSession, pedido: Pedido) -> NotaDoPedido 
     if linha is None:
         return None
     return NotaDoPedido(
-        chave=linha[0], numero=linha[1], emitente=linha[2], cnpj=so_digitos(linha[3]) or None
+        chave=linha[0],
+        numero=linha[1],
+        emitente=linha[2],
+        cnpj=so_digitos(linha[3]) or None,
+        pelo_documento=pelo_documento,
     )
 
 

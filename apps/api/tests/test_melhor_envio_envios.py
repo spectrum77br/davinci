@@ -41,7 +41,13 @@ from app.models import (
     UserRole,
 )
 from app.routers import melhor_envio_envios as rota
-from app.services import acesso_grupos, erp_acesso, pedidos_consulta
+from app.services import (
+    acesso_grupos,
+    chamados_melhor_envio,
+    conciliacao_melhor_envio,
+    erp_acesso,
+    pedidos_consulta,
+)
 from app.services import melhor_envio as me
 from app.services import melhor_envio_amazon as amz
 from app.services import melhor_envio_fluxo as fx
@@ -498,6 +504,38 @@ async def test_a_nota_vem_da_danfe_guardada(client, db, pedidos):
         await db.commit()
         s = (await client.get(f"{ROTA}/{NUM}")).json()["sugestao"]
         assert s["nf_chave"] == CHAVE
+        assert s["avisos"] == [
+            "A nota 2617 foi achada pelo CPF/CNPJ do cliente: confira se é mesmo deste pedido."
+        ]
+
+
+def test_a_conciliacao_acha_o_pedido_pelas_tags_do_carrinho():
+    """O frete pago entra na Conciliação (e os Chamados do ME acham o pedido) pelas tags: as que o
+    DaVinci manda têm que casar como as do Bling."""
+
+    def envio(**kw):
+        base = {"servico_id": 2, "altura": 15, "largura": 15, "comprimento": 15, "produtos": []}
+        base |= {"peso": Decimal("0.5"), "valor_declarado": Decimal(1000), "nf_chave": CHAVE}
+        return SimpleNamespace(**base, remetente={}, destinatario={}, pedido_bling=NUM, **kw)
+
+    def no_me(corpo):
+        return {
+            "id": ME_ID,
+            "status": "released",
+            "paid_at": "2026-12-14 09:00:00",
+            "price": 28.9,
+            "tags": corpo["options"]["tags"],
+        }
+
+    visto = no_me(fx.corpo_carrinho(envio(pedido_marketplace=MK)))
+    frete = conciliacao_melhor_envio.envio_para_frete(visto)
+    assert (frete["pedido_bling"], frete["pedido_marketplace"]) == (NUM, MK)
+    assert frete["frete_pago"] == Decimal("28.9")
+    assert chamados_melhor_envio._tag(visto, "mi:reference_code") == NUM
+    sem_mk = conciliacao_melhor_envio.envio_para_frete(
+        no_me(fx.corpo_carrinho(envio(pedido_marketplace=None)))
+    )
+    assert (sem_mk["pedido_bling"], sem_mk["pedido_marketplace"]) == (NUM, None)
 
 
 # ─── O caminho inteiro (sandbox de mentira) ──────────────────────────────────────────────────────
@@ -556,7 +594,10 @@ async def test_caminho_inteiro_ate_o_rastreio_no_pedido(client, db, pedidos, me_
     assert cart["options"]["insurance_value"] == 1000.0
     assert cart["options"]["non_commercial"] is False
     assert cart["options"]["invoice"] == {"key": CHAVE}
-    assert cart["options"]["tags"] == [{"tag": MK, "url": None}]
+    assert cart["options"]["tags"] == [
+        {"tag": NUM, "url": "mi:reference_code"},
+        {"tag": MK, "url": "mi:marketplace_code"},
+    ]
     assert cart["from"]["company_document"] == "67568697000172" and cart["from"]["state_register"]
     assert cart["to"]["document"] == "12345678909" and cart["to"]["state_abbr"] == "RJ"
     assert cart["to"]["country_id"] == "BR"
@@ -1182,12 +1223,82 @@ async def test_cancelar_o_que_ja_saiu_do_carrinho_no_site(client, db, pedidos, m
     me_falso.respostas[f"/api/v2/me/cart/{ME_ID}"] = (400, sumiu[1])
     r = await client.post(f"{ROTA}/{NUM}/cancelar", json={})
     assert r.status_code == 200, r.text
-    # Com o Melhor Envio fora do ar, o DELETE que falha aparece e o envio continua no carrinho.
+    # Com o DELETE que falha, a frase aparece e o envio continua no carrinho.
     await _ate(client, "carrinho")
-    me_falso.respostas[NO_ME] = SEM_RESPOSTA
+    me_falso.respostas[NO_ME] = (200, PENDENTE)
     me_falso.respostas[f"/api/v2/me/cart/{ME_ID}"] = SEM_RESPOSTA
     r = await client.post(f"{ROTA}/{NUM}/cancelar", json={})
-    assert r.status_code == 502
+    assert r.status_code == 502 and "não respondeu a tempo" in r.json()["detail"]["message"]
+    assert (await client.get(f"{ROTA}/{NUM}")).json()["envio"]["status"] == "no_carrinho"
+
+
+@pytest.mark.parametrize("no_me", ["sem resposta", "situação que não conheço"])
+async def test_cancelar_no_carrinho_sem_saber_se_esta_paga_nao_cancela(
+    client, db, pedidos, me_falso, no_me
+):
+    """Mesmo sem compra tentada aqui (a marca pode não ter sido gravada: o servidor reiniciou no
+    meio da compra)."""
+    await _ate(client, "carrinho")
+    assert (await _envio(db)).erro_etapa is None
+    me_falso.respostas[NO_ME] = (
+        SEM_RESPOSTA if no_me == "sem resposta" else (200, {"id": ME_ID, "status": "xpto"})
+    )
+    r = await client.post(f"{ROTA}/{NUM}/cancelar", json={})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "compra_incerta"
+    assert "DELETE" not in [c[0] for c in me_falso.chamadas]
+    assert (await _envio(db)).status == "no_carrinho"
+
+
+@pytest.mark.parametrize(
+    "resposta", [{}, [], {ME_ID: {}}, {ME_ID: {"canceled": False}}, {ME_ID: {"canceled": "sim"}}]
+)
+async def test_cancelar_so_vale_com_a_confirmacao(client, db, pedidos, me_falso, resposta):
+    """Resposta vazia ou estranha não é "cancelada": a etiqueta pode continuar valendo, e o
+    DaVinci deixaria comprar outra."""
+    await _ate(client, "comprar")
+    me_falso.respostas["/api/v2/me/shipment/cancel"] = (200, resposta)
+    me_falso.respostas[NO_ME] = (200, PAGA)
+    r = await client.post(f"{ROTA}/{NUM}/cancelar", json={})
+    assert r.status_code == 502 and "continua valendo" in r.json()["detail"]["message"]
+    e = await _envio(db)
+    assert e.status == "etiqueta_gerada" and e.cancelado_em is None
+    # O Melhor Envio mostra cancelada: aí vale.
+    me_falso.respostas[NO_ME] = (200, {**PAGA, "canceled_at": "2026-12-14 09:05:00"})
+    assert (await client.post(f"{ROTA}/{NUM}/cancelar", json={})).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("situacao", "code", "nome"),
+    [
+        ("12", "pedido_cancelado", "Cancelado"),
+        ("83955", "pedido_aguardando_cancelamento", "Aguardando cancelamento"),
+    ],
+)
+async def test_pedido_cancelado_nao_vai_ao_carrinho_nem_compra(
+    client, db, pedidos, me_falso, situacao, code, nome
+):
+    async def situar(valor: str) -> None:
+        await db.execute(
+            text("UPDATE bling_orders SET situacao = :s WHERE numero = :n"), {"s": valor, "n": NUM}
+        )
+        await db.commit()
+
+    await _ate(client, "autorizar")
+    await situar(situacao)
+    r = await client.post(f"{ROTA}/{NUM}/carrinho")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == code
+    assert f"“{nome}”: não dá para comprar" in r.json()["detail"]["message"]
+    assert "/api/v2/me/cart" not in me_falso.caminhos()
+    avisos = (await client.get(f"{ROTA}/{NUM}")).json()["sugestao"]["avisos"]
+    assert any(nome in a for a in avisos)
+    await situar("6")
+    assert (await client.post(f"{ROTA}/{NUM}/carrinho")).status_code == 200
+    await situar(situacao)
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90"})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == code
+    assert CHECKOUT not in me_falso.caminhos()
+    # Desistir continua podendo.
+    assert (await client.post(f"{ROTA}/{NUM}/cancelar", json={})).status_code == 200
 
 
 async def test_gerar_e_cancelar_sem_resposta_valem_o_que_o_me_mostra(client, db, pedidos, me_falso):
@@ -1414,11 +1525,67 @@ async def test_cancelar_depois_de_comprar_pede_o_estorno(client, db, pedidos, me
     assert e.status == "cancelado" and "12 h" in e.historico[-1]["detalhe"]
 
 
-async def test_cancelar_depois_do_rastreio_nao_pode(client, pedidos, me_falso):
+@pytest.mark.parametrize("com_danfe", [True, False])
+async def test_cancelar_depois_de_impressa_recolhe_a_etiqueta(
+    client, db, pedidos, me_falso, com_danfe
+):
+    """O Imprimir já traz o rastreio, antes de a caixa ir aos Correios: o cliente desistiu ou o
+    endereço estava errado. Quem sabe se foi postada é o Melhor Envio. Cancelada, ninguém mais
+    imprime a etiqueta nem segue o rastreio dela; a DANFE fica."""
+    if com_danfe:
+        _danfe_ja_subiu(db)
+        await db.commit()
     await _ate(client, "comprar")
-    await client.post(f"{ROTA}/{NUM}/rastreio")
+    assert (await client.post(f"{ROTA}/{NUM}/imprimir")).json()["envio"]["status"] == "postado"
+
+    async def rastreio() -> str | None:
+        return (
+            await db.execute(select(Logistica.rastreio).where(Logistica.pedido_bling == NUM))
+        ).scalar_one()
+
+    assert await rastreio() == "AD123456789BR"
+    # Já postada: o Melhor Envio recusa e nada muda aqui.
+    me_falso.respostas["/api/v2/me/shipment/cancel"] = (200, {ME_ID: {"canceled": False}})
+    me_falso.respostas[NO_ME] = (200, {**PAGA, "status": "posted"})
+    assert (await client.post(f"{ROTA}/{NUM}/cancelar", json={})).status_code == 502
+    assert await rastreio() == "AD123456789BR"
+    assert (await client.get(f"{ROTA}/{NUM}/etiqueta")).status_code == 200
+
+    del me_falso.respostas["/api/v2/me/shipment/cancel"]
     r = await client.post(f"{ROTA}/{NUM}/cancelar", json={})
-    assert r.status_code == 409
+    assert r.status_code == 200, r.text
+    assert await rastreio() is None
+    assert (await client.get(f"{ROTA}/{NUM}/etiqueta")).status_code == 404
+    linha = (
+        await db.execute(
+            select(NfEtiquetaArquivo.size_bytes, NfEtiquetaArquivo.nf_size_bytes).where(
+                NfEtiquetaArquivo.pedido_bling == NUM
+            )
+        )
+    ).first()
+    assert (linha is not None) is com_danfe
+    assert r.json()["etiqueta_davinci"] == {
+        "guardada": False,
+        "danfe": com_danfe,
+        "impressa_em": None,
+    }
+    # E outra etiqueta pode ser feita, com a DANFE de antes.
+    await _ate(client, "comprar")
+    d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()
+    assert d["etiqueta_davinci"]["guardada"] is True
+    assert d["etiqueta_davinci"]["danfe"] is com_danfe
+
+
+async def test_cancelar_nao_mexe_no_rastreio_de_outra_etiqueta(client, db, pedidos, me_falso):
+    await db.execute(
+        text("UPDATE logistica SET rastreio = 'AE999999999BR' WHERE pedido_bling = :n"), {"n": NUM}
+    )
+    await db.commit()
+    await _ate(client, "comprar")
+    await client.post(f"{ROTA}/{NUM}/imprimir")
+    assert (await client.post(f"{ROTA}/{NUM}/cancelar", json={})).status_code == 200
+    visto = await db.execute(select(Logistica.rastreio).where(Logistica.pedido_bling == NUM))
+    assert visto.scalar_one() == "AE999999999BR"
 
 
 # ─── Quem pode (o cadastro de grupos) ────────────────────────────────────────────────────────────
@@ -1550,7 +1717,7 @@ def test_acoes_por_etapa():
     assert a("cotado") == ["salvar", "cotar", "autorizar", "cancelar"]
     assert a("no_carrinho") == ["comprar", "cancelar"]
     assert a("etiqueta_gerada") == ["imprimir", "rastreio", "cancelar"]
-    assert a("postado") == ["imprimir", "rastreio"]
+    assert a("postado") == ["imprimir", "rastreio", "cancelar"]
     assert a("cancelado") == []
 
 

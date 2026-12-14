@@ -48,7 +48,7 @@ function acoesDe(e){
  if(s==='no_carrinho')out.push('comprar');
  if(s==='comprado')out.push('gerar');
  if(['etiqueta_gerada','impressa','postado'].includes(s))out.push('imprimir','rastreio');
- if(['rascunho','cotado','autorizado','no_carrinho','comprado','etiqueta_gerada','impressa'].includes(s))out.push('cancelar');
+ if(['rascunho','cotado','autorizado','no_carrinho','comprado','etiqueta_gerada','impressa','postado'].includes(s))out.push('cancelar');
  return out;
 }
 const ETAPAS=[['rascunho','Preenchido'],['cotado','Cotado'],['autorizado','Autorizado'],['no_carrinho','No carrinho'],['comprado','Comprado'],['etiqueta_gerada','Etiqueta gerada'],['impressa','Impressa'],['postado','Rastreio']].map(([chave,nome])=>({chave,nome}));
@@ -321,7 +321,7 @@ test('Envios Melhor Envio: the whole path — Cotar saves the form and quotes; A
  assert.equal(e.atual(),'postado');assert.equal(e.feitas().length,8);
  assert.match(frete(),/RastreioAA123456789BR/);
  assert.match(d.querySelector('[data-pme-amazon]').textContent,/Amazon não avisada: Envio de teste \(sandbox\): a Amazon não é avisada\./);
- assert.deepEqual(e.botoes(),['Imprimir de novo'],'com o rastreio, não cancela mais nem busca de novo; sandbox: sem "Avisar a Amazon"');
+ assert.deepEqual(e.botoes(),['Imprimir de novo','Cancelar envio'],'com o rastreio, não cancela mais nem busca de novo; sandbox: sem "Avisar a Amazon"');
  assert.match(d.querySelector('[data-pme-cartao="historico"]').textContent,/formulário salvo/);
  assert.deepEqual([...e.w.__pme.barrados()],[]);
  // A lista, de volta: a etapa e o frete do pedido.
@@ -493,18 +493,23 @@ test('Envios Melhor Envio after the label (owner, 14/12/2026: "1, 3 e igual semp
  assert.match(fa,/Amazonavisada em 13\/12\/2026,? 23:13/);
  assert.match(fa,/Amazon avisada: Correios, SEDEX, AA123456789BR\./);
  assert.equal(a.d.querySelector('[data-pme-amazon]'),null);
- assert.deepEqual(a.botoes(),['Imprimir de novo']);
+ // Já com o rastreio ainda dá para desistir (o Melhor Envio recusa se foi postada); a janela lembra da Amazon.
+ assert.deepEqual(a.botoes(),['Imprimir de novo','Cancelar envio']);
+ await a.clicar('Cancelar envio');
+ assert.match(a.janela().textContent,/já foi comprada.*antes da postagem/);
+ assert.match(a.janela().textContent,/A Amazon já foi avisada com este rastreio.*Seller Central/);
+ a.janela().querySelector('[data-pme-fechar]').click();await settle();
  // Produção, a Amazon recusou: a frase em vermelho e o botão; de novo, avisada.
  const b=await setup({ambiente:'producao',amazon:'A Amazon recusou o aviso (400): Rastreio ruim'});await ate(b);
  await b.clicar('Imprimir etiqueta');
  assert.match(b.d.querySelector('[data-pme-amazon]').textContent,/Amazon não avisada: A Amazon recusou o aviso \(400\): Rastreio ruim/);
- assert.deepEqual(b.botoes(),['Imprimir de novo','Avisar a Amazon']);
+ assert.deepEqual(b.botoes(),['Imprimir de novo','Avisar a Amazon','Cancelar envio']);
  assert.match(b.botao('Avisar a Amazon').title,/Correios, SEDEX e o rastreio/);
  b.r.amazon='avisada';
  await b.clicar('Avisar a Amazon');
  assert.deepEqual(b.meCalls().slice(-1),['POST /312500/avisar-amazon']);
  assert.equal(b.d.querySelector('[data-pme-amazon]'),null);
- assert.deepEqual(b.botoes(),['Imprimir de novo']);
+ assert.deepEqual(b.botoes(),['Imprimir de novo','Cancelar envio']);
  // A etiqueta não ficou guardada e o rastreio ainda não veio: o link do Melhor Envio, o aviso e o "Buscar rastreio".
  const c=await setup({guardar:false,rastreioNoImprimir:false});await ate(c);
  await c.clicar('Imprimir etiqueta');
@@ -514,6 +519,7 @@ test('Envios Melhor Envio after the label (owner, 14/12/2026: "1, 3 e igual semp
  assert.equal(c.atual(),'impressa');assert.deepEqual(c.botoes(),['Imprimir de novo','Buscar rastreio','Cancelar envio']);
  await c.clicar('Buscar rastreio');
  assert.equal(c.atual(),'postado');assert.match(c.d.querySelector('[data-pme-cartao="frete"]').textContent,/RastreioAA123456789BR/);
- assert.deepEqual(c.botoes(),['Imprimir de novo']);
+ assert.deepEqual(c.botoes(),['Imprimir de novo','Cancelar envio']);
+ await c.clicar('Cancelar envio');assert.doesNotMatch(c.janela().textContent,/Seller Central/);
  for(const e of [a,b,c])assert.deepEqual([...e.w.__pme.barrados()],[]);
 });
