@@ -724,7 +724,9 @@ async def _entrada(sku: str, observacao: str, chave: str) -> None:
             corpo = {}
         msg = str((corpo or {}).get("message") or (corpo or {}).get("detail") or r.text)[:300]
         raise PecaRecusada(
-            409, "estoque_recusou", f"O Estoque recusou a entrada de {sku}: {msg}. Nada foi gravado."
+            409,
+            "estoque_recusou",
+            f"O Estoque recusou a entrada de {sku}: {msg}. Nada foi gravado.",
         )
     logger.info("devolucao_pecas.entrada", sku=sku, observacao=observacao)
 

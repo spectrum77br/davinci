@@ -59,6 +59,8 @@ from app.services.sku_tag_envio import tag_do_sku
 logger = structlog.get_logger(__name__)
 
 CONDICAO_MANUTENCAO = "Manutenção"
+# M-834: a situação Manutenção da peça lançada pela janela do Pedidos (devolutions.peca_situacao_id).
+SITUACAO_MANUTENCAO = 84677
 # A leitura do Estoque inteiro (o CSV do ERP) não segura a lista mais que isto.
 TIMEOUT_ESTOQUE = 15.0
 # O Valor do conserto: o que cabe num número da tela (99.999.999,99).

@@ -689,6 +689,21 @@ async def upsert_order(
     ).all()
     existing_count = len(prev_rows)
     situacao_antiga = prev_rows[0][0] if prev_rows else None
+    if prev_rows and situacao_antiga is not None and str(situacao) != str(situacao_antiga):
+        # M-834 (13/12/2026): o pedido com peça lançada pela janela do Pedidos tem a situação do
+        # DaVinci (a pior das peças, services/devolucao_pecas); o Bling não troca e não vira
+        # "Fora do DaVinci". O resto do pedido segue a releitura.
+        from app.services.devolucao_pecas import tem_pecas
+
+        if await tem_pecas(session, raw_order.get("numero")):
+            logger.info(
+                "bling_order_situacao_pecas_no_davinci",
+                bling_id=bling_id,
+                no_bling=situacao,
+                no_davinci=situacao_antiga,
+            )
+            situacao = str(situacao_antiga)
+            raw_order = {**raw_order, "situacao": {"id": _int(situacao_antiga) or situacao}}
     if prev_rows:
         # M-173 (29/11/2026): troca feita FORA do DaVinci (pessoa na tela do Bling ou
         # integração) vira uma linha "Fora do DaVinci" no histórico de situação do pedido — a

@@ -54,7 +54,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import Text, cast, func, select
+from sqlalchemy import Text, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -190,7 +190,18 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
         (
             await session.execute(
                 select(Devolution)
-                .where(func.btrim(Devolution.condicao_produto) == pm.CONDICAO_MANUTENCAO)
+                .where(
+                    or_(
+                        func.btrim(Devolution.condicao_produto) == pm.CONDICAO_MANUTENCAO,
+                        # M-834: a peça em Manutenção lançada pela janela do Pedidos (sem
+                        # condição), e a que foi finalizada por aqui depois.
+                        Devolution.peca_situacao_id == pm.SITUACAO_MANUTENCAO,
+                        and_(
+                            Devolution.peca_situacao_id.is_not(None),
+                            Devolution.manutencao_finalizada_em.is_not(None),
+                        ),
+                    )
+                )
                 .order_by(Devolution.created_at.desc(), Devolution.id)
             )
         )

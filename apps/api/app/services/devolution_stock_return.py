@@ -679,6 +679,13 @@ async def apply_order_situacao(
     pedido = (pedido_bling or "").strip()
     if not pedido:
         return None
+    # M-834 (13/12/2026): o pedido com peça lançada pela janela do Pedidos sai deste robô: a
+    # situação dele é a pior das peças, só no DaVinci (services/devolucao_pecas), nunca no Bling.
+    from app.services.devolucao_pecas import tem_pecas
+
+    if await tem_pecas(session, pedido):
+        logger.info("devolution_situacao_pecas_no_davinci", pedido_bling=pedido)
+        return None
     rows = (
         await session.execute(select(Devolution).where(Devolution.pedido_bling == pedido))
     ).scalars().all()
@@ -936,6 +943,8 @@ async def retentar_entradas_recusadas(
                     Devolution.estoque_auto_tentativas < AUTO_MAX,
                     Devolution.devolver_estoque.is_(True),
                     Devolution.condicao_produto.in_(tuple(_STOCK_TRIGGER_CONDICOES)),
+                    # M-834: a peça lançada pela janela do Pedidos nunca vai ao Bling.
+                    Devolution.peca_situacao_id.is_(None),
                     or_(
                         Devolution.estoque_tentativa_at.is_(None),
                         Devolution.estoque_tentativa_at

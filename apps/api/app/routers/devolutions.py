@@ -1911,6 +1911,20 @@ async def mudar_situacao_manual(
     return sit.nome, via_desvio, bling_id, situacao_antiga
 
 
+# M-834 (13/12/2026): a peça lançada pela janela "Devolução do pedido N" do Pedidos
+# (services/devolucao_pecas) não muda por esta tela: nem o lançamento, nem a situação no Bling.
+MSG_PECA_DO_PEDIDOS = (
+    "Esta devolução foi lançada em Pedidos › Pedidos (por peça): mude por lá."
+)
+
+
+def _recusar_peca_do_pedidos(row: Devolution | None = None, *, tem: bool = False) -> None:
+    if tem or (row is not None and getattr(row, "peca_situacao_id", None) is not None):
+        raise HTTPException(
+            409, detail={"code": "lancada_em_pedidos", "message": MSG_PECA_DO_PEDIDOS}
+        )
+
+
 @router.post("/pedido/{pedido_bling}/situacao-bling", response_model=SituacaoBlingResult)
 async def alterar_situacao_bling(
     pedido_bling: str,
@@ -1931,6 +1945,9 @@ async def alterar_situacao_bling(
     auditoria quem mudou."""
     pedido = pedido_bling.strip()
     await _exigir_pedido_da_equipe(session, await resolve_team_scope(session, user), pedido)
+    from app.services.devolucao_pecas import tem_pecas
+
+    _recusar_peca_do_pedidos(tem=await tem_pecas(session, pedido))
     alvo = int(body.situacao_id)
     nome, via_desvio, bling_id, situacao_antiga = await mudar_situacao_manual(
         session, user, pedido, alvo
@@ -2844,6 +2861,9 @@ async def create_devolution(
     await _exigir_lancamento_da_equipe(
         session, await resolve_team_scope(session, user), body.pedido_bling, body.conta
     )
+    from app.services.devolucao_pecas import tem_pecas
+
+    _recusar_peca_do_pedidos(tem=await tem_pecas(session, body.pedido_bling))
     # Estoque no ADD: Novo/Usado/Trocado sempre processam (automático). Manutenção
     # só processa se o operador ligou o toggle no rascunho (já decidiu Novo/Usado/
     # Sucata no modal). Extraviado e Sucata (condição) nunca devolvem estoque.
@@ -2973,6 +2993,7 @@ async def patch_devolution(
         raise HTTPException(404, detail={"code": "devolution_not_found"})
     escopo = await resolve_team_scope(session, user)
     await _exigir_devolucao_da_equipe(session, escopo, row.id)
+    _recusar_peca_do_pedidos(row)
 
     data = body.model_dump(exclude_unset=True)
     if data.get("conta") is None and "conta" in data:
@@ -3864,6 +3885,7 @@ async def _remover_um_lancamento(
     if scope is None:
         scope = await resolve_team_scope(session, user)
     await _exigir_devolucao_da_equipe(session, scope, row.id)
+    _recusar_peca_do_pedidos(row)
     pedido = (row.pedido_bling or "").strip() or None
     segurava = status_estoque(row) in ESTOQUE_PENDENTES
     # Situação que as linhas pediam ANTES (com a que sai): só recalcula se a
