@@ -70,7 +70,8 @@ const ANTES = {
 
 // ═══════════════════════════════════════════════ lib/gerentes.ts
 const AREAS = Object.keys(G.REGRAS_GERENTE)
-assert.deepEqual(AREAS, ['estoque', 'pedidos', 'conciliacao', 'marketing', 'atendimento', 'contas', 'valuation', 'compras', 'juridico'])
+// M-830 (13/12/2026): + a Chamados (só o administrador, como as outras).
+assert.deepEqual(AREAS, ['estoque', 'pedidos', 'conciliacao', 'marketing', 'atendimento', 'contas', 'valuation', 'compras', 'juridico', 'chamados'])
 const TODAS = [...AREAS, 'vendas']
 for (const [quem, p] of Object.entries(ANTES)) {
   for (const area of TODAS) {
@@ -106,7 +107,8 @@ assert.deepEqual(JSON.parse(JSON.stringify(G.ORIGENS_DO_GERENTE)), {
   juridico: ['juridico'],
 })
 for (const area of TODAS) {
-  const comChamados = !['compras', 'valuation'].includes(area)
+  // M-830 (13/12/2026): a Chamados também sem a sub-aba Chamados (a própria tela já é a Chamados).
+  const comChamados = !['compras', 'valuation', 'chamados'].includes(area)
   assert.equal(G.temChamados(area), comChamados, `${area}: ${comChamados ? 'com' : 'sem'} a sub-aba Chamados`)
   assert.deepEqual(G.origensDoGerente(area), comChamados ? [...G.ORIGENS_DO_GERENTE[area]] : [])
   // O "+ Abrir chamado": as mesmas origens, menos o Melhor Envio (só a sincronização o grava).

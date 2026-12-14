@@ -226,7 +226,8 @@ async function principal() {
       await montar(admin, { area })
       assert.deepEqual(lerCentros, [!G.AREAS_SEM_CENTRO_WEB.includes(area)], `lerCentros ${area}`)
     }
-    assert.deepEqual(Object.keys(G.REGRAS_GERENTE), ['estoque', 'pedidos', 'conciliacao', 'marketing', 'atendimento', 'contas', 'valuation', 'compras', 'juridico'])
+    // M-830 (13/12/2026): + a Chamados (com centro, como a Pedidos; sem a sub-aba Chamados).
+    assert.deepEqual(Object.keys(G.REGRAS_GERENTE), ['estoque', 'pedidos', 'conciliacao', 'marketing', 'atendimento', 'contas', 'valuation', 'compras', 'juridico', 'chamados'])
     // M-823: a sub-aba Chamados em cada área — só nas do mapa (a Compras e a Valuation não têm).
     for (const area of Object.keys(G.REGRAS_GERENTE)) {
       const sub = (await montar(admin, { area })).sub.map(([n]) => n)

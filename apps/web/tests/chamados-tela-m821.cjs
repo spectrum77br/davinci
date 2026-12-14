@@ -87,6 +87,8 @@ const STUBS = {
   NuxtLink: { props: ['to'], setup: (_p, { slots, attrs }) => () => Vue.h('a', attrs, slots.default?.()) },
   ChamadoServidor: nada, InformarThreemaModal: nada, ObservacaoPopover: nada, LayoutColunasMenu: nada,
   ChamadosIa: { render: () => Vue.h('div', { 'data-aba-ia': '' }) },
+  // M-830: o Gerente da Chamados (o GerenteArea de verdade tem o teste dele): mostra o que a aba passa.
+  GerenteArea: { props: ['area', 'aba'], setup: (p, { attrs }) => () => Vue.h('div', { ...attrs, 'data-gerente-dubla': '', 'data-area': p.area, 'data-sub-aba': p.aba }) },
   AtendimentoIconePlataforma: { props: ['plataforma', 'tamanho', 'decorativo'], setup: (p) => () => Vue.h('i', { 'data-icone-plataforma': p.plataforma }) },
   ChamadoConversa: Conversa, SelecaoLoteBarra: Barra, SelecaoLoteCaixa: Caixa, SelecaoLoteResultado: Resultado,
 }
@@ -507,8 +509,9 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     const fileira = cab.querySelector('.abas-padrao[data-abas-chamados]')
     assert.ok(fileira && cab.children[1].contains(fileira), 'a fileira vem depois do título')
     const abas = [...fileira.children]
-    assert.deepEqual(abas.map((b) => [b.tagName, texto(b), b.classList.contains('aba-padrao')]), [['BUTTON', 'Chamados', true], ['BUTTON', 'IA de Chamado', true]])
-    assert.deepEqual(abas.map((b) => b.classList.contains('aba-ativa')), [true, false])
+    // M-830 (13/12/2026): o administrador tem o "Gerente" na frente; a tela continua abrindo na lista
+    assert.deepEqual(abas.map((b) => [b.tagName, texto(b), b.classList.contains('aba-padrao')]), [['BUTTON', 'Gerente', true], ['BUTTON', 'Chamados', true], ['BUTTON', 'IA de Chamado', true]])
+    assert.deepEqual(abas.map((b) => b.classList.contains('aba-ativa')), [false, true, false])
     // 16px entre título e fileira (space-y-4) e entre fileira e barra (pb-1.5 + os 10px do painel);
     // o resto do painel (barra, tabela, paginação e as janelas) segue a 10px, como antes
     assert.match(cab.className, /\bspace-y-4\b/)
@@ -521,7 +524,7 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     await t.clicar('[data-abas-chamados] [data-aba="ia"]')
     assert.ok(t.$('[data-aba-ia]'), 'IA de Chamado abre a tela de sempre')
     assert.equal(t.$('[data-tabela-chamados]'), null)
-    assert.deepEqual([...t.$$('[data-abas-chamados] button')].map((b) => b.classList.contains('aba-ativa')), [false, true])
+    assert.deepEqual([...t.$$('[data-abas-chamados] button')].map((b) => b.classList.contains('aba-ativa')), [false, false, true])
     await t.clicar('[data-abas-chamados] [data-aba="chamados"]')
     // a tabela no padrão: sem tamanho, cor e alinhamento próprios; Pedido marketplace à esquerda
     const tabela = t.$('[data-tabela-chamados]')
@@ -564,6 +567,48 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     assert.match(t3.el.querySelector('.chamados-panel').className, /\bspace-y-2\.5\b/)
     assert.match(t3.$('[data-tabela-chamados]').parentElement.className, /max-h-\[calc\(100vh-220px\)\]/, 'no Gerente, o limite de antes')
     t3.fechar()
+  }
+
+  // ---------------------------------------------------------------- (j) M-830: a aba Gerente (só o administrador)
+  {
+    const w = mundo({ user: ADMIN })
+    const t = await montar(w)
+    assert.ok(t.$('[data-tabela-chamados]'), 'abre na lista, como hoje')
+    assert.equal(t.$('[data-gerente-dubla]'), null)
+    const leituras = () => t.pedidosLista().length
+    const antes = leituras()
+    await t.clicar('[data-abas-chamados] [data-aba="gerente"]')
+    const g = t.$('[data-gerente-dubla]')
+    assert.ok(g, 'o Gerente aparece')
+    assert.equal(g.dataset.area, 'chamados', 'a lista PRÓPRIA da Chamados')
+    assert.equal(g.dataset.subAba, 'tarefas', 'abre em Tarefas')
+    assert.ok(g.hasAttribute('data-gerente-da-chamados'))
+    assert.equal(t.$('[data-tabela-chamados]'), null, 'sem a lista de chamados embaixo')
+    assert.equal(t.$('[data-aba-ia]'), null)
+    assert.deepEqual(t.$$('[data-abas-chamados] button').map((b) => b.classList.contains('aba-ativa')), [true, false, false])
+    assert.equal(leituras(), antes, 'ir ao Gerente não relê os chamados')
+    await t.clicar('[data-abas-chamados] [data-aba="chamados"]')
+    assert.ok(t.$('[data-tabela-chamados]'), 'volta para a lista')
+    assert.equal(t.$('[data-gerente-dubla]'), null)
+    assert.equal(leituras(), antes + 1, 'voltar relê a lista (como ao voltar da IA)')
+    t.fechar()
+    // ?tab=gerente abre no Gerente; &gerente=resumo, no Resumo (o link do sino)
+    const t2 = await montar(mundo({ user: ADMIN, query: { tab: 'gerente', gerente: 'resumo' } }))
+    assert.equal(t2.$('[data-gerente-dubla]').dataset.subAba, 'resumo')
+    assert.deepEqual(t2.$$('[data-abas-chamados] button').map((b) => b.classList.contains('aba-ativa')), [true, false, false])
+    t2.fechar()
+    // quem não é administrador: sem a aba; ?tab=gerente abre na lista
+    const t3 = await montar(mundo({ user: EQUIPE, query: { tab: 'gerente', gerente: 'resumo' } }))
+    assert.deepEqual(t3.$$('[data-abas-chamados] button').map((b) => texto(b)), ['Chamados', 'IA de Chamado'])
+    assert.equal(t3.$('[data-gerente-dubla]'), null)
+    assert.ok(t3.$('[data-tabela-chamados]'))
+    t3.fechar()
+    // no modo 'gerente' (a sub-aba Chamados dos outros Gerentes): nem fileira, nem Gerente, mesmo com ?tab=gerente
+    const t4 = await montar(mundo({ user: ADMIN, query: { tab: 'gerente' } }), { origens: ['estoque'], modo: 'gerente', origensAbrir: ['estoque'] })
+    assert.equal(t4.$('[data-abas-chamados]'), null)
+    assert.equal(t4.$('[data-gerente-dubla]'), null)
+    assert.ok(t4.$('[data-tabela-chamados]'))
+    t4.fechar()
   }
 
   // ---------------------------------------------------------------- (h) o aviso das páginas e o "Bling"
@@ -617,7 +662,7 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     assert.equal(tela.nomeArquivoExcel('2026-12-13'), 'chamados-2026-12-13.xlsx')
   }
 
-  console.log('chamados-tela-m821: ok — 11 colunas sem cores, Status sem Concluído, sem Revisão, caixinha só admin, conversa inteira, instrução sem /revisao, Encerrar sem valor/situação, props do Gerente, aviso de páginas, visual da Pedidos (M-827)')
+  console.log('chamados-tela-m821: ok — 11 colunas sem cores, Status sem Concluído, sem Revisão, caixinha só admin, conversa inteira, instrução sem /revisao, Encerrar sem valor/situação, props do Gerente, aviso de páginas, visual da Pedidos (M-827), aba Gerente só do administrador (M-830)')
 })().catch((err) => {
   console.error(err)
   process.exit(1)

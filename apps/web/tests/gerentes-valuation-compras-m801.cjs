@@ -356,7 +356,8 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
   {
     const L = requerer('~/lib/gerentes')
     // M-825: + o Jurídico (sem centro e só tarefa, como a Valuation e a Compras).
-    assert.deepEqual(Object.keys(L.REGRAS_GERENTE), ['estoque', 'pedidos', 'conciliacao', 'marketing', 'atendimento', 'contas', 'valuation', 'compras', 'juridico'])
+    // M-830 (13/12/2026): + a Chamados.
+    assert.deepEqual(Object.keys(L.REGRAS_GERENTE), ['estoque', 'pedidos', 'conciliacao', 'marketing', 'atendimento', 'contas', 'valuation', 'compras', 'juridico', 'chamados'])
     assert.deepEqual([...L.AREAS_SEM_CENTRO_WEB], ['marketing', 'contas', 'valuation', 'compras', 'juridico'])
     assert.deepEqual([...L.AREAS_SO_TAREFA_WEB], ['valuation', 'compras', 'juridico'])
     const admin = { role: 'admin', permissions: {} }

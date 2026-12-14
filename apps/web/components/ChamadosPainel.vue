@@ -51,6 +51,7 @@ import {
   type StatusTela,
 } from '~/lib/chamadosTela'
 import { hojeISO } from '~/lib/conciliacao'
+import { podeVerGerente } from '~/lib/gerentes'
 import { caixasLigado, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { gerarXlsx, TIPO_XLSX } from '~/lib/planilhaXlsx'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
@@ -373,13 +374,26 @@ watch(() => marcadosEncerrar.value.length, (n) => { if (!n) soMarcadosEncerrar.v
 const conversaId = ref<string | null>(null)
 // Aba IA de Chamado (24/09, Vinicius): `?tab=ia` abre nela. No Gerente não há a aba.
 const rota = useRoute()
-const tab = ref<'chamados' | 'ia'>(!ehGerente.value && rota.query.tab === 'ia' ? 'ia' : 'chamados')
-// M-827 (13/12/2026): a fileira de subabas embaixo do título, num lugar só — a M-830 (Gerentes)
-// põe o "Gerente" como a primeira desta lista.
-const ABAS_CHAMADOS: ReadonlyArray<{ chave: 'chamados' | 'ia'; rotulo: string }> = [
+// M-830 (13/12/2026, Prévia 151): + a aba "Gerente" — Tarefas | Resumo da área 'chamados' (a lista PRÓPRIA, que
+// começa vazia), a PRIMEIRA da fileira e só do administrador (lib/gerentes.ts, podeVerGerente; o servidor confere
+// de novo). A tela continua abrindo na lista; ?tab=gerente (o link do sino: &gerente=resumo) abre no Gerente. No
+// modo 'gerente' (a sub-aba Chamados dos outros Gerentes) não há fileira, nem esta aba.
+type AbaChamados = 'gerente' | 'chamados' | 'ia'
+const veGerente = computed(() => !ehGerente.value && podeVerGerente(auth.user, 'chamados'))
+function tabDaRota(): AbaChamados {
+  if (ehGerente.value) return 'chamados'
+  if (rota.query.tab === 'ia') return 'ia'
+  if (rota.query.tab === 'gerente' && veGerente.value) return 'gerente'
+  return 'chamados'
+}
+const tab = ref<AbaChamados>(tabDaRota())
+const gerenteAba = ref(typeof rota.query.gerente === 'string' ? rota.query.gerente : 'tarefas')
+// M-827 (13/12/2026): a fileira de subabas embaixo do título, num lugar só; a M-830 põe o "Gerente" na frente.
+const ABAS_CHAMADOS = computed<ReadonlyArray<{ chave: AbaChamados; rotulo: string }>>(() => [
+  ...(veGerente.value ? [{ chave: 'gerente' as const, rotulo: 'Gerente' }] : []),
   { chave: 'chamados', rotulo: 'Chamados' },
   { chave: 'ia', rotulo: 'IA de Chamado' },
-]
+])
 
 // Chegando com ?search=... (link da coluna Chamado em Devoluções): abre já
 // filtrado pelo pedido e com os 4 Status — sem isso um chamado encerrado
@@ -966,7 +980,7 @@ watch([origensDaLista, plataformaFilter, contaFilter, mostrar], () => {
 })
 watch(page, () => load())
 
-watch(tab, (t) => { if (t === 'ia') return; page.value = 1; load() })
+watch(tab, (t) => { if (t !== 'chamados') return; page.value = 1; load() })
 
 // ----------------------------------------------------------------- novo chamado
 
@@ -2183,8 +2197,10 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
     </div>
 
     <ChamadosIa v-if="tab === 'ia'" :can-edit="canEdit" />
+    <!-- M-830: o Gerente da Chamados (Tarefas | Resumo; sem a sub-aba Chamados), só do administrador. -->
+    <GerenteArea v-if="tab === 'gerente'" v-model:aba="gerenteAba" area="chamados" data-gerente-da-chamados />
 
-    <template v-if="tab !== 'ia'">
+    <template v-if="tab === 'chamados'">
     <!-- M-821: a barra no molde da Financeiro › Contas (ContasTabela.vue): Busca | Plataforma ▾ |
          Contas ▾ | Origem ▾ | Status ▾ | Data ▾ | Layout ▾ | Excel | Atualizar | + Incluir e, à
          direita, a peça comum da seleção (Selecionar todos | lixeira | "N chamados · 0 selecionados"). -->

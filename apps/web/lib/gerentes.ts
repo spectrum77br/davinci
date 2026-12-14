@@ -12,9 +12,11 @@
 // M-723: + a Conciliação. M-722: + a Marketing. M-724: + a Pedidos. M-730: + o Atendimento.
 // M-728: + a Contas (Financeiro › Contas › Gerente). M-801: + a Valuation (Financeiro › Valuation › Gerente)
 // e a Compras (Compras › Gerente). M-825: + o Jurídico (Ouvidoria › Jurídico › Gerente).
+// M-830 (13/12/2026, Prévia 151): + a Chamados (Pós-venda › Chamados › Gerente), com centro, plataformas e contas
+// como a Pedidos; sem a sub-aba Chamados (não está no ORIGENS_DO_GERENTE: a própria tela é a Chamados).
 export type AreaGerente =
   | 'estoque' | 'pedidos' | 'conciliacao' | 'marketing' | 'atendimento' | 'contas' | 'valuation' | 'compras'
-  | 'juridico'
+  | 'juridico' | 'chamados'
 export type Permissoes = Record<string, { view?: boolean } | undefined> | null | undefined
 // O que /api/auth/me devolve e a regra usa (M-823: só o papel).
 export type Pessoa = {
@@ -37,6 +39,7 @@ export const REGRAS_GERENTE: Record<AreaGerente, RegraDaArea> = {
   valuation: { doNome: 'da Valuation' },
   compras: { doNome: 'da Compras' },
   juridico: { doNome: 'do Jurídico' },
+  chamados: { doNome: 'da Chamados' },
 }
 
 // M-722 / M-728: as áreas sem o centro da Vendas (os segments): a lista e o Resumo delas não leem
