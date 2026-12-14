@@ -266,12 +266,15 @@ async def test_a_lista_aceita_a_netshoes(client, make_user, auth_as):
     assert r.json()["itens"] == []
 
 
-async def test_email_da_netshoes_na_entrada_cai_na_caixa_problemas_da_loja(
+async def test_email_da_netshoes_na_entrada_liga_a_loja_e_sai_do_problemas_m859(
     db, cena, client, auth_as
 ):
     """O e-mail da Netshoes chega no endereço que a Poofy usa em várias plataformas,
-    na Entrada (sem pasta nova no Tuta): o remetente decide a loja Netshoes e a
-    barra mostra o e-mail na caixa Problemas dela (30/10/2026)."""
+    na Entrada (sem pasta nova no Tuta): o remetente decide a loja Netshoes (30/10/2026).
+
+    M-859 (13/12/2026): debaixo da conta só as pastas MARCADAS; "netshoes NÃO (sai do
+    Problemas)". O e-mail da Entrada não aparece mais em pasta nenhuma da conta na Caixa
+    (fica na aba E-mail). A ponte continua ligando o e-mail à loja, igual."""
     from app.models import StoreInfo
     from tests.test_atendimento_email_lojas import _pastas_ligadas, _por_loja
     from tests.test_mail_ponte import entrar, meta_de, rodar
@@ -291,17 +294,13 @@ async def test_email_da_netshoes_na_entrada_cai_na_caixa_problemas_da_loja(
     assert (meta.store_info_id, meta.plataforma) == (netshoes.id, "netshoes")
     auth_as(cena.dono)
     lojas = await _por_loja(client)
-    assert lojas[str(netshoes.id)]["grupos"]["problemas"]["emails"] == 1
+    loja = lojas.get(str(netshoes.id))
+    assert loja is None or all(g["emails"] == 0 for g in loja["grupos"].values())
     r = await client.get(
         "/api/atendimento/email/lojas/emails",
         params={"grupo": "problemas", "store_info_id": str(netshoes.id)},
     )
-    assert r.status_code == 200 and [i["id"] for i in r.json()["itens"]] == [str(mid)]
-    r = await client.get(
-        "/api/atendimento/email/lojas/emails",
-        params={"grupo": "envios", "store_info_id": str(netshoes.id)},
-    )
-    assert r.json()["itens"] == []
+    assert r.status_code == 200 and r.json()["itens"] == []
 
 
 async def _zap_mini(db):
