@@ -191,7 +191,8 @@ function pdvOutro(c,x,i){
  const t=c.busy?'disabled':'';
  const cad=x.produto?`<span class="pdv-produto" data-pdv-produto="${i}">${esc(x.produto.resumo)}</span> <button type="button" class="lst-link" data-pdv-cadastrar="${i}" ${t}>Alterar</button>`
   :`<button type="button" class="lst-link" data-pdv-cadastrar="${i}" ${t}>Cadastrar o produto</button>${x.outro?' <span class="pdv-falta-item">Falta</span>':''}`;
- return `<div class="pdv-linha"><label class="pm-fin-caixa"><input type="checkbox" data-pdv-outro="${i}" ${x.outro?'checked':''} ${t}>Chegou outro produto no lugar: colocar no estoque</label></div><div class="pdv-linha">${cad}</div>`;
+ // O "Cadastrar o produto" só com a caixinha marcada (ou com o produto já guardado).
+ return `<div class="pdv-linha"><label class="pm-fin-caixa"><input type="checkbox" data-pdv-outro="${i}" ${x.outro?'checked':''} ${t}>Chegou outro produto no lugar: colocar no estoque</label></div>${x.outro||x.produto?`<div class="pdv-linha">${cad}</div>`:''}`;
 }
 function pdvArmazens(c,x,i){
  const pc=x.info,lista=pdvArmazensDe(pc.armazens,pc.celular===true),t=c.busy?'disabled':'';
@@ -238,7 +239,7 @@ function pdvDetalhe(c,x,i){
 }
 function pdvTabela(c){
  const linhas=c.pecas.map((x,i)=>`<tr data-pdv-peca="${i}" data-pdv-codigo="${esc(x.info.codigo)}"><td class="pm-fin-produto">${esc(x.info.nome||pvDash)}</td><td class="pv-mono">${esc(x.info.codigo)}</td><td class="pv-right">${esc(pdvDinheiro(x.info.custo))}</td><td>${pdvOque(c,x,i)}</td><td class="pdv-detalhe">${pdvDetalhe(c,x,i)}</td></tr>`).join('');
- return `<table class="pm-fin-tabela pdv-tabela" data-pdv-tabela><thead><tr><th>Peça</th><th>Código</th><th class="pv-right">Custo</th><th>O que fazer *</th><th>Detalhe</th></tr></thead><tbody>${linhas||'<tr><td colspan="5">Nenhuma peça neste pedido.</td></tr>'}</tbody></table>`;
+ return `<table class="pm-fin-tabela pdv-tabela" data-pdv-tabela><colgroup><col class="pdv-c-peca"><col class="pdv-c-cod"><col class="pdv-c-custo"><col class="pdv-c-oque"><col></colgroup><thead><tr><th>Peça</th><th>Código</th><th class="pv-right">Custo</th><th>O que fazer *</th><th>Detalhe</th></tr></thead><tbody>${linhas||'<tr><td colspan="5">Nenhuma peça neste pedido.</td></tr>'}</tbody></table>`;
 }
 function pdvNao(c){
  const caixas=PDV_NAO.map(([id,dica])=>{

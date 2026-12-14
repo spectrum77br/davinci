@@ -1315,8 +1315,11 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pdv-dialog .pdv-campo>span{font-weight:500;color:rgb(55,65,81)}
 .pdv-dialog .pdv-campo select,.pdv-dialog .pdv-campo input:not([type=checkbox]){height:28px;min-height:28px;padding:0 8px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;font-size:12px;line-height:16px;box-shadow:none}
 .pdv-dialog .pdv-video-link{align-self:start;font-size:12px}
+.pdv-dialog .pdv-tabela{width:100%;table-layout:fixed}
 .pdv-dialog .pdv-tabela td{vertical-align:top}
-.pdv-dialog .pdv-detalhe{min-width:300px}
+.pdv-dialog .pdv-tabela col.pdv-c-peca{width:22%}.pdv-dialog .pdv-tabela col.pdv-c-cod{width:84px}.pdv-dialog .pdv-tabela col.pdv-c-custo{width:92px}.pdv-dialog .pdv-tabela col.pdv-c-oque{width:132px}
+.pdv-dialog .lst-link{display:inline;height:auto;min-height:0;margin:0;padding:0;border:0;border-radius:0;background:none;font-size:12px;font-weight:500;line-height:16px;color:var(--tema-texto);text-decoration:underline;cursor:pointer;box-shadow:none}
+.pdv-dialog .lst-link:hover{filter:none}
 .pdv-dialog .pdv-caixas-col{flex-direction:column;align-items:flex-start;gap:4px}
 .pdv-dialog .pdv-linha{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:0 0 6px}
 .pdv-dialog .pdv-servicos{display:grid;gap:4px;margin:0 0 6px}
@@ -1361,6 +1364,8 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .pv-painel .pv-tabela td{padding:6px 8px;border:0;border-top:.75px solid rgb(229,231,235);font-size:12px;line-height:16px;color:rgb(15,23,41);vertical-align:top;white-space:normal}
 .pv-painel .pv-tabela .pv-right{text-align:right;font-variant-numeric:tabular-nums}
 .pv-tabela .pv-c44{width:44px}.pv-tabela .pv-c78{width:78px}.pv-tabela .pv-c96{width:96px}.pv-tabela .pv-c186{width:186px}
+/* M-837: a tabela "Situação das peças" — o Detalhe (serviços, armazém, cobrança) fica com a sobra. */
+.pv-tabela-pecas .pv-pc-peca{width:128px}.pv-tabela-pecas .pv-pc-cod{width:60px}.pv-tabela-pecas .pv-pc-sit{width:88px}
 .pv-duas{display:flex;flex-direction:column;min-width:0}
 /* A data (dd/mm/aaaa) e o "Data e hora" cabem nos 78px da coluna mesmo com uma letra mais larga: podem
    entrar no recuo da coluna ao lado em vez de virar "29/11/20…". */

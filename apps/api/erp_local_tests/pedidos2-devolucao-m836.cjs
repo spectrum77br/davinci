@@ -232,6 +232,7 @@ test('M-836: Perdimento with "Chegou outro produto no lugar" asks to register it
  await e.iniciar('2612041TSXF7J8');
  await e.change(e.q('[data-pdv-chegou][value="sim"]'),true);
  await e.change(e.linha('dg060').querySelector(`[data-pdv-oque][value="${PERDIMENTO}"]`),true);
+ assert.equal(e.linha('dg060').querySelector('[data-pdv-cadastrar]'),null,'o link só com a caixinha marcada');
  await e.change(e.linha('dg060').querySelector('[data-pdv-outro="0"]'),true);
  assert.match(e.falta(),/Cadastrar o produto \(dg060\)/);
  e.linha('dg060').querySelector('[data-pdv-cadastrar="0"]').click();await settle(8);

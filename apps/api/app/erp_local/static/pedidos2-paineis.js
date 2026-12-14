@@ -189,7 +189,7 @@ const pvPecaRef=pc=>String(pc?.id??pc?.chave??pc?.codigo??'');
 function pvPecasHtml(p){
  const pecas=p.pecas||[];if(!pecas.length)return '';
  const rows=pecas.map(x=>`<tr data-pv-peca="${esc(x.codigo)}"><td class="pv-uma"${pvTip(x.nome)}>${esc(x.nome||pvDash)}</td><td class="pv-mono">${esc(x.codigo)}</td><td class="pv-uma"${pvTip(x.situacao?.nome)}>${esc(x.situacao?.nome||pvDash)}</td><td class="pv-obs"${pvTip(x.detalhe)}>${x.detalhe?esc(x.detalhe):pvDash}</td></tr>`).join('');
- return `<section class="pv-grupo pv-pecas" data-pv-pecas><h3 class="pv-grupo-titulo">Situação das peças</h3><p class="pv-painel-nota" data-pv-pecas-pior>Situação do pedido: ${esc(p.sit?.situacao?.nome||pvDash)} · a pior das peças</p><div class="pv-moldura"><table class="pv-tabela pv-tabela-pecas"><colgroup><col class="pv-c186"><col class="pv-c96"><col class="pv-c96"><col></colgroup><thead><tr><th>Peça</th><th>Código</th><th>Situação</th><th>Detalhe</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+ return `<section class="pv-grupo pv-pecas" data-pv-pecas><h3 class="pv-grupo-titulo">Situação das peças</h3><p class="pv-painel-nota" data-pv-pecas-pior>Situação do pedido: ${esc(p.sit?.situacao?.nome||pvDash)} · a pior das peças</p><div class="pv-moldura"><table class="pv-tabela pv-tabela-pecas"><colgroup><col class="pv-pc-peca"><col class="pv-pc-cod"><col class="pv-pc-sit"><col></colgroup><thead><tr><th>Peça</th><th>Código</th><th>Situação</th><th>Detalhe</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 // A peça escolhida no seletor (null = "Peça: todas").
 const pvPecaEscolhida=p=>{const m=p?.mudar;return m&&m.peca!==''&&m.peca!==undefined?(p.pecas||[])[Number(m.peca)]||null:null;};
