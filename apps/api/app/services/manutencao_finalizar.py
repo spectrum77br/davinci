@@ -47,6 +47,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -541,6 +543,99 @@ async def criar_e_dar_entrada(
         logger.warning("manutencao_finalizar.estoque_fora", sku=codigo, error=str(exc)[:200])
         return f"{MSG_ESTOQUE_SEM_RESPOSTA} O {codigo} fica reservado para esta peça."
     return None
+
+
+# --------------------------------------------------------------- o ERP (reabilitar)
+# M-838: o Finalizar não reabilita mais (sempre cria um z novo), mas a parte B (M-834,
+# devolucao_pecas._reabilitar, o Resolvido num código sem tag inativo ou excluído) usa
+# `reabilitar_no_erp`: fica aqui, igual ao de antes.
+
+
+def _motivo(r: httpx.Response) -> str:
+    try:
+        corpo = r.json() or {}
+    except ValueError:
+        corpo = {}
+    texto = str(corpo.get("message") or "").strip() if isinstance(corpo, dict) else ""
+    return texto[:200] or f"HTTP {r.status_code}"
+
+
+async def _ler_no_erp(erp: httpx.AsyncClient, sku: str) -> tuple[str, int] | None:
+    r = await erp.get(f"/api/erp-local/products/{quote(sku, safe='')}/full")
+    if r.status_code == 404:
+        return None
+    r.raise_for_status()
+    det = (r.json() or {}).get("details") or {}
+    versao = det.get("version")
+    if not isinstance(versao, int) or isinstance(versao, bool):
+        raise httpx.HTTPError("o ERP respondeu o produto sem a versão")
+    return str(det.get("status") or ""), versao
+
+
+async def _comando(erp: httpx.AsyncClient, tipo: str, sku: str, payload: dict) -> str | None:
+    """Um comando do ERP. None = feito; o texto = recusado. Erro do ERP (5xx) levanta."""
+    r = await erp.post(
+        "/api/erp-local/commands",
+        json={
+            "operation_key": f"manutencao-finalizar:{tipo}:{sku}:{uuid4().hex}",
+            "kind": tipo,
+            "payload": payload,
+        },
+    )
+    if r.status_code >= 500:
+        r.raise_for_status()
+    return _motivo(r) if r.is_error else None
+
+
+async def reabilitar_no_erp(sku: str) -> None:
+    """A peça volta ATIVA no Estoque (o padrão da M-636: product.restore, que deixa Inativo, e o
+    Ativo pelo product.batch da tela do cadastro). Só a peça: os kits dela ficam como estão. Já
+    ativa: nada. Recusa (409 reabilitar_recusado) ou ERP fora (503): nada foi gravado no DaVinci."""
+    try:
+        async with devolucao_erp._erp() as erp:
+            lido = await _ler_no_erp(erp, sku)
+            if lido is None:
+                raise RecusaError(
+                    409,
+                    "reabilitar_recusado",
+                    f"O {sku} não está mais no Estoque: atualize a janela. Nada foi gravado.",
+                )
+            situacao, versao = lido
+            if situacao == "active":
+                return
+            if situacao == "deleted":
+                recusa = await _comando(
+                    erp, "product.restore", sku, {"items": [{"sku": sku, "version": versao}]}
+                )
+                if recusa is not None:
+                    raise RecusaError(
+                        409,
+                        "reabilitar_recusado",
+                        f"O Estoque não reabilitou o {sku}: {recusa}. Nada foi gravado.",
+                    )
+                lido = await _ler_no_erp(erp, sku)
+                if lido is None:
+                    raise httpx.HTTPError("o produto sumiu depois de restaurado")
+                versao = lido[1]
+            recusa = await _comando(
+                erp,
+                "product.batch",
+                sku,
+                {"items": [{"sku": sku, "version": versao}], "status": "active"},
+            )
+            if recusa is not None:
+                raise RecusaError(
+                    409,
+                    "reabilitar_recusado",
+                    f"O {sku} voltou Inativo no Estoque; o Ativo não entrou: {recusa}. "
+                    "Nada foi gravado.",
+                )
+    except httpx.HTTPError as exc:
+        logger.warning("manutencao_finalizar.erp_fora", sku=sku, error=str(exc))
+        raise RecusaError(
+            503, devolucao_produto_novo.ERRO_ERP_FORA, devolucao_produto_novo.MSG_ERP_FORA
+        ) from None
+    logger.info("manutencao_finalizar.reabilitado", sku=sku)
 
 
 # --------------------------------------------------------------- a peça e o pedido (parte B)

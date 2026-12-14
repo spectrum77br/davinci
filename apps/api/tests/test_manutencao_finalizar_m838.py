@@ -553,6 +553,22 @@ async def test_finalizar_cria_o_z_novo_salvado_e_a_entrada_so_no_davinci(
     )
 
 
+async def test_reabilitar_no_erp_fica_para_a_parte_b(erp):
+    """O Finalizar não reabilita mais, mas a parte B (M-834, o Resolvido num código sem tag
+    inativo ou excluído) usa `mf.reabilitar_no_erp`: excluído e inativo voltam Ativo; ativo fica;
+    o que não está no Estoque é recusado (409), nada gravado."""
+    _no_erp(erp, "dg901", "Uranyx dg901", situacao="deleted")
+    _no_erp(erp, "dg902", "Uranyx dg902", situacao="inactive")
+    _no_erp(erp, "dg903", "Uranyx dg903")
+    for sku in ("dg901", "dg902", "dg903"):
+        await mf.reabilitar_no_erp(sku)
+        assert _situacao(erp, sku) == "active", sku
+    with pytest.raises(mf.RecusaError) as e:
+        await mf.reabilitar_no_erp("dg999")
+    assert (e.value.status, e.value.code) == (409, "reabilitar_recusado")
+    assert _situacao(erp, "dg999") is None
+
+
 async def test_peca_que_ja_e_z_cria_outro_z(client, db, cena, erp, auth_as):
     await _pedido(db)
     row = await _lanc(db, "z0399", quantidade=2)
