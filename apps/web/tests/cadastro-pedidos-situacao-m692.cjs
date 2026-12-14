@@ -117,17 +117,18 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
   {
     const pedidos = nav.TABS_CADASTROS_GRUPO.find((g) => g.label === 'Pedidos')
     assert.deepEqual(pedidos.abas.map((t) => [t.label, t.to, t.resource]), [
-      // M-746 (11/12/2026): Reembolso entrou antes (A–Z).
-      ['Reembolso', '/cadastros/pedidos-reembolso', 'cadastro_produtos'],
+      // M-746 (11/12/2026): Reembolso entrou antes (A–Z). M-832 (13/12/2026): a Reembolso saiu e
+      // entrou Serviços, antes (A–Z).
+      ['Serviços', '/cadastros/pedidos-servicos', 'cadastro_produtos'],
       ['Situação', '/cadastros/pedidos-situacao', 'cadastro_produtos'],
       ['Transições', '/cadastros/pedidos-transicoes', 'cadastro_produtos'],
-    ], 'Reembolso, Situação e Transições (A–Z), com a permissão das vizinhas')
+    ], 'Serviços, Situação e Transições (A–Z), com a permissão das vizinhas')
     const ver = { role: 'user', status: 'active', permissions: { cadastro_produtos: { view: true } } }
     const nao = { role: 'user', status: 'active', permissions: { cadastro: { view: true }, marcas: { view: true } } }
     const grupoDe = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).find((g) => g.label === 'Pedidos')
-    // M-746: o grupo abre na primeira aba que a pessoa vê, que passou a ser Reembolso.
-    assert.equal(grupoDe({ role: 'admin' }).to, '/cadastros/pedidos-reembolso', 'o grupo Pedidos abre na primeira aba (Reembolso)')
-    assert.equal(grupoDe(ver).to, '/cadastros/pedidos-reembolso')
+    // M-746: o grupo abre na primeira aba que a pessoa vê; M-832: passou a ser Serviços.
+    assert.equal(grupoDe({ role: 'admin' }).to, '/cadastros/pedidos-servicos', 'o grupo Pedidos abre na primeira aba (Serviços)')
+    assert.equal(grupoDe(ver).to, '/cadastros/pedidos-servicos')
     assert.equal(grupoDe(nao), undefined, 'sem cadastro_produtos, nem o grupo')
     assert.equal(grupoDe({ role: 'user', status: 'active', permissions: { cadastro_produtos: { edit: true } } }), undefined, 'edit sem view não abre')
     assert.match(scriptSrc, /definePageMeta\(\{\s*path: '\/cadastros\/pedidos-situacao',\s*middleware: \['permission'\],\s*permission: \{ resource: 'cadastro_produtos', action: 'view' \},\s*\}\)/)
@@ -165,7 +166,7 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     // M-755: sem o grupo Contas; o Atendimento aparecia pela aba E-mails (permissão email_padroes).
     // M-857 (13/12/2026): a E-mails saiu; o administrador sem a chave `atendimento` não vê o Atendimento.
     assert.deepEqual(f[1], ['Conciliação', 'Estoque', 'Financeiro', 'Marketing', '*Pedidos', 'Venda'])
-    assert.deepEqual(f[2], ['Reembolso', '*Situação', 'Transições'])
+    assert.deepEqual(f[2], ['Serviços', '*Situação', 'Transições'])
     // A barra: Layout | Excel | Atualizar e, à direita, Selecionar todos | contador (sem lixeira).
     const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
     assert.deepEqual([...barra.matchAll(/data-acao="([^"]+)"/g)].map((m) => m[1]).filter((a) => !/^nome-/.test(a)), ['layout', 'excel', 'atualizar', 'selecionar-todos'])

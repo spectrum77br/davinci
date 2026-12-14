@@ -139,7 +139,7 @@ function fileiras(h) {
     for (const [r, grupo, abas] of [
       ['/cadastros/centro-custo', 'Conciliação', ['*Centro de custo']],
       ['/cadastros/origem-fiscal', 'Estoque', ['Categoria', 'Composição', 'Condições', 'Cor', 'Modelo', '*Origem fiscal', 'Tag de envio']],
-      ['/cadastros/pedidos-situacao', 'Pedidos', ['Reembolso', '*Situação', 'Transições']],
+      ['/cadastros/pedidos-situacao', 'Pedidos', ['Serviços', '*Situação', 'Transições']],
       // M-789: o administrador vê também Insumos e Tipos.
       // M-857: "Marcas" virou "Marcas x sites" (A–Z depois da Marcas x redes sociais).
       ['/cadastros/redes-sociais', 'Marketing', ['Insumos', '*Marcas x redes sociais', 'Marcas x sites', 'Redes sociais', 'Tipos']],
@@ -252,7 +252,7 @@ function fileiras(h) {
     // (cadastro-financeiro-m726.cjs). M-789: Marketing › Insumos e Tipos também
     // (cadastro-marketing-insumos-m789.cjs).
     const doPedido = nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas)
-      .filter((t) => !['Marcas x sites', 'Marcas x redes sociais', 'Redes sociais', 'Origem fiscal', 'Situação', 'Reembolso', 'Fornecedor', 'Cliente', 'Insumos', 'Tipos'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-') && t.to !== '/email-padroes').map((t) => t.to)
+      .filter((t) => !['Marcas x sites', 'Marcas x redes sociais', 'Redes sociais', 'Origem fiscal', 'Situação', 'Serviços', 'Fornecedor', 'Cliente', 'Insumos', 'Tipos'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-') && t.to !== '/email-padroes').map((t) => t.to)
     assert.equal(subabas.length, 9, '9 sub-abas (M-755: Celular, E-mail e Servidor subiram para a aba Contas)')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }

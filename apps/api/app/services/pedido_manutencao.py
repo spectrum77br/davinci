@@ -9,9 +9,11 @@ Reembolso. Mudou de condição na Devolução, sai da lista.
 
 Aqui ficam as contas da lista, sem rota (routers/pedido_manutencao.py):
 
-* O cadastro de Técnico e o de Serviço (Cadastros › Pedidos, P-683 / Prévia 129) AINDA NÃO
-  EXISTEM: `tecnicos_do_cadastro` e `servicos_do_cadastro` são o ÚNICO lugar que os lê e devolvem
-  a lista vazia. Quando o cadastro existir, é só ligar aqui: a tela e a gravação já leem daqui.
+* O cadastro de Técnico (Cadastros › Pedidos, P-683 / Prévia 129) AINDA NÃO EXISTE:
+  `tecnicos_do_cadastro` é o ÚNICO lugar que o lê e devolve a lista vazia. O de Serviço existe
+  desde a M-832 (13/12/2026, Cadastros › Pedidos › Serviços, tabela `pedido_servicos`, com Nome e
+  Valor máximo, sem centro de custo): `servicos_do_cadastro` é o ÚNICO lugar que o lê; a tela e a
+  gravação leem daqui. `maximo_do_servico` e `frase_maximo` são o teto de cada serviço.
 * Código e Custo pelo Estoque (`codigo_e_custo`, PURA). A fonte de "ativo no Estoque" e do custo
   é o cadastro do ERP (Estoque › Produtos) pela MESMA leitura do acerto da Vendas (M-526) e da
   Importação: o CSV de produtos do ERP (services/pricing/linhas_do_cadastro_leitura:
@@ -46,9 +48,12 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 import structlog
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.pedido_servico import PedidoServico
 from app.services.importacao_estoque import codigo_sem_tag
+from app.services.pedido_transicoes import chave_az
 from app.services.sku_tag_envio import tag_do_sku
 
 logger = structlog.get_logger(__name__)
@@ -72,13 +77,17 @@ _CENTRO_PELO_COMECO = (
 )
 
 
-# --------------------------------------------------------------- os cadastros (P-683, não feitos)
+# --------------------------------------------------------------- os cadastros (Técnico: P-683, não
+# feito; Serviço: M-832)
 
 
 @dataclass(frozen=True)
 class ServicoDoCadastro:
     nome: str
-    centro: str | None = None  # None = vale para todo centro de custo
+    # None = vale para todo centro de custo. Desde a M-832 o cadastro não tem centro: sempre None.
+    centro: str | None = None
+    # O Valor máximo do cadastro (> 0, 2 casas); None só em quem monta a lista à mão (testes).
+    valor_maximo: Decimal | None = None
 
 
 async def tecnicos_do_cadastro(session: AsyncSession) -> list[str]:
@@ -90,10 +99,51 @@ async def tecnicos_do_cadastro(session: AsyncSession) -> list[str]:
 
 
 async def servicos_do_cadastro(session: AsyncSession) -> list[ServicoDoCadastro]:
-    """Os serviços do cadastro de Serviço (P-683), cada um com o centro de custo dele, A–Z. O
-    cadastro ainda não existe: lista vazia. O ÚNICO lugar que o lê."""
-    del session
-    return []
+    """Os serviços de Cadastros › Pedidos › Serviços (M-832, tabela `pedido_servicos`), A–Z sem
+    diferenciar maiúscula, cada um com o Valor máximo e sem centro (vale para todo centro de
+    custo). Cadastro vazio = lista vazia. O ÚNICO lugar que o lê."""
+    linhas = (
+        await session.execute(
+            select(PedidoServico.nome, PedidoServico.valor_maximo).order_by(
+                func.lower(PedidoServico.nome), PedidoServico.id
+            )
+        )
+    ).all()
+    servicos = [
+        ServicoDoCadastro(nome=nome, centro=None, valor_maximo=Decimal(str(maximo)))
+        for nome, maximo in linhas
+    ]
+    # A–Z sem acento e sem maiúscula (o banco ordena byte a byte; casefold sozinho também põe
+    # "Árvore" depois de "Troca").
+    return sorted(servicos, key=lambda s: chave_az(s.nome))
+
+
+def _chave_servico(nome: str | None) -> str:
+    return (nome or "").strip().casefold()
+
+
+def maximo_do_servico(servicos: Iterable[ServicoDoCadastro], nome: str | None) -> Decimal | None:
+    """O Valor máximo do serviço pelo nome (sem diferenciar maiúscula nem espaço nas pontas);
+    None = o nome não está no cadastro (ou está sem máximo)."""
+    alvo = _chave_servico(nome)
+    if not alvo:
+        return None
+    for s in servicos:
+        if _chave_servico(s.nome) == alvo:
+            return s.valor_maximo
+    return None
+
+
+def frase_maximo(nome: str, maximo: Decimal | float) -> str:
+    """A recusa do valor acima do teto: "Limpeza: máximo R$ 40,00"."""
+    d = Decimal(str(maximo)).quantize(_CENTAVO, ROUND_HALF_UP)
+    inteiro, _, cent = f"{abs(d):.2f}".partition(".")
+    grupos: list[str] = []
+    while len(inteiro) > 3:
+        grupos.insert(0, inteiro[-3:])
+        inteiro = inteiro[:-3]
+    grupos.insert(0, inteiro)
+    return f"{nome}: máximo R$ {'.'.join(grupos)},{cent}"
 
 
 def servicos_do_centro(servicos: Iterable[ServicoDoCadastro], centro: str | None) -> list[str]:

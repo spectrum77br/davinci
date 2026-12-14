@@ -109,7 +109,10 @@ PAGINAS: dict[str, str] = {
     # M-172 (29/11/2026, migration 0532): o quadro de transições de situação dos pedidos.
     # M-692 (10/12/2026): as situações ativas dos pedidos, só de ver.
     # M-746 (11/12/2026): os tipos de reembolso, só de ver.
+    # M-832 (13/12/2026): a aba Reembolso saiu (a página só redireciona); fica para o histórico antigo.
     "/cadastros/pedidos-reembolso": "Cadastros › Pedidos › Reembolso",
+    # M-832 (13/12/2026, migration 0633): os serviços da Manutenção, com o Valor máximo.
+    "/cadastros/pedidos-servicos": "Cadastros › Pedidos › Serviços",
     "/cadastros/pedidos-situacao": "Cadastros › Pedidos › Situação",
     "/cadastros/pedidos-transicoes": "Cadastros › Pedidos › Transições",
     "/cadastros/produtos-categoria": "Cadastros › Estoque › Categoria",
@@ -266,6 +269,8 @@ API: dict[str, str] = {
     "/api/origens-fiscais": "Cadastros › Origem fiscal",
     # M-172 (29/11/2026): o quadro de transições (Cadastros › Pedidos transições).
     "/api/pedido-transicoes": "Cadastros › Pedidos › Transições",
+    # M-832 (13/12/2026): Cadastros › Pedidos › Serviços (prefixo próprio, fora de /api/pedidos-venda).
+    "/api/pedido-servicos": "Cadastros › Pedidos › Serviços",
     # M-173/M-179/M-180 (29/11/2026): o que o Pedidos 2 lê e faz no DaVinci pelo número do
     # pedido (situações, frete, alterações e o "Alterar" do produto).
     # 02/12/2026: o menu passou a chamar a tela de "Pedidos" (era "Pedidos 2").
@@ -853,6 +858,8 @@ TABELAS: dict[str, str] = {
     # O histórico de situação e as alterações do pedido ficam FORA do Histórico
     # (historico/sql.EXCLUIDAS).
     "pedido_transicoes": "Transição de situação (Cadastros › Pedidos › Transições)",
+    # M-832 (13/12/2026, migration 0633): Cadastros › Pedidos › Serviços.
+    "pedido_servicos": "Serviço (Cadastros › Pedidos › Serviços)",
     "listings": "Anúncio",
     "listing_requests": "Solicitação de anúncio",
     "bling_orders": "Pedido",
@@ -1208,6 +1215,8 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     # M-788 (11/12/2026): as colunas da tela Cadastros › Marketing › Insumos.
     ("marketing_insumos", "tipo_id"): "Tipo",
     ("marketing_insumos", "obs"): "Obs",
+    # M-832 (13/12/2026): a coluna da tela Cadastros › Pedidos › Serviços.
+    ("pedido_servicos", "valor_maximo"): "Valor máximo",
 }
 
 

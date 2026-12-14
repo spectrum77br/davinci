@@ -121,6 +121,7 @@ from app.routers import pedidos_consulta as pedidos_consulta_router
 from app.routers import pedido_situacoes as pedido_situacoes_router
 from app.routers import pedido_transicoes as pedido_transicoes_router
 from app.routers import reembolso_tipos as reembolso_tipos_router
+from app.routers import pedido_servicos as pedido_servicos_router
 from app.routers import anuncios as anuncios_router
 from app.routers import produtos_atualizar as produtos_atualizar_router
 from app.routers import produtos_trocar_tag as produtos_trocar_tag_router
@@ -417,6 +418,8 @@ app.include_router(plataformas_router.router)
 # faz no DaVinci pelo número do pedido (situações, frete, alterações). Um arquivo por frente.
 app.include_router(pedido_transicoes_router.router)
 app.include_router(reembolso_tipos_router.router)
+# M-832 (13/12/2026, migration 0633): Cadastros › Pedidos › Serviços.
+app.include_router(pedido_servicos_router.router)
 app.include_router(pedido_situacoes_router.router)
 app.include_router(pedido_alteracoes_router.router)
 # 01/12/2026: o status na plataforma, o envio e a localização no Pedidos 2 (lê a Logística).

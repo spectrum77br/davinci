@@ -113,8 +113,9 @@ const GRUPOS = [
     ['Tipos', '/cadastros/marketing-tipos', undefined, 'Cadastros › Marketing › Tipos'],
   ]],
   ['Pedidos', [
-    // M-746 (11/12/2026): os tipos de reembolso, só de ver; a primeira em A–Z (o grupo abre nela).
-    ['Reembolso', '/cadastros/pedidos-reembolso', 'cadastro_produtos', 'Cadastros › Pedidos › Reembolso'],
+    // M-746 (11/12/2026): os tipos de reembolso, só de ver. M-832 (13/12/2026): a aba Reembolso saiu e
+    // entrou Serviços, a primeira em A–Z (o grupo abre nela).
+    ['Serviços', '/cadastros/pedidos-servicos', 'cadastro_produtos', 'Cadastros › Pedidos › Serviços'],
     ['Situação', '/cadastros/pedidos-situacao', 'cadastro_produtos', 'Cadastros › Pedidos › Situação'],
     ['Transições', '/cadastros/pedidos-transicoes', 'cadastro_produtos', 'Cadastros › Pedidos › Transições'],
   ]],
@@ -195,7 +196,7 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   // O clique em cada grupo: a primeira aba dele que a pessoa vê.
   assert.deepEqual(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ADMIN).map((g) => [g.label, g.to]), [
     ['Conciliação', '/cadastros/centro-custo'], ['Estoque', '/cadastros/produtos-categoria'],
-    ['Financeiro', '/cadastros/financeiro-cliente'], ['Marketing', '/cadastros/marketing-insumos'], ['Pedidos', '/cadastros/pedidos-reembolso'], ['Venda', '/cadastros/categoria-venda'],
+    ['Financeiro', '/cadastros/financeiro-cliente'], ['Marketing', '/cadastros/marketing-insumos'], ['Pedidos', '/cadastros/pedidos-servicos'], ['Venda', '/cadastros/categoria-venda'],
   ], 'M-857: sem a chave `atendimento`, o administrador não vê mais o grupo Atendimento (a E-mails saiu)')
   const casos = [
     // [permissões, abas que vê (Grupo › Aba)]
@@ -203,7 +204,7 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
     [{ cadastro: v }, []],
     // M-857: a E-mails saiu; só `email_padroes` não abre aba (vale na janela do e-mail da Marcas x sites).
     [{ email_padroes: v }, []],
-    [{ cadastro_produtos: v }, ['Conciliação › Centro de custo', 'Estoque › Categoria', 'Estoque › Composição', 'Estoque › Condições', 'Estoque › Cor', 'Estoque › Modelo', 'Estoque › Tag de envio', 'Pedidos › Reembolso', 'Pedidos › Situação', 'Pedidos › Transições', 'Venda › Categoria']],
+    [{ cadastro_produtos: v }, ['Conciliação › Centro de custo', 'Estoque › Categoria', 'Estoque › Composição', 'Estoque › Condições', 'Estoque › Cor', 'Estoque › Modelo', 'Estoque › Tag de envio', 'Pedidos › Serviços', 'Pedidos › Situação', 'Pedidos › Transições', 'Venda › Categoria']],
     [{ marcas: v }, ['Marketing › Marcas x sites']],
     [{ redes_sociais: v }, ['Marketing › Marcas x redes sociais', 'Marketing › Redes sociais']],
     [{ marcas: v, redes_sociais: v }, ['Marketing › Marcas x redes sociais', 'Marketing › Marcas x sites', 'Marketing › Redes sociais']],
@@ -305,8 +306,9 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
     ['cadastro-pedidos-transicoes.vue', '/cadastros/pedidos-transicoes', 'cadastro_produtos'],
     // M-692: Pedidos › Situação, com a permissão das vizinhas.
     ['cadastro-pedidos-situacao.vue', '/cadastros/pedidos-situacao', 'cadastro_produtos'],
-    // M-746: Pedidos › Reembolso, com a permissão das vizinhas.
-    ['cadastro-pedidos-reembolso.vue', '/cadastros/pedidos-reembolso', 'cadastro_produtos'],
+    // M-746: Pedidos › Reembolso, com a permissão das vizinhas. M-832: virou Pedidos › Serviços (a
+    // Reembolso só redireciona).
+    ['cadastro-pedidos-servicos.vue', '/cadastros/pedidos-servicos', 'cadastro_produtos'],
     // M-720: Marketing › Redes sociais, com a permissão da Marcas x redes sociais.
     ['redes-sociais-cadastro.vue', '/cadastros/redes-sociais-cadastro', 'redes_sociais'],
   ]) {
@@ -330,7 +332,7 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   // M-692: e a de Pedidos › Situação; nas oito, a moldura conta as três fileiras (100vh − 340px).
   // M-731: e as duas do Atendimento (Contas e Zap). M-720: e a Marketing › Redes sociais.
   // M-755: cadastros/lojas.vue saiu daqui (subiu para a aba Contas; a fileira dela é a CadastrosContasAbas).
-  for (const arquivo of ['cadastro-produtos.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue', 'cadastro-pedidos-reembolso.vue', 'cadastro-atendimento-contas.vue', 'cadastro-atendimento-zap.vue', 'cadastro-financeiro.vue', 'redes-sociais-cadastro.vue', 'cadastro-marketing-insumos.vue', 'cadastro-marketing-tipos.vue']) {
+  for (const arquivo of ['cadastro-produtos.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue', 'cadastro-pedidos-servicos.vue', 'cadastro-atendimento-contas.vue', 'cadastro-atendimento-zap.vue', 'cadastro-financeiro.vue', 'redes-sociais-cadastro.vue', 'cadastro-marketing-insumos.vue', 'cadastro-marketing-tipos.vue']) {
     const t = parse(ler(`../pages/${arquivo}`)).descriptor.template.content
     assert.equal((t.match(/<CadastrosTopo>/g) || []).length, 1, `${arquivo}: um topo`)
     assert.match(t, /<CadastrosTopo>\s*<CadastrosSubAbas \/>/, `${arquivo}: a 2ª fileira no topo`)
@@ -346,7 +348,7 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   // uma página, com o :aba certo, e caminho inventado não abre nenhuma.
   const { createRouter, createMemoryHistory } = require('vue-router')
   const caminhoDe = (arquivo) => /definePageMeta\(\{[\s\S]*?\bpath: '([^']+)'/.exec(ler(`../pages/${arquivo}`))?.[1]
-  const paginas = ['cadastros/lojas.vue', 'cadastro-produtos.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue', 'cadastro-pedidos-reembolso.vue', 'cadastro-atendimento-contas.vue', 'cadastro-atendimento-zap.vue', 'cadastro-financeiro.vue', 'redes-sociais-cadastro.vue', 'cadastro-marketing-insumos.vue', 'cadastro-marketing-tipos.vue']
+  const paginas = ['cadastros/lojas.vue', 'cadastro-produtos.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue', 'cadastro-pedidos-servicos.vue', 'cadastro-atendimento-contas.vue', 'cadastro-atendimento-zap.vue', 'cadastro-financeiro.vue', 'redes-sociais-cadastro.vue', 'cadastro-marketing-insumos.vue', 'cadastro-marketing-tipos.vue']
   const rotas = [
     { path: '/cadastros', name: 'cadastros/index.vue', component: {} },
     ...paginas.map((arquivo) => ({ path: caminhoDe(arquivo), name: arquivo, component: {} })),
@@ -363,7 +365,8 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
     'cadastro-pedidos-transicoes.vue': ['/cadastros/pedidos-transicoes'],
     'cadastro-origem-fiscal.vue': ['/cadastros/origem-fiscal'],
     'cadastro-pedidos-situacao.vue': ['/cadastros/pedidos-situacao'],
-    'cadastro-pedidos-reembolso.vue': ['/cadastros/pedidos-reembolso'],
+    // M-832: a Reembolso saiu (só redireciona, fora da lista); Serviços no lugar.
+    'cadastro-pedidos-servicos.vue': ['/cadastros/pedidos-servicos'],
     'cadastro-atendimento-contas.vue': ['/cadastros/atendimento-contas'],
     'cadastro-atendimento-zap.vue': ['/cadastros/atendimento-zap'],
     // M-726: Fornecedor e Cliente na mesma página (o :aba diz qual).
