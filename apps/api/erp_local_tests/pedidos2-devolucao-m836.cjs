@@ -175,15 +175,23 @@ test('M-836: Shopee 2612041TSXF7J8 — one row per piece without tag, Manutenç�
  assert.equal(e.falta(),'Falta: Vídeo da devolução.');assert.ok(e.salvar().disabled);
  await e.type(e.q('[data-pdv-video]'),'https://drive.example/video-dg060');
  assert.equal(e.falta(),'');assert.ok(!e.salvar().disabled);
- // Uma recusa (409) deixa a janela aberta com a frase; o reenvio usa a MESMA chave.
+ // O Estoque em dúvida (503 com `retomar`): a janela fica aberta e o próximo Salvar manda o `retomar` de volta,
+ // com a MESMA chave; uma recusa (409) sem ele limpa. O reenvio usa sempre a mesma chave.
+ const retomar={chave:'devolucao-peca:910001:dg060+a003+a004#1:a003:0123456789ab',sku:'a003.pi'};
+ e.x.salvarResp=[503,{detail:{code:'estoque_fora',message:'O Estoque não respondeu. Confira em Estoque › Movimentação se entrou 1 em a003.pi. Pode salvar de novo nesta janela: a entrada em dúvida não entra duas vezes.',retomar}}];
+ e.salvar().click();await settle(8);
+ assert.ok(e.janela(),'fica aberta');assert.match(e.erro(),/Pode salvar de novo nesta janela/);
  e.x.salvarResp=[409,{detail:{code:'pecas_mudaram',message:'As peças do pedido mudaram. Abra a janela de novo.'}}];
  e.salvar().click();await settle(8);
  assert.ok(e.janela(),'fica aberta');assert.equal(e.erro(),'As peças do pedido mudaram. Abra a janela de novo.');
  e.x.salvarResp=null;
  e.salvar().click();await settle(10);
- const posts=e.calls('/api/pedidos-venda/910001/devolucao','POST');assert.equal(posts.length,2);
- assert.ok(posts[0].headers['Idempotency-Key']);assert.equal(posts[1].headers['Idempotency-Key'],posts[0].headers['Idempotency-Key'],'a mesma chave no reenvio do mesmo envio');
- assert.deepEqual(posts[1].body,{responsavel_id:'u-harry',chegou:true,video:'https://drive.example/video-dg060',o_que_aconteceu:null,pecas:[
+ const posts=e.calls('/api/pedidos-venda/910001/devolucao','POST');assert.equal(posts.length,3);
+ assert.ok(posts[0].headers['Idempotency-Key']);
+ assert.ok(posts.every(p=>p.headers['Idempotency-Key']===posts[0].headers['Idempotency-Key']),'a mesma chave no reenvio do mesmo envio, com ou sem o retomar');
+ assert.equal(posts[0].body.retomar,undefined);assert.deepEqual(posts[1].body.retomar,retomar,'depois da dúvida, o retomar volta');
+ assert.equal(posts[2].body.retomar,undefined,'a recusa sem retomar limpa');
+ assert.deepEqual(posts[2].body,{responsavel_id:'u-harry',chegou:true,video:'https://drive.example/video-dg060',o_que_aconteceu:null,pecas:[
   {chave:'dg060+a003+a004#1:dg060',situacao_id:MANUTENCAO,fabrica:false,servicos:[{nome:'Limpeza',valor:30},{nome:'Troca de película',valor:15}],armazem:null,produto_veio:null},
   {chave:'dg060+a003+a004#1:a003',situacao_id:RESOLVIDO,fabrica:null,servicos:[],armazem:'.pi',produto_veio:null},
   {chave:'dg060+a003+a004#1:a004',situacao_id:PERDIMENTO,fabrica:false,servicos:[],armazem:null,produto_veio:null}]});
@@ -312,6 +320,7 @@ test('M-837 (conferência no ar 14/12): Estoque in doubt — the 503 brings `ret
  assert.ok(e.janela());assert.match(e.erro(),/recusou a entrada de a004\.pi/);
  e.salvar().click();await settle(10);
  const posts=e.calls('/api/pedidos-venda/910005/situacao','POST');assert.equal(posts.length,3);
+ assert.ok(posts.every(p=>p.headers['Idempotency-Key']===posts[0].headers['Idempotency-Key']),'a mesma chave');
  assert.equal(posts[0].body.retomar,undefined,'o 1º envio vai sem');
  assert.deepEqual(posts[1].body.retomar,retomar,'depois da dúvida, a mesma chave da Entrada volta');
  assert.equal(posts[2].body.retomar,undefined,'a recusa sem `retomar` limpa: a Entrada foi desfeita');

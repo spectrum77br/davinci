@@ -402,11 +402,13 @@ function pdvCorpoEnvio(c){
  }
  const video=c.chegou===true?(pdvVideoGravado(c.previa)||(pvLinkOk(c.video.trim())?c.video.trim():null)):null;
  return {responsavel_id:c.resp,chegou:c.chegou,video,o_que_aconteceu:c.chegou===false?c.aconteceu:null,
-  pecas:c.chegou===true?c.pecas.map(x=>({chave:x.info.chave,situacao_id:x.oque,...pdvDadosDaPeca(c,x)})):[]};
+  pecas:c.chegou===true?c.pecas.map(x=>({chave:x.info.chave,situacao_id:x.oque,...pdvDadosDaPeca(c,x)})):[],...(c.retomar?{retomar:c.retomar}:{})};
 }
 // O POST com a Idempotency-Key da janela (a mesma no reenvio do MESMO envio; só o 2xx a descarta), como o Finalizar.
+// O `retomar` não muda a chave: o reenvio depois da dúvida é o MESMO envio (a parte B confere a repetição por ela).
 async function pdvPost(url,body,scope){
- const assinatura=davinciSignature(url,body);
+ const {retomar:_retomar,...semRetomar}=body||{};
+ const assinatura=davinciSignature(url,semRetomar);
  const headers={'Content-Type':'application/json',Accept:'application/json','Idempotency-Key':actionKey(assinatura,scope)};
  let r;
  try{r=await fetch(url,{method:'POST',credentials:'same-origin',headers,body:JSON.stringify(body)});}
@@ -450,8 +452,8 @@ async function pdvSalvar(c){
   else if(typeof pvPainel!=='undefined'&&pvPainel?.tipo==='situacoes'&&pvNumeroDe(pvPainel.venda)===c.numero&&typeof pvLerSituacoes==='function')pvLerSituacoes(pvPainel);
  }catch(err){
   c.busy=false;
-  // Só a última recusa vale: sem `retomar` nela, o próximo Salvar vai com chave nova (a Entrada foi desfeita).
-  if(c.modo==='peca')c.retomar=err.retomar||null;
+  // Só a última recusa vale: sem `retomar` nela, a Entrada do próximo Salvar vai com chave nova (foi desfeita).
+  c.retomar=err.retomar||null;
   if(!d.isConnected){d.dataset.busy='';message(err.message,true);return;}
   pdvErro(c,err.message);pdvDesenhar(c,'[data-pdv-salvar]');
  }
