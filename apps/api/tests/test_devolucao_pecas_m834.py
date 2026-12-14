@@ -43,6 +43,9 @@ from app.services import manutencao_finalizar as mf
 from app.services import pedido_manutencao as pm
 from app.services.atendimento import troca
 
+# O cadastro de Serviços de verdade (M-832, parte A), antes de a fixture trocar por um de mentira.
+_SERVICOS_REAIS = pm.servicos_do_cadastro
+
 pytestmark = pytest.mark.asyncio
 _SCHEMA = get_settings().database_schema
 AGORA = datetime.now(UTC)
@@ -1002,3 +1005,32 @@ async def test_gravar_pecas_todas_tudo_ou_nada(cena, client, db):
     )
     assert len(await _historico(db, numero)) == antes + 1
     assert {x.peca_situacao_id for x in await _linhas(db, numero)} == {dp.RESOLVIDO}
+
+
+async def test_com_o_cadastro_de_servicos_real_da_parte_a(cena, client, db, monkeypatch):
+    from app.models import PedidoServico
+
+    db.add_all(
+        [
+            PedidoServico(nome="Limpeza", valor_maximo=Decimal("40.00")),
+            PedidoServico(nome="Troca de película", valor_maximo=Decimal("20.00")),
+        ]
+    )
+    await db.commit()
+    monkeypatch.setattr(pm, "servicos_do_cadastro", _SERVICOS_REAIS)
+    numero = SHOPEE[0]
+    d = (await _get(client, cena.harry, numero)).json()
+    assert d["servicos"] == [
+        {"nome": "Limpeza", "valor_maximo": 40.0},
+        {"nome": "Troca de película", "valor_maximo": 20.0},
+    ]
+    chaves = _chaves(d)
+    corpo = _corpo_shopee(chaves, cena.ana_id)
+    corpo["pecas"][0]["servicos"] = [{"nome": "limpeza", "valor": 41}]
+    r = await _salvar(client, cena.harry, numero, corpo, chave="real-1")
+    assert r.status_code == 422 and "Limpeza: máximo R$ 40,00" in r.json()["detail"]["message"]
+    r = await _salvar(
+        client, cena.harry, numero, _corpo_shopee(chaves, cena.ana_id), chave="real-2"
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["cobrar"]["total"] == 110.0
