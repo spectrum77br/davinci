@@ -249,6 +249,24 @@ test('Envios Melhor Envio: for the whole Pedidos the subaba comes right after Ge
  assert.match(sem.d.querySelector('.pme-aviso.is-erro').textContent,/Falta o token do Melhor Envio/);
 });
 
+test('Envios Melhor Envio: a canceled envio does not count in the list — the pedido goes back to "A fazer" (it was vanishing, with the box still to ship), without the old freight and tracking; with a canceled pedido or another tracking code it is "Envio cancelado", off by default',async()=>{
+ const e=await setup(),{d}=e;
+ const morto=()=>({status:'cancelado',cancelado_em:'2026-12-14T09:00:00-03:00',me_preco:'28.90',frete_cotado:'28.90',rastreio:'AA123456789BR',historico:[]});
+ e.r.envios['312500']=morto();e.r.envios['312400']=morto();
+ const antes=PEDIDOS[1].situacao;PEDIDOS[1].situacao='Cancelado';
+ try{
+  await e.entrar();
+  assert.deepEqual(e.linhas(),['312500']);
+  const linha=n=>d.querySelector(`tr[data-pme-linha="${n}"]`);
+  assert.equal(linha('312500').querySelector('.pme-selo').textContent,'A fazer');
+  assert.doesNotMatch(linha('312500').textContent,/28,90|AA123456789BR/);
+  d.querySelector('[data-pme-menu="etapa"]').click();await settle();
+  d.querySelector('[data-pme-todas="etapa"]').click();await settle();
+  assert.deepEqual(e.linhas(),['312500','312400']);
+  assert.equal(linha('312400').querySelector('.pme-selo').textContent,'Envio cancelado');
+ }finally{PEDIDOS[1].situacao=antes;}
+});
+
 test('Envios Melhor Envio: opening a pedido shows the form already filled — SEDEX, 15×15×15 cm, 0,500 kg, R$ 1.000 declared — with the recipient of the pedido, the sender, the NF key and the products; the 8 steps, none done; only Salvar and Cotar frete; the warnings of the answer',async()=>{
  const e=await setup({avisos:['A nota foi emitida por outro CNPJ (X) que não o do remetente: confira.']}),{d}=e;
  await e.entrar();await e.abrir('312500');

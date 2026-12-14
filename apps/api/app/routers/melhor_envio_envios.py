@@ -291,7 +291,8 @@ def _a_fazer(r: dict[str, Any]) -> bool:
     e = r.get("envio") or {}
     if (r.get("situacao") or "").strip().lower().startswith("cancel"):
         return False
-    if r.get("rastreio_logistica") or e.get("rastreio"):
+    # O rastreio do envio cancelado não conta: o pedido precisa de outra etiqueta.
+    if r.get("rastreio_logistica") or (e.get("rastreio") and e.get("status") != fx.CANCELADO):
         return False
     return e.get("status") not in (fx.IMPRESSA, fx.POSTADO)
 

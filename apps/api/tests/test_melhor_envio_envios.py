@@ -1569,6 +1569,8 @@ async def test_cancelar_depois_de_impressa_recolhe_a_etiqueta(
         "danfe": com_danfe,
         "impressa_em": None,
     }
+    # O pedido volta para a lista do que falta fazer.
+    assert [p["numero"] for p in (await client.get(ROTA)).json()["pedidos"]] == [NUM]
     # E outra etiqueta pode ser feita, com a DANFE de antes.
     await _ate(client, "comprar")
     d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()

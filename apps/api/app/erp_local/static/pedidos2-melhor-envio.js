@@ -143,7 +143,10 @@ const pmeEtapaNome=e=>e?.status_nome||'';
 // contagem. A tabela: a caixinha, o Pedido marketplace com o copiar (o número do sistema na dica) e as colunas do
 // Layout; 50 por página, Anterior | Próxima. A lista é lida uma vez (os últimos 90 dias, todas as etapas) e filtrada
 // aqui; a Etapa já abre com as que ainda pedem etiqueta (o "A fazer" do DaVinci). Clicar na linha abre o envio.
-const pmeEtapaDe=p=>{const e=p.envio;if(e?.status)return e.status;if(p.rastreio_logistica)return 'logistica';if(/^cancel/i.test(String(p.situacao||'').trim()))return 'pedido_cancelado';return 'a_fazer';};
+// O envio cancelado não vale mais: o pedido que segue valendo e sem rastreio volta para "A fazer" (senão sumiria da
+// lista, com a caixa por mandar); "Envio cancelado" é o que não pede mais nada.
+const pmeVivo=p=>p.envio&&p.envio.status!=='cancelado'?p.envio:null;
+const pmeEtapaDe=p=>{const v=pmeVivo(p);if(v?.status)return v.status;const fim=p.rastreio_logistica?'logistica':/^cancel/i.test(String(p.situacao||'').trim())?'pedido_cancelado':'';return fim?(p.envio?'cancelado':fim):'a_fazer';};
 function pmeEtapaOpcoes(){
  const lista=Array.isArray(pmeLista.dados?.etapas)&&pmeLista.dados.etapas.length?pmeLista.dados.etapas.map(x=>[x.chave,x.nome]):PME_ETAPAS_FABRICA;
  return [['a_fazer','A fazer'],...lista.filter(([k])=>k!=='cancelado'),['cancelado','Envio cancelado'],['logistica','Rastreio já na Logística'],['pedido_cancelado','Pedido cancelado']];
@@ -153,8 +156,8 @@ const pmeMarca=()=>!pvConsulta();
 // O dia da venda no horário de Brasília (AAAA-MM-DD), o que o filtro Data compara.
 const pmeDia=v=>{const m=/^(\d{2})\/(\d{2})\/(\d{4})/.exec(pmeData(v));return m?`${m[3]}-${m[2]}-${m[1]}`:'';};
 const pmeCidade=p=>[p.cidade,String(p.uf||'').toUpperCase()].filter(Boolean).join(' / ');
-const pmeFreteDe=p=>{const e=p.envio;const v=e?.valor_a_pagar??e?.frete_cotado;return v===null||v===undefined||v===''?null:v;};
-const pmeRastreio=p=>p.envio?.rastreio||p.rastreio_logistica||'';
+const pmeFreteDe=p=>{const e=pmeVivo(p);const v=e?.valor_a_pagar??e?.frete_cotado;return v===null||v===undefined||v===''?null:v;};
+const pmeRastreio=p=>pmeVivo(p)?.rastreio||p.rastreio_logistica||'';
 const pmeTexto=p=>pvNorm([p.numero,p.pedido_marketplace,p.cliente,p.conta,p.cidade,p.uf,p.situacao,pmeRastreio(p),pmeEtapaNome(p.envio)].filter(Boolean).join(' '));
 
 // Layout: as colunas à vista e a ordem (chaves próprias, não as da subaba Pedidos).
@@ -236,9 +239,10 @@ function pmeBarra(){
 
 // A tabela.
 function pmeEtapaSelo(p){
- const e=p.envio,k=pmeEtapaDe(p);
+ const e=pmeVivo(p),k=pmeEtapaDe(p);
+ if(!e&&p.envio)return k==='cancelado'?'<span class="pme-selo is-cancelado">Envio cancelado</span>':`<span class="pme-selo is-novo"${pvTip('O envio de antes foi cancelado')}>A fazer</span>`;
  if(!e)return k==='logistica'?'<span class="pme-selo is-fora">Rastreio já na Logística</span>':k==='pedido_cancelado'?'<span class="pme-selo is-cancelado">Pedido cancelado</span>':'<span class="pme-selo is-novo">A fazer</span>';
- const classe=e.status==='cancelado'?'is-cancelado':e.erro?'is-erro':e.status==='postado'||e.status==='impressa'?'is-pronto':'is-andando';
+ const classe=e.erro?'is-erro':e.status==='postado'||e.status==='impressa'?'is-pronto':'is-andando';
  return `<span class="pme-selo ${classe}"${pvTip(e.erro||'')}>${esc(e.status_nome)}${e.erro?' · com erro':''}</span>`;
 }
 function pmeCelula(k,p){
@@ -296,7 +300,7 @@ function pmeExcel(){
   if(k==='data'){const d=pmeData(p.data);return d===pvDash?null:d;}
   if(k==='plataforma')return nomePlataforma(p.plataforma||'')||null;
   if(k==='cidade')return pmeCidade(p)||null;
-  if(k==='etapa')return p.envio?.status_nome||nomeEtapa.get(pmeEtapaDe(p))||null;
+  if(k==='etapa')return pmeVivo(p)?.status_nome||nomeEtapa.get(pmeEtapaDe(p))||null;
   if(k==='frete'){const v=pmeFreteDe(p);return v===null||!Number.isFinite(Number(v))?null:Number(v);}
   if(k==='rastreio')return pmeRastreio(p)||null;
   return p[k]||null;
