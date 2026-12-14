@@ -167,9 +167,9 @@ _PEDIDOS = Tabela(
         Coluna("impressao", "Impressão"),
         Coluna("chamado", "Chamado"),
         Coluna("video_devolucao", "Vídeo devolução"),
-        # M-836 (13/12/2026, Devolução → Pedidos, parte D): o botão Iniciar da devolução no pedido em
-        # Aguardando Devolução (só para quem pode mudar a situação) ou a data da devolução salva. Fica
-        # fora das colunas de trabalho do estoque (COLUNAS_DO_ESTOQUE não muda).
+        # M-836 (13/12/2026, Devolução → Pedidos, parte D): o botão Iniciar da devolução no pedido
+        # em Aguardando Devolução (só para quem pode mudar a situação) ou a data da devolução
+        # salva. Fica fora das colunas de trabalho do estoque (COLUNAS_DO_ESTOQUE não muda).
         Coluna("devolucao", "Devolução"),
     ),
 )

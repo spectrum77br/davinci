@@ -39,6 +39,8 @@ VAZIO = {
     "a_enviar": False,
     "video_envio": None,
     "video_devolucao": None,
+    # M-836: a data da devolução por peça salva (a coluna Devolução); sem peça gravada, null.
+    "devolucao_em": None,
 }
 
 
@@ -121,8 +123,9 @@ async def test_a_pagina_recebe_etiqueta_impressao_e_corte_de_cada_pedido(client,
     # As horas saem com fuso: a tela mostra as de Brasília em qualquer computador.
     assert datetime.fromisoformat(pedidos["313138"]["etiqueta_em"]) == PRONTA
     # Vazio, número torto e limite.
-    assert (await client.post(ROTA, json={"numeros": []})).json() == {"pedidos": {}}
-    assert (await client.post(ROTA, json={"numeros": ["abc", ""]})).json() == {"pedidos": {}}
+    # M-836: a resposta diz também `pode_iniciar` (o "Iniciar" da coluna Devolução).
+    assert (await client.post(ROTA, json={"numeros": []})).json()["pedidos"] == {}
+    assert (await client.post(ROTA, json={"numeros": ["abc", ""]})).json()["pedidos"] == {}
     assert (await client.post(ROTA, json={"numeros": ["1"] * 201})).status_code == 422
 
 

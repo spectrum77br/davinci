@@ -35,7 +35,13 @@ seguem como estão; o Pedidos 2 só LÊ o que eles já guardam, uma vez por pág
                                 resposta ao pedido de vídeo, depois o "Link envio" do lançamento)
              "video_devolucao"  {"link"}: o vídeo da abertura do pacote que voltou (o "Vídeo da
                                 abertura" da Devolução: `devolutions.link_abertura`)
-       }}} só com os números que têm algum desses dados. As horas vão em ISO (UTC).
+             "devolucao_em"     (M-836, 13/12/2026) quando a devolução por peça foi salva pela
+                                janela "Devolução do pedido N" (a 1ª peça gravada; serviço da
+                                parte B, `devolucao_pecas.devolucao_em_dos_pedidos`), senão null
+       }}, "pode_iniciar": bool} só com os números que têm algum desses dados. As horas vão em ISO
+       (UTC). `pode_iniciar` (M-836): a pessoa pode mudar a situação do pedido
+       (`troca.pode_escrever`, a régua do POST .../situacao e do Salvar da devolução) e tem o
+       Pedidos inteiro: a coluna Devolução mostra o botão "Iniciar" (o servidor decide; a tela não).
 
 Quem pode: quem lê os pedidos (`deps.erp.require_pedidos_ler`): o Pedidos 2 inteiro ou, desde
 09/12/2026, o de consulta dos grupos (a permissão `erp_pedidos`), que só recebe os pedidos da cerca
@@ -90,7 +96,14 @@ from app.models import (
     NfEtiquetaArquivo,
     User,
 )
-from app.services import erp_acesso, ml_agenda_envio, pedido_armazem, pedidos_consulta
+from app.services import (
+    devolucao_pecas,
+    erp_acesso,
+    ml_agenda_envio,
+    pedido_armazem,
+    pedidos_consulta,
+)
+from app.services.atendimento import troca
 from app.services.bling_situacoes import SITUACAO_EM_ABERTO, SITUACOES_ENVIADO_ETIQUETA_STR
 from app.services.sku_tags import classify_sku_tag, z_do_centro
 
@@ -281,13 +294,17 @@ async def _videos(
 @router.post("/expedicao")
 async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, user: Quem) -> dict[str, Any]:
     numeros = sorted({n.strip() for n in body.numeros if _NUMERO.fullmatch(n.strip())})
+    # M-836: o "Iniciar" da coluna Devolução só para quem abre a janela (o Pedidos inteiro) e pode
+    # mudar a situação; quem só consulta vê a data ou "—".
+    pode_iniciar = bool(erp_acesso.liberado(user) and troca.pode_escrever(user))
     if numeros and not erp_acesso.liberado(user):
         numeros = await pedidos_consulta.numeros_na_cerca(session, user, numeros)
     if not numeros:
-        return {"pedidos": {}}
+        return {"pedidos": {}, "pode_iniciar": pode_iniciar}
     etiquetas = await _etiquetas(session, numeros)
     cortes, compartilhados = await _cortes(session, numeros)
     envio, devolucao = await _videos(session, numeros)
+    salvas = await devolucao_pecas.devolucao_em_dos_pedidos(session, numeros)
     # 10/12/2026: o pedido cuja etiqueta a pessoa não imprime (algum item de outro armazém ou de
     # outra equipe; a rota da etiqueta recusa com 403): a tela esconde o Imprimir, como o
     # Controle de Estoque (etiqueta_restrita).
@@ -301,7 +318,13 @@ async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, user: Quem) 
     sem_impressao = await pedidos_que_nao_imprimem(session, numeros)
     pedidos: dict[str, dict[str, Any]] = {}
     for numero in numeros:
-        if not (numero in etiquetas or numero in cortes or numero in envio or numero in devolucao):
+        if not (
+            numero in etiquetas
+            or numero in cortes
+            or numero in envio
+            or numero in devolucao
+            or numero in salvas
+        ):
             continue
         pedidos[numero] = {
             "etiqueta_em": None,
@@ -317,8 +340,9 @@ async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, user: Quem) 
             **cortes.get(numero, {}),
             "video_envio": envio.get(numero),
             "video_devolucao": devolucao.get(numero),
+            "devolucao_em": salvas.get(numero),
         }
-    return {"pedidos": pedidos}
+    return {"pedidos": pedidos, "pode_iniciar": pode_iniciar}
 
 
 @router.post("/enviados")

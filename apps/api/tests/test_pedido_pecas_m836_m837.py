@@ -1,0 +1,343 @@
+"""Pedidos › Pedidos: a coluna Devolução (M-836, parte D) e as peças no painel "Situações do
+pedido N" (M-837, parte E) — o lado do servidor.
+
+D: a leitura da expedição diz `pode_iniciar` (quem abre a janela e pode mudar a situação) e, por
+pedido, `devolucao_em` (quando a devolução por peça foi salva). E: o GET das situações devolve as
+peças gravadas pela parte B com os destinos de cada uma; o POST grava UMA peça (ou as peças da
+janela) pelo serviço da B; sair de Aguardando Devolução, ou levar o pedido com peças a uma situação
+de peça, só pela janela. Usa a cena da parte B (os 4 pedidos reais do texto; Estoque e Bling de
+mentira: nada sai para fora).
+"""
+
+# ruff: noqa: F811 — as fixtures da cena da parte B entram por import e voltam como parâmetro
+from __future__ import annotations
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import select
+
+from app.models import BlingOrder, PedidoTransicao, SituacaoBling
+from app.services import devolucao_pecas as dp
+from app.services import pedido_alteracoes
+from tests.test_devolucao_pecas_m834 import (  # noqa: F401 — as fixtures da cena da parte B
+    AMAZON,
+    SHOPEE,
+    _chaves,
+    _corpo_shopee,
+    _get,
+    _historico,
+    _linhas,
+    _login,
+    _salvar,
+    _situacao,
+    cena,
+    visao,
+)
+
+pytestmark = pytest.mark.asyncio
+EXPEDICAO = "/api/pedidos-venda/expedicao"
+SITUACOES = "/api/pedidos-venda/{n}/situacoes"
+SITUACAO = "/api/pedidos-venda/{n}/situacao"
+
+# Cadastros › Pedidos › Transições (as ativas que o exemplo usa; Perdimento → Manutenção fica fora).
+TRANSICOES = [
+    (dp.AGUARDANDO, dp.ENTREGUE),
+    (dp.AGUARDANDO, dp.MANUTENCAO),
+    (dp.AGUARDANDO, dp.PERDIMENTO),
+    (dp.AGUARDANDO, dp.PROBLEMAS),
+    (dp.AGUARDANDO, dp.RESOLVIDO),
+    (dp.PERDIMENTO, dp.RESOLVIDO),
+    (dp.PERDIMENTO, dp.PROBLEMAS),
+    (dp.PERDIMENTO, dp.ENTREGUE),
+    (dp.MANUTENCAO, dp.RESOLVIDO),
+    (dp.RESOLVIDO, dp.PERDIMENTO),
+]
+
+
+@pytest_asyncio.fixture
+async def quadro(db, cena, monkeypatch):
+    for sid, nome in dp.NOMES.items():
+        await db.merge(SituacaoBling(id=sid, nome=nome, ativo=True))
+    await db.commit()
+    for o, d in TRANSICOES:
+        db.add(
+            PedidoTransicao(
+                origem_situacao_id=o,
+                destino_situacao_id=d,
+                estornar_contas=False,
+                estornar_estoque=False,
+                lancar_estoque=False,
+                ativa=True,
+            )
+        )
+    await db.commit()
+
+    async def _sem_bling(*_a, **_k):
+        raise AssertionError("o Bling não pode ser chamado")
+
+    # O Mudar situação de sempre (pedido inteiro) chama o Bling: aqui ninguém pode chegar nele.
+    monkeypatch.setattr(pedido_alteracoes, "_cliente_bling", _sem_bling)
+    yield
+    await db.execute(PedidoTransicao.__table__.delete())
+    await db.commit()
+
+
+async def _shopee_salvo(cena, client):
+    numero = SHOPEE[0]
+    chaves = _chaves((await _get(client, cena.harry, numero)).json())
+    r = await _salvar(client, cena.harry, numero, _corpo_shopee(chaves, cena.ana_id))
+    assert r.status_code == 200, r.text
+    return numero
+
+
+async def _painel(client, user, numero):
+    _login(client, user)
+    r = await client.get(SITUACOES.format(n=numero))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def _mudar(client, user, numero, corpo):
+    _login(client, user)
+    return await client.post(SITUACAO.format(n=numero), json=corpo)
+
+
+def _peca(painel, codigo):
+    return next(p for p in painel["pecas"] if p["codigo"] == codigo)
+
+
+# ================================================================ D: a coluna Devolução
+
+
+async def test_expedicao_diz_quem_inicia_e_a_data_da_devolucao_salva(cena, client):
+    amazon = AMAZON[0]
+    _login(client, cena.harry)
+    r = await client.post(EXPEDICAO, json={"numeros": [SHOPEE[0], amazon]})
+    assert r.status_code == 200, r.text
+    # Antes de salvar: nenhum dado do pedido; o "Iniciar" vale para quem pode mudar a situação.
+    assert r.json() == {"pedidos": {}, "pode_iniciar": True}
+    numero = await _shopee_salvo(cena, client)
+    _login(client, cena.harry)
+    d = (await client.post(EXPEDICAO, json={"numeros": [numero, amazon]})).json()
+    assert d["pode_iniciar"] is True
+    assert set(d["pedidos"]) == {numero}
+    assert d["pedidos"][numero]["devolucao_em"].startswith("20")
+    # Quem tem o Pedidos inteiro mas não pode mudar a situação: a data, sem o botão.
+    _login(client, cena.sem)
+    d = (await client.post(EXPEDICAO, json={"numeros": [numero]})).json()
+    assert d["pode_iniciar"] is False
+    assert d["pedidos"][numero]["devolucao_em"].startswith("20")
+    # Lista vazia também diz (a página sem pedido).
+    _login(client, cena.sem)
+    assert (await client.post(EXPEDICAO, json={"numeros": []})).json() == {
+        "pedidos": {},
+        "pode_iniciar": False,
+    }
+
+
+# ================================================================ E: o painel com as peças
+
+
+async def test_painel_mostra_as_pecas_com_os_destinos_de_cada_uma(cena, quadro, client):
+    numero = await _shopee_salvo(cena, client)
+    p = await _painel(client, cena.harry, numero)
+    assert p["situacao"]["id"] == dp.PERDIMENTO
+    assert [(x["codigo"], x["situacao"]["nome"]) for x in p["pecas"]] == [
+        ("dg060", "Manutenção"),
+        ("a003", "Resolvido"),
+        ("a004", "Perdimento"),
+    ]
+    assert _peca(p, "a004")["detalhe"] == "cobrado R$ 65,00 (custo)"
+    # A peça em Manutenção só sai pelo Finalizar: destinos travados, com a frase.
+    dg060 = _peca(p, "dg060")
+    assert dg060["motivo"] == "Finalize esta peça em Pedidos › Manutenção."
+    assert [(d["id"], d["bloqueado"], d["motivo_bloqueio"]) for d in dg060["destinos"]] == [
+        (dp.RESOLVIDO, True, "Finalize esta peça em Pedidos › Manutenção.")
+    ]
+    # A a004 (Perdimento): as transições ativas dela, só as da peça (Entregue é do pedido todo).
+    assert sorted(d["id"] for d in _peca(p, "a004")["destinos"]) == sorted(
+        [dp.RESOLVIDO, dp.PROBLEMAS]
+    )
+    assert all(not d.get("bloqueado") for d in _peca(p, "a004")["destinos"])
+    # O pedido com peças não vai para Entregue pelo painel.
+    entregue = next(d for d in p["destinos"] if d["id"] == dp.ENTREGUE)
+    assert entregue["bloqueado"] is True and "Iniciar" in entregue["motivo_bloqueio"]
+    # Quem não pode mudar a situação vê as peças, sem destinos.
+    s = await _painel(client, cena.sem, numero)
+    assert [x["codigo"] for x in s["pecas"]] == ["dg060", "a003", "a004"]
+    assert all(x["destinos"] == [] for x in s["pecas"]) and s["pode_mudar"] is False
+
+
+async def test_pedido_sem_pecas_fica_como_hoje(cena, quadro, client):
+    p = await _painel(client, cena.harry, AMAZON[0])
+    assert p["pecas"] == []
+    assert sorted(d["id"] for d in p["destinos"]) == sorted(
+        [dp.ENTREGUE, dp.MANUTENCAO, dp.PERDIMENTO, dp.PROBLEMAS, dp.RESOLVIDO]
+    )
+    assert all("bloqueado" not in d for d in p["destinos"])
+
+
+async def test_uma_peca_grava_pela_parte_b_e_o_pedido_vai_pela_pior(cena, quadro, client, db):
+    numero = await _shopee_salvo(cena, client)
+    a004 = _peca(await _painel(client, cena.harry, numero), "a004")
+    # O Relógio apareceu: a004 Perdimento → Resolvido no .pi (a janela manda o armazém).
+    r = await _mudar(
+        client,
+        cena.harry,
+        numero,
+        {
+            "de": dp.PERDIMENTO,
+            "para": dp.RESOLVIDO,
+            "observacao": "achado na caixa",
+            "peca": a004["id"],
+            "pecas": [{"peca": a004["id"], "armazem": ".pi"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    d = r.json()
+    # O pedido passa a Manutenção (pela dg060); a lista acompanha pela situação da resposta.
+    assert d["situacao"]["id"] == dp.MANUTENCAO
+    assert _peca(d, "a004")["situacao"]["id"] == dp.RESOLVIDO
+    assert _peca(d, "a004")["detalhe"] == "+1 no .pi"
+    assert ("a004.pi", 1, f"Devolução pedido {numero}") in cena.erp.entradas
+    assert await _situacao(db, numero) == str(dp.MANUTENCAO)
+    hist = await _historico(db, numero)
+    assert (hist[-1].de_id, hist[-1].para_id) == (dp.PERDIMENTO, dp.MANUTENCAO)
+    assert hist[-1].observacao == "Devolução: a004 Resolvido · achado na caixa"
+    assert d["trocas"][0]["observacao"] == "Devolução: a004 Resolvido · achado na caixa"
+
+
+async def test_recusas_da_peca_nada_gravado(cena, quadro, client, db):
+    numero = await _shopee_salvo(cena, client)
+    p = await _painel(client, cena.harry, numero)
+    dg060, a004 = _peca(p, "dg060"), _peca(p, "a004")
+    antes = len(cena.erp.entradas)
+
+    async def _recusa(user, corpo, status, code):
+        r = await _mudar(client, user, numero, corpo)
+        assert r.status_code == status, r.text
+        assert r.json()["detail"]["code"] == code
+        assert await _situacao(db, numero) == str(dp.PERDIMENTO)
+        assert len(cena.erp.entradas) == antes
+
+    # Peça em Manutenção só sai pelo Finalizar de Pedidos › Manutenção.
+    await _recusa(
+        cena.harry,
+        {"de": dp.MANUTENCAO, "para": dp.RESOLVIDO, "peca": dg060["id"], "pecas": []},
+        409,
+        "em_manutencao",
+    )
+    # A tela mostrava outra situação da peça.
+    await _recusa(
+        cena.harry,
+        {"de": dp.RESOLVIDO, "para": dp.PROBLEMAS, "peca": a004["id"]},
+        409,
+        "situacao_mudou",
+    )
+    # Fora das transições ativas (Perdimento → Manutenção não está no quadro).
+    await _recusa(
+        cena.harry,
+        {"de": dp.PERDIMENTO, "para": dp.MANUTENCAO, "peca": a004["id"]},
+        409,
+        "destino_invalido",
+    )
+    # Entregue é do pedido todo.
+    await _recusa(
+        cena.harry,
+        {"de": dp.PERDIMENTO, "para": dp.ENTREGUE, "peca": a004["id"]},
+        409,
+        "destino_invalido",
+    )
+    # Resolvido sem armazém: a regra da B (Falta).
+    await _recusa(
+        cena.harry,
+        {"de": dp.PERDIMENTO, "para": dp.RESOLVIDO, "peca": a004["id"]},
+        422,
+        "falta",
+    )
+    # Quem não pode mudar a situação.
+    await _recusa(
+        cena.sem,
+        {"de": dp.PERDIMENTO, "para": dp.PROBLEMAS, "peca": a004["id"]},
+        403,
+        "sem_permissao",
+    )
+    # Peça de outro pedido.
+    await _recusa(
+        cena.harry,
+        {"de": dp.PERDIMENTO, "para": dp.PROBLEMAS, "peca": "nao-existe"},
+        404,
+        "peca_nao_encontrada",
+    )
+
+
+async def test_pecas_todas_pula_a_que_ja_esta_no_destino_e_recusa_manutencao(
+    cena, quadro, client, db
+):
+    numero = await _shopee_salvo(cena, client)
+    p = await _painel(client, cena.harry, numero)
+    dg060, a003, a004 = _peca(p, "dg060"), _peca(p, "a003"), _peca(p, "a004")
+    # Com a dg060 (Manutenção) junto: recusa, nada gravado.
+    r = await _mudar(
+        client,
+        cena.harry,
+        numero,
+        {
+            "de": dp.PERDIMENTO,
+            "para": dp.RESOLVIDO,
+            "pecas": [
+                {"peca": dg060["id"], "armazem": ".pi"},
+                {"peca": a004["id"], "armazem": ".pi"},
+            ],
+        },
+    )
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "em_manutencao"
+    # "Peça: todas" para Resolvido com a a003 (já Resolvido) e a a004: só a a004 grava; a a003
+    # não ganha outra entrada.
+    r = await _mudar(
+        client,
+        cena.harry,
+        numero,
+        {
+            "de": dp.PERDIMENTO,
+            "para": dp.RESOLVIDO,
+            "pecas": [
+                {"peca": a003["id"], "armazem": ".pi"},
+                {"peca": a004["id"], "armazem": ".pi"},
+            ],
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert [e[0] for e in cena.erp.entradas].count("a003.pi") == 1
+    assert ("a004.pi", 1, f"Devolução pedido {numero}") in cena.erp.entradas
+    assert r.json()["situacao"]["id"] == dp.MANUTENCAO
+    # De novo (2 cliques): o pedido já não está em Perdimento.
+    r = await _mudar(
+        client,
+        cena.harry,
+        numero,
+        {
+            "de": dp.PERDIMENTO,
+            "para": dp.RESOLVIDO,
+            "pecas": [{"peca": a004["id"], "armazem": ".pi"}],
+        },
+    )
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "situacao_mudou"
+
+
+async def test_saida_de_aguardando_devolucao_so_pela_janela(cena, quadro, client, db):
+    amazon = AMAZON[0]
+    for para in (dp.ENTREGUE, dp.MANUTENCAO, dp.PERDIMENTO, dp.PROBLEMAS, dp.RESOLVIDO):
+        r = await _mudar(client, cena.harry, amazon, {"de": dp.AGUARDANDO, "para": para})
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "use_a_janela"
+    assert await db.scalar(
+        select(BlingOrder.situacao).where(BlingOrder.numero == amazon).limit(1)
+    ) == str(dp.AGUARDANDO)
+    assert await _linhas(db, amazon) == []
+    # O pedido com peças também não vai a uma situação de peça direto (sem `peca`/`pecas`).
+    numero = await _shopee_salvo(cena, client)
+    r = await _mudar(client, cena.harry, numero, {"de": dp.PERDIMENTO, "para": dp.RESOLVIDO})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "use_a_janela"
+    r = await _mudar(client, cena.harry, numero, {"de": dp.PERDIMENTO, "para": dp.ENTREGUE})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "use_a_janela"

@@ -20,12 +20,28 @@ M-304 (02/12/2026): com a chave da DUIMP ou do NCM em "ativo", o destino de segu
 pedido sem DUIMP ou sem NCM no produto vem no GET com `bloqueado: true`, `motivo_bloqueio` (a
 frase) e `produto_bloqueio` (o 1º código); o POST para ele recusa com 409 `falta_duimp_ncm` e a
 mesma frase, sem chamar nada fora e sem gravar. Chaves desligadas ou em "observar": como antes.
+
+M-837 (13/12/2026, parte E de 8 da "Devolução vai para Pedidos"): o pedido com peças gravadas pela
+devolução por peça (parte B, `services/devolucao_pecas.py`) tem a situação de cada peça.
+- GET devolve também `pecas` [{id, chave, codigo, nome, situacao {id, nome}, detalhe, chegou,
+  destinos, motivo}]: os destinos são as transições ATIVAS a partir da situação da peça, só as da
+  peça (Manutenção, Perdimento, Problemas, Resolvido; Entregue é do pedido todo). A peça em
+  Manutenção só sai pelo Finalizar de Pedidos › Manutenção: os destinos vêm travados
+  (`bloqueado` + `motivo_bloqueio`) e `motivo` diz por quê. Pedido sem peças: `pecas` = [].
+- POST aceita `peca` (id ou chave de UMA peça; `de` é a situação dela) e/ou `pecas` (os dados da
+  janela "Devolução do pedido N": [{peca, fabrica, servicos, armazem, produto_veio}]). Sem
+  `peca` e com `pecas` = "Peça: todas" (`de` é a situação do pedido). Cada peça grava pelo
+  serviço da B (`gravar_peca`: estoque, recálculo pela pior, histórico "Devolução: a003
+  Resolvido" + a observação, o gancho do chamado), sem Bling. Peça já no destino é pulada.
+- Sair de Aguardando Devolução, ou mudar o pedido que tem peças para uma situação de peça, NÃO
+  grava direto (409 `use_a_janela`): só pela janela (a rota Salvar da B ou `pecas` acima), que
+  cuida do estoque, do chamado e do vídeo.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -34,7 +50,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.deps.erp import require_erp_pedidos
 from app.models import User
-from app.services import pedido_alteracoes
+from app.services import devolucao_pecas as dp
+from app.services import pedido_alteracoes, pedido_transicoes
 from app.services import pedido_situacao_historico as historico
 from app.services import pedido_situacao_manual as manual
 from app.services.atendimento import troca
@@ -51,11 +68,71 @@ async def situacoes_do_pedido(
     user: Annotated[User, Depends(require_erp_pedidos)],
 ) -> dict:
     numero = _numero_valido(numero)
-    return {
-        "numero": numero,
-        "trocas": await historico.listar_por_numero(session, numero),
-        **await manual.consultar(session, numero, pode=troca.pode_escrever(user)),
-    }
+    pode = troca.pode_escrever(user)
+    return _com_pecas(
+        {
+            "numero": numero,
+            "trocas": await historico.listar_por_numero(session, numero),
+            **await manual.consultar(session, numero, pode=pode),
+        },
+        await _pecas_do_painel(session, numero, pode=pode),
+    )
+
+
+# M-837: as situações de uma peça (Entregue é só do pedido todo, pelo Iniciar).
+_DA_PECA = frozenset({dp.MANUTENCAO, dp.PERDIMENTO, dp.PROBLEMAS, dp.RESOLVIDO})
+# As 5 saídas de Aguardando Devolução: só pela janela (a rota Salvar da parte B).
+_SAIDAS_DA_DEVOLUCAO = frozenset({dp.ENTREGUE, *_DA_PECA})
+_USE_A_JANELA = (
+    "Use a janela Devolução do pedido (o botão Iniciar ou o Mudar situação deste painel): "
+    "ela cuida do estoque, do chamado e do vídeo. Nada mudou."
+)
+
+
+_ENTREGUE_SO_DO_PEDIDO = "Entregue é só para o pedido todo, pelo Iniciar (quando nada chegou)."
+
+
+def _com_pecas(resposta: dict, pecas: list[dict]) -> dict:
+    """M-837: o pedido que tem peças não vai para Entregue pelo painel (é do pedido todo, pelo
+    Iniciar): o destino vem travado com a frase, como os presos da M-304."""
+    if pecas:
+        resposta["destinos"] = [
+            {**d, "bloqueado": True, "motivo_bloqueio": _ENTREGUE_SO_DO_PEDIDO}
+            if d.get("id") == dp.ENTREGUE
+            else d
+            for d in resposta.get("destinos") or []
+        ]
+    return {**resposta, "pecas": pecas}
+
+
+async def _destinos_da_peca(session: AsyncSession, situacao_id: int | None) -> list[dict[str, Any]]:
+    return [d for d in await manual.destinos_de(session, situacao_id) if d["id"] in _DA_PECA]
+
+
+async def _pecas_do_painel(session: AsyncSession, numero: str, *, pode: bool) -> list[dict]:
+    """As peças gravadas pela devolução por peça (parte B), com os destinos de cada uma."""
+    out: list[dict] = []
+    for pc in await dp.pecas_salvas(session, numero):
+        sid = (pc.get("situacao") or {}).get("id")
+        destinos = await _destinos_da_peca(session, sid) if pode else []
+        motivo = None
+        if sid == dp.MANUTENCAO:
+            motivo = dp.MSG["em_manutencao"]
+            destinos = [{**d, "bloqueado": True, "motivo_bloqueio": motivo} for d in destinos]
+        out.append(
+            {
+                "id": pc.get("id"),
+                "chave": pc.get("chave"),
+                "codigo": pc.get("codigo"),
+                "nome": pc.get("nome"),
+                "situacao": pc.get("situacao"),
+                "detalhe": pc.get("detalhe") or "",
+                "chegou": pc.get("chegou"),
+                "destinos": destinos,
+                "motivo": motivo,
+            }
+        )
+    return out
 
 
 def _numero_valido(numero: str) -> str:
@@ -67,10 +144,98 @@ def _numero_valido(numero: str) -> str:
     return numero
 
 
+class PecaIn(BaseModel):
+    """Os dados de UMA peça vindos da janela "Devolução do pedido N" (M-837)."""
+
+    peca: str = Field(..., min_length=1, max_length=200)
+    fabrica: bool | None = None
+    servicos: list[dict[str, Any]] | None = Field(None, max_length=50)
+    armazem: str | None = Field(None, max_length=40)
+    produto_veio: dict[str, Any] | None = None
+
+
 class MudarSituacaoIn(BaseModel):
     de: int = Field(..., ge=1)
     para: int = Field(..., ge=1)
     observacao: str | None = Field(None, max_length=2000)
+    # M-837: uma peça (id ou chave; `de` é a situação dela) e/ou os dados da janela.
+    peca: str | None = Field(None, max_length=200)
+    pecas: list[PecaIn] | None = Field(None, max_length=100)
+
+
+def _recusa(status: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status, detail={"code": code, "message": message})
+
+
+async def _mudar_pecas(
+    session: AsyncSession, numero: str, body: MudarSituacaoIn, user: User
+) -> None:
+    """M-837: grava a peça escolhida (ou as peças da janela) pelo serviço da parte B. Sem commit."""
+    obs = (body.observacao or "").strip() or None
+    if obs and len(obs) > manual.TAM_OBSERVACAO:
+        raise _recusa(422, "observacao_longa", manual.TEXTOS["observacao_longa"])
+    para = int(body.para)
+    if para not in _DA_PECA:
+        raise _recusa(409, "destino_invalido", manual.TEXTOS["destino_invalido"])
+    salvas = await dp.pecas_salvas(session, numero)
+    if not salvas:
+        raise _recusa(
+            409, "sem_pecas", "Este pedido não tem peças gravadas. Abra o pedido de novo."
+        )
+
+    def _achar(alvo: str) -> dict:
+        alvo = alvo.strip()
+        for pc in salvas:
+            if alvo in (str(pc.get("id") or ""), str(pc.get("chave") or "")):
+                return pc
+        raise _recusa(404, "peca_nao_encontrada", dp.MSG["peca_nao_encontrada"])
+
+    dados = {_achar(x.peca)["id"]: x for x in body.pecas or []}
+    if body.peca:
+        pc = _achar(body.peca)
+        sid = (pc.get("situacao") or {}).get("id")
+        if sid != int(body.de):
+            raise _recusa(409, "situacao_mudou", manual.TEXTOS["situacao_mudou"])
+        if sid == dp.MANUTENCAO:
+            raise _recusa(409, "em_manutencao", dp.MSG["em_manutencao"])
+        if await pedido_transicoes.ativa_de(session, int(sid), para) is None:
+            raise _recusa(409, "destino_invalido", manual.TEXTOS["destino_invalido"])
+        if set(dados) - {pc["id"]}:
+            raise _recusa(409, "pecas_mudaram", dp.MSG["pecas_mudaram"])
+        alvos = [pc]
+    else:
+        # "Peça: todas": `de` é a situação do pedido; vão as peças da janela (nunca as em
+        # Manutenção, que só saem pela F) que ainda não estão no destino.
+        p = await pedido_alteracoes.pedido_no_sistema(session, numero)
+        if p is None or str(p.situacao or "").strip() != str(int(body.de)):
+            raise _recusa(409, "situacao_mudou", manual.TEXTOS["situacao_mudou"])
+        if await pedido_transicoes.ativa_de(session, int(body.de), para) is None:
+            raise _recusa(409, "destino_invalido", manual.TEXTOS["destino_invalido"])
+        alvos = [pc for pc in salvas if pc["id"] in dados]
+        if any((pc.get("situacao") or {}).get("id") == dp.MANUTENCAO for pc in alvos):
+            raise _recusa(409, "em_manutencao", dp.MSG["em_manutencao"])
+        alvos = [pc for pc in alvos if (pc.get("situacao") or {}).get("id") != para]
+        if not alvos:
+            raise _recusa(
+                409, "nada_a_mudar", "As peças escolhidas já estão nessa situação. Nada mudou."
+            )
+    usuario_id, usuario_nome = user.id, pedido_alteracoes.nome_de_quem(user)
+    for pc in alvos:
+        x = dados.get(pc["id"])
+        await dp.gravar_peca(
+            session,
+            numero,
+            pc["id"],
+            situacao_id=para,
+            fabrica=x.fabrica if x else None,
+            servicos=x.servicos if x else None,
+            armazem=x.armazem if x else None,
+            produto_veio=x.produto_veio if x else None,
+            observacao=obs,
+            usuario_id=usuario_id,
+            usuario_nome=usuario_nome,
+            user=user,
+        )
 
 
 @router.post("/{numero}/situacao")
@@ -85,6 +250,24 @@ async def mudar_situacao(
         raise HTTPException(
             403, detail={"code": "sem_permissao", "message": manual.TEXTOS["sem_permissao"]}
         )
+    # M-837: a peça (ou as peças da janela) grava pelo serviço da parte B.
+    if body.peca or body.pecas:
+        try:
+            await _mudar_pecas(session, numero, body, user)
+        except dp.PecaRecusada as e:
+            await session.rollback()  # nada gravado; solta a trava do pedido
+            raise _recusa(e.status, e.code, e.message) from e
+        except HTTPException:
+            await session.rollback()
+            raise
+        await session.commit()
+        return await _resposta(session, numero)
+    # M-837: sair de Aguardando Devolução, ou levar o pedido que tem peças a uma situação de peça,
+    # só pela janela (estoque, chamado e vídeo). Nada é chamado fora.
+    if (int(body.de) == dp.AGUARDANDO and int(body.para) in _SAIDAS_DA_DEVOLUCAO) or (
+        int(body.para) in _SAIDAS_DA_DEVOLUCAO and await dp.tem_pecas(session, numero)
+    ):
+        raise _recusa(409, "use_a_janela", _USE_A_JANELA)
     # Antes do serviço: a recusa faz rollback e expira o usuário (a mesma sessão da autenticação).
     usuario_id, usuario_nome = user.id, pedido_alteracoes.nome_de_quem(user)
     try:
@@ -100,8 +283,15 @@ async def mudar_situacao(
     except manual.MudancaRecusada as e:
         await session.rollback()  # solta o lock do pedido
         raise HTTPException(e.status, detail={"code": e.code, "message": e.message}) from e
-    return {
-        "numero": numero,
-        "trocas": await historico.listar_por_numero(session, numero),
-        **await manual.consultar(session, numero, pode=True),
-    }
+    return await _resposta(session, numero)
+
+
+async def _resposta(session: AsyncSession, numero: str) -> dict:
+    return _com_pecas(
+        {
+            "numero": numero,
+            "trocas": await historico.listar_por_numero(session, numero),
+            **await manual.consultar(session, numero, pode=True),
+        },
+        await _pecas_do_painel(session, numero, pode=True),
+    )

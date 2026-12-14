@@ -762,6 +762,8 @@ async def test_rota_sem_trocas_numero_invalido_e_quem_nao_ve(
         "destinos": [],
         "pode_mudar": False,
         "motivo": "Pedido não encontrado.",
+        # M-837: as peças da devolução por peça (nenhuma aqui).
+        "pecas": [],
     }
     r = await client.get("/api/pedidos-venda/31a214/situacoes")
     assert r.status_code == 422
