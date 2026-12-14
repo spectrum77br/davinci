@@ -744,8 +744,11 @@ def test_colunas_do_pedidos_de_consulta():
     # 10/12/2026: + Status na plataforma, Envio e Chamado (as colunas que o Controle de Estoque tinha).
     # M-785 e M-786 (11/12/2026): + Plataforma; sem Número e sem Rastreamento (saíram da tela).
     # M-836 (13/12/2026): + Devolução (o "Iniciar" e a data da devolução por peça), a última.
-    assert t.tela in RESOURCES and len(t.chaves) == 23 == len(set(t.chaves))
+    # 14/12/2026 (Marco): + Reembolso (a soma e a janela do pedido, de quem tem a subaba
+    # Reembolsos), antes do Chamado, como no Layout da tela.
+    assert t.tela in RESOURCES and len(t.chaves) == 24 == len(set(t.chaves))
     assert t.chaves[-1] == "devolucao"
+    assert t.chaves.index("reembolso") + 1 == t.chaves.index("chamado")
     assert {"status", "envio", "chamado", "plataforma"} <= set(t.chaves)
     assert not {"numero", "rastreamento"} & set(t.chaves)
     assert t.chaves.index("plataforma") + 1 == t.chaves.index("conta")

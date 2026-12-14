@@ -589,13 +589,18 @@ async def do_pedido(session: AsyncSession, pedido: Pedido) -> list[Reembolso]:
     )
 
 
-async def somas(session: AsyncSession, numeros: Sequence[str] | None) -> dict[str, dict[str, Any]]:
+async def somas(
+    session: AsyncSession, numeros: Sequence[str] | None, cerca: Any = None
+) -> dict[str, dict[str, Any]]:
     """{chave do pedido: {"valor": a soma com sinal, "n", "pedido_bling", "pedido_marketplace"}}.
     A chave é o número do sistema da linha ou, sem ele, o do marketplace (a tela procura pelos
-    dois). Só os pedidos com alguma linha com valor."""
+    dois). Só os pedidos com alguma linha com valor. `cerca` (14/12/2026) = a da equipe de venda
+    (`clausula_da_equipe`): só as linhas que ela vê na subaba Reembolsos; None = todas."""
     q = select(Reembolso.pedido_interno, Reembolso.pedido, Reembolso.valor).where(
         _visiveis(), Reembolso.valor.isnot(None)
     )
+    if cerca is not None:
+        q = q.where(cerca)
     if numeros is not None:
         alvo = sorted({_txt(n) for n in numeros} - {""})
         if not alvo:

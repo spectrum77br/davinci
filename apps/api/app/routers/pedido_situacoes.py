@@ -36,6 +36,17 @@ devolução por peça (parte B, `services/devolucao_pecas.py`) tem a situação 
 - Sair de Aguardando Devolução, ou mudar o pedido que tem peças para uma situação de peça, NÃO
   grava direto (409 `use_a_janela`): só pela janela (a rota Salvar da B ou `pecas` acima), que
   cuida do estoque, do chamado e do vídeo.
+
+14/12/2026 (Marco: "tem que deixar as equipes mudar a situação"): as duas rotas deixam de ser só de
+quem abre o Pedidos inteiro e passam a ser de quem mexe nos produtos do pedido
+(`deps.erp.require_pedido_produtos`: o administrador liberado e as três equipes de venda, a mesma
+régua do Alterar desde 11/12/2026). Quem não é administrador só alcança os pedidos da cerca dela
+(as lojas da equipe e as tags de estoque, `pedidos_consulta.numeros_na_cerca`); fora dela, 404
+`pedido_nao_encontrado`, como um número que não existe. Para o administrador nada muda (inclusive
+o `troca.pode_escrever`). A DEVOLUÇÃO POR PEÇA continua só do administrador: para a equipe as
+peças vêm sem destinos, `pela_janela` vem falso, os destinos do pedido com peças (e as saídas de
+Aguardando Devolução que pedem a janela) vêm travados com a frase, e o POST com `peca`/`pecas`
+recusa com 403 `sem_permissao`.
 """
 
 from __future__ import annotations
@@ -49,10 +60,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.deps.erp import require_erp_pedidos
-from app.models import BlingOrder, User
+from app.deps.erp import require_pedido_produtos
+from app.models import BlingOrder, User, UserRole
 from app.services import chamados as chamados_svc
-from app.services import chamados_cobranca, pedido_alteracoes, pedido_transicoes
+from app.services import (
+    chamados_cobranca,
+    pedido_alteracoes,
+    pedido_transicoes,
+    pedidos_consulta,
+)
 from app.services import devolucao_pecas as dp
 from app.services import pedido_situacao_historico as historico
 from app.services import pedido_situacao_manual as manual
@@ -63,14 +79,40 @@ router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 _NUMERO = re.compile(r"^[0-9]{1,20}$")
 
 
+async def _quem_abre(
+    numero: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_pedido_produtos)],
+) -> User:
+    """Quem abre o painel das Situações (14/12/2026): o administrador liberado e as três equipes
+    de venda; quem não é administrador, só nos pedidos da cerca dela."""
+    numero = _numero_valido(numero)
+    if user.role != UserRole.ADMIN and numero not in await pedidos_consulta.numeros_na_cerca(
+        session, user, [numero]
+    ):
+        raise _recusa(404, "pedido_nao_encontrado", manual.TEXTOS["pedido_nao_encontrado"])
+    return user
+
+
+def _pode_mudar(user: User) -> bool:
+    """O administrador, pela régua de sempre (quem pode alterar o produto); a equipe de venda que
+    passou pelo `_quem_abre`, sempre."""
+    return troca.pode_escrever(user) if user.role == UserRole.ADMIN else True
+
+
+def _da_devolucao(user: User) -> bool:
+    """A devolução por peça (a janela, o estoque e o chamado) é só do administrador."""
+    return user.role == UserRole.ADMIN
+
+
 @router.get("/{numero}/situacoes")
 async def situacoes_do_pedido(
     numero: str,
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_erp_pedidos)],
+    user: Annotated[User, Depends(_quem_abre)],
 ) -> dict:
     numero = _numero_valido(numero)
-    return await _montar(session, numero, pode=troca.pode_escrever(user))
+    return await _montar(session, numero, pode=_pode_mudar(user), devolucao=_da_devolucao(user))
 
 
 # M-837: as situações de uma peça (Entregue é só do pedido todo, pelo Iniciar).
@@ -89,6 +131,12 @@ _ENTREGUE_SO_DO_PEDIDO = "Entregue é só para o pedido todo, pelo Iniciar (quan
 _DAS_PECAS = (
     "A situação deste pedido vem das peças da devolução: escolha Manutenção, Perdimento, "
     "Problemas ou Resolvido (uma peça ou todas)."
+)
+
+
+# 14/12/2026: a equipe de venda muda a situação do pedido; a devolução por peça, não.
+_DEVOLUCAO_DO_ADMINISTRADOR = (
+    "A devolução deste pedido (peças, estoque e chamado) é feita pelo administrador."
 )
 
 
@@ -127,20 +175,31 @@ async def _janela_serve(session: AsyncSession, numero: str) -> bool:
     return bool(await dp._pecas_vendidas(session, numero))
 
 
-async def _montar(session: AsyncSession, numero: str, *, pode: bool) -> dict:
+async def _montar(
+    session: AsyncSession, numero: str, *, pode: bool, devolucao: bool = True
+) -> dict:
+    """`devolucao` falso = a equipe de venda (14/12/2026): vê as peças sem destinos e não sai de
+    Aguardando Devolução pela janela (os destinos que dependem dela vêm travados com a frase)."""
     base = {
         "numero": numero,
         "trocas": await historico.listar_por_numero(session, numero),
         **await manual.consultar(session, numero, pode=pode),
     }
-    pecas = await _pecas_do_painel(session, numero, pode=pode)
+    pecas = await _pecas_do_painel(session, numero, pode=pode and devolucao)
     sid = (base.get("situacao") or {}).get("id")
     # M-837: o pedido em Aguardando Devolução sai pela janela D (o painel abre ela); False = a
     # janela não serve para ele (tela antiga / sem peça vendida) e o painel usa o caminho de sempre.
-    base["pela_janela"] = bool(
-        not pecas and sid == dp.AGUARDANDO and await _janela_serve(session, numero)
-    )
-    return _com_pecas(base, pecas)
+    janela = bool(not pecas and sid == dp.AGUARDANDO and await _janela_serve(session, numero))
+    base["pela_janela"] = janela and devolucao
+    resposta = _com_pecas(base, pecas)
+    if not devolucao and (pecas or janela):
+        resposta["destinos"] = [
+            {**d, "bloqueado": True, "motivo_bloqueio": _DEVOLUCAO_DO_ADMINISTRADOR}
+            if pecas or d.get("id") in _SAIDAS_DA_DEVOLUCAO
+            else d
+            for d in resposta.get("destinos") or []
+        ]
+    return resposta
 
 
 async def _destinos_da_peca(session: AsyncSession, situacao_id: int | None) -> list[dict[str, Any]]:
@@ -404,13 +463,17 @@ async def mudar_situacao(
     numero: str,
     body: MudarSituacaoIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_erp_pedidos)],
+    user: Annotated[User, Depends(_quem_abre)],
 ) -> dict:
     numero = _numero_valido(numero)
-    if not troca.pode_escrever(user):
+    if not _pode_mudar(user):
         raise HTTPException(
             403, detail={"code": "sem_permissao", "message": manual.TEXTOS["sem_permissao"]}
         )
+    devolucao = _da_devolucao(user)
+    # 14/12/2026: a equipe de venda não grava peça (a devolução por peça é do administrador).
+    if (body.peca or body.pecas) and not devolucao:
+        raise _recusa(403, "sem_permissao", f"{_DEVOLUCAO_DO_ADMINISTRADOR} Nada mudou.")
     # M-837: a peça (ou as peças da janela) grava pelo serviço da parte B.
     if body.peca or body.pecas:
         try:
@@ -426,7 +489,8 @@ async def mudar_situacao(
     # M-837: o pedido com peças só muda pelas peças (o caminho de sempre compara com o Bling, onde
     # ele segue em Aguardando, e desfaria a situação das peças).
     if await _tem_pecas_deste(session, numero):
-        raise _recusa(409, "situacao_das_pecas", f"{_DAS_PECAS} Nada mudou.")
+        frase = _DAS_PECAS if devolucao else _DEVOLUCAO_DO_ADMINISTRADOR
+        raise _recusa(409, "situacao_das_pecas", f"{frase} Nada mudou.")
     # Sair de Aguardando Devolução só pela janela (estoque, chamado e vídeo), quando ela serve
     # para o pedido. Nada é chamado fora.
     if (
@@ -434,7 +498,11 @@ async def mudar_situacao(
         and int(body.para) in _SAIDAS_DA_DEVOLUCAO
         and await _janela_serve(session, numero)
     ):
-        raise _recusa(409, "use_a_janela", _USE_A_JANELA)
+        raise _recusa(
+            409,
+            "use_a_janela",
+            _USE_A_JANELA if devolucao else f"{_DEVOLUCAO_DO_ADMINISTRADOR} Nada mudou.",
+        )
     # Antes do serviço: a recusa faz rollback e expira o usuário (a mesma sessão da autenticação).
     usuario_id, usuario_nome = user.id, pedido_alteracoes.nome_de_quem(user)
     try:
@@ -450,8 +518,8 @@ async def mudar_situacao(
     except manual.MudancaRecusada as e:
         await session.rollback()  # solta o lock do pedido
         raise HTTPException(e.status, detail={"code": e.code, "message": e.message}) from e
-    return await _resposta(session, numero)
+    return await _resposta(session, numero, devolucao=devolucao)
 
 
-async def _resposta(session: AsyncSession, numero: str) -> dict:
-    return await _montar(session, numero, pode=True)
+async def _resposta(session: AsyncSession, numero: str, *, devolucao: bool = True) -> dict:
+    return await _montar(session, numero, pode=True, devolucao=devolucao)

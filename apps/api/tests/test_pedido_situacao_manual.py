@@ -33,6 +33,8 @@ from app.models import (
     Product,
     ProdutoRegra,
     SituacaoBling,
+    StoreInfo,
+    UserRole,
 )
 from app.models.pedido_situacao import (
     SITUACOES_DA_CARGA,
@@ -803,3 +805,138 @@ async def test_do_cancelamento_os_outros_destinos_seguem_com_uma_troca_so(
     assert r.status_code == 200, r.text
     assert _patches(bling) == [12]
     assert [(h[0], h[1]) for h in await _historico(db)] == [(83955, 12)]
+
+
+# ─────── 14/12/2026 — as três equipes de venda também mudam a situação (na cerca delas) ───────
+#
+# O Marco: "tem que deixar as equipes mudar a situação" / "as 3 equipes vão poder fazer isso". A
+# mesma régua do Alterar (11/12/2026): o administrador liberado e as três equipes de venda; quem
+# não é administrador só alcança os pedidos das lojas da equipe e das tags de estoque dela.
+
+VER_PEDIDOS = {"erp_pedidos": {"view": True, "edit": False, "delete": False}}
+LOJA_DO_PEDIDO = "203"  # a loja do pedido do cenário (tests.test_pedido_alteracoes._pedido)
+
+
+async def _da_equipe(db, make_user, dono, *, nome="israel", equipes=(102,), tags=("mala",)):
+    """Uma pessoa de equipe de venda que lê os pedidos, e a loja do pedido na equipe 102."""
+    ja_tem = await db.scalar(
+        select(func.count())
+        .select_from(StoreInfo)
+        .where(StoreInfo.bling_store_id == LOJA_DO_PEDIDO)
+    )
+    if not ja_tem:
+        db.add(
+            StoreInfo(
+                user_id=dono.id,
+                platform="ml",
+                account_name="loja-israel",
+                bling_store_id=LOJA_DO_PEDIDO,
+                sales_team=102,
+            )
+        )
+    u = await make_user(
+        role=UserRole.USER, email=f"{nome}@davinci-test.com", permissions=VER_PEDIDOS
+    )
+    u.name, u.sales_teams, u.stock_tags = nome, list(equipes), list(tags)
+    await db.commit()
+    await db.refresh(u)
+    return u
+
+
+async def test_a_equipe_de_venda_muda_a_situacao_do_pedido_da_loja_dela(
+    client, db, harry, make_user, auth_as, monkeypatch, quadro
+):
+    bling = await _no_cancelamento(db, monkeypatch, harry)
+    israel = await _da_equipe(db, make_user, harry)
+    auth_as(israel)
+
+    g = await client.get(f"{URL}/situacoes")
+    assert g.status_code == 200, g.text
+    g = g.json()
+    assert (g["pode_mudar"], g["motivo"]) == (True, None)
+    assert {d["id"] for d in g["destinos"]} == {6, 9, 12}
+    assert not any(d.get("bloqueado") for d in g["destinos"])
+    assert (g["pecas"], g["pela_janela"]) == ([], False)
+
+    r = await _mudar(client, de=83955, para=6, observacao="cliente confirmou")
+    assert r.status_code == 200, r.text
+    assert _patches(bling) == [6, 9, 6]
+    assert r.json()["situacao"] == {"id": 6, "nome": "Em aberto"}
+    assert await _historico(db) == [
+        (83955, 9, "israel", "cliente confirmou", "davinci"),
+        (9, 6, "israel", "cliente confirmou", "davinci"),
+    ]
+    assert {x[1] for x in await _espelho(db)} == {"6"}
+    _sem_bling_no_texto(r)
+
+    # Uma troca comum (Em aberto → Em andamento) também é dela.
+    r = await _mudar(client, de=6, para=15)
+    assert r.status_code == 200, r.text
+    assert _patches(bling) == [6, 9, 6, 15]
+
+
+async def test_a_equipe_nao_alcanca_a_situacao_do_pedido_de_outra_loja_nem_de_outra_tag(
+    client, db, harry, make_user, auth_as, monkeypatch, quadro
+):
+    bling = await _no_cancelamento(db, monkeypatch, harry)
+    await _da_equipe(db, make_user, harry)
+    fora = {"code": "pedido_nao_encontrado", "message": manual.TEXTOS["pedido_nao_encontrado"]}
+    # Londres (101): a loja do pedido é da equipe 102. Israel sem a tag dos produtos: também não.
+    londres = await _da_equipe(db, make_user, harry, nome="londres", equipes=(101,))
+    sem_tag = await _da_equipe(db, make_user, harry, nome="israel2", tags=("pi",))
+    for pessoa in (londres, sem_tag):
+        auth_as(pessoa)
+        for r in (
+            await client.get(f"{URL}/situacoes"),
+            await _mudar(client, de=83955, para=6),
+        ):
+            assert r.status_code == 404, r.text
+            assert r.json()["detail"] == fora
+    assert bling.chamadas == []
+    assert await _historico(db) == []
+    assert {x[1] for x in await _espelho(db)} == {"83955"}
+
+
+async def test_quem_nao_e_administrador_nem_de_equipe_de_venda_nao_abre_as_situacoes(
+    client, db, harry, make_user, auth_as, monkeypatch, quadro
+):
+    bling = await _no_cancelamento(db, monkeypatch, harry)
+    await _da_equipe(db, make_user, harry)
+    # O pessoal do estoque (lê os pedidos, sem equipe) e a equipe sem o Pedidos.
+    do_estoque = await make_user(
+        role=UserRole.USER, email="azeroth@davinci-test.com", permissions=VER_PEDIDOS
+    )
+    do_estoque.stock_tags = ["mala"]
+    sem_pedidos = await _da_equipe(db, make_user, harry, nome="semtela")
+    sem_pedidos.permissions = {}
+    await db.commit()
+    for pessoa in (do_estoque, sem_pedidos):
+        await db.refresh(pessoa)
+        auth_as(pessoa)
+        for r in (
+            await client.get(f"{URL}/situacoes"),
+            await _mudar(client, de=83955, para=6),
+        ):
+            assert r.status_code == 403, r.text
+            assert r.json()["detail"] == {"code": "erp_sem_acesso"}
+    assert bling.chamadas == []
+
+
+async def test_a_devolucao_por_peca_continua_so_do_administrador(
+    client, db, harry, make_user, auth_as, monkeypatch, quadro
+):
+    """A equipe muda a situação do pedido; gravar peça (`peca`/`pecas`) é do administrador."""
+    bling = await _no_cancelamento(db, monkeypatch, harry)
+    israel = await _da_equipe(db, make_user, harry)
+    auth_as(israel)
+    for corpo in (
+        {"de": 83955, "para": 6, "peca": "a003"},
+        {"de": 83955, "para": 6, "pecas": [{"peca": "a003"}]},
+    ):
+        r = await client.post(f"{URL}/situacao", json=corpo)
+        assert r.status_code == 403, r.text
+        d = r.json()["detail"]
+        assert d["code"] == "sem_permissao" and d["message"].endswith("Nada mudou.")
+        _sem_bling_no_texto(r)
+    assert bling.chamadas == []
+    assert await _historico(db) == []

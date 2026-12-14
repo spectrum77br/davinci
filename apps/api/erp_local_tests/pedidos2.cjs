@@ -2709,11 +2709,13 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir','Devolução']);
  // O Layout: as colunas do registro do servidor, na ordem, com o mesmo nome; "Filtrar" só nas quatro que não pedem o cadastro do ERP.
  const registro=pedidosDoServidor();
- assert.equal(registro.tela,'erp_pedidos');assert.equal(registro.colunas.length,23);
+ assert.equal(registro.tela,'erp_pedidos');assert.equal(registro.colunas.length,24);
  assert.deepEqual(e.n.colunas(),registro.colunas);
+ // 14/12/2026: a Reembolso é do registro, mas a tela só a mostra a quem tem a subaba Reembolsos (aqui, não).
+ const semReembolso=registro.colunas.filter(c=>c[0]!=='reembolso');assert.equal(semReembolso.length,23);
  d.querySelector('[data-pv-menu="layout"]').click();
- assert.deepEqual(e.linhas(),registro.colunas.map(c=>c[0]));
- assert.deepEqual([...d.querySelectorAll('[data-pv-layout-row] label')].map(l=>l.textContent),registro.colunas.map(c=>c[1]));
+ assert.deepEqual(e.linhas(),semReembolso.map(c=>c[0]));
+ assert.deepEqual([...d.querySelectorAll('[data-pv-layout-row] label')].map(l=>l.textContent),semReembolso.map(c=>c[1]));
  assert.deepEqual([...d.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),['plataforma','produtos_categoria','tag_envio']);
  assert.deepEqual(e.n.filtra().sort(),['plataforma','produtos_categoria','tag_envio']);
  e.columns(['etiqueta']);await settle();
@@ -3000,12 +3002,12 @@ test('11/12 consulta: the three sales teams open the order panel from the number
  const KIT='2000016301250687',ML='2000019863142634';
  const e=await setupConsulta(EU_VENDAS,{prepara:f=>{f.altExtra['310854']=PODE_TUDO;}}),d=e.d;semEspera(e);
  assert.equal(e.n.nivel(),'movimentacao');
- // O número do pedido que já está no sistema vira o botão do painel; a situação continua texto (M-818: o cliente segue o
- // número, o teste dele fica no fim do arquivo).
+ // O número do pedido que já está no sistema vira o botão do painel (M-818: o cliente segue o número, o teste dele
+ // fica no fim do arquivo). 14/12/2026: a Situação também abre o painel dela (o teste logo abaixo).
  const numero=e.row(KIT).querySelector('.pv-numero [data-pv-resumo]');
  assert.equal(numero.tagName,'BUTTON');assert.equal(numero.textContent,KIT);assert.match(numero.title,/ — clique para ver os produtos do pedido$/);
  assert.equal(e.row(KIT).querySelector('[data-copy]').dataset.copy,KIT);
- assert.equal(d.querySelector('[data-store-sale],[data-pv-situacoes],[data-pv-status],[data-pv-envio],[data-pv-excel]'),null);
+ assert.equal(d.querySelector('[data-store-sale],[data-pv-status],[data-pv-envio],[data-pv-excel]'),null);
  // A cópia (sem pedido para alterar) continua só texto.
  const copias=[...d.querySelectorAll('tr[data-pv-row]')].filter(tr=>!tr.querySelector('[data-pv-resumo]'));
  for(const tr of copias)assert.equal(tr.querySelector('.pv-numero .pv-num').tagName,'SPAN');
@@ -3047,14 +3049,71 @@ test('11/12 consulta: the three sales teams open the order panel from the number
  // Quem só consulta e não é de equipe de venda (o pessoal do estoque): o número continua texto e o portão da tela
  // não deixa passar as rotas do painel.
  const estoque=await setupConsulta(EU_PEDIDOS);
- assert.equal(estoque.d.querySelector('[data-pv-resumo]'),null);assert.equal(estoque.row(KIT).querySelector('.pv-numero .pv-num').tagName,'SPAN');
+ assert.equal(estoque.d.querySelector('[data-pv-resumo],[data-pv-situacoes]'),null);assert.equal(estoque.row(KIT).querySelector('.pv-numero .pv-num').tagName,'SPAN');
  await assert.rejects(estoque.w.fetch('/api/pedidos-venda/310854/alteracoes'),/Fora do acesso desta tela/);
  await assert.rejects(estoque.w.fetch(`${RESUMO_ROTA}?channel=ml&store=x&number=${KIT}`),/Fora do acesso desta tela/);
  assert.deepEqual(estoque.n.barrados(),['/api/pedidos-venda/310854/alteracoes',RESUMO_ROTA]);
- // A equipe de venda só passa as rotas do painel dela: o frete, a situação e o ERP continuam fora.
+ // A equipe de venda só passa as rotas do painel dela: o frete e o ERP continuam fora.
  await assert.rejects(e.w.fetch('/api/pedidos-venda/310854/frete'),/Fora do acesso desta tela/);
- await assert.rejects(e.w.fetch('/api/pedidos-venda/310854/situacao',{method:'POST'}),/Fora do acesso desta tela/);
  await assert.rejects(e.w.fetch(`/api/erp-local/store-sales/resumo?number=${KIT}`),/Fora do acesso desta tela/);
+});
+
+// ─── 14/12/2026 (Marco: "tem que deixar as equipes mudar a situação" / "as 3 equipes vão poder fazer isso") ───────────
+test('14/12 consulta: the three sales teams open "Situações do pedido" from the Situação cell and use Mudar situação by the DaVinci routes (nothing of the ERP); who is not of a sales team keeps the text and the routes stay shut',async()=>{
+ const KIT='2000016301250687';
+ const NO_CANCELAMENTO={situacao:{id:83955,nome:'Aguardando Cancelamento'},destinos:[{id:9,nome:'Atendido'},{id:12,nome:'Cancelado'},{id:6,nome:'Em aberto'}],pode_mudar:true,motivo:null,pela_janela:false,pecas:[]};
+ const e=await setupConsulta(EU_VENDAS,{prepara:f=>{f.sit['310854']=NO_CANCELAMENTO;}}),d=e.d,P=()=>e.panel();semEspera(e);
+ // A Situação do pedido que já tem número no sistema vira o botão do painel; a da cópia continua texto.
+ const botao=e.row(KIT).querySelector('[data-pv-situacoes]');
+ assert.equal(botao.tagName,'BUTTON');assert.equal(botao.title,'Clique para ver as situações do pedido');
+ for(const tr of [...d.querySelectorAll('tr[data-pv-row]')].filter(tr=>!tr.querySelector('[data-pv-resumo]')))assert.equal(tr.querySelector('[data-pv-situacoes]'),null);
+ botao.click();await settle();
+ assert.equal(P().querySelector('h2').textContent.trim(),`Situações do pedido ${KIT}`);
+ assert.deepEqual(e.calls('/api/pedidos-venda/310854/situacoes').map(c=>[c.method,c.credentials]),[['GET','same-origin']]);
+ const sel=()=>P().querySelector('[data-pv-mudar-para]'),salvar=()=>P().querySelector('[data-pv-mudar-salvar]');
+ assert.match(P().querySelector('.pv-mudar').textContent,/Situação atualAguardando Cancelamento/);
+ assert.deepEqual([...sel().options].map(o=>o.textContent),['Escolha a nova situação…','Atendido','Cancelado','Em aberto']);
+ // Em aberto: a pergunta e o POST de sempre (quem dá os dois passos é o DaVinci); a lista acompanha.
+ sel().value='6';e.change(sel());e.type(P().querySelector('[data-pv-mudar-obs]'),'cliente confirmou');salvar().click();
+ assert.equal(P().querySelector('[data-pv-mudar-pergunta]').textContent,'Mudar de Aguardando Cancelamento para Em aberto?');
+ P().querySelector('[data-pv-mudar-confirmar]').click();await settle();
+ assert.deepEqual(e.calls('/api/pedidos-venda/310854/situacao').map(c=>[c.method,c.body,c.credentials]),[['POST',{de:83955,para:6,observacao:'cliente confirmou'},'same-origin']]);
+ assert.equal(e.notice(),`Situação do pedido ${KIT} mudada para Em aberto.`);
+ assert.equal(e.row(KIT).querySelector('[data-pv-situacoes]').textContent,'Em aberto');
+ // O destino preso (a devolução, que é do administrador; ou a M-304): a frase, o botão desligado e nada de "Abrir produto".
+ e.f.sit['310854']={...NO_CANCELAMENTO,situacao:{id:6,nome:'Em aberto'},destinos:[{id:15,nome:'Em andamento',bloqueado:true,motivo_bloqueio:'A devolução deste pedido (peças, estoque e chamado) é feita pelo administrador.',produto_bloqueio:'b112.16.20.24'}]};
+ e.key(d.body,'Escape');e.row(KIT).querySelector('[data-pv-situacoes]').click();await settle();
+ sel().value='15';e.change(sel());
+ assert.ok(salvar().disabled);assert.equal(P().querySelector('[data-pv-mudar-bloqueio]').textContent,'A devolução deste pedido (peças, estoque e chamado) é feita pelo administrador.');
+ assert.equal(P().querySelector('[data-open-product]'),null);
+ // Nada do ERP saiu do navegador (as ocorrências do leitor são de quem abre o Pedidos inteiro): só ficou barrado.
+ assert.deepEqual(e.caminhos().filter(c=>c.startsWith('/api/erp-local/')),[]);
+ assert.deepEqual([...new Set(e.n.barrados())],['/api/erp-local/store-sales/ocorrencias']);
+ // O pessoal do estoque (consulta, sem equipe de venda): a Situação é texto e as duas rotas não passam.
+ const estoque=await setupConsulta(EU_PEDIDOS);
+ assert.equal(estoque.d.querySelector('[data-pv-situacoes]'),null);
+ await assert.rejects(estoque.w.fetch('/api/pedidos-venda/310854/situacoes'),/Fora do acesso desta tela/);
+ await assert.rejects(estoque.w.fetch('/api/pedidos-venda/310854/situacao',{method:'POST'}),/Fora do acesso desta tela/);
+});
+
+// ─── 14/12/2026 (Marco: "a parte de reembolso tem que ser incluída pra eles também") ────────────────────────────────
+test('14/12 consulta: with the Reembolsos subtab (Pedidos + Reembolso of the groups) the list gets the Reembolso column — the signed sum read from DaVinci, the cell opens "Reembolsos do pedido"; without the permission no column and the route stays shut',async()=>{
+ const KIT='2000016301250687';
+ const EU_REEMBOLSO={...EU_VENDAS,permissions:{...EU_VENDAS.permissions,reembolso:{view:true,edit:true}}};
+ const e=await setupConsulta(EU_REEMBOLSO,{prepara:f=>{f.reembolso={'310854':{valor:-70,n:1,pedido_bling:'310854',pedido_marketplace:KIT}};}}),d=e.d;semEspera(e);
+ assert.ok([...d.querySelectorAll('thead th')].some(th=>th.dataset.column==='reembolso'),'a coluna vem marcada, como no Pedidos inteiro');
+ const soma=e.calls('/api/pedidos-venda/reembolso');
+ assert.equal(soma.length,1);assert.equal(soma[0].method,'POST');assert.ok(soma[0].body.numeros.includes('310854'));
+ const celula=e.row(KIT).querySelector('[data-pv-reembolso-abrir]');
+ assert.equal(celula.tagName,'BUTTON');assert.equal(celula.dataset.pvReembolsoAbrir,KIT);assert.equal(celula.textContent,'-70,00');
+ assert.deepEqual(e.n.barrados(),[]);
+ // Sem o Reembolso dos grupos: nem a coluna (no Layout também não) nem a rota.
+ const sem=await setupConsulta(EU_VENDAS);
+ assert.equal(sem.d.querySelector('th[data-column="reembolso"],[data-pv-reembolso-abrir]'),null);
+ sem.d.querySelector('[data-pv-menu="layout"]').click();
+ assert.ok(!sem.linhas().includes('reembolso'));
+ assert.equal(sem.calls('/api/pedidos-venda/reembolso').length,0);
+ await assert.rejects(sem.w.fetch('/api/pedidos-venda/reembolso',{method:'POST'}),/Fora do acesso desta tela/);
 });
 
 test('09/12 consulta: which screen opens — Pedidos for who came by it (#orders) or has no Estoque; the ERP menus, the back button and the quick search do nothing; without erp_pedidos nothing of it is asked',async()=>{

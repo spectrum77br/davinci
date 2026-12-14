@@ -48,7 +48,7 @@ const pvOwnTab=()=>!state?.consulta?.active&&!document.body.classList.contains('
 // some no pedido cuja etiqueta a pessoa não imprime (`restrita`: algum item de outro armazém ou equipe), como no
 // Controle de Estoque.
 const PV_CONSULTA_ROTA='/api/pedidos-consulta/lista';
-const PV_CONSULTA=new Set(['data','cliente','total','situacao','status','envio','previsao_entrega','plataforma','conta','corte','produtos','sku','qtd','produtos_categoria','tag_envio','cep','imprimir','etiqueta','impressao','chamado','video_envio','video_devolucao','devolucao']);
+const PV_CONSULTA=new Set(['data','cliente','total','reembolso','situacao','status','envio','previsao_entrega','plataforma','conta','corte','produtos','sku','qtd','produtos_categoria','tag_envio','cep','imprimir','etiqueta','impressao','chamado','video_envio','video_devolucao','devolucao']);
 // O "Filtrar" do Layout que não depende do cadastro do ERP (Produtos e Código buscam nele). M-817 (12/12/2026): a Etiqueta
 // saiu do Layout e virou o filtro Etiqueta da barra.
 const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos_categoria','tag_envio']);
@@ -66,7 +66,9 @@ const pvImprime=()=>!pvConsulta()||erpPessoa?.imprime===true;
 // deps.erp.require_pedidos_do_estoque). Quem tem só o erp_pedidos dos grupos segue como em 09/12. 14/12/2026: o Envio
 // também para quem tem a linha Envios Melhor Envio dos grupos (a etiqueta se faz no painel que abre nele).
 const PV_DO_ESTOQUE=new Set(['imprimir','status','envio','chamado']);
-const pvColunaAberta=key=>!pvConsulta()||PV_CONSULTA.has(key)&&!pvDoGrupo().ocultas.has(key)&&(!PV_DO_ESTOQUE.has(key)||pvImprime()||key==='envio'&&erpPessoa?.melhorEnvio===true);
+// 14/12/2026 (Marco: "a parte de reembolso tem que ser incluída pra eles também"): a coluna Reembolso (a soma e a
+// janela "Reembolsos do pedido") também na consulta, só para quem tem a subaba Reembolsos (erpPessoa.reembolsos).
+const pvColunaAberta=key=>!pvConsulta()||PV_CONSULTA.has(key)&&!pvDoGrupo().ocultas.has(key)&&(!PV_DO_ESTOQUE.has(key)||pvImprime()||key==='envio'&&erpPessoa?.melhorEnvio===true)&&(key!=='reembolso'||erpPessoa?.reembolsos===true);
 // 02/12/2026: o Pedidos ganhou duas vistas, "Todos os pedidos" (a lista) e "Pedidos Flex" (flex-pedidos.js).
 // 03/12/2026 (pedido do dono: "tiraremos pedidos flex dali"): a aba SAIU da tela. O que importa do Flex abre
 // no painel do Envio (pedidos2-paineis.js) e no filtro Situação (pvFlexOpcoes). A vista continua no código,
@@ -1260,7 +1262,9 @@ function pvCell(c,s,key){
   case 'situacao':{
    const name=s.bling_situation!==null&&s.bling_situation!==undefined&&s.bling_situation!==''?String(pvNames()[String(s.bling_situation)]||s.bling_situation):'';
    if(!s.bling_number)return `<td>${pvDash}</td>`;
-   if(pvConsulta()||pvPresencial(s))return `<td${pvTip(name)}>${esc(name||pvDash)}</td>`;
+   // 14/12/2026 (Marco: "tem que deixar as equipes mudar a situação"): na consulta, o painel abre para quem mexe nos
+   // produtos do pedido (as três equipes de venda, pvConsultaAltera); para os outros, só o texto.
+   if(pvConsulta()&&!pvConsultaAltera(s)||pvPresencial(s))return `<td${pvTip(name)}>${esc(name||pvDash)}</td>`;
    return `<td><button type="button" class="pv-link pv-situacao" data-pv-situacoes="${esc(key)}" title="Clique para ver as situações do pedido">${esc(name||pvDash)}</button></td>`;
   }
   // M-785: só o símbolo, centralizado, com o nome da plataforma na dica; sem plataforma, "—".
@@ -1398,6 +1402,7 @@ function storeSalesPage(){
   if(PV_EXP_COLUNAS.some(pvShown))pvExpEnsure();
   if(pvShown('status')||pvShown('envio'))pvStatusEnsure();
   if(pvShown('chamado'))pvChamadosConsultaEnsure();
+  if(pvShown('reembolso'))pvReembolsoEnsure();
   const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
   return `<section class="native-list pv-list pv-consulta${pvImprime()?'':' pv-sem-pick'}${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}" data-pv-consulta>${pvSubabas()}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div></div></section>`;
  }

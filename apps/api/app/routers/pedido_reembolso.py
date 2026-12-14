@@ -26,9 +26,14 @@ Manutenção, ou com o valor vazio, o pedido não vem (a tela mostra "—"). Mai
 Manutenção no mesmo pedido (duas peças com o técnico): a soma dos valores digitados.
 
 Quem pode: quem vê o Pedidos inteiro (`deps.erp.require_erp_pedidos`), como a coluna Status
-(routers/pedido_logistica.py). O Pedidos de consulta dos grupos (`erp_pedidos`) não tem esta
-coluna. SÓ LEITURA, SÓ BANCO: uma consulta por chamada, nada sai daqui. Gravar o valor continua na
-Devolução (e na Manutenção, M-694).
+(routers/pedido_logistica.py). SÓ LEITURA, SÓ BANCO: uma consulta por chamada, nada sai daqui.
+Gravar o valor continua na Devolução (e na Manutenção, M-694).
+
+14/12/2026 (Marco: "a parte de reembolso tem que ser incluída pra eles também"): a coluna passa a
+existir também no Pedidos de consulta das equipes de venda, para quem lê a subaba Reembolsos
+(`routers/pedido_reembolsos.require_reembolsos_ler`: o Pedidos dos grupos com o Reembolso "ver").
+A equipe só soma as linhas que ela vê na subaba (a mesma cerca: `reembolsos.clausula_da_equipe`),
+com `numeros` ou sem (`null`, o Excel). Para o Pedidos inteiro nada muda.
 """
 
 from __future__ import annotations
@@ -41,14 +46,14 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.deps.erp import require_erp_pedidos
 from app.models import Devolution, User
+from app.routers.pedido_reembolsos import _escopo, require_reembolsos_ler
 from app.services import reembolsos as regras
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
 Sessao = Annotated[AsyncSession, Depends(get_session)]
-Quem = Annotated[User, Depends(require_erp_pedidos)]
+Quem = Annotated[User, Depends(require_reembolsos_ler)]
 # Uma página da lista tem 50 pedidos, com o número do sistema e o do marketplace de cada um.
 MAX_NUMEROS = 400
 CONDICAO_MANUTENCAO = "Manutenção"
@@ -65,13 +70,15 @@ def _txt(valor: str | None) -> str:
 
 
 @router.post("/reembolso")
-async def reembolso_dos_pedidos(body: ReembolsoIn, session: Sessao, _user: Quem) -> dict[str, Any]:
+async def reembolso_dos_pedidos(body: ReembolsoIn, session: Sessao, user: Quem) -> dict[str, Any]:
     """M-751: a soma (com sinal) dos reembolsos do pedido na tabela nova. Antes da virada (a
     migração dos antigos ainda não rodou), o custo da Manutenção ainda não virou linha: entra
-    daqui, já com o sinal de débito, para a coluna não perder o que mostrava."""
+    daqui, já com o sinal de débito, para a coluna não perder o que mostrava (só sem cerca: o
+    lançamento antigo não tem a loja para cercar)."""
     await regras.em_dia(session)
-    pedidos = await regras.somas(session, body.numeros)
-    if await regras.virada(session) is None:
+    cerca = regras.clausula_da_equipe(await _escopo(session, user), user.id)
+    pedidos = await regras.somas(session, body.numeros, cerca)
+    if cerca is None and await regras.virada(session) is None:
         for chave, p in (await _custos_da_manutencao(session, body.numeros)).items():
             atual = pedidos.setdefault(
                 chave, {"valor": 0.0, "n": 0, "pedido_bling": None, "pedido_marketplace": None}

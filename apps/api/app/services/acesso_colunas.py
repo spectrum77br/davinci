@@ -165,6 +165,11 @@ _PEDIDOS = Tabela(
         Coluna("tag_envio", "Tag de envio"),
         Coluna("video_envio", "Vídeo envio"),
         Coluna("impressao", "Impressão"),
+        # 14/12/2026 (Marco: "a parte de reembolso tem que ser incluída pra eles também"): a soma
+        # dos reembolsos do pedido, que abre a janela "Reembolsos do pedido". A tela só a mostra a
+        # quem tem a subaba Reembolsos (o Reembolso "ver" dos grupos); a soma vem de rota própria
+        # (routers/pedido_reembolso.py), na cerca da equipe.
+        Coluna("reembolso", "Reembolso"),
         Coluna("chamado", "Chamado"),
         Coluna("video_devolucao", "Vídeo devolução"),
         # M-836 (13/12/2026, Devolução → Pedidos, parte D): o botão Iniciar da devolução no pedido

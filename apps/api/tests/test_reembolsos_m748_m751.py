@@ -477,6 +477,39 @@ async def test_a_equipe_de_venda_ve_e_inclui_so_o_que_e_das_lojas_dela(
     assert await db.scalar(select(func.count()).select_from(FinanceiroConta)) == 0
 
 
+async def test_a_equipe_le_a_soma_da_coluna_reembolso_so_do_que_ela_ve(
+    client, db, harry, base, make_user, auth_as
+):
+    """14/12/2026 (Marco: "a parte de reembolso tem que ser incluída pra eles também"): a coluna
+    Reembolso da lista de Pedidos (POST /api/pedidos-venda/reembolso) também para a equipe de
+    venda que lê a subaba Reembolsos, com a mesma cerca da subaba; sem o Reembolso "ver", não."""
+    soma = "/api/pedidos-venda/reembolso"
+    await _lojas_das_equipes(db, harry)
+    assert (await client.post(ROTA, json=_corpo(base))).status_code == 201  # 313500, equipe 101
+    da_102 = await client.post(
+        ROTA, json=_corpo(base, pedido="2000019926924118", valor="-30,00", centro_custo_id=None)
+    )
+    if da_102.status_code != 201:  # dois centros de custo: escolhe um
+        centro = str(base["centros"]["Celular"].id)
+        corpo = _corpo(base, pedido="2000019926924118", valor="-30,00", centro_custo_id=centro)
+        assert (await client.post(ROTA, json=corpo)).status_code == 201
+    inteiro = (await client.post(soma, json={"numeros": None})).json()["pedidos"]
+    assert {k: p["valor"] for k, p in inteiro.items()} == {"313500": -50.0, "313501": -30.0}
+
+    auth_as(await _equipe(db, make_user, editar=False))  # o "ver" basta para ler
+    for numeros in (None, ["313500", "313501", "2000019926924118", "261024E8WWBNPK"]):
+        r = await client.post(soma, json={"numeros": numeros})
+        assert r.status_code == 200, r.text
+        assert {k: p["valor"] for k, p in r.json()["pedidos"].items()} == {"313500": -50.0}
+
+    sem_reembolso = await make_user(role=UserRole.USER, permissions={"erp_pedidos": {"view": True}})
+    sem_reembolso.stock_tags, sem_reembolso.sales_teams = ["pi"], [101]
+    await db.commit()
+    auth_as(sem_reembolso)
+    r = await client.post(soma, json={"numeros": ["313500"]})
+    assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
+
+
 async def test_a_equipe_so_com_o_ver_le_e_nao_inclui(client, db, harry, base, make_user, auth_as):
     await _lojas_das_equipes(db, harry)
     da_101 = (await client.post(ROTA, json=_corpo(base))).json()

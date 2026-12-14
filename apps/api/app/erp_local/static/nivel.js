@@ -39,7 +39,9 @@ const ERP_ROTAS_PEDIDOS=['/api/pedidos-consulta/lista','/api/pedidos-venda/exped
 // subaba Reembolsos do Pedidos de consulta para as equipes de venda (o Pedidos dos grupos com a permissão `reembolso`,
 // pedidos2-reembolsos.js): a lista, a janela do pedido, o Incluir e o Estornar do novo sem conta (DELETE …/<id>). A
 // conta (…/<id>/conta), os fornecedores e a lixeira não saem daqui: são de quem abre o Pedidos inteiro.
-const ERP_ROTAS_REEMBOLSOS=['/api/pedidos-venda/reembolsos','/api/pedidos-venda/reembolsos/pedido'];
+// 14/12/2026 (Marco: "a parte de reembolso tem que ser incluída pra eles também"): e a soma da coluna Reembolso da
+// lista de Pedidos (POST /api/pedidos-venda/reembolso, na cerca da pessoa), que abre a janela "Reembolsos do pedido".
+const ERP_ROTAS_REEMBOLSOS=['/api/pedidos-venda/reembolsos','/api/pedidos-venda/reembolsos/pedido','/api/pedidos-venda/reembolso'];
 const ERP_ROTAS_REEMBOLSOS_RE=/^\/api\/pedidos-venda\/reembolsos\/[0-9a-f-]{36}$/i;
 const erpRotaDeReembolsos=c=>ERP_ROTAS_REEMBOLSOS.includes(c)||ERP_ROTAS_REEMBOLSOS_RE.test(c);
 // M-794 (11/12/2026): a subaba Logística da tela Pedidos (pedidos2-logistica.js), só para quem abre a Pedidos: LER as
@@ -74,7 +76,9 @@ const erpRotaDeAnuncios=c=>ERP_ROTAS_ANUNCIOS.includes(c)||ERP_ROTAS_ANUNCIOS_RE
 // 11/12/2026 (Marco: "só admin e as equipes podem alterar ... as 3 de vendas"): o painel do pedido das três equipes de
 // venda (erpPessoa.pedidoProdutos): o pedido lido do DaVinci na cerca dela e as rotas do Alterar, do Incluir e do
 // Tirar produto (routers/pedido_alteracoes). Nada do ERP.
-const ERP_ROTAS_PEDIDO_PRODUTOS_RE=/^\/api\/pedidos-venda\/[0-9]{1,20}\/(?:alteracoes|produtos-com-estoque|trocar-produto|incluir-produto|tirar-produto)$/;
+// 14/12/2026 (Marco: "tem que deixar as equipes mudar a situação"): e o painel "Situações do pedido" (o histórico e o
+// Mudar situação: GET …/situacoes e POST …/situacao, routers/pedido_situacoes). A devolução por peça não vem junto.
+const ERP_ROTAS_PEDIDO_PRODUTOS_RE=/^\/api\/pedidos-venda\/[0-9]{1,20}\/(?:alteracoes|produtos-com-estoque|trocar-produto|incluir-produto|tirar-produto|situacoes|situacao)$/;
 const erpRotaDePedidoProdutos=c=>c==='/api/pedidos-consulta/resumo'||ERP_ROTAS_PEDIDO_PRODUTOS_RE.test(c);
 // 13/12/2026 (dono: a etiqueta do envio próprio pelo Melhor Envio; desde 14/12/2026 no painel "Envio do pedido" da
 // Pedidos, pedidos2-melhor-envio.js, sem a subaba): só para quem abre a Pedidos e tem a linha "Pedidos — Envios Melhor

@@ -172,7 +172,8 @@ const pvSitDe=d=>typeof d?.pode_mudar==='boolean'?{situacao:d.situacao&&d.situac
 const pvPreso=d=>!!d&&d.bloqueado===true&&typeof d.motivo_bloqueio==='string'&&d.motivo_bloqueio.trim()!=='';
 // Quem abre o Estoque: dentro do DaVinci, o administrador com o ERP (o mesmo portão do Pedidos 2 e do Estoque);
 // sem a porta de acesso (ERP local), todos.
-const pvAbreEstoque=()=>!state?.me||state.me.admin===true;
+// 14/12/2026: na consulta (as equipes de venda, que agora abrem este painel) o Estoque não abre: só a frase.
+const pvAbreEstoque=()=>!(typeof pvConsulta==='function'&&pvConsulta())&&(!state?.me||state.me.admin===true);
 function pvBloqueioHtml(destino){
  const sku=String(destino.produto_bloqueio??'').trim();
  const link=sku&&pvAbreEstoque()?` <button type="button" class="pv-abrir-produto" data-open-product="${esc(sku)}">Abrir produto</button>`:'';
