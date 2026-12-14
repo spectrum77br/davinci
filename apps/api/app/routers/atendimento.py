@@ -3191,7 +3191,9 @@ async def listar_conversas(
         # A ficha é a loja do E-MAIL: o chat da loja do robô filtra pelo canal.
         raise HTTPException(422, detail={"code": "store_info_id_so_no_email"})
     grupo_email = (grupo_email or "").strip().lower() or None
-    if grupo_email and (grupo_email not in mail_barra.chaves() or not caixa_email):
+    # M-859: o grupo é uma das pastas MARCADAS na aba E-mail (lidas agora, uma vez).
+    barra = await mail_barra.pastas_da_barra(session) if grupo_email else None
+    if grupo_email and (barra is None or grupo_email not in barra.chaves() or not caixa_email):
         raise HTTPException(422, detail={"code": "grupo_email_invalido"})
     if caixa_email and not acesso.ve_aba_email(user):
         # A aba E-mail é só de admin (27/10/2026) ou de quem tem a permissão
@@ -3201,10 +3203,13 @@ async def listar_conversas(
         # lojas, o chamado do site e o e-mail fora dos grupos ficam na aba (403).
         if (integration_id is None and store_info_id is None) or grupo_email is None:
             raise HTTPException(status.HTTP_403_FORBIDDEN, detail=ABA_EMAIL_SO_ADMIN)
-    barra = await mail_barra.pastas_da_barra(session) if grupo_email else None
     pastas_do_grupo = barra.ids(grupo_email) if barra is not None else None
     pastas_so_email = (
-        barra.ids() if barra is not None and grupo_email == mail_barra.GRUPO_DO_SO_EMAIL else None
+        barra.ids()
+        if barra is not None
+        and mail_barra.SO_EMAIL_NA_BARRA
+        and grupo_email == mail_barra.GRUPO_DO_SO_EMAIL
+        else None
     )
     filtro_email = None
     if caixa_email:

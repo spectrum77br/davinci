@@ -11,6 +11,12 @@ A pasta casa com o grupo pelo nome (a última parte do caminho) ou pela chave,
 inteiros, sem acento e sem diferenciar maiúsculas ("Devoluçoes" =
 "devolucoes"), em qualquer caixa com a ponte.
 
+DESDE A M-859 (13/12/2026, o dono: "Toda vez que uma pasta estiver ticada, ela
+aparece debaixo da conta"): os grupos são as pastas MARCADAS (`mail_folders.na_caixa`,
+a caixinha de "Suas pastas" na aba E-mail), uma linha por nome, escrito como está
+(com o asterisco), em A–Z — `pastas_da_barra`. Os 4 grupos fixos de cima saíram da
+barra; a régua dos números (a loja do e-mail, o que a caixa mostra) não mudou.
+
 A CAIXA mostra TODO e-mail das pastas do grupo ligado à loja (o dono, 27/10:
 "show EVERY e-mail of those folders for the store") — `email_da_caixa_sql`:
   • a conversa de e-mail (gravado, sem vínculo, resumo) — abre a conversa;
@@ -54,7 +60,7 @@ Só números e códigos: nada de endereço, assunto ou remetente nos números.
 from __future__ import annotations
 
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from sqlalchemy import and_, case, exists, func, literal, not_, or_, select
@@ -111,6 +117,10 @@ _KINDS_SO_CONTAR = (KIND_SPAM, KIND_LIXEIRA, KIND_RASCUNHOS)
 # Problemas da loja, sem pasta nova no Tuta. Lixeira, spam e rascunhos não.
 PLATAFORMAS_SO_EMAIL = ("netshoes",)
 GRUPO_DO_SO_EMAIL = "problemas"
+# M-859 (13/12/2026): DESLIGADO. As pastas debaixo da conta são as MARCADAS na aba E-mail e o
+# dono tirou a netshoes do Problemas ("netshoes NÃO (sai do Problemas)"): o e-mail da Netshoes
+# fora das pastas marcadas não vai mais para uma caixa. O código fica (inerte) para voltar fácil.
+SO_EMAIL_NA_BARRA = False
 
 
 def so_email_fora_da_barra_sql(plataforma, folder_id, todas: list[UUID]):
@@ -120,6 +130,7 @@ def so_email_fora_da_barra_sql(plataforma, folder_id, todas: list[UUID]):
     if todas:
         fora = and_(folder_id.notin_(todas), fora)
     return and_(plataforma.in_(PLATAFORMAS_SO_EMAIL), or_(folder_id.is_(None), fora))
+
 
 # O endereço da loja para a ponte.
 ALIAS_NA_PONTE = "na_ponte"
@@ -163,7 +174,9 @@ class Grupo:
 
 
 def grupos() -> tuple[Grupo, ...]:
-    """Os grupos da barra, na ordem (lidos da constante na hora: os testes a trocam)."""
+    """Os 4 grupos FIXOS de antes da M-859, na ordem (lidos da constante na hora). Desde a M-859
+    (13/12/2026) a barra usa as pastas MARCADAS (`pastas_da_barra`); isto fica só como referência
+    (`grupo_da_pasta`)."""
     return tuple(Grupo(c, r, tuple(p)) for c, r, p in constantes.GRUPOS_EMAIL_NA_BARRA_DE_LOJAS)
 
 
@@ -202,12 +215,30 @@ def status_da_pasta(pasta: MailFolder) -> str:
     return OUTRA_CATEGORIA
 
 
+@dataclass(frozen=True)
+class PastaNaBarra:
+    """Uma linha debaixo da conta na Caixa (M-859): as pastas MARCADAS com o mesmo nome."""
+
+    # O nome comparável (`normalizar`): a chave do grupo nas rotas (já minúscula).
+    chave: str
+    # O nome EXATO (com o asterisco, se tiver), o da pasta ativa mais antiga.
+    nome: str
+    # As pastas da linha: as ativas marcadas e as sumidas marcadas com o mesmo nome.
+    ids: tuple[UUID, ...]
+    status: str
+
+
 @dataclass
 class PastasDaBarra:
     # grupo → as pastas (todas, de qualquer caixa: o e-mail antigo continua no grupo)
     por_grupo: dict[str, list[UUID]]
     # grupo → o melhor status entre as pastas das caixas com a ponte ligada
     status: dict[str, str]
+    # M-859: as linhas debaixo da conta, na ordem A–Z do Tuta (vazia = nenhuma pasta marcada).
+    lista: list[PastaNaBarra] = field(default_factory=list)
+
+    def chaves(self) -> tuple[str, ...]:
+        return tuple(p.chave for p in self.lista)
 
     def ids(self, grupo: str | None = None) -> list[UUID]:
         if grupo:
@@ -215,10 +246,12 @@ class PastasDaBarra:
         return [i for lista in self.por_grupo.values() for i in lista]
 
     def grupo_sql(self, folder_id, plataforma=None):
-        """O grupo (a chave) da pasta, em SQL — NULL fora dos grupos. Com a
-        `plataforma`: a só de e-mail fora das pastas vai para Problemas (30/10/2026)."""
+        """O grupo (a chave) da pasta, em SQL — NULL fora dos grupos. A `plataforma` (o "só de
+        e-mail fora das pastas vai para Problemas" da Netshoes, 30/10/2026) não vale mais desde a
+        M-859: o dono tirou a netshoes do Problemas e as pastas são as marcadas
+        (`SO_EMAIL_NA_BARRA`). O parâmetro fica para quem chama."""
         ramos = [(folder_id.in_(ids), literal(g)) for g, ids in self.por_grupo.items() if ids]
-        if plataforma is not None and GRUPO_DO_SO_EMAIL in self.por_grupo:
+        if plataforma is not None and SO_EMAIL_NA_BARRA and GRUPO_DO_SO_EMAIL in self.por_grupo:
             ramos.append(
                 (
                     so_email_fora_da_barra_sql(plataforma, folder_id, self.ids()),
@@ -228,8 +261,23 @@ class PastasDaBarra:
         return case(*ramos, else_=None) if ramos else literal(None)
 
 
+def _ordem_do_tuta(nome: str) -> tuple:
+    """A ordem A–Z de "Suas pastas" (`indice.ordem_alfabetica`: o "*" antes das letras)."""
+    from app.services.mail_atendimento import indice  # o índice importa este módulo
+
+    return indice.ordem_alfabetica(nome)
+
+
 async def pastas_da_barra(session: AsyncSession) -> PastasDaBarra:
-    """As pastas de cada grupo e o status delas (uma consulta)."""
+    """As pastas MARCADAS (`na_caixa`, M-859) e o status delas (uma consulta).
+
+    O dono (13/12/2026): "Toda vez que uma pasta estiver ticada, ela aparece debaixo da conta" —
+    no lugar dos 4 grupos fixos de antes (`GRUPOS_EMAIL_NA_BARRA_DE_LOJAS`). Uma linha por NOME
+    (sem acento e sem maiúsculas: o mesmo nome marcado em duas caixas é uma linha, somando),
+    escrito como está (com o asterisco), em A–Z como em "Suas pastas". Só a pasta ATIVA faz a
+    linha: a apagada no Tuta (`sumiu_em`) sai; a sumida marcada com o MESMO nome de uma ativa
+    marcada continua somando (o e-mail antigo da pasta recriada não some). Nenhuma marcada =
+    nenhuma linha (não volta aos 4 grupos)."""
     ligadas = set(
         (
             await session.execute(
@@ -239,18 +287,44 @@ async def pastas_da_barra(session: AsyncSession) -> PastasDaBarra:
             )
         ).scalars()
     )
-    por_grupo: dict[str, list[UUID]] = {g: [] for g in chaves()}
-    status: dict[str, str] = dict.fromkeys(chaves(), SEM_PASTA)
-    for pasta in (await session.execute(select(MailFolder).order_by(MailFolder.id))).scalars():
-        g = grupo_da_pasta(pasta.nome, pasta.caminho, pasta.chave)
-        if g is None:
+    marcadas = list(
+        (
+            await session.execute(
+                select(MailFolder)
+                .where(MailFolder.na_caixa.is_(True))
+                .order_by(MailFolder.created_at, MailFolder.id)
+            )
+        ).scalars()
+    )
+    nomes: dict[str, str] = {}
+    por_grupo: dict[str, list[UUID]] = {}
+    status: dict[str, str] = {}
+    for pasta in marcadas:
+        if pasta.sumiu_em is not None:
             continue
-        por_grupo[g].append(pasta.id)
-        if pasta.mailbox_id in ligadas and pasta.sumiu_em is None:
+        g = normalizar(pasta.nome)
+        if not g:
+            continue
+        nomes.setdefault(g, pasta.nome)
+        por_grupo.setdefault(g, []).append(pasta.id)
+        atual = status.setdefault(g, SEM_PASTA)
+        if pasta.mailbox_id in ligadas:
             s = status_da_pasta(pasta)
-            if _ORDEM_STATUS.index(s) < _ORDEM_STATUS.index(status[g]):
+            if _ORDEM_STATUS.index(s) < _ORDEM_STATUS.index(atual):
                 status[g] = s
-    return PastasDaBarra(por_grupo=por_grupo, status=status)
+    for pasta in marcadas:
+        g = normalizar(pasta.nome)
+        if pasta.sumiu_em is not None and g in por_grupo:
+            por_grupo[g].append(pasta.id)
+    ordem = sorted(nomes, key=lambda g: (_ordem_do_tuta(nomes[g]), g))
+    return PastasDaBarra(
+        por_grupo={g: por_grupo[g] for g in ordem},
+        status={g: status[g] for g in ordem},
+        lista=[
+            PastaNaBarra(chave=g, nome=nomes[g], ids=tuple(por_grupo[g]), status=status[g])
+            for g in ordem
+        ],
+    )
 
 
 # ── O e-mail da caixa (uma linha por e-mail) ───────────────────────────────
@@ -273,7 +347,7 @@ def loja_do_email_sql(i, m=MailMessageMeta):
 def email_da_caixa_sql(pastas: PastasDaBarra, grupo: str | None = None, m=MailMessageMeta):
     """WHERE do e-mail que a caixa de um grupo (ou de qualquer grupo) mostra."""
     ids = pastas.ids(grupo)
-    so_email = grupo in (None, GRUPO_DO_SO_EMAIL)
+    so_email = SO_EMAIL_NA_BARRA and grupo in (None, GRUPO_DO_SO_EMAIL)
     if not ids and not so_email:
         return (literal(False),)
     todas = pastas.ids()

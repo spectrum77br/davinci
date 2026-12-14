@@ -24,9 +24,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, exists, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.models.mail import MailMessage
 from app.models.mail_atendimento import MailFolder, MailMessageMeta
@@ -49,6 +50,39 @@ class PastaDoEmail:
     nome: str
     caminho: str
     tipo_tuta: str
+
+
+# O nome comparável EM SQL (a régua de `barra_lojas.normalizar`: sem acento, minúsculo, os espaços
+# juntados) — sem depender da extensão unaccent nem do locale do banco (o `lower` só vê o ASCII
+# depois do `translate`).
+_COM_ACENTO = "áàâãäåéèêëíìîïóòôõöúùûüçñýÿÁÀÂÃÄÅÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑÝ"
+_SEM_ACENTO = "aaaaaaeeeeiiiiooooouuuucnyyAAAAAAEEEEIIIIOOOOOUUUUCNY"
+
+
+def nome_comparavel_sql(coluna):
+    """O nome da pasta sem acento, minúsculo e com os espaços juntados, em SQL."""
+    sem_acento = func.translate(coluna, _COM_ACENTO, _SEM_ACENTO)
+    return func.lower(func.btrim(func.regexp_replace(sem_acento, r"\s+", " ", "g")))
+
+
+def na_caixa_herdada_sql(mailbox_id: UUID, nome: str):
+    """A marca da Caixa (M-859, `na_caixa`) da pasta NOVA: herdada de uma pasta da MESMA caixa,
+    com o mesmo nome (sem acento e sem maiúsculas), que estava marcada — o Tuta recriou a pasta
+    (chave nova): "a marca não pode se perder". Renomear não passa por aqui (a chave do Tuta não
+    muda: a linha e a marca ficam). A pasta sem nome ("?") não herda."""
+    from app.services.mail_atendimento.barra_lojas import normalizar  # sem ciclo na importação
+
+    comparavel = normalizar(nome)
+    if not comparavel or comparavel == "?":
+        return False
+    outra = aliased(MailFolder)
+    return select(
+        exists().where(
+            outra.mailbox_id == mailbox_id,
+            outra.na_caixa.is_(True),
+            nome_comparavel_sql(outra.nome) == comparavel,
+        )
+    ).scalar_subquery()
 
 
 def _curto(valor: object, tamanho: int) -> str:
@@ -89,6 +123,7 @@ async def garantir(
             caminho=lida.caminho,
             tipo_tuta=lida.tipo_tuta,
             vista_em=agora,
+            na_caixa=na_caixa_herdada_sql(mailbox_id, lida.nome),
         )
         .on_conflict_do_nothing(index_elements=["mailbox_id", "chave"])
     )

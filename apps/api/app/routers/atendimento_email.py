@@ -1470,7 +1470,8 @@ async def _contagens_por_loja(
     aguardando = chamados = 0
     por_tipo_chamado = dict.fromkeys(TIPOS_CHAMADO, 0)
     por_tipo_email = dict.fromkeys(classificacao.TIPOS_EMAIL, 0)
-    na_barra = barra_lojas.chaves()
+    # M-859: os grupos são as pastas MARCADAS (uma por nome), não mais os 4 fixos.
+    na_barra = pastas.chaves()
     # A soma por loja: (integração, ficha) → {plataforma, grupos: grupo → números}.
     brutos: dict[tuple[UUID | None, UUID | None], dict[str, Any]] = {}
 
@@ -1620,14 +1621,26 @@ async def _contagens_por_loja(
         "chamados_por_tipo": por_tipo_chamado,
         "por_tipo_email": por_tipo_email,
         "sites_na_barra": await _contagens_dos_sites(session, scope, visao),
+        # M-859 (13/12/2026): uma entrada por pasta MARCADA (o nome exato, A–Z como em "Suas
+        # pastas"), no formato de antes (`rotulo` = o nome) e, nova, `pastas_na_barra`.
         "grupos_na_barra": [
             {
-                "chave": g.chave,
-                "rotulo": g.rotulo,
-                "pastas": list(g.pastas),
-                "status": pastas.status.get(g.chave, barra_lojas.SEM_PASTA),
+                "chave": p.chave,
+                "rotulo": p.nome,
+                "pastas": [p.nome],
+                "status": p.status,
+                "ids": [str(i) for i in p.ids],
             }
-            for g in barra_lojas.grupos()
+            for p in pastas.lista
+        ],
+        "pastas_na_barra": [
+            {
+                "chave": p.chave,
+                "nome": p.nome,
+                "ids": [str(i) for i in p.ids],
+                "status": p.status,
+            }
+            for p in pastas.lista
         ],
         "dias": mail_constantes.DIAS_DA_BARRA_DE_LOJAS,
         "por_loja": sorted(
@@ -2066,7 +2079,8 @@ async def emails_da_caixa(
         if caixas is not None and grupo not in caixas:
             raise HTTPException(403, detail={"code": "email_do_site_fora_do_escopo"})
     else:
-        if grupo not in barra_lojas.chaves():
+        # M-859: o grupo é uma das pastas MARCADAS (lidas agora).
+        if grupo not in (await barra_lojas.pastas_da_barra(session)).chaves():
             raise HTTPException(422, detail={"code": "grupo_email_invalido"})
         if (integration_id is None) == (store_info_id is None):
             raise HTTPException(422, detail={"code": "loja_obrigatoria"})
@@ -3033,6 +3047,8 @@ async def listar_pastas(
                 "travada": travada,
                 "total_30d": total_30d,
                 "guardados": guardados,
+                # M-859: a pasta MARCADA aparece debaixo da conta na Caixa.
+                "na_caixa": bool(p.na_caixa),
             }
         )
     usadas = {i["mailbox_id"] for i in itens}
@@ -3057,6 +3073,19 @@ class PastaPatch(BaseModel):
     # 21/10/2026: a categoria da pasta criada (só vale se vier no corpo);
     # null = "não vincular".
     categoria: str | None = Field(default=None, max_length=12)
+    # M-859 (13/12/2026): a pasta aparece debaixo da conta na Caixa (a caixinha de "Suas pastas").
+    na_caixa: bool | None = None
+
+
+def _log_na_caixa(pasta_id: UUID, de: bool, para: bool, user: User) -> None:
+    if de != para:
+        logger.info(
+            "mail_atendimento_pasta_na_caixa",
+            pasta_id=str(pasta_id),
+            de=de,
+            para=para,
+            user_id=str(user.id),
+        )
 
 
 @router.patch("/pastas/{pasta_id}")
@@ -3081,6 +3110,32 @@ async def alterar_pasta(
     if pasta is None:
         raise HTTPException(404, detail={"code": "pasta_nao_encontrada"})
     campos = body.model_fields_set
+    marca_de = bool(pasta.na_caixa)
+    if "na_caixa" in campos and body.na_caixa is not None:
+        # M-859: marcar = a pasta aparece debaixo da conta na Caixa (para todos). Só administrador
+        # (o `_admin` acima); a pasta do sistema (Entrada, Spam…) não tem caixinha.
+        if body.na_caixa and not regras.e_criada(pasta.tipo_tuta):
+            raise HTTPException(
+                422,
+                detail={
+                    "code": "na_caixa_em_pasta_do_sistema",
+                    "mensagem": "As pastas do sistema (Entrada, Spam…) não aparecem na Caixa.",
+                },
+            )
+        pasta.na_caixa = body.na_caixa
+    marca_para = bool(pasta.na_caixa)
+    if not (campos - {"na_caixa"}):
+        # Só a caixinha: nada mais da pasta muda (revisada, categoria, regras).
+        await session.commit()
+        _log_na_caixa(pasta_id, marca_de, marca_para, user)
+        return {
+            "id": str(pasta.id),
+            "ler": pasta.ler,
+            "revisada": pasta.revisada,
+            "categoria": pasta.categoria,
+            "relidos": 0,
+            "na_caixa": bool(pasta.na_caixa),
+        }
     if "categoria" in campos and body.categoria is not None:
         if body.categoria not in CATEGORIAS_PASTA:
             raise HTTPException(422, detail={"code": "categoria_invalida"})
@@ -3119,6 +3174,7 @@ async def alterar_pasta(
     relidos = await pastas_mail.reler_ignorados(session, pasta) if para != de and para else 0
     await session.commit()
     logger.info("mail_atendimento_pasta_alterada", pasta_id=str(pasta_id), user_id=str(user.id))
+    _log_na_caixa(pasta_id, marca_de, marca_para, user)
     if para != de:
         logger.info(
             "mail_atendimento_pasta_categoria",
@@ -3134,6 +3190,7 @@ async def alterar_pasta(
         "revisada": pasta.revisada,
         "categoria": pasta.categoria,
         "relidos": relidos,
+        "na_caixa": bool(pasta.na_caixa),
     }
 
 

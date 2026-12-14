@@ -304,6 +304,14 @@ class MailFolder(Base, TimestampMixin):
         PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
     categoria_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # M-859 (13/12/2026, o dono: "toda vez que uma pasta estiver ticada, ela aparece debaixo da
+    # conta"): a pasta MARCADA aparece debaixo de cada conta na Caixa do Atendimento
+    # (`barra_lojas.pastas_da_barra`). É da pasta (vale para todos), só administrador marca
+    # (PATCH /api/atendimento/email/pastas/{id}); a pasta recriada pelo Tuta com o mesmo nome
+    # herda a marca (`pastas.na_caixa_herdada_sql`). Migração 0641.
+    na_caixa: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
 
 
 class MailMessageMeta(Base, TimestampMixin):

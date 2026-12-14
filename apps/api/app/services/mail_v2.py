@@ -113,6 +113,8 @@ async def _sincronizar_pastas(
                     tipo_tuta=tipo,
                     pai=f.parent,
                     vista_em=agora,
+                    # M-859: a pasta recriada pelo Tuta (chave nova, mesmo nome) herda a marca.
+                    na_caixa=pastas.na_caixa_herdada_sql(mailbox_id, nome),
                 )
                 .on_conflict_do_nothing(index_elements=["mailbox_id", "chave"])
             )

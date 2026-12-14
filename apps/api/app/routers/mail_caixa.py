@@ -54,7 +54,7 @@ from app.db import get_session
 from app.models import AtendimentoConversa, Integration, Marca, StoreInfo, UserRole
 from app.models.mail import MailMailbox, MailMessage
 from app.models.mail_admin import MailLixeira
-from app.models.mail_atendimento import MailCaixaIndice, MailMailboxSettings
+from app.models.mail_atendimento import MailCaixaIndice, MailFolder, MailMailboxSettings
 from app.models.user import User
 from app.routers.atendimento import _nomes_das_lojas
 from app.routers.mail import MailReader, readable_mailbox
@@ -453,6 +453,30 @@ def _pastas_atuais(mailbox: MailMailbox, itens: list[dict[str, Any]]) -> list[di
     return [item for item in itens if item["tipo"] != "pessoal" or item["id"] in atuais]
 
 
+async def _marcar_na_caixa(
+    session: AsyncSession, mailbox: MailMailbox, itens: list[dict[str, Any]]
+) -> None:
+    """M-859 (13/12/2026): cada pasta PESSOAL de "Suas pastas" ganha `pasta_id` (a linha da
+    `mail_folders` da ponte, a que a caixinha grava em PATCH /api/atendimento/email/pastas/{id})
+    e `na_caixa` (marcada = aparece debaixo da conta na Caixa). Sem a linha (a caixa sem ponte)
+    e nas de sistema: `pasta_id` null, sem caixinha."""
+    da_ponte = {
+        indice.chave_da_pasta(
+            mailbox.id,
+            pastas.PastaDoEmail(
+                chave=f.chave, nome=f.nome, caminho=f.caminho or f.nome, tipo_tuta=f.tipo_tuta or ""
+            ),
+        ): f
+        for f in (
+            await session.execute(select(MailFolder).where(MailFolder.mailbox_id == mailbox.id))
+        ).scalars()
+    }
+    for item in itens:
+        f = da_ponte.get(item["id"]) if item.get("tipo") == "pessoal" else None
+        item["pasta_id"] = str(f.id) if f is not None else None
+        item["na_caixa"] = bool(f is not None and f.na_caixa)
+
+
 async def montar_pastas(
     session: AsyncSession,
     mailbox: MailMailbox,
@@ -534,6 +558,7 @@ async def pastas_da_caixa(
     itens = await montar_pastas(
         session, mailbox, user, cad=cad, loja=lojas, incluir_historicas=True
     )
+    await _marcar_na_caixa(session, mailbox, itens)
 
     lojas_todas = await _contar_lojas(session, mailbox, cad, pasta=None, user=user)
     lojas_filtradas = (
