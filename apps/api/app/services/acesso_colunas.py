@@ -111,6 +111,8 @@ _ESTOQUE_MOVIMENTACAO = Tabela(
         Coluna("pedidos_enviados", "Pedidos enviados"),
         Coluna("pedidos_conferidos", "Pedidos conferidos"),
         Coluna("conferido", "Conferido"),
+        # M-872 (14/12/2026): o dia em que a Conferência gerou o pagamento dos pedidos conferidos.
+        Coluna("financeiro", "Financeiro"),
     ),
 )
 

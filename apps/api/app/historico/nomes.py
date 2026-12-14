@@ -887,6 +887,8 @@ TABELAS: dict[str, str] = {
     ),
     # M-361 (03/12/2026): a Cidade de cada tag de envio (o item é a tag: leitura.ITEM_FKS).
     "produto_tag_cidades": "Cidade da tag de envio (Cadastros › Tag de envio)",
+    # M-869 (14/12/2026): o Fornecedor de cada tag de envio (o item é a tag: leitura.ITEM_FKS).
+    "produto_tag_fornecedores": "Fornecedor da tag de envio (Cadastros › Tag de envio)",
     # M-74 (26/11/2026, migration 0516): Margem mín, DUIMP padrão e Condição especial por
     # produto, no cadastro do Produtos 2. O nome do produto vem da coluna `sku` (= sku_base).
     # M-123 (28/11/2026): a Condição especial do produto passa a se chamar "Condição de venda" na
@@ -1038,6 +1040,8 @@ CAMPOS: dict[str, str] = {
     "exige_anuncio_salvado": "Salvado (exige anúncio)",
     # M-361 (03/12/2026): a tag dona da Cidade (produto_tag_cidades).
     "produto_cadastro_id": "Tag de envio",
+    # M-869 (14/12/2026): o Fornecedor da tag (produto_tag_fornecedores; a FK mostra o nome).
+    "fornecedor_id": "Fornecedor",
     # M-74 (26/11/2026, migration 0516): regras do produto no Produtos 2.
     "margem_min": "Margem mín (%)",
     # M-73 (26/11/2026, migration 0518): o Centro de custo escolhido no cadastro do Produtos 2 (a

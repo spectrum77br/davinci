@@ -35,6 +35,10 @@ De onde vem cada coisa:
     entrada/saída manual (E3/S7, M-252) e transferência (T12, M-245) ligadas pelo espelho
     trazem a hora, o nome e a observação delas; o resto do lançamento é "Ajuste automático".
     A soma é sempre a da lista.
+  * Financeiro (M-870, M-872, 14/12/2026): o que a Conferência já pagou (uma conta a pagar por
+    armazém, services/conferencia_financeiro.py). A Conferência devolve, em cada dia, o dia do
+    lançamento por armazém e o dia "lançado"; cada linha da Movimentação, o dia em que os pedidos
+    conferidos do código foram pagos. Sem a tabela dos pagamentos no banco: tudo vazio.
 """
 
 from __future__ import annotations
@@ -67,6 +71,7 @@ from app.models import (
     UserRole,
 )
 from app.models.stock_check import StockCheck
+from app.services import conferencia_financeiro as cfin
 from app.services import produto_composicao as pcomp
 from app.services import produto_modelo_mala as pmm
 from app.services.produto_cadastros import ordem as ordem_nome
@@ -606,8 +611,21 @@ async def lista(
     else:
         tags_resposta = sorted({t for t in na_tag if t})
 
+    # M-872: o que a Conferência já pagou (armazém × pedido), lido uma vez para todas as linhas.
+    # O armazém é o da Conferência (a tag do código, `tag_do_codigo`), não a coluna em que o
+    # código aparece.
+    conferidos_de: list[list[str]] = []
+    for p, no_erp in escolhidos:
+        marca = conferidos.get(p.sku)
+        dias_marca: set[date] = marca[2] if marca else set()
+        pedidos = pedidos_erp.get(no_erp["sku"], {}) if no_erp else {}
+        conferidos_de.append([n for n, dias in pedidos.items() if not dias_marca.isdisjoint(dias)])
+    pagos = await cfin.pagos(session, {n for ns in conferidos_de for n in ns})
+
     out: list[dict] = []
-    for (p, no_erp), (numero, _, _), tag_envio in zip(escolhidos, leituras, na_tag, strict=True):
+    for (p, no_erp), (numero, tag_codigo, _), tag_envio, pedidos_conferidos in zip(
+        escolhidos, leituras, na_tag, conferidos_de, strict=True
+    ):
         nome = (no_erp or {}).get("nome") or p.name or None
         c = cadastros.get(p.sku)
         # M-639 (dono, 08/12/2026: "tem que ser igual"): a Descrição é o nome como está gravado no
@@ -628,8 +646,8 @@ async def lista(
         reserva = int(p.reserved_stock or 0)
         # M-380: pelo código como o ERP o guarda (o mesmo das somas); sem ele, nenhum.
         pedidos = pedidos_erp.get(no_erp["sku"], {}) if no_erp else {}
-        # M-381: a marca é pelo código do DaVinci (p.sku); o pedido vale se saiu num dia conferido.
-        dias_conferidos: set[date] = marca[2] if marca else set()
+        # M-381: a marca é pelo código do DaVinci (p.sku); o pedido vale se saiu num dia conferido
+        # (`conferidos_de`, acima).
         out.append(
             {
                 "sku": p.sku,
@@ -653,12 +671,12 @@ async def lista(
                 "saldo": int(p.stock or 0) + reserva,
                 "reserva": reserva,
                 "pedidos_enviados": list(pedidos),
-                "pedidos_conferidos": [
-                    n for n, dias in pedidos.items() if not dias_conferidos.isdisjoint(dias)
-                ],
+                "pedidos_conferidos": pedidos_conferidos,
                 "conferido": marca is not None,
                 "conferido_por": marca[0] if marca else None,
                 "conferido_em": _iso(marca[1]) if marca else None,
+                # M-872: financeiro (o dia mais novo, ou null), financeiro_datas, financeiro_pagos.
+                **cfin.da_linha(tag_codigo, pedidos_conferidos, pagos),
             }
         )
     return out, tags_resposta
@@ -681,11 +699,12 @@ def _ordem_pedido(numero: str) -> tuple[int, str]:
     return len(numero), numero
 
 
-async def conferencia(
+async def conferencia_base(
     session: AsyncSession, user: User, de: date, ate: date, centros_pedidos: list[str]
-) -> dict[str, Any]:
-    """{de, ate, tags, centros, dias: [{data, pedidos: {tag: [números]}}]}, todos os dias do
-    período (sem pedidos: listas vazias).
+) -> tuple[list[str], list[str], dict[tuple[str, str], date]]:
+    """A conta da Conferência: (tags, centros, primeiro), com `primeiro` = (armazém, pedido) → o
+    primeiro dia do período em que o pedido valeu ali. É o que a tabela mostra e o que o Financeiro
+    paga (M-870).
       * Conferido: o pedido saiu (lançamento da venda, dia de Brasília) num dia em que o código tem
         marca de Conferido feita no próprio dia — a regra de "pedidos_conferidos" da lista, com a
         mesma cerca das marcas (quem não vê as de todos conta só as suas).
@@ -736,7 +755,19 @@ async def conferencia(
             dia = min(valem)
             if chave not in primeiro or dia < primeiro[chave]:
                 primeiro[chave] = dia
+    return colunas, centros_lista, primeiro
 
+
+async def conferencia(
+    session: AsyncSession, user: User, de: date, ate: date, centros_pedidos: list[str]
+) -> dict[str, Any]:
+    """{de, ate, tags, centros, financeiro_ativo, dias: [{data, pedidos: {tag: [números]},
+    financeiro: {tag: dia do lançamento}, a_pagar: {tag: n}, lancado, lancados}]}, todos os dias
+    do período (sem pedidos: listas vazias). As regras estão em `conferencia_base`; o Financeiro
+    (M-870), em services/conferencia_financeiro.py (`do_dia`)."""
+    colunas, centros_lista, primeiro = await conferencia_base(
+        session, user, de, ate, centros_pedidos
+    )
     por_dia: dict[date, dict[str, list[str]]] = {
         de + timedelta(days=n): {t: [] for t in colunas} for n in range((ate - de).days + 1)
     }
@@ -745,12 +776,20 @@ async def conferencia(
     for casas in por_dia.values():
         for numeros in casas.values():
             numeros.sort(key=_ordem_pedido)
+    # M-870: o que já foi pago. `financeiro_ativo`: a tabela dos pagamentos já está no banco (a
+    # tela só mostra a coluna e o botão Financeiro com true).
+    do_dia = cfin.do_dia(primeiro, await cfin.pagos(session, {n for _, n in primeiro}))
+    vazio = {"financeiro": {}, "a_pagar": {}, "lancado": None, "lancados": []}
     return {
         "de": de.isoformat(),
         "ate": ate.isoformat(),
         "tags": colunas,
         "centros": centros_lista,
-        "dias": [{"data": dia.isoformat(), "pedidos": casas} for dia, casas in por_dia.items()],
+        "financeiro_ativo": await cfin.tabela_existe(session),
+        "dias": [
+            {"data": dia.isoformat(), "pedidos": casas, **do_dia.get(dia, vazio)}
+            for dia, casas in por_dia.items()
+        ],
     }
 
 

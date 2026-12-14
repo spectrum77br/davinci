@@ -1,0 +1,115 @@
+"""M-869 (14/12/2026): o Fornecedor de cada Tag de envio (Cadastros › Estoque › Tag de envio).
+
+O dono: "o fornecedor vai estar cadastrado no armazém". Armazém = tag de envio. O botão Financeiro
+da Conferência (M-870) lê daqui o fornecedor de cada armazém, para gerar a conta a pagar dele.
+Só os fornecedores de Cadastros › Financeiro › Fornecedor (`financeiro_agentes`, papel fornecedor).
+
+A tabela vem da migration 0646, no molde da Cidade (M-361, services/tag_cidade): as rotas conferem
+`tabela_existe` antes de chamar as outras funções e, sem ela, trabalham como antes, sem fornecedor.
+O fornecedor excluído do cadastro deixa a tag sem fornecedor (FK ON DELETE SET NULL).
+"""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.financeiro_contas import FinanceiroAgente
+from app.models.produto_cadastro import (
+    CHAVE_TAG_ENVIO,
+    ProdutoCadastro,
+    ProdutoCadastroTipo,
+    ProdutoTagFornecedor,
+)
+
+PAPEL = "fornecedor"
+FORNECEDOR_INVALIDO = "Escolha um fornecedor de Cadastros › Financeiro › Fornecedor."
+
+
+async def tabela_existe(session: AsyncSession) -> bool:
+    """A 0646 já rodou neste banco?"""
+    t = ProdutoTagFornecedor.__table__
+    r = await session.execute(
+        text("SELECT to_regclass(:nome) IS NOT NULL"), {"nome": f'"{t.schema}".{t.name}'}
+    )
+    return bool(r.scalar_one())
+
+
+async def fornecedores(session: AsyncSession) -> dict[UUID, tuple[UUID, str]]:
+    """{id da tag: (id do fornecedor, nome)}, só das tags com fornecedor."""
+    q = select(
+        ProdutoTagFornecedor.produto_cadastro_id, FinanceiroAgente.id, FinanceiroAgente.nome
+    ).join(FinanceiroAgente, FinanceiroAgente.id == ProdutoTagFornecedor.fornecedor_id)
+    return {tag: (fid, nome) for tag, fid, nome in (await session.execute(q)).tuples().all()}
+
+
+async def fornecedor_de(session: AsyncSession, cadastro_id: UUID) -> UUID | None:
+    """O fornecedor de uma tag (None sem fornecedor)."""
+    linha = await session.get(ProdutoTagFornecedor, cadastro_id)
+    return linha.fornecedor_id if linha is not None else None
+
+
+async def nome_de(session: AsyncSession, fornecedor_id: UUID | None) -> str | None:
+    if fornecedor_id is None:
+        return None
+    agente = await session.get(FinanceiroAgente, fornecedor_id)
+    return agente.nome if agente is not None else None
+
+
+async def existe(session: AsyncSession, fornecedor_id: UUID) -> bool:
+    """É um fornecedor do cadastro Financeiro? A linha fica travada (FOR KEY SHARE) até o fim da
+    gravação, como na Contas: a exclusão do cadastro ao mesmo tempo espera."""
+    agente = await session.get(
+        FinanceiroAgente, fornecedor_id, with_for_update={"read": True, "key_share": True}
+    )
+    return agente is not None and agente.papel == PAPEL
+
+
+async def gravar(session: AsyncSession, cadastro_id: UUID, fornecedor_id: UUID | None) -> None:
+    """Põe, troca ou (None) tira o fornecedor da tag, na transação de quem chama (sem commit)."""
+    if fornecedor_id is None:
+        await session.execute(
+            delete(ProdutoTagFornecedor).where(
+                ProdutoTagFornecedor.produto_cadastro_id == cadastro_id
+            )
+        )
+        return
+    await session.execute(
+        insert(ProdutoTagFornecedor)
+        .values(produto_cadastro_id=cadastro_id, fornecedor_id=fornecedor_id)
+        .on_conflict_do_update(
+            index_elements=[ProdutoTagFornecedor.produto_cadastro_id],
+            set_={"fornecedor_id": fornecedor_id, "updated_at": func.now()},
+        )
+    )
+
+
+async def opcoes(session: AsyncSession) -> list[tuple[UUID, str]]:
+    """Os fornecedores do cadastro Financeiro, de A a Z (a lista do campo da tela)."""
+    q = (
+        select(FinanceiroAgente.id, FinanceiroAgente.nome)
+        .where(FinanceiroAgente.papel == PAPEL)
+        .order_by(func.lower(FinanceiroAgente.nome), FinanceiroAgente.id)
+    )
+    return [(i, n) for i, n in (await session.execute(q)).tuples().all()]
+
+
+async def por_tag(session: AsyncSession) -> dict[str, tuple[UUID, str]]:
+    """{nome da tag (".cd"): (id do fornecedor, nome)} das Tags de envio com fornecedor — para a
+    Conferência (M-870). Sem a tabela no banco: {}."""
+    if not await tabela_existe(session):
+        return {}
+    q = (
+        select(ProdutoCadastro.nome, FinanceiroAgente.id, FinanceiroAgente.nome)
+        .join(ProdutoCadastroTipo, ProdutoCadastroTipo.id == ProdutoCadastro.tipo_id)
+        .join(ProdutoTagFornecedor, ProdutoTagFornecedor.produto_cadastro_id == ProdutoCadastro.id)
+        .join(FinanceiroAgente, FinanceiroAgente.id == ProdutoTagFornecedor.fornecedor_id)
+        .where(ProdutoCadastroTipo.chave == CHAVE_TAG_ENVIO)
+    )
+    return {
+        (tag or "").strip().lower(): (fid, nome)
+        for tag, fid, nome in (await session.execute(q)).tuples().all()
+    }

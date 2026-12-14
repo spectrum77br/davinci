@@ -69,6 +69,10 @@ CAMPOS = {
     "conferido",
     "conferido_por",
     "conferido_em",
+    # M-872: o que a Conferência já pagou dos pedidos conferidos do código.
+    "financeiro",
+    "financeiro_datas",
+    "financeiro_pagos",
 }
 
 
@@ -293,6 +297,10 @@ async def test_lista_campos_somas_saldo_e_conferido(db, client, auth_as, erp, ce
         "pedidos_conferidos": [],
         "conferido": True,
         "conferido_por": "harry potter",
+        # M-872: nada pago pela Conferência.
+        "financeiro": None,
+        "financeiro_datas": [],
+        "financeiro_pagos": 0,
     }
     # Conferido false não é marca; sem movimento: 0, nunca null.
     assert linhas["a001.pi"]["conferido"] is False and linhas["a001.pi"]["conferido_por"] is None

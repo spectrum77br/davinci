@@ -413,8 +413,10 @@ test('M-634: uma função só — a Data e a ordem do Layout são as do app.js; 
  const js=fs.readFileSync(path.join(assets,'product-conferencia.js'),'utf8'),sem=js.replace(/\/\*[\s\S]*?\*\//g,'').replace(/^\s*\/\/.*$/gm,'');
  for(const f of ['periodoDoAtalho(','periodoCaixinhas(','ordemLista(','ordemAlca(','ordemOriginal(','movPeriodoValido(','xlsxWorkbook('])assert.ok(sem.includes(f),'a aba usa '+f);
  assert.doesNotMatch(sem,/function\s+(diasAntes|hojeBrasilia|ordemLista)\b|Últimos 30 dias|Arraste para mudar a ordem|Bling/);
- // Só a rota da M-633, só leitura.
- assert.deepEqual([...new Set(sem.match(/\/api\/[\w/-]+/g))],['/api/estoque/conferencia']);assert.doesNotMatch(sem,/method\s*:/);
+ // A rota da M-633 (só leitura) e, desde a M-871, a do Financeiro (M-870): o único envio da aba é o da janela
+ // "Financeiro" (confFinPedir).
+ assert.deepEqual([...new Set(sem.match(/\/api\/[\w/-]+/g))],['/api/estoque/conferencia','/api/estoque/conferencia/financeiro']);
+ assert.equal((sem.match(/method\s*:/g)||[]).length,1);assert.match(sem,/async function confFinPedir\(metodo,rota,corpo\)\{\s*const r=await fetch\(`\$\{CONF_FIN_ROTA\}\/\$\{rota\}`,\{method:metodo,/);
 });
 
 // ─── 11/12/2026 (dono: "a aba Conferência é só do administrador"): atrás do portão, o /me decide o nível. Quem entra
@@ -614,4 +616,175 @@ test('11/12 (dono): o administrador que recebe 403 da rota vê "Você não tem a
  const aviso=d.querySelector('[data-conf-sem-acesso]');
  assert.equal(aviso.textContent,'Você não tem acesso à Conferência.');assert.equal(aviso.getAttribute('role'),'alert');
  assert.equal(d.querySelector('[data-conf-retry]'),null);assert.equal(e.tabela(),null);
+});
+
+// ─── 14/12/2026 (M-871, Prévia 155): a coluna Financeiro (a última), o botão Financeiro depois do Atualizar e a janela
+// que gera uma conta a pagar por armazém. A rota da M-870 é de mentira: `pagos` ("tag|número" → dia do lançamento) diz
+// o que já foi pago; a prévia e o lançamento contam os pedidos dos dias marcados que faltam pagar. ───
+const semNbsp=s=>String(s).replace(/ /g,' ');
+function financeiro(e,{pagos=new Map(),fornecedores={'.cd':'mega','.ci':'Armazém CI','.pi':'Piauí Log','.sp':'SP Envios'},regra={'.cd':4.5}}={}){
+ const f=e.f,antes=f.handle,fin=f.fin={pagos,fornecedores,regra,corpos:[],falha:{}};
+ const dias=(de,ate,centros)=>resposta(de,ate,centros,f).dias.map(dia=>{
+  const financeiro={},a_pagar={};
+  for(const [t,ns] of Object.entries(dia.pedidos))for(const n of ns){const em=pagos.get(`${t}|${n}`);if(!em)a_pagar[t]=(a_pagar[t]||0)+1;else if(!financeiro[t]||em>financeiro[t])financeiro[t]=em;}
+  return {...dia,financeiro,a_pagar};
+ });
+ f.handle=async(url,options={})=>{
+  const u=new URL(url,'http://127.0.0.1:8765'),method=String(options.method||'GET').toUpperCase(),reply=(status,data)=>({ok:status<400,status,json:async()=>plain(data)});
+  if(u.pathname==='/api/estoque/conferencia'&&f.status===200){
+   await antes(url,options);const params=Object.fromEntries(u.searchParams),centros=u.searchParams.getAll('centro');
+   return reply(200,{...resposta(params.de,params.ate,centros,f),financeiro_ativo:true,dias:dias(params.de,params.ate,centros)});
+  }
+  if(!u.pathname.startsWith('/api/estoque/conferencia/financeiro/'))return antes(url,options);
+  const corpo=JSON.parse(options.body),rota=u.pathname.split('/').pop();
+  f.calls.push({path:u.pathname,method,credentials:options.credentials});fin.corpos.push([method,rota,corpo]);
+  if(fin.falha[rota]){const [status,code,message]=fin.falha[rota];return reply(status,{detail:{code,message}});}
+  if(rota==='regra'){for(const [t,v] of Object.entries(corpo.valores_envio)){if(v===null)delete regra[t];else regra[t]=v;}return reply(200,{valores_envio:regra});}
+  const marcados=new Set(corpo.dias),porTag={};
+  for(const dia of dias(corpo.de,corpo.ate,corpo.centros))if(marcados.has(dia.data))for(const t of corpo.tags)for(const n of dia.pedidos[t]||[])if(!pagos.has(`${t}|${n}`))(porTag[t]??=[]).push(n);
+  const armazens=Object.keys(porTag).sort().map(t=>({tag:t,fornecedor_id:fornecedores[t]?`id${t}`:null,fornecedor:fornecedores[t]||null,quantidade:porTag[t].length,valor_envio:regra[t]??null,valor:regra[t]?regra[t]*porTag[t].length:null}));
+  if(rota==='previa')return reply(200,{armazens,dias:corpo.dias,disponivel:true,valores_envio:regra});
+  for(const [t,ns] of Object.entries(porTag))for(const n of ns)pagos.set(`${t}|${n}`,'2026-12-07');
+  return reply(200,{lancado_em:'2026-12-07',contas:armazens.map(a=>({tag:a.tag,quantidade:a.quantidade}))});
+ };
+ return fin;
+}
+// A última célula de cada linha do corpo: ['data'|'caixa'|'desligada', texto ou marcada, dica].
+const colunaFin=d=>[...d.querySelectorAll('table.conf-grid tbody tr')].map(tr=>{
+ const td=tr.lastElementChild,cx=td.querySelector('input'),sp=td.querySelector('span');
+ return sp?['data',sp.textContent,sp.title]:cx.disabled?['desligada',cx.checked]:['caixa',cx.checked];
+});
+const marcarDia=async(e,dia,on=true)=>{await e.change(e.d.querySelector(`[data-conf-fin-dia="${dia}"]`),on);};
+const botaoFin=d=>d.querySelector('[data-conf-financeiro]');
+const janela=d=>d.getElementById('conf-fin');
+const linhasJanela=d=>[...janela(d).querySelectorAll('.conf-fin-tabela tbody tr')].map(tr=>[...tr.children].map(td=>td.querySelector('input')?td.querySelector('input').value:semNbsp(td.textContent)));
+const digitar=async(e,tag,valor)=>{const el=janela(e.d).querySelector(`[data-conf-fin-envio="${tag}"]`);el.value=valor;el.dispatchEvent(new e.w.Event('input',{bubbles:true}));await settle();};
+
+test('M-871: sem "financeiro_ativo" (servidor de antes) a aba não muda — nem coluna, nem botão, nem linha no Layout',async()=>{
+ const e=await setup(),{d}=e;
+ assert.deepEqual(e.cabeca(),[['Data','Pedidos conferidos'],TAGS_AZ]);assert.equal(botaoFin(d),null);
+ assert.equal(d.querySelector('.conf-fin'),null);
+ const lay=await e.layout();assert.equal(lay.querySelector('[data-conf-coluna=financeiro]'),null);
+});
+
+test('M-871 itens 1, 2 e 5: a coluna Financeiro, a última — caixinha, caixinha desligada ou a data; o botão conta os dias marcados; Layout e Excel',async()=>{
+ // O dia 01/12 já foi pago em 05/12 (todos os pedidos, nos três armazéns).
+ const pagos=new Map([['.cd|400001','2026-12-05'],['.cd|400002','2026-12-05'],['.pi|400003','2026-12-05'],['.sp|400001','2026-12-05']]);
+ const e=await setup(x=>financeiro(x,{pagos})),{d,w}=e;
+ // Dois andares: a Financeiro ocupa os dois, depois dos armazéns; no Total, vazia.
+ assert.deepEqual(e.cabeca(),[['Data','Pedidos conferidos','Financeiro'],TAGS_AZ]);
+ const th=d.querySelector('table.conf-grid thead tr:first-child').lastElementChild;
+ assert.deepEqual([th.textContent,th.rowSpan,th.dataset.column],['Financeiro',2,'financeiro']);
+ assert.equal(d.querySelectorAll('table.conf-grid colgroup col').length,8);assert.ok(d.querySelector('table.conf-grid colgroup').lastElementChild.classList.contains('conf-col-fin'));
+ assert.deepEqual(e.total(),['Total','1.237','2','—','4','—','2','']);
+ // Lançado: só a data dd/mm, a inteira na dica; sem pedido: caixinha desligada; com pedido por pagar: caixinha.
+ assert.deepEqual(colunaFin(d),[['data','05/12','Pagamento gerado em 05/12/2026'],['desligada',false],['caixa',false],['caixa',false],['caixa',false],['desligada',false],['caixa',false]]);
+ assert.equal(d.querySelector('[data-conf-dia="2026-12-03"] [data-conf-fin-dia]').getAttribute('aria-label'),'Financeiro de 03/12/2026');
+ // O botão logo depois do Atualizar: desligado sem dia marcado; marcados, mostra quantos.
+ assert.deepEqual(e.botoes(),['Data','Tags','Centro de custo','Layout','Excel','Atualizar','Financeiro']);
+ assert.ok(botaoFin(d).disabled);assert.equal(botaoFin(d).previousElementSibling,d.querySelector('[data-conf-atualizar]'));
+ await marcarDia(e,'2026-12-03');await marcarDia(e,'2026-12-04');
+ assert.equal(botaoFin(d).textContent,'Financeiro (2)');assert.ok(!botaoFin(d).disabled);
+ assert.deepEqual(colunaFin(d).map(c=>c[1]),['05/12',false,true,true,false,false,false]);
+ assert.equal(e.leituras().length,1,'marcar não lê de novo');
+ await marcarDia(e,'2026-12-04',false);assert.equal(botaoFin(d).textContent,'Financeiro (1)');await marcarDia(e,'2026-12-04');
+ // O dia vale pelas colunas à vista: só com a .ci, o 04/12 (só .cd) fica sem pedido e a marca dele não conta.
+ await e.marca('tag','.ci');
+ assert.deepEqual(colunaFin(d),[['desligada',false],['desligada',false],['caixa',true],['desligada',false],['caixa',false],['desligada',false],['desligada',false]]);
+ assert.equal(botaoFin(d).textContent,'Financeiro (1)');
+ await e.marca('tag','.ci',false);assert.equal(botaoFin(d).textContent,'Financeiro (2)');
+ // Excel: a Financeiro no fim — a data do lançamento ou "—"; vazia no Total.
+ const [,cab,lin]=await e.excel();
+ assert.deepEqual(cab,['Data',...TAGS_AZ,'Financeiro']);
+ assert.deepEqual(lin.map(l=>l.at(-1)),['05/12/2026','—','—','—','—','—','—','']);
+ // Layout: a linha Financeiro, a última, sem alça, com o "Filtrar"; escondida, somem a coluna e a conta do botão.
+ const lay=await e.layout();
+ assert.deepEqual([...lay.querySelectorAll('.p2-layout-row')].map(r=>r.querySelector('label').textContent),['Data',...TAGS_AZ,'Financeiro']);
+ assert.equal(lay.querySelector('[data-conf-coluna-row=financeiro] .ordem-alca'),null);
+ assert.deepEqual(await e.valores('financeiro'),[['05/12/2026',true],['A pagar',true],['—',true]]);
+ await e.desmarca('financeiro','');
+ assert.deepEqual(e.linhas().map(l=>l[0]),['01/12/2026','03/12/2026','04/12/2026','05/12/2026','07/12/2026']);
+ d.querySelector('[data-conf-todas=financeiro]').click();await settle();assert.equal(e.linhas().length,7);
+ await e.change(d.querySelector('[data-conf-coluna=financeiro]'),false);
+ assert.deepEqual(e.cabeca(),[['Data','Pedidos conferidos'],TAGS_AZ]);assert.ok(botaoFin(d).disabled);assert.equal(botaoFin(d).textContent,'Financeiro');
+ assert.deepEqual(JSON.parse(w.localStorage.getItem('erp.produtos2.conferencia.colunas')),{data:true,financeiro:false});
+ await e.change(d.querySelector('[data-conf-coluna=financeiro]'),true);
+ assert.deepEqual(JSON.parse(w.localStorage.getItem('erp.produtos2.conferencia.colunas')),{data:true});
+ assert.equal(botaoFin(d).textContent,'Financeiro (2)');
+});
+
+test('M-871 item 3: a janela Financeiro — subtítulo, Vencimento, a regra com "Salvar regra", a tabela por armazém, o aviso do fornecedor e o Lançar travado',async()=>{
+ // Sem fornecedor na .pi; a regra só tem o valor de envio da .cd.
+ const e=await setup(x=>financeiro(x,{fornecedores:{'.cd':'mega','.ci':'Armazém CI'}})),{d,f}=e;
+ await marcarDia(e,'2026-12-03');await marcarDia(e,'2026-12-04');
+ botaoFin(d).click();await settle();
+ const j=janela(d);
+ assert.ok(j.classList.contains('pm-fin-dialog')&&j.classList.contains('conf-fin-dialog'));
+ assert.equal(j.querySelector('h2').textContent,'Financeiro');
+ assert.equal(j.querySelector('[data-conf-fin-sub]').textContent,'2 dias marcados (03/12 a 04/12) · uma conta a pagar por armazém');
+ // A prévia: o período, os Centros de custo e as colunas que a tabela mostra, e só os dias marcados.
+ assert.deepEqual(f.fin.corpos,[['POST','previa',{de:'2026-12-01',ate:'2026-12-07',dias:['2026-12-03','2026-12-04'],centros:[],tags:TAGS_AZ}]]);
+ assert.equal(j.querySelector('[data-conf-fin-venc]').value,'2026-12-07','Vencimento: hoje');
+ assert.match(j.querySelector('.conf-fin-regra').textContent,/^Regra da Conferência: Valor de envio de cada armazém × pedidos conferidosSalvar regra$/);
+ assert.deepEqual([...j.querySelectorAll('.conf-fin-tabela thead th')].map(th=>th.textContent),['Armazém','Fornecedor','Pedidos conferidos','Valor de envio (R$)','Valor']);
+ assert.deepEqual(linhasJanela(d),[['.cd','mega','1.234','4,50','R$ 5.553,00'],['.ci','Armazém CI','1','','—'],['.pi','— (cadastrar na Tag de envio)','2','','—']]);
+ assert.deepEqual([...j.querySelectorAll('.conf-fin-tabela tfoot td')].map(td=>semNbsp(td.textContent)),['3 contas a pagar','1.237','','—']);
+ assert.equal(j.querySelector('[data-conf-fin-aviso]').textContent,'Falta o fornecedor de .pi: escolha em Cadastros › Estoque › Tag de envio, coluna Fornecedor.');
+ assert.ok(j.querySelector('[data-conf-fin-aviso]').classList.contains('pm-fin-aviso'));
+ assert.equal(j.querySelector('[data-conf-fin-nota]').textContent,'Ao lançar: os dias recebem a data na coluna Financeiro e na Movimentação. Excluir a conta na Contas libera os dias.');
+ assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>[b.textContent,b.disabled]),[['Cancelar',false],['Lançar',true]]);
+ // Digitar o valor de envio: a conta da linha e o total na hora; inválido fica vermelho e trava o "Salvar regra".
+ await digitar(e,'.ci','3');await digitar(e,'.pi','2,5');
+ assert.deepEqual(linhasJanela(d).map(l=>l[4]),['R$ 5.553,00','R$ 3,00','R$ 5,00']);
+ assert.equal(semNbsp(j.querySelector('[data-conf-fin-total]').textContent),'R$ 5.561,00');
+ assert.ok(j.querySelector('[data-conf-fin-lancar]').disabled,'falta o fornecedor da .pi');
+ await digitar(e,'.ci','abc');
+ assert.ok(j.querySelector('[data-conf-fin-envio=".ci"]').classList.contains('is-invalido'));assert.ok(j.querySelector('[data-conf-fin-regra]').disabled);
+ assert.equal(semNbsp(j.querySelector('[data-conf-fin-total]').textContent),'—');
+ // "Salvar regra": grava os valores da janela (vazio tira) e avisa ali mesmo; nada é lançado.
+ await digitar(e,'.ci','3,10');await digitar(e,'.pi','');
+ j.querySelector('[data-conf-fin-regra]').click();await settle();
+ assert.deepEqual(f.fin.corpos.at(-1),['PUT','regra',{valores_envio:{'.cd':4.5,'.ci':3.1,'.pi':null}}]);
+ assert.equal(j.querySelector('[data-conf-fin-regra-msg]').textContent,'Regra salva.');
+ assert.deepEqual(f.calls.filter(c=>c.path.includes('/financeiro/')).map(c=>[c.method,c.credentials]),[['POST','same-origin'],['PUT','same-origin']]);
+ // Cancelar fecha; a tabela e as marcas ficam.
+ j.querySelector('[data-conf-fin-cancelar]').click();await settle();
+ assert.equal(janela(d),null);assert.equal(botaoFin(d).textContent,'Financeiro (2)');assert.equal(f.fin.pagos.size,0);
+});
+
+test('M-871 item 4: Lançar chama a rota, fecha a janela, recarrega e os dias mostram a data; 409 relê a prévia com o aviso; 422 só avisa',async()=>{
+ const e=await setup(x=>financeiro(x,{regra:{'.cd':4.5,'.ci':3,'.pi':2}})),{d,f}=e;
+ await marcarDia(e,'2026-12-03');await marcarDia(e,'2026-12-04');
+ botaoFin(d).click();await settle();
+ let j=janela(d);const ir=()=>janela(d).querySelector('[data-conf-fin-lancar]');
+ assert.ok(!ir().disabled,'fornecedor e valor de envio em todos os armazéns');
+ // Sem o Vencimento, o Lançar trava.
+ const venc=j.querySelector('[data-conf-fin-venc]');
+ venc.value='';await e.change(venc);assert.ok(ir().disabled);venc.value='2026-12-20';await e.change(venc);assert.ok(!ir().disabled);
+ // 422 do servidor: o aviso na janela, sem reler.
+ f.fin.falha.lancar=[422,'sem_valor_envio','Falta o valor de envio de .pi.'];
+ ir().click();await settle();
+ assert.equal(janela(d).querySelector('.p2-dialog-error').textContent,'Falta o valor de envio de .pi.');assert.ok(!janela(d).querySelector('.p2-dialog-error').hidden);
+ assert.equal(f.fin.corpos.filter(c=>c[1]==='previa').length,1);
+ // 409 (os pedidos mudaram): relê a prévia e mantém o aviso.
+ f.fin.falha.lancar=[409,'mudou','Os pedidos destes dias mudaram. Abra o Financeiro de novo.'];
+ ir().click();await settle();
+ assert.equal(f.fin.corpos.filter(c=>c[1]==='previa').length,2);
+ assert.equal(janela(d).querySelector('.p2-dialog-error').textContent,'Os pedidos destes dias mudaram. Abra o Financeiro de novo.');
+ assert.equal(linhasJanela(d).length,3);
+ // Agora vai: o corpo leva o Vencimento, os valores de envio e as quantidades que a janela mostrou.
+ f.fin.falha={};const leituras=e.leituras().length;
+ ir().click();await settle();
+ assert.deepEqual(f.fin.corpos.at(-1),['POST','lancar',{de:'2026-12-01',ate:'2026-12-07',dias:['2026-12-03','2026-12-04'],centros:[],tags:TAGS_AZ,vencimento:'2026-12-20',valores_envio:{'.cd':4.5,'.ci':3,'.pi':2},quantidades:{'.cd':1234,'.ci':1,'.pi':2}}]);
+ assert.equal(janela(d),null,'a janela fecha');
+ assert.equal(e.notice(),'3 contas a pagar lançadas em Financeiro › Contas.');
+ assert.equal(e.leituras().length,leituras+1,'recarrega');
+ assert.deepEqual(colunaFin(d),[['caixa',false],['desligada',false],['data','07/12','Pagamento gerado em 07/12/2026'],['data','07/12','Pagamento gerado em 07/12/2026'],['caixa',false],['desligada',false],['caixa',false]]);
+ assert.equal(botaoFin(d).textContent,'Financeiro');assert.ok(botaoFin(d).disabled);
+ // Um dia só: o subtítulo no singular; Esc fecha.
+ await marcarDia(e,'2026-12-05');botaoFin(d).click();await settle();j=janela(d);
+ assert.equal(j.querySelector('[data-conf-fin-sub]').textContent,'1 dia marcado (05/12) · uma conta a pagar por armazém');
+ assert.deepEqual(linhasJanela(d).map(l=>[l[0],l[2]]),[['.ci','1'],['.sp','1']]);
+ j.dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await settle();
+ assert.equal(janela(d),null);
 });

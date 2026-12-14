@@ -463,6 +463,9 @@ _CLEANUP_TABLES = (
     "prioridade_regras_registro",
     # 0556 (M-361): a Cidade da Tag de envio (FK CASCADE → produto_cadastros).
     "produto_tag_cidades",
+    # 0646 (M-869): o Fornecedor da Tag de envio (CASCADE → produto_cadastros; SET NULL →
+    # financeiro_agentes).
+    "produto_tag_fornecedores",
     # 0603 (M-741): o "Texto na descrição" da Composição (FK CASCADE → produto_cadastros).
     "produto_composicao_textos",
     # 0557 (M-357): a tag do Flex da conta (FK RESTRICT → produto_cadastros): antes dos nomes.
@@ -650,6 +653,8 @@ _CLEANUP_TABLES = (
     # (RESTRICT): saem antes dos três. A virada (uma linha) junto.
     "reembolsos",
     "reembolso_virada",
+    # 0647 (M-870): o que a Conferência pagou aponta para a conta (SET NULL).
+    "conferencia_pagamentos",
     "financeiro_contas",
     "financeiro_agentes",
     # 0614 (M-746): os tipos de reembolso (Cadastros › Pedidos › Reembolso); o teste põe os dele.

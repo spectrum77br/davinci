@@ -27,6 +27,19 @@ def _vazio() -> dict[str, list[str]]:
     return {t: [] for t in TAGS}
 
 
+def _dia(data: str, pedidos: dict[str, list[str]]) -> dict:
+    """Um dia da resposta sem nada pago (M-870: os campos do Financeiro vêm vazios)."""
+    return {
+        "data": data,
+        "pedidos": pedidos,
+        "financeiro": {},
+        # nada pago: todos os pedidos do dia, por armazém
+        "a_pagar": {t: len(ns) for t, ns in sorted(pedidos.items()) if ns},
+        "lancado": None,
+        "lancados": [],
+    }
+
+
 async def _cena_m633(db, erp, cena) -> None:
     """Saídas com pedido nos dias 1 e 2 e as marcas do administrador no próprio dia."""
     # 350100: a001.ci e a001.pi no dia 1 — dois armazéns: conta em cada um.
@@ -57,7 +70,8 @@ async def test_m633_pedidos_conferidos_por_dia_e_armazem(db, client, auth_as, er
     r = await _pegar(client, de=DIA, ate=DIA3)
     assert r.status_code == 200, r.text
     corpo = r.json()
-    assert set(corpo) == {"de", "ate", "tags", "centros", "dias"}
+    assert set(corpo) == {"de", "ate", "tags", "centros", "dias", "financeiro_ativo"}
+    assert corpo["financeiro_ativo"] is True
     assert (corpo["de"], corpo["ate"]) == (DIA, DIA3)
     # Administrador: todas as tags de Cadastros › Tag de envio, A–Z, mesmo zeradas.
     assert corpo["tags"] == TAGS
@@ -65,14 +79,14 @@ async def test_m633_pedidos_conferidos_por_dia_e_armazem(db, client, auth_as, er
     assert corpo["centros"] == sorted(set(corpo["centros"]), key=svc.ordem_nome)
     # Todos os dias do período, mesmo sem pedido; cada pedido uma vez por armazém.
     assert corpo["dias"] == [
-        {"data": DIA, "pedidos": {**_vazio(), ".ci": ["350100"], ".pi": ["350100", "350101"]}},
-        {"data": DIA2, "pedidos": {**_vazio(), ".pi": ["350102"]}},
-        {"data": DIA3, "pedidos": _vazio()},
+        _dia(DIA, {**_vazio(), ".ci": ["350100"], ".pi": ["350100", "350101"]}),
+        _dia(DIA2, {**_vazio(), ".pi": ["350102"]}),
+        _dia(DIA3, _vazio()),
     ]
     # Só o dia 2: o 350101 conta no dia 2 (o 1º dia do período em que valeu).
     r = await _pegar(client, de=DIA2, ate=DIA2)
     assert r.json()["dias"] == [
-        {"data": DIA2, "pedidos": {**_vazio(), ".pi": ["350101", "350102"]}},
+        _dia(DIA2, {**_vazio(), ".pi": ["350101", "350102"]}),
     ]
     # Rodar 2x: o mesmo.
     assert (await _pegar(client, de=DIA, ate=DIA3)).json() == corpo
@@ -164,7 +178,7 @@ async def test_m633_filtro_por_centro_de_custo(db, client, auth_as, erp, cena, v
 
     todos = (await _pegar(client, de=DIA, ate=DIA)).json()
     assert todos["dias"] == [
-        {"data": DIA, "pedidos": {**_vazio(), ".cd": ["350200", "350201"], ".ci": ["350202"]}}
+        _dia(DIA, {**_vazio(), ".cd": ["350200", "350201"], ".ci": ["350202"]})
     ]
     assert "Mala" in todos["centros"]
     for centro in (["Mala"], [" mala "], ["Mala", "Eletro"]):
@@ -173,13 +187,13 @@ async def test_m633_filtro_por_centro_de_custo(db, client, auth_as, erp, cena, v
         )
         assert r.status_code == 200, r.text
         corpo = r.json()
-        assert corpo["dias"] == [{"data": DIA, "pedidos": {**_vazio(), ".cd": ["350200"]}}], centro
+        assert corpo["dias"] == [_dia(DIA, {**_vazio(), ".cd": ["350200"]})], centro
         # As colunas e o menu de centros não encolhem com o filtro.
         assert (corpo["tags"], corpo["centros"]) == (todos["tags"], todos["centros"])
     r = await client.get(
         "/api/estoque/conferencia", params={"de": DIA, "ate": DIA, "centro": "Eletro"}
     )
-    assert r.json()["dias"] == [{"data": DIA, "pedidos": _vazio()}]
+    assert r.json()["dias"] == [_dia(DIA, _vazio())]
 
 
 @pytest.mark.asyncio
@@ -238,8 +252,8 @@ async def test_conferencia_so_do_administrador_e_a_movimentacao_segue_por_tag(
     assert r.status_code == 200, r.text
     assert r.json()["tags"] == TAGS
     assert r.json()["dias"] == [
-        {"data": DIA, "pedidos": {**_vazio(), ".ci": ["350100"], ".pi": ["350100", "350101"]}},
-        {"data": DIA2, "pedidos": {**_vazio(), ".pi": ["350102"]}},
+        _dia(DIA, {**_vazio(), ".ci": ["350100"], ".pi": ["350100", "350101"]}),
+        _dia(DIA2, {**_vazio(), ".pi": ["350102"]}),
     ]
     assert (
         await client.get("/api/estoque/movimentacao", params={"de": DIA, "ate": DIA2})

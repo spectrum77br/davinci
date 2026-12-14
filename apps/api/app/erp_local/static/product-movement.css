@@ -19,7 +19,9 @@
 .mov-grid .mov-col-estoque{width:64px}
 .mov-grid .cons-col-fotos{width:88px}
 .mov-grid .mov-col-entrada,.mov-grid .mov-col-saida,.mov-grid .mov-col-saldo,.mov-grid .mov-col-reserva{width:68px}
-.mov-grid .mov-col-pedidos_enviados,.mov-grid .mov-col-pedidos_conferidos,.mov-grid .mov-col-conferido{width:80px}
+.mov-grid .mov-col-pedidos_enviados,.mov-grid .mov-col-pedidos_conferidos,.mov-grid .mov-col-conferido,.mov-grid .mov-col-financeiro{width:80px}
+/* M-872 (14/12/2026): a Financeiro (a última) mostra a data do pagamento; a inteira fica na dica. */
+.mov-grid td.mov-financeiro{cursor:help}
 /* 2px de recuo lateral nas colunas de menos de 90px; o cabeçalho mede 48px também sem o Estoque à vista (um
    andar só), como na lista Produtos; só o Total em 700. */
 .mov-grid>thead>tr>th.mov-fina,.mov-grid>tbody>tr>td.mov-fina{padding-left:2px;padding-right:2px}

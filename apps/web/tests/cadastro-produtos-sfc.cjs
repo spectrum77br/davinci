@@ -245,17 +245,19 @@ const script = descriptor.scriptSetup.content
   // M-208: a Estrutura entre Nome e Ações, só na Produtos composição.
   // M-323: "Obedece a margem mínima" entre Nome e Ações, só na Categoria de venda (abaComMargem).
   // M-361: "Cidade" entre Nome e Ações, só na Tag de envio (abaComCidade).
+  // M-869: "Fornecedor" depois da Cidade, só na Tag de envio (abaComFornecedor).
   // M-551: a caixinha de seleção na frente (cabeçalho vazio) nas seis sub-abas de produtos; M-579:
   // na Categoria de venda também. Juntas: nas sete (abaComSelecao) e nenhuma com Ações.
   const thsTodos = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
-  assert.deepEqual(thsTodos.map((m) => m[1]), ['', 'Centro de custo', 'Nome', 'Cidade', 'Obedece a margem mínima', 'Estrutura'])
+  assert.deepEqual(thsTodos.map((m) => m[1]), ['', 'Centro de custo', 'Nome', 'Cidade', 'Fornecedor', 'Obedece a margem mínima', 'Estrutura'])
   assert.match(thsTodos[0][0], /^<th v-if="abaComSelecao" class="h-6 px-2 py-0 align-middle whitespace-nowrap w-8" aria-label="Seleção"><\/th>$/)
   assert.match(script, /const abaComSelecao = computed\(\(\) => abaComLote\.value \|\| abaEhVenda\.value\)/)
   const ths = thsTodos.slice(1)
   assert.match(ths[0][0], /<th\s+v-if="abaComCentro"/, 'Centro de custo só na Categoria de venda, na Produtos categoria (M-203), na Produtos composição e na Produtos modelo (M-208)')
   assert.match(ths[2][0], /<th v-if="abaComCidade" class="h-6 px-1 py-0 align-middle whitespace-nowrap">/, 'M-361: Cidade no centro, sem largura própria')
-  assert.match(ths[3][0], /<th v-if="abaComMargem" class="h-6 px-1 py-0 align-middle whitespace-nowrap w-\[190px\]"/, 'M-323: 190px, numa linha só')
-  assert.match(ths[4][0], /<th v-if="abaComEstrutura"/, 'Estrutura só na Produtos composição (M-208)')
+  assert.match(ths[3][0], /<th v-if="abaComFornecedor" class="h-6 px-1 py-0 align-middle whitespace-nowrap">/, 'M-869: Fornecedor no centro, sem largura própria')
+  assert.match(ths[4][0], /<th v-if="abaComMargem" class="h-6 px-1 py-0 align-middle whitespace-nowrap w-\[190px\]"/, 'M-323: 190px, numa linha só')
+  assert.match(ths[5][0], /<th v-if="abaComEstrutura"/, 'Estrutura só na Produtos composição (M-208)')
   assert.doesNotMatch(tpl, />Ações<\/th>|data-coluna="acoes"/, 'M-551 + M-579: sem Ações em nenhuma sub-aba')
   // M-241 (02/12/2026): cabeçalho da .tabela-padrao (globals.css: 11px/700 na cor do tema, no
   // centro e a 1ª coluna à esquerda); no <th> só a altura de 24px, o recuo e a largura de antes,
@@ -270,7 +272,7 @@ const script = descriptor.scriptSetup.content
   for (const m of ths.slice(2)) assert.doesNotMatch(m[0], /text-left/, `no centro: ${m[1]}`)
   assert.match(ths[0][0], /class="h-6 px-2 py-0 align-middle whitespace-nowrap w-48"\s+:class="\{ 'text-left': abaComSelecao \}"/, 'Centro de custo: 1ª coluna de dados, recuo de 8px (largura de antes); à esquerda com a caixinha na frente')
   assert.match(ths[1][0], /:class="abaComCentro \? 'px-1' : 'px-2 text-left'"/, 'Nome: sem Centro de custo, é a 1ª coluna de dados (px-2, à esquerda)')
-  assert.match(ths[4][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap"/, 'Estrutura')
+  assert.match(ths[5][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap"/, 'Estrutura')
   // A moldura: uma só, por fora (0,75px, raio 4px); a largura não muda (max-w-3xl). M-413: rola por
   // dentro (cabeçalho parado) só a partir de 1024px, até 100vh − 340px (M-692; eram 290) e nunca menos de 240px.
   assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-340px\)\)\] max-w-3xl">\s*<table class="tabela-padrao w-full text-sm border-collapse">/)
@@ -315,7 +317,7 @@ const script = descriptor.scriptSetup.content
   assert.match(script, /const linhaAbre = computed\(\(\) => abaComSelecao\.value && isAdmin\.value\)/)
   assert.doesNotMatch(script, /linhaEdita|clicarLinha/, 'um clique na linha só (o da M-551 vale para as sete)')
   const tdsTodos = [...linha.matchAll(/<td\b[^>]*>/g)].map((m) => m[0])
-  assert.equal(tdsTodos.length, 6, 'Seleção | Centro de custo | Nome | Cidade | Obedece a margem mínima | Estrutura (sem Ações)')
+  assert.equal(tdsTodos.length, 7, 'Seleção | Centro de custo | Nome | Cidade | Fornecedor | Obedece a margem mínima | Estrutura (sem Ações)')
   for (const td of tdsTodos) assert.doesNotMatch(td, /\bborder\b|border-border/, `célula sem borda: ${td}`)
   // M-551 + M-579: a caixinha da peça da sub-aba aberta (SelecaoLoteCaixa) na 1ª coluna, no centro;
   // o clique nela não abre.
@@ -329,8 +331,10 @@ const script = descriptor.scriptSetup.content
   assert.equal((linha.match(/text-left/g) || []).length, 2, 'só a 1ª coluna de dados à esquerda')
   assert.match(tds[2], /<td v-if="abaComCidade" class="px-1 py-1" data-coluna="cidade">/, 'M-361: Cidade no centro')
   assert.match(linha, /<td v-if="abaComCidade" class="px-1 py-1" data-coluna="cidade">\{\{ c\.cidade \|\| '—' \}\}<\/td>/, 'M-361: vazia, "—"')
-  assert.match(tds[3], /<td v-if="abaComMargem" class="px-1 py-1" data-coluna="margem-minima" @click\.stop>/, 'M-323: Obedece a margem mínima (M-579: não abre o lápis)')
-  assert.match(tds[4], /class="px-1 py-1"/, 'Estrutura')
+  assert.match(linha, /<td v-if="abaComFornecedor" class="px-1 py-1" data-coluna="fornecedor">\{\{ c\.fornecedor_nome \|\| '—' \}\}<\/td>/, 'M-869: Fornecedor depois da Cidade; vazio, "—"')
+  assert.match(tds[3], /<td v-if="abaComFornecedor" class="px-1 py-1" data-coluna="fornecedor">/, 'M-869: Fornecedor no centro')
+  assert.match(tds[4], /<td v-if="abaComMargem" class="px-1 py-1" data-coluna="margem-minima" @click\.stop>/, 'M-323: Obedece a margem mínima (M-579: não abre o lápis)')
+  assert.match(tds[5], /class="px-1 py-1"/, 'Estrutura')
   assert.doesNotMatch(linha, /data-coluna="acoes"|<Pencil|<Trash2|pedirExclusao/, 'M-551 + M-579: sem lápis e lixeira na linha')
   // M-323: a caixinha de 16px na cor do tema, pelo valor (nunca pelo nome); "—" sem valor; travada
   // para quem não é administrador e enquanto grava; sem dica (title).
@@ -361,6 +365,13 @@ const script = descriptor.scriptSetup.content
     const iNomeCampo = tpl.indexOf('data-campo="cadastro-nome"')
     assert.ok(iCidade > iNomeCampo, 'Nome | Cidade')
     assert.ok(iCidade < tpl.indexOf('data-campo="cadastro-margem"'), 'logo embaixo do Nome')
+    // M-869: o Fornecedor embaixo da Cidade — uma lista (não se digita nome), com a opção vazia.
+    const iForn = tpl.indexOf('data-campo="cadastro-fornecedor"')
+    assert.ok(iForn > iCidade && iForn < tpl.indexOf('data-campo="cadastro-margem"'), 'Cidade | Fornecedor')
+    const blocoF = tpl.slice(tpl.lastIndexOf('<label', iForn), tpl.indexOf('</label>', iForn))
+    assert.match(blocoF, /<label v-if="cadComFornecedor" class="block text-xs text-muted-foreground">\s*Fornecedor\s*<select\s+v-model="cadFornecedor"/)
+    assert.match(blocoF, /<option value="">— sem fornecedor —<\/option>\s*<option v-for="f in fornecedoresDoCampo" :key="f\.id" :value="f\.id">\{\{ f\.nome \}\}<\/option>/)
+    assert.doesNotMatch(blocoF, /<input/, 'sem nome digitado')
     const bloco = tpl.slice(tpl.lastIndexOf('<label', iCidade), tpl.indexOf('</label>', iCidade))
     assert.match(bloco, /<label v-if="cadComCidade" class="block text-xs text-muted-foreground">\s*Cidade\s*<input/, 'sem asterisco')
     assert.match(bloco, /v-model="cadCidade"\s+type="text"\s+maxlength="60"/)
@@ -390,7 +401,7 @@ const script = descriptor.scriptSetup.content
   assert.doesNotMatch(tpl, /data-campo="cadastro-tabela|cadTabela|tabelasDoMenu/, 'saiu o menu Tabela')
   assert.match(tpl, /<template v-if="cadEhVenda">\s*<label v-if="cadEditando"[\s\S]{0,80}Centro de custo[\s\S]{0,80}:value="cadEditando\.centro_custo \|\| '—'"[\s\S]{0,60}disabled[\s\S]{0,200}data-campo="cadastro-centro-fixo"/)
   assert.match(tpl, /<label v-else[\s\S]{0,80}Centro de custo[\s\S]{0,60}<select[\s\S]{0,40}v-model="cadCentro"[\s\S]{0,200}data-campo="cadastro-centro"[\s\S]{0,80}— escolha —[\s\S]{0,80}v-for="r in centrosDoMenu"[^>]*>\{\{ r\.nome \}\}/)
-  assert.match(tpl, /<\/template>\s*<label v-else[\s\S]{0,80}Tipo[\s\S]{0,60}<select[\s\S]{0,40}v-model="cadTipo"[\s\S]{0,200}data-campo="cadastro-tipo"[\s\S]{0,60}v-for="t in tiposDaJanela"/)
+  assert.match(tpl, /<\/template>\s*<label v-else[\s\S]{0,80}Tipo[\s\S]{0,60}<select[\s\S]{0,40}v-model="cadTipo"[\s\S]{0,200}data-campo="cadastro-tipo"\s+@change="lerFornecedores"[\s\S]{0,60}v-for="t in tiposDaJanela"/)
   // M-208: o exemplo do Nome segue o tipo da janela.
   assert.match(tpl, /:placeholder="exemploNome"\s+class="[^"]*"\s+data-campo="cadastro-nome"/)
   assert.match(script, /if \(cadEhVenda\.value\) return 'ex\.: Acessórios'[\s\S]{0,80}return 'ex\.: Kit 1'[\s\S]{0,80}return 'ex\.: M1 Listrada'\s*return 'ex\.: \.sp ou Celular'/)
@@ -430,6 +441,7 @@ const factory = new AsyncFunction(
     margemNoServidor, abaComMargem, margemSalvando, margemTravada, alternarMargem,
     cadMargem, cadMargemInicial, cadComMargem, fecharCadastro,
     tagComCidade, abaComCidade, cadComCidade, cadCidade,
+    tagComFornecedor, abaComFornecedor, cadComFornecedor, cadFornecedor, fornecedoresDoCampo,
   }`,
 )
 
@@ -1851,6 +1863,82 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
         ['Nome', 'Cidade'],
         ['.cd', 'Saltinho'], ['.ci', '—'], ['.dv', '—'], ['.pi', '—'], ['.ra', '—'], ['.sp', SBC],
       ])
+    }
+
+    // M-869: o Fornecedor da Tag de envio. Sem `tag_com_fornecedor` (servidor antigo), nada muda:
+    // é o que todos os blocos acima provam. Com ele: Nome | Cidade | Fornecedor, o Excel ganha a
+    // coluna, a janela lê a lista, e o Salvar manda o fornecedor só quando mudou (vazio vai null).
+    {
+      const FORN = [{ id: 'f1', nome: 'mega' }, { id: 'f2', nome: 'Armazém Sul' }]
+      const comFornecedor = (extra = {}) => ({
+        'GET /api/produto-cadastros': () => Promise.resolve({
+          tipos: TIPOS,
+          cadastros: [
+            ...CADS.filter((c) => c.tipo_chave !== 'tag_envio'),
+            ...TAGS6.map(([id, nome, cidade]) => cad(id, 't2', 'Tag de envio', 'tag_envio', nome, {
+              cidade,
+              fornecedor_id: nome === '.cd' ? 'f1' : null,
+              fornecedor_nome: nome === '.cd' ? 'mega' : null,
+            })),
+          ],
+          centros_custo: CENTROS,
+          tag_com_cidade: true,
+          tag_com_fornecedor: true,
+        }),
+        'GET /api/produto-cadastros/fornecedores': () => Promise.resolve(FORN),
+        ...extra,
+      })
+      const leituras = (calls) => calls.filter((c) => c.url === '/api/produto-cadastros/fornecedores')
+      for (const [rota, , chave] of SUBABAS) {
+        const { p, calls } = await pagina({ aba: rota, respostas: comFornecedor() })
+        const ehTag = chave === 'tag_envio'
+        assert.equal(p.abaComFornecedor.value, ehTag, rota)
+        if (!ehTag) assert.ok(!p.linhasExcel()[0].includes('Fornecedor'), `${rota}: Excel sem a coluna`)
+        p.abrirCadastro()
+        await new Promise((r) => setTimeout(r, 0))
+        assert.equal(p.cadComFornecedor.value, ehTag, `${rota}: o campo só na Tag de envio`)
+        assert.equal(leituras(calls).length, ehTag ? 1 : 0, `${rota}: a lista só é lida na Tag de envio`)
+      }
+      const { p, calls } = await pagina({ aba: 'tag-envio', respostas: comFornecedor() })
+      assert.equal(p.colunas.value, 4, 'Seleção | Nome | Cidade | Fornecedor')
+      assert.deepEqual(p.linhasExcel(), [
+        ['Nome', 'Cidade', 'Fornecedor'],
+        ['.cd', 'Saltinho', 'mega'], ['.ci', '—', '—'], ['.dv', '—', '—'], ['.pi', '—', '—'], ['.ra', '—', '—'], ['.sp', SBC, '—'],
+      ])
+      const linha = (id) => p.cadastros.value.find((c) => c.id === id)
+      // Novo: vazio; escolhido, vai o id; sem escolher, o POST de sempre.
+      p.abrirCadastro()
+      await new Promise((r) => setTimeout(r, 0))
+      assert.equal(p.cadFornecedor.value, '')
+      assert.deepEqual(p.fornecedoresDoCampo.value.map((f) => f.nome), ['Armazém Sul', 'mega'], 'de A a Z')
+      p.cadNome.value = '.sa'
+      p.cadFornecedor.value = 'f2'
+      await p.salvarCadastro()
+      assert.deepEqual(posts(calls).at(-1).body, { tipo_id: 't2', nome: '.sa', fornecedor_id: 'f2' })
+      p.abrirCadastro()
+      p.cadNome.value = '.us'
+      await p.salvarCadastro()
+      assert.deepEqual(posts(calls).at(-1).body, { tipo_id: 't2', nome: '.us' })
+      // Lápis: abre com o da linha; sem mexer, não vai; trocar manda o id; esvaziar manda null.
+      p.abrirCadastro(linha('g1'))
+      assert.equal(p.cadFornecedor.value, 'f1')
+      await p.salvarCadastro()
+      assert.deepEqual(patches(calls).at(-1).body, { tipo_id: 't2', nome: '.cd', confirmar: false })
+      p.abrirCadastro(linha('g1'))
+      p.cadFornecedor.value = 'f2'
+      await p.salvarCadastro()
+      assert.deepEqual(patches(calls).at(-1).body, { tipo_id: 't2', nome: '.cd', confirmar: false, fornecedor_id: 'f2' })
+      p.abrirCadastro(linha('g1'))
+      p.cadFornecedor.value = ''
+      await p.salvarCadastro()
+      assert.deepEqual(patches(calls).at(-1).body, { tipo_id: 't2', nome: '.cd', confirmar: false, fornecedor_id: null })
+      // O fornecedor da linha que saiu do cadastro Financeiro continua na lista da janela.
+      linha('g2').fornecedor_id = 'f9'
+      linha('g2').fornecedor_nome = 'antigo'
+      p.abrirCadastro(linha('g2'))
+      await new Promise((r) => setTimeout(r, 0))
+      assert.deepEqual(p.fornecedoresDoCampo.value.map((f) => f.nome), ['antigo', 'Armazém Sul', 'mega'])
+      // Na tela: a coluna depois da Cidade.
     }
 
     // Novo cadastro: o campo vazio; preenchido, vai sem os espaços das pontas; vazio (ou só

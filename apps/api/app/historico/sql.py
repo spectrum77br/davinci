@@ -189,7 +189,11 @@ EXCLUIDAS = re.compile(
     r"|bancos$"
     # O que as regras de prioridade mudariam em cada pedido (0555, 03/12/2026): escrito pelo robô da
     # prioridade a cada rodada. As regras (`produto_prioridade_regras`), de pessoas, ficam COM.
-    r"|prioridade_regras_registro$)"
+    r"|prioridade_regras_registro$"
+    # O que a Conferência do Estoque já pagou (0647, M-870): uma linha por armazém × pedido — um
+    # lançamento de 5 dias são ~500 linhas de uma vez, e a própria linha já diz quem lançou e
+    # quando. A conta a pagar gerada (`financeiro_contas`) continua COM o gatilho.
+    r"|conferencia_pagamentos$)"
     r"|(_bak|bkp|backup)",
     re.I,
 )

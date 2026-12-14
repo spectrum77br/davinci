@@ -142,6 +142,25 @@ class ProdutoTagCidade(TimestampMixin, Base):
     cidade: Mapped[str] = mapped_column(String(CIDADE_MAX), nullable=False)
 
 
+class ProdutoTagFornecedor(TimestampMixin, Base):
+    """M-869 (migration 0646): o Fornecedor de uma Tag de envio (.cd → mega), de Cadastros ›
+    Financeiro › Fornecedor. Tabela à parte, como a da Cidade. O fornecedor excluído deixa a tag
+    sem fornecedor (SET NULL), sem erro."""
+
+    __tablename__ = "produto_tag_fornecedores"
+
+    produto_cadastro_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("produto_cadastros.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    fornecedor_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("financeiro_agentes.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+
 class ProdutoComposicaoTexto(TimestampMixin, Base):
     """M-741 (migration 0603): o "Texto na descrição" de uma Composição (Kit 7 → "+ Óculos"), que
     vai no fim da Descrição do kit criado sozinho pelo Incluir › Novo produto. Só no banco (nenhuma

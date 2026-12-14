@@ -300,6 +300,7 @@ from app.models.nf import (
     NfNota,
 )
 from app.models.configuracao_segura import ConfiguracaoSegura
+from app.models.conferencia_pagamento import ConferenciaPagamento  # M-870
 from app.models.melhor_envio import MelhorEnvioEnvio, MelhorEnvioRemetente
 from app.models.conciliacao import (
     ConciliacaoDia,
@@ -369,6 +370,7 @@ from app.models.produto_cadastro import (
     ProdutoCadastroTipo,
     ProdutoComposicaoTexto,
     ProdutoTagCidade,
+    ProdutoTagFornecedor,
 )
 from app.models.produto_copia import ProdutoCopia
 from app.models.produto_regras import (
@@ -651,6 +653,7 @@ __all__ = [
     "ConciliacaoRateioOrigem",
     "ConciliacaoRateioParte",
     "ConciliacaoSync",
+    "ConferenciaPagamento",
     "ConfiguracaoSegura",
     "MelhorEnvioEnvio",
     "MelhorEnvioRemetente",
@@ -676,6 +679,7 @@ __all__ = [
     "ProdutoCadastroTipo",
     "ProdutoComposicaoTexto",
     "ProdutoTagCidade",
+    "ProdutoTagFornecedor",
     "ProdutoCondicaoEspecial",
     "ProdutoMidia",
     "ProdutoPrioridadeRegra",

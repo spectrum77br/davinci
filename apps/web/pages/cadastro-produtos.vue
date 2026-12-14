@@ -101,6 +101,10 @@
 // M-361 (03/12/2026): na Tag de envio, "Cidade" (de onde a tag sai) na tabela, no Excel, no Novo
 // cadastro e no lápis. Só com `tag_com_cidade` na lista (a tabela já no banco); sem ele, tudo como
 // antes.
+// M-869 (14/12/2026): na Tag de envio, "Fornecedor" depois da Cidade (o fornecedor do armazém, para
+// a conta a pagar da Estoque › Conferência) na tabela, no Excel, no Novo cadastro e no lápis. O
+// campo é uma lista só com os fornecedores de Cadastros › Financeiro › Fornecedor (A–Z, com a opção
+// vazia; sem nome digitado). Só com `tag_com_fornecedor` na lista; sem ele, tudo como antes.
 // M-413 (Harry 03/12/2026): o topo é o de Cadastros (components/CadastrosTopo.vue): título
 // "Cadastros", as duas fileiras e a barra Layout | Excel | Atualizar | + Novo cadastro, da esquerda
 // (Atualizar e Novo cadastro cheios na cor do tema; o menu do Layout abre alinhado à esquerda do
@@ -170,7 +174,11 @@ type Cadastro = {
   obedece_margem_minima?: boolean | null
   // M-361: só na Tag de envio ("Saltinho"; null sem cidade).
   cidade?: string | null
+  // M-869: só na Tag de envio (o fornecedor do armazém; null sem fornecedor).
+  fornecedor_id?: string | null
+  fornecedor_nome?: string | null
 }
+type Fornecedor = { id: string; nome: string }
 type Centro = { id: string; nome: string; aceita_categoria?: boolean; tabela?: string | null }
 type Uso = {
   regra: string | null
@@ -235,6 +243,10 @@ const cadastros = ref<Cadastro[]>([])
 const centros = ref<Centro[]>([])
 // M-361: o servidor já guarda a Cidade da Tag de envio? (`tag_com_cidade` na lista)
 const tagComCidade = ref(false)
+// M-869: o servidor já guarda o Fornecedor da Tag de envio? (`tag_com_fornecedor` na lista) E a
+// lista do campo (GET /api/produto-cadastros/fornecedores; lida ao abrir a janela da Tag de envio).
+const tagComFornecedor = ref(false)
+const fornecedores = ref<Fornecedor[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
 
@@ -250,13 +262,18 @@ async function load() {
   loading.value = true
   error.value = null
   try {
-    const r = await api<{ tipos: Tipo[]; cadastros: Cadastro[]; centros_custo?: Centro[]; tag_com_cidade?: boolean }>(
-      '/api/produto-cadastros',
-    )
+    const r = await api<{
+      tipos: Tipo[]
+      cadastros: Cadastro[]
+      centros_custo?: Centro[]
+      tag_com_cidade?: boolean
+      tag_com_fornecedor?: boolean
+    }>('/api/produto-cadastros')
     tipos.value = r.tipos
     cadastros.value = r.cadastros
     centros.value = r.centros_custo ?? []
     tagComCidade.value = r.tag_com_cidade === true
+    tagComFornecedor.value = r.tag_com_fornecedor === true
   } catch (e: any) {
     error.value = msgErro(e)
   } finally {
@@ -286,6 +303,8 @@ const margemNoServidor = computed(() =>
 const abaComMargem = computed(() => abaEhVenda.value && margemNoServidor.value)
 // M-361: a coluna "Cidade", só na Tag de envio (e só com o servidor que já guarda a cidade).
 const abaComCidade = computed(() => chaveDaAba.value === CHAVE_TAG_ENVIO && tagComCidade.value)
+// M-869: a coluna "Fornecedor", depois da Cidade, só na Tag de envio.
+const abaComFornecedor = computed(() => chaveDaAba.value === CHAVE_TAG_ENVIO && tagComFornecedor.value)
 // M-551: as seis sub-abas que incluem e excluem como Estoque › Produtos (todas menos a Categoria de
 // venda) e o que cada uma passa à peça de seleção: o contador ("8 categorias · 0 selecionadas";
 // "16 modelos · 0 selecionados") e a palavra da frase da janela ("Cor em uso por algum produto…").
@@ -315,6 +334,7 @@ const colunas = computed(
     (abaComCentro.value ? 1 : 0) +
     1 +
     (abaComCidade.value ? 1 : 0) +
+    (abaComFornecedor.value ? 1 : 0) +
     (abaComEstrutura.value ? 1 : 0) +
     (abaComMargem.value ? 1 : 0),
 )
@@ -374,10 +394,13 @@ function linhasExcel(): string[][] {
   const margem = abaComMargem.value
   // M-361: "Cidade" depois do Nome, na Tag de envio ("—" vazia).
   const cidade = abaComCidade.value
+  // M-869: "Fornecedor" depois da Cidade, na Tag de envio ("—" vazio).
+  const fornecedor = abaComFornecedor.value
   const cabecalho = [
     ...(centro ? ['Centro de custo'] : []),
     'Nome',
     ...(cidade ? ['Cidade'] : []),
+    ...(fornecedor ? ['Fornecedor'] : []),
     ...(margem ? ['Obedece a margem mínima'] : []),
     ...(estrutura ? ['Estrutura'] : []),
   ]
@@ -387,6 +410,7 @@ function linhasExcel(): string[][] {
       ...(centro ? [c.centro_custo || '—'] : []),
       nome(c),
       ...(cidade ? [c.cidade || '—'] : []),
+      ...(fornecedor ? [c.fornecedor_nome || '—'] : []),
       ...(margem ? [textoMargem(c)] : []),
       ...(estrutura ? [c.estrutura || '—'] : []),
     ]),
@@ -510,6 +534,7 @@ const cadCentro = ref('') // Categoria de venda nova: o id do centro de custo es
 const cadNome = ref('')
 const cadEstrutura = ref('') // M-208: a Estrutura da Composição ("+a001")
 const cadCidade = ref('') // M-361: a Cidade da Tag de envio ("Saltinho")
+const cadFornecedor = ref('') // M-869: o id do Fornecedor da Tag de envio ('' = sem fornecedor)
 // M-323: a caixinha "Obedece a margem mínima" do lápis da Categoria de venda e o valor da linha ao
 // abrir a janela (o Salvar manda só o que mudou).
 const cadMargem = ref(true)
@@ -554,6 +579,32 @@ const cadComCidade = computed(
 )
 // M-361: a Cidade digitada sem os espaços das pontas; vazia → null (sem cidade).
 const cidadeDigitada = () => cadCidade.value.trim() || null
+// M-869: o Tipo escolhido na janela é Tag de envio, com o servidor que já guarda o fornecedor? (o
+// campo Fornecedor) E o escolhido ('' → null, sem fornecedor).
+const cadComFornecedor = computed(
+  () => tagComFornecedor.value && tipos.value.find((t) => t.id === cadTipo.value)?.chave === CHAVE_TAG_ENVIO,
+)
+const fornecedorEscolhido = () => cadFornecedor.value || null
+// A lista do campo: lida a cada abertura da janela (o cadastro Financeiro pode ter mudado). O
+// fornecedor da linha que saiu da lista continua aparecendo, para não sumir da janela.
+const fornecedoresDoCampo = computed(() => {
+  const lista = [...fornecedores.value]
+  const c = cadEditando.value
+  if (c?.fornecedor_id && !lista.some((f) => f.id === c.fornecedor_id)) {
+    lista.push({ id: c.fornecedor_id, nome: c.fornecedor_nome || '—' })
+  }
+  return lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' }))
+})
+// Chamada ao abrir a janela e quando o Tipo muda nela (o lápis pode trocar o Tipo para Tag de
+// envio com a janela já aberta).
+async function lerFornecedores() {
+  if (!cadComFornecedor.value) return
+  try {
+    fornecedores.value = await api<Fornecedor[]>('/api/produto-cadastros/fornecedores')
+  } catch (e: any) {
+    cadErro.value = `Não foi possível ler os fornecedores: ${msgErro(e)}`
+  }
+}
 // M-203: o Tipo da janela. No lápis de um cadastro sem centro, sem "Categoria" (nem, desde a
 // M-208, "Composição" e "Modelo"): esses tipos têm centro de custo e o lápis não escolhe centro
 // (o servidor recusa com "Escolha o centro de custo."), como a Categoria de venda, que também não
@@ -584,11 +635,14 @@ function abrirCadastro(c: Cadastro | null = null) {
   cadNome.value = c?.nome ?? ''
   cadEstrutura.value = c?.estrutura ?? ''
   cadCidade.value = c?.cidade ?? ''
+  cadFornecedor.value = c?.fornecedor_id ?? ''
   // M-323: Novo cadastro sempre marcada; lápis, o valor da linha.
   cadMargem.value = c ? c.obedece_margem_minima === true : true
   cadMargemInicial.value = cadMargem.value
   cadErro.value = null
   cadAviso.value = null
+  // M-869: a lista do campo Fornecedor, só na janela da Tag de envio.
+  void lerFornecedores()
 }
 
 function fecharCadastro() {
@@ -643,6 +697,10 @@ async function salvarCadastro(confirmar = false) {
       if (cadEhComposicao.value) body.estrutura = cadEstrutura.value
       // M-361: a Cidade da Tag de envio só quando mudou (vazia vai null e apaga).
       if (cadComCidade.value && cidadeDigitada() !== (cadEditando.value.cidade ?? null)) body.cidade = cidadeDigitada()
+      // M-869: o Fornecedor da Tag de envio só quando mudou (vazio vai null e tira).
+      if (cadComFornecedor.value && fornecedorEscolhido() !== (cadEditando.value.fornecedor_id ?? null)) {
+        body.fornecedor_id = fornecedorEscolhido()
+      }
       await api(`/api/produto-cadastros/${cadEditando.value.id}`, { method: 'PATCH', body })
     } else {
       // M-203: a Categoria vai com o centro de custo escolhido. M-208: a Composição e o Modelo
@@ -652,6 +710,8 @@ async function salvarCadastro(confirmar = false) {
       if (cadEhComposicao.value) body.estrutura = cadEstrutura.value
       // M-361: a Tag de envio só leva a Cidade preenchida (sem ela, o POST de sempre).
       if (cadComCidade.value && cidadeDigitada()) body.cidade = cidadeDigitada()
+      // M-869: e o Fornecedor escolhido.
+      if (cadComFornecedor.value && fornecedorEscolhido()) body.fornecedor_id = fornecedorEscolhido()
       await api('/api/produto-cadastros', { method: 'POST', body })
     }
     fecharCadastro()
@@ -996,6 +1056,8 @@ async function confirmarExclusao() {
             >Nome</th>
             <!-- M-361: só na Tag de envio, no centro (11px/700 da .tabela-padrao). -->
             <th v-if="abaComCidade" class="h-6 px-1 py-0 align-middle whitespace-nowrap">Cidade</th>
+            <!-- M-869: só na Tag de envio, depois da Cidade. -->
+            <th v-if="abaComFornecedor" class="h-6 px-1 py-0 align-middle whitespace-nowrap">Fornecedor</th>
             <!-- M-323: só na Categoria de venda, 190px, no centro, numa linha só. -->
             <th v-if="abaComMargem" class="h-6 px-1 py-0 align-middle whitespace-nowrap w-[190px]">Obedece a margem mínima</th>
             <th v-if="abaComEstrutura" class="h-6 px-1 py-0 align-middle whitespace-nowrap">Estrutura</th>
@@ -1045,6 +1107,8 @@ async function confirmarExclusao() {
             </td>
             <!-- M-361: a Cidade da Tag de envio 12px/400 no centro ("—" vazia). -->
             <td v-if="abaComCidade" class="px-1 py-1" data-coluna="cidade">{{ c.cidade || '—' }}</td>
+            <!-- M-869: o Fornecedor da Tag de envio ("—" vazio). -->
+            <td v-if="abaComFornecedor" class="px-1 py-1" data-coluna="fornecedor">{{ c.fornecedor_nome || '—' }}</td>
             <!-- M-323: caixinha de 16px na cor do tema (inativa também); "—" sem valor. Só o
                  administrador altera e, enquanto uma grava, a coluna toda fica travada. -->
             <td v-if="abaComMargem" class="px-1 py-1" data-coluna="margem-minima" @click.stop>
@@ -1115,6 +1179,7 @@ async function confirmarExclusao() {
             class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground disabled:opacity-60"
             :disabled="!!cadEditando && cadTemCentro"
             data-campo="cadastro-tipo"
+            @change="lerFornecedores"
           >
             <option v-for="t in tiposDaJanela" :key="t.id" :value="t.id">{{ t.nome }}</option>
           </select>
@@ -1168,6 +1233,19 @@ async function confirmarExclusao() {
             data-campo="cadastro-cidade"
             @keydown.enter="salvarCadastro(false)"
           />
+        </label>
+        <!-- M-869: só na Tag de envio, embaixo da Cidade: uma lista com os fornecedores de
+             Cadastros › Financeiro › Fornecedor (A–Z) e a opção vazia; não se digita nome. -->
+        <label v-if="cadComFornecedor" class="block text-xs text-muted-foreground">
+          Fornecedor
+          <select
+            v-model="cadFornecedor"
+            class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground"
+            data-campo="cadastro-fornecedor"
+          >
+            <option value="">— sem fornecedor —</option>
+            <option v-for="f in fornecedoresDoCampo" :key="f.id" :value="f.id">{{ f.nome }}</option>
+          </select>
         </label>
         <!-- M-323: "Obedece a margem mínima" da Categoria de venda. Novo cadastro: marcada e travada
              (o POST não muda). Lápis: destravada, com o valor da linha. -->

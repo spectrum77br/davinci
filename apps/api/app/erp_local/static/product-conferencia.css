@@ -9,3 +9,24 @@
 /* A linha Total: em negrito, centralizada, 40px, com o traço em cima. */
 .conf-grid>tfoot>tr{height:40px}
 .conf-grid>tfoot>tr>td{padding:8px 6px;border:0;border-top:1px solid rgb(229,231,235);background:#fff;font-size:12px;font-weight:700;line-height:16px;color:rgb(15,23,41);text-align:center;vertical-align:middle;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* M-871 (14/12/2026): a coluna Financeiro, a última — a caixinha de 16px na cor do tema (desligada no dia sem
+   pedido) ou a data do lançamento; no centro, como os armazéns. */
+.conf-grid td.conf-fin input[type=checkbox]{width:16px;height:16px;min-height:16px;margin:0;padding:0;vertical-align:middle;accent-color:var(--tema-caixa);cursor:pointer}
+.conf-grid td.conf-fin input[type=checkbox]:disabled{opacity:.45;cursor:not-allowed}
+.conf-grid td.conf-fin span{cursor:help}
+/* A janela "Financeiro": o visual da "Finalizar manutenção" (pm-fin-*, bling-layout.css); aqui, só o que é dela — a
+   linha da regra com o botão "Salvar regra", o campo do valor de envio (88px, à direita) e a linha de total. */
+.product-supplier-dialog.pm-fin-dialog.conf-fin-dialog{width:min(760px,calc(100vw - 48px))}
+.pm-fin-dialog.conf-fin-dialog .pm-fin-campos{grid-template-columns:minmax(0,220px)}
+.pm-fin-dialog.conf-fin-dialog .conf-fin-regra{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.pm-fin-dialog.conf-fin-dialog .conf-fin-regra-msg{color:rgb(107,114,128)}
+.pm-fin-dialog.conf-fin-dialog .pm-fin-botao{display:inline-flex;align-items:center;justify-content:center;height:24px;min-height:24px;margin:0;padding:0 8px;border:1px solid rgb(229,231,235);border-radius:6px;background:#fff;color:rgb(15,23,41);box-shadow:none;font:inherit;font-size:12px;font-weight:500;line-height:16px;white-space:nowrap}
+.pm-fin-dialog.conf-fin-dialog .pm-fin-botao:hover{background:rgb(243,244,246);filter:none}
+.pm-fin-dialog.conf-fin-dialog .pm-fin-botao:disabled{opacity:.5;cursor:not-allowed}
+.pm-fin-dialog.conf-fin-dialog .conf-fin-tabela td{vertical-align:middle}
+.pm-fin-dialog.conf-fin-dialog .conf-fin-tabela tfoot td{font-weight:600;border-bottom:0}
+.pm-fin-dialog.conf-fin-dialog .conf-fin-falta{color:rgb(146,64,14)}
+.pm-fin-dialog.conf-fin-dialog .conf-fin-envio{width:88px;height:28px;min-height:28px;margin:0;padding:0 8px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;line-height:16px;text-align:right;font-variant-numeric:tabular-nums;box-shadow:none}
+.pm-fin-dialog.conf-fin-dialog .conf-fin-envio.is-invalido{border-color:rgb(220,38,38)}
+.pm-fin-dialog.conf-fin-dialog .lst-link{display:inline;height:auto;min-height:0;margin:0;padding:0;border:0;border-radius:0;background:none;color:var(--tema-forte);font:inherit;font-weight:500;box-shadow:none;cursor:pointer}
+.pm-fin-dialog.conf-fin-dialog .lst-link:hover{text-decoration:underline;filter:none}

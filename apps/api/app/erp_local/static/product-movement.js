@@ -84,11 +84,14 @@ const movNaTela=()=>typeof page!=='undefined'&&page==='products'&&!editingProduc
 // (50px cada) e o Total, o 64px dele. M-627 (07/12/2026): depois do Código, o Centro de custo e a categoria do
 // produto. Quem já tinha colunas guardadas também as vê: a chave guarda todas as colunas (movColunasMarcar), então
 // a que não está nela nunca foi vista e entra à vista; na ordem guardada, entra logo depois do Código (ordemLista).
+// M-872 (14/12/2026): a última, depois de Conferido, a "Financeiro" — o dia em que a Conferência gerou o pagamento dos
+// pedidos conferidos do código no período (services/conferencia_financeiro.py, pela rota desta lista).
 const movColunas=[
  ['produto_modelo','Produto modelo','Produto modelo',118],['cor','Cor','Cor',88],['condicao','Condição','Condição',88],['code','Código (SKU)','Código',104],
  ['centro_custo','Centro de custo','Centro de custo',110],['categoria','Produto categoria','Produto categoria',110],
  ['estoque','Estoque','Estoque',64],['entrada','Entrada','Entrada',68],['saida','Saída','Saída',68],['saldo','Saldo','Saldo',68],['reserva','Reserva','Reserva',68],
  ['pedidos_enviados','Pedidos enviados','Pedidos enviados',80],['pedidos_conferidos','Pedidos conferidos','Pedidos conferidos',80],['conferido','Conferido','Conferido',80],
+ ['financeiro','Financeiro','Financeiro',80],
 ].map(([key,label,head,width])=>({key,label,head,width}));
 // M-468 (04/12/2026): a ordem é a da pessoa (app.js, ordemLista), arrastando a linha no Layout; a de fábrica é esta.
 // Estoque leva as tags, que só trocam entre si; a Descrição e o Total ficam parados.
@@ -141,13 +144,18 @@ function movListaDe(d,...nomes){
 // M-386 (03/12/2026): os números de pedido das saídas do código. Resposta sem o campo: null, e a célula fica vazia
 // (o "—" é só do zero).
 const movPedidos=v=>Array.isArray(v)?[...new Set(v.map(movTexto))].filter(Boolean):null;
+// M-872: os dias (AAAA-MM-DD, o mais antigo primeiro) em que a Conferência gerou o pagamento dos pedidos conferidos do
+// código. Resposta sem o campo (servidor de antes): null, e a célula fica vazia (o "—" é de quem não tem pagamento).
+const movFinanceiro=r=>Array.isArray(r?.financeiro_datas)?[...new Set(r.financeiro_datas.map(movTexto))].filter(dataDiaExiste).sort():r&&r.financeiro!==undefined?[movTexto(r.financeiro)].filter(dataDiaExiste):null;
+// "a", "a e b", "a, b e c".
+const movListaE=l=>l.length>1?`${l.slice(0,-1).join(', ')} e ${l.at(-1)}`:l[0]||'';
 function movLinha(r){
  const sku=movTexto(r?.sku);
  return {sku,numero:movTexto(r?.numero)||sku,tag_envio:movTexto(r?.tag_envio),condicao:movTexto(r?.condicao),
   nome:movTexto(r?.nome),descricao:movTexto(r?.descricao)||movTexto(r?.nome),titulo_limpo:movTexto(r?.titulo_limpo)||movTexto(r?.descricao)||movTexto(r?.nome),produto_modelo:movTexto(r?.produto_modelo),
   produto_modelo_fabricante:movTexto(r?.produto_modelo_fabricante),cor:movTexto(r?.cor),categoria:movTexto(r?.categoria),centro_custo:movTexto(r?.centro_custo),situacao:movTexto(r?.situacao),
   entrada:Math.abs(movNum(r?.entrada)),saida:Math.abs(movNum(r?.saida)),saldo:movNum(r?.saldo),reserva:movNum(r?.reserva),
-  pedidos_enviados:movPedidos(r?.pedidos_enviados),pedidos_conferidos:movPedidos(r?.pedidos_conferidos),conferido:r?.conferido===true};
+  pedidos_enviados:movPedidos(r?.pedidos_enviados),pedidos_conferidos:movPedidos(r?.pedidos_conferidos),conferido:r?.conferido===true,financeiro:movFinanceiro(r)};
 }
 // Por Código, com o número na ordem (b001.8 antes de b001.12).
 const movOrdem=(a,b)=>a.sku.localeCompare(b.sku,'pt-BR',{numeric:true})||(a.sku<b.sku?-1:a.sku>b.sku?1:0);
@@ -166,6 +174,8 @@ function movProduto(chave,codigos){
  for(const k of MOV_NUMEROS)l[k]=codigos.reduce((soma,r)=>soma+r[k],0);
  // M-386: o pedido que saiu por duas tags do produto está uma vez só.
  for(const k of MOV_PEDIDOS)l[k]=codigos.every(r=>r[k])?[...new Set(codigos.flatMap(r=>r[k]))]:null;
+ // M-872: os dias de pagamento dos códigos da linha, sem repetir.
+ l.financeiro=codigos.every(r=>r.financeiro)?[...new Set(codigos.flatMap(r=>r.financeiro))].sort():null;
  return l;
 }
 // O Código da linha: o número, com as letras como o código as escreve.
@@ -414,8 +424,16 @@ function movCelula(c,l){
   case 'reserva':return `<td class="${cls}">${r.reserva?qty(r.reserva):MOV_TRACO}</td>`;
   case 'pedidos_enviados':case 'pedidos_conferidos':return `<td class="${cls}">${r[c.key]?r[c.key].length?qty(r[c.key].length):MOV_TRACO:''}</td>`;
   case 'conferido':return movConferidoCelula(l,cls);
+  case 'financeiro':return movFinanceiroCelula(r.financeiro,cls);
  }
  return '<td></td>';
+}
+// M-872: a data dd/mm em que a Conferência gerou o pagamento (vários dias: o mais novo, todos na dica, por inteiro);
+// sem pedido conferido pago no período, "—".
+function movFinanceiroCelula(datas,cls){
+ if(!datas)return `<td class="${cls}"></td>`;
+ if(!datas.length)return `<td class="${cls}">${MOV_TRACO}</td>`;
+ return `<td class="${cls} mov-financeiro" title="${esc(`Pagamento gerado em ${movListaE(datas.map(dataDiaBr))}`)}">${esc(dataDiaBr(datas.at(-1)).slice(0,5))}</td>`;
 }
 const movLinhaHtml=(l,cols)=>`<tr data-mov-row="${esc(l.chave)}"${movQuadro&&movCodigo(l)?.sku===movQuadro.sku?' class="is-open"':''}><td class="mov-desc desc-inteira"${l.nome&&l.nome!==l.descricao?` title="${esc(l.nome)}"`:''}>${esc(l.descricao||MOV_TRACO)}</td>${cols.map(c=>movCelula(c,l)).join('')}</tr>`;
 // M-383: com o Estoque à vista, dois andares de 24px ("Estoque" em cima das tags e do Total); os outros
@@ -624,7 +642,8 @@ document.addEventListener('scroll',e=>{const t=e.target;if(t&&t.nodeType===1&&t.
 // M-389 (03/12/2026): uma linha por produto, como a tela, sempre pelo total dela (nunca a tag clicada); cada tag de
 // envio à vista é uma coluna. Número sai como número, e o "—" deles, 0.
 function movExcelColunas(c){
- const valor=l=>c.key==='code'?movNumeroTexto(l):c.key==='conferido'?(l.conferido?'Sim':'Não'):MOV_PEDIDOS.includes(c.key)?l[c.key]?.length:l[c.key];
+ // M-872: a Financeiro sai com a data inteira (a mais nova) ou "—" (resposta sem o campo: vazia, como na tela).
+ const valor=l=>c.key==='code'?movNumeroTexto(l):c.key==='conferido'?(l.conferido?'Sim':'Não'):c.key==='financeiro'?(l.financeiro?l.financeiro.length?dataDiaBr(l.financeiro.at(-1)):MOV_TRACO:''):MOV_PEDIDOS.includes(c.key)?l[c.key]?.length:l[c.key];
  if(c.key!=='estoque')return [{head:c.head,width:c.width,valor}];
  const tag=t=>({head:t,width:MOV_TAG_COL,valor:l=>{const r=l.codigos.find(r=>r.tag_envio===t);return r?movDisponivel(r):0;}});
  return [...movTagsVistas().map(tag),{head:'Total',width:c.width,valor:movDisponivel}];
@@ -730,7 +749,7 @@ setInterval(()=>{
 // enviados e conferidos e o contador; depois de um Conferido, é esta mesma releitura. Erro: fica o que estava,
 // sem aviso. Quem só tiver esta aba (M-258) não tem o state nem a rota leve: só relê depois do Conferido. M-628: e a
 // linha de Total, trocada inteira (ela não tem foco nem clique).
-const MOV_RELER_MS=15000,MOV_NUMEROS=['entrada','saida','saldo','reserva'],MOV_PEDIDOS=['pedidos_enviados','pedidos_conferidos'],MOV_RELIDOS=[...MOV_NUMEROS,...MOV_PEDIDOS];
+const MOV_RELER_MS=15000,MOV_NUMEROS=['entrada','saida','saldo','reserva'],MOV_PEDIDOS=['pedidos_enviados','pedidos_conferidos'],MOV_RELIDOS=[...MOV_NUMEROS,...MOV_PEDIDOS,'financeiro'];
 let movRelidoEm=-Infinity,movRelerTimer=0,movRelerSkus=new Set(),movRelerIndo=new Set(),movRelerSeq=0;
 function movSaldoMudou(skus){
  if(!movNaTela()||!movRows||!movLido||movInvalida)return;
