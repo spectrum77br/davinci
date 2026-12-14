@@ -27,7 +27,7 @@ from uuid import UUID, uuid4
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, update
 
 from app.config import get_settings
 from app.models import (
@@ -108,6 +108,8 @@ def _peca(pedido: str, entrada: datetime, fim: datetime | None = FIM, **kw) -> D
         "pedido_bling": f"9{pedido[-5:]}",
         "pedido_marketplace": pedido,
         "created_at": entrada,
+        # M-862: quando a peça entrou em Manutenção (sem isto, o modelo grava a hora de agora).
+        "manutencao_entrou_em": entrada,
     }
     if fim is not None:
         base |= {
@@ -326,6 +328,25 @@ async def test_linha_antiga_finalizada_na_devolucao_usa_a_data_da_lista(client, 
     c = (await client.post(f"{ROTA}/previa", json={"ids": [id_]})).json()
     assert c["linhas"][0]["dias"] == 3
     assert datetime.fromisoformat(c["linhas"][0]["finalizado"]) == _brt(5, 12, 9)
+
+
+async def test_dias_contam_da_entrada_em_manutencao(client, admin, db):
+    """A coluna Data da tela (M-862) é a que vale; a linha sem ela (gravada pela versão anterior
+    entre a migração e a troca do programa), o created_at."""
+    (id_,) = await _gravar(
+        db, _peca("P1", _brt(1, 10), _brt(5, 12, 9), manutencao_entrou_em=_brt(1, 12, 10))
+    )
+
+    async def dias():
+        (linha,) = (await client.post(f"{ROTA}/previa", json={"ids": [id_]})).json()["linhas"]
+        return linha["dias"], datetime.fromisoformat(linha["entrada"])
+
+    assert await dias() == (3, _brt(1, 12, 10))
+    await db.execute(
+        update(Devolution).where(Devolution.id == UUID(id_)).values(manutencao_entrou_em=None)
+    )
+    await db.commit()
+    assert await dias() == (65, _brt(1, 10))
 
 
 async def test_centro_de_custo_so_quando_e_um_so(client, admin, db, fornecedor):
