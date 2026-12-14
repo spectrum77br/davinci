@@ -129,8 +129,14 @@ export function opcoesDeEquipe(contas: readonly Pick<ContaDoResumo, 'sales_team'
     .sort((a, b) => (a === SEM_EQUIPE ? 1 : b === SEM_EQUIPE ? -1 : Number(a) - Number(b) || aZ(a, b)))
     .map((v) => ({ valor: v, rotulo: rotuloDaEquipe(v) }))
 }
-export function opcoesDeRede(redes: readonly Pick<RedeDoResumo, 'rede' | 'rede_nome'>[]): OpcaoFiltro[] {
+// O "Filtrar" das Redes sociais: as redes do cadastro de redes (GET /api/redes-sociais-cadastro, as
+// ativas: Facebook, Instagram, Shopee Vídeo, TikTok, X (Twitter), YouTube), A–Z, mais as que vierem
+// no /resumo e não estiverem nele. Sem o cadastro (quem não vê o cadastro, ou a leitura falhou), só
+// as do /resumo.
+export type RedeDoCadastro = { codigo: string; nome: string; ativo?: boolean }
+export function opcoesDeRede(redes: readonly Pick<RedeDoResumo, 'rede' | 'rede_nome'>[], cadastro: readonly RedeDoCadastro[] = []): OpcaoFiltro[] {
   const m = new Map<string, string>()
+  for (const c of cadastro) if (c?.codigo && c.ativo !== false && !m.has(c.codigo)) m.set(c.codigo, c.nome || c.codigo)
   for (const r of redes) if (r.rede && !m.has(r.rede)) m.set(r.rede, r.rede_nome || r.rede)
   return [...m].map(([valor, rotulo]) => ({ valor, rotulo })).sort((a, b) => aZ(a.rotulo, b.rotulo))
 }
@@ -510,7 +516,7 @@ const blocosMontados = computed<Bloco[]>(() => {
       semConta.sort((a, b) => aZ(a.texto, b.texto) || aZ(a.plataforma, b.plataforma))
       saida.push({ chave, titulo: 'Contas', grupos, linhas: [], semConta })
     } else if (chave === 'redes') {
-      const linhas: Linha[] = (res.redes || []).filter((x) => redePassa(x, props.layout)).map((x) => {
+      const linhas: Linha[] = (res.redes || []).filter((x) => redePassa(x, props.layout)).map((x): Linha => {
         const ids = [x.rede_social_id, ...(x.rede_social_ids || [])].filter((i): i is string => !!i)
         const ls = [...new Set(ids)].flatMap((i) => sep.porRede.get(i) || [])
         const st = statusDe(ls)
@@ -555,7 +561,7 @@ const blocosMontados = computed<Bloco[]>(() => {
       }
       saida.push({ chave, titulo: 'Sites', grupos: [], linhas, semConta: [] })
     } else if (chave === 'whatsapp') {
-      const linhas: Linha[] = (res.whatsapp || []).filter((z) => zapPassa(z, props.layout)).map((z) => {
+      const linhas: Linha[] = (res.whatsapp || []).filter((z) => zapPassa(z, props.layout)).map((z): Linha => {
         const ls = z.externo_ref ? sep.porExterno.get(z.externo_ref) || [] : []
         const st = statusDe(ls)
         const nome = (z.nome || '').trim()

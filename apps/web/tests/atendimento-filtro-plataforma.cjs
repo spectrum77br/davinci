@@ -272,7 +272,9 @@ async function principal() {
   const chips = (pagina.match(/<AtendimentoFiltroPlataforma[^>]*\/>/) || [])[0] || ''
   // Na Caixa e na Caixa Humano (09/10/2026: com os números dela; 14/10/2026:
   // na Caixa, o número do Duoke; 30/10/2026: as plataformas só de e-mail, a Netshoes).
-  assert.equal(chips, '<AtendimentoFiltroPlataforma v-if="naCaixa" v-model:filtros="filtros" :resumo="resumo" :numero="emHumano ? \'humano\' : \'nao_lidas_duoke\'" :extras="plataformasSoEmail" />')
+  // M-860 (13/12/2026): no computador, com a Caixa por origem, o menu sai (o cabeçalho novo tem
+  // Plataforma | Conta | Equipe | Layout | Arquivadas); no celular ele fica.
+  assert.equal(chips, '<AtendimentoFiltroPlataforma v-if="naCaixa" v-model:filtros="filtros" :resumo="resumo" :numero="emHumano ? \'humano\' : \'nao_lidas_duoke\'" :extras="plataformasSoEmail" :class="caixaPorOrigem ? \'lg:hidden\' : \'\'" />')
   // No bloco medido acima da Caixa (a altura da Caixa conta com ele), sem
   // classe de "só tela larga/estreita": à vista em qualquer largura.
   const iTopo = pagina.indexOf('<div ref="topoEl"')

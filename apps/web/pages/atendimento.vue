@@ -1194,7 +1194,7 @@ watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
     <div v-if="caixaPorOrigem" class="hidden lg:block">
       <AtendimentoCaixaFiltros v-model:layout="caixaLayout" :resumo="resumo" :ordem="caixaOrdem" />
     </div>
-    <AtendimentoFiltroPlataforma v-if="naCaixa" :class="caixaPorOrigem ? 'lg:hidden' : ''" v-model:filtros="filtros" :resumo="resumo" :numero="emHumano ? 'humano' : 'nao_lidas_duoke'" :extras="plataformasSoEmail" />
+    <AtendimentoFiltroPlataforma v-if="naCaixa" v-model:filtros="filtros" :resumo="resumo" :numero="emHumano ? 'humano' : 'nao_lidas_duoke'" :extras="plataformasSoEmail" :class="caixaPorOrigem ? 'lg:hidden' : ''" />
     <!-- "Zerar não lidas" (15/10/2026): o "Limpar não lidas" do Duoke, na loja/plataforma do filtro -->
     <button
       v-if="!emHumano && canEdit"
@@ -1246,7 +1246,6 @@ watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
         />
         <!-- os e-mails de cada loja (27/10/2026): só na Caixa -->
         <AtendimentoLojas
-          v-else
           v-model:filtros="filtros"
           v-model:recolhida="lojasRecolhidas"
           v-model:emails-abertos="lojasEmailsAbertos"
@@ -1261,6 +1260,7 @@ watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
           :email-aberto="emailsDaLoja ? { chave: emailsDaLoja.chave, grupo: emailsDaLoja.grupo } : null"
           @abrir-emails="abrirEmailsDaLoja"
           @abrir-email="abrirEmailDaBarra"
+          v-else
         />
       </aside>
       <aside

@@ -7,7 +7,7 @@
 // "Marcar todas · Limpar · Ordem original", e por bloco a alça, a caixinha e o "Filtrar". Arquivadas
 // desligado: só as contas ativas; ligado (cor do tema): SÓ as arquivadas; o número vermelho é a soma
 // do vermelho da Caixa delas (nunca as não lidas da plataforma) e some no zero.
-import { computed } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { Archive } from 'lucide-vue-next'
 import {
   BLOCOS_DA_CAIXA,
@@ -22,6 +22,7 @@ import {
   opcoesDeSite,
   opcoesDeZap,
   type LayoutCaixa,
+  type RedeDoCadastro,
   type ResumoPorOrigem,
 } from '~/components/AtendimentoCaixaOrigens.vue'
 import { nomeDoGrupo, type Resumo } from '~/components/AtendimentoPlataforma.vue'
@@ -44,9 +45,26 @@ const doEstado = computed(() => contas.value.filter((c) => (layout.value.arquiva
 const opPlataforma = computed(() => opcoesDePlataforma(contas.value, nomeDoGrupo))
 const opConta = computed(() => opcoesDeConta(doEstado.value))
 const opEquipe = computed(() => opcoesDeEquipe(contas.value))
+// As redes do cadastro (as 6 de hoje), para o "Filtrar" das Redes sociais listar todas: lido uma vez,
+// só quando o /resumo traz o bloco (administrador). Falhou: ficam as do /resumo.
+const { api } = useApi()
+const cadastroDeRedes = ref<RedeDoCadastro[]>([])
+let pediuCadastro = false
+async function lerCadastroDeRedes() {
+  if (pediuCadastro || !(r.value?.redes || []).length) return
+  pediuCadastro = true
+  try {
+    const lista = await api<unknown>('/api/redes-sociais-cadastro')
+    if (Array.isArray(lista)) cadastroDeRedes.value = lista.filter((x): x is RedeDoCadastro => !!x && typeof (x as RedeDoCadastro).codigo === 'string')
+  } catch {
+    // sem o cadastro: as redes do /resumo
+  }
+}
+onMounted(lerCadastroDeRedes)
+watch(() => (r.value?.redes || []).length, () => { void lerCadastroDeRedes() })
 const opcoesDoLayout = computed<Record<string, OpcaoFiltro[]>>(() => ({
   [FILTRO_PLATAFORMA]: opPlataforma.value,
-  redes: opcoesDeRede(r.value?.redes || []),
+  redes: opcoesDeRede(r.value?.redes || [], cadastroDeRedes.value),
   sites: opcoesDeSite(r.value?.sites || []),
   whatsapp: opcoesDeZap(r.value?.whatsapp || []),
 }))

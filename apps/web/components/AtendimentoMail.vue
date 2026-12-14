@@ -172,7 +172,8 @@ const knownErrors: Record<string, string> = {
 }
 
 // M-859 (13/12/2026): a caixinha de "Suas pastas" — marcada, a pasta aparece debaixo da conta na
-// Caixa. Grava na hora (PATCH da pasta, só administrador); recusada, a caixinha volta e aparece o aviso.
+// Caixa. Grava na hora (PATCH da pasta: o servidor só aceita administrador que mexe no Atendimento, a
+// mesma régua de `canAdminister`); recusada, a caixinha volta e aparece o aviso.
 const marcandoNaCaixa = ref<string[]>([])
 const erroNaCaixa = ref<string | null>(null)
 function trocarNaCaixa(id: string, valor: boolean) {
@@ -180,7 +181,7 @@ function trocarNaCaixa(id: string, valor: boolean) {
 }
 async function marcarNaCaixa(pasta: FolderItem, valor: boolean) {
   const id = pasta.pasta_id
-  if (!id || !props.isAdmin || marcandoNaCaixa.value.includes(id)) return
+  if (!id || !canAdminister.value || marcandoNaCaixa.value.includes(id)) return
   const antes = !!pasta.na_caixa
   erroNaCaixa.value = null
   trocarNaCaixa(id, valor)
@@ -191,8 +192,8 @@ async function marcarNaCaixa(pasta: FolderItem, valor: boolean) {
   } catch (reason: any) {
     trocarNaCaixa(id, antes)
     const code = reason?.data?.detail?.code
-    erroNaCaixa.value = code === 'so_admin'
-      ? 'Só administrador marca as pastas que aparecem na Caixa.'
+    erroNaCaixa.value = code === 'so_admin' || code === 'atendimento_so_quem_mexe'
+      ? 'Só administrador que mexe no Atendimento marca as pastas que aparecem na Caixa.'
       : `Não consegui ${valor ? 'marcar' : 'desmarcar'} a pasta ${pasta.nome}. Tente de novo.`
   } finally {
     marcandoNaCaixa.value = marcandoNaCaixa.value.filter((x) => x !== id)
@@ -894,7 +895,7 @@ onBeforeUnmount(() => {
             :pasta="folderId"
             :loja="null"
             :desligado="sending || deleting"
-            :pode-marcar="isAdmin"
+            :pode-marcar="canAdminister"
             :marcando="marcandoNaCaixa"
             :erro-na-caixa="erroNaCaixa"
             @pasta="(value: string | null) => chooseFilter('folder', value)"
