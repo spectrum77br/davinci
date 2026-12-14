@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.models import BlingOrder, Devolution, PedidoTransicao, SituacaoBling
 from app.services import devolucao_pecas as dp
@@ -460,6 +460,29 @@ async def test_pedido_com_pecas_so_muda_pelas_pecas(cena, quadro, client, db):
     r = await _mudar(client, cena.harry, numero, {"de": dp.PERDIMENTO, "para": 12})
     assert r.status_code == 409 and r.json()["detail"]["code"] == "situacao_das_pecas"
     assert await _situacao(db, numero) == str(dp.PERDIMENTO)
+
+
+async def test_numero_repetido_de_outro_ano_nao_pega_as_pecas(
+    cena, quadro, client, db, monkeypatch
+):
+    """O número se repete entre anos: as peças gravadas são do pedido 7701; o espelho agora tem
+    outro pedido (990001, Perdimento no Bling) com o mesmo número. O painel não mostra as peças
+    do outro e o Mudar situação segue o caminho de sempre."""
+    numero = await _shopee_salvo(cena, client)
+    await db.execute(update(BlingOrder).where(BlingOrder.numero == numero).values(bling_id=990001))
+    await db.commit()
+    p = await _painel(client, cena.harry, numero)
+    assert p["pecas"] == []
+    assert all(not d.get("bloqueado") for d in p["destinos"])
+    chamadas = []
+
+    async def _mudar_de_sempre(session, **k):
+        chamadas.append((k["de"], k["para"]))
+
+    monkeypatch.setattr(manual, "mudar", _mudar_de_sempre)
+    r = await _mudar(client, cena.harry, numero, {"de": dp.PERDIMENTO, "para": dp.PROBLEMAS})
+    assert r.status_code == 200, r.text
+    assert chamadas == [(dp.PERDIMENTO, dp.PROBLEMAS)]
 
 
 async def test_todas_confere_a_transicao_de_cada_peca_e_os_motivos(

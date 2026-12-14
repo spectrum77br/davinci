@@ -145,9 +145,19 @@ async def _destinos_da_peca(session: AsyncSession, situacao_id: int | None) -> l
     return [d for d in await manual.destinos_de(session, situacao_id) if d["id"] in _DA_PECA]
 
 
+async def _tem_pecas_deste(session: AsyncSession, numero: str) -> bool:
+    """O pedido de AGORA tem peças gravadas por aqui? O número se repete entre anos: as peças
+    contam pelo pedido do Bling delas (`situacao_pelas_pecas` da B), não só pelo número."""
+    p = await pedido_alteracoes.pedido_no_sistema(session, numero)
+    bling_id = p.bling_id if p is not None else None
+    return await dp.situacao_pelas_pecas(session, numero, bling_id) is not None
+
+
 async def _pecas_do_painel(session: AsyncSession, numero: str, *, pode: bool) -> list[dict]:
     """As peças gravadas pela devolução por peça (parte B), com os destinos de cada uma."""
     out: list[dict] = []
+    if not await _tem_pecas_deste(session, numero):
+        return out
     for pc in await dp.pecas_salvas(session, numero):
         sid = (pc.get("situacao") or {}).get("id")
         destinos = await _destinos_da_peca(session, sid) if pode else []
@@ -227,7 +237,7 @@ async def _mudar_pecas(
     if motivo is not None:
         raise _recusa(409, motivo[0], motivo[1])
     salvas = await dp.pecas_salvas(session, numero)
-    if not salvas:
+    if not salvas or not await _tem_pecas_deste(session, numero):
         raise _recusa(
             409, "sem_pecas", "Este pedido não tem peças gravadas. Abra o pedido de novo."
         )
@@ -339,7 +349,7 @@ async def mudar_situacao(
         return await _resposta(session, numero)
     # M-837: o pedido com peças só muda pelas peças (o caminho de sempre compara com o Bling, onde
     # ele segue em Aguardando, e desfaria a situação das peças).
-    if await dp.tem_pecas(session, numero):
+    if await _tem_pecas_deste(session, numero):
         raise _recusa(409, "situacao_das_pecas", f"{_DAS_PECAS} Nada mudou.")
     # Sair de Aguardando Devolução só pela janela (estoque, chamado e vídeo), quando ela serve
     # para o pedido. Nada é chamado fora.
