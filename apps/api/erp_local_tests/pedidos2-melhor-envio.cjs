@@ -126,8 +126,8 @@ async function setup(opts={}){
   if(acao==='cotar')Object.assign(e,{status:'cotado',frete_cotado:r.frete,prazo_dias:2,frete_projetado:r.projetado,autorizado_em:null});
   else if(acao==='autorizar'){
    const acima=!r.projetado||Number(r.frete)>Number(r.projetado);
-   if(acima&&!(body.forcar&&podeDe(me).autorizar_acima))return recusa(409,r.projetado?'acima_do_projetado':'sem_projetado',r.projetado?`O frete R$ ${r.frete} passou do projetado R$ ${r.projetado}.`:'A conta não tem frete projetado.');
-   Object.assign(e,{status:'autorizado',autorizado_em:'2026-12-13T23:11:00-03:00',autorizado_por:me.name,autorizacao_texto:acima?'O frete passou do projetado; o administrador autorizou.':'O frete cabe no frete projetado da Tabela de Preços.'});
+   if(acima&&!(body.forcar&&podeDe(me).autorizar_acima))return recusa(409,r.projetado?'acima_do_projetado':'sem_projetado',r.projetado?`O frete R$ ${r.frete} passou do projetado R$ ${r.projetado}.`:'O pedido não tem frete lançado para comparar: só o administrador autoriza.');
+   Object.assign(e,{status:'autorizado',autorizado_em:'2026-12-13T23:11:00-03:00',autorizado_por:me.name,autorizacao_texto:acima?'O frete passou do projetado; o administrador autorizou.':'O frete cabe no frete projetado.'});
   }
   else if(acao==='carrinho')Object.assign(e,{status:'no_carrinho',me_id:'9b0c-me',me_protocolo:'ORD-202612001',me_preco:r.frete});
   else if(acao==='comprar'){
@@ -205,7 +205,7 @@ test('Melhor Envio in the Envio panel (owner, 14/12/2026: "nao e para ter uma su
 });
 
 test('Melhor Envio in the Envio panel: one click on "Envio próprio" in the list opens the side panel with everything, with no button in the way — Tipo de envio, Status, Envio and Situação as before and, below them, the steps, the warnings, Pacote, Frete, Destinatário, Remetente, Nota, Produtos; the form already filled (SEDEX, 15×15×15 cm, 0,500 kg, R$ 1.000); Salvar and Cotar frete in the fixed foot; Flex orders are as they were',async()=>{
- const e=await setup({avisos:['Frete projetado não encontrado na tela Vendas.']}),{d}=e;
+ const e=await setup({avisos:['O pedido está sem frete lançado: não há frete projetado para comparar.']}),{d}=e;
  await e.entrar();await e.abrir('312500');
  assert.deepEqual(e.meCalls(),['GET /312500']);
  assert.match(e.titulo(),/701-0952121-6741844/);assert.equal(d.querySelectorAll('#pv-painel').length,1);
@@ -231,8 +231,8 @@ test('Melhor Envio in the Envio panel: one click on "Envio próprio" in the list
  const pe=d.querySelector('[data-pme-botoes]').closest('[data-pme-pe]');
  assert.equal(pe.parentElement,e.painel());assert.equal(pe.previousElementSibling.className,'pv-painel-corpo');
  assert.equal(e.resumo(),'Ainda não salvo');
- assert.match(e.cartao('frete'),/Frete projetadoR\$ 35,00 \(Tabela de Preços\)/);
- assert.match(e.avisos().join(' '),/Frete projetado não encontrado/);
+ assert.match(e.cartao('frete'),/Frete projetadoR\$ 35,00 \(lançado no pedido\)/);
+ assert.match(e.avisos().join(' '),/sem frete lançado: não há frete projetado/);
  assert.equal(d.querySelector('[data-pme-padrao]'),null,'no padrão, sem o "Voltar ao padrão"');
  // O Flex ao lado: o painel de sempre, sem Melhor Envio nem pé.
  await e.abrir('2000019863142634');
@@ -246,11 +246,11 @@ test('Melhor Envio in the Envio panel: one click on "Envio próprio" in the list
 
 test('Melhor Envio in the Envio panel: an envio already saved (the 314361 of the owner, step Preenchido, saved before this screen) opens as it is — its own numbers, the step, the two warnings, Salvar, Cotar frete and Cancelar envio — and a canceled one shows who canceled',async()=>{
  const rascunho={status:'rascunho',ambiente:'producao',servico_id:2,servico_nome:'SEDEX',altura:20,largura:16,comprimento:17,peso:'0.700',valor_declarado:'1000.00',destinatario:{...DEST,number:'45'},remetente:{},produtos:[{name:'Mala',quantity:2,unitary_value:'99.95'}],nf_chave:CHAVE,historico:[{etapa:'formulário salvo',quando:'2026-12-14T11:12:00-03:00',quem:'adm'}]};
- const e=await setup({gravados:{'312500':rascunho},ambiente:'producao',projetado:null,semRemetente:true,avisos:['Frete projetado não encontrado na tela Vendas — informe manualmente.','Sem remetente cadastrado: em “Ver ou mudar o remetente padrão”, use o mesmo do Bling (ou preencha aqui; fica guardado como padrão).']}),{d}=e;
+ const e=await setup({gravados:{'312500':rascunho},ambiente:'producao',projetado:null,semRemetente:true,avisos:['O pedido está sem frete lançado: não há frete projetado para comparar.','Sem remetente cadastrado: em “Ver ou mudar o remetente padrão”, use o mesmo do Bling (ou preencha aqui; fica guardado como padrão).']}),{d}=e;
  await e.entrar();await e.abrir('312500');
  assert.equal(e.atual(),'rascunho');assert.deepEqual(e.botoes(),['Salvar','Cotar frete','Cancelar envio']);
  assert.deepEqual(['altura','largura','comprimento','peso','destinatario.number','remetente.name'].map(k=>e.campo(k).value),['20','16','17','0,700','45','']);
- assert.equal(e.avisos().length,2);assert.match(e.resumo(),/^Preenchido$/);assert.match(e.cartao('frete'),/sem frete projetado na conta/);
+ assert.equal(e.avisos().length,2);assert.match(e.resumo(),/^Preenchido$/);assert.match(e.cartao('frete'),/o pedido está sem frete lançado/);
  assert.equal(e.w.__pme.pendente(),false,'abrir não conta como mexer');
  // Sem nenhum remetente padrão: "Guardar como remetente padrão" já marcado (é o que o aviso diz), e só vale preenchido.
  assert.equal(d.querySelector('[data-pme-guardar]').checked,true);
@@ -607,7 +607,7 @@ test('Melhor Envio in the Envio panel: above the projected freight the administr
  assert.equal(o.atual(),'cotado');
  // Sem frete projetado na conta: também só o administrador.
  const s=await setup({projetado:null});await s.entrar();await s.abrir('312500');await s.clicar('Cotar frete');await s.clicar('Autorizar');
- assert.match(s.erro(),/não tem frete projetado/);assert.ok(s.janela());
+ assert.match(s.erro(),/não tem frete lançado/);assert.ok(s.janela());
 });
 
 test('Melhor Envio in the Envio panel: a refusal of the Melhor Envio (502) shows in red and stays on the step; the cart error leaves "Pôr no carrinho" to try again; Cancelar asks the reason and sends it; the default sender window saves with PUT',async()=>{

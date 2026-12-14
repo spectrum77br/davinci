@@ -456,7 +456,7 @@ async def _sugestao(
     session: AsyncSession, pedido: fx.Pedido, preso: dict[str, str] | None
 ) -> dict[str, Any]:
     nota = await fx.nota_do_pedido(session, pedido)
-    projetado, aviso = await fx.frete_projetado(session, pedido)
+    projetado, aviso = fx.frete_projetado(pedido)
     remetente = fx.limpar_endereco(await fx.remetente_padrao(session))
     proibido = fx.correios_rs(fx.SERVICO_SEDEX, pedido.destinatario)
     avisos = [a for a in (preso and preso["message"], proibido, aviso) if a]
@@ -825,7 +825,7 @@ async def cotar(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any]:
         await _guardar_falha(session, envio, "cotar", exc.message, quem)
         raise _erro_etapa(exc) from exc
     pedido = await _pedido_ou_404(session, numero)
-    projetado, _aviso = await fx.frete_projetado(session, pedido)
+    projetado, _aviso = fx.frete_projetado(pedido)
     envio.frete_cotado, envio.prazo_dias, envio.cotado_em = cot.preco, cot.prazo_dias, fx.agora()
     envio.frete_projetado = projetado
     envio.servico_nome = cot.nome or envio.servico_nome

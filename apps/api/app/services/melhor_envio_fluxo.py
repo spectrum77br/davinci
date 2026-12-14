@@ -9,9 +9,9 @@ do Melhor Envio (https://docs.melhorenvio.com.br), em etapas que a tela mostra u
                  caixa e o valor acima. A nota é só informação: o envio vai como o do Bling, não
                  comercial e sem ela.
   2. Cotar       POST /api/v2/me/shipment/calculate, só o serviço escolhido (SEDEX = 2). Não gasta.
-  3. Autorizar   a regra da NF "próprio" (memória `nf_faturador`): o frete cotado tem que caber no
-                 frete PROJETADO da Tabela de Preços → Contas; cabendo, libera. Fora dele (ou sem
-                 projetado), só o administrador autoriza, e fica escrito que foi ele.
+  3. Autorizar   o frete cotado tem que caber no frete PROJETADO, que é o frete lançado no pedido
+                 (`frete_projetado`); cabendo, libera. Fora dele (ou sem projetado), só o
+                 administrador autoriza, e fica escrito que foi ele.
   4. Carrinho    POST /api/v2/me/cart (o "gerar etiqueta" do Bling). Não gasta; sai com DELETE.
   5. Comprar     POST /api/v2/me/shipment/checkout. GASTA o saldo da carteira do Melhor Envio: a
                  tela pede confirmação com o valor, e o servidor confere que é o mesmo do carrinho.
@@ -94,9 +94,9 @@ DENTRO = "dentro_do_projetado"
 ACIMA_ADMIN = "acima_do_projetado_pelo_administrador"
 SEM_PROJETADO_ADMIN = "sem_projetado_pelo_administrador"
 MOTIVOS = {
-    DENTRO: "O frete cabe no frete projetado da Tabela de Preços.",
+    DENTRO: "O frete cabe no frete projetado.",
     ACIMA_ADMIN: "O frete passou do projetado; o administrador autorizou.",
-    SEM_PROJETADO_ADMIN: "A conta não tem frete projetado; o administrador autorizou.",
+    SEM_PROJETADO_ADMIN: "Sem frete projetado; o administrador autorizou.",
 }
 
 _UA = "DaVinci Envios (contato@davinci)"
@@ -490,7 +490,7 @@ def decidir_autorizacao(
         return Decisao(
             False,
             "sem_projetado",
-            "A conta não tem frete projetado na Tabela de Preços: só o administrador autoriza.",
+            "O pedido não tem frete lançado para comparar: só o administrador autoriza.",
         )
     return Decisao(
         False,
@@ -874,6 +874,7 @@ class Pedido:
     produtos: list[dict[str, Any]]
     skus: list[str]
     total: Decimal | None
+    frete_lancado: Decimal | None
 
 
 async def ler_pedido(session: AsyncSession, numero: str) -> Pedido | None:
@@ -945,6 +946,7 @@ async def ler_pedido(session: AsyncSession, numero: str) -> Pedido | None:
         produtos=produtos,
         skus=skus,
         total=reais(dec(bo.total)),
+        frete_lancado=reais(dec(bo.custofrete)),
     )
 
 
@@ -1066,18 +1068,13 @@ async def nota_da_danfe(session: AsyncSession, numero: str) -> NotaDoPedido | No
     )
 
 
-async def frete_projetado(
-    session: AsyncSession, pedido: Pedido
-) -> tuple[Decimal | None, str | None]:
-    """O frete projetado da conta × produto na Tabela de Preços (o mesmo do confere-frete da NF)."""
-    from app.services import nf_frete_auto
-
-    if pedido.store_info_id is None or not pedido.skus:
-        return None, "O pedido não tem conta ou produtos para achar o frete projetado."
-    valor, aviso = await nf_frete_auto._resolver_frete_projetado(
-        session, pedido.store_info_id, pedido.skus
-    )
-    return reais(valor), aviso
+def frete_projetado(pedido: Pedido) -> tuple[Decimal | None, str | None]:
+    """O frete projetado do envio próprio: o "Frete lançado" do pedido (o `custoFrete` do Bling, o
+    mesmo do Raio-X da Margem), que já muda por estado. Escolha do Eduardo em 14/12/2026: na Tabela
+    de Preços o frete do Celular na Amazon é R$ 0,00 e o painel nunca achava o projetado."""
+    if pedido.frete_lancado is None or pedido.frete_lancado <= 0:
+        return None, "O pedido está sem frete lançado: não há frete projetado para comparar."
+    return pedido.frete_lancado, None
 
 
 async def remetente_padrao(session: AsyncSession) -> dict[str, Any]:

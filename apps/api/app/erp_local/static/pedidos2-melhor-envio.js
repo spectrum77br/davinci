@@ -258,7 +258,7 @@ function pmeFrete(m){
  const quem=(quando,nome)=>`${esc(pmeData(quando,true))}${nome?` · ${esc(nome)}`:''}`;
  return pmeGrupo('frete','Frete e etiqueta',[
   pvCampo('Frete cotado',e?.frete_cotado?`<strong>${esc(pmeReais(e.frete_cotado))}</strong>${pmePrazo(e)?` · ${esc(pmePrazo(e))}`:''}`:'ainda não cotado'),
-  pvCampo('Frete projetado',projetado?`${esc(pmeReais(projetado))} <span class="pv-cinza">(Tabela de Preços)</span>`:'sem frete projetado na conta'),
+  pvCampo('Frete projetado',projetado?`${esc(pmeReais(projetado))} <span class="pv-cinza">(lançado no pedido)</span>`:'o pedido está sem frete lançado'),
   acima?pmeAviso(`O frete passou do projetado em ${esc(pmeReais(Number(e.frete_cotado)-Number(projetado)))}.`):'',
   e?.autorizado_em?pvCampo('Autorizado',quem(e.autorizado_em,e.autorizado_por))+(e.autorizacao_texto?`<p class="pme-nota">${esc(e.autorizacao_texto)}</p>`:''):'',
   e?.me_protocolo?pvCampo('No Melhor Envio',esc(e.me_protocolo)):'',

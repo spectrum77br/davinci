@@ -3,8 +3,7 @@
 
 NADA sai daqui: o Melhor Envio é um MockTransport do httpx (`fx.TRANSPORTE_DE_TESTE`) que anota cada
 chamada e responde como a documentação oficial (docs.melhorenvio.com.br) mostra. O ambiente é o
-sandbox com um token de mentira; o frete projetado da Tabela de Preços é trocado por um valor fixo
-(o cálculo dele tem os testes do confere-frete da NF).
+sandbox com um token de mentira; o frete projetado é o lançado no pedido (35,00 em `pedidos`).
 """
 
 from __future__ import annotations
@@ -198,16 +197,11 @@ def me_falso(monkeypatch) -> MelhorEnvioFalso:
     return falso
 
 
-@pytest.fixture(autouse=True)
-def projetado(monkeypatch):
-    """O frete projetado da Tabela de Preços (35,00 por padrão; o teste troca)."""
-    valor = {"v": Decimal("35.00")}
-
-    async def _f(session, pedido):
-        return valor["v"], None if valor["v"] is not None else "sem projetado"
-
-    monkeypatch.setattr(fx, "frete_projetado", _f)
-    return valor
+async def _frete_lancado(db: AsyncSession, valor: str | None) -> None:
+    """O frete lançado no pedido (35,00 na fixture `pedidos`) é o frete projetado do envio."""
+    pedido = (await db.execute(select(BlingOrder).where(BlingOrder.numero == NUM))).scalar_one()
+    pedido.custofrete = None if valor is None else Decimal(valor)
+    await db.commit()
 
 
 @pytest.fixture
@@ -264,6 +258,7 @@ async def pedidos(db: AsyncSession, harry):
         cidade_destino="Rio de Janeiro",
         uf_destino="rj",
         total=1741.49,
+        custofrete=35.0,
     )
     db.add_all(
         [
@@ -1268,10 +1263,8 @@ def test_link_do_arquivo_e_codigo_correios():
 
 
 # ─── Autorizar: a regra do frete projetado ───────────────────────────────────────────────────────
-async def test_acima_do_projetado_so_o_administrador(
-    client, db, pedidos, me_falso, projetado, pessoa
-):
-    projetado["v"] = Decimal("20.00")
+async def test_acima_do_projetado_so_o_administrador(client, db, pedidos, me_falso, pessoa):
+    await _frete_lancado(db, "20.00")
     await _salvar(client)
     await client.post(f"{ROTA}/{NUM}/cotar")
     r = await client.post(f"{ROTA}/{NUM}/autorizar", json={})
@@ -1285,8 +1278,8 @@ async def test_acima_do_projetado_so_o_administrador(
     assert r.status_code == 409 and r.json()["detail"]["code"] == "acima_do_projetado"
 
 
-async def test_administrador_autoriza_acima_e_fica_escrito(client, pedidos, me_falso, projetado):
-    projetado["v"] = Decimal("20.00")
+async def test_administrador_autoriza_acima_e_fica_escrito(client, db, pedidos, me_falso):
+    await _frete_lancado(db, "20.00")
     await _salvar(client)
     await client.post(f"{ROTA}/{NUM}/cotar")
     r = await client.post(f"{ROTA}/{NUM}/autorizar", json={"forcar": True})
@@ -1296,14 +1289,33 @@ async def test_administrador_autoriza_acima_e_fica_escrito(client, pedidos, me_f
     assert e["autorizacao_texto"] == "O frete passou do projetado; o administrador autorizou."
 
 
-async def test_sem_projetado_so_o_administrador(client, pedidos, me_falso, projetado):
-    projetado["v"] = None
+@pytest.mark.parametrize("lancado", [None, "0.00"])
+async def test_sem_projetado_so_o_administrador(client, db, pedidos, me_falso, lancado):
+    await _frete_lancado(db, lancado)
+    s = (await client.get(f"{ROTA}/{NUM}")).json()["sugestao"]
+    assert s["frete_projetado"] is None
+    assert s["avisos"] == ["O pedido está sem frete lançado: não há frete projetado para comparar."]
     await _salvar(client)
     await client.post(f"{ROTA}/{NUM}/cotar")
     r = await client.post(f"{ROTA}/{NUM}/autorizar", json={})
     assert r.status_code == 409 and r.json()["detail"]["code"] == "sem_projetado"
     r = await client.post(f"{ROTA}/{NUM}/autorizar", json={"forcar": True})
     assert r.json()["envio"]["autorizacao_motivo"] == "sem_projetado_pelo_administrador"
+
+
+async def test_o_projetado_e_o_frete_lancado_no_pedido(client, db, pedidos, me_falso):
+    """14/12/2026, Eduardo: o frete projetado é o lançado no pedido (o 314038: R$ 82,79, que o
+    Bling manda com a cauda de um float), não o da Tabela de Preços."""
+    await _frete_lancado(db, "82.7900000000000062527760746888816356658935546875")
+    s = (await client.get(f"{ROTA}/{NUM}")).json()["sugestao"]
+    assert s["frete_projetado"] == "82.79" and s["avisos"] == []
+    await _salvar(client)
+    e = (await client.post(f"{ROTA}/{NUM}/cotar")).json()["envio"]
+    assert e["frete_projetado"] == "82.79"
+    assert "projetado R$ 82,79" in e["historico"][-1]["detalhe"]
+    e = (await client.post(f"{ROTA}/{NUM}/autorizar", json={})).json()["envio"]
+    assert e["autorizacao_motivo"] == "dentro_do_projetado"
+    assert e["autorizacao_texto"] == "O frete cabe no frete projetado."
 
 
 # ─── Comprar: só com a caixinha, com o valor certo e uma vez só ──────────────────────────────────
