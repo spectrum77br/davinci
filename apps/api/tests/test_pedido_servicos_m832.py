@@ -431,19 +431,23 @@ async def test_a_manutencao_le_o_cadastro_e_recusa_o_de_fora(
 
     # Cadastro vazio = lista vazia e nenhum serviço aceito, como hoje.
     assert (await client.get(MANUTENCAO)).json()["servicos"] == []
-    r = await client.patch(url, json={"servico": "Limpeza"})
+    limpeza = {"servicos": [{"nome": "Limpeza", "valor": 30}]}
+    r = await client.patch(url, json=limpeza)
     assert (r.status_code, r.json()["detail"]["code"]) == (422, "servico_fora_do_cadastro")
 
     await _incluir(client, "Troca de película", "20,00")
     await _incluir(client, "Limpeza", "40,00")
+    # M-838 (parte F): o GET manda o Valor máximo de cada serviço, A–Z.
     assert (await client.get(MANUTENCAO)).json()["servicos"] == [
-        {"nome": "Limpeza", "centro": None},
-        {"nome": "Troca de película", "centro": None},
-    ], "o GET da Manutenção não muda de forma (a parte F mexe)"
-    r = await client.patch(url, json={"servico": "Limpeza"})
+        {"nome": "Limpeza", "valor_maximo": 40.0},
+        {"nome": "Troca de película", "valor_maximo": 20.0},
+    ]
+    r = await client.patch(url, json=limpeza)
     assert (r.status_code, r.json()["servico"]) == (200, "Limpeza")
-    r = await client.patch(url, json={"servico": "Polimento"})
+    r = await client.patch(url, json={"servicos": [{"nome": "Polimento", "valor": 10}]})
     assert (r.status_code, r.json()["detail"]["code"]) == (422, "servico_fora_do_cadastro")
+    r = await client.patch(url, json={"servicos": [{"nome": "Limpeza", "valor": 50}]})
+    assert (r.status_code, r.json()["detail"]["code"]) == (422, "acima_do_maximo")
 
     # Excluir do cadastro não mexe no que já foi lançado (o nome fica na peça).
     so = (
@@ -452,9 +456,12 @@ async def test_a_manutencao_le_o_cadastro_e_recusa_o_de_fora(
     assert (await client.delete(f"{ROTA}/{so.id}")).status_code == 204
     await db.refresh(lanc)
     assert lanc.servico == "Limpeza"
-    # O nome que já está no lançamento continua aceito (regra de hoje: só o NOVO tem de ser daqui).
-    r = await client.patch(url, json={"servico": "Limpeza", "valor": 30})
+    # O nome que já está no lançamento continua aceito com o valor dele (só o NOVO tem de ser
+    # daqui); outro valor para o nome que saiu do cadastro, não.
+    r = await client.patch(url, json=limpeza)
     assert (r.status_code, r.json()["servico"]) == (200, "Limpeza")
+    r = await client.patch(url, json={"servicos": [{"nome": "Limpeza", "valor": 35}]})
+    assert (r.status_code, r.json()["detail"]["code"]) == (422, "servico_fora_do_cadastro")
 
 
 # ============================================================== o Histórico
