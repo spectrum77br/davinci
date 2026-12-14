@@ -792,6 +792,13 @@ async def reembolsar(
     from app.services import chamados_devolucao as cd
 
     plataforma = cd._nome_plataforma(ch)
+    # Como as linhas da tela (G, M-833): o nº do sistema e o centro de custo do pedido (um só
+    # centro: ele; vários ou nenhum: vazio).
+    pedido = await reembolsos_svc.achar_pedido(
+        session, _txt(ch.pedido_marketplace) or _txt(ch.pedido_bling)
+    )
+    centros = await reembolsos_svc.centros_do_pedido(session, pedido) if pedido else []
+    situacoes = getattr(reembolsos_svc, "SITUACOES_DO_REEMBOLSO", None)
     mudou = 0
     for item, valor, ref in zip(itens, partes, refs, strict=True):
         linha = ja.get(ref)
@@ -814,7 +821,8 @@ async def reembolsar(
         peca = " ".join(x for x in (_txt(item.get("codigo")), _txt(item.get("nome"))) if x)
         dados: dict[str, Any] = {
             "pedido": _txt(ch.pedido_marketplace) or None,
-            "pedido_interno": _txt(ch.pedido_bling) or None,
+            "pedido_interno": (pedido.numero if pedido else _txt(ch.pedido_bling)) or None,
+            "centro_custo_id": centros[0].id if len(centros) == 1 else None,
             "conta": _txt(ch.conta) or None,
             "plataforma": reembolsos_svc.plataforma_de(ch.plataforma, plataforma, ch.conta),
             "valor": valor,
@@ -824,8 +832,9 @@ async def reembolsar(
             "origem": ORIGEM_CHAMADO,
             "origem_ref": ref,
         }
-        if hasattr(Reembolso, "situacao_id"):  # parte G (M-833)
-            dados["situacao_id"] = item.get("situacao_id")
+        if hasattr(Reembolso, "situacao_id"):  # parte G (M-833): só as 5 da lista dela
+            sit = item.get("situacao_id")
+            dados["situacao_id"] = sit if situacoes is None or sit in situacoes else None
         try:
             # Duas gravações ao mesmo tempo (o Valor e a leitura da plataforma): a 2ª acha a
             # linha pela origem_ref única e não cria outra (nem derruba quem chamou).

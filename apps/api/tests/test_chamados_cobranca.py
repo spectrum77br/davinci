@@ -18,7 +18,7 @@ from alembic.operations import Operations
 from sqlalchemy import func, select, text
 
 from app.config import Settings, get_settings
-from app.models import Base, Chamado, ChamadoMensagem, Devolution, StoreInfo, UserRole
+from app.models import Base, BlingOrder, Chamado, ChamadoMensagem, Devolution, StoreInfo, UserRole
 from app.models.reembolso import Reembolso
 from app.services import chamados as svc
 from app.services import chamados_cobranca as cc
@@ -240,9 +240,17 @@ async def test_reembolsado_cria_uma_linha_por_peca_sem_duplicar(db, make_user, c
     await _loja(db, make_user, "shopee", "atlas")
     ch = (await _salvar(db, _kit_shopee())).chamado
     ch.chamado = "SPX-777"
+    # O espelho do pedido: a linha leva o nº do sistema (como as da tela, G).
+    db.add(
+        BlingOrder(
+            bling_id=91, numero="313555", numeroloja=SHOPEE, item_codigo="dg060", item_index=0
+        )
+    )
+    await db.flush()
     assert await cc.reembolsar(db, ch, Decimal("110.00"), quem="thatcher") == 2
     await db.commit()
     linhas = await _linhas(db, ch)
+    assert {x.pedido_interno for x in linhas} == {"313555"}
     assert [(x.valor, x.observacoes, x.origem, x.pedido, x.chamado) for x in linhas] == [
         (
             Decimal("45.00"),
