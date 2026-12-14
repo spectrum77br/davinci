@@ -1477,6 +1477,46 @@ async def test_admin_de_fora_do_erp_nao_ve(client, pedidos, make_user, auth_as):
     assert (await client.get(ROTA)).status_code == 403
 
 
+async def test_o_acesso_vem_do_grupo_do_cadastro(
+    client, db, pedidos, harry, make_user, auth_as, me_falso
+):
+    """De ponta a ponta: o grupo criado no cadastro e a pessoa posta nele mandam na subaba."""
+    u = await make_user(
+        role=UserRole.USER, permissions={"controle_estoque_pedidos_todas_tags": True}
+    )
+
+    async def entrar_em(*grupos: dict) -> None:
+        auth_as(harry)
+        ids = []
+        for permissoes in grupos:
+            r = await client.post(
+                "/api/acesso/grupos",
+                json={"nome": f"ME {uuid4().hex[:8]}", "permissoes": permissoes},
+            )
+            assert r.status_code == 201, r.text
+            ids.append(r.json()["id"])
+        r = await client.put(f"/api/users/{u.id}/grupos", json={"grupo_ids": ids})
+        assert r.status_code == 200, r.text
+        await db.refresh(u)
+        auth_as(u)
+
+    ver, editar = {"view": True}, {"view": True, "edit": True}
+    await entrar_em({"erp_pedidos": ver})
+    assert (await client.get(ROTA)).status_code == 403
+    await entrar_em({"erp_pedidos": ver, "melhor_envio": editar})
+    assert (await client.get(ROTA)).json()["pode"]["comprar"] is False
+    await _ate(client, "carrinho")
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90"})
+    assert r.status_code == 403
+    # Comprar num segundo grupo: vale a soma dos dois.
+    await entrar_em({"erp_pedidos": ver, "melhor_envio": editar}, {"melhor_envio_comprar": editar})
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90"})
+    assert r.status_code == 200, r.text
+    # Fora dos grupos, a subaba fecha.
+    await entrar_em()
+    assert (await client.get(ROTA)).status_code == 403
+
+
 def test_caixinhas_no_cadastro_de_grupos():
     """As duas linhas novas estão no cadastro de grupos e no front (useCan.ts), mesmo nome."""
     assert {"melhor_envio", "melhor_envio_comprar"} <= set(acesso_grupos.TELAS)
