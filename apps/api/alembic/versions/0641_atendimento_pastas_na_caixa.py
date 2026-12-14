@@ -15,10 +15,10 @@ antes -> depois.
 
 DOWNGRADE: tira a coluna (a bkp fica).
 
-ENCADEAMENTO: linear, depois da 0633 (M-832, a ponta do main na publicação de 14/12). Uma ponta só.
+ENCADEAMENTO: linear, depois da 0638 (gerentes, a ponta do main na publicação de 14/12). Uma ponta só.
 
 Revision ID: 0641_atendimento_pastas_na_caixa
-Revises: 0633_pedido_servicos
+Revises: 0638_pricing_resumo_melhoria_equipe
 Create Date: 2026-12-13
 """
 
@@ -29,7 +29,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0641_atendimento_pastas_na_caixa"
-down_revision: str | None = "0633_pedido_servicos"
+down_revision: str | None = "0638_pricing_resumo_melhoria_equipe"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

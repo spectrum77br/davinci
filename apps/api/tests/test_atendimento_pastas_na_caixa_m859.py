@@ -48,7 +48,7 @@ from tests.test_mail_ponte import AGORA, _caixa, _config, cena, entrar, rodar
 _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0641_atendimento_pastas_na_caixa.py"
 REVISAO = "0641_atendimento_pastas_na_caixa"
-DOWN = "0633_pedido_servicos"
+DOWN = "0638_pricing_resumo_melhoria_equipe"
 MAIL = "/api/mail/mailboxes"
 
 
