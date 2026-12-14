@@ -261,6 +261,9 @@ def _guardar_retomar(e: HTTPException, body: MudarSituacaoIn, numero: str) -> HT
     det = e.detail if isinstance(e.detail, dict) else None
     if r is None or det is None or det.get("retomar"):
         return e
+    if det.get("code") in dp.JA_MUDOU:  # o Salvar anterior pode ter gravado: sem laço
+        msg = f"{str(det.get('message') or '').rstrip()} {dp.aviso_ja_mudou(r['sku'])}".strip()
+        return HTTPException(e.status_code, detail={**det, "message": msg})
     msg = f"{str(det.get('message') or '').rstrip()} {dp.aviso_retomar(r['sku'])}".strip()
     return HTTPException(e.status_code, detail={**det, "message": msg, "retomar": r})
 

@@ -983,6 +983,9 @@ def _guarda_retomar(fn: Any) -> Any:
 def _manter_retomar(e: PecaRecusada, r: Mapping[str, str] | None, recusadas: Sequence[str]) -> None:
     if r is None or getattr(e, "duvida_chave", None) or r["chave"] in recusadas:
         return
+    if getattr(e, "code", None) in JA_MUDOU:
+        e.message = f"{e.message.rstrip()} {aviso_ja_mudou(r['sku'])}"
+        return
     e.duvida, e.duvida_chave = r["sku"], r["chave"]
     e.message = f"{e.message.rstrip()} {aviso_retomar(r['sku'])}"
 
@@ -998,6 +1001,19 @@ def retomar_valido(retomar: Mapping[str, Any] | None, numero: str) -> dict[str, 
     if not re.fullmatch(rf"devolucao-peca:{re.escape(numero)}:.+:[0-9a-f]{{12}}", k):
         return None
     return {"chave": k, "sku": sku}
+
+
+# Recusas que dizem que o pedido JÁ mudou — o Salvar anterior pode ter gravado e a resposta se
+# perdeu: o `retomar` não volta e a frase não diz "salve de novo" (viraria um laço).
+JA_MUDOU = frozenset({"ja_no_estoque", "situacao_mudou", "nada_a_mudar", "pecas_mudaram"})
+
+
+def aviso_ja_mudou(sku: str) -> str:
+    return (
+        "O Salvar anterior pode já ter gravado: feche esta janela e abra o pedido de novo para "
+        "conferir. Se a peça não estiver onde você escolheu, avise quem cuida do Estoque: pode "
+        f"ter ficado +1 em {sku}."
+    )
 
 
 def aviso_retomar(sku: str) -> str:

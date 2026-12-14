@@ -862,6 +862,61 @@ async def test_duas_duvidas_em_pecas_diferentes_a_retomada_e_desfeita(
     assert len(com_saldo) == 3 and set(com_saldo.values()) == {1}, (erp.entradas, erp.saidas)
 
 
+async def test_salvou_e_a_resposta_se_perdeu_o_reenvio_nao_entra_em_laco(
+    cena, quadro, client, db, monkeypatch
+):
+    """Rodada 3 (coordenadora): o reenvio com o retomar DEU CERTO e a resposta se perdeu; a janela
+    manda de novo → a recusa "já mudou" vem SEM retomar e sem "salve de novo" (manda fechar e
+    abrir o pedido). Na peça sozinha e em "todas". O Estoque fica com +1."""
+    from app.services import devolucao_erp
+
+    numero = await _shopee_salvo(cena, client)
+    a004 = _peca(await _painel(client, cena.harry, numero), "a004")
+    erp = cena.erp
+    monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", _sem_resposta(erp, {"a004": 2}))
+    corpo = {
+        "de": dp.PERDIMENTO,
+        "para": dp.RESOLVIDO,
+        "peca": a004["id"],
+        "pecas": [{"peca": a004["id"], "armazem": ".pi"}],
+    }
+    r = await _mudar(client, cena.harry, numero, corpo)
+    assert r.status_code == 503, r.text
+    com = {**corpo, "retomar": r.json()["detail"]["retomar"]}
+    assert (await _mudar(client, cena.harry, numero, com)).status_code == 200  # "se perdeu"
+    r = await _mudar(client, cena.harry, numero, com)
+    assert r.status_code == 409, r.text
+    det = r.json()["detail"]
+    assert det["code"] in dp.JA_MUDOU and "retomar" not in det
+    assert "salve de novo" not in det["message"]
+    assert "feche esta janela e abra o pedido de novo" in det["message"]
+    assert _saldo(erp).get("a004.pi") == 1
+    # "Todas" (ML, 3 malas): o mesmo.
+    numero, corpo = await _ml_em_problemas(cena, client, db)
+    monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", _sem_resposta(erp, {"b113.20": 2}))
+    r = await _mudar(client, cena.harry, numero, corpo)
+    assert r.status_code == 503, r.text
+    com = {**corpo, "retomar": r.json()["detail"]["retomar"]}
+    assert (await _mudar(client, cena.harry, numero, com)).status_code == 200
+    r = await _mudar(client, cena.harry, numero, com)
+    assert r.status_code == 409, r.text
+    det = r.json()["detail"]
+    assert det["code"] in dp.JA_MUDOU and "retomar" not in det
+    assert "salve de novo" not in det["message"]
+    saldo = {k: v for k, v in _saldo(erp).items() if k.startswith("b113")}
+    assert len(saldo) == 3 and set(saldo.values()) == {1}, (erp.entradas, erp.saidas)
+    # Na parte B (`ja_no_estoque`, `pecas_mudaram`): o mesmo — sem retomar e sem "salve de novo".
+    r = {"chave": "devolucao-peca:1:x:0123456789ab", "sku": "a004.pi"}
+    for code in ("ja_no_estoque", "pecas_mudaram"):
+        e = dp.PecaRecusada(409, code, "Já mudou.")
+        dp._manter_retomar(e, r, [])
+        assert e.duvida_chave is None and "salve de novo" not in e.message
+        assert "abra o pedido de novo" in e.message
+    e = dp.PecaRecusada(503, "estoque_fora", "Fora.")
+    dp._manter_retomar(e, r, [])
+    assert e.duvida_chave == r["chave"]
+
+
 async def test_caso_misto_uma_entrou_outra_em_duvida_termina_certo(
     cena, quadro, client, db, monkeypatch
 ):
