@@ -31,7 +31,7 @@ linhas são internas: valem com a chave desligada. Perdemos: nenhuma linha.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
@@ -111,6 +111,9 @@ class Peca:
     pedido_marketplace: str
     pedido_bling: str
     conta: str
+    # O "valor a cobrar" que a B gravou (`peca_valor_cobrar`, mesma regra): decide SE a peça
+    # cobra e quanto (a resposta do Salvar mostra o dela). None = a B não gravou.
+    valor_cobrar: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -131,6 +134,7 @@ class Resultado:
     texto: str = ""
     cobradas: list[Cobrada] = field(default_factory=list)
     acao: str = "nada"  # aberto | refeito | igual | encerrado | decidido | nada
+    enviado: bool = False  # True só quando a abertura foi para a fila da API (chave ligada)
 
     def para_a_resposta(self) -> dict[str, Any] | None:
         """O pedaço `chamado` da resposta do Salvar (a tela mostra)."""
@@ -139,9 +143,9 @@ class Resultado:
         return {
             "chamado_id": str(self.chamado.id),
             "texto": self.texto,
-            "valor": self.valor,
+            "valor": float(self.valor),  # como o "cobrar" da B (110.0)
             "acao": self.acao,
-            "enviado": ativa() and self.acao in ("aberto", "refeito"),
+            "enviado": self.enviado,
         }
 
 
@@ -188,20 +192,21 @@ def _servicos(v: object) -> tuple[tuple[str, Decimal], ...]:
 
 
 def ler_peca(d: Devolution) -> Peca:
-    """A peça pelos campos da parte B (M-834; contrato_devolucao_1412.md)."""
+    """A peça pelas colunas `peca_*` da parte B (M-834; contrato_devolucao_1412.md §1)."""
     return Peca(
         id=str(d.id),
         codigo=_txt(d.sku),
         nome=_txt(d.produtos),
-        situacao_id=_situacao_id(getattr(d, "situacao_id", None)),
-        chegou=getattr(d, "chegou", None),
-        fabrica=getattr(d, "fabrica", None),
-        servicos=_servicos(getattr(d, "servicos", None)),
-        custo=_dec(getattr(d, "custo", None)),
-        outro_produto=bool(getattr(d, "produto_veio", None)),
+        situacao_id=_situacao_id(getattr(d, "peca_situacao_id", None)),
+        chegou=getattr(d, "peca_chegou", None),
+        fabrica=getattr(d, "peca_fabrica", None),
+        servicos=_servicos(getattr(d, "peca_servicos", None)),
+        custo=_dec(getattr(d, "peca_custo", None)),
+        outro_produto=bool(getattr(d, "peca_produto_veio", None)),
         pedido_marketplace=_txt(d.pedido_marketplace),
         pedido_bling=_txt(d.pedido_bling),
         conta=_txt(d.conta),
+        valor_cobrar=_dec(getattr(d, "peca_valor_cobrar", None)),
     )
 
 
@@ -209,7 +214,35 @@ def ler_peca(d: Devolution) -> Peca:
 
 
 def o_que_cobrar(p: Peca) -> Cobrada | None:
-    """Regra dos itens 1 e 2 do texto. Fábrica desconhecida não cobra (lado seguro)."""
+    """Regra dos itens 1 e 2 do texto (a mesma de devolucao_pecas.valor_a_cobrar, da B). Com o
+    valor gravado pela B, vale o dela: 0 não cobra; diferente do daqui, uma parte só com ele
+    (a soma do chamado bate com o "cobrar" da resposta do Salvar)."""
+    minha = _regra(p)
+    b = p.valor_cobrar
+    if b is None or (minha is not None and minha.valor == b):
+        return minha
+    if b <= 0:
+        return None
+    if p.situacao_id == SIT_RESOLVIDO and p.servicos and sum(v for _, v in p.servicos) == b:
+        # A Manutenção finalizada (F; contrato §6): vira Resolvido e mantém serviços e valor —
+        # segue cobrando como Manutenção (o chamado não muda).
+        return Cobrada(replace(p, situacao_id=SIT_MANUTENCAO), b, p.servicos, PEDE_DANIFICADO)
+    nome_sit = NOME_SITUACAO.get(p.situacao_id or 0, "")
+    pede = minha.pede if minha is not None else _pede_da_situacao(p)
+    logger.warning(
+        "chamado_cobranca_valor_diferente", peca=p.id, b=str(b), c=str(minha and minha.valor)
+    )
+    return Cobrada(p, b, ((f"{nome_sit} {p.nome}".strip(), b),), pede)
+
+
+def _pede_da_situacao(p: Peca) -> str:
+    if p.chegou is False:
+        return PEDE_SEM_PACOTE if p.situacao_id == SIT_PERDIMENTO else PEDE_NAO_CHEGOU
+    return PEDE_OUTRO_PRODUTO if p.outro_produto else PEDE_DANIFICADO
+
+
+def _regra(p: Peca) -> Cobrada | None:
+    """Fábrica desconhecida não cobra (lado seguro)."""
     sit = p.situacao_id
     nome_sit = NOME_SITUACAO.get(sit or 0, "")
     custo = p.custo if p.custo is not None and p.custo > 0 else None
@@ -324,6 +357,9 @@ async def cobrar_devolucao(
     blings = {p.pedido_bling for p in lidas if p.pedido_bling}
     ch = await chamado_do_pedido(session, mkt, blings)
     quem = autor_nome or chamados_svc.AUTOR_SISTEMA
+    if ch is not None and ch.cobranca:
+        ordem = {str(r.get("peca")): i for i, r in enumerate(ch.cobranca)}
+        cobradas.sort(key=lambda c: ordem.get(c.peca.id, len(ordem)))
 
     if not cobradas:
         if ch is None or ch.cobranca is None or not ch.cobranca or _decidido(ch):
@@ -390,8 +426,9 @@ async def cobrar_devolucao(
         acao = "refeito"
     ch.valor_cobrado = total
     ch.cobranca = registro
+    enviado = False
     if acao != "igual":
-        await _pedido_a_plataforma(session, ch, texto, o_que_pedir(cobradas))
+        enviado = await _pedido_a_plataforma(session, ch, texto, o_que_pedir(cobradas))
     logger.info(
         "chamado_cobranca",
         chamado_id=str(ch.id),
@@ -400,7 +437,84 @@ async def cobrar_devolucao(
         valor=str(total),
         ligada=ativa(),
     )
-    return Resultado(chamado=ch, valor=total, texto=texto, cobradas=cobradas, acao=acao)
+    return Resultado(
+        chamado=ch, valor=total, texto=texto, cobradas=cobradas, acao=acao, enviado=enviado
+    )
+
+
+FALHOU = (
+    "O chamado da devolução não foi aberto/refeito agora (erro no sistema). As peças foram "
+    "gravadas; abra o chamado pela aba Chamados."
+)
+
+
+async def depois_de_gravar(
+    session: AsyncSession, numero: str, *, pecas: list[Devolution], motivo: str
+) -> dict[str, Any] | None:
+    """O corpo do gancho da B (`devolucao_pecas.depois_de_gravar`, contrato §5): o Salvar da
+    janela ("salvar"), a situação de UMA peça ("peca", E) e a Manutenção finalizada
+    ("manutencao", F). Lê TODAS as peças do pedido (as que vieram + as gravadas antes), abre,
+    refaz ou encerra o chamado e devolve o pedaço `chamado` da resposta. NÃO commita.
+
+    Erro aqui não desfaz as peças: o que a C fez volta (SAVEPOINT) e a resposta avisa."""
+    todas = await pecas_do_pedido(session, numero, pecas)
+    if not todas:
+        return None
+    autor = await _quem_gravou(session, todas)
+    try:
+        async with session.begin_nested():
+            r = await cobrar_devolucao(session, todas, autor_nome=autor)
+    except Exception:
+        logger.exception("chamado_cobranca_falhou", numero=numero, motivo=motivo)
+        total = sum(
+            (c.valor for p in todas if (c := o_que_cobrar(ler_peca(p))) is not None),
+            Decimal("0"),
+        )
+        if total <= 0:
+            return None
+        return {
+            "chamado_id": None,
+            "texto": FALHOU,
+            "valor": float(total),
+            "acao": "erro",
+            "enviado": False,
+        }
+    return r.para_a_resposta()
+
+
+async def pecas_do_pedido(
+    session: AsyncSession, numero: str, pecas: list[Devolution]
+) -> list[Devolution]:
+    """As que vieram (na ordem delas) + as outras peças do pedido gravadas pela janela nova
+    (`peca_situacao_id` não nulo; a linha antiga segue a regra antiga)."""
+    vistas = {d.id for d in pecas}
+    out = list(pecas)
+    coluna = getattr(Devolution, "peca_situacao_id", None)
+    if coluna is None or not (numero or "").strip():
+        return out
+    resto = (
+        await session.execute(
+            select(Devolution)
+            .where(Devolution.pedido_bling == numero.strip(), coluna.is_not(None))
+            .order_by(Devolution.created_at, Devolution.sku, Devolution.id)
+        )
+    ).scalars()
+    out.extend(d for d in resto if d.id not in vistas)
+    return out
+
+
+async def _quem_gravou(session: AsyncSession, pecas: list[Devolution]) -> str | None:
+    """O nome de quem gravou a peça por último (`peca_salva_por`, B) — para o histórico."""
+    from app.models import User
+
+    salvas = [d for d in pecas if getattr(d, "peca_salva_por", None)]
+    if not salvas:
+        return None
+    ultima = max(
+        salvas, key=lambda d: getattr(d, "peca_salva_em", None) or datetime.min.replace(tzinfo=UTC)
+    )
+    user = await session.get(User, ultima.peca_salva_por)
+    return (user.name or user.email) if user is not None else None
 
 
 async def _abrir(
@@ -428,7 +542,7 @@ async def _abrir(
 
 async def _pedido_a_plataforma(
     session: AsyncSession, ch: Chamado, texto: str, pede: str | None
-) -> None:
+) -> bool:
     """O que vai para a plataforma. Desligada: só registra (nada sai). Ligada: abertura
     `pendente` no canal `api` (o cron do disparo leva); Amazon e sem API: o aviso de abrir na
     mão. Contestação que já saiu (inclusive a da tela antiga) não sai de novo."""
@@ -447,7 +561,7 @@ async def _pedido_a_plataforma(
                 f"registrado aqui e NÃO foi mandado de novo ({pedido})",
             )
         )
-        return
+        return False
     if plat not in cd.COM_API:
         texto_aviso = (
             f"{cd._nome_plataforma(ch)} não tem API para cobrar a devolução: abrir na mão "
@@ -470,12 +584,12 @@ async def _pedido_a_plataforma(
             session.add(msg)
         else:
             abertura.texto = texto_aviso
-        return
+        return False
     if not ativa():
         session.add(chamados_svc.registrar_sistema(ch, f"{EVENTO_DESLIGADA} {pedido}"))
-        return
+        return False
     if pede is None:
-        return
+        return False
     ch.canal = "api"
     if abertura is None:
         abertura = chamados_svc.nova_mensagem(
@@ -497,6 +611,7 @@ async def _pedido_a_plataforma(
             ch, f"Na fila para a plataforma ({cd._nome_plataforma(ch)}): {pedido}"
         )
     )
+    return True
 
 
 # ---------------------------------------------------------------- o disparo (chave ligada)

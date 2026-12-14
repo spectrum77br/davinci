@@ -29,8 +29,8 @@ pytestmark = pytest.mark.asyncio
 SHOPEE = "2612041TSXF7J8"
 AMAZON = "702-9728815-7495414"
 ML = "2000015873341921"
-LIMPEZA = {"nome": "Limpeza", "valor": "30.00"}
-PELICULA = {"nome": "Troca de película", "valor": "15.00"}
+LIMPEZA = {"nome": "Limpeza", "valor": 30.0}  # como a B grava (float)
+PELICULA = {"nome": "Troca de película", "valor": 15.0}
 TEXTO_SHOPEE = (
     "Limpeza R$ 30,00 + Troca de película R$ 15,00 (dg060) + Perdimento Relógio R$ 65,00 "
     "(a004, custo) = R$ 110,00"
@@ -73,12 +73,12 @@ def _peca(
         pedido_marketplace=pedido, pedido_bling=bling, conta=conta, sku=codigo, produtos=nome
     )
     for campo, valor in {
-        "situacao_id": situacao,
-        "chegou": chegou,
-        "fabrica": None if not chegou else fabrica,
-        "servicos": servicos or [],
-        "custo": Decimal(custo) if custo is not None else None,
-        "produto_veio": produto_veio,
+        "peca_situacao_id": situacao,
+        "peca_chegou": chegou,
+        "peca_fabrica": None if not chegou else fabrica,
+        "peca_servicos": servicos or [],
+        "peca_custo": Decimal(custo) if custo is not None else None,
+        "peca_produto_veio": produto_veio,
     }.items():
         setattr(d, campo, valor)
     return d
@@ -86,7 +86,9 @@ def _peca(
 
 def _kit_shopee() -> list[Devolution]:
     return [
-        _peca(SHOPEE, "dg060", "Smartwatch", situacao=cc.SIT_MANUTENCAO, servicos=[LIMPEZA, PELICULA]),
+        _peca(
+            SHOPEE, "dg060", "Smartwatch", situacao=cc.SIT_MANUTENCAO, servicos=[LIMPEZA, PELICULA]
+        ),
         _peca(SHOPEE, "a003", "Pulseira", situacao=cc.SIT_RESOLVIDO),
         _peca(SHOPEE, "a004", "Relógio", situacao=cc.SIT_PERDIMENTO, custo="65.00"),
     ]
@@ -164,6 +166,24 @@ def test_o_que_cobra_cada_peca():
     assert cobra(situacao=cc.SIT_PROBLEMAS, chegou=False) is None
 
 
+def test_vale_o_valor_a_cobrar_gravado_pela_b():
+    """`peca_valor_cobrar` (B) decide: igual ao daqui, as partes de sempre; 0 não cobra;
+    diferente, uma parte só com o da B (o total bate com o "cobrar" da resposta do Salvar)."""
+    d = _peca("X", "dg060", "Smartwatch", situacao=cc.SIT_MANUTENCAO, servicos=[LIMPEZA, PELICULA])
+    d.peca_valor_cobrar = Decimal("45.00")
+    c = cc.o_que_cobrar(cc.ler_peca(d))
+    assert (c.valor, len(c.partes)) == (Decimal("45.00"), 2)
+    d.peca_valor_cobrar = Decimal("0")
+    assert cc.o_que_cobrar(cc.ler_peca(d)) is None
+    d.peca_valor_cobrar = Decimal("40.00")
+    c = cc.o_que_cobrar(cc.ler_peca(d))
+    assert (c.valor, c.partes, c.pede) == (
+        Decimal("40.00"),
+        (("Manutenção Smartwatch", Decimal("40.00")),),
+        cc.PEDE_DANIFICADO,
+    )
+
+
 def test_dividir_na_proporcao_soma_exato():
     assert cc.dividir(Decimal("110.00"), [Decimal("45"), Decimal("65")]) == [
         Decimal("45.00"),
@@ -230,7 +250,13 @@ async def test_reembolsado_cria_uma_linha_por_peca_sem_duplicar(db, make_user, c
             SHOPEE,
             "SPX-777",
         ),
-        (Decimal("65.00"), "Chamado reembolsado pela Shopee · a004 Relógio", "chamado", SHOPEE, "SPX-777"),
+        (
+            Decimal("65.00"),
+            "Chamado reembolsado pela Shopee · a004 Relógio",
+            "chamado",
+            SHOPEE,
+            "SPX-777",
+        ),
     ]
     assert all(x.tipo_id is None for x in linhas)
     if hasattr(Reembolso, "situacao_id"):  # parte G (M-833)
@@ -258,12 +284,22 @@ async def test_amazon_outro_produto_120_registrado_para_abrir_na_mao(db, make_us
     pecas = [
         _peca(AMAZON, "b098.16", "Mala 16", situacao=cc.SIT_RESOLVIDO, conta="kia"),
         _peca(
-            AMAZON, "b098.20", "Mala 20", situacao=cc.SIT_PERDIMENTO, custo="120.00",
-            produto_veio="b098.99", conta="kia",
+            AMAZON,
+            "b098.20",
+            "Mala 20",
+            situacao=cc.SIT_PERDIMENTO,
+            custo="120.00",
+            produto_veio="b098.99",
+            conta="kia",
         ),
         _peca(
-            AMAZON, "b098.24", "Mala 24", situacao=cc.SIT_MANUTENCAO, fabrica=True,
-            servicos=[{"nome": "Roda", "valor": "40.00"}], conta="kia",
+            AMAZON,
+            "b098.24",
+            "Mala 24",
+            situacao=cc.SIT_MANUTENCAO,
+            fabrica=True,
+            servicos=[{"nome": "Roda", "valor": "40.00"}],
+            conta="kia",
         ),
     ]
     r = await _salvar(db, pecas)
@@ -282,7 +318,11 @@ async def test_ml_nao_chegou_tres_pecas_em_problemas_358(db, make_user, chave):
     await _loja(db, make_user, "ml", "hero")
     pecas = [
         _peca(ML, c, n, situacao=cc.SIT_PROBLEMAS, chegou=False, custo=v, conta="hero")
-        for c, n, v in (("x1", "Fone", "58.00"), ("x2", "Caixa", "130.00"), ("x3", "Tablet", "170.00"))
+        for c, n, v in (
+            ("x1", "Fone", "58.00"),
+            ("x2", "Caixa", "130.00"),
+            ("x3", "Tablet", "170.00"),
+        )
     ]
     r = await _salvar(db, pecas)
     assert r.valor == Decimal("358.00")
@@ -297,8 +337,14 @@ async def test_tudo_de_fabrica_nao_abre_chamado(db, make_user, chave):
     chave(True)
     await _loja(db, make_user, "shopee", "atlas")
     pecas = [
-        _peca(SHOPEE, "dg060", "Smartwatch", situacao=cc.SIT_MANUTENCAO, fabrica=True,
-              servicos=[LIMPEZA]),
+        _peca(
+            SHOPEE,
+            "dg060",
+            "Smartwatch",
+            situacao=cc.SIT_MANUTENCAO,
+            fabrica=True,
+            servicos=[LIMPEZA],
+        ),
         _peca(SHOPEE, "a004", "Relógio", situacao=cc.SIT_PERDIMENTO, fabrica=True, custo="65"),
     ]
     r = await _salvar(db, pecas)
@@ -318,7 +364,7 @@ async def test_peca_mudou_antes_da_decisao_refaz_e_sem_nada_encerra(db, make_use
     assert (abertura.status, abertura.canal, ch.canal) == ("pendente", "api", "api")
     assert abertura.texto == f"Pedimos o ressarcimento de {TEXTO_SHOPEE}."
     # A película saiu: refaz o valor (e a abertura da fila leva o texto novo).
-    pecas[0].servicos = [LIMPEZA]
+    pecas[0].peca_servicos = [LIMPEZA]
     r = await _salvar(db, pecas)
     assert (r.acao, r.valor, r.chamado.id) == ("refeito", Decimal("95.00"), ch.id)
     await db.refresh(abertura)
@@ -328,8 +374,8 @@ async def test_peca_mudou_antes_da_decisao_refaz_e_sem_nada_encerra(db, make_use
         for m in await _msgs(db, ch)
     )
     # Nada mais a cobrar: Encerrado, como hoje — a abertura sai da fila.
-    pecas[0].situacao_id = cc.SIT_RESOLVIDO
-    pecas[2].situacao_id = cc.SIT_RESOLVIDO
+    pecas[0].peca_situacao_id = cc.SIT_RESOLVIDO
+    pecas[2].peca_situacao_id = cc.SIT_RESOLVIDO
     r = await _salvar(db, pecas)
     assert r.acao == "encerrado"
     await db.refresh(ch)
@@ -350,7 +396,7 @@ async def test_depois_da_decisao_o_valor_nao_muda(db, make_user, chave):
     ch = (await _salvar(db, pecas)).chamado
     svc.set_status_plataforma(ch, svc.STATUS_GANHAMOS)
     await db.commit()
-    pecas[0].servicos = [LIMPEZA]
+    pecas[0].peca_servicos = [LIMPEZA]
     r = await _salvar(db, pecas)
     assert (r.acao, r.valor) == ("decidido", Decimal("110.00"))
     await db.refresh(ch)
@@ -364,14 +410,21 @@ async def test_chamado_da_tela_antiga_e_reaproveitado_sem_reenviar(db, make_user
     chave(True)
     await _loja(db, make_user, "shopee", "atlas")
     antigo = Chamado(
-        origem="devolucao", canal="api", pedido_bling="300001", plataforma="shopee", conta="atlas",
+        origem="devolucao",
+        canal="api",
+        pedido_bling="300001",
+        plataforma="shopee",
+        conta="atlas",
         observacao="Aberto automaticamente pela devolução — motivo: Danificado (outros)",
     )
     db.add(antigo)
     await db.flush()
     enviada = svc.nova_mensagem(
-        antigo, texto="contestação antiga", tipo=cd.TIPO_ABERTURA,
-        autor_nome=svc.AUTOR_SISTEMA, status="enviada",
+        antigo,
+        texto="contestação antiga",
+        tipo=cd.TIPO_ABERTURA,
+        autor_nome=svc.AUTOR_SISTEMA,
+        status="enviada",
     )
     db.add(enviada)
     await db.commit()
@@ -467,17 +520,24 @@ async def test_resolver_e_coluna_valor_criam_as_linhas(db, make_user, auth_as, c
     )
     assert r.status_code == 200, r.text
     linhas = (
-        await db.execute(
-            select(Reembolso.valor)
-            .where(Reembolso.origem_ref.like(f"chamado:{ch.id}:%"))
-            .order_by(Reembolso.valor)
-            .execution_options(populate_existing=True)
+        (
+            await db.execute(
+                select(Reembolso.valor)
+                .where(Reembolso.origem_ref.like(f"chamado:{ch.id}:%"))
+                .order_by(Reembolso.valor)
+                .execution_options(populate_existing=True)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert linhas == [Decimal("45.00"), Decimal("65.00")]
     # Perdemos (valor negativo): nada novo.
-    outro = (await _salvar(db, [_peca("2612099ABC", "a004", "Relógio",
-                                       situacao=cc.SIT_PERDIMENTO, custo="65")])).chamado
+    outro = (
+        await _salvar(
+            db, [_peca("2612099ABC", "a004", "Relógio", situacao=cc.SIT_PERDIMENTO, custo="65")]
+        )
+    ).chamado
     r = await client.post(
         f"/api/chamados/{outro.id}/resolver", json={"resolvido": True, "valor_recuperado": -65}
     )
@@ -508,8 +568,11 @@ async def test_compensacao_lida_da_plataforma_cria_as_linhas(db, make_user, chav
     await db.commit()
     assert [x.valor for x in await _linhas(db, ch)] == [Decimal("45.00"), Decimal("65.00")]
     # Ganhamos sem valor lido: não inventa (espera a pessoa gravar o Valor).
-    ch2 = (await _salvar(db, [_peca("2612099XYZ", "a004", "Relógio",
-                                    situacao=cc.SIT_PERDIMENTO, custo="65")])).chamado
+    ch2 = (
+        await _salvar(
+            db, [_peca("2612099XYZ", "a004", "Relógio", situacao=cc.SIT_PERDIMENTO, custo="65")]
+        )
+    ).chamado
     await sync._encerrado_na_plataforma(db, ch2, "ganhamos", valor=None)
     await db.commit()
     assert await _linhas(db, ch2) == []
@@ -584,7 +647,7 @@ async def test_migration_0636_sobe_igual_ao_modelo_e_desce(db):
             " ('tela', 'migrado', 'manutencao', 'garantia', 'automatico')))"
         )
     )
-    await db.execute(text(f"INSERT INTO \"{r}\".reembolsos VALUES (1, 'tela')"))
+    await db.execute(text(f"INSERT INTO \"{r}\".reembolsos VALUES (1, 'tela')"))  # noqa: S608 - schema do teste
     await db.commit()
     mod.SCHEMA = r
     try:
@@ -593,15 +656,80 @@ async def test_migration_0636_sobe_igual_ao_modelo_e_desce(db):
         assert await _colunas(db, r) == await _colunas(db, modelo) == esperado
         assert await _check(db, r) == await _check(db, modelo)
         assert "'chamado'" in await _check(db, r)
-        await db.execute(text(f"INSERT INTO \"{r}\".reembolsos VALUES (2, 'chamado')"))
+        await db.execute(text(f"INSERT INTO \"{r}\".reembolsos VALUES (2, 'chamado')"))  # noqa: S608 - schema do teste
         await db.commit()
-        await db.execute(text(f"DELETE FROM \"{r}\".reembolsos WHERE id = 2"))
+        await db.execute(text(f'DELETE FROM "{r}".reembolsos WHERE id = 2'))  # noqa: S608 - schema do teste
         await db.commit()
         await _passo(db, mod, "downgrade")
         assert await _colunas(db, r) == []
         assert "'chamado'" not in await _check(db, r)
-        total = (await db.execute(text(f'SELECT count(*) FROM "{r}".reembolsos'))).scalar()
+        total = (await db.execute(text(f'SELECT count(*) FROM "{r}".reembolsos'))).scalar()  # noqa: S608 - schema do teste
         assert total == 1  # nada apagado
     finally:
         await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))
         await db.commit()
+
+
+# ---------------------------------------------------------------- o gancho da B (contrato §5)
+
+
+async def test_gancho_da_b_devolve_o_pedaco_chamado_da_resposta(db, make_user, chave):
+    chave(False)
+    await _loja(db, make_user, "shopee", "atlas")
+    quem = await make_user()
+    quem.name = "Ana Devolução"
+    pecas = _kit_shopee()
+    for d in pecas:
+        d.pedido_bling = "313700"
+        d.peca_salva_por = quem.id
+        db.add(d)
+    await db.flush()
+    r = await cc.depois_de_gravar(db, "313700", pecas=pecas, motivo="salvar")
+    await db.commit()
+    assert r["texto"] == TEXTO_SHOPEE and r["valor"] == 110.0 and isinstance(r["valor"], float)
+    assert (r["acao"], r["enviado"]) == ("aberto", False)
+    ch = await db.get(Chamado, r["chamado_id"])
+    assert any("(Ana Devolução)" in m.texto for m in await _msgs(db, ch))
+    # A Manutenção finalizada pela F (Resolvido, mantém serviços e valor): o chamado não muda.
+    pecas[0].peca_situacao_id = cc.SIT_RESOLVIDO
+    pecas[0].peca_valor_cobrar = Decimal("45.00")
+    r = await cc.depois_de_gravar(db, "313700", pecas=pecas, motivo="manutencao")
+    await db.commit()
+    assert (r["acao"], r["valor"]) == ("igual", 110.0)
+    # Sem peça nenhuma: nada.
+    assert await cc.depois_de_gravar(db, "313700", pecas=[], motivo="peca") is None
+
+
+async def test_gancho_com_erro_nao_desfaz_as_pecas(db, make_user, chave, monkeypatch):
+    chave(False)
+    await _loja(db, make_user, "shopee", "atlas")
+
+    async def _quebra(session, pecas, **kw):
+        session.add(Chamado(origem="devolucao", canal="manual", pedido_marketplace=SHOPEE))
+        await session.flush()
+        raise RuntimeError("quebrou")
+
+    monkeypatch.setattr(cc, "cobrar_devolucao", _quebra)
+    pecas = _kit_shopee()
+    for d in pecas:
+        db.add(d)
+    await db.flush()
+    r = await cc.depois_de_gravar(db, "313701", pecas=pecas, motivo="salvar")
+    await db.commit()
+    assert (r["acao"], r["texto"], r["valor"], r["chamado_id"]) == ("erro", cc.FALHOU, 110.0, None)
+    # As peças ficaram; o chamado do meio do erro não.
+    assert await db.scalar(select(func.count()).select_from(Devolution)) == 3
+    assert await db.scalar(select(func.count()).select_from(Chamado)) == 0
+
+
+async def test_ligada_enviado_so_quando_vai_para_a_fila_da_api(db, make_user, chave):
+    chave(True)
+    await _loja(db, make_user, "shopee", "atlas")
+    await _loja(db, make_user, "amazon", "kia")
+    r = await _salvar(db, _kit_shopee())
+    assert r.para_a_resposta()["enviado"] is True
+    amazon = [
+        _peca(AMAZON, "b098.20", "Mala 20", situacao=cc.SIT_PERDIMENTO, custo="120.00", conta="kia")
+    ]
+    r = await _salvar(db, amazon)
+    assert r.para_a_resposta()["enviado"] is False  # Amazon: abrir na mão

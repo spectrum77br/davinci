@@ -748,8 +748,12 @@ async def test_chamado_pelo_numero_do_marketplace_m835(client, db, harry, make_u
     ):
         db.add(
             BlingOrder(
-                bling_id=bling_id, numero=numero, numeroloja=loja, item_codigo=codigo,
-                item_index=0, situacao="21",
+                bling_id=bling_id,
+                numero=numero,
+                numeroloja=loja,
+                item_codigo=codigo,
+                item_index=0,
+                situacao="21",
             )
         )
     for loja in ("2612041AAA", "2612041BBB", "2612041ZZZ"):
