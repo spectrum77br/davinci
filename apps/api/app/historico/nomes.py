@@ -141,7 +141,9 @@ PAGINAS: dict[str, str] = {
     "/marcas": "Cadastros › Marketing › Marcas x sites",
     "/emissao-servico": "Cadastros › Contabilidade",
     "/redes-sociais": "Cadastros › Marketing › Marcas x redes sociais",
-    "/email-padroes": "Cadastros › Atendimento › E-mails",
+    # M-857 (13/12/2026): a aba E-mails saiu; o endereço leva à Marcas x sites, onde a janela do e-mail faz o
+    # que ela fazia. O nome de antes vai para TELAS_RENOMEADAS.
+    "/email-padroes": "Cadastros › Marketing › Marcas x sites",
     "/legendas": "Cadastros › Legendas",
     # Cadastros › Envios Threema (tarefa 16): quem recebe cada aviso do Threema.
     # M-350 (03/12/2026): a aba virou "Threema" (só o nome; a rota fica). O nome da tela é
@@ -243,8 +245,9 @@ API: dict[str, str] = {
     # M-788 (11/12/2026): prefixos próprios (fora de "/api/marketing", que é "Marketing").
     "/api/marketing-insumos": "Cadastros › Marketing › Insumos",
     "/api/marketing-tipos": "Cadastros › Marketing › Tipos",
-    "/api/marca-emails": "Cadastros › Atendimento › E-mails",
-    "/api/email-padroes": "Cadastros › Atendimento › E-mails",
+    # M-857: as caixas SAC/Admin e a assinatura agora são gravadas pela janela do e-mail da Marcas x sites.
+    "/api/marca-emails": "Cadastros › Marketing › Marcas x sites",
+    "/api/email-padroes": "Cadastros › Marketing › Marcas x sites",
     "/api/marketing/legendas": "Cadastros › Legendas",
     "/api/threema": "Cadastros › Threema",
     "/api/marketing": "Marketing",
@@ -331,7 +334,9 @@ TELAS_RENOMEADAS: dict[str, str] = {
     "NF Faturador › Faturamento NF": "Faturador › Faturamento NF",
     # M-755 (11/12/2026): a aba E-mails saiu da primeira fileira e virou Cadastros › Atendimento ›
     # E-mails (a mesma tela).
-    "Cadastros › E-mails": "Cadastros › Atendimento › E-mails",
+    "Cadastros › E-mails": "Cadastros › Marketing › Marcas x sites",
+    # M-857 (13/12/2026): a aba E-mails saiu do Cadastros › Atendimento (a janela do e-mail da Marcas x sites).
+    "Cadastros › Atendimento › E-mails": "Cadastros › Marketing › Marcas x sites",
     # M-350 (03/12/2026): Cadastros › Envios Threema virou Cadastros › Threema.
     "Cadastros › Envios Threema": "Cadastros › Threema",
     # M-517 (05/12/2026): Importação virou Compras.

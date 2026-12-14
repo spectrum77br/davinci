@@ -97,10 +97,15 @@ def test_m692_registros_antigos_aparecem_pelo_nome_novo():
     assert nomes.telas_do_filtro("Cadastros › Origem fiscal") == ["Cadastros › Origem fiscal"]
     assert nomes.tela_de_hoje("Cadastros › Origem fiscal") == "Cadastros › Origem fiscal"
     # M-857: Marcas virou Marketing › Marcas x sites; o filtro acha os dois nomes.
+    # A aba E-mails também saiu (a janela do e-mail da Marcas x sites): os nomes dela entram no mesmo filtro.
     assert nomes.telas_do_filtro("Cadastros › Marcas") == [
         "Cadastros › Marketing › Marcas x sites",
+        "Cadastros › E-mails",
+        "Cadastros › Atendimento › E-mails",
         "Cadastros › Marcas",
     ]
+    assert nomes.tela_de_hoje("Cadastros › Atendimento › E-mails") == "Cadastros › Marketing › Marcas x sites"
+    assert nomes.tela_da_api("/api/marca-emails/x/assinatura") == "Cadastros › Marketing › Marcas x sites"
 
 
 def test_m692_nenhuma_pagina_de_hoje_tem_o_nome_velho():

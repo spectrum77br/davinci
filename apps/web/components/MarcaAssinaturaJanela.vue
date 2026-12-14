@@ -24,6 +24,10 @@ type MarcaDaJanela = {
   site: string | null
   company_id: string | null
   empresa_razao_social: string | null
+  // O Login (campo email): nunca entra na lista E-mail (o "+ Incluir caixa" recusa, como o Editar marca).
+  email?: string | null
+  // A lista E-mail com a caixa de cada um (M-855): SAC e Admin para quem não lê a grade das caixas.
+  emails_caixa?: { email: string; caixa: Caixa }[]
 }
 type Assinatura = { html: string; texto: string; caixa?: Caixa; marca?: string; falta?: string[] }
 type EmpresaRef = { id: string; apelido: string; razao_social: string; cnpj: string | null }
@@ -41,6 +45,7 @@ const emit = defineEmits<{ fechar: []; salvou: [] }>()
 const { api } = useApi()
 const podeMarca = useCan('marcas', 'edit')
 const podeCaixas = useCan('email_padroes', 'edit')
+const podeVerCaixas = useCan('email_padroes', 'view')
 
 // O erro do servidor: detail.mensagem (M-855) ou o código traduzido.
 function msgErro(e: any): string {
@@ -145,8 +150,17 @@ async function abrirEditar() {
   novaAberta.value = false
   f.value = { company_id: props.marca.company_id ?? '', site: props.marca.site ?? '', sac: '', admin: '', nova: '' }
   linhaCaixas.value = null
-  // As caixas SAC e Admin de hoje (a grade de /api/marca-emails: só marcas com conta nas redes).
-  try {
+  // As caixas SAC e Admin de hoje (a grade de /api/marca-emails: só marcas com conta nas redes). A grade pede
+  // email_padroes:view; sem ela (só marcas), SAC e Admin vêm da lista da própria marca, só para ver.
+  if (!podeCaixas.value && !podeVerCaixas.value) {
+    const lista = props.marca.emails_caixa || []
+    const sac = lista.find((x) => x.caixa === 'sac')?.email ?? null
+    const admin = lista.find((x) => x.caixa === 'admin')?.email ?? null
+    // Só para mostrar (desligados): o PUT das caixas pede email_padroes:edit, que esta pessoa não tem.
+    if (sac || admin) linhaCaixas.value = { marca: { id: props.marca.id }, emails: { sac, admin } }
+    f.value.sac = sac ?? ''
+    f.value.admin = admin ?? ''
+  } else try {
     const g = await api<{ rows: LinhaCaixas[] }>('/api/marca-emails')
     const linha = g.rows.find((r) => r.marca.id === props.marca.id) ?? null
     linhaCaixas.value = linha
@@ -183,8 +197,14 @@ async function salvar() {
   const nova = normal(f.value.nova)
   if (podeMarca.value && site && !siteValido(site)) { erroEditar.value = MARCAS_ERROS.site_invalido || 'O site começa com http:// ou https://.'; return }
   if (nova && !emailValido(nova)) { erroEditar.value = 'O e-mail da caixa nova não é válido.'; return }
+  if (nova && nova === normal(props.marca.email)) { erroEditar.value = 'Esse é o Login: ele não entra na lista E-mail.'; return }
+  // A marca e as caixas DESTA gravação: clicar noutro e-mail durante o Salvar troca as props, nunca o destino.
+  const marcaId = props.marca.id
+  const linha = linhaCaixas.value
+  const emailsAgora = props.emails
   salvando.value = true
   let mudou = false
+  let gravouMarca = false
   try {
     // 1) Empresa, Site e "+ Incluir caixa": a gravação de Marcas, um PATCH só com o que mudou. Vai ANTES
     //    das caixas: a lista E-mail que a janela tem é a de agora (o PUT das caixas muda a lista no servidor).
@@ -192,21 +212,22 @@ async function salvar() {
       const corpo: Record<string, unknown> = {}
       if ((f.value.company_id || null) !== (props.marca.company_id || null)) corpo.company_id = f.value.company_id || null
       if (site !== (props.marca.site ?? '')) corpo.site = site || null
-      if (nova && props.emails !== undefined && !props.emails.some((e) => normal(e) === nova)) corpo.emails = [...props.emails, nova]
+      if (nova && emailsAgora !== undefined && !emailsAgora.some((e) => normal(e) === nova)) corpo.emails = [...emailsAgora, nova]
       if (Object.keys(corpo).length) {
-        await api(`/api/marcas/${props.marca.id}`, { method: 'PATCH', body: corpo })
+        await api(`/api/marcas/${marcaId}`, { method: 'PATCH', body: corpo })
         mudou = true
+        gravouMarca = true
       }
     }
     // 2) As caixas SAC e Admin (a gravação da E-mails de antes): só se mudaram.
-    const linha = linhaCaixas.value
-    if (podeCaixas.value && linha && (normal(f.value.sac) !== normal(linha.emails.sac) || normal(f.value.admin) !== normal(linha.emails.admin))) {
-      await api(`/api/marca-emails/${props.marca.id}`, { method: 'PUT', body: { sac: normal(f.value.sac) || null, admin: normal(f.value.admin) || null } })
+    if (podeCaixas.value && linha && linha.marca.id === marcaId && (normal(f.value.sac) !== normal(linha.emails.sac) || normal(f.value.admin) !== normal(linha.emails.admin))) {
+      await api(`/api/marca-emails/${marcaId}`, { method: 'PUT', body: { sac: normal(f.value.sac) || null, admin: normal(f.value.admin) || null } })
       mudou = true
     }
     editando.value = false
   } catch (e: any) {
-    erroEditar.value = msgErro(e)
+    // A Empresa/Site/caixa nova já gravaram e só as caixas falharam: dizer o que ficou e o que não.
+    erroEditar.value = gravouMarca ? `A marca foi salva, mas as caixas SAC e Admin não: ${msgErro(e)}` : msgErro(e)
   } finally {
     salvando.value = false
     if (mudou) {

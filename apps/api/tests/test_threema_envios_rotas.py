@@ -701,10 +701,15 @@ def test_nomes_do_historico():
         "Cadastros › Envios Threema",
     ]
     # M-857 (13/12/2026): Marcas virou Marketing › Marcas x sites; o filtro acha os dois nomes.
+    # A aba E-mails também saiu (a janela do e-mail da Marcas x sites): os nomes dela entram no mesmo filtro.
     assert nomes.telas_do_filtro("Cadastros › Marcas") == [
         "Cadastros › Marketing › Marcas x sites",
+        "Cadastros › E-mails",
+        "Cadastros › Atendimento › E-mails",
         "Cadastros › Marcas",
     ]
+    assert nomes.tela_de_hoje("Cadastros › Atendimento › E-mails") == "Cadastros › Marketing › Marcas x sites"
+    assert nomes.tela_da_api("/api/marca-emails/x/assinatura") == "Cadastros › Marketing › Marcas x sites"
     assert all(d.chave in CATALOGO for d in ENVIOS)
 
 

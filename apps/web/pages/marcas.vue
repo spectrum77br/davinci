@@ -531,6 +531,8 @@ async function alternarAtendimento(row: MarcaOut) {
   error.value = null
   try {
     const updated = await api<MarcaOut>(`/api/marcas/${row.id}`, { method: 'PATCH', body: corpoAtendimento(!antes) })
+    // Servidor de antes da M-855: responde 200 sem gravar (ignora o campo) — não fingir que gravou.
+    if (!updated || typeof updated !== 'object' || !('atendimento_sites' in updated)) throw new Error('O servidor ainda não grava o Atendimento da marca; nada mudou.')
     applyRow(updated)
   } catch (e: any) {
     row.atendimento_sites = antes
