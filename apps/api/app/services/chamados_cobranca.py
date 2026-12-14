@@ -862,7 +862,11 @@ async def reembolsar(
                 select(Reembolso.id).where(Reembolso.origem_ref == ref).limit(1)
             )
             if existe is None:
-                raise  # outra trava (CHECK etc.): erro de verdade, não "já existe"
+                # Outra trava do banco (CHECK, chave de fora): erro de verdade, não "já existe".
+                # Vai para o log como erro; a gravação de quem chamou (o Valor, o Resolver, a
+                # leitura da plataforma) segue como hoje, só sem esta linha.
+                logger.exception("chamado_cobranca_linha_recusada", origem_ref=ref)
+                continue
             logger.info("chamado_cobranca_linha_ja_existe", origem_ref=ref)
             continue
         mudou += 1

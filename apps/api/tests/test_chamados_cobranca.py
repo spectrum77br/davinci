@@ -16,6 +16,7 @@ import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import func, select, text
+from structlog.testing import capture_logs
 
 from app.config import Settings, get_settings
 from app.models import Base, BlingOrder, Chamado, ChamadoMensagem, Devolution, StoreInfo, UserRole
@@ -597,6 +598,44 @@ async def test_resolver_e_coluna_valor_criam_as_linhas(db, make_user, auth_as, c
     )
     assert r.status_code == 200, r.text
     assert await _linhas(db, outro) == []
+
+
+async def _check_da_origem(db, origens) -> None:
+    schema = Base.metadata.schema
+    lista = ", ".join(f"'{o}'" for o in origens)
+    await db.execute(
+        text(f'ALTER TABLE "{schema}".reembolsos DROP CONSTRAINT ck_reembolsos_origem_valida')
+    )
+    await db.execute(
+        text(
+            f'ALTER TABLE "{schema}".reembolsos ADD CONSTRAINT ck_reembolsos_origem_valida'
+            f" CHECK (origem IN ({lista}))"
+        )
+    )
+    await db.commit()
+
+
+async def test_linha_recusada_pelo_banco_nao_derruba_o_valor(db, make_user, auth_as, client, chave):
+    """Uma trava do banco que não é "a linha já existe" (aqui, o CHECK sem "chamado") não fica
+    calada (log de erro) e não derruba quem chamou: o Valor grava como hoje, só sem as linhas."""
+    from app.models.reembolso import ORIGENS
+
+    chave(False)
+    await _loja(db, make_user, "shopee", "atlas")
+    ch = (await _salvar(db, _kit_shopee())).chamado
+    await _check_da_origem(db, [o for o in ORIGENS if o != "chamado"])
+    try:
+        auth_as(await make_user(role=UserRole.ADMIN))
+        with capture_logs() as logs:
+            r = await client.patch(f"/api/chamados/{ch.id}", json={"valor_recuperado": "100.00"})
+        assert r.status_code == 200, r.text
+        assert Decimal(str(r.json()["valor_recuperado"])) == Decimal("100.00")
+        assert await _linhas(db, ch) == []
+        recusadas = [x for x in logs if x["event"] == "chamado_cobranca_linha_recusada"]
+        assert len(recusadas) == 2 and all(x["log_level"] == "error" for x in recusadas)
+    finally:
+        await db.rollback()
+        await _check_da_origem(db, ORIGENS)
 
 
 async def test_chamado_sem_cobranca_nao_cria_linha(db, make_user, auth_as, client):
