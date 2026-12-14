@@ -425,8 +425,10 @@ function pmeFichaPagina(){
  const sub=[p.pedido_marketplace,p.conta,p.plataforma,p.situacao].filter(Boolean).map(esc).join(' · ');
  const modo=p.envio_modo&&p.envio_modo!=='proprio'?`<p class="pme-aviso">Este pedido não é de envio próprio (${esc(p.envio_nome||p.envio_modo)}): confira antes de comprar a etiqueta.</p>`:'';
  const rastreioLog=p.rastreio_logistica&&!e?.rastreio?`<p class="pme-aviso">A Logística já tem um rastreio deste pedido (${esc(p.rastreio_logistica)}).</p>`:'';
- const avisos=(d.sugestao?.avisos||[]).filter(Boolean).map(t=>`<p class="pme-aviso">${esc(t)}</p>`).join('');
- const erro=pmeFicha.erro||e?.erro?`<p class="pme-aviso is-erro" role="alert" data-pme-erro>${esc(pmeFicha.erro||e.erro)}</p>`:'';
+ const falha=pmeFicha.erro||e?.erro||'';
+ // O aviso que repete a falha de cima sai uma vez só.
+ const avisos=(d.sugestao?.avisos||[]).filter(t=>t&&t!==falha).map(t=>`<p class="pme-aviso">${esc(t)}</p>`).join('');
+ const erro=falha?`<p class="pme-aviso is-erro" role="alert" data-pme-erro>${esc(falha)}</p>`:'';
  const padrao=pmeEdita()?`<label class="pme-marca"><input type="checkbox" data-pme-guardar ${pmeFicha.padrao?'checked':''}>Guardar como remetente padrão</label>`:'';
  return `<div class="pme-topo">${voltar}<div class="pme-titulos"><h2>Envio do pedido ${esc(p.numero||pmeAberto)}</h2><p>${sub}</p></div>${pmeAmbiente(e?.ambiente||d.ambiente)}</div>${pmeSemToken(d)}${pmeEtapas(e,d.etapas)}${erro}${modo}${rastreioLog}${avisos}${pmeBotoes()}<div class="pme-grade">${pmePacote()}${pmeFrete()}${pmeEndereco('destinatario','Destinatário')}${pmeEndereco('remetente','Remetente',padrao)}${pmeNota()}${pmeProdutos()}${pmeHistorico()}</div>`;
 }
@@ -524,7 +526,7 @@ function pmeCarrinhoDepois(){if(pmeAcoes().includes('carrinho'))pmeFazer('carrin
 function pmeCancelarAbrir(){
  const e=pmeFicha.dados?.envio;if(!e)return;
  const pago=['comprado','etiqueta_gerada','impressa'].includes(e.status);
- const corpo=`<p class="pr-pergunta">Cancelar o envio do pedido ${esc(pmeAberto)}?</p><p class="pme-nota">${pago?'A etiqueta já foi comprada: o Melhor Envio só devolve o valor se o cancelamento for em até 12 horas e antes da postagem.':e.status==='no_carrinho'?'O envio sai do carrinho do Melhor Envio (nada foi pago).':'Nada foi enviado ao Melhor Envio ainda.'}</p><label class="pr-campo"><span>Motivo</span><input data-pme-motivo maxlength="200" autocomplete="off" placeholder="ex.: cliente cancelou"></label>`;
+ const corpo=`<p class="pr-pergunta">Cancelar o envio do pedido ${esc(pmeAberto)}?</p><p class="pme-nota">${pago?'A etiqueta já foi comprada: o Melhor Envio só devolve o valor se o cancelamento for em até 12 horas e antes da postagem.':e.status==='no_carrinho'?(e.erro_etapa==='comprar'?'A última tentativa de comprar deu erro: o DaVinci pergunta antes ao Melhor Envio se ela foi paga e só cancela se não foi.':'O envio sai do carrinho do Melhor Envio (nada foi pago).'):'Nada foi enviado ao Melhor Envio ainda.'}</p><label class="pr-campo"><span>Motivo</span><input data-pme-motivo maxlength="200" autocomplete="off" placeholder="ex.: cliente cancelou"></label>`;
  pmeJanela('pme-cancelar','Cancelar envio',corpo,'Cancelar o envio','danger',async d=>{
   await pmeFazerJanela('cancelar',{motivo:String(d.querySelector('[data-pme-motivo]')?.value||'').trim()});
  });

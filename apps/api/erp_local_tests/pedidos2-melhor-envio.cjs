@@ -408,6 +408,17 @@ test('Envios Melhor Envio: the Comprar window warns, in red, when the pedido alr
  assert.match(e.janela().querySelector('.p2-dialog-error').textContent,/Não deu para saber se a compra entrou/);
  assert.match(e.erro(),/Não deu para saber se a compra entrou/);
  assert.equal(e.atual(),'no_carrinho');
+ // Cancelar depois disso não diz que "nada foi pago": o DaVinci pergunta antes ao Melhor Envio.
+ e.janela().querySelector('[data-pme-fechar]').click();await settle();
+ await e.clicar('Cancelar envio');
+ assert.match(e.janela().textContent,/só cancela se não foi/);assert.doesNotMatch(e.janela().textContent,/nada foi pago/);
+ // O aviso igual à falha (nada para o RS) sai uma vez só.
+ const RS='Nada vai pelos Correios para o Rio Grande do Sul (regra da empresa): não dá para fazer.';
+ const s=await setup({avisos:[RS]});await s.entrar();await s.abrir('312500');
+ const vezes=()=>[...s.d.querySelectorAll('.pme-aviso')].filter(x=>x.textContent===RS).length;
+ assert.equal(vezes(),1);
+ s.r.falha.cotar=[422,'correios_rs',RS];await s.clicar('Cotar frete');
+ assert.equal(s.erro(),RS);assert.equal(vezes(),1);
 });
 
 test('Envios Melhor Envio in the Pedidos of consulta: only with the "Envios Melhor Envio" line of the groups; "ver" only reads (no buttons, fields locked); "editar" quotes and authorizes but does not buy without "comprar"; Cancelar only with "excluir"; the access fence lets out each route by METHOD',async()=>{

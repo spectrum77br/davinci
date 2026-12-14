@@ -143,6 +143,12 @@ def reais(valor: Decimal | None) -> Decimal | None:
     return None if valor is None else valor.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def em_reais(valor: object) -> str:
+    """1741.49 → "R$ 1.741,49" (as mensagens e o histórico que a pessoa lê)."""
+    texto = f"{reais(dec(valor) or Decimal(0)):,.2f}"
+    return "R$ " + texto.translate(str.maketrans(",.", ".,"))
+
+
 def agora() -> datetime:
     return datetime.now(UTC)
 
@@ -477,7 +483,8 @@ def decidir_autorizacao(
     return Decisao(
         False,
         "acima_do_projetado",
-        f"O frete (R$ {frete}) passou do projetado (R$ {projetado}): só o administrador autoriza.",
+        f"O frete ({em_reais(frete)}) passou do projetado ({em_reais(projetado)}): "
+        "só o administrador autoriza.",
     )
 
 

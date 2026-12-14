@@ -720,9 +720,9 @@ async def cotar(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any]:
         envio,
         "cotado",
         quem,
-        f"R$ {cot.preco}"
+        fx.em_reais(cot.preco)
         + (f", {cot.prazo_dias} dia(s)" if cot.prazo_dias else "")
-        + (f"; projetado R$ {projetado}" if projetado is not None else "; sem projetado"),
+        + (f"; projetado {fx.em_reais(projetado)}" if projetado is not None else "; sem projetado"),
     )
     await session.commit()
     return await _detalhe(session, user, numero)
@@ -788,7 +788,7 @@ async def carrinho(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any
         envio,
         "no carrinho",
         quem,
-        f"{protocolo or me_id}" + (f", R$ {preco}" if preco is not None else ""),
+        f"{protocolo or me_id}" + (f", {fx.em_reais(preco)}" if preco is not None else ""),
     )
     await session.commit()
     return await _detalhe(session, user, numero)
@@ -810,7 +810,7 @@ async def comprar(numero: Numero, body: ComprarIn, session: Sessao, user: Quem) 
             409,
             detail={
                 "code": "valor_mudou",
-                "message": f"O valor a pagar é R$ {fx.reais(a_pagar)}: "
+                "message": f"O valor a pagar é {fx.em_reais(a_pagar)}: "
                 "confirme de novo com este valor.",
             },
         )
@@ -826,8 +826,8 @@ async def comprar(numero: Numero, body: ComprarIn, session: Sessao, user: Quem) 
             409,
             detail={
                 "code": "acima_do_autorizado",
-                "message": f"A etiqueta ficou em R$ {fx.reais(a_pagar)}, acima do frete autorizado "
-                f"(R$ {fx.reais(autorizado)}): só o administrador compra.",
+                "message": f"A etiqueta ficou em {fx.em_reais(a_pagar)}, acima do frete autorizado "
+                f"({fx.em_reais(autorizado)}): só o administrador compra.",
             },
         )
     cli = await fx.cliente(session)
@@ -840,7 +840,7 @@ async def comprar(numero: Numero, body: ComprarIn, session: Sessao, user: Quem) 
     _marcar_comprado(
         envio,
         quem,
-        f"R$ {fx.reais(a_pagar)} ({cli.ambiente})"
+        f"{fx.em_reais(a_pagar)} ({cli.ambiente})"
         + ("; a resposta falhou e o Melhor Envio confirmou que está paga" if conferida else ""),
         compra_id,
     )

@@ -1034,7 +1034,7 @@ async def test_acima_do_projetado_so_o_administrador(
     r = await client.post(f"{ROTA}/{NUM}/autorizar", json={})
     assert r.status_code == 409 and r.json()["detail"]["code"] == "acima_do_projetado"
     assert (
-        "R$ 28.90" in r.json()["detail"]["message"] and "R$ 20.00" in r.json()["detail"]["message"]
+        "R$ 28,90" in r.json()["detail"]["message"] and "R$ 20,00" in r.json()["detail"]["message"]
     )
     # Quem edita mas não é administrador não força.
     await pessoa(melhor_envio="view edit delete")
@@ -1068,7 +1068,7 @@ async def test_comprar_confere_o_valor_e_nao_chama_o_melhor_envio(client, pedido
     await _ate(client, "carrinho")
     r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "27.00"})
     assert r.status_code == 409 and r.json()["detail"]["code"] == "valor_mudou"
-    assert "R$ 28.90" in r.json()["detail"]["message"]
+    assert "R$ 28,90" in r.json()["detail"]["message"]
     assert "/api/v2/me/shipment/checkout" not in me_falso.caminhos()
 
 
@@ -1495,6 +1495,11 @@ def test_decidir_autorizacao():
     )
     assert d(Decimal("5"), None, administrador=True, forcar=True).motivo == fx.SEM_PROJETADO_ADMIN
     assert d(None, Decimal("10"), administrador=True, forcar=True).motivo == "sem_cotacao"
+    # Os valores como a pessoa lê.
+    assert (
+        "(R$ 1.028,90)"
+        in d(Decimal("1028.90"), Decimal("35"), administrador=False, forcar=False).texto
+    )
 
 
 def test_acoes_por_etapa():
