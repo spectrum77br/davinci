@@ -650,7 +650,8 @@ async function pmFinLer(c,aviso=''){
  if(c.armazem===null&&p.tentar_de_novo!==true&&pmFinArmazens(p).some(a=>a.armazem===p.armazem))c.armazem=p.armazem;
  // Já finalizado (outra aba, outro computador): a lista é lida de novo (a data, ou o Tentar de novo).
  if(p.finalizado)pmCarregar(true);
- if(aviso)pmFinErro(c,aviso);
+ // No Tentar de novo, o aviso amarelo já diz o motivo (erro_entrada): a mensagem não repete em vermelho.
+ if(aviso&&p.tentar_de_novo!==true)pmFinErro(c,aviso);
  pmFinDesenhar(c,p.tentar_de_novo===true?'[data-pm-fin-ir]':'[data-pm-fin-arm]:checked');
 }
 function pmFinMudou(c,t){

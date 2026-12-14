@@ -235,7 +235,7 @@ test('M-838: the z or the entrada did not finish — the window stays, read agai
  await e.abrir('m1');e.f.falharEntrada=true;
  e.ir().click();await settle();
  assert.ok(e.janela(),'a janela fica');
- assert.equal(e.erro(),MSG_FALHOU);
+ assert.ok(!e.erro(),'o motivo fica só no aviso amarelo, sem repetir em vermelho');
  assert.equal(e.q('[data-pm-fin-repetir]').textContent,'O Estoque do DaVinci não respondeu. Use Tentar de novo: o mesmo z2845, nada é criado duas vezes.');
  assert.equal(e.qa('[data-pm-fin-arm]').length,0,'o armazém não muda');
  assert.equal(e.q('[data-pm-fin-armazem]').textContent,'pi');
