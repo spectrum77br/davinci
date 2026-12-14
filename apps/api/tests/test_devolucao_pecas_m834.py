@@ -1142,3 +1142,72 @@ async def test_gravar_pecas_misto_duvida_e_recusa_depois_de_retomar(cena, client
     await dp.gravar_pecas(db, numero, itens, retomar=retomar, **kw)
     assert saldos() == (1, 1, 1)
     assert {x.peca_situacao_id for x in await _linhas(db, numero)} == {dp.RESOLVIDO}
+
+
+async def test_entrada_guardada_trava_o_destino_da_peca(cena, client, db, monkeypatch):
+    """Com a Entrada da chave retomada guardada no Estoque, a peça só sai pelo MESMO código: trocar
+    para Perdimento deixaria o +1 sobrando (venda errada). Recusa antes do Estoque; o retomar
+    fica."""
+    numero = ML_NAO_CHEGOU[0]
+    corpo = {
+        "responsavel_id": str(cena.ana_id),
+        "chegou": False,
+        "o_que_aconteceu": dp.PROBLEMAS,
+        "pecas": [],
+    }
+    assert (await _salvar(client, cena.harry, numero, corpo)).status_code == 200
+    d = (await _get(client, cena.harry, numero)).json()
+    itens = [
+        {"peca_id": p["id"], "situacao_id": dp.RESOLVIDO, "armazem": ".cd"} for p in d["pecas"]
+    ]
+    erp = cena.erp
+    monkeypatch.setattr(
+        devolucao_erp, "_TRANSPORTE_ERP", _sem_resposta_nas_entradas(erp, "b113.20")
+    )
+    kw = {
+        "usuario_id": cena.harry_id,
+        "usuario_nome": "harry",
+        "user": await db.get(User, cena.harry_id),
+        "confirmar": True,
+    }
+    with pytest.raises(dp.PecaRecusada) as e:
+        await dp.gravar_pecas(db, numero, itens, **kw)
+    retomar = {"chave": e.value.duvida_chave, "sku": e.value.duvida}
+    erp.recusar_sku = "b113.24"
+    with pytest.raises(dp.PecaRecusada):
+        await dp.gravar_pecas(db, numero, itens, retomar=retomar, **kw)
+    erp.recusar_sku = None
+    perdimento = [dict(i) for i in itens]
+    perdimento[1] = {"peca_id": itens[1]["peca_id"], "situacao_id": dp.PERDIMENTO}
+    with pytest.raises(dp.PecaRecusada) as e3:
+        await dp.gravar_pecas(db, numero, perdimento, retomar=retomar, **kw)
+    assert e3.value.code == "entrada_guardada" and e3.value.duvida_chave == retomar["chave"]
+    assert tuple(_saldo(erp, s) for s in ("b113.16", "b113.20", "b113.24")) == (0, 1, 0)
+    await dp.gravar_pecas(db, numero, itens, retomar=retomar, **kw)
+    assert tuple(_saldo(erp, s) for s in ("b113.16", "b113.20", "b113.24")) == (1, 1, 1)
+
+
+async def test_salvar_com_entrada_em_duvida_nao_muda_para_nao_chegou(cena, client, db, monkeypatch):
+    numero = SHOPEE[0]
+    chaves = _chaves((await _get(client, cena.harry, numero)).json())
+    monkeypatch.setattr(
+        devolucao_erp, "_TRANSPORTE_ERP", _sem_resposta_nas_entradas(cena.erp, "a003.pi")
+    )
+    corpo = _corpo_shopee(chaves, cena.ana_id)
+    r = await _salvar(client, cena.harry, numero, corpo, chave="trava-1")
+    assert r.status_code == 503, r.text
+    retomar = r.json()["detail"]["retomar"]
+    nao_chegou = {
+        "responsavel_id": str(cena.ana_id),
+        "chegou": False,
+        "o_que_aconteceu": dp.PERDIMENTO,
+        "pecas": [],
+        "retomar": retomar,
+    }
+    r = await _salvar(client, cena.harry, numero, nao_chegou, chave="trava-2")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "entrada_guardada"
+    assert r.json()["detail"]["retomar"] == retomar
+    assert await _linhas(db, numero) == []
+    r = await _salvar(client, cena.harry, numero, {**corpo, "retomar": retomar}, chave="trava-1")
+    assert r.status_code == 200, r.text
+    assert _saldo(cena.erp, "a003.pi") == 1

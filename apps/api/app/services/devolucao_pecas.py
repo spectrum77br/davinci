@@ -1016,6 +1016,29 @@ def aviso_ja_mudou(sku: str) -> str:
     )
 
 
+def _trava_do_destino(
+    retomar: Mapping[str, Any] | None, numero: str, chave_venda: str, pl: Plano
+) -> None:
+    """Com uma Entrada guardada desta peça (o `retomar`), ela só sai pelo MESMO código: outro
+    armazém, outra situação (Perdimento, Problemas…) ou o pacote que "não chegou" deixariam o +1
+    de antes sobrando no Estoque, com o DaVinci sem a Entrada. O produto que veio fica de fora
+    (o código dele muda a cada tentativa). Recusa antes do Estoque: o `retomar` volta."""
+    r = retomar_valido(retomar, numero)
+    if r is None or pl.produto_veio is not None:
+        return
+    resto = r["chave"].removeprefix(f"devolucao-peca:{numero}:{chave_venda}:")
+    if resto == r["chave"] or not re.fullmatch(r"[0-9a-f]{12}", resto):
+        return  # o retomar é de outra peça
+    if pl.entrada_sku != r["sku"]:
+        raise PecaRecusada(
+            409,
+            "entrada_guardada",
+            f"A entrada de {r['sku']} ficou guardada no Estoque: salve esta peça como Resolvido "
+            "no mesmo armazém (o que já entrou não entra de novo). Para mudar depois, use o "
+            "Transferir ou a Saída do Estoque.",
+        )
+
+
 def aviso_retomar(sku: str) -> str:
     """A frase da recusa que guarda a Entrada em dúvida de antes (a janela é modal)."""
     return (
@@ -1359,6 +1382,8 @@ async def salvar(
         )
         for v in vendidas
     ]
+    for pl in planos:
+        _trava_do_destino(retomar, numero, pl.chave, pl)
     obs_mov = f"Devolução pedido {numero}"
     # A chave das Entradas é desta tentativa: a mesma tentativa repetida (rede) não lança duas
     # vezes; a tentativa que falhou é desfeita (Saída) e a próxima lança de novo, uma vez. A
@@ -1658,6 +1683,7 @@ async def gravar_pecas(
             )
         if pl.produto_veio is not None and user is None:
             raise PecaRecusada(422, "falta", "quem cadastra o produto que veio.")
+        _trava_do_destino(retomar, numero, chave_venda, pl)
         preparados.append((row, pl, chegou, centro, chave_venda))
 
     lote = uuid4().hex[:12]
