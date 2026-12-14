@@ -89,6 +89,7 @@ test('M-866: the window opens with the suppliers A–Z, today, the read-only cen
   ['261028QWSD5BTF','Uranyx A17','—','01/12/2026','07/12/2026','6','No prazo','+ R$ 10,00'],
   ['—','—','Bogota','01/10/2026','06/12/2026 09:00','66','Fora do prazo','− R$ 10,00']]);
  assert.equal(e.qa('tbody b').length,0,'o texto da peça não vira HTML');
+ assert.ok(e.qa('tbody tr').every(tr=>tr.children[0].classList.contains('is-pedido')),'o número do pedido não quebra');
  assert.deepEqual(e.qa('tbody .fin-lancar-valor').map(x=>x.classList.contains('is-neg')?'vermelho':x.classList.contains('is-pos')?'verde':'—'),['verde','verde','vermelho']);
  assert.deepEqual([e.total(),e.q('[data-fin-lancar-total]').classList.contains('is-pos')],['+ R$ 10,00',true]);
  // O Lançar espera o fornecedor (e diz).
@@ -187,8 +188,9 @@ test('M-866: the preview or the suppliers did not come — the window says it, t
 test('M-866: ×, Cancelar, Esc and a click outside close without sending; dragging from inside does not; the answer of a closed window is ignored', async()=>{
  const e=await setup();
  for(const fechar of [()=>e.q('[data-fin-lancar-fechar]').click(),()=>e.q('[data-fin-lancar-cancelar]').click(),()=>e.key(e.q('[data-fin-lancar-vencimento]'),'Escape'),()=>e.fundo()]){if(!e.j()){e.abrir();await settle();}fechar();assert.equal(e.j(),null);}
- // Arrastar de dentro para fora não fecha.
- e.abrir();await settle();e.q('.fin-lancar-sub').dispatchEvent(new e.w.MouseEvent('mousedown',{bubbles:true}));e.j().dispatchEvent(new e.w.MouseEvent('click',{bubbles:true}));assert.ok(e.j());
+ // O 2º clique do clique duplo no botão que abriu cai no fundo: não fecha. Arrastar de dentro para fora também não.
+ e.abrir();await settle();for(const t of ['mousedown','click'])e.j().dispatchEvent(new e.w.MouseEvent(t,{bubbles:true,detail:2}));assert.ok(e.j());
+ e.q('.fin-lancar-sub').dispatchEvent(new e.w.MouseEvent('mousedown',{bubbles:true}));e.j().dispatchEvent(new e.w.MouseEvent('click',{bubbles:true}));assert.ok(e.j());
  e.key(e.j(),'Escape');
  e.f.hold(PREVIA);e.abrir();await settle();assert.equal(e.q('[data-fin-lancar-tabela]').textContent,'Carregando…');e.key(e.j(),'Escape');e.f.release(PREVIA);await settle();
  assert.equal(e.j(),null);assert.equal(e.chamadas(LANCAR).length,0);assert.equal(e.lancou.length,0);

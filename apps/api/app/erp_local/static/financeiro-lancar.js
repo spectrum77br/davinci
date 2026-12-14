@@ -77,7 +77,8 @@ function finLancarCelula(col,linha){
  if(col.tipo==='valor'){const x=finLancarDinheiro(v);return `<td class="fin-lancar-valor${dir} ${x.classe}">${esc(x.texto)}</td>`;}
  const vazio=v===null||v===undefined||v==='';
  const texto=vazio?'—':col.tipo==='data'||col.tipo==='datahora'?finLancarData(v,col.tipo==='datahora'):String(v);
- return `<td class="${`${dir}${['data','datahora'].includes(col.tipo)?' is-data':''}`.trim()}">${esc(texto)}</td>`;
+ // A data e o número do pedido não quebram no meio.
+ return `<td class="${`${dir}${['data','datahora'].includes(col.tipo)?' is-data':''}${col.chave==='pedido'?' is-pedido':''}`.trim()}">${esc(texto)}</td>`;
 }
 function finLancarTabela(c){
  const cols=c.o.colunas;
@@ -205,7 +206,8 @@ function finLancarAbrir(o){
   if(t.closest('[data-fin-lancar-ir]')){finLancarEnviar(c);return;}
   if(t.closest('[data-fin-lancar-salvar]')){finLancarSalvar(c);return;}
   if(t.closest('[data-fin-lancar-reler]')){if(!c.lendo)finLancarLer(c);return;}
-  if(era&&noFundo(e))finLancarFechar(c);
+  // O 2º clique de um clique duplo no botão que abriu a janela cai no fundo: não fecha.
+  if(era&&noFundo(e)&&e.detail<2)finLancarFechar(c);
  });
  const mudou=e=>{
   const t=e.target;

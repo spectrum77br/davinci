@@ -1385,7 +1385,7 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .fin-lancar-dialog .fin-lancar-tabela th{position:sticky;top:0;padding:6px 8px;border-bottom:1px solid rgb(229,231,235);background:rgb(243,244,246);color:rgb(15,23,41);font-size:11px;font-weight:600;line-height:14px;text-transform:none;letter-spacing:0;text-align:left;white-space:nowrap}
 .fin-lancar-dialog .fin-lancar-tabela td{padding:8px;border-bottom:1px solid rgb(229,231,235);color:rgb(15,23,41);vertical-align:top;overflow-wrap:anywhere}
 .fin-lancar-dialog .fin-lancar-tabela tr:last-child td{border-bottom:0}
-.fin-lancar-dialog .fin-lancar-tabela .is-data,.fin-lancar-dialog .fin-lancar-tabela .is-direita{white-space:nowrap;font-variant-numeric:tabular-nums}
+.fin-lancar-dialog .fin-lancar-tabela .is-pedido,.fin-lancar-dialog .fin-lancar-tabela .is-data,.fin-lancar-dialog .fin-lancar-tabela .is-direita{white-space:nowrap;font-variant-numeric:tabular-nums}
 .fin-lancar-dialog .fin-lancar-tabela .is-direita{text-align:right}
 .fin-lancar-dialog .fin-lancar-valor{font-variant-numeric:tabular-nums;white-space:nowrap}
 .fin-lancar-dialog .fin-lancar-tabela .fin-lancar-valor.is-pos,.fin-lancar-dialog .fin-lancar-valor.is-pos{color:rgb(22,163,74)}

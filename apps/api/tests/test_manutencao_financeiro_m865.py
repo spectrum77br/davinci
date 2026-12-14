@@ -453,6 +453,23 @@ async def test_dois_lancamentos_ao_mesmo_tempo(client, admin, db, fornecedor):
     assert sum(c is not None for c in ligadas.values()) == 2
 
 
+async def test_dois_lancamentos_da_peca_sem_numero_do_sistema(client, admin, db, fornecedor):
+    """Sem o número do pedido não há a trava do pedido: quem segura é a da linha."""
+    (id_,) = await _gravar(db, _peca("P1", _brt(10, 12), pedido_bling=None))
+    await db.execute(select(Devolution.id).where(Devolution.id == UUID(id_)).with_for_update())
+    tarefas = [
+        asyncio.create_task(client.post(ROTA, json=_corpo([id_], fornecedor), headers=_chave()))
+        for _ in range(2)
+    ]
+    try:
+        await _esperando(db, 2)
+    finally:
+        await db.rollback()
+    rs = await asyncio.gather(*tarefas)
+    assert sorted(r.status_code for r in rs) == [201, 409], [r.text for r in rs]
+    assert len(await _contas(db)) == 1
+
+
 async def test_muitos_lancamentos_juntos_sem_trava_cruzada(client, admin, db, fornecedor):
     """Oito envios das mesmas peças em ordens diferentes: uma conta, nenhum erro 500."""
     ids = await _exemplo(db)
