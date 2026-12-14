@@ -3333,6 +3333,16 @@ async def tentar_estoque_de_novo(
     if row is None:
         raise HTTPException(404, detail={"code": "devolution_not_found"})
     await _exigir_devolucao_da_equipe(session, await resolve_team_scope(session, user), row.id)
+    if (row.estoque_conferir_action or "") == "manutencao_davinci":
+        # M-838: o z da Manutenção é criado e entra só no DaVinci; esta entrada (que lança no
+        # Bling) não refaz: o Tentar de novo fica na janela do Finalizar.
+        raise HTTPException(
+            409,
+            detail={
+                "code": "manutencao_davinci",
+                "message": "Use o Tentar de novo do Finalizar em Pedidos › Manutenção.",
+            },
+        )
     st = status_estoque(row)
     if st == ESTOQUE_CONFERINDO:
         raise HTTPException(409, detail={"code": "estoque_conferindo", "message": _MSG_CONFERINDO})

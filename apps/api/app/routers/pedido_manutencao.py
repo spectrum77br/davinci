@@ -52,16 +52,17 @@ from typing import Annotated, Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+import structlog
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import Text, and_, cast, func, or_, select
+from sqlalchemy import Text, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.db import get_session
 from app.deps.erp import require_erp_pedidos, require_pedidos_ler_dos_grupos
 from app.models import BlingOrder, Devolution, Store, User, UserRole
-from app.services import erp_acesso, reembolsos
+from app.services import erp_acesso
 from app.services import manutencao_finalizar as mf
 from app.services import pedido_manutencao as pm
 from app.services.plataformas import (
@@ -83,6 +84,8 @@ _BRT = ZoneInfo("America/Sao_Paulo")
 # Plataformas (services/plataformas.py); a 1ª palavra da conta vale pelo código, pelo Nome do
 # cadastro (sem diferenciar maiúsculas) ou por um destes apelidos.
 APELIDOS_DA_CONTA = {"mercado": "ml", "meli": "ml"}
+logger = structlog.get_logger(__name__)
+
 VALOR_INVALIDO = "Digite só o número, por exemplo 150,00."
 
 
@@ -190,18 +193,9 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
         (
             await session.execute(
                 select(Devolution)
-                .where(
-                    or_(
-                        func.btrim(Devolution.condicao_produto) == pm.CONDICAO_MANUTENCAO,
-                        # M-834: a peça em Manutenção lançada pela janela do Pedidos (sem
-                        # condição), e a que foi finalizada por aqui depois.
-                        Devolution.peca_situacao_id == pm.SITUACAO_MANUTENCAO,
-                        and_(
-                            Devolution.peca_situacao_id.is_not(None),
-                            Devolution.manutencao_finalizada_em.is_not(None),
-                        ),
-                    )
-                )
+                # M-838: a linha antiga pela condição; a peça da parte B (M-834) em Manutenção ou
+                # já finalizada por aqui.
+                .where(pm.filtro_da_lista())
                 .order_by(Devolution.created_at.desc(), Devolution.id)
             )
         )
@@ -217,6 +211,7 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
     gravadas = await tags_gravadas(session)
     centros = await pm.centros_das_pecas(session, (_txt(d.sku) for d in linhas))
     criados = await mf.criados_aqui(session, linhas)
+    servicos = await pm.servicos_do_cadastro(session)
     itens = []
     for d in linhas:
         conta = _txt(d.conta)
@@ -247,27 +242,50 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
                 "custo_dica": cc.custo_dica,
                 "centro": centros.get(_txt(d.sku)),
                 "tecnico": _txt(d.tecnico) or None,
+                # M-838: os serviços da peça (vários, cada um com o valor e o máximo do cadastro
+                # agora); a célula mostra os nomes por vírgula e o Valor é a soma.
+                "servicos": [
+                    {"nome": x.nome, "valor": x.valor, "maximo": x.maximo}
+                    for x in pm.servicos_lancados(d, servicos)
+                ],
                 "servico": _txt(d.servico) or None,
                 "valor": d.custo_manutencao,
                 "finalizado": _finalizado(d),
                 # M-695: a dica da coluna, o botão Finalizar e a entrada no estoque.
                 "finalizado_resumo": mf.resumo(d, tags, gravadas, criado=d.id in criados),
                 "pode_finalizar": mf.pode_finalizar(d),
+                # M-838: a criação do z ou a entrada não terminou: o botão abre a janela com o
+                # Tentar de novo.
+                "tentar_de_novo": mf.tentar_de_novo(d),
                 "estoque_status": mf.dsr.status_estoque(d),
             }
         )
-    servicos = await pm.servicos_do_cadastro(session)
     return {
         "itens": itens,
         "tecnicos": await pm.tecnicos_do_cadastro(session),
-        "servicos": [{"nome": s.nome, "centro": s.centro} for s in servicos],
+        # M-838: TODOS os serviços do cadastro (sem o filtro por centro), com o Valor máximo.
+        "servicos": [
+            {
+                "nome": s.nome,
+                "valor_maximo": float(s.valor_maximo) if s.valor_maximo is not None else None,
+            }
+            for s in servicos
+        ],
         "estoque_lido": estoque is not None,
         "pode_editar": erp_acesso.liberado(user),
     }
 
 
+class ServicoIn(BaseModel):
+    nome: str = Field(max_length=pm.NOME_MAX)
+    valor: float | None = None
+
+
 class ManutencaoIn(BaseModel):
     tecnico: str | None = Field(default=None, max_length=pm.NOME_MAX)
+    # M-838: os serviços da peça, vários, cada um com o valor (≤ o máximo do cadastro). [] apaga.
+    servicos: list[ServicoIn] | None = Field(default=None, max_length=50)
+    # Antes da M-838 a tela mandava um Serviço só e o Valor digitado: a aba aberta antes do F5.
     servico: str | None = Field(default=None, max_length=pm.NOME_MAX)
     valor: float | None = None
 
@@ -276,22 +294,65 @@ def _recusa(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status, detail={"code": code, "message": message})
 
 
+MSG_GANCHO = "O chamado do pedido não respondeu: nada foi gravado. Tente de novo em instantes."
+TELA_VELHA = "A Manutenção mudou: atualize a página (F5) e escolha os serviços de novo."
+
+
+def _servicos_conferidos(
+    pedidos: list[ServicoIn], cadastro: list[pm.ServicoDoCadastro], ja: list[pm.ServicoLancado]
+) -> list[dict[str, Any]]:
+    """[{nome, valor}] conferidos: cada nome do cadastro (o que já estava gravado na peça pode
+    ficar), uma vez só; cada valor > 0 e ≤ o máximo do cadastro ("Limpeza: máximo R$ 40,00")."""
+    gravados = {x.nome.casefold(): x for x in ja}
+    out: list[dict[str, Any]] = []
+    vistos: set[str] = set()
+    for item in pedidos:
+        nome = pm.nome_gravado(item.nome)
+        if nome is None:
+            continue
+        chave = nome.casefold()
+        if chave in vistos:
+            raise _recusa(422, "servico_repetido", f'"{nome}" está duas vezes.')
+        vistos.add(chave)
+        do_cadastro = next((s for s in cadastro if s.nome.casefold() == chave), None)
+        maximo = do_cadastro.valor_maximo if do_cadastro is not None else None
+        if do_cadastro is None:
+            velho = gravados.get(chave)
+            if velho is None or velho.valor != item.valor:
+                raise _recusa(
+                    422, "servico_fora_do_cadastro", f'"{nome}" não está no cadastro de serviços.'
+                )
+            nome = velho.nome
+        else:
+            nome = do_cadastro.nome
+        v = item.valor
+        if v is None or not math.isfinite(v) or v <= 0 or v > pm.VALOR_MAX:
+            raise _recusa(422, "valor_invalido", f"{nome}: {VALOR_INVALIDO}")
+        if maximo is not None and pm.valor_gravado(v) > float(maximo):
+            raise _recusa(422, "acima_do_maximo", pm.frase_maximo(nome, maximo))
+        out.append({"nome": nome, "valor": pm.valor_gravado(v)})
+    return out
+
+
 @router.patch("/manutencao/{lancamento_id}")
 async def gravar(
-    lancamento_id: UUID, corpo: ManutencaoIn, session: Sessao, _user: Grava
+    lancamento_id: UUID, corpo: ManutencaoIn, session: Sessao, user: Grava
 ) -> dict[str, Any]:
     d = await session.get(Devolution, lancamento_id)
     if d is None:
         raise _recusa(
             404, "lancamento_nao_encontrado", "Lançamento não encontrado: atualize a lista."
         )
-    if _txt(d.condicao_produto) != pm.CONDICAO_MANUTENCAO:
+    if not pm.na_lista(d):
         raise _recusa(
             409,
             "fora_da_manutencao",
             "Este lançamento não está mais em Manutenção: atualize a lista.",
         )
     mudou = corpo.model_fields_set
+    if mudou & {"servico", "valor"}:
+        # A aba de antes da M-838 (um Serviço e o Valor digitado): nada gravado.
+        raise _recusa(409, "tela_velha", TELA_VELHA)
     if "tecnico" in mudou:
         nome = pm.nome_gravado(corpo.tecnico)
         # O nome que já está no lançamento (escrito na Devolução) fica; um novo só do cadastro.
@@ -304,28 +365,39 @@ async def gravar(
                 422, "tecnico_fora_do_cadastro", f'"{nome}" não está no cadastro de técnicos.'
             )
         d.tecnico = nome
-    if "servico" in mudou:
-        nome = pm.nome_gravado(corpo.servico)
-        if nome is not None and nome != _txt(d.servico):
-            centro = (await pm.centros_das_pecas(session, [_txt(d.sku)])).get(_txt(d.sku))
-            validos = pm.servicos_do_centro(await pm.servicos_do_cadastro(session), centro)
-            if nome not in validos:
-                raise _recusa(
-                    422, "servico_fora_do_cadastro", f'"{nome}" não está no cadastro de serviços.'
+    if "servicos" in mudou:
+        cadastro = await pm.servicos_do_cadastro(session)
+        lista = _servicos_conferidos(
+            corpo.servicos or [], cadastro, pm.servicos_lancados(d, cadastro)
+        )
+        # A lista vai para a peça (parte B): peca_servicos, custo_manutencao = a soma, servico =
+        # os nomes por vírgula e o valor que o chamado cobra. NÃO cria mais linha em Reembolsos
+        # (M-838 item A: ela nasce do chamado reembolsado, parte C).
+        from app.services import devolucao_pecas
+
+        devolucao_pecas.gravar_servicos(d, lista)
+        if d.peca_situacao_id is not None and _txt(d.pedido_bling):
+            # A peça da parte B: o chamado refaz o valor (o gancho da parte C). Falhou = nada
+            # gravado (o contrato da parte B).
+            try:
+                await devolucao_pecas.depois_de_gravar(
+                    session, _txt(d.pedido_bling), pecas=[d], motivo="manutencao"
                 )
-        d.servico = nome
-    if "valor" in mudou:
-        v = corpo.valor
-        if v is not None and (not math.isfinite(v) or v < 0 or v > pm.VALOR_MAX):
-            raise _recusa(422, "valor_invalido", VALOR_INVALIDO)
-        d.custo_manutencao = pm.valor_gravado(v)
-        # M-749: depois da virada dos reembolsos, o custo é a linha do lançamento em Pedidos ›
-        # Reembolsos (com conta aberta lá, recusa: "estorne a conta antes").
-        await reembolsos.custo_gravado(session, d)
+            except Exception as e:  # noqa: BLE001
+                await session.rollback()
+                logger.warning(
+                    "pedido_manutencao.gancho_falhou", id=str(lancamento_id), erro=type(e).__name__
+                )
+                raise _recusa(503, "chamado_fora", MSG_GANCHO) from e
     await session.commit()
+    cadastro = await pm.servicos_do_cadastro(session)
     return {
         "id": str(d.id),
         "tecnico": _txt(d.tecnico) or None,
+        "servicos": [
+            {"nome": x.nome, "valor": x.valor, "maximo": x.maximo}
+            for x in pm.servicos_lancados(d, cadastro)
+        ],
         "servico": _txt(d.servico) or None,
         "valor": d.custo_manutencao,
     }

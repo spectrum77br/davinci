@@ -59,7 +59,7 @@ from app.services.sku_tag_envio import tag_do_sku
 logger = structlog.get_logger(__name__)
 
 CONDICAO_MANUTENCAO = "Manutenção"
-# M-834: a situação Manutenção da peça lançada pela janela do Pedidos (devolutions.peca_situacao_id).
+# M-838: a peça da parte B (M-834) em Manutenção (`devolutions.peca_situacao_id`).
 SITUACAO_MANUTENCAO = 84677
 # A leitura do Estoque inteiro (o CSV do ERP) não segura a lista mais que isto.
 TIMEOUT_ESTOQUE = 15.0
@@ -181,6 +181,80 @@ async def centros_das_pecas(session: AsyncSession, skus: Iterable[str]) -> dict[
         except Exception as e:  # noqa: BLE001 — sem o cadastro, a regra do começo do código
             logger.warning("pedido_manutencao.centros_falhou", erro=type(e).__name__)
     return {c: (do_cadastro.get(c) or centro_pelo_codigo(c)) for c in codigos}
+
+
+# --------------------------------------------------------------- M-838: a linha e os serviços
+
+
+def com_o_tecnico(d: Any) -> bool:
+    """A peça está em Manutenção (com o técnico): a linha antiga pela condição (sem situação por
+    peça); a peça da parte B pela situação dela (84677)."""
+    sit = getattr(d, "peca_situacao_id", None)
+    if sit is not None:
+        return sit == SITUACAO_MANUTENCAO
+    return (getattr(d, "condicao_produto", None) or "").strip() == CONDICAO_MANUTENCAO
+
+
+def na_lista(d: Any) -> bool:
+    """A linha é da lista da Manutenção: com o técnico, a antiga pela condição (também depois de
+    finalizada) ou a peça já finalizada por aqui (Resolvido com a data de finalizada)."""
+    if (getattr(d, "condicao_produto", None) or "").strip() == CONDICAO_MANUTENCAO:
+        return True
+    if com_o_tecnico(d):
+        return True
+    return (
+        getattr(d, "peca_situacao_id", None) is not None
+        and getattr(d, "manutencao_finalizada_em", None) is not None
+    )
+
+
+def filtro_da_lista() -> Any:
+    """O mesmo `na_lista`, para a consulta da lista (SQL)."""
+    from sqlalchemy import and_, func, or_
+
+    from app.models import Devolution
+
+    return or_(
+        func.btrim(Devolution.condicao_produto) == CONDICAO_MANUTENCAO,
+        Devolution.peca_situacao_id == SITUACAO_MANUTENCAO,
+        and_(
+            Devolution.peca_situacao_id.isnot(None),
+            Devolution.manutencao_finalizada_em.isnot(None),
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class ServicoLancado:
+    nome: str
+    valor: float | None
+    maximo: float | None  # o do cadastro agora; None = fora do cadastro (nome antigo)
+
+
+def servicos_lancados(d: Any, cadastro: Sequence[ServicoDoCadastro]) -> list[ServicoLancado]:
+    """Os serviços da peça (`peca_servicos` da parte B: [{nome, valor}]), com o máximo do cadastro
+    agora. A linha antiga sem a lista: o Serviço escrito (um só) com o Valor dela, como estava."""
+    lista = getattr(d, "peca_servicos", None)
+    if isinstance(lista, list) and lista:
+        itens = [
+            (str(s.get("nome") or "").strip(), s.get("valor"))
+            for s in lista
+            if isinstance(s, dict) and str(s.get("nome") or "").strip()
+        ]
+    else:
+        nome = (getattr(d, "servico", None) or "").strip()
+        itens = [(nome, getattr(d, "custo_manutencao", None))] if nome else []
+    out = []
+    for nome, valor in itens:
+        maximo = maximo_do_servico(cadastro, nome)
+        out.append(
+            ServicoLancado(
+                nome=nome,
+                valor=None if valor is None else round(float(valor), 2),
+                maximo=None if maximo is None else float(maximo),
+            )
+        )
+    return out
 
 
 # --------------------------------------------------------------- o Estoque (cadastro do ERP)

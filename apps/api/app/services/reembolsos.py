@@ -1143,9 +1143,9 @@ async def custo_gravado(session: AsyncSession, d: Devolution) -> None:
 
 
 async def em_dia(session: AsyncSession, *, forcar: bool = False) -> Contagem | None:
-    """Traz para a tabela nova o que nasceu ou mudou na antiga e nos lançamentos da Manutenção
-    desde a última vez. Só depois da virada; no máximo uma vez a cada `SINCRONIA_S`. A leitura que
-    chama isto não cai se a trazida falhar. COMMITA."""
+    """Traz para a tabela nova o que nasceu ou mudou na antiga desde a última vez (os lançamentos
+    da Manutenção não vêm mais, M-838). Só depois da virada; no máximo uma vez a cada
+    `SINCRONIA_S`. A leitura que chama isto não cai se a trazida falhar. COMMITA."""
     try:
         v = await virada(session)
         if v is None:
@@ -1172,7 +1172,9 @@ async def em_dia(session: AsyncSession, *, forcar: bool = False) -> Contagem | N
         )
         n = await espelhar_antigos(session, mudados, migracao=False)
         n.tiradas += await tirar_orfaos(session)
-        n += await espelhar_lancamentos(session, migracao=False)
+        # M-838: o espelho dos lançamentos da Manutenção parou: gravar serviço lá não cria, não
+        # muda e não apaga linha aqui (a linha nasce do chamado reembolsado, M-835). As linhas que
+        # a M-749 já criou ficam como estão.
         v.espelhado_em = agora
         await session.commit()
         if n.criadas or n.mudadas or n.tiradas:

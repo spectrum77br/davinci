@@ -1,79 +1,61 @@
-"""Pedidos › Manutenção › "Finalizar manutenção" (M-695, Prévia 130 Parte C, aprovada pelo dono em
-09/12/2026). As rotas estão em routers/pedido_manutencao.py.
+"""Pedidos › Manutenção › "Finalizar manutenção" (M-695, Prévia 130 Parte C, de 09/12/2026; refeita
+pela M-838, parte F de 8 da "Devolução vai para Pedidos", prévia aprovada pelo dono em 13/12/2026).
+As rotas estão em routers/pedido_manutencao.py.
 
-A peça volta do técnico pela janela da subaba Manutenção do Pedidos, como Novo (num armazém ativo
-do mesmo número) ou Salvado (num código z), e resolve o MESMO lançamento da Devolução
-(`devolutions`): sem tabela nova e sem entrada nova. A condição fica na `manutencao_destino` que já
-existe ("Novo"/"Usado"; a tela chama o Usado de "Salvado"); quando e quem, nas colunas
-`manutencao_finalizada_em`/`_por` (migration 0605).
+M-838: o Finalizar SEMPRE cria um z NOVO, o próximo da sequência (também quando a peça já é z), e
+resolve o MESMO lançamento da `devolutions`. Saiu a escolha Novo/Salvado (também nas linhas
+antigas). O z nasce com:
+  * a mesma Descrição da origem, sem " SALVADO" (e sem "AVULSO");
+  * Cor, Formato Simples, Centro de custo, Categoria e Custo do cadastro da origem em Estoque ›
+    Produtos (o Custo como a coluna Custo da lista, `custo_da_coluna`), NCM e DUIMP da origem;
+  * Situação Ativo e Vendas = Sim, gravados explicitamente; Categoria de venda e Condição Salvado.
+  Faltou campo: a janela pergunta (422 faltam_campos, nada gravado), como antes.
+A janela pede o ARMAZÉM (obrigatório), entre os da lista Tag de envio de Cadastros; celular nunca
+.cd nem .dv. REGRA SEM TAG: o z não tem armazém no código (o Estoque não abre armazém em z:
+erp_local/produto_novo.fica_no_geral); a entrada é no z sem tag e o armazém é a Tag de envio do
+cadastro dele (M-463: "em qual tag conta o estoque"). Nunca cria z2845.pi.
 
-NOVO (`plano_novo`, PURA), na ideia nova de 10/12/2026 (o produto não tem armazém no código; o
-armazém só importa na entrada e na baixa): o número é o código sem a tag de envio de cada peça
-(dg010.pi → dg010; dg023.ci+a004.ci → dg023+a004), o mesmo da coluna Código da M-694. Pelo cadastro
-do Estoque (o CSV do ERP, a mesma leitura da lista, pedido_manutencao.ler_estoque):
-  * as opções de "Volta para" são os ARMAZÉNS cujo registro do número está ATIVO (o código onde a
-    entrada é lançada sai de `registro_do_armazem`, o ÚNICO lugar dessa tradução, em
-    pedido_manutencao, pelo código vendido como molde: o kit com o acessório sem tag, dg077.ci+a001,
-    é o número dg077+a001 no armazém ci e volta ao próprio registro vendido; o kit misturado,
-    dg088.ci+a003.pi, tem o armazém "ci+pi", só o dele); a origem (o armazém do código vendido)
-    vem marcada só se estiver ativa; o produto sem tag no código ativo (mala b030.18, eletro)
-    também é opção: ele é o próprio produto;
-  * NUNCA reabilita registro com tag (excluído ou inativo). Nenhum armazém ativo: desligado ("Nenhum
-    armazém ativo para este produto: finalize como Salvado."). Só o produto sem tag no código
-    vendido (mala, eletro), excluído ou inativo, é reabilitado no ERP (o padrão da M-636:
-    product.restore e o Ativo pelo product.batch; só a peça, nunca os kits dela) antes de gravar;
-  * sem cadastro, ou já é um z: desligado ("Sem cadastro no Estoque" / "Produto já é salvado").
-A tela mostra sempre o código sem a tag; o armazém aparece separado, só onde é a entrada ("Volta
-para": "Armazém ci · Entrada de 1 unidade, no armazém de origem").
-SALVADO (`plano_salvado`): o "Criar novo" da Devolução (M-464/M-596): o próximo z sem tag (o número
-só é dado ao gravar), com os 11 campos obrigatórios (devolucao_produto_novo) e " SALVADO" no nome.
-O Custo é o da coluna Custo (o do cadastro no Estoque); sem cadastro, o do lançamento, e o centro
-de custo pelo começo do código; o que ainda faltar a janela pergunta (422 faltam_campos, nada é
-gravado). Já é um z: volta ao próprio z, sem número novo (ativo: só a entrada; excluído ou inativo:
-reabilita no ERP; sem cadastro: cria com o próprio código). NUNCA cria kit: o caminho da Devolução
-cria só o Simples, e a reabilitação é só da peça.
-
-A ENTRADA é a da Devolução, sem caminho próprio (devolution_stock_return.
-return_product_to_bling_stock e devolucao_erp.entrada): no Bling e, no ERP, o que a Devolução
-lança lá. O z, o espelho com teto no saldo do Bling. O Novo (nunca é z), no código que o ERP já
-tem: desde 10/12/2026 (55bb07e6 no main, "a volta ao estoque no código do pedido entra também no
-Estoque do DaVinci") a quantidade inteira, uma vez por lançamento aceito pelo Bling; numa base de
-antes dele, só no Bling. A observação do movimento é "Manutenção finalizada · pedido N"
-(devolution_stock_return._obs), em todo caminho que lança; a Devolução manda procurar esse texto
-no extrato (DevolutionOut.estoque_obs).
+SÓ NO DAVINCI: nada vai ao Bling. O z nasce no Estoque pelo comando do Novo produto
+(product.include: Ativo, sem armazém, sem kits) e no cadastro do DaVinci; a Entrada da quantidade
+é a do Estoque (POST /api/erp-local/estoque/entradas), com a observação "Manutenção finalizada ·
+pedido N". A peça vira Resolvido e o pedido recalcula pela pior peça (o serviço da parte B, M-834),
+no lugar do recálculo antigo que mandava a situação ao Bling.
 
 A ORDEM (retomar sem repetir):
-  1. trava a linha (SELECT … FOR UPDATE) e confere: ainda em Manutenção, sem destino, sem entrada
-     sendo conferida, sem entrada anterior sem estorno. Já finalizada com a mesma condição: devolve
-     o estado gravado e nada mais (2 cliques, 2 abas = 1 finalização, 1 entrada, 1 z);
-  2. confere tudo ANTES de gravar (o armazém, os campos do z) e reabilita no ERP;
-  3. commit 1, a trava: o destino, "devolver ao estoque", `manutencao_finalizada_em`/`_por` e a
-     entrada "conferindo" (o 2º clique, que esperava a trava, acha a linha finalizada; o PATCH e o
-     Tentar de novo da Devolução recebem 409 enquanto ela confere);
-  4. a entrada e o resultado na linha (o z fica gravado na linha antes do Bling); commit;
-  5. a situação do pedido pelo recálculo da Devolução (apply_order_situacao); commit.
-Erro no meio: "conferindo" → o worker da Devolução confere (em 10 min vira "sem confirmação");
-"falhou" → o Tentar de novo da Devolução (o mesmo destino, o mesmo z). A finalização não repete
-reabilitação, entrada nem z. Reembolso: nada (o `custo_manutencao` não muda; nenhum Refund).
+  1. trava a linha (SELECT … FOR UPDATE) e confere: ainda em Manutenção, não finalizada, sem
+     entrada sendo conferida, sem entrada anterior sem estorno. Já finalizada aqui: devolve o
+     estado gravado (2 cliques, 2 abas = 1 finalização, 1 z, 1 entrada);
+  2. confere tudo ANTES de gravar (o armazém, os campos do z);
+  3. commit 1, a trava: o z reservado (produto_regras, chave única), o cadastro dele no DaVinci
+     (com a Tag de envio = o armazém e Vendas = Sim) e a linha finalizada, marcada
+     `estoque_conferir_action = "manutencao_davinci"` e "falhou" até a entrada terminar;
+  4. o z e a entrada no Estoque, cada um com a chave da linha (repetir não duplica);
+  5. deu certo: "ok", a peça Resolvido e o pedido pela pior; commit.
+Erro no 4 (Estoque fora, recusa): a linha fica "falhou" com o z reservado e o motivo; a coluna
+Finalizado reabre a janela com o Tentar de novo (o MESMO z, as MESMAS chaves). O robô antigo da
+Devolução e o Tentar de novo da tela Devolução não pegam linhas com a marca. Nenhum texto cita o
+Bling nem a tela Devolução. Reembolso: nada.
+
+As linhas finalizadas antes da M-838 (Novo num armazém, Salvado num z pelo caminho da Devolução)
+continuam com a dica de antes (`resumo`).
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
-from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
 
-from app.models import CentroCusto, Devolution, Product
-from app.services import devolucao_erp, devolucao_produto_novo
+from app.models import CentroCusto, Devolution, Product, ProdutoRegra
+from app.services import devolucao_erp, devolucao_produto_novo, produto_tag_envio
 from app.services import devolution_stock_return as dsr
 from app.services import pedido_manutencao as pm
 from app.services.importacao_estoque import codigo_sem_tag
@@ -210,183 +192,9 @@ def e_z(numero: str | None) -> bool:
     return bool(dsr._Z_SEM_TAG.fullmatch(_txt(numero).lower()))
 
 
-# --------------------------------------------------------------- Novo
 
 
-@dataclass(frozen=True)
-class Armazem:
-    # A tag de envio do armazém (".pi"); "" = o próprio produto, sem tag no código (b030.18).
-    armazem: str
-    # O código em que a entrada é lançada (registro_do_armazem), como está no Estoque. Nunca vai
-    # para a tela.
-    registro: str
-    # O que a tela mostra ("pi"); o próprio produto: o armazém dele (a Tag de envio do cadastro,
-    # M-463) ou None.
-    nome: str | None
-    origem: bool
-    ativo: bool
-
-
-@dataclass
-class PlanoNovo:
-    ligado: bool
-    numero: str
-    motivo: str | None = None
-    armazens: list[Armazem] = field(default_factory=list)
-    reabilita: bool = False
-    # o armazém do código vendido ("pi"), para "fora do armazém de origem (pi)"
-    origem_nome: str | None = None
-    # excluído (True) ou inativo (False), para o texto do reabilitar
-    excluido: bool = True
-
-    def armazem(self, escolha: str | None) -> Armazem | None:
-        """A opção escolhida na janela: a tag (".pi" ou "pi"); "" = o próprio produto; None =
-        nenhuma."""
-        if escolha is None:
-            return None
-        alvo = nome_do_armazem(_txt(escolha).lower())
-        return next((a for a in self.armazens if nome_do_armazem(a.armazem) == alvo), None)
-
-    @property
-    def origem(self) -> Armazem | None:
-        return next((a for a in self.armazens if a.origem), None)
-
-    @property
-    def aviso(self) -> str | None:
-        """A frase da janela (e da recusa do POST) com o Novo desligado."""
-        if self.ligado or not self.motivo:
-            return None
-        if self.motivo == NENHUM_ATIVO:
-            return f"{NENHUM_ATIVO}: finalize como Salvado."
-        return f"{self.motivo.rstrip('.')}: só pode voltar como Salvado."
-
-    def texto(self, escolhido: Armazem | None, qtd: int) -> str | None:
-        if not self.ligado or escolhido is None:
-            return None
-        n = unidades(qtd)
-        if self.reabilita:
-            como = "que foi excluído" if self.excluido else "que está inativo"
-            return f"Reabilita o {self.numero}, {como}, e dá entrada de {n}"
-        if not escolhido.nome:
-            return f"Volta ao {self.numero} · Entrada de {n}"
-        onde = f"Armazém {escolhido.nome} · Entrada de {n}"
-        if escolhido.origem:
-            return f"{onde}, no armazém de origem"
-        if self.origem_nome and self.origem_nome != escolhido.nome:
-            return f"{onde}, fora do armazém de origem ({self.origem_nome})"
-        return onde
-
-
-def plano_novo(
-    sku: str | None,
-    estoque: Mapping[str, pm.NoEstoque] | None,
-    tags: Sequence[str],
-    gravadas: Mapping[str, str],
-) -> PlanoNovo:
-    """PURA. Para onde o Novo volta (ver o começo do arquivo). `estoque` = o índice do Estoque
-    (pedido_manutencao.indice_do_estoque); None = não deu para ler (desligado, com o motivo)."""
-    codigo = _txt(sku)
-    numero = sem_tag(codigo, tags)
-    if not codigo:
-        return PlanoNovo(False, numero, SEM_CADASTRO)
-    if e_z(numero):
-        return PlanoNovo(False, numero, JA_SALVADO)
-    if estoque is None:
-        return PlanoNovo(False, numero, pm.SEM_ESTOQUE)
-    # O armazém do código vendido ("" = vendido sem tag: o próprio produto; o kit com o acessório
-    # sem tag, o das peças com tag; o kit misturado, ".ci+.pi") e o do produto sem tag (a Tag de
-    # envio do cadastro, M-463).
-    vendido = armazem_do_codigo(codigo, tags) or ""
-    proprio = nome_do_armazem(tag_gravada(numero, list(tags), gravadas))
-    origem_nome = nome_do_armazem(vendido) or proprio
-    chaves = ["", *sorted(tags)]
-    if vendido not in chaves:
-        chaves.append(vendido)  # o kit misturado: só o próprio registro vendido
-    # O registro de cada armazém pelo código vendido (o molde: dg077.ci+a001 → dg077.sp+a001 no
-    # .sp), o mesmo número que a lista (pm.no_armazem).
-    registros = {a: pm.no_armazem(numero, a, codigo, estoque) for a in chaves}
-    armazens = [
-        Armazem(
-            armazem=a,
-            registro=p.sku or registro_do_armazem(numero, a, codigo),
-            nome=nome_do_armazem(a) or proprio,
-            origem=a == vendido,
-            ativo=True,
-        )
-        for a, p in registros.items()
-        if p is not None and p.ativo
-    ]
-    if armazens:
-        return PlanoNovo(True, numero, armazens=armazens, origem_nome=origem_nome)
-    # Nenhum armazém ativo. Registro com tag NUNCA é reabilitado; o produto vendido sem tag no
-    # código (mala b030.18, eletro), sim: ele é o próprio produto (kit não: só a peça).
-    p = registros[""]
-    if not vendido and "+" not in numero and p is not None:
-        a = Armazem("", p.sku or numero, proprio, True, False)
-        return PlanoNovo(
-            True,
-            numero,
-            armazens=[a],
-            reabilita=True,
-            origem_nome=origem_nome,
-            excluido=p.excluido,
-        )
-    if any(r is not None for r in registros.values()):
-        return PlanoNovo(False, numero, NENHUM_ATIVO)
-    return PlanoNovo(False, numero, SEM_CADASTRO)
-
-
-# --------------------------------------------------------------- Salvado
-
-
-@dataclass
-class PlanoSalvado:
-    acao: str
-    codigo: str  # o z previsto (criar) ou o próprio z
-    z_proprio: str | None = None
-    reabilitar: str | None = None  # o código a reabilitar no ERP (o próprio z excluído/inativo)
-    excluido: bool = True
-
-    def texto(self, qtd: int) -> str:
-        n = unidades(qtd)
-        if self.acao == CRIAR:
-            return (
-                f"Cria o {self.codigo} · Produto com a mesma Descrição, Condição Salvado, "
-                f"sem kits. Entrada de {n}"
-            )
-        if self.acao == REABILITAR:
-            como = "que foi excluído" if self.excluido else "que está inativo"
-            return f"Reabilita o {self.codigo}, {como}, e dá entrada de {n}"
-        if self.acao == CRIAR_MESMO:
-            return (
-                f"Cria o cadastro do {self.codigo} com o próprio código · Condição Salvado, "
-                f"sem kits. Entrada de {n}"
-            )
-        return f"Volta ao {self.codigo}, sem código novo · Entrada de {n}"
-
-
-async def plano_salvado(
-    session: AsyncSession,
-    sku: str | None,
-    estoque: Mapping[str, pm.NoEstoque] | None,
-    tags: Sequence[str],
-) -> PlanoSalvado:
-    """Para onde o Salvado volta. Já é z: o próprio (ativo no Estoque: voltar; excluído ou inativo:
-    reabilitar; sem cadastro: criar com o mesmo código). Senão: o próximo z (previsto; o número só
-    é dado ao gravar). Sem a leitura do Estoque, o z que está em `products` conta como ativo."""
-    numero, _tag = numero_e_tag(sku, tags)
-    if e_z(numero):
-        p = estoque.get(numero.lower()) if estoque is not None else None
-        if p is not None and p.ativo:
-            return PlanoSalvado(VOLTAR, p.sku or numero, z_proprio=p.sku or numero)
-        if p is not None:
-            z = p.sku or numero
-            return PlanoSalvado(REABILITAR, z, z_proprio=z, reabilitar=z, excluido=p.excluido)
-        if estoque is None and await dsr._local_bling_product_id(session, numero):
-            return PlanoSalvado(VOLTAR, numero, z_proprio=numero)
-        return PlanoSalvado(CRIAR_MESMO, numero, z_proprio=numero)
-    previsto = f"z{await dsr.proximo_codigo(session):04d}"
-    return PlanoSalvado(CRIAR, previsto)
+# --------------------------------------------------------------- o z (os campos do Criar novo)
 
 
 def custo_da_coluna(
@@ -434,16 +242,109 @@ def _campo_da_janela(rotulo: str | None) -> str | None:
     return _CAMPO_DA_RESPOSTA.get(resposta) if resposta else None
 
 
+
+# --------------------------------------------------------------- M-838: o z novo e o armazém
+
+
+# A marca da linha finalizada aqui depois da M-838 (em `estoque_conferir_action`): a entrada é só no
+# Estoque do DaVinci. O robô antigo da Devolução (conferir/retentar no Bling) e o "Tentar de novo"
+# da tela Devolução não pegam essas linhas; o Tentar de novo é o da janela daqui.
+MARCA_DAVINCI = "manutencao_davinci"
+# A `estoque_mov_action` da entrada feita aqui (o z criado no Estoque do DaVinci).
+ACAO_Z = "manutencao_z_davinci"
+# Celular nunca vai para estes armazéns (M-838 item D; a mesma regra do Resolvido da parte B).
+SEM_CELULAR = frozenset({".cd", ".dv"})
+CENTRO_CELULAR = "celular"
+MSG_ARMAZEM = "Escolha o armazém."
+MSG_ARMAZEM_CELULAR = "Celular não vai para o .cd nem para o .dv: escolha outro armazém."
+MSG_SITUACAO_FALHOU = (
+    "A peça entrou no estoque, mas a situação do pedido não foi gravada: use Tentar de novo."
+)
+MSG_TELA_VELHA = (
+    "A janela do Finalizar mudou: atualize a página (F5) e finalize de novo. Nada foi gravado."
+)
+MSG_ESTOQUE_SEM_RESPOSTA = "O Estoque não respondeu agora."
+# A situação da peça da parte B (M-834), para as outras peças do pedido na janela.
+SITUACAO_DA_PECA = {
+    83953: "Entregue",
+    84677: "Manutenção",
+    83956: "Perdimento",
+    83960: "Problemas",
+    545902: "Resolvido",
+}
+
+
+def nome_sem_salvado(nome: str | None) -> str | None:
+    """A Descrição do z: a mesma da origem, sem o " SALVADO" do fim (o z antigo tem) e sem o
+    "AVULSO" (devolucao_produto_novo.nome_do_novo)."""
+    limpo = devolucao_produto_novo.nome_do_novo(nome, False) or ""
+    limpo = re.sub(r"\s+SALVADO$", "", limpo, flags=re.IGNORECASE).strip()
+    return limpo or None
+
+
+def armazens_da_janela(tags: Sequence[str], celular: bool) -> list[dict[str, str]]:
+    """PURA. Os armazéns que a janela oferece: os da lista Tag de envio de Cadastros (os ativos),
+    A–Z; celular sem .cd e .dv. [{armazem: ".pi", nome: "pi"}]."""
+    out = []
+    for t in sorted({_txt(t).lower() for t in tags if _txt(t)}):
+        if celular and t in SEM_CELULAR:
+            continue
+        out.append({"armazem": t, "nome": nome_do_armazem(t) or t})
+    return out
+
+
+def armazem_escolhido(escolha: str | None, tags: Sequence[str], celular: bool) -> str:
+    """A tag do armazém escolhido (".pi"), conferida: um dos da janela. Recusa 422."""
+    alvo = _txt(escolha).lower()
+    if alvo and not alvo.startswith("."):
+        alvo = f".{alvo}"
+    if celular and alvo in SEM_CELULAR:
+        raise RecusaError(422, "armazem_celular", MSG_ARMAZEM_CELULAR)
+    if not any(a["armazem"] == alvo for a in armazens_da_janela(tags, celular)):
+        raise RecusaError(422, "armazem_invalido", MSG_ARMAZEM)
+    return alvo
+
+
+async def e_celular(session: AsyncSession, row: Devolution) -> bool:
+    """A peça é celular? O centro de custo do cadastro do produto; sem ele, o começo do código
+    (dg/z/a), a mesma regra da coluna da lista (pedido_manutencao.centros_das_pecas)."""
+    sku = _txt(row.sku)
+    centro = (await pm.centros_das_pecas(session, [sku])).get(sku) if sku else None
+    return (centro or "").strip().casefold() == CENTRO_CELULAR
+
+
+def armazem_sugerido(row: Devolution, tags: Sequence[str], celular: bool) -> str | None:
+    """O armazém que a janela já deixa marcado: o do código vendido (".pi" de dg060.pi), se ele é
+    um dos da janela; senão nenhum (a pessoa escolhe)."""
+    tag = armazem_do_codigo(row.sku, tags)
+    janela = armazens_da_janela(tags, celular)
+    if tag and "+" not in tag and any(a["armazem"] == tag for a in janela):
+        return tag
+    return None
+
+
+def finalizada_aqui(d: Devolution) -> bool:
+    """A linha foi finalizada pela janela depois da M-838 (o z novo só no DaVinci)."""
+    return _txt(d.estoque_conferir_action) == MARCA_DAVINCI
+
+
+def tentar_de_novo(d: Devolution) -> bool:
+    """Finalizada aqui e a criação do z ou a entrada não terminou: a janela oferece o Tentar de
+    novo (o mesmo z, a mesma chave: nada duplica)."""
+    return finalizada_aqui(d) and dsr.status_estoque(d) != dsr.ESTOQUE_OK
+
+
 async def ficha_do_salvado(
     session: AsyncSession,
     row: Devolution,
-    plano: PlanoSalvado,
     respostas: Mapping[str, Any],
     custo: float | None,
+    codigo: str | None = None,
 ) -> tuple[devolucao_produto_novo.Ficha, dict[str, Any]]:
-    """Os 11 campos do z (só leitura, nada é reservado) e as respostas que vão para a linha
+    """Os campos do z (só leitura, nada é reservado) e as respostas que vão para a linha
     (`estoque_novo_campos`): por baixo das da pessoa, o Custo da coluna e, sem centro no cadastro,
-    o centro pelo começo do código."""
+    o centro pelo começo do código. Categoria de venda e Condição: Salvado. A Descrição sem o
+    " SALVADO" (M-838)."""
     padrao: dict[str, Any] = {}
     if custo:
         padrao["custo"] = custo
@@ -451,17 +352,22 @@ async def ficha_do_salvado(
 
     async def _montar(r: dict[str, Any]) -> devolucao_produto_novo.Ficha:
         try:
-            return await devolucao_produto_novo.montar(
+            ficha = await devolucao_produto_novo.montar(
                 session,
                 _txt(row.sku),
                 True,
                 custo_linha=row.custo_produto,
                 respostas=r or None,
-                codigo=plano.z_proprio,
+                codigo=codigo,
                 produtos_linha=row.produtos,
             )
         except devolucao_produto_novo.RespostaInvalidaError as e:
             raise RecusaError(422, e.code, e.message, campo=_campo_da_janela(e.campo)) from None
+        ficha.nome = nome_sem_salvado(ficha.nome)
+        if not ficha.nome and "Nome" not in ficha.faltam:
+            alvo = {*ficha.faltam, "Nome"}
+            ficha.faltam = [c for c in devolucao_produto_novo.CAMPOS if c in alvo]
+        return ficha
 
     ficha = await _montar(juntas)
     if (
@@ -506,108 +412,162 @@ async def perguntas(
     return out
 
 
-async def _z_ja_existe(session: AsyncSession, z: str) -> bool:
-    """O z já existe no DaVinci (products) ou no Bling? (como o "Criar novo" confere antes de pedir
-    os campos: existindo, a entrada só lança nele.) O Bling sem responder: não se sabe, e os campos
-    são conferidos."""
-    if await dsr._local_bling_product_id(session, z):
-        return True
+async def proximo_z(session: AsyncSession, estoque: Mapping[str, pm.NoEstoque]) -> str:
+    """O z previsto (a prévia; nada é reservado): o próximo da sequência que o Estoque também não
+    tem."""
+    n = await dsr.proximo_codigo(session)
+    while f"z{n:04d}" in estoque:
+        n += 1
+    return f"z{n:04d}"
+
+
+async def reservar_z(session: AsyncSession, estoque: Mapping[str, pm.NoEstoque]) -> str:
+    """Reserva o próximo z livre em products, produto_regras (a chave única: dois finalizar ao
+    mesmo tempo nunca pegam o mesmo) e no Estoque. NÃO faz commit: vai junto da trava da linha."""
+    n = await dsr.proximo_codigo(session)
+    while True:
+        codigo = f"z{n:04d}"
+        n += 1
+        if codigo in estoque:
+            continue
+        reservado = await session.scalar(
+            insert(ProdutoRegra)
+            .values(sku_base=codigo)
+            .on_conflict_do_nothing()
+            .returning(ProdutoRegra.sku_base)
+        )
+        if reservado:
+            return codigo
+
+
+async def cadastro_do_z(
+    session: AsyncSession,
+    codigo: str,
+    ficha: devolucao_produto_novo.Ficha,
+    armazem: str,
+    ator: UUID | None,
+) -> None:
+    """O cadastro do z no DaVinci (produto_regras): Cor, Centro de custo, Categoria de venda
+    Salvado, NCM, DUIMP, Condição Salvado e a Origem fiscal da origem (devolucao_produto_novo.
+    gravar); a Tag de envio = o armazém escolhido (o z não tem armazém no código: é a Tag de envio
+    que diz onde ele conta, M-463) e Vendas = Sim, gravados explicitamente. NÃO faz commit."""
+    ficha.tag_envio = None  # a do departamento (.dv) não: a do armazém escolhido, abaixo
+    await devolucao_produto_novo.gravar(session, codigo, ficha, ator=ator)
     try:
-        async with dsr.cliente_bling_a_parte() as client:
-            return client is not None and await dsr._id_no_bling(client, z) is not None
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("manutencao_finalizar.z_sem_bling", sku=z, error=str(exc))
-        return False
+        await produto_tag_envio.gravar(session, codigo, armazem, ator=ator)
+    except produto_tag_envio.TagEnvioRecusadaError as e:
+        raise RecusaError(422, "armazem_invalido", MSG_ARMAZEM) from e
+    await session.execute(
+        update(ProdutoRegra)
+        .where(ProdutoRegra.sku_base == codigo)
+        .values(vendas=True, atualizado_por=ator, atualizado_em=func.now())
+    )
 
 
-# --------------------------------------------------------------- o ERP (reabilitar)
+# --------------------------------------------------------------- o Estoque do DaVinci (o ERP)
 
 
-def _motivo(r: httpx.Response) -> str:
+def _erp(user: User | None) -> httpx.AsyncClient:
+    """O Estoque do DaVinci (rotas de administrador, como o Novo produto: services/produto_incluir).
+    Os testes trocam o transporte pelo de devolucao_erp."""
+    from app.config import get_settings
+
+    return httpx.AsyncClient(
+        base_url=get_settings().erp_interno_url,
+        timeout=20,
+        transport=devolucao_erp._TRANSPORTE_ERP,
+        headers={
+            "X-ERP-Local": "1",
+            "X-ERP-Role": "admin",
+            "X-ERP-Actor": (user.email if user is not None and user.email else "manutencao"),
+        },
+    )
+
+
+def _recusa_do_erp(r: httpx.Response) -> str:
     try:
         corpo = r.json() or {}
     except ValueError:
         corpo = {}
     texto = str(corpo.get("message") or "").strip() if isinstance(corpo, dict) else ""
-    return texto[:200] or f"HTTP {r.status_code}"
+    return texto[:200] or MSG_ESTOQUE_SEM_RESPOSTA
 
 
-async def _ler_no_erp(erp: httpx.AsyncClient, sku: str) -> tuple[str, int] | None:
-    r = await erp.get(f"/api/erp-local/products/{quote(sku, safe='')}/full")
-    if r.status_code == 404:
-        return None
-    r.raise_for_status()
-    det = (r.json() or {}).get("details") or {}
-    versao = det.get("version")
-    if not isinstance(versao, int) or isinstance(versao, bool):
-        raise httpx.HTTPError("o ERP respondeu o produto sem a versão")
-    return str(det.get("status") or ""), versao
-
-
-async def _comando(erp: httpx.AsyncClient, tipo: str, sku: str, payload: dict) -> str | None:
-    """Um comando do ERP. None = feito; o texto = recusado. Erro do ERP (5xx) levanta."""
-    r = await erp.post(
-        "/api/erp-local/commands",
-        json={
-            "operation_key": f"manutencao-finalizar:{tipo}:{sku}:{uuid4().hex}",
-            "kind": tipo,
-            "payload": payload,
-        },
-    )
-    if r.status_code >= 500:
-        r.raise_for_status()
-    return _motivo(r) if r.is_error else None
-
-
-async def reabilitar_no_erp(sku: str) -> None:
-    """A peça volta ATIVA no Estoque (o padrão da M-636: product.restore, que deixa Inativo, e o
-    Ativo pelo product.batch da tela do cadastro). Só a peça: os kits dela ficam como estão. Já
-    ativa: nada. Recusa (409 reabilitar_recusado) ou ERP fora (503): nada foi gravado no DaVinci."""
+async def criar_e_dar_entrada(
+    row: Devolution,
+    codigo: str,
+    ficha: devolucao_produto_novo.Ficha,
+    qtd: int,
+    user: User | None,
+) -> str | None:
+    """O z no Estoque do DaVinci (o comando do Novo produto, product.include: Ativo, sem armazém,
+    sem kits) e a Entrada da quantidade nele, com a observação "Manutenção finalizada · pedido N".
+    Cada passo com a chave da linha: repetir (o Tentar de novo, o 2º clique) não cria nem lança 2
+    vezes. None = feito; o texto = o que não deu (a linha fica "falhou")."""
+    obs = dsr._obs(row)[:500]
     try:
-        async with devolucao_erp._erp() as erp:
-            lido = await _ler_no_erp(erp, sku)
-            if lido is None:
-                raise RecusaError(
-                    409,
-                    "reabilitar_recusado",
-                    f"O {sku} não está mais no Estoque: atualize a janela. Nada foi gravado.",
+        async with _erp(user) as erp:
+            r = await erp.get("/api/erp-local/estoque/disponivel", params={"sku": codigo})
+            if r.status_code == 404:
+                r = await erp.post(
+                    "/api/erp-local/estoque/incluir",
+                    headers={"Idempotency-Key": f"manutencao-z:{row.id}:{codigo}"},
+                    json={
+                        "sku": codigo,
+                        "kind": "simple",
+                        "name": _txt(ficha.nome)[:devolucao_produto_novo.NOME_MAX],
+                        "cost_price": str(round(float(ficha.custo or 0), 4)),
+                        "category": ficha.categoria,
+                    },
                 )
-            situacao, versao = lido
-            if situacao == "active":
-                return
-            if situacao == "deleted":
-                recusa = await _comando(
-                    erp, "product.restore", sku, {"items": [{"sku": sku, "version": versao}]}
-                )
-                if recusa is not None:
-                    raise RecusaError(
-                        409,
-                        "reabilitar_recusado",
-                        f"O Estoque não reabilitou o {sku}: {recusa}. Nada foi gravado.",
+                if r.is_error:
+                    logger.warning(
+                        "manutencao_finalizar.z_recusado", sku=codigo, resposta=r.text[:200]
                     )
-                lido = await _ler_no_erp(erp, sku)
-                if lido is None:
-                    raise httpx.HTTPError("o produto sumiu depois de restaurado")
-                versao = lido[1]
-            recusa = await _comando(
-                erp,
-                "product.batch",
-                sku,
-                {"items": [{"sku": sku, "version": versao}], "status": "active"},
+                    return f"O Estoque não criou o {codigo}: {_recusa_do_erp(r)}"
+            elif r.is_error:
+                r.raise_for_status()
+            r = await erp.post(
+                "/api/erp-local/estoque/entradas",
+                headers={"Idempotency-Key": f"manutencao-entrada:{row.id}:{codigo}"},
+                json={"sku": codigo, "quantidade": qtd, "observacao": obs},
             )
-            if recusa is not None:
-                raise RecusaError(
-                    409,
-                    "reabilitar_recusado",
-                    f"O {sku} voltou Inativo no Estoque; o Ativo não entrou: {recusa}. "
-                    "Nada foi gravado.",
+            if r.is_error:
+                logger.warning(
+                    "manutencao_finalizar.entrada_recusada", sku=codigo, resposta=r.text[:200]
                 )
+                return f"A entrada no {codigo} não entrou: {_recusa_do_erp(r)}"
     except httpx.HTTPError as exc:
-        logger.warning("manutencao_finalizar.erp_fora", sku=sku, error=str(exc))
-        raise RecusaError(
-            503, devolucao_produto_novo.ERRO_ERP_FORA, devolucao_produto_novo.MSG_ERP_FORA
-        ) from None
-    logger.info("manutencao_finalizar.reabilitado", sku=sku)
+        logger.warning("manutencao_finalizar.estoque_fora", sku=codigo, error=str(exc)[:200])
+        return f"{MSG_ESTOQUE_SEM_RESPOSTA} O {codigo} fica reservado para esta peça."
+    return None
+
+
+# --------------------------------------------------------------- a peça e o pedido (parte B)
+
+
+async def peca_resolvida(
+    session: AsyncSession, row: Devolution, user: User
+) -> tuple[str | None, str | None]:
+    """A peça vira Resolvido e o pedido recalcula pela pior peça (Problemas › Perdimento ›
+    Manutenção › Aguardando › Resolvido), só no DaVinci: o serviço da parte B (M-834,
+    `finalizar_manutencao_da_peca`), no lugar do apply_order_situacao (que mandava ao Bling). A
+    linha antiga (sem situação por peça, lançada na tela Devolução) entra como peça em Manutenção
+    antes: o pedido passa a ser "lançado no DaVinci" (o sync não volta a situação do Bling). As
+    outras linhas antigas do pedido (Novo, Não devolvido, Extraviado em 13/12) não seguravam o
+    Resolvido depois de uma Manutenção finalizada (M-695): o resultado é o da regra antiga.
+    Devolve (a situação do pedido, o código da peça que segura o pedido nela). NÃO faz commit."""
+    from app.services import devolucao_pecas
+
+    if row.peca_situacao_id is None:
+        row.peca_situacao_id = dsr.SITUACAO_MANUTENCAO
+        await session.flush()
+    r = await devolucao_pecas.finalizar_manutencao_da_peca(
+        session, row.id, usuario_id=user.id, usuario_nome=_txt(getattr(user, "name", None)) or None
+    )
+    situacao = (r or {}).get("situacao") or {}
+    nome = situacao.get("nome") or _SITUACAO_NOME.get(situacao.get("id"))
+    return nome, (r or {}).get("pior_peca")
 
 
 # --------------------------------------------------------------- o estado da linha
@@ -615,9 +575,12 @@ async def reabilitar_no_erp(sku: str) -> None:
 
 def pode_finalizar(d: Devolution) -> bool:
     """Ainda com o técnico (Manutenção sem destino), não finalizada, sem entrada sendo conferida
-    nem pendência de entrada anterior (o que o POST recusaria)."""
+    nem pendência de entrada anterior (o que o POST recusaria); ou finalizada aqui com a entrada que
+    não terminou (o Tentar de novo da janela)."""
+    if tentar_de_novo(d):
+        return pm.na_lista(d)
     return (
-        _txt(d.condicao_produto) == pm.CONDICAO_MANUTENCAO
+        pm.com_o_tecnico(d)
         and not _txt(d.manutencao_destino)
         and d.manutencao_finalizada_em is None
         and dsr.status_estoque(d) not in (dsr.ESTOQUE_CONFERINDO, dsr.ESTOQUE_SEM_CONFIRMACAO)
@@ -632,6 +595,10 @@ def dia_finalizado(d: Devolution) -> str | None:
     da entrada). Resolvido e data só no fim: com a entrada pendente, None."""
     from app.routers.devolucoes_painel import _conta_lanc, _fechado_em
 
+    if finalizada_aqui(d):
+        if dsr.status_estoque(d) != dsr.ESTOQUE_OK:
+            return None
+        return dia(d.manutencao_finalizada_em)
     fechado = _fechado_em(d, _conta_lanc(d))
     if fechado is None:
         return None
@@ -640,7 +607,9 @@ def dia_finalizado(d: Devolution) -> str | None:
 
 def codigo_lancado(d: Devolution) -> str | None:
     """O código em que a peça entrou (ou vai entrar): o do movimento; sem ele, o destino."""
-    if d.estoque_mov_bling_id is not None and d.estoque_mov_revertido_at is None:
+    if d.estoque_mov_sku and d.estoque_mov_revertido_at is None and (
+        d.estoque_mov_bling_id is not None or _txt(d.estoque_mov_action) == ACAO_Z
+    ):
         return _txt(d.estoque_mov_sku) or None
     return _txt(d.estoque_destino_sku) or _txt(d.estoque_conferir_sku) or None
 
@@ -649,11 +618,14 @@ def lancado_e_armazem(
     d: Devolution, tags: Sequence[str], gravadas: Mapping[str, str]
 ) -> tuple[str | None, str | None]:
     """O que a tela mostra do código em que a peça entrou (ou vai entrar): o código sem a tag e, à
-    parte, o armazém ("dg010", "pi"); o z do Salvado, ("z0400", None)."""
+    parte, o armazém ("dg010", "pi"); o z do Salvado antigo, ("z0400", None); o z novo da M-838,
+    o armazém dele (a Tag de envio do cadastro: ("z2845", "pi"))."""
     lancado = codigo_lancado(d) or _txt(d.sku)
     if not lancado:
         return None, None
     numero = sem_tag(lancado, tags)
+    if finalizada_aqui(d):
+        return numero, nome_do_armazem(tag_gravada(numero, list(tags), gravadas))
     if _txt(d.manutencao_destino) != "Novo":
         return numero, None
     return numero, nome_do_armazem(armazem_de(lancado, tags, gravadas))
@@ -663,15 +635,21 @@ def resumo(
     d: Devolution, tags: Sequence[str], gravadas: Mapping[str, str], *, criado: bool
 ) -> str | None:
     """A dica da coluna Finalizado, com o código sem a tag e o armazém à parte: "Resolvido em
-    09/12/2026. dg010 voltou Novo ao armazém pi" /
-    "Resolvido em 09/12/2026. z0391 voltou Salvado (cadastro criado)". Finalizada aqui com a
-    entrada pendente: o que falta. Com o técnico: None."""
+    09/12/2026. dg010 voltou Novo ao armazém pi" / "Resolvido em 09/12/2026. z0391 voltou Salvado
+    (cadastro criado)" / M-838: "Resolvido em 14/12/2026. z2845 criado (Salvado) · entrada no
+    armazém pi". Finalizada com a entrada pendente: o que falta. Com o técnico: None."""
     data = dia_finalizado(d)
     if data is None:
         if d.manutencao_finalizada_em is None:
             return None
         quando = _br(dia(d.manutencao_finalizada_em))
         st = dsr.status_estoque(d)
+        if finalizada_aqui(d):
+            z = _txt(d.estoque_destino_sku) or "z"
+            return (
+                f"Finalizado em {quando}. O {z} ou a entrada no estoque não terminou: abra o "
+                "Finalizar e use Tentar de novo."
+            )
         if st == dsr.ESTOQUE_CONFERINDO:
             return f"Finalizado em {quando}. A entrada no estoque está sendo conferida."
         if st == dsr.ESTOQUE_FALHOU:
@@ -687,6 +665,10 @@ def resumo(
     inicio = f"Resolvido em {_br(data)}."
     destino = _txt(d.manutencao_destino)
     numero, armazem = lancado_e_armazem(d, tags, gravadas)
+    if finalizada_aqui(d):
+        return f"{inicio} {numero} criado (Salvado)" + (
+            f" · entrada no armazém {armazem}" if armazem else ""
+        )
     if destino == "Novo":
         return f"{inicio} {numero} voltou Novo" + (f" ao armazém {armazem}" if armazem else "")
     if destino == "Usado":
@@ -699,10 +681,13 @@ def resumo(
 async def criados_aqui(session: AsyncSession, linhas: Iterable[Devolution]) -> set[UUID]:
     """Os lançamentos Salvado cujo z foi criado na finalização (o "(cadastro criado)" da dica): o
     z novo (outro número que o do lançamento) ou o próprio z que nasceu em `products` depois de
-    finalizado. Uma consulta para a lista."""
+    finalizado. Uma consulta para a lista. M-838: toda linha finalizada aqui cria o z."""
     out: set[UUID] = set()
     proprios: dict[str, list[Devolution]] = {}
     for d in linhas:
+        if finalizada_aqui(d):
+            out.add(d.id)
+            continue
         if _txt(d.manutencao_destino) != "Usado" or dsr.status_estoque(d) != dsr.ESTOQUE_OK:
             continue
         lancado = _txt(codigo_lancado(d))
@@ -751,8 +736,8 @@ async def contexto(session: AsyncSession) -> Contexto:
 async def outras_pecas(
     session: AsyncSession, row: Devolution, ctx: Contexto
 ) -> list[dict[str, Any]]:
-    """As outras peças do mesmo pedido, já lançadas na Devolução: [{codigo, condicao}], o código
-    sem a tag ("a001 Novo"; o armazém só aparece onde é a entrada)."""
+    """As outras peças do mesmo pedido, já lançadas: [{codigo, condicao}], o código sem a tag
+    ("a001 Novo"; o armazém só aparece onde é a entrada)."""
     pedido = _txt(row.pedido_bling)
     if not pedido:
         return []
@@ -766,25 +751,22 @@ async def outras_pecas(
     return [
         {
             "codigo": sem_tag(o.sku, ctx.tags) or None,
-            "condicao": _txt(o.condicao_produto) or None,
+            # A peça da parte B não tem condição: a situação dela.
+            "condicao": _txt(o.condicao_produto) or SITUACAO_DA_PECA.get(o.peca_situacao_id),
         }
         for o in outras
     ]
 
 
-def _nome_do_cadastro(row: Devolution, ctx: Contexto, plano: PlanoNovo) -> str | None:
-    """O nome do cadastro que recebe (o armazém de origem do Novo, ou o próprio código); sem
-    cadastro, o do lançamento."""
-    if ctx.estoque is not None:
-        for c in (
-            plano.origem.registro if plano.origem else None,
-            _txt(row.sku),
-            plano.numero,
-        ):
-            p = ctx.estoque.get(_txt(c).lower()) if c else None
-            if p is not None and p.nome:
-                return p.nome
-    return _txt(row.produtos) or _txt(row.sku) or None
+def _nome_do_cadastro(row: Devolution, ctx: Contexto) -> str | None:
+    """A Descrição da peça no Estoque (pela mesma leitura da coluna Descrição da lista); sem
+    cadastro, o texto do lançamento."""
+    return (
+        pm.descricao_do_estoque(row.sku, ctx.estoque, ctx.tags)
+        or _txt(row.produtos)
+        or _txt(row.sku)
+        or None
+    )
 
 
 def _finalizado_dict(d: Devolution, ctx: Contexto, *, criado: bool) -> dict[str, Any] | None:
@@ -802,192 +784,192 @@ def _finalizado_dict(d: Devolution, ctx: Contexto, *, criado: bool) -> dict[str,
     }
 
 
+def _texto_do_z(codigo: str, nome: str | None, qtd: int) -> str:
+    descricao = f" {nome} ·" if nome else ""
+    return (
+        f"Cria o {codigo} ·{descricao} Salvado, Ativo, Vendas Sim, sem kits · "
+        f"Entrada de {unidades(qtd)} no armazém escolhido"
+    )
+
+
 async def previa(session: AsyncSession, row: Devolution) -> dict[str, Any]:
     """O que a janela mostra (GET …/finalizar). Só leitura: nada é reservado nem gravado."""
-    if _txt(row.condicao_produto) != pm.CONDICAO_MANUTENCAO:
+    if not pm.na_lista(row):
         raise RecusaError(409, "fora_da_manutencao", MSG_FORA)
     ctx = await contexto(session)
     qtd = quantidade(row)
-    novo = plano_novo(row.sku, ctx.estoque, ctx.tags, ctx.gravadas)
-    origem = novo.origem or (novo.armazens[0] if len(novo.armazens) == 1 else None)
-    salvado = await plano_salvado(session, row.sku, ctx.estoque, ctx.tags)
+    celular = await e_celular(session, row)
+    repetir = tentar_de_novo(row)
     faltam: list[dict[str, Any]] = []
-    erro_salvado = None
-    precisa_ficha = salvado.acao in (CRIAR, CRIAR_MESMO) or not await dsr._local_bling_product_id(
-        session, salvado.codigo
-    )
-    if precisa_ficha and pode_finalizar(row):
+    erro_z = None
+    z = _txt(row.estoque_destino_sku) if repetir else None
+    nome_z = None
+    if repetir:
+        nome_z = _txt((row.estoque_novo_campos or {}).get("nome")) or None
+    elif pode_finalizar(row) and ctx.estoque is not None:
+        z = await proximo_z(session, ctx.estoque)
         ficha, _r = await ficha_do_salvado(
-            session, row, salvado, {}, custo_da_coluna(row.sku, ctx.estoque, ctx.tags)
+            session, row, {}, custo_da_coluna(row.sku, ctx.estoque, ctx.tags)
         )
+        nome_z = ficha.nome
         if ficha.erp_fora:
-            erro_salvado = devolucao_produto_novo.MSG_ERP_FORA
+            erro_z = devolucao_produto_novo.MSG_ERP_FORA
         else:
             faltam = await perguntas(session, ficha)
     criado = bool(await criados_aqui(session, [row]))
+    armazem_z = (
+        nome_do_armazem(tag_gravada(z, list(ctx.tags), ctx.gravadas)) if repetir and z else None
+    )
     return {
         "id": str(row.id),
-        # O "Pedido N" da janela (contrato): o número do marketplace (o da coluna Pedido
-        # marketplace); sem ele, o do sistema.
+        # O "Pedido N" da janela: o número do marketplace (o da coluna Pedido marketplace); sem
+        # ele, o do sistema.
         "pedido": _txt(row.pedido_marketplace) or _txt(row.pedido_bling) or None,
         "pedido_marketplace": _txt(row.pedido_marketplace) or None,
         "pedido_bling": _txt(row.pedido_bling) or None,
-        "produto": _nome_do_cadastro(row, ctx, novo),
-        "codigo": novo.numero or None,  # sem a tag de envio
+        "produto": _nome_do_cadastro(row, ctx),
+        "codigo": sem_tag(row.sku, ctx.tags) or None,  # sem a tag de envio
         "quantidade": qtd,
         "valor": row.custo_manutencao,
-        "valor_vazio_aviso": row.custo_manutencao is None,
         "outras_pecas": await outras_pecas(session, row, ctx),
-        "novo": {
-            "ligado": novo.ligado,
-            "motivo": novo.motivo,
-            "aviso": novo.aviso,
-            # O armazém à parte do código: a tag (".pi"; "" = o próprio produto, sem tag no
-            # código) é a escolha que o POST manda; `nome` ("pi") é o que a tela mostra. O código
-            # com a tag em que a entrada é lançada não sai daqui (registro_do_armazem).
-            "armazens": [
-                {
-                    "armazem": a.armazem,
-                    "nome": a.nome,
-                    "origem": a.origem,
-                    "ativo": a.ativo,
-                    "texto": novo.texto(a, qtd),
-                }
-                for a in novo.armazens
-            ],
-            "escolha_unica": len(novo.armazens) <= 1,
-            "reabilita": novo.reabilita,
-            "texto": novo.texto(origem, qtd),
-        },
-        "salvado": {
-            "acao": salvado.acao,
-            "codigo": salvado.codigo,
-            "texto": salvado.texto(qtd),
+        # M-838: sempre um z novo, Salvado; o armazém é obrigatório.
+        "z": {
+            "codigo": z,
+            "nome": nome_z,
+            "texto": _texto_do_z(z, nome_z, qtd) if z else None,
             "faltam": faltam,
-            "erro": erro_salvado,
+            "erro": erro_z,
         },
+        "armazens": armazens_da_janela(ctx.tags, celular),
+        "armazem": (
+            (f".{armazem_z}" if armazem_z else None)
+            if repetir
+            else armazem_sugerido(row, ctx.tags, celular)
+        ),
+        "celular": celular,
+        "tentar_de_novo": repetir,
+        "erro_entrada": (_txt(row.estoque_erro) or None) if repetir else None,
         "estoque_lido": ctx.estoque is not None,
         "estoque_status": dsr.status_estoque(row),
         "pode_finalizar": pode_finalizar(row),
-        "finalizado": _finalizado_dict(row, ctx, criado=criado),
+        "finalizado": None if repetir else _finalizado_dict(row, ctx, criado=criado),
     }
 
 
 # --------------------------------------------------------------- finalizar
 
 
-def _pendencias(rows: Sequence[Devolution], row: Devolution, tags: Sequence[str]) -> list[str]:
-    """As OUTRAS peças do pedido que seguram a situação fora do Resolvido (o recálculo da
-    Devolução, devolution_stock_return._order_situacao_target, com as mesmas linhas: sem as
-    neutras, sem as do backfill e, com esta finalizada, sem o Extraviado, que não segura o
-    Resolvido; Prévia 130 item 2c)."""
-    out = []
-    for r in dsr.linhas_da_situacao(list(rows)):
-        if r.id == row.id:
-            continue
-        c = _txt(r.condicao_produto)
-        res = dsr._resolution_of(r)
-        if res == "resolvido":
-            continue
-        sku = sem_tag(r.sku, tags) or "peça sem código"
-        if res == "manutencao":
-            porque = "em Manutenção"
-        elif res == "perdimento":
-            porque = "Sucata"
-        elif dsr.status_estoque(r) in dsr.ESTOQUE_PENDENTES:
-            porque = "entrada no estoque pendente"
-        else:
-            porque = "sem condição" if not c else c
-        out.append(f"{sku} ({porque})")
-    return out
+def _mensagem(situacao: str | None, segura: str | None, z: str) -> str:
+    """ "Finalizado: z2845 criado. O pedido segue em Perdimento (a004)." / "… O pedido passa para
+    Resolvido." """
+    inicio = f"Finalizado: {z} criado."
+    if not situacao:
+        return f"{inicio} A situação do pedido não muda."
+    if situacao == "Resolvido":
+        return f"{inicio} O pedido passa para Resolvido."
+    return f"{inicio} O pedido segue em {situacao}" + (f" ({segura})." if segura else ".")
 
 
-def _sem_tag_no_erro(erro: str, row: Devolution, tags: Sequence[str]) -> str:
-    """O erro da entrada (o da Devolução, que cita o registro em que ela foi lançada: "SKU dg010.pi
-    não encontrado no Bling") como a tela escreve: o código sem a tag e o armazém à parte ("SKU
-    dg010 (armazém pi) não encontrado no Bling"). O texto original fica na linha e no log."""
-    registros = {
-        _txt(c)
-        for c in (row.estoque_destino_sku, row.estoque_conferir_sku, row.estoque_mov_sku)
-        if _txt(c) and sem_tag(c, tags).lower() != _txt(c).lower()
-    }
-    for registro in sorted(registros, key=len, reverse=True):
-        armazem = nome_do_armazem(armazem_do_codigo(registro, tags))
-        tela = sem_tag(registro, tags) + (f" (armazém {armazem})" if armazem else "")
-        erro = re.sub(
-            rf"(?<![\w.+]){re.escape(registro)}(?![\w+]|\.\w)",
-            lambda _m, t=tela: t,
-            erro,
-            flags=re.IGNORECASE,
-        )
-    return erro
-
-
-async def _situacao_e_mensagem(
-    session: AsyncSession, row: Devolution, tags: Sequence[str]
-) -> tuple[str | None, str]:
-    st = dsr.status_estoque(row)
-    pedido = _txt(row.pedido_bling)
-    rows: list[Devolution] = (
-        list(
-            (
-                await session.scalars(
-                    select(Devolution)
-                    .where(Devolution.pedido_bling == pedido)
-                    .execution_options(populate_existing=True)
-                )
-            ).all()
-        )
-        if pedido
-        else [row]
-    )
-    alvo = dsr._order_situacao_target(rows)
-    situacao = _SITUACAO_NOME.get(alvo) if alvo is not None else None
-    if st == dsr.ESTOQUE_CONFERINDO:
-        return situacao, (
-            "Finalizado. A entrada no estoque está sendo conferida (até 10 min); a situação do "
-            "pedido muda depois."
-        )
-    if st in dsr.ESTOQUE_PENDENTES:
-        erro = _sem_tag_no_erro(_txt(row.estoque_erro), row, tags)
-        erro = erro or "O estoque não confirmou a entrada."
-        if not erro.endswith((".", "!", "?")):
-            erro += "."
-        return situacao, (
-            f"Finalizado, mas a entrada no estoque não entrou: {erro} Use Tentar de novo na "
-            "Devolução."
-        )
-    if alvo == dsr.SITUACAO_RESOLVIDO:
-        return situacao, "Finalizado: a situação do pedido passa para Resolvido."
-    pendentes = _pendencias(rows, row, tags)
-    if pendentes:
-        return situacao, (
-            "Finalizado. A situação do pedido não passa para Resolvido: ainda pendente "
-            f"{', '.join(pendentes)}."
-        )
-    return situacao, "Finalizado. A situação do pedido não muda."
-
-
-async def _estado(session: AsyncSession, row: Devolution, ctx: Contexto | None) -> dict[str, Any]:
+async def _estado(
+    session: AsyncSession,
+    row: Devolution,
+    ctx: Contexto | None,
+    *,
+    situacao: str | None = None,
+    mensagem: str | None = None,
+) -> dict[str, Any]:
     """A resposta do POST: o que está gravado na linha."""
     tags = ctx.tags if ctx is not None else await tags_de_envio(session)
     gravadas = ctx.gravadas if ctx is not None else await tags_gravadas(session)
     criado = bool(await criados_aqui(session, [row]))
-    situacao, mensagem = await _situacao_e_mensagem(session, row, tags)
     destino = _txt(row.manutencao_destino)
     codigo, armazem = lancado_e_armazem(row, tags, gravadas)
+    if mensagem is None:
+        if tentar_de_novo(row):
+            erro = _txt(row.estoque_erro) or MSG_ESTOQUE_SEM_RESPOSTA
+            mensagem = f"{pmfim(erro)} Use Tentar de novo no Finalizar."
+        else:
+            mensagem = f"Finalizado: {codigo} criado." if finalizada_aqui(row) else "Finalizado."
     return {
         "id": str(row.id),
         "finalizado": dia_finalizado(row),
         "condicao": CONDICAO_DO_DESTINO.get(destino, destino or None),
-        # O código sem a tag e o armazém à parte (o do Novo; o z do Salvado não tem).
+        # O código sem a tag e o armazém à parte.
         "codigo": codigo,
         "armazem": armazem,
         "estoque_status": dsr.status_estoque(row),
+        "tentar_de_novo": tentar_de_novo(row),
         "resumo": resumo(row, tags, gravadas, criado=criado),
         "situacao": situacao,
         "mensagem": mensagem,
     }
+
+
+def pmfim(texto: str) -> str:
+    t = _txt(texto)
+    return t if not t or t.endswith((".", "!", "?")) else f"{t}."
+
+
+async def _dar_entrada(
+    session: AsyncSession,
+    row: Devolution,
+    user: User,
+    ctx: Contexto,
+    ficha: devolucao_produto_novo.Ficha | None = None,
+) -> dict[str, Any]:
+    """O z no Estoque, a entrada e, deu certo, a peça Resolvido e o pedido pela pior (parte B).
+    A linha já está travada como finalizada (commit 1); daqui em diante, nenhuma recusa: o que
+    falhar fica "falhou" na linha e a janela oferece o Tentar de novo."""
+    z = _txt(row.estoque_destino_sku)
+    qtd = quantidade(row)
+    if ficha is None:
+        # O Tentar de novo: os mesmos campos guardados na linha no commit 1.
+        campos = dict(row.estoque_novo_campos or {})
+        ficha, _juntas = await ficha_do_salvado(session, row, campos, None, codigo=z)
+        if campos.get("nome"):
+            ficha.nome = nome_sem_salvado(campos["nome"])
+    erro = None
+    if ficha.erp_fora:
+        erro = devolucao_produto_novo.MSG_ERP_FORA
+    elif not ficha.nome or not ficha.custo or ficha.custo <= 0 or not ficha.categoria:
+        erro = f"Faltam dados do {z} (Descrição, Custo ou Categoria): abra o Finalizar de novo."
+    else:
+        erro = await criar_e_dar_entrada(row, z, ficha, qtd, user)
+    agora = datetime.now(UTC)
+    row.estoque_tentativa_at = agora
+    if erro is not None:
+        row.estoque_status = dsr.ESTOQUE_FALHOU
+        row.estoque_erro = erro[:500]
+        await session.commit()
+        await session.refresh(row)
+        logger.info("manutencao_finalizar.entrada_falhou", id=str(row.id), z=z, erro=erro[:200])
+        return await _estado(session, row, ctx)
+    row.estoque_status = dsr.ESTOQUE_OK
+    row.estoque_erro = None
+    row.estoque_mov_sku = z
+    row.estoque_mov_action = ACAO_Z
+    row.estoque_mov_qty = qtd
+    row.data_devolvido_estoque = agora
+    try:
+        situacao, segura = await peca_resolvida(session, row, user)
+    except Exception as e:  # noqa: BLE001 — a entrada já foi: o Tentar de novo refaz só o resto
+        await session.rollback()
+        await session.refresh(row)
+        row.estoque_status = dsr.ESTOQUE_FALHOU
+        row.estoque_tentativa_at = agora
+        row.estoque_erro = MSG_SITUACAO_FALHOU
+        await session.commit()
+        await session.refresh(row)
+        logger.warning(
+            "manutencao_finalizar.situacao_falhou", id=str(row.id), z=z, erro=type(e).__name__
+        )
+        return await _estado(session, row, ctx)
+    await session.commit()
+    await session.refresh(row)
+    logger.info("manutencao_finalizar.z_criado", id=str(row.id), z=z, qtd=qtd, situacao=situacao)
+    return await _estado(
+        session, row, ctx, situacao=situacao, mensagem=_mensagem(situacao, segura, z)
+    )
 
 
 async def finalizar(
@@ -999,7 +981,10 @@ async def finalizar(
     armazem: str | None,
     campos: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
-    """POST …/finalizar (ver a ordem no começo do arquivo). Recusa = nada gravado."""
+    """POST …/finalizar (M-838): sempre um z NOVO, Salvado, no armazém escolhido, só no DaVinci.
+    A ordem: (1) trava a linha e confere; (2) os campos do z e o armazém, ANTES de gravar; (3)
+    commit 1, a trava: o z reservado, o cadastro dele no DaVinci e a linha finalizada; (4) o z e a
+    entrada no Estoque; (5) a peça Resolvido e o pedido pela pior. Recusa = nada gravado."""
     row = (
         await session.execute(
             select(Devolution).where(Devolution.id == lancamento_id).with_for_update()
@@ -1007,121 +992,89 @@ async def finalizar(
     ).scalar_one_or_none()
     if row is None:
         raise RecusaError(404, "lancamento_nao_encontrado", MSG_NAO_ENCONTRADO)
-    if _txt(row.condicao_produto) != pm.CONDICAO_MANUTENCAO:
+    if not pm.na_lista(row):
         raise RecusaError(409, "fora_da_manutencao", MSG_FORA)
-    cond = _txt(condicao).capitalize()
-    if cond not in CONDICOES:
-        raise RecusaError(422, "condicao_invalida", MSG_CONDICAO)
-    destino_gravado = _txt(row.manutencao_destino)
-    if row.manutencao_finalizada_em is not None or destino_gravado:
-        if row.manutencao_finalizada_em is not None and destino_gravado == DESTINO[cond]:
-            # O mesmo POST de novo (2º clique, outra aba, a tela que reenviou): o estado gravado,
-            # sem nada novo.
-            return await _estado(session, row, None)
-        como = CONDICAO_DO_DESTINO.get(destino_gravado, destino_gravado) or "outra condição"
+    if _txt(condicao):
+        # A aba aberta antes da M-838 ainda manda "Novo"/"Salvado" sem o armazém: recusa, nada
+        # gravado (a janela nova não manda condição).
+        raise RecusaError(409, "tela_velha", MSG_TELA_VELHA)
+    ctx = await contexto(session)
+    if tentar_de_novo(row):
+        # O Tentar de novo da janela: o MESMO z e as mesmas chaves (nada duplica).
+        return await _dar_entrada(session, row, user, ctx)
+    if row.manutencao_finalizada_em is not None or _txt(row.manutencao_destino):
+        if finalizada_aqui(row):
+            # O mesmo POST de novo (2º clique, outra aba): o estado gravado, sem nada novo.
+            return await _estado(session, row, ctx)
+        destino = _txt(row.manutencao_destino)
+        como = CONDICAO_DO_DESTINO.get(destino, destino) or "outra condição"
         onde = "aqui" if row.manutencao_finalizada_em is not None else "na Devolução"
         raise RecusaError(
             409,
             "ja_finalizado",
             f"Este lançamento já foi finalizado {onde} como {como}: atualize a lista.",
         )
+    if not pm.com_o_tecnico(row):
+        raise RecusaError(409, "fora_da_manutencao", MSG_FORA)
     st = dsr.status_estoque(row)
     if st == dsr.ESTOQUE_CONFERINDO:
         raise RecusaError(409, "estoque_conferindo", MSG_CONFERINDO)
     if dsr.estorno_pendente(row) or st == dsr.ESTOQUE_SEM_CONFIRMACAO:
         anterior = _txt(row.estoque_mov_sku) or _txt(row.estoque_destino_sku) or _txt(row.sku)
-        # A tela mostra o código sem a tag.
-        anterior = sem_tag(anterior, await tags_de_envio(session))
+        anterior = sem_tag(anterior, ctx.tags)
         raise RecusaError(
             409,
             "entrada_anterior",
             f"Este lançamento tem uma entrada anterior no estoque ({anterior}) que não foi "
-            "estornada ou confirmada: resolva na Devolução antes de finalizar.",
+            "estornada ou confirmada: resolva antes de finalizar.",
         )
-
-    ctx = await contexto(session)
     if ctx.estoque is None:
-        # Sem a leitura do Estoque não se sabe se o Novo era possível (nem o armazém, nem o
-        # excluído a reabilitar), nem o Custo da coluna para o z: nenhuma das duas condições
-        # grava (a janela mostra o erro temporário e o Tentar de novo).
+        # Sem a leitura do Estoque não se sabe o Custo da origem nem o próximo z livre.
         raise RecusaError(503, "estoque_fora", MSG_ESTOQUE_FORA)
-    qtd = quantidade(row)
-    reabilitar: str | None = None
-    if cond == NOVO:
-        plano = plano_novo(row.sku, ctx.estoque, ctx.tags, ctx.gravadas)
-        if not plano.ligado:
-            raise RecusaError(422, "novo_indisponivel", plano.aviso or MSG_CODIGO)
-        escolhido = plano.armazem(armazem)
-        if escolhido is None:
-            raise RecusaError(422, "codigo_invalido", MSG_CODIGO)
-        if not escolhido.ativo:
-            # Só o produto sem tag no código (plano_novo): registro com tag nunca é reabilitado.
-            reabilitar = escolhido.registro
-        mudancas: dict[str, Any] = {
-            "manutencao_destino": DESTINO[NOVO],
-            # O código em que a entrada é lançada (registro_do_armazem), escolhido pelo armazém.
-            "estoque_destino_sku": escolhido.registro,
-            "estoque_nova_tag": None,
-            "estoque_suffix": None,
-            "estoque_novo_campos": None,
-        }
-    else:
-        respostas = respostas_da_janela(campos)
-        plano_s = await plano_salvado(session, row.sku, ctx.estoque, ctx.tags)
-        precisa_ficha = plano_s.z_proprio is None or not await _z_ja_existe(
-            session, plano_s.z_proprio
+    celular = await e_celular(session, row)
+    tag = armazem_escolhido(armazem, ctx.tags, celular)
+    respostas = respostas_da_janela(campos)
+    ficha, juntas = await ficha_do_salvado(
+        session, row, respostas, custo_da_coluna(row.sku, ctx.estoque, ctx.tags)
+    )
+    if ficha.erp_fora:
+        raise RecusaError(
+            503, devolucao_produto_novo.ERRO_ERP_FORA, devolucao_produto_novo.MSG_ERP_FORA
         )
-        ficha, juntas = await ficha_do_salvado(
-            session,
-            row,
-            plano_s,
-            respostas,
-            custo_da_coluna(row.sku, ctx.estoque, ctx.tags),
+    if ficha.faltam:
+        raise RecusaError(
+            422,
+            "faltam_campos",
+            ficha.aviso().replace(" Nada foi criado.", ""),
+            faltam=await perguntas(session, ficha),
         )
-        if precisa_ficha:
-            if ficha.erp_fora:
-                raise RecusaError(
-                    503, devolucao_produto_novo.ERRO_ERP_FORA, devolucao_produto_novo.MSG_ERP_FORA
-                )
-            if ficha.faltam:
-                raise RecusaError(
-                    422,
-                    "faltam_campos",
-                    ficha.aviso().replace(" Nada foi criado.", ""),
-                    faltam=await perguntas(session, ficha),
-                )
-        reabilitar = plano_s.reabilitar
-        mudancas = {
-            "manutencao_destino": DESTINO[SALVADO],
-            # O próprio z: `codigo_criado` faz a entrada usar ESSE código (e criá-lo com ele, se
-            # faltar); senão o próximo z, reservado na entrada (devolution_stock_return).
-            "estoque_destino_sku": plano_s.z_proprio,
-            "estoque_nova_tag": dsr.NOVA_TAG_SEM,
-            "estoque_suffix": None,
-            "estoque_novo_campos": juntas or None,
-        }
-    if reabilitar:
-        await reabilitar_no_erp(reabilitar)
 
-    # Commit 1: a trava "1 finalização". Daqui em diante, nenhuma recusa.
+    # Commit 1: o z reservado, o cadastro dele e a linha finalizada, juntos. Daqui em diante,
+    # nenhuma recusa.
+    z = await reservar_z(session, ctx.estoque)
+    ficha.codigo = z
+    await cadastro_do_z(session, z, ficha, tag, user.id)
     agora = datetime.now(UTC)
-    for chave, valor in mudancas.items():
-        setattr(row, chave, valor)
     if row.estoque_mov_revertido_at is not None:
-        # A entrada antiga já foi estornada: o registro dela não vale mais (sem isso, o próprio z
-        # dessa entrada viraria "outro código" na criação).
+        # A entrada antiga já foi estornada: o registro dela não vale mais.
         row.estoque_mov_sku = row.estoque_mov_bling_id = row.estoque_mov_action = None
         row.estoque_mov_qty = row.estoque_mov_revertido_at = row.estoque_mov_ref = None
+    row.manutencao_destino = DESTINO[SALVADO]
+    row.estoque_destino_sku = z
+    row.estoque_nova_tag = dsr.NOVA_TAG_SEM
+    row.estoque_suffix = None
+    row.estoque_novo_campos = {**juntas, "nome": ficha.nome}
     row.devolver_estoque = True
     row.manutencao = True
-    row.data_devolvido_estoque = agora
     row.manutencao_finalizada_em = agora
     row.manutencao_finalizada_por = user.id
-    row.estoque_status = dsr.ESTOQUE_CONFERINDO
-    row.estoque_erro = None
+    # "falhou" até o fim da entrada: se o processo cair no meio, a janela oferece o Tentar de novo
+    # (o robô antigo não pega: a marca).
+    row.estoque_status = dsr.ESTOQUE_FALHOU
+    row.estoque_erro = "A entrada no estoque ainda não terminou."
+    row.estoque_conferir_action = MARCA_DAVINCI
     row.estoque_conferir_bling_id = None
     row.estoque_conferir_sku = None
-    row.estoque_conferir_action = None
     row.estoque_tentativa_at = agora
     row.estoque_auto_tentativas = 0
     await session.commit()
@@ -1130,29 +1083,8 @@ async def finalizar(
         "manutencao_finalizar.travada",
         id=str(row.id),
         pedido_bling=row.pedido_bling,
-        condicao=cond,
-        qtd=qtd,
-        destino=row.estoque_destino_sku,
-        reabilitou=reabilitar,
+        z=z,
+        armazem=tag,
+        qtd=quantidade(row),
     )
-
-    # A entrada, pelo caminho da Devolução (o z fica gravado na linha antes do Bling).
-    inicio = datetime.now(UTC)
-    sr = await dsr.return_product_to_bling_stock(session, row)
-    dsr.registrar_resultado_estoque(row, sr, inicio=inicio)
-    await session.commit()
-    await session.refresh(row)
-    logger.info(
-        "manutencao_finalizar.entrada",
-        id=str(row.id),
-        status=row.estoque_status,
-        sku=row.estoque_mov_sku,
-        acao=(sr or {}).get("action"),
-    )
-
-    # A situação do pedido: o recálculo da Devolução.
-    if _txt(row.pedido_bling):
-        await dsr.apply_order_situacao(session, row.pedido_bling, actor_id=user.id)
-        await session.commit()
-        await session.refresh(row)
-    return await _estado(session, row, ctx)
+    return await _dar_entrada(session, row, user, ctx, ficha)
