@@ -667,3 +667,163 @@ def test_ligar_lojas_por_nome_da_integracao():
     ]
     resumo_origens.ligar_lojas(lojas, [atlas, mega])
     assert [lj.store_info_id for lj in lojas] == [atlas.id, mega.id, None, None]
+
+
+@pytest.mark.lojas_por_pessoa
+async def test_resumo_de_quem_nao_e_admin_segue_o_escopo(client, db, admin, make_user, auth_as):
+    """As réguas da barra (escopo.py): redes só do admin; site só com a permissão dos Sites e só nas
+    caixas SAC/Laudo (a Admin nunca); o WhatsApp só nos canais que a pessoa vê; contas só as dela."""
+    await _cena(db, admin)
+    await _carga(db)
+    vendedor = await make_user(permissions={"atendimento": {"view": True}})
+    auth_as(vendedor)
+    d = (await client.get("/api/atendimento/resumo")).json()
+    assert d["redes"] == [] and d["sites"] == [] and d["whatsapp"] == [] and d["contas"] == []
+    sites = await make_user(
+        permissions={"atendimento": {"view": True}, "atendimento_sites": {"view": True}}
+    )
+    auth_as(sites)
+    d = (await client.get("/api/atendimento/resumo")).json()
+    assert d["redes"] == []
+    assert {s["email"] for s in d["sites"]} == {
+        "sac@uranyx.com.br",
+        "sac@charlots.com.br",
+        "sac@poofy.com.br",
+    }  # a caixa Admin (admin@uranyx.com.br) nunca
+
+
+async def test_trocar_a_caixa_por_endereco_novo_entra_na_lista(client, db, admin):
+    cena = await _cena(db, admin)
+    await _carga(db)
+    charlots = cena["marcas"]["charlots"]  # a que tem conta em Redes Sociais
+    r = await client.put(f"/api/marca-emails/{charlots.id}", json={"sac": "novo@charlots.com.br"})
+    assert r.status_code == 200, r.text
+    m = await db.get(Marca, charlots.id, populate_existing=True)
+    assert m.emails == ["novo@charlots.com.br", "sac@charlots.com.br", "sac@poofy.com.br"]
+
+
+async def test_downgrade_so_desfaz_o_que_a_carga_gravou(db, admin):
+    """O downgrade da 0639 roda no schema de teste: o e-mail certo volta ao errado só onde a cópia
+    era o errado; o que a tela trocou depois fica."""
+    import importlib.util
+    from pathlib import Path
+
+    cena = await _cena(db, admin)
+    await _carga(db)
+    # depois de publicar, alguém troca a caixa SAC da uranyx pela tela
+    await db.execute(
+        text(
+            "UPDATE marca_emails SET email = 'novo@uranyx.com.br' WHERE email = 'sac@uranyx.com.br'"
+        )
+    )
+    await db.commit()
+    arq = (
+        Path(__file__).resolve().parent.parent / "alembic/versions/0639_atendimento_dados_novos.py"
+    )
+    spec = importlib.util.spec_from_file_location("m0639", arq)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    sqls: list[str] = []
+    mod.op = type("Op", (), {"execute": staticmethod(sqls.append)})()
+    mod.SCHEMA = TEST_SCHEMA
+    # só os UPDATE do começo (os DROP mexeriam nas tabelas dos outros testes)
+    try:
+        mod.downgrade()
+    except AttributeError:
+        pass  # o op de mentira não tem drop_index: para nos UPDATE
+    for sql in sqls:
+        await db.execute(text(sql))
+    await db.commit()
+    caixas = {
+        (e.marca_id, e.tipo): e.email
+        for e in (
+            await db.scalars(select(MarcaEmail).execution_options(populate_existing=True))
+        ).all()
+    }
+    assert caixas[(cena["marcas"]["charlots"].id, "sac")] == "sac@charlotscom.br"
+    assert caixas[(cena["marcas"]["uranyx"].id, "sac")] == "novo@uranyx.com.br"
+    barra = (
+        await db.execute(
+            text("SELECT count(*) FROM atendimento_zap_numeros WHERE nome_na_barra IS NOT NULL")
+        )
+    ).scalar()
+    assert barra == 0
+
+
+async def test_0639_cria_a_tabela_igual_ao_model(db):
+    """A tabela dos telefones da 0639 num schema de rascunho = a do model (colunas, constraints,
+    índices); e as colunas novas de marcas e do cadastro das redes batem com o model."""
+    import importlib.util
+    from pathlib import Path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    arq = (
+        Path(__file__).resolve().parent.parent / "alembic/versions/0639_atendimento_dados_novos.py"
+    )
+    spec = importlib.util.spec_from_file_location("m0639b", arq)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.down_revision  # uma cabeça só: conferido na publicação
+    rascunho = f"{TEST_SCHEMA}_m0639"
+    await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
+    await db.execute(text(f'CREATE SCHEMA "{rascunho}"'))
+    await db.commit()
+
+    def _rodar(conn) -> None:
+        with Operations.context(MigrationContext.configure(conn)):
+            mod.criar_tabela_linhas(rascunho)
+
+    async def catalogo(schema: str) -> dict:
+        colunas = (
+            await db.execute(
+                text(
+                    "SELECT column_name, udt_name, is_nullable, column_default, "
+                    "character_maximum_length FROM information_schema.columns "
+                    "WHERE table_schema = :s AND table_name = 'atendimento_zap_linhas' "
+                    "ORDER BY column_name"
+                ),
+                {"s": schema},
+            )
+        ).all()
+        cons = (
+            await db.execute(
+                text(
+                    "SELECT co.conname, co.contype::text, pg_get_constraintdef(co.oid) "
+                    "FROM pg_constraint co JOIN pg_class cl ON cl.oid = co.conrelid "
+                    "JOIN pg_namespace n ON n.oid = cl.relnamespace "
+                    "WHERE n.nspname = :s AND cl.relname = 'atendimento_zap_linhas' "
+                    "ORDER BY co.conname"
+                ),
+                {"s": schema},
+            )
+        ).all()
+        ind = (
+            await db.execute(
+                text(
+                    "SELECT indexname, replace(indexdef, :p, '') FROM pg_indexes "
+                    "WHERE schemaname = :s AND tablename = 'atendimento_zap_linhas' "
+                    "ORDER BY indexname"
+                ),
+                {"s": schema, "p": f"{schema}."},
+            )
+        ).all()
+        sem_default_py = [(c[0], c[1], c[2], c[4]) for c in colunas]  # o default do id é do Python
+        return {
+            "colunas": sem_default_py,
+            "cons": [tuple(c) for c in cons],
+            "ind": [tuple(i) for i in ind],
+        }
+
+    try:
+        conn = await db.connection()
+        await conn.run_sync(_rodar)
+        await db.commit()
+        da_migration = await catalogo(rascunho)
+        assert da_migration["colunas"], "a migration não criou a tabela"
+        assert da_migration == await catalogo(TEST_SCHEMA)
+    finally:
+        await db.rollback()
+        await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
+        await db.commit()

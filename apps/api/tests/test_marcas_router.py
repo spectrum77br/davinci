@@ -644,6 +644,14 @@ _CAMPOS_MARCA_OUT = {
     "has_logo",
     "created_at",
     "updated_at",
+    # M-855 (13/12/2026): as flags do Atendimento, as listas e o logo da tela.
+    "atendimento_redes",
+    "atendimento_sites",
+    "emails",
+    "emails_caixa",
+    "dominios",
+    "logo_url",
+    "logo_fundo",
 }
 
 

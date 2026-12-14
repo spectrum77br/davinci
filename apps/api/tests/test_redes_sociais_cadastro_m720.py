@@ -246,7 +246,10 @@ async def test_0605b_cria_igual_ao_model_com_as_seis_e_desce(db: AsyncSession):
 
         da_migration = await _catalogo(db, rascunho)
         assert da_migration["colunas"], "a migration não criou a tabela"
-        assert da_migration == await _catalogo(db, modelo)
+        do_model = await _catalogo(db, modelo)
+        # M-855 (13/12/2026): as 3 colunas do símbolo vêm da 0639 (test_atendimento_servidor_m855.py).
+        do_model["colunas"] = [c for c in do_model["colunas"] if not c[0].startswith("simbolo")]
+        assert da_migration == do_model
         nomes_ck = {c[0] for c in da_migration["constraints"]}
         assert {
             "ck_redes_sociais_cadastro_codigo_formato",

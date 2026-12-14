@@ -38,6 +38,9 @@ class Recusa(Exception):  # noqa: N818 — o nome da casa (zap_cadastro.Recusa)
         self.status = status
 
 
+TEL_MAX = 20  # o tamanho da coluna (telefone que passa disso fica de fora, sem derrubar a tela)
+
+
 def digitos(telefone: str | None) -> str:
     """Só os dígitos, sem o 55 do Brasil ("+55 11 95109-0424" → "11951090424")."""
     d = "".join(ch for ch in (telefone or "") if ch.isdigit())
@@ -87,11 +90,17 @@ async def sincronizar(session: AsyncSession) -> None:
     novos: dict[str, UUID] = {}
     for nid, disp in numeros:
         t = digitos(disp)
-        if t and t not in existentes and t not in novos and nid not in ids_usados:
+        if (
+            t
+            and len(t) <= TEL_MAX
+            and t not in existentes
+            and t not in novos
+            and nid not in ids_usados
+        ):
             novos[t] = nid
     for cod in fones:
         t = digitos(cod)
-        if t and t not in existentes and t not in novos:
+        if t and len(t) <= TEL_MAX and t not in existentes and t not in novos:
             novos[t] = uuid4()
     for t, i in novos.items():
         await session.execute(
@@ -245,6 +254,11 @@ async def gravar_nome(session: AsyncSession, linha: AtendimentoZapLinha, nome: s
     for n in numero:
         if digitos(n.display_phone_number) == linha.telefone:
             n.nome_na_barra = novo
+            if n.canal_id is not None:
+                # O nome da barra na hora (o mesmo do "Salvar" do número em Apps da Meta).
+                from app.services.atendimento import zap_cadastro
+
+                await zap_cadastro._canal_do_numero(session, n)  # noqa: SLF001
     await session.flush()
 
 

@@ -88,10 +88,20 @@ def upgrade() -> None:
         sa.Column("simbolo_em", sa.DateTime(timezone=True), nullable=True),
         schema=s,
     )
+    criar_tabela_linhas(s)
+
+    from app.services.atendimento import carga_1412
+
+    resultado = carga_1412.executar(op.get_bind(), s)
+    carga_1412.imprimir(resultado)
+
+
+def criar_tabela_linhas(s: str) -> None:
+    """A tabela dos telefones do Zap (o teste compara com o model num schema de rascunho)."""
     op.create_table(
         "atendimento_zap_linhas",
-        sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
-        sa.Column("telefone", sa.String(20), nullable=False, unique=True),
+        sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("telefone", sa.String(20), nullable=False),
         sa.Column("nome", sa.String(120), nullable=True),
         sa.Column("simbolo", sa.LargeBinary(), nullable=True),
         sa.Column("simbolo_mime", sa.String(64), nullable=True),
@@ -112,6 +122,8 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.text("now()"),
         ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_atendimento_zap_linhas")),
+        sa.UniqueConstraint("telefone", name=op.f("uq_atendimento_zap_linhas_telefone")),
         schema=s,
     )
     op.create_index(
@@ -123,26 +135,26 @@ def upgrade() -> None:
         postgresql_where=sa.text("nome IS NOT NULL"),
     )
 
-    from app.services.atendimento import carga_1412
-
-    resultado = carga_1412.executar(op.get_bind(), s)
-    carga_1412.imprimir(resultado)
-
 
 def downgrade() -> None:
     s = SCHEMA
+    # Só desfaz o que a carga gravou (o que a tela mudou depois fica): o e-mail certo volta ao
+    # errado só onde a cópia era o errado; o nome da barra volta a vazio só onde era vazio e ainda é
+    # o nome da linha do número.
+    errado, certo = "sac@charlotscom.br", "sac@charlots.com.br"
     op.execute(
         f"UPDATE {s}.marcas m SET sac_email = b.sac_email FROM {s}.marcas_bkp_1412 b "
-        "WHERE b.id = m.id AND m.sac_email IS DISTINCT FROM b.sac_email"
+        f"WHERE b.id = m.id AND lower(btrim(b.sac_email)) = '{errado}' AND m.sac_email = '{certo}'"
     )
     op.execute(
         f"UPDATE {s}.marca_emails m SET email = b.email FROM {s}.marca_emails_bkp_1412 b "
-        "WHERE b.id = m.id AND m.email IS DISTINCT FROM b.email"
+        f"WHERE b.id = m.id AND lower(btrim(b.email)) = '{errado}' AND m.email = '{certo}'"
     )
     op.execute(
-        f"UPDATE {s}.atendimento_zap_numeros n SET nome_na_barra = b.nome_na_barra "
-        f"FROM {s}.atendimento_zap_numeros_bkp_1412 b "
-        "WHERE b.id = n.id AND n.nome_na_barra IS DISTINCT FROM b.nome_na_barra"
+        f"UPDATE {s}.atendimento_zap_numeros n SET nome_na_barra = NULL "
+        f"FROM {s}.atendimento_zap_numeros_bkp_1412 b, {s}.atendimento_zap_linhas l "
+        "WHERE b.id = n.id AND b.nome_na_barra IS NULL AND l.id = n.id "
+        "AND n.nome_na_barra = l.nome"
     )
     op.drop_index("uq_atendimento_zap_linhas_nome", table_name="atendimento_zap_linhas", schema=s)
     op.drop_table("atendimento_zap_linhas", schema=s)

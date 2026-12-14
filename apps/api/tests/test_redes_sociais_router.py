@@ -54,6 +54,8 @@ _CAMPOS_MARCA_REF = {
     "whatsapp_verificacao_obs",
     "has_logo",
     "updated_at",
+    # M-855 (13/12/2026): a caixinha Atendimento da linha da marca.
+    "atendimento",
 }
 _CAMPOS_SO_DA_ABA_MARCAS = (
     "usuario",

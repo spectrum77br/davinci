@@ -146,6 +146,8 @@ DE_OUTRA_MIGRATION = frozenset(
         # 0480 (13/11/2026): o julgamento da edição, em test_atendimento_juiz_edicao.py.
         "atendimento_julgamentos",
         "atendimento_regua",
+        # 0639 (13/12/2026, M-855): os telefones do Zap, em test_atendimento_servidor_m855.py.
+        "atendimento_zap_linhas",
     }
 )
 TABELAS = sorted(

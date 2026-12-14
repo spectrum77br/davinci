@@ -222,3 +222,17 @@ async def acrescentar(session: AsyncSession, out: Any, scope: Any) -> None:
             )
         )
     out.whatsapp = sorted(zap_out, key=lambda z: (z.nome is None, z.nome or "", z.telefone))
+
+    if not getattr(scope, "unrestricted", True):
+        _so_o_que_a_pessoa_ve(out, scope)
+
+
+def _so_o_que_a_pessoa_ve(out: Any, scope: Any) -> None:
+    """Quem não é admin: as MESMAS réguas da barra (services/atendimento/escopo.py) — as redes são
+    só do admin; o site só com a permissão dos Sites e só nas caixas SAC/Laudo (a Admin nunca); o
+    WhatsApp só os números (canais) que a pessoa vê."""
+    out.redes = []
+    caixas = {str(c).lower() for c in (getattr(scope, "sites_caixas", None) or ())}
+    out.sites = [x for x in out.sites if caixas and (x.caixa or "") in caixas]
+    canais = set(getattr(scope, "canal_ids", None) or ())
+    out.whatsapp = [z for z in out.whatsapp if z.canal_id is not None and z.canal_id in canais]

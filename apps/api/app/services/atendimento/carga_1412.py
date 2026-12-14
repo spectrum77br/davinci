@@ -302,7 +302,7 @@ def executar(conn: Any, schema: str) -> dict[str, Any]:
         sa.text(
             f"INSERT INTO {s}.atendimento_zap_linhas (id, telefone, created_at, updated_at) "
             f"SELECT n.id, {dig_meta}, now(), now() FROM {s}.atendimento_zap_numeros n "
-            f"WHERE {dig_meta} <> '' "
+            f"WHERE {dig_meta} <> '' AND length({dig_meta}) <= 20 "
             "ON CONFLICT DO NOTHING"
         )
     ).rowcount
@@ -312,6 +312,7 @@ def executar(conn: Any, schema: str) -> dict[str, Any]:
             f"INSERT INTO {s}.atendimento_zap_linhas (id, telefone, created_at, updated_at) "
             f"SELECT DISTINCT ON ({dig_cel}) gen_random_uuid(), {dig_cel}, now(), now() "
             f"FROM {s}.cadastros c WHERE c.tipo = 'fone' AND {dig_cel} <> '' "
+            f"AND length({dig_cel}) <= 20 "
             "ON CONFLICT DO NOTHING"
         )
     ).rowcount

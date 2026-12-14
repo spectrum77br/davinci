@@ -132,6 +132,7 @@ async def save_marca_emails(
         if lista != list(marca.emails or []):
             marca.emails = lista
     await session.commit()
+    await session.refresh(marca)
     razao = (
         await session.scalar(select(Company.razao_social).where(Company.id == marca.company_id))
         if marca.company_id is not None
