@@ -1,10 +1,11 @@
 // M-868 (Prévia 154, parte B, aprovada pelo dono em 14/12/2026): a subaba Devolução da tela Pedidos do ERP, com as
 // telas de verdade (os arquivos na ordem do index.html) num navegador de mentira (jsdom), no molde do
 // pedidos2-manutencao-m694.cjs. A lista é a do DaVinci (GET /api/pedidos-venda/devolucoes, dublê em pedidos2_dubles.cjs; a
-// rota de verdade: tests/test_pedido_devolucoes*.py, M-867). Aqui: o lugar da subaba (depois do Gerente, nunca a de
+// rota de verdade: tests/test_devolucao_financeiro_m867.py, M-867). Aqui: o lugar da subaba (depois do Gerente, nunca a de
 // entrada); a lista por peça; o menu Data com a bolinha; a coluna Financeiro em cada estado; marcar uma peça marca o
 // PEDIDO (a chave numero + bling_id), também em outra página e fora do filtro; a caixinha do Excel separada; o que a
-// janela recebe (financeiro-lancar.js) e o que a tela faz depois; quem não é administrador; o Excel; o Layout; e a lista
+// janela recebe (financeiro-lancar.js, também o de verdade) e o que a tela faz depois; o clique com um menu aberto, a data
+// digitada e o Voltar do navegador; quem não é administrador; o Excel; o Layout; e a lista
 // grande (4 mil peças).
 const {test,afterEach}=require('node:test');
 const assert=require('node:assert/strict');
