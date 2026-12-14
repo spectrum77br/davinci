@@ -78,6 +78,7 @@ def upgrade() -> None:
             rastreio            text,
             rastreio_em         timestamptz,
             etiqueta_guardada_em timestamptz,
+            etiqueta_sha256     text,
             amazon_avisado_em   timestamptz,
             amazon_aviso        text,
             cancelado_em        timestamptz,

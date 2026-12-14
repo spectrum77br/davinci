@@ -26,6 +26,7 @@ acima do frete projetado (ou sem projetado) é só do administrador.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any
@@ -382,12 +383,13 @@ async def gravar_remetente(body: RemetenteIn, session: Sessao, user: Quem) -> di
 
 
 # ─── O formulário ────────────────────────────────────────────────────────────────────────────────
-async def _sugestao(session: AsyncSession, pedido: fx.Pedido) -> dict[str, Any]:
+async def _sugestao(
+    session: AsyncSession, pedido: fx.Pedido, preso: dict[str, str] | None
+) -> dict[str, Any]:
     nota = await fx.nota_do_pedido(session, pedido)
     projetado, aviso = await fx.frete_projetado(session, pedido)
     remetente = fx.limpar_endereco(await fx.remetente_para(session, pedido.store_info_id))
     proibido = fx.correios_rs(fx.SERVICO_SEDEX, pedido.destinatario)
-    preso = await _pedido_preso(session, pedido.numero)
     avisos = [a for a in (preso and preso["message"], proibido, aviso) if a]
     if nota is not None and nota.pelo_documento:
         avisos.append(
@@ -443,6 +445,13 @@ async def _detalhe(session: AsyncSession, user: User, numero: str) -> dict[str, 
     casos = await pedido_logistica._casos(session, [numero])
     modos = await pedido_logistica._envios(session, [numero], casos, ver_flex=False)
     caso = casos.get(numero)
+    preso = await _pedido_preso(session, numero)
+    saida, acoes = envio_out(envio), fx.acoes(envio)
+    if preso:
+        # Nem os botões nem o link direto do Melhor Envio: a etiqueta não sai.
+        acoes = [a for a in acoes if a not in ("carrinho", "comprar", "imprimir")]
+        if saida:
+            saida["acoes"], saida["etiqueta_url"] = acoes, None
     return {
         **(await _cabecalho(session)),
         "pode": pode(user),
@@ -456,15 +465,16 @@ async def _detalhe(session: AsyncSession, user: User, numero: str) -> dict[str, 
             "total": _num(pedido.total),
             "envio_modo": (modos.get(numero) or {}).get("modo"),
             "envio_nome": (modos.get(numero) or {}).get("nome"),
+            "preso": preso["message"] if preso else None,
             "rastreio_logistica": ((caso.rastreio or "").strip() or None)
             if caso is not None
             else None,
         },
-        "sugestao": await _sugestao(session, pedido),
-        "envio": envio_out(envio),
-        "acoes": fx.acoes(envio),
+        "sugestao": await _sugestao(session, pedido, preso),
+        "envio": saida,
+        "acoes": acoes,
         "etiqueta_davinci": await _etiqueta_davinci(session, numero),
-        "amazon": _amazon(pedido, envio),
+        "amazon": _amazon(pedido, envio, preso=preso is not None),
     }
 
 
@@ -472,7 +482,9 @@ def _eh_amazon(pedido: fx.Pedido) -> bool:
     return (pedido.plataforma or "").strip().lower() == "amazon"
 
 
-def _amazon(pedido: fx.Pedido, envio: MelhorEnvioEnvio | None) -> dict[str, Any] | None:
+def _amazon(
+    pedido: fx.Pedido, envio: MelhorEnvioEnvio | None, *, preso: bool
+) -> dict[str, Any] | None:
     """O aviso à Amazon de que o pedido saiu (só pedido da Amazon)."""
     if not _eh_amazon(pedido):
         return None
@@ -482,6 +494,7 @@ def _amazon(pedido: fx.Pedido, envio: MelhorEnvioEnvio | None) -> dict[str, Any]
         # Envio de teste (sandbox) nunca avisa: sem o botão.
         "pode_avisar": bool(
             envio is not None
+            and not preso
             and envio.ambiente == "producao"
             and envio.status != fx.CANCELADO
             and envio.rastreio
@@ -559,9 +572,14 @@ def _barrar_rs(envio: MelhorEnvioEnvio) -> None:
         raise HTTPException(422, detail={"code": "correios_rs", "message": frase})
 
 
-async def _pedido_preso(session: AsyncSession, numero: str) -> dict[str, str] | None:
+async def _pedido_preso(
+    session: AsyncSession,
+    numero: str,
+    consequencia: str = "não dá para comprar nem imprimir a etiqueta",
+) -> dict[str, str] | None:
     """O pedido está Cancelado ou em Aguardando cancelamento (a mesma lista que não deixa imprimir
-    a etiqueta, routers/estoque.pedidos_que_nao_imprimem): {"code", "message"}."""
+    a etiqueta, routers/estoque.pedidos_que_nao_imprimem): {"code", "message"}. Assim, não vai ao
+    carrinho, não compra, não imprime e a Amazon não é avisada; desistir (Cancelar) continua."""
     from app.routers import estoque
 
     preso = (await estoque.pedidos_que_nao_imprimem(session, [numero])).get(numero)
@@ -569,12 +587,15 @@ async def _pedido_preso(session: AsyncSession, numero: str) -> dict[str, str] | 
         return None
     return {
         "code": preso["code"],
-        "message": f"O pedido {numero} está em “{preso['nome']}”: não dá para comprar a etiqueta.",
+        "message": f"O pedido {numero} está em “{preso['nome']}”: {consequencia}.",
     }
 
 
-async def _barrar_pedido_preso(session: AsyncSession, numero: str) -> None:
-    preso = await _pedido_preso(session, numero)
+_AMAZON_NAO_AVISADA = "a Amazon não é avisada de que ele saiu"
+
+
+async def _barrar_pedido_preso(session: AsyncSession, numero: str, *consequencia: str) -> None:
+    preso = await _pedido_preso(session, numero, *consequencia)
     if preso:
         raise HTTPException(409, detail=preso)
 
@@ -947,6 +968,7 @@ async def imprimir(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any
 
     Cada um é tentativa: falhando, fica escrito no envio e os botões continuam."""
     envio = await _envio_para(session, user, numero, "imprimir")
+    await _barrar_pedido_preso(session, numero)
     quem = _nome(user)
     cli = await fx.cliente(session)
     resposta = await _chamar(session, envio, "imprimir", quem, cli.imprimir(envio.me_id))
@@ -970,10 +992,6 @@ async def imprimir(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any
         await _buscar_rastreio(session, envio, cli, quem, numero)
     await session.commit()
     return await _detalhe(session, user, numero)
-
-
-def _nome_do_pdf(numero: str) -> str:
-    return f"etiqueta_{numero}.pdf"
 
 
 async def _guardar_etiqueta(
@@ -1003,12 +1021,13 @@ async def _guardar_etiqueta(
     if row is None:
         row = NfEtiquetaArquivo(pedido_bling=numero)
         session.add(row)
-    row.filename = _nome_do_pdf(numero)
+    row.filename = f"etiqueta_{numero}.pdf"
     row.content_type = "application/pdf"
     row.size_bytes = len(pdf)
     row.blob = pdf
     row.rastreio_impresso = None
     envio.etiqueta_guardada_em = fx.agora()
+    envio.etiqueta_sha256 = hashlib.sha256(pdf).hexdigest()
     fx.registrar(
         envio,
         "etiqueta guardada",
@@ -1090,6 +1109,9 @@ async def _avisar_amazon(
     ok, motivo = amz.liberado()
     if ok and envio.ambiente != "producao":
         ok, motivo = False, "Envio de teste (sandbox): a Amazon não é avisada."
+    preso = await _pedido_preso(session, envio.pedido_bling, _AMAZON_NAO_AVISADA)
+    if preso:
+        ok, motivo = False, preso["message"]
     aviso: amz.Aviso | None = None
     if ok:
         conta = conta or pedido.conta
@@ -1154,6 +1176,7 @@ async def avisar_amazon(numero: Numero, session: Sessao, user: Quem) -> dict[str
                 "message": "Só pedido da Amazon com o rastreio dos Correios é avisado.",
             },
         )
+    await _barrar_pedido_preso(session, numero, _AMAZON_NAO_AVISADA)
     caso = (await pedido_logistica._casos(session, [numero])).get(numero)
     await _avisar_amazon(session, envio, pedido, _nome(user), caso.conta if caso else None)
     await session.commit()
@@ -1252,25 +1275,34 @@ async def _levantar(exc: Exception) -> None:
     raise exc
 
 
+_RETIRADA = "a etiqueta cancelada não imprime mais"
+
+
 async def _recolher_a_etiqueta(
     session: AsyncSession, envio: MelhorEnvioEnvio, numero: str, quem: str
 ) -> None:
     """Depois de cancelada no Melhor Envio: a etiqueta que este envio guardou sai do DaVinci (a
     DANFE fica) e o rastreio dela sai da Logística, para ninguém imprimir nem seguir a que não vale
-    mais."""
+    mais. A etiqueta de outra origem que subiu depois (a mesma linha, o mesmo nome: routers/nf.py)
+    fica: só sai o PDF igual ao que este envio guardou."""
     if envio.etiqueta_guardada_em is not None:
         row = (
             await session.execute(
                 select(NfEtiquetaArquivo).where(NfEtiquetaArquivo.pedido_bling == numero)
             )
         ).scalar_one_or_none()
-        if row is not None and row.filename == _nome_do_pdf(numero) and row.blob:
-            if row.nf_pdf or row.nf_caixa_pdf:
+        if row is not None and row.blob:
+            if hashlib.sha256(row.blob).hexdigest() != envio.etiqueta_sha256:
+                fx.registrar(
+                    envio, "etiqueta mantida", quem, "a guardada no DaVinci não é a deste envio"
+                )
+            elif row.nf_pdf or row.nf_caixa_pdf:
                 # Como fica a linha que só tem a DANFE (routers/nf.py, subir_etiqueta_nf).
                 row.blob, row.size_bytes, row.impressa_em = b"", 0, None
+                fx.registrar(envio, "etiqueta retirada", quem, _RETIRADA)
             else:
                 await session.delete(row)
-            fx.registrar(envio, "etiqueta retirada", quem, "a etiqueta cancelada não imprime mais")
+                fx.registrar(envio, "etiqueta retirada", quem, _RETIRADA)
     if envio.rastreio:
         caso = (await pedido_logistica._casos(session, [numero])).get(numero)
         if caso is not None and (caso.rastreio or "").strip() == envio.rastreio:

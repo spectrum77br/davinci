@@ -1688,6 +1688,78 @@ async def test_o_acesso_vem_do_grupo_do_cadastro(
     assert (await client.get(ROTA)).status_code == 403
 
 
+@pytest.mark.parametrize(
+    ("situacao", "nome"), [("12", "Cancelado"), ("83955", "Aguardando cancelamento")]
+)
+async def test_pedido_em_cancelamento_nao_imprime_nem_avisa_a_amazon(
+    client, db, pedidos, me_falso, amazon, situacao, nome
+):
+    """Comprada e depois o cliente cancelou: nem a etiqueta nem o link do Melhor Envio saem, e a
+    Amazon não é avisada (achado da revisão de 14/12/2026). Cancelar continua podendo."""
+
+    async def situar(valor: str) -> None:
+        await db.execute(
+            text("UPDATE bling_orders SET situacao = :s WHERE numero = :n"), {"s": valor, "n": NUM}
+        )
+        await db.commit()
+
+    await _ate(client, "comprar")
+    await _producao(db)
+    await situar(situacao)
+    r = await client.post(f"{ROTA}/{NUM}/imprimir")
+    assert r.status_code == 409 and f"“{nome}”" in r.json()["detail"]["message"]
+    assert "/api/v2/me/shipment/print" not in me_falso.caminhos()
+    assert amazon.posts() == []
+    d = (await client.get(f"{ROTA}/{NUM}")).json()
+    assert nome in d["pedido"]["preso"] and "imprimir" not in d["acoes"]
+    assert "cancelar" in d["acoes"]
+    # O rastreio pode vir (a etiqueta existe), mas sem o aviso; o botão também não avisa.
+    r = await client.post(f"{ROTA}/{NUM}/rastreio")
+    assert r.status_code == 200 and r.json()["envio"]["rastreio"]
+    assert "a Amazon não é avisada" in r.json()["amazon"]["aviso"]
+    assert r.json()["amazon"]["pode_avisar"] is False
+    r = await client.post(f"{ROTA}/{NUM}/avisar-amazon")
+    assert r.status_code == 409 and "a Amazon não é avisada" in r.json()["detail"]["message"]
+    assert amazon.posts() == []
+    # O cliente desistiu de cancelar: volta tudo.
+    await situar("6")
+    r = await client.post(f"{ROTA}/{NUM}/imprimir")
+    assert r.status_code == 200 and r.json()["envio"]["etiqueta_url"]
+    assert r.json()["pedido"]["preso"] is None and r.json()["amazon"]["pode_avisar"] is True
+    assert (await client.post(f"{ROTA}/{NUM}/avisar-amazon")).status_code == 200
+    assert len(amazon.posts()) == 1
+    # Impressa e só então em cancelamento: o link do Melhor Envio some da ficha.
+    await situar(situacao)
+    d = (await client.get(f"{ROTA}/{NUM}")).json()
+    assert d["envio"]["etiqueta_url"] is None
+    assert (await client.post(f"{ROTA}/{NUM}/cancelar", json={})).status_code == 200
+
+
+@pytest.mark.parametrize("com_danfe", [False, True])
+async def test_cancelar_nao_tira_a_etiqueta_de_outra_origem(
+    client, db, pedidos, me_falso, com_danfe
+):
+    """A etiqueta que subiu por outro caminho depois do Imprimir fica na mesma linha e com o mesmo
+    nome (routers/nf.py): cancelar este envio não pode apagá-la."""
+    if com_danfe:
+        _danfe_ja_subiu(db)
+        await db.commit()
+    await _ate(client, "comprar")
+    await client.post(f"{ROTA}/{NUM}/imprimir")
+    await db.execute(
+        text("UPDATE nf_etiqueta_arquivo SET blob = :b, size_bytes = 10 WHERE pedido_bling = :n"),
+        {"b": b"%PDF-OUTRA", "n": NUM},
+    )
+    await db.commit()
+    assert (await client.post(f"{ROTA}/{NUM}/cancelar", json={})).status_code == 200
+    historico = (await db.execute(text("SELECT historico FROM melhor_envio_envios"))).scalar_one()
+    assert "etiqueta mantida" in [h["etapa"] for h in historico]
+    visto = await db.execute(
+        text("SELECT blob FROM nf_etiqueta_arquivo WHERE pedido_bling = :n"), {"n": NUM}
+    )
+    assert visto.scalar_one() == b"%PDF-OUTRA"
+
+
 @pytest.mark.parametrize("o_que", ["rastreio", "etiqueta", "plataforma"])
 async def test_comprar_confere_na_hora_se_ja_tem_etiqueta(
     client, db, pedidos, me_falso, monkeypatch, o_que

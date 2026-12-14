@@ -85,17 +85,21 @@ function pmeLerFicha(){
 const pmeNumero=(v,dinheiro=false)=>{const t=String(v??'').trim().replace(/\s|R\$/g,'');if(t.includes(','))return t.replace(/\./g,'').replace(',','.');return dinheiro&&/^\d{1,3}(\.\d{3})+$/.test(t)?t.replace(/\./g,''):t;};
 const pmeVirgula=v=>String(v??'').replace('.',',');
 // O que vai no PUT (o formulário na tela).
-function pmeCorpo(){
- const f=pmeFicha.form;
+function pmeCorpo(f=pmeFicha.form){
  return {servico_id:Number(f.servico_id),altura:Number(pmeNumero(f.altura)),largura:Number(pmeNumero(f.largura)),comprimento:Number(pmeNumero(f.comprimento)),
   peso:pmeNumero(f.peso),valor_declarado:pmeNumero(f.valor_declarado,true),
   destinatario:f.destinatario,remetente:f.remetente,produtos:f.produtos,nf_chave:f.nf_chave,remetente_padrao:pmeFicha.padrao===true};
 }
 const pmeAcoes=()=>Array.isArray(pmeFicha.dados?.acoes)?pmeFicha.dados.acoes:[];
+// O que está na tela é diferente do que o DaVinci tem gravado?
+const pmeMexido=()=>!!pmeFicha.form&&(pmeFicha.padrao===true||JSON.stringify(pmeCorpo())!==JSON.stringify(pmeCorpo(pmeFormDe(pmeFicha.dados))));
 const pmeEdita=()=>pmeAcoes().includes('salvar')&&pmePode().editar===true;
 // Uma ação do envio: o POST (antes, quando o formulário pode mudar, grava o que está na tela). A resposta é o
 // formulário inteiro de novo; o erro aparece em vermelho e fica gravado no envio (o DaVinci guarda). Devolve o erro
 // (ou null), já com a ação terminada: quem encadeia outra ação (Autorizar → carrinho) faz depois.
+// salvar:true grava sempre; 'mexido', só quando a pessoa mudou algo depois de gravar (antes do Autorizar e do carrinho:
+// sem isso o envio iria com o endereço de antes e o campo voltaria sozinho ao que era). Se o que mudou pede outra
+// cotação, o DaVinci volta o envio para antes do frete: a ação não segue, e a frase diz o que fazer.
 async function pmeFazer(acao,corpo,{salvar=false}={}){
  if(pmeFicha.ocupado)return Object.assign(new Error('Aguarde a ação em curso.'),{code:'ocupado'});
  const numero=pmeAberto,url=`${PME_ROTA}/${encodeURIComponent(numero)}`;
@@ -103,7 +107,11 @@ async function pmeFazer(acao,corpo,{salvar=false}={}){
  let falha=null;
  try{
   let d=null;
-  if(salvar&&pmeEdita()){d=await pmePedir('PUT',url,pmeCorpo());if(numero===pmeAberto)pmeFicha={...pmeFicha,dados:d,form:pmeFormDe(d),padrao:false};}
+  if((salvar===true||(salvar==='mexido'&&pmeMexido()))&&pmeEdita()){
+   d=await pmePedir('PUT',url,pmeCorpo());pmeLista={...pmeLista,estado:''};
+   if(numero===pmeAberto)pmeFicha={...pmeFicha,dados:d,form:pmeFormDe(d),padrao:false};
+   if(salvar==='mexido'&&!(d.acoes||[]).includes(acao))throw new Error('O que você mudou foi gravado, mas muda o frete: cote de novo antes de autorizar.');
+  }
   if(acao!=='salvar')d=await pmePedir('POST',`${url}/${acao}`,corpo||{});
   pmeLista={...pmeLista,estado:''};
   if(numero===pmeAberto)pmeFicha={...pmeFicha,dados:d,form:pmeFormDe(d)};
@@ -375,6 +383,8 @@ function pmeEtiquetaDaVinci(){
  return g?.guardada?`${PME_ROTA}/${encodeURIComponent(pmeAberto)}/etiqueta`:'';
 }
 function pmeEtiquetaLinhas(e,linha){
+ // Pedido Cancelado ou em Aguardando cancelamento: nem o link do DaVinci, nem o do Melhor Envio (o aviso do alto diz).
+ if(pmeFicha.dados?.pedido?.preso)return e?.impresso_em||e?.gerado_em?linha('Etiqueta','não pode ser impressa'):'';
  const g=pmeFicha.dados?.etiqueta_davinci||{},nossa=pmeEtiquetaDaVinci();
  if(nossa){
   const texto=g.danfe?'Abrir etiqueta + DANFE':'Abrir etiqueta';
@@ -563,7 +573,7 @@ async function pmeAcao(acao){
  if(acao==='salvar'){if(!await pmeFazer('salvar',null,{salvar:true}))message('Envio salvo.');return;}
  if(acao==='cotar'){await pmeFazer('cotar',{},{salvar:true});return;}
  if(acao==='autorizar'){
-  const err=await pmeFazer('autorizar',{forcar:false});
+  const err=await pmeFazer('autorizar',{forcar:false},{salvar:'mexido'});
   if(!err){pmeCarrinhoDepois();return;}
   // Acima do projetado (ou sem ele): o administrador autoriza na janela; os outros ficam com o aviso.
   if((err.code==='acima_do_projetado'||err.code==='sem_projetado')&&pmePode().autorizar_acima)pmeAcimaAbrir(err.message);
@@ -577,7 +587,7 @@ async function pmeAcao(acao){
   if(url&&(/^https:\/\//.test(url)||url.startsWith(PME_ROTA))){pmeFicha={...pmeFicha,pdf:url};pmeDesenhar();try{window.open(url,'_blank','noopener');}catch(_){}}
   return;
  }
- await pmeFazer(acao,{});
+ await pmeFazer(acao,{},{salvar:'mexido'});
 }
 document.addEventListener('submit',e=>{if(e.target?.matches?.('[data-pme-bar]'))e.preventDefault();});
 document.addEventListener('click',e=>{

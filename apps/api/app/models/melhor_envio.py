@@ -108,6 +108,9 @@ class MelhorEnvioEnvio(Base, TimestampMixin):
     etiqueta_guardada_em: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # O sha256 do PDF que ESTE envio guardou: cancelar só tira do DaVinci a etiqueta dele (a que
+    # subiu depois por outro caminho fica na mesma linha, com o mesmo nome).
+    etiqueta_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
     # O aviso à Amazon de que o pedido saiu (Correios + rastreio, 14/12/2026). `amazon_aviso` é
     # a última mensagem (avisada, ou por que não foi).
     amazon_avisado_em: Mapped[datetime | None] = mapped_column(
