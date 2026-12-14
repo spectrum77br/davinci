@@ -183,3 +183,4 @@ class Devolution(Base, TimestampMixin):
         PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     peca_chave: Mapped[str | None] = mapped_column(Text, nullable=True)
+    peca_bling_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

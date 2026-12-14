@@ -30,6 +30,7 @@ from app.models import (
     ProdutoCadastro,
     ProdutoCadastroTipo,
     ProdutoRegra,
+    User,
     UserRole,
 )
 from app.models.pedido_situacao import PedidoSituacaoHistorico
@@ -889,3 +890,29 @@ async def test_previa_depois_de_salvo_em_perdimento_mostra_as_pecas(cena, client
     assert [p["codigo"] for p in d["pecas"]] == ["dg060", "a003", "a004"]
     assert d["pedido_marketplace"] == SHOPEE[1] and d["conta"]
     assert d["pecas"][0]["celular"] is True and d["pecas"][2]["valor_cobrar"] == 65.0
+
+
+async def test_erro_depois_do_commit_nao_desfaz_o_estoque(cena, client, db, monkeypatch):
+    numero = SHOPEE[0]
+    chaves = _chaves((await _get(client, cena.harry, numero)).json())
+    harry = await db.get(User, cena.harry_id)
+
+    async def _quebra(*_a, **_k):
+        raise RuntimeError("caiu ao montar a resposta")
+
+    monkeypatch.setattr(dp, "_resultado", _quebra)
+    with pytest.raises(RuntimeError):
+        await dp.salvar(
+            db, numero, _corpo_shopee(chaves, cena.ana_id), chave="depois-do-commit", user=harry
+        )
+    # Gravado: a Entrada fica (nada de Saída) e as peças estão lá.
+    assert [x[0] for x in cena.erp.entradas] == ["a003.pi"] and cena.erp.saidas == []
+    assert len(await _linhas(db, numero)) == 3
+
+
+async def test_numero_repetido_em_outro_pedido_nao_pega_a_situacao(cena, client, db):
+    numero, _ = await _shopee_salvo(cena, client)
+    assert {r.peca_bling_id for r in await _linhas(db, numero)} == {7701}
+    assert await dp.situacao_pelas_pecas(db, int(numero), 7701) == dp.PERDIMENTO
+    assert await dp.situacao_pelas_pecas(db, numero, 990001) is None  # outro pedido, mesmo nº
+    assert await dp.situacao_pelas_pecas(db, numero) == dp.PERDIMENTO

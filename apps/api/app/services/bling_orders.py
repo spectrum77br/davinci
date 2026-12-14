@@ -698,7 +698,7 @@ async def upsert_order(
         # gravada (None): igual a hoje. O resto do pedido segue a releitura.
         from app.services.devolucao_pecas import situacao_pelas_pecas
 
-        pela_peca = await situacao_pelas_pecas(session, raw_order.get("numero"))
+        pela_peca = await situacao_pelas_pecas(session, raw_order.get("numero"), bling_id)
         if pela_peca is not None:
             pelas_pecas = True
             if str(situacao) != str(pela_peca):

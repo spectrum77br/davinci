@@ -39,7 +39,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import structlog
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.models import BlingOrder, Devolution, User
@@ -120,6 +120,7 @@ class PecaRecusada(Exception):  # noqa: N818 — nome do domínio
     def __init__(self, status: int, code: str, message: str | None = None) -> None:
         self.status = status
         self.code = code
+        self.duvida: str | None = None
         self.message = message or MSG.get(code, code)
         super().__init__(code)
 
@@ -291,8 +292,12 @@ async def _lock(session: AsyncSession, numero: str) -> None:
     )
 
 
-async def _pedido(session: AsyncSession, numero: str) -> Pedido | None:
-    """O pedido no espelho (o mais novo com o número; o número se repete entre anos)."""
+async def _pedido(session: AsyncSession, numero: str, bling_id: Any = None) -> Pedido | None:
+    """O pedido no espelho: o `bling_id` das peças quando há; senão o mais novo com o número (o
+    número se repete entre anos)."""
+    filtro = [BlingOrder.numero == numero, BlingOrder.bling_id.is_not(None)]
+    if bling_id is not None:
+        filtro.append(BlingOrder.bling_id == int(bling_id))
     linha = (
         await session.execute(
             select(
@@ -302,7 +307,7 @@ async def _pedido(session: AsyncSession, numero: str) -> Pedido | None:
                 BlingOrder.data,
                 BlingOrder.total,
             )
-            .where(BlingOrder.numero == numero, BlingOrder.bling_id.is_not(None))
+            .where(*filtro)
             .order_by(BlingOrder.data.desc().nullslast())
             .limit(1)
         )
@@ -347,20 +352,23 @@ async def tem_pecas(session: AsyncSession, numero: str | None) -> bool:
     return achou is not None
 
 
-async def situacao_pelas_pecas(session: AsyncSession, numero: Any) -> int | None:
+async def situacao_pelas_pecas(
+    session: AsyncSession, numero: Any, bling_id: Any = None
+) -> int | None:
     """A situação que o pedido tem pelas peças gravadas por aqui (a pior); None = pedido sem peça
     (segue o Bling). O sync usa: o pedido com peça fica com a situação do DaVinci, e uma releitura
     que leu o espelho antes do Salvar não deixa o pedido voltar para Aguardando."""
     n = str(numero if numero is not None else "").strip()
     if not n:
         return None
-    ids = (
-        await session.scalars(
-            select(Devolution.peca_situacao_id).where(
-                func.btrim(Devolution.pedido_bling) == n, Devolution.peca_situacao_id.is_not(None)
-            )
+    filtro = [func.btrim(Devolution.pedido_bling) == n, Devolution.peca_situacao_id.is_not(None)]
+    if bling_id is not None:
+        # O número se repete entre anos: só as peças DESTE pedido (a linha antiga adotada pela F
+        # sem o pedido gravado vale pelo número).
+        filtro.append(
+            or_(Devolution.peca_bling_id.is_(None), Devolution.peca_bling_id == int(bling_id))
         )
-    ).all()
+    ids = (await session.scalars(select(Devolution.peca_situacao_id).where(*filtro))).all()
     return pior_situacao(ids) if ids else None
 
 
@@ -376,6 +384,11 @@ async def numeros_com_pecas(session: AsyncSession, numeros: Iterable[str]) -> se
         .distinct()
     )
     return {r[0] for r in rows}
+
+
+def _bling_id_das(linhas: Iterable[Devolution]) -> int | None:
+    """O pedido do Bling das peças (gravado no Salvar); None = peça sem ele (linha antiga)."""
+    return next((int(r.peca_bling_id) for r in linhas if r.peca_bling_id is not None), None)
 
 
 def _devolucao_em(salvas: Iterable[Devolution]) -> str | None:
@@ -740,11 +753,11 @@ async def recalcular_pedido(
     pior não mudou: a linha fica com de = para ("só observação"). Sem commit. Sem Bling.
     `so_estas` = as peças que a Observação cita (padrão: todas). Sem peça: None."""
     await session.flush()
-    p = await _pedido(session, numero)
-    if p is None or p.bling_id is None:
-        return None
     linhas = [r for r in await linhas_do_pedido(session, numero) if r.peca_situacao_id is not None]
     if not linhas:
+        return None
+    p = await _pedido(session, numero, _bling_id_das(linhas))
+    if p is None or p.bling_id is None:
         return None
     tags = await _tags(session)
     para = pior_situacao(r.peca_situacao_id for r in linhas)
@@ -801,11 +814,13 @@ async def _entrada(sku: str, observacao: str, chave: str) -> None:
         r = await _movimento("/api/erp-local/estoque/entradas", sku, observacao, chave)
     except httpx.HTTPError as e:
         logger.warning("devolucao_pecas.entrada_fora", sku=sku, erro=type(e).__name__)
-        raise PecaRecusada(
+        recusa = PecaRecusada(
             503,
             "estoque_fora",
             f"{MSG['estoque_fora']} Confira em Estoque › Movimentação se entrou 1 em {sku}.",
-        ) from e
+        )
+        recusa.duvida = sku  # a resposta não veio: pode ter entrado (não é desfeita às cegas)
+        raise recusa from e
     if r.status_code >= 500:
         raise PecaRecusada(503, "estoque_fora")
     if r.status_code >= 400:
@@ -855,7 +870,7 @@ async def _desfazer(
             f"O produto {c} já foi criado no Estoque, sem saldo: ao salvar de novo sai outro "
             f"código; exclua o {c} se não for usar."
         )
-    if not presas and not criados:
+    if not presas and not criados and not getattr(erro, "duvida", None):
         partes.append("Nada foi gravado.")
     logger.warning(
         "devolucao_pecas.desfeito",
@@ -1055,7 +1070,7 @@ async def _resultado(
 ) -> dict[str, Any]:
     tags = await _tags(session)
     linhas = [r for r in await linhas_do_pedido(session, numero) if r.peca_situacao_id is not None]
-    p = await _pedido(session, numero)
+    p = await _pedido(session, numero, _bling_id_das(linhas))
     sit = p.situacao if p else None
     pecas = [peca_out(r, tags) for r in linhas]
     cobrar = [
@@ -1202,7 +1217,10 @@ async def salvar(
             user=user,
         )
     except Exception as e:
-        await session.rollback()
+        try:
+            await session.rollback()
+        except Exception:  # noqa: BLE001 — o Estoque ainda precisa ser desfeito
+            logger.warning("devolucao_pecas.rollback_falhou", numero=numero)
         if not feitas and not criados:
             raise
         if not isinstance(e, PecaRecusada):
@@ -1288,6 +1306,7 @@ async def _gravar_salvar(
             peca_salva_em=agora,
             peca_salva_por=usuario_id,
             peca_chave=f"{chave}|{pl.chave}",
+            peca_bling_id=p.bling_id,
         )
         gravar_servicos(row, pl.servicos)
         session.add(row)
@@ -1298,11 +1317,15 @@ async def _gravar_salvar(
     rec = await recalcular_pedido(session, numero, usuario_id=usuario_id, usuario_nome=usuario_nome)
     chamado = await depois_de_gravar(session, numero, pecas=novas, motivo="salvar")
     await session.commit()
+    # Gravado: daqui em diante nada desfaz o Estoque (um erro ao montar a resposta não tira 1).
+    entradas = [x for x, _ in feitas]
+    feitas.clear()
+    criados.clear()
     logger.info(
         "devolucao_pecas.salva",
         numero=numero,
         pecas=len(novas),
-        entradas=[x for x, _ in feitas],
+        entradas=entradas,
         situacao=(rec or {}).get("para"),
     )
     return await _resultado(session, numero, repetido=False, rec=rec, chamado=chamado)
@@ -1334,10 +1357,13 @@ async def gravar_peca(
     usuario_id: UUID | None = None,
     usuario_nome: str | None = None,
     user: User | None = None,
+    confirmar: bool = False,
 ) -> dict[str, Any]:
     """Grava UMA peça (o POST de situação da parte E). As regras da Salvar para a situação nova;
     recalcula pela pior (Observação "Devolução: a003 Resolvido" + a digitada) e chama o gancho.
-    A peça em Manutenção só sai pela parte F. Sem commit. Recusa = nada gravado."""
+    A peça em Manutenção só sai pela parte F. `confirmar=True` (o que a rota usa): dá o commit
+    aqui dentro, e um commit que falhe desfaz a Entrada no Estoque. Sem ele, quem chama dá o
+    commit (e o rollback na recusa). Recusa = nada gravado."""
     numero = (numero or "").strip()
     await _lock(session, numero)
     row = await _peca(session, numero, peca_id)
@@ -1424,10 +1450,20 @@ async def gravar_peca(
             k = f"devolucao-peca:{numero}:{venda['chave']}:{lote}"
             await _entrada(pl.entrada_sku, f"Devolução pedido {numero}", k)
             feitas.append((pl.entrada_sku, k))
-        return await _gravar_uma(
+        out = await _gravar_uma(
             session, numero, row, pl, tags, chegou, usuario_id, usuario_nome, observacao
         )
+        if confirmar:
+            await session.commit()
+            feitas.clear()
+            criados.clear()
+        return out
     except Exception as e:
+        if confirmar:
+            try:
+                await session.rollback()
+            except Exception:  # noqa: BLE001 — o Estoque ainda precisa ser desfeito
+                logger.warning("devolucao_pecas.rollback_falhou", numero=numero)
         if not feitas and not criados:
             raise
         if not isinstance(e, PecaRecusada):
@@ -1495,6 +1531,10 @@ async def finalizar_manutencao_da_peca(
     await _lock(session, numero)
     if row.peca_situacao_id != MANUTENCAO:
         raise PecaRecusada(409, "fora_da_manutencao", "Esta peça não está mais em Manutenção.")
+    if row.peca_bling_id is None:
+        # A linha antiga adotada pela F: fica com o pedido de agora (o número se repete).
+        pedido = await _pedido(session, numero)
+        row.peca_bling_id = pedido.bling_id if pedido else None
     row.peca_situacao_id = RESOLVIDO
     row.peca_salva_em = datetime.now(UTC)
     row.peca_salva_por = usuario_id

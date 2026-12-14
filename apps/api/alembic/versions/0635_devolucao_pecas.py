@@ -51,6 +51,7 @@ COLUNAS: tuple[tuple[str, sa.types.TypeEngine], ...] = (
     ("peca_salva_em", sa.DateTime(timezone=True)),
     ("peca_salva_por", postgresql.UUID(as_uuid=True)),
     ("peca_chave", sa.Text()),
+    ("peca_bling_id", sa.BigInteger()),
 )
 
 
