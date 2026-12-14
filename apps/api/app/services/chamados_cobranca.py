@@ -297,6 +297,17 @@ async def chamado_do_pedido(
     return next((c for c in rows if c.cobranca is not None), rows[0] if rows else None)
 
 
+def _mesmo(antes: list | None, agora: list[dict[str, Any]]) -> bool:
+    """O mesmo registro de cobrança, sem olhar a ordem das peças."""
+    if antes is None:
+        return False
+
+    def chave(r: object) -> str:
+        return str(r.get("peca")) if isinstance(r, dict) else ""
+
+    return sorted(antes, key=chave) == sorted(agora, key=chave)
+
+
 def _decidido(ch: Chamado) -> bool:
     return bool(ch.resolvido) or ch.status_plataforma in chamados_svc.STATUS_FINAIS
 
@@ -307,8 +318,8 @@ async def cobrar_devolucao(
     """O gancho que o Salvar da parte B chama DEPOIS de gravar as peças, com TODAS as peças do
     pedido, na mesma transação. Abre, refaz ou encerra o chamado do pedido. NÃO commita."""
     lidas = [ler_peca(d) for d in pecas]
+    # Na ordem das peças do pedido (a do texto: "dg060 … + a004 …").
     cobradas = [c for p in lidas if (c := o_que_cobrar(p)) is not None]
-    cobradas.sort(key=lambda c: (c.peca.codigo.lower(), c.peca.id))
     mkt = next((p.pedido_marketplace for p in lidas if p.pedido_marketplace), "")
     blings = {p.pedido_bling for p in lidas if p.pedido_bling}
     ch = await chamado_do_pedido(session, mkt, blings)
@@ -340,7 +351,7 @@ async def cobrar_devolucao(
     registro = _registro(cobradas)
     if ch is not None and _decidido(ch):
         # Depois da decisão o valor não muda: fica o que foi pedido.
-        if ch.cobranca != registro:
+        if not _mesmo(ch.cobranca, registro):
             session.add(
                 chamados_svc.registrar_sistema(
                     ch,
@@ -366,7 +377,7 @@ async def cobrar_devolucao(
             )
         )
         acao = "aberto"
-    elif ch.cobranca != registro:
+    elif not _mesmo(ch.cobranca, registro):
         antes = ch.valor_cobrado
         if ch.cobranca is None:
             evento = f"A devolução por peça ({quem}) passa a cobrar neste chamado: {texto}."

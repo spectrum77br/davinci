@@ -736,3 +736,57 @@ async def test_a_tela_antiga_continua_para_o_administrador_e_para_quem_nao_migro
     auth_as(jinshi)
     r = await client.get("/api/estoque/pedidos")
     assert r.status_code == 403 and r.json()["detail"]["code"] == "no_stock_tag"
+
+
+async def test_chamado_pelo_numero_do_marketplace_m835(client, db, harry, make_user, auth_as):
+    """M-835 (13/12/2026): o chamado da devolução por peça é pelo nº do marketplace. A consulta
+    manda também o pedido só com esse número; com cerca, ele só entra se o espelho do pedido
+    provar que está nela (o pedido sem espelho fica de fora)."""
+    for bling_id, numero, loja, codigo in (
+        (21, "313601", "2612041AAA", "dg090.pi"),
+        (22, "313602", "2612041BBB", "dg091.sp"),
+    ):
+        db.add(
+            BlingOrder(
+                bling_id=bling_id, numero=numero, numeroloja=loja, item_codigo=codigo,
+                item_index=0, situacao="21",
+            )
+        )
+    for loja in ("2612041AAA", "2612041BBB", "2612041ZZZ"):
+        db.add(
+            Chamado(
+                pedido_marketplace=loja,
+                plataforma="shopee",
+                conta="atlas",
+                origem="devolucao",
+                canal="manual",
+                data=datetime(2026, 12, 13, tzinfo=UTC).date(),
+            )
+        )
+    await db.commit()
+    corpo = {
+        "pedidos": [
+            {"numero": None, "marketplace": "2612041AAA"},
+            {"marketplace": "2612041BBB"},
+            {"numero": "", "marketplace": "2612041ZZZ"},
+        ]
+    }
+    # O administrador vê os três, inclusive o pedido sem espelho.
+    r = await client.post("/api/pedidos-venda/chamados", json=corpo)
+    assert r.status_code == 200, r.text
+    assert set(r.json()["pedidos"]) == {"2612041AAA", "2612041BBB", "2612041ZZZ"}
+    assert r.json()["pedidos"]["2612041AAA"]["estado"] == "aberto"
+    # Quem tem a cerca .pi (com o Chamado liberado pelo grupo): só o que o espelho prova.
+    paris = await make_user(role=UserRole.USER, permissions={**ESTOQUE, **VER})
+    paris.stock_tags = ["pi"]
+    paris.colunas_grupo = {"pedidos": {"ocultas": ["status", "envio"], "sem_layout": False}}
+    await db.commit()
+    auth_as(paris)
+    r = await client.post("/api/pedidos-venda/chamados", json=corpo)
+    assert r.status_code == 200, r.text
+    assert set(r.json()["pedidos"]) == {"2612041AAA"}
+    # Lixo no número do marketplace não passa.
+    r = await client.post(
+        "/api/pedidos-venda/chamados", json={"pedidos": [{"marketplace": "'; drop"}]}
+    )
+    assert r.status_code == 200 and r.json() == {"pedidos": {}}

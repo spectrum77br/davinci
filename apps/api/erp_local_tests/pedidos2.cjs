@@ -2632,6 +2632,8 @@ async function setupConsulta(me=EU_PEDIDOS,opts={}){
    if(!lido)return resposta(404,{detail:{code:'pedido_nao_encontrado',message:'Pedido não encontrado.'}});
    const {cliente,totais,...resto}=lido;return resposta(200,resto);
   }
+  // M-835: a coluna Chamado de quem consulta (POST /api/pedidos-venda/chamados), quando o teste dá a resposta.
+  if(u.pathname==='/api/pedidos-venda/chamados'&&f.chamadosConsulta)return resposta(200,{pedidos:f.chamadosConsulta(body)});
   if(u.pathname!==CONSULTA_ROTA)return null;
   if(f.consultaResp)return resposta(...f.consultaResp);
   const vazia=body.q==='nada';
@@ -2720,6 +2722,23 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  // 10/12: o pessoal do estoque também lê o Status/Envio e o Chamado da página (pedido_logistica.py).
  assert.ok(e.caminhos().every(c=>[...SO_PEDIDOS,'/api/pedidos-venda/logistica','/api/pedidos-venda/chamados'].includes(c)),JSON.stringify(e.caminhos()));
  assert.deepEqual(e.n.barrados(),[]);
+});
+
+test('M-835 consulta: the Chamado column also asks for the order that only has the marketplace number (the per-piece return claim is by it) and shows Aberto/Encerrado for it; the order with the system number goes as before',async()=>{
+ const SO_LOJA='2612041TSXF7J8';
+ const e=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['status','envio'],sem_layout:false}}},{prepara:f=>{
+  // O 1º pedido da página sem o nº do sistema (o pedido só no DaVinci, com o nº do marketplace).
+  f.vendas=f.vendas.map((s,i)=>i===0?{...s,bling_number:null,number:SO_LOJA}:s);
+  f.chamadosConsulta=body=>Object.fromEntries(body.pedidos.filter(p=>p.marketplace===SO_LOJA).map(p=>[SO_LOJA,{estado:'aberto',chamado:null,origem:'devolucao',origem_nome:'Devolução',pedido_bling:null,pedido_marketplace:SO_LOJA}]));
+ }}),d=e.d;
+ e.columns(['chamado']);await settle();
+ const corpos=e.calls('/api/pedidos-venda/chamados').map(c=>c.body);
+ assert.ok(corpos.length>=1,'a coluna Chamado lê os chamados da página');
+ const pares=corpos.at(-1).pedidos;
+ assert.deepEqual(pares.filter(p=>p.marketplace===SO_LOJA),[{numero:null,marketplace:SO_LOJA}]);
+ assert.ok(pares.some(p=>p.numero&&/^\d+$/.test(p.numero)),'os pedidos com o nº do sistema seguem indo');
+ assert.equal(e.cell(SO_LOJA,'Chamado').textContent,'Aberto');
+ assert.equal(e.cell(SO_LOJA,'Chamado').title,'Chamado sem número · Devolução');
 });
 
 test('09/12 consulta: the columns the person\'s groups close leave the table and the Layout ("Marcar todas" does not bring them, what was saved in this browser does not either); a group that takes the Layout away shows every open column in factory order, with no Layout button and no header to drag',async()=>{
