@@ -5,13 +5,13 @@ defeito de fábrica, os serviços, o armazém, o produto que veio no lugar, o cu
 na hora de salvar, o valor que o chamado cobra, o responsável e se o pacote chegou. Quem grava é a
 janela "Devolução do pedido N" do Pedidos (services/devolucao_pecas.py), sem Bling.
 
-ESTRUTURA (só cria): 14 colunas novas em `devolutions`, todas NULL. `peca_situacao_id` NULL = a
+ESTRUTURA (só cria): 15 colunas novas em `devolutions`, todas NULL. `peca_situacao_id` NULL = a
 linha antiga, que segue pela condição e pelo robô antigo como hoje. Um índice parcial pelo pedido
 nas linhas novas (a lista da Manutenção e o sync leem por ele).
 
 DADOS: nenhum. Nenhuma linha muda.
 
-DOWNGRADE: tira o índice e as 14 colunas (o que foi gravado nelas se perde: só em teste).
+DOWNGRADE: recusa se houver peça lançada (peca_situacao_id); vazio, tira o índice e as 15 colunas.
 
 ENCADEAMENTO: linear, depois da ponta do main na hora de publicar. Uma ponta só.
 
@@ -74,6 +74,18 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Descer apagaria as peças lançadas pela janela do Pedidos: recusa se houver alguma.
+    n = (
+        op.get_bind()
+        .execute(
+            sa.text("SELECT count(*) FROM davinci.devolutions WHERE peca_situacao_id IS NOT NULL")
+        )
+        .scalar()
+    )
+    if n:
+        raise RuntimeError(
+            f"0635: {n} peça(s) lançada(s) pela janela do Pedidos; descer apagaria. Nada foi feito."
+        )
     op.drop_index(INDICE, table_name=TABELA, schema=SCHEMA)
     for nome, _tipo in reversed(COLUNAS):
         op.drop_column(TABELA, nome, schema=SCHEMA)

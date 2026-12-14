@@ -916,3 +916,89 @@ async def test_numero_repetido_em_outro_pedido_nao_pega_a_situacao(cena, client,
     assert await dp.situacao_pelas_pecas(db, int(numero), 7701) == dp.PERDIMENTO
     assert await dp.situacao_pelas_pecas(db, numero, 990001) is None  # outro pedido, mesmo nº
     assert await dp.situacao_pelas_pecas(db, numero) == dp.PERDIMENTO
+
+
+# ================================================================ auditoria da coordenadora (23:30)
+
+
+async def test_resolver_e_status_bling_recusam_pedido_com_peca(cena, client, db):
+    from fastapi import HTTPException
+
+    from app.routers import devolutions as antigo
+
+    numero, _ = await _shopee_salvo(cena, client)
+    harry = await db.get(User, cena.harry_id)
+    # mudar_situacao_manual é o caminho do seletor Status Bling e do Resolver do painel novo.
+    with pytest.raises(HTTPException) as e:
+        await antigo.mudar_situacao_manual(db, harry, numero, dp.RESOLVIDO)
+    assert e.value.status_code == 409 and e.value.detail["code"] == "lancada_em_pedidos"
+    assert await _situacao(db, numero) == str(dp.PERDIMENTO)  # o Bling nem foi chamado
+
+
+async def test_reabilitado_e_entrada_recusada_avisa_que_voltou_ativo(cena, client, db):
+    numero = EXCLUIDO[0]
+    peca = (await _get(client, cena.harry, numero)).json()["pecas"][0]
+    cena.erp.recusar_sku = "dg078.pi"
+    corpo = {
+        "responsavel_id": str(cena.harry_id),
+        "chegou": True,
+        "video": "https://drive.example/dg078",
+        "pecas": [{"chave": peca["chave"], "situacao_id": dp.RESOLVIDO, "armazem": ".pi"}],
+    }
+    r = await _salvar(client, cena.harry, numero, corpo)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "estoque_recusou"
+    msg = r.json()["detail"]["message"]
+    assert "O dg078 voltou ativo no Estoque" in msg and "Nada foi gravado" not in msg
+    assert await _linhas(db, numero) == []
+
+
+async def test_gravar_pecas_todas_tudo_ou_nada(cena, client, db):
+    numero = ML_NAO_CHEGOU[0]
+    corpo = {
+        "responsavel_id": str(cena.ana_id),
+        "chegou": False,
+        "o_que_aconteceu": dp.PROBLEMAS,
+        "pecas": [],
+    }
+    assert (await _salvar(client, cena.harry, numero, corpo)).status_code == 200
+    d = (await _get(client, cena.harry, numero)).json()
+    # O pedido salvo traz os armazéns (mala: só .cd) para o painel da E.
+    assert [[a["armazem"] for a in p["armazens"]] for p in d["pecas"]] == [[".cd"]] * 3
+    itens = [
+        {"peca_id": p["id"], "situacao_id": dp.RESOLVIDO, "armazem": ".cd"} for p in d["pecas"]
+    ]
+    harry = await db.get(User, cena.harry_id)
+    # A 3ª Entrada é recusada: as duas primeiras saem (Saída) e nada muda no DaVinci.
+    cena.erp.recusar_sku = "b113.24"
+    with pytest.raises(dp.PecaRecusada) as e:
+        await dp.gravar_pecas(
+            db,
+            numero,
+            itens,
+            usuario_id=cena.harry_id,
+            usuario_nome="harry",
+            user=harry,
+            confirmar=True,
+        )
+    assert e.value.code == "estoque_recusou" and "Nada foi gravado" in e.value.message
+    assert [x[0] for x in cena.erp.entradas] == ["b113.16", "b113.20"]
+    assert [x[0] for x in cena.erp.saidas] == ["b113.20", "b113.16"]
+    assert {x.peca_situacao_id for x in await _linhas(db, numero)} == {dp.PROBLEMAS}
+    # Sem recusa: as 3 numa gravação só, UMA linha no histórico.
+    cena.erp.recusar_sku = None
+    antes = len(await _historico(db, numero))
+    rec = await dp.gravar_pecas(
+        db,
+        numero,
+        itens,
+        usuario_id=cena.harry_id,
+        usuario_nome="harry",
+        user=harry,
+        confirmar=True,
+    )
+    assert rec["para"] == dp.RESOLVIDO and len(rec["pecas"]) == 3
+    assert (
+        rec["observacao"] == "Devolução: b113.16 Resolvido · b113.20 Resolvido · b113.24 Resolvido"
+    )
+    assert len(await _historico(db, numero)) == antes + 1
+    assert {x.peca_situacao_id for x in await _linhas(db, numero)} == {dp.RESOLVIDO}

@@ -1854,6 +1854,11 @@ async def mudar_situacao_manual(
     espelho local e grava a auditoria. NÃO faz commit — quem chama fecha a
     transação. Devolve (nome da situação, foi por desvio, bling_id, situação
     antiga)."""
+    # M-834: pedido com peça lançada em Pedidos › Pedidos tem a situação das peças, só no DaVinci
+    # (vale para o seletor Status Bling e para o Resolver do painel novo).
+    from app.services.devolucao_pecas import tem_pecas
+
+    _recusar_peca_do_pedidos(tem=await tem_pecas(session, pedido))
     sit = (
         await session.execute(
             select(SituacaoBling.nome, SituacaoBling.ativo).where(SituacaoBling.id == alvo)
@@ -1945,9 +1950,6 @@ async def alterar_situacao_bling(
     auditoria quem mudou."""
     pedido = pedido_bling.strip()
     await _exigir_pedido_da_equipe(session, await resolve_team_scope(session, user), pedido)
-    from app.services.devolucao_pecas import tem_pecas
-
-    _recusar_peca_do_pedidos(tem=await tem_pecas(session, pedido))
     alvo = int(body.situacao_id)
     nome, via_desvio, bling_id, situacao_antiga = await mudar_situacao_manual(
         session, user, pedido, alvo
