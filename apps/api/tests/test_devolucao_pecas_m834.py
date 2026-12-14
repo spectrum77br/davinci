@@ -82,22 +82,36 @@ class _Erp:
 
     def __init__(self) -> None:
         self.entradas: list[tuple[str, int, str]] = []
+        self.saidas: list[tuple[str, int, str]] = []
         self.chaves: set[str] = set()
         self.recusar: str | None = None
+        self.recusar_sku: str | None = None
+        self.recusar_saida = False
         self.fora = False
         self.disponivel: dict[str, int] = {"dg060.pi": 3, "a003.pi": 5}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if self.fora:
             raise httpx.ConnectError("fora do ar", request=request)
-        if request.url.path == "/api/erp-local/estoque/entradas" and request.method == "POST":
-            if self.recusar:
-                return httpx.Response(409, json={"code": "inativo", "message": self.recusar})
+        if request.url.path == "/api/erp-local/estoque/saidas" and request.method == "POST":
+            if self.recusar_saida:
+                return httpx.Response(409, json={"code": "saldo", "message": "sem saldo"})
             chave = request.headers["Idempotency-Key"]
             if chave in self.chaves:
                 return httpx.Response(200, json={"replayed": True})
             self.chaves.add(chave)
             corpo = json.loads(request.content)
+            self.saidas.append((corpo["sku"], corpo["quantidade"], corpo["observacao"]))
+            return httpx.Response(200, json={"ok": True})
+        if request.url.path == "/api/erp-local/estoque/entradas" and request.method == "POST":
+            corpo = json.loads(request.content)
+            if self.recusar or self.recusar_sku == corpo["sku"]:
+                msg = self.recusar or f"O {corpo['sku']} está inativo: ative no cadastro."
+                return httpx.Response(409, json={"code": "inativo", "message": msg})
+            chave = request.headers["Idempotency-Key"]
+            if chave in self.chaves:
+                return httpx.Response(200, json={"replayed": True})
+            self.chaves.add(chave)
             self.entradas.append((corpo["sku"], corpo["quantidade"], corpo["observacao"]))
             return httpx.Response(200, json={"ok": True})
         if request.url.path == "/api/erp-local/estoque/disponivel":
@@ -135,7 +149,7 @@ async def visao(db):
                    NULL::text AS bairro_destino, NULL::text AS cidade_destino,
                    NULL::text AS uf_destino
             FROM "{_SCHEMA}".bling_orders bo
-            WHERE bo.situacao IN ('83957', '83960', '83956', '84677', '545902', '83953')
+            WHERE bo.situacao IN ('83957', '83960', '83961', '83966', '84677', '545902')
             """
         )
     )
@@ -321,6 +335,13 @@ def _corpo_shopee(chaves, responsavel, **extra):
 
 
 # ================================================================ contas puras
+
+
+async def test_valor_absurdo_e_recusado_sem_erro_500():
+    for v in ("1e400", "100000000", "NaN", "abc"):
+        with pytest.raises(ValueError):
+            dp.dinheiro(v)
+    assert dp.dinheiro("99.999.999,99") == Decimal("99999999.99")
 
 
 async def test_pior_situacao_e_valor_a_cobrar():
@@ -729,7 +750,7 @@ async def test_sync_nao_troca_a_situacao_do_pedido_com_pecas(cena, client, db):
     antes = len(await _historico(db, numero))
     raw = {
         "id": 7701,
-        "numero": numero,
+        "numero": int(numero),  # o Bling manda inteiro
         "numeroLoja": SHOPEE[1],
         "data": "2026-12-03",
         "situacao": {"id": 83957},
@@ -739,11 +760,21 @@ async def test_sync_nao_troca_a_situacao_do_pedido_com_pecas(cena, client, db):
     await db.commit()
     assert await _situacao(db, numero) == str(dp.PERDIMENTO)
     assert len(await _historico(db, numero)) == antes  # sem "Fora do DaVinci"
+    # Uma releitura que leu o espelho antes do Salvar e gravou depois (Aguardando): a próxima
+    # releitura devolve a situação das peças, sem linha "Fora do DaVinci".
+    await db.execute(
+        text("UPDATE bling_orders SET situacao = '83957' WHERE numero = :n"), {"n": numero}
+    )
+    await db.commit()
+    await bling_orders.upsert_order(db, raw)
+    await db.commit()
+    assert await _situacao(db, numero) == str(dp.PERDIMENTO)
+    assert len(await _historico(db, numero)) == antes
     # Pedido sem peça: como hoje (a situação do Bling entra).
     raw2 = {
         **raw,
         "id": 7703,
-        "numero": EXCLUIDO[0],
+        "numero": int(EXCLUIDO[0]),
         "numeroLoja": EXCLUIDO[1],
         "situacao": {"id": 545902},
         "itens": [{"codigo": "dg078", "quantidade": 1}],
@@ -772,3 +803,89 @@ async def test_manutencao_lista_a_peca_nova(cena, client, db):
     assert pecas["a003"]["id"] not in ids and pecas["a004"]["id"] not in ids
     total = await db.scalar(select(func.count()).select_from(Devolution))
     assert total == 3
+
+
+# ================================================================ falha no meio: o Estoque desfaz
+
+
+async def test_falha_depois_da_entrada_desfaz_no_estoque(cena, client, db, monkeypatch):
+    from app.services import espelho_situacao
+
+    numero = SHOPEE[0]
+    chaves = _chaves((await _get(client, cena.harry, numero)).json())
+
+    async def _nao_gravou(*_a, **_k):
+        return False
+
+    original = espelho_situacao.adiantar_situacao
+    monkeypatch.setattr(espelho_situacao, "adiantar_situacao", _nao_gravou)
+    r = await _salvar(client, cena.harry, numero, _corpo_shopee(chaves, cena.ana_id))
+    assert r.status_code == 503 and r.json()["detail"]["code"] == "situacao_falhou"
+    assert "Nada foi gravado" in r.json()["detail"]["message"]
+    # a003 entrou e saiu (a Saída desfaz); nada no DaVinci.
+    assert [x[0] for x in cena.erp.entradas] == ["a003.pi"]
+    assert [x[0] for x in cena.erp.saidas] == ["a003.pi"]
+    assert "desfeita" in cena.erp.saidas[0][2]
+    assert await _linhas(db, numero) == [] and await _situacao(db, numero) == str(dp.AGUARDANDO)
+    # Salvar de novo (o MESMO envio) lança de novo, uma vez: no fim, +1 só.
+    monkeypatch.setattr(espelho_situacao, "adiantar_situacao", original)
+    r = await _salvar(client, cena.harry, numero, _corpo_shopee(chaves, cena.ana_id))
+    assert r.status_code == 200, r.text
+    assert [x[0] for x in cena.erp.entradas] == ["a003.pi", "a003.pi"]
+    assert len(cena.erp.saidas) == 1
+
+
+async def test_saida_que_nao_desfaz_avisa_e_produto_criado_avisa(cena, client, db):
+    numero = AMAZON[0]
+    chaves = _chaves((await _get(client, cena.harry, numero)).json())
+    corpo = {
+        "responsavel_id": str(cena.harry_id),
+        "chegou": True,
+        "video": "https://drive.example/amazon",
+        "pecas": [
+            {"chave": chaves["b098.16"], "situacao_id": dp.RESOLVIDO, "armazem": ".cd"},
+            {
+                "chave": chaves["b098.20"],
+                "situacao_id": dp.PERDIMENTO,
+                "fabrica": False,
+                "produto_veio": {"armazem": ".cd", "name": "Mala PP 20 Verde"},
+            },
+            {"chave": chaves["b098.24"], "situacao_id": dp.RESOLVIDO, "armazem": ".cd"},
+        ],
+    }
+    # A entrada do produto que veio (a última) é recusada e a Saída de desfazer também.
+    cena.erp.recusar_sku = "b114.20"
+    cena.erp.recusar_saida = True
+    r = await _salvar(client, cena.harry, numero, corpo)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "estoque_recusou"
+    msg = r.json()["detail"]["message"]
+    assert "ATENÇÃO: não deu para desfazer a entrada de b098.24, b098.16" in msg
+    assert "O produto b114.20 já foi criado no Estoque" in msg
+    assert await _linhas(db, numero) == []
+
+
+async def test_gravar_peca_nao_entra_duas_vezes(cena, client, db):
+    numero, pecas = await _shopee_salvo(cena, client)
+    with pytest.raises(dp.PecaRecusada) as e:
+        await dp.gravar_peca(
+            db,
+            numero,
+            pecas["a003"]["id"],
+            situacao_id=dp.RESOLVIDO,
+            armazem=".sp",
+            usuario_id=cena.harry_id,
+            usuario_nome="harry",
+        )
+    assert e.value.code == "ja_no_estoque" and "a003.pi" in e.value.message
+    await db.rollback()
+    assert [x[0] for x in cena.erp.entradas] == ["a003.pi"]
+
+
+async def test_previa_depois_de_salvo_em_perdimento_mostra_as_pecas(cena, client, db):
+    # A vw_devolucoes de produção não lista Perdimento: a prévia vem das peças gravadas.
+    numero, _ = await _shopee_salvo(cena, client)
+    assert await _situacao(db, numero) == str(dp.PERDIMENTO)
+    d = (await _get(client, cena.harry, numero)).json()
+    assert [p["codigo"] for p in d["pecas"]] == ["dg060", "a003", "a004"]
+    assert d["pedido_marketplace"] == SHOPEE[1] and d["conta"]
+    assert d["pecas"][0]["celular"] is True and d["pecas"][2]["valor_cobrar"] == 65.0

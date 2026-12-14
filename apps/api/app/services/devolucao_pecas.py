@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import structlog
@@ -105,7 +105,13 @@ MSG = {
     "sem_chave": "Falta a chave do envio (Idempotency-Key). Abra a janela de novo.",
     "em_manutencao": "Finalize esta peça em Pedidos › Manutenção.",
     "peca_nao_encontrada": "Peça não encontrada: abra o pedido de novo.",
+    "situacao_falhou": "Não deu para mudar a situação do pedido agora: tente de novo.",
+    "erro_ao_gravar": "Não deu para gravar agora (erro no sistema): tente de novo.",
 }
+
+
+# Valor de serviço/custo acima disto é erro de digitação (e não cabe na coluna numeric(14,2)).
+LIMITE_VALOR = Decimal("100000000")
 
 
 class PecaRecusada(Exception):  # noqa: N818 — nome do domínio
@@ -138,7 +144,7 @@ def dinheiro(v: Any) -> Decimal | None:
         d = Decimal(bruto)
     except InvalidOperation as e:
         raise ValueError("valor") from e
-    if not d.is_finite():
+    if not d.is_finite() or abs(d) >= LIMITE_VALOR:
         raise ValueError("valor")
     return d.quantize(CENTAVO, rounding=ROUND_HALF_UP)
 
@@ -328,8 +334,9 @@ async def linhas_do_pedido(session: AsyncSession, numero: str) -> list[Devolutio
 
 
 async def tem_pecas(session: AsyncSession, numero: str | None) -> bool:
-    """O pedido tem peça gravada por aqui? (o robô antigo e o sync pulam esse pedido)."""
-    n = (numero or "").strip()
+    """O pedido tem peça gravada por aqui? (o robô antigo e o sync pulam esse pedido). O Bling
+    manda o número como inteiro: aceita os dois."""
+    n = str(numero if numero is not None else "").strip()
     if not n:
         return False
     achou = await session.scalar(
@@ -338,6 +345,23 @@ async def tem_pecas(session: AsyncSession, numero: str | None) -> bool:
         .limit(1)
     )
     return achou is not None
+
+
+async def situacao_pelas_pecas(session: AsyncSession, numero: Any) -> int | None:
+    """A situação que o pedido tem pelas peças gravadas por aqui (a pior); None = pedido sem peça
+    (segue o Bling). O sync usa: o pedido com peça fica com a situação do DaVinci, e uma releitura
+    que leu o espelho antes do Salvar não deixa o pedido voltar para Aguardando."""
+    n = str(numero if numero is not None else "").strip()
+    if not n:
+        return None
+    ids = (
+        await session.scalars(
+            select(Devolution.peca_situacao_id).where(
+                func.btrim(Devolution.pedido_bling) == n, Devolution.peca_situacao_id.is_not(None)
+            )
+        )
+    ).all()
+    return pior_situacao(ids) if ids else None
 
 
 async def numeros_com_pecas(session: AsyncSession, numeros: Iterable[str]) -> set[str]:
@@ -559,7 +583,9 @@ async def previa(
     linhas = await linhas_do_pedido(session, numero)
     salvas = [r for r in linhas if r.peca_situacao_id is not None]
     tags = await _tags(session)
-    vendidas = await _pecas_vendidas(session, numero)
+    # Já salva: as peças são as gravadas (a vw_devolucoes de produção não lista o pedido em
+    # Perdimento nem em Entregue, e as peças não mudam mais pela janela).
+    vendidas = [] if salvas else await _pecas_vendidas(session, numero)
     estoque = await pm.ler_estoque() if vendidas else {}
     centros = await pm.centros_das_pecas(session, [(v.get("sku") or "") for v in vendidas])
     servicos = await pm.servicos_do_cadastro(session)
@@ -622,12 +648,27 @@ async def previa(
     disp = await _disponiveis(entradas) if motivo is None and estoque is not None else {}
     for item, destinos in planos:
         item["armazens"] = [{"armazem": a, "disponivel": disp.get(e)} for a, e in destinos]
+    if salvas:
+        cs = await pm.centros_das_pecas(session, [(r.sku or "") for r in salvas])
+        pecas = [
+            {
+                **peca_out(r, tags),
+                "celular": (cs.get((r.sku or "").strip()) or "Celular") == "Celular",
+                "estoque": None,
+                "aviso": None,
+                "armazens": [],
+                "codigo_sugerido": None,
+            }
+            for r in salvas
+        ]
     video = next((r.link_abertura for r in linhas if (r.link_abertura or "").strip()), None)
     return {
         "numero": numero,
         "pedido_marketplace": p.pedido_marketplace
-        or next((v.get("pedido_marketplace") for v in vendidas), None),
-        "conta": next((v.get("conta") for v in vendidas), None),
+        or next((v.get("pedido_marketplace") for v in vendidas), None)
+        or next((r.pedido_marketplace for r in salvas if r.pedido_marketplace), None),
+        "conta": next((v.get("conta") for v in vendidas), None)
+        or next((r.conta for r in salvas if r.conta), None),
         "compra": p.data.isoformat() if p.data else None,
         "total": float(p.total) if p.total is not None else None,
         "situacao": (
@@ -715,8 +756,8 @@ async def recalcular_pedido(
     if extra:
         obs = f"{obs} · {extra}"
     de = p.situacao
-    if de != para:
-        await espelho_situacao.adiantar_situacao(session, p.bling_id, para)
+    if de != para and not await espelho_situacao.adiantar_situacao(session, p.bling_id, para):
+        raise PecaRecusada(503, "situacao_falhou")
     await _gravar_historico(
         session, p, de, para, usuario_id=usuario_id, usuario_nome=usuario_nome, observacao=obs
     )
@@ -736,18 +777,35 @@ async def recalcular_pedido(
 # ------------------------------------------------------------------ o Estoque (ERP)
 
 
+async def _movimento(rota: str, sku: str, observacao: str, chave: str) -> httpx.Response:
+    """Um lançamento de 1 no Estoque. Caiu a conexão no meio: manda de novo com a MESMA chave (o
+    ERP devolve o que já fez, sem lançar duas vezes), para saber se entrou."""
+    ultimo: Exception | None = None
+    for _ in range(2):
+        try:
+            async with devolucao_erp._erp() as erp:
+                return await erp.post(
+                    rota,
+                    headers={"Idempotency-Key": chave[:200]},
+                    json={"sku": sku, "quantidade": 1, "observacao": observacao[:500]},
+                )
+        except httpx.HTTPError as e:
+            ultimo = e
+    assert ultimo is not None
+    raise ultimo
+
+
 async def _entrada(sku: str, observacao: str, chave: str) -> None:
     """Entrada de 1 no Estoque (o ERP abre o armazém se preciso). Recusa → 409; fora → 503."""
     try:
-        async with devolucao_erp._erp() as erp:
-            r = await erp.post(
-                "/api/erp-local/estoque/entradas",
-                headers={"Idempotency-Key": chave[:200]},
-                json={"sku": sku, "quantidade": 1, "observacao": observacao[:500]},
-            )
+        r = await _movimento("/api/erp-local/estoque/entradas", sku, observacao, chave)
     except httpx.HTTPError as e:
         logger.warning("devolucao_pecas.entrada_fora", sku=sku, erro=type(e).__name__)
-        raise PecaRecusada(503, "estoque_fora") from e
+        raise PecaRecusada(
+            503,
+            "estoque_fora",
+            f"{MSG['estoque_fora']} Confira em Estoque › Movimentação se entrou 1 em {sku}.",
+        ) from e
     if r.status_code >= 500:
         raise PecaRecusada(503, "estoque_fora")
     if r.status_code >= 400:
@@ -759,9 +817,55 @@ async def _entrada(sku: str, observacao: str, chave: str) -> None:
         raise PecaRecusada(
             409,
             "estoque_recusou",
-            f"O Estoque recusou a entrada de {sku}: {msg}. Nada foi gravado.",
+            f"O Estoque recusou a entrada de {sku}: {msg}.",
         )
     logger.info("devolucao_pecas.entrada", sku=sku, observacao=observacao)
+
+
+async def _desfazer(
+    numero: str, feitas: Sequence[tuple[str, str]], criados: Sequence[str], erro: Exception
+) -> PecaRecusada:
+    """A gravação falhou depois de entrar no Estoque: desfaz cada Entrada desta tentativa com uma
+    Saída de 1 no mesmo registro (chave própria; a Entrada usou uma chave só desta tentativa, então
+    salvar de novo lança de novo, uma vez). Devolve a recusa a mostrar, dizendo o que ficou."""
+    presas: list[str] = []
+    for sku, chave in reversed(list(feitas)):
+        try:
+            r = await _movimento(
+                "/api/erp-local/estoque/saidas",
+                sku,
+                f"Devolução pedido {numero} — desfeita (erro ao salvar)",
+                f"{chave}:desfaz",
+            )
+            ok = r.status_code < 400
+        except httpx.HTTPError:
+            ok = False
+        if not ok:
+            presas.append(sku)
+    base = erro if isinstance(erro, PecaRecusada) else PecaRecusada(503, "erro_ao_gravar")
+    partes = [base.message.rstrip()]
+    if presas:
+        partes.append(
+            "ATENÇÃO: não deu para desfazer a entrada de "
+            + ", ".join(presas)
+            + " no Estoque: tire 1 à mão em Estoque › Movimentação."
+        )
+    for c in criados:
+        partes.append(
+            f"O produto {c} já foi criado no Estoque, sem saldo: ao salvar de novo sai outro "
+            f"código; exclua o {c} se não for usar."
+        )
+    if not presas and not criados:
+        partes.append("Nada foi gravado.")
+    logger.warning(
+        "devolucao_pecas.desfeito",
+        numero=numero,
+        desfeitas=[x for x, _ in feitas if x not in presas],
+        presas=presas,
+        criados=list(criados),
+        erro=type(erro).__name__,
+    )
+    return PecaRecusada(base.status, base.code, " ".join(partes))
 
 
 async def _reabilitar(codigo: str) -> None:
@@ -1072,11 +1176,69 @@ async def salvar(
         for v in vendidas
     ]
     obs_mov = f"Devolução pedido {numero}"
+    # A chave das Entradas é desta tentativa: a mesma tentativa repetida (rede) não lança duas
+    # vezes; a tentativa que falhou é desfeita (Saída) e a próxima lança de novo, uma vez. A
+    # repetição do MESMO envio que já gravou para antes, no "repetido" lá em cima.
+    lote = uuid4().hex[:12]
+    feitas: list[tuple[str, str]] = []
+    criados: list[str] = []
+    try:
+        return await _gravar_salvar(
+            session,
+            numero,
+            p,
+            planos,
+            estoque=estoque,
+            obs_mov=obs_mov,
+            lote=lote,
+            feitas=feitas,
+            criados=criados,
+            chave=chave,
+            chegou=chegou,
+            video=video,
+            resp_uuid=resp_uuid,
+            usuario_id=usuario_id,
+            usuario_nome=usuario_nome,
+            user=user,
+        )
+    except Exception as e:
+        await session.rollback()
+        if not feitas and not criados:
+            raise
+        if not isinstance(e, PecaRecusada):
+            logger.exception("devolucao_pecas.salvar_falhou", numero=numero)
+        raise await _desfazer(numero, feitas, criados, e) from e
 
-    # ---- o Estoque (nada no DaVinci ainda)
+
+async def _gravar_salvar(
+    session: AsyncSession,
+    numero: str,
+    p: Pedido,
+    planos: list[Plano],
+    *,
+    estoque: Mapping[str, pm.NoEstoque],
+    obs_mov: str,
+    lote: str,
+    feitas: list[tuple[str, str]],
+    criados: list[str],
+    chave: str,
+    chegou: bool,
+    video: str | None,
+    resp_uuid: UUID,
+    usuario_id: UUID | None,
+    usuario_nome: str | None,
+    user: User,
+) -> dict[str, Any]:
+    # ---- o Estoque: reabilitar (não lança nada), o que entra no próprio código, e por último o
+    # produto que veio (criar e lançar).
     for pl in planos:
         if pl.reabilitar:
             await _reabilitar(pl.codigo)
+    for pl in planos:
+        if pl.entrada_sku and pl.produto_veio is None:
+            k = f"devolucao-peca:{numero}:{pl.chave}:{lote}"
+            await _entrada(pl.entrada_sku, obs_mov, k)
+            feitas.append((pl.entrada_sku, k))
     existentes = list(estoque.keys())
     for pl in planos:
         if pl.produto_veio is not None:
@@ -1088,17 +1250,14 @@ async def salvar(
                     422, "falta", f"O código de {pl.codigo} não tem série para o produto que veio."
                 )
             pl.produto_veio_sku = await _criar_produto_veio(
-                user, pl.produto_veio, novo, f"devolucao-peca:{numero}:{pl.chave}:novo:{chave}"
+                user, pl.produto_veio, novo, f"devolucao-peca:{numero}:{pl.chave}:novo:{lote}"
             )
+            criados.append(pl.produto_veio_sku)
             existentes.append(pl.produto_veio_sku)
             pl.entrada_sku = codigo_da_entrada(pl.produto_veio_sku, pl.armazem or GERAL, pl.centro)
-    entradas_feitas: list[str] = []
-    for pl in planos:
-        if pl.entrada_sku:
-            await _entrada(
-                pl.entrada_sku, obs_mov, f"devolucao-peca:{numero}:{pl.chave}:{pl.entrada_sku}"
-            )
-            entradas_feitas.append(pl.entrada_sku)
+            k = f"devolucao-peca:{numero}:{pl.chave}:{lote}"
+            await _entrada(pl.entrada_sku, obs_mov, k)
+            feitas.append((pl.entrada_sku, k))
 
     # ---- o DaVinci
     agora = datetime.now(UTC)
@@ -1143,7 +1302,7 @@ async def salvar(
         "devolucao_pecas.salva",
         numero=numero,
         pecas=len(novas),
-        entradas=entradas_feitas,
+        entradas=[x for x, _ in feitas],
         situacao=(rec or {}).get("para"),
     )
     return await _resultado(session, numero, repetido=False, rec=rec, chamado=chamado)
@@ -1231,28 +1390,63 @@ async def gravar_peca(
         estoque=estoque,
         cadastro=cadastro,
     )
+    if (pl.entrada_sku or pl.produto_veio is not None) and row.peca_entrada_sku:
+        # Uma peça entra no Estoque uma vez só (Resolvido → Resolvido em outro armazém seria +1).
+        raise PecaRecusada(
+            409,
+            "ja_no_estoque",
+            f"Esta peça já entrou no Estoque ({row.peca_entrada_sku}): não entra de novo. "
+            "Para mudar o armazém, use o Transferir do Estoque.",
+        )
+    if pl.produto_veio is not None and user is None:
+        raise PecaRecusada(422, "falta", "quem cadastra o produto que veio.")
     if pl.reabilitar:
         await _reabilitar(pl.codigo)
-    if pl.produto_veio is not None:
-        if user is None:
-            raise PecaRecusada(422, "falta", "quem cadastra o produto que veio.")
-        novo = proximo_da_serie(
-            pl.codigo, estoque.keys(), manter_tamanho=(centro or "") in ("Mala", "Eletro")
-        )
-        if novo is None:
-            raise PecaRecusada(
-                422, "falta", f"O código de {pl.codigo} não tem série para o produto que veio."
+    lote = uuid4().hex[:12]
+    feitas: list[tuple[str, str]] = []
+    criados: list[str] = []
+    try:
+        if pl.produto_veio is not None:
+            assert user is not None
+            novo = proximo_da_serie(
+                pl.codigo, estoque.keys(), manter_tamanho=(centro or "") in ("Mala", "Eletro")
             )
-        pl.produto_veio_sku = await _criar_produto_veio(
-            user, pl.produto_veio, novo, f"devolucao-peca:{numero}:{venda['chave']}:novo:{row.id}"
+            if novo is None:
+                raise PecaRecusada(
+                    422, "falta", f"O código de {pl.codigo} não tem série para o produto que veio."
+                )
+            pl.produto_veio_sku = await _criar_produto_veio(
+                user, pl.produto_veio, novo, f"devolucao-peca:{numero}:{venda['chave']}:novo:{lote}"
+            )
+            criados.append(pl.produto_veio_sku)
+            pl.entrada_sku = codigo_da_entrada(pl.produto_veio_sku, pl.armazem or GERAL, centro)
+        if pl.entrada_sku:
+            k = f"devolucao-peca:{numero}:{venda['chave']}:{lote}"
+            await _entrada(pl.entrada_sku, f"Devolução pedido {numero}", k)
+            feitas.append((pl.entrada_sku, k))
+        return await _gravar_uma(
+            session, numero, row, pl, tags, chegou, usuario_id, usuario_nome, observacao
         )
-        pl.entrada_sku = codigo_da_entrada(pl.produto_veio_sku, pl.armazem or GERAL, centro)
-    if pl.entrada_sku:
-        await _entrada(
-            pl.entrada_sku,
-            f"Devolução pedido {numero}",
-            f"devolucao-peca:{numero}:{venda['chave']}:{pl.entrada_sku}",
-        )
+    except Exception as e:
+        if not feitas and not criados:
+            raise
+        if not isinstance(e, PecaRecusada):
+            logger.exception("devolucao_pecas.gravar_peca_falhou", numero=numero)
+        raise await _desfazer(numero, feitas, criados, e) from e
+
+
+async def _gravar_uma(
+    session: AsyncSession,
+    numero: str,
+    row: Devolution,
+    pl: Plano,
+    tags: Sequence[str],
+    chegou: bool,
+    usuario_id: UUID | None,
+    usuario_nome: str | None,
+    observacao: str | None,
+) -> dict[str, Any]:
+    """O lado DaVinci do gravar_peca (o Estoque já lançou). Sem commit."""
     agora = datetime.now(UTC)
     row.peca_situacao_id = pl.situacao_id
     row.peca_chegou = chegou

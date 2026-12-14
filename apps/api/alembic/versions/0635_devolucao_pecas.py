@@ -66,7 +66,7 @@ def upgrade() -> None:
     op.create_index(
         INDICE,
         TABELA,
-        ["pedido_bling"],
+        [sa.text("btrim(pedido_bling)")],
         schema=SCHEMA,
         postgresql_where=sa.text("peca_situacao_id IS NOT NULL"),
     )

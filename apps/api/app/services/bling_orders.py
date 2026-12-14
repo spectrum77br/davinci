@@ -689,22 +689,28 @@ async def upsert_order(
     ).all()
     existing_count = len(prev_rows)
     situacao_antiga = prev_rows[0][0] if prev_rows else None
-    if prev_rows and situacao_antiga is not None and str(situacao) != str(situacao_antiga):
+    pelas_pecas = False
+    if prev_rows:
         # M-834 (13/12/2026): o pedido com peça lançada pela janela do Pedidos tem a situação do
         # DaVinci (a pior das peças, services/devolucao_pecas); o Bling não troca e não vira
-        # "Fora do DaVinci". O resto do pedido segue a releitura.
-        from app.services.devolucao_pecas import tem_pecas
+        # "Fora do DaVinci". Vem das peças (não do espelho lido acima): uma releitura que leu o
+        # espelho antes do Salvar não deixa o pedido voltar para Aguardando. Pedido sem peça
+        # gravada (None): igual a hoje. O resto do pedido segue a releitura.
+        from app.services.devolucao_pecas import situacao_pelas_pecas
 
-        if await tem_pecas(session, raw_order.get("numero")):
-            logger.info(
-                "bling_order_situacao_pecas_no_davinci",
-                bling_id=bling_id,
-                no_bling=situacao,
-                no_davinci=situacao_antiga,
-            )
-            situacao = str(situacao_antiga)
-            raw_order = {**raw_order, "situacao": {"id": _int(situacao_antiga) or situacao}}
-    if prev_rows:
+        pela_peca = await situacao_pelas_pecas(session, raw_order.get("numero"))
+        if pela_peca is not None:
+            pelas_pecas = True
+            if str(situacao) != str(pela_peca):
+                logger.info(
+                    "bling_order_situacao_pecas_no_davinci",
+                    bling_id=bling_id,
+                    no_bling=situacao,
+                    no_davinci=pela_peca,
+                )
+            situacao = str(pela_peca)
+            raw_order = {**raw_order, "situacao": {"id": int(pela_peca)}}
+    if prev_rows and not pelas_pecas:
         # M-173 (29/11/2026): troca feita FORA do DaVinci (pessoa na tela do Bling ou
         # integração) vira uma linha "Fora do DaVinci" no histórico de situação do pedido — a
         # do próprio DaVinci já está lá (update_order_situacao) e não duplica. Pedido novo não

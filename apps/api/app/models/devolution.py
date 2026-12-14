@@ -28,7 +28,7 @@ class Devolution(Base, TimestampMixin):
     __table_args__ = (
         Index(
             "ix_devolutions_peca_pedido",
-            "pedido_bling",
+            text("btrim(pedido_bling)"),
             postgresql_where=text("peca_situacao_id IS NOT NULL"),
         ),
     )
