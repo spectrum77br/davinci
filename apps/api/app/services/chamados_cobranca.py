@@ -848,6 +848,11 @@ async def reembolsar(
                 session.add(Reembolso(**dados))
                 await session.flush()
         except IntegrityError:
+            existe = await session.scalar(
+                select(Reembolso.id).where(Reembolso.origem_ref == ref).limit(1)
+            )
+            if existe is None:
+                raise  # outra trava (CHECK etc.): erro de verdade, não "já existe"
             logger.info("chamado_cobranca_linha_ja_existe", origem_ref=ref)
             continue
         mudou += 1

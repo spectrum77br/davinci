@@ -39,6 +39,36 @@ TEXTO_SHOPEE = (
 
 
 @pytest.fixture(autouse=True)
+async def _check_da_origem_como_o_modelo(db):
+    """tests/test_reembolsos_m748_m751.py::test_0615_desce_e_sobe desce e sobe a 0615 no esquema
+    dos testes (o da sessão): o CHECK da origem volta como a 0615 o criou, sem "chamado". Aqui
+    ele volta a ser o do modelo (o que a 0636 deixa no banco)."""
+    from app.models.reembolso import ORIGENS
+
+    schema = Base.metadata.schema
+    atual = await db.scalar(
+        text(
+            "SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c"
+            " JOIN pg_namespace n ON n.oid = c.connamespace"
+            " WHERE n.nspname = :s AND c.conname = 'ck_reembolsos_origem_valida'"
+        ),
+        {"s": schema},
+    )
+    if atual is not None and "'chamado'" not in atual:
+        lista = ", ".join(f"'{o}'" for o in ORIGENS)
+        await db.execute(
+            text(f'ALTER TABLE "{schema}".reembolsos DROP CONSTRAINT ck_reembolsos_origem_valida')
+        )
+        await db.execute(
+            text(
+                f'ALTER TABLE "{schema}".reembolsos ADD CONSTRAINT ck_reembolsos_origem_valida'
+                f" CHECK (origem IN ({lista}))"
+            )
+        )
+        await db.commit()
+
+
+@pytest.fixture(autouse=True)
 def tags_de_envio(monkeypatch):
     """A lista "Tag de envio" de Cadastros (a B grava o código VENDIDO, com a tag)."""
 
