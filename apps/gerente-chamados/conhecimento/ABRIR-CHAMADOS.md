@@ -1,0 +1,120 @@
+# Abrir chamado em cada plataforma
+
+Como a IA de Chamado abre hoje, passo a passo, tirado das instruções dela (`apps/ia-de-chamado/CLAUDE.md`) e conferido com os casos do banco. O gerente faz igual, com duas diferenças: antes de abrir, pensa o caso (`COMO-PENSAR.md`) e confere se já não existe chamado aberto para o mesmo problema.
+
+**Fase em que isto vale: 3 (abrir).** Nas fases 0 e 1 o gerente lê esta página para dizer **como abriria**, com o texto e a prova, sem tocar na loja.
+
+## Antes de qualquer abertura (todas as plataformas)
+
+1. **Já existe?** Olhe o caso no DaVinci (protocolo no campo `chamado`, mensagens anteriores) e, na loja, a lista do que já foi aberto (Minhas consultas no ML, "Raised By Me" na Shopee, histórico do caso no TikTok). Existe: continue nele. Nunca dois chamados para o mesmo problema.
+2. **A tela confirma o caso?** Loja, pedido, produto e situação batem com o que o DaVinci diz. A situação mudou (a plataforma já pagou, o comprador cancelou, já há disputa nossa): não abra; relate.
+3. **A prova está na mão?** Fotos da devolução, vídeo de expedição (`link_envio`), vídeo de como chegou (`link_abertura`), extrato. Sem a prova do ponto em disputa, não abra: peça a prova a uma pessoa, uma vez.
+4. **Entrar na loja**: `python3 ferramentas/entrar.py --conta "<conta>" --plataforma <p>`. Só segue com `entrou`.
+5. **Feito é com prova na tela**: número do protocolo, "Em análise", a linha da evidência enviada. Tire o print (`foto`) e guarde. Sem número, não diga que abriu.
+6. **Fechar o perfil** no fim (`entrar.py --sair <perfil>`), menos o que ficou parado em captcha ou login esperando pessoa.
+
+## Comandos da tela
+
+```
+ferramentas/tela <perfil> estado            # abas abertas
+ferramentas/tela <perfil> ir "<url>"
+ferramentas/tela <perfil> texto 3000        # últimos 3000 caracteres da página
+ferramentas/tela <perfil> foto tmp/p.png    # print (o print sai em dobro: coordenada ÷ 2)
+ferramentas/tela <perfil> clicar "Texto exato do botão"
+ferramentas/tela <perfil> ponto X Y
+ferramentas/tela <perfil> campos            # caixas da página, numeradas
+ferramentas/tela <perfil> escrever "#2" "texto" [enter]
+ferramentas/tela <perfil> anexar "#4" tmp/<pedido>/a.jpg,tmp/<pedido>/b.jpg
+ferramentas/tela - mega "<link do MEGA>"    # baixa o vídeo para tmp/
+ferramentas/tela - encolher "<arquivo>" 720 # cópia menor (720, 540 ou 480)
+ferramentas/tela <perfil> vivo              # responde "Sim" ao aviso de inatividade do chat
+ferramentas/tela <perfil> tecla Escape
+```
+
+Formulário: `campos` antes de escrever, escrever por número, só seguir com `confere: true`. Foto: conferir pelo print que entrou. Vídeo grande: `encolher` e anexar a cópia.
+
+## Mercado Livre
+
+**Quem abre o quê.** Mediação e devolução com reclamação aberta: o DaVinci fala pela API (canal `api`), não há tela. Caso sem mediação (frete, logística, revisão): **consulta pelo Fale conosco**, na tela.
+
+**Caminho (Fale conosco › E-mail):**
+
+1. Fila: a abertura vem na lista "ABRIR NO ML". Pegar antes de ir à tela: `davinci_chamados.py abrir-ml pegar --mensagem <mensagem_id>` (409: alguém já pegou, pular).
+2. Página da venda: `https://vendedores.mercadolivre.com.br/vendas/<pedido_marketplace>/detalhe` › menu **⋮** do pacote › **"Preciso de ajuda"** › **"Ajuda sobre outros tópicos"** › na Central de Ajuda, **"Fale conosco"** › chat do assistente (caixa "Pergunte algo"). Se o caminho não aparecer: `https://www.mercadolivre.com.br/ajuda` › "Fale conosco".
+3. No chat, curto: o número da venda e, em uma frase, o que pedimos. **Ler o que o assistente conta** da venda. Se contradiz o nosso texto (ex.: 297130, o reembolso parcial tinha sido proposta nossa): parar, sem enviar, e devolver `ok: false` com `erro: "humano: <o que ele disse>"`.
+4. Pedir atendimento humano e confirmar. Ele manda um link › "Como você prefere conversar?" › **E-mail** › "Complete o formulário de ajuda".
+5. **Clicar em E-mail já cria a consulta**, mesmo que o chat feche sem abrir o formulário. Se fechar, **não clicar de novo**: ir a `https://www.mercadolivre.com.br/minhas-consultas`, abrir as consultas de hoje (`…/cases/detail/<nº>`) e achar a que cita a venda.
+6. Formulário: `campos`. Na descrição, o texto da abertura (só fatos). Em "número da venda (Opcional)", o `pedido_marketplace`. Fotos: só as da abertura.
+7. Print, conferir, **"Continuar"** e seguir ("Enviar"/"Confirmar") até a confirmação. O número da consulta aparece na confirmação ou em Minhas consultas (a mais nova de hoje).
+8. Registrar: `abrir-ml resultado --json '{"mensagem_id": "…", "ok": true, "consulta": "<nº>", "conversa": […]}'`. A `conversa` leva o que o assistente contou: sem ela isso se perde.
+
+**Armadilhas:** a consulta fica "Finalizada" uns 15 minutos depois da 1ª resposta automática, mas a conversa segue nela: não abrir outra. "E-mail não disponível… abriu vários casos" ou "Você já tem perguntas ativas": canal bloqueado para a conta (playbook do ML). Frete: uma consulta por anúncio, não por venda.
+
+## Shopee
+
+**Quem abre o quê.** Disputa de devolução dentro do prazo: o DaVinci abre pela API. Na tela ficam: prazo de contestação vencido, 2ª disputa, só reembolso, "não recebido" e evidência pedida.
+
+**Sempre primeiro:** no Assistente do Vendedor (avatar "Entre em contato com a Shopee", canto direito da página do pedido ou da devolução), abrir **Raised By Me**. Já existe consulta ou solicitação do pedido: continuar nela. Protocolo de chat, solicitação formal e disputa da devolução são três coisas diferentes.
+
+**Achar a devolução:** `https://seller.shopee.com.br/portal/sale/returnrefundcancel?keyword=<pedido_marketplace>&keywordType=order_sn`. A linha mostra o motivo, "Apenas reembolso", o status e a entrega.
+
+**Caminho A, formal (quando a página oferece):** "Fornecer evidências" / "Upload Evidence" ou "Contestar". A janela só aceita arquivo (foto até 10 MB, vídeo até 1 minuto), sem texto e sem link. Escolher até 3 fotos diferentes e nítidas que provem o caso: etiqueta da devolução com o número da solicitação, o que veio dentro, a tela bloqueada, o IMEI. Enviar com `node ferramentas/shopee_evidencia.mjs enviar --ws <ws> --pedido <pedido_marketplace> --arquivos a.jpg,b.jpg,c.jpg` (ensaio; precisa voltar `anexadas: 3`) e depois com `--de-verdade --print tmp/enviado.png` (só vale com `enviado: true`).
+
+**Caminho B, atendente (prazo vencido, 2ª disputa, só reembolso sem botão):**
+
+1. Página da devolução › avatar › **"Falar com o nosso atendimento"** › **"Disputa de Reembolso e Devolução"**. Um atendente entra em cerca de 1 minuto e dá um protocolo. Horário: segunda a sexta, 8h às 22h.
+2. **Antes de pedir a abertura**, mandar a explicação e as fotos (etiqueta e o que veio dentro), para ele abrir sabendo o que aconteceu.
+3. Duas mensagens curtas: (1) o pedido, o que o comprador alega e o que de fato voltou; (2) o reembolso já pago, o vídeo de expedição (link) e o pedido: **análise do caso e compensação à loja**.
+4. **As suas palavras escolhem o motivo** que o atendente marca:
+   - Outro produto dentro (golpe): "o pacote da devolução foi ENTREGUE na loja, mas dentro veio <o quê> no lugar de <produto>". Pedir o motivo **"produto diferente do enviado"**.
+   - Vazio: "o pacote da devolução foi ENTREGUE, mas chegou vazio". Pedir **"pacote chegou vazio ou faltando peças"**.
+   - Pacote entregue: nunca escrever "não voltou", "não recebemos" ou "não chegou". Essas frases viram "Não recebi" e a culpa vai para a transportadora (301650).
+5. O chat pergunta "Você gostaria que continuássemos?" e fecha em 60 segundos: responder (`vivo`) enquanto espera. Com atendente online, responder em menos de 1 minuto.
+6. Aberta a disputa, conferir na página da devolução a **"Razão da disputa"**. Saiu errada: dizer na hora e pedir a correção.
+7. Se ele abrir disputa com Upload Evidence, o prazo é de cerca de 1 dia: mandar as fotos na mesma rodada (caminho A).
+
+**Caminho C, formulário:** Portal de Atendimento › Portal de Devolução e Reembolso › **"Solicitação de Análise de Pedido(s)"**. Para "não recebi a devolução, mas consta entregue" (categoria "Não recebi o produto devolvido pelo Comprador, mas consta como entregue") e quando o Assistente trava. Conferir em "Minhas solicitações de ajuda" e anotar o protocolo. O botão "Abrir solicitação de análise" do robô leva à Central de Educação: não é o formulário.
+
+**Só reembolso (fila "ABRIR NA LOJA"):** `abrir-loja pegar --mensagem <id>`; ler o caso inteiro; conferir na tela que é "Apenas reembolso" e que o pedido consta entregue. **Parar** se a tela não mostra só reembolso, se a plataforma já decidiu a nosso favor, se já existe contestação nossa, se o comprador diz que não recebeu e o pedido não consta entregue, ou se pedido e produto não batem. Abrir pelo caminho A se houver botão; senão pelo B. Registrar com `abrir-loja resultado` (protocolo, resumo, conversa) e guardar o print.
+
+**Aparelho bloqueado por senha:** pedir a senha ao comprador pelo chat do pedido, com o texto aprovado (nunca senha de conta). Ver antes se o DaVinci já pediu.
+
+## TikTok
+
+**Achar o caso:** Pedidos › Devoluções e reembolsos (Gerenciar devoluções) › buscar o ID do pedido › abrir o caso.
+
+**Caminho A, recurso:** na página do caso, botão **"Recorrer"** (ou "Apelar", "Contestar") › motivo mais próximo da alegação › comentário de até 500 caracteres com os fatos e o link do vídeo › no cartão de foto, o vídeo ou as fotos. Antes, conferir no histórico se já existe recurso nosso: existindo, não mandar outro. Protocolo: o número do recurso, ou `recurso-<ID da devolução>`.
+
+**Vídeo no TikTok:** a caixa só aceita .jpg, .jpeg, .png e .mp4 e recusa vídeo grande **sem avisar** (33 MB recusado, 17 MB aceito). .MOV ou acima de uns 15 MB: `encolher` 480 e anexar a cópia. Só enviar quando o print mostrar o cartão do vídeo com a duração.
+
+**Caminho B, suporte (sem botão de recurso):** Central de ajuda do vendedor › "Fale conosco" / chat › pedir a revisão com o texto e o link do vídeo. Protocolo: o número do atendimento. **Um ticket por problema**: se já existe, responder nele.
+
+**Nenhum dos dois aparece:** não inventar caminho. Relatar o que a página mostra (status e botões).
+
+**Armadilhas:** quebra-cabeça para a loja. O chat fecha por inatividade. Uma abertura de perfil por loja por dia.
+
+## Amazon
+
+- Ler primeiro: na página do pedido, o número de rastreio (AMZC…) abre todos os eventos; em Transações, ver se houve débito.
+- **SAFE-T** (`https://sellercentral.amazon.com.br/safet-claims`): só depois que a conta foi cobrada por um reembolso, até 45 dias depois dele. Antes disso a recusa é normal.
+- **Caso no suporte** (hoje só com pedido de pessoa): Obter ajuda › "Meu problema não está listado" › preencher as 3 caixas › Continuar › informar o pedido › escolher a opção mais próxima › "Entre em contato com um associado" › "Relacionado à conta" › trocar o Assunto › Bate-papo. O número do caso aparece no endereço da aba do bate-papo.
+
+## Temu
+
+- Só existe na tela (`br.seller.temu.com`); perfis Barbosa, Eron, ATV e JLAS. Login dura no máximo 24 horas.
+- Achar: `https://br.seller.temu.com/return-refund-list.html?searchText=<PO do pedido>&searchTextType=1` › "Ver detalhes da devolução" (abre em aba nova).
+- **Só abrir o resgate** se a Temu já descontou a loja (**"Dedução de receita"**) e o caso está **"Reivindicável"**.
+- Passos: (1) print do rastreio no site da transportadora, **sem dado do cliente** (o da Anjun só mostra cidades); (2) "Registre uma nova solicitação" › marcar o produto › "Próxima etapa" › motivo da lista que bate com o caso (rastreio parado: "As atualizações de rastreamento não foram interrompidas por 15 dias e o pacote não teve atraso superior a 20 dias"; entregue antes do reembolso: "O pacote foi assinado antes de ser reembolsado"); (3) o print na Opção A; (4) descrição de até 600 caracteres, só fatos.
+- A Temu **recusa sem avisar** descrição com código de rastreio, cidade, endereço ou valor em reais: a tela fica parada no formulário. Esses dados vão nos prints.
+- Abriu de verdade quando a lista mostra **"Resgates em andamento"**. Protocolo: o ID da devolução (`PO-…-D01`).
+- Nunca clicar nas janelas de promoção nem em "Gerenciar seus aplicativos".
+
+## Melhor Envio
+
+Não se abre pela tela: o atendimento é aberto pela equipe no site e a conversa vem inteira no caso.
+
+## Quando parar no meio
+
+- Captcha, login, senha, código: não tentar passar. Print, deixar o perfil aberto nessa tela, registrar `parado: "captcha"` ou `"login"` e seguir para o próximo caso.
+- Página que não carrega ou chat que cai: registrar o que houve. **Se alguma mensagem já saiu, dizer isso**: na volta, conferir o que foi enviado antes de repetir qualquer coisa.
+- Perfil em uso: não pegar a tarefa; `abrir-loja pular` e tentar a próxima.

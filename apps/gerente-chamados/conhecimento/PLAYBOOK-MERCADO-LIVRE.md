@@ -1,0 +1,49 @@
+# Playbook: Mercado Livre
+
+Números até 14/12/2026: 286 chamados. Devolução 46 (17 ganhos, R$ 9.297,23). Logística 61 (2 ganhos, R$ 1.944,35; **30 perdidos, R$ 21.679,40**). Frete (origem margem) 178 (33 ganhos, **R$ 452,74**; 141 fecharam em zero). Caminhos de tela em `TELAS-DAS-LOJAS.md` (seções "Mercado Livre — caminhos que funcionam" e "ABRIR NO ML").
+
+## A escada (tem fim)
+
+1. **Mediação ou reclamação**: responder o mediador. Uma resposta por pergunta.
+2. Perdeu: **uma revisão** pelo Fale conosco, com prova que a mediação não viu (foto, orçamento do conserto, nota fiscal).
+3. "Revisão concluída, decisão mantida": **fim**. `resolver` como perdido.
+
+Pedir "nova revisão" ou "supervisor" depois do passo 3 é o loop (299959: 4 pedidos depois da decisão, 14 respostas iguais do ML, 87 análises).
+
+## Jogadas por tipo de caso
+
+| Caso | O que funciona | Exemplos |
+|---|---|---|
+| Mediador pergunta algo simples (valor do item, foto da etiqueta, confirmar que não chegou) | Responder **só isso, no mesmo dia**. | ganhos de reclamação coberta pelo ML |
+| Devolução chegou danificada ou errada e a mediação foi contra | Revisão pelo Fale conosco com fotos, orçamento e nota fiscal; crédito no Mercado Pago. | 298775, 294668 |
+| Devolução não chegou | Falar com representante, confirmar que não foi recebida; crédito. | 312278, 305203, 295359 |
+| ML propõe compensação parcial | Aceitar dentro do limite do manual (70% ou mais). | 303850 |
+| ML diz que reembolsou | `resolver` com o valor, citando o número da operação. Conferir com `pagamento`. | regra da equipe |
+| Assistente conta algo que contradiz o nosso texto | Parar. `humano` com a contradição, sem enviar. | manual da IA |
+
+## Canal
+
+- Consulta nova: venda › ⋮ › "Preciso de ajuda" › "Ajuda sobre outros tópicos" › "Fale conosco" › assistente › atendimento humano › **E-mail** › formulário. Clicar em E-mail **já cria a consulta**.
+- A consulta fica "Finalizada" uns 15 minutos depois da 1ª resposta automática, mas a conversa segue nela. **Não abrir outra para o mesmo pedido.** Antes de abrir, olhar `minhas-consultas`.
+- "E-mail não disponível… abriu vários casos… desativamos temporariamente" ou "Você já tem perguntas ativas": a regra da equipe de 09/12 manda abrir pelo **Chat com atendente**, texto uma vez, sem telefone. Vale para **um** caso que não pode esperar. Para o resto da conta, o canal está bloqueado: parar e avisar (regra 8 do anti-loop).
+
+## Frete (origem margem): mudar o jeito
+
+Como é hoje: o robô "Chamado de frete do ML" cria, de hora em hora, um chamado por venda com frete cobrado maior que o do anúncio, sempre com o mesmo texto. Em dezembro: 110 chamados, 2 ganhos, R$ 30,20, e a conta com o canal de e-mail bloqueado. Em 07/12 foram 70 num dia.
+
+O que deu certo em setembro (29 ganhos): confirmar com o atendente **as medidas e o peso que o anúncio tem cadastrados**, mandar o print do frete do anúncio e do frete cobrado, e o atendente **corrigir o anúncio** e devolver a diferença (287962).
+
+Como fazer:
+
+1. **Agrupar por conta e por anúncio.** Vinte vendas do mesmo anúncio são um problema: a medida cadastrada.
+2. **Olhar o anúncio primeiro.** Em dezembro o ML negou dizendo que o anúncio tem cadastrado 28×37×52 cm e 4.940 g, e o nosso texto falava em 65×46×34 cm e 6,18 kg. Com o cadastro diferente da caixa real, a consulta por venda é negada em série. O conserto é no anúncio: vira tarefa para o gerente da loja e **uma** consulta pedindo a correção, não um chamado por venda. (Leitura dos casos de dezembro; ninguém da equipe confirmou ainda.)
+3. Se o cadastro está certo e a cobrança veio maior: **uma consulta por anúncio**, com a tabela das vendas (número, frete do anúncio, frete cobrado, diferença), os dois prints e o pedido: corrigir e devolver a diferença de todas.
+4. **Teto**: 3 consultas novas por conta por dia e nenhuma enquanto houver consulta de frete aberta naquela conta.
+5. Negou com medida diferente da nossa: responder **uma vez** com a medida e o peso da caixa (foto na balança ou ficha do produto). Negou de novo: fechar o grupo inteiro.
+6. Diferença menor que R$ 15,00 por venda e sem padrão no anúncio: não abrir.
+
+Os chamados de frete que já existem com o texto padrão e sem resposta não devem ser reenviados um a um.
+
+## Logística (extravio, atraso)
+
+Perde muito (30 de 61). Antes de abrir ou insistir, conferir com `pagamento` se a venda foi paga e se houve débito. Com débito: uma reclamação com o rastreio e, se perder, uma revisão. Sem débito nenhum, descrever no resumo e pedir a uma pessoa a decisão de fechar (não há regra da equipe para este caso).

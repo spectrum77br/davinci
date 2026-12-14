@@ -1,0 +1,37 @@
+# Playbook: Amazon, Temu e Melhor Envio
+
+Poucos casos e pouco dinheiro até 14/12/2026: Amazon 16 chamados (3 ganhos, R$ 374,31), Melhor Envio 7 (nenhum ganho), Temu 2 (abertos). Aqui o risco é gastar rodada sem resultado. Caminhos de tela em `TELAS-DAS-LOJAS.md`.
+
+## Amazon
+
+Escada: **SAFE-T**, depois **um** recurso, depois fim.
+
+- **Conferir Transações antes de pedir.** Se a loja recebeu e nada foi debitado, não há o que pedir.
+- **SAFE-T** só é aceita quando a conta foi cobrada por um reembolso, e até 45 dias depois dele. Recusa antes disso é normal: `esperar` com a data em que passa a caber, não insistir.
+- A Amazon pergunta sobre a embalagem e o estado do produto: responder **exatamente o que foi perguntado**. Foi assim que saíram as concessões parciais (305794, 304026).
+- Rastreio: clicar no número (AMZC…) abre todos os eventos. Ler antes de escrever.
+- Caso no suporte: só com pedido de pessoa. O número do caso aparece no endereço da aba do bate-papo: guardar no chamado.
+- Preso hoje: 288967 (31 análises para 7 mensagens). O perfil da KFA Amazon (135) estava na lista "não mexer" dos gerentes; o Marco liberou para chamados em 14/12/2026.
+
+## Temu
+
+- Não tem API: o caso só existe na tela (`br.seller.temu.com`) e a Temu não avisa quando decide. Quem acorda o caso é o lembrete diário do DaVinci.
+- Login dura no máximo 24 horas. Caiu na página de login: parar, `humano` "login da Temu", uma vez por dia no máximo.
+- Ler na tela: tipo e status do pós-venda, "Dedução de receita" (o que a loja perdeu) e o selo do resgate. **"Resgates em andamento"**: `esperar`, com retorno em 3 dias, não todo dia. **"Reivindicável em AAAA-MM-DD"**: dá para abrir o resgate até essa data.
+- Resgate aprovado ou valor devolvido: `resolver` com o valor e o print.
+- Negado ou pedindo prova: `humano` com o que a tela diz.
+- Não clicar nas janelas de anúncio que a Temu abre por cima. Descrição do resgate sem dado confidencial.
+- Preso hoje: 306833 (19 análises para 1 mensagem). É o lembrete diário gerando análise diária: marcar retorno mais longo.
+
+## Melhor Envio
+
+É conversa com a atendente do Melhor Envio, que fala com a transportadora. A conversa inteira já vem no caso: **não abrir tela**.
+
+- Aqui a resposta sai sem esperar pedido de pessoa (regra da equipe de 13/11).
+- Atendente pediu dado que está no caso (rastreio, pedido): mandar. Pediu algo que só a equipe tem (foto, nota, declaração): `humano` dizendo o que falta.
+- Fala que não pede nada ("combinado", "seguimos acompanhando"): `esperar`. Não responder por educação.
+- Novidade sem prazo: agradecer e pedir a previsão, **uma vez**.
+- Lembrete de 2 dias sem resposta: a regra da equipe hoje é cobrar curto a cada lembrete. Proposta deste manual: nunca com o mesmo texto e, depois da 2ª cobrança sem novidade, uma por semana. Em 298756 o mesmo pedido de atualização já foi 3 vezes: a próxima jogada é pedir o número do processo na transportadora e o prazo oficial, não "alguma atualização?".
+- Lembrete em atendimento antigo já encerrado: não responder.
+- Proposta de indenização, pedido de dados bancários ou caso dado como resolvido sem o pacote entregue: `humano` (decisão de dinheiro).
+- Nunca encerrar o atendimento nem pedir para encerrar.
