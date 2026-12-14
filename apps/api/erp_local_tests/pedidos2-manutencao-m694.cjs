@@ -95,7 +95,7 @@ test('M-694: Manutenção lists one row per Manutenção entry from DaVinci (one
  assert.equal(e.calls(ROTA).length,0,'a Pedidos não lê a Manutenção');
  await e.entrar();
  assert.deepEqual(e.calls(ROTA).map(c=>[c.method,c.path]),[['GET',ROTA]]);
- assert.deepEqual(e.headers(),['Pedido marketplace','Descrição','Código','Custo','Técnico','Serviço','Valor','Finalizado']);
+ assert.deepEqual(e.headers(),['Pedido marketplace','Data','Descrição','Código','Custo','Técnico','Serviço','Valor','Finalizado']);
  assert.deepEqual(e.linhas(),['m1','m2','m3','m5','m4']);
  assert.equal(e.contagem(),'5 pedidos · 0 selecionados');
  assert.equal(d.querySelector('.pv-pager span').textContent,'1–5 de 5');
@@ -108,7 +108,7 @@ test('M-694: Manutenção lists one row per Manutenção entry from DaVinci (one
  assert.deepEqual(['Descrição','Código','Custo','Técnico','Serviço','Valor','Finalizado'].map(c=>e.texto('m1',c)),['Uranyx F105 12.64 - Preto','dg010','1.720,00','Ozarias','—','70,00','Finalizar']);
  // M-695: a peça ainda com o técnico mostra o botão Finalizar (pedidos2-manutencao-finalizar-m838.cjs); sem ele, "—".
  assert.ok(e.row('m1').querySelector('[data-pm-finalizar="m1"]'));
- assert.deepEqual(['Técnico','Valor','Finalizado'].map(c=>e.texto('m2',c)),['Bogota','—','09/12/2026']);
+ assert.deepEqual(['Técnico','Valor','Finalizado'].map(c=>e.texto('m2',c)),['Bogota','—','09/12']);
  assert.equal(e.css(e.row('m1')).height,'34px');
  // Custo e Valor à direita, na .pv-col-total (96px) da Pedidos; o Código não usa a .pv-col-sku.
  assert.deepEqual([...d.querySelectorAll('col.pv-col-total')].map(c=>c.dataset.pmCol),['custo','valor']);
@@ -311,34 +311,59 @@ test('Conferência no ar 14/12: Gravar the services with the chamado (parte C) i
  assert.ok(!cd.getElementById('notice').classList.contains('error'));
 });
 
-test('M-703: Produto shows one product per row on one line (no wrap, no "…"), as wide as the longest name; Técnico/Serviço 104/112 below (648 + longest)/0,77 and 11%/12% from there (redone when the window crosses it); when it does not fit the table scrolls sideways',async()=>{
- const e=await setup(),d=e.d;e.tela.lista=1390;await e.entrar();
+test('M-862: the Data column right after Pedido marketplace shows when the piece ENTERED Manutenção (dd/mm/aaaa hh:mm, São Paulo time whatever the offset sent), "—" without it; the bar Data filter and the order keep the sale day; it hides on the Layout; Finalizado shows only dd/mm with the whole date in the hint',async()=>{
+ const e=await setup(),d=e.d;await e.entrar();
+ assert.deepEqual(e.headers().slice(0,3),['Pedido marketplace','Data','Descrição']);
+ assert.deepEqual(['m1','m2','m3','m5','m4'].map(id=>e.texto(id,'Data')),['12/12/2026 19:16','07/12/2026 23:30','06/12/2026 09:05','02/12/2026 14:00','—']);
+ assert.equal(e.css(e.cell('m1','Data')).whiteSpace,'nowrap');
+ // A ordem e o filtro Data seguem pelo dia da venda (m1 entrou em 12/12, a venda é de 08/12).
+ assert.deepEqual(e.linhas(),['m1','m2','m3','m5','m4']);
+ e.menu('data');
+ assert.equal(d.querySelector('[data-pm-menu="data"]').getAttribute('title'),'Dia da venda');
+ e.change(Object.assign(d.querySelector('[data-pm-data="de"]'),{value:'2026-12-08'}));await settle();
+ e.change(Object.assign(d.querySelector('[data-pm-data="ate"]'),{value:'2026-12-08'}));await settle();
+ assert.deepEqual(e.linhas(),['m1']);
+ d.querySelector('[data-pm-data-limpar]').click();await settle();
+ // Finalizado: só dd/mm; a dica continua com a data inteira (a do DaVinci ou, sem ela, a própria data).
+ assert.deepEqual(['m2','m5'].map(id=>[e.texto(id,'Finalizado'),e.cell(id,'Finalizado').getAttribute('title')]),[['09/12','Resolvido em 09/12/2026. dg023 voltou Novo ao armazém sp'],['03/12','Finalizado em 03/12/2026']]);
+ // O Layout: a Data esconde e volta, sem "Filtrar".
+ const lay=e.menu('layout');
+ assert.equal(lay.querySelector('[data-pm-layout-linha]').dataset.pmLayoutLinha,'entrada');
+ assert.equal(lay.querySelector('[data-pm-layout-filtro="entrada"]'),null);
+ e.change(d.querySelector('[data-pm-coluna="entrada"]'),false);await settle();
+ assert.ok(!e.headers().includes('Data'));
+ assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.manutencao.colunas')).entrada,false);
+});
+
+test('M-703: Produto shows one product per row on one line (no wrap, no "…"), as wide as the longest name; Técnico/Serviço 104/112 below (776 + longest)/0,77 and 11%/12% from there (redone when the window crosses it); when it does not fit the table scrolls sideways',async()=>{
+ const e=await setup(),d=e.d;e.tela.lista=1518;await e.entrar();
  const linha=e.cell('m3','Descrição');
  assert.ok(linha.classList.contains('desc-inteira'));
  assert.equal(linha.querySelectorAll('.pv-linha').length,1);assert.equal(linha.querySelector('.pv-linha').textContent,MAIOR);
  assert.deepEqual([e.css(linha.querySelector('.pv-linha')).whiteSpace,e.css(linha.querySelector('.pv-linha')).display,e.css(linha).overflow],['nowrap','block','visible']);
- // Lista com 1.390px (≥ (648 + 384) / 0,77 ≈ 1.340): Produto 422, Técnico 153, Serviço 167, sem rolar.
- assert.deepEqual(['produto','tecnico','servico'].map(e.largura),['422px','153px','167px']);
- assert.equal(e.tabela().style.minWidth,'1390px');
+ // Lista com 1.518px (≥ (776 + 384) / 0,77 ≈ 1.507, com a Data de 128): Produto 393, Técnico 167, Serviço 182, sem rolar.
+ assert.deepEqual(['produto','tecnico','servico'].map(e.largura),['393px','167px','182px']);
+ assert.equal(e.css(e.col('entrada')).width,'128px');
+ assert.equal(e.tabela().style.minWidth,'1518px');
  assert.ok(['m1','m2','m3','m4','m5'].every(id=>e.css(e.row(id)).height==='34px'));
- // 1.264px: Técnico 104 e Serviço 112; o Produto leva o resto (400), sem rolar.
- await e.janela(1264);
+ // 1.392px: Técnico 104 e Serviço 112; o Produto leva o resto (400), sem rolar.
+ await e.janela(1392);
  assert.deepEqual(['produto','tecnico','servico'].map(e.largura),['400px','104px','112px']);
- assert.equal(e.tabela().style.minWidth,'1264px');
- // 1366 com o menu (lista 1.034px): a tabela fica com 1.248px e rola para o lado; o Produto não encolhe.
+ assert.equal(e.tabela().style.minWidth,'1392px');
+ // 1366 com o menu (lista 1.034px): a tabela fica com 1.376px e rola para o lado; o Produto não encolhe.
  await e.janela(1034);
  assert.deepEqual(['produto','tecnico','servico'].map(e.largura),['384px','104px','112px']);
- assert.equal(e.tabela().style.minWidth,'1248px');
+ assert.equal(e.tabela().style.minWidth,'1376px');
  assert.match(e.css(d.querySelector('[data-pm-frame]')).overflowX,/auto|scroll/);
- // Volta a 1.390 ao mudar o tamanho da janela: refeitas.
- await e.janela(1390);
- assert.deepEqual(['produto','tecnico','servico'].map(e.largura),['422px','153px','167px']);
+ // Volta a 1.518 ao mudar o tamanho da janela: refeitas.
+ await e.janela(1518);
+ assert.deepEqual(['produto','tecnico','servico'].map(e.largura),['393px','167px','182px']);
  // Técnico e Serviço: o nome inteiro em até 2 linhas na célula.
  const nome=e.cell('m1','Técnico');
  assert.equal(e.css(nome).whiteSpace,'normal');assert.equal(e.css(nome.querySelector('.pm-nome-texto')).webkitLineClamp||'2','2');
  // Coluna escondida no Layout sai da conta: sem o Custo, o Produto ganha os 96px.
  e.menu('layout');e.change(d.querySelector('[data-pm-coluna="custo"]'),false);await settle();
- assert.equal(e.col('custo'),null);assert.equal(e.largura('produto'),`${422+96}px`);
+ assert.equal(e.col('custo'),null);assert.equal(e.largura('produto'),`${393+96}px`);
 });
 
 test('M-694: Excel brings the checked rows or, without, the filtered list (all pages), Pedido marketplace + the Layout columns in screen order; empty cells without "—"; Custo and Valor as numbers; consulta has no Excel',async()=>{
@@ -346,30 +371,32 @@ test('M-694: Excel brings the checked rows or, without, the filtered list (all p
  d.querySelector('[data-pm-excel]').click();await settle();
  assert.match(e.downloads[0],/^manutencao-\d{4}-\d{2}-\d{2}\.xlsx$/);
  const [cab,...linhas]=await planilha(e.blobs[0]);
- assert.deepEqual(cab,['Pedido marketplace','Descrição','Código','Custo','Técnico','Serviço','Valor','Finalizado']);
+ assert.deepEqual(cab,['Pedido marketplace','Data','Descrição','Código','Custo','Técnico','Serviço','Valor','Finalizado']);
  assert.deepEqual(linhas.map(l=>l[0]),['2000018509205724','261028QWSD5BTF','261119P0T83BCG','2000019000000001','261026K38S60YH']);
- assert.deepEqual(linhas[0],['2000018509205724','Uranyx F105 12.64 - Preto','dg010',1720,'Ozarias',undefined,70]);
- assert.deepEqual(linhas[1],['261028QWSD5BTF','Uranyx A17 Pro Max 12.128 - Vermelho','dg023',940,'Bogota',undefined,undefined,'09/12/2026']);
+ assert.deepEqual(linhas[0],['2000018509205724','12/12/2026 19:16','Uranyx F105 12.64 - Preto','dg010',1720,'Ozarias',undefined,70]);
+ assert.deepEqual(linhas[1],['261028QWSD5BTF','07/12/2026 23:30','Uranyx A17 Pro Max 12.128 - Vermelho','dg023',940,'Bogota',undefined,undefined,'09/12/2026']);
+ assert.equal(linhas[4][1],undefined,'sem a entrada: célula vazia');
  assert.ok(!JSON.stringify(linhas).includes('—'));
  // Custo e Valor com o formato de dinheiro (o estilo 2, centralizado = 5), número de verdade.
  const xml=Buffer.from(await e.blobs[0].arrayBuffer()).toString('utf8');
- assert.match(xml,/<c r="D2" s="5"><v>1720<\/v><\/c>/);assert.match(xml,/<c r="G2" s="5"><v>70<\/v><\/c>/);
+ assert.match(xml,/<c r="E2" s="5"><v>1720<\/v><\/c>/);assert.match(xml,/<c r="H2" s="5"><v>70<\/v><\/c>/);
  // Marcados (de qualquer página) e o Layout: sem o Serviço, na ordem da tela.
  e.change(d.querySelector('[data-pm-pick="m5"]'),true);
  e.menu('layout');e.change(d.querySelector('[data-pm-coluna="servico"]'),false);await settle();
  d.querySelector('[data-pm-excel]').click();await settle();
  const [cab2,...so]=await planilha(e.blobs[1]);
- assert.deepEqual(cab2,['Pedido marketplace','Descrição','Código','Custo','Técnico','Valor','Finalizado']);
- assert.deepEqual(so,[['2000019000000001','Liquidificador Turbo 700W','uaf012',89.9,'Ozarias',25,'03/12/2026']]);
+ assert.deepEqual(cab2,['Pedido marketplace','Data','Descrição','Código','Custo','Técnico','Valor','Finalizado']);
+ assert.deepEqual(so,[['2000019000000001','02/12/2026 14:00','Liquidificador Turbo 700W','uaf012',89.9,'Ozarias',25,'03/12/2026']]);
 });
 
 test('M-694: own Layout (own keys, the Pedidos ones untouched): hide a column, "Filtrar" Técnico/Serviço ("—" + names A–Z), Finalizado ("—" + dates ↓), Código (without the tag, no note) and Produto by search, lists by the other filters; Layout full with a filter or a hidden column; bar Plataforma/Contas "(1)" and Data',async()=>{
  const ordem=JSON.stringify(['valor','produto','codigo','custo','tecnico','servico','finalizado']);
  const e=await setup({guardado:{'erp.pedidos2.manutencao.colunas_ordem':ordem}}),d=e.d;await e.entrar();
- assert.deepEqual(e.headers(),['Pedido marketplace','Valor','Descrição','Código','Custo','Técnico','Serviço','Finalizado'],'a ordem guardada (M-466)');
+ // A ordem guardada antes da M-862 não tem a Data: ela entra no lugar dela, logo depois do Pedido marketplace.
+ assert.deepEqual(e.headers(),['Pedido marketplace','Data','Valor','Descrição','Código','Custo','Técnico','Serviço','Finalizado'],'a ordem guardada (M-466)');
  const lay=e.menu('layout');
- assert.deepEqual([...lay.querySelectorAll('[data-pm-layout-linha]')].map(r=>r.dataset.pmLayoutLinha),['valor','produto','codigo','custo','tecnico','servico','finalizado']);
- assert.equal(lay.querySelectorAll('.ordem-alca').length,7);assert.ok(lay.querySelector('[data-pm-ordem-original]'));
+ assert.deepEqual([...lay.querySelectorAll('[data-pm-layout-linha]')].map(r=>r.dataset.pmLayoutLinha),['entrada','valor','produto','codigo','custo','tecnico','servico','finalizado']);
+ assert.equal(lay.querySelectorAll('.ordem-alca').length,8);assert.ok(lay.querySelector('[data-pm-ordem-original]'));
  assert.deepEqual([...lay.querySelectorAll('[data-pm-layout-filtro]')].map(b=>b.dataset.pmLayoutFiltro),['produto','codigo','tecnico','servico','finalizado']);
  const botao=()=>d.querySelector('[data-pm-menu="layout"]');
  assert.ok(!botao().classList.contains('is-filtered'));
@@ -421,7 +448,7 @@ test('M-694 consulta: with erp_pedidos the Manutenção list is read-only — no
  const e=await setup({portao:true,rotas,podeEditar:false,prepara:f=>{f.me=EU_PEDIDOS;}}),d=e.d;
  await settle(12);await e.entrar();
  assert.ok(d.querySelector('[data-pv-manutencao].pv-consulta'));
- assert.deepEqual(e.headers(),['Pedido marketplace','Descrição','Código','Custo','Técnico','Serviço','Valor','Finalizado']);
+ assert.deepEqual(e.headers(),['Pedido marketplace','Data','Descrição','Código','Custo','Técnico','Serviço','Valor','Finalizado']);
  assert.equal(d.querySelector('[data-pm-pick],[data-pm-pick-todos],[data-pm-excel],[data-pm-abrir],[data-pm-valor],[data-pm-finalizar]'),null);
  assert.ok(d.querySelector('[data-pm-menu="layout"]'));
  assert.equal(d.querySelector('[data-pm-bar] ~ .lst-erro')?.textContent||'',''); assert.equal(e.contagem(),'5 pedidos');

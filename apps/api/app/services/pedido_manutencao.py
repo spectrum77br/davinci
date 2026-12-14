@@ -51,6 +51,7 @@ import structlog
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.devolution import CONDICAO_MANUTENCAO, SITUACAO_MANUTENCAO, em_manutencao
 from app.models.pedido_servico import PedidoServico
 from app.services.importacao_estoque import codigo_sem_tag
 from app.services.pedido_transicoes import chave_az
@@ -58,9 +59,6 @@ from app.services.sku_tag_envio import tag_do_sku
 
 logger = structlog.get_logger(__name__)
 
-CONDICAO_MANUTENCAO = "Manutenção"
-# M-838: a peça da parte B (M-834) em Manutenção (`devolutions.peca_situacao_id`).
-SITUACAO_MANUTENCAO = 84677
 # A leitura do Estoque inteiro (o CSV do ERP) não segura a lista mais que isto.
 TIMEOUT_ESTOQUE = 15.0
 # O Valor do conserto: o que cabe num número da tela (99.999.999,99).
@@ -189,10 +187,7 @@ async def centros_das_pecas(session: AsyncSession, skus: Iterable[str]) -> dict[
 def com_o_tecnico(d: Any) -> bool:
     """A peça está em Manutenção (com o técnico): a linha antiga pela condição (sem situação por
     peça); a peça da parte B pela situação dela (84677)."""
-    sit = getattr(d, "peca_situacao_id", None)
-    if sit is not None:
-        return sit == SITUACAO_MANUTENCAO
-    return (getattr(d, "condicao_produto", None) or "").strip() == CONDICAO_MANUTENCAO
+    return em_manutencao(getattr(d, "condicao_produto", None), getattr(d, "peca_situacao_id", None))
 
 
 def na_lista(d: Any) -> bool:

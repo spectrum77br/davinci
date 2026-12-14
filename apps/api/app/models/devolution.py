@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -13,6 +13,8 @@ from sqlalchemy import (
     Numeric,
     SmallInteger,
     Text,
+    event,
+    inspect,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -20,6 +22,17 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
+
+# A peça está em Manutenção (com o técnico): a linha antiga pela condição; a peça lançada pela
+# janela do Pedidos (M-834, `peca_situacao_id`) pela situação dela.
+CONDICAO_MANUTENCAO = "Manutenção"
+SITUACAO_MANUTENCAO = 84677
+
+
+def em_manutencao(condicao: str | None, situacao: int | None) -> bool:
+    if situacao is not None:
+        return situacao == SITUACAO_MANUTENCAO
+    return (condicao or "").strip() == CONDICAO_MANUTENCAO
 
 
 class Devolution(Base, TimestampMixin):
@@ -90,6 +103,13 @@ class Devolution(Base, TimestampMixin):
     # M-695: também o "Finalizar" da subaba Manutenção do Pedidos ("Novo" ou "Usado"; a tela
     # chama o Usado de "Salvado").
     manutencao_destino: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # M-862 (14/12/2026, migration 0648): quando a peça ENTROU em Manutenção (a coluna Data da
+    # subaba Manutenção do Pedidos). Gravado uma vez só, pelo evento no fim deste arquivo (vale
+    # para todo caminho: criar, alterar, o Salvar por peça e a mudança de situação); não muda
+    # depois. As linhas de antes da 0648 ficaram com o `created_at`.
+    manutencao_entrou_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     # M-695 (10/12/2026, migration 0605): quando e quem finalizou a manutenção pela subaba
     # Manutenção do Pedidos (a janela "Finalizar manutenção"). Gravado no MESMO commit que põe a
     # entrada em "conferindo" (a trava "1 finalização"); NULL = não finalizada por lá. Linha
@@ -184,3 +204,31 @@ class Devolution(Base, TimestampMixin):
     )
     peca_chave: Mapped[str | None] = mapped_column(Text, nullable=True)
     peca_bling_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+# --------------------------------------------------------------- M-862: a entrada em Manutenção
+
+
+def _antes(d: Devolution, campo: str) -> object:
+    """O valor do campo antes desta gravação (o de agora, se ele não mudou)."""
+    historia = inspect(d).attrs[campo].history
+    if historia.has_changes():
+        return historia.deleted[0] if historia.deleted else None
+    return getattr(d, campo)
+
+
+@event.listens_for(Devolution, "before_insert")
+@event.listens_for(Devolution, "before_update")
+def _marcar_entrada_em_manutencao(_mapper, _conexao, d: Devolution) -> None:
+    """A data e a hora em que a peça passa a Manutenção, no mesmo commit, uma vez só.
+
+    A linha que já estava em Manutenção sem a data (criada pela versão anterior entre a migração e
+    a troca do programa) fica com o `created_at`, como a carga da 0648."""
+    if d.manutencao_entrou_em is not None:
+        return
+    if not em_manutencao(d.condicao_produto, d.peca_situacao_id):
+        return
+    ja_estava = inspect(d).persistent and em_manutencao(
+        _antes(d, "condicao_produto"), _antes(d, "peca_situacao_id")
+    )
+    d.manutencao_entrou_em = (d.created_at if ja_estava else None) or datetime.now(UTC)

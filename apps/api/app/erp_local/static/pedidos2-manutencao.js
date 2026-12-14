@@ -34,18 +34,20 @@ const PM_FIN_ESTOQUE_FORA='Não foi possível ler o Estoque agora: tente de novo
 // mostra a Descrição do produto no cadastro do Estoque, que o servidor acha pelo número do código (sem cadastro, o
 // texto escrito na Devolução).
 const PM_SERV_TRAVADO='Peça já finalizada: os serviços não mudam mais.';
-const pmColunas=[['produto','Descrição'],['codigo','Código'],['custo','Custo'],['tecnico','Técnico'],['servico','Serviço'],['valor','Valor'],['finalizado','Finalizado']].map(([key,label])=>({key,label}));
+// M-862 (14/12/2026): a coluna Data, logo depois do Pedido marketplace, é quando a peça ENTROU em Manutenção (dd/mm/aaaa
+// hh:mm, horário de São Paulo); o filtro Data da barra e a ordem da lista seguem pelo dia da venda.
+const pmColunas=[['entrada','Data'],['produto','Descrição'],['codigo','Código'],['custo','Custo'],['tecnico','Técnico'],['servico','Serviço'],['valor','Valor'],['finalizado','Finalizado']].map(([key,label])=>({key,label}));
 const PM_DIREITA=new Set(['custo','valor']);
 const PM_FILTRAVEIS=['produto','codigo','tecnico','servico','finalizado'];
 // M-703 item 3 (troca o item 9 da M-694): caixinha 34; Pedido marketplace 214; Código 120; Custo e Valor 96
-// (a .pv-col-total da Pedidos); Finalizado 88; Técnico 104 e Serviço 112, ou 11% e 12% da lista quando, com eles
-// assim, o Produto ainda cabe com o maior nome: lista ≥ (fixas + maior nome) / 0,77 (≈ 1.340px em 09/12). O
+// (a .pv-col-total da Pedidos); Data 128 (M-862); Finalizado 88; Técnico 104 e Serviço 112, ou 11% e 12% da lista quando, com eles
+// assim, o Produto ainda cabe com o maior nome: lista ≥ (fixas + maior nome) / 0,77 (≈ 1.510px com a Data). O
 // Produto leva o resto, nunca menos que o maior nome (descLargura, a medida da coluna Produtos da Pedidos; mín.
-// 130). Não cabe (1366 com o menu: lista 1.034px, tabela 1.248px): a tabela rola para o lado, sem espremer nem
+// 130). Não cabe (1366 com o menu: lista 1.034px, tabela 1.376px): a tabela rola para o lado, sem espremer nem
 // quebrar o nome. Refeitas ao mudar o tamanho da janela (pmLarguras no resize).
 const PM_PICK=34,PM_PEDIDO=214,PM_PRODUTO_MIN=130;
-const PM_FIXAS={codigo:120,custo:96,valor:96,finalizado:88},PM_PX={tecnico:104,servico:112},PM_PCT={tecnico:.11,servico:.12};
-const PM_COL={produto:'pm-col-produto',codigo:'pm-col-codigo',custo:'pv-col-total',tecnico:'pm-col-tecnico',servico:'pm-col-servico',valor:'pv-col-total',finalizado:'pm-col-finalizado'};
+const PM_FIXAS={entrada:128,codigo:120,custo:96,valor:96,finalizado:88},PM_PX={tecnico:104,servico:112},PM_PCT={tecnico:.11,servico:.12};
+const PM_COL={entrada:'pm-col-entrada',produto:'pm-col-produto',codigo:'pm-col-codigo',custo:'pv-col-total',tecnico:'pm-col-tecnico',servico:'pm-col-servico',valor:'pv-col-total',finalizado:'pm-col-finalizado'};
 
 // ─── Estado ──────────────────────────────────────────────────────────────────────────────────────
 let pm={estado:'',itens:[],tecnicos:[],servicos:[],estoqueLido:true,podeEditar:false,erro:'',seq:0};
@@ -208,18 +210,19 @@ function pmServicosDica(i){
  return (Array.isArray(i.servicos)?i.servicos:[]).filter(x=>x&&x.nome).map(x=>`${x.nome}: R$ ${pvMoney(x.valor)}${x.maximo===null||x.maximo===undefined?'':` · máx. R$ ${pvMoney(x.maximo)}`}`).join('\n');
 }
 function pmValorCelula(i){return `<td class="pv-right pm-valor"${pvTip(pmServicosDica(i))}>${pvMoney(i.valor)}</td>`;}
-// Finalizado (M-695): a data em que a peça voltou (dica: o resumo, "Resolvido em 09/12/2026. dg010 voltou Novo ao
+// Finalizado (M-695): a data em que a peça voltou (M-862: só dd/mm na célula, "09/12"; a dica diz a data inteira: o resumo, "Resolvido em 09/12/2026. dg010 voltou Novo ao
 // armazém pi"); pendente, o botão "Finalizar" de 24px (só quem grava, e só com pode_finalizar do DaVinci: não com
 // a entrada em conferência); sem ele, "—". Finalizado aqui com a entrada ainda pendente (Resolvido e data só no fim):
 // "—" com a dica do DaVinci ("Finalizado em 10/12/2026. A entrada no estoque está sendo conferida.").
 function pmFinalizadoCelula(i){
  // M-838: o z ou a entrada não terminou: o botão abre a janela com o Tentar de novo.
  if(pmEdita()&&i.tentar_de_novo===true)return `<td class="pm-finalizado is-botao"${pvTip(i.finalizado_resumo)}><button type="button" class="pm-fin-botao" data-pm-finalizar="${esc(i.id)}" title="${esc(PM_FIN_TENTAR_DICA)}">Finalizar</button></td>`;
- if(i.finalizado)return `<td class="pm-finalizado"${pvTip(i.finalizado_resumo)}>${esc(pmDia(i.finalizado))}</td>`;
+ if(i.finalizado)return `<td class="pm-finalizado"${pvTip(i.finalizado_resumo||`Finalizado em ${pmDia(i.finalizado)}`)}>${esc(pmDia(i.finalizado).slice(0,5))}</td>`;
  if(pmEdita()&&i.pode_finalizar===true)return `<td class="pm-finalizado is-botao"><button type="button" class="pm-fin-botao" data-pm-finalizar="${esc(i.id)}" title="${esc(PM_FIN_DICA)}">Finalizar</button></td>`;
  return `<td class="pm-finalizado"${pvTip(i.finalizado_resumo)}>${pvDash}</td>`;
 }
 function pmCelula(k,i){
+ if(k==='entrada')return `<td class="pm-entrada">${esc(pvDiaAnoHora(i.entrada)||pvDash)}</td>`;
  // Produto (M-703 item 1): um produto por linha, numa linha só, sem quebrar e sem "…" (como os Produtos da Pedidos).
  if(k==='produto')return `<td class="pm-produto desc-inteira"><span class="pv-linha">${esc(i.produto||pvDash)}</span></td>`;
  // Código: sempre sem a tag de envio (o DaVinci manda assim: dg053, dg023+a004), sem dica de armazém.
@@ -422,16 +425,17 @@ async function pmServGravar(){
 
 // ─── Excel ───────────────────────────────────────────────────────────────────────────────────────
 // Os marcados ou, sem marcados, a lista filtrada (todas as páginas); Pedido marketplace e as colunas do Layout, na
-// ordem da tela. Vazio é célula vazia (sem "—"); Custo e Valor são número (1.234,56 no Excel).
+// ordem da tela. Vazio é célula vazia (sem "—"); Custo e Valor são número (1.234,56 no Excel). Data com a hora, como na
+// tela (M-862); Finalizado com o ano (a planilha não tem a dica da célula).
 function pmExcel(){
  if(!pmMarca()||pmExcelOcupado)return;
  const filtrados=pmFiltrados(),linhas=pmPicks.size?filtrados.filter(i=>pmPicks.has(i.id)).concat(pm.itens.filter(i=>pmPicks.has(i.id)&&!filtrados.includes(i))):filtrados;
  if(!linhas.length){message('Nada para baixar: nenhum pedido com estes filtros.',true);return;}
  const cols=pmVisiveis(),num=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
- const valor=(k,i)=>k==='custo'?num(i.custo):k==='valor'?num(i.valor):k==='finalizado'?pmDia(i.finalizado)||null:(k==='produto'?i.produto:k==='codigo'?i.codigo:k==='tecnico'?i.tecnico:i.servico)||null;
+ const valor=(k,i)=>k==='entrada'?pvDiaAnoHora(i.entrada)||null:k==='custo'?num(i.custo):k==='valor'?num(i.valor):k==='finalizado'?pmDia(i.finalizado)||null:(k==='produto'?i.produto:k==='codigo'?i.codigo:k==='tecnico'?i.tecnico:i.servico)||null;
  const cabeca=['Pedido marketplace',...cols.map(c=>c.label)];
  const corpo=linhas.map(i=>[i.pedido_marketplace||null,...cols.map(c=>valor(c.key,i))]);
- const larguras={produto:60,codigo:14,custo:12,tecnico:18,servico:20,valor:12,finalizado:12};
+ const larguras={entrada:18,produto:60,codigo:14,custo:12,tecnico:18,servico:20,valor:12,finalizado:12};
  pmExcelOcupado=true;
  try{
   xlsxDownload(`manutencao-${localDay()}.xlsx`,xlsxWorkbook('Manutenção',cabeca,corpo,{widths:[22,...cols.map(c=>larguras[c.key])],money:cabeca.flatMap((t,n)=>n&&PM_DIREITA.has(cols[n-1].key)?[n]:[]),left:[0,...cols.flatMap((c,n)=>['produto','tecnico','servico'].includes(c.key)?[n+1]:[])]}));

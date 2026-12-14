@@ -44,12 +44,16 @@ armazém ativo do mesmo número, Salvado num z sem kits) pelo caminho da Devolu�
 lançamento; as regras e a ordem das gravações estão em services/manutencao_finalizar.py. As duas
 rotas são de gravação (`require_erp_pedidos`): o de consulta recebe 403 até na prévia. A lista
 ganha `finalizado_resumo` (a dica da coluna Finalizado), `pode_finalizar` e `estoque_status`.
+
+M-862 (14/12/2026): cada item leva `entrada` (ISO com o fuso), a data e a hora em que a peça entrou
+em Manutenção (`devolutions.manutencao_entrou_em`, gravada uma vez pelo modelo): a coluna Data da
+tela. `data` continua sendo o dia da venda (o filtro Data da barra e a ordem da lista).
 """
 
 from __future__ import annotations
 
 import math
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -102,6 +106,15 @@ def _dia(v: datetime | None) -> str | None:
     if v.tzinfo is None:
         return v.date().isoformat()
     return v.astimezone(_BRT).date().isoformat()
+
+
+def _entrada(d: Devolution) -> str | None:
+    """A data e a hora em que a peça entrou em Manutenção (M-862), em ISO com o fuso de Brasília;
+    a linha criada na hora da troca do programa, ainda sem a data, o dia do lançamento."""
+    v = d.manutencao_entrou_em or d.created_at
+    if v is None:
+        return None
+    return (v if v.tzinfo else v.replace(tzinfo=UTC)).astimezone(_BRT).isoformat()
 
 
 def _codigo_plataforma(marketplace: Any, conta: str, cadastro: list[dict]) -> str | None:
@@ -231,7 +244,10 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
                 "plataforma": nome_da_plataforma(plataforma, cadastro) if plataforma else None,
                 "plataforma_codigo": plataforma,
                 "conta": conta or _txt(p.get("apelido")) or None,
+                # O dia da VENDA (o filtro Data da barra e a ordem da lista).
                 "data": _dia(p.get("data")),
+                # M-862: quando a peça entrou em Manutenção (a coluna Data), com o fuso.
+                "entrada": _entrada(d),
                 # M-784: a Descrição do cadastro do Estoque (pelo número do código); sem cadastro,
                 # o texto escrito na Devolução.
                 "produto": pm.descricao_do_estoque(d.sku, estoque, tags)

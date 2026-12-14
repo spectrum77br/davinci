@@ -427,6 +427,9 @@ async def test_shopee_kit_manutencao_resolvido_perdimento(cena, client, db):
     linhas = {dp.codigo_da_linha(r_, TAGS): r_ for r_ in await _linhas(db, numero)}
     dg060, a003, a004 = linhas["dg060"], linhas["a003"], linhas["a004"]
     assert dg060.peca_situacao_id == dp.MANUTENCAO and dg060.peca_fabrica is False
+    # M-862: o Salvar grava a entrada em Manutenção só na peça que foi para lá.
+    assert dg060.manutencao_entrou_em is not None
+    assert a003.manutencao_entrou_em is None and a004.manutencao_entrou_em is None
     assert dg060.custo_manutencao == 45.0 and dg060.servico == "Limpeza, Troca de película"
     assert dg060.peca_valor_cobrar == Decimal("45.00")
     assert dg060.condicao_produto is None and dg060.motivo_devolucao is None

@@ -125,13 +125,13 @@ async function setup(opts={}){
  return e;
 }
 
-test('M-838: Finalizado is the last column — pending shows the 24px "Finalizar" button with the new hint; finalized shows dd/mm/aaaa with the summary; the entry whose z or entrada did not finish shows the button again with the "Tentar de novo" hint; no button without pode_finalizar, without write access and in consulta',async()=>{
+test('M-838: Finalizado is the last column — pending shows the 24px "Finalizar" button with the new hint; finalized shows dd/mm (M-862) with the summary; the entry whose z or entrada did not finish shows the button again with the "Tentar de novo" hint; no button without pode_finalizar, without write access and in consulta',async()=>{
  const e=await setup();await e.entrar();
  assert.equal(e.headers().at(-1),'Finalizado');
  const b=e.botao('m1');
  assert.deepEqual([b.textContent,b.getAttribute('title'),b.type],['Finalizar',DICA,'button']);
  assert.deepEqual([e.css(b).height,e.css(b).backgroundColor],['24px','rgb(255, 255, 255)']);
- assert.deepEqual([e.texto('m2','Finalizado'),e.cell('m2','Finalizado').getAttribute('title')],['09/12/2026','Resolvido em 09/12/2026. dg023 voltou Novo ao armazém sp']);
+ assert.deepEqual([e.texto('m2','Finalizado'),e.cell('m2','Finalizado').getAttribute('title')],['09/12','Resolvido em 09/12/2026. dg023 voltou Novo ao armazém sp']);
  assert.equal(e.botao('m2'),null);
  const t=await setup({manutencao:MANUTENCAO_M695.map(i=>i.id==='m1'?{...i,tentar_de_novo:true,pode_finalizar:true,finalizado:null,finalizado_resumo:PENDENTE,estoque_status:'falhou'}:i)});await t.entrar();
  assert.deepEqual([t.botao('m1').textContent,t.botao('m1').getAttribute('title'),t.cell('m1','Finalizado').getAttribute('title')],['Finalizar',DICA_TENTAR,PENDENTE]);
@@ -194,7 +194,7 @@ test('M-838: Finalizar sends only the armazém and the fields (no condition), cl
  assert.equal(e.janela(),null);
  assert.equal(e.notice(),MSG_OK);
  assert.ok(!e.d.getElementById('notice').classList.contains('error'));
- assert.deepEqual([e.texto('m1','Finalizado'),e.cell('m1','Finalizado').getAttribute('title')],['10/12/2026','Resolvido em 10/12/2026. z2845 criado (Salvado) · entrada no armazém sp']);
+ assert.deepEqual([e.texto('m1','Finalizado'),e.cell('m1','Finalizado').getAttribute('title')],['10/12','Resolvido em 10/12/2026. z2845 criado (Salvado) · entrada no armazém sp']);
  assert.equal(e.botao('m1'),null);
  // Já z (z0399): o texto diz que cria o z2845, com as 2 unidades.
  await e.abrir('m7');
@@ -214,7 +214,7 @@ test('Conferência no ar 14/12: the chamado (parte C) in error on Finalizar — 
  assert.equal(e.janela(),null);
  assert.equal(e.notice(),`${MSG_OK} ${FALHOU}`);
  assert.ok(e.d.getElementById('notice').classList.contains('error'));
- assert.equal(e.texto('m1','Finalizado'),'10/12/2026');
+ assert.equal(e.texto('m1','Finalizado'),'10/12');
 });
 
 test('M-838: the z asks the missing fields (list as single-choice caixinhas, text as field) under "Para criar o z2845, falta preencher:"; Finalizar only with the armazém and all answered; 422 faltam_campos shows the message and the new field, keeping the answers',async()=>{
@@ -261,7 +261,7 @@ test('M-838: the z or the entrada did not finish — the window stays, read agai
  e.ir().click();await settle();
  assert.deepEqual(e.posts('m1').at(-1).body,{armazem:null,campos:{}});
  assert.equal(e.janela(),null);assert.equal(e.notice(),MSG_OK);
- assert.deepEqual([e.texto('m1','Finalizado'),e.botao('m1')],['10/12/2026',null]);
+ assert.deepEqual([e.texto('m1','Finalizado'),e.botao('m1')],['10/12',null]);
 });
 
 test('M-838: sending — "Finalizando…", a 2nd click does not send again, Esc/×/Cancelar/backdrop do not close while sending; no answer keeps the window with the message and the retry goes with the SAME Idempotency-Key; another window, another key',async()=>{
