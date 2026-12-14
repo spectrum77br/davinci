@@ -80,6 +80,9 @@ export type TelaZap = {
   apps: AppZap[]
   contas: ContaZap[]
   numeros: NumeroZap[]
+  // M-858 (M-855): os 36 telefones do Cadastros › Contas › Celular (a tabela de Cadastros › Atendimento ›
+  // Zap). Aqui em Apps da Meta continuam só os `numeros` (os 23 da Meta). Servidor de antes: não vem.
+  linhas?: LinhaZap[]
   alertas: AlertaZap[]
   eventos_parados: { total: number; por_resultado: Record<string, number> }
 }
@@ -207,6 +210,7 @@ export const CAMPO_SEGREDO = {
 </script>
 
 <script setup lang="ts">
+import { linhaDoNumero, type LinhaZap } from '~/components/ZapContaMenu.vue'
 import { Check, Copy, Eye, EyeOff, KeyRound, Loader2, OctagonPause, Plug, Plus, RefreshCw, RotateCcw, Search, ShieldCheck, TriangleAlert, X } from 'lucide-vue-next'
 import { erroDaApi, fmtDataHora, haQuanto, useRelogio } from '~/components/AtendimentoPlataforma.vue'
 
@@ -295,13 +299,24 @@ const salvando = ref(false)
 const appForm = reactive({ nome: 'DaVinci Zap', app_id: '', teste: false })
 const contaForm = reactive({ waba_id: '', business_id: '' })
 const motivoChave = ref<'rotina' | 'vazou'>('rotina')
-const numeroForm = reactive({ nome_na_barra: '', caso_migracao: '' as string, teto_dia: '' as string | number, destinos: '', observacao: '', apagarPin: false })
+// M-858: o nome (Conta) não passa mais por aqui: é escolhido no menu de bolinhas, que grava na hora
+// (PATCH …/numeros/{id}/nome) — o Salvar desta janela não manda o nome_na_barra.
+const numeroForm = reactive({ caso_migracao: '' as string, teto_dia: '' as string | number, destinos: '', observacao: '', apagarPin: false })
+// A linha do número (para o menu): a de `linhas` ligada a ele ou, sem ela, a que sai do próprio número.
+const linhaDoModal = ref<LinhaZap | null>(null)
+function linhaDe(n: NumeroZap): LinhaZap {
+  return (tela.value?.linhas || []).find((l) => l.numero_ref === n.id) || linhaDoNumero(n)
+}
+function aoGravarNome(nova: LinhaZap | null) {
+  if (nova && linhaDoModal.value && nova.id === linhaDoModal.value.id) linhaDoModal.value = { ...linhaDoModal.value, ...nova }
+  void carregar()
+}
 
 function abrir(m: Modal) {
   zerarSegredos()
   modalErro.value = null
   if (m.tipo === 'numero') {
-    numeroForm.nome_na_barra = m.numero.nome_na_barra || ''
+    linhaDoModal.value = linhaDe(m.numero)
     numeroForm.caso_migracao = m.numero.caso_migracao || ''
     numeroForm.teto_dia = m.numero.teto_dia ?? ''
     numeroForm.destinos = (m.numero.destinos_teste || []).join(', ')
@@ -593,7 +608,6 @@ async function salvarNumero() {
   const m = modal.value
   if (m?.tipo !== 'numero') return
   const corpo: Record<string, unknown> = {
-    nome_na_barra: numeroForm.nome_na_barra.trim() || null,
     caso_migracao: numeroForm.caso_migracao || null,
     teto_dia: numeroForm.teto_dia === '' ? null : Number(numeroForm.teto_dia),
     destinos_teste: celularesDeTeste(numeroForm.destinos),
@@ -962,9 +976,10 @@ defineExpose({ carregar, testar, mexe, ocupado, carregando })
         </template>
         <template v-else-if="modal.tipo === 'numero'">
           <p class="text-[11px] text-muted-foreground">{{ modal.numero.display_phone_number }} · {{ nomeDoNumero(modal.numero) }}</p>
-          <label class="block text-xs">Nome na barra
-            <Input v-model="numeroForm.nome_na_barra" class="mt-1" maxlength="120" placeholder="ex.: Charlots · WhatsApp" />
-          </label>
+          <!-- M-858: a Conta não se digita: mostra o nome e abre as mesmas bolinhas da tabela (grava na hora). -->
+          <div class="block text-xs" data-campo="conta-do-numero">Conta (o nome do número no DaVinci)
+            <ZapContaMenu v-if="linhaDoModal" :linha="linhaDoModal" :pode-editar="mexe" como-campo @gravou="aoGravarNome" />
+          </div>
           <label class="block text-xs">Caso da migração (o roteiro do dia da troca)
             <select v-model="numeroForm.caso_migracao" class="mt-1 h-9 w-full rounded-md border bg-background px-2 text-xs">
               <option value="">ainda não sei</option>

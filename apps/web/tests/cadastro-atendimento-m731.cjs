@@ -396,7 +396,8 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
     assert.deepEqual(compileTemplate({ source: descriptor.template.content, filename: 'z.vue', id: 'atend-zap', compilerOptions: { bindingMetadata: script.bindings } }).errors, [])
     assert.match(setupSrc, /definePageMeta\(\{\s*path: '\/cadastros\/atendimento-zap',\s*middleware: \['atendimento', 'admin'\],\s*\}\)/, 'só administrador, como hoje')
     const rotulos = [...setupSrc.matchAll(/\{ chave: '([a-z_]+)', rotulo: '([^']+)' \}/g)].map((m) => m[2])
-    assert.deepEqual(rotulos, ['Plataforma', 'Conta', 'Número', 'Conexão', 'Última leitura', 'Erro', 'Respostas no mês', 'Envio', 'Testar conexão'])
+    // M-858 (Prévia 152): + Símbolo, logo depois da caixinha (o resto em tests/zap-36-numeros-m858.cjs).
+    assert.deepEqual(rotulos, ['Símbolo', 'Plataforma', 'Conta', 'Número', 'Conexão', 'Última leitura', 'Erro', 'Respostas no mês', 'Envio', 'Testar conexão'])
     // Plataforma e Conta do canal do número; Conexão/Envio Ativado/Desativado; a última leitura em horas.
     assert.match(setupSrc, /const canalDe = \(n: NumeroZap\) => \(n\.canal_id \? canais\.value\.find\(\(c\) => c\.id === n\.canal_id\) : undefined\)/)
     assert.match(setupSrc, /case 'conexao': return conexaoTexto\(n\.conexao\?\.codigo\)/)

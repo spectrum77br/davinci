@@ -23,9 +23,25 @@
 // números" → "Cadastrar este número"). A LIXEIRA fica DESLIGADA, com a explicação: não há rota de
 // apagar número (o banco não deixa apagar o número com conversas); parar é Pausar ou a etapa
 // Desligado. Ficou como pergunta ao Eduardo.
+// M-858 (Prévia 152, 13/12/2026): "Se ele representar um número, ele deve aparecer." As linhas são os 36
+// telefones do Cadastros › Contas › Celular (`linhas` do GET, M-855; servidor de antes: os `numeros`). Os
+// 13 sem ligação com a Meta: Plataforma WhatsApp e Conexão, Última leitura, Erro, Respostas no mês, Envio
+// e Testar conexão "—" (sem botão); as colunas da Meta dos 23 vêm do número (`numero_ref` → `numeros`).
+// - Símbolo, logo depois da caixinha: a peça SimboloTrocarTirar (a coluna Símbolo do cadastro
+//   Plataforma, M-783), 22×22. Sem imagem própria: o símbolo do WhatsApp do cadastro Plataforma +
+//   "Trocar"; com imagem própria, + "Tirar" (volta ao WhatsApp). Número de marca (sac_fone da marca): o
+//   logo da marca + "Trocar", sem Tirar, e esse Trocar grava o LOGO DA MARCA (o da Marcas x sites).
+//   Entra no Layout; no Excel não.
+// - Conta = o nome do número no DaVinci, minúsculo; sem nome, "—" cinza (nunca o nome da Meta nem o
+//   telefone). O clique abre o menu de bolinhas (components/ZapContaMenu.vue): as contas que usam o
+//   número no Celular, a de outro número apagada ("· já usado no final 3440"); grava na hora.
+// - A–Z pelo nome; sem nome no fim, pelo número. Contador "36 números · 0 selecionados".
+// - Trocar, Tirar e o menu da Conta: só quem mexe no Zap (o mesmo do Testar e do + Incluir). Nada vai à
+//   Meta (a foto do perfil é a M-861, com chave própria). A lixeira continua desligada, como antes.
 import { computed, nextTick, reactive, ref } from 'vue'
 import { AlertCircle, Download, Loader2, PlugZap, Plus, RefreshCw, Search } from 'lucide-vue-next'
 import { notaDaPausa, respostasTexto, type NumeroZap, type TelaZap } from '~/components/AtendimentoZapNumeros.vue'
+import { DICA_TROCAR_NUMERO, LOGO_DA_MARCA, ROTAS_LINHA, linhasDaTela, nomeDaConta, type LinhaZap } from '~/components/ZapContaMenu.vue'
 import { comoLista, erroDaApi, fmtDataHora, plataformaInfo, useRelogio, type Canal } from '~/components/AtendimentoPlataforma.vue'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { useSelecaoLote } from '~/composables/useSelecaoLote'
@@ -54,8 +70,9 @@ useAjuda({
   ],
 })
 
-type ChaveColuna = 'plataforma' | 'conta' | 'numero' | 'conexao' | 'ultima_leitura' | 'erro' | 'respostas' | 'envio' | 'testar'
+type ChaveColuna = 'simbolo' | 'plataforma' | 'conta' | 'numero' | 'conexao' | 'ultima_leitura' | 'erro' | 'respostas' | 'envio' | 'testar'
 const COLUNAS: ReadonlyArray<{ chave: ChaveColuna; rotulo: string }> = [
+  { chave: 'simbolo', rotulo: 'Símbolo' },
   { chave: 'plataforma', rotulo: 'Plataforma' },
   { chave: 'conta', rotulo: 'Conta' },
   { chave: 'numero', rotulo: 'Número' },
@@ -66,6 +83,8 @@ const COLUNAS: ReadonlyArray<{ chave: ChaveColuna; rotulo: string }> = [
   { chave: 'envio', rotulo: 'Envio' },
   { chave: 'testar', rotulo: 'Testar conexão' },
 ]
+// Colunas sem texto: fora do "Filtrar" e do Excel.
+const SEM_TEXTO: ReadonlyArray<ChaveColuna> = ['simbolo', 'testar']
 const DICA_LIXEIRA = 'Desligada por enquanto: ainda não existe como tirar um número do cadastro (o banco não deixa apagar o número que tem conversas). Para parar, use Pausar envio ou a etapa Desligado em Apps da Meta. O Eduardo decide como deve ser.'
 const DICA_INCLUIR = 'Abre Apps da Meta: número novo se cadastra pela conta do WhatsApp ("Procurar números" → "Cadastrar este número").'
 
@@ -106,19 +125,31 @@ const carregando = computed(() => carregandoCanais.value || !!zap.value?.carrega
 
 const canalDe = (n: NumeroZap) => (n.canal_id ? canais.value.find((c) => c.id === n.canal_id) : undefined)
 const nomePlataforma = (codigo: string | null | undefined) => (codigo ? plataformaInfo(codigo).nome : '')
+// M-858: as linhas (os 36) e, de cada uma, o número da Meta (só os 23: `numero_ref`).
+const linhas = computed(() => linhasDaTela(tela.value))
+const numeroDe = (l: LinhaZap): NumeroZap | undefined =>
+  (l.numero_ref ? (tela.value?.numeros || []).find((n) => n.id === l.numero_ref) : undefined)
 
-function textoDaCelula(n: NumeroZap, coluna: ChaveColuna): string {
+function textoDaCelula(l: LinhaZap, coluna: ChaveColuna): string {
+  const n = numeroDe(l)
   switch (coluna) {
-    case 'plataforma': return nomePlataforma(canalDe(n)?.plataforma)
-    case 'conta': return canalDe(n)?.conta || ''
-    case 'numero': return n.display_phone_number || ''
+    case 'simbolo': return ''
+    // Os 13 sem Meta: WhatsApp. Os 23: a plataforma da caixa do número, como antes.
+    case 'plataforma': return n ? nomePlataforma(canalDe(n)?.plataforma) : plataformaInfo('whatsapp').nome
+    case 'conta': return nomeDaConta(l)
+    case 'numero': return l.display_phone_number || n?.display_phone_number || ''
+    case 'testar': return ''
+  }
+  // As colunas da Meta: "—" nos números sem ligação.
+  if (!n) return ''
+  switch (coluna) {
     case 'conexao': return conexaoTexto(n.conexao?.codigo)
     case 'ultima_leitura': return horasDesde(n.ultimo_recebido_em, agora.value)
     case 'erro': return erroDoNumeroEmAberto(n) ? resumoDoErro(n.ultimo_erro) : ''
     case 'respostas': return (n.respostas_mes ?? 0).toLocaleString('pt-BR')
     case 'envio': return ativadoTexto(n.envio_ligado)
-    case 'testar': return ''
   }
+  return ''
 }
 // O erro do número só está EM ABERTO com a Conexão desativada (a saúde de hoje — zap_saude.conexao —,
 // não a data da última mensagem: a mesma régua de Contas, conferida na tela logada em 10/12/2026). Com a
@@ -127,9 +158,11 @@ const erroDoNumeroEmAberto = (n: NumeroZap) =>
   !CONEXAO_ATIVADA.includes(String(n.conexao?.codigo ?? '')) && !!String(n.ultimo_erro ?? '').trim()
 const dicaDoErroDoNumero = (n: NumeroZap) =>
   dicaDoErro({ ultimo_erro: n.ultimo_erro, ultimo_erro_em: n.ultimo_erro_em, ultimo_ok_em: n.ultimo_recebido_em }, erroDoNumeroEmAberto(n), agora.value)
-function tituloDaCelula(n: NumeroZap, coluna: ChaveColuna): string | undefined {
+function tituloDaCelula(l: LinhaZap, coluna: ChaveColuna): string | undefined {
+  const n = numeroDe(l)
+  if (!n) return coluna === 'conexao' ? 'Sem ligação com a Meta: o número só está no Cadastros › Contas › Celular.' : undefined
   switch (coluna) {
-    case 'numero': return n.nome_na_barra || n.verified_name || undefined
+    case 'numero': return n.verified_name || undefined
     case 'conexao': return n.conexao?.frase || undefined
     case 'ultima_leitura': return n.ultimo_recebido_em ? fmtDataHora(n.ultimo_recebido_em) : undefined
     case 'erro': return dicaDoErroDoNumero(n) || undefined
@@ -139,12 +172,16 @@ function tituloDaCelula(n: NumeroZap, coluna: ChaveColuna): string | undefined {
   }
 }
 
+// M-858: A–Z pelo nome (pt-BR); sem nome no fim, pelo número.
 const AZ = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' })
-const todos = computed(() => [...(tela.value?.numeros || [])].sort((a, b) =>
-  AZ.compare(textoDaCelula(a, 'plataforma'), textoDaCelula(b, 'plataforma'))
-  || AZ.compare(textoDaCelula(a, 'conta'), textoDaCelula(b, 'conta'))
-  || AZ.compare(a.display_phone_number || '', b.display_phone_number || '')
-  || AZ.compare(a.id, b.id)))
+const todos = computed(() => [...linhas.value].sort((a, b) => {
+  const na = nomeDaConta(a)
+  const nb = nomeDaConta(b)
+  if (!!na !== !!nb) return na ? -1 : 1
+  return AZ.compare(na, nb)
+    || AZ.compare(a.telefone || a.display_phone_number || '', b.telefone || b.display_phone_number || '')
+    || AZ.compare(a.id, b.id)
+}))
 
 // ── colunas (Layout) ─────────────────────────────────────────────────────────
 const CHAVE_OCULTAS = 'cadastros.atendimento.zap.colunasOcultas'
@@ -169,20 +206,22 @@ onMounted(() => {
 const busca = ref('')
 const filtros = reactive<Record<string, string[]>>({})
 const opcoes = computed(() => Object.fromEntries(
-  COLUNAS.map((c) => [c.chave, c.chave === 'testar' ? [] : opcoesDeNomes(todos.value.map((n) => textoDaCelula(n, c.chave)))]),
+  COLUNAS.map((c) => [c.chave, SEM_TEXTO.includes(c.chave) ? [] : opcoesDeNomes(todos.value.map((l) => textoDaCelula(l, c.chave)))]),
 ) as Record<string, OpcaoFiltro[]>)
 function filtrar(coluna: string, desmarcados: string[]) {
   filtros[coluna] = desmarcados
 }
-const visiveis = computed(() => todos.value.filter((n) =>
-  passaBusca([n.display_phone_number, n.display_phone_number?.replace(/\D/g, ''), n.nome_na_barra, n.verified_name, canalDe(n)?.conta], busca.value)
-  && COLUNAS.every((col) => col.chave === 'testar' || passaCaixas(chaveNome(textoDaCelula(n, col.chave)), filtros[col.chave], opcoes.value[col.chave] ?? []))))
+const visiveis = computed(() => todos.value.filter((l) => {
+  const n = numeroDe(l)
+  return passaBusca([l.display_phone_number, l.telefone, l.display_phone_number?.replace(/\D/g, ''), nomeDaConta(l), n?.verified_name, n ? canalDe(n)?.conta : ''], busca.value)
+    && COLUNAS.every((col) => SEM_TEXTO.includes(col.chave) || passaCaixas(chaveNome(textoDaCelula(l, col.chave)), filtros[col.chave], opcoes.value[col.chave] ?? []))
+}))
 
 // ── seleção (a peça da M-550) com a lixeira desligada ────────────────────────
-const selecao = useSelecaoLote<NumeroZap>({
+const selecao = useSelecaoLote<LinhaZap>({
   itens: visiveis,
-  idDe: (n) => n.id,
-  nomeDe: (n) => n.display_phone_number || n.id,
+  idDe: (l) => l.id,
+  nomeDe: (l) => l.display_phone_number || l.id,
   singular: 'número',
   plural: 'números',
   genero: 'o',
@@ -201,10 +240,58 @@ function atualizar() {
   return zap.value?.carregar()
 }
 
+// ── Símbolo e Conta (M-858): gravam na hora pelas rotas da M-855 ──────────────
+// Quem mexe no Zap (o mesmo do Testar e do + Incluir) vê Trocar, Tirar e o menu da Conta.
+const podeMexer = computed(() => !!zap.value?.mexe)
+const erroLinha = ref<string | null>(null)
+const imagemOcupada = ref(false)
+// A peça de cada linha: o número comum guarda o símbolo dele; o número de marca mostra o logo da marca
+// e o Trocar grava esse logo (sem Tirar).
+function simboloDaLinha(l: LinhaZap) {
+  if (l.marca) {
+    return {
+      src: l.marca.logo_url,
+      proprio: false,
+      podeTirar: false,
+      rota: ROTAS_LINHA.logoDaMarca(l.marca.id),
+      fundo: l.marca.logo_fundo ?? null,
+      ...LOGO_DA_MARCA,
+      rotulo: `o logo da marca ${l.marca.nome} (número ${l.display_phone_number})`,
+    }
+  }
+  return {
+    src: l.simbolo,
+    proprio: !!l.simbolo,
+    podeTirar: true,
+    rota: ROTAS_LINHA.simbolo(l.id),
+    fundo: null,
+    rotulo: `o símbolo do número ${l.display_phone_number}`,
+  }
+}
+// A linha que o servidor devolveu entra na hora (a lista se reordena) e a tela relê tudo.
+function aoGravarLinha(nova: unknown) {
+  erroLinha.value = null
+  const l = nova as LinhaZap | null
+  if (l && typeof l === 'object' && l.id && tela.value && Array.isArray(tela.value.linhas)) {
+    tela.value = { ...tela.value, linhas: tela.value.linhas.map((x) => (x.id === l.id ? { ...x, ...l } : x)) }
+  }
+  return zap.value?.carregar()
+}
+function aoMudarImagem() {
+  erroLinha.value = null
+  return zap.value?.carregar()
+}
+
 // ── Testar conexão: o mesmo da tela de Apps da Meta (o resultado aparece lá e num aviso) ──
 const testando = (n: NumeroZap) => zap.value?.ocupado === `testar:${n.id}`
 function testar(n: NumeroZap) {
   return zap.value?.testar(n)
+}
+// M-858: só os números ligados à Meta têm o Testar (os outros: "—", sem botão).
+const testandoLinha = (l: LinhaZap) => { const n = numeroDe(l); return !!n && testando(n) }
+function testarLinha(l: LinhaZap) {
+  const n = numeroDe(l)
+  return n ? testar(n) : undefined
 }
 
 // ── + Incluir: abre a linha "Apps da Meta" ───────────────────────────────────
@@ -216,15 +303,16 @@ async function incluir() {
   appsEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
-// ── Excel: o que está na tela (sem a coluna do botão) ────────────────────────
+// ── Excel: o que está na tela (sem o Símbolo e sem a coluna do botão) ─────────
+// A Conta é o nome escolhido ("—" sem nome).
 function baixarExcel() {
-  const colunas = colunasVisiveis.value.filter((c) => c.chave !== 'testar')
+  const colunas = colunasVisiveis.value.filter((c) => !SEM_TEXTO.includes(c.chave))
   if (!colunas.length || !visiveis.value.length) return
-  const linhas: string[][] = [
+  const tabela: string[][] = [
     colunas.map((c) => c.rotulo),
-    ...visiveis.value.map((n) => colunas.map((c) => textoDaCelula(n, c.chave) || VAZIO)),
+    ...visiveis.value.map((l) => colunas.map((c) => textoDaCelula(l, c.chave) || VAZIO)),
   ]
-  const url = URL.createObjectURL(new Blob([csvDoExcel(linhas)], { type: 'text/csv;charset=utf-8' }))
+  const url = URL.createObjectURL(new Blob([csvDoExcel(tabela)], { type: 'text/csv;charset=utf-8' }))
   const a = document.createElement('a')
   a.href = url
   a.download = `cadastros-atendimento-zap-${isoToday()}.csv`
@@ -268,6 +356,11 @@ function baixarExcel() {
       <AlertCircle class="h-4 w-4 shrink-0" /> {{ erroCanais }}
       <button type="button" class="ml-2 text-xs underline" @click="carregarCanais">tentar de novo</button>
     </div>
+    <!-- M-858: a recusa do Trocar/Tirar ou do nome, em vermelho (a imagem e o nome de antes ficam). -->
+    <div v-if="erroLinha" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2" role="alert" data-aviso="erro-linha">
+      <AlertCircle class="h-4 w-4 shrink-0" /> {{ erroLinha }}
+      <button type="button" class="ml-auto text-xs underline" @click="erroLinha = null">fechar</button>
+    </div>
 
     <!-- ▸ Apps da Meta (N): fechada; dentro, a tela "Números do WhatsApp" inteira, como era. -->
     <details ref="appsEl" class="rounded border-[0.75px] bg-background px-3 py-2" data-apps-da-meta :open="appsAbertos" @toggle="appsAbertos = ($event.target as HTMLDetailsElement).open">
@@ -277,12 +370,13 @@ function baixarExcel() {
       </div>
     </details>
 
-    <!-- Tabela no padrão do tema (.tabela-padrao): as colunas centralizadas e com a mesma largura. -->
+    <!-- Tabela no padrão do tema (.tabela-padrao): as colunas centralizadas e com a mesma largura; o
+         Símbolo (M-858) à esquerda, com a largura da imagem + Trocar + Tirar. -->
     <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))]" data-tabela-numeros>
       <table class="tabela-padrao w-full min-w-[960px] table-fixed border-collapse">
         <colgroup>
           <col class="w-8" data-coluna="selecao" />
-          <col v-for="c in colunasVisiveis" :key="c.chave" :data-coluna="c.chave" />
+          <col v-for="c in colunasVisiveis" :key="c.chave" :class="c.chave === 'simbolo' ? (podeMexer ? 'w-[130px]' : 'w-[64px]') : undefined" :data-coluna="c.chave" />
         </colgroup>
         <thead class="sticky top-0 z-10">
           <tr>
@@ -290,7 +384,8 @@ function baixarExcel() {
             <th
               v-for="c in colunasVisiveis"
               :key="c.chave"
-              class="h-[34px] whitespace-nowrap px-2 py-[5px] text-center"
+              class="h-[34px] whitespace-nowrap px-2 py-[5px]"
+              :class="c.chave === 'simbolo' ? 'text-left' : 'text-center'"
               v-bind="cabecalhoDaColuna(c.chave)"
             >{{ c.rotulo }}</th>
           </tr>
@@ -299,35 +394,60 @@ function baixarExcel() {
           <tr v-if="!visiveis.length">
             <td :colspan="colunasVisiveis.length + 1" class="py-6 text-center text-muted-foreground">
               <template v-if="!tela"><Loader2 class="mr-1.5 inline size-4 animate-spin" />Carregando...</template>
-              <template v-else-if="!tela.numeros.length">Nenhum número cadastrado ainda — o cadastro é em Apps da Meta.</template>
+              <template v-else-if="!linhas.length">Nenhum número em Cadastros › Contas › Celular.</template>
               <template v-else>Nenhuma linha</template>
             </td>
           </tr>
-          <tr v-for="n in visiveis" :key="n.id" :data-linha="n.id">
+          <tr v-for="l in visiveis" :key="l.id" :data-linha="l.id" :data-final="l.final" :data-meta="l.tem_meta ? 'sim' : 'nao'">
             <td class="h-[34px] w-8 px-2 py-0 text-center" data-coluna="selecao">
-              <SelecaoLoteCaixa :selecao="selecao" :item="n" />
+              <SelecaoLoteCaixa :selecao="selecao" :item="l" />
             </td>
             <td
               v-for="col in colunasVisiveis"
               :key="col.chave"
-              class="h-[34px] truncate whitespace-nowrap px-2 py-0 text-center tabular-nums"
+              class="h-[34px] whitespace-nowrap px-2 py-0 tabular-nums"
+              :class="col.chave === 'simbolo' ? 'text-left' : 'truncate text-center'"
               :data-celula="col.chave"
-              :title="tituloDaCelula(n, col.chave)"
+              :title="tituloDaCelula(l, col.chave)"
             >
-              <button
-                v-if="col.chave === 'testar'"
-                type="button"
-                class="inline-flex size-6 items-center justify-center rounded border border-input bg-background hover:bg-muted disabled:opacity-50"
-                :disabled="!zap?.mexe || testando(n)"
-                :title="zap?.mexe ? 'Testar conexão' : 'Só o administrador que mexe no atendimento, com o cadastro do Zap ligado no servidor'"
-                :aria-label="`Testar conexão de ${n.display_phone_number}`"
-                data-acao="testar"
-                @click="testar(n)"
+              <!-- M-858: a peça do Símbolo do cadastro Plataforma (22×22). Sem imagem: o WhatsApp. -->
+              <SimboloTrocarTirar
+                v-if="col.chave === 'simbolo'"
+                v-bind="simboloDaLinha(l)"
+                :pode-editar="podeMexer"
+                :desligado="imagemOcupada"
+                :dica-trocar="DICA_TROCAR_NUMERO"
+                @trocou="aoMudarImagem"
+                @tirou="aoMudarImagem"
+                @erro="(m: string) => (erroLinha = m)"
+                @ocupado="(sim: boolean) => (imagemOcupada = sim)"
               >
-                <Loader2 v-if="testando(n)" class="size-3.5 animate-spin" />
-                <PlugZap v-else class="size-3.5" />
-              </button>
-              <template v-else>{{ textoDaCelula(n, col.chave) || VAZIO }}</template>
+                <template #vazio><PlataformaSimbolo plataforma="whatsapp" :tamanho="22" decorativo /></template>
+              </SimboloTrocarTirar>
+              <!-- Conta: o nome no DaVinci; o clique abre as bolinhas (só quem mexe no Zap). -->
+              <ZapContaMenu
+                v-else-if="col.chave === 'conta'"
+                :linha="l"
+                :pode-editar="podeMexer"
+                @gravou="aoGravarLinha"
+              />
+              <template v-else-if="col.chave === 'testar'">
+                <button
+                  v-if="numeroDe(l)"
+                  type="button"
+                  class="inline-flex size-6 items-center justify-center rounded border border-input bg-background hover:bg-muted disabled:opacity-50"
+                  :disabled="!zap?.mexe || testandoLinha(l)"
+                  :title="zap?.mexe ? 'Testar conexão' : 'Só o administrador que mexe no atendimento, com o cadastro do Zap ligado no servidor'"
+                  :aria-label="`Testar conexão de ${l.display_phone_number}`"
+                  data-acao="testar"
+                  @click="testarLinha(l)"
+                >
+                  <Loader2 v-if="testandoLinha(l)" class="size-3.5 animate-spin" />
+                  <PlugZap v-else class="size-3.5" />
+                </button>
+                <template v-else>{{ VAZIO }}</template>
+              </template>
+              <template v-else>{{ textoDaCelula(l, col.chave) || VAZIO }}</template>
             </td>
           </tr>
         </tbody>
