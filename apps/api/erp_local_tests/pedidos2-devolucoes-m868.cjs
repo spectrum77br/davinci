@@ -287,6 +287,30 @@ test('M-868 item 8: o botão abre a janela com os pedidos marcados, a regra "dev
  assert.equal(e.texto('d802','Financeiro'),'14/12');assert.deepEqual(plain(e.p.marcas()),[M803]);assert.equal(e.botao().textContent,'Financeiro (1)');
 });
 
+test('M-868 item 8, com a janela de verdade (financeiro-lancar.js): 2 pedidos = R$ 24,00; um pedido que outra pessoa lançou antes é recusado dentro da janela, com a lista relida por baixo; e o lançamento',async()=>{
+ const e=await setup({janela:'verdade'});await e.entrar();
+ e.fin('d802').click();e.fin('d8031').click();e.botao().click();await settle();
+ const j=()=>e.d.querySelector('dialog.fin-lancar-dialog'),q=s=>j().querySelector(s),txt=s=>q(s).textContent.replace(/\s/g,' ').trim();
+ assert.equal(txt('.fin-lancar-sub'),'2 pedidos · uma conta a pagar com o total');assert.equal(txt('.fin-lancar-regra legend'),'Regra da Devolução');assert.equal(q('[data-fin-lancar-regra="valor_pedido"]').value,'12,00');
+ assert.deepEqual([...j().querySelectorAll('thead th')].map(h=>h.textContent),['Pedido','Peças','Descrição','Data','Valor']);
+ const linhas=[...j().querySelectorAll('tbody tr')].map(r=>[...r.cells].map(c=>c.textContent.replace(/\s/g,' ')));
+ assert.deepEqual(linhas.map(l=>[l[1],l[4]]),[['1','+ R$ 12,00'],['6','+ R$ 12,00']],'o valor é por PEDIDO: o de 6 peças vale o mesmo que o de 1');assert.equal(linhas[1][3],'13/12/2026 22:30');
+ assert.match(txt('[data-fin-lancar-total]'),/R\$ 24,00$/);assert.equal(q('[data-fin-lancar-centro]'),null);assert.equal(q('[data-fin-lancar-ir]').disabled,true,'sem fornecedor não lança');
+ const agente=q('[data-fin-lancar-agente]');agente.value='22222222-2222-4222-8222-222222222222';e.change(agente);assert.equal(q('[data-fin-lancar-ir]').disabled,false);
+ // Outra pessoa lançou o 313802 enquanto a janela estava aberta.
+ const antes=e.calls(ROTA).length;Object.assign(e.f.devolucoes.find(i=>i.id==='d802'),{financeiro:'lancado',financeiro_lancado_em:'2026-12-14T09:30:00-03:00',pode_financeiro:false});
+ e.f.devolucaoLancarResp=[409,{detail:{code:'ja_lancado',message:'O pedido 2000010000000802 já foi lançado no Financeiro em 14/12/2026.'}}];
+ q('[data-fin-lancar-ir]').click();await settle();
+ assert.ok(j(),'a janela fica aberta');assert.equal(q('.p2-dialog-error').hidden,false);assert.match(txt('.p2-dialog-error'),/já foi lançado no Financeiro em 14\/12\/2026/);
+ assert.equal(e.calls(ROTA).length,antes+1);assert.equal(e.texto('d802','Financeiro'),'14/12');assert.deepEqual(plain(e.p.marcas()),[M803]);assert.equal(e.botao().textContent,'Financeiro (1)');
+ q('[data-fin-lancar-cancelar]').click();assert.equal(j(),null);
+ // Só com o que sobrou: lança, a janela fecha e a data aparece nas 6 peças.
+ e.f.devolucaoLancarResp=null;e.botao().click();await settle();assert.match(txt('[data-fin-lancar-total]'),/R\$ 12,00$/);
+ const outro=q('[data-fin-lancar-agente]');outro.value='22222222-2222-4222-8222-222222222222';e.change(outro);q('[data-fin-lancar-ir]').click();await settle();
+ const envio=e.calls(`${ROTA}/financeiro`,'POST').at(-1);assert.deepEqual(plain(envio.body.pedidos),[M803]);assert.equal(envio.body.total,12);assert.equal(envio.body.agente_id,'22222222-2222-4222-8222-222222222222');
+ assert.equal(j(),null);assert.equal(e.botao().textContent,'Financeiro');assert.equal(e.fin('d8031'),null);assert.match(e.texto('d8036','Financeiro'),/^\d{2}\/\d{2}$/);
+});
+
 test('M-868: o Atualizar tira a marca do pedido que saiu da lista ou voltou a esperar',async()=>{
  const e=await setup();await e.entrar();
  e.change(e.fin('d802'),true);e.change(e.fin('d8031'),true);e.change(e.fin('d902'),true);assert.equal(e.botao().textContent,'Financeiro (3)');
