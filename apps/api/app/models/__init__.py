@@ -34,6 +34,7 @@ from app.models.atendimento_zap import (
     AtendimentoZapMidia,
     AtendimentoZapNumero,
 )
+from app.models.atendimento_zap_linha import AtendimentoZapLinha  # M-855
 from app.models.audit import AuditFinding, AuditRun, AuditUpload
 from app.models.auth_code import AuthCode
 from app.models.automacao import Automacao
@@ -465,6 +466,7 @@ __all__ = [
     "AtendimentoZapEvento",
     "AtendimentoZapMidia",
     "AtendimentoZapNumero",
+    "AtendimentoZapLinha",
     "ClaudeConector",
     "SistemaMudanca",
     "SistemaMudancaAprovador",

@@ -143,6 +143,44 @@ class EventosParadosOut(BaseModel):
     por_resultado: dict[str, int] = Field(default_factory=dict)
 
 
+class OpcaoNomeOut(BaseModel):
+    nome: str
+    # O final do número que já usa este nome (a bolinha apagada); None = livre.
+    usado_no_final: str | None = None
+
+
+class MarcaDoNumeroOut(BaseModel):
+    id: UUID
+    nome: str
+    logo_url: str | None = None
+    logo_fundo: str | None = None
+    has_logo: bool = False
+
+
+class LinhaZapOut(BaseModel):
+    """M-855 (S): um dos telefones do Cadastros › Contas › Celular, com ou sem a Meta."""
+
+    id: UUID
+    telefone: str
+    display_phone_number: str
+    final: str
+    nome: str | None = None
+    opcoes_nome: list[OpcaoNomeOut] = Field(default_factory=list)
+    # A imagem PRÓPRIA do número (endereço público com ?v=); None = o desenho do WhatsApp.
+    simbolo: str | None = None
+    # Número que é o sac_fone de uma marca: o símbolo dele é o logo dela.
+    marca: MarcaDoNumeroOut | None = None
+    tem_meta: bool = False
+    # O id do número em `numeros` (os ligados à Meta); None nos sem Meta.
+    numero_ref: UUID | None = None
+    # Ainda está no Celular (o que saiu de lá continua aqui, só não é mais da lista de lá).
+    no_celular: bool = True
+
+
+class NomeLinhaIn(BaseModel):
+    nome: str | None = Field(default=None, max_length=120)
+
+
 class TelaZapOut(BaseModel):
     chaves: ChavesZapOut
     campos_do_webhook: list[str]
@@ -151,6 +189,8 @@ class TelaZapOut(BaseModel):
     numeros: list[NumeroZapOut]
     alertas: list[AlertaZapOut]
     eventos_parados: EventosParadosOut
+    # M-855 (S): os telefones do Celular (36 hoje), com ou sem a Meta. `numeros` segue igual.
+    linhas: list[LinhaZapOut] = Field(default_factory=list)
 
 
 class AppZapIn(BaseModel):

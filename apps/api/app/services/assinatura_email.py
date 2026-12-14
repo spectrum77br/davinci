@@ -158,13 +158,36 @@ def _cargo(tipo: str) -> str:
     return CARGO.get(tipo, CARGO[MarcaEmailTipo.ADMIN])
 
 
+def logo_proprio(marca: MarcaDaAssinatura) -> str | None:
+    """M-855 item 13: o endereço PÚBLICO (absoluto) do logo próprio da marca (o do Trocar/"Escolher
+    logo"); None sem ele — aí vale o logo fixo de hoje (VISUAL)."""
+    if not getattr(marca, "logo_mime", None) or getattr(marca, "id", None) is None:
+        return None
+    from app.services import imagens_publicas
+
+    caminho = imagens_publicas.caminho_logo_marca(marca)
+    return imagens_publicas.absoluto(caminho) if caminho else None
+
+
+def tem_logo(marca: MarcaDaAssinatura) -> bool:
+    return logo_proprio(marca) is not None or visual_de(marca.slug).logo is not None
+
+
 def montar_html(marca: MarcaDaAssinatura, tipo: str, email: str, fone: str) -> str:
     """A assinatura em HTML (tabela, estilo inline). PURA."""
     v = visual_de(marca.slug)
     nome = nome_exibicao(marca)
     site = site_da(marca)
     esc = html.escape
-    if v.logo:
+    proprio = logo_proprio(marca)
+    if proprio:
+        # O logo próprio (M-855): altura fixa de 34 px, largura pela proporção (até 170 px).
+        img = (
+            f'<img src="{esc(proprio)}" height="34" alt="{esc(nome)}" '
+            'style="display:block;border:0;height:34px;width:auto;max-width:170px;">'
+        )
+        logo = f'<a href="{esc(site)}" style="text-decoration:none;">{img}</a>' if site else img
+    elif v.logo:
         lg = v.logo
         img = (
             f'<img src="{esc(lg.src)}" width="{lg.w}" height="{lg.h}" alt="{esc(nome)}" '

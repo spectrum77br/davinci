@@ -26,7 +26,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.deps.auth import require_permission
+from app.deps.auth import require_permission, require_permission_any
 from app.models import MARCA_EMAIL_TIPOS, Company, Marca, MarcaEmail, RedeSocial, User
 from app.schemas.marca_emails import (
     AssinaturaOut,
@@ -35,11 +35,13 @@ from app.schemas.marca_emails import (
     MarcaEmailsRow,
     MarcaEmailsWrite,
 )
-from app.services import assinatura_email
+from app.services import assinatura_email, marca_listas
 
 router = APIRouter(prefix="/api/marca-emails", tags=["email_padroes"])
 _view = require_permission("email_padroes", "view")
 _edit = require_permission("email_padroes", "edit")
+# M-855/M-857: a assinatura abre também na Marcas x sites (permissão `marcas`).
+_view_assinatura = require_permission_any(("email_padroes", "marcas"), "view")
 
 
 def _tem_rede(marca_id):
@@ -122,6 +124,13 @@ async def save_marca_emails(
                 where=MarcaEmail.email != email,
             )
         )
+    # M-855 item 3: trocar a caixa SAC/Admin põe o endereço novo na lista de e-mails da marca
+    # (o antigo fica; tirar da lista é na Marcas x sites).
+    novos = [e for e in dados.values() if e]
+    if novos:
+        lista = marca_listas.normalizar_lista([*(marca.emails or []), *novos])
+        if lista != list(marca.emails or []):
+            marca.emails = lista
     await session.commit()
     razao = (
         await session.scalar(select(Company.razao_social).where(Company.id == marca.company_id))
@@ -135,18 +144,34 @@ async def save_marca_emails(
 async def assinatura_da_marca(
     marca_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
-    _u: Annotated[User, Depends(_view)],
-    tipo: Annotated[Literal["sac", "admin"], Query()] = "sac",
+    _u: Annotated[User, Depends(_view_assinatura)],
+    tipo: Annotated[Literal["sac", "admin"] | None, Query()] = None,
     email: Annotated[str, Query(max_length=254)] = "",
-    fone: Annotated[str, Query(max_length=40)] = "",
+    fone: Annotated[str | None, Query(max_length=40)] = None,
 ) -> AssinaturaOut:
     """A prévia de Cadastros › E-mails: a MESMA assinatura que a resposta do
     /atendimento põe no fim do e-mail. `email`/`fone` vêm da tela (mudar lá
-    vale só para a cópia); nada é gravado."""
+    vale só para a cópia); nada é gravado.
+
+    M-855 item 8 (?email=X, a janela do e-mail da Marcas x sites): a caixa sai do e-mail (a SAC →
+    SAC; a Admin → Admin; outro → o cargo do SAC) quando `tipo` não vem; sem `fone`, o WhatsApp é o
+    `sac_fone` da marca. `tipo` e `fone` (mesmo vazio) mandados pela tela valem como antes."""
     marca = await session.get(Marca, marca_id)
     if marca is None:
         raise HTTPException(404, detail={"code": "marca_not_found"})
+    caixas = (await marca_listas.caixas_por_marca(session, [marca.id])).get(marca.id, {})
+    caixa = marca_listas.caixa_do_email(marca, caixas, email) if email.strip() else None
+    tipo_efetivo = tipo or caixa or "sac"
+    fone_efetivo = fone if fone is not None else assinatura_email.formatar_fone(marca.sac_fone)
+    falta = []
+    if not assinatura_email.tem_logo(marca):
+        falta.append("logotipo")
+    if not (marca.sac_fone or "").strip():
+        falta.append("fone")
     return AssinaturaOut(
-        html=assinatura_email.montar_html(marca, tipo, email, fone),
-        texto=assinatura_email.montar_texto(marca, tipo, email, fone),
+        html=assinatura_email.montar_html(marca, tipo_efetivo, email, fone_efetivo),
+        texto=assinatura_email.montar_texto(marca, tipo_efetivo, email, fone_efetivo),
+        caixa=caixa,
+        marca=marca.nome,
+        falta=falta,
     )

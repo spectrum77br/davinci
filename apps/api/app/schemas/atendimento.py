@@ -1329,6 +1329,64 @@ class LojaResumoOut(BaseModel):
     precisa_acao: int = 0
     # Na Caixa Humano (ver PlataformaResumoOut).
     humano: int = 0
+    # M-855 (S): a conta do Cadastros › Contas desta loja (integration_id; senão plataforma + nome da
+    # loja ou da integração). None = "Sem conta" (marketplace) ou origem externa (site/rede/zap).
+    store_info_id: UUID | None = None
+
+
+class ContaAtendimentoOut(BaseModel):
+    """M-855 (S): uma conta do Cadastros › Contas (ativa ou arquivada), mesmo sem conversa."""
+
+    id: UUID
+    account_name: str | None = None
+    plataforma: str
+    sales_team: int | None = None
+    arquivada: bool = False
+    nao_lidas_duoke: int = 0
+
+
+class RedeAtendimentoOut(BaseModel):
+    """M-855 (S): uma rede de uma marca com a flag Atendimento das redes."""
+
+    marca_id: UUID
+    marca: str
+    rede: str
+    rede_nome: str
+    simbolo: str | None = None
+    # A conta da rede que filtra a lista (a lida; sem nenhuma lida, a primeira).
+    rede_social_id: UUID | None = None
+    rede_social_ids: list[UUID] = Field(default_factory=list)
+    ligado: bool = False
+    nao_lidas_duoke: int = 0
+
+
+class SiteAtendimentoOut(BaseModel):
+    """M-855 (S): um e-mail da lista das marcas com a flag Atendimento dos sites."""
+
+    email: str
+    marca_id: UUID
+    marca: str
+    caixa: str | None = None
+    ligado: bool = False
+    externo_ref: str | None = None
+    nao_lidas_duoke: int = 0
+
+
+class ZapAtendimentoOut(BaseModel):
+    """M-855 (S): um dos telefones do Zap (os 36 do Celular)."""
+
+    id: UUID | None = None
+    telefone: str
+    final: str
+    nome: str | None = None
+    simbolo: str | None = None
+    marca_logo_url: str | None = None
+    marca_logo_fundo: str | None = None
+    ligado: bool = False
+    canal_id: UUID | None = None
+    # A origem que filtra a lista ("zap:<phone_number_id>"), como a linha da barra de hoje.
+    externo_ref: str | None = None
+    nao_lidas_duoke: int = 0
 
 
 class FlagsOut(BaseModel):
@@ -1416,6 +1474,12 @@ class ResumoOut(BaseModel):
     # faixa vermelha da Caixa e a marca da aba "Lojas e modo". Vazio = tudo
     # lendo (ou nada a vigiar).
     leitura_parada: list[LeituraParadaOut] = Field(default_factory=list)
+    # ---- M-855 (S, Prévia 152): a Caixa por origem. Só acrescenta (nada acima muda).
+    contas: list[ContaAtendimentoOut] = Field(default_factory=list)
+    nao_lidas_arquivadas: int = 0
+    redes: list[RedeAtendimentoOut] = Field(default_factory=list)
+    sites: list[SiteAtendimentoOut] = Field(default_factory=list)
+    whatsapp: list[ZapAtendimentoOut] = Field(default_factory=list)
 
 
 class SincronizarOut(BaseModel):

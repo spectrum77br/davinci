@@ -70,9 +70,10 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -104,6 +105,8 @@ from app.schemas.atendimento_zap import (
     ContaZapOut,
     EventosParadosOut,
     InscricaoOut,
+    LinhaZapOut,
+    NomeLinhaIn,
     NumeroDaMetaOut,
     NumerosDaMetaOut,
     NumeroZapIn,
@@ -133,10 +136,12 @@ from app.services.atendimento import (
     zap_contas,
     zap_entrada,
     zap_erros,
+    zap_linhas,
     zap_midia,
     zap_saude,
 )
 from app.services.atendimento.escopo import escopo_do_atendimento
+from app.services.simbolo_upload import ler_simbolo
 
 router = APIRouter(
     prefix="/api/atendimento/zap", tags=["atendimento"], dependencies=[Depends(_so_admin)]
@@ -428,7 +433,12 @@ async def tela(session: Sessao, user: Admin) -> TelaZapOut:  # noqa: ARG001
     falhas = await zap_saude.falhas_de_assinatura([a.id for a in apps])
     alertas = await zap_saude.calcular(session, agora=agora)
     parados = await zap_cadastro.eventos_parados(session)
+    # M-855 (S): os telefones do Celular (o novo ganha a linha aqui, sozinho; nada sai).
+    await zap_linhas.sincronizar(session)
+    await session.commit()
+    ctx = await zap_linhas.contexto(session)
     return TelaZapOut(
+        linhas=[LinhaZapOut(**zap_linhas.linha_out(ctx, linha)) for linha in ctx.linhas],
         chaves=ChavesZapOut(
             leitura=bool(s.atendimento_leitura_ativa and s.atendimento_zap_leitura_ativa),
             envio=bool(s.atendimento_envio_ativo and s.atendimento_zap_envio_ativo),
@@ -785,3 +795,93 @@ async def apagar_por_telefone(
         await session.rollback()
         raise _recusa(exc) from None
     return ContatosApagadosOut(**r)
+
+
+
+# ── M-855 (S): os 36 telefones — nome e símbolo (só do DaVinci; nada vai à Meta) ──
+
+
+def _recusa_linha(exc: zap_linhas.Recusa) -> HTTPException:
+    return HTTPException(
+        exc.status, detail={"code": exc.code, "mensagem": exc.mensagem, "detail": exc.mensagem}
+    )
+
+
+async def _linha_out(session: AsyncSession, linha_id) -> LinhaZapOut:
+    ctx = await zap_linhas.contexto(session)
+    linha = next(l for l in ctx.linhas if l.id == linha_id)
+    return LinhaZapOut(**zap_linhas.linha_out(ctx, linha))
+
+
+@router_numeros.patch("/numeros/{linha_id}/nome", response_model=LinhaZapOut)
+async def gravar_nome_da_linha(
+    linha_id: str, body: NomeLinhaIn, session: Sessao, user: Admin  # noqa: ARG001
+) -> LinhaZapOut:
+    """A Conta do número (as bolinhas): uma das opções, minúscula, única; null tira."""
+    try:
+        linha = await zap_linhas.obter(session, linha_id, travar=True)
+        await zap_linhas.gravar_nome(session, linha, body.nome)
+        await session.commit()
+    except zap_linhas.Recusa as exc:
+        await session.rollback()
+        raise _recusa_linha(exc) from None
+    except IntegrityError:
+        # Duas pessoas escolhendo o mesmo nome ao mesmo tempo: o índice único segura.
+        await session.rollback()
+        raise _recusa_linha(
+            zap_linhas.Recusa("nome_ja_usado", "já usado em outro número")
+        ) from None
+    return await _linha_out(session, linha.id)
+
+
+async def _trocar_simbolo_linha(linha_id: str, file: UploadFile, session: AsyncSession) -> LinhaZapOut:
+    try:
+        linha = await zap_linhas.obter(session, linha_id, travar=True)
+        marca = await zap_linhas.numero_de_marca(session, linha)
+        if marca is not None:
+            raise zap_linhas.Recusa(
+                "numero_de_marca",
+                f"Este número é da marca {marca.nome}: troque o logo na Marcas x sites.",
+            )
+    except zap_linhas.Recusa as exc:
+        await session.rollback()
+        raise _recusa_linha(exc) from None
+    raw, mime = await ler_simbolo(file)
+    linha.simbolo = raw
+    linha.simbolo_mime = mime
+    linha.simbolo_em = datetime.now(UTC)
+    await session.commit()
+    return await _linha_out(session, linha.id)
+
+
+@router_numeros.put("/numeros/{linha_id}/simbolo", response_model=LinhaZapOut)
+async def trocar_simbolo_da_linha(
+    linha_id: str,
+    file: Annotated[UploadFile, File(...)],
+    session: Sessao,
+    user: Admin,  # noqa: ARG001
+) -> LinhaZapOut:
+    return await _trocar_simbolo_linha(linha_id, file, session)
+
+
+@router_numeros.post("/numeros/{linha_id}/simbolo", response_model=LinhaZapOut)
+async def trocar_simbolo_da_linha_post(
+    linha_id: str,
+    file: Annotated[UploadFile, File(...)],
+    session: Sessao,
+    user: Admin,  # noqa: ARG001
+) -> LinhaZapOut:
+    return await _trocar_simbolo_linha(linha_id, file, session)
+
+
+@router_numeros.delete("/numeros/{linha_id}/simbolo", response_model=LinhaZapOut)
+async def tirar_simbolo_da_linha(linha_id: str, session: Sessao, user: Admin) -> LinhaZapOut:  # noqa: ARG001
+    try:
+        linha = await zap_linhas.obter(session, linha_id, travar=True)
+    except zap_linhas.Recusa as exc:
+        raise _recusa_linha(exc) from None
+    linha.simbolo = None
+    linha.simbolo_mime = None
+    linha.simbolo_em = datetime.now(UTC)
+    await session.commit()
+    return await _linha_out(session, linha.id)

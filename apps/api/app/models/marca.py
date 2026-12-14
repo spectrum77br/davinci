@@ -135,6 +135,26 @@ class Marca(Base, TimestampMixin):
     # "tem logo" (has_logo) sem tocar nos bytes.
     logo: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True, deferred=True)
     logo_mime: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # ---- M-855 (Harry 13/12/2026, Prévia 152; migration 0639): o Atendimento por marca.
+    # Duas flags SEPARADAS: `atendimento_redes` = as redes desta marca aparecem na Caixa (a caixinha
+    # da Marcas x redes sociais); `atendimento_sites` = os e-mails da lista `emails` aparecem na
+    # Caixa (a caixinha da Marcas x sites). Nascem desligadas.
+    atendimento_redes: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    atendimento_sites: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    # Os e-mails da marca ("podem existir diversos e-mails para a mesma marca"): minúsculos, A–Z,
+    # sem repetir. NÃO inclui o `email` (o login do INPI), que segue separado. O `sac_email` e as
+    # caixas SAC/Admin (marca_emails) entram sempre na resposta (services/marca_listas).
+    emails: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, default=list, server_default=text("'{}'::text[]")
+    )
+    # Os domínios numa lista só (junta "Domínio .br" e "Domínio", que ficam guardados como estão).
+    dominios: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, default=list, server_default=text("'{}'::text[]")
+    )
 
 
 class RedeSocial(Base, TimestampMixin):

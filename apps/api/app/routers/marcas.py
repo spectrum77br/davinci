@@ -23,9 +23,17 @@ from sqlalchemy.orm import undefer
 from app.db import get_session, is_unique_violation
 from app.deps.auth import require_permission, require_permission_any
 from app.models import Company, Marca, MarcaEmail, MarcaEmailPadrao, RedeSocial, User
-from app.schemas.marcas import EmpresaRef, MarcaCreate, MarcaOut, MarcaPatch, SenhaOut
+from app.schemas.marcas import (
+    EmailCaixaOut,
+    EmpresaRef,
+    MarcaCreate,
+    MarcaOut,
+    MarcaPatch,
+    SenhaOut,
+)
 from app.schemas.segments import _slugify
 from app.security.cipher import decrypt, encrypt
+from app.services import marca_listas
 from app.services.excluir_varios import LoteIn, responder_lote
 
 logger = structlog.get_logger()
@@ -55,13 +63,26 @@ _delete = require_permission("marcas", "delete")
 _view_logo = require_permission_any(("marcas", "redes_sociais", "email_padroes"), "view")
 
 
-def marca_out(m: Marca, razao_social: str | None = None) -> MarcaOut:
+def marca_out(
+    m: Marca, razao_social: str | None = None, caixas: dict[str, str] | None = None
+) -> MarcaOut:
     out = MarcaOut.model_validate(m)
     out.has_senha = bool(m.senha_enc)
     out.has_sac_senha = bool(m.sac_senha_enc)
     out.has_logo = bool(m.logo_mime)
     out.empresa_razao_social = razao_social
+    # M-855: as listas (sempre com o sac_email e as caixas SAC/Admin) e o logo da tela.
+    cx = caixas or {}
+    out.emails = marca_listas.emails_da_marca(m, cx)
+    out.emails_caixa = [EmailCaixaOut(**e) for e in marca_listas.emails_caixa(m, cx)]
+    out.dominios = marca_listas.normalizar_lista(list(m.dominios or []))
+    out.logo_url, out.logo_fundo = marca_listas.logo_da_tela(m)
     return out
+
+
+async def _out(session: AsyncSession, m: Marca) -> MarcaOut:
+    caixas = await marca_listas.caixas_por_marca(session, [m.id])
+    return marca_out(m, await _razao_social(session, m.company_id), caixas.get(m.id, {}))
 
 
 async def _razao_social(session: AsyncSession, company_id: UUID | None) -> str | None:
@@ -150,6 +171,9 @@ async def list_marcas(
             Marca.dominio.ilike(like),
             # O texto antigo da Classe (M-152: guardado, fora da tela) continua sendo achado.
             Marca.classe.ilike(like),
+            # M-855: a lista de domínios e a de e-mails também são achadas.
+            func.array_to_string(Marca.dominios, " ").ilike(like),
+            func.array_to_string(Marca.emails, " ").ilike(like),
         ]
         # M-152: pelo número INTEIRO da classe do INPI ("18" acha quem tem a 18; "1" não acha
         # ninguém pela 18).
@@ -159,7 +183,8 @@ async def list_marcas(
     if ativo is not None:
         stmt = stmt.where(Marca.ativo == ativo)
     rows = (await session.execute(stmt.order_by(Marca.nome))).all()
-    return [marca_out(m, razao) for m, razao in rows]
+    caixas = await marca_listas.caixas_por_marca(session, [m.id for m, _r in rows])
+    return [marca_out(m, razao, caixas.get(m.id, {})) for m, razao in rows]
 
 
 @router.get("/empresas", response_model=list[EmpresaRef])
@@ -180,7 +205,7 @@ async def get_marca(
     _u: Annotated[User, Depends(_view)],
 ) -> MarcaOut:
     m = await _get_or_404(session, marca_id)
-    return marca_out(m, await _razao_social(session, m.company_id))
+    return await _out(session, m)
 
 
 @router.post("", response_model=MarcaOut, status_code=status.HTTP_201_CREATED)
@@ -208,7 +233,7 @@ async def create_marca(
         raise HTTPException(409, detail={"code": "marca_slug_conflict"}) from e
     await session.refresh(m)
     logger.info("marca_created", marca_id=str(m.id), slug=m.slug)
-    return marca_out(m, await _razao_social(session, m.company_id))
+    return await _out(session, m)
 
 
 @router.patch("/{marca_id}", response_model=MarcaOut)
@@ -233,6 +258,22 @@ async def patch_marca(
         raise HTTPException(409, detail={"code": "marca_slug_conflict"})
     if data.get("company_id") is not None:
         await _company_or_404(session, data["company_id"])
+    # M-855: null = não mexe na flag nem nas listas (as colunas são NOT NULL).
+    for k in ("atendimento_sites", "emails", "dominios"):
+        if k in data and data[k] is None:
+            data.pop(k)
+    if "emails" in data:
+        caixas = (await marca_listas.caixas_por_marca(session, [m.id])).get(m.id, {})
+        faltam = marca_listas.faltando_na_lista(m, caixas, data["emails"])
+        if faltam:
+            raise HTTPException(
+                409,
+                detail={
+                    "code": "email_da_caixa",
+                    "mensagem": f"{faltam[0]} não sai da lista: é a caixa SAC/Admin da marca "
+                    "(troque-a no Editar da caixa).",
+                },
+            )
     for k, v in data.items():
         setattr(m, k, v)
     try:
@@ -243,7 +284,7 @@ async def patch_marca(
             raise
         raise HTTPException(409, detail={"code": "marca_slug_conflict"}) from e
     await session.refresh(m)
-    return marca_out(m, await _razao_social(session, m.company_id))
+    return await _out(session, m)
 
 
 async def _excluir_marca(session: AsyncSession, m: Marca) -> None:
@@ -468,6 +509,7 @@ async def get_marca_logo(
 
 
 @router.put("/{marca_id}/logo", response_model=MarcaOut)
+@router.post("/{marca_id}/logo", response_model=MarcaOut)  # M-855: o "Trocar" (igual ao PUT)
 async def put_marca_logo(
     marca_id: UUID,
     file: Annotated[UploadFile, File(...)],
@@ -491,7 +533,7 @@ async def put_marca_logo(
     await session.commit()
     await session.refresh(m)
     logger.info("marca_logo_atualizado", marca_id=str(marca_id), mime=mime, bytes=len(raw))
-    return marca_out(m, await _razao_social(session, m.company_id))
+    return await _out(session, m)
 
 
 @router.delete("/{marca_id}/logo", response_model=MarcaOut)
@@ -506,4 +548,4 @@ async def delete_marca_logo(
     await session.commit()
     await session.refresh(m)
     logger.info("marca_logo_removido", marca_id=str(marca_id))
-    return marca_out(m, await _razao_social(session, m.company_id))
+    return await _out(session, m)

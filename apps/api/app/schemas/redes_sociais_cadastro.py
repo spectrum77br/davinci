@@ -25,3 +25,5 @@ class RedeCadastroOut(BaseModel):
     conecta: bool = False
     # Incluir religou uma rede desligada (com o nome novo), em vez de criar outra.
     religada: bool = False
+    # M-855: o endereço público do símbolo (com ?v=); None = sem imagem própria ("—" + Trocar).
+    simbolo: str | None = None

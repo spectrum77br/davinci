@@ -250,6 +250,7 @@ from app.services.atendimento import (
     zap_entrada,
 )
 from app.services.atendimento import brinde as brinde_svc
+from app.services.atendimento import resumo_origens
 from app.services.atendimento import etiqueta as etiqueta_svc
 from app.services.atendimento import lida as lida_svc
 from app.services.atendimento import notificacoes as notificacoes_svc
@@ -2609,7 +2610,7 @@ async def resumo(
         barra = _com_direct(barra, contas_ig)
     leitura_parada = await _leitura_parada(session, scope, canais)
     s = get_settings()
-    return ResumoOut(
+    out = ResumoOut(
         plataformas=plataformas,
         a_conferir=sum(p.a_conferir for p in plataformas),
         etiquetas={e: sum(p.etiquetas.get(e, 0) for p in plataformas) for e in ETIQUETAS},
@@ -2646,6 +2647,18 @@ async def resumo(
         ),
         leitura_parada=leitura_parada,
     )
+    # M-855 (S, Prévia 152): a Caixa por origem — contas, redes, sites e WhatsApp. Só acrescenta;
+    # se falhar, o resumo de antes sai igual (a Caixa não pode ficar sem a barra por causa disto).
+    try:
+        async with session.begin_nested():
+            await resumo_origens.acrescentar(session, out, scope)
+    except Exception:  # noqa: BLE001
+        logger.exception("atendimento_resumo_origens_falhou")
+        out.contas, out.redes, out.sites, out.whatsapp = [], [], [], []
+        out.nao_lidas_arquivadas = 0
+        for lj in out.lojas:
+            lj.store_info_id = None
+    return out
 
 
 async def _leitura_parada(

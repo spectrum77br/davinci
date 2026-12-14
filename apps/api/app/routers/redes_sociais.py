@@ -88,6 +88,7 @@ def marca_ref(m: Marca) -> MarcaRef:
     out = MarcaRef.model_validate(m)
     out.has_sac_senha = bool(m.sac_senha_enc)
     out.has_logo = bool(m.logo_mime)
+    out.atendimento = bool(m.atendimento_redes)
     return out
 
 
@@ -285,6 +286,11 @@ async def patch_marca_social(
         m.sac_senha_enc = encrypt(pwd) if pwd else None
     if data.get("whatsapp_verificacao_status") is None:
         data.pop("whatsapp_verificacao_status", None)
+    # M-855 item 1: a caixinha Atendimento das redes (null = não mexe).
+    if "atendimento" in data:
+        valor = data.pop("atendimento")
+        if valor is not None:
+            m.atendimento_redes = bool(valor)
     for k, v in data.items():
         setattr(m, k, v)
     await session.commit()

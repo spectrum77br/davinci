@@ -18,11 +18,12 @@ sociais": esse nome (e "Cadastros › Redes Sociais") é o de antes da Marcas x 
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,8 +33,10 @@ from app.deps.auth import require_permission
 from app.models import User
 from app.models.rede_social_cadastro import RedeSocialCadastro
 from app.schemas.redes_sociais_cadastro import RedeCadastroIn, RedeCadastroOut
+from app.services import imagens_publicas
 from app.services import redes_sociais_cadastro as svc
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
+from app.services.simbolo_upload import ler_simbolo
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/redes-sociais-cadastro", tags=["redes_sociais_cadastro"])
@@ -48,6 +51,7 @@ def _out(r: RedeSocialCadastro, contas: int = 0, *, religada: bool = False) -> R
     out.contas = contas
     out.conecta = svc.conecta(r.codigo)
     out.religada = religada
+    out.simbolo = imagens_publicas.caminho_simbolo_rede(r)
     return out
 
 
@@ -167,3 +171,57 @@ async def excluir_varios(
         sessao=session,
         nomes=lambda ids: _nomes(session, ids),
     )
+
+
+# ---------------------------------------------------------------- símbolo (M-855 S, item 7)
+# Igual ao do cadastro Plataforma (M-783): Trocar = PUT (ou POST) multipart `file`, PNG/JPG/SVG até
+# 200 KB; Tirar = DELETE. Quem pode: a permissão do Incluir (`redes_sociais:edit`). A imagem sai pelo
+# endereço público (/api/publico/rede/{id}/simbolo).
+
+
+async def _trocar_simbolo(rede_id: UUID, file: UploadFile, session: AsyncSession) -> RedeCadastroOut:
+    r = await svc.obter(session, rede_id)
+    raw, mime = await ler_simbolo(file)
+    r.simbolo = raw
+    r.simbolo_mime = mime
+    r.simbolo_em = datetime.now(UTC)
+    await session.commit()
+    await session.refresh(r)
+    logger.info("rede_cadastro_simbolo_trocado", codigo=r.codigo, mime=mime, bytes=len(raw))
+    return _out(r, await _contas_de(session, r.codigo))
+
+
+@router.put("/{rede_id}/simbolo", response_model=RedeCadastroOut)
+async def trocar_simbolo(
+    rede_id: UUID,
+    file: Annotated[UploadFile, File(...)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(_edit)],
+) -> RedeCadastroOut:
+    return await _trocar_simbolo(rede_id, file, session)
+
+
+@router.post("/{rede_id}/simbolo", response_model=RedeCadastroOut)
+async def trocar_simbolo_post(
+    rede_id: UUID,
+    file: Annotated[UploadFile, File(...)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(_edit)],
+) -> RedeCadastroOut:
+    return await _trocar_simbolo(rede_id, file, session)
+
+
+@router.delete("/{rede_id}/simbolo", response_model=RedeCadastroOut)
+async def tirar_simbolo(
+    rede_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(_edit)],
+) -> RedeCadastroOut:
+    r = await svc.obter(session, rede_id)
+    r.simbolo = None
+    r.simbolo_mime = None
+    r.simbolo_em = datetime.now(UTC)
+    await session.commit()
+    await session.refresh(r)
+    logger.info("rede_cadastro_simbolo_tirado", codigo=r.codigo)
+    return _out(r, await _contas_de(session, r.codigo))

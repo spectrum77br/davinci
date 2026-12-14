@@ -59,3 +59,8 @@ class AssinaturaOut(BaseModel):
 
     html: str
     texto: str
+    # M-855 item 8: a caixa do e-mail pedido ("sac" | "admin" | None = outro e-mail da marca), o
+    # nome da marca e o que falta para a assinatura ficar completa ("logotipo", "fone").
+    caixa: str | None = None
+    marca: str | None = None
+    falta: list[str] = []

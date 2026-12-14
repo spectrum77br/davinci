@@ -229,6 +229,38 @@ class MarcaPatch(BaseModel):
     ativo: bool | None = None
     company_id: UUID | None = None
     site: str | None = None
+    # M-855: a flag Atendimento dos sites; null = não mexe.
+    atendimento_sites: bool | None = None
+    # M-855: as listas INTEIRAS (null = não mexe; [] = vazia). E-mail inválido → 422.
+    emails: list[str] | None = None
+    dominios: list[str] | None = None
+
+    @field_validator("emails", mode="before")
+    @classmethod
+    def _v_emails(cls, v: Any) -> list[str] | None:
+        if v is None:
+            return None
+        if not isinstance(v, list | tuple):
+            raise ValueError("emails_invalidos")
+        out = [_email(x) for x in v]
+        return sorted({e for e in out if e})
+
+    @field_validator("dominios", mode="before")
+    @classmethod
+    def _v_dominios(cls, v: Any) -> list[str] | None:
+        if v is None:
+            return None
+        if not isinstance(v, list | tuple):
+            raise ValueError("dominios_invalidos")
+        out = set()
+        for x in v:
+            d = str(x or "").strip().lower()
+            if not d:
+                continue
+            if " " in d or len(d) > 253:
+                raise ValueError("dominio_invalido")
+            out.add(d)
+        return sorted(out)
 
     @field_validator("nome", mode="before")
     @classmethod
@@ -258,6 +290,8 @@ class MarcaSocialPatch(BaseModel):
     funcao: str | None = None
     tipo: str | None = None
     obs: str | None = None
+    # M-855 item 1: a flag Atendimento das redes (a caixinha da Marcas x redes sociais). null = não mexe.
+    atendimento: bool | None = None
 
     _v_texto = field_validator(
         "funcao", "tipo", "obs", "whatsapp_verificacao_obs", mode="before"
@@ -265,6 +299,11 @@ class MarcaSocialPatch(BaseModel):
     _v_email = field_validator("sac_email", mode="before")(_email)
     _v_senha = field_validator("sac_senha", mode="before")(_senha)
     _v_fone = field_validator("sac_fone", mode="before")(_digitos)
+
+
+class EmailCaixaOut(BaseModel):
+    email: str
+    caixa: str | None = None
 
 
 class MarcaOut(BaseModel):
@@ -299,6 +338,17 @@ class MarcaOut(BaseModel):
     empresa_razao_social: str | None = None
     site: str | None = None
     has_logo: bool = False
+    # ---- M-855 (Prévia 152): Atendimento por marca e as listas.
+    atendimento_redes: bool = False
+    atendimento_sites: bool = False
+    # A lista de e-mails (sem o login `email`), A–Z; sempre com o sac_email e as caixas SAC/Admin.
+    emails: list[str] = []
+    # A mesma lista dizendo qual é caixa ("sac" | "admin" | None).
+    emails_caixa: list[EmailCaixaOut] = []
+    dominios: list[str] = []
+    # O logo que a assinatura usa: o próprio (endereço público) ou o fixo de hoje; None sem logo.
+    logo_url: str | None = None
+    logo_fundo: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -351,6 +401,8 @@ class MarcaRef(BaseModel):
     whatsapp_verificacao_status: str = "nao_solicitado"
     whatsapp_verificacao_obs: str | None = None
     has_logo: bool = False
+    # M-855 item 1: a flag Atendimento das REDES desta marca (coluna `atendimento_redes`).
+    atendimento: bool = False
     updated_at: datetime
 
 

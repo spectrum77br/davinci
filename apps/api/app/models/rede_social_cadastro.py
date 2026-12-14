@@ -24,9 +24,10 @@ Migration 0610_redes_sociais_cadastro (cria a tabela com as 6; nenhum UPDATE/DEL
 `redes_sociais`).
 """
 
+from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, Integer, String, Text, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, LargeBinary, String, Text, text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -58,3 +59,9 @@ class RedeSocialCadastro(Base, TimestampMixin):
     ativo: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
+    # M-855 (13/12/2026, migration 0639): o símbolo da rede (Trocar/Tirar, como o do cadastro
+    # Plataforma, M-783): bytes no banco, PNG/JPG/SVG até 200 KB. `simbolo_em` muda a cada troca
+    # (o ?v= do endereço público).
+    simbolo: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True, deferred=True)
+    simbolo_mime: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    simbolo_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

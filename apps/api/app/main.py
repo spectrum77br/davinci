@@ -137,6 +137,7 @@ from app.routers import pricing_tarefas as pricing_tarefas_router
 from app.routers import products as products_router
 from app.routers import redes_sociais as redes_sociais_router
 from app.routers import redes_sociais_cadastro as redes_sociais_cadastro_router
+from app.routers import publico_imagens as publico_imagens_router  # M-855
 from app.routers import refunds as refunds_router
 from app.routers import reprovar_margem as reprovar_margem_router
 from app.routers import segments as segments_router
@@ -380,6 +381,7 @@ app.include_router(nfse_compras_router.router)  # Contabilidade › Compra (mesm
 app.include_router(nfse_compras_router.agent_router)
 app.include_router(redes_sociais_router.router)
 app.include_router(redes_sociais_cadastro_router.router)  # M-720: prefixo próprio
+app.include_router(publico_imagens_router.router)  # M-855: só a imagem, sem login
 # M-788: Cadastros › Marketing › Tipos e Insumos (prefixos próprios, fora de /api/marketing).
 app.include_router(marketing_insumos_router.router_tipos)
 app.include_router(marketing_insumos_router.router_insumos)
