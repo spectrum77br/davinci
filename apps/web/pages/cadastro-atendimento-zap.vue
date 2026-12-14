@@ -38,7 +38,11 @@
 // - A–Z pelo nome; sem nome no fim, pelo número. Contador "36 números · 0 selecionados".
 // - Trocar, Tirar e o menu da Conta: só quem mexe no Zap (o mesmo do Testar e do + Incluir). Nada vai à
 //   Meta (a foto do perfil é a M-861, com chave própria). A lixeira continua desligada, como antes.
-import { computed, nextTick, reactive, ref } from 'vue'
+// - M-861: a coluna "Foto no WhatsApp" (entre Envio e Testar conexão): "Enviada 13/12 19:40", "Erro"
+//   em vermelho (a frase da Meta no mouse), "Sem símbolo" e "Desligado" em cinza, "—" no número sem
+//   ligação. No ligado, o link "Reenviar" (só quem mexe no Zap); enviando: "Enviando…", sem outro
+//   clique. Entra no Layout e no Excel. A chave ZAP_FOTO_PERFIL_ATIVO sobe desligada ("Desligado").
+import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
 import { AlertCircle, Download, Loader2, PlugZap, Plus, RefreshCw, Search } from 'lucide-vue-next'
 import { notaDaPausa, respostasTexto, type NumeroZap, type TelaZap } from '~/components/AtendimentoZapNumeros.vue'
 import { DICA_TROCAR_NUMERO, LOGO_DA_MARCA, ROTAS_LINHA, linhasDaTela, nomeDaConta, type LinhaZap } from '~/components/ZapContaMenu.vue'
@@ -70,7 +74,7 @@ useAjuda({
   ],
 })
 
-type ChaveColuna = 'simbolo' | 'plataforma' | 'conta' | 'numero' | 'conexao' | 'ultima_leitura' | 'erro' | 'respostas' | 'envio' | 'testar'
+type ChaveColuna = 'simbolo' | 'plataforma' | 'conta' | 'numero' | 'conexao' | 'ultima_leitura' | 'erro' | 'respostas' | 'envio' | 'foto' | 'testar'
 const COLUNAS: ReadonlyArray<{ chave: ChaveColuna; rotulo: string }> = [
   { chave: 'simbolo', rotulo: 'Símbolo' },
   { chave: 'plataforma', rotulo: 'Plataforma' },
@@ -81,6 +85,7 @@ const COLUNAS: ReadonlyArray<{ chave: ChaveColuna; rotulo: string }> = [
   { chave: 'erro', rotulo: 'Erro' },
   { chave: 'respostas', rotulo: 'Respostas no mês' },
   { chave: 'envio', rotulo: 'Envio' },
+  { chave: 'foto', rotulo: 'Foto no WhatsApp' },
   { chave: 'testar', rotulo: 'Testar conexão' },
 ]
 // Colunas sem texto: fora do "Filtrar" e do Excel.
@@ -148,8 +153,36 @@ function textoDaCelula(l: LinhaZap, coluna: ChaveColuna): string {
     case 'erro': return erroDoNumeroEmAberto(n) ? resumoDoErro(n.ultimo_erro) : ''
     case 'respostas': return (n.respostas_mes ?? 0).toLocaleString('pt-BR')
     case 'envio': return ativadoTexto(n.envio_ligado)
+    case 'foto': return fotoTexto(l)
   }
   return ''
+}
+// ── M-861: a foto do perfil do WhatsApp na Meta ──────────────────────────────
+type FotoZap = { estado: string; em: string | null; mensagem: string | null }
+const fotoDe = (l: LinhaZap): FotoZap | null => ((l as LinhaZap & { foto?: FotoZap | null }).foto ?? null)
+const curta = (iso: string | null) => fmtDataHora(iso).replace(',', '')
+function fotoTexto(l: LinhaZap): string {
+  const f = fotoDe(l)
+  switch (f?.estado) {
+    case 'desligado': return 'Desligado'
+    case 'enviada': return `Enviada ${curta(f.em)}`
+    case 'erro': return 'Erro'
+    case 'sem_simbolo': return 'Sem símbolo'
+    case 'enviando': return 'Enviando…'
+    default: return ''
+  }
+}
+const fotoCinza = (l: LinhaZap) => ['desligado', 'sem_simbolo'].includes(String(fotoDe(l)?.estado))
+const fotoErro = (l: LinhaZap) => fotoDe(l)?.estado === 'erro'
+// O Reenviar: só no número ligado, com a chave ligada, com imagem e fora do "enviando".
+const fotoReenvia = (l: LinhaZap) => ['enviada', 'erro', 'nao_enviada'].includes(String(fotoDe(l)?.estado))
+function dicaDaFoto(l: LinhaZap): string | undefined {
+  const f = fotoDe(l)
+  if (f?.estado === 'erro') return f.mensagem || 'Erro'
+  if (f?.estado === 'enviada') return `Último envio que deu certo: ${fmtDataHora(f.em)}`
+  if (f?.estado === 'desligado') return 'Desligado: a foto do perfil ainda não vai para a Meta (ZAP_FOTO_PERFIL_ATIVO).'
+  if (f?.estado === 'sem_simbolo') return l.marca ? 'A marca não tem logo próprio: use o Trocar do logo.' : 'O número não tem símbolo próprio: use o Trocar.'
+  return undefined
 }
 // O erro do número só está EM ABERTO com a Conexão desativada (a saúde de hoje — zap_saude.conexao —,
 // não a data da última mensagem: a mesma régua de Contas, conferida na tela logada em 10/12/2026). Com a
@@ -168,6 +201,7 @@ function tituloDaCelula(l: LinhaZap, coluna: ChaveColuna): string | undefined {
     case 'erro': return dicaDoErroDoNumero(n) || undefined
     case 'respostas': return respostasTexto(n)
     case 'envio': return notaDaPausa(n, n.envio_pausa_em ? fmtDataHora(n.envio_pausa_em) : '') || undefined
+    case 'foto': return dicaDaFoto(l)
     default: return undefined
   }
 }
@@ -279,8 +313,24 @@ function aoGravarLinha(nova: unknown) {
 }
 function aoMudarImagem() {
   erroLinha.value = null
-  return zap.value?.carregar()
+  const r = zap.value?.carregar()
+  relerSeEnviando()
+  return r
 }
+// M-861: o envio da foto corre em segundo plano depois do Trocar; relê enquanto houver "Enviando…".
+let releituraFoto: ReturnType<typeof setTimeout> | null = null
+function relerSeEnviando(vezes = 3) {
+  if (releituraFoto) clearTimeout(releituraFoto)
+  releituraFoto = null
+  const ligada = (tela.value?.chaves as { foto_perfil?: boolean } | undefined)?.foto_perfil === true
+  if (vezes <= 0 || !ligada) return
+  releituraFoto = setTimeout(async () => {
+    releituraFoto = null
+    await zap.value?.carregar()
+    if ((tela.value?.linhas || []).some((x) => fotoDe(x)?.estado === 'enviando')) relerSeEnviando(vezes - 1)
+  }, 4000)
+}
+onBeforeUnmount(() => { if (releituraFoto) clearTimeout(releituraFoto) })
 
 // ── Testar conexão: o mesmo da tela de Apps da Meta (o resultado aparece lá e num aviso) ──
 const testando = (n: NumeroZap) => zap.value?.ocupado === `testar:${n.id}`
@@ -292,6 +342,21 @@ const testandoLinha = (l: LinhaZap) => { const n = numeroDe(l); return !!n && te
 function testarLinha(l: LinhaZap) {
   const n = numeroDe(l)
   return n ? testar(n) : undefined
+}
+
+// ── M-861 Reenviar: a foto do perfil deste número (um envio por vez por linha) ──
+const reenviando = ref<string | null>(null)
+async function reenviarFoto(l: LinhaZap) {
+  if (reenviando.value || !podeMexer.value) return
+  reenviando.value = l.id
+  erroLinha.value = null
+  try {
+    aoGravarLinha(await api<LinhaZap>(`${ROTAS_LINHA.simbolo(l.id).replace(/\/simbolo$/, '')}/foto`, { method: 'POST' }))
+  } catch (e: any) {
+    erroLinha.value = erroDaApi(e, 'Não consegui reenviar a foto').texto
+  } finally {
+    reenviando.value = null
+  }
 }
 
 // ── + Incluir: abre a linha "Apps da Meta" ───────────────────────────────────
@@ -376,7 +441,7 @@ function baixarExcel() {
       <table class="tabela-padrao w-full min-w-[960px] table-fixed border-collapse">
         <colgroup>
           <col class="w-8" data-coluna="selecao" />
-          <col v-for="c in colunasVisiveis" :key="c.chave" :class="c.chave === 'simbolo' ? (podeMexer ? 'w-[130px]' : 'w-[64px]') : undefined" :data-coluna="c.chave" />
+          <col v-for="c in colunasVisiveis" :key="c.chave" :class="c.chave === 'simbolo' ? (podeMexer ? 'w-[130px]' : 'w-[64px]') : c.chave === 'foto' ? (podeMexer ? 'w-[200px]' : 'w-[140px]') : undefined" :data-coluna="c.chave" />
         </colgroup>
         <thead class="sticky top-0 z-10">
           <tr>
@@ -431,6 +496,25 @@ function baixarExcel() {
                 :pode-editar="podeMexer"
                 @gravou="aoGravarLinha"
               />
+              <!-- M-861: Foto no WhatsApp (o texto; no ligado, o Reenviar de quem mexe no Zap). -->
+              <template v-else-if="col.chave === 'foto'">
+                <span v-if="reenviando === l.id" class="text-muted-foreground" data-foto="enviando">Enviando…</span>
+                <template v-else>
+                  <span
+                    :class="fotoErro(l) ? 'text-destructive' : fotoCinza(l) ? 'text-muted-foreground' : undefined"
+                    :data-foto="fotoDe(l)?.estado || 'sem_meta'"
+                  >{{ fotoTexto(l) || VAZIO }}</span>
+                  <button
+                    v-if="podeMexer && fotoReenvia(l)"
+                    type="button"
+                    class="ml-1.5 text-primary underline-offset-2 hover:underline disabled:opacity-50"
+                    :disabled="!!reenviando"
+                    :aria-label="`Reenviar a foto do WhatsApp de ${l.display_phone_number}`"
+                    data-acao="reenviar-foto"
+                    @click="reenviarFoto(l)"
+                  >Reenviar</button>
+                </template>
+              </template>
               <template v-else-if="col.chave === 'testar'">
                 <button
                   v-if="numeroDe(l)"
