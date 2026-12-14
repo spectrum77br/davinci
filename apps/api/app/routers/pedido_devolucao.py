@@ -40,7 +40,22 @@ def _numero_valido(numero: str) -> str:
 
 
 def _http(e: dp.PecaRecusada) -> HTTPException:
-    return HTTPException(e.status, detail={"code": e.code, "message": e.message})
+    """A recusa; a da Entrada em dúvida leva `retomar` (a chave e o código) para a janela mandar
+    de volta no Salvar seguinte (o mesmo do POST .../situacao)."""
+    chave, sku = getattr(e, "duvida_chave", None), getattr(e, "duvida", None)
+    if not (chave and sku):
+        return HTTPException(e.status, detail={"code": e.code, "message": e.message})
+    return HTTPException(
+        e.status,
+        detail={
+            "code": e.code,
+            "message": f"{e.message.rstrip()} {_SALVE_DE_NOVO}",
+            "retomar": {"chave": chave, "sku": sku},
+        },
+    )
+
+
+_SALVE_DE_NOVO = "Pode salvar de novo nesta janela: a entrada em dúvida não entra duas vezes."
 
 
 @router.get("/{numero}/devolucao")
@@ -75,7 +90,8 @@ async def salvar(
     if not chave or len(chave) > _CHAVE_MAX or "|" in chave:
         raise HTTPException(422, detail={"code": "sem_chave", "message": dp.MSG["sem_chave"]})
     try:
-        return await dp.salvar(session, numero, corpo, chave=chave, user=user)
+        retomar = corpo.get("retomar") if isinstance(corpo.get("retomar"), dict) else None
+        return await dp.salvar(session, numero, corpo, chave=chave, user=user, retomar=retomar)
     except dp.PecaRecusada as e:
         await session.rollback()  # solta a trava do pedido; nada gravado
         raise _http(e) from e

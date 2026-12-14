@@ -1043,3 +1043,96 @@ async def test_com_o_cadastro_de_servicos_real_da_parte_a(cena, client, db, monk
             {"a": "Limpeza", "b": "Troca de película"},
         )
         await db.commit()
+
+
+# ===================================== Entrada em dúvida: o reenvio com `retomar` (14/12)
+
+
+def _sem_resposta_nas_entradas(erp, sku, vezes=2):
+    """O Estoque faz a Entrada de `sku` (ou devolve o que já fez), mas a resposta não volta."""
+    falta = {"n": vezes}
+
+    def _estoque(request):
+        resposta = erp(request)
+        if (
+            request.url.path.endswith("/estoque/entradas")
+            and falta["n"] > 0
+            and json.loads(request.content)["sku"] == sku
+        ):
+            falta["n"] -= 1
+            raise httpx.ReadTimeout("sem resposta", request=request)
+        return resposta
+
+    return httpx.MockTransport(_estoque)
+
+
+def _saldo(erp, sku):
+    return sum(1 for e in erp.entradas if e[0] == sku) - sum(1 for s in erp.saidas if s[0] == sku)
+
+
+async def test_salvar_com_entrada_em_duvida_o_reenvio_com_retomar_nao_poe_mais_um(
+    cena, client, db, monkeypatch
+):
+    numero = SHOPEE[0]
+    chaves = _chaves((await _get(client, cena.harry, numero)).json())
+    monkeypatch.setattr(
+        devolucao_erp, "_TRANSPORTE_ERP", _sem_resposta_nas_entradas(cena.erp, "a003.pi")
+    )
+    corpo = _corpo_shopee(chaves, cena.ana_id)
+    r = await _salvar(client, cena.harry, numero, corpo, chave="duvida-1")
+    assert r.status_code == 503, r.text
+    det = r.json()["detail"]
+    assert det["retomar"]["sku"] == "a003.pi"
+    assert "Pode salvar de novo nesta janela" in det["message"]
+    assert _saldo(cena.erp, "a003.pi") == 1 and await _linhas(db, numero) == []
+    # A mesma janela salva de novo (mesma Idempotency-Key) com o `retomar`: o Estoque devolve o
+    # que já fez.
+    r = await _salvar(client, cena.harry, numero, {**corpo, "retomar": det["retomar"]}, "duvida-1")
+    assert r.status_code == 200, r.text
+    assert _saldo(cena.erp, "a003.pi") == 1
+    assert r.json()["situacao"]["id"] == dp.PERDIMENTO
+
+
+async def test_gravar_pecas_misto_duvida_e_recusa_depois_de_retomar(cena, client, db, monkeypatch):
+    numero = ML_NAO_CHEGOU[0]
+    corpo = {
+        "responsavel_id": str(cena.ana_id),
+        "chegou": False,
+        "o_que_aconteceu": dp.PROBLEMAS,
+        "pecas": [],
+    }
+    assert (await _salvar(client, cena.harry, numero, corpo)).status_code == 200
+    d = (await _get(client, cena.harry, numero)).json()
+    itens = [
+        {"peca_id": p["id"], "situacao_id": dp.RESOLVIDO, "armazem": ".cd"} for p in d["pecas"]
+    ]
+    erp = cena.erp
+    monkeypatch.setattr(
+        devolucao_erp, "_TRANSPORTE_ERP", _sem_resposta_nas_entradas(erp, "b113.20")
+    )
+    kw = {
+        "usuario_id": cena.harry_id,
+        "usuario_nome": "harry",
+        "user": await db.get(User, cena.harry_id),
+        "confirmar": True,
+    }
+
+    def saldos():
+        return tuple(_saldo(erp, s) for s in ("b113.16", "b113.20", "b113.24"))
+
+    # 1) .16 entra, .20 fica em dúvida (entrou): .16 é desfeita, .20 não (pode ter entrado).
+    with pytest.raises(dp.PecaRecusada) as e:
+        await dp.gravar_pecas(db, numero, itens, **kw)
+    assert e.value.duvida == "b113.20" and saldos() == (0, 1, 0)
+    retomar = {"chave": e.value.duvida_chave, "sku": e.value.duvida}
+    # 2) Com o retomar: .20 devolve o que já fez; .24 recusada de vez → .16 e .20 desfeitas, e a
+    # recusa não traz retomar (a janela salva com chave nova).
+    erp.recusar_sku = "b113.24"
+    with pytest.raises(dp.PecaRecusada) as e2:
+        await dp.gravar_pecas(db, numero, itens, retomar=retomar, **kw)
+    assert e2.value.duvida_chave is None and saldos() == (0, 0, 0)
+    # 3) Sem retomar: cada uma entra 1 vez.
+    erp.recusar_sku = None
+    await dp.gravar_pecas(db, numero, itens, **kw)
+    assert saldos() == (1, 1, 1)
+    assert {x.peca_situacao_id for x in await _linhas(db, numero)} == {dp.RESOLVIDO}

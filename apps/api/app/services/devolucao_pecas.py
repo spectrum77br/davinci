@@ -1166,12 +1166,20 @@ def _video(bruto: Any) -> str | None:
 
 
 async def salvar(
-    session: AsyncSession, numero: str, corpo: Mapping[str, Any], *, chave: str, user: User
+    session: AsyncSession,
+    numero: str,
+    corpo: Mapping[str, Any],
+    *,
+    chave: str,
+    user: User,
+    retomar: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """O Salvar da janela "Devolução do pedido N" (rota em routers/pedido_devolucao.py).
     Ordem: trava o pedido; a mesma chave de novo devolve o gravado; confere TUDO (o Estoque só é
     lido); depois o Estoque (reabilita, cria o produto que veio, dá as entradas); por fim grava
-    as peças, a situação pela pior e chama o gancho da C, e dá o commit. Recusa = nada gravado."""
+    as peças, a situação pela pior e chama o gancho da C, e dá o commit. Recusa = nada gravado.
+    `retomar` ({chave, sku}, o que a recusa em dúvida devolveu): a Entrada daquela peça e daquele
+    código usa a mesma chave (sem +1 no reenvio), como no gravar_pecas."""
     numero = (numero or "").strip()
     chave = (chave or "").strip()
     if not chave:
@@ -1273,6 +1281,7 @@ async def salvar(
             criados=criados,
             reabilitados=reabilitados,
             chave=chave,
+            retomar=retomar,
             chegou=chegou,
             video=video,
             resp_uuid=resp_uuid,
@@ -1305,6 +1314,7 @@ async def _gravar_salvar(
     criados: list[str],
     reabilitados: list[str],
     chave: str,
+    retomar: Mapping[str, Any] | None,
     chegou: bool,
     video: str | None,
     resp_uuid: UUID,
@@ -1320,7 +1330,10 @@ async def _gravar_salvar(
             reabilitados.append(pl.codigo)
     for pl in planos:
         if pl.entrada_sku and pl.produto_veio is None:
-            k = f"devolucao-peca:{numero}:{pl.chave}:{lote}"
+            k = (
+                _chave_retomada(retomar, numero, pl.chave, pl.entrada_sku)
+                or f"devolucao-peca:{numero}:{pl.chave}:{lote}"
+            )
             await _entrada(pl.entrada_sku, obs_mov, k)
             feitas.append((pl.entrada_sku, k))
     existentes = list(estoque.keys())
@@ -1339,7 +1352,10 @@ async def _gravar_salvar(
             criados.append(pl.produto_veio_sku)
             existentes.append(pl.produto_veio_sku)
             pl.entrada_sku = codigo_da_entrada(pl.produto_veio_sku, pl.armazem or GERAL, pl.centro)
-            k = f"devolucao-peca:{numero}:{pl.chave}:{lote}"
+            k = (
+                _chave_retomada(retomar, numero, pl.chave, pl.entrada_sku)
+                or f"devolucao-peca:{numero}:{pl.chave}:{lote}"
+            )
             await _entrada(pl.entrada_sku, obs_mov, k)
             feitas.append((pl.entrada_sku, k))
 
