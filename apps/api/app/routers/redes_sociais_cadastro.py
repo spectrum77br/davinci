@@ -47,12 +47,18 @@ _delete = require_permission("redes_sociais", "delete")
 
 
 def _out(r: RedeSocialCadastro, contas: int = 0, *, religada: bool = False) -> RedeCadastroOut:
-    out = RedeCadastroOut.model_validate(r)
-    out.contas = contas
-    out.conecta = svc.conecta(r.codigo)
-    out.religada = religada
-    out.simbolo = imagens_publicas.caminho_simbolo_rede(r)
-    return out
+    # Campo a campo: o `simbolo` da tabela são os bytes (deferred) e o da saída é o endereço público.
+    return RedeCadastroOut(
+        id=r.id,
+        codigo=r.codigo,
+        nome=r.nome,
+        ordem=r.ordem,
+        ativo=r.ativo,
+        contas=contas,
+        conecta=svc.conecta(r.codigo),
+        religada=religada,
+        simbolo=imagens_publicas.caminho_simbolo_rede(r),
+    )
 
 
 async def _contas_de(session: AsyncSession, codigo: str) -> int:

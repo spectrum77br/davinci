@@ -524,6 +524,8 @@ _CLEANUP_TABLES = (
     "atendimento_zap_eventos",
     "atendimento_zap_contatos",
     "atendimento_zap_numeros",
+    # 0639 (M-855): os telefones do Zap (sem FK; o id do ligado = o do número).
+    "atendimento_zap_linhas",
     "atendimento_zap_contas",
     "atendimento_zap_apps",
     # 0366: o registro das automáticas (FK → regras/conversas/mensagens) e
