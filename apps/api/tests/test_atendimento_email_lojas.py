@@ -9,6 +9,11 @@ e-mails daquela loja (a escolha é UMA constante, `GRUPOS_EMAIL_NA_BARRA_DE_LOJA
 Toda loja tem as três caixas, mesmo vazias, e a vazia diz por quê. A aba
 E-mail inteira é só de admin (quem não é admin vê e-mail SÓ pela barra).
 
+DESDE A M-859 (13/12/2026) os grupos são as pastas MARCADAS (`mail_folders.na_caixa`, a
+caixinha de "Suas pastas"): uma linha por nome, com o nome exato, A–Z como no Tuta. Aqui as
+pastas com os nomes de antes nascem marcadas (`_pasta`, como a carga da 0641 faz nas caixas que
+não são a Principal); as chaves são o nome comparável ("envio", "devolucoes", "problemas").
+
 O que não pode falhar:
   • a pasta casa com o grupo pelo nome inteiro (ou a chave), sem acento e sem
     maiúsculas — "envio erro" e "problema ml" não são os grupos;
@@ -59,13 +64,17 @@ from tests.test_mail_ponte import AGORA, _config, _integ, cena, conversa, entrar
 EMAIL = f"{URL}/email"
 SO_ADMIN = "aba_email_so_admin"
 GRUPOS = ["problemas", "envios", "devolucao", "informativo"]
+# M-859: os nomes que nascem marcados aqui (a régua da carga 0641 nas outras caixas).
+NOMES_MARCADOS = ("problemas", "devolucoes", "envio", "informativo")
 
 
 def _vazio(**k) -> dict:
     return {"emails": 0, "abertas": 0, "aguardando": 0, "total": 0, **k}
 
 
-async def _pasta(db, cena, nome: str, categoria: str | None = None, caixa=None) -> MailFolder:
+async def _pasta(
+    db, cena, nome: str, categoria: str | None = None, caixa=None, na_caixa: bool | None = None
+) -> MailFolder:
     caixa = caixa or cena.geral
     achada = await db.scalar(
         select(MailFolder).where(MailFolder.mailbox_id == caixa.id, MailFolder.chave == nome)
@@ -75,6 +84,10 @@ async def _pasta(db, cena, nome: str, categoria: str | None = None, caixa=None) 
             mailbox_id=caixa.id, chave=nome, nome=nome, caminho=nome, tipo_tuta="0", ler="so_contar"
         )
         db.add(achada)
+    # M-859: a pasta com um dos nomes de antes vem MARCADA (aparece debaixo da conta).
+    achada.na_caixa = (
+        barra_lojas.normalizar(nome) in NOMES_MARCADOS if na_caixa is None else na_caixa
+    )
     if categoria is not None:
         achada.categoria = categoria
         achada.ler = "corpo"
@@ -199,20 +212,24 @@ async def test_toda_loja_tem_as_tres_caixas_com_os_numeros_do_grupo(db, cena, cl
     r = await _resposta(client)
     # Os números de cima: os MESMOS do caminho sem `por_loja` (uma consulta só, agrupada).
     assert {k: r[k] for k in simples} == simples
-    assert [g["chave"] for g in r["grupos_na_barra"]] == GRUPOS
-    assert [g["rotulo"] for g in r["grupos_na_barra"]] == [
-        "Problemas",
-        "Envios",
-        "Devolução",
-        "Informativo",
+    # M-859: as pastas MARCADAS, uma linha por nome, o nome exato, A–Z como no Tuta.
+    chaves = ["devolucoes", "envio", "problemas"]
+    assert [g["chave"] for g in r["grupos_na_barra"]] == chaves
+    assert [g["rotulo"] for g in r["grupos_na_barra"]] == ["Devoluçoes", "envio", "problemas"]
+    assert [g["pastas"] for g in r["grupos_na_barra"]] == [["Devoluçoes"], ["envio"], ["problemas"]]
+    assert [(p["chave"], p["nome"]) for p in r["pastas_na_barra"]] == [
+        ("devolucoes", "Devoluçoes"),
+        ("envio", "envio"),
+        ("problemas", "problemas"),
     ]
+    assert all(len(p["ids"]) == 1 for p in r["pastas_na_barra"])
+    assert [g["ids"] for g in r["grupos_na_barra"]] == [p["ids"] for p in r["pastas_na_barra"]]
     # As pastas criadas aqui só contam (sem categoria): a ponte não liga o e-mail
-    # delas; a "informativo" ainda não chegou à ponte (não existe).
+    # delas. A "informativo" não existe: não vira linha (não volta aos 4 grupos fixos).
     assert {g["chave"]: g["status"] for g in r["grupos_na_barra"]} == {
         "problemas": "so_contar",
-        "envios": "so_contar",
-        "devolucao": "so_contar",
-        "informativo": "sem_pasta",
+        "envio": "so_contar",
+        "devolucoes": "so_contar",
     }
     assert r["dias"] == mail_constantes.DIAS_DA_BARRA_DE_LOJAS
     lojas = {(i["integration_id"] or i["store_info_id"]): i for i in r["por_loja"]}
@@ -225,18 +242,18 @@ async def test_toda_loja_tem_as_tres_caixas_com_os_numeros_do_grupo(db, cena, cl
     }
     assert integracoes | {ficha} <= set(lojas)
     for item in lojas.values():
-        assert set(item["grupos"]) == set(GRUPOS)
+        assert set(item["grupos"]) == set(chaves)
     assert lojas[str(cena.ml.id)]["grupos"]["problemas"] == _vazio(emails=1, abertas=1, total=1)
-    assert lojas[str(cena.ml.id)]["grupos"]["envios"] == _vazio()
+    assert lojas[str(cena.ml.id)]["grupos"]["envio"] == _vazio()
     assert lojas[str(cena.ml.id)]["emails_30d"] == 1
-    assert lojas[str(cena.oliveira_ml.id)]["grupos"]["envios"] == _vazio(
+    assert lojas[str(cena.oliveira_ml.id)]["grupos"]["envio"] == _vazio(
         emails=1, abertas=1, aguardando=1, total=1
     )
     assert lojas[ficha]["integration_id"] is None and lojas[ficha]["loja"] == "JLAS2"
     assert lojas[ficha]["plataforma"] == "ml"
-    assert lojas[ficha]["grupos"]["devolucao"]["abertas"] == 1
+    assert lojas[ficha]["grupos"]["devolucoes"]["abertas"] == 1
     # A Shopee da Barbosa (só o chat): as três caixas vazias, sem e-mail nenhum.
-    assert lojas[str(cena.shopee.id)]["grupos"] == {g: _vazio() for g in GRUPOS}
+    assert lojas[str(cena.shopee.id)]["grupos"] == {g: _vazio() for g in chaves}
     assert lojas[str(cena.shopee.id)]["emails_30d"] == 0
     # O endereço da loja para a ponte (o cadastro está numa caixa com ponte).
     assert {lojas[k]["alias"] for k in (str(cena.ml.id), str(cena.oliveira_ml.id), ficha)} == {
@@ -250,7 +267,7 @@ async def test_toda_loja_tem_as_tres_caixas_com_os_numeros_do_grupo(db, cena, cl
     c.situacao, c.aguardando_resposta = "fechada", False
     await db.commit()
     item = (await _por_loja(client))[str(cena.oliveira_ml.id)]
-    assert item["grupos"]["envios"] == _vazio(emails=1, total=1)
+    assert item["grupos"]["envio"] == _vazio(emails=1, total=1)
 
 
 async def test_o_endereco_da_loja_para_a_ponte(db, cena, client, admin):
@@ -285,9 +302,8 @@ async def test_o_grupo_e_a_pasta_do_recebido_mais_recente(db, cena, client, admi
     grupos = (await _por_loja(client))[str(cena.ml.id)]["grupos"]
     assert {g: n["total"] for g, n in grupos.items()} == {
         "problemas": 1,
-        "envios": 0,
-        "devolucao": 0,
-        "informativo": 0,
+        "envio": 0,
+        "devolucoes": 0,
     }
 
     def ids(grupo):
@@ -296,8 +312,8 @@ async def test_o_grupo_e_a_pasta_do_recebido_mais_recente(db, cena, client, admi
         )
 
     assert await ids("problemas") == {h["ml"]}
-    assert await ids("envios") == set()
-    assert await ids("devolucao") == set()
+    assert await ids("envio") == set()
+    assert await ids("devolucoes") == set()
 
 
 async def test_ficha_pelo_par_soma_na_loja_tambem_sem_acento_e_sem_prefixo(db, cena, client, admin):
@@ -404,25 +420,23 @@ async def test_a_caixa_mostra_todo_email_da_pasta_uma_vez_so(
         assert r.status_code == 200, r.text
         return [i["id"] for i in r.json()["itens"]]
 
-    assert await caixa("envios") == [str(linha)], "o duplicado da mesma pasta, uma vez só"
-    assert await caixa("devolucao") == [str(codigo)]
+    assert await caixa("envio") == [str(linha)], "o duplicado da mesma pasta, uma vez só"
+    assert await caixa("devolucoes") == [str(codigo)]
     meta_ml = await db.scalar(
         select(MailMessageMeta.message_id).where(MailMessageMeta.conversa_id == h["ml"])
     )
     assert set(await caixa("problemas")) == {str(guardado), str(dup_fora), str(meta_ml)}
-    assert await caixa("envios", integration_id=str(cena.shopee.id)) == []
+    assert await caixa("envio", integration_id=str(cena.shopee.id)) == []
     grupos = (await _por_loja(client))[str(cena.ml.id)]["grupos"]
     assert {g: n["emails"] for g, n in grupos.items()} == {
         "problemas": 3,
-        "envios": 1,
-        "devolucao": 1,
-        "informativo": 0,
+        "envio": 1,
+        "devolucoes": 1,
     }
     r = await _resposta(client)
-    assert {g["chave"]: g["status"] for g in r["grupos_na_barra"]} == {
-        **dict.fromkeys(GRUPOS, "liga"),
-        "informativo": "sem_pasta",
-    }
+    assert {g["chave"]: g["status"] for g in r["grupos_na_barra"]} == dict.fromkeys(
+        ("devolucoes", "envio", "problemas"), "liga"
+    )
     # A linha da conversa diz qual conversa abrir.
     r = await client.get(
         f"{EMAIL}/lojas/emails", params={"grupo": "problemas", "integration_id": str(cena.ml.id)}
@@ -435,13 +449,18 @@ async def test_a_caixa_mostra_todo_email_da_pasta_uma_vez_so(
     # Fora das pastas da barra, a segurança continua escondida.
     assert (await client.get(f"{EMAIL}/lojas/emails/{fora}")).status_code == 404
     assert (await client.get(f"{EMAIL}/lojas/emails/{dup}")).status_code == 404
-    for p in ({"grupo": "xx", "integration_id": str(cena.ml.id)}, {"grupo": "envios"}):
+    for p in (
+        {"grupo": "xx", "integration_id": str(cena.ml.id)},
+        # M-859: o grupo fixo de antes não é mais grupo (as pastas são as marcadas).
+        {"grupo": "envios", "integration_id": str(cena.ml.id)},
+        {"grupo": "envio"},
+    ):
         assert (await client.get(f"{EMAIL}/lojas/emails", params=p)).status_code == 422
 
     # Quem só lê (não é admin) e tem a loja (30/10/2026, as lojas por pessoa): o mesmo, pela barra.
     await dar_lojas(db, quem_le, cena.ml, escopo.chave(escopo.FICHA, cena.loja_ml.id))
     auth_as(quem_le)
-    assert await caixa("devolucao") == [str(codigo)]
+    assert await caixa("devolucoes") == [str(codigo)]
     d = await client.get(f"{EMAIL}/lojas/emails/{codigo}")
     assert d.status_code == 200 and "482913" in d.json()["texto"]
 
@@ -452,7 +471,7 @@ async def test_a_caixa_mostra_todo_email_da_pasta_uma_vez_so(
     )
     auth_as(membro)
     assert str(cena.ml.id) not in await _por_loja(client)
-    assert await caixa("devolucao") == []
+    assert await caixa("devolucoes") == []
     assert (await client.get(f"{EMAIL}/lojas/emails/{codigo}")).status_code == 404
 
 
@@ -467,14 +486,19 @@ async def test_lista_da_loja_por_grupo(db, cena, client, admin):
 
     oli = str(cena.oliveira_ml.id)
     assert await ids(integration_id=oli, grupo_email="problemas") == {h["oliveira"]}
-    assert await ids(integration_id=oli, grupo_email="envios") == set()
-    assert await ids(store_info_id=ficha, grupo_email="devolucao") == {ficha_cid}
+    assert await ids(integration_id=oli, grupo_email="devolucoes") == set()
+    assert await ids(store_info_id=ficha, grupo_email="devolucoes") == {ficha_cid}
     # Admin: a aba E-mail inteira, como antes (o tipo e a lista de todas as lojas).
     assert h["ml"] in await ids(integration_id=str(cena.ml.id))
     assert h["novo"] in await ids()
     # Grupo inválido, ou fora do e-mail: 422.
     r = await client.get(f"{URL}/conversas", params={"caixa": "email", "grupo_email": "venda"})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "grupo_email_invalido"
+    # M-859: o grupo fixo de antes ("envios") e a pasta que não existe/não está marcada também.
+    for grupo in ("envios", "devolucao", "envio"):
+        params = {"caixa": "email", "grupo_email": grupo, "integration_id": oli}
+        r = await client.get(f"{URL}/conversas", params=params)
+        assert r.status_code == 422 and r.json()["detail"]["code"] == "grupo_email_invalido"
     r = await client.get(f"{URL}/conversas", params={"grupo_email": "problemas"})
     assert r.status_code == 422
     # A Caixa (o chat) continua sem e-mail nenhum, com a loja escolhida.
@@ -498,7 +522,7 @@ async def test_quem_nao_e_admin_ve_email_so_pela_barra(db, cena, client, quem_le
     assert {str(cena.oliveira_ml.id), ficha} <= set(lojas)
     r = await lista(integration_id=str(cena.oliveira_ml.id), grupo_email="problemas")
     assert r.status_code == 200 and [i["id"] for i in r.json()["itens"]] == [h["oliveira"]]
-    r = await lista(store_info_id=ficha, grupo_email="envios", filtro="fechadas")
+    r = await lista(store_info_id=ficha, grupo_email="envio", filtro="fechadas")
     assert r.status_code == 200, r.text
     # A conversa de e-mail aberta pela barra (os cartões) continua.
     assert (await client.get(f"{EMAIL}/conversas/{h['oliveira']}/emails")).status_code == 200
@@ -561,9 +585,7 @@ async def test_a_permissao_da_aba_nao_abre_mais_a_aba(db, cena, client, quem_le,
     assert me["role"] == "user" and me["atendimento"] is True and me["atendimento_mexe"] is False
 
 
-async def test_escopo_corta_os_numeros(
-    db, cena, client, make_user, auth_as, admin
-):
+async def test_escopo_corta_os_numeros(db, cena, client, make_user, auth_as, admin):
     h = await _historico(db, cena)
     await _na_pasta(db, cena, h["ml"], "problemas")
     await _na_pasta(db, cena, h["oliveira"], "problemas")

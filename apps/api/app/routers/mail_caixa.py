@@ -598,6 +598,9 @@ async def pastas_da_caixa(
                 "tipo": "todas",
                 "quantidade": sum(i["quantidade"] for i in itens),
                 "total": sum(i["total"] for i in itens),
+                # M-859: "Todas" não é pasta (sem caixinha), como as do sistema.
+                "pasta_id": None,
+                "na_caixa": False,
             },
             *_pastas_atuais(mailbox, itens),
         ],

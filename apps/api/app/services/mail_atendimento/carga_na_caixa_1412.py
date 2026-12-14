@@ -82,18 +82,19 @@ def executar(conn: sa.Connection, schema: str) -> dict[str, Any]:
         if ativa and not marcada and deve_marcar(label, nome)
     ]
     if alvo:
-        ids = [fid for fid, _l, _n in alvo]
+        ids = [str(fid) for fid, _l, _n in alvo]
         conn.execute(
             sa.text(
                 f'INSERT INTO "{s}".mail_folders_na_caixa_bkp_1412 (folder_id, na_caixa_antes)'
-                " SELECT unnest(CAST(:ids AS uuid[])), false ON CONFLICT (folder_id) DO NOTHING"
+                " SELECT unnest(CAST(CAST(:ids AS text[]) AS uuid[])), false"
+                " ON CONFLICT (folder_id) DO NOTHING"
             ),
             {"ids": ids},
         )
         conn.execute(
             sa.text(
                 f'UPDATE "{s}".mail_folders SET na_caixa = true'
-                " WHERE id = ANY(CAST(:ids AS uuid[])) AND na_caixa IS false"
+                " WHERE id = ANY(CAST(CAST(:ids AS text[]) AS uuid[])) AND na_caixa IS false"
             ),
             {"ids": ids},
         )
