@@ -40,7 +40,7 @@ from app.services import precos_tarefas as svc
 from app.services import precos_tarefas_disparo as disparo
 from app.services.alerts import emit_alert
 from app.services.excluir_varios import LIMITE, MOTIVO_LIMITE, MOTIVO_SEM_CONFERENCIA
-from tests.test_precos_tarefas import TAREFA, _linha, _pessoa, cenario, resumo  # noqa: F401
+from tests.test_precos_tarefas import TAREFA, _corpo, _linha, _pessoa, cenario, resumo  # noqa: F401
 
 _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0638_pricing_resumo_melhoria_equipe.py"
@@ -285,6 +285,37 @@ def test_a_regra_e_o_link_da_chamados():
         assert (e.value.status_code, e.value.detail) == (403, ADMIN_ONLY)
     assert "chamados" in gerentes.areas_do_resumo(admin)
     assert "chamados" not in gerentes.areas_do_resumo(atendente)
+
+
+@pytest.mark.asyncio
+async def test_a_lista_da_chamados_e_propria_e_comeca_vazia(client: AsyncClient, auth_as, cenario):
+    """M-830: a Chamados tem a lista dela (começa vazia), com centro, plataformas e contas como a
+    Pedidos; só o administrador (o atendente com a Chamados leva 403)."""
+    c = cenario
+    auth_as(c["admin"])
+    r = await client.get("/api/pricing/tarefas", params={"area": "chamados"})
+    assert (r.status_code, r.json()) == (200, [])
+    r = await client.get("/api/pricing/resumo", params={"area": "chamados", "dept": "celular"})
+    assert (r.status_code, r.json()["linhas"]) == (200, [])
+    r = await client.post(
+        "/api/pricing/tarefas", json=_corpo(c, area="chamados", tarefa="Responder os chamados")
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["area"] == "chamados"
+    r = await client.get("/api/pricing/tarefas", params={"area": "chamados"})
+    assert [t["tarefa"] for t in r.json()] == ["Responder os chamados"]
+    # A Vendas e a Pedidos não veem a tarefa da Chamados.
+    for area in ("vendas", "pedidos"):
+        r = await client.get("/api/pricing/tarefas", params={"area": area})
+        assert "Responder os chamados" not in [t["tarefa"] for t in r.json()]
+    r = await client.get(
+        "/api/pricing/tarefas/opcoes", params={"area": "chamados", "dept": "celular"}
+    )
+    assert r.status_code == 200
+    atendente = _pessoa("atendente", permissions={"chamados": TUDO})
+    auth_as(atendente)
+    r = await client.get("/api/pricing/tarefas", params={"area": "chamados"})
+    assert (r.status_code, r.json()["detail"]) == (403, ADMIN_ONLY)
 
 
 # ------------------------------------------------------------------ a Melhoria da equipe
