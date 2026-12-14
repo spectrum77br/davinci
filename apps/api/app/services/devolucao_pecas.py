@@ -268,6 +268,8 @@ class Pedido:
     situacao: int | None
     pedido_marketplace: str | None = None
     conta: str | None = None
+    data: datetime | None = None
+    total: Decimal | None = None
 
 
 def _int(v: Any) -> int | None:
@@ -287,7 +289,13 @@ async def _pedido(session: AsyncSession, numero: str) -> Pedido | None:
     """O pedido no espelho (o mais novo com o número; o número se repete entre anos)."""
     linha = (
         await session.execute(
-            select(BlingOrder.bling_id, BlingOrder.situacao, BlingOrder.numeroloja)
+            select(
+                BlingOrder.bling_id,
+                BlingOrder.situacao,
+                BlingOrder.numeroloja,
+                BlingOrder.data,
+                BlingOrder.total,
+            )
             .where(BlingOrder.numero == numero, BlingOrder.bling_id.is_not(None))
             .order_by(BlingOrder.data.desc().nullslast())
             .limit(1)
@@ -300,6 +308,8 @@ async def _pedido(session: AsyncSession, numero: str) -> Pedido | None:
         bling_id=int(linha.bling_id),
         situacao=_int(linha.situacao),
         pedido_marketplace=linha.numeroloja,
+        data=linha.data,
+        total=Decimal(str(linha.total)) if linha.total is not None else None,
     )
 
 
@@ -342,6 +352,28 @@ async def numeros_com_pecas(session: AsyncSession, numeros: Iterable[str]) -> se
         .distinct()
     )
     return {r[0] for r in rows}
+
+
+def _devolucao_em(salvas: Iterable[Devolution]) -> str | None:
+    """Quando a devolução foi salva por aqui (a 1ª peça gravada), em ISO; None = não salva."""
+    datas = [r.created_at for r in salvas if r.created_at is not None]
+    return min(datas).isoformat() if datas else None
+
+
+async def devolucao_em_dos_pedidos(session: AsyncSession, numeros: Iterable[str]) -> dict[str, str]:
+    """Para a coluna da Pedidos (D): {numero: quando a devolução foi salva por aqui (ISO)}.
+    Pedido sem peça gravada não aparece. Usa o índice parcial ix_devolutions_peca_pedido."""
+    alvo = sorted({(n or "").strip() for n in numeros if (n or "").strip()})
+    if not alvo:
+        return {}
+    rows = await session.execute(
+        select(func.btrim(Devolution.pedido_bling), func.min(Devolution.created_at))
+        .where(
+            func.btrim(Devolution.pedido_bling).in_(alvo), Devolution.peca_situacao_id.is_not(None)
+        )
+        .group_by(func.btrim(Devolution.pedido_bling))
+    )
+    return {n: quando.isoformat() for n, quando in rows if quando is not None}
 
 
 async def _pecas_vendidas(session: AsyncSession, numero: str) -> list[dict[str, Any]]:
@@ -517,7 +549,9 @@ async def _disponiveis(entradas: Sequence[str]) -> dict[str, int | None]:
     return dict(pares)
 
 
-async def previa(session: AsyncSession, numero: str, *, pode: bool) -> dict[str, Any]:
+async def previa(
+    session: AsyncSession, numero: str, *, pode: bool, eu: Any = None
+) -> dict[str, Any]:
     """GET /api/pedidos-venda/{numero}/devolucao (a janela D). Só lê."""
     p = await _pedido(session, numero)
     if p is None:
@@ -594,11 +628,15 @@ async def previa(session: AsyncSession, numero: str, *, pode: bool) -> dict[str,
         "pedido_marketplace": p.pedido_marketplace
         or next((v.get("pedido_marketplace") for v in vendidas), None),
         "conta": next((v.get("conta") for v in vendidas), None),
+        "compra": p.data.isoformat() if p.data else None,
+        "total": float(p.total) if p.total is not None else None,
         "situacao": (
             {"id": p.situacao, "nome": NOMES.get(p.situacao) or str(p.situacao)}
             if p.situacao
             else None
         ),
+        "eu": str(eu) if eu else None,
+        "devolucao_em": _devolucao_em(salvas),
         "pode_salvar": motivo is None,
         "motivo": motivo,
         "salva": bool(salvas),
@@ -925,6 +963,7 @@ async def _resultado(
         "numero": numero,
         "repetido": repetido,
         "situacao": {"id": sit, "nome": NOMES.get(sit or 0, str(sit))} if sit else None,
+        "devolucao_em": _devolucao_em(linhas),
         "observacao": (rec or {}).get("observacao")
         or observacao_do_pedido([(codigo_da_linha(r, tags), r.peca_situacao_id) for r in linhas]),
         "pecas": pecas,

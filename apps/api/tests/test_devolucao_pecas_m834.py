@@ -357,6 +357,8 @@ async def test_previa_pecas_sem_tag_armazens_e_servicos(cena, client):
     assert d["pode_salvar"] is True and d["motivo"] is None and d["salva"] is False
     assert d["situacao"] == {"id": dp.AGUARDANDO, "nome": "Aguardando Devolução"}
     assert d["pedido_marketplace"] == "2612041TSXF7J8"
+    assert d["eu"] == str(cena.harry_id) and d["devolucao_em"] is None
+    assert d["compra"] is not None and "total" in d
     assert [p["codigo"] for p in d["pecas"]] == ["dg060", "a003", "a004"]
     dg060 = d["pecas"][0]
     assert dg060["custo"] == 850.0 and dg060["celular"] is True and dg060["estoque"] == "ativo"
@@ -382,7 +384,7 @@ async def test_shopee_kit_manutencao_resolvido_perdimento(cena, client, db):
     r = await _salvar(client, cena.harry, numero, _corpo_shopee(chaves, cena.ana_id))
     assert r.status_code == 200, r.text
     d = r.json()
-    assert d["repetido"] is False
+    assert d["repetido"] is False and d["devolucao_em"]
     assert d["situacao"] == {"id": dp.PERDIMENTO, "nome": "Perdimento"}
     assert d["observacao"] == "Devolução: dg060 Manutenção · a003 Resolvido · a004 Perdimento"
     assert d["cobrar"]["total"] == 110.0
@@ -420,6 +422,9 @@ async def test_shopee_kit_manutencao_resolvido_perdimento(cena, client, db):
     # A prévia agora mostra as peças gravadas.
     p = (await _get(client, cena.harry, numero)).json()
     assert p["salva"] is True and p["pode_salvar"] is False
+    assert p["devolucao_em"] == d["devolucao_em"]
+    # A coluna da Pedidos (D): só o pedido com peça gravada aparece.
+    assert await dp.devolucao_em_dos_pedidos(db, [numero, AMAZON[0]]) == {numero: d["devolucao_em"]}
     assert p["pecas"][0]["situacao"] == {"id": dp.MANUTENCAO, "nome": "Manutenção"}
     assert "Limpeza R$ 30,00 + Troca de película R$ 15,00" in p["pecas"][0]["detalhe"]
     assert p["pecas"][1]["detalhe"] == "+1 no .pi"

@@ -51,7 +51,9 @@ async def previa(
 ) -> dict[str, Any]:
     numero = _numero_valido(numero)
     try:
-        return await dp.previa(session, numero, pode=troca.pode_escrever(user))
+        return await dp.previa(
+            session, numero, pode=troca.pode_escrever(user), eu=getattr(user, "id", None)
+        )
     except dp.PecaRecusada as e:
         raise _http(e) from e
 
