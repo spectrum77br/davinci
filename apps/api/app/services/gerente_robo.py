@@ -40,7 +40,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import PricingTarefa, PricingTarefaResumo
-from app.models.pricing_tarefa import AREA_VENDAS, COBRANCA_PLATAFORMA
+from app.models.pricing_tarefa import AREA_CHAMADOS, AREA_VENDAS, COBRANCA_PLATAFORMA
 from app.services.precos_tarefas import (
     ContaDaTarefa,
     centros_das_tarefas,
@@ -91,6 +91,9 @@ MOTIVO_TAREFAS_VELHO = "a conferência da loja (tarefas.md) não é de hoje"
 MOTIVO_DADOS_VELHOS = "os dados da loja não são de hoje"
 MOTIVO_MIDIA = "foto, vídeo e código de barras ainda não lidos"
 MOTIVO_TIPO = "o gerente ainda não sabe conferir esta tarefa"
+# As áreas que o robô roda: a Vendas (confere item por item) e, desde a M-830, a Chamados (com
+# plataformas e contas, como a Vendas; ainda sem leitura: todo item sai "não consegui conferir").
+AREAS_DO_ROBO = (AREA_VENDAS, AREA_CHAMADOS)
 TETO_LINHA = 300
 # A rodada da noite (21:30) é a 2; antes das 16h, a 1.
 HORA_DA_RODADA_2 = 16
@@ -507,7 +510,7 @@ async def orientacoes_das_contas(
                 PricingTarefaResumo.melhoria_equipe,
             )
             .where(
-                PricingTarefaResumo.area == AREA_VENDAS,
+                PricingTarefaResumo.area.in_(AREAS_DO_ROBO),
                 PricingTarefaResumo.conta_id.in_(ids),
                 PricingTarefaResumo.melhoria_equipe.is_not(None),
             )
@@ -525,7 +528,12 @@ def orientacao_da_tarefa(
 ) -> str | None:
     """A Melhoria da equipe mais recente da mesma tarefa, plataforma e conta. A linha de antes da
     M-829 sem tarefa ligada (os centros fora do Celular) vale pelo tipo ("anuncio", "frete")."""
-    tipo = tipo_da_tarefa(tarefa.tarefa)
+    # O tipo pelo título só vale na Vendas (a Chamados não tem linha antiga sem tarefa).
+    tipo = (
+        tipo_da_tarefa(tarefa.tarefa)
+        if getattr(tarefa, "area", AREA_VENDAS) == AREA_VENDAS
+        else None
+    )
     for o in orientacoes:
         if o.conta_id != conta.id or o.plataforma != conta.plataforma:
             continue
@@ -545,14 +553,14 @@ async def rodar(
     feitas: Mapping[str, Mapping[str, int]] | None = None,
 ) -> Resultado:
     """Confere as lojas do pacote e PREPARA as linhas (session.add; quem chama faz o commit ou
-    o rollback). Só lê as tarefas da Vendas; não muda nada fora do Resumo."""
+    o rollback). Só lê as tarefas da Vendas e da Chamados (M-830); não muda nada fora do Resumo."""
     feitas = feitas or {}
     res = Resultado()
     tarefas = list(
         (
             await session.execute(
                 select(PricingTarefa)
-                .where(PricingTarefa.area == AREA_VENDAS, PricingTarefa.ativo.is_(True))
+                .where(PricingTarefa.area.in_(AREAS_DO_ROBO), PricingTarefa.ativo.is_(True))
                 .order_by(PricingTarefa.tarefa)
             )
         )
@@ -597,7 +605,14 @@ async def rodar(
                 continue
             res.feitas.setdefault(loja.slug, {})[str(t.id)] = 1
             for c in contas:
-                itens = conferir_tarefa(t.tarefa, loja, c.centro or "")
+                itens = (
+                    conferir_tarefa(t.tarefa, loja, c.centro or "")
+                    if t.area == AREA_VENDAS
+                    else [
+                        Item(n, x, NAO_CONFERIDO, MOTIVO_TIPO)
+                        for n, x in titulo_e_itens(t.tarefa)[1]
+                    ]
+                )
                 erro = texto_do_erro(itens)
                 if erro is None:
                     continue

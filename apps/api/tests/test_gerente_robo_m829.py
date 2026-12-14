@@ -447,3 +447,48 @@ async def test_loja_sem_nada_de_hoje_fica_para_depois(db: AsyncSession, cenario)
     res = await robo.rodar(db, [velho], agora=AGORA, rodada=1)
     assert res.avisos == [f"FORA shopee-mega: {robo.MOTIVO_DADOS_VELHOS}"]
     assert res.feitas == {} and res.linhas == []
+
+
+@pytest.mark.asyncio
+async def test_a_chamados_roda_com_todo_item_nao_conferido(db: AsyncSession, cenario):
+    """M-830: o robô roda também as tarefas da Chamados (com plataformas e contas, como a Vendas).
+    Ainda não sabe conferir nenhuma: cada item sai "N) não consegui conferir: …" (regra 4 da
+    M-829), na área da Chamados, uma linha por conta; o título "anuncio" não vira a conferência da
+    Vendas. A orientação da equipe da Chamados volta como na Vendas."""
+    c = cenario
+    mega = c["contas"]["mega"]
+    chamados = await _tarefa(
+        db,
+        c,
+        "anuncio 1. responder os chamados em 24h 2. cobrar a plataforma",
+        [mega],
+        area="chamados",
+    )
+    vendas = await _tarefa(db, c, CUPOM, [mega])
+    res = await robo.rodar(db, [_pacote()], agora=AGORA, rodada=1)
+    await db.commit()
+    linhas = [r for r in await _resumo(db) if r.tarefa_id == chamados.id]
+    assert [(r.area, r.conta, r.plataforma, r.erro) for r in linhas] == [
+        ("chamados", "mega", "shopee", True)
+    ]
+    assert linhas[0].resumo == (
+        f"1) não consegui conferir: {robo.MOTIVO_TIPO} 2) não consegui conferir: {robo.MOTIVO_TIPO}"
+    )
+    assert linhas[0].melhoria is None and linhas[0].melhoria_equipe is None
+    assert res.feitas["shopee-mega"] == {str(chamados.id): 1, str(vendas.id): 1}
+    # A equipe orienta na linha da Chamados: volta na rodada seguinte, para o orientacao.md.
+    linhas[0].melhoria_equipe = "Primeiro os chamados da Shopee"
+    await db.commit()
+    amanha = date(2026, 12, 14)
+    res = await robo.rodar(
+        db,
+        [_pacote(dia=amanha.isoformat(), ficha=FICHA.replace("13/12", "14/12"))],
+        agora=AGORA,
+        rodada=1,
+    )
+    await db.commit()
+    assert {
+        "tarefa": "anuncio",
+        "centro": "Celular",
+        "orientacao": "Primeiro os chamados da Shopee",
+    } in (res.orientacoes["shopee-mega"])
