@@ -7,7 +7,8 @@
 // as informações ... precisamos fazer tudo na aba que abre em envio proprio". Então: o clique no Envio de um pedido de
 // envio próprio abre o painel do lado (pedidos2-paineis.js) e, embaixo da Situação, está o envio inteiro (as etapas
 // Preenchido → Cotado → Autorizado → No carrinho → Comprado → Etiqueta gerada → Impressa → Rastreio, o pacote, o frete,
-// o destinatário, o remetente, a nota, os produtos e o histórico), com os botões da etapa fixos no pé do painel.
+// o destinatário, o remetente, a nota, os produtos e o histórico), com os botões da etapa fixos no pé do painel. O
+// envio vai como o do Bling: não comercial, sem a nota, e com um remetente só para todas as contas.
 // Tudo vem do DaVinci (routers/melhor_envio_envios.py, GET/PUT/POST /api/pedidos-venda/melhor-envio/<pedido>…), que
 // fala com o Melhor Envio e confere a etapa, a permissão, a cerca e as travas. Aqui só o formulário e os botões que a
 // resposta (`acoes` e `pode`) libera.
@@ -16,9 +17,11 @@
 // frete projetado, só o administrador. Quem não tem vê o painel do Envio como sempre foi. Os atributos daqui: data-pme-*.
 const PME_ROTA='/api/pedidos-venda/melhor-envio';
 // Os campos do endereço, na ordem da tela (as chaves são as do Melhor Envio; services/melhor_envio_fluxo.limpar_endereco).
-const PME_ENDERECO=[['name','Nome'],['document','CPF'],['company_document','CNPJ'],['state_register','Inscrição estadual'],['phone','Telefone'],['email','E-mail'],['postal_code','CEP'],['address','Endereço'],['number','Número'],['complement','Complemento'],['district','Bairro'],['city','Cidade'],['state_abbr','UF']];
+const PME_ENDERECO=[['name','Nome'],['document','CPF'],['company_document','CNPJ'],['phone','Telefone'],['email','E-mail'],['postal_code','CEP'],['address','Endereço'],['number','Número'],['complement','Complemento'],['district','Bairro'],['city','Cidade'],['state_abbr','UF']];
 // Quantas das 12 colunas da grade cada campo ocupa no painel de 480px.
-const PME_LARGURA={name:12,document:6,company_document:6,state_register:6,phone:6,email:6,postal_code:4,address:8,number:4,complement:8,district:6,city:4,state_abbr:2};
+const PME_LARGURA={name:12,document:6,company_document:6,phone:6,email:6,postal_code:4,address:8,number:4,complement:8,district:6,city:4,state_abbr:2};
+// O remetente tem um documento só, como no Bling (o CPF de quem envia; um CNPJ também serve), sem inscrição estadual.
+const PME_REMETENTE=PME_ENDERECO.filter(([k])=>k!=='company_document').map(([k,r])=>[k,k==='document'?'CPF ou CNPJ':r]);
 const PME_CAIXA=[['altura','Altura (cm)'],['largura','Largura (cm)'],['comprimento','Comprimento (cm)'],['peso','Peso (kg)']];
 // Na tela, os números como no Brasil (vírgula); no DaVinci, com ponto (pmeNumero).
 const PME_PADRAO={servico_id:2,altura:'15',largura:'15',comprimento:'15',peso:'0,500',valor_declarado:'1000,00'};
@@ -55,14 +58,17 @@ async function pmePedir(method,url,body){
  const texto=r.status===401?'Sua sessão terminou. Entre de novo no DaVinci.':detalhe?.message||(r.status===403?'Sem a permissão Envios Melhor Envio no DaVinci.':r.status===404?'Pedido não encontrado.':davinciErrorText(d,r.status,false));
  throw Object.assign(new Error(texto),{detalhe,status:r.status,code:detalhe?.code||''});
 }
-// O formulário a partir da resposta: o envio gravado ou, sem ele, a sugestão (o pedido, a NF e o remetente padrão).
+// O formulário a partir da resposta: o envio gravado ou, sem ele, a sugestão (o pedido e o remetente padrão). O
+// rascunho gravado com o remetente em branco recebe o padrão ao abrir: o remetente é um só, o padrão, seja qual for a
+// empresa da nota (dono, 14/12/2026: "com base igual a do bling").
 const pmeEndDe=x=>Object.fromEntries(PME_ENDERECO.map(([k])=>[k,String(x?.[k]??'')]));
+const pmeRemDe=x=>{const r=pmeEndDe(x);r.document=r.document||r.company_document;r.company_document='';return r;};
 const pmeEndVazio=x=>!Object.values(x||{}).some(v=>String(v??'').trim());
 function pmeFormDe(d){
  const e=d?.envio,s=d?.sugestao||{},b=e||s;
  return {servico_id:Number(b.servico_id)||PME_PADRAO.servico_id,altura:String(b.altura??PME_PADRAO.altura),largura:String(b.largura??PME_PADRAO.largura),
   comprimento:String(b.comprimento??PME_PADRAO.comprimento),peso:b.peso==null?PME_PADRAO.peso:pmeVirgula(b.peso),valor_declarado:b.valor_declarado==null?PME_PADRAO.valor_declarado:pmeVirgula(b.valor_declarado),
-  destinatario:pmeEndDe(b.destinatario),remetente:pmeEndDe(b.remetente),nf_chave:String((e?e.nf_chave:s.nf_chave)||''),
+  destinatario:pmeEndDe(b.destinatario),remetente:pmeRemDe(pmeEndVazio(b.remetente)?s.remetente:b.remetente),nf_chave:String(e?.nf_chave||s.nf_chave||''),
   produtos:(Array.isArray(b.produtos)?b.produtos:[]).map(p=>({name:String(p?.name||''),quantity:Number(p?.quantity)||1,unitary_value:String(p?.unitary_value??'0')}))};
 }
 // "1.000" no valor declarado é mil (o ponto de milhar); no peso, "0.500" é meio quilo. "1.000,00" e "0,500" também valem.
@@ -76,7 +82,7 @@ function pmeCorpo(m){
   destinatario:f.destinatario,remetente:f.remetente,produtos:f.produtos,nf_chave:f.nf_chave,remetente_padrao:m.padrao===true&&!pmeEndVazio(f.remetente)};
 }
 // O formulário volta ao que o DaVinci tem gravado. Sem nenhum remetente padrão ainda, o "Guardar como remetente padrão"
-// já vem marcado: é o que o aviso do DaVinci diz ("preencha o remetente (fica guardado como padrão)").
+// já vem marcado: é o que o aviso do DaVinci diz ("preencha aqui; fica guardado como padrão").
 function pmeZerar(m){
  m.form=pmeFormDe(m.dados);m.padrao=pmeEndVazio(m.dados?.sugestao?.remetente);m.voltou=false;
  m.base=JSON.stringify(pmeCorpo(m));
@@ -197,7 +203,7 @@ function pmeCampo(m,rotulo,chave,valor,largura,{decimal=false,dica='',max=150,li
 // painel nem tirar o link de baixo do clique da pessoa.
 const PME_LUGARES={
  padrao:m=>{const n=k=>Number(pmeNumero(m.form[k],k==='valor_declarado')),p=k=>Number(pmeNumero(PME_PADRAO[k],k==='valor_declarado'));return !pmeTravado(m)&&Object.keys(PME_PADRAO).some(k=>n(k)!==p(k))?pmeLink('data-pme-padrao','Voltar ao padrão (SEDEX, 15×15×15, 0,500 kg, R$ 1.000)'):'';},
- remetente:m=>{const r=m.dados?.sugestao?.remetente;return !pmeTravado(m)&&!pmeEndVazio(r)&&JSON.stringify(pmeEndDe(r))!==JSON.stringify(m.form.remetente)?pmeLink('data-pme-usar-padrao','Preencher com o remetente padrão'):'';},
+ remetente:m=>{const r=m.dados?.sugestao?.remetente;return !pmeTravado(m)&&!pmeEndVazio(r)&&JSON.stringify(pmeRemDe(r))!==JSON.stringify(m.form.remetente)?pmeLink('data-pme-usar-padrao','Preencher com o remetente padrão'):'';},
  resumo:m=>pmeResumo(m),
 };
 const pmeLugar=(m,nome,tag='p',classe='pme-nota')=>`<${tag} class="${classe}" data-pme-lugar="${nome}">${PME_LUGARES[nome](m)}</${tag}>`;
@@ -210,15 +216,17 @@ function pmePacote(m){
 }
 function pmeEndereco(m,qual){
  const f=m.form[qual],rem=qual==='remetente';
- const campos=PME_ENDERECO.filter(([k])=>rem||k!=='state_register').map(([k,r])=>pmeCampo(m,r,`${qual}.${k}`,f[k],rem&&k==='email'?12:PME_LARGURA[k],{max:k==='state_abbr'?2:150})).join('');
+ const campos=(rem?PME_REMETENTE:PME_ENDERECO).map(([k,r])=>pmeCampo(m,r,`${qual}.${k}`,f[k],rem&&k==='email'?12:PME_LARGURA[k],{max:k==='state_abbr'?2:150})).join('');
  if(!rem)return pmeGrupo(qual,'Destinatário',`<div class="pme-campos">${campos}</div>`);
  const guardar=pmeEdita(m)?`<label class="pme-marca"><input type="checkbox" data-pme-guardar data-pv-focus="pme.guardar" ${m.padrao?'checked':''}${m.ocupado?' disabled':''}>Guardar como remetente padrão</label>`:'';
  return pmeGrupo(qual,'Remetente',`<div class="pme-campos">${campos}</div>${guardar}${pmeLugar(m,'remetente')}`,`<button type="button" class="pv-alterar" data-pme-remetente title="O remetente que entra nos envios novos">${pmePode(m).editar?'Ver ou mudar o remetente padrão':'Ver o remetente padrão'}</button>`);
 }
+// A nota é só informação: o envio vai ao Melhor Envio como o do Bling, sem ela.
 function pmeNota(m){
- const s=m.dados?.sugestao||{};
- const info=s.nf_numero||s.nf_emitente?`<p class="pme-nota">NF ${esc(s.nf_numero||'')}${s.nf_emitente?` · ${esc(s.nf_emitente)}`:''}</p>`:'';
- return pmeGrupo('nota','Nota fiscal',`<div class="pme-campos">${pmeCampo(m,'Chave da NF (44 números)','nf_chave',m.form.nf_chave,12,{max:60,dica:'Os Correios pedem a nota no envio com CNPJ.'})}</div>${info}`);
+ const s=m.dados?.sugestao||{},chave=m.form.nf_chave;
+ const qual=s.nf_numero||s.nf_emitente?`NF ${esc(s.nf_numero||'')}${s.nf_emitente?` · ${esc(s.nf_emitente)}`:''}`:'';
+ const linhas=[qual&&`${qual}${s.nf_pelo_documento?' · achada pelo CPF/CNPJ do cliente: pode ser de outra compra dele':''}`,chave&&`Chave ${esc(chave)}`].filter(Boolean);
+ return pmeGrupo('nota','Nota fiscal',(linhas.length?linhas:['Nenhuma nota achada para este pedido. A etiqueta não depende dela.']).map(t=>`<p class="pme-nota">${t}</p>`).join(''));
 }
 function pmeProdutos(m){
  const lista=m.form.produtos;
@@ -378,19 +386,21 @@ function pmeCancelarAbrir(m){
  pmeJanela('pme-cancelar','Cancelar envio',corpo,'Cancelar o envio','danger',d=>pmeFazerJanela(m,'cancelar',{motivo:String(d.querySelector('[data-pme-motivo]')?.value||'').trim()}));
 }
 // O remetente padrão (o que entra nos envios novos de todas as contas): ver e, com "editar", mudar. Gravado, entra
-// também neste envio se o Remetente dele está em branco (falta salvar, como qualquer campo).
+// também neste envio se o Remetente dele está em branco (falta salvar, como qualquer campo). "Usar o mesmo do Bling"
+// preenche a janela com o remetente do último envio que o Bling criou no Melhor Envio: quem confere e grava é a pessoa.
 async function pmeRemetenteAbrir(m){
  let atual;
  try{atual=await pmePedir('GET',`${PME_ROTA}/remetente`);}catch(err){message(err?.message||'Não foi possível ler o remetente.',true);return;}
  if(!pmeNaTela(m))return;
- const dados=atual?.dados||{},edita=pmePode(m).editar===true;
- const campos=PME_ENDERECO.map(([k,r])=>`<label class="pr-campo"><span>${esc(r)}</span><input data-pme-rem="${k}" value="${esc(dados[k]||'')}" maxlength="${k==='state_abbr'?2:150}" autocomplete="off"${edita?'':' disabled'}></label>`).join('');
- const faltas=(atual?.faltas||[]).length?pmeAviso(`Falta: ${esc(atual.faltas.map(t=>String(t).replace(/^Remetente: /,'')).join(', '))}`):'';
+ const dados=pmeRemDe(atual?.dados),edita=pmePode(m).editar===true;
+ const campos=PME_REMETENTE.map(([k,r])=>`<label class="pr-campo"><span>${esc(r)}</span><input data-pme-rem="${k}" value="${esc(dados[k]||'')}" maxlength="${k==='state_abbr'?2:150}" autocomplete="off"${edita?'':' disabled'}></label>`).join('');
+ const faltas=lista=>(lista||[]).length?pmeAviso(`Falta: ${esc(lista.map(t=>String(t).replace(/^Remetente: /,'')).join(', '))}`):'';
+ const bling=edita?'<p class="pme-rem-bling"><button type="button" class="secondary" data-pme-rem-bling title="Preenche com o remetente do último envio que o Bling criou no Melhor Envio">Usar o mesmo do Bling</button><span class="pme-nota" data-pme-rem-origem role="status"></span></p>':'';
  const quem=atual?.atualizado_por?`<p class="pme-nota">Gravado por ${esc(atual.atualizado_por)} em ${esc(pmeData(atual.atualizado_em,true))}.</p>`:'';
- const d=pmeJanela('pme-remetente','Remetente padrão',`${faltas}<div class="pme-rem-campos">${campos}</div>${quem}`,'Gravar','',async d2=>{
+ const d=pmeJanela('pme-remetente','Remetente padrão',`${bling}<div data-pme-rem-faltas>${faltas(atual?.faltas)}</div><div class="pme-rem-campos">${campos}</div>${quem}`,'Gravar','',async d2=>{
   const novo=Object.fromEntries(PME_ENDERECO.map(([k])=>[k,String(d2.querySelector(`[data-pme-rem="${k}"]`)?.value||'').trim()]));
   const r=await pmePedir('PUT',`${PME_ROTA}/remetente`,{dados:novo});
-  const gravado=pmeEndDe(r?.dados||novo),entra=!pmeTravado(m)&&pmeEndVazio(m.form.remetente)&&!pmeEndVazio(gravado);
+  const gravado=pmeRemDe(r?.dados||novo),entra=!pmeTravado(m)&&pmeEndVazio(m.form.remetente)&&!pmeEndVazio(gravado);
   if(m.dados?.sugestao)m.dados.sugestao.remetente=gravado;
   if(entra)m.form.remetente={...gravado};
   // Já há um padrão: o "Guardar como remetente padrão", que veio marcado por não haver nenhum, volta a ser escolha.
@@ -398,7 +408,20 @@ async function pmeRemetenteAbrir(m){
   pmeDesenhar(m);
   message(entra?'Remetente padrão gravado e posto neste envio. Falta salvar o envio.':'Remetente padrão gravado.');
  });
- if(!edita)d.querySelector('[data-pme-ir]')?.remove();
+ if(!edita){d.querySelector('[data-pme-ir]')?.remove();return;}
+ d.querySelector('[data-pme-rem-bling]').addEventListener('click',async e=>{
+  const b=e.currentTarget,origem=d.querySelector('[data-pme-rem-origem]'),erro=d.querySelector('.p2-dialog-error');
+  // Enquanto lê, nada de digitar nem gravar; fechar, sim (a resposta que chega depois não faz nada).
+  const espera=v=>{d.querySelectorAll('input,[data-pme-ir],[data-pme-rem-bling]').forEach(x=>{x.disabled=v;});b.textContent=v?'Lendo…':'Usar o mesmo do Bling';};
+  erro.hidden=true;origem.textContent='';espera(true);
+  try{
+   const r=await pmePedir('GET',`${PME_ROTA}/remetente/bling`),rem=pmeRemDe(r?.dados);
+   for(const [k] of PME_REMETENTE)d.querySelector(`[data-pme-rem="${k}"]`).value=rem[k];
+   d.querySelector('[data-pme-rem-faltas]').innerHTML=faltas(r?.faltas);
+   origem.textContent=`Veio do envio${r?.pedido?` do pedido ${r.pedido}`:''}${r?.criado_em?`, de ${pmeData(r.criado_em)}`:''}. Confira e clique em Gravar.`;
+  }catch(err){erro.textContent=err?.message||'Não foi possível ler o remetente do Bling agora.';erro.hidden=false;}
+  espera(false);
+ });
 }
 
 // ─── Cliques e campos ────────────────────────────────────────────────────────────────────────────
@@ -428,7 +451,7 @@ document.addEventListener('click',e=>{
  if(t.closest('[data-pme-remetente]')){pmeRemetenteAbrir(m);return;}
  if(!m.form||m.ocupado)return;
  if(t.closest('[data-pme-padrao]')){Object.assign(m.form,PME_PADRAO);pmeDesenhar(m);return;}
- if(t.closest('[data-pme-usar-padrao]')){m.form.remetente=pmeEndDe(m.dados?.sugestao?.remetente);pmeDesenhar(m);return;}
+ if(t.closest('[data-pme-usar-padrao]')){m.form.remetente=pmeRemDe(m.dados?.sugestao?.remetente);pmeDesenhar(m);return;}
  if(t.closest('[data-pme-descartar]')){pmeZerar(m);pmeDesenhar(m);return;}
  const acao=t.closest('[data-pme-acao]');
  if(acao&&!acao.disabled)pmeAcao(m,acao.dataset.pmeAcao);

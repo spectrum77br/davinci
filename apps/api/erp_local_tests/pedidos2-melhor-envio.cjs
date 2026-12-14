@@ -56,8 +56,11 @@ function acoesDe(e){
 const ETAPAS=[['rascunho','Preenchido'],['cotado','Cotado'],['autorizado','Autorizado'],['no_carrinho','No carrinho'],['comprado','Comprado'],['etiqueta_gerada','Etiqueta gerada'],['impressa','Impressa'],['postado','Rastreio']].map(([chave,nome])=>({chave,nome}));
 const NOMES={...Object.fromEntries(ETAPAS.map(x=>[x.chave,x.nome])),cancelado:'Cancelado'};
 const CHAVE='35261212345678000199550010000123451000123456';
-const DEST={name:'Fulana de Tal',document:'12345678909',company_document:'',state_register:'',phone:'11999990000',email:'',postal_code:'01310100',address:'Avenida Paulista',number:'1000',complement:'ap 1',district:'Bela Vista',city:'São Paulo',state_abbr:'SP'};
-const REM={name:'Loja Kia',document:'',company_document:'12345678000199',state_register:'123456789',phone:'1133334444',email:'',postal_code:'09750000',address:'Rua A',number:'10',complement:'',district:'Centro',city:'São Bernardo do Campo',state_abbr:'SP'};
+const DEST={name:'Fulana de Tal',document:'12345678909',company_document:'',phone:'11999990000',email:'',postal_code:'01310100',address:'Avenida Paulista',number:'1000',complement:'ap 1',district:'Bela Vista',city:'São Paulo',state_abbr:'SP'};
+// O remetente como no Bling: um CPF (de mentira), sem CNPJ nem inscrição estadual.
+const REM={name:'Coworking',document:'11144477735',company_document:'',phone:'1133334444',email:'',postal_code:'09750000',address:'Rua A',number:'10',complement:'',district:'Centro',city:'São Bernardo do Campo',state_abbr:'SP'};
+// O que o Bling usa, lido pelo DaVinci no Melhor Envio (GET …/remetente/bling).
+const BLING={name:'Coworking de Teste',document:'52998224725',company_document:'',phone:'1100000000',email:'',postal_code:'13400853',address:'Avenida de Teste',number:'555',complement:'Sala 1',district:'Paulista',city:'Piracicaba',state_abbr:'SP'};
 const PEDIDOS=[
  {numero:'312500',pedido_marketplace:'701-0952121-6741844',data:'2026-12-12T10:00:00-03:00',cliente:'Fulana de Tal',conta:'kia',plataforma:'Amazon',situacao:'Em aberto',total:'199.90'},
  {numero:'312400',pedido_marketplace:'702-1752389-4434656',data:'2026-12-11T09:00:00-03:00',cliente:'Beltrano Silva',conta:'kia',plataforma:'Amazon',situacao:'Em aberto',total:'89.90'},
@@ -77,7 +80,7 @@ async function setup(opts={}){
  const detalhe=n=>{const p=PEDIDOS.find(x=>x.numero===n)||{numero:n,pedido_marketplace:'MK-'+n,conta:'kia',plataforma:'Amazon',situacao:'Em aberto'};
   return {...cab(),pedido:{numero:n,pedido_marketplace:p.pedido_marketplace,data:p.data,situacao:p.situacao,conta:p.conta,plataforma:p.plataforma,total:p.total,envio_modo:(opts.envioModo||['proprio'])[0],envio_nome:(opts.envioModo||['','Envio próprio'])[1],preso:r.preso||null,rastreio_logistica:opts.rastreioLogistica||null},
    sugestao:{servico_id:2,servico_nome:'SEDEX',altura:15,largura:15,comprimento:15,peso:'0.500',valor_declarado:'1000.00',destinatario:plain(DEST),remetente:plain(r.remetente.dados),produtos:[{name:'Mala de bordo',quantity:1,unitary_value:'199.90'}],
-    nf_chave:CHAVE,nf_numero:'12345',nf_emitente:'LOJA KIA LTDA',frete_projetado:r.projetado,avisos:opts.avisos||[]},
+    nf_chave:CHAVE,nf_numero:'12345',nf_emitente:'LOJA KIA LTDA',nf_pelo_documento:false,...(opts.nota||{}),frete_projetado:r.projetado,avisos:opts.avisos||[]},
    envio:envioOut(r.envios[n]),acoes:acoesDe(r.envios[n]).filter(a=>!r.preso||!['carrinho','comprar','imprimir'].includes(a)),
    etiqueta_davinci:{guardada:opts.etiquetaDeAntes===true||!!r.envios[n]?.etiqueta_guardada_em,danfe:r.danfe,impressa_em:null},
    amazon:p.plataforma==='Amazon'?{avisado_em:r.envios[n]?.amazon_avisado_em||null,aviso:r.envios[n]?.amazon_aviso||null,pode_avisar:!!(r.envios[n]?.rastreio&&!r.envios[n].amazon_avisado_em&&r.envios[n].ambiente==='producao'&&r.envios[n].status!=='cancelado')}:null};};
@@ -90,6 +93,11 @@ async function setup(opts={}){
   if(!p.startsWith(ROTA))return null;
   if(p===ROTA)return resposta(500,{detail:'a tela não usa mais a lista'});
   if(r.fora)return resposta(r.fora,{detail:{code:'melhor_envio_sem_acesso',message:'Sem a permissão Envios Melhor Envio no DaVinci.'}});
+  if(p===`${ROTA}/remetente/bling`){
+   if(!podeDe(me).editar)return resposta(403,{detail:{code:'melhor_envio_sem_acesso',message:'Sem a permissão Editar de Envios Melhor Envio.'}});
+   if(r.falhaBling){const [s,c,t]=r.falhaBling;r.falhaBling=null;return recusa(s,c,t);}
+   return resposta(200,{dados:{...BLING,state_register:''},faltas:r.faltasBling||[],pedido:'313960',criado_em:'2026-12-12 09:20:00'});
+  }
   if(p===`${ROTA}/remetente`){
    if(method==='PUT'){r.remetente={...r.remetente,dados:plain(body?.dados||{}),atualizado_por:me.name};}
    return resposta(200,r.remetente);
@@ -192,7 +200,7 @@ test('Melhor Envio in the Envio panel (owner, 14/12/2026: "nao e para ter uma su
 });
 
 test('Melhor Envio in the Envio panel: one click on "Envio próprio" in the list opens the side panel with everything, with no button in the way — Tipo de envio, Status, Envio and Situação as before and, below them, the steps, the warnings, Pacote, Frete, Destinatário, Remetente, Nota, Produtos; the form already filled (SEDEX, 15×15×15 cm, 0,500 kg, R$ 1.000); Salvar and Cotar frete in the fixed foot; Flex orders are as they were',async()=>{
- const e=await setup({avisos:['A nota foi emitida por outro CNPJ (X) que não o do remetente: confira.']}),{d}=e;
+ const e=await setup({avisos:['Frete projetado não encontrado na tela Vendas.']}),{d}=e;
  await e.entrar();await e.abrir('312500');
  assert.deepEqual(e.meCalls(),['GET /312500']);
  assert.match(e.titulo(),/701-0952121-6741844/);assert.equal(d.querySelectorAll('#pv-painel').length,1);
@@ -206,9 +214,10 @@ test('Melhor Envio in the Envio panel: one click on "Envio próprio" in the list
  assert.equal(e.campo('servico_id').value,'2');assert.equal(e.campo('servico_id').selectedOptions[0].textContent,'SEDEX (Correios)');
  assert.deepEqual(['altura','largura','comprimento','peso','valor_declarado'].map(k=>e.campo(k).value),['15','15','15','0,500','1000,00']);
  assert.equal(e.campo('destinatario.name').value,'Fulana de Tal');assert.equal(e.campo('destinatario.postal_code').value,'01310100');
- assert.equal(e.campo('destinatario.state_register'),null,'o destinatário não tem inscrição estadual');
- assert.equal(e.campo('remetente.company_document').value,'12345678000199');assert.equal(e.campo('remetente.state_register').value,'123456789');
- assert.equal(e.campo('nf_chave').value,CHAVE);assert.match(e.cartao('nota'),/NF 12345 · LOJA KIA LTDA/);
+ // Como no Bling: o remetente com um documento só e sem inscrição estadual; a nota é só informação, não um campo.
+ assert.equal(e.campo('remetente.document').value,'11144477735');assert.match(e.cartao('remetente'),/CPF ou CNPJ/);
+ for(const k of ['destinatario.state_register','remetente.state_register','remetente.company_document','nf_chave'])assert.equal(e.campo(k),null,k);
+ assert.equal(e.cartao('nota'),`Nota fiscalNF 12345 · LOJA KIA LTDAChave ${CHAVE}`);assert.doesNotMatch(e.painel().textContent,/Correios pedem/);
  assert.match(e.cartao('produtos'),/Mala de bordo.*1.*R\$ 199,90/);
  assert.deepEqual([...d.querySelectorAll('.pme-etapa')].map(li=>li.textContent.replace(/^\d/,'')),['Preenchido','Cotado','Autorizado','No carrinho','Comprado','Etiqueta gerada','Impressa','Rastreio']);
  assert.deepEqual(e.feitas(),[]);assert.equal(e.atual(),null);
@@ -218,7 +227,7 @@ test('Melhor Envio in the Envio panel: one click on "Envio próprio" in the list
  assert.equal(pe.parentElement,e.painel());assert.equal(pe.previousElementSibling.className,'pv-painel-corpo');
  assert.equal(e.resumo(),'Ainda não salvo');
  assert.match(e.cartao('frete'),/Frete projetadoR\$ 35,00 \(Tabela de Preços\)/);
- assert.match(e.avisos().join(' '),/outro CNPJ/);
+ assert.match(e.avisos().join(' '),/Frete projetado não encontrado/);
  assert.equal(d.querySelector('[data-pme-padrao]'),null,'no padrão, sem o "Voltar ao padrão"');
  // O Flex ao lado: o painel de sempre, sem Melhor Envio nem pé.
  await e.abrir('2000019863142634');
@@ -232,7 +241,7 @@ test('Melhor Envio in the Envio panel: one click on "Envio próprio" in the list
 
 test('Melhor Envio in the Envio panel: an envio already saved (the 314361 of the owner, step Preenchido, saved before this screen) opens as it is — its own numbers, the step, the two warnings, Salvar, Cotar frete and Cancelar envio — and a canceled one shows who canceled',async()=>{
  const rascunho={status:'rascunho',ambiente:'producao',servico_id:2,servico_nome:'SEDEX',altura:20,largura:16,comprimento:17,peso:'0.700',valor_declarado:'1000.00',destinatario:{...DEST,number:'45'},remetente:{},produtos:[{name:'Mala',quantity:2,unitary_value:'99.95'}],nf_chave:CHAVE,historico:[{etapa:'formulário salvo',quando:'2026-12-14T11:12:00-03:00',quem:'adm'}]};
- const e=await setup({gravados:{'312500':rascunho},ambiente:'producao',projetado:null,semRemetente:true,avisos:['Frete projetado não encontrado na tela Vendas — informe manualmente.','Sem remetente cadastrado: preencha o remetente (fica guardado como padrão).']}),{d}=e;
+ const e=await setup({gravados:{'312500':rascunho},ambiente:'producao',projetado:null,semRemetente:true,avisos:['Frete projetado não encontrado na tela Vendas — informe manualmente.','Sem remetente cadastrado: em “Ver ou mudar o remetente padrão”, use o mesmo do Bling (ou preencha aqui; fica guardado como padrão).']}),{d}=e;
  await e.entrar();await e.abrir('312500');
  assert.equal(e.atual(),'rascunho');assert.deepEqual(e.botoes(),['Salvar','Cotar frete','Cancelar envio']);
  assert.deepEqual(['altura','largura','comprimento','peso','destinatario.number','remetente.name'].map(k=>e.campo(k).value),['20','16','17','0,700','45','']);
@@ -242,7 +251,7 @@ test('Melhor Envio in the Envio panel: an envio already saved (the 314361 of the
  assert.equal(d.querySelector('[data-pme-guardar]').checked,true);
  await e.digitar('altura','21');await e.clicar('Salvar');
  assert.equal(e.calls(`${ROTA}/312500`,'PUT')[0].body.remetente_padrao,false,'em branco não vira o padrão');
- for(const [k,v] of Object.entries(REM))await e.digitar(`remetente.${k}`,v);
+ for(const [k,v] of Object.entries(REM))if(k!=='company_document')await e.digitar(`remetente.${k}`,v);
  await e.clicar('Salvar');
  const corpo=e.calls(`${ROTA}/312500`,'PUT')[1].body;
  assert.equal(corpo.remetente_padrao,true);assert.deepEqual(corpo.remetente,REM);
@@ -258,10 +267,10 @@ test('Melhor Envio in the Envio panel: the default sender (there is no list anym
  await e.digitar('destinatario.complement','casa 2');
  d.querySelector('[data-pme-remetente]').click();await settle(20);
  assert.match(e.janela().textContent,/Falta: Nome, CEP/);
- for(const [k,v] of Object.entries(REM))e.janela().querySelector(`[data-pme-rem="${k}"]`).value=v;
+ for(const [k,v] of Object.entries(REM))if(k!=='company_document')e.janela().querySelector(`[data-pme-rem="${k}"]`).value=v;
  await e.naJanela('[data-pme-ir]');
  assert.equal(e.janela(),null);assert.deepEqual(e.calls(`${ROTA}/remetente`,'PUT')[0].body.dados,REM);
- assert.equal(e.campo('remetente.company_document').value,REM.company_document);
+ assert.equal(e.campo('remetente.document').value,REM.document);
  assert.equal(e.campo('destinatario.complement').value,'casa 2','o que estava digitado fica');
  assert.equal(d.querySelector('[data-pme-guardar]').checked,false,'o padrão acabou de ser gravado');
  assert.match(e.notice(),/Falta salvar o envio/);assert.match(e.resumo(),/mudanças não salvas/);
@@ -271,6 +280,57 @@ test('Melhor Envio in the Envio panel: the default sender (there is no list anym
  const v=await setup({me:ME_VER});await v.entrar();await v.abrir('312500');
  const b=v.d.querySelector('[data-pme-remetente]');assert.equal(b.textContent,'Ver o remetente padrão');b.click();await settle(20);
  assert.equal(v.janela().querySelector('[data-pme-ir]'),null);assert.ok(v.janela().querySelector('[data-pme-rem="name"]').disabled);
+ assert.equal(v.janela().querySelector('[data-pme-rem-bling]'),null,'quem só vê não lê o remetente do Bling');
+});
+
+test('Melhor Envio in the Envio panel (owner, 14/12/2026, "com base igual a do bling"): there is one sender for all — the envio saved with a blank sender (the 314361) opens with the default one, without counting as a change, and Cotar saves it; the one who has another sender keeps it; a sender of before with a CNPJ shows it in the only document field',async()=>{
+ const rascunho={status:'rascunho',ambiente:'producao',servico_id:2,altura:15,largura:15,comprimento:15,peso:'0.500',valor_declarado:'1000.00',destinatario:DEST,remetente:{name:'',document:'',postal_code:''},produtos:[{name:'Mala',quantity:1,unitary_value:'99.95'}],nf_chave:null,historico:[]};
+ const e=await setup({gravados:{'312500':rascunho,'312400':{...rascunho,remetente:{...REM,name:'Outra Loja',document:'',company_document:'12345678000199'}}}}),{d,w}=e;
+ await e.entrar();await e.abrir('312500');
+ assert.deepEqual(['name','document','postal_code','number'].map(k=>e.campo(`remetente.${k}`).value),[REM.name,REM.document,REM.postal_code,REM.number]);
+ assert.equal(w.__pme.pendente(),false);assert.equal(d.querySelector('[data-pme-usar-padrao]'),null);
+ await e.clicar('Cotar frete');
+ assert.deepEqual(e.calls(`${ROTA}/312500`,'PUT')[0].body.remetente,REM);assert.equal(e.atual(),'cotado');
+ await e.abrir('312400');
+ assert.deepEqual(['name','document'].map(k=>e.campo(`remetente.${k}`).value),['Outra Loja','12345678000199']);
+ assert.ok(d.querySelector('[data-pme-usar-padrao]'),'o padrão a um clique');
+ // A nota: achada só pelo CPF, escrito ao lado dela; sem nenhuma, uma frase, e o envio segue.
+ const cpf=await setup({nota:{nf_pelo_documento:true}});await cpf.entrar();await cpf.abrir('312500');
+ assert.match(cpf.cartao('nota'),/pode ser de outra compra dele/);assert.deepEqual(cpf.avisos(),[]);
+ const sem=await setup({nota:{nf_chave:'',nf_numero:null,nf_emitente:null}});await sem.entrar();await sem.abrir('312500');
+ assert.equal(sem.cartao('nota'),'Nota fiscalNenhuma nota achada para este pedido. A etiqueta não depende dela.');
+ await sem.clicar('Cotar frete');await sem.clicar('Autorizar');assert.equal(sem.atual(),'no_carrinho');assert.ok(sem.botao('Comprar etiqueta'));
+});
+
+test('Melhor Envio in the Envio panel (owner, 14/12/2026, "usa esse mesmo ai"): "Usar o mesmo do Bling" fills the window of the default sender with what the Bling uses, says where it came from and saves nothing by itself — the person checks and clicks Gravar; a refusal or the Melhor Envio off shows in the window and keeps what was typed; closing while it reads does nothing',async()=>{
+ const e=await setup({semRemetente:true}),{d}=e;
+ await e.entrar();await e.abrir('312500');
+ const abrirJanela=async()=>{d.querySelector('[data-pme-remetente]').click();await settle(20);return e.janela();};
+ const campos=j=>Object.fromEntries([...j.querySelectorAll('[data-pme-rem]')].map(i=>[i.dataset.pmeRem,i.value]));
+ const {company_document:_,...esperado}=BLING;
+ let j=await abrirJanela();
+ // Fora do ar, ou nenhum do Bling: a frase na janela, o digitado fica e dá para tentar de novo.
+ j.querySelector('[data-pme-rem="name"]').value='digitado à mão';
+ e.r.falhaBling=[502,'melhor_envio_erro','O Melhor Envio não respondeu a tempo. Tente de novo ou preencha à mão.'];
+ await e.naJanela('[data-pme-rem-bling]');
+ assert.match(j.querySelector('.p2-dialog-error').textContent,/não respondeu a tempo/);assert.equal(j.querySelector('.p2-dialog-error').hidden,false);
+ assert.equal(campos(j).name,'digitado à mão');assert.ok([...j.querySelectorAll('input,button')].every(x=>!x.disabled));
+ await e.naJanela('[data-pme-rem-bling]');
+ assert.equal(j.querySelector('.p2-dialog-error').hidden,true);
+ assert.deepEqual(campos(j),esperado);
+ assert.equal(j.querySelector('[data-pme-rem-faltas]').textContent,'','a falta de antes some');
+ assert.equal(j.querySelector('[data-pme-rem-origem]').textContent,'Veio do envio do pedido 313960, de 12/12/2026. Confira e clique em Gravar.');
+ assert.equal(j.querySelector('[data-pme-rem-bling]').textContent,'Usar o mesmo do Bling');
+ assert.equal(e.calls(`${ROTA}/remetente`,'PUT').length,0,'nada gravado sozinho');assert.equal(e.campo('remetente.name').value,'');
+ await e.naJanela('[data-pme-ir]');
+ assert.deepEqual(e.calls(`${ROTA}/remetente`,'PUT').map(c=>c.body.dados),[BLING]);
+ assert.equal(e.campo('remetente.document').value,BLING.document);assert.match(e.notice(),/Falta salvar o envio/);
+ // Fechou a janela enquanto lia: a resposta atrasada não grava, não abre nada, não dá erro.
+ j=await abrirJanela();
+ j.querySelector('[data-pme-rem-bling]').click();
+ assert.equal(j.querySelector('[data-pme-rem-bling]').textContent,'Lendo…');assert.ok(j.querySelector('[data-pme-ir]').disabled);
+ j.querySelector('[data-pme-fechar]').click();assert.equal(e.janela(),null);await settle(30);
+ assert.equal(e.janela(),null);assert.equal(e.calls(`${ROTA}/remetente`,'PUT').length,1);
 });
 
 test('Melhor Envio in the Envio panel: what is being typed is never lost — a redraw, the refresh of the list, the Status that arrives late and a refusal keep the text, the focus and the cursor; the note "mudanças não salvas" comes and goes; changing the box and clicking a button right after works in the first click',async()=>{
@@ -425,7 +485,7 @@ test('Melhor Envio in the Envio panel, in the Pedidos of consulta: the "Envios M
  assert.deepEqual(v.botoes(),[]);assert.match(v.d.querySelector('[data-pme-botoes]').textContent,/Só consulta/);
  assert.ok(v.campo('peso').disabled);assert.ok(v.campo('destinatario.name').disabled);assert.equal(v.d.querySelector('[data-pme-guardar]'),null);
  assert.deepEqual([...v.w.__pme.barrados()],[]);
- for(const [url,m,esperado] of [[`${ROTA}/312500`,'GET','saiu'],[`${ROTA}/remetente`,'GET','saiu'],[`${ROTA}/312500`,'PUT','barrada'],[`${ROTA}/312500/cotar`,'POST','barrada'],[`${ROTA}/312500/comprar`,'POST','barrada'],[`${ROTA}/312500/cancelar`,'POST','barrada'],[`${ROTA}/remetente`,'PUT','barrada'],[`${ROTA}/312500/apagar`,'POST','barrada'],[`${ROTA}/312500/etiqueta`,'GET','saiu'],[`${ROTA}/312500/etiqueta`,'POST','barrada'],[`${ROTA}/312500/avisar-amazon`,'POST','barrada'],[`${ROTA}/remetente/etiqueta`,'GET','barrada']])
+ for(const [url,m,esperado] of [[`${ROTA}/312500`,'GET','saiu'],[`${ROTA}/remetente`,'GET','saiu'],[`${ROTA}/312500`,'PUT','barrada'],[`${ROTA}/312500/cotar`,'POST','barrada'],[`${ROTA}/312500/comprar`,'POST','barrada'],[`${ROTA}/312500/cancelar`,'POST','barrada'],[`${ROTA}/remetente`,'PUT','barrada'],[`${ROTA}/312500/apagar`,'POST','barrada'],[`${ROTA}/312500/etiqueta`,'GET','saiu'],[`${ROTA}/312500/etiqueta`,'POST','barrada'],[`${ROTA}/312500/avisar-amazon`,'POST','barrada'],[`${ROTA}/remetente/etiqueta`,'GET','barrada'],[`${ROTA}/remetente/bling`,'GET','barrada']])
   assert.equal(await saida(v,url,m),esperado,`${m} ${url}`);
  // "editar" sem "comprar": cota, autoriza, põe no carrinho; o Comprar não aparece (e a cerca barra).
  const ed=await setup({me:ME_EDITA});await ed.entrar();await ed.abrir('312500');
@@ -435,6 +495,7 @@ test('Melhor Envio in the Envio panel, in the Pedidos of consulta: the "Envios M
  assert.equal(await saida(ed,`${ROTA}/312500/comprar`,'POST'),'barrada');assert.equal(await saida(ed,`${ROTA}/312500/cancelar`,'POST'),'barrada');
  assert.equal(await saida(ed,`${ROTA}/312500/rastreio`,'POST'),'saiu','POST rastreio');assert.equal(await saida(ed,`${ROTA}/remetente`,'PUT'),'saiu','PUT remetente');
  assert.equal(await saida(ed,`${ROTA}/312500/avisar-amazon`,'POST'),'saiu','POST avisar-amazon');
+ assert.equal(await saida(ed,`${ROTA}/remetente/bling`,'GET'),'saiu','GET remetente/bling');
  assert.deepEqual([...ed.w.__pme.barrados()].filter(c=>!c.endsWith('/comprar')&&!c.endsWith('/cancelar')),[]);
  // "editar" e "comprar": compra (com a janela).
  const c=await setup({me:ME_COMPRA});await c.entrar();await c.abrir('312500');await c.clicar('Cotar frete');await c.clicar('Autorizar');
@@ -455,7 +516,7 @@ test('Melhor Envio in the Envio panel: the whole path — Cotar saves the form a
  assert.deepEqual(e.meCalls(),['GET /312500','PUT /312500','POST /312500/cotar']);
  const put=e.calls(`${ROTA}/312500`,'PUT')[0].body;
  assert.deepEqual([put.servico_id,put.altura,put.largura,put.comprimento,put.peso,put.valor_declarado,put.nf_chave,put.remetente_padrao],[2,15,15,15,'0.800','1000.00',CHAVE,false]);
- assert.equal(put.destinatario.complement,'casa 2');assert.equal(put.destinatario.name,'Fulana de Tal');assert.equal(put.remetente.state_register,'123456789');
+ assert.equal(put.destinatario.complement,'casa 2');assert.equal(put.destinatario.name,'Fulana de Tal');assert.deepEqual(put.remetente,REM);
  assert.deepEqual(put.produtos,[{name:'Mala de bordo',quantity:1,unitary_value:'199.90'}]);
  assert.deepEqual(e.feitas(),['rascunho','cotado']);assert.equal(e.atual(),'cotado');
  assert.match(d.querySelector('[data-pme-cartao="frete"]').textContent,/Frete cotadoR\$\s?32,50 · 2 dias/);
@@ -546,7 +607,7 @@ test('Melhor Envio in the Envio panel: a refusal of the Melhor Envio (502) shows
  assert.deepEqual(e.botoes(),['Salvar','Cotar frete'],'cancelado: começa outro');
  // O remetente padrão.
  d.querySelector('#pv-painel [data-pme-remetente]').click();await settle(20);
- const r=e.janela();assert.equal(r.querySelector('[data-pme-rem="company_document"]').value,'12345678000199');
+ const r=e.janela();assert.equal(r.querySelector('[data-pme-rem="document"]').value,REM.document);assert.equal(r.querySelectorAll('[data-pme-rem]').length,11);
  r.querySelector('[data-pme-rem="number"]').value='20';r.querySelector('[data-pme-ir]').click();await settle(20);
  assert.equal(e.calls(`${ROTA}/remetente`,'PUT')[0].body.dados.number,'20');assert.equal(e.notice(),'Remetente padrão gravado.');
  // "Guardar como remetente padrão" no formulário vai no PUT.

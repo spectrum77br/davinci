@@ -13,6 +13,8 @@ as etapas estão em `services/melhor_envio_fluxo.py`.
          envio do Melhor Envio de cada um.
   GET    /api/pedidos-venda/melhor-envio/remetente          o remetente padrão
   PUT    /api/pedidos-venda/melhor-envio/remetente          grava o remetente padrão (Editar)
+  GET    /api/pedidos-venda/melhor-envio/remetente/bling    o remetente que o Bling usa, lido do
+         último envio que ele criou no Melhor Envio (Editar): só preenche a janela, não grava
   GET    /api/pedidos-venda/melhor-envio/{numero}           o formulário (já preenchido)
   PUT    /api/pedidos-venda/melhor-envio/{numero}           grava o formulário (Editar)
   POST   …/{numero}/cotar | autorizar | carrinho | gerar | imprimir | rastreio   (Editar)
@@ -58,6 +60,7 @@ from app.services import envio_modo, erp_acesso, pedidos_consulta
 from app.services import melhor_envio as me
 from app.services import melhor_envio_amazon as amz
 from app.services import melhor_envio_fluxo as fx
+from app.services.conciliacao_melhor_envio import etiquetas
 
 logger = structlog.get_logger()
 
@@ -68,6 +71,9 @@ Numero = Annotated[str, Path(pattern=r"^[0-9]{1,20}$")]
 RECURSO = "melhor_envio"
 RECURSO_COMPRAR = "melhor_envio_comprar"
 MAX_LISTA = 500
+FALTA_LIGAR = (
+    "Falta o token do Melhor Envio no DaVinci (Conciliação › Amazon › Melhor Envio ou o .env)."
+)
 
 
 # ─── Quem pode ───────────────────────────────────────────────────────────────────────────────────
@@ -380,33 +386,56 @@ async def gravar_remetente(body: RemetenteIn, session: Sessao, user: Quem) -> di
     return await ver_remetente(session, user)
 
 
+@router.get("/remetente/bling")
+async def remetente_do_bling(session: Sessao, user: Quem) -> dict[str, Any]:
+    """14/12/2026 (dono: "usa esse mesmo ai"): o remetente do envio mais recente que o Bling criou
+    no Melhor Envio, para a janela do remetente padrão. Só leitura: nada é gravado aqui nem vai
+    para o registro (tem o CPF); quem confere e grava é a pessoa."""
+    _exigir(user, "editar")
+    try:
+        envio = await (await fx.cliente(session)).envio_do_bling()
+    except me.MelhorEnvioConfigError as exc:
+        raise HTTPException(
+            400, detail={"code": "melhor_envio_token_missing", "message": FALTA_LIGAR}
+        ) from exc
+    except me.MelhorEnvioApiError as exc:
+        msg = f"{fx.texto_da_falha(exc)} Tente de novo ou preencha à mão."
+        raise HTTPException(502, detail={"code": "melhor_envio_erro", "message": msg}) from exc
+    except fx.EtapaError as exc:
+        raise _erro_etapa(exc) from exc
+    dados = fx.remetente_do_envio(envio) if envio else {}
+    if not any(dados.values()):
+        raise HTTPException(
+            404,
+            detail={
+                "code": "remetente_do_bling_nao_achado",
+                "message": "Não achei no Melhor Envio nenhum envio recente criado pelo Bling: "
+                "preencha à mão.",
+            },
+        )
+    return {
+        "dados": dados,
+        "faltas": fx.faltas_endereco(dados, quem="Remetente"),
+        # De qual envio veio, para a pessoa conferir.
+        "pedido": etiquetas(envio).get("mi:reference_code") or None,
+        "criado_em": str(envio.get("created_at") or "") or None,
+    }
+
+
 # ─── O formulário ────────────────────────────────────────────────────────────────────────────────
 async def _sugestao(
     session: AsyncSession, pedido: fx.Pedido, preso: dict[str, str] | None
 ) -> dict[str, Any]:
     nota = await fx.nota_do_pedido(session, pedido)
     projetado, aviso = await fx.frete_projetado(session, pedido)
-    remetente = fx.limpar_endereco(await fx.remetente_para(session, pedido.store_info_id))
+    remetente = fx.limpar_endereco(await fx.remetente_padrao(session))
     proibido = fx.correios_rs(fx.SERVICO_SEDEX, pedido.destinatario)
     avisos = [a for a in (preso and preso["message"], proibido, aviso) if a]
-    if nota is not None and nota.pelo_documento:
-        avisos.append(
-            f"A nota {nota.numero or ''} foi achada pelo CPF/CNPJ do cliente: confira se é mesmo "
-            "deste pedido."
-        )
-    if nota is None:
-        avisos.append("Nota fiscal do pedido não encontrada: cole a chave (44 números) da NF.")
-    elif (
-        nota.cnpj
-        and so(remetente.get("company_document"))
-        and nota.cnpj != so(remetente.get("company_document"))
-    ):
-        avisos.append(
-            f"A nota foi emitida por outro CNPJ ({nota.emitente or nota.cnpj}) que não o do "
-            "remetente: confira."
-        )
     if not any(remetente.values()):
-        avisos.append("Sem remetente cadastrado: preencha o remetente (fica guardado como padrão).")
+        avisos.append(
+            "Sem remetente cadastrado: em “Ver ou mudar o remetente padrão”, use o mesmo do Bling "
+            "(ou preencha aqui; fica guardado como padrão)."
+        )
     return {
         "servico_id": fx.SERVICO_SEDEX,
         "servico_nome": fx.SERVICOS[fx.SERVICO_SEDEX],
@@ -421,6 +450,8 @@ async def _sugestao(
         "nf_chave": nota.chave if nota else "",
         "nf_numero": nota.numero if nota else None,
         "nf_emitente": nota.emitente if nota else None,
+        # Achada só pelo CPF/CNPJ do cliente: pode ser a de outra compra dele.
+        "nf_pelo_documento": bool(nota and nota.pelo_documento),
         "frete_projetado": _num(projetado),
         "avisos": avisos,
     }
@@ -536,6 +567,7 @@ class FormularioIn(BaseModel):
     destinatario: dict[str, Any] = Field(default_factory=dict)
     remetente: dict[str, Any] = Field(default_factory=dict)
     produtos: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
+    # Só informação (a nota não vai para o Melhor Envio).
     nf_chave: str | None = Field(default=None, max_length=60)
     # Guardar este remetente como o padrão (vale para os próximos pedidos).
     remetente_padrao: bool = False
@@ -729,13 +761,9 @@ async def _chamar(session: AsyncSession, envio: MelhorEnvioEnvio, etapa: str, qu
     try:
         return await corrotina
     except me.MelhorEnvioConfigError as exc:
-        msg = (
-            "Falta o token do Melhor Envio no DaVinci "
-            "(Conciliação › Amazon › Melhor Envio ou o .env)."
-        )
-        await _guardar_falha(session, envio, etapa, msg, quem)
+        await _guardar_falha(session, envio, etapa, FALTA_LIGAR, quem)
         raise HTTPException(
-            400, detail={"code": "melhor_envio_token_missing", "message": msg}
+            400, detail={"code": "melhor_envio_token_missing", "message": FALTA_LIGAR}
         ) from exc
     except me.MelhorEnvioApiError as exc:
         msg = fx.texto_da_falha(exc)

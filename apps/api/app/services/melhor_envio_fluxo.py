@@ -5,7 +5,9 @@ Envio com SEDEX, objeto de postagem 15 × 15 × 15 cm, 0,500 kg, valor declarado
 etiqueta, comprar (gasta o saldo do Melhor Envio) e o rastreio volta para o pedido. Aqui, pela API
 do Melhor Envio (https://docs.melhorenvio.com.br), em etapas que a tela mostra uma a uma:
 
-  1. Preencher   o formulário nasce do pedido (destinatário, produtos, nota) com o padrão acima.
+  1. Preencher   o formulário nasce do pedido (destinatário, produtos) e do remetente padrão, com a
+                 caixa e o valor acima. A nota é só informação: o envio vai como o do Bling, não
+                 comercial e sem ela.
   2. Cotar       POST /api/v2/me/shipment/calculate, só o serviço escolhido (SEDEX = 2). Não gasta.
   3. Autorizar   a regra da NF "próprio" (memória `nf_faturador`): o frete cotado tem que caber no
                  frete PROJETADO da Tabela de Preços → Contas; cabendo, libera. Fora dele (ou sem
@@ -37,6 +39,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import structlog
@@ -45,6 +48,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.services import melhor_envio as me
+from app.services.conciliacao_melhor_envio import etiquetas
 
 logger = structlog.get_logger()
 
@@ -184,14 +188,10 @@ def faltas_endereco(dados: Mapping[str, Any] | None, *, quem: str) -> list[str]:
 
 
 def faltas_envio(envio: Any) -> list[str]:
-    """Tudo o que impede o carrinho: endereços, caixa, produtos e a nota (envio com NF)."""
+    """Tudo o que impede o carrinho: os endereços e os produtos (a declaração do envio não
+    comercial sai deles). A nota não entra: o envio vai como o do Bling (`corpo_carrinho`)."""
     faltas = faltas_endereco(envio.destinatario, quem="Destinatário")
     faltas += faltas_endereco(envio.remetente, quem="Remetente")
-    rem = dict(envio.remetente or {})
-    if so_digitos(rem.get("company_document")) and not str(rem.get("state_register") or "").strip():
-        faltas.append("Remetente: Inscrição estadual (o envio com nota pede)")
-    if not _CHAVE_NF.match(so_digitos(envio.nf_chave)):
-        faltas.append("Chave da nota fiscal (44 números)")
     if not envio.produtos:
         faltas.append("Produtos")
     return faltas
@@ -274,10 +274,19 @@ def _endereco(d: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in out.items() if v is not None}
 
 
+def _remetente(d: Mapping[str, Any] | None) -> dict[str, Any]:
+    """O remetente como o Bling manda: um documento só (o CPF e, sem ele, o CNPJ) e sem inscrição
+    estadual (o Melhor Envio não a aceita no envio não comercial)."""
+    d = dict(d or {})
+    doc = so_digitos(d.get("document")) or so_digitos(d.get("company_document"))
+    return _endereco({**d, "document": doc, "company_document": "", "state_register": ""})
+
+
 def corpo_carrinho(envio: Any) -> dict[str, Any]:
     """POST /api/v2/me/cart: um volume (o Correios não aceita vários num pedido), o seguro = valor
-    declarado, envio comercial com a chave da nota. As tags dizem de qual pedido é a etiqueta, no
-    mesmo formato que o Bling grava: é por elas que a Conciliação acha o frete pago
+    declarado e, como o Bling faz ("com base igual a do bling", dono, 14/12/2026; visto em 3 envios
+    da kia), envio NÃO comercial, sem a nota: `invoice` nem aparece. As tags dizem de qual pedido é
+    a etiqueta, no mesmo formato que o Bling grava: é por elas que a Conciliação acha o frete pago
     (conciliacao_melhor_envio.etiquetas) e os Chamados do Melhor Envio acham o pedido."""
     produtos = [
         {
@@ -292,7 +301,7 @@ def corpo_carrinho(envio: Any) -> dict[str, Any]:
         tags.append({"tag": str(envio.pedido_marketplace), "url": "mi:marketplace_code"})
     return {
         "service": int(envio.servico_id),
-        "from": _endereco(envio.remetente or {}),
+        "from": _remetente(envio.remetente),
         "to": _endereco(envio.destinatario or {}),
         "products": produtos,
         "volumes": [
@@ -308,8 +317,7 @@ def corpo_carrinho(envio: Any) -> dict[str, Any]:
             "receipt": False,
             "own_hand": False,
             "reverse": False,
-            "non_commercial": False,
-            "invoice": {"key": so_digitos(envio.nf_chave)},
+            "non_commercial": True,
             "platform": "DaVinci",
             "tags": tags,
         },
@@ -717,6 +725,23 @@ class MelhorEnvioEtiquetas:
             raise me.MelhorEnvioApiError(r.status_code, "o arquivo da etiqueta não é um PDF")
         return r.content
 
+    async def envio_do_bling(self) -> dict[str, Any] | None:
+        """O envio mais recente da conta que o Bling criou (só leitura), ou None. A lista vem do
+        mais novo para o mais velho, 10 por página."""
+        for pagina in range(1, PAGINAS_DO_BLING + 1):
+            corpo = await self._pedir("GET", f"/api/v2/me/orders?page={pagina}")
+            envios = corpo.get("data") if isinstance(corpo, dict) else None
+            if not isinstance(envios, list):
+                raise EtapaError(
+                    "melhor_envio_erro", "O Melhor Envio não devolveu a lista dos envios.", 502
+                )
+            if not envios:
+                return None
+            dele = [e for e in envios if isinstance(e, dict) and do_bling(e)]
+            if dele:
+                return max(dele, key=lambda e: str(e.get("created_at") or ""))
+        return None
+
     async def rastrear(self, me_id: str) -> Any:
         return await self._pedir("POST", "/api/v2/me/shipment/tracking", {"orders": [me_id]})
 
@@ -729,6 +754,47 @@ class MelhorEnvioEtiquetas:
 
 
 MAX_PDF_BYTES = 8 * 1024 * 1024
+# Até onde procurar, na lista do Melhor Envio, um envio feito pelo Bling (100 envios).
+PAGINAS_DO_BLING = 10
+
+
+def do_bling(envio: Mapping[str, Any]) -> bool:
+    """O envio foi criado pelo Bling: a etiqueta `mi:reference_link` aponta para o bling.com.br. A
+    conta tem envios de outras lojas e feitos no site, com outros remetentes. Cancelado não vale."""
+    if envio.get("canceled_at") or str(envio.get("status") or "").lower() == "canceled":
+        return False
+    link = etiquetas(dict(envio)).get("mi:reference_link") or ""
+    try:
+        host = urlsplit(link if "://" in link else f"https://{link}").hostname or ""
+    except ValueError:
+        return False
+    return host == "bling.com.br" or host.endswith(".bling.com.br")
+
+
+def remetente_do_envio(envio: Mapping[str, Any]) -> dict[str, str]:
+    """O `from` de um envio do Melhor Envio com os nomes dos campos do formulário: lá o número é
+    `location_number` e a cidade pode vir como texto ou dentro de um objeto, com a UF."""
+    d = dict(envio.get("from") or {}) if isinstance(envio.get("from"), Mapping) else {}
+    cidade, uf = d.get("city"), d.get("state_abbr")
+    if isinstance(cidade, Mapping):
+        estado = cidade.get("state")
+        uf = uf or (estado.get("state_abbr") if isinstance(estado, Mapping) else None)
+        cidade = cidade.get("city") or cidade.get("name")
+    fone = so_digitos(d.get("phone"))
+    cep = so_digitos(d.get("postal_code"))
+    return limpar_endereco(
+        {
+            **d,
+            "number": d.get("location_number") or d.get("number"),
+            "city": cidade,
+            "state_abbr": uf,
+            "document": so_digitos(d.get("document")) or so_digitos(d.get("company_document")),
+            "company_document": "",
+            "state_register": "",
+            "phone": fone[2:] if len(fone) > 11 and fone.startswith("55") else fone,
+            "postal_code": cep.zfill(8) if cep else "",
+        }
+    )
 
 
 def _json_ou_texto(r: httpx.Response) -> Any:
@@ -874,7 +940,6 @@ class NotaDoPedido:
     chave: str
     numero: str | None
     emitente: str | None
-    cnpj: str | None
     # Achada só pelo CPF/CNPJ do cliente: pode ser a nota de outra compra dele.
     pelo_documento: bool = False
 
@@ -891,7 +956,6 @@ async def nota_do_pedido(session: AsyncSession, pedido: Pedido) -> NotaDoPedido 
             BlingNotaEmitida.chave_acesso,
             BlingNotaEmitida.numero,
             BlingNota.emitente,
-            BlingNota.cnpj,
         )
         .join(BlingNota, BlingNota.id == BlingNotaEmitida.conta_id)
         .where(
@@ -930,7 +994,6 @@ async def nota_do_pedido(session: AsyncSession, pedido: Pedido) -> NotaDoPedido 
         chave=linha[0],
         numero=linha[1],
         emitente=linha[2],
-        cnpj=so_digitos(linha[3]) or None,
         pelo_documento=pelo_documento,
     )
 
@@ -976,7 +1039,7 @@ async def nota_da_danfe(session: AsyncSession, numero: str) -> NotaDoPedido | No
 
         with pymupdf.open(stream=pdf, filetype="pdf") as doc:
             texto = "\n".join(pagina.get_text() for pagina in doc)
-    except Exception as e:  # noqa: BLE001 — PDF que não abre = sem chave, a tela pede pra colar
+    except Exception as e:  # noqa: BLE001 — PDF que não abre = sem chave (só informação na tela)
         logger.warning("melhor_envio_danfe_ilegivel", pedido=numero, erro=str(e)[:120])
         return None
     chave = chave_no_texto(texto)
@@ -987,7 +1050,6 @@ async def nota_da_danfe(session: AsyncSession, numero: str) -> NotaDoPedido | No
         chave=chave,
         numero=str(int(chave[25:34])),
         emitente=f"CNPJ {cnpj[:2]}.{cnpj[2:5]}.{cnpj[5:8]}/{cnpj[8:12]}-{cnpj[12:]}, lida da DANFE",
-        cnpj=cnpj,
     )
 
 
@@ -1005,15 +1067,13 @@ async def frete_projetado(
     return reais(valor), aviso
 
 
-async def remetente_para(session: AsyncSession, store_info_id: Any) -> dict[str, Any]:
-    """O remetente da conta e, sem ele, o padrão. Vazio quando ninguém cadastrou."""
+async def remetente_padrao(session: AsyncSession) -> dict[str, Any]:
+    """O remetente dos envios: um só para todas as contas, como no Bling, seja qual for a empresa
+    da nota (dono, 14/12/2026). Vazio quando ninguém cadastrou."""
     from app.models import MelhorEnvioRemetente
 
-    for chave in ([str(store_info_id)] if store_info_id else []) + ["padrao"]:
-        row = await session.get(MelhorEnvioRemetente, chave)
-        if row is not None and row.dados:
-            return dict(row.dados)
-    return {}
+    row = await session.get(MelhorEnvioRemetente, "padrao")
+    return dict(row.dados or {}) if row is not None else {}
 
 
 async def envio_vivo(session: AsyncSession, numero: str) -> Any | None:
